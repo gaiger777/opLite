@@ -2661,12 +2661,7 @@
     "failedTasks": "실패한 작업(24시간)",
     "viewFailedTasks": "실패한 작업 보기",
     "clusterHidden": "노드·용량·클러스터 차트는 클러스터를 읽을 권한이 있어야 보입니다.",
-    "boardAfterUpgrade": "모든 노드를 업그레이드하면 운영자 대시보드(맵·자세히 판·노드별 할당)가 보입니다.",
-    "more": {
-      "label": "위젯 더 보기",
-      "show": "위젯 더 보기",
-      "hide": "위젯 접기"
-    }
+    "boardAfterUpgrade": "모든 노드를 업그레이드하면 운영자 대시보드(맵·자세히 판·노드별 할당)가 보입니다."
   },
   "settings": {
     "updates": "업데이트",
@@ -6172,5 +6167,116 @@
     "over": "×{{times}} 오버커밋",
     "warn": "주의",
     "danger": "위험"
+  },
+  "home": {
+    "greeting": "안녕하세요, {{name}}",
+    "clusterName": "{{name}} 클러스터",
+    "leaderIs": "리더 {{name}}",
+    "nodeCount_one": "노드 {{count}}",
+    "nodeCount_other": "노드 {{count}}",
+    "vmTotal_one": "가상 머신 {{count}}",
+    "vmTotal_other": "가상 머신 {{count}}",
+    "rangeLabel": "차트 기간",
+    "range": {
+      "1h": "1시간",
+      "6h": "6시간",
+      "24h": "24시간",
+      "7d": "7일"
+    },
+    "customize": "화면 구성",
+    "customizeHint": "보일 위젯을 켜고 끄고, 끌거나 화살표로 순서를 바꿉니다. 사용자마다 이 브라우저에 저장됩니다.",
+    "nothingShown": "켠 위젯이 없습니다. \"화면 구성\"에서 위젯을 켜세요.",
+    "widget": {
+      "summary": "요약 숫자",
+      "nodes": "노드별 현황",
+      "vmUsage": "VM별 사용량",
+      "alerts": "경보",
+      "tasks": "최근 작업",
+      "map": "인프라 맵",
+      "pools": "스토리지 풀 사용",
+      "clusterCharts": "클러스터 부하 차트",
+      "favorites": "즐겨찾기"
+    },
+    "widgetHint": {
+      "summary": "노드·VM·CPU·메모리·경보",
+      "nodes": "노드마다 할당(고정)과 사용(실시간) — 카드·표·맵",
+      "vmUsage": "상위 8 VM의 할당과 사용, 정렬 전환",
+      "alerts": "울리는 경보, 위험 먼저",
+      "tasks": "최근 작업 5개",
+      "map": "2.5D 축소판과 열기",
+      "pools": "풀마다 사용·프로비저닝",
+      "clusterCharts": "CPU·메모리·디스크·네트워크 추세",
+      "favorites": "고정한 VM·노드"
+    },
+    "widgetNoAccess": "클러스터를 읽을 권한이 있어야 보입니다.",
+    "presets": "프리셋",
+    "preset": {
+      "operator": "운영자",
+      "capacity": "용량 계획",
+      "minimal": "최소"
+    },
+    "resetLayout": "기본값으로",
+    "widgets": "위젯",
+    "moveUp": "{{name}} 위로",
+    "moveDown": "{{name}} 아래로",
+    "show": "{{name}} 보이기",
+    "done": "완료",
+    "ofHealthy": "/ {{total}} 정상",
+    "offlineCount_one": "오프라인 {{count}}",
+    "offlineCount_other": "오프라인 {{count}}",
+    "maintenanceCount_one": "유지보수 {{count}}",
+    "maintenanceCount_other": "유지보수 {{count}}",
+    "ofRunning": "/ {{total}} 실행",
+    "stoppedCount_one": "정지 {{count}}",
+    "stoppedCount_other": "정지 {{count}}",
+    "cpu": "CPU",
+    "memory": "메모리",
+    "disk": "디스크",
+    "diskIo": "디스크 I/O",
+    "used": "사용",
+    "cpuAlloc": "{{vcpus}} vCPU / {{threads}} 스레드",
+    "alertBreakdown": "위험 {{critical}} · 경고 {{warning}}",
+    "failedTasks_one": "실패 작업 {{count}}",
+    "failedTasks_other": "실패 작업 {{count}}",
+    "spark": "{{name}} 최근 {{range}}, 지금 {{value}}",
+    "sparkOf": "{{vm}}의 {{name}} 최근 {{range}}, 지금 {{value}}",
+    "vmCount_one": "VM {{count}}",
+    "vmCount_other": "VM {{count}}",
+    "attention": "주의",
+    "usageLive": "사용 · 실시간",
+    "legendAlloc": "할당(고정)",
+    "legendUse": "사용(실시간)",
+    "nodesView": "노드 보기",
+    "view": {
+      "cards": "카드",
+      "table": "표",
+      "map": "맵"
+    },
+    "usage": {
+      "unavailable": "노드 닿지 않음",
+      "unsupported": "노드 업그레이드 필요"
+    },
+    "allocLine": "{{vcpus}} vCPU · {{memory}} · {{disk}}",
+    "vmUsageUpgrading": "모든 노드를 업그레이드하면 VM별 할당·실시간 사용이 보입니다. 그때까지는 범위 평균 CPU 상위 VM입니다.",
+    "vmSort": "정렬",
+    "sort": {
+      "cpu": "CPU",
+      "memory": "메모리",
+      "disk_io": "디스크 I/O"
+    },
+    "sortBy": {
+      "cpu": "CPU 높은 순",
+      "memory": "메모리 많은 순",
+      "disk_io": "디스크 I/O 많은 순"
+    },
+    "vmUsageSub": "{{sort}} · 상위 {{count}}",
+    "viewAll": "모두 보기",
+    "noVms": "볼 수 있는 VM이 없습니다.",
+    "groupAlloc": "할당 · 고정",
+    "groupUse": "사용 · 실시간",
+    "state": "상태",
+    "open": "열기",
+    "mapThumb": "인프라 맵 축소판: 노드 {{nodes}}, VM {{vms}}",
+    "mapThumbHint": "노드·랙·네트워크를 2.5D로 봅니다. 블록이 두꺼울수록 VM이 많습니다."
   }
 }

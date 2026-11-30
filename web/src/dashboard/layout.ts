@@ -1,0 +1,142 @@
+// 홈 화면 구성(계획 80-5): 위젯 목록·프리셋·사용자별 저장(`{user}.home.layout`, 브라우저 — 서버 사용자 설정은 범위 밖).
+// 그리기와 떨어진 순수 함수다.
+import { readUserPref, writeUserPref } from "@/lib/prefs";
+
+/** 위젯(보이는 순서의 기본). 이름·설명 문구는 `home.widget.<id>`·`home.widgetHint.<id>`. */
+export const WIDGETS = [
+  "summary",
+  "nodes",
+  "vmUsage",
+  "alerts",
+  "tasks",
+  "map",
+  "pools",
+  "clusterCharts",
+  "favorites",
+] as const;
+export type WidgetId = (typeof WIDGETS)[number];
+
+/**
+ * 위젯 자리: `full`은 한 줄 전체, 나머지는 넓은 화면에서 두 열(`main` 왼쪽 넓게, `side` 오른쪽 기둥)로 이어 쌓는다.
+ * 휴대폰은 모두 한 열이다.
+ */
+export const PLACE: Record<WidgetId, "full" | "main" | "side"> = {
+  summary: "full",
+  nodes: "full",
+  vmUsage: "main",
+  clusterCharts: "main",
+  alerts: "side",
+  tasks: "side",
+  map: "side",
+  pools: "side",
+  favorites: "side",
+};
+
+export const PRESETS = {
+  // 즐겨찾기는 지난 홈에 늘 있었다 — 고정한 것을 잃지 않게 기본으로 켠다(시안은 끔).
+  operator: ["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites"],
+  capacity: ["summary", "nodes", "pools", "clusterCharts", "vmUsage", "map"],
+  minimal: ["summary", "alerts", "tasks"],
+} as const satisfies Record<string, readonly WidgetId[]>;
+export type PresetName = keyof typeof PRESETS;
+
+export interface HomeLayout {
+  /** 모든 위젯의 순서(켜지 않은 것도 자리를 기억한다) */
+  order: WidgetId[];
+  hidden: WidgetId[];
+}
+
+/** 프리셋: 켠 위젯을 그 순서로 앞에, 나머지는 기본 순서로 뒤에 끈 채 */
+export function presetLayout(name: PresetName): HomeLayout {
+  const on: readonly WidgetId[] = PRESETS[name];
+  const off = WIDGETS.filter((w) => !on.includes(w));
+  return { order: [...on, ...off], hidden: off };
+}
+
+export const DEFAULT_LAYOUT = presetLayout("operator");
+
+const isWidget = (v: unknown): v is WidgetId => WIDGETS.includes(v as WidgetId);
+
+/**
+ * 저장한 글을 읽는다. 모르는 위젯은 버리고(옛 판·손댄 값), 저장 뒤에 생긴 위젯은 끝에 기본 켜짐 여부대로 붙인다. 읽을 수 없으면
+ * 기본값이다.
+ */
+export function parseLayout(raw: string | null): HomeLayout {
+  if (!raw) return DEFAULT_LAYOUT;
+  try {
+    const v = JSON.parse(raw) as Partial<HomeLayout>;
+    if (!Array.isArray(v.order)) return DEFAULT_LAYOUT;
+    const order = [...new Set(v.order.filter(isWidget))];
+    const hidden = new Set((Array.isArray(v.hidden) ? v.hidden : []).filter(isWidget));
+    for (const w of WIDGETS) {
+      if (!order.includes(w)) {
+        order.push(w);
+        if (DEFAULT_LAYOUT.hidden.includes(w)) hidden.add(w);
+      }
+    }
+    return { order, hidden: order.filter((w) => hidden.has(w)) };
+  } catch {
+    return DEFAULT_LAYOUT;
+  }
+}
+
+export const LAYOUT_KEY = "home.layout";
+
+export function readLayout(user: string): HomeLayout {
+  return parseLayout(readUserPref(user, LAYOUT_KEY));
+}
+
+export function writeLayout(user: string, layout: HomeLayout) {
+  writeUserPref(user, LAYOUT_KEY, JSON.stringify(layout));
+}
+
+/** 켜고 끄기 */
+export function toggle(layout: HomeLayout, id: WidgetId, on: boolean): HomeLayout {
+  const hidden = layout.hidden.filter((w) => w !== id);
+  return {
+    ...layout,
+    hidden: on ? hidden : layout.order.filter((w) => hidden.includes(w) || w === id),
+  };
+}
+
+/** `id`를 `to` 자리(순서 안의 번호)로 옮긴다. 범위를 넘으면 끝에 맞춘다. */
+export function moveTo(layout: HomeLayout, id: WidgetId, to: number): HomeLayout {
+  const rest = layout.order.filter((w) => w !== id);
+  const at = Math.max(0, Math.min(rest.length, to));
+  const order = [...rest.slice(0, at), id, ...rest.slice(at)];
+  return { order, hidden: order.filter((w) => layout.hidden.includes(w)) };
+}
+
+/** 고른 프리셋과 같으면 그 이름 */
+export function presetOf(layout: HomeLayout): PresetName | undefined {
+  return (Object.keys(PRESETS) as PresetName[]).find((name) => {
+    const p = presetLayout(name);
+    const shown = (l: HomeLayout) => l.order.filter((w) => !l.hidden.includes(w)).join();
+    return shown(p) === shown(layout);
+  });
+}
+
+export type Row =
+  { kind: "full"; id: WidgetId } | { kind: "split"; main: WidgetId[]; side: WidgetId[] };
+
+/**
+ * 보이는 위젯을 줄로: `full`은 혼자, 그 사이에 이어진 `main`·`side`는 한 줄의 두 열이다(넓은 화면). 한쪽 열만 있으면 그 열이
+ * 줄 전체를 쓴다(`DashboardPage`).
+ */
+export function rowsOf(visible: readonly WidgetId[]): Row[] {
+  const rows: Row[] = [];
+  for (const id of visible) {
+    const place = PLACE[id];
+    if (place === "full") {
+      rows.push({ kind: "full", id });
+      continue;
+    }
+    let last = rows.at(-1);
+    if (last?.kind !== "split") {
+      last = { kind: "split", main: [], side: [] };
+      rows.push(last);
+    }
+    last[place].push(id);
+  }
+  return rows;
+}

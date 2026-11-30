@@ -100,6 +100,13 @@ export const server = setupServer(
       unsupported: [],
     }),
   ),
+  // 홈의 노드·VM 사용(계획 80-5): 점이 없는 클러스터. 노드별 현황·VM별 사용량이 읽는다.
+  http.get(apiUrl("/metrics/nodes"), () =>
+    HttpResponse.json({ nodes: [], unreachable: [], unsupported: [] }),
+  ),
+  http.get(apiUrl("/metrics/vms"), () =>
+    HttpResponse.json({ vms: [], total: 0, unreachable: [], unsupported: [] }),
+  ),
   http.get(apiUrl("/alerts"), () =>
     HttpResponse.json({ alerts: [], unreachable: [], unsupported: [] }),
   ),
