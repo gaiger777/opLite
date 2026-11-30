@@ -22,6 +22,6 @@ it("adds the map strings of both languages when the map route loads", async () =
   expect(fresh.i18n.t("clusterMap.pictureLabel")).toBe("인프라 맵");
   expect(fresh.i18n.getFixedT("en")("clusterMap.pictureLabel")).toBe("Infrastructure map");
   // 원래 문구는 그대로
-  expect(fresh.i18n.t("nav.clusterMap")).toBe("맵");
+  expect(fresh.i18n.t("nav.clusterMap")).toBe("인프라 맵");
   await loadMapStrings();
 });

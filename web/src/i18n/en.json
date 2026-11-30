@@ -257,7 +257,7 @@
     "topology": "Network diagram",
     "dr": "DR",
     "backupStores": "Backup stores",
-    "clusterMap": "Map",
+    "clusterMap": "Infrastructure map",
     "clusterMapKeywords": "infrastructure map, map, picture, visualize, topology, 3d, cluster view",
     "migrationSources": "Source connections",
     "vmExports": "Exports",

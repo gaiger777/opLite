@@ -612,6 +612,7 @@ function HostResourcesDialog({
         <ToggleGroup
           type="single"
           variant="outline"
+          spacing={0}
           size="sm"
           aria-labelledby="res-pick"
           value={target}

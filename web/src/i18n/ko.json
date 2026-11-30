@@ -257,7 +257,7 @@
     "topology": "네트워크 구성도",
     "dr": "DR",
     "backupStores": "백업 저장소",
-    "clusterMap": "맵",
+    "clusterMap": "인프라 맵",
     "clusterMapKeywords": "인프라 맵, 인프라 지도, 지도, 맵, 그림, 시각화, 클러스터 보기, 3d, map",
     "migrationSources": "원본 연결",
     "vmExports": "내보내기",
