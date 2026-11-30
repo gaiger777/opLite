@@ -389,6 +389,7 @@ async fn members_include_the_observers_in_the_cluster_info() {
         ClusterSpec {
             ca_cert_pem: String::new(),
             ca_key_pem: String::new(),
+            ovn_ca: None,
         },
     );
     c.create(&info).await.unwrap();

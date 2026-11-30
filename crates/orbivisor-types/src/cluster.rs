@@ -23,6 +23,28 @@ pub struct ClusterSpec {
     pub ca_cert_pem: String,
     /// CA 개인키(PEM). 어느 노드든 합류 요청에 서명할 수 있게 복제한다. API로 내보내지 않는다.
     pub ca_key_pem: String,
+    /// OVN 전용 CA(계획 79 리뷰 2). OVN(중앙 OVSDB·ovn-controller)의 인증서는 이 CA로만 내고 OVN은 이 CA만 믿는다 — 노드 간
+    /// 통신·QEMU 마이그레이션·NBD는 클러스터 CA만 믿으므로 OVS 사용자가 읽는 OVN 키로는 그쪽에 붙지도, 그쪽인 척하지도 못한다.
+    /// 모든 노드가 기능 `ovn-ca`를 알리면 리더가 한 번 만든다(옛 노드는 이 칸을 풀지 못한다). 없으면 아직 만들지 않았다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ovn_ca: Option<OvnCa>,
+}
+
+/// OVN 전용 CA 인증서와 키(PEM). 키는 클러스터 CA 키처럼 복제하고 내보내지 않는다.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OvnCa {
+    pub cert_pem: String,
+    pub key_pem: String,
+}
+
+impl fmt::Debug for OvnCa {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OvnCa")
+            .field("cert_pem", &self.cert_pem)
+            .field("key_pem", &"<redacted>")
+            .finish()
+    }
 }
 
 /// 로그에 개인키가 찍히지 않게 한다.
@@ -31,6 +53,7 @@ impl fmt::Debug for ClusterSpec {
         f.debug_struct("ClusterSpec")
             .field("ca_cert_pem", &self.ca_cert_pem)
             .field("ca_key_pem", &"<redacted>")
+            .field("ovn_ca", &self.ovn_ca)
             .finish()
     }
 }
@@ -118,9 +141,18 @@ mod tests {
         let spec = ClusterSpec {
             ca_cert_pem: "CERT".into(),
             ca_key_pem: "SECRET-KEY".into(),
+            ovn_ca: Some(OvnCa {
+                cert_pem: "OVN-CERT".into(),
+                key_pem: "OVN-SECRET".into(),
+            }),
         };
         let shown = format!("{spec:?}");
-        assert!(shown.contains("CERT"));
-        assert!(!shown.contains("SECRET-KEY"));
+        assert!(shown.contains("CERT") && shown.contains("OVN-CERT"));
+        assert!(!shown.contains("SECRET-KEY") && !shown.contains("OVN-SECRET"));
+        // 옛 모양(OVN CA 없음)은 그대로 읽히고 그대로 쓰인다.
+        let old = r#"{"ca_cert_pem":"C","ca_key_pem":"K"}"#;
+        let parsed: ClusterSpec = serde_json::from_str(old).unwrap();
+        assert_eq!(parsed.ovn_ca, None);
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), old);
     }
 }

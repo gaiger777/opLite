@@ -126,6 +126,7 @@ async fn set_baseline(env: &Env, model: &str) {
                 ClusterSpec {
                     ca_cert_pem: "cert".into(),
                     ca_key_pem: "key".into(),
+                    ovn_ca: None,
                 },
             );
             c.status.cpu_baselines.insert(Arch::X86_64, baseline(model));

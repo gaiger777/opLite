@@ -857,3 +857,47 @@ async fn reads_wait_for_the_min_revision_header() {
     assert_eq!(resp.status(), StatusCode::OK);
     assert!(resp.headers().get("orbivisor-revision").is_none());
 }
+
+/// OVN 전용 CA(계획 79 리뷰 2): 모든 노드가 기능 `ovn-ca`를 알릴 때만 한 번 만들고, 클러스터 CA는 그대로다. `GET /cluster`가 그
+/// 지문을 보인다.
+#[tokio::test]
+async fn the_ovn_ca_is_made_once_every_node_knows_it() {
+    use orbivisor_types::node::OVN_CA;
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (_, view) = admin.get("/cluster").await;
+    assert_eq!(view.get("ovn_ca_fingerprint"), None, "{view}");
+    let before = env.cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    assert!(before.spec.ovn_ca.is_none());
+
+    // 옛 노드(기능 없음)가 있으면 만들지 않는다.
+    let mut node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    let features = node.status.features.clone();
+    node.status.features.retain(|f| f != OVN_CA);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &node.status)
+        .await
+        .unwrap();
+    let nodes = env.cluster.list::<NodeSpec>().unwrap().1;
+    assert!(!orbivisor_api::ensure_ovn_ca(&env.cluster, &nodes).await);
+
+    node.status.features = features;
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &node.status)
+        .await
+        .unwrap();
+    let nodes = env.cluster.list::<NodeSpec>().unwrap().1;
+    assert!(orbivisor_api::ensure_ovn_ca(&env.cluster, &nodes).await);
+    assert!(!orbivisor_api::ensure_ovn_ca(&env.cluster, &nodes).await);
+    let after = env.cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+    assert_eq!(after.spec.ca_cert_pem, before.spec.ca_cert_pem);
+    let ovn = after.spec.ovn_ca.unwrap();
+    assert_ne!(ovn.cert_pem, after.spec.ca_cert_pem);
+    let (_, view) = admin.get("/cluster").await;
+    assert_eq!(
+        view["ovn_ca_fingerprint"],
+        orbivisor_peer::pki::fingerprint(&ovn.cert_pem).unwrap(),
+        "{view}"
+    );
+    assert_ne!(view["ovn_ca_fingerprint"], view["ca_fingerprint"]);
+}

@@ -63,6 +63,7 @@ pub async fn create_cluster(
         ClusterSpec {
             ca_cert_pem: ca.cert_pem.clone(),
             ca_key_pem: ca.key_pem.clone(),
+            ovn_ca: None,
         },
     );
     cluster.create(&info).await?;
@@ -989,7 +990,8 @@ pub(crate) mod tests {
                 "backup-locks",
                 "store-recover",
                 "backup-suspicion",
-                "alert-safety"
+                "alert-safety",
+                "ovn-ca"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1053,7 +1055,8 @@ pub(crate) mod tests {
                 "backup-locks",
                 "store-recover",
                 "backup-suspicion",
-                "alert-safety"
+                "alert-safety",
+                "ovn-ca"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1136,7 +1139,8 @@ pub(crate) mod tests {
                 "backup-locks",
                 "store-recover",
                 "backup-suspicion",
-                "alert-safety"
+                "alert-safety",
+                "ovn-ca"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1399,6 +1403,7 @@ pub(crate) mod tests {
                     "store-recover",
                     "backup-suspicion",
                     "alert-safety",
+                    "ovn-ca",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

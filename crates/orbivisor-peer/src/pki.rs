@@ -65,13 +65,21 @@ impl fmt::Debug for ClusterCa {
 impl ClusterCa {
     /// 새 CA를 만든다(ECDSA P-256).
     pub fn generate(cluster_name: &str) -> Result<Self, PkiError> {
+        Self::generate_named(&format!("Orbivisor cluster {cluster_name} CA"))
+    }
+
+    /// 클러스터의 OVN 전용 CA를 만든다(계획 79 리뷰 2). 노드 간 통신·QEMU는 이 CA를 믿지 않는다.
+    pub fn generate_ovn(cluster_name: &str) -> Result<Self, PkiError> {
+        Self::generate_named(&format!("Orbivisor cluster {cluster_name} OVN CA"))
+    }
+
+    fn generate_named(common_name: &str) -> Result<Self, PkiError> {
         let key = KeyPair::generate()?;
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-        params.distinguished_name.push(
-            DnType::CommonName,
-            format!("Orbivisor cluster {cluster_name} CA"),
-        );
+        params
+            .distinguished_name
+            .push(DnType::CommonName, common_name);
         params.key_usages = vec![
             KeyUsagePurpose::KeyCertSign,
             KeyUsagePurpose::CrlSign,
@@ -291,28 +299,34 @@ pub fn node_id_of(cert_der: &[u8]) -> Option<Uuid> {
     Uuid::try_parse(cn.as_str().ok()?).ok()
 }
 
-/// 새 OVN 전용 TLS(새 키, CN 노드 id, OU [`OVN_CERT_OU`], 이름은 노드 인증서와 같다 — Orbivisor의 OVSDB 클라이언트가
-/// 중앙의 이름을 본다). OVS 사용자가 읽어도 노드로 가장할 수 없다([`node_id_of`]).
-pub fn ovn_tls(ca: &ClusterCa, node_tls: &NodeTls, node: Uuid) -> Result<NodeTls, PkiError> {
+/// 새 OVN 인증서와 키(PEM): `ca`(OVN CA — 옮기는 동안은 클러스터 CA)가 내고, CN은 노드 id, OU [`OVN_CERT_OU`], 이름은 노드
+/// 인증서와 같다(Orbivisor의 OVSDB 클라이언트가 중앙의 이름을 본다).
+pub fn ovn_cert(
+    ca: &ClusterCa,
+    node_cert_pem: &str,
+    node: Uuid,
+) -> Result<(String, String), PkiError> {
     let (key_pem, csr) = node_key_and_csr()?;
-    Ok(NodeTls {
-        ca_pem: node_tls.ca_pem.clone(),
-        cert_pem: ca.sign_ovn(&csr, node, &cert_names(&node_tls.cert_pem)?)?,
+    Ok((
+        ca.sign_ovn(&csr, node, &cert_names(node_cert_pem)?)?,
         key_pem,
-    })
+    ))
 }
 
-/// `have`가 이 노드의 쓸 만한 OVN 전용 TLS인지: CA가 노드 TLS의 CA와 같고, 인증서가 그 CA가 낸 OVN 전용(OU)이며 CN이
-/// `node`, 이름이 노드 인증서와 같고, [`OVN_RENEW_DAYS`]일 넘게 남았고, 키가 맞는다. 아니면(옛 판이 둔 노드 인증서
-/// 사본·CA 바뀜·이름 더함·곧 끝남) 새로 받는다.
-pub fn ovn_tls_fits(have: &NodeTls, node_tls: &NodeTls, node: Uuid) -> bool {
+/// `cert_pem`·`key_pem`이 이 노드의 쓸 만한 OVN 인증서인지: `issuer_pem`(CA)이 서명했고(서명 확인), OU [`OVN_CERT_OU`],
+/// CN `node`, 이름이 노드 인증서(`node_cert_pem`)와 같고, [`OVN_RENEW_DAYS`]일 넘게 남았고, 키가 맞는다. 아니면(옛 판이 둔
+/// 노드 인증서 사본·다른 CA·이름 더함·곧 끝남) 새로 받는다.
+pub fn ovn_cert_fits(
+    cert_pem: &str,
+    key_pem: &str,
+    issuer_pem: &str,
+    node_cert_pem: &str,
+    node: Uuid,
+) -> bool {
     let fits = || -> Option<bool> {
-        if have.ca_pem != node_tls.ca_pem {
-            return Some(false);
-        }
-        let der = first_cert(&have.cert_pem).ok()?;
+        let der = first_cert(cert_pem).ok()?;
         let (_, cert) = x509_parser::parse_x509_certificate(&der).ok()?;
-        let ca_der = first_cert(&have.ca_pem).ok()?;
+        let ca_der = first_cert(issuer_pem).ok()?;
         let (_, ca) = x509_parser::parse_x509_certificate(&ca_der).ok()?;
         let ovn = cert
             .subject()
@@ -321,16 +335,17 @@ pub fn ovn_tls_fits(have: &NodeTls, node_tls: &NodeTls, node: Uuid) -> bool {
         let cn = cert.subject().iter_common_name().next()?.as_str().ok()?;
         let left = cert.validity().not_after.timestamp()
             - time::OffsetDateTime::now_utc().unix_timestamp();
-        let mut want = cert_names(&node_tls.cert_pem).ok()?;
-        let mut names = cert_names(&have.cert_pem).ok()?;
+        let mut want = cert_names(node_cert_pem).ok()?;
+        let mut names = cert_names(cert_pem).ok()?;
         want.sort();
         names.sort();
         Some(
             ovn && cn == node.to_string()
                 && cert.issuer() == ca.subject()
+                && cert.verify_signature(Some(ca.public_key())).is_ok()
                 && left > OVN_RENEW_DAYS * 86400
                 && names == want
-                && crate::tls::check_pair(&have.cert_pem, &have.key_pem).is_ok(),
+                && crate::tls::check_pair(cert_pem, key_pem).is_ok(),
         )
     };
     fits().unwrap_or(false)
@@ -482,62 +497,106 @@ mod tests {
         assert!(allows_key_encipherment("not a cert").is_err());
     }
 
-    /// OVN 전용 인증서: CN은 노드 id지만 peer가 노드로 보지 않는다. 노드 인증서 사본·다른 CA·다른 노드·맞지 않는 키·
-    /// 이름이 달라진 것은 맞지 않아 새로 받는다.
+    /// OVN 인증서: OVN CA가 내고 CN은 노드 id(OU가 있어 peer가 노드로 보지도 않는다). 노드 인증서 사본·다른 CA(이름만 같은
+    /// CA 포함 — 서명 확인)·다른 노드·맞지 않는 키·이름이 달라진 것은 맞지 않아 새로 받는다.
     #[test]
-    fn ovn_cert_names_the_node_but_is_not_a_peer() {
+    fn ovn_cert_is_issued_by_the_ovn_ca() {
         let ca = ClusterCa::generate("prod").unwrap();
+        let ovn_ca = ClusterCa::generate_ovn("prod").unwrap();
         let node = Uuid::now_v7();
         let (key_pem, csr) = node_key_and_csr().unwrap();
-        let node_tls = NodeTls {
-            ca_pem: ca.cert_pem.clone(),
-            cert_pem: ca
-                .sign_node(&csr, node, &["node-a".into(), "10.0.0.5".into()])
-                .unwrap(),
-            key_pem,
-        };
-        let ovn = ovn_tls(&ca, &node_tls, node).unwrap();
-        assert_ne!(ovn.key_pem, node_tls.key_pem);
-        let der = first_cert(&ovn.cert_pem).unwrap();
+        let node_cert = ca
+            .sign_node(&csr, node, &["node-a".into(), "10.0.0.5".into()])
+            .unwrap();
+        let (cert, key) = ovn_cert(&ovn_ca, &node_cert, node).unwrap();
+        assert_ne!(key, key_pem);
+        let der = first_cert(&cert).unwrap();
         assert_eq!(node_id_of(&der), None);
-        let (_, cert) = x509_parser::parse_x509_certificate(&der).unwrap();
-        let cn = cert.subject().iter_common_name().next().unwrap();
+        let (_, parsed) = x509_parser::parse_x509_certificate(&der).unwrap();
+        let cn = parsed.subject().iter_common_name().next().unwrap();
         assert_eq!(cn.as_str().unwrap(), node.to_string());
-        assert_eq!(cert_names(&ovn.cert_pem).unwrap(), ["node-a", "10.0.0.5"]);
-        let eku = cert.extended_key_usage().unwrap().unwrap().value;
+        assert!(parsed.issuer().to_string().contains("OVN CA"));
+        assert_eq!(cert_names(&cert).unwrap(), ["node-a", "10.0.0.5"]);
+        let eku = parsed.extended_key_usage().unwrap().unwrap().value;
         assert!(eku.server_auth && eku.client_auth);
 
-        assert!(ovn_tls_fits(&ovn, &node_tls, node));
-        // 옛 판이 둔 노드 인증서 사본
-        assert!(!ovn_tls_fits(&node_tls, &node_tls, node));
-        assert!(!ovn_tls_fits(&ovn, &node_tls, Uuid::now_v7()));
-        let other = ClusterCa::generate("other").unwrap();
-        let foreign = NodeTls {
-            ca_pem: ca.cert_pem.clone(),
-            ..ovn_tls(&other, &node_tls, node).unwrap()
-        };
-        assert!(!ovn_tls_fits(&foreign, &node_tls, node));
-        let wrong_key = NodeTls {
-            key_pem: node_tls.key_pem.clone(),
-            ..ovn.clone()
-        };
-        assert!(!ovn_tls_fits(&wrong_key, &node_tls, node));
-        let renamed = NodeTls {
-            cert_pem: ca
-                .sign_node(
-                    &csr_for_key(&node_tls.key_pem).unwrap(),
-                    node,
-                    &["node-a".into(), "10.0.0.5".into(), "10.0.0.6".into()],
-                )
-                .unwrap(),
-            ..node_tls.clone()
-        };
-        assert!(!ovn_tls_fits(&ovn, &renamed, node));
-        let garbage = NodeTls {
-            cert_pem: "not a cert".into(),
-            ..ovn.clone()
-        };
-        assert!(!ovn_tls_fits(&garbage, &node_tls, node));
+        assert!(ovn_cert_fits(
+            &cert,
+            &key,
+            &ovn_ca.cert_pem,
+            &node_cert,
+            node
+        ));
+        // 다른 CA가 낸 것으로 보면 맞지 않는다(클러스터 CA, 이름이 같은 다른 OVN CA)
+        assert!(!ovn_cert_fits(&cert, &key, &ca.cert_pem, &node_cert, node));
+        let twin = ClusterCa::generate_ovn("prod").unwrap();
+        assert!(!ovn_cert_fits(
+            &cert,
+            &key,
+            &twin.cert_pem,
+            &node_cert,
+            node
+        ));
+        // 노드 인증서 사본, 다른 노드, 맞지 않는 키
+        assert!(!ovn_cert_fits(
+            &node_cert,
+            &key_pem,
+            &ca.cert_pem,
+            &node_cert,
+            node
+        ));
+        assert!(!ovn_cert_fits(
+            &cert,
+            &key,
+            &ovn_ca.cert_pem,
+            &node_cert,
+            Uuid::now_v7()
+        ));
+        assert!(!ovn_cert_fits(
+            &cert,
+            &key_pem,
+            &ovn_ca.cert_pem,
+            &node_cert,
+            node
+        ));
+        // 노드 인증서에 이름이 더해졌다
+        let renamed = ca
+            .sign_node(
+                &csr_for_key(&key_pem).unwrap(),
+                node,
+                &["node-a".into(), "10.0.0.5".into(), "10.0.0.6".into()],
+            )
+            .unwrap();
+        assert!(!ovn_cert_fits(
+            &cert,
+            &key,
+            &ovn_ca.cert_pem,
+            &renamed,
+            node
+        ));
+        assert!(!ovn_cert_fits(
+            "not a cert",
+            &key,
+            &ovn_ca.cert_pem,
+            &node_cert,
+            node
+        ));
+        // 옮기는 동안은 클러스터 CA가 낸 OVN 인증서도 쓴다.
+        let (old, old_key) = ovn_cert(&ca, &node_cert, node).unwrap();
+        assert!(ovn_cert_fits(
+            &old,
+            &old_key,
+            &ca.cert_pem,
+            &node_cert,
+            node
+        ));
+        assert!(!ovn_cert_fits(
+            &old,
+            &old_key,
+            &ovn_ca.cert_pem,
+            &node_cert,
+            node
+        ));
     }
 
     #[test]

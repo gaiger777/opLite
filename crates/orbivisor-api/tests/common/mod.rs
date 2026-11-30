@@ -664,6 +664,7 @@ pub async fn seed_cluster_info(cluster: &Cluster) {
         orbivisor_types::cluster::ClusterSpec {
             ca_cert_pem: ca.cert_pem,
             ca_key_pem: ca.key_pem,
+            ovn_ca: None,
         },
     );
     cluster.create(&info).await.unwrap();

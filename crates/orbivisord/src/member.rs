@@ -673,11 +673,12 @@ impl Member {
         let ceph = Arc::new(config.ceph.host());
         // SDN Task와 에이전트가 같은 단계들을 쓴다(계획 65). OVS 포트·chassis의 표시는 클러스터 태그다.
         let ovn = Arc::new(config.sdn.host(&config.data_dir, &tag));
-        // 리더 OvnSync는 노드 TLS(클러스터 CA mTLS)로 NB·SB에 붙는다. 붙을 때마다 파일을 읽어 다시 서명한 인증서를 쓴다.
+        // 리더 OvnSync는 붙을 때마다 노드 TLS와 OVN CA 옮기기 단계로 만든 TLS로 NB·SB에 붙는다(계획 79 리뷰 2).
         let ovn_sync_config = OvnSyncConfig::new(
             tag.clone(),
             OvnTransport::Tls {
                 pki: pki_dir(config),
+                cluster: cluster.clone(),
             },
         );
         let sdn_report = SdnReport::default();

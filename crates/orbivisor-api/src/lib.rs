@@ -133,7 +133,9 @@ pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
 pub use incoming::{IncomingConfig, IncomingMigrations};
 pub use janitor::{ClusterJanitor, ClusterJanitorConfig};
-pub use ovn_sync::{OvnSync, OvnSyncConfig, OvnSyncer, OvnTransport, SyncOutcome};
+pub use ovn_sync::{
+    OvnSync, OvnSyncConfig, OvnSyncer, OvnTransport, SyncOutcome, client_tls as ovn_client_tls,
+};
 pub use placement_board::{PlacementBoard, PlacementStatusSource};
 pub use power_fence::{FenceStatusSource, Fencer, PowerFence, PowerOff, power_off};
 pub use remotes::{RemotePoller, RemotePollerConfig};
@@ -142,8 +144,8 @@ pub use replication::{ReplicationScheduler, ReplicationSchedulerConfig};
 pub use schedule::{SnapshotScheduler, SnapshotSchedulerConfig};
 pub use state::AppState;
 pub use tasks::live_restore::request_cancel as request_live_restore_cancel;
-pub use tasks::sdn::ensure_ovn_tls;
 pub use tasks::sdn::update_sdn as update_sdn_status;
+pub use tasks::sdn::{ensure_ovn_ca, ensure_ovn_tls, remove_node_key_copy};
 pub use tasks::{TaskRunner, TaskRunnerConfig};
 pub use telemetry::{TelemetryConfig, TelemetryReporter};
 pub use updates::{AUTH_FILE, KEYRING, UpdateAgent, Updates, UpdatesConfig};

@@ -315,6 +315,7 @@ impl Keepers {
             ClusterSpec {
                 ca_cert_pem: "CERT".into(),
                 ca_key_pem: "KEY".into(),
+                ovn_ca: None,
             },
         );
         h.leader_cluster().create(&info).await.unwrap();

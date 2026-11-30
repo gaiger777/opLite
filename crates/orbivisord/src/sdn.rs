@@ -412,12 +412,21 @@ impl Agent {
             host.external_ids().await,
             Ok(Some(ids)) if ids.get(orbivisor_driver::ovn::TAG_KEY).map(String::as_str) == Some(host.tag())
         );
+        // OVN TLS(계획 79 리뷰 1·2): chassis·중앙이면 OVN CA 옮기기 단계까지 맞춘다(Task와는 프로세스 안 잠금으로 차례).
+        // 아니어도(SDN을 뗀 노드) 옛 판이 둔 노드 신원 키 사본은 지운다.
+        let mut ovn_tls = None;
         if configured || mine.is_some() {
             match orbivisor_api::ensure_ovn_tls(&self.cluster, host, self.node) {
-                Ok(true) => tracing::info!("updated the OVN TLS"),
-                Ok(false) => {}
+                Ok((changed, state)) => {
+                    if changed {
+                        tracing::info!(?state, "updated the OVN TLS");
+                    }
+                    ovn_tls = Some(state);
+                }
                 Err(e) => errors.push(format!("cannot write the OVN TLS: {e}")),
             }
+        } else if let Err(e) = orbivisor_api::remove_node_key_copy(host) {
+            errors.push(format!("cannot remove the old OVN TLS copy: {e}"));
         }
 
         let central = match mine {
@@ -568,6 +577,7 @@ impl Agent {
             ovs_version: Some(versions.ovs),
             encap_ip,
             central,
+            ovn_tls,
             error: (!errors.is_empty()).then(|| errors.join("; ")),
         }));
     }
@@ -981,7 +991,7 @@ mod tests {
     use orbivisor_driver::DriverError;
     use orbivisor_driver::ovn::{Cmd, CmdOutput, CommandRunner, FakeRunner, OvnOptions, OvnPaths};
     use orbivisor_types::resource::Resource;
-    use orbivisor_types::sdn::{SdnPhase, SdnStatus};
+    use orbivisor_types::sdn::{OvnTlsState, SdnPhase, SdnStatus};
 
     use super::*;
     use crate::bootstrap::tests::single_node;
@@ -1045,6 +1055,7 @@ mod tests {
             orbivisor_types::cluster::ClusterSpec {
                 ca_cert_pem: ca.cert_pem,
                 ca_key_pem: ca.key_pem,
+                ovn_ca: None,
             },
         );
         cluster.create(&info).await.unwrap();
@@ -1265,7 +1276,23 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_ne!(ovn.key_pem, pki.key_pem);
-        assert!(orbivisor_peer::pki::ovn_tls_fits(&ovn, &pki, node));
+        // OVN CA가 아직 없으면 클러스터 CA가 낸 OVN 인증서, 클러스터 CA만 믿음
+        assert!(orbivisor_peer::pki::ovn_cert_fits(
+            &ovn.cert_pem,
+            &ovn.key_pem,
+            &pki.ca_pem,
+            &pki.cert_pem,
+            node
+        ));
+        assert_eq!(ovn.ca_pem.trim(), pki.ca_pem.trim());
+        assert_eq!(
+            report.ovn_tls,
+            Some(OvnTlsState {
+                trusts_ovn_ca: false,
+                trusts_cluster_ca: true,
+                cert_from_ovn_ca: false,
+            })
+        );
 
         // 이 노드에서 중앙 Task가 돌면 단위를 건드리지 않는다.
         let sdn = s.cluster.get_by_name::<SdnSpec>(SDN_NAME).unwrap().unwrap();
@@ -2210,5 +2237,179 @@ mod tests {
             .await
             .unwrap();
         assert!(sdn_ready(&cluster, &name));
+    }
+
+    /// 다른 OVN 노드 하나를 둔 클러스터: 이 노드의 OVN 상태를 `state`로 알린다.
+    async fn other_reports(cluster: &Cluster, other: Uuid, state: Option<OvnTlsState>) {
+        let mut n = cluster.get::<NodeSpec>(other).unwrap().unwrap();
+        n.status.sdn = Some(NodeSdn {
+            ovn_version: Some("24.03.8".into()),
+            ovn_tls: state,
+            ..NodeSdn::default()
+        });
+        cluster
+            .update_status::<NodeSpec>(other, &n.status)
+            .await
+            .unwrap();
+    }
+
+    fn ca_of(cluster: &Cluster) -> orbivisor_types::cluster::ClusterSpec {
+        cluster
+            .list::<orbivisor_types::cluster::ClusterSpec>()
+            .unwrap()
+            .1
+            .remove(0)
+            .spec
+    }
+
+    /// 클러스터 CA로 돌던 OVN을 OVN CA로 끊김 없이 옮긴다: 두 CA 믿기 → 다른 노드가 믿으면 인증서 바꾸기 → 다른 노드도 바꾸면
+    /// 클러스터 CA 버리기. 새 OVN 노드가 나타나면 인증서는 그대로 두고 클러스터 CA를 다시 믿는다.
+    #[tokio::test]
+    async fn the_ovn_tls_moves_to_the_ovn_ca() {
+        let s = setup(false).await;
+        let node = s.agent.node;
+        let host = &*s.agent.host;
+        let pki = orbivisor_peer::pki::NodeTls::load(&s.root.join("pki"))
+            .unwrap()
+            .unwrap();
+        let other = add_node(&s.cluster, "n2", "10.0.0.2", true, None).await;
+        other_reports(
+            &s.cluster,
+            other,
+            Some(OvnTlsState {
+                trusts_ovn_ca: false,
+                trusts_cluster_ca: true,
+                cert_from_ovn_ca: false,
+            }),
+        )
+        .await;
+        // 옮기기 전(OVN CA 없음)
+        let (_, st) = orbivisor_api::ensure_ovn_tls(&s.cluster, host, node).unwrap();
+        assert!(!st.trusts_ovn_ca && st.trusts_cluster_ca && !st.cert_from_ovn_ca);
+        let before = host.read_tls().unwrap().unwrap();
+
+        // OVN CA가 생김(모든 노드가 기능을 알림): 두 CA를 믿고 인증서는 그대로
+        let nodes = s.cluster.list::<NodeSpec>().unwrap().1;
+        set_features(&s.cluster, other, orbivisor_types::node::FEATURES).await;
+        set_features(&s.cluster, node, orbivisor_types::node::FEATURES).await;
+        let nodes_now = s.cluster.list::<NodeSpec>().unwrap().1;
+        assert!(nodes.len() == nodes_now.len());
+        assert!(orbivisor_api::ensure_ovn_ca(&s.cluster, &nodes_now).await);
+        let spec = ca_of(&s.cluster);
+        let ovn_ca = spec.ovn_ca.clone().unwrap();
+        // set_features가 sdn 칸을 지웠을 수 있으니 다시 알린다.
+        other_reports(
+            &s.cluster,
+            other,
+            Some(OvnTlsState {
+                trusts_ovn_ca: false,
+                trusts_cluster_ca: true,
+                cert_from_ovn_ca: false,
+            }),
+        )
+        .await;
+        let (changed, st) = orbivisor_api::ensure_ovn_tls(&s.cluster, host, node).unwrap();
+        assert!(changed);
+        assert!(st.trusts_ovn_ca && st.trusts_cluster_ca && !st.cert_from_ovn_ca);
+        let both = host.read_tls().unwrap().unwrap();
+        assert!(both.ca_pem.contains(spec.ca_cert_pem.trim()));
+        assert!(both.ca_pem.contains(ovn_ca.cert_pem.trim()));
+        assert_eq!(
+            (&both.cert_pem, &both.key_pem),
+            (&before.cert_pem, &before.key_pem)
+        );
+
+        // 다른 노드가 OVN CA를 믿는다: OVN CA 인증서로
+        other_reports(
+            &s.cluster,
+            other,
+            Some(OvnTlsState {
+                trusts_ovn_ca: true,
+                trusts_cluster_ca: true,
+                cert_from_ovn_ca: false,
+            }),
+        )
+        .await;
+        let (_, st) = orbivisor_api::ensure_ovn_tls(&s.cluster, host, node).unwrap();
+        assert!(st.trusts_ovn_ca && st.trusts_cluster_ca && st.cert_from_ovn_ca);
+        let switched = host.read_tls().unwrap().unwrap();
+        assert!(orbivisor_peer::pki::ovn_cert_fits(
+            &switched.cert_pem,
+            &switched.key_pem,
+            &ovn_ca.cert_pem,
+            &pki.cert_pem,
+            node
+        ));
+        assert!(switched.ca_pem.contains(spec.ca_cert_pem.trim()));
+
+        // 다른 노드도 바꿨다: 클러스터 CA를 믿지 않는다(인증서는 그대로)
+        other_reports(
+            &s.cluster,
+            other,
+            Some(OvnTlsState {
+                trusts_ovn_ca: true,
+                trusts_cluster_ca: true,
+                cert_from_ovn_ca: true,
+            }),
+        )
+        .await;
+        let (_, st) = orbivisor_api::ensure_ovn_tls(&s.cluster, host, node).unwrap();
+        assert!(st.trusts_ovn_ca && !st.trusts_cluster_ca && st.cert_from_ovn_ca);
+        let done = host.read_tls().unwrap().unwrap();
+        assert!(!done.ca_pem.contains(spec.ca_cert_pem.trim()));
+        assert_eq!(done.ca_pem.trim(), ovn_ca.cert_pem.trim());
+        assert_eq!(done.key_pem, switched.key_pem);
+        // 같으면 다시 쓰지 않는다.
+        assert!(
+            !orbivisor_api::ensure_ovn_tls(&s.cluster, host, node)
+                .unwrap()
+                .0
+        );
+
+        // 새 OVN 노드(아직 알리지 않음): 인증서는 되돌리지 않고 클러스터 CA를 다시 믿는다.
+        let third = add_node(&s.cluster, "n3", "10.0.0.3", true, None).await;
+        other_reports(&s.cluster, third, None).await;
+        let (_, st) = orbivisor_api::ensure_ovn_tls(&s.cluster, host, node).unwrap();
+        assert!(st.trusts_ovn_ca && st.trusts_cluster_ca && st.cert_from_ovn_ca);
+        assert_eq!(host.read_tls().unwrap().unwrap().key_pem, switched.key_pem);
+
+        // Orbivisor의 OVSDB 클라이언트도 같은 규칙을 따른다(모두가 OVN CA를 믿기 전에는 노드 인증서).
+        assert!(orbivisor_api::ovn_client_tls(&s.cluster, &s.root.join("pki")).is_ok());
+    }
+
+    /// 계획 79 전 판이 둔 노드 신원 키 사본은 OVS 그룹을 거절하는 노드에서도, SDN을 뗀 노드에서도 지운다(리뷰 2 I2).
+    #[tokio::test]
+    async fn the_old_node_key_copy_is_removed_even_when_refused() {
+        let s = setup(false).await;
+        let pki = orbivisor_peer::pki::NodeTls::load(&s.root.join("pki"))
+            .unwrap()
+            .unwrap();
+        // SDN을 뗀 노드: 지우기만
+        pki.save(&s.root.join("etc")).unwrap();
+        assert!(orbivisor_api::remove_node_key_copy(&s.agent.host).unwrap());
+        assert!(!s.root.join("etc/node.key").exists());
+        assert!(!orbivisor_api::remove_node_key_copy(&s.agent.host).unwrap());
+
+        // RHEL에서 OVS가 공용 그룹으로 도는 노드: 사본을 지운 뒤 거절한다.
+        let paths = s.agent.host.paths().clone();
+        std::fs::write(
+            &paths.ovs_sysconfig,
+            "OVS_USER_ID=\"openvswitch:hugetlbfs\"\n",
+        )
+        .unwrap();
+        let rhel = OvnHost::new(
+            Arc::new(FakeRunner::new()),
+            paths,
+            OvnOptions {
+                any_os: true,
+                distro: orbivisor_driver::distro::Distro::Rhel,
+                ..OvnOptions::default()
+            },
+            TAG.into(),
+        );
+        pki.save(&s.root.join("etc")).unwrap();
+        let err = orbivisor_api::ensure_ovn_tls(&s.cluster, &rhel, s.agent.node).unwrap_err();
+        assert!(err.contains("hugetlbfs"), "{err}");
+        assert!(!s.root.join("etc/node.key").exists());
     }
 }

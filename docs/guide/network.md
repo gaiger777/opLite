@@ -301,12 +301,24 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
   0750·파일 0640이다(Debian은 root 0700·0600). 노드 SDN 에이전트가 이 권한도 맞춘다. OVS가 다른 그룹으로 돌면(DPDK 꾸러미의
   `openvswitch:hugetlbfs`처럼 다른 서비스와 함께 쓰는 그룹) 키를 열지 않고 오류로 알린다 — `OVS_USER_ID="openvswitch:openvswitch"`로
   바꾸고 openvswitch를 다시 켠다.
-- **OVN TLS는 노드 신원이 아니다.** `/etc/orbivisor/ovn/`의 `node.crt`·`node.key`는 클러스터 CA가 OVN 전용으로 낸 것(CN은 노드
-  id — SB 잠금의 chassis 이름, OU `orbivisor-ovn`)이고 노드 간 통신(peer)은 이 인증서를 받지 않는다. 그래서 OVS 사용자가 이
-  키를 읽어도 노드로 가장해 클러스터에 붙지 못한다. 계획 79 전의 판은 여기에 노드 인증서 사본을 두었다 — 올리면 SDN 에이전트가
-  1분 안에 OVN 전용으로 바꾼다(파일 이름·단위는 그대로, OVS·OVSDB가 바뀐 파일을 다시 읽는다). 만료 30일 전, CA가 바뀌거나 노드
-  인증서에 이름이 더해지면 새로 받는다. 남은 위험: 같은 CA를 믿는 QEMU 마이그레이션 TLS(`verify-peer`)는 클라이언트 인증서의
-  이름을 보지 않으므로, 이 키를 가진 쪽이 받는 중인 마이그레이션 포트에 붙을 수는 있다.
+- **OVN TLS는 노드 신원이 아니고 따로 된 CA를 쓴다(계획 79 리뷰 1·2).** `/etc/orbivisor/ovn/`의 `ca.crt`는 OVN이 믿는 CA 묶음,
+  `node.crt`·`node.key`는 이 노드의 OVN 인증서(CN은 노드 id — SB 잠금의 chassis 이름, OU `orbivisor-ovn`)다. 클러스터마다 **OVN 전용
+  CA**가 따로 있다(키는 클러스터 CA처럼 Raft에, 모든 노드가 기능 `ovn-ca`를 알리면 리더가 한 번 만든다 — `orbivisorctl cluster status`의
+  `ovn_ca_fingerprint`). OVN 인증서는 그 CA로만 내고 OVSDB·ovn-controller는 그 CA만 믿는다. 노드 간 통신·QEMU 마이그레이션·NBD는
+  클러스터 CA만 믿으므로, OVS 사용자가 읽는 OVN 키로는 그쪽에 붙지도, 그쪽 서버인 척하지도 못한다. Orbivisor 자신이 중앙에 붙을 때도
+  OVN CA로 그 자리에서 낸 인증서를 쓴다.
+- **클러스터 CA로 돌던 SDN의 옮기기.** 계획 79 전·리뷰 1 판의 OVN은 클러스터 CA 인증서를 쓴다. 판을 올리면 SDN 에이전트(1분마다)가
+  노드들이 서로 알린 단계(`node get`의 `status.sdn.ovn_tls`)를 보고 끊김 없이 옮긴다: ① OVN CA가 생기면 모든 노드가 두 CA를 함께 믿고,
+  ② OVN이 깔린 다른 노드가 모두 OVN CA를 믿는다고 알리면 OVN CA 인증서로 바꾸고, ③ 모두 바꿨다고 알리면 클러스터 CA를 믿지 않는다.
+  중앙과 chassis의 차례는 따로 없다 — 어느 단계에서도 양쪽이 서로를 믿는다. 알리지 않은 노드(꺼진 노드, 옛 판)가 있으면 그 자리에서
+  멈춘다(끊기는 쪽을 고르지 않는다). 새로 OVN을 까는 노드는 곧바로 OVN CA 인증서를 받고, 다른 노드는 그 노드가 알릴 때까지 클러스터
+  CA를 다시 믿는다. 옮기는 동안(②까지)은 클러스터 CA가 낸 OVN 인증서가 남아 있다 — 이것은 peer 서버가 OU로 거절하지만, 같은 CA를 믿는
+  QEMU·peer 클라이언트에는 구별되지 않으므로 옮기기가 끝나야(③) 분리가 완전하다. 파일은 임시 파일에 모드·그룹까지 맞춘 뒤 이름을 바꾸고
+  (CA 묶음 → 인증서 → 키), SDN Task와 에이전트는 한 프로세스 안 잠금으로 차례로 쓴다.
+- **옛 노드 키 사본.** 계획 79 전 판은 여기에 **노드 신원 키 사본**을 두었다. 에이전트는 SDN을 뗀 노드에서도, OVS 그룹을 거절하는
+  노드에서도(거절보다 먼저) 그 사본을 지운다. **RHEL 계열에서 계획 79 전 판으로 SDN을 썼다면** 그 키가 OVS 사용자(와 그 그룹 —
+  DPDK 꾸러미면 `hugetlbfs`)에게 열려 있었다. 노드 키를 새로 만드는 절차는 없으므로 그런 노드는 클러스터에서 빼고(`cluster
+  remove-node`) 데이터 디렉터리를 비운 뒤 다시 합류하는 것을 권한다.
 - **SELinux(enforcing).** 정책은 systemd가 `ovsdb-server`(`openvswitch_exec_t`)를 바로 띄우면 `openvswitch_t`로 옮기는데, 이
   영역은 6641~6645(`unreserved_port_t`)에 듣지 못하고 Orbivisor가 만든 DB(`/var/lib/orbivisor/ovn`, `var_lib_t`)를 쓰지
   못한다. 그래서 RHEL 계열의 `orbivisor-ovn-nb`·`-sb` 단위는 `ExecStart=/usr/bin/env /usr/sbin/ovsdb-server …`로 띄워 배포판

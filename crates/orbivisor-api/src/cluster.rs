@@ -168,6 +168,10 @@ pub struct ClusterView {
     pub name: String,
     /// 클러스터 CA 인증서의 지문. `orbivisorctl login --ca-fingerprint`에 쓴다.
     pub ca_fingerprint: String,
+    /// OVN 전용 CA 인증서의 지문(계획 79 리뷰 2). 모든 노드가 기능 `ovn-ca`를 알려 리더가 만들기 전에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub ovn_ca_fingerprint: Option<String>,
     pub leader: Option<Uuid>,
     /// 이 응답을 보낸 노드의 id. 볼륨 업로드처럼 받은 노드에서 처리하는 요청에 쓴다.
     pub node: Uuid,
@@ -225,6 +229,10 @@ pub async fn get_cluster(
     Ok(Json(ClusterView {
         name: info.name.clone(),
         ca_fingerprint: ca_fingerprint(&info)?,
+        ovn_ca_fingerprint: match &info.spec.ovn_ca {
+            Some(c) => Some(fingerprint(&c.cert_pem).map_err(ApiError::internal)?),
+            None => None,
+        },
         leader: members.leader.map(|id| id.0),
         node: state.node,
         members: list,

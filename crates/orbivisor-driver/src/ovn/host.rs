@@ -700,16 +700,35 @@ impl OvnHost {
         let group = self.etc_dir()?;
         let mode = if group.is_some() { 0o640 } else { 0o600 };
         let mut changed = false;
-        // 파일마다 바꾸므로 OVS가 그 사이에 읽으면 짝이 맞지 않는 키·인증서를 한 번 볼 수 있다 — 다음 읽기에서 맞는다.
+        // 파일마다 임시 파일에 모드·그룹까지 맞춘 뒤 이름을 바꾼다(OVS 사용자가 root 그룹인 새 파일을 읽다 실패하는 순간이 없다).
+        // CA 묶음 → 인증서 → 키 차례라 마지막 바뀜(키) 뒤에 OVS가 다시 읽으면 셋이 맞는다. 부르는 쪽(`ensure_ovn_tls`)이 한
+        // 프로세스 안에서 한 번에 하나만 쓰게 한다.
         for (content, to) in [
             (&tls.ca_pem, self.paths.tls_ca()),
             (&tls.cert_pem, self.paths.tls_cert()),
             (&tls.key_pem, self.paths.tls_key()),
         ] {
-            changed |= write_file(&to, content.as_bytes(), mode)?;
+            changed |= write_file_owned(&to, content.as_bytes(), mode, group)?;
             changed |= set_group(&to, group)?;
         }
         Ok(changed)
+    }
+
+    /// `{etc}`의 OVN TLS 세 파일을 지운다(계획 79 전 판이 둔 노드 신원 키 사본을 치울 때). 지운 것이 있으면 참
+    pub fn remove_tls(&self) -> Result<bool, OvnError> {
+        let mut removed = false;
+        for path in [
+            self.paths.tls_key(),
+            self.paths.tls_cert(),
+            self.paths.tls_ca(),
+        ] {
+            removed |= path.exists();
+            remove_file(&path)?;
+        }
+        if removed {
+            sync_dir(&self.paths.etc);
+        }
+        Ok(removed)
     }
 
     /// `{etc}`를 만들고 모드·그룹을 맞춘다(Debian 0700 root, RHEL 계열 0750 OVS 그룹). 그 그룹 id를 돌려준다.
@@ -2120,6 +2139,16 @@ fn only_renamed(old: &str, new: &str) -> bool {
 }
 
 fn write_file(path: &Path, content: &[u8], mode: u32) -> Result<bool, OvnError> {
+    write_file_owned(path, content, mode, None)
+}
+
+/// [`write_file`]과 같되 임시 파일의 그룹을 `group`으로 바꾼 뒤 이름을 바꾼다(None이면 그대로).
+fn write_file_owned(
+    path: &Path,
+    content: &[u8],
+    mode: u32,
+    group: Option<u32>,
+) -> Result<bool, OvnError> {
     if let Ok(meta) = std::fs::metadata(path)
         && meta.permissions().mode() & 0o7777 == mode
         && std::fs::read(path).is_ok_and(|old| old == content)
@@ -2138,6 +2167,9 @@ fn write_file(path: &Path, content: &[u8], mode: u32) -> Result<bool, OvnError> 
             .open(&tmp)?;
         // umask나 이미 있던 임시 파일과 상관없이 모드를 맞춘다.
         file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        if let Some(gid) = group {
+            std::os::unix::fs::fchown(&file, None, Some(gid))?;
+        }
         file.write_all(content)?;
         file.sync_all()?;
         std::fs::rename(&tmp, path)

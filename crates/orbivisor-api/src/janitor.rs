@@ -366,6 +366,8 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
     let Ok((nodes, tasks, snapshots, backups, sessions, users, catalogs)) = lists else {
         return;
     };
+    // OVN 전용 CA는 모든 노드가 알 때 리더가 한 번 만든다(계획 79 리뷰 2).
+    crate::tasks::sdn::ensure_ovn_ca(cluster, &nodes).await;
     let ids: BTreeSet<Uuid> = members
         .voters
         .keys()

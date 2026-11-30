@@ -16,12 +16,12 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::MirrorProgress;
 use orbivisor_driver::ovn::{Chassis, Db, KnownCids, OvnHost, OvnVersions, TlsFiles, major_minor};
-use orbivisor_peer::pki::{ClusterCa, NodeTls, ovn_tls, ovn_tls_fits};
+use orbivisor_peer::pki::{ClusterCa, NodeTls, ovn_cert, ovn_cert_fits};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::sdn::{
-    ChassisState, LOCKDOWN_RAFT_CUT, MAX_CENTRALS, SDN_NAME, Sdn, SdnCentral, SdnPhase, SdnSpec,
-    SdnStatus, central_address,
+    ChassisState, LOCKDOWN_RAFT_CUT, MAX_CENTRALS, OvnTlsState, SDN_NAME, Sdn, SdnCentral,
+    SdnPhase, SdnSpec, SdnStatus, central_address, ovn_tls_plan,
 };
 use orbivisor_types::task::{Task, TaskOp};
 use orbivisor_types::task_failure::{TaskFailure, code};
@@ -423,25 +423,106 @@ fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// 이 노드 `node`의 OVN 전용 TLS(`{etc}`)를 맞춘다(계획 79 리뷰 1). 있는 것이 쓸 만하면(`ovn_tls_fits`) 모드·그룹만
-/// 맞추고, 아니면 — 계획 79 앞의 판이 둔 노드 TLS 사본(노드 신원 키), CA가 바뀜, 노드 인증서에 이름을 더함, 곧 끝남 —
-/// 클러스터 CA로 새 키·인증서를 받아 쓴다. SDN 에이전트가 1분마다 부르므로 이미 깔린 노드도 저절로 바뀐다. 바꿨으면 참
-pub fn ensure_ovn_tls(cluster: &Cluster, host: &OvnHost, node: Uuid) -> Result<bool, String> {
+/// OVN 전용 CA가 없고 모든 노드가 기능 `ovn-ca`를 알리면 만든다(리더의 청소 틱이 부른다 — 옛 노드는 `ClusterSpec`의 새 칸을
+/// 풀지 못한다). 리비전 조건 쓰기라 둘이 함께 만들어도 하나만 남는다. 만들었으면 참
+pub async fn ensure_ovn_ca(cluster: &Cluster, nodes: &[Node]) -> bool {
+    if !orbivisor_types::node::all_have(nodes, orbivisor_types::node::OVN_CA) {
+        return false;
+    }
+    let Ok((_, infos)) = cluster.list::<ClusterSpec>() else {
+        return false;
+    };
+    let Some(info) = infos.into_iter().next() else {
+        return false;
+    };
+    if info.spec.ovn_ca.is_some() {
+        return false;
+    }
+    let ca = match ClusterCa::generate_ovn(&info.name) {
+        Ok(ca) => ca,
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot make the OVN CA");
+            return false;
+        }
+    };
+    let mut spec = info.spec.clone();
+    spec.ovn_ca = Some(orbivisor_types::cluster::OvnCa {
+        cert_pem: ca.cert_pem,
+        key_pem: ca.key_pem,
+    });
+    match cluster
+        .update_spec(info.id, Some(info.revision), info.labels.clone(), &spec)
+        .await
+    {
+        Ok(_) => {
+            tracing::info!("made the cluster's OVN CA");
+            true
+        }
+        Err(e) => {
+            tracing::info!(error = %e, "the OVN CA was not written (another writer?)");
+            false
+        }
+    }
+}
+
+/// `{etc}`에 계획 79 전 판이 둔 노드 신원 키 사본이 있으면 지운다(SDN을 뗀 노드처럼 [`ensure_ovn_tls`]를 부르지 않는 노드도
+/// 에이전트가 부른다). 지웠으면 참
+pub fn remove_node_key_copy(host: &OvnHost) -> Result<bool, String> {
+    let _one = OVN_TLS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(node_tls) = NodeTls::load(&host.paths().pki).map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    match host.read_tls().map_err(|e| e.to_string())? {
+        Some(h) if h.key_pem.trim() == node_tls.key_pem.trim() => {
+            host.remove_tls().map_err(|e| e.to_string())?;
+            tracing::warn!(
+                "removed the copy of the node identity key from the OVN TLS directory (an older build put it there)"
+            );
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// 한 프로세스 안에서 OVN TLS를 한 번에 하나만 맞춘다(SDN Task와 에이전트가 함께 새 키를 받아 짝이 어긋나지 않게).
+static OVN_TLS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// PEM 끝을 줄바꿈 하나로
+fn pem_line(pem: &str) -> String {
+    format!("{}\n", pem.trim_end())
+}
+
+/// 이 노드 `node`의 OVN TLS(`{etc}`의 `ca.crt` 믿는 CA 묶음·`node.crt`·`node.key`)를 맞추고 그 모양을 돌려준다(계획 79 리뷰
+/// 1·2). SDN Task와 SDN 에이전트(1분마다)가 부른다.
+/// 1. 계획 79 전 판이 둔 노드 신원 키 사본이면 먼저 지운다(그룹 거절보다 먼저 — 거절되는 노드에도 남지 않게).
+/// 2. RHEL은 OVS 그룹을 확인한다(공용 그룹이면 거절).
+/// 3. OVN CA로 옮기는 단계([`ovn_tls_plan`])를 다른 OVN 노드가 알린 상태(`NodeSdn.ovn_tls`)로 정해, 믿는 CA 묶음과 인증서를 낸
+///    CA를 고른다. 인증서가 쓸 만하면(그 CA가 서명, 이름·기한·키) 그대로, 아니면 새 키로 다시 받는다.
+///
+/// 바꾼 것이 있으면 참과 지금 모양
+pub fn ensure_ovn_tls(
+    cluster: &Cluster,
+    host: &OvnHost,
+    node: Uuid,
+) -> Result<(bool, OvnTlsState), String> {
+    let _one = OVN_TLS.lock().unwrap_or_else(|e| e.into_inner());
     let pki = &host.paths().pki;
     let node_tls = NodeTls::load(pki)
         .map_err(|e| format!("cannot read the node TLS in {}: {e}", pki.display()))?
         .ok_or_else(|| format!("the node TLS is missing in {}", pki.display()))?;
-    if let Some(have) = host.read_tls().map_err(|e| e.to_string())? {
-        let as_node = NodeTls {
-            ca_pem: have.ca_pem.clone(),
-            cert_pem: have.cert_pem.clone(),
-            key_pem: have.key_pem.clone(),
-        };
-        if ovn_tls_fits(&as_node, &node_tls, node) {
-            return host.write_tls(&have).map_err(|e| e.to_string());
-        }
+    let mut have = host.read_tls().map_err(|e| e.to_string())?;
+    let mut changed = false;
+    if have
+        .as_ref()
+        .is_some_and(|h| h.key_pem.trim() == node_tls.key_pem.trim())
+    {
+        host.remove_tls().map_err(|e| e.to_string())?;
+        tracing::warn!(
+            "removed the copy of the node identity key from the OVN TLS directory (an older build put it there)"
+        );
+        have = None;
+        changed = true;
     }
-    // 그룹을 먼저 본다(거절할 노드에 키를 만들어 두지 않는다).
     host.tls_group().map_err(|e| e.to_string())?;
     let info = cluster
         .list::<ClusterSpec>()
@@ -450,19 +531,81 @@ pub fn ensure_ovn_tls(cluster: &Cluster, host: &OvnHost, node: Uuid) -> Result<b
         .into_iter()
         .next()
         .ok_or("the cluster CA is not known yet")?;
-    let ca = ClusterCa {
-        cert_pem: info.spec.ca_cert_pem,
-        key_pem: info.spec.ca_key_pem,
+    let cluster_ca = ClusterCa {
+        cert_pem: info.spec.ca_cert_pem.clone(),
+        key_pem: info.spec.ca_key_pem.clone(),
     };
-    let tls = ovn_tls(&ca, &node_tls, node).map_err(|e| e.to_string())?;
-    host.write_tls(&TlsFiles {
-        ca_pem: tls.ca_pem,
-        cert_pem: tls.cert_pem,
-        key_pem: tls.key_pem,
-    })
-    .map_err(|e| e.to_string())?;
-    tracing::info!("issued this node's OVN TLS certificate (not the node identity)");
-    Ok(true)
+    let ovn_ca = info.spec.ovn_ca.as_ref().map(|c| ClusterCa {
+        cert_pem: c.cert_pem.clone(),
+        key_pem: c.key_pem.clone(),
+    });
+    // 지금 파일의 모양
+    let mine = have.as_ref().map(|h| OvnTlsState {
+        trusts_ovn_ca: ovn_ca
+            .as_ref()
+            .is_some_and(|c| h.ca_pem.contains(c.cert_pem.trim())),
+        trusts_cluster_ca: h.ca_pem.contains(cluster_ca.cert_pem.trim()),
+        cert_from_ovn_ca: ovn_ca.as_ref().is_some_and(|c| {
+            ovn_cert_fits(
+                &h.cert_pem,
+                &h.key_pem,
+                &c.cert_pem,
+                &node_tls.cert_pem,
+                node,
+            )
+        }),
+    });
+    let others: Vec<Option<OvnTlsState>> = cluster
+        .list::<NodeSpec>()
+        .map_err(|e| e.to_string())?
+        .1
+        .into_iter()
+        .filter(|n| n.id != node && !n.spec.witness)
+        .filter_map(|n| n.status.sdn)
+        .filter(|s| s.ovn_version.is_some())
+        .map(|s| s.ovn_tls)
+        .collect();
+    let want = ovn_tls_plan(ovn_ca.is_some(), mine, &others);
+    let mut bundle = String::new();
+    if want.trusts_cluster_ca {
+        bundle.push_str(&pem_line(&cluster_ca.cert_pem));
+    }
+    if let Some(c) = ovn_ca.as_ref().filter(|_| want.trusts_ovn_ca) {
+        bundle.push_str(&pem_line(&c.cert_pem));
+    }
+    let issuer = match &ovn_ca {
+        Some(c) if want.cert_from_ovn_ca => c,
+        _ => &cluster_ca,
+    };
+    let (cert_pem, key_pem) = match &have {
+        Some(h)
+            if ovn_cert_fits(
+                &h.cert_pem,
+                &h.key_pem,
+                &issuer.cert_pem,
+                &node_tls.cert_pem,
+                node,
+            ) =>
+        {
+            (h.cert_pem.clone(), h.key_pem.clone())
+        }
+        _ => {
+            let issued = ovn_cert(issuer, &node_tls.cert_pem, node).map_err(|e| e.to_string())?;
+            tracing::info!(
+                from_ovn_ca = want.cert_from_ovn_ca,
+                "issued this node's OVN TLS certificate (not the node identity)"
+            );
+            issued
+        }
+    };
+    changed |= host
+        .write_tls(&TlsFiles {
+            ca_pem: bundle,
+            cert_pem,
+            key_pem,
+        })
+        .map_err(|e| e.to_string())?;
+    Ok((changed, want))
 }
 
 /// 도는 SDN Task 하나
@@ -626,7 +769,20 @@ impl Run<'_> {
     /// `writing-tls`: OVN 전용 TLS([`ensure_ovn_tls`]). 중앙이면 배포판 중앙 단위도 끄고 가린다.
     async fn write_tls(&self, central: bool) -> Result<(), String> {
         self.stage("writing-tls").await;
-        ensure_ovn_tls(&self.ctx.cluster, self.host, self.me.id)?;
+        // 막 합류한 노드는 클러스터 정보가 아직 적용되지 않았을 수 있다 — 잠시 기다렸다 다시 본다.
+        let mut tries = 0;
+        loop {
+            match ensure_ovn_tls(&self.ctx.cluster, self.host, self.me.id) {
+                Err(e) if e.contains("not known yet") && tries < 15 => {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                other => {
+                    other?;
+                    break;
+                }
+            }
+        }
         if central {
             let units = self
                 .host

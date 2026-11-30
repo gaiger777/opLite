@@ -159,8 +159,8 @@ export interface paths {
         put?: never;
         /**
          * "기본 규칙에 알림 대상 붙이기"(계획 79 §2): 라벨 `orbivisor.io/default`가 붙은 규칙(기본 안전 규칙) 모두에 `targets`(1~16개)
-         *     가운데 아직 없는 것을 더한다. 더하면 16개가 넘는 규칙이 있으면 아무것도 바꾸지 않고 400이다. 이름을 바꾸거나 라벨을 뗀
-         *     규칙은 건드리지 않는다. admin만 쓰고 모든 노드가 `notifications`를 알아야 한다.
+         *     가운데 아직 없는 것을 더한다. 더하면 16개가 넘는 규칙이 있으면 아무것도 바꾸지 않고 400이다. 이름이 아니라 라벨로 고르므로
+         *     라벨을 뗀 규칙은 건드리지 않고, 사용자가 손으로 그 라벨을 단 규칙에도 붙는다. admin만 쓰고 모든 노드가 `notifications`를 알아야 한다.
          */
         post: operations["attach_default_targets"];
         delete?: never;
@@ -7414,6 +7414,8 @@ export interface components {
              * @description 이 응답을 보낸 노드의 id. 볼륨 업로드처럼 받은 노드에서 처리하는 요청에 쓴다.
              */
             node: string;
+            /** @description OVN 전용 CA 인증서의 지문(계획 79 리뷰 2). 모든 노드가 기능 `ovn-ca`를 알려 리더가 만들기 전에는 없다. */
+            ovn_ca_fingerprint?: string;
         };
         CodeRequest: {
             code: string;
@@ -14057,6 +14059,8 @@ export interface components {
             gateway?: boolean;
             /** @description 이 노드의 OVN 주소 허용 목록(nftables `inet opl_ovn_<태그>`, 계획 67 §10.3). 잠금이 꺼져 있으면 없다. */
             lockdown?: components["schemas"]["LockdownNodeState"];
+            /** @description 이 노드 OVN TLS(`/etc/orbivisor/ovn`)의 CA 옮기기 단계(계획 79 리뷰 2). OVN이 없거나 아직 쓰지 않았으면 없다. */
+            ovn_tls?: components["schemas"]["OvnTlsState"];
             /** @description `ovn-controller --version`의 판 */
             ovn_version?: string;
             /** @description `ovs-vsctl --version`의 판 */
@@ -14602,6 +14606,27 @@ export interface components {
             file_name: string;
             /** Format: int64 */
             size_bytes: number;
+        };
+        /**
+         * @description 노드 OVN TLS가 무엇을 믿고 무엇을 내미는지(`NodeSdn.ovn_tls`). 클러스터 CA로 돌던 OVN을 OVN 전용 CA로 끊김 없이 옮기는
+         *     단계를 노드들이 서로 보고 정한다([`ovn_tls_plan`]).
+         */
+        OvnTlsState: {
+            /**
+             * @description 내미는 인증서를 OVN CA가 냈다(아니면 클러스터 CA — 옮기기 전).
+             * @default false
+             */
+            cert_from_ovn_ca: boolean;
+            /**
+             * @description 믿는 CA 묶음에 클러스터 CA가 있다(옮기는 동안, 또는 OVN CA가 아직 없을 때).
+             * @default false
+             */
+            trusts_cluster_ca: boolean;
+            /**
+             * @description 믿는 CA 묶음(`ca.crt`)에 OVN CA가 있다.
+             * @default false
+             */
+            trusts_ovn_ca: boolean;
         };
         /** @description 올릴 수 있는 패키지 하나 */
         PackageUpdate: {

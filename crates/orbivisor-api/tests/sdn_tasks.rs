@@ -446,8 +446,12 @@ async fn init_sets_up_the_first_central_and_chassis() {
         .unwrap()
         .unwrap();
     assert_ne!(ovn.key_pem, node_tls.key_pem);
-    assert!(orbivisor_peer::pki::ovn_tls_fits(
-        &ovn, &node_tls, s.env.node
+    assert!(orbivisor_peer::pki::ovn_cert_fits(
+        &ovn.cert_pem,
+        &ovn.key_pem,
+        &node_tls.ca_pem,
+        &node_tls.cert_pem,
+        s.env.node
     ));
     assert_eq!(
         h.calls_of("systemctl disable"),

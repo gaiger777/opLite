@@ -476,8 +476,29 @@ async fn strangers_and_non_members_are_refused() {
         key_pem: api_key,
     });
     assert!(api.ping(nodes[0].id(), &nodes[0].addr, WAIT).await.is_err());
-    // 멤버의 OVN 전용 인증서(CN은 노드 id, OU orbivisor-ovn — RHEL에서 OVS 사용자가 읽는다)로도 피어가 되지 못한다.
-    let ovn = orbivisor_peer::pki::ovn_tls(&ca, &member, nodes[0].id().0).unwrap();
+    // OVN 인증서(CN은 노드 id — RHEL에서 OVS 사용자가 읽는다)로는 피어가 되지 못한다: OVN CA가 낸 것은 클러스터 CA가 믿지
+    // 않고(TLS에서 끊김), 옮기는 동안 클러스터 CA가 낸 것은 OU로 거절한다.
+    let ovn_ca = orbivisor_peer::pki::ClusterCa::generate_ovn("test").unwrap();
+    let (cert_pem, key_pem) =
+        orbivisor_peer::pki::ovn_cert(&ovn_ca, &member.cert_pem, nodes[0].id().0).unwrap();
+    let ovn = NodeTls {
+        ca_pem: ca.cert_pem.clone(),
+        cert_pem,
+        key_pem,
+    };
+    assert!(
+        Peers::new(&ovn)
+            .ping(nodes[0].id(), &nodes[0].addr, WAIT)
+            .await
+            .is_err()
+    );
+    let (cert_pem, key_pem) =
+        orbivisor_peer::pki::ovn_cert(&ca, &member.cert_pem, nodes[0].id().0).unwrap();
+    let ovn = NodeTls {
+        ca_pem: ca.cert_pem.clone(),
+        cert_pem,
+        key_pem,
+    };
     let err = Peers::new(&ovn)
         .ping(nodes[0].id(), &nodes[0].addr, WAIT)
         .await
@@ -2250,6 +2271,7 @@ async fn set_observers(leader: &Node, observers: &[(NodeId, String)]) {
                 ClusterSpec {
                     ca_cert_pem: String::new(),
                     ca_key_pem: String::new(),
+                    ovn_ca: None,
                 },
             );
             info.status = status;

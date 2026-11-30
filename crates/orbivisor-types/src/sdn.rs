@@ -484,6 +484,55 @@ pub struct NodeSdn {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>, default))]
     pub raft_peers: Vec<IpAddr>,
+    /// 이 노드 OVN TLS(`/etc/orbivisor/ovn`)의 CA 옮기기 단계(계획 79 리뷰 2). OVN이 없거나 아직 쓰지 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ovn_tls: Option<OvnTlsState>,
+}
+
+/// 노드 OVN TLS가 무엇을 믿고 무엇을 내미는지(`NodeSdn.ovn_tls`). 클러스터 CA로 돌던 OVN을 OVN 전용 CA로 끊김 없이 옮기는
+/// 단계를 노드들이 서로 보고 정한다([`ovn_tls_plan`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct OvnTlsState {
+    /// 믿는 CA 묶음(`ca.crt`)에 OVN CA가 있다.
+    pub trusts_ovn_ca: bool,
+    /// 믿는 CA 묶음에 클러스터 CA가 있다(옮기는 동안, 또는 OVN CA가 아직 없을 때).
+    pub trusts_cluster_ca: bool,
+    /// 내미는 인증서를 OVN CA가 냈다(아니면 클러스터 CA — 옮기기 전).
+    pub cert_from_ovn_ca: bool,
+}
+
+/// 이 노드 OVN TLS가 가야 할 모양(계획 79 리뷰 2 — OVN CA로 옮기기). `ovn_ca`는 OVN CA가 있는지, `others`는 OVN이 깔린 다른
+/// 노드들이 알린 상태(아직 알리지 않았으면 None)다.
+/// 1. OVN CA가 생기면 모두 두 CA를 함께 믿는다.
+/// 2. 다른 노드가 모두 OVN CA를 믿는다고 알리면 OVN CA가 낸 인증서로 바꾼다(그 전에는 상대가 받지 못한다).
+/// 3. 다른 노드가 모두 OVN CA 인증서로 바꿨다고 알리면 클러스터 CA를 믿지 않는다. 그 뒤로 클러스터 CA 인증서(노드 간 통신·
+///    QEMU가 믿는 것)로는 OVN에 붙지 못하고, OVN 키로는 클러스터 CA를 믿는 쪽에 붙지 못한다.
+///
+/// 알리지 않은 노드(옛 판, 꺼진 노드)는 옮기기를 멈춰 세운다 — 끊기지 않는 쪽을 고른다. 인증서 바꾸기는 되돌리지 않는다(`mine`이
+/// 이미 OVN CA 인증서면 그대로). 새로 OVN을 까는 노드는 다른 노드가 다 옮겼으면 곧바로 OVN CA 인증서를 받고, 그 노드가 알릴
+/// 때까지 다른 노드는 클러스터 CA를 다시 믿는다(믿음을 더하는 것이라 끊기지 않는다).
+pub fn ovn_tls_plan(
+    ovn_ca: bool,
+    mine: Option<OvnTlsState>,
+    others: &[Option<OvnTlsState>],
+) -> OvnTlsState {
+    if !ovn_ca {
+        return OvnTlsState {
+            trusts_ovn_ca: false,
+            trusts_cluster_ca: true,
+            cert_from_ovn_ca: false,
+        };
+    }
+    let all = |f: fn(&OvnTlsState) -> bool| others.iter().all(|o| o.as_ref().is_some_and(f));
+    let cert_from_ovn_ca = mine.is_some_and(|m| m.cert_from_ovn_ca) || all(|o| o.trusts_ovn_ca);
+    OvnTlsState {
+        trusts_ovn_ca: true,
+        trusts_cluster_ca: !(cert_from_ovn_ca && all(|o| o.cert_from_ovn_ca)),
+        cert_from_ovn_ca,
+    }
 }
 
 /// 노드의 OVN 주소 허용 목록 상태(`NodeSdn.lockdown`)
@@ -929,6 +978,63 @@ impl SdnView {
 
 #[cfg(test)]
 mod tests {
+    /// OVN CA로 옮기기: 두 CA 믿기 → 모두 믿으면 인증서 바꾸기 → 모두 바꾸면 클러스터 CA 버리기. 알리지 않은 노드는 멈춰 세우고,
+    /// 인증서 바꾸기는 되돌리지 않는다.
+    #[test]
+    fn ovn_tls_moves_to_the_ovn_ca_without_a_gap() {
+        let st = |t_ovn, t_cl, c_ovn| {
+            Some(OvnTlsState {
+                trusts_ovn_ca: t_ovn,
+                trusts_cluster_ca: t_cl,
+                cert_from_ovn_ca: c_ovn,
+            })
+        };
+        let start = st(false, true, false).unwrap();
+        // OVN CA 없음: 클러스터 CA만
+        assert_eq!(ovn_tls_plan(false, None, &[]), start);
+        assert_eq!(ovn_tls_plan(false, st(true, true, true), &[]), start);
+        // 1. CA가 생겼지만 다른 노드가 아직 믿지 않는다(또는 알리지 않았다)
+        let both = st(true, true, false).unwrap();
+        assert_eq!(ovn_tls_plan(true, None, &[st(false, true, false)]), both);
+        assert_eq!(ovn_tls_plan(true, None, &[None]), both);
+        // 2. 모두 믿는다: 인증서를 바꾸되 아직 클러스터 CA도 믿는다
+        let switched = st(true, true, true).unwrap();
+        assert_eq!(
+            ovn_tls_plan(
+                true,
+                Some(both),
+                &[st(true, true, false), st(true, true, true)]
+            ),
+            switched
+        );
+        // 3. 모두 바꿨다: 클러스터 CA를 버린다
+        let done = st(true, false, true).unwrap();
+        assert_eq!(
+            ovn_tls_plan(
+                true,
+                Some(switched),
+                &[st(true, true, true), st(true, false, true)]
+            ),
+            done
+        );
+        // 혼자인 노드(다른 OVN 노드 없음)는 곧바로 끝 모양
+        assert_eq!(ovn_tls_plan(true, None, &[]), done);
+        // 새 노드가 나타나면(아직 알리지 않음) 다른 노드는 인증서를 되돌리지 않고 클러스터 CA만 다시 믿는다.
+        assert_eq!(
+            ovn_tls_plan(true, Some(done), &[st(true, false, true), None]),
+            switched
+        );
+        // 새 노드 자신은 다른 노드가 모두 OVN CA를 믿으면 곧바로 OVN CA 인증서(모두 바꿨으면 클러스터 CA도 버린다)
+        assert_eq!(
+            ovn_tls_plan(true, None, &[st(true, false, true), st(true, true, false)]),
+            switched
+        );
+        assert_eq!(
+            ovn_tls_plan(true, None, &[st(true, false, true), st(true, true, true)]),
+            done
+        );
+    }
+
     use super::*;
     use crate::node::{NodeSpec, NodeStatus};
     use serde_json::json;
@@ -1025,10 +1131,16 @@ mod tests {
                 sb: RaftRole::Follower,
                 northd_active: true,
             }),
+            ovn_tls: Some(OvnTlsState {
+                trusts_ovn_ca: true,
+                trusts_cluster_ca: false,
+                cert_from_ovn_ca: true,
+            }),
             error: None,
         };
         let json = serde_json::to_value(&full).unwrap();
         assert_eq!(json["central"]["nb"], "leader");
+        assert_eq!(json["ovn_tls"]["cert_from_ovn_ca"], true);
         assert_eq!(serde_json::from_value::<NodeSdn>(json).unwrap(), full);
         // 뒤 버전이 더한 값은 모름으로 읽는다(노드 상태 전체를 못 읽게 되지 않게).
         let later: NodeSdn = serde_json::from_value(json!({

@@ -253,8 +253,10 @@ fn nb_endpoint(ip: &str) -> Endpoint {
     }
 }
 
-fn client_tls(d: &Daemon) -> Transport {
-    Transport::Tls(OvsdbTls::from_dir(&d.data_dir().join("pki")).unwrap())
+/// 이 노드의 OVN TLS(`/etc/orbivisor/ovn` — CA 묶음과 OVN 인증서)로 붙는다. 노드 인증서(클러스터 CA)는 OVN CA로 옮긴 뒤
+/// 중앙이 받지 않는다(계획 79 리뷰 2).
+fn client_tls(_d: &Daemon) -> Transport {
+    Transport::Tls(OvsdbTls::from_dir(std::path::Path::new("/etc/orbivisor/ovn")).unwrap())
 }
 
 /// NB 리더(127.0.0.1)의 우리 행
@@ -383,7 +385,30 @@ async fn orbivisord_sets_up_ovn() {
     assert_eq!(mode("/etc/orbivisor/ovn"), 0o700);
     assert_eq!(mode("/etc/orbivisor/ovn/node.key"), 0o600);
 
-    // 클러스터 CA mTLS: 노드 인증서만 붙는다.
+    // OVN TLS: 이 노드의 OVN 인증서만 붙는다. 혼자인 노드는 OVN CA가 생기면(리더의 청소 틱) 곧바로 OVN CA로만 옮기고, 그 뒤
+    // 노드 신원 인증서(클러스터 CA)로는 붙지 못한다.
+    let pki = d.data_dir().join("pki");
+    let identity = (
+        pki.join("node.key").display().to_string(),
+        pki.join("node.crt").display().to_string(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(150);
+    while ovsdb_client(
+        Some((
+            identity.0.as_str(),
+            identity.1.as_str(),
+            "/etc/orbivisor/ovn/ca.crt",
+        )),
+        "ssl:127.0.0.1:6641",
+    )
+    .0
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the OVN central still accepts the node identity certificate"
+        );
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
     let node_tls = (
         "/etc/orbivisor/ovn/node.key",
         "/etc/orbivisor/ovn/node.crt",

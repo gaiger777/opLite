@@ -350,6 +350,7 @@ async fn seed(
             ClusterSpec {
                 ca_cert_pem: ca.cert_pem.clone(),
                 ca_key_pem: ca.key_pem.clone(),
+                ovn_ca: None,
             },
         ))
         .await?;

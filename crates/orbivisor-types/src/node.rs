@@ -494,6 +494,7 @@ pub const FEATURES: &[&str] = &[
     STORE_RECOVER,
     BACKUP_SUSPICION,
     ALERT_SAFETY,
+    OVN_CA,
 ];
 
 /// 운영자 대시보드(계획 75): `GET /topology/physical`·`GET /capacity`, `NodeInterface`의 `mtu`·`parent`·`vlan_id`·
@@ -531,6 +532,10 @@ pub const BACKUP_SUSPICION: &str = "backup-suspicion";
 /// 한 번 — 설정 `status.alerts.defaults_installed`). 옛 노드는 대상 없는 규칙을 고치지 못하고(검증 1~16) 새 조건을 풀지
 /// 못하므로 모든 노드가 알릴 때만 받고 깐다.
 pub const ALERT_SAFETY: &str = "alert-safety";
+
+/// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
+/// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
+pub const OVN_CA: &str = "ovn-ca";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1216,7 +1221,8 @@ mod tests {
                 "backup-locks",
                 "store-recover",
                 "backup-suspicion",
-                "alert-safety"
+                "alert-safety",
+                "ovn-ca"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1435,7 +1441,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&ALERT_SAFETY));
+        assert_eq!(FEATURES.last(), Some(&OVN_CA));
     }
 
     /// 계획 77-8: 조각 업로드를 알린다.

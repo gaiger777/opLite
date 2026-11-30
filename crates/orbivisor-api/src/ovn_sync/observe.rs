@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orbivisor_cluster::Cluster;
-use orbivisor_driver::ovn::{NB_DB, OvsdbClient, OvsdbError, SB_DB, Transport};
+use orbivisor_driver::ovn::{NB_DB, OvsdbClient, OvsdbError, SB_DB};
 use orbivisor_types::alert::sdn::{MonitorObservation, SdnObservations};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::sdn::{SDN_NAME, SdnPhase, SdnSpec};
@@ -64,12 +64,7 @@ impl Observer {
                 Err(e) => tracing::debug!(error = %e, "reconnecting the SDN observer"),
             }
         }
-        let transport = match &self.config.transport {
-            super::OvnTransport::Tcp => Transport::Tcp,
-            super::OvnTransport::Tls { pki } => {
-                Transport::Tls(orbivisor_driver::ovn::OvsdbTls::from_dir(pki)?)
-            }
-        };
+        let transport = self.config.transport.transport()?;
         let endpoints = OvnSyncer::endpoints(centrals, port, prefer);
         OvsdbClient::connect_any(&transport, &endpoints, db, false, self.timeout()).await
     }

@@ -31,6 +31,7 @@ mod observe;
 pub mod qos;
 
 use std::collections::HashMap;
+use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -87,12 +88,85 @@ impl Observations {
 }
 
 /// OVN에 붙는 방법
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum OvnTransport {
-    /// 노드 TLS 디렉터리(`{data_dir}/pki`)의 클러스터 CA mTLS. 붙을 때마다 읽는다(다시 서명한 인증서를 곧바로 씀).
-    Tls { pki: PathBuf },
+    /// mTLS. 붙을 때마다 [`client_tls`]로 만든다: 노드 TLS(`{data_dir}/pki`)와 클러스터 정보(OVN CA, 노드들이 알린 OVN CA 옮기기
+    /// 단계)를 읽는다.
+    Tls {
+        pki: PathBuf,
+        cluster: Arc<orbivisor_cluster::Cluster>,
+    },
     /// 평문 TCP(시험의 가짜 서버만)
     Tcp,
+}
+
+impl fmt::Debug for OvnTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tls { pki, .. } => f
+                .debug_struct("Tls")
+                .field("pki", pki)
+                .finish_non_exhaustive(),
+            Self::Tcp => f.write_str("Tcp"),
+        }
+    }
+}
+
+impl OvnTransport {
+    pub(crate) fn transport(&self) -> Result<Transport, OvsdbError> {
+        Ok(match self {
+            Self::Tcp => Transport::Tcp,
+            Self::Tls { pki, cluster } => Transport::Tls(client_tls(cluster, pki)?),
+        })
+    }
+}
+
+/// Orbivisor가 중앙 OVSDB에 붙는 TLS(계획 79 리뷰 2). 서버 인증서는 클러스터 CA와 OVN CA(있으면)를 함께 믿고 본다(옮기는 동안
+/// 중앙마다 다르다). 내미는 인증서는 OVN이 깔린 노드가 모두 OVN CA를 믿는다고 알리면 OVN CA로 그 자리에서 낸 것(CN 노드 id,
+/// 메모리에만), 아니면 노드 인증서다(옮기기 끝에는 중앙이 클러스터 CA를 믿지 않는다).
+pub fn client_tls(
+    cluster: &orbivisor_cluster::Cluster,
+    pki: &std::path::Path,
+) -> Result<OvsdbTls, OvsdbError> {
+    use orbivisor_types::cluster::ClusterSpec;
+    use orbivisor_types::node::NodeSpec;
+    let tls_err = |e: &dyn fmt::Display| OvsdbError::Tls(e.to_string());
+    let node_tls = orbivisor_peer::pki::NodeTls::load(pki)
+        .map_err(|e| tls_err(&e))?
+        .ok_or_else(|| OvsdbError::Tls(format!("no node TLS in {}", pki.display())))?;
+    let info = cluster
+        .list::<ClusterSpec>()
+        .map_err(|e| tls_err(&e))?
+        .1
+        .into_iter()
+        .next();
+    let Some(ovn) = info.and_then(|i| i.spec.ovn_ca) else {
+        return OvsdbTls::from_pem(&node_tls.ca_pem, &node_tls.cert_pem, &node_tls.key_pem);
+    };
+    let roots = format!(
+        "{}\n{}\n",
+        node_tls.ca_pem.trim_end(),
+        ovn.cert_pem.trim_end()
+    );
+    let all_trust = cluster
+        .list::<NodeSpec>()
+        .map_err(|e| tls_err(&e))?
+        .1
+        .into_iter()
+        .filter(|n| !n.spec.witness)
+        .filter_map(|n| n.status.sdn)
+        .filter(|s| s.ovn_version.is_some())
+        .all(|s| s.ovn_tls.is_some_and(|t| t.trusts_ovn_ca));
+    if !all_trust {
+        return OvsdbTls::from_pem(&roots, &node_tls.cert_pem, &node_tls.key_pem);
+    }
+    let ca = orbivisor_peer::pki::ClusterCa {
+        cert_pem: ovn.cert_pem,
+        key_pem: ovn.key_pem,
+    };
+    let (cert, key) = orbivisor_peer::pki::ovn_cert(&ca, &node_tls.cert_pem, cluster.id().0)
+        .map_err(|e| tls_err(&e))?;
+    OvsdbTls::from_pem(&roots, &cert, &key)
 }
 
 #[derive(Debug, Clone)]
@@ -348,10 +422,7 @@ impl OvnSyncer {
     }
 
     fn transport(&self) -> Result<Transport, OvsdbError> {
-        Ok(match &self.config.transport {
-            OvnTransport::Tcp => Transport::Tcp,
-            OvnTransport::Tls { pki } => Transport::Tls(OvsdbTls::from_dir(pki)?),
-        })
+        self.config.transport.transport()
     }
 
     /// 중앙들의 `port` 주소. 서버 인증서는 중앙 주소 IP나 노드 주소의 호스트 이름 가운데 하나에 맞으면 된다.
@@ -874,10 +945,7 @@ pub(crate) async fn read_ports(
     config: &OvnSyncConfig,
     centrals: &[(std::net::IpAddr, Option<String>)],
 ) -> Result<std::collections::BTreeMap<String, PortState>, OvsdbError> {
-    let transport = match &config.transport {
-        OvnTransport::Tcp => Transport::Tcp,
-        OvnTransport::Tls { pki } => Transport::Tls(OvsdbTls::from_dir(pki)?),
-    };
+    let transport = config.transport.transport()?;
     let nb = OvsdbClient::connect_any(
         &transport,
         &OvnSyncer::endpoints(centrals, config.nb_port, None),
@@ -927,10 +995,7 @@ pub(crate) async fn read_hosting(
     centrals: &[(std::net::IpAddr, Option<String>)],
     router: Option<uuid::Uuid>,
 ) -> Result<std::collections::BTreeMap<uuid::Uuid, String>, OvsdbError> {
-    let transport = match &config.transport {
-        OvnTransport::Tcp => Transport::Tcp,
-        OvnTransport::Tls { pki } => Transport::Tls(OvsdbTls::from_dir(pki)?),
-    };
+    let transport = config.transport.transport()?;
     let client = OvsdbClient::connect_any(
         &transport,
         &OvnSyncer::endpoints(centrals, config.nb_port, None),
@@ -964,10 +1029,7 @@ pub(crate) async fn read_monitors(
     config: &OvnSyncConfig,
     centrals: &[(std::net::IpAddr, Option<String>)],
 ) -> Result<Vec<MonitorState>, OvsdbError> {
-    let transport = match &config.transport {
-        OvnTransport::Tcp => Transport::Tcp,
-        OvnTransport::Tls { pki } => Transport::Tls(OvsdbTls::from_dir(pki)?),
-    };
+    let transport = config.transport.transport()?;
     let sb = OvsdbClient::connect_any(
         &transport,
         &OvnSyncer::endpoints(centrals, config.sb_port, None),
