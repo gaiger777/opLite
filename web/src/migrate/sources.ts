@@ -43,8 +43,9 @@ export interface MigrateSource {
 }
 
 /**
- * 마법사가 만든 리소스(디스크 이미지로 만든 VM, 다른 클러스터에서 옮기는 복구 계획)에 붙이는 레이블. 값은 원본 id다. 서버에는
- * 따로 기록이 없으므로 이전·가져오기 목록이 이 레이블로 그 줄을 찾는다(계획 80 리뷰 1).
+ * 마법사가 만든 리소스(디스크 이미지로 만든 VM — 값 `disk_image`, 다른 클러스터에서 옮기는 복구 계획 — `orbivisor`)에 서버가
+ * 다는 레이블(서버 `MIGRATED_FROM_LABEL`). 만들기 요청의 `?migrated_from=`로 서버에 알리고, 사용자는 붙이거나 지울 수 없다
+ * (리뷰 2). 이전·가져오기 목록이 이 레이블로 그 줄을 찾는다.
  */
 export const MIGRATED_FROM_LABEL = "orbivisor.io/migrated-from";
 

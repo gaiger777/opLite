@@ -22,7 +22,7 @@ import { sourceText } from "@/imports/imports";
 import { ImportedVm, ImportError, ImportPhaseBadge } from "@/imports/parts";
 import { useCreateParam } from "@/lib/createParam";
 import { formatTime, uuidTime } from "@/lib/format";
-import { type RecoveryPlan, usePlans } from "@/dr/api";
+import { type RecoveryPlan, usePlanRuns, usePlans } from "@/dr/api";
 import { MIGRATED_FROM_LABEL, type SourceId, sourceOf } from "@/migrate/sources";
 import { type Migration, useMigrations, useSources } from "@/vmware/api";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
@@ -54,6 +54,39 @@ function SourceCell({ id, label, detail }: { id: SourceId; label: string; detail
         )}
       </span>
     </span>
+  );
+}
+
+/**
+ * 다른 클러스터 계획 줄의 상태: 실제 실행(계획된 이전·장애 조치 — 시험은 빼고 가장 최근 것)으로. 실행이 없으면 "계획됨".
+ */
+function PlanMoveState({ plan }: { plan: RecoveryPlan }) {
+  const { t } = useTranslation();
+  const runs = usePlanRuns(plan.name);
+  const last = (runs.data ?? [])
+    .filter((r) => r.spec.kind !== "test" && r.spec.kind !== "cleanup")
+    .map((r) => r.status.state)[0];
+  if (plan.status.run && (!last || last === "running")) {
+    return (
+      <StatusChip tone="info" busy>
+        {t("migrations.list.remote.running")}
+      </StatusChip>
+    );
+  }
+  if (!last) {
+    return <StatusChip tone="neutral">{t("migrations.list.remote.planned")}</StatusChip>;
+  }
+  const tone = {
+    running: "info",
+    succeeded: "success",
+    partial: "warning",
+    failed: "danger",
+    cancelled: "neutral",
+  } as const;
+  return (
+    <StatusChip tone={tone[last]} busy={last === "running"}>
+      {t(`migrations.list.remote.${last}`)}
+    </StatusChip>
   );
 }
 
@@ -94,7 +127,7 @@ export function MigrationsPage() {
       imp,
     })),
     ...(vms.data ?? [])
-      .filter((vm) => vm.labels?.[MIGRATED_FROM_LABEL] === "disk")
+      .filter((vm) => vm.labels?.[MIGRATED_FROM_LABEL] === "disk_image")
       .map((vm) => ({ kind: "disk" as const, id: vm.id, name: vm.name, vm })),
     ...(plans.data ?? [])
       .filter((plan) => plan.labels?.[MIGRATED_FROM_LABEL] === "orbivisor")
@@ -238,15 +271,7 @@ export function MigrationsPage() {
                         {row.plan.spec.groups.reduce((n, g) => n + g.vms.length, 0)}
                       </TableCell>
                       <TableCell>
-                        {row.plan.status.run ? (
-                          <StatusChip tone="info" busy>
-                            {t("migrations.list.remote.running")}
-                          </StatusChip>
-                        ) : (
-                          <StatusChip tone="neutral">
-                            {t("migrations.list.remote.planned")}
-                          </StatusChip>
-                        )}
+                        <PlanMoveState plan={row.plan} />
                       </TableCell>
                       <TableCell>{formatTime(uuidTime(row.id), i18n.language)}</TableCell>
                     </TableRow>

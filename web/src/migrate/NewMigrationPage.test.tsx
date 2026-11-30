@@ -229,9 +229,11 @@ it("makes a VM from an uploaded disk image with filled-in settings", async () =>
   const user = userEvent.setup();
   setup();
   let body: unknown = null;
+  let from: string | null = null;
   server.use(
     http.post(apiUrl("/vms"), async ({ request }) => {
       body = await request.json();
+      from = new URL(request.url).searchParams.get("migrated_from");
       return HttpResponse.json(vm("web-disk", "running"), { status: 201 });
     }),
   );
@@ -258,10 +260,10 @@ it("makes a VM from an uploaded disk image with filled-in settings", async () =>
   expect(current()).toHaveTextContent("Confirm");
   await user.click(screen.getByRole("button", { name: /^Create VM/ }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/vms/web-disk"));
+  // 이전 출처 레이블은 서버가 단다 — 웹은 질의로 알린다(리뷰 2 중요 4)
+  expect(from).toBe("disk_image");
   expect(body).toMatchObject({
     name: "web-disk",
-    // 이전·가져오기 목록이 이 레이블로 찾는다
-    labels: { "orbivisor.io/migrated-from": "disk" },
     spec: {
       cpu: { sockets: 1, cores: 2 },
       memory_mib: 4096,
@@ -277,12 +279,14 @@ it("makes a recovery plan for VMs of another Orbivisor cluster", async () => {
   const user = userEvent.setup();
   setup();
   let body: unknown = null;
+  let from: string | null = null;
   server.use(
     http.get(apiUrl("/remotes/dr/api/vms"), () =>
       HttpResponse.json({ revision: 1, items: [vm("web", "running"), vm("db", "stopped")] }),
     ),
     http.post(apiUrl("/dr-plans"), async ({ request }) => {
       body = await request.json();
+      from = new URL(request.url).searchParams.get("migrated_from");
       return HttpResponse.json({ name: "dr-move" }, { status: 201 });
     }),
   );
@@ -304,9 +308,9 @@ it("makes a recovery plan for VMs of another Orbivisor cluster", async () => {
   await user.click(screen.getByRole("button", { name: /^Next: Confirm/ }));
   await user.click(screen.getByRole("button", { name: /^Create recovery plan/ }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/dr-plans/dr-move"));
+  expect(from).toBe("orbivisor");
   expect(body).toMatchObject({
     name: "dr-move",
-    labels: { "orbivisor.io/migrated-from": "orbivisor" },
     spec: { source: "dr", pool: "fast", groups: [{ vms: [{ vm: "web" }] }] },
   });
 });

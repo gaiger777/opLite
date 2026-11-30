@@ -7,6 +7,15 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { esxiImport, NODE, vm, vmImport } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { plan } from "@/test/dr";
+
+/** 계획 실행 하나(시작 시각 `at`) */
+const run = (id: string, kind: string, state: string, at: number) => ({
+  id: `019a0f3c-0000-7000-8000-${id.padStart(12, "0")}`,
+  name: id,
+  revision: 1,
+  spec: { plan: "p", plan_name: "prod-move", kind, plan_spec: plan().spec, max_parallel: 1 },
+  status: { state, started_at: at, steps: [] },
+});
 import { apiUrl, server } from "@/test/server";
 import { migration, vmwareSource } from "@/test/vmware";
 
@@ -146,17 +155,27 @@ it("lists VMs made from disk images and plans moving VMs from another cluster (r
   const user = userEvent.setup();
   const fromDisk = {
     ...vm("disk-vm", "running"),
-    labels: { "orbivisor.io/migrated-from": "disk" },
+    labels: { "orbivisor.io/migrated-from": "disk_image" },
   };
   mockLists({ "vm-import": [], vm: [web, fromDisk], node: [NODE] });
   server.use(
     http.get(apiUrl("/vmware-migrations"), () => HttpResponse.json({ revision: 1, items: [] })),
     http.get(apiUrl("/vmware-sources"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.get(apiUrl("/dr-plans/:key/runs"), () =>
+      HttpResponse.json({
+        revision: 1,
+        items: [run("t1", "test", "failed", 300), run("m1", "failover_planned", "succeeded", 200)],
+      }),
+    ),
     http.get(apiUrl("/dr-plans"), () =>
       HttpResponse.json({
         revision: 1,
         items: [
-          { ...plan("prod-move"), labels: { "orbivisor.io/migrated-from": "orbivisor" } },
+          {
+            ...plan("prod-move"),
+            labels: { "orbivisor.io/migrated-from": "orbivisor" },
+            status: { ...plan("prod-move").status, run: undefined },
+          },
           // 마법사가 만들지 않은 복구 계획은 넣지 않는다
           { ...plan("web-tier"), id: "019a0f3c-0000-7000-8000-0000000000ff" },
         ],
@@ -171,6 +190,8 @@ it("lists VMs made from disk images and plans moving VMs from another cluster (r
     "/dr-plans/prod-move",
   );
   expect(remote).toHaveTextContent("Another Orbivisor cluster");
+  // 상태는 실제 실행으로: 계획된 이전이 끝났으면 "옮김 끝"(시험 실행은 세지 않음)
+  expect(await within(remote).findByText("Moved")).toBeInTheDocument();
   const disk = within(table).getByText("disk-vm").closest("tr")!;
   expect(disk).toHaveTextContent("Disk image");
   expect(names(table).sort()).toEqual(["disk-vm", "prod-move"]);

@@ -131,7 +131,11 @@
       "noneHere": "이 종류는 없습니다.",
       "remote": {
         "running": "옮기는 중",
-        "planned": "계획됨"
+        "planned": "계획됨",
+        "succeeded": "옮김 끝",
+        "partial": "일부 실패",
+        "failed": "실패",
+        "cancelled": "취소됨"
       }
     },
     "ova": {

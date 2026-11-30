@@ -131,7 +131,11 @@
       "noneHere": "Nothing of this kind.",
       "remote": {
         "running": "Moving",
-        "planned": "Planned"
+        "planned": "Planned",
+        "succeeded": "Moved",
+        "partial": "Partly failed",
+        "failed": "Failed",
+        "cancelled": "Cancelled"
       }
     },
     "ova": {

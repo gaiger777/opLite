@@ -25242,7 +25242,10 @@ export interface operations {
     };
     create_plan: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 새 이전 마법사가 만든 것: VM은 `disk_image`, 복구 계획은 `orbivisor` */
+                migrated_from?: "disk_image" | "orbivisor";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -31855,7 +31858,10 @@ export interface operations {
     };
     create_vm: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 새 이전 마법사가 만든 것: VM은 `disk_image`, 복구 계획은 `orbivisor` */
+                migrated_from?: "disk_image" | "orbivisor";
+            };
             header?: never;
             path?: never;
             cookie?: never;

@@ -14,7 +14,6 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { formatBytes } from "@/lib/format";
 import type { FlowProps } from "@/migrate/flow";
-import { MIGRATED_FROM_LABEL } from "@/migrate/sources";
 import { StepForm } from "@/migrate/WizardSteps";
 import { nameFromFile } from "@/storage/upload";
 import { UploadDialog } from "@/storage/UploadDialog";
@@ -113,11 +112,9 @@ export function DiskFlow({ onBack, onStep }: FlowProps) {
     const v = values();
     const vm = await call(
       api.POST("/vms", {
-        body: {
-          name: v.name,
-          labels: { [MIGRATED_FROM_LABEL]: "disk" },
-          spec: toSpec(v, v.start ? "running" : "stopped"),
-        },
+        // 이전 출처 레이블은 서버가 단다(옛 노드는 이 질의를 모르고 레이블 없이 만든다)
+        params: { query: { migrated_from: "disk_image" } },
+        body: { name: v.name, spec: toSpec(v, v.start ? "running" : "stopped") },
       }),
     );
     await queryClient.invalidateQueries({ queryKey: ["vm"] });

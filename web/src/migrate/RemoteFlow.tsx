@@ -13,7 +13,6 @@ import { emptyDraft, newVm, toSpec } from "@/dr/model";
 import { errorMessage } from "@/i18n/errors";
 import { formatMib } from "@/lib/format";
 import type { FlowProps } from "@/migrate/flow";
-import { MIGRATED_FROM_LABEL } from "@/migrate/sources";
 import { StepForm } from "@/migrate/WizardSteps";
 import { remoteVms, useRemotes } from "@/remotes/remotes";
 import { validName } from "@/vms/form";
@@ -81,7 +80,8 @@ export function RemoteFlow({ onBack, onStep }: FlowProps) {
     draft.groups[0]!.vms = selected.map(newVm);
     const plan = await call(
       api.POST("/dr-plans", {
-        body: { name, labels: { [MIGRATED_FROM_LABEL]: "orbivisor" }, spec: toSpec(draft) },
+        params: { query: { migrated_from: "orbivisor" } },
+        body: { name, spec: toSpec(draft) },
       }),
     );
     await queryClient.invalidateQueries({ queryKey: ["dr-plans"] });
