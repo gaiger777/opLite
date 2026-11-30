@@ -59,15 +59,15 @@ test("migrates a running VMware VM warm, cuts it over and exports it as OVA", as
   const sources = page.getByRole("table", { name: "Connected vCenter & ESXi" });
   await expect(sources.getByRole("row", { name: /vc1/ })).toContainText("Connected");
 
-  // ② 마법사: VMware 카드 → 연결·이름 → 나무에서 Prod 폴더의 web01 → 기본 풀·켜지 않기 → 방식·일정 → 미리 확인 → 시작
+  // ② 마법사: VMware 카드 → 연결 → 나무에서 Prod 폴더의 web01 → 기본 풀·켜지 않기 → 방식·일정(계획 이름) → 미리 확인 → 시작
   await migrateView(page, "Migrate & import");
   await page.getByRole("link", { name: "New migration" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "New migration" })).toBeVisible();
   await page.getByRole("radio", { name: /VMware vCenter · ESXi/ }).click();
   await page.getByRole("button", { name: "Next: Connection" }).click();
-  await page.getByLabel("Name", { exact: true }).fill("wave1");
+  // 연결 단계는 원본 연결만(계획 이름은 방식·일정 단계 — 리뷰 1)
   await page
-    .getByRole("combobox", { name: "Source" })
+    .getByRole("combobox", { name: "Source connection" })
     .selectOption({ label: `vc1 (${vsphere.host})` });
   await page.getByRole("button", { name: "Next" }).click();
   const vms = page.getByRole("table", { name: "Source VMs" });
@@ -82,6 +82,7 @@ test("migrates a running VMware VM warm, cuts it over and exports it as OVA", as
   await page.getByLabel("Default pool", { exact: true }).selectOption(pool);
   await page.getByLabel("Start the new VM after cutover", { exact: true }).uncheck();
   await page.getByRole("button", { name: "Next" }).click();
+  await page.getByLabel("Migration plan name", { exact: true }).fill("wave1");
   await page.getByRole("button", { name: "Next" }).click();
   const results = page.getByRole("table", { name: "Check results" });
   await expect(results.getByRole("row", { name: /web01/ })).not.toContainText("Blocked");
