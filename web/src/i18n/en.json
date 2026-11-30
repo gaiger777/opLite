@@ -6281,7 +6281,7 @@
       "unsupported": "Node needs upgrade"
     },
     "allocLine": "{{vcpus}} vCPU · {{memory}} · {{disk}}",
-    "vmUsageUpgrading": "Upgrade every node to see allocation and live use per VM. Until then these are the top VMs by average CPU.",
+    "vmUsageUpgrading": "Upgrade every node to see allocation and live use per VM. Until then these are the top VMs by average CPU over the last hour.",
     "vmSort": "Sort",
     "sort": {
       "cpu": "CPU",

@@ -178,12 +178,12 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
     "Node",
     "State",
     "VM",
-    "CPU",
-    "Memory",
-    "Disk",
-    "CPU",
-    "Memory",
-    "Disk I/O",
+    "Allocated · fixed CPU",
+    "Allocated · fixed Memory",
+    "Allocated · fixed Disk",
+    "Used · live CPU",
+    "Used · live Memory",
+    "Used · live Disk I/O",
   ]);
   const a = within(table).getByRole("row", { name: /node-a/ });
   // 할당 막대는 정상이면 회색(--alloc). 공유 vCPU ×2는 넘쳐도 정상(×4까지) — 빗금과 짧은 "×2.0"

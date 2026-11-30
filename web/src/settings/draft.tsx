@@ -206,7 +206,11 @@ export function SaveBar() {
   // 이동(`#card-…`)은 묻지 않는다. 탭 닫기·새로 고침은 브라우저가 묻는다.
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      dirty && currentLocation.pathname !== nextLocation.pathname,
+      // 저장 중이면 묻지 않는다(보내는 값을 지우지 않게), 로그인으로 보내는 것(세션 끝)은 막지 않는다 — 리뷰 2 작음 13
+      dirty &&
+      !busy &&
+      !nextLocation.pathname.startsWith("/login") &&
+      currentLocation.pathname !== nextLocation.pathname,
   );
   useEffect(() => {
     if (!dirty) return;

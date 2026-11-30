@@ -37,8 +37,14 @@ export async function fetchListUsage(
   now = Date.now(),
 ): Promise<Map<string, VmUsage>> {
   const wanted = ids.slice(0, MAX_VMS);
-  const fresh = wanted.filter((id) => !acc.has(id));
-  const seen = wanted.filter((id) => acc.has(id));
+  // 처음 보거나, 마지막 점이 창보다 오래된(껐다 켠) VM은 따로 창부터 묻는다 — 옛 점이 `since`를 끌어내리지 않게(리뷰 2 작음 1)
+  const stale = (id: string) => {
+    const v = acc.get(id);
+    const last = v?.samples.at(-1)?.t;
+    return !v || (v.usage === "ok" && last !== undefined && last < now - LIST_WINDOW_MS);
+  };
+  const fresh = wanted.filter(stale);
+  const seen = wanted.filter((id) => !stale(id));
   const read = seen.flatMap((id) => {
     const v = acc.get(id)!;
     return v.usage === "ok" ? [v.samples] : [];

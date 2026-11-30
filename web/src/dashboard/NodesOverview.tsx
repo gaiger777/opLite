@@ -322,7 +322,7 @@ function Problems({ row, pending }: { row: CapacityRow; pending: boolean }) {
 function AllocCell({ label, parts, note }: { label: string; parts: MeterParts; note?: string }) {
   const alloc = parts.rows[0];
   if (!alloc) return <span className="text-xs text-muted-foreground">{note ?? "—"}</span>;
-  return <UsageMeter size="stack" hideLabel label={label} rows={[alloc]} />;
+  return <UsageMeter size="stack" hideLabel hideName label={label} rows={[alloc]} />;
 }
 
 /** 사용 칸 하나: 작은 스파크라인 + 현재 값 */
@@ -516,12 +516,30 @@ function NodeTable({
               <TableHead>{t("common.node")}</TableHead>
               <TableHead>{t("home.state")}</TableHead>
               <TableHead className="text-right">VM</TableHead>
-              <TableHead>{t("home.cpu")}</TableHead>
-              <TableHead>{t("home.memory")}</TableHead>
-              <TableHead className="border-r">{t("home.disk")}</TableHead>
-              <TableHead>{t("home.cpu")}</TableHead>
-              <TableHead>{t("home.memory")}</TableHead>
-              <TableHead>{t("home.diskIo")}</TableHead>
+              <TableHead>
+                <span className="sr-only">{t("home.groupAlloc")} </span>
+                {t("home.cpu")}
+              </TableHead>
+              <TableHead>
+                <span className="sr-only">{t("home.groupAlloc")} </span>
+                {t("home.memory")}
+              </TableHead>
+              <TableHead className="border-r">
+                <span className="sr-only">{t("home.groupAlloc")} </span>
+                {t("home.disk")}
+              </TableHead>
+              <TableHead>
+                <span className="sr-only">{t("home.groupUse")} </span>
+                {t("home.cpu")}
+              </TableHead>
+              <TableHead>
+                <span className="sr-only">{t("home.groupUse")} </span>
+                {t("home.memory")}
+              </TableHead>
+              <TableHead>
+                <span className="sr-only">{t("home.groupUse")} </span>
+                {t("home.diskIo")}
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

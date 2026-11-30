@@ -6281,7 +6281,7 @@
       "unsupported": "노드 업그레이드 필요"
     },
     "allocLine": "{{vcpus}} vCPU · {{memory}} · {{disk}}",
-    "vmUsageUpgrading": "모든 노드를 업그레이드하면 VM별 할당·실시간 사용이 보입니다. 그때까지는 범위 평균 CPU 상위 VM입니다.",
+    "vmUsageUpgrading": "모든 노드를 업그레이드하면 VM별 할당·실시간 사용이 보입니다. 그때까지는 최근 1시간 평균 CPU 상위 VM입니다.",
     "vmSort": "정렬",
     "sort": {
       "cpu": "CPU",

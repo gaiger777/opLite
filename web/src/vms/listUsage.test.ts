@@ -76,3 +76,18 @@ it("does not hold since back on a VM whose node cannot answer", async () => {
   expect(asked[0]!.get("vms")).toBe("a,u");
   expect(asked[0]!.get("since")).toBe(String(now - 1_000));
 });
+
+it("asks a VM turned off and on again from the window, not from its old point (review 2)", async () => {
+  const now = 30 * 60 * 1000;
+  // b의 마지막 점은 20분 전(그 사이 꺼졌다) — a의 since를 끌어내리지 않는다
+  const acc = new Map([
+    ["a", row("a", [now - 1_000])],
+    ["b", row("b", [now - 20 * 60 * 1000])],
+  ]);
+  const asked: URLSearchParams[] = [];
+  answerEach([row("a", [now]), row("b", [now])], asked);
+  await fetchListUsage(["a", "b"], acc, now);
+  const by = Object.fromEntries(asked.map((q) => [q.get("vms"), q]));
+  expect(by.a!.get("since")).toBe(String(now - 1_000));
+  expect(by.b!.get("since")).toBe(String(now - LIST_WINDOW_MS));
+});

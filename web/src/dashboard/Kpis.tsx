@@ -2,6 +2,7 @@
 // 할당 막대), 메모리(사용 % + 할당 막대), 경보(울리는 수 + 위험·경고·실패 작업 24시간). 노드·CPU·메모리는 클러스터 읽기가
 // 있어야 보인다. CPU·메모리 사용·할당은 `/capacity`의 합(온라인 노드, 사용률은 스레드로 가중)이고 섞인 판(409)이면 노드·VM
 // 목록으로 셈한 할당만이다. 노드들이 서로 다른 판을 돌리면 아래에 한 줄 경고(계획 75 그대로).
+import { cn } from "cn";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -52,11 +53,14 @@ function Kpi({
   title,
   value,
   unit,
+  first = false,
   children,
 }: {
   title: string;
   value: React.ReactNode;
   unit?: string;
+  /** 휴대폰의 가로 줄에서 앞에(CPU·메모리 — 리뷰 2 작음 8) */
+  first?: boolean;
   children?: React.ReactNode;
 }) {
   const id = useId();
@@ -66,7 +70,10 @@ function Kpi({
     <Card
       role="group"
       aria-labelledby={id}
-      className="min-w-0 gap-2 px-4 py-3.5 max-md:w-44 max-md:shrink-0 max-md:snap-start max-md:gap-1.5 max-md:px-3 max-md:py-3"
+      className={cn(
+        "min-w-0 gap-2 px-4 py-3.5 max-md:w-[42%] max-md:shrink-0 max-md:snap-start max-md:gap-1.5 max-md:px-3 max-md:py-3",
+        first && "max-md:order-first",
+      )}
     >
       <span id={id} className="text-xs text-muted-foreground">
         {title}
@@ -174,6 +181,7 @@ export function Kpis({ clusterRead }: { clusterRead: boolean }) {
         </Kpi>
         {clusterRead && (
           <Kpi
+            first
             title={t("home.cpu")}
             value={totals?.cpu.use_pct !== undefined ? `${Math.round(totals.cpu.use_pct)}%` : "—"}
             unit={t("home.used")}
@@ -202,6 +210,7 @@ export function Kpis({ clusterRead }: { clusterRead: boolean }) {
         )}
         {clusterRead && (
           <Kpi
+            first
             title={t("home.memory")}
             value={
               memUsed !== undefined && totals ? `${pct(memUsed, totals.memory.total_mib)}%` : "—"

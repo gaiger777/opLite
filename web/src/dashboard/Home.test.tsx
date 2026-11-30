@@ -165,12 +165,13 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
     "Used · live",
     "Name",
     "State",
-    "vCPU",
-    "Memory",
-    "Disk",
-    "CPU",
-    "Memory",
-    "Disk I/O",
+    // 묶음 머리와 잇게 열 이름 앞에 화면 읽기용 묶음 이름(리뷰 2 작음 10)
+    "Allocated · fixed vCPU",
+    "Allocated · fixed Memory",
+    "Allocated · fixed Disk",
+    "Used · live CPU",
+    "Used · live Memory",
+    "Used · live Disk I/O",
   ]);
   const db = await within(table).findByRole("row", { name: /db/ });
   expect(db).toHaveTextContent("dbnode-aRunning48 GiB20 GiB");

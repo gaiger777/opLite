@@ -36,6 +36,7 @@ import {
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatMib } from "@/lib/format";
+import { vcpus } from "@/vms/VmListPage";
 import { PHASE_TONE } from "@/vms/VmPhaseBadge";
 import { ChevronRight } from "lucide-react";
 
@@ -203,7 +204,7 @@ function useLegacyRows(enabled: boolean): VmUsageResponse | undefined {
         phase: vm.status.phase,
         node: vm.status.node ?? undefined,
         alloc: {
-          vcpus: (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores,
+          vcpus: vcpus(vm),
           memory_mib: vm.spec.memory_mib,
           disk_bytes: (vm.spec.disks ?? []).reduce((n, d) => n + (size.get(d.volume) ?? 0), 0),
         },
@@ -297,12 +298,29 @@ export function VmUsageWidget({
           <TableRow>
             <TableHead>{t("common.name")}</TableHead>
             <TableHead>{t("home.state")}</TableHead>
-            <TableHead className="text-right">vCPU</TableHead>
-            <TableHead className="text-right">{t("home.memory")}</TableHead>
-            <TableHead className="border-r text-right">{t("home.disk")}</TableHead>
-            <TableHead>{t("home.cpu")}</TableHead>
-            <TableHead>{t("home.memory")}</TableHead>
-            <TableHead>{t("home.diskIo")}</TableHead>
+            <TableHead className="text-right">
+              <span className="sr-only">{t("home.groupAlloc")} </span>vCPU
+            </TableHead>
+            <TableHead className="text-right">
+              <span className="sr-only">{t("home.groupAlloc")} </span>
+              {t("home.memory")}
+            </TableHead>
+            <TableHead className="border-r text-right">
+              <span className="sr-only">{t("home.groupAlloc")} </span>
+              {t("home.disk")}
+            </TableHead>
+            <TableHead>
+              <span className="sr-only">{t("home.groupUse")} </span>
+              {t("home.cpu")}
+            </TableHead>
+            <TableHead>
+              <span className="sr-only">{t("home.groupUse")} </span>
+              {t("home.memory")}
+            </TableHead>
+            <TableHead>
+              <span className="sr-only">{t("home.groupUse")} </span>
+              {t("home.diskIo")}
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
