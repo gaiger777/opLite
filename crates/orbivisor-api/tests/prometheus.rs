@@ -66,6 +66,11 @@ impl MetricsSource for NowMetrics {
                     }],
                 }],
             },
+            // Prometheus 끝점은 VM 여럿 읽기를 쓰지 않는다.
+            MetricsScope::Vms { .. } => MetricsReply {
+                node: None,
+                vms: vec![],
+            },
         }
     }
 }

@@ -320,6 +320,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: PrometheusCmd,
     },
+    /// 사용량 지표 목록: `metrics vms`(VM마다 할당과 최근 사용)
+    Metrics {
+        #[command(subcommand)]
+        cmd: MetricsCmd,
+    },
     /// 감사 로그(admin만): 모든 노드의 바꾸는 요청·로그인·콘솔 열기를 새 것부터
     Audit(AuditArgs),
     /// 원격 클러스터: 다른 Orbivisor 클러스터를 등록해 상태를 모아 보고, 그 클러스터의 API를 이 클러스터를
@@ -5543,6 +5548,123 @@ struct VmStatsState {
     since: Option<i64>,
 }
 
+#[derive(Subcommand)]
+enum MetricsCmd {
+    /// VM마다 할당(vCPU·메모리·디스크 크기 합)과 최근 사용(CPU·메모리 RSS·디스크 I/O·네트워크). 읽을 수 있는 VM만,
+    /// 꺼진 VM은 사용이 `-`다(`GET /metrics/vms`).
+    Vms(MetricsVmsArgs),
+}
+
+#[derive(Args, Debug)]
+struct MetricsVmsArgs {
+    /// 이 VM만(이름이나 id, 200개까지). 없으면 모든 VM
+    vms: Vec<String>,
+    /// 정렬: 이름 순이거나 최근 값 큰 순
+    #[arg(long, value_enum, default_value = "name")]
+    sort: UsageSort,
+    /// 보일 VM 수(1~100, 기본 25)
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
+    limit: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum UsageSort {
+    Name,
+    Cpu,
+    Memory,
+    DiskIo,
+    Network,
+}
+
+impl UsageSort {
+    /// API 값(`sort=`)
+    fn api(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Cpu => "cpu",
+            Self::Memory => "memory",
+            Self::DiskIo => "disk_io",
+            Self::Network => "network",
+        }
+    }
+}
+
+/// `metrics vms`의 열
+const METRICS_VMS_HEADERS: &[&str] = &[
+    "NAME", "STATE", "VCPU", "MEMORY", "DISK", "CPU", "MEM USED", "DISK I/O", "NET",
+];
+
+/// 두 비율 칸의 합(둘 다 없으면 `null`)
+fn rate_sum(a: &Value, b: &Value) -> Value {
+    match (a.as_f64(), b.as_f64()) {
+        (None, None) => Value::Null,
+        (a, b) => json!(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+    }
+}
+
+/// `metrics vms`의 한 행: 할당과 마지막 점. 사용을 읽지 못한 VM은 상태에 까닭을 붙인다.
+fn metrics_vms_row(v: &Value) -> Vec<String> {
+    let usage = v["usage"].as_str().unwrap_or("-");
+    let phase = cell(&v["phase"]);
+    let state = match usage {
+        "unavailable" | "unsupported" => format!("{phase} ({usage})"),
+        _ => phase,
+    };
+    let last = v["samples"]
+        .as_array()
+        .and_then(|a| a.last())
+        .cloned()
+        .unwrap_or(Value::Null);
+    vec![
+        cell(&v["name"]),
+        state,
+        cell(&v["alloc"]["vcpus"]),
+        mib_cell(&v["alloc"]["memory_mib"]),
+        bytes(&v["alloc"]["disk_bytes"]),
+        percent_cell(&last["cpu"]),
+        mib_cell(&last["mem_rss_mib"]),
+        rate_cell(&rate_sum(&last["disk_read_bps"], &last["disk_write_bps"])),
+        rate_cell(&rate_sum(&last["net_rx_bps"], &last["net_tx_bps"])),
+    ]
+}
+
+/// `metrics vms`: `GET /metrics/vms`를 읽어 VM마다 한 줄로 보인다. `-o json`은 응답 그대로다.
+async fn metrics_vms(
+    client: &Client,
+    args: &MetricsVmsArgs,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+    err: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let mut q = vec![("sort", args.sort.api().to_string())];
+    if let Some(limit) = args.limit {
+        q.push(("limit", limit.to_string()));
+    }
+    if !args.vms.is_empty() {
+        q.push(("vms", args.vms.join(",")));
+    }
+    let resp = client
+        .send(client.request(Method::GET, "/metrics/vms").query(&q))
+        .await?;
+    if json_out {
+        print_json(out, &resp)?;
+        return Ok(());
+    }
+    let vms = resp["vms"].as_array().cloned().unwrap_or_default();
+    let rows: Vec<Vec<String>> = vms.iter().map(metrics_vms_row).collect();
+    table(out, METRICS_VMS_HEADERS, &rows)?;
+    metrics_warnings(&resp, err)?;
+    let total = resp["total"].as_u64().unwrap_or(0);
+    if total > vms.len() as u64 {
+        writeln!(
+            err,
+            "note: showing {} of {total} VMs; use --limit or name the VMs",
+            vms.len()
+        )?;
+    }
+    Ok(())
+}
+
 /// `vm stats`: `GET /vms/{key}/metrics`를 읽어 보인다. `watch`면 5초마다 새 점만 다시 읽어 새 표를 이어 찍는다.
 async fn vm_stats(
     client: &Client,
@@ -7062,6 +7184,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Alert { cmd } => alert(&client, cmd, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Notify { cmd } => notify(&client, cmd, json_out, out).await?,
         Cmd::Prometheus { cmd } => prometheus(&client, cmd, json_out, out).await?,
+        Cmd::Metrics {
+            cmd: MetricsCmd::Vms(args),
+        } => metrics_vms(&client, &args, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Audit(args) => audit(&client, args, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Remote { cmd } => remote(&client, cmd, json_out, out).await?,
     }
@@ -17664,6 +17789,62 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             "disk_read_bps": 1536.0, "disk_write_bps": null, "net_rx_bps": 2048.5,
             "net_tx_bps": 0.0, "fs_used_mib": 10240, "fs_total_mib": 102400
         })
+    }
+
+    /// 계획 80-4: `metrics vms`는 VM마다 할당과 마지막 점(디스크·네트워크는 읽기 + 쓰기 합)을 한 줄로 보이고, 사용을 읽지
+    /// 못한 VM은 상태에 까닭을 붙인다. 잘렸으면 stderr에 알린다. 정렬·수·VM은 질의로 보낸다.
+    #[tokio::test]
+    async fn metrics_vms_shows_allocation_and_the_last_sample() {
+        let (client, seen) = fake_api(|_| {
+            json!({
+                "vms": [
+                    { "vm": "id-a", "name": "db", "phase": "running", "node": "n1",
+                      "alloc": { "vcpus": 4, "memory_mib": 8192, "disk_bytes": 107_374_182_400u64 },
+                      "usage": "ok",
+                      "samples": [
+                        { "t": 1, "cpu": 90.0, "mem_rss_mib": 1, "disk_read_bps": null, "disk_write_bps": null,
+                          "disk_read_iops": null, "disk_write_iops": null, "net_rx_bps": null, "net_tx_bps": null },
+                        { "t": 2, "cpu": 41.25, "mem_rss_mib": 2048, "disk_read_bps": 1024.0, "disk_write_bps": 512.0,
+                          "disk_read_iops": 1.0, "disk_write_iops": 1.0, "net_rx_bps": null, "net_tx_bps": 2048.0 }
+                      ] },
+                    { "vm": "id-b", "name": "web", "phase": "running", "node": "n2",
+                      "alloc": { "vcpus": 1, "memory_mib": 512, "disk_bytes": 0 },
+                      "usage": "unavailable", "samples": [] },
+                    { "vm": "id-c", "name": "old", "phase": "stopped", "node": null,
+                      "alloc": { "vcpus": 2, "memory_mib": 1024, "disk_bytes": 1_073_741_824u64 },
+                      "usage": "stopped", "samples": [] }
+                ],
+                "total": 5,
+                "unreachable": ["n2"],
+                "unsupported": []
+            })
+        })
+        .await;
+        let args = MetricsVmsArgs {
+            vms: vec!["db".into(), "web".into()],
+            sort: UsageSort::DiskIo,
+            limit: Some(3),
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        metrics_vms(&client, &args, false, &mut out, &mut err)
+            .await
+            .unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["GET /api/v1/metrics/vms?sort=disk_io&limit=3&vms=db%2Cweb HTTP/1.1"]
+        );
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "NAME  STATE                  VCPU  MEMORY    DISK      CPU    MEM USED  DISK I/O  NET\n\
+             db    running                4     8.0GiB    100.0GiB  41.2%  2.0GiB    1.5KiB/s  2.0KiB/s\n\
+             web   running (unavailable)  1     512.0MiB  0B        -      -         -         -\n\
+             old   stopped                2     1.0GiB    1.0GiB    -      -         -         -\n"
+        );
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "warning: no metrics from: n2\n\
+             note: showing 3 of 5 VMs; use --limit or name the VMs\n"
+        );
     }
 
     /// `node stats`는 노드마다 마지막 점을 노드 이름으로 보이고, 점이 없는 노드는 `-`다. 읽지 못한 노드와
