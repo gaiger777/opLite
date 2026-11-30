@@ -1524,6 +1524,12 @@ async fn a_test_run_recovers_groups_in_a_bubble_and_cleanup_removes_them() {
             .is_some_and(|v| v.status.phase == orbivisor_types::vm::VmPhase::Running)
     })
     .await;
+    // VM이 켜진 뒤 실행이 db 차례를 `waiting`으로 적기까지는 스케줄러 틱이 걸린다(전체 묶음 부하에서는 300ms를 넘겼다).
+    // 적힌 뒤로는 에이전트가 답하기 전에 바뀌지 않으므로 잠시 더 두고 web이 시작하지 않았는지 본다.
+    until_long("the db step never waited for the guest agent", || {
+        run_of(&env, &run["id"]).status.steps[0].phase == DrPhase::Waiting
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         run_of(&env, &run["id"]).status.steps[0].phase,
