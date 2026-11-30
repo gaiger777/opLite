@@ -100,13 +100,78 @@ it("filters by network folder and hides VMs", async () => {
   const user = userEvent.setup();
   renderPage(<TopologyPage />, { path: "/networks/topology" });
   const picture = await screen.findByRole("group", { name: "Network topology" });
-  expect(within(picture).getAllByRole("button", { name: /^VM / })).toHaveLength(3);
+  // web은 NIC가 둘이라 두 네트워크 아래에 하나씩
+  expect(within(picture).getAllByRole("button", { name: /^VM / })).toHaveLength(4);
   await user.click(screen.getByLabelText("Hide VMs"));
   expect(within(picture).queryAllByRole("button", { name: /^VM / })).toHaveLength(0);
   await user.selectOptions(screen.getByLabelText("Network folder"), "/tenant-a");
   await waitFor(() =>
     expect(seen.at(-1)?.searchParams.get("folder")).toBe("019a0f3c-0000-7000-8009-000000000001"),
   );
+});
+
+it("finds a VM and filters by state, in the picture and the list", async () => {
+  mockLists({});
+  topology(sampleGraph());
+  const user = userEvent.setup();
+  const { container } = renderPage(<TopologyPage />, { path: "/networks/topology" });
+  const picture = await screen.findByRole("group", { name: "Network topology" });
+  await expectNoAxeViolations(container, { disable: ["region"] });
+  await user.type(screen.getByLabelText("Find"), "db");
+  // db와 그 길(t1 → r1 → ext)만 남는다
+  expect(
+    within(picture)
+      .getAllByRole("button", { name: /^VM / })
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual(["VM db, Stopped, 10.10.0.3"]);
+  expect(within(picture).getByRole("button", { name: /^Router r1, 1 interface/ })).toBeVisible();
+  expect(within(picture).queryByRole("button", { name: /^Simple network lan/ })).toBeNull();
+  await user.click(screen.getByRole("radio", { name: "List" }));
+  const list = screen.getByRole("region", { name: "Network topology as a list" });
+  expect(within(list).queryByRole("button", { name: "web" })).toBeNull();
+  expect(within(list).getAllByRole("button", { name: "db" }).length).toBeGreaterThan(0);
+
+  await user.click(screen.getByRole("radio", { name: "Picture" }));
+  await user.clear(screen.getByLabelText("Find"));
+  await user.type(screen.getByLabelText("Find"), "no-such-thing");
+  expect(screen.getByText("Nothing matches the search or filters.")).toBeVisible();
+  await user.clear(screen.getByLabelText("Find"));
+  await user.selectOptions(screen.getByLabelText("VM state"), "Running");
+  const again = screen.getByRole("group", { name: "Network topology" });
+  expect(
+    within(again)
+      .getAllByRole("button", { name: /^VM / })
+      .map((b) => b.getAttribute("aria-label"))
+      .sort(),
+  ).toEqual(["VM old, Running, —", "VM web, Running, 10.10.0.2", "VM web, Running, 10.20.0.2"]);
+});
+
+it("unfolds a crowded network from the keyboard and folds it again", async () => {
+  mockLists({});
+  const graph = sampleGraph();
+  for (let v = 0; v < 30; v++) {
+    graph.vms.push({
+      id: topoId("003", v),
+      name: `bulk-${String(v).padStart(2, "0")}`,
+      power: "running",
+      nics: [{ network: topoId("001", 4), ips: [] }],
+    });
+  }
+  topology(graph);
+  renderPage(<TopologyPage />, { path: "/networks/topology" });
+  const picture = await screen.findByRole("group", { name: "Network topology" });
+  const bulk = () => within(picture).queryAllByRole("button", { name: /^VM bulk-/ });
+  expect(bulk()).toHaveLength(23);
+  const more = within(picture).getByRole("button", { name: "Show 7 more VMs on t3" });
+  more.focus();
+  fireEvent.keyDown(more, { key: "Enter" });
+  await waitFor(() => expect(bulk()).toHaveLength(30));
+  // 초점은 "더" 카드 자리에 새로 보인 VM으로
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("VM bulk-23, Running, —");
+  const fold = within(picture).getByRole("button", { name: "Fold the VMs on t3" });
+  fireEvent.click(fold);
+  await waitFor(() => expect(bulk()).toHaveLength(23));
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Show 7 more VMs on t3");
 });
 
 it("re-reads the picture without live state on watch events and overlays the live gateway (review 1 I3)", async () => {

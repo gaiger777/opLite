@@ -1204,7 +1204,7 @@
     "topology": {
       "page": {
         "what": "The topology draws your network layout. It is for looking, not for changing things.",
-        "how": "At the back: physical (external) networks. Above: routers and their gateway nodes. Below: SDN networks and the VMs on them. On the side: simple networks (bridge, VXLAN). Floating IPs and load balancers sit next to the VMs and networks they point to.\nYellow marks need attention (no gateway, not routed and so on).",
+        "how": "From top to bottom: outside connections (physical networks, the uplinks), routers with their gateway node and NAT address, the networks under each router as horizontal lines, and the VMs hanging under each network. A VM with several NICs appears under every network it is on. SDN networks without a router and simple networks (bridge, VLAN, VXLAN) come last.\nPoint at an item to light up its path to the outside. Yellow marks need attention (no gateway, not routed and so on); dashed lines are VMs that are off.",
         "when": "To find where the path breaks when a VM cannot reach the outside, or which networks and routers a VM uses.",
         "diagram": "sdn",
         "caution": "Things you are not allowed to see are not drawn (only their count is shown)."
