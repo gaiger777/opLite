@@ -43,6 +43,7 @@ fn lvm_pool() -> StoragePool {
             nodes: vec![],
             shared: false,
             backups: false,
+            backup_lock_days: None,
             folder: None,
         },
     )
@@ -58,6 +59,7 @@ fn dir_pool(dir: &Path) -> StoragePool {
             nodes: vec![],
             shared: false,
             backups: false,
+            backup_lock_days: None,
             folder: None,
         },
     )
