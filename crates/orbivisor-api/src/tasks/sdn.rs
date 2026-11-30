@@ -559,12 +559,16 @@ impl Run<'_> {
         } else {
             &options.host_packages
         };
-        let versions = self.host.ensure_packages(packages).await.map_err(|e| {
-            super::failure::coded(
-                TaskFailure::new(code::PACKAGE_INSTALL_FAILED).param("node", self.name()),
-                e.to_string(),
-            )
-        })?;
+        let versions = self
+            .host
+            .ensure_packages(packages, self.status().release.as_deref())
+            .await
+            .map_err(|e| {
+                super::failure::coded(
+                    TaskFailure::new(code::PACKAGE_INSTALL_FAILED).param("node", self.name()),
+                    e.to_string(),
+                )
+            })?;
         check_release(self.name(), &versions.ovn, self.status().release.as_deref())?;
         if central {
             self.host

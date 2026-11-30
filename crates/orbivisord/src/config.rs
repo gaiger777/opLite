@@ -13,7 +13,7 @@ use orbivisor_driver::ceph::{
     CLIENT_PACKAGES, CephHost, CephOptions, CephPaths, DAEMON_PACKAGES, SystemRunner,
 };
 use orbivisor_driver::ovn::{CENTRAL_PACKAGES, HOST_PACKAGES, OvnHost, OvnOptions, OvnPaths};
-use orbivisor_driver::{NetFs, VipAddress};
+use orbivisor_driver::{Distro, NetFs, VipAddress};
 use orbivisor_qemu::{Accel, HostProfile, kvm_available};
 use orbivisor_reconciler::HaConfig;
 use orbivisor_reconciler::ha::{DeviceWatchdog, WatchdogOpener};
@@ -1203,6 +1203,7 @@ impl CephSection {
             client_packages: self.client_packages.clone(),
             install_timeout: Duration::from_secs(self.install_timeout_secs),
             allow_loop: self.allow_loop_devices,
+            distro: Distro::detect(),
             ..CephOptions::default()
         };
         CephHost::new(Arc::new(SystemRunner), paths, options)
@@ -1277,6 +1278,7 @@ impl SdnSection {
             central_packages: self.central_packages.clone(),
             host_packages: self.host_packages.clone(),
             install_timeout: Duration::from_secs(self.install_timeout_secs),
+            distro: Distro::detect(),
             ..OvnOptions::default()
         };
         OvnHost::new(Arc::new(SystemRunner), paths, options, tag.to_string())

@@ -22,6 +22,7 @@ use super::json::{
     parse_quorum, parse_version, parse_volume_list, report,
 };
 use super::runner::{Cmd, CmdOutput, CommandRunner};
+use crate::distro::Distro;
 use crate::error::DriverError;
 
 /// 데몬 노드(mon·mgr·OSD)에 까는 꾸러미의 기본 목록
@@ -144,6 +145,8 @@ pub struct CephOptions {
     pub wait_limit: Duration,
     /// Linux가 아닌 곳에서도 단계를 돌린다(시험용 — 명령은 가짜 실행기가 받는다).
     pub any_os: bool,
+    /// 노드의 배포판 계열. 꾸러미 설치는 아직 Debian·Ubuntu(apt)만 한다.
+    pub distro: Distro,
 }
 
 impl Default for CephOptions {
@@ -156,6 +159,7 @@ impl Default for CephOptions {
             wait_step: Duration::from_secs(5),
             wait_limit: Duration::from_secs(5 * 60),
             any_os: false,
+            distro: Distro::Debian,
         }
     }
 }
@@ -365,8 +369,14 @@ impl CephHost {
     }
 
     /// `packages` 가운데 깔리지 않은 것만 apt로 깔고 설치된 Ceph의 판을 돌려준다. Ceph 18(reef) 미만이면
-    /// 실패한다.
+    /// 실패한다. Debian·Ubuntu가 아닌 노드는 거절한다(RHEL 계열 dnf 설치는 아직 없다).
     pub async fn ensure_packages(&self, packages: &[String]) -> Result<CephVersion, CephError> {
+        if self.options.distro != Distro::Debian {
+            return Err(CephError::Unsupported(format!(
+                "Ceph setup supports Debian/Ubuntu only for now; this node runs {}",
+                self.options.distro.name()
+            )));
+        }
         let missing = self.missing_packages(packages).await?;
         if !missing.is_empty() {
             let apt = |args: Vec<String>| {
@@ -1452,6 +1462,23 @@ mod tests {
                 "ceph --version",
             ]
         );
+    }
+
+    /// Debian·Ubuntu가 아닌 노드는 명령을 부르지 않고 거절한다.
+    #[tokio::test]
+    async fn ensure_packages_refuses_other_distributions() {
+        let env = Env::with(|o| o.distro = Distro::Rhel);
+        let err = env
+            .host
+            .ensure_packages(&strings(&["ceph-common"]))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CephError::Unsupported(m)
+                if m == "Ceph setup supports Debian/Ubuntu only for now; this node runs RHEL family"),
+            "{err}"
+        );
+        assert!(env.calls().is_empty(), "{:?}", env.calls());
     }
 
     /// 빠진 꾸러미만 `update` 뒤 `install`한다(비대화식, 설치 한도). 지운 뒤 설정만 남은 꾸러미도 빠진

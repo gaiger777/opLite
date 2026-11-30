@@ -13,8 +13,9 @@ pub use crate::ceph::runner::{Cmd, CmdOutput, CommandRunner, FakeRunner, SystemR
 pub use fake_ovsdb::{FakeOvsdb, FakeState};
 pub use host::{
     CENTRAL_PACKAGES, CONTROLLER_UNIT, Chassis, ChassisProbe, DISTRO_CENTRAL_UNITS, HOST_PACKAGES,
-    HOST_UNIT, KnownCids, OvnError, OvnHost, OvnOptions, OvnPaths, OvnVersions, TAG_KEY,
-    central_units, chassis_ids, quote, stale_ports,
+    HOST_UNIT, KnownCids, MIN_OVS, OvnError, OvnHost, OvnOptions, OvnPaths, OvnVersions,
+    RHEL_CENTRAL_UNITS, RHEL_NFV_RELEASE, RHEL_OVS_UNIT, TAG_KEY, central_units, chassis_ids,
+    ovn_streams, ovs_streams, package_names, pick_ovn, pick_ovs, quote, rpm_packages, stale_ports,
 };
 pub use lockdown::{LockdownRole, parse_ss_peers};
 pub use ovsdb::{Endpoint, NB_DB, OvsdbClient, OvsdbError, OvsdbTls, SB_DB, ServerDb, Transport};

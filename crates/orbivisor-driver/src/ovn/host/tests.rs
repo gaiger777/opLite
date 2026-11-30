@@ -48,6 +48,15 @@ struct Env {
 
 impl Env {
     fn new() -> Self {
+        Self::with(|_| {})
+    }
+
+    /// RHEL 계열 노드(dnf·rpm, 배포판 단위 이름이 다르다)
+    fn rhel() -> Self {
+        Self::with(|o| o.distro = Distro::Rhel)
+    }
+
+    fn with(change: impl FnOnce(&mut OvnOptions)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
         let paths = OvnPaths {
@@ -61,12 +70,13 @@ impl Env {
             distro_nb_db: root.join("var/lib/ovn/ovnnb_db.db"),
             ovs_system_id: root.join("etc/openvswitch/system-id.conf"),
         };
-        let options = OvnOptions {
+        let mut options = OvnOptions {
             wait_step: Duration::from_millis(1),
             wait_limit: Duration::from_millis(200),
             any_os: true,
             ..OvnOptions::default()
         };
+        change(&mut options);
         let runner = Arc::new(Runner::default());
         let host = OvnHost::new(runner.clone(), paths, options, TAG.into());
         Self {
@@ -159,7 +169,7 @@ async fn packages() {
     env.installed(HOST_PACKAGES);
     let v = env
         .host
-        .ensure_packages(&strings(HOST_PACKAGES))
+        .ensure_packages(&strings(HOST_PACKAGES), None)
         .await
         .unwrap();
     assert_eq!((v.ovn.as_str(), v.ovs.as_str()), ("24.03.8", "3.3.9"));
@@ -168,7 +178,7 @@ async fn packages() {
     let env = Env::new();
     env.installed(&["openvswitch-switch"]);
     env.host
-        .ensure_packages(&strings(CENTRAL_PACKAGES))
+        .ensure_packages(&strings(CENTRAL_PACKAGES), None)
         .await
         .unwrap();
     assert_eq!(
@@ -198,7 +208,7 @@ async fn packages() {
     );
     let err = env
         .host
-        .ensure_packages(&strings(HOST_PACKAGES))
+        .ensure_packages(&strings(HOST_PACKAGES), None)
         .await
         .unwrap_err();
     assert!(
@@ -214,7 +224,7 @@ async fn packages() {
     );
     let err = env
         .host
-        .ensure_packages(&strings(HOST_PACKAGES))
+        .ensure_packages(&strings(HOST_PACKAGES), None)
         .await
         .unwrap_err();
     assert!(
@@ -226,6 +236,323 @@ async fn packages() {
     let env = Env::new();
     env.missing("ovn-controller");
     assert_eq!(env.host.versions().await.unwrap(), None);
+}
+
+/// Rocky 10(CentOS NFV SIG)의 `dnf repoquery --qf '%{name}\n' 'ovn*' 'openvswitch*'` 출력(실험실 svc01, 2026-11)
+const NFV_REPO: &str = include_str!("../fixtures/dnf-repoquery-nfv.txt");
+const RPM_QA: &str = "rpm -qa --qf %{NAME}\n ovn* openvswitch*";
+const REPOQUERY: &str = "dnf -q repoquery --qf %{name}\n ovn* openvswitch*";
+
+fn set(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|s| s.to_string()).collect()
+}
+
+/// 꾸러미 이름 읽기, OVN·OVS 판 모으기, 판 고르기(LTS 먼저, SDN의 판), Debian 이름 바꾸기는 순수 함수다.
+#[test]
+fn rhel_package_choice() {
+    // `dnf list` 꼴(아키텍처 꼬리·판·저장소 칸)도 이름만 읽는다.
+    assert_eq!(
+        package_names(
+            "ovn26.03-host.aarch64   26.03.3-109.el10s  centos-nfv-openvswitch\n\nopenvswitch3.5.x86_64 3.5.3\n"
+        ),
+        set(&["ovn26.03-host", "openvswitch3.5"])
+    );
+    let repo = package_names(NFV_REPO);
+    let central = strings(CENTRAL_PACKAGES);
+    let host = strings(HOST_PACKAGES);
+    let all = BTreeSet::from([(24, 9), (25, 3), (25, 9), (26, 3), (26, 9)]);
+    assert_eq!(ovn_streams(&repo, &central), all);
+    // chassis는 `-host`만 있으면 된다.
+    let only_host = set(&[
+        "ovn27.03",
+        "ovn27.03-host",
+        "ovn26.03-central",
+        "ovn26.03-host",
+    ]);
+    assert_eq!(
+        ovn_streams(&only_host, &host),
+        BTreeSet::from([(26, 3), (27, 3)])
+    );
+    assert_eq!(ovn_streams(&only_host, &central), BTreeSet::from([(26, 3)]));
+    // 딸린 꾸러미(-devel)·SELinux 정책은 판이 아니다.
+    assert_eq!(ovs_streams(&repo), BTreeSet::from([(3, 4), (3, 5)]));
+
+    // 가장 새 LTS(짝수 해 .03): 26.09가 더 새로워도 26.03
+    assert_eq!(pick_ovn(&all, None), Ok((26, 3)));
+    // 홀수 해 .03은 LTS가 아니다. LTS가 없으면 가장 새 판
+    assert_eq!(
+        pick_ovn(&BTreeSet::from([(24, 3), (25, 3), (25, 9)]), None),
+        Ok((24, 3))
+    );
+    assert_eq!(
+        pick_ovn(&BTreeSet::from([(24, 9), (25, 3), (25, 9)]), None),
+        Ok((25, 9))
+    );
+    // SDN이 도는 판이 있으면 그 판
+    assert_eq!(pick_ovn(&all, Some((24, 9))), Ok((24, 9)));
+    let err = pick_ovn(&all, Some((24, 3))).unwrap_err();
+    assert!(
+        err.contains("runs OVN 24.03") && err.contains("24.09, 25.03, 25.09, 26.03, 26.09"),
+        "{err}"
+    );
+    // MIN_OVN(24.03) 아래는 고르지 않는다.
+    let err = pick_ovn(&BTreeSet::from([(23, 9)]), None).unwrap_err();
+    assert!(
+        err.contains("no OVN 24.03 or newer") && err.contains("23.09"),
+        "{err}"
+    );
+    assert!(
+        pick_ovn(&BTreeSet::new(), None)
+            .unwrap_err()
+            .contains("found: none")
+    );
+
+    assert_eq!(pick_ovs(&ovs_streams(&repo)), Some((3, 5)));
+    assert_eq!(pick_ovs(&BTreeSet::from([(3, 1), (3, 2)])), None);
+    assert_eq!(pick_ovs(&BTreeSet::from([(3, 3), (3, 10)])), Some((3, 10)));
+
+    assert_eq!(
+        rpm_packages(&central, Some((26, 3)), Some((3, 5))),
+        ["ovn26.03-central", "ovn26.03-host", "openvswitch3.5"]
+    );
+    // 다른 이름은 그대로, 판이 없으면 그대로
+    assert_eq!(
+        rpm_packages(&strings(&["ovn-host", "tcpdump"]), None, None),
+        ["ovn-host", "tcpdump"]
+    );
+}
+
+/// RHEL 계열의 새 노드: 깔린 것을 rpm으로 보고, 저장소에서 판을 골라 dnf로 깔고, OVS 단위를 켠다.
+#[tokio::test]
+async fn rhel_packages_fresh_node() {
+    let env = Env::rhel();
+    env.fake().reply(REPOQUERY, CmdOutput::ok(NFV_REPO));
+    env.fake()
+        .reply("ovn-controller --version", CmdOutput::ok(OVN_VERSION));
+    env.fake()
+        .reply("ovs-vsctl --version", CmdOutput::ok(OVS_VERSION));
+    let v = env
+        .host
+        .ensure_packages(&strings(CENTRAL_PACKAGES), None)
+        .await
+        .unwrap();
+    assert_eq!(v.ovn, "24.03.8");
+    assert_eq!(
+        env.calls(),
+        [
+            RPM_QA,
+            REPOQUERY,
+            "dnf -y install ovn26.03-central ovn26.03-host openvswitch3.5",
+            "systemctl enable --now openvswitch.service",
+            "ovn-controller --version",
+            "ovs-vsctl --version",
+        ]
+    );
+    let dnf = env
+        .fake()
+        .commands()
+        .into_iter()
+        .find(|c| c.line().starts_with("dnf -y install"))
+        .unwrap();
+    assert_eq!(dnf.timeout, Duration::from_secs(30 * 60));
+
+    // SDN이 24.09로 돌면 chassis도 24.09다.
+    let env = Env::rhel();
+    env.fake().reply(REPOQUERY, CmdOutput::ok(NFV_REPO));
+    env.fake()
+        .reply("ovn-controller --version", CmdOutput::ok(OVN_VERSION));
+    env.fake()
+        .reply("ovs-vsctl --version", CmdOutput::ok(OVS_VERSION));
+    env.host
+        .ensure_packages(&strings(HOST_PACKAGES), Some("24.09.3"))
+        .await
+        .unwrap();
+    assert_eq!(
+        env.calls_of("dnf -y"),
+        ["dnf -y install ovn24.09-host openvswitch3.5"]
+    );
+    // 저장소에 그 판이 없으면 깔지 않고 실패한다.
+    let env = Env::rhel();
+    env.fake().reply(REPOQUERY, CmdOutput::ok(NFV_REPO));
+    let err = env
+        .host
+        .ensure_packages(&strings(HOST_PACKAGES), Some("24.03.8"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, OvnError::Unsupported(m) if m.contains("runs OVN 24.03")),
+        "{err}"
+    );
+    assert!(env.calls_of("dnf -y").is_empty());
+}
+
+/// 저장소에 OVN이 없으면 NFV SIG 저장소 꾸러미를 깔고 다시 본다. 그것도 안 되면 알 수 있는 오류다.
+#[tokio::test]
+async fn rhel_packages_enable_the_nfv_repository() {
+    let env = Env::rhel();
+    env.fake()
+        .reply_seq(REPOQUERY, vec![CmdOutput::ok(""), CmdOutput::ok(NFV_REPO)]);
+    env.fake()
+        .reply("ovn-controller --version", CmdOutput::ok(OVN_VERSION));
+    env.fake()
+        .reply("ovs-vsctl --version", CmdOutput::ok(OVS_VERSION));
+    env.host
+        .ensure_packages(&strings(HOST_PACKAGES), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        env.calls_of("dnf"),
+        [
+            REPOQUERY,
+            "dnf -y install centos-release-nfv-openvswitch",
+            REPOQUERY,
+            "dnf -y install ovn26.03-host openvswitch3.5",
+        ]
+    );
+
+    let env = Env::rhel();
+    env.fake().reply(
+        "dnf -y install centos-release-nfv-openvswitch",
+        CmdOutput::fail(
+            1,
+            "Error: Unable to find a match: centos-release-nfv-openvswitch",
+        ),
+    );
+    let err = env
+        .host
+        .ensure_packages(&strings(HOST_PACKAGES), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, OvnError::Unsupported(m)
+            if m.contains("CentOS NFV SIG repository") && m.contains("Unable to find a match")),
+        "{err}"
+    );
+}
+
+/// 이미 깔린 OVN·OVS 판을 따른다(chassis가 중앙이 되면 같은 판의 `-central`만 더한다). 다 깔렸으면 dnf를 부르지
+/// 않는다.
+#[tokio::test]
+async fn rhel_packages_follow_the_installed_release() {
+    let env = Env::rhel();
+    env.fake().reply(
+        RPM_QA,
+        CmdOutput::ok(
+            "ovn25.03\novn25.03-host\nopenvswitch3.4\nopenvswitch-selinux-extra-policy\n",
+        ),
+    );
+    env.fake()
+        .reply("ovn-controller --version", CmdOutput::ok(OVN_VERSION));
+    env.fake()
+        .reply("ovs-vsctl --version", CmdOutput::ok(OVS_VERSION));
+    env.host
+        .ensure_packages(&strings(CENTRAL_PACKAGES), None)
+        .await
+        .unwrap();
+    assert_eq!(env.calls_of("dnf"), ["dnf -y install ovn25.03-central"]);
+
+    let env = Env::rhel();
+    env.fake().reply(
+        RPM_QA,
+        CmdOutput::ok("ovn26.03\novn26.03-host\nopenvswitch3.5\n"),
+    );
+    env.fake()
+        .reply("ovn-controller --version", CmdOutput::ok(OVN_VERSION));
+    env.fake()
+        .reply("ovs-vsctl --version", CmdOutput::ok(OVS_VERSION));
+    env.host
+        .ensure_packages(&strings(HOST_PACKAGES), None)
+        .await
+        .unwrap();
+    assert!(env.calls_of("dnf").is_empty(), "{:?}", env.calls());
+    // OVS 단위는 늘 켠다(멱등 — 꺼 둔 노드도 chassis가 된다).
+    assert_eq!(
+        env.calls_of("systemctl"),
+        ["systemctl enable --now openvswitch.service"]
+    );
+}
+
+/// Debian·RHEL 계열이 아닌 노드는 명령을 부르지 않고 거절한다.
+#[tokio::test]
+async fn other_distributions_are_refused() {
+    let env = Env::with(|o| o.distro = Distro::Other("arch".into()));
+    let err = env
+        .host
+        .ensure_packages(&strings(HOST_PACKAGES), None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, OvnError::Unsupported(m)
+            if m.contains("Debian/Ubuntu and RHEL-family") && m.ends_with("runs arch")),
+        "{err}"
+    );
+    assert!(env.calls().is_empty());
+}
+
+/// RHEL 계열: 배포판 중앙 단위는 `ovn-northd.service` 하나, chassis는 `ovn-controller.service`를 켠다, Orbivisor DB
+/// 단위는 `env`를 거친다(SELinux).
+#[tokio::test]
+async fn rhel_units() {
+    let env = Env::rhel();
+    env.fake().reply(
+        "systemctl show -p LoadState --value",
+        CmdOutput::ok("loaded\n"),
+    );
+    assert_eq!(
+        env.host.disable_distro_units().await.unwrap(),
+        ["ovn-northd.service"]
+    );
+    assert_eq!(
+        env.calls_of("systemctl"),
+        [
+            "systemctl show -p LoadState --value ovn-northd.service",
+            "systemctl disable --now ovn-northd.service",
+            "systemctl mask ovn-northd.service",
+        ]
+    );
+
+    let env = Env::rhel();
+    env.host
+        .write_units(ip("10.0.0.1"), &[ip("10.0.0.1")], &[])
+        .await
+        .unwrap();
+    let nb =
+        std::fs::read_to_string(env.path("etc/systemd/system/orbivisor-ovn-nb.service")).unwrap();
+    assert_eq!(
+        nb,
+        db_unit(Db::Nb, ip("10.0.0.1"), false, true, env.host.paths())
+    );
+    assert!(
+        nb.contains("ExecStart=/usr/bin/env /usr/sbin/ovsdb-server "),
+        "{nb}"
+    );
+    let northd =
+        std::fs::read_to_string(env.path("etc/systemd/system/orbivisor-ovn-northd.service"))
+            .unwrap();
+    assert!(
+        northd.contains("ExecStart=/usr/bin/ovn-northd "),
+        "{northd}"
+    );
+
+    let env = Env::rhel();
+    env.fake().reply(
+        "ovs-vsctl --format=json --columns=external_ids",
+        CmdOutput::ok(FRESH_IDS),
+    );
+    let centrals = [ip("10.0.0.1")];
+    let chassis = Chassis {
+        node: node(),
+        centrals: &centrals,
+        encap_ip: ip("10.1.0.5"),
+    };
+    env.host.configure_chassis(&chassis).await.unwrap();
+    assert_eq!(
+        env.calls_of("systemctl"),
+        [
+            "systemctl enable --now ovn-controller.service",
+            "systemctl start ovn-controller.service",
+        ]
+    );
 }
 
 /// 꾸러미가 막 깔린 노드(무작위 system-id만)는 받고, 남의 OVN·다른 Orbivisor 클러스터의 chassis는 거절한다.
@@ -613,7 +940,10 @@ async fn units_are_written_and_started() {
     );
     let nb =
         std::fs::read_to_string(env.path("etc/systemd/system/orbivisor-ovn-nb.service")).unwrap();
-    assert_eq!(nb, db_unit(Db::Nb, ip("10.0.0.1"), false, env.host.paths()));
+    assert_eq!(
+        nb,
+        db_unit(Db::Nb, ip("10.0.0.1"), false, false, env.host.paths())
+    );
     assert_eq!(env.calls_of("systemctl daemon-reload").len(), 1);
     env.host.start_central(&changed).await.unwrap();
     assert_eq!(
@@ -681,7 +1011,7 @@ async fn units_are_written_and_started() {
 #[tokio::test]
 async fn legacy_units_become_aliases() {
     let env = Env::new();
-    let old_nb = db_unit(Db::Nb, ip("10.0.0.1"), false, env.host.paths());
+    let old_nb = db_unit(Db::Nb, ip("10.0.0.1"), false, false, env.host.paths());
     env.write("etc/systemd/system/opl-ovn-nb.service", &old_nb);
     env.write(
         "etc/systemd/system/opl-ovn-sb.service",
@@ -752,7 +1082,7 @@ async fn legacy_units_become_aliases() {
 #[tokio::test]
 async fn units_reverted_by_a_downgrade_are_adopted_again() {
     let env = Env::new();
-    let text = db_unit(Db::Nb, ip("10.0.0.1"), false, env.host.paths());
+    let text = db_unit(Db::Nb, ip("10.0.0.1"), false, false, env.host.paths());
     env.write("etc/systemd/system/opl-ovn-nb.service", &text);
     let etc = env.path("etc/systemd/system");
     std::os::unix::fs::symlink("opl-ovn-nb.service", etc.join("orbivisor-ovn-nb.service")).unwrap();
@@ -803,7 +1133,7 @@ async fn units_that_differ_only_by_old_names_are_not_restarted() {
         let paths = env.host.paths().clone();
         let mut files: Vec<(String, String)> = Db::ALL
             .iter()
-            .map(|db| (db.unit(), db_unit(*db, me, locked, &paths)))
+            .map(|db| (db.unit(), db_unit(*db, me, locked, false, &paths)))
             .collect();
         files.push((NORTHD_UNIT.into(), northd_unit(&centrals, locks, &paths)));
         for (unit, text) in &files {
@@ -837,7 +1167,13 @@ async fn units_that_differ_only_by_old_names_are_not_restarted() {
     // 이름 말고 다른 것이 다르면 그대로 바뀐 것이다.
     env.write(
         "etc/systemd/system/opl-ovn-nb.service",
-        &legacy_text(&db_unit(Db::Nb, ip("10.0.0.9"), false, env.host.paths())),
+        &legacy_text(&db_unit(
+            Db::Nb,
+            ip("10.0.0.9"),
+            false,
+            false,
+            env.host.paths(),
+        )),
     );
     let changed = env.host.write_units(me, &centrals, &[]).await.unwrap();
     assert!(changed.contains(&Db::Nb.unit()), "{changed:?}");
