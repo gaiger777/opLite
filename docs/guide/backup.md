@@ -667,21 +667,43 @@ PBS·Veeam 칸은 공개 문서의 일반적인 값이고 이 저장소에서 �
 둔다. 범위 밖: 노드 시계 조작, S3 버킷 주인 계정 탈취(COMPLIANCE면 주인도 못 지우지만 계정을 닫으면 끝), 백업 안 파일 단위 악성 코드
 검사, 두 사람 승인.
 
+①에도 남는 틈(리뷰 1 — 알고 운영한다):
+
+- **노드 합류 토큰은 노드 루트와 같다.** 관리자는 `POST /cluster/join-tokens`(루트 `cluster.admin`)로 토큰을 받아 자기 기계를 노드로
+  붙일 수 있고, 노드는 믿는 구성원이라 잠금 검사를 뺀 빌드로 Raft에 직접 쓸 수 있다 — ①이 ②가 된다. 그래서 ①에도 **S3 객체 잠금
+  저장소나 다른 관리자 자격 증명의 DR 클러스터**를 함께 둔다. 노드 목록·감사 로그의 `cluster join`을 경보로 본다.
+- **escrow는 덮어쓸 수 있다.** `backup-store key escrow`는 `keys/<지문>.json`을 확인 없이 새 암호 문구로 바꾼다. 관리자 자격 증명을
+  빼앗기면 공격자만 아는 문구로 바뀔 수 있고, 클러스터를 잃은 뒤 원래 문구로는 붙이지 못한다(버전 관리 버킷이면 옛 버전이 남지만
+  되돌리려면 먼저 붙여야 한다). **복구 키(`backup-store key export`)를 클러스터 밖에 보관한다** — escrow에만 기대지 않는다.
+- **DR 원격 토큰은 최소 권한으로.** 원본 관리자는 원격 중계(`/remotes/<원격>/api/…`)로 그 토큰이 가진 모든 권한을 쓴다. 복제에 쓰는 DR
+  쪽 토큰은 받기(`backup.create`)와 읽기만 가진 역할로 만들고 `storage.config`·`backup.lock`·admin은 주지 않는다 — 그래야 원본을 빼앗겨도
+  DR의 정책·되돌리기에 손대지 못한다. (원본이 원본 백업을 지울 때 사본도 지우게 하려면 `backup.delete`를 더하되, 그 사본은 DR의 정책이
+  지킨다.)
+- **노드 시계.** 잠금이 끝났는지는 요청을 받은 노드(지우기 API)와 지우기 Task 노드의 시계로 본다. 시계가 앞선 노드가 있으면 그 노드로
+  보낸 지우기가 일찍 통과한다. 모든 노드에 NTP를 두고 노드 시계 어긋남을 경보로 본다(조작은 범위 밖이지만 있는 어긋남을 고르는 것은 쉽다).
+- **오탐 표시는 탐지를 끌 수 있는 힘이다.** `dismiss-suspicion`(루트 `backup.lock`)으로 무시한 의심 백업은 다음 판정의 기준과 "마지막
+  깨끗한 백업"에 든다. 게스트 안 랜섬웨어와 빼앗긴 admin을 함께 쓰면 암호문 백업이 깨끗한 것으로 자동 잠금되고 기준 압축률이 올라 판정이
+  꺼질 수 있다. 오탐 표시는 감사에 남으니 그것을 경보로 본다.
+
 ### 잠금 정책(저장소·백업 풀)
 
 ```bash
-orbivisorctl backup-store create offsite … --immutable-days 30   # 만들 때
-orbivisorctl backup-store set offsite --immutable-days 45        # 늘리기만
+orbivisorctl backup-store create offsite … --immutable-days 30 --confirm offsite   # 만들 때
+orbivisorctl backup-store set offsite --immutable-days 45 --confirm offsite        # 늘리기만
 orbivisorctl pool create bk --path /srv/backup --backups --backup-lock-days 14
-orbivisorctl pool set bk --backup-lock-days 30                   # 백업 풀만(--backups), 늘리기만
+orbivisorctl pool set bk --backup-lock-days 30 --confirm bk                        # 백업 풀만(--backups), 늘리기만
 orbivisorctl backup list
 # NAME                 VM   TARGET         PHASE  CREATED               …  VERIFIED  LOCKED      SUSPECT
 # web-20261130-030000  web  store:offsite  ready  2026-11-30 03:00 UTC  …  ok        2026-12-30  -
 ```
 
 - **뜻.** 정책이 있는 대상(저장소 `spec.immutability.days`, 풀 `spec.backup_lock_days`, 1~3650)의 `ready` 백업은 **만든 때 + 날 수**까지
-  잠긴다. 실제 잠금은 정책과 손·자동 잠금(`status.locked_until`) 가운데 늦은 것이고, 응답에 셈해 넣는다: `status.lock {until, source:
+  잠긴다(원격에서 받은 사본은 받은 때가 더 늦으면 **받은 때 + 날 수** — 늦게 복제한 옛 백업도 받자마자 잠긴다). 실제 잠금은 정책과
+  손·자동 잠금(`status.locked_until`) 가운데 늦은 것이고, 응답에 셈해 넣는다: `status.lock {until, source:
   policy|manual|auto, reason?}`(Raft에는 쓰지 않음). 만드는 중·실패한 백업은 잠그지 않는다.
+- **켜기·늘리기는 admin만, 확인을 받는다.** 정책을 켜거나 늘리면 그 대상의 백업이 모두 곧바로 잠기고 되돌릴 수 없으므로(공간 고갈) 루트
+  `backup.lock`이 더 든다 — 폴더에서 물려받은 `storage.config`로는 403(API·선언형·Terraform 모두 같은 처리기). CLI는 켜거나 늘릴 때
+  `--confirm <대상 이름>`이 있어야 한다(같은 값이나 다른 칸만 바꾸면 묻지 않는다). 웹은 대상 이름을 치게 한다.
 - **줄이기 금지.** 정책은 켜기·늘리기만 된다 — 줄이거나 끄면(`null`) 409 `lock_policy_decrease`(API `PATCH`, 선언형 계획 단계,
   Terraform apply 모두). 관리자가 가장 센 역할이라 "관리자는 풀 수 있음"이면 ①을 막지 못하므로 거버넌스 모드는 없다.
 - **정책을 켜면 이미 있는 백업도 곧바로 잠긴다**(정책에서 그때그때 세므로). 사고가 의심될 때 정책부터 켜는 것이 쓸모 있다.
@@ -691,13 +713,15 @@ orbivisorctl backup list
 - **한도와 공간.** 3650일(10년)이 한도다(웹은 줄일 수 없다는 경고를 보이고, 손 잠금은 백업 이름으로 확인을 받는다). **잠긴 백업의 공간은 잠금이 끝날 때까지 돌아오지 않는다** —
   공격자가 모든 것을 길게 잠가 공간을 채우는 공격(또는 실수)은 막지 못한다. 폴더 할당량 `backup_bytes`와 풀·저장소 공간 경보로 본다.
   정책은 대개 보존 기간과 같게(예: 매일 백업·`keep.daily 30`이면 30일) 둔다.
+- **백업 풀 안 저장소**의 백업에는 풀의 `backup_lock_days`가 걸리지 않는다 — 그 저장소의 `immutability`가 정책이다. "이 풀의
+  백업은 다 잠긴다"는 풀 백업(qcow2)만의 이야기다.
 - `backup-store list`의 IMMUTABLE 열은 저장소 정책 날 수, PROTECTION 열은 S3 버킷이 스스로 강제하는 보호(아래)다.
 
 ### 손 잠금
 
 ```bash
 orbivisorctl backup lock before-upgrade --days 90 --confirm before-upgrade
-# backup before-upgrade is locked until 2027-02-28 12:00 UTC (manual: manual by admin); nobody can delete it or shorten the lock before then
+# backup before-upgrade is locked until 2027-02-28 12:00 UTC (manual by admin); nobody can delete it or shorten the lock before then
 orbivisorctl backup lock before-upgrade --until 2027-06-30T00:00:00Z --confirm before-upgrade
 ```
 
@@ -715,9 +739,12 @@ orbivisorctl backup lock before-upgrade --until 2027-06-30T00:00:00Z --confirm b
 
 ```bash
 # dr에서(dr의 admin)
-orbivisorctl pool set dr-bk --backup-lock-days 30
-orbivisorctl backup-store set dr-store --immutable-days 30
+orbivisorctl pool set dr-bk --backup-lock-days 30 --confirm dr-bk
+orbivisorctl backup-store set dr-store --immutable-days 30 --confirm dr-store
 ```
+
+받는 쪽 정책은 사본을 **받은 때**부터 센다(만든 때가 더 늦지 않으면). prod가 원격 등록에 쓰는 DR 토큰은 위
+[위협 모형](#위협-모형--무엇이-막고-무엇은-못-막나)대로 최소 권한(`storage.config`·`backup.lock`·admin 없음)으로 만든다.
 
 ### 의심 백업 탐지
 
@@ -779,6 +806,8 @@ aws s3api get-object-lock-configuration --bucket $B         # COMPLIANCE, 30 day
 - **공간.** GC가 지운 청크도 이전 버전으로 `NoncurrentDays` 동안 남고, 되돌린 만큼 새 버전이 생긴다. 버킷 크기가 저장소의 STORED보다
   커진다 — 요금에 넣는다.
 - **GOVERNANCE**는 `s3:BypassGovernanceRetention`이 있는 사람이 풀 수 있어 Orbivisor가 경고한다. 쓰지 않는다.
+- **`Content-MD5`.** 기본 보존이 있는 버킷은 올리기에 `Content-MD5`(또는 체크섬 머리글)를 요구한다(AWS 문서). Orbivisor는 모든 올리기에
+  `Content-MD5`를 담는다.
 - **SeaweedFS**(GitHub CI `backup-s3`, 4.50)는 위 1·2(`create-bucket --object-lock-enabled-for-bucket`, `put-object-lock-configuration`)를
   같은 aws CLI로 받는다 — CI가 이 버킷으로 보호 상태 읽기와 되돌리기를 시험한다. 수명 주기 규칙(이전 버전 만료)을 SeaweedFS·MinIO·Ceph
   RGW가 지원하는지는 그 구현의 문서로 확인한다. AWS·Wasabi·Ceph RGW는 CI가 아니다 — 위 "S3 호환 저장소"의 손 확인에 아래 되돌리기
@@ -786,7 +815,9 @@ aws s3api get-object-lock-configuration --bucket $B         # COMPLIANCE, 30 day
 
 **보호 상태.** 저장소를 만들 때·`backup-store check`·하루 한 번 저장소가 버킷의 `GetBucketVersioning`·`GetBucketObjectLockConfiguration`을
 읽어 `status.protection {versioning: enabled|suspended|disabled|unknown, object_lock_mode?: governance|compliance|unknown,
-object_lock_days?, checked_at, warning?}`에 둔다(로컬 저장소는 없음). 경고: `bucket versioning is off: deletes are final`,
+object_lock_days?, checked_at, warning?, warnings?}`에 둔다(로컬 저장소는 없음). `warnings`는 약한 곳의 코드
+(`versioning_off`·`versioning_suspended`·`no_object_lock`·`governance`·`retention_shorter`·`unknown` — 웹이 번역한다), `warning`은 같은
+차례의 영어 문구다. 경고: `bucket versioning is off: deletes are final`(멈춤이면 `suspended`),
 `no default object lock retention: versions can be deleted by anyone with the key`, `object lock is in GOVERNANCE mode: it can be bypassed`,
 기본 보존이 저장소 잠금 정책보다 짧음, 키에 읽기 권한이 없어 읽지 못함(`unknown`).
 
@@ -848,8 +879,17 @@ Orbivisor 저장소 키에는 객체 읽기·쓰기·버전 없는 지우기와 
 
 누군가 Orbivisor의 S3 키로 저장소 객체를 지우거나 덮어썼을 때(②), 버전 관리 버킷의 옛 버전으로 저장소 전체를 공격 앞 시점의 상태로
 돌린다(Task `backup-store-recover`). 키마다 그 시점에 있던 버전을 현재로 복사하고(`CopyObject ?versionId` — `DeleteObjectVersion`이
-들지 않는다), 그 뒤에 생긴 메타데이터 키(`snapshots/`·`keys/`·`store.json` — 공격자가 쓴 가짜 매니페스트 따위)는 지우기 표식으로 가린다.
+들지 않는다), 그 뒤에 생긴 메타데이터 키(`snapshots/`·`store.json` — 공격자가 쓴 가짜 매니페스트 따위)는 지우기 표식으로 가린다.
 청크(`chunks/`)는 가리지 않고 GC에 맡긴다.
+
+- **이 클러스터의 Backup은 가리지 않는다.** `snapshots/<vm>/<backup id>/…`의 backup id가 이 클러스터의 Backup 리소스(어떤 상태든,
+  어느 저장소 이름이든)면 그 키는 되살리기만 하고 가리지 않는다(결과의 `skipped_owned`). 가리는 것은 어떤 Backup에도 속하지 않는 키
+  (공격자의 쓰레기)뿐이다. 그래서 이른 시점으로 되돌려도 그 뒤의 정상 백업·잠긴 백업을 잃지 않는다. 공격 뒤에 만든 백업이 암호문을
+  담았을 수 있으면 의심 표시를 보고 손으로 지운다.
+- **`keys/`(escrow)는 되살리기만**(그 뒤에 더한 escrow를 지우지 않는다), **`owner.json`·`gc/`는 건드리지 않는다** — 주인은 지금의
+  사실이라, 넘겨받은 뒤 되돌려도 옛 주인으로 돌아가 GC가 멈추지 않는다.
+- **멱등.** 지금 버전이 그 시점의 버전과 같은 버전이거나 내용(ETag)이 같거나 청크(키가 곧 내용의 해시)면 그대로 둔다. 실패 뒤 같은
+  시점으로 다시 하거나 확인 삼아 한 번 더 해도 다시 복사하지 않는다(COMPLIANCE 보존으로 공간이 겹겹이 묶이지 않는다).
 
 ```bash
 # 0. 더 망가지지 않게: 키를 바꾸고(운영자 계정에서 새 키 → Orbivisor에) 백업 작업을 멈춘다
@@ -858,23 +898,37 @@ orbivisorctl backup job set nightly --enabled false
 # 1. 미리 보기(바꾸지 않고 셈) — 공격 바로 앞 시각
 orbivisorctl backup-store recover offsite --before 2026-11-29T02:00:00Z --dry-run
 # dry run: recovering backup store offsite to 2026-11-29T02:00:00Z would restore 1873 and hide 4 of 1877 keys
+# kept 18 key(s) of backups this cluster still has
+# would be missing from the store: web-20261128-030000
 #   restore snapshots/…/index.json
 #   …
 # recover with `orbivisorctl backup-store recover offsite --before 2026-11-29T02:00:00Z --confirm offsite`
 # 2. 되돌리기(확인 문구는 저장소 이름)
 orbivisorctl backup-store recover offsite --before 2026-11-29T02:00:00Z --confirm offsite
-# backup store offsite recovered to 2026-11-29T02:00:00Z: restored 1873 and hid 4 of 1877 keys; 12 backup(s) came back, 3 are no longer in the store
+# backup store offsite recovered to 2026-11-29T02:00:00Z: restored 1873 and hid 4 of 1877 keys; 12 backup(s) came back, 0 are no longer in the store
+# kept 18 key(s) of backups this cluster still has
+# missing from the store (locked ones stay ready): web-20261128-030000
 # verify the backups now: `orbivisorctl backup-store verify offsite --wait`
 # 3. 검증
 orbivisorctl backup-store verify offsite --wait
 orbivisorctl backup job set nightly --enabled true
 ```
 
-- **조건.** 관리자(루트 `storage.config`), S3 저장소(아니면 409 `store_not_s3`), 버킷 버전 관리 `Enabled`(요청 때 다시 읽음 — 아니면 409
-  `store_not_versioned`), 이 클러스터가 주인(읽기 전용이면 409 `store_read_only` — 넘겨받은 뒤 되돌림), 그 저장소의 다른 Task 없음(409
-  `store_busy`), `--before`는 지난 시각. 되돌리는 동안 저장소의 쓰기 잠금을 쥐어 백업·GC와 겹치지 않는다.
-- **끝나면 Backup 리소스를 맞춘다.** 되살린 매니페스트마다 Backup이 없으면 만들고, 매니페스트가 없어진 Backup(시점 뒤에 만든 백업)은
-  `failed`("not in the store after recover to <시각>")로 둔다. 결과는 저장소 `status.last_recover`(웹·CLI가 보임). S3 시각은 초 단위다.
+- **조건.** admin(루트 `backup.lock` — 되돌리기는 잠금을 거두는 것과 같은 힘이라 미리 보기도 같다), S3 저장소(아니면 409
+  `store_not_s3`), 버킷 버전 관리 `Enabled`(요청 때 다시 읽음 — 아니면 409 `store_not_versioned`), 이 클러스터가 주인(읽기 전용이면 409
+  `store_read_only` — 넘겨받은 뒤 되돌림), 그 저장소를 쓰는 일이 없음(409 `store_busy`: 저장소 Task — GC·검증·scan·다른 되돌리기, 이
+  저장소의 백업을 만들거나 지우거나 복사하는 Task, 이 저장소로 옮기거나 복사하는 Task, 만드는 중·받는 중인 백업), `--before`는 지난 시각.
+- **잠금.** 나열·고르기는 잠금 없이 하고, 적용할 때만 저장소의 쓰기 잠금을 쥔다(저장소 칩 "되돌리는 중" — `status.gc.purpose:
+  recover`). 쥔 뒤 저장소를 쓰는 일을 다시 보고 있으면 Task가 실패한다. **적용하는 동안 그 저장소의 백업 커밋과 원격 받기는 멈춘다** —
+  백업 작업을 멈추고 한다.
+- **끝나면 Backup 리소스를 맞춘다.** 되살린 매니페스트마다 Backup이 없으면 만들고, `failed`였던 Backup은 매니페스트가 돌아왔으면 `ready`로
+  되살린다(잠금·의심·복제 기록 그대로 — `backups_revived`). 매니페스트가 없는 `ready` Backup(`backups_missing` — 미리 보기도 센다)은
+  잠기지 않았으면 `failed`("not in the store after recover to <시각>"), **잠겼으면 `failed`로 만들지 않고** `status.error`에 "missing from
+  the store after recover to …"만 적는다(잠금이 그대로라 지우지 못한다 — 검증하고 더 앞이나 뒤의 시점으로 다시 되돌려 본다). 되살린
+  매니페스트로 새로 만든 Backup에는 백업 작업(`job`)이 없어 보존 규칙이 지우지 않는다(손으로 지운다). 결과는 저장소 `status.last_recover`
+  (웹·CLI가 보임).
+- **시각.** `--before`는 이 기계의 시계로 친 시각이고 비교는 S3 서버의 `LastModified`(초 단위)다. 경계에서 몇 초 어긋날 수 있으니 공격
+  바로 앞보다 조금 더 앞을 고른다.
 - **클러스터를 통째로 잃었을 때.** 새 클러스터에 같은 버킷·접두사를 읽기 전용으로 붙이고(복구 키나 escrow 암호 문구 — 위
   [S3로 DR](#s3로-dr--읽기-전용-붙이기와-넘겨받기)), **넘겨받은 뒤**(`backup-store take-over` — 옛 주인의 하트비트가 24시간 안이면
   `--force`) 되돌린다. 되돌리기 끝의 맞추기가 저장소의 매니페스트마다 Backup 리소스를 만들므로 scan을 먼저 하지 않아도 된다. 그다음 검증·
@@ -904,7 +958,8 @@ orbivisorctl backup-store verify offsite --wait
 
 ### 랜섬웨어 대비의 한계
 
-- 로컬 풀 잠금은 ①만 막는다(위). 잠금은 노드 시계를 믿는다 — 시계를 조작하는 공격은 막지 않는다.
+- 로컬 풀 잠금은 ①만 막는다(위). 노드 합류 토큰을 가진 admin은 노드를 더해 ①을 ②로 만들 수 있다(위). 잠금은 노드 시계를 믿는다 —
+  시계를 조작하는 공격은 막지 않는다.
 - 잠금은 풀 수 없다 — 실수로 길게 잠그면 그 공간은 끝날 때까지 돌아오지 않는다(한도 3650일, 확인 문구).
 - 탐지는 저장소 백업만, 문턱은 상수, 기록 3개 전에는 판정 없음. 천천히(백업마다 조금씩) 암호화하는 랜섬웨어나 원래 압축되지 않는 VM은
   잡지 못한다. 백업 안 파일 단위 악성 코드 검사는 하지 않는다.
