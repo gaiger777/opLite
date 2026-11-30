@@ -3,11 +3,16 @@
 //! SIGTERM으로 멈추고 지금 판으로 다시 켠다. 각 단계에서
 //! - 켜진 모든 노드로 읽기·쓰기(VM 만들기·지우기)가 되고, 앞 판에서 만든 자료(`id`·`spec`)가 그대로 읽히며 토큰이 통한다.
 //! - 리더를 멈추면 다른 노드가 리더가 된다.
-//! - 섞인 판에서는 새 기능(대상 없는 경보 규칙 — `alert-safety`) 쓰기가 새 노드에서 409 `cluster_upgrading`이고 옛 노드도
-//!   받지 않으며, 기본 안전 규칙이 깔리지 않는다.
+//! - 새 기능 = 이 빌드의 `FEATURES` − 앞 판 노드가 알린 기능. 그 가운데 `alert-safety`(대상 없는 경보 규칙)가 있으면(앞 판이
+//!   계획 78) 섞인 판에서 그 쓰기가 새 노드에서 409 `cluster_upgrading`, 옛 노드에서 "give 1-16 targets"이고 기본 안전 규칙이
+//!   깔리지 않는다. 새 기능이 없으면(앞 판이 같은 기능을 안다) 섞인 판 단언은 건너뛴다 — 다음 판의 새 기능 단언은 그 판이 더한다.
 //!
-//! 모두 바꾼 뒤에는 모든 노드가 새 기능을 알리고, 기본 안전 규칙이 깔리며, 대상 없는 규칙·기본 규칙에 대상 붙이기·백업 잠금
-//! 정책(계획 78)이 된다. 마지막으로 노드 하나를 앞 판으로 되돌려 켠다(되돌리기는 지원하지 않는다 — 아래 `downgrade` 참고).
+//! 모두 바꾼 뒤에는 모든 노드가 이 빌드의 기능을 다 알리고, 기본 안전 규칙이 깔려 있으며, 대상 없는 규칙·기본 규칙에 대상
+//! 붙이기·백업 잠금 정책(계획 78)이 된다. 마지막으로 노드 하나를 앞 판으로 되돌려 켠다(되돌리기는 지원하지 않는다 — 아래
+//! `downgrade` 참고).
+//!
+//! 앞 판은 CI `upgrade` 작업이 고른다: PR이면 기준 가지(main)의 끝, main에 push면 바로 앞 main 커밋(`HEAD^1` — 머지면 머지
+//! 전 main). 늘 "직전 main → 이 커밋"이다.
 //!
 //! `ORBIVISOR_UPGRADE_FROM=… cargo test -p orbivisord --features upgrade-it --test upgrade -- --nocapture`
 //! (qemu-img가 필요하다. 환경 변수가 없으면 건너뛴다 — CI `upgrade` 작업)
@@ -59,12 +64,23 @@ async fn leader(d: &Daemon) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `d`가 보는 노드 `name`이 기능 `feature`를 알리는지
-async fn has_feature(d: &Daemon, name: &str, feature: &str) -> bool {
+/// `d`가 보는 노드 `name`이 알리는 기능
+async fn features_of(d: &Daemon, name: &str) -> Vec<String> {
     let node = d.ctl_json(&["node", "get", name]).await;
     node["status"]["features"]
         .as_array()
-        .is_some_and(|f| f.iter().any(|f| f == feature))
+        .map(|f| {
+            f.iter()
+                .filter_map(|f| f.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `d`가 보는 노드 `name`이 이 빌드의 기능(`FEATURES`)을 모두 알리는지(지금 판으로 켜졌는지)
+async fn on_this_build(d: &Daemon, name: &str) -> bool {
+    let have = features_of(d, name).await;
+    FEATURES.iter().all(|f| have.iter().any(|h| h == f))
 }
 
 /// 앞 판에서 만든 자료의 지금 모습: 이름 → 응답. 비교는 [`assert_kept`]가 한다.
@@ -277,13 +293,17 @@ async fn rolling_upgrade_from_the_previous_build() {
         d.start().await;
     }
     let token = seed(&mut nodes).await;
-    for d in &nodes {
-        assert!(
-            !has_feature(&nodes[0], &d.name, ALERT_SAFETY).await,
-            "{} is not the previous build",
-            d.name
-        );
+    let old_features = features_of(&nodes[0], &nodes[0].name).await;
+    for d in &nodes[1..] {
+        assert_eq!(features_of(&nodes[0], &d.name).await, old_features);
     }
+    let new: Vec<&str> = FEATURES
+        .iter()
+        .copied()
+        .filter(|f| !old_features.iter().any(|o| o == f))
+        .collect();
+    eprintln!("features new in this build: {new:?}");
+    let alert_safety_is_new = new.contains(&ALERT_SAFETY);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -315,12 +335,15 @@ async fn rolling_upgrade_from_the_previous_build() {
         nodes[i].start().await;
         let name = nodes[i].name.clone();
         wait_for(&format!("{step}: {name} on the new build"), SLOW, || {
-            has_feature(&nodes[other], &name, ALERT_SAFETY)
+            on_this_build(&nodes[other], &name)
         })
         .await;
         check_reads_and_writes(&nodes, &step, &kept, &token).await;
 
-        if i + 1 < nodes.len() {
+        if i + 1 < nodes.len() && !alert_safety_is_new {
+            eprintln!("{step}: alert-safety is not new; skipping its mixed-version checks");
+        }
+        if i + 1 < nodes.len() && alert_safety_is_new {
             // 섞인 판: 새 노드는 새 기능 쓰기를 409 `cluster_upgrading`으로 거절하고, 옛 노드도 받지 않는다.
             let err = nodes[i]
                 .ctl(&["alert", "rule", "create", "quiet", "--node-offline"])
@@ -335,7 +358,12 @@ async fn rolling_upgrade_from_the_previous_build() {
                 .ctl(&["alert", "rule", "create", "quiet", "--node-offline"])
                 .await
                 .unwrap_err();
-            eprintln!("{step}: the previous build refuses a rule without targets: {err}");
+            assert!(
+                err.to_string().contains("give 1-16 targets, not 0"),
+                "{step}: the previous build should refuse a rule without targets: {err}"
+            );
+            // 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 까므로 한 번은 지나간 뒤에 본다.
+            tokio::time::sleep(Duration::from_secs(7)).await;
             assert!(default_rules(&nodes[i]).await.is_empty(), "{step}");
         }
     }
@@ -355,7 +383,7 @@ async fn rolling_upgrade_from_the_previous_build() {
             );
         }
     }
-    // 업그레이드로 처음 이 판이 되면 기본 안전 규칙이 한 번 깔린다.
+    // 업그레이드로 처음 이 판이 되면 기본 안전 규칙이 한 번 깔린다(앞 판이 이미 알았으면 그때 깔려 있다).
     let mut want: Vec<String> = default_safety_rules()
         .into_iter()
         .map(|(n, _)| n.to_string())
@@ -413,10 +441,10 @@ async fn rolling_upgrade_from_the_previous_build() {
     downgrade(&mut nodes, &old, &token).await;
 }
 
-/// 되돌리기(지금 판 → 앞 판): 노드 하나를 멈추고 같은 데이터 디렉터리로 앞 판을 켠다. 되돌리기는 지원하지 않는다 — 이 판부터는
-/// 데이터 디렉터리의 기능 목록(`{data_dir}/features`)으로 더 새 판의 디렉터리를 분명한 오류로 거절하지만(아래
-/// [`a_data_directory_of_a_newer_build_is_refused`]), 그 전 판은 알 길이 없어 켜진다. 그 동작을 기록하고, 남은 두 노드가 그대로
-/// 돌며 그 노드를 다시 지금 판으로 켜면 돌아오는지 본다.
+/// 되돌리기(지금 판 → 앞 판): 노드 하나를 멈추고 같은 데이터 디렉터리로 앞 판을 켠다. 되돌리기는 지원하지 않는다 — 계획 79
+/// 판부터는 데이터 디렉터리의 데이터 형식 번호(`{data_dir}/data-format`)가 앞 판의 것보다 크면 분명한 오류로 거절하지만(아래
+/// [`a_data_directory_of_a_newer_build_is_refused`]), 형식이 같거나 그 검사가 없는 앞 판(계획 78 이하)은 켜진다. 그 동작을
+/// 기록하고, 남은 두 노드가 그대로 돌며 그 노드를 다시 지금 판으로 켜면 돌아오는지 본다.
 async fn downgrade(nodes: &mut [Daemon], old: &PathBuf, token: &str) {
     nodes[2].stop();
     let d = &nodes[2];
@@ -460,6 +488,14 @@ async fn downgrade(nodes: &mut [Daemon], old: &PathBuf, token: &str) {
         .ctl(&["vm", "create", "after-downgrade", "--memory", "128"])
         .await
         .unwrap();
+    // 다른 노드는 자기 상태 머신을 읽으므로 쓰기가 닿기를 기다린다.
+    eventually("after-downgrade on node2", || async {
+        nodes[1]
+            .ctl(&["vm", "get", "after-downgrade"])
+            .await
+            .is_ok()
+    })
+    .await;
     nodes[1]
         .ctl(&["vm", "delete", "after-downgrade"])
         .await
@@ -469,24 +505,28 @@ async fn downgrade(nodes: &mut [Daemon], old: &PathBuf, token: &str) {
     nodes[2].start().await;
     let name = nodes[2].name.clone();
     wait_for("node3 back on the new build", SLOW, || {
-        has_feature(&nodes[0], &name, ALERT_SAFETY)
+        on_this_build(&nodes[0], &name)
     })
     .await;
     nodes[2].ctl(&["vm", "get", "web"]).await.unwrap();
 }
 
-/// 더 새 판(이 빌드가 모르는 기능)이 쓴 데이터 디렉터리로는 켜지 않고 분명한 오류로 끝난다. 앞 판이 없어도 돈다.
+/// 더 새 판(더 큰 데이터 형식 번호)이 쓴 데이터 디렉터리로는 켜지 않고 분명한 오류로 끝나며, 오류 글이 말하는 대로 그 파일을
+/// 지우면 켜진다. 리뷰 1 전의 계획 79 빌드가 적은 기능 목록(`features`, 이 빌드가 모르는 이름)은 켜기를 막지 않는다 — 실험실은
+/// 그런 디렉터리에서 올라온다. 앞 판이 없어도 돈다.
 #[tokio::test]
 async fn a_data_directory_of_a_newer_build_is_refused() {
     let mut d = Daemon::new("node1", "");
     d.start().await;
     d.init("future").await;
     d.stop();
-    let marks = d.data_dir().join("features");
-    let mut text = std::fs::read_to_string(&marks).unwrap();
-    assert_eq!(text.lines().count(), FEATURES.len());
-    text.push_str("from-the-future\n");
-    std::fs::write(&marks, text).unwrap();
+    let format = d.data_dir().join("data-format");
+    let mine: u32 = std::fs::read_to_string(&format)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    std::fs::write(&format, format!("{}\n", mine + 1)).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_orbivisord"))
         .arg("--config")
         .arg(d.path("opld.toml"))
@@ -495,7 +535,22 @@ async fn a_data_directory_of_a_newer_build_is_refused() {
     assert!(!out.status.success(), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("was last used by a newer orbivisord (it knows from-the-future); downgrading is not supported"),
+        stderr.contains(&format!(
+            "was last used by a newer orbivisord (data format {}, this build reads up to {mine}); downgrading is not supported",
+            mine + 1
+        )) && stderr.contains(&format!("delete {}", format.display())),
         "{stderr}"
+    );
+    // 빠져나가는 길: 형식 파일을 지우면 켜진다. 옛 기능 목록 파일은 막지 않고 지워진다.
+    std::fs::remove_file(&format).unwrap();
+    let legacy = d.data_dir().join("features");
+    std::fs::write(&legacy, "alert-safety\nfrom-a-branch-build\n").unwrap();
+    d.start().await;
+    d.login().await;
+    d.ctl(&["cluster", "status"]).await.unwrap();
+    assert!(!legacy.exists());
+    assert_eq!(
+        std::fs::read_to_string(&format).unwrap().trim(),
+        mine.to_string()
     );
 }

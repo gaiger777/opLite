@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# 실험실 장시간 측정(계획 79 §2 — CI `soak`의 실험실 판). 실제 클러스터의 orbivisord에 orbivisorctl로 시험 VM 만들기·켜기·끄기·지우기를
+# 실험실 장시간 측정(계획 79 §2 — CI `chaos-soak`의 soak와 짝). 실제 클러스터의 orbivisord에 orbivisorctl로 시험 VM 만들기·켜기·끄기·지우기를
 # 되풀이하고, 1분마다 노드별 orbivisord의 RSS·열린 FD·스레드 수·Raft 파일(cluster.redb) 크기와 그 1분 동안의 CLI 읽기 지연
 # (`orbivisorctl vm list` 왕복 — CLI 시작 시간이 늘 더해진다)을 CSV로 남긴다. 끝에 데우기 뒤 기울기(최소제곱)로 판정한다.
 #
-# 실험실을 바꾸는 것은 이름이 `soak-`로 시작하는 시험 VM(디스크 없음, 256 MiB)을 만들고 지우는 것뿐이다. 볼륨·스냅샷·백업은
-# 만들지 않는다(CI `soak`이 가짜 하이퍼바이저로 맡는다). 끝나거나 멈추면 이 실행이 만든 VM을 지운다.
+# 실험실을 바꾸는 것은 이름이 `soak-`로 시작하는 시험 VM(디스크 없음, 256 MiB)과 API 토큰 `soak-lab-…`을 만들고 지우는 것뿐이다.
+# 볼륨·스냅샷·백업은 만들지 않는다. 끝나거나 멈추면 이 실행이 만든 VM과 토큰을 지운다.
+#
+# 이것은 "실제 QEMU 쪽(QMP·모니터·프로세스 생애)이 새는가"를 본다. CI soak(가짜 하이퍼바이저, 노드 셋이 분에 수십 바퀴)과는 일이
+# 달라 그 RSS 기울기의 원인(Raft 로그·저장소 캐시)을 가리지 못한다 — 그 질문은 같은 `soak-it` 시험을 배포 서버에서 길게 돌려
+# 답한다(`SOAK_MINUTES=180 cargo test -p orbivisord --features soak-it --test soak`, docs/reliability.md).
+#
+# 로그인 세션은 12시간이면 끝나므로 시작할 때 만료 없는 API 토큰을 만들어 그것으로 돈다(로그인 정보 파일을 베껴 토큰만 바꾼다).
 #
 # 쓰는 법(노드 하나에서, orbivisorctl이 로그인돼 있고 노드마다 ssh가 되는 곳 — 12시간은 systemd 임시 유닛으로):
 #   systemd-run --unit soak-lab --setenv=SOAK_NODES="svc01 svc02" --setenv=SOAK_HOURS=12 \
@@ -16,7 +22,10 @@
 #   SOAK_WARMUP  기울기에서 뺄 처음 분(기본 30)
 #   SOAK_REPORT  CSV 경로(기본 ./soak-lab.csv)
 #   ORBIVISORCTL orbivisorctl 경로(기본 orbivisorctl)
-# 문턱(설계 §2): 데우기 뒤 RSS 1 MiB/시간, FD 1개/시간 — 넘으면 끝 상태 1.
+#   SOAK_MAX_FAILURES  실패한 바퀴·읽기의 비율 상한(%, 기본 1)
+# 문턱(설계 §2): 데우기 뒤 RSS 1 MiB/시간, FD 1개/시간 — 넘으면 끝 상태 1. 실패 비율이 상한을 넘거나 마지막 한 시간(짧은 실행은
+# 끝 1/4)에 성공한 바퀴가 없어도 1. RSS 문턱 1 MiB/시간은 Raft 파일·저장소 캐시가 차는 동안(처음 몇 시간)에도 넘을 수 있다 —
+# 실패면 CSV의 raft_bytes와 함께 해석한다.
 set -euo pipefail
 
 nodes=${SOAK_NODES:-"svc01 svc02"}
@@ -24,11 +33,26 @@ hours=${SOAK_HOURS:-12}
 warmup=${SOAK_WARMUP:-30}
 report=${SOAK_REPORT:-./soak-lab.csv}
 ctl=${ORBIVISORCTL:-orbivisorctl}
+max_failures=${SOAK_MAX_FAILURES:-1}
 minutes=$(awk -v h="$hours" 'BEGIN { m = int(h * 60 + 0.5); print (m < 1 ? 1 : m) }')
 run=$(date +%m%d%H%M)
 prefix="soak-$run"
 here=$(hostname -s)
 work=$(mktemp -d "${TMPDIR:-/tmp}/soak-lab.XXXXXX")
+token="soak-lab-$run"
+
+# 만료 없는 API 토큰으로 도는 로그인 정보 파일(세션 12시간 한도를 넘는다)
+base_config=${ORBIVISOR_CONFIG:-$HOME/.config/orbivisor/orbivisorctl.json}
+secret=$("$ctl" token create "$token" | awk 'NF { last = $0 } END { print last }')
+[ -n "$secret" ] || { echo "soak-lab: cannot create the API token" >&2; exit 2; }
+python3 - "$base_config" "$secret" >"$work/ctl.json" <<'PY'
+import json, sys
+config = json.load(open(sys.argv[1]))
+config["token"] = sys.argv[2]
+print(json.dumps(config))
+PY
+chmod 600 "$work/ctl.json"
+export ORBIVISOR_CONFIG="$work/ctl.json"
 
 # 노드에서 한 줄: "rss_kib fds threads raft_bytes". orbivisord가 없으면 "0 0 0 0". 노드의 셸이 풀어 쓴다.
 # shellcheck disable=SC2016
@@ -57,6 +81,8 @@ cleanup() {
     "$ctl" vm stop "$vm" --force >/dev/null 2>&1 || true
     "$ctl" vm delete "$vm" >/dev/null 2>&1 || true
   done
+  "$ctl" token delete "$token" >/dev/null 2>&1 ||
+    ORBIVISOR_CONFIG="$base_config" "$ctl" token delete "$token" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -87,6 +113,8 @@ reader() {
     if "$ctl" vm list >/dev/null 2>&1; then
       t1=$(date +%s%N)
       echo $(((t1 - t0) / 1000000)) >>"$work/reads"
+    else
+      echo x >>"$work/read-failures"
     fi
     sleep 1
   done
@@ -96,7 +124,7 @@ pctl() { # 표준 입력의 수들의 백분위 $1(0~1)
   sort -n | awk -v p="$1" '{ v[NR] = $1 } END { if (NR == 0) { print 0; exit } i = int(p * NR + 0.999999); if (i < 1) i = 1; print v[i] }'
 }
 
-echo "minute,node,rss_kib,fds,threads,raft_bytes,cli_p50_ms,cli_p99_ms,reads,cycles,failures" >"$report"
+echo "minute,node,rss_kib,fds,threads,raft_bytes,cli_p50_ms,cli_p99_ms,reads,read_failures,cycles,failures" >"$report"
 echo "soak-lab: $minutes min on $nodes, VMs $prefix-*, report $report" >&2
 worker &
 reader &
@@ -107,11 +135,12 @@ for minute in $(seq 1 "$minutes"); do
   p50=$(pctl 0.5 <"$work/reads.now")
   p99=$(pctl 0.99 <"$work/reads.now")
   reads=$(wc -l <"$work/reads.now" | tr -d ' ')
+  read_failed=$(wc -l <"$work/read-failures" 2>/dev/null | tr -d ' ' || true)
   ok=$(grep -c ok "$work/cycles" 2>/dev/null || true)
   bad=$(grep -c fail "$work/cycles" 2>/dev/null || true)
   for node in $nodes; do
     read -r rss fds thr size < <(on_node "$node" || echo "0 0 0 0")
-    line="$minute,$node,$rss,$fds,$thr,$size,$p50,$p99,$reads,${ok:-0},${bad:-0}"
+    line="$minute,$node,$rss,$fds,$thr,$size,$p50,$p99,$reads,${read_failed:-0},${ok:-0},${bad:-0}"
     echo "$line" >>"$report"
     echo "soak $line" >&2
   done
@@ -137,6 +166,21 @@ for node in $nodes; do
     }' "$report") || status=1
   echo "soak-lab $verdict" >&2
 done
-echo "soak-lab: $(grep -c ok "$work/cycles" 2>/dev/null || true) cycles, $(grep -c fail "$work/cycles" 2>/dev/null || true) failed" >&2
+# 실패 비율과 끝 구간의 진행(세션·토큰이 끊겨 일이 멈추면 RSS 기울기만으로는 통과처럼 보인다)
+ok=$(grep -c ok "$work/cycles" 2>/dev/null || true)
+bad=$(grep -c fail "$work/cycles" 2>/dev/null || true)
+reads_ok=$(awk -F, 'NR > 1 { s += $9 } END { print s + 0 }' "$report")
+reads_bad=$(wc -l <"$work/read-failures" 2>/dev/null | tr -d ' ' || true)
+echo "soak-lab: ${ok:-0} cycles, ${bad:-0} failed; ${reads_ok} reads, ${reads_bad:-0} failed" >&2
+if ! awk -v ok="${ok:-0}" -v bad="${bad:-0}" -v rok="$reads_ok" -v rbad="${reads_bad:-0}" -v max="$max_failures" '
+  BEGIN { exit !((ok + bad > 0 && bad * 100 <= max * (ok + bad)) && (rok + rbad > 0 && rbad * 100 <= max * (rok + rbad))) }'; then
+  echo "soak-lab: more than $max_failures% of the cycles or reads failed (or none ran)" >&2
+  status=1
+fi
+tail_from=$(awk -v m="$minutes" 'BEGIN { t = (m > 240 ? m - 60 : int(m * 3 / 4)); print t }')
+if ! awk -F, -v t="$tail_from" 'NR > 1 && $1 == t { a = $11 } NR > 1 { z = $11 } END { exit !(z > a) }' "$report"; then
+  echo "soak-lab: no cycle succeeded after minute $tail_from" >&2
+  status=1
+fi
 [ ! -s "$work/errors" ] || { echo "soak-lab: last errors:" >&2; tail -n 5 "$work/errors" >&2; }
 exit $status

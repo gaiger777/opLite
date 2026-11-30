@@ -1889,7 +1889,7 @@ APT 저장소는 trixie 아래 채널 `stable`, `testing`, `enterprise`(`packagi
 | `restore-it` | orbivisor-driver(= `qemu-it`), orbivisord(= `backup-it`) | 실제 도우미 이미지·고정물 디스크로 도우미 VM 탐지·저널 재생·덮개 한도·`kill -9`·권한 내림·sandbox·scope(orbivisor-driver), orbivisorctl `backup files` E2E — 저장소·풀 증분 체인·도우미와 orbivisord 죽음 뒤 치우기·실제 게스트 에이전트로 되돌려 쓰기(orbivisord) |
 | `sdn-it` | orbivisord | 깨끗한 Ubuntu 24.04에 OVN 설치·mTLS·OvnSync·DHCP·포트 바인딩, physnet·공급자 네트워크·라우터·SNAT·유동 IP·RA·DHCPv6·nftables와 OVN 보안 그룹 비교, 부하 분산·건강 검사 넘김·바깥 VIP·QoS 측정(iperf3)·단순 NIC tc·옮기기(라이브 tap·다리·되돌리기·끝내기)·잠금(RBAC·허용 목록)(root, OVN을 남김) |
 | `sdn-multinode-it` | orbivisord | 한 호스트의 systemd 컨테이너 셋을 노드로: OVN Raft 셋, chassis 사이 Geneve·동서 라우팅, SNAT, 분산·중앙 유동 IP, 게이트웨이 넘김, 두 chassis 마이그레이션, 죽은 중앙 `cluster/kick`, 계획 67의 잠금 켜고 끄기·여러 chassis 보안 그룹·LB 넘김·바깥 VIP GARP·Geneve 너머 QoS·VXLAN 원본 옮기기와 다리 노드 바꾸기·SDN 경보(webhook)·지운 노드 끊기(root, docker) |
-| `chaos-it`, `soak-it`, `upgrade-it` | orbivisord | 신뢰성 증거(계획 79): 장애 주입·장시간 측정(가짜 하이퍼바이저로 노드 셋의 RSS·FD·작업 수 기울기)·롤링 업그레이드, CI `chaos`·`soak`·`upgrade` — 방법과 최근 숫자는 [신뢰성](reliability.md) |
+| `chaos-it`, `soak-it`, `upgrade-it` | orbivisord | 신뢰성 증거(계획 79): 장애 주입·장시간 측정(가짜 하이퍼바이저로 노드 셋의 RSS·FD·작업 수 기울기)·롤링 업그레이드, CI `chaos-soak`·`upgrade` — 방법과 최근 숫자는 [신뢰성](reliability.md) |
 | `scale-it` | orbivisor-cluster | 수백 노드 규모(§15) |
 | `ldap-it` | orbivisor-api | 실제 LDAP 서버 |
 | `catalog-it` | orbivisorctl | 이미지 목록의 링크 |

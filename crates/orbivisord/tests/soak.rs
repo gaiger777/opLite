@@ -1,7 +1,8 @@
 //! 장시간 측정 시험(계획 79 설계 §2): orbivisord 셋(가짜 하이퍼바이저 `[test] fake_hypervisor`, 가짜 qemu-img — QEMU 없음)에서
 //! 노드마다 일꾼 하나가 볼륨 만들기 → VM 만들고 켜기 → 스냅샷 → 백업 → 스냅샷 지우기 → 끄기 → 백업·VM·볼륨 지우기를 되풀이하고,
-//! 1분마다 노드별 RSS·열린 FD·스레드 수·실행기별 tokio 작업 수(`GET /v1/test/runtime`)·Raft 파일 크기·API 읽기 지연(p50·p99)을
-//! CSV(환경 변수 `SOAK_REPORT`)에 적는다. 끝에 데우기 뒤 표본의 최소제곱 기울기로 새는 것이 없는지 판정한다.
+//! 1분마다 노드별 RSS·열린 FD·스레드 수·실행기별 tokio 작업 수(`GET /v1/test/runtime`)·Raft 파일 크기·Raft 로그 창(`GET
+//! /v1/test/raft`의 마지막·지운 인덱스)·API 읽기 지연(p50·p99)과 읽기 실패 수를 CSV(환경 변수 `SOAK_REPORT`)에 적는다. 끝에
+//! 데우기 뒤 표본의 최소제곱 기울기로 새는 것이 없는지, 읽기 실패가 1%를 넘지 않는지 판정한다.
 //!
 //! 시간은 `SOAK_MINUTES`(기본 20분). 되풀이한 일은 모두 성공해야 한다.
 //! `SOAK_MINUTES=10 SOAK_REPORT=/tmp/soak.csv cargo test -p orbivisord --features soak-it --test soak -- --nocapture`
@@ -30,11 +31,11 @@ fn warmup_minutes(minutes: u64) -> u64 {
     (minutes / 5).max(2)
 }
 
-/// RSS 기울기 문턱(MiB/시간, 노드마다). 이 Mac(디버그 빌드)에서 데우기 뒤에도 RSS가 시간당 55~80 MiB 자랐고 Raft 파일
-/// (`cluster.redb`, redb 캐시 기본 1 GiB)과 같이 자랐다 — 끝난 Task(상한)·설정 이력(10분에 수백 줄)·tokio 작업·FD는 고르다.
-/// 정해진 상한까지 차는 것(Raft 로그 5000개마다 스냅샷·redb 파일 두 배씩 늘리기)인지는 20분 창에서 가리지 못해 실험실 12시간이
-/// 맡는다(`docs/reliability.md`). 그래서 여기 문턱은 큰 누수만 잡는다: 시간당 약 1800바퀴(노드마다 600)에서 한 바퀴에 200 KiB 넘게
-/// 새면(VM 디스크 이미지·백업 버퍼 같은 덩어리를 놓지 않는 것) 넘는다. 재 본 값의 1.6배쯤.
+/// RSS 기울기 문턱(MiB/시간, 노드마다). 리뷰 1 전에는 이 Mac(디버그 빌드)에서 데우기 뒤에도 RSS가 시간당 55~80 MiB 자랐고
+/// Raft 파일(`cluster.redb`)과 같이 자랐다 — redb 페이지 캐시 기본 1 GiB가 파일을 따라 차는 것으로 보고 캐시를 명시했다
+/// (`[runtime] store_cache_mib`, 기본 32~256 MiB). 끝난 Task(상한)·설정 이력·tokio 작업·FD는 고르다. 문턱은 큰 누수만 잡는다:
+/// 노드 자신만 쓰는 것(일꾼 하나, 노드마다 시간당 약 600바퀴)이면 한 바퀴에 약 200 KiB, 모든 노드가 적용하는 복제 상태(Raft에
+/// 적히는 것 — 세 일꾼의 바퀴 합, 시간당 약 1800)면 한 바퀴에 약 73 KiB 넘게 새면 넘는다(`docs/reliability.md`).
 const RSS_MIB_PER_HOUR: f64 = 128.0;
 /// 열린 FD 기울기 문턱(개/시간). 노드마다 시간당 600바퀴라 열 바퀴에 FD 하나만 새도 60/시간이다. 재 본 값은 −10~+7/시간
 /// (연결 풀·keep-alive가 한두 개 오르내림 — 10분 창에서 하나가 시간당 7쯤).
@@ -192,7 +193,7 @@ impl Api {
         }
     }
 
-    /// VM 목록 읽기 한 번의 지연. 실패하면 `None`.
+    /// VM 목록 읽기 한 번의 지연. 실패(연결·시간 초과·200이 아님)하면 `None`.
     async fn read(&self) -> Option<Duration> {
         let t = Instant::now();
         let resp = self
@@ -269,9 +270,34 @@ struct Sample {
     threads: u64,
     tasks: BTreeMap<String, u64>,
     raft_bytes: u64,
+    /// Raft 로그의 마지막 인덱스와 지운(purge) 인덱스 — 그 차이가 저장소에 남은 로그 길이
+    raft_last: u64,
+    raft_purged: u64,
     p50_ms: f64,
     p99_ms: f64,
     reads: usize,
+    read_failures: usize,
+}
+
+/// Raft 로그의 (마지막, 지운) 인덱스(`GET /v1/test/raft`)
+async fn raft_log(d: &Daemon) -> (u64, u64) {
+    let http = reqwest::Client::builder()
+        .unix_socket(d.path("opld.sock"))
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let body: Value = http
+        .get("http://opld/v1/test/raft")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    (
+        body["last_log_index"].as_u64().unwrap_or_default(),
+        body["purged_index"].as_u64().unwrap_or_default(),
+    )
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -340,13 +366,23 @@ async fn three_nodes_do_not_leak_over_time() {
     // 읽기 지연: 노드마다 250ms마다 VM 목록
     let latencies: Arc<Vec<Mutex<Vec<Duration>>>> =
         Arc::new(nodes.iter().map(|_| Mutex::default()).collect());
+    let read_failures: Arc<Vec<AtomicU64>> =
+        Arc::new(nodes.iter().map(|_| AtomicU64::new(0)).collect());
     let mut probes = Vec::new();
     for (i, d) in nodes.iter().enumerate() {
-        let (api, stop, latencies) = (Api::of(d), stop.clone(), latencies.clone());
+        let (api, stop, latencies, read_failures) = (
+            Api::of(d),
+            stop.clone(),
+            latencies.clone(),
+            read_failures.clone(),
+        );
         probes.push(tokio::spawn(async move {
             while !stop.load(Ordering::SeqCst) {
-                if let Some(t) = api.read().await {
-                    latencies[i].lock().unwrap().push(t);
+                match api.read().await {
+                    Some(t) => latencies[i].lock().unwrap().push(t),
+                    None => {
+                        read_failures[i].fetch_add(1, Ordering::SeqCst);
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
@@ -358,7 +394,7 @@ async fn three_nodes_do_not_leak_over_time() {
             let mut f = std::fs::File::create(path).unwrap();
             writeln!(
                 f,
-                "minute,node,rss_kib,fds,threads,tasks_core,tasks_api,tasks_work,raft_bytes,read_p50_ms,read_p99_ms,reads,cycles"
+                "minute,node,rss_kib,fds,threads,tasks_core,tasks_api,tasks_work,raft_bytes,raft_log_last,raft_log_purged,raft_log_len,read_p50_ms,read_p99_ms,reads,read_failures,cycles"
             )
             .unwrap();
             f
@@ -377,6 +413,7 @@ async fn three_nodes_do_not_leak_over_time() {
             for (i, d) in nodes.iter().enumerate() {
                 let (rss_kib, fds, threads) = proc_stats(d.pid().unwrap());
                 let reads = std::mem::take(&mut *latencies[i].lock().unwrap());
+                let (raft_last, raft_purged) = raft_log(d).await;
                 let s = Sample {
                     minute,
                     node: d.name.clone(),
@@ -385,12 +422,15 @@ async fn three_nodes_do_not_leak_over_time() {
                     threads,
                     tasks: tokio_tasks(d).await,
                     raft_bytes: std::fs::metadata(raft_file(&d.data_dir())).unwrap().len(),
+                    raft_last,
+                    raft_purged,
                     p50_ms: percentile(&reads, 0.5),
                     p99_ms: percentile(&reads, 0.99),
                     reads: reads.len(),
+                    read_failures: read_failures[i].swap(0, Ordering::SeqCst) as usize,
                 };
                 let line = format!(
-                    "{},{},{},{},{},{},{},{},{},{:.1},{:.1},{},{done}",
+                    "{},{},{},{},{},{},{},{},{},{},{},{},{:.1},{:.1},{},{},{done}",
                     s.minute,
                     s.node,
                     s.rss_kib,
@@ -400,9 +440,13 @@ async fn three_nodes_do_not_leak_over_time() {
                     s.tasks["api"],
                     s.tasks["work"],
                     s.raft_bytes,
+                    s.raft_last,
+                    s.raft_purged,
+                    s.raft_last.saturating_sub(s.raft_purged),
                     s.p50_ms,
                     s.p99_ms,
-                    s.reads
+                    s.reads,
+                    s.read_failures
                 );
                 eprintln!("soak {line}");
                 if let Some(f) = &mut csv {
@@ -452,11 +496,26 @@ async fn three_nodes_do_not_leak_over_time() {
         let threads = per_hour(&|s| s.threads as f64);
         let raft = per_hour(&|s| s.raft_bytes as f64 / (1 << 20) as f64);
         let p99 = mine.iter().map(|s| s.p99_ms).fold(0.0, f64::max);
+        let log_len = per_hour(&|s| s.raft_last.saturating_sub(s.raft_purged) as f64);
+        // 읽기 실패는 데우기를 빼지 않고 센다(표본이 없으면 p99가 0으로 보이므로).
+        let (reads, failed) = samples
+            .iter()
+            .filter(|s| s.node == d.name)
+            .fold((0, 0), |(r, f), s| (r + s.reads, f + s.read_failures));
         eprintln!(
             "soak {}: rss {rss:+.2} MiB/h, fds {fds:+.2}/h, tokio tasks {tasks:+.2}/h, threads {threads:+.2}/h, \
-             raft {raft:+.2} MiB/h, worst read p99 {p99:.1} ms",
-            d.name
+             raft {raft:+.2} MiB/h, raft log {log_len:+.0} entries/h, worst read p99 {p99:.1} ms, \
+             read failures {failed}/{}",
+            d.name,
+            reads + failed
         );
+        if failed * 100 > reads + failed {
+            verdicts.push(format!(
+                "{}: {failed} of {} reads failed",
+                d.name,
+                reads + failed
+            ));
+        }
         if rss > RSS_MIB_PER_HOUR {
             verdicts.push(format!("{}: RSS grows {rss:.2} MiB/h", d.name));
         }

@@ -117,9 +117,8 @@ impl Daemon {
         self.path("opld.sock").display().to_string()
     }
 
-    /// opld를 띄우고 제어 소켓이 응답할 때까지 기다린다. 멤버였던 노드면 API까지 기다린다(위트니스는
-    /// 멤버가 될 때까지만).
-    pub async fn start(&mut self) {
+    /// opld 프로세스를 띄운다(`binary`가 있으면 그것, 로그는 `opld.log`에 덧붙인다).
+    fn spawn(&mut self) {
         assert!(self.child.is_none());
         let log = std::fs::OpenOptions::new()
             .create(true)
@@ -139,8 +138,13 @@ impl Daemon {
             Some(path) => command.env("NOTIFY_SOCKET", path),
             None => command.env_remove("NOTIFY_SOCKET"),
         };
-        let child = command.spawn().unwrap();
-        self.child = Some(child);
+        self.child = Some(command.spawn().unwrap());
+    }
+
+    /// opld를 띄우고 제어 소켓이 응답할 때까지 기다린다. 멤버였던 노드면 API까지 기다린다(위트니스는
+    /// 멤버가 될 때까지만).
+    pub async fn start(&mut self) {
+        self.spawn();
         let member = self.data_dir().join("pki").exists();
         self.wait_until(|status| status.is_some_and(|s| !member || s["state"] == "member"))
             .await;
@@ -152,21 +156,7 @@ impl Daemon {
     /// 멤버였던 노드를 띄운다. API가 응답하면 `None`, 그 전에 opld가 끝나면(시작을 거절함) 그 종료 상태다.
     /// 장애 주입 시험(계획 79)이 망가진 데이터 디렉터리로 다시 켤 때 쓴다.
     pub async fn start_or_exit(&mut self) -> Option<std::process::ExitStatus> {
-        assert!(self.child.is_none());
-        let log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.path("opld.log"))
-            .unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_orbivisord"))
-            .arg("--config")
-            .arg(self.path("opld.toml"))
-            .env_remove("NOTIFY_SOCKET")
-            .stdout(log.try_clone().unwrap())
-            .stderr(log)
-            .spawn()
-            .unwrap();
-        self.child = Some(child);
+        self.spawn();
         let http = reqwest::Client::builder()
             .tls_danger_accept_invalid_certs(true)
             .timeout(Duration::from_secs(2))
@@ -390,6 +380,25 @@ impl Drop for Daemon {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
+        }
+        // 시험이 실패하면(패닉 중) 임시 디렉터리와 함께 지워질 로그를 남긴다: 끝 40줄은 표준 오류로, 전체는
+        // `ORBIVISOR_TEST_LOGS` 디렉터리가 있으면 거기로(CI가 아티팩트로 올린다).
+        if std::thread::panicking() {
+            let log = self.log();
+            let lines: Vec<&str> = log.lines().collect();
+            eprintln!(
+                "--- {} opld.log (last 40 lines) ---\n{}",
+                self.name,
+                lines[lines.len().saturating_sub(40)..].join("\n")
+            );
+            if let Some(dir) = std::env::var_os("ORBIVISOR_TEST_LOGS") {
+                let dir = PathBuf::from(dir);
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::write(
+                    dir.join(format!("{}-{}.log", std::process::id(), self.name)),
+                    &log,
+                );
+            }
         }
         // 테스트가 중간에 실패해도 이 데몬이 띄운 QEMU(데몬과 따로 돈다)를 남기지 않는다.
         // 명령줄에 이 임시 디렉터리의 경로가 든 프로세스만 맞는다.

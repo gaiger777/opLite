@@ -5,8 +5,9 @@
 //! - 링크 끊기(제어 소켓 `POST /v1/test/drop-peer`)로 리더를 소수 쪽에 두면 그 쪽 쓰기는 503으로 거절되고, 다시 이으면 따라잡음
 //! - 저장소 가득: 볼륨 만들기 Task가 원인 코드 `pool_out_of_space`로 실패하고 데몬은 살아 있음
 //! - 느린 저장소: 볼륨 만들기가 밀린 동안의 API 지연(p50·p99)
-//! - 멈춘 프로세스(SIGSTOP): 그 프로세스에게는 시계가 앞으로 건너뛴 것과 같다 — 리스·HA 펜싱이 잘못 일어나지 않음
-//! - Raft 파일(`cluster.redb`) 끝 잘림: 다시 켜면 따라잡거나 분명한 오류로 거절(데이터를 조용히 잃지 않음)
+//! - 멈춘 프로세스(SIGSTOP): 그 프로세스에게는 시계가 앞으로 건너뛴 것과 같다 — 가짜 하이퍼바이저의 HA VM과 전원 펜싱 장치를
+//!   둔 채로 전원 끄기가 일어나지 않고, 펜싱 한도 안의 멈춤은 자기 펜싱도 없음
+//! - Raft 파일(`cluster.redb`) 끝 잘림·끝 페이지 0으로 덮기: 다시 켜면 따라잡거나 분명한 오류로 거절(데이터를 조용히 잃지 않음)
 //!
 //! 잰 숫자는 환경 변수 `CHAOS_REPORT`가 가리키는 JSON 파일에 시험 이름별로 적는다(`docs/reliability.md`가 쓴다).
 //! 시험끼리 시간을 재므로 한 번에 하나씩 돈다.
@@ -279,6 +280,24 @@ async fn wait_all_have(apis: &[Api], names: &[String], from: Instant) -> Duratio
     from.elapsed()
 }
 
+/// 노드마다 `within` 동안 `names`를 모두 보기를 기다린 뒤, 그래도 빠진 이름 수(노드 순서대로)
+async fn missing_after(apis: &[Api], names: &[String], within: Duration) -> Vec<usize> {
+    let deadline = Instant::now() + within;
+    let mut missing = Vec::new();
+    for api in apis {
+        loop {
+            let have = api.groups().await;
+            let n = names.iter().filter(|n| !have.contains(*n)).count();
+            if n == 0 || Instant::now() >= deadline {
+                missing.push(n);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+    missing
+}
+
 /// 백분위(0~1)
 fn percentile(samples: &[Duration], p: f64) -> u64 {
     let mut ms: Vec<u64> = samples.iter().map(|d| d.as_millis() as u64).collect();
@@ -339,7 +358,10 @@ async fn killing_the_leader_loses_no_acknowledged_write() {
     stop.store(true, Ordering::SeqCst);
     let (acked, failed) = writer.await.unwrap();
     assert!(acked.len() > 20, "too few writes: {}", acked.len());
-    let caught_up = wait_all_have(&apis, &acked, Instant::now()).await;
+    let from = Instant::now();
+    let lost = missing_after(&apis, &acked, common::WAIT).await;
+    let caught_up = from.elapsed();
+    assert_eq!(lost, [0, 0, 0], "acknowledged writes missing per node");
     report(
         "leader_kill",
         json!({
@@ -348,7 +370,7 @@ async fn killing_the_leader_loses_no_acknowledged_write() {
             "election_ms_max": elections.iter().max(),
             "writes_acknowledged": acked.len(),
             "writes_failed": failed,
-            "acknowledged_lost": 0,
+            "acknowledged_lost_per_node": lost,
             "all_nodes_caught_up_ms": caught_up.as_millis() as u64,
         }),
     );
@@ -409,7 +431,17 @@ async fn a_partitioned_minority_refuses_writes_and_catches_up() {
         matches!(apis[l].create_group("after-heal").await, Ok((201 | 409, _)))
     })
     .await;
-    let applied_later = apis[l].groups().await.contains("minority");
+    // 소수 쪽 쓰기는 옛 리더의 로그에만 있었고 커밋되지 않았다 — 새 리더의 로그가 덮으므로 어느 노드에도 나중에 적용되지
+    // 않는다(따라잡은 뒤 잠시 기다려 세 노드 모두에서 본다).
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let mut applied_later = false;
+    for api in &apis {
+        applied_later |= api.groups().await.contains("minority");
+    }
+    assert!(
+        !applied_later,
+        "the refused minority write was applied later"
+    );
     report(
         "partition",
         json!({
@@ -616,22 +648,110 @@ async fn a_slow_pool_does_not_stall_the_api() {
 
 // --- (e) 멈춘 프로세스(시계 건너뜀) ---
 
+/// 멈춤 시험: 시험 빌드의 가짜 하이퍼바이저(QEMU 없이 VM이 "켜짐")로 노드마다 HA VM을 켜 두어 펜싱 경로(리더의 전원 끄기,
+/// 노드의 자기 펜싱 — 리스가 끝나면 HA VM 강제 끄기)가 살아 있게 한다.
+const PAUSE_CONFIG: &str =
+    "[ha]\nfencing = \"process\"\nfence_after_secs = 10\n[test]\nfake_hypervisor = true\n";
+
 /// 이 노드가 리더면 노드 `node`의 리스 나이(밀리초)
 async fn lease_age(d: &Daemon, node: &str) -> Option<u64> {
     let r = raft(d).await?;
     (r["leader"] == r["node"]).then(|| r["lease_age_ms"][node].as_u64())?
 }
 
+/// 지금 리더가 보는 노드 `node`의 리스 나이(리더가 바뀌었어도 — 풀린 따르미가 선출을 일으킬 수 있다)
+async fn lease_age_at_leader(nodes: &[Daemon], node: &str) -> Option<u64> {
+    for d in nodes {
+        if let Some(age) = lease_age(d, node).await {
+            return Some(age);
+        }
+    }
+    None
+}
+
+/// HA VM `vm`이 노드 `node`(id)에서 돈다고 적혀 있는지
+async fn ha_vm_runs_on(api: &Api, vm: &str, node: &str) -> bool {
+    match api.get(&format!("/vms/{vm}")).await {
+        Ok((200, v)) => {
+            v["spec"]["node"] == node
+                && v["status"]["phase"] == "running"
+                && v["status"]["node"] == node
+        }
+        _ => false,
+    }
+}
+
+/// 노드 끄기 Task 수(전원 펜싱)
+async fn power_off_tasks(api: &Api) -> usize {
+    let (_, tasks) = api.get("/tasks").await.unwrap();
+    tasks["items"]
+        .as_array()
+        .map(|t| {
+            t.iter()
+                .filter(|t| t["spec"]["op"]["kind"] == "node-power-off")
+                .count()
+        })
+        .unwrap_or_default()
+}
+
 /// 리스·HA 펜싱은 단조 시계(`tokio::time::Instant`)만 보므로 벽시계를 옮기는 결함은 닿지 않는다. 대신 프로세스를 SIGSTOP으로
-/// 멈췄다 풀어 그 프로세스에게 시계가 앞으로 건너뛴 것처럼 만든다. 따르미를 펜싱 한도(10초)보다 짧게(6초) 멈추면 리더와 임기가
-/// 그대로이고 리스가 돌아오며, 리더를 한도보다 길게(12초) 멈추면 다른 두 노드가 새 리더를 뽑고 풀린 옛 리더는 그것을 따른다.
-/// 어느 쪽도 펜싱(노드 전원 끄기·자기 펜싱)을 하지 않는다.
+/// 멈췄다 풀어 그 프로세스에게 시계가 앞으로 건너뛴 것처럼 만든다. 노드마다 HA VM(가짜 하이퍼바이저)이 돌고 노드마다 전원 펜싱
+/// 장치(`NodeFence` 명령 — 돌면 표시 파일을 만든다)가 있어 펜싱 경로가 살아 있다.
+/// - 따르미를 펜싱 한도(10초)보다 짧게(6초) 멈추면: 리스가 돌아오고, 아무도 펜싱하지 않는다(전원 끄기·자기 펜싱 로그 없음, 표시
+///   파일 없음, HA VM은 그 노드에서 그대로).
+/// - 리더를 한도보다 길게(12초) 멈추면: 다른 두 노드가 새 리더를 뽑고 풀린 옛 리더는 그것을 따른다. 새 리더는 옛 리더의 전원을
+///   끄지 않는다(새 임기는 갱신 기록 없이 시작하고 갱신 기록이 없는 노드는 끄지 않는다). 옛 리더는 리스가 한도보다 오래 끊겼으므로
+///   자기 HA VM을 강제로 끄는 것이 설계대로다(그 사이 다른 노드가 켰을 수 있다) — 그 일을 보고에 적고, 끈 VM이 같은 노드에서 다시
+///   켜지는지(두 노드에서 돌지 않는지) 본다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pausing_a_node_does_not_fence_anyone() {
     let _serial = SERIAL.lock().await;
-    let nodes = three(CONFIG).await;
+    let nodes = three(PAUSE_CONFIG).await;
     let ids = node_ids(&nodes).await;
     let apis: Vec<Api> = nodes.iter().map(Api::of).collect();
+
+    // 노드마다 HA VM 하나와 전원 펜싱 장치
+    let marks = tempfile::tempdir().unwrap();
+    for (d, id) in nodes.iter().zip(&ids) {
+        let vm = format!("ha-{}", d.name);
+        nodes[0]
+            .ctl(&[
+                "vm", "create", &vm, "--memory", "128", "--node", &d.name, "--ha", "--start",
+            ])
+            .await
+            .unwrap();
+        let mark = marks.path().join(&d.name);
+        let fence = json!({ "methods": [{
+            "kind": "command",
+            "off": format!("touch {}", mark.display()),
+            "status": format!("if [ -f {0} ]; then echo off; else echo on; fi", mark.display()),
+        }] });
+        let file = marks.path().join(format!("{}.json", d.name));
+        std::fs::write(&file, fence.to_string()).unwrap();
+        nodes[0]
+            .ctl(&[
+                "node",
+                "fence",
+                "set",
+                &d.name,
+                "-f",
+                file.to_str().unwrap(),
+            ])
+            .await
+            .unwrap();
+        eventually(&format!("{vm} running on {}", d.name), || async {
+            ha_vm_runs_on(&apis[0], &vm, id).await
+        })
+        .await;
+    }
+    let powered_off = || {
+        std::fs::read_dir(marks.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| !e.file_name().to_string_lossy().ends_with(".json"))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
 
     // 따르미 6초
     let l = leader_index(&nodes, &ids).await;
@@ -643,15 +763,15 @@ async fn pausing_a_node_does_not_fence_anyone() {
     nodes[f].pause(false);
     let resumed = Instant::now();
     eventually("the paused follower's lease is fresh again", || async {
-        lease_age(&nodes[l], &ids[f])
+        lease_age_at_leader(&nodes, &ids[f])
             .await
             .is_some_and(|a| a < 3000)
     })
     .await;
     let lease_back = resumed.elapsed();
-    let after = raft(&nodes[l]).await.unwrap();
-    let leader_kept = after["leader"] == ids[l].as_str();
-    let term_after = after["term"].clone();
+    let now = leader_index(&nodes, &ids).await;
+    let leader_kept = now == l;
+    let term_after = raft(&nodes[now]).await.unwrap()["term"].clone();
     eventually("the paused follower takes writes", || async {
         matches!(
             apis[f].create_group("after-follower-pause").await,
@@ -659,6 +779,17 @@ async fn pausing_a_node_does_not_fence_anyone() {
         )
     })
     .await;
+    // 펜싱 한도 안의 멈춤: 아무도 펜싱하지 않았고 HA VM은 제자리에서 돈다.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(fencing_in_logs(&nodes), None, "follower pause");
+    assert_eq!(powered_off(), Vec::<String>::new(), "follower pause");
+    for (d, id) in nodes.iter().zip(&ids) {
+        assert!(
+            ha_vm_runs_on(&apis[l], &format!("ha-{}", d.name), id).await,
+            "follower pause: ha-{} moved or stopped",
+            d.name
+        );
+    }
 
     // 리더 12초
     let l = leader_index(&nodes, &ids).await;
@@ -689,20 +820,48 @@ async fn pausing_a_node_does_not_fence_anyone() {
         fresh
     })
     .await;
-    assert_eq!(fencing_in_logs(&nodes), None);
+    // 아무 노드의 전원도 끄지 않았다. 새 리더·다른 따르미는 자기 펜싱을 하지 않았다.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(powered_off(), Vec::<String>::new(), "leader pause");
+    assert_eq!(power_off_tasks(&apis[n]).await, 0);
+    assert!(
+        !nodes[n].log().contains("powering off a node"),
+        "the new leader tried to power off a node"
+    );
+    for &o in &others {
+        assert!(
+            !nodes[o].log().contains("HA lease lost"),
+            "{} fenced itself during the leader pause",
+            nodes[o].name
+        );
+    }
+    let self_fenced = nodes[l].log().contains("HA lease lost");
+    // HA VM은 모두 제 노드에서 돈다(옛 리더가 자기 VM을 껐으면 같은 노드에서 다시 켠다 — 옮기지 않는다).
+    for (d, id) in nodes.iter().zip(&ids) {
+        let vm = format!("ha-{}", d.name);
+        eventually(
+            &format!("leader pause: {vm} running on {}", d.name),
+            || async { ha_vm_runs_on(&apis[n], &vm, id).await },
+        )
+        .await;
+    }
     report(
         "pause",
         json!({
+            "ha_vms": 3,
+            "power_fence_devices": 3,
             "follower_pause_s": 6,
             "follower_lease_age_ms_at_resume": paused_age,
             "follower_lease_fresh_after_ms": lease_back.as_millis() as u64,
             "follower_pause_kept_leader": leader_kept,
             "follower_pause_term": [term, term_after],
+            "follower_pause_fencing": false,
             "leader_pause_s": 12,
             "leader_pause_election_ms": election.as_millis() as u64,
             "old_leader_follows_after_ms": stepped_down.as_millis() as u64,
             "old_leader_caught_up_ms": caught_up.as_millis() as u64,
-            "fencing": false,
+            "leader_pause_power_off": false,
+            "old_leader_self_fenced_its_ha_vm": self_fenced,
         }),
     );
 }
@@ -725,11 +884,29 @@ fn raft_file(dir: &Path) -> PathBuf {
     panic!("no {} in {}", orbivisor_cluster::DB_FILE, dir.display());
 }
 
-/// 따르미를 SIGKILL하고 그 Raft 파일의 끝을 잘라 다시 켠다. 그 사이 다른 두 노드가 쓰기를 받는다. 다시 켠 노드는 따라잡아
-/// 확인된 쓰기를 모두 보이거나, 분명한 오류로 켜지기를 거절해야 한다(조용히 옛 상태로 돌지 않는다). 어느 쪽이든 다른 두 노드는
-/// 모든 쓰기를 가진다.
+/// Raft 파일을 망가뜨리는 법
+#[derive(Clone, Copy, Debug)]
+enum Damage {
+    /// 끝을 잘라 파일 길이를 바꾼다(redb는 영역 배치로 길이를 본다).
+    Truncate,
+    /// 길이는 그대로 두고 끝 페이지들을 0으로 덮는다(찢어진 쓰기 — 체크섬·복구 경로).
+    ZeroTail,
+}
+
+/// 따르미를 SIGKILL하고 그 Raft 파일을 `damage`대로 망가뜨려 다시 켠다. 그 사이 다른 두 노드가 쓰기를 받는다. 다시 켠 노드는
+/// 따라잡아 확인된 쓰기를 모두 보이거나, 분명한 오류로 켜지기를 거절해야 한다(조용히 옛 상태로 돌지 않는다). 어느 쪽이든 다른
+/// 두 노드는 모든 쓰기를 가진다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_truncated_raft_file_catches_up_or_refuses_to_start() {
+    damaged_raft_file(Damage::Truncate, "raft_truncate").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_raft_file_with_a_zeroed_tail_catches_up_or_refuses_to_start() {
+    damaged_raft_file(Damage::ZeroTail, "raft_zero_tail").await;
+}
+
+async fn damaged_raft_file(damage: Damage, name: &str) {
     let _serial = SERIAL.lock().await;
     let mut nodes = three(CONFIG).await;
     let ids = node_ids(&nodes).await;
@@ -748,12 +925,21 @@ async fn a_truncated_raft_file_catches_up_or_refuses_to_start() {
     let file = raft_file(&nodes[f].data_dir());
     let size = std::fs::metadata(&file).unwrap().len();
     let cut = (size / 4).min(64 << 10);
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(&file)
-        .unwrap()
-        .set_len(size - cut)
-        .unwrap();
+    match damage {
+        Damage::Truncate => std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_len(size - cut)
+            .unwrap(),
+        Damage::ZeroTail => {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut f = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+            f.seek(SeekFrom::Start(size - cut)).unwrap();
+            f.write_all(&vec![0u8; cut as usize]).unwrap();
+            f.sync_all().unwrap();
+        }
+    }
     for i in 0..10 {
         let name = format!("while-down-{i}");
         assert_eq!(apis[l].create_group(&name).await.unwrap().0, 201);
@@ -769,14 +955,17 @@ async fn a_truncated_raft_file_catches_up_or_refuses_to_start() {
         Some(status) => {
             let log = nodes[f].log();
             assert!(!status.success(), "{log}");
+            // 시작 거절 줄: Raft 파일을 이름 대거나 redb가 망가짐을 말하는 줄(종료 중 다른 오류 줄과 섞이지 않게)
             let reason = log
                 .lines()
                 .rev()
-                .find(|l| l.contains("ERROR") || l.contains("Error") || l.contains("error"))
+                .find(|l| {
+                    l.contains(orbivisor_cluster::DB_FILE) || l.to_lowercase().contains("corrupt")
+                })
                 .unwrap_or_default()
                 .to_string();
             assert!(
-                reason.contains(orbivisor_cluster::DB_FILE) || reason.contains("database"),
+                !reason.is_empty(),
                 "the refusal does not name the Raft file:\n{log}"
             );
             let alive: Vec<Api> = (0..3)
@@ -788,13 +977,14 @@ async fn a_truncated_raft_file_catches_up_or_refuses_to_start() {
         }
     };
     let mut value = json!({
+        "damage": format!("{damage:?}"),
         "file_bytes": size,
-        "truncated_bytes": cut,
+        "damaged_bytes": cut,
         "writes_acknowledged": acked.len(),
     });
     value
         .as_object_mut()
         .unwrap()
         .extend(outcome.as_object().unwrap().clone());
-    report("raft_truncate", value);
+    report(name, value);
 }

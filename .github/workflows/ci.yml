@@ -81,21 +81,28 @@ jobs:
           done
 
   # 롤링 업그레이드(계획 79 §2, `tests/upgrade.rs`): 앞 판 orbivisord로 노드 셋을 띄워 자료를 만들고 한 노드씩 이 커밋의 판으로
-  # 바꾼다. 앞 판은 이 커밋 앞의 가장 새 릴리스 태그(`v*`), 태그가 없으면 `UPGRADE_FALLBACK`(계획 78을 합친 main)이다. 앞 판
-  # 바이너리는 커밋마다 캐시한다(캐시가 없을 때만 따로 빌드).
+  # 바꾼다. 앞 판은 늘 직전 main이다: PR이면 기준 가지의 끝, main에 push면 `HEAD^1`(머지면 머지 전 main). 시험은 새 기능을
+  # "이 빌드의 FEATURES − 앞 판이 알린 기능"으로 구한다. 앞 판은 직전 커밋이라 지금 stable 툴체인으로 빌드된다. 앞 판 바이너리는
+  # 커밋마다 캐시한다(캐시가 없을 때만 따로 빌드).
   upgrade:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
-      UPGRADE_FALLBACK: f3faf897f136542e76ea009c29d97742cc1f1bd1
+      ORBIVISOR_TEST_LOGS: ${{ github.workspace }}/test-logs
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: orbivisord-it
       - name: OpenSSL headers (native-tls) and qemu-img
         run: |
           sudo apt-get update
@@ -103,9 +110,9 @@ jobs:
       - name: Pick the previous build
         id: from
         run: |
-          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
-          rev=$(git rev-parse "${tag:-$UPGRADE_FALLBACK}^{commit}")
-          echo "upgrading from ${tag:-$UPGRADE_FALLBACK} ($rev)"
+          base="${{ github.event.pull_request.base.sha }}"
+          rev=$(git rev-parse "${base:-HEAD^1}^{commit}")
+          echo "upgrading from the previous main $rev"
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         id: from-cache
@@ -122,11 +129,18 @@ jobs:
           cp "$RUNNER_TEMP/upgrade-from/target/debug/orbivisord" "$RUNNER_TEMP/upgrade-from/bin/"
           git worktree remove --force "$src"
           rm -rf "$RUNNER_TEMP/upgrade-from/target"
+          df -h /
       - name: Rolling upgrade test
         run: cargo test -p orbivisord --features upgrade-it --test upgrade -- --nocapture
         timeout-minutes: 20
         env:
           ORBIVISOR_UPGRADE_FROM: ${{ runner.temp }}/upgrade-from/bin
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: upgrade-logs
+          path: test-logs
+          if-no-files-found: ignore
 
   # 웹 UI: 타입 검사, 린트, 단위 테스트, API 타입이 Rust 정의와 같은지, 알려진 취약점, 빌드
   web:
@@ -818,63 +832,57 @@ jobs:
   # 장애 주입(계획 79): 시험 빌드의 결함 고리(`chaos-it` — 노드 하나와의 링크 끊기)와 가짜 qemu-img로 orbivisord 셋을 띄워
   # 리더 SIGKILL·분할·저장소 가득·느린 저장소·멈춘 프로세스·Raft 파일 잘림을 본다(QEMU 없음). 잰 숫자(선출 시간·API p99 …)는
   # CHAOS_REPORT JSON으로 남긴다(docs/reliability.md).
-  chaos:
+  # 장애 주입(계획 79, `tests/chaos.rs`)과 장시간 측정(`tests/soak.rs`)을 한 빌드로(`soak-it`은 `chaos-it`을 켠다).
+  # chaos: 리더 kill·분할·저장소 가득·느린 저장소·멈춘 프로세스(가짜 HA VM·펜싱 장치)·Raft 파일 잘림, 숫자는 CHAOS_REPORT JSON.
+  # soak: 시험 빌드의 가짜 하이퍼바이저와 가짜 qemu-img로 orbivisord 셋을 띄워 VM·볼륨·스냅샷·백업을 되풀이하고, 1분마다 노드별
+  # RSS·FD·스레드·tokio 작업·Raft 파일 크기·Raft 로그 길이·API p99·읽기 실패를 SOAK_REPORT CSV로 남긴다. 데우기 뒤 기울기가
+  # 문턱(RSS MiB/시간·FD·작업 수/시간)을 넘으면 실패(docs/reliability.md). main push는 20분, PR은 10분. 실험실은 scripts/soak-lab.sh.
+  chaos-soak:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 70
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
       CHAOS_REPORT: ${{ github.workspace }}/chaos-report.json
+      SOAK_MINUTES: ${{ github.event_name == 'push' && 20 || 10 }}
+      SOAK_REPORT: ${{ github.workspace }}/soak-report.csv
+      ORBIVISOR_TEST_LOGS: ${{ github.workspace }}/test-logs
     steps:
       - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: orbivisord-it
       - name: OpenSSL headers (native-tls)
         run: |
           sudo apt-get update
           sudo apt-get install -y libssl-dev pkg-config
+      - name: Build the chaos and soak tests
+        run: |
+          cargo test -p orbivisord --features soak-it --test chaos --test soak --no-run
+          df -h /
       - name: Fault injection tests
-        run: cargo test -p orbivisord --features chaos-it --test chaos -- --nocapture
+        run: cargo test -p orbivisord --features soak-it --test chaos -- --nocapture
         timeout-minutes: 25
       - name: Chaos report
         if: always()
         run: cat "$CHAOS_REPORT" || true
-      - uses: actions/upload-artifact@v4
+      - name: Soak test
         if: always()
-        with:
-          name: chaos-report
-          path: chaos-report.json
-          if-no-files-found: ignore
-
-  # 장시간 측정(계획 79): 시험 빌드의 가짜 하이퍼바이저(`soak-it`)와 가짜 qemu-img로 orbivisord 셋을 띄워 20분 동안 VM·볼륨·
-  # 스냅샷·백업을 되풀이하고, 1분마다 노드별 RSS·FD·스레드·tokio 작업·Raft 파일 크기·API p99를 SOAK_REPORT CSV로 남긴다.
-  # 데우기 뒤 기울기가 문턱(RSS MiB/시간·FD·작업 수/시간)을 넘으면 실패(docs/reliability.md). 실험실 12시간은 scripts/soak-lab.sh.
-  soak:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_PROFILE_TEST_DEBUG: 0
-      SOAK_MINUTES: 20
-      SOAK_REPORT: ${{ github.workspace }}/soak-report.csv
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: OpenSSL headers (native-tls)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libssl-dev pkg-config
-      - name: Build the soak test
-        run: cargo test -p orbivisord --features soak-it --test soak --no-run
-      - name: Soak test (20 minutes)
         run: cargo test -p orbivisord --features soak-it --test soak -- --nocapture
         timeout-minutes: 30
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: soak-report
-          path: soak-report.csv
+          name: chaos-soak-reports
+          path: |
+            chaos-report.json
+            soak-report.csv
+            test-logs
           if-no-files-found: ignore
 
   # VMware 이전(계획 72 §14): govmomi vcsim을 상대로 우리 손 SOAP 클라이언트의 꼴(로그인·결함·인벤토리 쪽 나눔·CBT 켜기·
