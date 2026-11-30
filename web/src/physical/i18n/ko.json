@@ -9,12 +9,9 @@
     },
     "bar": {
       "cpu": "공유 vCPU {{allocated}} / 스레드 {{total}}",
-      "use": "노드 사용 {{pct}} %",
-      "allocated": "할당 {{allocated}} / {{total}}",
-      "used": "사용 {{used}}",
-      "provisioned": "프로비전 {{allocated}} / {{total}}",
       "noStorage": "로컬 풀 없음",
-      "dedicated": "전용 {{used}} / {{total}}"
+      "dedicated": "전용 {{used}} / {{total}}",
+      "nodeWide": "노드 전체 기준"
     },
     "table": {
       "title": "노드별 할당·사용",
@@ -174,14 +171,8 @@
     },
     "badgeMaintenance": "유지보수 {{count}}",
     "summary": {
-      "cpu": "할당 vCPU {{allocated}} / 스레드 {{total}}",
-      "ratio": "비율 ×{{times}}",
       "cpuUse": "CPU 사용률",
       "memoryUse": "메모리 사용",
-      "legend": "막대 보는 법",
-      "legendUsed": "사용",
-      "legendAllocated": "할당·프로비전",
-      "legendTotal": "전체",
       "open": "클러스터 정보"
     }
   }

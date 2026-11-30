@@ -9,6 +9,7 @@ import { putResource } from "@/api/optimistic";
 import type { Network } from "@/api/types";
 import { ListPending } from "@/components/ListPending";
 import { StatusChip } from "@/components/StatusChip";
+import { UsageMeter } from "@/components/UsageMeter";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import {
@@ -71,22 +72,16 @@ export function hasUsageBar(size: number): boolean {
   return size > 0 && size < EXACT;
 }
 
-/** 서브넷 사용률 막대 하나 */
+/** 서브넷 사용률 막대 하나(공용 `UsageMeter` 작은 것 — 수는 옆 글이 말한다) */
 export function UsageBar({ used, size }: { used: number; size: number }) {
   const { t } = useTranslation();
-  const percent = size > 0 ? Math.min(100, (used / size) * 100) : 0;
   return (
-    <div
-      role="meter"
-      aria-label={t("sdn.ips.usage")}
-      aria-valuemin={0}
-      aria-valuemax={size}
-      aria-valuenow={Math.min(used, size)}
-      className="h-1.5 w-24 overflow-hidden rounded-full bg-muted"
-    >
-      <div
-        className={percent >= 90 ? "h-full bg-warning" : "h-full bg-brand"}
-        style={{ width: `${percent}%` }}
+    <div className="w-40">
+      <UsageMeter
+        size="sm"
+        hideLabel
+        label={t("sdn.ips.usage")}
+        rows={[{ name: t("meter.used"), value: used, total: size }]}
       />
     </div>
   );

@@ -1,6 +1,5 @@
 import i18n from "@/i18n";
 import {
-  barWidth,
   formFromSettings,
   moveReasonText,
   pausedText,
@@ -46,14 +45,10 @@ it("sends only the settings that changed", () => {
   expect(placementPatch({ ...current, policy: "pack" }, current)).toEqual({ policy: "pack" });
 });
 
-it("shows tenths of a percent and clamps the bars", () => {
+it("shows tenths of a percent", () => {
   expect(pct(210)).toBe("21.0%");
   expect(pct(5)).toBe("0.5%");
   expect(pct(undefined)).toBe("—");
-  expect(barWidth(455)).toBe(45.5);
-  // 사용률은 100%를 넘을 수 있다(CPU 몫의 합).
-  expect(barWidth(1180)).toBe(100);
-  expect(barWidth(-1)).toBe(0);
 });
 
 it("translates fixed pause reasons and keeps the others as the server wrote them", () => {

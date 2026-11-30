@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 
 import { api, call } from "@/api/client";
 import type { FolderKind, FolderUsageView } from "@/api/types";
+import { UsageMeter } from "@/components/UsageMeter";
 import { formatBytes, formatMib } from "@/lib/format";
 
 export const DIMENSIONS = [
@@ -97,41 +97,37 @@ export function UsageBars({ view, kind = "vm" }: { view: FolderUsageView; kind?:
   return (
     <ul className="grid gap-(--gap) sm:grid-cols-2 lg:grid-cols-4">
       {usageBars(view, kind).map((bar) => {
-        const pct = bar.limit ? Math.min(100, (bar.used / bar.limit) * 100) : 0;
-        const over = bar.limit !== undefined && bar.used > bar.limit;
         const label = t(`folders.dim.${bar.dim}`);
         return (
           <li
             key={bar.dim}
             className="flex flex-col gap-1 rounded-lg border bg-surface-2 px-4 py-3"
           >
-            <span className="text-xs text-muted-foreground">{label}</span>
-            <span className="text-base font-medium tabular-nums">
-              {bar.limit !== undefined
-                ? t("folders.usedOf", {
-                    used: formatDimension(bar.dim, bar.used),
-                    limit: formatDimension(bar.dim, bar.limit),
-                  })
-                : formatDimension(bar.dim, bar.used)}
-            </span>
             {bar.limit !== undefined ? (
-              <div
-                role="meter"
-                aria-label={label}
-                aria-valuemin={0}
-                aria-valuemax={bar.limit}
-                aria-valuenow={bar.used}
-                className="h-2 overflow-hidden rounded-full bg-muted"
-              >
-                <div
-                  className={cn("h-full rounded-full", over ? "bg-danger" : "bg-brand")}
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
+              <UsageMeter
+                label={label}
+                rows={[
+                  {
+                    name: t("meter.used"),
+                    value: bar.used,
+                    total: bar.limit,
+                    text: t("folders.usedOf", {
+                      used: formatDimension(bar.dim, bar.used),
+                      limit: formatDimension(bar.dim, bar.limit),
+                    }),
+                    overText: t("folders.over"),
+                  },
+                ]}
+              />
             ) : (
-              <span className="text-xs text-muted-foreground">{t("folders.noLimit")}</span>
+              <>
+                <span className="text-sm font-medium">{label}</span>
+                <span className="text-base font-medium tabular-nums">
+                  {formatDimension(bar.dim, bar.used)}
+                </span>
+                <span className="text-xs text-muted-foreground">{t("folders.noLimit")}</span>
+              </>
             )}
-            {over && <span className="text-xs text-destructive">{t("folders.over")}</span>}
             {bar.boundBy && (
               <span className="text-xs text-muted-foreground">
                 {t("folders.boundBy", { path: bar.boundBy })}

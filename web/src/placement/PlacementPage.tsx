@@ -11,6 +11,7 @@ import { Field } from "@/components/Field";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { TableMessage } from "@/components/TableMessage";
+import { UsageMeter } from "@/components/UsageMeter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,7 +28,6 @@ import {
 import { errorMessage } from "@/i18n/errors";
 import { formatMib, formatTime } from "@/lib/format";
 import {
-  barWidth,
   formFromSettings,
   MAX_THRESHOLD,
   MODES,
@@ -217,44 +217,46 @@ function Item({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-/** 사용률 막대와 값(0.1% 단위) */
-function UseBar({ label, permille }: { label: string; permille: number }) {
-  return (
-    <div className="flex min-w-32 items-center gap-2">
-      <div
-        role="meter"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={permille / 10}
-        className="h-2 w-20 overflow-hidden rounded-full bg-muted"
-      >
-        <div
-          className={permille > 900 ? "h-full bg-destructive" : "h-full bg-primary"}
-          style={{ width: `${barWidth(permille)}%` }}
-        />
-      </div>
-      <span className="text-xs tabular-nums">{pct(permille)}</span>
-    </div>
-  );
-}
-
 function NodeRow({ node: n }: { node: NodeLoadView }) {
   const { t } = useTranslation();
   const summary = n.age_secs != null;
   return (
     <TableRow>
       <TableCell className="font-medium">{n.name}</TableCell>
-      <TableCell>
-        <UseBar label={t("placement.cpu")} permille={n.cpu_use_pct} />
+      <TableCell className="min-w-44">
+        <UsageMeter
+          size="sm"
+          hideLabel
+          label={t("placement.cpu")}
+          rows={[
+            // CPU 몫의 합이라 100 %를 넘을 수 있다 — "오버커밋"이 아니라 수준 글만.
+            { name: t("meter.used"), value: n.cpu_use_pct, total: 1000, overText: "" },
+          ]}
+        />
       </TableCell>
       <TableCell className="tabular-nums">{pct(n.cpu1_pct)}</TableCell>
       <TableCell className="tabular-nums">{pct(n.cpu5_pct)}</TableCell>
-      <TableCell>
-        <UseBar label={t("placement.memory")} permille={n.mem_use_pct} />
-        <span className="block text-xs text-muted-foreground">
-          {`${t("placement.memUsed")} ${n.mem_used_mib == null ? "—" : formatMib(n.mem_used_mib)} · ${t("placement.memAllocated")} ${formatMib(n.mem_allocated_mib)} / ${formatMib(n.mem_total_mib)}`}
-        </span>
+      <TableCell className="min-w-44">
+        <UsageMeter
+          size="sm"
+          hideLabel
+          label={t("placement.memory")}
+          rows={[
+            {
+              name: t("placement.memUsed"),
+              value: n.mem_use_pct,
+              total: 1000,
+              text: n.mem_used_mib == null ? "—" : formatMib(n.mem_used_mib),
+              overText: "",
+            },
+            {
+              name: t("placement.memAllocated"),
+              value: n.mem_allocated_mib,
+              total: n.mem_total_mib,
+              text: `${formatMib(n.mem_allocated_mib)} / ${formatMib(n.mem_total_mib)}`,
+            },
+          ]}
+        />
       </TableCell>
       <TableCell>{n.vms}</TableCell>
       <TableCell>

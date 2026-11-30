@@ -14,7 +14,6 @@ import {
   CEPH_KEY,
   healthTone,
   osdHosts,
-  percentOf,
   pgSummary,
   useCephStatus,
   type HealthTone,
@@ -22,6 +21,7 @@ import {
 import { CreateCephPoolDialog } from "@/ceph/CreateCephPoolDialog";
 import { InstallClientsDialog } from "@/ceph/InstallClientsDialog";
 import { ListPending } from "@/components/ListPending";
+import { UsageMeter } from "@/components/UsageMeter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -287,16 +287,23 @@ function Report({ report }: { report: Status }) {
               ` · ${t("ceph.mgrStandbys", { names: report.mgr.standbys.join(", ") })}`}
           </p>
           <h2 className="font-medium">{t("ceph.usage")}</h2>
-          <div className="flex items-center gap-2 text-sm">
-            <Meter
+          <div className="max-w-md">
+            <UsageMeter
+              hideLabel
               label={t("ceph.usage")}
-              percent={percentOf(usage.used_bytes, usage.total_bytes)}
+              rows={[
+                {
+                  name: t("meter.used"),
+                  value: usage.used_bytes,
+                  total: usage.total_bytes,
+                  text: t("ceph.usageText", {
+                    used: formatBytes(usage.used_bytes),
+                    available: formatBytes(usage.available_bytes),
+                    total: formatBytes(usage.total_bytes),
+                  }),
+                },
+              ]}
             />
-            {t("ceph.usageText", {
-              used: formatBytes(usage.used_bytes),
-              available: formatBytes(usage.available_bytes),
-              total: formatBytes(usage.total_bytes),
-            })}
           </div>
           <h2 className="font-medium">{t("ceph.pgs", { n: report.pgs.total })}</h2>
           {pgs.length === 0 ? (

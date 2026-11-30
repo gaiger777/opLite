@@ -167,31 +167,45 @@ it("lays out the map, the details panel and the allocation table on a wide scree
 
   // 행: 막대(넘침 꼬리), 오버커밋, 문제
   const a = within(table).getByRole("row", { name: /node-a/ });
-  const cpu = within(a).getByRole("meter", { name: "CPU of node-a" });
-  // 공유 할당과 전용 할당을 따로, 사용률은 노드 전체(공유 풀 막대에 얹지 않음)
+  // 할당과 사용은 겹치지 않는 두 줄 막대: 줄마다 이름·백분율. 공유 vCPU ×2는 넘쳐도 정상(×4까지) — 빗금과 "×2.0 overcommitted"
+  const cpu = within(a).getByRole("meter", { name: "CPU of node-a Allocated" });
   expect(cpu).toHaveAttribute(
     "aria-valuetext",
-    "14 shared vCPU / 7 threads · ×2.0 · dedicated 2 / 8 · node use 40 %",
+    "Allocated 200 %, 14 shared vCPU / 7 threads, ×2.0 overcommitted",
   );
-  expect(cpu.querySelector("[data-part=overflow]")).not.toBeNull();
-  // 사용률은 줄이지 않는 둘째 줄(좁은 칸·en에서도 잘리지 않음), 줄이는 첫 줄은 title로 다 보인다(리뷰 2).
-  expect(within(a).getByText("node use 40 %")).not.toHaveClass("truncate");
-  expect(within(a).getByText(/^14 shared vCPU/)).toHaveAttribute(
+  expect(cpu).toHaveAttribute("data-level", "ok");
+  expect(cpu.querySelector("[data-part=over]")).not.toBeNull();
+  expect(within(cpu).getByText("×2.0 overcommitted")).toBeInTheDocument();
+  // 사용률은 노드 전체(분모가 달라 따로 줄)
+  expect(within(a).getByRole("meter", { name: "CPU of node-a Used" })).toHaveAttribute(
+    "aria-valuetext",
+    "Used 40 %, of the whole node",
+  );
+  // 절대값 글은 아래 한 줄(줄이면 title로 다 보인다), 전용은 덧붙임
+  expect(within(a).getByText(/^Allocated 14 shared vCPU/)).toHaveAttribute(
     "title",
-    "14 shared vCPU / 7 threads · ×2.0 · dedicated 2 / 8",
+    "Allocated 14 shared vCPU / 7 threads · Used of the whole node · dedicated 2 / 8",
   );
   expect(
     within(a)
-      .getByRole("meter", { name: "Memory of node-a" })
-      .querySelector("[data-part=overflow]"),
+      .getByRole("meter", { name: "Memory of node-a Allocated" })
+      .querySelector("[data-part=over]"),
   ).toBeNull();
-  expect(within(a).getByRole("meter", { name: "Storage of node-a" })).toHaveAttribute(
+  // 프로비전이 전체를 넘으면 위험(색·글), 사용 95 %도 위험
+  const provisioned = within(a).getByRole("meter", { name: "Storage of node-a Provisioned" });
+  expect(provisioned).toHaveAttribute(
     "aria-valuetext",
-    "provisioned 150 GiB / 100 GiB · used 95 GiB",
+    "Provisioned 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
   );
-  // 공유 vCPU ×2는 문제가 아니다(×4 넘음부터).
-  expect(a).not.toHaveTextContent("overcommitted");
-  expect(a).toHaveTextContent("over 90 %");
+  expect(provisioned).toHaveAttribute("data-level", "danger");
+  expect(within(a).getByRole("meter", { name: "Storage of node-a Used" })).toHaveAttribute(
+    "aria-valuetext",
+    "Used 95 %, 95 GiB / 100 GiB, Critical",
+  );
+  // 공유 vCPU ×2는 문제가 아니다(×4 넘음부터) — 문제 칸(마지막 칸)에 오버커밋이 없다.
+  const problems = within(a).getAllByRole("cell").at(-1)!;
+  expect(problems).not.toHaveTextContent("overcommitted");
+  expect(problems).toHaveTextContent("over 90 %");
   await waitFor(() => expect(a).toHaveTextContent("1 link fault"));
   expect(within(table).getByRole("row", { name: /node-b/ })).toHaveTextContent("1 pool not ready");
   expect(
@@ -213,24 +227,26 @@ it("opens cluster info in a popup with allocation, use charts and storage (home 
   expect(panel).toContainElement(document.activeElement as HTMLElement);
   expect(within(panel).getByRole("heading", { name: "Cluster" })).toBeInTheDocument();
   // CPU·메모리: 첫 줄 할당(쉬운 말), 그 아래 사용 기록 차트
-  expect(within(panel).getByRole("meter", { name: "CPU" })).toHaveAttribute(
+  // CPU·메모리: 할당·사용을 줄마다 큰 백분율로
+  expect(within(panel).getByRole("meter", { name: "CPU Allocated" })).toHaveAttribute(
     "aria-valuetext",
-    expect.stringMatching(/^\d+ vCPU allocated \/ \d+ threads · ratio ×/),
+    expect.stringMatching(/^Allocated \d+ %, \d+ shared vCPU \/ \d+ threads/),
   );
-  expect(within(panel).getByRole("meter", { name: "Memory" })).toHaveAttribute(
+  expect(within(panel).getByRole("meter", { name: "Memory Allocated" })).toHaveAttribute(
     "aria-valuetext",
-    "allocated 60 GiB / 96 GiB · used 36 GiB · ratio ×0.6",
+    "Allocated 63 %, 60 GiB / 96 GiB",
+  );
+  expect(within(panel).getByRole("meter", { name: "Memory Used" })).toHaveAttribute(
+    "aria-valuetext",
+    "Used 38 %, 36 GiB / 96 GiB",
   );
   expect(within(panel).getByRole("region", { name: "CPU use" })).toBeInTheDocument();
   expect(within(panel).getByRole("region", { name: "Memory use" })).toBeInTheDocument();
   expect(within(panel).getByRole("radiogroup", { name: "Time range" })).toBeInTheDocument();
-  // 스토리지는 사용·프로비전·전체를 한 막대로, 막대 보는 법이 글로 있다.
-  expect(within(panel).getByRole("meter", { name: "Storage" })).toBeInTheDocument();
-  expect(
-    within(within(panel).getByRole("list", { name: "How to read the bars" }))
-      .getAllByRole("listitem")
-      .map((li) => li.textContent),
-  ).toEqual(["used", "allocated or provisioned", "total"]);
+  // 스토리지도 프로비전·사용 두 줄. 막대 옆에 이름이 있어 범례가 따로 없다.
+  expect(within(panel).getByRole("meter", { name: "Storage Provisioned" })).toBeInTheDocument();
+  expect(within(panel).getByRole("meter", { name: "Storage Used" })).toBeInTheDocument();
+  expect(within(panel).queryByRole("list", { name: "How to read the bars" })).toBeNull();
   expect(await within(panel).findByRole("button", { name: "bond0 on node-a" })).toBeInTheDocument();
   await expectNoAxeViolations(panel);
   // Esc로 닫으면 초점이 단추로 돌아온다.
@@ -460,17 +476,19 @@ it("opens a node in four sections with the thread grid and the network chain", a
 
   // 메모리: NUMA별 묶임과 hugepages
   const memory = within(panel).getByRole("group", { name: "Memory" });
-  expect(within(memory).getByRole("meter", { name: "NUMA node 1" })).toBeInTheDocument();
+  // NUMA 노드마다 작은 막대 묶음(묶인 메모리, 전용 CPU)
+  expect(within(memory).getByRole("meter", { name: "NUMA node 1 Bound" })).toBeInTheDocument();
   expect(
     within(memory).getByText(/^Hugepages \(size used\/total\): 2M 128\/1024/),
   ).toBeInTheDocument();
 
   // 스토리지: 씬 비율, 공유 풀
   const storage = within(panel).getByRole("group", { name: "Storage" });
-  expect(within(storage).getByRole("meter", { name: "Pool fast" })).toHaveAttribute(
+  expect(within(storage).getByRole("meter", { name: "Pool fast Provisioned" })).toHaveAttribute(
     "aria-valuetext",
-    "provisioned 150 GiB / 100 GiB · used 95 GiB · thin ×1.50",
+    "Provisioned 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
   );
+  expect(within(storage).getByText(/thin ×1\.50$/)).toBeInTheDocument();
   expect(within(storage).getByText("2/3 nodes")).toBeInTheDocument();
 
   // 네트워크: 장애 포트 eno1에서 본딩·VLAN·브리지·네트워크까지 저하(빗금)

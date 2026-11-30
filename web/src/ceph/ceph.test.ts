@@ -7,7 +7,6 @@ import {
   isManagedPool,
   monWarning,
   osdHosts,
-  percentOf,
   pgSummary,
   publicNetworkFor,
   sameNodePath,
@@ -126,11 +125,4 @@ it("knows the storage pools of the managed Ceph by their configuration", () => {
   expect(isManagedPool(outside, CEPH)).toBe(false);
   expect(isManagedPool(managed, null)).toBe(false);
   expect(isManagedPool(pool("local"), CEPH)).toBe(false);
-});
-
-it("computes a usage percentage", () => {
-  expect(percentOf(1, 4)).toBe(25);
-  expect(percentOf(1, 3)).toBe(33.3);
-  expect(percentOf(5, 0)).toBe(0);
-  expect(percentOf(9, 4)).toBe(100);
 });

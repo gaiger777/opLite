@@ -11,7 +11,7 @@ export const HOT_PERCENT = 90;
  */
 export const CPU_OVERCOMMIT_LIMIT = 4;
 
-/** 막대 하나의 값: 총(바탕), 할당(테두리 칸), 사용(진한 칸). 모르면 없다. */
+/** 막대의 값: 총(막대 끝 = 100 %), 할당, 사용(줄마다 막대 하나 — `dashboard/texts.ts`). 모르면 없다. */
 export interface Measure {
   total: number;
   allocated?: number;

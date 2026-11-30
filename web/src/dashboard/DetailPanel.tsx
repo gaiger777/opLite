@@ -11,14 +11,14 @@ import { RangePicker } from "@/charts/RangePicker";
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
+import { UsageMeter } from "@/components/UsageMeter";
 import { Sheet } from "@/components/ui/sheet";
 import { NodeDetail } from "@/dashboard/NodeDetail";
 import { pickFault } from "@/dashboard/pick";
 import type { MapSelection } from "@/dashboard/selection";
-import { storageText } from "@/dashboard/texts";
-import { BarLegend, UsageBar } from "@/dashboard/UsageBar";
+import { cpuMeter, memoryMeter, storageMeter } from "@/dashboard/texts";
 import { errorMessage } from "@/i18n/errors";
-import { formatCapacity, formatMib } from "@/lib/format";
+import { formatMib } from "@/lib/format";
 import { useNodeTopology } from "@/numa/numa";
 import type { Capacity, NetRail, PhysicalTopology } from "@/physical/api";
 import { capacityRow } from "@/physical/capacity";
@@ -79,27 +79,6 @@ function ClusterSummary({
   const broken = rails.filter((r) =>
     r.nodes.some((n) => n.state === "down" || n.state === "degraded"),
   );
-  const ratio = (x?: number) =>
-    x === undefined ? undefined : t("physical.summary.ratio", { times: x.toFixed(1) });
-  const cpuLine = [
-    t("physical.summary.cpu", { allocated: row.cpu.allocated ?? 0, total: row.cpu.total }),
-    ratio(row.cpuOvercommit),
-    row.cpuDedicated ? t("physical.bar.dedicated", row.cpuDedicated) : undefined,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const memoryLine = [
-    t("physical.bar.allocated", {
-      allocated: formatCapacity(row.memory.allocated ?? 0),
-      total: formatCapacity(row.memory.total),
-    }),
-    row.memory.used === undefined
-      ? undefined
-      : t("physical.bar.used", { used: formatCapacity(row.memory.used) }),
-    ratio(row.memoryOvercommit),
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const history = useClusterHistory(range);
   const left = [
     ...(history.data?.unreachable ?? []).map((n) => t("metrics.nodeUnreachable", { node: n })),
@@ -115,11 +94,10 @@ function ClusterSummary({
       <p className="text-xs text-muted-foreground">
         {t("physical.panel.clusterHint", { count: totals.nodes })}
       </p>
-      <BarLegend />
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {/* CPU·메모리: 첫 줄 할당(막대·글), 그 아래 사용 기록(클러스터 부하와 같은 자료·차트) */}
+        {/* CPU·메모리: 위에 할당·사용 막대(줄마다 하나), 그 아래 사용 기록(클러스터 부하와 같은 자료·차트) */}
         <div className="flex min-w-0 flex-col gap-2">
-          <UsageBar label={t("physical.table.cpu")} m={row.cpu} text={cpuLine} />
+          <UsageMeter label={t("physical.table.cpu")} {...cpuMeter(t, row)} />
           <MetricChart
             spec={CPU_CHART}
             title={t("physical.summary.cpuUse")}
@@ -130,7 +108,7 @@ function ClusterSummary({
           />
         </div>
         <div className="flex min-w-0 flex-col gap-2">
-          <UsageBar label={t("physical.table.memory")} m={row.memory} text={memoryLine} />
+          <UsageMeter label={t("physical.table.memory")} {...memoryMeter(t, row.memory)} />
           <MetricChart
             spec={MEMORY_CHART}
             title={t("physical.summary.memoryUse")}
@@ -146,7 +124,7 @@ function ClusterSummary({
           {t("metrics.leftOut", { nodes: left.join(", ") })}
         </p>
       )}
-      <UsageBar label={t("physical.table.storage")} m={storage} text={storageText(t, storage)} />
+      <UsageMeter label={t("physical.table.storage")} {...storageMeter(t, storage)} />
       <section aria-label={t("physical.panel.faults")} className="flex flex-col gap-1">
         <h3 className="text-sm font-semibold">{t("physical.panel.faults")}</h3>
         {!physical ? (

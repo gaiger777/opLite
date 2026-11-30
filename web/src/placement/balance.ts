@@ -58,11 +58,6 @@ export function pct(permille: number | undefined): string {
   return permille == null ? "—" : `${(permille / 10).toFixed(1)}%`;
 }
 
-/** 사용률 막대의 너비(%): 0~100으로 자른다(사용률은 100%를 넘을 수 있다). */
-export function barWidth(permille: number): number {
-  return Math.min(100, Math.max(0, permille / 10));
-}
-
 /** 서버가 정한 문장으로만 쉬는 이유의 번역 키. 노드 이름 등이 들어가는 이유는 서버 문구를 그대로 보인다. */
 const FIXED_PAUSES: Record<string, string> = {
   "mode is off": "placement.pausedReasons.off",

@@ -588,8 +588,13 @@ it("shows the node topology and saves host resources through a forced 409", asyn
   expect(
     within(section).getByRole("img", { name: "CPU 8: Dedicated, in use by db" }),
   ).toBeInTheDocument();
-  expect(within(section).getByText("2M: 128 of 512 used")).toBeInTheDocument();
-  expect(within(section).getByText("(384 free, 0 other)")).toBeInTheDocument();
+  // 호스트 노드 표: 크기마다 hugepages 막대, 지금 빈 것은 덧붙임 글, 메모리는 지금 쓰는 몫
+  expect(within(section).getByRole("meter", { name: "Node 1 Hugepages 2M" })).toHaveAttribute(
+    "aria-valuetext",
+    "2M 25 %, 128 of 512 used",
+  );
+  expect(within(section).getByText(/2M \(384 free, 0 other\)$/)).toBeInTheDocument();
+  expect(within(section).getByRole("meter", { name: "Node 1 Memory Used" })).toBeInTheDocument();
   expect(within(section).getByRole("table", { name: "Distances" })).toHaveTextContent("21");
 
   const user = userEvent.setup();

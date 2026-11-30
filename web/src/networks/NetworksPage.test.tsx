@@ -430,10 +430,9 @@ it("lists SDN networks with their subnets, usage and ready chassis", async () =>
   expect(cell("Nodes with the bridge")).not.toHaveTextContent("node-b");
   expect(cell("Subnets")).toHaveTextContent("10.10.0.0/24");
   expect(await within(cell("Subnets")!).findByText("2/253")).toBeInTheDocument();
-  expect(within(cell("Subnets")!).getByRole("meter", { name: "Subnet usage" })).toHaveAttribute(
-    "aria-valuenow",
-    "2",
-  );
+  expect(
+    within(cell("Subnets")!).getByRole("meter", { name: "Subnet usage Used" }),
+  ).toHaveAttribute("aria-valuetext", "Used <1 %");
   // 목록은 OVN 포트 상태를 읽지 않는다(행마다 NB·SB를 읽지 않게, 리뷰 1 #10).
   expect(queries).toEqual(["?live=false"]);
 });

@@ -3386,8 +3386,7 @@
     "topVms": "Top VMs by CPU",
     "noVms": "No VM history in this range.",
     "poolUsage": "Storage pool usage",
-    "noPools": "No storage pools.",
-    "poolWarn": "{{percent}} %, nearly full"
+    "noPools": "No storage pools."
   },
   "alerts": {
     "active": "Active alerts",
@@ -3814,8 +3813,7 @@
     "title": "Capacity",
     "vcpus": "vCPUs given to running VMs",
     "memory": "Memory given to running VMs",
-    "vcpusOf": "{{used}} of {{total}} cores",
-    "high": "{{text}}, {{percent}} %, high"
+    "vcpusOf": "{{used}} of {{total}} cores"
   },
   "firstSteps": {
     "title": "First steps",
@@ -4286,11 +4284,9 @@
       "hostNode": "Node",
       "cpus": "CPUs",
       "memory": "Memory",
-      "free": "{{free}} free",
       "dedicated": "Dedicated CPUs",
       "hugepages": "Hugepages",
       "usedOf": "{{used}} of {{total}} used",
-      "pages": "{{size}}: {{used}} of {{total}} used",
       "pagesLive": "({{free}} free, {{other}} other)",
       "distances": "Distances",
       "vms": "VMs on this node",
@@ -6150,5 +6146,15 @@
       "button": "Ransomware protection",
       "label": "Ransomware protection help"
     }
+  },
+  "meter": {
+    "allocated": "Allocated",
+    "used": "Used",
+    "provisioned": "Provisioned",
+    "bound": "Bound",
+    "dedicated": "Dedicated",
+    "over": "×{{times}} overcommitted",
+    "warn": "Warning",
+    "danger": "Critical"
   }
 }
