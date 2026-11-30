@@ -259,17 +259,35 @@ it("folds the groups on a short window but keeps every group name in view (revie
     ...original(query),
     matches: query.includes("min-width") || query.includes("max-height"),
   }));
-  shell("/nodes");
+  const { router } = shell("/nodes");
   const nav = await screen.findByRole("navigation", { name: "Main" });
   const header = (name: string) => within(nav).getByRole("button", { name });
   expect(header("Overview")).toHaveAttribute("aria-expanded", "true");
-  expect(header("Infrastructure")).toHaveAttribute("aria-expanded", "true");
+  // 지금 화면의 묶음은 늘 펼쳐 있고 접기 단추가 아니다
+  expect(within(nav).queryByRole("button", { name: "Infrastructure" })).toBeNull();
+  expect(within(nav).getByRole("link", { name: "Nodes & cluster" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   expect(header("Protection")).toHaveAttribute("aria-expanded", "false");
   expect(header("Migration")).toHaveAttribute("aria-expanded", "false");
   expect(within(nav).queryByRole("link", { name: "Backups" })).toBeNull();
   await user.click(header("Protection"));
   expect(header("Protection")).toHaveAttribute("aria-expanded", "true");
-  expect(within(nav).getByRole("link", { name: "Backups" })).toBeInTheDocument();
+  // 펼친 묶음의 항목을 누르면 그 묶음은 펼친 채, 항목이 지금 화면이다(리뷰 2 심각 1)
+  await user.click(within(nav).getByRole("link", { name: "Backups" }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/backups"));
+  expect(within(nav).getByRole("link", { name: "Backups" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  // 떠난 묶음은 접기 단추로 돌아오고 접히지 않는다(누른 적 없으면 지금 화면이었던 동안만 펼침)
+  expect(header("Infrastructure")).toHaveAttribute("aria-expanded", "false");
+  // 사용자가 연 개요·접은 묶음은 그대로
+  await user.click(header("Overview"));
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
+  await user.click(within(nav).getByRole("link", { name: "Backups" }));
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
   // 관리는 접지 않는다
   expect(within(nav).getByRole("link", { name: "Settings" })).toBeInTheDocument();
   short.mockRestore();
