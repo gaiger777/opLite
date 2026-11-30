@@ -20,7 +20,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Username").fill(user);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
 }
 
 /** VM 상세 머리의 케밥 메뉴("Actions for {vm}")에서 항목을 고른다. 주 동작(시작·정지·콘솔·옮기기) 밖은 메뉴에 있다. */
@@ -64,13 +64,17 @@ async function scheduledSnapshots(page: Page) {
 /**
  * 계획 70: 큰 인프라 지도 `/cluster/map`(늦게 읽는 조각). 켜 둔 VM `vm`이 노드 블록 위 타일로 보이고, 키보드(`]`·화살표·Enter)와
  * 진짜 브라우저의 타일 누르기(SVG 점 적중 검사)가 서랍을 열며, 목록 보기·동작 줄이기·어둠 테마·휴대폰 폭(가로 스크롤 없음)을 본다.
- * 지도는 메뉴 항목이 아니다(계획 78 — 홈 지도와 겹침): 홈 지도 카드의 "지도 열기"로 오고, 팔레트 명령 "인프라 지도(크게)"로도
+ * 지도는 메뉴 항목이 아니다(계획 78 — 홈 지도와 겹침): 홈 인프라 맵 카드의 "열기"로 오고, 팔레트 명령 "인프라 지도(크게)"로도
  * 한 번 온다(리뷰 2 웹 중요 1).
  */
 async function clusterMap(page: Page, vm: string) {
   await openItem(page, "Dashboard");
-  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
-  await page.getByRole("link", { name: "Open the map", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  // 계획 80: 홈의 인프라 맵 카드(축소판)의 "열기"
+  await page
+    .getByRole("region", { name: "Infrastructure map" })
+    .getByRole("link", { name: "Open", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/cluster\/map$/);
   // 팔레트 명령으로도 온다(홈 판이 보이지 않는 사용자의 길).
   await openItem(page, "Dashboard");
