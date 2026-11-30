@@ -875,8 +875,11 @@ SSE는 없다. WebSocket 둘이다.
 
 - **스택.** React 19, Vite 8, react-router 7(지연 로딩 경로), TanStack Query 5, openapi-fetch, radix-ui/shadcn,
   Tailwind 4, i18next, uPlot(차트), noVNC(콘솔), vitest·msw·Playwright(`web/package.json`).
-- **화면(계획 77).** 2단 사이드바(묶음 9개 + 관리 → 항목, 한 항목에 화면이 둘 이상이면 화면 안 탭)와 ⌘K 명령 팔레트(`web/src/layout/nav.ts:56-321`의 `GROUPS`·`LEGACY_REDIRECTS`,
-  `web/src/palette/`).
+- **화면(계획 80).** 사이드바 = 고정 머리(찾기 ⌘K) + 스크롤되는 작업 메뉴(할 일 묶음 6 → 항목, 한 항목에 화면이 둘 이상이면 화면 안 탭) +
+  아래 고정 관리 4항목 + 사용자 줄, 휴대폰은 아래 탭 막대. 표는 `web/src/layout/nav.ts`의 `GROUPS`·`LEGACY_REDIRECTS`, 팔레트는 `web/src/palette/`.
+  시각 토큰(중립 264°·브랜드 한 색·자원 색 `--chart-cpu/mem/io`·할당 `--alloc`)은 `web/src/index.css`. 홈의 실시간 사용은 노드 `GET /metrics/nodes?since=`
+  ·VM `GET /metrics/vms`(기능 `vm-metrics-list`)를 5초마다 묻고 스파크라인은 SVG 경로 하나(`web/src/dashboard/Sparkline.tsx` — uPlot을 첫 화면에
+  넣지 않음). VM 목록은 지금 쪽의 도는 VM만 묻는다(`web/src/vms/listUsage.ts`). 위젯 배치·저장 보기는 브라우저(`opl.<사용자>.*`).
 - **빌드와 내장.** `pnpm -C web build`가 `web/dist`를 만든다. orbivisord의 `web-ui` 기능이 rust-embed로 `$ORBIVISOR_WEB_DIST`
   (`crates/orbivisord/build.rs`가 `web/dist` 절대 경로로 정함)를 바이너리에 넣는다. 배포 빌드는 없으면 실패하고, 디버그
   빌드는 디스크에서 읽고 없어도 된다(`crates/orbivisord/src/web.rs:1-30`). `[web] enabled = false`면 웹을 내지 않는다

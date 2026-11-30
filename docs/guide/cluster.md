@@ -536,7 +536,7 @@ curl --cacert cluster-ca.pem -H "Authorization: Bearer $ORBIVISOR_TOKEN" -H 'Con
 
 ### 웹·권한
 
-관리 › 보안·인증서의 "인증서" 탭(`/settings/certificates`)가 계정·DNS 공급자·인증서 목록(노드마다 만료·다음 갱신·오류 칩, "지금 갱신",
+관리 › 설정 › 보안·인증서의 "인증서" 탭(`/settings/certificates`)가 계정·DNS 공급자·인증서 목록(노드마다 만료·다음 갱신·오류 칩, "지금 갱신",
 만들기 대화상자 — HTTP-01이면 `http_listen`이 없는 노드 경고)이다([웹 화면](web-ui.md#변경-기록코드로-관리yaml인증서-화면)). 읽기는 루트
 `cluster.read`(가린 보기 — 비밀 칸은 없다), 쓰기·지금 갱신은 루트 `cluster.admin`이다. 감사는 `acme-account create le (letsencrypt,
 tos agreed)`·`certificate create …`·`acme-order NAME issued (serial …, until …)` 꼴이고 EAB·계정 키·DNS 비밀·공유 키는 적지 않는다.
@@ -850,7 +850,7 @@ orbivisorctl settings set cpu.pinned=x86_64:Icelake-Server-v7 cpu.force=true   #
 orbivisorctl vm create app --cpu-model cluster ...       # 기준을 쓰는 VM
 ```
 
-웹은 관리 › 일반·업데이트 › **CPU**(모드 끔·자동·고정, 고정 모델·플래그, "공통 플래그 더하기", "모든 VM에서 숨기기"), 클러스터·가용성 › 노드 ›
+웹은 관리 › 설정 › 일반·업데이트 › **CPU**(모드 끔·자동·고정, 고정 모델·플래그, "공통 플래그 더하기", "모든 VM에서 숨기기"), 인프라 › 노드·클러스터 › 노드 ›
 클러스터 보기의 **"CPU 기준"** 카드(아키텍처마다 기준·이전·바뀐 때·셈에 든 노드·기준을 낮춘 노드·경고·`cluster` VM 수와 접힌
 모델 × 노드 표), 노드 상세의 **"CPU 모델"**(QEMU·가속기·벤더·호스트 CPU·읽은 시각, 모델 표, "CPU 모델 다시 읽기")이다. 기준이
 있으면 새 VM은 `cluster`로 시작한다. API는 `GET /api/v1/cpu/baseline`(루트 `cluster.read`), `PATCH /api/v1/settings {"cpu":
@@ -878,7 +878,7 @@ orbivisorctl vm create app --cpu-model cluster ...       # 기준을 쓰는 VM
   숨김 목록을 끈다.
 - **리더가 기록한다.** 리더가 10초마다(정리 작업의 틱) 다시 셈해 결과를 클러스터 상태에 쓰고, 모든 노드가 켤 때 이 기록만
   읽는다 — 그래서 모든 노드가 같은 기준을 쓴다. 모델·플래그가 바뀌면 기록 Task **`cpu-baseline`**(아키텍처, 이전 → 새 모델·
-  플래그, 기준을 낮춘 노드 `limited_by`, 영향 받는 실행 중 `cluster` VM 수)이 기록 › 작업 기록과 알림 센터에 보이고(처음부터 성공인
+  플래그, 기준을 낮춘 노드 `limited_by`, 영향 받는 실행 중 `cluster` VM 수)이 개요 › 작업과 알림 센터에 보이고(처음부터 성공인
   기록이다 — 실행되는 작업이 아니다), 감사 로그에 `cpu.baseline`(`cpu baseline x86_64 auto: Icelake-Server-v7 ->
   Skylake-Server-v5 (node n4)`)이 남는다. 기준이 없어지면(끔·고정 빼기·그 아키텍처 노드가 모두 빠짐) 새 값 없는 기록이다.
   노드 목록·경고만 바뀌면 기록은 고치지만 Task는 남기지 않는다. 기준 바뀜에 걸리는 경보 규칙 조건은 없다.
@@ -968,7 +968,7 @@ orbivisorctl node resources node1 --dedicated-cpus 8-15,24-31,40-47,56-63 --forc
 orbivisorctl node resources node1 --clear      # 설정 지우기(공유 = 모든 CPU, 지금과 같다)
 ```
 
-웹은 클러스터·가용성 › 노드 › 노드 상세의 **"NUMA 토폴로지"**(격자·호스트 노드 표·거리·경고)와 관리자의 **"호스트 자원 설정"** 대화상자,
+웹은 인프라 › 노드·클러스터 › 노드 › 노드 상세의 **"NUMA 토폴로지"**(격자·호스트 노드 표·거리·경고)와 관리자의 **"호스트 자원 설정"** 대화상자,
 노드 목록의 "전용 CPU"·"Hugepages" 열이다([웹 화면 둘러보기](web-ui.md#numa-화면)). API는 `GET /api/v1/nodes/{key}/topology`·
 `GET /api/v1/topology/usage`(루트 `cluster.read`), `PUT /api/v1/nodes/{key}`의 `host_resources`(`cluster.admin`, `?force=true`)다.
 
@@ -1303,7 +1303,7 @@ orbivisorctl -o json capacity    # 응답 그대로(NUMA 노드별·hugepages·�
   **노드 부하**(범위 평균, 20개 넘으면 가장 바쁜 20개)와 **상위 VM** 10개가 있다. 범위를 바꾸면 노드 부하·상위 VM도 그
   범위가 된다(노드 부하는 지난 홈에만). 넣지 못한 노드는 차트 아래 한 줄로 알린다(답하지 않음·옛 버전·시계가 어긋남). 홈의 배치는
   [웹 화면 둘러보기](web-ui.md#홈과-첫-걸음)에 있다.
-- **노드 상세**(클러스터·가용성 › 노드, `/nodes/{이름}`, 노드 목록·노드 부하 위젯의 이름을 누름). 머리(상태, "유지보수"·"비우기" 단추,
+- **노드 상세**(인프라 › 노드·클러스터 › 노드, `/nodes/{이름}`, 노드 목록·노드 부하 위젯의 이름을 누름). 머리(상태, "유지보수"·"비우기" 단추,
   나머지 업데이트·인터페이스·디스크·레이블·펜싱·지우기는 동작 메뉴 ⋯), 요약 카드,
   차트 넷(범위 고르기), 그 노드의 VM 표다. 위트니스는 기록이 없다고 안내한다.
 - **VM "지표" 탭**(`/vms/{이름}?tab=metrics`, 상위 VM 위젯의 이름을 누름). CPU·메모리(RSS)·디스크(읽기·쓰기)·네트워크 차트
