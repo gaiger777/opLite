@@ -171,8 +171,12 @@ pub(crate) struct StoreCreate {
     #[arg(long, value_name = "N")]
     max_streams: Option<u8>,
     /// 백업 잠금 정책(계획 78): 이 저장소의 백업은 만든 뒤 이 날 수(1~3650) 동안 누구도 지우지 못한다. 뒤에 늘리기만 된다.
+    /// 되돌릴 수 없으므로 `--confirm <저장소 이름>`이 있어야 한다.
     #[arg(long, value_name = "N")]
     immutable_days: Option<u32>,
+    /// `--immutable-days`의 확인: 저장소 이름
+    #[arg(long, value_name = "NAME", requires = "immutable_days")]
+    confirm: Option<String>,
 }
 
 #[derive(Args)]
@@ -211,9 +215,43 @@ pub(crate) struct StoreSet {
     /// 사용자 CA를 지우고 시스템 루트로
     #[arg(long)]
     no_ca: bool,
-    /// 백업 잠금 정책 날 수(계획 78). 늘리기·켜기만 된다 — 줄이면 서버가 거절한다(409 `lock_policy_decrease`).
+    /// 백업 잠금 정책 날 수(계획 78). 늘리기·켜기만 된다 — 줄이면 서버가 거절한다(409 `lock_policy_decrease`). 켜거나 늘리면
+    /// 되돌릴 수 없으므로 `--confirm <저장소 이름>`이 있어야 한다.
     #[arg(long, value_name = "N")]
     immutable_days: Option<u32>,
+    /// `--immutable-days`로 정책을 켜거나 늘릴 때의 확인: 저장소 이름
+    #[arg(long, value_name = "NAME", requires = "immutable_days")]
+    confirm: Option<String>,
+}
+
+/// 잠금 정책을 켜거나 늘리는 요청의 확인(리뷰 1 C I1 — 되돌릴 수 없고 대상의 백업이 모두 곧바로 잠긴다): `new`가 `old`보다
+/// 크면(켜기 포함) `--confirm`이 대상 이름이어야 한다. 같거나 줄이면(서버가 거절한다) 묻지 않는다. `what`은 `backup store`·
+/// `storage pool`이다.
+pub(crate) fn confirm_policy(
+    what: &str,
+    name: &str,
+    old: Option<u32>,
+    new: Option<u32>,
+    confirm: Option<&str>,
+) -> anyhow::Result<()> {
+    let Some(new) = new else {
+        return Ok(());
+    };
+    if old.is_some_and(|o| new <= o) || confirm == Some(name) {
+        return Ok(());
+    }
+    if let Some(c) = confirm {
+        bail!("--confirm {c:?} does not match the {what} name {name:?}");
+    }
+    let years = if new > 365 {
+        format!(" (about {:.1} years)", f64::from(new) / 365.0)
+    } else {
+        String::new()
+    };
+    bail!(
+        "a backup lock policy of {new} days{years} cannot be shortened or turned off, and every backup in {what} \
+         {name:?} is locked at once; pass --confirm {name}"
+    )
 }
 
 #[derive(Subcommand)]
@@ -553,6 +591,14 @@ fn recover_lines(store: &str, r: &Value) -> Vec<String> {
     let s = &r["summary"];
     let n = |v: &Value| v.as_u64().unwrap_or(0);
     let at = rfc3339(n(&r["before"]));
+    let names = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .map(|n| n.as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    let (missing, revived) = (names(&s["backups_missing"]), names(&s["backups_revived"]));
     let mut lines = if r["dry_run"] == true {
         vec![format!(
             "dry run: recovering backup store {store} to {at} would restore {} and hide {} of {} keys",
@@ -570,6 +616,24 @@ fn recover_lines(store: &str, r: &Value) -> Vec<String> {
             n(&r["backups_failed"])
         )]
     };
+    // 이 클러스터의 Backup이 가진 스냅샷은 가리지 않는다(리뷰 1).
+    if n(&s["skipped_owned"]) > 0 {
+        lines.push(format!(
+            "kept {} key(s) of backups this cluster still has",
+            n(&s["skipped_owned"])
+        ));
+    }
+    if !revived.is_empty() {
+        lines.push(format!("revived (failed → ready): {}", revived.join(", ")));
+    }
+    if !missing.is_empty() {
+        let verb = if r["dry_run"] == true {
+            "would be missing from the store"
+        } else {
+            "missing from the store (locked ones stay ready)"
+        };
+        lines.push(format!("{verb}: {}", missing.join(", ")));
+    }
     for k in s["sample"].as_array().into_iter().flatten() {
         lines.push(format!("  {} {}", cell(&k["action"]), cell(&k["key"])));
     }
@@ -617,6 +681,13 @@ pub(crate) async fn backup_store(
 ) -> anyhow::Result<()> {
     match cmd {
         BackupStoreCmd::Create(a) => {
+            confirm_policy(
+                "backup store",
+                &a.name,
+                None,
+                a.immutable_days,
+                a.confirm.as_deref(),
+            )?;
             let body = create_body(&a)?;
             let created = client.post("/backup-stores", &body).await?;
             if json_out {
@@ -661,6 +732,16 @@ pub(crate) async fn backup_store(
         BackupStoreCmd::Set(a) => {
             let path = format!("/backup-stores/{}", seg(&a.store));
             let current = client.get(&path).await?;
+            let old = current["spec"]["immutability"]["days"]
+                .as_u64()
+                .map(|d| d as u32);
+            confirm_policy(
+                "backup store",
+                &a.store,
+                old,
+                a.immutable_days,
+                a.confirm.as_deref(),
+            )?;
             let body = set_body(&a, &current)?;
             let s = client.patch(&path, &body).await?;
             if json_out {
@@ -775,7 +856,10 @@ pub(crate) async fn backup_store(
                 .get(&format!("/backup-stores/{}", seg(&store)))
                 .await?;
             let r = &s["status"]["last_recover"];
-            if r["task"] != task["id"] {
+            if r["task"] != task["id"] && json_out {
+                // 결과가 다른 Task의 것이면(곧이어 다른 되돌리기) JSON은 끝난 Task 그대로(리뷰 1 C 작음 7)
+                print_json(out, &done)?;
+            } else if r["task"] != task["id"] {
                 // 결과가 다른 Task의 것이면(곧이어 다른 되돌리기) Task의 문구만 보인다.
                 writeln!(
                     out,
@@ -944,8 +1028,9 @@ pub(crate) async fn backup_lock(
     let until = lock["until"]
         .as_i64()
         .map_or_else(|| "-".into(), crate::cli::unix_time);
+    // 까닭이 있으면 그것만(손 잠금의 까닭은 이미 `manual by …`다 — 리뷰 1 C 작음 7)
     let why = match lock["reason"].as_str() {
-        Some(r) => format!("{}: {r}", cell(&lock["source"])),
+        Some(r) => r.to_string(),
         None => cell(&lock["source"]),
     };
     writeln!(
@@ -1263,6 +1348,46 @@ mod tests {
             set_body(&a, &json!({ "spec": {} })).unwrap(),
             json!({ "immutability": { "days": 60 } })
         );
+        // `--confirm`은 정책과 함께만 받는다.
+        assert!(
+            T::try_parse_from(["t", "set", "st", "--max-streams", "4", "--confirm", "st"]).is_err()
+        );
+        assert!(
+            T::try_parse_from([
+                "t",
+                "set",
+                "st",
+                "--immutable-days",
+                "60",
+                "--confirm",
+                "st"
+            ])
+            .is_ok()
+        );
+    }
+
+    /// 리뷰 1 C I1: 정책을 켜거나 늘릴 때만 `--confirm`(대상 이름)이 든다. 같거나 줄이면(서버가 거절) 묻지 않는다.
+    #[test]
+    fn raising_a_lock_policy_needs_the_name() {
+        let c = |old, new, confirm| confirm_policy("storage pool", "bk", old, new, confirm);
+        assert!(c(None, None, None).is_ok());
+        let e = c(None, Some(3650), None).unwrap_err().to_string();
+        assert!(e.contains("3650 days (about 10.0 years)"), "{e}");
+        assert!(
+            e.contains("storage pool \"bk\"") && e.ends_with("pass --confirm bk"),
+            "{e}"
+        );
+        let e = c(Some(7), Some(30), None).unwrap_err().to_string();
+        assert!(!e.contains("years"), "{e}");
+        assert!(c(Some(7), Some(30), Some("bk")).is_ok());
+        assert!(
+            c(Some(7), Some(30), Some("other"))
+                .unwrap_err()
+                .to_string()
+                .contains("does not match the storage pool name")
+        );
+        assert!(c(Some(30), Some(30), None).is_ok());
+        assert!(c(Some(30), Some(7), None).is_ok());
     }
 
     /// 계획 78: `backup-store recover`는 미리 보기가 아니면 --confirm(저장소 이름)이 있어야 하고, Task를 기다린 뒤 저장소의
@@ -1289,7 +1414,8 @@ mod tests {
                         "task": "t1", "before": 1_795_910_400u64, "dry_run": dry_run, "started_at": 1, "finished_at": 2,
                         "summary": { "keys": 40, "restore": 3, "hide": 1, "sample": [
                             { "key": "snapshots/vm/b1/manifest.json", "action": "restore" },
-                            { "key": "snapshots/vm/evil/manifest.json", "action": "hide" } ] },
+                            { "key": "snapshots/vm/evil/manifest.json", "action": "hide" } ],
+                            "skipped_owned": 2, "backups_missing": ["b3", "b4"] },
                         "backups_created": 0, "backups_failed": 1 } } }),
                 ),
             })
@@ -1329,7 +1455,9 @@ mod tests {
         );
         assert_eq!(
             out,
-            "dry run: recovering backup store st to 2026-11-29T00:00:00Z would restore 3 and hide 1 of 40 keys\n  \
+            "dry run: recovering backup store st to 2026-11-29T00:00:00Z would restore 3 and hide 1 of 40 keys\n\
+             kept 2 key(s) of backups this cluster still has\n\
+             would be missing from the store: b3, b4\n  \
              restore snapshots/vm/b1/manifest.json\n  hide snapshots/vm/evil/manifest.json\n\
              recover with `orbivisorctl backup-store recover st --before 2026-11-29T00:00:00Z --confirm st`\n"
         );

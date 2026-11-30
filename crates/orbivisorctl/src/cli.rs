@@ -1105,9 +1105,13 @@ struct PoolSet {
     #[arg(long, value_name = "true|false")]
     backups: Option<bool>,
     /// 백업 잠금 정책(계획 78, 백업 풀만): 이 풀의 백업은 만든 뒤 이 날 수(1~3650) 동안 누구도 지우지 못한다. 늘리기·켜기만
-    /// 된다 — 줄이면 서버가 거절한다(409 `lock_policy_decrease`).
+    /// 된다 — 줄이면 서버가 거절한다(409 `lock_policy_decrease`). 켜거나 늘리면 되돌릴 수 없으므로 `--confirm <풀 이름>`이
+    /// 있어야 한다.
     #[arg(long, value_name = "N")]
     backup_lock_days: Option<u32>,
+    /// `--backup-lock-days`로 정책을 켜거나 늘릴 때의 확인: 풀 이름
+    #[arg(long, value_name = "NAME", requires = "backup_lock_days")]
+    confirm: Option<String>,
 }
 
 /// `pool set`의 요청 본문(`PATCH /storage-pools/{key}`). 주지 않은 값은 보내지 않는다.
@@ -6673,6 +6677,19 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 writeln!(out, "storage pool {name} created")?;
             }
             PoolCmd::Set(set) => {
+                if set.backup_lock_days.is_some() {
+                    let pool = client
+                        .get(&format!("/storage-pools/{}", seg(&set.pool)))
+                        .await?;
+                    let old = pool["spec"]["backup_lock_days"].as_u64().map(|d| d as u32);
+                    crate::backup_store::confirm_policy(
+                        "storage pool",
+                        &set.pool,
+                        old,
+                        set.backup_lock_days,
+                        set.confirm.as_deref(),
+                    )?;
+                }
                 client
                     .patch(
                         &format!("/storage-pools/{}", seg(&set.pool)),
@@ -12141,6 +12158,14 @@ mod tests {
                 .2,
             "backups on, backups locked for 7 days"
         );
+        // 확인(리뷰 1)은 정책과 함께만, 본문에는 넣지 않는다.
+        assert_eq!(
+            set(&["--backup-lock-days", "7", "--confirm", "nas"])
+                .unwrap()
+                .1,
+            json!({ "backup_lock_days": 7 })
+        );
+        assert!(set(&["--shared", "--confirm", "nas"]).is_err());
     }
 
     #[test]
@@ -12724,7 +12749,7 @@ mod tests {
         assert_eq!(seen[0].body, json!({ "days": 30 }));
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "backup b1 is locked until 2026-12-30 00:00 UTC (manual: manual by admin); nobody can delete it or shorten the lock before then\n"
+            "backup b1 is locked until 2026-12-30 00:00 UTC (manual by admin); nobody can delete it or shorten the lock before then\n"
         );
     }
 
