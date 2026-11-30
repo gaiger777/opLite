@@ -1,7 +1,8 @@
 //! 이 노드가 백업 저장소(계획 68)에 닿는지 보고한다(설계 §6 `NodeStatus.backup_stores`). 60초마다 이 노드가 쓸 수
 //! 있는 준비된 저장소마다 `store.json`을 읽어 본다(백업 풀 안 저장소는 풀이 이 노드에서 준비돼 있고 공유 풀이거나 저장소를
 //! 만든 노드일 때, S3는 위트니스가 아닐 때). 결과(닿음·까닭)가 바뀌었을 때만 노드 상태에 쓴다. 리더의 경보
-//! `backup_store_unavailable`과 저장소 Task의 노드 고르기가 읽는다.
+//! `backup_store_unavailable`과 저장소 Task의 노드 고르기가 읽는다. S3 저장소는 그 저장소의 Task 노드가 하루 한 번 버킷
+//! 보호 상태(계획 78 §4.1 — 버전 관리·객체 잠금)를 다시 읽어 저장소 상태에 쓴다.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -93,6 +94,33 @@ async fn heartbeat(
         .map_err(|e| e.to_string())
 }
 
+/// 이 노드가 저장소의 Task 노드면 버킷 보호 상태를 다시 읽어 쓴다(실패는 로그만 — 다음 확인에서 다시 한다).
+async fn protection(
+    cluster: &Cluster,
+    store: &BackupStore,
+    node: Uuid,
+    mount_root: &std::path::Path,
+) {
+    if orbivisor_api::stores::task_node(cluster, store, None)
+        .ok()
+        .flatten()
+        != Some(node)
+    {
+        return;
+    }
+    let read = async {
+        let backend = orbivisor_api::stores::open_backend(cluster, store, node, mount_root)?;
+        orbivisor_api::stores::refresh_protection(cluster, store, backend.as_ref(), now()).await
+    };
+    match tokio::time::timeout(CHECK_TIMEOUT, read).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => {
+            tracing::warn!(store = %store.name, error = %e, "cannot read the bucket protection")
+        }
+        Err(_) => tracing::warn!(store = %store.name, "reading the bucket protection timed out"),
+    }
+}
+
 /// 한 번 확인하고 바뀌었으면 쓴다.
 pub async fn check_once(
     cluster: &Cluster,
@@ -134,6 +162,9 @@ pub async fn check_once(
                     tracing::warn!(store = %store.name, "writing the owner heartbeat timed out")
                 }
             }
+        }
+        if r.is_ok() && orbivisor_api::stores::protection_due(store, now()) {
+            protection(cluster, store, node, mount_root).await;
         }
         found.push(NodeStoreState {
             store: store.id,

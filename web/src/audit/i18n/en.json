@@ -41,6 +41,7 @@
       "POST /backup-stores/{key}/actions/check": "Check backup store {{key}}",
       "POST /backup-stores/{key}/actions/gc": "Clean up space in backup store {{key}}",
       "POST /backup-stores/{key}/actions/scan": "Rescan backup store {{key}}",
+      "POST /backup-stores/{key}/actions/recover": "Recover backup store {{key}} to a point in time",
       "POST /backup-stores/{key}/actions/take-over": "Take over backup store {{key}}",
       "POST /backup-stores/{key}/actions/verify": "Verify backup store {{key}}",
       "POST /backup-stores/{key}/key/escrow": "Escrow the key of backup store {{key}}",

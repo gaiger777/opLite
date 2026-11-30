@@ -4,6 +4,7 @@
 //! 가린다. 청크(`chunks/`)는 가리지 않고 GC에 맡긴다.
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// dry_run 결과에 담는 키 수의 한도
 pub const SAMPLE_KEYS: usize = 20;
@@ -107,6 +108,35 @@ pub struct RecoverSummary {
     pub hide: u64,
     /// 처음 [`SAMPLE_KEYS`]개의 바뀐(바뀔) 키
     pub sample: Vec<RecoverSample>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// 되돌리기 Task 하나의 결과(`BackupStoreStatus.last_recover` — Task에는 결과 칸이 없어 GC·검증처럼 저장소 상태에 둔다)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RecoverResult {
+    pub task: Uuid,
+    /// 되돌린(되돌릴) 시점(유닉스 초)
+    pub before: u64,
+    /// 미리 보기였다(저장소를 바꾸지 않음).
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub dry_run: bool,
+    pub started_at: u64,
+    pub finished_at: u64,
+    pub summary: RecoverSummary,
+    /// 되살린 매니페스트로 새로 만든 Backup 수
+    #[serde(default)]
+    pub backups_created: u64,
+    /// 매니페스트가 없어져 `failed`로 둔 Backup 수
+    #[serde(default)]
+    pub backups_failed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub error: Option<String>,
 }
 
 impl RecoverSummary {
@@ -245,6 +275,25 @@ mod tests {
             serde_json::json!({"key": "chunks/0", "action": "restore"})
         );
         assert_eq!(serde_json::from_value::<RecoverSummary>(json).unwrap(), s);
+    }
+
+    #[test]
+    fn results_round_trip_and_omit_empty_fields() {
+        let r = RecoverResult {
+            task: Uuid::nil(),
+            before: 5,
+            dry_run: false,
+            started_at: 6,
+            finished_at: 7,
+            summary: RecoverSummary::default(),
+            backups_created: 1,
+            backups_failed: 0,
+            error: None,
+        };
+        let json = serde_json::to_value(&r).unwrap();
+        assert!(json.get("dry_run").is_none() && json.get("error").is_none());
+        assert_eq!(json["summary"]["keys"], 0);
+        assert_eq!(serde_json::from_value::<RecoverResult>(json).unwrap(), r);
     }
 
     #[test]

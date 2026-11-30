@@ -500,6 +500,10 @@ pub struct BackupStoreStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub protection: Option<StoreProtection>,
+    /// 마지막 시점 되돌리기(계획 78 §4.2 — 미리 보기 포함). 한 적이 없으면 쓰지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub last_recover: Option<crate::store_recover::RecoverResult>,
 }
 
 /// 버킷 버전 관리(`GET ?versioning`)
@@ -1318,6 +1322,7 @@ mod tests {
             bad_chunks: 1,
             error: None,
             protection: None,
+            last_recover: None,
         };
         let j = serde_json::to_value(&status).unwrap();
         assert_eq!(j["gc"]["phase"], "wait");

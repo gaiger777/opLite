@@ -483,6 +483,11 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ),
     (
         "POST",
+        "/backup-stores/{key}/actions/recover",
+        Root(StorageConfig),
+    ),
+    (
+        "POST",
         "/backup-stores/{key}/actions/take-over",
         Root(ClusterAdmin),
     ),

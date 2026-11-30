@@ -14,7 +14,7 @@ use orbivisor_store::backend::local::LocalBackend;
 use orbivisor_store::backend::s3::S3Backend;
 use orbivisor_store::crypto::MasterKey;
 use orbivisor_store::{Backend, Store, StoreError};
-use orbivisor_types::backup_store::{BackupStore, BackupStoreSpec, StoreBackend};
+use orbivisor_types::backup_store::{BackupStore, BackupStoreSpec, StoreBackend, StoreProtection};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::storage::{
     StoragePool, StoragePoolSpec, is_shared, pool_error_on, pool_usable_on,
@@ -24,6 +24,72 @@ use uuid::Uuid;
 
 /// 주인 하트비트(`owner.json`)를 새로 쓰는 간격(리뷰 1 I4 — 넘겨받기는 24시간 지난 하트비트를 기다린다)
 pub const HEARTBEAT_EVERY: u64 = 3600;
+
+/// S3 버킷의 보호 상태(계획 78 §4.1)를 다시 읽는 간격
+pub const PROTECTION_EVERY: u64 = 86_400;
+
+/// 저장소의 보호 상태를 다시 읽을 때인가(S3이고 읽은 적이 없거나 [`PROTECTION_EVERY`]가 지났다)
+pub fn protection_due(store: &BackupStore, now: u64) -> bool {
+    matches!(store.spec.backend, StoreBackend::S3(_))
+        && store
+            .status
+            .protection
+            .as_ref()
+            .is_none_or(|p| p.checked_at + PROTECTION_EVERY <= now)
+}
+
+/// 버킷의 보호 상태를 읽어(`backend` — 그 저장소의 백엔드) 저장소 `status.protection`에 쓰고 돌려준다(계획 78 §4.1).
+/// 버킷 보호를 모르는 백엔드(백업 풀 안 저장소)면 `None`이다. 옛 노드는 이 칸을 버리므로 기능 `store-recover`를 모든
+/// 노드가 알릴 때만 쓴다(읽은 것은 그래도 돌려준다). 그사이 저장소가 바뀌었으면 다시 읽고 쓴다.
+pub async fn refresh_protection(
+    cluster: &Cluster,
+    store: &BackupStore,
+    backend: &dyn Backend,
+    now: u64,
+) -> Result<Option<StoreProtection>, String> {
+    use orbivisor_cluster::ClusterError;
+    use orbivisor_cluster::types::Rejection;
+    let Some(p) = backend
+        .protection()
+        .await
+        .map_err(|e| store_error(&store.name, e))?
+    else {
+        return Ok(None);
+    };
+    let protection = StoreProtection::new(
+        p.versioning,
+        p.object_lock_mode,
+        p.object_lock_days,
+        store.spec.immutability.map(|i| i.days),
+        now,
+    );
+    if !crate::cluster::missing_feature(cluster, orbivisor_types::node::STORE_RECOVER)
+        .map_err(|e| e.to_string())?
+        .is_empty()
+    {
+        return Ok(Some(protection));
+    }
+    loop {
+        let Some(current) = cluster
+            .get::<BackupStoreSpec>(store.id)
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(Some(protection));
+        };
+        let mut status = current.status.clone();
+        status.protection = Some(protection.clone());
+        match cluster
+            .update_status_checked::<BackupStoreSpec>(store.id, current.revision, &status)
+            .await
+        {
+            Ok(_) | Err(ClusterError::Rejected(Rejection::NotFound { .. })) => {
+                return Ok(Some(protection));
+            }
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
 
 /// 이 클러스터의 이름과 CA 지문(`owner.json`)
 pub fn this_cluster(cluster: &Cluster) -> Result<(String, String), String> {
