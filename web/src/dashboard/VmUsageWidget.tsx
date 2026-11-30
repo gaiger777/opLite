@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { useList } from "@/api/live";
-import { formatValue } from "@/charts/format";
 import { StatusChip } from "@/components/StatusChip";
 import {
   Table,
@@ -22,6 +21,9 @@ import { TopVmsWidget } from "@/dashboard/TopVmsWidget";
 import {
   type HomeRange,
   lastValue,
+  memText,
+  pctText,
+  rateText,
   type Trend,
   useVmTrendHistory,
   useVmUsage,
@@ -45,14 +47,6 @@ const LIST_SORT: Record<VmSort, string> = {
   memory: "-use_mem",
   disk_io: "-use_io",
 };
-
-const pctText = (v: number) => `${Math.round(v)} %`;
-/** 좁은 칸의 속도: 10 넘으면 소수 없이("44 MiB/s") */
-export function rateText(v: number): string {
-  const full = formatValue(v, "bytesRate");
-  return full.replace(/^(\d{2,})\.\d /, "$1 ");
-}
-const memText = (v: number) => formatValue(v, "mib").replace(/^(\d{2,})\.\d /, "$1 ");
 
 /** VM 한 줄의 사용: 1시간이면 사용 목록의 점, 아니면 VM 기록 */
 function useTrend(vm: VmUsage, range: HomeRange): Trend | undefined {

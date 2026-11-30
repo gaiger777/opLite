@@ -85,12 +85,16 @@ export function VmListPage() {
 
   // 사용(실시간): 접속한 노드가 VM 사용 목록을 알면 지금 쪽의 도는 VM만 묻는다(계획 80-6).
   const live = useVmUsageSupport(perms.has("cluster.read")) === "yes";
-  const [pageVms, setPageVms] = useState<string[]>([]);
-  const onPageRows = useCallback(
-    (rows: readonly Vm[]) =>
-      setPageVms(rows.filter((vm) => vm.status.phase === "running").map((vm) => vm.id)),
-    [],
-  );
+  // 쪽의 VM id만 받아 두고, 그중 지금 도는 VM은 그릴 때 실시간 목록으로 고른다 — 쪽에서 VM을 켜면 다음 폴링부터 그 VM도
+  // 묻는다(쪽의 id가 같으면 표가 `onPageRows`를 다시 부르지 않는다, 리뷰 C3).
+  const [pageIds, setPageIds] = useState<string[]>([]);
+  const onPageRows = useCallback((rows: readonly Vm[]) => setPageIds(rows.map((vm) => vm.id)), []);
+  const pageVms = useMemo(() => {
+    const running = new Set(
+      (vms.data ?? []).filter((vm) => vm.status.phase === "running").map((vm) => vm.id),
+    );
+    return pageIds.filter((id) => running.has(id));
+  }, [pageIds, vms.data]);
   const usage = useListUsage(pageVms, live);
   const usageOf = (vm: Vm): VmUsage | undefined => usage.data?.get(vm.id);
   const rankSort = state.sort ? USAGE_SORT[state.sort.id] : undefined;

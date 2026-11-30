@@ -3,13 +3,8 @@ import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 
 import type { Vm } from "@/api/types";
-import { formatValue } from "@/charts/format";
 import { Sparkline } from "@/dashboard/Sparkline";
-import { lastValue, type VmUsage, vmTrend } from "@/dashboard/usage";
-import { rateText } from "@/dashboard/VmUsageWidget";
-
-const pctText = (v: number) => `${Math.round(v)} %`;
-const memText = (v: number) => formatValue(v, "mib").replace(/^(\d{2,})\.\d /, "$1 ");
+import { lastValue, memText, pctText, rateText, type VmUsage, vmTrend } from "@/dashboard/usage";
 
 export function UsageCell({
   vm,

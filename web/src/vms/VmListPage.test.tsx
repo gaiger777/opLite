@@ -837,6 +837,25 @@ it("splits allocated and live used columns and asks only for the running VMs sho
   await expectNoAxeViolations(container);
 });
 
+it("asks for a VM's live use as soon as it starts on the shown page (review C3)", async () => {
+  mockLists({ vm: [web, db], node: [LIVE_NODE] });
+  const asked: string[] = [];
+  server.use(
+    http.get(apiUrl("/metrics/vms"), ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      asked.push(query.get("vms") ?? "");
+      return HttpResponse.json({ vms: [], total: 0, unreachable: [], unsupported: [] });
+    }),
+  );
+  const { queryClient } = renderPage(<VmListPage />);
+  await screen.findByRole("link", { name: "db" });
+  await waitFor(() => expect(asked).toContain(web.id));
+  expect(asked.join(",")).not.toContain(db.id);
+  // watch가 db를 켰다고 알린다(쪽의 행은 그대로) → 다음 질의에 db가 든다.
+  act(() => putResource(queryClient, "vm", { ...vm("db", "running"), id: db.id, revision: 9 }));
+  await waitFor(() => expect(asked.some((q) => q.split(",").includes(db.id))).toBe(true));
+});
+
 it("sorts by live use in the server's order when opened from the dashboard (plan 80-6)", async () => {
   const a = vm("a", "running");
   const b = vm("b", "running");

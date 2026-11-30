@@ -7,6 +7,7 @@ import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePrincipal } from "@/auth/AuthProvider";
 import type { components } from "@/api/schema";
+import { formatValue } from "@/charts/format";
 import type { HistoryReply } from "@/charts/metrics";
 
 export type NodeSample = components["schemas"]["NodeSample"];
@@ -26,6 +27,13 @@ export const RANGE_MS: Record<HomeRange, number> = {
   "24h": 24 * HOUR,
   "7d": 7 * 24 * HOUR,
 };
+
+/** 좁은 칸의 값 글: CPU %, 속도·메모리는 10 넘으면 소수 없이("44 MiB/s"). 홈 VM 위젯과 VM 목록(첫 묶음)이 함께 쓴다(리뷰 C6). */
+export const pctText = (v: number) => `${Math.round(v)} %`;
+export function rateText(v: number): string {
+  return formatValue(v, "bytesRate").replace(/^(\d{2,})\.\d /, "$1 ");
+}
+export const memText = (v: number) => formatValue(v, "mib").replace(/^(\d{2,})\.\d /, "$1 ");
 
 /** 실시간 폴링(5초 지표)과 기록 다시 읽기 */
 export const LIVE_MS = 5_000;
