@@ -548,10 +548,33 @@ pub struct StoreProtection {
     pub object_lock_days: Option<u32>,
     /// 읽은 시각(유닉스 초)
     pub checked_at: u64,
-    /// 약한 곳([`protection_warnings`]를 `; `로 이음). 없으면 쓰지 않는다.
+    /// 약한 곳([`protection_warnings`]의 영어 문구를 `; `로 이음). 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub warning: Option<String>,
+    /// 약한 곳의 코드(`warning`과 같은 차례 — 웹이 번역한다). 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub warnings: Vec<ProtectionWarning>,
+}
+
+/// 버킷 보호의 약한 곳 하나(리뷰 1 C I3 — [`StoreProtection::warnings`])
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ProtectionWarning {
+    /// 버전 관리가 꺼져 있다(한 번도 켜지 않음) — 지우기가 마지막
+    VersioningOff,
+    /// 버전 관리가 멈춰 있다(Suspended) — 새 지우기가 마지막
+    VersioningSuspended,
+    /// 객체 잠금 기본 보존이 없다 — 키가 있으면 옛 버전을 지울 수 있다
+    NoObjectLock,
+    /// 객체 잠금이 GOVERNANCE — 권한이 있으면 풀 수 있다
+    Governance,
+    /// 기본 보존 날 수가 저장소의 잠금 정책보다 짧다
+    RetentionShorter,
+    /// 버킷 설정을 읽지 못했다(키에 읽기 권한이 없음)
+    Unknown,
 }
 
 impl StoreProtection {
@@ -563,50 +586,64 @@ impl StoreProtection {
         immutability: Option<u32>,
         checked_at: u64,
     ) -> Self {
-        let warnings =
+        let found =
             protection_warnings(versioning, object_lock_mode, object_lock_days, immutability);
+        let text: Vec<&str> = found.iter().map(|(_, t)| t.as_str()).collect();
         Self {
             versioning,
             object_lock_mode,
             object_lock_days,
             checked_at,
-            warning: (!warnings.is_empty()).then(|| warnings.join("; ")),
+            warning: (!text.is_empty()).then(|| text.join("; ")),
+            warnings: found.iter().map(|(c, _)| *c).collect(),
         }
     }
 }
 
-/// 버킷 보호의 약한 곳(사람이 읽는 영어 문구, 없으면 빈 목록): 버전 관리 꺼짐(지우기가 마지막), 객체 잠금 없음(키만
-/// 있으면 옛 버전을 지울 수 있음), GOVERNANCE(풀 수 있음), 기본 보존이 저장소의 잠금 정책보다 짧음, 읽지 못한 설정.
+/// 버킷 보호의 약한 곳(코드와 사람이 읽는 영어 문구, 없으면 빈 목록): 버전 관리 꺼짐·멈춤(지우기가 마지막), 객체 잠금
+/// 없음(키만 있으면 옛 버전을 지울 수 있음), GOVERNANCE(풀 수 있음), 기본 보존이 저장소의 잠금 정책보다 짧음, 읽지 못한 설정.
 pub fn protection_warnings(
     versioning: BucketVersioning,
     object_lock_mode: Option<ObjectLockMode>,
     object_lock_days: Option<u32>,
     immutability: Option<u32>,
-) -> Vec<String> {
+) -> Vec<(ProtectionWarning, String)> {
+    use ProtectionWarning as W;
     let mut w = Vec::new();
     match versioning {
         BucketVersioning::Enabled => {}
-        BucketVersioning::Suspended | BucketVersioning::Disabled => {
-            w.push("bucket versioning is off: deletes are final".to_string());
+        BucketVersioning::Disabled => {
+            w.push((
+                W::VersioningOff,
+                "bucket versioning is off: deletes are final".to_string(),
+            ));
         }
-        BucketVersioning::Unknown => w.push(
+        BucketVersioning::Suspended => w.push((
+            W::VersioningSuspended,
+            "bucket versioning is suspended: deletes are final".to_string(),
+        )),
+        BucketVersioning::Unknown => w.push((
+            W::Unknown,
             "cannot read bucket versioning: grant s3:GetBucketVersioning to the store key"
                 .to_string(),
-        ),
+        )),
     }
     match object_lock_mode {
-        None => w.push(
+        None => w.push((
+            W::NoObjectLock,
             "no default object lock retention: versions can be deleted by anyone with the key"
                 .to_string(),
-        ),
-        Some(ObjectLockMode::Governance) => {
-            w.push("object lock is in GOVERNANCE mode: it can be bypassed".to_string());
-        }
+        )),
+        Some(ObjectLockMode::Governance) => w.push((
+            W::Governance,
+            "object lock is in GOVERNANCE mode: it can be bypassed".to_string(),
+        )),
         Some(ObjectLockMode::Compliance) => {}
-        Some(ObjectLockMode::Unknown) => w.push(
+        Some(ObjectLockMode::Unknown) => w.push((
+            W::Unknown,
             "cannot read the object lock configuration: grant s3:GetBucketObjectLockConfiguration to the store key"
                 .to_string(),
-        ),
+        )),
     }
     if matches!(
         object_lock_mode,
@@ -614,9 +651,12 @@ pub fn protection_warnings(
     ) && let Some(want) = immutability
         && object_lock_days.unwrap_or(0) < want
     {
-        w.push(format!(
-            "default retention ({} days) is shorter than the store immutability ({want} days)",
-            object_lock_days.unwrap_or(0)
+        w.push((
+            W::RetentionShorter,
+            format!(
+                "default retention ({} days) is shorter than the store immutability ({want} days)",
+                object_lock_days.unwrap_or(0)
+            ),
         ));
     }
     w
@@ -669,6 +709,28 @@ pub struct GcRun {
     /// GC 표식의 저장소 시각 T0(유닉스 초, 저장소 시계)
     pub marker_at: u64,
     pub phase: GcPhase,
+    /// 잠금을 쥔 까닭(리뷰 1 — 되돌리기도 이 기록으로 쓰기 잠금을 쥔다). GC면 쓰지 않는다(옛 JSON 그대로).
+    #[serde(default, skip_serializing_if = "GcPurpose::is_gc")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub purpose: GcPurpose,
+}
+
+/// [`GcRun`]을 쥔 Task의 종류
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum GcPurpose {
+    /// 가비지 수집
+    #[default]
+    Gc,
+    /// 시점 되돌리기(`backup-store-recover`)
+    Recover,
+}
+
+impl GcPurpose {
+    fn is_gc(&self) -> bool {
+        *self == GcPurpose::Gc
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1178,32 +1240,62 @@ mod tests {
     fn protection_warns_about_weak_buckets() {
         use BucketVersioning as V;
         use ObjectLockMode as M;
-        assert!(
-            protection_warnings(V::Enabled, Some(M::Compliance), Some(30), Some(30)).is_empty()
-        );
-        assert!(protection_warnings(V::Enabled, Some(M::Compliance), Some(31), None).is_empty());
+        use ProtectionWarning as W;
+        let codes = |v, m, d, i| -> Vec<ProtectionWarning> {
+            protection_warnings(v, m, d, i)
+                .into_iter()
+                .map(|(c, _)| c)
+                .collect()
+        };
+        let text = |v, m, d, i| -> Vec<String> {
+            protection_warnings(v, m, d, i)
+                .into_iter()
+                .map(|(_, t)| t)
+                .collect()
+        };
+        assert!(codes(V::Enabled, Some(M::Compliance), Some(30), Some(30)).is_empty());
+        assert!(codes(V::Enabled, Some(M::Compliance), Some(31), None).is_empty());
         assert_eq!(
-            protection_warnings(V::Enabled, Some(M::Compliance), Some(29), Some(30)),
+            text(V::Enabled, Some(M::Compliance), Some(29), Some(30)),
             ["default retention (29 days) is shorter than the store immutability (30 days)"]
         );
         assert_eq!(
-            protection_warnings(V::Enabled, Some(M::Governance), Some(30), Some(30)),
+            codes(V::Enabled, Some(M::Compliance), Some(29), Some(30)),
+            [W::RetentionShorter]
+        );
+        assert_eq!(
+            text(V::Enabled, Some(M::Governance), Some(30), Some(30)),
             ["object lock is in GOVERNANCE mode: it can be bypassed"]
         );
         assert_eq!(
-            protection_warnings(V::Enabled, None, None, Some(30)),
+            codes(V::Enabled, Some(M::Governance), Some(10), Some(30)),
+            [W::Governance, W::RetentionShorter]
+        );
+        assert_eq!(
+            text(V::Enabled, None, None, Some(30)),
             ["no default object lock retention: versions can be deleted by anyone with the key"]
         );
-        for v in [V::Suspended, V::Disabled] {
-            assert_eq!(
-                protection_warnings(v, Some(M::Compliance), Some(30), None),
-                ["bucket versioning is off: deletes are final"]
-            );
-        }
-        let unknown = protection_warnings(V::Unknown, Some(M::Unknown), None, Some(30));
+        assert_eq!(codes(V::Enabled, None, None, Some(30)), [W::NoObjectLock]);
+        assert_eq!(
+            text(V::Disabled, Some(M::Compliance), Some(30), None),
+            ["bucket versioning is off: deletes are final"]
+        );
+        assert_eq!(
+            codes(V::Disabled, Some(M::Compliance), Some(30), None),
+            [W::VersioningOff]
+        );
+        assert_eq!(
+            codes(V::Suspended, Some(M::Compliance), Some(30), None),
+            [W::VersioningSuspended]
+        );
+        let unknown = text(V::Unknown, Some(M::Unknown), None, Some(30));
         assert_eq!(unknown.len(), 2, "{unknown:?}");
         assert!(unknown[0].contains("s3:GetBucketVersioning"));
         assert!(unknown[1].contains("s3:GetBucketObjectLockConfiguration"));
+        assert_eq!(
+            codes(V::Unknown, Some(M::Unknown), None, Some(30)),
+            [W::Unknown, W::Unknown]
+        );
 
         let p = StoreProtection::new(V::Disabled, None, None, None, 7);
         assert_eq!(
@@ -1211,6 +1303,11 @@ mod tests {
             Some(
                 "bucket versioning is off: deletes are final; no default object lock retention: versions can be deleted by anyone with the key"
             )
+        );
+        assert_eq!(p.warnings, [W::VersioningOff, W::NoObjectLock]);
+        assert_eq!(
+            serde_json::to_value(&p).unwrap()["warnings"],
+            json!(["versioning_off", "no_object_lock"])
         );
         let good = StoreProtection::new(V::Enabled, Some(M::Compliance), Some(30), Some(30), 7);
         assert_eq!(
@@ -1296,6 +1393,7 @@ mod tests {
                 started_at: 1_790_000_000,
                 marker_at: 1_790_000_001,
                 phase: GcPhase::Wait,
+                purpose: GcPurpose::Gc,
             }),
             sweeping: true,
             committing: vec![backup],

@@ -537,7 +537,8 @@ pub async fn get_store(
 /// 읽기 전용은 있는 저장소를 키로 열어 본다. 암호화는 새 키(`generate` — 응답에 복구 키가 한 번 들어 있다), 복구 키,
 /// 저장소 안 escrow 가운데 하나다. API 노드가 저장소에 닿으면 미리 확인한다: 키 지문이 다르면 400 `store_key_mismatch`,
 /// 암호화 저장소인데 키가 없으면 400 `store_key_required`, 다른 클러스터가 주인인 곳에 쓰기 저장소면 409
-/// `store_owned_elsewhere`. 같은 풀·버킷/접두사의 저장소가 있으면 409 `store_target_in_use`, 형식이 틀리면 400
+/// `store_owned_elsewhere`. 같은 풀·버킷/접두사의 저장소가 있으면 409 `store_target_in_use`, 같은 저장소(`store.json` id)의
+/// 다른 리소스가 있으면 409 `store_duplicate`(별칭 주소), 잠금 정책을 주면 루트 `backup.lock`도 든다, 형식이 틀리면 400
 /// `invalid_backup_store`, 옛 노드가 있으면 409 `cluster_upgrading`.
 #[utoipa::path(post, path = "/backup-stores", tag = "backup-stores",
     request_body = CreateStoreRequest,
@@ -545,7 +546,7 @@ pub async fn get_store(
               (status = 503, body = crate::error::ErrorBody)))]
 pub async fn create_store(
     State(state): State<Arc<AppState>>,
-    _principal: Principal,
+    principal: Principal,
     audit: AuditNote,
     Json(req): Json<CreateStoreRequest>,
 ) -> Result<(StatusCode, Json<CreatedStore>), ApiError> {
@@ -568,7 +569,13 @@ pub async fn create_store(
         v.schedule.days.sort();
     }
     spec.validate().map_err(invalid)?;
-    crate::backup_locks::check_policy(&state.cluster, "", None, spec.immutability.map(|i| i.days))?;
+    crate::backup_locks::check_policy(
+        &state,
+        &principal,
+        "",
+        None,
+        spec.immutability.map(|i| i.days),
+    )?;
     if r.store_id.is_some() && !(spec.read_only && matches!(spec.backend, StoreBackend::Pool(_))) {
         return Err(invalid(
             "spec.store_id is only for attaching a store in a backup pool read-only",
@@ -604,6 +611,9 @@ pub async fn create_store(
     let mut store: BackupStore = Resource::new(req.name, spec);
     store.labels = req.labels;
     store.status.store_id = r.store_id;
+    if let Some(id) = r.store_id {
+        check_duplicate(&state, store.id, id)?;
+    }
     // API 노드가 저장소를 쓸 수 있으면 미리 본다(아니면 초기화 Task가 본다).
     let backend = stores::open_backend(&state.cluster, &store, state.node, &state.mount_root).ok();
     let name = store.name.clone();
@@ -673,6 +683,9 @@ pub async fn create_store(
                 .encryption
                 .as_ref()
                 .map(|e| e.fingerprint.as_str());
+            if let Some(info) = &info {
+                check_duplicate(&state, store.id, info.id)?;
+            }
             match &info {
                 Some(info) if info.fingerprint().is_some() && want.is_none() => {
                     return Err(ApiError::bad_request(format!(
@@ -779,7 +792,7 @@ pub async fn create_store(
     responses((status = 200, body = Resource<BackupStoreSpecView, BackupStoreStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn patch_store(
     State(state): State<Arc<AppState>>,
-    _principal: Principal,
+    principal: Principal,
     Path(key): Path<String>,
     Json(req): Json<StorePatch>,
 ) -> Result<Json<BackupStoreView>, ApiError> {
@@ -822,7 +835,8 @@ pub async fn patch_store(
         }
         spec.validate().map_err(invalid)?;
         crate::backup_locks::check_policy(
-            &state.cluster,
+            &state,
+            &principal,
             &format!("backup store {:?}", store.name),
             store.spec.immutability.map(|i| i.days),
             spec.immutability.map(|i| i.days),
@@ -1072,8 +1086,10 @@ async fn check_protection(
 
 /// S3 저장소를 시점 `before`로 되돌린다(202 Task — 계획 78 §4.2). `dry_run`이면 바꾸지 않고 세어 저장소
 /// `status.last_recover`에 둔다. S3가 아니면 409 `store_not_s3`, 버킷 버전 관리가 켜져 있지 않으면(지금 다시 읽음) 409
-/// `store_not_versioned`, 읽기 전용이면 409 `store_read_only`(넘겨받은 뒤 되돌린다), 그 저장소의 다른 Task가 돌면 409
-/// `store_busy`, `before`가 지금보다 뒤면 400.
+/// `store_not_versioned`, 읽기 전용이면 409 `store_read_only`(넘겨받은 뒤 되돌린다), 그 저장소를 쓰는 끝나지 않은 일(저장소
+/// Task, 이 저장소의 백업·지우기·복사·옮기기 Task, 만드는 중·받는 중인 백업)이 있으면 409 `store_busy`, `before`가 지금보다
+/// 뒤면 400. 권한은 루트 `backup.lock`(리뷰 1 — 되돌리기는 잠금을 거두는 것과 같은 힘이다, 미리 보기도 같다). 이 클러스터의
+/// Backup 리소스가 가진 스냅샷은 가리지 않고, 잠긴 Backup은 `failed`로 만들지 않는다.
 #[utoipa::path(post, path = "/backup-stores/{key}/actions/recover", tag = "backup-stores",
     params(("key" = String, Path, description = "id or name")),
     request_body = orbivisor_types::store_recover::RecoverRequest,
@@ -1104,17 +1120,13 @@ pub async fn recover_store(
             "before must be a point in the past (unix seconds)",
         ));
     }
-    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
-    if let Some(t) = tasks
-        .iter()
-        .find(|t| t.spec.target == store.id && !t.status.state.is_finished())
+    // 쓰는 중인 백업·받는 사본과 겹치지 않게(리뷰 1 B S1) — Task도 적용 직전에 다시 본다.
+    if let Some(why) =
+        stores::store_busy(&state.cluster, &store, None).map_err(ApiError::internal)?
     {
         return Err(ApiError::conflict(
             "store_busy",
-            format!(
-                "backup store {:?} is running task {}; recover when it has finished",
-                store.name, t.id
-            ),
+            format!("{why}; recover when it has finished"),
         ));
     }
     let backend = backend_here(&state, &store)?;
@@ -1229,9 +1241,26 @@ pub async fn escrow_key_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// 같은 저장소(`store.json`의 id `id`)를 가진 다른 저장소 리소스가 있으면 409 `store_duplicate`(리뷰 1 A I2 — 같은 버킷을
+/// 다른 이름·주소로 붙여 저장소 이름 기준의 보호를 비켜 가지 못하게. 호스트 이름은 정규화해도 별칭을 다 막지 못한다).
+fn check_duplicate(state: &AppState, me: Uuid, id: Uuid) -> Result<(), ApiError> {
+    let (_, all) = state.cluster.list::<BackupStoreSpec>()?;
+    match all.iter().find(|s| s.id != me && stores::store_id(s) == id) {
+        Some(other) => Err(ApiError::conflict(
+            "store_duplicate",
+            format!(
+                "backup store {:?} is already this store (id {id}); one store has one resource",
+                other.name
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// 읽기 전용으로 붙인 저장소를 넘겨받는다(200 — §12.6): 주인 표식(`owner.json`)의 하트비트가 24시간보다 오래됐거나
 /// `force`면 주인을 이 클러스터로 바꾸고 `read_only`를 끈다. 옛 주인은 다음 GC 때 바뀐 표식을 보고 그 저장소를 멈춘다.
-/// 하트비트가 새로우면 409 `store_owned_elsewhere`, 읽기 전용이 아니면 400.
+/// 하트비트가 새로우면 409 `store_owned_elsewhere`, 같은 저장소의 다른 리소스가 있으면 409 `store_duplicate`, 읽기 전용이
+/// 아니면 400.
 #[utoipa::path(post, path = "/backup-stores/{key}/actions/take-over", tag = "backup-stores",
     params(("key" = String, Path, description = "id or name")),
     request_body = TakeOverRequest,
@@ -1253,6 +1282,7 @@ pub async fn take_over(
             store.name
         )));
     }
+    check_duplicate(&state, store.id, stores::store_id(&store))?;
     let opened = open_here(&state, &store).await?;
     let (cluster, fp) = this_cluster(&state)?;
     let now = now();

@@ -55,20 +55,23 @@ pub fn auto_reason(suspicious: &str) -> String {
 }
 
 /// 백업 `backup`의 실제 잠금. `policy_days`는 그 백업이 든 대상(저장소·풀)의 정책 날 수다. `ready`가 아니면 없고,
-/// 만든 시각이 없으면 정책 몫은 없다. 이미 끝난 잠금도 돌려준다(지금 잠겼는지는 [`is_locked`]). 두 근원의 끝이 같으면
-/// 정책으로 본다.
+/// 만든 시각이 없으면 정책 몫은 없다. 받은 사본(`origin`이 있음)은 받은 시각이 더 늦으면 그때부터 센다(리뷰 1 A S1 — 늦게
+/// 복제한 옛 백업이 받자마자 풀려 있지 않게). 이미 끝난 잠금도 돌려준다(지금 잠겼는지는 [`is_locked`]). 두 근원의 끝이
+/// 같으면 정책으로 본다.
 pub fn effective_lock(backup: &Backup, policy_days: Option<u32>) -> Option<BackupLock> {
     let status = &backup.status;
     if status.phase != BackupPhase::Ready {
         return None;
     }
-    let policy = policy_days
-        .zip(status.created_at)
-        .map(|(days, at)| BackupLock {
-            until: at.saturating_add(u64::from(days) * DAY_SECS),
-            source: LockSource::Policy,
-            reason: None,
-        });
+    let start = status.created_at.map(|at| match backup.spec.origin {
+        Some(_) => at.max(status.received_at.unwrap_or(0)),
+        None => at,
+    });
+    let policy = policy_days.zip(start).map(|(days, at)| BackupLock {
+        until: at.saturating_add(u64::from(days) * DAY_SECS),
+        source: LockSource::Policy,
+        reason: None,
+    });
     let held = status.locked_until.map(|until| BackupLock {
         until,
         source: match &status.lock_reason {
@@ -193,6 +196,37 @@ mod tests {
             ..Default::default()
         };
         b
+    }
+
+    /// 리뷰 1 A S1: 받은 사본은 받은 시각이 늦으면 그때부터 센다. 이 클러스터의 백업은 `received_at`을 보지 않는다.
+    #[test]
+    fn received_copies_are_locked_from_when_they_arrived() {
+        let mut b = backup(BackupPhase::Ready, Some(T));
+        b.status.received_at = Some(T + 40 * DAY_SECS);
+        assert_eq!(
+            effective_lock(&b, Some(30)).unwrap().until,
+            T + 30 * DAY_SECS
+        );
+        b.spec.origin = Some(crate::backup::BackupOrigin {
+            cluster: "prod".into(),
+            ca_fingerprint: "sha256:ab".into(),
+            backup: uuid::Uuid::nil(),
+            job: None,
+        });
+        assert_eq!(
+            effective_lock(&b, Some(30)).unwrap().until,
+            T + 70 * DAY_SECS
+        );
+        b.status.received_at = Some(T - 5);
+        assert_eq!(
+            effective_lock(&b, Some(30)).unwrap().until,
+            T + 30 * DAY_SECS
+        );
+        b.status.received_at = None;
+        assert_eq!(
+            effective_lock(&b, Some(30)).unwrap().until,
+            T + 30 * DAY_SECS
+        );
     }
 
     #[test]

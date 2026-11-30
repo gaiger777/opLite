@@ -481,7 +481,7 @@ pub async fn create_pool(
         require_feature(&state.cluster, FOLDERS)?;
     }
     // 백업 잠금 정책은 모든 노드가 알아야 받는다(계획 78).
-    crate::backup_locks::check_policy(&state.cluster, "", None, spec.backup_lock_days)?;
+    crate::backup_locks::check_policy(&state, &principal, "", None, spec.backup_lock_days)?;
     state.authz.require_new(
         &principal,
         Privilege::StorageConfig,
@@ -662,7 +662,8 @@ pub async fn patch_pool(
             spec.backup_lock_days = days;
         }
         crate::backup_locks::check_policy(
-            &state.cluster,
+            &state,
+            &principal,
             &format!("storage pool {:?}", pool.name),
             pool.spec.backup_lock_days,
             spec.backup_lock_days,

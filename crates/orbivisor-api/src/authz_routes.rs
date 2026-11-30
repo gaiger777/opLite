@@ -492,7 +492,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     (
         "POST",
         "/backup-stores/{key}/actions/recover",
-        Root(StorageConfig),
+        Root(BackupLock),
     ),
     (
         "POST",

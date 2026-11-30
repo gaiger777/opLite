@@ -733,7 +733,8 @@ export interface paths {
          *     읽기 전용은 있는 저장소를 키로 열어 본다. 암호화는 새 키(`generate` — 응답에 복구 키가 한 번 들어 있다), 복구 키,
          *     저장소 안 escrow 가운데 하나다. API 노드가 저장소에 닿으면 미리 확인한다: 키 지문이 다르면 400 `store_key_mismatch`,
          *     암호화 저장소인데 키가 없으면 400 `store_key_required`, 다른 클러스터가 주인인 곳에 쓰기 저장소면 409
-         *     `store_owned_elsewhere`. 같은 풀·버킷/접두사의 저장소가 있으면 409 `store_target_in_use`, 형식이 틀리면 400
+         *     `store_owned_elsewhere`. 같은 풀·버킷/접두사의 저장소가 있으면 409 `store_target_in_use`, 같은 저장소(`store.json` id)의
+         *     다른 리소스가 있으면 409 `store_duplicate`(별칭 주소), 잠금 정책을 주면 루트 `backup.lock`도 든다, 형식이 틀리면 400
          *     `invalid_backup_store`, 옛 노드가 있으면 409 `cluster_upgrading`.
          */
         post: operations["create_store"];
@@ -820,8 +821,10 @@ export interface paths {
         /**
          * S3 저장소를 시점 `before`로 되돌린다(202 Task — 계획 78 §4.2). `dry_run`이면 바꾸지 않고 세어 저장소
          *     `status.last_recover`에 둔다. S3가 아니면 409 `store_not_s3`, 버킷 버전 관리가 켜져 있지 않으면(지금 다시 읽음) 409
-         *     `store_not_versioned`, 읽기 전용이면 409 `store_read_only`(넘겨받은 뒤 되돌린다), 그 저장소의 다른 Task가 돌면 409
-         *     `store_busy`, `before`가 지금보다 뒤면 400.
+         *     `store_not_versioned`, 읽기 전용이면 409 `store_read_only`(넘겨받은 뒤 되돌린다), 그 저장소를 쓰는 끝나지 않은 일(저장소
+         *     Task, 이 저장소의 백업·지우기·복사·옮기기 Task, 만드는 중·받는 중인 백업)이 있으면 409 `store_busy`, `before`가 지금보다
+         *     뒤면 400. 권한은 루트 `backup.lock`(리뷰 1 — 되돌리기는 잠금을 거두는 것과 같은 힘이다, 미리 보기도 같다). 이 클러스터의
+         *     Backup 리소스가 가진 스냅샷은 가리지 않고, 잠긴 Backup은 `failed`로 만들지 않는다.
          */
         post: operations["recover_store"];
         delete?: never;
@@ -862,7 +865,8 @@ export interface paths {
         /**
          * 읽기 전용으로 붙인 저장소를 넘겨받는다(200 — §12.6): 주인 표식(`owner.json`)의 하트비트가 24시간보다 오래됐거나
          *     `force`면 주인을 이 클러스터로 바꾸고 `read_only`를 끈다. 옛 주인은 다음 GC 때 바뀐 표식을 보고 그 저장소를 멈춘다.
-         *     하트비트가 새로우면 409 `store_owned_elsewhere`, 읽기 전용이 아니면 400.
+         *     하트비트가 새로우면 409 `store_owned_elsewhere`, 같은 저장소의 다른 리소스가 있으면 409 `store_duplicate`, 읽기 전용이
+         *     아니면 400.
          */
         post: operations["take_over"];
         delete?: never;
@@ -9298,6 +9302,11 @@ export interface components {
         GatewayState: "active" | "no-candidate" | "unknown";
         /** @enum {string} */
         GcPhase: "mark" | "wait" | "sweep";
+        /**
+         * @description [`GcRun`]을 쥔 Task의 종류
+         * @enum {string}
+         */
+        GcPurpose: "gc" | "recover";
         /** @description 끝난 GC의 결과 */
         GcResult: {
             error?: string;
@@ -9323,6 +9332,8 @@ export interface components {
              */
             marker_at: number;
             phase: components["schemas"]["GcPhase"];
+            /** @description 잠금을 쥔 까닭(리뷰 1 — 되돌리기도 이 기록으로 쓰기 잠금을 쥔다). GC면 쓰지 않는다(옛 JSON 그대로). */
+            purpose?: components["schemas"]["GcPurpose"];
             /**
              * Format: int64
              * @description 시작한 시각(유닉스 초, 노드 시계)
@@ -15189,6 +15200,11 @@ export interface components {
         PropagationCheck: "authoritative" | "skip";
         /** @enum {string} */
         ProtectionIssue: "no-recovery-point" | "over-rpo" | "verify-failed";
+        /**
+         * @description 버킷 보호의 약한 곳 하나(리뷰 1 C I3 — [`StoreProtection::warnings`])
+         * @enum {string}
+         */
+        ProtectionWarning: "versioning_off" | "versioning_suspended" | "no_object_lock" | "governance" | "retention_shorter" | "unknown";
         /** @enum {string} */
         Protocol: "tcp" | "udp" | "icmp" | "icmpv6";
         /** @description 공급자 네트워크가 붙는 물리 망(계획 66 §8) */
@@ -15399,6 +15415,17 @@ export interface components {
         /** @description 되돌리기 결과(Task 결과 — dry_run이면 할 일) */
         RecoverSummary: {
             /**
+             * @description 되돌린 뒤 저장소에 매니페스트가 없을 `ready` Backup 이름(미리 보기에서도 셈). 잠긴 Backup은 `failed`로 만들지 않고
+             *     `status.error`만 적는다.
+             * @default []
+             */
+            backups_missing: string[];
+            /**
+             * @description `failed`였다가 매니페스트가 돌아와 `ready`로 되살린 Backup 이름(미리 보기에서는 비어 있다)
+             * @default []
+             */
+            backups_revived: string[];
+            /**
              * Format: int64
              * @description 지우기 표식으로 가린(가릴) 키 수
              * @default 0
@@ -15421,6 +15448,13 @@ export interface components {
              * @default []
              */
             sample: components["schemas"]["RecoverSample"][];
+            /**
+             * Format: int64
+             * @description 그 시점 뒤에 생겼지만 이 클러스터의 Backup 리소스가 가진 스냅샷이라 가리지 않은(않을) 키 수(리뷰 1). 리뷰 1의 세 칸은
+             *     늘 쓴다(웹 타입이 늘 있는 칸으로 본다) — 옛 결과 JSON은 기본값으로 읽는다.
+             * @default 0
+             */
+            skipped_owned: number;
         };
         /** @description 새 복구 코드(한 번만 보인다). 이미 남은 코드가 있어 새로 만들지 않았으면 비어 있다. */
         RecoveryCodes: {
@@ -19068,8 +19102,10 @@ export interface components {
             /** @description 기본 보존 모드. 객체 잠금이나 기본 보존이 없으면 없다. */
             object_lock_mode?: components["schemas"]["ObjectLockMode"];
             versioning: components["schemas"]["BucketVersioning"];
-            /** @description 약한 곳([`protection_warnings`]를 `; `로 이음). 없으면 쓰지 않는다. */
+            /** @description 약한 곳([`protection_warnings`]의 영어 문구를 `; `로 이음). 없으면 쓰지 않는다. */
             warning?: string;
+            /** @description 약한 곳의 코드(`warning`과 같은 차례 — 웹이 번역한다). 없으면 쓰지 않는다. */
+            warnings?: components["schemas"]["ProtectionWarning"][];
         };
         /** @description 만들기의 스펙(암호화는 [`CreateStoreRequest::encryption`]으로 따로 — 키를 본문에 받지 않는다) */
         StoreSpecRequest: {

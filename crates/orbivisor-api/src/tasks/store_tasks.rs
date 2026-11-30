@@ -97,6 +97,20 @@ pub(super) async fn init(ctx: &Ctx, task: &Task) -> Result<Option<String>, Strin
         (store, Some(owner))
     };
     let store_id = store.id();
+    // 같은 저장소를 가리키는 다른 리소스(별칭 주소 — API가 미리 보지 못했으면 여기서, 리뷰 1 A I2)
+    let (_, others) = ctx
+        .cluster
+        .list::<BackupStoreSpec>()
+        .map_err(|e| e.to_string())?;
+    if let Some(o) = others
+        .iter()
+        .find(|o| o.id != res.id && stores::store_id(o) == store_id)
+    {
+        return Err(format!(
+            "store_duplicate: backup store {:?} is already this store (id {store_id}); one store has one resource",
+            o.name
+        ));
+    }
     let (gc_at, verify_at) = (
         (!res.spec.read_only).then(|| next_run(&res.spec.gc, now)),
         res.spec.verify.as_ref().map(|v| next_run(&v.schedule, now)),
@@ -198,6 +212,7 @@ pub(super) async fn gc(ctx: &Ctx, task: &Task) -> Result<Option<String>, String>
                 started_at,
                 marker_at: start.t0,
                 phase: GcPhase::Mark,
+                purpose: Default::default(),
             });
             Ok(Step::Write)
         }
@@ -576,9 +591,26 @@ pub(super) async fn scan(ctx: &Ctx, task: &Task) -> Result<Option<String>, Strin
         &store,
         Some(&owner),
         "snapshot is gone from the store",
+        "snapshot is gone from the store; the backup is locked, so it stays ready — verify the store",
     )
     .await?;
     Ok((!r.warnings.is_empty()).then(|| r.warnings.join("; ")))
+}
+
+/// 매니페스트의 디스크(Backup 상태 꼴)
+fn backup_disks(
+    m: &orbivisor_store::format::manifest::Manifest,
+) -> Vec<orbivisor_types::backup::BackupDisk> {
+    m.disks
+        .iter()
+        .map(|d| orbivisor_types::backup::BackupDisk {
+            name: d.name.clone(),
+            file: d.index.clone(),
+            virtual_bytes: d.virtual_bytes,
+            stored_bytes: 0,
+            sha256: None,
+        })
+        .collect()
 }
 
 /// [`reconcile_backups`]가 한 일
@@ -588,11 +620,18 @@ pub(super) struct Reconciled {
     pub created: u64,
     /// `failed`로 둔 Backup 수
     pub failed: u64,
+    /// `failed`에서 `ready`로 되살린 Backup 이름
+    pub revived: Vec<String>,
+    /// 저장소에 매니페스트가 없는 `ready` Backup 이름(잠기지 않은 것은 `failed`로 둠)
+    pub missing: Vec<String>,
     pub warnings: Vec<String>,
 }
 
 /// 저장소의 매니페스트와 Backup 리소스를 맞춘다(scan·시점 되돌리기 — 계획 78 §4.2): 리소스가 없는 완전한 스냅샷마다
-/// `ready` Backup을 만들고(리소스 id = 저장소의 백업 id), 저장소에 없는 `ready` Backup은 `failed`(`gone`)로 둔다. `origin`이
+/// `ready` Backup을 만들고(리소스 id = 저장소의 백업 id), 완전한 스냅샷이 돌아온 `failed` Backup은 `ready`로 되살리고(오류만
+/// 지움 — 잠금·의심·복제 기록은 그대로, 리뷰 1 I2), 저장소에 없는 `ready` Backup은 `failed`(`gone`)로 둔다. 다만 지금 잠긴
+/// Backup은 절대 `failed`로 만들지 않고 `status.error`에 `locked_note`만 적는다(리뷰 1 C1 — `failed`면 잠금이 없어져 지울 수
+/// 있다). `origin`이
 /// 있으면 남의 저장소(읽기 전용)라 그 클러스터를 `origin`에 적고 폴더·복제 대상을 버린다. 없으면 이 클러스터의 저장소라
 /// `origin`이 없고 복제 대상은 그대로, 폴더는 이 클러스터에 아직 있을 때만 둔다. 읽지 못한 스냅샷은 건너뛰고 경고로 남긴다.
 pub(super) async fn reconcile_backups(
@@ -601,6 +640,7 @@ pub(super) async fn reconcile_backups(
     store: &Store,
     origin: Option<&StoreOwner>,
     gone: &str,
+    locked_note: &str,
 ) -> Result<Reconciled, String> {
     let fail = |e: StoreError| stores::store_error(&res.name, e);
     let snaps = store.list_snapshots().await.map_err(fail)?;
@@ -676,17 +716,7 @@ pub(super) async fn reconcile_backups(
         b.status = BackupStatus {
             phase: BackupPhase::Ready,
             created_at: Some(m.created_at),
-            disks: m
-                .disks
-                .iter()
-                .map(|d| orbivisor_types::backup::BackupDisk {
-                    name: d.name.clone(),
-                    file: d.index.clone(),
-                    virtual_bytes: d.virtual_bytes,
-                    stored_bytes: 0,
-                    sha256: None,
-                })
-                .collect(),
+            disks: backup_disks(&m),
             uefi_vars: config.uefi_vars,
             tpm_state: config.tpm_state,
             ..Default::default()
@@ -699,22 +729,73 @@ pub(super) async fn reconcile_backups(
             Err(e) => done.warnings.push(format!("snapshot {}: {e}", s.backup)),
         }
     }
-    for b in all.iter().filter(|b| {
-        b.spec.target() == Ok(BackupTarget::Store(&res.name))
-            && b.status.phase == BackupPhase::Ready
-            && !snaps.iter().any(|s| s.complete && s.backup == b.id)
-    }) {
-        let status = BackupStatus {
-            phase: BackupPhase::Failed,
-            error: Some(gone.to_string()),
+    let complete = |id: Uuid| snaps.iter().any(|s| s.complete && s.backup == id);
+    let here = |b: &Backup| b.spec.target() == Ok(BackupTarget::Store(&res.name));
+    for b in all
+        .iter()
+        .filter(|b| here(b) && b.status.phase == BackupPhase::Failed && complete(b.id))
+    {
+        let mut status = BackupStatus {
+            phase: BackupPhase::Ready,
+            error: None,
             ..b.status.clone()
+        };
+        if status.created_at.is_none() || status.disks.is_empty() {
+            match store.read_manifest(b.spec.vm, b.id).await {
+                Ok(m) => {
+                    status.created_at = status.created_at.or(Some(m.created_at));
+                    if status.disks.is_empty() {
+                        status.disks = backup_disks(&m);
+                    }
+                }
+                Err(e @ (StoreError::Unavailable(_) | StoreError::Denied(_))) => {
+                    return Err(fail(e));
+                }
+                Err(e) => {
+                    done.warnings.push(format!("backup {:?}: {e}", b.name));
+                    continue;
+                }
+            }
+        }
+        match ctx
+            .cluster
+            .update_status_checked::<BackupSpec>(b.id, b.revision, &status)
+            .await
+        {
+            Ok(_) => done.revived.push(b.name.clone()),
+            Err(e) => done.warnings.push(format!("backup {:?}: {e}", b.name)),
+        }
+    }
+    let policies = crate::backup_locks::Policies::load(&ctx.cluster).map_err(|e| e.to_string())?;
+    let now = super::snapshot::now_secs();
+    for b in all
+        .iter()
+        .filter(|b| here(b) && b.status.phase == BackupPhase::Ready && !complete(b.id))
+    {
+        done.missing.push(b.name.clone());
+        let locked = crate::backup_locks::locked(&policies, b, now).is_some();
+        let status = if locked {
+            if b.status.error.as_deref() == Some(locked_note) {
+                continue;
+            }
+            BackupStatus {
+                error: Some(locked_note.to_string()),
+                ..b.status.clone()
+            }
+        } else {
+            BackupStatus {
+                phase: BackupPhase::Failed,
+                error: Some(gone.to_string()),
+                ..b.status.clone()
+            }
         };
         match ctx
             .cluster
             .update_status_checked::<BackupSpec>(b.id, b.revision, &status)
             .await
         {
-            Ok(_) => done.failed += 1,
+            Ok(_) if !locked => done.failed += 1,
+            Ok(_) => {}
             Err(e) => done.warnings.push(format!("backup {:?}: {e}", b.name)),
         }
     }

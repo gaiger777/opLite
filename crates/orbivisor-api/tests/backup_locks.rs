@@ -414,6 +414,52 @@ async fn pool_policies_only_grow() {
             .backup_lock_days,
         Some(9)
     );
+    // 켜기·늘리기는 루트 `backup.lock`도 든다(리뷰 1 C I2 — `storage.config`만으로는 403). 다른 칸은 된다.
+    let (status, role) = admin
+        .post(
+            "/access-roles",
+            json!({ "name": "storer", "privileges": ["system.read", "storage.config"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{role}");
+    let (status, user) = admin
+        .post(
+            "/users",
+            json!({ "name": "st1", "password": "password-1", "role": "viewer" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{user}");
+    let (status, grant) = admin
+        .post(
+            "/grants",
+            json!({
+                "principal": { "type": "user", "id": user["id"] },
+                "role": { "type": "custom", "id": role["id"] },
+                "target": { "type": "root" },
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{grant}");
+    let storer = env.login("st1", "password-1").await;
+    let (status, got) = storer
+        .patch(
+            "/storage-pools/bk",
+            json!({ "backup_lock_days": 3650 }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
+    let (status, got) = storer
+        .patch("/storage-pools/bk", json!({ "shared": true }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let (status, got) = storer
+        .post(
+            "/backup-stores",
+            json!({ "name": "st9", "spec": { "backend": { "pool": "bk" }, "immutability": { "days": 30 } } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
     // 정책을 남긴 채 백업 표시를 끌 수는 없다.
     assert_error(
         &patch(json!({ "backups": false })).await,

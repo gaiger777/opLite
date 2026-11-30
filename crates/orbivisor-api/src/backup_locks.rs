@@ -199,10 +199,13 @@ pub(crate) fn kept(cluster: &Cluster, id: uuid::Uuid, status: &BackupStatus) -> 
     status
 }
 
-/// 대상 정책을 `old`에서 `new`로 바꿀 수 있는지: 줄이기·끄기는 409 `lock_policy_decrease`. 켜기·늘리기는 모든 노드가
-/// `backup-locks`를 알아야 한다(409 `cluster_upgrading`). `what`은 문구의 대상(`backup store "st"`)이다.
+/// 대상 정책을 `old`에서 `new`로 바꿀 수 있는지: 줄이기·끄기는 409 `lock_policy_decrease`. 켜기·늘리기는 되돌릴 수 없는
+/// 결정이고 대상의 모든 백업을 곧바로 잠그므로(공간 고갈) 루트 `backup.lock`이 더 든다(리뷰 1 C I2 — 폴더에서 물려받은
+/// `storage.config`로는 안 된다, 403). 그리고 모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`). `what`은
+/// 문구의 대상(`backup store "st"`)이다.
 pub(crate) fn check_policy(
-    cluster: &Cluster,
+    state: &AppState,
+    principal: &Principal,
     what: &str,
     old: Option<u32>,
     new: Option<u32>,
@@ -212,7 +215,10 @@ pub(crate) fn check_policy(
     }
     check_policy_change(old, new)
         .map_err(|e| ApiError::conflict("lock_policy_decrease", format!("{what}: {e}")))?;
-    require_feature(cluster, BACKUP_LOCKS)
+    state
+        .authz
+        .require_root(principal, orbivisor_types::authz::Privilege::BackupLock)?;
+    require_feature(&state.cluster, BACKUP_LOCKS)
 }
 
 /// 백업에 손 잠금을 걸거나 늘린다(200 — 백업). `days`(지금부터 1~3650일)나 `until`(유닉스 초) 가운데 하나다. 잠금은

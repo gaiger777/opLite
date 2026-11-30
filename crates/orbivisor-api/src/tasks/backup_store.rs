@@ -1843,6 +1843,7 @@ mod tests {
             started_at: 1,
             marker_at: 1,
             phase: orbivisor_types::backup_store::GcPhase::Sweep,
+            purpose: Default::default(),
         });
         store.status.sweeping = true;
         let backups = vec![live.clone(), dead, done];

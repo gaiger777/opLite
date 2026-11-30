@@ -76,6 +76,14 @@ pub async fn refresh_protection(
         else {
             return Ok(Some(protection));
         };
+        // 경고는 지금 스펙의 잠금 정책으로 센다(그사이 PATCH로 늘었을 수 있다 — 리뷰 1 B).
+        let protection = StoreProtection::new(
+            p.versioning,
+            p.object_lock_mode,
+            p.object_lock_days,
+            current.spec.immutability.map(|i| i.days),
+            now,
+        );
         let mut status = current.status.clone();
         status.protection = Some(protection.clone());
         match cluster
@@ -89,6 +97,60 @@ pub async fn refresh_protection(
             Err(e) => return Err(e.to_string()),
         }
     }
+}
+
+/// 저장소를 쓰는 끝나지 않은 일(리뷰 1 B S1 — 되돌리기는 기다리지 않고 409 `store_busy`): 저장소가 대상인 Task(GC·검증·
+/// scan·다른 되돌리기), 이 저장소의 백업을 만들거나(대상이 VM인 백업 Task) 지우거나 복사하는 Task, 이 저장소로 옮기거나
+/// 복사하는 Task, 만드는 중·받는 중인 Backup. `except`는 묻는 Task 자신이다. 있으면 사람이 읽는 까닭을 돌려준다.
+pub fn store_busy(
+    cluster: &Cluster,
+    store: &BackupStore,
+    except: Option<Uuid>,
+) -> Result<Option<String>, String> {
+    use orbivisor_types::backup::{BackupPhase, BackupSpec};
+    let (_, backups) = cluster.list::<BackupSpec>().map_err(|e| e.to_string())?;
+    let here = |id: Uuid| {
+        backups
+            .iter()
+            .any(|b| b.id == id && b.spec.store.as_deref() == Some(store.name.as_str()))
+    };
+    let (_, tasks) = cluster.list::<TaskSpec>().map_err(|e| e.to_string())?;
+    for t in tasks
+        .iter()
+        .filter(|t| !t.status.state.is_finished() && Some(t.id) != except)
+    {
+        let uses = match &t.spec.op {
+            TaskOp::VmBackup { backup } => here(*backup),
+            TaskOp::BackupDelete => here(t.spec.target),
+            TaskOp::BackupCopy { store: to } | TaskOp::BackupConvert { store: to } => {
+                *to == store.name || here(t.spec.target)
+            }
+            _ => t.spec.target == store.id,
+        };
+        if uses {
+            let kind = serde_json::to_value(&t.spec.op)
+                .ok()
+                .and_then(|v| v["kind"].as_str().map(str::to_string))
+                .unwrap_or_default();
+            return Ok(Some(format!(
+                "backup store {:?} is in use by task {} ({kind})",
+                store.name, t.id
+            )));
+        }
+    }
+    if let Some(b) = backups.iter().find(|b| {
+        b.spec.store.as_deref() == Some(store.name.as_str())
+            && matches!(
+                b.status.phase,
+                BackupPhase::Pending | BackupPhase::Receiving
+            )
+    }) {
+        return Ok(Some(format!(
+            "backup store {:?} is writing backup {:?}",
+            store.name, b.name
+        )));
+    }
+    Ok(None)
 }
 
 /// 이 클러스터의 이름과 CA 지문(`owner.json`)
