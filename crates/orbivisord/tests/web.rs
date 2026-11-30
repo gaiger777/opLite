@@ -12,6 +12,8 @@
 //! 내보내 내려받기(`vmware.spec.ts`, QEMU를 켜지 않음).
 //! 계획 73: 웹에서 VM 메모리를 바꾸고 ⋯ "설정 기록…" 서랍의 전후 표를 본 뒤 만든 줄로 되돌리고, 인증서 보기를 연다
 //! (`history.spec.ts`, QEMU를 켜지 않음).
+//! 계획 78: 꺼진 VM의 백업 풀 백업 하나를 백업 상세 서랍에서 손으로 잠그고 지우기가 꺼지는지 본다(`backup-lock.spec.ts`,
+//! QEMU를 켜지 않음 — qemu-img만).
 //! `pnpm -C web build && cargo test -p orbivisord --features web-it --test web`
 //! QEMU(`qemu-it`와 같다), pnpm, `pnpm -C web exec playwright install chromium`이 필요하다.
 #![cfg(feature = "web-it")]
@@ -563,5 +565,65 @@ async fn browser_restores_a_vm_from_its_config_history() {
     assert_eq!(rows[0]["source"], "web", "{rows:?}");
     assert_eq!(rows[0]["restored_from"], rows[2]["revision"], "{rows:?}");
     assert_eq!(rows[1]["source"], "web", "{rows:?}");
+    d.stop();
+}
+
+/// 계획 78: 꺼진 VM `web`(64 MiB 디스크)의 백업 풀 백업 `bk1`을 만들고, 브라우저가 백업 상세 서랍에서 하루 잠근 뒤 ⋯ 메뉴의
+/// 지우기가 꺼지고 까닭이 보이는지 본다(`backup-lock.spec.ts`, QEMU를 켜지 않음). 잠금은 손 잠금이고, API 지우기는
+/// 409 `backup_locked`다.
+#[tokio::test]
+async fn browser_locks_a_backup_and_cannot_delete_it() {
+    let _one = BROWSER.lock().await;
+    web_dir();
+    let mut d = Daemon::new("node1", "");
+    d.start().await;
+    d.init("web-backup-lock").await;
+    d.login().await;
+    for (name, extra) in [("local", None), ("bk", Some("--backups"))] {
+        let dir = d.path(name);
+        std::fs::create_dir(&dir).unwrap();
+        let mut args = vec!["pool", "create", name, "--path", dir.to_str().unwrap()];
+        args.extend(extra);
+        d.ctl(&args).await.unwrap();
+        d.wait_pool_ready(name).await;
+    }
+    d.ctl(&[
+        "volume", "create", "root", "--pool", "local", "--size", "64M", "--format", "qcow2",
+    ])
+    .await
+    .unwrap();
+    d.ctl(&["vm", "create", "web", "--memory", "256", "--disk", "root"])
+        .await
+        .unwrap();
+    d.ctl(&["backup", "create", "web", "--pool", "bk", "--name", "bk1"])
+        .await
+        .unwrap();
+
+    let out = playwright(
+        "e2e/backup-lock.spec.ts",
+        vec![
+            ("ORBIVISOR_URL", d.server()),
+            ("ORBIVISOR_USER", "admin".into()),
+            ("ORBIVISOR_PASSWORD", d.admin_password.clone().unwrap()),
+            ("ORBIVISOR_BACKUP", "bk1".into()),
+        ],
+    )
+    .await;
+    assert!(
+        out.status.success(),
+        "playwright failed:\n{}\n{}\nopld log:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+        d.log()
+    );
+    let b = d.ctl_json(&["backup", "get", "bk1"]).await;
+    assert_eq!(b["status"]["lock"]["source"], "manual", "{b}");
+    assert_eq!(b["status"]["lock_reason"], "manual by admin", "{b}");
+    let e = d
+        .ctl(&["backup", "delete", "bk1"])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("locked until"), "{e}");
     d.stop();
 }
