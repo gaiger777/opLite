@@ -666,6 +666,9 @@ jobs:
       ORBIVISOR_S3_SECRET_KEY: opl-ci-secret-key-1234
       ORBIVISOR_S3_BUCKET: orbi
       ORBIVISOR_S3_CONTAINER: opl-s3
+      # 계획 78: http 끝점에 객체 잠금(버전 관리 + COMPLIANCE 기본 보존 1일) 버킷 — 저장소 보호 상태·시점 되돌리기 시험
+      ORBIVISOR_S3_VERSIONED_BUCKET: orbi-ver
+      ORBIVISOR_S3_VERSIONED_LOCK_DAYS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -711,6 +714,17 @@ jobs:
           for _ in $(seq 30); do aws --endpoint-url "$ORBIVISOR_S3_TLS_ENDPOINT" --ca-bundle "$ORBIVISOR_S3_CA" s3 mb "s3://$ORBIVISOR_S3_BUCKET" && break; sleep 2; done
           aws --endpoint-url "$ORBIVISOR_S3_ENDPOINT" s3 ls
           docker exec "$ORBIVISOR_S3_CONTAINER" weed version
+      # SeaweedFS(4.50)는 CreateBucket의 `x-amz-bucket-object-lock-enabled: true`로 버전 관리와 객체 잠금을 함께 켜고
+      # (s3api_bucket_handlers.go PutBucketHandler), PutObjectLockConfiguration으로 기본 보존을 받는다(s3api_server.go 경로).
+      - name: Object-locked versioned bucket (plan 78)
+        run: |
+          export AWS_ACCESS_KEY_ID="$ORBIVISOR_S3_ACCESS_KEY" AWS_SECRET_ACCESS_KEY="$ORBIVISOR_S3_SECRET_KEY" AWS_DEFAULT_REGION=us-east-1
+          s3() { aws --endpoint-url "$ORBIVISOR_S3_ENDPOINT" s3api "$@"; }
+          s3 create-bucket --bucket "$ORBIVISOR_S3_VERSIONED_BUCKET" --object-lock-enabled-for-bucket
+          s3 put-object-lock-configuration --bucket "$ORBIVISOR_S3_VERSIONED_BUCKET" --object-lock-configuration \
+            "{\"ObjectLockEnabled\":\"Enabled\",\"Rule\":{\"DefaultRetention\":{\"Mode\":\"COMPLIANCE\",\"Days\":$ORBIVISOR_S3_VERSIONED_LOCK_DAYS}}}"
+          s3 get-bucket-versioning --bucket "$ORBIVISOR_S3_VERSIONED_BUCKET"
+          s3 get-object-lock-configuration --bucket "$ORBIVISOR_S3_VERSIONED_BUCKET"
       - name: Backup store E2E against S3 (SeaweedFS)
         timeout-minutes: 60
         run: cargo test -p orbivisord --features s3-it --test backup_s3 -- --nocapture --test-threads=1

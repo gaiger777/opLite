@@ -6,7 +6,8 @@
 //! 환경 변수(CI가 S3 호환 저장소(SeaweedFS) 컨테이너 둘을 띄워 준다): `ORBIVISOR_S3_ENDPOINT`(http), `ORBIVISOR_S3_TLS_ENDPOINT`(https), `ORBIVISOR_S3_CA`(https
 //! 끝점을 서명한 CA PEM 파일), `ORBIVISOR_S3_ACCESS_KEY`, `ORBIVISOR_S3_SECRET_KEY`, `ORBIVISOR_S3_BUCKET`(두 끝점에 있는 버킷),
 //! `ORBIVISOR_S3_CONTAINER`(http 끝점 S3 저장소의 docker 컨테이너 이름 — 멈춤 시험). 계획 78: `ORBIVISOR_S3_VERSIONED_BUCKET`
-//! (http 끝점에 버전 관리를 켠 버킷 — 없으면 그 시험만 건너뜀).
+//! (http 끝점에 버전 관리를 켠 버킷 — 없으면 그 시험만 건너뜀), `ORBIVISOR_S3_VERSIONED_LOCK_DAYS`(그 버킷의 COMPLIANCE 기본
+//! 보존 날 수 — 있으면 보호 상태가 그렇게 읽히는지 본다).
 #![cfg(feature = "s3-it")]
 
 mod common;
@@ -580,7 +581,7 @@ async fn s3_two_cluster_disaster_recovery() {
 async fn s3_versioned_bucket_keeps_old_versions_to_recover() {
     use orbivisor_store::backend::Backend;
     use orbivisor_store::backend::s3::S3Backend;
-    use orbivisor_types::backup_store::{BucketVersioning, S3Target};
+    use orbivisor_types::backup_store::{BucketVersioning, ObjectLockMode, S3Target};
     use orbivisor_types::store_recover::{RecoverAction, plan};
     let Ok(bucket) = std::env::var("ORBIVISOR_S3_VERSIONED_BUCKET") else {
         eprintln!("ORBIVISOR_S3_VERSIONED_BUCKET is not set; skipping");
@@ -601,6 +602,15 @@ async fn s3_versioned_bucket_keeps_old_versions_to_recover() {
     let p = b.protection().await.unwrap().unwrap();
     assert_eq!(p.versioning, BucketVersioning::Enabled, "{p:?}");
     println!("PROBE versioned bucket protection: {p:?}");
+    // CI는 버킷에 COMPLIANCE 기본 보존을 건다(`ORBIVISOR_S3_VERSIONED_LOCK_DAYS`). 없으면 객체 잠금은 보지 않는다.
+    if let Ok(days) = std::env::var("ORBIVISOR_S3_VERSIONED_LOCK_DAYS") {
+        assert_eq!(
+            p.object_lock_mode,
+            Some(ObjectLockMode::Compliance),
+            "{p:?}"
+        );
+        assert_eq!(p.object_lock_days, Some(days.parse().unwrap()), "{p:?}");
+    }
     b.put("snapshots/v/b/index.json", b"one".to_vec())
         .await
         .unwrap();
