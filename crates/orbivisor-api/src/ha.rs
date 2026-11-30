@@ -476,7 +476,8 @@ impl PowerFencing {
 }
 
 /// 노드마다 그 노드가 지금 죽으면 HA VM을 옮길 노드를 고른다: 그 노드의 VM을 모두 자리에서 빼고, 옮길 VM을
-/// 복구 순서([`recovery_order`])로 [`pick`]해 앞 VM의 자리를 다음 VM에 센다(복구와 같은 셈).
+/// 복구 순서([`recovery_order`])로 [`recovery_pick`](복구가 다시 고를 때와 같은 판단 — TPM 사본·꺼진 채 두는 VM)해 앞
+/// VM의 자리를 다음 VM에 센다(복구와 같은 셈).
 fn plan(
     inv: &Inventory,
     leases: &Leases,
@@ -514,8 +515,7 @@ fn plan(
                     && !down.contains(&n.id)
                     && ready(now, b, leases, n)
             };
-            let replicas = !stays_stopped(vm);
-            let target = match pick(vm, inv, &assign, eligible, &scorer, replicas) {
+            let target = match recovery_pick(vm, inv, &assign, eligible, &scorer, node) {
                 Pick::Node(t) | Pick::Violating(t, _) => t,
                 Pick::NoNode(_) | Pick::Blocked(_) => continue,
             };
@@ -2692,6 +2692,62 @@ mod tests {
         // 기록된 TPM 상태가 없으면 어디든(메모리가 같으면 이름순 등 배치 순서) 된다.
         none.vms[0].status.tpm_sha256 = None;
         assert!(matches!(recover(&none), Pick::Node(_)));
+    }
+
+    /// 미리 고르기도 복구가 다시 고를 때와 같은 판단([`recovery_pick`])이다: TPM 상태를 가진 노드가 죽으면 사본을 가진
+    /// 노드를 미리 고르고(배치 순서로는 앞서는 노드가 있어도), 사본이 없으면 미리 고르지 않는다. 미리 고른 대상은 복구가
+    /// TPM 사본을 다시 보지 않고 쓰므로 여기서 맞아야 한다.
+    #[test]
+    fn the_plan_picks_a_tpm_vm_only_a_node_with_a_current_copy() {
+        use orbivisor_types::node::FirmwareCaps;
+        let caps = |mut n: Node| {
+            n.status.firmware_caps = Some(FirmwareCaps {
+                tpm: true,
+                secure_boot: false,
+            });
+            n
+        };
+        let (failed, a, b) = (
+            caps(ha_node("failed")),
+            caps(ha_node("a")),
+            caps(ha_node("b")),
+        );
+        // 배치 순서(메모리가 같으면 id)로는 a가 앞선다.
+        assert!(a.id < b.id);
+        let mut web = vm("web", Some(50), failed.id);
+        web.spec.firmware = orbivisor_types::vm::Firmware::Uefi;
+        web.spec.tpm = true;
+        web.status.tpm_node = Some(failed.id);
+        web.status.tpm_sha256 = Some("ab".repeat(32));
+        web.status.firmware_copies = vec![b.id];
+        let mut inv = Inventory {
+            nodes: vec![failed.clone(), a.clone(), b.clone()],
+            vms: vec![web],
+            ..Default::default()
+        };
+        let leases = Leases::default();
+        let now = Instant::now();
+        let planned = |inv: &Inventory| {
+            plan(
+                inv,
+                &leases,
+                now,
+                now,
+                &BTreeSet::new(),
+                PlacementPolicy::default(),
+            )
+            .targets
+            .get(&failed.id)
+            .cloned()
+            .unwrap_or_default()
+        };
+        let web = inv.vms[0].id;
+        assert_eq!(planned(&inv).get(&web), Some(&b.id));
+        inv.vms[0].status.firmware_copies.clear();
+        assert_eq!(planned(&inv).get(&web), None);
+        // 기록된 TPM 상태가 없으면 배치 순서대로다.
+        inv.vms[0].status.tpm_sha256 = None;
+        assert_eq!(planned(&inv).get(&web), Some(&a.id));
     }
 
     /// 노드 로컬 풀 디스크가 있는 VM은 쓸 수 있는 복제본이 있는 노드로만 옮기고, 둘이면 시점이 새로운 쪽이다. 복사
