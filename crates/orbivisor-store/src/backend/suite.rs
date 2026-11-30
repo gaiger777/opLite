@@ -82,6 +82,10 @@ async fn exercise_versions(b: &dyn Backend, clock: &MemBackend) {
     let vs = all_versions(b, "v/m").await;
     assert_eq!(vs.len(), 4);
     assert!(vs[0].is_latest && !vs[0].delete_marker);
+    // 되살린 버전은 그 시점의 버전과 내용(ETag)이 같다 — 다시 고르면 그대로 둔다(리뷰 1 I1).
+    let then = vs.iter().find(|v| v.version_id == at_1050).unwrap();
+    assert!(vs[0].etag.is_some() && vs[0].etag == then.etag, "{vs:?}");
+    assert_eq!(plan(&vs, 1050), RecoverAction::Keep);
     // 없는 버전·지우기 표식은 복사하지 못한다.
     assert!(matches!(
         b.copy_version("v/m", "nope").await,
@@ -351,6 +355,106 @@ async fn s3_backend_versions() {
             .all(|v| !v.key.starts_with("orbi/") && !v.key.starts_with("other/"))
     );
     assert_eq!(all_versions(&other, "").await.len(), 1);
+    // 한 쪽 안에서 `Version`을 모두 보낸 뒤 `DeleteMarker`를 보내는 구현도 키 차례로 받는다(리뷰 1 I4).
+    let (f3, b3) = fake().await;
+    f3.set_versioning(BucketVersioning::Enabled);
+    f3.set_split_markers(true);
+    for k in ["a", "b", "c"] {
+        b3.put(k, k.as_bytes().to_vec()).await.unwrap();
+    }
+    b3.delete("a").await.unwrap();
+    b3.delete("c").await.unwrap();
+    let page = b3.list_versions("", None).await.unwrap();
+    let got: Vec<(&str, bool)> = page
+        .versions
+        .iter()
+        .map(|v| (v.key.as_str(), v.delete_marker))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("a", true),
+            ("a", false),
+            ("b", false),
+            ("c", true),
+            ("c", false)
+        ]
+    );
+}
+
+/// 리뷰 1 I5: 올리기에 `Content-MD5`를 담는다 — 객체 잠금 기본 보존 버킷은 없으면 거절한다(가짜 S3도 AWS처럼).
+#[tokio::test]
+async fn s3_uploads_carry_content_md5() {
+    let (f, b) = fake().await;
+    f.set_versioning(BucketVersioning::Enabled);
+    f.set_object_lock(Some((ObjectLockMode::Compliance, 1)));
+    b.put("a/x", b"hello".to_vec()).await.unwrap();
+    assert!(b.put_if_absent("a/y", b"y".to_vec()).await.unwrap());
+    b.put("a/empty", Vec::new()).await.unwrap();
+    assert_eq!(b.get("a/x").await.unwrap(), b"hello");
+    // 복사(이름 바꾸기·옛 버전 되살리기)는 본문이 없다.
+    b.rename("a/x", "a/z").await.unwrap();
+    assert_eq!(b.get("a/z").await.unwrap(), b"hello");
+    let v = all_versions(&b, "a/z").await;
+    b.copy_version("a/z", &v[0].version_id).await.unwrap();
+    // 머리글이 없거나 틀린 올리기는 거절된다(서명은 맞게).
+    let raw = |md5: Option<&str>| {
+        let target = f.target(None);
+        let md5 = md5.map(str::to_string);
+        async move { raw_put(&target, "orbi/a/w", b"w", md5.as_deref()).await }
+    };
+    assert_eq!(raw(None).await, 400);
+    assert_eq!(raw(Some("AAAAAAAAAAAAAAAAAAAAAA==")).await, 400);
+    assert_eq!(raw(Some("8SkBhqXQsc6rJ/TnfAxdaA==")).await, 200);
+}
+
+/// 서명한 PutObject 하나를 직접 보내고 상태를 돌려준다(`content-md5`는 서명하지 않는다).
+async fn raw_put(
+    t: &orbivisor_types::backup_store::S3Target,
+    key: &str,
+    body: &[u8],
+    md5: Option<&str>,
+) -> u16 {
+    use super::sigv4::{self, SignInput};
+    let host = t.endpoint.trim_start_matches("http://").to_string();
+    let path = format!("/{}/{key}", t.bucket);
+    let hash = sigv4::sha256_hex(body);
+    let date = sigv4::amz_date(super::unix_now());
+    let headers = vec![
+        ("host".to_string(), host.clone()),
+        ("x-amz-content-sha256".to_string(), hash.clone()),
+        ("x-amz-date".to_string(), date.clone()),
+    ];
+    let auth = sigv4::authorization(
+        &SignInput {
+            method: "PUT",
+            canonical_uri: &path,
+            query: &[],
+            headers: &headers,
+            payload_hash: &hash,
+            amz_date: &date,
+            region: &t.region,
+            service: "s3",
+        },
+        &t.access_key_id,
+        &t.secret_access_key,
+    );
+    let mut req = format!(
+        "PUT {path} HTTP/1.1\r\nhost: {host}\r\nx-amz-content-sha256: {hash}\r\nx-amz-date: {date}\r\nauthorization: {auth}\r\ncontent-length: {}\r\nconnection: close\r\n",
+        body.len()
+    );
+    if let Some(m) = md5 {
+        req.push_str(&format!("content-md5: {m}\r\n"));
+    }
+    req.push_str("\r\n");
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(&host).await.unwrap();
+    s.write_all(req.as_bytes()).await.unwrap();
+    s.write_all(body).await.unwrap();
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).await.unwrap();
+    let text = String::from_utf8_lossy(&out);
+    text.split_whitespace().nth(1).unwrap().parse().unwrap()
 }
 
 #[tokio::test]

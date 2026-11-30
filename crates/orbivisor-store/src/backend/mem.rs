@@ -27,6 +27,11 @@ struct MemVersion {
 /// 키 하나의 버전들(옛것부터 — 마지막이 지금 버전)
 type Versions = Vec<MemVersion>;
 
+/// 내용의 ETag(S3처럼 MD5 16진 — 한 번에 올린 객체)
+pub fn etag(data: &[u8]) -> String {
+    hex::encode(super::md5::digest(data))
+}
+
 fn current(v: &Versions) -> Option<(&Vec<u8>, u64)> {
     v.last()
         .and_then(|c| c.data.as_ref().map(|d| (d, c.modified)))
@@ -330,6 +335,7 @@ impl Backend for MemBackend {
                         modified: v.modified,
                         is_latest: i + 1 == n,
                         delete_marker: v.data.is_none(),
+                        etag: v.data.as_deref().map(etag),
                     })
             });
         let mut versions = Vec::new();

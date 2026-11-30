@@ -8,6 +8,7 @@
 //! - [`mem::MemBackend`]: 메모리(시험·가짜 S3의 바탕, 시계를 조종한다).
 
 pub mod local;
+pub mod md5;
 pub mod mem;
 pub mod s3;
 pub mod sigv4;

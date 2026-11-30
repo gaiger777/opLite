@@ -327,6 +327,13 @@ impl S3Backend {
         }
         if method == Method::PUT {
             req = req.header("content-length", body.len());
+            // 객체 잠금 기본 보존이 있는 버킷은 올리기에 `Content-MD5`(또는 체크섬)를 요구한다(리뷰 1 I5). 복사는 본문이 없다.
+            if !extra.iter().any(|(k, _)| k == "x-amz-copy-source") {
+                use base64::Engine;
+                let md5 =
+                    base64::engine::general_purpose::STANDARD.encode(super::md5::digest(body));
+                req = req.header("content-md5", md5);
+            }
         }
         let req = req
             .header("authorization", auth)
@@ -850,13 +857,15 @@ impl Backend for S3Backend {
         let xml = std::str::from_utf8(&r.body)
             .map_err(|_| StoreError::Rejected("invalid version list response".into()))?;
         let (versions, next) = parse_versions(xml)?;
-        let versions = versions
+        let mut versions: Vec<ObjectVersion> = versions
             .into_iter()
             .filter_map(|mut v| {
                 v.key = v.key.strip_prefix(&self.prefix)?.to_string();
                 Some(v)
             })
             .collect();
+        // 키 차례로(한 키 안은 새것부터) — `Version`을 모두 보낸 뒤 `DeleteMarker`를 보내는 구현도 있다(리뷰 1 I4).
+        sort_versions(&mut versions);
         // 다음 쪽 토큰은 버킷 안 키(접두사 포함) 그대로 — 다음 요청의 `key-marker`다.
         let next = next.map(|(k, v)| version_token(&k, &v));
         Ok(VersionPage { versions, next })
@@ -919,6 +928,16 @@ pub fn parse_object_lock(body: &[u8]) -> Result<(Option<ObjectLockMode>, Option<
     Ok((mode, mode.and(days)))
 }
 
+/// 한 쪽의 버전을 키 차례로, 한 키 안은 새것부터 둔다(시각이 같으면 지금 버전을 앞에, 그 밖에는 응답 차례 그대로).
+pub fn sort_versions(versions: &mut [ObjectVersion]) {
+    versions.sort_by(|a, b| {
+        a.key
+            .cmp(&b.key)
+            .then_with(|| b.modified.cmp(&a.modified))
+            .then_with(|| b.is_latest.cmp(&a.is_latest))
+    });
+}
+
 /// `ListObjectVersions` 응답: (버전·지우기 표식 — 응답 차례 그대로, 키는 버킷 안 이름, 다음 쪽의 (키, 버전 id))
 #[allow(clippy::type_complexity)]
 pub fn parse_versions(
@@ -951,6 +970,9 @@ pub fn parse_versions(
             modified,
             is_latest: child_text(c, "IsLatest").is_some_and(|s| s == "true"),
             delete_marker,
+            etag: child_text(c, "ETag")
+                .map(|e| e.trim().trim_matches('"').to_string())
+                .filter(|e| !delete_marker && !e.is_empty()),
         });
     }
     let truncated = child_text(root, "IsTruncated").is_some_and(|s| s == "true");
@@ -1049,6 +1071,22 @@ mod tests {
         );
     }
 
+    /// 리뷰 1 I4: `Version`을 모두 보낸 뒤 `DeleteMarker`를 보내는 꼴도 키 차례(한 키 안은 새것부터)로 맞춘다.
+    #[test]
+    fn split_version_lists_are_sorted_by_key() {
+        let xml = r#"<ListVersionsResult><IsTruncated>false</IsTruncated>
+  <Version><Key>a</Key><VersionId>a1</VersionId><IsLatest>false</IsLatest><LastModified>2009-10-10T17:50:30.000Z</LastModified><ETag>"x"</ETag></Version>
+  <Version><Key>b</Key><VersionId>b1</VersionId><IsLatest>true</IsLatest><LastModified>2009-10-10T17:50:30.000Z</LastModified><ETag>"y"</ETag></Version>
+  <Version><Key>c</Key><VersionId>c1</VersionId><IsLatest>false</IsLatest><LastModified>2009-10-10T17:50:30.000Z</LastModified><ETag>"z"</ETag></Version>
+  <DeleteMarker><Key>a</Key><VersionId>ad</VersionId><IsLatest>true</IsLatest><LastModified>2009-10-12T17:50:30.000Z</LastModified></DeleteMarker>
+  <DeleteMarker><Key>c</Key><VersionId>cd</VersionId><IsLatest>true</IsLatest><LastModified>2009-10-12T17:50:30.000Z</LastModified></DeleteMarker>
+</ListVersionsResult>"#;
+        let (mut vs, _) = parse_versions(xml).unwrap();
+        sort_versions(&mut vs);
+        let got: Vec<&str> = vs.iter().map(|v| v.version_id.as_str()).collect();
+        assert_eq!(got, ["ad", "a1", "b1", "cd", "c1"]);
+    }
+
     #[test]
     fn version_xml() {
         // S3 API 참고서 ListObjectVersions 예의 꼴
@@ -1070,9 +1108,12 @@ mod tests {
                 modified: 1_255_369_830,
                 is_latest: true,
                 delete_marker: true,
+                etag: None,
             }
         );
         assert!(!vs[1].delete_marker && !vs[1].is_latest);
+        assert_eq!(vs[1].etag.as_deref(), Some("e"));
+        assert_eq!(vs[2].etag, None);
         // 읽지 못한 시각은 "아주 뒤"(그 시점의 버전으로 고르지 않음)
         assert_eq!(
             (vs[2].version_id.as_str(), vs[2].modified),

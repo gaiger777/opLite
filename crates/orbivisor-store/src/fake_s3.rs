@@ -7,7 +7,11 @@
 //! 버전 id, 지우기는 지우기 표식이고 `GET ?versions`(`ListObjectVersions`)·`GET ?versionId`·`CopyObject`의
 //! `x-amz-copy-source: …?versionId=`를 받는다. `GET ?versioning`·`GET ?object-lock`은 그 상태와
 //! [`FakeS3::set_object_lock`]대로 답하고, [`FakeS3::deny_bucket_config`]면 둘 다 403이다. 버전을 지우는 요청
-//! (`DELETE ?versionId`)은 받지 않는다(Orbivisor는 쓰지 않는다).
+//! (`DELETE ?versionId`)은 받지 않는다(Orbivisor는 쓰지 않는다). 버전 나열의 ETag는 내용의 MD5다.
+//! [`FakeS3::set_split_markers`]면 한 쪽 안에서 `Version`을 모두 보낸 뒤 `DeleteMarker`를 보낸다(그렇게 하는 구현 흉내).
+//!
+//! `PutObject`의 `Content-MD5`가 있으면 확인하고(틀리면 400 `BadDigest`), 객체 잠금 기본 보존이 있으면 AWS처럼 꼭 요구한다
+//! (없으면 400 `InvalidRequest` — 리뷰 1 I5).
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -21,6 +25,7 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use orbivisor_types::backup_store::{BucketVersioning, ObjectLockMode, S3Target};
 
+use crate::backend::md5;
 use crate::backend::mem::MemBackend;
 use crate::backend::sigv4::{self, SignInput};
 use crate::backend::{Backend, parse_version_token, version_token};
@@ -49,6 +54,8 @@ struct Faults {
     object_lock: Option<(ObjectLockMode, u32)>,
     /// `GET ?versioning`·`GET ?object-lock`을 403으로(키에 읽기 권한 없음)
     deny_bucket_config: bool,
+    /// 버전 나열 한 쪽 안에서 `Version`을 먼저 모두, 그다음 `DeleteMarker`
+    split_markers: bool,
 }
 
 struct Shared {
@@ -89,6 +96,7 @@ impl FakeS3 {
                 page: crate::backend::LIST_PAGE,
                 object_lock: None,
                 deny_bucket_config: false,
+                split_markers: false,
             }),
             counts: Mutex::new(BTreeMap::new()),
         });
@@ -166,6 +174,12 @@ impl FakeS3 {
     /// 버킷 설정 읽기(`?versioning`·`?object-lock`)를 403으로
     pub fn deny_bucket_config(&self, deny: bool) {
         self.shared.faults.lock().unwrap().deny_bucket_config = deny;
+    }
+
+    /// 버전 나열 한 쪽 안에서 `Version`을 모두 보낸 뒤 `DeleteMarker`를 보낸다(키 차례가 깨진 응답 — 리뷰 1 I4).
+    /// 쪽 나누기는 그대로 (키, 버전) 차례다.
+    pub fn set_split_markers(&self, split: bool) {
+        self.shared.faults.lock().unwrap().split_markers = split;
     }
 
     /// 연산별 요청 수(`put`·`get`·`head`·`delete`·`list`·`copy`, 계획 78의 `versioning`·`object-lock`·`versions`)
@@ -475,7 +489,11 @@ async fn route(
                     xml_escape(v)
                 ));
             }
-            for v in listed.versions {
+            let mut versions = listed.versions;
+            if sh.faults.lock().unwrap().split_markers {
+                versions.sort_by_key(|v| v.delete_marker);
+            }
+            for v in versions {
                 let tag = if v.delete_marker {
                     "DeleteMarker"
                 } else {
@@ -488,7 +506,8 @@ async fn route(
                         .get_version(&v.key, &v.version_id)
                         .map_or(0, |d| d.len());
                     format!(
-                        "<ETag>\"x\"</ETag><Size>{n}</Size><StorageClass>STANDARD</StorageClass>"
+                        "<ETag>\"{}\"</ETag><Size>{n}</Size><StorageClass>STANDARD</StorageClass>",
+                        v.etag.as_deref().unwrap_or_default()
                     )
                 };
                 xml.push_str(&format!(
@@ -620,6 +639,27 @@ async fn route(
                 return (StatusCode::OK, xml).into_response();
             }
             bump(sh, "put");
+            match h("content-md5") {
+                Some(md5) => {
+                    use base64::Engine;
+                    let want = base64::engine::general_purpose::STANDARD.encode(md5::digest(&body));
+                    if md5 != want {
+                        return s3_error(
+                            StatusCode::BAD_REQUEST,
+                            "BadDigest",
+                            "The Content-MD5 you specified did not match what we received.",
+                        );
+                    }
+                }
+                None if sh.faults.lock().unwrap().object_lock.is_some() => {
+                    return s3_error(
+                        StatusCode::BAD_REQUEST,
+                        "InvalidRequest",
+                        "Content-MD5 OR x-amz-checksum- HTTP header is required for Put Object requests with Object Lock parameters",
+                    );
+                }
+                None => {}
+            }
             if h("if-none-match") == Some("*") {
                 match conditional {
                     Conditional::Supported => {
