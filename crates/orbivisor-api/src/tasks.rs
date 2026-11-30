@@ -1721,7 +1721,14 @@ async fn create_volume(ctx: &Ctx, id: Uuid) -> Result<(), String> {
     {
         // 볼륨 id는 유일하므로 이미 있는 파일은 이 Task의 이전 시도가 만든 것이다.
         Ok(_) | Err(DriverError::VolumeExists(_)) => {}
-        Err(e) => return Err(e.to_string()),
+        // 풀에 공간이 없으면 그 풀로 안내한다(계획 79 장애 주입 — 가져오기만 코드를 달았다).
+        Err(e) => {
+            return Err(failure::if_no_space(e.to_string(), || {
+                TaskFailure::new(code::POOL_OUT_OF_SPACE)
+                    .param("pool", &pool.name)
+                    .param("node", failure::node_name(&ctx.cluster, ctx.config.node))
+            }));
+        }
     }
     mark_ready(ctx, &volume, &pool).await;
     Ok(())
