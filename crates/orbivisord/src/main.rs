@@ -13,6 +13,8 @@
 
 mod backup_serve;
 mod bootstrap;
+#[cfg(feature = "chaos-it")]
+mod chaos;
 mod checks;
 mod config;
 mod control;

@@ -85,6 +85,11 @@ ha-it = ["orbivisor-peer/fault-it"]
 # (`api` 실행기의 작업자를 모두 막음)·`GET /v1/test/raft`(리더·임기·리스 나이). 배포 빌드에는 넣지 않는다.
 # orbivisord 셋으로 리더의 `api` 실행기를 막아도 HA 리스와 Raft 리더가 그대로인지 보는 시험(QEMU 없음).
 starve-it = []
+# 시험 빌드에만 있는 장애 주입 고리(계획 79): 제어 소켓의 `POST /v1/test/drop-peer`·`restore-peer`(노드 하나와의 노드 간
+# 보내기·받기를 버림·다시 이음, orbivisor-peer `fault-it`)와 굶김 시험의 `GET /v1/test/raft`. 배포 빌드에는 넣지 않는다.
+# orbivisord 셋으로 리더 kill·분할·저장소 가득·느린 저장소·멈춘 프로세스·Raft 파일 잘림을 보는 시험(`tests/chaos.rs`, QEMU 없음 —
+# 가짜 qemu-img를 쓴다).
+chaos-it = ["starve-it", "orbivisor-peer/fault-it"]
 # 시험 빌드에만 있는 지표 기록·경보 고리(계획 60): 설정 `[test] metrics_flush_secs`·`metrics_push_secs`로 기록·밀어 넘기기
 # 주기를, `alert_tick_ms`로 경보 평가 간격과 해제 대기를 줄인다. QEMU 없이 재시작 뒤 기록과 경보 발생·해제를 보는 시험이
 # 쓴다(qemu-it에도 같은 고리가 있다).

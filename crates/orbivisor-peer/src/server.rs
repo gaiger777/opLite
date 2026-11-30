@@ -290,6 +290,8 @@ impl PeerService {
             .first()
             .and_then(|c| node_id_of(c))
             .ok_or_else(|| Status::unauthenticated("certificate does not name a node"))?;
+        #[cfg(feature = "fault-it")]
+        crate::fault::check_receive_from(id)?;
         if let Some(target) = req.metadata().get(TARGET_METADATA) {
             let me = self.cluster.id();
             if target.to_str().ok().and_then(|t| Uuid::try_parse(t).ok()) != Some(me.0) {

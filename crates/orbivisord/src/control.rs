@@ -148,6 +148,8 @@ fn router(ctx: Ctx) -> Router {
     let router = router.merge(crate::starve::routes());
     #[cfg(feature = "ha-it")]
     let router = router.merge(crate::fault::routes());
+    #[cfg(feature = "chaos-it")]
+    let router = router.merge(crate::chaos::routes());
     #[cfg(feature = "cpu-it")]
     let router = router.merge(crate::cpu_hook::routes());
     router.with_state(ctx)

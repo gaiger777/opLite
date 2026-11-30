@@ -46,6 +46,13 @@ pub fn set_cluster(cluster: Weak<Cluster>) {
     }
 }
 
+/// 지금 멤버의 클러스터 저장소(멤버가 아니면 없다). 장애 주입 고리(`chaos-it`)도 쓴다.
+pub fn cluster() -> Option<Arc<Cluster>> {
+    HOOKS
+        .get()
+        .and_then(|h| h.cluster.lock().unwrap().upgrade())
+}
+
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/v1/test/block-api", post(block_api))
@@ -72,10 +79,7 @@ async fn block_api() -> StatusCode {
 }
 
 async fn raft() -> Result<axum::Json<Value>, StatusCode> {
-    let cluster = HOOKS
-        .get()
-        .and_then(|h| h.cluster.lock().unwrap().upgrade())
-        .ok_or(StatusCode::NOT_FOUND)?;
+    let cluster = cluster().ok_or(StatusCode::NOT_FOUND)?;
     let leases = cluster.leases();
     let now = Instant::now();
     let ages: BTreeMap<Uuid, u128> = leases

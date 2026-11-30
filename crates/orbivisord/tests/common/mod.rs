@@ -143,6 +143,61 @@ impl Daemon {
         }
     }
 
+    /// 멤버였던 노드를 띄운다. API가 응답하면 `None`, 그 전에 opld가 끝나면(시작을 거절함) 그 종료 상태다.
+    /// 장애 주입 시험(계획 79)이 망가진 데이터 디렉터리로 다시 켤 때 쓴다.
+    pub async fn start_or_exit(&mut self) -> Option<std::process::ExitStatus> {
+        assert!(self.child.is_none());
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path("opld.log"))
+            .unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_orbivisord"))
+            .arg("--config")
+            .arg(self.path("opld.toml"))
+            .env_remove("NOTIFY_SOCKET")
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        self.child = Some(child);
+        let http = reqwest::Client::builder()
+            .tls_danger_accept_invalid_certs(true)
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        let url = format!("{}/api/v1/auth/whoami", self.server());
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(status) = self.child.as_mut().unwrap().try_wait().unwrap() {
+                self.child = None;
+                return Some(status);
+            }
+            if let Ok(resp) = http.get(&url).send().await
+                && resp.status() == reqwest::StatusCode::UNAUTHORIZED
+            {
+                return None;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "opld neither started nor exited:\n{}",
+                self.log()
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// SIGSTOP(`true`)·SIGCONT(`false`). 멈춘 동안 이 프로세스의 시간만 흐르지 않는다(시계가 앞으로 건너뛴 것처럼 보인다).
+    pub fn pause(&self, stop: bool) {
+        let child = self.child.as_ref().unwrap();
+        let signal = if stop {
+            rustix::process::Signal::STOP
+        } else {
+            rustix::process::Signal::CONT
+        };
+        rustix::process::kill_process(rustix::process::Pid::from_child(child), signal).unwrap();
+    }
+
     /// 제어 소켓의 상태(`GET /v1/status`)가 `ready`를 만족할 때까지 기다린다.
     async fn wait_until(&mut self, ready: impl Fn(Option<&serde_json::Value>) -> bool) {
         let http = reqwest::Client::builder()
