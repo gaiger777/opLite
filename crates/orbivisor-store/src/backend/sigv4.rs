@@ -335,6 +335,34 @@ mod tests {
         );
     }
 
+    // 같은 참고서의 GET Bucket Lifecycle — 값 없는 질의 `?lifecycle`(계획 78의 `?versioning`·`?object-lock`·`?versions`와
+    // 같은 꼴: 정규 질의는 `lifecycle=`)
+    #[test]
+    fn s3_bucket_subresource() {
+        let headers = h(&[
+            ("Host", "examplebucket.s3.amazonaws.com"),
+            ("x-amz-content-sha256", EMPTY_SHA256),
+            ("x-amz-date", "20130524T000000Z"),
+        ]);
+        let q = h(&[("lifecycle", "")]);
+        assert_eq!(canonical_query(&q), "lifecycle=");
+        let i = SignInput {
+            method: "GET",
+            canonical_uri: "/",
+            query: &q,
+            headers: &headers,
+            payload_hash: EMPTY_SHA256,
+            amz_date: "20130524T000000Z",
+            region: "us-east-1",
+            service: "s3",
+        };
+        let (sig, _) = signature(&i, S3_SECRET);
+        assert_eq!(
+            sig,
+            "fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543"
+        );
+    }
+
     #[test]
     fn encoding_and_parse() {
         assert_eq!(uri_encode("a b/c~d", true), "a%20b%2Fc~d");

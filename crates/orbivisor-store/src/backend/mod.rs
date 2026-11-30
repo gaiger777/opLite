@@ -1,5 +1,6 @@
 //! 저장소 백엔드(설계 §7.5~§7.7). 객체 이름은 `/`로 나눈 상대 경로이고, 백엔드는 객체 쓰기·읽기·있음 확인·지우기·
-//! 나열·옮기기·만지기만 한다. 형식은 모른다.
+//! 나열·옮기기·만지기만 한다. 형식은 모른다. 버전 관리 버킷(계획 78 §4)의 보호 상태 읽기·버전 나열·옛 버전 복사는 S3와
+//! 메모리(가짜 S3의 바탕)만 한다.
 //!
 //! - [`local::LocalBackend`]: 백업 풀 안 디렉터리(`{풀 루트}/store/{저장소 id}/`). 임시 파일 → `sync_all` → `rename`
 //!   → 디렉터리 fsync.
@@ -14,6 +15,8 @@ pub mod sigv4;
 mod suite;
 
 use async_trait::async_trait;
+use orbivisor_types::backup_store::{BucketVersioning, ObjectLockMode};
+use orbivisor_types::store_recover::ObjectVersion;
 use thiserror::Error;
 
 use crate::crypto::KeyError;
@@ -84,6 +87,22 @@ pub struct ListPage {
     pub next: Option<String>,
 }
 
+/// 버전 나열 한 쪽(`ListObjectVersions`). 키 이름 차례, 한 키 안에서는 새것부터. `next`가 있으면 그것을 주고 다시 부른다.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VersionPage {
+    pub versions: Vec<ObjectVersion>,
+    pub next: Option<String>,
+}
+
+/// 버킷이 스스로 강제하는 보호(계획 78 §4.1 — `GET ?versioning`·`GET ?object-lock`). 객체 잠금이나 기본 보존이 없으면
+/// 모드·날 수가 없다. 키에 읽기 권한이 없으면 `Unknown`이다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BucketProtection {
+    pub versioning: BucketVersioning,
+    pub object_lock_mode: Option<ObjectLockMode>,
+    pub object_lock_days: Option<u32>,
+}
+
 #[async_trait]
 pub trait Backend: Send + Sync + 'static {
     /// 오류·로그에 쓸 설명(비밀 없음)
@@ -111,6 +130,40 @@ pub trait Backend: Send + Sync + 'static {
     async fn rename(&self, from: &str, to: &str) -> Result<(), StoreError>;
     /// 마지막으로 쓴 시각을 지금으로(로컬 `utimensat`, S3 같은 키로 복사)
     async fn touch(&self, key: &str) -> Result<(), StoreError>;
+    /// 버킷의 보호 상태(S3만 — 로컬·메모리는 없음)
+    async fn protection(&self) -> Result<Option<BucketProtection>, StoreError> {
+        Ok(None)
+    }
+    /// `prefix`로 시작하는 객체의 모든 버전(지우기 표식 포함)을 한 쪽. `token`은 앞 쪽의 `next`.
+    async fn list_versions(
+        &self,
+        prefix: &str,
+        token: Option<String>,
+    ) -> Result<VersionPage, StoreError> {
+        let _ = (prefix, token);
+        Err(StoreError::Invalid(format!(
+            "{} keeps no object versions",
+            self.describe()
+        )))
+    }
+    /// 키 `key`의 옛 버전 `version_id`를 현재 버전으로 복사한다(`CopyObject ?versionId` — 옛 버전은 그대로 남는다).
+    async fn copy_version(&self, key: &str, version_id: &str) -> Result<(), StoreError> {
+        let _ = (key, version_id);
+        Err(StoreError::Invalid(format!(
+            "{} keeps no object versions",
+            self.describe()
+        )))
+    }
+}
+
+/// 버전 나열 쪽 토큰: 다음 쪽의 시작(`key-marker`·`version-id-marker`). 키에는 제어 문자가 없다([`check_key`]).
+pub fn version_token(key: &str, version_id: &str) -> String {
+    format!("{key}\n{version_id}")
+}
+
+/// [`version_token`]을 푼다.
+pub fn parse_version_token(token: &str) -> Option<(&str, &str)> {
+    token.split_once('\n')
 }
 
 /// 모든 쪽을 모아 나열한다(작은 접두사에만 — `snapshots/`·`gc/`·`keys/`).

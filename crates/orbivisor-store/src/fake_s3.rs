@@ -2,6 +2,12 @@
 //! 쓰는 연산 여섯을 받는다: `PutObject`(조건부 `If-None-Match: *` 포함)·`GetObject`·`HeadObject`·`DeleteObject`·
 //! `ListObjectsV2`·`CopyObject`. SigV4 서명과 본문 해시를 확인하고, 실패(5xx·느림·응답 도중 끊음·조건부 쓰기 모름)를
 //! 주입하며, `LastModified` 시계를 조종한다.
+//!
+//! 버전 관리(계획 78)는 시험 손잡이로 켠다(기본 꺼짐 — 덮어쓰기·지우기가 마지막): [`FakeS3::set_versioning`]이면 쓰기마다
+//! 버전 id, 지우기는 지우기 표식이고 `GET ?versions`(`ListObjectVersions`)·`GET ?versionId`·`CopyObject`의
+//! `x-amz-copy-source: …?versionId=`를 받는다. `GET ?versioning`·`GET ?object-lock`은 그 상태와
+//! [`FakeS3::set_object_lock`]대로 답하고, [`FakeS3::deny_bucket_config`]면 둘 다 403이다. 버전을 지우는 요청
+//! (`DELETE ?versionId`)은 받지 않는다(Orbivisor는 쓰지 않는다).
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -13,11 +19,11 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use orbivisor_types::backup_store::S3Target;
+use orbivisor_types::backup_store::{BucketVersioning, ObjectLockMode, S3Target};
 
-use crate::backend::Backend;
 use crate::backend::mem::MemBackend;
 use crate::backend::sigv4::{self, SignInput};
+use crate::backend::{Backend, parse_version_token, version_token};
 
 /// 조건부 쓰기(`If-None-Match: *`)를 어떻게 다루나
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +45,10 @@ struct Faults {
     delay: Duration,
     conditional: Conditional,
     page: usize,
+    /// 객체 잠금의 기본 보존(모드, 날 수). 없으면 `ObjectLockConfigurationNotFoundError`.
+    object_lock: Option<(ObjectLockMode, u32)>,
+    /// `GET ?versioning`·`GET ?object-lock`을 403으로(키에 읽기 권한 없음)
+    deny_bucket_config: bool,
 }
 
 struct Shared {
@@ -77,6 +87,8 @@ impl FakeS3 {
                 delay: Duration::ZERO,
                 conditional: Conditional::Supported,
                 page: crate::backend::LIST_PAGE,
+                object_lock: None,
+                deny_bucket_config: false,
             }),
             counts: Mutex::new(BTreeMap::new()),
         });
@@ -140,7 +152,23 @@ impl FakeS3 {
         self.shared.faults.lock().unwrap().page = n.max(1);
     }
 
-    /// 연산별 요청 수(`put`·`get`·`head`·`delete`·`list`·`copy`)
+    /// 버킷 버전 관리(기본 `Disabled`). 있던 버전은 남는다.
+    pub fn set_versioning(&self, v: BucketVersioning) {
+        self.shared.objects.set_versioning(v);
+    }
+
+    /// 객체 잠금의 기본 보존(`GET ?object-lock`의 답). `None`이면 객체 잠금이 없는 버킷이다. 지우기를 막지는 않는다 —
+    /// Orbivisor는 버전을 지우지 않는다.
+    pub fn set_object_lock(&self, retention: Option<(ObjectLockMode, u32)>) {
+        self.shared.faults.lock().unwrap().object_lock = retention;
+    }
+
+    /// 버킷 설정 읽기(`?versioning`·`?object-lock`)를 403으로
+    pub fn deny_bucket_config(&self, deny: bool) {
+        self.shared.faults.lock().unwrap().deny_bucket_config = deny;
+    }
+
+    /// 연산별 요청 수(`put`·`get`·`head`·`delete`·`list`·`copy`, 계획 78의 `versioning`·`object-lock`·`versions`)
     pub fn count(&self, op: &str) -> u64 {
         self.shared
             .counts
@@ -372,6 +400,108 @@ async fn route(
         )
     };
     if key.is_empty() {
+        if *method == Method::GET && (q("versioning").is_some() || q("object-lock").is_some()) {
+            let (lock, deny) = {
+                let f = sh.faults.lock().unwrap();
+                (f.object_lock, f.deny_bucket_config)
+            };
+            if q("versioning").is_some() {
+                bump(sh, "versioning");
+                if deny {
+                    return s3_error(StatusCode::FORBIDDEN, "AccessDenied", "Access Denied");
+                }
+                let status = match store.versioning() {
+                    BucketVersioning::Enabled => "<Status>Enabled</Status>",
+                    BucketVersioning::Suspended => "<Status>Suspended</Status>",
+                    BucketVersioning::Disabled | BucketVersioning::Unknown => "",
+                };
+                let xml = format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">{status}</VersioningConfiguration>"
+                );
+                return (StatusCode::OK, [("content-type", "application/xml")], xml)
+                    .into_response();
+            }
+            bump(sh, "object-lock");
+            if deny {
+                return s3_error(StatusCode::FORBIDDEN, "AccessDenied", "Access Denied");
+            }
+            let Some((mode, days)) = lock else {
+                return s3_error(
+                    StatusCode::NOT_FOUND,
+                    "ObjectLockConfigurationNotFoundError",
+                    "Object Lock configuration does not exist for this bucket",
+                );
+            };
+            let mode = match mode {
+                ObjectLockMode::Compliance => "COMPLIANCE",
+                ObjectLockMode::Governance | ObjectLockMode::Unknown => "GOVERNANCE",
+            };
+            let xml = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ObjectLockConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>{mode}</Mode><Days>{days}</Days></DefaultRetention></Rule></ObjectLockConfiguration>"
+            );
+            return (StatusCode::OK, [("content-type", "application/xml")], xml).into_response();
+        }
+        if *method == Method::GET && q("versions").is_some() {
+            bump(sh, "versions");
+            let prefix = q("prefix").unwrap_or("");
+            let max = q("max-keys")
+                .and_then(|m| m.parse().ok())
+                .unwrap_or(1000usize)
+                .min(page);
+            store.set_page_size(max);
+            let token =
+                q("key-marker").map(|k| version_token(k, q("version-id-marker").unwrap_or("")));
+            let listed = match store.list_versions(prefix, token).await {
+                Ok(p) => p,
+                Err(e) => {
+                    return s3_error(StatusCode::BAD_REQUEST, "InvalidArgument", &e.to_string());
+                }
+            };
+            let mut xml = String::from(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListVersionsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">",
+            );
+            xml.push_str(&format!(
+                "<Name>{}</Name><Prefix>{}</Prefix><KeyMarker>{}</KeyMarker><VersionIdMarker>{}</VersionIdMarker><MaxKeys>{max}</MaxKeys><IsTruncated>{}</IsTruncated>",
+                xml_escape(&sh.bucket),
+                xml_escape(prefix),
+                xml_escape(q("key-marker").unwrap_or("")),
+                xml_escape(q("version-id-marker").unwrap_or("")),
+                listed.next.is_some()
+            ));
+            if let Some((k, v)) = listed.next.as_deref().and_then(parse_version_token) {
+                xml.push_str(&format!(
+                    "<NextKeyMarker>{}</NextKeyMarker><NextVersionIdMarker>{}</NextVersionIdMarker>",
+                    xml_escape(k),
+                    xml_escape(v)
+                ));
+            }
+            for v in listed.versions {
+                let tag = if v.delete_marker {
+                    "DeleteMarker"
+                } else {
+                    "Version"
+                };
+                let size = if v.delete_marker {
+                    String::new()
+                } else {
+                    let n = store
+                        .get_version(&v.key, &v.version_id)
+                        .map_or(0, |d| d.len());
+                    format!(
+                        "<ETag>\"x\"</ETag><Size>{n}</Size><StorageClass>STANDARD</StorageClass>"
+                    )
+                };
+                xml.push_str(&format!(
+                    "<{tag}><Key>{}</Key><VersionId>{}</VersionId><IsLatest>{}</IsLatest><LastModified>{}</LastModified>{size}</{tag}>",
+                    xml_escape(&v.key),
+                    xml_escape(&v.version_id),
+                    v.is_latest,
+                    iso8601(v.modified)
+                ));
+            }
+            xml.push_str("</ListVersionsResult>");
+            return (StatusCode::OK, [("content-type", "application/xml")], xml).into_response();
+        }
         if *method == Method::GET && q("list-type") == Some("2") {
             bump(sh, "list");
             let prefix = q("prefix").unwrap_or("");
@@ -425,6 +555,22 @@ async fn route(
         Method::PUT => {
             if let Some(src) = h("x-amz-copy-source") {
                 bump(sh, "copy");
+                // `…?versionId=v`: 키 안의 `?`는 `%3F`로 오므로 풀기 전에 나눈다.
+                let (src, version) = match src.split_once('?') {
+                    Some((path, q)) => match parse_query(q)
+                        .and_then(|q| q.into_iter().find(|(k, _)| k == "versionId"))
+                    {
+                        Some((_, v)) => (path, Some(v)),
+                        None => {
+                            return s3_error(
+                                StatusCode::BAD_REQUEST,
+                                "InvalidArgument",
+                                "copy source query",
+                            );
+                        }
+                    },
+                    None => (src, None),
+                };
                 let Some(src) = percent_decode(src) else {
                     return s3_error(StatusCode::BAD_REQUEST, "InvalidArgument", "copy source");
                 };
@@ -434,6 +580,25 @@ async fn route(
                 };
                 if b != sh.bucket {
                     return s3_error(StatusCode::NOT_FOUND, "NoSuchBucket", "no such bucket");
+                }
+                if let Some(v) = version {
+                    // 옛 버전을 같은 키(또는 다른 키)의 새 버전으로 — 되돌리기(계획 78 §4.2)
+                    let data = match store.get_version(k, &v) {
+                        Ok(d) => d,
+                        Err(_) => {
+                            return s3_error(
+                                StatusCode::NOT_FOUND,
+                                "NoSuchVersion",
+                                "The specified version does not exist.",
+                            );
+                        }
+                    };
+                    let _ = store.put(key, data).await;
+                    let xml = format!(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><CopyObjectResult><LastModified>{}</LastModified><ETag>\"x\"</ETag></CopyObjectResult>",
+                        iso8601(store.now())
+                    );
+                    return (StatusCode::OK, xml).into_response();
                 }
                 if k == key && h("x-amz-metadata-directive") != Some("REPLACE") {
                     return s3_error(
@@ -487,6 +652,16 @@ async fn route(
         }
         Method::GET => {
             bump(sh, "get");
+            if let Some(v) = q("versionId") {
+                return match store.get_version(key, v) {
+                    Ok(d) => (StatusCode::OK, d).into_response(),
+                    Err(_) => s3_error(
+                        StatusCode::NOT_FOUND,
+                        "NoSuchVersion",
+                        "The specified version does not exist.",
+                    ),
+                };
+            }
             match store.get(key).await {
                 Ok(d) => (StatusCode::OK, d).into_response(),
                 Err(_) => not_found(),
@@ -509,6 +684,13 @@ async fn route(
         }
         Method::DELETE => {
             bump(sh, "delete");
+            if q("versionId").is_some() {
+                return s3_error(
+                    StatusCode::NOT_IMPLEMENTED,
+                    "NotImplemented",
+                    "the fake S3 does not delete object versions",
+                );
+            }
             let _ = store.delete(key).await;
             StatusCode::NO_CONTENT.into_response()
         }

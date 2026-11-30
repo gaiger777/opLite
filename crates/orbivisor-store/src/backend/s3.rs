@@ -1,6 +1,8 @@
 //! S3 호환 객체 저장소 백엔드(설계 §7.7). hyper 1(HTTP/1.1, 연결을 `max_streams`개까지 다시 씀) + tokio-rustls(시스템
 //! 루트 또는 사용자 CA) + SigV4. 쓰는 연산은 여섯: `PutObject`·`GetObject`·`HeadObject`·`DeleteObject`·
-//! `ListObjectsV2`·`CopyObject`. 5xx·`SlowDown`·429·연결 오류·시간 넘김은 지수 대기(0.2초부터 30초까지)로 60초 동안
+//! `ListObjectsV2`·`CopyObject`. 버전 관리 버킷(계획 78 §4)에는 셋을 더 쓴다: `GetBucketVersioning`·
+//! `GetObjectLockConfiguration`(보호 상태)·`ListObjectVersions`(되돌리기 — 옛 버전은 `CopyObject ?versionId`로 되살리고
+//! `DeleteObjectVersion`은 쓰지 않는다). 5xx·`SlowDown`·429·연결 오류·시간 넘김은 지수 대기(0.2초부터 30초까지)로 60초 동안
 //! 다시 하고, 4xx는 곧바로 실패한다.
 
 use std::sync::{Arc, Mutex};
@@ -21,8 +23,14 @@ use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsConnector;
 
+use orbivisor_types::backup_store::{BucketVersioning, ObjectLockMode};
+use orbivisor_types::store_recover::ObjectVersion;
+
 use super::sigv4::{self, EMPTY_SHA256, SignInput};
-use super::{Backend, ListPage, ObjectInfo, ObjectMeta, StoreError, check_key, check_prefix};
+use super::{
+    Backend, BucketProtection, ListPage, ObjectInfo, ObjectMeta, StoreError, VersionPage,
+    check_key, check_prefix, parse_version_token, version_token,
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// 요청 하나(보내기·응답 받기)의 시간 제한 — 4 MiB 청크를 느린 회선으로도
@@ -407,8 +415,20 @@ impl S3Backend {
         }
     }
 
-    async fn copy(&self, from: &str, to: &str, replace_metadata: bool) -> Result<(), StoreError> {
-        let source = sigv4::uri_encode(&format!("/{}/{}{}", self.bucket, self.prefix, from), false);
+    /// `from`(버전 `version`이 있으면 그 버전)을 `to`로 복사한다.
+    async fn copy(
+        &self,
+        from: &str,
+        to: &str,
+        replace_metadata: bool,
+        version: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let mut source =
+            sigv4::uri_encode(&format!("/{}/{}{}", self.bucket, self.prefix, from), false);
+        if let Some(v) = version {
+            source.push_str("?versionId=");
+            source.push_str(&sigv4::uri_encode(v, true));
+        }
         let mut extra = vec![("x-amz-copy-source".to_string(), source)];
         if replace_metadata {
             extra.push((
@@ -479,6 +499,14 @@ fn error_text(r: &Reply) -> String {
             r.status.canonical_reason().unwrap_or("")
         ),
     }
+}
+
+fn child_node<'a, 'i>(
+    node: roxmltree::Node<'a, 'i>,
+    name: &str,
+) -> Option<roxmltree::Node<'a, 'i>> {
+    node.children()
+        .find(|n| n.is_element() && n.tag_name().name() == name)
 }
 
 fn child_text(node: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
@@ -756,14 +784,186 @@ impl Backend for S3Backend {
     async fn rename(&self, from: &str, to: &str) -> Result<(), StoreError> {
         check_key(from)?;
         check_key(to)?;
-        self.copy(from, to, false).await?;
+        self.copy(from, to, false, None).await?;
         self.delete(from).await
     }
 
     async fn touch(&self, key: &str) -> Result<(), StoreError> {
         check_key(key)?;
-        self.copy(key, key, true).await
+        self.copy(key, key, true, None).await
     }
+
+    async fn protection(&self) -> Result<Option<BucketProtection>, StoreError> {
+        let path = format!("{}/", self.endpoint.base_path);
+        let ask = |name: &str| [(name.to_string(), String::new())];
+        let r = self
+            .request(Method::GET, &path, &ask("versioning"), &[], Bytes::new())
+            .await?;
+        let versioning = match r.status {
+            s if s.is_success() => parse_versioning(&r.body)?,
+            StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => BucketVersioning::Unknown,
+            _ => return Err(self.fail("reading the bucket versioning failed", &r)),
+        };
+        let r = self
+            .request(Method::GET, &path, &ask("object-lock"), &[], Bytes::new())
+            .await?;
+        let (object_lock_mode, object_lock_days) = match r.status {
+            s if s.is_success() => parse_object_lock(&r.body)?,
+            StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => {
+                (Some(ObjectLockMode::Unknown), None)
+            }
+            // 객체 잠금이 없는 버킷(`ObjectLockConfigurationNotFoundError`)·객체 잠금을 모르는 구현
+            StatusCode::NOT_FOUND | StatusCode::NOT_IMPLEMENTED => (None, None),
+            _ => return Err(self.fail("reading the bucket object lock failed", &r)),
+        };
+        Ok(Some(BucketProtection {
+            versioning,
+            object_lock_mode,
+            object_lock_days,
+        }))
+    }
+
+    async fn list_versions(
+        &self,
+        prefix: &str,
+        token: Option<String>,
+    ) -> Result<VersionPage, StoreError> {
+        check_prefix(prefix)?;
+        let mut query = vec![
+            ("versions".to_string(), String::new()),
+            ("max-keys".to_string(), LIST_KEYS.to_string()),
+            ("prefix".to_string(), format!("{}{prefix}", self.prefix)),
+        ];
+        if let Some((key, version)) = token.as_deref().and_then(parse_version_token) {
+            query.push(("key-marker".to_string(), key.to_string()));
+            if !version.is_empty() {
+                query.push(("version-id-marker".to_string(), version.to_string()));
+            }
+        }
+        let path = format!("{}/", self.endpoint.base_path);
+        let r = self
+            .request(Method::GET, &path, &query, &[], Bytes::new())
+            .await?;
+        if !r.status.is_success() {
+            return Err(self.fail("listing object versions failed", &r));
+        }
+        let xml = std::str::from_utf8(&r.body)
+            .map_err(|_| StoreError::Rejected("invalid version list response".into()))?;
+        let (versions, next) = parse_versions(xml)?;
+        let versions = versions
+            .into_iter()
+            .filter_map(|mut v| {
+                v.key = v.key.strip_prefix(&self.prefix)?.to_string();
+                Some(v)
+            })
+            .collect();
+        // 다음 쪽 토큰은 버킷 안 키(접두사 포함) 그대로 — 다음 요청의 `key-marker`다.
+        let next = next.map(|(k, v)| version_token(&k, &v));
+        Ok(VersionPage { versions, next })
+    }
+
+    async fn copy_version(&self, key: &str, version_id: &str) -> Result<(), StoreError> {
+        check_key(key)?;
+        if version_id.is_empty() {
+            return Err(StoreError::Invalid("an empty version id".into()));
+        }
+        self.copy(key, key, false, Some(version_id)).await
+    }
+}
+
+/// `GetBucketVersioning` 응답(`Status`가 없으면 켠 적이 없다)
+pub fn parse_versioning(body: &[u8]) -> Result<BucketVersioning, StoreError> {
+    let bad = || StoreError::Rejected("invalid bucket versioning response".into());
+    let s = std::str::from_utf8(body).map_err(|_| bad())?;
+    if s.trim().is_empty() {
+        return Ok(BucketVersioning::Disabled);
+    }
+    let doc = roxmltree::Document::parse(s).map_err(|_| bad())?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "VersioningConfiguration" {
+        return Err(bad());
+    }
+    Ok(match child_text(root, "Status").as_deref() {
+        Some("Enabled") => BucketVersioning::Enabled,
+        Some("Suspended") => BucketVersioning::Suspended,
+        _ => BucketVersioning::Disabled,
+    })
+}
+
+/// `GetObjectLockConfiguration` 응답: 기본 보존의 모드와 날 수(`Years`는 365일로). 객체 잠금을 켰어도 기본 보존이
+/// 없으면 둘 다 없다.
+pub fn parse_object_lock(body: &[u8]) -> Result<(Option<ObjectLockMode>, Option<u32>), StoreError> {
+    let bad = || StoreError::Rejected("invalid object lock response".into());
+    let doc = std::str::from_utf8(body)
+        .ok()
+        .and_then(|s| roxmltree::Document::parse(s).ok())
+        .ok_or_else(bad)?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "ObjectLockConfiguration" {
+        return Err(bad());
+    }
+    if child_text(root, "ObjectLockEnabled").as_deref() != Some("Enabled") {
+        return Ok((None, None));
+    }
+    let Some(retention) = child_node(root, "Rule").and_then(|r| child_node(r, "DefaultRetention"))
+    else {
+        return Ok((None, None));
+    };
+    let mode = match child_text(retention, "Mode").as_deref() {
+        Some("COMPLIANCE") => Some(ObjectLockMode::Compliance),
+        Some("GOVERNANCE") => Some(ObjectLockMode::Governance),
+        _ => None,
+    };
+    let num = |name: &str| child_text(retention, name).and_then(|d| d.trim().parse::<u32>().ok());
+    let days = num("Days").or_else(|| num("Years").map(|y| y.saturating_mul(365)));
+    Ok((mode, mode.and(days)))
+}
+
+/// `ListObjectVersions` 응답: (버전·지우기 표식 — 응답 차례 그대로, 키는 버킷 안 이름, 다음 쪽의 (키, 버전 id))
+#[allow(clippy::type_complexity)]
+pub fn parse_versions(
+    xml: &str,
+) -> Result<(Vec<ObjectVersion>, Option<(String, String)>), StoreError> {
+    let bad = |m: &str| StoreError::Rejected(format!("invalid version list response: {m}"));
+    let doc = roxmltree::Document::parse(xml).map_err(|e| bad(&e.to_string()))?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "ListVersionsResult" {
+        return Err(bad("not a ListVersionsResult"));
+    }
+    let mut out = Vec::new();
+    for c in root.children().filter(|n| n.is_element()) {
+        let delete_marker = match c.tag_name().name() {
+            "Version" => false,
+            "DeleteMarker" => true,
+            _ => continue,
+        };
+        let key = child_text(c, "Key").ok_or_else(|| bad("an entry without a key"))?;
+        let version_id = child_text(c, "VersionId")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "null".to_string());
+        // 읽지 못한 시각은 "아주 뒤"로 본다: 되돌리기가 그 버전을 그 시점의 것으로 고르지 않는다.
+        let modified = child_text(c, "LastModified")
+            .and_then(|s| parse_iso8601(&s))
+            .unwrap_or(u64::MAX);
+        out.push(ObjectVersion {
+            key,
+            version_id,
+            modified,
+            is_latest: child_text(c, "IsLatest").is_some_and(|s| s == "true"),
+            delete_marker,
+        });
+    }
+    let truncated = child_text(root, "IsTruncated").is_some_and(|s| s == "true");
+    let next = if truncated {
+        let key = child_text(root, "NextKeyMarker")
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| bad("truncated without NextKeyMarker"))?;
+        let version = child_text(root, "NextVersionIdMarker").unwrap_or_default();
+        Some((key, version))
+    } else {
+        None
+    };
+    Ok((out, next))
 }
 
 #[cfg(test)]
@@ -847,6 +1047,106 @@ mod tests {
             parse_list("<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn version_xml() {
+        // S3 API 참고서 ListObjectVersions 예의 꼴
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListVersionsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Name>bk</Name><Prefix>orbi/</Prefix><KeyMarker></KeyMarker><VersionIdMarker></VersionIdMarker><MaxKeys>3</MaxKeys>
+  <IsTruncated>true</IsTruncated><NextKeyMarker>orbi/b</NextKeyMarker><NextVersionIdMarker>3/L4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY</NextVersionIdMarker>
+  <DeleteMarker><Key>orbi/a</Key><VersionId>d1</VersionId><IsLatest>true</IsLatest><LastModified>2009-10-12T17:50:30.000Z</LastModified><Owner><ID>x</ID></Owner></DeleteMarker>
+  <Version><Key>orbi/a</Key><VersionId>v1</VersionId><IsLatest>false</IsLatest><LastModified>2009-10-10T17:50:30.000Z</LastModified><ETag>"e"</ETag><Size>4</Size></Version>
+  <Version><Key>orbi/b</Key><VersionId>null</VersionId><IsLatest>true</IsLatest><LastModified>bad</LastModified><Size>1</Size></Version>
+</ListVersionsResult>"#;
+        let (vs, next) = parse_versions(xml).unwrap();
+        assert_eq!(vs.len(), 3);
+        assert_eq!(
+            vs[0],
+            ObjectVersion {
+                key: "orbi/a".into(),
+                version_id: "d1".into(),
+                modified: 1_255_369_830,
+                is_latest: true,
+                delete_marker: true,
+            }
+        );
+        assert!(!vs[1].delete_marker && !vs[1].is_latest);
+        // 읽지 못한 시각은 "아주 뒤"(그 시점의 버전으로 고르지 않음)
+        assert_eq!(
+            (vs[2].version_id.as_str(), vs[2].modified),
+            ("null", u64::MAX)
+        );
+        assert_eq!(
+            next,
+            Some(("orbi/b".into(), "3/L4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY".into()))
+        );
+        let (vs, next) = parse_versions(
+            "<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>",
+        )
+        .unwrap();
+        assert!(vs.is_empty() && next.is_none());
+        assert!(parse_versions("<ListBucketResult/>").is_err());
+        assert!(
+            parse_versions(
+                "<ListVersionsResult><IsTruncated>true</IsTruncated></ListVersionsResult>"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn protection_xml() {
+        assert_eq!(parse_versioning(b"").unwrap(), BucketVersioning::Disabled);
+        assert_eq!(
+            parse_versioning(
+                b"<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"/>"
+            )
+            .unwrap(),
+            BucketVersioning::Disabled
+        );
+        assert_eq!(
+            parse_versioning(
+                b"<VersioningConfiguration><Status>Enabled</Status><MfaDelete>Disabled</MfaDelete></VersioningConfiguration>"
+            )
+            .unwrap(),
+            BucketVersioning::Enabled
+        );
+        assert_eq!(
+            parse_versioning(
+                b"<VersioningConfiguration><Status>Suspended</Status></VersioningConfiguration>"
+            )
+            .unwrap(),
+            BucketVersioning::Suspended
+        );
+        assert!(parse_versioning(b"<Error/>").is_err());
+        let lock = |rule: &str| {
+            parse_object_lock(
+                format!("<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled>{rule}</ObjectLockConfiguration>")
+                    .as_bytes(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            lock(
+                "<Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>30</Days></DefaultRetention></Rule>"
+            ),
+            (Some(ObjectLockMode::Compliance), Some(30))
+        );
+        assert_eq!(
+            lock(
+                "<Rule><DefaultRetention><Mode>GOVERNANCE</Mode><Years>2</Years></DefaultRetention></Rule>"
+            ),
+            (Some(ObjectLockMode::Governance), Some(730))
+        );
+        // 객체 잠금은 켰지만 기본 보존이 없음
+        assert_eq!(lock(""), (None, None));
+        assert_eq!(
+            parse_object_lock(b"<ObjectLockConfiguration/>").unwrap(),
+            (None, None)
+        );
+        assert!(parse_object_lock(b"not xml").is_err());
     }
 
     #[test]
