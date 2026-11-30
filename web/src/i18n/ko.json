@@ -4955,7 +4955,7 @@
     "big": "그림이 큽니다. 네트워크 폴더를 고르거나 VM을 감추면 읽기 쉽습니다.",
     "hidden_one": "볼 수 없는 것 {{count}}개는 빠져 있습니다.",
     "hidden_other": "볼 수 없는 것 {{count}}개는 빠져 있습니다.",
-    "keys": "화살표 키로 옮겨 다니고 Enter로 엽니다. 끌어서 그림을 옮기고, Ctrl + 휠이나 두 손가락으로 확대합니다.",
+    "keys": "화살표 키로 옮겨 다니고 Enter로 엽니다. 가리키면 바깥까지 이어진 길이 밝아집니다. \"더 보기\" 카드는 그 네트워크를 펼칩니다.",
     "pictureLabel": "네트워크 토폴로지",
     "listLabel": "네트워크 토폴로지 목록",
     "zoomIn": "확대",
@@ -4972,15 +4972,15 @@
       "failed": "실패",
       "lb": "부하 분산기",
       "fip": "유동 IP",
-      "warning": "살펴볼 것"
+      "warning": "살펴볼 것",
+      "busy": "바뀌는 중(켜는·끄는·옮기는 중)",
+      "noLink": "점선: 링크 없음(꺼진 VM)"
     },
     "empty": {
       "title": "네트워크가 없습니다",
       "description": "네트워크를 만들면 VM·라우터와 어떻게 이어졌는지 여기에 그려집니다.",
       "create": "네트워크 만들기"
     },
-    "moreTitle_one": "{{network}}의 VM {{count}}개 더",
-    "moreTitle_other": "{{network}}의 VM {{count}}개 더",
     "providers": "물리 네트워크",
     "unrouted": "라우터 없는 SDN 네트워크",
     "simple": "단순 네트워크",
@@ -5009,14 +5009,48 @@
       "router_one": "라우터 {{name}}, 인터페이스 {{count}}개, {{gateway}}",
       "router_other": "라우터 {{name}}, 인터페이스 {{count}}개, {{gateway}}",
       "vm": "VM {{name}}, {{power}}, {{ips}}",
-      "more_one": "{{network}}의 VM {{count}}개 더",
-      "more_other": "{{network}}의 VM {{count}}개 더",
+      "more_one": "{{network}}의 VM {{count}}대 더 보기",
+      "more_other": "{{network}}의 VM {{count}}대 더 보기",
       "lb": "부하 분산기 {{name}}, VIP {{vip}}, 멤버 {{total}}개 중 {{online}}개 살아 있음",
-      "fip": "유동 IP {{address}}, {{state}}, 대상 {{vm}}",
-      "vip": "부하 분산기 {{name}}의 바깥 VIP {{address}}"
+      "fold": "{{network}}의 VM 접기"
     },
     "nicless_one": "볼 수 없는 네트워크에만 있는 VM {{count}}대는 그리지 않습니다.",
-    "nicless_other": "볼 수 없는 네트워크에만 있는 VM {{count}}대는 그리지 않습니다."
+    "nicless_other": "볼 수 없는 네트워크에만 있는 VM {{count}}대는 그리지 않습니다.",
+    "search": "찾기",
+    "searchPlaceholder": "VM·IP·네트워크·CIDR·라우터",
+    "networkFilter": "네트워크",
+    "allNetworks": "모든 네트워크",
+    "nodeFilter": "노드",
+    "allNodes": "모든 노드",
+    "stateFilter": "VM 상태",
+    "allStates": "모든 상태",
+    "state": {
+      "running": "켜짐",
+      "stopped": "꺼짐",
+      "failed": "실패",
+      "busy": "바뀌는 중"
+    },
+    "noMatch": "찾는 말이나 거르기에 맞는 것이 없습니다.",
+    "caption": {
+      "outside": "바깥 연결(업링크)",
+      "routers": "라우터",
+      "unrouted": "라우터 없는 SDN 네트워크",
+      "simple": "단순 네트워크(호스트 브리지)"
+    },
+    "v": {
+      "nat": "NAT {{ip}}",
+      "fips_one": "유동 IP {{count}}개",
+      "fips_other": "유동 IP {{count}}개",
+      "lbs_one": "부하 분산기 {{count}}개",
+      "lbs_other": "부하 분산기 {{count}}개",
+      "nics": "NIC {{count}}개",
+      "more_one": "VM {{count}}대 더 보기",
+      "more_other": "VM {{count}}대 더 보기",
+      "fold": "접기",
+      "hostBridge": "호스트 브리지 업링크",
+      "vip": "VIP {{vip}}",
+      "members": "{{total}}개 중 {{online}}개 살아 있음"
+    }
   },
   "migration": {
     "title": "{{name}}을(를) SDN으로 옮기기",

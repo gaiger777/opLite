@@ -4955,7 +4955,7 @@
     "big": "This is a large picture. Pick a network folder or hide VMs to make it easier to read.",
     "hidden_one": "{{count}} item you can't see is left out.",
     "hidden_other": "{{count}} items you can't see are left out.",
-    "keys": "Arrow keys move between items, Enter opens one. Drag to move the picture, Ctrl + wheel or two fingers to zoom.",
+    "keys": "Arrow keys move between items, Enter opens one. Pointing at an item lights up its path to the outside. \"More\" cards unfold a network.",
     "pictureLabel": "Network topology",
     "listLabel": "Network topology as a list",
     "zoomIn": "Zoom in",
@@ -4972,15 +4972,15 @@
       "failed": "Failed",
       "lb": "Load balancer",
       "fip": "Floating IP",
-      "warning": "Needs attention"
+      "warning": "Needs attention",
+      "busy": "Changing (starting, stopping, moving)",
+      "noLink": "Dashed: no link (VM off)"
     },
     "empty": {
       "title": "No networks",
       "description": "Create a network and this page draws how it connects to VMs and routers.",
       "create": "Create a network"
     },
-    "moreTitle_one": "{{count}} more VM on {{network}}",
-    "moreTitle_other": "{{count}} more VMs on {{network}}",
     "providers": "Physical networks",
     "unrouted": "SDN networks without a router",
     "simple": "Simple networks",
@@ -5009,14 +5009,48 @@
       "router_one": "Router {{name}}, {{count}} interface, {{gateway}}",
       "router_other": "Router {{name}}, {{count}} interfaces, {{gateway}}",
       "vm": "VM {{name}}, {{power}}, {{ips}}",
-      "more_one": "{{count}} more VM on {{network}}",
-      "more_other": "{{count}} more VMs on {{network}}",
+      "more_one": "Show {{count}} more VM on {{network}}",
+      "more_other": "Show {{count}} more VMs on {{network}}",
       "lb": "Load balancer {{name}}, VIP {{vip}}, {{online}} of {{total}} members up",
-      "fip": "Floating IP {{address}}, {{state}}, to {{vm}}",
-      "vip": "External VIP {{address}} of load balancer {{name}}"
+      "fold": "Fold the VMs on {{network}}"
     },
     "nicless_one": "{{count}} VM is only on networks you can't see and is not drawn.",
-    "nicless_other": "{{count}} VMs are only on networks you can't see and are not drawn."
+    "nicless_other": "{{count}} VMs are only on networks you can't see and are not drawn.",
+    "search": "Find",
+    "searchPlaceholder": "VM, IP, network, CIDR, router",
+    "networkFilter": "Network",
+    "allNetworks": "All networks",
+    "nodeFilter": "Node",
+    "allNodes": "All nodes",
+    "stateFilter": "VM state",
+    "allStates": "All states",
+    "state": {
+      "running": "Running",
+      "stopped": "Stopped",
+      "failed": "Failed",
+      "busy": "Changing"
+    },
+    "noMatch": "Nothing matches the search or filters.",
+    "caption": {
+      "outside": "Outside connections (uplinks)",
+      "routers": "Routers",
+      "unrouted": "SDN networks without a router",
+      "simple": "Simple networks (host bridge)"
+    },
+    "v": {
+      "nat": "NAT {{ip}}",
+      "fips_one": "{{count}} floating IP",
+      "fips_other": "{{count}} floating IPs",
+      "lbs_one": "{{count}} load balancer",
+      "lbs_other": "{{count}} load balancers",
+      "nics": "{{count}} NICs",
+      "more_one": "{{count}} more VM",
+      "more_other": "{{count}} more VMs",
+      "fold": "Fold",
+      "hostBridge": "host bridge uplink",
+      "vip": "VIP {{vip}}",
+      "members": "{{online}}/{{total}} up"
+    }
   },
   "migration": {
     "title": "Migrate {{name}} to SDN",
