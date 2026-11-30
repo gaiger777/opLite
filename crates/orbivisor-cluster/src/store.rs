@@ -112,6 +112,16 @@ impl Store {
         Self::init(Database::create(path)?)
     }
 
+    /// [`Store::open`]과 같되 redb 페이지 캐시를 `cache_bytes`로 둔다(redb 기본 1 GiB — 읽고 쓴 페이지가 파일 크기만큼
+    /// 메모리에 남는다, 계획 79 리뷰 1).
+    pub fn open_with_cache(path: &Path, cache_bytes: usize) -> Result<Self, StoreError> {
+        Self::init(
+            Database::builder()
+                .set_cache_size(cache_bytes)
+                .create(path)?,
+        )
+    }
+
     /// 메모리에만 두는 저장소(fsync 없음, 닫으면 사라짐). 시험용이다: 규모 시험이 한 디스크에 노드 수백 개의
     /// fsync가 몰리지 않게 모든 노드(투표 멤버도)에 쓴다(실제 노드는 디스크가 따로다).
     pub fn open_in_memory() -> Result<Self, StoreError> {

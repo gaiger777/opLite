@@ -90,6 +90,7 @@ address = "10.0.0.11"
 # [runtime]
 # api_threads = 4           # API 실행기의 작업자 수(기본: CPU 수의 절반, 최소 2)
 # work_threads = 4          # VM·작업 실행기의 작업자 수(기본: CPU 수의 절반, 최소 2)
+# store_cache_mib = 64      # 클러스터 저장소 페이지 캐시(기본: 물리 메모리의 1/64, 32~256 MiB)
 TOML
 sudo orbivisord --config /etc/orbivisor/orbivisord.toml &
 sudo orbivisorctl cluster init --name prod

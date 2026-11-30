@@ -1307,9 +1307,20 @@ pub struct RuntimeSection {
     pub api_threads: Option<usize>,
     /// reconciler·Task 실행기·스케줄러 등의 실행기의 작업자 스레드 수. 기본은 CPU 수의 절반(최소 2)이다.
     pub work_threads: Option<usize>,
+    /// 클러스터 저장소(`cluster.redb`) 페이지 캐시(MiB). 기본은 물리 메모리의 1/64를 32~256 MiB로 자른 값이다(redb 기본
+    /// 1 GiB는 파일이 자라는 만큼 RSS를 쥔다 — 계획 79 리뷰 1). 캐시가 작으면 큰 목록 읽기가 디스크(페이지 캐시)를 더 읽는다.
+    pub store_cache_mib: Option<u64>,
 }
 
 impl RuntimeSection {
+    /// 클러스터 저장소 페이지 캐시(바이트)
+    pub fn store_cache_bytes(&self) -> usize {
+        let mib = self
+            .store_cache_mib
+            .unwrap_or_else(|| default_store_cache_mib(crate::host::memory_mib()));
+        usize::try_from(mib.max(1) << 20).unwrap_or(usize::MAX)
+    }
+
     pub fn api_threads(&self) -> usize {
         self.api_threads.unwrap_or_else(default_runtime_threads)
     }
@@ -1317,6 +1328,11 @@ impl RuntimeSection {
     pub fn work_threads(&self) -> usize {
         self.work_threads.unwrap_or_else(default_runtime_threads)
     }
+}
+
+/// 물리 메모리 `memory_mib`의 1/64를 32~256 MiB로 자른 값(모르면 0 → 32)
+fn default_store_cache_mib(memory_mib: u64) -> u64 {
+    (memory_mib / 64).clamp(32, 256)
 }
 
 /// CPU 수의 절반, 최소 2
@@ -1388,8 +1404,9 @@ pub struct TestSection {
     #[cfg(feature = "qemu-it")]
     #[serde(default)]
     pub vmware_sync_secs: Option<u64>,
-    /// QEMU 대신 가짜 하이퍼바이저(`MockHypervisor`)로 VM을 켜고 끈다(계획 79 장시간 측정 — QEMU 없이 VM 생애를 되풀이).
-    #[cfg(feature = "soak-it")]
+    /// QEMU 대신 가짜 하이퍼바이저(`MockHypervisor`)로 VM을 켜고 끈다(계획 79 장시간 측정 — QEMU 없이 VM 생애를 되풀이,
+    /// 장애 주입 — 펜싱 경로가 살아 있게 HA VM을 켜 둠).
+    #[cfg(feature = "chaos-it")]
     #[serde(default)]
     pub fake_hypervisor: bool,
     /// 끝난 Task를 개수 기준으로 지우기 전 유예(초, 기본 600). 장시간 측정이 Task 수가 고르게 된 뒤를 짧은 창에서 본다.
@@ -2736,6 +2753,20 @@ mod tests {
         );
     }
 
+    /// 클러스터 저장소 캐시: 기본은 물리 메모리의 1/64를 32~256 MiB로 자른 값, 설정으로 바꾼다(계획 79 리뷰 1).
+    #[test]
+    fn store_cache_defaults_to_a_slice_of_the_memory() {
+        assert_eq!(default_store_cache_mib(0), 32);
+        assert_eq!(default_store_cache_mib(4 << 10), 64);
+        assert_eq!(default_store_cache_mib(64 << 10), 256);
+        assert_eq!(default_store_cache_mib(1 << 20), 256);
+        let c = parse("name = \"n\"\naddress = \"h\"\n[runtime]\nstore_cache_mib = 48");
+        assert_eq!(c.runtime.store_cache_bytes(), 48 << 20);
+        let c = parse("name = \"n\"\naddress = \"h\"");
+        let mib = c.runtime.store_cache_bytes() >> 20;
+        assert!((32..=256).contains(&mib), "{mib}");
+    }
+
     #[test]
     fn api_tls_files_go_together() {
         let c = parse("name = \"n\"\naddress = \"h\"");
@@ -3000,18 +3031,18 @@ mod tests {
         assert!(parsed.is_err());
     }
 
-    /// `[test] fake_hypervisor`는 `soak-it` 빌드에만 있고 기본은 꺼짐이다(계획 79).
+    /// `[test] fake_hypervisor`는 `chaos-it`(`soak-it`) 빌드에만 있고 기본은 꺼짐이다(계획 79).
     #[test]
-    fn the_test_section_fakes_the_hypervisor_only_in_soak_builds() {
+    fn the_test_section_fakes_the_hypervisor_only_in_chaos_builds() {
         let parsed = toml::from_str::<Config>(
             "name = \"n\"\naddress = \"h\"\n[test]\nfake_hypervisor = true",
         );
-        #[cfg(feature = "soak-it")]
+        #[cfg(feature = "chaos-it")]
         {
             assert!(parsed.unwrap().test.fake_hypervisor);
             assert!(!parse("name = \"n\"\naddress = \"h\"").test.fake_hypervisor);
         }
-        #[cfg(not(feature = "soak-it"))]
+        #[cfg(not(feature = "chaos-it"))]
         assert!(parsed.is_err());
     }
 

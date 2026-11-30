@@ -66,6 +66,8 @@ pub struct ClusterConfig {
     /// 우선 링크가 아닌 동안 우선 링크를 다시 시도하는 간격(memnet이 쓴다, 기본 [`LINK_RETRY`]). 시험용이다.
     #[doc(hidden)]
     pub link_retry: Duration,
+    /// 저장소(redb) 페이지 캐시 바이트. None이면 redb 기본(1 GiB)이다.
+    pub store_cache_bytes: Option<usize>,
 }
 
 impl ClusterConfig {
@@ -78,6 +80,7 @@ impl ClusterConfig {
             in_memory: false,
             follow_seed: BTreeMap::new(),
             link_retry: LINK_RETRY,
+            store_cache_bytes: None,
         }
     }
 }
@@ -1635,7 +1638,11 @@ fn open_store(config: &ClusterConfig) -> Result<Store, ClusterError> {
         Ok(Store::open_in_memory()?)
     } else {
         std::fs::create_dir_all(&config.data_dir)?;
-        Ok(Store::open(&config.data_dir.join(DB_FILE))?)
+        let path = config.data_dir.join(DB_FILE);
+        Ok(match config.store_cache_bytes {
+            Some(bytes) => Store::open_with_cache(&path, bytes)?,
+            None => Store::open(&path)?,
+        })
     }
 }
 

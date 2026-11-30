@@ -620,6 +620,38 @@ struct MockState {
     cpu_catalog: Option<Result<CpuProbe, String>>,
     /// `cpu_catalog` 호출 수
     cpu_probes: usize,
+    /// 호출 기록(`launches`·`stop_requests` 따위 — 시험이 단언에 쓰는 목록)을 VM을 켤 때마다 비운다(오래 도는 시험
+    /// 빌드 데몬이 쓴다 — [`MockHypervisor::without_call_records`])
+    forget_calls: bool,
+}
+
+impl MockState {
+    /// 늘기만 하는 호출 기록을 비운다. VM마다의 상태(스냅샷·디스크 형식·비트맵 등)는 그대로다. 빈 스냅샷 목록은 지운다.
+    fn clear_calls(&mut self) {
+        self.launches.clear();
+        self.launch_specs.clear();
+        self.live_launches.clear();
+        self.incoming_specs.clear();
+        self.pauses.clear();
+        self.migrations.clear();
+        self.incrementals.clear();
+        self.fleece_calls.clear();
+        self.restore_launches.clear();
+        self.pivots.clear();
+        self.leftover_clears.clear();
+        self.mirror_calls.clear();
+        self.switchovers.clear();
+        self.guest_pings.clear();
+        self.guest_info_calls.clear();
+        self.password_sets.clear();
+        self.hotplug_calls.clear();
+        self.repins.clear();
+        self.replications.clear();
+        self.catch_ups.clear();
+        self.stop_requests.clear();
+        self.quiesce_calls.clear();
+        self.snapshots.retain(|_, tags| !tags.is_empty());
+    }
 }
 
 impl Default for MockHypervisor {
@@ -646,6 +678,14 @@ impl Default for MockHypervisor {
 }
 
 impl MockHypervisor {
+    /// 호출 기록이 끝없이 자라지 않는 가짜 하이퍼바이저(VM을 켤 때마다 기록을 비운다). 시험 빌드 orbivisord(`[test]
+    /// fake_hypervisor`)가 장시간 측정에서 쓴다 — 기록은 단언에 쓰이지 않고 RSS 기울기에 잡음만 더한다.
+    pub fn without_call_records() -> Self {
+        let hv = Self::default();
+        hv.state.lock().unwrap().forget_calls = true;
+        hv
+    }
+
     /// 다음 `start` 한 번을 이 오류로 실패시킨다. 이미 실행 중인 VM에 대한 `start`에는 쓰이지 않는다.
     pub fn fail_next_start(&self, err: DriverError) {
         self.state.lock().unwrap().fail_next_start = Some(err);
@@ -1635,6 +1675,9 @@ impl Hypervisor for MockHypervisor {
                     return Err(DriverError::Timeout("reattach to running QEMU"));
                 }
                 return Ok(());
+            }
+            if st.forget_calls {
+                st.clear_calls();
             }
             st.launches.push((vm.id, restore.map(str::to_string)));
             st.launch_specs.push(vm.clone());

@@ -407,6 +407,7 @@ impl Member {
         let mut cluster_config = ClusterConfig::new(id, cluster_dir(config));
         cluster_config.raft = raft_config(config.witness);
         cluster_config.write_timeout = WRITE_TIMEOUT;
+        cluster_config.store_cache_bytes = Some(config.runtime.store_cache_bytes());
         let network = GrpcNetwork::new(peers.clone());
         // 저장소에 적힌 모드로 연다: 관찰 노드로 내려간 노드는 Raft 없이 투표 멤버 하나를 따른다(설계 §6).
         let cluster = Arc::new(
@@ -489,13 +490,13 @@ impl Member {
         let firewall = FirewallRules::new(cluster.clone(), config, &host, tag.clone());
         let gate = firewall.clone().map(|f| f as Arc<dyn FirewallGate>);
         // 살아 있는 VM에 다시 붙으며 띄우는 QMP·모니터 작업이 `work`에 생긴다.
-        #[cfg(feature = "soak-it")]
+        #[cfg(feature = "chaos-it")]
         let fake_hypervisor = config.test.fake_hypervisor;
-        #[cfg(not(feature = "soak-it"))]
+        #[cfg(not(feature = "chaos-it"))]
         let fake_hypervisor = false;
         let hv: Arc<dyn Hypervisor> = if fake_hypervisor {
             tracing::warn!("test hook: using the fake hypervisor instead of QEMU");
-            Arc::new(orbivisor_driver::MockHypervisor::default())
+            Arc::new(orbivisor_driver::MockHypervisor::without_call_records())
         } else {
             match run_on(&rt.work, QemuHypervisor::new(host.qemu_config(config))).await {
                 Ok(hv) => Arc::new(hv),

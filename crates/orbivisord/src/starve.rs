@@ -87,11 +87,28 @@ async fn raft() -> Result<axum::Json<Value>, StatusCode> {
         .iter()
         .map(|(id, at)| (id.0, now.saturating_duration_since(*at).as_millis()))
         .collect();
+    // Raft 로그 창(계획 79 리뷰 1 — 장시간 측정이 RSS와 함께 적는다): 마지막 로그·적용·스냅샷·지운 곳의 인덱스
+    let (last_log, applied, snapshot, purged) = cluster
+        .raft()
+        .map(|r| {
+            let m = r.metrics().borrow().clone();
+            (
+                m.last_log_index,
+                m.last_applied.map(|l| l.index),
+                m.snapshot.map(|l| l.index),
+                m.purged.map(|l| l.index),
+            )
+        })
+        .unwrap_or_default();
     Ok(axum::Json(json!({
         "node": cluster.id().0,
         "leader": cluster.members().leader.map(|id| id.0),
         "term": leases.term,
         "lease_age_ms": ages,
+        "last_log_index": last_log,
+        "last_applied_index": applied,
+        "snapshot_index": snapshot,
+        "purged_index": purged,
     })))
 }
 
