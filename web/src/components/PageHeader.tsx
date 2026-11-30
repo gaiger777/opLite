@@ -25,7 +25,7 @@ function useIntroClosed(help: string | undefined) {
 }
 
 /**
- * 화면 머리: 제목(h1, 20px)과 오른쪽 동작 한 줄, 밑에 짧은 설명. 영역 탭·이동 경로는 셸이 그리므로 화면은
+ * 화면 머리: 제목(h1, 22px — 계획 80)과 오른쪽 동작 한 줄, 밑에 짧은 설명. 영역 탭·이동 경로는 셸이 그리므로 화면은
  * 이것만 둔다(설계 §6·§8.2 5). `help`(화면 이름)를 주면 제목 옆 ⓘ가 "이 화면은?" 도움말(`helpInfo.<help>.page`)을
  * 열고, `intro`는 처음에 펼친 소개 한 단락이다 — 접으면 기억한다(계획 77-4).
  */
@@ -52,7 +52,7 @@ export function PageHeader({
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <h1 id={id} className="text-xl font-semibold">
+          <h1 id={id} className="text-[22px] leading-tight font-[650] tracking-[-0.015em]">
             {title}
           </h1>
           {help && (
@@ -69,7 +69,7 @@ export function PageHeader({
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
-      {description && <p className="text-sm text-muted-foreground">{description}</p>}
+      {description && <p className="text-[13.5px] text-muted-foreground">{description}</p>}
       {intro && !closed && (
         <div
           data-page-intro

@@ -58,7 +58,9 @@ export function ResourceHeader({
     <div className="flex flex-col gap-(--gap)">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="text-xl font-semibold break-all">{title}</h1>
+          <h1 className="text-[22px] leading-tight font-[650] tracking-[-0.015em] break-all">
+            {title}
+          </h1>
           {pin && <PinButton resource={pin} />}
           {status}
           {/* 긴 폴더 경로가 휴대폰에서 가로로 넘치지 않게 줄을 바꾼다(리뷰 2). */}
