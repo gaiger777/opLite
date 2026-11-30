@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Lock, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -7,6 +7,7 @@ import { api, ApiError, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { StoragePool } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
+import { MAX_LOCK_DAYS, policyDaysError } from "@/backups/locks";
 import { usePermissions } from "@/auth/usePermissions";
 import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
 import { PermissionsButton, PermissionsSheet } from "@/permissions/PermissionsSheet";
@@ -73,6 +74,8 @@ export function PoolsPage() {
   const delegates = (pool: StoragePool) =>
     perms.has("permission.modify", objectTarget("storage-pool", pool));
   const [sharingPerms, setSharingPerms] = useState<StoragePool | null>(null);
+  // 백업 잠금 정책을 바꿀 백업 풀(계획 78)
+  const [locking, setLocking] = useState<StoragePool | null>(null);
   useCreateParam(() => setCreating(true), create);
   const state = useTableState("pools");
 
@@ -189,6 +192,30 @@ export function PoolsPage() {
             {writes(pool) && held !== undefined && held > 0 && (
               <div className="text-xs text-muted-foreground">
                 {t("pools.holdsBackups", { count: held })}
+              </div>
+            )}
+            {/* 백업 잠금 정책(계획 78): 이 풀의 백업은 만든 뒤 이 날 수 동안 누구도 지우지 못한다. */}
+            {pool.spec.backups && (
+              <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                {pool.spec.backup_lock_days ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Lock aria-hidden className="size-3" />
+                    {t("pools.lockDays", { count: pool.spec.backup_lock_days })}
+                  </span>
+                ) : (
+                  t("pools.lockOff")
+                )}
+                {writes(pool) && (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0 text-xs"
+                    aria-label={t("pools.lockEditNamed", { name: pool.name })}
+                    onClick={() => setLocking(pool)}
+                  >
+                    {t("pools.lockEdit")}
+                  </Button>
+                )}
               </div>
             )}
           </>
@@ -324,6 +351,7 @@ export function PoolsPage() {
         keys
       />
       {creating && <CreatePoolDialog onClose={() => setCreating(false)} />}
+      {locking && <PoolLockDialog pool={locking} onClose={() => setLocking(null)} />}
       {sharingPerms && (
         <PermissionsSheet
           target={objectTarget("storage-pool", sharingPerms)}
@@ -382,6 +410,68 @@ export function PoolsPage() {
         }}
       />
     </div>
+  );
+}
+
+/**
+ * 백업 풀의 잠금 정책 날 수(계획 78 `backup_lock_days`): 비면 끔. 정책은 늘리기·켜기만 되므로(서버 409
+ * `lock_policy_decrease`) 지금 값보다 작게 고르지 못하고 줄일 수 없다는 경고를 보인다. 켜면 이미 있는 백업도 곧바로 잠긴다.
+ */
+function PoolLockDialog({ pool, onClose }: { pool: StoragePool; onClose(): void }) {
+  const { t } = useTranslation();
+  const current = pool.spec.backup_lock_days;
+  const [days, setDays] = useState(current ? String(current) : "");
+  const error = policyDaysError(days, current);
+  const unchanged = days.trim() === (current ? String(current) : "");
+
+  async function submit() {
+    if (error) {
+      return false;
+    }
+    await call(
+      api.PATCH("/storage-pools/{key}", {
+        params: { path: { key: pool.id } },
+        body: { backup_lock_days: Number(days.trim()) },
+      }),
+    );
+    toast.success(t("pools.lockSaved", { name: pool.name, count: Number(days.trim()) }));
+  }
+
+  return (
+    <FormDialog
+      title={t("pools.lockTitle", { name: pool.name })}
+      description={t("pools.lockDescription")}
+      submitLabel={t("common.save")}
+      submitDisabled={unchanged || error !== null}
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <Field
+        id="pool-lock-days"
+        label={t("pools.lockLabel")}
+        error={error ?? undefined}
+        errorValues={current ? { days: String(current) } : undefined}
+        help={t(current ? "help.pools.lockSet" : "help.pools.lock", { days: current })}
+        info="backupStores.immutable"
+      >
+        {(a11y) => (
+          <Input
+            id="pool-lock-days"
+            type="number"
+            inputMode="numeric"
+            min={current ?? 1}
+            max={MAX_LOCK_DAYS}
+            placeholder={t("backupStores.immutablePlaceholder")}
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+            {...a11y}
+          />
+        )}
+      </Field>
+      <p className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg">
+        {t("backups.policy.warning")}
+      </p>
+    </FormDialog>
   );
 }
 

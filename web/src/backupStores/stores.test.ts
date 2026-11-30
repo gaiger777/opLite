@@ -1,11 +1,14 @@
 import {
   backendText,
+  type BackupStore,
   backupTarget,
+  canRecover,
   checkSettings,
   checkStoreStep,
   createBodyOf,
   dedupRatio,
   emptyStoreForm,
+  enforcedImmutability,
   formatRatio,
   looksLikeRecoveryKey,
   settingsFormOf,
@@ -285,4 +288,47 @@ it("refuses S3 credentials with spaces or line breaks before sending them", () =
   expect(checkSettings({ ...form, accessKeyId: "A\tK", secretKey: "SK" }, true)).toEqual({
     accessKeyId: "backupStores.errors.accessKeyId",
   });
+});
+
+// 계획 78: 불변 정책·버킷 보호
+it("sends the immutability policy and only lets it grow", () => {
+  const form = { ...emptyStoreForm("bk"), name: "st", immutableDays: "30" };
+  expect(checkStoreStep(form, "schedule", [])).toEqual({});
+  expect(createBodyOf(form).spec.immutability).toEqual({ days: 30 });
+  expect(createBodyOf({ ...form, immutableDays: "" }).spec.immutability).toBeUndefined();
+  expect(checkStoreStep({ ...form, immutableDays: "0" }, "schedule", [])).toEqual({
+    immutableDays: "backups.policy.errors.range",
+  });
+  const store = backupStore("st", 1, { spec: { immutability: { days: 30 } } });
+  const settings = settingsFormOf(store);
+  expect(settings.immutableDays).toBe("30");
+  expect(settingsPatchOf(store, settings)).toEqual({});
+  expect(settingsPatchOf(store, { ...settings, immutableDays: "45" })).toEqual({
+    immutability: { days: 45 },
+  });
+  expect(checkSettings({ ...settings, immutableDays: "20" }, false, 30)).toEqual({
+    immutableDays: "backups.policy.errors.shorter",
+  });
+  expect(checkSettings({ ...settings, immutableDays: "" }, false, 30)).toEqual({
+    immutableDays: "backups.policy.errors.off",
+  });
+});
+
+it("tells whether the bucket enforces immutability and the store can be recovered", () => {
+  const s3 = { s3: { endpoint: "https://s3", region: "r", bucket: "b", access_key_id: "A" } };
+  const at = (protection?: BackupStore["status"]["protection"], readOnly = false) =>
+    backupStore("s", 1, { spec: { backend: s3, read_only: readOnly }, status: { protection } });
+  const p = (
+    versioning: "enabled" | "suspended" | "disabled" | "unknown",
+    mode?: "governance" | "compliance",
+  ) => ({ versioning, object_lock_mode: mode, checked_at: 1 });
+  expect(enforcedImmutability(undefined)).toBeUndefined();
+  expect(enforcedImmutability(p("unknown"))).toBeUndefined();
+  expect(enforcedImmutability(p("enabled", "compliance"))).toBe(true);
+  expect(enforcedImmutability(p("enabled", "governance"))).toBe(false);
+  expect(enforcedImmutability(p("disabled"))).toBe(false);
+  expect(canRecover(at(p("enabled")))).toBe(true);
+  expect(canRecover(at(p("enabled"), true))).toBe(false);
+  expect(canRecover(at(p("suspended")))).toBe(false);
+  expect(canRecover(backupStore("local", 2))).toBe(false);
 });

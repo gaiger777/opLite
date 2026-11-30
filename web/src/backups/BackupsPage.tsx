@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useList } from "@/api/live";
 import { newestFirst } from "@/backups/backups";
 import { BackupTable } from "@/backups/BackupTable";
+import { RansomwareHelpButton } from "@/backups/RansomwareHelp";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 
@@ -17,6 +18,7 @@ export function BackupsPage() {
         title={t("nav.backups")}
         help="backups"
         intro={t("help.backups.intro")}
+        actions={<RansomwareHelpButton />}
       />
       <BackupTable
         backups={newestFirst(backups.data ?? [])}

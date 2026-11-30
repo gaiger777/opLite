@@ -703,6 +703,29 @@ function Quorum() {
   );
 }
 
+/** 랜섬웨어 대비(계획 78): 위협 셋과 막는 것 */
+function Ransomware() {
+  const d = useD("ransomware");
+  const rows = [1, 2, 3];
+  return (
+    <Frame id="ransomware" h={190}>
+      {rows.map((n, i) => (
+        <g key={n}>
+          <Box x={6} y={10 + i * 46} w={124} h={32} tone="bad" label={d(`threat${n}`)} />
+          <Arrow x1={132} y1={26 + i * 46} x2={150} y2={26 + i * 46} tone="ok" />
+          <Box x={152} y={10 + i * 46} w={162} h={32} tone="ok" label={d(`guard${n}`)} />
+        </g>
+      ))}
+      <L x={160} y={160} size={10}>
+        {d("note")}
+      </L>
+      <L x={160} y={176} size={10} tone="muted">
+        {d("note2")}
+      </L>
+    </Frame>
+  );
+}
+
 const DIAGRAMS: Record<DiagramId, () => React.ReactNode> = {
   haFencing: HaFencing,
   backupChain: BackupChain,
@@ -716,6 +739,7 @@ const DIAGRAMS: Record<DiagramId, () => React.ReactNode> = {
   declarativeApply: DeclarativeApply,
   dedupStore: DedupStore,
   quorum: Quorum,
+  ransomware: Ransomware,
 };
 
 export default function Diagram({ id }: { id: DiagramId }) {

@@ -191,7 +191,12 @@
     "withDetail": "{{text}} Details: {{detail}}",
     "upload_checksum_mismatch": "The file the server received differs from the file sent (SHA-256 differs). The server discarded what it received — upload the file again from the start.",
     "upload_busy": "Another request for this upload is still running. Try again in a moment.",
-    "pool_not_responding": "The storage that receives the upload does not respond (an NFS server, for example). Try again in a moment."
+    "pool_not_responding": "The storage that receives the upload does not respond (an NFS server, for example). Try again in a moment.",
+    "backup_locked": "This backup is locked. Nobody (not even an administrator) can delete it or shorten the lock before it ends.",
+    "lock_policy_decrease": "Lock policies can only grow. You cannot shorten or turn off the days.",
+    "store_not_s3": "Only S3 stores can be recovered to a point in time. Only a versioned S3 bucket keeps old versions.",
+    "store_not_versioned": "Bucket versioning is not on, so there are no old versions to go back to. Turn on versioning in the bucket and run the store's connection check again.",
+    "backup_not_suspicious": "This backup is not marked suspicious."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -1172,7 +1177,88 @@
     "securityGroupMapHint": "These security groups of the backed-up VM are not on this cluster. Choose one of this cluster for each.",
     "securityGroupFor": "Security group for {{name}}",
     "chooseSecurityGroup": "Choose a security group",
-    "newDataTitle": "What this backup newly wrote to the store (pieces no other backup shares) and the VM disk size"
+    "newDataTitle": "What this backup newly wrote to the store (pieces no other backup shares) and the VM disk size",
+    "filter": {
+      "label": "Lock / suspicion",
+      "locked": "Locked",
+      "suspicious": "Suspicious"
+    },
+    "sheet": {
+      "openNamed": "Details of {{name}}",
+      "title": "Backup {{name}}",
+      "description": "The lock and ransomware suspicion of this backup.",
+      "poolTarget": "Backup pool"
+    },
+    "lock": {
+      "until": "Locked until {{date}} · {{why}}",
+      "why": {
+        "store_one": "store policy {{count}} day",
+        "store_other": "store policy {{count}} days",
+        "pool_one": "backup pool policy {{count}} day",
+        "pool_other": "backup pool policy {{count}} days",
+        "auto": "locked automatically (last clean backup before suspicious {{backup}})",
+        "autoPlain": "locked automatically (last clean backup before a suspicious one)",
+        "manual": "locked by hand ({{user}})",
+        "manualPlain": "locked by hand"
+      },
+      "cannotDelete": "{{lock}} — nobody can delete it while it is locked.",
+      "section": "Lock",
+      "meaning": "While locked, nobody (not even an administrator) can delete this backup or shorten the lock. Retention skips it too.",
+      "ended": "Not locked (the lock ended at {{at}}).",
+      "none": "Not locked. This backup can be deleted now.",
+      "lock": "Lock",
+      "extend": "Extend lock",
+      "notReady": "Only finished backups can be locked.",
+      "title": "Lock {{name}}",
+      "extendTitle": "Extend the lock of {{name}}",
+      "description": "Nobody can delete this backup until the time you choose. This stops ransomware or a stolen administrator account from deleting backups.",
+      "warning": "A lock cannot be shortened or removed. The space this backup uses does not come back until the lock ends.",
+      "current": "The current lock ends on {{date}}. You can only choose longer.",
+      "how": "How long to lock",
+      "mode": {
+        "days": "Days from now",
+        "date": "End date"
+      },
+      "days": "Days (1–3650)",
+      "date": "End date (UTC, until the end of that day)",
+      "result": "Locked until {{date}}.",
+      "done": "Locked {{name}} until {{date}}.",
+      "errors": {
+        "days": "Enter a whole number from 1 to 3650.",
+        "date": "Choose a date.",
+        "past": "Choose a date after today.",
+        "tooFar": "Choose a date within 3650 days (10 years) from now.",
+        "shorter": "It must be longer than the current lock. Choose {{days}} days or more."
+      }
+    },
+    "suspicion": {
+      "badge": "Suspicious",
+      "dismissedBadge": "Marked as a false alarm",
+      "section": "Ransomware suspicion",
+      "reason": "{{change}} of the disk changed (usual {{usualChange}}) and the new data barely compresses (ratio {{ratio}}, usual {{usualRatio}}).",
+      "change": "Changed",
+      "ratio": "Compression ratio",
+      "usual": "usual {{value}}",
+      "changeHint": "Newly changed data in this backup ÷ disk size. The vertical mark is the usual value (median of earlier clean backups).",
+      "ratioHint": "Compressed size ÷ original size. Close to 1 means data that does not compress (such as ciphertext).",
+      "what": "Assessed at {{at}}. This is what ransomware encrypting the disk inside the guest looks like. The VM's last clean backup was locked automatically for 14 days.",
+      "dismiss": "Mark as false alarm",
+      "dismissTitle": "Mark {{name}} as a false alarm?",
+      "dismissDescription": "The alert clears and this backup counts toward the usual values again. The automatic lock stays. Only do this when the guest really made a big change (rewrote the disk, turned on encryption).",
+      "dismissed": "Marked {{name}} as a false alarm.",
+      "dismissedBy": "{{user}} marked it as a false alarm at {{at}}.",
+      "restoreWarning": "Ransomware is suspected in this backup. The restored VM's disks may already be encrypted.",
+      "useClean": "Use the last clean backup ({{name}})",
+      "noClean": "This VM has no earlier clean backup."
+    },
+    "policy": {
+      "warning": "Lock policies can only grow. Once saved you cannot shorten or turn off the days, and nobody (not even an administrator) can delete this target's backups for that many days after they are made. Turning it on locks existing backups right away.",
+      "errors": {
+        "off": "The lock policy cannot be turned off (now {{days}} days).",
+        "range": "Enter a whole number from 1 to 3650. Leave it empty for off.",
+        "shorter": "It cannot be shorter than the current {{days}} days."
+      }
+    }
   },
   "backupJobs": {
     "pageHint": "Back up the chosen VMs at a set time and delete this schedule's backups the retention rules do not keep. Times are in UTC. The cluster leader runs the schedules, at most 2 backups per node at a time.",
@@ -1618,7 +1704,17 @@
     "holdsBackups_other": "{{count}} backups",
     "storeBackups": "Store backups",
     "storeBackupsHint": "VM backups can be kept in this pool, under backups/ in its directory. VM disks can still be kept there too.",
-    "managedCeph": "Orbivisor Ceph"
+    "managedCeph": "Orbivisor Ceph",
+    "lockDays_one": "Locked {{count}} day",
+    "lockDays_other": "Locked {{count}} days",
+    "lockOff": "Lock off",
+    "lockEdit": "Lock policy",
+    "lockEditNamed": "Lock policy of {{name}}",
+    "lockTitle": "Backup lock policy of {{name}}",
+    "lockDescription": "Nobody (not even an administrator) can delete this backup pool's backups for the chosen number of days after they are made.",
+    "lockLabel": "Backup lock days",
+    "lockSaved_one": "Backups in {{name}} are locked for {{count}} day.",
+    "lockSaved_other": "Backups in {{name}} are locked for {{count}} days."
   },
   "networks": {
     "kind": "Type",
@@ -5304,7 +5400,66 @@
     "maxStreamsHint": "From 1 to 64.",
     "newAccessKeyId": "New access key ID",
     "credentialsHint": "Leave both empty to keep the current credentials.",
-    "newSecretKey": "New secret access key"
+    "newSecretKey": "New secret access key",
+    "immutable": "Immutable for (backup lock)",
+    "immutableDays_one": "{{count}} day",
+    "immutableDays_other": "{{count}} days",
+    "immutableOff": "Off",
+    "immutablePlaceholder": "Empty for off",
+    "protection": {
+      "title": "Ransomware protection",
+      "enforced": "Immutability enforced by the store",
+      "unknown": "Unknown",
+      "yes": "Yes",
+      "no": "No",
+      "versioning": "Bucket versioning",
+      "versioningState": {
+        "enabled": "On",
+        "suspended": "Suspended",
+        "disabled": "Off",
+        "unknown": "Unreadable (the key lacks permission)"
+      },
+      "objectLock": "Object lock mode",
+      "mode": {
+        "governance": "GOVERNANCE (can be lifted with a bypass permission)",
+        "compliance": "COMPLIANCE (nobody can lift it)",
+        "unknown": "Unknown"
+      },
+      "noObjectLock": "None",
+      "retention": "Default retention",
+      "notRead": "The bucket's protection has not been read yet. Run the connection check to read it.",
+      "localOnly": "A store in a backup pool is protected only by Orbivisor locks. Whoever takes root on a node can delete it, so keep important backups in an object-locked S3 bucket or another cluster (DR) too.",
+      "warnings": "Weak spots"
+    },
+    "recover": {
+      "title": "Recover to a point in time",
+      "hint": "When someone deleted or overwrote backups with the store's key, bring the whole store back to how it was at a time, using the bucket's old versions.",
+      "lastPreview": "Last preview: as of {{before}} ({{at}})",
+      "last": "Last recovery: as of {{before}} ({{at}})",
+      "open": "Recover to a point in time…",
+      "readOnly": "A store attached read-only cannot be recovered. Take it over first.",
+      "notVersioned": "Only S3 stores with bucket versioning on can be recovered.",
+      "wouldDo": "Looks at {{keys}} keys, brings back {{restore}} old versions and hides {{hide}}.",
+      "did": "Looked at {{keys}} keys, brought back {{restore}} old versions and hid {{hide}}.",
+      "backups": "Re-created {{created}} backups and marked {{failed}} backups gone from the store as failed.",
+      "sample": "Example keys that change",
+      "step": {
+        "restore": "restore",
+        "hide": "hide"
+      },
+      "previewOp": "Preview recovering backup store {{target}}",
+      "dialogTitle": "Recover {{name}} to a point in time",
+      "description": "Manifests, chunks and keys deleted or changed after the time you choose come back from the bucket's old versions, and manifests made after it are hidden. First preview what changes.",
+      "before": "Recover to (this browser's time zone)",
+      "beforeHint": "Choose a time just before the attack (deletes, overwrites).",
+      "future": "Choose a time before now.",
+      "preview": "Preview",
+      "previewTitle": "Preview",
+      "previewing": "The preview task is counting keys…",
+      "stale": "You changed the time. Preview again.",
+      "warning": "The store goes back to how it was at {{before}}. Backups made after that become failed. Backups and cleanup of this store pause while it recovers.",
+      "run": "Recover"
+    }
   },
   "liveRestore": {
     "switch": "Live restore (start right away)",
@@ -5483,7 +5638,9 @@
       "sharedVg": "The shared volume group on a LUN every node sees (check with `vgs`).",
       "dataset": "A ZFS dataset that already exists on the nodes (e.g. tank/opl, see `zfs list`). VM disks become zvols under it.",
       "cephPool": "An RBD pool that already exists in Ceph. With Orbivisor-managed Ceph, use a pool made on the Ceph page.",
-      "namespace": "Separates names when several clusters share one Ceph pool. Usually left empty."
+      "namespace": "Separates names when several clusters share one Ceph pool. Usually left empty.",
+      "lock": "Nobody can delete a backup for this many days after it is made (1–3650). Empty is off. It can only grow later.",
+      "lockSet": "Now {{days}} days. It can only grow — a smaller value or an empty field is not saved."
     },
     "cluster": {
       "intro": "The nodes in this cluster and their roles. To add a server, issue a join token to get a join command, then run it on the new server.",
@@ -5560,7 +5717,9 @@
       "verifyMode": "Full re-reads every piece the checked backups use, to find damage (slow). Metadata only checks those pieces exist (fast).",
       "gcAt": "When the space cleanup starts (UTC, HH:MM). Pick a time with few backups running, such as 05:00.",
       "escrowPassphrase": "The passphrase that wraps the key (8+ characters). With the store and this passphrase you can open the backups even without this cluster.",
-      "passphraseAgain": "Type the same passphrase again to catch typos."
+      "passphraseAgain": "Type the same passphrase again to catch typos.",
+      "immutable": "Nobody can delete a backup for this many days after it is made (1–3650). Empty is off. It can only grow later.",
+      "immutableSet": "Now {{days}} days. It can only grow — a smaller value or an empty field is not saved."
     },
     "images": {
       "intro": "Cloud images of well-known Linux distributions. Download (⬇) puts one in a pool as a disk and can also make a template you can stamp VMs from right away.",
@@ -5902,6 +6061,10 @@
       "folder": "The folder the new item goes in. It gets the folder permissions given with 'Apply inside' and, for VM folders, counts toward the quota.",
       "destination": "Where to move them. Moved items follow the permissions given on the new folder with 'Apply inside' and, for VM folders, its quota."
     },
-    "aboutPageOf": "About {{name}}"
+    "aboutPageOf": "About {{name}}",
+    "ransomware": {
+      "button": "Ransomware protection",
+      "label": "Ransomware protection help"
+    }
   }
 }

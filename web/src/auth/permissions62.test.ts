@@ -21,9 +21,12 @@ it("mirrors the server's builtin roles and kind privileges", () => {
   expect(kindPrivilege("read", "folder")).toBe("system.read");
   expect(kindPrivilege("read", "group")).toBe("cluster.admin");
   expect(kindPrivilege("read", "node")).toBe("cluster.read");
-  // VMware 이전·VM 내보내기(계획 72): vm.export는 마지막이고 operator에 없다.
-  expect(PRIVILEGES.at(-1)).toBe("vm.export");
+  // VMware 이전·VM 내보내기(계획 72): vm.export는 operator에 없다.
   expect(builtinPrivileges("operator")).not.toContain("vm.export");
+  // 백업 잠금(계획 78): backup.lock은 서버 차례대로 마지막이고 내장 admin에만 있다.
+  expect(PRIVILEGES.at(-1)).toBe("backup.lock");
+  expect(PRIVILEGES.at(-2)).toBe("vm.export");
+  expect(builtinPrivileges("operator")).not.toContain("backup.lock");
   expect(kindPrivilege("read", "vmware-source")).toBe("cluster.read");
   expect(kindPrivilege("write", "vmware-source")).toBe("cluster.admin");
   expect(kindPrivilege("read", "vmware-migration")).toBe("system.read");
