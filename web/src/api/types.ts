@@ -12,7 +12,8 @@ export type Task = Schemas["Resource_TaskSpec_TaskStatus"];
 /** 실패한 Task의 원인 코드와 값(계획 77-2) */
 export type TaskFailure = Schemas["TaskFailure"];
 export type Snapshot = Schemas["Resource_SnapshotSpec_SnapshotStatus"];
-export type Backup = Schemas["Resource_BackupSpec_BackupStatus"];
+/** 응답의 백업: 상태에 셈한 잠금 `status.lock`이 있다(계획 78) */
+export type Backup = Schemas["Resource_BackupSpec_BackupStatusView"];
 export type BackupJob = Schemas["Resource_BackupJobSpec_BackupJobStatus"];
 export type VmImport = Schemas["Resource_VmImportSpec_VmImportStatus"];
 export type ImportRun = Schemas["ImportRun"];

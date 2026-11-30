@@ -21,8 +21,8 @@ use orbivisor_store::{Store, StoreError};
 use orbivisor_types::backup::BackupSpec;
 use orbivisor_types::backup_job::{JobSchedule, next_run};
 use orbivisor_types::backup_store::{
-    BackupStore, BackupStoreSpec, BackupStoreStatus, StoreBackend, StoreEncryption, StoreOwner,
-    StorePhase, VerifyPolicy,
+    BackupStore, BackupStoreSpec, BackupStoreStatus, Immutability, StoreBackend, StoreEncryption,
+    StoreOwner, StorePhase, VerifyPolicy,
 };
 use orbivisor_types::node::BACKUP_STORE;
 use orbivisor_types::resource::Resource;
@@ -97,6 +97,10 @@ pub struct BackupStoreSpecView {
     #[schema(nullable = false)]
     pub verify: Option<VerifyPolicy>,
     pub max_streams: u8,
+    /// 백업 잠금 정책(계획 78)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub immutability: Option<Immutability>,
 }
 
 /// 응답의 저장소
@@ -149,6 +153,11 @@ pub struct StoreSpecRequest {
     #[serde(default)]
     #[schema(nullable = false)]
     pub store_id: Option<Uuid>,
+    /// 백업 잠금 정책(계획 78): 이 저장소의 `ready` 백업은 만든 뒤 `days`일(1~3650) 동안 누구도 지우지 못한다. 뒤에 늘리기만
+    /// 된다. 모든 노드가 `backup-locks`를 알아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub immutability: Option<Immutability>,
 }
 
 /// 만들기의 암호화: 셋 가운데 하나 — 새 키(`generate`), 복구 키 가져오기, 저장소 안 escrow를 암호 문구로 풀기
@@ -264,6 +273,10 @@ pub struct StorePatch {
     #[serde(default, deserialize_with = "crate::backup_jobs::present")]
     #[schema(value_type = Option<String>, nullable)]
     pub ca_pem: Option<Option<String>>,
+    /// 백업 잠금 정책(계획 78). 늘리기·켜기만 된다 — 줄이거나 `null`로 끄면 409 `lock_policy_decrease`.
+    #[serde(default, deserialize_with = "crate::backup_jobs::present")]
+    #[schema(value_type = Option<Immutability>, nullable)]
+    pub immutability: Option<Option<Immutability>>,
 }
 
 /// 감싸 둘 암호 문구
@@ -545,11 +558,13 @@ pub async fn create_store(
     if let Some(n) = r.max_streams {
         spec.max_streams = n;
     }
+    spec.immutability = r.immutability;
     spec.gc.days.sort();
     if let Some(v) = spec.verify.as_mut() {
         v.schedule.days.sort();
     }
     spec.validate().map_err(invalid)?;
+    crate::backup_locks::check_policy(&state.cluster, "", None, spec.immutability.map(|i| i.days))?;
     if r.store_id.is_some() && !(spec.read_only && matches!(spec.backend, StoreBackend::Pool(_))) {
         return Err(invalid(
             "spec.store_id is only for attaching a store in a backup pool read-only",
@@ -751,8 +766,9 @@ pub async fn create_store(
     ))
 }
 
-/// 일정·검증·동시 요청 수·S3 자격 증명·CA를 바꾼다. 백엔드·암호화는 바꾸지 못한다(그 칸은 받지 않는다 — 400). 일정이
-/// 바뀌면 다음 실행 시각을 다시 고른다.
+/// 일정·검증·동시 요청 수·S3 자격 증명·CA·백업 잠금 정책을 바꾼다. 백엔드·암호화는 바꾸지 못한다(그 칸은 받지 않는다 —
+/// 400). 일정이 바뀌면 다음 실행 시각을 다시 고른다. 잠금 정책은 늘리기·켜기만 되고(줄이기·끄기 409 `lock_policy_decrease`,
+/// 계획 78) 모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`).
 #[utoipa::path(patch, path = "/backup-stores/{key}", tag = "backup-stores",
     params(("key" = String, Path, description = "id or name")),
     request_body = StorePatch,
@@ -780,6 +796,9 @@ pub async fn patch_store(
         if let Some(n) = req.max_streams {
             spec.max_streams = n;
         }
+        if let Some(i) = req.immutability {
+            spec.immutability = i;
+        }
         match (&mut spec.backend, &req.s3_credentials, &req.ca_pem) {
             (StoreBackend::S3(s3), creds, ca) => {
                 if let Some(c) = creds {
@@ -798,6 +817,12 @@ pub async fn patch_store(
             }
         }
         spec.validate().map_err(invalid)?;
+        crate::backup_locks::check_policy(
+            &state.cluster,
+            &format!("backup store {:?}", store.name),
+            store.spec.immutability.map(|i| i.days),
+            spec.immutability.map(|i| i.days),
+        )?;
         if spec == store.spec {
             return Ok(Json(view(&store)?));
         }

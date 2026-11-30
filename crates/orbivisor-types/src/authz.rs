@@ -117,6 +117,9 @@ privileges! {
     /// VM을 OVA/OVF로 내보내기·내려받기(계획 72). VM 디스크 전체가 클러스터 밖으로 나가므로 `backup.file_restore`처럼
     /// operator에 넣지 않는다(관리자가 따로 준다).
     VmExport = "vm.export",
+    /// 백업 손 잠금 걸기·늘리기(계획 78 §3.3, 루트만 — 폴더로 물려받지 않는다). 잠금은 누구도 풀거나 앞당기지 못하므로
+    /// operator에 넣지 않는다(내장 admin만).
+    BackupLock = "backup.lock",
 }
 
 impl Privilege {
@@ -637,12 +640,14 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 28);
-        // 계획 69·72: 새 권한은 목록 끝(비트 순서 유지)
+        assert_eq!(Privilege::ALL.len(), 29);
+        // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
-        assert_eq!(Privilege::ALL.last(), Some(&Privilege::VmExport));
+        assert_eq!(Privilege::ALL[27], Privilege::VmExport);
         assert_eq!(Privilege::VmExport.as_str(), "vm.export");
+        assert_eq!(Privilege::ALL.last(), Some(&Privilege::BackupLock));
+        assert_eq!(Privilege::BackupLock.as_str(), "backup.lock");
         assert!(Privilege::ALL.len() <= 64);
         for (i, p) in Privilege::ALL.iter().enumerate() {
             assert_eq!(*p as usize, i);
@@ -755,6 +760,7 @@ mod tests {
             Privilege::VmDedicated,
             Privilege::BackupFileRestore,
             Privilege::VmExport,
+            Privilege::BackupLock,
         ] {
             assert!(!op.contains(p), "{p}");
         }

@@ -437,6 +437,11 @@ pub struct JobRunResult {
     pub ok: u32,
     /// 실패한 백업과 백업하지 못한 VM 수
     pub failed: u32,
+    /// 보존 규칙이 고른 백업 가운데 잠겨 있어 지우지 않고 남긴 수(계획 78 §3.2 — 실행 뒤 보존 정리가 tick마다 다시 센다).
+    /// 0이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub kept_locked: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -961,6 +966,7 @@ mod tests {
                 finished_at: 2,
                 ok: 3,
                 failed: 1,
+                kept_locked: 0,
             }),
             errors: vec![JobError {
                 vm: "web".into(),

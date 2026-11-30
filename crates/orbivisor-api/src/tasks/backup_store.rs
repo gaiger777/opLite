@@ -794,6 +794,7 @@ pub(super) async fn backup(
             full_reason,
             ..backup.status.clone()
         };
+        let status = crate::backup_locks::kept(&ctx.cluster, id, &status);
         ctx.cluster
             .update_status::<BackupSpec>(id, &status)
             .await
@@ -958,10 +959,12 @@ pub(super) async fn backup(
     Ok(warning)
 }
 
-/// 다 쓴 백업의 상태를 적는다. 실패로 끝내면 정리가 지우게 되므로 기록될 때까지 다시 시도한다.
+/// 다 쓴 백업의 상태를 적는다. 실패로 끝내면 정리가 지우게 되므로 기록될 때까지 다시 시도한다. 그사이 걸린 잠금·의심 판정은
+/// 잇는다(계획 78).
 async fn mark_backup(ctx: &Ctx, id: Uuid, status: &BackupStatus) -> Result<(), String> {
     loop {
-        match ctx.cluster.update_status::<BackupSpec>(id, status).await {
+        let status = crate::backup_locks::kept(&ctx.cluster, id, status);
+        match ctx.cluster.update_status::<BackupSpec>(id, &status).await {
             Ok(_) => return Ok(()),
             Err(ClusterError::Rejected(r)) => return Err(r.to_string()),
             Err(e) => {
@@ -1006,6 +1009,7 @@ pub(super) async fn discard(ctx: &Ctx, backup: Backup, error: &str, unfinished: 
         ..backup.status
     };
     loop {
+        let status = crate::backup_locks::kept(&ctx.cluster, id, &status);
         match ctx.cluster.update_status::<BackupSpec>(id, &status).await {
             Ok(_) | Err(ClusterError::Rejected(Rejection::NotFound { .. })) => return,
             Err(e) => {

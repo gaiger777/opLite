@@ -400,9 +400,28 @@ async fn delete_copy(ctx: &Ctx, remote: &str, copy: Uuid) -> Result<(), String> 
             409 if body["code"] == "backup_in_use" && tokio::time::Instant::now() < deadline => {
                 tokio::time::sleep(ctx.config.poll_interval).await;
             }
+            // 받는 쪽 대상 정책·손 잠금(계획 78 §2): 사본은 남고 원본만 지운다.
+            409 if body["code"] == "backup_locked" => {
+                return Err(locked_on_remote(remote, copy, &body));
+            }
             _ => return Err(deleting(status_error(status, &body))),
         }
     }
+}
+
+/// 원격이 잠겨 있다고 거절한 사본 지우기의 경고(`locked on remote … until …`)
+fn locked_on_remote(remote: &str, copy: Uuid, body: &Value) -> String {
+    let until = body["details"]["until"]
+        .as_u64()
+        .and_then(|t| i64::try_from(t).ok())
+        .and_then(|t| time::OffsetDateTime::from_unix_timestamp(t).ok())
+        .and_then(|t| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_else(|| "an unknown time".into());
+    let message = body["message"].as_str().unwrap_or("locked");
+    format!("copy {copy} is locked on remote {remote:?} until {until} ({message})")
 }
 
 /// 원격의 오류(사람이 읽을 말)

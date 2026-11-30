@@ -480,6 +480,8 @@ pub async fn create_pool(
     if spec.folder.is_some() {
         require_feature(&state.cluster, FOLDERS)?;
     }
+    // 백업 잠금 정책은 모든 노드가 알아야 받는다(계획 78).
+    crate::backup_locks::check_policy(&state.cluster, "", None, spec.backup_lock_days)?;
     state.authz.require_new(
         &principal,
         Privilege::StorageConfig,
@@ -587,7 +589,8 @@ pub async fn delete_pool(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`. 적지 않은 값은 그대로 둔다.
+/// 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`. 적지 않은
+/// 값은 그대로 둔다.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PoolPatch {
@@ -597,13 +600,18 @@ pub struct PoolPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub backups: Option<bool>,
+    /// 백업 잠금 정책 날 수(계획 78, 1~3650, 백업 풀만). 늘리기만 된다 — 줄이거나 `null`로 끄면 409 `lock_policy_decrease`.
+    #[serde(default, deserialize_with = "crate::backup_jobs::present")]
+    #[schema(value_type = Option<u32>, nullable, minimum = 1, maximum = 3650)]
+    pub backup_lock_days: Option<Option<u32>>,
 }
 
 /// 디렉터리 풀의 `shared`(다른 백엔드는 400, 루트 `cluster.admin`)와 백업 풀 표시 `backups`(dir·NFS 풀만 켤 수
 /// 있다)를 바꾼다. 둘 다 없으면 400이다. 로컬 → 공유는 언제나 된다. 공유 → 로컬은 풀의 볼륨을 쓰는 VM이 그
 /// 볼륨을 만든 노드가 아닌 노드에 있거나 끝나지 않은 마이그레이션 Task가 있으면 409 `pool_in_use`다.
 /// 백업이 남은 풀의 `backups`를 끄거나 `shared`를 바꾸면 409 `pool_in_use`다. 같은 값이면 쓰지 않고
-/// 그대로 200이다.
+/// 그대로 200이다. 백업 잠금 정책(`backup_lock_days`, 계획 78)은 늘리기·켜기만 되고(줄이기·끄기 409 `lock_policy_decrease`)
+/// 모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`).
 #[utoipa::path(patch, path = "/storage-pools/{key}", tag = "storage",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
     request_body = PoolPatch,
@@ -615,8 +623,10 @@ pub async fn patch_pool(
     headers: HeaderMap,
     Json(req): Json<PoolPatch>,
 ) -> Result<Json<StoragePool>, ApiError> {
-    if req.shared.is_none() && req.backups.is_none() {
-        return Err(ApiError::bad_request("give shared or backups"));
+    if req.shared.is_none() && req.backups.is_none() && req.backup_lock_days.is_none() {
+        return Err(ApiError::bad_request(
+            "give shared, backups or backup_lock_days",
+        ));
     }
     let expected = if_match(&headers)?;
     // VM 옮기기·마이그레이션 요청의 검사와 엇갈리지 않게 한다.
@@ -648,6 +658,15 @@ pub async fn patch_pool(
         let mut spec = pool.spec.clone();
         spec.shared = req.shared.unwrap_or(spec.shared);
         spec.backups = req.backups.unwrap_or(spec.backups);
+        if let Some(days) = req.backup_lock_days {
+            spec.backup_lock_days = days;
+        }
+        crate::backup_locks::check_policy(
+            &state.cluster,
+            &format!("storage pool {:?}", pool.name),
+            pool.spec.backup_lock_days,
+            spec.backup_lock_days,
+        )?;
         // `shared`는 모든 노드가 같은 파일을 본다는 호스트 구성의 주장이라(마이그레이션·HA가 믿는다) 풀 만들기처럼
         // 루트 `cluster.admin`이다(리뷰 2 N11). `backups`는 그 풀의 `storage.config`(경로표)로 충분하다.
         if spec.shared != pool.spec.shared {

@@ -761,8 +761,9 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 일정·검증·동시 요청 수·S3 자격 증명·CA를 바꾼다. 백엔드·암호화는 바꾸지 못한다(그 칸은 받지 않는다 — 400). 일정이
-         *     바뀌면 다음 실행 시각을 다시 고른다.
+         * 일정·검증·동시 요청 수·S3 자격 증명·CA·백업 잠금 정책을 바꾼다. 백엔드·암호화는 바꾸지 못한다(그 칸은 받지 않는다 —
+         *     400). 일정이 바뀌면 다음 실행 시각을 다시 고른다. 잠금 정책은 늘리기·켜기만 되고(줄이기·끄기 409 `lock_policy_decrease`,
+         *     계획 78) 모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`).
          */
         patch: operations["patch_store"];
         trace?: never;
@@ -966,7 +967,8 @@ export interface paths {
          *     지운다. 파일을 지울 노드가 없으면 409(`node_offline`, `pool_unavailable` 등)이고, `force`면 리소스만
          *     바로 지우고 200이다(파일은 백업 풀에 남는다). 증분 백업(`failed`가 아닌 것)의 부모는 `force`여도 409
          *     `backup_in_use`다(자식부터 지운다). 파일 복원 세션이 열린 백업은 409 `backup_in_use`이고, `force`면 그 세션들을 닫고
-         *     지운다(계획 69 §10.5).
+         *     지운다(계획 69 §10.5). 잠긴 백업(계획 78 — 대상 정책·손·자동 잠금)은 `force`여도 409 `backup_locked`다(문구에 언제까지·왜,
+         *     `details`에 잠금). 원격 클러스터가 보내는 사본 지우기도 같다.
          */
         delete: operations["delete_backup"];
         options?: never;
@@ -1033,6 +1035,27 @@ export interface paths {
          *     409 `store_read_only`, 두 저장소를 함께 쓰는 온라인 노드가 없으면 409 `no_node`.
          */
         post: operations["copy_backup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups/{key}/actions/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 백업에 손 잠금을 걸거나 늘린다(200 — 백업). `days`(지금부터 1~3650일)나 `until`(유닉스 초) 가운데 하나다. 잠금은
+         *     늘리기만 된다: 지금 실제 잠금(정책 포함)보다 앞이거나 과거이거나 3650일을 넘으면 400. 풀기 API는 없다. `ready`가 아니면
+         *     409 `backup_not_ready`, 옛 노드가 있으면 409 `cluster_upgrading`. 권한은 루트 `backup.lock`(내장 admin만).
+         */
+        post: operations["lock_backup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3845,7 +3868,8 @@ export interface paths {
          *     있다)를 바꾼다. 둘 다 없으면 400이다. 로컬 → 공유는 언제나 된다. 공유 → 로컬은 풀의 볼륨을 쓰는 VM이 그
          *     볼륨을 만든 노드가 아닌 노드에 있거나 끝나지 않은 마이그레이션 Task가 있으면 409 `pool_in_use`다.
          *     백업이 남은 풀의 `backups`를 끄거나 `shared`를 바꾸면 409 `pool_in_use`다. 같은 값이면 쓰지 않고
-         *     그대로 200이다.
+         *     그대로 200이다. 백업 잠금 정책(`backup_lock_days`, 계획 78)은 늘리기·켜기만 되고(줄이기·끄기 409 `lock_policy_decrease`)
+         *     모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`).
          */
         patch: operations["patch_pool"];
         trace?: never;
@@ -6219,6 +6243,17 @@ export interface components {
             /** @default null */
             run: components["schemas"]["JobRun"] | null;
         };
+        /** @description 백업 하나의 실제 잠금(계획 78 §3.1, API 백업 뷰의 `status.lock` — 뷰에서 셈하고 Raft에는 쓰지 않는다) */
+        BackupLock: {
+            /** @description 손·자동 잠금의 까닭(`status.lock_reason`). 정책 잠금이면 없다. */
+            reason?: string;
+            source: components["schemas"]["LockSource"];
+            /**
+             * Format: int64
+             * @description 잠금이 끝나는 시각(유닉스 초)
+             */
+            until: number;
+        };
         /** @description 받은 사본의 원본: 보낸 클러스터와 그 클러스터의 백업 */
         BackupOrigin: {
             /**
@@ -6374,6 +6409,14 @@ export interface components {
             /** @description 마지막 검증 결과(계획 68). 검증한 적이 없으면 쓰지 않는다. */
             verify?: components["schemas"]["BackupVerify"];
         };
+        /** @description 응답의 백업 상태: 저장한 상태에 셈한 잠금을 더한 것(계획 78 §3.1). `lock`은 읽기 전용이고 Raft에는 쓰지 않는다. */
+        BackupStatusView: components["schemas"]["BackupStatus"] & {
+            /**
+             * @description 지금 실제 잠금(대상 정책과 손·자동 잠금 가운데 늦은 것). `ready`가 아니거나 잠금이 없으면 없다. 끝난 잠금도 보인다
+             *     (`until`이 지났으면 지울 수 있다).
+             */
+            lock?: components["schemas"]["BackupLock"];
+        };
         BackupStoreSpec: {
             backend: components["schemas"]["StoreBackend"];
             /** @description 클라이언트 쪽 암호화(§9). 없으면 평문 저장소다. 만든 뒤 바꾸지 않는다. */
@@ -6407,6 +6450,8 @@ export interface components {
             backend: components["schemas"]["StoreBackendView"];
             encryption?: components["schemas"]["StoreEncryptionView"];
             gc: components["schemas"]["JobSchedule"];
+            /** @description 백업 잠금 정책(계획 78) */
+            immutability?: components["schemas"]["Immutability"];
             /** Format: int32 */
             max_streams: number;
             read_only?: boolean;
@@ -10358,6 +10403,12 @@ export interface components {
             finished_at: number;
             /**
              * Format: int32
+             * @description 보존 규칙이 고른 백업 가운데 잠겨 있어 지우지 않고 남긴 수(계획 78 §3.2 — 실행 뒤 보존 정리가 tick마다 다시 센다).
+             *     0이면 쓰지 않는다.
+             */
+            kept_locked?: number;
+            /**
+             * Format: int32
              * @description 성공한 백업 수
              */
             ok: number;
@@ -11001,7 +11052,7 @@ export interface components {
             revision: number;
         };
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
-        List_Resource_BackupSpec_BackupStatus: {
+        List_Resource_BackupSpec_BackupStatusView: {
             items: {
                 /** Format: uuid */
                 id: string;
@@ -11055,72 +11106,13 @@ export interface components {
                     /** @description 만든 때의 VM 스펙 */
                     vm_spec: components["schemas"]["VmSpec"];
                 };
-                status: {
+                /** @description 응답의 백업 상태: 저장한 상태에 셈한 잠금을 더한 것(계획 78 §3.1). `lock`은 읽기 전용이고 Raft에는 쓰지 않는다. */
+                status: components["schemas"]["BackupStatus"] & {
                     /**
-                     * Format: uuid
-                     * @description 저장소 백업(계획 68)에서 바뀌지 않은 청크를 가져온 앞 백업. 계획 40의 `parent`와 달리 복원은 이것을 따라가지
-                     *     않는다(인덱스가 늘 완전하다). 없으면 쓰지 않는다.
+                     * @description 지금 실제 잠금(대상 정책과 손·자동 잠금 가운데 늦은 것). `ready`가 아니거나 잠금이 없으면 없다. 끝난 잠금도 보인다
+                     *     (`until`이 지났으면 지울 수 있다).
                      */
-                    base?: string;
-                    /**
-                     * Format: int64
-                     * @description 만든 시각(유닉스 초)
-                     * @default null
-                     */
-                    created_at: number | null;
-                    /** @default [] */
-                    disks: components["schemas"]["BackupDisk"][];
-                    /**
-                     * @description 실패한 이유
-                     * @default null
-                     */
-                    error: string | null;
-                    /** @description 증분을 요청했지만 전체로 한 이유. 없으면 뺀다. */
-                    full_reason?: string;
-                    /**
-                     * @description `locked_until`을 건 까닭(`manual by <user>`, `last clean backup before suspicious <backup>` —
-                     *     [`crate::backup_lock::manual_reason`]·[`crate::backup_lock::auto_reason`]). 없으면 쓰지 않는다.
-                     */
-                    lock_reason?: string;
-                    /**
-                     * Format: int64
-                     * @description 손 잠금·자동 잠금이 끝나는 시각(유닉스 초, 계획 78 §3.1). 늘리기만 한다. 대상 정책의 잠금은 여기 쓰지 않고 뷰에서
-                     *     센다([`crate::backup_lock::effective_lock`]). 없으면 쓰지 않는다.
-                     */
-                    locked_until?: number;
-                    /**
-                     * Format: uuid
-                     * @description 파일을 쓴 노드. 공유가 아닌 풀의 백업은 이 노드에만 있으므로 지우기·복원도 이 노드에서 한다.
-                     *     공유 풀이면 없다.
-                     */
-                    node?: string;
-                    /**
-                     * Format: uuid
-                     * @description 증분 백업의 부모(같은 풀의 바로 앞 백업). 전체 백업이면 뺀다.
-                     */
-                    parent?: string;
-                    /** @default pending */
-                    phase: components["schemas"]["BackupPhase"];
-                    /**
-                     * Format: int64
-                     * @description 받는 중인 사본이 마지막으로 파일을 받은 시각(유닉스 초). 받은 적이 없으면 뺀다.
-                     */
-                    received_at?: number;
-                    /** @description 원격 클러스터에 보낸 사본. 없으면 뺀다. */
-                    replicas?: components["schemas"]["BackupReplica"][];
-                    /** @description 저장소 백업이 읽고 쓴 양(계획 68). 없으면 쓰지 않는다. */
-                    store_stats?: components["schemas"]["StoreBackupStats"];
-                    /** @description 의심 백업 판정(계획 78 §5.2 — 저장소 백업 Task가 `ready`와 함께 씀). 의심이 아니면 쓰지 않는다. */
-                    suspicion?: components["schemas"]["Suspicion"];
-                    /** @description TPM 상태 파일(`tpm2-00.permall`)을 담았는지(계획 59). 거짓이면 뺀다. */
-                    tpm_state?: boolean;
-                    /**
-                     * @description UEFI 변수 파일(`vars.fd`)을 담았는지
-                     * @default false
-                     */
-                    uefi_vars: boolean;
-                    /** @description 마지막 검증 결과(계획 68). 검증한 적이 없으면 쓰지 않는다. */
-                    verify?: components["schemas"]["BackupVerify"];
+                    lock?: components["schemas"]["BackupLock"];
                 };
             }[];
             /** Format: int64 */
@@ -11145,6 +11137,8 @@ export interface components {
                     backend: components["schemas"]["StoreBackendView"];
                     encryption?: components["schemas"]["StoreEncryptionView"];
                     gc: components["schemas"]["JobSchedule"];
+                    /** @description 백업 잠금 정책(계획 78) */
+                    immutability?: components["schemas"]["Immutability"];
                     /** Format: int32 */
                     max_streams: number;
                     read_only?: boolean;
@@ -12823,6 +12817,18 @@ export interface components {
             members: components["schemas"]["LbMemberView"][];
             vip_state: components["schemas"]["LbState"];
         };
+        /** @description 손 잠금 요청(`POST /backups/{key}/actions/lock`): `days`(지금부터 1~3650일) 또는 `until`(유닉스 초) 가운데 정확히 하나 */
+        LockRequest: {
+            /** Format: int32 */
+            days?: number;
+            /** Format: int64 */
+            until?: number;
+        };
+        /**
+         * @description 잠금이 어디서 왔나
+         * @enum {string}
+         */
+        LockSource: "policy" | "manual" | "auto";
         /** @description `POST /sdn/lockdown?dry_run=true`(§10.4 미리 확인): 허용 집합과 그 밖에서 붙어 있는 상대 */
         LockdownCheck: {
             /** @description 켜기가 막힌다(`outside`가 있고 `force`가 아님) */
@@ -14876,8 +14882,16 @@ export interface components {
             /** Format: int32 */
             volumes: number;
         };
-        /** @description 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`. 적지 않은 값은 그대로 둔다. */
+        /**
+         * @description 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`. 적지 않은
+         *     값은 그대로 둔다.
+         */
         PoolPatch: {
+            /**
+             * Format: int32
+             * @description 백업 잠금 정책 날 수(계획 78, 1~3650, 백업 풀만). 늘리기만 된다 — 줄이거나 `null`로 끄면 409 `lock_policy_decrease`.
+             */
+            backup_lock_days?: number | null;
             backups?: boolean;
             shared?: boolean;
         };
@@ -16058,6 +16072,69 @@ export interface components {
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_BackupSpec_BackupStatusView: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            spec: {
+                /**
+                 * @description 할 수 있으면 증분으로 백업한다(바로 앞 백업을 부모로 바뀐 블록만). 할 수 없으면 전체로 하고 그
+                 *     이유를 `status.full_reason`에 적는다. false면 뺀다.
+                 */
+                incremental?: boolean;
+                /**
+                 * Format: uuid
+                 * @description 이 백업을 만든 백업 작업 id. 손으로 만든 백업이면 없다.
+                 */
+                job?: string | null;
+                /**
+                 * Format: int32
+                 * @description 증분 체인에 둘 증분 백업 수의 한도(백업 작업의 `full_every`). 부모의 체인에 이미 이만큼 증분이
+                 *     있으면 전체로 한다. 없으면 한도가 없다(손으로 만든 백업).
+                 */
+                max_chain?: number;
+                /** @description 다른 클러스터에서 받은 사본이면 그 원본. 이 클러스터에서 만든 백업이면 없다. */
+                origin?: components["schemas"]["BackupOrigin"];
+                /**
+                 * @description 백업 풀 이름. 저장소 백업(`store`, 계획 68)이면 비우고 쓰지 않는다(옛 JSON에는 늘 있으므로 바이트 그대로다).
+                 *     `pool`과 `store` 중 정확히 하나다([`BackupSpec::target`]).
+                 */
+                pool?: string;
+                /**
+                 * @description 옛 백업을 옮기거나(`convert`) 다른 저장소에서 복사해(`copy`) 만든 저장소 백업의 원본(계획 68 §12.2·§12.5). 없으면
+                 *     쓰지 않는다.
+                 */
+                source?: components["schemas"]["BackupSource"];
+                /** @description 백업 저장소 이름(계획 68). 없으면 쓰지 않는다. */
+                store?: string;
+                /**
+                 * Format: uuid
+                 * @description VM id. VM을 지워도 백업은 남는다.
+                 */
+                vm: string;
+                /** @description 만든 때의 VM 이름(표시용) */
+                vm_name: string;
+                /** @description 만든 때의 VM 스펙 */
+                vm_spec: components["schemas"]["VmSpec"];
+            };
+            /** @description 응답의 백업 상태: 저장한 상태에 셈한 잠금을 더한 것(계획 78 §3.1). `lock`은 읽기 전용이고 Raft에는 쓰지 않는다. */
+            status: components["schemas"]["BackupStatus"] & {
+                /**
+                 * @description 지금 실제 잠금(대상 정책과 손·자동 잠금 가운데 늦은 것). `ready`가 아니거나 잠금이 없으면 없다. 끝난 잠금도 보인다
+                 *     (`until`이 지났으면 지울 수 있다).
+                 */
+                lock?: components["schemas"]["BackupLock"];
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_BackupStoreSpecView_BackupStoreStatus: {
             /** Format: uuid */
             id: string;
@@ -16075,6 +16152,8 @@ export interface components {
                 backend: components["schemas"]["StoreBackendView"];
                 encryption?: components["schemas"]["StoreEncryptionView"];
                 gc: components["schemas"]["JobSchedule"];
+                /** @description 백업 잠금 정책(계획 78) */
+                immutability?: components["schemas"]["Immutability"];
                 /** Format: int32 */
                 max_streams: number;
                 read_only?: boolean;
@@ -18841,6 +18920,7 @@ export interface components {
             /** @description S3 저장소만. `null`이면 시스템 루트로 돌아간다. */
             ca_pem?: string | null;
             gc?: components["schemas"]["JobSchedule"];
+            immutability?: components["schemas"]["Immutability"] | null;
             /** Format: int32 */
             max_streams?: number;
             /** @description S3 저장소만 */
@@ -18872,6 +18952,11 @@ export interface components {
             backend: components["schemas"]["StoreBackend"];
             /** @description GC 일정(UTC). 없으면 매일 05:00. */
             gc?: components["schemas"]["JobSchedule"];
+            /**
+             * @description 백업 잠금 정책(계획 78): 이 저장소의 `ready` 백업은 만든 뒤 `days`일(1~3650) 동안 누구도 지우지 못한다. 뒤에 늘리기만
+             *     된다. 모든 노드가 `backup-locks`를 알아야 한다.
+             */
+            immutability?: components["schemas"]["Immutability"];
             /**
              * Format: int32
              * @description S3 동시 요청 수(1~64, 기본 8)
@@ -23601,7 +23686,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["List_Resource_BackupSpec_BackupStatus"];
+                    "application/json": components["schemas"]["List_Resource_BackupSpec_BackupStatusView"];
                 };
             };
             "4XX": {
@@ -23662,7 +23747,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Resource_BackupSpec_BackupStatus"];
+                    "application/json": components["schemas"]["Resource_BackupSpec_BackupStatusView"];
                 };
             };
             "4XX": {
@@ -23803,6 +23888,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    lock_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LockRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_BackupSpec_BackupStatusView"];
                 };
             };
             "4XX": {

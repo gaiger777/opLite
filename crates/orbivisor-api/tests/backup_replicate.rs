@@ -1293,6 +1293,7 @@ async fn a_job_retries_copies_that_failed_before_its_last_run() {
             finished_at: started + 10,
             ok: 2,
             failed: 0,
+            kept_locked: 0,
         })
     })
     .await;
@@ -1348,6 +1349,7 @@ async fn a_job_retries_copies_that_failed_before_its_last_run() {
             finished_at: next,
             ok: 3,
             failed: 0,
+            kept_locked: 0,
         })
     })
     .await;
@@ -1651,4 +1653,59 @@ async fn force_deleting_leaves_the_remote_copy() {
     assert!(!exists(&local, source.id));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(get_backup(&r.env, copy).status.phase, BackupPhase::Ready);
+}
+
+/// 받는 쪽 대상 정책(계획 78 §2): DR 클러스터의 받는 풀에 잠금 정책이 있으면 원본을 지워도 원격이 사본 지우기를 409
+/// `backup_locked`로 거절한다. 원본의 지우기 Task는 원본을 지우고 "locked on remote … until …" 경고를 남기며 사본은 남는다.
+/// 원격에서 직접 지우기(`force` 포함)도 409다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_locked_copy_on_the_remote_outlives_its_source() {
+    let r = remote().await;
+    let dr = r
+        .env
+        .cluster
+        .get_by_name::<StoragePoolSpec>("dr")
+        .unwrap()
+        .unwrap();
+    let spec = StoragePoolSpec {
+        backup_lock_days: Some(3650),
+        ..dr.spec.clone()
+    };
+    r.env
+        .cluster
+        .update_spec(dr.id, None, dr.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let (local, admin) = local_with_remote(&r, "operator").await;
+    let source = ready_backup(&local, "web-1", None).await;
+    let task = replicate_done(&admin, "web-1").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let copy = only_replica(&local, source.id).backup.unwrap();
+    let remote_admin = r.env.admin().await;
+    for path in [
+        format!("/backups/{copy}"),
+        format!("/backups/{copy}?force=true"),
+    ] {
+        let got = remote_admin.delete(&path).await;
+        assert_error(&got, StatusCode::CONFLICT, "backup_locked");
+    }
+
+    let (status, task) = admin.delete("/backups/web-1").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let task = admin.wait_task(&task).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let error = task["status"]["error"].as_str().unwrap();
+    assert!(error.contains("remote copies may be left"), "{error}");
+    assert!(
+        error.contains(&format!("copy {copy} is locked on remote \"dr\" until ")),
+        "{error}"
+    );
+    assert!(
+        error.contains("storage pool \"dr\" keeps its backups for 3650 days"),
+        "{error}"
+    );
+    assert!(!exists(&local, source.id));
+    assert!(!source_dir(&local, source.id).exists());
+    assert!(exists(&r.env, copy));
+    assert!(replica_dir(&r.env, copy).exists());
 }

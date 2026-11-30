@@ -75,6 +75,7 @@ async fn create_pool(env: &Env, name: &str, backups: bool) {
             shared: false,
             backups,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -658,6 +659,7 @@ async fn restore_into_a_block_pool_writes_raw_volumes() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&thin).await.unwrap();
@@ -1740,4 +1742,30 @@ async fn backups_leave_no_bitmaps_while_a_node_does_not_know_them() {
     assert_eq!(backup(&env, "b2").unwrap().status.full_reason, None);
     assert!(bitmaps(&env, vm).iter().all(|d| d.is_empty()));
     assert!(env.hv.incremental_backups().is_empty());
+}
+
+/// 계획 78: 만드는 동안 걸린 잠금은 백업 Task가 `ready` 상태를 통째로 쓸 때 이어진다(지워지지 않는다).
+#[tokio::test]
+async fn a_lock_set_while_backing_up_is_kept() {
+    let mut env = Env::start().await;
+    let admin = env.admin().await;
+    setup(&env, &admin).await;
+    env.stop_runner().await;
+    let (status, task) = admin
+        .post("/vms/web/backups", json!({ "pool": "bk", "name": "b1" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let mut b = backup(&env, "b1").unwrap();
+    b.status.locked_until = Some(4_000_000_000);
+    b.status.lock_reason = Some("manual by admin".into());
+    env.cluster
+        .update_status::<BackupSpec>(b.id, &b.status)
+        .await
+        .unwrap();
+    env.start_runner().await;
+    succeeded(&admin.wait_task(&task).await);
+    let b = backup(&env, "b1").unwrap();
+    assert_eq!(b.status.phase, BackupPhase::Ready, "{b:?}");
+    assert_eq!(b.status.locked_until, Some(4_000_000_000));
+    assert_eq!(b.status.lock_reason.as_deref(), Some("manual by admin"));
 }

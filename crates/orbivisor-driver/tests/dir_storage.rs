@@ -29,6 +29,7 @@ fn pool(dir: &Path) -> StoragePool {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     )
 }
@@ -641,6 +642,7 @@ async fn storages_copy_between_backends() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     let storages = Storages::new("qemu-img", Arc::new(DirStorage::new("qemu-img", MNT)))

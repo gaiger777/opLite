@@ -1990,6 +1990,7 @@ mod tests {
             finished_at,
             ok: 1,
             failed,
+            kept_locked: 0,
         });
         job
     }

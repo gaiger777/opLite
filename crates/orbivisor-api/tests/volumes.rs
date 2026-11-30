@@ -290,6 +290,7 @@ async fn iso_volumes_follow_the_iso_rules() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&thin).await.unwrap();

@@ -36,7 +36,7 @@ use super::snapshot::{
     remove_tags, take_tags,
 };
 use super::{Ctx, mark_ready};
-use crate::backups::parent_in_use;
+use crate::backups::{now, parent_in_use};
 use orbivisor_types::task_failure::{TaskFailure, code};
 
 /// 백업 디렉터리 안의 UEFI 변수 파일 이름
@@ -653,6 +653,7 @@ pub(super) async fn backup(ctx: &Ctx, task: &Task, id: Uuid) -> Result<Option<St
             full_reason,
             ..backup.status.clone()
         };
+        let status = crate::backup_locks::kept(&ctx.cluster, id, &status);
         ctx.cluster
             .update_status::<BackupSpec>(id, &status)
             .await
@@ -764,8 +765,9 @@ pub(super) async fn backup(ctx: &Ctx, task: &Task, id: Uuid) -> Result<Option<St
             lock_reason: None,
             suspicion: None,
         };
-        // 다 만든 백업이다. 실패로 끝내면 정리하면서 지우게 되므로 기록될 때까지 다시 시도한다.
+        // 다 만든 백업이다. 실패로 끝내면 정리하면서 지우게 되므로 기록될 때까지 다시 시도한다. 그사이 걸린 잠금은 잇는다.
         loop {
+            let status = crate::backup_locks::kept(&ctx.cluster, id, &status);
             match ctx.cluster.update_status::<BackupSpec>(id, &status).await {
                 Ok(_) => break,
                 Err(ClusterError::Rejected(r)) => return Err(r.to_string()),
@@ -842,6 +844,7 @@ pub(super) async fn discard(ctx: &Ctx, task: &Task, id: Uuid, error: &str, unfin
         ..backup.status
     };
     loop {
+        let status = crate::backup_locks::kept(&ctx.cluster, id, &status);
         match ctx.cluster.update_status::<BackupSpec>(id, &status).await {
             Ok(_) | Err(ClusterError::Rejected(Rejection::NotFound { .. })) => return,
             Err(e) => {
@@ -873,6 +876,11 @@ pub(super) async fn delete(ctx: &Ctx, id: Uuid) -> Result<Option<String>, String
     let (_, vms) = ctx.cluster.list::<VmSpec>().map_err(|e| e.to_string())?;
     if let Some(e) = crate::backups::live_restore_in_use(&vms, &backup) {
         return Err(e);
+    }
+    // API가 막지만 Task를 만든 뒤 정책이 켜졌을 수 있다(계획 78 §3.2).
+    let policies = crate::backup_locks::Policies::load(&ctx.cluster).map_err(|e| e.to_string())?;
+    if let Some((message, _)) = crate::backup_locks::locked(&policies, &backup, now()) {
+        return Err(message);
     }
     if backup.spec.store.is_some() {
         return super::backup_store::delete(ctx, backup).await;

@@ -8,9 +8,7 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use orbivisor_types::backup::{
-    Backup, BackupPhase, BackupSpec, BackupStatus, RestoreRemap, default_backup_name,
-};
+use orbivisor_types::backup::{Backup, BackupPhase, BackupSpec, RestoreRemap, default_backup_name};
 use orbivisor_types::backup_store::{BackupStore, BackupStoreSpec, StoreBackend, StorePhase};
 use orbivisor_types::cloud_init::{CloudInitDns, CloudInitNet};
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
@@ -29,6 +27,7 @@ use uuid::Uuid;
 
 use crate::auth::Principal;
 use crate::authz::{Owned, Owners};
+use crate::backup_locks::{BackupStatusView, BackupView, Policies, check_not_locked};
 use crate::cluster::{require_current, require_feature};
 use crate::error::{ApiError, Json, Query};
 use crate::resources::{List, check_name, lookup};
@@ -376,14 +375,14 @@ pub(crate) fn backup_node(
 #[utoipa::path(get, path = "/backups", tag = "backups",
     params(BackupQuery),
     responses(
-        (status = 200, body = List<Resource<BackupSpec, BackupStatus>>),
+        (status = 200, body = List<Resource<BackupSpec, BackupStatusView>>),
         (status = "4XX", body = crate::error::ErrorBody),
     ))]
 pub async fn list_backups(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     Query(q): Query<BackupQuery>,
-) -> Result<Json<List<Backup>>, ApiError> {
+) -> Result<Json<List<BackupView>>, ApiError> {
     let (revision, items) = state.cluster.list::<BackupSpec>()?;
     // 백업은 VM을 따른다(지운 VM이면 만든 때의 폴더).
     let owners = Owners::load(&state.cluster)?;
@@ -402,23 +401,25 @@ pub async fn list_backups(
     items
         .iter_mut()
         .for_each(|b| mask_backup(&state, &principal, b));
+    let policies = Policies::load(&state.cluster)?;
+    let items = items.into_iter().map(|b| policies.view(b)).collect();
     Ok(Json(List { revision, items }))
 }
 
 #[utoipa::path(get, path = "/backups/{key}", tag = "backups",
     params(("key" = String, Path, description = "id or name")),
     responses(
-        (status = 200, body = Resource<BackupSpec, BackupStatus>),
+        (status = 200, body = Resource<BackupSpec, BackupStatusView>),
         (status = "4XX", body = crate::error::ErrorBody),
     ))]
 pub async fn get_backup(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     Path(key): Path<String>,
-) -> Result<Json<Backup>, ApiError> {
+) -> Result<Json<BackupView>, ApiError> {
     let mut backup = lookup::<BackupSpec>(&state.cluster, &key)?;
     mask_backup(&state, &principal, &mut backup);
-    Ok(Json(backup))
+    Ok(Json(Policies::load(&state.cluster)?.view(backup)))
 }
 
 /// 응답에서 백업이 담은 VM 스펙의 cloud-init 비밀번호(해시)를 가린다(그 VM의 설정 권한이 없으면 user-data·vendor-data도).
@@ -639,7 +640,8 @@ pub(crate) fn files_node(
 /// 지운다. 파일을 지울 노드가 없으면 409(`node_offline`, `pool_unavailable` 등)이고, `force`면 리소스만
 /// 바로 지우고 200이다(파일은 백업 풀에 남는다). 증분 백업(`failed`가 아닌 것)의 부모는 `force`여도 409
 /// `backup_in_use`다(자식부터 지운다). 파일 복원 세션이 열린 백업은 409 `backup_in_use`이고, `force`면 그 세션들을 닫고
-/// 지운다(계획 69 §10.5).
+/// 지운다(계획 69 §10.5). 잠긴 백업(계획 78 — 대상 정책·손·자동 잠금)은 `force`여도 409 `backup_locked`다(문구에 언제까지·왜,
+/// `details`에 잠금). 원격 클러스터가 보내는 사본 지우기도 같다.
 #[utoipa::path(delete, path = "/backups/{key}", tag = "backups",
     params(("key" = String, Path, description = "id or name"), DeleteBackupQuery),
     responses(
@@ -654,6 +656,8 @@ pub async fn delete_backup(
     Query(q): Query<DeleteBackupQuery>,
 ) -> Result<Response, ApiError> {
     let backup = lookup::<BackupSpec>(&state.cluster, &key)?;
+    // 잠긴 백업은 `force`로도(리소스만 잊기도) 지우지 못한다(계획 78 §3.2).
+    check_not_locked(&state.cluster, &backup)?;
     if q.force {
         check_backup_idle(&state, &backup)?;
         // 거절할 지우기가 세션부터 닫지 않게(리뷰 1)
@@ -798,6 +802,7 @@ async fn start_delete(
     backup: &Backup,
     sessions_closed: bool,
 ) -> Result<Task, ApiError> {
+    check_not_locked(&state.cluster, backup)?;
     if !sessions_closed {
         check_no_file_restore(state, backup)?;
     }

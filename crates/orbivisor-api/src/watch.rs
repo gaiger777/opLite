@@ -221,6 +221,18 @@ impl Filter {
         {
             crate::backup_stores::redact_json(&mut resource.spec);
         }
+        // 백업에는 목록·조회처럼 셈한 잠금(`status.lock`, 계획 78)을 넣는다.
+        if let WatchEvent::Put {
+            kind: Kind::Backup,
+            resource,
+        } = &mut event
+        {
+            crate::backup_locks::lock_json(
+                &self.state.cluster,
+                &resource.spec,
+                &mut resource.status,
+            );
+        }
         if let WatchEvent::Put {
             kind: Kind::VmwareSource,
             resource,

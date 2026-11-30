@@ -1,7 +1,7 @@
 //! 백업 저장소(`BackupStore` — 루트, 데이터 종류): 백엔드(풀·S3)·읽기 전용·GC·검증·동시 요청 수·암호화. 주 키
 //! (`encryption.key`, base64)와 S3 비밀 키는 비밀 칸이다. 만들기는 `POST /backup-stores`(주 키는 복구 키로 바꿔 넘기고,
-//! 초기화 Task를 기다린다). 바꿀 수 있는 것은 GC·검증·동시 요청 수와 S3 자격 증명·CA뿐이다(`PATCH`) — 백엔드의 다른 칸·
-//! 암호화·읽기 전용은 막힘(`immutable`).
+//! 초기화 Task를 기다린다). 바꿀 수 있는 것은 GC·검증·동시 요청 수·백업 잠금 정책(`immutability` — 늘리기만, 줄이기·끄기는
+//! 막힘 `lock_policy_decrease`)과 S3 자격 증명·CA뿐이다(`PATCH`) — 백엔드의 다른 칸·암호화·읽기 전용은 막힘(`immutable`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,8 +15,8 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::{
-    Adapter, Check, Done, Fut, Live, Update, World, bad, check_route, lives_of, problem, refs_of,
-    roundtrip, secret, typed, write_labels_as,
+    Adapter, Check, Done, Fut, Live, Update, World, bad, check_route, lives_of,
+    lock_policy_problem, problem, refs_of, roundtrip, secret, typed, write_labels_as,
 };
 use crate::audit::AuditNote;
 use crate::auth::Principal;
@@ -58,7 +58,14 @@ fn create_request(
 ) -> Result<CreateStoreRequest, ApiError> {
     secret::ensure_resolved(spec, SECRETS)?;
     let mut body = json!({ "name": name, "labels": labels, "spec": {} });
-    for f in ["backend", "read_only", "gc", "verify", "max_streams"] {
+    for f in [
+        "backend",
+        "read_only",
+        "gc",
+        "verify",
+        "max_streams",
+        "immutability",
+    ] {
         if let Some(v) = spec.get(f).filter(|v| !v.is_null()) {
             body["spec"][f] = v.clone();
         }
@@ -82,7 +89,7 @@ fn patch_body(desired: &Value, live: &Value, fields: &[String]) -> Value {
                     out.insert(f.clone(), v.clone());
                 }
             }
-            "verify" => {
+            "verify" | "immutability" => {
                 out.insert(f.clone(), desired.get(f).cloned().unwrap_or(Value::Null));
             }
             "backend" => {
@@ -132,6 +139,14 @@ impl Adapter for StoreAdapter {
     ) -> Result<Value, String> {
         let mut out = spec.clone();
         secret::refs_to_keep(&mut out, SECRETS);
+        // 적용 묶음에서 `immutability.days`를 빼면 빈 객체가 남는다 — 정책 끄기로 읽는다(미리 확인이 막는다).
+        if let Some(obj) = out.as_object_mut()
+            && obj
+                .get("immutability")
+                .is_some_and(|v| v.as_object().is_some_and(|o| o.is_empty()))
+        {
+            obj.remove("immutability");
+        }
         if let Some(enc) = out.get_mut("encryption").and_then(Value::as_object_mut)
             && !enc.contains_key("fingerprint")
             && let Some(fp) = enc
@@ -159,7 +174,7 @@ impl Adapter for StoreAdapter {
     }
 
     fn updatable(&self) -> Update {
-        Update::Fields(&["gc", "verify", "max_streams", "backend"])
+        Update::Fields(&["gc", "verify", "max_streams", "backend", "immutability"])
     }
 
     fn secret_paths(&self) -> &'static [&'static str] {
@@ -227,6 +242,18 @@ impl Adapter for StoreAdapter {
                     }
                 }
                 Some(live) => {
+                    let days = |v: &Value| {
+                        v.pointer("/immutability/days")
+                            .and_then(Value::as_u64)
+                            .map(|d| d as u32)
+                    };
+                    out.extend(lock_policy_problem(
+                        check.name,
+                        "BackupStore",
+                        "immutability",
+                        days(&live.spec),
+                        days(d),
+                    ));
                     if fixed_backend(d) != fixed_backend(&live.spec) {
                         out.push(Problem::error(
                             "immutable",

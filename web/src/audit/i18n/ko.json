@@ -51,6 +51,7 @@
       "POST /backups/{key}/actions/convert": "백업 {{key}} 저장소용으로 바꾸기",
       "POST /backups/{key}/actions/copy": "백업 {{key}} 복사",
       "POST /backups/{key}/actions/replicate": "백업 {{key}} 원격 복제",
+      "POST /backups/{key}/actions/lock": "백업 {{key}} 잠금",
       "POST /backups/{key}/actions/verify": "백업 {{key}} 검증",
       "POST /backups/{key}/chunks/missing": "백업 {{key}} 받을 조각 묻기",
       "PUT /backups/{key}/chunks/{id}": "백업 {{key}} 조각 받기",

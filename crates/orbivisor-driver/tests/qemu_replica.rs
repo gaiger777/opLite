@@ -123,6 +123,7 @@ async fn nodes(slot: u16) -> Nodes {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     let storage = Storages::new(

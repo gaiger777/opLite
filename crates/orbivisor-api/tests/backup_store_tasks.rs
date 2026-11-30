@@ -58,6 +58,7 @@ async fn create_pool(env: &Env, name: &str, backups: bool) {
             shared: false,
             backups,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -1147,4 +1148,63 @@ async fn the_scheduler_queues_gc_verify_and_store_jobs() {
     assert_eq!(made.spec.store.as_deref(), Some("st"));
     assert_eq!(made.status.verify.as_ref().unwrap().state, VerifyState::Ok);
     let _ = st;
+}
+
+/// 계획 78: 만드는 동안 걸린 잠금(자동·손)은 Task가 `ready` 상태를 통째로 쓸 때 이어진다(지워지지 않는다).
+#[tokio::test]
+async fn a_lock_set_while_backing_up_is_kept() {
+    let mut env = Env::start().await;
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let run = tmp.path().join("backup-run");
+    env.stop_runner().await;
+    env.start_runner_config(
+        Arc::new(orbivisor_driver::DirStorage::new(
+            "qemu-img",
+            common::MOUNT_ROOT,
+        )),
+        move |c| c.backup_run_dir = run,
+    )
+    .await;
+    let admin = env.admin().await;
+    create_pool(&env, "local", false).await;
+    create_pool(&env, "bk", true).await;
+    seed_store(&env, "st").await;
+    let root = create_volume(&env, &admin, "root", 4 * MIB).await;
+    qemu_io(&root, "qcow2", "write -P 0xaa 0 64k");
+    create_vm(&admin, "web", &["root"]).await;
+    let v = env
+        .cluster
+        .get_by_name::<orbivisor_types::vm::VmSpec>("web")
+        .unwrap()
+        .unwrap();
+    let mut b: Backup = Resource::new(
+        "b1",
+        BackupSpec {
+            vm: v.id,
+            vm_name: v.name.clone(),
+            pool: String::new(),
+            store: Some("st".into()),
+            source: None,
+            vm_spec: v.spec.clone(),
+            job: None,
+            origin: None,
+            incremental: false,
+            max_chain: None,
+        },
+    );
+    let until = 4_000_000_000;
+    b.status.locked_until = Some(until);
+    b.status.lock_reason = Some("last clean backup before suspicious b0".into());
+    env.cluster.create(&b).await.unwrap();
+    succeeded(&task(&env, TaskOp::VmBackup { backup: b.id }, v.id).await);
+    let b = backup(&env, "b1");
+    assert_eq!(b.status.phase, BackupPhase::Ready, "{b:?}");
+    assert_eq!(b.status.locked_until, Some(until));
+    assert_eq!(
+        b.status.lock_reason.as_deref(),
+        Some("last clean backup before suspicious b0")
+    );
+    let (status, got) = admin.delete("/backups/b1").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{got}");
+    assert_eq!(got["code"], "backup_locked");
 }

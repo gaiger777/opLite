@@ -930,6 +930,26 @@ pub(crate) fn problem(path: Option<&str>, e: ApiError) -> Problem {
     Problem::error(e.code, e.message, path.map(str::to_string))
 }
 
+/// 백업 잠금 정책(`path` 칸의 날 수)을 `old`에서 `new`로 줄이거나 끄면 막힘 `lock_policy_decrease`(계획 78 §3.2 — 처리기의
+/// 409와 같은 문구). 만들기(`old` 없음)와 늘리기는 문제없다.
+pub(crate) fn lock_policy_problem(
+    name: &str,
+    kind: &str,
+    path: &str,
+    old: Option<u32>,
+    new: Option<u32>,
+) -> Option<Problem> {
+    orbivisor_types::backup_lock::check_policy_change(old, new)
+        .err()
+        .map(|e| {
+            Problem::error(
+                "lock_policy_decrease",
+                format!("{kind} {name:?}: {e}"),
+                Some(path.to_string()),
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

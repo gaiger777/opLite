@@ -985,7 +985,8 @@ pub(crate) mod tests {
                 "link-alerts",
                 "restore-remap",
                 "dr-plans",
-                "chunked-uploads"
+                "chunked-uploads",
+                "backup-locks"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1045,7 +1046,8 @@ pub(crate) mod tests {
                 "link-alerts",
                 "restore-remap",
                 "dr-plans",
-                "chunked-uploads"
+                "chunked-uploads",
+                "backup-locks"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1124,7 +1126,8 @@ pub(crate) mod tests {
                 "link-alerts",
                 "restore-remap",
                 "dr-plans",
-                "chunked-uploads"
+                "chunked-uploads",
+                "backup-locks"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1383,6 +1386,7 @@ pub(crate) mod tests {
                     "restore-remap",
                     "dr-plans",
                     "chunked-uploads",
+                    "backup-locks",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

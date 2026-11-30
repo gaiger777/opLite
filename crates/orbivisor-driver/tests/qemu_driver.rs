@@ -720,6 +720,7 @@ async fn incremental_backup_holds_only_changed_blocks() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     let restored = storage
@@ -894,6 +895,7 @@ async fn incremental_backup_holds_zeroed_and_discarded_blocks() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     let restored = storage
@@ -928,6 +930,7 @@ async fn inconsistent_bitmaps_do_not_block_offline_resize_or_restart() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     let storage = DirStorage::new("qemu-img", tmp.path().join("mnt"));
@@ -1247,6 +1250,7 @@ async fn a_linked_clone_disk_opens_its_backing_file() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     let storage = DirStorage::new("qemu-img", tmp.path().join("mnt"));

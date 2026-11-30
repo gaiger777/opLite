@@ -394,6 +394,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/backups/{key}/actions/replicate",
         Object(Backup, BackupCreate),
     ),
+    // 손 잠금(계획 78 §3.3): 루트 `backup.lock`(폴더로 물려받지 않는다 — 내장 admin만)
+    ("POST", "/backups/{key}/actions/lock", Root(BackupLock)),
     // 다른 클러스터가 보내는 사본(루트에 둔다)
     ("POST", "/backups/receive", Root(BackupCreate)),
     ("PUT", "/backups/{key}/files/{file}", Root(BackupCreate)),

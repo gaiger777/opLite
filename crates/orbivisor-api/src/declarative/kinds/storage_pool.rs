@@ -1,4 +1,5 @@
-//! 스토리지 풀(`StoragePool`): `nodes`는 노드 이름(저장은 id). 바꿀 수 있는 것은 `shared`·`backups`뿐(`PATCH`).
+//! 스토리지 풀(`StoragePool`): `nodes`는 노드 이름(저장은 id). 바꿀 수 있는 것은 `shared`·`backups`·`backup_lock_days`뿐
+//! (`PATCH`). 잠금 정책을 줄이거나 끄는 계획은 미리 확인에서 막힘(`lock_policy_decrease`, 계획 78).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -13,8 +14,12 @@ use orbivisor_types::storage::StoragePoolSpec;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Adapter, Done, Fut, Live, Update, World, lives_of, roundtrip, write_labels_as};
+use super::{
+    Adapter, Check, Done, Fut, Live, Update, World, lives_of, lock_policy_problem, roundtrip,
+    write_labels_as,
+};
 use crate::auth::Principal;
+use crate::declarative::Problem;
 use crate::error::{ApiError, Json};
 use crate::resources::{
     CreateRequest, PoolPatch, create_pool, delete_pool, patch_pool, require_host_admin,
@@ -80,7 +85,27 @@ impl Adapter for PoolAdapter {
     }
 
     fn updatable(&self) -> Update {
-        Update::Fields(&["shared", "backups"])
+        Update::Fields(&["shared", "backups", "backup_lock_days"])
+    }
+
+    /// 백업 잠금 정책은 늘리기만 된다(계획 78 §3.2).
+    fn precheck<'a>(&'a self, check: Check<'a>) -> Fut<'a, Vec<Problem>> {
+        Box::pin(async move {
+            let days = |v: &Value| {
+                v.get("backup_lock_days")
+                    .and_then(Value::as_u64)
+                    .map(|d| d as u32)
+            };
+            Ok(lock_policy_problem(
+                check.name,
+                "StoragePool",
+                "backup_lock_days",
+                check.live.and_then(|l| days(&l.spec)),
+                days(check.desired),
+            )
+            .into_iter()
+            .collect())
+        })
     }
 
     fn may_create(
@@ -148,6 +173,12 @@ impl Adapter for PoolAdapter {
             let patch = PoolPatch {
                 shared: field("shared"),
                 backups: field("backups"),
+                backup_lock_days: fields.iter().any(|x| x == "backup_lock_days").then(|| {
+                    desired
+                        .get("backup_lock_days")
+                        .and_then(Value::as_u64)
+                        .map(|d| d as u32)
+                }),
             };
             Box::pin(patch_pool(
                 State(state.clone()),
