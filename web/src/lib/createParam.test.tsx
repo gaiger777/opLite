@@ -2,7 +2,6 @@ import { screen, waitFor } from "@testing-library/react";
 
 import type { Principal } from "@/api/types";
 import { BackupJobsPage } from "@/backups/BackupJobsPage";
-import { ImportsPage } from "@/imports/ImportsPage";
 import { IsosPage } from "@/isos/IsosPage";
 import { NetworksPage } from "@/networks/NetworksPage";
 import { PoolsPage } from "@/storage/PoolsPage";
@@ -22,7 +21,6 @@ it.each([
   ["/networks", <NetworksPage />, "Create a network"],
   ["/backup-jobs", <BackupJobsPage />, "Create backup schedule"],
   ["/isos", <IsosPage />, "Upload an ISO image"],
-  ["/imports", <ImportsPage />, "Upload an OVA"],
 ])(
   "opens the create dialog of %s from ?create=1 and drops the query",
   async (path, page, title) => {

@@ -16,6 +16,8 @@ import exportsEn from "@/exports/i18n/en.json";
 import exportsKo from "@/exports/i18n/ko.json";
 import vmwareEn from "@/vmware/i18n/en.json";
 import vmwareKo from "@/vmware/i18n/ko.json";
+import migrateEn from "@/migrate/i18n/en.json";
+import migrateKo from "@/migrate/i18n/ko.json";
 import historyEn from "@/history/i18n/en.json";
 import historyKo from "@/history/i18n/ko.json";
 import declarativeEn from "@/declarative/i18n/en.json";
@@ -67,6 +69,8 @@ it("has the same keys in every language", () => {
     [drEn, drKo, "dr"],
     // 도움말 패널·그림(계획 77-4 — `help/strings.ts`)
     [helpEn, helpKo, "helpInfo"],
+    // 이전·가져오기(계획 80-7 — `migrate/strings.ts`)
+    [migrateEn, migrateKo, "migrations"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

@@ -465,7 +465,9 @@ function usePaletteItems(
         const base = `${t(group.key)} › ${t(item.key)}`;
         const pages = visiblePages(item, perms);
         for (const page of pages) {
-          const label = pages.length > 1 ? `${base} › ${t(page.key)}` : base;
+          // 항목과 이름이 같은 첫 탭(이전·가져오기 › 이전·가져오기)은 항목 이름만
+          const label =
+            pages.length > 1 && page.key !== item.key ? `${base} › ${t(page.key)}` : base;
           const keywords = words(page.key, page.keywords, group.keywords);
           list.push({ id: `nav:${page.to}`, group: "navigation", label, to: page.to, keywords });
         }

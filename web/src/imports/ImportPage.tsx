@@ -38,7 +38,7 @@ import {
   validateRun,
   type RunForm,
 } from "@/imports/imports";
-import { ImportedVm, ImportPhaseBadge, useImportError } from "@/imports/ImportsPage";
+import { ImportedVm, ImportPhaseBadge, useImportError } from "@/imports/parts";
 import { formatBytes, formatMib } from "@/lib/format";
 import { sdnNetworkNamed } from "@/sdn/ips";
 import { choosablePoolsOn } from "@/storage/pools";
@@ -255,7 +255,7 @@ function ImportView({ imp }: { imp: VmImport }) {
             }
             throw err;
           }
-          void navigate("/imports");
+          void navigate("/migrations?source=import");
         }}
       />
     </div>

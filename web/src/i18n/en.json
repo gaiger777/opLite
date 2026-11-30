@@ -201,7 +201,6 @@
   },
   "nav": {
     "vms": "Virtual machines",
-    "imports": "Imports",
     "volumes": "Volumes",
     "pools": "Storage pools",
     "backups": "Backups",
@@ -260,11 +259,10 @@
     "backupStores": "Backup stores",
     "clusterMap": "Map",
     "clusterMapKeywords": "infrastructure map, map, picture, visualize, topology, 3d, cluster view",
-    "vmwareMigrations": "VMware migrations",
-    "vmwareSources": "VMware sources",
+    "migrationSources": "Source connections",
     "vmExports": "Exports",
-    "vmwareMigrationsKeywords": "vmware, vcenter, esxi, migrate, vmware migration (live), warm, cutover, wave",
-    "vmwareSourcesKeywords": "vmware, vcenter, esxi, connection",
+    "migrationsKeywords": "migrate, migration, import, vmware, vcenter, esxi, vmware migrations, vmware migration (live), warm, cutover, wave, imports (OVA, ESXi), ova, ovf, disk image, qcow2, vmdk, proxmox, hyper-v, remote cluster",
+    "vmwareSourcesKeywords": "vmware, vcenter, esxi, connection, vmware sources, sources",
     "vmExportsKeywords": "export, ova, ovf, vmdk",
     "history": "Change history",
     "historyKeywords": "history, config history, changes, revision, rollback, restore, drift",
@@ -348,7 +346,6 @@
     "changed": "The menu has changed",
     "changedDetail": "Items are grouped by task, and Administration (settings, users and permissions, audit log, subscription) always stays at the bottom of the sidebar. Search (⌘K) also finds the old names.",
     "tasksKeywords": "task history, tasks, activity",
-    "importsKeywords": "import, imports (OVA, ESXi), ova, ovf, esxi",
     "topologyKeywords": "topology, topology diagram, picture, network topology, diagram"
   },
   "header": {
@@ -1400,8 +1397,6 @@
     "copyKeepHint": "Retention of the copies in the copy store. Leave all empty to use the job's retention."
   },
   "imports": {
-    "empty": "No imports.",
-    "upload": "Upload OVA",
     "uploadTitle": "Upload an OVA",
     "uploadDescription": "The file goes to the node you are connected to ({{node}}) and stays there until the import is done or deleted. The import runs on that node.",
     "file": "OVA file",
@@ -1409,7 +1404,6 @@
     "review": "Review",
     "noResponse": "{{name}}: no response from the server. Check the import list for the result.",
     "sourceVm": "Source VM",
-    "vm": "VM",
     "vmGone": "Deleted VM",
     "phase": {
       "ready": "Ready",
@@ -1471,7 +1465,6 @@
       "datacenter": "Enter the datacenter.",
       "vm": "Choose a VM."
     },
-    "esxi": "Import from ESXi",
     "esxiTitle": "Import from ESXi",
     "esxiDescription": "The node you are connected to ({{node}}) connects to VMware and runs the import. The password stays only in that node's memory, so if that node restarts, create the import again.",
     "host": "Host",
@@ -5861,8 +5854,6 @@
       "sourceFormat": "The format of the file. VMware disks are vmdk; cloud images are usually qcow2."
     },
     "imports": {
-      "intro": "Bring VMs from VMware into Orbivisor, from an OVA file or straight from ESXi or vCenter. Review the proposed settings and run it to get a stopped VM.",
-      "empty": "To bring a VMware VM over, upload an OVA file or connect to ESXi.",
       "ovaFile": "An .ova file exported from VMware. It goes to the node you are connected to.",
       "ovaName": "The name of this import. Filled in from the file name.",
       "vmName": "The name of the VM to create. It must not clash with another VM.",

@@ -31,12 +31,15 @@ function page<M, K extends keyof M>(load: () => Promise<M>, name: K) {
 }
 
 /**
- * VMware 이전(계획 72)의 보기 하나. 네 보기는 한 조각(`vmware/pages`)이고 문구(첫 화면 묶음 밖)를 더한 뒤 그린다.
+ * 이전·가져오기(계획 80-7)·VMware 이전(계획 72)의 보기 하나. 보기들은 한 조각(`migrate/pages`)이고 문구(첫 화면 묶음 밖)를
+ * 더한 뒤 그린다.
  */
-function vmwarePage(name: "MigrationsPage" | "MigrationWizard" | "MigrationPage" | "SourcesPage") {
+function migratePage(
+  name: "MigrationsPage" | "NewMigrationPage" | "MigrationPage" | "SourcesPage",
+) {
   return async () => {
-    const m = await import("@/vmware/pages");
-    await m.loadVmwareStrings();
+    const m = await import("@/migrate/pages");
+    await m.loadMigrateStrings();
     return { Component: m[name] };
   };
 }
@@ -131,27 +134,18 @@ export const appRoutes: RouteObject[] = [
                 lazy: page(() => import("@/templates/TemplatesPage"), "TemplatesPage"),
               },
               { path: "images", lazy: page(() => import("@/images/ImagesPage"), "ImagesPage") },
-              { path: "imports", lazy: page(() => import("@/imports/ImportsPage"), "ImportsPage") },
               {
                 path: "imports/:name",
                 lazy: page(() => import("@/imports/ImportPage"), "ImportPage"),
               },
-              // VMware 이전·원본·VM 내보내기(계획 72): 문구는 첫 화면 묶음 밖이라 화면과 함께 받는다.
-              {
-                path: "vmware-migrations",
-                lazy: vmwarePage("MigrationsPage"),
-              },
-              {
-                path: "vmware-migrations/-new",
-                lazy: vmwarePage("MigrationWizard"),
-              },
+              // 이전·가져오기(계획 80-7 — 합친 목록·새 이전 마법사·원본 연결)와 VMware 이전 계획(계획 72): 문구는 첫 화면 묶음
+              // 밖이라 화면과 함께 받는다. 옛 `/imports`·`/vmware-migrations`·`/vmware-sources`는 넘기기(`LEGACY_REDIRECTS`)다.
+              { path: "migrations", lazy: migratePage("MigrationsPage") },
+              { path: "migrations/-new", lazy: migratePage("NewMigrationPage") },
+              { path: "migrations/sources", lazy: migratePage("SourcesPage") },
               {
                 path: "vmware-migrations/:name",
-                lazy: vmwarePage("MigrationPage"),
-              },
-              {
-                path: "vmware-sources",
-                lazy: vmwarePage("SourcesPage"),
+                lazy: migratePage("MigrationPage"),
               },
               {
                 path: "vm-exports",

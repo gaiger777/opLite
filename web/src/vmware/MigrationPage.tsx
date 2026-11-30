@@ -47,7 +47,7 @@ import {
   touchesPower,
 } from "@/vmware/inventory";
 import { ItemStateChip, Progress } from "@/vmware/ItemState";
-import { CountsText, MigrationPhaseChip } from "@/vmware/MigrationsPage";
+import { CountsText, MigrationPhaseChip } from "@/vmware/phase";
 import { PreflightTable } from "@/vmware/PreflightTable";
 import { RevertDialog } from "@/vmware/RevertDialog";
 import { VmDrawer } from "@/vmware/VmDrawer";
@@ -511,7 +511,7 @@ export function MigrationPage() {
           }
           await refreshVmware(queryClient);
           toast.success(t("vmware.migration.deleted", { name: migration.name }));
-          void navigate("/vmware-migrations");
+          void navigate("/migrations?source=vmware");
         }}
       />
     </div>

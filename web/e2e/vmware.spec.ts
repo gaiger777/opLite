@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { openItem, openPageTab } from "./nav";
 
-// 계획 72: 가상 머신 › 가져오기의 VMware 보기로 따뜻한 이전을 끝까지 한다 — 원본 더하기(지문을 보고 믿기) → 마법사(나무에서
-// web01 고르기·네트워크 둘·기본 풀·켜지 않기·미리 확인) → 시작 → 동기화 중 → 전환 → 끝남·실제 내린 시간 → VM 링크. 그 VM을 메뉴의
+// 계획 72·80-7: 이전·가져오기의 VMware 원본으로 따뜻한 이전을 끝까지 한다 — 원본 연결 더하기(지문을 보고 믿기) → 새 이전
+// 마법사(VMware 카드 → 연결 → 나무에서 web01 고르기 → 네트워크 둘·기본 풀·켜지 않기 → 방식·일정 → 미리 확인) → 시작 → 동기화 중 → 전환 → 끝남·실제 내린 시간 → VM 링크. 그 VM을 메뉴의
 // "OVA로 내보내기…"로 내보내 내려받은 파일이 ustar(OVA)인지 본다. 가짜 vSphere·클러스터·풀은 Rust 테스트
 // (`crates/orbivisord/tests/web.rs`)가 준비하고 끝난 뒤 원본·대상을 확인한다.
 const user = process.env.ORBIVISOR_USER ?? "admin";
@@ -34,12 +34,8 @@ async function signIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
 }
 
-/** 이전 묶음의 화면 하나(VMware 이전·원본은 "Migrate & import" 항목의 화면 안 탭, 계획 80) */
-async function importsView(page: Page, view: string) {
-  if (view === "Exports") {
-    await openItem(page, "Exports");
-    return;
-  }
+/** 이전 묶음의 화면 하나(합친 목록·원본 연결은 "Migrate & import" 항목의 화면 안 탭, 계획 80-7) */
+async function migrateView(page: Page, view: "Migrate & import" | "Source connections") {
   await openItem(page, "Migrate & import");
   await openPageTab(page, "Migrate & import", view);
 }
@@ -48,7 +44,7 @@ test("migrates a running VMware VM warm, cuts it over and exports it as OVA", as
   await signIn(page);
 
   // ① 원본: 지문 없이 연결하면 서버가 인증서 지문을 보이고, 믿으면 저장한다.
-  await importsView(page, "VMware sources");
+  await migrateView(page, "Source connections");
   await page.getByRole("button", { name: "Connect vCenter or ESXi" }).click();
   const add = page.getByRole("dialog", { name: "Connect a vCenter or ESXi" });
   await add.getByLabel("Name", { exact: true }).fill("vc1");
@@ -63,10 +59,12 @@ test("migrates a running VMware VM warm, cuts it over and exports it as OVA", as
   const sources = page.getByRole("table", { name: "Connected vCenter & ESXi" });
   await expect(sources.getByRole("row", { name: /vc1/ })).toContainText("Connected");
 
-  // ② 마법사: 원본·이름 → 나무에서 Prod 폴더의 web01 → 기본 풀·켜지 않기 → 한도 → 미리 확인 → 시작
-  await importsView(page, "VMware migrations");
+  // ② 마법사: VMware 카드 → 연결·이름 → 나무에서 Prod 폴더의 web01 → 기본 풀·켜지 않기 → 방식·일정 → 미리 확인 → 시작
+  await migrateView(page, "Migrate & import");
   await page.getByRole("link", { name: "New migration" }).click();
-  await expect(page.getByRole("heading", { name: "New VMware migration" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "New migration" })).toBeVisible();
+  await page.getByRole("radio", { name: /VMware vCenter · ESXi/ }).click();
+  await page.getByRole("button", { name: "Next: Connection" }).click();
   await page.getByLabel("Name", { exact: true }).fill("wave1");
   await page
     .getByRole("combobox", { name: "Source" })

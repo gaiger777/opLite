@@ -446,8 +446,9 @@ it.each([
   ["토폴로지 그림", "인프라 › 네트워크 › 네트워크 구성도"],
   ["지도", "개요 › 대시보드"],
   ["지도", "인프라 맵 크게 보기"],
-  ["VMware 이전", "이전 › 이전·가져오기 › VMware 이전"],
-  ["가져오기(OVA·ESXi)", "이전 › 이전·가져오기 › 가져오기"],
+  ["VMware 이전", "이전 › 이전·가져오기"],
+  ["가져오기(OVA·ESXi)", "이전 › 이전·가져오기"],
+  ["VMware 원본", "이전 › 이전·가져오기 › 원본 연결"],
   ["작업 기록", "개요 › 작업"],
 ])("finds the new page by the old Korean word %s", async (query, option) => {
   setLanguage("ko");

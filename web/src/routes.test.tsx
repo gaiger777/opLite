@@ -86,9 +86,17 @@ function mockApi(as: Principal) {
       HttpResponse.json({ name: "lab", ca_fingerprint: "x", node: "n1", members: [] }),
     ),
     http.get(apiUrl("/settings"), () => HttpResponse.json(SETTINGS)),
-    ...["/users", "/realms", "/tokens", "/remotes", "/ha-checks", "/templates", "/alert-rules"].map(
-      (path) => http.get(apiUrl(path), empty),
-    ),
+    ...[
+      "/users",
+      "/realms",
+      "/tokens",
+      "/remotes",
+      "/ha-checks",
+      "/templates",
+      "/alert-rules",
+      "/vmware-migrations",
+      "/vmware-sources",
+    ].map((path) => http.get(apiUrl(path), empty)),
     http.get(apiUrl("/notification-targets"), empty),
     http.get(apiUrl("/audit"), () => HttpResponse.json({ items: [], next: null })),
     http.get(apiUrl("/placement"), () => HttpResponse.json({ moves: [], nodes: [] })),
@@ -150,7 +158,8 @@ it("offers a reload inside the shell when a page chunk is gone after a deploy", 
 
 it.each(LEGACY_REDIRECTS)("moves $from to $to with its query and hash", async ({ from, to }) => {
   const router = renderApp(`${from}?x=1#h`);
-  await vi.waitFor(() => expect(where(router)).toBe(`${to}?x=1#h`));
+  // 갈 곳에 쿼리가 있으면 그 뒤에 잇는다(`/imports?x=1` → `/migrations?source=import&x=1`).
+  await vi.waitFor(() => expect(where(router)).toBe(`${to}${to.includes("?") ? "&" : "?"}x=1#h`));
   // 넘기기는 기록을 바꾼다(뒤로 가기가 옛 주소로 돌아가 다시 넘기지 않게).
   expect(router.state.historyAction).toBe("REPLACE");
   expect(await screen.findByRole("heading", { level: 1 })).not.toHaveTextContent("Page not found");
@@ -162,12 +171,12 @@ it.each(OLD_NAV_PATHS)("still opens %s", async (path) => {
   expect(heading).not.toHaveTextContent("Page not found");
 });
 
-// VMware 이전·원본·내보내기(계획 72): 늦게 받는 화면과 문구로 열린다. 이전·원본은 이전·가져오기 항목의 화면 안 탭이다
-// (계획 80 — VMware 전용 메뉴 없음).
+// 이전·가져오기(계획 80-7 — 합친 목록·새 이전 마법사·원본 연결)와 내보내기(계획 72): 늦게 받는 화면과 문구로 열린다. 목록과
+// 원본 연결은 이전·가져오기 항목의 화면 안 탭이다(VMware 전용 메뉴 없음).
 it.each([
-  ["/vmware-migrations", "VMware migrations"],
-  ["/vmware-migrations/-new", "New VMware migration"],
-  ["/vmware-sources", "Connected vCenter & ESXi"],
+  ["/migrations", "Migrate & import"],
+  ["/migrations/-new", "New migration"],
+  ["/migrations/sources", "Connected vCenter & ESXi"],
   ["/vm-exports", "Exports"],
 ])("opens %s lazily", async (path, title) => {
   server.use(
@@ -189,7 +198,7 @@ it.each([
     within(tabs!)
       .getAllByRole("link")
       .map((l) => l.textContent),
-  ).toEqual(["Imports", "VMware migrations", "VMware sources"]);
+  ).toEqual(["Migrate & import", "Source connections"]);
 });
 
 // 설정 기록·선언 묶음(계획 73)은 기록 묶음의 항목, 인증서는 관리 › 설정의 화면 안 탭으로 늦게 받는 화면과 문구로 열린다.

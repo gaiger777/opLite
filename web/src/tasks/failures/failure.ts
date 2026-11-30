@@ -73,8 +73,8 @@ const CODE_LINKS: Record<string, { kind: string; href: string }> = {
   backup_key_mismatch: { kind: "backup-store", href: "/backup-stores" },
   ceph_no_quorum: { kind: "ceph", href: "/ceph" },
   sdn_not_ready: { kind: "sdn", href: "/sdn" },
-  vmware_unreachable: { kind: "vmware-migration", href: "/vmware-migrations" },
-  vmware_auth: { kind: "vmware-migration", href: "/vmware-migrations" },
+  vmware_unreachable: { kind: "vmware-migration", href: "/migrations?source=vmware" },
+  vmware_auth: { kind: "vmware-migration", href: "/migrations?source=vmware" },
 };
 
 export interface FailureLink {

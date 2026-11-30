@@ -139,12 +139,14 @@ it.each([
   ["/dr-plans", "protect", "replication"],
   ["/dr-plans/site-b", "protect", "replication"],
   ["/dr-runs/r1", "protect", "replication"],
+  ["/migrations", "migrate", "migrate"],
+  ["/migrations/-new", "migrate", "migrate"],
+  ["/migrations/sources", "migrate", "migrate"],
   ["/imports", "migrate", "migrate"],
   ["/imports/esxi-1", "migrate", "migrate"],
   ["/vmware-migrations", "migrate", "migrate"],
   ["/vmware-migrations/-new", "migrate", "migrate"],
   ["/vmware-migrations/wave1", "migrate", "migrate"],
-  ["/vmware-sources", "migrate", "migrate"],
   ["/vm-exports", "migrate", "exports"],
   ["/history", "records", "history"],
   ["/apply-sets", "records", "applySets"],
@@ -181,7 +183,9 @@ it("shows the console full width", () => {
 });
 
 it("redirects every old address that no longer has a page to a page that exists", () => {
-  for (const { from, to } of LEGACY_REDIRECTS) {
+  for (const { from, to: target } of LEGACY_REDIRECTS) {
+    // 쿼리는 경로가 아니다(`/migrations?source=vmware`).
+    const to = target.split("?")[0]!;
     expect(routeOf(to)).not.toBe("*");
     expect(navOf(to)).not.toBeNull();
     // 옛 주소는 넘기기 경로다(화면이 아니다).
@@ -252,7 +256,7 @@ it("hides root-only pages from folder users", () => {
   const migrate = allItems.find((i) => i.id === "migrate")!;
   expect(
     pageVisible(
-      migrate.pages.find((p) => p.to === "/vmware-sources")!,
+      migrate.pages.find((p) => p.to === "/migrations/sources")!,
       FOLDER_ONLY,
     ),
   ).toBe(false);
@@ -307,8 +311,21 @@ it.each([
     "/vmware-migrations/wave1",
     [
       { label: "Migration" },
-      { label: "VMware migrations", to: "/vmware-migrations" },
+      { label: "Migrate & import", to: "/vmware-migrations" },
       { label: "wave1" },
+    ],
+  ],
+  ["/migrations", [{ label: "Migration" }, { label: "Migrate & import" }]],
+  [
+    "/migrations/-new",
+    [{ label: "Migration" }, { label: "Migrate & import", to: "/migrations" }, { label: "New" }],
+  ],
+  [
+    "/migrations/sources",
+    [
+      { label: "Migration" },
+      { label: "Migrate & import", to: "/migrations" },
+      { label: "Source connections" },
     ],
   ],
   ["/settings/tokens", [{ label: "My account" }, { label: "My API tokens" }]],
@@ -319,8 +336,12 @@ it.each([
 it("finds VMware, OVA, drift and ACME words for the palette", () => {
   const words = (to: string) =>
     t(allItems.flatMap((x) => x.pages).find((p) => p.to === to)!.keywords!);
-  expect(words("/vmware-migrations")).toContain("vcenter");
-  expect(words("/imports")).toContain("ova");
+  // 옛 메뉴 이름(VMware 이전·가져오기(OVA·ESXi))으로도 이전·가져오기를 찾는다(계획 80 §2).
+  expect(words("/migrations")).toContain("vcenter");
+  expect(words("/migrations")).toContain("ova");
+  expect(words("/migrations")).toContain("vmware migration (live)");
+  expect(words("/migrations")).toContain("imports (OVA, ESXi)");
+  expect(words("/migrations/sources")).toContain("esxi");
   expect(words("/vm-exports")).toContain("ova");
   expect(words("/history")).toContain("drift");
   expect(words("/apply-sets")).toContain("yaml");
