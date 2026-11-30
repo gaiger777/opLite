@@ -191,8 +191,18 @@ export function startUpload(file: File, params: UploadParams, t: TFunction) {
   );
 }
 
+/** 업로드의 지금 상태(알림 밖에서도 보이고 싶은 화면 — 새 이전 마법사) */
+export type UploadState =
+  | { kind: "sending"; percent: number }
+  | { kind: "processing" }
+  | { kind: "done" }
+  | { kind: "cancelled" }
+  | { kind: "failed"; error: string };
+
 /** `runUpload`이 할 일 */
 export interface UploadJob<T> {
+  /** 상태가 바뀔 때마다(알림과 같은 때) */
+  watch?(state: UploadState): void;
   /** 알림에 보일 이름 */
   name: string;
   /** 본문을 보내기 전에 서버가 받을 수 있는지 묻는다. 거절하면 던진다. */
@@ -224,6 +234,7 @@ export function runUpload<T>(file: File, job: UploadJob<T>, t: TFunction) {
   // 다 보냈다. 서버가 파일을 쓰고 Task를 만드는 동안은 취소하지 않는다.
   const sentAll = () => {
     processing = true;
+    job.watch?.({ kind: "processing" });
     toast.loading(t("uploads.processing", { name: job.name }), {
       id,
       action: undefined,
@@ -248,6 +259,7 @@ export function runUpload<T>(file: File, job: UploadJob<T>, t: TFunction) {
       return;
     }
     shown = percent;
+    job.watch?.({ kind: "sending", percent });
     toast.loading(
       t("uploads.progress", {
         name: job.name,
@@ -267,7 +279,10 @@ export function runUpload<T>(file: File, job: UploadJob<T>, t: TFunction) {
       sent = true;
       return job.send({ onProgress: show, onSent: sentAll, signal: controller.signal });
     })
-    .then((result) => job.done(result, id))
+    .then((result) => {
+      job.done(result, id);
+      job.watch?.({ kind: "done" });
+    })
     // 넘기다 던져도 알림이 "올리는 중"에 남지 않게 여기서 함께 받는다.
     // `trackTask`에서 던졌다면 서버의 가져오기 Task는 이미 돌고 있을 수 있다.
     .catch((err: unknown) => {
@@ -275,6 +290,7 @@ export function runUpload<T>(file: File, job: UploadJob<T>, t: TFunction) {
       if (upload.silent) {
         toast.dismiss(id);
       } else if (controller.signal.aborted) {
+        job.watch?.({ kind: "cancelled" });
         toast.info(t("uploads.cancelled", { name: job.name }), {
           id,
           action: undefined,
@@ -284,6 +300,7 @@ export function runUpload<T>(file: File, job: UploadJob<T>, t: TFunction) {
         // 서버가 본문을 다 받기 전에 거절해도(401·409·507 따위) 브라우저는 연결 끊김으로만 알린다.
         const error =
           sent && err instanceof NetworkError ? t("uploads.dropped") : errorMessage(t, err);
+        job.watch?.({ kind: "failed", error });
         toast.error(t("uploads.failed", { name: job.name, error }), {
           id,
           action: undefined,

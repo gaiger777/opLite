@@ -214,11 +214,16 @@
     "target": {
       "title": "Match the target",
       "description": "Choose the name, pool, networks and CPU of the imported VM and run it. The import page then shows the progress.",
-      "uploading": "Uploading {{name}}. The notification shows the progress. Once it is up, the server reads the OVA and you continue here.",
+      "uploading": "Uploading {{name}}. Once it is up, the server reads the OVA and you continue here.",
       "waiting": "Waiting for the import {{name}}…",
       "sourceVm": "Source VM {{name}} · {{vcpus}} vCPU · {{memory}} · {{disks}} disks",
       "open": "Open the import {{name}}",
-      "later": "Later (back to the list)"
+      "later": "Later (back to the list)",
+      "processing": "Uploaded. The server is reading the OVA of {{name}}…",
+      "progress": "Upload progress of {{name}}",
+      "failed": "Could not upload {{name}}: {{error}}",
+      "cancelled": "The upload of {{name}} was cancelled.",
+      "retry": "Upload again"
     }
   }
 }

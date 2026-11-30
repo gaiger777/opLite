@@ -214,11 +214,16 @@
     "target": {
       "title": "대상 맞추기",
       "description": "가져온 VM의 이름·풀·네트워크·CPU를 정하고 실행합니다. 실행하면 가져오기 화면에서 진행을 봅니다.",
-      "uploading": "{{name}}을(를) 올리는 중입니다. 진행률은 알림에 보입니다. 다 올리면 서버가 OVA를 풀어 보고 여기서 이어 갑니다.",
+      "uploading": "{{name}}을(를) 올리는 중입니다. 다 올리면 서버가 OVA를 풀어 보고 여기서 이어 갑니다.",
       "waiting": "가져오기 {{name}}을(를) 기다리는 중…",
       "sourceVm": "원본 VM {{name}} · vCPU {{vcpus}} · {{memory}} · 디스크 {{disks}}개",
       "open": "가져오기 {{name}} 화면 열기",
-      "later": "나중에 하기(목록으로)"
+      "later": "나중에 하기(목록으로)",
+      "processing": "다 올렸습니다. 서버가 {{name}}의 OVA를 풀어 보는 중…",
+      "progress": "{{name}} 올리기 진행률",
+      "failed": "{{name}}을(를) 올리지 못했습니다: {{error}}",
+      "cancelled": "{{name}} 올리기를 취소했습니다.",
+      "retry": "다시 올리기"
     }
   }
 }

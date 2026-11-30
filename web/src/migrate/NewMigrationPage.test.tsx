@@ -349,3 +349,25 @@ it("starts over from the source cards when the address names another source", as
   expect(current()).toHaveTextContent("Source");
   expect(screen.getByRole("radio", { name: /Disk image/ })).toBeChecked();
 });
+
+it("says in the wizard when the OVA upload is refused and uploads again (review 2)", async () => {
+  vi.stubGlobal("XMLHttpRequest", FakeXhr);
+  const user = userEvent.setup();
+  setup();
+  server.use(
+    http.post(apiUrl("/vm-imports/ova/check"), () =>
+      HttpResponse.json({ code: "insufficient_storage", message: "no room" }, { status: 507 }),
+    ),
+  );
+  open("ova");
+  await user.click(await screen.findByRole("button", { name: /^Next: Upload file/ }));
+  await user.upload(screen.getByLabelText("OVA file"), new File(["ova"], "Big.ova"));
+  await user.clear(screen.getByLabelText("Name"));
+  await user.type(screen.getByLabelText("Name"), "big");
+  await user.click(screen.getByRole("button", { name: /^Start upload/ }));
+  // 끝없이 "올리는 중"이 아니라 마법사 안에 까닭과 다시 올리기
+  expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not upload big:/);
+  await user.click(screen.getByRole("button", { name: "Upload again" }));
+  expect(current()).toHaveTextContent("Upload file");
+  expect(screen.getByLabelText("Name")).toHaveValue("big");
+});

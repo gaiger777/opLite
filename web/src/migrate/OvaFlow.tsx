@@ -12,7 +12,7 @@ import { formatBytes } from "@/lib/format";
 import type { FlowProps } from "@/migrate/flow";
 import { ImportTargetStep } from "@/migrate/ImportTargetStep";
 import { StepForm } from "@/migrate/WizardSteps";
-import { nameFromFile } from "@/storage/upload";
+import { nameFromFile, type UploadState } from "@/storage/upload";
 
 /**
  * OVA·OVF 원본: ① "파일 올리기" — 파일을 고르고 가져오기 이름을 정한다(이름은 파일 이름에서 제안). 올리기는 알림의 진행률로
@@ -31,6 +31,8 @@ export function OvaFlow({ onBack, onStep }: FlowProps) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   // 올리기를 시작한 가져오기 이름(그다음은 대상 맞추기 단계)
   const [sent, setSent] = useState<string | null>(null);
+  // 올리기 상태(알림과 같다 — 실패·취소면 마법사 안에서 다시 올린다, 리뷰 2 중요 1)
+  const [upload, setUpload] = useState<UploadState | null>(null);
   useEffect(() => onStep(sent === null ? 1 : 2), [sent, onStep]);
 
   function choose(chosen: File | null) {
@@ -54,11 +56,27 @@ export function OvaFlow({ onBack, onStep }: FlowProps) {
       return false;
     }
     // 진행률은 알림에 보인다. 다 올리면 이 마법사가 대상 맞추기를 잇는다(알림의 "검토"도 가져오기 화면을 연다).
-    startOvaUpload(file!, name, t, (imp) => void navigate(`/imports/${encodeURIComponent(imp)}`));
+    setUpload({ kind: "sending", percent: 0 });
+    startOvaUpload(
+      file!,
+      name,
+      t,
+      (imp) => void navigate(`/imports/${encodeURIComponent(imp)}`),
+      setUpload,
+    );
   }
 
   if (sent !== null) {
-    return <ImportTargetStep name={sent} uploading />;
+    return (
+      <ImportTargetStep
+        name={sent}
+        upload={upload}
+        onRetry={() => {
+          setSent(null);
+          setUpload(null);
+        }}
+      />
+    );
   }
 
   return (
