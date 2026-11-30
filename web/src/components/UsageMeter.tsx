@@ -188,14 +188,15 @@ export function UsageMeter({
             row,
             level,
             stack ? (
+              // 이름·값 줄이 먼저, 막대는 그 아래(요약 카드에서 큰 "사용 %" 바로 밑 막대가 사용으로 읽히지 않게 — 리뷰 1 중요 7)
               <>
-                <Bar row={row} level={level} size={size} />
-                <span className="flex min-w-0 items-center gap-1.5">
+                <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
                   <span className="text-xs whitespace-nowrap text-muted-foreground">
                     {row.name}
                   </span>
                   {text}
                 </span>
+                <Bar row={row} level={level} size={size} />
               </>
             ) : (
               <>

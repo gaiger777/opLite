@@ -63,7 +63,11 @@ function Kpi({
   // "불러오는 중"·오류 글은 작게(숫자 자리에 큰 글이 넘치지 않게)
   const words = typeof value === "string" && !/^[\d—]/.test(value);
   return (
-    <Card role="group" aria-labelledby={id} className="min-w-0 gap-2 px-4 py-3.5">
+    <Card
+      role="group"
+      aria-labelledby={id}
+      className="min-w-0 gap-2 px-4 py-3.5 max-md:w-44 max-md:shrink-0 max-md:snap-start max-md:gap-1.5 max-md:px-3 max-md:py-3"
+    >
       <span id={id} className="text-xs text-muted-foreground">
         {title}
       </span>
@@ -122,7 +126,8 @@ export function Kpis({ clusterRead }: { clusterRead: boolean }) {
   const memUsed = totals?.memory.used_mib;
   return (
     <section aria-label={t("dashboard.health")} className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+      {/* 휴대폰은 가로로 미는 한 줄(리뷰 1 중요 6 — 홈 길이), 그 위는 2열·5열 격자 */}
+      <div className="flex snap-x snap-mandatory gap-2 overflow-x-auto pb-1 [scrollbar-width:none] max-md:-mx-4 max-md:scroll-px-4 max-md:px-4 md:grid md:grid-cols-2 md:gap-3 md:overflow-visible md:pb-0 lg:grid-cols-5">
         {clusterRead && (
           <Kpi
             title={t("dashboard.nodes")}
@@ -183,7 +188,11 @@ export function Kpis({ clusterRead }: { clusterRead: boolean }) {
                     name: t("meter.allocated"),
                     value: cpuAlloc.value,
                     total: cpuAlloc.total,
-                    text: t("home.cpuAlloc", { vcpus: cpuAlloc.value, threads: cpuAlloc.total }),
+                    // 짧게("1026 / 624 vCPU" + "×1.6") — 큰 수에서 잘리지 않게(리뷰 1 중요 7)
+                    text: t("home.cpuAllocShort", {
+                      vcpus: cpuAlloc.value,
+                      threads: cpuAlloc.total,
+                    }),
                     limit: CPU_OVERCOMMIT_LIMIT,
                   },
                 ]}
