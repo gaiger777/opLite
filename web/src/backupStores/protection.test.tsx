@@ -147,6 +147,7 @@ it("previews a recovery, asks for the store name and opens the task drawer", asy
                 restore: 7,
                 hide: 2,
                 sample: [{ key: "snapshots/web/1.json", action: "restore" }],
+                skipped_owned: 0,
                 // 서버 새 칸(리뷰 1): 되살아날 백업과 없어질 백업
                 ...{ backups_revived: ["web-1", "web-2"], backups_missing: ["web-9"] },
               },
