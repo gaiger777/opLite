@@ -919,3 +919,12 @@ it("shows allocation and live charts on phone cards (plan 80-6)", async () => {
     window.matchMedia = original;
   }
 });
+
+it("shows a filter without choices as a chip that clears it (review C)", async () => {
+  mockLists({ vm: [web, db], node: [NODE] });
+  const user = userEvent.setup();
+  const { router } = renderPage(<VmListPage />, { path: "/vms", url: "/vms?template=1" });
+  const clear = await screen.findByRole("button", { name: "Clear filter Templates only" });
+  await user.click(clear);
+  expect(router.state.location.search).not.toContain("template=1");
+});

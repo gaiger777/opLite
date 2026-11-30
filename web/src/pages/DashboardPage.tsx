@@ -144,6 +144,12 @@ function useHomeRange(user: string): [HomeRange, (r: HomeRange) => void] {
  * 클러스터(`/capacity`가 409)의 노드별 현황은 지난 용량·노드 부하 위젯과 안내 한 줄이다. 배치는 `{user}.home.layout`(브라우저).
  */
 export function DashboardPage() {
+  // 사용자마다 배치를 읽는다 — 사용자가 바뀌면(클러스터 전환 등) 다시 읽게 새로 그린다(리뷰 C 작음)
+  const { user } = usePrincipal();
+  return <Dashboard key={user} />;
+}
+
+function Dashboard() {
   const { t } = useTranslation();
   const phone = useIsPhone();
   const { user, name } = usePrincipal();

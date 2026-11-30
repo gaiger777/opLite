@@ -226,7 +226,7 @@ export function AppLayout() {
             </div>
           </TabsSlotContext.Provider>
         </main>
-        {!full && <PhoneTabBar onMenu={() => setMenu(true)} />}
+        {!full && <PhoneTabBar onMenu={() => setMenu(true)} menuOpen={menu} />}
         <div aria-live="polite" className="sr-only">
           {announce}
         </div>
@@ -269,7 +269,7 @@ function MobileNav({ open, onOpenChange }: { open: boolean; onOpenChange(v: bool
 /**
  * 768px 아래의 아래 떠 있는 탭 막대(계획 80 §1 — 한 손 이동): 홈·VM·경보·작업·메뉴. 지금 화면의 항목에 브랜드 색.
  */
-function PhoneTabBar({ onMenu }: { onMenu(): void }) {
+function PhoneTabBar({ onMenu, menuOpen }: { onMenu(): void; menuOpen: boolean }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
   const hit = navOf(pathname);
@@ -280,7 +280,7 @@ function PhoneTabBar({ onMenu }: { onMenu(): void }) {
     { id: "tasks", to: "/tasks", label: t("nav.tab.tasks"), Icon: ListChecks },
   ];
   const tab =
-    "flex min-w-0 flex-1 flex-col items-center gap-0.5 text-[10.5px] text-muted-foreground outline-none focus-visible:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-brand";
+    "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl py-1 text-[10.5px] text-muted-foreground outline-none focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:font-semibold aria-[current=page]:text-brand";
   return (
     <nav
       aria-label={t("nav.tabBar")}
@@ -297,7 +297,7 @@ function PhoneTabBar({ onMenu }: { onMenu(): void }) {
           {label}
         </Link>
       ))}
-      <button type="button" className={tab} onClick={onMenu}>
+      <button type="button" className={tab} aria-expanded={menuOpen} onClick={onMenu}>
         <Menu aria-hidden className="size-5" />
         {t("nav.tab.menu")}
       </button>

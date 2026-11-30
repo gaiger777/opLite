@@ -79,14 +79,34 @@ function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
   );
 }
 
+/** 고를 값이 없는 거름(고정·템플릿만)이 켜졌을 때의 칩: 이름과 지우기 ×만(보기 탭으로 켜도 표 위에 보이고 지울 수 있게) */
+function OnlyChip({ filter, state }: { filter: ChipFilter; state: TableState }) {
+  const { t } = useTranslation();
+  return (
+    <span className="inline-flex h-8 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft pl-3 text-[13px] font-medium text-brand-fg">
+      {filter.label}
+      <button
+        type="button"
+        aria-label={t("table.clearFilter", { name: filter.label })}
+        onClick={() => state.set(filter.id, "")}
+        className="mr-1 inline-flex size-6 items-center justify-center rounded-full outline-none hover:bg-brand/10 focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <X aria-hidden className="size-3.5" />
+      </button>
+    </span>
+  );
+}
+
 export function FilterChips({ filters, state }: { filters: ChipFilter[]; state: TableState }) {
   return (
     <>
-      {filters
-        .filter((f) => f.options.length > 0)
-        .map((f) => (
+      {filters.map((f) =>
+        f.options.length > 0 ? (
           <Chip key={f.id} filter={f} state={state} />
-        ))}
+        ) : (
+          state.get(f.id) !== "" && <OnlyChip key={f.id} filter={f} state={state} />
+        ),
+      )}
     </>
   );
 }
