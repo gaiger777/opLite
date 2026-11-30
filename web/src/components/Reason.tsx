@@ -25,7 +25,8 @@ export function ReasonMenuItem({
       {...props}
       aria-disabled={reason ? true : undefined}
       aria-describedby={reason ? id : undefined}
-      className={cn(reason && "opacity-50", className)}
+      // 이유가 길면 이름을 조이지 않고 다음 줄로 내린다(flex-wrap) — 이름이 꺾였다.
+      className={cn(reason && "flex-wrap opacity-50", className)}
       onSelect={(e) => {
         if (reason) {
           e.preventDefault();

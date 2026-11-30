@@ -255,7 +255,7 @@ it.each([
     "/placement",
     [
       { label: "Cluster & availability" },
-      { label: "Placement rules & balancing", to: "/placement-rules" },
+      { label: "Placement & balancing", to: "/placement-rules" },
       { label: "Optimal placement" },
     ],
   ],
