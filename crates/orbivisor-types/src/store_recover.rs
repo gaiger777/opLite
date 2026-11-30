@@ -80,8 +80,7 @@ pub fn plan(versions: &[ObjectVersion], before: u64) -> RecoverAction {
     match sorted.iter().find(|v| v.modified <= before) {
         Some(then) if !then.delete_marker => {
             let same = then.version_id == latest.version_id
-                || (then.etag.is_some() && then.etag == latest.etag)
-                || latest.key.starts_with("chunks/");
+                || (then.etag.is_some() && then.etag == latest.etag);
             if !latest.delete_marker && same {
                 RecoverAction::Keep
             } else {
@@ -347,13 +346,23 @@ mod tests {
         unknown[0].etag = None;
         unknown[1].etag = None;
         assert_eq!(plan(&unknown, BEFORE), RecoverAction::Restore("1".into()));
-        // 청크는 지금 버전이 있기만 하면 그대로(키가 곧 내용의 해시)
+        // 청크도 ETag가 같을 때만 그대로다(리뷰 2 S1): 되살린 청크(같은 내용)는 그대로,
         let chunk = [
-            v("chunks/ab/cd", "3", 1300, true, false),
+            ve("chunks/ab/cd", "3", 1300, true, "c1"),
             v("chunks/ab/cd", "d", 1100, false, true),
-            v("chunks/ab/cd", "1", 10, false, false),
+            ve("chunks/ab/cd", "1", 10, false, "c1"),
         ];
         assert_eq!(plan(&chunk, BEFORE), RecoverAction::Keep);
+        // 같은 키에 덮어쓴 암호문(제자리 암호화)은 되살린다.
+        let encrypted = [
+            ve("chunks/ab/cd", "2", 1100, true, "x9"),
+            ve("chunks/ab/cd", "1", 10, false, "c1"),
+        ];
+        assert_eq!(plan(&encrypted, BEFORE), RecoverAction::Restore("1".into()));
+        // ETag를 모르면 다시 복사한다(안전한 쪽).
+        let mut unknown = chunk.clone();
+        unknown[0].etag = None;
+        assert_eq!(plan(&unknown, BEFORE), RecoverAction::Restore("1".into()));
         // 지금 버전이 지우기 표식이면 ETag가 같아도 되살린다.
         let marker = [v(M, "d", 1100, true, true), ve(M, "1", 900, false, "e1")];
         assert_eq!(plan(&marker, BEFORE), RecoverAction::Restore("1".into()));
