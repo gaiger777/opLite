@@ -263,6 +263,28 @@ function ImportView({ imp }: { imp: VmImport }) {
 }
 
 /**
+ * 새 이전 마법사의 "대상 맞추기" 단계(계획 80 리뷰 1): 가져오기 화면과 같은 실행 폼을 마법사 안에서 보이고, 실행을 보내면
+ * `onStarted`(진행은 가져오기 화면이 보인다).
+ */
+export function ImportRun({ imp, onStarted }: { imp: VmImport; onStarted(): void }) {
+  const nodes = useList("node");
+  const [form, setForm] = useState<RunForm>(() => runForm(imp));
+  const [sentAt, setSentAt] = useState<number | null>(null);
+  const node = nodes.data?.find((n) => n.id === imp.spec.node)?.name ?? "—";
+  return (
+    <RunSection
+      imp={imp}
+      node={node}
+      form={form}
+      setForm={setForm}
+      busy={sentAt === imp.revision}
+      setSent={(sent) => setSentAt(sent ? imp.revision : null)}
+      onStarted={onStarted}
+    />
+  );
+}
+
+/**
  * 제안으로 채운 실행 폼. 보내면 가져오기가 `importing`이 되어 폼이 사라진다. 폼 값과 보내는 중인지는
  * `ImportView`가 들고 있다.
  */
@@ -273,6 +295,7 @@ function RunSection({
   setForm,
   busy,
   setSent,
+  onStarted,
 }: {
   imp: VmImport;
   node: string;
@@ -280,6 +303,8 @@ function RunSection({
   setForm: React.Dispatch<React.SetStateAction<RunForm>>;
   busy: boolean;
   setSent: (sent: boolean) => void;
+  /** 실행을 보낸 뒤(마법사 — 가져오기 화면으로 간다) */
+  onStarted?(): void;
 }) {
   const { t } = useTranslation();
   const vms = useList("vm");
@@ -339,6 +364,7 @@ function RunSection({
         }),
       );
       trackTask(task, t("tasks.op.vm-import", { target: form.name }));
+      onStarted?.();
     } catch (err) {
       setSent(false);
       // 일반 번역은 업로드의 "접속한 노드"를 말한다. 가져오기는 OVA가 있는 노드에서 돈다.

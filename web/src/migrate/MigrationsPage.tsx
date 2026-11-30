@@ -3,9 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
-import type { VmImport } from "@/api/types";
+import type { Vm, VmImport } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { EmptyState } from "@/components/EmptyState";
+import { StatusChip } from "@/components/StatusChip";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -21,18 +22,25 @@ import { sourceText } from "@/imports/imports";
 import { ImportedVm, ImportError, ImportPhaseBadge } from "@/imports/parts";
 import { useCreateParam } from "@/lib/createParam";
 import { formatTime, uuidTime } from "@/lib/format";
-import { type SourceId, sourceOf } from "@/migrate/sources";
+import { type RecoveryPlan, usePlans } from "@/dr/api";
+import { MIGRATED_FROM_LABEL, type SourceId, sourceOf } from "@/migrate/sources";
 import { type Migration, useMigrations, useSources } from "@/vmware/api";
+import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 import { CountsText, MigrationPhaseChip } from "@/vmware/phase";
 
-/** 목록 거르기(`?source=`): 모두 · VMware 이전 · OVA·ESXi 가져오기. 옛 주소 `/vmware-migrations`·`/imports`가 이것으로 온다. */
-const FILTERS = ["all", "vmware", "import"] as const;
+/**
+ * 목록 거르기(`?source=`): 모두 · VMware 이전 · OVA·ESXi 가져오기 · 디스크 이미지 · 다른 Orbivisor. 옛 주소
+ * `/vmware-migrations`·`/imports`가 이것으로 온다.
+ */
+const FILTERS = ["all", "vmware", "import", "disk", "orbivisor"] as const;
 type Filter = (typeof FILTERS)[number];
 
-/** 합친 목록의 한 줄 */
+/** 합친 목록의 한 줄. 디스크 이미지·다른 클러스터는 마법사가 레이블(`MIGRATED_FROM_LABEL`)을 붙인 VM·복구 계획이다. */
 type Row =
   | { kind: "vmware"; id: string; name: string; migration: Migration }
-  | { kind: "import"; id: string; name: string; imp: VmImport };
+  | { kind: "import"; id: string; name: string; imp: VmImport }
+  | { kind: "disk"; id: string; name: string; vm: Vm }
+  | { kind: "orbivisor"; id: string; name: string; plan: RecoveryPlan };
 
 function SourceCell({ id, label, detail }: { id: SourceId; label: string; detail?: string }) {
   const Icon = sourceOf(id)!.icon;
@@ -50,8 +58,8 @@ function SourceCell({ id, label, detail }: { id: SourceId; label: string; detail
 }
 
 /**
- * 이전 › 이전·가져오기(계획 80 §5): 모든 원본의 이전·가져오기를 한 목록으로(VMware 이전 계획 + OVA·ESXi 가져오기 — 서버의
- * 두 목록을 웹이 합친다). 줄을 열면 그 원본의 상세 화면이고, 새 이전은 원본을 고르는 마법사(`/migrations/-new`)다. 늦게 읽는
+ * 이전 › 이전·가져오기(계획 80 §5): 모든 원본의 이전·가져오기를 한 목록으로(VMware 이전 계획 + OVA·ESXi 가져오기 + 마법사가
+ * 만든 디스크 이미지 VM·다른 클러스터 복구 계획 — 서버의 목록들을 웹이 합친다). 줄을 열면 그 원본의 상세 화면이고, 새 이전은 원본을 고르는 마법사(`/migrations/-new`)다. 늦게 읽는
  * 조각이다.
  */
 export function MigrationsPage() {
@@ -64,30 +72,36 @@ export function MigrationsPage() {
   const migrations = useMigrations(readsVmware);
   const sources = useSources(perms.reads("vmware-source"));
   const imports = useList("vm-import");
+  const vms = useList("vm");
+  const plans = usePlans(perms.reads("recovery-plan"));
   const write = perms.has("vm.create");
   useCreateParam(() => void navigate("/migrations/-new"), write);
   const sourceName = (id: string) => sources.data?.find((s) => s.id === id)?.name;
 
   const loading = imports.data === undefined || (readsVmware && migrations.data === undefined);
-  const rows: Row[] = [
-    ...(filter !== "import"
-      ? (migrations.data ?? []).map((m) => ({
-          kind: "vmware" as const,
-          id: m.id,
-          name: m.name,
-          migration: m,
-        }))
-      : []),
-    ...(filter !== "vmware"
-      ? (imports.data ?? []).map((imp) => ({
-          kind: "import" as const,
-          id: imp.id,
-          name: imp.name,
-          imp,
-        }))
-      : []),
-  ].sort((a, b) => b.id.localeCompare(a.id));
-  const total = (migrations.data?.length ?? 0) + (imports.data?.length ?? 0);
+  const shows = (f: Filter) => filter === "all" || filter === f;
+  const all: Row[] = [
+    ...(migrations.data ?? []).map((m) => ({
+      kind: "vmware" as const,
+      id: m.id,
+      name: m.name,
+      migration: m,
+    })),
+    ...(imports.data ?? []).map((imp) => ({
+      kind: "import" as const,
+      id: imp.id,
+      name: imp.name,
+      imp,
+    })),
+    ...(vms.data ?? [])
+      .filter((vm) => vm.labels?.[MIGRATED_FROM_LABEL] === "disk")
+      .map((vm) => ({ kind: "disk" as const, id: vm.id, name: vm.name, vm })),
+    ...(plans.data ?? [])
+      .filter((plan) => plan.labels?.[MIGRATED_FROM_LABEL] === "orbivisor")
+      .map((plan) => ({ kind: "orbivisor" as const, id: plan.id, name: plan.name, plan })),
+  ];
+  const rows = all.filter((row) => shows(row.kind)).sort((a, b) => b.id.localeCompare(a.id));
+  const total = all.length;
 
   const newButton = write && (
     <Button asChild>
@@ -180,7 +194,63 @@ export function MigrationsPage() {
                   </TableRow>
                 )}
                 {rows.map((row) =>
-                  row.kind === "vmware" ? (
+                  row.kind === "disk" ? (
+                    <TableRow key={row.id}>
+                      <TableCell className="font-medium">
+                        <Link
+                          to={`/vms/${encodeURIComponent(row.name)}`}
+                          className="underline-offset-4 hover:underline"
+                        >
+                          {row.name}
+                        </Link>
+                      </TableCell>
+                      <TableCell>
+                        <SourceCell
+                          id="disk"
+                          label={t("migrations.source.disk.name")}
+                          detail={row.vm.spec.disks?.[0]?.volume}
+                        />
+                      </TableCell>
+                      <TableCell className="tabular-nums">1</TableCell>
+                      <TableCell>
+                        <VmPhaseBadge vm={row.vm} />
+                      </TableCell>
+                      <TableCell>{formatTime(uuidTime(row.id), i18n.language)}</TableCell>
+                    </TableRow>
+                  ) : row.kind === "orbivisor" ? (
+                    <TableRow key={row.id}>
+                      <TableCell className="font-medium">
+                        <Link
+                          to={`/dr-plans/${encodeURIComponent(row.name)}`}
+                          className="underline-offset-4 hover:underline"
+                        >
+                          {row.name}
+                        </Link>
+                      </TableCell>
+                      <TableCell>
+                        <SourceCell
+                          id="orbivisor"
+                          label={t("migrations.source.orbivisor.name")}
+                          detail={row.plan.spec.source}
+                        />
+                      </TableCell>
+                      <TableCell className="tabular-nums">
+                        {row.plan.spec.groups.reduce((n, g) => n + g.vms.length, 0)}
+                      </TableCell>
+                      <TableCell>
+                        {row.plan.status.run ? (
+                          <StatusChip tone="info" busy>
+                            {t("migrations.list.remote.running")}
+                          </StatusChip>
+                        ) : (
+                          <StatusChip tone="neutral">
+                            {t("migrations.list.remote.planned")}
+                          </StatusChip>
+                        )}
+                      </TableCell>
+                      <TableCell>{formatTime(uuidTime(row.id), i18n.language)}</TableCell>
+                    </TableRow>
+                  ) : row.kind === "vmware" ? (
                     <TableRow key={row.id}>
                       <TableCell className="font-medium">
                         <Link

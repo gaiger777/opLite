@@ -111,6 +111,12 @@ function setup() {
 }
 
 /** 새 이전 마법사에서 VMware 원본 카드를 고르고(주소 `?source=vmware`) 연결 단계로 간다. */
+/** ④ 방식·일정의 계획 이름을 wave1로 */
+async function planName(user: ReturnType<typeof userEvent.setup>) {
+  await user.clear(screen.getByLabelText("Migration plan name"));
+  await user.type(screen.getByLabelText("Migration plan name"), "wave1");
+}
+
 async function openVmware(user: ReturnType<typeof userEvent.setup>) {
   const page = renderPage(<NewMigrationPage />, {
     path: "/migrations/-new",
@@ -130,12 +136,11 @@ it("walks source → tree → mapping → check and starts without the blocked V
   expect(screen.getByRole("listitem", { current: "step" })).toHaveTextContent("Connection");
   await expectNoAxeViolations(container);
 
-  // ① 원본·이름
+  // ① 연결(계획 이름은 ④에서)
   await user.click(screen.getByRole("button", { name: /^Next/ }));
   expect(screen.getByText("Choose a source.")).toBeInTheDocument();
-  await user.type(screen.getByLabelText("Name"), "wave1");
   await user.selectOptions(
-    screen.getByRole("combobox", { name: "Source" }),
+    screen.getByRole("combobox", { name: "Source connection" }),
     "vc1 (vc1.example.com)",
   );
   await user.click(screen.getByRole("button", { name: /^Next/ }));
@@ -186,6 +191,11 @@ it("walks source → tree → mapping → check and starts without the blocked V
   expect(screen.getByRole("listitem", { current: "step" })).toHaveTextContent("Mode & schedule");
   expect(screen.getByRole("radio", { name: /Warm/ })).toBeChecked();
   expect(screen.getByLabelText("VMs at a time")).toHaveValue("4");
+  // 계획 이름은 여기서 묻고 기본값(<연결>-<월일>)을 채운다
+  expect((screen.getByLabelText("Migration plan name") as HTMLInputElement).value).toMatch(
+    /^vc1-\d{4}$/,
+  );
+  await planName(user);
   await user.click(screen.getByRole("button", { name: /^Next/ }));
 
   // ⑤ 미리 확인: 초안을 만들고 VM마다 칩
@@ -225,9 +235,8 @@ it("updates the draft instead of making another when the user goes back", async 
   const user = userEvent.setup();
   const calls = setup();
   await openVmware(user);
-  await user.type(await screen.findByLabelText("Name"), "wave1");
   await user.selectOptions(
-    screen.getByRole("combobox", { name: "Source" }),
+    screen.getByRole("combobox", { name: "Source connection" }),
     "vc1 (vc1.example.com)",
   );
   await user.click(screen.getByRole("button", { name: /^Next/ }));
@@ -237,6 +246,7 @@ it("updates the draft instead of making another when the user goes back", async 
   await user.click(screen.getByRole("button", { name: /^Next/ }));
   await user.selectOptions(screen.getByLabelText("Default pool"), "fast");
   await user.click(screen.getByRole("button", { name: /^Next/ }));
+  await planName(user);
   await user.click(screen.getByRole("button", { name: /^Next/ }));
   await screen.findByRole("table", { name: "Check results" });
   // 뒤로 가서 db01을 빼고 다시 확인하면 초안을 바꾼다(새로 만들지 않는다).
@@ -273,9 +283,8 @@ it("says what is wrong when the inventory cannot be read", async () => {
     ),
   );
   await openVmware(user);
-  await user.type(await screen.findByLabelText("Name"), "wave1");
   await user.selectOptions(
-    screen.getByRole("combobox", { name: "Source" }),
+    screen.getByRole("combobox", { name: "Source connection" }),
     "vc1 (vc1.example.com)",
   );
   await user.click(screen.getByRole("button", { name: /^Next/ }));
@@ -287,9 +296,8 @@ it("says what is wrong when the inventory cannot be read", async () => {
 /** web01·db01을 골라 ⑤ 미리 확인까지 간다(초안이 생긴다). */
 async function toCheck(user: ReturnType<typeof userEvent.setup>) {
   await openVmware(user);
-  await user.type(await screen.findByLabelText("Name"), "wave1");
   await user.selectOptions(
-    screen.getByRole("combobox", { name: "Source" }),
+    screen.getByRole("combobox", { name: "Source connection" }),
     "vc1 (vc1.example.com)",
   );
   await user.click(screen.getByRole("button", { name: /^Next/ }));
@@ -299,6 +307,7 @@ async function toCheck(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: /^Next/ }));
   await user.selectOptions(screen.getByLabelText("Default pool"), "fast");
   await user.click(screen.getByRole("button", { name: /^Next/ }));
+  await planName(user);
   await user.click(screen.getByRole("button", { name: /^Next/ }));
   await screen.findByRole("table", { name: "Check results" });
 }
@@ -392,9 +401,8 @@ it("unselects chosen VMs that are gone from the inventory read again", async () 
   const user = userEvent.setup();
   setup();
   await openVmware(user);
-  await user.type(await screen.findByLabelText("Name"), "wave1");
   await user.selectOptions(
-    screen.getByRole("combobox", { name: "Source" }),
+    screen.getByRole("combobox", { name: "Source connection" }),
     "vc1 (vc1.example.com)",
   );
   await user.click(screen.getByRole("button", { name: /^Next/ }));

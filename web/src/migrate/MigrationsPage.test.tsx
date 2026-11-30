@@ -6,6 +6,7 @@ import { MigrationsPage } from "@/migrate/MigrationsPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { esxiImport, NODE, vm, vmImport } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { plan } from "@/test/dr";
 import { apiUrl, server } from "@/test/server";
 import { migration, vmwareSource } from "@/test/vmware";
 
@@ -139,4 +140,40 @@ it("opens the new-migration wizard from ?create=1", async () => {
     url: "/migrations?create=1",
   });
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/migrations/-new"));
+});
+
+it("lists VMs made from disk images and plans moving VMs from another cluster (review 1)", async () => {
+  const user = userEvent.setup();
+  const fromDisk = {
+    ...vm("disk-vm", "running"),
+    labels: { "orbivisor.io/migrated-from": "disk" },
+  };
+  mockLists({ "vm-import": [], vm: [web, fromDisk], node: [NODE] });
+  server.use(
+    http.get(apiUrl("/vmware-migrations"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.get(apiUrl("/vmware-sources"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.get(apiUrl("/dr-plans"), () =>
+      HttpResponse.json({
+        revision: 1,
+        items: [
+          { ...plan("prod-move"), labels: { "orbivisor.io/migrated-from": "orbivisor" } },
+          // 마법사가 만들지 않은 복구 계획은 넣지 않는다
+          { ...plan("web-tier"), id: "019a0f3c-0000-7000-8000-0000000000ff" },
+        ],
+      }),
+    ),
+  );
+  renderPage(<MigrationsPage />, { path: "/migrations" });
+  const table = await screen.findByRole("table", { name: "Migrate & import" });
+  const remote = (await within(table).findByText("prod-move")).closest("tr")!;
+  expect(within(remote).getByRole("link", { name: "prod-move" })).toHaveAttribute(
+    "href",
+    "/dr-plans/prod-move",
+  );
+  expect(remote).toHaveTextContent("Another Orbivisor cluster");
+  const disk = within(table).getByText("disk-vm").closest("tr")!;
+  expect(disk).toHaveTextContent("Disk image");
+  expect(names(table).sort()).toEqual(["disk-vm", "prod-move"]);
+  await user.click(screen.getByRole("button", { name: "Disk images" }));
+  expect(names(table)).toEqual(["disk-vm"]);
 });

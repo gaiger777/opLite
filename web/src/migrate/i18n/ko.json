@@ -109,26 +109,33 @@
         "ok": "연결됨",
         "error": "실패",
         "unknown": "확인 전"
-      }
+      },
+      "change": "원본 바꾸기"
     },
     "list": {
       "new": "새 이전",
-      "intro": "모든 원본의 이전·가져오기(VMware 이전 계획, OVA·ESXi 가져오기)를 한곳에서 봅니다. 줄을 열면 VM마다 진행을 보고, 새 이전은 원본을 골라 시작합니다.",
+      "intro": "모든 원본의 이전·가져오기(VMware 이전 계획, OVA·ESXi 가져오기, 디스크 이미지로 만든 VM, 다른 클러스터에서 옮기는 계획)를 한곳에서 봅니다. 줄을 열면 진행을 보고, 새 이전은 원본을 골라 시작합니다.",
       "empty": "아직 이전한 VM이 없습니다",
       "emptyHint": "VMware·OVA·디스크 이미지·다른 클러스터에서 VM을 가져옵니다.",
       "filter": "보기",
       "filters": {
         "all": "모두",
         "vmware": "VMware",
-        "import": "OVA·ESXi 가져오기"
+        "import": "OVA·ESXi 가져오기",
+        "disk": "디스크 이미지",
+        "orbivisor": "다른 Orbivisor"
       },
       "source": "원본",
       "vms": "VM",
       "created": "만든 때",
-      "noneHere": "이 종류는 없습니다."
+      "noneHere": "이 종류는 없습니다.",
+      "remote": {
+        "running": "옮기는 중",
+        "planned": "계획됨"
+      }
     },
     "ova": {
-      "next": "다 올리면 알림의 가져오기를 열어 네트워크·풀을 맞추고 실행합니다."
+      "submit": "올리기 시작"
     },
     "disk": {
       "upload": {
@@ -203,6 +210,15 @@
         "vms": "VM을 하나 이상 고르세요.",
         "pool": "풀을 고르세요."
       }
+    },
+    "target": {
+      "title": "대상 맞추기",
+      "description": "가져온 VM의 이름·풀·네트워크·CPU를 정하고 실행합니다. 실행하면 가져오기 화면에서 진행을 봅니다.",
+      "uploading": "{{name}}을(를) 올리는 중입니다. 진행률은 알림에 보입니다. 다 올리면 서버가 OVA를 풀어 보고 여기서 이어 갑니다.",
+      "waiting": "가져오기 {{name}}을(를) 기다리는 중…",
+      "sourceVm": "원본 VM {{name}} · vCPU {{vcpus}} · {{memory}} · 디스크 {{disks}}개",
+      "open": "가져오기 {{name}} 화면 열기",
+      "later": "나중에 하기(목록으로)"
     }
   }
 }

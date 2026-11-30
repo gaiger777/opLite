@@ -42,6 +42,12 @@ export interface MigrateSource {
   can: number;
 }
 
+/**
+ * 마법사가 만든 리소스(디스크 이미지로 만든 VM, 다른 클러스터에서 옮기는 복구 계획)에 붙이는 레이블. 값은 원본 id다. 서버에는
+ * 따로 기록이 없으므로 이전·가져오기 목록이 이 레이블로 그 줄을 찾는다(계획 80 리뷰 1).
+ */
+export const MIGRATED_FROM_LABEL = "orbivisor.io/migrated-from";
+
 export const SOURCE_GROUPS: readonly SourceGroup[] = ["platform", "file", "orbivisor"];
 
 export const SOURCES: readonly MigrateSource[] = [
@@ -74,12 +80,12 @@ export const SOURCES: readonly MigrateSource[] = [
     can: 0,
   },
   {
-    // 서버가 OVA를 받아 풀어 본 뒤(가져오기 리소스) 대상 맞추기·확인은 가져오기 화면이 잇는다.
+    // 서버가 OVA를 받아 풀어 본 뒤(가져오기 리소스) 마법사 안에서 대상 맞추기(실행 폼)를 잇는다. 실행하면 가져오기 화면.
     id: "ova",
     group: "file",
     icon: File,
     badges: [{ key: "cold" }],
-    steps: ["source", "upload", "target", "confirm"],
+    steps: ["source", "upload", "target"],
     needs: ["vm.create"],
     can: 3,
   },
@@ -98,7 +104,7 @@ export const SOURCES: readonly MigrateSource[] = [
     group: "file",
     icon: Disc,
     badges: [{ key: "cold" }],
-    steps: ["source", "connect", "vms", "confirm"],
+    steps: ["source", "connect", "vms", "target"],
     needs: ["vm.create"],
     can: 3,
   },

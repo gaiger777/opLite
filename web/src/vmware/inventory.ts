@@ -254,11 +254,6 @@ export function checkWizardStep(
       if (!form.source) {
         errors.source = "vmware.wizard.errors.source";
       }
-      if (!validName(form.name)) {
-        errors.name = "vmware.wizard.errors.name";
-      } else if (taken.includes(form.name)) {
-        errors.name = "vmware.wizard.errors.nameTaken";
-      }
       break;
     case "vms":
       if (form.selected.length === 0) {
@@ -277,6 +272,12 @@ export function checkWizardStep(
       break;
     }
     case "policy":
+      // 계획 이름은 확인 바로 앞(방식·일정)에서 묻는다 — "연결" 단계는 연결 고르기만(계획 80 리뷰 1)
+      if (!validName(form.name)) {
+        errors.name = "vmware.wizard.errors.name";
+      } else if (taken.includes(form.name)) {
+        errors.name = "vmware.wizard.errors.nameTaken";
+      }
       for (const [field, value, min, max] of [
         ["maxParallel", form.maxParallel, 1, 64],
         ["maxPerHost", form.maxPerHost, 1, 64],

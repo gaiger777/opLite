@@ -247,7 +247,7 @@
         "check": "Check"
       },
       "pickSource": "Choose a source",
-      "noSources": "No sources yet.",
+      "noSources": "No saved vCenter or ESXi connection yet.",
       "draftLocked": "Draft {{name}} is already saved; its name, source and mode stay.",
       "reload": "Read again",
       "fetched": "Read at {{time}}",
@@ -270,7 +270,10 @@
         "pool": "Choose a pool or a default pool.",
         "range": "Enter a whole number in range.",
         "time": "Enter a valid time."
-      }
+      },
+      "connection": "Source connection",
+      "planName": "Migration plan name",
+      "addConnection": "New connection"
     },
     "picker": {
       "tree": "Inventory",
@@ -394,7 +397,7 @@
       "user": "The VMware user to log in as (e.g. administrator@vsphere.local). It needs permission to read VMs, create and remove snapshots, change settings (CBT on and off, NIC connection, notes), shut down guests and power VMs off and on.",
       "password": "That user's password. It stays in the cluster and is never shown again.",
       "planName": "The name of this migration (e.g. wave-1). Lowercase letters, digits and hyphens (not at the start or end).",
-      "source": "The vCenter or ESXi connection to read VMs from. If there is none, add one under Connected vCenter & ESXi first.",
+      "source": "The vCenter or ESXi connection to read VMs from. If there is none, add one here with \"New connection\" (also managed under Migration › Migrate & import › Source connections).",
       "defaultPool": "The pool for disks on datastores set to 'Default pool' above. A shared pool lets VMs move between nodes easily.",
       "folderKind": "Put the moved VMs together in one folder, or rebuild VMware's folder tree.",
       "folder": "The Orbivisor folder for the moved VMs (or the VMware folder tree). They inherit its permissions.",

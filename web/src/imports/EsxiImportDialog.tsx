@@ -36,8 +36,8 @@ type EsxiVm = components["schemas"]["EsxiVm"];
 /** 연결 → (처음 보는 인증서면) 지문 확인 → VM 고르기 → 이름 */
 type Step = "connect" | "trust" | "choose" | "name";
 
-/** 새 이전 마법사의 단계 번호(원본 표 `esxi`: 원본 · 연결 · VM 고르기 · 확인) */
-const WIZARD_INDEX: Record<Step, number> = { connect: 1, trust: 1, choose: 2, name: 3 };
+/** 새 이전 마법사의 단계 번호(원본 표 `esxi`: 원본 · 연결 · VM 고르기 · 대상 맞추기). 이름은 VM 고르기의 끝이다. */
+const WIZARD_INDEX: Record<Step, number> = { connect: 1, trust: 1, choose: 2, name: 2 };
 
 /** 잠긴 VM 라디오가 설명으로 가리키는 요소 */
 const LOCKED_ID = "esxi-vm-locked";
@@ -74,7 +74,16 @@ function offeredFingerprint(error: unknown): string | undefined {
  * 본문으로만 보낸다(서버는 자격 증명을 접속한 노드의 메모리에만 둔다). 새 이전 마법사(계획 80 §5)는 `flow`를 주어
  * 대화상자 대신 화면 안 단계로 그린다(만든 가져오기 화면에서 대상 맞추기·실행이 이어진다).
  */
-export function EsxiImportDialog({ onClose, flow }: { onClose(): void; flow?: FlowProps }) {
+export function EsxiImportDialog({
+  onClose,
+  flow,
+  onImported,
+}: {
+  onClose(): void;
+  flow?: FlowProps;
+  /** 가져오기를 만든 뒤(새 이전 마법사 — 그 안에서 대상 맞추기를 잇는다). 없으면 가져오기 화면을 연다. */
+  onImported?(name: string): void;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const imports = useList("vm-import");
@@ -217,7 +226,11 @@ export function EsxiImportDialog({ onClose, flow }: { onClose(): void; flow?: Fl
           }
           throw error;
         }
-        void navigate(`/imports/${encodeURIComponent(imp.name)}`);
+        if (onImported) {
+          onImported(imp.name);
+        } else {
+          void navigate(`/imports/${encodeURIComponent(imp.name)}`);
+        }
       }
     }
   }
@@ -226,7 +239,10 @@ export function EsxiImportDialog({ onClose, flow }: { onClose(): void; flow?: Fl
     connect: t("imports.connect"),
     trust: t("imports.trust"),
     choose: t("imports.next"),
-    name: t("common.create"),
+    // 마법사에서는 가져오기를 만들고 대상 맞추기로 간다
+    name: flow
+      ? t("migrations.wizard.nextTo", { step: t("migrations.step.target") })
+      : t("common.create"),
   }[step];
 
   const shell = {

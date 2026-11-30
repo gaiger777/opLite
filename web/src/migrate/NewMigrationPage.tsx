@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { Check, ChevronRight, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { EsxiImportDialog } from "@/imports/EsxiImportDialog";
 import { DiskFlow } from "@/migrate/DiskFlow";
 import type { FlowProps } from "@/migrate/flow";
+import { ImportTargetStep } from "@/migrate/ImportTargetStep";
 import { OvaFlow } from "@/migrate/OvaFlow";
 import { RemoteFlow } from "@/migrate/RemoteFlow";
 import {
@@ -31,9 +32,23 @@ const FLOWS: Partial<Record<SourceId, (props: FlowProps) => React.ReactNode>> = 
   vmware: (props) => <VmwareFlow {...props} />,
   ova: (props) => <OvaFlow {...props} />,
   disk: (props) => <DiskFlow {...props} />,
-  esxi: (props) => <EsxiImportDialog flow={props} onClose={() => {}} />,
+  esxi: (props) => <EsxiFlow {...props} />,
   orbivisor: (props) => <RemoteFlow {...props} />,
 };
+
+/** ESXi 데이터스토어 원본: 연결·VM 고르기는 ESXi 대화상자의 단계, 가져오기를 만들면 마법사 안에서 대상 맞추기 */
+function EsxiFlow(props: FlowProps) {
+  const [imported, setImported] = useState<string | null>(null);
+  const { onStep } = props;
+  useEffect(() => {
+    if (imported !== null) onStep(3);
+  }, [imported, onStep]);
+  return imported === null ? (
+    <EsxiImportDialog flow={props} onClose={() => {}} onImported={setImported} />
+  ) : (
+    <ImportTargetStep name={imported} />
+  );
+}
 
 /**
  * 이전 › 이전·가져오기 › 새 이전(계획 80 §5, 시안 `migrate-1440`): 1단계에서 원본 카드(가상화 플랫폼 / 파일 / Orbivisor)를
@@ -53,6 +68,18 @@ export function NewMigrationPage() {
   const [notice, setNotice] = useState<SourceId | null>(null);
   const flow = source && FLOWS[source.id];
   const blocked = source ? missingPrivilege(source, perms) : null;
+  // 주소의 원본이 바뀌면(뒤로 가기·옛 주소) 원본 고르기부터 — 다른 원본의 흐름이 앞 원본의 단계 번호와 섞이지 않게(리뷰 C4)
+  const shown = useRef(source?.id);
+  useEffect(() => {
+    if (shown.current !== source?.id) {
+      shown.current = source?.id;
+      setFlowing(false);
+      setIndex(1);
+    }
+  }, [source?.id]);
+  // 화살표가 지나는 카드(준비 중·권한 없는 카드는 건너뜀 — 막힌 라디오), Tab이 서는 카드 하나
+  const usable = SOURCES.filter((s) => !s.soon && !missingPrivilege(s, perms));
+  const tabStop = source?.id ?? SOURCES[0]!.id;
 
   function choose(s: MigrateSource) {
     if (s.soon) {
@@ -60,50 +87,73 @@ export function NewMigrationPage() {
       return;
     }
     setNotice(null);
-    setParams((p) => {
-      p.set("source", s.id);
-      return p;
-    });
+    // 카드를 누를 때마다 기록이 쌓이지 않게 주소를 바꿔 쓴다(리뷰 C4)
+    setParams(
+      (p) => {
+        p.set("source", s.id);
+        return p;
+      },
+      { replace: true },
+    );
+  }
+
+  /** 화살표로 카드 사이를 옮기며 고른다(한 라디오 묶음 — 묶음 이름은 무리 제목) */
+  function onArrow(e: React.KeyboardEvent, from: MigrateSource) {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    if (usable.length === 0) return;
+    const at = usable.indexOf(from);
+    const next = usable[(Math.max(at, 0) + step + usable.length) % usable.length]!;
+    document.getElementById(`migrate-card-${next.id}`)?.focus();
+    choose(next);
   }
 
   return (
     <div className="flex flex-col gap-5">
       <PageHeader title={t("migrations.wizard.title")} description={t("migrations.wizard.hint")} />
       <WizardSteps steps={source?.steps ?? ["source"]} current={flowing && source ? index : 0} />
-      {flowing && flow ? (
-        flow({ onBack: () => setFlowing(false), onStep: setIndex })
-      ) : (
-        <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        {flowing && flow ? (
+          <div className="min-w-0">
+            {flow({ onBack: () => setFlowing(false), onStep: setIndex })}
+          </div>
+        ) : (
           <div className="flex min-w-0 flex-col gap-4">
-            {SOURCE_GROUPS.map((group) => (
-              <section
-                key={group}
-                aria-labelledby={`migrate-group-${group}`}
-                className="flex flex-col gap-2"
-              >
-                <h2
-                  id={`migrate-group-${group}`}
-                  className="text-[12.5px] font-medium text-muted-foreground"
-                >
-                  {t(`migrations.group.${group}`)}
-                </h2>
-                <div
-                  role="radiogroup"
+            <div
+              role="radiogroup"
+              aria-label={t("migrations.step.source")}
+              className="flex flex-col gap-4"
+            >
+              {SOURCE_GROUPS.map((group) => (
+                <section
+                  key={group}
+                  role="group"
                   aria-labelledby={`migrate-group-${group}`}
-                  className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"
+                  className="flex flex-col gap-2"
                 >
-                  {SOURCES.filter((s) => s.group === group).map((s) => (
-                    <SourceCard
-                      key={s.id}
-                      source={s}
-                      on={!s.soon && s.id === source?.id}
-                      missing={s.soon ? null : missingPrivilege(s, perms)}
-                      onChoose={() => choose(s)}
-                    />
-                  ))}
-                </div>
-              </section>
-            ))}
+                  <h2
+                    id={`migrate-group-${group}`}
+                    className="text-[12.5px] font-medium text-muted-foreground"
+                  >
+                    {t(`migrations.group.${group}`)}
+                  </h2>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {SOURCES.filter((s) => s.group === group).map((s) => (
+                      <SourceCard
+                        key={s.id}
+                        source={s}
+                        on={!s.soon && s.id === source?.id}
+                        tabbable={s.id === tabStop}
+                        missing={s.soon ? null : missingPrivilege(s, perms)}
+                        onChoose={() => choose(s)}
+                        onKeyDown={(e) => onArrow(e, s)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
             {notice && (
               <p
                 role="status"
@@ -131,9 +181,11 @@ export function NewMigrationPage() {
               </Button>
             </WizardActions>
           </div>
-          {source && <SourceSummary source={source} />}
-        </div>
-      )}
+        )}
+        {source && (
+          <SourceSummary source={source} flowing={flowing} onChange={() => setFlowing(false)} />
+        )}
+      </div>
     </div>
   );
 }
@@ -143,11 +195,15 @@ function SourceCard({
   on,
   missing,
   onChoose,
+  onKeyDown,
+  tabbable,
 }: {
   source: MigrateSource;
   on: boolean;
+  tabbable: boolean;
   missing: string | null;
   onChoose(): void;
+  onKeyDown(e: React.KeyboardEvent): void;
 }) {
   const { t } = useTranslation();
   const Icon = source.icon;
@@ -156,9 +212,13 @@ function SourceCard({
   return (
     <button
       type="button"
+      id={`migrate-card-${source.id}`}
       role="radio"
       aria-checked={on}
-      aria-disabled={missing !== null || undefined}
+      // 고른 카드 하나만 Tab에 걸린다(roving tabindex) — 나머지는 화살표로
+      tabIndex={tabbable ? 0 : -1}
+      onKeyDown={onKeyDown}
+      aria-disabled={missing !== null || source.soon || undefined}
       aria-describedby={`migrate-${source.id}-desc${missing ? ` ${reasonId}` : ""}`}
       onClick={missing ? undefined : onChoose}
       className={cn(
@@ -216,8 +276,19 @@ function SourceCard({
   );
 }
 
-/** 오른쪽 요약: 고른 원본이 할 수 있는 일, 저장된 연결(상태 점), 새 연결 */
-function SourceSummary({ source }: { source: MigrateSource }) {
+/**
+ * 오른쪽 요약: 고른 원본이 할 수 있는 일, 저장된 연결(상태 점), 새 연결. 다음 단계에서도 남아(리뷰 1 — 화면 틀이 튀지 않게)
+ * 고른 원본과 "원본 바꾸기"를 보인다.
+ */
+function SourceSummary({
+  source,
+  flowing,
+  onChange,
+}: {
+  source: MigrateSource;
+  flowing: boolean;
+  onChange(): void;
+}) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const vmware = source.id === "vmware";
@@ -249,9 +320,16 @@ function SourceSummary({ source }: { source: MigrateSource }) {
       aria-labelledby="migrate-summary-title"
       className="flex h-fit flex-col gap-3 rounded-[10px] border bg-card p-5 shadow-[0_1px_2px_oklch(0_0_0/6%)] lg:sticky lg:top-4"
     >
-      <span className="self-start rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand-fg">
-        {t("migrations.summary.chosen")}
-      </span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand-fg">
+          {t("migrations.summary.chosen")}
+        </span>
+        {flowing && (
+          <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={onChange}>
+            {t("migrations.summary.change")}
+          </Button>
+        )}
+      </div>
       <div>
         <h2 id="migrate-summary-title" className="font-semibold">
           {t(`migrations.source.${source.id}.name`)}

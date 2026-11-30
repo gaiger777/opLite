@@ -10,13 +10,14 @@ import { importNameError } from "@/imports/imports";
 import { startOvaUpload } from "@/imports/ova";
 import { formatBytes } from "@/lib/format";
 import type { FlowProps } from "@/migrate/flow";
+import { ImportTargetStep } from "@/migrate/ImportTargetStep";
 import { StepForm } from "@/migrate/WizardSteps";
 import { nameFromFile } from "@/storage/upload";
 
 /**
- * OVA·OVF 원본의 "파일 올리기" 단계: 파일을 고르고 가져오기 이름을 정한다(이름은 파일 이름에서 제안). 올리기는 알림의
- * 진행률로 이어지고 화면은 이전·가져오기 목록으로 간다. 서버가 OVA를 풀어 본 뒤 대상 맞추기·확인은 가져오기 화면(알림의
- * "검토")에서 한다.
+ * OVA·OVF 원본: ① "파일 올리기" — 파일을 고르고 가져오기 이름을 정한다(이름은 파일 이름에서 제안). 올리기는 알림의 진행률로
+ * 이어진다. ② "대상 맞추기" — 마법사 안에서 다 올리기를 기다렸다가 서버가 풀어 본 가져오기의 실행 폼을 보인다(계획 80 리뷰 1 —
+ * 예전에는 목록으로 나가 알림의 "검토"로 이어 가야 했다).
  */
 export function OvaFlow({ onBack, onStep }: FlowProps) {
   const { t } = useTranslation();
@@ -28,7 +29,9 @@ export function OvaFlow({ onBack, onStep }: FlowProps) {
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
-  useEffect(() => onStep(1), [onStep]);
+  // 올리기를 시작한 가져오기 이름(그다음은 대상 맞추기 단계)
+  const [sent, setSent] = useState<string | null>(null);
+  useEffect(() => onStep(sent === null ? 1 : 2), [sent, onStep]);
 
   function choose(chosen: File | null) {
     setFile(chosen);
@@ -50,17 +53,21 @@ export function OvaFlow({ onBack, onStep }: FlowProps) {
     if (Object.keys(found).length > 0) {
       return false;
     }
-    // 진행률은 알림에 보인다. 다 올리면 알림의 "검토"가 가져오기 화면을 연다.
+    // 진행률은 알림에 보인다. 다 올리면 이 마법사가 대상 맞추기를 잇는다(알림의 "검토"도 가져오기 화면을 연다).
     startOvaUpload(file!, name, t, (imp) => void navigate(`/imports/${encodeURIComponent(imp)}`));
+  }
+
+  if (sent !== null) {
+    return <ImportTargetStep name={sent} uploading />;
   }
 
   return (
     <StepForm
       title={t("imports.uploadTitle")}
       description={t("imports.uploadDescription", { node: here })}
-      submitLabel={t("uploads.submit")}
+      submitLabel={t("migrations.ova.submit")}
       onBack={onBack}
-      onClose={() => void navigate("/migrations?source=import")}
+      onClose={() => setSent(name)}
       onSubmit={submit}
     >
       {!serving && (
@@ -94,7 +101,6 @@ export function OvaFlow({ onBack, onStep }: FlowProps) {
           <Input id="ova-name" value={name} onChange={(e) => setName(e.target.value)} {...a11y} />
         )}
       </Field>
-      <p className="text-xs text-muted-foreground">{t("migrations.ova.next")}</p>
     </StepForm>
   );
 }

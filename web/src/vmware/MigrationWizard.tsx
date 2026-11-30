@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, RefreshCw } from "lucide-react";
+import { ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
@@ -51,6 +51,7 @@ import {
   type WizardStep,
 } from "@/vmware/inventory";
 import { levelCounts, PreflightTable } from "@/vmware/PreflightTable";
+import { SourceDialog } from "@/vmware/SourceDialog";
 import { VmPicker } from "@/vmware/VmPicker";
 
 /** 만든 초안(마법사가 미리 확인 단계에서 만들고, 뒤로 갔다 오면 바꾼다) */
@@ -118,6 +119,7 @@ export function VmwareFlow({ onBack, onStep }: FlowProps) {
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [preflight, setPreflight] = useState<PreflightVm[] | null>(null);
+  const [adding, setAdding] = useState(false);
   const inventory = useInventory(step === "source" ? undefined : form.source || undefined);
   const set = (patch: Partial<WizardForm>) => setForm((f) => ({ ...f, ...patch }));
   const vms: InvVm[] = useMemo(() => inventory.data?.inventory.vms ?? [], [inventory.data]);
@@ -148,6 +150,18 @@ export function VmwareFlow({ onBack, onStep }: FlowProps) {
         ...f,
         networks: proposeNetworks(usedNetworks(chosen), ourNetworks, f.networks),
       }));
+    }
+    if (next === "policy" && form.name === "") {
+      // 계획 이름은 기본값을 채워 묻는다: <연결 이름>-<월일>(겹치면 -2, -3 …)
+      const day = new Date();
+      const base =
+        `${sources.data?.find((s) => s.id === form.source)?.name ?? "vmware"}-${String(day.getMonth() + 1).padStart(2, "0")}${String(day.getDate()).padStart(2, "0")}`.slice(
+          0,
+          58,
+        );
+      let name = base;
+      for (let n = 2; taken.includes(name); n += 1) name = `${base}-${n}`;
+      setForm((f) => ({ ...f, name }));
     }
     setStep(next);
     if (next === "check") {
@@ -294,24 +308,8 @@ export function VmwareFlow({ onBack, onStep }: FlowProps) {
         {step === "source" && (
           <div className="flex max-w-xl flex-col gap-4">
             <Field
-              id="vmware-wizard-name"
-              label={t("common.name")}
-              error={errors.name}
-              help={t("vmware.help.planName")}
-            >
-              {(a11y) => (
-                <Input
-                  id="vmware-wizard-name"
-                  value={form.name}
-                  disabled={draft !== null}
-                  onChange={(e) => set({ name: e.target.value })}
-                  {...a11y}
-                />
-              )}
-            </Field>
-            <Field
               id="vmware-wizard-source"
-              label={t("vmware.migration.source")}
+              label={t("vmware.wizard.connection")}
               error={errors.source}
               help={t("vmware.help.source")}
             >
@@ -333,18 +331,29 @@ export function VmwareFlow({ onBack, onStep }: FlowProps) {
                 </NativeSelect>
               )}
             </Field>
+            {/* 연결이 없으면 마법사를 떠나지 않고 이 자리에서 만든다(오른쪽 요약의 "새 연결"과 같은 대화상자) */}
             {sources.isSuccess && sources.data.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                {t("vmware.wizard.noSources")}{" "}
-                <Link to="/migrations/sources" className="underline underline-offset-4">
-                  {t("nav.migrationSources")}
-                </Link>
-              </p>
+              <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                {t("vmware.wizard.noSources")}
+                {perms.has("cluster.admin") && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setAdding(true)}>
+                    <Plus />
+                    {t("vmware.wizard.addConnection")}
+                  </Button>
+                )}
+              </div>
             )}
             {draft && (
               <p className="text-xs text-muted-foreground">
                 {t("vmware.wizard.draftLocked", { name: draft.name })}
               </p>
+            )}
+            {adding && (
+              <SourceDialog
+                taken={(sources.data ?? []).map((s) => s.name)}
+                onClose={() => setAdding(false)}
+                onSaved={(id) => set({ source: id, selected: [] })}
+              />
             )}
           </div>
         )}
@@ -693,6 +702,24 @@ export function VmwareFlow({ onBack, onStep }: FlowProps) {
 
         {step === "policy" && (
           <div className="flex max-w-3xl flex-col gap-6">
+            <div className="max-w-sm">
+              <Field
+                id="vmware-wizard-name"
+                label={t("vmware.wizard.planName")}
+                error={errors.name}
+                help={t("vmware.help.planName")}
+              >
+                {(a11y) => (
+                  <Input
+                    id="vmware-wizard-name"
+                    value={form.name}
+                    disabled={draft !== null}
+                    onChange={(e) => set({ name: e.target.value })}
+                    {...a11y}
+                  />
+                )}
+              </Field>
+            </div>
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-1 flex items-center gap-1 text-sm font-medium">
                 {t("vmware.migration.mode")}
