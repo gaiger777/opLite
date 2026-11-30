@@ -14,7 +14,7 @@ use std::path::Path;
 use anyhow::Context;
 
 /// 이 빌드의 데이터 형식. 앞 판이 풀지 못하는 자료를 쓰게 되는 변경에서만 올린다(기능 추가만으로는 올리지 않는다).
-/// 1: 계획 79(검사를 처음 둔 판).
+/// 1: 계획 79(검사를 처음 둔 판). 저장 자료형이 바뀌면 시험이 `data-format.txt`에 판단을 적으라고 실패한다(잊지 않게).
 pub const DATA_FORMAT: u32 = 1;
 
 /// 데이터 형식 파일 이름
@@ -74,6 +74,65 @@ fn check_and_record_as(dir: &Path, mine: u32) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 저장 자료형의 지문: API 문서 스키마(`components.schemas`)에서 설명·예시·제목을 뺀 JSON의 SHA-256. API에 나가지 않는
+    /// 자료형(`ClusterSpec` 따위)은 담지 못한다 — 그런 자료형을 바꾸면 손으로 판단한다.
+    fn schema_fingerprint() -> String {
+        use sha2::Digest;
+        fn strip(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    for k in ["description", "example", "examples", "title"] {
+                        m.remove(k);
+                    }
+                    m.values_mut().for_each(strip);
+                }
+                serde_json::Value::Array(a) => a.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        let doc = serde_json::to_value(orbivisor_api::openapi()).unwrap();
+        let mut schemas = doc["components"]["schemas"].clone();
+        strip(&mut schemas);
+        // serde_json의 Map은 키 순서가 정해져 있다(preserve_order를 켜지 않아 BTreeMap).
+        hex::encode(sha2::Sha256::digest(schemas.to_string()))
+    }
+
+    /// 저장 자료형이 바뀌었는데 `data-format.txt`에 판단(같은 번호 또는 올린 번호)을 적지 않았으면 실패한다(리뷰 2 I5).
+    #[test]
+    fn a_changed_data_shape_is_recorded_with_a_data_format() {
+        let fingerprint = std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(schema_fingerprint)
+            .unwrap()
+            .join()
+            .unwrap();
+        let lines: Vec<(u32, &str)> = include_str!("data-format.txt")
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| {
+                let (n, f) = l.split_once(' ').expect("<format> <fingerprint>");
+                (n.parse().expect("format number"), f.trim())
+            })
+            .collect();
+        assert!(
+            lines.windows(2).all(|w| w[0].0 <= w[1].0),
+            "data formats in data-format.txt only go up"
+        );
+        let last = lines.last().copied();
+        assert!(
+            last.is_some_and(|(_, f)| f == fingerprint),
+            "the stored data shapes changed (fingerprint {fingerprint}). If the previous build can still read the data, \
+             append \"{DATA_FORMAT} {fingerprint}\" to crates/orbivisord/src/data-format.txt; if it cannot, raise DATA_FORMAT \
+             in data_format.rs and append that number with the fingerprint"
+        );
+        assert_eq!(
+            last.unwrap().0,
+            DATA_FORMAT,
+            "the last line of data-format.txt must carry DATA_FORMAT"
+        );
+    }
 
     #[test]
     fn records_this_build_and_refuses_a_newer_one() {
