@@ -117,14 +117,16 @@ it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
     "/alerts",
   );
 
-  // 풀: 85 %를 넘으면 경고
+  // 풀: 80 %부터 주의(글과 색), 95 %부터 위험
   const pools = screen.getByRole("region", { name: "Storage pool usage" });
-  const fast = await within(pools).findByRole("meter", { name: "fast" });
+  const fast = await within(pools).findByRole("meter", { name: "fast Used" });
   expect(fast).toHaveAttribute("aria-valuenow", "90");
-  expect(fast).toHaveAttribute("aria-valuetext", "90 %, nearly full");
-  expect(within(pools).getByRole("meter", { name: "bulk" })).toHaveAttribute(
-    "aria-valuetext",
-    "10 %",
+  expect(fast).toHaveAttribute("aria-valuetext", expect.stringMatching(/^Used 90 %, .+, Warning$/));
+  expect(fast).toHaveAttribute("data-level", "warn");
+  expect(within(fast).getByText("Warning")).toBeInTheDocument();
+  expect(within(pools).getByRole("meter", { name: "bulk Used" })).toHaveAttribute(
+    "data-level",
+    "ok",
   );
 
   // 클러스터 차트: AVG 열에서 셈한 요약

@@ -18,11 +18,4 @@ export const THREAD_TOKEN: Record<ThreadKind, string> = {
   shared: "--chart-1",
 };
 
-/** 막대: 사용(진한 칸), 할당(테두리), 넘침 꼬리 */
-export const BAR_TOKEN = {
-  used: "--brand",
-  allocated: "--foreground",
-  overflow: "--danger",
-} as const;
-
 export const tokenColor = (token: string) => `var(${token})`;

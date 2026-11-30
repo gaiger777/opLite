@@ -8,12 +8,12 @@ import { MetricChart } from "@/charts/MetricChart";
 import { NODE_CHARTS, useNodeHistory } from "@/charts/metrics";
 import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
+import { UsageMeter } from "@/components/UsageMeter";
 import { ChainDiagram } from "@/dashboard/ChainDiagram";
 import type { MapSelection } from "@/dashboard/selection";
-import { cpuText, cpuUseText, memoryText, storageText } from "@/dashboard/texts";
-import { UsageBar } from "@/dashboard/UsageBar";
+import { cpuMeter, memoryMeter, storageMeter } from "@/dashboard/texts";
 import { formatCapacity, formatMib } from "@/lib/format";
-import { useNodeTopology } from "@/numa/numa";
+import { parseCpuList, useNodeTopology } from "@/numa/numa";
 import {
   type Capacity,
   type NetRail,
@@ -150,12 +150,7 @@ function CpuSection({
           times: cap.cpu.overcommit === undefined ? "—" : `×${cap.cpu.overcommit.toFixed(1)}`,
         })}
       </p>
-      <UsageBar
-        label={t("physical.table.cpu")}
-        m={row.cpu}
-        text={cpuText(t, row.cpu, row.cpuOvercommit, row.cpuDedicated)}
-        note={cpuUseText(t, row.cpuUsePct)}
-      />
+      <UsageMeter hideLabel label={t("physical.table.cpu")} {...cpuMeter(t, row)} />
       <UseChart history={history} chart={0} />
       {top.length > 0 && (
         <ul aria-label={t("physical.cpu.vms")} className="flex flex-col gap-0.5 text-xs">
@@ -195,11 +190,7 @@ function MemorySection({ cap, vms, history }: { cap: NodeCapacity; vms: Vm[]; hi
     .slice(0, 5);
   return (
     <Section title={t("physical.memory.title")}>
-      <UsageBar
-        label={t("physical.table.memory")}
-        m={row.memory}
-        text={memoryText(t, row.memory, row.memoryOvercommit)}
-      />
+      <UsageMeter hideLabel label={t("physical.table.memory")} {...memoryMeter(t, row.memory)} />
       <UseChart history={history} chart={1} />
       {(cap.memory.hugepages ?? []).length > 0 && (
         <p className="text-xs text-muted-foreground">
@@ -209,23 +200,45 @@ function MemorySection({ cap, vms, history }: { cap: NodeCapacity; vms: Vm[]; hi
           })}
         </p>
       )}
-      {(cap.numa ?? []).map((n) => (
-        <div key={n.id} className="flex flex-col gap-0.5">
-          <UsageBar
-            label={t("physical.cpu.numa", { id: n.id })}
-            m={{ total: n.memory_mib, allocated: n.bound_mib }}
-            text={t("physical.memory.numa", {
-              bound: formatCapacity(n.bound_mib),
-              total: formatCapacity(n.memory_mib),
-            })}
-          />
-          {(n.hugepages ?? []).length > 0 && (
-            <span className="text-xs text-muted-foreground">
-              {t("physical.memory.numaPages", { pages: hugepageText(n.hugepages ?? []) })}
-            </span>
-          )}
+      {/* NUMA 노드마다 작은 막대 묶음: 묶인 메모리, 전용 CPU(있으면) */}
+      {(cap.numa ?? []).length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {(cap.numa ?? []).map((n) => {
+            const dedicated = parseCpuList(n.dedicated)?.length ?? 0;
+            const taken = parseCpuList(n.dedicated_used)?.length ?? 0;
+            return (
+              <UsageMeter
+                key={n.id}
+                size="sm"
+                label={t("physical.cpu.numa", { id: n.id })}
+                rows={[
+                  {
+                    name: t("meter.bound"),
+                    value: n.bound_mib,
+                    total: n.memory_mib,
+                    text: `${formatCapacity(n.bound_mib)} / ${formatCapacity(n.memory_mib)}`,
+                  },
+                  ...(dedicated > 0
+                    ? [
+                        {
+                          name: t("meter.dedicated"),
+                          value: taken,
+                          total: dedicated,
+                          text: `CPU ${taken} / ${dedicated}`,
+                        },
+                      ]
+                    : []),
+                ]}
+                note={
+                  (n.hugepages ?? []).length > 0
+                    ? t("physical.memory.numaPages", { pages: hugepageText(n.hugepages ?? []) })
+                    : undefined
+                }
+              />
+            );
+          })}
         </div>
-      ))}
+      )}
       {top.length > 0 && (
         <ul aria-label={t("physical.memory.vms")} className="flex flex-col gap-0.5 text-xs">
           {top.map((vm) => (
@@ -267,16 +280,14 @@ export function PoolBars({
           </StatusChip>
           {p.note && <span className="text-xs text-muted-foreground">{p.note}</span>}
         </div>
-        <UsageBar
-          compact
+        <UsageMeter
+          size="sm"
+          hideLabel
           label={t("physical.storage.poolOf", { pool: p.pool })}
-          m={m}
-          text={[
-            storageText(t, m),
-            thin === undefined ? undefined : t("physical.storage.thin", { times: thin.toFixed(2) }),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+          rows={storageMeter(t, m).rows}
+          note={
+            thin === undefined ? undefined : t("physical.storage.thin", { times: thin.toFixed(2) })
+          }
         />
       </div>
     );

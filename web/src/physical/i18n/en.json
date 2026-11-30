@@ -9,12 +9,9 @@
     },
     "bar": {
       "cpu": "{{allocated}} shared vCPU / {{total}} threads",
-      "use": "node use {{pct}} %",
-      "allocated": "allocated {{allocated}} / {{total}}",
-      "used": "used {{used}}",
-      "provisioned": "provisioned {{allocated}} / {{total}}",
       "noStorage": "no local pools",
-      "dedicated": "dedicated {{used}} / {{total}}"
+      "dedicated": "dedicated {{used}} / {{total}}",
+      "nodeWide": "of the whole node"
     },
     "table": {
       "title": "Allocation and use by node",
@@ -174,14 +171,8 @@
     },
     "badgeMaintenance": "{{count}} in maintenance",
     "summary": {
-      "cpu": "{{allocated}} vCPU allocated / {{total}} threads",
-      "ratio": "ratio ×{{times}}",
       "cpuUse": "CPU use",
       "memoryUse": "Memory use",
-      "legend": "How to read the bars",
-      "legendUsed": "used",
-      "legendAllocated": "allocated or provisioned",
-      "legendTotal": "total",
       "open": "Cluster info"
     }
   }

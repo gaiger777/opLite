@@ -269,8 +269,8 @@ it("sets the router and floating IP quota of a network folder", async () => {
     as: ADMIN,
   });
   expect(await screen.findByText("3 of 4")).toBeInTheDocument();
-  expect(screen.getByRole("meter", { name: "Floating IPs" })).toBeInTheDocument();
-  expect(screen.queryByRole("meter", { name: "vCPUs" })).not.toBeInTheDocument();
+  expect(screen.getByRole("meter", { name: "Floating IPs Used" })).toBeInTheDocument();
+  expect(screen.queryByRole("meter", { name: /^vCPUs/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Actions for tenant" }));
   await user.click(screen.getByRole("menuitem", { name: "Set quota" }));
   const dialog = screen.getByRole("dialog", { name: "Quota of tenant" });

@@ -67,13 +67,17 @@ it("shows the balancer, the node load and the recommendations", async () => {
   );
   expect(screen.queryByText("Paused", { selector: "dt" })).not.toBeInTheDocument();
   const a = cells(nodes, "node-a");
-  expect(within(a("CPU")!).getByRole("meter", { name: "CPU" })).toHaveAttribute(
-    "aria-valuenow",
-    "88",
-  );
+  const cpu = within(a("CPU")!).getByRole("meter", { name: "CPU Used" });
+  expect(cpu).toHaveAttribute("aria-valuenow", "88");
+  // 88 %는 주의(80 % 넘음) — 색과 함께 글
+  expect(cpu).toHaveAttribute("data-level", "warn");
+  expect(cpu).toHaveAttribute("aria-valuetext", "Used 88 %, Warning");
   expect(a("CPU 1 min")).toHaveTextContent("90.5%");
   expect(a("CPU 5 min")).toHaveTextContent("88.0%");
-  expect(a("Memory")).toHaveTextContent("75.0%Used 12 GiB · Allocated 10 GiB / 16 GiB");
+  // 메모리: 사용·할당 두 줄(겹치지 않음), 절대값은 아래 글
+  expect(a("Memory")).toHaveTextContent(
+    "Used75 %Allocated63 %Used 12 GiB · Allocated 10 GiB / 16 GiB",
+  );
   expect(a("VMs")).toHaveTextContent("5");
   expect(a("Since last report")).toHaveTextContent("3 s");
   // 요약이 없는 노드

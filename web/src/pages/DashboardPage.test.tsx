@@ -137,12 +137,14 @@ it("shows how much CPU and memory running VMs take", async () => {
   server.use(cluster("n1"), upgrading());
   renderPage(<DashboardPage />);
   const capacity = await screen.findByRole("region", { name: "Capacity" });
-  const cpu = await within(capacity).findByRole("meter", { name: "vCPUs given to running VMs" });
+  const cpu = await within(capacity).findByRole("meter", {
+    name: "vCPUs given to running VMs Allocated",
+  });
   expect(cpu).toHaveAttribute("aria-valuenow", "25");
-  expect(cpu).toHaveAttribute("aria-valuetext", "2 of 8 cores, 25 %");
+  expect(cpu).toHaveAttribute("aria-valuetext", "Allocated 25 %, 2 of 8 cores");
   expect(
-    within(capacity).getByRole("meter", { name: "Memory given to running VMs" }),
-  ).toHaveAttribute("aria-valuetext", "2 GiB / 16 GiB, 13 %");
+    within(capacity).getByRole("meter", { name: "Memory given to running VMs Allocated" }),
+  ).toHaveAttribute("aria-valuetext", "Allocated 13 %, 2 GiB / 16 GiB");
   // 섞인 판이라 대시보드 대신 안내 한 줄
   expect(screen.getByText(/^Upgrade every node to see the operator dashboard/)).toBeInTheDocument();
   expect(screen.queryByRole("complementary", { name: "Details" })).not.toBeInTheDocument();

@@ -233,8 +233,3 @@ export function isManagedPool(pool: StoragePool, ceph: CephView | null | undefin
   const b = pool.spec.backend;
   return !!ceph && b.kind === "rbd" && !!b.conf && sameNodePath(b.conf, ceph.managed_conf);
 }
-
-/** 사용률(0~100, 소수 한 자리). 전체가 0이면 0 */
-export function percentOf(used: number, total: number): number {
-  return total > 0 ? Math.round((Math.min(used, total) * 1000) / total) / 10 : 0;
-}

@@ -15,38 +15,38 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { StatusChip } from "@/components/StatusChip";
+import { UsageMeter } from "@/components/UsageMeter";
 import type { MapSelection } from "@/dashboard/selection";
-import { cpuText, cpuUseText, memoryText, storageText } from "@/dashboard/texts";
-import { UsageBar } from "@/dashboard/UsageBar";
+import { cpuMeter, memoryMeter, storageMeter } from "@/dashboard/texts";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { formatBytes } from "@/lib/format";
 import type { Capacity, NodePhysical } from "@/physical/api";
 import { type CapacityRow, capacityRows, type SortKey } from "@/physical/capacity";
 
-function Bars({ row, compact }: { row: CapacityRow; compact: boolean }) {
+/** 한 노드의 CPU·메모리·스토리지 막대(표 칸은 `cell`로 하나씩, 휴대폰 카드는 셋 다) */
+function NodeMeter({
+  row,
+  kind,
+  hideLabel,
+}: {
+  row: CapacityRow;
+  kind: "cpu" | "memory" | "storage";
+  hideLabel: boolean;
+}) {
   const { t } = useTranslation();
+  const parts =
+    kind === "cpu"
+      ? cpuMeter(t, row)
+      : kind === "memory"
+        ? memoryMeter(t, row.memory)
+        : storageMeter(t, row.storage);
   return (
-    <>
-      <UsageBar
-        compact={compact}
-        label={t("physical.table.cpuOf", { node: row.node })}
-        m={row.cpu}
-        text={cpuText(t, row.cpu, row.cpuOvercommit, row.cpuDedicated)}
-        note={cpuUseText(t, row.cpuUsePct)}
-      />
-      <UsageBar
-        compact={compact}
-        label={t("physical.table.memoryOf", { node: row.node })}
-        m={row.memory}
-        text={memoryText(t, row.memory, row.memoryOvercommit)}
-      />
-      <UsageBar
-        compact={compact}
-        label={t("physical.table.storageOf", { node: row.node })}
-        m={row.storage}
-        text={storageText(t, row.storage)}
-      />
-    </>
+    <UsageMeter
+      size="sm"
+      hideLabel={hideLabel}
+      label={t(`physical.table.${kind}Of`, { node: row.node })}
+      {...parts}
+    />
   );
 }
 
@@ -177,7 +177,9 @@ export function CapacityTable({
                 </button>
                 <Problems row={row} pending={linkPending} />
               </div>
-              <Bars row={row} compact={false} />
+              {(["cpu", "memory", "storage"] as const).map((kind) => (
+                <NodeMeter key={kind} row={row} kind={kind} hideLabel={false} />
+              ))}
             </li>
           ))}
         </ul>
@@ -217,30 +219,14 @@ export function CapacityTable({
                     </span>
                   )}
                 </TableCell>
-                <TableCell className="min-w-40">
-                  <UsageBar
-                    compact
-                    label={t("physical.table.cpuOf", { node: row.node })}
-                    m={row.cpu}
-                    text={cpuText(t, row.cpu, row.cpuOvercommit, row.cpuDedicated)}
-                    note={cpuUseText(t, row.cpuUsePct)}
-                  />
+                <TableCell className="min-w-48">
+                  <NodeMeter row={row} kind="cpu" hideLabel />
                 </TableCell>
-                <TableCell className="min-w-40">
-                  <UsageBar
-                    compact
-                    label={t("physical.table.memoryOf", { node: row.node })}
-                    m={row.memory}
-                    text={memoryText(t, row.memory, row.memoryOvercommit)}
-                  />
+                <TableCell className="min-w-48">
+                  <NodeMeter row={row} kind="memory" hideLabel />
                 </TableCell>
-                <TableCell className="min-w-40">
-                  <UsageBar
-                    compact
-                    label={t("physical.table.storageOf", { node: row.node })}
-                    m={row.storage}
-                    text={storageText(t, row.storage)}
-                  />
+                <TableCell className="min-w-48">
+                  <NodeMeter row={row} kind="storage" hideLabel />
                 </TableCell>
                 <TableCell>
                   <Problems row={row} pending={linkPending} />

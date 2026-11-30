@@ -24,6 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { UsageMeter } from "@/components/UsageMeter";
 import { formatMib } from "@/lib/format";
 import {
   cpuGrid,
@@ -287,35 +288,72 @@ function HostNodes({ info }: { info: NodeTopologyInfo }) {
             <TableRow key={n.id}>
               <TableCell>{n.id}</TableCell>
               <TableCell className="font-mono text-xs">{n.cpus}</TableCell>
-              <TableCell>
-                {formatMib(n.memory_mib)}
-                {now && (
-                  <span className="block text-xs text-muted-foreground">
-                    {t("numa.node.free", { free: formatMib(now.memory_free_mib) })}
-                  </span>
+              <TableCell className="min-w-44">
+                {now ? (
+                  <UsageMeter
+                    size="sm"
+                    hideLabel
+                    label={`${t("numa.node.hostNode")} ${n.id} ${t("numa.node.memory")}`}
+                    rows={[
+                      {
+                        name: t("meter.used"),
+                        value: n.memory_mib - now.memory_free_mib,
+                        total: n.memory_mib,
+                        text: `${formatMib(n.memory_mib - now.memory_free_mib)} / ${formatMib(n.memory_mib)}`,
+                      },
+                    ]}
+                  />
+                ) : (
+                  formatMib(n.memory_mib)
                 )}
               </TableCell>
-              <TableCell>
-                {dedicated > 0 ? t("numa.node.usedOf", { used, total: dedicated }) : "—"}
+              <TableCell className="min-w-44">
+                {dedicated > 0 ? (
+                  <UsageMeter
+                    size="sm"
+                    hideLabel
+                    label={`${t("numa.node.hostNode")} ${n.id} ${t("numa.node.dedicated")}`}
+                    rows={[
+                      {
+                        name: t("meter.used"),
+                        value: used,
+                        total: dedicated,
+                        text: t("numa.node.usedOf", { used, total: dedicated }),
+                      },
+                    ]}
+                  />
+                ) : (
+                  "—"
+                )}
               </TableCell>
-              <TableCell>
-                {n.hugepages.length === 0
-                  ? "—"
-                  : n.hugepages.map((p) => {
-                      const pool = now?.hugepages?.find((l) => l.size_kib === pageKib(p.size));
-                      const other = pool ? Math.max(0, p.total - pool.free - p.used) : undefined;
-                      return (
-                        <span key={p.size} className="block">
-                          {t("numa.node.pages", { size: p.size, total: p.total, used: p.used })}
-                          {pool && (
-                            <span className="text-xs text-muted-foreground">
-                              {" "}
-                              {t("numa.node.pagesLive", { free: pool.free, other })}
-                            </span>
-                          )}
-                        </span>
-                      );
-                    })}
+              <TableCell className="min-w-44">
+                {n.hugepages.length === 0 ? (
+                  "—"
+                ) : (
+                  // 크기마다 한 줄(이름 = 크기), 지금 빈 것·다른 쓰임은 덧붙임 글
+                  <UsageMeter
+                    size="sm"
+                    hideLabel
+                    label={`${t("numa.node.hostNode")} ${n.id} ${t("numa.node.hugepages")}`}
+                    rows={n.hugepages.map((p) => ({
+                      name: p.size,
+                      value: p.used,
+                      total: p.total,
+                      text: t("numa.node.usedOf", { used: p.used, total: p.total }),
+                    }))}
+                    note={
+                      n.hugepages
+                        .map((p) => {
+                          const pool = now?.hugepages?.find((l) => l.size_kib === pageKib(p.size));
+                          if (!pool) return undefined;
+                          const other = Math.max(0, p.total - pool.free - p.used);
+                          return `${p.size} ${t("numa.node.pagesLive", { free: pool.free, other })}`;
+                        })
+                        .filter(Boolean)
+                        .join(" · ") || undefined
+                    }
+                  />
+                )}
               </TableCell>
             </TableRow>
           );
