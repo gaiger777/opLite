@@ -6303,6 +6303,8 @@
     "state": "상태",
     "open": "열기",
     "mapThumb": "인프라 맵 축소판: 노드 {{nodes}}, VM {{vms}}",
-    "mapThumbHint": "노드·랙·네트워크를 2.5D로 봅니다. 블록이 두꺼울수록 VM이 많습니다."
+    "mapThumbHint": "노드·랙·네트워크를 2.5D로 봅니다. 블록이 두꺼울수록 VM이 많습니다.",
+    "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
+    "nodeDetails": "{{node}} 자원 자세히"
   }
 }

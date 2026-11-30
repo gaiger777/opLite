@@ -159,7 +159,6 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   ).toEqual(["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites"]);
   const names = regionNames();
   expect(names.indexOf("Cluster health")).toBeLessThan(names.indexOf("Nodes overview"));
-  expect(names.indexOf("Nodes overview")).toBeLessThan(names.indexOf("Allocation and use by node"));
   // 지난 홈의 용량·노드 부하 위젯은 표가 대신한다.
   expect(screen.queryByRole("region", { name: "Capacity" })).not.toBeInTheDocument();
   expect(screen.queryByRole("table", { name: "Node load" })).not.toBeInTheDocument();
@@ -168,45 +167,48 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   expect(screen.queryByRole("complementary", { name: "Details" })).not.toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-  // 행: 막대(넘침 꼬리), 오버커밋, 문제
+  // 노드 한 줄(리뷰 1 심각 3): 이름 · 상태 · VM · 할당 셋(고정 막대) · 사용 셋(스파크라인), 묶음 머리는 VM 표와 같다
+  expect(
+    within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent),
+  ).toEqual([
+    "Allocated · fixed",
+    "Used · live",
+    "Node",
+    "State",
+    "VM",
+    "CPU",
+    "Memory",
+    "Disk",
+    "CPU",
+    "Memory",
+    "Disk I/O",
+  ]);
   const a = within(table).getByRole("row", { name: /node-a/ });
-  // 할당과 사용은 겹치지 않는 두 줄 막대: 줄마다 이름·백분율. 공유 vCPU ×2는 넘쳐도 정상(×4까지) — 빗금과 "×2.0 overcommitted"
+  // 할당 막대는 정상이면 회색(--alloc). 공유 vCPU ×2는 넘쳐도 정상(×4까지) — 빗금과 짧은 "×2.0"
   const cpu = within(a).getByRole("meter", { name: "CPU of node-a Allocated" });
-  expect(cpu).toHaveAttribute(
-    "aria-valuetext",
-    "Allocated 200 %, 14 shared vCPU / 7 threads, ×2.0 overcommitted",
-  );
+  expect(cpu).toHaveAttribute("aria-valuetext", "Allocated 200 %, 14 / 7 vCPU, ×2.0 overcommitted");
   expect(cpu).toHaveAttribute("data-level", "ok");
   expect(cpu.querySelector("[data-part=over]")).not.toBeNull();
-  expect(within(cpu).getByText("×2.0 overcommitted")).toBeInTheDocument();
-  // 사용률은 노드 전체(분모가 달라 따로 줄)
-  expect(within(a).getByRole("meter", { name: "CPU of node-a Used" })).toHaveAttribute(
-    "aria-valuetext",
-    "Used 40 %, of the whole node",
-  );
-  // 절대값 글은 아래 한 줄(줄이면 title로 다 보인다), 전용은 덧붙임
-  expect(within(a).getByText(/^Allocated 14 shared vCPU/)).toHaveAttribute(
-    "title",
-    "Allocated 14 shared vCPU / 7 threads · Used of the whole node · dedicated 2 / 8",
-  );
+  expect(within(cpu).getByText("×2.0")).toBeInTheDocument();
+  // 사용은 막대가 아니라 스파크라인
+  expect(within(a).queryByRole("meter", { name: "CPU of node-a Used" })).toBeNull();
+  expect(within(a).getAllByRole("img", { name: /over the last 1 h/ })).toHaveLength(3);
   expect(
     within(a)
       .getByRole("meter", { name: "Memory of node-a Allocated" })
       .querySelector("[data-part=over]"),
   ).toBeNull();
-  // 프로비전이 전체를 넘으면 위험(색·글), 사용 95 %도 위험
+  // 프로비전이 전체를 넘으면 위험(색·글)
   const provisioned = within(a).getByRole("meter", { name: "Storage of node-a Provisioned" });
   expect(provisioned).toHaveAttribute(
     "aria-valuetext",
     "Provisioned 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
   );
   expect(provisioned).toHaveAttribute("data-level", "danger");
-  expect(within(a).getByRole("meter", { name: "Storage of node-a Used" })).toHaveAttribute(
-    "aria-valuetext",
-    "Used 95 %, 95 GiB / 100 GiB, Critical",
-  );
-  // 공유 vCPU ×2는 문제가 아니다(×4 넘음부터) — 문제 칸(마지막 칸)에 오버커밋이 없다.
-  const problems = within(a).getAllByRole("cell").at(-1)!;
+  // 공유 vCPU ×2는 문제가 아니다(×4 넘음부터) — 상태 칸에 오버커밋이 없다.
+  const problems = within(a).getAllByRole("cell")[1]!;
   expect(problems).not.toHaveTextContent("overcommitted");
   expect(problems).toHaveTextContent("over 90 %");
   await waitFor(() => expect(a).toHaveTextContent("1 link fault"));
@@ -406,28 +408,6 @@ it("folds bond member faults, shows missing ports and forgets them", async () =>
   await waitFor(() => expect(forgot).toEqual([["node-a", { ports: ["eno9"] }]]));
 });
 
-it("sorts the table and filters it to the nodes with problems", async () => {
-  dashboard();
-  const user = userEvent.setup();
-  renderPage(<DashboardPage />);
-  const table = await screen.findByRole("table", { name: "Allocation and use by node" });
-  const order = () =>
-    within(table)
-      .getAllByRole("row")
-      .slice(1)
-      .map((r) => within(r).getAllByRole("button")[0]!.textContent);
-  expect(order()).toEqual(["node-a", "node-b", "node-c"]);
-  const memory = within(table).getByRole("columnheader", { name: "Memory" });
-  await user.click(within(memory).getByRole("button"));
-  // 수치 열은 큰 것부터
-  expect(memory).toHaveAttribute("aria-sort", "descending");
-  expect(order()).toEqual(["node-b", "node-a", "node-c"]);
-  await user.click(within(memory).getByRole("button"));
-  expect(order()).toEqual(["node-c", "node-a", "node-b"]);
-  await user.click(screen.getByRole("checkbox", { name: "Problems only" }));
-  expect(order()).toEqual(["node-a", "node-b"]);
-});
-
 it("opens a node in four sections with the thread grid and the network chain", async () => {
   dashboard();
   const user = userEvent.setup();
@@ -622,14 +602,19 @@ it("stacks the summary and the nodes overview cards on a phone and opens details
     dashboard();
     const user = userEvent.setup();
     renderPage(<DashboardPage />);
-    const cards = await screen.findByRole("list", { name: "Allocation and use by node" });
-    expect(regionNames().slice(0, 3)).toEqual([
-      "Cluster health",
-      "Nodes overview",
-      "Allocation and use by node",
-    ]);
+    // 휴대폰은 표 대신 접힌 카드(이름·상태·CPU·메모리 지금 값) — 눌러 펼친다(리뷰 1 중요 6)
+    const card = await screen.findByRole("group", { name: "node-b" });
+    expect(screen.queryByRole("table", { name: "Allocation and use by node" })).toBeNull();
+    expect(regionNames().slice(0, 2)).toEqual(["Cluster health", "Nodes overview"]);
+    const more = within(card).getByRole("button", { name: "node-b resources in detail" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(within(card).queryByRole("meter")).toBeNull();
+    await user.click(more);
+    expect(
+      within(card).getByRole("meter", { name: "CPU of node-b Allocated" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "Details" })).not.toBeInTheDocument();
-    await user.click(within(cards).getByRole("button", { name: "node-b" }));
+    await user.click(within(card).getByRole("button", { name: "node-b" }));
     const sheet = await screen.findByRole("dialog", { name: "Details" });
     expect(within(sheet).getByRole("heading", { name: "Node node-b" })).toBeInTheDocument();
     // 휴대폰은 아래에서 올라오는 서랍

@@ -6303,6 +6303,8 @@
     "state": "State",
     "open": "Open",
     "mapThumb": "Infrastructure map thumbnail: {{nodes}} nodes, {{vms}} VMs",
-    "mapThumbHint": "See nodes, racks and networks in 2.5D. A thicker block means more VMs."
+    "mapThumbHint": "See nodes, racks and networks in 2.5D. A thicker block means more VMs.",
+    "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
+    "nodeDetails": "{{node}} resources in detail"
   }
 }
