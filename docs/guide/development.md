@@ -29,6 +29,9 @@ cargo test -p orbivisor-api --lib authz                                   # 권�
 cargo test -p orbivisor-cluster --test three_nodes concurrent_creates_on_two_nodes_keep_the_folder_quota  # memnet 세 노드 할당량 경쟁
 cargo test --release -p orbivisor-cluster --features scale-it --lib quota_apply_cost -- --nocapture       # VM 1만 개에서 할당량 apply 시간
 cargo test -p orbivisord --features starve-it --test starve              # E2E: 리더의 API 실행기를 막아도 리스·Raft 리더 그대로
+# 롤링 업그레이드(qemu-img 필요): 앞 판 orbivisord가 든 디렉터리를 주면 노드 셋을 앞 판으로 띄워 자료를 만든 뒤 한 노드씩 지금 판으로
+# 바꾸고(읽기·쓰기·섞인 판 409 cluster_upgrading·기본 안전 규칙), 끝에 한 노드를 앞 판으로 되돌려 본다. 없으면 되돌리기 거절만 본다(CI upgrade)
+ORBIVISOR_UPGRADE_FROM=/path/to/previous/bin cargo test -p orbivisord --features upgrade-it --test upgrade -- --nocapture
 # 지표 기록·경보(QEMU 없음, [test] 고리가 있는 metrics-it 빌드): SIGKILL 뒤 기록, Prometheus 긁기(엄격한 텍스트 형식 파서),
 # 127.0.0.1 webhook으로 시험 보내기·경보 발생·해제·보낸 기록
 cargo test -p orbivisord --features metrics-it --test metrics_history --test alerts

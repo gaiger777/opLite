@@ -1,0 +1,501 @@
+//! 롤링 업그레이드 시험(계획 79 §2): 앞 판 orbivisord(환경 변수 `ORBIVISOR_UPGRADE_FROM` — 앞 판 `orbivisord`가 든
+//! 디렉터리)로 노드 셋을 띄워 사용자·토큰·dir 풀·백업 풀·볼륨·VM(켜지 않는다)·백업·알림 대상·경보 규칙을 만든 뒤, 한 노드씩
+//! SIGTERM으로 멈추고 지금 판으로 다시 켠다. 각 단계에서
+//! - 켜진 모든 노드로 읽기·쓰기(VM 만들기·지우기)가 되고, 앞 판에서 만든 자료(`id`·`spec`)가 그대로 읽히며 토큰이 통한다.
+//! - 리더를 멈추면 다른 노드가 리더가 된다.
+//! - 섞인 판에서는 새 기능(대상 없는 경보 규칙 — `alert-safety`) 쓰기가 새 노드에서 409 `cluster_upgrading`이고 옛 노드도
+//!   받지 않으며, 기본 안전 규칙이 깔리지 않는다.
+//!
+//! 모두 바꾼 뒤에는 모든 노드가 새 기능을 알리고, 기본 안전 규칙이 깔리며, 대상 없는 규칙·기본 규칙에 대상 붙이기·백업 잠금
+//! 정책(계획 78)이 된다. 마지막으로 노드 하나를 앞 판으로 되돌려 켠다(되돌리기는 지원하지 않는다 — 아래 `downgrade` 참고).
+//!
+//! `ORBIVISOR_UPGRADE_FROM=… cargo test -p orbivisord --features upgrade-it --test upgrade -- --nocapture`
+//! (qemu-img가 필요하다. 환경 변수가 없으면 건너뛴다 — CI `upgrade` 작업)
+#![cfg(feature = "upgrade-it")]
+
+mod common;
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use common::{Daemon, eventually};
+use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
+use orbivisor_types::node::{ALERT_SAFETY, FEATURES};
+use serde_json::Value;
+
+/// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
+const SLOW: Duration = Duration::from_secs(60);
+
+/// 앞 판 orbivisord. 환경 변수가 없으면 None(시험을 건너뛴다).
+fn old_binary() -> Option<PathBuf> {
+    let dir = std::env::var_os("ORBIVISOR_UPGRADE_FROM")?;
+    let binary = PathBuf::from(dir).join("orbivisord");
+    assert!(binary.is_file(), "{} is not a file", binary.display());
+    Some(binary)
+}
+
+/// `what`이 맞을 때까지 `within` 동안 다시 본다.
+async fn wait_for<F, Fut>(what: &str, within: Duration, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = Instant::now() + within;
+    while !check().await {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// `d`가 보는 리더의 이름(모르면 None)
+async fn leader(d: &Daemon) -> Option<String> {
+    let view = d.ctl_json(&["cluster", "status"]).await;
+    view["members"]
+        .as_array()?
+        .iter()
+        .find(|m| m["id"] == view["leader"])?["name"]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// `d`가 보는 노드 `name`이 기능 `feature`를 알리는지
+async fn has_feature(d: &Daemon, name: &str, feature: &str) -> bool {
+    let node = d.ctl_json(&["node", "get", name]).await;
+    node["status"]["features"]
+        .as_array()
+        .is_some_and(|f| f.iter().any(|f| f == feature))
+}
+
+/// 앞 판에서 만든 자료의 지금 모습: 이름 → 응답. 비교는 [`assert_kept`]가 한다.
+async fn snapshot(d: &Daemon) -> Vec<(&'static str, Value)> {
+    let names = |v: Value| {
+        let mut names: Vec<Value> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["name"].clone())
+            .collect();
+        names.sort_by_key(|n| n.to_string());
+        Value::Array(names)
+    };
+    let pick = |v: Value| serde_json::json!({ "id": v["id"], "spec": v["spec"] });
+    vec![
+        ("users", names(d.ctl_json(&["user", "list"]).await)),
+        ("tokens", names(d.ctl_json(&["token", "list"]).await)),
+        (
+            "pool local",
+            pick(d.ctl_json(&["pool", "get", "local"]).await),
+        ),
+        ("pool bk", pick(d.ctl_json(&["pool", "get", "bk"]).await)),
+        (
+            "volume root",
+            pick(d.ctl_json(&["volume", "get", "root"]).await),
+        ),
+        ("vm web", pick(d.ctl_json(&["vm", "get", "web"]).await)),
+        (
+            "backup b1",
+            pick(d.ctl_json(&["backup", "get", "b1"]).await),
+        ),
+        (
+            "alert rule cpu-hot",
+            pick(d.ctl_json(&["alert", "rule", "get", "cpu-hot"]).await),
+        ),
+    ]
+}
+
+/// `old`의 모든 칸이 `new`에 같은 값으로 있다(새 판이 더한 칸은 상관없다).
+fn assert_kept(what: &str, old: &Value, new: &Value) {
+    match (old, new) {
+        (Value::Object(o), Value::Object(n)) => {
+            for (k, v) in o {
+                assert_kept(&format!("{what}.{k}"), v, n.get(k).unwrap_or(&Value::Null));
+            }
+        }
+        (Value::Array(o), Value::Array(n)) if o.len() == n.len() => {
+            for (i, (o, n)) in o.iter().zip(n).enumerate() {
+                assert_kept(&format!("{what}[{i}]"), o, n);
+            }
+        }
+        _ => assert_eq!(old, new, "{what} changed"),
+    }
+}
+
+/// 토큰 `secret`으로 `d`의 API에 물으면 200이다.
+async fn token_works(d: &Daemon, secret: &str) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .get(format!("{}/api/v1/auth/whoami", d.server()))
+        .bearer_auth(secret)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK, "{}", d.name);
+}
+
+/// 켜진 노드 모두로 읽고 쓰고, 앞 판 자료와 토큰을 본다.
+async fn check_reads_and_writes(nodes: &[Daemon], step: &str, kept: &[(&str, Value)], token: &str) {
+    for d in nodes.iter().filter(|d| d.is_running()) {
+        let now = snapshot(d).await;
+        for ((what, old), (_, new)) in kept.iter().zip(&now) {
+            assert_kept(&format!("{step} {} {what}", d.name), old, new);
+        }
+        token_works(d, token).await;
+        let vm = format!("probe-{step}-{}", d.name);
+        d.ctl(&["vm", "create", &vm, "--memory", "128"])
+            .await
+            .unwrap_or_else(|e| panic!("{step}: vm create via {}: {e}", d.name));
+        // 다른 노드는 자기 상태 머신을 읽으므로 쓰기가 닿을 때까지 조금 늦을 수 있다.
+        for other in nodes.iter().filter(|o| o.is_running()) {
+            eventually(&format!("{step}: {vm} on {}", other.name), || async {
+                other.ctl(&["vm", "get", &vm]).await.is_ok()
+            })
+            .await;
+        }
+        d.ctl(&["vm", "delete", &vm]).await.unwrap();
+    }
+}
+
+/// 기본 안전 규칙(라벨 `orbivisor.io/default`)의 이름들
+async fn default_rules(d: &Daemon) -> Vec<String> {
+    let rules = d.ctl_json(&["alert", "rule", "list"]).await;
+    let mut names: Vec<String> = rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["labels"][DEFAULT_RULE_LABEL] == "true")
+        .map(|r| r["name"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+/// 앞 판으로 노드 셋을 만들고 자료를 넣는다. 돌려주는 것은 API 토큰의 비밀.
+async fn seed(nodes: &mut [Daemon]) -> String {
+    nodes[0].init("upgrade").await;
+    nodes[0].login().await;
+    let url = nodes[0].join_url.clone().unwrap();
+    nodes[1].join(&url).await.unwrap();
+    let url = nodes[0].ctl(&["cluster", "join-token"]).await.unwrap();
+    nodes[2].join(url.trim()).await.unwrap();
+    let (password, fp) = (
+        nodes[0].admin_password.clone().unwrap(),
+        nodes[0].ca_fingerprint.clone().unwrap(),
+    );
+    for d in &nodes[1..] {
+        d.login_with(&password, &fp).await;
+    }
+    let d = &nodes[0];
+
+    let file = d.path("alice-password");
+    std::fs::write(&file, "correct horse battery").unwrap();
+    d.ctl(&[
+        "user",
+        "create",
+        "alice",
+        "--role",
+        "operator",
+        "--password-file",
+        file.to_str().unwrap(),
+    ])
+    .await
+    .unwrap();
+    let token = d.ctl(&["token", "create", "ci"]).await.unwrap();
+    let token = token
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap()
+        .trim()
+        .to_string();
+
+    // 노드 셋이 한 호스트라 dir 풀의 경로는 모든 노드에서 같은 디렉터리다.
+    for (name, extra) in [("local", None), ("bk", Some("--backups"))] {
+        let dir = d.path(name);
+        std::fs::create_dir(&dir).unwrap();
+        let mut args = vec!["pool", "create", name, "--path", dir.to_str().unwrap()];
+        args.extend(extra);
+        d.ctl(&args).await.unwrap();
+        for n in nodes.iter() {
+            n.wait_pool_ready(name).await;
+        }
+    }
+    d.ctl(&[
+        "volume", "create", "root", "--pool", "local", "--size", "16M",
+    ])
+    .await
+    .unwrap();
+    d.ctl(&["vm", "create", "web", "--memory", "256", "--disk", "root"])
+        .await
+        .unwrap();
+    d.ctl(&["backup", "create", "web", "--pool", "bk", "--name", "b1"])
+        .await
+        .unwrap();
+    d.ctl(&[
+        "notify",
+        "target",
+        "create",
+        "hook",
+        "webhook",
+        "--url",
+        "http://127.0.0.1:9/hook",
+    ])
+    .await
+    .unwrap();
+    d.ctl(&[
+        "alert",
+        "rule",
+        "create",
+        "cpu-hot",
+        "--node-metric",
+        "cpu",
+        "--gt",
+        "1000",
+        "--target",
+        "hook",
+    ])
+    .await
+    .unwrap();
+    token
+}
+
+#[tokio::test]
+async fn rolling_upgrade_from_the_previous_build() {
+    let Some(old) = old_binary() else {
+        eprintln!("ORBIVISOR_UPGRADE_FROM is not set; skipping the rolling upgrade test");
+        return;
+    };
+    let mut nodes = vec![
+        Daemon::new("node1", ""),
+        Daemon::new("node2", ""),
+        Daemon::new("node3", ""),
+    ];
+    for d in &mut nodes {
+        d.binary = Some(old.clone());
+        d.start().await;
+    }
+    let token = seed(&mut nodes).await;
+    for d in &nodes {
+        assert!(
+            !has_feature(&nodes[0], &d.name, ALERT_SAFETY).await,
+            "{} is not the previous build",
+            d.name
+        );
+    }
+    let kept = snapshot(&nodes[0]).await;
+    check_reads_and_writes(&nodes, "old", &kept, &token).await;
+
+    for i in 0..nodes.len() {
+        let step = format!("up{}", i + 1);
+        let other = (i + 1) % nodes.len();
+        let before = leader(&nodes[other]).await.unwrap();
+        nodes[i].stop();
+        // 노드 하나가 꺼진 동안에도 남은 둘로 읽고 쓴다. 멈춘 것이 리더였으면 다른 노드가 리더가 된다.
+        wait_for(
+            &format!("{step}: a leader"),
+            Duration::from_secs(30),
+            || async {
+                leader(&nodes[other])
+                    .await
+                    .is_some_and(|l| l != nodes[i].name)
+            },
+        )
+        .await;
+        if before == nodes[i].name {
+            eprintln!(
+                "{step}: leader {before} stopped, new leader {}",
+                leader(&nodes[other]).await.unwrap()
+            );
+        }
+        check_reads_and_writes(&nodes, &format!("{step}-down"), &kept, &token).await;
+
+        nodes[i].binary = None;
+        nodes[i].start().await;
+        let name = nodes[i].name.clone();
+        wait_for(&format!("{step}: {name} on the new build"), SLOW, || {
+            has_feature(&nodes[other], &name, ALERT_SAFETY)
+        })
+        .await;
+        check_reads_and_writes(&nodes, &step, &kept, &token).await;
+
+        if i + 1 < nodes.len() {
+            // 섞인 판: 새 노드는 새 기능 쓰기를 409 `cluster_upgrading`으로 거절하고, 옛 노드도 받지 않는다.
+            let err = nodes[i]
+                .ctl(&["alert", "rule", "create", "quiet", "--node-offline"])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+            let old_node = &nodes[nodes.len() - 1];
+            let err = old_node
+                .ctl(&["alert", "rule", "create", "quiet", "--node-offline"])
+                .await
+                .unwrap_err();
+            eprintln!("{step}: the previous build refuses a rule without targets: {err}");
+            assert!(default_rules(&nodes[i]).await.is_empty(), "{step}");
+        }
+    }
+
+    // 모두 지금 판: 모든 노드가 이 빌드의 기능을 다 알린다.
+    for d in &nodes {
+        let node = nodes[0].ctl_json(&["node", "get", &d.name]).await;
+        for f in FEATURES {
+            assert!(
+                node["status"]["features"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|x| x == f),
+                "{} lacks {f}: {node}",
+                d.name
+            );
+        }
+    }
+    // 업그레이드로 처음 이 판이 되면 기본 안전 규칙이 한 번 깔린다.
+    let mut want: Vec<String> = default_safety_rules()
+        .into_iter()
+        .map(|(n, _)| n.to_string())
+        .collect();
+    want.sort();
+    wait_for("default safety rules", SLOW, || async {
+        default_rules(&nodes[1]).await == want
+    })
+    .await;
+    wait_for("the defaults_installed mark", SLOW, || async {
+        let settings = nodes[2].ctl_json(&["settings", "get"]).await;
+        settings["status"]["alerts"]["defaults_installed"] == true
+    })
+    .await;
+    // 새 기능이 어느 노드로든 된다.
+    nodes[2]
+        .ctl(&["alert", "rule", "create", "quiet", "--node-offline"])
+        .await
+        .unwrap();
+    nodes[1]
+        .ctl(&["alert", "rule", "attach-defaults", "--target", "hook"])
+        .await
+        .unwrap();
+    let rule = nodes[0]
+        .ctl_json(&["alert", "rule", "get", "default-node-offline"])
+        .await;
+    assert_eq!(
+        rule["spec"]["targets"],
+        serde_json::json!(["hook"]),
+        "{rule}"
+    );
+    // 백업 잠금 정책(계획 78)을 받고 새 백업이 잠긴다.
+    nodes[1]
+        .ctl(&[
+            "pool",
+            "set",
+            "bk",
+            "--backup-lock-days",
+            "1",
+            "--confirm",
+            "bk",
+        ])
+        .await
+        .unwrap();
+    nodes[2]
+        .ctl(&["backup", "create", "web", "--pool", "bk", "--name", "b2"])
+        .await
+        .unwrap();
+    let b2 = nodes[0].ctl_json(&["backup", "get", "b2"]).await;
+    assert_eq!(b2["status"]["lock"]["source"], "policy", "{b2}");
+    let err = nodes[0].ctl(&["backup", "delete", "b2"]).await.unwrap_err();
+    assert!(err.to_string().ends_with("(backup_locked)"), "{err}");
+    check_reads_and_writes(&nodes, "new", &kept, &token).await;
+
+    downgrade(&mut nodes, &old, &token).await;
+}
+
+/// 되돌리기(지금 판 → 앞 판): 노드 하나를 멈추고 같은 데이터 디렉터리로 앞 판을 켠다. 되돌리기는 지원하지 않는다 — 이 판부터는
+/// 데이터 디렉터리의 기능 목록(`{data_dir}/features`)으로 더 새 판의 디렉터리를 분명한 오류로 거절하지만(아래
+/// [`a_data_directory_of_a_newer_build_is_refused`]), 그 전 판은 알 길이 없어 켜진다. 그 동작을 기록하고, 남은 두 노드가 그대로
+/// 돌며 그 노드를 다시 지금 판으로 켜면 돌아오는지 본다.
+async fn downgrade(nodes: &mut [Daemon], old: &PathBuf, token: &str) {
+    nodes[2].stop();
+    let d = &nodes[2];
+    let log = d.path("downgrade.log");
+    let out = std::fs::File::create(&log).unwrap();
+    let mut child = Command::new(old)
+        .arg("--config")
+        .arg(d.path("opld.toml"))
+        .stdout(out.try_clone().unwrap())
+        .stderr(out)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let exited = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() > deadline {
+            break None;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let api = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap()
+        .get(format!("{}/api/v1/settings", d.server()))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map(|r| r.status());
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    eprintln!("downgrade: exited {exited:?}, GET /settings {api:?}\n{text}");
+    if exited.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    // 남은 두 노드는 그대로 읽고 쓴다.
+    nodes[0]
+        .ctl(&["vm", "create", "after-downgrade", "--memory", "128"])
+        .await
+        .unwrap();
+    nodes[1]
+        .ctl(&["vm", "delete", "after-downgrade"])
+        .await
+        .unwrap();
+    // 다시 지금 판으로 켜면 돌아온다.
+    nodes[2].binary = None;
+    nodes[2].start().await;
+    let name = nodes[2].name.clone();
+    wait_for("node3 back on the new build", SLOW, || {
+        has_feature(&nodes[0], &name, ALERT_SAFETY)
+    })
+    .await;
+    nodes[2].ctl(&["vm", "get", "web"]).await.unwrap();
+}
+
+/// 더 새 판(이 빌드가 모르는 기능)이 쓴 데이터 디렉터리로는 켜지 않고 분명한 오류로 끝난다. 앞 판이 없어도 돈다.
+#[tokio::test]
+async fn a_data_directory_of_a_newer_build_is_refused() {
+    let mut d = Daemon::new("node1", "");
+    d.start().await;
+    d.init("future").await;
+    d.stop();
+    let marks = d.data_dir().join("features");
+    let mut text = std::fs::read_to_string(&marks).unwrap();
+    assert_eq!(text.lines().count(), FEATURES.len());
+    text.push_str("from-the-future\n");
+    std::fs::write(&marks, text).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_orbivisord"))
+        .arg("--config")
+        .arg(d.path("opld.toml"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("was last used by a newer orbivisord (it knows from-the-future); downgrading is not supported"),
+        "{stderr}"
+    );
+}

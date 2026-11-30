@@ -23,6 +23,8 @@ pub struct Daemon {
     pub join_url: Option<String>,
     /// 있으면 opld에 `NOTIFY_SOCKET`으로 준다(systemd 알림 시험).
     pub notify_socket: Option<PathBuf>,
+    /// 있으면 이 시험 빌드의 orbivisord 대신 이 실행 파일을 띄운다(업그레이드 시험의 앞 판).
+    pub binary: Option<PathBuf>,
 }
 
 /// 비어 있는 포트를 하나 고른다. 운영체제의 임시 포트 범위(Linux 32768~60999, macOS 49152~65535)
@@ -84,6 +86,7 @@ impl Daemon {
             ca_fingerprint: None,
             join_url: None,
             notify_socket: None,
+            binary: None,
         }
     }
 
@@ -123,7 +126,10 @@ impl Daemon {
             .append(true)
             .open(self.path("opld.log"))
             .unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_orbivisord"));
+        let mut command = match &self.binary {
+            Some(binary) => Command::new(binary),
+            None => Command::new(env!("CARGO_BIN_EXE_orbivisord")),
+        };
         command
             .arg("--config")
             .arg(self.path("opld.toml"))
