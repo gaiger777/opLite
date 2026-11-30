@@ -73,6 +73,8 @@ pub struct MetricsLocal {
     pub node: Option<Vec<NodeSample>>,
     /// `Vm`을 물었을 때 그 VM의 점들(이 노드에서 잰 적이 없으면 `None`)
     pub vm: Option<Vec<VmSample>>,
+    /// `Vms`를 물었을 때 이 노드에서 잰 VM마다 점들(물은 순서, 잰 적이 없는 VM은 빠진다)
+    pub vms: Vec<(Uuid, Vec<VmSample>)>,
 }
 
 fn push<T>(series: &mut VecDeque<T>, sample: T) {
@@ -216,6 +218,7 @@ impl MetricsStore {
             MetricsScope::Nodes => MetricsLocal {
                 node: Some(inner.node.iter().filter(|s| after(s.t)).cloned().collect()),
                 vm: None,
+                vms: Vec::new(),
             },
             MetricsScope::Vm { id } => MetricsLocal {
                 node: None,
@@ -223,6 +226,27 @@ impl MetricsStore {
                     .vms
                     .get(id)
                     .map(|series| series.iter().filter(|s| after(s.t)).cloned().collect()),
+                vms: Vec::new(),
+            },
+            MetricsScope::Vms { ids, last } => MetricsLocal {
+                node: None,
+                vm: None,
+                vms: ids
+                    .iter()
+                    .filter_map(|id| {
+                        let series = inner.vms.get(id)?;
+                        // 시각 순이므로 `since` 뒤의 점은 끝쪽에 모여 있다: 끝에서 `last`개까지만 본다.
+                        let mut tail: Vec<VmSample> = series
+                            .iter()
+                            .rev()
+                            .take_while(|s| after(s.t))
+                            .take(*last as usize)
+                            .cloned()
+                            .collect();
+                        tail.reverse();
+                        Some((*id, tail))
+                    })
+                    .collect(),
             },
         }
     }
@@ -284,7 +308,15 @@ impl MetricsSource for StoreSource {
                 node: self.node,
                 samples,
             }],
-            _ => vec![],
+            _ => local
+                .vms
+                .into_iter()
+                .map(|(vm, samples)| VmSeries {
+                    vm,
+                    node: self.node,
+                    samples,
+                })
+                .collect(),
         };
         MetricsReply {
             node: local.node.map(|samples| NodeSeries {
@@ -579,6 +611,40 @@ mod tests {
         // 이 노드에서 잰 적이 없는 VM은 시리즈가 없다.
         let other = source.read(&query(MetricsScope::Vm { id: Uuid::now_v7() }, None));
         assert!(other.vms.is_empty());
+    }
+
+    /// 계획 80: VM 여럿을 한 번에 — 잰 적이 없는 VM은 빠지고, VM마다 `since` 뒤의 점을 끝에서 `last`개까지.
+    #[test]
+    fn many_vms_are_read_at_once_with_the_last_points() {
+        let store = Arc::new(MetricsStore::default());
+        let (me, a, b) = (Uuid::now_v7(), Uuid::from_u128(1), Uuid::from_u128(2));
+        for t in [1_000, 2_000, 3_000, 4_000] {
+            store.push_vm(a, vm(t));
+        }
+        store.push_vm(b, vm(1_000));
+        let source = StoreSource::new(me, store);
+        let scope = |last| MetricsScope::Vms {
+            ids: vec![b, Uuid::now_v7(), a],
+            last,
+        };
+
+        let reply = source.read(&query(scope(2), None));
+        assert_eq!(reply.node, None);
+        let got: Vec<_> = reply
+            .vms
+            .iter()
+            .map(|s| (s.vm, s.node, times(&s.samples, |p| p.t)))
+            .collect();
+        assert_eq!(
+            got,
+            [(b, me, vec![1_000]), (a, me, vec![3_000, 4_000])],
+            "{reply:?}"
+        );
+        let reply = source.read(&query(scope(10), Some(2_000)));
+        assert_eq!(times(&reply.vms[0].samples, |p| p.t), Vec::<i64>::new());
+        assert_eq!(times(&reply.vms[1].samples, |p| p.t), [3_000, 4_000]);
+        let reply = source.read(&query(scope(0), None));
+        assert!(reply.vms.iter().all(|s| s.samples.is_empty()));
     }
 
     /// 계획 75: 인터페이스별 값은 마지막 점에만 남고, 노드 사이 응답(JSON)에 그대로 실린다. 기록 쓰기의 값에는 들지 않는다.

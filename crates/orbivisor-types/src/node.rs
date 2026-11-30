@@ -493,7 +493,13 @@ pub const FEATURES: &[&str] = &[
     BACKUP_LOCKS,
     STORE_RECOVER,
     BACKUP_SUSPICION,
+    VM_METRICS_LIST,
 ];
+
+/// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
+/// `GET /metrics/vms`는 이 기능을 알리는 노드에만 묻고, 나머지 노드는 `unsupported`(그 노드의 VM은 `unsupported`)로 둔다.
+/// 웹은 접속한 노드가 알릴 때만 끝점을 쓴다.
+pub const VM_METRICS_LIST: &str = "vm-metrics-list";
 
 /// 운영자 대시보드(계획 75): `GET /topology/physical`·`GET /capacity`, `NodeInterface`의 `mtu`·`parent`·`vlan_id`·
 /// `lldp`와 `NodeSample.interfaces` 쓰기. 저장하는 것은 새 칸뿐이지만 옛 노드의 상태에는 그 칸이 없어 섞인 판에서는
@@ -1209,7 +1215,8 @@ mod tests {
                 "chunked-uploads",
                 "backup-locks",
                 "store-recover",
-                "backup-suspicion"
+                "backup-suspicion",
+                "vm-metrics-list"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1428,7 +1435,14 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&BACKUP_SUSPICION));
+        assert_eq!(FEATURES.last(), Some(&VM_METRICS_LIST));
+    }
+
+    /// 계획 80-4: VM 사용 목록을 알린다.
+    #[test]
+    fn vm_metrics_list_is_announced() {
+        assert_eq!(VM_METRICS_LIST, "vm-metrics-list");
+        assert!(FEATURES.contains(&VM_METRICS_LIST));
     }
 
     /// 계획 77-8: 조각 업로드를 알린다.
