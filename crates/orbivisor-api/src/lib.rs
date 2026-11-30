@@ -81,6 +81,7 @@ pub mod score;
 mod sdn;
 mod security_groups;
 mod settings;
+mod simulate;
 mod snapshots;
 mod state;
 pub mod stores;

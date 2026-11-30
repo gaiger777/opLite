@@ -58,6 +58,7 @@ use crate::scheduler::{
     replica_migration_fits_with, replica_moves, vm_fits,
 };
 use crate::score::{Loads, Scorer};
+use crate::simulate::failure_outcome;
 use crate::state::AppState;
 use crate::vms::{RuleCheck, start_migration};
 
@@ -491,39 +492,14 @@ fn plan(
         loads: &loads,
         policy,
     };
+    let eligible = |n: &Node| !down.contains(&n.id) && ready(now, b, leases, n);
     let mut targets = BTreeMap::new();
     for node in inv.nodes.iter().filter(|n| n.status.ha.is_some()) {
-        let mut vms: Vec<&Vm> = inv
-            .vms
-            .iter()
-            .filter(|vm| recoverable(vm, node.id))
-            .collect();
-        if vms.is_empty() {
+        if !inv.vms.iter().any(|vm| recoverable(vm, node.id)) {
             continue;
         }
-        vms.sort_by(|a, b| recovery_order(a, b));
-        let mut assign = Assign::default();
-        for vm in inv.vms.iter().filter(|vm| vm.spec.node == Some(node.id)) {
-            assign.unplace(vm.id);
-        }
-        let mut chosen = BTreeMap::new();
-        for vm in vms {
-            let migrating = vm.status.migration.as_ref().map(|m| m.node);
-            let eligible = |n: &Node| {
-                n.id != node.id
-                    && Some(n.id) != migrating
-                    && !down.contains(&n.id)
-                    && ready(now, b, leases, n)
-            };
-            let target = match recovery_pick(vm, inv, &assign, eligible, &scorer, node) {
-                Pick::Node(t) | Pick::Violating(t, _) => t,
-                Pick::NoNode(_) | Pick::Blocked(_) => continue,
-            };
-            chosen.insert(vm.id, target);
-            if !stays_stopped(vm) {
-                assign.place(vm.id, target);
-            }
-        }
+        let outcome = failure_outcome(inv, &[node.id], eligible, &scorer);
+        let chosen = outcome.moves.iter().map(|m| (m.vm, m.to)).collect();
         targets.insert(node.id, chosen);
     }
     Plans {
@@ -532,8 +508,40 @@ fn plan(
     }
 }
 
+/// 노드 `node`의 복구 회차를 연다: 그 노드의 옮길 VM([`recoverable`])을 복구 순서([`recovery_order`])로 돌려주고, 그 노드의
+/// VM을 모두 `assign`에서 자리 잡지 않은 것으로 둔다(죽은 노드의 VM은 펜싱으로 꺼졌으므로 자리로 세지 않는다). 복구
+/// ([`recover_node`])와 미리 고르기·시뮬레이션([`failure_outcome`])이 함께 쓴다.
+pub(crate) fn recovery_round<'a>(
+    inv: &'a Inventory,
+    node: Uuid,
+    assign: &mut Assign,
+) -> Vec<&'a Vm> {
+    let mut vms: Vec<&Vm> = inv.vms.iter().filter(|vm| recoverable(vm, node)).collect();
+    vms.sort_by(|a, b| recovery_order(a, b));
+    for vm in inv.vms.iter().filter(|vm| vm.spec.node == Some(node)) {
+        assign.unplace(vm.id);
+    }
+    vms
+}
+
+/// VM `vm`을 받을 수 있는 노드인지(복구의 공통 조건): 죽은 노드(`failed`)와 그 VM의 마이그레이션을 받던 노드(같은 실행
+/// 디렉터리를 쓰는 QEMU가 남아 있을 수 있다)가 아니다. 나머지(리스·HA 검사·끄는 중)는 부르는 쪽이 더한다.
+pub(crate) fn may_receive(n: &Node, vm: &Vm, failed: &[Uuid]) -> bool {
+    !failed.contains(&n.id) && vm.status.migration.as_ref().map(|m| m.node) != Some(n.id)
+}
+
+/// 노드 `target`으로 옮긴 VM을 다음 VM의 규칙과 미할당 메모리에 센다: 켜는 VM은 그 노드에 자리 잡고, 꺼진 채 두는 VM
+/// (`state: stopped`)은 자리 잡지 않는다.
+pub(crate) fn count_move(assign: &mut Assign, vm: &Vm, target: Uuid) {
+    if stays_stopped(vm) {
+        assign.unplace(vm.id);
+    } else {
+        assign.place(vm.id, target);
+    }
+}
+
 /// 복구 순서: `ha.priority`가 높은 VM이 먼저, 같으면 이름 순
-fn recovery_order(a: &Vm, b: &Vm) -> Ordering {
+pub(crate) fn recovery_order(a: &Vm, b: &Vm) -> Ordering {
     priority(b)
         .cmp(&priority(a))
         .then_with(|| a.name.cmp(&b.name))
@@ -547,7 +555,7 @@ fn priority(vm: &Vm) -> u8 {
 }
 
 /// `state: stopped`인 HA VM: 옮기되 켜지 않는다.
-fn stays_stopped(vm: &Vm) -> bool {
+pub(crate) fn stays_stopped(vm: &Vm) -> bool {
     vm.spec
         .ha
         .as_ref()
@@ -1074,20 +1082,11 @@ async fn recover_node(
         waiting: 0,
         moved: vec![],
     };
-    let mut vms: Vec<Vm> = inv
-        .vms
-        .iter()
-        .filter(|vm| recoverable(vm, node))
-        .cloned()
-        .collect();
-    vms.sort_by(recovery_order);
     // 죽은 노드의 VM은 펜싱으로 꺼졌으므로 자리로 세지 않는다. 옮긴 VM은 새 자리로 센다(같은 노드의 affinity
     // 상대는 먼저 옮긴 VM을 따라간다).
     let mut assign = Assign::default();
-    for vm in inv.vms.iter().filter(|vm| vm.spec.node == Some(node)) {
-        assign.unplace(vm.id);
-    }
-    for vm in &vms {
+    let vms = recovery_round(&inv, node, &mut assign);
+    for vm in vms {
         let result = recover_vm(
             ctx,
             &mut fence,
@@ -1150,13 +1149,11 @@ async fn recover_vm(
     health: &Health<'_>,
     scorer: &Scorer<'_>,
 ) -> Result<(), ClusterError> {
-    let migrating = vm.status.migration.as_ref().map(|m| m.node);
     let now = Instant::now();
-    // 죽은 노드와 마이그레이션을 받던 노드(같은 실행 디렉터리를 쓰는 QEMU가 남아 있을 수 있다)는 빼고,
-    // 리스가 살아 있어야 하며 이 VM에 영향을 주는 HA 검사가 실패하지 않아야 한다.
+    // 죽은 노드와 마이그레이션을 받던 노드는 빼고([`may_receive`]), 리스가 살아 있어야 하며 이 VM에 영향을 주는 HA
+    // 검사가 실패하지 않아야 한다.
     let eligible = |n: &Node| {
-        n.id != failed.id
-            && Some(n.id) != migrating
+        may_receive(n, vm, &[failed.id])
             && !queue.down.contains(&n.id)
             && ready(now, b, leases, n)
             && !health.blocks(vm, n, inv)
@@ -1288,10 +1285,8 @@ async fn recover_vm(
     // 다음 VM의 규칙과 미할당 메모리에 센다.
     if spec.power == PowerState::Running {
         queue.starting.add(target, vm.id, Instant::now());
-        assign.place(vm.id, target);
-    } else {
-        assign.unplace(vm.id);
     }
+    count_move(assign, vm, target);
     finish(ctx, vm, failed, target).await;
     Ok(())
 }
@@ -1649,7 +1644,7 @@ fn pick_by(
 /// 죽은 노드 `failed`의 VM을 복구할 노드를 고른다([`pick`]). 꺼진 채 두는 VM은 복제본을 쓰지 않고(꺼진 동안 복제가
 /// 멈춰 낡았을 수 있고, 거기로 옮기면 옛 원본이 돌아온 뒤 그 좋은 디스크가 낡은 복제본으로 덮인다) 노드 로컬 풀 디스크
 /// 때문에 놓을 곳이 없으면 그 이유를 알린다(그 노드가 돌아오기를 기다린다).
-fn recovery_pick(
+pub(crate) fn recovery_pick(
     vm: &Vm,
     inv: &Inventory,
     assign: &Assign,
@@ -2062,7 +2057,7 @@ pub(crate) fn runs_ha(vm: &Vm, node: Uuid) -> bool {
 
 /// 노드 `node`에 배정된 HA VM으로 실행하기로 된 것. `state: stopped`는 꺼져 있어도 노드를 옮긴다.
 /// 라이브 복원 중인 VM(계획 68 §11.4)은 오버레이가 그 노드에만 있어 다른 노드로 옮기지 않는다.
-fn recoverable(vm: &Vm, node: Uuid) -> bool {
+pub(crate) fn recoverable(vm: &Vm, node: Uuid) -> bool {
     vm.spec.node == Some(node)
         && vm.spec.ha_active()
         && vm.status.live_restore.is_none()
