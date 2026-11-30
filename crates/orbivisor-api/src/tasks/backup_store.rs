@@ -180,6 +180,8 @@ struct DiskResult {
     read_bytes: u64,
     new_chunks: u64,
     new_bytes: u64,
+    /// 새로 올린 청크의 누르기 전 바이트(계획 78 §5.1)
+    new_raw_bytes: u64,
 }
 
 /// 청크 하나를 어떻게 했나
@@ -191,8 +193,8 @@ enum Outcome {
     Seen,
     /// 저장소에 이미 있다(남의 청크일 수 있음)
     Exists,
-    /// 새로 올렸다(저장 바이트)
-    New(u64),
+    /// 새로 올렸다(저장 바이트, 누르기 전 바이트)
+    New(u64, u64),
 }
 
 fn nbd_err(e: impl std::fmt::Display) -> String {
@@ -347,7 +349,8 @@ async fn write_disk(
                     .await
                     .map_err(|e| e.to_string())?;
                 store.put_chunk(&encoded).await.map_err(name)?;
-                Ok::<_, String>((n, id, Outcome::New(encoded.data.len() as u64), read))
+                let stored = encoded.data.len() as u64;
+                Ok::<_, String>((n, id, Outcome::New(stored, read), read))
             }
         })
         .buffer_unordered(concurrency)
@@ -375,6 +378,7 @@ async fn write_disk(
         read_bytes: 0,
         new_chunks: 0,
         new_bytes: 0,
+        new_raw_bytes: 0,
     };
     for (n, id, outcome, read) in processed {
         out.index.ids[n as usize] = id;
@@ -382,9 +386,10 @@ async fn write_disk(
         match outcome {
             Outcome::Exists => out.skipped.push((n, id)),
             Outcome::Unchanged => out.inherited.push((n, id)),
-            Outcome::New(bytes) => {
+            Outcome::New(bytes, raw) => {
                 out.new_chunks += 1;
                 out.new_bytes += bytes;
+                out.new_raw_bytes += raw;
             }
             Outcome::Zero | Outcome::Seen => {}
         }
@@ -393,13 +398,13 @@ async fn write_disk(
 }
 
 /// 커밋 확인에서 사라진 청크(`missing`: 디스크 차례·청크 번호·id)를 아직 열린 원본에서 다시 읽어 올린다. 읽은 내용의
-/// id가 다르면(원본이 바뀌었다) 오류다.
+/// id가 다르면(원본이 바뀌었다) 오류다. 저장 바이트와 누르기 전 바이트.
 async fn reupload(
     (store, store_name): (&Arc<Store>, &str),
     sources: &[DiskSource],
     missing: &[(usize, u64, ChunkId)],
-) -> Result<u64, String> {
-    let mut bytes = 0;
+) -> Result<(u64, u64), String> {
+    let (mut bytes, mut raw_bytes) = (0, 0);
     for (i, src) in sources.iter().enumerate() {
         let mine: Vec<&(usize, u64, ChunkId)> = missing.iter().filter(|m| m.0 == i).collect();
         if mine.is_empty() {
@@ -415,6 +420,7 @@ async fn reupload(
                 .read(off, (size - off).min(CHUNK_BYTES) as u32)
                 .await
                 .map_err(nbd_err)?;
+            raw_bytes += raw.len() as u64;
             let s = store.clone();
             let encoded = tokio::task::spawn_blocking(move || s.encode_chunk(&raw))
                 .await
@@ -430,7 +436,7 @@ async fn reupload(
         }
         let _ = c.disconnect().await;
     }
-    Ok(bytes)
+    Ok((bytes, raw_bytes))
 }
 
 /// 펌웨어 블롭(UEFI 변수·TPM 상태)의 내용
@@ -477,6 +483,7 @@ pub(super) async fn write_backup(
         stats.read_bytes += r.read_bytes;
         stats.new_chunks += r.new_chunks;
         stats.new_bytes += r.new_bytes;
+        stats.new_raw_bytes += r.new_raw_bytes;
         let zero = r.index.ids.iter().filter(|id| **id == ZERO_CHUNK).count() as u64;
         stats.zero_chunks += zero;
         stats.reused_chunks += r.index.ids.len() as u64 - zero - r.new_chunks;
@@ -549,10 +556,11 @@ pub(super) async fn write_backup(
                     }
                 }
                 tracing::info!(backup = %c.backup, chunks = again.len(), "re-uploading chunks removed by a GC sweep or a verification");
-                let bytes = reupload((store, &c.store_res.name), sources, &again).await?;
+                let (bytes, raw) = reupload((store, &c.store_res.name), sources, &again).await?;
                 stats.new_chunks += again.len() as u64;
                 stats.reused_chunks -= again.len() as u64;
                 stats.new_bytes += bytes;
+                stats.new_raw_bytes += raw;
             }
         }
         let mut m: Manifest = store.new_manifest(c.vm, c.backup, c.created_at, entries, blobs);
@@ -936,6 +944,14 @@ pub(super) async fn backup(
         (written, None)
     };
     let (disks, stats) = written?;
+    // 의심 백업 탐지(계획 78 §5): 의심이면 마지막 깨끗한 백업을 먼저 잠그고 판정을 `ready` 쓰기에 함께 넣는다.
+    let judged =
+        crate::backup_suspicion::check(&ctx.cluster, &backup, &stats, commit.created_at).await;
+    let warning = match (&judged, warning) {
+        (Some((_, w)), Some(freeze)) => Some(format!("{freeze}; {w}")),
+        (Some((_, w)), None) => Some(w.clone()),
+        (None, w) => w,
+    };
     let status = BackupStatus {
         phase: BackupPhase::Ready,
         created_at: Some(commit.created_at),
@@ -953,7 +969,7 @@ pub(super) async fn backup(
         verify: None,
         lock_reason: None,
         locked_until: None,
-        suspicion: None,
+        suspicion: judged.map(|(s, _)| s),
     };
     mark_backup(ctx, id, &status).await?;
     Ok(warning)

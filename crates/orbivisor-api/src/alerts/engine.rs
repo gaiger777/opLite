@@ -700,6 +700,11 @@ impl Engine {
                     Some(f) => self.subject_rule(now, &rule, f, "The backup was deleted."),
                     None => continue,
                 },
+                // 의심 백업(계획 78 §5.2): 목록을 읽지 못하면 그대로 둔다.
+                AlertCondition::BackupSuspicious => match self.suspicion_findings() {
+                    Some(f) => self.subject_rule(now, &rule, f, "The backup was deleted."),
+                    None => continue,
+                },
                 AlertCondition::BackupStoreUnavailable => match self.store_findings(nodes) {
                     Some(f) => self.subject_rule(now, &rule, f, "The backup store was deleted."),
                     None => continue,
@@ -1093,6 +1098,34 @@ impl Engine {
                         port: None,
                     };
                     (subject, failed, detail)
+                })
+                .collect(),
+        )
+    }
+
+    /// 의심 판정이 있는 백업마다: 오탐으로 표시하지 않았으면 참(까닭을 자세히). 표시하면 풀린다.
+    fn suspicion_findings(&self) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+        let (_, backups) = self.cluster().list::<BackupSpec>().ok()?;
+        Some(
+            backups
+                .iter()
+                .filter_map(|b| {
+                    let s = b.status.suspicion.as_ref()?;
+                    let holds = s.dismissed_at.is_none();
+                    let detail = holds.then(|| {
+                        format!(
+                            "Backup {} of VM {} looks like ransomware: {}",
+                            b.name, b.spec.vm_name, s.reason
+                        )
+                    });
+                    let subject = AlertSubject {
+                        kind: SubjectKind::Backup,
+                        id: b.id,
+                        name: b.name.clone(),
+                        node: None,
+                        port: None,
+                    };
+                    Some((subject, holds, detail))
                 })
                 .collect(),
         )

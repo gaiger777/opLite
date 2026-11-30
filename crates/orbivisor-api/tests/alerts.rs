@@ -2004,11 +2004,24 @@ async fn a_port_that_vanishes_while_pending_still_fires() {
     engine.shutdown().await;
 }
 
-/// 계획 78: 의심 백업 조건은 모든 노드가 `backup-suspicion`을 알 때만 받는다. 1단계에는 아무 노드도 알리지 않으므로 늘
-/// 409다.
+/// 계획 78: 의심 백업 조건은 모든 노드가 `backup-suspicion`을 알 때만 받는다(옛 노드가 있으면 409).
 #[tokio::test]
 async fn suspicion_rules_wait_for_backup_suspicion() {
     let rig = Rig::start().await;
+    let mut n = rig
+        .env
+        .cluster
+        .get::<NodeSpec>(rig.env.node)
+        .unwrap()
+        .unwrap();
+    n.status
+        .features
+        .retain(|f| f != orbivisor_types::node::BACKUP_SUSPICION);
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(n.id, &n.status)
+        .await
+        .unwrap();
     let admin = rig.env.admin().await;
     rig.target("ops", "json").await;
     let got = admin
@@ -2018,6 +2031,82 @@ async fn suspicion_rules_wait_for_backup_suspicion() {
         )
         .await;
     assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+}
+
+/// 계획 78 §5.2: 오탐으로 표시하지 않은 의심 백업마다 `backup_suspicious`가 울리고(까닭을 자세히), `dismiss-suspicion`으로
+/// 표시하면 풀린다. 판정은 저장소 백업 Task가 쓴다(`backup_suspicion.rs`) — 여기서는 상태를 바로 쓴다.
+#[tokio::test]
+async fn suspicious_backups_fire_until_dismissed() {
+    use orbivisor_types::alert::AlertRuleSpec;
+    use orbivisor_types::backup::{Backup, BackupPhase, BackupSpec};
+    use orbivisor_types::backup_suspicion::Suspicion;
+
+    let rig = Rig::start().await;
+    let admin = rig.env.admin().await;
+    rig.target("ops", "json").await;
+    rig.rule(
+        "suspect",
+        json!({"condition": {"kind": "backup_suspicious"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    let spec: BackupSpec = serde_json::from_value(json!({
+        "vm": Uuid::now_v7(), "vm_name": "web", "store": "st",
+        "vm_spec": {"cpu": {"cores": 1}, "memory_mib": 256, "machine": "virt"}
+    }))
+    .unwrap();
+    let mut clean: Backup = Resource::new("web-1", spec.clone());
+    clean.status.phase = BackupPhase::Ready;
+    rig.env.cluster.create(&clean).await.unwrap();
+    let mut backup: Backup = Resource::new("web-2", spec);
+    backup.status.phase = BackupPhase::Ready;
+    backup.status.suspicion = Some(Suspicion {
+        at: 1,
+        change: 0.62,
+        ratio: 0.99,
+        baseline_change: 0.03,
+        baseline_ratio: 0.41,
+        reason:
+            "62% of the disk changed (usual 3%) and new data does not compress (0.99, usual 0.41)"
+                .into(),
+        dismissed_by: None,
+        dismissed_at: None,
+    });
+    rig.env.cluster.create(&backup).await.unwrap();
+    let _engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let fired = hits[0].json();
+    assert_eq!(fired["state"], "firing", "{fired}");
+    assert_eq!(fired["severity"], "critical", "{fired}");
+    let text = fired.to_string();
+    assert!(
+        text.contains("web-2") && text.contains("62% of the disk changed"),
+        "{text}"
+    );
+    let active = || {
+        rig.env
+            .cluster
+            .get_by_name::<AlertRuleSpec>("suspect")
+            .unwrap()
+            .unwrap()
+            .status
+            .active
+    };
+    assert_eq!(active().len(), 1);
+    assert_eq!(active()[0].subject.name, "web-2");
+    let (status, got) = admin
+        .post("/backups/web-2/actions/dismiss-suspicion", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    for _ in 0..200 {
+        rig.clock.advance(RESOLVE_AFTER_MS + 1);
+        if active().is_empty() {
+            let hits = rig.hook.wait(2).await;
+            assert_eq!(hits[1].json()["state"], "resolved", "{:?}", hits[1].json());
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the suspicious backup alert did not resolve");
 }
 
 /// 계획 76: DR 조건은 모든 노드가 `dr-plans`를 알 때만 받는다. 1단계에는 아무 노드도 알리지 않으므로 늘 409다.

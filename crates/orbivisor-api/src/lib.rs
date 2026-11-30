@@ -14,6 +14,7 @@ mod backup_jobs;
 mod backup_locks;
 mod backup_receive;
 mod backup_stores;
+mod backup_suspicion;
 mod backups;
 pub mod balance;
 mod balancer;
@@ -421,6 +422,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(backups::restore_backup))
         .routes(routes!(backups::replicate_backup))
         .routes(routes!(backup_locks::lock_backup))
+        .routes(routes!(backup_suspicion::dismiss_suspicion))
         .routes(routes!(backup_receive::receive_backup))
         .routes(routes!(backup_receive::put_backup_file))
         .routes(routes!(backup_receive::complete_backup))

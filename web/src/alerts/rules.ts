@@ -30,6 +30,8 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   // 백업 저장소(계획 68 §10.5·§6) — 리더가 평가한다.
   "backup_verify_failed",
   "backup_store_unavailable",
+  // 의심 백업(계획 78 §5.2) — 리더가 백업의 의심 판정으로 평가한다.
+  "backup_suspicious",
   // 링크(계획 75 §3.4) — 리더가 노드 상태의 포트·본딩으로 평가한다.
   "node_link_down",
   "bond_degraded",
@@ -79,15 +81,22 @@ export function isDr(
 
 /**
  * 고르면 심각도를 이것으로 바꿔 권하는 조건(서버 경보 묶음과 같은 값): 재해 뒤 운영 쪽이 돌아와 같은 VM이 두 벌 돌 수 있음은
- * critical이다.
+ * critical이다. 의심 백업(랜섬웨어 징후, 계획 78)도 critical이다.
  */
 export const SUGGESTED_SEVERITY: Partial<Record<ConditionKind, Severity>> = {
   dr_source_returned: "critical",
+  backup_suspicious: "critical",
 };
 
-/** 백업 저장소 조건(서버 `AlertCondition::is_backup_store`) — 노드·VM으로 거르지 않는다. */
+/**
+ * 백업 조건(서버 `AlertCondition::is_backup_store`·`is_backup_suspicion`) — 노드·VM으로 거르지 않고 백업 묶음에 보인다.
+ */
 export function isBackupStore(kind: ConditionKind): boolean {
-  return kind === "backup_verify_failed" || kind === "backup_store_unavailable";
+  return (
+    kind === "backup_verify_failed" ||
+    kind === "backup_store_unavailable" ||
+    kind === "backup_suspicious"
+  );
 }
 
 /** 링크 조건(서버 `AlertCondition::is_link`) */

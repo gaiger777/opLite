@@ -153,6 +153,11 @@ it("does not filter the backup store conditions by node or VM", () => {
   expect(takesNodes("backup_verify_failed")).toBe(false);
   expect(takesNodes("backup_store_unavailable")).toBe(false);
   expect(isEvent("backup_verify_failed")).toBe(false);
+  // 의심 백업(계획 78)도 백업 묶음이고 critical을 권한다.
+  expect(CONDITION_KINDS).toContain("backup_suspicious");
+  expect(takesNodes("backup_suspicious")).toBe(false);
+  expect(isEvent("backup_suspicious")).toBe(false);
+  expect(SUGGESTED_SEVERITY.backup_suspicious).toBe("critical");
   const spec = ruleSpecOf({
     ...emptyRuleForm(),
     name: "verify",

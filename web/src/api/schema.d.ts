@@ -1063,6 +1063,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backups/{key}/actions/dismiss-suspicion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 의심 백업을 오탐으로 표시한다(200 — 백업): `dismissed_by`·`dismissed_at`을 적어 경보가 풀리고 다음 판정의 기준에 다시
+         *     든다. 의심 판정이 없으면 409 `backup_not_suspicious`, 이미 표시했으면 그대로 200. 옛 노드가 있으면 409
+         *     `cluster_upgrading`. 권한은 루트 `backup.lock`(내장 admin만 — 자동 잠금처럼 보호를 거두는 일이다).
+         */
+        post: operations["dismiss_suspicion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backups/{key}/actions/lock": {
         parameters: {
             query?: never;
@@ -24033,6 +24054,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    dismiss_suspicion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_BackupSpec_BackupStatusView"];
                 };
             };
             "4XX": {

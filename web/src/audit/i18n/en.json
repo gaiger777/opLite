@@ -53,6 +53,7 @@
       "POST /backups/{key}/actions/copy": "Copy backup {{key}}",
       "POST /backups/{key}/actions/replicate": "Replicate backup {{key}}",
       "POST /backups/{key}/actions/lock": "Lock backup {{key}}",
+      "POST /backups/{key}/actions/dismiss-suspicion": "Mark backup {{key}} as not suspicious",
       "POST /backups/{key}/actions/verify": "Verify backup {{key}}",
       "POST /backups/{key}/chunks/missing": "Ask which chunks backup {{key}} needs",
       "PUT /backups/{key}/chunks/{id}": "Receive a chunk of backup {{key}}",

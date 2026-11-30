@@ -97,7 +97,7 @@ impl Policies {
 }
 
 /// 유닉스 초의 RFC 3339(UTC)
-fn rfc3339(t: u64) -> String {
+pub(crate) fn rfc3339(t: u64) -> String {
     i64::try_from(t)
         .ok()
         .and_then(|t| time::OffsetDateTime::from_unix_timestamp(t).ok())

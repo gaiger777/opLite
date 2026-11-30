@@ -396,6 +396,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ),
     // 손 잠금(계획 78 §3.3): 루트 `backup.lock`(폴더로 물려받지 않는다 — 내장 admin만)
     ("POST", "/backups/{key}/actions/lock", Root(BackupLock)),
+    // 오탐 표시(계획 78 §5.2): 자동 잠금처럼 보호를 거두는 일이라 같은 루트 `backup.lock`
+    (
+        "POST",
+        "/backups/{key}/actions/dismiss-suspicion",
+        Root(BackupLock),
+    ),
     // 다른 클러스터가 보내는 사본(루트에 둔다)
     ("POST", "/backups/receive", Root(BackupCreate)),
     ("PUT", "/backups/{key}/files/{file}", Root(BackupCreate)),
