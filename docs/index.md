@@ -54,6 +54,7 @@
 - [DR 오케스트레이션 설계 — 복구 계획·부팅 그룹·네트워크/IP 바꾸기·격리 시험·RPO/RTO·계획된 이전·reprotect (계획 76)](superpowers/specs/2026-11-27-dr-orchestration-design.md)
 - [웹 UI/UX 전면 개편 설계 (계획 77)](superpowers/specs/2026-11-27-ux-overhaul-design.md)
 - [랜섬웨어에 강한 백업 설계 — 백업 잠금·S3 객체 잠금 확인·시점 되돌리기·의심 백업 탐지 (계획 78)](superpowers/specs/2026-11-30-ransomware-resilient-backup-design.md)
+- [웹 화면 리뉴얼 설계 — 고정 관리 메뉴·노드별 현황 대시보드·이전·가져오기 마법사 (계획 80)](superpowers/specs/2026-11-30-ui-renewal-design.md)
 - [계획 1: 워크스페이스, 리소스 모델, QEMU 제어](superpowers/plans/2026-10-20-plan1-workspace-types-qemu.md)
 - [계획 2: 하이퍼바이저·스토리지 드라이버](superpowers/plans/2026-10-20-plan2-opl-driver.md)
 - [계획 3: 클러스터 저장소](superpowers/plans/2026-10-21-plan3-opl-cluster.md)
@@ -132,3 +133,4 @@
 - [계획 76: DR 오케스트레이션 — 복구 계획·시험 장애 조치(SDN 거품)·장애 조치 disaster/planned·복원 맵·RPO/RTO 보고·DR 경보·reprotect, CLI `dr …`, 웹 데이터 보호 › DR](superpowers/plans/2026-11-27-plan76-dr-orchestration.md)
 - [계획 77: 웹 UI/UX 전면 개편](superpowers/plans/2026-11-27-plan77-ux-overhaul.md)
 - [계획 78: 랜섬웨어에 강한 백업 — 백업 잠금·S3 객체 잠금 확인·시점 되돌리기·의심 백업 탐지](superpowers/plans/2026-11-30-plan78-ransomware-backup.md)
+- [계획 80: 웹 화면 리뉴얼](superpowers/plans/2026-11-30-plan80-ui-renewal.md)
