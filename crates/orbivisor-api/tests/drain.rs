@@ -473,6 +473,7 @@ async fn a_replication_target_fits_with_its_replica_pool() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&rp).await.unwrap();

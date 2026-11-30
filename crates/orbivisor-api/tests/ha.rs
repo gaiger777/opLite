@@ -411,6 +411,7 @@ async fn replicated_vm(env: &Env, name: &str, on: Uuid, targets: &[(Uuid, Option
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         env.cluster.create(&pool).await.unwrap();
@@ -3102,6 +3103,7 @@ async fn nas(env: &Env, vms: &[&str]) {
             shared: true,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();

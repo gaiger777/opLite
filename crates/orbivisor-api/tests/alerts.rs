@@ -2004,6 +2004,22 @@ async fn a_port_that_vanishes_while_pending_still_fires() {
     engine.shutdown().await;
 }
 
+/// 계획 78: 의심 백업 조건은 모든 노드가 `backup-suspicion`을 알 때만 받는다. 1단계에는 아무 노드도 알리지 않으므로 늘
+/// 409다.
+#[tokio::test]
+async fn suspicion_rules_wait_for_backup_suspicion() {
+    let rig = Rig::start().await;
+    let admin = rig.env.admin().await;
+    rig.target("ops", "json").await;
+    let got = admin
+        .post(
+            "/alert-rules",
+            json!({"name": "suspect", "spec": {"condition": {"kind": "backup_suspicious"}, "severity": "critical", "targets": ["ops"]}}),
+        )
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+}
+
 /// 계획 76: DR 조건은 모든 노드가 `dr-plans`를 알 때만 받는다. 1단계에는 아무 노드도 알리지 않으므로 늘 409다.
 #[tokio::test]
 async fn dr_rules_wait_for_dr_plans() {

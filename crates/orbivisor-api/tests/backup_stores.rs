@@ -139,6 +139,7 @@ async fn local_pool(env: &Env, name: &str) {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();

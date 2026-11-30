@@ -65,6 +65,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_backup_store() {
         require_feature(&state.cluster, orbivisor_types::node::BACKUP_STORE)?;
     }
+    // 의심 백업 조건(계획 78 §5.2)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_backup_suspicion() {
+        require_feature(&state.cluster, orbivisor_types::node::BACKUP_SUSPICION)?;
+    }
     // 인증서 조건(계획 73 §11.6)은 옛 노드가 풀지 못한다.
     if spec.condition.is_acme() {
         require_feature(&state.cluster, orbivisor_types::node::ACME)?;

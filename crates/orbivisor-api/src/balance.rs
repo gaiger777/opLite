@@ -1070,6 +1070,7 @@ mod tests {
                 shared,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         )
     }

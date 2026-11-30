@@ -5778,6 +5778,9 @@ export interface components {
             /** @enum {string} */
             kind: "backup_store_unavailable";
         } | {
+            /** @enum {string} */
+            kind: "backup_suspicious";
+        } | {
             /**
              * Format: int32
              * @default 14
@@ -6327,6 +6330,17 @@ export interface components {
             /** @description 증분을 요청했지만 전체로 한 이유. 없으면 뺀다. */
             full_reason?: string;
             /**
+             * @description `locked_until`을 건 까닭(`manual by <user>`, `last clean backup before suspicious <backup>` —
+             *     [`crate::backup_lock::manual_reason`]·[`crate::backup_lock::auto_reason`]). 없으면 쓰지 않는다.
+             */
+            lock_reason?: string;
+            /**
+             * Format: int64
+             * @description 손 잠금·자동 잠금이 끝나는 시각(유닉스 초, 계획 78 §3.1). 늘리기만 한다. 대상 정책의 잠금은 여기 쓰지 않고 뷰에서
+             *     센다([`crate::backup_lock::effective_lock`]). 없으면 쓰지 않는다.
+             */
+            locked_until?: number;
+            /**
              * Format: uuid
              * @description 파일을 쓴 노드. 공유가 아닌 풀의 백업은 이 노드에만 있으므로 지우기·복원도 이 노드에서 한다.
              *     공유 풀이면 없다.
@@ -6348,6 +6362,8 @@ export interface components {
             replicas?: components["schemas"]["BackupReplica"][];
             /** @description 저장소 백업이 읽고 쓴 양(계획 68). 없으면 쓰지 않는다. */
             store_stats?: components["schemas"]["StoreBackupStats"];
+            /** @description 의심 백업 판정(계획 78 §5.2 — 저장소 백업 Task가 `ready`와 함께 씀). 의심이 아니면 쓰지 않는다. */
+            suspicion?: components["schemas"]["Suspicion"];
             /** @description TPM 상태 파일(`tpm2-00.permall`)을 담았는지(계획 59). 거짓이면 뺀다. */
             tpm_state?: boolean;
             /**
@@ -6370,6 +6386,11 @@ export interface components {
              *     }
              */
             gc: components["schemas"]["JobSchedule"];
+            /**
+             * @description 백업 잠금 정책(계획 78 §3.1): 이 저장소의 `ready` 백업은 만든 뒤 `days`일 동안 누구도 지우지 못한다. 늘리기만
+             *     된다. 없으면 쓰지 않는다.
+             */
+            immutability?: components["schemas"]["Immutability"];
             /**
              * Format: int32
              * @description S3 동시 요청 수(1~64). 로컬 백엔드는 쓰지 않는다.
@@ -6424,6 +6445,8 @@ export interface components {
             owner?: components["schemas"]["StoreOwner"];
             /** @default initializing */
             phase: components["schemas"]["StorePhase"];
+            /** @description S3 버킷의 보호 상태(계획 78 §4.1 — 연결 확인 때와 하루 한 번). 로컬 저장소·읽은 적이 없으면 쓰지 않는다. */
+            protection?: components["schemas"]["StoreProtection"];
             /**
              * Format: uuid
              * @description 검증이 깨진 청크를 `bad/`로 옮기는 중이면 그 검증 Task(리뷰 1 I5 — 쓸기 잠금처럼 `committing`이 비었을 때만 쥐고
@@ -6537,6 +6560,11 @@ export interface components {
         };
         /** @enum {string} */
         BubbleState: "pending" | "ready" | "removed" | "failed";
+        /**
+         * @description 버킷 버전 관리(`GET ?versioning`)
+         * @enum {string}
+         */
+        BucketVersioning: "enabled" | "suspended" | "disabled" | "unknown";
         /** @description 라이브 복원 취소 본문 */
         CancelLiveRestoreRequest: {
             /** @description 게스트가 라이브 복원 뒤 쓴 것을 버린다는 확인(참이어야 한다) */
@@ -7899,6 +7927,12 @@ export interface components {
             name: string;
             spec: {
                 backend: components["schemas"]["PoolBackend"];
+                /**
+                 * Format: int32
+                 * @description 백업 잠금 정책(계획 78 §3.1, 1~3650일, 백업 풀만): 이 풀의 `ready` 백업은 만든 뒤 이 날 수 동안 누구도 지우지
+                 *     못한다. 늘리기만 된다. 없으면 쓰지 않는다.
+                 */
+                backup_lock_days?: number;
                 /** @description 백업 파일(`{루트}/backups/`)을 둘 수 있는 백업 풀인지. dir·NFS 풀만 된다. 켜도 VM 디스크는 그대로 둔다. */
                 backups?: boolean;
                 /**
@@ -9906,6 +9940,14 @@ export interface components {
             /** Format: int32 */
             total_pct: number;
         };
+        /** @description 저장소의 백업 잠금 정책 */
+        Immutability: {
+            /**
+             * Format: int32
+             * @description 백업을 만든 뒤 잠그는 날 수(1~3650)
+             */
+            days: number;
+        };
         /** @description 장애 하나와 그 영향 */
         Impact: {
             /** @description 끊긴 포트가 든 본딩 */
@@ -11036,6 +11078,17 @@ export interface components {
                     /** @description 증분을 요청했지만 전체로 한 이유. 없으면 뺀다. */
                     full_reason?: string;
                     /**
+                     * @description `locked_until`을 건 까닭(`manual by <user>`, `last clean backup before suspicious <backup>` —
+                     *     [`crate::backup_lock::manual_reason`]·[`crate::backup_lock::auto_reason`]). 없으면 쓰지 않는다.
+                     */
+                    lock_reason?: string;
+                    /**
+                     * Format: int64
+                     * @description 손 잠금·자동 잠금이 끝나는 시각(유닉스 초, 계획 78 §3.1). 늘리기만 한다. 대상 정책의 잠금은 여기 쓰지 않고 뷰에서
+                     *     센다([`crate::backup_lock::effective_lock`]). 없으면 쓰지 않는다.
+                     */
+                    locked_until?: number;
+                    /**
                      * Format: uuid
                      * @description 파일을 쓴 노드. 공유가 아닌 풀의 백업은 이 노드에만 있으므로 지우기·복원도 이 노드에서 한다.
                      *     공유 풀이면 없다.
@@ -11057,6 +11110,8 @@ export interface components {
                     replicas?: components["schemas"]["BackupReplica"][];
                     /** @description 저장소 백업이 읽고 쓴 양(계획 68). 없으면 쓰지 않는다. */
                     store_stats?: components["schemas"]["StoreBackupStats"];
+                    /** @description 의심 백업 판정(계획 78 §5.2 — 저장소 백업 Task가 `ready`와 함께 씀). 의심이 아니면 쓰지 않는다. */
+                    suspicion?: components["schemas"]["Suspicion"];
                     /** @description TPM 상태 파일(`tpm2-00.permall`)을 담았는지(계획 59). 거짓이면 뺀다. */
                     tpm_state?: boolean;
                     /**
@@ -11128,6 +11183,8 @@ export interface components {
                     owner?: components["schemas"]["StoreOwner"];
                     /** @default initializing */
                     phase: components["schemas"]["StorePhase"];
+                    /** @description S3 버킷의 보호 상태(계획 78 §4.1 — 연결 확인 때와 하루 한 번). 로컬 저장소·읽은 적이 없으면 쓰지 않는다. */
+                    protection?: components["schemas"]["StoreProtection"];
                     /**
                      * Format: uuid
                      * @description 검증이 깨진 청크를 `bad/`로 옮기는 중이면 그 검증 Task(리뷰 1 I5 — 쓸기 잠금처럼 `committing`이 비었을 때만 쥐고
@@ -11961,6 +12018,12 @@ export interface components {
                 revision: number;
                 spec: {
                     backend: components["schemas"]["PoolBackend"];
+                    /**
+                     * Format: int32
+                     * @description 백업 잠금 정책(계획 78 §3.1, 1~3650일, 백업 풀만): 이 풀의 `ready` 백업은 만든 뒤 이 날 수 동안 누구도 지우지
+                     *     못한다. 늘리기만 된다. 없으면 쓰지 않는다.
+                     */
+                    backup_lock_days?: number;
                     /** @description 백업 파일(`{루트}/backups/`)을 둘 수 있는 백업 풀인지. dir·NFS 풀만 된다. 켜도 VM 디스크는 그대로 둔다. */
                     backups?: boolean;
                     /**
@@ -14331,6 +14394,11 @@ export interface components {
             /** @description `"auto"`, 노드 수(1~8), 또는 노드마다 `{cpus, memory_mib}` 목록 */
             nodes?: components["schemas"]["NumaNodes"];
         };
+        /**
+         * @description 버킷 객체 잠금의 기본 보존 모드(`GET ?object-lock`)
+         * @enum {string}
+         */
+        ObjectLockMode: "governance" | "compliance" | "unknown";
         /** @description 객체 하나의 권한 */
         ObjectPermissions: {
             /** Format: uuid */
@@ -15944,6 +16012,17 @@ export interface components {
                 /** @description 증분을 요청했지만 전체로 한 이유. 없으면 뺀다. */
                 full_reason?: string;
                 /**
+                 * @description `locked_until`을 건 까닭(`manual by <user>`, `last clean backup before suspicious <backup>` —
+                 *     [`crate::backup_lock::manual_reason`]·[`crate::backup_lock::auto_reason`]). 없으면 쓰지 않는다.
+                 */
+                lock_reason?: string;
+                /**
+                 * Format: int64
+                 * @description 손 잠금·자동 잠금이 끝나는 시각(유닉스 초, 계획 78 §3.1). 늘리기만 한다. 대상 정책의 잠금은 여기 쓰지 않고 뷰에서
+                 *     센다([`crate::backup_lock::effective_lock`]). 없으면 쓰지 않는다.
+                 */
+                locked_until?: number;
+                /**
                  * Format: uuid
                  * @description 파일을 쓴 노드. 공유가 아닌 풀의 백업은 이 노드에만 있으므로 지우기·복원도 이 노드에서 한다.
                  *     공유 풀이면 없다.
@@ -15965,6 +16044,8 @@ export interface components {
                 replicas?: components["schemas"]["BackupReplica"][];
                 /** @description 저장소 백업이 읽고 쓴 양(계획 68). 없으면 쓰지 않는다. */
                 store_stats?: components["schemas"]["StoreBackupStats"];
+                /** @description 의심 백업 판정(계획 78 §5.2 — 저장소 백업 Task가 `ready`와 함께 씀). 의심이 아니면 쓰지 않는다. */
+                suspicion?: components["schemas"]["Suspicion"];
                 /** @description TPM 상태 파일(`tpm2-00.permall`)을 담았는지(계획 59). 거짓이면 뺀다. */
                 tpm_state?: boolean;
                 /**
@@ -16032,6 +16113,8 @@ export interface components {
                 owner?: components["schemas"]["StoreOwner"];
                 /** @default initializing */
                 phase: components["schemas"]["StorePhase"];
+                /** @description S3 버킷의 보호 상태(계획 78 §4.1 — 연결 확인 때와 하루 한 번). 로컬 저장소·읽은 적이 없으면 쓰지 않는다. */
+                protection?: components["schemas"]["StoreProtection"];
                 /**
                  * Format: uuid
                  * @description 검증이 깨진 청크를 `bad/`로 옮기는 중이면 그 검증 Task(리뷰 1 I5 — 쓸기 잠금처럼 `committing`이 비었을 때만 쥐고
@@ -17060,6 +17143,12 @@ export interface components {
             revision: number;
             spec: {
                 backend: components["schemas"]["PoolBackend"];
+                /**
+                 * Format: int32
+                 * @description 백업 잠금 정책(계획 78 §3.1, 1~3650일, 백업 풀만): 이 풀의 `ready` 백업은 만든 뒤 이 날 수 동안 누구도 지우지
+                 *     못한다. 늘리기만 된다. 없으면 쓰지 않는다.
+                 */
+                backup_lock_days?: number;
                 /** @description 백업 파일(`{루트}/backups/`)을 둘 수 있는 백업 풀인지. dir·NFS 풀만 된다. 켜도 VM 디스크는 그대로 둔다. */
                 backups?: boolean;
                 /**
@@ -18606,6 +18695,12 @@ export interface components {
         };
         StoragePoolSpec: {
             backend: components["schemas"]["PoolBackend"];
+            /**
+             * Format: int32
+             * @description 백업 잠금 정책(계획 78 §3.1, 1~3650일, 백업 풀만): 이 풀의 `ready` 백업은 만든 뒤 이 날 수 동안 누구도 지우지
+             *     못한다. 늘리기만 된다. 없으면 쓰지 않는다.
+             */
+            backup_lock_days?: number;
             /** @description 백업 파일(`{루트}/backups/`)을 둘 수 있는 백업 풀인지. dir·NFS 풀만 된다. 켜도 VM 디스크는 그대로 둔다. */
             backups?: boolean;
             /**
@@ -18674,6 +18769,12 @@ export interface components {
              * @default 0
              */
             new_chunks: number;
+            /**
+             * Format: int64
+             * @description 이 백업이 저장소에 처음 올린 청크의 누르기 전 바이트(계획 78 §5.1 — 바뀐 비율·압축률). 옛 노드가 만든 백업은 0이라
+             *     쓰지 않는다.
+             */
+            new_raw_bytes?: number;
             /**
              * Format: int64
              * @description 이번에 읽은 바이트(증분이면 바뀐 청크만)
@@ -18748,6 +18849,24 @@ export interface components {
         };
         /** @enum {string} */
         StorePhase: "initializing" | "ready" | "failed";
+        /** @description S3 저장소가 스스로 강제하는 보호(계획 78 §4.1) */
+        StoreProtection: {
+            /**
+             * Format: int64
+             * @description 읽은 시각(유닉스 초)
+             */
+            checked_at: number;
+            /**
+             * Format: int32
+             * @description 기본 보존 날 수(`Years`는 365일로 셈). 없으면 쓰지 않는다.
+             */
+            object_lock_days?: number;
+            /** @description 기본 보존 모드. 객체 잠금이나 기본 보존이 없으면 없다. */
+            object_lock_mode?: components["schemas"]["ObjectLockMode"];
+            versioning: components["schemas"]["BucketVersioning"];
+            /** @description 약한 곳([`protection_warnings`]를 `; `로 이음). 없으면 쓰지 않는다. */
+            warning?: string;
+        };
         /** @description 만들기의 스펙(암호화는 [`CreateStoreRequest::encryption`]으로 따로 — 키를 본문에 받지 않는다) */
         StoreSpecRequest: {
             backend: components["schemas"]["StoreBackend"];
@@ -18905,6 +19024,43 @@ export interface components {
             delete: number;
             unchanged: number;
             update: number;
+        };
+        /** @description 백업 하나의 의심 판정(계획 78 §5.2, `BackupStatus.suspicion`) */
+        Suspicion: {
+            /**
+             * Format: int64
+             * @description 판정한 시각(유닉스 초)
+             */
+            at: number;
+            /**
+             * Format: double
+             * @description 앞선 깨끗한 백업들의 바뀐 비율 중앙값
+             */
+            baseline_change: number;
+            /**
+             * Format: double
+             * @description 앞선 깨끗한 백업들의 압축률 중앙값
+             */
+            baseline_ratio: number;
+            /**
+             * Format: double
+             * @description 바뀐 비율(0~1)
+             */
+            change: number;
+            /**
+             * Format: int64
+             * @description 오탐으로 표시한 시각(유닉스 초). 없으면 쓰지 않는다.
+             */
+            dismissed_at?: number;
+            /** @description 오탐으로 표시한 사용자. 없으면 쓰지 않는다. */
+            dismissed_by?: string;
+            /**
+             * Format: double
+             * @description 새 데이터의 압축률
+             */
+            ratio: number;
+            /** @description 사람이 읽는 까닭 */
+            reason: string;
         };
         /** @description 넘겨받기 본문 */
         TakeOverRequest: {
@@ -19197,6 +19353,12 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "backup-store-scan";
+        } | {
+            /** Format: int64 */
+            before: number;
+            dry_run?: boolean;
+            /** @enum {string} */
+            kind: "backup-store-recover";
         } | {
             /** @enum {string} */
             kind: "backup-convert";

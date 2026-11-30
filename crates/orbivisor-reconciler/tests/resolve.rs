@@ -238,6 +238,7 @@ fn pool(name: &str, nodes: Vec<Uuid>) -> StoragePool {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     )
 }
@@ -885,6 +886,7 @@ async fn nfs_vm(
             shared: true,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     cluster.create(&nas).await.unwrap();
@@ -944,6 +946,7 @@ async fn lvm_vm(cluster: &orbivisor_cluster::Cluster, node: Uuid) -> (Volume, Vm
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     cluster.create(&vg).await.unwrap();
@@ -990,6 +993,7 @@ async fn rbd_vm(cluster: &orbivisor_cluster::Cluster, node: Uuid) -> (Volume, Vm
             shared: true,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     cluster.create(&r).await.unwrap();
@@ -1069,6 +1073,7 @@ async fn lvm_shared_vm(cluster: &orbivisor_cluster::Cluster, node: Uuid) -> (Vol
             shared: true,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     cluster.create(&s).await.unwrap();
@@ -1136,6 +1141,7 @@ async fn zfs_vm(cluster: &orbivisor_cluster::Cluster, node: Uuid) -> (Volume, Vm
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     cluster.create(&z).await.unwrap();
@@ -1825,6 +1831,7 @@ async fn cdrom_media_must_be_isos_in_file_pools() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     cluster.create(&vg).await.unwrap();
@@ -1864,6 +1871,7 @@ async fn nfs_isos_follow_the_nfs_rules() {
             shared: true,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     cluster.create(&nas).await.unwrap();

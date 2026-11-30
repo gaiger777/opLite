@@ -210,6 +210,7 @@ fn dir_pool(name: &str, node: Uuid) -> StoragePool {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     )
 }

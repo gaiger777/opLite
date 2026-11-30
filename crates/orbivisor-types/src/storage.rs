@@ -29,6 +29,14 @@ pub struct StoragePoolSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub folder: Option<Uuid>,
+    /// 백업 잠금 정책(계획 78 §3.1, 1~3650일, 백업 풀만): 이 풀의 `ready` 백업은 만든 뒤 이 날 수 동안 누구도 지우지
+    /// 못한다. 늘리기만 된다. 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, minimum = 1, maximum = 3650)
+    )]
+    pub backup_lock_days: Option<u32>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -123,6 +131,14 @@ impl StoragePoolSpec {
             )
         {
             return Err(PoolError::BackupsNotSupported);
+        }
+        if let Some(days) = self.backup_lock_days {
+            if !self.backups {
+                return Err(PoolError::BackupLockWithoutBackups);
+            }
+            if !(1..=crate::backup_lock::MAX_LOCK_DAYS).contains(&days) {
+                return Err(PoolError::BackupLockDays(days));
+            }
         }
         match &self.backend {
             PoolBackend::Dir { path } => {
@@ -422,6 +438,10 @@ pub enum PoolError {
     BadIscsiTarget(String),
     #[error("only dir and nfs pools can store backups")]
     BackupsNotSupported,
+    #[error("backup_lock_days needs a backup pool (backups: true)")]
+    BackupLockWithoutBackups,
+    #[error("backup_lock_days {0} is out of range: use 1-{max}", max = crate::backup_lock::MAX_LOCK_DAYS)]
+    BackupLockDays(u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -616,6 +636,7 @@ mod tests {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         }
     }
 
@@ -648,6 +669,7 @@ mod tests {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         };
         assert_eq!(dir("/srv/pool").validate(), Ok(()));
         assert_eq!(
@@ -732,6 +754,7 @@ mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         assert!(!is_shared(&pool));
@@ -771,6 +794,7 @@ mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         assert!(pool_usable_on(&dir, &node));
@@ -835,6 +859,7 @@ mod tests {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         }
     }
 
@@ -978,6 +1003,7 @@ mod tests {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         }
     }
 
@@ -1083,6 +1109,7 @@ mod tests {
             shared: true,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         }
     }
 
@@ -1239,6 +1266,7 @@ mod tests {
             shared: true,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         }
     }
 
@@ -1434,6 +1462,40 @@ mod tests {
         let json = serde_json::to_value(&on).unwrap();
         assert_eq!(json["backups"], true);
         assert_eq!(serde_json::from_value::<StoragePoolSpec>(json).unwrap(), on);
+    }
+
+    /// 계획 78: 백업 잠금 날 수는 백업 풀에만, 1~3650일이고 없으면 쓰지 않는다.
+    #[test]
+    fn backup_lock_days_need_a_backup_pool() {
+        let mut spec: StoragePoolSpec = serde_json::from_value(serde_json::json!({
+            "backend": { "kind": "dir", "path": "/srv/backups" }, "backups": true
+        }))
+        .unwrap();
+        assert_eq!(spec.backup_lock_days, None);
+        assert!(
+            serde_json::to_value(&spec)
+                .unwrap()
+                .get("backup_lock_days")
+                .is_none()
+        );
+        for (days, want) in [
+            (0, Err(PoolError::BackupLockDays(0))),
+            (1, Ok(())),
+            (3650, Ok(())),
+            (3651, Err(PoolError::BackupLockDays(3651))),
+        ] {
+            spec.backup_lock_days = Some(days);
+            assert_eq!(spec.validate(), want, "{days}");
+        }
+        spec.backup_lock_days = Some(30);
+        let json = serde_json::to_value(&spec).unwrap();
+        assert_eq!(json["backup_lock_days"], 30);
+        assert_eq!(
+            serde_json::from_value::<StoragePoolSpec>(json).unwrap(),
+            spec
+        );
+        spec.backups = false;
+        assert_eq!(spec.validate(), Err(PoolError::BackupLockWithoutBackups));
     }
 
     #[test]

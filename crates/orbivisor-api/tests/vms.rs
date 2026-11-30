@@ -1682,6 +1682,7 @@ async fn dir_pool(env: &Env, name: &str, shared: bool, nodes: Vec<Uuid>) {
             shared,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();

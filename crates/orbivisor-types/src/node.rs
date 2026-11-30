@@ -514,6 +514,19 @@ pub const CHUNKED_UPLOADS: &str = "chunked-uploads";
 /// Task는 맵을 모르므로 모든 노드가 알릴 때만 받는다.
 pub const RESTORE_REMAP: &str = "restore-remap";
 
+/// 백업 잠금(계획 78 §3): 저장소 `immutability`·풀 `backup_lock_days`·백업 `locked_until`·`lock_reason`, 잠금 API. 옛 노드는
+/// 새 칸을 풀지 못하고(`deny_unknown_fields`) 잠금을 지키지 않으므로 모든 노드가 알릴 때만 받는다. 잠금 API·강제가 다 되는
+/// 단계에서 [`FEATURES`]에 넣는다(그 전에는 아무 노드도 알리지 않아 쓰기가 409 `cluster_upgrading`이다).
+pub const BACKUP_LOCKS: &str = "backup-locks";
+
+/// 의심 백업 탐지(계획 78 §5): 백업 `suspicion`, 경보 조건 `backup_suspicious`, 오탐 표시. 저장소 백업 Task가 판정하는
+/// 단계에서 [`FEATURES`]에 넣는다.
+pub const BACKUP_SUSPICION: &str = "backup-suspicion";
+
+/// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`. 되돌리기 Task가 다 되는
+/// 단계에서 [`FEATURES`]에 넣는다.
+pub const STORE_RECOVER: &str = "store-recover";
+
 /// 디렉터리 배치 이름 바꾸기(계획 74): 이 노드에는 `/etc/orbivisor` 등 새 이름의 디렉터리가 있다(옛 이름은 링크).
 /// 다른 노드가 여는 경로(RBD 풀의 관리 conf)를 새 이름으로 적고 ACME 훅 경로에 새 디렉터리를 받는 것은 모든 노드가
 /// 알릴 때만이다(그 전에는 옛 이름 — [`crate::layout::to_legacy`]).
@@ -1417,6 +1430,17 @@ mod tests {
     fn chunked_uploads_are_announced() {
         assert_eq!(CHUNKED_UPLOADS, "chunked-uploads");
         assert!(FEATURES.contains(&CHUNKED_UPLOADS));
+    }
+
+    /// 계획 78 1단계: 랜섬웨어 대비 기능 이름은 상수뿐이고 아직 알리지 않는다(API가 없는 기능을 알리지 않게).
+    #[test]
+    fn ransomware_features_are_not_announced_yet() {
+        assert_eq!(BACKUP_LOCKS, "backup-locks");
+        assert_eq!(BACKUP_SUSPICION, "backup-suspicion");
+        assert_eq!(STORE_RECOVER, "store-recover");
+        for f in [BACKUP_LOCKS, BACKUP_SUSPICION, STORE_RECOVER] {
+            assert!(!FEATURES.contains(&f), "{f}");
+        }
     }
 
     /// 계획 76: 복원 맵(2단계)과 복구 계획(4단계 — API·엔진)을 알린다.

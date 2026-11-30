@@ -280,6 +280,10 @@
       "cause": "A backup store cannot be reached.",
       "fix": "Check the store's address, credentials and network. Backups fail meanwhile."
     },
+    "backup_suspicious": {
+      "cause": "A store backup changed far more than usual and its new data does not compress (possible ransomware in the guest).",
+      "fix": "Check the VM and decide whether to restore its last clean backup (locked automatically). If it is a false positive, dismiss it on the backup's page."
+    },
     "certificate_expiring": {
       "cause": "A certificate expires soon.",
       "fix": "Renew it on the Certificates page or check its automatic renewal (ACME)."

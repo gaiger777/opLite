@@ -1936,6 +1936,7 @@ mod tests {
             shared: true,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         };
         s.cluster
             .create(&Resource::new("nas", pool(vec![])))
@@ -2011,6 +2012,7 @@ mod tests {
                     shared: false,
                     backups: false,
                     folder: None,
+                    backup_lock_days: None,
                 },
             ))
             .await

@@ -206,6 +206,7 @@ mod tests {
                 shared: false,
                 backups: true,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         cluster.create(&pool).await.unwrap();

@@ -1391,6 +1391,7 @@ async fn running_vm_with_disk(a: &Node, admin: &common::Client) -> (orbivisor_ty
             shared: true,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     a.cluster.create(&pool).await.unwrap();
@@ -2010,6 +2011,7 @@ async fn dir_pool(a: &Node, pool: &str, shared: bool) {
             shared,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     a.cluster.create(&pool).await.unwrap();
@@ -3724,6 +3726,7 @@ async fn vm_exports_on_another_node_are_relayed() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     a.cluster.create(&pool).await.unwrap();

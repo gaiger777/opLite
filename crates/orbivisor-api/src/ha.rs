@@ -2590,6 +2590,7 @@ mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         let mut root: orbivisor_types::storage::Volume = Resource::new(

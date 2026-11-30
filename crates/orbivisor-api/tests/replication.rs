@@ -393,6 +393,7 @@ async fn setup_full(schedule: &str, a_hotplug: bool, ha: bool) -> Setup {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         a.cluster.create(&pool).await.unwrap();
@@ -918,6 +919,7 @@ async fn replicate_requests_are_checked() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     s.a.cluster.create(&pool).await.unwrap();

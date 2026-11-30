@@ -1295,6 +1295,7 @@ mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         )
     }

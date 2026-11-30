@@ -101,6 +101,7 @@ pub async fn backup_pool(cluster: &Cluster, root: &Path, pool: &str, nodes: Vec<
         shared: false,
         backups: true,
         folder: None,
+        backup_lock_days: None,
     };
     cluster.create(&Resource::new(pool, spec)).await.unwrap();
 }

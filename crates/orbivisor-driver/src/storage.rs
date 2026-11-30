@@ -2184,6 +2184,7 @@ pub(crate) mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         )
     }
@@ -2307,6 +2308,7 @@ pub(crate) mod tests {
                 shared: true,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         )
     }
@@ -2368,6 +2370,7 @@ pub(crate) mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         )
     }
@@ -2407,6 +2410,7 @@ pub(crate) mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         assert_eq!(
@@ -2442,6 +2446,7 @@ pub(crate) mod tests {
                 shared: true,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         assert_eq!(pool_root(&p, mnt.path()), PathBuf::new());
@@ -2488,6 +2493,7 @@ pub(crate) mod tests {
                 shared: true,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         )
     }
@@ -2536,6 +2542,7 @@ pub(crate) mod tests {
                         shared: true,
                         backups: false,
                         folder: None,
+                        backup_lock_days: None,
                     },
                 )
             };
@@ -2584,6 +2591,7 @@ pub(crate) mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         let id = Uuid::nil();

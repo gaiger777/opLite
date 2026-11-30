@@ -950,6 +950,9 @@ pub(super) async fn backup(
         base: base.as_ref().map(|b| b.backup.id),
         store_stats: Some(stats),
         verify: None,
+        lock_reason: None,
+        locked_until: None,
+        suspicion: None,
     };
     mark_backup(ctx, id, &status).await?;
     Ok(warning)

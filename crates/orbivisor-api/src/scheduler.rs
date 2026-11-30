@@ -1144,6 +1144,7 @@ mod tests {
                 shared,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         )
     }
@@ -1403,6 +1404,7 @@ mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         let far = with_pool(node(32000), &pool, true);

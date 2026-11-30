@@ -105,6 +105,7 @@ async fn orphans_on_an_unmounted_pool_are_removed_later() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -207,6 +208,7 @@ async fn a_task_deleted_while_running_does_not_block_its_queue() {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -323,6 +325,7 @@ async fn volumes_left_active_are_deactivated() {
                 nodes: vec![],
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         env.cluster.create(&pool).await.unwrap();
@@ -461,6 +464,7 @@ async fn a_volume_taken_up_during_the_sweep_is_not_deactivated() {
             nodes: vec![],
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();

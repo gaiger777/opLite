@@ -306,6 +306,9 @@ pub enum AlertCondition {
     BackupVerifyFailed,
     /// 백업 저장소에 닿지 않음(계획 68, 리더가 노드 보고 `backup_stores`로 평가, 대상 저장소)
     BackupStoreUnavailable,
+    /// 저장소 백업이 의심으로 판정됨(계획 78 §5.2 — 바뀐 양·압축률이 평소와 크게 다름, 리더, 대상 백업 — 오탐으로 표시하거나
+    /// 백업을 지우면 풀림)
+    BackupSuspicious,
     /// 이 노드 공개 리스너의 인증서(출처가 무엇이든)나 내부 노드 인증서가 `days`일 안에 만료됨(계획 73, 노드가 평가,
     /// 대상 노드)
     CertificateExpiring {
@@ -402,6 +405,7 @@ impl AlertCondition {
             Self::SdnLbMemberDown => "sdn_lb_member_down",
             Self::BackupVerifyFailed => "backup_verify_failed",
             Self::BackupStoreUnavailable => "backup_store_unavailable",
+            Self::BackupSuspicious => "backup_suspicious",
             Self::CertificateExpiring { .. } => "certificate_expiring",
             Self::CertificateRenewFailed { .. } => "certificate_renew_failed",
             Self::ApplySetDrift => "apply_set_drift",
@@ -446,6 +450,11 @@ impl AlertCondition {
             self,
             Self::BackupVerifyFailed | Self::BackupStoreUnavailable
         )
+    }
+
+    /// 의심 백업 조건(계획 78 — 기능 `backup-suspicion`)인지
+    pub fn is_backup_suspicion(&self) -> bool {
+        matches!(self, Self::BackupSuspicious)
     }
 
     /// 인증서 조건(계획 73 — 기능 `acme`)인지
@@ -494,7 +503,14 @@ impl AlertCondition {
         match self {
             Self::NodeOffline | Self::BackupJobFailed => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
-            c if c.is_sdn() || c.is_backup_store() || c.is_link() || c.is_dr() => Evaluator::Leader,
+            c if c.is_sdn()
+                || c.is_backup_store()
+                || c.is_backup_suspicion()
+                || c.is_link()
+                || c.is_dr() =>
+            {
+                Evaluator::Leader
+            }
             _ => Evaluator::Node,
         }
     }
@@ -517,7 +533,7 @@ impl AlertCondition {
             Self::PoolUsage { .. } => SubjectKind::Pool,
             Self::TaskFailed { .. } | Self::HaRecovery => SubjectKind::Task,
             Self::BackupJobFailed => SubjectKind::BackupJob,
-            Self::BackupVerifyFailed => SubjectKind::Backup,
+            Self::BackupVerifyFailed | Self::BackupSuspicious => SubjectKind::Backup,
             Self::BackupStoreUnavailable => SubjectKind::BackupStore,
             Self::CertificateRenewFailed { .. } => SubjectKind::Certificate,
             Self::ApplySetDrift => SubjectKind::ApplySet,
@@ -691,6 +707,7 @@ impl AlertRuleSpec {
         if !self.nodes.is_empty()
             && (matches!(c, AlertCondition::BackupJobFailed)
                 || c.is_backup_store()
+                || c.is_backup_suspicion()
                 || c.is_declarative()
                 || c.is_dr()
                 || matches!(c, AlertCondition::CertificateRenewFailed { .. })
@@ -1908,6 +1925,7 @@ mod tests {
             assert_eq!(r.validate(), Err(AlertRuleError::VmsFilter(kind)));
         }
         assert!(!AlertCondition::BackupJobFailed.is_backup_store());
+        assert!(!AlertCondition::BackupVerifyFailed.is_backup_suspicion());
         for (k, s) in [
             (SubjectKind::Backup, "backup"),
             (SubjectKind::BackupStore, "backup_store"),
@@ -1916,6 +1934,36 @@ mod tests {
             assert_eq!(serde_json::to_value(k).unwrap(), s);
             assert_eq!(serde_json::from_value::<SubjectKind>(json!(s)).unwrap(), k);
         }
+    }
+
+    /// 계획 78: 의심 백업 조건은 리더가 평가하고(이벤트가 아님), 대상은 백업이며 노드·VM 거르기를 받지 않는다.
+    #[test]
+    fn backup_suspicious_condition() {
+        let c = AlertCondition::BackupSuspicious;
+        let json = json!({ "kind": "backup_suspicious" });
+        assert_eq!(serde_json::to_value(&c).unwrap(), json);
+        assert_eq!(serde_json::from_value::<AlertCondition>(json).unwrap(), c);
+        assert_eq!(c.kind(), "backup_suspicious");
+        assert!(c.is_backup_suspicion());
+        assert!(!c.is_backup_store());
+        assert!(!c.is_sdn());
+        assert!(!c.is_event());
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Backup);
+        let mut r = rule(c);
+        r.severity = Severity::Critical;
+        assert_eq!(r.validate(), Ok(()));
+        r.nodes = vec!["n1".into()];
+        assert_eq!(
+            r.validate(),
+            Err(AlertRuleError::NodesFilter("backup_suspicious"))
+        );
+        r.nodes.clear();
+        r.vms = vec!["web".into()];
+        assert_eq!(
+            r.validate(),
+            Err(AlertRuleError::VmsFilter("backup_suspicious"))
+        );
     }
 
     /// 계획 73: 인증서 조건 둘과 드리프트 조건. 만료는 노드가(대상 노드 — 노드 거르기를 받음), 나머지는 리더가 평가한다.

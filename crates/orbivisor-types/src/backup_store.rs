@@ -56,6 +56,21 @@ pub struct BackupStoreSpec {
     #[serde(default = "default_max_streams")]
     #[cfg_attr(feature = "openapi", schema(default = 8, minimum = 1, maximum = 64))]
     pub max_streams: u8,
+    /// 백업 잠금 정책(계획 78 §3.1): 이 저장소의 `ready` 백업은 만든 뒤 `days`일 동안 누구도 지우지 못한다. 늘리기만
+    /// 된다. 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub immutability: Option<Immutability>,
+}
+
+/// 저장소의 백업 잠금 정책
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Immutability {
+    /// 백업을 만든 뒤 잠그는 날 수(1~3650)
+    #[cfg_attr(feature = "openapi", schema(minimum = 1, maximum = 3650))]
+    pub days: u32,
 }
 
 impl std::fmt::Debug for BackupStoreSpec {
@@ -67,6 +82,7 @@ impl std::fmt::Debug for BackupStoreSpec {
             .field("gc", &self.gc)
             .field("verify", &self.verify)
             .field("max_streams", &self.max_streams)
+            .field("immutability", &self.immutability)
             .finish()
     }
 }
@@ -245,6 +261,8 @@ pub enum BackupStoreError {
     ReverifyDays(u32),
     #[error("max_streams {0} is out of range: use 1-{MAX_STREAMS}")]
     MaxStreams(u8),
+    #[error("immutability.days {0} is out of range: use 1-{max}", max = crate::backup_lock::MAX_LOCK_DAYS)]
+    ImmutabilityDays(u32),
 }
 
 impl BackupStoreSpec {
@@ -270,6 +288,11 @@ impl BackupStoreSpec {
         }
         if !(1..=MAX_STREAMS).contains(&self.max_streams) {
             return Err(BackupStoreError::MaxStreams(self.max_streams));
+        }
+        if let Some(i) = &self.immutability
+            && !(1..=crate::backup_lock::MAX_LOCK_DAYS).contains(&i.days)
+        {
+            return Err(BackupStoreError::ImmutabilityDays(i.days));
         }
         Ok(())
     }
@@ -473,6 +496,126 @@ pub struct BackupStoreStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub error: Option<String>,
+    /// S3 버킷의 보호 상태(계획 78 §4.1 — 연결 확인 때와 하루 한 번). 로컬 저장소·읽은 적이 없으면 쓰지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub protection: Option<StoreProtection>,
+}
+
+/// 버킷 버전 관리(`GET ?versioning`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum BucketVersioning {
+    Enabled,
+    Suspended,
+    /// 켠 적이 없다.
+    Disabled,
+    /// 읽지 못했다(키에 `s3:GetBucketVersioning`이 없음).
+    Unknown,
+}
+
+/// 버킷 객체 잠금의 기본 보존 모드(`GET ?object-lock`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectLockMode {
+    /// 권한이 있으면 풀 수 있다.
+    Governance,
+    /// 버킷 주인도 보존 기간 안에 지우지 못한다.
+    Compliance,
+    /// 읽지 못했다(키에 `s3:GetBucketObjectLockConfiguration`이 없음).
+    Unknown,
+}
+
+/// S3 저장소가 스스로 강제하는 보호(계획 78 §4.1)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StoreProtection {
+    pub versioning: BucketVersioning,
+    /// 기본 보존 모드. 객체 잠금이나 기본 보존이 없으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub object_lock_mode: Option<ObjectLockMode>,
+    /// 기본 보존 날 수(`Years`는 365일로 셈). 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub object_lock_days: Option<u32>,
+    /// 읽은 시각(유닉스 초)
+    pub checked_at: u64,
+    /// 약한 곳([`protection_warnings`]를 `; `로 이음). 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub warning: Option<String>,
+}
+
+impl StoreProtection {
+    /// 읽은 설정으로 만들고 경고를 센다. `immutability`는 저장소의 잠금 정책 날 수다.
+    pub fn new(
+        versioning: BucketVersioning,
+        object_lock_mode: Option<ObjectLockMode>,
+        object_lock_days: Option<u32>,
+        immutability: Option<u32>,
+        checked_at: u64,
+    ) -> Self {
+        let warnings =
+            protection_warnings(versioning, object_lock_mode, object_lock_days, immutability);
+        Self {
+            versioning,
+            object_lock_mode,
+            object_lock_days,
+            checked_at,
+            warning: (!warnings.is_empty()).then(|| warnings.join("; ")),
+        }
+    }
+}
+
+/// 버킷 보호의 약한 곳(사람이 읽는 영어 문구, 없으면 빈 목록): 버전 관리 꺼짐(지우기가 마지막), 객체 잠금 없음(키만
+/// 있으면 옛 버전을 지울 수 있음), GOVERNANCE(풀 수 있음), 기본 보존이 저장소의 잠금 정책보다 짧음, 읽지 못한 설정.
+pub fn protection_warnings(
+    versioning: BucketVersioning,
+    object_lock_mode: Option<ObjectLockMode>,
+    object_lock_days: Option<u32>,
+    immutability: Option<u32>,
+) -> Vec<String> {
+    let mut w = Vec::new();
+    match versioning {
+        BucketVersioning::Enabled => {}
+        BucketVersioning::Suspended | BucketVersioning::Disabled => {
+            w.push("bucket versioning is off: deletes are final".to_string());
+        }
+        BucketVersioning::Unknown => w.push(
+            "cannot read bucket versioning: grant s3:GetBucketVersioning to the store key"
+                .to_string(),
+        ),
+    }
+    match object_lock_mode {
+        None => w.push(
+            "no default object lock retention: versions can be deleted by anyone with the key"
+                .to_string(),
+        ),
+        Some(ObjectLockMode::Governance) => {
+            w.push("object lock is in GOVERNANCE mode: it can be bypassed".to_string());
+        }
+        Some(ObjectLockMode::Compliance) => {}
+        Some(ObjectLockMode::Unknown) => w.push(
+            "cannot read the object lock configuration: grant s3:GetBucketObjectLockConfiguration to the store key"
+                .to_string(),
+        ),
+    }
+    if matches!(
+        object_lock_mode,
+        Some(ObjectLockMode::Governance | ObjectLockMode::Compliance)
+    ) && let Some(want) = immutability
+        && object_lock_days.unwrap_or(0) < want
+    {
+        w.push(format!(
+            "default retention ({} days) is shorter than the store immutability ({want} days)",
+            object_lock_days.unwrap_or(0)
+        ));
+    }
+    w
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -782,6 +925,7 @@ mod tests {
                 verify_new: true,
             }),
             max_streams: 16,
+            immutability: None,
         };
         assert_eq!(full.validate(), Ok(()));
         let j = serde_json::to_value(&full).unwrap();
@@ -996,6 +1140,93 @@ mod tests {
         }
     }
 
+    /// 계획 78: 잠금 정책 날 수는 1~3650이고, 없으면 옛 JSON 그대로다.
+    #[test]
+    fn immutability_days_are_checked() {
+        let mut s = pool_spec();
+        assert!(!serde_json::to_string(&s).unwrap().contains("immutability"));
+        for (days, ok) in [(0, false), (1, true), (3650, true), (3651, false)] {
+            s.immutability = Some(Immutability { days });
+            let want = if ok {
+                Ok(())
+            } else {
+                Err(BackupStoreError::ImmutabilityDays(days))
+            };
+            assert_eq!(s.validate(), want, "{days}");
+        }
+        let json = json!({ "backend": { "pool": "bk" }, "immutability": { "days": 30 } });
+        let s: BackupStoreSpec = serde_json::from_value(json).unwrap();
+        assert_eq!(s.immutability, Some(Immutability { days: 30 }));
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["immutability"],
+            json!({ "days": 30 })
+        );
+        assert!(
+            serde_json::from_value::<BackupStoreSpec>(
+                json!({ "backend": { "pool": "bk" }, "immutability": { "days": 3, "mode": "x" } })
+            )
+            .is_err()
+        );
+    }
+
+    /// 계획 78 §4.1: 버킷 보호의 약한 곳
+    #[test]
+    fn protection_warns_about_weak_buckets() {
+        use BucketVersioning as V;
+        use ObjectLockMode as M;
+        assert!(
+            protection_warnings(V::Enabled, Some(M::Compliance), Some(30), Some(30)).is_empty()
+        );
+        assert!(protection_warnings(V::Enabled, Some(M::Compliance), Some(31), None).is_empty());
+        assert_eq!(
+            protection_warnings(V::Enabled, Some(M::Compliance), Some(29), Some(30)),
+            ["default retention (29 days) is shorter than the store immutability (30 days)"]
+        );
+        assert_eq!(
+            protection_warnings(V::Enabled, Some(M::Governance), Some(30), Some(30)),
+            ["object lock is in GOVERNANCE mode: it can be bypassed"]
+        );
+        assert_eq!(
+            protection_warnings(V::Enabled, None, None, Some(30)),
+            ["no default object lock retention: versions can be deleted by anyone with the key"]
+        );
+        for v in [V::Suspended, V::Disabled] {
+            assert_eq!(
+                protection_warnings(v, Some(M::Compliance), Some(30), None),
+                ["bucket versioning is off: deletes are final"]
+            );
+        }
+        let unknown = protection_warnings(V::Unknown, Some(M::Unknown), None, Some(30));
+        assert_eq!(unknown.len(), 2, "{unknown:?}");
+        assert!(unknown[0].contains("s3:GetBucketVersioning"));
+        assert!(unknown[1].contains("s3:GetBucketObjectLockConfiguration"));
+
+        let p = StoreProtection::new(V::Disabled, None, None, None, 7);
+        assert_eq!(
+            p.warning.as_deref(),
+            Some(
+                "bucket versioning is off: deletes are final; no default object lock retention: versions can be deleted by anyone with the key"
+            )
+        );
+        let good = StoreProtection::new(V::Enabled, Some(M::Compliance), Some(30), Some(30), 7);
+        assert_eq!(
+            serde_json::to_value(&good).unwrap(),
+            json!({ "versioning": "enabled", "object_lock_mode": "compliance", "object_lock_days": 30, "checked_at": 7 })
+        );
+        let mut status = BackupStoreStatus::default();
+        assert!(
+            !serde_json::to_string(&status)
+                .unwrap()
+                .contains("protection")
+        );
+        status.protection = Some(good);
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            serde_json::from_value::<BackupStoreStatus>(json).unwrap(),
+            status
+        );
+    }
+
     #[test]
     fn target_keys_name_one_place() {
         assert_eq!(
@@ -1086,6 +1317,7 @@ mod tests {
             next_verify: Some(1_790_500_000),
             bad_chunks: 1,
             error: None,
+            protection: None,
         };
         let j = serde_json::to_value(&status).unwrap();
         assert_eq!(j["gc"]["phase"], "wait");

@@ -2113,6 +2113,7 @@ mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         )
     }
@@ -2278,6 +2279,7 @@ mod tests {
                 shared: true,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         let id = Uuid::now_v7();
@@ -3186,6 +3188,7 @@ mod tests {
                 shared: true,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         )
     }

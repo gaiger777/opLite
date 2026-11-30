@@ -1453,6 +1453,7 @@ mod tests {
                     shared: false,
                     backups: false,
                     folder: None,
+                    backup_lock_days: None,
                 },
             );
             self.cluster.create(&pool).await.unwrap();
@@ -2157,6 +2158,7 @@ mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         s.cluster.create(&local).await.unwrap();

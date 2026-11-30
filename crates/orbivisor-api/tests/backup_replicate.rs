@@ -42,6 +42,7 @@ async fn backup_pool(env: &Env, name: &str) {
             shared: false,
             backups: true,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -122,6 +123,9 @@ async fn make_backup(env: &Env, name: &str, spec: BackupSpec, parent: Option<Uui
         base: None,
         store_stats: None,
         verify: None,
+        lock_reason: None,
+        locked_until: None,
+        suspicion: None,
     };
     let dir = source_dir(env, backup.id);
     std::fs::create_dir_all(&dir).unwrap();

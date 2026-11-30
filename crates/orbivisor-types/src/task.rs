@@ -319,6 +319,14 @@ pub enum TaskOp {
     },
     /// 대상 저장소(읽기 전용으로 붙인 저장소)의 매니페스트마다 `ready` Backup 리소스를 만든다(계획 68 §12.6).
     BackupStoreScan,
+    /// 대상 S3 저장소(버전 관리 버킷)를 `before`(유닉스 초) 시점으로 되돌린다(계획 78 §4.2 — 키마다
+    /// [`crate::store_recover::plan`]). `dry_run`이면 바꾸지 않고 셈만 Task 결과에 둔다(거짓이면 뺀다).
+    BackupStoreRecover {
+        before: u64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        dry_run: bool,
+    },
     /// 대상 백업(옛 풀 백업, 체인 포함)을 저장소 `store`로 옮긴다(계획 68 §12.2). 원본은 남는다.
     BackupConvert {
         store: String,
@@ -457,10 +465,16 @@ impl TaskOp {
                 | TaskOp::BackupStoreGc
                 | TaskOp::BackupStoreVerify { .. }
                 | TaskOp::BackupStoreScan
+                | TaskOp::BackupStoreRecover { .. }
                 | TaskOp::BackupConvert { .. }
                 | TaskOp::BackupCopy { .. }
                 | TaskOp::BackupLiveRestore { .. }
         )
+    }
+
+    /// 시점 되돌리기 기능(계획 78, `node::STORE_RECOVER`)을 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_store_recover(&self) -> bool {
+        matches!(self, TaskOp::BackupStoreRecover { .. })
     }
 
     /// 파일 복원 기능(계획 69, `node::FILE_RESTORE`)을 모르는 노드가 풀지 못하는 Task인지
@@ -686,6 +700,20 @@ mod tests {
                 serde_json::json!({ "kind": "backup-store-scan" }),
             ),
             (
+                TaskOp::BackupStoreRecover {
+                    before: 1_800_000_000,
+                    dry_run: false,
+                },
+                serde_json::json!({ "kind": "backup-store-recover", "before": 1_800_000_000u64 }),
+            ),
+            (
+                TaskOp::BackupStoreRecover {
+                    before: 1_800_000_000,
+                    dry_run: true,
+                },
+                serde_json::json!({ "kind": "backup-store-recover", "before": 1_800_000_000u64, "dry_run": true }),
+            ),
+            (
                 TaskOp::BackupConvert { store: "st".into() },
                 serde_json::json!({ "kind": "backup-convert", "store": "st" }),
             ),
@@ -719,6 +747,11 @@ mod tests {
         ];
         for (op, json) in cases {
             assert!(op.needs_backup_store(), "{json}");
+            assert_eq!(
+                op.needs_store_recover(),
+                json["kind"] == "backup-store-recover",
+                "{json}"
+            );
             assert_eq!(serde_json::to_value(&op).unwrap(), json);
             assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
         }

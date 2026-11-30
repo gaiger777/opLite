@@ -1436,6 +1436,7 @@ mod tests {
                 shared: true,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         )
     }
@@ -1822,6 +1823,7 @@ mod tests {
                 shared: true,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         storage.capacity(&custom).await.unwrap();
@@ -2146,6 +2148,7 @@ mod tests {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         invalid(

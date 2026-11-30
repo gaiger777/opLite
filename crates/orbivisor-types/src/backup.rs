@@ -147,6 +147,11 @@ pub struct StoreBackupStats {
     pub reused_chunks: u64,
     /// 내용이 모두 0이라 저장하지 않은 청크 수
     pub zero_chunks: u64,
+    /// 이 백업이 저장소에 처음 올린 청크의 누르기 전 바이트(계획 78 §5.1 — 바뀐 비율·압축률). 옛 노드가 만든 백업은 0이라
+    /// 쓰지 않는다.
+    #[serde(skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub new_raw_bytes: u64,
 }
 
 /// 백업 하나의 마지막 검증 결과(계획 68 §10.5)
@@ -252,6 +257,20 @@ pub struct BackupStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub verify: Option<BackupVerify>,
+    /// 손 잠금·자동 잠금이 끝나는 시각(유닉스 초, 계획 78 §3.1). 늘리기만 한다. 대상 정책의 잠금은 여기 쓰지 않고 뷰에서
+    /// 센다([`crate::backup_lock::effective_lock`]). 없으면 쓰지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub locked_until: Option<u64>,
+    /// `locked_until`을 건 까닭(`manual by <user>`, `last clean backup before suspicious <backup>` —
+    /// [`crate::backup_lock::manual_reason`]·[`crate::backup_lock::auto_reason`]). 없으면 쓰지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub lock_reason: Option<String>,
+    /// 의심 백업 판정(계획 78 §5.2 — 저장소 백업 Task가 `ready`와 함께 씀). 의심이 아니면 쓰지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub suspicion: Option<crate::backup_suspicion::Suspicion>,
 }
 
 impl BackupStatus {
@@ -570,6 +589,9 @@ mod tests {
             base: None,
             store_stats: None,
             verify: None,
+            lock_reason: None,
+            locked_until: None,
+            suspicion: None,
         };
         assert_eq!(
             serde_json::to_value(&ready).unwrap(),
@@ -968,6 +990,7 @@ mod tests {
                 new_bytes: 300 << 20,
                 reused_chunks: 1000,
                 zero_chunks: 3901,
+                new_raw_bytes: 0,
             }),
             verify: Some(BackupVerify {
                 at: 1_790_000_000,

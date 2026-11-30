@@ -378,6 +378,7 @@ async fn backups_left_receiving_are_deleted_with_their_files() {
             shared: false,
             backups: true,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();

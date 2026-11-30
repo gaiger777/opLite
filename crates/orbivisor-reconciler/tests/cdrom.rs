@@ -35,6 +35,7 @@ async fn iso_pool(env: &Env) -> Volume {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();

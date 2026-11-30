@@ -66,6 +66,7 @@ async fn ready_volume(env: &Env, name: &str, format: ImageFormat) {
                 shared: false,
                 backups: false,
                 folder: None,
+                backup_lock_days: None,
             },
         );
         env.cluster.create(&pool).await.unwrap();

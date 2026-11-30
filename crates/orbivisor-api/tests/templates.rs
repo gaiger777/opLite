@@ -27,6 +27,7 @@ async fn pool(env: &Env, name: &str, backend: PoolBackend, shared: bool) {
             shared,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();

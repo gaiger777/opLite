@@ -53,6 +53,7 @@ async fn pool(env: &Env, nodes: Vec<Uuid>) {
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         },
     );
     env.cluster.create(&pool).await.unwrap();
@@ -349,6 +350,7 @@ async fn block_volume(
             shared: false,
             backups: false,
             folder: None,
+            backup_lock_days: None,
         };
         env.cluster
             .create(&Resource::new(pool, spec))

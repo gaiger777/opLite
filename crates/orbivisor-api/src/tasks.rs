@@ -169,6 +169,10 @@ pub(crate) async fn create_task_with_id(
     if op.needs_vm_export() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::VM_EXPORT)?;
     }
+    // 저장소 되돌리기 Task도 옛 노드가 풀지 못한다(계획 78).
+    if op.needs_store_recover() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::STORE_RECOVER)?;
+    }
     // 선언형 적용·ACME 주문 Task도 옛 노드가 풀지 못한다(계획 73).
     if op.needs_declarative() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::DECLARATIVE)?;
@@ -1381,6 +1385,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             return Box::pin(store_tasks::verify(ctx, task, backups)).await;
         }
         TaskOp::BackupStoreScan => return Box::pin(store_tasks::scan(ctx, task)).await,
+        // 저장소 되돌리기(계획 78 §4.2)는 3단계가 넣는다. 기능 `store-recover`를 아무 노드도 알리지 않아 그 전에는 만들지
+        // 못한다(`create_task_with_id`).
+        TaskOp::BackupStoreRecover { .. } => {
+            return Err("backup store recover is not supported by this build".into());
+        }
         TaskOp::BackupConvert { store } => {
             return Box::pin(backup_store::convert(ctx, task, store)).await;
         }
