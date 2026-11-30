@@ -56,5 +56,6 @@ cargo run -p orbivisorctl -- login --server https://127.0.0.1:8006 --ca-fingerpr
 | [선언형 운영](docs/guide/declarative.md) | YAML 매니페스트 apply·diff·plan·export, 적용 묶음·가지치기, 설정 기록과 되돌리기, 드리프트, Terraform/OpenTofu 공급자 |
 | [구독과 텔레메트리](docs/guide/subscription.md) | 구독 키 발급·적용과 텔레메트리 |
 | [개발](docs/guide/development.md) | 빌드와 시험 명령 |
+| [신뢰성](docs/reliability.md) | 장애 주입·장시간 측정·롤링 업그레이드·간헐 실패를 어떻게 재는지와 최근 숫자, 알려진 한계 |
 | [아키텍처](docs/architecture.md) | 구성 요소, Raft 투표·리더 역할, 노드 간 통신, 웹·API, reconciler, 지표 수집, 보안, 규모 |
 | [설계와 계획](docs/index.md) | 하위 프로젝트 설계와 계획 1~71, 진행 내역 |

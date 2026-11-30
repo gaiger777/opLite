@@ -29,6 +29,8 @@ cargo test -p orbivisor-api --lib authz                                   # 권�
 cargo test -p orbivisor-cluster --test three_nodes concurrent_creates_on_two_nodes_keep_the_folder_quota  # memnet 세 노드 할당량 경쟁
 cargo test --release -p orbivisor-cluster --features scale-it --lib quota_apply_cost -- --nocapture       # VM 1만 개에서 할당량 apply 시간
 cargo test -p orbivisord --features starve-it --test starve              # E2E: 리더의 API 실행기를 막아도 리스·Raft 리더 그대로
+# 장애 주입(QEMU 없음 — 가짜 qemu-img): 리더 kill·분할(drop-peer)·저장소 가득·느린 저장소·멈춘 프로세스·Raft 파일 잘림, 숫자는 CHAOS_REPORT JSON(CI chaos)
+CHAOS_REPORT=/tmp/chaos.json cargo test -p orbivisord --features chaos-it --test chaos -- --nocapture
 # 장시간 측정(QEMU 없음 — 가짜 하이퍼바이저·가짜 qemu-img): 노드 셋에서 VM·볼륨·스냅샷·백업을 되풀이하며 1분마다 RSS·FD·스레드·tokio 작업·
 # Raft 파일·API p99를 CSV로, 끝에 기울기 판정(기본 20분, CI soak). 실험실 12시간은 scripts/soak-lab.sh(실제 노드에 시험 VM만 만들고 지움)
 SOAK_MINUTES=10 SOAK_REPORT=/tmp/soak.csv cargo test -p orbivisord --features soak-it --test soak -- --nocapture

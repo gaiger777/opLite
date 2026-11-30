@@ -1426,15 +1426,57 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `dr_rpo_exceeded`(API) | 복구 계획에 복구 지점이 없거나(검증 실패 포함 — RPO 목표가 0이어도) RPO 목표보다 오래된 VM이 있음(계획 76, [DR 계획](backup.md#보호-상태와-rpo-경보) — 계획마다 하나, `plans`로 거름) | **리더** | 복구 계획 |
 | `dr_run_failed`(API) | DR 실행(시험·장애 조치·뒷정리)이 `failed`·`partial`로 끝남, 또는 도는 실행이 30분 넘게 나아가지 않음("stalled", 이벤트) | **리더** | 복구 계획 |
 | `dr_source_returned`(API) | 재해 장애 조치 뒤 운영 클러스터가 다시 닿는데 되살린 VM이 운영 쪽에서 아직 멈추지 않음(두 벌 위험 — [fence-source](backup.md#재해-뒤-prod가-돌아올-때두-벌-막기)) | **리더** | 복구 계획 |
+| `node_joined`(API) | 노드가 클러스터에 합류함(계획 79 — 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게). 합류를 받은 API가 노드 라벨 `orbivisor.io/joined-at`과 감사 줄을 남기고, 합류 뒤 1시간 참이라 한 번 울리고 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한 노드는 울리지 않음) | **리더** | 노드 |
 
 - **칸.** `--for`(조건이 이만큼 이어지면 알림, `0`~`24h`, 기본 0), `--severity info|warning|critical`(기본 warning), `--target`
-  (알림 대상 이름 1~16개, 있어야 함), `--repeat`(계속 firing이면 이 간격으로 다시, 기본 `4h`, `0`이면 다시 보내지 않음,
+  (알림 대상 이름 0~16개 — 없으면 **화면에만 울리는 규칙**, 아래), `--repeat`(계속 firing이면 이 간격으로 다시, 기본 `4h`, `0`이면 다시 보내지 않음,
   `1m`~`7d`), `--send-resolved true|false`(기본 true), `--node`·`--vm`(이 노드·VM만, 이름 256개까지, 비면 모두), `--disabled`.
   `--vm`은 VM 조건(`vm-metric`·`vm-failed`·`ha-recovery`)에만, `--node`는 `backup-job-failed`에 쓰지 못한다. 이벤트 조건은
   `--for 0`만 받고 해제 알림이 없다. SDN 조건의 `--node`는 대상이 노드인 셋(`sdn_central_down`·`sdn_chassis_down`·
   `sdn_physnet_not_ready`)에만 쓴다. API 본문은 `POST /alert-rules {"name","spec":{"condition":{"kind":"node_metric","metric":"cpu","op":"gt","value":90},"for_secs":300,"severity":"critical","targets":["ops-mail"]}}`다.
+- **대상 없는 규칙.** `--target`을 하나도 주지 않은 규칙은 평가하고 `alert list`·웹 경보 화면에 울리지만 아무 데도 보내지 않는다(웹 규칙
+  목록에 "화면에만"). 대상 없는 규칙과 `node_joined`는 모든 노드가 기능 `alert-safety`를 알아야 만든다(아니면 **409**
+  `cluster_upgrading`).
 - **유지보수.** 유지보수 노드(`node maintenance NODE on`·`node drain`)의 노드 지표 규칙과 `node-offline`은 평가하지 않고, 들어갈 때 그 노드의
   활성 노드 경보는 알림 없이 풀린다. 그 노드에서 도는 VM의 규칙은 그대로 본다. 기록은 유지보수 중에도 계속한다.
+
+### 기본 안전 규칙
+
+새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 13개를 대상 없이(화면에만) 한 번 깐다(계획 79).
+클러스터를 만들 때, 그리고 업그레이드로 모든 노드가 기능 `alert-safety`를 알게 된 뒤 처음 한 번이다.
+
+| 규칙 | 조건 | 심각도 | `--for` |
+|---|---|---|---|
+| `default-node-offline` | `node_offline` | critical | 60초 |
+| `default-vm-failed` | `vm_failed` | warning | 0 |
+| `default-dr-source-returned` | `dr_source_returned`(모든 계획) | critical | 0 |
+| `default-dr-rpo-exceeded` | `dr_rpo_exceeded`(모든 계획) | warning | 0 |
+| `default-dr-run-failed` | `dr_run_failed`(모든 계획) | warning | 0 |
+| `default-backup-suspicious` | `backup_suspicious` | critical | 0 |
+| `default-backup-verify-failed` | `backup_verify_failed` | warning | 0 |
+| `default-backup-store-unavailable` | `backup_store_unavailable` | warning | 300초 |
+| `default-node-link-down` | `node_link_down`(업링크) | critical | 30초 |
+| `default-bond-degraded` | `bond_degraded` | warning | 60초 |
+| `default-certificate-expiring` | `certificate_expiring`(14일) | warning | 0 |
+| `default-sdn-quorum-lost` | `sdn_quorum_lost` | critical | 0 |
+| `default-node-joined` | `node_joined`(다시 보내지 않고 풀림도 알리지 않음) | warning | 0 |
+
+- **한 번만.** 깐 뒤 설정 표지 `status.alerts.defaults_installed`를 쓰고, 그 뒤로는 깔지 않는다 — **지운 기본 규칙은 다시 생기지 않는다**.
+  같은 이름의 규칙이 이미 있으면 그대로 둔다. 기본 규칙은 라벨 `orbivisor.io/default`로 알아보고, 보통 규칙처럼 바꾸고 끄고 지운다.
+- **대상 붙이기.** 화면에만 울리는 기본 규칙을 알림으로 보내려면 한 번에 붙인다:
+
+```bash
+orbivisorctl alert rule attach-defaults --target ops-mail --target phone
+# alert rule default-node-offline now notifies ops-mail,phone
+# alert rule default-vm-failed already notifies them; kept
+```
+
+  API는 `POST /api/v1/alert-rules/attach-defaults {"targets":[…]}` → `{"updated":[…],"unchanged":[…]}`(admin, 감사됨)다. 라벨
+  `orbivisor.io/default`가 붙은 규칙 모두에 아직 없는 대상만 더하고, 더해서 16개가 넘는 규칙이 하나라도 있으면 아무것도 바꾸지 않고
+  **400**이다. 웹 경보 규칙 화면의 "기본 규칙에 대상 붙이기"가 같은 일을 하고, 홈의 링크 경보 카드는 링크 규칙이 모두 화면에만이면
+  대상 붙이기로 이끈다.
+- **DR 계획 경고.** 복구 계획을 만들거나 바꿀 때 그 계획을 지켜보는 켠 `dr_source_returned`·`dr_rpo_exceeded`·`dr_run_failed` 규칙이
+  없으면(기본 규칙을 지웠거나 껐으면) 응답 `warnings`에 적고 웹 DR 화면이 알린다. 계획은 그대로 저장된다.
 
 ### 평가와 상태
 
