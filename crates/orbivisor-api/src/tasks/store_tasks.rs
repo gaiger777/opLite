@@ -1,5 +1,6 @@
-//! 백업 저장소 Task(계획 68 설계 §10·§12.6): 초기화(`BackupStoreInit`), GC(`BackupStoreGc` — 표시·기다림·쓸기 잠금·
-//! 늦은 표시·쓸기), 검증(`BackupStoreVerify`), 읽기 전용 저장소의 가져오기(`BackupStoreScan`). 대상은 저장소 리소스이고
+//! 백업 저장소 Task(계획 68 설계 §10·§12.6): 초기화(`BackupStoreInit` — S3면 버킷 보호 상태도, 계획 78), GC(`BackupStoreGc` —
+//! 표시·기다림·쓸기 잠금·늦은 표시·쓸기), 검증(`BackupStoreVerify`), 읽기 전용 저장소의 가져오기(`BackupStoreScan` — Backup
+//! 맞추기는 시점 되돌리기도 쓴다). 대상은 저장소 리소스이고
 //! 저장소의 줄에 서서 같은 저장소의 GC·검증은 차례로 돈다(백업과는 나란히).
 
 use std::time::Instant;
@@ -114,6 +115,12 @@ pub(super) async fn init(ctx: &Ctx, task: &Task) -> Result<Option<String>, Strin
         Ok(Step::Write)
     })
     .await?;
+    // S3 버킷의 보호 상태(계획 78 §4.1) — 읽지 못해도 저장소는 준비됐다(하루 한 번 다시 읽는다).
+    if stores::protection_due(&res, now)
+        && let Err(e) = stores::refresh_protection(&ctx.cluster, &res, store.backend(), now).await
+    {
+        tracing::warn!(store = %res.name, error = %e, "cannot read the bucket protection");
+    }
     Ok(None)
 }
 
@@ -563,12 +570,45 @@ pub(super) async fn scan(ctx: &Ctx, task: &Task) -> Result<Option<String>, Strin
             .clone()
             .ok_or("the store has no owner.json")?,
     };
+    let r = reconcile_backups(
+        ctx,
+        &res,
+        &store,
+        Some(&owner),
+        "snapshot is gone from the store",
+    )
+    .await?;
+    Ok((!r.warnings.is_empty()).then(|| r.warnings.join("; ")))
+}
+
+/// [`reconcile_backups`]가 한 일
+#[derive(Debug, Default)]
+pub(super) struct Reconciled {
+    /// 새로 만든 Backup 수
+    pub created: u64,
+    /// `failed`로 둔 Backup 수
+    pub failed: u64,
+    pub warnings: Vec<String>,
+}
+
+/// 저장소의 매니페스트와 Backup 리소스를 맞춘다(scan·시점 되돌리기 — 계획 78 §4.2): 리소스가 없는 완전한 스냅샷마다
+/// `ready` Backup을 만들고(리소스 id = 저장소의 백업 id), 저장소에 없는 `ready` Backup은 `failed`(`gone`)로 둔다. `origin`이
+/// 있으면 남의 저장소(읽기 전용)라 그 클러스터를 `origin`에 적고 폴더·복제 대상을 버린다. 없으면 이 클러스터의 저장소라
+/// `origin`이 없고 복제 대상은 그대로, 폴더는 이 클러스터에 아직 있을 때만 둔다. 읽지 못한 스냅샷은 건너뛰고 경고로 남긴다.
+pub(super) async fn reconcile_backups(
+    ctx: &Ctx,
+    res: &BackupStore,
+    store: &Store,
+    origin: Option<&StoreOwner>,
+    gone: &str,
+) -> Result<Reconciled, String> {
+    let fail = |e: StoreError| stores::store_error(&res.name, e);
     let snaps = store.list_snapshots().await.map_err(fail)?;
     let (_, mut all) = ctx
         .cluster
         .list::<BackupSpec>()
         .map_err(|e| e.to_string())?;
-    let mut warnings = Vec::new();
+    let mut done = Reconciled::default();
     for s in snaps.iter().filter(|s| s.complete) {
         if all.iter().any(|b| b.id == s.backup) {
             continue;
@@ -584,7 +624,7 @@ pub(super) async fn scan(ctx: &Ctx, task: &Task) -> Result<Option<String>, Strin
             Ok(r) => r,
             Err(e @ (StoreError::Unavailable(_) | StoreError::Denied(_))) => return Err(fail(e)),
             Err(e) => {
-                warnings.push(format!("snapshot {}: {e}", s.backup));
+                done.warnings.push(format!("snapshot {}: {e}", s.backup));
                 continue;
             }
         };
@@ -600,9 +640,18 @@ pub(super) async fn scan(ctx: &Ctx, task: &Task) -> Result<Option<String>, Strin
             .find(|n| !all.iter().any(|b| &b.name == n))
             .expect("a free name");
         let mut vm_spec = config.vm_spec.clone();
-        // 다른 클러스터의 폴더는 여기에 없고 복제 대상은 그 클러스터의 노드다(받은 사본과 같다 — 루트, 복제 없음).
-        vm_spec.folder = None;
-        vm_spec.replication.clear();
+        if origin.is_some() {
+            // 다른 클러스터의 폴더는 여기에 없고 복제 대상은 그 클러스터의 노드다(받은 사본과 같다 — 루트, 복제 없음).
+            vm_spec.folder = None;
+            vm_spec.replication.clear();
+        } else if let Some(f) = vm_spec.folder
+            && !matches!(
+                ctx.cluster.get::<orbivisor_types::folder::FolderSpec>(f),
+                Ok(Some(_))
+            )
+        {
+            vm_spec.folder = None;
+        }
         let mut b: Backup = Resource::new(
             name,
             BackupSpec {
@@ -613,9 +662,9 @@ pub(super) async fn scan(ctx: &Ctx, task: &Task) -> Result<Option<String>, Strin
                 source: None,
                 vm_spec,
                 job: None,
-                origin: Some(BackupOrigin {
-                    cluster: owner.cluster.clone(),
-                    ca_fingerprint: owner.ca_fingerprint.clone(),
+                origin: origin.map(|o| BackupOrigin {
+                    cluster: o.cluster.clone(),
+                    ca_fingerprint: o.ca_fingerprint.clone(),
                     backup: s.backup,
                     job: None,
                 }),
@@ -643,8 +692,11 @@ pub(super) async fn scan(ctx: &Ctx, task: &Task) -> Result<Option<String>, Strin
             ..Default::default()
         };
         match ctx.cluster.create(&b).await {
-            Ok(_) => all.push(b),
-            Err(e) => warnings.push(format!("snapshot {}: {e}", s.backup)),
+            Ok(_) => {
+                done.created += 1;
+                all.push(b);
+            }
+            Err(e) => done.warnings.push(format!("snapshot {}: {e}", s.backup)),
         }
     }
     for b in all.iter().filter(|b| {
@@ -654,16 +706,17 @@ pub(super) async fn scan(ctx: &Ctx, task: &Task) -> Result<Option<String>, Strin
     }) {
         let status = BackupStatus {
             phase: BackupPhase::Failed,
-            error: Some("snapshot is gone from the store".into()),
+            error: Some(gone.to_string()),
             ..b.status.clone()
         };
-        if let Err(e) = ctx
+        match ctx
             .cluster
             .update_status_checked::<BackupSpec>(b.id, b.revision, &status)
             .await
         {
-            warnings.push(format!("backup {:?}: {e}", b.name));
+            Ok(_) => done.failed += 1,
+            Err(e) => done.warnings.push(format!("backup {:?}: {e}", b.name)),
         }
     }
-    Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
+    Ok(done)
 }

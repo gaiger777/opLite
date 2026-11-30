@@ -491,6 +491,7 @@ pub const FEATURES: &[&str] = &[
     DR_PLANS,
     CHUNKED_UPLOADS,
     BACKUP_LOCKS,
+    STORE_RECOVER,
 ];
 
 /// 운영자 대시보드(계획 75): `GET /topology/physical`·`GET /capacity`, `NodeInterface`의 `mtu`·`parent`·`vlan_id`·
@@ -524,8 +525,8 @@ pub const BACKUP_LOCKS: &str = "backup-locks";
 /// 단계에서 [`FEATURES`]에 넣는다.
 pub const BACKUP_SUSPICION: &str = "backup-suspicion";
 
-/// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`. 되돌리기 Task가 다 되는
-/// 단계에서 [`FEATURES`]에 넣는다.
+/// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
+/// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
 pub const STORE_RECOVER: &str = "store-recover";
 
 /// 디렉터리 배치 이름 바꾸기(계획 74): 이 노드에는 `/etc/orbivisor` 등 새 이름의 디렉터리가 있다(옛 이름은 링크).
@@ -1205,7 +1206,8 @@ mod tests {
                 "restore-remap",
                 "dr-plans",
                 "chunked-uploads",
-                "backup-locks"
+                "backup-locks",
+                "store-recover"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1424,7 +1426,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&BACKUP_LOCKS));
+        assert_eq!(FEATURES.last(), Some(&STORE_RECOVER));
     }
 
     /// 계획 77-8: 조각 업로드를 알린다.
@@ -1434,15 +1436,15 @@ mod tests {
         assert!(FEATURES.contains(&CHUNKED_UPLOADS));
     }
 
-    /// 계획 78: 백업 잠금은 2단계(잠금 API·강제)부터 알리고, 탐지·되돌리기는 아직 알리지 않는다(API가 없는 기능을 알리지
-    /// 않게).
+    /// 계획 78: 백업 잠금(2단계)·시점 되돌리기(3단계)는 API가 된 단계에서 알리고, 탐지는 아직 알리지 않는다.
     #[test]
-    fn ransomware_features_are_not_announced_yet() {
+    fn ransomware_features_are_announced_when_done() {
         assert_eq!(BACKUP_LOCKS, "backup-locks");
         assert_eq!(BACKUP_SUSPICION, "backup-suspicion");
         assert_eq!(STORE_RECOVER, "store-recover");
         assert!(FEATURES.contains(&BACKUP_LOCKS));
-        for f in [BACKUP_SUSPICION, STORE_RECOVER] {
+        assert!(FEATURES.contains(&STORE_RECOVER));
+        for f in [BACKUP_SUSPICION] {
             assert!(!FEATURES.contains(&f), "{f}");
         }
     }

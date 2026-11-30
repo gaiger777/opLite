@@ -21,6 +21,7 @@ pub(crate) mod network_migrate;
 mod replicate;
 pub(crate) mod sdn;
 mod snapshot;
+mod store_recover;
 mod store_tasks;
 mod template;
 mod vm_replicate;
@@ -789,7 +790,8 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
         TaskOp::BackupStoreInit
         | TaskOp::BackupStoreGc
         | TaskOp::BackupStoreVerify { .. }
-        | TaskOp::BackupStoreScan => return Some(target),
+        | TaskOp::BackupStoreScan
+        | TaskOp::BackupStoreRecover { .. } => return Some(target),
         TaskOp::VmImport { import, .. } => return Some(import),
         // 옮기기의 걸음은 그 옮기기의 줄에서 차례로(계획 67)
         TaskOp::NetworkMigrate { .. } => return Some(target),
@@ -933,6 +935,7 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
                 | TaskOp::BackupStoreGc
                 | TaskOp::BackupStoreVerify { .. }
                 | TaskOp::BackupStoreScan
+                | TaskOp::BackupStoreRecover { .. }
                 | TaskOp::BackupConvert { .. }
                 | TaskOp::BackupCopy { .. }
                 | TaskOp::BackupLiveRestore { .. }
@@ -1122,6 +1125,9 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool) {
         TaskOp::BackupStoreInit => store_tasks::init_failed(ctx, task, error).await,
         TaskOp::BackupStoreGc => store_tasks::gc_failed(ctx, task, error).await,
         TaskOp::BackupStoreVerify { .. } => store_tasks::verify_failed(ctx, task, error).await,
+        TaskOp::BackupStoreRecover { before, dry_run } => {
+            store_recover::failed(ctx, task, *before, *dry_run, error).await;
+        }
         _ => {}
     }
     if let TaskOp::VmImport { import, .. } = task.spec.op {
@@ -1385,10 +1391,9 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             return Box::pin(store_tasks::verify(ctx, task, backups)).await;
         }
         TaskOp::BackupStoreScan => return Box::pin(store_tasks::scan(ctx, task)).await,
-        // 저장소 되돌리기(계획 78 §4.2)는 3단계가 넣는다. 기능 `store-recover`를 아무 노드도 알리지 않아 그 전에는 만들지
-        // 못한다(`create_task_with_id`).
-        TaskOp::BackupStoreRecover { .. } => {
-            return Err("backup store recover is not supported by this build".into());
+        // 저장소 되돌리기(계획 78 §4.2). 결과 문구(경고 칸)에 메타데이터 검증을 권한다.
+        TaskOp::BackupStoreRecover { before, dry_run } => {
+            return Box::pin(store_recover::run(ctx, task, *before, *dry_run)).await;
         }
         TaskOp::BackupConvert { store } => {
             return Box::pin(backup_store::convert(ctx, task, store)).await;

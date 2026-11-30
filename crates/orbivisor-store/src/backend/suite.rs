@@ -5,8 +5,104 @@ use std::time::Duration;
 use super::local::LocalBackend;
 use super::mem::MemBackend;
 use super::s3::S3Backend;
-use super::{Backend, StoreError, list_all};
+use super::{Backend, BucketProtection, StoreError, list_all};
 use crate::fake_s3::{Conditional, FakeS3};
+use orbivisor_types::backup_store::{BucketVersioning, ObjectLockMode};
+use orbivisor_types::store_recover::{ObjectVersion, RecoverAction, plan};
+
+/// 모든 버전을 쪽마다 모아 나열한다.
+async fn all_versions(b: &dyn Backend, prefix: &str) -> Vec<ObjectVersion> {
+    let mut out = Vec::new();
+    let mut token = None;
+    loop {
+        let page = b.list_versions(prefix, token).await.unwrap();
+        out.extend(page.versions);
+        match page.next {
+            Some(t) => token = Some(t),
+            None => return out,
+        }
+    }
+}
+
+/// 버전 관리 갈래(계획 78): `clock`은 그 백엔드(가짜 S3면 그 바탕)의 시계·버전 관리 손잡이다. 쪽 크기 2.
+async fn exercise_versions(b: &dyn Backend, clock: &MemBackend) {
+    // 꺼진 버킷: 버전 id `null` 하나, 지우면 없어진다.
+    clock.set_now(1000);
+    b.put("v/off", b"1".to_vec()).await.unwrap();
+    b.put("v/off", b"2".to_vec()).await.unwrap();
+    let vs = all_versions(b, "v/").await;
+    assert_eq!(vs.len(), 1, "{vs:?}");
+    assert_eq!((vs[0].version_id.as_str(), vs[0].is_latest), ("null", true));
+    b.delete("v/off").await.unwrap();
+    assert!(all_versions(b, "v/").await.is_empty());
+
+    // 켠 버킷: 쓰기마다 버전, 지우기는 표식
+    clock.set_versioning(BucketVersioning::Enabled);
+    b.put("v/m", b"one".to_vec()).await.unwrap();
+    clock.set_now(1100);
+    b.put("v/m", b"two".to_vec()).await.unwrap();
+    b.put("v/n", b"n".to_vec()).await.unwrap();
+    clock.set_now(1200);
+    b.delete("v/m").await.unwrap();
+    assert!(matches!(b.get("v/m").await, Err(StoreError::NotFound(_))));
+    assert_eq!(b.head("v/m").await.unwrap(), None);
+    assert_eq!(
+        list_all(b, "v/")
+            .await
+            .unwrap()
+            .iter()
+            .map(|o| o.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["v/n"]
+    );
+    let vs = all_versions(b, "v/").await;
+    let m: Vec<&ObjectVersion> = vs.iter().filter(|v| v.key == "v/m").collect();
+    assert_eq!(m.len(), 3, "{vs:?}");
+    // 새것부터: 표식(지금), 두 번째, 첫 번째
+    assert!(m[0].delete_marker && m[0].is_latest && m[0].modified == 1200);
+    assert!(!m[1].delete_marker && !m[1].is_latest && m[1].modified == 1100);
+    assert_eq!(m[2].modified, 1000);
+    assert_eq!(vs.len(), 4, "{vs:?}");
+    // 그 시점(1050)의 버전을 되살린다 — 옛 버전은 남는다.
+    let at_1050 = match plan(
+        &vs.iter()
+            .filter(|v| v.key == "v/m")
+            .cloned()
+            .collect::<Vec<_>>(),
+        1050,
+    ) {
+        RecoverAction::Restore(id) => id,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(at_1050, m[2].version_id);
+    clock.set_now(1300);
+    b.copy_version("v/m", &at_1050).await.unwrap();
+    assert_eq!(b.get("v/m").await.unwrap(), b"one");
+    assert_eq!(b.head("v/m").await.unwrap().unwrap().modified, 1300);
+    let vs = all_versions(b, "v/m").await;
+    assert_eq!(vs.len(), 4);
+    assert!(vs[0].is_latest && !vs[0].delete_marker);
+    // 없는 버전·지우기 표식은 복사하지 못한다.
+    assert!(matches!(
+        b.copy_version("v/m", "nope").await,
+        Err(StoreError::NotFound(_))
+    ));
+    let marker = vs.iter().find(|v| v.delete_marker).unwrap();
+    assert!(b.copy_version("v/m", &marker.version_id).await.is_err());
+    assert!(matches!(
+        b.copy_version("../x", "v").await,
+        Err(StoreError::Invalid(_))
+    ));
+    // 접두사 밖은 빠진다.
+    b.put("w", b"w".to_vec()).await.unwrap();
+    assert!(
+        all_versions(b, "v/")
+            .await
+            .iter()
+            .all(|v| v.key.starts_with("v/"))
+    );
+    clock.set_now(0);
+}
 
 /// 쪽 크기를 3으로 둔 백엔드에서 돈다.
 async fn exercise(b: &dyn Backend) {
@@ -120,6 +216,31 @@ async fn mem_backend() {
     b.advance(5);
     b.touch("t").await.unwrap();
     assert_eq!(b.head("t").await.unwrap().unwrap().modified, 1005);
+    // 메모리 백엔드는 버킷 보호를 모른다.
+    assert_eq!(b.protection().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn mem_backend_versions() {
+    let b = MemBackend::new();
+    b.set_page_size(2);
+    exercise_versions(&b, &b).await;
+    // 버전 관리를 켠 버킷에서도 보통 시험 묶음이 그대로 지난다.
+    let v = MemBackend::new();
+    v.set_page_size(3);
+    v.set_versioning(BucketVersioning::Enabled);
+    exercise(&v).await;
+    // 멈춘 버전 관리: 있던 버전은 남고 새 쓰기는 `null` 하나, 지우기는 `null` 표식
+    b.set_versioning(BucketVersioning::Enabled);
+    b.put("s", b"1".to_vec()).await.unwrap();
+    b.set_versioning(BucketVersioning::Suspended);
+    b.put("s", b"2".to_vec()).await.unwrap();
+    b.put("s", b"3".to_vec()).await.unwrap();
+    b.delete("s").await.unwrap();
+    let vs = all_versions(&b, "s").await;
+    assert_eq!(vs.len(), 2, "{vs:?}");
+    assert!(vs[0].delete_marker && vs[0].version_id == "null");
+    assert_eq!(b.get_version("s", &vs[1].version_id).unwrap(), b"1");
 }
 
 #[tokio::test]
@@ -204,6 +325,93 @@ async fn s3_backend() {
     b2.put("top", b"t".to_vec()).await.unwrap();
     assert!(f.objects().keys().contains(&"top".to_string()));
     assert_eq!(list_all(&b2, "top").await.unwrap().len(), 1);
+}
+
+/// 버전 관리 버킷(계획 78): 버전 나열(쪽 넘김 — `key-marker`·`version-id-marker` 서명), 옛 버전 복사(`x-amz-copy-source
+/// …?versionId=` 서명), 보호 상태 읽기.
+#[tokio::test]
+async fn s3_backend_versions() {
+    let (f, b) = fake().await;
+    f.set_page_size(2);
+    exercise_versions(&b, f.objects()).await;
+    assert!(f.count("versions") > 3, "pages were listed");
+    // 버전 관리를 켠 버킷에서도 보통 시험 묶음이 그대로 지난다.
+    let (f2, b2) = fake().await;
+    f2.set_page_size(3);
+    f2.set_versioning(BucketVersioning::Enabled);
+    exercise(&b2).await;
+    // 접두사 아래의 버전만 저장소 키로 돌려준다.
+    f.set_versioning(BucketVersioning::Enabled);
+    let other = S3Backend::new(&f.target(Some("other/")), 2).unwrap();
+    other.put("v/m", b"x".to_vec()).await.unwrap();
+    assert!(
+        all_versions(&b, "")
+            .await
+            .iter()
+            .all(|v| !v.key.starts_with("orbi/") && !v.key.starts_with("other/"))
+    );
+    assert_eq!(all_versions(&other, "").await.len(), 1);
+}
+
+#[tokio::test]
+async fn s3_protection_reads_versioning_and_object_lock() {
+    let (f, b) = fake().await;
+    let p = |versioning, object_lock_mode, object_lock_days| BucketProtection {
+        versioning,
+        object_lock_mode,
+        object_lock_days,
+    };
+    assert_eq!(
+        b.protection().await.unwrap(),
+        Some(p(BucketVersioning::Disabled, None, None))
+    );
+    f.set_versioning(BucketVersioning::Suspended);
+    assert_eq!(
+        b.protection().await.unwrap().unwrap().versioning,
+        BucketVersioning::Suspended
+    );
+    f.set_versioning(BucketVersioning::Enabled);
+    f.set_object_lock(Some((ObjectLockMode::Compliance, 30)));
+    assert_eq!(
+        b.protection().await.unwrap(),
+        Some(p(
+            BucketVersioning::Enabled,
+            Some(ObjectLockMode::Compliance),
+            Some(30)
+        ))
+    );
+    f.set_object_lock(Some((ObjectLockMode::Governance, 7)));
+    assert_eq!(
+        b.protection().await.unwrap().unwrap().object_lock_mode,
+        Some(ObjectLockMode::Governance)
+    );
+    // 키에 읽기 권한이 없으면 알 수 없음
+    f.deny_bucket_config(true);
+    assert_eq!(
+        b.protection().await.unwrap(),
+        Some(p(
+            BucketVersioning::Unknown,
+            Some(ObjectLockMode::Unknown),
+            None
+        ))
+    );
+    assert_eq!(f.count("versioning"), 5);
+    assert_eq!(f.count("object-lock"), 5);
+}
+
+#[tokio::test]
+async fn local_backend_keeps_no_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = LocalBackend::new(dir.path().join("store"));
+    assert_eq!(b.protection().await.unwrap(), None);
+    assert!(matches!(
+        b.list_versions("", None).await,
+        Err(StoreError::Invalid(_))
+    ));
+    assert!(matches!(
+        b.copy_version("a", "v").await,
+        Err(StoreError::Invalid(_))
+    ));
 }
 
 #[tokio::test]

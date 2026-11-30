@@ -5,15 +5,42 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use async_trait::async_trait;
+use orbivisor_types::backup_store::BucketVersioning;
+use orbivisor_types::store_recover::ObjectVersion;
 
-use super::{Backend, ListPage, ObjectInfo, ObjectMeta, StoreError, check_key, check_prefix};
+use super::{
+    Backend, ListPage, ObjectInfo, ObjectMeta, StoreError, VersionPage, check_key, check_prefix,
+    parse_version_token, version_token,
+};
+
+/// 버전 관리를 끈(켠 적 없거나 멈춘) 버킷의 버전 id(S3와 같다)
+const NULL_VERSION: &str = "null";
+
+/// 객체 버전 하나. `data`가 없으면 지우기 표식이다.
+#[derive(Debug, Clone)]
+struct MemVersion {
+    id: String,
+    data: Option<Vec<u8>>,
+    modified: u64,
+}
+
+/// 키 하나의 버전들(옛것부터 — 마지막이 지금 버전)
+type Versions = Vec<MemVersion>;
+
+fn current(v: &Versions) -> Option<(&Vec<u8>, u64)> {
+    v.last()
+        .and_then(|c| c.data.as_ref().map(|d| (d, c.modified)))
+}
 
 #[derive(Debug)]
 pub struct MemBackend {
-    objects: Mutex<BTreeMap<String, (Vec<u8>, u64)>>,
+    objects: Mutex<BTreeMap<String, Versions>>,
     /// 0이면 시스템 시계
     now: AtomicU64,
     page: AtomicUsize,
+    /// 버킷 버전 관리(계획 78 — 가짜 S3의 시험 손잡이). 기본은 꺼짐(덮어쓰기·지우기가 마지막).
+    versioning: Mutex<BucketVersioning>,
+    next_version: AtomicU64,
 }
 
 impl Default for MemBackend {
@@ -22,6 +49,8 @@ impl Default for MemBackend {
             objects: Mutex::new(BTreeMap::new()),
             now: AtomicU64::new(0),
             page: AtomicUsize::new(super::LIST_PAGE),
+            versioning: Mutex::new(BucketVersioning::Disabled),
+            next_version: AtomicU64::new(1),
         }
     }
 }
@@ -54,15 +83,38 @@ impl MemBackend {
         self.page.store(n.max(1), Ordering::SeqCst);
     }
 
-    /// 모든 객체 이름
+    /// 버킷 버전 관리를 바꾼다(S3 `PutBucketVersioning`과 같다 — 있던 버전은 남는다). `Enabled`면 쓰기마다 새 버전,
+    /// 지우기는 지우기 표식이다. 그 밖에는 버전 id `null` 하나를 덮어쓴다(`Suspended`의 지우기는 `null` 표식).
+    pub fn set_versioning(&self, v: BucketVersioning) {
+        *self.versioning.lock().unwrap() = v;
+    }
+
+    pub fn versioning(&self) -> BucketVersioning {
+        *self.versioning.lock().unwrap()
+    }
+
+    /// 모든 객체 이름(지금 버전이 있는 것)
     pub fn keys(&self) -> Vec<String> {
-        self.objects.lock().unwrap().keys().cloned().collect()
+        self.objects
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, v)| current(v).is_some())
+            .map(|(k, _)| k.clone())
+            .collect()
     }
 
     /// 객체 내용을 바꾼다(시험: 깨진 청크). 시각은 그대로.
     pub fn tamper(&self, key: &str, f: impl FnOnce(&mut Vec<u8>)) -> bool {
-        match self.objects.lock().unwrap().get_mut(key) {
-            Some((data, _)) => {
+        match self
+            .objects
+            .lock()
+            .unwrap()
+            .get_mut(key)
+            .and_then(|v| v.last_mut())
+            .and_then(|c| c.data.as_mut())
+        {
+            Some(data) => {
                 f(data);
                 true
             }
@@ -72,13 +124,59 @@ impl MemBackend {
 
     /// 객체의 시각을 바꾼다
     pub fn set_modified(&self, key: &str, at: u64) {
-        if let Some(o) = self.objects.lock().unwrap().get_mut(key) {
-            o.1 = at;
+        if let Some(c) = self
+            .objects
+            .lock()
+            .unwrap()
+            .get_mut(key)
+            .and_then(|v| v.last_mut())
+            && c.data.is_some()
+        {
+            c.modified = at;
         }
+    }
+
+    /// 버전 `version_id`의 내용(지우기 표식이거나 없으면 [`StoreError::NotFound`])
+    pub fn get_version(&self, key: &str, version_id: &str) -> Result<Vec<u8>, StoreError> {
+        check_key(key)?;
+        self.objects
+            .lock()
+            .unwrap()
+            .get(key)
+            .and_then(|v| v.iter().find(|x| x.id == version_id))
+            .and_then(|x| x.data.clone())
+            .ok_or_else(|| StoreError::NotFound(format!("{key} version {version_id}")))
     }
 
     fn page_size(&self) -> usize {
         self.page.load(Ordering::SeqCst)
+    }
+
+    /// 새 버전(`data`가 없으면 지우기 표식)을 쓴다 — 버전 관리 상태대로.
+    fn write(&self, m: &mut BTreeMap<String, Versions>, key: &str, data: Option<Vec<u8>>) {
+        let modified = self.now();
+        let versioning = self.versioning();
+        let versions = m.entry(key.to_string()).or_default();
+        if versioning == BucketVersioning::Enabled {
+            let n = self.next_version.fetch_add(1, Ordering::SeqCst);
+            versions.push(MemVersion {
+                id: format!("v{n:08}"),
+                data,
+                modified,
+            });
+        } else {
+            versions.retain(|v| v.id != NULL_VERSION);
+            if data.is_some() || versioning == BucketVersioning::Suspended {
+                versions.push(MemVersion {
+                    id: NULL_VERSION.into(),
+                    data,
+                    modified,
+                });
+            }
+        }
+        if versions.is_empty() {
+            m.remove(key);
+        }
     }
 }
 
@@ -94,19 +192,18 @@ impl Backend for MemBackend {
 
     async fn put(&self, key: &str, data: Vec<u8>) -> Result<(), StoreError> {
         check_key(key)?;
-        let now = self.now();
-        self.objects.lock().unwrap().insert(key.into(), (data, now));
+        let mut m = self.objects.lock().unwrap();
+        self.write(&mut m, key, Some(data));
         Ok(())
     }
 
     async fn put_if_absent(&self, key: &str, data: Vec<u8>) -> Result<bool, StoreError> {
         check_key(key)?;
-        let now = self.now();
         let mut m = self.objects.lock().unwrap();
-        if m.contains_key(key) {
+        if m.get(key).and_then(current).is_some() {
             return Ok(false);
         }
-        m.insert(key.into(), (data, now));
+        self.write(&mut m, key, Some(data));
         Ok(true)
     }
 
@@ -116,21 +213,32 @@ impl Backend for MemBackend {
             .lock()
             .unwrap()
             .get(key)
-            .map(|o| o.0.clone())
+            .and_then(current)
+            .map(|(d, _)| d.clone())
             .ok_or_else(|| StoreError::NotFound(key.into()))
     }
 
     async fn head(&self, key: &str) -> Result<Option<ObjectMeta>, StoreError> {
         check_key(key)?;
-        Ok(self.objects.lock().unwrap().get(key).map(|o| ObjectMeta {
-            size: o.0.len() as u64,
-            modified: o.1,
-        }))
+        Ok(self
+            .objects
+            .lock()
+            .unwrap()
+            .get(key)
+            .and_then(current)
+            .map(|(d, at)| ObjectMeta {
+                size: d.len() as u64,
+                modified: at,
+            }))
     }
 
+    /// 지운다. 버전 관리를 켠 버킷에서는 지우기 표식을 남긴다(지금 버전이 없으면 할 일이 없다).
     async fn delete(&self, key: &str) -> Result<(), StoreError> {
         check_key(key)?;
-        self.objects.lock().unwrap().remove(key);
+        let mut m = self.objects.lock().unwrap();
+        if m.get(key).and_then(current).is_some() {
+            self.write(&mut m, key, None);
+        }
         Ok(())
     }
 
@@ -144,10 +252,13 @@ impl Backend for MemBackend {
         };
         let mut objects = Vec::new();
         let mut next = None;
-        for (k, (data, at)) in m.range::<String, _>((lower, std::ops::Bound::Unbounded)) {
+        for (k, versions) in m.range::<String, _>((lower, std::ops::Bound::Unbounded)) {
             if !k.starts_with(prefix) {
                 break;
             }
+            let Some((data, at)) = current(versions) else {
+                continue;
+            };
             if objects.len() == page {
                 next = objects.last().map(|o: &ObjectInfo| o.key.clone());
                 break;
@@ -155,32 +266,100 @@ impl Backend for MemBackend {
             objects.push(ObjectInfo {
                 key: k.clone(),
                 size: data.len() as u64,
-                modified: *at,
+                modified: at,
             });
         }
         Ok(ListPage { objects, next })
     }
 
+    /// 옮긴다: 새 이름으로 쓰고 옛 이름을 지운다(버전 관리 버킷에서는 S3 복사 + 지우기와 같이 옛 이름에 표식).
     async fn rename(&self, from: &str, to: &str) -> Result<(), StoreError> {
         check_key(from)?;
         check_key(to)?;
         let mut m = self.objects.lock().unwrap();
-        let o = m
-            .remove(from)
+        let data = m
+            .get(from)
+            .and_then(current)
+            .map(|(d, _)| d.clone())
             .ok_or_else(|| StoreError::NotFound(from.into()))?;
-        m.insert(to.into(), o);
+        self.write(&mut m, to, Some(data));
+        self.write(&mut m, from, None);
         Ok(())
     }
 
     async fn touch(&self, key: &str) -> Result<(), StoreError> {
         check_key(key)?;
         let now = self.now();
-        match self.objects.lock().unwrap().get_mut(key) {
-            Some(o) => {
-                o.1 = now;
+        match self
+            .objects
+            .lock()
+            .unwrap()
+            .get_mut(key)
+            .and_then(|v| v.last_mut())
+            .filter(|c| c.data.is_some())
+        {
+            Some(c) => {
+                c.modified = now;
                 Ok(())
             }
             None => Err(StoreError::NotFound(key.into())),
         }
+    }
+
+    async fn list_versions(
+        &self,
+        prefix: &str,
+        token: Option<String>,
+    ) -> Result<VersionPage, StoreError> {
+        check_prefix(prefix)?;
+        let m = self.objects.lock().unwrap();
+        let page = self.page_size();
+        let after = token.as_deref().and_then(parse_version_token);
+        let all = m
+            .range::<String, _>(prefix.to_string()..)
+            .take_while(|(k, _)| k.starts_with(prefix))
+            .flat_map(|(k, versions)| {
+                let n = versions.len();
+                versions
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(move |(i, v)| ObjectVersion {
+                        key: k.clone(),
+                        version_id: v.id.clone(),
+                        modified: v.modified,
+                        is_latest: i + 1 == n,
+                        delete_marker: v.data.is_none(),
+                    })
+            });
+        let mut versions = Vec::new();
+        let mut skipping = after.is_some();
+        for v in all {
+            if skipping {
+                if after == Some((v.key.as_str(), v.version_id.as_str())) {
+                    skipping = false;
+                }
+                continue;
+            }
+            if versions.len() == page {
+                let last: &ObjectVersion = versions.last().expect("a full page");
+                return Ok(VersionPage {
+                    next: Some(version_token(&last.key, &last.version_id)),
+                    versions,
+                });
+            }
+            versions.push(v);
+        }
+        Ok(VersionPage {
+            versions,
+            next: None,
+        })
+    }
+
+    async fn copy_version(&self, key: &str, version_id: &str) -> Result<(), StoreError> {
+        let data = self.get_version(key, version_id)?;
+        let mut m = self.objects.lock().unwrap();
+        self.write(&mut m, key, Some(data));
+        Ok(())
     }
 }

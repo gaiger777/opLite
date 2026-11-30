@@ -808,6 +808,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backup-stores/{key}/actions/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * S3 저장소를 시점 `before`로 되돌린다(202 Task — 계획 78 §4.2). `dry_run`이면 바꾸지 않고 세어 저장소
+         *     `status.last_recover`에 둔다. S3가 아니면 409 `store_not_s3`, 버킷 버전 관리가 켜져 있지 않으면(지금 다시 읽음) 409
+         *     `store_not_versioned`, 읽기 전용이면 409 `store_read_only`(넘겨받은 뒤 되돌린다), 그 저장소의 다른 Task가 돌면 409
+         *     `store_busy`, `before`가 지금보다 뒤면 400.
+         */
+        post: operations["recover_store"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backup-stores/{key}/actions/scan": {
         parameters: {
             query?: never;
@@ -6470,6 +6492,8 @@ export interface components {
             /** @description 진행 중인 GC(§10.2) */
             gc?: components["schemas"]["GcRun"];
             last_gc?: components["schemas"]["GcResult"];
+            /** @description 마지막 시점 되돌리기(계획 78 §4.2 — 미리 보기 포함). 한 적이 없으면 쓰지 않는다. */
+            last_recover?: components["schemas"]["RecoverResult"];
             last_verify?: components["schemas"]["VerifyResult"];
             /**
              * Format: int64
@@ -11157,6 +11181,8 @@ export interface components {
                     /** @description 진행 중인 GC(§10.2) */
                     gc?: components["schemas"]["GcRun"];
                     last_gc?: components["schemas"]["GcResult"];
+                    /** @description 마지막 시점 되돌리기(계획 78 §4.2 — 미리 보기 포함). 한 적이 없으면 쓰지 않는다. */
+                    last_recover?: components["schemas"]["RecoverResult"];
                     last_verify?: components["schemas"]["VerifyResult"];
                     /**
                      * Format: int64
@@ -15302,6 +15328,79 @@ export interface components {
             id: string;
             name: string;
         };
+        /** @description 되돌리기 요청(`POST /backup-stores/{key}/actions/recover`) */
+        RecoverRequest: {
+            /**
+             * Format: int64
+             * @description 이 시각(유닉스 초, 포함)의 상태로 되돌린다.
+             */
+            before: number;
+            /** @description 바꾸지 않고 셈만 한다. */
+            dry_run?: boolean;
+        };
+        /** @description 되돌리기 Task 하나의 결과(`BackupStoreStatus.last_recover` — Task에는 결과 칸이 없어 GC·검증처럼 저장소 상태에 둔다) */
+        RecoverResult: {
+            /**
+             * Format: int64
+             * @description 되살린 매니페스트로 새로 만든 Backup 수
+             */
+            backups_created?: number;
+            /**
+             * Format: int64
+             * @description 매니페스트가 없어져 `failed`로 둔 Backup 수
+             */
+            backups_failed?: number;
+            /**
+             * Format: int64
+             * @description 되돌린(되돌릴) 시점(유닉스 초)
+             */
+            before: number;
+            /** @description 미리 보기였다(저장소를 바꾸지 않음). */
+            dry_run?: boolean;
+            error?: string;
+            /** Format: int64 */
+            finished_at: number;
+            /** Format: int64 */
+            started_at: number;
+            summary: components["schemas"]["RecoverSummary"];
+            /** Format: uuid */
+            task: string;
+        };
+        RecoverSample: {
+            action: components["schemas"]["RecoverStep"];
+            key: string;
+        };
+        /**
+         * @description 표본 키 하나에 한(할) 일
+         * @enum {string}
+         */
+        RecoverStep: "restore" | "hide";
+        /** @description 되돌리기 결과(Task 결과 — dry_run이면 할 일) */
+        RecoverSummary: {
+            /**
+             * Format: int64
+             * @description 지우기 표식으로 가린(가릴) 키 수
+             * @default 0
+             */
+            hide: number;
+            /**
+             * Format: int64
+             * @description 본 키 수
+             * @default 0
+             */
+            keys: number;
+            /**
+             * Format: int64
+             * @description 옛 버전을 현재로 복사한(할) 키 수
+             * @default 0
+             */
+            restore: number;
+            /**
+             * @description 처음 [`SAMPLE_KEYS`]개의 바뀐(바뀔) 키
+             * @default []
+             */
+            sample: components["schemas"]["RecoverSample"][];
+        };
         /** @description 새 복구 코드(한 번만 보인다). 이미 남은 코드가 있어 새로 만들지 않았으면 비어 있다. */
         RecoveryCodes: {
             codes: string[];
@@ -16172,6 +16271,8 @@ export interface components {
                 /** @description 진행 중인 GC(§10.2) */
                 gc?: components["schemas"]["GcRun"];
                 last_gc?: components["schemas"]["GcResult"];
+                /** @description 마지막 시점 되돌리기(계획 78 §4.2 — 미리 보기 포함). 한 적이 없으면 쓰지 않는다. */
+                last_recover?: components["schemas"]["RecoverResult"];
                 last_verify?: components["schemas"]["VerifyResult"];
                 /**
                  * Format: int64
@@ -18881,6 +18982,8 @@ export interface components {
             nodes: components["schemas"]["StoreNodeCheck"][];
             /** @description API 노드에서 `store.json`을 읽고 키가 맞았다. */
             ok: boolean;
+            /** @description S3 버킷의 보호 상태(계획 78 §4.1 — 이 확인에서 다시 읽어 저장소 상태에도 씀). S3가 아니거나 읽지 못하면 없다. */
+            protection?: components["schemas"]["StoreProtection"];
         };
         /** @description 저장소 사본의 VM 칸(`config` 블롭과 같은 내용) */
         StoreCopyConfig: {
@@ -23481,6 +23584,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    recover_store: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoverRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

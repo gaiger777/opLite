@@ -505,7 +505,8 @@ async fn schedule_store(
             !t.status.state.is_finished()
                 && t.spec.target == store.id
                 && match t.spec.op {
-                    TaskOp::BackupStoreGc => gc,
+                    // 되돌리기(계획 78)는 GC의 쓰기 잠금을 쥔다 — 그동안 GC를 만들지 않는다.
+                    TaskOp::BackupStoreGc | TaskOp::BackupStoreRecover { .. } => gc,
                     TaskOp::BackupStoreVerify { .. } => !gc,
                     _ => false,
                 }

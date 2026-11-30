@@ -454,6 +454,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(backup_stores::verify_store))
         .routes(routes!(backup_stores::check_store))
         .routes(routes!(backup_stores::scan_store))
+        .routes(routes!(backup_stores::recover_store))
         .routes(routes!(backup_stores::take_over))
         .routes(routes!(backup_stores::export_key))
         .routes(routes!(backup_stores::escrow_key_handler))

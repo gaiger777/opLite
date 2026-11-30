@@ -41,6 +41,7 @@
       "POST /backup-stores/{key}/actions/check": "백업 저장소 {{key}} 연결 확인",
       "POST /backup-stores/{key}/actions/gc": "백업 저장소 {{key}} 공간 정리",
       "POST /backup-stores/{key}/actions/scan": "백업 저장소 {{key}} 다시 훑기",
+      "POST /backup-stores/{key}/actions/recover": "백업 저장소 {{key}} 시점으로 되돌리기",
       "POST /backup-stores/{key}/actions/take-over": "백업 저장소 {{key}} 넘겨받기",
       "POST /backup-stores/{key}/actions/verify": "백업 저장소 {{key}} 검증",
       "POST /backup-stores/{key}/key/escrow": "백업 저장소 {{key}} 암호 키 맡기기",

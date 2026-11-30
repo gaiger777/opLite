@@ -324,6 +324,10 @@ pub struct StoreCheck {
     #[schema(nullable = false)]
     pub error: Option<String>,
     pub nodes: Vec<StoreNodeCheck>,
+    /// S3 버킷의 보호 상태(계획 78 §4.1 — 이 확인에서 다시 읽어 저장소 상태에도 씀). S3가 아니거나 읽지 못하면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub protection: Option<orbivisor_types::backup_store::StoreProtection>,
 }
 
 // ---- 도움 ----
@@ -1032,12 +1036,119 @@ pub async fn check_store(
         })
         .collect();
     reports.sort_by(|a, b| a.name.cmp(&b.name));
+    let protection = if ok {
+        check_protection(&state, &store).await
+    } else {
+        None
+    };
     Ok(Json(StoreCheck {
         ok,
         checked_here,
         error,
         nodes: reports,
+        protection,
     }))
+}
+
+/// 연결 확인에서 버킷 보호 상태를 다시 읽어 저장소 상태에 쓴다(계획 78 §4.1). 읽지 못하면 로그만 남기고 없다.
+async fn check_protection(
+    state: &AppState,
+    store: &BackupStore,
+) -> Option<orbivisor_types::backup_store::StoreProtection> {
+    let backend = backend_here(state, store).ok()?;
+    let read = stores::refresh_protection(&state.cluster, store, backend.as_ref(), now());
+    match tokio::time::timeout(PROBE_TIMEOUT, read).await {
+        Ok(Ok(p)) => p,
+        Ok(Err(e)) => {
+            tracing::warn!(store = %store.name, error = %e, "cannot read the bucket protection");
+            None
+        }
+        Err(_) => {
+            tracing::warn!(store = %store.name, "reading the bucket protection timed out");
+            None
+        }
+    }
+}
+
+/// S3 저장소를 시점 `before`로 되돌린다(202 Task — 계획 78 §4.2). `dry_run`이면 바꾸지 않고 세어 저장소
+/// `status.last_recover`에 둔다. S3가 아니면 409 `store_not_s3`, 버킷 버전 관리가 켜져 있지 않으면(지금 다시 읽음) 409
+/// `store_not_versioned`, 읽기 전용이면 409 `store_read_only`(넘겨받은 뒤 되돌린다), 그 저장소의 다른 Task가 돌면 409
+/// `store_busy`, `before`가 지금보다 뒤면 400.
+#[utoipa::path(post, path = "/backup-stores/{key}/actions/recover", tag = "backup-stores",
+    params(("key" = String, Path, description = "id or name")),
+    request_body = orbivisor_types::store_recover::RecoverRequest,
+    responses((status = 202, body = Resource<TaskSpec, orbivisor_types::task::TaskStatus>), (status = "4XX", body = crate::error::ErrorBody), (status = 503, body = crate::error::ErrorBody)))]
+pub async fn recover_store(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<orbivisor_types::store_recover::RecoverRequest>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    use orbivisor_types::backup_store::BucketVersioning;
+    require_feature(&state.cluster, orbivisor_types::node::STORE_RECOVER)?;
+    let store = lookup::<BackupStoreSpec>(&state.cluster, &key)?;
+    crate::backups::check_store(&store, true)?;
+    if !matches!(store.spec.backend, StoreBackend::S3(_)) {
+        return Err(ApiError::conflict(
+            "store_not_s3",
+            format!(
+                "backup store {:?} is not an S3 store; only versioned S3 buckets keep old versions to recover",
+                store.name
+            ),
+        ));
+    }
+    let now = now();
+    if req.before == 0 || req.before > now {
+        return Err(ApiError::bad_request(
+            "before must be a point in the past (unix seconds)",
+        ));
+    }
+    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
+    if let Some(t) = tasks
+        .iter()
+        .find(|t| t.spec.target == store.id && !t.status.state.is_finished())
+    {
+        return Err(ApiError::conflict(
+            "store_busy",
+            format!(
+                "backup store {:?} is running task {}; recover when it has finished",
+                store.name, t.id
+            ),
+        ));
+    }
+    let backend = backend_here(&state, &store)?;
+    let read = stores::refresh_protection(&state.cluster, &store, backend.as_ref(), now);
+    let protection = tokio::time::timeout(PROBE_TIMEOUT, read)
+        .await
+        .map_err(|_| timed_out(&store.name))?
+        .map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "store_unavailable", e))?;
+    let versioning = protection.as_ref().map(|p| p.versioning);
+    if versioning != Some(BucketVersioning::Enabled) {
+        let why = match versioning {
+            Some(BucketVersioning::Unknown) => {
+                "cannot read the bucket versioning (grant s3:GetBucketVersioning to the store key)"
+            }
+            _ => "bucket versioning is not enabled, so deletes and overwrites are final",
+        };
+        return Err(ApiError::conflict(
+            "store_not_versioned",
+            format!("backup store {:?}: {why}", store.name),
+        ));
+    }
+    let node = task_node(&state, &store)?;
+    let op = TaskOp::BackupStoreRecover {
+        before: req.before,
+        dry_run: req.dry_run,
+    };
+    let task = create_task(&state.cluster, op, store.id, node).await?;
+    audit.detail(format!(
+        "backup-store recover {} to {}{}",
+        store.name,
+        req.before,
+        if req.dry_run { " (dry run)" } else { "" }
+    ));
+    Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
 /// 읽기 전용 저장소의 스냅샷마다 백업 리소스를 만든다(202 Task — §12.6). 다시 하면 새것만 더한다. 읽기 전용이 아니면

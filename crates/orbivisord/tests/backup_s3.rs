@@ -5,7 +5,8 @@
 //!
 //! 환경 변수(CI가 S3 호환 저장소(SeaweedFS) 컨테이너 둘을 띄워 준다): `ORBIVISOR_S3_ENDPOINT`(http), `ORBIVISOR_S3_TLS_ENDPOINT`(https), `ORBIVISOR_S3_CA`(https
 //! 끝점을 서명한 CA PEM 파일), `ORBIVISOR_S3_ACCESS_KEY`, `ORBIVISOR_S3_SECRET_KEY`, `ORBIVISOR_S3_BUCKET`(두 끝점에 있는 버킷),
-//! `ORBIVISOR_S3_CONTAINER`(http 끝점 S3 저장소의 docker 컨테이너 이름 — 멈춤 시험).
+//! `ORBIVISOR_S3_CONTAINER`(http 끝점 S3 저장소의 docker 컨테이너 이름 — 멈춤 시험). 계획 78: `ORBIVISOR_S3_VERSIONED_BUCKET`
+//! (http 끝점에 버전 관리를 켠 버킷 — 없으면 그 시험만 건너뜀).
 #![cfg(feature = "s3-it")]
 
 mod common;
@@ -571,4 +572,77 @@ async fn s3_two_cluster_disaster_recovery() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("taken over"), "{e}");
+}
+
+/// 버전 관리 버킷(계획 78 §4): 실제 S3 호환 저장소에서 보호 상태 읽기, 버전 나열(지우기 표식), 옛 버전을 현재로 복사.
+/// `ORBIVISOR_S3_VERSIONED_BUCKET`이 없으면 건너뛴다(CI 설정은 계획 78-7).
+#[tokio::test]
+async fn s3_versioned_bucket_keeps_old_versions_to_recover() {
+    use orbivisor_store::backend::Backend;
+    use orbivisor_store::backend::s3::S3Backend;
+    use orbivisor_types::backup_store::{BucketVersioning, S3Target};
+    use orbivisor_types::store_recover::{RecoverAction, plan};
+    let Ok(bucket) = std::env::var("ORBIVISOR_S3_VERSIONED_BUCKET") else {
+        eprintln!("ORBIVISOR_S3_VERSIONED_BUCKET is not set; skipping");
+        return;
+    };
+    let target = S3Target {
+        endpoint: env("ORBIVISOR_S3_ENDPOINT"),
+        region: "us-east-1".into(),
+        bucket,
+        prefix: Some(prefix("ver")),
+        path_style: true,
+        ca_pem: None,
+        access_key_id: env("ORBIVISOR_S3_ACCESS_KEY"),
+        secret_access_key: env("ORBIVISOR_S3_SECRET_KEY"),
+        insecure_http: true,
+    };
+    let b = S3Backend::new(&target, 4).unwrap();
+    let p = b.protection().await.unwrap().unwrap();
+    assert_eq!(p.versioning, BucketVersioning::Enabled, "{p:?}");
+    println!("PROBE versioned bucket protection: {p:?}");
+    b.put("snapshots/v/b/index.json", b"one".to_vec())
+        .await
+        .unwrap();
+    // 시각은 초 단위다 — 버전 사이에 한 초 넘게 둔다.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let first = b.list_versions("snapshots/", None).await.unwrap().versions;
+    assert_eq!(first.len(), 1, "{first:?}");
+    let before = first[0].modified;
+    b.put("snapshots/v/b/index.json", b"two".to_vec())
+        .await
+        .unwrap();
+    b.delete("snapshots/v/b/index.json").await.unwrap();
+    b.put("snapshots/v/c/index.json", b"new".to_vec())
+        .await
+        .unwrap();
+    assert!(b.head("snapshots/v/b/index.json").await.unwrap().is_none());
+    let all = b.list_versions("snapshots/", None).await.unwrap();
+    assert!(all.next.is_none());
+    let of = |key: &str| -> Vec<_> {
+        all.versions
+            .iter()
+            .filter(|v| v.key == key)
+            .cloned()
+            .collect()
+    };
+    let old = of("snapshots/v/b/index.json");
+    assert_eq!(old.len(), 3, "{old:?}");
+    assert!(
+        old.iter().any(|v| v.delete_marker && v.is_latest),
+        "{old:?}"
+    );
+    assert_eq!(
+        plan(&of("snapshots/v/c/index.json"), before),
+        RecoverAction::Hide
+    );
+    let RecoverAction::Restore(v) = plan(&old, before) else {
+        panic!("{old:?}");
+    };
+    b.copy_version("snapshots/v/b/index.json", &v)
+        .await
+        .unwrap();
+    assert_eq!(b.get("snapshots/v/b/index.json").await.unwrap(), b"one");
+    b.delete("snapshots/v/c/index.json").await.unwrap();
+    assert!(b.head("snapshots/v/c/index.json").await.unwrap().is_none());
 }
