@@ -496,6 +496,8 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
     topology.getByText(/NUMA nodes ·|has not reported a NUMA topology/).first(),
   ).toBeVisible();
   await page.goto("/settings");
+  // 설정 줄(계획 80-8): 현재 값과 "바꾸기"로 펼친 입력
+  await page.getByRole("button", { name: "Change Cluster CPU baseline" }).click();
   await expect(page.getByLabel("Cluster CPU baseline", { exact: true })).toHaveValue("off");
 
   // 로그아웃하면 보호된 화면은 로그인으로 보낸다.

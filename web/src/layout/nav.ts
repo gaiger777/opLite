@@ -38,6 +38,8 @@ export interface NavItem {
   hidden?: boolean;
   /** 숨긴 항목의 화면에서 사이드바가 지금 항목으로 보일 항목 id */
   parent?: string;
+  /** 화면 안 탭 대신 화면 왼쪽 목차가 화면들을 잇는다(설정 — 계획 80-8) */
+  toc?: boolean;
 }
 
 export interface NavGroup {
@@ -260,6 +262,7 @@ export const GROUPS: NavGroup[] = [
       {
         id: "settings",
         key: "nav.menu.settings",
+        toc: true,
         pages: [
           { to: "/settings", key: "nav.item.general", kind: "settings" },
           { to: "/settings/notifications", key: "nav.notificationTargets", admin: true },

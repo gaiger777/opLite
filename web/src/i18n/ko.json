@@ -3725,7 +3725,8 @@
     "create": "만들기: {{what}}",
     "theme": "테마: {{theme}}",
     "density": "밀도: {{density}}",
-    "bigMap": "인프라 맵 크게 보기"
+    "bigMap": "인프라 맵 크게 보기",
+    "setupGuide": "처음 설정 도우미 다시 보기"
   },
   "shortcuts": {
     "title": "단축키",
@@ -3830,6 +3831,18 @@
     "vcpus": "도는 VM에 나눠 준 vCPU",
     "memory": "도는 VM에 나눠 준 메모리",
     "vcpusOf": "코어 {{total}}개 중 {{used}}"
+  },
+  "setupMode": {
+    "banner": "처음 설정 도우미 · {{index}}/{{total}}단계 — {{name}}",
+    "hint": "기본값을 채워 두었습니다. 만들면 도우미로 돌아갑니다.",
+    "steps": {
+      "cluster": "클러스터 이름·시간",
+      "mgmt": "관리 네트워크",
+      "pool": "스토리지 풀",
+      "network": "VM 네트워크",
+      "backup": "백업 저장소·일정",
+      "notify": "알림 받을 곳"
+    }
   },
   "firstSteps": {
     "title": "첫 걸음",

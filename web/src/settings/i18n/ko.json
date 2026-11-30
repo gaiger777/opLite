@@ -1,0 +1,105 @@
+{
+  "settingsUi": {
+    "description": "클러스터 전체에 한 번에 적용됩니다. 바꾼 값은 아래 막대에서 한꺼번에 저장합니다.",
+    "toc": {
+      "cluster": "클러스터",
+      "connect": "연결",
+      "security": "보안",
+      "general": "일반",
+      "updates": "업데이트",
+      "ha": "고가용성",
+      "cpu": "CPU·호환성",
+      "notifications": "알림 받을 곳",
+      "monitoring": "모니터링 연동",
+      "login": "로그인·2단계 인증",
+      "certificates": "인증서"
+    },
+    "change": "바꾸기",
+    "close": "접기",
+    "changeOf": "{{name}} 바꾸기",
+    "closeOf": "{{name}} 접기",
+    "default": "기본값",
+    "recommended": "권장",
+    "unsaved": "저장 안 함",
+    "allNodes": "모든 노드에 적용",
+    "bar": {
+      "label": "저장 막대",
+      "changed_one": "바뀐 항목 {{count}}개 — {{names}}",
+      "changed_other": "바뀐 항목 {{count}}개 — {{names}}",
+      "revert": "되돌리기",
+      "save": "저장",
+      "saving": "저장하는 중…",
+      "invalid": "입력을 고쳐야 저장합니다: {{names}}",
+      "failed": "저장하지 못했습니다: {{names}}. 카드의 오류를 보세요.",
+      "partly": "{{names}}은(는) 저장했습니다."
+    },
+    "search": {
+      "label": "설정 찾기",
+      "placeholder": "설정 찾기",
+      "results": "찾은 설정",
+      "none": "맞는 설정이 없습니다.",
+      "otherPage": "다른 화면"
+    },
+    "general": {
+      "title": "일반",
+      "telemetry": "사용 통계 보내기",
+      "telemetryShort": "하루에 한 번 노드·VM 수와 버전만 보냅니다. 이름·주소는 보내지 않습니다.",
+      "telemetryPending": "저장하면 켜집니다.",
+      "endpointShort": "사용 보고를 받을 https:// 주소입니다."
+    },
+    "updates": {
+      "channelShort": "노드가 Orbivisor 업데이트를 받을 곳입니다.",
+      "choice": {
+        "stable": "검증된 버전. 운영 클러스터 권장",
+        "testing": "새 버전을 먼저. 실험실용",
+        "enterprise": "구독 키가 있으면 장기 지원"
+      }
+    },
+    "ha": {
+      "title": "고가용성",
+      "reserveShort": "노드 1대가 죽어도 그 VM을 받을 메모리를 비워 둡니다.",
+      "reserveValue": {
+        "none": "없음",
+        "nodes_one": "노드 {{count}}대분",
+        "nodes_other": "노드 {{count}}대분",
+        "percent": "메모리 {{count}}%"
+      },
+      "shutdownShort": "호스트가 재부팅하거나 꺼질 때 그 노드의 HA VM을 어떻게 할지 정합니다.",
+      "policyValue": {
+        "conditional": "조건부",
+        "freeze": "멈춤",
+        "failover": "다른 노드에서 켬",
+        "migrate": "미리 옮기기"
+      },
+      "concurrency": "복구 때 한 노드에서 동시에 켤 VM",
+      "concurrencyShort": "많으면 빠르지만 부하가 급증합니다(1~32)."
+    },
+    "cpu": {
+      "title": "CPU·호환성",
+      "modeShort": "VM의 cluster CPU 모델을 어떻게 정할지 고릅니다. 노드 사이 실시간 이전의 호환성을 정합니다.",
+      "maskShort": "취약점 때문에 모든 VM에서 숨길 CPU 플래그입니다.",
+      "none": "없음"
+    },
+    "monitoring": {
+      "title": "모니터링 연동",
+      "prometheusShort": "노드마다 /api/v1/metrics에서 Prometheus 지표를 내보냅니다."
+    },
+    "pages": {
+      "notificationsShort": "경보를 보낼 메일(SMTP)·webhook 주소",
+      "securityShort": "로그인 방식과 2단계 인증 정책",
+      "certificatesShort": "ACME로 받는 TLS 인증서",
+      "subscriptionShort": "구독 키와 엔터프라이즈 업데이트"
+    },
+    "guide": {
+      "title": "처음 설정 도우미",
+      "progress": "{{done}} / {{total}}",
+      "progressLabel": "처음 설정 {{total}}단계 가운데 {{done}}단계 끝남",
+      "hide": "숨기기",
+      "show": "처음 설정 도우미",
+      "start": "시작",
+      "startOf": "{{name}} 시작",
+      "done": "끝남",
+      "allDone": "처음 설정을 모두 마쳤습니다."
+    }
+  }
+}

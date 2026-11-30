@@ -3725,7 +3725,8 @@
     "create": "Create: {{what}}",
     "theme": "Theme: {{theme}}",
     "density": "Density: {{density}}",
-    "bigMap": "Infrastructure map (full size)"
+    "bigMap": "Infrastructure map (full size)",
+    "setupGuide": "Show the setup guide again"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -3830,6 +3831,18 @@
     "vcpus": "vCPUs given to running VMs",
     "memory": "Memory given to running VMs",
     "vcpusOf": "{{used}} of {{total}} cores"
+  },
+  "setupMode": {
+    "banner": "Setup guide · step {{index}} of {{total}} — {{name}}",
+    "hint": "Defaults are filled in. Creating it takes you back to the guide.",
+    "steps": {
+      "cluster": "Cluster name and time",
+      "mgmt": "Management network",
+      "pool": "Storage pool",
+      "network": "VM network",
+      "backup": "Backup store and schedule",
+      "notify": "Notification targets"
+    }
   },
   "firstSteps": {
     "title": "First steps",

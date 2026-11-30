@@ -192,14 +192,24 @@ it.each([
   ).toEqual(["Imports", "VMware migrations", "VMware sources"]);
 });
 
-// 설정 기록·선언 묶음(계획 73)은 기록 묶음의 항목, 인증서는 관리 › 설정의 화면 안 탭으로 늦게 받는 화면과 문구로 열린다.
+// 설정 기록·선언 묶음(계획 73)은 기록 묶음의 항목, 인증서는 관리 › 설정의 왼쪽 목차(계획 80-8)로 늦게 받는 화면과 문구로
+// 열린다.
 it.each([
   ["/history", "Change history", null],
   ["/apply-sets", "Managed as code (YAML)", null],
   [
     "/settings/certificates",
     "Certificates",
-    ["General & updates", "Notification targets", "Security", "Certificates"],
+    [
+      "General",
+      "Updates",
+      "High availability",
+      "CPU & compatibility",
+      "Notification targets",
+      "Monitoring",
+      "Sign-in & two-factor",
+      "Certificates",
+    ],
   ],
 ] as const)("opens %s lazily", async (path, title, tabs) => {
   server.use(
@@ -212,7 +222,8 @@ it.each([
   expect(
     await screen.findByRole("heading", { level: 1, name: title }, { timeout: 3000 }),
   ).toBeInTheDocument();
-  const nav = screen.queryByRole("navigation", { name: / pages$/ });
+  expect(screen.queryByRole("navigation", { name: / pages$/ })).not.toBeInTheDocument();
+  const nav = screen.queryByRole("navigation", { name: "Settings contents" });
   if (!tabs) {
     expect(nav).not.toBeInTheDocument();
     return;

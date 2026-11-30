@@ -638,6 +638,17 @@ function usePaletteItems(
         run: go("/cluster/map"),
       });
     }
+    // 처음 설정 도우미를 숨겼어도 다시 연다(계획 80-8 — 설정 화면 `?guide=1`).
+    if (perms.can("write", "settings")) {
+      list.push({
+        id: "setup-guide",
+        group: "commands",
+        label: t("palette.setupGuide"),
+        keywords: [t("setupMode.steps.pool"), "setup", "guide"],
+        to: "/settings?guide=1",
+        run: go("/settings?guide=1"),
+      });
+    }
     for (const theme of ["light", "dark", "system"] as const) {
       list.push({
         id: `theme:${theme}`,

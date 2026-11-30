@@ -236,12 +236,8 @@ it("shows operators only the administration items they can read", async () => {
     ["Settings", "/settings"],
     ["Subscription", "/settings/subscription"],
   ]);
-  // 설정의 화면 안 탭: 알림·보안(2단계 인증 정책)은 admin만이다.
-  const tabs = screen.getByRole("navigation", { name: "Settings pages" });
-  expect(links(tabs)).toEqual([
-    ["General & updates", "/settings"],
-    ["Certificates", "/settings/certificates"],
-  ]);
+  // 설정은 화면 안 탭 대신 왼쪽 목차(`SettingsLayout`)가 화면들을 잇는다(계획 80-8) — 권한은 그 시험이 본다.
+  expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
   wide.mockRestore();
 });
 

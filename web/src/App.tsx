@@ -286,9 +286,34 @@ export const appRoutes: RouteObject[] = [
                 path: "remotes/:name",
                 lazy: page(() => import("@/remotes/RemotePage"), "RemotePage"),
               },
+              // 설정 화면들의 왼쪽 목차(계획 80-8): 일반·알림 받을 곳·보안·인증서. 설정 문구는 이 틀과 함께 받는다.
               {
-                path: "settings",
-                lazy: page(() => import("@/settings/SettingsPage"), "SettingsPage"),
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/settings/SettingsLayout"),
+                    import("@/settings/strings").then((s) => s.loadSettingsStrings()),
+                  ]);
+                  return { Component: m.SettingsLayout };
+                },
+                children: [
+                  {
+                    path: "settings",
+                    lazy: page(() => import("@/settings/SettingsPage"), "SettingsPage"),
+                  },
+                  {
+                    path: "settings/notifications",
+                    lazy: page(
+                      () => import("@/alerts/NotificationTargetsPage"),
+                      "NotificationTargetsPage",
+                    ),
+                  },
+                  {
+                    path: "settings/security",
+                    lazy: page(() => import("@/accounts/TwoFactorPages"), "SecurityPage"),
+                  },
+                  // ACME 인증서(계획 73): 보안 탭의 보기
+                  { path: "settings/certificates", lazy: declarativePage("CertificatesPage") },
+                ],
               },
               {
                 path: "settings/users",
@@ -311,25 +336,12 @@ export const appRoutes: RouteObject[] = [
                 lazy: page(() => import("@/permissions/SettingsPermissionsPage"), "GroupsPage"),
               },
               {
-                path: "settings/security",
-                lazy: page(() => import("@/accounts/TwoFactorPages"), "SecurityPage"),
-              },
-              // ACME 인증서(계획 73): 보안 탭의 보기
-              { path: "settings/certificates", lazy: declarativePage("CertificatesPage") },
-              {
                 path: "settings/account",
                 lazy: page(() => import("@/accounts/TwoFactorPages"), "AccountPage"),
               },
               {
                 path: "settings/tokens",
                 lazy: page(() => import("@/accounts/TokensPage"), "TokensPage"),
-              },
-              {
-                path: "settings/notifications",
-                lazy: page(
-                  () => import("@/alerts/NotificationTargetsPage"),
-                  "NotificationTargetsPage",
-                ),
               },
               {
                 path: "settings/subscription",

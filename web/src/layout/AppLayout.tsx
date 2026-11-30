@@ -8,6 +8,7 @@ import { useLiveStatus } from "@/api/LiveProvider";
 import { useNavUser, usePermissionsReady } from "@/auth/usePermissions";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { SetupModeProvider } from "@/components/setupMode";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Breadcrumbs } from "@/layout/Breadcrumbs";
@@ -214,7 +215,10 @@ export function AppLayout() {
                 <EmptyState icon={ShieldOff} title={t("nav.noAccess")} />
               </div>
             ) : (
-              <Outlet />
+              // 처음 설정 도우미가 연 만들기 대화상자(`?setup=`)의 마법사 모드(계획 80-8)
+              <SetupModeProvider>
+                <Outlet />
+              </SetupModeProvider>
             )}
           </div>
         </main>

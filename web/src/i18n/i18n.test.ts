@@ -10,6 +10,8 @@ import en from "@/i18n/en.json";
 import { errorMessage, FIXED_MESSAGE } from "@/i18n/errors";
 import i18n from "@/i18n";
 import ko from "@/i18n/ko.json";
+import settingsEn from "@/settings/i18n/en.json";
+import settingsKo from "@/settings/i18n/ko.json";
 import builderEn from "@/vmBuilder/i18n/en.json";
 import builderKo from "@/vmBuilder/i18n/ko.json";
 import exportsEn from "@/exports/i18n/en.json";
@@ -67,6 +69,8 @@ it("has the same keys in every language", () => {
     [drEn, drKo, "dr"],
     // 도움말 패널·그림(계획 77-4 — `help/strings.ts`)
     [helpEn, helpKo, "helpInfo"],
+    // 설정 화면(계획 80-8 — `settings/strings.ts`)
+    [settingsEn, settingsKo, "settingsUi"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

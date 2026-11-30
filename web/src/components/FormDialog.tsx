@@ -2,6 +2,7 @@ import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import { focusBack } from "@/components/focusBack";
+import { useSetupMode } from "@/components/setupMode";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -39,7 +40,8 @@ function focusFirstInput(e: Event) {
 
 /**
  * 대화상자 하나의 폼. 연 쪽은 열 때만 그리고(`{open && <FormDialog ... />}`) 닫으면 지우므로 입력이 매번
- * 새로 시작한다. 보내는 동안은 입력과 닫기를 막고, 실패하면 서버의 오류를 폼 위에 보여 준다.
+ * 새로 시작한다. 보내는 동안은 입력과 닫기를 막고, 실패하면 서버의 오류를 폼 위에 보여 준다. 처음 설정 도우미가 연
+ * 대화상자(`?setup=`, 계획 80-8)는 제목 위에 단계를 보이고, 만들면 도우미로 돌아간다.
  */
 export function FormDialog({
   title,
@@ -69,10 +71,16 @@ export function FormDialog({
   children: React.ReactNode;
 }) {
   const { t } = useTranslation();
+  const setup = useSetupMode();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // busy는 다음 그리기 뒤에야 버튼을 막으므로 같은 틱의 두 번째 제출은 이것으로 막는다.
   const inFlight = useRef(false);
+
+  const close = () => {
+    onClose();
+    setup?.finish(false);
+  };
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -85,6 +93,7 @@ export function FormDialog({
     try {
       if ((await onSubmit()) !== false) {
         onClose();
+        setup?.finish(true);
       }
     } catch (err) {
       setError(errorMessage(t, err));
@@ -95,7 +104,7 @@ export function FormDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
       <DialogContent
         className={className}
         {...(description ? {} : { "aria-describedby": undefined })}
@@ -104,6 +113,24 @@ export function FormDialog({
       >
         <form noValidate onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
           <DialogHeader>
+            {setup && (
+              <div data-setup-mode className="flex flex-col gap-1.5">
+                <p className="text-xs font-medium text-brand-fg">
+                  {t("setupMode.banner", {
+                    index: setup.index,
+                    total: setup.total,
+                    name: t(`setupMode.steps.${setup.step}`),
+                  })}
+                </p>
+                <div aria-hidden className="h-1 overflow-hidden rounded-full bg-alloc-track">
+                  <div
+                    className="h-full bg-brand"
+                    style={{ width: `${(setup.index / setup.total) * 100}%` }}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">{t("setupMode.hint")}</p>
+              </div>
+            )}
             <DialogTitle>{title}</DialogTitle>
             {description && <DialogDescription>{description}</DialogDescription>}
           </DialogHeader>
@@ -116,7 +143,7 @@ export function FormDialog({
             {children}
           </fieldset>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            <Button type="button" variant="outline" disabled={busy} onClick={close}>
               {t("common.cancel")}
             </Button>
             <Button

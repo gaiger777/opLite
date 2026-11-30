@@ -20,7 +20,8 @@ export function PageTabs() {
     return null;
   }
   const pages = visiblePages(hit.item, gate);
-  if (pages.length <= 1) {
+  // 설정은 화면 왼쪽 목차가 화면들을 잇는다(`SettingsLayout`, 계획 80-8).
+  if (pages.length <= 1 || hit.item.toc) {
     return null;
   }
   return (
