@@ -297,8 +297,16 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
 - Debian과 달리 꾸러미가 OVS를 켜지 않으므로 설치 뒤 `systemctl enable --now openvswitch.service`를 한다. 배포판 중앙 단위는
   `ovn-northd.service` 하나(NB·SB DB도 이것이 띄운다)이고 끄고 가리는 대상이다. chassis는 `ovn-controller.service`를 켠다
   (Debian의 `ovn-host.service` 묶음이 없다). 배포판 ovn-controller는 OVS 사용자(`/etc/sysconfig/openvswitch`의
-  `OVS_USER_ID`, 보통 `openvswitch:openvswitch`)로 돌므로 노드 TLS 사본 `/etc/orbivisor/ovn/`은 그 그룹에 디렉터리 0750·파일
-  0640이다(Debian은 root 0700·0600). 노드 SDN 에이전트가 이 권한도 맞춘다.
+  `OVS_USER_ID`, 보통 `openvswitch:openvswitch`)로 돌므로 OVN TLS `/etc/orbivisor/ovn/`은 `openvswitch` 그룹에 디렉터리
+  0750·파일 0640이다(Debian은 root 0700·0600). 노드 SDN 에이전트가 이 권한도 맞춘다. OVS가 다른 그룹으로 돌면(DPDK 꾸러미의
+  `openvswitch:hugetlbfs`처럼 다른 서비스와 함께 쓰는 그룹) 키를 열지 않고 오류로 알린다 — `OVS_USER_ID="openvswitch:openvswitch"`로
+  바꾸고 openvswitch를 다시 켠다.
+- **OVN TLS는 노드 신원이 아니다.** `/etc/orbivisor/ovn/`의 `node.crt`·`node.key`는 클러스터 CA가 OVN 전용으로 낸 것(CN은 노드
+  id — SB 잠금의 chassis 이름, OU `orbivisor-ovn`)이고 노드 간 통신(peer)은 이 인증서를 받지 않는다. 그래서 OVS 사용자가 이
+  키를 읽어도 노드로 가장해 클러스터에 붙지 못한다. 계획 79 전의 판은 여기에 노드 인증서 사본을 두었다 — 올리면 SDN 에이전트가
+  1분 안에 OVN 전용으로 바꾼다(파일 이름·단위는 그대로, OVS·OVSDB가 바뀐 파일을 다시 읽는다). 만료 30일 전, CA가 바뀌거나 노드
+  인증서에 이름이 더해지면 새로 받는다. 남은 위험: 같은 CA를 믿는 QEMU 마이그레이션 TLS(`verify-peer`)는 클라이언트 인증서의
+  이름을 보지 않으므로, 이 키를 가진 쪽이 받는 중인 마이그레이션 포트에 붙을 수는 있다.
 - **SELinux(enforcing).** 정책은 systemd가 `ovsdb-server`(`openvswitch_exec_t`)를 바로 띄우면 `openvswitch_t`로 옮기는데, 이
   영역은 6641~6645(`unreserved_port_t`)에 듣지 못하고 Orbivisor가 만든 DB(`/var/lib/orbivisor/ovn`, `var_lib_t`)를 쓰지
   못한다. 그래서 RHEL 계열의 `orbivisor-ovn-nb`·`-sb` 단위는 `ExecStart=/usr/bin/env /usr/sbin/ovsdb-server …`로 띄워 배포판
@@ -342,7 +350,7 @@ orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(4
 `DELETE /api/v1/sdn/centrals/{node}`, `POST /api/v1/sdn/chassis`(`{"nodes": [...]}` 또는 `{"all": true}`, 노드마다 Task 목록)이다.
 모두 루트 `cluster.admin`(읽기는 `cluster.read`)이다.
 
-- **무엇을 하나.** 중앙 Task는 빠진 꾸러미를 깔고, 노드 TLS를 `/etc/orbivisor/ovn/`에 베끼고, 배포판의 중앙 단위(`ovn-central`·
+- **무엇을 하나.** 중앙 Task는 빠진 꾸러미를 깔고, OVN 전용 TLS를 `/etc/orbivisor/ovn/`에 쓰고, 배포판의 중앙 단위(`ovn-central`·
   `ovn-northd`·`ovn-ovsdb-server-nb`·`-sb`, RHEL 계열은 `ovn-northd`)를 끄고 가린 뒤(끈 목록은 `/etc/orbivisor/ovn/distro-units`) Orbivisor 단위
   `orbivisor-ovn-nb`·`orbivisor-ovn-sb`·`orbivisor-ovn-northd`를 띄운다. DB는 `/var/lib/orbivisor/ovn/{nb,sb}.db`, 로그는 `/var/log/orbivisor/ovn-*.log`다.
   NB·SB는 노드 클러스터 주소 하나에만 듣는다(`--address`로 노드의 다른 주소 — 노드 주소나 클러스터 링크의 주소 — 를 고를
@@ -365,7 +373,7 @@ orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(4
   DB는 `*.left-<시각>`으로 이름만 바꾼다.
 - **새 노드에는 저절로 깔지 않는다.** 나중에 합류한 노드는 `sdn chassis install`로 고른다(꾸러미 설치는 늘 명시적).
 - **노드 SDN 에이전트.** 노드마다 orbivisord가 시작할 때, 중앙 목록·underlay가 바뀔 때, 60초마다(`[sdn] refresh_secs`)
-  `ovn-remote`·`encap-ip`·TLS 사본을 맞추고, 중앙이면 멈춘 단위를 다시 켜고 OVN 꾸러미를 올린 뒤의 DB 스키마 변환을 한다.
+  `ovn-remote`·`encap-ip`·OVN TLS를 맞추고, 중앙이면 멈춘 단위를 다시 켜고 OVN 꾸러미를 올린 뒤의 DB 스키마 변환을 한다.
   재부팅 뒤 장치가 없는 이 클러스터의 OVS 포트를 지운다(남의 포트는 둔다). 노드 상태 `status.sdn`(chassis 상태
   `missing`·`configuring`·`ready`·`down`, OVN·OVS 판, encap 주소, 중앙이면 NB·SB Raft 역할과 northd 활성)을 알린다.
   `cluster leave`면 chassis 구성의 이 클러스터 칸만 지우고 ovn-controller를 멈춘다(꾸러미·DB는 남김). 중앙이거나 남은 중앙

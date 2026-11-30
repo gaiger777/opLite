@@ -413,10 +413,10 @@ impl Agent {
             Ok(Some(ids)) if ids.get(orbivisor_driver::ovn::TAG_KEY).map(String::as_str) == Some(host.tag())
         );
         if configured || mine.is_some() {
-            match host.write_tls() {
-                Ok(true) => tracing::info!("updated the OVN TLS copy"),
+            match orbivisor_api::ensure_ovn_tls(&self.cluster, host, self.node) {
+                Ok(true) => tracing::info!("updated the OVN TLS"),
                 Ok(false) => {}
-                Err(e) => errors.push(format!("cannot copy the node TLS: {e}")),
+                Err(e) => errors.push(format!("cannot write the OVN TLS: {e}")),
             }
         }
 
@@ -1039,7 +1039,37 @@ mod tests {
         me.id = node;
         me.status.features = vec![SDN.into()];
         cluster.create(&me).await.unwrap();
+        let ca = orbivisor_peer::pki::ClusterCa::generate("test").unwrap();
+        let info = Resource::new(
+            "test",
+            orbivisor_types::cluster::ClusterSpec {
+                ca_cert_pem: ca.cert_pem,
+                ca_key_pem: ca.key_pem,
+            },
+        );
+        cluster.create(&info).await.unwrap();
         (dir, Arc::new(cluster))
+    }
+
+    /// 클러스터 CA가 서명한 이 노드의 TLS(`{pki}`)
+    fn node_tls(cluster: &Cluster) -> orbivisor_peer::pki::NodeTls {
+        let info = cluster
+            .list::<orbivisor_types::cluster::ClusterSpec>()
+            .unwrap()
+            .1
+            .remove(0);
+        let ca = orbivisor_peer::pki::ClusterCa {
+            cert_pem: info.spec.ca_cert_pem,
+            key_pem: info.spec.ca_key_pem,
+        };
+        let (key_pem, csr) = orbivisor_peer::pki::node_key_and_csr().unwrap();
+        orbivisor_peer::pki::NodeTls {
+            cert_pem: ca
+                .sign_node(&csr, cluster.id().0, &["10.0.0.1".into()])
+                .unwrap(),
+            ca_pem: ca.cert_pem,
+            key_pem,
+        }
     }
 
     async fn setup(missing: bool) -> Setup {
@@ -1057,10 +1087,8 @@ mod tests {
             ovs_system_id: root.join("system-id.conf"),
             ovs_sysconfig: root.join("sysconfig-openvswitch"),
         };
-        std::fs::create_dir_all(&paths.pki).unwrap();
-        for f in ["ca.crt", "node.crt", "node.key"] {
-            std::fs::write(paths.pki.join(f), f).unwrap();
-        }
+        std::fs::create_dir_all(&root).unwrap();
+        node_tls(&cluster).save(&paths.pki).unwrap();
         let runner = Arc::new(Runner {
             fake: FakeRunner::new(),
             missing,
@@ -1193,6 +1221,11 @@ mod tests {
             "ovsdb-client --timeout=10 transact",
             CmdOutput::ok(r#"[{"rows":[]},{"rows":[]}]"#),
         );
+        // 계획 79 앞의 판이 둔 노드 TLS 사본(노드 신원 키) — 에이전트가 OVN 전용 TLS로 바꾼다.
+        let pki = orbivisor_peer::pki::NodeTls::load(&s.root.join("pki"))
+            .unwrap()
+            .unwrap();
+        pki.save(&s.root.join("etc")).unwrap();
         s.agent.tick().await;
 
         let report = s.agent.report.get().unwrap();
@@ -1227,10 +1260,12 @@ mod tests {
         let northd =
             std::fs::read_to_string(s.root.join("systemd/orbivisor-ovn-northd.service")).unwrap();
         assert!(northd.contains("--ovnnb-db=ssl:10.0.0.1:6641,ssl:10.0.0.2:6641 "));
-        assert_eq!(
-            std::fs::read_to_string(s.root.join("etc/node.key")).unwrap(),
-            "node.key"
-        );
+        // `{etc}`에는 노드 신원 키가 아니라 OVN 전용 TLS(peer가 받지 않는다)
+        let ovn = orbivisor_peer::pki::NodeTls::load(&s.root.join("etc"))
+            .unwrap()
+            .unwrap();
+        assert_ne!(ovn.key_pem, pki.key_pem);
+        assert!(orbivisor_peer::pki::ovn_tls_fits(&ovn, &pki, node));
 
         // 이 노드에서 중앙 Task가 돌면 단위를 건드리지 않는다.
         let sdn = s.cluster.get_by_name::<SdnSpec>(SDN_NAME).unwrap().unwrap();
@@ -1251,6 +1286,11 @@ mod tests {
             !after.iter().any(|c| c.starts_with("systemctl")),
             "{after:?}"
         );
+        // 쓸 만한 OVN TLS는 다시 받지 않는다.
+        let again = orbivisor_peer::pki::NodeTls::load(&s.root.join("etc"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.key_pem, ovn.key_pem);
     }
 
     /// 이 클러스터의 chassis가 아닌 노드: 맞추지 않고 `missing`

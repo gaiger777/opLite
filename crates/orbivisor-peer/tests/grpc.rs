@@ -476,6 +476,13 @@ async fn strangers_and_non_members_are_refused() {
         key_pem: api_key,
     });
     assert!(api.ping(nodes[0].id(), &nodes[0].addr, WAIT).await.is_err());
+    // 멤버의 OVN 전용 인증서(CN은 노드 id, OU orbivisor-ovn — RHEL에서 OVS 사용자가 읽는다)로도 피어가 되지 못한다.
+    let ovn = orbivisor_peer::pki::ovn_tls(&ca, &member, nodes[0].id().0).unwrap();
+    let err = Peers::new(&ovn)
+        .ping(nodes[0].id(), &nodes[0].addr, WAIT)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::Unauthenticated, "{err}");
 }
 
 /// 시험이 실패해도 따로 만든 실행기를 끝낸다(async 문맥에서 그냥 놓으면 panic한다).

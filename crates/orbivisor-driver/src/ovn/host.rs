@@ -69,6 +69,23 @@ const ERROR_LINES: usize = 5;
 const CTL_TIMEOUT: &str = "5";
 /// 스키마 변환(`ovsdb-client convert`)의 시간 한도
 const CONVERT_TIMEOUT: Duration = Duration::from_secs(120);
+/// RHEL 계열 OVS 꾸러미의 사용자·그룹 이름(OVN 전용 TLS를 이 그룹에만 연다)
+pub const OVS_GROUP: &str = "openvswitch";
+
+/// OVN 전용 TLS 파일의 내용(클러스터 CA, OVN 전용 인증서와 키 — `orbivisor_peer::pki::ovn_tls`). 키는 Debug에 내지 않는다.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TlsFiles {
+    pub ca_pem: String,
+    pub cert_pem: String,
+    pub key_pem: String,
+}
+
+impl std::fmt::Debug for TlsFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TlsFiles").finish_non_exhaustive()
+    }
+}
+
 /// 배포판 단위 중 Orbivisor가 끈 것의 기록(`{etc}/distro-units`, 줄마다 단위 이름)
 const DISTRO_UNITS_FILE: &str = "distro-units";
 
@@ -103,7 +120,7 @@ impl From<DriverError> for OvnError {
 /// OVN 파일이 있는 자리들
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OvnPaths {
-    /// 노드 TLS 사본과 배포판 단위 기록(`/etc/orbivisor/ovn`, 0700)
+    /// OVN 전용 TLS(노드 신원 키가 아니다 — 계획 79 리뷰 1)와 배포판 단위 기록(`/etc/orbivisor/ovn`, 0700)
     pub etc: PathBuf,
     /// 중앙 DB(`/var/lib/orbivisor/ovn/{nb,sb}.db`)
     pub var_lib: PathBuf,
@@ -203,6 +220,8 @@ pub struct OvnOptions {
     pub any_os: bool,
     /// 노드의 배포판 계열(꾸러미 관리자·배포판 단위 이름). opld는 `/etc/os-release`로 정한다.
     pub distro: Distro,
+    /// RHEL 계열에서 OVN 전용 TLS를 읽게 하는 그룹(`openvswitch` 고정 — 시험만 바꾼다). OVS가 다른 그룹으로 돌면 거절한다.
+    pub ovs_group: String,
 }
 
 impl Default for OvnOptions {
@@ -215,6 +234,7 @@ impl Default for OvnOptions {
             wait_limit: Duration::from_secs(60),
             any_os: false,
             distro: Distro::Debian,
+            ovs_group: OVS_GROUP.into(),
         }
     }
 }
@@ -653,21 +673,40 @@ impl OvnHost {
             .collect())
     }
 
-    /// 노드 TLS(`{pki}/{ca.crt,node.crt,node.key}`)를 `{etc}`에 0600으로 베낀다(디렉터리 0700). RHEL 계열은 배포판
-    /// ovn-controller가 OVS 사용자(`--user`)로 돌아 이 파일을 읽어야 하므로 그 그룹([`Self::tls_group`])에 0640(디렉터리
-    /// 0750)이다. 내용·모드·그룹이 같으면 쓰지 않고 `false`다(인증서를 다시 서명했거나 권한을 고쳤으면 바뀐다).
-    pub fn write_tls(&self) -> Result<bool, OvnError> {
+    /// `{etc}`의 OVN TLS(`ca.crt`·`node.crt`·`node.key`). 하나라도 없으면 None. 계획 79 앞의 판은 여기에 노드 TLS
+    /// 사본(노드 신원 키)을 두었다 — 부르는 쪽이 OVN 전용인지 보고 바꾼다.
+    pub fn read_tls(&self) -> Result<Option<TlsFiles>, OvnError> {
+        let read = |path: PathBuf| read_optional(&path);
+        let (Some(ca_pem), Some(cert_pem), Some(key_pem)) = (
+            read(self.paths.tls_ca())?,
+            read(self.paths.tls_cert())?,
+            read(self.paths.tls_key())?,
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(TlsFiles {
+            ca_pem,
+            cert_pem,
+            key_pem,
+        }))
+    }
+
+    /// OVN 전용 TLS(`tls`)를 `{etc}`의 `ca.crt`·`node.crt`·`node.key`에 0600으로 쓴다(디렉터리 0700). 파일 이름은 앞
+    /// 판과 같다(단위·`ovs-vsctl set-ssl`이 그대로이고 OVS·OVSDB는 바뀐 파일을 다시 읽는다). RHEL 계열은 배포판
+    /// ovn-controller가 OVS 사용자(`--user`)로 돌아 이 파일을 읽어야 하므로 [`OVS_GROUP`]([`Self::tls_group`])에 0640
+    /// (디렉터리 0750)이다 — 그래서 노드 신원 키가 아니라 peer가 받지 않는 OVN 전용 키다. 내용·모드·그룹이 같으면 쓰지
+    /// 않고 `false`다.
+    pub fn write_tls(&self, tls: &TlsFiles) -> Result<bool, OvnError> {
         let group = self.etc_dir()?;
         let mode = if group.is_some() { 0o640 } else { 0o600 };
         let mut changed = false;
-        for (from, to) in [
-            ("ca.crt", self.paths.tls_ca()),
-            ("node.crt", self.paths.tls_cert()),
-            ("node.key", self.paths.tls_key()),
+        // 파일마다 바꾸므로 OVS가 그 사이에 읽으면 짝이 맞지 않는 키·인증서를 한 번 볼 수 있다 — 다음 읽기에서 맞는다.
+        for (content, to) in [
+            (&tls.ca_pem, self.paths.tls_ca()),
+            (&tls.cert_pem, self.paths.tls_cert()),
+            (&tls.key_pem, self.paths.tls_key()),
         ] {
-            let src = self.paths.pki.join(from);
-            let content = std::fs::read(&src).map_err(|e| io_at(&src, e))?;
-            changed |= write_file(&to, &content, mode)?;
+            changed |= write_file(&to, content.as_bytes(), mode)?;
             changed |= set_group(&to, group)?;
         }
         Ok(changed)
@@ -681,17 +720,26 @@ impl OvnHost {
         Ok(group)
     }
 
-    /// 노드 TLS 사본을 읽을 그룹: RHEL 계열은 OVS 사용자의 그룹(`ovs_sysconfig`의 `OVS_USER_ID`, 없으면
-    /// `openvswitch` — [`ovs_group`]), Debian은 None(ovn-controller가 root로 돈다)
+    /// OVN 전용 TLS를 읽을 그룹: RHEL 계열은 [`OVS_GROUP`](`OvnOptions::ovs_group`), Debian은 None(ovn-controller가
+    /// root로 돈다). OVS가 다른 그룹으로 돌면(`ovs_sysconfig`의 `OVS_USER_ID` — [`ovs_group`]) 거절한다: DPDK 꾸러미의
+    /// `openvswitch:hugetlbfs`처럼 다른 서비스·사용자와 함께 쓰는 그룹에 키를 열지 않는다.
     pub fn tls_group(&self) -> Result<Option<u32>, OvnError> {
         if self.options.distro != Distro::Rhel {
             return Ok(None);
         }
+        let want = &self.options.ovs_group;
         let name = ovs_group(read_optional(&self.paths.ovs_sysconfig)?.as_deref());
-        gid_of(&name).map(Some).ok_or_else(|| {
-            OvnError::Command(format!(
-                "group {name:?} (the Open vSwitch user group from {}) does not exist",
+        if name != *want {
+            return Err(OvnError::Command(format!(
+                "Open vSwitch runs as group {name:?} (OVS_USER_ID in {}); Orbivisor gives the OVN TLS key only to \
+                 the group {want:?}, not to a group other services may share — set OVS_USER_ID=\"{want}:{want}\" \
+                 and restart openvswitch",
                 self.paths.ovs_sysconfig.display()
+            )));
+        }
+        gid_of(want).map(Some).ok_or_else(|| {
+            OvnError::Command(format!(
+                "group {want:?} (the Open vSwitch group) does not exist"
             ))
         })
     }

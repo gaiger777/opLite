@@ -106,10 +106,6 @@ impl Host {
             ovs_system_id: root.join("etc/openvswitch/system-id.conf"),
             ovs_sysconfig: root.join("etc/sysconfig/openvswitch"),
         };
-        std::fs::create_dir_all(&paths.pki).unwrap();
-        for f in ["ca.crt", "node.crt", "node.key"] {
-            std::fs::write(paths.pki.join(f), f).unwrap();
-        }
         let options = OvnOptions {
             wait_step: Duration::from_millis(5),
             wait_limit,
@@ -215,6 +211,25 @@ impl Sdn {
         } else {
             Host::new()
         };
+        // 노드 TLS(`{pki}`)는 이 클러스터 CA가 서명한 진짜 것이다(OVN 전용 TLS를 거기서 낸다).
+        let info = env
+            .cluster
+            .list::<orbivisor_types::cluster::ClusterSpec>()
+            .unwrap()
+            .1
+            .remove(0);
+        let ca = orbivisor_peer::pki::ClusterCa {
+            cert_pem: info.spec.ca_cert_pem,
+            key_pem: info.spec.ca_key_pem,
+        };
+        let (key_pem, csr) = orbivisor_peer::pki::node_key_and_csr().unwrap();
+        orbivisor_peer::pki::NodeTls {
+            cert_pem: ca.sign_node(&csr, env.node, &["127.0.0.1".into()]).unwrap(),
+            ca_pem: ca.cert_pem,
+            key_pem,
+        }
+        .save(&host.root.join("pki"))
+        .unwrap();
         env.stop_runner().await;
         let ovn = host.host.clone();
         Box::pin(
@@ -423,10 +438,17 @@ async fn init_sets_up_the_first_central_and_chassis() {
         northd.contains("--ovnsb-db=ssl:127.0.0.1:6642 "),
         "{northd}"
     );
-    assert_eq!(
-        std::fs::read_to_string(h.root.join("etc/orbivisor/ovn/node.key")).unwrap(),
-        "node.key"
-    );
+    // `{etc}`에는 노드 신원 키가 아니라 OVN 전용 TLS가 있다(peer가 받지 않는다).
+    let node_tls = orbivisor_peer::pki::NodeTls::load(&h.root.join("pki"))
+        .unwrap()
+        .unwrap();
+    let ovn = orbivisor_peer::pki::NodeTls::load(&h.root.join("etc/orbivisor/ovn"))
+        .unwrap()
+        .unwrap();
+    assert_ne!(ovn.key_pem, node_tls.key_pem);
+    assert!(orbivisor_peer::pki::ovn_tls_fits(
+        &ovn, &node_tls, s.env.node
+    ));
     assert_eq!(
         h.calls_of("systemctl disable"),
         [

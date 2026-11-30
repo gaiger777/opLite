@@ -28,6 +28,12 @@ const NODE_DAYS: i64 = 824;
 /// API 인증서([`api_cert`])의 CN
 pub const API_CERT_CN: &str = "orbivisor-api";
 
+/// OVN 전용 인증서([`ovn_tls`])의 OU. CN은 노드 id(OVN SB RBAC가 chassis 이름과 맞춰 본다)이지만 이 OU가 있으면
+/// [`node_id_of`]가 None이라 노드 간 mTLS(peer)에 쓸 수 없다(계획 79 리뷰 1 — RHEL은 OVS 사용자가 이 키를 읽는다).
+pub const OVN_CERT_OU: &str = "orbivisor-ovn";
+/// OVN 전용 인증서가 이만큼(일) 안에 끝나면 새로 받는다.
+const OVN_RENEW_DAYS: i64 = 30;
+
 /// 데이터 디렉터리 아래 노드 TLS 자료를 두는 디렉터리
 pub const PKI_DIR: &str = "pki";
 const CA_FILE: &str = "ca.crt";
@@ -90,6 +96,22 @@ impl ClusterCa {
         self.sign(
             csr_pem,
             &node.to_string(),
+            None,
+            sans,
+            vec![
+                ExtendedKeyUsagePurpose::ServerAuth,
+                ExtendedKeyUsagePurpose::ClientAuth,
+            ],
+        )
+    }
+
+    /// OVN 전용 CSR에 서명한다: CN은 노드 id, OU는 [`OVN_CERT_OU`](peer가 받지 않는다), 서버·클라이언트 인증(중앙
+    /// OVSDB가 서버, ovn-controller·Raft가 클라이언트)
+    pub fn sign_ovn(&self, csr_pem: &str, node: Uuid, sans: &[String]) -> Result<String, PkiError> {
+        self.sign(
+            csr_pem,
+            &node.to_string(),
+            Some(OVN_CERT_OU),
             sans,
             vec![
                 ExtendedKeyUsagePurpose::ServerAuth,
@@ -104,6 +126,7 @@ impl ClusterCa {
         self.sign(
             csr_pem,
             API_CERT_CN,
+            None,
             sans,
             vec![ExtendedKeyUsagePurpose::ServerAuth],
         )
@@ -113,6 +136,7 @@ impl ClusterCa {
         &self,
         csr_pem: &str,
         common_name: &str,
+        unit: Option<&str>,
         sans: &[String],
         extended_key_usages: Vec<ExtendedKeyUsagePurpose>,
     ) -> Result<String, PkiError> {
@@ -121,6 +145,11 @@ impl ClusterCa {
         params
             .distinguished_name
             .push(DnType::CommonName, common_name);
+        if let Some(unit) = unit {
+            params
+                .distinguished_name
+                .push(DnType::OrganizationalUnitName, unit);
+        }
         // QEMU 8.2(GnuTLS)는 키 용도가 critical이면 마이그레이션 TLS에 keyEncipherment도 요구한다.
         params.key_usages = vec![
             KeyUsagePurpose::DigitalSignature,
@@ -248,11 +277,63 @@ pub fn api_cert(
     Ok((ca.sign_api(&csr, &names)?, key_pem))
 }
 
-/// 노드 인증서(DER)의 CN에 담긴 노드 id
+/// 노드 인증서(DER)의 CN에 담긴 노드 id. OVN 전용 인증서(OU [`OVN_CERT_OU`])는 CN이 노드 id여도 None이다.
 pub fn node_id_of(cert_der: &[u8]) -> Option<Uuid> {
     let (_, cert) = x509_parser::parse_x509_certificate(cert_der).ok()?;
+    if cert
+        .subject()
+        .iter_organizational_unit()
+        .any(|ou| ou.as_str().ok() == Some(OVN_CERT_OU))
+    {
+        return None;
+    }
     let cn = cert.subject().iter_common_name().next()?;
     Uuid::try_parse(cn.as_str().ok()?).ok()
+}
+
+/// 새 OVN 전용 TLS(새 키, CN 노드 id, OU [`OVN_CERT_OU`], 이름은 노드 인증서와 같다 — Orbivisor의 OVSDB 클라이언트가
+/// 중앙의 이름을 본다). OVS 사용자가 읽어도 노드로 가장할 수 없다([`node_id_of`]).
+pub fn ovn_tls(ca: &ClusterCa, node_tls: &NodeTls, node: Uuid) -> Result<NodeTls, PkiError> {
+    let (key_pem, csr) = node_key_and_csr()?;
+    Ok(NodeTls {
+        ca_pem: node_tls.ca_pem.clone(),
+        cert_pem: ca.sign_ovn(&csr, node, &cert_names(&node_tls.cert_pem)?)?,
+        key_pem,
+    })
+}
+
+/// `have`가 이 노드의 쓸 만한 OVN 전용 TLS인지: CA가 노드 TLS의 CA와 같고, 인증서가 그 CA가 낸 OVN 전용(OU)이며 CN이
+/// `node`, 이름이 노드 인증서와 같고, [`OVN_RENEW_DAYS`]일 넘게 남았고, 키가 맞는다. 아니면(옛 판이 둔 노드 인증서
+/// 사본·CA 바뀜·이름 더함·곧 끝남) 새로 받는다.
+pub fn ovn_tls_fits(have: &NodeTls, node_tls: &NodeTls, node: Uuid) -> bool {
+    let fits = || -> Option<bool> {
+        if have.ca_pem != node_tls.ca_pem {
+            return Some(false);
+        }
+        let der = first_cert(&have.cert_pem).ok()?;
+        let (_, cert) = x509_parser::parse_x509_certificate(&der).ok()?;
+        let ca_der = first_cert(&have.ca_pem).ok()?;
+        let (_, ca) = x509_parser::parse_x509_certificate(&ca_der).ok()?;
+        let ovn = cert
+            .subject()
+            .iter_organizational_unit()
+            .any(|ou| ou.as_str().ok() == Some(OVN_CERT_OU));
+        let cn = cert.subject().iter_common_name().next()?.as_str().ok()?;
+        let left = cert.validity().not_after.timestamp()
+            - time::OffsetDateTime::now_utc().unix_timestamp();
+        let mut want = cert_names(&node_tls.cert_pem).ok()?;
+        let mut names = cert_names(&have.cert_pem).ok()?;
+        want.sort();
+        names.sort();
+        Some(
+            ovn && cn == node.to_string()
+                && cert.issuer() == ca.subject()
+                && left > OVN_RENEW_DAYS * 86400
+                && names == want
+                && crate::tls::check_pair(&have.cert_pem, &have.key_pem).is_ok(),
+        )
+    };
+    fits().unwrap_or(false)
 }
 
 /// 노드가 디스크에 두는 TLS 자료: 클러스터 CA 인증서, 자기 인증서와 키
@@ -399,6 +480,64 @@ mod tests {
         let pem = any.self_signed(&key).unwrap().pem();
         assert!(allows_key_encipherment(&pem).unwrap());
         assert!(allows_key_encipherment("not a cert").is_err());
+    }
+
+    /// OVN 전용 인증서: CN은 노드 id지만 peer가 노드로 보지 않는다. 노드 인증서 사본·다른 CA·다른 노드·맞지 않는 키·
+    /// 이름이 달라진 것은 맞지 않아 새로 받는다.
+    #[test]
+    fn ovn_cert_names_the_node_but_is_not_a_peer() {
+        let ca = ClusterCa::generate("prod").unwrap();
+        let node = Uuid::now_v7();
+        let (key_pem, csr) = node_key_and_csr().unwrap();
+        let node_tls = NodeTls {
+            ca_pem: ca.cert_pem.clone(),
+            cert_pem: ca
+                .sign_node(&csr, node, &["node-a".into(), "10.0.0.5".into()])
+                .unwrap(),
+            key_pem,
+        };
+        let ovn = ovn_tls(&ca, &node_tls, node).unwrap();
+        assert_ne!(ovn.key_pem, node_tls.key_pem);
+        let der = first_cert(&ovn.cert_pem).unwrap();
+        assert_eq!(node_id_of(&der), None);
+        let (_, cert) = x509_parser::parse_x509_certificate(&der).unwrap();
+        let cn = cert.subject().iter_common_name().next().unwrap();
+        assert_eq!(cn.as_str().unwrap(), node.to_string());
+        assert_eq!(cert_names(&ovn.cert_pem).unwrap(), ["node-a", "10.0.0.5"]);
+        let eku = cert.extended_key_usage().unwrap().unwrap().value;
+        assert!(eku.server_auth && eku.client_auth);
+
+        assert!(ovn_tls_fits(&ovn, &node_tls, node));
+        // 옛 판이 둔 노드 인증서 사본
+        assert!(!ovn_tls_fits(&node_tls, &node_tls, node));
+        assert!(!ovn_tls_fits(&ovn, &node_tls, Uuid::now_v7()));
+        let other = ClusterCa::generate("other").unwrap();
+        let foreign = NodeTls {
+            ca_pem: ca.cert_pem.clone(),
+            ..ovn_tls(&other, &node_tls, node).unwrap()
+        };
+        assert!(!ovn_tls_fits(&foreign, &node_tls, node));
+        let wrong_key = NodeTls {
+            key_pem: node_tls.key_pem.clone(),
+            ..ovn.clone()
+        };
+        assert!(!ovn_tls_fits(&wrong_key, &node_tls, node));
+        let renamed = NodeTls {
+            cert_pem: ca
+                .sign_node(
+                    &csr_for_key(&node_tls.key_pem).unwrap(),
+                    node,
+                    &["node-a".into(), "10.0.0.5".into(), "10.0.0.6".into()],
+                )
+                .unwrap(),
+            ..node_tls.clone()
+        };
+        assert!(!ovn_tls_fits(&ovn, &renamed, node));
+        let garbage = NodeTls {
+            cert_pem: "not a cert".into(),
+            ..ovn.clone()
+        };
+        assert!(!ovn_tls_fits(&garbage, &node_tls, node));
     }
 
     #[test]
