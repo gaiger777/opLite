@@ -208,7 +208,7 @@ function NodeCard({
             >
               <span className="sr-only">{t("home.nodeDetails", { node: row.node })}</span>
               {!expanded && (
-                <span aria-hidden className="flex gap-2 text-muted-foreground">
+                <span aria-hidden className="flex gap-2 whitespace-nowrap text-muted-foreground">
                   <span>
                     {t("home.cpu")}{" "}
                     <b className="font-semibold text-foreground">{nowOf(trend?.cpu, pctText)}</b>
