@@ -1,9 +1,10 @@
-import { X } from "lucide-react";
-import { useState } from "react";
+import { Info, X } from "lucide-react";
+import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { InfoButton } from "@/components/InfoButton";
+import { TabsSlotContext } from "@/layout/PageTabs";
 import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
 
 /** 화면 소개를 접었는지(사용자별 — 한 브라우저를 여럿이 써도 남의 것이 넘어가지 않게) */
@@ -25,8 +26,8 @@ function useIntroClosed(help: string | undefined) {
 }
 
 /**
- * 화면 머리: 제목(h1, 22px — 계획 80)과 오른쪽 동작 한 줄, 밑에 짧은 설명. 영역 탭·이동 경로는 셸이 그리므로 화면은
- * 이것만 둔다(설계 §6·§8.2 5). `help`(화면 이름)를 주면 제목 옆 ⓘ가 "이 화면은?" 도움말(`helpInfo.<help>.page`)을
+ * 화면 머리: 제목(h1, 22px — 계획 80)과 오른쪽 동작 한 줄, 밑에 짧은 설명, 그 아래 화면 안 탭(셸이 이 자리에 그린다 —
+ * 리뷰 1 중요 1). 이동 경로는 셸이 그리므로 화면은 이것만 둔다(설계 §6·§8.2 5). `help`(화면 이름)를 주면 제목 옆 ⓘ가 "이 화면은?" 도움말(`helpInfo.<help>.page`)을
  * 열고, `intro`는 처음에 펼친 소개 한 단락이다 — 접으면 기억한다(계획 77-4).
  */
 export function PageHeader({
@@ -48,6 +49,9 @@ export function PageHeader({
 }) {
   const { t } = useTranslation();
   const [closed, close] = useIntroClosed(help);
+  const tabsSlot = useContext(TabsSlotContext);
+  // 부제가 있으면 소개 띠는 두지 않는다(같은 말을 두 번 — 리뷰 1 중요 1). 소개는 제목 옆 ⓘ에 남는다.
+  const band = intro && !closed && !description;
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -70,18 +74,22 @@ export function PageHeader({
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {description && <p className="text-[13.5px] text-muted-foreground">{description}</p>}
-      {intro && !closed && (
+      {/* 화면 안 탭 자리: 제목·설명 아래(셸이 채운다, 없으면 비어 숨는다) */}
+      <div ref={tabsSlot} className="mt-2 empty:hidden" />
+      {band && (
+        // 중립 회색 한 줄(브랜드 파랑과 다투지 않게 — 리뷰 1 중요 1). 접으면 기억한다.
         <div
           data-page-intro
-          className="mt-1 flex items-start gap-2 rounded-md border border-info/30 bg-info-soft px-3 py-2 text-sm text-info-fg"
+          className="mt-1 flex items-start gap-2 rounded-md bg-muted/70 px-3 py-2 text-[13px] text-muted-foreground"
         >
+          <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <p className="min-w-0 flex-1">{intro}</p>
           {help && (
             <button
               type="button"
               aria-label={t("help.closeIntro")}
               onClick={close}
-              className="-m-1 rounded p-1 outline-none hover:bg-info/10 focus-visible:ring-2 focus-visible:ring-ring"
+              className="-m-1 rounded p-1 outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X aria-hidden className="size-3.5" />
             </button>

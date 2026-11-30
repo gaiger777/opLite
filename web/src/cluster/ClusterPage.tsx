@@ -18,6 +18,7 @@ import { focusBack } from "@/components/focusBack";
 import { FormDialog } from "@/components/FormDialog";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { StatusChip } from "@/components/StatusChip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -143,9 +144,9 @@ export function ClusterPage() {
               id: "state",
               header: t("common.state"),
               cell: (m) => (
-                <Badge variant={m.online ? "default" : "destructive"}>
+                <StatusChip tone={m.online ? "success" : "danger"}>
                   {t(m.online ? "dashboard.nodeOnline" : "dashboard.nodeOffline")}
-                </Badge>
+                </StatusChip>
               ),
             },
             {

@@ -322,7 +322,7 @@ it("opens the cluster map lazily under Overview and keeps [ inside the map", asy
   // 노드 하나(레이블 없음) — 그림이 노드 블록을 그린다
   server.use(http.get(apiUrl("/nodes"), () => HttpResponse.json({ revision: 1, items: [NODE] })));
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Map" }, { timeout: 3000 }),
+    await screen.findByRole("heading", { level: 1, name: "Infrastructure map" }, { timeout: 3000 }),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Overview menu" })).toHaveAttribute("data-current");
   const block = await screen.findByRole("button", { name: /^Node node-a, online/ });

@@ -24,7 +24,7 @@ import {
   OLD_OPEN_KEY,
   pageVisible,
 } from "@/layout/nav";
-import { PageTabs } from "@/layout/PageTabs";
+import { PageTabs, TabsSlotContext } from "@/layout/PageTabs";
 import { NavProgress } from "@/layout/RouteError";
 import { NotificationBell } from "@/layout/NotificationBell";
 import { TaskDrawer } from "@/tasks/TaskDrawer";
@@ -95,6 +95,8 @@ export function AppLayout() {
   const main = useRef<HTMLElement>(null);
   const [announce, setAnnounce] = useState("");
   const full = isFullWidth(pathname);
+  // 화면 머리가 알린 탭 자리(없으면 탭은 본문 위 제자리)
+  const [tabsSlot, setTabsSlot] = useState<HTMLElement | null>(null);
   // 숨긴 탭의 주소를 바로 열면(`/nodes` 등) 그 화면은 묻지 않는 목록을 끝없이 기다린다. 권한을 받은 뒤 안내로 바꾼다.
   const ready = usePermissionsReady();
   const hit = navOf(pathname);
@@ -207,20 +209,22 @@ export function AppLayout() {
           className="flex min-w-0 flex-1 flex-col gap-(--gap) p-4 pb-24 outline-none md:p-6 lg:px-7"
         >
           <OfflineBanner />
-          {!full && <PageTabs />}
-          <div className="min-w-0">
-            {denied ? (
-              <div className="flex flex-col gap-4">
-                <PageHeader title={t((hit.page ?? hit.item).key)} />
-                <EmptyState icon={ShieldOff} title={t("nav.noAccess")} />
-              </div>
-            ) : (
-              // 처음 설정 도우미가 연 만들기 대화상자(`?setup=`)의 마법사 모드(계획 80-8)
-              <SetupModeProvider>
-                <Outlet />
-              </SetupModeProvider>
-            )}
-          </div>
+          {!full && <PageTabs into={tabsSlot} />}
+          <TabsSlotContext.Provider value={setTabsSlot}>
+            <div className="min-w-0">
+              {denied ? (
+                <div className="flex flex-col gap-4">
+                  <PageHeader title={t((hit.page ?? hit.item).key)} />
+                  <EmptyState icon={ShieldOff} title={t("nav.noAccess")} />
+                </div>
+              ) : (
+                // 처음 설정 도우미가 연 만들기 대화상자(`?setup=`)의 마법사 모드(계획 80-8)
+                <SetupModeProvider>
+                  <Outlet />
+                </SetupModeProvider>
+              )}
+            </div>
+          </TabsSlotContext.Provider>
         </main>
         {!full && <PhoneTabBar onMenu={() => setMenu(true)} />}
         <div aria-live="polite" className="sr-only">
