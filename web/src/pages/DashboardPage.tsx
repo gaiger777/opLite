@@ -24,7 +24,7 @@ import { ActiveAlertsWidget } from "@/dashboard/ActiveAlertsWidget";
 import { CapacityWidget } from "@/dashboard/CapacityWidget";
 import { ClusterChartsWidget } from "@/dashboard/ClusterChartsWidget";
 import { FavoritesWidget } from "@/dashboard/FavoritesWidget";
-import { FirstSteps } from "@/dashboard/FirstSteps";
+import { FirstSteps, useFirstStepsShown } from "@/dashboard/FirstSteps";
 import { Kpis } from "@/dashboard/Kpis";
 import {
   type HomeLayout,
@@ -98,20 +98,27 @@ function RecentTasksWidget() {
  * 처음 설정이 남았으면 홈 맨 위 한 줄(리뷰 1 중요 3 — 처음 로그인한 운영자는 홈에 떨어진다). 설정 화면에서 도우미를 숨겼으면
  * 보이지 않는다.
  */
-function SetupNudge() {
+function SetupNudge({ inline = false }: { inline?: boolean }) {
   const { t } = useTranslation();
   const { user } = usePrincipal();
   const write = usePermissions().can("write", "settings");
   const steps = useSetupSteps();
   if (!write || !steps || readUserPref(user, GUIDE_KEY) === "hidden") return null;
-  const left = steps.filter((s) => !s.done).length;
+  // 이 사용자가 할 수 없는 단계는 세지 않는다(늘 "남음"으로 남지 않게 — 리뷰 2 작음 9)
+  const mine = steps.filter((s) => s.allowed);
+  const left = mine.filter((s) => !s.done).length;
   if (left === 0) return null;
   return (
     <p
       data-setup-nudge
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card px-4 py-2.5 text-sm"
+      className={cn(
+        "flex flex-wrap items-center gap-x-3 gap-y-1 text-sm",
+        inline ? "border-t pt-3" : "rounded-lg border bg-card px-4 py-2.5",
+      )}
     >
-      <span className="min-w-0 flex-1">{t("home.setupNudge", { left, total: steps.length })}</span>
+      <span className="min-w-0 flex-1">
+        {t(inline ? "home.setupNudgeMore" : "home.setupNudge", { left, total: mine.length })}
+      </span>
       <Link
         to="/settings#setup-guide"
         className="font-medium text-brand-fg underline-offset-4 hover:underline"
@@ -120,6 +127,12 @@ function SetupNudge() {
       </Link>
     </p>
   );
+}
+
+/** 처음 설정 안내는 하나만: 새 클러스터(VM 없음)는 첫 걸음 카드 + 그 아래 남은 설정 한 줄, 아니면 남은 설정 한 줄 */
+function SetupArea() {
+  const first = useFirstStepsShown();
+  return first ? <FirstSteps footer={<SetupNudge inline />} /> : <SetupNudge />;
 }
 
 /** 홈 기간(사용자별로 기억) */
@@ -345,8 +358,7 @@ function Dashboard() {
         }
       />
       <SubscriptionBanner />
-      <SetupNudge />
-      <FirstSteps />
+      <SetupArea />
       {content}
       {visible.length === 0 && (
         <p className="text-sm text-muted-foreground">{t("home.nothingShown")}</p>

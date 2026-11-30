@@ -6307,6 +6307,7 @@
     "setupNudge": "{{left}} of {{total}} setup steps left.",
     "setupContinue": "Continue",
     "more": "Dashboard menu",
-    "setupAgain": "Show the setup guide again"
+    "setupAgain": "Show the setup guide again",
+    "setupNudgeMore": "Other setup (networks, backups, notifications): {{left}} of {{total}} steps left."
   }
 }

@@ -304,3 +304,20 @@ it("does not nag on the dashboard once the guide is hidden", async () => {
   await screen.findByRole("group", { name: "node-a" });
   expect(document.querySelector("[data-setup-nudge]")).toBeNull();
 });
+
+it("shows one setup area on a new cluster: the first steps with the rest of the setup below (review 2)", async () => {
+  home();
+  mockLists({ node: [NODE_A, NODE_B], vm: [] });
+  server.use(
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+  );
+  renderPage(<DashboardPage />);
+  const first = await waitFor(() => {
+    const el = document.querySelector("[data-first-steps]");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  // 남은 처음 설정은 첫 걸음 카드 안의 한 줄 — 따로 한 벌 더 뜨지 않는다
+  await waitFor(() => expect(document.querySelectorAll("[data-setup-nudge]")).toHaveLength(1));
+  expect(first.querySelector("[data-setup-nudge]")).toHaveTextContent(/^Other setup/);
+});

@@ -11,16 +11,28 @@ import { Button } from "@/components/ui/button";
  * 첫 걸음 카드(설계 §5.6): 1 스토리지 풀 만들기 → 2 ISO 올리기·이미지 받기 → 3 VM 만들기. 단계는 이미 받는 목록으로
  * 판정하고 저장하지 않는다. VM이 하나라도 생기면(마지막 단계를 마치면) 사라진다. viewer에게는 보이지 않는다.
  */
-export function FirstSteps() {
+/** 첫 걸음 카드가 보이는지(목록을 다 읽었고 VM을 만들 수 있으며 VM이 아직 없다) */
+export function useFirstStepsShown(): boolean {
+  const write = usePermissions().can("write", "vm");
+  const pools = useList("storage-pool");
+  const volumes = useList("volume");
+  const vms = useList("vm");
+  return write && !!pools.data && !!volumes.data && !!vms.data && vms.data.length === 0;
+}
+
+/**
+ * `footer`는 카드 아래 한 줄(대시보드가 남은 처음 설정을 여기 붙인다 — 새 클러스터에 안내가 두 벌 뜨지 않게, 리뷰 2 중요 2).
+ */
+export function FirstSteps({ footer }: { footer?: React.ReactNode }) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const pools = useList("storage-pool");
   const volumes = useList("volume");
   const vms = useList("vm");
   const id = useId();
-  const write = perms.can("write", "vm");
+  const shown = useFirstStepsShown();
   // 목록을 다 읽기 전에는 보이지 않는다(있는 클러스터에서 깜박이지 않게).
-  if (!write || !pools.data || !volumes.data || !vms.data || vms.data.length > 0) {
+  if (!shown || !pools.data || !volumes.data || !vms.data) {
     return null;
   }
   const steps = [
@@ -99,6 +111,7 @@ export function FirstSteps() {
           </li>
         ))}
       </ol>
+      {footer}
     </section>
   );
 }

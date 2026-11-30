@@ -6307,6 +6307,7 @@
     "setupNudge": "처음 설정 {{total}}단계 중 {{left}}단계가 남았습니다.",
     "setupContinue": "계속",
     "more": "대시보드 메뉴",
-    "setupAgain": "처음 설정 다시 보기"
+    "setupAgain": "처음 설정 다시 보기",
+    "setupNudgeMore": "그 밖의 처음 설정(네트워크·백업·알림 등) {{total}}단계 중 {{left}}단계가 남았습니다."
   }
 }
