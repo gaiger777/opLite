@@ -117,7 +117,7 @@ export function MigrationsPage() {
       <PageHeader
         id="migrations-title"
         title={t("nav.menu.migrate")}
-        intro={t("migrations.list.intro")}
+        intro={total > 0 ? t("migrations.list.intro") : undefined}
         actions={
           total > 0 && (
             <div className="flex flex-wrap gap-2">
