@@ -743,7 +743,7 @@ orbivisorctl pool set dr-bk --backup-lock-days 30 --confirm dr-bk
 orbivisorctl backup-store set dr-store --immutable-days 30 --confirm dr-store
 ```
 
-받는 쪽 정책은 사본을 **받은 때**부터 센다(만든 때가 더 늦지 않으면). prod가 원격 등록에 쓰는 DR 토큰은 위
+받는 쪽 정책은 사본을 **받은 때**(받기를 마친 시각)부터 센다(만든 때가 더 늦지 않으면). prod가 원격 등록에 쓰는 DR 토큰은 위
 [위협 모형](#위협-모형--무엇이-막고-무엇은-못-막나)대로 최소 권한(`storage.config`·`backup.lock`·admin 없음)으로 만든다.
 
 ### 의심 백업 탐지
@@ -888,8 +888,9 @@ Orbivisor 저장소 키에는 객체 읽기·쓰기·버전 없는 지우기와 
   담았을 수 있으면 의심 표시를 보고 손으로 지운다.
 - **`keys/`(escrow)는 되살리기만**(그 뒤에 더한 escrow를 지우지 않는다), **`owner.json`·`gc/`는 건드리지 않는다** — 주인은 지금의
   사실이라, 넘겨받은 뒤 되돌려도 옛 주인으로 돌아가 GC가 멈추지 않는다.
-- **멱등.** 지금 버전이 그 시점의 버전과 같은 버전이거나 내용(ETag)이 같거나 청크(키가 곧 내용의 해시)면 그대로 둔다. 실패 뒤 같은
-  시점으로 다시 하거나 확인 삼아 한 번 더 해도 다시 복사하지 않는다(COMPLIANCE 보존으로 공간이 겹겹이 묶이지 않는다).
+- **멱등.** 지금 버전이 그 시점의 버전과 같은 버전이거나 내용(ETag)이 같으면 그대로 둔다. 실패 뒤 같은 시점으로 다시 하거나 확인 삼아
+  한 번 더 해도 다시 복사하지 않는다(COMPLIANCE 보존으로 공간이 겹겹이 묶이지 않는다). 청크도 ETag로 본다 — 공격자가 같은 키에 암호문을
+  덮어쓴 청크(제자리 암호화)는 내용이 달라 되살린다. ETag가 MD5가 아닌 버킷(SSE-KMS·SSE-C)은 청크를 다시 복사할 뿐이다.
 
 ```bash
 # 0. 더 망가지지 않게: 키를 바꾸고(운영자 계정에서 새 키 → Orbivisor에) 백업 작업을 멈춘다
@@ -917,12 +918,16 @@ orbivisorctl backup job set nightly --enabled true
 - **조건.** admin(루트 `backup.lock` — 되돌리기는 잠금을 거두는 것과 같은 힘이라 미리 보기도 같다), S3 저장소(아니면 409
   `store_not_s3`), 버킷 버전 관리 `Enabled`(요청 때 다시 읽음 — 아니면 409 `store_not_versioned`), 이 클러스터가 주인(읽기 전용이면 409
   `store_read_only` — 넘겨받은 뒤 되돌림), 그 저장소를 쓰는 일이 없음(409 `store_busy`: 저장소 Task — GC·검증·scan·다른 되돌리기, 이
-  저장소의 백업을 만들거나 지우거나 복사하는 Task, 이 저장소로 옮기거나 복사하는 Task, 만드는 중·받는 중인 백업), `--before`는 지난 시각.
+  저장소의 백업을 만들거나 지우거나 복사하는 Task, 이 저장소로 옮기거나 복사하는 Task, 만드는 중·받는 중인 백업 — 미리 보기는 읽기만
+  하므로 보지 않는다), `--before`는 지난 시각. 되돌리기 둘을 함께 내면 서로를 바쁨으로 보아 뒤의 것이 409다.
 - **잠금.** 나열·고르기는 잠금 없이 하고, 적용할 때만 저장소의 쓰기 잠금을 쥔다(저장소 칩 "되돌리는 중" — `status.gc.purpose:
   recover`). 쥔 뒤 저장소를 쓰는 일을 다시 보고 있으면 Task가 실패한다. **적용하는 동안 그 저장소의 백업 커밋과 원격 받기는 멈춘다** —
-  백업 작업을 멈추고 한다.
+  백업 작업을 멈추고 한다. 나열하는 사이 GC가 쓸고 끝났거나(`sweep_epoch`가 오름) 검증이 청크를 `bad/`로 옮겼으면, 고른 결과가 낡아
+  (있다고 본 청크가 이미 없다) 적용하지 않고 "… while recover was listing it; recover again"으로 실패한다. 다시 하면 되고, 키가 아주 많은
+  저장소라 되풀이되면 그 저장소의 GC·검증 일정을 잠시 멈춘다.
 - **끝나면 Backup 리소스를 맞춘다.** 되살린 매니페스트마다 Backup이 없으면 만들고, `failed`였던 Backup은 매니페스트가 돌아왔으면 `ready`로
-  되살린다(잠금·의심·복제 기록 그대로 — `backups_revived`). 매니페스트가 없는 `ready` Backup(`backups_missing` — 미리 보기도 센다)은
+  되살린다(잠금·의심·복제 기록 그대로 — `backups_revived`, 지난 검증 결과는 공격 뒤 내용을 말하지 않으므로 비운다 — 다시 검증한다).
+  잠겨 `ready`로 남았던 Backup의 매니페스트가 돌아오면 남긴 오류 문구를 지운다. 매니페스트가 없는 `ready` Backup(`backups_missing` — 미리 보기도 센다)은
   잠기지 않았으면 `failed`("not in the store after recover to <시각>"), **잠겼으면 `failed`로 만들지 않고** `status.error`에 "missing from
   the store after recover to …"만 적는다(잠금이 그대로라 지우지 못한다 — 검증하고 더 앞이나 뒤의 시점으로 다시 되돌려 본다). 되살린
   매니페스트로 새로 만든 Backup에는 백업 작업(`job`)이 없어 보존 규칙이 지우지 않는다(손으로 지운다). 결과는 저장소 `status.last_recover`

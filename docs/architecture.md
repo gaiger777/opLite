@@ -57,7 +57,7 @@ CLI `orbivisorctl`이나 그 데몬이 내장한 웹 UI로 한다.
 | 하이퍼바이저 제어 | QEMU/QMP 직접 | QEMU(qm, Perl) | ESXi |
 | 노드 수 | 투표 멤버 3/5/7 + learner·관찰 노드, 300노드 시험 | corosync 한계(수십 노드) | 클러스터당 96호스트 |
 | HA | 리스 + watchdog·IPMI/Redfish 펜싱, 기본 복구 약 22초 | watchdog 펜싱, 보통 2분 안팎 | HA 에이전트·하트비트 데이터스토어 |
-| SDN | 브리지·VLAN·정적 VXLAN, nftables 보안 그룹, OVN SDN(논리 스위치·IPAM·DHCP 계획 65, 공급자 네트워크·분산 라우터·게이트웨이 HA·SNAT·유동 IP·DHCPv6·RA·OVN ACL 보안 그룹 계획 66, OVN 부하 분산·NIC QoS·단순 → SDN 옮기기·OVN 접근 잠금·SDN 경보·2.5D 토폴로지 계획 67) | SDN(EVPN 포함) | NSX(따로) |
+| SDN | 브리지·VLAN·정적 VXLAN, nftables 보안 그룹, OVN SDN(논리 스위치·IPAM·DHCP 계획 65, 공급자 네트워크·분산 라우터·게이트웨이 HA·SNAT·유동 IP·DHCPv6·RA·OVN ACL 보안 그룹 계획 66, OVN 부하 분산·NIC QoS·단순 → SDN 옮기기·OVN 접근 잠금·SDN 경보·토폴로지 계획 67 — 계획 78에서 세로 층 그림) | SDN(EVPN 포함) | NSX(따로) |
 | 선언형 운영 | YAML 매니페스트 `orbivisorctl apply·diff·plan·export`(서버가 계획, 적용 묶음·가지치기·드리프트), 같은 저장소의 Terraform/OpenTofu 공급자(레지스트리 게시 전), 리소스마다 설정 기록(누가·출처·사유)과 되돌리기·지운 것 살리기·한 시점으로 되돌리기, 클러스터가 조율하는 ACME API 인증서(계획 73) | 공식 Terraform 공급자 없음(커뮤니티), 노드마다 ACME, 설정 diff·되돌리기 없음 | 공식 Terraform 공급자(따로 판), PowerCLI·Ansible, VM 설정 되돌리기 없음, ACME 없음(VMCA) |
 | 백업 | 백업 풀(qcow2·증분 체인)과 백업 저장소(계획 68: 4 MiB 청크 중복 제거·노드 암호화·S3·검증·GC·라이브 복원·읽기 전용 붙이기), 랜섬웨어 대비(계획 78: 줄일 수 없는 백업 잠금, S3 객체 잠금 확인·시점 되돌리기, 의심 백업 탐지), 파일 단위 복원(계획 69: 일회용 도우미 VM, zip·tar.gz, 게스트 에이전트로 되돌려 쓰기), 따로 둘 서버 없음 | Proxmox Backup Server(따로) | VADP + 서드파티(Veeam 등) |
 
@@ -1559,11 +1559,12 @@ graph LR
   지금 임기의 120초 안 관찰만 쓴다. 게이트웨이 넘김은 엔진이 기억한 마지막 관찰과 같은 임기의 새 관찰을 견주는 이벤트(리더가 바뀌면 첫 관찰은
   견주지 않음). 게이트웨이 후보는 OvnSync와 같은 `orbivisor_types::sdn::gateway_candidates`. 권하는 묶음 `default_rules`가 `POST /alert-rules/sdn-defaults`
   (같은 이름은 그대로 — 웹 "SDN 경보 켜기"와 같은 이름).
-- **토폴로지**(`crates/orbivisor-api/src/topology.rs`, `web/src/topology/`, `web/src/components/iso/`): `GET /network-topology?folder=&live=`가 읽을 수 있는
+- **토폴로지**(`crates/orbivisor-api/src/topology.rs`, `web/src/topology/`): `GET /network-topology?folder=&live=`가 읽을 수 있는
   네트워크·라우터·LB·유동 IP·VM을 한 응답으로(감춘 것은 `hidden` 수, `live=true`면 NB `hosting`·SB `Service_Monitor`를 한 번). 웹은 순수
-  `layoutTopology`(결정적 층 배치 — 공급자 → 라우터 → 인터페이스 네트워크, 깊이 순 SVG)와 아이소메트릭 조각(`iso()` 투영, `IsoBlock`·`IsoSlab`·
-  `IsoPrism`·`IsoLink`, `useIsoViewport`)으로 그린다 — 조각은 계획 70의 2.5D 클러스터 보기가 그대로 쓴다. 네트워크 200·라우터 50·VM 2000
-  배치 13 ms, SVG 원소 약 11,400개.
+  `layoutVertical`(`topology/vertical.ts` — 세로 층 배치: 바깥 연결 → 라우터 → 네트워크 버스 → VM 카드, 직교 선, 네트워크마다 24대(한 열 8대)
+  넘으면 접음, 찾기·거르기 `filterGraph`, 밝히기 `related`, 화살표 이웃 `neighbor`)과 `VerticalScene`으로 그린다(계획 78 — 계획 67의
+  아이소 그림 `layoutTopology`를 바꿈, [설계](superpowers/specs/2026-11-30-vertical-topology-design.md)). 아이소 조각(`web/src/components/iso/`)은
+  계획 70의 2.5D 클러스터 보기가 쓴다.
 - **watch**: `WATCHABLE`에 `Router`·`FloatingIp`·`LoadBalancer`·`NetworkMigration`(폴더 거르기). 웹 `LiveProvider`는 이 종류의 사건에 목록을
   고치지 않고 그 화면의 질의를 1초 모아 다시 읽는다(보기는 서버가 OVN 상태를 덧붙인 모양이라).
 - **권한·할당량**: LB·옮기기는 네트워크 폴더의 객체(`network.config`, VIP·대상 네트워크의 `network.assign`, NIC 멤버·옮길 VM의 `vm.config`),
@@ -1715,7 +1716,7 @@ graph LR
   둔다. 알림 본문에 지도 경로(`/cluster/map?focus=port:<노드>/<포트>` — 웹훅 JSON은 `subject.map`)를 붙인다. 권하는 묶음 `link_default_rules`(`node-link-down` critical 30초, `bond-degraded` warning 60초)가
   `POST /alert-rules/link-defaults`이고 SDN 묶음과 같은 `create_default_rules`를 쓴다(같은 이름은 그대로). 조건 만들기·묶음은 기능
   `link-alerts`가 모든 노드에 있어야 한다.
-- **웹.** 홈(`web/src/pages/DashboardPage.tsx`)이 늦게 읽는 `dashboard/OperatorBoard`(지도·자세히 판·할당 표), 지도는 개요 › 인프라 지도와 같은
+- **웹.** 홈(`web/src/pages/DashboardPage.tsx`)이 늦게 읽는 `dashboard/OperatorBoard`(지도·자세히 팝업·할당 표), 지도는 큰 지도 `/cluster/map`과 같은
   `clusterMap/InfraMap`(`variant: home|page`)이고 네트워크 층(포트 줄·레일, `clusterMap/network.ts`·`netPaths.ts`·늦게 읽는 `netUi.tsx`)을
   더했다. `/capacity`가 409면 지난 홈이다.
 
@@ -2005,7 +2006,7 @@ APT 저장소는 trixie 아래 채널 `stable`, `testing`, `enterprise`(`packagi
   QoS 정확도는 50 Mbit/s 안팎의 veth·Geneve 측정이고 높은 속도·실제 NIC·물리 스위치의 DSCP 처리는 보지 않았다. 옮기기 `live`의 게스트 쪽
   (링크 다시 보기·DHCP 다시 묻기)은 게스트 없는 QEMU VM으로만 봤다(tap이 `br-int`로, `ovn-installed`, PID 그대로). `sdn_quorum_lost`는 순수
   시험 표로만 보았다(컨테이너 셋에서 중앙 둘을 죽이면 Orbivisor Raft도 정족수를 잃음). 단순 NIC tc는 orbivisord를 다시 띄워도 다시 맞추지 않는다
-  (커널이 tap과 함께 들고 있다고 보고 재부팅 흉내로는 확인하지 않음). 토폴로지의 SVG 원소 수(2000 VM에 약 11,400)는 설계 목표 5000을 넘는다.
+  (커널이 tap과 함께 들고 있다고 보고 재부팅 흉내로는 확인하지 않음). 토폴로지의 SVG 원소 수(계획 67 아이소 그림, 2000 VM에 약 11,400)는 설계 목표 5000을 넘었다 — 계획 78의 세로 그림은 접기가 기본이다.
 - **계획 68(백업 저장소)에서 확인하지 못한 것.** S3는 CI의 SeaweedFS와 가짜 S3로만 시험했다(AWS·Wasabi·Ceph RGW는 손 확인).
   아주 큰 저장소(청크 수억 개)의 GC 시간·메모리는 재지 않았다. 라이브 복원의 헬퍼·orbivisord·QEMU 죽음은 실제 QEMU에서는 S3 큰 디스크
   시험(`backup-s3`)과 드라이버 재연결 탐침으로, 나머지는 가짜 하이퍼바이저로 본다. fleece가 1초에 1 GiB보다 빨리 차는 경우는

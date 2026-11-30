@@ -12,7 +12,7 @@ Rust로 작성하는 온프레미스 가상화·클라우드 플랫폼 (Proxmox 
 |---|---|
 | 가상 머신 | 스냅샷·복제·예약 스냅샷, 설치 ISO와 cloud-init, 템플릿·링크드 클론·이미지 라이브러리, vTPM·Secure Boot·게스트 에이전트, 게스트 CPU 모델·플래그 숨기기, NUMA·전용 CPU 고정·hugepages, 무중단 유형 변경(CPU·메모리·디스크·NIC), 라이브 마이그레이션(로컬 디스크 포함) |
 | 스토리지 | 디렉터리, NFS, LVM-thin, ZFS, Ceph RBD(자동 구성 포함), 공유 LVM(iSCSI) |
-| 네트워크 | 브리지·VLAN, VXLAN 오버레이, VM 방화벽(보안 그룹), SDN(OVN 자동 설치, 논리 스위치·서브넷·IPAM·DHCP, 외부 네트워크·분산 라우터·게이트웨이 HA·SNAT·유동 IP·IPv6 RA/DHCPv6·SDN 보안 그룹, 부하 분산·NIC QoS·2.5D 토폴로지·단순 → SDN 옮기기·OVN 접근 잠금·SDN 경보) |
+| 네트워크 | 브리지·VLAN, VXLAN 오버레이, VM 방화벽(보안 그룹), SDN(OVN 자동 설치, 논리 스위치·서브넷·IPAM·DHCP, 외부 네트워크·분산 라우터·게이트웨이 HA·SNAT·유동 IP·IPv6 RA/DHCPv6·SDN 보안 그룹, 부하 분산·NIC QoS·세로 층 토폴로지·단순 → SDN 옮기기·OVN 접근 잠금·SDN 경보) |
 | 고가용성 | HA VM과 watchdog·전원 펜싱, 위트니스 노드, 배치 규칙·HA 정책, 상태 검사, 최적 배치, 로컬 디스크 복제 HA |
 | 클러스터 | 제어부 가용성, 헬스 체크·내장 VIP, 수백 노드 규모, 다중 링크, 노드 유지보수, 클러스터 CPU 기준(EVC), 지표 기록·대시보드·알림·Prometheus |
 | 백업·DR | 전체·증분 백업, 백업 작업, 백업 저장소(중복 제거·암호화·S3·검증·라이브 복원·읽기 전용 DR 붙이기), 파일 단위 복원(도우미 VM으로 찾아보기·zip·tar.gz·게스트로 되돌려 쓰기), 원격 클러스터·원격 복제, VMware 가져오기와 vCenter 일괄 이전(CBT 따뜻한 이전·전환·자동 되돌림)·OVA 내보내기 |
