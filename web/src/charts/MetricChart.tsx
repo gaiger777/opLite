@@ -49,17 +49,20 @@ export function MetricChart({
   range,
   query,
   height = CHART_HEIGHT,
+  title: titleProp,
 }: {
   spec: ChartSpec;
   series: Series | undefined;
   range: Range;
   query: { isError: boolean; error: unknown };
   height?: number;
+  /** 제목(없으면 `metrics.chart.<id>`) */
+  title?: string;
 }) {
   const { t, i18n } = useTranslation();
   const id = useId();
   const [table, setTable] = useState(false);
-  const title = t(`metrics.chart.${spec.id}`);
+  const title = titleProp ?? t(`metrics.chart.${spec.id}`);
   const times = useMemo(() => (series ? pointTimes(series, spec.fields) : []), [series, spec]);
   const lines = useMemo<ChartLine[]>(
     () =>

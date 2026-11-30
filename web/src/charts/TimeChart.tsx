@@ -58,7 +58,8 @@ function options(
     plugins: [tooltipPlugin(mains, unit)],
     scales: { y: { range: (_u, _min, max) => [0, max > 0 ? max * 1.1 : 1] } },
     axes: [
-      { ...axis, values: timeAxisValues(document.documentElement.lang || "en") },
+      // 눈금 사이 80px — 기본 50px이면 "오후 12:40"처럼 긴 시각 글이 넓은 차트에서 서로 겹친다.
+      { ...axis, space: 80, values: timeAxisValues(document.documentElement.lang || "en") },
       { ...axis, size: 72, values: (_u, splits) => splits.map((v) => formatValue(v, unit)) },
     ],
   };

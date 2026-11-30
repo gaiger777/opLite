@@ -172,6 +172,17 @@
       "cluster": "클러스터 링크",
       "management": "관리"
     },
-    "badgeMaintenance": "유지보수 {{count}}"
+    "badgeMaintenance": "유지보수 {{count}}",
+    "summary": {
+      "cpu": "할당 vCPU {{allocated}} / 스레드 {{total}}",
+      "ratio": "비율 ×{{times}}",
+      "cpuUse": "CPU 사용률",
+      "memoryUse": "메모리 사용",
+      "legend": "막대 보는 법",
+      "legendUsed": "사용",
+      "legendAllocated": "할당·프로비전",
+      "legendTotal": "전체",
+      "open": "클러스터 정보"
+    }
   }
 }

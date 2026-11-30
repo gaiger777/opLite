@@ -1,9 +1,13 @@
-// 자세히 판(계획 75 §4.1): 고른 것 없음 → 클러스터 요약, 노드 → 네 칸, 포트 → 그 노드의 네트워크 칸 + 포트 강조, VM → 지금
-// `VmPeek` + "이 VM의 경로", 레일(운반자) → 그것을 쓰는 네트워크마다 노드와 상태. 넓은 화면은 지도 오른쪽 열, 좁은 화면은 서랍(`OperatorBoard`).
+// 자세히 판(계획 75 §4.1): 고른 것 없음 → 클러스터 정보(할당 막대 + CPU·메모리 사용 기록 차트, 스토리지 막대), 노드 → 네 칸, 포트 → 그 노드의 네트워크 칸 + 포트 강조, VM → 지금
+// `VmPeek` + "이 VM의 경로", 레일(운반자) → 그것을 쓰는 네트워크마다 노드와 상태. 가운데 대화상자, 휴대폰은 아래 서랍으로 연다(`OperatorBoard`).
 import { useQueries } from "@tanstack/react-query";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, call } from "@/api/client";
+import { MetricChart } from "@/charts/MetricChart";
+import { NODE_CHARTS, type Range, useClusterHistory } from "@/charts/metrics";
+import { RangePicker } from "@/charts/RangePicker";
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
@@ -11,10 +15,10 @@ import { Sheet } from "@/components/ui/sheet";
 import { NodeDetail } from "@/dashboard/NodeDetail";
 import { pickFault } from "@/dashboard/pick";
 import type { MapSelection } from "@/dashboard/selection";
-import { cpuText, cpuUseText, memoryText, storageText } from "@/dashboard/texts";
-import { UsageBar } from "@/dashboard/UsageBar";
+import { storageText } from "@/dashboard/texts";
+import { BarLegend, UsageBar } from "@/dashboard/UsageBar";
 import { errorMessage } from "@/i18n/errors";
-import { formatMib } from "@/lib/format";
+import { formatCapacity, formatMib } from "@/lib/format";
 import { useNodeTopology } from "@/numa/numa";
 import type { Capacity, NetRail, PhysicalTopology } from "@/physical/api";
 import { capacityRow } from "@/physical/capacity";
@@ -22,6 +26,10 @@ import { faultList } from "@/physical/chain";
 import { ForgetPort } from "@/physical/ForgetPort";
 import { vmPath } from "@/physical/vmPath";
 import { VmPeek } from "@/vms/VmPeek";
+
+/** 클러스터·노드 판의 사용 기록 차트(클러스터 부하 위젯과 같은 모양) */
+export const CPU_CHART = NODE_CHARTS[0]!;
+export const MEMORY_CHART = NODE_CHARTS[1]!;
 
 const RAIL_TONE = {
   up: "success",
@@ -49,6 +57,7 @@ function ClusterSummary({
   onSelect(s: MapSelection): void;
 }) {
   const { t } = useTranslation();
+  const [range, setRange] = useState<Range>("hour");
   const totals = capacity.totals;
   // 합계도 노드 한 행과 같은 셈(공유 스레드·할당·사용)
   const row = capacityRow({
@@ -70,23 +79,73 @@ function ClusterSummary({
   const broken = rails.filter((r) =>
     r.nodes.some((n) => n.state === "down" || n.state === "degraded"),
   );
+  const ratio = (x?: number) =>
+    x === undefined ? undefined : t("physical.summary.ratio", { times: x.toFixed(1) });
+  const cpuLine = [
+    t("physical.summary.cpu", { allocated: row.cpu.allocated ?? 0, total: row.cpu.total }),
+    ratio(row.cpuOvercommit),
+    row.cpuDedicated ? t("physical.bar.dedicated", row.cpuDedicated) : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const memoryLine = [
+    t("physical.bar.allocated", {
+      allocated: formatCapacity(row.memory.allocated ?? 0),
+      total: formatCapacity(row.memory.total),
+    }),
+    row.memory.used === undefined
+      ? undefined
+      : t("physical.bar.used", { used: formatCapacity(row.memory.used) }),
+    ratio(row.memoryOvercommit),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const history = useClusterHistory(range);
+  const left = [
+    ...(history.data?.unreachable ?? []).map((n) => t("metrics.nodeUnreachable", { node: n })),
+    ...(history.data?.unsupported ?? []).map((n) => t("metrics.nodeUnsupported", { node: n })),
+    ...(history.data?.skewed ?? []).map((n) => t("metrics.nodeSkewed", { node: n })),
+  ];
   return (
     <div className="flex flex-col gap-3">
-      <h2 className="text-base font-semibold">{t("physical.panel.cluster")}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
+        <h2 className="text-base font-semibold">{t("physical.panel.cluster")}</h2>
+        <RangePicker value={range} onChange={setRange} />
+      </div>
       <p className="text-xs text-muted-foreground">
         {t("physical.panel.clusterHint", { count: totals.nodes })}
       </p>
-      <UsageBar
-        label={t("physical.table.cpu")}
-        m={row.cpu}
-        text={cpuText(t, row.cpu, row.cpuOvercommit, row.cpuDedicated)}
-        note={cpuUseText(t, row.cpuUsePct)}
-      />
-      <UsageBar
-        label={t("physical.table.memory")}
-        m={row.memory}
-        text={memoryText(t, row.memory, row.memoryOvercommit)}
-      />
+      <BarLegend />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {/* CPU·메모리: 첫 줄 할당(막대·글), 그 아래 사용 기록(클러스터 부하와 같은 자료·차트) */}
+        <div className="flex min-w-0 flex-col gap-2">
+          <UsageBar label={t("physical.table.cpu")} m={row.cpu} text={cpuLine} />
+          <MetricChart
+            spec={CPU_CHART}
+            title={t("physical.summary.cpuUse")}
+            series={history.data}
+            range={range}
+            query={history}
+            height={120}
+          />
+        </div>
+        <div className="flex min-w-0 flex-col gap-2">
+          <UsageBar label={t("physical.table.memory")} m={row.memory} text={memoryLine} />
+          <MetricChart
+            spec={MEMORY_CHART}
+            title={t("physical.summary.memoryUse")}
+            series={history.data}
+            range={range}
+            query={history}
+            height={120}
+          />
+        </div>
+      </div>
+      {left.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t("metrics.leftOut", { nodes: left.join(", ") })}
+        </p>
+      )}
       <UsageBar label={t("physical.table.storage")} m={storage} text={storageText(t, storage)} />
       <section aria-label={t("physical.panel.faults")} className="flex flex-col gap-1">
         <h3 className="text-sm font-semibold">{t("physical.panel.faults")}</h3>
