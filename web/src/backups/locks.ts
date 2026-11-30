@@ -128,7 +128,7 @@ export type PolicyTarget = { kind: "pool" | "store"; name: string };
 
 /**
  * 대상 정책을 `days`일로 켜거나 늘리면 지금 곧바로 잠기는 `ready` 백업 수와 가장 늦게 끝나는 시각(계획 78 리뷰 1 웹 중요 1).
- * 정책 잠금은 만든 시각(받은 사본은 받은 시각 — 서버 `max(created_at, received_at)`)부터 센다.
+ * 정책 잠금은 만든 시각(받은 사본 — `origin`이 있음 — 은 받은 시각이 더 늦으면 그때, 서버 `effective_lock`과 같다)부터 센다.
  */
 export function policyImpact(
   backups: readonly Backup[],
@@ -146,7 +146,11 @@ export function policyImpact(
     if (!inTarget || b.status.phase !== "ready" || b.status.created_at == null) {
       continue;
     }
-    const until = Math.max(b.status.created_at, b.status.received_at ?? 0) + days * DAY;
+    const start =
+      b.spec.origin == null
+        ? b.status.created_at
+        : Math.max(b.status.created_at, b.status.received_at ?? 0);
+    const until = start + days * DAY;
     if (until > now) {
       count += 1;
       latest = Math.max(latest ?? 0, until);

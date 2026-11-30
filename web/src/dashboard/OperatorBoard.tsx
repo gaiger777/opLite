@@ -153,7 +153,13 @@ export default function OperatorBoard({
       physicalStale={physicalStale}
       maintenance={maintenance}
       onRetry={() => void physical.refetch()}
-      onSelect={select}
+      onSelect={(s) => {
+        // 고른 것이 사라져 "클러스터 보기"를 누르면 팝업을 닫지 않고 클러스터 정보로 간다(리뷰 2 웹 작음 4).
+        if (s === null) {
+          setClusterOpen(true);
+        }
+        select(s);
+      }}
     />
   ) : (
     waiting

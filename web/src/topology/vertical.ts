@@ -232,11 +232,18 @@ export function clip(text: string, px: number, size: number): string {
   if (textWidth(text, size) <= px) {
     return text;
   }
-  const chars = [...text];
-  while (chars.length > 0 && textWidth(`${chars.join("")}…`, size) > px) {
-    chars.pop();
+  // 앞에서부터 폭을 더해 가다 "…"까지 넘는 곳에서 자른다(한 번 훑기 — 리뷰 2, 글자마다 전체 폭을 다시 세지 않는다).
+  const room = px - textWidth("…", size);
+  let used = 0;
+  let out = "";
+  for (const ch of text) {
+    used += textWidth(ch, size);
+    if (used > room) {
+      break;
+    }
+    out += ch;
   }
-  return chars.length > 0 ? `${chars.join("")}…` : "";
+  return out ? `${out}…` : "";
 }
 
 /**
@@ -653,7 +660,7 @@ const powerGroup = (power: TopoVm["power"]): PowerGroup => {
 };
 
 /**
- * 찾기·거르기: 노드·상태는 VM만 거른다. 네트워크를 고르면 그 네트워크와 그 라우터·바깥만. 찾는 말이 있으면 맞는 VM과 그
+ * 찾기·거르기: 노드·상태는 VM만 거른다. 네트워크를 고르면 그 네트워크와 그 라우터(그것을 바깥으로 쓰는 라우터도)·바깥만. 찾는 말이 있으면 맞는 VM과 그
  * 네트워크, 맞는 네트워크(·라우터·LB의 네트워크)와 그 VM, 그리고 그 길(라우터 → 바깥)만 남긴다. 거르지 않으면 같은 객체.
  */
 export function filterGraph(graph: Topology, f: GraphFilter): Topology {
@@ -671,8 +678,12 @@ export function filterGraph(graph: Topology, f: GraphFilter): Topology {
     vms = vms.filter((v) => powerGroup(v.power) === f.power);
   }
   const keepWithPaths = (keep: Set<string>) => {
+    // 고른 네트워크를 바깥으로 쓰는 라우터도 남긴다(리뷰 2 웹 작음 7 — 공급자 네트워크로 걸러도 업링크한 라우터가 보인다).
     routers = routers
-      .filter((r) => r.interfaces.some((id) => keep.has(id)))
+      .filter(
+        (r) =>
+          r.interfaces.some((id) => keep.has(id)) || (!!r.external && keep.has(r.external.network)),
+      )
       .map((r) => ({ ...r, interfaces: r.interfaces.filter((id) => keep.has(id)) }));
     for (const r of routers) {
       if (r.external) {

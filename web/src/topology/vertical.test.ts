@@ -255,6 +255,10 @@ it("finds and filters VMs, networks and routers with their paths", () => {
   const lan = filterGraph(g, { network: LAN });
   expect(lan.networks.map((n) => n.name)).toEqual(["lan"]);
   expect(lan.routers).toEqual([]);
+  // 바깥(공급자) 네트워크를 고르면 그것을 업링크로 쓰는 라우터도 남는다(리뷰 2).
+  const ext = filterGraph(g, { network: EXT });
+  expect(ext.networks.map((n) => n.name)).toEqual(["ext"]);
+  expect(ext.routers.map((r) => [r.name, r.interfaces])).toEqual([["r1", []]]);
   expect(
     filterGraph(g, { node: "node-a" })
       .vms.map((v) => v.name)
@@ -269,6 +273,13 @@ it("clips text to a width with an ellipsis", () => {
   const long = clip("a-very-long-virtual-machine-name", 80, 12);
   expect(long.endsWith("…")).toBe(true);
   expect(textWidth(long, 12)).toBeLessThanOrEqual(80);
+  // 한 글자 더 두면 넘친다(가장 긴 앞부분)
+  const kept = long.slice(0, -1);
+  const next = "a-very-long-virtual-machine-name".slice(0, kept.length + 1);
+  expect(textWidth(`${next}…`, 12)).toBeGreaterThan(80);
+  expect(clip("abc", 1, 12)).toBe("");
+  // 긴 이름도 한 번 훑는다(253자 — 결과만 본다)
+  expect(clip("x".repeat(253), 120, 12).length).toBeLessThan(253);
   // 한글은 글자 크기만큼
   expect(textWidth("가나", 10)).toBe(20);
 });

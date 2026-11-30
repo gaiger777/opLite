@@ -40,6 +40,12 @@ vi.mock("@/dashboard/HomeMap", () => ({
       <button type="button" onClick={() => onSelect({ kind: "rail", id: "vmbr0" })}>
         map rail lan
       </button>
+      <button
+        type="button"
+        onClick={() => onSelect({ kind: "vm", id: "019a0f3c-0000-7000-8000-00000000dead" })}
+      >
+        map vm gone
+      </button>
     </div>
   ),
 }));
@@ -522,6 +528,22 @@ it("jumps from the fault badge to the port and focuses the map on it", async () 
   ).toHaveAttribute("aria-current", "true");
   await user.click(within(panel).getByRole("button", { name: "Whole node" }));
   expect(within(panel).getByRole("heading", { name: "Node node-a" })).toBeInTheDocument();
+});
+
+it("goes to cluster info when the picked thing is gone (review 2)", async () => {
+  dashboard();
+  const user = userEvent.setup();
+  renderPage(<DashboardPage />);
+  await user.click(await screen.findByRole("button", { name: "map vm gone" }));
+  const panel = await screen.findByRole("dialog", { name: "Details" });
+  await user.click(await within(panel).findByRole("button", { name: "Show the cluster" }));
+  // 팝업은 열린 채 클러스터 정보로 바뀌고 고름은 풀린다.
+  expect(
+    await within(screen.getByRole("dialog", { name: "Details" })).findByRole("heading", {
+      name: "Cluster",
+    }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("map selected: none")).toBeInTheDocument();
 });
 
 it("shows a VM with its path and a network with its nodes", async () => {

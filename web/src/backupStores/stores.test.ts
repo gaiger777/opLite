@@ -338,11 +338,15 @@ it("tells whether the bucket enforces immutability and the store can be recovere
 it("reads weak-spot codes from new servers and the old English text from old ones", () => {
   const base = { versioning: "enabled", checked_at: 1 } as const;
   expect(protectionWarnings({ ...base, warning: "a; b" })).toEqual({ texts: ["a", "b"] });
-  expect(protectionWarnings({ ...base, warning: "a", ...{ warnings: ["governance"] } })).toEqual({
+  expect(protectionWarnings({ ...base, warning: "a", warnings: ["governance"] })).toEqual({
     codes: ["governance"],
+  });
+  // 같은 코드는 한 번만(리뷰 2 — 버전 관리도 객체 잠금도 읽지 못함)
+  expect(protectionWarnings({ ...base, warnings: ["unknown", "unknown"] })).toEqual({
+    codes: ["unknown"],
   });
   expect(protectionWarnings(undefined)).toEqual({ texts: [] });
   const run = { task: "t", phase: "sweep", marker_at: 1, started_at: 1 } as const;
   expect(gcPurpose(run)).toBe("gc");
-  expect(gcPurpose({ ...run, ...{ purpose: "recover" } })).toBe("recover");
+  expect(gcPurpose({ ...run, purpose: "recover" })).toBe("recover");
 });

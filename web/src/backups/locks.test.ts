@@ -136,13 +136,18 @@ it("counts the backups a lock policy locks right away", () => {
   const now = T;
   const recent = storeBackup("r", web, 1, "st", { status: { created_at: now - 10 * DAY } });
   const old = storeBackup("o", web, 2, "st", { status: { created_at: now - 100 * DAY } });
-  // 받은 사본은 받은 때부터 센다.
+  // 받은 사본(`origin`)은 받은 때부터 센다(서버 `effective_lock`과 같이 — `origin`이 없으면 만든 때부터).
+  const origin = { backup: "b", ca_fingerprint: "sha256:x", cluster: "dc1" };
   const received = storeBackup("x", web, 3, "st", {
+    spec: { origin },
+    status: { created_at: now - 100 * DAY, received_at: now - DAY },
+  });
+  const notReceived = storeBackup("z", web, 7, "st", {
     status: { created_at: now - 100 * DAY, received_at: now - DAY },
   });
   const other = storeBackup("y", web, 4, "elsewhere", { status: { created_at: now } });
   const failed = storeBackup("f", web, 5, "st", { status: { created_at: now, phase: "failed" } });
-  const all = [recent, old, received, other, failed];
+  const all = [recent, old, received, notReceived, other, failed];
   expect(policyImpact(all, { kind: "store", name: "st" }, 30, now)).toEqual({
     count: 2,
     latest: now - DAY + 30 * DAY,

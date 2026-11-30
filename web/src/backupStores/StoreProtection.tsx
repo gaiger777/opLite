@@ -13,7 +13,6 @@ import {
   enforcedImmutability,
   isS3,
   protectionWarnings,
-  recoverBackups,
   type RecoverResult,
   refreshStores,
 } from "@/backupStores/stores";
@@ -76,8 +75,7 @@ function Names({ label, names, tone }: { label: string; names: string[]; tone?: 
 export function RecoverSummary({ result }: { result: RecoverResult }) {
   const { t } = useTranslation();
   const s = result.summary;
-  const { backups_revived: revived = [], backups_missing: missing = [] } = recoverBackups(result);
-  const owned = recoverBackups(result).skipped_owned ?? 0;
+  const { backups_revived: revived, backups_missing: missing, skipped_owned: owned } = s;
   return (
     <div className="flex flex-col gap-1 text-sm">
       <p>
