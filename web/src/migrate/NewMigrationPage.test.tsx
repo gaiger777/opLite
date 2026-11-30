@@ -115,11 +115,9 @@ it("shows the source cards by group with what the chosen source can do", async (
   expect(screen.getByRole("radio", { name: /OVA · OVF/ })).toBeChecked();
 
   // 다른 원본을 고르면 주소(기록을 쌓지 않고 바꿔 씀)·요약·다음 단계 이름이 바뀐다
-  const before = router.state.historyAction;
   await user.click(screen.getByRole("radio", { name: /Disk image/ }));
   expect(router.state.location.search).toBe("?source=disk");
   expect(router.state.historyAction).toBe("REPLACE");
-  expect(before).not.toBe("PUSH");
   expect(screen.getByRole("complementary", { name: "Disk image" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /^Next: Upload file/ })).toBeEnabled();
 });
@@ -325,17 +323,40 @@ it("opens the VMware connection dialog from the summary", async () => {
 it("creates a VMware connection in place when there is none, and picks it", async () => {
   const user = userEvent.setup();
   setup();
+  let saved = false;
   server.use(
-    http.get(apiUrl("/vmware-sources"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.get(apiUrl("/vmware-sources"), () =>
+      HttpResponse.json({ revision: 1, items: saved ? [vmwareSource("vc9")] : [] }),
+    ),
+    http.post(apiUrl("/vmware-sources"), () => {
+      saved = true;
+      return HttpResponse.json(vmwareSource("vc9"), { status: 201 });
+    }),
   );
   open("vmware");
   await user.click(await screen.findByRole("button", { name: /^Next: Connection/ }));
   expect(await screen.findByText("No saved vCenter or ESXi connection yet.")).toBeInTheDocument();
+  // 연결이 없으면 다음으로 갈 수 없고, 요약 칸에는 "새 연결"이 겹쳐 있지 않다
+  expect(screen.getByRole("button", { name: /^Next: VMs/ })).toBeDisabled();
+  expect(
+    within(screen.getByRole("complementary")).queryByRole("button", { name: "New connection" }),
+  ).toBeNull();
   // 링크로 마법사를 떠나지 않고 같은 자리에서 대화상자
   expect(screen.queryByRole("link", { name: "Source connections" })).not.toBeInTheDocument();
   const form = screen.getByRole("heading", { level: 2, name: "Connection" }).closest("section")!;
   await user.click(within(form as HTMLElement).getByRole("button", { name: "New connection" }));
-  expect(await screen.findByRole("dialog", { name: "Connect a vCenter or ESXi" })).toBeVisible();
+  const dialog = await screen.findByRole("dialog", { name: "Connect a vCenter or ESXi" });
+  await user.type(within(dialog).getByLabelText("Name"), "vc9");
+  await user.type(within(dialog).getByLabelText("Host"), "vc9.example.com");
+  await user.type(within(dialog).getByLabelText("User"), "migr@vsphere.local");
+  await user.type(within(dialog).getByLabelText("Password"), "s3cret-pass");
+  await user.click(within(dialog).getByRole("button", { name: "Connect" }));
+  // 만든 연결을 바로 고른다(onSaved)
+  await vi.waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Source connection" })).toHaveValue(
+      vmwareSource("vc9").id,
+    ),
+  );
 });
 
 it("starts over from the source cards when the address names another source", async () => {
@@ -370,4 +391,33 @@ it("says in the wizard when the OVA upload is refused and uploads again (review 
   await user.click(screen.getByRole("button", { name: "Upload again" }));
   expect(current()).toHaveTextContent("Upload file");
   expect(screen.getByLabelText("Name")).toHaveValue("big");
+});
+
+it("asks before changing the source past the first step and hides it on the last (review 2)", async () => {
+  const user = userEvent.setup();
+  setup();
+  open("disk");
+  await user.click(await screen.findByRole("button", { name: /^Next: Upload file/ }));
+  const summary = () => screen.getByRole("complementary", { name: "Disk image" });
+  // 첫 단계에서는 묻지 않고 돌아간다
+  await user.click(within(summary()).getByRole("button", { name: "Change source" }));
+  expect(screen.getByRole("radio", { name: /Disk image/ })).toBeChecked();
+  await user.click(screen.getByRole("button", { name: /^Next: Upload file/ }));
+  await user.selectOptions(screen.getByLabelText("Disk"), "web-disk");
+  await user.click(screen.getByRole("button", { name: /^Next: VM settings/ }));
+  expect(current()).toHaveTextContent("VM settings");
+  await user.click(within(summary()).getByRole("button", { name: "Change source" }));
+  const ask = await screen.findByRole("alertdialog", { name: "Change the source?" });
+  await user.click(within(ask).getByRole("button", { name: "Cancel" }));
+  expect(current()).toHaveTextContent("VM settings");
+  await user.click(screen.getByRole("button", { name: /^Next: Confirm/ }));
+  // 마지막 단계에서는 없다
+  expect(current()).toHaveTextContent("Confirm");
+  expect(within(summary()).queryByRole("button", { name: "Change source" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.click(within(summary()).getByRole("button", { name: "Change source" }));
+  await user.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Change source" }),
+  );
+  expect(await screen.findByRole("radio", { name: /Disk image/ })).toBeChecked();
 });

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { usePermissions } from "@/auth/usePermissions";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { EsxiImportDialog } from "@/imports/EsxiImportDialog";
@@ -66,6 +67,8 @@ export function NewMigrationPage() {
   const [flowing, setFlowing] = useState(false);
   const [index, setIndex] = useState(1);
   const [notice, setNotice] = useState<SourceId | null>(null);
+  // 둘째 단계부터 "원본 바꾸기"는 묻는다(고른 것이 사라진다)
+  const [confirmChange, setConfirmChange] = useState(false);
   const flow = source && FLOWS[source.id];
   const blocked = source ? missingPrivilege(source, perms) : null;
   // 주소의 원본이 바뀌면(뒤로 가기·옛 주소) 원본 고르기부터 — 다른 원본의 흐름이 앞 원본의 단계 번호와 섞이지 않게(리뷰 C4)
@@ -113,6 +116,14 @@ export function NewMigrationPage() {
     <div className="flex flex-col gap-5">
       <PageHeader title={t("migrations.wizard.title")} description={t("migrations.wizard.hint")} />
       <WizardSteps steps={source?.steps ?? ["source"]} current={flowing && source ? index : 0} />
+      <ConfirmDialog
+        open={confirmChange}
+        onOpenChange={setConfirmChange}
+        title={t("migrations.change.title")}
+        description={t("migrations.change.description")}
+        confirmLabel={t("migrations.change.confirm")}
+        onConfirm={async () => setFlowing(false)}
+      />
       <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         {flowing && flow ? (
           <div className="min-w-0">
@@ -183,7 +194,12 @@ export function NewMigrationPage() {
           </div>
         )}
         {source && (
-          <SourceSummary source={source} flowing={flowing} onChange={() => setFlowing(false)} />
+          <SourceSummary
+            source={source}
+            // 마지막 단계(대상 맞추기·확인 — 올리는 중인 OVA 포함)에서는 원본을 바꾸지 않는다(리뷰 2 중요 3)
+            flowing={flowing && index < source.steps.length - 1}
+            onChange={() => (index > 1 ? setConfirmChange(true) : setFlowing(false))}
+          />
         )}
       </div>
     </div>
@@ -386,7 +402,9 @@ function SourceSummary({
               ))}
             </ul>
           )}
+          {/* 단계 안에서는 본문의 "새 연결"(만든 연결을 바로 고름) 하나만 — 리뷰 2 작음 5 */}
           {admin &&
+            !flowing &&
             (vmware ? (
               <Button
                 type="button"

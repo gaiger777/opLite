@@ -224,6 +224,11 @@
       "failed": "Could not upload {{name}}: {{error}}",
       "cancelled": "The upload of {{name}} was cancelled.",
       "retry": "Upload again"
+    },
+    "change": {
+      "title": "Change the source?",
+      "description": "What you chose in this wizard so far is dropped. A VMware draft that was already saved stays in the Migrate & import list, where you can continue it.",
+      "confirm": "Change source"
     }
   }
 }

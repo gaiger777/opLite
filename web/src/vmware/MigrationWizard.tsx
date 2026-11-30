@@ -863,7 +863,12 @@ export function VmwareFlow({ onBack, onStep }: FlowProps) {
           {t("vmware.back")}
         </Button>
         {step !== "check" ? (
-          <Button type="button" onClick={next}>
+          <Button
+            type="button"
+            // 연결이 하나도 없으면 다음으로 갈 수 없다(본문의 "새 연결"로 먼저 만든다)
+            disabled={step === "source" && sources.isSuccess && sources.data.length === 0}
+            onClick={next}
+          >
             {t("vmware.nextTo", { step: t(`vmware.wizard.step.${WIZARD_STEPS[index + 1]}`) })}
             <ChevronRight />
           </Button>
