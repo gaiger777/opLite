@@ -925,7 +925,7 @@ fn lockdown_shape(tag: &str, on: bool) -> Result<(), String> {
         return Err("sb.json is still there".into());
     }
     if read("/etc/systemd/system/orbivisor-ovn-sb.service")
-        != orbivisor_driver::ovn::db_unit(Db::Sb, me, on, &paths)
+        != orbivisor_driver::ovn::db_unit(Db::Sb, me, on, false, &paths)
     {
         return Err("the SB unit".into());
     }

@@ -29,9 +29,11 @@ use super::units::{
     northd_unit, remotes, sb_config, ssl_addr,
 };
 use crate::ceph::runner::{Cmd, CmdOutput, CommandRunner};
+use crate::distro::Distro;
 use crate::error::DriverError;
 
-/// 중앙 노드에 까는 꾸러미의 기본 목록(중앙 노드도 chassis다)
+/// 중앙 노드에 까는 꾸러미의 기본 목록(중앙 노드도 chassis다). Debian 꾸러미 이름이고, RHEL 계열에서는 판이 든 이름으로
+/// 바꿔 깐다([`rpm_packages`]).
 pub const CENTRAL_PACKAGES: &[&str] = &["ovn-central", "ovn-host", "openvswitch-switch"];
 /// chassis에 까는 꾸러미의 기본 목록
 pub const HOST_PACKAGES: &[&str] = &["ovn-host", "openvswitch-switch"];
@@ -45,6 +47,18 @@ pub const DISTRO_CENTRAL_UNITS: &[&str] = &[
 /// chassis의 배포판 단위: `ovn-host`(켜 두는 묶음)와 `ovn-controller`(static, `ovn-host`가 Wants)
 pub const HOST_UNIT: &str = "ovn-host.service";
 pub const CONTROLLER_UNIT: &str = "ovn-controller.service";
+/// RHEL 계열(CentOS NFV SIG `ovn*-central`)의 배포판 중앙 단위: `ovn-ctl start_northd`가 NB·SB DB와 northd를 함께 띄운다.
+pub const RHEL_CENTRAL_UNITS: &[&str] = &["ovn-northd.service"];
+/// RHEL 계열의 OVS 단위(`ovsdb-server`·`ovs-vswitchd`를 묶는다). 꾸러미가 켜 두지 않으므로 설치 뒤 켠다.
+pub const RHEL_OVS_UNIT: &str = "openvswitch.service";
+/// RHEL 계열에서 OVN·OVS 꾸러미가 있는 저장소(CentOS NFV SIG, Rocky·Alma는 extras 저장소)를 켜는 꾸러미
+pub const RHEL_NFV_RELEASE: &str = "centos-release-nfv-openvswitch";
+/// RHEL 계열에서 고르는 OVS의 가장 낮은 판(잠금 SB의 `ovsdb-server --config-file`이 3.3부터다)
+pub const MIN_OVS: (u32, u32) = (3, 3);
+/// RHEL 계열 꾸러미 이름으로 바꾸는 Debian 이름: OVN 중앙·chassis·OVS
+const ROLE_CENTRAL: &str = "ovn-central";
+const ROLE_HOST: &str = "ovn-host";
+const ROLE_OVS: &str = "openvswitch-switch";
 /// 로컬 OVS DB `Open_vSwitch` 행과 `Interface` 행의 클러스터 표시 칸
 pub const TAG_KEY: &str = "orbivisor-cluster";
 /// apt가 다른 apt(무인 업그레이드 등)의 dpkg 잠금을 기다리는 시간(초)
@@ -107,6 +121,8 @@ pub struct OvnPaths {
     pub distro_nb_db: PathBuf,
     /// `ovs-ctl --system-id=random`이 OVS를 켤 때마다 `system-id`로 다시 쓰는 파일
     pub ovs_system_id: PathBuf,
+    /// RHEL 계열 OVS의 사용자 설정(`OVS_USER_ID="user:group"` — 배포판 ovn-controller도 이 사용자로 돈다)
+    pub ovs_sysconfig: PathBuf,
 }
 
 impl Default for OvnPaths {
@@ -121,6 +137,7 @@ impl Default for OvnPaths {
             schemas: "/usr/share/ovn".into(),
             distro_nb_db: "/var/lib/ovn/ovnnb_db.db".into(),
             ovs_system_id: "/etc/openvswitch/system-id.conf".into(),
+            ovs_sysconfig: "/etc/sysconfig/openvswitch".into(),
         }
     }
 }
@@ -184,6 +201,8 @@ pub struct OvnOptions {
     pub wait_limit: Duration,
     /// Linux가 아닌 곳에서도 단계를 돌린다(시험용 — 명령은 가짜 실행기가 받는다).
     pub any_os: bool,
+    /// 노드의 배포판 계열(꾸러미 관리자·배포판 단위 이름). opld는 `/etc/os-release`로 정한다.
+    pub distro: Distro,
 }
 
 impl Default for OvnOptions {
@@ -195,6 +214,7 @@ impl Default for OvnOptions {
             wait_step: Duration::from_secs(1),
             wait_limit: Duration::from_secs(60),
             any_os: false,
+            distro: Distro::Debian,
         }
     }
 }
@@ -422,8 +442,39 @@ impl OvnHost {
     // 꾸러미·TLS·배포판 단위
     // -------------------------------------------------------------------------------------------------------
 
-    /// `packages` 가운데 깔리지 않은 것만 apt로 깔고 깔린 OVN·OVS 판을 돌려준다. OVN이 [`MIN_OVN`] 미만이면 실패한다.
-    pub async fn ensure_packages(&self, packages: &[String]) -> Result<OvnVersions, OvnError> {
+    /// `packages` 가운데 깔리지 않은 것만 깔고 깔린 OVN·OVS 판을 돌려준다. OVN이 [`MIN_OVN`] 미만이면 실패한다.
+    /// Debian·Ubuntu는 apt, RHEL 계열은 dnf다([`Self::dnf_install`] — `release`는 SDN이 도는 OVN 판으로, 그 판의 꾸러미를
+    /// 고른다).
+    pub async fn ensure_packages(
+        &self,
+        packages: &[String],
+        release: Option<&str>,
+    ) -> Result<OvnVersions, OvnError> {
+        match &self.options.distro {
+            Distro::Debian => self.apt_install(packages).await?,
+            Distro::Rhel => self.dnf_install(packages, release).await?,
+            other => {
+                return Err(OvnError::Unsupported(format!(
+                    "SDN (OVN) setup supports Debian/Ubuntu and RHEL-family (Rocky, Alma, RHEL, CentOS Stream) \
+                     nodes; this node runs {}",
+                    other.name()
+                )));
+            }
+        }
+        let versions = self.versions().await?.ok_or_else(|| {
+            OvnError::Command("ovn-controller or ovs-vsctl is missing after the install".into())
+        })?;
+        if major_minor(&versions.ovn).is_none_or(|v| v < MIN_OVN) {
+            return Err(OvnError::Unsupported(format!(
+                "OVN {} is too old; Orbivisor sets up OVN {}.{:02} or newer",
+                versions.ovn, MIN_OVN.0, MIN_OVN.1
+            )));
+        }
+        Ok(versions)
+    }
+
+    /// Debian·Ubuntu: 빠진 꾸러미만 apt로 깐다.
+    async fn apt_install(&self, packages: &[String]) -> Result<(), OvnError> {
         let missing = self.missing_packages(packages).await?;
         if !missing.is_empty() {
             let apt = |args: Vec<String>| {
@@ -445,16 +496,114 @@ impl OvnHost {
             args.extend(missing);
             self.run_ok(&apt(args)).await?;
         }
-        let versions = self.versions().await?.ok_or_else(|| {
-            OvnError::Command("ovn-controller or ovs-vsctl is missing after the install".into())
-        })?;
-        if major_minor(&versions.ovn).is_none_or(|v| v < MIN_OVN) {
-            return Err(OvnError::Unsupported(format!(
-                "OVN {} is too old; Orbivisor sets up OVN {}.{:02} or newer",
-                versions.ovn, MIN_OVN.0, MIN_OVN.1
-            )));
+        Ok(())
+    }
+
+    /// RHEL 계열: Debian 이름(`ovn-central`·`ovn-host`·`openvswitch-switch`)을 판이 든 꾸러미 이름으로 바꿔
+    /// ([`rpm_packages`]) 빠진 것만 dnf로 깔고 OVS 단위를 켠다. 판은 이미 깔린 OVN·OVS가 있으면 그것, 없으면 저장소에서
+    /// 고른다([`pick_ovn`]·[`pick_ovs`]). 저장소에 OVN이 없으면 먼저 [`RHEL_NFV_RELEASE`]를 깐다.
+    async fn dnf_install(&self, roles: &[String], release: Option<&str>) -> Result<(), OvnError> {
+        if roles.is_empty() {
+            return Ok(());
         }
-        Ok(versions)
+        let installed = self.rpm_installed().await?;
+        let needs_ovn = roles.iter().any(|r| r == ROLE_CENTRAL || r == ROLE_HOST);
+        let needs_ovs = roles.iter().any(|r| r == ROLE_OVS);
+        let mut available: Option<BTreeSet<String>> = None;
+        let mut ovn = None;
+        if needs_ovn {
+            ovn = match streams(&installed, "ovn").last() {
+                Some(v) => Some(*v),
+                None => {
+                    let names = self.rpm_available().await?;
+                    let picked =
+                        pick_ovn(&ovn_streams(&names, roles), release.and_then(major_minor))
+                            .map_err(OvnError::Unsupported)?;
+                    available = Some(names);
+                    Some(picked)
+                }
+            };
+        }
+        let mut ovs = None;
+        if needs_ovs {
+            ovs = match ovs_streams(&installed).last() {
+                Some(v) => Some(*v),
+                None => {
+                    let names = match available.take() {
+                        Some(names) => names,
+                        None => self.rpm_available().await?,
+                    };
+                    Some(pick_ovs(&ovs_streams(&names)).ok_or_else(|| {
+                        OvnError::Unsupported(format!(
+                            "no Open vSwitch {}.{} or newer (openvswitchX.Y) in the enabled repositories",
+                            MIN_OVS.0, MIN_OVS.1
+                        ))
+                    })?)
+                }
+            };
+        }
+        let missing: Vec<String> = rpm_packages(roles, ovn, ovs)
+            .into_iter()
+            .filter(|p| !installed.contains(p))
+            .collect();
+        if !missing.is_empty() {
+            let mut args = vec!["-y".to_string(), "install".into()];
+            args.extend(missing);
+            self.run_ok(&Cmd::new("dnf", &args).timeout(self.options.install_timeout))
+                .await?;
+        }
+        if needs_ovs {
+            // Debian의 `openvswitch-switch`와 달리 꾸러미가 OVS를 켜지 않는다(chassis 구성이 로컬 OVS DB를 쓴다).
+            self.run_ok(&Cmd::new("systemctl", &["enable", "--now", RHEL_OVS_UNIT]))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// 깔린 OVN·OVS 꾸러미 이름(`rpm -qa`)
+    async fn rpm_installed(&self) -> Result<BTreeSet<String>, OvnError> {
+        // 맞는 것이 없어도 종료 0이다. 실패해도 출력의 이름만 본다(모르면 깔린 것이 없는 것으로 — dnf가 다시 본다).
+        let out = self
+            .exec(&Cmd::new(
+                "rpm",
+                &["-qa", "--qf", "%{NAME}\n", "ovn*", "openvswitch*"],
+            ))
+            .await?;
+        Ok(package_names(&String::from_utf8_lossy(&out.stdout)))
+    }
+
+    /// 켜진 저장소의 OVN·OVS 꾸러미 이름(`dnf repoquery`). OVN이 하나도 없으면 [`RHEL_NFV_RELEASE`]를 깔고 다시 본다.
+    async fn rpm_available(&self) -> Result<BTreeSet<String>, OvnError> {
+        let query = Cmd::new(
+            "dnf",
+            &[
+                "-q",
+                "repoquery",
+                "--qf",
+                "%{name}\n",
+                "ovn*",
+                "openvswitch*",
+            ],
+        )
+        .timeout(self.options.install_timeout);
+        let names = package_names(&String::from_utf8_lossy(&self.run_ok(&query).await?.stdout));
+        if !streams(&names, "ovn").is_empty() {
+            return Ok(names);
+        }
+        self.run_ok(
+            &Cmd::new("dnf", &["-y", "install", RHEL_NFV_RELEASE])
+                .timeout(self.options.install_timeout),
+        )
+        .await
+        .map_err(|e| {
+            OvnError::Unsupported(format!(
+                "no OVN packages in the enabled repositories, and the CentOS NFV SIG repository \
+                 ({RHEL_NFV_RELEASE}) cannot be added: {e}"
+            ))
+        })?;
+        Ok(package_names(&String::from_utf8_lossy(
+            &self.run_ok(&query).await?.stdout,
+        )))
     }
 
     /// 깔린 OVN(`ovn-controller --version`)·OVS(`ovs-vsctl --version`) 판. 둘 중 하나라도 없으면 None
@@ -504,10 +653,12 @@ impl OvnHost {
             .collect())
     }
 
-    /// 노드 TLS(`{pki}/{ca.crt,node.crt,node.key}`)를 `{etc}`에 0600으로 베낀다(디렉터리 0700). 같으면 쓰지 않고
-    /// `false`다(인증서를 다시 서명했으면 바뀐다).
+    /// 노드 TLS(`{pki}/{ca.crt,node.crt,node.key}`)를 `{etc}`에 0600으로 베낀다(디렉터리 0700). RHEL 계열은 배포판
+    /// ovn-controller가 OVS 사용자(`--user`)로 돌아 이 파일을 읽어야 하므로 그 그룹([`Self::tls_group`])에 0640(디렉터리
+    /// 0750)이다. 내용·모드·그룹이 같으면 쓰지 않고 `false`다(인증서를 다시 서명했거나 권한을 고쳤으면 바뀐다).
     pub fn write_tls(&self) -> Result<bool, OvnError> {
-        make_dir(&self.paths.etc, 0o700)?;
+        let group = self.etc_dir()?;
+        let mode = if group.is_some() { 0o640 } else { 0o600 };
         let mut changed = false;
         for (from, to) in [
             ("ca.crt", self.paths.tls_ca()),
@@ -516,16 +667,44 @@ impl OvnHost {
         ] {
             let src = self.paths.pki.join(from);
             let content = std::fs::read(&src).map_err(|e| io_at(&src, e))?;
-            changed |= write_file(&to, &content, 0o600)?;
+            changed |= write_file(&to, &content, mode)?;
+            changed |= set_group(&to, group)?;
         }
         Ok(changed)
     }
 
-    /// 배포판 중앙 단위를 끄고(`disable --now`) 가린다(`mask`). 없는 단위·이미 가린 단위는 건너뛴다. 끈 단위는
+    /// `{etc}`를 만들고 모드·그룹을 맞춘다(Debian 0700 root, RHEL 계열 0750 OVS 그룹). 그 그룹 id를 돌려준다.
+    fn etc_dir(&self) -> Result<Option<u32>, OvnError> {
+        let group = self.tls_group()?;
+        make_dir(&self.paths.etc, if group.is_some() { 0o750 } else { 0o700 })?;
+        set_group(&self.paths.etc, group)?;
+        Ok(group)
+    }
+
+    /// 노드 TLS 사본을 읽을 그룹: RHEL 계열은 OVS 사용자의 그룹(`ovs_sysconfig`의 `OVS_USER_ID`, 없으면
+    /// `openvswitch` — [`ovs_group`]), Debian은 None(ovn-controller가 root로 돈다)
+    pub fn tls_group(&self) -> Result<Option<u32>, OvnError> {
+        if self.options.distro != Distro::Rhel {
+            return Ok(None);
+        }
+        let name = ovs_group(read_optional(&self.paths.ovs_sysconfig)?.as_deref());
+        gid_of(&name).map(Some).ok_or_else(|| {
+            OvnError::Command(format!(
+                "group {name:?} (the Open vSwitch user group from {}) does not exist",
+                self.paths.ovs_sysconfig.display()
+            ))
+        })
+    }
+
+    /// 배포판 중앙 단위(Debian [`DISTRO_CENTRAL_UNITS`], RHEL 계열 [`RHEL_CENTRAL_UNITS`])를 끄고(`disable --now`) 가린다(`mask`). 없는 단위·이미 가린 단위는 건너뛴다. 끈 단위는
     /// `{etc}/distro-units`에 더해 적는다. 끈 단위 이름을 돌려준다.
     pub async fn disable_distro_units(&self) -> Result<Vec<String>, OvnError> {
         let mut units = Vec::new();
-        for unit in DISTRO_CENTRAL_UNITS {
+        let distro_units = match self.options.distro {
+            Distro::Rhel => RHEL_CENTRAL_UNITS,
+            _ => DISTRO_CENTRAL_UNITS,
+        };
+        for unit in distro_units {
             let out = self
                 .run_ok(&Cmd::new(
                     "systemctl",
@@ -552,7 +731,7 @@ impl OvnHost {
             }
         }
         // 끄기 전에 적는다(도중에 멈춰도 무엇을 끄려 했는지 남는다).
-        make_dir(&self.paths.etc, 0o700)?;
+        self.etc_dir()?;
         write_file(
             &record,
             format!("{}\n", listed.join("\n")).as_bytes(),
@@ -729,10 +908,16 @@ impl OvnHost {
     ) -> Result<Vec<String>, OvnError> {
         self.adopt_legacy_units().await?;
         let me_locked = locked.contains(&address);
+        let via_env = self.options.distro == Distro::Rhel;
         let mut changed = Vec::new();
         let mut files: Vec<(String, String)> = Db::ALL
             .iter()
-            .map(|db| (db.unit(), db_unit(*db, address, me_locked, &self.paths)))
+            .map(|db| {
+                (
+                    db.unit(),
+                    db_unit(*db, address, me_locked, via_env, &self.paths),
+                )
+            })
             .collect();
         files.push((
             NORTHD_UNIT.to_string(),
@@ -1322,11 +1507,15 @@ impl OvnHost {
 
     /// 이 노드를 이 클러스터의 chassis로 구성한다(§7.1): `external_ids`의 `system-id`(노드 UUID)·`ovn-remote`(중앙
     /// 모두의 SB)·`ovn-encap-type`(geneve)·`ovn-encap-ip`·`orbivisor-cluster`(태그), ovn-controller가 읽는 OVS
-    /// `SSL`(노드 TLS 사본), OVS가 켜질 때마다 `system-id`로 다시 쓰는 `system-id.conf`, 그리고 `ovn-host`·
-    /// `ovn-controller`를 켠다. 거절 검사는 부르는 쪽이 먼저 한다. 무엇이든 바꿨으면 참
+    /// `SSL`(노드 TLS 사본), OVS가 켜질 때마다 `system-id`로 다시 쓰는 `system-id.conf`, 그리고 `ovn-host`(RHEL 계열은
+    /// 묶음 단위가 없어 `ovn-controller`)·`ovn-controller`를 켠다. 거절 검사는 부르는 쪽이 먼저 한다. 무엇이든 바꿨으면 참
     pub async fn configure_chassis(&self, chassis: &Chassis<'_>) -> Result<bool, OvnError> {
         let changed = self.apply_chassis(chassis).await?;
-        self.run_ok(&Cmd::new("systemctl", &["enable", "--now", HOST_UNIT]))
+        let host_unit = match self.options.distro {
+            Distro::Rhel => CONTROLLER_UNIT,
+            _ => HOST_UNIT,
+        };
+        self.run_ok(&Cmd::new("systemctl", &["enable", "--now", host_unit]))
             .await?;
         self.run_ok(&Cmd::new("systemctl", &["start", CONTROLLER_UNIT]))
             .await?;
@@ -1583,6 +1772,193 @@ pub fn chassis_ids(chassis: &Chassis<'_>, tag: &str) -> BTreeMap<&'static str, S
         ("ovn-encap-ip", chassis.encap_ip.to_string()),
         (TAG_KEY, tag.to_string()),
     ])
+}
+
+/// 꾸러미 이름 목록(`rpm -qa --qf`·`dnf repoquery --qf`의 줄마다 첫 낱말, `.aarch64` 같은 아키텍처 꼬리는 뗀다)
+pub fn package_names(text: &str) -> BTreeSet<String> {
+    const ARCHES: &[&str] = &[
+        ".aarch64", ".x86_64", ".noarch", ".ppc64le", ".s390x", ".i686",
+    ];
+    text.lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .map(|name| {
+            ARCHES
+                .iter()
+                .find_map(|a| name.strip_suffix(a))
+                .unwrap_or(name)
+                .to_string()
+        })
+        .collect()
+}
+
+/// 이름이 `{prefix}Y.M`이나 `{prefix}Y.M-…`인 꾸러미의 판(`ovn26.03-host` → (26, 3), `openvswitch3.5` → (3, 5))
+fn stream_of(name: &str, prefix: &str) -> Option<(u32, u32)> {
+    let rest = name.strip_prefix(prefix)?;
+    let version = rest.split('-').next()?;
+    let (major, minor) = version.split_once('.')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(major) || !digits(minor) {
+        return None;
+    }
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// `names`에 든 `{prefix}Y.M…` 꾸러미의 판들
+fn streams(names: &BTreeSet<String>, prefix: &str) -> BTreeSet<(u32, u32)> {
+    names.iter().filter_map(|n| stream_of(n, prefix)).collect()
+}
+
+/// RHEL 계열 OVN 판의 이름 꼴(`26.03`)
+fn ovn_stream(v: (u32, u32)) -> String {
+    format!("{}.{:02}", v.0, v.1)
+}
+
+/// `names`(저장소의 꾸러미)에서 `roles`의 OVN 꾸러미(`ovnY.MM-central`·`-host`)가 모두 있는 OVN 판들
+pub fn ovn_streams(names: &BTreeSet<String>, roles: &[String]) -> BTreeSet<(u32, u32)> {
+    streams(names, "ovn")
+        .into_iter()
+        .filter(|v| {
+            roles
+                .iter()
+                .zip(rpm_packages(roles, Some(*v), None))
+                .filter(|(role, _)| *role == ROLE_CENTRAL || *role == ROLE_HOST)
+                .all(|(_, p)| names.contains(&p))
+        })
+        .collect()
+}
+
+/// `names`의 OVS 본 꾸러미(`openvswitchX.Y` — `-devel` 같은 딸린 꾸러미는 뺀다)의 판들
+pub fn ovs_streams(names: &BTreeSet<String>) -> BTreeSet<(u32, u32)> {
+    names
+        .iter()
+        .filter_map(|n| {
+            let v = stream_of(n, "openvswitch")?;
+            (*n == format!("openvswitch{}.{}", v.0, v.1)).then_some(v)
+        })
+        .collect()
+}
+
+/// RHEL 계열에서 깔 OVN 판을 고른다. [`MIN_OVN`] 이상만 본다.
+///
+/// - SDN이 이미 도는 판 `want`(major.minor)가 있으면 그 판이어야 한다(노드마다 같은 판 — 없으면 실패).
+/// - 아니면 가장 새 LTS(짝수 해의 `YY.03`: 22.03·24.03·26.03 — OVN은 두 해마다 LTS를 낸다).
+/// - LTS가 없으면 가장 새 판
+pub fn pick_ovn(
+    streams: &BTreeSet<(u32, u32)>,
+    want: Option<(u32, u32)>,
+) -> Result<(u32, u32), String> {
+    let usable: Vec<(u32, u32)> = streams.iter().copied().filter(|v| *v >= MIN_OVN).collect();
+    let list = || {
+        if streams.is_empty() {
+            "none".to_string()
+        } else {
+            streams
+                .iter()
+                .map(|v| ovn_stream(*v))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    if let Some(want) = want {
+        return usable.contains(&want).then_some(want).ok_or_else(|| {
+            format!(
+                "the SDN runs OVN {} but the enabled repositories have no ovn{}-* packages (found: {})",
+                ovn_stream(want),
+                ovn_stream(want),
+                list()
+            )
+        });
+    }
+    let lts = |v: &(u32, u32)| v.1 == 3 && v.0.is_multiple_of(2);
+    usable
+        .iter()
+        .copied()
+        .filter(lts)
+        .max()
+        .or_else(|| usable.iter().copied().max())
+        .ok_or_else(|| {
+            format!(
+                "no OVN {} or newer in the enabled repositories (found: {})",
+                ovn_stream(MIN_OVN),
+                list()
+            )
+        })
+}
+
+/// RHEL 계열에서 깔 OVS 판: [`MIN_OVS`] 이상의 가장 새 판. OVN 꾸러미는 OVS를 요구하지 않으므로 따로 고른다.
+pub fn pick_ovs(streams: &BTreeSet<(u32, u32)>) -> Option<(u32, u32)> {
+    streams.iter().copied().filter(|v| *v >= MIN_OVS).max()
+}
+
+/// Debian 꾸러미 이름(`roles`)을 RHEL 계열 이름으로 바꾼다: `ovn-central` → `ovnY.MM-central`, `ovn-host` →
+/// `ovnY.MM-host`, `openvswitch-switch` → `openvswitchX.Y`(SELinux 정책 `openvswitch-selinux-extra-policy`는 이것이
+/// 끌어온다). 판이 없는(None) 이름과 그 밖의 이름은 그대로 둔다.
+pub fn rpm_packages(
+    roles: &[String],
+    ovn: Option<(u32, u32)>,
+    ovs: Option<(u32, u32)>,
+) -> Vec<String> {
+    roles
+        .iter()
+        .map(|role| match (role.as_str(), ovn, ovs) {
+            (ROLE_CENTRAL, Some(v), _) => format!("ovn{}-central", ovn_stream(v)),
+            (ROLE_HOST, Some(v), _) => format!("ovn{}-host", ovn_stream(v)),
+            (ROLE_OVS, _, Some(v)) => format!("openvswitch{}.{}", v.0, v.1),
+            _ => role.clone(),
+        })
+        .collect()
+}
+
+/// OVS 사용자 설정(`/etc/sysconfig/openvswitch`)의 `OVS_USER_ID="user:group"`에서 그룹(주석이 아닌 마지막 줄). 그룹
+/// 칸이 없으면 사용자 이름, 설정이 없으면 `openvswitch`(RHEL 꾸러미의 기본 — 실험실 Rocky 10에서 확인)
+pub fn ovs_group(sysconfig: Option<&str>) -> String {
+    let value = sysconfig
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.strip_prefix("OVS_USER_ID="))
+        .map(|v| v.trim().trim_matches(|c| c == '"' || c == '\''))
+        .next_back()
+        .unwrap_or_default();
+    let (user, group) = value.split_once(':').unwrap_or((value, ""));
+    [group, user]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or("openvswitch")
+        .to_string()
+}
+
+/// 그룹 이름의 id(없으면 None)
+fn gid_of(name: &str) -> Option<u32> {
+    let name = std::ffi::CString::new(name).ok()?;
+    // SAFETY: getgrnam_r은 넘긴 버퍼·구조체에만 쓴다. 버퍼가 모자라면 ERANGE로 None이다(그룹 줄은 짧다).
+    let mut group: libc::group = unsafe { std::mem::zeroed() };
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    let mut found: *mut libc::group = std::ptr::null_mut();
+    let rc = unsafe {
+        libc::getgrnam_r(
+            name.as_ptr(),
+            &mut group,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut found,
+        )
+    };
+    (rc == 0 && !found.is_null()).then_some(group.gr_gid)
+}
+
+/// 파일의 그룹을 `group`으로 바꾼다(None이면 그대로). 바꿨으면 참
+fn set_group(path: &Path, group: Option<u32>) -> Result<bool, OvnError> {
+    use std::os::unix::fs::MetadataExt;
+    let Some(gid) = group else {
+        return Ok(false);
+    };
+    if std::fs::metadata(path).map_err(|e| io_at(path, e))?.gid() == gid {
+        return Ok(false);
+    }
+    std::os::unix::fs::chown(path, None, Some(gid)).map_err(|e| io_at(path, e))?;
+    Ok(true)
 }
 
 /// 지울 오래된 포트: 장치가 없고(`ofport` < 0) `keep`에 없으며 physnet veth가 아닌 것(이름 순)

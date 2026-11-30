@@ -18,6 +18,8 @@ pub const UNIT_MARK: &str = "# Managed by Orbivisor (orbivisord); changes are ov
 pub const OVSDB_SERVER: &str = "/usr/sbin/ovsdb-server";
 /// `ovn-northd`(ovn-central)
 pub const OVN_NORTHD: &str = "/usr/bin/ovn-northd";
+/// RHEL 계열에서 `ovsdb-server`를 감싸 띄우는 프로그램(아래 [`db_unit`])
+pub const ENV: &str = "/usr/bin/env";
 /// northd 단위 이름
 pub const NORTHD_UNIT: &str = "orbivisor-ovn-northd.service";
 /// 단위 이름의 머리
@@ -255,16 +257,27 @@ fn render(
 }
 
 /// DB `db`의 단위 파일. `locked`면(SB만) 설정 파일로 뜬다([`sb_locked_args`]).
-pub fn db_unit(db: Db, address: IpAddr, locked: bool, paths: &OvnPaths) -> String {
-    let args = if locked && db == Db::Sb {
+///
+/// `via_env`(RHEL 계열)면 `/usr/bin/env`를 거쳐 띄운다: SELinux 정책은 systemd가 `openvswitch_exec_t`인
+/// `ovsdb-server`를 바로 띄우면 `openvswitch_t`로 옮기는데, 그 영역은 6641~6645(`unreserved_port_t`)에 듣지 못하고
+/// Orbivisor가 만든 DB(`var_lib_t`)를 쓰지 못한다. `env`(`bin_t`)를 거치면 배포판 `ovn-ctl`이 띄운 중앙 DB와 같은
+/// `unconfined_service_t`로 돈다(SELinux가 꺼진 노드에서도 뜻은 같다).
+pub fn db_unit(db: Db, address: IpAddr, locked: bool, via_env: bool, paths: &OvnPaths) -> String {
+    let mut args = if locked && db == Db::Sb {
         sb_locked_args(paths)
     } else {
         ovsdb_server_args(db, address, paths)
     };
+    let program = if via_env {
+        args.insert(0, OVSDB_SERVER.to_string());
+        ENV
+    } else {
+        OVSDB_SERVER
+    };
     render(
         db.description(),
         "network-online.target",
-        OVSDB_SERVER,
+        program,
         &args,
         paths,
     )
@@ -325,7 +338,7 @@ mod tests {
     #[test]
     fn unit_files() {
         let paths = OvnPaths::default();
-        let nb = db_unit(Db::Nb, ip("10.0.0.1"), false, &paths);
+        let nb = db_unit(Db::Nb, ip("10.0.0.1"), false, false, &paths);
         assert_eq!(
             nb,
             "# Managed by Orbivisor (orbivisord); changes are overwritten.\n\
@@ -350,7 +363,7 @@ mod tests {
              WantedBy=multi-user.target\n"
         );
         assert!(is_managed(&nb));
-        let sb = db_unit(Db::Sb, ip("fd00::1"), false, &paths);
+        let sb = db_unit(Db::Sb, ip("fd00::1"), false, false, &paths);
         assert!(sb.contains(
             "ExecStart=/usr/sbin/ovsdb-server /var/lib/orbivisor/ovn/sb.db --remote=pssl:6642:[fd00::1] \
              --remote=punix:/run/orbivisor/ovn/sb.sock"
@@ -367,8 +380,21 @@ mod tests {
              --unixctl=/run/orbivisor/ovn/northd.ctl --pidfile=/run/orbivisor/ovn/northd.pid"
         ));
         assert!(!is_managed("[Unit]\nDescription=x\n"));
+        // RHEL 계열은 `env`를 거친다(SELinux — 나머지 글은 같다).
+        let rhel = db_unit(Db::Nb, ip("10.0.0.1"), false, true, &paths);
+        assert_eq!(
+            rhel,
+            nb.replace(
+                "ExecStart=/usr/sbin/ovsdb-server ",
+                "ExecStart=/usr/bin/env /usr/sbin/ovsdb-server "
+            )
+        );
+        assert!(
+            db_unit(Db::Sb, ip("10.0.0.1"), true, true, &paths)
+                .contains("ExecStart=/usr/bin/env /usr/sbin/ovsdb-server --config-file=")
+        );
         // 잠금은 NB 단위를 바꾸지 않는다.
-        assert_eq!(db_unit(Db::Nb, ip("10.0.0.1"), true, &paths), nb);
+        assert_eq!(db_unit(Db::Nb, ip("10.0.0.1"), true, false, &paths), nb);
     }
 
     /// 잠금(계획 67 §10.2): SB는 설정 파일로, northd는 잠금이 켜진 중앙의 SB에 6645로 붙는다.
@@ -386,7 +412,7 @@ mod tests {
             v["remotes"]["pssl:6642:[fd00::1]"]["role"],
             "ovn-controller"
         );
-        let sb = db_unit(Db::Sb, ip("10.0.0.1"), true, &paths);
+        let sb = db_unit(Db::Sb, ip("10.0.0.1"), true, false, &paths);
         assert!(
             sb.contains(
                 "ExecStart=/usr/sbin/ovsdb-server --config-file=/etc/orbivisor/ovn/sb.json \

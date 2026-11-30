@@ -262,7 +262,8 @@ Orbivisor 풀 링크, admin의 더하기·만들기 단추)를 10초마다 새�
 표시를, 노드 화면은 "Ceph" 칸(mon·mgr·osd)과 메뉴 "디스크…"를 둔다.
 
 - **요구.** Linux 노드(위트니스 빼고), apt로 Ceph를 받을 수 있는 저장소: Ubuntu 24.04 = ceph 19.2(squid), Debian 13 = 18.2(reef).
-  18 미만은 거절("ceph 17.2.7 quincy is too old; Orbivisor sets up Ceph 18 (reef) or newer"). mon·mgr·OSD 노드는 **모두 같은 판**이어야
+  18 미만은 거절("ceph 17.2.7 quincy is too old; Orbivisor sets up Ceph 18 (reef) or newer"). 꾸러미 설치는 아직 Debian·Ubuntu만
+  한다 — RHEL 계열(Rocky·Alma) 노드는 거절한다("Ceph setup supports Debian/Ubuntu only for now"). mon·mgr·OSD 노드는 **모두 같은 판**이어야
   한다("node \"node2\" has ceph 18.2.7 reef but the cluster runs 19.2.3 squid; upgrade the packages first"). 노드 시계를 맞추고(NTP — mon
   정족수가 시계 차이에 민감하고, 한 번에 하나인 Ceph Task의 자리도 노드 시계로 60초 유예를 잰다) 노드 사이에 **3300·6789·6800-7300/tcp**를 연다. OSD 디스크는 통째로 쓰고 5 GiB 이상이어야 한다.
   모든 노드가 이 버전이어야 한다(노드가 알리는 기능 `ceph-setup` — 없으면 바꾸는 요청이 **409** `cluster_upgrading`).

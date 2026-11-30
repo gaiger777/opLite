@@ -3,6 +3,7 @@
 pub mod affinity;
 pub mod backup_serve;
 pub mod ceph;
+pub mod distro;
 pub mod error;
 pub mod file_restore;
 pub mod firewall;
@@ -23,6 +24,7 @@ pub use backup_serve::{
     BACKUP_SERVE_COMMAND, ServeHelper, backup_serve_alive, backup_serve_unit, start_backup_serve,
     stop_backup_serve,
 };
+pub use distro::Distro;
 pub use error::DriverError;
 pub use firewall::{Firewall, FirewallNic, Nft, ruleset};
 pub use hostcheck::{

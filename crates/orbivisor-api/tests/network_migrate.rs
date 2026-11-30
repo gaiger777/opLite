@@ -41,6 +41,7 @@ fn ovn_host(dir: &std::path::Path) -> Arc<OvnHost> {
         schemas: dir.join("schemas"),
         distro_nb_db: dir.join("nb.db"),
         ovs_system_id: dir.join("system-id.conf"),
+        ovs_sysconfig: dir.join("sysconfig-openvswitch"),
     };
     Arc::new(OvnHost::new(
         Arc::new(FakeRunner::new()),

@@ -1264,6 +1264,7 @@ fn ovn_host(dir: &std::path::Path) -> std::sync::Arc<orbivisor_driver::ovn::OvnH
         schemas: dir.join("schemas"),
         distro_nb_db: dir.join("nb.db"),
         ovs_system_id: dir.join("system-id.conf"),
+        ovs_sysconfig: dir.join("sysconfig-openvswitch"),
     };
     std::sync::Arc::new(OvnHost::new(
         std::sync::Arc::new(FakeRunner::new()),

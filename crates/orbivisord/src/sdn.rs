@@ -1055,6 +1055,7 @@ mod tests {
             schemas: root.join("share"),
             distro_nb_db: root.join("distro/ovnnb_db.db"),
             ovs_system_id: root.join("system-id.conf"),
+            ovs_sysconfig: root.join("sysconfig-openvswitch"),
         };
         std::fs::create_dir_all(&paths.pki).unwrap();
         for f in ["ca.crt", "node.crt", "node.key"] {

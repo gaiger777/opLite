@@ -268,9 +268,10 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
 
 ### 설정하기
 
-**노드 준비.** 중앙·chassis는 Linux(Ubuntu 24.04·Debian 13 — OVN 24.03 이상)이고 apt 저장소에 닿아야 한다. OVN 꾸러미
-(`ovn-central`·`ovn-host`·`openvswitch-switch`, chassis는 뒤의 둘)는 **설정 Task가 깐다** — 미리 깔 필요가 없고, 빠진 것만
-`apt-get install`한다. 노드에 underlay 주소가 있어야 한다(없으면 400 "node has no underlay address", `[network] underlay`는
+**노드 준비.** 중앙·chassis는 Linux(Ubuntu 24.04·Debian 13, 또는 RHEL 계열 Rocky·Alma·RHEL·CentOS Stream 10 — OVN
+24.03 이상)이고 꾸러미 저장소에 닿아야 한다. OVN 꾸러미(`ovn-central`·`ovn-host`·`openvswitch-switch`, chassis는 뒤의 둘)는
+**설정 Task가 깐다** — 미리 깔 필요가 없고, 빠진 것만 `apt-get install`한다. 배포판은 `/etc/os-release`의 `ID`·`ID_LIKE`로
+안다(그 밖의 배포판은 400 "SDN (OVN) setup supports Debian/Ubuntu and RHEL-family …"). 노드에 underlay 주소가 있어야 한다(없으면 400 "node has no underlay address", `[network] underlay`는
 [VXLAN 네트워크](#vxlan-네트워크)). 다음 포트를 관리망 안에서 연다:
 
 | 포트 | 어디 사이 | 쓰임 |
@@ -282,6 +283,31 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
 
 잠금을 켜면(새 클러스터는 기본으로 켜짐) 6641·6642는 클러스터 멤버 노드의 주소에서만, 6643~6645는 중앙 주소에서만, Geneve는
 멤버 노드에서만 받는다.
+
+**RHEL 계열(Rocky·Alma 10).** OVN·OVS는 CentOS NFV SIG 저장소(`centos-nfv-openvswitch`)에 있고 판 번호가 꾸러미 이름에
+든다(`ovn26.03-central`·`ovn26.03-host`·`openvswitch3.5`). Task는 위 Debian 이름을 그 이름으로 바꿔 `dnf -y install`한다:
+
+- 저장소에 `ovn*` 꾸러미가 없으면 먼저 `dnf -y install centos-release-nfv-openvswitch`(Rocky·Alma는 기본으로 켜진 extras
+  저장소에 있다)로 저장소를 켠다. RHEL 본판처럼 그 꾸러미가 없는 곳은 NFV SIG 저장소를 직접 켜 두어야 한다(400, 까닭과 함께).
+- **OVN 판 고르기:** 노드에 이미 깔린 `ovnY.MM*`가 있으면 그 판. 없으면 SDN이 이미 도는 판(`sdn status`의 OVN — 노드마다 같은
+  판이어야 한다, 저장소에 없으면 실패), 첫 중앙이면 저장소에서 24.03 이상의 **가장 새 LTS**(짝수 해의 `YY.03` — 24.03·26.03),
+  LTS가 없으면 가장 새 판이다. 2026년 11월 Rocky 10에서는 `ovn26.03`이다.
+- **OVS 판:** OVN 꾸러미는 OVS를 요구하지 않으므로 따로 고른다 — 깔린 `openvswitchX.Y`가 있으면 그것, 없으면 3.3 이상의 가장
+  새 판(지금 `openvswitch3.5`). OVS 꾸러미가 SELinux 정책 `openvswitch-selinux-extra-policy`를 함께 끌어온다.
+- Debian과 달리 꾸러미가 OVS를 켜지 않으므로 설치 뒤 `systemctl enable --now openvswitch.service`를 한다. 배포판 중앙 단위는
+  `ovn-northd.service` 하나(NB·SB DB도 이것이 띄운다)이고 끄고 가리는 대상이다. chassis는 `ovn-controller.service`를 켠다
+  (Debian의 `ovn-host.service` 묶음이 없다). 배포판 ovn-controller는 OVS 사용자(`/etc/sysconfig/openvswitch`의
+  `OVS_USER_ID`, 보통 `openvswitch:openvswitch`)로 돌므로 노드 TLS 사본 `/etc/orbivisor/ovn/`은 그 그룹에 디렉터리 0750·파일
+  0640이다(Debian은 root 0700·0600). 노드 SDN 에이전트가 이 권한도 맞춘다.
+- **SELinux(enforcing).** 정책은 systemd가 `ovsdb-server`(`openvswitch_exec_t`)를 바로 띄우면 `openvswitch_t`로 옮기는데, 이
+  영역은 6641~6645(`unreserved_port_t`)에 듣지 못하고 Orbivisor가 만든 DB(`/var/lib/orbivisor/ovn`, `var_lib_t`)를 쓰지
+  못한다. 그래서 RHEL 계열의 `orbivisor-ovn-nb`·`-sb` 단위는 `ExecStart=/usr/bin/env /usr/sbin/ovsdb-server …`로 띄워 배포판
+  `ovn-ctl`이 띄우는 중앙 DB와 같은 `unconfined_service_t`로 돈다(northd·ovn-controller도 그렇다). 파일 컨텍스트를 따로 바꾸지
+  않는다. 로컬 OVS(`ovsdb-server`·`ovs-vswitchd`)는 배포판 단위대로 `openvswitch_t`다. 막힌 것이 의심되면
+  `ausearch -m avc -ts recent`.
+- **firewalld.** Rocky·Alma는 firewalld가 기본으로 켜져 있다. 위 표의 포트를 관리망 영역에 연다(예:
+  `firewall-cmd --permanent --add-port=6641-6645/tcp --add-port=6081/udp && firewall-cmd --reload`). Orbivisor는 firewalld를
+  건드리지 않는다.
 
 **중앙은 셋을 고른다.** 하나면 그 노드가 죽을 때 OVN 제어 평면이 멈추고(도는 VM의 흐름은 남는다), 셋이면 하나를, 다섯이면
 둘을 견딘다. 짝수는 하나 적은 홀수보다 더 견디지 못하므로 경고가 나온다. 장애 영역이 다른 투표 멤버 셋이 좋다.
@@ -317,7 +343,7 @@ orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(4
 모두 루트 `cluster.admin`(읽기는 `cluster.read`)이다.
 
 - **무엇을 하나.** 중앙 Task는 빠진 꾸러미를 깔고, 노드 TLS를 `/etc/orbivisor/ovn/`에 베끼고, 배포판의 중앙 단위(`ovn-central`·
-  `ovn-northd`·`ovn-ovsdb-server-nb`·`-sb`)를 끄고 가린 뒤(끈 목록은 `/etc/orbivisor/ovn/distro-units`) Orbivisor 단위
+  `ovn-northd`·`ovn-ovsdb-server-nb`·`-sb`, RHEL 계열은 `ovn-northd`)를 끄고 가린 뒤(끈 목록은 `/etc/orbivisor/ovn/distro-units`) Orbivisor 단위
   `orbivisor-ovn-nb`·`orbivisor-ovn-sb`·`orbivisor-ovn-northd`를 띄운다. DB는 `/var/lib/orbivisor/ovn/{nb,sb}.db`, 로그는 `/var/log/orbivisor/ovn-*.log`다.
   NB·SB는 노드 클러스터 주소 하나에만 듣는다(`--address`로 노드의 다른 주소 — 노드 주소나 클러스터 링크의 주소 — 를 고를
   수 있다. 루프백·링크 로컬·`0.0.0.0`은 다른 중앙과 chassis가 닿지 못해 400이다. 노드 주소 자체가 127.0.0.1인 한 기계
@@ -357,9 +383,9 @@ orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(4
 ```toml
 # /etc/orbivisor/orbivisord.toml (노드마다, 선택 — 기본값)
 [sdn]
-central_packages = ["ovn-central", "ovn-host", "openvswitch-switch"]
+central_packages = ["ovn-central", "ovn-host", "openvswitch-switch"]   # RHEL 계열은 판이 든 이름으로 바꿔 깐다(그 밖의 이름은 그대로)
 host_packages = ["ovn-host", "openvswitch-switch"]
-install_timeout_secs = 1800   # apt-get update·install 하나의 한도
+install_timeout_secs = 1800   # apt-get update·install(dnf repoquery·install) 하나의 한도
 refresh_secs = 60             # 에이전트가 다시 맞추는 간격
 ```
 
