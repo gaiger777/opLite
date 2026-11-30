@@ -1388,6 +1388,14 @@ pub struct TestSection {
     #[cfg(feature = "qemu-it")]
     #[serde(default)]
     pub vmware_sync_secs: Option<u64>,
+    /// QEMU 대신 가짜 하이퍼바이저(`MockHypervisor`)로 VM을 켜고 끈다(계획 79 장시간 측정 — QEMU 없이 VM 생애를 되풀이).
+    #[cfg(feature = "soak-it")]
+    #[serde(default)]
+    pub fake_hypervisor: bool,
+    /// 끝난 Task를 개수 기준으로 지우기 전 유예(초, 기본 600). 장시간 측정이 Task 수가 고르게 된 뒤를 짧은 창에서 본다.
+    #[cfg(feature = "soak-it")]
+    #[serde(default)]
+    pub task_finished_grace_secs: Option<u64>,
 }
 
 #[cfg(feature = "starve-it")]
@@ -2989,6 +2997,21 @@ mod tests {
             );
         }
         #[cfg(not(any(feature = "starve-it", feature = "ha-it")))]
+        assert!(parsed.is_err());
+    }
+
+    /// `[test] fake_hypervisor`는 `soak-it` 빌드에만 있고 기본은 꺼짐이다(계획 79).
+    #[test]
+    fn the_test_section_fakes_the_hypervisor_only_in_soak_builds() {
+        let parsed = toml::from_str::<Config>(
+            "name = \"n\"\naddress = \"h\"\n[test]\nfake_hypervisor = true",
+        );
+        #[cfg(feature = "soak-it")]
+        {
+            assert!(parsed.unwrap().test.fake_hypervisor);
+            assert!(!parse("name = \"n\"\naddress = \"h\"").test.fake_hypervisor);
+        }
+        #[cfg(not(feature = "soak-it"))]
         assert!(parsed.is_err());
     }
 

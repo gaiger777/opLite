@@ -39,6 +39,8 @@ mod pools;
 mod runtime;
 mod sdn;
 mod shutdown;
+#[cfg(feature = "soak-it")]
+mod soak;
 #[cfg(feature = "starve-it")]
 mod starve;
 mod store_watch;
@@ -151,6 +153,8 @@ fn main() -> anyhow::Result<()> {
     let rt = runtimes.handles();
     #[cfg(feature = "starve-it")]
     starve::install(rt.api.clone(), config.test.block_api());
+    #[cfg(feature = "soak-it")]
+    soak::install(rt.clone());
     // systemd 알림(설계 §3.3). 실행기 확인 스레드는 실행기보다 먼저 멈춘다(선언의 역순으로 놓임).
     let notifier = Notifier::from_env();
     let liveness = Liveness::spawn(rt.clone(), notifier.clone());

@@ -90,6 +90,11 @@ starve-it = []
 # orbivisord 셋으로 리더 kill·분할·저장소 가득·느린 저장소·멈춘 프로세스·Raft 파일 잘림을 보는 시험(`tests/chaos.rs`, QEMU 없음 —
 # 가짜 qemu-img를 쓴다).
 chaos-it = ["starve-it", "orbivisor-peer/fault-it"]
+# 시험 빌드에만 있는 장시간 측정 고리(계획 79 §2): 설정 `[test] fake_hypervisor = true`면 QEMU 대신 가짜 하이퍼바이저(orbivisor-driver
+# `MockHypervisor` — VM이 프로세스 없이 "켜짐"까지 감)를 쓰고, 제어 소켓의 `GET /v1/test/runtime`이 실행기별 살아 있는 tokio 작업 수를
+# 알린다. orbivisord 셋으로 VM·볼륨·스냅샷·백업을 되풀이하며 RSS·FD·스레드·작업 수·Raft 파일 크기·API p99의 기울기를 보는 시험
+# (`tests/soak.rs`, 환경 변수 `SOAK_MINUTES`·`SOAK_REPORT`, CI `soak` 작업 — QEMU 없음, 가짜 qemu-img를 쓴다).
+soak-it = ["chaos-it"]
 # 시험 빌드에만 있는 지표 기록·경보 고리(계획 60): 설정 `[test] metrics_flush_secs`·`metrics_push_secs`로 기록·밀어 넘기기
 # 주기를, `alert_tick_ms`로 경보 평가 간격과 해제 대기를 줄인다. QEMU 없이 재시작 뒤 기록과 경보 발생·해제를 보는 시험이
 # 쓴다(qemu-it에도 같은 고리가 있다).

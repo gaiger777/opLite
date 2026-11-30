@@ -489,14 +489,22 @@ impl Member {
         let firewall = FirewallRules::new(cluster.clone(), config, &host, tag.clone());
         let gate = firewall.clone().map(|f| f as Arc<dyn FirewallGate>);
         // 살아 있는 VM에 다시 붙으며 띄우는 QMP·모니터 작업이 `work`에 생긴다.
-        let hv: Arc<dyn Hypervisor> =
+        #[cfg(feature = "soak-it")]
+        let fake_hypervisor = config.test.fake_hypervisor;
+        #[cfg(not(feature = "soak-it"))]
+        let fake_hypervisor = false;
+        let hv: Arc<dyn Hypervisor> = if fake_hypervisor {
+            tracing::warn!("test hook: using the fake hypervisor instead of QEMU");
+            Arc::new(orbivisor_driver::MockHypervisor::default())
+        } else {
             match run_on(&rt.work, QemuHypervisor::new(host.qemu_config(config))).await {
                 Ok(hv) => Arc::new(hv),
                 Err(e) => {
                     let _ = cluster.shutdown().await;
                     return Err(e.into());
                 }
-            };
+            }
+        };
         #[cfg(feature = "cpu-it")]
         crate::cpu_hook::set_member(Arc::downgrade(&cluster), &hv);
         // 등록 때 핫플러그 능력을 기록하므로 등록 전에 읽는다(QEMU `-device help`).
@@ -1118,12 +1126,19 @@ impl Member {
             cluster = %config.cluster_listen,
             "orbivisord is ready"
         );
+        #[allow(unused_mut)]
+        let mut janitor_config = config.janitor.janitor_config();
+        // 시험 빌드: 끝난 Task를 지우기 전 유예(기본 10분)를 줄여 장시간 측정이 Task 수가 고르게 된 뒤를 짧은 창에서 본다.
+        #[cfg(feature = "soak-it")]
+        if let Some(secs) = config.test.task_finished_grace_secs {
+            janitor_config.finished_grace = Duration::from_secs(secs);
+        }
         let (stop, rx) = oneshot::channel::<()>();
         let (schedule, janitor, balancer, backups, replication, telemetry, remotes, alerts) =
             on(&rt.work, || {
                 (
                     SnapshotScheduler::spawn(state.clone(), config.schedule.scheduler_config()),
-                    ClusterJanitor::spawn(state.clone(), config.janitor.janitor_config()),
+                    ClusterJanitor::spawn(state.clone(), janitor_config),
                     Balancer::spawn(state.clone(), config.balancer_config()),
                     BackupJobScheduler::spawn(state.clone(), config.backup.scheduler_config()),
                     ReplicationScheduler::spawn(

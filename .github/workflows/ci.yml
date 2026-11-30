@@ -846,6 +846,37 @@ jobs:
           path: chaos-report.json
           if-no-files-found: ignore
 
+  # 장시간 측정(계획 79): 시험 빌드의 가짜 하이퍼바이저(`soak-it`)와 가짜 qemu-img로 orbivisord 셋을 띄워 20분 동안 VM·볼륨·
+  # 스냅샷·백업을 되풀이하고, 1분마다 노드별 RSS·FD·스레드·tokio 작업·Raft 파일 크기·API p99를 SOAK_REPORT CSV로 남긴다.
+  # 데우기 뒤 기울기가 문턱(RSS MiB/시간·FD·작업 수/시간)을 넘으면 실패(docs/reliability.md). 실험실 12시간은 scripts/soak-lab.sh.
+  soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      SOAK_MINUTES: 20
+      SOAK_REPORT: ${{ github.workspace }}/soak-report.csv
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: OpenSSL headers (native-tls)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config
+      - name: Build the soak test
+        run: cargo test -p orbivisord --features soak-it --test soak --no-run
+      - name: Soak test (20 minutes)
+        run: cargo test -p orbivisord --features soak-it --test soak -- --nocapture
+        timeout-minutes: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak-report
+          path: soak-report.csv
+          if-no-files-found: ignore
+
   # VMware 이전(계획 72 §14): govmomi vcsim을 상대로 우리 손 SOAP 클라이언트의 꼴(로그인·결함·인벤토리 쪽 나눔·CBT 켜기·
   # 스냅샷·전원·티켓·/folder 범위 읽기)과 가짜 vSphere가 같은 꼴을 내는지 본다. vcsim·govc는 govmomi 릴리스 실행 파일을
   # 판을 박아 받고 SHA-256을 확인한다(컨테이너 없이). nbdkit(우분투 꾸러미)의 file 플러그인을 vddk 자리에 두고
