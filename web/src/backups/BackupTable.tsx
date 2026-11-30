@@ -16,6 +16,15 @@ import { useList } from "@/api/live";
 import type { Backup, Task } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { chainBytes, chainReplicas, storedBytes } from "@/backups/backups";
+import {
+  LockBadge,
+  nowSecs,
+  SuspectBadge,
+  suspicionText,
+  useLockText,
+} from "@/backups/BackupGuard";
+import { BackupSheet } from "@/backups/BackupSheet";
+import { activeLock, isSuspicious, lastCleanBackup } from "@/backups/locks";
 import { formatUtc } from "@/backups/jobs";
 import { type RemoteTarget, RemoteTargetFields } from "@/backups/RemoteTargetFields";
 import {
@@ -29,7 +38,7 @@ import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { ListPending } from "@/components/ListPending";
 import { StatusChip } from "@/components/StatusChip";
-import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { type Column, DataTable, type Filter } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -48,6 +57,9 @@ import { codeMessage, errorMessage } from "@/i18n/errors";
 import { formatBytes, formatTime } from "@/lib/format";
 import { trackTask } from "@/tasks/tasks";
 import { validName } from "@/vms/form";
+
+/** 표 거름(주소 쿼리 키): 잠긴 것·의심 */
+const FILTER_KEYS = ["guard"] as const;
 
 const PHASE_VARIANT = {
   pending: "secondary",
@@ -134,7 +146,9 @@ export function VerifyBadge({ backup }: { backup: Backup }) {
  * 증분의 부모(같은 표의 그 행으로 가는 링크), 증분을 청했는데 전체로 한 이유를 보이고, 증분의 크기 열은 자기
  * 파일 크기 아래에 복원에 드는 체인 전체 크기를 보인다(부모는 같은 VM의 백업이라 표에 있다). 저장소 백업(계획 68)은 대상 열에 저장소, 검증 열에 배지,
  * 크기 열에 "새 데이터 / 논리", 종류 열에 base 링크를 보이고, 동작에 "지금 검증"·"다른 저장소로 복사"가, 풀 백업에는
- * "저장소로 옮기기"가 있다(받을 저장소가 있을 때).
+ * "저장소로 옮기기"가 있다(받을 저장소가 있을 때). 계획 78: 이름을 누르면 상세 서랍(잠금·의심), 이름 옆에 자물쇠(잠긴 동안)와
+ * 의심 방패, 잠긴 백업은 지우기를 막고 까닭을 보이며, 주 목록에는 "잠긴 것"·"의심" 거름이 있다. 의심 백업의 복원 대화상자는
+ * 경고와 마지막 깨끗한 백업으로 바꾸는 단추를 보인다.
  */
 export function BackupTable({
   backups,
@@ -189,7 +203,24 @@ export function BackupTable({
   const browseState = fileRestoreAction(nodes.data, perms.reads("node"));
   const browse = perms.anywhere("backup.file_restore") && browseState !== "hidden";
   const actions = restore || remove || replicate || create || browse;
-  const state = useTableState("backups", [], url);
+  const state = useTableState("backups", FILTER_KEYS, url);
+  // 이름을 누르면 여는 상세 서랍(잠금·의심 — 계획 78)
+  const [openId, setOpenId] = useState<string | null>(null);
+  const opened = backups.find((b) => b.id === openId);
+  const lockText = useLockText();
+  const now = nowSecs();
+  const filters: Filter<Backup>[] = [
+    {
+      id: "guard",
+      label: t("backups.filter.label"),
+      options: [
+        { value: "locked", label: t("backups.filter.locked") },
+        { value: "suspicious", label: t("backups.filter.suspicious") },
+      ],
+      test: (backup, value) =>
+        value === "locked" ? activeLock(backup, now) !== undefined : isSuspicious(backup),
+    },
+  ];
   const vmById = new Map((vms.data ?? []).map((v) => [v.id, v]));
   const originHint = (origin: NonNullable<Backup["spec"]["origin"]>) =>
     t(origin.job ? "backups.originJobHint" : "backups.originHint", {
@@ -240,7 +271,19 @@ export function BackupTable({
         const { origin } = rowInfo(backup);
         return (
           <>
-            {backup.name}
+            <button
+              type="button"
+              className="text-left underline-offset-4 hover:underline"
+              aria-label={t("backups.sheet.openNamed", { name: backup.name })}
+              onClick={(e) => {
+                opener.current = e.currentTarget;
+                setOpenId(backup.id);
+              }}
+            >
+              {backup.name}
+            </button>
+            <LockBadge backup={backup} now={now} />
+            <SuspectBadge backup={backup} />
             {/* 다른 클러스터에서 받은 사본 */}
             {origin && (
               <Badge variant="outline" className="ml-2" title={originHint(origin)}>
@@ -490,6 +533,8 @@ export function BackupTable({
                 (v) => v.status.live_restore?.backup === backup.id,
               );
               const ready = phase === "ready";
+              // 잠긴 백업은 누구도 지우지 못한다(서버 409 `backup_locked`) — 막고 언제까지·왜를 보인다.
+              const lock = activeLock(backup, now);
               const browsable = ready && browseState === "ready";
               const remember = (e: { currentTarget: HTMLElement }) => {
                 opener.current = e.currentTarget;
@@ -567,8 +612,8 @@ export function BackupTable({
                     key="delete"
                     aria-label={t("backups.deleteNamed", { name: backup.name })}
                     variant="destructive"
-                    disabled={liveInto !== undefined}
-                    aria-describedby={liveInto && `${backup.id}-delete-why`}
+                    disabled={liveInto !== undefined || lock !== undefined}
+                    aria-describedby={liveInto || lock ? `${backup.id}-delete-why` : undefined}
                     onSelect={() => {
                       setDeleting(backup);
                       setDeleteOpen(true);
@@ -576,10 +621,16 @@ export function BackupTable({
                   >
                     <span className="flex flex-col">
                       {t("common.delete")}
-                      {liveInto && (
+                      {lock ? (
                         <MenuWhy id={`${backup.id}-delete-why`}>
-                          {t("backups.liveRestoreInUse", { vm: liveInto.name })}
+                          {t("backups.lock.cannotDelete", { lock: lockText(backup, lock) })}
                         </MenuWhy>
+                      ) : (
+                        liveInto && (
+                          <MenuWhy id={`${backup.id}-delete-why`}>
+                            {t("backups.liveRestoreInUse", { vm: liveInto.name })}
+                          </MenuWhy>
+                        )
                       )}
                     </span>
                   </DropdownMenuItem>
@@ -654,11 +705,28 @@ export function BackupTable({
         labelledBy={labelledBy}
         state={url ? state : undefined}
         search={url ? (backup) => `${backup.name} ${backup.spec.vm_name}` : undefined}
+        filters={url ? filters : undefined}
         keys={url}
         rowProps={(backup) => ({ id: `backup-${backup.id}` })}
       />
       {restoring && (
-        <RestoreDialog backup={restoring} returnFocus={opener} onClose={() => setRestoring(null)} />
+        <RestoreDialog
+          key={restoring.id}
+          backup={restoring}
+          clean={isSuspicious(restoring) ? lastCleanBackup(restoring, backups) : undefined}
+          onSwitch={setRestoring}
+          returnFocus={opener}
+          onClose={() => setRestoring(null)}
+        />
+      )}
+      {opened && (
+        <BackupSheet
+          backup={opened}
+          onClose={() => {
+            setOpenId(null);
+            opener.current?.focus();
+          }}
+        />
       )}
       {moving && (
         <StoreTargetDialog
@@ -704,10 +772,16 @@ export function BackupTable({
  */
 function RestoreDialog({
   backup,
+  clean,
+  onSwitch,
   returnFocus,
   onClose,
 }: {
   backup: Backup;
+  /** 의심 백업이면 그 VM의 마지막 깨끗한 백업(없으면 undefined) — 계획 78 */
+  clean?: Backup;
+  /** 다른 백업으로 바꾸기(대화상자를 그 백업으로 다시 연다) */
+  onSwitch(backup: Backup): void;
   returnFocus: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
@@ -794,6 +868,24 @@ function RestoreDialog({
       onClose={onClose}
       onSubmit={submit}
     >
+      {isSuspicious(backup) && backup.status.suspicion && (
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-sm text-danger-fg"
+        >
+          <p className="font-medium">{t("backups.suspicion.restoreWarning")}</p>
+          <p>{suspicionText(t, backup.status.suspicion)}</p>
+          {clean ? (
+            <div>
+              <Button type="button" variant="outline" size="sm" onClick={() => onSwitch(clean)}>
+                {t("backups.suspicion.useClean", { name: clean.name })}
+              </Button>
+            </div>
+          ) : (
+            <p>{t("backups.suspicion.noClean")}</p>
+          )}
+        </div>
+      )}
       <Field
         id="restore-name"
         label={t("backups.newName")}

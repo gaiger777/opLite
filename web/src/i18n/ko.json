@@ -191,7 +191,12 @@
     "withDetail": "{{text}} 자세히: {{detail}}",
     "upload_checksum_mismatch": "서버가 받은 파일이 보낸 파일과 다릅니다(SHA-256이 다름). 서버는 받은 것을 버렸습니다 — 파일을 처음부터 다시 올리세요.",
     "upload_busy": "이 업로드에 다른 요청이 아직 진행 중입니다. 잠시 뒤 다시 시도하세요.",
-    "pool_not_responding": "업로드를 받는 스토리지가 응답하지 않습니다(NFS 서버 등). 잠시 뒤 다시 시도하세요."
+    "pool_not_responding": "업로드를 받는 스토리지가 응답하지 않습니다(NFS 서버 등). 잠시 뒤 다시 시도하세요.",
+    "backup_locked": "잠긴 백업입니다. 잠금이 끝나기 전에는 누구도(관리자도) 지우거나 잠금을 줄일 수 없습니다.",
+    "lock_policy_decrease": "잠금 정책은 늘리기만 됩니다. 날 수를 줄이거나 끌 수 없습니다.",
+    "store_not_s3": "S3 저장소만 시점으로 되돌릴 수 있습니다. 옛 버전을 남기는 것은 버전 관리를 켠 S3 버킷뿐입니다.",
+    "store_not_versioned": "버킷 버전 관리가 켜져 있지 않아 되돌릴 옛 버전이 없습니다. 버킷에서 버전 관리를 켜고 저장소의 '연결 확인'을 다시 하세요.",
+    "backup_not_suspicious": "의심 판정이 없는 백업입니다."
   },
   "nav": {
     "vms": "가상 머신",
@@ -1172,7 +1177,88 @@
     "securityGroupMapHint": "백업한 VM의 이 보안 그룹은 이 클러스터에 없습니다. 하나씩 이 클러스터의 보안 그룹을 고르세요.",
     "securityGroupFor": "{{name}} 대신 쓸 보안 그룹",
     "chooseSecurityGroup": "보안 그룹을 고르세요",
-    "newDataTitle": "이 백업이 저장소에 새로 쓴 크기(다른 백업과 겹치지 않는 조각)와 VM 디스크 크기"
+    "newDataTitle": "이 백업이 저장소에 새로 쓴 크기(다른 백업과 겹치지 않는 조각)와 VM 디스크 크기",
+    "filter": {
+      "label": "잠금·의심",
+      "locked": "잠긴 것",
+      "suspicious": "의심"
+    },
+    "sheet": {
+      "openNamed": "{{name}} 자세히",
+      "title": "백업 {{name}}",
+      "description": "이 백업의 잠금과 랜섬웨어 의심 판정을 봅니다.",
+      "poolTarget": "백업 풀"
+    },
+    "lock": {
+      "until": "잠김 ~ {{date}} · {{why}}",
+      "why": {
+        "store_one": "저장소 정책 {{count}}일",
+        "store_other": "저장소 정책 {{count}}일",
+        "pool_one": "백업 풀 정책 {{count}}일",
+        "pool_other": "백업 풀 정책 {{count}}일",
+        "auto": "자동 잠금(의심 백업 {{backup}} 앞의 깨끗한 백업)",
+        "autoPlain": "자동 잠금(의심 백업 앞의 깨끗한 백업)",
+        "manual": "손 잠금({{user}})",
+        "manualPlain": "손 잠금"
+      },
+      "cannotDelete": "{{lock}} — 잠긴 동안은 누구도 지울 수 없습니다.",
+      "section": "잠금",
+      "meaning": "잠긴 동안은 누구도(관리자도) 이 백업을 지우거나 잠금을 줄일 수 없습니다. 보존 규칙도 이 백업은 건너뜁니다.",
+      "ended": "잠기지 않음(잠금이 {{at}}에 끝났습니다).",
+      "none": "잠기지 않음. 지금은 지울 수 있는 백업입니다.",
+      "lock": "잠그기",
+      "extend": "잠금 늘리기",
+      "notReady": "다 만든 백업만 잠글 수 있습니다.",
+      "title": "{{name}} 잠그기",
+      "extendTitle": "{{name}} 잠금 늘리기",
+      "description": "정한 때까지 이 백업을 누구도 지우지 못하게 합니다. 랜섬웨어나 도둑맞은 관리자 계정이 백업을 지우는 것을 막습니다.",
+      "warning": "잠금은 줄이거나 풀 수 없습니다. 끝나는 날까지 이 백업이 차지한 공간도 돌아오지 않습니다.",
+      "current": "지금 잠금은 {{date}}에 끝납니다. 그보다 길게만 고를 수 있습니다.",
+      "how": "얼마나 잠글까요",
+      "mode": {
+        "days": "지금부터 날 수",
+        "date": "끝나는 날짜"
+      },
+      "days": "날 수(1~3650)",
+      "date": "끝나는 날짜(UTC, 그날 끝까지)",
+      "result": "{{date}}까지 잠깁니다.",
+      "done": "{{name}}을(를) {{date}}까지 잠갔습니다.",
+      "errors": {
+        "days": "1~3650 사이의 정수를 넣으세요.",
+        "date": "날짜를 고르세요.",
+        "past": "오늘보다 뒤의 날짜를 고르세요.",
+        "tooFar": "지금부터 3650일(10년) 안의 날짜를 고르세요.",
+        "shorter": "지금 잠금보다 길어야 합니다. {{days}}일 이상을 고르세요."
+      }
+    },
+    "suspicion": {
+      "badge": "의심",
+      "dismissedBadge": "오탐으로 표시됨",
+      "section": "랜섬웨어 의심",
+      "reason": "디스크의 {{change}}가 바뀌었고(평소 {{usualChange}}) 새 데이터가 거의 압축되지 않습니다(압축률 {{ratio}}, 평소 {{usualRatio}}).",
+      "change": "바뀐 비율",
+      "ratio": "압축률",
+      "usual": "평소 {{value}}",
+      "changeHint": "이번 백업에서 새로 바뀐 데이터 ÷ 디스크 크기. 세로 줄은 평소 값(앞선 깨끗한 백업들의 중앙값)입니다.",
+      "ratioHint": "누른 뒤 크기 ÷ 원래 크기. 1에 가까우면 압축되지 않는 데이터(암호문 따위)입니다.",
+      "what": "{{at}}에 판정했습니다. 게스트 안 랜섬웨어가 디스크를 암호화하면 이렇게 보입니다. 그 VM의 마지막 깨끗한 백업은 14일 동안 자동으로 잠겼습니다.",
+      "dismiss": "오탐으로 표시",
+      "dismissTitle": "{{name}}을(를) 오탐으로 표시할까요?",
+      "dismissDescription": "경보가 풀리고, 이 백업이 다음 판정의 평소 값에 다시 들어갑니다. 자동으로 건 잠금은 그대로 남습니다. 게스트 안에서 정말 큰 변경(디스크 다시 쓰기·암호화 켜기)을 했을 때만 표시하세요.",
+      "dismissed": "{{name}}을(를) 오탐으로 표시했습니다.",
+      "dismissedBy": "{{user}}이(가) {{at}}에 오탐으로 표시했습니다.",
+      "restoreWarning": "랜섬웨어가 의심되는 백업입니다. 복원한 VM의 디스크가 이미 암호화돼 있을 수 있습니다.",
+      "useClean": "마지막 깨끗한 백업({{name}})으로 바꾸기",
+      "noClean": "이 VM에는 그보다 앞선 깨끗한 백업이 없습니다."
+    },
+    "policy": {
+      "warning": "잠금 정책은 늘리기만 됩니다. 저장한 뒤에는 날 수를 줄이거나 끌 수 없고, 이 대상의 백업은 만든 뒤 그 날 수 동안 누구도(관리자도) 지우지 못합니다. 켜면 이미 있는 백업도 곧바로 잠깁니다.",
+      "errors": {
+        "off": "잠금 정책은 끌 수 없습니다(지금 {{days}}일).",
+        "range": "1~3650 사이의 정수를 넣으세요. 비우면 끔입니다.",
+        "shorter": "지금 {{days}}일보다 줄일 수 없습니다."
+      }
+    }
   },
   "backupJobs": {
     "pageHint": "정한 시각에 고른 VM들을 백업하고 이 일정이 만든 백업 가운데 보존 규칙에 들지 않는 것을 지웁니다. 시각은 UTC입니다. 클러스터 리더가 일정을 실행하며 노드마다 백업은 동시에 2개까지입니다.",
@@ -1618,7 +1704,17 @@
     "holdsBackups_other": "백업 {{count}}개",
     "storeBackups": "백업 저장",
     "storeBackupsHint": "VM 백업을 이 풀의 디렉터리 아래 backups/에 둘 수 있습니다. VM 디스크도 그대로 둘 수 있습니다.",
-    "managedCeph": "Orbivisor Ceph"
+    "managedCeph": "Orbivisor Ceph",
+    "lockDays_one": "잠금 {{count}}일",
+    "lockDays_other": "잠금 {{count}}일",
+    "lockOff": "잠금 끔",
+    "lockEdit": "잠금 정책",
+    "lockEditNamed": "{{name}} 잠금 정책",
+    "lockTitle": "{{name}} 백업 잠금 정책",
+    "lockDescription": "이 백업 풀의 백업은 만든 뒤 정한 날 수 동안 누구도(관리자도) 지우지 못합니다.",
+    "lockLabel": "백업 잠금 날 수",
+    "lockSaved_one": "{{name}}의 백업을 {{count}}일 동안 잠급니다.",
+    "lockSaved_other": "{{name}}의 백업을 {{count}}일 동안 잠급니다."
   },
   "networks": {
     "kind": "종류",
@@ -5304,7 +5400,66 @@
     "maxStreamsHint": "1~64입니다.",
     "newAccessKeyId": "새 액세스 키 ID",
     "credentialsHint": "둘 다 비우면 지금 자격 증명을 그대로 씁니다.",
-    "newSecretKey": "새 비밀 액세스 키"
+    "newSecretKey": "새 비밀 액세스 키",
+    "immutable": "불변 기간(백업 잠금)",
+    "immutableDays_one": "{{count}}일",
+    "immutableDays_other": "{{count}}일",
+    "immutableOff": "끔",
+    "immutablePlaceholder": "비우면 끔",
+    "protection": {
+      "title": "랜섬웨어 대비",
+      "enforced": "저장소가 강제하는 불변성",
+      "unknown": "모름",
+      "yes": "예",
+      "no": "아니오",
+      "versioning": "버킷 버전 관리",
+      "versioningState": {
+        "enabled": "켜짐",
+        "suspended": "멈춤",
+        "disabled": "꺼짐",
+        "unknown": "읽지 못함(키에 권한 없음)"
+      },
+      "objectLock": "객체 잠금 모드",
+      "mode": {
+        "governance": "GOVERNANCE(우회 권한으로 풀 수 있음)",
+        "compliance": "COMPLIANCE(누구도 풀 수 없음)",
+        "unknown": "알 수 없음"
+      },
+      "noObjectLock": "없음",
+      "retention": "기본 보존",
+      "notRead": "버킷 보호 상태를 아직 읽지 않았습니다. '연결 확인'을 누르면 읽습니다.",
+      "localOnly": "백업 풀 안 저장소는 Orbivisor 잠금만 지킵니다. 노드 루트를 빼앗기면 지울 수 있으니, 중요한 백업은 객체 잠금 S3나 다른 클러스터(DR)에도 두세요.",
+      "warnings": "약한 곳"
+    },
+    "recover": {
+      "title": "시점으로 되돌리기",
+      "hint": "누군가 저장소 키로 백업을 지우거나 덮어썼을 때, 버킷의 옛 버전으로 저장소 전체를 그 시각의 상태로 되돌립니다.",
+      "lastPreview": "마지막 미리 보기: {{before}} 시점({{at}})",
+      "last": "마지막 되돌리기: {{before}} 시점({{at}})",
+      "open": "시점으로 되돌리기…",
+      "readOnly": "읽기 전용으로 붙인 저장소는 되돌리지 못합니다. 먼저 넘겨받으세요.",
+      "notVersioned": "버킷 버전 관리가 켜진 S3 저장소만 되돌릴 수 있습니다.",
+      "wouldDo": "키 {{keys}}개를 보고, {{restore}}개를 옛 버전으로 되살리고 {{hide}}개를 가립니다.",
+      "did": "키 {{keys}}개를 보고, {{restore}}개를 옛 버전으로 되살리고 {{hide}}개를 가렸습니다.",
+      "backups": "백업 {{created}}개를 다시 만들고, 저장소에서 사라진 백업 {{failed}}개를 실패로 두었습니다.",
+      "sample": "바뀌는 키 예",
+      "step": {
+        "restore": "되살림",
+        "hide": "가림"
+      },
+      "previewOp": "백업 저장소 {{target}} 되돌리기 미리 보기",
+      "dialogTitle": "{{name}} 시점으로 되돌리기",
+      "description": "고른 시각 뒤에 지워지거나 바뀐 매니페스트·조각·키를 버킷의 옛 버전으로 되살리고, 그 뒤에 생긴 매니페스트는 가립니다. 먼저 미리 보기로 무엇이 바뀌는지 봅니다.",
+      "before": "되돌릴 시각(이 브라우저의 시간대)",
+      "beforeHint": "공격(지우기·덮어쓰기)이 일어나기 바로 앞 시각을 고르세요.",
+      "future": "지금보다 앞의 시각을 고르세요.",
+      "preview": "미리 보기",
+      "previewTitle": "미리 보기 결과",
+      "previewing": "미리 보기 Task가 키를 세는 중입니다…",
+      "stale": "시각을 바꿨습니다. 다시 미리 보기 하세요.",
+      "warning": "저장소를 {{before}}의 상태로 되돌립니다. 그 뒤에 만든 백업은 실패로 바뀝니다. 되돌리는 동안 이 저장소의 백업·공간 정리는 멈춥니다.",
+      "run": "되돌리기"
+    }
   },
   "liveRestore": {
     "switch": "라이브 복원(바로 켬)",
@@ -5483,7 +5638,9 @@
       "sharedVg": "모든 노드가 보는 LUN 위에 만든 공유 볼륨 그룹 이름입니다(`vgs`로 확인).",
       "dataset": "노드에 이미 있는 ZFS 데이터셋입니다(예: tank/opl, `zfs list`로 확인). VM 디스크는 그 아래 zvol로 생깁니다.",
       "cephPool": "Ceph에 이미 만든 RBD 풀 이름입니다. Orbivisor가 세운 Ceph라면 Ceph 화면에서 만든 풀을 쓰세요.",
-      "namespace": "한 Ceph 풀을 여러 클러스터가 나눠 쓸 때 이름을 구분하는 칸입니다. 보통 비워 둡니다."
+      "namespace": "한 Ceph 풀을 여러 클러스터가 나눠 쓸 때 이름을 구분하는 칸입니다. 보통 비워 둡니다.",
+      "lock": "백업을 만든 뒤 이 날 수 동안 누구도 지우지 못하게 잠급니다(1~3650). 비우면 끔. 뒤에 늘리기만 됩니다.",
+      "lockSet": "지금 {{days}}일. 늘리기만 됩니다 — 더 작은 값이나 빈 칸은 저장되지 않습니다."
     },
     "cluster": {
       "intro": "이 클러스터에 들어온 노드와 그 역할을 봅니다. 새 서버를 더하려면 [조인 토큰 발급]으로 합류 명령을 받아 새 서버에서 실행하세요.",
@@ -5560,7 +5717,9 @@
       "verifyMode": "전체는 검증하는 백업이 쓰는 조각을 모두 다시 읽어 깨졌는지 봅니다(느림). 메타데이터는 그 조각이 있는지만 봅니다(빠름).",
       "gcAt": "공간 정리를 시작할 시각(UTC, HH:MM)입니다. 백업이 적게 도는 시각을 고르세요. 예: 05:00",
       "escrowPassphrase": "키를 감쌀 암호 문구입니다(8자 이상). 이 클러스터를 잃어도 저장소와 이 암호 문구만 있으면 백업을 엽니다.",
-      "passphraseAgain": "잘못 적지 않았는지 같은 암호 문구를 한 번 더 적습니다."
+      "passphraseAgain": "잘못 적지 않았는지 같은 암호 문구를 한 번 더 적습니다.",
+      "immutable": "백업을 만든 뒤 이 날 수 동안 누구도 지우지 못하게 잠급니다(1~3650). 비우면 끔. 뒤에 늘리기만 됩니다.",
+      "immutableSet": "지금 {{days}}일. 늘리기만 됩니다 — 더 작은 값이나 빈 칸은 저장되지 않습니다."
     },
     "images": {
       "intro": "잘 알려진 리눅스 배포판의 클라우드 이미지 목록입니다. 받기(⬇)를 누르면 풀에 디스크로 받고, 원하면 바로 VM을 찍어 낼 템플릿까지 만듭니다.",
@@ -5902,6 +6061,10 @@
       "folder": "새로 만들 것을 넣을 폴더입니다. 폴더에 '안까지 적용'으로 준 권한을 받고, VM 폴더라면 그 할당량에 셉니다.",
       "destination": "옮길 폴더입니다. 옮기면 새 폴더에 '안까지 적용'으로 준 권한과, VM 폴더라면 그 할당량을 따릅니다."
     },
-    "aboutPageOf": "{{name}} 화면은?"
+    "aboutPageOf": "{{name}} 화면은?",
+    "ransomware": {
+      "button": "랜섬웨어 대비",
+      "label": "랜섬웨어 대비 도움말"
+    }
   }
 }

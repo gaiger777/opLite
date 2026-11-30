@@ -12,6 +12,7 @@ export const DIAGRAM_IDS = [
   "declarativeApply",
   "dedupStore",
   "quorum",
+  "ransomware",
 ] as const;
 
 export type DiagramId = (typeof DIAGRAM_IDS)[number];

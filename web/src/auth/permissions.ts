@@ -78,6 +78,8 @@ export const PRIVILEGES = [
   "backup.file_restore",
   // VM을 OVA/OVF로 내보내기·내려받기(계획 72). 디스크 전체가 클러스터 밖으로 나가므로 내장 operator에는 없다.
   "vm.export",
+  // 백업 손 잠금·의심 백업 오탐 표시(계획 78). 루트에서만 보고(폴더 상속 없음) 내장 admin에만 있다 — 보호를 걸고 거두는 일이다.
+  "backup.lock",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 

@@ -948,3 +948,35 @@ it("leaves the shared switch to cluster admins", async () => {
     expect(screen.queryByRole("switch", { name: "Shared storage: local" })).not.toBeInTheDocument(),
   );
 });
+
+// 계획 78: 백업 풀의 잠금 정책은 늘리기만 된다.
+it("raises the backup lock policy of a backup pool but never shrinks it", async () => {
+  const bk = pool("bk", { backups: true, backup_lock_days: 30 });
+  mockLists({ "storage-pool": [bk, pool("local")] });
+  let body: unknown;
+  server.use(
+    http.patch(apiUrl(`/storage-pools/${bk.id}`), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(pool("bk", { backups: true, backup_lock_days: 60 }));
+    }),
+  );
+  renderPage(<PoolsPage />);
+  const table = await screen.findByRole("table", { name: "Storage pools" });
+  const row = (await within(table).findByText("bk")).closest("tr")!;
+  expect(row).toHaveTextContent("Locked 30 days");
+  // 백업 풀이 아니면 정책이 없다.
+  expect(within(table).queryByRole("button", { name: "Lock policy of local" })).toBeNull();
+  await userEvent.click(within(row).getByRole("button", { name: "Lock policy of bk" }));
+  const dialog = await screen.findByRole("dialog", { name: "Backup lock policy of bk" });
+  expect(dialog).toHaveTextContent("Lock policies can only grow.");
+  const days = within(dialog).getByLabelText("Backup lock days");
+  expect(days).toHaveAttribute("min", "30");
+  await userEvent.clear(days);
+  await userEvent.type(days, "10");
+  expect(within(dialog).getByText("It cannot be shorter than the current 30 days.")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  await userEvent.clear(days);
+  await userEvent.type(days, "60");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(body).toEqual({ backup_lock_days: 60 }));
+});

@@ -10,6 +10,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { formatUtc } from "@/backups/jobs";
 import { LastGc, LastVerify, StorePhase } from "@/backupStores/chips";
 import { RecoveryKeyView } from "@/backupStores/RecoveryKey";
+import { ProtectionCard } from "@/backupStores/StoreProtection";
 import {
   type BackupStore,
   backendText,
@@ -24,7 +25,7 @@ import {
   type StoreCheck,
   type StoreSettingsForm,
 } from "@/backupStores/stores";
-import { DaysField, VerifyFields } from "@/backupStores/StoreWizard";
+import { DaysField, ImmutableField, VerifyFields } from "@/backupStores/StoreWizard";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
@@ -78,7 +79,8 @@ function useScheduleText() {
 
 /**
  * 저장소 서랍: 요약(백엔드·주인·사용량·깨진 청크), 지금 하기(GC·검증·연결 확인·설정, 읽기 전용이면 scan·넘겨받기), 일정과
- * 마지막 결과, 키 카드, 노드별 닿음(노드 보고, "연결 확인"이면 그 결과).
+ * 마지막 결과, 랜섬웨어 대비 카드(불변 정책·S3 보호 상태·시점 되돌리기 — 계획 78), 키 카드, 노드별 닿음(노드 보고, "연결
+ * 확인"이면 그 결과).
  */
 export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): void }) {
   const { t } = useTranslation();
@@ -300,6 +302,8 @@ export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): 
               </Row>
             </dl>
           </section>
+
+          <ProtectionCard store={store} write={write} />
 
           <KeyCard store={store} admin={admin} />
 
@@ -556,12 +560,13 @@ function SettingsDialog({ store, onClose }: { store: BackupStore; onClose(): voi
   const [form, setForm] = useState<StoreSettingsForm>(() => settingsFormOf(store));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const change = (part: Partial<StoreSettingsForm>) => setForm((f) => ({ ...f, ...part }));
+  const immutable = store.spec.immutability?.days;
   const unchanged =
-    Object.keys(checkSettings(form, s3)).length === 0 &&
+    Object.keys(checkSettings(form, s3, immutable)).length === 0 &&
     Object.keys(settingsPatchOf(store, form)).length === 0;
 
   async function submit() {
-    const found = checkSettings(form, s3);
+    const found = checkSettings(form, s3, immutable);
     setErrors(found);
     if (Object.keys(found).length > 0) {
       return false;
@@ -612,6 +617,15 @@ function SettingsDialog({ store, onClose }: { store: BackupStore; onClose(): voi
         </>
       )}
       <VerifyFields id="settings-verify" form={form} errors={errors} onChange={change} />
+      {!store.spec.read_only && (
+        <ImmutableField
+          id="settings-immutable"
+          value={form.immutableDays}
+          current={immutable}
+          error={errors.immutableDays}
+          onChange={(immutableDays) => change({ immutableDays })}
+        />
+      )}
       {s3 && (
         <>
           <Field

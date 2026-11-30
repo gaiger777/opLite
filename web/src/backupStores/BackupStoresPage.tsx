@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
+import { RansomwareHelpButton } from "@/backups/RansomwareHelp";
 import { LastGc, LastVerify, StorePhase } from "@/backupStores/chips";
 import { StoreSheet } from "@/backupStores/StoreSheet";
 import { StoreWizard } from "@/backupStores/StoreWizard";
@@ -71,7 +72,12 @@ export function BackupStoresPage() {
         title={t("nav.backupStores")}
         help="backupStores"
         intro={t("help.backupStores.intro")}
-        actions={items.length > 0 && createButton}
+        actions={
+          <>
+            <RansomwareHelpButton />
+            {items.length > 0 && createButton}
+          </>
+        }
       />
       {stores.data === undefined ? (
         <ListPending error={stores.error} />

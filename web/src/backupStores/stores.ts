@@ -5,6 +5,7 @@ import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { api, call } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Backup, Weekday } from "@/api/types";
+import { policyDaysError } from "@/backups/locks";
 import { validName } from "@/vms/form";
 
 type Schemas = components["schemas"];
@@ -15,6 +16,8 @@ export type VerifyPolicy = Schemas["VerifyPolicy"];
 export type VerifyMode = Schemas["VerifyMode"];
 export type CreateStoreRequest = Schemas["CreateStoreRequest"];
 export type StorePatch = Schemas["StorePatch"];
+export type StoreProtection = Schemas["StoreProtection"];
+export type RecoverResult = Schemas["RecoverResult"];
 
 export const STORES_KEY = ["backup-stores"] as const;
 
@@ -46,6 +49,22 @@ export function backendText(store: BackupStore): string {
 
 export function isS3(store: BackupStore): boolean {
   return "s3" in store.spec.backend;
+}
+
+/**
+ * 저장소가 스스로 강제하는 불변성(계획 78 §4.1): 버킷 버전 관리가 켜졌고 객체 잠금 기본 보존이 COMPLIANCE면 예, GOVERNANCE면
+ * 관리 키로 우회할 수 있어 아니오다. 보호 상태를 읽은 적이 없거나 읽지 못했으면 undefined(모름).
+ */
+export function enforcedImmutability(protection: StoreProtection | undefined): boolean | undefined {
+  if (!protection || protection.versioning === "unknown") {
+    return undefined;
+  }
+  return protection.versioning === "enabled" && protection.object_lock_mode === "compliance";
+}
+
+/** 시점 되돌리기를 할 수 있는 저장소: S3, 버킷 버전 관리 켜짐, 주인(읽기 전용 아님) */
+export function canRecover(store: BackupStore): boolean {
+  return isS3(store) && !store.spec.read_only && store.status.protection?.versioning === "enabled";
 }
 
 /** dedup 배율(논리 / 저장). 센 적이 없거나 저장한 것이 없으면 undefined */
@@ -124,6 +143,8 @@ export interface StoreForm {
   reverifyDays: string;
   verifyMode: VerifyMode;
   verifyNew: boolean;
+  /** 백업 잠금 정책 날 수(계획 78 — 비면 끔, 뒤에 늘리기만 된다) */
+  immutableDays: string;
 }
 
 /** 새 폼. GC는 매일 05:00, 검증은 매주 일요일 06:00(설계 §6 — CLI·웹 만들기 기본) */
@@ -154,6 +175,7 @@ export function emptyStoreForm(pool = ""): StoreForm {
     reverifyDays: "30",
     verifyMode: "full",
     verifyNew: false,
+    immutableDays: "",
   };
 }
 
@@ -288,6 +310,10 @@ export function checkStoreStep(
         errors.reverifyDays = "backupStores.errors.reverifyDays";
       }
     }
+    const immutable = policyDaysError(form.immutableDays, undefined);
+    if (immutable) {
+      errors.immutableDays = immutable;
+    }
   }
   return errors;
 }
@@ -350,6 +376,10 @@ export function createBodyOf(form: StoreForm): CreateStoreRequest {
       ...(readOnly && form.backend === "pool" && { store_id: form.storeId.trim() }),
       gc: { at: form.gcAt, days: weekdays(form.gcDays) },
       ...(verify && { verify }),
+      ...(!readOnly &&
+        form.immutableDays.trim() !== "" && {
+          immutability: { days: Number(form.immutableDays.trim()) },
+        }),
     },
     ...(encryption && { encryption }),
     ...(escrow && { escrow_passphrase: form.escrowPassphrase }),
@@ -370,6 +400,8 @@ export interface StoreSettingsForm {
   /** S3만: 둘 다 주면 자격 증명을 바꾼다. */
   accessKeyId: string;
   secretKey: string;
+  /** 백업 잠금 정책 날 수(비면 끔). 지금 값보다 줄이거나 끌 수 없다. */
+  immutableDays: string;
 }
 
 export function settingsFormOf(store: BackupStore): StoreSettingsForm {
@@ -386,6 +418,7 @@ export function settingsFormOf(store: BackupStore): StoreSettingsForm {
     maxStreams: String(store.spec.max_streams),
     accessKeyId: "",
     secretKey: "",
+    immutableDays: store.spec.immutability ? String(store.spec.immutability.days) : "",
   };
 }
 
@@ -399,8 +432,21 @@ export function validSecretKey(secret: string): boolean {
   return /^[\x21-\x7e]{1,256}$/.test(secret);
 }
 
-export function checkSettings(form: StoreSettingsForm, s3: boolean): Record<string, string> {
-  const errors = checkStoreStep({ ...emptyStoreForm(), ...form }, "schedule", []);
+/** `immutable`은 저장소의 지금 정책 날 수(줄이기·끄기를 막는다) */
+export function checkSettings(
+  form: StoreSettingsForm,
+  s3: boolean,
+  immutable?: number,
+): Record<string, string> {
+  const errors = checkStoreStep(
+    { ...emptyStoreForm(), ...form, immutableDays: "" },
+    "schedule",
+    [],
+  );
+  const policy = policyDaysError(form.immutableDays, immutable);
+  if (policy) {
+    errors.immutableDays = policy;
+  }
   const streams = form.maxStreams.trim();
   if (!/^\d+$/.test(streams) || Number(streams) < 1 || Number(streams) > 64) {
     errors.maxStreams = "backupStores.errors.maxStreams";
@@ -442,6 +488,10 @@ export function settingsPatchOf(store: BackupStore, form: StoreSettingsForm): St
   const streams = Number(form.maxStreams.trim());
   if (streams !== store.spec.max_streams) {
     patch.max_streams = streams;
+  }
+  const days = form.immutableDays.trim();
+  if (days !== "" && Number(days) !== store.spec.immutability?.days) {
+    patch.immutability = { days: Number(days) };
   }
   if (form.accessKeyId.trim() !== "" && form.secretKey !== "") {
     patch.s3_credentials = {

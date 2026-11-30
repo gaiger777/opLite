@@ -344,3 +344,32 @@ it("loads the main strings per language, not both up front", async () => {
   await loadLanguage("ko");
   expect(i18n.exists("nav.vms", { lng: "ko" })).toBe(true);
 });
+
+it("translates the plan-78 backup lock and recovery error codes and keeps the server detail", () => {
+  for (const code of [
+    "backup_locked",
+    "lock_policy_decrease",
+    "store_not_s3",
+    "store_not_versioned",
+    "backup_not_suspicious",
+    "store_read_only",
+    "store_busy",
+  ]) {
+    expect(en.errors).toHaveProperty(code);
+    expect(ko.errors).toHaveProperty(code);
+  }
+  const t = i18n.getFixedT("ko");
+  // 언제까지·왜는 서버 설명에 있다 — "자세히"로 덧붙인다.
+  expect(
+    errorMessage(
+      t,
+      new ApiError(
+        409,
+        "backup_locked",
+        'backup "web-1" is locked until 2026-12-30T00:00:00Z (backup store "st" keeps its backups for 30 days); nobody can delete it or shorten the lock before then',
+      ),
+    ),
+  ).toBe(
+    `${ko.errors.backup_locked} 자세히: backup "web-1" is locked until 2026-12-30T00:00:00Z (backup store "st" keeps its backups for 30 days); nobody can delete it or shorten the lock before then`,
+  );
+});

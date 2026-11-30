@@ -121,12 +121,13 @@ it("hides backup changes from viewers", async () => {
   const table = await screen.findByRole("table", { name: "Backups" });
   await within(table).findByText("web-20261104-030000");
   expect(screen.queryByRole("button", { name: "Back up now" })).not.toBeInTheDocument();
-  // 펼침 단추(숨은 열 보기, 계획 77-6) 말고는 단추가 없다.
+  // 펼침 단추(숨은 열 보기, 계획 77-6)와 보기만 하는 상세 서랍(계획 78) 말고는 단추가 없다.
   expect(
     within(table)
       .queryAllByRole("button")
-      .filter((b) => !b.hasAttribute("aria-expanded")),
-  ).toEqual([]);
+      .filter((b) => !b.hasAttribute("aria-expanded"))
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual(["Details of web-20261104-030000"]);
 });
 
 it("asks for an incremental backup when chosen", async () => {

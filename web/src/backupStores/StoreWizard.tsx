@@ -69,6 +69,58 @@ export function DaysField({
   );
 }
 
+/**
+ * 불변 정책 날 수 칸(계획 78 — 마법사 ③과 설정 대화상자): 비면 끔. 정책은 늘리기만 되므로 지금 값(`current`)보다 작게
+ * 고르지 못하고(`min`), 줄일 수 없다는 경고를 늘 보인다.
+ */
+export function ImmutableField({
+  id,
+  value,
+  current,
+  error,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  current?: number;
+  error?: string;
+  onChange(value: string): void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Field
+        id={id}
+        label={t("backupStores.immutable")}
+        error={error}
+        errorValues={current !== undefined ? { days: String(current) } : undefined}
+        help={t(
+          current !== undefined ? "help.backupStores.immutableSet" : "help.backupStores.immutable",
+          { days: current },
+        )}
+        info="backupStores.immutable"
+      >
+        {(a11y) => (
+          <Input
+            id={id}
+            type="number"
+            inputMode="numeric"
+            min={current ?? 1}
+            max={3650}
+            placeholder={t("backupStores.immutablePlaceholder")}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            {...a11y}
+          />
+        )}
+      </Field>
+      <p className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg">
+        {t("backups.policy.warning")}
+      </p>
+    </div>
+  );
+}
+
 /** 검증 정책 칸(마법사 ③과 설정 대화상자가 함께 쓴다) */
 export function VerifyFields({
   id,
@@ -660,6 +712,15 @@ function ScheduleStep({ form, errors, onChange }: StepProps) {
         onChange={(gcDays) => onChange({ gcDays })}
       />
       <VerifyFields id="store-verify" form={form} errors={errors} onChange={onChange} />
+      {/* 읽기 전용으로 붙인 저장소는 백업을 지우지 않는다 — 정책은 주인 클러스터가 정한다. */}
+      {!form.readOnly && (
+        <ImmutableField
+          id="store-immutable"
+          value={form.immutableDays}
+          error={errors.immutableDays}
+          onChange={(immutableDays) => onChange({ immutableDays })}
+        />
+      )}
     </>
   );
 }

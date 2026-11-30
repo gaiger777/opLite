@@ -127,6 +127,17 @@
         "majority": "2 of 3 votes = majority → keeps running",
         "note": "With 2 nodes, losing one breaks the majority and stops.",
         "note2": "Use 3 or more nodes, or a vote-only node (witness)."
+      },
+      "ransomware": {
+        "alt": "Ransomware protection: backup locks stop a stolen administrator account, S3 object lock and recovery stop root on a node, and detection with an automatic lock on the clean backup stops encryption inside the guest.",
+        "threat1": "Stolen admin account",
+        "threat2": "Root on a node",
+        "threat3": "Encryption in the guest",
+        "guard1": "Backup lock (admins too)",
+        "guard2": "S3 object lock + recover",
+        "guard3": "Detection + clean-backup lock",
+        "note": "With a lock policy on the DR receiving side,",
+        "note2": "copies survive even if the source is lost."
       }
     },
     "pools": {
@@ -442,6 +453,13 @@
         "when": "Once a day after the backups finish (such as 05:00 UTC) is usual.",
         "diagram": "dedupStore",
         "caution": "Deleting backups frees space only after a cleanup runs."
+      },
+      "immutable": {
+        "what": "A policy that locks this store's backups so nobody (not even an administrator) can delete them for a number of days after they are made.",
+        "how": "Each backup is locked until 'made at + days'. The policy can only grow, and turning it on locks existing backups right away. Retention skips locked backups.",
+        "when": "Turn it on to stop ransomware or a stolen administrator account from deleting backups. Usually the same as your retention (for example 30 days).",
+        "diagram": "ransomware",
+        "caution": "It cannot be shortened or turned off. If the S3 bucket's default object-lock retention is shorter, the store screen warns you."
       }
     },
     "images": {
@@ -1363,6 +1381,15 @@
         "how": "1. Applying files with orbivisorctl apply --set name -f folder creates a set.\n2. The cluster remembers the last applied values and compares them with the real values.\n3. Any later change (UI, CLI or API) shows as drift; apply again to go back to the file, or accept the current values (then update the files with orbivisorctl export --set).",
         "when": "When you want settings in Git to review and reproduce. Not needed if you only use the UI.",
         "diagram": "declarativeApply"
+      }
+    },
+    "ransomware": {
+      "page": {
+        "what": "Three ways ransomware or an intruder deletes your backups too, and how Orbivisor stops each.\n① A stolen administrator account (web, API) deletes backups, retention and remote copies → backup locks: while locked, not even an administrator can delete.\n② Root on a node deletes the files directly → an object-locked S3 store: deletes leave old versions in the bucket, and 'Recover to a point in time' brings them back.\n③ Ransomware inside the guest encrypts the disk → suspicious backup detection: when the changed amount and compression ratio are far from usual it alerts and locks the last clean backup automatically.",
+        "how": "Recommended setup:\n1. Make a backup store in an S3 bucket with versioning and object lock (COMPLIANCE, default retention N days), and do not give the store's key permission to delete versions or change bucket settings.\n2. Set an immutability period on the store (or backup pool) — no longer than the bucket's default retention.\n3. Set a lock policy on the receiving pool or store of the DR cluster too. Even if the source cluster is taken over entirely, the copies stay under the receiving side's rules.",
+        "when": "Set this up for production backups from the start. If you suspect an incident, turn on or raise the policy — existing backups lock the moment you turn it on.",
+        "diagram": "ransomware",
+        "caution": "Nobody can shorten or lift a lock. If you make it too long, space does not come back. Locks in a backup pool (local disk) do not protect against root on the node. Detection only looks at backups in backup stores."
       }
     }
   }
