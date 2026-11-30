@@ -1403,9 +1403,11 @@ async fn complete_store(state: &AppState, backup: &Backup) -> Result<(), ApiErro
                 format!("backup {:?} is not receiving files", backup.name),
             ));
         }
+        // 정책 잠금은 받은 때부터다 — 받기를 마친 지금으로 적는다(리뷰 2, 만들 때 적은 것은 받기 시작한 시각).
         let status = BackupStatus {
             phase: BackupPhase::Ready,
             error: None,
+            received_at: Some(now()),
             store_stats: Some(orbivisor_types::backup::StoreBackupStats {
                 logical_bytes: logical,
                 zero_chunks: zero,

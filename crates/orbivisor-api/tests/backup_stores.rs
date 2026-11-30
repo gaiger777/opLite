@@ -759,5 +759,13 @@ async fn a_received_copy_waits_while_verify_moves_bad_chunks() {
         .unwrap();
     let task = admin.wait_task(&task).await;
     assert_eq!(task["status"]["state"], "succeeded", "{task}");
-    assert_eq!(copy().unwrap().status.phase, BackupPhase::Ready);
+    let done = copy().unwrap();
+    assert_eq!(done.status.phase, BackupPhase::Ready);
+    // 받은 시각(정책 잠금의 시작)은 받기를 마친 때다 — 기다린 4초 뒤(리뷰 2).
+    assert!(
+        done.status.received_at.unwrap() >= waiting.status.received_at.unwrap() + 3,
+        "{:?} {:?}",
+        waiting.status.received_at,
+        done.status.received_at
+    );
 }

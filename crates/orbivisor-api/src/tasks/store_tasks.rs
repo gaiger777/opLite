@@ -591,7 +591,7 @@ pub(super) async fn scan(ctx: &Ctx, task: &Task) -> Result<Option<String>, Strin
         &store,
         Some(&owner),
         "snapshot is gone from the store",
-        "snapshot is gone from the store; the backup is locked, so it stays ready — verify the store",
+        &format!("snapshot is gone from the store; {LOCKED_STAYS}"),
     )
     .await?;
     Ok((!r.warnings.is_empty()).then(|| r.warnings.join("; ")))
@@ -620,12 +620,17 @@ pub(super) struct Reconciled {
     pub created: u64,
     /// `failed`로 둔 Backup 수
     pub failed: u64,
+    /// 저장소에 없지만 잠겨 `ready`로 둔 Backup 수(리뷰 2 — 상태를 쓰지 못한 것은 빼고 센다)
+    pub kept_locked: u64,
     /// `failed`에서 `ready`로 되살린 Backup 이름
     pub revived: Vec<String>,
     /// 저장소에 매니페스트가 없는 `ready` Backup 이름(잠기지 않은 것은 `failed`로 둠)
     pub missing: Vec<String>,
     pub warnings: Vec<String>,
 }
+
+/// 저장소에 없는 잠긴 Backup의 `status.error` 끝(`locked_note`가 이것으로 끝난다). 매니페스트가 돌아오면 지운다(리뷰 2).
+pub(super) const LOCKED_STAYS: &str = "the backup is locked, so it stays ready — verify the store";
 
 /// 저장소의 매니페스트와 Backup 리소스를 맞춘다(scan·시점 되돌리기 — 계획 78 §4.2): 리소스가 없는 완전한 스냅샷마다
 /// `ready` Backup을 만들고(리소스 id = 저장소의 백업 id), 완전한 스냅샷이 돌아온 `failed` Backup은 `ready`로 되살리고(오류만
@@ -735,9 +740,11 @@ pub(super) async fn reconcile_backups(
         .iter()
         .filter(|b| here(b) && b.status.phase == BackupPhase::Failed && complete(b.id))
     {
+        // 공격 전의 검증 결과는 지금 내용을 말하지 않는다 — 비워 다시 검증하게 한다(리뷰 2).
         let mut status = BackupStatus {
             phase: BackupPhase::Ready,
             error: None,
+            verify: None,
             ..b.status.clone()
         };
         if status.created_at.is_none() || status.disks.is_empty() {
@@ -766,6 +773,28 @@ pub(super) async fn reconcile_backups(
             Err(e) => done.warnings.push(format!("backup {:?}: {e}", b.name)),
         }
     }
+    // 잠겨 `ready`로 남았던 Backup의 매니페스트가 돌아왔다 — 남긴 문구를 지운다(리뷰 2).
+    for b in all.iter().filter(|b| {
+        here(b)
+            && b.status.phase == BackupPhase::Ready
+            && complete(b.id)
+            && b.status
+                .error
+                .as_deref()
+                .is_some_and(|e| e.ends_with(LOCKED_STAYS))
+    }) {
+        let status = BackupStatus {
+            error: None,
+            ..b.status.clone()
+        };
+        if let Err(e) = ctx
+            .cluster
+            .update_status_checked::<BackupSpec>(b.id, b.revision, &status)
+            .await
+        {
+            done.warnings.push(format!("backup {:?}: {e}", b.name));
+        }
+    }
     let policies = crate::backup_locks::Policies::load(&ctx.cluster).map_err(|e| e.to_string())?;
     let now = super::snapshot::now_secs();
     for b in all
@@ -776,6 +805,7 @@ pub(super) async fn reconcile_backups(
         let locked = crate::backup_locks::locked(&policies, b, now).is_some();
         let status = if locked {
             if b.status.error.as_deref() == Some(locked_note) {
+                done.kept_locked += 1;
                 continue;
             }
             BackupStatus {
@@ -795,7 +825,7 @@ pub(super) async fn reconcile_backups(
             .await
         {
             Ok(_) if !locked => done.failed += 1,
-            Ok(_) => {}
+            Ok(_) => done.kept_locked += 1,
             Err(e) => done.warnings.push(format!("backup {:?}: {e}", b.name)),
         }
     }

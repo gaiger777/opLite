@@ -707,3 +707,109 @@ async fn recover_needs_a_versioned_s3_store_of_this_cluster_with_nothing_running
     .await;
     assert!(got.0.is_client_error(), "{}", got.1);
 }
+
+/// 리뷰 2 S1: 공격자가 저장소 S3 키로 청크마다 같은 키에 암호문을 덮어쓴다(제자리 암호화 — 키는 그대로, 내용만 바뀜).
+/// 되돌리면 청크를 되살려 디스크가 원본과 같고, 다시 해도 복사하지 않는다. 되살린 Backup의 지난 검증 결과는 비운다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chunks_encrypted_in_place_are_restored() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let s3 = FakeS3::start("bkt", "AKID", "secret-key-123").await;
+    s3.set_versioning(BucketVersioning::Enabled);
+    s3.objects().set_now(T0);
+    let target = s3.target(Some("prod"));
+    create_store(&admin, "st", &target).await;
+    let (vm, img) = (Uuid::now_v7(), image(7, 3));
+    let b1 = store_backup(&env, "st", &target, "b1", vm, &img).await;
+
+    s3.objects().set_now(ATTACK);
+    let attacker = backend(&target);
+    let chunks = keys(&s3, "prod", "chunks/");
+    assert!(!chunks.is_empty());
+    for k in &chunks {
+        attacker
+            .put(k, format!("encrypted {k}").into_bytes())
+            .await
+            .unwrap();
+    }
+    s3.objects().set_now(ATTACK + 100);
+
+    let task = recover(&admin, "st", json!({"before": BEFORE})).await;
+    let r = store(&env, "st").status.last_recover.unwrap();
+    assert_eq!(
+        (r.summary.restore, r.summary.hide),
+        (chunks.len() as u64, 0),
+        "{task}"
+    );
+    assert_eq!(read_disk(&target, vm, b1.id).await, img);
+    // 다시 해도 복사하지 않는다(되살린 청크는 ETag가 같다).
+    let copies = s3.count("copy");
+    recover(&admin, "st", json!({"before": BEFORE})).await;
+    let r = store(&env, "st").status.last_recover.unwrap();
+    assert_eq!((r.summary.restore, r.summary.hide), (0, 0), "{r:?}");
+    assert_eq!(s3.count("copy"), copies);
+}
+
+/// 되돌리기를 내고 버전 나열이 한 쪽을 받을 때까지 기다린다(쪽마다 늦춤 — 그다음 일을 끼워 넣는다). Task를 돌려준다.
+async fn recover_listing(admin: &Client, s3: &FakeS3) -> Value {
+    s3.set_delay(std::time::Duration::from_millis(150));
+    let listed = s3.count("versions");
+    let (status, task) = admin
+        .post(
+            "/backup-stores/st/actions/recover",
+            json!({"before": BEFORE}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    while s3.count("versions") < listed + 1 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    task
+}
+
+/// 리뷰 2 I1: 나열하는 사이 끝난 GC(`sweep_epoch`가 오름)나 검증(`bad/`에 새 키)이 있으면 낡은 고름으로 적용하지 않고
+/// 실패한다(다시 하라는 문구, 잠금은 놓음). 다시 하면 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_gc_or_verification_while_listing_fails_the_recover() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let s3 = FakeS3::start("bkt", "AKID", "secret-key-123").await;
+    s3.set_versioning(BucketVersioning::Enabled);
+    s3.objects().set_now(T0);
+    let target = s3.target(Some("prod"));
+    create_store(&admin, "st", &target).await;
+    let vm = Uuid::now_v7();
+    store_backup(&env, "st", &target, "b1", vm, &image(5, 3)).await;
+    s3.objects().set_now(ATTACK);
+    s3.set_page_size(1);
+    let failed = |task: &Value| {
+        assert_eq!(task["status"]["state"], "failed", "{task}");
+        let text = task["status"]["error"].as_str().unwrap();
+        assert!(
+            text.contains("while recover was listing it; recover again"),
+            "{task}"
+        );
+    };
+
+    // GC가 쓸고 끝났다(쓸기 세대만 오름).
+    let task = recover_listing(&admin, &s3).await;
+    let mut st = store(&env, "st");
+    st.status.sweep_epoch += 1;
+    env.cluster
+        .update_status::<BackupStoreSpec>(st.id, &st.status)
+        .await
+        .unwrap();
+    failed(&admin.wait_task(&task).await);
+    let st = store(&env, "st").status;
+    assert!(st.gc.is_none() && !st.sweeping, "{st:?}");
+    // 검증이 청크를 `bad/`로 옮겼다.
+    let task = recover_listing(&admin, &s3).await;
+    s3.objects()
+        .put("prod/bad/x.5", b"bad".to_vec())
+        .await
+        .unwrap();
+    failed(&admin.wait_task(&task).await);
+    // 다시 하면 된다.
+    s3.set_delay(std::time::Duration::ZERO);
+    recover(&admin, "st", json!({"before": BEFORE})).await;
+}

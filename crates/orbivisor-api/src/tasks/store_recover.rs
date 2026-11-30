@@ -8,6 +8,9 @@
 //! (되살리기만). `owner.json`(주인은 지금 Raft의 사실)과 `gc/`는 건드리지 않는다. 나열·고르기는 잠금 없이 하고, 적용할
 //! 때만 저장소의 쓰기 잠금을 쥔다(GC와 같은 `gc`·`sweeping`, `purpose: recover` — 커밋 구간이 빌 때 쥐고 그동안 새
 //! 매니페스트를 쓰지 않으며, 다른 GC는 시작하지 못한다). 쥔 뒤 저장소를 쓰는 일이 있으면([`stores::store_busy`]) 실패한다.
+//! 리뷰 2 I1: 나열하는 사이 끝난 GC(쓸기)나 검증(`bad/`로 옮기기)은 고른 결과를 낡게 만든다(있다고 본 청크가 이미 없다).
+//! 나열 앞에 `sweep_epoch`를 적어 두고 잠금을 쥘 때 바뀌었거나, 잠금 뒤 `bad/`에 나열 때 없던 키가 있으면 실패한다
+//! (다시 하라는 문구 — 청크만 다시 나열하면 잠금을 몇 시간 쥐어 백업을 막는다).
 //! 결과는 저장소 `status.last_recover`에 둔다(Task에는 결과 칸이 없다).
 
 use std::collections::{BTreeMap, HashSet};
@@ -33,11 +36,15 @@ use super::Ctx;
 use super::backup_store::{Step, update_store};
 use super::migrate::write_progress;
 use super::snapshot::now_secs;
-use super::store_tasks::reconcile_backups;
+use super::store_tasks::{LOCKED_STAYS, reconcile_backups};
 use crate::stores;
 
 /// 진행률을 적는 간격(키 수)
 const PROGRESS_EVERY: u64 = 1000;
+
+/// 나열하는 사이 GC·검증이 청크를 지우거나 옮겼다(리뷰 2 I1).
+const CHANGED: &str = "a GC or a verification removed chunks from the store while recover was listing it; \
+                       recover again (pause the store's GC and verification schedules if this keeps happening)";
 
 /// 되돌리지 않는 키: GC 실행 표식(`gc/` — 그 실행마다 하나, 지난 실행의 것을 되살릴 까닭이 없다), 주인 표식(`owner.json`
 /// — 지금 주인은 Raft의 사실이다. 넘겨받은 뒤 되돌려도 옛 주인으로 돌아가지 않는다, 리뷰 1 B S2)
@@ -71,7 +78,8 @@ fn rfc3339(t: u64) -> String {
 }
 
 /// 저장소의 쓰기 잠금을 쥔다(GC의 쓸기 잠금과 같다 — 커밋 구간·검증의 옮기기가 빌 때). 이 Task가 이미 쥐었으면 그대로.
-async fn lock(ctx: &Ctx, task: Uuid, store: Uuid) -> Result<(), String> {
+/// `epoch`는 나열 앞에 본 `sweep_epoch`다 — 그사이 쓸기가 있었으면 실패한다(리뷰 2 I1).
+async fn lock(ctx: &Ctx, task: Uuid, store: Uuid, epoch: u64) -> Result<(), String> {
     let now = now_secs();
     update_store(ctx, store, |s| {
         match &s.gc {
@@ -86,6 +94,9 @@ async fn lock(ctx: &Ctx, task: Uuid, store: Uuid) -> Result<(), String> {
         }
         if s.sweeping || s.quarantining.is_some() || !s.committing.is_empty() {
             return Ok(Step::Wait);
+        }
+        if s.sweep_epoch != epoch {
+            return Err(CHANGED.to_string());
         }
         s.gc = Some(GcRun {
             task,
@@ -151,10 +162,15 @@ struct Survey {
     todo: Vec<(String, RecoverAction)>,
     /// 할 일을 한 뒤 매니페스트가 있을 backup id
     manifests: HashSet<Uuid>,
+    /// 나열 때 (지우기 표식이 아닌) 지금 버전이 있던 `bad/` 키(리뷰 2 I1 — 검증이 옮긴 청크)
+    bad: HashSet<String>,
 }
 
 impl Survey {
     fn decide(&mut self, key: String, group: &[ObjectVersion], before: u64, owned: &HashSet<Uuid>) {
+        if key.starts_with("bad/") && present_after(group, &RecoverAction::Skip) {
+            self.bad.insert(key.clone());
+        }
         let mut action = if ignored(&key) {
             RecoverAction::Skip
         } else {
@@ -223,6 +239,27 @@ async fn survey(
         out.decide(key, &group, before, owned);
     }
     Ok(out)
+}
+
+/// 지금 (지우기 표식이 아닌) 버전이 있는 `bad/` 키
+async fn quarantined(backend: &dyn Backend) -> Result<HashSet<String>, StoreError> {
+    let mut groups: BTreeMap<String, Vec<ObjectVersion>> = BTreeMap::new();
+    let mut token = None;
+    loop {
+        let page = backend.list_versions("bad/", token).await?;
+        for v in page.versions {
+            groups.entry(v.key.clone()).or_default().push(v);
+        }
+        match page.next {
+            Some(t) => token = Some(t),
+            None => break,
+        }
+    }
+    Ok(groups
+        .into_iter()
+        .filter(|(_, g)| present_after(g, &RecoverAction::Skip))
+        .map(|(k, _)| k)
+        .collect())
 }
 
 /// 고른 일을 한다: 청크를 먼저 모두 되살리고 그다음 매니페스트·인덱스·키(매니페스트가 보일 때 청크가 있다).
@@ -295,7 +332,7 @@ pub(super) async fn run(
     let result = outcome
         .as_ref()
         .ok()
-        .map(|(summary, created, failed)| RecoverResult {
+        .map(|(summary, created, failed, _)| RecoverResult {
             task: task.id,
             before,
             dry_run,
@@ -307,7 +344,7 @@ pub(super) async fn run(
             error: None,
         });
     release(ctx, task.id, res.id, result).await;
-    let (summary, created, failed) = outcome?;
+    let (summary, created, failed, stayed) = outcome?;
     let at = rfc3339(before);
     let kept = if summary.skipped_owned > 0 {
         format!(
@@ -326,8 +363,6 @@ pub(super) async fn run(
             summary.backups_missing.len()
         )
     } else {
-        // 없어진 Backup 가운데 `failed`로 두지 않은 것은 잠긴 것이다.
-        let stayed = (summary.backups_missing.len() as u64).saturating_sub(failed);
         let locked = if stayed > 0 {
             format!("; {stayed} locked backup(s) are missing from the store but stay ready")
         } else {
@@ -344,7 +379,7 @@ pub(super) async fn run(
     }))
 }
 
-/// 몸통: (셈, 만든 Backup 수, `failed`로 둔 Backup 수). 미리 보기가 아니면 적용 앞에 잠금을 쥔다(놓기는 [`run`]·[`failed`]).
+/// 몸통: (셈, 만든 Backup 수, `failed`로 둔 Backup 수, 잠겨 `ready`로 둔 Backup 수). 미리 보기가 아니면 적용 앞에 잠금을 쥔다(놓기는 [`run`]·[`failed`]).
 async fn recover(
     ctx: &Ctx,
     task: &Task,
@@ -352,13 +387,23 @@ async fn recover(
     backend: &dyn Backend,
     before: u64,
     dry_run: bool,
-) -> Result<(RecoverSummary, u64, u64), String> {
+) -> Result<(RecoverSummary, u64, u64, u64), String> {
     let fail = |e: StoreError| stores::store_error(&res.name, e);
+    let busy = |except| {
+        stores::store_busy(&ctx.cluster, res, except)
+            .map(|w| w.map(|why| format!("{why}; recover when it has finished")))
+    };
+    // 나열 앞에 본 쓸기 세대(리뷰 2 I1). 지금 GC·검증이 돌고 있으면 나열하기 전에 실패한다(미리 보기는 읽기만 한다).
+    let epoch = res.status.sweep_epoch;
+    if !dry_run && let Some(why) = busy(Some(task.id))? {
+        return Err(why);
+    }
     let owned = owned_backups(ctx)?;
     let Survey {
         mut summary,
         mut todo,
         manifests,
+        bad,
     } = survey(ctx, task.id, backend, before, &owned)
         .await
         .map_err(fail)?;
@@ -387,19 +432,19 @@ async fn recover(
             })
             .map(|b| b.name)
             .collect();
-        return Ok((summary, 0, 0));
+        return Ok((summary, 0, 0, 0));
     }
-    let busy = |except| {
-        stores::store_busy(&ctx.cluster, res, except)
-            .map(|w| w.map(|why| format!("{why}; recover when it has finished")))
-    };
     if let Some(why) = busy(Some(task.id))? {
         return Err(why);
     }
-    lock(ctx, task.id, res.id).await?;
+    lock(ctx, task.id, res.id, epoch).await?;
     // 잠금을 쥐는 사이 시작한 일, 나열한 뒤 생긴 Backup(리뷰 1 B S1·I6)
     if let Some(why) = busy(Some(task.id))? {
         return Err(why);
+    }
+    // 나열한 사이 검증이 청크를 `bad/`로 옮겼다(리뷰 2 I1 — 잠금을 쥐었으니 더 옮기지 않는다).
+    if !quarantined(backend).await.map_err(fail)?.is_subset(&bad) {
+        return Err(CHANGED.to_string());
     }
     let owned = owned_backups(ctx)?;
     todo.retain(|(key, action)| {
@@ -419,16 +464,14 @@ async fn recover(
     let store = stores::open(&ctx.cluster, res, ctx.config.node, &ctx.config.mount_root).await?;
     let at = rfc3339(before);
     let gone = format!("not in the store after recover to {at}");
-    let locked = format!(
-        "missing from the store after recover to {at}; the backup is locked, so it stays ready — verify the store"
-    );
+    let locked = format!("missing from the store after recover to {at}; {LOCKED_STAYS}");
     let r = reconcile_backups(ctx, res, &store, None, &gone, &locked).await?;
     for w in &r.warnings {
         tracing::warn!(store = %res.name, warning = %w, "backup store recover");
     }
     summary.backups_revived = r.revived;
     summary.backups_missing = r.missing;
-    Ok((summary, r.created, r.failed))
+    Ok((summary, r.created, r.failed, r.kept_locked))
 }
 
 /// 실패한 되돌리기: 이 Task의 잠금을 놓고 `last_recover`에 오류를 남긴다.
