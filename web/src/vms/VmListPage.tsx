@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Monitor, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
+import { usePrincipal } from "@/auth/AuthProvider";
 import type { Vm } from "@/api/types";
 import { objectTarget, type Privilege } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
@@ -18,13 +19,17 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cpuPending } from "@/cpu/cpu";
 import { FirstSteps } from "@/dashboard/FirstSteps";
+import { useVmUsageSupport, type VmUsage } from "@/dashboard/usage";
 import { folderPath, folderTree, membersOf } from "@/folders/folders";
 import { MoveButton, MoveDialog } from "@/folders/MoveDialog";
-import { formatMib } from "@/lib/format";
+import { formatBytes, formatMib } from "@/lib/format";
+import { useRefs } from "@/lib/recent";
 import { isTemplate } from "@/templates/templates";
 import { type BulkAction, BULK_ACTIONS, BULK_PRIVILEGE, bulkReason, snapshotVms } from "@/vms/bulk";
 import { haEnabled } from "@/vms/ha";
 import { type GuestInfoResponse, guestAddresses, guestKey } from "@/vms/guest";
+import { USAGE_SORT, useListUsage, useUsageRank } from "@/vms/listUsage";
+import { UsageCell } from "@/vms/UsageCell";
 import { VmBulkDialog } from "@/vms/VmBulkDialog";
 import { VmMenu } from "@/vms/VmMenu";
 import { VmPeek } from "@/vms/VmPeek";
@@ -39,7 +44,7 @@ const PHASES = ["running", "stopped", "failed", "starting", "stopping", "migrati
 /** 한 쪽에 보일 VM 수(계획 77-6 — 131행을 한 쪽 5600px로 그리던 것) */
 const PAGE_SIZE = 50;
 /** 주소 쿼리의 거름 키 */
-const KEYS = ["phase", "node", "template", "folder", "cpu"];
+const KEYS = ["phase", "node", "template", "folder", "cpu", "pin"];
 
 export function VmListPage() {
   const { t } = useTranslation();
@@ -62,6 +67,35 @@ export function VmListPage() {
   const allowed = (vm: Vm, privilege: Privilege) => perms.has(privilege, objectTarget("vm", vm));
   const create = perms.anywhere("vm.create");
   const phone = useIsPhone();
+  const { pins } = useRefs(usePrincipal().user);
+  const pinned = useMemo(
+    () => new Set(pins.filter((p) => p.kind === "vm").map((p) => p.id)),
+    [pins],
+  );
+  const volumes = useList("volume");
+  const volumeSize = useMemo(
+    () => new Map((volumes.data ?? []).map((v) => [v.name, v.spec.size_bytes])),
+    [volumes.data],
+  );
+  // 디스크 할당 = 디스크 볼륨 크기의 합(서버 `VmAlloc.disk_bytes`와 같다). 볼륨을 읽을 수 없으면 모른다.
+  const diskBytes = (vm: Vm): number | null =>
+    volumes.data
+      ? (vm.spec.disks ?? []).reduce((sum, d) => sum + (volumeSize.get(d.volume) ?? 0), 0)
+      : null;
+
+  // 사용(실시간): 접속한 노드가 VM 사용 목록을 알면 지금 쪽의 도는 VM만 묻는다(계획 80-6).
+  const live = useVmUsageSupport(perms.has("cluster.read")) === "yes";
+  const [pageVms, setPageVms] = useState<string[]>([]);
+  const onPageRows = useCallback(
+    (rows: readonly Vm[]) =>
+      setPageVms(rows.filter((vm) => vm.status.phase === "running").map((vm) => vm.id)),
+    [],
+  );
+  const usage = useListUsage(pageVms, live);
+  const usageOf = (vm: Vm): VmUsage | undefined => usage.data?.get(vm.id);
+  const rankSort = state.sort ? USAGE_SORT[state.sort.id] : undefined;
+  const rank = useUsageRank(rankSort, live);
+  const rankOf = (vm: Vm) => rank.data?.get(vm.id) ?? 0;
 
   // 게스트 에이전트가 알린 주소는 이미 읽은 것만(VM 상세·팔레트가 읽어 둔 캐시) — 행마다 묻지 않는다. 지금 노드·상태의
   // 키 하나만 읽는다(꺼지거나 옮겨진 뒤 남은 옛 키의 주소를 보이지 않게). 캐시를 구독하지 않으므로 상세에서 막 읽은 주소는
@@ -159,14 +193,46 @@ export function VmListPage() {
       },
       priority: 2,
     },
-    { id: "cpu", header: t("vms.vcpus"), value: vcpus, cell: vcpus, priority: 2 },
+    {
+      id: "cpu",
+      header: t("vms.vcpus"),
+      value: vcpus,
+      cell: vcpus,
+      priority: 2,
+      group: "alloc",
+      numeric: true,
+    },
     {
       id: "memory",
       header: t("vms.memory"),
       value: (vm) => vm.spec.memory_mib,
       cell: (vm) => formatMib(vm.spec.memory_mib),
       priority: 2,
+      group: "alloc",
+      numeric: true,
     },
+    {
+      id: "disk",
+      header: t("vms.disk"),
+      value: (vm) => diskBytes(vm) ?? -1,
+      cell: (vm) => {
+        const bytes = diskBytes(vm);
+        return bytes === null ? "—" : formatBytes(bytes);
+      },
+      priority: 3,
+      group: "alloc",
+      numeric: true,
+    },
+    ...(live
+      ? (["cpu", "mem", "io"] as const).map((resource): Column<Vm> => ({
+          id: `use_${resource}`,
+          header: t(`vms.use.${resource}`),
+          value: rankOf,
+          cell: (vm) => <UsageCell vm={vm} usage={usageOf(vm)} resource={resource} />,
+          priority: resource === "io" ? 3 : 2,
+          group: "use",
+        }))
+      : []),
     {
       id: "menu",
       header: t("vms.actions"),
@@ -212,6 +278,12 @@ export function VmListPage() {
       test: (vm, value) => value !== "pending" || cpuPending(vm) !== undefined,
     },
     {
+      id: "pin",
+      label: t("vms.view.pinned"),
+      options: [],
+      test: (vm, value) => value !== "1" || pinned.has(vm.id),
+    },
+    {
       id: "template",
       label: t("vms.templatesOnly"),
       options: [],
@@ -221,7 +293,9 @@ export function VmListPage() {
   const here = cluster.data?.node;
   const views = [
     { name: t("vms.view.running"), query: "phase=running" },
+    { name: t("vms.view.stopped"), query: "phase=stopped" },
     { name: t("vms.view.failed"), query: "phase=failed" },
+    { name: t("vms.view.pinned"), query: "pin=1" },
     { name: t("cpu.pending.view"), query: "cpu=pending" },
     ...(here ? [{ name: t("vms.view.thisNode"), query: `node=${encodeURIComponent(here)}` }] : []),
   ];
@@ -280,6 +354,7 @@ export function VmListPage() {
         title={t("nav.vms")}
         help="vms"
         intro={t("help.vms.intro")}
+        description={live ? t("vms.liveNote") : undefined}
         actions={
           <>
             <ViewToggle />
@@ -341,6 +416,25 @@ export function VmListPage() {
         peek={(vm) => <VmPeek vm={vm} nodeName={nodeName} />}
         keys
         pageSize={PAGE_SIZE}
+        groups={[
+          { id: "alloc", label: t("vms.group.alloc"), tone: "alloc" },
+          ...(live ? [{ id: "use", label: t("vms.group.use"), tone: "use" as const }] : []),
+        ]}
+        viewTabs
+        chips
+        densityToggle
+        onPageRows={onPageRows}
+        sortVersion={rank.data}
+        phoneCard={(vm) => (
+          <VmCard
+            vm={vm}
+            node={nodeName(vm.spec.node ?? vm.status.node)}
+            address={addresses(vm)[0]}
+            disk={diskBytes(vm)}
+            usage={live ? usageOf(vm) : undefined}
+            live={live}
+          />
+        )}
       />
       {moving && (
         <MoveDialog
@@ -357,6 +451,48 @@ export function VmListPage() {
           onClose={() => setBulk(null)}
           onStarted={bulk.clear}
         />
+      )}
+    </div>
+  );
+}
+
+/** 휴대폰 카드 몸통(설계 §4): 상태·노드·주소 한 줄, 할당 한 줄, CPU·메모리 미니 차트 */
+function VmCard({
+  vm,
+  node,
+  address,
+  disk,
+  usage,
+  live,
+}: {
+  vm: Vm;
+  node: string;
+  address?: string;
+  disk: number | null;
+  usage?: VmUsage;
+  live: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-2 text-sm">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <VmPhaseBadge vm={vm} />
+        <span>{node}</span>
+        {address && <span className="font-mono">{address}</span>}
+      </div>
+      <p className="text-xs text-muted-foreground tabular-nums">
+        {t("vms.allocLine", {
+          vcpus: vcpus(vm),
+          memory: formatMib(vm.spec.memory_mib),
+          disk: disk === null ? "—" : formatBytes(disk),
+        })}
+      </p>
+      {live && vm.status.phase === "running" && (
+        <div className="grid grid-cols-2 gap-3">
+          {(["cpu", "mem"] as const).map((resource) => (
+            <UsageCell key={resource} vm={vm} usage={usage} resource={resource} stacked />
+          ))}
+        </div>
       )}
     </div>
   );

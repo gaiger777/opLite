@@ -930,7 +930,9 @@
     "view": {
       "running": "실행 중",
       "failed": "실패",
-      "thisNode": "이 노드"
+      "thisNode": "이 노드",
+      "stopped": "정지",
+      "pinned": "내 즐겨찾기"
     },
     "bulk": {
       "action": {
@@ -979,7 +981,20 @@
     "addresses": "주소",
     "createFirst": "첫 VM 만들기",
     "fromTemplate": "템플릿에서 빠르게",
-    "createVm": "VM 만들기"
+    "createVm": "VM 만들기",
+    "disk": "디스크",
+    "use": {
+      "cpu": "CPU 사용",
+      "mem": "메모리 사용",
+      "io": "디스크 I/O"
+    },
+    "liveNote": "할당은 VM 설정값(고정), 사용은 5초마다 바뀌는 실제 값입니다.",
+    "group": {
+      "alloc": "할당 · 고정",
+      "use": "사용 · 실시간"
+    },
+    "allocLine": "할당 {{vcpus}} vCPU · {{memory}} · {{disk}}",
+    "sparkOf": "{{vm}}의 {{name}} 최근 5분, 지금 {{value}}"
   },
   "snapshots": {
     "created": "만든 시각",
@@ -3781,7 +3796,15 @@
     "noMatch": "검색·거름에 맞는 것이 없습니다.",
     "details": "{{name}} 자세히 펼치기",
     "more": "자세히",
-    "detailsOnly": "자세히에만"
+    "detailsOnly": "자세히에만",
+    "clearFilter": "{{name}} 거름 지우기",
+    "savedViews": "저장한 보기",
+    "density": "행 밀도",
+    "densityOf": {
+      "comfortable": "편안",
+      "compact": "촘촘"
+    },
+    "filterBy": "{{name}}(으)로 거르기"
   },
   "impact": {
     "vmsAssigned": "배정된 VM: {{count}}개",

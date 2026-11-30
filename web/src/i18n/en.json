@@ -930,7 +930,9 @@
     "view": {
       "running": "Running",
       "failed": "Failed",
-      "thisNode": "On this node"
+      "thisNode": "On this node",
+      "stopped": "Stopped",
+      "pinned": "My favorites"
     },
     "bulk": {
       "action": {
@@ -979,7 +981,20 @@
     "addresses": "Addresses",
     "createFirst": "Create your first VM",
     "fromTemplate": "Quick start from a template",
-    "createVm": "Create VM"
+    "createVm": "Create VM",
+    "disk": "Disk",
+    "use": {
+      "cpu": "CPU use",
+      "mem": "Memory use",
+      "io": "Disk I/O"
+    },
+    "liveNote": "Allocated is what each VM is set to (fixed); used is the real value, refreshed every 5 seconds.",
+    "group": {
+      "alloc": "Allocated · fixed",
+      "use": "Used · live"
+    },
+    "allocLine": "Allocated {{vcpus}} vCPU · {{memory}} · {{disk}}",
+    "sparkOf": "{{name}} of {{vm}}, last 5 minutes, now {{value}}"
   },
   "snapshots": {
     "created": "Created",
@@ -3781,7 +3796,15 @@
     "noMatch": "Nothing matches the search or filter.",
     "details": "Show details for {{name}}",
     "more": "Details",
-    "detailsOnly": "only under Details"
+    "detailsOnly": "only under Details",
+    "clearFilter": "Clear filter {{name}}",
+    "savedViews": "Saved views",
+    "density": "Row density",
+    "densityOf": {
+      "comfortable": "Comfortable",
+      "compact": "Compact"
+    },
+    "filterBy": "Filter by {{name}}"
   },
   "impact": {
     "vmsAssigned": "VMs assigned to it: {{count}}",

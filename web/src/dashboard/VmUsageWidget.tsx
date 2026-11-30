@@ -39,6 +39,12 @@ import { ChevronRight } from "lucide-react";
 /** 홈에 보이는 VM 수 */
 export const TOP_VMS = 8;
 const SORTS: VmSort[] = ["cpu", "memory", "disk_io"];
+/** "모두 보기"가 여는 VM 목록의 사용 열(큰 값부터) */
+const LIST_SORT: Record<VmSort, string> = {
+  cpu: "-use_cpu",
+  memory: "-use_mem",
+  disk_io: "-use_io",
+};
 
 const pctText = (v: number) => `${Math.round(v)} %`;
 /** 좁은 칸의 속도: 10 넘으면 소수 없이("44 MiB/s") */
@@ -225,7 +231,7 @@ export function VmUsageWidget({
   );
   const all = (
     <Link
-      to={`/vms?sort=${sort}`}
+      to={`/vms?sort=${LIST_SORT[sort]}`}
       className="inline-flex items-center gap-0.5 text-sm whitespace-nowrap underline-offset-4 hover:underline"
     >
       {t("home.viewAll")}

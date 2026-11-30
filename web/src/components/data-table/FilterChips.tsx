@@ -1,0 +1,92 @@
+// 거르기 칩(계획 80-6, 설계 §4): 고르지 않은 거름은 점선 칩("노드"), 누르면 값 목록이 뜬다. 고른 거름은 브랜드 바탕 칩
+// ("노드: svc01")과 지우기 ×. 값은 하나다(주소 쿼리 `node=…` 그대로 — 저장 보기·링크와 같다).
+import { cn } from "cn";
+import { Check, ListFilter, X } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import type { TableState } from "@/components/data-table/state";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+
+export interface ChipFilter {
+  id: string;
+  label: string;
+  options: { value: string; label: string }[];
+}
+
+function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const value = state.get(filter.id);
+  const chosen = filter.options.find((o) => o.value === value);
+  const on = value !== "";
+  return (
+    <span
+      className={cn(
+        "inline-flex h-8 items-center rounded-full border text-[13px]",
+        on ? "border-brand/30 bg-brand-soft text-brand-fg" : "border-dashed text-muted-foreground",
+      )}
+    >
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={on ? undefined : t("table.filterBy", { name: filter.label })}
+            className={cn(
+              "inline-flex h-full items-center gap-1.5 rounded-full px-3 whitespace-nowrap outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+              on && "pr-1 font-medium hover:text-brand-fg",
+            )}
+          >
+            {!on && <ListFilter aria-hidden className="size-3.5" />}
+            {on ? `${filter.label}: ${chosen?.label ?? value}` : filter.label}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="flex w-max max-w-72 min-w-44 flex-col gap-0.5 p-1">
+          <ul aria-label={filter.label} className="flex max-h-72 flex-col overflow-y-auto">
+            {filter.options.map((o) => (
+              <li key={o.value}>
+                <button
+                  type="button"
+                  aria-pressed={o.value === value}
+                  onClick={() => {
+                    state.set(filter.id, o.value === value ? "" : o.value);
+                    setOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted"
+                >
+                  <Check
+                    aria-hidden
+                    className={cn("size-3.5", o.value === value ? "opacity-100" : "opacity-0")}
+                  />
+                  <span className="min-w-0 truncate">{o.label}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </PopoverContent>
+      </Popover>
+      {on && (
+        <button
+          type="button"
+          aria-label={t("table.clearFilter", { name: filter.label })}
+          onClick={() => state.set(filter.id, "")}
+          className="mr-1 inline-flex size-6 items-center justify-center rounded-full outline-none hover:bg-brand/10 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X aria-hidden className="size-3.5" />
+        </button>
+      )}
+    </span>
+  );
+}
+
+export function FilterChips({ filters, state }: { filters: ChipFilter[]; state: TableState }) {
+  return (
+    <>
+      {filters
+        .filter((f) => f.options.length > 0)
+        .map((f) => (
+          <Chip key={f.id} filter={f} state={state} />
+        ))}
+    </>
+  );
+}

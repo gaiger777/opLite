@@ -182,12 +182,15 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
   const old = within(table).getByRole("row", { name: /old/ });
   expect(within(old).queryByRole("img")).toBeNull();
   expect(asked.vms[0]).toBe("?sort=cpu&limit=8");
-  expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/vms?sort=cpu");
+  expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute(
+    "href",
+    "/vms?sort=-use_cpu",
+  );
   await user.click(screen.getByRole("radio", { name: "Memory" }));
   await waitFor(() => expect(asked.vms).toContain("?sort=memory&limit=8"));
   expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute(
     "href",
-    "/vms?sort=memory",
+    "/vms?sort=-use_mem",
   );
   expect(screen.getByText("Most memory · top 8")).toBeInTheDocument();
   await expectNoAxeViolations(container);

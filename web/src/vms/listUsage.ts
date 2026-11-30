@@ -1,0 +1,99 @@
+// VM 목록의 사용(실시간) 값(계획 80-6, 설계 §4): 지금 쪽에 보이는 도는 VM만 `GET /metrics/vms?vms=…`로 5초마다 묻고 새 점을
+// 잇는다(240개 중 한 쪽 50개 — 화면 밖 쪽은 묻지 않는다). 사용 열로 정렬하면 1분마다 서버 순위(`sort=…&limit=100`)의
+// 차례로 줄 세운다(5초마다 줄이 뛰지 않게). 보이지 않는 탭에서는 react-query가 폴링을 멈춘다.
+import { useQuery } from "@tanstack/react-query";
+import { useRef } from "react";
+
+import { api, call } from "@/api/client";
+import { LIVE_MS, mergeSamples, RERANK_MS, type VmSort, type VmUsage } from "@/dashboard/usage";
+
+/** 목록 미니 차트의 기간(처음 묻는 점도 이만큼만 — 쪽을 넘길 때 받는 양을 줄인다) */
+export const LIST_WINDOW_MS = 5 * 60 * 1000;
+/** 서버가 한 번에 주는 VM 수의 상한(`limit` 1~100) */
+const MAX_VMS = 100;
+
+/** 사용 열 id ↔ 서버 정렬 */
+export const USAGE_SORT: Record<string, VmSort> = {
+  use_cpu: "cpu",
+  use_mem: "memory",
+  use_io: "disk_io",
+};
+
+const minLast = (rows: readonly VmUsage[]) => {
+  const lasts = rows.flatMap((v) => (v.samples.length > 0 ? [v.samples.at(-1)!.t] : []));
+  return lasts.length > 0 ? Math.min(...lasts) : undefined;
+};
+
+/**
+ * 이 VM들의 새 점을 묻고 `acc`에 잇는다. 처음 보는 VM이 있으면 최근 `LIST_WINDOW_MS`부터(브라우저 시계 — 노드 시계와 몇 초
+ * 어긋나도 점이 조금 더하거나 덜할 뿐), 아니면 받은 점 가운데 가장 이른 마지막 시각 뒤만.
+ */
+export async function fetchListUsage(
+  ids: readonly string[],
+  acc: Map<string, VmUsage>,
+  now = Date.now(),
+): Promise<Map<string, VmUsage>> {
+  const wanted = ids.slice(0, MAX_VMS);
+  const known = wanted.flatMap((id) => {
+    const v = acc.get(id);
+    return v && v.samples.length > 0 ? [v] : [];
+  });
+  const since =
+    known.length < wanted.length
+      ? Math.min(now - LIST_WINDOW_MS, minLast(known) ?? Number.POSITIVE_INFINITY)
+      : minLast(known);
+  const res = await call(
+    api.GET("/metrics/vms", {
+      params: {
+        query: {
+          vms: wanted.join(","),
+          limit: wanted.length,
+          ...(since === undefined ? {} : { since }),
+        },
+      },
+    }),
+  );
+  for (const v of res.vms) {
+    acc.set(v.vm, {
+      ...v,
+      samples: mergeSamples(acc.get(v.vm)?.samples ?? [], v.samples, LIST_WINDOW_MS),
+    });
+  }
+  return new Map(acc);
+}
+
+/** 지금 쪽의 도는 VM(`ids`)의 사용. VM id → 줄 */
+export function useListUsage(ids: readonly string[], enabled: boolean) {
+  const acc = useRef(new Map<string, VmUsage>());
+  const key = [...ids].sort().join(",");
+  return useQuery({
+    queryKey: ["vms", "list-usage", key],
+    queryFn: () => fetchListUsage(ids, acc.current),
+    refetchInterval: LIVE_MS,
+    refetchIntervalInBackground: false,
+    // 쪽이 바뀌어도 앞 값을 보인다(새 쪽 줄은 첫 답까지 비어 있다).
+    placeholderData: (prev) => prev,
+    enabled: enabled && ids.length > 0,
+  });
+}
+
+/**
+ * 사용 열 정렬: 서버 순위(큰 값부터, 값 없는 VM은 뒤)의 VM id → 정렬 값(앞일수록 큼). 값이 아니라 차례를 쓴다 — 점이 시계
+ * 차이로 비어도 순위는 맞다. 순위 밖 VM은 없다(맨 뒤). 점은 거의 필요 없으므로 최근 30초만 받는다.
+ */
+export function useUsageRank(sort: VmSort | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ["vms", "usage-rank", sort],
+    queryFn: async () => {
+      const res = await call(
+        api.GET("/metrics/vms", {
+          params: { query: { sort, limit: MAX_VMS, since: Date.now() - 30_000 } },
+        }),
+      );
+      return new Map(res.vms.map((v, i) => [v.vm, res.vms.length - i]));
+    },
+    refetchInterval: RERANK_MS,
+    refetchIntervalInBackground: false,
+    enabled: enabled && sort !== undefined,
+  });
+}
