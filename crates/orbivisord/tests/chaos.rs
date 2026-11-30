@@ -165,6 +165,23 @@ async fn three(config: &str) -> Vec<Daemon> {
             .is_some_and(|m| m.iter().filter(|m| m["voter"] == true).count() == 3)
     })
     .await;
+    // 모든 노드가 끝난 멤버십(투표 멤버 셋, 공동 구성 아님)을 적용할 때까지 기다린다. 리더가 셋째 노드를 투표 멤버로 올리는
+    // 중(공동 구성)에 결함을 넣으면 옛 구성의 과반수가 없어 남은 둘이 리더를 뽑지 못한다 — Raft로는 맞는 동작이지만 시험이
+    // 보려는 것이 아니다(리뷰 2에서 분할 시험이 60초 넘게 리더를 못 뽑은 원인: 승격을 복제하기 60ms 뒤에 링크를 끊었다).
+    eventually(
+        "every node applied the final three-voter membership",
+        || async {
+            let mut settled = true;
+            for d in &nodes {
+                settled &= raft(d).await.is_some_and(|r| {
+                    r["joint_membership"] == false
+                        && r["voters"].as_array().is_some_and(|v| v.len() == 3)
+                });
+            }
+            settled
+        },
+    )
+    .await;
     eventually("the leader holds three leases", || async {
         let mut ok = false;
         for d in &nodes {
@@ -827,27 +844,40 @@ async fn pausing_a_node_does_not_fence_anyone() {
         fresh
     })
     .await;
-    // 리스가 모두 새로워진 뒤 한도(10초)보다 길게 지켜본다. 이때의 전원 끄기는 잘못된 펜싱이다.
-    // 리뷰 2 실행 네 번 가운데 세 번 새 리더가 멈추지 않은 따르미(또는 풀린 옛 리더)를 "lease expired"로 전원 펜싱했다 — 그
-    // 노드는 갱신이 다시 된다고 로그를 남긴 뒤였다. 원인을 아직 찾지 못해(docs/reliability.md 알려진 한계) 여기서는 단언하지
-    // 않고 보고(`leader_pause_wrong_power_offs`)에 적는다. 고치면 `assert!(wrong.is_empty())`로 바꾼다.
+    // 리스가 모두 새로워진 뒤 한도(10초)보다 길게 지켜본다. 아무 노드의 전원도 끄지 않고(표시 파일·노드 끄기 Task·로그
+    // 없음), 멈추지 않은 노드는 자기 펜싱을 하지 않는다. 리뷰 2에서 이 자리의 "잘못된 전원 펜싱"으로 보였던 것은 시험의 차례
+    // 잘못이었다 — 아래 양성 대조(따르미를 한도보다 길게 멈춤)가 이 단언보다 먼저 돌아 그 따르미가 끄였다.
     tokio::time::sleep(Duration::from_secs(15)).await;
     let wrong = powered_off();
-    if !wrong.is_empty() {
-        eprintln!("chaos pause: WRONG power fencing after the leader pause: {wrong:?}");
+    assert!(
+        wrong.is_empty(),
+        "wrong power fencing after the leader pause: {wrong:?}"
+    );
+    assert_eq!(power_off_tasks(&apis[n]).await, 0);
+    assert!(
+        !nodes[n].log().contains("powering off a node"),
+        "the new leader tried to power off a node"
+    );
+    for &o in &others {
+        assert!(
+            !nodes[o].log().contains("HA lease lost"),
+            "{} fenced itself during the leader pause",
+            nodes[o].name
+        );
     }
     let self_fenced = nodes[l].log().contains("HA lease lost");
-    // HA VM은 모두 다시 돈다(꺼진 노드의 것은 다른 노드에서).
-    for d in &nodes {
+    // HA VM은 모두 제 노드에서 돈다(옛 리더가 자기 VM을 껐으면 같은 노드에서 다시 켠다 — 옮기지 않는다).
+    for (d, id) in nodes.iter().zip(&ids) {
         let vm = format!("ha-{}", d.name);
-        eventually(&format!("leader pause: {vm} running"), || async {
-            matches!(apis[n].get(&format!("/vms/{vm}")).await, Ok((200, v)) if v["status"]["phase"] == "running")
-        })
+        eventually(
+            &format!("leader pause: {vm} running on {}", d.name),
+            || async { ha_vm_runs_on(&apis[n], &vm, id).await },
+        )
         .await;
     }
 
-    // 양성 대조: 아직 끄지 않은 따르미 하나를 한도보다 길게 멈추면 전원을 끈다.
-    let victim = (0..3).find(|&i| i != n && !wrong.contains(&nodes[i].name));
+    // 양성 대조(위 단언들 뒤에): 따르미 하나를 한도보다 길게 멈추면 전원을 끈다.
+    let victim = (0..3).find(|&i| i != n);
     let mut powered_off_after = None;
     if let Some(victim) = victim {
         let mark = marks.path().join(&nodes[victim].name);
@@ -894,7 +924,7 @@ async fn pausing_a_node_does_not_fence_anyone() {
             "old_leader_follows_after_ms": stepped_down.as_millis() as u64,
             "old_leader_caught_up_ms": caught_up.as_millis() as u64,
             "old_leader_self_fenced_its_ha_vm": self_fenced,
-            "leader_pause_wrong_power_offs": wrong,
+            "leader_pause_power_off": false,
             "long_follower_pause_powered_off_after_ms": powered_off_after,
         }),
     );

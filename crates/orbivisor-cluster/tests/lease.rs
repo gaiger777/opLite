@@ -374,3 +374,61 @@ async fn table_is_cleared_when_the_term_changes() {
     assert!(leases.checks.is_empty(), "{leases:?}");
     assert!(leases.loads.is_empty(), "{leases:?}");
 }
+
+/// chaos의 리더 멈춤(계획 79 리뷰 2 — 잘못된 전원 펜싱 의심)을 좁혀 본다: 모든 노드가 1초마다 갱신하는 동안 리더를 끊어
+/// 다른 둘이 새 리더를 뽑고, 끊긴 옛 리더가 돌아온 뒤에도, 새 리더의 표에는 세 노드의 갱신이 펜싱 한도(10초)보다 훨씬 새롭게
+/// 남는다(새 리더가 0부터 세되 갱신을 버리지 않는다).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_leader_keeps_every_renewal_after_the_old_leader_returns() {
+    let tc = std::sync::Arc::new(TestCluster::start_forwarding(3).await);
+    let old = tc.leader().await;
+    let ids: Vec<NodeId> = tc.nodes.keys().copied().collect();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut renewers = Vec::new();
+    for id in ids.clone() {
+        let (tc, stop) = (tc.clone(), stop.clone());
+        renewers.push(tokio::spawn(async move {
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let sent = Instant::now();
+                let _ = tc.get(id).renew_lease(Duration::from_secs(2)).await;
+                tokio::time::sleep_until(sent + Duration::from_secs(1)).await;
+            }
+        }));
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    // 옛 리더를 끊는다(멈춘 것처럼): 다른 둘이 새 리더를 뽑는다.
+    tc.router.isolate(old);
+    let others: Vec<NodeId> = ids.iter().copied().filter(|id| *id != old).collect();
+    let new = tc.leader_among(&others).await;
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    // 옛 리더가 돌아온다.
+    tc.router.heal(old);
+    let started = Instant::now();
+    let mut worst = Duration::ZERO;
+    while started.elapsed() < Duration::from_secs(15) {
+        let leader = tc.leader().await;
+        let leases = tc.get(leader).leases();
+        let now = Instant::now();
+        // 리더가 막 바뀐 경우(임기 시작)는 표가 비어 있을 수 있다 — 그 리더의 HA 관리자는 기준점을 그때로 잡는다.
+        if leader == new {
+            for id in &ids {
+                if *id == old && !leases.renewed.contains_key(id) {
+                    continue;
+                }
+                let age = now.saturating_duration_since(leases.renewed[id]);
+                worst = worst.max(age);
+                assert!(
+                    age < Duration::from_secs(5),
+                    "the new leader saw {id} renew {age:?} ago: {leases:?}"
+                );
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    for r in renewers {
+        let _ = r.await;
+    }
+    eprintln!("worst renewal age at the new leader after the old leader returned: {worst:?}");
+}

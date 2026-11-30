@@ -88,15 +88,20 @@ async fn raft() -> Result<axum::Json<Value>, StatusCode> {
         .map(|(id, at)| (id.0, now.saturating_duration_since(*at).as_millis()))
         .collect();
     // Raft 로그 창(계획 79 리뷰 1 — 장시간 측정이 RSS와 함께 적는다): 마지막 로그·적용·스냅샷·지운 곳의 인덱스
-    let (last_log, applied, snapshot, purged) = cluster
+    // 이 노드가 적용한 멤버십: 투표 멤버와 아직 공동 구성(joint — 멤버를 바꾸는 중)인지. 공동 구성인 동안 리더를 잃으면 옛 구성의
+    // 과반수 없이는 새 리더를 뽑지 못한다(장애 주입 시험이 결함을 넣기 전에 끝나기를 기다린다).
+    let (last_log, applied, snapshot, purged, voters, joint) = cluster
         .raft()
         .map(|r| {
             let m = r.metrics().borrow().clone();
+            let membership = m.membership_config.membership();
             (
                 m.last_log_index,
                 m.last_applied.map(|l| l.index),
                 m.snapshot.map(|l| l.index),
                 m.purged.map(|l| l.index),
+                membership.voter_ids().map(|id| id.0).collect::<Vec<_>>(),
+                membership.get_joint_config().len() > 1,
             )
         })
         .unwrap_or_default();
@@ -109,6 +114,8 @@ async fn raft() -> Result<axum::Json<Value>, StatusCode> {
         "last_applied_index": applied,
         "snapshot_index": snapshot,
         "purged_index": purged,
+        "voters": voters,
+        "joint_membership": joint,
     })))
 }
 
