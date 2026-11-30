@@ -13,6 +13,7 @@
 
 mod backup_serve;
 mod bootstrap;
+mod build_features;
 mod checks;
 mod config;
 mod control;
@@ -186,6 +187,8 @@ async fn run(
     prepare_data_dir(&config.data_dir)?;
     // 끝날 때까지 쥐고 있는다.
     let _lock = lock_data_dir(&config.data_dir)?;
+    // 더 새 판이 쓴 데이터 디렉터리면 여기서 멈춘다(되돌리기는 지원하지 않는다).
+    build_features::check_and_record(&config.data_dir)?;
     // 지난 프로세스가 붙인 채 죽은 VIP는 리스를 받기 전에 쥐면 안 되므로 지금 설정과 관계없이 뗀다.
     release_vips(&config.data_dir).await;
     let node = bootstrap::node_id(&config.data_dir)?;
