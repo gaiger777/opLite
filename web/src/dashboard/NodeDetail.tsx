@@ -1,9 +1,11 @@
 // 자세히 판(노드, 계획 75 §4.1): 네 탭이 아니라 한 열의 네 칸 — CPU(스레드 격자·오버커밋), 메모리(NUMA별·hugepages·상위 VM),
-// 스토리지(풀 막대·씬 비율), 네트워크(사슬도). 포트를 고르면 네트워크 칸만 보이고 그 포트를 강조한다.
+// 스토리지(풀 막대·씬 비율), 네트워크(사슬도). CPU·메모리 칸에는 지난 1시간 사용 기록 차트도. 포트를 고르면 네트워크 칸만 보이고 그 포트를 강조한다.
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useList } from "@/api/live";
+import { MetricChart } from "@/charts/MetricChart";
+import { NODE_CHARTS, useNodeHistory } from "@/charts/metrics";
 import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
 import { ChainDiagram } from "@/dashboard/ChainDiagram";
@@ -54,7 +56,34 @@ function hugepageText(pages: readonly { size_kib: number; total: number; used: n
     .join(", ");
 }
 
-function CpuSection({ cap, vms, nodeName }: { cap: NodeCapacity; vms: Vm[]; nodeName: string }) {
+/** 노드의 지난 1시간 사용 기록(노드 화면 지표와 같은 자료). CPU·메모리 칸이 나눠 쓴다. */
+type History = ReturnType<typeof useNodeHistory>;
+
+function UseChart({ history, chart }: { history: History; chart: 0 | 1 }) {
+  const { t } = useTranslation();
+  return (
+    <MetricChart
+      spec={NODE_CHARTS[chart]!}
+      title={t(chart === 0 ? "physical.summary.cpuUse" : "physical.summary.memoryUse")}
+      series={history.data}
+      range="hour"
+      query={history}
+      height={120}
+    />
+  );
+}
+
+function CpuSection({
+  cap,
+  vms,
+  nodeName,
+  history,
+}: {
+  cap: NodeCapacity;
+  vms: Vm[];
+  nodeName: string;
+  history: History;
+}) {
   const { t } = useTranslation();
   const topology = useNodeTopology(nodeName);
   const [hover, setHover] = useState<string | null>(null);
@@ -127,6 +156,7 @@ function CpuSection({ cap, vms, nodeName }: { cap: NodeCapacity; vms: Vm[]; node
         text={cpuText(t, row.cpu, row.cpuOvercommit, row.cpuDedicated)}
         note={cpuUseText(t, row.cpuUsePct)}
       />
+      <UseChart history={history} chart={0} />
       {top.length > 0 && (
         <ul aria-label={t("physical.cpu.vms")} className="flex flex-col gap-0.5 text-xs">
           {top.map((vm) => {
@@ -157,7 +187,7 @@ function CpuSection({ cap, vms, nodeName }: { cap: NodeCapacity; vms: Vm[]; node
   );
 }
 
-function MemorySection({ cap, vms }: { cap: NodeCapacity; vms: Vm[] }) {
+function MemorySection({ cap, vms, history }: { cap: NodeCapacity; vms: Vm[]; history: History }) {
   const { t } = useTranslation();
   const row = capacityRow(cap);
   const top = [...vms]
@@ -170,6 +200,7 @@ function MemorySection({ cap, vms }: { cap: NodeCapacity; vms: Vm[] }) {
         m={row.memory}
         text={memoryText(t, row.memory, row.memoryOvercommit)}
       />
+      <UseChart history={history} chart={1} />
       {(cap.memory.hugepages ?? []).length > 0 && (
         <p className="text-xs text-muted-foreground">
           {t("physical.memory.hugepages", {
@@ -348,9 +379,10 @@ export function NodeDetail({
   const vms = (useList("vm").data ?? []).filter(
     (vm) => vm.status.node === id && PLACED.includes(vm.status.phase),
   );
+  const history = useNodeHistory(name, "hour", !port && !!cap?.online);
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 pr-8">
         <h2 className="truncate text-base font-semibold">
           {port
             ? t("physical.panel.port", { node: name, port })
@@ -371,8 +403,8 @@ export function NodeDetail({
       )}
       {!port && cap && (
         <>
-          <CpuSection cap={cap} vms={vms} nodeName={name} />
-          <MemorySection cap={cap} vms={vms} />
+          <CpuSection cap={cap} vms={vms} nodeName={name} history={history} />
+          <MemorySection cap={cap} vms={vms} history={history} />
           <StorageSection cap={cap} shared={capacity.shared_pools} />
         </>
       )}

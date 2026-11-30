@@ -113,7 +113,26 @@ function dashboard({ rules = [] as unknown[], tasks = [] as Task[] } = {}) {
       }),
     ),
     http.get(apiUrl("/alert-rules"), () => HttpResponse.json({ revision: 1, items: rules })),
+    // 노드 판의 CPU·메모리 사용 기록(지난 1시간)
+    http.get(apiUrl("/nodes/:key/metrics/history"), () =>
+      HttpResponse.json({
+        tier: "raw5s",
+        start: 0,
+        step_ms: 5000,
+        columns: {
+          cpu: { avg: [10, 30] },
+          mem_used: { avg: [1024, 2048] },
+          mem_total: { avg: [4096, 4096] },
+        },
+      }),
+    ),
   );
+}
+
+/** 지도 머리의 "클러스터 정보"로 팝업을 연다. */
+async function openCluster(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Cluster info" }));
+  return screen.findByRole("dialog", { name: "Details" });
 }
 
 const regionNames = () =>
@@ -136,14 +155,9 @@ it("lays out the map, the details panel and the allocation table on a wide scree
   expect(screen.queryByRole("region", { name: "Capacity" })).not.toBeInTheDocument();
   expect(screen.queryByRole("table", { name: "Node load" })).not.toBeInTheDocument();
 
-  // 고른 것 없음: 클러스터 합계와 장애 목록
-  const panel = screen.getByRole("complementary", { name: "Details" });
-  expect(within(panel).getByRole("heading", { name: "Cluster" })).toBeInTheDocument();
-  expect(within(panel).getByRole("meter", { name: "Memory" })).toHaveAttribute(
-    "aria-valuetext",
-    "allocated 60 GiB / 96 GiB · used 36 GiB · ×0.6",
-  );
-  expect(await within(panel).findByRole("button", { name: "bond0 on node-a" })).toBeInTheDocument();
+  // 자세히 판은 지도 옆 칸이 아니라 팝업이다 — 고른 것이 없으면 닫혀 있다.
+  expect(screen.queryByRole("complementary", { name: "Details" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
   // 행: 막대(넘침 꼬리), 오버커밋, 문제
   const a = within(table).getByRole("row", { name: /node-a/ });
@@ -172,7 +186,7 @@ it("lays out the map, the details panel and the allocation table on a wide scree
   // 공유 vCPU ×2는 문제가 아니다(×4 넘음부터).
   expect(a).not.toHaveTextContent("overcommitted");
   expect(a).toHaveTextContent("over 90 %");
-  expect(a).toHaveTextContent("1 link fault");
+  await waitFor(() => expect(a).toHaveTextContent("1 link fault"));
   expect(within(table).getByRole("row", { name: /node-b/ })).toHaveTextContent("1 pool not ready");
   expect(
     screen.getByText(
@@ -180,6 +194,56 @@ it("lays out the map, the details panel and the allocation table on a wide scree
     ),
   ).toBeInTheDocument();
   await expectNoAxeViolations(container);
+});
+
+it("opens cluster info in a popup with allocation, use charts and storage (home popup)", async () => {
+  dashboard();
+  const user = userEvent.setup();
+  renderPage(<DashboardPage />);
+  const button = await screen.findByRole("button", { name: "Cluster info" });
+  await user.click(button);
+  const panel = await screen.findByRole("dialog", { name: "Details" });
+  // 초점이 팝업 안으로 옮긴다.
+  expect(panel).toContainElement(document.activeElement as HTMLElement);
+  expect(within(panel).getByRole("heading", { name: "Cluster" })).toBeInTheDocument();
+  // CPU·메모리: 첫 줄 할당(쉬운 말), 그 아래 사용 기록 차트
+  expect(within(panel).getByRole("meter", { name: "CPU" })).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringMatching(/^\d+ vCPU allocated \/ \d+ threads · ratio ×/),
+  );
+  expect(within(panel).getByRole("meter", { name: "Memory" })).toHaveAttribute(
+    "aria-valuetext",
+    "allocated 60 GiB / 96 GiB · used 36 GiB · ratio ×0.6",
+  );
+  expect(within(panel).getByRole("region", { name: "CPU use" })).toBeInTheDocument();
+  expect(within(panel).getByRole("region", { name: "Memory use" })).toBeInTheDocument();
+  expect(within(panel).getByRole("radiogroup", { name: "Time range" })).toBeInTheDocument();
+  // 스토리지는 사용·프로비전·전체를 한 막대로, 막대 보는 법이 글로 있다.
+  expect(within(panel).getByRole("meter", { name: "Storage" })).toBeInTheDocument();
+  expect(
+    within(within(panel).getByRole("list", { name: "How to read the bars" }))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent),
+  ).toEqual(["used", "allocated or provisioned", "total"]);
+  expect(await within(panel).findByRole("button", { name: "bond0 on node-a" })).toBeInTheDocument();
+  await expectNoAxeViolations(panel);
+  // Esc로 닫으면 초점이 단추로 돌아온다.
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await waitFor(() => expect(button).toHaveFocus());
+});
+
+it("closes the popup and clears the pick together", async () => {
+  dashboard();
+  const user = userEvent.setup();
+  renderPage(<DashboardPage />);
+  await user.click(await screen.findByRole("button", { name: "map vm db" }));
+  const panel = await screen.findByRole("dialog", { name: "Details" });
+  expect(within(panel).getByRole("heading", { name: "db" })).toBeInTheDocument();
+  expect(screen.getByText("map selected: vm")).toBeInTheDocument();
+  await user.click(within(panel).getAllByRole("button", { name: "Close" }).at(-1)!);
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.getByText("map selected: none")).toBeInTheDocument();
 });
 
 it("says the physical state is unknown instead of 'no faults' when it cannot be read", async () => {
@@ -194,19 +258,23 @@ it("says the physical state is unknown instead of 'no faults' when it cannot be 
   );
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
-  const panel = await screen.findByRole("complementary", { name: "Details" });
+  let panel = await openCluster(user);
   expect(
     await within(panel).findByText(/Physical link state unknown/, undefined, { timeout: 5000 }),
   ).toBeInTheDocument();
   expect(within(panel).queryByText("No link or bond faults.")).not.toBeInTheDocument();
-  const table = screen.getByRole("table", { name: "Allocation and use by node" });
-  expect(within(table).getByRole("row", { name: /node-c/ })).toHaveTextContent(
+  const table = screen.getByRole("table", { name: "Allocation and use by node", hidden: true });
+  expect(within(table).getByRole("row", { name: /node-c/, hidden: true })).toHaveTextContent(
     "link state unknown",
   );
   // 배지는 "?"이고 누르면 다시 묻는다.
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   fail = false;
   await user.click(screen.getByRole("button", { name: /Physical state unknown/ }));
+  panel = await openCluster(user);
   expect(await within(panel).findByRole("button", { name: "bond0 on node-a" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
   expect(screen.getByRole("button", { name: "1 physical fault" })).toBeInTheDocument();
 });
 
@@ -223,8 +291,9 @@ it("says the answer is stale instead of 'no faults' when a refresh fails", async
           }),
     ),
   );
+  const user = userEvent.setup();
   const { queryClient } = renderPage(<DashboardPage />);
-  const panel = await screen.findByRole("complementary", { name: "Details" });
+  const panel = await openCluster(user);
   expect(await within(panel).findByText("No link or bond faults.")).toBeInTheDocument();
   fail = true;
   await queryClient.refetchQueries({ queryKey: PHYSICAL_KEY });
@@ -236,6 +305,8 @@ it("says the answer is stale instead of 'no faults' when a refresh fails", async
     within(panel).getByText("Could not refresh — showing the last answer."),
   ).toBeInTheDocument();
   // 배지 줄에도(판을 보지 않아도 알게)
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(
     screen
       .getAllByRole("status")
@@ -296,7 +367,7 @@ it("folds bond member faults, shows missing ports and forgets them", async () =>
   );
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
-  const panel = await screen.findByRole("complementary", { name: "Details" });
+  const panel = await openCluster(user);
   const bond = (await within(panel).findByRole("button", { name: "bond0 on node-a" })).closest(
     "li",
   )!;
@@ -337,15 +408,26 @@ it("opens a node in four sections with the thread grid and the network chain", a
   const { container } = renderPage(<DashboardPage />);
   const table = await screen.findByRole("table", { name: "Allocation and use by node" });
   await user.click(within(table).getByRole("button", { name: "node-a" }));
-  const panel = screen.getByRole("complementary", { name: "Details" });
+  const panel = await screen.findByRole("dialog", { name: "Details" });
   expect(within(panel).getByRole("heading", { name: "Node node-a" })).toBeInTheDocument();
-  expect(within(table).getByRole("row", { name: /node-a/ })).toHaveAttribute(
+  expect(within(table).getByRole("row", { name: /node-a/, hidden: true })).toHaveAttribute(
     "aria-current",
     "true",
   );
   for (const name of ["CPU", "Memory", "Storage", "Network"]) {
     expect(within(panel).getByRole("group", { name })).toBeInTheDocument();
   }
+  // CPU·메모리 칸에 그 노드의 사용 기록(지난 1시간)
+  expect(
+    within(within(panel).getByRole("group", { name: "CPU" })).getByRole("region", {
+      name: "CPU use",
+    }),
+  ).toBeInTheDocument();
+  expect(
+    await within(within(panel).getByRole("group", { name: "Memory" })).findByRole("table", {
+      name: "Memory use summary",
+    }),
+  ).toHaveTextContent("4 GiB");
 
   // CPU: NUMA 둘, 예약 0, 전용 8-15 가운데 db가 8·9에 고정
   const cpu = within(panel).getByRole("group", { name: "CPU" });
@@ -414,7 +496,7 @@ it("falls back to one thread group without NUMA", async () => {
   renderPage(<DashboardPage />);
   const table = await screen.findByRole("table", { name: "Allocation and use by node" });
   await user.click(within(table).getByRole("button", { name: "node-b" }));
-  const cpu = within(screen.getByRole("complementary", { name: "Details" })).getByRole("group", {
+  const cpu = within(await screen.findByRole("dialog", { name: "Details" })).getByRole("group", {
     name: "CPU",
   });
   const grid = within(cpu).getByRole("img", { name: /^8 threads:/ });
@@ -427,7 +509,7 @@ it("jumps from the fault badge to the port and focuses the map on it", async () 
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   await user.click(await screen.findByRole("button", { name: "1 physical fault" }));
-  const panel = screen.getByRole("complementary", { name: "Details" });
+  const panel = await screen.findByRole("dialog", { name: "Details" });
   expect(within(panel).getByRole("heading", { name: "eno1 on node-a" })).toBeInTheDocument();
   // 포트의 노드는 id다(지도 `focus`는 이름·id 둘 다 받는다).
   expect(screen.getByText("map focus: port:n1/eno1")).toBeInTheDocument();
@@ -447,7 +529,7 @@ it("shows a VM with its path and a network with its nodes", async () => {
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   await user.click(await screen.findByRole("button", { name: "map vm db" }));
-  const panel = screen.getByRole("complementary", { name: "Details" });
+  let panel = await screen.findByRole("dialog", { name: "Details" });
   // 지금 VmPeek
   expect(within(panel).getByRole("heading", { name: "db" })).toBeInTheDocument();
   const path = within(panel).getByRole("region", { name: "Path of this VM" });
@@ -462,7 +544,11 @@ it("shows a VM with its path and a network with its nodes", async () => {
     ),
   ).toBeInTheDocument();
 
+  // 팝업을 닫고 지도에서 다시 고른다.
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await user.click(screen.getByRole("button", { name: "map rail lan" }));
+  panel = await screen.findByRole("dialog", { name: "Details" });
   // 레일 id는 운반자(브리지 vmbr0) — 그 위의 네트워크 lan
   expect(within(panel).getByRole("heading", { name: "Rail vmbr0" })).toBeInTheDocument();
   const nodes = within(panel).getByRole("list", { name: "Nodes on lan" });
@@ -500,6 +586,8 @@ it("stacks health, alerts, map and table cards on a phone and opens details in a
     await user.click(within(cards).getByRole("button", { name: "node-b" }));
     const sheet = await screen.findByRole("dialog", { name: "Details" });
     expect(within(sheet).getByRole("heading", { name: "Node node-b" })).toBeInTheDocument();
+    // 휴대폰은 아래에서 올라오는 서랍
+    expect(sheet).toHaveAttribute("data-side", "bottom");
   } finally {
     media.mockRestore();
   }

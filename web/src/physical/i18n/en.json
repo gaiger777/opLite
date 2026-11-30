@@ -172,6 +172,17 @@
       "cluster": "cluster link",
       "management": "management"
     },
-    "badgeMaintenance": "{{count}} in maintenance"
+    "badgeMaintenance": "{{count}} in maintenance",
+    "summary": {
+      "cpu": "{{allocated}} vCPU allocated / {{total}} threads",
+      "ratio": "ratio ×{{times}}",
+      "cpuUse": "CPU use",
+      "memoryUse": "Memory use",
+      "legend": "How to read the bars",
+      "legendUsed": "used",
+      "legendAllocated": "allocated or provisioned",
+      "legendTotal": "total",
+      "open": "Cluster info"
+    }
   }
 }

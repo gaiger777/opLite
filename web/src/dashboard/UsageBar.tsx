@@ -1,5 +1,7 @@
 // 할당·사용 막대 하나(계획 75 §4.1 "한 막대 모양"): 바탕 = 총, 진한 칸 = 사용, 테두리 칸 = 할당, 할당이 총을 넘으면 빨간 빗금
 // 넘침 꼬리. 표·자세히 판·클러스터 요약이 같은 것을 쓴다. 수치는 글로도 보이고(`text`) 화면 읽기는 `aria-valuetext`로 듣는다.
+import { useTranslation } from "react-i18next";
+
 import { BAR_TOKEN, tokenColor } from "@/physical/colors";
 import type { Measure } from "@/physical/capacity";
 
@@ -81,5 +83,37 @@ export function UsageBar({
       </span>
       {note && <span className="text-xs font-medium tabular-nums">{note}</span>}
     </div>
+  );
+}
+
+/** 막대 모양의 뜻(진한 칸 = 사용, 테두리 칸 = 할당·프로비전, 바탕 = 전체) — 색만으로 알게 하지 않고 모양과 글로 */
+export function BarLegend() {
+  const { t } = useTranslation();
+  return (
+    <ul
+      aria-label={t("physical.summary.legend")}
+      className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground"
+    >
+      <li className="flex items-center gap-1">
+        <span
+          aria-hidden
+          className="inline-block h-2.5 w-4 rounded-sm"
+          style={{ background: tokenColor(BAR_TOKEN.used) }}
+        />
+        {t("physical.summary.legendUsed")}
+      </li>
+      <li className="flex items-center gap-1">
+        <span
+          aria-hidden
+          className="inline-block h-2.5 w-4 rounded-sm border-2"
+          style={{ borderColor: tokenColor(BAR_TOKEN.allocated) }}
+        />
+        {t("physical.summary.legendAllocated")}
+      </li>
+      <li className="flex items-center gap-1">
+        <span aria-hidden className="inline-block h-2.5 w-4 rounded-sm border bg-muted" />
+        {t("physical.summary.legendTotal")}
+      </li>
+    </ul>
   );
 }

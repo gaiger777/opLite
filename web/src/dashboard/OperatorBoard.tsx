@@ -1,13 +1,16 @@
-// 운영자 대시보드(계획 75 §4.1) — 홈이 늦게 읽는 칸: "물리 장애 n" 배지·링크 경보 카드, [지도 | 자세히 판], 노드별 할당·사용 표.
-// 넓은 화면은 판이 지도·표 오른쪽 열(따라 내려옴), 좁은 화면은 지도 → 표(카드)이고 판은 고르면 서랍으로 열린다. 고른 것은
-// 지도·표·판이 함께 쓴다(`MapSelection`). 섞인 판(409)이면 홈이 이 칸을 읽지 않는다(`DashboardPage`).
-import { TriangleAlert } from "lucide-react";
-import { useState } from "react";
+// 운영자 대시보드(계획 75 §4.1) — 홈이 늦게 읽는 칸: "물리 장애 n" 배지·링크 경보 카드, 지도(카드 폭 전체), 노드별 할당·사용 표.
+// 자세히 판은 오른쪽 열이 아니라 팝업이다(사용자 요청): 지도·표에서 고르거나 지도 머리의 "클러스터 정보"를 누르면 넓은 화면은
+// 가운데 대화상자, 휴대폰은 아래 서랍으로 열리고, 닫으면 고름도 풀린다. 고른 것은 지도·표·판이 함께 쓴다(`MapSelection`).
+// 섞인 판(409)이면 홈이 이 칸을 읽지 않는다(`DashboardPage`).
+import { Info, TriangleAlert } from "lucide-react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { focusBack } from "@/components/focusBack";
 import { CapacityTable } from "@/dashboard/CapacityTable";
 import { DetailPanel } from "@/dashboard/DetailPanel";
 import { HomeMap } from "@/dashboard/HomeMap";
@@ -34,6 +37,8 @@ export default function OperatorBoard({
   const physical = usePhysicalTopology();
   const nodes = useList("node");
   const [selection, setSelection] = useState<MapSelection | null>(null);
+  // 고른 것 없이 클러스터 정보를 연 때(지도 머리 단추)
+  const [clusterOpen, setClusterOpen] = useState(false);
   // 배지·판·표에서 고를 때마다 올린다 — 같은 포트를 다시 골라도 지도가 그리로 옮긴다(리뷰 2). 지도에서 누른 것은 옮기지 않는다.
   const [seq, setSeq] = useState(0);
   // 유지보수 노드(경보는 조용하다 — 배지에 따로 적는다, 리뷰 2)
@@ -50,6 +55,19 @@ export default function OperatorBoard({
   const select = (s: MapSelection | null) => {
     setSelection(s);
     setSeq((n) => n + 1);
+  };
+  const open = selection !== null || clusterOpen;
+  // 연 곳(지도 원소·표 단추·"클러스터 정보")으로 닫을 때 초점을 돌린다 — 여는 단추(Trigger)가 없으면 radix가 `<body>`에 둔다.
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const focus = {
+    onOpenAutoFocus: () => {
+      returnFocus.current = document.activeElement as HTMLElement | null;
+    },
+    onCloseAutoFocus: (e: Event) => focusBack(e, returnFocus),
+  };
+  const close = () => {
+    setClusterOpen(false);
+    select(null);
   };
   const first = faults[0];
 
@@ -87,9 +105,15 @@ export default function OperatorBoard({
     <WidgetCard
       title={t("physical.map.title")}
       action={
-        <Link to="/cluster/map" className="text-sm underline-offset-4 hover:underline">
-          {t("physical.map.full")}
-        </Link>
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          <Button variant="outline" size="sm" onClick={() => setClusterOpen(true)}>
+            <Info aria-hidden />
+            {t("physical.summary.open")}
+          </Button>
+          <Link to="/cluster/map" className="text-sm underline-offset-4 hover:underline">
+            {t("physical.map.full")}
+          </Link>
+        </div>
       }
     >
       <HomeMap
@@ -143,6 +167,23 @@ export default function OperatorBoard({
     </div>
   );
 
+  // 제목은 판 안의 머리글(클러스터·노드 이름…)이 보이고, 대화상자 이름은 "자세히"로 한결같이 듣는다.
+  const popup = phone ? (
+    <Sheet open={open} onOpenChange={(o) => !o && close()}>
+      <SheetContent side="bottom" className="max-h-[85svh] overflow-y-auto p-4" {...focus}>
+        <SheetTitle className="sr-only">{t("physical.panel.title")}</SheetTitle>
+        {panel}
+      </SheetContent>
+    </Sheet>
+  ) : (
+    <Dialog open={open} onOpenChange={(o) => !o && close()}>
+      <DialogContent aria-describedby={undefined} className="gap-3 sm:max-w-3xl" {...focus}>
+        <DialogTitle className="sr-only">{t("physical.panel.title")}</DialogTitle>
+        {panel}
+      </DialogContent>
+    </Dialog>
+  );
+
   if (phone) {
     return (
       <>
@@ -150,28 +191,16 @@ export default function OperatorBoard({
         {map}
         {table}
         <LinkAlertsCard />
-        <Sheet open={selection !== null} onOpenChange={(open) => !open && select(null)}>
-          <SheetContent className="overflow-y-auto p-4">
-            <SheetTitle className="sr-only">{t("physical.panel.title")}</SheetTitle>
-            {panel}
-          </SheetContent>
-        </Sheet>
+        {popup}
       </>
     );
   }
   return (
     <>
       {top}
-      <div className="grid grid-cols-1 gap-(--gap) lg:grid-cols-[minmax(0,1fr)_24rem]">
-        <div className="flex min-w-0 flex-col gap-(--gap)">{map}</div>
-        <aside
-          aria-label={t("physical.panel.title")}
-          className="flex flex-col gap-3 self-start rounded-lg border bg-card p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
-        >
-          {panel}
-        </aside>
-      </div>
-      {/* 노드별 할당은 자세히 판(클러스터 합계)·지도 꼬리표와 겹치므로 접어 둔다(같은 정보 세 번 → 한 번, 진단 §2.1). */}
+      {map}
+      {popup}
+      {/* 노드별 할당은 클러스터 정보(합계)·지도 꼬리표와 겹치므로 접어 둔다(같은 정보 세 번 → 한 번, 진단 §2.1). */}
       <HomeMore names={[t("physical.table.title"), ...(more?.names ?? [])]}>
         <LinkAlertsCard />
         {table}
