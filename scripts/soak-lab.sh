@@ -14,12 +14,16 @@
 # 만료가 없으므로 권한을 VM 만들기·켜기·끄기·지우기와 읽기로 좁히고(SOAK_TOKEN_SCOPE), 끝날 때 지우며, 시작할 때 앞 실행이
 # 남긴(SIGKILL·재부팅) `soak-lab-*` 토큰도 지운다.
 #
-# 쓰는 법(노드 하나에서, orbivisorctl이 로그인돼 있고 노드마다 ssh가 되는 곳 — 12시간은 systemd 임시 유닛으로):
+# root로 돌릴 것: 일반 사용자는 root 데몬의 /proc/<pid>/fd와 /var/lib/orbivisor의 Raft 파일을 읽지 못해 fds·raft_bytes가 0으로
+# 찍힌다(0이 보이면 노드마다 한 번 경고한다).
+# 쓰는 법(노드 하나에서 root로, orbivisorctl이 로그인돼 있고 노드마다 ssh가 되는 곳 — 12시간은 systemd 임시 유닛으로):
 #   systemd-run --unit soak-lab --setenv=SOAK_NODES="svc01 svc02" --setenv=SOAK_HOURS=12 \
 #     --setenv=SOAK_REPORT=/root/soak-lab.csv --setenv=HOME=/root /root/soak-lab.sh
 #   journalctl -u soak-lab -f
 # 환경 변수:
-#   SOAK_NODES   ssh로 닿는 노드 이름(공백으로 나눔, 기본 "svc01 svc02"). 이 호스트의 이름이면 ssh 없이 읽는다.
+#   SOAK_NODES   ssh로 닿는 노드 이름(공백으로 나눔, 기본 "svc01 svc02"). 이 호스트의 노드면 ssh 없이 읽는다 — 이 호스트의
+#                이름(`hostname`·`hostname -s`)이거나, `orbivisorctl node list`에서 주소가 이 호스트의 IP인 노드다.
+#   SOAK_LOCAL   ssh 없이 읽을 노드 이름(공백으로 나눔). 주면 위의 자동 판정 대신 이것만 쓴다.
 #   SOAK_HOURS   시간(기본 12, 소수 가능 — 0.1 = 6분)
 #   SOAK_WARMUP  기울기에서 뺄 처음 분(기본 30)
 #   SOAK_REPORT  CSV 경로(기본 ./soak-lab.csv)
@@ -40,12 +44,15 @@ max_failures=${SOAK_MAX_FAILURES:-1}
 minutes=$(awk -v h="$hours" 'BEGIN { m = int(h * 60 + 0.5); print (m < 1 ? 1 : m) }')
 run=$(date +%m%d%H%M)
 prefix="soak-$run"
-here=$(hostname -s)
 work=$(mktemp -d "${TMPDIR:-/tmp}/soak-lab.XXXXXX")
 token="soak-lab-$run"
 
 # 만료 없는 API 토큰으로 도는 로그인 정보 파일(세션 12시간 한도를 넘는다)
+# orbivisorctl처럼 새 파일이 없으면 이름 바꾸기 앞의 옛 파일을 쓴다.
 base_config=${ORBIVISOR_CONFIG:-$HOME/.config/orbivisor/orbivisorctl.json}
+if [ -z "${ORBIVISOR_CONFIG:-}" ] && [ ! -e "$base_config" ] && [ -e "$HOME/.config/opl/oplctl.json" ]; then
+  base_config=$HOME/.config/opl/oplctl.json
+fi
 scope=${SOAK_TOKEN_SCOPE:-system.read,vm.create,vm.delete,vm.power@root}
 for old in $("$ctl" token list 2>/dev/null | awk 'index($1, "soak-lab-") == 1 { print $1 }'); do
   "$ctl" token delete "$old" >/dev/null 2>&1 && echo "soak-lab: removed the leftover token $old" >&2 || true
@@ -64,6 +71,23 @@ PY
 chmod 600 "$work/ctl.json"
 export ORBIVISOR_CONFIG="$work/ctl.json"
 
+# ssh 없이 읽을 노드: SOAK_LOCAL, 없으면 이 호스트의 이름과 `node list`에서 주소(host:port)가 이 호스트의 IP인 노드
+# (실험실은 노드 이름 svc01과 호스트 이름이 다르다).
+if [ -n "${SOAK_LOCAL:-}" ]; then
+  local_nodes=$SOAK_LOCAL
+else
+  local_nodes="$(hostname) $(hostname -s) $("$ctl" -o json node list 2>/dev/null |
+    python3 -c '
+import json, sys
+ips = set(sys.argv[1].split()) | {"127.0.0.1", "::1", "localhost"}
+for n in json.load(sys.stdin):
+    host = n.get("spec", {}).get("address", "").rsplit(":", 1)[0].strip("[]")
+    if host in ips:
+        print(n["name"])
+' "$(hostname -I 2>/dev/null || true)" || true)"
+fi
+echo "soak-lab: reading locally: $(tr -s ' \n' ' ' <<<"$local_nodes")" >&2
+
 # 노드에서 한 줄: "rss_kib fds threads raft_bytes". orbivisord가 없으면 "0 0 0 0". 노드의 셸이 풀어 쓴다.
 # shellcheck disable=SC2016
 probe='pid=$(systemctl show -p MainPID --value orbivisord 2>/dev/null || echo 0)
@@ -75,8 +99,14 @@ db=$(find /var/lib/orbivisor -name cluster.redb -print -quit 2>/dev/null)
 size=$( [ -n "$db" ] && stat -c %s "$db" || echo 0)
 echo "$rss $fds $thr $size"'
 
+is_local() {
+  local n
+  for n in $local_nodes; do [ "$n" = "$1" ] && return 0; done
+  return 1
+}
+
 on_node() {
-  if [ "$1" = "$here" ]; then
+  if is_local "$1"; then
     sh -c "$probe"
   else
     ssh -o BatchMode=yes -o ConnectTimeout=10 "$1" sh -s <<<"$probe"
@@ -134,6 +164,7 @@ pctl() { # 표준 입력의 수들의 백분위 $1(0~1)
   sort -n | awk -v p="$1" '{ v[NR] = $1 } END { if (NR == 0) { print 0; exit } i = int(p * NR + 0.999999); if (i < 1) i = 1; print v[i] }'
 }
 
+: >"$work/read-failures"
 echo "minute,node,rss_kib,fds,threads,raft_bytes,cli_p50_ms,cli_p99_ms,reads,read_failures,cycles,failures" >"$report"
 echo "soak-lab: $minutes min on $nodes, VMs $prefix-*, report $report" >&2
 worker &
@@ -150,6 +181,10 @@ for minute in $(seq 1 "$minutes"); do
   bad=$(grep -c fail "$work/cycles" 2>/dev/null || true)
   for node in $nodes; do
     read -r rss fds thr size < <(on_node "$node" || echo "0 0 0 0")
+    if [ ! -e "$work/warned-$node" ] && { [ "$rss" = 0 ] || [ "$fds" = 0 ] || [ "$size" = 0 ]; }; then
+      touch "$work/warned-$node"
+      echo "soak-lab: warning: $node reported 0 (rss $rss, fds $fds, raft $size) — orbivisord down, ssh failed, or not run as root" >&2
+    fi
     line="$minute,$node,$rss,$fds,$thr,$size,$p50,$p99,$reads,${read_failed:-0},${ok:-0},${bad:-0}"
     echo "$line" >>"$report"
     echo "soak $line" >&2
