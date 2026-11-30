@@ -293,3 +293,24 @@ html[data-density="compact"] {
     @apply font-sans;
   }
 }
+
+/* 화면 본문에 바로 놓인 표는 카드 틀 안에(계획 80-9 — 시안 VM 목록): 경계 1px·둥글기 10px·카드 바탕. 카드·대화상자·서랍·
+   떠 있는 판 안의 표는 그 틀이 이미 있으므로 그대로 둔다. 머리 줄 모서리는 틀의 overflow로 잘린다. */
+@layer components {
+  main
+    [data-slot="table-container"]:not(
+      :is(
+          [data-slot="card"],
+          [data-slot="dialog-content"],
+          [data-slot="alert-dialog-content"],
+          [data-slot="sheet-content"],
+          [data-slot="popover-content"],
+          [data-slot="table-container"]
+        )
+        [data-slot="table-container"]
+    ) {
+    border-width: 1px;
+    border-radius: 10px;
+    background: var(--card);
+  }
+}

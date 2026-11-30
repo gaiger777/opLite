@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 
 import { clusterCapacity, usage } from "@/dashboard/CapacityWidget";
 import { setPin } from "@/lib/recent";
-import { DashboardPage } from "@/pages/DashboardPage";
+import { DashboardPage, recentTasks } from "@/pages/DashboardPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE, pool, task, vm, volume } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -226,23 +226,15 @@ it("shows the recent tasks in their own card", async () => {
   server.use(cluster("n1"));
   renderPage(<DashboardPage />);
   const card = await screen.findByRole("region", { name: "Recent tasks" });
-  const table = within(card).getByRole("table", { name: "Recent tasks" });
-  expect(await within(table).findByText("Start web")).toBeInTheDocument();
-  // 좁은 카드라 작업(시각은 그 아래)과 상태 두 열만, 작업은 상세 서랍을 연다(계획 77).
-  expect(
-    within(table)
-      .getAllByRole("columnheader")
-      .map((h) => h.textContent),
-  ).toEqual(["Operation", "State"]);
-  expect(within(table).getByRole("link", { name: "Start web" })).toHaveAttribute(
+  // 짧은 목록(계획 80-9): 한 줄에 상태·작업·시각, 작업은 상세 서랍을 연다.
+  const list = await within(card).findByRole("list", { name: "Recent tasks" });
+  const item = (await within(list).findByRole("link", { name: "Start web" })).closest("li")!;
+  expect(within(item).getByRole("link", { name: "Start web" })).toHaveAttribute(
     "href",
     "/?task=019a0f3c-8a10-7000-8000-000000000009",
   );
-  expect(
-    within(table)
-      .getByRole("row", { name: /Start web/ })
-      .querySelector("time"),
-  ).not.toBeNull();
+  expect(item).toHaveTextContent("Succeeded");
+  expect(item.querySelector("time")).not.toBeNull();
   expect(within(card).getByRole("link", { name: "All tasks" })).toHaveAttribute("href", "/tasks");
 });
 
@@ -480,4 +472,16 @@ it("leaves out the cluster widgets for a folder-only user instead of loading for
   await vi.waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
   expect(screen.queryByText("You do not have permission to do this.")).not.toBeInTheDocument();
   expect(asked).toEqual([]);
+});
+
+it("puts running and failed tasks first in the recent tasks card (plan 80-9)", () => {
+  const at = (n: number, state: "pending" | "running" | "succeeded" | "failed") => ({
+    ...task(`019a0f3c-8a10-7000-8000-00000000000${n}`, "vm-start", "x"),
+    status: { state, error: null },
+  });
+  const order = recentTasks(
+    [at(1, "running"), at(2, "succeeded"), at(3, "failed"), at(4, "succeeded"), at(5, "pending")],
+    4,
+  ).map((t) => t.id.slice(-1));
+  expect(order).toEqual(["5", "1", "3", "4"]);
 });

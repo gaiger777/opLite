@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 
 import { api, call } from "@/api/client";
+import type { Task } from "@/api/types";
 import { useList } from "@/api/live";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
@@ -50,7 +51,22 @@ const CustomizeDrawer = lazy(() => loadWidgets().then((m) => ({ default: m.Custo
 /** 클러스터를 읽어야 보이는 위젯(노드·용량·클러스터 지표). 폴더 사용자는 VM·경보·작업·즐겨찾기만. */
 const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set(["nodes", "map", "pools", "clusterCharts"]);
 
-/** 최근 Task 5개(작업 표와 같은 칩·깊은 링크) */
+/** 홈 카드의 작업 차례: 진행 중 → 실패 → 나머지, 그 안에서 최근 것부터(설계 §3 — 실패·진행 먼저) */
+export function recentTasks(tasks: readonly Task[], count: number): Task[] {
+  const rank = (task: Task) =>
+    task.status.state === "running" || task.status.state === "pending"
+      ? 0
+      : task.status.state === "failed"
+        ? 1
+        : 2;
+  return newestFirst([...tasks])
+    .map((task, i) => ({ task, i }))
+    .sort((a, b) => rank(a.task) - rank(b.task) || a.i - b.i)
+    .slice(0, count)
+    .map((x) => x.task);
+}
+
+/** 최근 Task 5개(작업 표와 같은 칩·깊은 링크, 짧은 목록) */
 function RecentTasksWidget() {
   const { t } = useTranslation();
   const tasks = useList("task");
@@ -65,7 +81,7 @@ function RecentTasksWidget() {
         </Link>
       }
     >
-      <TaskTable tasks={newestFirst(tasks.data ?? []).slice(0, 5)} labelledBy={id} compact />
+      <TaskTable tasks={recentTasks(tasks.data ?? [], 5)} labelledBy={id} compact />
     </WidgetCard>
   );
 }
