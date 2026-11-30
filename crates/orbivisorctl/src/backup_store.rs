@@ -87,6 +87,13 @@ pub(crate) enum KeyCmd {
         /// 암호 문구가 든 파일(첫 줄)
         #[arg(long, value_name = "FILE")]
         passphrase_file: PathBuf,
+        /// 다른 암호 문구로 감싼 escrow가 이미 있어도 덮어쓴다(admin, 옛 암호 문구로는 더 열지 못한다).
+        /// `--confirm <저장소 이름>`이 있어야 한다.
+        #[arg(long, requires = "confirm")]
+        force: bool,
+        /// `--force`의 확인: 저장소 이름
+        #[arg(long, value_name = "NAME", requires = "force")]
+        confirm: Option<String>,
     },
 }
 
@@ -917,13 +924,17 @@ pub(crate) async fn backup_store(
                 KeyCmd::Escrow {
                     store,
                     passphrase_file,
+                    force,
+                    confirm,
                 },
         } => {
+            let mut body = json!({ "passphrase": secret(&passphrase_file)? });
+            if force {
+                body["force"] = json!(true);
+                body["confirm"] = json!(confirm);
+            }
             client
-                .post(
-                    &format!("/backup-stores/{}/key/escrow", seg(&store)),
-                    &json!({ "passphrase": secret(&passphrase_file)? }),
-                )
+                .post(&format!("/backup-stores/{}/key/escrow", seg(&store)), &body)
                 .await?;
             writeln!(
                 out,
@@ -1388,6 +1399,41 @@ mod tests {
         );
         assert!(c(Some(30), Some(30), None).is_ok());
         assert!(c(Some(30), Some(7), None).is_ok());
+    }
+
+    /// 계획 79: `key escrow --force`는 `--confirm`(저장소 이름)과 함께만 받고 본문에 둘 다 싣는다.
+    #[tokio::test]
+    async fn escrow_force_needs_a_confirm() {
+        let dir = tempfile::tempdir().unwrap();
+        let pass = dir.path().join("pass");
+        std::fs::write(&pass, "correct horse battery\n").unwrap();
+        let p = pass.to_str().unwrap();
+        let parse = |args: &[&str]| {
+            let mut argv = vec!["t", "key", "escrow", "st", "--passphrase-file", p];
+            argv.extend_from_slice(args);
+            T::try_parse_from(argv).map(|t| t.cmd)
+        };
+        assert!(parse(&["--force"]).is_err());
+        assert!(parse(&["--confirm", "st"]).is_err());
+        for (args, body) in [
+            (&[][..], json!({ "passphrase": "correct horse battery" })),
+            (
+                &["--force", "--confirm", "st"][..],
+                json!({ "passphrase": "correct horse battery", "force": true, "confirm": "st" }),
+            ),
+        ] {
+            let (client, seen) = crate::fake_api::fake_api(|_, _| (204, json!(null))).await;
+            let mut out = Vec::new();
+            backup_store(&client, parse(args).unwrap(), false, &mut out)
+                .await
+                .unwrap();
+            let seen = seen.lock().unwrap();
+            assert_eq!(
+                seen[0].line,
+                "POST /api/v1/backup-stores/st/key/escrow HTTP/1.1"
+            );
+            assert_eq!(seen[0].body, body);
+        }
     }
 
     /// 계획 78: `backup-store recover`는 미리 보기가 아니면 --confirm(저장소 이름)이 있어야 하고, Task를 기다린 뒤 저장소의

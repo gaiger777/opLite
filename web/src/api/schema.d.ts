@@ -137,10 +137,32 @@ export interface paths {
         put?: never;
         /**
          * 경보 규칙을 만든다. 지표 임계값(`node_metric`·`vm_metric`, `for_secs` 동안 참이면 알림)·상태(`pool_usage`·
-         *     `node_offline`·`vm_failed`)·이벤트(`task_failed`·`ha_recovery`·`backup_job_failed`) 조건과 알림 대상 이름(1~16개)을
-         *     받는다. admin만 쓰고 모든 노드가 `notifications`를 알아야 한다.
+         *     `node_offline`·`vm_failed`)·이벤트(`task_failed`·`ha_recovery`·`backup_job_failed`) 조건과 알림 대상 이름(0~16개 — 비면
+         *     화면에만 울리고, 모든 노드가 `alert-safety`를 알아야 한다)을 받는다. admin만 쓰고 모든 노드가 `notifications`를 알아야
+         *     한다.
          */
         post: operations["create_alert_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alert-rules/attach-defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * "기본 규칙에 알림 대상 붙이기"(계획 79 §2): 라벨 `orbivisor.io/default`가 붙은 규칙(기본 안전 규칙) 모두에 `targets`(1~16개)
+         *     가운데 아직 없는 것을 더한다. 더하면 16개가 넘는 규칙이 있으면 아무것도 바꾸지 않고 400이다. 이름을 바꾸거나 라벨을 뗀
+         *     규칙은 건드리지 않는다. admin만 쓰고 모든 노드가 `notifications`를 알아야 한다.
+         */
+        post: operations["attach_default_targets"];
         delete?: never;
         options?: never;
         head?: never;
@@ -906,9 +928,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 주 키를 암호 문구로 감싸 저장소 안(`keys/<지문>.json`)에 쓴다(204 — 덮어씀). 암호 문구는 저장하지 않는다. 평문
-         *     저장소면 400, 읽기 전용이면 409 `store_read_only`, API 노드가 그 저장소를 쓸 수 없으면 409 `store_not_on_node`,
-         *     닿지 않으면 503 `store_unavailable`.
+         * 주 키를 암호 문구로 감싸 저장소 안(`keys/<지문>.json`)에 쓴다(204). 암호 문구는 저장하지 않는다. 다른 암호 문구로 감싼
+         *     escrow가 이미 있으면 409 `escrow_exists`(같은 암호 문구면 그대로 두고 204) — 덮어쓰려면 `force`와 `confirm`(저장소
+         *     이름, 다르면 400 `escrow_confirm_mismatch`). 평문 저장소면 400, 읽기 전용이면 409 `store_read_only`, API 노드가 그
+         *     저장소를 쓸 수 없으면 409 `store_not_on_node`, 닿지 않으면 503 `store_unavailable`.
          */
         post: operations["escrow_key_handler"];
         delete?: never;
@@ -1661,7 +1684,7 @@ export interface paths {
         put?: never;
         /**
          * 복구 계획을 만든다(설계 §3.1). 이름이 겹치면 409 `name_taken`, 원격이 없으면 409 `dr_source_missing`. 첫 보호 상태를
-         *     곧 센다.
+         *     곧 센다. 이 계획을 지켜보는 켠 DR 경보 규칙이 없으면 `warnings`에 적는다.
          */
         post: operations["create_plan"];
         delete?: never;
@@ -1678,7 +1701,10 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_dr_plan"];
-        /** 계획을 통째로 바꾼다. 도는 실행은 시작한 때의 계획 그대로 간다. 보호 상태는 리더가 곧 다시 센다. */
+        /**
+         * 계획을 통째로 바꾼다. 도는 실행은 시작한 때의 계획 그대로 간다. 보호 상태는 리더가 곧 다시 센다. 이 계획을 지켜보는
+         *     켠 DR 경보 규칙이 없으면 `warnings`에 적는다.
+         */
         put: operations["update_plan"];
         post?: never;
         /**
@@ -5891,6 +5917,9 @@ export interface components {
             /** @enum {string} */
             kind: "dr_source_returned";
             plans?: string[];
+        } | {
+            /** @enum {string} */
+            kind: "node_joined";
         };
         /**
          * @description 비교
@@ -5925,7 +5954,10 @@ export interface components {
              */
             send_resolved: boolean;
             severity: components["schemas"]["Severity"];
-            /** @description 알릴 `NotificationTarget` 이름(1~16개) */
+            /**
+             * @description 알릴 `NotificationTarget` 이름(0~16개). 비면 보내지 않고 화면(`GET /alerts`)에만 울린다(계획 79 — 모든 노드가
+             *     `alert-safety`를 알 때만).
+             */
             targets: string[];
             /** @description 이 VM(이름)들만(VM 조건만). 비면 모든 VM */
             vms?: string[];
@@ -5995,6 +6027,11 @@ export interface components {
             unreachable: string[];
             /** @description 경보를 모르는 옛 노드 이름 */
             unsupported: string[];
+        };
+        /** @description 경보 상태(계획 79) */
+        AlertsStatus: {
+            /** @description 리더가 기본 안전 규칙(`default-*`)을 깔았다. 한 번만 깔므로 지운 규칙은 다시 생기지 않는다. */
+            defaults_installed?: boolean;
         };
         /**
          * @description 할당 행의 종류(계획 66 §8)
@@ -6114,6 +6151,13 @@ export interface components {
             authenticatorData: string;
             clientDataJSON: string;
             signature: string;
+        };
+        /** @description `POST /alert-rules/attach-defaults` 응답 */
+        AttachDefaultsResponse: {
+            /** @description 이미 그 대상이 모두 있어 그대로 둔 기본 규칙 */
+            unchanged: string[];
+            /** @description 대상을 더한 기본 규칙 */
+            updated: string[];
         };
         /** @description `AuthenticatorAttestationResponse`(base64url). 브라우저 `toJSON()`의 다른 칸은 무시한다. */
         AttestationResponse: {
@@ -7785,7 +7829,10 @@ export interface components {
                  */
                 send_resolved: boolean;
                 severity: components["schemas"]["Severity"];
-                /** @description 알릴 `NotificationTarget` 이름(1~16개) */
+                /**
+                 * @description 알릴 `NotificationTarget` 이름(0~16개). 비면 보내지 않고 화면(`GET /alerts`)에만 울린다(계획 79 — 모든 노드가
+                 *     `alert-safety`를 알 때만).
+                 */
                 targets: string[];
                 /** @description 이 VM(이름)들만(VM 조건만). 비면 모든 VM */
                 vms?: string[];
@@ -8790,6 +8837,13 @@ export interface components {
         };
         /** @description 감싸 둘 암호 문구 */
         EscrowRequest: {
+            /** @description `force`의 확인: 저장소 이름 */
+            confirm?: string;
+            /**
+             * @description 저장소에 다른 암호 문구로 감싼 escrow가 이미 있어도 덮어쓴다(계획 79 — 옛 암호 문구로는 더 열지 못한다). `confirm`에
+             *     저장소 이름을 그대로 다시 쳐야 한다.
+             */
+            force?: boolean;
             passphrase: string;
         };
         /** @description browse 응답 */
@@ -10970,7 +11024,10 @@ export interface components {
                      */
                     send_resolved: boolean;
                     severity: components["schemas"]["Severity"];
-                    /** @description 알릴 `NotificationTarget` 이름(1~16개) */
+                    /**
+                     * @description 알릴 `NotificationTarget` 이름(0~16개). 비면 보내지 않고 화면(`GET /alerts`)에만 울린다(계획 79 — 모든 노드가
+                     *     `alert-safety`를 알 때만).
+                     */
                     targets: string[];
                     /** @description 이 VM(이름)들만(VM 조건만). 비면 모든 VM */
                     vms?: string[];
@@ -15523,6 +15580,14 @@ export interface components {
              */
             source_fence_pending?: components["schemas"]["FencePending"][];
         };
+        /** @description 복구 계획 만들기·바꾸기 응답: 계획과 경고(계획 79) */
+        RecoveryPlanWritten: components["schemas"]["Resource_RecoveryPlanSpec_RecoveryPlanStatus"] & {
+            /**
+             * @description 이 계획을 지켜보는 켠 DR 경보 규칙(`dr_source_returned`·`dr_rpo_exceeded`·`dr_run_failed`)이 없는 조건마다 한 줄. 비면
+             *     없다.
+             */
+            warnings?: string[];
+        };
         /** @description Redfish BMC. Basic 인증으로 `ComputerSystem.Reset`(`ForceOff`)을 부르고 `PowerState`로 확인한다. */
         RedfishFence: {
             /** @description BMC 인증서를 확인할 CA(PEM). 없으면 시스템 루트 */
@@ -15977,7 +16042,10 @@ export interface components {
                  */
                 send_resolved: boolean;
                 severity: components["schemas"]["Severity"];
-                /** @description 알릴 `NotificationTarget` 이름(1~16개) */
+                /**
+                 * @description 알릴 `NotificationTarget` 이름(0~16개). 비면 보내지 않고 화면(`GET /alerts`)에만 울린다(계획 79 — 모든 노드가
+                 *     `alert-safety`를 알 때만).
+                 */
                 targets: string[];
                 /** @description 이 VM(이름)들만(VM 조건만). 비면 모든 VM */
                 vms?: string[];
@@ -17298,6 +17366,8 @@ export interface components {
                 web_origins?: string[];
             };
             status: {
+                /** @description 경보 상태(계획 79). 기본 안전 규칙을 깐 뒤에 생기고, 없으면 쓰지 않는다(옛 노드도 푼다). */
+                alerts?: components["schemas"]["AlertsStatus"];
                 /** @description 텔레메트리 상태. 처음 켤 때 생기고, 없으면 쓰지 않는다. */
                 telemetry?: components["schemas"]["TelemetryStatus"];
             };
@@ -18353,7 +18423,7 @@ export interface components {
         };
         /** @description `POST /alert-rules/sdn-defaults` 본문 */
         SdnDefaultsRequest: {
-            /** @description 알릴 `NotificationTarget` 이름(1~16개) */
+            /** @description 알릴 `NotificationTarget` 이름(0~16개 — 비면 화면에만 울리는 규칙, 모든 노드가 `alert-safety`를 알아야 한다) */
             targets: string[];
         };
         /** @description `POST /alert-rules/sdn-defaults` 응답 */
@@ -18670,6 +18740,8 @@ export interface components {
             web_origins?: string[];
         };
         SettingsStatus: {
+            /** @description 경보 상태(계획 79). 기본 안전 규칙을 깐 뒤에 생기고, 없으면 쓰지 않는다(옛 노드도 푼다). */
+            alerts?: components["schemas"]["AlertsStatus"];
             /** @description 텔레메트리 상태. 처음 켤 때 생기고, 없으면 쓰지 않는다. */
             telemetry?: components["schemas"]["TelemetryStatus"];
         };
@@ -20154,7 +20226,10 @@ export interface components {
                  */
                 send_resolved: boolean;
                 severity: components["schemas"]["Severity"];
-                /** @description 알릴 `NotificationTarget` 이름(1~16개) */
+                /**
+                 * @description 알릴 `NotificationTarget` 이름(0~16개). 비면 보내지 않고 화면(`GET /alerts`)에만 울린다(계획 79 — 모든 노드가
+                 *     `alert-safety`를 알 때만).
+                 */
                 targets: string[];
                 /** @description 이 VM(이름)들만(VM 조건만). 비면 모든 VM */
                 vms?: string[];
@@ -22341,6 +22416,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_AlertRuleSpec_AlertRuleStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    attach_default_targets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SdnDefaultsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachDefaultsResponse"];
                 };
             };
             "4XX": {
@@ -25184,7 +25290,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Resource_RecoveryPlanSpec_RecoveryPlanStatus"];
+                    "application/json": components["schemas"]["RecoveryPlanWritten"];
                 };
             };
             "4XX": {
@@ -25250,7 +25356,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Resource_RecoveryPlanSpec_RecoveryPlanStatus"];
+                    "application/json": components["schemas"]["RecoveryPlanWritten"];
                 };
             };
             "4XX": {

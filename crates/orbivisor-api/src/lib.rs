@@ -261,6 +261,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(alerts::create_sdn_default_rules))
         .routes(routes!(alerts::create_link_default_rules))
         .routes(routes!(alerts::create_dr_default_rules))
+        .routes(routes!(alerts::attach_default_targets))
         .routes(routes!(
             r::get_alert_rule,
             alerts::update_alert_rule,

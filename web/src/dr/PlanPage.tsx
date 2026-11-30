@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import {
   Ban,
   Eraser,
@@ -69,6 +70,21 @@ type Tab = (typeof TABS)[number];
 
 type Dialog =
   "test" | "failover" | "fence" | "clearFence" | "cleanup" | "cancel" | "delete" | "reprotect";
+
+/**
+ * 저장 응답의 `warnings`(계획 79 — 이 계획을 지켜보는 켠 DR 경보 규칙이 없는 조건, 서버 문구에 조건 이름이 있다)를 알림 한 번으로
+ * 보인다. 조건 이름을 알아보면 그 화면 이름으로, 아니면 서버 문구 그대로.
+ */
+function warnAlerts(t: TFunction, warnings: readonly string[] | undefined) {
+  if (!warnings?.length) {
+    return;
+  }
+  const kinds = warnings.map((w) => /\bdr_[a-z_]+/.exec(w)?.[0]);
+  const list = kinds.every((k) => k !== undefined)
+    ? kinds.map((k) => t(`alerts.kind.${k}`)).join(", ")
+    : warnings.join(" ");
+  toast.warning(t("dr.edit.alertsMissing", { list }));
+}
 
 function useTime() {
   const { i18n } = useTranslation();
@@ -656,8 +672,9 @@ function EditPlan({ plan, readOnly }: { plan: RecoveryPlan; readOnly: boolean })
     setBusy(true);
     setFailure(null);
     try {
+      let saved;
       try {
-        await put(over ? over.revision : edit.revision);
+        saved = await put(over ? over.revision : edit.revision);
       } catch (err) {
         if (over || !conflict(err)) {
           throw err;
@@ -670,9 +687,10 @@ function EditPlan({ plan, readOnly }: { plan: RecoveryPlan; readOnly: boolean })
           return;
         }
         // 바뀐 것은 status뿐이다: 새 판으로 다시 저장한다.
-        await put(latest.revision);
+        saved = await put(latest.revision);
       }
       toast.success(t("dr.edit.saved", { name: plan.name }));
+      warnAlerts(t, saved.warnings);
       await refreshDr(queryClient);
       keep(undefined);
     } catch (err) {
@@ -779,6 +797,7 @@ export function NewPlanPage() {
         api.POST("/dr-plans", { body: { name: draft.name, spec: toSpec(draft) } }),
       );
       toast.success(t("dr.edit.created", { name: plan.name }));
+      warnAlerts(t, plan.warnings);
       await refreshDr(queryClient);
       void navigate(`/dr-plans/${encodeURIComponent(plan.name)}`);
     } catch (err) {

@@ -64,6 +64,8 @@ pub struct AlertEngineConfig {
     pub resolve_after_ms: i64,
     pub clock: Arc<dyn Clock>,
     pub sender: SenderConfig,
+    /// 리더가 기본 안전 규칙을 한 번 깐다(계획 79 — 시험은 끌 수 있다).
+    pub install_defaults: bool,
 }
 
 impl Default for AlertEngineConfig {
@@ -73,6 +75,7 @@ impl Default for AlertEngineConfig {
             resolve_after_ms: RESOLVE_AFTER_MS,
             clock: Arc::new(SystemClock),
             sender: SenderConfig::default(),
+            install_defaults: true,
         }
     }
 }
@@ -130,6 +133,7 @@ async fn run(state: Arc<AppState>, config: AlertEngineConfig, mut stop: oneshot:
         persisted_at: i64::MIN,
         last_observed: None,
         events_sent: HashMap::new(),
+        defaults_done: !config.install_defaults,
     };
     let mut watch = engine.subscribe(true);
     let mut interval = tokio::time::interval(config.tick);
@@ -180,6 +184,8 @@ struct Engine {
     last_observed: Option<SdnObservations>,
     /// 이벤트 규칙이 대상·문구마다 마지막으로 보낸 때((규칙, 대상, 문구) → ms — 리뷰 2 m5, [`damp_events`])
     events_sent: HashMap<(Uuid, Uuid, Option<String>), i64>,
+    /// 기본 안전 규칙을 깔았거나 이미 깔린 것을 봤다(그 뒤로는 설정을 읽지 않는다).
+    defaults_done: bool,
 }
 
 /// 새 관찰 `now`에 같은 임기의 앞 관찰 `prev`가 알던 게이트웨이 주인 가운데 `now`에 없는 것을 더한다(리뷰 2 m5: A → 주인
@@ -673,6 +679,9 @@ impl Engine {
             self.leader_ready = self.cluster().read_barrier().await.is_ok();
             return;
         }
+        if !self.defaults_done {
+            self.install_defaults(nodes).await;
+        }
         // 끈 규칙의 리더 경보도 지운다(목록에 끈 규칙이 없으므로 따로 읽는다).
         let all = self
             .cluster()
@@ -694,6 +703,11 @@ impl Engine {
         {
             let (status, out) = match rule.spec.condition {
                 AlertCondition::NodeOffline => self.node_offline(now, &rule, nodes),
+                // 합류(계획 79): 합류를 받은 API가 남긴 라벨로 본다.
+                AlertCondition::NodeJoined => {
+                    let f = joined_findings(&rule, nodes, now);
+                    self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
+                }
                 AlertCondition::BackupJobFailed => self.backup_failed(now, &rule),
                 // 백업 저장소(계획 68 §10.5·§6): 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::BackupVerifyFailed => match self.verify_findings() {
@@ -774,6 +788,65 @@ impl Engine {
         }
         if let Some(o) = observed {
             self.last_observed = Some(merge_hosting(self.last_observed.as_ref(), o));
+        }
+    }
+
+    /// 기본 안전 규칙(계획 79 §2)을 한 번 깐다: 모든 노드가 `alert-safety`를 알고 설정 표지
+    /// (`status.alerts.defaults_installed`)가 없을 때 같은 이름이 없는 규칙만 만들고 표지를 쓴다. 표지가 있으면 깔지 않으므로
+    /// 지운 규칙은 다시 생기지 않는다. 쓰기가 실패하면 다음 tick에 다시 한다(이미 만든 것은 이름으로 건너뛴다).
+    async fn install_defaults(&mut self, nodes: &[Node]) {
+        use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
+        if !orbivisor_types::node::all_have(nodes, orbivisor_types::node::ALERT_SAFETY) {
+            return;
+        }
+        let Ok(settings) = crate::settings::current(self.cluster()) else {
+            return;
+        };
+        if settings
+            .status
+            .alerts
+            .as_ref()
+            .is_some_and(|a| a.defaults_installed)
+        {
+            self.defaults_done = true;
+            return;
+        }
+        let mut created = Vec::new();
+        for (name, spec) in default_safety_rules() {
+            match self.cluster().get_by_name::<AlertRuleSpec>(name) {
+                Ok(Some(_)) => continue,
+                Ok(None) => {}
+                Err(_) => return,
+            }
+            let mut rule = orbivisor_types::resource::Resource::new(name, spec);
+            rule.labels
+                .insert(DEFAULT_RULE_LABEL.to_string(), "true".to_string());
+            match self.cluster().create(&rule).await {
+                Ok(_) => created.push(name),
+                Err(orbivisor_cluster::ClusterError::Rejected(
+                    orbivisor_cluster::types::Rejection::NameTaken { .. },
+                )) => {}
+                Err(e) => {
+                    tracing::debug!(rule = name, error = %e, "cannot add a default alert rule");
+                    return;
+                }
+            }
+        }
+        let marked = crate::settings::write_status(self.cluster(), |s| {
+            s.alerts.get_or_insert_default().defaults_installed = true;
+        })
+        .await;
+        match marked {
+            Ok(_) => {
+                self.defaults_done = true;
+                tracing::info!(
+                    created = created.len(),
+                    "installed the default alert rules (shown on screen until a notification target is attached)"
+                );
+            }
+            Err(e) => {
+                tracing::debug!(error = ?e, "cannot mark the default alert rules as installed")
+            }
         }
     }
 
@@ -1607,6 +1680,43 @@ impl Engine {
             }
         }
     }
+}
+
+/// 노드마다: 합류를 받은 API가 남긴 [`JOINED_AT_LABEL`](유닉스 ms)이 [`NODE_JOINED_WINDOW_MS`] 안이면 참(계획 79). 라벨이
+/// 없는 노드(첫 노드·이 판 전에 합류한 노드)는 거짓이다. 유지 보수 노드도 본다(합류는 상태와 무관하다).
+fn joined_findings(
+    rule: &AlertRule,
+    nodes: &[Node],
+    now: i64,
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    use orbivisor_types::alert::{JOINED_AT_LABEL, NODE_JOINED_WINDOW_MS};
+    nodes
+        .iter()
+        .filter(|n| rule.spec.applies_to_node(&n.name))
+        .map(|n| {
+            let at = n
+                .labels
+                .get(JOINED_AT_LABEL)
+                .and_then(|v| v.parse::<i64>().ok());
+            let holds = at.is_some_and(|at| (0..NODE_JOINED_WINDOW_MS).contains(&(now - at)));
+            let detail = holds.then(|| {
+                format!(
+                    "Node {} joined the cluster{} (API address {})",
+                    n.name,
+                    if n.spec.witness { " as a witness" } else { "" },
+                    n.spec.address
+                )
+            });
+            let subject = AlertSubject {
+                kind: SubjectKind::Node,
+                id: n.id,
+                name: n.name.clone(),
+                node: Some(n.name.clone()),
+                port: None,
+            };
+            (subject, holds, detail)
+        })
+        .collect()
 }
 
 /// 이벤트 알림의 경보 꼴(상태를 두지 않음)

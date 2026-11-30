@@ -18,6 +18,8 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "task_failed",
   "ha_recovery",
   "backup_job_failed",
+  // 노드 합류(계획 79) — 리더가 합류 라벨로 평가하고 1시간 뒤 풀린다.
+  "node_joined",
   // SDN(OVN, 계획 67 §11) — 리더가 평가한다.
   "sdn_quorum_lost",
   "sdn_central_down",
@@ -60,6 +62,14 @@ export const VM_METRICS: readonly VmMetric[] = [
   "net_rx",
   "net_tx",
 ];
+
+/** 기본 안전 규칙(계획 79 — 리더가 깐 `default-*`)의 라벨 */
+export const DEFAULT_RULE_LABEL = "orbivisor.io/default";
+
+/** 기본 안전 규칙인지(라벨) */
+export function isDefaultRule(rule: AlertRule): boolean {
+  return rule.labels?.[DEFAULT_RULE_LABEL] !== undefined;
+}
 
 /** 한 번 일어나는 일(지속 시간이 없고 해제도 없다) */
 export function isEvent(kind: ConditionKind): boolean {
@@ -310,7 +320,8 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
       errors.repeatSecs = "alerts.rules.errors.repeatSecs";
     }
   }
-  if (form.targets.length === 0 || form.targets.length > 16) {
+  // 대상이 없으면 화면에만 울린다(계획 79).
+  if (form.targets.length > 16) {
     errors.targets = "alerts.rules.errors.targets";
   }
   return errors;

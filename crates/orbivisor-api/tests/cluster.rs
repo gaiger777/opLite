@@ -144,6 +144,21 @@ async fn a_node_joins_once_per_token() {
     assert_eq!(joined.spec.address, "10.0.0.7:8006");
     // 첫 핑 전에 제거되지 않도록 온라인으로 기록한다.
     assert!(joined.status.online);
+    // 합류한 시각을 라벨로 남긴다(계획 79 — `node_joined` 경보). 첫 노드에는 없다.
+    let at: i64 = joined.labels[orbivisor_types::alert::JOINED_AT_LABEL]
+        .parse()
+        .unwrap();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    assert!((0..60_000).contains(&(now_ms - at)), "{at}");
+    let first = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    assert!(
+        !first
+            .labels
+            .contains_key(orbivisor_types::alert::JOINED_AT_LABEL)
+    );
 
     // 같은 토큰은 다시 쓸 수 없다.
     let (req, _) = join_request(&token, "node3");

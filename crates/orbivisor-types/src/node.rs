@@ -493,6 +493,7 @@ pub const FEATURES: &[&str] = &[
     BACKUP_LOCKS,
     STORE_RECOVER,
     BACKUP_SUSPICION,
+    ALERT_SAFETY,
 ];
 
 /// 운영자 대시보드(계획 75): `GET /topology/physical`·`GET /capacity`, `NodeInterface`의 `mtu`·`parent`·`vlan_id`·
@@ -525,6 +526,11 @@ pub const BACKUP_LOCKS: &str = "backup-locks";
 /// 의심 백업 탐지(계획 78 §5): 백업 `suspicion`, 경보 조건 `backup_suspicious`, 오탐 표시. 옛 노드는 새 칸·조건을 풀지
 /// 못하므로 모든 노드가 알릴 때만 저장소 백업 Task가 판정·자동 잠금하고, 규칙·오탐 표시를 받는다(계획 78-4에서 알린다).
 pub const BACKUP_SUSPICION: &str = "backup-suspicion";
+
+/// 경보 안전망(계획 79 §2): 대상 없는 경보 규칙(`targets` 0개 — 화면에만), 조건 `node_joined`, 기본 안전 규칙 설치(리더가
+/// 한 번 — 설정 `status.alerts.defaults_installed`). 옛 노드는 대상 없는 규칙을 고치지 못하고(검증 1~16) 새 조건을 풀지
+/// 못하므로 모든 노드가 알릴 때만 받고 깐다.
+pub const ALERT_SAFETY: &str = "alert-safety";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1209,7 +1215,8 @@ mod tests {
                 "chunked-uploads",
                 "backup-locks",
                 "store-recover",
-                "backup-suspicion"
+                "backup-suspicion",
+                "alert-safety"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1428,7 +1435,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&BACKUP_SUSPICION));
+        assert_eq!(FEATURES.last(), Some(&ALERT_SAFETY));
     }
 
     /// 계획 77-8: 조각 업로드를 알린다.

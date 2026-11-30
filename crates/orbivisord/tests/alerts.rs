@@ -154,9 +154,14 @@ async fn an_alert_fires_and_resolves_to_a_webhook() {
     let resolved = hook.wait("resolved").await;
     assert_eq!(resolved["rule"], "cpu-any", "{resolved}");
     assert_eq!(hook.count("firing"), 1);
-    common::eventually("no active alerts", || async {
+    // 이 규칙의 경보만 본다(기본 안전 규칙 — 계획 79 — 은 대상 없이 화면에만 울린다).
+    common::eventually("no active cpu-any alerts", || async {
         let alerts = d.ctl_json(&["alert", "list"]).await;
-        alerts["alerts"].as_array().unwrap().is_empty()
+        !alerts["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["rule_name"] == "cpu-any")
     })
     .await;
 

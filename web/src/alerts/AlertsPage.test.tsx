@@ -147,9 +147,8 @@ it("creates a rule with the chosen targets", async () => {
   const percent = within(dialog).getByLabelText("Used above (%)");
   await user.clear(percent);
   await user.type(percent, "90");
-  // 대상을 고르지 않으면 보내지 않는다.
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText("Choose 1 to 16 notification targets.")).toBeInTheDocument();
+  // 대상을 고르지 않으면 화면에만 울린다고 알려 준다(계획 79).
+  expect(within(dialog).getByText(/only show the alert on the Alerts page/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole("checkbox", { name: "ops-mail" }));
   await user.click(within(dialog).getByRole("button", { name: "Create" }));
   expect(await screen.findByText("Alert rule pool-full created.")).toBeInTheDocument();
@@ -358,4 +357,60 @@ it("suggests critical for the DR source-returned condition (plan 76 review 1)", 
   expect(severity).toHaveValue("critical");
   expect(within(dialog).getByText(/Recommended: Critical/)).toBeInTheDocument();
   expect(within(dialog).getByLabelText("Only recovery plans")).toBeInTheDocument();
+});
+
+it("marks screen-only rules and attaches targets to every default rule", async () => {
+  const sent: unknown[] = [];
+  const DEFAULT: AlertRule = {
+    ...RULE,
+    id: "r2",
+    name: "default-node-offline",
+    labels: { "orbivisor.io/default": "true" },
+    spec: { ...RULE.spec, condition: { kind: "node_offline" }, for_secs: 60, targets: [] },
+  };
+  server.use(
+    rules([RULE, DEFAULT]),
+    http.get(apiUrl("/notification-targets"), () =>
+      HttpResponse.json({
+        revision: 1,
+        items: [
+          {
+            id: "t1",
+            name: "ops-mail",
+            revision: 1,
+            enabled: true,
+            target: {
+              kind: "webhook",
+              url: "https://h/…",
+              format: "json",
+              header_names: [],
+              has_token: false,
+            },
+          },
+        ],
+      }),
+    ),
+    http.post(apiUrl("/alert-rules/attach-defaults"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({ updated: ["default-node-offline"], unchanged: [] });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  const table = await screen.findByRole("table", { name: "Rules" });
+  const row = await within(table).findByRole("row", { name: /default-node-offline/ });
+  expect(row).toHaveTextContent("Default");
+  expect(row).toHaveTextContent("On screen only");
+  expect(within(table).getByRole("row", { name: /cpu-hot/ })).not.toHaveTextContent(
+    "On screen only",
+  );
+  await user.click(screen.getByRole("button", { name: "Attach targets to default rules" }));
+  const dialog = await screen.findByRole("dialog", { name: "Attach targets to default rules" });
+  expect(dialog).toHaveTextContent("The 1 default safety rules");
+  await user.click(within(dialog).getByRole("button", { name: "Attach" }));
+  expect(within(dialog).getByText("Choose at least one notification target.")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("checkbox", { name: "ops-mail" }));
+  await user.click(within(dialog).getByRole("button", { name: "Attach" }));
+  expect(await screen.findByText("Attached the targets to 1 default rules.")).toBeInTheDocument();
+  expect(sent).toEqual([{ targets: ["ops-mail"] }]);
 });

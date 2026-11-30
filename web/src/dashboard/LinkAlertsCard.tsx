@@ -1,6 +1,7 @@
 // "링크 경보 켜기"(계획 75 §3.4): 업링크 포트 끊김·본딩 저하 규칙 둘을 고른 알림 대상으로 한 번에 만든다(서버
 // `POST /alert-rules/link-defaults` — 이미 있는 이름은 서버가 건너뛴다). SDN 묶음과 따로라 SDN을 쓰지 않는 클러스터에서도 보인다.
-// 경보 규칙을 바꿀 수 있는(`alert.manage`) 사용자에게만, 링크 조건 규칙이 하나도 없을 때만 홈에 보인다.
+// 경보 규칙을 바꿀 수 있는(`alert.manage`) 사용자에게만, 링크 조건 규칙이 하나도 없을 때만 홈에 보인다. 링크 규칙이 있어도
+// 모두 대상이 없으면(기본 안전 규칙 — 화면에만, 계획 79) "알림 대상 붙이기"로 보이고 기본 규칙 대상 붙이기 대화상자를 연다.
 import { useQueryClient } from "@tanstack/react-query";
 import { BellPlus } from "lucide-react";
 import { useState } from "react";
@@ -8,7 +9,8 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useAlertRules, useNotificationTargets } from "@/alerts/alerts";
-import { isLink, LINK_DEFAULTS } from "@/alerts/rules";
+import { AttachDefaultsDialog } from "@/alerts/AlertRulesTab";
+import { isDefaultRule, isLink, LINK_DEFAULTS } from "@/alerts/rules";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
@@ -23,9 +25,41 @@ export function LinkAlertsCard() {
   // 규칙을 바꿀 수 없는 사용자는 묻지도 않는다(홈마다 403을 받지 않게).
   const rules = useAlertRules(manage);
   const nodes = useList("node");
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  if (!manage || !rules.data || rules.data.some((r) => isLink(r.spec.condition.kind))) {
+  if (!manage || !rules.data) {
     return null;
+  }
+  const linkRules = rules.data.filter((r) => isLink(r.spec.condition.kind));
+  // 링크 규칙이 있고 하나라도 대상이 있으면 숨는다. 모두 대상이 없으면 화면에만 울린다고 알리고 대상을 붙이게 한다.
+  if (linkRules.some((r) => r.spec.targets.length > 0)) {
+    return null;
+  }
+  if (linkRules.length > 0) {
+    return (
+      <section
+        aria-labelledby="link-alerts"
+        className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-3"
+      >
+        <div className="flex flex-col gap-0.5">
+          <h2 id="link-alerts" className="text-sm font-medium">
+            {t("physical.alerts.title")}
+          </h2>
+          <p className="text-xs text-muted-foreground">{t("physical.alerts.screenOnly")}</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+          <BellPlus />
+          {t("physical.alerts.attach")}
+        </Button>
+        {open && (
+          <AttachDefaultsDialog
+            count={rules.data.filter(isDefaultRule).length}
+            onClose={() => setOpen(false)}
+            onDone={() => queryClient.invalidateQueries({ queryKey: ["alert-rules"] })}
+          />
+        )}
+      </section>
+    );
   }
   // 링크 규칙은 모든 노드(꺼진 것 포함)가 `link-alerts`를 알아야 만든다 — 409를 받기 전에 까닭을 보인다(리뷰 2).
   const old = (nodes.data ?? [])

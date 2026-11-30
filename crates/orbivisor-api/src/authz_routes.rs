@@ -163,6 +163,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/alert-rules/sdn-defaults", Root(AlertManage)),
     ("POST", "/alert-rules/link-defaults", Root(AlertManage)),
     ("POST", "/alert-rules/dr-defaults", Root(AlertManage)),
+    ("POST", "/alert-rules/attach-defaults", Root(AlertManage)),
     ("GET", "/alert-rules/{key}", Root(AlertRead)),
     ("PUT", "/alert-rules/{key}", Root(AlertManage)),
     ("DELETE", "/alert-rules/{key}", Root(AlertManage)),

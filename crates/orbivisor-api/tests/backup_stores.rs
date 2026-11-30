@@ -233,6 +233,70 @@ async fn stores_are_created_redacted_and_their_keys_guarded() {
     assert_eq!(status, StatusCode::OK, "{exported}");
     assert_eq!(exported["recovery_key"], recovery);
 
+    // escrow(계획 79): 같은 암호 문구면 그대로(204), 다른 암호 문구는 덮어쓰지 않고 409 `escrow_exists`, `force`는 확인
+    // 문구(저장소 이름)가 있어야 한다.
+    let escrow_path = format!("prod/keys/{fp}.json");
+    let escrowed = || {
+        let mut out = Vec::new();
+        assert!(s3.objects().tamper(&escrow_path, |d| out = d.clone()));
+        out
+    };
+    let first = escrowed();
+    let (status, body) = admin
+        .post(
+            "/backup-stores/s3/key/escrow",
+            json!({ "passphrase": "correct horse battery" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(escrowed(), first);
+    let got = admin
+        .post(
+            "/backup-stores/s3/key/escrow",
+            json!({ "passphrase": "another passphrase" }),
+        )
+        .await;
+    code(&got, StatusCode::CONFLICT, "escrow_exists");
+    assert_eq!(escrowed(), first);
+    let got = admin
+        .post(
+            "/backup-stores/s3/key/escrow",
+            json!({ "passphrase": "another passphrase", "force": true, "confirm": "s3x" }),
+        )
+        .await;
+    code(&got, StatusCode::BAD_REQUEST, "escrow_confirm_mismatch");
+    assert_eq!(
+        operator
+            .post(
+                "/backup-stores/s3/key/escrow",
+                json!({ "passphrase": "another passphrase", "force": true, "confirm": "s3" }),
+            )
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, body) = admin
+        .post(
+            "/backup-stores/s3/key/escrow",
+            json!({ "passphrase": "another passphrase", "force": true, "confirm": "s3" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_ne!(escrowed(), first);
+    let file: orbivisor_store::crypto::EscrowFile = serde_json::from_slice(&escrowed()).unwrap();
+    assert_eq!(
+        orbivisor_store::crypto::escrow_unwrap(&file, "another passphrase").unwrap(),
+        mk
+    );
+    // 뒤에서 처음 암호 문구로 다시 붙이므로 되돌린다.
+    let (status, body) = admin
+        .post(
+            "/backup-stores/s3/key/escrow",
+            json!({ "passphrase": "correct horse battery", "force": true, "confirm": "s3" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
     // 바꾸기: 일정·동시 요청 수·자격 증명. 백엔드는 받지 않는다.
     let (status, patched) = admin
         .patch(

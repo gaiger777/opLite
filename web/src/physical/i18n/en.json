@@ -152,6 +152,8 @@
       "unbound": "not bound to a NUMA node"
     },
     "alerts": {
+      "screenOnly": "Link alerts only show on screen — attach a notification target to get them by mail or webhook too.",
+      "attach": "Attach notification targets",
       "title": "Link alerts",
       "none": "No rule watches uplink or service ports or bonds yet.",
       "enable": "Turn on link alerts",

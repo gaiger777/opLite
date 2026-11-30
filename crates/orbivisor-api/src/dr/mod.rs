@@ -160,17 +160,52 @@ fn first_status(state: &AppState, plan: &RecoveryPlan) -> Result<RecoveryPlanSta
     Ok(protection::recount(plan, &backups, &remotes, now()).unwrap_or_default())
 }
 
+/// 복구 계획 만들기·바꾸기 응답: 계획과 경고(계획 79)
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RecoveryPlanWritten {
+    #[serde(flatten)]
+    pub plan: Resource<RecoveryPlanSpec, RecoveryPlanStatus>,
+    /// 이 계획을 지켜보는 켠 DR 경보 규칙(`dr_source_returned`·`dr_rpo_exceeded`·`dr_run_failed`)이 없는 조건마다 한 줄. 비면
+    /// 없다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(default)]
+    pub warnings: Vec<String>,
+}
+
+/// 계획 `name`을 지켜보는 켠 규칙이 없는 DR 경보 조건마다 경고 한 줄(계획 79 §2 — 같은 VM 두 벌·RPO·실행 실패를 아무도 모르게
+/// 되지 않게). 대상 없는 규칙도 화면에 울리므로 지켜보는 것으로 센다.
+fn alert_warnings(state: &AppState, name: &str) -> Result<Vec<String>, ApiError> {
+    use orbivisor_types::alert::AlertRuleSpec;
+    let rules = state.cluster.list::<AlertRuleSpec>()?.1;
+    Ok(["dr_source_returned", "dr_rpo_exceeded", "dr_run_failed"]
+        .into_iter()
+        .filter(|kind| {
+            !rules.iter().any(|r| {
+                r.spec.enabled
+                    && r.spec.condition.kind() == *kind
+                    && r.spec.condition.applies_to_plan(name)
+            })
+        })
+        .map(|kind| {
+            format!(
+                "no enabled alert rule watches {kind} for this plan; enable default-{} or add a rule (Alerts > Rules)",
+                kind.replace('_', "-")
+            )
+        })
+        .collect())
+}
+
 /// 복구 계획을 만든다(설계 §3.1). 이름이 겹치면 409 `name_taken`, 원격이 없으면 409 `dr_source_missing`. 첫 보호 상태를
-/// 곧 센다.
+/// 곧 센다. 이 계획을 지켜보는 켠 DR 경보 규칙이 없으면 `warnings`에 적는다.
 #[utoipa::path(post, path = "/dr-plans", tag = "dr",
     request_body = CreateRequest<RecoveryPlanSpec>,
-    responses((status = 201, body = Resource<RecoveryPlanSpec, RecoveryPlanStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+    responses((status = 201, body = RecoveryPlanWritten), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn create_plan(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     audit: AuditNote,
     Json(req): Json<CreateRequest<RecoveryPlanSpec>>,
-) -> Result<(StatusCode, Json<RecoveryPlan>), ApiError> {
+) -> Result<(StatusCode, Json<RecoveryPlanWritten>), ApiError> {
     state.authorize(&principal, Action::Write, RecoveryPlanSpec::KIND)?;
     require_feature(&state.cluster, DR_PLANS)?;
     check_name(&req.name)?;
@@ -180,14 +215,19 @@ pub async fn create_plan(
     plan.labels = req.labels;
     plan.status = first_status(&state, &plan)?;
     plan.revision = state.cluster.create(&plan).await?;
-    Ok((StatusCode::CREATED, Json(plan)))
+    let warnings = alert_warnings(&state, &plan.name)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(RecoveryPlanWritten { plan, warnings }),
+    ))
 }
 
-/// 계획을 통째로 바꾼다. 도는 실행은 시작한 때의 계획 그대로 간다. 보호 상태는 리더가 곧 다시 센다.
+/// 계획을 통째로 바꾼다. 도는 실행은 시작한 때의 계획 그대로 간다. 보호 상태는 리더가 곧 다시 센다. 이 계획을 지켜보는
+/// 켠 DR 경보 규칙이 없으면 `warnings`에 적는다.
 #[utoipa::path(put, path = "/dr-plans/{key}", tag = "dr",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
     request_body = UpdateRequest<RecoveryPlanSpec>,
-    responses((status = 200, body = Resource<RecoveryPlanSpec, RecoveryPlanStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+    responses((status = 200, body = RecoveryPlanWritten), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn update_plan(
     State(state): State<Arc<AppState>>,
     principal: Principal,
@@ -195,7 +235,7 @@ pub async fn update_plan(
     headers: HeaderMap,
     audit: AuditNote,
     Json(req): Json<UpdateRequest<RecoveryPlanSpec>>,
-) -> Result<Json<RecoveryPlan>, ApiError> {
+) -> Result<Json<RecoveryPlanWritten>, ApiError> {
     state.authorize(&principal, Action::Write, RecoveryPlanSpec::KIND)?;
     require_feature(&state.cluster, DR_PLANS)?;
     let plan = lookup::<RecoveryPlanSpec>(&state.cluster, &key)?;
@@ -205,10 +245,11 @@ pub async fn update_plan(
         .cluster
         .update_spec(plan.id, if_match(&headers)?, req.labels, &req.spec)
         .await?;
-    Ok(Json(lookup::<RecoveryPlanSpec>(
-        &state.cluster,
-        &plan.id.to_string(),
-    )?))
+    let warnings = alert_warnings(&state, &plan.name)?;
+    Ok(Json(RecoveryPlanWritten {
+        plan: lookup::<RecoveryPlanSpec>(&state.cluster, &plan.id.to_string())?,
+        warnings,
+    }))
 }
 
 /// 계획과 그 실행 기록을 지운다. 도는 실행이 있으면 409 `dr_run_active`(취소하고 끝나기를 기다린다), 지난 시험이 남긴 VM·

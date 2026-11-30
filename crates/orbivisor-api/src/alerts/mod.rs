@@ -85,6 +85,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_dr() {
         require_feature(&state.cluster, orbivisor_types::node::DR_PLANS)?;
     }
+    // 대상 없는 규칙과 합류 조건(계획 79)은 옛 노드가 고치지 못하거나 풀지 못한다.
+    if spec.targets.is_empty() || spec.condition.is_alert_safety() {
+        require_feature(&state.cluster, orbivisor_types::node::ALERT_SAFETY)?;
+    }
     spec.validate()
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     for t in &spec.targets {
@@ -102,8 +106,9 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
 }
 
 /// 경보 규칙을 만든다. 지표 임계값(`node_metric`·`vm_metric`, `for_secs` 동안 참이면 알림)·상태(`pool_usage`·
-/// `node_offline`·`vm_failed`)·이벤트(`task_failed`·`ha_recovery`·`backup_job_failed`) 조건과 알림 대상 이름(1~16개)을
-/// 받는다. admin만 쓰고 모든 노드가 `notifications`를 알아야 한다.
+/// `node_offline`·`vm_failed`)·이벤트(`task_failed`·`ha_recovery`·`backup_job_failed`) 조건과 알림 대상 이름(0~16개 — 비면
+/// 화면에만 울리고, 모든 노드가 `alert-safety`를 알아야 한다)을 받는다. admin만 쓰고 모든 노드가 `notifications`를 알아야
+/// 한다.
 #[utoipa::path(post, path = "/alert-rules", tag = "alerts",
     request_body = CreateRequest<AlertRuleSpec>,
     responses((status = 201, body = Resource<AlertRuleSpec, AlertRuleStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -175,7 +180,7 @@ pub async fn delete_alert_rule(
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SdnDefaultsRequest {
-    /// 알릴 `NotificationTarget` 이름(1~16개)
+    /// 알릴 `NotificationTarget` 이름(0~16개 — 비면 화면에만 울리는 규칙, 모든 노드가 `alert-safety`를 알아야 한다)
     pub targets: Vec<String>,
 }
 
@@ -252,6 +257,82 @@ pub async fn create_dr_default_rules(
     ));
     let rules = orbivisor_types::alert::dr_default_rules(&req.targets);
     create_default_rules(&state, rules).await.map(Json)
+}
+
+/// `POST /alert-rules/attach-defaults` 응답
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub struct AttachDefaultsResponse {
+    /// 대상을 더한 기본 규칙
+    pub updated: Vec<String>,
+    /// 이미 그 대상이 모두 있어 그대로 둔 기본 규칙
+    pub unchanged: Vec<String>,
+}
+
+/// "기본 규칙에 알림 대상 붙이기"(계획 79 §2): 라벨 `orbivisor.io/default`가 붙은 규칙(기본 안전 규칙) 모두에 `targets`(1~16개)
+/// 가운데 아직 없는 것을 더한다. 더하면 16개가 넘는 규칙이 있으면 아무것도 바꾸지 않고 400이다. 이름을 바꾸거나 라벨을 뗀
+/// 규칙은 건드리지 않는다. admin만 쓰고 모든 노드가 `notifications`를 알아야 한다.
+#[utoipa::path(post, path = "/alert-rules/attach-defaults", tag = "alerts",
+    request_body = SdnDefaultsRequest,
+    responses((status = 200, body = AttachDefaultsResponse), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn attach_default_targets(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Json(req): Json<SdnDefaultsRequest>,
+) -> Result<Json<AttachDefaultsResponse>, ApiError> {
+    use orbivisor_types::alert::{DEFAULT_RULE_LABEL, MAX_RULE_TARGETS};
+    state.authorize(&principal, Action::Write, AlertRuleSpec::KIND)?;
+    audit.detail(format!(
+        "alert-rule attach-defaults -> {}",
+        req.targets.join(",")
+    ));
+    require_feature(&state.cluster, NOTIFICATIONS)?;
+    if req.targets.is_empty() {
+        return Err(ApiError::bad_request("give at least one target"));
+    }
+    let mut rules: Vec<AlertRule> = state
+        .cluster
+        .list::<AlertRuleSpec>()?
+        .1
+        .into_iter()
+        .filter(|r| r.labels.contains_key(DEFAULT_RULE_LABEL))
+        .collect();
+    rules.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out = AttachDefaultsResponse {
+        updated: Vec::new(),
+        unchanged: Vec::new(),
+    };
+    let mut changes = Vec::new();
+    for rule in rules {
+        let mut spec = rule.spec.clone();
+        for t in &req.targets {
+            if !spec.targets.contains(t) {
+                spec.targets.push(t.clone());
+            }
+        }
+        if spec.targets == rule.spec.targets {
+            out.unchanged.push(rule.name);
+            continue;
+        }
+        if spec.targets.len() > MAX_RULE_TARGETS {
+            return Err(ApiError::bad_request(format!(
+                "rule {:?} would have {} targets; give at most {MAX_RULE_TARGETS}",
+                rule.name,
+                spec.targets.len()
+            )));
+        }
+        check_rule(&state, &spec)?;
+        changes.push((rule, spec));
+    }
+    for (rule, spec) in changes {
+        // 읽은 리비전에 쓴다 — 그사이 누가 바꿨으면 409(다시 부르면 남은 것만 더한다).
+        state
+            .cluster
+            .update_spec(rule.id, Some(rule.revision), rule.labels, &spec)
+            .await?;
+        out.updated.push(rule.name);
+    }
+    Ok(Json(out))
 }
 
 /// 권하는 묶음 하나를 만든다. 대상·기능은 첫 규칙으로 한 번 본다(묶음 안의 규칙은 대상이 같고 같은 기능을 쓴다).

@@ -427,6 +427,20 @@ pub struct SettingsStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub telemetry: Option<TelemetryStatus>,
+    /// 경보 상태(계획 79). 기본 안전 규칙을 깐 뒤에 생기고, 없으면 쓰지 않는다(옛 노드도 푼다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub alerts: Option<AlertsStatus>,
+}
+
+/// 경보 상태(계획 79)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AlertsStatus {
+    /// 리더가 기본 안전 규칙(`default-*`)을 깔았다. 한 번만 깔므로 지운 규칙은 다시 생기지 않는다.
+    #[serde(default)]
+    pub defaults_installed: bool,
 }
 
 /// 텔레메트리 상태
@@ -779,11 +793,28 @@ mod tests {
                 last_sent_at: Some(5),
                 last_error: None,
             }),
+            alerts: None,
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(
             json,
             serde_json::json!({ "telemetry": { "id": Uuid::nil(), "last_sent_at": 5 } })
+        );
+        assert_eq!(
+            serde_json::from_value::<SettingsStatus>(json).unwrap(),
+            status
+        );
+        // 기본 경보 규칙 표지(계획 79)는 깐 뒤에만 쓴다.
+        let status = SettingsStatus {
+            alerts: Some(AlertsStatus {
+                defaults_installed: true,
+            }),
+            ..SettingsStatus::default()
+        };
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "alerts": { "defaults_installed": true } })
         );
         assert_eq!(
             serde_json::from_value::<SettingsStatus>(json).unwrap(),

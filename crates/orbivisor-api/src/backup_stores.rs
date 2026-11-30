@@ -284,6 +284,15 @@ pub struct StorePatch {
 #[serde(deny_unknown_fields)]
 pub struct EscrowRequest {
     pub passphrase: String,
+    /// 저장소에 다른 암호 문구로 감싼 escrow가 이미 있어도 덮어쓴다(계획 79 — 옛 암호 문구로는 더 열지 못한다). `confirm`에
+    /// 저장소 이름을 그대로 다시 쳐야 한다.
+    #[serde(default)]
+    #[schema(default)]
+    pub force: bool,
+    /// `force`의 확인: 저장소 이름
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub confirm: Option<String>,
 }
 
 /// 복구 키
@@ -427,12 +436,14 @@ async fn unlock_escrow(
         .map_err(key_failed)
 }
 
-/// 주 키를 암호 문구로 감싸 저장소 `keys/<지문>.json`에 쓴다.
+/// 주 키를 암호 문구로 감싸 저장소 `keys/<지문>.json`에 쓴다. 이미 있으면(계획 79 — 확인 없이 덮어쓰지 않음) 그 파일이 같은
+/// 암호 문구로 같은 키를 여는지 보고, 그러면 그대로 둔다(성공). 아니면 `force`일 때만 덮어쓰고, 아니면 409 `escrow_exists`.
 async fn write_escrow(
     name: &str,
     backend: &dyn Backend,
     mk: &MasterKey,
     passphrase: String,
+    force: bool,
 ) -> Result<(), ApiError> {
     if passphrase.len() < 8 {
         return Err(ApiError::bad_request(
@@ -440,20 +451,54 @@ async fn write_escrow(
         ));
     }
     let key = mk.clone();
-    let file = tokio::task::spawn_blocking(move || {
-        orbivisor_store::crypto::escrow_wrap(&key, &passphrase)
-    })
-    .await
-    .map_err(ApiError::internal)?
-    .map_err(key_failed)?;
+    let pass = passphrase.clone();
+    let file =
+        tokio::task::spawn_blocking(move || orbivisor_store::crypto::escrow_wrap(&key, &pass))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(key_failed)?;
     let bytes = serde_json::to_vec_pretty(&file).map_err(ApiError::internal)?;
-    tokio::time::timeout(
-        PROBE_TIMEOUT,
-        backend.put(&escrow_key(&file.fingerprint), bytes),
-    )
-    .await
-    .map_err(|_| timed_out(name))?
-    .map_err(|e| store_failed(name, e))
+    let path = escrow_key(&file.fingerprint);
+    let reach = |e| store_failed(name, e);
+    let written = tokio::time::timeout(PROBE_TIMEOUT, backend.put_if_absent(&path, bytes.clone()))
+        .await
+        .map_err(|_| timed_out(name))?
+        .map_err(reach)?;
+    if written {
+        return Ok(());
+    }
+    // 이미 있다: 같은 암호 문구로 같은 키가 열리면 같은 것이다.
+    let old = tokio::time::timeout(PROBE_TIMEOUT, backend.get(&path))
+        .await
+        .map_err(|_| timed_out(name))?
+        .map_err(reach)?;
+    let same = match serde_json::from_slice::<EscrowFile>(&old) {
+        Ok(old) => {
+            let key = mk.clone();
+            tokio::task::spawn_blocking(move || {
+                orbivisor_store::crypto::escrow_unwrap(&old, &passphrase)
+                    .is_ok_and(|opened| opened == key)
+            })
+            .await
+            .map_err(ApiError::internal)?
+        }
+        Err(_) => false,
+    };
+    if same {
+        return Ok(());
+    }
+    if !force {
+        return Err(ApiError::conflict(
+            "escrow_exists",
+            format!(
+                "backup store {name:?} already holds an escrowed key under another passphrase; overwrite it with force and confirm set to the store name (the old passphrase then no longer opens it)"
+            ),
+        ));
+    }
+    tokio::time::timeout(PROBE_TIMEOUT, backend.put(&path, bytes))
+        .await
+        .map_err(|_| timed_out(name))?
+        .map_err(reach)
 }
 
 /// 저장소 Task를 돌릴 노드(이 노드를 먼저). 없으면 409 `no_node`.
@@ -740,7 +785,7 @@ pub async fn create_store(
                 "writing the escrowed key needs the store on this node; create the store without it and use key escrow from a node using the store",
             )
         })?;
-        write_escrow(&name, backend.as_ref(), mk, pass).await?;
+        write_escrow(&name, backend.as_ref(), mk, pass, false).await?;
     }
     store.revision = state.cluster.create(&store).await?;
     let node = match task_node(&state, &store) {
@@ -1214,9 +1259,10 @@ pub async fn export_key(
     }))
 }
 
-/// 주 키를 암호 문구로 감싸 저장소 안(`keys/<지문>.json`)에 쓴다(204 — 덮어씀). 암호 문구는 저장하지 않는다. 평문
-/// 저장소면 400, 읽기 전용이면 409 `store_read_only`, API 노드가 그 저장소를 쓸 수 없으면 409 `store_not_on_node`,
-/// 닿지 않으면 503 `store_unavailable`.
+/// 주 키를 암호 문구로 감싸 저장소 안(`keys/<지문>.json`)에 쓴다(204). 암호 문구는 저장하지 않는다. 다른 암호 문구로 감싼
+/// escrow가 이미 있으면 409 `escrow_exists`(같은 암호 문구면 그대로 두고 204) — 덮어쓰려면 `force`와 `confirm`(저장소
+/// 이름, 다르면 400 `escrow_confirm_mismatch`). 평문 저장소면 400, 읽기 전용이면 409 `store_read_only`, API 노드가 그
+/// 저장소를 쓸 수 없으면 409 `store_not_on_node`, 닿지 않으면 503 `store_unavailable`.
 #[utoipa::path(post, path = "/backup-stores/{key}/key/escrow", tag = "backup-stores",
     params(("key" = String, Path, description = "id or name")),
     request_body = EscrowRequest,
@@ -1235,12 +1281,30 @@ pub async fn escrow_key_handler(
         .ok_or_else(|| {
             ApiError::bad_request(format!("backup store {:?} is not encrypted", store.name))
         })?;
+    if req.force && req.confirm.as_deref() != Some(store.name.as_str()) {
+        return Err(ApiError::bad_request(format!(
+            "confirm must be the store name {:?} to overwrite the escrowed key",
+            store.name
+        ))
+        .with_code("escrow_confirm_mismatch"));
+    }
     crate::backups::check_store(&store, true)?;
     // 키가 그 저장소의 것인지 연 뒤에 쓴다.
     open_here(&state, &store).await?;
     let backend = backend_here(&state, &store)?;
-    write_escrow(&store.name, backend.as_ref(), &mk, req.passphrase).await?;
-    audit.detail(format!("backup-store key escrow {}", store.name));
+    audit.detail(format!(
+        "backup-store key escrow {}{}",
+        store.name,
+        if req.force { " (force)" } else { "" }
+    ));
+    write_escrow(
+        &store.name,
+        backend.as_ref(),
+        &mk,
+        req.passphrase,
+        req.force,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

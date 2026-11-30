@@ -2225,3 +2225,78 @@ async fn plans_with_test_leftovers_are_not_deleted() {
     let (status, _) = admin.delete("/dr-plans/web-tier").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+/// 계획 79: 만들기·바꾸기 응답의 `warnings` — 이 계획을 지켜보는 켠 DR 경보 규칙(`dr_source_returned`·`dr_rpo_exceeded`·
+/// `dr_run_failed`)이 없는 조건마다 한 줄. 대상 없는 규칙도 센다(화면에 울린다), 끈 규칙과 다른 계획만 보는 규칙은 세지 않는다.
+#[tokio::test]
+async fn plan_writes_warn_when_dr_alerts_are_missing() {
+    let env = dr_env().await;
+    let admin = env.admin().await;
+    let warnings = |body: &Value| -> Vec<String> {
+        body["warnings"]
+            .as_array()
+            .map(|w| w.iter().map(|w| w.as_str().unwrap().to_string()).collect())
+            .unwrap_or_default()
+    };
+    let created = create_plan(&env, "web-tier").await;
+    let w = warnings(&created);
+    assert_eq!(w.len(), 3, "{created}");
+    assert!(w[0].contains("dr_source_returned"), "{w:?}");
+    assert!(w[0].contains("default-dr-source-returned"), "{w:?}");
+    assert!(w[1].contains("dr_rpo_exceeded") && w[2].contains("dr_run_failed"));
+    assert_eq!(created["name"], "web-tier");
+
+    for (name, condition, enabled) in [
+        ("returned", json!({ "kind": "dr_source_returned" }), true),
+        ("rpo", json!({ "kind": "dr_rpo_exceeded" }), false),
+        (
+            "run",
+            json!({ "kind": "dr_run_failed", "plans": ["other"] }),
+            true,
+        ),
+    ] {
+        let (status, body) = admin
+            .post(
+                "/alert-rules",
+                json!({ "name": name, "spec": { "condition": condition, "severity": "warning",
+                        "targets": [], "enabled": enabled } }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let (status, updated) = admin
+        .put(
+            "/dr-plans/web-tier",
+            json!({ "spec": plan("web-tier")["spec"] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let w = warnings(&updated);
+    assert_eq!(w.len(), 2, "{updated}");
+    assert!(w[0].contains("dr_rpo_exceeded") && w[1].contains("dr_run_failed"));
+
+    let (_, rpo) = admin.get("/alert-rules/rpo").await;
+    let mut spec = rpo["spec"].clone();
+    spec["enabled"] = json!(true);
+    let (status, body) = admin
+        .put("/alert-rules/rpo", json!({ "spec": spec }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, run) = admin.get("/alert-rules/run").await;
+    let mut spec = run["spec"].clone();
+    spec["condition"]["plans"] = json!(["other", "web-tier"]);
+    let (status, body) = admin
+        .put("/alert-rules/run", json!({ "spec": spec }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, updated) = admin
+        .put(
+            "/dr-plans/web-tier",
+            json!({ "spec": plan("web-tier")["spec"] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert!(updated.get("warnings").is_none(), "{updated}");
+}

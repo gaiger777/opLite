@@ -12,6 +12,7 @@
       "DELETE /acme-dns/{key}": "Delete ACME DNS provider {{key}}",
       "PATCH /acme-dns/{key}": "Change ACME DNS provider {{key}}",
       "POST /alert-rules": "Create an alert rule",
+      "POST /alert-rules/attach-defaults": "Attach targets to the default alert rules",
       "POST /alert-rules/dr-defaults": "Add the default DR alert rules",
       "POST /alert-rules/link-defaults": "Add the default link alert rules",
       "POST /alert-rules/sdn-defaults": "Add the default SDN alert rules",

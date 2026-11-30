@@ -101,6 +101,7 @@
       "keepHint": "Old backups beyond these counts are deleted. All zero keeps every backup."
     },
     "edit": {
+      "alertsMissing": "No enabled alert rule watches this plan for: {{list}}. Turn on the default rules (default-dr-…) or add rules under Alerts > Rules.",
       "basics": "Basics",
       "sourceHint": "The production cluster the VMs run on now (registered as a remote). The backup copies it sent here are the recovery points.",
       "choose": "Choose…",

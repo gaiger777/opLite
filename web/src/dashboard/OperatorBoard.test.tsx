@@ -711,6 +711,69 @@ it("offers to turn on link alerts until a link rule exists", async () => {
   expect(screen.queryByRole("region", { name: "Link alerts" })).not.toBeInTheDocument();
 });
 
+it("offers to attach targets while every link rule only shows on screen", async () => {
+  // 기본 안전 규칙(계획 79)은 대상이 없다 — 카드는 숨지 않고 대상 붙이기를 권한다.
+  dashboard({
+    rules: [
+      {
+        id: "019a0f3c-0000-7000-8010-000000000002",
+        name: "default-node-link-down",
+        revision: 1,
+        labels: { "orbivisor.io/default": "true" },
+        spec: {
+          condition: { kind: "node_link_down", role: "uplink" },
+          enabled: true,
+          for_secs: 30,
+          severity: "critical",
+          targets: [],
+          repeat_secs: 14400,
+          send_resolved: true,
+        },
+        status: {},
+      },
+    ],
+  });
+  const sent: unknown[] = [];
+  server.use(
+    http.get(apiUrl("/notification-targets"), () =>
+      HttpResponse.json({
+        revision: 1,
+        items: [
+          {
+            id: "019a0f3c-0000-7000-8011-000000000001",
+            name: "ops",
+            revision: 1,
+            enabled: true,
+            target: {
+              kind: "webhook",
+              url: "https://h/…",
+              format: "json",
+              header_names: [],
+              has_token: false,
+            },
+          },
+        ],
+      }),
+    ),
+    http.post(apiUrl("/alert-rules/attach-defaults"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({ updated: ["default-node-link-down"], unchanged: [] });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<DashboardPage />);
+  const card = await screen.findByRole("region", { name: "Link alerts" });
+  expect(card).toHaveTextContent("Link alerts only show on screen");
+  expect(
+    within(card).queryByRole("button", { name: "Turn on link alerts" }),
+  ).not.toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: "Attach notification targets" }));
+  const dialog = await screen.findByRole("dialog", { name: "Attach targets to default rules" });
+  await user.click(within(dialog).getByLabelText("ops"));
+  await user.click(within(dialog).getByRole("button", { name: "Attach" }));
+  await waitFor(() => expect(sent).toEqual([{ targets: ["ops"] }]));
+});
+
 it("explains why link alerts cannot be turned on while an old node is left", async () => {
   dashboard();
   mockLists({ node: [LINKED, { ...NODE, id: "n3", name: "svc03" }], vm: [DB, WEB] });

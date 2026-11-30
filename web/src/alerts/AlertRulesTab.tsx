@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { BellRing, Pencil, Plus, Trash2 } from "lucide-react";
+import { BellPlus, BellRing, Pencil, Plus, Trash2 } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -19,6 +19,7 @@ import {
   CONDITION_KINDS,
   emptyRuleForm,
   isBackupStore,
+  isDefaultRule,
   isDr,
   isEvent,
   isSdn,
@@ -104,6 +105,8 @@ export function AlertRulesTab() {
   const changed = () => queryClient.invalidateQueries({ queryKey: ["alert-rules"] });
   const list = rules.data ?? [];
   const cols = admin ? 6 : 5;
+  const defaults = list.filter(isDefaultRule);
+  const [attachOpen, setAttachOpen] = useState(false);
 
   return (
     <div className="flex flex-col gap-2">
@@ -112,6 +115,18 @@ export function AlertRulesTab() {
           <Link to="/settings/notifications" className="text-sm underline-offset-4 hover:underline">
             {t("nav.notificationTargets")}
           </Link>
+          {defaults.length > 0 && (
+            <Button
+              variant="outline"
+              onClick={(e) => {
+                opener.current = e.currentTarget;
+                setAttachOpen(true);
+              }}
+            >
+              <BellPlus />
+              {t("alerts.rules.attach")}
+            </Button>
+          )}
           <Button
             disabled={!rules.isSuccess}
             onClick={(e) => {
@@ -166,7 +181,14 @@ export function AlertRulesTab() {
             )}
             {list.map((rule) => (
               <TableRow key={rule.id}>
-                <TableCell className="font-medium">{rule.name}</TableCell>
+                <TableCell className="font-medium">
+                  {rule.name}
+                  {isDefaultRule(rule) && (
+                    <StatusChip tone="neutral" className="ml-2">
+                      {t("alerts.rules.default")}
+                    </StatusChip>
+                  )}
+                </TableCell>
                 <TableCell>
                   {conditionText(t, rule.spec.condition)}
                   {rule.spec.for_secs > 0 && (
@@ -178,7 +200,14 @@ export function AlertRulesTab() {
                 <TableCell>
                   <SeverityBadge severity={rule.spec.severity} />
                 </TableCell>
-                <TableCell>{rule.spec.targets.join(", ")}</TableCell>
+                <TableCell>
+                  {rule.spec.targets.length > 0 ? (
+                    rule.spec.targets.join(", ")
+                  ) : (
+                    // 대상 없는 규칙은 화면에만 울린다(계획 79).
+                    <span className="text-muted-foreground">{t("alerts.rules.screenOnly")}</span>
+                  )}
+                </TableCell>
                 <TableCell>
                   <StatusChip tone={rule.spec.enabled ? "success" : "neutral"}>
                     {t(rule.spec.enabled ? "alerts.rules.on" : "alerts.rules.off")}
@@ -225,6 +254,14 @@ export function AlertRulesTab() {
           onDone={changed}
         />
       )}
+      {attachOpen && (
+        <AttachDefaultsDialog
+          count={defaults.length}
+          returnFocus={opener}
+          onClose={() => setAttachOpen(false)}
+          onDone={changed}
+        />
+      )}
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
@@ -244,6 +281,72 @@ export function AlertRulesTab() {
         }}
       />
     </div>
+  );
+}
+
+/**
+ * "기본 규칙에 알림 대상 붙이기"(계획 79): 고른 대상을 기본 안전 규칙(라벨 `orbivisor.io/default`) 모두에 더한다
+ * (`POST /alert-rules/attach-defaults` — 이미 있는 대상은 서버가 건너뛴다).
+ */
+export function AttachDefaultsDialog({
+  count,
+  returnFocus,
+  onClose,
+  onDone,
+}: {
+  count: number;
+  returnFocus?: RefObject<HTMLElement | null>;
+  onClose(): void;
+  onDone(): Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const targets = useNotificationTargets();
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const names = (targets.data ?? []).map((x) => x.name);
+
+  async function submit() {
+    if (chosen.length === 0) {
+      setError(t("alerts.rules.attachTargets"));
+      return false;
+    }
+    setError(null);
+    const out = await call(api.POST("/alert-rules/attach-defaults", { body: { targets: chosen } }));
+    toast.success(t("alerts.rules.attached", { count: out.updated.length }));
+    await onDone();
+  }
+
+  return (
+    <FormDialog
+      title={t("alerts.rules.attach")}
+      description={t("alerts.rules.attachDescription", { count })}
+      submitLabel={t("alerts.rules.attachSubmit")}
+      returnFocus={returnFocus}
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-sm font-medium">{t("alerts.rules.targets")}</legend>
+        {names.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            {targets.isPending ? t("common.loading") : t("alerts.rules.noTargets")}
+          </p>
+        )}
+        {names.map((name) => (
+          <div key={name} className="flex items-center gap-2">
+            <Checkbox
+              id={`attach-target-${name}`}
+              checked={chosen.includes(name)}
+              onCheckedChange={(on) =>
+                setChosen(on === true ? [...chosen, name] : chosen.filter((n) => n !== name))
+              }
+            />
+            <Label htmlFor={`attach-target-${name}`}>{name}</Label>
+          </div>
+        ))}
+        {error && <p className="text-xs text-destructive">{error}</p>}
+      </fieldset>
+    </FormDialog>
   );
 }
 
@@ -515,6 +618,7 @@ function RuleDialog({
           aria-describedby={errors.targets ? "rule-targets-error" : undefined}
         >
           <legend className="mb-1 text-sm font-medium">{t("alerts.rules.targets")}</legend>
+          <p className="text-xs text-muted-foreground">{t("alerts.rules.screenOnlyHint")}</p>
           {names.length === 0 && (
             <p className="text-sm text-muted-foreground">
               {targets.isPending ? t("common.loading") : t("alerts.rules.noTargets")}

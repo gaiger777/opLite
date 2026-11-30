@@ -3463,7 +3463,8 @@
       "bond_degraded": "본딩 저하",
       "dr_rpo_exceeded": "DR 복구 지점이 RPO를 넘음",
       "dr_run_failed": "DR 실행 실패",
-      "dr_source_returned": "DR 장애 조치 뒤 운영 클러스터가 돌아옴"
+      "dr_source_returned": "DR 장애 조치 뒤 운영 클러스터가 돌아옴",
+      "node_joined": "노드 합류"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3501,7 +3502,8 @@
       "bond_degraded": "본딩 저하",
       "dr_rpo_exceeded": "DR 복구 지점이 RPO를 넘음",
       "dr_run_failed": "DR 실행 실패",
-      "dr_source_returned": "DR 운영 클러스터 돌아옴"
+      "dr_source_returned": "DR 운영 클러스터 돌아옴",
+      "node_joined": "노드 합류"
     },
     "rules": {
       "create": "규칙 만들기",
@@ -3558,7 +3560,15 @@
         "targets": "알림 대상을 1~16개 고르세요.",
         "plans": "복구 계획 이름: 소문자·숫자·'-'로 1~63자, 쉼표로 나눕니다."
       },
-      "suggestedSeverity": "권함: {{severity}}"
+      "suggestedSeverity": "권함: {{severity}}",
+      "screenOnly": "화면에만",
+      "screenOnlyHint": "고르지 않으면 알림을 보내지 않고 경보 화면에만 울립니다.",
+      "default": "기본",
+      "attach": "기본 규칙에 알림 대상 붙이기",
+      "attachDescription": "기본 안전 규칙 {{count}}개는 처음에 알림 대상이 없어 화면에만 울립니다. 고른 대상을 모두에 더합니다(이미 있는 대상은 그대로).",
+      "attachSubmit": "붙이기",
+      "attached": "기본 규칙 {{count}}개에 알림 대상을 붙였습니다.",
+      "attachTargets": "알림 대상을 하나 이상 고르세요."
     },
     "targets": {
       "adminOnly": "알림 대상은 관리자만 다룹니다.",

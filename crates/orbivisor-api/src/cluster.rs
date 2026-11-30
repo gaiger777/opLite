@@ -534,6 +534,7 @@ fn invalid_token() -> ApiError {
     responses((status = 200, body = JoinResponse), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn join(
     State(state): State<Arc<AppState>>,
+    audit: crate::audit::AuditNote,
     Json(req): Json<JoinRequest>,
 ) -> Result<Json<JoinResponse>, ApiError> {
     // 토큰부터 확인해, 토큰 없는 요청에는 클러스터에 대해 아무것도 알려 주지 않는다.
@@ -698,11 +699,24 @@ pub async fn join(
         witness: req.witness,
         roles: None,
     };
+    // 합류한 시각(계획 79 — 리더가 `node_joined` 경보를 이것으로 울린다). 라벨이라 옛 노드도 그대로 둔다.
+    let joined_at = (
+        orbivisor_types::alert::JOINED_AT_LABEL.to_string(),
+        (now_secs() as i64 * 1000).to_string(),
+    );
+    audit.detail(format!(
+        "node join {} ({}){}",
+        req.name,
+        req.node,
+        if req.witness { " witness" } else { "" }
+    ));
     match state.cluster.get::<NodeSpec>(req.node)? {
         Some(node) => {
+            let mut labels = node.labels;
+            labels.insert(joined_at.0, joined_at.1);
             state
                 .cluster
-                .update_spec(node.id, None, node.labels, &spec)
+                .update_spec(node.id, None, labels, &spec)
                 .await?;
             // 링크는 이번 합류의 것으로 둔다. 옛 값이 남으면 리더의 링크 맞추기가 멤버십을 옛 링크로 되돌린다.
             let status = NodeStatus {
@@ -719,6 +733,7 @@ pub async fn join(
         None => {
             let mut node: Resource<NodeSpec, NodeStatus> = Resource::new(req.name.clone(), spec);
             node.id = req.node;
+            node.labels.insert(joined_at.0, joined_at.1);
             node.status.online = true;
             node.status.version = req.version.clone();
             state.cluster.create(&node).await?;

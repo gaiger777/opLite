@@ -17,7 +17,7 @@ use orbivisor_peer::{MetricsReply, MetricsSource};
 use orbivisor_types::alert::RESOLVE_AFTER_MS;
 use orbivisor_types::clock::{Clock, ManualClock};
 use orbivisor_types::metrics::{MetricsQuery, MetricsScope, NodeSample, NodeSeries};
-use orbivisor_types::node::{NOTIFICATIONS, NodeSpec, NodeStatus};
+use orbivisor_types::node::{ALERT_SAFETY, FEATURES, NOTIFICATIONS, NodeSpec, NodeStatus};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskState, TaskStatus};
 use reqwest::StatusCode;
@@ -160,6 +160,8 @@ struct Rig {
     /// 장부 디렉터리
     dir: TempDir,
     book: AlertBook,
+    /// 엔진이 기본 안전 규칙을 깐다(계획 79 — 다른 시험은 규칙 목록을 그대로 보려고 끈다).
+    install_defaults: bool,
 }
 
 impl Rig {
@@ -180,6 +182,7 @@ impl Rig {
             metrics,
             dir,
             book,
+            install_defaults: false,
         }
     }
 
@@ -199,6 +202,7 @@ impl Rig {
             resolve_after_ms: RESOLVE_AFTER_MS,
             clock: self.clock.clone(),
             sender,
+            install_defaults: self.install_defaults,
         };
         AlertEngine::spawn(Arc::new(state), config)
     }
@@ -1071,8 +1075,9 @@ async fn rules_are_validated() {
     for spec in [
         // 이벤트 조건은 지속 시간이 없다.
         json!({"condition": {"kind": "task_failed"}, "for_secs": 10, "severity": "info", "targets": ["ops"]}),
-        // 대상이 없다.
-        json!({"condition": {"kind": "vm_failed"}, "severity": "info", "targets": []}),
+        // 대상이 너무 많다(대상 없음은 화면에만 울리는 규칙 — 계획 79).
+        json!({"condition": {"kind": "vm_failed"}, "severity": "info",
+               "targets": (0..17).map(|i| format!("t{i}")).collect::<Vec<_>>()}),
         // 모르는 칸
         json!({"condition": {"kind": "vm_failed"}, "severity": "info", "targets": ["ops"], "bogus": 1}),
     ] {
@@ -1292,6 +1297,7 @@ async fn sdn_alerts_fire_from_node_state_and_observations() {
             resolve_after_ms: RESOLVE_AFTER_MS,
             clock: rig.clock.clone(),
             sender: fast_sender(),
+            install_defaults: false,
         },
     );
     settle().await;
@@ -1577,6 +1583,7 @@ async fn certificate_alerts_follow_expiry_and_renew_failures() {
             resolve_after_ms: RESOLVE_AFTER_MS,
             clock: rig.clock.clone(),
             sender: fast_sender(),
+            install_defaults: false,
         },
     );
     let hits = rig.hook.wait(3).await;
@@ -2664,4 +2671,362 @@ async fn a_returning_source_after_a_disaster_alerts() {
         "{v}"
     );
     engine.shutdown().await;
+}
+
+// ---- 계획 79: 경보 안전망 ----
+
+/// `what`이 될 때까지 기다린다.
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "never: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// 기본 규칙 라벨이 붙은 규칙(이름순)
+fn default_rules(env: &Env) -> Vec<orbivisor_types::alert::AlertRule> {
+    let mut rules: Vec<_> = env
+        .cluster
+        .list::<orbivisor_types::alert::AlertRuleSpec>()
+        .unwrap()
+        .1
+        .into_iter()
+        .filter(|r| {
+            r.labels
+                .contains_key(orbivisor_types::alert::DEFAULT_RULE_LABEL)
+        })
+        .collect();
+    rules.sort_by(|a, b| a.name.cmp(&b.name));
+    rules
+}
+
+fn defaults_marked(env: &Env) -> bool {
+    env.cluster
+        .get_by_name::<orbivisor_types::settings::SettingsSpec>(
+            orbivisor_types::settings::SETTINGS_NAME,
+        )
+        .unwrap()
+        .and_then(|s| s.status.alerts)
+        .is_some_and(|a| a.defaults_installed)
+}
+
+/// 기본 안전 규칙: 모든 노드가 `alert-safety`를 알 때(업그레이드가 끝났을 때 — 새 클러스터는 곧) 리더가 한 번 깐다. 같은
+/// 이름의 규칙은 그대로 두고, 설정 표지를 쓴 뒤로는 지운 규칙을 다시 만들지 않는다(새 리더도). 그 전에는 대상 없는 규칙과
+/// `node_joined`를 받지 않는다(409).
+#[tokio::test]
+async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() {
+    let mut rig = Rig::start().await;
+    rig.install_defaults = true;
+    let admin = rig.env.admin().await;
+    rig.target("ops", "json").await;
+    let old_features: Vec<String> = FEATURES
+        .iter()
+        .filter(|f| **f != ALERT_SAFETY)
+        .map(|f| f.to_string())
+        .collect();
+    let old = add_node(
+        &rig.env,
+        "old1",
+        NodeStatus {
+            online: true,
+            features: old_features,
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    for spec in [
+        json!({"condition": {"kind": "node_offline"}, "severity": "warning", "targets": []}),
+        json!({"condition": {"kind": "node_joined"}, "severity": "warning", "targets": ["ops"]}),
+    ] {
+        let got = admin
+            .post("/alert-rules", json!({"name": "r", "spec": spec}))
+            .await;
+        assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+    }
+    let got = admin
+        .post("/alert-rules/dr-defaults", json!({"targets": []}))
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+    // 사용자가 미리 만든 같은 이름의 규칙
+    rig.rule(
+        "default-vm-failed",
+        json!({"condition": {"kind": "vm_failed"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+
+    // 업그레이드 중(옛 노드)에는 깔지 않는다.
+    let engine = rig.engine();
+    settle().await;
+    assert!(default_rules(&rig.env).is_empty());
+    assert!(!defaults_marked(&rig.env));
+
+    // 옛 노드가 이 판으로 올라오면(표지 없는 상태) 한 번 깐다.
+    let mut status = rig
+        .env
+        .cluster
+        .get::<NodeSpec>(old)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.features = FEATURES.iter().map(|f| f.to_string()).collect();
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(old, &status)
+        .await
+        .unwrap();
+    until("the defaults are installed", || defaults_marked(&rig.env)).await;
+    let rules = default_rules(&rig.env);
+    let names: Vec<&str> = rules.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "default-backup-store-unavailable",
+            "default-backup-suspicious",
+            "default-backup-verify-failed",
+            "default-bond-degraded",
+            "default-certificate-expiring",
+            "default-dr-rpo-exceeded",
+            "default-dr-run-failed",
+            "default-dr-source-returned",
+            "default-node-joined",
+            "default-node-link-down",
+            "default-node-offline",
+            "default-sdn-quorum-lost",
+        ]
+    );
+    assert!(rules.iter().all(|r| r.spec.targets.is_empty()));
+    let (_, mine) = admin.get("/alert-rules/default-vm-failed").await;
+    assert_eq!(mine["spec"]["severity"], "critical", "{mine}");
+    assert_eq!(mine["spec"]["targets"], json!(["ops"]));
+    assert!(mine.get("labels").is_none(), "{mine}");
+    // 웹이 보는 목록 응답에도 라벨이 있다.
+    let (_, list) = admin.get("/alert-rules").await;
+    assert!(
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["labels"]["orbivisor.io/default"] == "true"),
+        "{list}"
+    );
+
+    // 지운 규칙은 다시 생기지 않는다(새 엔진 — 새 리더처럼 메모리가 비어도).
+    let (status, _) = admin.delete("/alert-rules/default-node-joined").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    engine.shutdown().await;
+    let engine = rig.engine();
+    settle().await;
+    assert_eq!(default_rules(&rig.env).len(), 11);
+    assert!(
+        admin
+            .get("/alert-rules/default-node-joined")
+            .await
+            .0
+            .is_client_error()
+    );
+    engine.shutdown().await;
+}
+
+/// 대상 없는 규칙(계획 79)은 울려서 `/alerts`에 보이지만 아무 데도 보내지 않는다. 권하는 묶음도 대상 없이 만든다.
+#[tokio::test]
+async fn screen_only_rules_fire_on_screen_and_send_nothing() {
+    let rig = Rig::start().await;
+    let admin = rig.env.admin().await;
+    rig.target("ops", "json").await;
+    rig.rule(
+        "down-screen",
+        json!({"condition": {"kind": "node_offline"}, "severity": "critical", "targets": []}),
+    )
+    .await;
+    rig.rule(
+        "down-ops",
+        json!({"condition": {"kind": "node_offline"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let (status, body) = admin
+        .post("/alert-rules/link-defaults", json!({"targets": []}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["created"][0]["spec"]["targets"], json!([]), "{body}");
+    add_node(
+        &rig.env,
+        "n2",
+        NodeStatus {
+            online: false,
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    let engine = rig.engine();
+    let a = rig
+        .wait_alerts(|a| {
+            a["alerts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["state"] == "firing")
+                .count()
+                == 2
+        })
+        .await;
+    assert_eq!(a["alerts"][0]["rule_name"], "down-screen", "{a}");
+    assert_eq!(a["alerts"][0]["subject"]["name"], "n2");
+    let hits = rig.hook.wait(1).await;
+    settle().await;
+    let hits_now = rig.hook.hits();
+    assert_eq!(hits_now.len(), 1, "{hits_now:?}");
+    assert_eq!(hits[0].path, "/ops");
+    assert_eq!(hits[0].json()["rule"], "down-ops");
+    let (_, history) = admin
+        .get(&format!(
+            "/alerts/history?since=0&until={}",
+            T0 + 86_400_000
+        ))
+        .await;
+    let rules: Vec<&str> = history["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["rule"].as_str().unwrap())
+        .collect();
+    assert_eq!(rules, ["down-ops"], "{history}");
+    engine.shutdown().await;
+}
+
+/// 합류(계획 79): 합류를 받은 API가 남긴 라벨(합류 시각)로 리더가 한 번 울리고, 1시간 뒤 풀린다(기본 규칙처럼 다시
+/// 보내지도, 풀림을 알리지도 않는다). 라벨이 없는 노드(첫 노드·옛 합류)와 오래전 합류는 울리지 않는다.
+#[tokio::test]
+async fn node_joined_fires_once_and_clears_after_the_window() {
+    use orbivisor_types::alert::{JOINED_AT_LABEL, NODE_JOINED_WINDOW_MS};
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    rig.rule(
+        "joined",
+        json!({"condition": {"kind": "node_joined"}, "severity": "warning", "targets": ["ops"],
+               "repeat_secs": 0, "send_resolved": false}),
+    )
+    .await;
+    for (name, at) in [
+        ("n2", Some(T0 - 1_000)),
+        ("n3", None),
+        ("n4", Some(T0 - 2 * NODE_JOINED_WINDOW_MS)),
+    ] {
+        let id = add_node(
+            &rig.env,
+            name,
+            NodeStatus {
+                online: true,
+                ..NodeStatus::default()
+            },
+        )
+        .await;
+        if let Some(at) = at {
+            let node = rig.env.cluster.get::<NodeSpec>(id).unwrap().unwrap();
+            let mut labels = node.labels.clone();
+            labels.insert(JOINED_AT_LABEL.into(), at.to_string());
+            rig.env
+                .cluster
+                .update_spec(id, None, labels, &node.spec)
+                .await
+                .unwrap();
+        }
+    }
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let v = hits[0].json();
+    assert_eq!(v["state"], "firing", "{v}");
+    assert_eq!(v["rule"], "joined");
+    assert_eq!(v["subject"]["kind"], "node");
+    assert_eq!(v["subject"]["name"], "n2");
+    assert!(
+        v["detail"]
+            .as_str()
+            .unwrap()
+            .contains("n2 joined the cluster"),
+        "{v}"
+    );
+    let a = rig.wait_alerts(|a| state_of(a) == ["firing"]).await;
+    assert_eq!(a["alerts"][0]["subject"]["name"], "n2");
+
+    // 1시간이 지나면 거짓이 되고, 해제 대기 뒤 풀린다 — 알리지 않는다.
+    rig.clock.advance(NODE_JOINED_WINDOW_MS);
+    rig.wait_alerts(|a| a["alerts"][0]["clear_since"].is_i64())
+        .await;
+    rig.clock.advance(RESOLVE_AFTER_MS);
+    rig.wait_alerts(|a| a["alerts"] == json!([])).await;
+    settle().await;
+    assert_eq!(rig.hook.hits().len(), 1, "{:?}", rig.hook.hits());
+    engine.shutdown().await;
+}
+
+/// "기본 규칙에 알림 대상 붙이기"(계획 79): 기본 라벨 규칙 모두에 없는 대상만 더하고, 라벨 없는 규칙은 그대로 둔다.
+#[tokio::test]
+async fn targets_are_attached_to_every_default_rule() {
+    let rig = Rig::start().await;
+    let admin = rig.env.admin().await;
+    rig.target("ops", "json").await;
+    rig.target("pager", "json").await;
+    for (name, labels, targets) in [
+        (
+            "default-node-offline",
+            json!({"orbivisor.io/default": "true"}),
+            json!([]),
+        ),
+        (
+            "default-vm-failed",
+            json!({"orbivisor.io/default": "true"}),
+            json!(["ops"]),
+        ),
+        ("mine", json!({}), json!([])),
+    ] {
+        let (status, body) = admin
+            .post(
+                "/alert-rules",
+                json!({"name": name, "labels": labels, "spec": {"condition": {"kind": "node_offline"},
+                       "severity": "warning", "targets": targets}}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let (status, body) = admin
+        .post("/alert-rules/attach-defaults", json!({"targets": ["ops"]}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["updated"], json!(["default-node-offline"]));
+    assert_eq!(body["unchanged"], json!(["default-vm-failed"]));
+    let (status, body) = admin
+        .post(
+            "/alert-rules/attach-defaults",
+            json!({"targets": ["ops", "pager"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["updated"],
+        json!(["default-node-offline", "default-vm-failed"])
+    );
+    let (_, r) = admin.get("/alert-rules/default-vm-failed").await;
+    assert_eq!(r["spec"]["targets"], json!(["ops", "pager"]));
+    assert_eq!(r["labels"]["orbivisor.io/default"], "true");
+    let (_, r) = admin.get("/alert-rules/mine").await;
+    assert_eq!(r["spec"]["targets"], json!([]));
+    // 없는 대상·빈 목록은 400이고 아무것도 바꾸지 않는다.
+    for targets in [json!(["nope"]), json!([])] {
+        let got = admin
+            .post("/alert-rules/attach-defaults", json!({"targets": targets}))
+            .await;
+        assert_eq!(got.0, StatusCode::BAD_REQUEST, "{:?}", got.1);
+    }
+    let (_, r) = admin.get("/alert-rules/default-node-offline").await;
+    assert_eq!(r["spec"]["targets"], json!(["ops", "pager"]));
+    // viewer는 못 한다.
+    let viewer = rig.env.user("viewer1", "viewer").await;
+    assert_eq!(
+        viewer
+            .post("/alert-rules/attach-defaults", json!({"targets": ["ops"]}))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
 }

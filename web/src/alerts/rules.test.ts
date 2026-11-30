@@ -97,8 +97,12 @@ it("checks the form like the server", () => {
     value: "alerts.rules.errors.value",
     forSecs: "alerts.rules.errors.forSecs",
     repeatSecs: "alerts.rules.errors.repeatSecs",
-    targets: "alerts.rules.errors.targets",
   });
+  // 대상 없는 규칙은 화면에만 울린다(계획 79). 16개를 넘으면 안 된다.
+  expect(checkRuleForm({ ...ok, targets: [] }, [])).toEqual({});
+  expect(
+    checkRuleForm({ ...ok, targets: Array.from({ length: 17 }, (_, i) => `t${i}`) }, []),
+  ).toEqual({ targets: "alerts.rules.errors.targets" });
   expect(checkRuleForm({ ...ok, kind: "pool_usage", percent: "101" }, [])).toEqual({
     percent: "alerts.rules.errors.percent",
   });

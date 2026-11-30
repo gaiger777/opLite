@@ -24,8 +24,14 @@ pub const MAX_FOR_SECS: u32 = 86_400;
 pub const DEFAULT_REPEAT_SECS: u32 = 14_400;
 pub const MIN_REPEAT_SECS: u32 = 60;
 pub const MAX_REPEAT_SECS: u32 = 7 * 86_400;
-/// 규칙 하나의 대상 수 상한
+/// 규칙 하나의 대상 수 상한. 대상이 없는 규칙(0개, 계획 79 — 기능 `alert-safety`)은 화면(`GET /alerts`)에만 울린다.
 pub const MAX_RULE_TARGETS: usize = 16;
+/// 기본 안전 규칙(계획 79 §2 — [`default_safety_rules`])에 붙는 라벨. 값은 `"true"`다.
+pub const DEFAULT_RULE_LABEL: &str = "orbivisor.io/default";
+/// 합류한 노드에 API가 남기는 라벨(값: 합류한 시각, 유닉스 ms — 계획 79 `node_joined`)
+pub const JOINED_AT_LABEL: &str = "orbivisor.io/joined-at";
+/// `node_joined` 경보가 합류 뒤 참으로 남는 시간(1시간 — 지나면 풀린다)
+pub const NODE_JOINED_WINDOW_MS: i64 = 3_600_000;
 /// 규칙의 `nodes`·`vms` 목록 상한
 pub const MAX_RULE_SUBJECTS: usize = 256;
 /// `TaskFailed.ops` 상한
@@ -54,7 +60,8 @@ pub struct AlertRuleSpec {
     #[cfg_attr(feature = "openapi", schema(default = 0, maximum = 86400))]
     pub for_secs: u32,
     pub severity: Severity,
-    /// 알릴 `NotificationTarget` 이름(1~16개)
+    /// 알릴 `NotificationTarget` 이름(0~16개). 비면 보내지 않고 화면(`GET /alerts`)에만 울린다(계획 79 — 모든 노드가
+    /// `alert-safety`를 알 때만).
     pub targets: Vec<String>,
     /// 경보가 이어지는 동안 이만큼(초)마다 다시 알린다. 0이면 다시 보내지 않는다.
     #[serde(
@@ -364,6 +371,10 @@ pub enum AlertCondition {
         #[cfg_attr(feature = "openapi", schema(default))]
         plans: Vec<String>,
     },
+    /// 노드가 클러스터에 합류함(계획 79, 리더, 대상 노드). 합류를 받은 API가 노드에 남긴 [`JOINED_AT_LABEL`]로 보고, 합류
+    /// 뒤 [`NODE_JOINED_WINDOW_MS`] 동안 참이라 한 번 울리고 그 뒤 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한
+    /// 노드는 라벨이 없어 울리지 않는다). 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게 한다.
+    NodeJoined,
 }
 
 fn default_expiring_days() -> u16 {
@@ -414,6 +425,7 @@ impl AlertCondition {
             Self::DrRpoExceeded { .. } => "dr_rpo_exceeded",
             Self::DrRunFailed { .. } => "dr_run_failed",
             Self::DrSourceReturned { .. } => "dr_source_returned",
+            Self::NodeJoined => "node_joined",
         }
     }
 
@@ -483,6 +495,11 @@ impl AlertCondition {
         )
     }
 
+    /// 계획 79 조건(기능 `alert-safety`)인지
+    pub fn is_alert_safety(&self) -> bool {
+        matches!(self, Self::NodeJoined)
+    }
+
     /// DR 조건의 계획 거르기. 다른 조건은 `None`
     pub fn plans(&self) -> Option<&[String]> {
         match self {
@@ -501,7 +518,7 @@ impl AlertCondition {
 
     pub fn evaluator(&self) -> Evaluator {
         match self {
-            Self::NodeOffline | Self::BackupJobFailed => Evaluator::Leader,
+            Self::NodeOffline | Self::BackupJobFailed | Self::NodeJoined => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -525,7 +542,8 @@ impl AlertCondition {
             | Self::SdnChassisDown
             | Self::SdnPhysnetNotReady
             | Self::NodeLinkDown { .. }
-            | Self::BondDegraded => SubjectKind::Node,
+            | Self::BondDegraded
+            | Self::NodeJoined => SubjectKind::Node,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
             Self::SdnGatewayUnavailable | Self::SdnGatewayFailover => SubjectKind::Router,
             Self::SdnLbMemberDown => SubjectKind::LoadBalancer,
@@ -593,7 +611,7 @@ impl AlertCondition {
 
 #[derive(Debug, Error, PartialEq)]
 pub enum AlertRuleError {
-    #[error("give 1-{MAX_RULE_TARGETS} targets, not {0}")]
+    #[error("give at most {MAX_RULE_TARGETS} targets, not {0}")]
     Targets(usize),
     #[error("target {0:?} is given twice")]
     DuplicateTarget(String),
@@ -637,7 +655,7 @@ pub const MAX_PORTS_PATTERN: usize = 64;
 impl AlertRuleSpec {
     /// 형식만 본다(대상·노드·VM이 있는지는 API가 본다).
     pub fn validate(&self) -> Result<(), AlertRuleError> {
-        if self.targets.is_empty() || self.targets.len() > MAX_RULE_TARGETS {
+        if self.targets.len() > MAX_RULE_TARGETS {
             return Err(AlertRuleError::Targets(self.targets.len()));
         }
         let mut seen = BTreeSet::new();
@@ -1624,10 +1642,148 @@ pub fn dr_default_rules(targets: &[String]) -> Vec<(&'static str, AlertRuleSpec)
     ]
 }
 
+/// 기본 안전 규칙(계획 79 §2): 새 클러스터와 이 판으로 처음 올라온 클러스터에 리더가 한 번 깐다(대상 없음 — 화면에만 울리고,
+/// "기본 규칙에 알림 대상 붙이기"로 대상을 더한다). 이름은 `default-<조건>`(`_` → `-`)이고 [`DEFAULT_RULE_LABEL`]을 붙인다.
+/// 같은 VM 두 벌(`dr_source_returned`)·의심 백업·노드 꺼짐·SDN 정족수·업링크 끊김은 critical, 합류는 info가 아니라
+/// warning(모르는 합류는 보안 일), 나머지는 warning이다. 설계 목록에 DR 실행 실패(`dr_run_failed`)를 더했다 — DR 계획
+/// 경고(셋 가운데 빠진 것)가 새 클러스터에서 늘 나지 않게.
+pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
+    let rule = |condition, severity, for_secs| AlertRuleSpec {
+        enabled: true,
+        condition,
+        for_secs,
+        severity,
+        targets: Vec::new(),
+        repeat_secs: DEFAULT_REPEAT_SECS,
+        send_resolved: true,
+        nodes: Vec::new(),
+        vms: Vec::new(),
+    };
+    let plans = Vec::new;
+    vec![
+        (
+            "default-node-offline",
+            rule(AlertCondition::NodeOffline, Severity::Critical, 60),
+        ),
+        (
+            "default-vm-failed",
+            rule(AlertCondition::VmFailed, Severity::Warning, 0),
+        ),
+        (
+            "default-dr-source-returned",
+            rule(
+                AlertCondition::DrSourceReturned { plans: plans() },
+                Severity::Critical,
+                0,
+            ),
+        ),
+        (
+            "default-dr-rpo-exceeded",
+            rule(
+                AlertCondition::DrRpoExceeded { plans: plans() },
+                Severity::Warning,
+                0,
+            ),
+        ),
+        (
+            "default-dr-run-failed",
+            rule(
+                AlertCondition::DrRunFailed { plans: plans() },
+                Severity::Warning,
+                0,
+            ),
+        ),
+        (
+            "default-backup-suspicious",
+            rule(AlertCondition::BackupSuspicious, Severity::Critical, 0),
+        ),
+        (
+            "default-backup-verify-failed",
+            rule(AlertCondition::BackupVerifyFailed, Severity::Warning, 0),
+        ),
+        (
+            "default-backup-store-unavailable",
+            rule(
+                AlertCondition::BackupStoreUnavailable,
+                Severity::Warning,
+                300,
+            ),
+        ),
+        (
+            "default-node-link-down",
+            rule(
+                AlertCondition::NodeLinkDown {
+                    ports: None,
+                    role: LinkRole::Uplink,
+                },
+                Severity::Critical,
+                30,
+            ),
+        ),
+        (
+            "default-bond-degraded",
+            rule(AlertCondition::BondDegraded, Severity::Warning, 60),
+        ),
+        (
+            "default-certificate-expiring",
+            rule(
+                AlertCondition::CertificateExpiring {
+                    days: default_expiring_days(),
+                },
+                Severity::Warning,
+                0,
+            ),
+        ),
+        (
+            "default-sdn-quorum-lost",
+            rule(AlertCondition::SdnQuorumLost, Severity::Critical, 0),
+        ),
+        (
+            "default-node-joined",
+            AlertRuleSpec {
+                // 한 번 울리고 정해진 시간 뒤 풀린다 — 다시 보내지도, 풀림을 알리지도 않는다.
+                repeat_secs: 0,
+                send_resolved: false,
+                ..rule(AlertCondition::NodeJoined, Severity::Warning, 0)
+            },
+        ),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// 기본 안전 규칙(계획 79): 이름은 `default-<조건>`, 대상 없음, 모두 검증을 지나고 이름이 겹치지 않는다.
+    #[test]
+    fn default_safety_rules_are_named_after_their_conditions() {
+        let rules = default_safety_rules();
+        let mut names = BTreeSet::new();
+        for (name, spec) in &rules {
+            spec.validate().unwrap();
+            assert!(spec.targets.is_empty());
+            assert_eq!(
+                *name,
+                format!("default-{}", spec.condition.kind().replace('_', "-"))
+            );
+            assert!(names.insert(*name));
+        }
+        assert_eq!(rules.len(), 13);
+        let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;
+        assert_eq!(sev("default-dr-source-returned"), Severity::Critical);
+        assert_eq!(sev("default-backup-suspicious"), Severity::Critical);
+        assert_eq!(sev("default-node-joined"), Severity::Warning);
+        let joined = &rules.last().unwrap().1;
+        assert_eq!(joined.condition.evaluator(), Evaluator::Leader);
+        assert_eq!(joined.condition.subject_kind(), SubjectKind::Node);
+        assert!(!joined.condition.is_event() && joined.condition.is_alert_safety());
+        assert!(!joined.send_resolved && joined.repeat_secs == 0);
+        assert_eq!(
+            serde_json::to_value(&joined.condition).unwrap(),
+            json!({"kind": "node_joined"})
+        );
+    }
 
     /// DR 묶음(계획 76): 세 조건, 이름·심각도(운영 쪽이 돌아옴만 critical), 모두 검증을 지난다.
     #[test]
@@ -2182,7 +2338,8 @@ mod tests {
             f(&mut r);
             r.validate()
         };
-        assert_eq!(r(|r| r.targets.clear()), Err(AlertRuleError::Targets(0)));
+        // 대상 없는 규칙은 화면에만 울린다(계획 79).
+        assert_eq!(r(|r| r.targets.clear()), Ok(()));
         assert_eq!(
             r(|r| r.targets = (0..17).map(|i| format!("t{i}")).collect()),
             Err(AlertRuleError::Targets(17))

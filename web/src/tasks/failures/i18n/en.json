@@ -347,6 +347,10 @@
     "dr_source_returned": {
       "cause": "The original (failed) site is back.",
       "fix": "Plan a failback on the recovery plan page; make sure the same VMs do not run on both sites."
+    },
+    "node_joined": {
+      "cause": "A node joined the cluster (whoever used the join token holds node-root power).",
+      "fix": "Check that the join was planned. If you do not know the node, remove it on the Nodes page and do not issue more join tokens. The alert clears by itself after an hour."
     }
   }
 }

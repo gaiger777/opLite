@@ -168,6 +168,13 @@ pub(crate) enum RuleCmd {
         #[arg(long = "target", value_name = "NAME", required = true)]
         targets: Vec<String>,
     },
+    /// 기본 안전 규칙(라벨 `orbivisor.io/default` — `default-*`, 계획 79) 모두에 알림 대상을 더한다. 처음에는 대상이 없어
+    /// 화면에만 울린다.
+    AttachDefaults {
+        /// 알림 대상 이름(여러 번 줄 수 있다)
+        #[arg(long = "target", value_name = "NAME", required = true)]
+        targets: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -415,10 +422,8 @@ fn rule_create_body(c: &RuleCreate) -> anyhow::Result<Value> {
              --task-failed, --ha-recovery or --backup-job-failed"
         );
     };
-    if c.opts.targets.is_empty() {
-        bail!("give at least one --target");
-    }
-    let mut spec = json!({ "condition": condition, "severity": "warning" });
+    // `--target`이 없으면 화면에만 울리는 규칙(계획 79)
+    let mut spec = json!({ "condition": condition, "severity": "warning", "targets": [] });
     c.opts.apply(&mut spec);
     if c.disabled {
         spec["enabled"] = json!(false);
@@ -489,7 +494,11 @@ fn rule_row(r: &Value) -> Vec<String> {
         cell(&spec["severity"]),
         condition_text(&spec["condition"]),
         format!("{}s", spec["for_secs"].as_u64().unwrap_or(0)),
-        names(&spec["targets"]),
+        // 대상 없는 규칙은 화면에만 울린다(계획 79).
+        match spec["targets"].as_array() {
+            Some(t) if t.is_empty() => "(screen only)".into(),
+            _ => names(&spec["targets"]),
+        },
     ]
 }
 
@@ -713,6 +722,29 @@ pub(crate) async fn alert(
             RuleCmd::AddDrDefaults { targets } => {
                 add_default_rules(client, "/alert-rules/dr-defaults", targets, json_out, out)
                     .await?;
+            }
+            RuleCmd::AttachDefaults { targets } => {
+                let resp = client
+                    .post(
+                        "/alert-rules/attach-defaults",
+                        &json!({ "targets": targets }),
+                    )
+                    .await?;
+                if json_out {
+                    print_json(out, &resp)?;
+                } else {
+                    for name in resp["updated"].as_array().into_iter().flatten() {
+                        writeln!(
+                            out,
+                            "alert rule {} now notifies {}",
+                            cell(name),
+                            targets.join(",")
+                        )?;
+                    }
+                    for name in resp["unchanged"].as_array().into_iter().flatten() {
+                        writeln!(out, "alert rule {} already notifies them; kept", cell(name))?;
+                    }
+                }
             }
         },
     }
@@ -1375,7 +1407,11 @@ mod tests {
         let err = |args: &[&str]| rule_create(args).unwrap_err().to_string();
         assert!(err(&["r", "--node-metric", "cpu", "--target", "a"]).contains("--gt or --lt"));
         assert!(err(&["r", "--target", "a"]).contains("give a condition"));
-        assert!(err(&["r", "--node-offline"]).contains("--target"));
+        // 대상 없는 규칙은 화면에만 울린다(계획 79).
+        assert_eq!(
+            rule_create(&["r", "--node-offline"]).unwrap()["spec"]["targets"],
+            json!([])
+        );
         assert!(err(&["r", "--node-offline", "--gt", "1", "--target", "a"]).contains("--gt"));
         assert!(err(&["r", "--vm-failed", "--op", "x", "--target", "a"]).contains("--op"));
         // 조건은 하나만
@@ -1572,6 +1608,34 @@ mod tests {
             "POST /api/v1/alert-rules/dr-defaults HTTP/1.1"
         );
         assert_eq!(seen[0].body, json!({ "targets": ["ops", "pager"] }));
+    }
+
+    /// `alert rule attach-defaults`는 기본 규칙에 대상을 한 번에 더한다(계획 79).
+    #[tokio::test]
+    async fn attach_defaults_is_one_request() {
+        let (client, seen) = fake_api(|_, _| {
+            (
+                200,
+                json!({ "updated": ["default-node-offline"], "unchanged": ["default-vm-failed"] }),
+            )
+        })
+        .await;
+        assert!(Cli::try_parse_from(["t", "alert", "rule", "attach-defaults"]).is_err());
+        let cmd = alert_cmd(&["rule", "attach-defaults", "--target", "ops"]);
+        let mut out = Vec::new();
+        alert(&client, cmd, false, &mut out, &mut Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "alert rule default-node-offline now notifies ops\nalert rule default-vm-failed already notifies them; kept\n"
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            seen[0].line,
+            "POST /api/v1/alert-rules/attach-defaults HTTP/1.1"
+        );
+        assert_eq!(seen[0].body, json!({ "targets": ["ops"] }));
     }
 
     /// 활성 경보와 보낸 기록은 표로 보이고 빠진 노드·잘림은 stderr에 알린다. `--since 1h`는 밀리초로 바꿔 보낸다.

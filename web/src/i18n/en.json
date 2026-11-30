@@ -3463,7 +3463,8 @@
       "bond_degraded": "Bond degraded",
       "dr_rpo_exceeded": "DR recovery point over RPO",
       "dr_run_failed": "DR run failed",
-      "dr_source_returned": "Source cluster back after a DR failover"
+      "dr_source_returned": "Source cluster back after a DR failover",
+      "node_joined": "Node joined"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3501,7 +3502,8 @@
       "bond_degraded": "Bond degraded",
       "dr_rpo_exceeded": "DR recovery point over RPO",
       "dr_run_failed": "DR run failed",
-      "dr_source_returned": "DR source cluster back"
+      "dr_source_returned": "DR source cluster back",
+      "node_joined": "Node joined"
     },
     "rules": {
       "create": "Create rule",
@@ -3558,7 +3560,15 @@
         "targets": "Choose 1 to 16 notification targets.",
         "plans": "Recovery plan names: 1–63 lowercase letters, digits and '-', separated by commas."
       },
-      "suggestedSeverity": "Recommended: {{severity}}"
+      "suggestedSeverity": "Recommended: {{severity}}",
+      "screenOnly": "On screen only",
+      "screenOnlyHint": "Leave all unchecked to only show the alert on the Alerts page without sending it.",
+      "default": "Default",
+      "attach": "Attach targets to default rules",
+      "attachDescription": "The {{count}} default safety rules start without notification targets and only show on screen. The chosen targets are added to all of them (targets already there stay).",
+      "attachSubmit": "Attach",
+      "attached": "Attached the targets to {{count}} default rules.",
+      "attachTargets": "Choose at least one notification target."
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",
