@@ -822,7 +822,8 @@ export interface paths {
          * S3 저장소를 시점 `before`로 되돌린다(202 Task — 계획 78 §4.2). `dry_run`이면 바꾸지 않고 세어 저장소
          *     `status.last_recover`에 둔다. S3가 아니면 409 `store_not_s3`, 버킷 버전 관리가 켜져 있지 않으면(지금 다시 읽음) 409
          *     `store_not_versioned`, 읽기 전용이면 409 `store_read_only`(넘겨받은 뒤 되돌린다), 그 저장소를 쓰는 끝나지 않은 일(저장소
-         *     Task, 이 저장소의 백업·지우기·복사·옮기기 Task, 만드는 중·받는 중인 백업)이 있으면 409 `store_busy`, `before`가 지금보다
+         *     Task, 이 저장소의 백업·지우기·복사·옮기기 Task, 만드는 중·받는 중인 백업)이 있으면 409 `store_busy`(미리 보기는 읽기만
+         *     하므로 보지 않는다 — 리뷰 2), `before`가 지금보다
          *     뒤면 400. 권한은 루트 `backup.lock`(리뷰 1 — 되돌리기는 잠금을 거두는 것과 같은 힘이다, 미리 보기도 같다). 이 클러스터의
          *     Backup 리소스가 가진 스냅샷은 가리지 않고, 잠긴 Backup은 `failed`로 만들지 않는다.
          */
