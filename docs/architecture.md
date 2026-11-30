@@ -59,7 +59,7 @@ CLI `orbivisorctl`이나 그 데몬이 내장한 웹 UI로 한다.
 | HA | 리스 + watchdog·IPMI/Redfish 펜싱, 기본 복구 약 22초 | watchdog 펜싱, 보통 2분 안팎 | HA 에이전트·하트비트 데이터스토어 |
 | SDN | 브리지·VLAN·정적 VXLAN, nftables 보안 그룹, OVN SDN(논리 스위치·IPAM·DHCP 계획 65, 공급자 네트워크·분산 라우터·게이트웨이 HA·SNAT·유동 IP·DHCPv6·RA·OVN ACL 보안 그룹 계획 66, OVN 부하 분산·NIC QoS·단순 → SDN 옮기기·OVN 접근 잠금·SDN 경보·2.5D 토폴로지 계획 67) | SDN(EVPN 포함) | NSX(따로) |
 | 선언형 운영 | YAML 매니페스트 `orbivisorctl apply·diff·plan·export`(서버가 계획, 적용 묶음·가지치기·드리프트), 같은 저장소의 Terraform/OpenTofu 공급자(레지스트리 게시 전), 리소스마다 설정 기록(누가·출처·사유)과 되돌리기·지운 것 살리기·한 시점으로 되돌리기, 클러스터가 조율하는 ACME API 인증서(계획 73) | 공식 Terraform 공급자 없음(커뮤니티), 노드마다 ACME, 설정 diff·되돌리기 없음 | 공식 Terraform 공급자(따로 판), PowerCLI·Ansible, VM 설정 되돌리기 없음, ACME 없음(VMCA) |
-| 백업 | 백업 풀(qcow2·증분 체인)과 백업 저장소(계획 68: 4 MiB 청크 중복 제거·노드 암호화·S3·검증·GC·라이브 복원·읽기 전용 붙이기), 파일 단위 복원(계획 69: 일회용 도우미 VM, zip·tar.gz, 게스트 에이전트로 되돌려 쓰기), 따로 둘 서버 없음 | Proxmox Backup Server(따로) | VADP + 서드파티(Veeam 등) |
+| 백업 | 백업 풀(qcow2·증분 체인)과 백업 저장소(계획 68: 4 MiB 청크 중복 제거·노드 암호화·S3·검증·GC·라이브 복원·읽기 전용 붙이기), 랜섬웨어 대비(계획 78: 줄일 수 없는 백업 잠금, S3 객체 잠금 확인·시점 되돌리기, 의심 백업 탐지), 파일 단위 복원(계획 69: 일회용 도우미 VM, zip·tar.gz, 게스트 에이전트로 되돌려 쓰기), 따로 둘 서버 없음 | Proxmox Backup Server(따로) | VADP + 서드파티(Veeam 등) |
 
 Proxmox·vSphere 칸은 공개 문서의 일반적인 값이고 이 저장소에서 확인한 것이 아니다.
 
@@ -69,7 +69,7 @@ Proxmox·vSphere 칸은 공개 문서의 일반적인 값이고 이 저장소에
 |---|---|---|
 | `orbivisor-types` | 30k | 리소스 모델(47종), spec·status 타입, 순수 함수(핫플러그 계획, 권한 평가 등). OpenAPI 스키마(`openapi` 기능) |
 | `orbivisor-qemu` | 7k | QEMU 명령줄 만들기, QMP·QGA 클라이언트, 펌웨어 찾기, cloud-init ISO 만들기 |
-| `orbivisor-store` | 9k | 백업 저장소(계획 68): 청크·고정 인덱스·매니페스트 v3 형식, 암호화 키 계층·복구 키·escrow, 로컬·S3 백엔드(직접 짠 SigV4), GC 표시·쓸기·Bloom 필터, 검증, NBD 클라이언트·서버(`backup-serve` 헬퍼), 가짜 S3(`fake-s3` 기능) |
+| `orbivisor-store` | 9k | 백업 저장소(계획 68): 청크·고정 인덱스·매니페스트 v3 형식, 암호화 키 계층·복구 키·escrow, 로컬·S3 백엔드(직접 짠 SigV4, 계획 78: 버킷 보호 상태 읽기·버전 나열·옛 버전 복사), GC 표시·쓸기·Bloom 필터, 검증, NBD 클라이언트·서버(`backup-serve` 헬퍼), 가짜 S3(`fake-s3` 기능) |
 | `orbivisor-restore` | 5k | 파일 단위 복원(계획 69): 도우미 VM과의 통신 규약(프레임·메시지·한도·`StreamCheck`), 에이전트 몸통(`Fs` trait·탐지 해석·마운트 옵션·나열·읽기·걷기)과 PID 1 바이너리 `orbivisor-restore-agent`(정적 musl — C 의존성 없음, 그래서 orbivisor-types도 쓰지 않음), zip·tar.gz 흘려 쓰기 작성기 |
 | `orbivisor-driver` | 47k | `Hypervisor` 트레이트와 `QemuHypervisor`·`MockHypervisor`, 스토리지 백엔드, 브리지·VXLAN·nftables, VIP, Ceph 구성, OVN 설치·OVSDB 클라이언트 |
 | `orbivisor-cluster` | 16k | Raft(openraft + redb), 상태 머신, watch, 리스, 투표 멤버 관리(`VoterKeeper`), 관찰 노드 |
@@ -516,10 +516,10 @@ sequenceDiagram
 | `VoterKeeper` | 투표 멤버 승격·강등, 대기 learner·관찰 노드 목록 | 1초 | `crates/orbivisor-cluster/src/voters.rs:73-83` |
 | `ClusterJanitor` | 오프라인(60초 넘게)·지워진 노드의 대기 Task 실패 처리, 고아 스냅샷, 끝난 Task 정리(7일·1000개), 만료 세션, `receiving`에 24시간 넘게 머문 백업, 백업 저장소의 남은 쓰기 잠금(끝난 Task의 `committing`·`gc`·`sweeping`, 받는 사본은 10분 멈춘 것), 고아 grant, 어느 노드도 가리키지 않고 1시간 넘은 CPU 카탈로그, 클러스터 CPU 기준 다시 셈·기록(§9.6) | 10초 | `janitor.rs:54-66,289,316,435`, `cpu_baseline.rs:148` |
 | `SnapshotScheduler` | 예약 스냅샷 만들기·정리 | 60초 | `schedule.rs:39,234` |
-| `BackupJobScheduler` | 백업 작업 실행(진행은 Raft에 있어 새 리더가 잇는다), 대상(풀·저장소)마다 보존, 저장소 작업의 `copy_to` 복사 줄 세우기, 백업 저장소의 GC·예약 검증·`verify_new` 검증 Task 만들기(계획 68) | 60초 | `backup_jobs.rs:346,395` |
+| `BackupJobScheduler` | 백업 작업 실행(진행은 Raft에 있어 새 리더가 잇는다), 대상(풀·저장소)마다 보존(잠긴 백업은 건너뛰고 `kept_locked`로 셈 — 계획 78), 저장소 작업의 `copy_to` 복사 줄 세우기, 백업 저장소의 GC·예약 검증·`verify_new` 검증 Task 만들기(계획 68) | 60초 | `backup_jobs.rs:346,395` |
 | `ReplicationScheduler` | 로컬 디스크 복제 Task 만들기(원본 노드당 2개까지) | 60초 | `replication.rs:175-183,320` |
 | `Balancer` | 부하 불균형 재기, 추천 게시 또는 자동 마이그레이션(계획 53) | 틱 10초, 실행 300초, 리더 된 뒤 첫 실행 60초 안 | `balancer.rs:34,50-57,121` |
-| `AlertEngine`(리더 몫) | `node_offline`, `backup_job_failed`, SDN 조건, `backup_verify_failed`·`backup_store_unavailable`(계획 68), `dr_rpo_exceeded`·`dr_run_failed`·`dr_source_returned`(계획 76) 알림. 상태는 `AlertRule.status`(Raft) | 5초 | `alerts/engine.rs:548-588` |
+| `AlertEngine`(리더 몫) | `node_offline`, `backup_job_failed`, SDN 조건, `backup_verify_failed`·`backup_store_unavailable`(계획 68), `dr_rpo_exceeded`·`dr_run_failed`·`dr_source_returned`(계획 76), `backup_suspicious`(계획 78) 알림. 상태는 `AlertRule.status`(Raft) | 5초 | `alerts/engine.rs:548-588` |
 | `VipManager` | VIP마다 들 노드 정하기(`VipHolder`) | 1초 | `vip.rs:34-38,226` |
 | 배치 현황 | 리스로 받은 노드 부하를 다른 노드에 RPC(`ReadPlacement`)로 알려 줌 | 캐시 1초 | `placement_board.rs:154`, `score.rs:299-342` |
 | `TelemetryReporter` | 텔레메트리 보고 | 틱 60초, 24시간마다 | `telemetry.rs:221-229,292` |
