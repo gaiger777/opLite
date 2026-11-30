@@ -80,6 +80,54 @@ jobs:
             fi
           done
 
+  # 롤링 업그레이드(계획 79 §2, `tests/upgrade.rs`): 앞 판 orbivisord로 노드 셋을 띄워 자료를 만들고 한 노드씩 이 커밋의 판으로
+  # 바꾼다. 앞 판은 이 커밋 앞의 가장 새 릴리스 태그(`v*`), 태그가 없으면 `UPGRADE_FALLBACK`(계획 78을 합친 main)이다. 앞 판
+  # 바이너리는 커밋마다 캐시한다(캐시가 없을 때만 따로 빌드).
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      UPGRADE_FALLBACK: f3faf897f136542e76ea009c29d97742cc1f1bd1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: OpenSSL headers (native-tls) and qemu-img
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config qemu-utils
+      - name: Pick the previous build
+        id: from
+        run: |
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
+          rev=$(git rev-parse "${tag:-$UPGRADE_FALLBACK}^{commit}")
+          echo "upgrading from ${tag:-$UPGRADE_FALLBACK} ($rev)"
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: from-cache
+        with:
+          path: ${{ runner.temp }}/upgrade-from/bin
+          key: upgrade-from-${{ runner.os }}-${{ steps.from.outputs.rev }}
+      - name: Build the previous orbivisord
+        if: steps.from-cache.outputs.cache-hit != 'true'
+        run: |
+          src="$RUNNER_TEMP/upgrade-from/src"
+          git worktree add --detach "$src" "${{ steps.from.outputs.rev }}"
+          CARGO_TARGET_DIR="$RUNNER_TEMP/upgrade-from/target" cargo build --manifest-path "$src/Cargo.toml" -p orbivisord --bin orbivisord
+          mkdir -p "$RUNNER_TEMP/upgrade-from/bin"
+          cp "$RUNNER_TEMP/upgrade-from/target/debug/orbivisord" "$RUNNER_TEMP/upgrade-from/bin/"
+          git worktree remove --force "$src"
+          rm -rf "$RUNNER_TEMP/upgrade-from/target"
+      - name: Rolling upgrade test
+        run: cargo test -p orbivisord --features upgrade-it --test upgrade -- --nocapture
+        timeout-minutes: 20
+        env:
+          ORBIVISOR_UPGRADE_FROM: ${{ runner.temp }}/upgrade-from/bin
+
   # 웹 UI: 타입 검사, 린트, 단위 테스트, API 타입이 Rust 정의와 같은지, 알려진 취약점, 빌드
   web:
     runs-on: ubuntu-24.04
