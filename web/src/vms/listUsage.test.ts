@@ -33,14 +33,46 @@ it("asks for the shown VMs since their last point and joins the new points", asy
   expect(out.get("a")!.samples.map((s) => s.t)).toEqual([1_000, 6_000, 11_000]);
 });
 
-it("starts a new VM from the list window and keeps only that window", async () => {
+function answerEach(rows: VmUsage[], asked: URLSearchParams[]) {
+  server.use(
+    http.get(apiUrl("/metrics/vms"), ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      asked.push(q);
+      const names = q.get("vms")!.split(",");
+      const vms = rows.filter((r) => names.includes(r.vm));
+      return HttpResponse.json({ vms, total: vms.length, unreachable: [], unsupported: [] });
+    }),
+  );
+}
+
+it("asks a new VM alone from the list window and keeps only that window", async () => {
   const now = 10 * 60 * 1000;
   const acc = new Map([["a", row("a", [now - 1_000])]]);
   const asked: URLSearchParams[] = [];
-  answer([row("b", [now - LIST_WINDOW_MS - 5_000, now - 2_000, now])], asked);
+  answerEach([row("a", [now]), row("b", [now - LIST_WINDOW_MS - 5_000, now - 2_000, now])], asked);
   const out = await fetchListUsage(["a", "b"], acc, now);
-  expect(asked[0]!.get("since")).toBe(String(now - LIST_WINDOW_MS));
-  expect(asked[0]!.get("limit")).toBe("2");
+  const by = Object.fromEntries(asked.map((q) => [q.get("vms"), q]));
+  // 이미 물은 VM은 제 끝 점 뒤만, 처음 보는 VM만 5분 창(리뷰 C1 — 쪽 전체를 다시 받지 않음)
+  expect(Object.keys(by).sort()).toEqual(["a", "b"]);
+  expect(by.a!.get("since")).toBe(String(now - 1_000));
+  expect(by.b!.get("since")).toBe(String(now - LIST_WINDOW_MS));
+  expect(by.b!.get("limit")).toBe("1");
   // 끝 점에서 5분보다 오래된 점은 버린다.
   expect(out.get("b")!.samples.map((s) => s.t)).toEqual([now - 2_000, now]);
+  expect(out.get("a")!.samples.map((s) => s.t)).toEqual([now - 1_000, now]);
+});
+
+it("does not hold since back on a VM whose node cannot answer", async () => {
+  const now = 10 * 60 * 1000;
+  const stuck: VmUsage = { ...row("u", []), usage: "unsupported" };
+  const acc = new Map([
+    ["a", row("a", [now - 1_000])],
+    ["u", stuck],
+  ]);
+  const asked: URLSearchParams[] = [];
+  answerEach([row("a", [now]), stuck], asked);
+  await fetchListUsage(["a", "u"], acc, now);
+  expect(asked).toHaveLength(1);
+  expect(asked[0]!.get("vms")).toBe("a,u");
+  expect(asked[0]!.get("since")).toBe(String(now - 1_000));
 });

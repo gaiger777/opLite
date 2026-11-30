@@ -4,7 +4,8 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use common::{ADMIN_PASSWORD, Client, Env, WAIT, login_at, vm_request};
 use orbivisor_api::{Action, AppState, Authorizer, Principal};
@@ -24,6 +25,18 @@ use uuid::Uuid;
 /// 점은 `t` 1000·2000. `Vm`은 어떤 VM이든 그 VM의 점으로 돌려준다.
 struct FakeMetrics {
     node: Uuid,
+    /// VM마다 CPU % (없으면 50). 값 정렬 시험이 VM마다 다른 값을 준다.
+    cpu: Arc<Mutex<HashMap<Uuid, f64>>>,
+}
+
+impl FakeMetrics {
+    fn vm_sample(&self, id: Uuid, t: i64) -> VmSample {
+        let mut s = vm_sample(t);
+        if let Some(cpu) = self.cpu.lock().unwrap().get(&id) {
+            s.cpu = Some(*cpu);
+        }
+        s
+    }
 }
 
 impl MetricsSource for FakeMetrics {
@@ -46,7 +59,7 @@ impl MetricsSource for FakeMetrics {
                 vms: vec![VmSeries {
                     vm: id,
                     node: self.node,
-                    samples: times().map(vm_sample).collect(),
+                    samples: times().map(|t| self.vm_sample(id, t)).collect(),
                 }],
             },
             MetricsScope::Vms { ref ids, last } => MetricsReply {
@@ -54,7 +67,8 @@ impl MetricsSource for FakeMetrics {
                 vms: ids
                     .iter()
                     .map(|id| {
-                        let mut samples: Vec<VmSample> = times().map(vm_sample).collect();
+                        let mut samples: Vec<VmSample> =
+                            times().map(|t| self.vm_sample(*id, t)).collect();
                         samples.drain(..samples.len().saturating_sub(last as usize));
                         VmSeries {
                             vm: *id,
@@ -125,7 +139,15 @@ async fn serve(env: &Env, tweak: impl FnOnce(&mut AppState)) -> String {
 }
 
 async fn with_metrics(env: &Env) -> String {
-    let source = Arc::new(FakeMetrics { node: env.node });
+    with_vm_cpu(env, Default::default()).await
+}
+
+/// `with_metrics`에 VM마다 CPU %를 바꿀 수 있는 표를 둔다.
+async fn with_vm_cpu(env: &Env, cpu: Arc<Mutex<HashMap<Uuid, f64>>>) -> String {
+    let source = Arc::new(FakeMetrics {
+        node: env.node,
+        cpu,
+    });
     serve(env, |s| s.metrics = Some(source)).await
 }
 
@@ -433,6 +455,44 @@ async fn vm_usage_lists_allocation_and_recent_usage() {
     }
     let (status, _) = env.anonymous().get("/metrics/vms").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// 값 정렬의 순위는 `since`와 상관없이 VM마다 가장 최근 점으로 매긴다: `since`가 모든 점보다 뒤여도(브라우저 시계가 노드보다
+/// 앞섬) 값 순이고, 자르기(`limit` < 도는 VM 수 — 두 단계 읽기)에서도 값 순으로 앞의 것만 남는다.
+#[tokio::test]
+async fn vm_usage_ranks_by_latest_value_regardless_of_since() {
+    let env = Env::start().await;
+    let cpu: Arc<Mutex<HashMap<Uuid, f64>>> = Default::default();
+    let base = with_vm_cpu(&env, cpu.clone()).await;
+    let admin = login_at(&base, "admin", ADMIN_PASSWORD).await;
+    for (name, value) in [("a", 10.0), ("b", 90.0), ("c", 40.0)] {
+        let (status, vm) = admin.post("/vms", vm_request(name)).await;
+        assert_eq!(status, StatusCode::CREATED, "{vm}");
+        let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
+        cpu.lock().unwrap().insert(id, value);
+        let task = admin.act(name, "start").await;
+        assert_eq!(task["status"]["state"], "succeeded", "{task}");
+        wait_running(&admin, name).await;
+    }
+
+    let (status, body) = admin.get("/metrics/vms?sort=cpu").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(usage_names(&body), ["b", "c", "a"]);
+    // 두 단계: 앞의 둘만, 값 순
+    let (_, body) = admin.get("/metrics/vms?sort=cpu&limit=2").await;
+    assert_eq!(usage_names(&body), ["b", "c"]);
+    assert_eq!(body["total"], 3);
+    assert_eq!(times(&body["vms"][0]["samples"]), [1_000, 2_000]);
+    // `since`가 모든 점보다 뒤: 점은 비지만 순위는 그대로
+    for path in [
+        "/metrics/vms?sort=cpu&since=5000",
+        "/metrics/vms?sort=cpu&limit=2&since=5000",
+    ] {
+        let (_, body) = admin.get(path).await;
+        let names = usage_names(&body);
+        assert_eq!(names, ["b", "c", "a"][..names.len()], "{path}: {body:#}");
+        assert_eq!(body["vms"][0]["samples"], json!([]), "{path}");
+    }
 }
 
 /// 폴더 권한으로 거른다: 폴더 하나만 받은 사용자는 그 폴더의 VM만 보고, 이름을 대도 다른 VM은 보이지 않는다.

@@ -72,7 +72,7 @@ export function mergeSamples<S extends { t: number }>(
   return merged.filter((s) => s.t > end - windowMs);
 }
 
-const minLast = (series: readonly (readonly { t: number }[])[]) => {
+export const minLast = (series: readonly (readonly { t: number }[])[]) => {
   const lasts = series.flatMap((s) => (s.length > 0 ? [s.at(-1)!.t] : []));
   return lasts.length > 0 ? Math.min(...lasts) : undefined;
 };
@@ -117,22 +117,27 @@ export function historyTrend(reply: HistoryReply, kind: "node" | "vm"): Trend {
   };
 }
 
-/** 노드 id → 최근 1시간의 5초 점 */
-export type NodeLive = Record<string, NodeSample[]>;
+/** 노드 id → 최근 1시간의 5초 점, 지난 답에 있던 노드 */
+export interface NodeLive {
+  series: Record<string, NodeSample[]>;
+  answered: string[];
+}
 
 export const NODE_LIVE_KEY = ["home", "nodes-live"] as const;
 
 export async function fetchNodeLive(prev: NodeLive | undefined): Promise<NodeLive> {
-  const since = prev ? minLast(Object.values(prev)) : undefined;
+  // `since`는 지난번에 답한 노드만으로 정한다. 답하지 않은(끊긴·뺀) 노드의 옛 끝 시각에 묶이면 5초마다 살아 있는 모든
+  // 노드의 1시간 치를 다시 받는다(리뷰 C1). 돌아온 노드는 그 `since` 뒤의 점부터 잇는다(사이는 빈다).
+  const since = prev ? minLast(prev.answered.map((id) => prev.series[id] ?? [])) : undefined;
   const res = await call(
     api.GET("/metrics/nodes", { params: { query: since === undefined ? {} : { since } } }),
   );
   // 이번에 답하지 않은 노드는 마지막으로 받은 점을 둔다(선이 끊기지 않게 — 카드가 따로 "닿지 않음"을 보인다).
-  const next: NodeLive = { ...prev };
+  const series: NodeLive["series"] = { ...prev?.series };
   for (const s of res.nodes) {
-    next[s.node] = mergeSamples(prev?.[s.node] ?? [], s.samples);
+    series[s.node] = mergeSamples(prev?.series[s.node] ?? [], s.samples);
   }
-  return next;
+  return { series, answered: res.nodes.map((s) => s.node) };
 }
 
 /** 모든 노드의 5초 지표(1시간까지 쌓음). 앞 답을 캐시에서 읽어 `since`로 새 점만 묻는다. */
@@ -217,7 +222,8 @@ export async function fetchVmUsage(
     const res = await call(api.GET("/metrics/vms", { params: { query: { sort, limit } } }));
     return { ...res, vms: res.vms.map(merge), rankedAt: now };
   }
-  const since = minLast(prev.vms.map((v) => v.samples));
+  // 지난 답에서 읽힌(`ok`) VM만으로 정한다 — 꺼진·닿지 않는 VM의 옛 점에 묶이지 않게(리뷰 C1)
+  const since = minLast(prev.vms.filter((v) => v.usage === "ok").map((v) => v.samples));
   const res = await call(
     api.GET("/metrics/vms", {
       params: {

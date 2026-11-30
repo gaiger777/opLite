@@ -299,7 +299,8 @@ pub struct VmUsageParams {
     /// 돌려줄 VM 수(1~100, 기본 25). 정렬한 뒤 앞에서 자른다.
     #[param(minimum = 1, maximum = 100)]
     pub limit: Option<usize>,
-    /// 정렬: `name`(기본), `cpu`, `memory`, `disk_io`, `network`(최근 값 큰 순, 값이 없는 VM은 뒤에 이름 순)
+    /// 정렬: `name`(기본), `cpu`, `memory`, `disk_io`, `network`(최근 값 큰 순, 값이 없는 VM은 뒤에 이름 순). 값 정렬의 순위는
+    /// `since`와 상관없이 VM마다 가장 최근 점으로 매긴다(`since`는 돌려줄 점만 정한다).
     #[param(inline)]
     pub sort: Option<VmUsageSort>,
 }
@@ -437,7 +438,8 @@ fn running_by_node<'a>(vms: impl IntoIterator<Item = &'a Vm>) -> BTreeMap<Uuid, 
 /// VM 사용 목록(계획 80): 읽을 수 있는 VM(폴더·객체 권한 `system.read`)마다 할당(vCPU·메모리·디스크 크기 합 — 고정 값)과
 /// 사용(도는 노드에서 잰 최근 점 — CPU %·메모리 RSS·디스크·네트워크)을 준다. 돌지 않는 VM은 `stopped`(점 없음), 도는 노드가
 /// 닿지 않으면 `unavailable`, 그 노드가 이 읽기를 모르면(옛 노드) `unsupported`다. 정렬한 뒤 `limit`개까지 돌려주고
-/// `total`은 자르기 전 수다. 값으로 정렬하면 먼저 모든 도는 VM의 마지막 점만 읽어 줄 세우고, 남은 VM의 점을 다시 읽는다.
+/// `total`은 자르기 전 수다. 값으로 정렬하면 먼저 모든 도는 VM의 마지막 점만(`since`와 상관없이) 읽어 줄 세우고, 남은 VM의
+/// 점을 다시 읽는다(`since` 뒤의 것). 차례는 그 순위 그대로다.
 #[utoipa::path(get, path = "/metrics/vms", tag = "metrics",
     params(VmUsageParams),
     responses((status = 200, body = VmUsageResponse), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -478,16 +480,27 @@ pub async fn list_vm_metrics(
     let total = vms.len();
     vms.sort_by(|a, b| a.name.cmp(&b.name));
 
-    if sort != VmUsageSort::Name && vms.len() > limit {
-        // 값으로 줄 세우기: 도는 VM마다 마지막 점 하나만 읽고, 앞의 `limit`개만 남긴다.
-        let (latest, ..) = read_vm_usage(&state, &running_by_node(&vms), params.since, 1).await?;
+    // 값으로 줄 세우기: 도는 VM마다 `since`와 상관없이 마지막 점 하나만 읽어 순위를 매기고 앞의 `limit`개만 남긴다. `since`는
+    // 돌려줄 점만 정한다 — 브라우저 시계로 정한 `since`가 노드 시계보다 앞서 점이 비어도 순위는 무너지지 않는다.
+    let rank: Option<HashMap<Uuid, usize>> = if sort == VmUsageSort::Name {
+        None
+    } else {
+        let (latest, ..) = read_vm_usage(&state, &running_by_node(&vms), None, 1).await?;
         let mut rows: Vec<VmUsage> = vms
             .iter()
             .map(|vm| usage_row(vm, &HashMap::new(), latest.get(&vm.id).cloned()))
             .collect();
         sort_vm_usage(&mut rows, sort);
-        let keep: Vec<Uuid> = rows.iter().take(limit).map(|r| r.vm).collect();
-        vms.retain(|vm| keep.contains(&vm.id));
+        Some(
+            rows.iter()
+                .take(limit)
+                .enumerate()
+                .map(|(i, r)| (r.vm, i))
+                .collect(),
+        )
+    };
+    if let Some(rank) = &rank {
+        vms.retain(|vm| rank.contains_key(&vm.id));
     }
     vms.truncate(limit);
 
@@ -509,7 +522,10 @@ pub async fn list_vm_metrics(
         .iter()
         .map(|vm| usage_row(vm, &volumes, read.remove(&vm.id)))
         .collect();
-    sort_vm_usage(&mut rows, sort);
+    match &rank {
+        Some(rank) => rows.sort_by_key(|r| rank.get(&r.vm).copied().unwrap_or(usize::MAX)),
+        None => sort_vm_usage(&mut rows, sort),
+    }
     Ok(Json(VmUsageResponse {
         vms: rows,
         total,

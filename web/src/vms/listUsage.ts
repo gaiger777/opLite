@@ -5,7 +5,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useRef } from "react";
 
 import { api, call } from "@/api/client";
-import { LIVE_MS, mergeSamples, RERANK_MS, type VmSort, type VmUsage } from "@/dashboard/usage";
+import {
+  LIVE_MS,
+  mergeSamples,
+  minLast,
+  RERANK_MS,
+  type VmSort,
+  type VmUsage,
+} from "@/dashboard/usage";
 
 /** 목록 미니 차트의 기간(처음 묻는 점도 이만큼만 — 쪽을 넘길 때 받는 양을 줄인다) */
 export const LIST_WINDOW_MS = 5 * 60 * 1000;
@@ -19,14 +26,10 @@ export const USAGE_SORT: Record<string, VmSort> = {
   use_io: "disk_io",
 };
 
-const minLast = (rows: readonly VmUsage[]) => {
-  const lasts = rows.flatMap((v) => (v.samples.length > 0 ? [v.samples.at(-1)!.t] : []));
-  return lasts.length > 0 ? Math.min(...lasts) : undefined;
-};
-
 /**
- * 이 VM들의 새 점을 묻고 `acc`에 잇는다. 처음 보는 VM이 있으면 최근 `LIST_WINDOW_MS`부터(브라우저 시계 — 노드 시계와 몇 초
- * 어긋나도 점이 조금 더하거나 덜할 뿐), 아니면 받은 점 가운데 가장 이른 마지막 시각 뒤만.
+ * 이 VM들의 새 점을 묻고 `acc`에 잇는다. 처음 보는 VM은 따로 최근 `LIST_WINDOW_MS`부터(브라우저 시계 — 노드 시계와 몇 초
+ * 어긋나도 점이 조금 더하거나 덜할 뿐) 묻고, 이미 물은 VM은 지난번에 읽힌(`ok`) VM의 가장 이른 마지막 시각 뒤만 묻는다.
+ * 점 없는 VM(옛 노드·닿지 않는 노드·막 켜짐) 하나 때문에 쪽 전체의 5분 치를 다시 받지 않는다(리뷰 C1).
  */
 export async function fetchListUsage(
   ids: readonly string[],
@@ -34,26 +37,29 @@ export async function fetchListUsage(
   now = Date.now(),
 ): Promise<Map<string, VmUsage>> {
   const wanted = ids.slice(0, MAX_VMS);
-  const known = wanted.flatMap((id) => {
-    const v = acc.get(id);
-    return v && v.samples.length > 0 ? [v] : [];
+  const fresh = wanted.filter((id) => !acc.has(id));
+  const seen = wanted.filter((id) => acc.has(id));
+  const read = seen.flatMap((id) => {
+    const v = acc.get(id)!;
+    return v.usage === "ok" ? [v.samples] : [];
   });
-  const since =
-    known.length < wanted.length
-      ? Math.min(now - LIST_WINDOW_MS, minLast(known) ?? Number.POSITIVE_INFINITY)
-      : minLast(known);
-  const res = await call(
-    api.GET("/metrics/vms", {
-      params: {
-        query: {
-          vms: wanted.join(","),
-          limit: wanted.length,
-          ...(since === undefined ? {} : { since }),
+  const ask = async (vms: string[], since: number | undefined) => {
+    if (vms.length === 0) return [];
+    const res = await call(
+      api.GET("/metrics/vms", {
+        params: {
+          query: {
+            vms: vms.join(","),
+            limit: vms.length,
+            ...(since === undefined ? {} : { since }),
+          },
         },
-      },
-    }),
-  );
-  for (const v of res.vms) {
+      }),
+    );
+    return res.vms;
+  };
+  const replies = await Promise.all([ask(seen, minLast(read)), ask(fresh, now - LIST_WINDOW_MS)]);
+  for (const v of replies.flat()) {
     acc.set(v.vm, {
       ...v,
       samples: mergeSamples(acc.get(v.vm)?.samples ?? [], v.samples, LIST_WINDOW_MS),
@@ -78,8 +84,9 @@ export function useListUsage(ids: readonly string[], enabled: boolean) {
 }
 
 /**
- * 사용 열 정렬: 서버 순위(큰 값부터, 값 없는 VM은 뒤)의 VM id → 정렬 값(앞일수록 큼). 값이 아니라 차례를 쓴다 — 점이 시계
- * 차이로 비어도 순위는 맞다. 순위 밖 VM은 없다(맨 뒤). 점은 거의 필요 없으므로 최근 30초만 받는다.
+ * 사용 열 정렬: 서버 순위(큰 값부터, 값 없는 VM은 뒤)의 VM id → 정렬 값(앞일수록 큼). 서버는 `since`와 상관없이 VM마다
+ * 가장 최근 점으로 순위를 매기므로(리뷰 C2) 브라우저와 노드 시계가 어긋나도 순위는 맞다. 순위 밖 VM은 없다(맨 뒤 — 서버
+ * 순위는 상위 100개뿐이라 도는 VM이 100개를 넘으면 그 뒤는 원래 차례다). 점은 쓰지 않으므로 최근 30초만 받는다.
  */
 export function useUsageRank(sort: VmSort | undefined, enabled: boolean) {
   return useQuery({

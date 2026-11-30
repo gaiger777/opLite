@@ -389,7 +389,7 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
               leader={leader === row.id}
               vms={vms.data ?? []}
               range={range}
-              live={live.data}
+              live={live.data?.series}
               current={row.id === current}
               onOpen={() => select({ kind: "node", id: row.id })}
             />
@@ -407,7 +407,7 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
         phone={phone}
         usage={{
           header: t("home.usageLive"),
-          cell: (row) => <UsageCell row={row} range={range} live={live.data} />,
+          cell: (row) => <UsageCell row={row} range={range} live={live.data?.series} />,
         }}
       />
     );

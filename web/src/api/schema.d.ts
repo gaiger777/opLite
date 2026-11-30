@@ -2685,7 +2685,8 @@ export interface paths {
          * VM 사용 목록(계획 80): 읽을 수 있는 VM(폴더·객체 권한 `system.read`)마다 할당(vCPU·메모리·디스크 크기 합 — 고정 값)과
          *     사용(도는 노드에서 잰 최근 점 — CPU %·메모리 RSS·디스크·네트워크)을 준다. 돌지 않는 VM은 `stopped`(점 없음), 도는 노드가
          *     닿지 않으면 `unavailable`, 그 노드가 이 읽기를 모르면(옛 노드) `unsupported`다. 정렬한 뒤 `limit`개까지 돌려주고
-         *     `total`은 자르기 전 수다. 값으로 정렬하면 먼저 모든 도는 VM의 마지막 점만 읽어 줄 세우고, 남은 VM의 점을 다시 읽는다.
+         *     `total`은 자르기 전 수다. 값으로 정렬하면 먼저 모든 도는 VM의 마지막 점만(`since`와 상관없이) 읽어 줄 세우고, 남은 VM의
+         *     점을 다시 읽는다(`since` 뒤의 것). 차례는 그 순위 그대로다.
          */
         get: operations["list_vm_metrics"];
         put?: never;
@@ -27676,7 +27677,10 @@ export interface operations {
                 vms?: string;
                 /** @description 돌려줄 VM 수(1~100, 기본 25). 정렬한 뒤 앞에서 자른다. */
                 limit?: number;
-                /** @description 정렬: `name`(기본), `cpu`, `memory`, `disk_io`, `network`(최근 값 큰 순, 값이 없는 VM은 뒤에 이름 순) */
+                /**
+                 * @description 정렬: `name`(기본), `cpu`, `memory`, `disk_io`, `network`(최근 값 큰 순, 값이 없는 VM은 뒤에 이름 순). 값 정렬의 순위는
+                 *     `since`와 상관없이 VM마다 가장 최근 점으로 매긴다(`since`는 돌려줄 점만 정한다).
+                 */
                 sort?: "name" | "cpu" | "memory" | "disk_io" | "network";
             };
             header?: never;

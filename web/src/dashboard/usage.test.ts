@@ -69,8 +69,40 @@ it("asks the node metrics again with since and joins the new points", async () =
   const second = await fetchNodeLive(first);
   // 노드 시계마다 다르니 가장 이른 끝 시각부터 묻고 겹친 점은 버린다.
   expect(asked).toEqual([null, "5"]);
-  expect(second.n1!.map((s) => s.t)).toEqual([10, 20]);
-  expect(second.n2!.map((s) => s.t)).toEqual([5, 15]);
+  expect(second.series.n1!.map((s) => s.t)).toEqual([10, 20]);
+  expect(second.series.n2!.map((s) => s.t)).toEqual([5, 15]);
+});
+
+it("does not hold since back on a node that stopped answering", async () => {
+  const asked: (string | null)[] = [];
+  let calls = 0;
+  server.use(
+    http.get(apiUrl("/metrics/nodes"), ({ request }) => {
+      asked.push(new URL(request.url).searchParams.get("since"));
+      calls += 1;
+      // 두 번째부터 n2는 답하지 않는다(닿지 않음).
+      const nodes =
+        calls === 1
+          ? [
+              { node: "n1", samples: [{ t: 10, cpu: 1 }] },
+              { node: "n2", samples: [{ t: 5, cpu: 2 }] },
+            ]
+          : [{ node: "n1", samples: [{ t: 10 + calls * 5, cpu: 1 }] }];
+      return HttpResponse.json({
+        nodes,
+        unreachable: calls === 1 ? [] : ["n2"],
+        unsupported: [],
+      });
+    }),
+  );
+  const first = await fetchNodeLive(undefined);
+  const second = await fetchNodeLive(first);
+  const third = await fetchNodeLive(second);
+  // 둘째는 아직 n2가 답했던 시각부터, 셋째는 답한 n1의 끝 시각부터(리뷰 C1)
+  expect(asked).toEqual([null, "5", "20"]);
+  // 답하지 않는 노드의 옛 점은 둔다(선이 끊기지 않게).
+  expect(third.series.n2!.map((s) => s.t)).toEqual([5]);
+  expect(third.answered).toEqual(["n1"]);
 });
 
 const usage = (vm: string, samples: { t: number; cpu?: number }[]): VmUsage => ({
@@ -113,4 +145,32 @@ it("breaks the sparkline at unknown points", () => {
   expect(line).toBe("M0,10L33.33,5M100,0L100.01,0");
   expect(area.match(/Z/g)).toHaveLength(2);
   expect(sparkPath([], 1, 10)).toEqual({ line: "", area: "" });
+});
+
+it("asks the dashboard VMs since the last point of the VMs that were read", async () => {
+  const asked: Record<string, string>[] = [];
+  server.use(
+    http.get(apiUrl("/metrics/vms"), ({ request }) => {
+      asked.push(Object.fromEntries(new URL(request.url).searchParams));
+      return HttpResponse.json({
+        vms: [usage("a", [{ t: 50, cpu: 1 }]), { ...usage("b", []), usage: "stopped" }],
+        total: 2,
+        unreachable: [],
+        unsupported: [],
+      });
+    }),
+  );
+  // b는 꺼져 옛 점(t 3)만 남았다 — 그 점에 `since`가 묶이지 않는다(리뷰 C1).
+  const prev = {
+    vms: [
+      usage("a", [{ t: 40, cpu: 1 }]),
+      { ...usage("b", [{ t: 3, cpu: 1 }]), usage: "stopped" as const },
+    ],
+    total: 2,
+    unreachable: [],
+    unsupported: [],
+    rankedAt: 1000,
+  };
+  await fetchVmUsage("cpu", 8, prev, 2000);
+  expect(asked[0]!.since).toBe("40");
 });
