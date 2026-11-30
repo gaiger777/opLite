@@ -180,7 +180,7 @@ it.each([
   ).toBeInTheDocument();
   // 상세(새 계획)와 내보내기에는 화면 안 탭이 없다
   const tabs = screen.queryByRole("navigation", {
-    name: "VMware migration (copy while running) pages",
+    name: "VMware migration (live) pages",
   });
   if (path.endsWith("-new") || path === "/vm-exports") {
     expect(tabs).not.toBeInTheDocument();
@@ -244,7 +244,7 @@ it("merges remote clusters into one item with the manage tab for admins", async 
   expect(
     await screen.findByRole("heading", { level: 1, name: "Remote clusters" }, { timeout: 3000 }),
   ).toBeInTheDocument();
-  const tabs = screen.getByRole("navigation", { name: "Remote clusters & replication pages" });
+  const tabs = screen.getByRole("navigation", { name: "Remotes & replication pages" });
   expect(
     within(tabs)
       .getAllByRole("link")

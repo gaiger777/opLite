@@ -126,7 +126,7 @@ export function ColumnMenu({
           {t("table.columns")}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="flex w-56 flex-col gap-2">
+      <PopoverContent align="end" className="flex w-max min-w-56 flex-col gap-2">
         <p className="text-sm font-medium">{t("table.columns")}</p>
         {columns.map((c) => {
           const id = `${baseId}-${c.id}`;
@@ -139,7 +139,8 @@ export function ColumnMenu({
                   onChange(v === true ? hidden.filter((h) => h !== c.id) : [...hidden, c.id])
                 }
               />
-              <Label htmlFor={id}>
+              {/* 열 이름은 꺾지 않는다 — 칸이 글 폭만큼 넓어진다 */}
+              <Label htmlFor={id} className="whitespace-nowrap">
                 {c.header}
                 {/* 4순위 열은 어느 폭에서도 열로 그리지 않고 펼친 "자세히"에만 보인다. */}
                 {c.priority === 4 && (

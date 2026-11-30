@@ -88,7 +88,7 @@ export function Purposes({
         </p>
       )}
       {loading && <p className="text-sm text-muted-foreground">{p("loading")}</p>}
-      <ul ref={list} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <ul ref={list} className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {PURPOSES.map((id) => {
           const Icon = ICON[id];
           const size = PURPOSE_SIZE[id];

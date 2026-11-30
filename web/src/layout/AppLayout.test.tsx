@@ -97,7 +97,7 @@ it("lists every group's items for admins", async () => {
     "OS images",
     "ISO files",
     "Imports (OVA, ESXi)",
-    "VMware migration (copy while running)",
+    "VMware migration (live)",
     "Exports",
   ]);
   expect(names("Storage")).toEqual(["Storage pools", "Disks (volumes)", "Ceph"]);
@@ -113,14 +113,14 @@ it("lists every group's items for admins", async () => {
     "Nodes",
     "Cluster (members, CA)",
     "Automatic recovery (HA)",
-    "Failure detection (HA checks)",
-    "Placement rules & balancing",
+    "HA failure checks",
+    "Placement & balancing",
   ]);
   expect(names("Backup & recovery")).toEqual([
     "Backups",
     "Backup schedules",
     "Backup stores",
-    "Remote clusters & replication",
+    "Remotes & replication",
     "DR (disaster recovery)",
   ]);
   expect(names("Records")).toEqual([
