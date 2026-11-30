@@ -1,0 +1,8 @@
+# 백업 풀 안 저장소와 그 잠금 정책(계획 78): 이 저장소의 백업은 만든 뒤 30일 동안 지우지 못한다(늘리기만). 노드 루트
+# 탈취까지 막으려면 S3 객체 잠금 버킷(버전 관리 + 기본 보존 COMPLIANCE)의 S3 저장소에 같은 정책을 둔다.
+apiVersion: orbivisor.io/v1
+kind: BackupStore
+metadata: { name: st }
+spec:
+  backend: { pool: bk }
+  immutability: { days: 30 }

@@ -805,6 +805,31 @@ pub(crate) async fn set(
 mod tests {
     use super::*;
 
+    /// 계획 78: `examples/declarative/backup-locks/`의 풀·저장소 문서가 서버의 spec 타입으로 읽히고 정책 날 수가 그대로다.
+    #[test]
+    fn backup_lock_examples_are_valid_specs() {
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/declarative/backup-locks");
+        let read = |f: &str| {
+            let path = dir.join(f);
+            let docs = parse_text(&std::fs::read_to_string(&path).unwrap(), &path).unwrap();
+            assert_eq!(docs.len(), 1, "{f}");
+            docs[0].clone()
+        };
+        let pool = read("20-storage-pools.yaml");
+        assert_eq!(pool["kind"], "StoragePool");
+        let spec: orbivisor_types::storage::StoragePoolSpec =
+            serde_json::from_value(pool["spec"].clone()).unwrap();
+        spec.validate().unwrap();
+        assert_eq!(spec.backup_lock_days, Some(14));
+        let store = read("130-backup-stores.yaml");
+        assert_eq!(store["kind"], "BackupStore");
+        let spec: orbivisor_types::backup_store::BackupStoreSpec =
+            serde_json::from_value(store["spec"].clone()).unwrap();
+        spec.validate().unwrap();
+        assert_eq!(spec.immutability.map(|i| i.days), Some(30));
+    }
+
     /// 리뷰 2: `--object` 없는 받아들이기는 `objects`를 빼고 보낸다(빈 목록은 "모두"가 아니다).
     #[test]
     fn adopting_everything_leaves_objects_out() {

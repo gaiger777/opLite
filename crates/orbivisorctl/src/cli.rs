@@ -1091,7 +1091,7 @@ enum PoolCmd {
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["shared", "no_shared", "backups"])))]
+#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["shared", "no_shared", "backups", "backup_lock_days"])))]
 struct PoolSet {
     pool: String,
     /// 모든 노드가 이 경로에서 같은 파일을 보는 공유 스토리지다.
@@ -1104,6 +1104,10 @@ struct PoolSet {
     /// VM 백업을 담는 풀로 표시한다(true, 디렉터리·NFS 풀만)거나 끈다(false, 백업이 남아 있으면 거절한다).
     #[arg(long, value_name = "true|false")]
     backups: Option<bool>,
+    /// 백업 잠금 정책(계획 78, 백업 풀만): 이 풀의 백업은 만든 뒤 이 날 수(1~3650) 동안 누구도 지우지 못한다. 늘리기·켜기만
+    /// 된다 — 줄이면 서버가 거절한다(409 `lock_policy_decrease`).
+    #[arg(long, value_name = "N")]
+    backup_lock_days: Option<u32>,
 }
 
 /// `pool set`의 요청 본문(`PATCH /storage-pools/{key}`). 주지 않은 값은 보내지 않는다.
@@ -1114,6 +1118,9 @@ fn pool_set_body(set: &PoolSet) -> Value {
     }
     if let Some(backups) = set.backups {
         body["backups"] = json!(backups);
+    }
+    if let Some(days) = set.backup_lock_days {
+        body["backup_lock_days"] = json!(days);
     }
     body
 }
@@ -1131,6 +1138,10 @@ fn pool_set_summary(set: &PoolSet) -> String {
         Some(false) => parts.push("backups off"),
         None => {}
     }
+    let lock = set
+        .backup_lock_days
+        .map(|d| format!("backups locked for {d} days"));
+    parts.extend(lock.as_deref());
     parts.join(", ")
 }
 
@@ -1182,6 +1193,9 @@ struct PoolCreate {
     /// VM 백업을 담는 풀로 표시한다. 디렉터리·NFS 풀만 된다.
     #[arg(long, conflicts_with_all = ["lvm_thin", "zfs", "rbd", "lvm_shared"])]
     backups: bool,
+    /// 백업 잠금 정책(계획 78): 이 풀의 백업은 만든 뒤 이 날 수(1~3650) 동안 누구도 지우지 못한다. 뒤에 늘리기만 된다.
+    #[arg(long, value_name = "N", requires = "backups")]
+    backup_lock_days: Option<u32>,
     /// 넣을 폴더(경로 `/teamA/prod`나 id). 없으면 트리의 맨 위다(루트에 만들 권한이 없으면 400 `folder_required`).
     #[arg(long)]
     folder: Option<String>,
@@ -1205,6 +1219,7 @@ fn pool_create_body(args: PoolCreate) -> Value {
         shared,
         nodes,
         backups,
+        backup_lock_days,
         folder: _,
     } = args;
     let backend = match (nfs, lvm_thin, zfs, rbd, lvm_shared) {
@@ -1234,6 +1249,9 @@ fn pool_create_body(args: PoolCreate) -> Value {
     }
     if backups {
         spec["backups"] = json!(true);
+    }
+    if let Some(days) = backup_lock_days {
+        spec["backup_lock_days"] = json!(days);
     }
     json!({ "name": name, "spec": spec })
 }
@@ -2863,6 +2881,24 @@ enum BackupCmd {
         #[arg(long)]
         wait: bool,
     },
+    /// 백업을 잠근다(계획 78, admin): 잠금이 끝날 때까지 누구도(관리자도) 백업을 지우거나 잠금을 앞당기지 못한다. 늘리기만
+    /// 되고 풀 수 없다. 저장소·풀의 잠금 정책보다 짧게는 걸 수 없다.
+    #[command(group(ArgGroup::new("how").required(true).args(["days", "until"])))]
+    Lock {
+        backup: String,
+        /// 지금부터 이 날 수(1~3650)
+        #[arg(long, value_name = "N")]
+        days: Option<u32>,
+        /// 이 시각(RFC 3339)까지
+        #[arg(long, value_name = "RFC3339", value_parser = crate::vmware::parse_time)]
+        until: Option<u64>,
+        /// 확인: 백업 이름을 다시 적는다(잠금은 되돌릴 수 없다).
+        #[arg(long, value_name = "NAME")]
+        confirm: String,
+    },
+    /// 의심 백업(계획 78 — 바뀐 양·압축률이 평소와 크게 다름)을 오탐으로 표시한다(admin): 경보가 풀리고 다음 판정의 기준에
+    /// 다시 든다. 자동으로 건 잠금은 그대로다.
+    DismissSuspicion { backup: String },
     /// 파일 단위 복원(계획 69): 백업을 도우미 VM에 붙인 세션으로 파일을 찾아보고 내려받는다(`backup.file_restore`).
     Files {
         #[command(subcommand)]
@@ -7112,6 +7148,18 @@ async fn backup(
             store,
             wait,
         } => crate::backup_store::backup_copy(client, &backup, &store, wait, out).await?,
+        BackupCmd::Lock {
+            backup,
+            days,
+            until,
+            confirm,
+        } => {
+            crate::backup_store::backup_lock(client, &backup, days, until, &confirm, json_out, out)
+                .await?
+        }
+        BackupCmd::DismissSuspicion { backup } => {
+            crate::backup_store::backup_dismiss_suspicion(client, &backup, json_out, out).await?
+        }
         BackupCmd::List { vm } => {
             let mut r = client.request(Method::GET, "/backups");
             if let Some(vm) = &vm {
@@ -7374,12 +7422,21 @@ async fn backup_delete(
 /// `backup list`의 열
 const BACKUP_HEADERS: &[&str] = &[
     "NAME", "VM", "TARGET", "PHASE", "CREATED", "SIZE", "TYPE", "ORIGIN", "REPLICAS", "VERIFIED",
+    "LOCKED", "SUSPECT",
 ];
 
 /// `backup list`의 한 행. VM은 만든 때의 이름이고(VM을 지웠어도 남는다), SIZE는 백업 파일 크기의 합이다
 /// (증분 백업은 증분 파일만). TYPE은 부모가 있으면 `incr`, 아니면 `full`이다. ORIGIN은 원격에서 받은
-/// 사본의 `<보낸 클러스터>/<원본 id 앞 8자>`, REPLICAS는 원격 사본마다 `<원격>:<상태>`다.
+/// 사본의 `<보낸 클러스터>/<원본 id 앞 8자>`, REPLICAS는 원격 사본마다 `<원격>:<상태>`다. LOCKED는 지금 잠겼으면 끝나는
+/// 날, SUSPECT는 의심 백업이면 `yes`(오탐으로 표시했으면 `dismissed`)다(계획 78).
 fn backup_row(b: &Value) -> Vec<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    backup_row_at(b, now)
+}
+
+fn backup_row_at(b: &Value, now: u64) -> Vec<String> {
     let status = &b["status"];
     let created = status["created_at"]
         .as_i64()
@@ -7433,6 +7490,8 @@ fn backup_row(b: &Value) -> Vec<String> {
         origin,
         replicas,
         verified,
+        crate::backup_store::lock_cell(b, now),
+        crate::backup_store::suspect_cell(b),
     ]
 }
 
@@ -12067,6 +12126,21 @@ mod tests {
         assert!(set(&["--shared", "--no-shared"]).is_err());
         assert!(set(&["--backups"]).is_err());
         assert!(set(&["--backups", "yes"]).is_err());
+        // 백업 잠금 정책(계획 78)은 그것만 줄 수도 있다.
+        assert_eq!(
+            set(&["--backup-lock-days", "30"]).unwrap(),
+            (
+                "nas".into(),
+                json!({ "backup_lock_days": 30 }),
+                "backups locked for 30 days".into()
+            )
+        );
+        assert_eq!(
+            set(&["--backups", "true", "--backup-lock-days", "7"])
+                .unwrap()
+                .2,
+            "backups on, backups locked for 7 days"
+        );
     }
 
     #[test]
@@ -12089,6 +12163,13 @@ mod tests {
             body(&["--nfs", "nas:/bk", "--backups"]).unwrap()["spec"]["backups"],
             json!(true)
         );
+        // 백업 잠금 정책(계획 78)은 백업 풀에만
+        assert_eq!(
+            body(&["--path", "/srv/bk", "--backups", "--backup-lock-days", "14"]).unwrap()["spec"]
+                ["backup_lock_days"],
+            json!(14)
+        );
+        assert!(body(&["--path", "/srv/bk", "--backup-lock-days", "14"]).is_err());
         // 끈 풀은 보내지 않는다.
         assert!(body(&["--path", "/srv/bk"]).unwrap()["spec"]["backups"].is_null());
         // 블록 풀은 백업을 담지 못한다.
@@ -12258,6 +12339,8 @@ mod tests {
                 "2026-11-04 03:00 UTC",
                 "3.5GiB",
                 "full",
+                "-",
+                "-",
                 "-",
                 "-",
                 "-"
@@ -12544,6 +12627,137 @@ mod tests {
         assert_eq!(row[2], "store:st");
         assert_eq!(row[6], "incr");
         assert_eq!(row[9], "failed");
+    }
+
+    /// 계획 78: LOCKED는 지금 잠겼을 때만 끝나는 날(UTC), SUSPECT는 의심이면 yes·오탐으로 표시했으면 dismissed다.
+    #[test]
+    fn backup_rows_show_locks_and_suspicion() {
+        let b = json!({
+            "name": "web-1", "spec": { "vm_name": "web", "store": "st" },
+            "status": { "phase": "ready", "created_at": 1_793_761_200, "disks": [],
+                        "lock": { "until": 1_796_353_200u64, "source": "policy" },
+                        "suspicion": { "at": 1, "change": 0.6, "ratio": 0.99, "baseline_change": 0.03,
+                                       "baseline_ratio": 0.4, "reason": "62% of the disk changed" } }
+        });
+        assert_eq!(
+            backup_row_at(&b, 1_793_761_300)[10..12],
+            ["2026-12-04", "yes"]
+        );
+        // 끝난 잠금은 `-`(지울 수 있다)
+        assert_eq!(backup_row_at(&b, 1_796_353_200)[10], "-");
+        let mut dismissed = b.clone();
+        dismissed["status"]["suspicion"]["dismissed_at"] = json!(5);
+        dismissed["status"]["suspicion"]["dismissed_by"] = json!("admin");
+        assert_eq!(backup_row_at(&dismissed, 0)[11], "dismissed");
+        let plain =
+            json!({ "name": "b", "spec": { "pool": "bk" }, "status": { "phase": "ready" } });
+        assert_eq!(backup_row_at(&plain, 0)[10..12], ["-", "-"]);
+    }
+
+    /// 계획 78: `backup lock`은 --days나 --until 하나와 --confirm(백업 이름)이 있어야 하고, 이름이 다르면 보내지 않는다.
+    #[tokio::test]
+    async fn backup_lock_needs_the_name_and_sends_days_or_until() {
+        let parse = |args: &[&str]| {
+            let mut argv = vec!["oplctl", "backup", "lock", "b1"];
+            argv.extend_from_slice(args);
+            Cli::try_parse_from(argv).map(|cli| match cli.cmd {
+                Cmd::Backup {
+                    cmd:
+                        BackupCmd::Lock {
+                            days,
+                            until,
+                            confirm,
+                            ..
+                        },
+                } => (days, until, confirm),
+                _ => unreachable!(),
+            })
+        };
+        assert_eq!(
+            parse(&["--days", "30", "--confirm", "b1"]).unwrap(),
+            (Some(30), None, "b1".into())
+        );
+        assert_eq!(
+            parse(&["--until", "2026-12-30T00:00:00Z", "--confirm", "b1"])
+                .unwrap()
+                .1,
+            Some(1_798_588_800)
+        );
+        assert!(parse(&["--days", "30"]).is_err());
+        assert!(parse(&["--confirm", "b1"]).is_err());
+        assert!(
+            parse(&[
+                "--days",
+                "3",
+                "--until",
+                "2026-12-30T00:00:00Z",
+                "--confirm",
+                "b1"
+            ])
+            .is_err()
+        );
+        assert!(parse(&["--until", "tomorrow", "--confirm", "b1"]).is_err());
+
+        let (client, seen) = crate::fake_api::fake_api(|_, _| {
+            (
+                200,
+                json!({ "name": "b1", "status": { "phase": "ready",
+                    "lock": { "until": 1_798_588_800u64, "source": "manual", "reason": "manual by admin" } } }),
+            )
+        })
+        .await;
+        let mut out = Vec::new();
+        let e =
+            crate::backup_store::backup_lock(&client, "b1", Some(30), None, "b2", false, &mut out)
+                .await
+                .unwrap_err();
+        assert!(e.to_string().contains("does not match"), "{e}");
+        assert!(seen.lock().unwrap().is_empty());
+        crate::backup_store::backup_lock(&client, "b1", Some(30), None, "b1", false, &mut out)
+            .await
+            .unwrap();
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(
+            seen[0].line,
+            "POST /api/v1/backups/b1/actions/lock HTTP/1.1"
+        );
+        assert_eq!(seen[0].body, json!({ "days": 30 }));
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "backup b1 is locked until 2026-12-30 00:00 UTC (manual: manual by admin); nobody can delete it or shorten the lock before then\n"
+        );
+    }
+
+    /// 계획 78: `backup dismiss-suspicion`
+    #[tokio::test]
+    async fn backup_dismiss_suspicion_posts_the_action() {
+        let cli = Cli::try_parse_from(["oplctl", "backup", "dismiss-suspicion", "b1"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Backup {
+                cmd: BackupCmd::DismissSuspicion { .. }
+            }
+        ));
+        let (client, seen) = crate::fake_api::fake_api(|_, _| (200, json!({ "name": "b1" }))).await;
+        let mut out = Vec::new();
+        crate::backup_store::backup_dismiss_suspicion(&client, "b1", false, &mut out)
+            .await
+            .unwrap();
+        assert_eq!(
+            seen.lock().unwrap()[0].line,
+            "POST /api/v1/backups/b1/actions/dismiss-suspicion HTTP/1.1"
+        );
+        assert!(String::from_utf8(out).unwrap().contains("false positive"));
+        // 서버의 거절(의심이 아님)은 그대로 오류다.
+        let (client, _) = crate::fake_api::fake_api(|_, _| {
+            (409, json!({ "code": "backup_not_suspicious", "message": "backup \"b1\" is not marked suspicious" }))
+        })
+        .await;
+        let e =
+            crate::backup_store::backup_dismiss_suspicion(&client, "b1", false, &mut Vec::new())
+                .await
+                .unwrap_err();
+        assert!(e.to_string().contains("not marked suspicious"), "{e}");
     }
 
     /// `backup-job create`의 인자를 요청 본문으로

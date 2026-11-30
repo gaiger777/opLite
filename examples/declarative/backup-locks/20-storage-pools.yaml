@@ -1,0 +1,9 @@
+# 백업 풀과 그 잠금 정책(계획 78): 이 풀의 백업은 만든 뒤 14일 동안 누구도(관리자도) 지우지 못한다. 정책은 늘리기만
+# 된다 — 줄이거나 칸을 빼는 계획은 막힘 `lock_policy_decrease`. 경로는 클러스터에 맞게.
+apiVersion: orbivisor.io/v1
+kind: StoragePool
+metadata: { name: bk }
+spec:
+  backend: { kind: dir, path: /srv/orbivisor/bk }
+  backups: true
+  backup_lock_days: 14

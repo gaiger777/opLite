@@ -55,7 +55,7 @@ VM만 `state`(`running`·`stopped`)다. 한 파일에 여러 문서(`---`)를 �
 | 종류(`kind`) | 내보내기 파일 | 메모 |
 |---|---|---|
 | `Folder` | `10-folders.yaml` | 열쇠는 `트리:경로`(`vm:/demo/web`), spec `{kind, quota?}`. 바꿀 수 있는 것은 할당량뿐 — 이름·부모를 바꾼 문서는 다른 폴더다(만들기, 옛 것은 가지치기). 옮기려면 `orbivisorctl folder move` |
-| `StoragePool` | `20-storage-pools.yaml` | 노드는 이름 |
+| `StoragePool` | `20-storage-pools.yaml` | 노드는 이름. 바꿀 수 있는 것은 `shared`·`backups`·`backup_lock_days`(백업 잠금 정책, 계획 78 — 늘리기만, 줄이거나 빼면 막힘 `lock_policy_decrease`) |
 | `Network` | `30-networks.yaml` | simple·SDN 서브넷·DHCP 칸 |
 | `SecurityGroup` | `40-security-groups.yaml` | 규칙 목록 통째 |
 | `Router` | `50-routers.yaml` | 지우기는 인터페이스를 먼저 뗀다 |
@@ -64,13 +64,17 @@ VM만 `state`(`running`·`stopped`)다. 한 파일에 여러 문서(`---`)를 �
 | `Vm` | `80-vms.yaml` | `state`, 내보내기에 `node`(스케줄러 몫)가 없다, 서버가 만든 MAC은 내보낸다 |
 | `FloatingIp`·`LoadBalancer`·`PlacementRule` | `90`·`100`·`110` | 부하 분산기 `monitors`는 매니페스트 밖 |
 | `HaCheck` | `120-ha-checks.yaml` | 클러스터가 만든 `auto-` 검사는 다루지 않는다 |
-| `BackupStore`·`Remote`·`BackupJob` | `130`·`140`·`150` | 백업 저장소는 만들 때 `encryption.key`를 쓰고 init Task를 기다린다. 뒤에 바꿀 수 있는 것은 gc·verify·max_streams·S3 자격·`ca_pem`뿐. 원격 `ca_pem`은 매니페스트 밖. 백업 작업 `vms`는 통째 |
+| `BackupStore`·`Remote`·`BackupJob` | `130`·`140`·`150` | 백업 저장소는 만들 때 `encryption.key`를 쓰고 init Task를 기다린다. 뒤에 바꿀 수 있는 것은 gc·verify·max_streams·`immutability`(`{days: 30}` — 백업 잠금 정책, 늘리기만, 줄이거나 빼면 막힘 `lock_policy_decrease`)·S3 자격·`ca_pem`뿐. 원격 `ca_pem`은 매니페스트 밖. 백업 작업 `vms`는 통째 |
 | `Realm`·`AccessRole`·`Group`·`Grant` | `160`~`190` | 그룹 멤버는 사용자 이름. grant 열쇠는 아래 |
 | `NotificationTarget`·`AlertRule` | `200`·`210` | |
 | `Settings` | `220-settings.yaml` | 하나뿐(`metadata.name: cluster`), 지우지 않는다(가지치기도 건너뜀). 구독 키·이미지 카탈로그는 매니페스트 밖 |
 | `AcmeAccount`·`AcmeDns`·`Certificate` | `230`~`250` | 계정 키는 서버가 만든다(매니페스트·diff에 없음), 계정은 `email`·`ca_bundle`만 바뀐다. 계정 만들기는 CA에 곧 등록한다 |
 
 사용자·노드·Task·스냅샷·백업·가져오기·이전·내보내기·SDN 설치·Ceph·토큰·2단계 인증은 매니페스트 종류가 아니다.
+
+백업 잠금 정책(계획 78)의 예는 `examples/declarative/backup-locks/`(백업 풀 `backup_lock_days: 14`, 그 안 저장소
+`immutability: { days: 30 }`)다. 정책은 늘리기만 된다 — 줄이거나 칸을 뺀 계획은 그 단계가 막힘 `lock_policy_decrease`라 apply가
+하나도 하지 않는다.
 
 **grant 열쇠.** grant는 바꾸는 길이 없어(주거나 뺄 뿐) 이름이 아니라 **내용 전체가 열쇠**다: `user:alice operator vm:/prod`
 (내려가지 않으면 끝에 ` no-propagate`). 대상은 `/`(루트), `vm:/prod`(트리:경로 — 폴더 문서 열쇠와 같다), `vm/web01`(종류/이름 —

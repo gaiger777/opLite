@@ -1,6 +1,7 @@
 //! `orbivisorctl backup-store …`(계획 68 §14): 백업 저장소(백업 풀 안·S3, 암호화, GC·검증 일정) 만들기·목록·바꾸기·지우기,
-//! GC·검증·연결 확인·scan·넘겨받기, 키 내보내기·escrow. 그리고 백업의 저장소 동작(`backup verify|convert|copy`)과
-//! `vm live-restore status|cancel`. 비밀(S3 비밀 키·복구 키·암호 문구)은 명령줄이 아니라 파일로 받는다.
+//! GC·검증·연결 확인·scan·넘겨받기, 키 내보내기·escrow, 시점 되돌리기(계획 78). 그리고 백업의 저장소 동작(`backup
+//! verify|convert|copy`), 백업 잠금·오탐 표시(`backup lock|dismiss-suspicion`, 계획 78)와 `vm live-restore status|cancel`.
+//! 비밀(S3 비밀 키·복구 키·암호 문구)은 명령줄이 아니라 파일로 받는다.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use crate::output::{bytes, cell, json as print_json, table};
 pub(crate) enum BackupStoreCmd {
     /// 저장소를 만든다(초기화 Task를 기다린다). 새 키(`--encrypt`)면 복구 키를 한 번 보인다 — 잃으면 백업을 되살릴 수 없다.
     Create(Box<StoreCreate>),
-    /// 저장소 목록(백엔드·암호화·스냅샷 수·저장 크기·dedup 배율·마지막 GC·검증)
+    /// 저장소 목록(백엔드·암호화·스냅샷 수·저장 크기·dedup 배율·마지막 GC·검증·잠금 정책·S3 버킷 보호)
     List,
     /// 저장소(JSON, 비밀 없음)
     Get { store: String },
@@ -40,7 +41,7 @@ pub(crate) enum BackupStoreCmd {
         #[arg(long)]
         wait: bool,
     },
-    /// 이 노드가 저장소에 닿는지와 노드마다 보고한 닿음
+    /// 이 노드가 저장소에 닿는지와 노드마다 보고한 닿음, S3 버킷의 보호 상태(버전 관리·객체 잠금)와 경고
     Check { store: String },
     /// 읽기 전용으로 붙인 저장소의 백업을 가져온다(다시 하면 새것만).
     Scan {
@@ -54,6 +55,20 @@ pub(crate) enum BackupStoreCmd {
         /// 옛 주인이 아직 살아 있어도(두 클러스터가 서로의 백업을 지울 수 있다)
         #[arg(long)]
         force: bool,
+    },
+    /// S3 저장소를 시점 `--before`로 되돌린다(계획 78): 버전 관리 버킷의 옛 버전을 현재로 복사하고 그 뒤에 생긴 매니페스트를
+    /// 가린다. Task를 기다리고 결과(`status.last_recover`)를 보인다. `--dry-run`은 바꾸지 않고 센다.
+    Recover {
+        store: String,
+        /// 이 시각(RFC 3339)의 저장소로
+        #[arg(long, value_name = "RFC3339", value_parser = crate::vmware::parse_time)]
+        before: u64,
+        /// 바꾸지 않고 되살릴·가릴 키를 센다.
+        #[arg(long)]
+        dry_run: bool,
+        /// 확인: 저장소 이름을 다시 적는다(미리 보기가 아니면 있어야 한다).
+        #[arg(long, value_name = "NAME", required_unless_present = "dry_run")]
+        confirm: Option<String>,
     },
     /// 암호화 키: 복구 키 다시 보기(admin, 감사에 남음), 저장소 안 escrow 쓰기
     Key {
@@ -155,12 +170,15 @@ pub(crate) struct StoreCreate {
     /// S3 동시 요청 수(1~64, 기본 8)
     #[arg(long, value_name = "N")]
     max_streams: Option<u8>,
+    /// 백업 잠금 정책(계획 78): 이 저장소의 백업은 만든 뒤 이 날 수(1~3650) 동안 누구도 지우지 못한다. 뒤에 늘리기만 된다.
+    #[arg(long, value_name = "N")]
+    immutable_days: Option<u32>,
 }
 
 #[derive(Args)]
 #[command(group(ArgGroup::new("change").required(true).multiple(true).args([
     "gc_at", "gc_days", "verify_at", "verify_days", "reverify_days", "verify_mode", "verify_new", "no_verify",
-    "max_streams", "access_key_id", "ca_file", "no_ca",
+    "max_streams", "access_key_id", "ca_file", "no_ca", "immutable_days",
 ])))]
 pub(crate) struct StoreSet {
     store: String,
@@ -193,6 +211,9 @@ pub(crate) struct StoreSet {
     /// 사용자 CA를 지우고 시스템 루트로
     #[arg(long)]
     no_ca: bool,
+    /// 백업 잠금 정책 날 수(계획 78). 늘리기·켜기만 된다 — 줄이면 서버가 거절한다(409 `lock_policy_decrease`).
+    #[arg(long, value_name = "N")]
+    immutable_days: Option<u32>,
 }
 
 #[derive(Subcommand)]
@@ -309,6 +330,9 @@ fn create_body(a: &StoreCreate) -> anyhow::Result<Value> {
     if let Some(n) = a.max_streams {
         spec["max_streams"] = json!(n);
     }
+    if let Some(days) = a.immutable_days {
+        spec["immutability"] = json!({ "days": days });
+    }
     let mut body = json!({ "name": a.name, "spec": spec });
     if a.encrypt {
         body["encryption"] = json!({ "generate": true });
@@ -375,6 +399,9 @@ fn set_body(a: &StoreSet, current: &Value) -> anyhow::Result<Value> {
     } else if a.no_ca {
         body["ca_pem"] = Value::Null;
     }
+    if let Some(days) = a.immutable_days {
+        body["immutability"] = json!({ "days": days });
+    }
     Ok(body)
 }
 
@@ -387,10 +414,34 @@ const STORE_HEADERS: &[&str] = &[
     "DEDUP",
     "LAST-GC",
     "LAST-VERIFY",
+    "IMMUTABLE",
+    "PROTECTION",
     "PHASE",
 ];
 
-/// `backup-store list`의 한 행. DEDUP은 논리 바이트 ÷ 저장 바이트(마지막 GC가 잰 것).
+/// S3 버킷 보호(`status.protection`)를 짧게: `compliance 30d`·`governance 30d`·`versioned`·`unversioned`, 경고가 있으면
+/// 끝에 ` (!)`. 읽은 적이 없으면(로컬 저장소 포함) `-`.
+fn protection_cell(p: &Value) -> String {
+    if p.is_null() {
+        return "-".into();
+    }
+    let mut t = match (p["versioning"].as_str(), p["object_lock_mode"].as_str()) {
+        (_, Some(mode)) if mode != "unknown" => match p["object_lock_days"].as_u64() {
+            Some(d) => format!("{mode} {d}d"),
+            None => mode.to_string(),
+        },
+        (Some("enabled"), _) => "versioned".into(),
+        (Some("unknown"), _) => "unknown".into(),
+        _ => "unversioned".into(),
+    };
+    if p["warning"].is_string() {
+        t.push_str(" (!)");
+    }
+    t
+}
+
+/// `backup-store list`의 한 행. DEDUP은 논리 바이트 ÷ 저장 바이트(마지막 GC가 잰 것). IMMUTABLE은 잠금 정책 날 수,
+/// PROTECTION은 S3 버킷이 스스로 강제하는 보호(계획 78).
 fn store_row(s: &Value) -> Vec<String> {
     let backend = &s["spec"]["backend"];
     let backend = if let Some(p) = backend["pool"].as_str() {
@@ -454,8 +505,84 @@ fn store_row(s: &Value) -> Vec<String> {
         dedup,
         gc,
         verify,
+        s["spec"]["immutability"]["days"]
+            .as_u64()
+            .map_or_else(|| "-".into(), |d| format!("{d}d")),
+        protection_cell(&s["status"]["protection"]),
         cell(&s["status"]["phase"]),
     ]
+}
+
+/// 유닉스 초를 RFC 3339로(`2026-11-29T00:00:00Z`)
+fn rfc3339(secs: u64) -> String {
+    i64::try_from(secs)
+        .ok()
+        .and_then(|s| time::OffsetDateTime::from_unix_timestamp(s).ok())
+        .and_then(|t| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_else(|| secs.to_string())
+}
+
+/// 연결 확인의 버킷 보호 줄(`protection` — S3가 아니거나 읽지 못하면 없음)
+fn protection_lines(p: &Value) -> Vec<String> {
+    if p.is_null() {
+        return Vec::new();
+    }
+    let lock = match (
+        p["object_lock_mode"].as_str(),
+        p["object_lock_days"].as_u64(),
+    ) {
+        (Some(mode), Some(d)) => format!("object lock {mode} {d} days"),
+        (Some(mode), None) => format!("object lock {mode}"),
+        (None, _) => "no default object lock retention".into(),
+    };
+    let mut lines = vec![format!(
+        "bucket protection: versioning {}, {lock}",
+        cell(&p["versioning"])
+    )];
+    if let Some(w) = p["warning"].as_str() {
+        lines.extend(w.split("; ").map(|w| format!("warning: {w}")));
+    }
+    lines
+}
+
+/// 되돌리기 결과(`status.last_recover`)를 사람이 읽는 줄로
+fn recover_lines(store: &str, r: &Value) -> Vec<String> {
+    let s = &r["summary"];
+    let n = |v: &Value| v.as_u64().unwrap_or(0);
+    let at = rfc3339(n(&r["before"]));
+    let mut lines = if r["dry_run"] == true {
+        vec![format!(
+            "dry run: recovering backup store {store} to {at} would restore {} and hide {} of {} keys",
+            n(&s["restore"]),
+            n(&s["hide"]),
+            n(&s["keys"])
+        )]
+    } else {
+        vec![format!(
+            "backup store {store} recovered to {at}: restored {} and hid {} of {} keys; {} backup(s) came back, {} are no longer in the store",
+            n(&s["restore"]),
+            n(&s["hide"]),
+            n(&s["keys"]),
+            n(&r["backups_created"]),
+            n(&r["backups_failed"])
+        )]
+    };
+    for k in s["sample"].as_array().into_iter().flatten() {
+        lines.push(format!("  {} {}", cell(&k["action"]), cell(&k["key"])));
+    }
+    if r["dry_run"] == true {
+        lines.push(format!(
+            "recover with `orbivisorctl backup-store recover {store} --before {at} --confirm {store}`"
+        ));
+    } else {
+        lines.push(format!(
+            "verify the backups now: `orbivisorctl backup-store verify {store} --wait`"
+        ));
+    }
+    lines
 }
 
 /// Task를 만든 응답을 알리고 `wait`이면 끝날 때까지 기다린다.
@@ -621,6 +748,48 @@ pub(crate) async fn backup_store(
                     })
                     .collect();
                 table(out, &["NODE", "REACHES", "CHECKED", "ERROR"], &rows)?;
+                for line in protection_lines(&c["protection"]) {
+                    writeln!(out, "{line}")?;
+                }
+            }
+        }
+        BackupStoreCmd::Recover {
+            store,
+            before,
+            dry_run,
+            confirm,
+        } => {
+            if let Some(c) = &confirm
+                && *c != store
+            {
+                bail!("--confirm {c:?} does not match the backup store name {store:?}");
+            }
+            let task = client
+                .post(
+                    &format!("/backup-stores/{}/actions/recover", seg(&store)),
+                    &json!({ "before": before, "dry_run": dry_run }),
+                )
+                .await?;
+            let done = client.wait_task_for(&task, BACKUP_WAIT).await?;
+            let s = client
+                .get(&format!("/backup-stores/{}", seg(&store)))
+                .await?;
+            let r = &s["status"]["last_recover"];
+            if r["task"] != task["id"] {
+                // 결과가 다른 Task의 것이면(곧이어 다른 되돌리기) Task의 문구만 보인다.
+                writeln!(
+                    out,
+                    "{}",
+                    done["status"]["warning"]
+                        .as_str()
+                        .unwrap_or("backup store recover done")
+                )?;
+            } else if json_out {
+                print_json(out, r)?;
+            } else {
+                for line in recover_lines(&store, r) {
+                    writeln!(out, "{line}")?;
+                }
             }
         }
         BackupStoreCmd::Scan { store, wait } => {
@@ -720,6 +889,92 @@ pub(crate) async fn backup_verify(
         )?,
         None => writeln!(out, "backup {backup} was not verified")?,
     }
+    Ok(())
+}
+
+/// 잠금 열(LOCKED, 계획 78): 지금 잠겼으면 끝나는 날(UTC `2026-12-30`), 아니면 `-`
+pub(crate) fn lock_cell(b: &Value, now: u64) -> String {
+    match b["status"]["lock"]["until"].as_u64() {
+        Some(until) if until > now => i64::try_from(until)
+            .ok()
+            .and_then(|t| time::OffsetDateTime::from_unix_timestamp(t).ok())
+            .map_or_else(|| until.to_string(), |t| t.date().to_string()),
+        _ => "-".into(),
+    }
+}
+
+/// 의심 열(SUSPECT, 계획 78): 의심이면 `yes`, 오탐으로 표시했으면 `dismissed`, 아니면 `-`
+pub(crate) fn suspect_cell(b: &Value) -> String {
+    let s = &b["status"]["suspicion"];
+    if s.is_null() {
+        "-".into()
+    } else if s["dismissed_at"].is_null() {
+        "yes".into()
+    } else {
+        "dismissed".into()
+    }
+}
+
+/// `backup lock B (--days N | --until T) --confirm B`: 손 잠금을 걸거나 늘린다(계획 78). 잠금은 앞당기거나 풀 수 없으므로
+/// 백업 이름을 다시 적어야 한다.
+pub(crate) async fn backup_lock(
+    client: &Client,
+    backup: &str,
+    days: Option<u32>,
+    until: Option<u64>,
+    confirm: &str,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    if confirm != backup {
+        bail!("--confirm {confirm:?} does not match the backup name {backup:?}");
+    }
+    let body = match (days, until) {
+        (Some(d), _) => json!({ "days": d }),
+        (None, Some(t)) => json!({ "until": t }),
+        (None, None) => bail!("give --days or --until"),
+    };
+    let b = client
+        .post(&format!("/backups/{}/actions/lock", seg(backup)), &body)
+        .await?;
+    if json_out {
+        return Ok(print_json(out, &b)?);
+    }
+    let lock = &b["status"]["lock"];
+    let until = lock["until"]
+        .as_i64()
+        .map_or_else(|| "-".into(), crate::cli::unix_time);
+    let why = match lock["reason"].as_str() {
+        Some(r) => format!("{}: {r}", cell(&lock["source"])),
+        None => cell(&lock["source"]),
+    };
+    writeln!(
+        out,
+        "backup {backup} is locked until {until} ({why}); nobody can delete it or shorten the lock before then"
+    )?;
+    Ok(())
+}
+
+/// `backup dismiss-suspicion B`: 의심 백업을 오탐으로 표시한다(계획 78).
+pub(crate) async fn backup_dismiss_suspicion(
+    client: &Client,
+    backup: &str,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let b = client
+        .post(
+            &format!("/backups/{}/actions/dismiss-suspicion", seg(backup)),
+            &json!({}),
+        )
+        .await?;
+    if json_out {
+        return Ok(print_json(out, &b)?);
+    }
+    writeln!(
+        out,
+        "backup {backup} is marked as a false positive; its alert clears and it counts as a usual backup again"
+    )?;
     Ok(())
 }
 
@@ -956,7 +1211,139 @@ mod tests {
         assert_eq!(row[2], "ab:cd:ef:01");
         assert_eq!(row[3], "3");
         assert_eq!(row[5], "4.0x");
-        assert_eq!(row[8], "ready");
+        assert_eq!(row[8], "-");
+        assert_eq!(row[9], "-");
+        assert_eq!(row[10], "ready");
+        // 계획 78: 잠금 정책과 버킷 보호
+        let mut s = s;
+        s["spec"]["immutability"] = json!({ "days": 30 });
+        s["status"]["protection"] = json!({ "versioning": "enabled", "object_lock_mode": "compliance",
+                                            "object_lock_days": 30, "checked_at": 1 });
+        let row = store_row(&s);
+        assert_eq!(row[8..10], ["30d", "compliance 30d"]);
+        s["status"]["protection"] = json!({ "versioning": "suspended", "checked_at": 1,
+            "warning": "bucket versioning is off: deletes are final; no default object lock retention: versions can be deleted by anyone with the key" });
+        assert_eq!(store_row(&s)[9], "unversioned (!)");
+        assert_eq!(
+            protection_lines(&s["status"]["protection"]),
+            [
+                "bucket protection: versioning suspended, no default object lock retention",
+                "warning: bucket versioning is off: deletes are final",
+                "warning: no default object lock retention: versions can be deleted by anyone with the key"
+            ]
+        );
+        assert!(protection_lines(&Value::Null).is_empty());
+    }
+
+    /// 계획 78: `--immutable-days`는 만들기에서 `spec.immutability`, 바꾸기에서 `immutability`로 간다.
+    #[test]
+    fn immutable_days_become_the_lock_policy() {
+        let t = T::try_parse_from([
+            "t",
+            "create",
+            "st",
+            "--pool",
+            "bk",
+            "--immutable-days",
+            "30",
+        ])
+        .unwrap();
+        let BackupStoreCmd::Create(a) = t.cmd else {
+            panic!()
+        };
+        assert_eq!(
+            create_body(&a).unwrap()["spec"]["immutability"],
+            json!({ "days": 30 })
+        );
+        let t = T::try_parse_from(["t", "set", "st", "--immutable-days", "60"]).unwrap();
+        let BackupStoreCmd::Set(a) = t.cmd else {
+            panic!()
+        };
+        assert_eq!(
+            set_body(&a, &json!({ "spec": {} })).unwrap(),
+            json!({ "immutability": { "days": 60 } })
+        );
+    }
+
+    /// 계획 78: `backup-store recover`는 미리 보기가 아니면 --confirm(저장소 이름)이 있어야 하고, Task를 기다린 뒤 저장소의
+    /// `status.last_recover`를 보인다.
+    #[tokio::test]
+    async fn recover_waits_and_shows_the_result() {
+        let parse = |args: &[&str]| {
+            let mut argv = vec!["t", "recover", "st", "--before", "2026-11-29T00:00:00Z"];
+            argv.extend_from_slice(args);
+            T::try_parse_from(argv).map(|t| t.cmd)
+        };
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--dry-run"]).is_ok());
+        assert!(parse(&["--confirm", "st"]).is_ok());
+        assert!(T::try_parse_from(["t", "recover", "st", "--dry-run"]).is_err());
+
+        let run = |dry_run: bool, confirm: Option<&'static str>| async move {
+            let (client, seen) = crate::fake_api::fake_api(move |method, path| match (method, path) {
+                ("POST", _) => (202, json!({ "id": "t1", "spec": {}, "status": { "state": "pending" } })),
+                ("GET", "/api/v1/tasks/t1") => (200, json!({ "id": "t1", "status": { "state": "succeeded" } })),
+                _ => (
+                    200,
+                    json!({ "name": "st", "status": { "last_recover": {
+                        "task": "t1", "before": 1_795_910_400u64, "dry_run": dry_run, "started_at": 1, "finished_at": 2,
+                        "summary": { "keys": 40, "restore": 3, "hide": 1, "sample": [
+                            { "key": "snapshots/vm/b1/manifest.json", "action": "restore" },
+                            { "key": "snapshots/vm/evil/manifest.json", "action": "hide" } ] },
+                        "backups_created": 0, "backups_failed": 1 } } }),
+                ),
+            })
+            .await;
+            let mut out = Vec::new();
+            let r = backup_store(
+                &client,
+                BackupStoreCmd::Recover {
+                    store: "st".into(),
+                    before: 1_795_910_400,
+                    dry_run,
+                    confirm: confirm.map(str::to_string),
+                },
+                false,
+                &mut out,
+            )
+            .await;
+            (
+                r,
+                String::from_utf8(out).unwrap(),
+                seen.lock().unwrap().clone(),
+            )
+        };
+        let (r, out, seen) = run(true, None).await;
+        r.unwrap();
+        assert_eq!(
+            seen[0].line,
+            "POST /api/v1/backup-stores/st/actions/recover HTTP/1.1"
+        );
+        assert_eq!(
+            seen[0].body,
+            json!({ "before": 1_795_910_400u64, "dry_run": true })
+        );
+        assert_eq!(
+            seen.last().unwrap().line,
+            "GET /api/v1/backup-stores/st HTTP/1.1"
+        );
+        assert_eq!(
+            out,
+            "dry run: recovering backup store st to 2026-11-29T00:00:00Z would restore 3 and hide 1 of 40 keys\n  \
+             restore snapshots/vm/b1/manifest.json\n  hide snapshots/vm/evil/manifest.json\n\
+             recover with `orbivisorctl backup-store recover st --before 2026-11-29T00:00:00Z --confirm st`\n"
+        );
+        let (r, out, _) = run(false, Some("st")).await;
+        r.unwrap();
+        assert!(
+            out.starts_with("backup store st recovered to 2026-11-29T00:00:00Z: restored 3 and hid 1 of 40 keys; 0 backup(s) came back, 1 are no longer in the store\n"),
+            "{out}"
+        );
+        assert!(out.contains("backup-store verify st --wait"), "{out}");
+        // 이름이 다르면 보내지 않는다.
+        let (r, _, seen) = run(false, Some("other")).await;
+        assert!(r.unwrap_err().to_string().contains("does not match"));
+        assert!(seen.is_empty());
     }
 
     #[test]

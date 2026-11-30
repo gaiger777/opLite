@@ -646,3 +646,136 @@ async fn s3_versioned_bucket_keeps_old_versions_to_recover() {
     b.delete("snapshots/v/c/index.json").await.unwrap();
     assert!(b.head("snapshots/v/c/index.json").await.unwrap().is_none());
 }
+
+/// 버전 관리 버킷의 저장소 되돌리기(계획 78 §4.2, CLI 끝에서 끝): 백업 → 공격자가 Orbivisor의 S3 키로 저장소 객체를 모두
+/// 지움 → `backup-store recover --dry-run`이 셈 → `recover --confirm` → 백업이 검증을 통과하고 복원하면 원본과 같다.
+/// `ORBIVISOR_S3_VERSIONED_BUCKET`이 없으면 건너뛴다(CI 설정은 계획 78-7).
+#[tokio::test]
+async fn s3_recover_after_the_key_deletes_the_store() {
+    use orbivisor_store::backend::Backend;
+    let Ok(bucket) = std::env::var("ORBIVISOR_S3_VERSIONED_BUCKET") else {
+        eprintln!("ORBIVISOR_S3_VERSIONED_BUCKET is not set; skipping");
+        return;
+    };
+    let d = node("s3r", "s3r").await;
+    let root = volume(&d, "root", "64M", "qcow2").await;
+    qemu_io(&root, "qcow2", "write -P 0x5a 1M 8M");
+    d.ctl(&["vm", "create", "web", "--memory", "256", "--disk", "root"])
+        .await
+        .unwrap();
+    let p = prefix("recover");
+    let mut args = s3_args(&d, &env("ORBIVISOR_S3_ENDPOINT"), &p);
+    let at = args.iter().position(|a| a == "--bucket").unwrap() + 1;
+    args[at] = bucket.clone();
+    ctl(&d, &["backup-store", "create", "s3v"], &args)
+        .await
+        .unwrap();
+    let out = d.ctl(&["backup-store", "check", "s3v"]).await.unwrap();
+    assert!(
+        out.contains("bucket protection: versioning enabled"),
+        "{out}"
+    );
+    d.ctl(&["backup", "create", "web", "--store", "s3v", "--name", "r1"])
+        .await
+        .unwrap();
+    // S3 시각은 초 단위다 — 백업과 되돌릴 시점, 시점과 공격 사이를 한 초 넘게 둔다.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let before = rfc3339(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    // 공격자: 같은 키로 저장소의 객체를 모두 지운다(버전 없는 지우기 — 지우기 표식만 생긴다).
+    let target: orbivisor_types::backup_store::S3Target =
+        serde_json::from_value(serde_json::json!({
+            "endpoint": env("ORBIVISOR_S3_ENDPOINT"), "bucket": bucket, "prefix": p,
+            "path_style": true, "access_key_id": env("ORBIVISOR_S3_ACCESS_KEY"),
+            "secret_access_key": env("ORBIVISOR_S3_SECRET_KEY"), "insecure_http": true
+        }))
+        .unwrap();
+    let backend = orbivisor_store::backend::s3::S3Backend::new(&target, 4).unwrap();
+    let objects = orbivisor_store::backend::list_all(&backend, "")
+        .await
+        .unwrap();
+    assert!(!objects.is_empty());
+    for o in &objects {
+        backend.delete(&o.key).await.unwrap();
+    }
+    assert!(
+        orbivisor_store::backend::list_all(&backend, "")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let out = d
+        .ctl(&[
+            "backup-store",
+            "recover",
+            "s3v",
+            "--before",
+            &before,
+            "--dry-run",
+        ])
+        .await
+        .unwrap();
+    println!("{out}");
+    assert!(
+        out.starts_with("dry run: recovering backup store s3v"),
+        "{out}"
+    );
+    assert!(!out.contains("would restore 0 "), "{out}");
+    let out = d
+        .ctl(&[
+            "backup-store",
+            "recover",
+            "s3v",
+            "--before",
+            &before,
+            "--confirm",
+            "s3v",
+        ])
+        .await
+        .unwrap();
+    println!("{out}");
+    assert!(out.contains("recovered to"), "{out}");
+    let out = d.ctl(&["backup", "verify", "r1", "--wait"]).await.unwrap();
+    assert!(out.contains("verified: ok"), "{out}");
+    d.ctl(&[
+        "backup", "restore", "r1", "--name", "back", "--pool", "local",
+    ])
+    .await
+    .unwrap();
+    let copy = d.ctl_json(&["volume", "get", "back-disk0"]).await;
+    assert!(same_as(&d, &copy, &root, "qcow2"));
+}
+
+/// 유닉스 초를 RFC 3339(UTC, `2026-11-30T01:02:03Z`)로 — 날짜는 그레고리력 일 수에서 셈(이 시험 크레이트에 `time`이 없다).
+fn rfc3339(secs: u64) -> String {
+    let (days, rest) = ((secs / 86_400) as i64, secs % 86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
+#[test]
+fn rfc3339_of_unix_seconds() {
+    assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
+    assert_eq!(rfc3339(1_795_910_400), "2026-11-29T00:00:00Z");
+    assert_eq!(rfc3339(1_709_210_096), "2024-02-29T12:34:56Z");
+}

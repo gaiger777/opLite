@@ -1412,6 +1412,7 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `--task-failed [--op OP]…` | Task 실패(이벤트, `--op` 없으면 모든 종류) | Task를 돈 노드 | Task |
 | `--ha-recovery` | `vm-ha-recover` Task가 끝남(이벤트, 결과는 본문에) | Task를 돈 노드 | Task |
 | `--backup-job-failed` | 백업 작업 실행이 실패(이벤트) | **리더** | 백업 작업 |
+| `--condition backup_suspicious` | 저장소 백업이 의심으로 판정됨(계획 78 — 바뀐 양·압축률이 평소와 크게 다름, `backup dismiss-suspicion`이나 백업을 지우면 풀림) | **리더** | 백업 |
 | `--condition sdn_quorum_lost` | OVN NB·SB의 리더가 없거나 리더·팔로어인 중앙이 과반 미만(계획 67) | **리더** | SDN |
 | `--condition sdn_central_down` | 중앙 노드의 NB·SB가 꺼짐·후보이거나 노드가 오프라인 | **리더** | 노드 |
 | `--condition sdn_chassis_down` | 온라인 chassis 노드의 ovn-controller가 꺼짐·구성 중 | **리더** | 노드 |

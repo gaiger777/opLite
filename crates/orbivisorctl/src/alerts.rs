@@ -240,7 +240,8 @@ struct ConditionArgs {
     /// 백업 작업이 실패하면(이벤트, 리더가 본다)
     #[arg(long)]
     backup_job_failed: bool,
-    /// 리더가 보는 조건: 백업(계획 68) backup_verify_failed, backup_store_unavailable, SDN(계획 67) sdn_quorum_lost,
+    /// 리더가 보는 조건: 백업(계획 68) backup_verify_failed, backup_store_unavailable, 의심 백업(계획 78)
+    /// backup_suspicious, SDN(계획 67) sdn_quorum_lost,
     /// sdn_central_down, sdn_chassis_down, sdn_gateway_unavailable, sdn_gateway_failover(이벤트), sdn_sync_failed,
     /// sdn_physnet_not_ready, sdn_lb_member_down
     #[arg(long = "condition", value_name = "KIND", value_parser = parse_sdn_condition)]
@@ -251,6 +252,7 @@ struct ConditionArgs {
 const SDN_CONDITIONS: &[&str] = &[
     "backup_verify_failed",
     "backup_store_unavailable",
+    "backup_suspicious",
     "sdn_quorum_lost",
     "sdn_central_down",
     "sdn_chassis_down",
@@ -1349,6 +1351,12 @@ mod tests {
             .unwrap()["spec"],
             json!({ "condition": { "kind": "sdn_chassis_down" }, "severity": "warning", "for_secs": 60,
                 "targets": ["a"], "nodes": ["n1"] })
+        );
+        // 의심 백업(계획 78)
+        assert_eq!(
+            rule_create(&["r", "--condition", "backup_suspicious", "--target", "a"]).unwrap()["spec"]
+                ["condition"],
+            json!({ "kind": "backup_suspicious" })
         );
         assert!(
             Cli::try_parse_from([
