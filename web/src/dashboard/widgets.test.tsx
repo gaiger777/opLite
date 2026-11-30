@@ -2,9 +2,10 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { WIDGETS, writeLayout } from "@/dashboard/layout";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { NODE } from "@/test/fixtures";
-import { mockLists, renderPage } from "@/test/render";
+import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 const GIB = 1024 ** 3;
@@ -58,8 +59,10 @@ const ALERT = {
   threshold: 90,
 };
 
-// 노드 부하·풀·용량 위젯은 섞인 판 클러스터의 홈에만 있다(계획 75 — 새 홈은 할당·사용 표가 맡는다).
+// 노드 부하·풀·용량 위젯은 섞인 판 클러스터의 홈에만 있다(계획 75 — 새 홈은 할당·사용 표가 맡는다). 풀·클러스터 차트는
+// 기본 프리셋에서 꺼져 있어 모든 위젯을 켜 둔다(계획 80-5 화면 구성).
 beforeEach(() => {
+  writeLayout(ADMIN.user, { order: [...WIDGETS], hidden: [] });
   server.use(
     http.get(apiUrl("/capacity"), () =>
       HttpResponse.json({ code: "cluster_upgrading", message: "upgrading" }, { status: 409 }),
@@ -152,7 +155,7 @@ it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
   expect(screen.getByText("Showing the 1 busiest of 30 nodes.")).toBeInTheDocument();
 
   // 상위 VM: VM 지표 탭 링크
-  const top = screen.getByRole("table", { name: "Top VMs by CPU" });
+  const top = await screen.findByRole("table", { name: "Top VMs by CPU" });
   expect(within(top).getByRole("link", { name: "web" })).toHaveAttribute(
     "href",
     "/vms/web?tab=metrics",
@@ -162,7 +165,8 @@ it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
   // 범위를 바꾸면 위젯들이 같은 범위로 다시 읽는다.
   await userEvent.click(within(load).getByRole("radio", { name: "1 month" }));
   expect(await within(load).findByRole("img", { name: /^CPU, last 1 month:/ })).toBeInTheDocument();
-  expect(ranges).toEqual(["hour", "month"]);
+  // (늦게 읽는 위젯이 따로 붙으면 같은 범위를 한 번 더 읽을 수 있다 — 범위만 본다.)
+  expect([...new Set(ranges)]).toEqual(["hour", "month"]);
 });
 
 it("does not raise alerts as toasts", async () => {
@@ -187,5 +191,5 @@ it("says when there are no alerts, pools or history", async () => {
   expect(await screen.findByText("No active alerts.")).toBeInTheDocument();
   expect(await screen.findByText("No storage pools.")).toBeInTheDocument();
   expect(screen.getByText("No node has metrics history yet.")).toBeInTheDocument();
-  expect(screen.getByText("No VM history in this range.")).toBeInTheDocument();
+  expect(await screen.findByText("No VM history in this range.")).toBeInTheDocument();
 });

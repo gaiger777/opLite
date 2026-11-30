@@ -1,6 +1,8 @@
 // 사용량·할당 막대(사용자 — 한 줄에 사용·할당·전체를 겹친 가는 막대는 읽기 힘들었다): 값마다 한 줄. 줄마다 이름("할당"·"사용")과
 // 크게 쓴 백분율, 절대값 글, 그 값만의 막대(전체 = 막대 끝). 넘치면(할당 > 전체) 막대가 빗금으로 꽉 차고 "×1.5 오버커밋" 글이 붙는다.
-// 색은 수준(정상·주의 80 %·위험 95 %)이고 늘 글("주의"·"위험")이 같이 있다. 크기 둘: 카드용 `lg`, 표 칸용 `sm`.
+// 색은 수준(정상·주의 80 %·위험 95 %)이고 늘 글("주의"·"위험")이 같이 있다. 크기: 카드용 `lg`, 표 칸용 `sm`, 계획 80
+// 대시보드의 할당(고정) 막대 `inline`(이름·막대·절대값 한 줄)과 `stack`(막대 아래 이름·절대값) — 이 둘은 정상이면 중립 회색
+// `--alloc`이고 넘침 글이 짧다("×1.5").
 import { cn } from "cn";
 import { TriangleAlert } from "lucide-react";
 import type { TFunction } from "i18next";
@@ -57,16 +59,27 @@ const TAG: Record<MeterLevel, string> = {
   danger: "text-danger-fg",
 };
 
-function Bar({ row, level, size }: { row: MeterRow; level: MeterLevel; size: "lg" | "sm" }) {
+function Bar({
+  row,
+  level,
+  size,
+}: {
+  row: MeterRow;
+  level: MeterLevel;
+  size: "lg" | "sm" | "inline" | "stack";
+}) {
   const ratio = ratioOf(row.value, row.total);
   const over = ratio > 1;
-  const fill = `var(${METER_TOKEN[level]})`;
+  const alloc = (size === "inline" || size === "stack") && level === "ok";
+  const fill = alloc ? "var(--alloc)" : `var(${METER_TOKEN[level]})`;
   return (
     // 바탕은 채움과 같은 색의 옅은 단계: 막대 전체가 같은 수준으로 읽힌다(dataviz Meter).
     <div
       aria-hidden
       className={cn("w-full overflow-hidden rounded-full", size === "lg" ? "h-2.5" : "h-1.5")}
-      style={{ background: `color-mix(in oklab, ${fill} 16%, transparent)` }}
+      style={{
+        background: alloc ? "var(--alloc-track)" : `color-mix(in oklab, ${fill} 16%, transparent)`,
+      }}
     >
       <div
         data-part={over ? "over" : "fill"}
@@ -90,9 +103,15 @@ function overText(t: TFunction, row: MeterRow): string | undefined {
 }
 
 /** 넘침·주의·위험 글(정상이고 넘치지 않으면 없음) */
-function Tag({ row, level }: { row: MeterRow; level: MeterLevel }) {
+function Tag({ row, level, short }: { row: MeterRow; level: MeterLevel; short?: boolean }) {
   const { t } = useTranslation();
-  const text = overText(t, row) ?? (level === "ok" ? undefined : t(`meter.${level}`));
+  const ratio = ratioOf(row.value, row.total);
+  // 짧은 넘침 글: "×1.5"(뜻은 화면 읽기 `aria-valuetext`의 긴 글)
+  const over =
+    short && ratio > 1 && Number.isFinite(ratio) && row.overText !== ""
+      ? `×${ratio.toFixed(1)}`
+      : overText(t, row);
+  const text = over ?? (level === "ok" ? undefined : t(`meter.${level}`));
   if (!text) return null;
   return (
     <span className={cn("inline-flex items-center gap-0.5 text-xs font-medium", TAG[level])}>
@@ -127,7 +146,7 @@ export function UsageMeter({
   label: string;
   rows: readonly MeterRow[];
   note?: string;
-  size?: "lg" | "sm";
+  size?: "lg" | "sm" | "inline" | "stack";
   hideLabel?: boolean;
 }) {
   const { t } = useTranslation();
@@ -151,6 +170,49 @@ export function UsageMeter({
       {children}
     </div>
   );
+  if (size === "inline" || size === "stack") {
+    const stack = size === "stack";
+    return (
+      <div className="flex min-w-0 flex-col gap-0.5">
+        {rows.map((row) => {
+          const level = meterLevel(row);
+          const text = (
+            <span className="flex min-w-0 items-center justify-end gap-1.5 text-xs text-muted-foreground tabular-nums">
+              <span className="truncate" title={row.text}>
+                {row.text ?? percentText(row.value, row.total)}
+              </span>
+              <Tag row={row} level={level} short />
+            </span>
+          );
+          return meter(
+            row,
+            level,
+            stack ? (
+              <>
+                <Bar row={row} level={level} size={size} />
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="text-xs whitespace-nowrap text-muted-foreground">
+                    {row.name}
+                  </span>
+                  {text}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-xs text-muted-foreground">{row.name}</span>
+                <Bar row={row} level={level} size={size} />
+                {text}
+              </>
+            ),
+            stack
+              ? "flex flex-col gap-1.5"
+              : "grid grid-cols-[minmax(2rem,auto)_minmax(2.5rem,1fr)_auto] items-center gap-x-2",
+          );
+        })}
+        {note && <span className="text-xs text-muted-foreground tabular-nums">{note}</span>}
+      </div>
+    );
+  }
   if (size === "sm") {
     const texts = rows.map((r) => (r.text ? `${r.name} ${r.text}` : undefined)).filter(Boolean);
     const line = [...texts, note].filter(Boolean).join(" · ");

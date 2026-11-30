@@ -2654,12 +2654,7 @@
     "failedTasks": "Failed tasks (24 h)",
     "viewFailedTasks": "View failed tasks",
     "clusterHidden": "Nodes, capacity and cluster charts need permission to read the cluster.",
-    "boardAfterUpgrade": "Upgrade every node to see the operator dashboard (map, details and allocation by node).",
-    "more": {
-      "label": "More widgets",
-      "show": "Show more widgets",
-      "hide": "Hide widgets"
-    }
+    "boardAfterUpgrade": "Upgrade every node to see the operator dashboard (map, details and allocation by node)."
   },
   "settings": {
     "updates": "Updates",
@@ -6176,5 +6171,116 @@
     "over": "×{{times}} overcommitted",
     "warn": "Warning",
     "danger": "Critical"
+  },
+  "home": {
+    "greeting": "Hello, {{name}}",
+    "clusterName": "{{name}} cluster",
+    "leaderIs": "leader {{name}}",
+    "nodeCount_one": "{{count}} node",
+    "nodeCount_other": "{{count}} nodes",
+    "vmTotal_one": "{{count}} virtual machine",
+    "vmTotal_other": "{{count}} virtual machines",
+    "rangeLabel": "Chart period",
+    "range": {
+      "1h": "1 h",
+      "6h": "6 h",
+      "24h": "24 h",
+      "7d": "7 d"
+    },
+    "customize": "Customize",
+    "customizeHint": "Turn widgets on or off and drag them (or use the arrows) to reorder. Saved per user in this browser.",
+    "nothingShown": "No widgets are on. Turn some on in \"Customize\".",
+    "widget": {
+      "summary": "Summary",
+      "nodes": "Nodes overview",
+      "vmUsage": "VM usage",
+      "alerts": "Alerts",
+      "tasks": "Recent tasks",
+      "map": "Infrastructure map",
+      "pools": "Storage pool usage",
+      "clusterCharts": "Cluster load charts",
+      "favorites": "Favorites"
+    },
+    "widgetHint": {
+      "summary": "Nodes, VMs, CPU, memory, alerts",
+      "nodes": "Allocated (fixed) and used (live) per node — cards, table, map",
+      "vmUsage": "Allocated and used for the top 8 VMs, sortable",
+      "alerts": "Alerts firing, critical first",
+      "tasks": "Last 5 tasks",
+      "map": "2.5D thumbnail with an open link",
+      "pools": "Used and provisioned per pool",
+      "clusterCharts": "CPU, memory, disk and network trends",
+      "favorites": "Pinned VMs and nodes"
+    },
+    "widgetNoAccess": "Needs permission to read the cluster.",
+    "presets": "Presets",
+    "preset": {
+      "operator": "Operator",
+      "capacity": "Capacity planning",
+      "minimal": "Minimal"
+    },
+    "resetLayout": "Reset to default",
+    "widgets": "Widgets",
+    "moveUp": "Move {{name}} up",
+    "moveDown": "Move {{name}} down",
+    "show": "Show {{name}}",
+    "done": "Done",
+    "ofHealthy": "/ {{total}} healthy",
+    "offlineCount_one": "{{count}} offline",
+    "offlineCount_other": "{{count}} offline",
+    "maintenanceCount_one": "{{count}} in maintenance",
+    "maintenanceCount_other": "{{count}} in maintenance",
+    "ofRunning": "/ {{total}} running",
+    "stoppedCount_one": "{{count}} stopped",
+    "stoppedCount_other": "{{count}} stopped",
+    "cpu": "CPU",
+    "memory": "Memory",
+    "disk": "Disk",
+    "diskIo": "Disk I/O",
+    "used": "used",
+    "cpuAlloc": "{{vcpus}} vCPU / {{threads}} threads",
+    "alertBreakdown": "{{critical}} critical · {{warning}} warning",
+    "failedTasks_one": "{{count}} failed task",
+    "failedTasks_other": "{{count}} failed tasks",
+    "spark": "{{name}} over the last {{range}}, now {{value}}",
+    "sparkOf": "{{name}} of {{vm}} over the last {{range}}, now {{value}}",
+    "vmCount_one": "{{count}} VM",
+    "vmCount_other": "{{count}} VMs",
+    "attention": "Attention",
+    "usageLive": "Used · live",
+    "legendAlloc": "Allocated (fixed)",
+    "legendUse": "Used (live)",
+    "nodesView": "Node view",
+    "view": {
+      "cards": "Cards",
+      "table": "Table",
+      "map": "Map"
+    },
+    "usage": {
+      "unavailable": "Node unreachable",
+      "unsupported": "Node needs upgrade"
+    },
+    "allocLine": "{{vcpus}} vCPU · {{memory}} · {{disk}}",
+    "vmUsageUpgrading": "Upgrade every node to see allocation and live use per VM. Until then these are the top VMs by average CPU.",
+    "vmSort": "Sort",
+    "sort": {
+      "cpu": "CPU",
+      "memory": "Memory",
+      "disk_io": "Disk I/O"
+    },
+    "sortBy": {
+      "cpu": "Highest CPU",
+      "memory": "Most memory",
+      "disk_io": "Most disk I/O"
+    },
+    "vmUsageSub": "{{sort}} · top {{count}}",
+    "viewAll": "View all",
+    "noVms": "No VMs you can see.",
+    "groupAlloc": "Allocated · fixed",
+    "groupUse": "Used · live",
+    "state": "State",
+    "open": "Open",
+    "mapThumb": "Infrastructure map thumbnail: {{nodes}} nodes, {{vms}} VMs",
+    "mapThumbHint": "See nodes, racks and networks in 2.5D. A thicker block means more VMs."
   }
 }

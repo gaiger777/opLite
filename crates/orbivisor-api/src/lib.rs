@@ -254,6 +254,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(node_fence::test_node_fence))
         .routes(routes!(metrics::get_node_metrics))
         .routes(routes!(metrics::list_node_metrics))
+        .routes(routes!(metrics::list_vm_metrics))
         .routes(routes!(metrics_history::get_node_history))
         .routes(routes!(metrics_history::get_cluster_history))
         .routes(routes!(prometheus::get_prometheus))

@@ -13,9 +13,11 @@ import { CAPACITY, LAN, PHYSICAL } from "@/test/physical";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
-// 접힌 "위젯 더 보기"(77-6)는 따로 본다. 다른 시험은 연 채로 표를 본다.
-beforeEach(() => localStorage.setItem(`opl.${ADMIN.user}.home.more`, "1"));
-afterEach(() => localStorage.removeItem(`opl.${ADMIN.user}.home.more`));
+// 노드별 현황(계획 80-5)은 노드가 13개 아래면 카드가 기본이다. 계획 75의 할당 표·지도 시험은 그 보기를 골라 둔 채 본다.
+const VIEW_KEY = `opl.${ADMIN.user}.home.nodesView`;
+const showView = (view: "cards" | "table" | "map") => localStorage.setItem(VIEW_KEY, view);
+beforeEach(() => showView("table"));
+afterEach(() => localStorage.removeItem(VIEW_KEY));
 
 // 지도(5단계 `clusterMap/InfraMap`)는 가짜: 받은 초점을 글로 보이고, 단추로 고른다.
 vi.mock("@/dashboard/HomeMap", () => ({
@@ -147,16 +149,17 @@ const regionNames = () =>
     return r.getAttribute("aria-label") ?? (id ? document.getElementById(id)?.textContent : "");
   });
 
-it("lays out the map, the details panel and the allocation table on a wide screen", async () => {
+it("lays out the summary, the nodes overview table, VM usage and alerts on a wide screen", async () => {
   dashboard();
   const { container } = renderPage(<DashboardPage />);
   const table = await screen.findByRole("table", { name: "Allocation and use by node" });
+  // 요약 → 노드별 현황(표) → VM별 사용량 → 경보 → 최근 작업 → 맵 축소판(기본 "운영자" 프리셋 순서)
+  expect(
+    [...container.querySelectorAll("[data-widget]")].map((el) => el.getAttribute("data-widget")),
+  ).toEqual(["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites"]);
   const names = regionNames();
-  // 지도 → 표 → (그 뒤) 지금 위젯
-  expect(names.indexOf("Infrastructure map")).toBeLessThan(
-    names.indexOf("Allocation and use by node"),
-  );
-  expect(names.indexOf("Allocation and use by node")).toBeLessThan(names.indexOf("Active alerts"));
+  expect(names.indexOf("Cluster health")).toBeLessThan(names.indexOf("Nodes overview"));
+  expect(names.indexOf("Nodes overview")).toBeLessThan(names.indexOf("Allocation and use by node"));
   // 지난 홈의 용량·노드 부하 위젯은 표가 대신한다.
   expect(screen.queryByRole("region", { name: "Capacity" })).not.toBeInTheDocument();
   expect(screen.queryByRole("table", { name: "Node load" })).not.toBeInTheDocument();
@@ -257,6 +260,7 @@ it("opens cluster info in a popup with allocation, use charts and storage (home 
 
 it("closes the popup and clears the pick together", async () => {
   dashboard();
+  showView("map");
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   await user.click(await screen.findByRole("button", { name: "map vm db" }));
@@ -530,6 +534,7 @@ it("falls back to one thread group without NUMA", async () => {
 
 it("jumps from the fault badge to the port and focuses the map on it", async () => {
   dashboard();
+  showView("map");
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   await user.click(await screen.findByRole("button", { name: "1 physical fault" }));
@@ -550,6 +555,7 @@ it("jumps from the fault badge to the port and focuses the map on it", async () 
 
 it("goes to cluster info when the picked thing is gone (review 2)", async () => {
   dashboard();
+  showView("map");
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   await user.click(await screen.findByRole("button", { name: "map vm gone" }));
@@ -566,6 +572,7 @@ it("goes to cluster info when the picked thing is gone (review 2)", async () => 
 
 it("shows a VM with its path and a network with its nodes", async () => {
   dashboard();
+  showView("map");
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   await user.click(await screen.findByRole("button", { name: "map vm db" }));
@@ -601,7 +608,7 @@ it("shows a VM with its path and a network with its nodes", async () => {
   expect(within(panel).getByRole("heading", { name: "Node node-b" })).toBeInTheDocument();
 });
 
-it("stacks health, alerts, map and table cards on a phone and opens details in a sheet", async () => {
+it("stacks the summary and the nodes overview cards on a phone and opens details in a sheet", async () => {
   const media = vi.spyOn(window, "matchMedia").mockImplementation(
     (query: string) =>
       ({
@@ -616,10 +623,9 @@ it("stacks health, alerts, map and table cards on a phone and opens details in a
     const user = userEvent.setup();
     renderPage(<DashboardPage />);
     const cards = await screen.findByRole("list", { name: "Allocation and use by node" });
-    expect(regionNames().slice(0, 4)).toEqual([
+    expect(regionNames().slice(0, 3)).toEqual([
       "Cluster health",
-      "Active alerts",
-      "Infrastructure map",
+      "Nodes overview",
       "Allocation and use by node",
     ]);
     expect(screen.queryByRole("complementary", { name: "Details" })).not.toBeInTheDocument();
@@ -753,34 +759,7 @@ it("does not ask for the dashboard without cluster read", async () => {
   expect(asked).toEqual([]);
 });
 
-it("folds the allocation table and the other widgets under 'more widgets' at first (plan 77-6)", async () => {
-  localStorage.removeItem(`opl.${ADMIN.user}.home.more`);
-  dashboard();
-  const { container } = renderPage(<DashboardPage />);
-  const more = await screen.findByRole("button", { name: "Show more widgets" });
-  expect(more).toHaveAttribute("aria-expanded", "false");
-  // 접힌 것의 이름은 단추 옆에 적는다.
-  expect(screen.getByRole("region", { name: "More widgets" })).toHaveTextContent(
-    "Allocation and use by node",
-  );
-  expect(
-    screen.queryByRole("table", { name: "Allocation and use by node" }),
-  ).not.toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "Recent tasks" })).not.toBeInTheDocument();
-  await expectNoAxeViolations(container);
-  await userEvent.click(more);
-  expect(
-    await screen.findByRole("table", { name: "Allocation and use by node" }),
-  ).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Hide widgets" })).toHaveAttribute(
-    "aria-expanded",
-    "true",
-  );
-  expect(localStorage.getItem(`opl.${ADMIN.user}.home.more`)).toBe("1");
-});
-
-it("keeps recent tasks unfolded and counts failed tasks of the last 24 hours in the health strip (plan 77-6)", async () => {
-  localStorage.removeItem(`opl.${ADMIN.user}.home.more`);
+it("counts failed tasks of the last 24 hours in the alerts summary and keeps recent tasks (plan 77-6)", async () => {
   const failed = (id: string, finished_at: number): Task => ({
     ...task(id, "vm-migrate", WEB.id),
     status: { state: "failed", error: "boom", finished_at },
@@ -794,25 +773,23 @@ it("keeps recent tasks unfolded and counts failed tasks of the last 24 hours in 
   });
   const { container } = renderPage(<DashboardPage />);
   const health = await screen.findByRole("region", { name: "Cluster health" });
-  const stat = await within(health).findByRole("group", { name: "Failed tasks (24 h)" });
-  expect(stat).toHaveTextContent(/^Failed tasks \(24 h\)1/);
-  expect(within(stat).getByRole("link", { name: "View failed tasks" })).toHaveAttribute(
+  const alerts = within(health).getByRole("group", { name: "Alerts firing" });
+  expect(await within(alerts).findByRole("link", { name: "1 failed task" })).toHaveAttribute(
     "href",
     "/tasks?failed=1",
   );
-  // "위젯 더 보기"가 접혀 있어도 최근 작업은 보이고, 접힌 것의 이름에서 빠진다.
-  await screen.findByRole("button", { name: "Show more widgets" });
   expect(screen.getByRole("region", { name: "Recent tasks" })).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "More widgets" })).not.toHaveTextContent(
-    "Recent tasks",
-  );
+  await screen.findByRole("table", { name: "Allocation and use by node" });
   await expectNoAxeViolations(container);
 });
 
-it("hides the failed-tasks cell when no task failed in the last 24 hours (plan 77-6)", async () => {
+it("leaves out the failed-tasks link when no task failed in the last 24 hours (plan 77-6)", async () => {
   dashboard();
   renderPage(<DashboardPage />);
   const health = await screen.findByRole("region", { name: "Cluster health" });
-  await within(health).findByRole("group", { name: "Leader" });
-  expect(within(health).queryByRole("group", { name: "Failed tasks (24 h)" })).toBeNull();
+  const alerts = within(health).getByRole("group", { name: "Alerts firing" });
+  expect(
+    await within(alerts).findByRole("link", { name: "0 critical · 0 warning" }),
+  ).toBeInTheDocument();
+  expect(within(alerts).queryByRole("link", { name: /failed task/ })).toBeNull();
 });

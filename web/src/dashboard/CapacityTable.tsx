@@ -1,5 +1,6 @@
 // 노드별 할당·사용 표(계획 75 §4.1): 행 = 노드, 열 = CPU·RAM·스토리지(같은 막대), 오버커밋 ×n, 정렬, "문제만" 거르기. 행을
-// 누르면 그 노드를 고른다(지도·자세히 판이 따라간다). 좁은 화면은 카드 목록이다. 공유 풀은 표 아래 한 줄.
+// 누르면 그 노드를 고른다(지도·자세히 판이 따라간다). 좁은 화면은 카드 목록이다. 공유 풀은 표 아래 한 줄. 홈의 노드별 현황
+// 표 보기(계획 80-5)는 `usage`로 사용(실시간) 열을 더한다.
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -95,6 +96,7 @@ export function CapacityTable({
   selected,
   onSelect,
   phone,
+  usage,
 }: {
   capacity: Capacity;
   /** 없으면 링크 상태를 모른다(첫 답 전이면 `linkPending`) */
@@ -103,6 +105,8 @@ export function CapacityTable({
   selected: MapSelection | null;
   onSelect(s: MapSelection): void;
   phone: boolean;
+  /** 더할 사용 열(머리와 칸) */
+  usage?: { header: string; cell(row: CapacityRow): React.ReactNode };
 }) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -180,6 +184,7 @@ export function CapacityTable({
               {(["cpu", "memory", "storage"] as const).map((kind) => (
                 <NodeMeter key={kind} row={row} kind={kind} hideLabel={false} />
               ))}
+              {usage?.cell(row)}
             </li>
           ))}
         </ul>
@@ -191,6 +196,7 @@ export function CapacityTable({
               {header("cpu", t("physical.table.cpu"))}
               {header("memory", t("physical.table.memory"))}
               {header("storage", t("physical.table.storage"))}
+              {usage && <TableHead>{usage.header}</TableHead>}
               <TableHead>{t("physical.table.problems")}</TableHead>
             </TableRow>
           </TableHeader>
@@ -228,6 +234,7 @@ export function CapacityTable({
                 <TableCell className="min-w-48">
                   <NodeMeter row={row} kind="storage" hideLabel />
                 </TableCell>
+                {usage && <TableCell>{usage.cell(row)}</TableCell>}
                 <TableCell>
                   <Problems row={row} pending={linkPending} />
                 </TableCell>
