@@ -18,19 +18,21 @@ use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_peer::{HistoryError, MAX_HISTORY_BYTES, Peers};
+use orbivisor_types::capacity::placed_on;
 use orbivisor_types::clock::Clock;
+use orbivisor_types::hotplug::allocated_memory_mib;
 use orbivisor_types::metrics::{
     HistoryQuery, HistoryReply, HistoryScope, MetricField, NodeSample, Tier, TopVm, VmSample,
-    pool_values,
+    alloc_values, pool_values,
 };
 use orbivisor_types::metrics_math::{
     Agg, bucket_window, choose_tier, downsample, group_size, merge_top, percentiles, stats, to_cf,
 };
 use orbivisor_types::node::{METRICS_HISTORY, NodeSpec};
 use orbivisor_types::resource::Kind;
-use orbivisor_types::storage::StoragePoolSpec;
+use orbivisor_types::storage::{StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared};
 use orbivisor_types::task::TaskSpec;
-use orbivisor_types::vm::VmSpec;
+use orbivisor_types::vm::{Vm, VmSpec};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -169,6 +171,52 @@ pub struct History {
     behind: Mutex<HashSet<Key>>,
     /// 파일 오류 종류마다 마지막으로 경고한 때
     warned: Mutex<HashMap<&'static str, i64>>,
+}
+
+/// 기록 때 Raft에서 센 할당·프로비전(계획 81 설계 §3.1). 주인을 모르거나(시험) Raft를 읽지 못하면 비어 그 칸은
+/// NaN이다.
+#[derive(Debug, Default, PartialEq)]
+struct Allocs {
+    /// 이 노드에 자리 잡은 VM의 vCPU·할당 메모리(MiB) 합(`capacity::build`와 같이 QEMU가 떠 있는 단계만)
+    node: Option<(u32, u64)>,
+    /// VM마다 vCPU·할당 메모리(MiB). 이 노드에서 잰 점이 있는 VM(= 여기서 도는 VM)의 칸에만 쓴다.
+    vms: HashMap<Uuid, (u32, u64)>,
+    /// 풀마다 볼륨 `size_bytes` 합(공유 풀은 모든 볼륨, 로컬 풀은 이 노드의 볼륨)
+    pools: HashMap<Uuid, u64>,
+}
+
+/// 노드 `me`의 [`Allocs`]
+fn count_allocs(me: Uuid, vms: &[Vm], volumes: &[Volume], pools: &[StoragePool]) -> Allocs {
+    let one = |vm: &Vm| (vm.spec.cpu.vcpus(), u64::from(allocated_memory_mib(vm)));
+    let node = vms
+        .iter()
+        .filter(|vm| placed_on(vm) == Some(me))
+        .map(one)
+        .fold((0, 0), |(c, m), (vc, vm)| (c + vc, m + vm));
+    let pools = pools
+        .iter()
+        .map(|p| {
+            let shared = is_shared(p);
+            let bytes = volumes
+                .iter()
+                .filter(|v| v.spec.pool == p.name && (shared || v.status.node == Some(me)))
+                .map(|v| v.spec.size_bytes)
+                .sum();
+            (p.id, bytes)
+        })
+        .collect();
+    Allocs {
+        node: Some(node),
+        vms: vms.iter().map(|vm| (vm.id, one(vm))).collect(),
+        pools,
+    }
+}
+
+/// `values`(점이 채운 칸) 뒤에 할당 칸을 붙인다.
+fn with_alloc(values: &[Option<f32>], alloc: Option<(u32, u64)>) -> Vec<Option<f32>> {
+    let mut out = values.to_vec();
+    out.extend(alloc_values(alloc));
+    out
 }
 
 /// 기록 파일의 `Raw5s` 칸을 점으로: (칸 시작 시각, 칸 값들). 모든 칸을 모르는 칸은 뺀다.
@@ -444,13 +492,17 @@ impl History {
         }
         let mut failures = Failures::default();
         let now = self.clock.now_ms();
+        let allocs = self.allocs();
         let pending = self.store.take_pending(&mut self.marks.lock().unwrap());
         let node: Vec<_> = (pending.node.iter())
-            .map(|s| (s.t, s.values().to_vec()))
+            .map(|s| (s.t, with_alloc(&s.values(), allocs.node)))
             .collect();
         self.append(Key::Node, &node, &mut failures);
         for (id, samples) in &pending.vms {
-            let points: Vec<_> = samples.iter().map(|s| (s.t, s.values().to_vec())).collect();
+            let alloc = allocs.vms.get(id).copied();
+            let points: Vec<_> = (samples.iter())
+                .map(|s| (s.t, with_alloc(&s.values(), alloc)))
+                .collect();
             self.append(Key::Vm(*id), &points, &mut failures);
         }
         // 풀은 5초마다 재지 않으므로 지난 기록 뒤의 칸마다 지금 값을 쓴다(처음은 지금 칸 하나).
@@ -463,7 +515,7 @@ impl History {
                 .clamp(now_b - i64::from(Tier::Raw5s.rows()) + 1, now_b)
         };
         for (id, (total, available)) in pools {
-            let values = pool_values(*total, *available).to_vec();
+            let values = pool_values(*total, *available, allocs.pools.get(id).copied()).to_vec();
             // 이미 쓴 칸(같은 5초 안에 두 번 기록함, 시계가 뒤로 감)은 건너뛴다.
             let last = match self.handle(Key::Pool(*id), false) {
                 Ok(Some(h)) => h.lock().unwrap().last(Tier::Raw5s),
@@ -509,6 +561,26 @@ impl History {
         }
         self.report(&failures, now);
         failures.count()
+    }
+
+    /// 이 기록의 할당·프로비전을 Raft에서 센다(계획 81). 주인을 모르거나 읽지 못하면 비어 있다.
+    fn allocs(&self) -> Allocs {
+        let Some((me, cluster)) = &self.owner else {
+            return Allocs::default();
+        };
+        match (
+            cluster.list::<VmSpec>(),
+            cluster.list::<VolumeSpec>(),
+            cluster.list::<StoragePoolSpec>(),
+        ) {
+            (Ok((_, vms)), Ok((_, volumes)), Ok((_, pools))) => {
+                count_allocs(*me, &vms, &volumes, &pools)
+            }
+            (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+                tracing::debug!(error = %e, "cannot read allocations for metrics history");
+                Allocs::default()
+            }
+        }
     }
 
     /// 파일 오류를 종류마다 한 줄로 경고한다. 같은 종류는 [`FAILURE_WARN_EVERY_MS`]에 한 번까지이고 그 사이는 debug다.
@@ -1279,7 +1351,7 @@ impl Scanner {
 #[cfg(test)]
 mod tests {
     use orbivisor_types::clock::ManualClock;
-    use orbivisor_types::metrics::DIGEST_POINTS;
+    use orbivisor_types::metrics::{DIGEST_POINTS, NODE_FIELDS};
     use orbivisor_types::node::NodeStatus;
     use orbivisor_types::resource::Resource;
     use orbivisor_types::storage::PoolBackend;
@@ -1692,7 +1764,8 @@ mod tests {
         let h = f.history.handle(Key::Node, true).unwrap().unwrap();
         let mut rrd = h.lock().unwrap();
         assert_eq!(close_until(&rrd, T0), None);
-        rrd.append(T0 + 5_000, &[Some(1.0); 9]).unwrap();
+        rrd.append(T0 + 5_000, &[Some(1.0); NODE_FIELDS.len()])
+            .unwrap();
         assert_eq!(close_until(&rrd, T0 + 60_000), Some(T0 + 60_000));
         assert_eq!(close_until(&rrd, T0 + 86_400_000), Some(T0 + 21_600_000));
     }
@@ -1773,6 +1846,152 @@ mod tests {
         let vm = Resource::new(name, spec);
         cluster.create(&vm).await.unwrap();
         vm.id
+    }
+
+    fn test_vm(name: &str, cores: u32, memory_mib: u32) -> Vm {
+        let spec: VmSpec = serde_json::from_value(serde_json::json!({
+            "cpu": { "cores": cores },
+            "memory_mib": memory_mib,
+            "machine": "q35",
+            "disks": [],
+            "nics": [],
+            "power": "running",
+        }))
+        .unwrap();
+        Resource::new(name, spec)
+    }
+
+    fn test_pool(name: &str, backend: serde_json::Value) -> StoragePool {
+        let spec: StoragePoolSpec =
+            serde_json::from_value(serde_json::json!({ "backend": backend })).unwrap();
+        Resource::new(name, spec)
+    }
+
+    fn test_volume(pool: &str, size: u64, node: Option<Uuid>) -> Volume {
+        let spec: VolumeSpec = serde_json::from_value(
+            serde_json::json!({ "pool": pool, "size_bytes": size, "format": "qcow2" }),
+        )
+        .unwrap();
+        let mut v: Volume = Resource::new("v", spec);
+        v.status.node = node;
+        v
+    }
+
+    /// 계획 81: 노드 할당은 이 노드에 자리 잡은(QEMU가 떠 있는) VM만, 풀 프로비전은 공유 풀이면 모든 볼륨, 로컬 풀이면
+    /// 이 노드의 볼륨만 센다.
+    #[test]
+    fn allocations_follow_the_capacity_rules() {
+        let (me, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut here = test_vm("here", 2, 1024);
+        here.status.phase = orbivisor_types::vm::VmPhase::Running;
+        here.status.node = Some(me);
+        let mut migrating = test_vm("migrating", 1, 512);
+        migrating.status.phase = orbivisor_types::vm::VmPhase::Migrating;
+        migrating.status.node = Some(me);
+        let mut elsewhere = test_vm("elsewhere", 4, 4096);
+        elsewhere.status.phase = orbivisor_types::vm::VmPhase::Running;
+        elsewhere.status.node = Some(other);
+        // 멈춘 VM은 `status.node`가 남아도 세지 않는다.
+        let mut stopped = test_vm("stopped", 8, 8192);
+        stopped.status.node = Some(me);
+        let vms = vec![here.clone(), migrating, elsewhere.clone(), stopped];
+        let shared = test_pool(
+            "nfs",
+            serde_json::json!({ "kind": "nfs", "server": "s", "export": "/e" }),
+        );
+        let local = test_pool(
+            "local",
+            serde_json::json!({ "kind": "dir", "path": "/srv" }),
+        );
+        let volumes = vec![
+            test_volume("nfs", 10 * GIB, Some(other)),
+            test_volume("nfs", 5 * GIB, None),
+            test_volume("local", 3 * GIB, Some(me)),
+            test_volume("local", 7 * GIB, Some(other)),
+        ];
+        let a = count_allocs(me, &vms, &volumes, &[shared.clone(), local.clone()]);
+        assert_eq!(a.node, Some((3, 1536)));
+        assert_eq!(a.vms[&here.id], (2, 1024));
+        assert_eq!(a.vms[&elsewhere.id], (4, 4096));
+        assert_eq!(a.pools[&shared.id], 15 * GIB);
+        assert_eq!(a.pools[&local.id], 3 * GIB);
+        let empty = count_allocs(me, &[], &[], &[]);
+        assert_eq!(empty.node, Some((0, 0)));
+    }
+
+    /// 계획 81: 기록이 분마다 할당 칸(노드·VM)과 프로비전 칸(풀)을 Raft에서 세어 쓴다. 주인을 모르는 기록(시험 `Fx`)은
+    /// 그 칸이 NaN이다.
+    #[tokio::test]
+    async fn allocations_are_recorded_with_every_flush() {
+        let f = Fx::new();
+        let (cluster, NodeId(me)) = single_node(&f.dir.path().join("cluster")).await;
+        let cluster = Arc::new(cluster);
+        let vm = test_vm("web", 2, 2048);
+        cluster.create(&vm).await.unwrap();
+        let status = orbivisor_types::vm::VmStatus {
+            phase: orbivisor_types::vm::VmPhase::Running,
+            node: Some(me),
+            ..Default::default()
+        };
+        cluster
+            .update_status::<VmSpec>(vm.id, &status)
+            .await
+            .unwrap();
+        let pool = test_pool(
+            "nfs",
+            serde_json::json!({ "kind": "nfs", "server": "s", "export": "/e" }),
+        );
+        cluster.create(&pool).await.unwrap();
+        cluster
+            .create(&test_volume("nfs", 3 * GIB, None))
+            .await
+            .unwrap();
+
+        let dir = f.dir.path().join("owned");
+        let history = History::open(Some(dir), f.store.clone(), f.clock.clone())
+            .with_owner(me, cluster.clone());
+        f.push(24, Some((vm.id, 50.0)));
+        f.clock.set(T0 + 121_000);
+        history.flush(&HashMap::from([(pool.id, (10 * GIB, 4 * GIB))]));
+
+        let read = |scope| history.read(&query(scope, T0, T0 + 115_000, 300)).unwrap();
+        let node = read(HistoryScope::Node);
+        assert_eq!(node.columns["vcpus_alloc"].avg, vec![Some(2.0); 24]);
+        assert_eq!(node.columns["mem_alloc"].avg, vec![Some(2048.0); 24]);
+        assert_eq!(node.columns["cpu"].avg, counted(24));
+        let v = read(HistoryScope::Vm { id: vm.id });
+        assert_eq!(v.columns["vcpus_alloc"].avg, vec![Some(2.0); 24]);
+        assert_eq!(v.columns["mem_alloc"].avg, vec![Some(2048.0); 24]);
+        let p = history
+            .read(&query(
+                HistoryScope::Pool { id: pool.id },
+                T0 + 120_000,
+                T0 + 121_000,
+                300,
+            ))
+            .unwrap();
+        assert_eq!(p.columns["pool_prov"].avg[0], Some(3072.0));
+        assert_eq!(p.columns["pool_used"].avg[0], Some(6144.0));
+        // 닫힌 1분 칸에도 있다(예측이 읽는 거친 층의 재료).
+        let day = history
+            .read(&query(
+                HistoryScope::Node,
+                T0 - 7_200_000,
+                T0 + 121_000,
+                300,
+            ))
+            .unwrap();
+        assert_eq!(day.tier, Tier::Min1);
+        assert_eq!(day.columns["vcpus_alloc"].avg[120], Some(2.0));
+
+        // 주인을 모르는 기록은 할당 칸을 모른다.
+        f.history.flush(&HashMap::new());
+        let plain = f
+            .history
+            .read(&query(HistoryScope::Node, T0, T0 + 115_000, 300))
+            .unwrap();
+        assert!(plain.columns["vcpus_alloc"].avg.iter().all(Option::is_none));
+        assert_eq!(plain.columns["cpu"].avg, counted(24));
     }
 
     /// 주인이 다른 노드인 VM 기록은 그 노드가 기록을 알 때 밀어 넘기고 지운다. Raft에 없는 VM·풀의 파일은 두 차례

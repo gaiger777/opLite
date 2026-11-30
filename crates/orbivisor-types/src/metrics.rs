@@ -278,6 +278,12 @@ pub enum MetricField {
     /// 풀 사용량·전체(MiB). `PoolState`의 바이트를 MiB로 줄여 둔다(f32 칸에 맞게).
     PoolUsed,
     PoolTotal,
+    /// 노드·VM 할당 vCPU(계획 81: 노드는 자리 잡은 VM의 합, VM은 이 노드에서 도는 동안 그 VM). 기록 때 Raft에서 센다.
+    VcpusAlloc,
+    /// 노드·VM 할당 메모리(MiB, 핫플러그로 늘린 몫 포함 — `hotplug::allocated_memory_mib`)
+    MemAlloc,
+    /// 풀 프로비전(MiB): 그 풀 볼륨 `size_bytes`의 합(로컬 풀은 이 노드의 볼륨만)
+    PoolProv,
 }
 
 impl MetricField {
@@ -297,6 +303,9 @@ impl MetricField {
             Self::DiskWriteIops => "disk_write_iops",
             Self::PoolUsed => "pool_used",
             Self::PoolTotal => "pool_total",
+            Self::VcpusAlloc => "vcpus_alloc",
+            Self::MemAlloc => "mem_alloc",
+            Self::PoolProv => "pool_prov",
         }
     }
 }
@@ -307,8 +316,9 @@ impl std::fmt::Display for MetricField {
     }
 }
 
-/// 노드 기록의 칸(이 순서가 [`NodeSample::values`]의 순서다)
-pub const NODE_FIELDS: [MetricField; 9] = [
+/// 노드 기록의 칸. 앞 [`NODE_SAMPLE_FIELDS`]개가 [`NodeSample::values`]의 순서이고, 뒤 [`ALLOC_FIELDS`]는 기록 때
+/// Raft에서 센 할당이다(계획 81 — 칸은 뒤에 붙인다: 옛 파일은 `Rrd::open`이 옮긴다).
+pub const NODE_FIELDS: [MetricField; 11] = [
     MetricField::Cpu,
     MetricField::MemUsed,
     MetricField::MemTotal,
@@ -318,10 +328,15 @@ pub const NODE_FIELDS: [MetricField; 9] = [
     MetricField::NetTx,
     MetricField::FsUsed,
     MetricField::FsTotal,
+    MetricField::VcpusAlloc,
+    MetricField::MemAlloc,
 ];
 
-/// VM 기록의 칸(이 순서가 [`VmSample::values`]의 순서다)
-pub const VM_FIELDS: [MetricField; 8] = [
+/// [`NodeSample::values`]가 채우는 노드 칸 수
+pub const NODE_SAMPLE_FIELDS: usize = 9;
+
+/// VM 기록의 칸. 앞 [`VM_SAMPLE_FIELDS`]개가 [`VmSample::values`]의 순서이고, 뒤는 [`ALLOC_FIELDS`]다.
+pub const VM_FIELDS: [MetricField; 10] = [
     MetricField::Cpu,
     MetricField::MemRss,
     MetricField::DiskRead,
@@ -330,10 +345,22 @@ pub const VM_FIELDS: [MetricField; 8] = [
     MetricField::DiskWriteIops,
     MetricField::NetRx,
     MetricField::NetTx,
+    MetricField::VcpusAlloc,
+    MetricField::MemAlloc,
 ];
 
+/// [`VmSample::values`]가 채우는 VM 칸 수
+pub const VM_SAMPLE_FIELDS: usize = 8;
+
+/// 노드·VM 칸 끝의 할당 칸(이 순서가 [`alloc_values`]의 순서다)
+pub const ALLOC_FIELDS: [MetricField; 2] = [MetricField::VcpusAlloc, MetricField::MemAlloc];
+
 /// 풀 기록의 칸(이 순서가 [`pool_values`]의 순서다)
-pub const POOL_FIELDS: [MetricField; 2] = [MetricField::PoolUsed, MetricField::PoolTotal];
+pub const POOL_FIELDS: [MetricField; 3] = [
+    MetricField::PoolUsed,
+    MetricField::PoolTotal,
+    MetricField::PoolProv,
+];
 
 const MIB: f64 = 1024.0 * 1024.0;
 
@@ -418,13 +445,26 @@ impl VmSample {
     }
 }
 
-/// 풀의 [`POOL_FIELDS`] 순서 값(MiB): 쓴 양(`total - available`)과 전체
-pub fn pool_values(total_bytes: u64, available_bytes: u64) -> [Option<f32>; 2] {
+/// 풀의 [`POOL_FIELDS`] 순서 값(MiB): 쓴 양(`total - available`), 전체, 프로비전(볼륨 크기 합 — 모르면 `None`)
+pub fn pool_values(
+    total_bytes: u64,
+    available_bytes: u64,
+    provisioned_bytes: Option<u64>,
+) -> [Option<f32>; 3] {
     let used = total_bytes.saturating_sub(available_bytes);
     [
         Some((used as f64 / MIB) as f32),
         Some((total_bytes as f64 / MIB) as f32),
+        provisioned_bytes.map(|p| (p as f64 / MIB) as f32),
     ]
+}
+
+/// [`ALLOC_FIELDS`] 순서 값: 할당 vCPU와 할당 메모리(MiB). 모르면(Raft를 읽지 못함) 둘 다 `None`이다.
+pub fn alloc_values(alloc: Option<(u32, u64)>) -> [Option<f32>; 2] {
+    match alloc {
+        Some((vcpus, mem_mib)) => [Some(vcpus as f32), Some(mem_mib as f32)],
+        None => [None, None],
+    }
 }
 
 /// 기록 층. 칸 `b = floor(t / step)`(유닉스 기준)라서 모든 노드의 칸 경계가 같다.
@@ -894,6 +934,9 @@ mod tests {
         }
         assert_eq!(MetricField::DiskReadIops.as_str(), "disk_read_iops");
         assert_eq!(MetricField::PoolUsed.as_str(), "pool_used");
+        assert_eq!(MetricField::VcpusAlloc.as_str(), "vcpus_alloc");
+        assert_eq!(MetricField::MemAlloc.as_str(), "mem_alloc");
+        assert_eq!(MetricField::PoolProv.as_str(), "pool_prov");
     }
 
     /// 계획 75: 인터페이스 표본이 없으면 옛 노드 점 JSON 그대로, 있으면 그대로 오가고 기록 칸에는 들지 않는다.
@@ -977,10 +1020,20 @@ mod tests {
         );
         let gib = 1024 * 1024 * 1024;
         assert_eq!(
-            pool_values(10 * gib, 4 * gib),
-            [Some(6.0 * 1024.0), Some(10.0 * 1024.0)]
+            pool_values(10 * gib, 4 * gib, Some(12 * gib)),
+            [Some(6.0 * 1024.0), Some(10.0 * 1024.0), Some(12.0 * 1024.0)]
         );
-        assert_eq!(pool_values(1, 5), [Some(0.0), Some(1.0 / 1048576.0)]);
+        assert_eq!(
+            pool_values(1, 5, None),
+            [Some(0.0), Some(1.0 / 1048576.0), None]
+        );
+        assert_eq!(alloc_values(Some((6, 8192))), [Some(6.0), Some(8192.0)]);
+        assert_eq!(alloc_values(None), [None, None]);
+        // 점이 채우는 칸 뒤에 할당 칸이 붙는다(계획 81).
+        assert_eq!(n.values().len(), NODE_SAMPLE_FIELDS);
+        assert_eq!(v.values().len(), VM_SAMPLE_FIELDS);
+        assert_eq!(NODE_FIELDS[NODE_SAMPLE_FIELDS..], ALLOC_FIELDS);
+        assert_eq!(VM_FIELDS[VM_SAMPLE_FIELDS..], ALLOC_FIELDS);
     }
 
     /// 기록 파일에서 되살린 값은 같은 점이 된다(MiB는 반올림, 모르는 값은 `None`).

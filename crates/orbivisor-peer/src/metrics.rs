@@ -20,7 +20,7 @@ pub struct MetricsReply {
     pub vms: Vec<VmSeries>,
 }
 
-/// 밀어 넘기는 VM 기록 파일 하나의 최대 크기. VM 파일은 336 KiB다(설계 §6).
+/// 밀어 넘기는 VM 기록 파일 하나의 최대 크기. VM 파일은 420 KiB다(계획 60 설계 §6은 336 KiB — 계획 81에서 할당 칸 둘).
 pub const MAX_HISTORY_BYTES: usize = 1 << 20;
 
 /// 기록을 읽거나 받지 못한 이유

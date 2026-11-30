@@ -4,3 +4,5 @@
 # - 앞 판이 풀지 못한다 → data_format.rs의 DATA_FORMAT을 하나 올리고 그 번호로 새 지문
 1 8ee7d807a09f61c7b537d0f3c55e0b55730d24d81a9e64ac67876a7a1ad03f07
 1 d6d06e10d05d59bb92763962acc2b06d201f8695e24614e8aca7f26d5e6fa19a
+# 계획 81: 지표 기록 파일(RRD) 칸 id 15~17 — 앞 판이 파일을 깨진 것으로 본다(지문은 그대로, 손으로 올림)
+2 d6d06e10d05d59bb92763962acc2b06d201f8695e24614e8aca7f26d5e6fa19a

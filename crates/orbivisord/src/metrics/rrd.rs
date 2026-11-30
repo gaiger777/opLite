@@ -99,11 +99,14 @@ fn field_id(f: MetricField) -> u8 {
         MetricField::DiskWriteIops => 12,
         MetricField::PoolUsed => 13,
         MetricField::PoolTotal => 14,
+        MetricField::VcpusAlloc => 15,
+        MetricField::MemAlloc => 16,
+        MetricField::PoolProv => 17,
     }
 }
 
 fn field_from_id(id: u8) -> Option<MetricField> {
-    const ALL: [MetricField; 14] = [
+    const ALL: [MetricField; 17] = [
         MetricField::Cpu,
         MetricField::MemUsed,
         MetricField::MemTotal,
@@ -118,6 +121,9 @@ fn field_from_id(id: u8) -> Option<MetricField> {
         MetricField::DiskWriteIops,
         MetricField::PoolUsed,
         MetricField::PoolTotal,
+        MetricField::VcpusAlloc,
+        MetricField::MemAlloc,
+        MetricField::PoolProv,
     ];
     ALL.into_iter().find(|f| field_id(*f) == id)
 }
@@ -1033,9 +1039,11 @@ mod tests {
 
     #[test]
     fn file_sizes_match_design() {
-        assert_eq!(file_size(VM_FIELDS.len()), 336 * 1024);
-        assert_eq!(file_size(NODE_FIELDS.len()), 376 * 1024);
-        assert_eq!(file_size(POOL_FIELDS.len()), 92 * 1024);
+        // 계획 60은 336·376·92 KiB(VM 8칸·노드 9칸·풀 2칸), 계획 81이 할당·프로비전 칸을 붙였다.
+        assert_eq!(file_size(8), 336 * 1024);
+        assert_eq!(file_size(VM_FIELDS.len()), 420 * 1024);
+        assert_eq!(file_size(NODE_FIELDS.len()), 460 * 1024);
+        assert_eq!(file_size(POOL_FIELDS.len()), 132 * 1024);
         let dir = tempfile::tempdir().unwrap();
         for (kind, path) in [
             (SeriesKind::Node, node_path(dir.path())),
@@ -1556,6 +1564,81 @@ mod tests {
                 .avg,
             2.0
         );
+    }
+
+    /// 계획 81: 계획 80 판의 칸 목록(할당·프로비전 칸 없음)으로 쓴 파일을 이 판이 열면 옮긴다 — 옛 칸은 그대로, 새 칸은
+    /// NaN(과거 할당은 모름), 그 뒤 쓰는 값은 새 칸에도 들어간다.
+    #[test]
+    fn plan80_files_gain_the_allocation_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        for kind in [SeriesKind::Node, SeriesKind::Vm, SeriesKind::Pool] {
+            let path = dir.path().join(format!("{kind:?}.rrd"));
+            let new = kind.fields();
+            let old: Vec<MetricField> = new
+                .iter()
+                .copied()
+                .filter(|f| {
+                    !matches!(
+                        f,
+                        MetricField::VcpusAlloc | MetricField::MemAlloc | MetricField::PoolProv
+                    )
+                })
+                .collect();
+            assert_eq!(
+                old.len() + if kind == SeriesKind::Pool { 1 } else { 2 },
+                new.len()
+            );
+            {
+                let (mut rrd, _) = Rrd::open_fields(&path, kind, &old).unwrap();
+                for k in 0..24 {
+                    rrd.append(T0 + k * 5_000, &vec![Some(3.0); old.len()])
+                        .unwrap();
+                }
+                rrd.close(T0 + 2 * MIN).unwrap();
+                rrd.flush().unwrap();
+            }
+            let (mut rrd, opened) = Rrd::open(&path, kind).unwrap();
+            assert_eq!(opened, Opened::Migrated { from: old.clone() });
+            assert_eq!(rrd.fields(), new);
+            let r = rrd.read(Tier::Min1, T0, T0).unwrap();
+            for f in new {
+                let a = r.column(*f).unwrap()[0];
+                if old.contains(f) {
+                    assert_eq!(a, Agg::single(3.0), "{kind:?} {f}");
+                } else {
+                    assert!(a.is_unknown(), "{kind:?} {f}");
+                }
+            }
+            for k in 24..36 {
+                rrd.append(T0 + k * 5_000, &vec![Some(5.0); new.len()])
+                    .unwrap();
+            }
+            rrd.close(T0 + 3 * MIN).unwrap();
+            rrd.flush().unwrap();
+            let last = *new.last().unwrap();
+            assert_eq!(
+                rrd.read(Tier::Min1, T0 + 2 * MIN, T0 + 2 * MIN)
+                    .unwrap()
+                    .column(last)
+                    .unwrap()[0],
+                Agg::single(5.0),
+                "{kind:?}"
+            );
+            drop(rrd);
+            assert_eq!(Rrd::open(&path, kind).unwrap().1, Opened::Existing);
+        }
+    }
+
+    /// 모르는 칸 id가 든 머리는 깨진 것으로 본다. 그래서 계획 80 판은 계획 81 판의 파일(칸 id 15~17)을 읽지 못하고
+    /// 옆으로 옮긴다 — 데이터 형식 번호(`data_format::DATA_FORMAT`)를 2로 올려 되돌리기를 막은 까닭이다.
+    #[test]
+    fn an_unknown_field_id_is_invalid() {
+        let mut b = Header::new(SeriesKind::Vm, &VM_FIELDS).encode();
+        assert!(matches!(decode(&b), Copy::Valid(_)));
+        b[FIELDS_AT + 1] = 200;
+        let sum = Sha256::digest(&b[..HEADER_COPY_BYTES - SUM_BYTES]);
+        b[HEADER_COPY_BYTES - SUM_BYTES..].copy_from_slice(&sum[..SUM_BYTES]);
+        assert_eq!(decode(&b), Copy::Invalid);
     }
 
     #[test]
