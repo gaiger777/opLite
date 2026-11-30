@@ -1,0 +1,208 @@
+{
+  "migrations": {
+    "wizard": {
+      "title": "New migration",
+      "hint": "Move VMs from another platform or from files into this cluster. What each source can do is shown on the right.",
+      "steps": "Steps",
+      "back": "Back",
+      "nextTo": "Next: {{step}}"
+    },
+    "step": {
+      "source": "Source",
+      "connect": "Connection",
+      "upload": "Upload file",
+      "vms": "Choose VMs",
+      "target": "Target mapping",
+      "spec": "VM settings",
+      "method": "Mode & schedule",
+      "confirm": "Confirm"
+    },
+    "group": {
+      "platform": "Virtualization platforms",
+      "file": "Files",
+      "orbivisor": "Orbivisor"
+    },
+    "badge": {
+      "warm": "Warm copy",
+      "many": "Many VMs",
+      "revert": "Revert",
+      "soon": "Coming soon",
+      "cold": "Cold import",
+      "upload": "Upload",
+      "replication": "Replication",
+      "nearZero": "Near-zero downtime"
+    },
+    "source": {
+      "vmware": {
+        "name": "VMware vCenter · ESXi",
+        "description": "Copies vSphere VMs while they run and stops them only briefly at cutover.",
+        "sub": "Supports vSphere 7, 8 and 9.",
+        "can": [
+          "Copies disks ahead while the VM keeps running (warm migration)",
+          "Moves many VMs in one plan with a scheduled cutover time",
+          "Maps networks and datastores to this cluster's networks and pools",
+          "Checks each VM before moving it (drivers, firmware, disk format)",
+          "Reverts to the source if something is wrong after cutover"
+        ]
+      },
+      "proxmox": {
+        "name": "Proxmox VE",
+        "description": "Imports VMs and disks of a PVE cluster through its API.",
+        "sub": "Not available yet.",
+        "can": []
+      },
+      "hyperv": {
+        "name": "Microsoft Hyper-V",
+        "description": "Imports VHDX disks and settings.",
+        "sub": "Not available yet.",
+        "can": []
+      },
+      "ova": {
+        "name": "OVA · OVF",
+        "description": "Upload an appliance file to make a VM from it.",
+        "sub": "OVA packages from VMware, VirtualBox and appliance vendors.",
+        "can": [
+          "Reads the OVF descriptor: CPUs, memory, disks and networks",
+          "Maps the appliance networks to this cluster's networks",
+          "Converts the VMDK disks into a pool of your choice"
+        ]
+      },
+      "disk": {
+        "name": "Disk image",
+        "description": "Make a VM from one qcow2, vmdk or raw disk.",
+        "sub": "qcow2, vmdk and raw images (resumable upload).",
+        "can": [
+          "Uploads the image into a pool and converts it when needed",
+          "Fills in VM settings you can change (vCPUs, memory, network)",
+          "Attaches the disk as the boot disk of the new VM"
+        ]
+      },
+      "esxi": {
+        "name": "ESXi datastore files",
+        "description": "Copies a powered-off VM from one ESXi host without vCenter.",
+        "sub": "Reads the .vmx and disks straight from a datastore.",
+        "can": [
+          "Browses the datastores of a single ESXi host",
+          "Copies a powered-off VM with its disks and settings",
+          "Maps networks and pools on the import screen before running it"
+        ]
+      },
+      "orbivisor": {
+        "name": "Another Orbivisor cluster",
+        "description": "Replicates VMs from a connected remote cluster, then starts them here.",
+        "sub": "Uses remote replication and a recovery plan's planned migration.",
+        "can": [
+          "Picks VMs of a connected remote cluster",
+          "Copies them here with remote replication (backup copies)",
+          "Cuts over with a planned migration: the source stops, the copy starts here"
+        ]
+      }
+    },
+    "soon": "{{name}} is coming in a later release. For now, export the VM disks and use Disk image or OVA · OVF.",
+    "noPermission": "You lack the permission for this source ({{what}}).",
+    "summary": {
+      "chosen": "Chosen source",
+      "saved": "Saved connections",
+      "none": "No saved connections yet.",
+      "newConnection": "New connection",
+      "state": {
+        "ok": "Connected",
+        "error": "Failed",
+        "unknown": "Not checked"
+      }
+    },
+    "list": {
+      "new": "New migration",
+      "intro": "Migrations and imports from every source: VMware plans, OVA and ESXi imports. Open one to follow its VMs; start a new one by choosing a source.",
+      "empty": "No VMs migrated yet",
+      "emptyHint": "Bring VMs in from VMware, OVA files, disk images or another cluster.",
+      "filter": "Show",
+      "filters": {
+        "all": "All",
+        "vmware": "VMware",
+        "import": "OVA & ESXi imports"
+      },
+      "source": "Source",
+      "vms": "VMs",
+      "created": "Created",
+      "noneHere": "Nothing of this kind."
+    },
+    "ova": {
+      "next": "After the upload, open the import from the notification to map networks and pools and run it."
+    },
+    "disk": {
+      "upload": {
+        "title": "Upload file",
+        "description": "Upload a disk image into a pool, or pick one you uploaded before. It must not be attached to a VM."
+      },
+      "spec": {
+        "title": "VM settings",
+        "description": "The new VM boots from this disk. The values are defaults you can change."
+      },
+      "confirm": {
+        "title": "Confirm",
+        "description": "Check the settings and create the VM."
+      },
+      "create": "Create VM",
+      "uploadButton": "Upload a disk image",
+      "formats": "qcow2, vmdk or raw",
+      "volume": "Disk",
+      "volumeHint": "Volumes that no VM uses. A volume still importing becomes choosable when it is ready.",
+      "pick": "Choose a disk",
+      "volumeOption": "{{name}} ({{pool}}, {{size}})",
+      "importing": "{{name}} (importing…)",
+      "vcpus": "vCPUs",
+      "memory": "Memory (MiB)",
+      "network": "Network",
+      "userNetwork": "user (NAT, no bridge)",
+      "firmware": "Firmware",
+      "firmwareHint": "Most images from other platforms boot with BIOS; choose UEFI for UEFI-installed guests.",
+      "bus": "Disk bus",
+      "busHint": "SATA for guests without virtio drivers (e.g. Windows before drivers).",
+      "start": "Start the VM after creating it",
+      "created": "Created VM {{name}}.",
+      "errors": {
+        "volume": "Choose a ready disk.",
+        "vmExists": "A VM with this name already exists."
+      }
+    },
+    "remote": {
+      "connect": {
+        "title": "Connection",
+        "description": "Choose the remote cluster to migrate from."
+      },
+      "vms": {
+        "title": "Choose VMs",
+        "description": "VMs of the remote cluster to bring here."
+      },
+      "target": {
+        "title": "Target mapping",
+        "description": "Where the copies go in this cluster."
+      },
+      "confirm": {
+        "title": "Confirm",
+        "description": "Creates a recovery plan for these VMs. Replication and the cutover (planned migration) run from the plan screen."
+      },
+      "create": "Create recovery plan",
+      "none": "No remote clusters are connected.",
+      "pick": "Remote cluster",
+      "vmsOf": "VMs on {{remote}}",
+      "loading": "Reading the remote VMs…",
+      "noVms": "The remote cluster has no VMs you can see.",
+      "planName": "Plan name",
+      "planNameHint": "Name of the recovery plan that does the migration.",
+      "pool": "Pool",
+      "poolHint": "Pool in this cluster for the VM disks.",
+      "pickPool": "Choose a pool",
+      "from": "From",
+      "vmsLabel": "VMs",
+      "created": "Created recovery plan {{name}}. Run its planned migration when the copies are ready.",
+      "after": "Next, on the plan screen: make sure each VM has a recent copy here, then run a planned migration — the source VMs stop and the copies start here.",
+      "errors": {
+        "remote": "Choose a remote cluster.",
+        "vms": "Choose at least one VM.",
+        "pool": "Choose a pool."
+      }
+    }
+  }
+}

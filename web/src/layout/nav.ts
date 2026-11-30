@@ -210,26 +210,21 @@ export const GROUPS: NavGroup[] = [
     id: "migrate",
     key: "nav.group.migrate",
     items: [
-      // VMware는 원본 선택지 하나다(계획 80 §5). 합친 목록 `/migrations`·마법사(계획 80-7) 전까지는 지금 화면들이 이
-      // 항목의 화면 안 탭이다.
+      // VMware는 원본 선택지 하나다(계획 80 §5): 모든 원본의 합친 목록 `/migrations`, 새 이전 마법사 `/migrations/-new`(원본
+      // 카드), 원본 연결 `/migrations/sources`. 원본마다의 상세(`/vmware-migrations/<이름>`, `/imports/<이름>`)도 이 항목이다.
       {
         id: "migrate",
         key: "nav.menu.migrate",
         pages: [
-          { to: "/imports", key: "nav.imports", keywords: "nav.importsKeywords" },
+          { to: "/migrations", key: "nav.menu.migrate", keywords: "nav.migrationsKeywords" },
           {
-            to: "/vmware-migrations",
-            key: "nav.vmwareMigrations",
-            kind: "vmware-migration",
-            keywords: "nav.vmwareMigrationsKeywords",
-          },
-          {
-            to: "/vmware-sources",
-            key: "nav.vmwareSources",
+            to: "/migrations/sources",
+            key: "nav.migrationSources",
             kind: "vmware-source",
             keywords: "nav.vmwareSourcesKeywords",
           },
         ],
+        match: ["/vmware-migrations", "/imports"],
       },
       one("exports", "nav.vmExports", { to: "/vm-exports", keywords: "nav.vmExportsKeywords" }),
     ],
@@ -327,6 +322,11 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/settings/remotes", to: "/remotes/-manage" },
   // 계획 71 빌더 보기는 계획 77-5에서 VM 만들기 한 화면이 되었다.
   { from: "/vms/-new/builder", to: "/vms/-new" },
+  // VMware 전용 화면·가져오기 목록은 이전·가져오기 하나가 되었다(계획 80-7). 목록은 그 원본으로 거른다.
+  { from: "/imports", to: "/migrations?source=import" },
+  { from: "/vmware-migrations", to: "/migrations?source=vmware" },
+  { from: "/vmware-migrations/-new", to: "/migrations/-new?source=vmware" },
+  { from: "/vmware-sources", to: "/migrations/sources" },
 ];
 
 /** 옛 주소가 지금 권한으로 갈 곳 */
@@ -486,7 +486,8 @@ export function crumbsOf(
   const tabbed = hit.item.pages.length > 1;
   const here = hit.folder
     ? t(hit.item.folder!.key)
-    : tabbed && hit.page
+    : // 항목과 이름이 같은 첫 탭(이전·가져오기)은 한 번만
+      tabbed && hit.page && hit.page.key !== hit.item.key
       ? t(hit.page.key)
       : undefined;
   const item = { label: itemLabel, to: itemHome(hit.item, gate) };

@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { cn } from "cn";
-import { RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronRight, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -11,7 +10,6 @@ import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { InfoButton } from "@/components/InfoButton";
-import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -26,6 +24,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { folderPath, folderTree } from "@/folders/folders";
+import type { FlowProps } from "@/migrate/flow";
+import { WizardActions } from "@/migrate/WizardSteps";
 import {
   fetchInventory,
   inventoryKey,
@@ -95,11 +95,11 @@ function Check({
 }
 
 /**
- * 새 VMware 이전 계획(계획 72 §13): ① 원본·이름·방식 ② 인벤토리 나무 + 표에서 VM 고르기 ③ 매핑(고른 VM이 쓰는 네트워크·
- * 데이터스토어만, 폴더·노드·장치·드라이버 ISO) ④ 한도·동기화·전환 정책 ⑤ 미리 확인(초안을 만들어 VM마다 칩 — 막힌 VM은
- * 빼고 시작). 늦게 읽는 조각이다.
+ * 새 이전 마법사(계획 80 §5)의 VMware 원본 단계들(계획 72 §13): ① 연결·이름 ② 인벤토리 나무 + 표에서 VM 고르기 ③ 대상
+ * 맞추기(고른 VM이 쓰는 네트워크·데이터스토어만, 폴더·노드·장치·드라이버 ISO) ④ 방식(켠 채·끈 채)·한도·동기화·전환 일정
+ * ⑤ 미리 확인(초안을 만들어 VM마다 칩 — 막힌 VM은 빼고 시작). 마법사의 원본 단계 다음이라 단계 번호는 하나씩 밀린다.
  */
-export function MigrationWizard() {
+export function VmwareFlow({ onBack, onStep }: FlowProps) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const navigate = useNavigate();
@@ -136,6 +136,7 @@ export function MigrationWizard() {
     .map((v) => v.name)
     .sort();
   const index = WIZARD_STEPS.indexOf(step);
+  useEffect(() => onStep(index + 1), [index, onStep]);
   const taken = (migrations.data ?? []).map((m) => m.name).filter((n) => n !== draft?.name);
 
   function go(next: WizardStep) {
@@ -280,25 +281,6 @@ export function MigrationWizard() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        title={t("vmware.wizard.title")}
-        description={t("vmware.wizard.hint")}
-        help="vmwareMigrations"
-      />
-      <ol aria-label={t("vmware.wizard.steps")} className="flex flex-wrap gap-2 text-sm">
-        {WIZARD_STEPS.map((s, i) => (
-          <li
-            key={s}
-            aria-current={s === step ? "step" : undefined}
-            className={cn(
-              "rounded-md border px-2 py-1",
-              s === step ? "border-brand font-medium" : "text-muted-foreground",
-            )}
-          >
-            {i + 1}. {t(`vmware.wizard.step.${s}`)}
-          </li>
-        ))}
-      </ol>
       <section aria-labelledby="vmware-wizard-step" className="flex min-w-0 flex-col gap-4">
         <h2 id="vmware-wizard-step" className="text-lg font-medium">
           {t(`vmware.wizard.step.${step}`)}
@@ -354,35 +336,11 @@ export function MigrationWizard() {
             {sources.isSuccess && sources.data.length === 0 && (
               <p className="text-sm text-muted-foreground">
                 {t("vmware.wizard.noSources")}{" "}
-                <Link to="/vmware-sources" className="underline underline-offset-4">
-                  {t("nav.vmwareSources")}
+                <Link to="/migrations/sources" className="underline underline-offset-4">
+                  {t("nav.migrationSources")}
                 </Link>
               </p>
             )}
-            <fieldset className="flex flex-col gap-2">
-              <legend className="mb-1 flex items-center gap-1 text-sm font-medium">
-                {t("vmware.migration.mode")}
-                <InfoButton topic="vmwareMigrations.mode" label={t("vmware.migration.mode")} />
-              </legend>
-              {(["warm", "cold"] as const).map((mode) => (
-                <label key={mode} className="flex items-start gap-2 text-sm">
-                  <input
-                    type="radio"
-                    name="vmware-wizard-mode"
-                    className="mt-1"
-                    checked={form.mode === mode}
-                    disabled={draft !== null}
-                    onChange={() => set({ mode })}
-                  />
-                  <span>
-                    <span className="font-medium">{t(`vmware.mode.${mode}`)}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {t(`vmware.mode.${mode}Hint`)}
-                    </span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
             {draft && (
               <p className="text-xs text-muted-foreground">
                 {t("vmware.wizard.draftLocked", { name: draft.name })}
@@ -735,6 +693,30 @@ export function MigrationWizard() {
 
         {step === "policy" && (
           <div className="flex max-w-3xl flex-col gap-6">
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1 flex items-center gap-1 text-sm font-medium">
+                {t("vmware.migration.mode")}
+                <InfoButton topic="vmwareMigrations.mode" label={t("vmware.migration.mode")} />
+              </legend>
+              {(["warm", "cold"] as const).map((mode) => (
+                <label key={mode} className="flex items-start gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="vmware-wizard-mode"
+                    className="mt-1"
+                    checked={form.mode === mode}
+                    disabled={draft !== null}
+                    onChange={() => set({ mode })}
+                  />
+                  <span>
+                    <span className="font-medium">{t(`vmware.mode.${mode}`)}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {t(`vmware.mode.${mode}Hint`)}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
             <div className="grid gap-4 sm:grid-cols-2">
               {(
                 [
@@ -837,26 +819,29 @@ export function MigrationWizard() {
         )}
       </section>
 
-      <div className="flex flex-wrap gap-2 border-t pt-4">
-        {index > 0 && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={() => go(WIZARD_STEPS[index - 1]!)}
-          >
-            {t("vmware.back")}
+      <WizardActions>
+        {draft && (
+          <Button type="button" variant="ghost" asChild>
+            <Link to={`/vmware-migrations/${encodeURIComponent(draft.name)}`}>
+              {t("vmware.wizard.keepDraft")}
+            </Link>
           </Button>
         )}
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={() => (index > 0 ? go(WIZARD_STEPS[index - 1]!) : onBack())}
+        >
+          {t("vmware.back")}
+        </Button>
         {step !== "check" ? (
           <Button type="button" onClick={next}>
-            {t("vmware.next")}
+            {t("vmware.nextTo", { step: t(`vmware.wizard.step.${WIZARD_STEPS[index + 1]}`) })}
+            <ChevronRight />
           </Button>
         ) : (
           <>
-            <Button type="button" disabled={busy || startable === 0} onClick={() => void start()}>
-              {t("vmware.wizard.start", { count: startable })}
-            </Button>
             <Button
               type="button"
               variant="outline"
@@ -866,16 +851,12 @@ export function MigrationWizard() {
               <RefreshCw />
               {t("vmware.wizard.recheck")}
             </Button>
-            {draft && (
-              <Button type="button" variant="ghost" asChild>
-                <Link to={`/vmware-migrations/${encodeURIComponent(draft.name)}`}>
-                  {t("vmware.wizard.keepDraft")}
-                </Link>
-              </Button>
-            )}
+            <Button type="button" disabled={busy || startable === 0} onClick={() => void start()}>
+              {t("vmware.wizard.start", { count: startable })}
+            </Button>
           </>
         )}
-      </div>
+      </WizardActions>
     </div>
   );
 }

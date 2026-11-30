@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
@@ -28,11 +28,16 @@ import {
   type ConnectionForm,
 } from "@/imports/imports";
 import { formatMib } from "@/lib/format";
+import type { FlowProps } from "@/migrate/flow";
+import { StepForm } from "@/migrate/WizardSteps";
 
 type EsxiVm = components["schemas"]["EsxiVm"];
 
 /** 연결 → (처음 보는 인증서면) 지문 확인 → VM 고르기 → 이름 */
 type Step = "connect" | "trust" | "choose" | "name";
+
+/** 새 이전 마법사의 단계 번호(원본 표 `esxi`: 원본 · 연결 · VM 고르기 · 확인) */
+const WIZARD_INDEX: Record<Step, number> = { connect: 1, trust: 1, choose: 2, name: 3 };
 
 /** 잠긴 VM 라디오가 설명으로 가리키는 요소 */
 const LOCKED_ID = "esxi-vm-locked";
@@ -66,9 +71,10 @@ function offeredFingerprint(error: unknown): string | undefined {
 
 /**
  * ESXi·vCenter에 연결해 VM을 고르고 가져오기를 만든다. 비밀번호는 이 컴포넌트의 상태에만 있고 요청
- * 본문으로만 보낸다(서버는 자격 증명을 접속한 노드의 메모리에만 둔다).
+ * 본문으로만 보낸다(서버는 자격 증명을 접속한 노드의 메모리에만 둔다). 새 이전 마법사(계획 80 §5)는 `flow`를 주어
+ * 대화상자 대신 화면 안 단계로 그린다(만든 가져오기 화면에서 대상 맞추기·실행이 이어진다).
  */
-export function EsxiImportDialog({ onClose }: { onClose(): void }) {
+export function EsxiImportDialog({ onClose, flow }: { onClose(): void; flow?: FlowProps }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const imports = useList("vm-import");
@@ -96,6 +102,8 @@ export function EsxiImportDialog({ onClose }: { onClose(): void }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (patch: Partial<ConnectionForm>) => setForm((f) => ({ ...f, ...patch }));
   const row = rows.find((r) => r.key === chosen);
+  const onStep = flow?.onStep;
+  useEffect(() => onStep?.(WIZARD_INDEX[step]), [step, onStep]);
 
   /** 연결 단계로 돌아간다. 읽은 목록과 고른 VM은 버린다. */
   function backToConnect() {
@@ -104,6 +112,22 @@ export function EsxiImportDialog({ onClose }: { onClose(): void }) {
     setFingerprint("");
     setErrors({});
     setStep("connect");
+  }
+
+  function backToChoose() {
+    setErrors({});
+    setStep("choose");
+  }
+
+  /** 마법사 아래 "뒤로": 앞 단계로, 연결 단계에서는 원본 고르기로 */
+  function back() {
+    if (step === "connect") {
+      flow?.onBack();
+    } else if (step === "name") {
+      backToChoose();
+    } else {
+      backToConnect();
+    }
   }
 
   async function browse(trust?: string) {
@@ -205,14 +229,15 @@ export function EsxiImportDialog({ onClose }: { onClose(): void }) {
     name: t("common.create"),
   }[step];
 
-  return (
-    <FormDialog
-      title={t("imports.esxiTitle")}
-      description={t("imports.esxiDescription", { node: here })}
-      submitLabel={submitLabel}
-      onClose={onClose}
-      onSubmit={submit}
-    >
+  const shell = {
+    title: t("imports.esxiTitle"),
+    description: t("imports.esxiDescription", { node: here }),
+    submitLabel,
+    onClose,
+    onSubmit: submit,
+  };
+  const body = (
+    <>
       {cluster.isError && (
         <p role="alert" className="text-sm text-destructive">
           {t("uploads.noNode", { error: errorMessage(t, cluster.error) })}
@@ -305,9 +330,11 @@ export function EsxiImportDialog({ onClose }: { onClose(): void }) {
           <p>{t("imports.untrusted", { host: form.host.trim() })}</p>
           <p className="text-muted-foreground">{t("imports.fingerprint")}</p>
           <code className="rounded bg-muted p-2 font-mono text-xs break-all">{offered}</code>
-          <Button type="button" variant="outline" className="self-start" onClick={backToConnect}>
-            {t("imports.back")}
-          </Button>
+          {!flow && (
+            <Button type="button" variant="outline" className="self-start" onClick={backToConnect}>
+              {t("imports.back")}
+            </Button>
+          )}
         </div>
       )}
       {step === "choose" && (
@@ -388,9 +415,11 @@ export function EsxiImportDialog({ onClose }: { onClose(): void }) {
               {t(errors.vm)}
             </p>
           )}
-          <Button type="button" variant="outline" className="self-start" onClick={backToConnect}>
-            {t("imports.back")}
-          </Button>
+          {!flow && (
+            <Button type="button" variant="outline" className="self-start" onClick={backToConnect}>
+              {t("imports.back")}
+            </Button>
+          )}
         </div>
       )}
       {step === "name" && row && (
@@ -414,19 +443,20 @@ export function EsxiImportDialog({ onClose }: { onClose(): void }) {
               />
             )}
           </Field>
-          <Button
-            type="button"
-            variant="outline"
-            className="self-start"
-            onClick={() => {
-              setErrors({});
-              setStep("choose");
-            }}
-          >
-            {t("imports.back")}
-          </Button>
+          {!flow && (
+            <Button type="button" variant="outline" className="self-start" onClick={backToChoose}>
+              {t("imports.back")}
+            </Button>
+          )}
         </>
       )}
-    </FormDialog>
+    </>
+  );
+  return flow ? (
+    <StepForm {...shell} onBack={back}>
+      {body}
+    </StepForm>
+  ) : (
+    <FormDialog {...shell}>{body}</FormDialog>
   );
 }

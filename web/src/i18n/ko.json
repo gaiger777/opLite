@@ -201,7 +201,6 @@
   },
   "nav": {
     "vms": "가상 머신",
-    "imports": "가져오기",
     "volumes": "볼륨",
     "pools": "스토리지 풀",
     "backups": "백업",
@@ -260,11 +259,10 @@
     "backupStores": "백업 저장소",
     "clusterMap": "맵",
     "clusterMapKeywords": "인프라 맵, 인프라 지도, 지도, 맵, 그림, 시각화, 클러스터 보기, 3d, map",
-    "vmwareMigrations": "VMware 이전",
-    "vmwareSources": "VMware 원본",
+    "migrationSources": "원본 연결",
     "vmExports": "내보내기",
-    "vmwareMigrationsKeywords": "vmware, vcenter, esxi, 이전, VMware 이전(켠 채 복사), 마이그레이션, 따뜻한, 전환",
-    "vmwareSourcesKeywords": "vmware, vcenter, esxi, 연결",
+    "migrationsKeywords": "이전, 가져오기, 마이그레이션, vmware, vcenter, esxi, VMware 이전, VMware 이전(켠 채 복사), 따뜻한, 전환, 가져오기(OVA·ESXi), ova, ovf, 디스크 이미지, qcow2, vmdk, proxmox, hyper-v, 원격 클러스터, import",
+    "vmwareSourcesKeywords": "vmware, vcenter, esxi, 연결, VMware 원본, 원본",
     "vmExportsKeywords": "내보내기, export, ova, ovf, vmdk",
     "history": "변경 기록",
     "historyKeywords": "변경 기록, 설정 기록, 이력, history, 바뀜, revision, 되돌리기, 드리프트, drift",
@@ -348,7 +346,6 @@
     "changed": "메뉴가 바뀌었습니다",
     "changedDetail": "할 일별 묶음으로 정리했고, 관리(설정·사용자·권한·감사 로그·구독)는 사이드바 아래에 늘 보입니다. 찾기(⌘K)는 옛 이름으로도 찾습니다.",
     "tasksKeywords": "작업 기록, 작업, task, 활동",
-    "importsKeywords": "가져오기, 가져오기(OVA·ESXi), ova, ovf, esxi, import",
     "topologyKeywords": "토폴로지, 토폴로지 그림, 그림, 네트워크 토폴로지, 구성도, 다이어그램, topology"
   },
   "header": {
@@ -1400,8 +1397,6 @@
     "copyKeepHint": "복사 저장소 안 사본의 보존입니다. 모두 비우면 작업의 보존을 씁니다."
   },
   "imports": {
-    "empty": "가져오기가 없습니다.",
-    "upload": "OVA 올리기",
     "uploadTitle": "OVA 올리기",
     "uploadDescription": "파일은 지금 접속한 노드({{node}})로 올라가고 가져오기를 마치거나 지울 때까지 그 노드에 남습니다. 가져오기도 그 노드에서 돕니다.",
     "file": "OVA 파일",
@@ -1409,7 +1404,6 @@
     "review": "확인",
     "noResponse": "{{name}}: 서버 응답이 없습니다. 가져오기 목록에서 결과를 확인하세요.",
     "sourceVm": "원본 VM",
-    "vm": "VM",
     "vmGone": "삭제한 VM",
     "phase": {
       "ready": "준비됨",
@@ -1471,7 +1465,6 @@
       "datacenter": "데이터센터를 입력하세요.",
       "vm": "VM을 고르세요."
     },
-    "esxi": "ESXi에서 가져오기",
     "esxiTitle": "ESXi에서 가져오기",
     "esxiDescription": "지금 접속한 노드({{node}})가 VMware에 연결하고 가져오기도 그 노드에서 합니다. 비밀번호는 그 노드의 메모리에만 두므로, 그 노드가 다시 시작하면 가져오기를 다시 만들어야 합니다.",
     "host": "호스트",
@@ -5874,8 +5867,6 @@
       "sourceFormat": "올리는 파일의 형식입니다. VMware 디스크는 vmdk, 클라우드 이미지는 대개 qcow2입니다."
     },
     "imports": {
-      "intro": "VMware에서 쓰던 VM을 OVA 파일로 올리거나 ESXi·vCenter에서 바로 끌어와 Orbivisor VM으로 만듭니다. 제안한 설정을 확인한 뒤 실행하면 꺼진 VM이 생깁니다.",
-      "empty": "VMware VM을 옮겨 오려면 OVA 파일을 올리거나 ESXi에 연결하세요.",
       "ovaFile": "VMware에서 내보낸 .ova 파일입니다. 지금 접속한 노드로 올라갑니다.",
       "ovaName": "이 가져오기를 부를 이름입니다. 파일을 고르면 파일 이름으로 채웁니다.",
       "vmName": "가져와서 만들 VM의 이름입니다. 다른 VM과 겹치면 안 됩니다.",

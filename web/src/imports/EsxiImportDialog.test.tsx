@@ -1,10 +1,11 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { useState } from "react";
 
-import { ImportsPage } from "@/imports/ImportsPage";
+import { EsxiImportDialog } from "@/imports/EsxiImportDialog";
 import { esxiImport, FINGERPRINT, NODE, vmImport } from "@/test/fixtures";
-import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 const PASSWORD = "s3cret-Pa55";
@@ -99,6 +100,19 @@ function mockEsxi(create?: () => Response) {
   return requests;
 }
 
+/** 대화상자를 여는 단추(새 이전 마법사의 화면 안 단계는 `migrate/NewMigrationPage.test.tsx`가 본다) */
+function Opener() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Import from ESXi
+      </button>
+      {open && <EsxiImportDialog onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 async function openDialog() {
   await userEvent.click(await screen.findByRole("button", { name: "Import from ESXi" }));
   return screen.findByRole("dialog", { name: "Import from ESXi" });
@@ -121,7 +135,7 @@ async function connectAndTrust(dialog: HTMLElement) {
 it("connects, confirms the fingerprint, picks a VM and creates the import", async () => {
   mockLists({ "vm-import": [vmImport("db", 1)], node: [NODE] });
   const requests = mockEsxi();
-  const { router } = renderPage(<ImportsPage />, { path: "/imports" });
+  const { router } = renderPage(<Opener />, { path: "/imports" });
   const dialog = await openDialog();
   expect(await within(dialog).findByText(/connected to \(node-a\)/)).toBeInTheDocument();
   // 기본값이 채워져 있다.
@@ -216,7 +230,7 @@ it("connects, confirms the fingerprint, picks a VM and creates the import", asyn
 it("goes back to the VM list from the name step and keeps an edited name", async () => {
   mockLists({ "vm-import": [], node: [NODE] });
   mockEsxi();
-  renderPage(<ImportsPage />, { path: "/imports" });
+  renderPage(<Opener />, { path: "/imports" });
   const dialog = await openDialog();
   await connectAndTrust(dialog);
   await userEvent.click(within(dialog).getByRole("radio", { name: "db (datastore2)" }));
@@ -239,7 +253,7 @@ it("goes back to the VM list from the name step and keeps an edited name", async
 it("goes back to the connection step from the fingerprint without trusting it", async () => {
   mockLists({ "vm-import": [], node: [NODE] });
   const requests = mockEsxi();
-  renderPage(<ImportsPage />, { path: "/imports" });
+  renderPage(<Opener />, { path: "/imports" });
   const dialog = await openDialog();
   await connect(dialog);
   expect(await within(dialog).findByText(FINGERPRINT)).toBeInTheDocument();
@@ -258,7 +272,7 @@ it("goes back to the connection step from the fingerprint without trusting it", 
 it("returns to the connection step on an auth error and reuses the trusted fingerprint", async () => {
   mockLists({ "vm-import": [], node: [NODE] });
   const requests = mockEsxi();
-  renderPage(<ImportsPage />, { path: "/imports" });
+  renderPage(<Opener />, { path: "/imports" });
   const dialog = await openDialog();
   // 처음엔 지문이 없어 untrusted → 믿으면 비밀번호가 틀려 esxi_auth → 연결 단계에 이유를 보인다.
   await connect(dialog, "wrong");
@@ -306,7 +320,7 @@ it("reconnects when the certificate changes before the import is created", async
       { status: 409 },
     ),
   );
-  renderPage(<ImportsPage />, { path: "/imports" });
+  renderPage(<Opener />, { path: "/imports" });
   const dialog = await openDialog();
   await connectAndTrust(dialog);
   await userEvent.click(within(dialog).getByRole("radio", { name: "db (datastore2)" }));
@@ -330,7 +344,7 @@ it("shows a taken name on the name field", async () => {
       { status: 409 },
     ),
   );
-  renderPage(<ImportsPage />, { path: "/imports" });
+  renderPage(<Opener />, { path: "/imports" });
   const dialog = await openDialog();
   await connectAndTrust(dialog);
   await userEvent.click(within(dialog).getByRole("radio", { name: "db (datastore2)" }));
@@ -386,7 +400,7 @@ it("says why the connection failed", async () => {
       );
     }),
   );
-  renderPage(<ImportsPage />, { path: "/imports" });
+  renderPage(<Opener />, { path: "/imports" });
   const dialog = await openDialog();
   await connect(dialog);
   for (const f of failures) {
@@ -397,27 +411,4 @@ it("says why the connection failed", async () => {
     // 연결 칸은 그대로 남아 고쳐서 다시 연결할 수 있다.
     expect(within(dialog).getByLabelText("Password")).toHaveValue(PASSWORD);
   }
-});
-
-it("hides the ESXi import from viewers", async () => {
-  mockLists({ "vm-import": [vmImport("web01", 1)] });
-  renderPage(<ImportsPage />, { as: { ...ADMIN, role: "viewer" } });
-  expect(await screen.findByText("web01")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Import from ESXi" })).not.toBeInTheDocument();
-});
-
-it("shows the ESXi source and explains lost credentials", async () => {
-  const lost = esxiImport("web01", 1, {
-    phase: "failed",
-    error:
-      "the ESXi credentials are no longer on this node (opld restarted or the request was interrupted); create the import again",
-  });
-  mockLists({ "vm-import": [lost], node: [NODE] });
-  renderPage(<ImportsPage />);
-  const table = await screen.findByRole("table", { name: "Imports" });
-  const row = (await within(table).findByText("web01")).closest("tr")!;
-  expect(row).toHaveTextContent("Web 01esxi1.lab / datastore1 / web01/web01.vmx");
-  expect(row).toHaveTextContent(
-    "The ESXi password is no longer on this node (orbivisord restarted or the request was interrupted). Delete this import and create it again.",
-  );
 });
