@@ -1113,6 +1113,13 @@ async fn plan(
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
     let path = |p: &str| format!("/dr-plans/{}", seg(p));
+    /// 계획을 지켜보는 경보 규칙이 없다는 경고(계획 79 — 아무도 모르게 되지 않게)를 한 줄씩
+    fn plan_warnings(out: &mut (dyn Write + Send), p: &Value) -> std::io::Result<()> {
+        for w in p["warnings"].as_array().into_iter().flatten() {
+            writeln!(out, "warning: {}", cell(w))?;
+        }
+        Ok(())
+    }
     match cmd {
         PlanCmd::Create(a) => {
             let (labels, spec) = match &a.file {
@@ -1136,6 +1143,7 @@ async fn plan(
                 cell(&p["name"]),
                 vm_count(&p["spec"])
             )?;
+            plan_warnings(out, &p)?;
         }
         PlanCmd::Get { plan } => {
             let p = client.get(&path(&plan)).await?;
@@ -1181,6 +1189,7 @@ async fn plan(
                 cell(&p["name"]),
                 vm_count(&p["spec"])
             )?;
+            plan_warnings(out, &p)?;
         }
         PlanCmd::Delete { plan } => {
             client.delete(&path(&plan)).await?;
@@ -1415,7 +1424,8 @@ mod tests {
         let (client, seen) = fake_api(|method, path| match (method, path) {
             ("POST", "/api/v1/dr-plans") => (
                 201,
-                json!({ "name": "web", "spec": { "groups": [{ "name": "db", "vms": [{ "vm": "db1" }, { "vm": "db2" }] }] } }),
+                json!({ "name": "web", "spec": { "groups": [{ "name": "db", "vms": [{ "vm": "db1" }, { "vm": "db2" }] }] },
+                    "warnings": ["no enabled alert rule watches dr_run_failed for this plan"] }),
             ),
             _ => not_found(path),
         })
@@ -1437,7 +1447,10 @@ mod tests {
         ];
         let (r, out, _) = exec(&client, &args, false).await;
         r.unwrap();
-        assert_eq!(out, "dr-plan web created (2 VMs)\n");
+        assert_eq!(
+            out,
+            "dr-plan web created (2 VMs)\nwarning: no enabled alert rule watches dr_run_failed for this plan\n"
+        );
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("plan.yaml");
         std::fs::write(&file, "labels:\n  team: web\nspec:\n  source: prod\n  pool: local\n  rpo_target_secs: 3600\n  groups:\n    - name: db\n      vms: [{vm: db1}]\n").unwrap();

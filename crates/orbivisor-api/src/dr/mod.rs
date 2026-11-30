@@ -173,11 +173,18 @@ pub struct RecoveryPlanWritten {
 }
 
 /// 계획 `name`을 지켜보는 켠 규칙이 없는 DR 경보 조건마다 경고 한 줄(계획 79 §2 — 같은 VM 두 벌·RPO·실행 실패를 아무도 모르게
-/// 되지 않게). 대상 없는 규칙도 화면에 울리므로 지켜보는 것으로 센다.
-fn alert_warnings(state: &AppState, name: &str) -> Result<Vec<String>, ApiError> {
+/// 되지 않게). 대상 없는 규칙도 화면에 울리므로 지켜보는 것으로 센다. 계획을 쓴 뒤에 부르므로 규칙 목록을 읽지 못해도 오류로
+/// 만들지 않는다(쓰기는 됐다 — 경고 없이 돌려주고 로그만 남긴다).
+fn alert_warnings(state: &AppState, name: &str) -> Vec<String> {
     use orbivisor_types::alert::AlertRuleSpec;
-    let rules = state.cluster.list::<AlertRuleSpec>()?.1;
-    Ok(["dr_source_returned", "dr_rpo_exceeded", "dr_run_failed"]
+    let rules = match state.cluster.list::<AlertRuleSpec>() {
+        Ok((_, rules)) => rules,
+        Err(e) => {
+            tracing::warn!(plan = %name, error = %e, "cannot read the alert rules for the DR plan warnings");
+            return Vec::new();
+        }
+    };
+    ["dr_source_returned", "dr_rpo_exceeded", "dr_run_failed"]
         .into_iter()
         .filter(|kind| {
             !rules.iter().any(|r| {
@@ -192,7 +199,7 @@ fn alert_warnings(state: &AppState, name: &str) -> Result<Vec<String>, ApiError>
                 kind.replace('_', "-")
             )
         })
-        .collect())
+        .collect()
 }
 
 /// 복구 계획을 만든다(설계 §3.1). 이름이 겹치면 409 `name_taken`, 원격이 없으면 409 `dr_source_missing`. 첫 보호 상태를
@@ -215,7 +222,7 @@ pub async fn create_plan(
     plan.labels = req.labels;
     plan.status = first_status(&state, &plan)?;
     plan.revision = state.cluster.create(&plan).await?;
-    let warnings = alert_warnings(&state, &plan.name)?;
+    let warnings = alert_warnings(&state, &plan.name);
     Ok((
         StatusCode::CREATED,
         Json(RecoveryPlanWritten { plan, warnings }),
@@ -245,7 +252,7 @@ pub async fn update_plan(
         .cluster
         .update_spec(plan.id, if_match(&headers)?, req.labels, &req.spec)
         .await?;
-    let warnings = alert_warnings(&state, &plan.name)?;
+    let warnings = alert_warnings(&state, &plan.name);
     Ok(Json(RecoveryPlanWritten {
         plan: lookup::<RecoveryPlanSpec>(&state.cluster, &plan.id.to_string())?,
         warnings,

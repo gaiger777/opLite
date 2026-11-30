@@ -438,12 +438,14 @@ async fn unlock_escrow(
 
 /// 주 키를 암호 문구로 감싸 저장소 `keys/<지문>.json`에 쓴다. 이미 있으면(계획 79 — 확인 없이 덮어쓰지 않음) 그 파일이 같은
 /// 암호 문구로 같은 키를 여는지 보고, 그러면 그대로 둔다(성공). 아니면 `force`일 때만 덮어쓰고, 아니면 409 `escrow_exists`.
+/// `creating`이면(저장소 만들기 — 그 요청에는 force가 없다) 덮어쓰는 길을 그에 맞게 안내한다.
 async fn write_escrow(
     name: &str,
     backend: &dyn Backend,
     mk: &MasterKey,
     passphrase: String,
     force: bool,
+    creating: bool,
 ) -> Result<(), ApiError> {
     if passphrase.len() < 8 {
         return Err(ApiError::bad_request(
@@ -488,10 +490,16 @@ async fn write_escrow(
         return Ok(());
     }
     if !force {
+        let how = if creating {
+            "create the store without escrow_passphrase, then overwrite it with POST /backup-stores/{key}/key/escrow \
+             with force and confirm set to the store name (orbivisorctl backup-store key escrow NAME --force --confirm NAME)"
+        } else {
+            "overwrite it with force and confirm set to the store name"
+        };
         return Err(ApiError::conflict(
             "escrow_exists",
             format!(
-                "backup store {name:?} already holds an escrowed key under another passphrase; overwrite it with force and confirm set to the store name (the old passphrase then no longer opens it)"
+                "backup store {name:?} already holds an escrowed key under another passphrase; {how} (the old passphrase then no longer opens it)"
             ),
         ));
     }
@@ -785,7 +793,7 @@ pub async fn create_store(
                 "writing the escrowed key needs the store on this node; create the store without it and use key escrow from a node using the store",
             )
         })?;
-        write_escrow(&name, backend.as_ref(), mk, pass, false).await?;
+        write_escrow(&name, backend.as_ref(), mk, pass, false, true).await?;
     }
     store.revision = state.cluster.create(&store).await?;
     let node = match task_node(&state, &store) {
@@ -1303,6 +1311,7 @@ pub async fn escrow_key_handler(
         &mk,
         req.passphrase,
         req.force,
+        false,
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)

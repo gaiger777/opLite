@@ -269,8 +269,8 @@ pub struct AttachDefaultsResponse {
 }
 
 /// "기본 규칙에 알림 대상 붙이기"(계획 79 §2): 라벨 `orbivisor.io/default`가 붙은 규칙(기본 안전 규칙) 모두에 `targets`(1~16개)
-/// 가운데 아직 없는 것을 더한다. 더하면 16개가 넘는 규칙이 있으면 아무것도 바꾸지 않고 400이다. 이름을 바꾸거나 라벨을 뗀
-/// 규칙은 건드리지 않는다. admin만 쓰고 모든 노드가 `notifications`를 알아야 한다.
+/// 가운데 아직 없는 것을 더한다. 더하면 16개가 넘는 규칙이 있으면 아무것도 바꾸지 않고 400이다. 이름이 아니라 라벨로 고르므로
+/// 라벨을 뗀 규칙은 건드리지 않고, 사용자가 손으로 그 라벨을 단 규칙에도 붙는다. admin만 쓰고 모든 노드가 `notifications`를 알아야 한다.
 #[utoipa::path(post, path = "/alert-rules/attach-defaults", tag = "alerts",
     request_body = SdnDefaultsRequest,
     responses((status = 200, body = AttachDefaultsResponse), (status = "4XX", body = crate::error::ErrorBody)))]

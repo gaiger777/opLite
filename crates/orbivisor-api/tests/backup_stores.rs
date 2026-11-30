@@ -257,6 +257,12 @@ async fn stores_are_created_redacted_and_their_keys_guarded() {
         )
         .await;
     code(&got, StatusCode::CONFLICT, "escrow_exists");
+    let message = got.1["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("overwrite it with force and confirm")
+            && !message.contains("without escrow_passphrase"),
+        "{message}"
+    );
     assert_eq!(escrowed(), first);
     let got = admin
         .post(
