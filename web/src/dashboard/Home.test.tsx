@@ -276,3 +276,31 @@ it("customizes the home in a drawer: switches, order, presets and reset, saved p
   await user.click(within(drawer).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
+
+it("shows what is left of the setup on the dashboard and reopens the guide from the menu (review 1)", async () => {
+  home();
+  server.use(
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+  );
+  const user = userEvent.setup();
+  renderPage(<DashboardPage />);
+  // 풀은 있고(카드 자료) 네트워크·백업·알림이 남았다
+  const nudge = await screen.findByText(/setup steps left\./);
+  expect(nudge.closest("[data-setup-nudge]")).toHaveTextContent("of 4 setup steps left.");
+  expect(screen.getByRole("link", { name: "Continue →" })).toHaveAttribute(
+    "href",
+    "/settings#setup-guide",
+  );
+  await user.click(screen.getByRole("button", { name: "Dashboard menu" }));
+  expect(
+    await screen.findByRole("menuitem", { name: "Show the setup guide again" }),
+  ).toHaveAttribute("href", "/settings?guide=1");
+});
+
+it("does not nag on the dashboard once the guide is hidden", async () => {
+  localStorage.setItem(`opl.${ADMIN.user}.settings.setupGuide`, "hidden");
+  home();
+  renderPage(<DashboardPage />);
+  await screen.findByRole("group", { name: "node-a" });
+  expect(document.querySelector("[data-setup-nudge]")).toBeNull();
+});

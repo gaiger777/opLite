@@ -3846,8 +3846,6 @@
     "banner": "Setup guide · step {{index}} of {{total}} — {{name}}",
     "hint": "Defaults are filled in. Creating it takes you back to the guide.",
     "steps": {
-      "cluster": "Cluster name and time",
-      "mgmt": "Management network",
       "pool": "Storage pool",
       "network": "VM network",
       "backup": "Backup store and schedule",
@@ -6305,6 +6303,10 @@
     "mapThumb": "Infrastructure map thumbnail: {{nodes}} nodes, {{vms}} VMs",
     "mapThumbHint": "See nodes, racks and networks in 2.5D. A thicker block means more VMs.",
     "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
-    "nodeDetails": "{{node}} resources in detail"
+    "nodeDetails": "{{node}} resources in detail",
+    "setupNudge": "{{left}} of {{total}} setup steps left.",
+    "setupContinue": "Continue",
+    "more": "Dashboard menu",
+    "setupAgain": "Show the setup guide again"
   }
 }

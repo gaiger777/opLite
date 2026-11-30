@@ -14,11 +14,9 @@ import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { HaSection } from "@/settings/HaSection";
 import { PrometheusSection } from "@/settings/PrometheusSection";
 import { SettingsSearch } from "@/settings/SettingsSearch";
-import { SetupGuide, useSetupSteps } from "@/settings/SetupGuide";
+import { GUIDE_KEY, SetupGuide, useSetupSteps } from "@/settings/SetupGuide";
 import { TelemetrySection } from "@/settings/TelemetrySection";
 import { UpdatesSection } from "@/settings/UpdatesSection";
-
-const GUIDE_KEY = "settings.setupGuide";
 
 /**
  * 처음 설정 도우미를 숨겼는지(사용자별, 이 브라우저). `?guide=1`(팔레트 "처음 설정 도우미 다시 보기")로 들어오면 숨긴

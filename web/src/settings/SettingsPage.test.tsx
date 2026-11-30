@@ -693,10 +693,12 @@ it("judges the setup guide from the lists and opens the next step in wizard mode
   server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
   renderPage(<SettingsPage />, { path: "/settings" });
   const guide = await screen.findByRole("region", { name: "Setup guide" });
-  expect(within(guide).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "3");
-  expect(guide).toHaveTextContent("3 / 6");
-  // 끝난 단계에는 "시작"이 없다.
+  // 늘 끝난 단계(클러스터 이름·관리 네트워크)는 빼고 4단계(리뷰 1 중요 3)
+  expect(within(guide).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+  expect(guide).toHaveTextContent("1 / 4");
+  // 끝난 단계는 "시작" 없이 체크 줄 하나로 접힌다.
   expect(within(guide).queryByRole("link", { name: "Start Storage pool" })).not.toBeInTheDocument();
+  expect(guide.querySelector("[data-done-steps]")).toHaveTextContent("Storage pool");
   expect(within(guide).getByRole("link", { name: "Start VM network" })).toHaveAttribute(
     "href",
     "/networks?create=1&setup=network",

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { LayoutDashboard } from "lucide-react";
+import { LayoutDashboard, MoreHorizontal } from "lucide-react";
 import { lazy, Suspense, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
@@ -13,6 +13,12 @@ import { usePermissions } from "@/auth/usePermissions";
 import { useIsPhone } from "@/components/data-table/DataTable";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ActiveAlertsWidget } from "@/dashboard/ActiveAlertsWidget";
 import { CapacityWidget } from "@/dashboard/CapacityWidget";
@@ -34,6 +40,7 @@ import { HOME_RANGES, type HomeRange } from "@/dashboard/usage";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { isUpgrading, useCapacity } from "@/physical/api";
+import { GUIDE_KEY, useSetupSteps } from "@/settings/SetupGuide";
 import { SubscriptionBanner } from "@/settings/SubscriptionBanner";
 import { newestFirst, TaskTable } from "@/tasks/TasksPage";
 
@@ -87,6 +94,34 @@ function RecentTasksWidget() {
   );
 }
 
+/**
+ * 처음 설정이 남았으면 홈 맨 위 한 줄(리뷰 1 중요 3 — 처음 로그인한 운영자는 홈에 떨어진다). 설정 화면에서 도우미를 숨겼으면
+ * 보이지 않는다.
+ */
+function SetupNudge() {
+  const { t } = useTranslation();
+  const { user } = usePrincipal();
+  const write = usePermissions().can("write", "settings");
+  const steps = useSetupSteps();
+  if (!write || !steps || readUserPref(user, GUIDE_KEY) === "hidden") return null;
+  const left = steps.filter((s) => !s.done).length;
+  if (left === 0) return null;
+  return (
+    <p
+      data-setup-nudge
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card px-4 py-2.5 text-sm"
+    >
+      <span className="min-w-0 flex-1">{t("home.setupNudge", { left, total: steps.length })}</span>
+      <Link
+        to="/settings#setup-guide"
+        className="font-medium text-brand-fg underline-offset-4 hover:underline"
+      >
+        {t("home.setupContinue")} →
+      </Link>
+    </p>
+  );
+}
+
 /** 홈 기간(사용자별로 기억) */
 function useHomeRange(user: string): [HomeRange, (r: HomeRange) => void] {
   const saved = readUserPref(user, "home.range");
@@ -113,7 +148,9 @@ export function DashboardPage() {
   const phone = useIsPhone();
   const { user, name } = usePrincipal();
   // 노드·용량·클러스터 지표는 루트 `cluster.read`가 있어야 한다. 없으면(폴더 사용자) 숨기고 한 줄로 알린다.
-  const clusterRead = usePermissions().has("cluster.read");
+  const perms = usePermissions();
+  const clusterRead = perms.has("cluster.read");
+  const settingsWrite = perms.can("write", "settings");
   const capacity = useCapacity(clusterRead);
   const legacy = isUpgrading(capacity.error);
   const nodes = useList("node");
@@ -283,10 +320,26 @@ export function DashboardPage() {
               <LayoutDashboard aria-hidden />
               <span className={phone ? "sr-only" : undefined}>{t("home.customize")}</span>
             </Button>
+            {/* ⋯: 처음 설정 다시 보기(설계 §6) */}
+            {settingsWrite && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="icon-sm" aria-label={t("home.more")}>
+                    <MoreHorizontal aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem asChild>
+                    <Link to="/settings?guide=1">{t("home.setupAgain")}</Link>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </>
         }
       />
       <SubscriptionBanner />
+      <SetupNudge />
       <FirstSteps />
       {content}
       {visible.length === 0 && (

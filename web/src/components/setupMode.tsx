@@ -1,8 +1,11 @@
 import { createContext, useContext, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
-/** 처음 설정 도우미의 단계(계획 80-8 — 설계 §6). 판정은 설정 화면의 `SetupGuide`가 한다. */
-export const SETUP_STEPS = ["cluster", "mgmt", "pool", "network", "backup", "notify"] as const;
+/**
+ * 처음 설정 도우미의 단계(계획 80-8 — 설계 §6). 판정은 설정 화면의 `SetupGuide`가 한다. 클러스터 이름·시간대와 관리
+ * 네트워크는 조인된 클러스터면 늘 끝난 것이라(할 일이 없다) 뺐다(리뷰 1 중요 3 — 서버 설정이 생기면 다시 넣는다).
+ */
+export const SETUP_STEPS = ["pool", "network", "backup", "notify"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 
 /** 도우미가 연 만들기 대화상자(마법사 모드)가 아는 것 */

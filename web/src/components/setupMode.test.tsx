@@ -32,7 +32,7 @@ function Page() {
 it("shows the setup step in the dialog and returns to the guide after creating", async () => {
   renderPage(<Page />, { path: "/storage-pools", url: "/storage-pools?setup=pool" });
   const dialog = await screen.findByRole("dialog", { name: /Create a storage pool/ });
-  expect(dialog).toHaveTextContent("Setup guide · step 3 of 6 — Storage pool");
+  expect(dialog).toHaveTextContent("Setup guide · step 1 of 4 — Storage pool");
   expect(dialog).toHaveTextContent("Defaults are filled in.");
   await expectNoAxeViolations(dialog);
   await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));

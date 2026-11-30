@@ -3846,8 +3846,6 @@
     "banner": "처음 설정 도우미 · {{index}}/{{total}}단계 — {{name}}",
     "hint": "기본값을 채워 두었습니다. 만들면 도우미로 돌아갑니다.",
     "steps": {
-      "cluster": "클러스터 이름·시간",
-      "mgmt": "관리 네트워크",
       "pool": "스토리지 풀",
       "network": "VM 네트워크",
       "backup": "백업 저장소·일정",
@@ -6305,6 +6303,10 @@
     "mapThumb": "인프라 맵 축소판: 노드 {{nodes}}, VM {{vms}}",
     "mapThumbHint": "노드·랙·네트워크를 2.5D로 봅니다. 블록이 두꺼울수록 VM이 많습니다.",
     "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
-    "nodeDetails": "{{node}} 자원 자세히"
+    "nodeDetails": "{{node}} 자원 자세히",
+    "setupNudge": "처음 설정 {{total}}단계 중 {{left}}단계가 남았습니다.",
+    "setupContinue": "계속",
+    "more": "대시보드 메뉴",
+    "setupAgain": "처음 설정 다시 보기"
   }
 }
