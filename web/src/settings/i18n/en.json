@@ -100,6 +100,12 @@
       "startOf": "Start {{name}}",
       "done": "Done",
       "allDone": "Setup is complete."
+    },
+    "leave": {
+      "title_one": "{{count}} unsaved change",
+      "title_other": "{{count}} unsaved changes",
+      "description": "Leaving this page drops what you changed ({{names}}).",
+      "confirm": "Discard and leave"
     }
   }
 }

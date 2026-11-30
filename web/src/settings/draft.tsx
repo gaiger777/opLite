@@ -9,10 +9,12 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useBlocker } from "react-router";
 import { toast } from "sonner";
 
 import { SETTINGS_KEY } from "@/api/live";
 import type { Settings } from "@/api/types";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -199,51 +201,82 @@ export function SaveBar() {
   const names = Object.values(changes)
     .sort((a, b) => a.order - b.order)
     .flatMap((c) => c.names);
-  if (names.length === 0 && !result) {
-    return null;
+  const dirty = names.length > 0;
+  // 저장하지 않고 다른 화면(왼쪽 목차·사이드바)으로 가면 묻는다 — 떠나면 고친 값이 사라진다(리뷰 C5). 같은 화면의 카드
+  // 이동(`#card-…`)은 묻지 않는다. 탭 닫기·새로 고침은 브라우저가 묻는다.
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty && currentLocation.pathname !== nextLocation.pathname,
+  );
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  const leave = (
+    <ConfirmDialog
+      open={blocker.state === "blocked"}
+      onOpenChange={(open) => {
+        if (!open && blocker.state === "blocked") blocker.reset();
+      }}
+      title={t("settingsUi.leave.title", { count: names.length })}
+      description={t("settingsUi.leave.description", { names: names.join(", ") })}
+      confirmLabel={t("settingsUi.leave.confirm")}
+      onConfirm={async () => {
+        discardAll();
+        blocker.proceed?.();
+      }}
+    />
+  );
+  if (!dirty && !result) {
+    return leave;
   }
   return (
-    <div
-      role="region"
-      aria-label={t("settingsUi.bar.label")}
-      data-save-bar
-      className="sticky bottom-20 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-foreground px-4 py-2.5 text-[13px] text-background shadow-md md:bottom-3"
-    >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+    <>
+      {leave}
+      <div
+        role="region"
+        aria-label={t("settingsUi.bar.label")}
+        data-save-bar
+        className="sticky bottom-20 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-foreground px-4 py-2.5 text-[13px] text-background shadow-md md:bottom-3"
+      >
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          {names.length > 0 && (
+            <p aria-live="polite">
+              {busy
+                ? t("settingsUi.bar.saving")
+                : t("settingsUi.bar.changed", { count: names.length, names: names.join(", ") })}
+            </p>
+          )}
+          {result && (
+            <p role="alert" className="font-medium">
+              {t(result.kind === "invalid" ? "settingsUi.bar.invalid" : "settingsUi.bar.failed", {
+                names: result.failed.join(", "),
+              })}
+              {result.saved.length > 0 &&
+                ` ${t("settingsUi.bar.partly", { names: result.saved.join(", ") })}`}
+            </p>
+          )}
+        </div>
         {names.length > 0 && (
-          <p aria-live="polite">
-            {busy
-              ? t("settingsUi.bar.saving")
-              : t("settingsUi.bar.changed", { count: names.length, names: names.join(", ") })}
-          </p>
-        )}
-        {result && (
-          <p role="alert" className="font-medium">
-            {t(result.kind === "invalid" ? "settingsUi.bar.invalid" : "settingsUi.bar.failed", {
-              names: result.failed.join(", "),
-            })}
-            {result.saved.length > 0 &&
-              ` ${t("settingsUi.bar.partly", { names: result.saved.join(", ") })}`}
-          </p>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={discardAll}
+              className="text-background hover:bg-background/15 hover:text-background"
+            >
+              {t("settingsUi.bar.revert")}
+            </Button>
+            <Button type="button" size="sm" disabled={busy} onClick={() => void run()}>
+              {t("settingsUi.bar.save")}
+            </Button>
+          </div>
         )}
       </div>
-      {names.length > 0 && (
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            onClick={discardAll}
-            className="text-background hover:bg-background/15 hover:text-background"
-          >
-            {t("settingsUi.bar.revert")}
-          </Button>
-          <Button type="button" size="sm" disabled={busy} onClick={() => void run()}>
-            {t("settingsUi.bar.save")}
-          </Button>
-        </div>
-      )}
-    </div>
+    </>
   );
 }

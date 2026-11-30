@@ -100,6 +100,12 @@
       "startOf": "{{name}} 시작",
       "done": "끝남",
       "allDone": "처음 설정을 모두 마쳤습니다."
+    },
+    "leave": {
+      "title_one": "저장하지 않은 변경 {{count}}개",
+      "title_other": "저장하지 않은 변경 {{count}}개",
+      "description": "이 화면을 떠나면 고친 값({{names}})이 사라집니다.",
+      "confirm": "버리고 떠나기"
     }
   }
 }

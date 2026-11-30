@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { QueryClient } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
@@ -124,6 +124,29 @@ it("says on the card and the bar why the settings could not be saved", async () 
   );
   // 고친 값은 남아 다시 저장할 수 있다.
   expect(bar()).toHaveTextContent("1 change — Update channel");
+});
+
+it("asks before leaving the page with unsaved changes (review C5)", async () => {
+  server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
+  const { router } = renderPage(<SettingsPage />, { path: "/settings" });
+  const updates = await card("Updates");
+  await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
+  expect(bar()).toHaveTextContent("1 change — Update channel");
+  // 같은 화면 안(카드로 가기)은 묻지 않는다
+  await act(() => router.navigate("/settings#card-updates"));
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  // 다른 화면으로 가려면 묻는다 — 남으면 고친 값이 그대로
+  await act(() => router.navigate("/settings/notifications"));
+  const ask = await screen.findByRole("alertdialog", { name: "1 unsaved change" });
+  expect(ask).toHaveTextContent("Update channel");
+  await userEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+  expect(router.state.location.pathname).toBe("/settings");
+  expect(bar()).toHaveTextContent("1 change");
+  // 버리고 떠나기
+  await act(() => router.navigate("/settings/notifications"));
+  const again = await screen.findByRole("alertdialog", { name: "1 unsaved change" });
+  await userEvent.click(within(again).getByRole("button", { name: "Discard and leave" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings/notifications"));
 });
 
 it("saves the changed cards in order and shows which one failed", async () => {
