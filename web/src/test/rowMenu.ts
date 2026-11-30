@@ -9,6 +9,7 @@ const ROW_OF = [
   /^Move (.+) to a backup store$/,
   /^Verify (.+) now$/,
   /^Browse files of (.+)$/,
+  /^Details of (.+)$/,
 ];
 
 function rowOf(item: string): string {

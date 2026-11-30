@@ -46,7 +46,7 @@ export function kindHref(kind: string, id: string, name: string): string | undef
     case "volume":
       return `/volumes?q=${enc(name)}`;
     case "backup":
-      return `/backups?q=${enc(name)}`;
+      return `/backups?q=${enc(name)}&open=${enc(id)}`;
     case "vm-import":
       return `/imports/${enc(name)}`;
     case "backup-store":
@@ -147,7 +147,7 @@ export function taskTarget(task: Task, lookup: TargetLookup): TaskTarget {
   }
   const backup = lookup.backup.get(task.spec.target);
   if (backup) {
-    return { name: backup.name, href: `/backups?q=${enc(backup.name)}` };
+    return { name: backup.name, href: kindHref("backup", backup.id, backup.name) };
   }
   // 노드 업데이트 확인·업그레이드·비우기·끄기, HA 검사의 대상은 노드다.
   const node = lookup.node.get(task.spec.target);
@@ -214,7 +214,9 @@ export function relatedLinks(task: Task, lookup: TargetLookup): RelatedLink[] {
   const backupLink = (kind: "backup" | "sourceBackup", id: string) => {
     const b = lookup.backup.get(id);
     out.push(
-      b ? { kind, name: b.name, href: `/backups?q=${enc(b.name)}` } : { kind, name: id.slice(-8) },
+      b
+        ? { kind, name: b.name, href: kindHref("backup", b.id, b.name) }
+        : { kind, name: id.slice(-8) },
     );
   };
   switch (op.kind) {
@@ -261,7 +263,7 @@ export function relatedLinks(task: Task, lookup: TargetLookup): RelatedLink[] {
 
 /**
  * 경보 대상의 화면: 노드·VM은 상세(포트가 있는 노드 경보는 지도의 그 포트), 풀은 목록 검색, 백업 작업·Task는 그 목록, 라우터·부하 분산기는 그 서랍을 연 목록,
- * SDN은 SDN 보기(계획 67), 백업은 목록 검색, 백업 저장소는 그 서랍을 연 저장소 목록(계획 68)
+ * SDN은 SDN 보기(계획 67), 백업은 목록 검색과 그 서랍(계획 78 리뷰 1), 백업 저장소는 그 서랍을 연 저장소 목록(계획 68)
  */
 export function alertHref(subject: AlertSubject): string {
   switch (subject.kind) {
@@ -285,7 +287,7 @@ export function alertHref(subject: AlertSubject): string {
     case "load_balancer":
       return `/load-balancers?open=${enc(subject.id)}`;
     case "backup":
-      return `/backups?q=${enc(subject.name)}`;
+      return `/backups?q=${enc(subject.name)}&open=${enc(subject.id)}`;
     case "backup_store":
       return `/backup-stores?open=${enc(subject.id)}`;
     // 인증서·적용 묶음(계획 73): 관리 › 보안·인증서 › 인증서, 기록 › 코드로 관리(YAML)의 그 묶음

@@ -55,12 +55,19 @@ export function lastCleanBackup(backup: Backup, all: readonly Backup[]): Backup 
         (b.spec.store != null || b.spec.pool === backup.spec.pool) &&
         b.status.phase === "ready" &&
         !isSuspicious(b) &&
-        (b.status.created_at ?? 0) < before,
+        order(b) < 0,
     )
-    .sort((a, b) => (b.status.created_at ?? 0) - (a.status.created_at ?? 0))[0];
+    .sort((a, b) => (b.status.created_at ?? 0) - (a.status.created_at ?? 0) || cmp(b.id, a.id))[0];
+
+  /** 서버 `earlier_clean`처럼 (만든 시각, id) 차례 — 같은 초에 만든 백업은 id(UUIDv7, 만든 차례)로 가른다(리뷰 1 웹 작음 6). */
+  function order(b: Backup): number {
+    return (b.status.created_at ?? 0) - before || cmp(b.id, backup.id);
+  }
 }
 
-/** 손 잠금 입력: 지금부터 날 수 또는 날짜(UTC 날의 끝 — 그날 하루가 다 잠긴다) */
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** 손 잠금 입력: 지금부터 날 수 또는 날짜(이 브라우저 시간대의 그날 끝 — 그날 하루가 다 잠긴다) */
 export type LockInput = { mode: "days"; days: string } | { mode: "date"; date: string };
 
 /**
@@ -84,7 +91,8 @@ export function lockUntil(
     if (!m) {
       return { error: "backups.lock.errors.date" };
     }
-    until = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, 23, 59, 59) / 1000;
+    // 화면의 다른 시각처럼 이 브라우저의 시간대(리뷰 1 웹 작음 1 — 예전에는 UTC 날의 끝이라 한국에서는 다음 날 08:59였다)
+    until = new Date(+m[1]!, +m[2]! - 1, +m[3]!, 23, 59, 59).getTime() / 1000;
     if (until <= now) {
       return { error: "backups.lock.errors.past" };
     }
@@ -103,9 +111,48 @@ export function minLockDays(current: number | undefined, now: number): number {
   return current === undefined || current <= now ? 1 : Math.floor((current - now) / DAY) + 1;
 }
 
-/** 유닉스 초를 `<input type=date>` 값(UTC 날)으로 */
+/** 유닉스 초를 `<input type=date>` 값(이 브라우저 시간대의 날)으로 */
 export function dateInput(seconds: number): string {
-  return new Date(seconds * 1000).toISOString().slice(0, 10);
+  const d = new Date(seconds * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** 1년(365일)을 넘는 날 수의 대강의 햇수(소수 한 자리). 1년 아래면 undefined — 365와 3650을 헷갈리지 않게 함께 보인다. */
+export function aboutYears(days: number): number | undefined {
+  return days >= 365 ? Math.round((days / 365) * 10) / 10 : undefined;
+}
+
+/** 정책을 거는 대상: 백업 풀(그 풀의 풀 백업만 — 풀 안 저장소의 백업은 저장소 정책을 따른다) 또는 저장소 */
+export type PolicyTarget = { kind: "pool" | "store"; name: string };
+
+/**
+ * 대상 정책을 `days`일로 켜거나 늘리면 지금 곧바로 잠기는 `ready` 백업 수와 가장 늦게 끝나는 시각(계획 78 리뷰 1 웹 중요 1).
+ * 정책 잠금은 만든 시각(받은 사본은 받은 시각 — 서버 `max(created_at, received_at)`)부터 센다.
+ */
+export function policyImpact(
+  backups: readonly Backup[],
+  target: PolicyTarget,
+  days: number,
+  now: number,
+): { count: number; latest?: number } {
+  let count = 0;
+  let latest: number | undefined;
+  for (const b of backups) {
+    const inTarget =
+      target.kind === "store"
+        ? b.spec.store === target.name
+        : b.spec.store == null && b.spec.pool === target.name;
+    if (!inTarget || b.status.phase !== "ready" || b.status.created_at == null) {
+      continue;
+    }
+    const until = Math.max(b.status.created_at, b.status.received_at ?? 0) + days * DAY;
+    if (until > now) {
+      count += 1;
+      latest = Math.max(latest ?? 0, until);
+    }
+  }
+  return { count, latest };
 }
 
 /**

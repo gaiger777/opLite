@@ -3,7 +3,19 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { PoolsPage } from "@/storage/PoolsPage";
-import { backup, CEPH, folder, folderId, NODE, pool, poolState, vm, volume } from "@/test/fixtures";
+import {
+  backup,
+  CEPH,
+  folder,
+  folderId,
+  NODE,
+  pool,
+  poolState,
+  storeBackup,
+  vm,
+  volume,
+} from "@/test/fixtures";
+import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -952,7 +964,13 @@ it("leaves the shared switch to cluster admins", async () => {
 // 계획 78: 백업 풀의 잠금 정책은 늘리기만 된다.
 it("raises the backup lock policy of a backup pool but never shrinks it", async () => {
   const bk = pool("bk", { backups: true, backup_lock_days: 30 });
-  mockLists({ "storage-pool": [bk, pool("local")] });
+  const web = vm("web", "running");
+  const now = Math.floor(Date.now() / 1000);
+  // 풀 백업 둘(하나는 60일 정책이면 곧바로 잠기고 하나는 너무 옛것), 풀과 상관없는 저장소 백업 하나
+  const fresh = backup("web-1", web, 1, { status: { created_at: now - 10 * 86_400 } });
+  const old = backup("web-0", web, 2, { status: { created_at: now - 90 * 86_400 } });
+  const inStore = storeBackup("web-2", web, 3, "st", { status: { created_at: now } });
+  mockLists({ "storage-pool": [bk, pool("local")], backup: [fresh, old, inStore] });
   let body: unknown;
   server.use(
     http.patch(apiUrl(`/storage-pools/${bk.id}`), async ({ request }) => {
@@ -978,5 +996,45 @@ it("raises the backup lock policy of a backup pool but never shrinks it", async 
   await userEvent.clear(days);
   await userEvent.type(days, "60");
   await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  // 되돌릴 수 없으므로 몇 개가 언제까지 잠기는지 보이고 풀 이름을 치게 한다.
+  const confirm = await screen.findByRole("alertdialog", {
+    name: "Put a 60-day lock policy on bk?",
+  });
+  expect(confirm).toHaveTextContent("This cannot be undone.");
+  expect(confirm).toHaveTextContent(/^.*1 existing backup is locked right away, until .+\./);
+  expect(body).toBeUndefined();
+  const set = within(confirm).getByRole("button", { name: "Set policy" });
+  expect(set).toBeDisabled();
+  await userEvent.type(within(confirm).getByLabelText("Type bk to confirm"), "bk");
+  await expectNoAxeViolations(confirm);
+  await userEvent.click(set);
   await waitFor(() => expect(body).toEqual({ backup_lock_days: 60 }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Backup lock policy of bk" })).toBeNull(),
+  );
+});
+
+it("hides the backup lock policy without backup.lock", async () => {
+  const bk = pool("bk", { backups: true, backup_lock_days: 30 });
+  mockLists({ "storage-pool": [bk] });
+  // storage.config는 있고 backup.lock은 없다(폴더로 물려받은 풀 관리자처럼).
+  server.use(
+    http.get(apiUrl("/permissions/mine"), () =>
+      HttpResponse.json({
+        all: false,
+        root: ["system.read", "storage.config"],
+        root_contents: ["storage.config"],
+        folders: {},
+        contents: {},
+        objects: [],
+      }),
+    ),
+  );
+  renderPage(<PoolsPage />, { as: { ...ADMIN, role: "operator" } });
+  const table = await screen.findByRole("table", { name: "Storage pools" });
+  const row = (await within(table).findByText("bk")).closest("tr")!;
+  expect(row).toHaveTextContent("Locked 30 days");
+  // 풀은 바꿀 수 있다(백업 스위치) — 정책 단추만 없다.
+  expect(within(row).getByRole("switch", { name: "Store backups: bk" })).toBeVisible();
+  expect(within(row).queryByRole("button", { name: "Lock policy of bk" })).toBeNull();
 });

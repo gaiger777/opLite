@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Weekday } from "@/api/types";
+import { usePermissions } from "@/auth/usePermissions";
+import { PolicyConfirmDialog } from "@/backups/BackupGuard";
 import { backupPools } from "@/backups/backups";
 import { WEEKDAYS } from "@/backups/jobs";
 import { RecoveryKeyView } from "@/backupStores/RecoveryKey";
@@ -244,6 +246,8 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
   } | null>(null);
   const [saved, setSaved] = useState(false);
   const [nag, setNag] = useState(false);
+  // 불변 정책을 켜고 만들면 저장소 이름을 치는 확인을 한 번 더(되돌릴 수 없다 — 리뷰 1 웹 중요 1)
+  const [confirmPolicy, setConfirmPolicy] = useState(false);
   const change = (part: Partial<StoreForm>) => setForm((f) => ({ ...f, ...part }));
   // 고르지 않았으면 첫 백업 풀(목록이 늦게 와도)
   const chosen = { ...form, pool: form.pool || pools[0]?.name || "" };
@@ -261,12 +265,20 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
     setStep(steps[at + 1]!);
   }
 
-  async function create() {
+  function create() {
     const found = checkStoreStep(chosen, "schedule", taken);
     setErrors(found);
     if (Object.keys(found).length > 0) {
       return;
     }
+    if (!chosen.readOnly && chosen.immutableDays.trim() !== "") {
+      setConfirmPolicy(true);
+      return;
+    }
+    void send();
+  }
+
+  async function send() {
     setBusy(true);
     setError(null);
     let result;
@@ -332,7 +344,7 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
           onSubmit={(e) => {
             e.preventDefault();
             if (step === "schedule") {
-              void create();
+              create();
             } else if (step !== "key") {
               next();
             }
@@ -412,6 +424,17 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
             )}
           </div>
         </form>
+        {confirmPolicy && (
+          <PolicyConfirmDialog
+            open
+            target={{ kind: "store", name: chosen.name }}
+            days={Number(chosen.immutableDays.trim())}
+            onOpenChange={setConfirmPolicy}
+            onConfirm={async () => {
+              void send();
+            }}
+          />
+        )}
       </SheetContent>
     </Sheet>
   );
@@ -685,6 +708,7 @@ function EncryptionStep({ form, errors, onChange }: StepProps) {
 /** ③ GC·검증 일정(UTC) */
 function ScheduleStep({ form, errors, onChange }: StepProps) {
   const { t } = useTranslation();
+  const policy = usePermissions().has("backup.lock");
   return (
     <>
       <p className="text-sm text-muted-foreground">{t("backupStores.scheduleHint")}</p>
@@ -712,8 +736,8 @@ function ScheduleStep({ form, errors, onChange }: StepProps) {
         onChange={(gcDays) => onChange({ gcDays })}
       />
       <VerifyFields id="store-verify" form={form} errors={errors} onChange={onChange} />
-      {/* 읽기 전용으로 붙인 저장소는 백업을 지우지 않는다 — 정책은 주인 클러스터가 정한다. */}
-      {!form.readOnly && (
+      {/* 읽기 전용으로 붙인 저장소는 백업을 지우지 않는다 — 정책은 주인 클러스터가 정한다. 정책은 루트 `backup.lock`이다. */}
+      {!form.readOnly && policy && (
         <ImmutableField
           id="store-immutable"
           value={form.immutableDays}

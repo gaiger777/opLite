@@ -277,10 +277,10 @@ function UserMenu({ onHelp }: { onHelp(): void }) {
             <span className="hidden sm:inline">{me.name}</span>
           </Button>
         </DropdownMenuTrigger>
-        {/* 단추 폭에 맞추면 "내 비밀번호 변경"이 두 줄로 꺾였다(사용자 2026-11-30) — 글 폭만큼 넓힌다. */}
+        {/* 단추 폭에 맞추면 "내 비밀번호 변경"이 두 줄로 꺾였다(사용자 2026-11-30) — 글 폭만큼 넓히되 휴대폰 화면은 넘지 않는다. */}
         <DropdownMenuContent
           align="end"
-          className="w-max min-w-(--radix-dropdown-menu-trigger-width)"
+          className="w-max max-w-[calc(100vw-1rem)] min-w-(--radix-dropdown-menu-trigger-width)"
         >
           <DropdownMenuLabel>
             {me.name} · {t(`roles.${me.role}`)}

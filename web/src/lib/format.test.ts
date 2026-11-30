@@ -4,7 +4,9 @@ import {
   formatDate,
   formatMib,
   formatTime,
+  formatZoned,
   uuidTime,
+  zoneName,
 } from "@/lib/format";
 
 it("reads the time from a UUIDv7", () => {
@@ -51,4 +53,11 @@ it("moves to the next unit when rounding reaches 1024", () => {
   expect(formatBytes(1048570)).toBe("1 MiB");
   expect(formatBytes(1024 ** 3 - 1)).toBe("1 GiB");
   expect(formatBytes(1023)).toBe("1023 B");
+});
+
+it("puts the browser time zone name after a zoned time", () => {
+  const date = new Date("2026-12-30T14:59:00Z");
+  const zone = zoneName(date, "en");
+  expect(zone).not.toBe("");
+  expect(formatZoned(date, "en").endsWith(` ${zone}`)).toBe(true);
 });

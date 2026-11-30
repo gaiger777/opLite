@@ -324,6 +324,14 @@ it("offers only the views the user can read", async () => {
   expect(
     screen.queryByRole("option", { name: "Networking › SDN (virtual networks)" }),
   ).not.toBeInTheDocument();
+  // 노드를 읽지 못하면 큰 지도 명령도 없다.
+  const user = userEvent.setup();
+  const box = screen.getByRole("combobox", { name: "Command palette" });
+  await user.clear(box);
+  await user.type(box, "map");
+  expect(
+    screen.queryByRole("option", { name: "Infrastructure map (full size)" }),
+  ).not.toBeInTheDocument();
 });
 
 it("offers the SDN view to admins", async () => {
@@ -357,6 +365,13 @@ it("finds the dashboard and its infrastructure map by the map's other names (pla
   const { user } = await search("3d", "Overview › Dashboard");
   await user.click(screen.getByRole("option", { name: "Overview › Dashboard" }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+});
+
+it("opens the full-size infrastructure map, which has no menu item (78 review 1)", async () => {
+  const { router } = shell();
+  const { user } = await search("map", "Infrastructure map (full size)");
+  await user.click(screen.getByRole("option", { name: "Infrastructure map (full size)" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/cluster/map"));
 });
 
 it("runs create, theme and help commands", async () => {

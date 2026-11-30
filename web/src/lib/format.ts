@@ -8,6 +8,23 @@ export function formatTime(date: Date, language: string): string {
   return date.toLocaleString(language, { dateStyle: "medium", timeStyle: "medium" });
 }
 
+/** 이 브라우저의 시간대 이름(`GMT+9`, `UTC` …). 시각 옆에 붙여 어느 시간대인지 보인다. */
+export function zoneName(date: Date, language: string): string {
+  const part = new Intl.DateTimeFormat(language, { timeZoneName: "short" })
+    .formatToParts(date)
+    .find((p) => p.type === "timeZoneName");
+  return part?.value ?? "";
+}
+
+/**
+ * 이 브라우저의 시간대로 날짜·시각과 시간대 이름(`2026. 12. 30. 오후 11:59 GMT+9`). 백업 잠금·저장소 서랍(계획 78 리뷰 1)처럼
+ * 한 화면의 시각을 모두 같은 시간대로 보일 때 쓴다.
+ */
+export function formatZoned(date: Date, language: string): string {
+  const text = date.toLocaleString(language, { dateStyle: "medium", timeStyle: "short" });
+  return `${text} ${zoneName(date, language)}`.trim();
+}
+
 /** 날짜만(만료일 등). 서버·oplctl처럼 UTC 날짜다. */
 export function formatDate(date: Date, language: string): string {
   return date.toLocaleDateString(language, { dateStyle: "medium", timeZone: "UTC" });

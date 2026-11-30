@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
-import { formatUtc } from "@/backups/jobs";
+import { PolicyConfirmDialog } from "@/backups/BackupGuard";
 import { LastGc, LastVerify, StorePhase } from "@/backupStores/chips";
 import { RecoveryKeyView } from "@/backupStores/RecoveryKey";
 import { ProtectionCard } from "@/backupStores/StoreProtection";
@@ -23,6 +23,7 @@ import {
   settingsFormOf,
   settingsPatchOf,
   type StoreCheck,
+  type StorePatch,
   type StoreSettingsForm,
 } from "@/backupStores/stores";
 import { DaysField, ImmutableField, VerifyFields } from "@/backupStores/StoreWizard";
@@ -53,7 +54,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, formatZoned } from "@/lib/format";
 import { trackTask } from "@/tasks/tasks";
 
 /** 이름과 값 한 줄(`dl` 안) */
@@ -83,7 +84,7 @@ function useScheduleText() {
  * 확인"이면 그 결과).
  */
 export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const perms = usePermissions();
   const queryClient = useQueryClient();
   const nodes = useList("node");
@@ -257,7 +258,9 @@ export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): 
                   {schedule(store.spec.gc)}
                   {store.status.next_gc !== undefined && (
                     <div className="text-xs text-muted-foreground">
-                      {t("backupStores.nextAt", { at: formatUtc(store.status.next_gc) })}
+                      {t("backupStores.nextAt", {
+                        at: formatZoned(new Date(store.status.next_gc * 1000), i18n.language),
+                      })}
                     </div>
                   )}
                 </Row>
@@ -275,7 +278,9 @@ export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): 
                     </div>
                     {store.status.next_verify !== undefined && (
                       <div className="text-xs text-muted-foreground">
-                        {t("backupStores.nextAt", { at: formatUtc(store.status.next_verify) })}
+                        {t("backupStores.nextAt", {
+                          at: formatZoned(new Date(store.status.next_verify * 1000), i18n.language),
+                        })}
                       </div>
                     )}
                   </>
@@ -303,7 +308,7 @@ export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): 
             </dl>
           </section>
 
-          <ProtectionCard store={store} write={write} />
+          <ProtectionCard store={store} recover={perms.has("backup.lock")} />
 
           <KeyCard store={store} admin={admin} />
 
@@ -345,7 +350,9 @@ export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): 
                           </div>
                         )}
                       </TableCell>
-                      <TableCell>{formatUtc(r.checked_at)}</TableCell>
+                      <TableCell>
+                        {formatZoned(new Date(r.checked_at * 1000), i18n.language)}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -552,9 +559,15 @@ function EscrowDialog({ store, onClose }: { store: BackupStore; onClose(): void 
   );
 }
 
-/** 설정 바꾸기: GC·검증 일정, S3 동시 요청 수와 자격 증명(백엔드·암호화는 바꾸지 못한다) */
+/**
+ * 설정 바꾸기: GC·검증 일정, S3 동시 요청 수와 자격 증명(백엔드·암호화는 바꾸지 못한다). 불변 정책은 루트 `backup.lock`이
+ * 있을 때만 보이고(서버도 같다), 켜거나 늘리면 저장소 이름을 치는 확인을 한 번 더 거친다(되돌릴 수 없다 — 리뷰 1 웹 중요 1·2).
+ */
 function SettingsDialog({ store, onClose }: { store: BackupStore; onClose(): void }) {
   const { t } = useTranslation();
+  const perms = usePermissions();
+  const policy = perms.has("backup.lock");
+  const [confirming, setConfirming] = useState<StorePatch | null>(null);
   const queryClient = useQueryClient();
   const s3 = isS3(store);
   const [form, setForm] = useState<StoreSettingsForm>(() => settingsFormOf(store));
@@ -571,11 +584,17 @@ function SettingsDialog({ store, onClose }: { store: BackupStore; onClose(): voi
     if (Object.keys(found).length > 0) {
       return false;
     }
+    const patch = settingsPatchOf(store, form);
+    if (patch.immutability) {
+      setConfirming(patch);
+      return false;
+    }
+    await save(patch);
+  }
+
+  async function save(patch: StorePatch) {
     await call(
-      api.PATCH("/backup-stores/{key}", {
-        params: { path: { key: store.id } },
-        body: settingsPatchOf(store, form),
-      }),
+      api.PATCH("/backup-stores/{key}", { params: { path: { key: store.id } }, body: patch }),
     );
     await refreshStores(queryClient);
     toast.success(t("backupStores.saved", { name: store.name }));
@@ -617,13 +636,25 @@ function SettingsDialog({ store, onClose }: { store: BackupStore; onClose(): voi
         </>
       )}
       <VerifyFields id="settings-verify" form={form} errors={errors} onChange={change} />
-      {!store.spec.read_only && (
+      {!store.spec.read_only && policy && (
         <ImmutableField
           id="settings-immutable"
           value={form.immutableDays}
           current={immutable}
           error={errors.immutableDays}
           onChange={(immutableDays) => change({ immutableDays })}
+        />
+      )}
+      {confirming?.immutability && (
+        <PolicyConfirmDialog
+          open
+          target={{ kind: "store", name: store.name }}
+          days={confirming.immutability.days}
+          onOpenChange={(open) => !open && setConfirming(null)}
+          onConfirm={async () => {
+            await save(confirming);
+            onClose();
+          }}
         />
       )}
       {s3 && (

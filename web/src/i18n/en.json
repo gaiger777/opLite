@@ -196,7 +196,8 @@
     "lock_policy_decrease": "Lock policies can only grow. You cannot shorten or turn off the days.",
     "store_not_s3": "Only S3 stores can be recovered to a point in time. Only a versioned S3 bucket keeps old versions.",
     "store_not_versioned": "Bucket versioning is not on, so there are no old versions to go back to. Turn on versioning in the bucket and run the store's connection check again.",
-    "backup_not_suspicious": "This backup is not marked suspicious."
+    "backup_not_suspicious": "This backup is not marked suspicious.",
+    "store_duplicate": "This same store (same id in store.json) is already attached under another name: {{message}}"
   },
   "nav": {
     "vms": "Virtual machines",
@@ -1187,7 +1188,8 @@
       "openNamed": "Details of {{name}}",
       "title": "Backup {{name}}",
       "description": "The lock and ransomware suspicion of this backup.",
-      "poolTarget": "Backup pool"
+      "poolTarget": "Backup pool",
+      "menu": "Details"
     },
     "lock": {
       "until": "Locked until {{date}} · {{why}}",
@@ -1220,7 +1222,7 @@
         "date": "End date"
       },
       "days": "Days (1–3650)",
-      "date": "End date (UTC, until the end of that day)",
+      "date": "End date ({{zone}}, until the end of that day)",
       "result": "Locked until {{date}}.",
       "done": "Locked {{name}} until {{date}}.",
       "errors": {
@@ -1229,19 +1231,20 @@
         "past": "Choose a date after today.",
         "tooFar": "Choose a date within 3650 days (10 years) from now.",
         "shorter": "It must be longer than the current lock. Choose {{days}} days or more."
-      }
+      },
+      "resultYears": "Locked until {{date}} (about {{count}} years)."
     },
     "suspicion": {
       "badge": "Suspicious",
       "dismissedBadge": "Marked as a false alarm",
       "section": "Ransomware suspicion",
-      "reason": "{{change}} of the disk changed (usual {{usualChange}}) and the new data barely compresses (ratio {{ratio}}, usual {{usualRatio}}).",
+      "reason": "{{change}} of the disk changed (usual {{usualChange}}) and the new data barely compresses (size left after compression {{ratio}}, usual {{usualRatio}}).",
       "change": "Changed",
-      "ratio": "Compression ratio",
+      "ratio": "Size left after compression",
       "usual": "usual {{value}}",
       "changeHint": "Newly changed data in this backup ÷ disk size. The vertical mark is the usual value (median of earlier clean backups).",
-      "ratioHint": "Compressed size ÷ original size. Close to 1 means data that does not compress (such as ciphertext).",
-      "what": "Assessed at {{at}}. This is what ransomware encrypting the disk inside the guest looks like. The VM's last clean backup was locked automatically for 14 days.",
+      "ratioHint": "Compressed size ÷ original size. Close to 100% means data that does not compress (such as ciphertext).",
+      "what": "Assessed at {{at}}. This is what ransomware encrypting the disk inside the guest looks like.",
       "dismiss": "Mark as false alarm",
       "dismissTitle": "Mark {{name}} as a false alarm?",
       "dismissDescription": "The alert clears and this backup counts toward the usual values again. The automatic lock stays. Only do this when the guest really made a big change (rewrote the disk, turned on encryption).",
@@ -1249,7 +1252,18 @@
       "dismissedBy": "{{user}} marked it as a false alarm at {{at}}.",
       "restoreWarning": "Ransomware is suspected in this backup. The restored VM's disks may already be encrypted.",
       "useClean": "Use the last clean backup ({{name}})",
-      "noClean": "This VM has no earlier clean backup."
+      "noClean": "This VM has no earlier clean backup.",
+      "autoLocked": "The last clean backup before it, {{name}}, was locked automatically until {{date}}.",
+      "notAutoLocked": "No clean backup was locked automatically (there was no earlier clean backup, or locking failed). If there is a clean backup, lock it yourself.",
+      "next": {
+        "title": "What to do next",
+        "check": "Open the VM console and check whether guest files are encrypted (odd file extensions, ransom notes).",
+        "isolate": "If it is infected, stop the VM or take it off the network so it cannot spread.",
+        "restore": "Restore the last clean backup, {{name}}, to a new VM.",
+        "noClean": "This VM has no earlier clean backup. Look for a copy in another store or the DR cluster.",
+        "restoreButton": "Restore from {{name}}…",
+        "dismiss": "If it was normal work (rewriting the disk, turning on encryption), mark it as a false alarm."
+      }
     },
     "policy": {
       "warning": "Lock policies can only grow. Once saved you cannot shorten or turn off the days, and nobody (not even an administrator) can delete this target's backups for that many days after they are made. Turning it on locks existing backups right away.",
@@ -1257,7 +1271,19 @@
         "off": "The lock policy cannot be turned off (now {{days}} days).",
         "range": "Enter a whole number from 1 to 3650. Leave it empty for off.",
         "shorter": "It cannot be shorter than the current {{days}} days."
-      }
+      },
+      "confirmTitle_one": "Put a {{count}}-day lock policy on {{name}}?",
+      "confirmTitle_other": "Put a {{count}}-day lock policy on {{name}}?",
+      "confirmDescription": "Nobody (not even an administrator) can delete this target's backups for that many days after they are made, and their space does not come back until then.",
+      "confirm": "Set policy",
+      "irreversible_one": "This cannot be undone. Once saved you cannot make it shorter than {{count}} day or turn it off.",
+      "irreversible_other": "This cannot be undone. Once saved you cannot make it shorter than {{count}} days or turn it off.",
+      "years_one": "(about {{count}} year)",
+      "years_other": "(about {{count}} years)",
+      "impact_one": "{{count}} existing backup is locked right away, until {{date}}.",
+      "impact_other": "{{count}} existing backups are locked right away; the last one until {{date}}.",
+      "noImpact_one": "No existing backup is locked right away. New backups are locked for {{count}} day after they are made.",
+      "noImpact_other": "No existing backup is locked right away. New backups are locked for {{count}} days after they are made."
     }
   },
   "backupJobs": {
@@ -3683,7 +3709,8 @@
     "notTarget": "Cannot move to {{node}}",
     "create": "Create: {{what}}",
     "theme": "Theme: {{theme}}",
-    "density": "Density: {{density}}"
+    "density": "Density: {{density}}",
+    "bigMap": "Infrastructure map (full size)"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -5429,7 +5456,15 @@
       "retention": "Default retention",
       "notRead": "The bucket's protection has not been read yet. Run the connection check to read it.",
       "localOnly": "A store in a backup pool is protected only by Orbivisor locks. Whoever takes root on a node can delete it, so keep important backups in an object-locked S3 bucket or another cluster (DR) too.",
-      "warnings": "Weak spots"
+      "warnings": "Weak spots",
+      "warning": {
+        "versioning_off": "Bucket versioning is off, so deletes cannot be undone. Turn on versioning on the bucket.",
+        "versioning_suspended": "Bucket versioning is suspended, so later deletes cannot be undone. Turn versioning back on.",
+        "no_object_lock": "There is no default object lock retention, so anyone with the store key can delete old versions too. Set a COMPLIANCE default retention on the bucket.",
+        "governance": "Object lock is in GOVERNANCE mode, so a key with s3:BypassGovernanceRetention can lift it. Switch to COMPLIANCE.",
+        "retention_shorter": "The bucket default retention ({{bucket}} days) is shorter than the store immutability ({{store}} days). Raise the default retention to at least {{store}} days.",
+        "unknown": "Could not read the bucket protection settings. Grant s3:GetBucketVersioning and s3:GetBucketObjectLockConfiguration to the store key."
+      }
     },
     "recover": {
       "title": "Recover to a point in time",
@@ -5450,16 +5485,31 @@
       "previewOp": "Preview recovering backup store {{target}}",
       "dialogTitle": "Recover {{name}} to a point in time",
       "description": "Manifests, chunks and keys deleted or changed after the time you choose come back from the bucket's old versions, and manifests made after it are hidden. First preview what changes.",
-      "before": "Recover to (this browser's time zone)",
+      "before": "Recover to (this browser's time zone, {{zone}})",
       "beforeHint": "Choose a time just before the attack (deletes, overwrites).",
       "future": "Choose a time before now.",
       "preview": "Preview",
       "previewTitle": "Preview",
       "previewing": "The preview task is counting keys…",
       "stale": "You changed the time. Preview again.",
-      "warning": "The store goes back to how it was at {{before}}. Backups made after that become failed. Backups and cleanup of this store pause while it recovers.",
-      "run": "Recover"
-    }
+      "warning": "The store goes back to how it was at {{before}}. Backups made after that are gone from the store, and unlocked ones become failed (listed above). Backups and cleanup of this store pause while it recovers.",
+      "run": "Recover",
+      "beforeIs": "{{local}} = {{utc}}",
+      "more_one": "and {{count}} more",
+      "more_other": "and {{count}} more",
+      "wouldRevive_one": "{{count}} backup comes back",
+      "wouldRevive_other": "{{count}} backups come back",
+      "revived_one": "{{count}} backup came back",
+      "revived_other": "{{count}} backups came back",
+      "wouldMiss_one": "{{count}} backup will be gone from the store (unlocked ones become failed)",
+      "wouldMiss_other": "{{count}} backups will be gone from the store (unlocked ones become failed)",
+      "missed_one": "{{count}} backup is gone from the store",
+      "missed_other": "{{count}} backups are gone from the store",
+      "owned_one": "{{count}} key that belongs to a backup Orbivisor knows is not hidden.",
+      "owned_other": "{{count}} keys that belong to backups Orbivisor knows are not hidden.",
+      "failed": "The recovery failed."
+    },
+    "recovering": "Recovering to a point in time"
   },
   "liveRestore": {
     "switch": "Live restore (start right away)",

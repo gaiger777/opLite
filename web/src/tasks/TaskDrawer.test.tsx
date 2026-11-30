@@ -195,7 +195,7 @@ it("opens one drawer with who, when, where and the whole error from the task lis
   // 이어진 대상: 만든 백업
   expect(within(drawer).getByRole("link", { name: "web-1" })).toHaveAttribute(
     "href",
-    "/backups?q=web-1",
+    `/backups?q=web-1&open=${bk.id}`,
   );
   expect(drawer).toHaveTextContent("requested by admin");
   expect(drawer).toHaveTextContent("Took12 s");

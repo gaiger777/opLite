@@ -19,6 +19,50 @@ export type StorePatch = Schemas["StorePatch"];
 export type StoreProtection = Schemas["StoreProtection"];
 export type RecoverResult = Schemas["RecoverResult"];
 
+// 계획 78 리뷰 1의 서버 새 칸. 서버 고침이 합쳐져 `pnpm gen:api`로 schema에 들어오기 전까지 여기서 선택 칸으로 받는다
+// (옛 서버는 보내지 않는다).
+/** S3 보호의 약한 곳 코드(서버 `ProtectionWarning`) */
+export type ProtectionWarning =
+  | "versioning_off"
+  | "versioning_suspended"
+  | "no_object_lock"
+  | "governance"
+  | "retention_shorter"
+  | "unknown";
+/** 되돌리기 결과의 백업 이름들(서버 `RecoverSummary`의 새 칸) */
+export interface RecoverBackups {
+  /** 매니페스트가 돌아와 되살아난(되살아날) 백업 */
+  backups_revived?: string[];
+  /** 되돌린 뒤 저장소에 매니페스트가 없을 백업(잠기지 않은 것은 실패로 바뀐다) */
+  backups_missing?: string[];
+  /** Orbivisor가 아는 백업의 키라 가리지 않은 키 수 */
+  skipped_owned?: number;
+}
+
+/**
+ * 보호 상태의 약한 곳: 새 서버는 코드(`warnings` — 번역해 보인다), 옛 서버는 영어 문구(`warning`, `; `로 이음)를 그대로.
+ * 없으면 빈 목록
+ */
+export function protectionWarnings(
+  protection: StoreProtection | undefined,
+): { codes: ProtectionWarning[] } | { texts: string[] } {
+  const codes = (protection as { warnings?: ProtectionWarning[] } | undefined)?.warnings;
+  if (codes) {
+    return { codes };
+  }
+  return { texts: protection?.warning?.split("; ").filter(Boolean) ?? [] };
+}
+
+/** 되돌리기 결과의 백업 이름들(옛 서버면 빈 칸) */
+export function recoverBackups(result: RecoverResult): RecoverBackups {
+  return result.summary as RecoverResult["summary"] & RecoverBackups;
+}
+
+/** 저장소 쓰기 잠금을 빌려 쓰는 일: 공간 정리(GC) 또는 시점 되돌리기(서버 `GcRun.purpose`, 없으면 gc) */
+export function gcPurpose(run: NonNullable<BackupStore["status"]["gc"]>): "gc" | "recover" {
+  return (run as { purpose?: "gc" | "recover" }).purpose === "recover" ? "recover" : "gc";
+}
+
 export const STORES_KEY = ["backup-stores"] as const;
 
 /** 저장소 목록(`GET /backup-stores`, 루트 `system.read`). 읽을 수 없으면 묻지 않는다. */
