@@ -15,7 +15,6 @@ import {
   type MapScene as Scene,
   type SlabItem,
 } from "@/clusterMap/layout";
-import type { Lod } from "@/clusterMap/lod";
 import { MapList } from "@/clusterMap/MapList";
 import { MapScene, type MapOpen } from "@/clusterMap/MapScene";
 import type { DragLogic, SheetTarget } from "@/clusterMap/MapSheet";
@@ -326,7 +325,6 @@ function InfraMapBody({ variant, selected, onSelect, focus: focusProp, focusSeq 
   const returnFocus = useRef<HTMLElement | null>(null);
   // 목록에서 연 화살표는 단추가 아니라 화살표를 기억한다 — 적용하거나 마이그레이션이 끝나면 그 단추가 사라진다
   const returnLink = useRef<MapLink | null>(null);
-  const [lod, setLod] = useState<Lod | null>(null);
   const [settings, setSettings] = useState(false);
   const [legend, setLegend] = useState(false);
   const focus = useRef<Focus | null>(null);
@@ -710,12 +708,6 @@ function InfraMapBody({ variant, selected, onSelect, focus: focusProp, focusSeq 
           controls
         )}
       </div>
-      {/* 가장 가까운 단계는 더 알릴 것이 없다("자세히." 홀로 한 줄이던 것, 77-6). */}
-      {mode === "picture" && lod && lod !== "detail" && (
-        <p className="text-xs text-muted-foreground" role="status">
-          {t(`clusterMap.lod.${lod}`)}
-        </p>
-      )}
       {full && full.nodes.length > BIG_NODES && !filter.slab && (
         <p role="status" className="rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg">
           {t("clusterMap.big")}
@@ -767,7 +759,6 @@ function InfraMapBody({ variant, selected, onSelect, focus: focusProp, focusSeq 
                 onFocusChange={(f) => {
                   focus.current = f;
                 }}
-                onLod={setLod}
                 renderCard={renderCard}
                 drag={home ? undefined : (drag.drag ?? undefined)}
               />

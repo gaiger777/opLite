@@ -78,12 +78,12 @@ it("fits and zooms the view box around a point within limits", () => {
   expect(fit).toEqual({ x: 0, y: 0, w: 100, h: 50 });
   const zoomed = zoomAt(fit, 2, 50, 25, fit);
   expect(zoomed).toEqual({ x: 25, y: 12.5, w: 50, h: 25 });
-  // 한도(6배)를 넘지 않는다
+  // 한도(24배)를 넘지 않는다
   let v = fit;
   for (let i = 0; i < 20; i++) {
     v = zoomAt(v, 2, 50, 25, fit);
   }
-  expect(fit.w / v.w).toBeCloseTo(6);
+  expect(fit.w / v.w).toBeCloseTo(24);
 });
 
 it("merges polygons into one path and boxes' faces into one path", () => {

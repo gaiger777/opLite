@@ -32,9 +32,32 @@ function gesture(el: Element): Gesture {
   return g;
 }
 
-/** 확대 한도(맞춘 크기의 배수) */
+/** 확대 한도(맞춘 크기의 배수). 큰 클러스터는 맞춘 크기에서 VM 칸이 몇 px라 이름까지 가려면 넉넉해야 한다(2026-11-30 사용자 —
+ * 확대가 막혀 답답함). */
 const MIN_SCALE = 0.25;
-const MAX_SCALE = 6;
+const MAX_SCALE = 24;
+/** 단추(+ −) 한 번의 배율 */
+const BUTTON_STEP = 1.5;
+/** 휠 한 칸(deltaY 100 — 마우스 한 눈금)의 배율. 트랙패드의 잘게 나뉜 deltaY는 그만큼 조금씩 */
+const WHEEL_STEP = 1.35;
+
+/** 휠 deltaY → 확대 배율(위로 굴리면 가까이). 한 번에 너무 튀지 않게 두 눈금까지 */
+export function wheelFactor(deltaY: number, deltaMode = 0): number {
+  const lines = deltaMode === 1 ? deltaY * 33 : deltaMode === 2 ? deltaY * 800 : deltaY;
+  const steps = Math.max(-2, Math.min(2, -lines / 100));
+  return WHEEL_STEP ** steps;
+}
+
+/**
+ * 화면 1px이 viewBox 몇 단위인지. SVG 기본 `preserveAspectRatio`(meet)는 가로·세로 가운데 더 줄어드는 쪽으로 맞추므로 두 비의
+ * 큰 쪽이다 — 가로 비만 쓰면 상자가 그림보다 넓을 때 끌기가 손보다 느렸다(2026-11-30 사용자).
+ */
+export function unitsPerPixel(view: ViewBox, width: number, height: number): number {
+  if (width <= 0 || height <= 0) {
+    return 1;
+  }
+  return Math.max(view.w / width, view.h / height);
+}
 
 /** 그림 전체가 들어가는 viewBox(가장자리 `pad`) */
 export function fitBox(bounds: Bounds, pad = 32): ViewBox {
@@ -72,7 +95,7 @@ export function zoomAt(
  * viewBox 상태와 SVG에 붙일 손잡이. `fit`이 바뀌면(자료가 바뀜) 사용자가 움직이지 않았을 때만 다시 맞춘다. `ref`는 SVG에
  * 붙이는 콜백(`attach`)이다(Ctrl+휠은 쪽 확대를 막아야 해서 수동이 아닌 리스너로 받는다).
  */
-export function useIsoViewport(fit: ViewBox) {
+export function useIsoViewport(fit: ViewBox, { wheelZoom = false }: { wheelZoom?: boolean } = {}) {
   const [state, setState] = useState<{ fit: ViewBox; view: ViewBox; moved: boolean }>({
     fit,
     view: fit,
@@ -102,13 +125,14 @@ export function useIsoViewport(fit: ViewBox) {
     };
   }, []);
 
-  // Ctrl+휠(트랙패드 확대 몸짓도 ctrlKey)만 확대한다 — 그냥 휠은 쪽을 내린다. React의 휠 리스너는 수동이라 막을 수 없다.
+  // Ctrl+휠(트랙패드 확대 몸짓도 ctrlKey)은 늘 확대한다. 그냥 휠은 `wheelZoom`이면 확대(지도 화면), 아니면 쪽을 내린다(홈의
+  // 지도 칸 — 쪽 안에 있다). React의 휠 리스너는 수동이라 막을 수 없다.
   useEffect(() => {
     if (!svg) {
       return;
     }
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) {
+      if (!e.ctrlKey && !e.metaKey && !wheelZoom) {
         return;
       }
       e.preventDefault();
@@ -116,14 +140,14 @@ export function useIsoViewport(fit: ViewBox) {
         const at = toView(svg, s.view, e.clientX, e.clientY);
         return {
           ...s,
-          view: zoomAt(s.view, e.deltaY < 0 ? 1.15 : 1 / 1.15, at.x, at.y, s.fit),
+          view: zoomAt(s.view, wheelFactor(e.deltaY, e.deltaMode), at.x, at.y, s.fit),
           moved: true,
         };
       });
     };
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
-  }, [svg, toView]);
+  }, [svg, toView, wheelZoom]);
 
   const handlers = {
     onPointerDown(e: React.PointerEvent<SVGSVGElement>) {
@@ -158,15 +182,18 @@ export function useIsoViewport(fit: ViewBox) {
         return;
       }
       const rect = el.getBoundingClientRect();
-      const scale = rect.width > 0 ? view.w / rect.width : 1;
-      const dx = (now.x - last.x) * scale;
-      const dy = (now.y - last.y) * scale;
-      if (dx !== 0 || dy !== 0) {
+      const px = now.x - last.x;
+      const py = now.y - last.y;
+      if (px !== 0 || py !== 0) {
         // 조금 움직인 뒤부터 끌기다(원소 누르기는 그대로 둔다).
-        if (!el.hasPointerCapture?.(e.pointerId) && Math.hypot(dx, dy) > 2) {
+        if (!el.hasPointerCapture?.(e.pointerId) && Math.hypot(px, py) > 2) {
           el.setPointerCapture?.(e.pointerId);
         }
-        set((v) => ({ ...v, x: v.x - dx, y: v.y - dy }));
+        // 지금(쌓인 움직임을 반영한) viewBox로 셈해야 빠르게 끌어도 손을 그대로 따라온다.
+        set((v) => {
+          const k = unitsPerPixel(v, rect.width, rect.height);
+          return { ...v, x: v.x - px * k, y: v.y - py * k };
+        });
       }
     },
     onPointerUp(e: React.PointerEvent<SVGSVGElement>) {
@@ -189,8 +216,8 @@ export function useIsoViewport(fit: ViewBox) {
     /** SVG의 `ref`에 주는 콜백 */
     attach: setSvg,
     handlers,
-    zoomIn: () => set((v) => zoomAt(v, 1.25, center().x, center().y, state.fit)),
-    zoomOut: () => set((v) => zoomAt(v, 1 / 1.25, center().x, center().y, state.fit)),
+    zoomIn: () => set((v) => zoomAt(v, BUTTON_STEP, center().x, center().y, state.fit)),
+    zoomOut: () => set((v) => zoomAt(v, 1 / BUTTON_STEP, center().x, center().y, state.fit)),
     reset: () => setState((s) => ({ ...s, view: s.fit, moved: false })),
     /** 보기를 (dx, dy)(viewBox 좌표)만큼 옮긴다(지도 끌기의 가장자리 보기 옮기기 — 계획 71) */
     pan: (dx: number, dy: number) => set((v) => ({ ...v, x: v.x + dx, y: v.y + dy })),

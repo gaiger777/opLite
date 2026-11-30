@@ -909,7 +909,8 @@ export function MapScene(props: MapSceneProps) {
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const size = useSize(wrap);
   const fit = useMemo(() => fitBox(scene.bounds, 40), [scene.bounds]);
-  const viewport = useIsoViewport(fit);
+  // 지도 화면은 그냥 휠로 확대한다(지도 앱처럼). 홈의 칸(`panY`)은 쪽 안이라 Ctrl + 휠만.
+  const viewport = useIsoViewport(fit, { wheelZoom: !props.panY });
   const { view, attach, handlers, zoomIn, zoomOut, reset, reveal, pan } = viewport;
 
   // 자세히 보기 단계(문턱 둘레 이력 — 지난 단계를 기억)
