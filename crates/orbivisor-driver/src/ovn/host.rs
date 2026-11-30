@@ -121,6 +121,8 @@ pub struct OvnPaths {
     pub distro_nb_db: PathBuf,
     /// `ovs-ctl --system-id=random`이 OVS를 켤 때마다 `system-id`로 다시 쓰는 파일
     pub ovs_system_id: PathBuf,
+    /// RHEL 계열 OVS의 사용자 설정(`OVS_USER_ID="user:group"` — 배포판 ovn-controller도 이 사용자로 돈다)
+    pub ovs_sysconfig: PathBuf,
 }
 
 impl Default for OvnPaths {
@@ -135,6 +137,7 @@ impl Default for OvnPaths {
             schemas: "/usr/share/ovn".into(),
             distro_nb_db: "/var/lib/ovn/ovnnb_db.db".into(),
             ovs_system_id: "/etc/openvswitch/system-id.conf".into(),
+            ovs_sysconfig: "/etc/sysconfig/openvswitch".into(),
         }
     }
 }
@@ -650,10 +653,12 @@ impl OvnHost {
             .collect())
     }
 
-    /// 노드 TLS(`{pki}/{ca.crt,node.crt,node.key}`)를 `{etc}`에 0600으로 베낀다(디렉터리 0700). 같으면 쓰지 않고
-    /// `false`다(인증서를 다시 서명했으면 바뀐다).
+    /// 노드 TLS(`{pki}/{ca.crt,node.crt,node.key}`)를 `{etc}`에 0600으로 베낀다(디렉터리 0700). RHEL 계열은 배포판
+    /// ovn-controller가 OVS 사용자(`--user`)로 돌아 이 파일을 읽어야 하므로 그 그룹([`Self::tls_group`])에 0640(디렉터리
+    /// 0750)이다. 내용·모드·그룹이 같으면 쓰지 않고 `false`다(인증서를 다시 서명했거나 권한을 고쳤으면 바뀐다).
     pub fn write_tls(&self) -> Result<bool, OvnError> {
-        make_dir(&self.paths.etc, 0o700)?;
+        let group = self.etc_dir()?;
+        let mode = if group.is_some() { 0o640 } else { 0o600 };
         let mut changed = false;
         for (from, to) in [
             ("ca.crt", self.paths.tls_ca()),
@@ -662,9 +667,33 @@ impl OvnHost {
         ] {
             let src = self.paths.pki.join(from);
             let content = std::fs::read(&src).map_err(|e| io_at(&src, e))?;
-            changed |= write_file(&to, &content, 0o600)?;
+            changed |= write_file(&to, &content, mode)?;
+            changed |= set_group(&to, group)?;
         }
         Ok(changed)
+    }
+
+    /// `{etc}`를 만들고 모드·그룹을 맞춘다(Debian 0700 root, RHEL 계열 0750 OVS 그룹). 그 그룹 id를 돌려준다.
+    fn etc_dir(&self) -> Result<Option<u32>, OvnError> {
+        let group = self.tls_group()?;
+        make_dir(&self.paths.etc, if group.is_some() { 0o750 } else { 0o700 })?;
+        set_group(&self.paths.etc, group)?;
+        Ok(group)
+    }
+
+    /// 노드 TLS 사본을 읽을 그룹: RHEL 계열은 OVS 사용자의 그룹(`ovs_sysconfig`의 `OVS_USER_ID`, 없으면
+    /// `openvswitch` — [`ovs_group`]), Debian은 None(ovn-controller가 root로 돈다)
+    pub fn tls_group(&self) -> Result<Option<u32>, OvnError> {
+        if self.options.distro != Distro::Rhel {
+            return Ok(None);
+        }
+        let name = ovs_group(read_optional(&self.paths.ovs_sysconfig)?.as_deref());
+        gid_of(&name).map(Some).ok_or_else(|| {
+            OvnError::Command(format!(
+                "group {name:?} (the Open vSwitch user group from {}) does not exist",
+                self.paths.ovs_sysconfig.display()
+            ))
+        })
     }
 
     /// 배포판 중앙 단위(Debian [`DISTRO_CENTRAL_UNITS`], RHEL 계열 [`RHEL_CENTRAL_UNITS`])를 끄고(`disable --now`) 가린다(`mask`). 없는 단위·이미 가린 단위는 건너뛴다. 끈 단위는
@@ -702,7 +731,7 @@ impl OvnHost {
             }
         }
         // 끄기 전에 적는다(도중에 멈춰도 무엇을 끄려 했는지 남는다).
-        make_dir(&self.paths.etc, 0o700)?;
+        self.etc_dir()?;
         write_file(
             &record,
             format!("{}\n", listed.join("\n")).as_bytes(),
@@ -1878,6 +1907,58 @@ pub fn rpm_packages(
             _ => role.clone(),
         })
         .collect()
+}
+
+/// OVS 사용자 설정(`/etc/sysconfig/openvswitch`)의 `OVS_USER_ID="user:group"`에서 그룹(주석이 아닌 마지막 줄). 그룹
+/// 칸이 없으면 사용자 이름, 설정이 없으면 `openvswitch`(RHEL 꾸러미의 기본 — 실험실 Rocky 10에서 확인)
+pub fn ovs_group(sysconfig: Option<&str>) -> String {
+    let value = sysconfig
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.strip_prefix("OVS_USER_ID="))
+        .map(|v| v.trim().trim_matches(|c| c == '"' || c == '\''))
+        .next_back()
+        .unwrap_or_default();
+    let (user, group) = value.split_once(':').unwrap_or((value, ""));
+    [group, user]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or("openvswitch")
+        .to_string()
+}
+
+/// 그룹 이름의 id(없으면 None)
+fn gid_of(name: &str) -> Option<u32> {
+    let name = std::ffi::CString::new(name).ok()?;
+    // SAFETY: getgrnam_r은 넘긴 버퍼·구조체에만 쓴다. 버퍼가 모자라면 ERANGE로 None이다(그룹 줄은 짧다).
+    let mut group: libc::group = unsafe { std::mem::zeroed() };
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    let mut found: *mut libc::group = std::ptr::null_mut();
+    let rc = unsafe {
+        libc::getgrnam_r(
+            name.as_ptr(),
+            &mut group,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut found,
+        )
+    };
+    (rc == 0 && !found.is_null()).then_some(group.gr_gid)
+}
+
+/// 파일의 그룹을 `group`으로 바꾼다(None이면 그대로). 바꿨으면 참
+fn set_group(path: &Path, group: Option<u32>) -> Result<bool, OvnError> {
+    use std::os::unix::fs::MetadataExt;
+    let Some(gid) = group else {
+        return Ok(false);
+    };
+    if std::fs::metadata(path).map_err(|e| io_at(path, e))?.gid() == gid {
+        return Ok(false);
+    }
+    std::os::unix::fs::chown(path, None, Some(gid)).map_err(|e| io_at(path, e))?;
+    Ok(true)
 }
 
 /// 지울 오래된 포트: 장치가 없고(`ofport` < 0) `keep`에 없으며 physnet veth가 아닌 것(이름 순)

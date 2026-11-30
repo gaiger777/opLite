@@ -51,9 +51,19 @@ impl Env {
         Self::with(|_| {})
     }
 
-    /// RHEL 계열 노드(dnf·rpm, 배포판 단위 이름이 다르다)
+    /// RHEL 계열 노드(dnf·rpm, 배포판 단위 이름이 다르다). OVS 사용자 그룹은 시험을 돌리는 사용자의 그룹이다(root
+    /// 없이 그 그룹으로 바꿀 수 있다).
     fn rhel() -> Self {
-        Self::with(|o| o.distro = Distro::Rhel)
+        let env = Self::with(|o| o.distro = Distro::Rhel);
+        env.write(
+            "etc/sysconfig/openvswitch",
+            &format!(
+                "### Configuration options for openvswitch\nOPTIONS=\"\"\n#OVS_USER_ID=\"x:y\"\n\
+                 OVS_USER_ID=\"openvswitch:{}\"\n",
+                my_group().0
+            ),
+        );
+        env
     }
 
     fn with(change: impl FnOnce(&mut OvnOptions)) -> Self {
@@ -69,6 +79,7 @@ impl Env {
             schemas: root.join("usr/share/ovn"),
             distro_nb_db: root.join("var/lib/ovn/ovnnb_db.db"),
             ovs_system_id: root.join("etc/openvswitch/system-id.conf"),
+            ovs_sysconfig: root.join("etc/sysconfig/openvswitch"),
         };
         let mut options = OvnOptions {
             wait_step: Duration::from_millis(1),
@@ -144,6 +155,22 @@ impl Env {
             CmdOutput::ok(json.to_string()),
         );
     }
+}
+
+/// 시험을 돌리는 사용자의 주 그룹(이름, id)
+fn my_group() -> (String, u32) {
+    let out = std::process::Command::new("id")
+        .arg("-gn")
+        .output()
+        .unwrap();
+    let name = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let out = std::process::Command::new("id").arg("-g").output().unwrap();
+    let gid = String::from_utf8(out.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    (name, gid)
 }
 
 fn strings(v: &[&str]) -> Vec<String> {
@@ -772,6 +799,83 @@ async fn tls_copy() {
     assert_eq!(
         std::fs::read_to_string(env.path("etc/orbivisor/ovn/node.crt")).unwrap(),
         "CERT2"
+    );
+}
+
+/// RHEL 계열: 배포판 ovn-controller가 OVS 사용자(`--user openvswitch:openvswitch`)로 돌므로 TLS 사본은 그 그룹이 읽는다
+/// (디렉터리 0750, 파일 0640). 옛 판이 둔 0600·0700도 고친다(바뀐 것으로 알린다).
+#[tokio::test]
+async fn rhel_tls_copy_is_readable_by_the_ovs_group() {
+    use std::os::unix::fs::MetadataExt;
+    let env = Env::rhel();
+    let gid = my_group().1;
+    for f in ["ca.crt", "node.crt", "node.key"] {
+        env.write(&format!("pki/{f}"), f);
+    }
+    // 옛 판: root 0700·0600
+    for f in ["ca.crt", "node.crt", "node.key"] {
+        env.write(&format!("etc/orbivisor/ovn/{f}"), f);
+        std::fs::set_permissions(
+            env.path(&format!("etc/orbivisor/ovn/{f}")),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
+    assert_eq!(env.host.tls_group().unwrap(), Some(gid));
+    assert!(env.host.write_tls().unwrap());
+    let etc = env.path("etc/orbivisor/ovn");
+    assert_eq!(mode(&etc), 0o750);
+    assert_eq!(std::fs::metadata(&etc).unwrap().gid(), gid);
+    for f in ["ca.crt", "node.crt", "node.key"] {
+        let path = etc.join(f);
+        assert_eq!(mode(&path), 0o640, "{f}");
+        assert_eq!(std::fs::metadata(&path).unwrap().gid(), gid, "{f}");
+    }
+    assert!(!env.host.write_tls().unwrap());
+    // 배포판 단위 기록도 디렉터리를 0700으로 되돌리지 않는다.
+    env.fake().reply(
+        "systemctl show -p LoadState --value",
+        CmdOutput::ok("loaded\n"),
+    );
+    env.host.disable_distro_units().await.unwrap();
+    assert_eq!(mode(&etc), 0o750);
+
+    // OVS 그룹이 없는 노드는 알 수 있는 오류다.
+    let env = Env::rhel();
+    env.write(
+        "etc/sysconfig/openvswitch",
+        "OVS_USER_ID=\"openvswitch:orbivisor-no-such-group\"\n",
+    );
+    let err = env.host.tls_group().unwrap_err();
+    assert!(
+        err.to_string().contains("\"orbivisor-no-such-group\"")
+            && err.to_string().contains("does not exist"),
+        "{err}"
+    );
+
+    // Debian은 root만(그룹을 바꾸지 않는다).
+    assert_eq!(Env::new().host.tls_group().unwrap(), None);
+}
+
+/// `OVS_USER_ID`의 그룹(주석이 아닌 마지막 줄, 그룹 칸이 없으면 사용자, 없으면 `openvswitch`)
+#[test]
+fn ovs_user_group() {
+    assert_eq!(ovs_group(None), "openvswitch");
+    assert_eq!(
+        ovs_group(Some(
+            "OPTIONS=\"\"\n# Uncomment\n#OVS_USER_ID=\"root:root\"\n"
+        )),
+        "openvswitch"
+    );
+    assert_eq!(
+        ovs_group(Some("OVS_USER_ID=\"openvswitch:hugetlbfs\"\n")),
+        "hugetlbfs"
+    );
+    assert_eq!(ovs_group(Some("OVS_USER_ID=root:root\n")), "root");
+    assert_eq!(ovs_group(Some("OVS_USER_ID='ovs'\n")), "ovs");
+    assert_eq!(
+        ovs_group(Some("OVS_USER_ID=\"a:b\"\nOVS_USER_ID=\"c:d\"\n")),
+        "d"
     );
 }
 

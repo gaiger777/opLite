@@ -104,6 +104,7 @@ impl Host {
             schemas: root.join("usr/share/ovn"),
             distro_nb_db: root.join("var/lib/ovn/ovnnb_db.db"),
             ovs_system_id: root.join("etc/openvswitch/system-id.conf"),
+            ovs_sysconfig: root.join("etc/sysconfig/openvswitch"),
         };
         std::fs::create_dir_all(&paths.pki).unwrap();
         for f in ["ca.crt", "node.crt", "node.key"] {

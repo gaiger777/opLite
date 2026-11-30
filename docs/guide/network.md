@@ -296,7 +296,9 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
   새 판(지금 `openvswitch3.5`). OVS 꾸러미가 SELinux 정책 `openvswitch-selinux-extra-policy`를 함께 끌어온다.
 - Debian과 달리 꾸러미가 OVS를 켜지 않으므로 설치 뒤 `systemctl enable --now openvswitch.service`를 한다. 배포판 중앙 단위는
   `ovn-northd.service` 하나(NB·SB DB도 이것이 띄운다)이고 끄고 가리는 대상이다. chassis는 `ovn-controller.service`를 켠다
-  (Debian의 `ovn-host.service` 묶음이 없다).
+  (Debian의 `ovn-host.service` 묶음이 없다). 배포판 ovn-controller는 OVS 사용자(`/etc/sysconfig/openvswitch`의
+  `OVS_USER_ID`, 보통 `openvswitch:openvswitch`)로 돌므로 노드 TLS 사본 `/etc/orbivisor/ovn/`은 그 그룹에 디렉터리 0750·파일
+  0640이다(Debian은 root 0700·0600). 노드 SDN 에이전트가 이 권한도 맞춘다.
 - **SELinux(enforcing).** 정책은 systemd가 `ovsdb-server`(`openvswitch_exec_t`)를 바로 띄우면 `openvswitch_t`로 옮기는데, 이
   영역은 6641~6645(`unreserved_port_t`)에 듣지 못하고 Orbivisor가 만든 DB(`/var/lib/orbivisor/ovn`, `var_lib_t`)를 쓰지
   못한다. 그래서 RHEL 계열의 `orbivisor-ovn-nb`·`-sb` 단위는 `ExecStart=/usr/bin/env /usr/sbin/ovsdb-server …`로 띄워 배포판
