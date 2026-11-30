@@ -278,7 +278,7 @@
     },
     "purpose": {
       "question": "무엇을 돌릴 VM인가요?",
-      "intro": "용도를 고르면 알맞은 CPU·메모리·디스크·네트워크로 VM 그림이 채워집니다. 디스크는 비어 있으므로 다음 화면에서 OS(템플릿·이미지나 설치 ISO)를 고릅니다. 무엇이든 나중에 바꿀 수 있습니다.",
+      "intro": "용도를 고르면 알맞은 CPU·메모리·디스크·네트워크로 VM 구성도가 채워집니다. 디스크는 비어 있으므로 다음 화면에서 OS(템플릿·이미지나 설치 ISO)를 고릅니다. 무엇이든 나중에 바꿀 수 있습니다.",
       "chosen": "용도: {{name}}",
       "change": "바꾸기",
       "size": "vCPU {{cores}}개 · {{memory}}",
@@ -329,7 +329,7 @@
       "windowsArm": "이 클러스터는 Arm(virt) 노드뿐이라 Windows VM을 만들 수 없습니다."
     },
     "pic": {
-      "title": "VM 그림",
+      "title": "VM 구성도",
       "cores": "vCPU",
       "memory": "메모리(GiB)",
       "vcpu_one": "{{count}}개",

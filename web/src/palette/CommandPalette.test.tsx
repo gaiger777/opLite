@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import type { List } from "@/api/live";
 import type { Node, Principal, Vm } from "@/api/types";
+import i18n, { setLanguage } from "@/i18n";
 import { AppLayout } from "@/layout/AppLayout";
 import { resetTasks } from "@/tasks/tasks";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -437,4 +438,30 @@ it("finds items by the old sidebar area names (77-3 review)", async () => {
   await userEvent.setup().keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await search("protect", "Protection › Backups › Backups");
+});
+
+// 계획 80 §2: 바꾼 용어·메뉴의 옛 낱말로도 새 화면을 찾는다(Cloudflare 방식).
+it.each([
+  ["그림", "인프라 › 네트워크 › 네트워크 구성도"],
+  ["토폴로지 그림", "인프라 › 네트워크 › 네트워크 구성도"],
+  ["지도", "개요 › 대시보드"],
+  ["지도", "인프라 맵 크게 보기"],
+  ["VMware 이전", "이전 › 이전·가져오기 › VMware 이전"],
+  ["가져오기(OVA·ESXi)", "이전 › 이전·가져오기 › 가져오기"],
+  ["작업 기록", "개요 › 작업"],
+])("finds the new page by the old Korean word %s", async (query, option) => {
+  setLanguage("ko");
+  await waitFor(() => expect(i18n.language).toBe("ko"));
+  try {
+    shell();
+    const user = userEvent.setup();
+    await user.keyboard("{Meta>}k{/Meta}");
+    const box = await screen.findByRole("combobox", { name: "명령 팔레트" });
+    await user.type(box, query);
+    expect(await screen.findAllByRole("option", { name: option })).not.toHaveLength(0);
+  } finally {
+    setLanguage("en");
+    await waitFor(() => expect(i18n.language).toBe("en"));
+    localStorage.removeItem("opl.language");
+  }
 });

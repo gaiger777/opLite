@@ -51,6 +51,7 @@ cargo run -p orbivisorctl -- login --server https://127.0.0.1:8006 --ca-fingerpr
 | [클러스터 운영](docs/guide/cluster.md) | 제어부 가용성, 앞단 프록시·VIP, 대규모 클러스터, 다중 링크, 노드 유지보수, 클러스터 CPU 기준, 호스트 준비(예약·전용 CPU와 hugepages), 지표 기록·대시보드, 알림(메일·webhook), Prometheus |
 | [백업·복제·가져오기](docs/guide/backup.md) | 백업과 복원, 백업 저장소(중복 제거·암호화·S3·검증·라이브 복원), 파일 단위 복원, 원격 클러스터, 원격 복제(DR), VMware 가져오기 |
 | [웹 화면 둘러보기](docs/guide/web-ui.md) | 2단 사이드바 메뉴, 명령 팔레트, 목록·일괄 동작, 알림 센터, 단축키, 휴대폰 보기, 클러스터 지도, VM 빌더 |
+| [용어집](docs/guide/glossary.md) | 화면 낱말(다이어그램·구성도·인프라 맵, 할당·사용, 원본·전환 …)의 한국어·영어 |
 | [접근과 보안](docs/guide/access.md) | 웹 UI, 로그인과 세션, LDAP, SSO(OIDC), 감사 로그 |
 | [폴더와 권한](docs/guide/folders.md) | 폴더, 권한·역할·그룹·위임, 토큰 범위, 할당량, 2단계 인증 |
 | [선언형 운영](docs/guide/declarative.md) | YAML 매니페스트 apply·diff·plan·export, 적용 묶음·가지치기, 설정 기록과 되돌리기, 드리프트, Terraform/OpenTofu 공급자 |

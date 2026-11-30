@@ -82,7 +82,7 @@ afterEach(() => {
 });
 
 async function picture() {
-  const map = await screen.findByRole("group", { name: "Cluster map" });
+  const map = await screen.findByRole("group", { name: "Infrastructure map" });
   await within(map).findByRole("button", { name: /^Node n1,/ });
   // 타일 자리가 위 배치와 같아질 때까지(목록이 다 옴)
   await waitFor(() => expect(map.querySelectorAll("path").length).toBeGreaterThan(4));

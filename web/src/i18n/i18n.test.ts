@@ -373,3 +373,24 @@ it("translates the plan-78 backup lock and recovery error codes and keeps the se
     `${ko.errors.backup_locked} 자세히: backup "web-1" is locked until 2026-12-30T00:00:00Z (backup store "st" keeps its backups for 30 days); nobody can delete it or shorten the lock before then`,
   );
 });
+
+/** 모든 ko 문구 파일(첫 화면 + 늦게 받는 조각)의 [키, 글] */
+function koStrings(): [string, string][] {
+  const src = join(import.meta.dirname, "..");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) =>
+    /(^|\/)i18n\/ko\.json$/.test(f),
+  );
+  const flat = (value: unknown, prefix: string): [string, string][] =>
+    typeof value === "string"
+      ? [[prefix, value]]
+      : Object.entries(value as object).flatMap(([k, v]) => flat(v, `${prefix}.${k}`));
+  return files.flatMap((f) => flat(JSON.parse(readFileSync(join(src, f), "utf8")), f));
+}
+
+it("calls no screen element a picture or a map in Korean (plan 80 terms)", () => {
+  // 화면 요소는 "다이어그램·구성도·맵"이다(설계 §2). 팔레트가 옛 낱말로도 찾도록 `…Keywords`에만 옛 낱말이 남는다.
+  const old = koStrings().filter(
+    ([key, text]) => !/Keywords$/.test(key) && /그림|그려|그리지|그립니다|(?<!이미)지도/.test(text),
+  );
+  expect(old).toEqual([]);
+});

@@ -177,7 +177,7 @@ it("marks the item of a tab page and shows its page tabs", async () => {
     ["Floating IPs", "/floating-ips"],
     ["Load balancers", "/load-balancers"],
     ["SDN", "/sdn"],
-    ["Topology", "/networks/topology"],
+    ["Network diagram", "/networks/topology"],
   ]);
   expect(within(tabs).getByRole("link", { name: "Floating IPs" })).toHaveAttribute(
     "aria-current",

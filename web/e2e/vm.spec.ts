@@ -81,7 +81,7 @@ async function clusterMap(page: Page, vm: string) {
   await palette.getByRole("option", { name: /^Infrastructure map \(full size\)/ }).click();
   await expect(palette).toBeHidden();
   await expect(page).toHaveURL(/\/cluster\/map$/);
-  const picture = page.getByRole("group", { name: "Cluster map" });
+  const picture = page.getByRole("group", { name: "Infrastructure map" });
   const node = picture.getByRole("button", { name: /^Node node1, .*\bonline\b/ });
   await expect(node).toBeVisible();
   await expect(node).toHaveAttribute("aria-label", /\b1 VM \(1 running\)/);
@@ -148,10 +148,10 @@ async function clusterMap(page: Page, vm: string) {
 
   // 목록 보기에 같은 노드·VM
   await page.getByRole("radio", { name: "List" }).click();
-  const list = page.getByRole("region", { name: "Cluster map as a list" });
+  const list = page.getByRole("region", { name: "Infrastructure map as a list" });
   await expect(list.getByRole("button", { name: "node1", exact: true })).toBeVisible();
   await expect(list.getByRole("button", { name: vm, exact: true })).toBeVisible();
-  await page.getByRole("radio", { name: "Picture" }).click();
+  await page.getByRole("radio", { name: "Diagram" }).click();
   await expect(node).toBeVisible();
 
   // 동작 줄이기면 움직임 키프레임이 없다(그림의 <style>). 어둠 테마에서도 그린다.
@@ -528,7 +528,7 @@ test("routers and floating IPs before SDN is set up", async ({ page }) => {
   await expect(page.getByText("No routers")).toBeVisible();
   await expect(
     page.getByText(
-      "Routers and floating IPs need SDN set up first, under Networking › SDN (virtual networks).",
+      "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN.",
     ),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Create a router" })).toBeDisabled();
@@ -550,7 +550,7 @@ test("network topology and load balancers before SDN is set up", async ({ page }
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(page.getByRole("cell", { name: "e2e-lan", exact: true })).toBeVisible();
 
-  await openItem(page, "Networking", "Topology");
+  await openItem(page, "Networking", "Network diagram");
   await expect(page).toHaveURL(/\/networks\/topology$/);
   const picture = page.getByRole("group", { name: "Network topology" });
   await expect(
@@ -560,14 +560,14 @@ test("network topology and load balancers before SDN is set up", async ({ page }
   const list = page.getByRole("region", { name: "Network topology as a list" });
   await expect(list.getByRole("button", { name: "e2e-lan" })).toBeVisible();
   // 다음에 열 때를 위해 그림으로 되돌린다(브라우저에 기억한다).
-  await page.getByRole("radio", { name: "Picture" }).click();
+  await page.getByRole("radio", { name: "Diagram" }).click();
 
   await openItem(page, "Networking", "Load balancers");
   await expect(page).toHaveURL(/\/load-balancers$/);
   await expect(page.getByText("No load balancers")).toBeVisible();
   await expect(
     page.getByText(
-      "Load balancers need SDN set up first, under Networking › SDN (virtual networks).",
+      "Load balancers need SDN set up first, under Infrastructure › Networking › SDN.",
     ),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Create a load balancer" })).toBeDisabled();

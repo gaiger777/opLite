@@ -129,7 +129,7 @@
     "cpu_flag_restricted": "Only a cluster administrator can turn on these CPU flags: {{message}}",
     "invalid_cpu_flags": "Invalid CPU flags: {{message}}",
     "cpu_baseline_unsupported": "Some nodes cannot run the pinned CPU model: {{message}}",
-    "sdn_not_ready": "SDN (OVN) is not set up yet. Set it up under Networking › SDN (virtual networks).",
+    "sdn_not_ready": "SDN (OVN) is not set up yet. Set it up under Infrastructure › Networking › SDN.",
     "sdn_exists": "{{message}}",
     "sdn_limit": "SDN (OVN) can have at most 5 central nodes.",
     "sdn_last_central": "The last OVN central node cannot be removed.",
@@ -255,15 +255,15 @@
     "routers": "Routers",
     "floatingIps": "Floating IPs",
     "loadBalancers": "Load balancers",
-    "topology": "Topology",
+    "topology": "Network diagram",
     "dr": "DR",
     "backupStores": "Backup stores",
     "clusterMap": "Map",
-    "clusterMapKeywords": "map, topology, 3d, cluster view",
+    "clusterMapKeywords": "infrastructure map, map, picture, visualize, topology, 3d, cluster view",
     "vmwareMigrations": "VMware migrations",
     "vmwareSources": "VMware sources",
     "vmExports": "Exports",
-    "vmwareMigrationsKeywords": "vmware, vcenter, esxi, migrate, warm, cutover, wave",
+    "vmwareMigrationsKeywords": "vmware, vcenter, esxi, migrate, vmware migration (live), warm, cutover, wave",
     "vmwareSourcesKeywords": "vmware, vcenter, esxi, connection",
     "vmExportsKeywords": "export, ova, ovf, vmdk",
     "history": "Change history",
@@ -348,8 +348,8 @@
     "changed": "The menu has changed",
     "changedDetail": "Items are grouped by task, and Administration (settings, users and permissions, audit log, subscription) always stays at the bottom of the sidebar. Search (⌘K) also finds the old names.",
     "tasksKeywords": "task history, tasks, activity",
-    "importsKeywords": "import, ova, ovf, esxi",
-    "topologyKeywords": "topology, diagram"
+    "importsKeywords": "import, imports (OVA, ESXi), ova, ovf, esxi",
+    "topologyKeywords": "topology, topology diagram, picture, network topology, diagram"
   },
   "header": {
     "language": "Language",
@@ -3735,7 +3735,7 @@
       "general": "General",
       "navigation": "Go to",
       "list": "Lists",
-      "map": "Cluster map"
+      "map": "Infrastructure map"
     },
     "palette": "Command palette",
     "help": "Show this help",
@@ -4149,7 +4149,7 @@
     },
     "cluster": {
       "title": "CPU baseline",
-      "mode": "Baseline: {{mode}}. Change it in Administration › General & updates.",
+      "mode": "Baseline: {{mode}}. Change it in Administration › Settings › General & updates.",
       "mask": "Hidden from every VM: {{flags}}",
       "noBaseline": "No baseline. VMs with the cluster model run like host.",
       "since": "Since {{time}}",
@@ -4467,7 +4467,7 @@
     },
     "noChassis": "No node is ready for SDN",
     "kindNotReady": "SDN (OVN) — not set up",
-    "notReadyHint": "SDN networks need SDN (OVN) set up first, under Networking › SDN (virtual networks).",
+    "notReadyHint": "SDN networks need SDN (OVN) set up first, under Infrastructure › Networking › SDN.",
     "statusUnknown": "Cannot read the SDN state ({{error}}); the server checks it when you create the network.",
     "mtuHint": "Empty means 1442 (1500 minus 58 bytes of tunnel header); usually leave it. Raise it if the physical network takes large (jumbo) frames.",
     "wizard": {
@@ -4614,8 +4614,8 @@
       "removing": "removing",
       "saved": "Saved the SDN settings of {{name}}.",
       "noNode": "No node has physnet {{physnet}} ready",
-      "pickHint": "The physical network name tied to a bridge on a node's page (Cluster & availability › Nodes › a node's SDN physical networks).",
-      "noneHint": "No node has a physical network yet. Add one on a node's page first (Cluster & availability › Nodes › a node's SDN physical networks).",
+      "pickHint": "The physical network name tied to a bridge on a node's page (Infrastructure › Nodes & cluster › a node's SDN physical networks).",
+      "noneHint": "No node has a physical network yet. Add one on a node's page first (Infrastructure › Nodes & cluster › a node's SDN physical networks).",
       "vlanHint": "Optional, 1–4094. Empty plugs straight into the physical network untagged (flat).",
       "mtuHint": "1280–9000. Empty means 1500 (same as the physical network). Raise it if the physical switches take jumbo frames.",
       "errors": {
@@ -4694,7 +4694,7 @@
     }
   },
   "router": {
-    "sdnNotReady": "Routers and floating IPs need SDN set up first, under Networking › SDN (virtual networks).",
+    "sdnNotReady": "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN.",
     "empty": {
       "title": "No routers",
       "description": "Create a router to join SDN private networks or let private VMs reach the internet."
@@ -4749,7 +4749,7 @@
     "activeNow": "active",
     "standby": "standby",
     "noGateway": "No gateway node",
-    "gatewayError": "No gateway node has the physical network of {{network}} ready. The router's outside port stays off (no SNAT or floating IPs) until one has: set it under Cluster & availability › Nodes › a node's SDN physical networks.",
+    "gatewayError": "No gateway node has the physical network of {{network}} ready. The router's outside port stays off (no SNAT or floating IPs) until one has: set it under Infrastructure › Nodes & cluster › a node's SDN physical networks.",
     "liveError": "Could not read the active gateway from OVN: {{error}}",
     "hostingOutside": "Active now: {{node}}.",
     "upstreamHint": "These routes are not translated. The physical router needs them:",
@@ -4852,7 +4852,7 @@
     }
   },
   "lb": {
-    "sdnNotReady": "Load balancers need SDN set up first, under Networking › SDN (virtual networks).",
+    "sdnNotReady": "Load balancers need SDN set up first, under Infrastructure › Networking › SDN.",
     "empty": {
       "title": "No load balancers",
       "description": "To put several web servers behind one address, create a load balancer on an SDN network attached to a router."
@@ -4958,13 +4958,13 @@
   },
   "topology": {
     "mode": "View",
-    "picture": "Picture",
+    "picture": "Diagram",
     "list": "List",
     "folder": "Network folder",
     "allFolders": "All folders",
     "hideSimple": "Hide simple networks",
     "hideVms": "Hide VMs",
-    "big": "This is a large picture. Pick a network folder or hide VMs to make it easier to read.",
+    "big": "There are many items to show. Pick a network folder or hide VMs to make it easier to read.",
     "hidden_one": "{{count}} item you can't see is left out.",
     "hidden_other": "{{count}} items you can't see are left out.",
     "keys": "Arrow keys move between items, Enter opens one. Pointing at an item lights up its path to the outside. \"More\" cards unfold a network.",
@@ -4990,7 +4990,7 @@
     },
     "empty": {
       "title": "No networks",
-      "description": "Create a network and this page draws how it connects to VMs and routers.",
+      "description": "Create a network and this page shows how it connects to VMs and routers.",
       "create": "Create a network"
     },
     "providers": "Physical networks",
@@ -5026,8 +5026,8 @@
       "lb": "Load balancer {{name}}, VIP {{vip}}, {{online}} of {{total}} members up",
       "fold": "Fold the VMs on {{network}}"
     },
-    "nicless_one": "{{count}} VM is only on networks you can't see and is not drawn.",
-    "nicless_other": "{{count}} VMs are only on networks you can't see and are not drawn.",
+    "nicless_one": "{{count}} VM is only on networks you can't see and is not shown.",
+    "nicless_other": "{{count}} VMs are only on networks you can't see and are not shown.",
     "search": "Find",
     "searchPlaceholder": "VM, IP, network, CIDR, router",
     "networkFilter": "Network",
@@ -6066,8 +6066,8 @@
       "onFail": "What to do when the check fails for longer than the wait time. Empty uses the default for what it checks."
     },
     "topology": {
-      "intro": "See in one picture how networks, routers, floating IPs (external addresses), VMs and load balancers connect. Click an item to open it.",
-      "folder": "Draws only this folder's networks. Narrow it down when the picture is large."
+      "intro": "See in one diagram how networks, routers, floating IPs (external addresses), VMs and load balancers connect. Click an item to open it.",
+      "folder": "Shows only this folder's networks. Narrow it down when there are many items."
     },
     "users": {
       "intro": "Users who can sign in to this cluster (local users, and directory users who have signed in at least once). The global role sets what they can do across the cluster; extra rights per folder or VM are set on the Permissions page.",
