@@ -19,11 +19,12 @@ const K: [u32; 64] = [
     0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
 ];
 
-fn block(state: &mut [u32; 4], chunk: &[u8]) {
-    let m: Vec<u32> = chunk
-        .chunks_exact(4)
-        .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
-        .collect();
+fn block(state: &mut [u32; 4], chunk: &[u8; 64]) {
+    // 블록마다 할당하지 않는다(리뷰 2 — 4 MiB 청크 하나에 65,536블록).
+    let mut m = [0u32; 16];
+    for (m, w) in m.iter_mut().zip(chunk.as_chunks::<4>().0) {
+        *m = u32::from_le_bytes(*w);
+    }
     let [mut a, mut b, mut c, mut d] = *state;
     for i in 0..64 {
         let (f, g) = match i / 16 {
@@ -46,22 +47,22 @@ fn block(state: &mut [u32; 4], chunk: &[u8]) {
 /// `data`의 MD5(16바이트)
 pub fn digest(data: &[u8]) -> [u8; 16] {
     let mut state: [u32; 4] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
-    let full = data.len() / 64 * 64;
-    for chunk in data[..full].chunks_exact(64) {
+    let (blocks, rest) = data.as_chunks::<64>();
+    for chunk in blocks {
         block(&mut state, chunk);
     }
-    let mut tail = data[full..].to_vec();
+    let mut tail = rest.to_vec();
     tail.push(0x80);
     while tail.len() % 64 != 56 {
         tail.push(0);
     }
     tail.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
-    for chunk in tail.chunks_exact(64) {
+    for chunk in tail.as_chunks::<64>().0 {
         block(&mut state, chunk);
     }
     let mut out = [0u8; 16];
-    for (o, s) in out.chunks_exact_mut(4).zip(state) {
-        o.copy_from_slice(&s.to_le_bytes());
+    for (o, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
+        *o = s.to_le_bytes();
     }
     out
 }
