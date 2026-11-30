@@ -1240,7 +1240,7 @@ async fn set_status(
 async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>, String> {
     let id = task.spec.target;
     let done = match &task.spec.op {
-        TaskOp::VmStart => wait_vm(ctx, id, started).await,
+        TaskOp::VmStart => wait_vm(ctx, id, started()).await,
         TaskOp::VmStop => wait_vm(ctx, id, stopped).await,
         TaskOp::VmForceStop => {
             ctx.reconciler.force_stop(id);
@@ -1492,21 +1492,42 @@ fn start_failure(error: &str) -> Option<&'static str> {
     }
 }
 
-fn started(vm: &Vm) -> Option<Result<(), String>> {
+/// 원하는 상태가 stopped인데 오류(`last_error`)가 없는 꺼진 VM을 실패로 보기 전에 더 기다리는 시간(계획 79-2).
+/// reconciler는 포기할 때 spec.power(stopped)와 status(오류)를 따로 쓴다 — 그 사이를 읽으면 까닭 없는 "VM was
+/// stopped"가 된다(GitHub에서 간헐 실패). 이 시간 안에 오류가 오면 그 오류로, 오지 않으면 사용자가 켜는 중에 껐다고
+/// 본다.
+const STOPPED_GRACE: Duration = Duration::from_secs(5);
+
+/// [`wait_vm`]에 주는 켜기 확인. 오류 없이 꺼진 VM을 처음 본 때를 기억한다.
+fn started() -> impl FnMut(&Vm) -> Option<Result<(), String>> {
+    let mut quiet_since = None;
+    move |vm| started_at(vm, &mut quiet_since, tokio::time::Instant::now())
+}
+
+fn started_at(
+    vm: &Vm,
+    quiet_since: &mut Option<tokio::time::Instant>,
+    now: tokio::time::Instant,
+) -> Option<Result<(), String>> {
     match (vm.spec.power, vm.status.phase) {
         (PowerState::Running, VmPhase::Running) => Some(Ok(())),
         (PowerState::Stopped, VmPhase::Stopped | VmPhase::Failed) => {
-            let error = vm
-                .status
-                .last_error
-                .clone()
-                .unwrap_or_else(|| "VM was stopped".into());
+            let error = match vm.status.last_error.clone() {
+                Some(error) => error,
+                None if now.duration_since(*quiet_since.get_or_insert(now)) < STOPPED_GRACE => {
+                    return None;
+                }
+                None => "VM was stopped".into(),
+            };
             Some(Err(match start_failure(&error) {
                 Some(code) => coded(TaskFailure::new(code).param("vm", &vm.name), error),
                 None => error,
             }))
         }
-        _ => None,
+        _ => {
+            *quiet_since = None;
+            None
+        }
     }
 }
 
@@ -1522,7 +1543,7 @@ fn stopped(vm: &Vm) -> Option<Result<(), String>> {
 async fn wait_vm(
     ctx: &Ctx,
     id: Uuid,
-    done: impl Fn(&Vm) -> Option<Result<(), String>>,
+    mut done: impl FnMut(&Vm) -> Option<Result<(), String>>,
 ) -> Result<(), String> {
     loop {
         let vm = ctx
@@ -1580,7 +1601,7 @@ async fn reboot(ctx: &Ctx, task: &Task) -> Result<(), String> {
         return Err("superseded by a later request for this VM".into());
     }
     set_power(ctx, id, PowerState::Running).await?;
-    wait_vm(ctx, id, started).await
+    wait_vm(ctx, id, started()).await
 }
 
 /// 이 Task 뒤에 같은 VM의 전원을 바꾸는 Task(동작, 스냅샷 되돌리기)가 만들어졌는지.
@@ -2298,6 +2319,67 @@ mod tests {
         ] {
             assert_eq!(f(raw), None, "{raw}");
         }
+    }
+
+    fn power_vm(power: &str, phase: &str, last_error: Option<&str>) -> Vm {
+        serde_json::from_value(serde_json::json!({
+            "id": Uuid::now_v7(),
+            "name": "web",
+            "revision": 1,
+            "spec": {
+                "cpu": { "cores": 1 },
+                "memory_mib": 256,
+                "machine": "virt",
+                "power": power,
+            },
+            "status": { "phase": phase, "last_error": last_error },
+        }))
+        .unwrap()
+    }
+
+    /// reconciler가 포기하며 spec.power(stopped)를 쓴 뒤 오류를 쓰기 전에 읽어도 시작 Task는 그 오류로 끝난다
+    /// (계획 79-2 — GitHub에서 "VM was stopped"로 간헐 실패). 오류가 끝내 오지 않으면 켜는 중에 사용자가 껐다.
+    #[test]
+    fn a_stopped_vm_without_an_error_waits_for_the_error() {
+        let t0 = tokio::time::Instant::now();
+        let mut quiet = None;
+        let gap = power_vm("stopped", "stopped", None);
+        assert_eq!(started_at(&gap, &mut quiet, t0), None);
+        let given_up = power_vm(
+            "stopped",
+            "failed",
+            Some("failed to start: QEMU failed to start: no firmware"),
+        );
+        let Some(Err(error)) = started_at(&given_up, &mut quiet, t0 + Duration::from_millis(50))
+        else {
+            panic!("the start should fail");
+        };
+        assert!(
+            error.contains("failed to start: QEMU failed to start: no firmware"),
+            "{error}"
+        );
+
+        // 사용자가 켜는 중에 껐다: 기다린 뒤 까닭 없이 끝난다.
+        let mut quiet = None;
+        assert_eq!(started_at(&gap, &mut quiet, t0), None);
+        assert_eq!(
+            started_at(&gap, &mut quiet, t0 + Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(
+            started_at(&gap, &mut quiet, t0 + STOPPED_GRACE),
+            Some(Err("VM was stopped".into()))
+        );
+
+        // 그 사이 다시 켜기를 원하면 처음부터 다시 센다.
+        let mut quiet = None;
+        assert_eq!(started_at(&gap, &mut quiet, t0), None);
+        let running = power_vm("running", "starting", None);
+        assert_eq!(
+            started_at(&running, &mut quiet, t0 + Duration::from_secs(4)),
+            None
+        );
+        assert_eq!(started_at(&gap, &mut quiet, t0 + STOPPED_GRACE), None);
     }
 
     /// 노드 하나짜리 클러스터

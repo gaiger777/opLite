@@ -979,7 +979,7 @@ async fn start_and_finish(
 async fn start_target(ctx: &Ctx, vm: Uuid) -> Result<(), String> {
     set_power(ctx, vm, PowerState::Running).await?;
     let limit = ctx.config.vmware_start_timeout;
-    match tokio::time::timeout(limit, wait_vm(ctx, vm, started)).await {
+    match tokio::time::timeout(limit, wait_vm(ctx, vm, started())).await {
         Ok(Ok(())) => Ok(()),
         Ok(Err(e)) => Err(format!("the Orbivisor VM did not start: {e}")),
         Err(_) => Err(format!(

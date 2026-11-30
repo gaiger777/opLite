@@ -944,7 +944,7 @@ pub(super) async fn revert(ctx: &Ctx, task: &Task, id: Uuid) -> Result<(), Strin
             ctx.reconciler.clear_restore(vm_id);
             return Err(e);
         }
-        wait_vm(ctx, vm_id, started).await?;
+        wait_vm(ctx, vm_id, started()).await?;
     }
     Ok(())
 }

@@ -10,6 +10,7 @@ Linux에서 빌드하려면 `libssl-dev`와 `pkg-config`가 필요하다(클라�
 
 ```bash
 cargo test --workspace                                              # 단위 테스트
+scripts/flaky.sh -p orbivisor-api --test vms failed_start_fails_the_task -- --test-threads 8 -- 50   # 간헐 실패 확인: 같은 시험 N번, 실패 수·첫 실패 로그
 brew install qemu                                                   # macOS 통합 테스트용 (Linux: 위 apt 패키지)
 cargo test -p orbivisor-driver --features storage-it --test dir_storage   # qemu-img 스토리지 테스트
 cargo test -p orbivisor-qemu --features qemu-it --test qemu_boot          # 실제 QEMU 기동 (macOS hvf, Linux KVM/TCG)

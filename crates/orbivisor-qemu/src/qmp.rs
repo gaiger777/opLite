@@ -451,6 +451,8 @@ pub struct NbdBlockdev {
 
 /// 작업이 제한 시간을 넘겼을 때 상태를 묻는 `query-jobs`를 기다리는 시간
 const JOB_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// 작업이 끝난 뒤 `query-jobs`를 다시 묻는 간격의 상한. 처음은 [`JOB_PROBE_TIMEOUT`], 다음마다 두 배다.
+const JOB_QUERY_MAX_WAIT: Duration = Duration::from_secs(30);
 
 type Reply = Result<Value, QmpError>;
 /// None이면 연결이 끊긴 상태다. 이후의 명령은 바로 Disconnected로 실패한다.
@@ -1349,7 +1351,7 @@ impl QmpClient {
                 }
             }
             stage = "no reply to query-jobs after the job concluded".into();
-            let error = self.query_job(&id).await?["error"]
+            let error = self.query_job_retrying(&id).await?["error"]
                 .as_str()
                 .map(str::to_string);
             stage = "no reply to job-dismiss".into();
@@ -1381,6 +1383,20 @@ impl QmpClient {
         match error {
             Some(error) => Err(QmpError::JobFailed { id, error }),
             None => Ok(()),
+        }
+    }
+
+    /// 끝난 작업 `id`를 `query-jobs`로 찾는다. 답이 늦으면 같은 것을 다시 묻는다(계획 79-2): 처음은
+    /// [`JOB_PROBE_TIMEOUT`], 다음마다 두 배로 [`JOB_QUERY_MAX_WAIT`]까지 기다린다. 전체 제한 시간은 부른 쪽이 건다.
+    /// CI(linux-kvm)에서 작업이 끝난 뒤 첫 `query-jobs`에 답이 오지 않아 남은 제한 시간(540초)을 다 쓴 일이 있다 —
+    /// 늦은 답은 버리고(짝이 없는 `id`) 새로 물은 답을 쓴다.
+    async fn query_job_retrying(&self, id: &str) -> Result<Value, QmpError> {
+        let mut wait = JOB_PROBE_TIMEOUT;
+        loop {
+            if let Ok(job) = tokio::time::timeout(wait, self.query_job(id)).await {
+                return job;
+            }
+            wait = (wait * 2).min(JOB_QUERY_MAX_WAIT);
         }
     }
 
@@ -1935,6 +1951,37 @@ mod tests {
         assert!(matches!(err, QmpError::JobTimeout { .. }), "{msg}");
         assert!(msg.contains("no reply to snapshot-save"), "{msg}");
         assert!(msg.contains("query-jobs"), "{msg}");
+    }
+
+    /// 작업이 끝난 뒤 첫 `query-jobs`에 QEMU가 답하지 않아도(CI linux-kvm에서 본 540초 멈춤, 계획 79-2) 다시 물어
+    /// 끝난다. 늦게 온 첫 답은 짝이 없어 버린다.
+    #[tokio::test]
+    async fn an_unanswered_query_jobs_after_the_job_concluded_is_asked_again() {
+        let (client, mut fake, _dir) = setup().await;
+        let devices = ["disk0".to_string()];
+        let (res, ()) = tokio::join!(client.snapshot_save("s1", "disk0", &devices, T), async {
+            let args = accept_job(&mut fake, "snapshot-save").await;
+            let id = args["job-id"].clone();
+            for status in ["created", "running", "waiting", "pending", "concluded"] {
+                job_status(&mut fake, &id, status).await;
+            }
+            let first = fake.recv().await;
+            assert_eq!(first["execute"], "query-jobs");
+            // 답하지 않는다. 클라이언트는 제한 시간 안에 다시 묻는다.
+            let started = std::time::Instant::now();
+            let second = fake.recv().await;
+            assert_eq!(second["execute"], "query-jobs");
+            assert!(started.elapsed() < Duration::from_secs(5));
+            let job = json!({ "id": id, "type": "snapshot-save", "status": "concluded" });
+            // 첫 물음의 늦은 답(이미 포기한 id)은 버린다.
+            fake.send(json!({ "return": [], "id": first["id"] })).await;
+            fake.send(json!({ "return": [job], "id": second["id"] }))
+                .await;
+            let cmd = fake.recv().await;
+            assert_eq!(cmd["execute"], "job-dismiss");
+            fake.send(json!({ "return": {}, "id": cmd["id"] })).await;
+        });
+        res.unwrap();
     }
 
     #[tokio::test]
