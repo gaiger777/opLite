@@ -85,7 +85,7 @@ it("has a route, an English label and its own item for every page and folder vie
 // 진단 §1.4 대응표 전부: 지금 경로 → 새 묶음 › 항목
 it.each([
   ["/", "overview", "dashboard"],
-  ["/cluster/map", "overview", "map"],
+  ["/cluster/map", "overview", "dashboard"],
   ["/alerts", "overview", "alerts"],
   ["/vms", "vms", "vms"],
   ["/vms/web", "vms", "vms"],
@@ -241,7 +241,10 @@ it.each([
     ],
   ],
   ["/cluster", [{ label: "Cluster & availability" }, { label: "Cluster (members, CA)" }]],
-  ["/cluster/map", [{ label: "Overview" }, { label: "Infrastructure map" }]],
+  [
+    "/cluster/map",
+    [{ label: "Overview" }, { label: "Dashboard", to: "/" }, { label: "Infrastructure map" }],
+  ],
   [
     "/vms/web%20db/edit",
     [{ label: "Virtual machines" }, { label: "All VMs", to: "/vms" }, { label: "web db" }],

@@ -58,14 +58,17 @@ export const GROUPS: NavGroup[] = [
     id: "overview",
     key: "nav.group.overview",
     items: [
-      one("dashboard", "nav.item.dashboard", { to: "/", key: "nav.area.home" }),
-      // 2.5D 클러스터 지도(계획 70). `/nodes/map`은 노드 상세 `/nodes/:name`과 겹쳐 `/cluster` 아래에 둔다.
-      one("map", "nav.item.map", {
-        to: "/cluster/map",
-        key: "nav.clusterMap",
-        kind: "node",
-        keywords: "nav.clusterMapKeywords",
-      }),
+      {
+        // 홈에 같은 인프라 지도(`InfraMap`)가 있어 지도는 따로 메뉴에 두지 않는다(2026-11-30 사용자 — 메뉴 겹침). 큰 지도
+        // `/cluster/map`(전체 높이·끌어 옮기기·서랍)은 홈 지도의 "크게 보기"와 경보·작업 링크로 연다(`/nodes/map`은 노드
+        // 상세 `/nodes/:name`과 겹쳐 `/cluster` 아래). 팔레트는 지도의 다른 이름으로도 홈을 찾는다.
+        ...one("dashboard", "nav.item.dashboard", {
+          to: "/",
+          key: "nav.area.home",
+          keywords: "nav.clusterMapKeywords",
+        }),
+        match: ["/cluster/map"],
+      },
       {
         ...one("alerts", "nav.item.alerts", { to: "/alerts", key: "nav.alerts" }),
         badge: "alerts",
@@ -482,7 +485,10 @@ export function crumbsOf(
   const group = { label: t(hit.group.key) };
   const itemLabel = t(hit.item.key);
   if (hit.item.id === "dashboard") {
-    return [group, { label: itemLabel }];
+    // 큰 인프라 지도는 메뉴 항목이 아니라 대시보드 아래 화면이다.
+    return hit.prefix === "/cluster/map"
+      ? [group, { label: itemLabel, to: "/" }, { label: t("nav.item.map") }]
+      : [group, { label: itemLabel }];
   }
   const path = pathname.replace(/\/+$/, "");
   const rest = path.slice(hit.prefix.length + 1).split("/")[0] ?? "";

@@ -68,7 +68,6 @@ it("has nine groups plus administration, all open on a first sign-in", async () 
   ]);
   expect(links(group(nav, "Overview"))).toEqual([
     ["Dashboard", "/"],
-    ["Infrastructure map", "/cluster/map"],
     ["Alerts", "/alerts"],
   ]);
   expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute(

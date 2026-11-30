@@ -352,11 +352,11 @@ it("still finds a page by its old menu name", async () => {
   await search("backup jobs", "Backup & recovery › Backup schedules");
 });
 
-it("finds the cluster map by its other names (plan 70)", async () => {
+it("finds the dashboard and its infrastructure map by the map's other names (plan 70)", async () => {
   const { router } = shell();
-  const { user } = await search("3d", "Overview › Infrastructure map");
-  await user.click(screen.getByRole("option", { name: "Overview › Infrastructure map" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/cluster/map"));
+  const { user } = await search("3d", "Overview › Dashboard");
+  await user.click(screen.getByRole("option", { name: "Overview › Dashboard" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/"));
 });
 
 it("runs create, theme and help commands", async () => {
