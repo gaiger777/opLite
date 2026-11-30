@@ -52,7 +52,7 @@ const groupNames = (nav: HTMLElement) =>
     .map((list) => list.getAttribute("aria-labelledby"))
     .map((id) => document.getElementById(id!)!.textContent);
 
-it("has six task groups in a scrolling menu and administration fixed below it", async () => {
+it("has five task groups in a scrolling menu and administration fixed below it", async () => {
   const wide = wideScreen();
   const { container } = shell();
   const nav = await screen.findByRole("navigation", { name: "Main" });
@@ -64,20 +64,21 @@ it("has six task groups in a scrolling menu and administration fixed below it", 
     "Infrastructure",
     "Protection",
     "Migration",
-    "Records",
     "Administration",
   ]);
   // 위 메뉴만 스크롤 칸이고, 관리는 그 밖(아래 고정)이다.
   const scroll = container.querySelector("[data-sidebar-scroll]")!;
   const admin = container.querySelector("[data-sidebar-admin]")!;
   expect(scroll).toHaveClass("overflow-y-auto");
-  expect(admin).not.toHaveClass("overflow-y-auto");
+  // 관리는 스크롤하지 않는다 — 아주 낮거나 확대한 창에서만 잘리지 않게 높이 한도가 있다(WCAG 2.4.11).
+  expect(admin).toHaveClass("max-h-[45svh]");
   expect(scroll.contains(group(nav, "Administration"))).toBe(false);
   expect(admin.contains(group(nav, "Administration"))).toBe(true);
   expect(links(group(nav, "Overview"))).toEqual([
     ["Dashboard", "/"],
     ["Alerts", "/alerts"],
     ["Tasks", "/tasks"],
+    ["Change history", "/history"],
   ]);
   expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute(
     "aria-current",
@@ -113,8 +114,9 @@ it("lists every group's items for admins", async () => {
   ]);
   expect(names("Protection")).toEqual(["Backups", "Replication & DR"]);
   // VMware 전용 항목이 없다 — 이전·가져오기 하나(계획 80 §5).
-  expect(names("Migration")).toEqual(["Migrate & import", "Exports"]);
-  expect(names("Records")).toEqual(["Change history", "Managed as code"]);
+  // 내보내기는 이전·가져오기의 탭, 기록은 개요의 "변경 기록"(탭: 기록 · 코드로 관리) — 리뷰 1 심각 1
+  expect(names("Migration")).toEqual(["Migrate & import"]);
+  expect(names("Overview")).toEqual(["Dashboard", "Alerts", "Tasks", "Change history"]);
   expect(names("Administration")).toEqual([
     "Settings",
     "Users & permissions",
@@ -134,7 +136,7 @@ it("scrolls the current item into view in the menu", async () => {
   });
   shell("/vm-exports");
   const nav = await screen.findByRole("navigation", { name: "Main" });
-  const item = within(nav).getByRole("link", { name: "Exports" });
+  const item = within(nav).getByRole("link", { name: "Migrate & import" });
   await vi.waitFor(() => expect(scrolled).toContain(item));
   expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   delete (Element.prototype as Partial<Element>).scrollIntoView;
@@ -246,8 +248,31 @@ it("hides the audit log from operators but keeps the records", async () => {
   shell("/tasks", { ...ADMIN, role: "operator" });
   const nav = await screen.findByRole("navigation", { name: "Main" });
   expect(within(nav).queryByRole("link", { name: "Audit log" })).toBeNull();
-  expect(links(group(nav, "Records"))[0]).toEqual(["Change history", "/history"]);
+  expect(links(group(nav, "Overview"))[3]).toEqual(["Change history", "/history"]);
   wide.mockRestore();
+});
+
+it("folds the groups on a short window but keeps every group name in view (review 1)", async () => {
+  const user = userEvent.setup();
+  // 넓고 낮은 창(1280×720): 묶음 이름이 접기 단추, 개요와 지금 화면의 묶음만 펼침
+  const short = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...original(query),
+    matches: query.includes("min-width") || query.includes("max-height"),
+  }));
+  shell("/nodes");
+  const nav = await screen.findByRole("navigation", { name: "Main" });
+  const header = (name: string) => within(nav).getByRole("button", { name });
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "true");
+  expect(header("Infrastructure")).toHaveAttribute("aria-expanded", "true");
+  expect(header("Protection")).toHaveAttribute("aria-expanded", "false");
+  expect(header("Migration")).toHaveAttribute("aria-expanded", "false");
+  expect(within(nav).queryByRole("link", { name: "Backups" })).toBeNull();
+  await user.click(header("Protection"));
+  expect(header("Protection")).toHaveAttribute("aria-expanded", "true");
+  expect(within(nav).getByRole("link", { name: "Backups" })).toBeInTheDocument();
+  // 관리는 접지 않는다
+  expect(within(nav).getByRole("link", { name: "Settings" })).toBeInTheDocument();
+  short.mockRestore();
 });
 
 it("does not carry the task drawer query into menu links (77-1 review)", async () => {

@@ -42,17 +42,22 @@ function routeOf(pathname: string) {
 
 const allItems = GROUPS.flatMap((g) => g.items);
 
-it("has six task groups plus administration last, and the account group outside the sidebar", () => {
+it("has five task groups plus administration last, and the account group outside the sidebar", () => {
   expect(GROUPS.map((g) => g.id)).toEqual([
     "overview",
     "vms",
     "infra",
     "protect",
     "migrate",
-    "records",
     "admin",
     "account",
   ]);
+  // 1440×900에서 위 메뉴가 스크롤 없이 다 보이게 항목은 15개까지(리뷰 1 심각 1 — 기록은 개요의 항목, 내보내기는 이전의 탭)
+  expect(
+    GROUPS.filter((g) => g.id !== "admin" && !g.hidden)
+      .flatMap((g) => g.items)
+      .filter((i) => !i.hidden),
+  ).toHaveLength(15);
   // 관리 영역은 항목 4개(아래 고정 — 스크롤 없음, 계획 80 §1)
   expect(GROUPS.find((g) => g.id === "admin")!.items.map((i) => i.id)).toEqual([
     "settings",
@@ -147,10 +152,10 @@ it.each([
   ["/vmware-migrations", "migrate", "migrate"],
   ["/vmware-migrations/-new", "migrate", "migrate"],
   ["/vmware-migrations/wave1", "migrate", "migrate"],
-  ["/vm-exports", "migrate", "exports"],
-  ["/history", "records", "history"],
-  ["/apply-sets", "records", "applySets"],
-  ["/apply-sets/web-prod", "records", "applySets"],
+  ["/vm-exports", "migrate", "migrate"],
+  ["/history", "overview", "history"],
+  ["/apply-sets", "overview", "history"],
+  ["/apply-sets/web-prod", "overview", "history"],
   ["/audit", "admin", "audit"],
   ["/settings", "admin", "settings"],
   ["/settings/notifications/", "admin", "settings"],
@@ -248,7 +253,11 @@ it("hides root-only pages from folder users", () => {
     visibleGroups(FOLDER_ONLY).map((g) => [g.id, visibleItems(g, FOLDER_ONLY).map((i) => i.id)]),
   );
   // 선언 묶음(루트 system.read)·SDN·VMware 원본은 없다.
-  expect(items.records).toEqual(["history"]);
+  expect(items.overview).toContain("history");
+  const history = allItems.find((i) => i.id === "history")!;
+  expect(history.pages.filter((p) => pageVisible(p, FOLDER_ONLY)).map((p) => p.to)).toEqual([
+    "/history",
+  ]);
   const network = allItems.find((i) => i.id === "network")!;
   expect(network.pages.find((p) => p.to === "/sdn")!).toSatisfy(
     (p: (typeof network.pages)[number]) => !pageVisible(p, FOLDER_ONLY),

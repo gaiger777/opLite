@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { ChevronsLeft, ChevronsRight } from "lucide-react";
+import { ChevronDown, ChevronsLeft, ChevronsRight } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router";
@@ -119,7 +119,7 @@ function ItemLink({
       aria-current={current ? "page" : undefined}
       onClick={onNavigate}
       className={cn(
-        "flex h-8 items-center gap-2.5 rounded-lg px-2 text-[13.5px] text-sidebar-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        "flex h-[30px] items-center gap-2.5 rounded-lg px-2 text-[13.5px] text-sidebar-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
         "aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground aria-[current=page]:shadow-sm aria-[current=page]:ring-1 aria-[current=page]:ring-border",
       )}
     >
@@ -130,46 +130,127 @@ function ItemLink({
   );
 }
 
-/** 묶음 하나: 작은 이름표(접기 단추가 아님, 계획 80 §1)와 그 아래 항목들 */
+/**
+ * 묶음 하나: 작은 이름표와 그 아래 항목들(계획 80 §1). 창이 낮으면(`onToggle` — 1280×720 등) 이름표가 접기 단추가 되어
+ * 지금 화면의 묶음과 개요만 펼친 채 시작한다(묶음 이름은 모두 보이게, 리뷰 1 심각 1). 관리 묶음은 이름표를 화면에서 감춘다
+ * (경계선이 나눈다 — 읽어 주기는 그대로).
+ */
 function NavSection({
   group,
   hit,
   badges,
   onNavigate,
+  hideLabel = false,
+  open = true,
+  onToggle,
 }: {
   group: NavGroup;
   hit: NavHit | null;
   badges: Badges;
   onNavigate?(): void;
+  hideLabel?: boolean;
+  open?: boolean;
+  /** 있으면 이름표가 접기 단추다 */
+  onToggle?(): void;
 }) {
   const { t } = useTranslation();
   const { gate } = useNavUser();
   const labelId = `nav-group-${group.id}`;
+  const listId = `nav-list-${group.id}`;
+  const label = "px-2 text-[11.5px] font-[550] text-muted-foreground";
   return (
-    <div className="pt-3 first:pt-1">
-      <p id={labelId} className="px-2 pb-1 text-[11.5px] font-[550] text-muted-foreground">
-        {t(group.key)}
-      </p>
-      <ul aria-labelledby={labelId} className="flex flex-col gap-0.5">
-        {visibleItems(group, gate).map((item) => (
-          <li key={item.id}>
-            <ItemLink
-              item={item}
-              gate={gate}
-              current={isCurrentItem(hit, item)}
-              badges={badges}
-              onNavigate={onNavigate}
-            />
-          </li>
-        ))}
-      </ul>
+    <div className={cn("first:pt-1", onToggle ? "pt-2" : "pt-2.5")}>
+      {onToggle ? (
+        <button
+          type="button"
+          id={labelId}
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={onToggle}
+          className={cn(
+            label,
+            "flex h-[22px] w-full items-center justify-between rounded-md outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+          )}
+        >
+          {t(group.key)}
+          <ChevronDown
+            aria-hidden
+            className={cn("size-3.5 transition-transform", !open && "-rotate-90")}
+          />
+        </button>
+      ) : (
+        <p id={labelId} className={cn(label, "pb-0.5", hideLabel && "sr-only")}>
+          {t(group.key)}
+        </p>
+      )}
+      {open && (
+        <ul id={listId} aria-labelledby={labelId} className="flex flex-col">
+          {visibleItems(group, gate).map((item) => (
+            <li key={item.id}>
+              <ItemLink
+                item={item}
+                gate={gate}
+                current={isCurrentItem(hit, item)}
+                badges={badges}
+                onNavigate={onNavigate}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
 
+/** 이 높이보다 낮은 창에서는 묶음을 접는다(모든 작업 메뉴를 펼치면 넘친다 — 1440×900은 펼친 채 다 보인다). */
+const SHORT = "(max-height: 879px)";
+
+function useShort() {
+  const [short, setShort] = useState(() => window.matchMedia(SHORT).matches);
+  useEffect(() => {
+    const media = window.matchMedia(SHORT);
+    const change = () => setShort(media.matches);
+    media.addEventListener?.("change", change);
+    return () => media.removeEventListener?.("change", change);
+  }, []);
+  return short;
+}
+
+/** 스크롤 칸의 위·아래에 더 있는지(흐림 마스크로 보인다 — 맥의 숨는 스크롤바 대신) */
+function useScrollEdges(ref: React.RefObject<HTMLElement | null>) {
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () =>
+      setEdges((prev) => {
+        const top = el.scrollTop > 1;
+        const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+        return prev.top === top && prev.bottom === bottom ? prev : { top, bottom };
+      });
+    measure();
+    el.addEventListener("scroll", measure, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    for (const child of Array.from(el.children)) observer?.observe(child);
+    return () => {
+      el.removeEventListener("scroll", measure);
+      observer?.disconnect();
+    };
+  }, [ref]);
+  return edges;
+}
+
+function fadeMask({ top, bottom }: { top: boolean; bottom: boolean }): React.CSSProperties {
+  if (!top && !bottom) return {};
+  const image = `linear-gradient(to bottom, ${top ? "transparent" : "#000"} 0, #000 28px, #000 calc(100% - 28px), ${bottom ? "transparent" : "#000"} 100%)`;
+  return { maskImage: image, WebkitMaskImage: image };
+}
+
 /**
  * 사이드바 메뉴(계획 80 §1): 위 작업 메뉴는 이 칸만 스크롤되고, 관리(설정·사용자·권한·감사 로그·구독)는 아래에 고정돼
- * 스크롤되지 않는다. 지금 화면 항목은 위 메뉴 안에서 보이게 스크롤한다. 데스크톱 사이드바와 휴대폰 서랍이 함께 쓴다.
+ * 스크롤되지 않는다. 지금 화면 항목은 위 메뉴 안에서 보이게 스크롤한다. 더 있으면 위·아래 끝이 흐려진다. 데스크톱 사이드바와
+ * 휴대폰 서랍이 함께 쓴다.
  */
 export function NavTree({ onNavigate }: { onNavigate?(): void }) {
   const { t } = useTranslation();
@@ -180,30 +261,64 @@ export function NavTree({ onNavigate }: { onNavigate?(): void }) {
   const badges = useNavBadges();
   const groups = visibleGroups(gate);
   const scroller = useRef<HTMLDivElement>(null);
+  const edges = useScrollEdges(scroller);
+  const short = useShort();
+  const here = hit?.group.id;
+  // 낮은 창: 개요와 지금 화면의 묶음은 펼치고 나머지는 접는다. 이름표를 누르면 그 기본에서 뒤집는다.
+  const [flipped, setFlipped] = useState<ReadonlySet<string>>(() => new Set());
+  const isOpen = (id: string) => (id === "overview" || id === here) !== flipped.has(id);
   useEffect(() => {
     const current = scroller.current?.querySelector<HTMLElement>('a[aria-current="page"]');
     // jsdom에는 scrollIntoView가 없다.
     current?.scrollIntoView?.({ block: "nearest" });
   }, [pathname]);
-  const section = (group: NavGroup) => (
-    <NavSection key={group.id} group={group} hit={hit} badges={badges} onNavigate={onNavigate} />
-  );
+  const toggle = (id: string) =>
+    setFlipped((o) => {
+      const next = new Set(o);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const admin = groups.filter((group) => group.id === ADMIN_GROUP);
   return (
     <nav aria-label={t("nav.main")} className="flex min-h-0 flex-1 flex-col">
       <div
         ref={scroller}
         data-sidebar-scroll
-        className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 [scrollbar-width:thin]"
+        data-fade-top={edges.top || undefined}
+        data-fade-bottom={edges.bottom || undefined}
+        style={fadeMask(edges)}
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-width:thin]"
       >
-        {groups.filter((group) => group.id !== ADMIN_GROUP).map(section)}
+        {groups
+          .filter((group) => group.id !== ADMIN_GROUP)
+          .map((group) => (
+            <NavSection
+              key={group.id}
+              group={group}
+              hit={hit}
+              badges={badges}
+              onNavigate={onNavigate}
+              open={!short || isOpen(group.id)}
+              onToggle={short ? () => toggle(group.id) : undefined}
+            />
+          ))}
       </div>
       {admin.length > 0 && (
+        // 관리는 스크롤 없이 고정이다. 아주 낮거나 확대한 창에서만 잘리지 않게 이 칸이 스크롤한다(WCAG 2.4.11).
         <div
           data-sidebar-admin
-          className="shrink-0 overflow-hidden border-t px-2 pb-2 [&>div]:pt-2"
+          className="max-h-[45svh] shrink-0 overflow-y-auto border-t px-2 pb-1.5 [&>div]:pt-1.5"
         >
-          {admin.map(section)}
+          {admin.map((group) => (
+            <NavSection
+              key={group.id}
+              group={group}
+              hit={hit}
+              badges={badges}
+              onNavigate={onNavigate}
+              hideLabel
+            />
+          ))}
         </div>
       )}
     </nav>

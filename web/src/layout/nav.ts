@@ -63,6 +63,8 @@ export const GROUPS: NavGroup[] = [
   {
     id: "overview",
     key: "nav.group.overview",
+    // 예전 "활동" 영역(작업·기록)이 이 묶음에 있다
+    keywords: "nav.oldArea.activity",
     items: [
       {
         // 홈에 같은 인프라 지도(`InfraMap`)가 있어 지도는 따로 메뉴에 두지 않는다(2026-11-30 사용자 — 메뉴 겹침). 큰 지도
@@ -87,6 +89,21 @@ export const GROUPS: NavGroup[] = [
           keywords: "nav.tasksKeywords",
         }),
         badge: "failedTasks",
+      },
+      // 설정 기록(누구나 — 서버가 읽을 수 있는 리소스의 줄만 준다)과 선언 묶음(루트 `system.read`, 계획 73). 예전 "기록" 묶음은
+      // 항목 하나(탭 둘)로 개요에 들어왔다 — 1440×900에서 위 메뉴가 스크롤 없이 다 보이게(계획 80 리뷰 1 심각 1).
+      {
+        id: "history",
+        key: "nav.item.history",
+        pages: [
+          { to: "/history", key: "nav.history", keywords: "nav.historyKeywords" },
+          {
+            to: "/apply-sets",
+            key: "nav.applySets",
+            kind: "apply-set",
+            keywords: "nav.applySetsKeywords",
+          },
+        ],
       },
     ],
   },
@@ -212,6 +229,7 @@ export const GROUPS: NavGroup[] = [
     items: [
       // VMware는 원본 선택지 하나다(계획 80 §5): 모든 원본의 합친 목록 `/migrations`, 새 이전 마법사 `/migrations/-new`(원본
       // 카드), 원본 연결 `/migrations/sources`. 원본마다의 상세(`/vmware-migrations/<이름>`, `/imports/<이름>`)도 이 항목이다.
+      // VM 내보내기(OVA로 내보냄)는 이 항목의 탭이다(계획 80 리뷰 1 — 메뉴 높이).
       {
         id: "migrate",
         key: "nav.menu.migrate",
@@ -223,29 +241,10 @@ export const GROUPS: NavGroup[] = [
             kind: "vmware-source",
             keywords: "nav.vmwareSourcesKeywords",
           },
+          { to: "/vm-exports", key: "nav.vmExports", keywords: "nav.vmExportsKeywords" },
         ],
         match: ["/vmware-migrations", "/imports"],
       },
-      one("exports", "nav.vmExports", { to: "/vm-exports", keywords: "nav.vmExportsKeywords" }),
-    ],
-  },
-  {
-    id: "records",
-    key: "nav.group.records",
-    keywords: "nav.oldArea.activity",
-    items: [
-      // 설정 기록(누구나 — 서버가 읽을 수 있는 리소스의 줄만 준다)과 선언 묶음(루트 `system.read`, 계획 73)
-      one("history", "nav.item.history", {
-        to: "/history",
-        key: "nav.history",
-        keywords: "nav.historyKeywords",
-      }),
-      one("applySets", "nav.menu.applySets", {
-        to: "/apply-sets",
-        key: "nav.applySets",
-        kind: "apply-set",
-        keywords: "nav.applySetsKeywords",
-      }),
     ],
   },
   {

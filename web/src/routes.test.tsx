@@ -171,8 +171,8 @@ it.each(OLD_NAV_PATHS)("still opens %s", async (path) => {
   expect(heading).not.toHaveTextContent("Page not found");
 });
 
-// 이전·가져오기(계획 80-7 — 합친 목록·새 이전 마법사·원본 연결)와 내보내기(계획 72): 늦게 받는 화면과 문구로 열린다. 목록과
-// 원본 연결은 이전·가져오기 항목의 화면 안 탭이다(VMware 전용 메뉴 없음).
+// 이전·가져오기(계획 80-7 — 합친 목록·새 이전 마법사·원본 연결)와 내보내기(계획 72): 늦게 받는 화면과 문구로 열린다. 목록·
+// 원본 연결·내보내기는 이전·가져오기 항목의 화면 안 탭이다(VMware 전용 메뉴 없음, 내보내기는 리뷰 1에서 탭으로).
 it.each([
   ["/migrations", "Migrate & import"],
   ["/migrations/-new", "New migration"],
@@ -180,7 +180,7 @@ it.each([
   ["/vm-exports", "Exports"],
 ])("opens %s lazily", async (path, title) => {
   server.use(
-    ...["/vmware-migrations", "/vmware-sources", "/vm-exports"].map((p) =>
+    ...["/vmware-migrations", "/vmware-sources", "/vm-exports", "/dr-plans"].map((p) =>
       http.get(apiUrl(p), () => HttpResponse.json({ revision: 1, items: [] })),
     ),
   );
@@ -188,9 +188,9 @@ it.each([
   expect(
     await screen.findByRole("heading", { level: 1, name: title }, { timeout: 3000 }),
   ).toBeInTheDocument();
-  // 상세(새 계획)와 내보내기에는 화면 안 탭이 없다
+  // 상세(새 계획)에는 화면 안 탭이 없다
   const tabs = screen.queryByRole("navigation", { name: "Migrate & import pages" });
-  if (path.endsWith("-new") || path === "/vm-exports") {
+  if (path.endsWith("-new")) {
     expect(tabs).not.toBeInTheDocument();
     return;
   }
@@ -198,11 +198,11 @@ it.each([
     within(tabs!)
       .getAllByRole("link")
       .map((l) => l.textContent),
-  ).toEqual(["Migrate & import", "Source connections"]);
+  ).toEqual(["Migrate & import", "Source connections", "Exports"]);
 });
 
-// 설정 기록·선언 묶음(계획 73)은 기록 묶음의 항목, 인증서는 관리 › 설정의 왼쪽 목차(계획 80-8)로 늦게 받는 화면과 문구로
-// 열린다.
+// 설정 기록·선언 묶음(계획 73)은 개요 › 변경 기록 항목의 탭(리뷰 1), 인증서는 관리 › 설정의 왼쪽 목차(계획 80-8)로 늦게 받는
+// 화면과 문구로 열린다.
 it.each([
   ["/history", "Change history", null],
   ["/apply-sets", "Managed as code (YAML)", null],
@@ -231,12 +231,17 @@ it.each([
   expect(
     await screen.findByRole("heading", { level: 1, name: title }, { timeout: 3000 }),
   ).toBeInTheDocument();
-  expect(screen.queryByRole("navigation", { name: / pages$/ })).not.toBeInTheDocument();
   const nav = screen.queryByRole("navigation", { name: "Settings contents" });
   if (!tabs) {
     expect(nav).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("navigation", { name: "Change history pages" }))
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Change history", "Managed as code (YAML)"]);
     return;
   }
+  expect(screen.queryByRole("navigation", { name: / pages$/ })).not.toBeInTheDocument();
   expect(
     within(nav!)
       .getAllByRole("link")
