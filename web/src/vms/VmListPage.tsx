@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Copy, Monitor, Plus } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -55,8 +55,6 @@ export function VmListPage() {
   const folders = useList("folder");
   const tree = useMemo(() => folderTree(folders.data, "vm"), [folders.data]);
   const taskIndex = useTaskIndex();
-  // 머리줄의 클러스터 전환이 읽은 값만 본다("이 노드" 보기). 따로 묻지 않는다.
-  const cluster = useQuery<{ node?: string }>({ queryKey: ["cluster"], enabled: false });
   const state = useTableState("vms", KEYS);
   // 고른 VM은 id로만 둔다. 대화상자가 실시간 목록에서 지금 값을 찾는다.
   const [bulk, setBulk] = useState<{ action: BulkAction; ids: string[]; clear(): void } | null>(
@@ -294,14 +292,12 @@ export function VmListPage() {
       test: (vm, value) => value !== "1" || isTemplate(vm),
     },
   ];
-  const here = cluster.data?.node;
   const views = [
     { name: t("vms.view.running"), query: "phase=running" },
     { name: t("vms.view.stopped"), query: "phase=stopped" },
     { name: t("vms.view.failed"), query: "phase=failed" },
     { name: t("vms.view.pinned"), query: "pin=1" },
     { name: t("cpu.pending.view"), query: "cpu=pending" },
-    ...(here ? [{ name: t("vms.view.thisNode"), query: `node=${encodeURIComponent(here)}` }] : []),
   ];
 
   const withSnapshots = useMemo(() => snapshotVms(snapshots.data), [snapshots.data]);

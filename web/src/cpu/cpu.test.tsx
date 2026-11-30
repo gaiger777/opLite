@@ -45,7 +45,9 @@ async function renderCpuSettings() {
     { as: ADMIN },
   );
   await userEvent.click(await screen.findByRole("button", { name: "Change Cluster CPU baseline" }));
-  await userEvent.click(screen.getByRole("button", { name: "Change Hide from every VM" }));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Change CPU features hidden from every VM" }),
+  );
   return result;
 }
 
@@ -538,7 +540,9 @@ it("saves the hide list and links to the VMs waiting for a power cycle", async (
     }),
   );
   await renderCpuSettings();
-  const input = await screen.findByLabelText("Hide from every VM", { selector: "input" });
+  const input = await screen.findByLabelText("CPU features hidden from every VM", {
+    selector: "input",
+  });
   await waitFor(() =>
     // 자동 완성 목록(이름을 거르는 데도 쓴다)이 찼다.
     expect(
@@ -718,7 +722,9 @@ it("saves only what was edited and shows a concurrent settings change", async ()
     }),
   );
   const { queryClient } = await renderCpuSettings();
-  const input = await screen.findByLabelText("Hide from every VM", { selector: "input" });
+  const input = await screen.findByLabelText("CPU features hidden from every VM", {
+    selector: "input",
+  });
   await waitFor(() =>
     expect(
       document.querySelector('#settings-cpu-mask-names option[value="avx512vbmi"]'),
@@ -909,7 +915,9 @@ it("rebases the CPU draft on another settings save and reloads on discard", asyn
     }),
   );
   const { queryClient } = await renderCpuSettings();
-  const input = await screen.findByLabelText("Hide from every VM", { selector: "input" });
+  const input = await screen.findByLabelText("CPU features hidden from every VM", {
+    selector: "input",
+  });
   await waitFor(() =>
     expect(
       document.querySelector('#settings-cpu-mask-names option[value="avx512vbmi"]'),

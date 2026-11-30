@@ -1,4 +1,4 @@
-// 저장한 보기 탭(계획 80-6, 설계 §4): 표 위에 "모두 N · 실행 N · … · 저장한 보기 · + 보기 저장". 탭은 거름만 바꾸고 지금
+// 저장한 보기 탭(계획 80-6, 설계 §4): 표 위에 "모두 N · 실행 N · … · 저장한 보기 · + 보기 저장". 0개인 기본 보기는 숨긴다. 탭은 거름만 바꾸고 지금
 // 정렬은 둔다(보기에 정렬이 없으면). 수는 그 보기의 거름·검색에 맞는 행 수다. 저장·지우기는 "+ 보기 저장" 안에서.
 import { cn } from "cn";
 import { Plus, X } from "lucide-react";
@@ -59,24 +59,26 @@ export function ViewTabs({
   return (
     <div className="flex min-w-0 items-end gap-1 overflow-x-auto border-b [scrollbar-width:none]">
       <ul aria-label={t("table.views")} className="flex items-end gap-1">
-        {views.map((view, i) => (
-          <li key={`${i < defaults.length + 1 ? "d" : "s"}-${view.name}`}>
-            <button
-              type="button"
-              aria-pressed={i === current}
-              onClick={() => state.apply(viewQuery(view.query, state.query))}
-              className={cn(
-                "-mb-px flex h-9 items-center gap-1.5 border-b-2 border-transparent px-2 text-sm whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                i === current && "border-brand font-medium text-foreground",
-              )}
-            >
-              {view.name}{" "}
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {count(view.query)}
-              </span>
-            </button>
-          </li>
-        ))}
+        {views.map((view, i) => {
+          const n = count(view.query);
+          // 기본 보기 가운데 0개인 것은 숨긴다(지금 보기면 둔다 — 리뷰 1 작음 6). "모두"와 저장한 보기는 늘 보인다.
+          if (i > 0 && i <= defaults.length && n === 0 && i !== current) return null;
+          return (
+            <li key={`${i < defaults.length + 1 ? "d" : "s"}-${view.name}`}>
+              <button
+                type="button"
+                aria-pressed={i === current}
+                onClick={() => state.apply(viewQuery(view.query, state.query))}
+                className={cn(
+                  "-mb-px flex h-9 items-center gap-1.5 border-b-2 border-transparent px-2 text-sm whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                  i === current && "border-brand font-medium text-foreground",
+                )}
+              >
+                {view.name} <span className="text-xs text-muted-foreground tabular-nums">{n}</span>
+              </button>
+            </li>
+          );
+        })}
       </ul>
       <Popover>
         <PopoverTrigger asChild>

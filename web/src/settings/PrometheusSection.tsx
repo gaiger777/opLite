@@ -111,13 +111,19 @@ export function PrometheusSection({ write, order }: { write: boolean; order: num
           </dd>
         </dl>
         <p className="text-[12.5px] text-muted-foreground">{t("settings.prometheus.auth")}</p>
+        {/* 설정 예시는 접어 둔다(설정 화면의 절반을 차지하지 않게 — 리뷰 1 작음 4). 복사는 접은 채로도 된다. */}
         <div className="flex items-start gap-2">
-          <pre
-            aria-label={t("settings.prometheus.example")}
-            className="min-w-0 flex-1 overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs"
-          >
-            {scrapeConfig()}
-          </pre>
+          <details className="min-w-0 flex-1 text-[12.5px]">
+            <summary className="cursor-pointer py-1 text-muted-foreground select-none hover:text-foreground">
+              {t("settings.prometheus.showExample")}
+            </summary>
+            <pre
+              aria-label={t("settings.prometheus.example")}
+              className="mt-1 min-w-0 overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs"
+            >
+              {scrapeConfig()}
+            </pre>
+          </details>
           <CopyButton text={scrapeConfig()} label={t("settings.prometheus.copyExample")} />
         </div>
       </SettingRow>

@@ -929,7 +929,6 @@
     "view": {
       "running": "Running",
       "failed": "Failed",
-      "thisNode": "On this node",
       "stopped": "Stopped",
       "pinned": "My favorites"
     },
@@ -2788,7 +2787,8 @@
       "enable": "Turn on Prometheus endpoint",
       "disable": "Turn off Prometheus endpoint",
       "enabled": "The Prometheus endpoint is on.",
-      "disabled": "The Prometheus endpoint is off."
+      "disabled": "The Prometheus endpoint is off.",
+      "showExample": "Show an example configuration"
     },
     "toc": "Settings contents"
   },
@@ -4192,7 +4192,7 @@
       "pinnedFlags": "Flags",
       "autoFlags": "Add common flags",
       "autoFlagsHint": "Also turn on flags every node supports beyond the chosen model.",
-      "mask": "Hide from every VM",
+      "mask": "CPU features hidden from every VM",
       "maskHint": "These flags are hidden from all VMs, including host VMs, at their next power cycle. Use this to hide a CPU feature because of a vulnerability.",
       "save": "Save CPU settings",
       "unsupported": "Some nodes cannot run the pinned model: {{nodes}}",

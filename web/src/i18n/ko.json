@@ -929,7 +929,6 @@
     "view": {
       "running": "실행 중",
       "failed": "실패",
-      "thisNode": "이 노드",
       "stopped": "정지",
       "pinned": "내 즐겨찾기"
     },
@@ -2673,11 +2672,11 @@
   "settings": {
     "updates": "업데이트",
     "channel": "업데이트 채널",
-    "channelHint": "모든 노드가 Orbivisor 업데이트를 받을 곳입니다. 기본은 stable(안정) — testing(시험)은 새 버전을 먼저 받지만 덜 검증됐습니다.",
+    "channelHint": "모든 노드가 Orbivisor 업데이트를 받을 곳입니다. 기본은 안정(stable) — 시험(testing)은 새 버전을 먼저 받지만 덜 검증됐습니다.",
     "channels": {
-      "stable": "stable(안정)",
-      "testing": "testing(시험)",
-      "enterprise": "enterprise(구독)"
+      "stable": "안정(stable)",
+      "testing": "시험(testing)",
+      "enterprise": "구독(enterprise)"
     },
     "saved": "설정을 저장했습니다.",
     "adminOnly": "설정은 관리자만 바꿀 수 있습니다.",
@@ -2788,7 +2787,8 @@
       "enable": "Prometheus 끝점 켜기",
       "disable": "Prometheus 끝점 끄기",
       "enabled": "Prometheus 끝점을 켰습니다.",
-      "disabled": "Prometheus 끝점을 껐습니다."
+      "disabled": "Prometheus 끝점을 껐습니다.",
+      "showExample": "설정 예시 보기"
     },
     "toc": "설정 목차"
   },
@@ -4192,7 +4192,7 @@
       "pinnedFlags": "플래그",
       "autoFlags": "공통 플래그 더하기",
       "autoFlagsHint": "고른 모델 밖에 모든 노드가 지원하는 플래그도 켭니다.",
-      "mask": "모든 VM에서 숨기기",
+      "mask": "모든 VM에서 숨길 CPU 기능",
       "maskHint": "이 플래그는 다음 전원 껐다 켜기부터 host VM을 포함한 모든 VM에게 숨겨집니다. 취약점 때문에 CPU 기능을 숨길 때 씁니다.",
       "save": "CPU 설정 저장",
       "unsupported": "고정 모델을 켤 수 없는 노드가 있습니다: {{nodes}}",

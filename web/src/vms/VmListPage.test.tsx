@@ -776,6 +776,9 @@ it("shows saved-view tabs with counts and filter chips (plan 80-6)", async () =>
     "true",
   );
   expect(within(tabs).getByRole("button", { name: "Running 2" })).toBeInTheDocument();
+  // 0개인 기본 보기(실패·고정·CPU 변경 대기)는 숨고, "이 노드"는 없다(리뷰 1 작음 6)
+  expect(within(tabs).queryByRole("button", { name: /^Failed/ })).not.toBeInTheDocument();
+  expect(within(tabs).queryByRole("button", { name: /node/i })).not.toBeInTheDocument();
   await user.click(within(tabs).getByRole("button", { name: "Stopped 1" }));
   expect(within(tabs).getByRole("button", { name: "Stopped 1" })).toHaveAttribute(
     "aria-pressed",
