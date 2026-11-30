@@ -332,6 +332,9 @@ provider "orbivisor" {
   `orbivisor_backup_job`, `orbivisor_backup_store`, `orbivisor_grant`, `orbivisor_access_role`, `orbivisor_certificate`.
 - **데이터 소스 여섯.** `orbivisor_nodes`(목록 하나), `orbivisor_storage_pool`, `orbivisor_image`(카탈로그 id + `arch`, 받은 볼륨),
   `orbivisor_template`(템플릿이 아니면 오류), `orbivisor_network`, `orbivisor_folder`(경로 + 트리 → id·열쇠·할당량).
+- **백업 잠금 정책(계획 78).** `orbivisor_backup_store`의 `immutability = { days = 30 }`은 늘리기만 된다 — 줄이거나 빼면 `terraform plan`이
+  서버 계획의 `lock_policy_decrease`를 그 칸의 오류로 보인다. 풀은 관리하지 않으므로 풀 정책은 `orbivisor_storage_pool`
+  데이터 소스의 `backups`·`backup_lock_days`로 읽기만 한다(바꾸기는 `orbivisorctl pool set --backup-lock-days`나 `StoragePool` 매니페스트).
 
 ### 칸 모양
 

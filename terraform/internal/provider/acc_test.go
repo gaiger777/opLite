@@ -448,6 +448,45 @@ func TestAccBackups(t *testing.T) {
 	})
 }
 
+func lockConfig(days int) string {
+	return providerBlock + fmt.Sprintf(`
+resource "orbivisor_backup_store" "locked" {
+  name         = "acc-locked"
+  backend      = { pool = "backup" }
+  immutability = { days = %d }
+}
+`, days)
+}
+
+// A backup store lock policy (plan 78) grows in place; lowering it fails at plan time with the
+// server's `lock_policy_decrease`.
+func TestAccBackupStoreLockPolicy(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		CheckDestroy:             gone([2]string{"BackupStore", "acc-locked"}),
+		Steps: []resource.TestStep{
+			{Config: lockConfig(7)},
+			{
+				Config: lockConfig(14),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("orbivisor_backup_store.locked", plancheck.ResourceActionUpdate),
+				}},
+				Check: func(*terraform.State) error {
+					m, err := manifest("BackupStore", "acc-locked")
+					if err != nil {
+						return err
+					}
+					if got := fmt.Sprint(m.Spec["immutability"]); got != "map[days:14]" {
+						return fmt.Errorf("immutability on the server: %s", got)
+					}
+					return nil
+				},
+			},
+			{Config: lockConfig(3), PlanOnly: true, ExpectError: regexp.MustCompile(`lock_policy_decrease`)},
+		},
+	})
+}
+
 func certConfig(names string) string {
 	return providerBlock + fmt.Sprintf(`
 resource "orbivisor_certificate" "api" {

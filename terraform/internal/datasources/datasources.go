@@ -155,6 +155,8 @@ type poolModel struct {
 	Backend        types.String `tfsdk:"backend"`
 	Shared         types.Bool   `tfsdk:"shared"`
 	Nodes          types.List   `tfsdk:"nodes"`
+	Backups        types.Bool   `tfsdk:"backups"`
+	BackupLockDays types.Int64  `tfsdk:"backup_lock_days"`
 	TotalBytes     types.Int64  `tfsdk:"total_bytes"`
 	AvailableBytes types.Int64  `tfsdk:"available_bytes"`
 }
@@ -167,13 +169,15 @@ func (d *storagePool) Schema(_ context.Context, _ datasource.SchemaRequest, resp
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A storage pool (pools are node configuration, so they are read here rather than managed).",
 		Attributes: map[string]schema.Attribute{
-			"name":            schema.StringAttribute{Required: true},
-			"id":              schema.StringAttribute{Computed: true},
-			"backend":         schema.StringAttribute{Computed: true, MarkdownDescription: "Backend kind (`dir`, `nfs`, `lvm-thin`, `zfs`, `rbd`…)."},
-			"shared":          schema.BoolAttribute{Computed: true},
-			"nodes":           schema.ListAttribute{Computed: true, ElementType: types.StringType, MarkdownDescription: "Node ids that may use it (empty: all)."},
-			"total_bytes":     schema.Int64Attribute{Computed: true},
-			"available_bytes": schema.Int64Attribute{Computed: true},
+			"name":             schema.StringAttribute{Required: true},
+			"id":               schema.StringAttribute{Computed: true},
+			"backend":          schema.StringAttribute{Computed: true, MarkdownDescription: "Backend kind (`dir`, `nfs`, `lvm-thin`, `zfs`, `rbd`…)."},
+			"shared":           schema.BoolAttribute{Computed: true},
+			"nodes":            schema.ListAttribute{Computed: true, ElementType: types.StringType, MarkdownDescription: "Node ids that may use it (empty: all)."},
+			"backups":          schema.BoolAttribute{Computed: true, MarkdownDescription: "The pool holds VM backups."},
+			"backup_lock_days": schema.Int64Attribute{Computed: true, MarkdownDescription: "Backup lock policy of a backup pool: its ready backups cannot be deleted for this many days after they are made (null: none). Set it with `orbivisorctl pool set --backup-lock-days N` or a `StoragePool` manifest; it only grows."},
+			"total_bytes":      schema.Int64Attribute{Computed: true},
+			"available_bytes":  schema.Int64Attribute{Computed: true},
 		},
 	}
 }
@@ -190,8 +194,10 @@ func (d *storagePool) Read(ctx context.Context, req datasource.ReadRequest, resp
 			Backend struct {
 				Kind string `json:"kind"`
 			} `json:"backend"`
-			Shared bool     `json:"shared"`
-			Nodes  []string `json:"nodes"`
+			Shared         bool     `json:"shared"`
+			Nodes          []string `json:"nodes"`
+			Backups        bool     `json:"backups"`
+			BackupLockDays *int64   `json:"backup_lock_days"`
 		} `json:"spec"`
 		Status struct {
 			TotalBytes     *json.Number `json:"total_bytes"`
@@ -208,6 +214,8 @@ func (d *storagePool) Read(ctx context.Context, req datasource.ReadRequest, resp
 	nodes, diags := types.ListValueFrom(ctx, types.StringType, append([]string{}, got.Spec.Nodes...))
 	resp.Diagnostics.Append(diags...)
 	m.Nodes = nodes
+	m.Backups = types.BoolValue(got.Spec.Backups)
+	m.BackupLockDays = types.Int64PointerValue(got.Spec.BackupLockDays)
 	m.TotalBytes = optInt(got.Status.TotalBytes)
 	m.AvailableBytes = optInt(got.Status.AvailableBytes)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)

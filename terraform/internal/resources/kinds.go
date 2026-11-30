@@ -304,6 +304,7 @@ var Kinds = []*Kind{
 			{Name: "verify", Type: Dynamic},
 			{Name: "max_streams", Type: Int},
 			{Name: "read_only", Type: Bool},
+			{Name: "immutability", Type: Dynamic, Description: "Backup lock policy, e.g. `{ days = 30 }` (1-3650): nobody (not even an admin) can delete a ready backup of the store for that many days after it was made. It only grows: a smaller value or removing it fails the plan (`lock_policy_decrease`)."},
 		},
 		Secrets: []Secret{
 			{Attribute: "encryption_key_wo", Path: "encryption.key", Description: "Encryption master key (base64; write-only). Only used when the store is created."},

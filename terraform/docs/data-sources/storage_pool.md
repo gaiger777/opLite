@@ -23,6 +23,8 @@ A storage pool (pools are node configuration, so they are read here rather than 
 
 - `available_bytes` (Number)
 - `backend` (String) Backend kind (`dir`, `nfs`, `lvm-thin`, `zfs`, `rbd`…).
+- `backup_lock_days` (Number) Backup lock policy of a backup pool: its ready backups cannot be deleted for this many days after they are made (null: none). Set it with `orbivisorctl pool set --backup-lock-days N` or a `StoragePool` manifest; it only grows.
+- `backups` (Boolean) The pool holds VM backups.
 - `id` (String) The ID of this resource.
 - `nodes` (List of String) Node ids that may use it (empty: all).
 - `shared` (Boolean)
