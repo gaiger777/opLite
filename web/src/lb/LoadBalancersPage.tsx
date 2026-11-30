@@ -814,7 +814,7 @@ function ListenerEditor({
       aria-label={t("lb.listenerN", { n: i + 1 })}
       className="flex flex-col gap-3 rounded-md border p-3"
     >
-      <div className="grid grid-cols-[auto_1fr_auto] items-end gap-2">
+      <div className="grid grid-cols-[auto_minmax(7rem,1fr)_auto] items-end gap-2">
         <Field id={`lb-l${i}-protocol`} label={t("lb.protocol")} help={t("help.lb.protocol")}>
           {(a11y) => (
             <NativeSelect
