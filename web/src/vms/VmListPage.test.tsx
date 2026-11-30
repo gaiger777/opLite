@@ -721,7 +721,8 @@ it("splits a long list into pages of 50 and shows each VM's address (plan 77-6)"
   expect(pages).toHaveTextContent("51–100 of 131");
   await userEvent.click(screen.getByRole("button", { name: /Name/ }));
   expect(pages).toHaveTextContent("1–50 of 131");
-});
+  // VM 131개 × 할당·사용 열(계획 80) — 바쁜 CI 러너에서 5초 기본 한도를 넘김(탐침 a5928c65)
+}, 20_000);
 
 it("shows only the guest address cached for the VM's current node and state (plan 77-6)", async () => {
   const off = vm("off", "stopped");
