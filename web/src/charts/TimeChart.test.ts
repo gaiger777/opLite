@@ -1,7 +1,7 @@
 import type uPlot from "uplot";
 
 // 설정(`test/setup.ts`)은 차트를 가짜로 바꾸므로 진짜 모듈에서 풍선 플러그인만 꺼낸다.
-const { tooltipPlugin, timeAxisValues } =
+const { tooltipPlugin, timeAxisValues, yRange } =
   await vi.importActual<typeof import("@/charts/TimeChart")>("@/charts/TimeChart");
 
 /** 플러그인이 쓰는 만큼만 갖춘 uPlot */
@@ -92,4 +92,13 @@ describe("time axis labels (plan 77-6)", () => {
       "Nov 29",
     ]);
   });
+});
+
+// 2026-11-30 사용자: CPU 사용률 차트는 0~100% 고정
+it("keeps percent charts at 0-100% and fits other units to the data", () => {
+  expect(yRange("percent", 0.5)).toEqual([0, 100]);
+  expect(yRange("percent", 0)).toEqual([0, 100]);
+  expect(yRange("percent", 200)[1]).toBeCloseTo(220);
+  expect(yRange("mib", 1000)[1]).toBeCloseTo(1100);
+  expect(yRange("bytesRate", 0)).toEqual([0, 1]);
 });

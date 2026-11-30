@@ -24,6 +24,17 @@ export interface TimeChartProps {
   height: number;
 }
 
+/**
+ * y축 범위. 백분율(CPU 사용률)은 0~100% 고정 — 최댓값에 맞추면 0.5%의 흔들림이 차트 가득 큰 부하처럼 보였다(2026-11-30 사용자).
+ * 100%를 넘는 값(여러 vCPU를 쓰는 VM 따위)이 있으면 그만큼 넓힌다. 그 밖의 단위는 최댓값 + 10%.
+ */
+export function yRange(unit: Unit, max: number): [number, number] {
+  if (unit === "percent") {
+    return [0, max > 100 ? max * 1.1 : 100];
+  }
+  return [0, max > 0 ? max * 1.1 : 1];
+}
+
 function options(
   lines: ChartLine[],
   unit: Unit,
@@ -56,7 +67,7 @@ function options(
     bands,
     legend: { show: false },
     plugins: [tooltipPlugin(mains, unit)],
-    scales: { y: { range: (_u, _min, max) => [0, max > 0 ? max * 1.1 : 1] } },
+    scales: { y: { range: (_u, _min, max) => yRange(unit, max) } },
     axes: [
       // 눈금 사이 80px — 기본 50px이면 "오후 12:40"처럼 긴 시각 글이 넓은 차트에서 서로 겹친다.
       { ...axis, space: 80, values: timeAxisValues(document.documentElement.lang || "en") },
