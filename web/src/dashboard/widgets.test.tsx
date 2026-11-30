@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 
 import { WIDGETS, writeLayout } from "@/dashboard/layout";
 import { DashboardPage } from "@/pages/DashboardPage";
-import { NODE } from "@/test/fixtures";
+import { NODE, vm } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -78,7 +78,7 @@ function cluster() {
 
 it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
   const ranges: (string | null)[] = [];
-  mockLists({ node: [NODE], vm: [] });
+  mockLists({ node: [NODE], vm: [vm("web", "running")] });
   server.use(
     cluster(),
     http.get(apiUrl("/metrics/cluster"), ({ request }) => {
@@ -154,13 +154,13 @@ it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
   );
   expect(screen.getByText("Showing the 1 busiest of 30 nodes.")).toBeInTheDocument();
 
-  // 상위 VM: VM 지표 탭 링크
-  const top = await screen.findByRole("table", { name: "Top VMs by CPU" });
+  // 상위 VM(범위 평균 CPU 순): VM별 사용량 표의 할당 열은 그대로, 사용은 업그레이드 뒤(리뷰 1 중요 4)
+  const top = await screen.findByRole("table", { name: "VM usage" });
   expect(within(top).getByRole("link", { name: "web" })).toHaveAttribute(
     "href",
     "/vms/web?tab=metrics",
   );
-  expect(within(top).getByRole("row", { name: /web/ })).toHaveTextContent("87.3 %");
+  expect(within(top).getByRole("row", { name: /web/ })).toHaveTextContent("Node needs upgrade");
 
   // 범위를 바꾸면 위젯들이 같은 범위로 다시 읽는다.
   await userEvent.click(within(load).getByRole("radio", { name: "1 month" }));
@@ -191,5 +191,5 @@ it("says when there are no alerts, pools or history", async () => {
   expect(await screen.findByText("No active alerts.")).toBeInTheDocument();
   expect(await screen.findByText("No storage pools.")).toBeInTheDocument();
   expect(screen.getByText("No node has metrics history yet.")).toBeInTheDocument();
-  expect(await screen.findByText("No VM history in this range.")).toBeInTheDocument();
+  expect(await screen.findByText("No VMs you can see.")).toBeInTheDocument();
 });

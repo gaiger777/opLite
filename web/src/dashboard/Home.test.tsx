@@ -197,13 +197,30 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
   await expectNoAxeViolations(container);
 });
 
-it("falls back to the top VMs while the connected node does not know the VM usage list", async () => {
+it("keeps the allocation columns while the connected node does not know the VM usage list", async () => {
   const asked = home({ nodes: [{ ...NODE_A, status: { ...NODE_A.status, features: [] } }] });
+  server.use(
+    http.get(apiUrl("/metrics/cluster"), () =>
+      HttpResponse.json({
+        nodes: [],
+        top: [{ vm: DB.id, name: "db", node: "node-a", cpu: 50, mem_rss: 512 }],
+        pools: [],
+        unreachable: [],
+        unsupported: [],
+        skewed: [],
+      }),
+    ),
+  );
   renderPage(<DashboardPage />);
+  // 안내는 카드 안의 작은 글, 할당 열은 VM 목록에서(리뷰 1 중요 4) — 사용 칸만 "노드 업그레이드 필요"
+  const card = await screen.findByRole("region", { name: "VM usage" });
   expect(
-    await screen.findByText(/^Upgrade every node to see allocation and live use per VM/),
+    within(card).getByText(/^Upgrade every node to see allocation and live use per VM/),
   ).toBeInTheDocument();
-  expect(await screen.findByRole("table", { name: "Top VMs by CPU" })).toBeInTheDocument();
+  const table = await within(card).findByRole("table", { name: "VM usage" });
+  const db = within(table).getByRole("row", { name: /db/ });
+  expect(db).toHaveTextContent("dbnode-aRunning22 GiB");
+  expect(db).toHaveTextContent("Node needs upgrade");
   expect(asked.vms).toEqual([]);
 });
 

@@ -1,6 +1,6 @@
 // 노드별 현황(계획 80-5, 설계 §3 — 계획 75 운영자 대시보드를 옮김): 홈이 늦게 읽는 칸이다. 노드마다 CPU·메모리·디스크의
 // 할당(고정 막대·숫자 — `UsageMeter` 한 줄)과 사용(실시간 스파크라인·현재 값)을 카드로, 13개 이상이면 기본이 노드 표(노드 한
-// 줄 — 할당 고정 막대 셋 · 사용 스파크라인 셋, 리뷰 1 심각 3)다. 맵은 같은 자리의 인프라 맵(2.5D). "물리 장애 n" 배지·링크 경보 카드·자세히 판 팝업(사용자 요청 — 넓은 화면은
+// 줄 — 할당 고정 막대 셋 · 사용 스파크라인 셋, 리뷰 1 심각 3)다. 맵은 같은 자리의 인프라 맵(2.5D). "물리 장애 n" 배지·자세히 판 팝업(사용자 요청 — 넓은 화면은
 // 가운데 대화상자, 휴대폰은 아래 서랍)은 그대로다: 카드·표·맵에서 노드를 고르거나 "클러스터 정보"를 누르면 열리고 닫으면 고름도
 // 풀린다. 섞인 판(409)이면 홈이 이 칸을 읽지 않는다(`DashboardPage`).
 import { useQuery } from "@tanstack/react-query";
@@ -34,7 +34,6 @@ import { UsageMeter } from "@/components/UsageMeter";
 import { usage } from "@/dashboard/CapacityWidget";
 import { DetailPanel } from "@/dashboard/DetailPanel";
 import { HomeMap } from "@/dashboard/HomeMap";
-import { LinkAlertsCard } from "@/dashboard/LinkAlertsCard";
 import { pickFault } from "@/dashboard/pick";
 import { focusOf, type MapSelection } from "@/dashboard/selection";
 import { Sparkline } from "@/dashboard/Sparkline";
@@ -804,7 +803,6 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
       </div>
       {stale}
       {body}
-      <LinkAlertsCard />
       {popup}
     </section>
   );

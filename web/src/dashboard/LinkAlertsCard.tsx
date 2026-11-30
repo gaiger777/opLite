@@ -1,6 +1,7 @@
 // "링크 경보 켜기"(계획 75 §3.4): 업링크 포트 끊김·본딩 저하 규칙 둘을 고른 알림 대상으로 한 번에 만든다(서버
 // `POST /alert-rules/link-defaults` — 이미 있는 이름은 서버가 건너뛴다). SDN 묶음과 따로라 SDN을 쓰지 않는 클러스터에서도 보인다.
-// 경보 규칙을 바꿀 수 있는(`alert.manage`) 사용자에게만, 링크 조건 규칙이 하나도 없을 때만 홈에 보인다.
+// 경보 규칙을 바꿀 수 있는(`alert.manage`) 사용자에게만, 링크 조건 규칙이 하나도 없을 때만 홈의 경보 위젯 아래에 보인다(리뷰 1
+// 중요 2 — 노드별 현황과 VM별 사용량 사이에 끼지 않고, 경보 위젯을 끄면 함께 숨는다).
 import { useQueryClient } from "@tanstack/react-query";
 import { BellPlus } from "lucide-react";
 import { useState } from "react";
@@ -34,7 +35,7 @@ export function LinkAlertsCard() {
   return (
     <section
       aria-labelledby="link-alerts"
-      className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-3"
+      className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2.5"
     >
       <div className="flex flex-col gap-0.5">
         <h2 id="link-alerts" className="text-sm font-medium">

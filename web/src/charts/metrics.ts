@@ -105,10 +105,11 @@ export function useVmHistory(key: string, range: Range) {
 }
 
 /** 클러스터 모으기(클러스터 열·노드 줄·상위 VM·풀). 대시보드 위젯들이 같은 캐시를 나눠 쓴다. */
-export function useClusterHistory(range: Range) {
+export function useClusterHistory(range: Range, enabled = true) {
   return useQuery({
     queryKey: ["history", "cluster", range],
     queryFn: () => call(api.GET("/metrics/cluster", { params: { query: { range } } })),
     refetchInterval: refetchMs(range),
+    enabled,
   });
 }

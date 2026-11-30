@@ -47,6 +47,7 @@ const NodesOverview = lazy(() => loadWidgets().then((m) => ({ default: m.NodesOv
 const VmUsageWidget = lazy(() => loadWidgets().then((m) => ({ default: m.VmUsageWidget })));
 const MapCard = lazy(() => loadWidgets().then((m) => ({ default: m.MapCard })));
 const CustomizeDrawer = lazy(() => loadWidgets().then((m) => ({ default: m.CustomizeDrawer })));
+const LinkAlertsCard = lazy(() => loadWidgets().then((m) => ({ default: m.LinkAlertsCard })));
 
 /** 클러스터를 읽어야 보이는 위젯(노드·용량·클러스터 지표). 폴더 사용자는 VM·경보·작업·즐겨찾기만. */
 const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set(["nodes", "map", "pools", "clusterCharts"]);
@@ -163,7 +164,13 @@ export function DashboardPage() {
       case "vmUsage":
         return <VmUsageWidget phone={phone} range={range} clusterRead={clusterRead} />;
       case "alerts":
-        return <ActiveAlertsWidget />;
+        // 링크 경보 권유는 경보 위젯 아래 한 줄(리뷰 1 중요 2 — 화면 구성으로 경보와 함께 끈다)
+        return (
+          <div className="flex flex-col gap-3">
+            <ActiveAlertsWidget />
+            {clusterRead && <LinkAlertsCard />}
+          </div>
+        );
       case "tasks":
         return <RecentTasksWidget />;
       case "map":

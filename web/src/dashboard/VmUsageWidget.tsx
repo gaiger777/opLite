@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { useList } from "@/api/live";
+import { useClusterHistory } from "@/charts/metrics";
 import { StatusChip } from "@/components/StatusChip";
 import {
   Table,
@@ -17,7 +18,6 @@ import {
 } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Sparkline } from "@/dashboard/Sparkline";
-import { TopVmsWidget } from "@/dashboard/TopVmsWidget";
 import {
   type HomeRange,
   lastValue,
@@ -30,6 +30,7 @@ import {
   useVmUsageSupport,
   type VmSort,
   type VmUsage,
+  type VmUsageResponse,
   vmTrend,
 } from "@/dashboard/usage";
 import { WidgetCard } from "@/dashboard/WidgetCard";
@@ -181,6 +182,39 @@ function VmCard({ vm, node, range }: { vm: VmUsage; node?: string; range: HomeRa
   );
 }
 
+/**
+ * 접속한 노드가 VM 사용 목록을 모르면(롤링 업그레이드 중 — 리뷰 1 중요 4): 클러스터 지표의 범위 평균 CPU 상위 VM을 고르고, 할당은
+ * 웹이 가진 VM 목록·볼륨으로 채운다(서버 지원과 상관없다). 사용 칸은 "노드 업그레이드 필요"다.
+ */
+function useLegacyRows(enabled: boolean): VmUsageResponse | undefined {
+  const history = useClusterHistory("hour", enabled);
+  const vms = useList("vm");
+  const volumes = useList("volume");
+  if (!enabled || !history.data || !vms.data) return undefined;
+  const byName = new Map(vms.data.map((vm) => [vm.name, vm]));
+  const size = new Map((volumes.data ?? []).map((v) => [v.name, v.spec.size_bytes]));
+  const rows: VmUsage[] = history.data.top.slice(0, TOP_VMS).flatMap((top) => {
+    const vm = byName.get(top.name);
+    if (!vm) return [];
+    return [
+      {
+        vm: vm.id,
+        name: vm.name,
+        phase: vm.status.phase,
+        node: vm.status.node ?? undefined,
+        alloc: {
+          vcpus: (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores,
+          memory_mib: vm.spec.memory_mib,
+          disk_bytes: (vm.spec.disks ?? []).reduce((n, d) => n + (size.get(d.volume) ?? 0), 0),
+        },
+        usage: "unsupported",
+        samples: [],
+      },
+    ];
+  });
+  return { vms: rows, total: rows.length, unreachable: [], unsupported: [] };
+}
+
 export function VmUsageWidget({
   phone,
   range,
@@ -196,16 +230,9 @@ export function VmUsageWidget({
   const usage = useVmUsage(sort, TOP_VMS, support === "yes");
   const nodes = useList("node");
   const titleId = useId();
-  if (support === "no") {
-    return (
-      <div className="flex min-w-0 flex-col gap-2">
-        <p className="text-sm text-muted-foreground">{t("home.vmUsageUpgrading")}</p>
-        <TopVmsWidget />
-      </div>
-    );
-  }
+  const legacy = useLegacyRows(support === "no");
   const names = new Map((nodes.data ?? []).map((n) => [n.id, n.name]));
-  const data = usage.data;
+  const data = support === "no" ? legacy : usage.data;
   const sortPicker = (
     <ToggleGroup
       type="single"
@@ -301,13 +328,15 @@ export function VmUsageWidget({
       titleId={titleId}
       action={
         <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-          {sortPicker}
+          {support !== "no" && sortPicker}
           {all}
         </div>
       }
     >
       <p className="-mt-2 text-xs text-muted-foreground">
-        {t("home.vmUsageSub", { sort: t(`home.sortBy.${sort}`), count: TOP_VMS })}
+        {support === "no"
+          ? t("home.vmUsageUpgrading")
+          : t("home.vmUsageSub", { sort: t(`home.sortBy.${sort}`), count: TOP_VMS })}
       </p>
       <div className="min-w-0 overflow-x-auto">{body}</div>
       {left.length > 0 && (
