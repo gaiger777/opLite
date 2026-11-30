@@ -6,11 +6,14 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, call } from "@/api/client";
+import { formatUtc } from "@/backups/jobs";
 import {
   type BackupStore,
   canRecover,
   enforcedImmutability,
   isS3,
+  protectionWarnings,
+  recoverBackups,
   type RecoverResult,
   refreshStores,
 } from "@/backupStores/stores";
@@ -29,7 +32,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/i18n/errors";
-import { formatTime } from "@/lib/format";
+import { formatZoned, zoneName } from "@/lib/format";
 import { openTask } from "@/tasks/center";
 import { trackTask } from "@/tasks/tasks";
 
@@ -43,10 +46,38 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-/** 되돌리기 결과(미리 보기면 할 일): 키 수·되살림·가림, 표본 키 */
+/** 백업 이름 목록(많으면 앞 몇 개와 "외 N개") */
+function Names({ label, names, tone }: { label: string; names: string[]; tone?: "danger" }) {
+  const { t } = useTranslation();
+  const shown = names.slice(0, 8);
+  return (
+    <div className="flex flex-col gap-0.5">
+      <p className={tone === "danger" ? "font-medium text-destructive" : "font-medium"}>{label}</p>
+      <ul aria-label={label} className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm">
+        {shown.map((n) => (
+          <li key={n} className="font-mono text-xs">
+            {n}
+          </li>
+        ))}
+        {names.length > shown.length && (
+          <li className="text-xs text-muted-foreground">
+            {t("backupStores.recover.more", { count: names.length - shown.length })}
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * 되돌리기 결과(미리 보기면 할 일): 키 수·되살림·가림, 되살아날 백업과 없어질(실패로 바뀔) 백업 이름(새 서버 — 리뷰 1 웹
+ * 중요 5), 표본 키. 실패 문구는 서버 영어라 "자세히"로만 붙인다.
+ */
 export function RecoverSummary({ result }: { result: RecoverResult }) {
   const { t } = useTranslation();
   const s = result.summary;
+  const { backups_revived: revived = [], backups_missing: missing = [] } = recoverBackups(result);
+  const owned = recoverBackups(result).skipped_owned ?? 0;
   return (
     <div className="flex flex-col gap-1 text-sm">
       <p>
@@ -65,6 +96,30 @@ export function RecoverSummary({ result }: { result: RecoverResult }) {
             })}
           </p>
         )}
+      {revived.length > 0 && (
+        <Names
+          label={t(
+            result.dry_run ? "backupStores.recover.wouldRevive" : "backupStores.recover.revived",
+            { count: revived.length },
+          )}
+          names={revived}
+        />
+      )}
+      {missing.length > 0 && (
+        <Names
+          tone="danger"
+          label={t(
+            result.dry_run ? "backupStores.recover.wouldMiss" : "backupStores.recover.missed",
+            { count: missing.length },
+          )}
+          names={missing}
+        />
+      )}
+      {owned > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t("backupStores.recover.owned", { count: owned })}
+        </p>
+      )}
       {s.sample.length > 0 && (
         <ul
           aria-label={t("backupStores.recover.sample")}
@@ -77,24 +132,42 @@ export function RecoverSummary({ result }: { result: RecoverResult }) {
           ))}
         </ul>
       )}
-      {result.error && <p className="text-destructive">{result.error}</p>}
+      {result.error && (
+        <p className="text-destructive">
+          {t("errors.withDetail", {
+            text: t("backupStores.recover.failed"),
+            detail: result.error,
+          })}
+        </p>
+      )}
     </div>
   );
 }
 
 /**
  * 저장소 서랍의 "랜섬웨어 대비" 카드: 불변 정책(백업 잠금 날 수), S3면 버킷 보호(버전 관리·객체 잠금 모드·기본 보존·경고와
- * "저장소가 강제하는 불변성: 예/아니오"), 시점 되돌리기(`storage.config`, 버전 관리 버킷의 주인만), 마지막 되돌리기 결과.
+ * "저장소가 강제하는 불변성: 예/아니오"), 시점 되돌리기(루트 `backup.lock` — 서버도 같다, 버전 관리 버킷의 주인만), 마지막
+ * 되돌리기 결과. 시각은 저장소 서랍의 다른 시각처럼 이 브라우저의 시간대와 그 이름으로 보인다.
  */
-export function ProtectionCard({ store, write }: { store: BackupStore; write: boolean }) {
+export function ProtectionCard({ store, recover }: { store: BackupStore; recover: boolean }) {
   const { t, i18n } = useTranslation();
   const [recovering, setRecovering] = useState(false);
   const s3 = isS3(store);
   const protection = store.status.protection;
   const enforced = enforcedImmutability(protection);
   const last = store.status.last_recover;
-  const time = (s: number) => formatTime(new Date(s * 1000), i18n.language);
-  const warnings = protection?.warning?.split("; ").filter(Boolean) ?? [];
+  const time = (s: number) => formatZoned(new Date(s * 1000), i18n.language);
+  // 약한 곳: 코드는 이 언어로 번역하고 할 일을 함께(리뷰 1 웹 중요 3), 옛 서버의 영어 문구는 그대로
+  const weak = protectionWarnings(protection);
+  const warnings =
+    "codes" in weak
+      ? weak.codes.map((code) =>
+          t(`backupStores.protection.warning.${code}`, {
+            bucket: protection?.object_lock_days ?? 0,
+            store: store.spec.immutability?.days ?? 0,
+          }),
+        )
+      : weak.texts;
   return (
     <Card>
       <CardHeader>
@@ -179,7 +252,7 @@ export function ProtectionCard({ store, write }: { store: BackupStore; write: bo
                 <RecoverSummary result={last} />
               </div>
             )}
-            {write &&
+            {recover &&
               (canRecover(store) ? (
                 <div>
                   <Button variant="outline" size="sm" onClick={() => setRecovering(true)}>
@@ -296,7 +369,9 @@ function RecoverDialog({ store, onClose }: { store: BackupStore; onClose(): void
         </DialogHeader>
         <ol className="flex flex-col gap-4">
           <li className="flex flex-col gap-1.5">
-            <Label htmlFor="recover-before">{t("backupStores.recover.before")}</Label>
+            <Label htmlFor="recover-before">
+              {t("backupStores.recover.before", { zone: zoneName(new Date(), i18n.language) })}
+            </Label>
             <Input
               id="recover-before"
               type="datetime-local"
@@ -312,6 +387,15 @@ function RecoverDialog({ store, onClose }: { store: BackupStore; onClose(): void
             >
               {t(future ? "backupStores.recover.future" : "backupStores.recover.beforeHint")}
             </p>
+            {/* 고른 시각을 시간대 이름과 UTC로도 보인다(버킷의 LastModified는 UTC). */}
+            {before !== undefined && (
+              <p className="text-xs text-muted-foreground">
+                {t("backupStores.recover.beforeIs", {
+                  local: formatZoned(new Date(before * 1000), i18n.language),
+                  utc: formatUtc(before),
+                })}
+              </p>
+            )}
             <div>
               <Button
                 type="button"
@@ -346,7 +430,7 @@ function RecoverDialog({ store, onClose }: { store: BackupStore; onClose(): void
                 className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg"
               >
                 {t("backupStores.recover.warning", {
-                  before: formatTime(new Date(preview!.before * 1000), i18n.language),
+                  before: formatZoned(new Date(preview!.before * 1000), i18n.language),
                 })}
               </p>
               <TypeToConfirm

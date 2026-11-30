@@ -63,7 +63,7 @@ it("shows a padlock and a red shield, and filters locked or suspicious backups",
   const shield = row("web-2").querySelector("[data-suspect]")!;
   expect(shield).toHaveTextContent("Suspicious");
   expect(shield.getAttribute("title")).toBe(
-    "62% of the disk changed (usual 3%) and the new data barely compresses (ratio 0.99, usual 0.41).",
+    "62% of the disk changed (usual 3%) and the new data barely compresses (size left after compression 99%, usual 41%).",
   );
   await expectNoAxeViolations(container);
 
@@ -97,7 +97,8 @@ it("extends the lock from the details by days and refuses to shorten it", async 
   server.use(
     http.post(apiUrl(`/backups/${clean.id}/actions/lock`), async ({ request }) => {
       body = await request.json();
-      const until = (body as { until: number }).until;
+      const sent = body as { days?: number; until?: number };
+      const until = sent.until ?? now + (sent.days ?? 0) * DAY;
       return HttpResponse.json({
         ...clean,
         revision: 2,
@@ -124,13 +125,23 @@ it("extends the lock from the details by days and refuses to shorten it", async 
   expect(within(dialog).getByText(/must be longer than the current lock/)).toBeVisible();
   await user.type(within(dialog).getByLabelText("Type web-1 to confirm"), "web-1");
   expect(within(dialog).getByRole("button", { name: "Extend lock" })).toBeDisabled();
+  // 입력 중 오류도 화면 읽기가 바로 읽는다.
+  expect(within(dialog).getByText(/must be longer than the current lock/)).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
+  // 1년을 넘으면 햇수를 함께 경고 색으로 보인다(365와 3650을 헷갈리지 않게).
+  await user.clear(days);
+  await user.type(days, "3650");
+  expect(within(dialog).getByText(/\(about 10 years\)\.$/)).toHaveClass("text-warning-fg");
   await user.clear(days);
   await user.type(days, "60");
+  expect(within(dialog).getByText(/^Locked until .+\.$/)).not.toHaveClass("text-warning-fg");
   await expectNoAxeViolations(dialog);
   await user.click(within(dialog).getByRole("button", { name: "Extend lock" }));
   await waitFor(() => expect(body).toBeDefined());
-  const until = (body as { until: number }).until;
-  expect(Math.abs(until - (now + 60 * DAY))).toBeLessThan(120);
+  // 날 수는 날 수로 보낸다 — 서버 시계로 센다(브라우저 시계가 빠르면 3650일이 거절되던 것).
+  expect(body).toEqual({ days: 60 });
   // 응답으로 목록이 바뀐다: 손 잠금
   await waitFor(() => expect(sheet).toHaveTextContent(/locked by hand \(admin\)/));
 });
@@ -167,9 +178,15 @@ it("draws the suspicion signals and marks a false alarm", async () => {
   const sheet = await screen.findByRole("dialog", { name: "Backup web-2" });
   expect(within(sheet).getByRole("img", { name: "Changed: 62%, usual 3%" })).toBeVisible();
   expect(
-    within(sheet).getByRole("img", { name: "Compression ratio: 0.99, usual 0.41" }),
+    within(sheet).getByRole("img", { name: "Size left after compression: 99%, usual 41%" }),
   ).toBeVisible();
   expect(sheet).toHaveTextContent("Not locked. This backup can be deleted now.");
+  // web-1은 정책으로 잠겼지 자동 잠금이 아니다 — 자동으로 잠갔다고 말하지 않는다.
+  expect(sheet).toHaveTextContent("No clean backup was locked automatically");
+  expect(sheet).not.toHaveTextContent("was locked automatically until");
+  const next = within(sheet).getByRole("list", { name: "What to do next" });
+  expect(next).toHaveTextContent("Open the VM console");
+  expect(next).toHaveTextContent("Restore the last clean backup, web-1, to a new VM.");
   await expectNoAxeViolations(document.body, { disable: ["region"] });
   await user.click(within(sheet).getByRole("button", { name: "Mark as false alarm" }));
   const confirm = await screen.findByRole("alertdialog", {
@@ -181,6 +198,38 @@ it("draws the suspicion signals and marks a false alarm", async () => {
   await waitFor(() => expect(sheet).toHaveTextContent(/admin marked it as a false alarm at/));
   expect(within(sheet).getByText("Marked as a false alarm")).toBeVisible();
   expect(within(sheet).queryByRole("button", { name: "Mark as false alarm" })).toBeNull();
+});
+
+it("says which clean backup was locked automatically and restores it from the details", async () => {
+  const user = userEvent.setup();
+  const auto = storeBackup("web-1", web, 1, "st", {
+    status: {
+      created_at: now - DAY,
+      lock: {
+        until: now + 14 * DAY,
+        source: "auto",
+        reason: "last clean backup before suspicious web-2",
+      },
+    },
+  });
+  mockLists({ vm: [web], backup: [auto, suspect], "storage-pool": [pool("local")] });
+  renderPage(<BackupsPage />);
+  // ⋯ 메뉴에서도 서랍을 연다.
+  await user.click(await rowAction("Details of web-2"));
+  const sheet = await screen.findByRole("dialog", { name: "Backup web-2" });
+  expect(sheet).toHaveTextContent(
+    /The last clean backup before it, web-1, was locked automatically until .+\./,
+  );
+  await user.click(within(sheet).getByRole("button", { name: "Restore from web-1…" }));
+  const dialog = await screen.findByRole("dialog", { name: /web-1/ });
+  // 깨끗한 백업이라 의심 경고가 없다.
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+});
+
+it("opens the details from ?open= (alert links)", async () => {
+  mockLists({ vm: [web], backup: [clean, suspect], "storage-pool": [pool("local")] });
+  renderPage(<BackupsPage />, { url: `/?open=${suspect.id}` });
+  expect(await screen.findByRole("dialog", { name: "Backup web-2" })).toBeVisible();
 });
 
 it("warns when restoring a suspicious backup and switches to the last clean one", async () => {

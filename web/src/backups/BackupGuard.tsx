@@ -7,9 +7,10 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
-import { type List, listKey } from "@/api/live";
+import { type List, listKey, useList } from "@/api/live";
 import type { Backup } from "@/api/types";
 import {
+  aboutYears,
   activeLock,
   autoSuspect,
   type BackupLock,
@@ -21,12 +22,14 @@ import {
   minLockDays,
   percent,
   policyDays,
+  policyImpact,
+  type PolicyTarget,
   type Suspicion,
 } from "@/backups/locks";
 import { ConfirmDialog, TypeToConfirm } from "@/components/ConfirmDialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatDate } from "@/lib/format";
+import { formatZoned, zoneName } from "@/lib/format";
 
 /** 지금 시각(유닉스 초) */
 export function nowSecs(): number {
@@ -69,15 +72,19 @@ export function useLockWhy() {
   };
 }
 
-/** "잠김 ~ 2026. 12. 30. · 저장소 정책 30일" */
+/** 잠금 끝 시각을 이 브라우저의 시간대로(시간대 이름과 함께 — 저장소 서랍·백업 서랍의 시각과 같은 꼴) */
+export function useZoned() {
+  const { i18n } = useTranslation();
+  return (seconds: number) => formatZoned(new Date(seconds * 1000), i18n.language);
+}
+
+/** "잠김 ~ 2026. 12. 30. 오후 11:59 GMT+9 · 저장소 정책 30일" */
 export function useLockText() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const why = useLockWhy();
+  const zoned = useZoned();
   return (backup: Backup, lock: BackupLock) =>
-    t("backups.lock.until", {
-      date: formatDate(new Date(lock.until * 1000), i18n.language),
-      why: why(backup, lock),
-    });
+    t("backups.lock.until", { date: zoned(lock.until), why: why(backup, lock) });
 }
 
 /** 표 이름 옆 자물쇠(잠긴 동안만). 까닭은 툴팁과 화면 읽기용 글에 */
@@ -125,8 +132,8 @@ export function suspicionText(t: TFunction, s: Suspicion): string {
   return t("backups.suspicion.reason", {
     change: percent(s.change),
     usualChange: percent(s.baseline_change),
-    ratio: s.ratio.toFixed(2),
-    usualRatio: s.baseline_ratio.toFixed(2),
+    ratio: percent(s.ratio),
+    usualRatio: percent(s.baseline_ratio),
   });
 }
 
@@ -190,8 +197,8 @@ export function SuspicionSignals({ suspicion }: { suspicion: Suspicion }) {
         label={t("backups.suspicion.ratio")}
         value={suspicion.ratio}
         usual={suspicion.baseline_ratio}
-        text={suspicion.ratio.toFixed(2)}
-        usualText={t("backups.suspicion.usual", { value: suspicion.baseline_ratio.toFixed(2) })}
+        text={percent(suspicion.ratio)}
+        usualText={t("backups.suspicion.usual", { value: percent(suspicion.baseline_ratio) })}
         hint={t("backups.suspicion.ratioHint")}
       />
     </div>
@@ -213,6 +220,7 @@ export function LockDialog({
 }) {
   const { t, i18n } = useTranslation();
   const store = useStoreBackup();
+  const zoned = useZoned();
   const now = nowSecs();
   const current = activeLock(backup, now)?.until;
   const least = minLockDays(current, now);
@@ -222,6 +230,9 @@ export function LockDialog({
   const input: LockInput = mode === "days" ? { mode, days } : { mode, date };
   const result = lockUntil(input, current, now);
   const error = "error" in result ? result.error : undefined;
+  const until = "until" in result ? result.until : undefined;
+  // 고른 기간이 1년을 넘으면 햇수를 함께, 경고 색으로(365와 3650을 헷갈리지 않게 — 리뷰 1 웹 작음 4)
+  const years = until !== undefined ? aboutYears(Math.round((until - now) / DAY)) : undefined;
   // 확인 문구(백업 이름)는 고른 기간을 본 뒤 맨 아래에서 친다.
   const [typed, setTyped] = useState("");
 
@@ -234,7 +245,8 @@ export function LockDialog({
       confirmLabel={t(current ? "backups.lock.extend" : "backups.lock.lock")}
       confirmDisabled={error !== undefined || typed !== backup.name}
       onConfirm={async () => {
-        const body = "until" in result ? { until: result.until } : {};
+        // 날 수는 서버 시계로 센다(브라우저 시계가 빠르면 3650일이 거절되던 것 — 리뷰 1 웹 중요 6). 날짜만 끝 시각을 보낸다.
+        const body = mode === "days" ? { days: Number(days.trim()) } : { until };
         const locked = await call(
           api.POST("/backups/{key}/actions/lock", {
             params: { path: { key: backup.id } },
@@ -245,7 +257,7 @@ export function LockDialog({
         toast.success(
           t("backups.lock.done", {
             name: backup.name,
-            date: formatDate(new Date((locked.status.lock?.until ?? 0) * 1000), i18n.language),
+            date: zoned(locked.status.lock?.until ?? 0),
           }),
         );
       }}
@@ -258,9 +270,7 @@ export function LockDialog({
       </p>
       {current && (
         <p className="text-sm text-muted-foreground">
-          {t("backups.lock.current", {
-            date: formatDate(new Date(current * 1000), i18n.language),
-          })}
+          {t("backups.lock.current", { date: zoned(current) })}
         </p>
       )}
       <fieldset className="flex flex-col gap-2">
@@ -297,7 +307,9 @@ export function LockDialog({
           </div>
         ) : (
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="lock-date">{t("backups.lock.date")}</Label>
+            <Label htmlFor="lock-date">
+              {t("backups.lock.date", { zone: zoneName(new Date(), i18n.language) })}
+            </Label>
             <Input
               id="lock-date"
               type="date"
@@ -309,17 +321,23 @@ export function LockDialog({
             />
           </div>
         )}
+        {/* 입력 중 오류도 화면 읽기가 바로 읽는다(리뷰 1 웹 작음 5). */}
         <p
           id="lock-hint"
-          className={error ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
+          aria-live="polite"
+          className={
+            error
+              ? "text-sm text-destructive"
+              : years !== undefined
+                ? "text-sm font-medium text-warning-fg"
+                : "text-sm font-medium"
+          }
         >
           {error
             ? t(error, { days: least })
-            : t("backups.lock.result", {
-                date: formatDate(
-                  new Date(("until" in result ? result.until : 0) * 1000),
-                  i18n.language,
-                ),
+            : t(years !== undefined ? "backups.lock.resultYears" : "backups.lock.result", {
+                date: zoned(until ?? 0),
+                count: years,
               })}
         </p>
       </fieldset>
@@ -357,5 +375,59 @@ export function DismissDialog({
         toast.success(t("backups.suspicion.dismissed", { name: backup.name }));
       }}
     />
+  );
+}
+
+/**
+ * 대상 잠금 정책(풀 `backup_lock_days`·저장소 `immutability`)을 켜거나 늘리기 전의 확인(계획 78 리뷰 1 웹 중요 1): 정책은 되돌릴
+ * 수 없고 이미 있는 백업도 곧바로 잠기므로, 몇 개가 언제까지 잠기는지 숫자로 보이고 대상 이름을 치게 한다. 백업 목록을 읽지
+ * 못하면 수는 빼고 경고만 보인다.
+ */
+export function PolicyConfirmDialog({
+  target,
+  days,
+  open,
+  onOpenChange,
+  onConfirm,
+}: {
+  target: PolicyTarget;
+  days: number;
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  onConfirm(): Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const zoned = useZoned();
+  const backups = useList("backup").data;
+  const impact = backups ? policyImpact(backups, target, days, nowSecs()) : undefined;
+  const years = aboutYears(days);
+  // 확인 문구(대상 이름)는 잠기는 수를 본 뒤 맨 아래에서 친다.
+  const [typed, setTyped] = useState("");
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t("backups.policy.confirmTitle", { name: target.name, count: days })}
+      description={t("backups.policy.confirmDescription")}
+      confirmLabel={t("backups.policy.confirm")}
+      confirmDisabled={typed !== target.name}
+      onConfirm={onConfirm}
+    >
+      <p
+        role="note"
+        className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg"
+      >
+        {t("backups.policy.irreversible", { count: days })}
+        {years !== undefined && ` ${t("backups.policy.years", { count: years })}`}
+      </p>
+      {impact && (
+        <p className="text-sm font-medium">
+          {impact.count > 0 && impact.latest !== undefined
+            ? t("backups.policy.impact", { count: impact.count, date: zoned(impact.latest) })
+            : t("backups.policy.noImpact", { count: days })}
+        </p>
+      )}
+      <TypeToConfirm id="policy-confirm" expected={target.name} value={typed} onChange={setTyped} />
+    </ConfirmDialog>
   );
 }

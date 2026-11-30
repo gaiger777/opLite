@@ -462,7 +462,7 @@ pnpm -C web build && cargo test -p orbivisord --features web-it --test web brows
 브라우저 E2E(`web/e2e/vm.spec.ts`, Playwright Chromium)는 2단 사이드바(`web/e2e/nav.ts`)로 화면을 옮기고, ⌘K 팔레트로 VM을 열고, VM 목록의
 일괄 막대로 강제 정지하고, VM 동작 메뉴(⋯)로 복제·편집·지우기를 하고, 노드 상세의 "CPU 모델" 칸(실제 탐침이 읽은 QEMU와
 다시 읽기 단추)과 관리 › 일반·업데이트의 CPU 기준 칸을 보고, 꺼진 VM을 소켓 2·게스트 NUMA 노드 2로 고쳐 요약을 보며, 노드 상세의 "NUMA
-토폴로지"(Linux는 탐침 요약, macOS는 "알리지 않았습니다")를 보고, VM이 켜진 뒤 개요 › 인프라 지도(계획 70 — 노드 블록·VM 타일,
+토폴로지"(Linux는 탐침 요약, macOS는 "알리지 않았습니다")를 보고, VM이 켜진 뒤 큰 인프라 지도 `/cluster/map`(계획 70 — 노드 블록·VM 타일,
 키보드 `]`·`Enter` 서랍·`Esc`·`[`, 실제 브라우저 가리키기 카드와 타일 누르기, 목록 보기, 동작 줄이기·어둠 테마, 390 × 844 폭의 "보기 설정"과
 가로 스크롤 없음, 기억한 보기)와 지도 `m`(계획 71 — 한 노드라 "Moving web: no node can take it. Escape cancels."와 `Esc` → "Cancelled.",
 초점은 노드)을 본다. 이 Mac(Homebrew QEMU)에서도 돈다(약 25초). jsdom

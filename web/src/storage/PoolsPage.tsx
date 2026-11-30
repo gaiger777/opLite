@@ -7,6 +7,7 @@ import { api, ApiError, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { StoragePool } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
+import { PolicyConfirmDialog } from "@/backups/BackupGuard";
 import { MAX_LOCK_DAYS, policyDaysError } from "@/backups/locks";
 import { usePermissions } from "@/auth/usePermissions";
 import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
@@ -205,7 +206,8 @@ export function PoolsPage() {
                 ) : (
                   t("pools.lockOff")
                 )}
-                {writes(pool) && (
+                {/* 정책은 그 풀의 백업을 모두 잠가 되돌릴 수 없다 — 손 잠금처럼 루트 `backup.lock`도 든다(서버도 같다). */}
+                {writes(pool) && perms.has("backup.lock") && (
                   <Button
                     variant="link"
                     size="sm"
@@ -415,26 +417,22 @@ export function PoolsPage() {
 
 /**
  * 백업 풀의 잠금 정책 날 수(계획 78 `backup_lock_days`): 비면 끔. 정책은 늘리기·켜기만 되므로(서버 409
- * `lock_policy_decrease`) 지금 값보다 작게 고르지 못하고 줄일 수 없다는 경고를 보인다. 켜면 이미 있는 백업도 곧바로 잠긴다.
+ * `lock_policy_decrease`) 지금 값보다 작게 고르지 못하고 줄일 수 없다는 경고를 보인다. 켜면 이미 있는 백업도 곧바로 잠기므로
+ * 저장 전에 몇 개가 언제까지 잠기는지 보이고 풀 이름을 치게 한다(리뷰 1 웹 중요 1).
  */
 function PoolLockDialog({ pool, onClose }: { pool: StoragePool; onClose(): void }) {
   const { t } = useTranslation();
   const current = pool.spec.backup_lock_days;
   const [days, setDays] = useState(current ? String(current) : "");
+  const [confirming, setConfirming] = useState(false);
   const error = policyDaysError(days, current);
   const unchanged = days.trim() === (current ? String(current) : "");
 
   async function submit() {
-    if (error) {
-      return false;
+    if (!error) {
+      setConfirming(true);
     }
-    await call(
-      api.PATCH("/storage-pools/{key}", {
-        params: { path: { key: pool.id } },
-        body: { backup_lock_days: Number(days.trim()) },
-      }),
-    );
-    toast.success(t("pools.lockSaved", { name: pool.name, count: Number(days.trim()) }));
+    return false;
   }
 
   return (
@@ -471,6 +469,24 @@ function PoolLockDialog({ pool, onClose }: { pool: StoragePool; onClose(): void 
       <p className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg">
         {t("backups.policy.warning")}
       </p>
+      {confirming && (
+        <PolicyConfirmDialog
+          open
+          target={{ kind: "pool", name: pool.name }}
+          days={Number(days.trim())}
+          onOpenChange={setConfirming}
+          onConfirm={async () => {
+            await call(
+              api.PATCH("/storage-pools/{key}", {
+                params: { path: { key: pool.id } },
+                body: { backup_lock_days: Number(days.trim()) },
+              }),
+            );
+            toast.success(t("pools.lockSaved", { name: pool.name, count: Number(days.trim()) }));
+            onClose();
+          }}
+        />
+      )}
     </FormDialog>
   );
 }

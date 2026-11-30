@@ -623,6 +623,21 @@ function usePaletteItems(
       to: item.to,
       run: go(item.to),
     }));
+    // 큰 인프라 지도는 메뉴 항목이 아니다(홈 지도와 겹쳐 뺐다) — 홈 판이 보이지 않는 사용자(업그레이드 중, 노드 읽기만)도
+    // 갈 수 있게 팔레트 명령으로 남긴다(리뷰 1 웹 작음 9). 지도는 노드 읽기면 그린다.
+    if (perms.reads("node")) {
+      list.push({
+        id: "map:big",
+        group: "commands",
+        label: t("palette.bigMap"),
+        keywords: t("nav.clusterMapKeywords")
+          .split(",")
+          .map((w) => w.trim())
+          .filter(Boolean),
+        to: "/cluster/map",
+        run: go("/cluster/map"),
+      });
+    }
     for (const theme of ["light", "dark", "system"] as const) {
       list.push({
         id: `theme:${theme}`,

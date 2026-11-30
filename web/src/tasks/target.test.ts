@@ -45,7 +45,7 @@ it("links other targets to their screens", () => {
   });
   expect(taskTarget(op("backup-delete", bk.id), lookup)).toEqual({
     name: "web-1",
-    href: "/backups?q=web-1",
+    href: `/backups?q=web-1&open=${bk.id}`,
   });
   expect(taskTarget(op("vm-import-delete", imp.id), lookup)).toEqual({
     name: imp.name,
@@ -73,7 +73,7 @@ it("links alert subjects", () => {
   expect(alertHref({ ...s, kind: "sdn" })).toBe("/sdn");
   expect(alertHref({ ...s, kind: "router" })).toBe("/routers?open=x");
   expect(alertHref({ ...s, kind: "load_balancer" })).toBe("/load-balancers?open=x");
-  expect(alertHref({ ...s, kind: "backup" })).toBe("/backups?q=a%20b");
+  expect(alertHref({ ...s, kind: "backup" })).toBe("/backups?q=a%20b&open=x");
   expect(alertHref({ ...s, kind: "backup_store" })).toBe("/backup-stores?open=x");
   // 계획 73: 인증서는 설정 › 보안 › 인증서, 적용 묶음은 그 묶음의 상세
   expect(alertHref({ ...s, kind: "certificate" })).toBe("/settings/certificates");
@@ -129,10 +129,10 @@ it("names targets from lists already read and from the server's name labels (pla
 
 it("lists what a task is tied to besides its target", () => {
   expect(relatedLinks(op("vm-backup", web.id, { backup: bk.id }), lookup)).toEqual([
-    { kind: "backup", name: "web-1", href: "/backups?q=web-1" },
+    { kind: "backup", name: "web-1", href: `/backups?q=web-1&open=${bk.id}` },
   ]);
   expect(relatedLinks(op("backup-restore", "x", { backup: bk.id, name: "w2" }), lookup)).toEqual([
-    { kind: "sourceBackup", name: "web-1", href: "/backups?q=web-1" },
+    { kind: "sourceBackup", name: "web-1", href: `/backups?q=web-1&open=${bk.id}` },
   ]);
   expect(relatedLinks(op("backup-replicate", bk.id, { remote: "dr", pool: "p" }), lookup)).toEqual([
     { kind: "remote", name: "dr", href: "/remotes/dr" },

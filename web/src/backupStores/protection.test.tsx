@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { BackupStoresPage } from "@/backupStores/BackupStoresPage";
 import { localSeconds } from "@/backupStores/StoreProtection";
-import type { BackupStore } from "@/backupStores/stores";
+import type { BackupStore, StoreProtection } from "@/backupStores/stores";
 import { setTaskOpener } from "@/tasks/center";
 import { resetTasks } from "@/tasks/tasks";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -64,7 +64,18 @@ it("shows the immutability policy and whether the bucket enforces it", async () 
     },
   });
   const local = backupStore("local", 3);
-  stores(() => [OFFSITE, strong, local]);
+  // 새 서버는 약한 곳을 코드로도 준다 — 이 언어로 번역하고 할 일을 함께 보인다.
+  const coded = backupStore("coded", 4, {
+    spec: { backend: S3, immutability: { days: 30 } },
+    status: {
+      phase: "ready",
+      protection: {
+        ...OFFSITE.status.protection!,
+        warnings: ["governance", "retention_shorter"],
+      } as StoreProtection,
+    },
+  });
+  stores(() => [OFFSITE, strong, local, coded]);
   const { container } = renderPage(<BackupStoresPage />);
   await user.click(await screen.findByRole("button", { name: "Open offsite" }));
   let sheet = await screen.findByRole("dialog", { name: "Backup store offsite" });
@@ -73,8 +84,10 @@ it("shows the immutability policy and whether the bucket enforces it", async () 
   expect(sheet).toHaveTextContent("Bucket versioningOn");
   expect(sheet).toHaveTextContent("Object lock modeGOVERNANCE");
   expect(sheet).toHaveTextContent("Default retention14 days");
+  // 옛 서버(코드 없음)는 영어 문구 그대로
   const warnings = within(sheet).getByRole("list", { name: "Weak spots" });
   expect(within(warnings).getAllByRole("listitem")).toHaveLength(2);
+  expect(warnings).toHaveTextContent("GOVERNANCE retention can be bypassed");
   expect(within(sheet).getByRole("button", { name: "Recover to a point in time…" })).toBeVisible();
   await expectNoAxeViolations(container, { disable: ["region"] });
   await user.keyboard("{Escape}");
@@ -84,6 +97,18 @@ it("shows the immutability policy and whether the bucket enforces it", async () 
   sheet = await screen.findByRole("dialog", { name: "Backup store vault" });
   expect(sheet).toHaveTextContent("Immutability enforced by the storeYes");
   expect(sheet).toHaveTextContent("Immutable for (backup lock)Off");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  await user.click(screen.getByRole("button", { name: "Open coded" }));
+  sheet = await screen.findByRole("dialog", { name: "Backup store coded" });
+  const items = within(within(sheet).getByRole("list", { name: "Weak spots" })).getAllByRole(
+    "listitem",
+  );
+  expect(items.map((li) => li.textContent)).toEqual([
+    "Object lock is in GOVERNANCE mode, so a key with s3:BypassGovernanceRetention can lift it. Switch to COMPLIANCE.",
+    "The bucket default retention (14 days) is shorter than the store immutability (30 days). Raise the default retention to at least 30 days.",
+  ]);
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
@@ -122,6 +147,8 @@ it("previews a recovery, asks for the store name and opens the task drawer", asy
                 restore: 7,
                 hide: 2,
                 sample: [{ key: "snapshots/web/1.json", action: "restore" }],
+                // 서버 새 칸(리뷰 1): 되살아날 백업과 없어질 백업
+                ...{ backups_revived: ["web-1", "web-2"], backups_missing: ["web-9"] },
               },
             },
           },
@@ -140,9 +167,11 @@ it("previews a recovery, asks for the store name and opens the task drawer", asy
   const run = within(dialog).getByRole("button", { name: "Recover" });
   // 미리 보기 전에는 실행하지 못한다.
   expect(run).toBeDisabled();
-  const when = within(dialog).getByLabelText("Recover to (this browser's time zone)");
+  const when = within(dialog).getByLabelText(/^Recover to \(this browser's time zone, .+\)$/);
   await user.clear(when);
   await user.type(when, "2026-11-28T09:30");
+  // 고른 시각을 시간대 이름과 UTC로도 보인다.
+  expect(within(dialog).getByText(/ = 2026-11-2\d \d\d:\d\d UTC$/)).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Preview" }));
   expect(
     await within(dialog).findByText("Looks at 120 keys, brings back 7 old versions and hides 2."),
@@ -150,6 +179,14 @@ it("previews a recovery, asks for the store name and opens the task drawer", asy
   expect(within(dialog).getByRole("list", { name: "Example keys that change" })).toHaveTextContent(
     "restore snapshots/web/1.json",
   );
+  expect(within(dialog).getByRole("list", { name: "2 backups come back" })).toHaveTextContent(
+    "web-1web-2",
+  );
+  expect(
+    within(dialog).getByRole("list", {
+      name: "1 backup will be gone from the store (unlocked ones become failed)",
+    }),
+  ).toHaveTextContent("web-9");
   expect(bodies).toEqual([{ before: localSeconds("2026-11-28T09:30"), dry_run: true }]);
   await expectNoAxeViolations(dialog);
   await user.type(within(dialog).getByLabelText("Type offsite to confirm"), "offsite");
@@ -191,6 +228,14 @@ it("asks for immutable days when creating a store and never lets a policy shrink
   expect(within(wizard).getByText(/Lock policies can only grow/)).toBeVisible();
   await user.type(days, "30");
   await user.click(within(wizard).getByRole("button", { name: "Create" }));
+  // 되돌릴 수 없는 정책이라 저장소 이름을 한 번 더 친다(새 저장소라 곧바로 잠길 백업은 없다).
+  const confirm = await screen.findByRole("alertdialog", {
+    name: "Put a 30-day lock policy on st?",
+  });
+  expect(confirm).toHaveTextContent("No existing backup is locked right away.");
+  expect(created).toBeUndefined();
+  await user.type(within(confirm).getByLabelText("Type st to confirm"), "st");
+  await user.click(within(confirm).getByRole("button", { name: "Set policy" }));
   await waitFor(() =>
     expect(created).toMatchObject({ name: "st", spec: { immutability: { days: 30 } } }),
   );
@@ -216,5 +261,49 @@ it("asks for immutable days when creating a store and never lets a policy shrink
   expect(patch).toBeUndefined();
   await user.type(field, "45");
   await user.click(within(settings).getByRole("button", { name: "Save" }));
+  const raise = await screen.findByRole("alertdialog", {
+    name: "Put a 45-day lock policy on offsite?",
+  });
+  expect(patch).toBeUndefined();
+  await user.type(within(raise).getByLabelText("Type offsite to confirm"), "offsite");
+  await user.click(within(raise).getByRole("button", { name: "Set policy" }));
   await waitFor(() => expect(patch).toEqual({ immutability: { days: 45 } }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: /Settings of offsite/ })).toBeNull(),
+  );
+});
+
+it("hides recovery and the immutability policy without backup.lock and shows a running recovery", async () => {
+  const user = userEvent.setup();
+  mockLists({ node: [NODE], "storage-pool": [pool("bk", { backups: true })] });
+  const recovering = {
+    ...OFFSITE,
+    status: {
+      ...OFFSITE.status,
+      gc: { task: "t-r", phase: "sweep", marker_at: now, started_at: now, purpose: "recover" },
+    },
+  } as BackupStore;
+  stores(() => [recovering]);
+  // storage.config는 있고 backup.lock은 없다.
+  server.use(
+    http.get(apiUrl("/permissions/mine"), () =>
+      HttpResponse.json({
+        all: false,
+        root: ["system.read", "storage.config"],
+        root_contents: [],
+        folders: {},
+        contents: {},
+        objects: [],
+      }),
+    ),
+  );
+  renderPage(<BackupStoresPage />, { as: { ...ADMIN, role: "operator" } });
+  // 되돌리기도 GC 잠금을 빌려 쓰지만 "공간 정리"가 아니라 "되돌리는 중"이다.
+  expect(await screen.findByText("Recovering to a point in time")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Open offsite" }));
+  const sheet = await screen.findByRole("dialog", { name: "Backup store offsite" });
+  expect(within(sheet).queryByRole("button", { name: /Recover to a point/ })).toBeNull();
+  await user.click(within(sheet).getByRole("button", { name: "Settings" }));
+  const settings = await screen.findByRole("dialog", { name: /Settings of offsite/ });
+  expect(within(settings).queryByLabelText("Immutable for (backup lock)")).toBeNull();
 });

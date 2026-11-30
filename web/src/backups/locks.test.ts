@@ -1,7 +1,9 @@
 import {
+  aboutYears,
   activeLock,
   autoSuspect,
   DAY,
+  dateInput,
   isSuspicious,
   lastCleanBackup,
   lockUntil,
@@ -10,8 +12,9 @@ import {
   percent,
   policyDays,
   policyDaysError,
+  policyImpact,
 } from "@/backups/locks";
-import { storeBackup, vm } from "@/test/fixtures";
+import { backup, storeBackup, vm } from "@/test/fixtures";
 
 const web = vm("web", "running");
 const T = 1_793_761_200;
@@ -81,12 +84,15 @@ it("turns lock input into an end time that only grows", () => {
   expect(lockUntil({ mode: "days", days: "11" }, current, T)).toEqual({ until: T + 11 * DAY });
   expect(minLockDays(current, T)).toBe(11);
   expect(minLockDays(undefined, T)).toBe(1);
-  // 날짜는 그날 UTC 끝까지
-  const day = new Date((T + 40 * DAY) * 1000).toISOString().slice(0, 10);
+  // 날짜는 이 브라우저 시간대의 그날 끝까지(화면의 다른 시각과 같은 시간대)
+  const day = dateInput(T + 40 * DAY);
   const until = lockUntil({ mode: "date", date: day }, current, T);
-  expect("until" in until && new Date(until.until * 1000).toISOString()).toBe(
-    `${day}T23:59:59.000Z`,
-  );
+  if (!("until" in until)) {
+    throw new Error("no end");
+  }
+  const end = new Date(until.until * 1000);
+  expect(dateInput(until.until)).toBe(day);
+  expect([end.getHours(), end.getMinutes(), end.getSeconds()]).toEqual([23, 59, 59]);
   expect(lockUntil({ mode: "date", date: "2000-01-01" }, undefined, T)).toEqual({
     error: "backups.lock.errors.past",
   });
@@ -113,4 +119,46 @@ it("writes ratios as percentages", () => {
   expect(percent(0.62)).toBe("62%");
   expect(percent(0.034)).toBe("3.4%");
   expect(percent(0)).toBe("0%");
+});
+
+it("picks a clean backup made in the same second by id, like the server", () => {
+  const first = storeBackup("same", web, 1, "st", { status: { created_at: T } });
+  const suspect = storeBackup("sus", web, 2, "st", {
+    status: { created_at: T, suspicion: SUSPICION },
+  });
+  // 같은 초라도 id(UUIDv7 — 만든 차례)가 앞서면 앞선 백업이다(n이 작을수록 id가 앞선다).
+  expect(lastCleanBackup(suspect, [first, suspect])?.name).toBe("same");
+  const later = storeBackup("later", web, 3, "st", { status: { created_at: T } });
+  expect(lastCleanBackup(suspect, [suspect, later])).toBeUndefined();
+});
+
+it("counts the backups a lock policy locks right away", () => {
+  const now = T;
+  const recent = storeBackup("r", web, 1, "st", { status: { created_at: now - 10 * DAY } });
+  const old = storeBackup("o", web, 2, "st", { status: { created_at: now - 100 * DAY } });
+  // 받은 사본은 받은 때부터 센다.
+  const received = storeBackup("x", web, 3, "st", {
+    status: { created_at: now - 100 * DAY, received_at: now - DAY },
+  });
+  const other = storeBackup("y", web, 4, "elsewhere", { status: { created_at: now } });
+  const failed = storeBackup("f", web, 5, "st", { status: { created_at: now, phase: "failed" } });
+  const all = [recent, old, received, other, failed];
+  expect(policyImpact(all, { kind: "store", name: "st" }, 30, now)).toEqual({
+    count: 2,
+    latest: now - DAY + 30 * DAY,
+  });
+  expect(policyImpact(all, { kind: "store", name: "st" }, 5, now)).toEqual({
+    count: 1,
+    latest: now - DAY + 5 * DAY,
+  });
+  // 풀 정책은 그 풀의 풀 백업만(풀 안 저장소의 백업은 저장소 정책을 따른다)
+  const poolBackup = backup("p", web, 6, { spec: { pool: "local" }, status: { created_at: now } });
+  expect(policyImpact([...all, poolBackup], { kind: "pool", name: "local" }, 1, now)).toEqual({
+    count: 1,
+    latest: now + DAY,
+  });
+  expect(policyImpact(all, { kind: "pool", name: "local" }, 1, now)).toEqual({ count: 0 });
+  expect(aboutYears(364)).toBeUndefined();
+  expect(aboutYears(3650)).toBe(10);
+  expect(aboutYears(400)).toBe(1.1);
 });

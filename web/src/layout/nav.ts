@@ -61,7 +61,8 @@ export const GROUPS: NavGroup[] = [
       {
         // 홈에 같은 인프라 지도(`InfraMap`)가 있어 지도는 따로 메뉴에 두지 않는다(2026-11-30 사용자 — 메뉴 겹침). 큰 지도
         // `/cluster/map`(전체 높이·끌어 옮기기·서랍)은 홈 지도의 "크게 보기"와 경보·작업 링크로 연다(`/nodes/map`은 노드
-        // 상세 `/nodes/:name`과 겹쳐 `/cluster` 아래). 팔레트는 지도의 다른 이름으로도 홈을 찾는다.
+        // 상세 `/nodes/:name`과 겹쳐 `/cluster` 아래). 팔레트는 지도의 다른 이름으로도 홈을 찾고, 큰 지도는 팔레트 명령
+        // "인프라 지도(크게)"로도 연다(홈 판이 안 보이는 사용자 — 리뷰 1 웹 작음 9).
         ...one("dashboard", "nav.item.dashboard", {
           to: "/",
           key: "nav.area.home",

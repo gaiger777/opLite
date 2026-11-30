@@ -3,6 +3,7 @@ import {
   CircleCheck,
   CircleDashed,
   FolderSearch,
+  Info,
   LoaderCircle,
   MoreHorizontal,
 } from "lucide-react";
@@ -54,6 +55,7 @@ import { Switch } from "@/components/ui/switch";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { fileRestoreAction, filesHref } from "@/fileRestore/availability";
 import { codeMessage, errorMessage } from "@/i18n/errors";
+import { useOpenParam } from "@/lib/createParam";
 import { formatBytes, formatTime } from "@/lib/format";
 import { trackTask } from "@/tasks/tasks";
 import { validName } from "@/vms/form";
@@ -541,6 +543,15 @@ export function BackupTable({
               };
               // 주 동작 "복원" 하나 + ⋯ 메뉴(계획 77-6 — 단추 4~6개가 1440px에서도 표를 넘치던 것)
               const items = [
+                // 상세 서랍(잠금·의심)을 이름 단추 말고도 메뉴에서 연다(리뷰 1 웹 작음 2).
+                <DropdownMenuItem
+                  key="details"
+                  aria-label={t("backups.sheet.openNamed", { name: backup.name })}
+                  onSelect={() => setOpenId(backup.id)}
+                >
+                  <Info />
+                  {t("backups.sheet.menu")}
+                </DropdownMenuItem>,
                 browse && (
                   <DropdownMenuItem
                     key="browse"
@@ -719,9 +730,20 @@ export function BackupTable({
           onClose={() => setRestoring(null)}
         />
       )}
+      {/* 경보·작업의 백업 링크(`/backups?q=<이름>&open=<id>`)는 그 백업의 서랍을 연다. */}
+      {url && <OpenParam onOpen={setOpenId} />}
       {opened && (
         <BackupSheet
           backup={opened}
+          backups={backups}
+          onRestore={
+            restore
+              ? (clean) => {
+                  setOpenId(null);
+                  setRestoring(clean);
+                }
+              : undefined
+          }
           onClose={() => {
             setOpenId(null);
             opener.current?.focus();
@@ -762,6 +784,12 @@ export function BackupTable({
       />
     </>
   );
+}
+
+/** `?open=<id>`를 읽어 서랍을 연다(주 목록에서만 — VM 백업 탭은 주소를 쓰지 않는다). */
+function OpenParam({ onOpen }: { onOpen(id: string): void }) {
+  useOpenParam(onOpen);
+  return null;
 }
 
 /**

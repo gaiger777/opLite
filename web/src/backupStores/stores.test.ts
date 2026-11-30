@@ -10,7 +10,9 @@ import {
   emptyStoreForm,
   enforcedImmutability,
   formatRatio,
+  gcPurpose,
   looksLikeRecoveryKey,
+  protectionWarnings,
   settingsFormOf,
   settingsPatchOf,
   shortFingerprint,
@@ -331,4 +333,16 @@ it("tells whether the bucket enforces immutability and the store can be recovere
   expect(canRecover(at(p("enabled"), true))).toBe(false);
   expect(canRecover(at(p("suspended")))).toBe(false);
   expect(canRecover(backupStore("local", 2))).toBe(false);
+});
+
+it("reads weak-spot codes from new servers and the old English text from old ones", () => {
+  const base = { versioning: "enabled", checked_at: 1 } as const;
+  expect(protectionWarnings({ ...base, warning: "a; b" })).toEqual({ texts: ["a", "b"] });
+  expect(protectionWarnings({ ...base, warning: "a", ...{ warnings: ["governance"] } })).toEqual({
+    codes: ["governance"],
+  });
+  expect(protectionWarnings(undefined)).toEqual({ texts: [] });
+  const run = { task: "t", phase: "sweep", marker_at: 1, started_at: 1 } as const;
+  expect(gcPurpose(run)).toBe("gc");
+  expect(gcPurpose({ ...run, ...{ purpose: "recover" } })).toBe("recover");
 });
