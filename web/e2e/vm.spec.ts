@@ -68,12 +68,12 @@ async function scheduledSnapshots(page: Page) {
  * 한 번 온다(리뷰 2 웹 중요 1).
  */
 async function clusterMap(page: Page, vm: string) {
-  await openItem(page, "Overview", "Dashboard");
+  await openItem(page, "Dashboard");
   await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
   await page.getByRole("link", { name: "Open the map", exact: true }).click();
   await expect(page).toHaveURL(/\/cluster\/map$/);
   // 팔레트 명령으로도 온다(홈 판이 보이지 않는 사용자의 길).
-  await openItem(page, "Overview", "Dashboard");
+  await openItem(page, "Dashboard");
   await expect(page).toHaveURL(/\/$/);
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
@@ -185,7 +185,7 @@ async function clusterMap(page: Page, vm: string) {
   await page.setViewportSize(wide);
 
   // 클러스터·가용성 › 노드로 간다.
-  await openItem(page, "Cluster & availability", "Nodes");
+  await openItem(page, "Nodes & cluster");
   await expect(page).toHaveURL(/\/nodes$/);
 }
 
@@ -198,7 +198,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(page.getByRole("status").filter({ hasText: "Live" })).toBeVisible();
 
   // 풀을 만들고 이미지를 올린다. 볼륨은 가져오기 Task가 끝나면 준비된다(watch).
-  await openItem(page, "Storage", "Storage pools");
+  await openItem(page, "Storage");
   // 머리줄의 "+ 만들기"(Create new)와 겹치지 않게 정확히 찾는다.
   await page.getByRole("button", { name: "Create", exact: true }).click();
   let dialog = page.getByRole("dialog", { name: "Create a storage pool" });
@@ -231,7 +231,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   // raw 파일을 기본 형식 qcow2로 바꿔 가져왔다.
   await expect(root.getByRole("cell", { name: "qcow2", exact: true })).toBeVisible();
 
-  await openItem(page, "Virtual machines", "All VMs");
+  await openItem(page, "Virtual machines");
   await page.getByRole("link", { name: "Create VM", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Create a virtual machine" })).toBeVisible();
   // VM 만들기 한 화면(계획 77-5): 용도 카드 "빈 VM" → 그림에 이름·메모리(살피기 칸)·올린 볼륨 root(부품을 누르면 디스크 칸에 붙음)
@@ -257,7 +257,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
 
   // 계획 70: 켜진 VM을 클러스터 지도에서 본 뒤 VM 화면으로 돌아온다.
   await clusterMap(page, "web");
-  await openItem(page, "Virtual machines", "All VMs");
+  await openItem(page, "Virtual machines");
   await page.getByRole("link", { name: "web", exact: true }).click();
   await expect(page.getByRole("heading", { name: "web" })).toBeVisible();
 
@@ -297,7 +297,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(page.getByText("Clone web to copy: done")).toBeVisible({ timeout: 60_000 });
 
   // 복제한 VM은 꺼진 채로 생기고, 새 볼륨으로 시작한다.
-  await openItem(page, "Virtual machines", "All VMs");
+  await openItem(page, "Virtual machines");
   await page.getByRole("link", { name: "copy", exact: true }).click();
   await expect(page.getByRole("heading", { name: "copy" })).toBeVisible();
   await expect(page.getByTestId("vm-phase")).toHaveText("Stopped");
@@ -307,7 +307,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(page.getByTestId("vm-phase")).toHaveText("Running", { timeout: 60_000 });
 
   // 목록에서 골라 일괄로 끈다(설계 §5.3). 강제 정지는 고른 수를 입력해야 하고, VM마다 Task 결과를 보인다.
-  await openItem(page, "Virtual machines", "All VMs");
+  await openItem(page, "Virtual machines");
   await page.getByRole("checkbox", { name: "Select copy", exact: true }).check();
   await page
     .getByRole("region", { name: "Bulk actions" })
@@ -480,7 +480,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
     timeout: 60_000,
   });
 
-  await openItem(page, "Storage", "Storage pools");
+  await openItem(page, "Storage");
   await page.getByRole("button", { name: "Delete local" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No storage pools.")).toBeVisible();
@@ -509,11 +509,11 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
 // SDN(계획 65): 설정 전에는 네트워크 탭의 SDN 보기가 빈 상태이고, 네트워크 만들기의 SDN 종류는 막혀 있다.
 test("SDN is not set up: the empty state and the blocked SDN type", async ({ page }) => {
   await signIn(page);
-  await openItem(page, "Networking", "SDN (virtual networks)");
+  await openItem(page, "Networking", "SDN");
   await expect(page).toHaveURL(/\/sdn$/);
   await expect(page.getByText("SDN is not set up")).toBeVisible();
   await expect(page.getByRole("button", { name: "Start the SDN setup" })).toBeVisible();
-  await openItem(page, "Networking", "Networks");
+  await openItem(page, "Networking");
   // 머리줄의 전역 "Create" 메뉴가 아니라 목록의 만들기 단추
   await page.getByRole("main").getByRole("button", { name: "Create", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create a network" });
@@ -523,7 +523,7 @@ test("SDN is not set up: the empty state and the blocked SDN type", async ({ pag
 // 라우터·유동 IP(계획 66): 네트워크 탭의 보기이고, SDN 설정 전에는 빈 상태와 막힌 만들기다.
 test("routers and floating IPs before SDN is set up", async ({ page }) => {
   await signIn(page);
-  await openItem(page, "Networking", "Routers & floating IPs");
+  await openItem(page, "Networking", "Routers");
   await expect(page).toHaveURL(/\/routers$/);
   await expect(page.getByText("No routers")).toBeVisible();
   await expect(
@@ -532,7 +532,7 @@ test("routers and floating IPs before SDN is set up", async ({ page }) => {
     ),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Create a router" })).toBeDisabled();
-  await openPageTab(page, "Routers & floating IPs", "Floating IPs");
+  await openPageTab(page, "Networking", "Floating IPs");
   await expect(page).toHaveURL(/\/floating-ips$/);
   await expect(page.getByText("No floating IPs")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create a floating IP" })).toBeDisabled();
@@ -542,7 +542,7 @@ test("routers and floating IPs before SDN is set up", async ({ page }) => {
 // 바뀐다. 부하 분산은 SDN 설정 전에 빈 상태와 막힌 만들기다.
 test("network topology and load balancers before SDN is set up", async ({ page }) => {
   await signIn(page);
-  await openItem(page, "Networking", "Networks");
+  await openItem(page, "Networking");
   await page.getByRole("main").getByRole("button", { name: "Create", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create a network" });
   await dialog.getByLabel("Name", { exact: true }).fill("e2e-lan");
@@ -550,7 +550,7 @@ test("network topology and load balancers before SDN is set up", async ({ page }
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(page.getByRole("cell", { name: "e2e-lan", exact: true })).toBeVisible();
 
-  await openItem(page, "Networking", "Topology diagram");
+  await openItem(page, "Networking", "Topology");
   await expect(page).toHaveURL(/\/networks\/topology$/);
   const picture = page.getByRole("group", { name: "Network topology" });
   await expect(
@@ -572,7 +572,7 @@ test("network topology and load balancers before SDN is set up", async ({ page }
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Create a load balancer" })).toBeDisabled();
 
-  await openItem(page, "Networking", "Networks");
+  await openItem(page, "Networking");
   await page.getByRole("button", { name: "Delete e2e-lan" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("cell", { name: "e2e-lan", exact: true })).toHaveCount(0);
@@ -582,7 +582,7 @@ test("network topology and load balancers before SDN is set up", async ({ page }
 // 준비된다. 저장소 리소스를 지우고 풀도 지운다(저장소 데이터는 풀 디렉터리에 남는다 — Rust 테스트가 본다).
 test("create a local backup store and see it in the list", async ({ page }) => {
   await signIn(page);
-  await openItem(page, "Storage", "Storage pools");
+  await openItem(page, "Storage");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   const poolDialog = page.getByRole("dialog", { name: "Create a storage pool" });
   await poolDialog.getByLabel("Name", { exact: true }).fill("e2e-bk");
@@ -591,7 +591,7 @@ test("create a local backup store and see it in the list", async ({ page }) => {
   await poolDialog.getByRole("button", { name: "Create" }).click();
   await expect(poolDialog).toBeHidden();
 
-  await openItem(page, "Backup & recovery", "Backup stores");
+  await openItem(page, "Backups", "Backup stores");
   await expect(page).toHaveURL(/\/backup-stores$/);
   await expect(page.getByText("No backup stores")).toBeVisible();
   await page.getByRole("button", { name: "Create a backup store" }).click();
@@ -616,7 +616,7 @@ test("create a local backup store and see it in the list", async ({ page }) => {
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No backup stores")).toBeVisible();
 
-  await openItem(page, "Storage", "Storage pools");
+  await openItem(page, "Storage");
   await page.getByRole("button", { name: "Delete e2e-bk" }).click();
   confirm = page.getByRole("alertdialog");
   await confirm.getByRole("button", { name: "Delete" }).click();

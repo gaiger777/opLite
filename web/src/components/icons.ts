@@ -2,6 +2,17 @@
 // 크기는 표·메뉴 16px(`ICON_SIZE`), 사이드바 레일 20px(`RAIL_ICON_SIZE`)이고, 선 굵기 1.75는
 // `index.css`의 `svg.lucide`가 정한다.
 import {
+  BadgeCheck,
+  ScrollText,
+  Users,
+  Code,
+  ArrowRightLeft,
+  RefreshCcw,
+  Archive,
+  BrickWall,
+  Monitor,
+  ListChecks,
+  House,
   ArrowLeftRight,
   Boxes,
   Bell,
@@ -40,30 +51,45 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-/** 사이드바의 묶음(계획 77 — 진단 §1.3). `account`는 사이드바에 없고 사용자 메뉴에서 연다. */
+/** 사이드바의 묶음(계획 80 §1 — 할 일 이름). `account`는 사이드바에 없고 사용자 메뉴에서 연다. */
 export type GroupId =
-  | "overview"
-  | "vms"
-  | "images"
-  | "storage"
-  | "network"
-  | "cluster"
-  | "backup"
-  | "records"
-  | "admin"
-  | "account";
+  "overview" | "vms" | "infra" | "protect" | "migrate" | "records" | "admin" | "account";
 
+/** 접은 레일의 묶음 아이콘 */
 export const GROUP_ICONS: Record<GroupId, LucideIcon> = {
   overview: LayoutDashboard,
   vms: Server,
-  images: Disc3,
-  storage: Database,
-  network: Network,
-  cluster: Boxes,
-  backup: ShieldCheck,
+  infra: Boxes,
+  protect: ShieldCheck,
+  migrate: ArrowRightLeft,
   records: History,
   admin: Settings,
   account: UserRound,
+};
+
+/** 사이드바 항목 아이콘(계획 80 — 항목마다 하나, 16px 단색). 키는 `nav.ts`의 항목 id다. */
+export const ITEM_ICONS: Record<string, LucideIcon> = {
+  dashboard: House,
+  alerts: Bell,
+  tasks: ListChecks,
+  vms: Monitor,
+  templates: Copy,
+  media: Disc3,
+  hosts: Server,
+  storage: Database,
+  network: Network,
+  securityGroups: BrickWall,
+  availability: ShieldCheck,
+  backups: Archive,
+  replication: RefreshCcw,
+  migrate: ArrowRightLeft,
+  exports: Upload,
+  history: History,
+  applySets: Code,
+  settings: Settings,
+  users: Users,
+  audit: ScrollText,
+  subscription: BadgeCheck,
 };
 
 /** 동작의 아이콘. 메뉴·단추·팔레트·일괄 막대가 함께 쓴다. */

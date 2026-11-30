@@ -54,7 +54,7 @@ test("a folder user sees only their folder and signs in with a second factor", a
   await expect(page.getByRole("status").filter({ hasText: "Live" })).toBeVisible();
 
   // VM 목록: /teamA의 a1만. 다른 폴더(b1)와 루트(r1)의 VM은 없다.
-  await openItem(page, "Virtual machines", "All VMs");
+  await openItem(page, "Virtual machines");
   await expect(page.getByRole("link", { name: "a1", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "b1", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "r1", exact: true })).toHaveCount(0);

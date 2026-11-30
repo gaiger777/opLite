@@ -54,7 +54,13 @@ export function ViewToggle() {
   const { pathname } = useLocation();
   const hit = navOf(pathname);
   const folder = hit?.item.folder;
-  if (!hit || !folder || !onListPage(pathname, hit)) {
+  // 폴더 모양은 항목의 첫 화면(목록)의 다른 모양이다 — 같은 항목의 다른 탭(볼륨·라우터)에는 없다.
+  if (
+    !hit ||
+    !folder ||
+    !onListPage(pathname, hit) ||
+    (!hit.folder && hit.page !== hit.item.pages[0])
+  ) {
     return null;
   }
   const choices = [

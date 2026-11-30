@@ -25,7 +25,7 @@ test.use({ locale: "en-US" });
 
 test("locks a backup by hand and the delete action turns off with the reason", async ({ page }) => {
   await signIn(page);
-  await openItem(page, "Backup & recovery", "Backups");
+  await openItem(page, "Backups");
 
   // 상세 서랍 › 잠그기(하루) — 확인 문구는 백업 이름
   await page.getByRole("button", { name: `Details of ${backup}` }).click();

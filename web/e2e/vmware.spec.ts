@@ -34,14 +34,14 @@ async function signIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
 }
 
-/** 이미지·이전 묶음의 화면 하나(VMware 이전·원본은 "VMware migration (live)" 항목의 화면 안 탭) */
+/** 이전 묶음의 화면 하나(VMware 이전·원본은 "Migrate & import" 항목의 화면 안 탭, 계획 80) */
 async function importsView(page: Page, view: string) {
   if (view === "Exports") {
-    await openItem(page, "Images & migration", "Exports");
+    await openItem(page, "Exports");
     return;
   }
-  await openItem(page, "Images & migration", "VMware migration (live)");
-  await openPageTab(page, "VMware migration (live)", view);
+  await openItem(page, "Migrate & import");
+  await openPageTab(page, "Migrate & import", view);
 }
 
 test("migrates a running VMware VM warm, cuts it over and exports it as OVA", async ({ page }) => {
