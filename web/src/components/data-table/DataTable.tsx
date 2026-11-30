@@ -7,7 +7,7 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import { cn } from "cn";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Search } from "lucide-react";
 import {
   Fragment,
   type HTMLAttributes,
@@ -22,8 +22,10 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
 import { usePrincipal } from "@/auth/AuthProvider";
+import { FilterChips } from "@/components/data-table/FilterChips";
 import { ColumnMenu, ViewMenu } from "@/components/data-table/Toolbar";
 import { readCols, type TableState, type View, writeCols } from "@/components/data-table/state";
+import { ViewTabs } from "@/components/data-table/ViewTabs";
 import { ACTION_ICONS } from "@/components/icons";
 import { Pager, usePage } from "@/components/Pager";
 import { tableMessage, TableMessage } from "@/components/TableMessage";
@@ -33,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Table,
   TableBody,
@@ -41,6 +44,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { type Density, useDensity } from "@/lib/density";
 import { isTyping, letterKey } from "@/lib/shortcuts";
 
 /** 표의 열 하나 */
@@ -60,7 +64,20 @@ export interface Column<T> {
   priority?: 1 | 2 | 3 | 4;
   /** 행 동작(머리 글은 화면 읽기에만, 카드에서는 오른쪽 위). 숨기거나 정렬하지 않는다. */
   actions?: boolean;
+  /** 묶음 띠(`groups`의 id) — 열 머리 위에 "할당 · 고정"처럼 이름과 밑줄을 둔다(계획 80-6). */
+  group?: string;
+  /** 숫자 열: 머리·칸 오른쪽 맞춤, 고정폭 숫자 */
+  numeric?: boolean;
 }
+
+/** 열 머리 위 묶음 띠. `tone`은 밑줄 색(할당 = 중립 회색, 사용 = CPU 남색) */
+export interface ColumnGroup {
+  id: string;
+  label: string;
+  tone: "alloc" | "use";
+}
+
+const GROUP_TONE = { alloc: "border-alloc", use: "border-chart-cpu" } as const;
 
 /** 목록 거름(주소 쿼리 키 = `id`). `options`가 비면 고르는 칸 없이 화면이 값을 정한다. */
 export interface Filter<T> {
@@ -129,6 +146,20 @@ interface Props<T> {
   pageSize?: number;
   /** 거짓이면 "열" 메뉴를 두지 않는다(행 몇 개의 작은 표). */
   columnMenu?: boolean;
+  /** 열 머리 위 묶음 띠(열의 `group`) */
+  groups?: ColumnGroup[];
+  /** 저장 보기를 메뉴 대신 표 위 탭으로(수와 함께, 계획 80-6) */
+  viewTabs?: boolean;
+  /** 거름을 고르는 칸 대신 칩으로(계획 80-6) */
+  chips?: boolean;
+  /** 도구 줄에 밀도(편안·촘촘) 전환을 둔다. */
+  densityToggle?: boolean;
+  /** 지금 쪽에 그려진 행이 바뀔 때(보이는 줄만 실시간 값을 묻게) */
+  onPageRows?(rows: readonly T[]): void;
+  /** 휴대폰 카드의 몸통(이름 줄 아래). 주면 열 목록·"자세히" 대신 이것을 그린다. */
+  phoneCard?(row: T): ReactNode;
+  /** 열 `value`가 행 밖의 자료(실시간 순위 따위)를 읽으면 그 자료 — 바뀌면 다시 정렬한다. */
+  sortVersion?: unknown;
 }
 
 /**
@@ -157,16 +188,14 @@ export function DataTable<T>(props: Props<T>) {
 
   const q = state?.q.trim().toLowerCase() ?? "";
   const filterValues = filters.map((f) => state?.get(f.id) ?? "");
+  const matches = (row: T, text: string, values: readonly string[]) =>
+    (!text || !props.search || props.search(row).toLowerCase().includes(text)) &&
+    filters.every((f, i) => !values[i] || f.test(row, values[i]));
   const filtered = useMemo(
-    () =>
-      props.rows.filter(
-        (row) =>
-          (!q || !props.search || props.search(row).toLowerCase().includes(q)) &&
-          filters.every((f, i) => !filterValues[i] || f.test(row, filterValues[i])),
-      ),
+    () => props.rows.filter((row) => matches(row, q, filterValues)),
     // 거름 정의는 화면이 그릴 때마다 새로 만든다. 값이 같으면 다시 거르지 않는다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [props.rows, q, filterValues.join("\n")],
+    [props.rows, q, filterValues.join("\n"), props.sortVersion],
   );
 
   const peekColumn: Column<T> | null = props.peek
@@ -229,6 +258,16 @@ export function DataTable<T>(props: Props<T>) {
   );
   const rows = paged.pageItems;
   const visible = allColumns.filter((c) => !hidden.includes(c.id));
+  // 보이는 쪽의 행이 바뀌면 알린다(같은 행이면 다시 부르지 않는다).
+  const pageKey = rows.map(rowId).join("\n");
+  const onPageRows = useRef(props.onPageRows);
+  useEffect(() => {
+    onPageRows.current = props.onPageRows;
+  });
+  useEffect(() => {
+    onPageRows.current?.(rows);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageKey]);
   const byId = new Map(allColumns.map((c) => [c.id, c]));
 
   // 거름·검색으로 보이지 않게 된 행은 고르기에서 뺀다(보이지 않는 VM에 일괄 동작이 가지 않게).
@@ -426,16 +465,24 @@ export function DataTable<T>(props: Props<T>) {
     hideable.length > 0) && (
     <div className="flex flex-wrap items-center gap-2">
       {props.search && state && (
-        <Input
-          data-list-search=""
-          className="w-48"
-          placeholder={props.searchLabel ?? t("table.search")}
-          aria-label={props.searchLabel ?? t("table.search")}
-          value={state.q}
-          onChange={(e) => state.set("q", e.target.value)}
-        />
+        <div className={cn("relative", props.chips ? "w-full sm:w-64" : "w-48")}>
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            data-list-search=""
+            className="w-full pl-8"
+            placeholder={props.searchLabel ?? t("table.search")}
+            aria-label={props.searchLabel ?? t("table.search")}
+            value={state.q}
+            onChange={(e) => state.set("q", e.target.value)}
+          />
+        </div>
       )}
+      {state && props.chips && <FilterChips filters={filters} state={state} />}
       {state &&
+        !props.chips &&
         filters
           .filter((f) => f.options.length > 0)
           .map((f) => (
@@ -455,7 +502,9 @@ export function DataTable<T>(props: Props<T>) {
           ))}
       {props.toolbar}
       <div className="ml-auto flex items-center gap-2">
-        {state && props.views && <ViewMenu table={props.id} state={state} defaults={props.views} />}
+        {state && props.views && !props.viewTabs && (
+          <ViewMenu table={props.id} state={state} defaults={props.views} />
+        )}
         {hideable.length > 0 && (
           <ColumnMenu
             columns={hideable}
@@ -466,8 +515,22 @@ export function DataTable<T>(props: Props<T>) {
             }}
           />
         )}
+        {props.densityToggle && !phone && <DensityToggle />}
       </div>
     </div>
+  );
+  const tabs = state && props.views && props.viewTabs && (
+    <ViewTabs
+      table={props.id}
+      state={state}
+      defaults={props.views}
+      count={(query) => {
+        const params = new URLSearchParams(query);
+        const text = (params.get("q") ?? "").trim().toLowerCase();
+        const values = filters.map((f) => params.get(f.id) ?? "");
+        return props.rows.filter((row) => matches(row, text, values)).length;
+      }}
+    />
   );
 
   // 읽었는데 하나도 없으면 빈 상태 판(검색·거름으로 0이면 표 안에서 "맞는 것 없음")
@@ -479,6 +542,7 @@ export function DataTable<T>(props: Props<T>) {
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
+      {tabs}
       {toolbar}
       {selectable && (
         // 고른 수를 읽어 주는 곳은 늘 있어야 한다(고르기 전에는 화면에서 숨긴다).
@@ -487,7 +551,7 @@ export function DataTable<T>(props: Props<T>) {
           aria-label={chosen.length > 0 ? t("table.bulk") : undefined}
           className={
             chosen.length > 0
-              ? "flex flex-wrap items-center gap-2 rounded-lg border bg-surface-1 px-3 py-2 text-sm"
+              ? "flex flex-wrap items-center gap-2 rounded-[10px] border border-brand/25 bg-brand-soft px-3 py-2 text-sm text-brand-fg"
               : "sr-only"
           }
         >
@@ -523,17 +587,21 @@ export function DataTable<T>(props: Props<T>) {
                       <div key={c.id}>{c.cell(row)}</div>
                     ))}
                 </div>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-                  {rest
-                    .filter((c) => (c.priority ?? 1) === 1)
-                    .map((c) => (
-                      <div key={c.id} className="contents">
-                        <dt className="text-muted-foreground">{c.header}</dt>
-                        <dd className="min-w-0">{c.cell(row)}</dd>
-                      </div>
-                    ))}
-                </dl>
-                {expandable && (
+                {props.phoneCard ? (
+                  props.phoneCard(row)
+                ) : (
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+                    {rest
+                      .filter((c) => (c.priority ?? 1) === 1)
+                      .map((c) => (
+                        <div key={c.id} className="contents">
+                          <dt className="text-muted-foreground">{c.header}</dt>
+                          <dd className="min-w-0">{c.cell(row)}</dd>
+                        </div>
+                      ))}
+                  </dl>
+                )}
+                {!props.phoneCard && expandable && (
                   <>
                     <Button
                       variant="ghost"
@@ -560,6 +628,40 @@ export function DataTable<T>(props: Props<T>) {
       ) : (
         <Table aria-labelledby={props.labelledBy}>
           <TableHeader>
+            {props.groups && (
+              <TableRow className="h-6 border-b-0 hover:bg-transparent">
+                {selectable && <td className="bg-surface-1" />}
+                {table.getHeaderGroups()[0]!.headers.map((header, i, all) => {
+                  const col = byId.get(header.column.id)!;
+                  const group = props.groups!.find((g) => g.id === col.group);
+                  const first = group && byId.get(all[i - 1]?.column.id ?? "")?.group !== group.id;
+                  const band = group && [
+                    "h-6 border-b-2 bg-surface-1 px-2 pb-0.5 align-bottom",
+                    GROUP_TONE[group.tone],
+                  ];
+                  // 띠 이름은 묶음의 첫 칸에만(빈 머리 칸은 화면 읽기에 이름 없는 머리가 된다 — 나머지는 td)
+                  return first ? (
+                    <TableHead
+                      key={header.id}
+                      scope="colgroup"
+                      className={cn(
+                        band,
+                        "text-[11px] font-medium",
+                        PRIORITY_CLASS[col.priority ?? 1],
+                      )}
+                    >
+                      {group.label}
+                    </TableHead>
+                  ) : (
+                    <td
+                      key={header.id}
+                      className={cn(band ?? "bg-surface-1", PRIORITY_CLASS[col.priority ?? 1])}
+                    />
+                  );
+                })}
+                {expandable && <td className={cn("bg-surface-1", expandClass)} />}
+              </TableRow>
+            )}
             <TableRow>
               {selectable && <TableHead className="w-8">{selectAll}</TableHead>}
               {table.getHeaderGroups()[0]!.headers.map((header) => {
@@ -570,7 +672,7 @@ export function DataTable<T>(props: Props<T>) {
                 return (
                   <TableHead
                     key={header.id}
-                    className={PRIORITY_CLASS[col.priority ?? 1]}
+                    className={cn(PRIORITY_CLASS[col.priority ?? 1], col.numeric && "text-right")}
                     aria-sort={
                       !header.column.getCanSort()
                         ? undefined
@@ -649,6 +751,7 @@ export function DataTable<T>(props: Props<T>) {
                         className={cn(
                           PRIORITY_CLASS[c.priority ?? 1],
                           c.actions && "text-right whitespace-nowrap",
+                          c.numeric && "text-right tabular-nums",
                           typeof c.className === "function" ? c.className(row) : c.className,
                         )}
                       >
@@ -694,5 +797,28 @@ export function DataTable<T>(props: Props<T>) {
         </Sheet>
       )}
     </div>
+  );
+}
+
+/** 표 머리의 밀도 전환(편안·촘촘 — 사용자 메뉴의 것과 같은 값) */
+function DensityToggle() {
+  const { t } = useTranslation();
+  const { density, setDensity } = useDensity();
+  return (
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      spacing={0}
+      value={density}
+      onValueChange={(v) => v && setDensity(v as Density)}
+      aria-label={t("table.density")}
+    >
+      {(["comfortable", "compact"] as const).map((d) => (
+        <ToggleGroupItem key={d} value={d} className="px-2.5 text-xs">
+          {t(`table.densityOf.${d}`)}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
   );
 }

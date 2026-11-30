@@ -21,6 +21,10 @@ export default defineConfig({
     // opld는 클러스터 CA가 서명한 인증서를 쓴다.
     ignoreHTTPSErrors: true,
     trace: "retain-on-failure",
+    // 한 동작·이동이 못 끝나면 빨리 실패한다(테스트 한도 10분까지 매달리지 않게). VM 시작 같은 긴 기다림은 expect에
+    // 따로 한도를 준다.
+    actionTimeout: 30_000,
+    navigationTimeout: 60_000,
     screenshot: "only-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],

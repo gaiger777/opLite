@@ -305,9 +305,76 @@ pub trait ResourceSpec: Serialize + DeserializeOwned + Clone + Send + Sync + 'st
     type Status: Serialize + DeserializeOwned + Clone + Default + Send + Sync + 'static;
 }
 
+/// 이전 출처 레이블(계획 80 리뷰 2): 새 이전 마법사가 만든 리소스에 서버가 단다(VM 만들기 `?migrated_from=disk_image`,
+/// 복구 계획 만들기 `?migrated_from=orbivisor`). 사용자는 붙이거나 바꾸거나 지울 수 없다 — 만들기 요청의 값은 버리고, 고치기는
+/// 지금 값을 둔다([`keep_migrated_from`]). 이전·가져오기 목록이 이 레이블로 그 줄을 찾는다.
+pub const MIGRATED_FROM_LABEL: &str = "orbivisor.io/migrated-from";
+
+/// 이전 출처(레이블 값은 [`MigratedFrom::as_str`])
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MigratedFrom {
+    /// 디스크 이미지(qcow2·vmdk·raw)로 만든 VM
+    DiskImage,
+    /// 다른 Orbivisor 클러스터에서 옮기는 복구 계획
+    Orbivisor,
+}
+
+impl MigratedFrom {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MigratedFrom::DiskImage => "disk_image",
+            MigratedFrom::Orbivisor => "orbivisor",
+        }
+    }
+}
+
+/// 만들기: 요청 레이블의 이전 출처를 버리고 서버가 정한 값(`from`)만 단다.
+pub fn set_migrated_from(labels: &mut BTreeMap<String, String>, from: Option<MigratedFrom>) {
+    labels.remove(MIGRATED_FROM_LABEL);
+    if let Some(from) = from {
+        labels.insert(MIGRATED_FROM_LABEL.into(), from.as_str().into());
+    }
+}
+
+/// 고치기: 이전 출처는 요청과 상관없이 지금 값 그대로(레이블을 통째로 보내는 PUT이 지우지 않게)
+pub fn keep_migrated_from(
+    current: &BTreeMap<String, String>,
+    mut next: BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    next.remove(MIGRATED_FROM_LABEL);
+    if let Some(v) = current.get(MIGRATED_FROM_LABEL) {
+        next.insert(MIGRATED_FROM_LABEL.into(), v.clone());
+    }
+    next
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrated_from_is_set_by_the_server_only() {
+        let mut labels = BTreeMap::from([
+            (MIGRATED_FROM_LABEL.to_string(), "forged".to_string()),
+            ("team".to_string(), "a".to_string()),
+        ]);
+        set_migrated_from(&mut labels, None);
+        assert_eq!(labels.get(MIGRATED_FROM_LABEL), None);
+        set_migrated_from(&mut labels, Some(MigratedFrom::DiskImage));
+        assert_eq!(labels[MIGRATED_FROM_LABEL], "disk_image");
+        // 고치기는 지금 값을 둔다: 빼도 남고, 바꿔도 그대로, 없던 것은 붙지 않는다
+        let kept = keep_migrated_from(&labels, BTreeMap::new());
+        assert_eq!(kept[MIGRATED_FROM_LABEL], "disk_image");
+        let next = BTreeMap::from([(MIGRATED_FROM_LABEL.to_string(), "orbivisor".to_string())]);
+        assert_eq!(
+            keep_migrated_from(&labels, next)[MIGRATED_FROM_LABEL],
+            "disk_image"
+        );
+        let next = BTreeMap::from([(MIGRATED_FROM_LABEL.to_string(), "x".to_string())]);
+        assert!(keep_migrated_from(&BTreeMap::new(), next).is_empty());
+    }
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
     struct DummyStatus {

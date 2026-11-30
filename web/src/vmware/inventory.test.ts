@@ -96,11 +96,12 @@ it("checks each wizard step", () => {
   const form = { ...emptyWizard(), name: "Wave 1" };
   expect(checkWizardStep("source", form, ALL, [])).toEqual({
     source: "vmware.wizard.errors.source",
-    name: "vmware.wizard.errors.name",
   });
-  expect(
-    checkWizardStep("source", { ...form, name: "wave1", source: "s" }, ALL, ["wave1"]),
-  ).toEqual({ name: "vmware.wizard.errors.nameTaken" });
+  // 계획 이름은 방식·일정 단계에서 본다
+  expect(checkWizardStep("policy", form, ALL, [])).toEqual({ name: "vmware.wizard.errors.name" });
+  expect(checkWizardStep("policy", { ...form, name: "wave1" }, ALL, ["wave1"])).toEqual({
+    name: "vmware.wizard.errors.nameTaken",
+  });
   expect(checkWizardStep("vms", form, ALL, [])).toEqual({ vms: "vmware.wizard.errors.vms" });
   const chosen = { ...form, selected: ["vm-2"] };
   expect(checkWizardStep("mapping", chosen, ALL, [])).toEqual({
@@ -111,7 +112,7 @@ it("checks each wizard step", () => {
   expect(
     checkWizardStep(
       "policy",
-      { ...form, maxParallel: "0", intervalMin: "2", bandwidth: "x" },
+      { ...form, name: "wave1", maxParallel: "0", intervalMin: "2", bandwidth: "x" },
       ALL,
       [],
     ),

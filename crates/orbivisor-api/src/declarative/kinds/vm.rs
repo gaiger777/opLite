@@ -369,6 +369,7 @@ impl Adapter for VmAdapter {
                 State(state.clone()),
                 principal.clone(),
                 AuditNote::detached(),
+                crate::error::Query(Default::default()),
                 Json(CreateRequest { name, labels, spec }),
             ))
             .await?;

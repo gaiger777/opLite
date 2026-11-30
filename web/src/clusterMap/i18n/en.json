@@ -73,8 +73,8 @@
       "fold": "{{count}} stopped VMs on {{node}} (folded) — press to unfold",
       "unfold": "{{count}} stopped VMs on {{node}} (unfolded) — press to fold"
     },
-    "pictureLabel": "Cluster map",
-    "listLabel": "Cluster map as a list",
+    "pictureLabel": "Infrastructure map",
+    "listLabel": "Infrastructure map as a list",
     "moves": "Migrations and recommendations",
     "hint": "Nodes are blocks on their zone, VMs are tiles on their node. A block's top shows load, its left side memory and its right side CPU.",
     "group": "Group by",

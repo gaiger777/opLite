@@ -278,7 +278,7 @@
     },
     "purpose": {
       "question": "What will this VM run?",
-      "intro": "Pick a use and the VM picture fills with fitting CPU, memory, disks and network. The disks start empty, so on the next screen you pick the OS (a template or image, or an installer ISO). You can change anything later.",
+      "intro": "Pick a use and the VM diagram fills with fitting CPU, memory, disks and network. The disks start empty, so on the next screen you pick the OS (a template or image, or an installer ISO). You can change anything later.",
       "chosen": "Use: {{name}}",
       "change": "Change",
       "size": "{{cores}} vCPU · {{memory}}",
@@ -329,7 +329,7 @@
       "windowsArm": "This cluster has only Arm (virt) nodes, so it cannot create Windows VMs."
     },
     "pic": {
-      "title": "VM picture",
+      "title": "VM diagram",
       "cores": "vCPUs",
       "memory": "Memory (GiB)",
       "vcpu_one": "{{count}}",

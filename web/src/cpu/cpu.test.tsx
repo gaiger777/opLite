@@ -20,6 +20,7 @@ import { cpuOverride } from "@/cpu/CpuChoice";
 import { CpuFlagsInput } from "@/cpu/CpuFlagsInput";
 import { CpuModelPicker } from "@/cpu/CpuModelPicker";
 import { cpuPatch, CpuSettingsSection, cpuValues } from "@/cpu/CpuSettingsSection";
+import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { NodeCpuSection } from "@/cpu/NodeCpuSection";
 import i18n from "@/i18n";
 import { SETTINGS_KEY } from "@/api/live";
@@ -33,6 +34,24 @@ import { VmCloneDialog } from "@/vms/VmCloneDialog";
 import { BuilderPage } from "@/vmBuilder/BuilderPage";
 import { VmListPage } from "@/vms/VmListPage";
 import { VmMigrateDialog } from "@/vms/VmMigrateDialog";
+
+/** 설정의 CPU 카드(계획 80-8 — 저장 막대와 함께)를 그리고 두 줄을 펼친다. */
+async function renderCpuSettings() {
+  const result = renderPage(
+    <SettingsDraftProvider>
+      <CpuSettingsSection write />
+      <SaveBar />
+    </SettingsDraftProvider>,
+    { as: ADMIN },
+  );
+  await userEvent.click(await screen.findByRole("button", { name: "Change Cluster CPU baseline" }));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Change CPU features hidden from every VM" }),
+  );
+  return result;
+}
+
+const cpuCard = () => screen.getByRole("region", { name: "CPU & compatibility" });
 
 afterEach(() => {
   toast.dismiss();
@@ -520,8 +539,10 @@ it("saves the hide list and links to the VMs waiting for a power cycle", async (
       });
     }),
   );
-  renderPage(<CpuSettingsSection write />, { as: ADMIN });
-  const input = await screen.findByLabelText("Hide from every VM", { selector: "input" });
+  await renderCpuSettings();
+  const input = await screen.findByLabelText("CPU features hidden from every VM", {
+    selector: "input",
+  });
   await waitFor(() =>
     // 자동 완성 목록(이름을 거르는 데도 쓴다)이 찼다.
     expect(
@@ -529,7 +550,7 @@ it("saves the hide list and links to the VMs waiting for a power cycle", async (
     ).not.toBeNull(),
   );
   await userEvent.type(input, "avx512vbmi{Enter}");
-  await userEvent.click(screen.getByRole("button", { name: "Save CPU settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText(/2 running VMs keep their CPU/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Show them" })).toHaveAttribute(
     "href",
@@ -565,13 +586,13 @@ it("explains nodes that cannot run a pinned baseline and pins anyway with force"
       return HttpResponse.json({ ...SETTINGS, revision: 4, affected_running_vms: 0 });
     }),
   );
-  renderPage(<CpuSettingsSection write />, { as: ADMIN });
+  await renderCpuSettings();
   await userEvent.selectOptions(await screen.findByLabelText("Cluster CPU baseline"), "pinned");
   const model = await screen.findByLabelText("Model");
   await screen.findByRole("option", { name: /Icelake-Server-v7/ });
   await userEvent.selectOptions(model, "Icelake-Server-v7");
-  await userEvent.click(screen.getByRole("button", { name: "Save CPU settings" }));
-  const alert = await screen.findByRole("alert");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  const alert = await within(cpuCard()).findByRole("alert");
   expect(alert).toHaveTextContent("Some nodes cannot run the pinned model: n4");
   expect(alert).toHaveTextContent("missing gfni");
   await userEvent.click(within(alert).getByRole("button", { name: "Pin anyway" }));
@@ -700,8 +721,10 @@ it("saves only what was edited and shows a concurrent settings change", async ()
       return HttpResponse.json({ code: "revision_mismatch", message: "stale" }, { status: 412 });
     }),
   );
-  const { queryClient } = renderPage(<CpuSettingsSection write />, { as: ADMIN });
-  const input = await screen.findByLabelText("Hide from every VM", { selector: "input" });
+  const { queryClient } = await renderCpuSettings();
+  const input = await screen.findByLabelText("CPU features hidden from every VM", {
+    selector: "input",
+  });
   await waitFor(() =>
     expect(
       document.querySelector('#settings-cpu-mask-names option[value="avx512vbmi"]'),
@@ -714,15 +737,15 @@ it("saves only what was edited and shows a concurrent settings change", async ()
     revision: 7,
     spec: { ...SETTINGS.spec, cpu: { auto_flags: false } },
   });
-  await userEvent.click(screen.getByRole("button", { name: "Save CPU settings" }));
-  const alert = await screen.findByRole("alert");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  const alert = await within(cpuCard()).findByRole("alert");
   // 고친 칸만, 고치기 시작할 때의 revision으로 보낸다 — 남의 auto_flags를 되돌리지 않는다.
   expect(sent).toEqual([{ body: { cpu: { mask: ["avx512vbmi"] } }, revision: "3" }]);
   expect(alert).toHaveTextContent("Someone else changed it first");
   await userEvent.click(
     within(alert).getByRole("button", { name: "Discard my changes and reload" }),
   );
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(within(cpuCard()).queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.queryByText("avx512vbmi", { selector: "li span" })).not.toBeInTheDocument();
 });
 
@@ -762,10 +785,10 @@ it("pre-fills a pinned baseline with the current model and its flags", async () 
       return HttpResponse.json({ ...SETTINGS, revision: 4, affected_running_vms: 0 });
     }),
   );
-  renderPage(<CpuSettingsSection write />, { as: ADMIN });
+  await renderCpuSettings();
   await screen.findByText(/Now on x86_64/);
   await userEvent.selectOptions(screen.getByLabelText("Cluster CPU baseline"), "pinned");
-  await userEvent.click(screen.getByRole("button", { name: "Save CPU settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   // 숨김 목록이 끈 gfni는 고정에 넣지 않는다.
   expect(sent[0]).toEqual({
@@ -891,8 +914,10 @@ it("rebases the CPU draft on another settings save and reloads on discard", asyn
       return HttpResponse.json({ code: "revision_mismatch", message: "stale" }, { status: 412 });
     }),
   );
-  const { queryClient } = renderPage(<CpuSettingsSection write />, { as: ADMIN });
-  const input = await screen.findByLabelText("Hide from every VM", { selector: "input" });
+  const { queryClient } = await renderCpuSettings();
+  const input = await screen.findByLabelText("CPU features hidden from every VM", {
+    selector: "input",
+  });
   await waitFor(() =>
     expect(
       document.querySelector('#settings-cpu-mask-names option[value="avx512vbmi"]'),
@@ -901,10 +926,10 @@ it("rebases the CPU draft on another settings save and reloads on discard", asyn
   await userEvent.type(input, "avx512vbmi{Enter}");
   // 같은 페이지의 다른 절이 저장했다: CPU 칸은 그대로라 새 revision으로 보낸다(리뷰 2 웹 #2).
   queryClient.setQueryData(SETTINGS_KEY, { ...SETTINGS, revision: 9 });
-  await userEvent.click(screen.getByRole("button", { name: "Save CPU settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toEqual(["9"]));
   // "버리고 다시 읽기"는 설정을 다시 읽는다(리뷰 2 웹 #4).
-  const alert = await screen.findByRole("alert");
+  const alert = await within(cpuCard()).findByRole("alert");
   const before = reads;
   await userEvent.click(
     within(alert).getByRole("button", { name: "Discard my changes and reload" }),
@@ -948,12 +973,12 @@ it("pre-fills a pinned baseline without flags the stored hide list turned off", 
       return HttpResponse.json({ ...SETTINGS, revision: 4, affected_running_vms: 0 });
     }),
   );
-  renderPage(<CpuSettingsSection write />, { as: ADMIN });
+  await renderCpuSettings();
   await screen.findByText(/Now on x86_64/);
   // 저장 전에 숨김 목록에서 뺀 뒤 고정으로 바꿔도 기준의 -sse4.2는 고정에 넣지 않는다(리뷰 2 웹 #7).
   await userEvent.click(await screen.findByRole("button", { name: "Remove sse4.2" }));
   await userEvent.selectOptions(screen.getByLabelText("Cluster CPU baseline"), "pinned");
-  await userEvent.click(screen.getByRole("button", { name: "Save CPU settings" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({
     cpu: {

@@ -37,7 +37,9 @@ use orbivisor_types::dr::{
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{DR_PLANS, NodeSpec};
 use orbivisor_types::remote::{Remote, RemoteSpec};
-use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
+use orbivisor_types::resource::{
+    Kind, MigratedFrom, Resource, ResourceSpec, keep_migrated_from, set_migrated_from,
+};
 use orbivisor_types::security_group::SecurityGroupSpec;
 use orbivisor_types::storage::StoragePoolSpec;
 use orbivisor_types::vm::VmSpec;
@@ -51,7 +53,9 @@ use crate::backups::now;
 use crate::cluster::require_feature;
 use crate::error::{ApiError, Json, Query};
 use crate::remote_client::RemoteClient;
-use crate::resources::{CreateRequest, List, UpdateRequest, check_name, if_match, lookup};
+use crate::resources::{
+    CreateRequest, List, MigratedFromQuery, UpdateRequest, check_name, if_match, lookup,
+};
 use crate::state::AppState;
 
 pub use protection::{DrProtection, DrProtectionConfig};
@@ -205,21 +209,25 @@ fn alert_warnings(state: &AppState, name: &str) -> Vec<String> {
 /// 복구 계획을 만든다(설계 §3.1). 이름이 겹치면 409 `name_taken`, 원격이 없으면 409 `dr_source_missing`. 첫 보호 상태를
 /// 곧 센다. 이 계획을 지켜보는 켠 DR 경보 규칙이 없으면 `warnings`에 적는다.
 #[utoipa::path(post, path = "/dr-plans", tag = "dr",
+    params(MigratedFromQuery),
     request_body = CreateRequest<RecoveryPlanSpec>,
     responses((status = 201, body = RecoveryPlanWritten), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn create_plan(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     audit: AuditNote,
+    Query(migrated): Query<MigratedFromQuery>,
     Json(req): Json<CreateRequest<RecoveryPlanSpec>>,
 ) -> Result<(StatusCode, Json<RecoveryPlanWritten>), ApiError> {
     state.authorize(&principal, Action::Write, RecoveryPlanSpec::KIND)?;
+    let migrated = migrated.check(MigratedFrom::Orbivisor)?;
     require_feature(&state.cluster, DR_PLANS)?;
     check_name(&req.name)?;
     audit.detail(format!("dr-plan create {}", req.name));
     check_plan(&state, &req.spec, None, &req.name)?;
     let mut plan: RecoveryPlan = Resource::new(req.name, req.spec);
     plan.labels = req.labels;
+    set_migrated_from(&mut plan.labels, migrated);
     plan.status = first_status(&state, &plan)?;
     plan.revision = state.cluster.create(&plan).await?;
     let warnings = alert_warnings(&state, &plan.name);
@@ -250,7 +258,13 @@ pub async fn update_plan(
     check_plan(&state, &req.spec, Some(plan.id), &plan.name)?;
     state
         .cluster
-        .update_spec(plan.id, if_match(&headers)?, req.labels, &req.spec)
+        .update_spec(
+            plan.id,
+            if_match(&headers)?,
+            // 이전 출처 레이블은 서버만 단다(리뷰 2 중요 4)
+            keep_migrated_from(&plan.labels, req.labels),
+            &req.spec,
+        )
         .await?;
     let warnings = alert_warnings(&state, &plan.name);
     Ok(Json(RecoveryPlanWritten {

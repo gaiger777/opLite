@@ -67,7 +67,7 @@ export function StatusChip({
       data-tone={tone}
       data-changed={changed ? "" : undefined}
       className={cn(
-        "inline-flex h-5 w-fit shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap",
+        "inline-flex h-5 w-fit shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap",
         CHIP[tone],
         className,
       )}

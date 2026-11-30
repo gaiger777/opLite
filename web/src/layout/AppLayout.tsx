@@ -1,42 +1,16 @@
-import {
-  KeyRound,
-  Lock,
-  Menu,
-  Monitor,
-  Moon,
-  ShieldCheck,
-  ShieldOff,
-  Sun,
-  User,
-  WifiOff,
-} from "lucide-react";
+import { Bell, House, ListChecks, Menu, Monitor, ShieldOff, WifiOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Outlet, useLocation, useNavigate } from "react-router";
+import { Link, Outlet, useLocation, useNavigate } from "react-router";
+import { toast } from "sonner";
 
-import { ChangePasswordDialog } from "@/accounts/ChangePasswordDialog";
 import { useLiveStatus } from "@/api/LiveProvider";
-import { useAuth, usePrincipal } from "@/auth/AuthProvider";
 import { useNavUser, usePermissionsReady } from "@/auth/usePermissions";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
-import { ACTION_ICONS } from "@/components/icons";
+import { SetupModeProvider } from "@/components/setupMode";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { type Language, setLanguage } from "@/i18n";
 import { Breadcrumbs } from "@/layout/Breadcrumbs";
 import { ClusterSwitch, CreateMenu, SearchButton } from "@/layout/HeaderTools";
 import {
@@ -47,20 +21,66 @@ import {
   isLegacyPath,
   itemHome,
   navOf,
-  visibleItems,
+  OLD_OPEN_KEY,
+  pageVisible,
 } from "@/layout/nav";
-import { PageTabs } from "@/layout/PageTabs";
+import { PageTabs, TabsSlotContext } from "@/layout/PageTabs";
 import { NavProgress } from "@/layout/RouteError";
 import { NotificationBell } from "@/layout/NotificationBell";
 import { TaskDrawer } from "@/tasks/TaskDrawer";
 import { HelpPanel } from "@/help/HelpPanel";
 import { ShortcutsHelp } from "@/layout/ShortcutsHelp";
 import { NavTree, Sidebar, useRail } from "@/layout/Sidebar";
-import { type Density, useDensity } from "@/lib/density";
+import { UserMenu } from "@/layout/UserMenu";
+import { readPref, removePref } from "@/lib/prefs";
 import { type ShortcutId, useShortcuts } from "@/lib/shortcuts";
-import { type Theme, useTheme } from "@/lib/theme";
 import { CommandPalette } from "@/palette/CommandPalette";
 import { setCenterOpen } from "@/tasks/center";
+
+/** `g` 다음 키가 가는 사이드바 항목(계획 80 — 묶음이 할 일 이름으로 바뀌어 키는 그대로 두고 항목으로 간다) */
+const GO_TARGETS: Partial<Record<ShortcutId, string>> = {
+  "go.overview": "dashboard",
+  "go.vms": "vms",
+  "go.images": "media",
+  "go.storage": "storage",
+  "go.network": "network",
+  "go.cluster": "hosts",
+  "go.backup": "backups",
+  "go.records": "tasks",
+  "go.admin": "settings",
+};
+
+const DESKTOP = "(min-width: 768px)";
+
+/** 미디어 질의가 맞는지(바뀌면 다시 그린다) */
+function useMatches(query: string) {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const change = () => setMatches(media.matches);
+    media.addEventListener?.("change", change);
+    return () => media.removeEventListener?.("change", change);
+  }, [query]);
+  return matches;
+}
+
+/**
+ * 계획 77 사이드바를 쓰던 사용자(펼친 묶음 기억이 있는 사용자)에게 바뀐 메뉴를 한 번 알린다(계획 80 위험 — "관리는
+ * 아래에"). 알린 뒤 옛 기억을 지운다.
+ */
+function useMenuChangedNotice(user: string) {
+  const { t } = useTranslation();
+  useEffect(() => {
+    const key = `${user}.${OLD_OPEN_KEY}`;
+    if (readPref(key) === null) {
+      return;
+    }
+    removePref(key);
+    toast.info(t("nav.changed"), { description: t("nav.changedDetail"), duration: 10_000 });
+    // 사용자마다 한 번
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+}
 
 /**
  * 앱의 틀: 왼쪽 2단 사이드바(묶음 → 항목, 계획 77), 머리줄(☰·이동 경로·+ 만들기·클러스터 전환·종·실시간·사용자 메뉴),
@@ -75,6 +95,8 @@ export function AppLayout() {
   const main = useRef<HTMLElement>(null);
   const [announce, setAnnounce] = useState("");
   const full = isFullWidth(pathname);
+  // 화면 머리가 알린 탭 자리(없으면 탭은 본문 위 제자리)
+  const [tabsSlot, setTabsSlot] = useState<HTMLElement | null>(null);
   // 숨긴 탭의 주소를 바로 열면(`/nodes` 등) 그 화면은 묻지 않는 목록을 끝없이 기다린다. 권한을 받은 뒤 안내로 바꾼다.
   const ready = usePermissionsReady();
   const hit = navOf(pathname);
@@ -92,14 +114,18 @@ export function AppLayout() {
     }
     setPalette(!palette);
   };
-  // `g` 다음 키는 그 묶음의 보이는 첫 항목으로 간다.
+  const desktop = useMatches(DESKTOP);
+  const [menu, setMenu] = useState(false);
+  useMenuChangedNotice(me.user);
+  // `g` 다음 키는 그 항목의 보이는 첫 화면으로 간다(볼 수 있는 화면이 없으면 가만히 있다).
+  const items = GROUPS.flatMap((group) => group.items);
   const goTo = Object.fromEntries(
-    GROUPS.filter((group) => !group.hidden).map((group) => [
-      `go.${group.id}`,
+    Object.entries(GO_TARGETS).map(([id, itemId]) => [
+      id,
       () => {
-        const first = visibleItems(group, me.gate)[0];
-        if (first) {
-          void navigate(itemHome(first, me.gate));
+        const item = items.find((i) => i.id === itemId);
+        if (item && item.pages.some((page) => pageVisible(page, me.gate))) {
+          void navigate(itemHome(item, me.gate));
         }
       },
     ]),
@@ -149,11 +175,18 @@ export function AppLayout() {
       >
         {t("nav.skipToContent")}
       </a>
-      <Sidebar rail={rail} onToggle={toggleRail} onSearch={openPalette} />
+      <Sidebar
+        rail={rail}
+        onToggle={toggleRail}
+        onSearch={openPalette}
+        user={
+          desktop && <UserMenu place={rail ? "rail" : "sidebar"} onHelp={() => setHelp(true)} />
+        }
+      />
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 items-center justify-between gap-2 border-b px-4">
           <div className="flex min-w-0 items-center gap-2">
-            <MobileNav />
+            <MobileNav open={menu} onOpenChange={setMenu} />
             <Breadcrumbs />
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -165,28 +198,35 @@ export function AppLayout() {
             <ClusterSwitch />
             <NotificationBell />
             <LiveBadge />
-            <UserMenu onHelp={() => setHelp(true)} />
+            {/* 768px 이상에서는 사이드바 아래 사용자 줄이다. */}
+            {!desktop && <UserMenu onHelp={() => setHelp(true)} />}
           </div>
         </header>
         <main
           id="main"
           ref={main}
           tabIndex={-1}
-          className="flex min-w-0 flex-1 flex-col gap-(--gap) p-4 outline-none md:p-6"
+          className="flex min-w-0 flex-1 flex-col gap-(--gap) p-4 pb-24 outline-none md:p-6 lg:px-7"
         >
           <OfflineBanner />
-          {!full && <PageTabs />}
-          <div className="min-w-0">
-            {denied ? (
-              <div className="flex flex-col gap-4">
-                <PageHeader title={t(hit.item.key)} />
-                <EmptyState icon={ShieldOff} title={t("nav.noAccess")} />
-              </div>
-            ) : (
-              <Outlet />
-            )}
-          </div>
+          {!full && <PageTabs into={tabsSlot} />}
+          <TabsSlotContext.Provider value={setTabsSlot}>
+            <div className="min-w-0">
+              {denied ? (
+                <div className="flex flex-col gap-4">
+                  <PageHeader title={t((hit.page ?? hit.item).key)} />
+                  <EmptyState icon={ShieldOff} title={t("nav.noAccess")} />
+                </div>
+              ) : (
+                // 처음 설정 도우미가 연 만들기 대화상자(`?setup=`)의 마법사 모드(계획 80-8)
+                <SetupModeProvider>
+                  <Outlet />
+                </SetupModeProvider>
+              )}
+            </div>
+          </TabsSlotContext.Provider>
         </main>
+        {!full && <PhoneTabBar onMenu={() => setMenu(true)} menuOpen={menu} />}
         <div aria-live="polite" className="sr-only">
           {announce}
         </div>
@@ -204,22 +244,64 @@ export function AppLayout() {
   );
 }
 
-/** 768px 아래: 사이드바 대신 머리줄의 ☰가 같은 2단 메뉴 서랍을 연다. */
-function MobileNav() {
+/** 768px 아래: 사이드바 대신 머리줄의 ☰(와 아래 탭 막대의 "메뉴")가 같은 메뉴 서랍을 연다. */
+function MobileNav({ open, onOpenChange }: { open: boolean; onOpenChange(v: boolean): void }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
+    <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetTrigger asChild>
         <Button variant="ghost" size="icon" className="md:hidden" aria-label={t("nav.openMenu")}>
           <Menu />
         </Button>
       </SheetTrigger>
-      <SheetContent side="left" className="w-72 gap-0 p-0" aria-describedby={undefined}>
-        <SheetTitle className="flex h-14 items-center px-4 text-lg">Orbivisor</SheetTitle>
-        <NavTree onNavigate={() => setOpen(false)} />
+      <SheetContent
+        side="left"
+        className="flex w-72 flex-col gap-0 bg-sidebar p-0"
+        aria-describedby={undefined}
+      >
+        <SheetTitle className="flex h-14 shrink-0 items-center px-4 text-lg">Orbivisor</SheetTitle>
+        <NavTree onNavigate={() => onOpenChange(false)} />
       </SheetContent>
     </Sheet>
+  );
+}
+
+/**
+ * 768px 아래의 아래 떠 있는 탭 막대(계획 80 §1 — 한 손 이동): 홈·VM·경보·작업·메뉴. 지금 화면의 항목에 브랜드 색.
+ */
+function PhoneTabBar({ onMenu, menuOpen }: { onMenu(): void; menuOpen: boolean }) {
+  const { t } = useTranslation();
+  const { pathname } = useLocation();
+  const hit = navOf(pathname);
+  const tabs = [
+    { id: "dashboard", to: "/", label: t("nav.tab.home"), Icon: House },
+    { id: "vms", to: "/vms", label: t("nav.tab.vms"), Icon: Monitor },
+    { id: "alerts", to: "/alerts", label: t("nav.tab.alerts"), Icon: Bell },
+    { id: "tasks", to: "/tasks", label: t("nav.tab.tasks"), Icon: ListChecks },
+  ];
+  const tab =
+    "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl py-1 text-[10.5px] text-muted-foreground outline-none focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:font-semibold aria-[current=page]:text-brand";
+  return (
+    <nav
+      aria-label={t("nav.tabBar")}
+      className="fixed inset-x-4 bottom-3 z-40 flex h-14 items-center rounded-2xl border bg-card shadow-lg md:hidden"
+    >
+      {tabs.map(({ id, to, label, Icon }) => (
+        <Link
+          key={id}
+          to={to}
+          className={tab}
+          aria-current={hit?.item.id === id || hit?.item.parent === id ? "page" : undefined}
+        >
+          <Icon aria-hidden className="size-5" />
+          {label}
+        </Link>
+      ))}
+      <button type="button" className={tab} aria-expanded={menuOpen} onClick={onMenu}>
+        <Menu aria-hidden className="size-5" />
+        {t("nav.tab.menu")}
+      </button>
+    </nav>
   );
 }
 
@@ -256,136 +338,5 @@ function LiveBadge() {
         {t(`live.${status}`)}
       </span>
     </span>
-  );
-}
-
-function UserMenu({ onHelp }: { onHelp(): void }) {
-  const { t } = useTranslation();
-  const { logout } = useAuth();
-  const me = usePrincipal();
-  const navigate = useNavigate();
-  const { density, setDensity } = useDensity();
-  const [changing, setChanging] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  return (
-    <>
-      {/* 메뉴에서 대화상자를 열므로 모달로 두지 않는다(닫힌 메뉴가 화면 클릭을 막지 않게). */}
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button ref={trigger} variant="ghost" aria-label={`${t("header.account")} (${me.name})`}>
-            <User />
-            <span className="hidden sm:inline">{me.name}</span>
-          </Button>
-        </DropdownMenuTrigger>
-        {/* 단추 폭에 맞추면 "내 비밀번호 변경"이 두 줄로 꺾였다(사용자 2026-11-30) — 글 폭만큼 넓히되 휴대폰 화면은 넘지 않는다. */}
-        <DropdownMenuContent
-          align="end"
-          className="w-max max-w-[calc(100vw-1rem)] min-w-(--radix-dropdown-menu-trigger-width)"
-        >
-          <DropdownMenuLabel>
-            {me.name} · {t(`roles.${me.role}`)}
-          </DropdownMenuLabel>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-            {t("header.density")}
-          </DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            aria-label={t("header.density")}
-            value={density}
-            onValueChange={(v) => setDensity(v as Density)}
-          >
-            <DropdownMenuRadioItem value="comfortable">
-              {t("header.densityComfortable")}
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="compact">
-              {t("header.densityCompact")}
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-          <LanguageItems />
-          <ThemeItems />
-          <DropdownMenuItem onSelect={onHelp}>
-            <ACTION_ICONS.shortcuts />
-            {t("shortcuts.title")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {/* 내 것(토큰·2단계 인증)은 관리 메뉴가 아니라 여기서 연다(계획 77). */}
-          <DropdownMenuItem onSelect={() => void navigate("/settings/tokens")}>
-            <KeyRound />
-            {t("nav.item.tokens")}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => void navigate("/settings/account")}>
-            <ShieldCheck />
-            {t("nav.item.account")}
-          </DropdownMenuItem>
-          {/* 외부 사용자(이름에 `@<영역>`)의 비밀번호는 영역의 디렉터리가 맡는다. */}
-          {!me.name.includes("@") && (
-            <DropdownMenuItem onSelect={() => setChanging(true)}>
-              <Lock />
-              {t("accounts.changePassword")}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem onSelect={() => void logout()}>
-            <ACTION_ICONS.logout />
-            {t("header.logout")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {changing && (
-        <ChangePasswordDialog returnFocus={trigger} onClose={() => setChanging(false)} />
-      )}
-    </>
-  );
-}
-
-/** 사용자 메뉴의 언어 고르기 */
-function LanguageItems() {
-  const { t, i18n } = useTranslation();
-  return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <ACTION_ICONS.language />
-        {t("header.language")}
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent>
-        <DropdownMenuRadioGroup
-          aria-label={t("header.language")}
-          value={i18n.language}
-          onValueChange={(v) => setLanguage(v as Language)}
-        >
-          <DropdownMenuRadioItem value="ko" lang="ko">
-            한국어
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="en" lang="en">
-            English
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
-  );
-}
-
-/** 사용자 메뉴의 테마 고르기 */
-function ThemeItems() {
-  const { t } = useTranslation();
-  const { theme, setTheme } = useTheme();
-  const Icon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
-  return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <Icon />
-        {t("header.theme")}
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent>
-        <DropdownMenuRadioGroup
-          aria-label={t("header.theme")}
-          value={theme}
-          onValueChange={(v) => setTheme(v as Theme)}
-        >
-          <DropdownMenuRadioItem value="system">{t("header.themeSystem")}</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="light">{t("header.themeLight")}</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="dark">{t("header.themeDark")}</DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
   );
 }

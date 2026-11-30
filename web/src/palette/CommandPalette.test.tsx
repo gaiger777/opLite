@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import type { List } from "@/api/live";
 import type { Node, Principal, Vm } from "@/api/types";
+import i18n, { setLanguage } from "@/i18n";
 import { AppLayout } from "@/layout/AppLayout";
 import { resetTasks } from "@/tasks/tasks";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -320,9 +321,9 @@ it("offers only the views the user can read", async () => {
     ),
   );
   shell("/", FOLDER_USER);
-  await search("network", "Networking › Networks");
+  await search("network", "Infrastructure › Networking › Networks");
   expect(
-    screen.queryByRole("option", { name: "Networking › SDN (virtual networks)" }),
+    screen.queryByRole("option", { name: "Infrastructure › Networking › SDN" }),
   ).not.toBeInTheDocument();
   // 노드를 읽지 못하면 큰 지도 명령도 없다.
   const user = userEvent.setup();
@@ -336,28 +337,31 @@ it("offers only the views the user can read", async () => {
 
 it("offers the SDN view to admins", async () => {
   shell();
-  await search("sdn", "Networking › SDN (virtual networks)");
+  await search("sdn", "Infrastructure › Networking › SDN");
 });
 
 it("goes to every item, page tab and folder view", async () => {
   const { router } = shell();
-  const { user } = await search("cluster", "Cluster & availability › Cluster (members, CA)");
+  const { user } = await search(
+    "cluster",
+    "Infrastructure › Nodes & cluster › Cluster (members, CA)",
+  );
   await user.click(
     screen.getByRole("option", {
-      name: "Cluster & availability › Cluster (members, CA)",
+      name: "Infrastructure › Nodes & cluster › Cluster (members, CA)",
     }),
   );
   await waitFor(() => expect(router.state.location.pathname).toBe("/cluster"));
-  const second = await search("floating ips", "Networking › Routers & floating IPs › Floating IPs");
+  const second = await search("floating ips", "Infrastructure › Networking › Floating IPs");
   await second.user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  await search("vm folders", "Virtual machines › All VMs › VM folders");
+  await search("vm folders", "Virtual machines › Virtual machines › VM folders");
 });
 
 it("still finds a page by its old menu name", async () => {
   shell();
   // 예전 "백업 작업"은 이제 "백업 일정"이다.
-  await search("backup jobs", "Backup & recovery › Backup schedules");
+  await search("backup jobs", "Protection › Backups › Backup schedules");
 });
 
 it("finds the dashboard and its infrastructure map by the map's other names (plan 70)", async () => {
@@ -429,9 +433,36 @@ it("has no axe violations when open", async () => {
 
 it("finds items by the old sidebar area names (77-3 review)", async () => {
   shell();
-  // 예전 설정 영역 → 관리 묶음, 예전 인프라 영역 → 스토리지·네트워크·클러스터 묶음
-  await search("settings", "Administration › General & updates");
+  // 예전 설정 영역 → 관리 묶음, 예전 보호 영역 → 보호 묶음
+  await search("settings", "Administration › Settings › General & updates");
   await userEvent.setup().keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  await search("infrastructure", "Storage › Storage pools");
+  await search("protect", "Protection › Backups › Backups");
+});
+
+// 계획 80 §2: 바꾼 용어·메뉴의 옛 낱말로도 새 화면을 찾는다(Cloudflare 방식).
+it.each([
+  ["그림", "인프라 › 네트워크 › 네트워크 구성도"],
+  ["토폴로지 그림", "인프라 › 네트워크 › 네트워크 구성도"],
+  ["지도", "개요 › 대시보드"],
+  ["지도", "인프라 맵 크게 보기"],
+  ["VMware 이전", "이전 › 이전·가져오기"],
+  ["가져오기(OVA·ESXi)", "이전 › 이전·가져오기"],
+  ["VMware 원본", "이전 › 이전·가져오기 › 원본 연결"],
+  ["작업 기록", "개요 › 작업"],
+])("finds the new page by the old Korean word %s", async (query, option) => {
+  setLanguage("ko");
+  await waitFor(() => expect(i18n.language).toBe("ko"));
+  try {
+    shell();
+    const user = userEvent.setup();
+    await user.keyboard("{Meta>}k{/Meta}");
+    const box = await screen.findByRole("combobox", { name: "명령 팔레트" });
+    await user.type(box, query);
+    expect(await screen.findAllByRole("option", { name: option })).not.toHaveLength(0);
+  } finally {
+    setLanguage("en");
+    await waitFor(() => expect(i18n.language).toBe("en"));
+    localStorage.removeItem("opl.language");
+  }
 });

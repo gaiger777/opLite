@@ -465,7 +465,9 @@ function usePaletteItems(
         const base = `${t(group.key)} › ${t(item.key)}`;
         const pages = visiblePages(item, perms);
         for (const page of pages) {
-          const label = pages.length > 1 ? `${base} › ${t(page.key)}` : base;
+          // 항목과 이름이 같은 첫 탭(이전·가져오기 › 이전·가져오기)은 항목 이름만
+          const label =
+            pages.length > 1 && page.key !== item.key ? `${base} › ${t(page.key)}` : base;
           const keywords = words(page.key, page.keywords, group.keywords);
           list.push({ id: `nav:${page.to}`, group: "navigation", label, to: page.to, keywords });
         }
@@ -636,6 +638,17 @@ function usePaletteItems(
           .filter(Boolean),
         to: "/cluster/map",
         run: go("/cluster/map"),
+      });
+    }
+    // 처음 설정 도우미를 숨겼어도 다시 연다(계획 80-8 — 설정 화면 `?guide=1`).
+    if (perms.can("write", "settings")) {
+      list.push({
+        id: "setup-guide",
+        group: "commands",
+        label: t("palette.setupGuide"),
+        keywords: [t("setupMode.steps.pool"), "setup", "guide"],
+        to: "/settings?guide=1",
+        run: go("/settings?guide=1"),
       });
     }
     for (const theme of ["light", "dark", "system"] as const) {

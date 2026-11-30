@@ -1,0 +1,367 @@
+// VM별 사용량(계획 80-5, 설계 §3): 상위 8 VM의 할당(vCPU·메모리·디스크 — 고정 열)과 사용(CPU·메모리·디스크 I/O — 미니
+// 차트 열). 정렬 CPU·메모리·디스크 I/O 전환, "모두 보기"는 VM 목록을 같은 정렬로 연다. 자료는 `GET /metrics/vms`(80-4)이고
+// 접속한 노드가 기능을 알리지 않으면(업그레이드 중) 지난 상위 VM 표(클러스터 지표의 범위 평균)로 대신한다. 휴대폰은 카드.
+import { useId, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+
+import { useList } from "@/api/live";
+import { useClusterHistory } from "@/charts/metrics";
+import { StatusChip } from "@/components/StatusChip";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Sparkline } from "@/dashboard/Sparkline";
+import {
+  type HomeRange,
+  lastValue,
+  memText,
+  pctText,
+  rateText,
+  type Trend,
+  useVmTrendHistory,
+  useVmUsage,
+  useVmUsageSupport,
+  type VmSort,
+  type VmUsage,
+  type VmUsageResponse,
+  vmTrend,
+} from "@/dashboard/usage";
+import { WidgetCard } from "@/dashboard/WidgetCard";
+import { errorMessage } from "@/i18n/errors";
+import { formatBytes, formatMib } from "@/lib/format";
+import { vcpus } from "@/vms/VmListPage";
+import { PHASE_TONE } from "@/vms/VmPhaseBadge";
+import { ChevronRight } from "lucide-react";
+
+/** 홈에 보이는 VM 수 */
+export const TOP_VMS = 8;
+const SORTS: VmSort[] = ["cpu", "memory", "disk_io"];
+/** "모두 보기"가 여는 VM 목록의 사용 열(큰 값부터) */
+const LIST_SORT: Record<VmSort, string> = {
+  cpu: "-use_cpu",
+  memory: "-use_mem",
+  disk_io: "-use_io",
+};
+
+/** VM 한 줄의 사용: 1시간이면 사용 목록의 점, 아니면 VM 기록 */
+function useTrend(vm: VmUsage, range: HomeRange): Trend | undefined {
+  const history = useVmTrendHistory(vm.name, range, vm.usage === "ok");
+  if (vm.usage !== "ok") return undefined;
+  return range === "1h" ? vmTrend(vm.samples) : history.data;
+}
+
+/** 사용 값 셋(차트 + 현재 값). 쓸 수 없으면 까닭 */
+function useCells(vm: VmUsage, range: HomeRange) {
+  const { t } = useTranslation();
+  const trend = useTrend(vm, range);
+  const items = [
+    { id: "cpu", name: t("home.cpu"), values: trend?.cpu, max: 100, f: pctText },
+    { id: "mem", name: t("home.memory"), values: trend?.mem, max: vm.alloc.memory_mib, f: memText },
+    { id: "io", name: t("home.diskIo"), values: trend?.io, max: undefined, f: rateText },
+  ] as const;
+  return items.map((i) => {
+    const now = lastValue(i.values ?? []);
+    const text = now === null ? "—" : i.f(now);
+    const chart =
+      vm.usage === "ok" ? (
+        <Sparkline
+          values={i.values ?? []}
+          times={trend?.t}
+          resource={i.id}
+          max={i.max}
+          format={i.f}
+          className="h-6 w-12 shrink-0"
+          label={t("home.sparkOf", {
+            vm: vm.name,
+            name: i.name,
+            range: t(`home.range.${range}`),
+            value: text,
+          })}
+        />
+      ) : null;
+    return { ...i, text, chart };
+  });
+}
+
+function UsageReason({ vm }: { vm: VmUsage }) {
+  const { t } = useTranslation();
+  // 꺼진 VM은 "—"만(상태 칩이 이미 말한다), 그 밖은 까닭
+  if (vm.usage === "ok" || vm.usage === "stopped") {
+    return <span className="text-muted-foreground">—</span>;
+  }
+  return <span className="text-xs text-muted-foreground">{t(`home.usage.${vm.usage}`)}</span>;
+}
+
+function VmRow({ vm, node, range }: { vm: VmUsage; node?: string; range: HomeRange }) {
+  const { t } = useTranslation();
+  const cells = useCells(vm, range);
+  return (
+    <TableRow>
+      <TableCell className="max-w-40">
+        <Link
+          to={`/vms/${encodeURIComponent(vm.name)}?tab=metrics`}
+          className="block truncate font-medium underline-offset-4 hover:underline"
+        >
+          {vm.name}
+        </Link>
+        <span className="text-xs text-muted-foreground">{node ?? "—"}</span>
+      </TableCell>
+      <TableCell>
+        <StatusChip tone={PHASE_TONE[vm.phase]}>{t(`vms.phase.${vm.phase}`)}</StatusChip>
+      </TableCell>
+      <TableCell className="text-right tabular-nums">{vm.alloc.vcpus}</TableCell>
+      <TableCell className="text-right tabular-nums">{formatMib(vm.alloc.memory_mib)}</TableCell>
+      <TableCell className="border-r text-right tabular-nums">
+        {formatBytes(vm.alloc.disk_bytes)}
+      </TableCell>
+      {cells.map((c, i) => (
+        <TableCell key={c.id}>
+          {vm.usage === "ok" ? (
+            <span className="flex items-center gap-2">
+              {c.chart}
+              <span className="min-w-12 text-right text-[13px] font-medium tabular-nums">
+                {c.text}
+              </span>
+            </span>
+          ) : i === 0 ? (
+            <UsageReason vm={vm} />
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          )}
+        </TableCell>
+      ))}
+    </TableRow>
+  );
+}
+
+function VmCard({ vm, node, range }: { vm: VmUsage; node?: string; range: HomeRange }) {
+  const { t } = useTranslation();
+  const cells = useCells(vm, range);
+  return (
+    <li className="flex flex-col gap-2 border-t py-3 first:border-t-0">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <Link
+          to={`/vms/${encodeURIComponent(vm.name)}?tab=metrics`}
+          className="font-medium underline-offset-4 hover:underline"
+        >
+          {vm.name}
+        </Link>
+        <span className="text-xs text-muted-foreground">{node}</span>
+        <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+          {t("home.allocLine", {
+            vcpus: vm.alloc.vcpus,
+            memory: formatMib(vm.alloc.memory_mib),
+            disk: formatBytes(vm.alloc.disk_bytes),
+          })}
+        </span>
+      </div>
+      {vm.usage === "ok" ? (
+        <div className="grid grid-cols-3 gap-2">
+          {cells.map((c) => (
+            <div key={c.id} className="flex min-w-0 flex-col gap-0.5">
+              {c.chart && <div className="[&>div]:w-full">{c.chart}</div>}
+              <span className="truncate text-xs tabular-nums">
+                {c.name} {c.text}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <span className="text-xs">
+          <StatusChip tone={PHASE_TONE[vm.phase]}>{t(`vms.phase.${vm.phase}`)}</StatusChip>{" "}
+          <UsageReason vm={vm} />
+        </span>
+      )}
+    </li>
+  );
+}
+
+/**
+ * 접속한 노드가 VM 사용 목록을 모르면(롤링 업그레이드 중 — 리뷰 1 중요 4): 클러스터 지표의 범위 평균 CPU 상위 VM을 고르고, 할당은
+ * 웹이 가진 VM 목록·볼륨으로 채운다(서버 지원과 상관없다). 사용 칸은 "노드 업그레이드 필요"다.
+ */
+function useLegacyRows(enabled: boolean): VmUsageResponse | undefined {
+  const history = useClusterHistory("hour", enabled);
+  const vms = useList("vm");
+  const volumes = useList("volume");
+  if (!enabled || !history.data || !vms.data) return undefined;
+  const byName = new Map(vms.data.map((vm) => [vm.name, vm]));
+  const size = new Map((volumes.data ?? []).map((v) => [v.name, v.spec.size_bytes]));
+  const rows: VmUsage[] = history.data.top.slice(0, TOP_VMS).flatMap((top) => {
+    const vm = byName.get(top.name);
+    if (!vm) return [];
+    return [
+      {
+        vm: vm.id,
+        name: vm.name,
+        phase: vm.status.phase,
+        node: vm.status.node ?? undefined,
+        alloc: {
+          vcpus: vcpus(vm),
+          memory_mib: vm.spec.memory_mib,
+          disk_bytes: (vm.spec.disks ?? []).reduce((n, d) => n + (size.get(d.volume) ?? 0), 0),
+        },
+        usage: "unsupported",
+        samples: [],
+      },
+    ];
+  });
+  return { vms: rows, total: rows.length, unreachable: [], unsupported: [] };
+}
+
+export function VmUsageWidget({
+  phone,
+  range,
+  clusterRead,
+}: {
+  phone: boolean;
+  range: HomeRange;
+  clusterRead: boolean;
+}) {
+  const { t } = useTranslation();
+  const support = useVmUsageSupport(clusterRead);
+  const [sort, setSort] = useState<VmSort>("cpu");
+  const usage = useVmUsage(sort, TOP_VMS, support === "yes");
+  const nodes = useList("node");
+  const titleId = useId();
+  const legacy = useLegacyRows(support === "no");
+  const names = new Map((nodes.data ?? []).map((n) => [n.id, n.name]));
+  const data = support === "no" ? legacy : usage.data;
+  const sortPicker = (
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      spacing={0}
+      value={sort}
+      onValueChange={(v) => v && setSort(v as VmSort)}
+      aria-label={t("home.vmSort")}
+    >
+      {SORTS.map((s) => (
+        <ToggleGroupItem key={s} value={s} className="px-2.5 text-xs">
+          {t(`home.sort.${s}`)}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+  const all = (
+    <Link
+      to={`/vms?sort=${LIST_SORT[sort]}`}
+      className="inline-flex items-center gap-0.5 text-sm whitespace-nowrap underline-offset-4 hover:underline"
+    >
+      {t("home.viewAll")}
+      <ChevronRight aria-hidden className="size-3.5" />
+    </Link>
+  );
+  let body: React.ReactNode;
+  if (!data) {
+    body = (
+      <p className="text-sm text-muted-foreground">
+        {usage.isError ? errorMessage(t, usage.error) : t("common.loading")}
+      </p>
+    );
+  } else if (data.vms.length === 0) {
+    body = <p className="text-sm text-muted-foreground">{t("home.noVms")}</p>;
+  } else if (phone) {
+    body = (
+      <ul aria-labelledby={titleId}>
+        {data.vms.map((vm) => (
+          <VmCard
+            key={vm.vm}
+            vm={vm}
+            node={vm.node ? names.get(vm.node) : undefined}
+            range={range}
+          />
+        ))}
+      </ul>
+    );
+  } else {
+    body = (
+      <Table aria-labelledby={titleId}>
+        <TableHeader>
+          <TableRow className="border-b-0 hover:bg-transparent">
+            <td colSpan={2} className="bg-surface-1" />
+            <TableHead colSpan={3} className="h-6 border-r text-right text-[11px]">
+              <span className="border-b-2 border-alloc pb-0.5">{t("home.groupAlloc")}</span>
+            </TableHead>
+            <TableHead colSpan={3} className="h-6 text-[11px]">
+              <span className="border-b-2 border-chart-cpu pb-0.5">{t("home.groupUse")}</span>
+            </TableHead>
+          </TableRow>
+          <TableRow>
+            <TableHead>{t("common.name")}</TableHead>
+            <TableHead>{t("home.state")}</TableHead>
+            <TableHead className="text-right">
+              <span className="sr-only">{t("home.groupAlloc")} </span>vCPU
+            </TableHead>
+            <TableHead className="text-right">
+              <span className="sr-only">{t("home.groupAlloc")} </span>
+              {t("home.memory")}
+            </TableHead>
+            <TableHead className="border-r text-right">
+              <span className="sr-only">{t("home.groupAlloc")} </span>
+              {t("home.disk")}
+            </TableHead>
+            <TableHead>
+              <span className="sr-only">{t("home.groupUse")} </span>
+              {t("home.cpu")}
+            </TableHead>
+            <TableHead>
+              <span className="sr-only">{t("home.groupUse")} </span>
+              {t("home.memory")}
+            </TableHead>
+            <TableHead>
+              <span className="sr-only">{t("home.groupUse")} </span>
+              {t("home.diskIo")}
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {data.vms.map((vm) => (
+            <VmRow
+              key={vm.vm}
+              vm={vm}
+              node={vm.node ? names.get(vm.node) : undefined}
+              range={range}
+            />
+          ))}
+        </TableBody>
+      </Table>
+    );
+  }
+  const left = [
+    ...(data?.unreachable ?? []).map((n) => t("metrics.nodeUnreachable", { node: n })),
+    ...(data?.unsupported ?? []).map((n) => t("metrics.nodeUnsupported", { node: n })),
+  ];
+  return (
+    <WidgetCard
+      title={t("home.widget.vmUsage")}
+      titleId={titleId}
+      action={
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          {support !== "no" && sortPicker}
+          {all}
+        </div>
+      }
+    >
+      <p className="-mt-2 text-xs text-muted-foreground">
+        {support === "no"
+          ? t("home.vmUsageUpgrading")
+          : t("home.vmUsageSub", { sort: t(`home.sortBy.${sort}`), count: TOP_VMS })}
+      </p>
+      <div className="min-w-0 overflow-x-auto">{body}</div>
+      {left.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t("metrics.leftOut", { nodes: left.join(", ") })}
+        </p>
+      )}
+    </WidgetCard>
+  );
+}

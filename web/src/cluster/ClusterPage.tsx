@@ -18,6 +18,7 @@ import { focusBack } from "@/components/focusBack";
 import { FormDialog } from "@/components/FormDialog";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { StatusChip } from "@/components/StatusChip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -85,12 +86,12 @@ export function ClusterPage() {
       <section className="flex flex-col gap-2">
         <h2 className="font-medium">{t("cluster.ca")}</h2>
         <p className="text-sm text-muted-foreground">{t("cluster.caNote")}</p>
-        {/* ACME 공인 인증서는 관리 › 보안·인증서에 있다(두 화면이 서로 가리킨다). */}
+        {/* ACME 공인 인증서는 관리 › 설정 › 인증서에 있다(두 화면이 서로 가리킨다). */}
         {perms.reads("certificate") && (
           <p className="text-sm text-muted-foreground">
             {t("cluster.acmeHint")}{" "}
             <Link to="/settings/certificates" className="underline underline-offset-4">
-              {t("nav.group.admin")} › {t("nav.item.security")}
+              {t("nav.group.admin")} › {t("nav.menu.settings")} › {t("nav.certificates")}
             </Link>
           </p>
         )}
@@ -143,9 +144,9 @@ export function ClusterPage() {
               id: "state",
               header: t("common.state"),
               cell: (m) => (
-                <Badge variant={m.online ? "default" : "destructive"}>
+                <StatusChip tone={m.online ? "success" : "danger"}>
                   {t(m.online ? "dashboard.nodeOnline" : "dashboard.nodeOffline")}
-                </Badge>
+                </StatusChip>
               ),
             },
             {

@@ -2307,3 +2307,32 @@ async fn plan_writes_warn_when_dr_alerts_are_missing() {
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert!(updated.get("warnings").is_none(), "{updated}");
 }
+
+/// 다른 클러스터에서 옮기는 계획(새 이전 마법사)은 `?migrated_from=orbivisor`로 만들면 서버가 레이블을 달고, PUT은 그대로 둔다.
+#[tokio::test]
+async fn a_migration_plan_gets_the_migrated_from_label_from_the_server() {
+    let env = dr_env().await;
+    let admin = env.admin().await;
+    const KEY: &str = "orbivisor.io/migrated-from";
+    let (status, created) = admin
+        .post("/dr-plans?migrated_from=orbivisor", plan("move"))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["labels"][KEY], "orbivisor");
+    let body = json!({ "labels": {}, "spec": created["spec"] });
+    let (status, updated) = admin.put("/dr-plans/move", body, None).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["labels"][KEY], "orbivisor");
+    // 요청 레이블로는 붙지 않고, 계획에 맞지 않는 출처는 400
+    let mut forged = plan("forged");
+    forged["labels"] = json!({ KEY: "orbivisor" });
+    let (_, made) = admin.post("/dr-plans", forged).await;
+    assert!(made["labels"].get(KEY).is_none(), "{made}");
+    assert_error(
+        &admin
+            .post("/dr-plans?migrated_from=disk_image", plan("x"))
+            .await,
+        StatusCode::BAD_REQUEST,
+        "invalid_request",
+    );
+}

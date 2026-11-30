@@ -1,159 +1,124 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { useLocation, useSearchParams } from "react-router";
 
-import { useSettings, useSubscription } from "@/api/live";
-import type { Channel } from "@/api/types";
+import { useSettings } from "@/api/live";
+import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
-import { Field } from "@/components/Field";
-import { CpuSettingsSection } from "@/cpu/CpuSettingsSection";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { CpuSettingsSection } from "@/cpu/CpuSettingsSection";
+import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
+import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { HaSection } from "@/settings/HaSection";
 import { PrometheusSection } from "@/settings/PrometheusSection";
-import { patchSettings, settingsError } from "@/settings/save";
-import { ShutdownSection } from "@/settings/ShutdownSection";
+import { SettingsSearch } from "@/settings/SettingsSearch";
+import { GUIDE_KEY, SetupGuide, useSetupSteps } from "@/settings/SetupGuide";
 import { TelemetrySection } from "@/settings/TelemetrySection";
+import { UpdatesSection } from "@/settings/UpdatesSection";
 
-const CHANNELS: Channel[] = ["stable", "testing", "enterprise"];
+/**
+ * 처음 설정 도우미를 숨겼는지(사용자별, 이 브라우저). `?guide=1`(팔레트 "처음 설정 도우미 다시 보기")로 들어오면 숨긴
+ * 것을 풀고 모두 끝났어도 보인다.
+ */
+function useGuide() {
+  const user = useOptionalPrincipal()?.user;
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get("guide") === "1";
+  const [hidden, setHidden] = useState(
+    () => (user ? readUserPref(user, GUIDE_KEY) : readPref(GUIDE_KEY)) === "hidden",
+  );
+  // 모두 끝나도 "다시 보기"로 연 것은 보인다.
+  const [reopened, setReopened] = useState(false);
+  const write = (value: string) =>
+    user ? writeUserPref(user, GUIDE_KEY, value) : writePref(GUIDE_KEY, value);
+  useEffect(() => {
+    if (wanted) {
+      if (user) {
+        writeUserPref(user, GUIDE_KEY, "shown");
+      } else {
+        writePref(GUIDE_KEY, "shown");
+      }
+    }
+  }, [wanted, user]);
+  return {
+    hidden: hidden && !wanted,
+    reopened: reopened || wanted,
+    show() {
+      write("shown");
+      setHidden(false);
+      setReopened(true);
+    },
+    hide() {
+      write("hidden");
+      setHidden(true);
+      setReopened(false);
+      if (wanted) {
+        setParams(
+          (p) => {
+            p.delete("guide");
+            return p;
+          },
+          { replace: true },
+        );
+      }
+    },
+  };
+}
 
-/** 설정 › 일반: 업데이트·종료·HA·CPU·텔레메트리·Prometheus. 누구나 읽고 admin만 바꾼다. 구독은 따로 탭이다. */
+/**
+ * 설정 › 일반(계획 80-8 — 설계 §6): 처음 설정 도우미, 카드 안 줄(현재 값·기본값/권장 배지·바꾸기·선택 카드), 아래 저장
+ * 막대 하나, 설정 찾기(`/`). 왼쪽 목차는 `SettingsLayout`이 그린다. 누구나 읽고 admin만 바꾼다. 구독은 따로 화면이다.
+ */
 export function SettingsPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
-  const queryClient = useQueryClient();
   const settings = useSettings();
-  const subscription = useSubscription();
+  const { hash } = useLocation();
   const write = perms.can("write", "settings");
-  // 고르기 전에는 서버의 값을 보인다(watch로 바뀌어도 따라간다).
-  const [chosen, setChosen] = useState<Channel | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const guide = useGuide();
+  const steps = useSetupSteps();
+  const loaded = settings.data !== undefined;
+  // 목차의 다른 화면에서 온 `/settings#card-…`: 카드를 그린 뒤 그리로 간다.
+  useEffect(() => {
+    if (loaded && hash.startsWith("#card-")) {
+      document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "start" });
+    }
+  }, [loaded, hash]);
 
   if (!settings.data) {
     return <ListPending error={settings.error} />;
   }
-  const current = settings.data.spec.updates?.channel ?? "stable";
-  const channel = chosen ?? current;
-  const revision = settings.data.revision;
-  // enterprise 저장소는 구독 키로 인증하므로 구독이 active일 때만 고른다(서버도 확인한다).
-  const subscribed = subscription.data?.state === "active";
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await patchSettings(queryClient, revision, { updates: { channel } });
-      setChosen(null);
-      toast.success(t("settings.saved"));
-    } catch (err) {
-      setError(settingsError(t, err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const updates = (
-    <form noValidate onSubmit={(e) => void save(e)} className="flex flex-col gap-4">
-      <h2 className="font-medium">{t("settings.updates")}</h2>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      <Field
-        id="settings-channel"
-        label={t("settings.channel")}
-        info="settings.channel"
-        help={
-          subscribed
-            ? t("settings.channelHint")
-            : `${t("settings.channelHint")} ${t("settings.enterpriseHint")}`
-        }
-      >
-        {(a11y) => (
-          <NativeSelect
-            id="settings-channel"
-            value={channel}
-            disabled={!write || busy}
-            onChange={(e) => setChosen(e.target.value as Channel)}
-            {...a11y}
-          >
-            {CHANNELS.map((c) => (
-              <NativeSelectOption key={c} value={c} disabled={c === "enterprise" && !subscribed}>
-                {t(`settings.channels.${c}`)}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        )}
-      </Field>
-      {write ? (
-        <div>
-          <Button type="submit" disabled={busy || channel === current}>
-            {t("common.save")}
-          </Button>
-        </div>
-      ) : (
-        <p className="text-sm text-muted-foreground">{t("settings.adminOnly")}</p>
-      )}
-    </form>
-  );
-  // 목차 + 카드(계획 77-6 — 섹션 여섯이 2000px 넘게 한 줄로 이어지던 것). 카드마다 제 저장 단추가 있다.
-  const sections = [
-    { id: "updates", title: t("settings.updates"), body: updates },
-    {
-      id: "shutdown",
-      title: t("settings.shutdown.title"),
-      body: <ShutdownSection write={write} />,
-    },
-    { id: "ha", title: t("settings.ha.title"), body: <HaSection write={write} /> },
-    { id: "cpu", title: t("cpu.settings.title"), body: <CpuSettingsSection write={write} /> },
-    {
-      id: "telemetry",
-      title: t("settings.telemetry.title"),
-      body: <TelemetrySection write={write} />,
-    },
-    {
-      id: "prometheus",
-      title: t("settings.prometheus.title"),
-      body: <PrometheusSection write={write} />,
-    },
-  ];
-
+  const allDone = steps !== null && steps.every((s) => s.done);
+  const guideShown = write && steps !== null && !guide.hidden && (!allDone || guide.reopened);
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav.settings")} help="settings" intro={t("help.settings.intro")} />
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[12rem_minmax(0,1fr)]">
-        <nav aria-label={t("settings.toc")} className="self-start lg:sticky lg:top-4">
-          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm lg:flex-col">
-            {sections.map((section) => (
-              <li key={section.id}>
-                <a
-                  href={`#card-${section.id}`}
-                  className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                >
-                  {section.title}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <div className="flex max-w-2xl min-w-0 flex-col gap-4">
-          {sections.map((section) => (
-            <div
-              key={section.id}
-              id={`card-${section.id}`}
-              className="scroll-mt-4 rounded-lg border bg-card p-4"
-            >
-              {section.body}
-            </div>
-          ))}
-        </div>
+    <SettingsDraftProvider>
+      <div className="flex max-w-[760px] flex-col gap-3.5">
+        <PageHeader
+          title={t("nav.settings")}
+          help="settings"
+          description={t("settingsUi.description")}
+          actions={
+            <>
+              {write && steps !== null && !guideShown && (
+                <Button type="button" variant="ghost" size="sm" onClick={guide.show}>
+                  {t("settingsUi.guide.show")}
+                </Button>
+              )}
+              <SettingsSearch />
+            </>
+          }
+        />
+        {!write && <p className="text-sm text-muted-foreground">{t("settings.adminOnly")}</p>}
+        {guideShown && <SetupGuide steps={steps} onHide={guide.hide} />}
+        <TelemetrySection write={write} order={1} />
+        <UpdatesSection write={write} order={2} />
+        <HaSection write={write} order={3} />
+        <CpuSettingsSection write={write} order={4} />
+        <PrometheusSection write={write} order={5} />
+        <SaveBar />
       </div>
-    </div>
+    </SettingsDraftProvider>
   );
 }

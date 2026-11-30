@@ -140,6 +140,7 @@ export function TopologyPage() {
         <ToggleGroup
           type="single"
           variant="outline"
+          spacing={0}
           value={mode}
           aria-label={t("topology.mode")}
           onValueChange={(value) => {

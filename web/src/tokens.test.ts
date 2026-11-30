@@ -66,6 +66,11 @@ const TEXT: [string, string][] = [
   ["--muted-foreground", "--popover"],
   ["--warning-fg", "--popover"],
   ["--danger-fg", "--popover"],
+  // 계획 80: 브랜드 칩(이전 중·선택)과 사이드바 활성 항목·이름표
+  ["--brand-fg", "--brand-soft"],
+  ["--brand-fg", "--card"],
+  ["--sidebar-accent-foreground", "--sidebar"],
+  ["--muted-foreground", "--sidebar"],
 ];
 
 /** 아이콘·포커스 링·차트 선·상태 점/바탕: 3:1 */
@@ -76,12 +81,20 @@ const GRAPHIC: [string, string][] = [
   // VM 빌더의 놓을 칸 테두리·문제 칸 테두리(계획 71 §11)
   ["--warning", "--card"],
   ["--danger", "--card"],
-  ...["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"].flatMap(
-    (chart): [string, string][] => [
-      [chart, "--background"],
-      [chart, "--card"],
-    ],
-  ),
+  ...[
+    "--chart-1",
+    "--chart-2",
+    "--chart-3",
+    "--chart-4",
+    "--chart-5",
+    // 자원 고정 색(계획 80 §7) — 스파크라인 선
+    "--chart-cpu",
+    "--chart-mem",
+    "--chart-io",
+  ].flatMap((chart): [string, string][] => [
+    [chart, "--background"],
+    [chart, "--card"],
+  ]),
   ...["success", "warning", "danger", "info"].flatMap((tone): [string, string][] => [
     [`--${tone}`, "--background"],
     [`--${tone}`, `--${tone}-soft`],
@@ -103,6 +116,24 @@ describe.each(Object.entries(THEMES))("%s theme tokens", (_theme, vars) => {
 
   it("uses the brand color for the focus ring", () => {
     expect(vars["--ring"]).toBe("var(--brand)");
+  });
+
+  it("uses the brand color for the primary button (plan 80)", () => {
+    expect(vars["--primary"]).toBe("var(--brand)");
+    expect(vars["--primary-foreground"]).toBe("var(--brand-foreground)");
+  });
+
+  it("draws resource series with the fixed resource colors (plan 80)", () => {
+    expect(vars["--chart-1"]).toBe("var(--chart-cpu)");
+    expect(vars["--chart-2"]).toBe("var(--chart-mem)");
+    expect(vars["--chart-3"]).toBe("var(--chart-io)");
+  });
+
+  it("keeps the allocation bar visible on its track", () => {
+    // 할당 막대는 숫자와 늘 같이 있으므로(색만으로 뜻을 전하지 않음) 1.3:1이면 충분하다.
+    expect(
+      contrast(resolveColor(vars, "--alloc"), resolveColor(vars, "--alloc-track")),
+    ).toBeGreaterThanOrEqual(1.3);
   });
 });
 

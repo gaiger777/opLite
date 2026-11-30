@@ -131,7 +131,7 @@ it("finds a VM and filters by state, in the picture and the list", async () => {
   expect(within(list).queryByRole("button", { name: "web" })).toBeNull();
   expect(within(list).getAllByRole("button", { name: "db" }).length).toBeGreaterThan(0);
 
-  await user.click(screen.getByRole("radio", { name: "Picture" }));
+  await user.click(screen.getByRole("radio", { name: "Diagram" }));
   await user.clear(screen.getByLabelText("Find"));
   await user.type(screen.getByLabelText("Find"), "no-such-thing");
   expect(screen.getByText("Nothing matches the search or filters.")).toBeVisible();
@@ -247,7 +247,7 @@ it("leaves out VMs that are only on networks the user can't see and says so (rev
   renderPage(<TopologyPage />, { path: "/networks/topology" });
   await screen.findByRole("group", { name: "Network topology" });
   expect(
-    screen.getByText("1 VM is only on networks you can't see and is not drawn."),
+    screen.getByText("1 VM is only on networks you can't see and is not shown."),
   ).toBeVisible();
   await user.click(screen.getByRole("radio", { name: "List" }));
   const list = screen.getByRole("region", { name: "Network topology as a list" });

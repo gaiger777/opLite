@@ -39,6 +39,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
+import { useCreateParam } from "@/lib/createParam";
 
 /**
  * 알림 대상(SMTP·webhook): 목록, 만들기·고치기·지우기, 시험 보내기. 비밀이 있어 admin만 다루고 watch로 받지 않는다.
@@ -55,6 +56,8 @@ export function NotificationTargetsPage() {
   const [testing, setTesting] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["notification-targets"] });
+  // "+ 만들기"·처음 설정 도우미(`?create=1`, 계획 80-8)가 만들기 대화상자를 연다.
+  useCreateParam(() => setDialog({ target: null }), admin, targets.isSuccess);
 
   if (!admin) {
     return (

@@ -480,7 +480,7 @@ it("blocks the SDN type until SDN is set up", async () => {
   expect(option).toBeDisabled();
   expect(
     within(dialog).getByText(
-      "SDN networks need SDN (OVN) set up first, under Networking › SDN (virtual networks).",
+      "SDN networks need SDN (OVN) set up first, under Infrastructure › Networking › SDN.",
     ),
   ).toBeInTheDocument();
 });

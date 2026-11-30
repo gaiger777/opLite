@@ -2500,6 +2500,35 @@ impl MetricsSource for FakeMetrics {
                         .collect(),
                 }],
             },
+            MetricsScope::Vms { ref ids, last } => MetricsReply {
+                node: None,
+                vms: ids
+                    .iter()
+                    .map(|id| {
+                        let mut times: Vec<i64> =
+                            self.vm_times.iter().copied().filter(after).collect();
+                        times.drain(..times.len().saturating_sub(last as usize));
+                        VmSeries {
+                            vm: *id,
+                            node: self.node,
+                            samples: times
+                                .into_iter()
+                                .map(|t| VmSample {
+                                    t,
+                                    cpu: Some(f64::from(self.node.as_bytes()[0])),
+                                    mem_rss_mib: Some(100),
+                                    disk_read_bps: None,
+                                    disk_write_bps: None,
+                                    disk_read_iops: None,
+                                    disk_write_iops: None,
+                                    net_rx_bps: None,
+                                    net_tx_bps: None,
+                                })
+                                .collect(),
+                        }
+                    })
+                    .collect(),
+            },
         }
     }
 }
@@ -2573,6 +2602,89 @@ async fn metrics_of_the_other_node_are_read_over_rpc() {
             .starts_with("node \"node2\" did not answer: "),
         "{body}"
     );
+}
+
+/// VM 사용 목록에서 이름이 `name`인 줄
+fn usage_row<'a>(body: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    body["vms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == name)
+        .unwrap_or_else(|| panic!("{name}: {body:#}"))
+}
+
+/// 계획 80-4: VM 사용 목록은 VM이 도는 노드(B)에 노드 사이 RPC로 VM 여럿을 한 번에 묻는다. 꺼진 VM은 묻지 않고 `stopped`,
+/// B가 기능 `vm-metrics-list`를 알리지 않으면(옛 노드) 묻지 않고 `unsupported`, B가 닿지 않으면 `unavailable`이다.
+#[tokio::test]
+async fn vm_usage_is_read_from_the_node_running_the_vm() {
+    let (_root, a, mut b) = two_nodes().await;
+    let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let mut req = vm_request("web");
+    req["spec"]["node"] = serde_json::json!(b.id);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (status, body) = admin.post("/vms", vm_request("off")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let (_, vm) = admin.get("/vms/web").await;
+        if vm["status"]["phase"] == "running" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{vm}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let (status, body) = admin.get("/metrics/vms").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["unreachable"], serde_json::json!([]));
+    assert_eq!(body["unsupported"], serde_json::json!([]));
+    let web = usage_row(&body, "web");
+    assert_eq!(web["usage"], "ok", "{body:#}");
+    assert_eq!(web["node"], serde_json::json!(b.id));
+    assert_eq!(web["alloc"]["vcpus"], 1);
+    assert_eq!(web["alloc"]["memory_mib"], 256);
+    // B의 점(2000)만 — A는 묻지 않는다.
+    assert_eq!(web["samples"].as_array().unwrap().len(), 1, "{body:#}");
+    assert_eq!(web["samples"][0]["t"], 2_000);
+    let off = usage_row(&body, "off");
+    assert_eq!(off["usage"], "stopped");
+    assert_eq!(off["samples"], serde_json::json!([]));
+    let (_, body) = admin.get("/metrics/vms?since=2000").await;
+    assert_eq!(usage_row(&body, "web")["samples"], serde_json::json!([]));
+
+    // B가 기능을 알리지 않는다(옛 노드): 묻지 않는다.
+    let node = a.cluster.get::<NodeSpec>(b.id).unwrap().unwrap();
+    let mut old = node.status.clone();
+    old.features
+        .retain(|f| f != orbivisor_types::node::VM_METRICS_LIST);
+    a.cluster
+        .update_status::<NodeSpec>(b.id, &old)
+        .await
+        .unwrap();
+    let (status, body) = admin.get("/metrics/vms").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(usage_row(&body, "web")["usage"], "unsupported");
+    assert_eq!(usage_row(&body, "web")["samples"], serde_json::json!([]));
+    assert_eq!(body["unsupported"], serde_json::json!(["node2"]));
+    a.cluster
+        .update_status::<NodeSpec>(b.id, &node.status)
+        .await
+        .unwrap();
+
+    // B의 노드 간 서버를 멈추면 B의 VM은 `unavailable`이다.
+    let _ = b.peer_stop.take().unwrap().send(());
+    b.peer_server.take().unwrap().await.unwrap();
+    let (status, body) = admin.get("/metrics/vms?sort=cpu").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(usage_row(&body, "web")["usage"], "unavailable");
+    assert_eq!(usage_row(&body, "off")["usage"], "stopped");
+    assert_eq!(body["unreachable"], serde_json::json!(["node2"]));
+    assert_eq!(body["unsupported"], serde_json::json!([]));
 }
 
 /// 기록 조회(계획 60): 노드 기록은 그 노드에, VM 기록은 주인 노드에만 노드 사이 RPC로 묻고, 클러스터 모으기는 두 노드의

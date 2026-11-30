@@ -2700,6 +2700,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/metrics/vms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * VM 사용 목록(계획 80): 읽을 수 있는 VM(폴더·객체 권한 `system.read`)마다 할당(vCPU·메모리·디스크 크기 합 — 고정 값)과
+         *     사용(도는 노드에서 잰 최근 점 — CPU %·메모리 RSS·디스크·네트워크)을 준다. 돌지 않는 VM은 `stopped`(점 없음), 도는 노드가
+         *     닿지 않으면 `unavailable`, 그 노드가 이 읽기를 모르면(옛 노드) `unsupported`다. 정렬한 뒤 `limit`개까지 돌려주고
+         *     `total`은 자르기 전 수다. 값으로 정렬하면 먼저 모든 도는 VM의 마지막 점만(`since`와 상관없이) 읽어 줄 세우고, 남은 VM의
+         *     점을 다시 읽는다(`since` 뒤의 것). 차례는 그 순위 그대로다.
+         */
+        get: operations["list_vm_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/network-migrations": {
         parameters: {
             query?: never;
@@ -20710,6 +20733,21 @@ export interface components {
          * @enum {string}
          */
         VmAlertMetric: "cpu" | "mem_rss" | "disk_read" | "disk_write" | "disk_read_iops" | "disk_write_iops" | "net_rx" | "net_tx";
+        /** @description VM의 할당(스펙에서 읽은 고정 값) */
+        VmAlloc: {
+            /**
+             * Format: int64
+             * @description 디스크 볼륨 `size_bytes`의 합(CD-ROM 매체는 빼고, 찾지 못한 볼륨은 0)
+             */
+            disk_bytes: number;
+            /** Format: int32 */
+            memory_mib: number;
+            /**
+             * Format: int32
+             * @description 켜진 vCPU 수(`sockets × cores`)
+             */
+            vcpus: number;
+        };
         /** @description 미리 확인의 답. 문제가 있어도 200이다(문제 목록이 답). */
         VmCheck: {
             /** @description 별칭을 버전 모델로 고정한 CPU 모델(통과했을 때만) */
@@ -21231,6 +21269,42 @@ export interface components {
              */
             tpm_sha256?: string;
         };
+        /** @description `GET /metrics/vms`의 VM 하나(계획 80): 할당(고정 값)과 사용(최근 점들) */
+        VmUsage: {
+            alloc: components["schemas"]["VmAlloc"];
+            name: string;
+            /**
+             * Format: uuid
+             * @description 도는 노드(VM 상태의 `node`). 꺼진 VM은 없다.
+             */
+            node?: string | null;
+            /** @description VM 상태의 단계(`running`·`stopped`…) */
+            phase: components["schemas"]["VmPhase"];
+            /**
+             * @description `since` 뒤의 점(시각 순, 끝에서 [`VM_USAGE_POINTS`]개까지). 마지막 점이 최근 값이다. `usage`가 `ok`가 아니면 비고,
+             *     `ok`여도 아직 잰 점이 없으면 빈다.
+             */
+            samples: components["schemas"]["VmSample"][];
+            usage: components["schemas"]["VmUsageState"];
+            /** Format: uuid */
+            vm: string;
+        };
+        /** @description `GET /metrics/vms`의 응답 */
+        VmUsageResponse: {
+            /** @description 거른 뒤(읽을 수 있고 `vms` 조건에 맞는) VM 수. `vms`보다 크면 `limit`에서 잘렸다. */
+            total: number;
+            /** @description 답하지 않은 노드의 이름(정렬). 그 노드의 VM은 `unavailable`이다. */
+            unreachable: string[];
+            /** @description 이 읽기를 모르는 노드의 이름(정렬). 그 노드의 VM은 `unsupported`다. */
+            unsupported: string[];
+            /** @description 정렬한 뒤 `limit`개까지 */
+            vms: components["schemas"]["VmUsage"][];
+        };
+        /**
+         * @description VM 사용 값을 읽은 결과
+         * @enum {string}
+         */
+        VmUsageState: "ok" | "stopped" | "unavailable" | "unsupported";
         /**
          * @description 원본의 종류(`about.apiType`)
          * @enum {string}
@@ -25299,7 +25373,10 @@ export interface operations {
     };
     create_plan: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 새 이전 마법사가 만든 것: VM은 `disk_image`, 복구 계획은 `orbivisor` */
+                migrated_from?: "disk_image" | "orbivisor";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -27713,6 +27790,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NodeMetricsResponse"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_vm_metrics: {
+        parameters: {
+            query?: {
+                /** @description 이 `t`(VM이 도는 노드 시계의 유닉스 밀리초)보다 뒤의 점만. 없으면 끝에서 120개(10분)까지 */
+                since?: number;
+                /** @description 쉼표로 나눈 VM id나 이름(200개까지). 없으면 읽을 수 있는 모든 VM이다. 없거나 읽을 수 없는 VM은 조용히 빠진다. */
+                vms?: string;
+                /** @description 돌려줄 VM 수(1~100, 기본 25). 정렬한 뒤 앞에서 자른다. */
+                limit?: number;
+                /**
+                 * @description 정렬: `name`(기본), `cpu`, `memory`, `disk_io`, `network`(최근 값 큰 순, 값이 없는 VM은 뒤에 이름 순). 값 정렬의 순위는
+                 *     `since`와 상관없이 VM마다 가장 최근 점으로 매긴다(`since`는 돌려줄 점만 정한다).
+                 */
+                sort?: "name" | "cpu" | "memory" | "disk_io" | "network";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VmUsageResponse"];
                 };
             };
             "4XX": {
@@ -31873,7 +31989,10 @@ export interface operations {
     };
     create_vm: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 새 이전 마법사가 만든 것: VM은 `disk_image`, 복구 계획은 `orbivisor` */
+                migrated_from?: "disk_image" | "orbivisor";
+            };
             header?: never;
             path?: never;
             cookie?: never;

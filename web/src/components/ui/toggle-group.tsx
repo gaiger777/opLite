@@ -17,6 +17,11 @@ const ToggleGroupContext = React.createContext<
   orientation: "horizontal",
 })
 
+/** outline에 간격 0이면 분할 단추 모양이다 */
+function segmented(variant: VariantProps<typeof toggleVariants>["variant"], spacing?: number) {
+  return variant === "outline" && spacing === 0
+}
+
 function ToggleGroup({
   className,
   variant,
@@ -40,6 +45,8 @@ function ToggleGroup({
       style={{ "--gap": spacing } as React.CSSProperties}
       className={cn(
         "group/toggle-group flex w-fit flex-row items-center gap-[--spacing(var(--gap))] rounded-lg data-[size=sm]:rounded-[min(var(--radius-md),10px)] data-vertical:flex-col data-vertical:items-stretch",
+        // 붙은 outline 묶음은 분할 단추(회색 홈 + 고른 것만 흰 알약 — 계획 80 리뷰 1 중요 5: 고른 상태가 분명하게)
+        segmented(variant, spacing) && "gap-0.5 bg-muted p-0.5",
         className
       )}
       {...props}
@@ -62,6 +69,25 @@ function ToggleGroupItem({
 }: React.ComponentProps<typeof ToggleGroupPrimitive.Item> &
   VariantProps<typeof toggleVariants>) {
   const context = React.useContext(ToggleGroupContext)
+
+  if (segmented(context.variant, context.spacing)) {
+    return (
+      <ToggleGroupPrimitive.Item
+        data-slot="toggle-group-item"
+        data-variant="segmented"
+        data-size={context.size || size}
+        data-spacing={context.spacing}
+        className={cn(
+          toggleVariants({ variant: "default", size: context.size || size }),
+          "shrink-0 rounded-md text-muted-foreground hover:bg-transparent focus:z-10 focus-visible:z-10 data-[state=on]:bg-card data-[state=on]:font-semibold data-[state=on]:text-foreground data-[state=on]:shadow-sm data-[state=on]:ring-1 data-[state=on]:ring-border",
+          className
+        )}
+        {...props}
+      >
+        {children}
+      </ToggleGroupPrimitive.Item>
+    )
+  }
 
   return (
     <ToggleGroupPrimitive.Item

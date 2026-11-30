@@ -1,7 +1,7 @@
 {
   "vmware": {
     "back": "Back",
-    "next": "Next",
+    "nextTo": "Next: {{step}}",
     "yes": "Yes",
     "no": "No",
     "countOf": "{{count}} {{state}}",
@@ -70,10 +70,6 @@
         "passwordAgain": "Enter the password again when you change the host, port or user."
       }
     },
-    "migrations": {
-      "new": "New migration",
-      "empty": "No VMware migrations"
-    },
     "phase": {
       "draft": "Draft",
       "running": "Running",
@@ -134,8 +130,6 @@
     "migration": {
       "source": "Source",
       "mode": "Mode",
-      "vms": "VMs",
-      "created": "Created",
       "summary": "{{mode}} migration from {{source}}",
       "check": "Check",
       "start": "Start",
@@ -245,18 +239,15 @@
       "description": "Our snapshot and the target volumes are removed. The source VM stays as it is."
     },
     "wizard": {
-      "title": "New VMware migration",
-      "hint": "Go in order: ① connection and mode ② choose VMs ③ map networks and storage ④ limits and cutover ⑤ check each VM. It stays a draft until you start it.",
-      "steps": "Steps",
       "step": {
-        "source": "Source",
+        "source": "Connection",
         "vms": "VMs",
-        "mapping": "Mapping",
-        "policy": "Limits and cutover",
+        "mapping": "Target mapping",
+        "policy": "Mode and schedule",
         "check": "Check"
       },
       "pickSource": "Choose a source",
-      "noSources": "No sources yet.",
+      "noSources": "No saved vCenter or ESXi connection yet.",
       "draftLocked": "Draft {{name}} is already saved; its name, source and mode stay.",
       "reload": "Read again",
       "fetched": "Read at {{time}}",
@@ -279,7 +270,10 @@
         "pool": "Choose a pool or a default pool.",
         "range": "Enter a whole number in range.",
         "time": "Enter a valid time."
-      }
+      },
+      "connection": "Source connection",
+      "planName": "Migration plan name",
+      "addConnection": "New connection"
     },
     "picker": {
       "tree": "Inventory",
@@ -398,14 +392,12 @@
     "help": {
       "sourcesIntro": "To move VMs from VMware, first connect vCenter or ESXi here. VMware migration can then list its VMs for you to pick.",
       "sourcesEmpty": "Save a vCenter or ESXi address and account once, and VMware migration can pick and move its VMs.",
-      "migrationsIntro": "Move many VMware VMs as one plan. A warm migration copies VMs while they run and powers them off only briefly at cutover.",
-      "migrationsEmpty": "Pick VMs from a connected vCenter or ESXi and map networks and storage once to move many together.",
       "name": "The name of this connection (e.g. vcenter-seoul). Lowercase letters, digits and hyphens (not at the start or end); it cannot be changed later.",
       "port": "The HTTPS port, usually 443.",
       "user": "The VMware user to log in as (e.g. administrator@vsphere.local). It needs permission to read VMs, create and remove snapshots, change settings (CBT on and off, NIC connection, notes), shut down guests and power VMs off and on.",
       "password": "That user's password. It stays in the cluster and is never shown again.",
       "planName": "The name of this migration (e.g. wave-1). Lowercase letters, digits and hyphens (not at the start or end).",
-      "source": "The vCenter or ESXi connection to read VMs from. If there is none, add one under Connected vCenter & ESXi first.",
+      "source": "The vCenter or ESXi connection to read VMs from. If there is none, add one here with \"New connection\" (also managed under Migration › Migrate & import › Source connections).",
       "defaultPool": "The pool for disks on datastores set to 'Default pool' above. A shared pool lets VMs move between nodes easily.",
       "folderKind": "Put the moved VMs together in one folder, or rebuild VMware's folder tree.",
       "folder": "The Orbivisor folder for the moved VMs (or the VMware folder tree). They inherit its permissions.",

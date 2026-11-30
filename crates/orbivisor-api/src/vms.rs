@@ -18,7 +18,9 @@ use orbivisor_types::node::{
     NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
 };
 use orbivisor_types::placement::PlacementRuleSpec;
-use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
+use orbivisor_types::resource::{
+    Kind, MigratedFrom, Resource, ResourceSpec, keep_migrated_from, set_migrated_from,
+};
 use orbivisor_types::security_group::SecurityGroupSpec;
 use orbivisor_types::storage::{
     Volume, VolumeContent, VolumePhase, VolumeSpec, is_shared, pool_usable_on,
@@ -38,7 +40,9 @@ use crate::cluster::{missing_feature, require_feature};
 use crate::error::{ApiError, Json, Query};
 use crate::placement::{Assign, hard_violations};
 use crate::replication::start_replication;
-use crate::resources::{CreateRequest, UpdateRequest, check_name, if_match, lookup};
+use crate::resources::{
+    CreateRequest, MigratedFromQuery, UpdateRequest, check_name, if_match, lookup,
+};
 use crate::revision::{TASK, WARNING};
 use crate::scheduler::{
     HaCapacity, Inventory, ScheduleError, cpu_receives, cpu_starts, disk_moves, ha_capacity,
@@ -1208,6 +1212,7 @@ fn start_picks(state: &AppState, vm: &Vm) -> Result<bool, ApiError> {
 /// 쓰이지 않게 하면 응답 헤더 `orbivisor-warning`으로 알린다. `machine`을 빼면 지정 노드나 클러스터 아키텍처의
 /// 기본값이다(노드 목록을 읽지 못하는 폴더 사용자의 웹 만들기 화면이 쓴다, 아키텍처가 섞였으면 400).
 #[utoipa::path(post, path = "/vms", tag = "vms",
+    params(MigratedFromQuery),
     request_body = CreateRequest<VmSpec>,
     responses(
         (status = 201, body = Resource<VmSpec, VmStatus>, headers(
@@ -1219,9 +1224,11 @@ pub async fn create_vm(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     audit: AuditNote,
+    Query(migrated): Query<MigratedFromQuery>,
     Json(req): Json<CreateRequest<serde_json::Value>>,
 ) -> Result<(StatusCode, HeaderMap, Json<Vm>), ApiError> {
     check_name(&req.name)?;
+    let migrated = migrated.check(MigratedFrom::DiskImage)?;
     let req = with_machine(&state, req)?;
     // 폴더는 모든 노드가 알아야 쓴다(옛 노드는 폴더 권한을 모른다).
     if req.spec.folder.is_some() {
@@ -1236,6 +1243,7 @@ pub async fn create_vm(
     crate::quota::precheck_vm(&state.cluster, None, &req.spec)?;
     let mut vm: Vm = Resource::new(req.name, req.spec);
     vm.labels = req.labels;
+    set_migrated_from(&mut vm.labels, migrated);
     // 부하는 잠그기 전에 읽는다(리더가 아니면 리더에 물을 수 있다). 켜진 채 노드 없이 만들 때만 노드를 고른다.
     let picks = vm.spec.power == PowerState::Running && vm.spec.node.is_none();
     let scoring = score::scorer(&state, picks).await;
@@ -1489,6 +1497,8 @@ async fn write_spec(
             .into());
         }
         let (spec, labels) = edit(&current)?;
+        // 이전 출처 레이블은 서버만 단다 — 고치기가 붙이거나 지우지 않는다(리뷰 2 중요 4)
+        let labels = keep_migrated_from(&current.labels, labels);
         // 라이브 복원 중인 VM(계획 68)은 그 노드의 배선(디스크마다)으로만 켜진다: 디스크·노드를 바꾸지 않는다.
         if spec.disks != current.spec.disks || spec.node != current.spec.node {
             check_not_restoring(&current)?;

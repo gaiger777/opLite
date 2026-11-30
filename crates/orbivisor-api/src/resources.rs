@@ -40,6 +40,32 @@ use crate::state::AppState;
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::node::FOLDERS;
 
+/// 만들기의 이전 출처(VM·복구 계획만, 계획 80 리뷰 2). 서버가 `orbivisor.io/migrated-from` 레이블로 단다. 옛 노드는 이
+/// 질의를 모르고 지나친다(레이블이 없을 뿐).
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct MigratedFromQuery {
+    /// 새 이전 마법사가 만든 것: VM은 `disk_image`, 복구 계획은 `orbivisor`
+    #[param(inline)]
+    pub migrated_from: Option<orbivisor_types::resource::MigratedFrom>,
+}
+
+impl MigratedFromQuery {
+    /// 이 종류가 받는 값만(`allowed`) — 아니면 400
+    pub fn check(
+        &self,
+        allowed: orbivisor_types::resource::MigratedFrom,
+    ) -> Result<Option<orbivisor_types::resource::MigratedFrom>, ApiError> {
+        match self.migrated_from {
+            Some(from) if from != allowed => Err(ApiError::bad_request(format!(
+                "migrated_from must be {} here",
+                allowed.as_str()
+            ))),
+            from => Ok(from),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRequest<S> {

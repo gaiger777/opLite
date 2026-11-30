@@ -1,0 +1,238 @@
+{
+  "migrations": {
+    "wizard": {
+      "title": "새 이전",
+      "hint": "다른 플랫폼이나 파일에서 VM을 이 클러스터로 옮깁니다. 원본마다 할 수 있는 일이 다르면 오른쪽에 보입니다.",
+      "steps": "단계",
+      "back": "뒤로",
+      "nextTo": "다음: {{step}}"
+    },
+    "step": {
+      "source": "원본",
+      "connect": "연결",
+      "upload": "파일 올리기",
+      "vms": "VM 고르기",
+      "target": "대상 맞추기",
+      "spec": "VM 사양",
+      "method": "방식·일정",
+      "confirm": "확인"
+    },
+    "group": {
+      "platform": "가상화 플랫폼",
+      "file": "파일",
+      "orbivisor": "Orbivisor"
+    },
+    "badge": {
+      "warm": "켠 채 복사",
+      "many": "여러 대",
+      "revert": "되돌리기",
+      "soon": "준비 중",
+      "cold": "끈 채 가져오기",
+      "upload": "올리기",
+      "replication": "복제 기반",
+      "nearZero": "거의 무중단"
+    },
+    "source": {
+      "vmware": {
+        "name": "VMware vCenter · ESXi",
+        "description": "vSphere의 VM을 켠 채 복사하고 마지막 전환 때만 잠깐 끕니다.",
+        "sub": "vSphere 7·8·9를 지원합니다.",
+        "can": [
+          "VM을 켠 채로 디스크를 미리 복사(따뜻한 이전)",
+          "여러 VM을 한 계획으로, 전환 시각 예약",
+          "네트워크·데이터스토어를 이쪽 네트워크·풀에 맞춤",
+          "옮기기 전 검사(드라이버·펌웨어·디스크 형식)",
+          "전환 뒤 문제가 있으면 원본으로 되돌리기"
+        ]
+      },
+      "proxmox": {
+        "name": "Proxmox VE",
+        "description": "PVE 클러스터의 VM·디스크를 API로 가져옵니다.",
+        "sub": "아직 쓸 수 없습니다.",
+        "can": []
+      },
+      "hyperv": {
+        "name": "Microsoft Hyper-V",
+        "description": "VHDX 디스크와 설정을 가져옵니다.",
+        "sub": "아직 쓸 수 없습니다.",
+        "can": []
+      },
+      "ova": {
+        "name": "OVA · OVF",
+        "description": "어플라이언스 파일을 올려 VM을 만듭니다.",
+        "sub": "VMware·VirtualBox·어플라이언스 공급사의 OVA 묶음",
+        "can": [
+          "OVF 서술자에서 CPU·메모리·디스크·네트워크를 읽음",
+          "어플라이언스 네트워크를 이쪽 네트워크에 맞춤",
+          "VMDK 디스크를 고른 풀로 변환"
+        ]
+      },
+      "disk": {
+        "name": "디스크 이미지",
+        "description": "qcow2 · vmdk · raw 디스크 하나로 VM을 만듭니다.",
+        "sub": "qcow2·vmdk·raw 이미지(끊겨도 이어 올리기)",
+        "can": [
+          "이미지를 풀에 올리고 필요하면 변환",
+          "바꿀 수 있는 VM 사양(vCPU·메모리·네트워크)을 채워 둠",
+          "새 VM의 부팅 디스크로 붙임"
+        ]
+      },
+      "esxi": {
+        "name": "ESXi 데이터스토어 파일",
+        "description": "vCenter 없이 ESXi 호스트 하나에서 꺼진 VM을 복사합니다.",
+        "sub": ".vmx와 디스크를 데이터스토어에서 바로 읽습니다.",
+        "can": [
+          "ESXi 호스트 하나의 데이터스토어를 찾아봄",
+          "꺼진 VM을 디스크·설정째 복사",
+          "실행 전에 가져오기 화면에서 네트워크·풀을 맞춤"
+        ]
+      },
+      "orbivisor": {
+        "name": "다른 Orbivisor 클러스터",
+        "description": "연결한 원격 클러스터에서 VM을 복제한 뒤 이쪽에서 켭니다.",
+        "sub": "원격 복제와 복구 계획의 계획된 이전을 씁니다.",
+        "can": [
+          "연결한 원격 클러스터의 VM을 고름",
+          "원격 복제(백업 사본)로 이쪽에 복사",
+          "계획된 이전으로 전환: 원본을 끄고 이쪽 사본을 켬"
+        ]
+      }
+    },
+    "soon": "{{name}}은(는) 다음 판에서 나옵니다. 지금은 VM 디스크를 내보내 디스크 이미지나 OVA · OVF로 옮기세요.",
+    "noPermission": "이 원본을 쓸 권한이 없습니다({{what}}).",
+    "summary": {
+      "chosen": "고른 원본",
+      "saved": "저장된 연결",
+      "none": "저장된 연결이 아직 없습니다.",
+      "newConnection": "새 연결",
+      "state": {
+        "ok": "연결됨",
+        "error": "실패",
+        "unknown": "확인 전"
+      },
+      "change": "원본 바꾸기"
+    },
+    "list": {
+      "new": "새 이전",
+      "intro": "모든 원본의 이전·가져오기(VMware 이전 계획, OVA·ESXi 가져오기, 디스크 이미지로 만든 VM, 다른 클러스터에서 옮기는 계획)를 한곳에서 봅니다. 줄을 열면 진행을 보고, 새 이전은 원본을 골라 시작합니다.",
+      "empty": "아직 이전한 VM이 없습니다",
+      "emptyHint": "VMware·OVA·디스크 이미지·다른 클러스터에서 VM을 가져옵니다.",
+      "filter": "보기",
+      "filters": {
+        "all": "모두",
+        "vmware": "VMware",
+        "import": "OVA·ESXi 가져오기",
+        "disk": "디스크 이미지",
+        "orbivisor": "다른 Orbivisor"
+      },
+      "source": "원본",
+      "vms": "VM",
+      "created": "만든 때",
+      "noneHere": "이 종류는 없습니다.",
+      "remote": {
+        "running": "옮기는 중",
+        "planned": "계획됨",
+        "succeeded": "옮김 끝",
+        "partial": "일부 실패",
+        "failed": "실패",
+        "cancelled": "취소됨"
+      }
+    },
+    "ova": {
+      "submit": "올리기 시작"
+    },
+    "disk": {
+      "upload": {
+        "title": "파일 올리기",
+        "description": "디스크 이미지를 풀에 올리거나 전에 올린 것을 고릅니다. VM에 붙지 않은 디스크여야 합니다."
+      },
+      "spec": {
+        "title": "VM 사양",
+        "description": "새 VM은 이 디스크로 부팅합니다. 값은 바꿀 수 있는 기본값입니다."
+      },
+      "confirm": {
+        "title": "확인",
+        "description": "사양을 확인하고 VM을 만듭니다."
+      },
+      "create": "VM 만들기",
+      "uploadButton": "디스크 이미지 올리기",
+      "formats": "qcow2 · vmdk · raw",
+      "volume": "디스크",
+      "volumeHint": "어떤 VM도 쓰지 않는 볼륨입니다. 가져오는 중인 볼륨은 끝나면 고를 수 있습니다.",
+      "pick": "디스크 고르기",
+      "volumeOption": "{{name}} ({{pool}}, {{size}})",
+      "importing": "{{name}} (가져오는 중…)",
+      "vcpus": "vCPU",
+      "memory": "메모리(MiB)",
+      "network": "네트워크",
+      "userNetwork": "user(NAT, 브리지 없음)",
+      "firmware": "펌웨어",
+      "firmwareHint": "다른 플랫폼의 이미지는 대개 BIOS로 부팅합니다. UEFI로 설치한 게스트면 UEFI를 고르세요.",
+      "bus": "디스크 버스",
+      "busHint": "virtio 드라이버가 없는 게스트(드라이버 전 Windows 등)는 SATA",
+      "start": "만든 뒤 VM 켜기",
+      "created": "VM {{name}}을(를) 만들었습니다.",
+      "errors": {
+        "volume": "준비된 디스크를 고르세요.",
+        "vmExists": "같은 이름의 VM이 이미 있습니다."
+      }
+    },
+    "remote": {
+      "connect": {
+        "title": "연결",
+        "description": "VM을 옮겨 올 원격 클러스터를 고릅니다."
+      },
+      "vms": {
+        "title": "VM 고르기",
+        "description": "이쪽으로 가져올 원격 클러스터의 VM입니다."
+      },
+      "target": {
+        "title": "대상 맞추기",
+        "description": "사본을 이 클러스터 어디에 둘지 정합니다."
+      },
+      "confirm": {
+        "title": "확인",
+        "description": "이 VM들의 복구 계획을 만듭니다. 복제와 전환(계획된 이전)은 계획 화면에서 실행합니다."
+      },
+      "create": "복구 계획 만들기",
+      "none": "연결한 원격 클러스터가 없습니다.",
+      "pick": "원격 클러스터",
+      "vmsOf": "{{remote}}의 VM",
+      "loading": "원격 VM을 읽는 중…",
+      "noVms": "볼 수 있는 원격 VM이 없습니다.",
+      "planName": "계획 이름",
+      "planNameHint": "이전을 맡을 복구 계획의 이름",
+      "pool": "풀",
+      "poolHint": "VM 디스크를 둘 이 클러스터의 풀",
+      "pickPool": "풀 고르기",
+      "from": "원본",
+      "vmsLabel": "VM",
+      "created": "복구 계획 {{name}}을(를) 만들었습니다. 사본이 준비되면 계획된 이전을 실행하세요.",
+      "after": "다음은 계획 화면에서: VM마다 최근 사본이 이쪽에 있는지 보고 계획된 이전을 실행합니다 — 원본 VM은 꺼지고 이쪽 사본이 켜집니다.",
+      "errors": {
+        "remote": "원격 클러스터를 고르세요.",
+        "vms": "VM을 하나 이상 고르세요.",
+        "pool": "풀을 고르세요."
+      }
+    },
+    "target": {
+      "title": "대상 맞추기",
+      "description": "가져온 VM의 이름·풀·네트워크·CPU를 정하고 실행합니다. 실행하면 가져오기 화면에서 진행을 봅니다.",
+      "uploading": "{{name}}을(를) 올리는 중입니다. 다 올리면 서버가 OVA를 풀어 보고 여기서 이어 갑니다.",
+      "waiting": "가져오기 {{name}}을(를) 기다리는 중…",
+      "sourceVm": "원본 VM {{name}} · vCPU {{vcpus}} · {{memory}} · 디스크 {{disks}}개",
+      "open": "가져오기 {{name}} 화면 열기",
+      "later": "나중에 하기(목록으로)",
+      "processing": "다 올렸습니다. 서버가 {{name}}의 OVA를 풀어 보는 중…",
+      "progress": "{{name}} 올리기 진행률",
+      "failed": "{{name}}을(를) 올리지 못했습니다: {{error}}",
+      "cancelled": "{{name}} 올리기를 취소했습니다.",
+      "retry": "다시 올리기"
+    },
+    "change": {
+      "title": "원본을 바꿀까요?",
+      "description": "이 마법사에서 지금까지 고른 것이 사라집니다. 이미 저장한 VMware 초안은 이전·가져오기 목록에 남아 거기서 이어 갈 수 있습니다.",
+      "confirm": "원본 바꾸기"
+    }
+  }
+}

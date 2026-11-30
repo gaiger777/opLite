@@ -129,7 +129,7 @@
     "cpu_flag_restricted": "Only a cluster administrator can turn on these CPU flags: {{message}}",
     "invalid_cpu_flags": "Invalid CPU flags: {{message}}",
     "cpu_baseline_unsupported": "Some nodes cannot run the pinned CPU model: {{message}}",
-    "sdn_not_ready": "SDN (OVN) is not set up yet. Set it up under Networking › SDN (virtual networks).",
+    "sdn_not_ready": "SDN (OVN) is not set up yet. Set it up under Infrastructure › Networking › SDN.",
     "sdn_exists": "{{message}}",
     "sdn_limit": "SDN (OVN) can have at most 5 central nodes.",
     "sdn_last_central": "The last OVN central node cannot be removed.",
@@ -201,7 +201,6 @@
   },
   "nav": {
     "vms": "Virtual machines",
-    "imports": "Imports",
     "volumes": "Volumes",
     "pools": "Storage pools",
     "backups": "Backups",
@@ -255,16 +254,15 @@
     "routers": "Routers",
     "floatingIps": "Floating IPs",
     "loadBalancers": "Load balancers",
-    "topology": "Topology",
+    "topology": "Network diagram",
     "dr": "DR",
     "backupStores": "Backup stores",
-    "clusterMap": "Map",
-    "clusterMapKeywords": "map, topology, 3d, cluster view",
-    "vmwareMigrations": "VMware migrations",
-    "vmwareSources": "VMware sources",
+    "clusterMap": "Infrastructure map",
+    "clusterMapKeywords": "infrastructure map, map, picture, visualize, topology, 3d, cluster view",
+    "migrationSources": "Source connections",
     "vmExports": "Exports",
-    "vmwareMigrationsKeywords": "vmware, vcenter, esxi, migrate, warm, cutover, wave",
-    "vmwareSourcesKeywords": "vmware, vcenter, esxi, connection",
+    "migrationsKeywords": "migrate, migration, import, vmware, vcenter, esxi, vmware migrations, vmware migration (live), warm, cutover, wave, imports (OVA, ESXi), ova, ovf, disk image, qcow2, vmdk, proxmox, hyper-v, remote cluster",
+    "vmwareSourcesKeywords": "vmware, vcenter, esxi, connection, vmware sources, sources",
     "vmExportsKeywords": "export, ova, ovf, vmdk",
     "history": "Change history",
     "historyKeywords": "history, config history, changes, revision, rollback, restore, drift",
@@ -275,12 +273,9 @@
     "group": {
       "overview": "Overview",
       "vms": "Virtual machines",
-      "images": "Images & migration",
-      "storage": "Storage",
-      "network": "Networking",
-      "cluster": "Cluster & availability",
-      "backup": "Backup & recovery",
-      "records": "Records",
+      "infra": "Infrastructure",
+      "protect": "Protection",
+      "migrate": "Migration",
       "admin": "Administration",
       "account": "My account"
     },
@@ -292,29 +287,18 @@
       "createVm": "Create VM",
       "images": "OS images",
       "isos": "ISO files",
-      "imports": "Imports (OVA, ESXi)",
-      "vmware": "VMware migration (live)",
       "volumes": "Disks (volumes)",
       "securityGroups": "Firewall (security groups)",
-      "routing": "Routers & floating IPs",
-      "sdn": "SDN (virtual networks)",
-      "topology": "Topology diagram",
       "cluster": "Cluster (members, CA)",
       "haGroups": "Automatic recovery (HA)",
       "haChecks": "HA failure checks",
-      "placement": "Placement & balancing",
       "backupJobs": "Backup schedules",
-      "remotes": "Remotes & replication",
       "dr": "DR (disaster recovery)",
       "tasks": "Task history",
       "history": "Change history",
       "applySets": "Managed as code (YAML)",
       "general": "General & updates",
-      "users": "Users & groups",
-      "roles": "Roles & permissions",
       "realms": "Sign-in methods (realms)",
-      "security": "Security & certificates",
-      "notifications": "Where to send alerts",
       "tokens": "My API tokens",
       "account": "My two-step verification"
     },
@@ -333,7 +317,35 @@
       "activity": "Activity",
       "settings": "Settings"
     },
-    "floatingIpsKeywords": "floating ip, public ip, external ip, external address, fip, elastic ip"
+    "floatingIpsKeywords": "floating ip, public ip, external ip, external address, fip, elastic ip",
+    "menu": {
+      "tasks": "Tasks",
+      "vms": "Virtual machines",
+      "media": "Images & ISOs",
+      "hosts": "Nodes & cluster",
+      "storage": "Storage",
+      "network": "Networking",
+      "firewall": "Firewall",
+      "availability": "Availability & placement",
+      "backups": "Backups",
+      "replication": "Replication & DR",
+      "migrate": "Migrate & import",
+      "applySets": "Managed as code",
+      "settings": "Settings",
+      "users": "Users & permissions"
+    },
+    "tab": {
+      "home": "Home",
+      "vms": "VMs",
+      "alerts": "Alerts",
+      "tasks": "Tasks",
+      "menu": "Menu"
+    },
+    "tabBar": "Quick navigation",
+    "changed": "The menu has changed",
+    "changedDetail": "Items are grouped by task, and Administration (settings, users and permissions, audit log, subscription) always stays at the bottom of the sidebar. Search (⌘K) also finds the old names.",
+    "tasksKeywords": "task history, tasks, activity",
+    "topologyKeywords": "topology, topology diagram, picture, network topology, diagram"
   },
   "header": {
     "language": "Language",
@@ -917,7 +929,8 @@
     "view": {
       "running": "Running",
       "failed": "Failed",
-      "thisNode": "On this node"
+      "stopped": "Stopped",
+      "pinned": "My favorites"
     },
     "bulk": {
       "action": {
@@ -966,7 +979,20 @@
     "addresses": "Addresses",
     "createFirst": "Create your first VM",
     "fromTemplate": "Quick start from a template",
-    "createVm": "Create VM"
+    "createVm": "Create VM",
+    "disk": "Disk",
+    "use": {
+      "cpu": "CPU use",
+      "mem": "Memory use",
+      "io": "Disk I/O"
+    },
+    "liveNote": "Allocated is what each VM is set to (fixed); used is the real value, refreshed every 5 seconds.",
+    "group": {
+      "alloc": "Allocated · fixed",
+      "use": "Used · live"
+    },
+    "allocLine": "Allocated {{vcpus}} vCPU · {{memory}} · {{disk}}",
+    "sparkOf": "{{name}} of {{vm}}, last 5 minutes, now {{value}}"
   },
   "snapshots": {
     "created": "Created",
@@ -1384,8 +1410,6 @@
     "copyKeepHint": "Retention of the copies in the copy store. Leave all empty to use the job's retention."
   },
   "imports": {
-    "empty": "No imports.",
-    "upload": "Upload OVA",
     "uploadTitle": "Upload an OVA",
     "uploadDescription": "The file goes to the node you are connected to ({{node}}) and stays there until the import is done or deleted. The import runs on that node.",
     "file": "OVA file",
@@ -1393,7 +1417,6 @@
     "review": "Review",
     "noResponse": "{{name}}: no response from the server. Check the import list for the result.",
     "sourceVm": "Source VM",
-    "vm": "VM",
     "vmGone": "Deleted VM",
     "phase": {
       "ready": "Ready",
@@ -1455,7 +1478,6 @@
       "datacenter": "Enter the datacenter.",
       "vm": "Choose a VM."
     },
-    "esxi": "Import from ESXi",
     "esxiTitle": "Import from ESXi",
     "esxiDescription": "The node you are connected to ({{node}}) connects to VMware and runs the import. The password stays only in that node's memory, so if that node restarts, create the import again.",
     "host": "Host",
@@ -2645,12 +2667,7 @@
     "failedTasks": "Failed tasks (24 h)",
     "viewFailedTasks": "View failed tasks",
     "clusterHidden": "Nodes, capacity and cluster charts need permission to read the cluster.",
-    "boardAfterUpgrade": "Upgrade every node to see the operator dashboard (map, details and allocation by node).",
-    "more": {
-      "label": "More widgets",
-      "show": "Show more widgets",
-      "hide": "Hide widgets"
-    }
+    "boardAfterUpgrade": "Upgrade every node to see the operator dashboard (map, details and allocation by node)."
   },
   "settings": {
     "updates": "Updates",
@@ -2770,7 +2787,8 @@
       "enable": "Turn on Prometheus endpoint",
       "disable": "Turn off Prometheus endpoint",
       "enabled": "The Prometheus endpoint is on.",
-      "disabled": "The Prometheus endpoint is off."
+      "disabled": "The Prometheus endpoint is off.",
+      "showExample": "Show an example configuration"
     },
     "toc": "Settings contents"
   },
@@ -3719,7 +3737,8 @@
     "create": "Create: {{what}}",
     "theme": "Theme: {{theme}}",
     "density": "Density: {{density}}",
-    "bigMap": "Infrastructure map (full size)"
+    "bigMap": "Infrastructure map (full size)",
+    "setupGuide": "Show the setup guide again"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -3729,7 +3748,7 @@
       "general": "General",
       "navigation": "Go to",
       "list": "Lists",
-      "map": "Cluster map"
+      "map": "Infrastructure map"
     },
     "palette": "Command palette",
     "help": "Show this help",
@@ -3739,15 +3758,15 @@
     "favorite": "Favorite this resource",
     "center": "Tasks and alerts",
     "go": {
-      "overview": "Overview",
+      "overview": "Dashboard",
       "vms": "Virtual machines",
-      "images": "Images & migration",
+      "images": "Images & ISOs",
       "storage": "Storage",
       "network": "Networking",
-      "cluster": "Cluster & availability",
-      "backup": "Backup & recovery",
-      "records": "Records",
-      "admin": "Administration"
+      "cluster": "Nodes & cluster",
+      "backup": "Backups",
+      "records": "Tasks",
+      "admin": "Settings"
     },
     "list": {
       "next": "Next row",
@@ -3786,7 +3805,15 @@
     "noMatch": "Nothing matches the search or filter.",
     "details": "Show details for {{name}}",
     "more": "Details",
-    "detailsOnly": "only under Details"
+    "detailsOnly": "only under Details",
+    "clearFilter": "Clear filter {{name}}",
+    "savedViews": "Saved views",
+    "density": "Row density",
+    "densityOf": {
+      "comfortable": "Comfortable",
+      "compact": "Compact"
+    },
+    "filterBy": "Filter by {{name}}"
   },
   "impact": {
     "vmsAssigned": "VMs assigned to it: {{count}}",
@@ -3824,6 +3851,16 @@
     "vcpus": "vCPUs given to running VMs",
     "memory": "Memory given to running VMs",
     "vcpusOf": "{{used}} of {{total}} cores"
+  },
+  "setupMode": {
+    "banner": "Setup guide · step {{index}} of {{total}} — {{name}}",
+    "hint": "Defaults are filled in. Creating it takes you back to the guide.",
+    "steps": {
+      "pool": "Storage pool",
+      "network": "VM network",
+      "backup": "Backup store and schedule",
+      "notify": "Notification targets"
+    }
   },
   "firstSteps": {
     "title": "First steps",
@@ -4143,7 +4180,7 @@
     },
     "cluster": {
       "title": "CPU baseline",
-      "mode": "Baseline: {{mode}}. Change it in Administration › General & updates.",
+      "mode": "Baseline: {{mode}}. Change it in Administration › Settings › General & updates.",
       "mask": "Hidden from every VM: {{flags}}",
       "noBaseline": "No baseline. VMs with the cluster model run like host.",
       "since": "Since {{time}}",
@@ -4165,7 +4202,7 @@
       "pinnedFlags": "Flags",
       "autoFlags": "Add common flags",
       "autoFlagsHint": "Also turn on flags every node supports beyond the chosen model.",
-      "mask": "Hide from every VM",
+      "mask": "CPU features hidden from every VM",
       "maskHint": "These flags are hidden from all VMs, including host VMs, at their next power cycle. Use this to hide a CPU feature because of a vulnerability.",
       "save": "Save CPU settings",
       "unsupported": "Some nodes cannot run the pinned model: {{nodes}}",
@@ -4461,7 +4498,7 @@
     },
     "noChassis": "No node is ready for SDN",
     "kindNotReady": "SDN (OVN) — not set up",
-    "notReadyHint": "SDN networks need SDN (OVN) set up first, under Networking › SDN (virtual networks).",
+    "notReadyHint": "SDN networks need SDN (OVN) set up first, under Infrastructure › Networking › SDN.",
     "statusUnknown": "Cannot read the SDN state ({{error}}); the server checks it when you create the network.",
     "mtuHint": "Empty means 1442 (1500 minus 58 bytes of tunnel header); usually leave it. Raise it if the physical network takes large (jumbo) frames.",
     "wizard": {
@@ -4608,8 +4645,8 @@
       "removing": "removing",
       "saved": "Saved the SDN settings of {{name}}.",
       "noNode": "No node has physnet {{physnet}} ready",
-      "pickHint": "The physical network name tied to a bridge on a node's page (Cluster & availability › Nodes › a node's SDN physical networks).",
-      "noneHint": "No node has a physical network yet. Add one on a node's page first (Cluster & availability › Nodes › a node's SDN physical networks).",
+      "pickHint": "The physical network name tied to a bridge on a node's page (Infrastructure › Nodes & cluster › a node's SDN physical networks).",
+      "noneHint": "No node has a physical network yet. Add one on a node's page first (Infrastructure › Nodes & cluster › a node's SDN physical networks).",
       "vlanHint": "Optional, 1–4094. Empty plugs straight into the physical network untagged (flat).",
       "mtuHint": "1280–9000. Empty means 1500 (same as the physical network). Raise it if the physical switches take jumbo frames.",
       "errors": {
@@ -4688,7 +4725,7 @@
     }
   },
   "router": {
-    "sdnNotReady": "Routers and floating IPs need SDN set up first, under Networking › SDN (virtual networks).",
+    "sdnNotReady": "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN.",
     "empty": {
       "title": "No routers",
       "description": "Create a router to join SDN private networks or let private VMs reach the internet."
@@ -4743,7 +4780,7 @@
     "activeNow": "active",
     "standby": "standby",
     "noGateway": "No gateway node",
-    "gatewayError": "No gateway node has the physical network of {{network}} ready. The router's outside port stays off (no SNAT or floating IPs) until one has: set it under Cluster & availability › Nodes › a node's SDN physical networks.",
+    "gatewayError": "No gateway node has the physical network of {{network}} ready. The router's outside port stays off (no SNAT or floating IPs) until one has: set it under Infrastructure › Nodes & cluster › a node's SDN physical networks.",
     "liveError": "Could not read the active gateway from OVN: {{error}}",
     "hostingOutside": "Active now: {{node}}.",
     "upstreamHint": "These routes are not translated. The physical router needs them:",
@@ -4846,7 +4883,7 @@
     }
   },
   "lb": {
-    "sdnNotReady": "Load balancers need SDN set up first, under Networking › SDN (virtual networks).",
+    "sdnNotReady": "Load balancers need SDN set up first, under Infrastructure › Networking › SDN.",
     "empty": {
       "title": "No load balancers",
       "description": "To put several web servers behind one address, create a load balancer on an SDN network attached to a router."
@@ -4952,13 +4989,13 @@
   },
   "topology": {
     "mode": "View",
-    "picture": "Picture",
+    "picture": "Diagram",
     "list": "List",
     "folder": "Network folder",
     "allFolders": "All folders",
     "hideSimple": "Hide simple networks",
     "hideVms": "Hide VMs",
-    "big": "This is a large picture. Pick a network folder or hide VMs to make it easier to read.",
+    "big": "There are many items to show. Pick a network folder or hide VMs to make it easier to read.",
     "hidden_one": "{{count}} item you can't see is left out.",
     "hidden_other": "{{count}} items you can't see are left out.",
     "keys": "Arrow keys move between items, Enter opens one. Pointing at an item lights up its path to the outside. \"More\" cards unfold a network.",
@@ -4984,7 +5021,7 @@
     },
     "empty": {
       "title": "No networks",
-      "description": "Create a network and this page draws how it connects to VMs and routers.",
+      "description": "Create a network and this page shows how it connects to VMs and routers.",
       "create": "Create a network"
     },
     "providers": "Physical networks",
@@ -5020,8 +5057,8 @@
       "lb": "Load balancer {{name}}, VIP {{vip}}, {{online}} of {{total}} members up",
       "fold": "Fold the VMs on {{network}}"
     },
-    "nicless_one": "{{count}} VM is only on networks you can't see and is not drawn.",
-    "nicless_other": "{{count}} VMs are only on networks you can't see and are not drawn.",
+    "nicless_one": "{{count}} VM is only on networks you can't see and is not shown.",
+    "nicless_other": "{{count}} VMs are only on networks you can't see and are not shown.",
     "search": "Find",
     "searchPlaceholder": "VM, IP, network, CIDR, router",
     "networkFilter": "Network",
@@ -5855,8 +5892,6 @@
       "sourceFormat": "The format of the file. VMware disks are vmdk; cloud images are usually qcow2."
     },
     "imports": {
-      "intro": "Bring VMs from VMware into Orbivisor, from an OVA file or straight from ESXi or vCenter. Review the proposed settings and run it to get a stopped VM.",
-      "empty": "To bring a VMware VM over, upload an OVA file or connect to ESXi.",
       "ovaFile": "An .ova file exported from VMware. It goes to the node you are connected to.",
       "ovaName": "The name of this import. Filled in from the file name.",
       "vmName": "The name of the VM to create. It must not clash with another VM.",
@@ -6060,8 +6095,8 @@
       "onFail": "What to do when the check fails for longer than the wait time. Empty uses the default for what it checks."
     },
     "topology": {
-      "intro": "See in one picture how networks, routers, floating IPs (external addresses), VMs and load balancers connect. Click an item to open it.",
-      "folder": "Draws only this folder's networks. Narrow it down when the picture is large."
+      "intro": "See in one diagram how networks, routers, floating IPs (external addresses), VMs and load balancers connect. Click an item to open it.",
+      "folder": "Shows only this folder's networks. Narrow it down when there are many items."
     },
     "users": {
       "intro": "Users who can sign in to this cluster (local users, and directory users who have signed in at least once). The global role sets what they can do across the cluster; extra rights per folder or VM are set on the Permissions page.",
@@ -6166,5 +6201,123 @@
     "over": "×{{times}} overcommitted",
     "warn": "Warning",
     "danger": "Critical"
+  },
+  "home": {
+    "greeting": "Hello, {{name}}",
+    "clusterName": "{{name}} cluster",
+    "leaderIs": "leader {{name}}",
+    "nodeCount_one": "{{count}} node",
+    "nodeCount_other": "{{count}} nodes",
+    "vmTotal_one": "{{count}} virtual machine",
+    "vmTotal_other": "{{count}} virtual machines",
+    "rangeLabel": "Chart period",
+    "range": {
+      "1h": "1 h",
+      "6h": "6 h",
+      "24h": "24 h",
+      "7d": "7 d"
+    },
+    "customize": "Customize",
+    "customizeHint": "Turn widgets on or off and drag them (or use the arrows) to reorder. Saved per user in this browser.",
+    "nothingShown": "No widgets are on. Turn some on in \"Customize\".",
+    "widget": {
+      "summary": "Summary",
+      "nodes": "Nodes overview",
+      "vmUsage": "VM usage",
+      "alerts": "Alerts",
+      "tasks": "Recent tasks",
+      "map": "Infrastructure map",
+      "pools": "Storage pool usage",
+      "clusterCharts": "Cluster load charts",
+      "favorites": "Favorites"
+    },
+    "widgetHint": {
+      "summary": "Nodes, VMs, CPU, memory, alerts",
+      "nodes": "Allocated (fixed) and used (live) per node — cards, table, map",
+      "vmUsage": "Allocated and used for the top 8 VMs, sortable",
+      "alerts": "Alerts firing, critical first",
+      "tasks": "Last 5 tasks",
+      "map": "2.5D thumbnail with an open link",
+      "pools": "Used and provisioned per pool",
+      "clusterCharts": "CPU, memory, disk and network trends",
+      "favorites": "Pinned VMs and nodes"
+    },
+    "widgetNoAccess": "Needs permission to read the cluster.",
+    "presets": "Presets",
+    "preset": {
+      "operator": "Operator",
+      "capacity": "Capacity planning",
+      "minimal": "Minimal"
+    },
+    "resetLayout": "Reset to default",
+    "widgets": "Widgets",
+    "moveUp": "Move {{name}} up",
+    "moveDown": "Move {{name}} down",
+    "show": "Show {{name}}",
+    "done": "Done",
+    "ofHealthy": "/ {{total}} healthy",
+    "offlineCount_one": "{{count}} offline",
+    "offlineCount_other": "{{count}} offline",
+    "maintenanceCount_one": "{{count}} in maintenance",
+    "maintenanceCount_other": "{{count}} in maintenance",
+    "ofRunning": "/ {{total}} running",
+    "stoppedCount_one": "{{count}} stopped",
+    "stoppedCount_other": "{{count}} stopped",
+    "cpu": "CPU",
+    "memory": "Memory",
+    "disk": "Disk",
+    "diskIo": "Disk I/O",
+    "used": "used",
+    "cpuAlloc": "{{vcpus}} vCPU / {{threads}} threads",
+    "alertBreakdown": "{{critical}} critical · {{warning}} warning",
+    "failedTasks_one": "{{count}} failed task",
+    "failedTasks_other": "{{count}} failed tasks",
+    "spark": "{{name}} over the last {{range}}, now {{value}}",
+    "sparkOf": "{{name}} of {{vm}} over the last {{range}}, now {{value}}",
+    "vmCount_one": "{{count}} VM",
+    "vmCount_other": "{{count}} VMs",
+    "attention": "Attention",
+    "usageLive": "Used · live",
+    "legendAlloc": "Allocated (fixed)",
+    "legendUse": "Used (live)",
+    "nodesView": "Node view",
+    "view": {
+      "cards": "Cards",
+      "table": "Table",
+      "map": "Map"
+    },
+    "usage": {
+      "unavailable": "Node unreachable",
+      "unsupported": "Node needs upgrade"
+    },
+    "allocLine": "{{vcpus}} vCPU · {{memory}} · {{disk}}",
+    "vmUsageUpgrading": "Upgrade every node to see allocation and live use per VM. Until then these are the top VMs by average CPU over the last hour.",
+    "vmSort": "Sort",
+    "sort": {
+      "cpu": "CPU",
+      "memory": "Memory",
+      "disk_io": "Disk I/O"
+    },
+    "sortBy": {
+      "cpu": "Highest CPU",
+      "memory": "Most memory",
+      "disk_io": "Most disk I/O"
+    },
+    "vmUsageSub": "{{sort}} · top {{count}}",
+    "viewAll": "View all",
+    "noVms": "No VMs you can see.",
+    "groupAlloc": "Allocated · fixed",
+    "groupUse": "Used · live",
+    "state": "State",
+    "open": "Open",
+    "mapThumb": "Infrastructure map thumbnail: {{nodes}} nodes, {{vms}} VMs",
+    "mapThumbHint": "See nodes, racks and networks in 2.5D. A thicker block means more VMs.",
+    "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
+    "nodeDetails": "{{node}} resources in detail",
+    "setupNudge": "{{left}} of {{total}} setup steps left.",
+    "setupContinue": "Continue",
+    "more": "Dashboard menu",
+    "setupAgain": "Show the setup guide again",
+    "setupNudgeMore": "Other setup (networks, backups, notifications): {{left}} of {{total}} steps left."
   }
 }

@@ -86,9 +86,17 @@ function mockApi(as: Principal) {
       HttpResponse.json({ name: "lab", ca_fingerprint: "x", node: "n1", members: [] }),
     ),
     http.get(apiUrl("/settings"), () => HttpResponse.json(SETTINGS)),
-    ...["/users", "/realms", "/tokens", "/remotes", "/ha-checks", "/templates", "/alert-rules"].map(
-      (path) => http.get(apiUrl(path), empty),
-    ),
+    ...[
+      "/users",
+      "/realms",
+      "/tokens",
+      "/remotes",
+      "/ha-checks",
+      "/templates",
+      "/alert-rules",
+      "/vmware-migrations",
+      "/vmware-sources",
+    ].map((path) => http.get(apiUrl(path), empty)),
     http.get(apiUrl("/notification-targets"), empty),
     http.get(apiUrl("/audit"), () => HttpResponse.json({ items: [], next: null })),
     http.get(apiUrl("/placement"), () => HttpResponse.json({ moves: [], nodes: [] })),
@@ -124,7 +132,7 @@ afterEach(() => localStorage.clear());
 
 it("shows a thin progress bar while a lazy page loads", async () => {
   const router = renderApp("/");
-  await screen.findByRole("heading", { level: 1, name: "Home" });
+  await screen.findByRole("heading", { level: 1, name: /^Hello, / });
   void router.navigate("/audit");
   expect(await screen.findByRole("progressbar", { name: "Loading page" })).toBeInTheDocument();
   auditGate.open();
@@ -137,8 +145,8 @@ it("shows a thin progress bar while a lazy page loads", async () => {
 it("offers a reload inside the shell when a page chunk is gone after a deploy", async () => {
   const user = userEvent.setup();
   renderApp("/settings");
-  await user.click(await screen.findByRole("button", { name: "Administration menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Subscription" }));
+  // 접은 레일 아래 고정 관리 아이콘
+  await user.click(await screen.findByRole("link", { name: "Subscription" }));
   expect(
     await screen.findByRole("heading", { level: 1, name: "A new version is available" }),
   ).toBeInTheDocument();
@@ -150,7 +158,8 @@ it("offers a reload inside the shell when a page chunk is gone after a deploy", 
 
 it.each(LEGACY_REDIRECTS)("moves $from to $to with its query and hash", async ({ from, to }) => {
   const router = renderApp(`${from}?x=1#h`);
-  await vi.waitFor(() => expect(where(router)).toBe(`${to}?x=1#h`));
+  // 갈 곳에 쿼리가 있으면 그 뒤에 잇는다(`/imports?x=1` → `/migrations?source=import&x=1`).
+  await vi.waitFor(() => expect(where(router)).toBe(`${to}${to.includes("?") ? "&" : "?"}x=1#h`));
   // 넘기기는 기록을 바꾼다(뒤로 가기가 옛 주소로 돌아가 다시 넘기지 않게).
   expect(router.state.historyAction).toBe("REPLACE");
   expect(await screen.findByRole("heading", { level: 1 })).not.toHaveTextContent("Page not found");
@@ -162,15 +171,16 @@ it.each(OLD_NAV_PATHS)("still opens %s", async (path) => {
   expect(heading).not.toHaveTextContent("Page not found");
 });
 
-// VMware 이전·원본·내보내기(계획 72): 늦게 받는 화면과 문구로 열린다. 이전·원본은 VMware 이전 항목의 화면 안 탭 둘이다.
+// 이전·가져오기(계획 80-7 — 합친 목록·새 이전 마법사·원본 연결)와 내보내기(계획 72): 늦게 받는 화면과 문구로 열린다. 목록·
+// 원본 연결·내보내기는 이전·가져오기 항목의 화면 안 탭이다(VMware 전용 메뉴 없음, 내보내기는 리뷰 1에서 탭으로).
 it.each([
-  ["/vmware-migrations", "VMware migrations"],
-  ["/vmware-migrations/-new", "New VMware migration"],
-  ["/vmware-sources", "Connected vCenter & ESXi"],
+  ["/migrations", "Migrate & import"],
+  ["/migrations/-new", "New migration"],
+  ["/migrations/sources", "Connected vCenter & ESXi"],
   ["/vm-exports", "Exports"],
 ])("opens %s lazily", async (path, title) => {
   server.use(
-    ...["/vmware-migrations", "/vmware-sources", "/vm-exports"].map((p) =>
+    ...["/vmware-migrations", "/vmware-sources", "/vm-exports", "/dr-plans"].map((p) =>
       http.get(apiUrl(p), () => HttpResponse.json({ revision: 1, items: [] })),
     ),
   );
@@ -178,11 +188,9 @@ it.each([
   expect(
     await screen.findByRole("heading", { level: 1, name: title }, { timeout: 3000 }),
   ).toBeInTheDocument();
-  // 상세(새 계획)와 내보내기에는 화면 안 탭이 없다
-  const tabs = screen.queryByRole("navigation", {
-    name: "VMware migration (live) pages",
-  });
-  if (path.endsWith("-new") || path === "/vm-exports") {
+  // 상세(새 계획)에는 화면 안 탭이 없다
+  const tabs = screen.queryByRole("navigation", { name: "Migrate & import pages" });
+  if (path.endsWith("-new")) {
     expect(tabs).not.toBeInTheDocument();
     return;
   }
@@ -190,14 +198,28 @@ it.each([
     within(tabs!)
       .getAllByRole("link")
       .map((l) => l.textContent),
-  ).toEqual(["VMware migrations", "VMware sources"]);
+  ).toEqual(["Migrate & import", "Source connections", "Exports"]);
 });
 
-// 설정 기록·선언 묶음(계획 73)은 기록 묶음의 항목, 인증서는 관리 › 보안·인증서의 화면 안 탭으로 늦게 받는 화면과 문구로 열린다.
+// 설정 기록·선언 묶음(계획 73)은 개요 › 변경 기록 항목의 탭(리뷰 1), 인증서는 관리 › 설정의 왼쪽 목차(계획 80-8)로 늦게 받는
+// 화면과 문구로 열린다.
 it.each([
   ["/history", "Change history", null],
   ["/apply-sets", "Managed as code (YAML)", null],
-  ["/settings/certificates", "Certificates", ["Security", "Certificates"]],
+  [
+    "/settings/certificates",
+    "Certificates",
+    [
+      "General",
+      "Updates",
+      "High availability",
+      "CPU & compatibility",
+      "Notification targets",
+      "Monitoring",
+      "Sign-in & two-factor",
+      "Certificates",
+    ],
+  ],
 ] as const)("opens %s lazily", async (path, title, tabs) => {
   server.use(
     http.get(apiUrl("/history"), () => HttpResponse.json({ items: [] })),
@@ -209,11 +231,17 @@ it.each([
   expect(
     await screen.findByRole("heading", { level: 1, name: title }, { timeout: 3000 }),
   ).toBeInTheDocument();
-  const nav = screen.queryByRole("navigation", { name: / pages$/ });
+  const nav = screen.queryByRole("navigation", { name: "Settings contents" });
   if (!tabs) {
     expect(nav).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("navigation", { name: "Change history pages" }))
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Change history", "Managed as code (YAML)"]);
     return;
   }
+  expect(screen.queryByRole("navigation", { name: / pages$/ })).not.toBeInTheDocument();
   expect(
     within(nav!)
       .getAllByRole("link")
@@ -221,22 +249,24 @@ it.each([
   ).toEqual(tabs);
 });
 
-// DR(계획 76)은 백업·복구 › DR(재해 복구)이다.
-it("opens /dr-plans under Backup & recovery", async () => {
+// DR(계획 76)은 보호 › 복제·재해 복구의 화면 안 탭이다(계획 80).
+it("opens /dr-plans under Protection", async () => {
   server.use(http.get(apiUrl("/dr-plans"), () => HttpResponse.json({ revision: 1, items: [] })));
   renderApp("/dr-plans");
   expect(
     await screen.findByRole("heading", { level: 1, name: "DR" }, { timeout: 3000 }),
   ).toBeInTheDocument();
   const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-  expect(within(crumbs).getByText("Backup & recovery")).toBeInTheDocument();
+  expect(within(crumbs).getByText("Protection")).toBeInTheDocument();
+  expect(within(crumbs).getByRole("link", { name: "Replication & DR" })).toHaveAttribute(
+    "href",
+    "/remotes",
+  );
   expect(within(crumbs).getByText("DR (disaster recovery)")).toHaveAttribute(
     "aria-current",
     "page",
   );
-  expect(screen.getByRole("button", { name: "Backup & recovery menu" })).toHaveAttribute(
-    "data-current",
-  );
+  expect(screen.getByRole("button", { name: "Protection menu" })).toHaveAttribute("data-current");
 });
 
 it("merges remote clusters into one item with the manage tab for admins", async () => {
@@ -244,7 +274,7 @@ it("merges remote clusters into one item with the manage tab for admins", async 
   expect(
     await screen.findByRole("heading", { level: 1, name: "Remote clusters" }, { timeout: 3000 }),
   ).toBeInTheDocument();
-  const tabs = screen.getByRole("navigation", { name: "Remotes & replication pages" });
+  const tabs = screen.getByRole("navigation", { name: "Replication & DR pages" });
   expect(
     within(tabs)
       .getAllByRole("link")
@@ -252,12 +282,13 @@ it("merges remote clusters into one item with the manage tab for admins", async 
   ).toEqual([
     ["Remote replication", "/remotes"],
     ["Remote clusters", "/remotes/-manage"],
+    ["DR (disaster recovery)", "/dr-plans"],
   ]);
 });
 
-it("goes to a group with g and a key, and focuses the new page", async () => {
+it("goes to an item with g and a key, and focuses the new page", async () => {
   const router = renderApp("/");
-  await screen.findByRole("heading", { level: 1, name: "Home" });
+  await screen.findByRole("heading", { level: 1, name: /^Hello, / });
   fireEvent.keyDown(document.body, { key: "g" });
   fireEvent.keyDown(document.body, { key: "d" });
   await vi.waitFor(() => expect(where(router)).toBe("/storage-pools"));
@@ -272,9 +303,9 @@ it("goes to a group with g and a key, and focuses the new page", async () => {
 it("opens an item from a rail flyout", async () => {
   const user = userEvent.setup();
   const router = renderApp("/storage-pools");
-  await user.click(await screen.findByRole("button", { name: "Storage menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Disks (volumes)" }));
-  await vi.waitFor(() => expect(where(router)).toBe("/volumes"));
+  await user.click(await screen.findByRole("button", { name: "Infrastructure menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Networking" }));
+  await vi.waitFor(() => expect(where(router)).toBe("/networks"));
 });
 
 it("opens the one create screen lazily with its strings, also from the old builder address", async () => {
@@ -291,7 +322,7 @@ it("opens the cluster map lazily under Overview and keeps [ inside the map", asy
   // 노드 하나(레이블 없음) — 그림이 노드 블록을 그린다
   server.use(http.get(apiUrl("/nodes"), () => HttpResponse.json({ revision: 1, items: [NODE] })));
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Map" }, { timeout: 3000 }),
+    await screen.findByRole("heading", { level: 1, name: "Infrastructure map" }, { timeout: 3000 }),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Overview menu" })).toHaveAttribute("data-current");
   const block = await screen.findByRole("button", { name: /^Node node-a, online/ });

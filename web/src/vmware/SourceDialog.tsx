@@ -99,11 +99,14 @@ export function SourceDialog({
   source,
   taken,
   onClose,
+  onSaved,
 }: {
   /** 고칠 연결(없으면 더하기) */
   source?: VmwareSource;
   taken: readonly string[];
   onClose(): void;
+  /** 더한 뒤 새 연결의 id(새 이전 마법사가 바로 고른다) */
+  onSaved?(id: string): void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -165,7 +168,8 @@ export function SourceDialog({
           }),
         );
       } else {
-        await call(api.POST("/vmware-sources", { body: createBody(fingerprint) }));
+        const created = await call(api.POST("/vmware-sources", { body: createBody(fingerprint) }));
+        onSaved?.(created.id);
       }
     } catch (err) {
       const offer = offeredCertificate(err);

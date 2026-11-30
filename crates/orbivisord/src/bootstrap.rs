@@ -990,6 +990,7 @@ pub(crate) mod tests {
                 "backup-locks",
                 "store-recover",
                 "backup-suspicion",
+                "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca"
             ])
@@ -1055,6 +1056,7 @@ pub(crate) mod tests {
                 "backup-locks",
                 "store-recover",
                 "backup-suspicion",
+                "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca"
             ])
@@ -1139,6 +1141,7 @@ pub(crate) mod tests {
                 "backup-locks",
                 "store-recover",
                 "backup-suspicion",
+                "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca"
             ])
@@ -1402,6 +1405,7 @@ pub(crate) mod tests {
                     "backup-locks",
                     "store-recover",
                     "backup-suspicion",
+                    "vm-metrics-list",
                     "alert-safety",
                     "ovn-ca",
                 ]),

@@ -2205,3 +2205,45 @@ fn every_env_start_keeps_its_large_future_on_the_heap() {
     ];
     assert!(sizes.iter().all(|s| *s < 1024), "{sizes:?}");
 }
+
+/// 이전 출처 레이블(계획 80 리뷰 2)은 서버만 단다: 만들기의 `?migrated_from=disk_image`로 붙고, 요청 레이블로는 붙지 않으며,
+/// 고치기(PUT — 레이블을 통째로)가 지우거나 바꾸지 못한다. VM에 맞지 않는 출처는 400.
+#[tokio::test]
+async fn the_server_alone_sets_the_migrated_from_label() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    const KEY: &str = "orbivisor.io/migrated-from";
+
+    let mut forged = vm_request("forged");
+    forged["labels"] = json!({ KEY: "disk_image", "team": "a" });
+    let (status, vm) = admin.post("/vms", forged).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    assert_eq!(vm["labels"], json!({ "team": "a" }));
+
+    let (status, vm) = admin
+        .post("/vms?migrated_from=disk_image", vm_request("from-disk"))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    assert_eq!(vm["labels"][KEY], "disk_image");
+
+    // 레이블을 통째로 보내는 PUT: 빼도 남고, 바꿔도 그대로
+    for labels in [json!({ "team": "b" }), json!({ KEY: "orbivisor" })] {
+        let (_, current) = admin.get("/vms/from-disk").await;
+        let body = json!({ "labels": labels, "spec": current["spec"] });
+        let (status, vm) = admin
+            .put("/vms/from-disk", body, current["revision"].as_u64())
+            .await;
+        assert_eq!(status, StatusCode::OK, "{vm}");
+        assert_eq!(vm["labels"][KEY], "disk_image", "{vm}");
+    }
+    // 다른 VM에 PUT으로 붙이지도 못한다
+    let (_, current) = admin.get("/vms/forged").await;
+    let body = json!({ "labels": { KEY: "disk_image" }, "spec": current["spec"] });
+    let (_, vm) = admin.put("/vms/forged", body, None).await;
+    assert!(vm["labels"].get(KEY).is_none(), "{vm}");
+
+    let (status, body) = admin
+        .post("/vms?migrated_from=orbivisor", vm_request("nope"))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}

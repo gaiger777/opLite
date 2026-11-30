@@ -4,8 +4,8 @@
     "badge_other": "물리 장애 {{count}}",
     "badgeUnknown": "물리 상태 모름",
     "map": {
-      "title": "인프라 지도",
-      "full": "지도 열기"
+      "title": "인프라 맵",
+      "full": "맵 열기"
     },
     "bar": {
       "cpu": "공유 vCPU {{allocated}} / 스레드 {{total}}",
@@ -18,14 +18,11 @@
       "cpu": "CPU",
       "memory": "메모리",
       "storage": "스토리지",
-      "problems": "문제",
       "cpuOf": "{{node}}의 CPU",
       "memoryOf": "{{node}}의 메모리",
       "storageOf": "{{node}}의 스토리지",
       "ok": "정상",
       "offline": "오프라인",
-      "problemsOnly": "문제만",
-      "noProblems": "문제가 있는 노드가 없습니다.",
       "noNodes": "노드가 없습니다.",
       "shared": "공유 풀:",
       "sharedPool": "{{pool}} 사용 {{used}} / {{total}}, 프로비전 {{provisioned}} (노드 {{ready}}/{{nodes}})"
@@ -113,8 +110,8 @@
     "panel": {
       "title": "자세히",
       "cluster": "클러스터",
-      "clusterHint_one": "온라인 노드 {{count}}개의 합입니다. 지도나 표에서 노드·VM·포트·네트워크를 고르세요.",
-      "clusterHint_other": "온라인 노드 {{count}}개의 합입니다. 지도나 표에서 노드·VM·포트·네트워크를 고르세요.",
+      "clusterHint_one": "온라인 노드 {{count}}개의 합입니다. 맵이나 표에서 노드·VM·포트·네트워크를 고르세요.",
+      "clusterHint_other": "온라인 노드 {{count}}개의 합입니다. 맵이나 표에서 노드·VM·포트·네트워크를 고르세요.",
       "faults": "물리 장애",
       "noFaults": "링크·본딩 장애가 없습니다.",
       "faultAt": "{{node}}의 {{port}}",

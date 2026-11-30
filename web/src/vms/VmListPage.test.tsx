@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import type { List } from "@/api/live";
 import { putResource } from "@/api/optimistic";
 import type { Task } from "@/api/types";
-import { snapshot, task, NODE, vm } from "@/test/fixtures";
+import { snapshot, task, NODE, vm, volume } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { resetTasks } from "@/tasks/tasks";
@@ -699,7 +699,8 @@ it("splits a long list into pages of 50 and shows each VM's address (plan 77-6)"
   const { container } = renderPage(<VmListPage />);
   await screen.findByRole("link", { name: "vm-000" });
   const table = screen.getByRole("table", { name: "Virtual machines" });
-  expect(within(table).getAllByRole("row")).toHaveLength(51);
+  // 머리 두 줄(묶음 띠 + 열 머리)과 50행
+  expect(within(table).getAllByRole("row")).toHaveLength(52);
   expect(screen.getByRole("navigation", { name: "Pages" })).toHaveTextContent("1–50 of 131");
   expect(within(rowOf("vm-000")).getByText("10.0.0.5")).toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: /Addresses/ })).toBeInTheDocument();
@@ -739,4 +740,191 @@ it("shows only the guest address cached for the VM's current node and state (pla
   expect(within(rowOf("web")).getByText("10.0.0.7")).toBeInTheDocument();
   expect(rowOf("web")).not.toHaveTextContent("10.9.9.9");
   expect(rowOf("off")).not.toHaveTextContent("10.0.0.8");
+});
+
+// 계획 80-6: VM 사용 목록을 아는 노드(접속한 노드 n1)
+const LIVE_NODE = { ...NODE, status: { ...NODE.status, features: ["vm-metrics-list"] } };
+
+function usageOf(v: ReturnType<typeof vm>, cpu: number) {
+  return {
+    vm: v.id,
+    name: v.name,
+    node: "n1",
+    phase: v.status.phase,
+    alloc: { vcpus: 2, memory_mib: v.spec.memory_mib, disk_bytes: 0 },
+    usage: "ok",
+    samples: [
+      { t: 1_000, cpu: cpu / 2, mem_rss_mib: 512, disk_read_bps: 0, disk_write_bps: 0 },
+      { t: 6_000, cpu, mem_rss_mib: 1024, disk_read_bps: 2048, disk_write_bps: 0 },
+    ],
+  };
+}
+
+it("shows saved-view tabs with counts and filter chips (plan 80-6)", async () => {
+  const node2 = { ...NODE, id: "n2", name: "node-b" };
+  const other = vm("other", "running", {
+    spec: { ...vm("other", "running").spec, node: "n2" },
+    status: { ...vm("other", "running").status, node: "n2" },
+  });
+  mockLists({ vm: [web, db, other], node: [NODE, node2] });
+  const user = userEvent.setup();
+  renderPage(<VmListPage />);
+  await screen.findByRole("link", { name: "db" });
+  const tabs = screen.getByRole("list", { name: "Views" });
+  expect(within(tabs).getByRole("button", { name: "All 3" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(within(tabs).getByRole("button", { name: "Running 2" })).toBeInTheDocument();
+  // 0개인 기본 보기(실패·고정·CPU 변경 대기)는 숨고, "이 노드"는 없다(리뷰 1 작음 6)
+  expect(within(tabs).queryByRole("button", { name: /^Failed/ })).not.toBeInTheDocument();
+  expect(within(tabs).queryByRole("button", { name: /node/i })).not.toBeInTheDocument();
+  await user.click(within(tabs).getByRole("button", { name: "Stopped 1" }));
+  expect(within(tabs).getByRole("button", { name: "Stopped 1" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(screen.queryByRole("link", { name: "web" })).not.toBeInTheDocument();
+  await user.click(within(tabs).getByRole("button", { name: "All 3" }));
+
+  // 노드 칩: 고르면 "노드: node-b"와 지우기
+  await user.click(screen.getByRole("button", { name: "Filter by Node" }));
+  await user.click(
+    within(screen.getByRole("list", { name: "Node" })).getByRole("button", { name: "node-b" }),
+  );
+  expect(screen.getByRole("button", { name: "Node: node-b" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "web" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "other" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Clear filter Node" }));
+  expect(await screen.findByRole("link", { name: "web" })).toBeInTheDocument();
+
+  // 보기 저장: 지금 거름에 이름을 붙이면 탭이 된다.
+  await user.click(within(tabs).getByRole("button", { name: "Running 2" }));
+  await user.click(screen.getByRole("button", { name: "Save view" }));
+  await user.type(screen.getByRole("textbox", { name: "View name" }), "On");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(within(tabs).getByRole("button", { name: "On 2" })).toBeInTheDocument();
+});
+
+it("splits allocated and live used columns and asks only for the running VMs shown (plan 80-6)", async () => {
+  const big = vm("big", "running", {
+    spec: { ...vm("big", "running").spec, disks: [{ volume: "big-root", bus: "virtio-blk" }] },
+  });
+  mockLists({ vm: [web, db, big], node: [LIVE_NODE], volume: [volume("big-root", "local")] });
+  const asked: string[] = [];
+  server.use(
+    http.get(apiUrl("/metrics/vms"), ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      asked.push(query.get("vms") ?? `sort=${query.get("sort")}`);
+      return HttpResponse.json({
+        vms: [usageOf(web, 40), usageOf(big, 90)],
+        total: 2,
+        unreachable: [],
+        unsupported: [],
+      });
+    }),
+  );
+  const { container } = renderPage(<VmListPage />);
+  await screen.findByRole("link", { name: "big" });
+  expect(screen.getByRole("columnheader", { name: "Allocated · fixed" })).toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: "Used · live" })).toBeInTheDocument();
+  expect(rowOf("big")).toHaveTextContent("16 GiB");
+  expect(
+    await within(rowOf("big")).findByRole("img", {
+      name: "CPU use of big, last 5 minutes, now 90 %",
+    }),
+  ).toBeInTheDocument();
+  // 꺼진 VM은 묻지 않고 "—"
+  expect(within(rowOf("db")).queryByRole("img")).toBeNull();
+  expect(asked[0]!.split(",").sort()).toEqual([web.id, big.id].sort());
+  await expectNoAxeViolations(container);
+});
+
+it("asks for a VM's live use as soon as it starts on the shown page (review C3)", async () => {
+  mockLists({ vm: [web, db], node: [LIVE_NODE] });
+  const asked: string[] = [];
+  server.use(
+    http.get(apiUrl("/metrics/vms"), ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      asked.push(query.get("vms") ?? "");
+      return HttpResponse.json({ vms: [], total: 0, unreachable: [], unsupported: [] });
+    }),
+  );
+  const { queryClient } = renderPage(<VmListPage />);
+  await screen.findByRole("link", { name: "db" });
+  await waitFor(() => expect(asked).toContain(web.id));
+  expect(asked.join(",")).not.toContain(db.id);
+  // watch가 db를 켰다고 알린다(쪽의 행은 그대로) → 다음 질의에 db가 든다.
+  act(() => putResource(queryClient, "vm", { ...vm("db", "running"), id: db.id, revision: 9 }));
+  await waitFor(() => expect(asked.some((q) => q.split(",").includes(db.id))).toBe(true));
+});
+
+it("sorts by live use in the server's order when opened from the dashboard (plan 80-6)", async () => {
+  const a = vm("a", "running");
+  const b = vm("b", "running");
+  const c = vm("c", "running");
+  mockLists({ vm: [a, b, c], node: [LIVE_NODE] });
+  const ranks: string[] = [];
+  server.use(
+    http.get(apiUrl("/metrics/vms"), ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      if (query.get("sort")) ranks.push(query.get("sort")!);
+      // 순위: c, a (b는 순위 밖)
+      return HttpResponse.json({
+        vms: query.get("sort") ? [usageOf(c, 80), usageOf(a, 30)] : [],
+        total: 2,
+        unreachable: [],
+        unsupported: [],
+      });
+    }),
+  );
+  renderPage(<VmListPage />, { path: "/vms", url: "/vms?sort=-use_cpu" });
+  await screen.findByRole("link", { name: "b" });
+  await waitFor(() => expect(ranks).toEqual(["cpu"]));
+  await waitFor(() =>
+    expect(
+      screen
+        .getAllByRole("link")
+        .map((l) => l.textContent)
+        .filter((n) => ["a", "b", "c"].includes(n ?? "")),
+    ).toEqual(["c", "a", "b"]),
+  );
+  expect(screen.getByRole("columnheader", { name: /CPU use/ })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+});
+
+it("shows allocation and live charts on phone cards (plan 80-6)", async () => {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    ...original(query),
+    matches: query === "(max-width: 767px)",
+  })) as typeof window.matchMedia;
+  try {
+    mockLists({ vm: [web, db], node: [LIVE_NODE] });
+    server.use(
+      http.get(apiUrl("/metrics/vms"), () =>
+        HttpResponse.json({ vms: [usageOf(web, 40)], total: 1, unreachable: [], unsupported: [] }),
+      ),
+    );
+    renderPage(<VmListPage />);
+    const list = await screen.findByRole("list", { name: "Virtual machines" });
+    const card = (await within(list).findByRole("link", { name: "web" })).closest("li")!;
+    expect(card).toHaveTextContent("Allocated 2 vCPU · 2 GiB · 0 B");
+    expect(
+      await within(card).findByRole("img", { name: /^Memory use of web, .* now 1 GiB$/ }),
+    ).toBeInTheDocument();
+  } finally {
+    window.matchMedia = original;
+  }
+});
+
+it("shows a filter without choices as a chip that clears it (review C)", async () => {
+  mockLists({ vm: [web, db], node: [NODE] });
+  const user = userEvent.setup();
+  const { router } = renderPage(<VmListPage />, { path: "/vms", url: "/vms?template=1" });
+  const clear = await screen.findByRole("button", { name: "Clear filter Templates only" });
+  await user.click(clear);
+  expect(router.state.location.search).not.toContain("template=1");
 });

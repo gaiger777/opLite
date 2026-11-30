@@ -18,14 +18,14 @@ async function signIn(page: Page) {
   await page.getByLabel("Username").fill(user);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
 }
 
 test.use({ locale: "en-US" });
 
 test("locks a backup by hand and the delete action turns off with the reason", async ({ page }) => {
   await signIn(page);
-  await openItem(page, "Backup & recovery", "Backups");
+  await openItem(page, "Backups");
 
   // 상세 서랍 › 잠그기(하루) — 확인 문구는 백업 이름
   await page.getByRole("button", { name: `Details of ${backup}` }).click();

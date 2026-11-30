@@ -3,7 +3,7 @@ import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
 import type { VmImport } from "@/api/types";
-import { runUpload, sendFile, type SendOptions } from "@/storage/upload";
+import { runUpload, sendFile, type SendOptions, type UploadState } from "@/storage/upload";
 
 /** OVA를 보내기 전에 서버가 받을 수 있는지 묻는다(`/vm-imports/ova/check`, 204). 거절하면 `ApiError`. */
 export async function checkOva(name: string, size: number, signal?: AbortSignal) {
@@ -32,11 +32,13 @@ export function startOvaUpload(
   name: string,
   t: TFunction,
   open: (name: string) => void,
+  watch?: (state: UploadState) => void,
 ) {
   runUpload(
     file,
     {
       name,
+      watch,
       check: (signal) => checkOva(name, file.size, signal),
       send: (options) => uploadOva(file, name, options),
       done: (imp, id) => {

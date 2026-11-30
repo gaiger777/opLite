@@ -19,9 +19,9 @@ vi.mock("@/i18n", async () => {
 it("adds the map strings of both languages when the map route loads", async () => {
   expect(fresh.i18n.exists("clusterMap.pictureLabel")).toBe(false);
   await loadMapStrings();
-  expect(fresh.i18n.t("clusterMap.pictureLabel")).toBe("클러스터 지도");
-  expect(fresh.i18n.getFixedT("en")("clusterMap.pictureLabel")).toBe("Cluster map");
+  expect(fresh.i18n.t("clusterMap.pictureLabel")).toBe("인프라 맵");
+  expect(fresh.i18n.getFixedT("en")("clusterMap.pictureLabel")).toBe("Infrastructure map");
   // 원래 문구는 그대로
-  expect(fresh.i18n.t("nav.clusterMap")).toBe("지도");
+  expect(fresh.i18n.t("nav.clusterMap")).toBe("인프라 맵");
   await loadMapStrings();
 });

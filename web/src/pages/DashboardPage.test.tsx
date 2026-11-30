@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 
 import { clusterCapacity, usage } from "@/dashboard/CapacityWidget";
 import { setPin } from "@/lib/recent";
-import { DashboardPage } from "@/pages/DashboardPage";
+import { DashboardPage, recentTasks } from "@/pages/DashboardPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE, pool, task, vm, volume } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -15,9 +15,15 @@ const OPERATOR = { ...ADMIN, role: "operator" as const };
 
 beforeEach(() => {
   localStorage.clear();
-  // 접힌 "위젯 더 보기"(77-6)를 연 채로 시험한다 — 접기는 OperatorBoard 시험이 본다.
-  localStorage.setItem(`opl.${ADMIN.user}.home.more`, "1");
 });
+
+/** 요약의 노드 칸이 다 읽혔다(정상 수 / 전체) */
+const nodesLoaded = (healthy: number, total: number) =>
+  vi.waitFor(() =>
+    expect(screen.getByRole("group", { name: "Nodes" })).toHaveTextContent(
+      `Nodes${healthy}/ ${total} healthy`,
+    ),
+  );
 
 const cluster = (leader: string | null, members: { id: string; name?: string | null }[] = []) =>
   http.get(apiUrl("/cluster"), () =>
@@ -36,7 +42,7 @@ const cluster = (leader: string | null, members: { id: string; name?: string | n
     }),
   );
 
-it("summarizes nodes, VMs, failures, alerts and the leader in the health strip", async () => {
+it("summarizes nodes, VMs, failures, alerts and the leader (plan 80-5 summary)", async () => {
   const down = { ...NODE, id: "n2", name: "node-b", status: { ...NODE.status, online: false } };
   const broken = vm("db", "failed");
   // 옮기는 중인 VM도 실행 중으로 센다.
@@ -74,18 +80,21 @@ it("summarizes nodes, VMs, failures, alerts and the leader in the health strip",
   );
   const { container } = renderPage(<DashboardPage />);
   const health = await screen.findByRole("region", { name: "Cluster health" });
-  expect(await within(health).findByText("1 / 2")).toBeInTheDocument();
+  await nodesLoaded(1, 2);
+  expect(within(health).getByRole("group", { name: "Nodes" })).toHaveTextContent("1 offline");
   const vms = within(health).getByRole("group", { name: "Virtual machines" });
-  expect(vms).toHaveTextContent("2 running · 0 stopped · 1 failed");
+  expect(vms).toHaveTextContent("Virtual machines2/ 3 running0 stopped · 1 failed");
   expect(within(vms).getByRole("link", { name: "1 failed" })).toHaveAttribute(
     "href",
     "/vms?phase=failed",
   );
-  expect(await within(health).findByRole("group", { name: "Leader" })).toHaveTextContent("node-a");
+  expect(await screen.findByText(/leader node-a/)).toHaveTextContent(
+    "lab cluster · leader node-a · 2 nodes · 3 virtual machines",
+  );
   // info 경보는 울리는 수에 넣지 않는다.
   const alerts = within(health).getByRole("group", { name: "Alerts firing" });
   await vi.waitFor(() => expect(alerts).toHaveTextContent(/^Alerts firing1/));
-  expect(within(alerts).getByRole("link", { name: "View alerts" })).toHaveAttribute(
+  expect(within(alerts).getByRole("link", { name: "1 critical · 0 warning" })).toHaveAttribute(
     "href",
     "/alerts",
   );
@@ -175,7 +184,6 @@ it("shows loading instead of zeros, then errors", async () => {
   expect(nodes).toHaveTextContent("Loading…");
   expect(nodes).not.toHaveTextContent("0 / 0");
   expect(screen.getByRole("group", { name: "Virtual machines" })).toHaveTextContent("Loading…");
-  expect(screen.getByRole("group", { name: "Leader" })).toHaveTextContent("Loading…");
 
   // 요청이 핸들러에 닿은 뒤에 실패시킨다(부하가 크면 화면이 먼저 그려진다).
   await vi.waitFor(() => expect(fail).toBeDefined());
@@ -187,8 +195,7 @@ it("says when there is no leader", async () => {
   mockLists({});
   server.use(cluster(null));
   renderPage(<DashboardPage />);
-  const leader = await screen.findByRole("group", { name: "Leader" });
-  expect(await within(leader).findByText("No leader")).toBeInTheDocument();
+  expect(await screen.findByText(/^lab cluster · No leader/)).toBeInTheDocument();
 });
 
 it("names the leader from cluster members, then from its id", async () => {
@@ -196,15 +203,12 @@ it("names the leader from cluster members, then from its id", async () => {
   mockLists({ node: [NODE] });
   server.use(cluster(id, [{ id, name: "joining" }]));
   const { unmount } = renderPage(<DashboardPage />);
-  const leader = await screen.findByRole("group", { name: "Leader" });
-  expect(await within(leader).findByText("joining")).toBeInTheDocument();
+  expect(await screen.findByText(/leader joining/)).toBeInTheDocument();
   unmount();
 
   server.use(cluster(id, [{ id, name: null }]));
   renderPage(<DashboardPage />);
-  expect(
-    await within(await screen.findByRole("group", { name: "Leader" })).findByText("0000abcd"),
-  ).toBeInTheDocument();
+  expect(await screen.findByText(/leader 0000abcd/)).toBeInTheDocument();
 });
 
 it("shows the recent tasks in their own card", async () => {
@@ -222,23 +226,15 @@ it("shows the recent tasks in their own card", async () => {
   server.use(cluster("n1"));
   renderPage(<DashboardPage />);
   const card = await screen.findByRole("region", { name: "Recent tasks" });
-  const table = within(card).getByRole("table", { name: "Recent tasks" });
-  expect(await within(table).findByText("Start web")).toBeInTheDocument();
-  // 좁은 카드라 작업(시각은 그 아래)과 상태 두 열만, 작업은 상세 서랍을 연다(계획 77).
-  expect(
-    within(table)
-      .getAllByRole("columnheader")
-      .map((h) => h.textContent),
-  ).toEqual(["Operation", "State"]);
-  expect(within(table).getByRole("link", { name: "Start web" })).toHaveAttribute(
+  // 짧은 목록(계획 80-9): 한 줄에 상태·작업·시각, 작업은 상세 서랍을 연다.
+  const list = await within(card).findByRole("list", { name: "Recent tasks" });
+  const item = (await within(list).findByRole("link", { name: "Start web" })).closest("li")!;
+  expect(within(item).getByRole("link", { name: "Start web" })).toHaveAttribute(
     "href",
     "/?task=019a0f3c-8a10-7000-8000-000000000009",
   );
-  expect(
-    within(table)
-      .getByRole("row", { name: /Start web/ })
-      .querySelector("time"),
-  ).not.toBeNull();
+  expect(item).toHaveTextContent("Succeeded");
+  expect(item.querySelector("time")).not.toBeNull();
   expect(within(card).getByRole("link", { name: "All tasks" })).toHaveAttribute("href", "/tasks");
 });
 
@@ -264,7 +260,7 @@ it("warns while nodes run different versions", async () => {
 
   mockLists({ node: [at("a", "0.10.0"), at("b", "0.10.0"), at("d")], vm: [] });
   renderPage(<DashboardPage />);
-  expect(await screen.findByText("3 / 3")).toBeInTheDocument();
+  await nodesLoaded(3, 3);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
@@ -332,7 +328,6 @@ it("says when there are no favorites and hides power buttons from viewers", asyn
   unmount();
 
   localStorage.clear();
-  localStorage.setItem(`opl.${ADMIN.user}.home.more`, "1");
   renderPage(<DashboardPage />);
   expect(
     await screen.findByText(/^No favorites yet\. Mark VMs, nodes and storage pools/),
@@ -387,12 +382,12 @@ it("walks a new cluster through its first steps", async () => {
   mockLists({ node: [NODE], "storage-pool": [pool("local")], vm: [vm("web", "stopped")] });
   const fourth = renderPage(<DashboardPage />);
   expect(await screen.findByRole("region", { name: "Favorites" })).toBeInTheDocument();
-  await screen.findByText("1 / 1");
+  await nodesLoaded(1, 1);
   expect(screen.queryByRole("region", { name: "First steps" })).not.toBeInTheDocument();
   fourth.unmount();
   mockLists({ node: [NODE] });
   renderPage(<DashboardPage />, { as: VIEWER });
-  await screen.findByText("1 / 1");
+  await nodesLoaded(1, 1);
   expect(screen.queryByRole("region", { name: "First steps" })).not.toBeInTheDocument();
 });
 
@@ -408,7 +403,7 @@ it("tells an operator to ask an admin for the pool instead of leaving them stuck
   expect(within(steps).queryByRole("link")).not.toBeInTheDocument();
 });
 
-it("puts alerts, the health strip and favorites first on a phone while upgrading", async () => {
+it("stacks the widgets in layout order on a phone while upgrading", async () => {
   const media = vi.spyOn(window, "matchMedia").mockImplementation(
     (query: string) =>
       ({
@@ -422,12 +417,14 @@ it("puts alerts, the health strip and favorites first on a phone while upgrading
     mockLists({ node: [NODE], vm: [vm("web", "running")] });
     server.use(cluster("n1"), upgrading());
     renderPage(<DashboardPage />);
-    await screen.findByText("1 / 1");
+    await nodesLoaded(1, 1);
     const names = screen.getAllByRole("region").map((r) => {
       const id = r.getAttribute("aria-labelledby");
       return r.getAttribute("aria-label") ?? (id ? document.getElementById(id)?.textContent : "");
     });
-    expect(names.slice(0, 3)).toEqual(["Active alerts", "Cluster health", "Favorites"]);
+    // 요약 → 노드별 현황(섞인 판: 지난 용량·노드 부하) → … → 경보
+    expect(names.slice(0, 3)).toEqual(["Cluster health", "Capacity", "Node load"]);
+    expect(names).toContain("Active alerts");
     // 휴대폰에서는 차트를 그리지 않는다.
     expect(screen.queryByRole("region", { name: "Cluster load" })).not.toBeInTheDocument();
   } finally {
@@ -471,8 +468,20 @@ it("leaves out the cluster widgets for a folder-only user instead of loading for
   const health = screen.getByRole("region", { name: "Cluster health" });
   expect(within(health).getByRole("group", { name: "Virtual machines" })).toBeInTheDocument();
   expect(within(health).queryByRole("group", { name: "Nodes" })).not.toBeInTheDocument();
-  expect(within(health).queryByRole("group", { name: "Leader" })).not.toBeInTheDocument();
+  expect(within(health).queryByRole("group", { name: "CPU" })).not.toBeInTheDocument();
   await vi.waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
   expect(screen.queryByText("You do not have permission to do this.")).not.toBeInTheDocument();
   expect(asked).toEqual([]);
+});
+
+it("puts running and failed tasks first in the recent tasks card (plan 80-9)", () => {
+  const at = (n: number, state: "pending" | "running" | "succeeded" | "failed") => ({
+    ...task(`019a0f3c-8a10-7000-8000-00000000000${n}`, "vm-start", "x"),
+    status: { state, error: null },
+  });
+  const order = recentTasks(
+    [at(1, "running"), at(2, "succeeded"), at(3, "failed"), at(4, "succeeded"), at(5, "pending")],
+    4,
+  ).map((t) => t.id.slice(-1));
+  expect(order).toEqual(["5", "1", "3", "4"]);
 });

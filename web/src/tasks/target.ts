@@ -62,7 +62,7 @@ export function kindHref(kind: string, id: string, name: string): string | undef
     case "vmware-migration":
       return `/vmware-migrations/${enc(name)}`;
     case "vmware-vm":
-      return "/vmware-migrations";
+      return "/migrations?source=vmware";
     case "network":
       return "/networks";
     case "storage-pool":
@@ -185,7 +185,7 @@ function fallbackHref(task: Task): string | undefined {
   }
   // VMware 이전 Task(계획 72)의 대상은 이전 항목, 내보내기 지우기는 내보내기다.
   if (op.kind.startsWith("vmware-")) {
-    return "/vmware-migrations";
+    return "/migrations?source=vmware";
   }
   if (op.kind === "vm-export-delete") {
     return "/vm-exports";

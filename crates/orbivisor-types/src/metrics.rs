@@ -92,6 +92,9 @@ pub enum MetricsScope {
     Nodes,
     /// 그 노드에서 잰 VM 하나
     Vm { id: Uuid },
+    /// 그 노드에서 잰 VM 여럿(계획 80, `GET /metrics/vms`). VM마다 `since` 뒤의 점을 끝에서 `last`개까지. 옛 노드는 이
+    /// 값을 풀지 못하므로 기능 `vm-metrics-list`를 알리는 노드에만 묻는다.
+    Vms { ids: Vec<Uuid>, last: u32 },
 }
 
 /// 한 노드의 점들(시각 순)
@@ -135,6 +138,116 @@ pub struct VmMetricsResponse {
     pub unreachable: Vec<String>,
     /// 지표를 모르는 옛 노드의 이름(정렬)
     pub unsupported: Vec<String>,
+}
+
+/// `GET /metrics/vms`의 VM 하나(계획 80): 할당(고정 값)과 사용(최근 점들)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VmUsage {
+    pub vm: Uuid,
+    pub name: String,
+    /// VM 상태의 단계(`running`·`stopped`…)
+    pub phase: crate::vm::VmPhase,
+    /// 도는 노드(VM 상태의 `node`). 꺼진 VM은 없다.
+    pub node: Option<Uuid>,
+    pub alloc: VmAlloc,
+    pub usage: VmUsageState,
+    /// `since` 뒤의 점(시각 순, 끝에서 [`VM_USAGE_POINTS`]개까지). 마지막 점이 최근 값이다. `usage`가 `ok`가 아니면 비고,
+    /// `ok`여도 아직 잰 점이 없으면 빈다.
+    pub samples: Vec<VmSample>,
+}
+
+/// VM의 할당(스펙에서 읽은 고정 값)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VmAlloc {
+    /// 켜진 vCPU 수(`sockets × cores`)
+    pub vcpus: u32,
+    pub memory_mib: u32,
+    /// 디스크 볼륨 `size_bytes`의 합(CD-ROM 매체는 빼고, 찾지 못한 볼륨은 0)
+    pub disk_bytes: u64,
+}
+
+/// VM 사용 값을 읽은 결과
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum VmUsageState {
+    /// 도는 노드에서 읽었다.
+    Ok,
+    /// 돌지 않는 VM(멈춤·실패·꺼지는 중 등): 사용 값이 없다.
+    Stopped,
+    /// 도는 노드가 답하지 않았다(꺼짐·닿지 않음·클러스터 멤버가 아님).
+    Unavailable,
+    /// 도는 노드가 이 읽기를 모른다(옛 노드·지표 소스가 없는 노드).
+    Unsupported,
+}
+
+/// `GET /metrics/vms`의 정렬
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum VmUsageSort {
+    /// 이름 순(기본)
+    #[default]
+    Name,
+    /// 최근 CPU % 높은 순
+    Cpu,
+    /// 최근 메모리(RSS) 큰 순
+    Memory,
+    /// 최근 디스크 읽기 + 쓰기 바이트/초 큰 순
+    DiskIo,
+    /// 최근 네트워크 받기 + 보내기 바이트/초 큰 순
+    Network,
+}
+
+/// VM마다 돌려주는 점의 최대 수(5초 × 10분)
+pub const VM_USAGE_POINTS: u32 = 120;
+
+/// `GET /metrics/vms`의 응답
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VmUsageResponse {
+    /// 정렬한 뒤 `limit`개까지
+    pub vms: Vec<VmUsage>,
+    /// 거른 뒤(읽을 수 있고 `vms` 조건에 맞는) VM 수. `vms`보다 크면 `limit`에서 잘렸다.
+    pub total: usize,
+    /// 답하지 않은 노드의 이름(정렬). 그 노드의 VM은 `unavailable`이다.
+    pub unreachable: Vec<String>,
+    /// 이 읽기를 모르는 노드의 이름(정렬). 그 노드의 VM은 `unsupported`다.
+    pub unsupported: Vec<String>,
+}
+
+impl VmUsage {
+    /// 정렬 `sort`의 값(최근 점). 값이 없으면 `None`(맨 뒤로 간다).
+    pub fn sort_value(&self, sort: VmUsageSort) -> Option<f64> {
+        let last = self.samples.last()?;
+        let sum = |a: Option<f64>, b: Option<f64>| match (a, b) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+        };
+        match sort {
+            VmUsageSort::Name => None,
+            VmUsageSort::Cpu => last.cpu,
+            VmUsageSort::Memory => last.mem_rss_mib.map(|m| m as f64),
+            VmUsageSort::DiskIo => sum(last.disk_read_bps, last.disk_write_bps),
+            VmUsageSort::Network => sum(last.net_rx_bps, last.net_tx_bps),
+        }
+        .filter(|v| v.is_finite())
+    }
+}
+
+/// `vms`를 `sort`로 줄 세운다: 이름 순이면 이름, 아니면 값 큰 순(값이 없는 VM은 뒤에 이름 순).
+pub fn sort_vm_usage(vms: &mut [VmUsage], sort: VmUsageSort) {
+    vms.sort_by(|a, b| {
+        let by_value = match (a.sort_value(sort), b.sort_value(sort)) {
+            (Some(x), Some(y)) => y.total_cmp(&x),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        by_value.then_with(|| a.name.cmp(&b.name))
+    });
 }
 
 /// 기록(계획 60)의 칸 하나. snake_case 이름이 API 열 이름이고, 단위는 점과 같다(MiB 칸은 기록에서도 MiB, 비율은
@@ -666,6 +779,85 @@ mod tests {
                 scope: MetricsScope::Nodes,
                 since: None
             }
+        );
+    }
+
+    /// 계획 80: VM 여럿 읽기는 `vms` 태그다.
+    #[test]
+    fn vm_list_scope_is_tagged() {
+        let id = Uuid::from_u128(1);
+        let q = MetricsQuery {
+            scope: MetricsScope::Vms {
+                ids: vec![id],
+                last: 3,
+            },
+            since: None,
+        };
+        let json = serde_json::to_value(&q).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"scope": {"kind": "vms", "ids": [id], "last": 3}, "since": null})
+        );
+        assert_eq!(serde_json::from_value::<MetricsQuery>(json).unwrap(), q);
+    }
+
+    fn usage(name: &str, cpu: Option<f64>, rx: Option<f64>) -> VmUsage {
+        VmUsage {
+            vm: Uuid::now_v7(),
+            name: name.into(),
+            phase: crate::vm::VmPhase::Running,
+            node: None,
+            alloc: VmAlloc {
+                vcpus: 1,
+                memory_mib: 256,
+                disk_bytes: 0,
+            },
+            usage: VmUsageState::Ok,
+            samples: [1_000, 2_000]
+                .into_iter()
+                .map(|t| VmSample {
+                    t,
+                    // 정렬은 마지막 점만 본다.
+                    cpu: if t == 2_000 { cpu } else { Some(99.0) },
+                    mem_rss_mib: None,
+                    disk_read_bps: None,
+                    disk_write_bps: None,
+                    disk_read_iops: None,
+                    disk_write_iops: None,
+                    net_rx_bps: rx,
+                    net_tx_bps: None,
+                })
+                .collect(),
+        }
+    }
+
+    fn names(vms: &[VmUsage]) -> Vec<&str> {
+        vms.iter().map(|v| v.name.as_str()).collect()
+    }
+
+    /// 값 큰 순, 값이 없으면(꺼진 VM·`null`) 뒤에 이름 순. 이름 순은 값을 보지 않는다.
+    #[test]
+    fn usage_sorts_by_the_last_value_then_name() {
+        let mut stopped = usage("a-off", None, None);
+        stopped.samples.clear();
+        let mut vms = vec![
+            usage("c", Some(10.0), Some(5.0)),
+            stopped,
+            usage("b", Some(80.0), None),
+            usage("d", None, Some(1.0)),
+            usage("e", Some(10.0), None),
+        ];
+        sort_vm_usage(&mut vms, VmUsageSort::Cpu);
+        assert_eq!(names(&vms), ["b", "c", "e", "a-off", "d"]);
+        sort_vm_usage(&mut vms, VmUsageSort::Network);
+        assert_eq!(names(&vms), ["c", "d", "a-off", "b", "e"]);
+        sort_vm_usage(&mut vms, VmUsageSort::Name);
+        assert_eq!(names(&vms), ["a-off", "b", "c", "d", "e"]);
+        let json = serde_json::to_value(VmUsageSort::DiskIo).unwrap();
+        assert_eq!(json, "disk_io");
+        assert_eq!(
+            serde_json::to_value(VmUsageState::Unavailable).unwrap(),
+            "unavailable"
         );
     }
 

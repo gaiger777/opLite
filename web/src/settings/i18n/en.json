@@ -1,0 +1,111 @@
+{
+  "settingsUi": {
+    "description": "These apply to the whole cluster at once. Save changed values together from the bar below.",
+    "toc": {
+      "cluster": "Cluster",
+      "connect": "Connections",
+      "security": "Security",
+      "general": "General",
+      "updates": "Updates",
+      "ha": "High availability",
+      "cpu": "CPU & compatibility",
+      "notifications": "Notification targets",
+      "monitoring": "Monitoring",
+      "login": "Sign-in & two-factor",
+      "certificates": "Certificates"
+    },
+    "change": "Change",
+    "close": "Close",
+    "changeOf": "Change {{name}}",
+    "closeOf": "Close {{name}}",
+    "default": "Default",
+    "recommended": "Recommended",
+    "unsaved": "Not saved",
+    "allNodes": "Applies to every node",
+    "bar": {
+      "label": "Save bar",
+      "changed_one": "{{count}} change — {{names}}",
+      "changed_other": "{{count}} changes — {{names}}",
+      "revert": "Revert",
+      "save": "Save",
+      "saving": "Saving…",
+      "invalid": "Fix the input before saving: {{names}}",
+      "failed": "Could not save: {{names}}. See the error on the card.",
+      "partly": "{{names}} saved."
+    },
+    "search": {
+      "label": "Find a setting",
+      "placeholder": "Find a setting",
+      "results": "Matching settings",
+      "none": "No setting matches.",
+      "otherPage": "Another page"
+    },
+    "general": {
+      "title": "General",
+      "telemetry": "Send usage reports",
+      "telemetryShort": "Sends node and VM counts and versions once a day. No names or addresses.",
+      "telemetryPending": "Turns on when you save.",
+      "endpointShort": "The https:// address that receives the report."
+    },
+    "updates": {
+      "channelShort": "Where nodes get Orbivisor updates.",
+      "choice": {
+        "stable": "Proven versions. Recommended for production",
+        "testing": "New versions first. For labs",
+        "enterprise": "Long-term support with a subscription key"
+      }
+    },
+    "ha": {
+      "title": "High availability",
+      "reserveShort": "Keeps memory free to take the VMs of a node that dies.",
+      "reserveValue": {
+        "none": "None",
+        "nodes_one": "{{count}} node's worth",
+        "nodes_other": "{{count}} nodes' worth",
+        "percent": "{{count}}% of memory"
+      },
+      "shutdownShort": "What happens to a node's HA VMs when the host reboots or powers off.",
+      "policyValue": {
+        "conditional": "Conditional",
+        "freeze": "Pause",
+        "failover": "Start elsewhere",
+        "migrate": "Move first"
+      },
+      "concurrency": "VMs started at once per node during recovery",
+      "concurrencyShort": "More is faster but causes a load spike (1–32)."
+    },
+    "cpu": {
+      "title": "CPU & compatibility",
+      "modeShort": "How VMs with the cluster CPU model get their CPU. Sets live-migration compatibility between nodes.",
+      "maskShort": "CPU flags hidden from every VM because of a vulnerability.",
+      "none": "None"
+    },
+    "monitoring": {
+      "title": "Monitoring",
+      "prometheusShort": "Each node exports Prometheus metrics at /api/v1/metrics."
+    },
+    "pages": {
+      "notificationsShort": "Mail (SMTP) and webhook addresses that get alerts",
+      "securityShort": "Sign-in methods and the two-factor policy",
+      "certificatesShort": "TLS certificates from ACME",
+      "subscriptionShort": "Subscription key and enterprise updates"
+    },
+    "guide": {
+      "title": "Setup guide",
+      "progress": "{{done}} / {{total}}",
+      "progressLabel": "{{done}} of {{total}} setup steps done",
+      "hide": "Hide",
+      "show": "Setup guide",
+      "start": "Start",
+      "startOf": "Start {{name}}",
+      "done": "Done",
+      "allDone": "Setup is complete."
+    },
+    "leave": {
+      "title_one": "{{count}} unsaved change",
+      "title_other": "{{count}} unsaved changes",
+      "description": "Leaving this page drops what you changed ({{names}}).",
+      "confirm": "Discard and leave"
+    }
+  }
+}

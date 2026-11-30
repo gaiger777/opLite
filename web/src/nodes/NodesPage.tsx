@@ -12,6 +12,7 @@ import { cephRoles, useCeph } from "@/ceph/ceph";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { PageHeader } from "@/components/PageHeader";
+import { StatusChip } from "@/components/StatusChip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -185,10 +186,13 @@ export function NodesPage() {
       value: (node) => (node.status.online ? 1 : 0),
       cell: (node) => (
         <div className="flex flex-wrap gap-1">
-          <Badge variant={node.status.online ? "default" : "destructive"}>
+          {/* 상태 칩은 화면마다 같은 규칙(옅은 바탕 + 글자색 — 리뷰 1 중요 1) */}
+          <StatusChip tone={node.status.online ? "success" : "danger"}>
             {t(node.status.online ? "dashboard.nodeOnline" : "dashboard.nodeOffline")}
-          </Badge>
-          {node.spec.maintenance && <Badge variant="outline">{t("dashboard.maintenance")}</Badge>}
+          </StatusChip>
+          {node.spec.maintenance && (
+            <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>
+          )}
           {node.spec.witness && <Badge variant="outline">{t("dashboard.witness")}</Badge>}
           {/* 리더는 얼린 노드의 HA VM을 옮기지 않는다(돌아오면 그 노드에서 켠다). */}
           {isFrozen(node) && <Badge variant="secondary">{t("nodes.frozen")}</Badge>}

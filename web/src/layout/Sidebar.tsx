@@ -1,11 +1,11 @@
 import { cn } from "cn";
 import { ChevronDown, ChevronsLeft, ChevronsRight } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router";
 
 import { useNavUser } from "@/auth/usePermissions";
-import { ACTION_ICONS, GROUP_ICONS, type GroupId, RAIL_ICON_SIZE } from "@/components/icons";
+import { ACTION_ICONS, GROUP_ICONS, ITEM_ICONS, RAIL_ICON_SIZE } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -18,16 +18,16 @@ import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type Badges, useNavBadges } from "@/layout/badges";
 import {
+  ADMIN_GROUP,
   type Gate,
-  GROUPS,
+  isCurrentItem,
   itemHome,
   type NavGroup,
+  type NavHit,
   type NavItem,
   navOf,
-  readOpenGroups,
   visibleGroups,
   visibleItems,
-  writeOpenGroups,
 } from "@/layout/nav";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { keyLabel } from "@/lib/shortcuts";
@@ -68,48 +68,6 @@ function dropLastTabs(user: string) {
   } catch {
     // 저장소를 못 쓰면 남은 것도 없다.
   }
-}
-
-/** 한 탭 안의 다른 `NavTree`(데스크톱 사이드바·☰ 서랍)에 펼침이 바뀐 것을 알린다. */
-const OPEN_EVENT = "opl:nav-open";
-
-/**
- * 펼친 묶음. 사용자별로 기억하고(`{user}.nav.open`), 기억이 없으면(처음 로그인·저장소를 못 씀) 모든 묶음을 펼친다.
- * 지금 화면의 묶음은 늘 펼친 채 시작하고, 다른 묶음의 화면으로 가면 그 묶음을 펼친다(지금 묶음을 접으면 다시 그
- * 묶음에 들어올 때까지 닫혀 있다).
- */
-function useOpenGroups(current: GroupId | undefined) {
-  const { user } = useNavUser();
-  const [state, setState] = useState(() => {
-    const open =
-      readOpenGroups((key) => readUserPref(user, key)) ??
-      new Set(GROUPS.filter((group) => !group.hidden).map((group) => group.id));
-    return { open: current ? new Set([...open, current]) : open, current };
-  });
-  // 다른 묶음의 화면으로 오면 그 묶음을 펼친다(그리는 중에 고친다 — 효과로 하면 한 번 접힌 채 그린다).
-  if (state.current !== current) {
-    const open =
-      current && !state.open.has(current) ? new Set([...state.open, current]) : state.open;
-    setState({ open, current });
-  }
-  useEffect(() => dropLastTabs(user), [user]);
-  useEffect(() => {
-    const sync = (event: Event) => {
-      const open = new Set((event as CustomEvent<GroupId[]>).detail);
-      setState((prev) => ({ open, current: prev.current }));
-    };
-    window.addEventListener(OPEN_EVENT, sync);
-    return () => window.removeEventListener(OPEN_EVENT, sync);
-  }, []);
-  const toggle = (id: GroupId) => {
-    const next = new Set(state.open);
-    if (!next.delete(id)) {
-      next.add(id);
-    }
-    writeOpenGroups((key, value) => writeUserPref(user, key, value), next);
-    window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: [...next] }));
-  };
-  return { open: state.open, toggle };
 }
 
 /** 항목 옆 숫자. 숫자 자체는 화면 읽기 프로그램에 숨기고 뜻을 글로 준다. */
@@ -154,88 +112,211 @@ function ItemLink({
   onNavigate?(): void;
 }) {
   const { t } = useTranslation();
+  const Icon = ITEM_ICONS[item.id];
   return (
     <Link
       to={itemHome(item, gate)}
       aria-current={current ? "page" : undefined}
       onClick={onNavigate}
       className={cn(
-        "flex min-h-8 items-center gap-2 rounded-md py-1 pr-2 pl-9 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground",
-        "aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-brand",
+        "flex h-[30px] items-center gap-2.5 rounded-lg px-2 text-[13.5px] text-sidebar-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        "aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground aria-[current=page]:shadow-sm aria-[current=page]:ring-1 aria-[current=page]:ring-border",
       )}
     >
-      <span className="min-w-0">{t(item.key)}</span>
+      {Icon && <Icon aria-hidden className="size-4 shrink-0 opacity-85" />}
+      <span className="min-w-0 truncate">{t(item.key)}</span>
       <BadgeCount item={item} badges={badges} />
     </Link>
   );
 }
 
 /**
- * 묶음 제목(아이콘+이름, 누르면 펼치고 접는다)과 그 아래 2단 항목들. 데스크톱 사이드바와 휴대폰 ☰ 서랍이 함께 쓴다.
- * 관리 묶음은 맨 아래에 따로 둔다.
+ * 묶음 하나: 작은 이름표와 그 아래 항목들(계획 80 §1). 창이 낮으면(`onToggle` — 1280×720 등) 이름표가 접기 단추가 되어
+ * 지금 화면의 묶음과 개요만 펼친 채 시작한다(묶음 이름은 모두 보이게, 리뷰 1 심각 1). 관리 묶음은 이름표를 화면에서 감춘다
+ * (경계선이 나눈다 — 읽어 주기는 그대로).
  */
-export function NavTree({ onNavigate }: { onNavigate?(): void }) {
+function NavSection({
+  group,
+  hit,
+  badges,
+  onNavigate,
+  hideLabel = false,
+  open = true,
+  onToggle,
+}: {
+  group: NavGroup;
+  hit: NavHit | null;
+  badges: Badges;
+  onNavigate?(): void;
+  hideLabel?: boolean;
+  open?: boolean;
+  /** 있으면 이름표가 접기 단추다 */
+  onToggle?(): void;
+}) {
   const { t } = useTranslation();
   const { gate } = useNavUser();
-  const { pathname } = useLocation();
-  const hit = navOf(pathname);
-  const { open, toggle } = useOpenGroups(hit?.group.hidden ? undefined : hit?.group.id);
-  const badges = useNavBadges();
-  const groups = visibleGroups(gate);
-  const section = (group: NavGroup) => {
-    const Icon = GROUP_ICONS[group.id];
-    const expanded = open.has(group.id);
-    const listId = `nav-group-${group.id}`;
-    const here = hit?.group.id === group.id;
-    return (
-      <li key={group.id}>
+  const labelId = `nav-group-${group.id}`;
+  const listId = `nav-list-${group.id}`;
+  const label = "px-2 text-[11.5px] font-[550] text-muted-foreground";
+  return (
+    <div className={cn("first:pt-1", onToggle ? "pt-2" : "pt-2.5")}>
+      {onToggle ? (
         <button
           type="button"
-          aria-expanded={expanded}
+          id={labelId}
+          aria-expanded={open}
           aria-controls={listId}
-          onClick={() => toggle(group.id)}
+          onClick={onToggle}
           className={cn(
-            "flex h-9 w-full items-center gap-3 rounded-md px-3 text-left text-sm font-medium text-sidebar-foreground hover:bg-sidebar-accent",
-            here && !expanded && "text-brand",
+            label,
+            "flex h-[22px] w-full items-center justify-between rounded-md outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
           )}
         >
-          <Icon className={cn(RAIL_ICON_SIZE, "shrink-0")} aria-hidden />
-          <span className="min-w-0 flex-1">{t(group.key)}</span>
+          {t(group.key)}
           <ChevronDown
             aria-hidden
-            className={cn(
-              "size-4 shrink-0 opacity-60 transition-transform duration-(--duration-normal)",
-              !expanded && "-rotate-90",
-            )}
+            className={cn("size-3.5 transition-transform", !open && "-rotate-90")}
           />
         </button>
-        <ul id={listId} hidden={!expanded} className="flex flex-col gap-0.5 pb-1">
+      ) : (
+        <p id={labelId} className={cn(label, "pb-0.5", hideLabel && "sr-only")}>
+          {t(group.key)}
+        </p>
+      )}
+      {open && (
+        <ul id={listId} aria-labelledby={labelId} className="flex flex-col">
           {visibleItems(group, gate).map((item) => (
             <li key={item.id}>
               <ItemLink
                 item={item}
                 gate={gate}
-                current={hit?.item === item}
+                current={isCurrentItem(hit, item)}
                 badges={badges}
                 onNavigate={onNavigate}
               />
             </li>
           ))}
         </ul>
-      </li>
-    );
-  };
+      )}
+    </div>
+  );
+}
+
+/** 이 높이보다 낮은 창에서는 묶음을 접는다(모든 작업 메뉴를 펼치면 넘친다 — 1440×900은 펼친 채 다 보인다). */
+const SHORT = "(max-height: 879px)";
+
+function useShort() {
+  const [short, setShort] = useState(() => window.matchMedia(SHORT).matches);
+  useEffect(() => {
+    const media = window.matchMedia(SHORT);
+    const change = () => setShort(media.matches);
+    media.addEventListener?.("change", change);
+    return () => media.removeEventListener?.("change", change);
+  }, []);
+  return short;
+}
+
+/** 스크롤 칸의 위·아래에 더 있는지(흐림 마스크로 보인다 — 맥의 숨는 스크롤바 대신) */
+function useScrollEdges(ref: React.RefObject<HTMLElement | null>) {
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () =>
+      setEdges((prev) => {
+        const top = el.scrollTop > 1;
+        const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+        return prev.top === top && prev.bottom === bottom ? prev : { top, bottom };
+      });
+    measure();
+    el.addEventListener("scroll", measure, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    for (const child of Array.from(el.children)) observer?.observe(child);
+    return () => {
+      el.removeEventListener("scroll", measure);
+      observer?.disconnect();
+    };
+  }, [ref]);
+  return edges;
+}
+
+function fadeMask({ top, bottom }: { top: boolean; bottom: boolean }): React.CSSProperties {
+  if (!top && !bottom) return {};
+  const image = `linear-gradient(to bottom, ${top ? "transparent" : "#000"} 0, #000 28px, #000 calc(100% - 28px), ${bottom ? "transparent" : "#000"} 100%)`;
+  return { maskImage: image, WebkitMaskImage: image };
+}
+
+/**
+ * 사이드바 메뉴(계획 80 §1): 위 작업 메뉴는 이 칸만 스크롤되고, 관리(설정·사용자·권한·감사 로그·구독)는 아래에 고정돼
+ * 스크롤되지 않는다. 지금 화면 항목은 위 메뉴 안에서 보이게 스크롤한다. 더 있으면 위·아래 끝이 흐려진다. 데스크톱 사이드바와
+ * 휴대폰 서랍이 함께 쓴다.
+ */
+export function NavTree({ onNavigate }: { onNavigate?(): void }) {
+  const { t } = useTranslation();
+  const { gate, user } = useNavUser();
+  useEffect(() => dropLastTabs(user), [user]);
+  const { pathname } = useLocation();
+  const hit = navOf(pathname);
+  const badges = useNavBadges();
+  const groups = visibleGroups(gate);
+  const scroller = useRef<HTMLDivElement>(null);
+  const edges = useScrollEdges(scroller);
+  const short = useShort();
+  const here = hit?.group.id;
+  // 낮은 창: 지금 화면의 묶음은 늘 펼친다(접기 단추가 아니다). 다른 묶음은 사용자가 누른 값(명시 상태 — 화면을 옮겨도
+  // 그대로)이고, 누른 적이 없으면 개요만 펼친다(리뷰 2 심각 1 — 펼친 묶음의 항목을 누르면 다시 접히던 것).
+  const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
+  const isOpen = (id: string) => id === here || (opened[id] ?? id === "overview");
+  useEffect(() => {
+    const current = scroller.current?.querySelector<HTMLElement>('a[aria-current="page"]');
+    // jsdom에는 scrollIntoView가 없다.
+    current?.scrollIntoView?.({ block: "nearest" });
+  }, [pathname]);
+  const toggle = (id: string) => setOpened((o) => ({ ...o, [id]: !isOpen(id) }));
+  const admin = groups.filter((group) => group.id === ADMIN_GROUP);
   return (
-    <nav
-      aria-label={t("nav.main")}
-      className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 pb-2"
-    >
-      <ul className="flex flex-col gap-0.5">
-        {groups.filter((group) => group.id !== "admin").map(section)}
-      </ul>
-      <ul className="mt-auto flex flex-col gap-0.5 border-t pt-2">
-        {groups.filter((group) => group.id === "admin").map(section)}
-      </ul>
+    <nav aria-label={t("nav.main")} className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scroller}
+        data-sidebar-scroll
+        data-fade-top={edges.top || undefined}
+        data-fade-bottom={edges.bottom || undefined}
+        style={fadeMask(edges)}
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-width:thin]"
+      >
+        {groups
+          .filter((group) => group.id !== ADMIN_GROUP)
+          .map((group) => (
+            <NavSection
+              key={group.id}
+              group={group}
+              hit={hit}
+              badges={badges}
+              onNavigate={onNavigate}
+              open={!short || isOpen(group.id)}
+              onToggle={short && group.id !== here ? () => toggle(group.id) : undefined}
+            />
+          ))}
+      </div>
+      {admin.length > 0 && (
+        // 관리는 스크롤 없이 고정이다. 아주 낮거나 확대한 창에서만 잘리지 않게 이 칸이 스크롤한다(WCAG 2.4.11).
+        <div
+          data-sidebar-admin
+          className="max-h-[45svh] shrink-0 overflow-y-auto border-t px-2 pb-1.5 [&>div]:pt-1.5"
+        >
+          {admin.map((group) => (
+            <NavSection
+              key={group.id}
+              group={group}
+              hit={hit}
+              badges={badges}
+              onNavigate={onNavigate}
+              hideLabel
+            />
+          ))}
+        </div>
+      )}
     </nav>
   );
 }
@@ -308,7 +389,7 @@ function RailGroup({
             <DropdownMenuItem key={item.id} asChild>
               <Link
                 to={itemHome(item, gate)}
-                aria-current={hit?.item === item ? "page" : undefined}
+                aria-current={isCurrentItem(hit, item) ? "page" : undefined}
                 className="aria-[current=page]:font-medium aria-[current=page]:text-brand"
               >
                 <span className="min-w-0 flex-1">{t(item.key)}</span>
@@ -327,7 +408,34 @@ function RailGroup({
   );
 }
 
-/** 접은 레일: 묶음 아이콘들(관리는 맨 아래) */
+/** 레일 아래 고정 관리 항목: 아이콘 링크 하나씩(툴팁에 이름) */
+function RailItem({ item, gate, current }: { item: NavItem; gate: Gate; current: boolean }) {
+  const { t } = useTranslation();
+  const Icon = ITEM_ICONS[item.id]!;
+  const name = t(item.key);
+  return (
+    <li>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Link
+            to={itemHome(item, gate)}
+            aria-label={name}
+            aria-current={current ? "page" : undefined}
+            className={cn(
+              "flex h-10 w-full items-center justify-center rounded-lg text-sidebar-foreground hover:bg-muted hover:text-foreground",
+              "aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-brand aria-[current=page]:shadow-sm",
+            )}
+          >
+            <Icon className={RAIL_ICON_SIZE} aria-hidden />
+          </Link>
+        </TooltipTrigger>
+        <TooltipContent side="right">{name}</TooltipContent>
+      </Tooltip>
+    </li>
+  );
+}
+
+/** 접은 레일: 묶음 아이콘들(스크롤), 관리 항목 아이콘은 맨 아래 고정 */
 function RailNav() {
   const { t } = useTranslation();
   const { gate } = useNavUser();
@@ -335,17 +443,26 @@ function RailNav() {
   const hit = navOf(pathname);
   const badges = useNavBadges();
   const groups = visibleGroups(gate);
-  const icon = (group: NavGroup) => (
-    <RailGroup key={group.id} group={group} gate={gate} hit={hit} badges={badges} />
-  );
+  const admin = groups.find((group) => group.id === ADMIN_GROUP);
   return (
-    <nav aria-label={t("nav.main")} className="flex min-h-0 flex-1 flex-col gap-1 px-2 pb-2">
-      <ul className="flex flex-col gap-1">
-        {groups.filter((group) => group.id !== "admin").map(icon)}
+    <nav aria-label={t("nav.main")} className="flex min-h-0 flex-1 flex-col">
+      <ul
+        data-sidebar-scroll
+        className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 pb-2"
+      >
+        {groups
+          .filter((group) => group.id !== ADMIN_GROUP)
+          .map((group) => (
+            <RailGroup key={group.id} group={group} gate={gate} hit={hit} badges={badges} />
+          ))}
       </ul>
-      <ul className="mt-auto flex flex-col gap-1 border-t pt-2">
-        {groups.filter((group) => group.id === "admin").map(icon)}
-      </ul>
+      {admin && (
+        <ul data-sidebar-admin className="flex shrink-0 flex-col gap-1 border-t px-2 py-2">
+          {visibleItems(admin, gate).map((item) => (
+            <RailItem key={item.id} item={item} gate={gate} current={isCurrentItem(hit, item)} />
+          ))}
+        </ul>
+      )}
     </nav>
   );
 }
@@ -376,15 +493,42 @@ export function SidebarSearch({ rail = false, onOpen }: { rail?: boolean; onOpen
   );
 }
 
-/** 768px 이상에서 보이는 왼쪽 사이드바. 펼치면 240px 2단 트리, 접으면 56px 아이콘 레일 + 펼침 창이다. */
+/** 사이드바 머리의 제품 표시(로고 + 이름) */
+function Brand({ rail }: { rail: boolean }) {
+  return (
+    <div
+      className={cn("flex h-14 shrink-0 items-center gap-2.5 px-4", rail && "justify-center px-0")}
+    >
+      <span
+        aria-hidden
+        className="grid size-7 shrink-0 place-items-center rounded-lg bg-[linear-gradient(135deg,oklch(0.6_0.2_264),oklch(0.55_0.19_300))] text-[13px] font-bold text-white"
+      >
+        O
+      </span>
+      {rail ? (
+        <span className="sr-only">Orbivisor</span>
+      ) : (
+        <span className="text-[15px] font-semibold text-foreground">Orbivisor</span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 768px 이상에서 보이는 왼쪽 사이드바(계획 80 §1). 머리(로고·찾기, 고정) · 작업 메뉴(스크롤) · 관리(아래 고정, 스크롤
+ * 없음) · 사용자 줄(고정). 펼치면 248px, 접으면 56px 아이콘 레일 + 펼침 창이다.
+ */
 export function Sidebar({
   rail,
   onToggle: toggle,
   onSearch,
+  user,
 }: {
   rail: boolean;
   onToggle(): void;
   onSearch(): void;
+  /** 사용자 줄(사용자 메뉴 단추) */
+  user?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const Chevron = rail ? ChevronsRight : ChevronsLeft;
@@ -393,33 +537,24 @@ export function Sidebar({
       data-rail={rail || undefined}
       className={cn(
         "sticky top-0 hidden h-svh shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground transition-[width] duration-(--duration-normal) ease-out md:flex",
-        rail ? "w-14" : "w-60",
+        rail ? "w-14" : "w-62",
       )}
     >
-      <div
-        className={cn(
-          "flex h-14 shrink-0 items-center px-4 text-lg font-semibold",
-          rail && "justify-center px-0",
-        )}
-      >
-        {rail ? (
-          <>
-            <span aria-hidden>O</span>
-            <span className="sr-only">Orbivisor</span>
-          </>
-        ) : (
-          "Orbivisor"
-        )}
-      </div>
+      <Brand rail={rail} />
       <SidebarSearch rail={rail} onOpen={onSearch} />
       {rail ? <RailNav /> : <NavTree />}
-      <div className={cn("flex shrink-0 px-2 pb-2", rail ? "justify-center" : "justify-end")}>
+      <div
+        data-sidebar-user
+        className={cn("flex shrink-0 items-center gap-1 border-t px-2 py-2", rail && "flex-col")}
+      >
+        <div className="min-w-0 flex-1">{user}</div>
         <Button
           variant="ghost"
           size="icon-sm"
           aria-label={rail ? t("nav.expand") : t("nav.collapse")}
           aria-keyshortcuts="["
           onClick={toggle}
+          className="text-muted-foreground"
         >
           <Chevron />
         </Button>

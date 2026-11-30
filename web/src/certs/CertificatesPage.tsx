@@ -167,7 +167,7 @@ export function CertificatesPage() {
         <p className="text-sm text-muted-foreground">
           {t("certs.caHint")}{" "}
           <Link to="/cluster" className="underline underline-offset-4">
-            {t("nav.group.cluster")} › {t("nav.item.cluster")}
+            {t("nav.group.infra")} › {t("nav.menu.hosts")} › {t("nav.item.cluster")}
           </Link>
         </p>
       )}

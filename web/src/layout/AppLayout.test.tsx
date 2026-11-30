@@ -1,6 +1,7 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { toast } from "sonner";
 
 import i18n from "@/i18n";
 import type { AlertView } from "@/alerts/alerts";
@@ -42,33 +43,42 @@ const wideScreen = () =>
     .spyOn(window, "matchMedia")
     .mockImplementation((query) => ({ ...original(query), matches: query.includes("min-width") }));
 
-const groupButtons = (nav: HTMLElement) =>
+/** 묶음 이름표가 이름인 항목 목록 */
+const group = (nav: HTMLElement, name: string) => within(nav).getByRole("list", { name });
+
+const groupNames = (nav: HTMLElement) =>
   within(nav)
-    .getAllByRole("button")
-    .map((b) => [b.textContent, b.getAttribute("aria-expanded")]);
+    .getAllByRole("list")
+    .map((list) => list.getAttribute("aria-labelledby"))
+    .map((id) => document.getElementById(id!)!.textContent);
 
-const group = (nav: HTMLElement, name: string) =>
-  within(nav).getByRole("button", { name, expanded: true }).nextElementSibling as HTMLElement;
-
-it("has nine groups plus administration, all open on a first sign-in", async () => {
+it("has five task groups in a scrolling menu and administration fixed below it", async () => {
   const wide = wideScreen();
   const { container } = shell();
   const nav = await screen.findByRole("navigation", { name: "Main" });
-  // 기억이 없으면(처음 로그인) 모든 묶음을 펼쳐 무엇이 있는지 보인다(설계 "실패해도 기본 펼침").
-  expect(groupButtons(nav)).toEqual([
-    ["Overview", "true"],
-    ["Virtual machines", "true"],
-    ["Images & migration", "true"],
-    ["Storage", "true"],
-    ["Networking", "true"],
-    ["Cluster & availability", "true"],
-    ["Backup & recovery", "true"],
-    ["Records", "true"],
-    ["Administration", "true"],
+  // 묶음 머리는 접기 단추가 아니라 이름표다(계획 80 §1).
+  expect(within(nav).queryAllByRole("button")).toEqual([]);
+  expect(groupNames(nav)).toEqual([
+    "Overview",
+    "Virtual machines",
+    "Infrastructure",
+    "Protection",
+    "Migration",
+    "Administration",
   ]);
+  // 위 메뉴만 스크롤 칸이고, 관리는 그 밖(아래 고정)이다.
+  const scroll = container.querySelector("[data-sidebar-scroll]")!;
+  const admin = container.querySelector("[data-sidebar-admin]")!;
+  expect(scroll).toHaveClass("overflow-y-auto");
+  // 관리는 스크롤하지 않는다 — 아주 낮거나 확대한 창에서만 잘리지 않게 높이 한도가 있다(WCAG 2.4.11).
+  expect(admin).toHaveClass("max-h-[45svh]");
+  expect(scroll.contains(group(nav, "Administration"))).toBe(false);
+  expect(admin.contains(group(nav, "Administration"))).toBe(true);
   expect(links(group(nav, "Overview"))).toEqual([
     ["Dashboard", "/"],
     ["Alerts", "/alerts"],
+    ["Tasks", "/tasks"],
+    ["Change history", "/history"],
   ]);
   expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute(
     "aria-current",
@@ -80,62 +90,37 @@ it("has nine groups plus administration, all open on a first sign-in", async () 
   expect(screen.getAllByRole("button", { name: "Search or run a command" })[0]).toHaveTextContent(
     "Find or run a command",
   );
+  // 사용자 메뉴는 사이드바 아래 사용자 줄이다(머리줄에 둘이 아니다).
+  expect(screen.getAllByRole("button", { name: "Account (admin)" })).toHaveLength(1);
+  expect(
+    container.querySelector("[data-sidebar-user] button[aria-label='Account (admin)']"),
+  ).not.toBeNull();
   wide.mockRestore();
 });
 
 it("lists every group's items for admins", async () => {
   const wide = wideScreen();
-  localStorage.setItem(
-    `opl.${ADMIN.user}.nav.open`,
-    "overview,vms,images,storage,network,cluster,backup,records,admin",
-  );
   shell();
   const nav = await screen.findByRole("navigation", { name: "Main" });
   const names = (name: string) => links(group(nav, name)).map(([label]) => label);
-  expect(names("Virtual machines")).toEqual(["All VMs", "Templates", "Create VM"]);
-  expect(names("Images & migration")).toEqual([
-    "OS images",
-    "ISO files",
-    "Imports (OVA, ESXi)",
-    "VMware migration (live)",
-    "Exports",
+  // VM 만들기는 메뉴 항목이 아니다(위 "+ 만들기"·VM 목록·⌘K).
+  expect(names("Virtual machines")).toEqual(["Virtual machines", "Templates", "Images & ISOs"]);
+  expect(names("Infrastructure")).toEqual([
+    "Nodes & cluster",
+    "Storage",
+    "Networking",
+    "Firewall",
+    "Availability & placement",
   ]);
-  expect(names("Storage")).toEqual(["Storage pools", "Disks (volumes)", "Ceph"]);
-  expect(names("Networking")).toEqual([
-    "Networks",
-    "Firewall (security groups)",
-    "Routers & floating IPs",
-    "Load balancers",
-    "SDN (virtual networks)",
-    "Topology diagram",
-  ]);
-  expect(names("Cluster & availability")).toEqual([
-    "Nodes",
-    "Cluster (members, CA)",
-    "Automatic recovery (HA)",
-    "HA failure checks",
-    "Placement & balancing",
-  ]);
-  expect(names("Backup & recovery")).toEqual([
-    "Backups",
-    "Backup schedules",
-    "Backup stores",
-    "Remotes & replication",
-    "DR (disaster recovery)",
-  ]);
-  expect(names("Records")).toEqual([
-    "Task history",
-    "Change history",
-    "Managed as code (YAML)",
-    "Audit log",
-  ]);
+  expect(names("Protection")).toEqual(["Backups", "Replication & DR"]);
+  // VMware 전용 항목이 없다 — 이전·가져오기 하나(계획 80 §5).
+  // 내보내기는 이전·가져오기의 탭, 기록은 개요의 "변경 기록"(탭: 기록 · 코드로 관리) — 리뷰 1 심각 1
+  expect(names("Migration")).toEqual(["Migrate & import"]);
+  expect(names("Overview")).toEqual(["Dashboard", "Alerts", "Tasks", "Change history"]);
   expect(names("Administration")).toEqual([
-    "General & updates",
-    "Users & groups",
-    "Roles & permissions",
-    "Sign-in methods (realms)",
-    "Security & certificates",
-    "Where to send alerts",
+    "Settings",
+    "Users & permissions",
+    "Audit log",
     "Subscription",
   ]);
   // 내 토큰·2단계 인증은 사이드바에 없다(사용자 메뉴).
@@ -143,46 +128,58 @@ it("lists every group's items for admins", async () => {
   wide.mockRestore();
 });
 
-it("remembers the groups a user closed and opens the group of a page it goes to", async () => {
-  const user = userEvent.setup();
+it("scrolls the current item into view in the menu", async () => {
   const wide = wideScreen();
-  const first = shell("/volumes");
+  const scrolled: Element[] = [];
+  Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+    scrolled.push(this);
+  });
+  shell("/vm-exports");
   const nav = await screen.findByRole("navigation", { name: "Main" });
-  await user.click(within(nav).getByRole("button", { name: "Backup & recovery" }));
-  await user.click(within(nav).getByRole("button", { name: "Storage" }));
-  expect(within(nav).getByRole("button", { name: "Storage" })).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
-  expect(localStorage.getItem(`opl.${ADMIN.user}.nav.open`)).toBe(
-    "overview,vms,images,network,cluster,records,admin",
-  );
-  first.unmount();
-  // 다시 열면 접은 묶음은 접힌 채이고, 지금 화면의 묶음(백업·복구)만은 펼친다.
-  shell("/backups");
-  const again = await screen.findByRole("navigation", { name: "Main" });
-  expect(
-    groupButtons(again)
-      .filter(([, expanded]) => expanded === "false")
-      .map(([name]) => name),
-  ).toEqual(["Storage"]);
+  const item = within(nav).getByRole("link", { name: "Migrate & import" });
+  await vi.waitFor(() => expect(scrolled).toContain(item));
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  delete (Element.prototype as Partial<Element>).scrollIntoView;
   wide.mockRestore();
 });
 
-it("opens the group of a page in another group and marks its item", async () => {
+it("tells a user of the old sidebar once that the menu changed", async () => {
+  const info = vi.spyOn(toast, "info");
+  localStorage.setItem(`opl.${ADMIN.user}.nav.open`, "overview,vms");
+  const first = shell();
+  await screen.findByRole("navigation", { name: "Main" });
+  await vi.waitFor(() => expect(info).toHaveBeenCalledTimes(1));
+  expect(info.mock.calls[0]![0]).toBe("The menu has changed");
+  expect(localStorage.getItem(`opl.${ADMIN.user}.nav.open`)).toBeNull();
+  first.unmount();
+  shell();
+  await screen.findByRole("navigation", { name: "Main" });
+  expect(info).toHaveBeenCalledTimes(1);
+});
+
+it("does not tell a new user that the menu changed", async () => {
+  const info = vi.spyOn(toast, "info");
+  shell();
+  await screen.findByRole("navigation", { name: "Main" });
+  expect(info).not.toHaveBeenCalled();
+});
+
+it("marks the item of a tab page and shows its page tabs", async () => {
   const wide = wideScreen();
   shell("/floating-ips");
   const nav = await screen.findByRole("navigation", { name: "Main" });
-  const item = within(group(nav, "Networking")).getByRole("link", {
-    name: "Routers & floating IPs",
-  });
+  const item = within(group(nav, "Infrastructure")).getByRole("link", { name: "Networking" });
   expect(item).toHaveAttribute("aria-current", "page");
-  expect(item).toHaveAttribute("href", "/routers");
-  // 화면 안 탭(라우터 | 유동 IP)
-  const tabs = screen.getByRole("navigation", { name: "Routers & floating IPs pages" });
+  expect(item).toHaveAttribute("href", "/networks");
+  // 화면 안 탭(네트워크 | 라우터 | 유동 IP | …)
+  const tabs = screen.getByRole("navigation", { name: "Networking pages" });
   expect(links(tabs)).toEqual([
+    ["Networks", "/networks"],
     ["Routers", "/routers"],
     ["Floating IPs", "/floating-ips"],
+    ["Load balancers", "/load-balancers"],
+    ["SDN", "/sdn"],
+    ["Network diagram", "/networks/topology"],
   ]);
   expect(within(tabs).getByRole("link", { name: "Floating IPs" })).toHaveAttribute(
     "aria-current",
@@ -190,11 +187,11 @@ it("opens the group of a page in another group and marks its item", async () => 
   );
   // 이동 경로: 묶음(링크 아님) › 항목 › 탭
   const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-  expect(within(crumbs).queryByRole("link", { name: "Networking" })).toBeNull();
-  expect(within(crumbs).getByText("Networking")).toBeInTheDocument();
-  expect(within(crumbs).getByRole("link", { name: "Routers & floating IPs" })).toHaveAttribute(
+  expect(within(crumbs).queryByRole("link", { name: "Infrastructure" })).toBeNull();
+  expect(within(crumbs).getByText("Infrastructure")).toBeInTheDocument();
+  expect(within(crumbs).getByRole("link", { name: "Networking" })).toHaveAttribute(
     "href",
-    "/routers",
+    "/networks",
   );
   expect(within(crumbs).getByText("Floating IPs")).toHaveAttribute("aria-current", "page");
   wide.mockRestore();
@@ -203,24 +200,27 @@ it("opens the group of a page in another group and marks its item", async () => 
 it("keeps the item of a detail page and names the resource", async () => {
   shell("/vms/web");
   const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
-  expect(within(crumbs).getByRole("link", { name: "All VMs" })).toHaveAttribute("href", "/vms");
+  expect(within(crumbs).getByRole("link", { name: "Virtual machines" })).toHaveAttribute(
+    "href",
+    "/vms",
+  );
   expect(within(crumbs).getByText("web")).toHaveAttribute("aria-current", "page");
   expect(screen.queryByRole("navigation", { name: / pages$/ })).not.toBeInTheDocument();
   // 휴대폰은 지금 화면 이름 하나만 보이므로 위 단계(목록)로 가는 단추를 둔다(넓은 화면에서는 숨김).
-  const back = within(crumbs).getByRole("link", { name: "Back to All VMs" });
+  const back = within(crumbs).getByRole("link", { name: "Back to Virtual machines" });
   expect(back).toHaveAttribute("href", "/vms");
   expect(back).toHaveClass("md:hidden");
 });
 
-it("puts the create page and the builder under Create VM", async () => {
+it("marks Virtual machines on the create page, which has no menu item of its own", async () => {
   const wide = wideScreen();
   shell("/vms/-new/builder");
   const nav = await screen.findByRole("navigation", { name: "Main" });
-  expect(within(nav).getByRole("link", { name: "Create VM" })).toHaveAttribute(
+  expect(within(nav).queryByRole("link", { name: "Create VM" })).toBeNull();
+  expect(within(nav).getByRole("link", { name: "Virtual machines" })).toHaveAttribute(
     "aria-current",
     "page",
   );
-  expect(within(nav).getByRole("link", { name: "All VMs" })).not.toHaveAttribute("aria-current");
   wide.mockRestore();
 });
 
@@ -235,21 +235,62 @@ it("shows operators only the administration items they can read", async () => {
   shell("/settings", { ...ADMIN, role: "operator" });
   const nav = await screen.findByRole("navigation", { name: "Main" });
   expect(links(group(nav, "Administration"))).toEqual([
-    ["General & updates", "/settings"],
-    // 보안·인증서는 인증서 화면으로 간다(2단계 인증 정책은 admin).
-    ["Security & certificates", "/settings/certificates"],
+    ["Settings", "/settings"],
     ["Subscription", "/settings/subscription"],
   ]);
+  // 설정은 화면 안 탭 대신 왼쪽 목차(`SettingsLayout`)가 화면들을 잇는다(계획 80-8) — 권한은 그 시험이 본다.
+  expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
   wide.mockRestore();
 });
 
-it("hides the audit log from operators but keeps the rest of the records", async () => {
+it("hides the audit log from operators but keeps the records", async () => {
   const wide = wideScreen();
   shell("/tasks", { ...ADMIN, role: "operator" });
   const nav = await screen.findByRole("navigation", { name: "Main" });
-  expect(links(group(nav, "Records")).map(([name]) => name)).not.toContain("Audit log");
-  expect(links(group(nav, "Records"))[0]).toEqual(["Task history", "/tasks"]);
+  expect(within(nav).queryByRole("link", { name: "Audit log" })).toBeNull();
+  expect(links(group(nav, "Overview"))[3]).toEqual(["Change history", "/history"]);
   wide.mockRestore();
+});
+
+it("folds the groups on a short window but keeps every group name in view (review 1)", async () => {
+  const user = userEvent.setup();
+  // 넓고 낮은 창(1280×720): 묶음 이름이 접기 단추, 개요와 지금 화면의 묶음만 펼침
+  const short = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...original(query),
+    matches: query.includes("min-width") || query.includes("max-height"),
+  }));
+  const { router } = shell("/nodes");
+  const nav = await screen.findByRole("navigation", { name: "Main" });
+  const header = (name: string) => within(nav).getByRole("button", { name });
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "true");
+  // 지금 화면의 묶음은 늘 펼쳐 있고 접기 단추가 아니다
+  expect(within(nav).queryByRole("button", { name: "Infrastructure" })).toBeNull();
+  expect(within(nav).getByRole("link", { name: "Nodes & cluster" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  expect(header("Protection")).toHaveAttribute("aria-expanded", "false");
+  expect(header("Migration")).toHaveAttribute("aria-expanded", "false");
+  expect(within(nav).queryByRole("link", { name: "Backups" })).toBeNull();
+  await user.click(header("Protection"));
+  expect(header("Protection")).toHaveAttribute("aria-expanded", "true");
+  // 펼친 묶음의 항목을 누르면 그 묶음은 펼친 채, 항목이 지금 화면이다(리뷰 2 심각 1)
+  await user.click(within(nav).getByRole("link", { name: "Backups" }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/backups"));
+  expect(within(nav).getByRole("link", { name: "Backups" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  // 떠난 묶음은 접기 단추로 돌아오고 접히지 않는다(누른 적 없으면 지금 화면이었던 동안만 펼침)
+  expect(header("Infrastructure")).toHaveAttribute("aria-expanded", "false");
+  // 사용자가 연 개요·접은 묶음은 그대로
+  await user.click(header("Overview"));
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
+  await user.click(within(nav).getByRole("link", { name: "Backups" }));
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
+  // 관리는 접지 않는다
+  expect(within(nav).getByRole("link", { name: "Settings" })).toBeInTheDocument();
+  short.mockRestore();
 });
 
 it("does not carry the task drawer query into menu links (77-1 review)", async () => {
@@ -264,7 +305,7 @@ it("does not carry the task drawer query into menu links (77-1 review)", async (
   for (const href of hrefs) {
     expect(href).not.toContain("task=");
   }
-  // 기억하는 것은 펼친 묶음뿐이다(주소·쿼리를 기억하지 않는다).
+  // 주소·쿼리를 기억하지 않는다.
   expect(Object.keys(localStorage).filter((key) => key.includes("nav.last"))).toEqual([]);
   wide.mockRestore();
 });
@@ -290,7 +331,6 @@ it("counts ringing alerts and recent failed tasks beside their items", async () 
     ),
   );
   mockLists({ task: [failed("a", 60_000), failed("b", 2 * 86_400_000)] });
-  localStorage.setItem(`opl.${ADMIN.user}.nav.open`, "overview,records");
   shell();
   const nav = await screen.findByRole("navigation", { name: "Main" });
   expect(
@@ -299,7 +339,7 @@ it("counts ringing alerts and recent failed tasks beside their items", async () 
   // 하루가 지난 실패는 세지 않는다.
   expect(
     await within(nav).findByRole("link", {
-      name: /^Task history\W+1 tasks failed in the last 24 hours/,
+      name: /^Tasks\W+1 tasks failed in the last 24 hours/,
     }),
   ).toBeInTheDocument();
   wide.mockRestore();
@@ -308,7 +348,7 @@ it("counts ringing alerts and recent failed tasks beside their items", async () 
 it("opens a group's items from the rail with the keyboard and returns focus", async () => {
   const user = userEvent.setup();
   shell("/volumes");
-  const trigger = await screen.findByRole("button", { name: "Storage menu" });
+  const trigger = await screen.findByRole("button", { name: "Infrastructure menu" });
   expect(trigger).toHaveAttribute("data-current");
   trigger.focus();
   await user.keyboard("{Enter}");
@@ -318,11 +358,13 @@ it("opens a group's items from the rail with the keyboard and returns focus", as
       .getAllByRole("menuitem")
       .map((a) => [a.textContent, a.getAttribute("href")]),
   ).toEqual([
-    ["Storage pools", "/storage-pools"],
-    ["Disks (volumes)", "/volumes"],
-    ["Ceph", "/ceph"],
+    ["Nodes & cluster", "/nodes"],
+    ["Storage", "/storage-pools"],
+    ["Networking", "/networks"],
+    ["Firewall", "/security-groups"],
+    ["Availability & placement", "/ha-groups"],
   ]);
-  expect(within(menu).getByRole("menuitem", { name: "Disks (volumes)" })).toHaveAttribute(
+  expect(within(menu).getByRole("menuitem", { name: "Storage" })).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -353,7 +395,7 @@ it("names each rail icon in a tooltip on hover and keyboard focus (77-3 review)"
     ),
   );
   shell("/volumes");
-  const storage = await screen.findByRole("button", { name: "Storage menu" });
+  const storage = await screen.findByRole("button", { name: "Infrastructure menu" });
   // 지금 화면의 묶음과 경보 수는 설명으로 읽어 준다(이름은 그대로).
   expect(storage).toHaveAccessibleDescription("current page");
   const overview = screen.getByRole("button", { name: "Overview menu" });
@@ -364,27 +406,29 @@ it("names each rail icon in a tooltip on hover and keyboard focus (77-3 review)"
   await vi.waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
   // 키보드로 와도 보이고, 메뉴가 열린 동안은 숨는다.
   storage.focus();
-  expect(await screen.findByRole("tooltip")).toHaveTextContent("Storage");
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Infrastructure");
   await user.keyboard("{Enter}");
   await screen.findByRole("menu");
   expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 });
 
-it("keeps the sidebar and the menu sheet in step when a group is closed", async () => {
-  const user = userEvent.setup();
-  const wide = wideScreen();
-  shell("/vms");
-  await user.click(await screen.findByRole("button", { name: "Open menu" }));
-  const sheet = await screen.findByRole("dialog", { name: "Orbivisor" });
-  await user.click(within(sheet).getByRole("button", { name: "Storage" }));
-  await user.keyboard("{Escape}");
-  await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  const nav = screen.getAllByRole("navigation", { name: "Main" })[0]!;
-  expect(within(nav).getByRole("button", { name: "Storage" })).toHaveAttribute(
-    "aria-expanded",
-    "false",
+it("keeps the administration items as icons fixed below the rail", async () => {
+  const { container } = shell("/audit");
+  const admin = await vi.waitFor(() => {
+    const el = container.querySelector<HTMLElement>("[data-sidebar-admin]");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(links(admin)).toEqual([
+    ["", "/settings"],
+    ["", "/settings/users"],
+    ["", "/audit"],
+    ["", "/settings/subscription"],
+  ]);
+  expect(within(admin).getByRole("link", { name: "Audit log" })).toHaveAttribute(
+    "aria-current",
+    "page",
   );
-  wide.mockRestore();
 });
 
 it("collapses the sidebar to an icon rail and remembers it", async () => {
@@ -397,7 +441,7 @@ it("collapses the sidebar to an icon rail and remembers it", async () => {
   expect(screen.getByRole("button", { name: "Overview menu" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
   expect(localStorage.getItem(`opl.${ADMIN.user}.nav.rail`)).toBe("0");
-  expect(screen.getByRole("button", { name: "Overview" })).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "Overview" })).toBeInTheDocument();
   wide.mockRestore();
 });
 
@@ -406,18 +450,29 @@ it("starts as a rail on narrow screens", async () => {
   expect(await screen.findByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
 });
 
-it("opens the two-level menu in a sheet from the menu button", async () => {
+it.each(["Open menu", "Menu"])("opens the menu in a sheet from the %s button", async (name) => {
   const user = userEvent.setup();
   shell("/vms");
-  await user.click(await screen.findByRole("button", { name: "Open menu" }));
+  await user.click(await screen.findByRole("button", { name }));
   const sheet = await screen.findByRole("dialog", { name: "Orbivisor" });
   const nav = within(sheet).getByRole("navigation", { name: "Main" });
-  expect(within(nav).getByRole("button", { name: "Virtual machines" })).toHaveAttribute(
-    "aria-expanded",
-    "true",
-  );
+  expect(within(nav).getByRole("list", { name: "Administration" })).toBeInTheDocument();
   await user.click(within(nav).getByRole("link", { name: "Templates" }));
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it("has a tab bar for phones with home, VMs, alerts, tasks and the menu", async () => {
+  shell("/vms/web");
+  const bar = await screen.findByRole("navigation", { name: "Quick navigation" });
+  expect(bar).toHaveClass("md:hidden");
+  expect(links(bar)).toEqual([
+    ["Home", "/"],
+    ["VMs", "/vms"],
+    ["Alerts", "/alerts"],
+    ["Tasks", "/tasks"],
+  ]);
+  expect(within(bar).getByRole("link", { name: "VMs" })).toHaveAttribute("aria-current", "page");
+  expect(within(bar).getByRole("button", { name: "Menu" })).toBeInTheDocument();
 });
 
 it("opens my API tokens and two-step verification from the account menu", async () => {
@@ -494,12 +549,12 @@ it("has a skip link to the content", async () => {
 it("has no accessibility violations in the shell, wide and as a rail", async () => {
   const wide = wideScreen();
   const first = shell("/routers");
-  await screen.findByRole("navigation", { name: "Routers & floating IPs pages" });
+  await screen.findByRole("navigation", { name: "Networking pages" });
   await expectNoAxeViolations(first.container);
   first.unmount();
   wide.mockRestore();
   const { container } = shell("/routers");
-  await screen.findByRole("button", { name: "Networking menu" });
+  await screen.findByRole("button", { name: "Infrastructure menu" });
   await expectNoAxeViolations(container);
 });
 

@@ -1,212 +1,80 @@
 import { useQuery } from "@tanstack/react-query";
-import type { TFunction } from "i18next";
-import { lazy, Suspense, useEffect, useId, useState } from "react";
+import { cn } from "cn";
+import { LayoutDashboard, MoreHorizontal } from "lucide-react";
+import { lazy, Suspense, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
-import { useAlerts } from "@/alerts/alerts";
 import { api, call } from "@/api/client";
+import type { Task } from "@/api/types";
 import { useList } from "@/api/live";
+import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
-import type { Node, Vm } from "@/api/types";
 import { useIsPhone } from "@/components/data-table/DataTable";
 import { PageHeader } from "@/components/PageHeader";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ActiveAlertsWidget } from "@/dashboard/ActiveAlertsWidget";
 import { CapacityWidget } from "@/dashboard/CapacityWidget";
 import { ClusterChartsWidget } from "@/dashboard/ClusterChartsWidget";
 import { FavoritesWidget } from "@/dashboard/FavoritesWidget";
-import { FirstSteps } from "@/dashboard/FirstSteps";
+import { FirstSteps, useFirstStepsShown } from "@/dashboard/FirstSteps";
+import { Kpis } from "@/dashboard/Kpis";
+import {
+  type HomeLayout,
+  PLACE,
+  readLayout,
+  rowsOf,
+  type WidgetId,
+  writeLayout,
+} from "@/dashboard/layout";
 import { NodeStripWidget } from "@/dashboard/NodeStripWidget";
 import { PoolUsageWidget } from "@/dashboard/PoolUsageWidget";
-import { TopVmsWidget } from "@/dashboard/TopVmsWidget";
+import { HOME_RANGES, type HomeRange } from "@/dashboard/usage";
 import { WidgetCard } from "@/dashboard/WidgetCard";
-import { errorMessage } from "@/i18n/errors";
-import { uuidTime } from "@/lib/format";
-import { compareVersions } from "@/lib/version";
+import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { isUpgrading, useCapacity } from "@/physical/api";
+import { GUIDE_KEY, useSetupSteps } from "@/settings/SetupGuide";
 import { SubscriptionBanner } from "@/settings/SubscriptionBanner";
-import { isRinging } from "@/tasks/center";
 import { newestFirst, TaskTable } from "@/tasks/TasksPage";
 
-// 운영자 대시보드(계획 75 §4.1 — 지도·자세히 판·할당 표)는 늦게 읽는 칸이다(첫 화면 묶음 < 3KB). 문구도 함께 받는다.
-const OperatorBoard = lazy(async () => {
-  const [board] = await Promise.all([
-    import("@/dashboard/OperatorBoard"),
+// 노드별 현황·VM별 사용량·맵 축소판·화면 구성 서랍은 늦게 읽는 조각이다(첫 화면 묶음 예산). 운영자 대시보드 문구도 함께 받는다.
+const loadWidgets = () =>
+  Promise.all([
+    import("@/dashboard/HomeWidgets"),
     import("@/physical/strings").then((s) => s.loadPhysicalStrings()),
-  ]);
-  return board;
-});
+  ]).then(([m]) => m);
+const NodesOverview = lazy(() => loadWidgets().then((m) => ({ default: m.NodesOverview })));
+const VmUsageWidget = lazy(() => loadWidgets().then((m) => ({ default: m.VmUsageWidget })));
+const MapCard = lazy(() => loadWidgets().then((m) => ({ default: m.MapCard })));
+const CustomizeDrawer = lazy(() => loadWidgets().then((m) => ({ default: m.CustomizeDrawer })));
+const LinkAlertsCard = lazy(() => loadWidgets().then((m) => ({ default: m.LinkAlertsCard })));
 
-/** 노드들이 돌리는 서로 다른 버전(낮은 것부터). 버전을 모르는 노드(옛 노드)는 뺀다. */
-function nodeVersions(nodes: Node[]): string[] {
-  const versions = new Set(nodes.flatMap((n) => (n.status.version ? [n.status.version] : [])));
-  return [...versions].sort(compareVersions);
+/** 클러스터를 읽어야 보이는 위젯(노드·용량·클러스터 지표). 폴더 사용자는 VM·경보·작업·즐겨찾기만. */
+const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set(["nodes", "map", "pools", "clusterCharts"]);
+
+/** 홈 카드의 작업 차례: 진행 중 → 실패 → 나머지, 그 안에서 최근 것부터(설계 §3 — 실패·진행 먼저) */
+export function recentTasks(tasks: readonly Task[], count: number): Task[] {
+  const rank = (task: Task) =>
+    task.status.state === "running" || task.status.state === "pending"
+      ? 0
+      : task.status.state === "failed"
+        ? 1
+        : 2;
+  return newestFirst([...tasks])
+    .map((task, i) => ({ task, i }))
+    .sort((a, b) => rank(a.task) - rank(b.task) || a.i - b.i)
+    .slice(0, count)
+    .map((x) => x.task);
 }
 
-/** 아직 받지 못한 데이터: 실패했으면 그 이유, 아니면 불러오는 중 */
-function waiting(t: TFunction, ...queries: { isError: boolean; error: unknown }[]) {
-  const failed = queries.find((q) => q.isError);
-  return failed ? errorMessage(t, failed.error) : t("common.loading");
-}
-
-/** 건강 띠의 칸 하나: 작은 이름, 큰 값, 작은 설명 */
-function Stat({
-  title,
-  value,
-  detail,
-}: {
-  title: string;
-  value: React.ReactNode;
-  detail?: React.ReactNode;
-}) {
-  const id = useId();
-  return (
-    <div
-      role="group"
-      aria-labelledby={id}
-      className="flex min-w-0 flex-col gap-0.5 rounded-lg border bg-surface-2 px-4 py-2"
-    >
-      <span id={id} className="text-xs text-muted-foreground">
-        {title}
-      </span>
-      <div className="truncate text-xl font-semibold tabular-nums">{value}</div>
-      {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
-    </div>
-  );
-}
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/**
- * 지난 24시간에 실패한 작업 수. 시각은 끝난 시각, 옛 노드가 끝내 없으면 만든 시각(UUIDv7). 홈을 오래 열어 두어도 맞게 1분마다
- * 기준을 옮긴다.
- */
-function useFailedTasks(): number {
-  const tasks = useList("task");
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  const since = now - DAY_MS;
-  return (tasks.data ?? []).filter(
-    (task) =>
-      task.status.state === "failed" &&
-      (task.status.finished_at ?? uuidTime(task.id).getTime()) >= since,
-  ).length;
-}
-
-/**
- * 건강 띠(설계 §8.1): 노드 온라인, VM(실패), 울리는 경보, 실패한 작업(24시간, 있을 때만), 리더. 혼합 버전 경고는 그 아래
- * 줄이다.
- */
-function HealthStrip({ clusterRead }: { clusterRead: boolean }) {
-  const { t } = useTranslation();
-  const failedTasks = useFailedTasks();
-  const nodes = useList("node");
-  const vms = useList("vm");
-  const alerts = useAlerts();
-  const cluster = useQuery({
-    queryKey: ["cluster"],
-    queryFn: () => call(api.GET("/cluster")),
-    enabled: clusterRead,
-  });
-  const allNodes = nodes.data ?? [];
-  const allVms = vms.data ?? [];
-  const count = (phase: Vm["status"]["phase"]) =>
-    allVms.filter((vm) => vm.status.phase === phase).length;
-  const failed = count("failed");
-  const versions = nodeVersions(allNodes);
-  const ringing = alerts.data?.alerts.filter(isRinging).length;
-  // 리더 이름: Node 리소스, 클러스터 멤버, 그래도 없으면(합류 중) id 끝 8자
-  let leader = waiting(t, cluster);
-  if (cluster.data) {
-    const id = cluster.data.leader;
-    leader = id
-      ? (allNodes.find((n) => n.id === id)?.name ??
-        cluster.data.members.find((m) => m.id === id)?.name ??
-        id.slice(-8))
-      : t("dashboard.noLeader");
-  }
-  return (
-    <section aria-label={t("dashboard.health")} className="flex flex-col gap-(--gap)">
-      <div className="grid grid-cols-2 gap-(--gap) lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
-        {/* 노드와 리더는 클러스터 읽기(루트 `cluster.read`)가 있어야 보인다(폴더 사용자는 VM과 경보만). */}
-        {clusterRead && (
-          <Stat
-            title={t("dashboard.nodes")}
-            value={
-              nodes.data
-                ? `${allNodes.filter((n) => n.status.online).length} / ${allNodes.length}`
-                : waiting(t, nodes)
-            }
-            detail={nodes.data && t("dashboard.online")}
-          />
-        )}
-        <Stat
-          title={t("dashboard.vms")}
-          value={vms.data ? String(allVms.length) : waiting(t, vms)}
-          detail={
-            vms.data && (
-              <>
-                {t("dashboard.vmCounts", {
-                  // 옮기는 중인 VM은 원본에서 계속 돈다.
-                  running: count("running") + count("migrating"),
-                  stopped: count("stopped"),
-                })}
-                {" · "}
-                {failed > 0 ? (
-                  <Link
-                    to="/vms?phase=failed"
-                    className="font-medium text-danger-fg underline underline-offset-4"
-                  >
-                    {t("dashboard.failedCount", { count: failed })}
-                  </Link>
-                ) : (
-                  t("dashboard.failedCount", { count: 0 })
-                )}
-              </>
-            )
-          }
-        />
-        <Stat
-          title={t("dashboard.alerts")}
-          value={ringing ?? (alerts.isError ? "—" : t("common.loading"))}
-          detail={
-            <Link to="/alerts" className="underline-offset-4 hover:underline">
-              {t("dashboard.ringing")}
-            </Link>
-          }
-        />
-        {failedTasks > 0 && (
-          <Stat
-            title={t("dashboard.failedTasks")}
-            value={<span className="text-danger-fg">{failedTasks}</span>}
-            detail={
-              <Link to="/tasks?failed=1" className="underline-offset-4 hover:underline">
-                {t("dashboard.viewFailedTasks")}
-              </Link>
-            }
-          />
-        )}
-        {clusterRead && (
-          <Stat title={t("dashboard.leader")} value={leader} detail={cluster.data?.name} />
-        )}
-      </div>
-      {/* 롤링 업그레이드 중이거나 멈춘 업그레이드가 있다. */}
-      {versions.length > 1 && (
-        <p
-          role="alert"
-          className="rounded-md border border-warning/50 bg-warning-soft px-3 py-2 text-sm"
-        >
-          {t("dashboard.mixedVersions", { versions: versions.join(", ") })}
-        </p>
-      )}
-    </section>
-  );
-}
-
-/** 최근 Task 5개(작업 표와 같은 칩·깊은 링크) */
+/** 최근 Task 5개(작업 표와 같은 칩·깊은 링크, 짧은 목록) */
 function RecentTasksWidget() {
   const { t } = useTranslation();
   const tasks = useList("task");
@@ -221,148 +89,293 @@ function RecentTasksWidget() {
         </Link>
       }
     >
-      <TaskTable tasks={newestFirst(tasks.data ?? []).slice(0, 5)} labelledBy={id} compact />
+      <TaskTable tasks={recentTasks(tasks.data ?? [], 5)} labelledBy={id} compact />
     </WidgetCard>
   );
 }
 
 /**
- * 홈(설계 §8.1, 계획 75 §4.1): 첫 걸음, 건강 띠, 운영자 대시보드([지도 | 자세히 판], 노드별 할당·사용 표), 경보, 차트, 상위 VM,
- * 최근 작업, 즐겨찾기. 위젯은 카드 하나씩만 그리고 배치는 여기서 한다. 휴대폰(당직 보기, §5.9)은 건강 띠 → 경보 → 지도 →
- * 표(카드)를 먼저 쌓는다(화면 읽기 순서도 같게 DOM 순서를 바꾼다). 섞인 판 클러스터(`/capacity`가 409)는 지난 홈(용량·풀·노드
- * 부하 위젯)과 안내 한 줄이다.
+ * 처음 설정이 남았으면 홈 맨 위 한 줄(리뷰 1 중요 3 — 처음 로그인한 운영자는 홈에 떨어진다). 설정 화면에서 도우미를 숨겼으면
+ * 보이지 않는다.
+ */
+function SetupNudge({ inline = false }: { inline?: boolean }) {
+  const { t } = useTranslation();
+  const { user } = usePrincipal();
+  const write = usePermissions().can("write", "settings");
+  const steps = useSetupSteps();
+  if (!write || !steps || readUserPref(user, GUIDE_KEY) === "hidden") return null;
+  // 이 사용자가 할 수 없는 단계는 세지 않는다(늘 "남음"으로 남지 않게 — 리뷰 2 작음 9)
+  const mine = steps.filter((s) => s.allowed);
+  const left = mine.filter((s) => !s.done).length;
+  if (left === 0) return null;
+  return (
+    <p
+      data-setup-nudge
+      className={cn(
+        "flex flex-wrap items-center gap-x-3 gap-y-1 text-sm",
+        inline ? "border-t pt-3" : "rounded-lg border bg-card px-4 py-2.5",
+      )}
+    >
+      <span className="min-w-0 flex-1">
+        {t(inline ? "home.setupNudgeMore" : "home.setupNudge", { left, total: mine.length })}
+      </span>
+      <Link
+        to="/settings#setup-guide"
+        className="font-medium text-brand-fg underline-offset-4 hover:underline"
+      >
+        {t("home.setupContinue")} →
+      </Link>
+    </p>
+  );
+}
+
+/** 처음 설정 안내는 하나만: 새 클러스터(VM 없음)는 첫 걸음 카드 + 그 아래 남은 설정 한 줄, 아니면 남은 설정 한 줄 */
+function SetupArea() {
+  const first = useFirstStepsShown();
+  return first ? <FirstSteps footer={<SetupNudge inline />} /> : <SetupNudge />;
+}
+
+/** 홈 기간(사용자별로 기억) */
+function useHomeRange(user: string): [HomeRange, (r: HomeRange) => void] {
+  const saved = readUserPref(user, "home.range");
+  const [range, setRange] = useState<HomeRange>(
+    HOME_RANGES.includes(saved as HomeRange) ? (saved as HomeRange) : "1h",
+  );
+  return [
+    range,
+    (r) => {
+      setRange(r);
+      writeUserPref(user, "home.range", r);
+    },
+  ];
+}
+
+/**
+ * 홈(계획 80-5, 설계 §3): 인사·클러스터 한 줄과 기간 고르기·"화면 구성", 그 아래 위젯을 사용자가 고른 순서로 — 요약 숫자 5,
+ * 노드별 현황(카드·표·맵), VM별 사용량, 경보, 최근 작업, 인프라 맵 축소판(기본 "운영자" 프리셋), 스토리지 풀 사용·클러스터 부하
+ * 차트·즐겨찾기(켜면). 넓은 화면은 한 줄 전체 위젯과 두 열(넓은 왼쪽 + 오른쪽 기둥)이 번갈고, 휴대폰은 한 열이다. 섞인 판
+ * 클러스터(`/capacity`가 409)의 노드별 현황은 지난 용량·노드 부하 위젯과 안내 한 줄이다. 배치는 `{user}.home.layout`(브라우저).
  */
 export function DashboardPage() {
+  // 사용자마다 배치를 읽는다 — 사용자가 바뀌면(클러스터 전환 등) 다시 읽게 새로 그린다(리뷰 C 작음)
+  const { user } = usePrincipal();
+  return <Dashboard key={user} />;
+}
+
+function Dashboard() {
   const { t } = useTranslation();
   const phone = useIsPhone();
-  // 용량·풀·차트·노드 부하·상위 VM·대시보드는 클러스터 지표(`/metrics/cluster`)와 노드 목록을 읽어 루트 `cluster.read`가
-  // 있어야 한다. 없으면(폴더 사용자) 숨기고 한 줄로 알린다.
-  const clusterRead = usePermissions().has("cluster.read");
+  const { user, name } = usePrincipal();
+  // 노드·용량·클러스터 지표는 루트 `cluster.read`가 있어야 한다. 없으면(폴더 사용자) 숨기고 한 줄로 알린다.
+  const perms = usePermissions();
+  const clusterRead = perms.has("cluster.read");
+  const settingsWrite = perms.can("write", "settings");
   const capacity = useCapacity(clusterRead);
-  const alerts = useAlerts();
   const legacy = isUpgrading(capacity.error);
-  const grid2 = "grid grid-cols-1 gap-(--gap) lg:grid-cols-2";
-  const hidden = !clusterRead && (
-    <p className="text-sm text-muted-foreground">{t("dashboard.clusterHidden")}</p>
-  );
-  const upgrading = legacy && (
-    <p className="text-sm text-muted-foreground">{t("dashboard.boardAfterUpgrade")}</p>
-  );
-  // 울리는 경보가 있으면 경보 위젯을 접지 않고 지도 위에 둔다(홈 한 화면의 "주의할 것", 77-6).
-  const ringing = (alerts.data?.alerts.filter(isRinging).length ?? 0) > 0;
-  // 지난 24시간에 실패한 작업이 있으면 최근 작업 위젯도 접지 않는다(방금 실패한 마이그레이션·백업이 첫 화면에 보이게).
-  const failedTasks = useFailedTasks() > 0;
-  const more = {
-    names: [
-      ...(ringing ? [] : [t("alerts.active")]),
-      t("metrics.topVms"),
-      t("metrics.clusterLoad"),
-      ...(failedTasks ? [] : [t("dashboard.recentTasks")]),
-      t("favorites.title"),
-    ],
-    content: (
-      <>
-        <div className={grid2}>
-          {!ringing && <ActiveAlertsWidget />}
-          <TopVmsWidget />
-        </div>
-        <ClusterChartsWidget />
-        <div className={grid2}>
-          {!failedTasks && <RecentTasksWidget />}
-          <FavoritesWidget />
-        </div>
-      </>
-    ),
+  const nodes = useList("node");
+  const vms = useList("vm");
+  const cluster = useQuery({
+    queryKey: ["cluster"],
+    queryFn: () => call(api.GET("/cluster")),
+    enabled: clusterRead,
+  });
+  const [layout, setLayoutState] = useState<HomeLayout>(() => readLayout(user));
+  const setLayout = (next: HomeLayout) => {
+    setLayoutState(next);
+    writeLayout(user, next);
   };
-  const board = (
-    <Suspense fallback={<p className="text-sm text-muted-foreground">{t("common.loading")}</p>}>
-      <OperatorBoard phone={phone} more={phone ? undefined : more} />
-    </Suspense>
-  );
-  const operator = clusterRead && !legacy;
-  // 어느 홈인지 알 때까지(첫 `/capacity`) 클러스터 칸을 그리지 않는다 — 두 홈 사이를 오가며 위젯을 다시 올리지 않게.
-  const pending = clusterRead && capacity.isPending;
+  const [range, setRange] = useHomeRange(user);
+  const [params, setParams] = useSearchParams();
+  const editing = params.has("edit");
+  const setEditing = (on: boolean) =>
+    setParams(
+      (p) => {
+        if (on) p.set("edit", "1");
+        else p.delete("edit");
+        return p;
+      },
+      { replace: true },
+    );
+  const unavailable = clusterRead ? new Set<WidgetId>() : CLUSTER_ONLY;
+  const visible = layout.order.filter((w) => !layout.hidden.includes(w) && !unavailable.has(w));
   const loading = <p className="text-sm text-muted-foreground">{t("common.loading")}</p>;
-  // 휴대폰은 홈마다 순서가 달라 열쇠로 같은 위젯을 지킨다.
-  const phoneItems = pending
-    ? [<HealthStrip key="health" clusterRead={clusterRead} />, <div key="loading">{loading}</div>]
-    : operator
-      ? [
-          <HealthStrip key="health" clusterRead={clusterRead} />,
-          <ActiveAlertsWidget key="alerts" />,
-          <div key="board" className="contents">
-            {board}
-          </div>,
-          <FavoritesWidget key="favorites" />,
-          <RecentTasksWidget key="tasks" />,
-        ]
-      : [
-          <ActiveAlertsWidget key="alerts" />,
-          <HealthStrip key="health" clusterRead={clusterRead} />,
-          <div key="upgrading" className="contents">
-            {upgrading}
-          </div>,
-          <FavoritesWidget key="favorites" />,
-          ...(clusterRead
-            ? [<CapacityWidget key="capacity" />, <PoolUsageWidget key="pools" />]
-            : []),
-          <RecentTasksWidget key="tasks" />,
-          <div key="hidden" className="contents">
-            {hidden}
-          </div>,
-        ];
-  return (
-    <div className="flex flex-col gap-(--gap)">
-      <PageHeader title={t("nav.area.home")} />
-      <SubscriptionBanner />
-      <FirstSteps />
-      {phone ? (
-        phoneItems
-      ) : (
-        <>
-          <HealthStrip clusterRead={clusterRead} />
-          {pending ? (
-            loading
-          ) : operator ? (
-            <>
-              {ringing && failedTasks ? (
-                <div className={grid2}>
-                  <ActiveAlertsWidget />
-                  <RecentTasksWidget />
-                </div>
-              ) : (
-                <>
-                  {ringing && <ActiveAlertsWidget />}
-                  {failedTasks && <RecentTasksWidget />}
-                </>
-              )}
-              {board}
-            </>
-          ) : clusterRead ? (
-            <>
-              {upgrading}
-              <div className="grid grid-cols-1 gap-(--gap) lg:grid-cols-3">
-                <ActiveAlertsWidget />
-                <CapacityWidget />
-                <PoolUsageWidget />
-              </div>
-              <ClusterChartsWidget />
-              <div className={grid2}>
-                <NodeStripWidget />
-                <TopVmsWidget />
-              </div>
-            </>
-          ) : (
-            <ActiveAlertsWidget />
-          )}
-          {!pending && !operator && (
-            <div className={grid2}>
-              <RecentTasksWidget />
-              <FavoritesWidget />
+
+  const widget = (id: WidgetId): React.ReactNode => {
+    switch (id) {
+      case "summary":
+        return <Kpis clusterRead={clusterRead} />;
+      case "nodes":
+        if (clusterRead && capacity.isPending) return loading;
+        return legacy ? (
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-muted-foreground">{t("dashboard.boardAfterUpgrade")}</p>
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              <CapacityWidget />
+              <NodeStripWidget />
             </div>
-          )}
-          {hidden}
-        </>
+          </div>
+        ) : (
+          <NodesOverview phone={phone} range={range} />
+        );
+      case "vmUsage":
+        return <VmUsageWidget phone={phone} range={range} clusterRead={clusterRead} />;
+      case "alerts":
+        // 링크 경보 권유는 경보 위젯 아래 한 줄(리뷰 1 중요 2 — 화면 구성으로 경보와 함께 끈다)
+        return (
+          <div className="flex flex-col gap-3">
+            <ActiveAlertsWidget />
+            {clusterRead && <LinkAlertsCard />}
+          </div>
+        );
+      case "tasks":
+        return <RecentTasksWidget />;
+      case "map":
+        return <MapCard />;
+      case "pools":
+        return <PoolUsageWidget />;
+      case "clusterCharts":
+        return <ClusterChartsWidget />;
+      case "favorites":
+        return <FavoritesWidget />;
+    }
+  };
+  const box = (id: WidgetId) => (
+    <div
+      key={id}
+      data-widget={id}
+      className={cn(
+        "min-w-0",
+        editing && "rounded-xl outline-2 outline-offset-4 outline-brand/50 outline-dashed",
+      )}
+    >
+      <Suspense fallback={loading}>{widget(id)}</Suspense>
+    </div>
+  );
+
+  let content: React.ReactNode;
+  if (phone) {
+    content = visible.map(box);
+  } else {
+    content = rowsOf(visible).map((row) => {
+      if (row.kind === "full") return box(row.id);
+      const key = [...row.main, ...row.side].join("-");
+      const column = (ids: WidgetId[]) => (
+        <div className="flex min-w-0 flex-col gap-5">{ids.map(box)}</div>
+      );
+      if (row.main.length === 0 || row.side.length === 0) {
+        // 한쪽 열만: 오른쪽 기둥 위젯이면 두 열 격자로 나란히, 왼쪽 위젯이면 한 줄씩
+        const ids = row.main.length > 0 ? row.main : row.side;
+        return (
+          <div
+            key={key}
+            className={cn(
+              "grid grid-cols-1 gap-5",
+              PLACE[ids[0]!] === "side" && "lg:grid-cols-2 2xl:grid-cols-3",
+            )}
+          >
+            {ids.map(box)}
+          </div>
+        );
+      }
+      return (
+        <div key={key} className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
+          {column(row.main)}
+          {column(row.side)}
+        </div>
+      );
+    });
+  }
+
+  // 리더 이름: Node 리소스, 클러스터 멤버, 그래도 없으면(합류 중) id 끝 8자
+  let leader: string | undefined;
+  if (cluster.data) {
+    const id = cluster.data.leader;
+    leader = id
+      ? t("home.leaderIs", {
+          name:
+            (nodes.data ?? []).find((n) => n.id === id)?.name ??
+            cluster.data.members.find((m) => m.id === id)?.name ??
+            id.slice(-8),
+        })
+      : t("dashboard.noLeader");
+  }
+  const summary = [
+    cluster.data && t("home.clusterName", { name: cluster.data.name }),
+    leader,
+    clusterRead && nodes.data && t("home.nodeCount", { count: nodes.data.length }),
+    vms.data && t("home.vmTotal", { count: vms.data.length }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        title={t("home.greeting", { name })}
+        description={summary || undefined}
+        actions={
+          <>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              value={range}
+              onValueChange={(v) => v && setRange(v as HomeRange)}
+              aria-label={t("home.rangeLabel")}
+            >
+              {HOME_RANGES.map((r) => (
+                <ToggleGroupItem key={r} value={r} className="px-2.5 text-xs">
+                  {t(`home.range.${r}`)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-pressed={editing}
+              onClick={() => setEditing(!editing)}
+            >
+              <LayoutDashboard aria-hidden />
+              <span className={phone ? "sr-only" : undefined}>{t("home.customize")}</span>
+            </Button>
+            {/* ⋯: 처음 설정 다시 보기(설계 §6) */}
+            {settingsWrite && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="icon-sm" aria-label={t("home.more")}>
+                    <MoreHorizontal aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem asChild>
+                    <Link to="/settings?guide=1">{t("home.setupAgain")}</Link>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </>
+        }
+      />
+      <SubscriptionBanner />
+      <SetupArea />
+      {content}
+      {visible.length === 0 && (
+        <p className="text-sm text-muted-foreground">{t("home.nothingShown")}</p>
+      )}
+      {!clusterRead && (
+        <p className="text-sm text-muted-foreground">{t("dashboard.clusterHidden")}</p>
+      )}
+      {editing && (
+        <Suspense fallback={null}>
+          <CustomizeDrawer
+            open
+            onClose={() => setEditing(false)}
+            layout={layout}
+            onChange={setLayout}
+            unavailable={unavailable}
+          />
+        </Suspense>
       )}
     </div>
   );

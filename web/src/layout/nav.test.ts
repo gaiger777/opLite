@@ -8,6 +8,7 @@ import {
   crumbsOf,
   GROUPS,
   hitVisible,
+  isCurrentItem,
   isFullWidth,
   isLegacyPath,
   itemHome,
@@ -15,10 +16,8 @@ import {
   legacyTarget,
   navOf,
   pageVisible,
-  readOpenGroups,
   visibleGroups,
   visibleItems,
-  writeOpenGroups,
 } from "@/layout/nav";
 
 const gate = (role: Role) => Permissions.fromRole(role);
@@ -43,19 +42,35 @@ function routeOf(pathname: string) {
 
 const allItems = GROUPS.flatMap((g) => g.items);
 
-it("has nine sidebar groups plus administration last, and the account group outside the sidebar", () => {
+it("has five task groups plus administration last, and the account group outside the sidebar", () => {
   expect(GROUPS.map((g) => g.id)).toEqual([
     "overview",
     "vms",
-    "images",
-    "storage",
-    "network",
-    "cluster",
-    "backup",
-    "records",
+    "infra",
+    "protect",
+    "migrate",
     "admin",
     "account",
   ]);
+  // 1440×900에서 위 메뉴가 스크롤 없이 다 보이게 항목은 15개까지(리뷰 1 심각 1 — 기록은 개요의 항목, 내보내기는 이전의 탭)
+  expect(
+    GROUPS.filter((g) => g.id !== "admin" && !g.hidden)
+      .flatMap((g) => g.items)
+      .filter((i) => !i.hidden),
+  ).toHaveLength(15);
+  // 관리 영역은 항목 4개(아래 고정 — 스크롤 없음, 계획 80 §1)
+  expect(GROUPS.find((g) => g.id === "admin")!.items.map((i) => i.id)).toEqual([
+    "settings",
+    "users",
+    "audit",
+    "subscription",
+  ]);
+  // 메뉴에 VMware 전용 항목이 없다(계획 80 §5 — VMware는 이전·가져오기의 원본 하나).
+  for (const group of GROUPS) {
+    for (const item of group.items) {
+      expect(item.id).not.toMatch(/vmware/i);
+    }
+  }
   expect(visibleGroups(gate("admin")).map((g) => g.id)).not.toContain("account");
   expect(new Set(allItems.map((i) => i.id)).size).toBe(allItems.length);
 });
@@ -82,11 +97,12 @@ it("has a route, an English label and its own item for every page and folder vie
   }
 });
 
-// 진단 §1.4 대응표 전부: 지금 경로 → 새 묶음 › 항목
+// 계획 80 §1 옛 → 새 항목 표 전부: 지금 경로 → 새 묶음 › 항목
 it.each([
   ["/", "overview", "dashboard"],
   ["/cluster/map", "overview", "dashboard"],
   ["/alerts", "overview", "alerts"],
+  ["/tasks", "overview", "tasks"],
   ["/vms", "vms", "vms"],
   ["/vms/web", "vms", "vms"],
   ["/vms/web/edit", "vms", "vms"],
@@ -96,59 +112,60 @@ it.each([
   ["/templates", "vms", "templates"],
   ["/vms/-new", "vms", "create"],
   ["/vms/-new/builder", "vms", "create"],
-  ["/images", "images", "images"],
-  ["/isos", "images", "isos"],
-  ["/imports", "images", "imports"],
-  ["/imports/esxi-1", "images", "imports"],
-  ["/vmware-migrations", "images", "vmware"],
-  ["/vmware-migrations/-new", "images", "vmware"],
-  ["/vmware-migrations/wave1", "images", "vmware"],
-  ["/vmware-sources", "images", "vmware"],
-  ["/vm-exports", "images", "exports"],
-  ["/storage-pools", "storage", "pools"],
-  ["/storage-folders", "storage", "pools"],
-  ["/volumes", "storage", "volumes"],
-  ["/ceph", "storage", "ceph"],
-  ["/networks", "network", "networks"],
-  ["/network-folders", "network", "networks"],
-  ["/security-groups", "network", "securityGroups"],
-  ["/security-groups/web", "network", "securityGroups"],
-  ["/routers", "network", "routing"],
-  ["/floating-ips", "network", "routing"],
-  ["/load-balancers", "network", "lb"],
-  ["/sdn", "network", "sdn"],
-  ["/networks/topology", "network", "topology"],
-  ["/nodes", "cluster", "nodes"],
-  ["/nodes/node-a", "cluster", "nodes"],
-  ["/cluster", "cluster", "cluster"],
-  ["/ha-groups", "cluster", "haGroups"],
-  ["/ha-checks", "cluster", "haChecks"],
-  ["/placement-rules", "cluster", "placement"],
-  ["/placement", "cluster", "placement"],
-  ["/backups", "backup", "backups"],
-  ["/backups/b1/files", "backup", "backups"],
-  ["/backup-jobs", "backup", "backupJobs"],
-  ["/backup-stores", "backup", "backupStores"],
-  ["/remotes", "backup", "remotes"],
-  ["/remotes/dr", "backup", "remotes"],
-  ["/remotes/-manage", "backup", "remotes"],
-  ["/dr-plans", "backup", "dr"],
-  ["/dr-plans/site-b", "backup", "dr"],
-  ["/dr-runs/r1", "backup", "dr"],
-  ["/tasks", "records", "tasks"],
-  ["/history", "records", "history"],
-  ["/apply-sets", "records", "applySets"],
-  ["/apply-sets/web-prod", "records", "applySets"],
-  ["/audit", "records", "audit"],
-  ["/settings", "admin", "general"],
+  ["/images", "vms", "media"],
+  ["/isos", "vms", "media"],
+  ["/nodes", "infra", "hosts"],
+  ["/nodes/node-a", "infra", "hosts"],
+  ["/cluster", "infra", "hosts"],
+  ["/storage-pools", "infra", "storage"],
+  ["/storage-folders", "infra", "storage"],
+  ["/volumes", "infra", "storage"],
+  ["/ceph", "infra", "storage"],
+  ["/networks", "infra", "network"],
+  ["/network-folders", "infra", "network"],
+  ["/routers", "infra", "network"],
+  ["/floating-ips", "infra", "network"],
+  ["/load-balancers", "infra", "network"],
+  ["/sdn", "infra", "network"],
+  ["/networks/topology", "infra", "network"],
+  ["/security-groups", "infra", "securityGroups"],
+  ["/security-groups/web", "infra", "securityGroups"],
+  ["/ha-groups", "infra", "availability"],
+  ["/ha-checks", "infra", "availability"],
+  ["/placement-rules", "infra", "availability"],
+  ["/placement", "infra", "availability"],
+  ["/backups", "protect", "backups"],
+  ["/backups/b1/files", "protect", "backups"],
+  ["/backup-jobs", "protect", "backups"],
+  ["/backup-stores", "protect", "backups"],
+  ["/remotes", "protect", "replication"],
+  ["/remotes/dr", "protect", "replication"],
+  ["/remotes/-manage", "protect", "replication"],
+  ["/dr-plans", "protect", "replication"],
+  ["/dr-plans/site-b", "protect", "replication"],
+  ["/dr-runs/r1", "protect", "replication"],
+  ["/migrations", "migrate", "migrate"],
+  ["/migrations/-new", "migrate", "migrate"],
+  ["/migrations/sources", "migrate", "migrate"],
+  ["/imports", "migrate", "migrate"],
+  ["/imports/esxi-1", "migrate", "migrate"],
+  ["/vmware-migrations", "migrate", "migrate"],
+  ["/vmware-migrations/-new", "migrate", "migrate"],
+  ["/vmware-migrations/wave1", "migrate", "migrate"],
+  ["/vm-exports", "migrate", "migrate"],
+  ["/history", "overview", "history"],
+  ["/apply-sets", "overview", "history"],
+  ["/apply-sets/web-prod", "overview", "history"],
+  ["/audit", "admin", "audit"],
+  ["/settings", "admin", "settings"],
+  ["/settings/notifications/", "admin", "settings"],
+  ["/settings/security", "admin", "settings"],
+  ["/settings/certificates", "admin", "settings"],
   ["/settings/users", "admin", "users"],
   ["/settings/groups", "admin", "users"],
-  ["/settings/roles", "admin", "roles"],
-  ["/settings/permissions", "admin", "roles"],
-  ["/settings/realms", "admin", "realms"],
-  ["/settings/security", "admin", "security"],
-  ["/settings/certificates", "admin", "security"],
-  ["/settings/notifications/", "admin", "notifications"],
+  ["/settings/roles", "admin", "users"],
+  ["/settings/permissions", "admin", "users"],
+  ["/settings/realms", "admin", "users"],
   ["/settings/subscription", "admin", "subscription"],
   ["/settings/tokens", "account", "tokens"],
   ["/settings/account", "account", "account"],
@@ -171,7 +188,9 @@ it("shows the console full width", () => {
 });
 
 it("redirects every old address that no longer has a page to a page that exists", () => {
-  for (const { from, to } of LEGACY_REDIRECTS) {
+  for (const { from, to: target } of LEGACY_REDIRECTS) {
+    // 쿼리는 경로가 아니다(`/migrations?source=vmware`).
+    const to = target.split("?")[0]!;
     expect(routeOf(to)).not.toBe("*");
     expect(navOf(to)).not.toBeNull();
     // 옛 주소는 넘기기 경로다(화면이 아니다).
@@ -184,36 +203,48 @@ it("redirects every old address that no longer has a page to a page that exists"
   );
 });
 
-it("shows every item to admins", () => {
+it("shows every item but the hidden create page to admins", () => {
   for (const group of GROUPS) {
-    expect(visibleItems(group, gate("admin"))).toEqual(group.items);
+    expect(visibleItems(group, gate("admin"))).toEqual(group.items.filter((i) => !i.hidden));
   }
+  // VM 만들기는 메뉴 항목이 아니다(계획 80 — "+ 만들기"·VM 목록·⌘K). 그 화면에서는 "가상 머신"이 지금 항목이다.
+  const create = allItems.find((i) => i.id === "create")!;
+  expect(create).toMatchObject({ hidden: true, parent: "vms" });
+  expect(
+    isCurrentItem(
+      navOf("/vms/-new"),
+      allItems.find((i) => i.id === "vms")!,
+    ),
+  ).toBe(true);
+  expect(
+    isCurrentItem(
+      navOf("/vms/-new"),
+      allItems.find((i) => i.id === "templates")!,
+    ),
+  ).toBe(false);
 });
 
 it.each(["operator", "viewer"] as const)("hides admin-only items from %s", (role) => {
   const items = Object.fromEntries(
     visibleGroups(gate(role)).map((g) => [g.id, visibleItems(g, gate(role)).map((i) => i.id)]),
   );
-  expect(items.records).not.toContain("audit");
-  expect(items.admin).toEqual(["general", "security", "subscription"]);
+  expect(items.admin).toEqual(["settings", "subscription"]);
   // 원격 클러스터 상태는 누구나 읽고, 관리 탭은 admin만이다.
-  const remotes = allItems.find((i) => i.id === "remotes")!;
+  const remotes = allItems.find((i) => i.id === "replication")!;
   expect(itemHome(remotes, gate(role))).toBe("/remotes");
   expect(pageVisible(remotes.pages[1]!, gate(role))).toBe(false);
-  // 보안·인증서는 인증서 화면으로 간다.
-  expect(
-    itemHome(
-      allItems.find((i) => i.id === "security")!,
-      gate(role),
-    ),
-  ).toBe("/settings/certificates");
+  // 설정의 알림·보안 탭은 admin만이다.
+  const settings = allItems.find((i) => i.id === "settings")!;
+  expect(settings.pages.filter((p) => pageVisible(p, gate(role))).map((p) => p.to)).toEqual([
+    "/settings",
+    "/settings/certificates",
+  ]);
 });
 
-it("shows VM create only to users who may create a VM somewhere", () => {
+it("lets only users who may create a VM somewhere open the create page", () => {
   const create = allItems.find((i) => i.id === "create")!;
-  expect(visibleItems(GROUPS[1]!, gate("viewer")).map((i) => i.id)).not.toContain("create");
-  expect(visibleItems(GROUPS[1]!, FOLDER_ONLY).map((i) => i.id)).toContain("create");
   expect(hitVisible(navOf("/vms/-new/builder")!, gate("viewer"))).toBe(false);
+  expect(hitVisible(navOf("/vms/-new")!, FOLDER_ONLY)).toBe(true);
   expect(create.pages[0]!.anywhere).toBe("vm.create");
 });
 
@@ -222,49 +253,88 @@ it("hides root-only pages from folder users", () => {
     visibleGroups(FOLDER_ONLY).map((g) => [g.id, visibleItems(g, FOLDER_ONLY).map((i) => i.id)]),
   );
   // 선언 묶음(루트 system.read)·SDN·VMware 원본은 없다.
-  expect(items.records).toEqual(["tasks", "history"]);
-  expect(items.network).not.toContain("sdn");
-  const vmware = allItems.find((i) => i.id === "vmware")!;
-  expect(pageVisible(vmware.pages[1]!, FOLDER_ONLY)).toBe(false);
+  expect(items.overview).toContain("history");
+  const history = allItems.find((i) => i.id === "history")!;
+  expect(history.pages.filter((p) => pageVisible(p, FOLDER_ONLY)).map((p) => p.to)).toEqual([
+    "/history",
+  ]);
+  const network = allItems.find((i) => i.id === "network")!;
+  expect(network.pages.find((p) => p.to === "/sdn")!).toSatisfy(
+    (p: (typeof network.pages)[number]) => !pageVisible(p, FOLDER_ONLY),
+  );
+  const migrate = allItems.find((i) => i.id === "migrate")!;
+  expect(
+    pageVisible(
+      migrate.pages.find((p) => p.to === "/migrations/sources")!,
+      FOLDER_ONLY,
+    ),
+  ).toBe(false);
   expect(items.admin).toBeUndefined();
 });
 
 it.each([
   ["/", [{ label: "Overview" }, { label: "Dashboard" }]],
-  ["/storage-pools", [{ label: "Storage" }, { label: "Storage pools" }]],
+  [
+    "/storage-pools",
+    [
+      { label: "Infrastructure" },
+      { label: "Storage", to: "/storage-pools" },
+      { label: "Storage pools" },
+    ],
+  ],
   [
     "/storage-folders",
     [
-      { label: "Storage" },
-      { label: "Storage pools", to: "/storage-pools" },
+      { label: "Infrastructure" },
+      { label: "Storage", to: "/storage-pools" },
       { label: "Storage folders" },
     ],
   ],
-  ["/cluster", [{ label: "Cluster & availability" }, { label: "Cluster (members, CA)" }]],
+  [
+    "/cluster",
+    [
+      { label: "Infrastructure" },
+      { label: "Nodes & cluster", to: "/nodes" },
+      { label: "Cluster (members, CA)" },
+    ],
+  ],
   [
     "/cluster/map",
     [{ label: "Overview" }, { label: "Dashboard", to: "/" }, { label: "Infrastructure map" }],
   ],
   [
     "/vms/web%20db/edit",
-    [{ label: "Virtual machines" }, { label: "All VMs", to: "/vms" }, { label: "web db" }],
+    [{ label: "Virtual machines" }, { label: "Virtual machines", to: "/vms" }, { label: "web db" }],
   ],
   ["/vms/-new", [{ label: "Virtual machines" }, { label: "Create VM" }]],
   ["/vms/-new/builder", [{ label: "Virtual machines" }, { label: "Create VM" }]],
   [
     "/placement",
     [
-      { label: "Cluster & availability" },
-      { label: "Placement & balancing", to: "/placement-rules" },
+      { label: "Infrastructure" },
+      { label: "Availability & placement", to: "/ha-groups" },
       { label: "Optimal placement" },
     ],
   ],
   [
     "/vmware-migrations/wave1",
     [
-      { label: "Images & migration" },
-      { label: "VMware migrations", to: "/vmware-migrations" },
+      { label: "Migration" },
+      { label: "Migrate & import", to: "/vmware-migrations" },
       { label: "wave1" },
+    ],
+  ],
+  ["/migrations", [{ label: "Migration" }, { label: "Migrate & import" }]],
+  [
+    "/migrations/-new",
+    [{ label: "Migration" }, { label: "Migrate & import", to: "/migrations" }, { label: "New" }],
+  ],
+  [
+    "/migrations/sources",
+    [
+      { label: "Migration" },
+      { label: "Migrate & import", to: "/migrations" },
+      { label: "Source connections" },
     ],
   ],
   ["/settings/tokens", [{ label: "My account" }, { label: "My API tokens" }]],
@@ -272,25 +342,19 @@ it.each([
   expect(crumbsOf(pathname, gate("admin"), t)).toEqual(crumbs);
 });
 
-it("reads and writes open groups, ignoring unknown ids", () => {
-  const store = new Map<string, string>();
-  expect(readOpenGroups((k) => store.get(k) ?? null)).toBeNull();
-  writeOpenGroups((k, v) => store.set(k, v), new Set(["vms", "backup"]));
-  expect(store.get("nav.open")).toBe("vms,backup");
-  store.set("nav.open", "vms,infra,,records");
-  expect([...readOpenGroups((k) => store.get(k) ?? null)!]).toEqual(["vms", "records"]);
-  // 모두 접은 것도 기억이다(빈 목록 ≠ 기억 없음).
-  store.set("nav.open", "");
-  expect(readOpenGroups((k) => store.get(k) ?? null)?.size).toBe(0);
-});
-
 it("finds VMware, OVA, drift and ACME words for the palette", () => {
-  const words = (id: string, i = 0) => t(allItems.find((x) => x.id === id)!.pages[i]!.keywords!);
-  expect(words("vmware")).toContain("vcenter");
-  expect(words("exports")).toContain("ova");
-  expect(words("history")).toContain("drift");
-  expect(words("applySets")).toContain("yaml");
-  expect(words("security", 1)).toContain("ACME");
+  const words = (to: string) =>
+    t(allItems.flatMap((x) => x.pages).find((p) => p.to === to)!.keywords!);
+  // 옛 메뉴 이름(VMware 이전·가져오기(OVA·ESXi))으로도 이전·가져오기를 찾는다(계획 80 §2).
+  expect(words("/migrations")).toContain("vcenter");
+  expect(words("/migrations")).toContain("ova");
+  expect(words("/migrations")).toContain("vmware migration (live)");
+  expect(words("/migrations")).toContain("imports (OVA, ESXi)");
+  expect(words("/migrations/sources")).toContain("esxi");
+  expect(words("/vm-exports")).toContain("ova");
+  expect(words("/history")).toContain("drift");
+  expect(words("/apply-sets")).toContain("yaml");
+  expect(words("/settings/certificates")).toContain("ACME");
 });
 
 it("sends the old infrastructure area to the first item the user can see (77-3 review)", () => {
@@ -304,7 +368,7 @@ it("sends the old infrastructure area to the first item the user can see (77-3 r
 
 it("knows the old addresses so the shell does not deny them before redirecting", () => {
   // `/settings/remotes`는 `/settings`(설정 읽기) 아래지만 넘기기 경로다.
-  expect(navOf("/settings/remotes")?.item.id).toBe("general");
+  expect(navOf("/settings/remotes")?.item.id).toBe("settings");
   expect(isLegacyPath("/settings/remotes")).toBe(true);
   expect(isLegacyPath("/settings/remotes/")).toBe(true);
   expect(isLegacyPath("/settings")).toBe(false);

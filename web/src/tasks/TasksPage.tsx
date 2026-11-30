@@ -1,4 +1,5 @@
 import { hashKey, useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
 import { ListChecks } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -137,7 +138,10 @@ export function TaskTable({
   empty?: string;
   /** 화면의 주 목록이면 목록 단축키를 받는다. */
   keys?: boolean;
-  /** 좁은 카드(홈 위젯): 작업(아래에 시각)과 상태 두 열만 — 노드·요청자는 상세 서랍에(계획 77) */
+  /**
+   * 좁은 카드(홈 위젯): 표 대신 짧은 목록 — 한 줄에 상태 칩·작업 이름(넘치면 줄임)·시각, 오류는 그 아래 한 줄(계획 80-9 — 오른쪽
+   * 기둥에서 작업마다 여러 줄로 길어지던 것). 노드·요청자·오류 전문은 상세 서랍에.
+   */
   compact?: boolean;
 }) {
   const { t, i18n } = useTranslation();
@@ -224,12 +228,51 @@ export function TaskTable({
       },
     },
   ];
-  const columns = compact ? all.filter((c) => c.id === "operation" || c.id === "state") : all;
+  if (compact) {
+    return tasks.length === 0 ? (
+      <p className="text-sm text-muted-foreground">{empty ?? t("tasks.empty")}</p>
+    ) : (
+      <ul aria-labelledby={labelledBy} className="flex flex-col divide-y">
+        {tasks.map((task) => {
+          const label = describeTask(task, t, target(task).name, (id) => nodeById.get(id)?.name);
+          const error = task.status.error;
+          return (
+            <li key={task.id} className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
+              <div className="flex min-w-0 items-center gap-2">
+                <TaskStateBadge task={task} />
+                <Link
+                  to={taskHref(task.id)}
+                  title={label}
+                  className="min-w-0 flex-1 truncate text-sm font-medium underline-offset-4 hover:underline"
+                >
+                  {label}
+                </Link>
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {timeOf(task)}
+                </span>
+              </div>
+              {error && (
+                <p
+                  title={error}
+                  className={cn(
+                    "truncate text-xs",
+                    task.status.state === "succeeded" ? "text-warning-fg" : "text-danger-fg",
+                  )}
+                >
+                  {failureTitle(task, t) ?? error}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
   return (
     <DataTable
-      id={compact ? "tasks-compact" : "tasks"}
+      id="tasks"
       rows={tasks}
-      columns={columns}
+      columns={all}
       rowId={(task) => task.id}
       empty={empty ?? t("tasks.empty")}
       labelledBy={labelledBy}

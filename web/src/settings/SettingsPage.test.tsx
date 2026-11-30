@@ -1,13 +1,13 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { QueryClient } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 
 import { SETTINGS_KEY, SUBSCRIPTION_KEY } from "@/api/live";
-
+import { SettingsLayout } from "@/settings/SettingsLayout";
 import { SettingsPage } from "@/settings/SettingsPage";
-import { SubscriptionPage } from "@/settings/SubscriptionPage";
-import { ADMIN, renderPage } from "@/test/render";
+import { expectNoAxeViolations } from "@/test/axe";
+import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 // 아직 저장한 적 없는 설정: 서버가 기본값을 revision 0으로 돌려준다.
@@ -20,7 +20,38 @@ const DEFAULT = {
   status: {},
 };
 
-it("changes the update channel with the revision it read", async () => {
+const ACTIVE = {
+  state: "active",
+  id: "sub-1",
+  customer: "Example Corp",
+  level: "premium",
+  nodes: 4,
+  used_nodes: 3,
+  expires_at: 4102444800,
+};
+
+const VIEWER = { ...ADMIN, role: "viewer" } as const;
+
+/** 처음 설정 도우미가 읽는 목록(기본: 모두 비었다) */
+function lists({
+  targets = [],
+  ...rest
+}: Parameters<typeof mockLists>[0] & { targets?: object[] } = {}) {
+  mockLists(rest);
+  server.use(
+    http.get(apiUrl("/notification-targets"), () =>
+      HttpResponse.json({ revision: 1, items: targets }),
+    ),
+  );
+}
+
+beforeEach(() => lists());
+
+const card = (name: string) => screen.findByRole("region", { name });
+const bar = () => screen.getByRole("region", { name: "Save bar" });
+const saveAll = () => userEvent.click(within(bar()).getByRole("button", { name: "Save" }));
+
+it("saves a changed update channel from the save bar with the revision it read", async () => {
   const sent: { ifMatch: string | null; body: unknown }[] = [];
   server.use(
     http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
@@ -31,18 +62,23 @@ it("changes the update channel with the revision it read", async () => {
     }),
   );
   renderPage(<SettingsPage />);
-  const channel = await screen.findByLabelText("Update channel");
-  expect(channel).toHaveValue("stable");
-  const save = screen.getByRole("button", { name: "Save" });
-  // 바뀐 것이 없으면 보낼 것도 없다.
-  expect(save).toBeDisabled();
-  await userEvent.selectOptions(channel, "testing");
-  await userEvent.click(save);
+  const updates = await card("Updates");
+  const stable = within(updates).getByRole("radio", { name: /^Stable/ });
+  expect(stable).toBeChecked();
+  // 기본값 배지
+  expect(within(updates).getByText("Default")).toBeInTheDocument();
+  // 바뀐 것이 없으면 저장 막대도 없다.
+  expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument();
+  await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
+  expect(bar()).toHaveTextContent("1 change — Update channel");
+  expect(within(updates).getByText("Not saved")).toBeInTheDocument();
+  await saveAll();
   expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
   expect(sent).toEqual([{ ifMatch: "0", body: { updates: { channel: "testing" } } }]);
-  // 응답을 바로 보여 준다.
-  expect(screen.getByLabelText("Update channel")).toHaveValue("testing");
-  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  // 응답을 바로 보여 주고 막대는 사라진다.
+  expect(within(updates).getByRole("radio", { name: /^Testing/ })).toBeChecked();
+  expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument();
+  expect(within(updates).queryByText("Not saved")).not.toBeInTheDocument();
 });
 
 it("keeps newer settings that arrived while saving", async () => {
@@ -60,14 +96,16 @@ it("keeps newer settings that arrived while saving", async () => {
     }),
   );
   page.queryClient = renderPage(<SettingsPage />).queryClient;
-  const channel = await screen.findByLabelText("Update channel");
-  await userEvent.selectOptions(channel, "testing");
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await vi.waitFor(() => expect(channel).toHaveValue("stable"));
+  const updates = await card("Updates");
+  await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
+  await saveAll();
+  await vi.waitFor(() =>
+    expect(within(updates).getByRole("radio", { name: /^Stable/ })).toBeChecked(),
+  );
   expect(page.queryClient.getQueryData(SETTINGS_KEY)).toMatchObject({ revision: 20 });
 });
 
-it("says why the settings could not be saved", async () => {
+it("says on the card and the bar why the settings could not be saved", async () => {
   server.use(
     http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
     http.patch(apiUrl("/settings"), () =>
@@ -75,11 +113,102 @@ it("says why the settings could not be saved", async () => {
     ),
   );
   renderPage(<SettingsPage />);
-  await userEvent.selectOptions(await screen.findByLabelText("Update channel"), "testing");
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
+  const updates = await card("Updates");
+  await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
+  await saveAll();
+  expect(await within(updates).findByRole("alert")).toHaveTextContent(
     "Someone else changed it first. Reload and try again.",
   );
+  expect(within(bar()).getByRole("alert")).toHaveTextContent(
+    "Could not save: Updates. See the error on the card.",
+  );
+  // 고친 값은 남아 다시 저장할 수 있다.
+  expect(bar()).toHaveTextContent("1 change — Update channel");
+});
+
+it("asks before leaving the page with unsaved changes (review C5)", async () => {
+  server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
+  const { router } = renderPage(<SettingsPage />, { path: "/settings" });
+  const updates = await card("Updates");
+  await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
+  expect(bar()).toHaveTextContent("1 change — Update channel");
+  // 같은 화면 안(카드로 가기)은 묻지 않는다
+  await act(() => router.navigate("/settings#card-updates"));
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  // 다른 화면으로 가려면 묻는다 — 남으면 고친 값이 그대로
+  await act(() => router.navigate("/settings/notifications"));
+  const ask = await screen.findByRole("alertdialog", { name: "1 unsaved change" });
+  expect(ask).toHaveTextContent("Update channel");
+  await userEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+  expect(router.state.location.pathname).toBe("/settings");
+  expect(bar()).toHaveTextContent("1 change");
+  // 버리고 떠나기
+  await act(() => router.navigate("/settings/notifications"));
+  const again = await screen.findByRole("alertdialog", { name: "1 unsaved change" });
+  await userEvent.click(within(again).getByRole("button", { name: "Discard and leave" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings/notifications"));
+});
+
+it("saves the changed cards in order and shows which one failed", async () => {
+  const sent: { ifMatch: string | null; body: Record<string, unknown> }[] = [];
+  let current: { revision: number; spec: Record<string, unknown> } = { ...DEFAULT };
+  server.use(
+    http.get(apiUrl("/settings"), () => HttpResponse.json({ ...DEFAULT, ...current })),
+    http.patch(apiUrl("/settings"), async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      sent.push({ ifMatch: request.headers.get("If-Match"), body });
+      if ("prometheus" in body) {
+        return HttpResponse.json(
+          { code: "cluster_upgrading", message: "node-b does not support metrics-history" },
+          { status: 409 },
+        );
+      }
+      current = { revision: current.revision + 1, spec: { ...current.spec, ...body } };
+      return HttpResponse.json({ ...DEFAULT, ...current });
+    }),
+  );
+  renderPage(<SettingsPage />);
+  const monitoring = await card("Monitoring");
+  // 화면 아래 카드부터 고쳐도 저장은 위에서 아래 차례다.
+  await userEvent.click(within(monitoring).getByRole("switch", { name: "Prometheus" }));
+  const ha = await card("High availability");
+  await userEvent.click(within(ha).getByRole("button", { name: "Change HA VMs on host shutdown" }));
+  await userEvent.selectOptions(within(ha).getByLabelText("HA VMs on host shutdown"), "migrate");
+  const updates = await card("Updates");
+  await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
+  expect(bar()).toHaveTextContent(
+    "3 changes — Update channel, HA VMs on host shutdown, Prometheus",
+  );
+  await saveAll();
+  expect(await within(monitoring).findByRole("alert")).toHaveTextContent(
+    "The cluster is being upgraded: node-b does not support metrics-history",
+  );
+  // 카드마다 PATCH 하나, 앞 저장의 revision을 이어 쓴다.
+  expect(sent).toEqual([
+    { ifMatch: "0", body: { updates: { channel: "testing" } } },
+    { ifMatch: "1", body: { shutdown_policy: "migrate" } },
+    { ifMatch: "2", body: { prometheus: { enabled: true } } },
+  ]);
+  expect(within(bar()).getByRole("alert")).toHaveTextContent(
+    "Could not save: Monitoring. See the error on the card. Updates, High availability saved.",
+  );
+  expect(bar()).toHaveTextContent("1 change — Prometheus");
+  expect(within(updates).queryByText("Not saved")).not.toBeInTheDocument();
+  expect(within(monitoring).getByText("Not saved")).toBeInTheDocument();
+});
+
+it("reverts every changed card from the save bar", async () => {
+  server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
+  renderPage(<SettingsPage />);
+  const updates = await card("Updates");
+  await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
+  const monitoring = await card("Monitoring");
+  await userEvent.click(within(monitoring).getByRole("switch", { name: "Prometheus" }));
+  expect(bar()).toHaveTextContent("2 changes");
+  await userEvent.click(within(bar()).getByRole("button", { name: "Revert" }));
+  expect(within(updates).getByRole("radio", { name: /^Stable/ })).toBeChecked();
+  expect(within(monitoring).getByRole("switch", { name: "Prometheus" })).not.toBeChecked();
+  expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument();
 });
 
 it("shows the settings read-only to everyone but admins", async () => {
@@ -88,114 +217,15 @@ it("shows the settings read-only to everyone but admins", async () => {
       HttpResponse.json({ ...DEFAULT, revision: 3, spec: { updates: { channel: "testing" } } }),
     ),
   );
-  renderPage(<SettingsPage />, { as: { ...ADMIN, role: "viewer" } });
-  const channel = await screen.findByLabelText("Update channel");
-  expect(channel).toHaveValue("testing");
-  expect(channel).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  renderPage(<SettingsPage />, { as: VIEWER });
+  const updates = await card("Updates");
+  expect(within(updates).getByRole("radio", { name: /^Testing/ })).toBeChecked();
+  expect(within(updates).getByRole("radio", { name: /^Testing/ })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /^Change / })).not.toBeInTheDocument();
+  expect(screen.getByRole("switch", { name: "Prometheus" })).toBeDisabled();
   expect(screen.getByText("Only administrators can change the settings.")).toBeInTheDocument();
-});
-
-const ACTIVE = {
-  state: "active",
-  id: "sub-1",
-  customer: "Example Corp",
-  level: "premium",
-  nodes: 4,
-  used_nodes: 3,
-  expires_at: 4102444800,
-};
-
-it.each([
-  [
-    { ...ACTIVE, development: true },
-    ["Active", "Development key", "Example Corp", "Premium", "3 / 4"],
-  ],
-  [{ ...ACTIVE, state: "expired", expires_at: 1767225600 }, ["Expired", "Example Corp"]],
-  [{ ...ACTIVE, state: "over_limit", used_nodes: 5 }, ["Over the node limit", "5 / 4"]],
-  [{ state: "none", used_nodes: 2 }, ["No subscription", "2"]],
-  [{ state: "invalid", used_nodes: 2 }, ["Invalid key"]],
-])("shows the subscription state %#", async (info, texts) => {
-  server.use(
-    http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
-    http.get(apiUrl("/subscription"), () => HttpResponse.json(info)),
-  );
-  renderPage(<SubscriptionPage />);
-  const section = await screen.findByRole("region", { name: "Subscription" });
-  for (const text of texts) {
-    expect(await within(section).findByText(text)).toBeInTheDocument();
-  }
-  if (info.state === "none" || info.state === "invalid") {
-    expect(within(section).queryByText("Customer")).not.toBeInTheDocument();
-    expect(within(section).queryByText("Expires")).not.toBeInTheDocument();
-  } else {
-    expect(within(section).getByText("Expires")).toBeInTheDocument();
-  }
-  expect(within(section).queryByText("Development key") !== null).toBe("development" in info);
-});
-
-it("applies and removes a subscription key", async () => {
-  const sent: { method: string; body: unknown }[] = [];
-  server.use(
-    http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
-    http.get(apiUrl("/subscription"), () => HttpResponse.json({ state: "none", used_nodes: 3 })),
-    http.put(apiUrl("/subscription"), async ({ request }) => {
-      sent.push({ method: "PUT", body: await request.json() });
-      return HttpResponse.json(ACTIVE);
-    }),
-    http.delete(apiUrl("/subscription"), () => {
-      sent.push({ method: "DELETE", body: null });
-      return HttpResponse.json({ state: "none", used_nodes: 3 });
-    }),
-  );
-  renderPage(<SubscriptionPage />);
-  const section = await screen.findByRole("region", { name: "Subscription" });
-  expect(await within(section).findByText("No subscription")).toBeInTheDocument();
-  // 지울 키가 없다.
-  expect(within(section).queryByRole("button", { name: "Remove key" })).not.toBeInTheDocument();
-  const apply = within(section).getByRole("button", { name: "Apply key" });
-  expect(apply).toBeDisabled();
-  await userEvent.type(within(section).getByLabelText("Subscription key"), "  opl1.abc.def\n");
-  await userEvent.click(apply);
-  expect(await screen.findByText("Subscription key applied.")).toBeInTheDocument();
-  expect(sent).toEqual([{ method: "PUT", body: { key: "opl1.abc.def" } }]);
-  expect(within(section).getByText("Active")).toBeInTheDocument();
-  expect(within(section).getByLabelText("Subscription key")).toHaveValue("");
-
-  await userEvent.click(within(section).getByRole("button", { name: "Remove key" }));
-  const dialog = await screen.findByRole("alertdialog");
-  expect(dialog).toHaveTextContent("Remove the subscription key?");
-  // 확인하기 전에는 지우지 않는다.
-  expect(sent).toHaveLength(1);
-  await userEvent.click(within(dialog).getByRole("button", { name: "Remove key" }));
-  expect(await screen.findByText("Subscription key removed.")).toBeInTheDocument();
-  expect(sent[1]).toEqual({ method: "DELETE", body: null });
-  expect(await within(section).findByText("No subscription")).toBeInTheDocument();
-  await vi.waitFor(() =>
-    expect(within(section).getByRole("heading", { name: "Subscription" })).toHaveFocus(),
-  );
-});
-
-it("says why a subscription key was rejected", async () => {
-  server.use(
-    http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
-    http.put(apiUrl("/subscription"), () =>
-      HttpResponse.json(
-        {
-          code: "invalid_subscription_key",
-          message: "the subscription key signature does not match this build",
-        },
-        { status: 400 },
-      ),
-    ),
-  );
-  renderPage(<SubscriptionPage />);
-  const section = await screen.findByRole("region", { name: "Subscription" });
-  await userEvent.type(within(section).getByLabelText("Subscription key"), "opl1.x.y");
-  await userEvent.click(within(section).getByRole("button", { name: "Apply key" }));
-  expect(await within(section).findByRole("alert")).toHaveTextContent(
-    "The subscription key is not valid: the subscription key signature does not match this build",
-  );
+  // 도우미는 바꿀 수 있는 사람에게만
+  expect(screen.queryByRole("region", { name: "Setup guide" })).not.toBeInTheDocument();
 });
 
 it("lets admins pick enterprise only with an active subscription", async () => {
@@ -210,23 +240,21 @@ it("lets admins pick enterprise only with an active subscription", async () => {
     }),
   );
   const { unmount, queryClient } = renderPage(<SettingsPage />);
-  await screen.findByLabelText("Update channel");
+  const updates = await card("Updates");
   await vi.waitFor(() => expect(queryClient.getQueryData(SUBSCRIPTION_KEY)).toBeDefined());
-  expect(screen.getByRole("option", { name: "Enterprise" })).toBeDisabled();
-  expect(screen.getByLabelText("Update channel")).toHaveAccessibleDescription(
-    /Enterprise needs an active subscription key\./,
-  );
+  expect(within(updates).getByRole("radio", { name: /^Enterprise/ })).toBeDisabled();
+  expect(
+    within(updates).getByRole("radiogroup", { name: "Update channel" }),
+  ).toHaveAccessibleDescription(/Enterprise needs an active subscription key\./);
   unmount();
-
   server.use(http.get(apiUrl("/subscription"), () => HttpResponse.json(ACTIVE)));
   renderPage(<SettingsPage />);
   // 구독을 읽으면 enterprise를 고를 수 있다.
-  await vi.waitFor(() => expect(screen.getByRole("option", { name: "Enterprise" })).toBeEnabled());
-  expect(screen.getByLabelText("Update channel")).not.toHaveAccessibleDescription(
-    /Enterprise needs/,
-  );
-  await userEvent.selectOptions(screen.getByLabelText("Update channel"), "enterprise");
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  const again = await card("Updates");
+  const enterprise = within(again).getByRole("radio", { name: /^Enterprise/ });
+  await vi.waitFor(() => expect(enterprise).toBeEnabled());
+  await userEvent.click(enterprise);
+  await saveAll();
   await vi.waitFor(() => expect(sent).toEqual([{ updates: { channel: "enterprise" } }]));
 });
 
@@ -241,11 +269,32 @@ it("explains when the enterprise channel needs a subscription", async () => {
     ),
   );
   renderPage(<SettingsPage />);
-  await vi.waitFor(() => expect(screen.getByRole("option", { name: "Enterprise" })).toBeEnabled());
-  await userEvent.selectOptions(screen.getByLabelText("Update channel"), "enterprise");
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
+  const updates = await card("Updates");
+  const enterprise = within(updates).getByRole("radio", { name: /^Enterprise/ });
+  await vi.waitFor(() => expect(enterprise).toBeEnabled());
+  await userEvent.click(enterprise);
+  await saveAll();
+  expect(await within(updates).findByRole("alert")).toHaveTextContent(
     "An active subscription is required for the enterprise channel.",
+  );
+});
+
+it("says when another settings change is in progress", async () => {
+  server.use(
+    http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
+    http.patch(apiUrl("/settings"), () =>
+      HttpResponse.json(
+        { code: "busy", message: "the settings are being changed; try again" },
+        { status: 409 },
+      ),
+    ),
+  );
+  renderPage(<SettingsPage />);
+  const updates = await card("Updates");
+  await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
+  await saveAll();
+  expect(await within(updates).findByRole("alert")).toHaveTextContent(
+    "Another settings change is in progress. Try again.",
   );
 });
 
@@ -268,7 +317,7 @@ const REPORT = {
   subscription: "premium",
 };
 
-it("shows the report before turning telemetry on", async () => {
+it("shows the report before turning telemetry on and turns it on when saved", async () => {
   const patches: unknown[] = [];
   let previews = 0;
   server.use(
@@ -289,35 +338,36 @@ it("shows the report before turning telemetry on", async () => {
     }),
   );
   renderPage(<SettingsPage />);
-  const section = await screen.findByRole("region", { name: "Usage reports (telemetry)" });
-  expect(within(section).getByText("Off")).toBeInTheDocument();
+  const general = await card("General");
+  expect(within(general).getByText("Off")).toBeInTheDocument();
   expect(
-    within(section).getByText("Not set (the build's default address is used if it has one)"),
+    within(general).getByText("Not set (the build's default address is used if it has one)"),
   ).toBeInTheDocument();
-  expect(within(section).getByText("Never")).toBeInTheDocument();
-
+  expect(within(general).getByText("Never")).toBeInTheDocument();
+  const toggle = within(general).getByRole("switch", { name: "Send usage reports" });
   // 처음에는 취소한다: 켜지 않는다.
-  await userEvent.click(within(section).getByRole("button", { name: "Turn on…" }));
+  await userEvent.click(toggle);
   let dialog = await screen.findByRole("dialog", { name: "Turn on telemetry" });
   expect(dialog).toHaveTextContent('"memory_gib": 64');
   await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(patches).toEqual([]);
-
-  await userEvent.click(within(section).getByRole("button", { name: "Turn on…" }));
+  expect(toggle).not.toBeChecked();
+  expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument();
+  await userEvent.click(toggle);
   dialog = await screen.findByRole("dialog", { name: "Turn on telemetry" });
   await userEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
-  expect(await screen.findByText("Telemetry turned on.")).toBeInTheDocument();
-  expect(previews).toBe(2);
-  expect(patches).toEqual([{ ifMatch: "0", body: { telemetry: { enabled: true } } }]);
-  expect(within(section).getByText("On")).toBeInTheDocument();
-  expect(within(section).getByText("0a1b2c3d-0000-4000-8000-000000000001")).toBeInTheDocument();
-  expect(within(section).getByRole("button", { name: "Turn off" })).toBeInTheDocument();
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  // 확인은 고친 값일 뿐 — 저장해야 켜진다.
+  expect(patches).toEqual([]);
+  expect(toggle).toBeChecked();
+  expect(within(general).getByText(/Turns on when you save\./)).toBeInTheDocument();
+  await saveAll();
   await vi.waitFor(() =>
-    expect(
-      within(section).getByRole("heading", { name: "Usage reports (telemetry)" }),
-    ).toHaveFocus(),
+    expect(patches).toEqual([{ ifMatch: "0", body: { telemetry: { enabled: true } } }]),
   );
+  expect(previews).toBe(2);
+  expect(await within(general).findByText("On")).toBeInTheDocument();
+  expect(within(general).getByText("0a1b2c3d-0000-4000-8000-000000000001")).toBeInTheDocument();
 });
 
 it("turns telemetry off, sets the endpoint and makes a new report id", async () => {
@@ -361,37 +411,29 @@ it("turns telemetry off, sets the endpoint and makes a new report id", async () 
     }),
   );
   renderPage(<SettingsPage />);
-  const section = await screen.findByRole("region", { name: "Usage reports (telemetry)" });
-  expect(within(section).getByText("On")).toBeInTheDocument();
-  expect(within(section).getByText("https://t.example/r")).toBeInTheDocument();
-  expect(within(section).getByText("HTTP 503")).toBeInTheDocument();
-  expect(within(section).queryByText("Never")).not.toBeInTheDocument();
-
-  await userEvent.click(within(section).getByRole("button", { name: "Turn off" }));
-  expect(await screen.findByText("Telemetry turned off.")).toBeInTheDocument();
-  expect(within(section).getByText("Off")).toBeInTheDocument();
-  // 누른 버튼이 사라졌으므로 포커스는 그 부분의 제목으로 간다.
-  expect(within(section).getByRole("heading", { name: "Usage reports (telemetry)" })).toHaveFocus();
-
-  const endpoint = within(section).getByLabelText("Report address");
+  const general = await card("General");
+  expect(within(general).getByText("On")).toBeInTheDocument();
+  expect(within(general).getByText("https://t.example/r")).toBeInTheDocument();
+  expect(within(general).getByText("HTTP 503")).toBeInTheDocument();
+  expect(within(general).queryByText("Never")).not.toBeInTheDocument();
+  // 보고 ID 새로 만들기는 설정 값이 아니라 동작이라 바로 한다.
+  await userEvent.click(within(general).getByRole("button", { name: "New report ID" }));
+  expect(
+    await within(general).findByText("0a1b2c3d-0000-4000-8000-000000000002"),
+  ).toBeInTheDocument();
+  await userEvent.click(within(general).getByRole("switch", { name: "Send usage reports" }));
+  await userEvent.click(within(general).getByRole("button", { name: "Change Report address" }));
+  const endpoint = within(general).getByLabelText("Report address");
   expect(endpoint).toHaveValue("https://t.example/r");
   await userEvent.clear(endpoint);
-  await userEvent.click(within(section).getByRole("button", { name: "Save address" }));
-  await vi.waitFor(() =>
-    expect(
-      within(section).getByText("Not set (the build's default address is used if it has one)"),
-    ).toBeInTheDocument(),
-  );
-
-  await userEvent.click(within(section).getByRole("button", { name: "New report ID" }));
+  expect(bar()).toHaveTextContent("2 changes — Send usage reports, Report address");
+  await saveAll();
+  await vi.waitFor(() => expect(within(general).getByText("Off")).toBeInTheDocument());
   expect(
-    await within(section).findByText("0a1b2c3d-0000-4000-8000-000000000002"),
+    within(general).getByText("Not set (the build's default address is used if it has one)"),
   ).toBeInTheDocument();
-  expect(sent).toEqual([
-    { telemetry: { enabled: false } },
-    { telemetry: { endpoint: "" } },
-    "reset-id",
-  ]);
+  // 한 카드의 두 줄은 PATCH 하나다.
+  expect(sent).toEqual(["reset-id", { telemetry: { enabled: false, endpoint: "" } }]);
 });
 
 it("says when telemetry needs an endpoint", async () => {
@@ -406,16 +448,17 @@ it("says when telemetry needs an endpoint", async () => {
     ),
   );
   renderPage(<SettingsPage />);
-  const section = await screen.findByRole("region", { name: "Usage reports (telemetry)" });
-  await userEvent.click(within(section).getByRole("button", { name: "Turn on…" }));
+  const general = await card("General");
+  await userEvent.click(within(general).getByRole("switch", { name: "Send usage reports" }));
   const dialog = await screen.findByRole("dialog", { name: "Turn on telemetry" });
   await userEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
-  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+  await saveAll();
+  expect(await within(general).findByRole("alert")).toHaveTextContent(
     "Set a telemetry endpoint first. This build has no default endpoint.",
   );
 });
 
-it("shows subscription and telemetry read-only to everyone but admins", async () => {
+it("shows telemetry read-only to everyone but admins", async () => {
   server.use(
     http.get(apiUrl("/settings"), () =>
       HttpResponse.json({
@@ -425,27 +468,20 @@ it("shows subscription and telemetry read-only to everyone but admins", async ()
       }),
     ),
   );
-  const operator = { ...ADMIN, role: "operator" } as const;
-  const { unmount } = renderPage(<SubscriptionPage />, { as: operator });
-  const subscription = await screen.findByRole("region", { name: "Subscription" });
-  expect(await within(subscription).findByText("Active")).toBeInTheDocument();
-  expect(within(subscription).queryByLabelText("Subscription key")).not.toBeInTheDocument();
-  expect(within(subscription).queryByRole("button")).not.toBeInTheDocument();
-  unmount();
-
-  renderPage(<SettingsPage />, { as: operator });
-  const telemetry = await screen.findByRole("region", { name: "Usage reports (telemetry)" });
-  expect(within(telemetry).getByText("On")).toBeInTheDocument();
-  expect(within(telemetry).queryByLabelText("Report address")).not.toBeInTheDocument();
-  // 도움말 ⓘ 말고는 단추가 없다.
+  renderPage(<SettingsPage />, { as: { ...ADMIN, role: "operator" } });
+  const general = await card("General");
+  expect(within(general).getByText("On")).toBeInTheDocument();
+  expect(within(general).queryByLabelText("Report address")).not.toBeInTheDocument();
+  expect(within(general).getByRole("switch", { name: "Send usage reports" })).toBeDisabled();
+  // 도움말 ⓘ와 스위치 말고는 단추가 없다.
   expect(
-    within(telemetry)
+    within(general)
       .queryAllByRole("button")
       .filter((b) => !b.hasAttribute("data-info-button")),
   ).toHaveLength(0);
 });
 
-it("sends the endpoint typed but not saved when turning telemetry on", async () => {
+it("sends the endpoint typed with turning telemetry on", async () => {
   const patches: unknown[] = [];
   server.use(
     http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
@@ -461,83 +497,17 @@ it("sends the endpoint typed but not saved when turning telemetry on", async () 
     }),
   );
   renderPage(<SettingsPage />);
-  const section = await screen.findByRole("region", { name: "Usage reports (telemetry)" });
-  await userEvent.type(within(section).getByLabelText("Report address"), " https://t.example/r ");
-  await userEvent.click(within(section).getByRole("button", { name: "Turn on…" }));
+  const general = await card("General");
+  await userEvent.click(within(general).getByRole("button", { name: "Change Report address" }));
+  await userEvent.type(within(general).getByLabelText("Report address"), " https://t.example/r ");
+  await userEvent.click(within(general).getByRole("switch", { name: "Send usage reports" }));
   const dialog = await screen.findByRole("dialog", { name: "Turn on telemetry" });
   await userEvent.click(within(dialog).getByRole("button", { name: "Turn on" }));
+  await saveAll();
   await vi.waitFor(() =>
     expect(patches).toEqual([{ telemetry: { enabled: true, endpoint: "https://t.example/r" } }]),
   );
-  expect(await within(section).findByText("https://t.example/r")).toBeInTheDocument();
-});
-
-it("marks the settings stale after the subscription key changes", async () => {
-  // 업데이트 채널(enterprise)이 구독을 따르므로 설정 화면이 다시 읽게 한다.
-  server.use(
-    http.get(apiUrl("/subscription"), () => HttpResponse.json({ state: "none", used_nodes: 1 })),
-    http.put(apiUrl("/subscription"), () => HttpResponse.json(ACTIVE)),
-    http.delete(apiUrl("/subscription"), () => HttpResponse.json({ state: "none", used_nodes: 1 })),
-  );
-  const { queryClient } = renderPage(<SubscriptionPage />);
-  queryClient.setQueryData(SETTINGS_KEY, DEFAULT);
-  const stale = () => queryClient.getQueryState(SETTINGS_KEY)?.isInvalidated;
-  const section = await screen.findByRole("region", { name: "Subscription" });
-  await within(section).findByText("No subscription");
-  expect(stale()).toBe(false);
-  await userEvent.type(within(section).getByLabelText("Subscription key"), "opl1.a.b");
-  await userEvent.click(within(section).getByRole("button", { name: "Apply key" }));
-  await vi.waitFor(() => expect(stale()).toBe(true));
-
-  queryClient.setQueryData(SETTINGS_KEY, DEFAULT);
-  await userEvent.click(within(section).getByRole("button", { name: "Remove key" }));
-  const dialog = await screen.findByRole("alertdialog");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Remove key" }));
-  await vi.waitFor(() => expect(stale()).toBe(true));
-});
-
-it("says when another settings change is in progress", async () => {
-  server.use(
-    http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
-    http.patch(apiUrl("/settings"), () =>
-      HttpResponse.json(
-        { code: "busy", message: "the settings are being changed; try again" },
-        { status: 409 },
-      ),
-    ),
-  );
-  renderPage(<SettingsPage />);
-  await userEvent.selectOptions(await screen.findByLabelText("Update channel"), "testing");
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Another settings change is in progress. Try again.",
-  );
-});
-
-it("shows why the subscription key could not be removed", async () => {
-  server.use(
-    http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
-    http.delete(apiUrl("/subscription"), () =>
-      HttpResponse.json(
-        {
-          code: "cluster_upgrading",
-          message:
-            "some nodes run an older Orbivisor (node2); finish the upgrade on every node first",
-        },
-        { status: 409 },
-      ),
-    ),
-  );
-  renderPage(<SubscriptionPage />);
-  const section = await screen.findByRole("region", { name: "Subscription" });
-  await userEvent.click(await within(section).findByRole("button", { name: "Remove key" }));
-  const dialog = await screen.findByRole("alertdialog");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Remove key" }));
-  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-    "The cluster is being upgraded: some nodes run an older Orbivisor (node2)",
-  );
-  // 지우지 못했으니 그대로다.
-  expect(within(section).getByText("Active")).toBeInTheDocument();
+  expect(await within(general).findByText("https://t.example/r")).toBeInTheDocument();
 });
 
 it("says why the telemetry report could not be shown", async () => {
@@ -548,9 +518,9 @@ it("says why the telemetry report could not be shown", async () => {
     ),
   );
   renderPage(<SettingsPage />);
-  const section = await screen.findByRole("region", { name: "Usage reports (telemetry)" });
-  await userEvent.click(within(section).getByRole("button", { name: "Turn on…" }));
-  expect(await within(section).findByRole("alert")).toHaveTextContent(
+  const general = await card("General");
+  await userEvent.click(within(general).getByRole("switch", { name: "Send usage reports" }));
+  expect(await within(general).findByRole("alert")).toHaveTextContent(
     "You do not have permission to do this.",
   );
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -571,24 +541,29 @@ it("changes the shutdown policy and shows the default when none is saved", async
     }),
   );
   renderPage(<SettingsPage />);
-  const policy = await screen.findByLabelText("Policy");
+  const ha = await card("High availability");
+  const row = ha.querySelector<HTMLElement>('[data-setting="shutdown"]')!;
   // 기본(conditional)은 저장하지 않으므로 없으면 기본이다.
+  expect(row).toHaveTextContent("Conditional");
+  expect(within(row).getByText("Default")).toBeInTheDocument();
+  const change = within(row).getByRole("button", { name: "Change HA VMs on host shutdown" });
+  expect(change).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(change);
+  const policy = within(row).getByLabelText("HA VMs on host shutdown");
   expect(policy).toHaveValue("conditional");
-  expect(
-    screen.getByText(
-      /^On reboot, pause \(start again on the same node when it returns\); on power off, start on another node\./,
-    ),
-  ).toBeInTheDocument();
-  const save = screen.getByRole("button", { name: "Save policy" });
-  expect(save).toBeDisabled();
-  await userEvent.selectOptions(policy, "migrate");
-  await userEvent.click(save);
-  await vi.waitFor(() => expect(sent).toEqual([{ shutdown_policy: "migrate" }]));
-  // 응답을 바로 보여 준다.
-  await vi.waitFor(() =>
-    expect(screen.getByRole("button", { name: "Save policy" })).toBeDisabled(),
+  expect(policy).toHaveAccessibleDescription(
+    /^On reboot, pause \(start again on the same node when it returns\); on power off, start on another node\./,
   );
-  expect(screen.getByLabelText("Policy")).toHaveValue("migrate");
+  await userEvent.selectOptions(policy, "migrate");
+  expect(row).toHaveTextContent("Move first");
+  await saveAll();
+  await vi.waitFor(() => expect(sent).toEqual([{ shutdown_policy: "migrate" }]));
+  // 응답을 바로 보여 주고 접는다.
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument(),
+  );
+  expect(row).toHaveTextContent("Move first");
+  expect(within(row).queryByText("Default")).not.toBeInTheDocument();
 });
 
 it("says the cluster is upgrading when old nodes do not know shutdown policies", async () => {
@@ -602,14 +577,16 @@ it("says the cluster is upgrading when old nodes do not know shutdown policies",
     ),
   );
   renderPage(<SettingsPage />);
-  await userEvent.selectOptions(await screen.findByLabelText("Policy"), "freeze");
-  await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
+  const ha = await card("High availability");
+  await userEvent.click(within(ha).getByRole("button", { name: "Change HA VMs on host shutdown" }));
+  await userEvent.selectOptions(within(ha).getByLabelText("HA VMs on host shutdown"), "freeze");
+  await saveAll();
+  expect(await within(ha).findByRole("alert")).toHaveTextContent(
     "The cluster is being upgraded: node n2 does not support ha-placement yet",
   );
 });
 
-it("reserves HA capacity and sets the concurrent starts", async () => {
+it("reserves HA capacity, sets the concurrent starts and refuses bad input", async () => {
   const sent: unknown[] = [];
   server.use(
     http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)),
@@ -631,38 +608,49 @@ it("reserves HA capacity and sets the concurrent starts", async () => {
     }),
   );
   renderPage(<SettingsPage />);
+  const ha = await card("High availability");
   // 저장하지 않은 기본: 예약 없음, 동시 시작 4
-  const reserve = await screen.findByLabelText("Capacity reserved for HA recovery");
+  const reserveRow = ha.querySelector<HTMLElement>('[data-setting="haReserve"]')!;
+  expect(reserveRow).toHaveTextContent("None");
+  await userEvent.click(
+    within(ha).getByRole("button", { name: "Change Capacity reserved for HA recovery" }),
+  );
+  await userEvent.click(
+    within(ha).getByRole("button", {
+      name: "Change VMs started at once per node during recovery",
+    }),
+  );
+  const reserve = within(ha).getByLabelText("Capacity reserved for HA recovery");
   expect(reserve).toHaveValue("none");
-  const concurrency = screen.getByLabelText("VMs started at once per node during recovery");
+  const concurrency = within(ha).getByLabelText("VMs started at once per node during recovery");
   expect(concurrency).toHaveValue(4);
-  const save = screen.getByRole("button", { name: "Save HA capacity" });
-  expect(save).toBeDisabled();
   await userEvent.selectOptions(reserve, "nodes");
-  const nodes = screen.getByLabelText("Nodes (1–8)");
+  // 노드 1대분은 권장
+  expect(within(reserveRow).getByText("Recommended")).toBeInTheDocument();
+  const nodes = within(ha).getByLabelText("Nodes (1–8)");
   await userEvent.clear(nodes);
   await userEvent.type(nodes, "9");
   await userEvent.clear(concurrency);
   await userEvent.type(concurrency, "0");
-  await userEvent.click(save);
-  expect(screen.getByText("From 1 to 8.")).toBeInTheDocument();
-  expect(screen.getByText("From 1 to 32.")).toBeInTheDocument();
+  await saveAll();
+  expect(within(ha).getByText("From 1 to 8.")).toBeInTheDocument();
+  expect(within(ha).getByText("From 1 to 32.")).toBeInTheDocument();
+  expect(within(bar()).getByRole("alert")).toHaveTextContent(
+    "Fix the input before saving: High availability",
+  );
   expect(sent).toEqual([]);
   await userEvent.clear(nodes);
   await userEvent.type(nodes, "1");
   await userEvent.clear(concurrency);
   await userEvent.type(concurrency, "8");
-  await userEvent.click(save);
+  await saveAll();
   await vi.waitFor(() =>
     expect(sent).toEqual([{ ha_reserve: { nodes: 1 }, ha_start_concurrency: 8 }]),
   );
-  await vi.waitFor(() =>
-    expect(screen.getByRole("button", { name: "Save HA capacity" })).toBeDisabled(),
-  );
-  expect(screen.getByLabelText("Capacity reserved for HA recovery")).toHaveValue("nodes");
+  await vi.waitFor(() => expect(reserveRow).toHaveTextContent("1 node's worth"));
 });
 
-it("clears the HA capacity reserve with none", async () => {
+it("clears the HA capacity reserve with none and sends only that", async () => {
   const sent: unknown[] = [];
   const saved = { ...DEFAULT, spec: { ...DEFAULT.spec, ha_reserve: { percent: 25 } } };
   server.use(
@@ -673,28 +661,134 @@ it("clears the HA capacity reserve with none", async () => {
     }),
   );
   renderPage(<SettingsPage />);
-  const reserve = await screen.findByLabelText("Capacity reserved for HA recovery");
-  expect(reserve).toHaveValue("percent");
-  expect(screen.getByLabelText("Percent (1–90)")).toHaveValue(25);
-  await userEvent.selectOptions(reserve, "none");
-  await userEvent.click(screen.getByRole("button", { name: "Save HA capacity" }));
-  await vi.waitFor(() => expect(sent).toEqual([{ ha_reserve: "none", ha_start_concurrency: 4 }]));
+  const ha = await card("High availability");
+  expect(ha.querySelector('[data-setting="haReserve"]')).toHaveTextContent("25% of memory");
+  await userEvent.click(
+    within(ha).getByRole("button", { name: "Change Capacity reserved for HA recovery" }),
+  );
+  expect(within(ha).getByLabelText("Percent (1–90)")).toHaveValue(25);
+  await userEvent.selectOptions(
+    within(ha).getByLabelText("Capacity reserved for HA recovery"),
+    "none",
+  );
+  await saveAll();
+  await vi.waitFor(() => expect(sent).toEqual([{ ha_reserve: "none" }]));
 });
 
-it("lists the settings cards in a table of contents (plan 77-6)", async () => {
+it("finds a setting by name or old name and goes to its row", async () => {
   server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
   renderPage(<SettingsPage />);
+  await card("General");
+  const search = screen.getByRole("combobox", { name: "Find a setting" });
+  // `/` 단축키가 포커스를 주는 목록 찾기 칸이다.
+  expect(search).toHaveAttribute("data-list-search");
+  // 영어 낱말은 앞부터 맞춘다("HA"가 "channel"에 걸리지 않는다).
+  await userEvent.type(search, "ha");
+  expect(screen.queryByRole("option", { name: /Update channel/ })).not.toBeInTheDocument();
+  await userEvent.clear(search);
+  // 계획 77 카드 이름(HA 용량)으로도 찾는다.
+  await userEvent.type(search, "HA capacity");
+  const results = screen.getByRole("listbox", { name: "Matching settings" });
+  expect(
+    within(results)
+      .getAllByRole("option")
+      .map((o) => o.firstChild?.textContent),
+  ).toEqual(["Capacity reserved for HA recovery", "VMs started at once per node during recovery"]);
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  const row = document.querySelector('[data-setting="haConcurrency"]')!;
+  expect(row).toHaveAttribute("data-found");
+  expect(row.contains(document.activeElement)).toBe(true);
+  expect(search).toHaveValue("");
+  await userEvent.type(search, "zzz");
+  expect(screen.getByText("No setting matches.")).toBeInTheDocument();
+  await userEvent.clear(search);
+  // 다른 설정 화면도 찾는다.
+  await userEvent.type(search, "smtp");
+  await userEvent.click(screen.getByRole("option", { name: /Notification targets/ }));
+  expect(await screen.findByText("moved")).toBeInTheDocument();
+});
+
+it("judges the setup guide from the lists and opens the next step in wizard mode", async () => {
+  lists({
+    node: [{ spec: { address: "10.0.0.1" }, status: { arch: "x86_64" } } as never],
+    "storage-pool": [{ name: "local" }],
+  });
+  server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
+  renderPage(<SettingsPage />, { path: "/settings" });
+  const guide = await screen.findByRole("region", { name: "Setup guide" });
+  // 늘 끝난 단계(클러스터 이름·관리 네트워크)는 빼고 4단계(리뷰 1 중요 3)
+  expect(within(guide).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+  expect(guide).toHaveTextContent("1 / 4");
+  // 끝난 단계는 "시작" 없이 체크 줄 하나로 접힌다.
+  expect(within(guide).queryByRole("link", { name: "Start Storage pool" })).not.toBeInTheDocument();
+  expect(guide.querySelector("[data-done-steps]")).toHaveTextContent("Storage pool");
+  expect(within(guide).getByRole("link", { name: "Start VM network" })).toHaveAttribute(
+    "href",
+    "/networks?create=1&setup=network",
+  );
+  expect(
+    within(guide).getByRole("link", { name: "Start Backup store and schedule" }),
+  ).toHaveAttribute("href", "/backup-jobs?create=1&setup=backup");
+  expect(within(guide).getByRole("link", { name: "Start Notification targets" })).toHaveAttribute(
+    "href",
+    "/settings/notifications?create=1&setup=notify",
+  );
+  await expectNoAxeViolations(document.body, { disable: ["region"] });
+  // 숨기면 이 사용자에게 기억하고, 머리의 단추로 다시 본다.
+  await userEvent.click(within(guide).getByRole("button", { name: "Hide" }));
+  expect(screen.queryByRole("region", { name: "Setup guide" })).not.toBeInTheDocument();
+  expect(localStorage.getItem(`opl.${ADMIN.user}.settings.setupGuide`)).toBe("hidden");
+  await userEvent.click(screen.getByRole("button", { name: "Setup guide" }));
+  expect(await screen.findByRole("region", { name: "Setup guide" })).toBeInTheDocument();
+  expect(localStorage.getItem(`opl.${ADMIN.user}.settings.setupGuide`)).toBe("shown");
+});
+
+it("hides the finished setup guide until it is asked for again", async () => {
+  lists({
+    node: [{ spec: { address: "10.0.0.1" }, status: { arch: "x86_64" } } as never],
+    "storage-pool": [{ name: "local" }],
+    network: [{ name: "lan" }],
+    "backup-job": [{ name: "nightly" }],
+    targets: [{ id: "t1", name: "ops" }],
+  });
+  server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
+  const { unmount } = renderPage(<SettingsPage />, { path: "/settings" });
+  await card("General");
+  await screen.findByRole("button", { name: "Setup guide" });
+  expect(screen.queryByRole("region", { name: "Setup guide" })).not.toBeInTheDocument();
+  unmount();
+  // 팔레트 "처음 설정 도우미 다시 보기"
+  renderPage(<SettingsPage />, { path: "/settings", url: "/settings?guide=1" });
+  const guide = await screen.findByRole("region", { name: "Setup guide" });
+  expect(guide).toHaveTextContent("Setup is complete.");
+});
+
+it("lists the settings screens in the table of contents (plan 80-8)", async () => {
+  renderPage(<SettingsLayout />, { path: "/settings" });
   const toc = await screen.findByRole("navigation", { name: "Settings contents" });
   const links = within(toc).getAllByRole("link");
-  expect(links.map((l) => l.textContent)).toEqual([
-    "Updates",
-    "HA VMs on host shutdown",
-    expect.any(String),
-    expect.any(String),
-    "Usage reports (telemetry)",
-    "Prometheus",
+  expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+    ["General", "#card-general"],
+    ["Updates", "#card-updates"],
+    ["High availability", "#card-ha"],
+    ["CPU & compatibility", "#card-cpu"],
+    ["Notification targets", "/settings/notifications"],
+    ["Monitoring", "#card-monitoring"],
+    ["Sign-in & two-factor", "/settings/security"],
+    ["Certificates", "/settings/certificates"],
   ]);
-  for (const link of links) {
-    expect(document.querySelector(link.getAttribute("href")!)).not.toBeNull();
-  }
+  await expectNoAxeViolations(toc);
+});
+
+it("links the cards from the other settings screens and hides admin screens", async () => {
+  renderPage(<SettingsLayout />, { path: "/settings/certificates", as: VIEWER });
+  const toc = await screen.findByRole("navigation", { name: "Settings contents" });
+  await waitFor(() =>
+    expect(within(toc).getByRole("link", { name: "Updates" })).toHaveAttribute(
+      "href",
+      "/settings#card-updates",
+    ),
+  );
+  expect(within(toc).queryByRole("link", { name: "Notification targets" })).not.toBeInTheDocument();
+  expect(within(toc).queryByRole("link", { name: "Sign-in & two-factor" })).not.toBeInTheDocument();
 });

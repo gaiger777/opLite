@@ -19,7 +19,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Username").fill(user);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
 }
 
 test.use({ locale: "en-US", acceptDownloads: true });
@@ -28,7 +28,7 @@ test("browses a backup, downloads a file and a folder, and closes the session", 
   page,
 }) => {
   await signIn(page);
-  await openItem(page, "Backup & recovery", "Backups");
+  await openItem(page, "Backups");
   // 행 동작은 "복원" + ⋯ 메뉴(계획 77-6)
   await page.getByRole("button", { name: `Actions for ${backup}` }).click();
   await page.getByRole("menuitem", { name: `Browse files of ${backup}` }).click();

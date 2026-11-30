@@ -61,7 +61,7 @@ function draw(
       renderCard={(key) => labels.get(key)}
     />,
   );
-  const svg = screen.getByRole("group", { name: "Cluster map" });
+  const svg = screen.getByRole("group", { name: "Infrastructure map" });
   const count = () => svg.querySelectorAll("*").length + 1;
   const expected = () => elementCount(scene, scenePaths(scene, lod.current!), lod.current!, layers);
   return { ...view, scene, svg, lod, count, expected };
@@ -189,7 +189,7 @@ it("does not redraw node blocks while a VM tile is dragged across nodes", () => 
         />
       </DndProvider>,
     );
-    const svg = screen.getByRole("group", { name: "Cluster map" });
+    const svg = screen.getByRole("group", { name: "Infrastructure map" });
     const [, first] = [...scene.tiles].find(([, t]) => t.cell.kind === "vm")!;
     const start = topCenter(first.cell.box);
     const pointer = (p: { x: number; y: number }) => ({

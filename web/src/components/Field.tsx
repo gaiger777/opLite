@@ -21,6 +21,7 @@ export function Field({
   errorValues,
   help,
   info,
+  hideLabel = false,
   children,
 }: {
   id: string;
@@ -31,6 +32,8 @@ export function Field({
   help?: string;
   /** 도움말 패널 주제(`helpInfo.<info>` — 예: `pools.kind`) */
   info?: string;
+  /** 이름표를 화면에서 감춘다(읽어 주기는 그대로) — 설정 줄처럼 이름이 이미 보일 때 */
+  hideLabel?: boolean;
   children: React.ReactNode | ((a11y: FieldA11y) => React.ReactNode);
 }) {
   const { t } = useTranslation();
@@ -43,7 +46,11 @@ export function Field({
   };
   return (
     <div className="flex flex-col gap-1.5">
-      {info ? (
+      {hideLabel ? (
+        <Label htmlFor={id} className="sr-only">
+          {label}
+        </Label>
+      ) : info ? (
         <div className="flex items-center gap-1">
           <Label htmlFor={id}>{label}</Label>
           <InfoButton topic={info} label={label} line={help} className="-my-1" />
