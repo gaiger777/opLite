@@ -11,8 +11,9 @@
 //! 붙이기·백업 잠금 정책(계획 78)이 된다. 마지막으로 노드 하나를 앞 판으로 되돌려 켠다(되돌리기는 지원하지 않는다 — 아래
 //! `downgrade` 참고).
 //!
-//! 앞 판은 CI `upgrade` 작업이 고른다: PR이면 기준 가지(main)의 끝, main에 push면 바로 앞 main 커밋(`HEAD^1` — 머지면 머지
-//! 전 main). 늘 "직전 main → 이 커밋"이다.
+//! 앞 판은 CI `upgrade` 작업이 고른다: PR이면 기준 가지(main)의 끝, main에 push면 push 전 main 끝(`github.event.before`, 없으면
+//! `HEAD^1`). 늘 "직전 main → 이 커밋"이고, 릴리스에서 릴리스로 건너뛰는 업그레이드는 보지 않는다. 새 기능마다 섞인 판 단언이
+//! 있어야 한다(`MIXED_CHECKED`).
 //!
 //! `ORBIVISOR_UPGRADE_FROM=… cargo test -p orbivisord --features upgrade-it --test upgrade -- --nocapture`
 //! (qemu-img가 필요하다. 환경 변수가 없으면 건너뛴다 — CI `upgrade` 작업)
@@ -26,8 +27,12 @@ use std::time::{Duration, Instant};
 
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
-use orbivisor_types::node::{ALERT_SAFETY, FEATURES};
+use orbivisor_types::node::{ALERT_SAFETY, FEATURES, OVN_CA};
 use serde_json::Value;
+
+/// 섞인 판 단언이 있는 기능. 앞 판에 없던 기능(새 기능)이 여기 없으면 시험이 실패한다 — 새 기능을 더하는 계획은 그 기능이 섞인
+/// 판에서 막히는지 보는 단언을 아래 `mixed_checks`에 더하고 이 목록에 적는다(리뷰 2 I6).
+const MIXED_CHECKED: &[&str] = &[ALERT_SAFETY, OVN_CA];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
 const SLOW: Duration = Duration::from_secs(60);
@@ -303,7 +308,13 @@ async fn rolling_upgrade_from_the_previous_build() {
         .filter(|f| !old_features.iter().any(|o| o == f))
         .collect();
     eprintln!("features new in this build: {new:?}");
+    let unchecked: Vec<&&str> = new.iter().filter(|f| !MIXED_CHECKED.contains(f)).collect();
+    assert!(
+        unchecked.is_empty(),
+        "new features without a mixed-version check in upgrade.rs: {unchecked:?} — add one and list it in MIXED_CHECKED"
+    );
     let alert_safety_is_new = new.contains(&ALERT_SAFETY);
+    let ovn_ca_is_new = new.contains(&OVN_CA);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -366,6 +377,12 @@ async fn rolling_upgrade_from_the_previous_build() {
             tokio::time::sleep(Duration::from_secs(7)).await;
             assert!(default_rules(&nodes[i]).await.is_empty(), "{step}");
         }
+        if i + 1 < nodes.len() && ovn_ca_is_new {
+            // 섞인 판: 옛 노드는 ClusterSpec의 OVN CA 칸을 풀지 못하므로 리더가 만들지 않는다(청소 틱 10초 뒤에도).
+            tokio::time::sleep(Duration::from_secs(11)).await;
+            let view = nodes[i].ctl_json(&["cluster", "status"]).await;
+            assert!(view.get("ovn_ca_fingerprint").is_none(), "{step}: {view}");
+        }
     }
 
     // 모두 지금 판: 모든 노드가 이 빌드의 기능을 다 알린다.
@@ -383,6 +400,13 @@ async fn rolling_upgrade_from_the_previous_build() {
             );
         }
     }
+    // 모두 새 판: 리더가 OVN 전용 CA를 만든다(클러스터 CA와 다르다).
+    wait_for("the OVN CA", SLOW, || async {
+        nodes[0].ctl_json(&["cluster", "status"]).await["ovn_ca_fingerprint"].is_string()
+    })
+    .await;
+    let view = nodes[1].ctl_json(&["cluster", "status"]).await;
+    assert_ne!(view["ovn_ca_fingerprint"], view["ca_fingerprint"], "{view}");
     // 업그레이드로 처음 이 판이 되면 기본 안전 규칙이 한 번 깔린다(앞 판이 이미 알았으면 그때 깔려 있다).
     let mut want: Vec<String> = default_safety_rules()
         .into_iter()

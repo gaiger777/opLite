@@ -10,7 +10,9 @@
 # 달라 그 RSS 기울기의 원인(Raft 로그·저장소 캐시)을 가리지 못한다 — 그 질문은 같은 `soak-it` 시험을 배포 서버에서 길게 돌려
 # 답한다(`SOAK_MINUTES=180 cargo test -p orbivisord --features soak-it --test soak`, docs/reliability.md).
 #
-# 로그인 세션은 12시간이면 끝나므로 시작할 때 만료 없는 API 토큰을 만들어 그것으로 돈다(로그인 정보 파일을 베껴 토큰만 바꾼다).
+# 로그인 세션은 12시간이면 끝나므로 시작할 때 API 토큰을 만들어 그것으로 돈다(로그인 정보 파일을 베껴 토큰만 바꾼다). 토큰에는
+# 만료가 없으므로 권한을 VM 만들기·켜기·끄기·지우기와 읽기로 좁히고(SOAK_TOKEN_SCOPE), 끝날 때 지우며, 시작할 때 앞 실행이
+# 남긴(SIGKILL·재부팅) `soak-lab-*` 토큰도 지운다.
 #
 # 쓰는 법(노드 하나에서, orbivisorctl이 로그인돼 있고 노드마다 ssh가 되는 곳 — 12시간은 systemd 임시 유닛으로):
 #   systemd-run --unit soak-lab --setenv=SOAK_NODES="svc01 svc02" --setenv=SOAK_HOURS=12 \
@@ -23,6 +25,7 @@
 #   SOAK_REPORT  CSV 경로(기본 ./soak-lab.csv)
 #   ORBIVISORCTL orbivisorctl 경로(기본 orbivisorctl)
 #   SOAK_MAX_FAILURES  실패한 바퀴·읽기의 비율 상한(%, 기본 1)
+#   SOAK_TOKEN_SCOPE   토큰 권한 범위(기본 system.read,vm.create,vm.delete,vm.power@root)
 # 문턱(설계 §2): 데우기 뒤 RSS 1 MiB/시간, FD 1개/시간 — 넘으면 끝 상태 1. 실패 비율이 상한을 넘거나 마지막 한 시간(짧은 실행은
 # 끝 1/4)에 성공한 바퀴가 없어도 1. RSS 문턱 1 MiB/시간은 Raft 파일·저장소 캐시가 차는 동안(처음 몇 시간)에도 넘을 수 있다 —
 # 실패면 CSV의 raft_bytes와 함께 해석한다.
@@ -43,7 +46,14 @@ token="soak-lab-$run"
 
 # 만료 없는 API 토큰으로 도는 로그인 정보 파일(세션 12시간 한도를 넘는다)
 base_config=${ORBIVISOR_CONFIG:-$HOME/.config/orbivisor/orbivisorctl.json}
-secret=$("$ctl" token create "$token" | awk 'NF { last = $0 } END { print last }')
+scope=${SOAK_TOKEN_SCOPE:-system.read,vm.create,vm.delete,vm.power@root}
+for old in $("$ctl" token list 2>/dev/null | awk 'index($1, "soak-lab-") == 1 { print $1 }'); do
+  "$ctl" token delete "$old" >/dev/null 2>&1 && echo "soak-lab: removed the leftover token $old" >&2 || true
+done
+# TERM·INT에도 EXIT 트랩이 돌게(토큰·VM을 지운다)
+trap 'exit 143' TERM INT
+trap 'ORBIVISOR_CONFIG="$base_config" "$ctl" token delete "$token" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+secret=$("$ctl" token create "$token" --scope "$scope" | awk 'NF { last = $0 } END { print last }')
 [ -n "$secret" ] || { echo "soak-lab: cannot create the API token" >&2; exit 2; }
 python3 - "$base_config" "$secret" >"$work/ctl.json" <<'PY'
 import json, sys

@@ -33,7 +33,7 @@ API·작업·느린 디스크가 Raft 하트비트와 HA 리스 갱신을 늦춰
 [runtime]
 # api_threads = 4     # api 실행기의 작업자 수(기본: CPU 수의 절반, 최소 2)
 # work_threads = 4    # work 실행기의 작업자 수(기본: CPU 수의 절반, 최소 2)
-# store_cache_mib = 64 # 클러스터 저장소(cluster.redb) 페이지 캐시(기본: 물리 메모리의 1/64, 32~256 MiB)
+# store_cache_mib = 64 # 클러스터 저장소(cluster.redb) 페이지 캐시(기본: 물리 메모리의 1/64, 32~256 MiB). 상태가 수백 MB인 큰 클러스터는 올린다
 ```
 
 - **노드 간 연결.** 노드 간 서버의 연결마다의 TLS·HTTP/2 처리는 `core`에서 돈다. 그래서 콘솔의 VNC 바이트와
