@@ -2,7 +2,8 @@
 //! 노드마다 일꾼 하나가 볼륨 만들기 → VM 만들고 켜기 → 스냅샷 → 백업 → 스냅샷 지우기 → 끄기 → 백업·VM·볼륨 지우기를 되풀이하고,
 //! 1분마다 노드별 RSS·열린 FD·스레드 수·실행기별 tokio 작업 수(`GET /v1/test/runtime`)·Raft 파일 크기·Raft 로그 창(`GET
 //! /v1/test/raft`의 마지막·지운 인덱스)·API 읽기 지연(p50·p99)과 읽기 실패 수를 CSV(환경 변수 `SOAK_REPORT`)에 적는다. 끝에
-//! 데우기 뒤 표본의 최소제곱 기울기로 새는 것이 없는지, 읽기 실패가 1%를 넘지 않는지 판정한다.
+//! 데우기 뒤 표본의 최소제곱 기울기로 새는 것이 없는지, 읽기 실패가 1%를 넘지 않는지 판정한다. 판정 전에 노드를 멈추고 Raft
+//! 파일을 표별 항목 수·바이트와 redb 할당으로 적는다(`soak nodeN store: …` — 파일이 무엇으로 자랐는지).
 //!
 //! 시간은 `SOAK_MINUTES`(기본 20분). 되풀이한 일은 모두 성공해야 한다.
 //! `SOAK_MINUTES=10 SOAK_REPORT=/tmp/soak.csv cargo test -p orbivisord --features soak-it --test soak -- --nocapture`
@@ -312,7 +313,7 @@ async fn three_nodes_do_not_leak_over_time() {
         "SOAK_MINUTES={minutes} leaves too few samples after {warmup} warm-up minutes"
     );
     let (_tool, line) = fake_qemu_img();
-    let nodes = three(&format!("{line}{CONFIG}")).await;
+    let mut nodes = three(&format!("{line}{CONFIG}")).await;
 
     // 볼륨 풀 하나(노드마다 같은 디렉터리 — 볼륨 파일 이름이 id라 겹치지 않는다)와 백업 풀·저장소를 일꾼마다 하나(저장소는
     // 풀 하나에 하나이고 만든 노드의 것이다 — 풀이 공유가 아님)
@@ -524,6 +525,15 @@ async fn three_nodes_do_not_leak_over_time() {
         }
         if tasks > TASKS_PER_HOUR {
             verdicts.push(format!("{}: tokio tasks grow {tasks:.2}/h", d.name));
+        }
+    }
+    // Raft 파일이 무엇으로 찼는지(표별): 멈춘 노드의 파일을 연다.
+    for d in &mut nodes {
+        d.stop();
+        let path = raft_file(&d.data_dir());
+        match orbivisor_cluster::store::describe_file(&path) {
+            Ok(report) => eprintln!("soak {} store: {report}", d.name),
+            Err(e) => eprintln!("soak {} store: {e}", d.name),
         }
     }
     eprintln!(

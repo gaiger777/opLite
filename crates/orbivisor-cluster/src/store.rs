@@ -33,6 +33,15 @@ pub(crate) const HISTORY: TableDefinition<(&str, u128, u64), &[u8]> =
 /// 이력의 시간 차례: revision → (종류, id, 시각 ms, 줄 바이트). 타임라인·전역 보존 한도가 쓴다.
 pub(crate) const HISTORY_SEQ: TableDefinition<u64, (&str, u128, u64, u64)> =
     TableDefinition::new("history_seq");
+/// Raft 스냅샷 본문을 [`SNAPSHOT_CHUNK`] 바이트씩 나눈 조각: 차례 → 바이트. 머리는 메타 표의 `KEY_SNAPSHOT`.
+///
+/// 본문을 값 하나로 두면 redb가 그 크기를 넘는 2의 거듭제곱 연속 블록에 둔다. 스냅샷을 다시 쓸 때마다 옛 블록(지금
+/// 것과 앞 durable 커밋이 쥔 것)이 남은 채 새 블록이 필요하고, 풀린 큰 블록은 작은 쓰기가 쪼개 다시 못 쓰며, 설정
+/// 이력이 자라 스냅샷이 커질 때마다 파일이 두 배로 자랐다(계획 79 soak — 스냅샷 40 MB에 파일 400 MB). 한 페이지에
+/// 들어가는 조각이면 보통 페이지라 풀린 자리를 그대로 다시 쓴다.
+pub(crate) const SNAPSHOT: TableDefinition<u32, &[u8]> = TableDefinition::new("snapshot");
+/// 스냅샷 조각 크기. redb 페이지(4 KiB) 하나에 둘이 들어간다.
+pub(crate) const SNAPSHOT_CHUNK: usize = 2000;
 
 pub(crate) const KEY_SCHEMA_VERSION: &str = "schema_version";
 pub(crate) const KEY_VOTE: &str = "vote";
@@ -40,8 +49,13 @@ pub(crate) const KEY_COMMITTED: &str = "committed";
 pub(crate) const KEY_LAST_PURGED: &str = "last_purged";
 pub(crate) const KEY_LAST_APPLIED: &str = "last_applied";
 pub(crate) const KEY_LAST_MEMBERSHIP: &str = "last_membership";
-pub(crate) const KEY_SNAPSHOT_META: &str = "snapshot_meta";
-pub(crate) const KEY_SNAPSHOT_DATA: &str = "snapshot_data";
+/// 스냅샷 머리(`SnapshotMeta`). 본문은 [`SNAPSHOT`] 표.
+pub(crate) const KEY_SNAPSHOT: &str = "snapshot";
+/// 계획 79 고침 전의 스냅샷 머리·본문(본문이 값 하나). 열 때 [`SNAPSHOT`]으로 옮기고 지운다. 키 이름을 바꾼 것은 앞
+/// 판이 이 저장소를 열면 머리만 있고 본문이 없는 스냅샷이 아니라 스냅샷이 없는 것으로 보게 하려는 것이다(openraft가
+/// 시작할 때 다시 만든다).
+pub(crate) const KEY_LEGACY_SNAPSHOT_META: &str = "snapshot_meta";
+pub(crate) const KEY_LEGACY_SNAPSHOT_DATA: &str = "snapshot_data";
 /// 이 노드가 무엇으로 참여하는지([`NodeMode`]). 없으면 `Member`다(계획 48 전의 저장소).
 pub(crate) const KEY_NODE_MODE: &str = "node_mode";
 /// 관찰 노드가 되며 지운 Raft 로그의 마지막 인덱스(지금까지 가장 큰 것). 다시 Raft를 띄우기 전에 여기까지 적용한다
@@ -128,6 +142,14 @@ impl Store {
         Self::init(Database::builder().create_with_backend(InMemoryBackend::new())?)
     }
 
+    /// 주어진 redb 백엔드로 연다(시험이 파일 크기를 fsync 없이 잰다).
+    #[cfg(test)]
+    pub(crate) fn open_with_backend(
+        backend: impl redb::StorageBackend,
+    ) -> Result<Self, StoreError> {
+        Self::init(Database::builder().create_with_backend(backend)?)
+    }
+
     fn init(db: Database) -> Result<Self, StoreError> {
         let txn = db.begin_write()?;
         {
@@ -144,6 +166,10 @@ impl Store {
                 Some(SCHEMA_VERSION) => {}
                 Some(found) => return Err(StoreError::UnsupportedSchema { found }),
             }
+            crate::state_machine::migrate_legacy_snapshot(
+                &mut meta,
+                &mut txn.open_table(SNAPSHOT)?,
+            )?;
         }
         txn.commit()?;
         let db = Arc::new(db);
@@ -175,6 +201,43 @@ impl Store {
     pub(crate) fn watch_hub(&self) -> &Arc<WatchHub> {
         &self.watch
     }
+}
+
+/// 닫힌 저장소 파일 하나를 표별 항목 수·저장 바이트와 redb 할당 페이지로 적는다(진단 — soak이 파일이 무엇으로 자라는지
+/// 본다). 도는 노드의 파일에는 쓰지 않는다(redb가 한 프로세스만 연다).
+pub fn describe_file(path: &Path) -> Result<String, StoreError> {
+    use redb::{ReadableTableMetadata, TableHandle};
+    use std::fmt::Write;
+    let file = std::fs::metadata(path)
+        .map_err(|e| StoreError::Db(e.into()))?
+        .len();
+    let db = Database::open(path)?;
+    let mut out = String::new();
+    let txn = db.begin_write()?;
+    let stats = txn.stats()?;
+    let page = stats.page_size() as u64;
+    let _ = write!(
+        out,
+        "file {} KiB, allocated {} KiB, free {} KiB",
+        file / 1024,
+        stats.allocated_pages() * page / 1024,
+        (file / page).saturating_sub(stats.allocated_pages()) * page / 1024,
+    );
+    txn.abort()?;
+    let txn = db.begin_read()?;
+    for handle in txn.list_tables()? {
+        let table = txn.open_untyped_table(handle.clone())?;
+        let s = table.stats()?;
+        let _ = write!(
+            out,
+            "; {} {} rows {} KiB in {} pages",
+            handle.name(),
+            table.len()?,
+            s.stored_bytes() / 1024,
+            s.leaf_pages() + s.branch_pages(),
+        );
+    }
+    Ok(out)
 }
 
 pub(crate) fn get_json<T: DeserializeOwned>(

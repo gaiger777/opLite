@@ -15,8 +15,9 @@ use uuid::Uuid;
 use crate::exclusive::{SHARED_IP_KINDS, exclusive_values};
 use crate::history::{Prev, Recorder, SnapshotRow, Tables};
 use crate::store::{
-    HISTORY, HISTORY_SEQ, KEY_LAST_APPLIED, KEY_LAST_MEMBERSHIP, KEY_SNAPSHOT_DATA,
-    KEY_SNAPSHOT_META, META, NAMES, OBJECTS, SCHEMA_VERSION, StoreError, get_json, put_json,
+    HISTORY, HISTORY_SEQ, KEY_LAST_APPLIED, KEY_LAST_MEMBERSHIP, KEY_LEGACY_SNAPSHOT_DATA,
+    KEY_LEGACY_SNAPSHOT_META, KEY_SNAPSHOT, META, NAMES, OBJECTS, SCHEMA_VERSION, SNAPSHOT,
+    SNAPSHOT_CHUNK, StoreError, get_json, put_json,
 };
 use crate::types::{Command, NodeId, OrbNode, RawResource, Rejection, Response, TypeConfig};
 use crate::watch::{FeedBatch, WatchEvent, WatchHub};
@@ -200,32 +201,36 @@ impl StateMachine {
         let txn = db.begin_write()?;
         {
             let mut table = txn.open_table(META)?;
-            if let Some(existing) = get_json::<Meta>(&table, KEY_SNAPSHOT_META)?
+            if let Some(existing) = get_json::<Meta>(&table, KEY_SNAPSHOT)?
                 && existing.last_log_id >= meta.last_log_id
             {
                 return Ok(());
             }
-            put_json(&mut table, KEY_SNAPSHOT_META, meta)?;
-            table.insert(KEY_SNAPSHOT_DATA, data)?;
+            write_snapshot(&mut table, &mut txn.open_table(SNAPSHOT)?, meta, data)?;
         }
         txn.commit()?;
         Ok(())
     }
 
     fn current_snapshot(&self) -> Result<Option<Snapshot<TypeConfig>>, StoreError> {
-        let txn = self.db.begin_read()?;
-        let table = txn.open_table(META)?;
-        let Some(meta) = get_json::<Meta>(&table, KEY_SNAPSHOT_META)? else {
-            return Ok(None);
-        };
-        let data = table
-            .get(KEY_SNAPSHOT_DATA)?
-            .map(|v| v.value().to_vec())
-            .unwrap_or_default();
-        Ok(Some(Snapshot {
+        Ok(Self::read_snapshot(&self.db)?.map(|(meta, data)| Snapshot {
             meta,
             snapshot: Box::new(Cursor::new(data)),
         }))
+    }
+
+    /// 저장된 스냅샷의 머리와 본문
+    fn read_snapshot(db: &Database) -> Result<Option<(Meta, Vec<u8>)>, StoreError> {
+        let txn = db.begin_read()?;
+        let table = txn.open_table(META)?;
+        let Some(meta) = get_json::<Meta>(&table, KEY_SNAPSHOT)? else {
+            return Ok(None);
+        };
+        let mut data = Vec::new();
+        for item in txn.open_table(SNAPSHOT)?.iter()? {
+            data.extend_from_slice(item?.1.value());
+        }
+        Ok(Some((meta, data)))
     }
 
     /// 리소스 전체를 스냅샷 내용으로 바꾼다. 리소스, 적용 위치, 스냅샷을 한 트랜잭션에 기록한다.
@@ -262,12 +267,47 @@ impl StateMachine {
             )?;
             put_json(&mut table, KEY_LAST_APPLIED, &meta.last_log_id)?;
             put_json(&mut table, KEY_LAST_MEMBERSHIP, &meta.last_membership)?;
-            put_json(&mut table, KEY_SNAPSHOT_META, meta)?;
-            table.insert(KEY_SNAPSHOT_DATA, data.as_slice())?;
+            write_snapshot(&mut table, &mut txn.open_table(SNAPSHOT)?, meta, &data)?;
         }
         txn.commit()?;
         Ok(())
     }
+}
+
+/// 스냅샷 머리를 메타 표에, 본문을 조각 표([`SNAPSHOT`])에 쓴다(옛 조각은 지운다).
+fn write_snapshot(
+    meta_table: &mut Table<&'static str, &'static [u8]>,
+    chunks: &mut Table<u32, &'static [u8]>,
+    meta: &Meta,
+    data: &[u8],
+) -> Result<(), StoreError> {
+    chunks.retain(|_, _| false)?;
+    for (i, chunk) in (0u32..).zip(data.chunks(SNAPSHOT_CHUNK)) {
+        chunks.insert(i, chunk)?;
+    }
+    put_json(meta_table, KEY_SNAPSHOT, meta)
+}
+
+/// 고침 전 저장소의 스냅샷(본문이 메타 표의 값 하나)을 조각 표로 옮기고 옛 키를 지운다. 앞 판으로 되돌렸다 다시 올린
+/// 저장소면 둘 다 있을 수 있어 더 새 것을 남긴다.
+pub(crate) fn migrate_legacy_snapshot(
+    meta_table: &mut Table<&'static str, &'static [u8]>,
+    chunks: &mut Table<u32, &'static [u8]>,
+) -> Result<(), StoreError> {
+    let Some(legacy) = get_json::<Meta>(meta_table, KEY_LEGACY_SNAPSHOT_META)? else {
+        return Ok(());
+    };
+    let current = get_json::<Meta>(meta_table, KEY_SNAPSHOT)?;
+    if current.is_none_or(|c| c.last_log_id < legacy.last_log_id) {
+        let data = meta_table
+            .get(KEY_LEGACY_SNAPSHOT_DATA)?
+            .map(|v| v.value().to_vec())
+            .unwrap_or_default();
+        write_snapshot(meta_table, chunks, &legacy, &data)?;
+    }
+    meta_table.remove(KEY_LEGACY_SNAPSHOT_META)?;
+    meta_table.remove(KEY_LEGACY_SNAPSHOT_DATA)?;
+    Ok(())
 }
 
 /// 한 읽기 트랜잭션에서 뜬 상태 전체: 적용 위치, 멤버십, 리소스.
@@ -759,6 +799,7 @@ mod tests {
     use super::*;
     use crate::store::Store;
     use openraft::CommittedLeaderId;
+    use redb::ReadableTableMetadata;
 
     fn meta_at(index: u64) -> Meta {
         Meta {
@@ -783,6 +824,98 @@ mod tests {
         let snap = sm.current_snapshot().unwrap().unwrap();
         assert_eq!(snap.meta, meta_at(10));
         assert_eq!(snap.snapshot.into_inner(), b"new");
+    }
+
+    /// 스냅샷 본문은 조각으로 나눠 두고 다시 저장하면 옛 조각을 지운다.
+    #[test]
+    fn snapshot_is_stored_in_chunks() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let sm = Store::open(&dir.path().join("db")).unwrap().state_machine();
+        let big: Vec<u8> = (0..SNAPSHOT_CHUNK * 3 + 7).map(|i| i as u8).collect();
+        StateMachine::save_snapshot(&sm.db, &meta_at(10), &big).unwrap();
+        let chunks = |db: &Database| {
+            db.begin_read()
+                .unwrap()
+                .open_table(SNAPSHOT)
+                .unwrap()
+                .len()
+                .unwrap()
+        };
+        assert_eq!(chunks(&sm.db), 4);
+        assert_eq!(
+            sm.current_snapshot()
+                .unwrap()
+                .unwrap()
+                .snapshot
+                .into_inner(),
+            big
+        );
+        StateMachine::save_snapshot(&sm.db, &meta_at(11), b"small").unwrap();
+        assert_eq!(chunks(&sm.db), 1);
+        assert_eq!(
+            sm.current_snapshot()
+                .unwrap()
+                .unwrap()
+                .snapshot
+                .into_inner(),
+            b"small"
+        );
+    }
+
+    /// 고침 전 저장소(본문이 메타 표의 값 하나)를 열면 조각 표로 옮기고 옛 키를 지운다. 앞 판으로 되돌렸다 다시 올려
+    /// 둘 다 있으면 더 새 것을 남긴다.
+    #[test]
+    fn legacy_snapshot_is_migrated_on_open() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("db");
+        let write_legacy = |index: u64, data: &[u8]| {
+            let db = Database::create(&path).unwrap();
+            let txn = db.begin_write().unwrap();
+            {
+                let mut meta = txn.open_table(META).unwrap();
+                put_json(&mut meta, KEY_LEGACY_SNAPSHOT_META, &meta_at(index)).unwrap();
+                meta.insert(KEY_LEGACY_SNAPSHOT_DATA, data).unwrap();
+            }
+            txn.commit().unwrap();
+        };
+        let legacy_keys = |db: &Database| {
+            let txn = db.begin_read().unwrap();
+            let meta = txn.open_table(META).unwrap();
+            [KEY_LEGACY_SNAPSHOT_META, KEY_LEGACY_SNAPSHOT_DATA]
+                .iter()
+                .filter(|k| meta.get(**k).unwrap().is_some())
+                .count()
+        };
+        drop(Store::open(&path).unwrap());
+        write_legacy(7, b"legacy");
+        {
+            let sm = Store::open(&path).unwrap().state_machine();
+            let snap = sm.current_snapshot().unwrap().unwrap();
+            assert_eq!(snap.meta, meta_at(7));
+            assert_eq!(snap.snapshot.into_inner(), b"legacy");
+            assert_eq!(legacy_keys(&sm.db), 0);
+            StateMachine::save_snapshot(&sm.db, &meta_at(20), b"chunked").unwrap();
+        }
+        // 앞 판이 다시 만든 더 옛 스냅샷은 버리고, 더 새 것은 옮긴다.
+        write_legacy(15, b"older");
+        {
+            let sm = Store::open(&path).unwrap().state_machine();
+            assert_eq!(
+                sm.current_snapshot()
+                    .unwrap()
+                    .unwrap()
+                    .snapshot
+                    .into_inner(),
+                b"chunked"
+            );
+            assert_eq!(legacy_keys(&sm.db), 0);
+        }
+        write_legacy(30, b"newer");
+        let sm = Store::open(&path).unwrap().state_machine();
+        let snap = sm.current_snapshot().unwrap().unwrap();
+        assert_eq!(snap.meta, meta_at(30));
+        assert_eq!(snap.snapshot.into_inner(), b"newer");
+        assert_eq!(legacy_keys(&sm.db), 0);
     }
 
     #[test]
@@ -1260,5 +1393,83 @@ mod tests {
                 (a.as_secs_f64() / p.as_secs_f64() - 1.0) * 100.0
             );
         }
+    }
+
+    /// 메모리 백엔드에 크기(파일 길이)를 보이게 한 것
+    #[derive(Debug, Default)]
+    struct SizedBackend {
+        inner: redb::backends::InMemoryBackend,
+        len: Arc<std::sync::atomic::AtomicU64>,
+    }
+
+    impl redb::StorageBackend for SizedBackend {
+        fn len(&self) -> Result<u64, std::io::Error> {
+            self.inner.len()
+        }
+        fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), std::io::Error> {
+            self.inner.read(offset, out)
+        }
+        fn set_len(&self, len: u64) -> Result<(), std::io::Error> {
+            self.len.store(len, Ordering::SeqCst);
+            self.inner.set_len(len)
+        }
+        fn sync_data(&self) -> Result<(), std::io::Error> {
+            self.inner.sync_data()
+        }
+        fn write(&self, offset: u64, data: &[u8]) -> Result<(), std::io::Error> {
+            self.inner.write(offset, data)
+        }
+    }
+
+    /// soak 회귀(계획 79): 설정 이력이 자라며 스냅샷이 커져도 Raft 파일이 살아 있는 자료의 몇 배로 부풀지 않는다.
+    /// 스냅샷 본문을 값 하나로 두면 redb가 2의 거듭제곱 연속 블록에 두고, 풀린 블록을 사이의 작은 쓰기가 쪼개 다음
+    /// 스냅샷이 못 써 파일을 두 배씩 늘렸다(이 시험의 끝에서 파일 160 MB, 스냅샷 17 MB). 조각이면 55 MB.
+    /// soak의 한 바퀴처럼 출처를 단 만들기·바꾸기 여덟·지우기를 로그에 적고 적용하며, openraft 기본값처럼 5000개마다
+    /// 스냅샷을 저장하고 1000개만 남기고 로그를 지운다. 메모리 백엔드라 fsync가 없고 redb 할당은 파일과 같다.
+    #[test]
+    fn raft_file_stays_near_its_data_as_snapshots_grow() {
+        let backend = SizedBackend::default();
+        let size = backend.len.clone();
+        let store = Store::open_with_backend(backend).unwrap();
+        let db = store.db();
+        let spec =
+            |i: u64| json!({"vcpus": 2, "memory_mib": 1024 + i, "description": "x".repeat(400)});
+        let mut index = 0u64;
+        let mut step = |cmd: Command| {
+            index += 1;
+            let e = entry(index, wrap(index, cmd));
+            let txn = db.begin_write().unwrap();
+            txn.open_table(crate::store::LOG)
+                .unwrap()
+                .insert(index, serde_json::to_vec(&e).unwrap().as_slice())
+                .unwrap();
+            txn.commit().unwrap();
+            StateMachine::apply_entries(db, vec![e]).unwrap();
+            if index.is_multiple_of(5000) {
+                save_current_snapshot(db).unwrap();
+                let txn = db.begin_write().unwrap();
+                txn.open_table(crate::store::LOG)
+                    .unwrap()
+                    .retain_in(..=index - 1000, |_, _| false)
+                    .unwrap();
+                txn.commit().unwrap();
+            }
+        };
+        for c in 0..4500u128 {
+            let id = 1000 + c;
+            step(create(Kind::Vm, id, &format!("vm{c}"), spec(0)));
+            for u in 1..=8 {
+                step(update(Kind::Vm, id, spec(u)));
+            }
+            step(delete(Kind::Vm, id));
+        }
+        let snapshot = StateMachine::read_snapshot(db).unwrap().unwrap().1.len() as u64;
+        let file = size.load(Ordering::SeqCst);
+        assert!(
+            file < 6 * snapshot,
+            "file {} KiB for a snapshot of {} KiB",
+            file / 1024,
+            snapshot / 1024
+        );
     }
 }
