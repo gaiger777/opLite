@@ -239,6 +239,8 @@ struct Services {
     stores: StoreWatch,
     /// 이 노드와 그 VM의 사용량 지표를 잰다.
     metrics: MetricsSampler,
+    /// 이 노드의 하드웨어를 읽어 노드 상태에 요약을 쓴다(계획 82, Linux가 아니면 없다).
+    hardware: Option<crate::hardware::HardwareWatch>,
     /// 지표를 분마다 기록 파일에 쓰고 VM 기록을 주인 노드에 밀어 넘긴다(`[metrics] history = false`면 없다).
     history: Option<HistoryWriter>,
     /// VXLAN 네트워크의 장치를 맞춘다(호스트 네트워크가 없으면 없다).
@@ -312,6 +314,9 @@ impl Services {
         self.pools.shutdown().await;
         self.stores.shutdown().await;
         self.metrics.shutdown().await;
+        if let Some(hardware) = self.hardware {
+            hardware.shutdown().await;
+        }
         // 측정기가 멈춘 뒤 마지막 점까지 쓴다.
         if let Some(history) = self.history {
             history.shutdown().await;
@@ -693,6 +698,16 @@ impl Member {
                     proc: "/proc".into(),
                 }) as Arc<dyn orbivisor_peer::TopologySource>
             });
+        // 하드웨어 수집기(계획 82, Linux만): 캐시를 지표 측정기(최고 온도)·API·다른 노드(`ReadHardware`)가 함께 읽는다.
+        let hardware_config = config.hardware_config();
+        let hardware_shared = hardware_config
+            .as_ref()
+            .map(|_| Arc::new(crate::hardware::Shared::default()));
+        let hardware_source: Option<Arc<dyn orbivisor_peer::HardwareSource>> =
+            hardware_shared.as_ref().map(|shared| {
+                Arc::new(crate::hardware::LiveSource(shared.clone()))
+                    as Arc<dyn orbivisor_peer::HardwareSource>
+            });
         // 게스트 정보 캐시(계획 59): reconciler가 모아 넣고 API와 다른 노드가 읽는다.
         let guest = Arc::new(GuestInfoStore::new(cluster.clone(), hv.clone()));
         // 파일 복원 세션 등록부(계획 69): 세션 Task·API·노드 사이 RPC가 함께 쓴다. 세션 디렉터리는 QEMU 드라이버의
@@ -739,6 +754,9 @@ impl Member {
         if let Some(source) = &topology_source {
             service = service.with_topology(source.clone());
         }
+        if let Some(source) = &hardware_source {
+            service = service.with_hardware(source.clone());
+        }
         let peer = on(&rt.core, || {
             serve_peer(peer_listener, &tls, service, exited_tx.clone())
         });
@@ -780,6 +798,7 @@ impl Member {
             state.guest = Some(guest.clone());
             state.file_restore = file_sessions.clone();
             state.topology = topology_source.clone();
+            state.hardware = hardware_source.clone();
             state.fence = fence;
             state.placement = placement;
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
@@ -946,7 +965,13 @@ impl Member {
                 cluster.clone(),
                 config.data_dir.clone(),
                 metrics_store,
+                hardware_shared.clone(),
             )
+        });
+        let hardware = hardware_config.zip(hardware_shared).map(|(c, shared)| {
+            on(&rt.work, || {
+                crate::hardware::HardwareWatch::spawn(cluster.clone(), c, shared)
+            })
         });
         let history = history.enabled().then(|| {
             let pusher = Arc::new(PeerPusher {
@@ -1240,6 +1265,7 @@ impl Member {
                 pools,
                 stores,
                 metrics,
+                hardware,
                 history,
                 overlay,
                 firewall,

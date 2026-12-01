@@ -3219,6 +3219,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{key}/hardware": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드 하드웨어: 노드 상태의 요약(부품별 건강 단계 — 바뀔 때만 쓰인다)과 노드에 직접 물은 지금 값(온도·팬 RPM·전압 같은
+         *     센서 값, 디스크 SMART 요약, 원천마다 마지막으로 읽은 시각, 최근 하드웨어 이벤트). 지금 값을 묻지 못하면 `live` 대신
+         *     `live_missing`(`offline`·`unsupported`·`unreachable`)이다.
+         */
+        get: operations["get_node_hardware"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{key}/metrics": {
         parameters: {
             query?: never;
@@ -6747,6 +6768,23 @@ export interface components {
          * @enum {string}
          */
         BaselineSource: "auto" | "pinned";
+        /**
+         * @description BMC 연결 방법(계획 82-5)
+         * @enum {string}
+         */
+        BmcKind: "redfish" | "ipmi";
+        /** @description BMC에 닿는지(계획 82-5). 세 번 이어 읽지 못해야 `reachable: false`다. */
+        BmcState: {
+            /** @description 닿지 않는 이유(일반 이유만 — `GET returned 401 Unauthorized`·`GET timed out`) */
+            error?: string;
+            kind: components["schemas"]["BmcKind"];
+            reachable: boolean;
+            /**
+             * Format: int64
+             * @description 지금 `reachable` 값이 된 시각(유닉스 초)
+             */
+            since?: number;
+        };
         /** @description 본딩 포트 하나 */
         BondPort: {
             /**
@@ -7534,6 +7572,26 @@ export interface components {
              */
             sha256?: string;
         };
+        /** @description 부품 하나의 건강(노드 상태 — 바뀔 때만 쓴다) */
+        Component: {
+            health: components["schemas"]["Health"];
+            /** @description 노드 안에서 부품을 가리키는 이름(`PSU2`·`coretemp Package id 0`·`nvme0`·`md0`·`DIMM_A1`, 64바이트까지) */
+            id: string;
+            kind: components["schemas"]["ComponentKind"];
+            /** @description 단계의 이유(`below lower critical`·`SMART overall-health FAILED`·`ignored`, 120바이트까지) */
+            reason?: string;
+            source: components["schemas"]["SourceKind"];
+            /**
+             * Format: int32
+             * @description 디스크의 마모(NVMe `percentage_used`, %). 천천히 바뀌므로 상태에 둔다(경보 `wear_percent`).
+             */
+            wear_percent?: number;
+        };
+        /**
+         * @description 부품의 종류
+         * @enum {string}
+         */
+        ComponentKind: "psu" | "fan" | "temperature" | "voltage" | "memory" | "disk" | "raid" | "processor" | "bmc" | "chassis" | "other";
         /**
          * @description 백업 작업의 복사본을 보낼 저장소(계획 68 §12.5). 복사본의 보존은 `keep`(없으면 작업의 `keep`)으로 대상 저장소
          *     안에서 따로 고른다.
@@ -9780,6 +9838,52 @@ export interface components {
          * @enum {string}
          */
         HaState: "started" | "stopped" | "ignored";
+        /** @description 하드웨어 이벤트(IPMI SEL·Redfish 로그의 새 항목) */
+        HardwareEvent: {
+            /**
+             * Format: int64
+             * @description 노드가 이 항목을 읽은 시각(유닉스 초)
+             */
+            at: number;
+            /** @description `warning`·`critical`(그보다 가벼운 항목은 싣지 않는다) */
+            level: components["schemas"]["Health"];
+            source: components["schemas"]["SourceKind"];
+            /** @description 항목 글(120바이트까지) */
+            text: string;
+        };
+        /** @description 노드에 직접 물은 하드웨어의 지금 값(노드 사이 RPC `ReadHardware` — Raft에 두지 않는다) */
+        HardwareLive: {
+            /**
+             * Format: int64
+             * @description 답한 시각(유닉스 초)
+             */
+            at: number;
+            /** @description 하드웨어 이벤트(새것 먼저, 20개까지 — 노드가 다시 시작하면 비어 시작) */
+            events?: components["schemas"]["HardwareEvent"][];
+            /** @description 모든 부품(무시 목록의 것도 — 단계 `ok`, 이유 `ignored`), 종류·id 순 */
+            readings: components["schemas"]["Reading"][];
+            /** @description 원천마다(종류 순) */
+            sources: components["schemas"]["SourceLive"][];
+        };
+        /**
+         * @description 노드 하드웨어 요약(`NodeStatus.hardware`, 계획 82 §7.2). 노드가 단계·이유·원천 상태·이중화·BMC 닿음·마지막 이벤트가
+         *     바뀌면 바로, 메모리 오류 수만 바뀌면 많아야 1분에 한 번 쓴다. 값(온도·RPM)은 없다.
+         */
+        HardwareStatus: {
+            bmc?: components["schemas"]["BmcState"];
+            /** @description 부품(128개까지 — 나쁜 것 먼저, 같은 단계는 종류·id 순) */
+            components?: components["schemas"]["Component"][];
+            /** @description 가장 최근의 `warning` 이상 하드웨어 이벤트 */
+            last_event?: components["schemas"]["HardwareEvent"];
+            memory?: components["schemas"]["MemoryErrors"];
+            /** @description 부품의 가장 나쁜 단계. 읽은 원천이 하나도 없으면 `unknown`이다. */
+            overall: components["schemas"]["Health"];
+            psu_redundancy?: components["schemas"]["Redundancy"];
+            /** @description 원천마다(종류 순) */
+            sources: components["schemas"]["SourceState"][];
+            /** @description 부품이 128개를 넘어 뒤를 잘랐다. */
+            truncated?: boolean;
+        };
         /**
          * @description 헬스 체크 결과. 200과 503이 같은 모양이다. `status`·`failed` 밖의 필드는 로그인(세션·토큰)한 요청에만
          *     있다.
@@ -11919,6 +12023,11 @@ export interface components {
                     firmware_caps?: components["schemas"]["FirmwareCaps"];
                     /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                     ha?: components["schemas"]["NodeHa"];
+                    /**
+                     * @description 이 노드의 하드웨어 요약(계획 82 §7.2 — 부품별 건강 단계, 값은 없음). 노드의 하드웨어 수집기가 바뀔 때만, 모든 노드가
+                     *     `hardware-health`를 알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+                     */
+                    hardware?: components["schemas"]["HardwareStatus"];
                     /** @description 이 노드의 QEMU가 할 수 있는 핫플러그(계획 54). 노드가 시작할 때 쓴다. 없으면(옛 노드·위트니스) 모두 못 한다. */
                     hotplug?: components["schemas"]["NodeHotplug"];
                     /**
@@ -12899,6 +13008,11 @@ export interface components {
             /** Format: int64 */
             revision: number;
         };
+        /**
+         * @description 지금 값을 얻지 못한 까닭
+         * @enum {string}
+         */
+        LiveMissing: "offline" | "unsupported" | "unreachable";
         /** @description 호스트 NUMA 노드 하나의 지금 값 */
         LiveNode: {
             hugepages?: components["schemas"]["LivePool"][];
@@ -13476,6 +13590,24 @@ export interface components {
              */
             used_mib?: number;
         };
+        /** @description 메모리 ECC 오류 수(EDAC, 부팅 뒤 누적). 바뀌면 많아야 1분에 한 번 쓴다. */
+        MemoryErrors: {
+            /**
+             * Format: int64
+             * @description 지난 1시간에 늘어난 정정 오류
+             */
+            corrected_1h: number;
+            /**
+             * Format: int64
+             * @description 정정한 오류(CE) 누적
+             */
+            corrected_total: number;
+            /**
+             * Format: int64
+             * @description 정정하지 못한 오류(UE) 누적
+             */
+            uncorrected_total: number;
+        };
         /**
          * @description 게스트 노드 메모리를 호스트 NUMA 노드에 묶는 방법
          * @enum {string}
@@ -13963,6 +14095,17 @@ export interface components {
              */
             recover_after_secs: number;
         };
+        /** @description `GET /nodes/{key}/hardware` */
+        NodeHardwareInfo: {
+            /** @description 노드 상태의 요약(부품별 건강 단계 — 값 없음). 없으면 아직 모른다(옛 노드·macOS·위트니스·읽기 전). */
+            hardware?: components["schemas"]["HardwareStatus"];
+            /** @description 노드에 직접 물은 지금 값(센서 값·SMART 요약·원천 상태·최근 이벤트) */
+            live?: components["schemas"]["HardwareLive"];
+            /** @description 지금 값이 없는 까닭 */
+            live_missing?: components["schemas"]["LiveMissing"];
+            /** @description 노드 이름 */
+            node: string;
+        };
         /** @description 노드의 핫플러그 능력. 디스크·NIC(루트 포트)는 `hotplug` 기능이 있는 모든 노드가 하므로 적지 않는다. */
         NodeHotplug: {
             /** @description vCPU 핫플러그(x86_64만) */
@@ -14149,6 +14292,12 @@ export interface components {
              * @description 측정 시각(그 노드 벽시계의 유닉스 밀리초)
              */
             t: number;
+            /**
+             * Format: double
+             * @description CPU·보드 온도의 최댓값(°C, 계획 82 — hwmon 캐시 값, NVMe·드라이브 온도 빼고). 실시간 표본에만 있고 기록(RRD)에는
+             *     두지 않는다. 없으면(센서 없음·옛 노드·macOS) 쓰지 않는다.
+             */
+            temp_max_c?: number;
         };
         /** @description 노드의 SDN 상태(`NodeStatus.sdn`). 노드의 SDN 에이전트가 바뀔 때만, 모든 노드가 `sdn`을 알릴 때만 쓴다. */
         NodeSdn: {
@@ -14289,6 +14438,11 @@ export interface components {
             firmware_caps?: components["schemas"]["FirmwareCaps"];
             /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
             ha?: components["schemas"]["NodeHa"];
+            /**
+             * @description 이 노드의 하드웨어 요약(계획 82 §7.2 — 부품별 건강 단계, 값은 없음). 노드의 하드웨어 수집기가 바뀔 때만, 모든 노드가
+             *     `hardware-health`를 알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+             */
+            hardware?: components["schemas"]["HardwareStatus"];
             /** @description 이 노드의 QEMU가 할 수 있는 핫플러그(계획 54). 노드가 시작할 때 쓴다. 없으면(옛 노드·위트니스) 모두 못 한다. */
             hotplug?: components["schemas"]["NodeHotplug"];
             /**
@@ -15458,6 +15612,19 @@ export interface components {
         };
         /** @enum {string} */
         ReadinessKind: "recovery-point" | "network" | "security-group" | "pool" | "node";
+        /** @description 부품 하나의 지금 값 */
+        Reading: {
+            health: components["schemas"]["Health"];
+            id: string;
+            kind: components["schemas"]["ComponentKind"];
+            reason?: string;
+            /** @description 디스크의 SMART 요약 */
+            smart?: components["schemas"]["SmartDetail"];
+            source: components["schemas"]["SourceKind"];
+            unit?: components["schemas"]["Unit"];
+            /** Format: double */
+            value?: number;
+        };
         /** @description 영역이 사용자를 확인하는 방법 */
         RealmBackend: (components["schemas"]["LdapRealm"] & {
             /** @enum {string} */
@@ -15758,6 +15925,11 @@ export interface components {
             url: string;
             user: string;
         };
+        /**
+         * @description 전원 공급 장치 이중화(BMC·IPMI가 알릴 때만)
+         * @enum {string}
+         */
+        Redundancy: "ok" | "lost" | "unknown";
         RegistrationCredential: {
             /** @description 자격 증명 id(base64url) */
             id: string;
@@ -17195,6 +17367,11 @@ export interface components {
                 firmware_caps?: components["schemas"]["FirmwareCaps"];
                 /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                 ha?: components["schemas"]["NodeHa"];
+                /**
+                 * @description 이 노드의 하드웨어 요약(계획 82 §7.2 — 부품별 건강 단계, 값은 없음). 노드의 하드웨어 수집기가 바뀔 때만, 모든 노드가
+                 *     `hardware-health`를 알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+                 */
+                hardware?: components["schemas"]["HardwareStatus"];
                 /** @description 이 노드의 QEMU가 할 수 있는 핫플러그(계획 54). 노드가 시작할 때 쓴다. 없으면(옛 노드·위트니스) 모두 못 한다. */
                 hotplug?: components["schemas"]["NodeHotplug"];
                 /**
@@ -18949,6 +19126,48 @@ export interface components {
              */
             next_attempt_at?: number;
         };
+        /** @description 디스크 SMART 요약(지금 값에만) */
+        SmartDetail: {
+            /**
+             * Format: int32
+             * @description NVMe `critical_warning`(비트)
+             */
+            critical_warning?: number;
+            /**
+             * Format: int64
+             * @description NVMe `media_errors`
+             */
+            media_errors?: number;
+            model?: string;
+            /**
+             * Format: int64
+             * @description ATA 198(오프라인 정정 불가 섹터)
+             */
+            offline_uncorrectable?: number;
+            /** @description SMART 전체 판정(없으면 모름) */
+            passed?: boolean;
+            /**
+             * Format: int64
+             * @description ATA 197(재할당 기다리는 섹터)
+             */
+            pending?: number;
+            /** Format: int64 */
+            power_on_hours?: number;
+            /** @description `nvme`·`ata`·`scsi` */
+            protocol?: string;
+            /**
+             * Format: int64
+             * @description ATA 5(재할당 섹터)
+             */
+            reallocated?: number;
+            /** Format: double */
+            temperature_c?: number;
+            /**
+             * Format: int32
+             * @description NVMe `percentage_used`
+             */
+            wear_percent?: number;
+        };
         /** @description 메일(일반 텍스트 본문) */
         SmtpTarget: {
             /** @description 보내는 주소 */
@@ -19067,6 +19286,19 @@ export interface components {
             /** @description 이미 끝나지 않은 계획에 든 VM(항목을 볼 수 있을 때만) */
             migrating: components["schemas"]["MigratingVm"][];
         };
+        /**
+         * @description 하드웨어 정보의 원천
+         * @enum {string}
+         */
+        SourceKind: "hwmon" | "edac" | "smart" | "mdraid" | "ipmi" | "redfish";
+        /** @description 원천 하나의 지금 상태(지금 값에만 — 마지막으로 읽은 시각) */
+        SourceLive: components["schemas"]["SourceState"] & {
+            /**
+             * Format: int64
+             * @description 마지막으로 읽은 시각(유닉스 초, 읽은 적이 없으면 없음)
+             */
+            read_at?: number;
+        };
         SourceNic: {
             /** @description 원본 어댑터 종류(`vmxnet3`, `e1000` 등) */
             adapter: string;
@@ -19086,6 +19318,18 @@ export interface components {
             user?: string;
             vddk?: components["schemas"]["VddkRequest"] | null;
         };
+        /** @description 원천 하나의 상태(노드 상태·지금 값) */
+        SourceState: {
+            /** @description 읽지 못한 이유(일반 이유만 — 주소·명령 출력 없이, 120바이트까지) */
+            error?: string;
+            kind: components["schemas"]["SourceKind"];
+            state: components["schemas"]["SourceStatus"];
+        };
+        /**
+         * @description 원천 하나의 상태
+         * @enum {string}
+         */
+        SourceStatus: "ok" | "unavailable" | "error";
         /** @description 원본 VM에서 읽은 것 */
         SourceVm: {
             /** Format: int32 */
@@ -20349,6 +20593,11 @@ export interface components {
             /** @description 그 주소를 가진 인터페이스(못 찾으면 없음) */
             port?: string;
         };
+        /**
+         * @description 값의 단위
+         * @enum {string}
+         */
+        Unit: "celsius" | "rpm" | "volts" | "watts" | "amps" | "percent";
         /** @description 이 노드에 없는 네트워크에 붙은 VM NIC */
         Unreachable: {
             /**
@@ -28968,6 +29217,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_NodeSpec_NodeStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_node_hardware: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeHardwareInfo"];
                 };
             };
             "4XX": {

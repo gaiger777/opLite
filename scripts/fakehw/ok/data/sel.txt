@@ -1,0 +1,1 @@
+   1 | 11/30/2026 | 09:00:00 | Event Logging Disabled #0x72 | Log area reset/cleared | Asserted

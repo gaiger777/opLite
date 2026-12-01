@@ -47,6 +47,7 @@ use crate::firmware::{
     TpmStateRequest, UefiVarsError, UefiVarsRequest,
 };
 use crate::guest::{GuestAgentError, GuestAgentReply, GuestAgentRequest};
+use crate::hardware::HardwareRequest;
 use crate::metrics::{HistoryError, MetricsReply, PushMetricsHistoryRequest};
 use crate::migration::{
     IncomingError, IncomingMigration, MigrateIncomingRequest, MigrateIncomingResponse,
@@ -1018,6 +1019,29 @@ impl Peers {
                 req.set_timeout(timeout);
                 addressed(&mut req, Some(node));
                 async move { within(timeout, client.read_topology(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
+    /// 노드 `node`(첫 링크 `addr`) 하드웨어의 지금 값을 읽는다(계획 82). 그 노드가 이 RPC를 모르면(옛 노드, 수집기가 없는
+    /// 노드) None이다. 그 노드가 읽지 못하면 `failed_precondition`이다.
+    pub async fn read_hardware(
+        &self,
+        node: NodeId,
+        addr: &str,
+        timeout: Duration,
+    ) -> Result<Option<orbivisor_types::hardware::HardwareLive>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(HardwareRequest {});
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.read_hardware(req)).await }
             })
             .await;
         match reply {

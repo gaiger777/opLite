@@ -147,6 +147,12 @@ fn main() {
             "orbivisor_types::numa::TopologyLive",
         ))
         .method(json(
+            "read_hardware",
+            "ReadHardware",
+            "crate::hardware::HardwareRequest",
+            "orbivisor_types::hardware::HardwareLive",
+        ))
+        .method(json(
             "read_history",
             "ReadHistory",
             "crate::history::HistoryRequest",

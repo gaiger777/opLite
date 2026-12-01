@@ -149,6 +149,7 @@ async fn node_with(
         firmware_caps: None,
         backup_stores: Vec::new(),
         file_restore: None,
+        hardware: None,
         known_ports: Default::default(),
     };
     tweak(&mut node);

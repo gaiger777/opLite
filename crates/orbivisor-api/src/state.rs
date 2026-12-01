@@ -61,6 +61,9 @@ pub struct AppState {
     /// 이 노드 토폴로지의 지금 값(opld의 `/sys` 읽기, 계획 64 `ReadTopology`와 같은 것). 없으면(macOS·위트니스) 노드
     /// 토폴로지 응답의 `live`가 없다.
     pub topology: Option<Arc<dyn orbivisor_peer::TopologySource>>,
+    /// 이 노드 하드웨어의 지금 값(opld 하드웨어 수집기의 캐시, 계획 82 `ReadHardware`와 같은 것). 없으면(macOS·위트니스)
+    /// 노드 하드웨어 응답이 `live_missing: unsupported`다.
+    pub hardware: Option<Arc<dyn orbivisor_peer::HardwareSource>>,
     /// OIDC 영역의 discovery·JWKS(노드 메모리)
     pub(crate) oidc: OidcCache,
     /// 이 노드가 지금 받고 있는 백업 사본 파일(백업 id, 파일 이름). 같은 파일을 두 요청이 함께 쓰지 않게 한다.
@@ -136,6 +139,7 @@ impl AppState {
             alerts: None,
             guest: None,
             topology: None,
+            hardware: None,
             oidc: OidcCache::default(),
             receiving_files: Default::default(),
             receive_idle_timeout: Duration::from_secs(60),

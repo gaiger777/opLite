@@ -418,6 +418,7 @@ async fn two_nodes_with(
             }),
             backup_stores: Vec::new(),
             file_restore: None,
+            hardware: None,
             known_ports: Default::default(),
         };
         // 리더가 뽑힐 때까지 쓰기가 기다린다.
@@ -2474,6 +2475,7 @@ impl MetricsSource for FakeMetrics {
                             fs_used_mib: None,
                             fs_total_mib: None,
                             interfaces: Vec::new(),
+                            temp_max_c: None,
                         })
                         .collect(),
                 }),

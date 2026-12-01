@@ -31,6 +31,11 @@ pub struct NodeSample {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub interfaces: Vec<IfaceSample>,
+    /// CPU·보드 온도의 최댓값(°C, 계획 82 — hwmon 캐시 값, NVMe·드라이브 온도 빼고). 실시간 표본에만 있고 기록(RRD)에는
+    /// 두지 않는다. 없으면(센서 없음·옛 노드·macOS) 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub temp_max_c: Option<f64>,
 }
 
 /// 표본 하나에 담는 인터페이스 수의 상한
@@ -377,6 +382,7 @@ impl NodeSample {
             fs_used_mib: v(7).map(to_mib),
             fs_total_mib: v(8).map(to_mib),
             interfaces: Vec::new(),
+            temp_max_c: None,
         }
     }
 }
@@ -936,6 +942,7 @@ mod tests {
             fs_used_mib: Some(8),
             fs_total_mib: Some(9),
             interfaces: Vec::new(),
+            temp_max_c: None,
         };
         assert_eq!(
             n.values(),
@@ -998,6 +1005,7 @@ mod tests {
             fs_used_mib: Some(7),
             fs_total_mib: None,
             interfaces: Vec::new(),
+            temp_max_c: None,
         };
         assert_eq!(NodeSample::from_values(5_000, &n.values()), n);
         let v = VmSample {

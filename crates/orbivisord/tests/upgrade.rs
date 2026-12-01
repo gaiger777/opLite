@@ -27,12 +27,12 @@ use std::time::{Duration, Instant};
 
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
-use orbivisor_types::node::{ALERT_SAFETY, FEATURES, OVN_CA, RULE_BUILDER};
+use orbivisor_types::node::{ALERT_SAFETY, FEATURES, HARDWARE_HEALTH, OVN_CA, RULE_BUILDER};
 use serde_json::Value;
 
 /// 섞인 판 단언이 있는 기능. 앞 판에 없던 기능(새 기능)이 여기 없으면 시험이 실패한다 — 새 기능을 더하는 계획은 그 기능이 섞인
 /// 판에서 막히는지 보는 단언을 아래 `mixed_checks`에 더하고 이 목록에 적는다(리뷰 2 I6).
-const MIXED_CHECKED: &[&str] = &[ALERT_SAFETY, OVN_CA, RULE_BUILDER];
+const MIXED_CHECKED: &[&str] = &[ALERT_SAFETY, OVN_CA, RULE_BUILDER, HARDWARE_HEALTH];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
 const SLOW: Duration = Duration::from_secs(60);
@@ -316,6 +316,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let alert_safety_is_new = new.contains(&ALERT_SAFETY);
     let ovn_ca_is_new = new.contains(&OVN_CA);
     let rule_builder_is_new = new.contains(&RULE_BUILDER);
+    let hardware_is_new = new.contains(&HARDWARE_HEALTH);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -397,6 +398,13 @@ async fn rolling_upgrade_from_the_previous_build() {
                 err.to_string().ends_with("(cluster_upgrading)"),
                 "{step}: {err}"
             );
+        }
+        if i + 1 < nodes.len() && hardware_is_new {
+            // 섞인 판: 옛 노드가 남아 있으면 새 노드의 하드웨어 수집기(계획 82)가 노드 상태에 요약을 쓰지 않는다(한 회차
+            // 10초 뒤에도).
+            tokio::time::sleep(Duration::from_secs(11)).await;
+            let node = nodes[i].ctl_json(&["node", "get", &nodes[i].name]).await;
+            assert!(node["status"].get("hardware").is_none(), "{step}: {node}");
         }
         if i + 1 < nodes.len() && ovn_ca_is_new {
             // 섞인 판: 옛 노드는 ClusterSpec의 OVN CA 칸을 풀지 못하므로 리더가 만들지 않는다(청소 틱 10초 뒤에도).

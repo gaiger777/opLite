@@ -27,6 +27,7 @@ pub mod floating_ip;
 pub mod folder;
 pub mod guest;
 pub mod ha_check;
+pub mod hardware;
 pub mod history;
 pub mod host;
 pub mod hotplug;

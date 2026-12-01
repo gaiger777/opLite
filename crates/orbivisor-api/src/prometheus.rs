@@ -500,6 +500,7 @@ mod tests {
             fs_used_mib: Some(1),
             fs_total_mib: Some(2),
             interfaces: Vec::new(),
+            temp_max_c: None,
         }
     }
 

@@ -1,0 +1,159 @@
+//! 하드웨어 수집기의 바깥 명령(`smartctl`·`ipmitool`): 찾은 절대 경로로, 시한 안에, 표준 출력 1 MiB까지만 받는다.
+//! 명령이 없으면 [`CommandError::NotFound`] — 수집기는 그 원천을 "없음"으로 두고 로그를 남기지 않는다.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use tokio::io::AsyncReadExt;
+
+/// 표준 출력을 받는 최대 크기
+pub const OUTPUT_LIMIT: u64 = 1 << 20;
+
+/// `PATH` 다음에 찾는 디렉터리(systemd 서비스의 `PATH`에 sbin이 없을 수 있다)
+const SBIN: &[&str] = &["/usr/sbin", "/sbin", "/usr/local/sbin", "/usr/bin", "/bin"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandError {
+    /// 명령이 없다(설치하지 않음).
+    NotFound,
+    /// 돌리지 못했거나 시한을 넘겼다(일반 이유).
+    Failed(String),
+}
+
+/// 명령의 결과. 종료 상태가 0이 아니어도 돌려준다(`smartctl`은 비트로 상태를 알린다).
+#[derive(Debug, Clone)]
+pub struct Output {
+    pub code: Option<i32>,
+    pub stdout: String,
+}
+
+/// `name`을 `first`(시험의 `[test] hardware_path`), `PATH`, sbin 디렉터리 순으로 찾는다.
+pub fn find(name: &str, first: &[PathBuf]) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    first
+        .iter()
+        .cloned()
+        .chain(std::env::split_paths(&path))
+        .chain(SBIN.iter().map(PathBuf::from))
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+}
+
+/// `bin args…`를 `limit` 안에 돌린다. 넘기면 프로세스를 끝낸다(`kill_on_drop`). `env`는 비밀번호(`IPMI_PASSWORD`)를
+/// 인자 대신 넘기는 데 쓴다 — 오류 글에 넣지 않는다.
+pub async fn run(
+    bin: &Path,
+    args: &[String],
+    env: &[(&str, &str)],
+    limit: Duration,
+) -> Result<Output, CommandError> {
+    let name = bin
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let call = async {
+        let mut child = tokio::process::Command::new(bin)
+            .args(args)
+            .env("LC_ALL", "C")
+            .envs(env.iter().copied())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => CommandError::NotFound,
+                _ => CommandError::Failed(format!("cannot run {name}: {}", e.kind())),
+            })?;
+        let mut stdout = Vec::new();
+        if let Some(pipe) = child.stdout.take() {
+            // 상한 뒤는 읽지 않는다(파이프를 닫으면 명령은 SIGPIPE로 끝난다).
+            let _ = pipe.take(OUTPUT_LIMIT).read_to_end(&mut stdout).await;
+        }
+        let status = child
+            .wait()
+            .await
+            .map_err(|e| CommandError::Failed(format!("cannot run {name}: {}", e.kind())))?;
+        Ok(Output {
+            code: status.code(),
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        })
+    };
+    match tokio::time::timeout(limit, call).await {
+        Ok(result) => result,
+        Err(_) => Err(CommandError::Failed(format!(
+            "{name} timed out after {limit:?}"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn runs_with_a_limit_and_keeps_non_zero_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = script(
+            dir.path(),
+            "tool",
+            "#!/bin/sh\necho \"$1 $IPMI_PASSWORD\"\nexit 4\n",
+        );
+        let out = run(
+            &bin,
+            &["a".into()],
+            &[("IPMI_PASSWORD", "pw")],
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, Some(4));
+        assert_eq!(out.stdout, "a pw\n");
+
+        let slow = script(dir.path(), "slow", "#!/bin/sh\nsleep 5\n");
+        let err = run(&slow, &[], &[], Duration::from_millis(200))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err,
+            CommandError::Failed("slow timed out after 200ms".into())
+        );
+
+        let missing = dir.path().join("missing");
+        assert_eq!(
+            run(&missing, &[], &[], Duration::from_secs(1))
+                .await
+                .unwrap_err(),
+            CommandError::NotFound
+        );
+    }
+
+    #[tokio::test]
+    async fn output_is_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = script(dir.path(), "loud", "#!/bin/sh\nyes x | head -c 3000000\n");
+        let out = run(&bin, &[], &[], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(out.stdout.len() as u64, OUTPUT_LIMIT);
+    }
+
+    #[test]
+    fn finds_in_the_test_path_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = script(dir.path(), "smartctl-fake-for-test", "#!/bin/sh\n");
+        assert_eq!(
+            find("smartctl-fake-for-test", &[dir.path().to_path_buf()]),
+            Some(bin)
+        );
+        assert_eq!(find("no-such-tool-orbivisor", &[]), None);
+    }
+}

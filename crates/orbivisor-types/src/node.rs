@@ -189,6 +189,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub file_restore: Option<crate::file_restore::FileRestoreNode>,
+    /// 이 노드의 하드웨어 요약(계획 82 §7.2 — 부품별 건강 단계, 값은 없음). 노드의 하드웨어 수집기가 바뀔 때만, 모든 노드가
+    /// `hardware-health`를 알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub hardware: Option<crate::hardware::HardwareStatus>,
 }
 
 /// 노드의 펌웨어 능력(계획 59). 스케줄러가 TPM·Secure Boot VM을 놓을 노드를 거른다.
@@ -497,6 +502,7 @@ pub const FEATURES: &[&str] = &[
     ALERT_SAFETY,
     OVN_CA,
     RULE_BUILDER,
+    HARDWARE_HEALTH,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -544,6 +550,11 @@ pub const ALERT_SAFETY: &str = "alert-safety";
 /// HA 검사의 `when`, 기본 규칙 이름 목록(`status.alerts.defaults`). 옛 노드는 새 조건·칸을 풀지 못하므로 모든 노드가 알릴 때만
 /// 받는다(409 `cluster_upgrading`). 82-2(엔진이 트리를 평가함)부터 알린다.
 pub const RULE_BUILDER: &str = "rule-builder";
+
+/// 하드웨어 감시(계획 82 §3.5·§7): `NodeStatus.hardware`, `NodeSample.temp_max_c`, 노드 사이 RPC `ReadHardware`와
+/// `GET /nodes/{key}/hardware`, 종류 `NodeHardware`(82-5), 하드웨어 경보 조건(82-6). 옛 노드는 새 종류·조건을 풀지 못하므로
+/// 모든 노드가 알릴 때만 노드가 상태를 쓰고 API가 설정·규칙을 받는다(409 `cluster_upgrading`).
+pub const HARDWARE_HEALTH: &str = "hardware-health";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1236,7 +1247,8 @@ mod tests {
                 "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca",
-                "rule-builder"
+                "rule-builder",
+                "hardware-health"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1455,7 +1467,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&RULE_BUILDER));
+        assert_eq!(FEATURES.last(), Some(&HARDWARE_HEALTH));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

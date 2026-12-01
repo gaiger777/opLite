@@ -42,6 +42,7 @@ use crate::firmware::{
 use crate::guest::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,
 };
+use crate::hardware::{HardwareRequest, HardwareSource};
 use crate::history::{HistoryReadReply, HistoryRequest, MAX_HISTORY_READ, fit_reply};
 use crate::metrics::{
     MAX_HISTORY_BYTES, MetricsReply, MetricsSource, PushMetricsHistoryReply,
@@ -65,6 +66,7 @@ use crate::{
     FIRMWARE_EPOCH_METADATA, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, MAX_MESSAGE_BYTES,
     TARGET_METADATA, VM_METADATA,
 };
+use orbivisor_types::hardware::HardwareLive;
 use orbivisor_types::numa::TopologyLive;
 
 /// 다른 노드가 부르는 서비스. 상대 인증서의 노드 id가 이 노드가 아는 멤버(투표 멤버·learner·관찰 노드)여야
@@ -84,6 +86,8 @@ pub struct PeerService {
     ceph: Option<Arc<dyn CephSource>>,
     /// 이 노드 토폴로지의 지금 값(계획 64). 없으면 `unimplemented`로 거부한다(옛 노드·macOS·위트니스와 같다).
     topology: Option<Arc<dyn TopologySource>>,
+    /// 이 노드 하드웨어의 지금 값(계획 82). 없으면 `unimplemented`로 거부한다(옛 노드·macOS·위트니스와 같다).
+    hardware: Option<Arc<dyn HardwareSource>>,
     /// 드라이버의 `state_dir`. UEFI 변수·TPM 상태 파일을 여기서 찾아 보낸다.
     state_dir: Option<PathBuf>,
     /// 펌웨어 사본(`PushFirmware`)을 받을 때 변수 파일의 크기를 견줄 템플릿. 없으면 받지 않는다.
@@ -114,6 +118,7 @@ impl PeerService {
             placement: None,
             ceph: None,
             topology: None,
+            hardware: None,
             state_dir: None,
             firmware_copies: None,
             guest: None,
@@ -217,6 +222,13 @@ impl PeerService {
     /// 거부한다(옛 노드와 같다).
     pub fn with_topology(mut self, source: Arc<dyn TopologySource>) -> Self {
         self.topology = Some(source);
+        self
+    }
+
+    /// 이 노드 하드웨어의 지금 값(센서 값·SMART 요약·원천 상태)을 `source`가 읽어 준다(계획 82). 없으면 `unimplemented`로
+    /// 거부한다(옛 노드와 같다).
+    pub fn with_hardware(mut self, source: Arc<dyn HardwareSource>) -> Self {
+        self.hardware = Some(source);
         self
     }
 
@@ -586,6 +598,22 @@ impl Peer for PeerService {
             .topology
             .clone()
             .ok_or_else(|| Status::unimplemented("this node has no NUMA topology"))?;
+        let live = self
+            .offload(async move { source.live().await })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(live))
+    }
+
+    async fn read_hardware(
+        &self,
+        req: Request<HardwareRequest>,
+    ) -> Result<Response<HardwareLive>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .hardware
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not watch its hardware"))?;
         let live = self
             .offload(async move { source.live().await })
             .await?

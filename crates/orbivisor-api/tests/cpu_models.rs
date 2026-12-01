@@ -558,6 +558,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         firmware_caps: None,
         backup_stores: Vec::new(),
         file_restore: None,
+        hardware: None,
         known_ports: Default::default(),
     };
     env.cluster.create(&node).await.unwrap();

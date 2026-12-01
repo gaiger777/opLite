@@ -38,15 +38,18 @@ pub struct MetricsSampler {
 }
 
 impl MetricsSampler {
-    /// `data_dir`은 노드 점의 파일 시스템 값을 읽는 데이터 디렉터리다.
+    /// `data_dir`은 노드 점의 파일 시스템 값을 읽는 데이터 디렉터리다. `hardware`가 있으면 노드 점에 CPU·보드 최고 온도
+    /// (`temp_max_c`, 하드웨어 수집기의 캐시 값)를 단다.
     pub fn spawn(
         hv: Arc<dyn Hypervisor>,
         probe: Arc<dyn HostProbe>,
         cluster: Arc<Cluster>,
         data_dir: PathBuf,
         store: Arc<MetricsStore>,
+        hardware: Option<Arc<crate::hardware::Shared>>,
     ) -> Self {
-        let sampler = Sampler::new(hv, probe, cluster, data_dir, store);
+        let mut sampler = Sampler::new(hv, probe, cluster, data_dir, store);
+        sampler.hardware = hardware;
         let (shutdown, rx) = oneshot::channel();
         Self {
             shutdown,
@@ -176,6 +179,7 @@ fn node_sample(
     t: i64,
     memory: Option<(u64, u64)>,
     fs: Option<(u64, u64)>,
+    temp_max_c: Option<f64>,
 ) -> Result<NodeSample, Decreased> {
     let secs = now.at.duration_since(prev.at).as_secs_f64();
     let cpu = match (prev.cpu, now.cpu) {
@@ -200,6 +204,7 @@ fn node_sample(
         fs_used_mib: fs.map(|f| f.0),
         fs_total_mib: fs.map(|f| f.1),
         interfaces: iface_samples(&prev.ifaces, &now.ifaces, secs),
+        temp_max_c,
     })
 }
 
@@ -267,6 +272,8 @@ struct Sampler {
     /// VM마다 마지막 디스크 실패 경고 시각
     disk_warned: HashMap<Uuid, Option<Instant>>,
     list_warned: Option<Instant>,
+    /// 하드웨어 수집기의 캐시(CPU·보드 최고 온도, 계획 82). 없으면(macOS·수집기 없음) `temp_max_c`가 없다.
+    hardware: Option<Arc<crate::hardware::Shared>>,
 }
 
 impl Sampler {
@@ -287,6 +294,7 @@ impl Sampler {
             vms: HashMap::new(),
             disk_warned: HashMap::new(),
             list_warned: None,
+            hardware: None,
         }
     }
 
@@ -331,6 +339,7 @@ impl Sampler {
                 t,
                 self.probe.memory(),
                 self.probe.fs(&self.data_dir),
+                self.hardware.as_ref().and_then(|h| h.temp_max_c()),
             )
         {
             self.store.push_node(sample);
@@ -1238,6 +1247,7 @@ mod tests {
             f.cluster.clone(),
             PathBuf::from("/"),
             f.store.clone(),
+            None,
         );
         // 첫 측정은 곧바로(기준만), 그다음은 5초 뒤다.
         tokio::time::sleep(INTERVAL / 2).await;

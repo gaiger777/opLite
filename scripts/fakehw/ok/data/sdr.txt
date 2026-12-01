@@ -1,0 +1,13 @@
+CPU1 Temp        | 01h | ok  |  3.1 | 45 degrees C
+CPU2 Temp        | 02h | ok  |  3.2 | 47 degrees C
+Inlet Temp       | 04h | ok  |  7.1 | 24 degrees C
+Fan1             | 30h | ok  | 29.1 | 5880 RPM
+Fan2             | 31h | ok  | 29.2 | 5760 RPM
+Fan3             | 32h | ok  | 29.3 | 5820 RPM
+PS1 Status       | 63h | ok  | 10.1 | Presence detected
+PS2 Status       | 64h | ok  | 10.2 | Presence detected
+PS Redundancy    | 77h | ok  |  7.1 | Fully Redundant
+Pwr Consumption  | 78h | ok  |  7.1 | 140 Watts
+Voltage 1        | 6Ch | ok  | 10.1 | 230 Volts
+Voltage 2        | 6Dh | ok  | 10.2 | 230 Volts
+Intrusion        | 73h | ok  | 23.1 | 

@@ -1,0 +1,1 @@
+{"smartctl":{"exit_status":0},"device":{"name":"/dev/nvme0","type":"nvme","protocol":"NVMe"},"model_name":"FAKE NVMe 980","smart_status":{"passed":true},"power_on_time":{"hours":8000},"nvme_smart_health_information_log":{"critical_warning":0,"temperature":41,"percentage_used":12,"media_errors":0}}

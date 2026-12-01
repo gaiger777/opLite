@@ -283,6 +283,8 @@ async fn record_node(
             // 드라이버가 살핀 TPM·Secure Boot 능력(계획 59). 위트니스는 없다.
             firmware_caps: Some(host.firmware_caps),
             known_ports: Default::default(),
+            // 하드웨어 요약(계획 82)은 하드웨어 수집기가 쓴다. 지우지 않는다(값이 같으면 다시 쓰지 않는다).
+            hardware: status.hardware.take(),
         };
         true
     })
@@ -993,7 +995,8 @@ pub(crate) mod tests {
                 "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca",
-                "rule-builder"
+                "rule-builder",
+                "hardware-health"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1060,7 +1063,8 @@ pub(crate) mod tests {
                 "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca",
-                "rule-builder"
+                "rule-builder",
+                "hardware-health"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1146,7 +1150,8 @@ pub(crate) mod tests {
                 "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca",
-                "rule-builder"
+                "rule-builder",
+                "hardware-health"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1412,6 +1417,7 @@ pub(crate) mod tests {
                     "alert-safety",
                     "ovn-ca",
                     "rule-builder",
+                    "hardware-health",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

@@ -644,6 +644,25 @@ impl Config {
         AlertEngineConfig::default()
     }
 
+    /// 하드웨어 수집기 설정(계획 82): Linux 노드만(macOS는 None — 노드 상태에 하드웨어를 쓰지 않는다). 시험 빌드
+    /// (`metrics-it`)는 `[test] hardware_root`·`hardware_path`의 가짜 sysfs·명령을 쓴다.
+    pub fn hardware_config(&self) -> Option<crate::hardware::HardwareConfig> {
+        let state_dir = self.data_dir.join("hardware");
+        #[cfg(feature = "metrics-it")]
+        if let Some(root) = &self.test.hardware_root {
+            return Some(crate::hardware::HardwareConfig {
+                root: root.clone(),
+                path: self.test.hardware_path.iter().cloned().collect(),
+                state_dir,
+            });
+        }
+        cfg!(target_os = "linux").then(|| crate::hardware::HardwareConfig {
+            root: PathBuf::from("/"),
+            path: Vec::new(),
+            state_dir,
+        })
+    }
+
     /// HA 검사기가 읽는 sysfs·procfs의 뿌리. 시험 빌드(`ha-it`)는 `[test] health_root` 아래의 가짜 트리를 쓴다.
     pub fn checker_net(&self) -> NetFs {
         #[cfg(feature = "ha-it")]
@@ -1396,6 +1415,15 @@ pub struct TestSection {
     #[cfg(any(feature = "metrics-it", feature = "qemu-it"))]
     #[serde(default)]
     pub alert_tick_ms: Option<u64>,
+    /// 하드웨어 수집기(계획 82)가 `/sys`·`/dev` 대신 읽는 `{hardware_root}/sys`·`{hardware_root}/dev`(가짜 hwmon·EDAC·md·
+    /// `ipmi0` — `scripts/fakehw/`). 있으면 Linux가 아니어도 수집기를 띄운다.
+    #[cfg(feature = "metrics-it")]
+    #[serde(default)]
+    pub hardware_root: Option<PathBuf>,
+    /// 하드웨어 수집기가 `smartctl`·`ipmitool`을 `PATH`보다 먼저 찾는 디렉터리(가짜 명령 — `scripts/fakehw/bin`)
+    #[cfg(feature = "metrics-it")]
+    #[serde(default)]
+    pub hardware_path: Option<PathBuf>,
     /// VMware 이전 스케줄러의 틱(밀리초, 기본 15000, 계획 72). 실제 시험이 복사·회차를 빨리 본다.
     #[cfg(feature = "qemu-it")]
     #[serde(default)]

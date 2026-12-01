@@ -53,6 +53,7 @@ mod metrics_history;
 mod migration_disks;
 mod network_migrations;
 mod node_fence;
+mod node_hardware;
 mod numa;
 pub mod oidc;
 mod oidc_login;
@@ -255,6 +256,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             node_fence::delete_node_fence
         ))
         .routes(routes!(node_fence::test_node_fence))
+        // 노드 하드웨어(계획 82)
+        .routes(routes!(node_hardware::get_node_hardware))
         .routes(routes!(metrics::get_node_metrics))
         .routes(routes!(metrics::list_node_metrics))
         .routes(routes!(metrics::list_vm_metrics))

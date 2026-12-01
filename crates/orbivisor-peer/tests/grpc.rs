@@ -353,6 +353,7 @@ impl MetricsSource for FakeMetrics {
                 fs_used_mib: None,
                 fs_total_mib: None,
                 interfaces: Vec::new(),
+                temp_max_c: None,
             })
             .collect();
         MetricsReply {
@@ -2245,6 +2246,78 @@ async fn the_live_topology_is_read_from_another_node() {
     let none = target
         .peers
         .read_topology(nodes[0].id(), &nodes[0].addr, WAIT)
+        .await
+        .unwrap();
+    assert_eq!(none, None);
+}
+
+/// 정해 둔 값을 돌려주는 하드웨어 소스(계획 82)
+struct FakeHardware(orbivisor_types::hardware::HardwareLive);
+
+#[async_trait::async_trait]
+impl orbivisor_peer::HardwareSource for FakeHardware {
+    async fn live(&self) -> Result<orbivisor_types::hardware::HardwareLive, String> {
+        Ok(self.0.clone())
+    }
+}
+
+#[tokio::test]
+async fn the_live_hardware_is_read_from_another_node() {
+    use orbivisor_types::hardware::{
+        ComponentKind, HardwareLive, Health, Reading, SourceKind, SourceLive, SourceState,
+        SourceStatus, Unit,
+    };
+    let (ca, root, nodes) = start(1).await;
+    let live = HardwareLive {
+        at: 1_700_000_000,
+        sources: vec![SourceLive {
+            state: SourceState {
+                kind: SourceKind::Hwmon,
+                state: SourceStatus::Ok,
+                error: None,
+            },
+            read_at: Some(1_700_000_000),
+        }],
+        readings: vec![
+            Reading::new(
+                ComponentKind::Temperature,
+                "coretemp Package id 0",
+                SourceKind::Hwmon,
+            )
+            .health(Health::Warning, Some("above max".into()))
+            .value(91.0, Unit::Celsius),
+        ],
+        events: Vec::new(),
+    };
+    let source = Arc::new(FakeHardware(live.clone()));
+    let target = Node::start_serving(&ca, &root, move |s| s.with_hardware(source)).await;
+    nodes[0]
+        .cluster
+        .request(LeaderRequest::AddLearner {
+            id: target.id(),
+            addr: target.addr.clone(),
+            addrs: vec![],
+        })
+        .await
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !target.cluster.members().contains(nodes[0].id()) {
+        assert!(
+            Instant::now() < deadline,
+            "membership never reached the target"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let got = nodes[0]
+        .peers
+        .read_hardware(target.id(), &target.addr, WAIT)
+        .await
+        .unwrap();
+    assert_eq!(got, Some(live));
+    // 소스가 없는 노드(옛 노드·macOS·위트니스)는 None이다.
+    let none = target
+        .peers
+        .read_hardware(nodes[0].id(), &nodes[0].addr, WAIT)
         .await
         .unwrap();
     assert_eq!(none, None);

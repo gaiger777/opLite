@@ -1,0 +1,16 @@
+#!/bin/sh
+# 가짜 ipmitool(계획 82 실험실): `sdr elist`·`sel elist`에 시나리오의 data/sdr.txt·data/sel.txt를 내보낸다. LAN 인자
+# (-I lanplus -H … -U … -E)도 받는다. 부른 인자는 calls.log에 남긴다(비밀번호는 인자가 아니라 IPMI_PASSWORD 환경 변수다).
+root="$(cd "$(dirname "$0")/.." && pwd)"
+data="$root/data"
+echo "ipmitool $*" >> "$root/calls.log"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    sdr) cat "$data/sdr.txt"; exit 0 ;;
+    sel) cat "$data/sel.txt"; exit 0 ;;
+    chassis) echo "Chassis Power is on"; exit 0 ;;
+  esac
+  shift
+done
+echo "fake ipmitool: unknown command" >&2
+exit 1

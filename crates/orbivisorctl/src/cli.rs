@@ -550,6 +550,19 @@ enum NodeCmd {
     Disks {
         node: String,
     },
+    /// 노드의 하드웨어(계획 82): 전원 공급 장치·팬·온도·전압·메모리 ECC·디스크 SMART·RAID의 건강과 값
+    Hardware {
+        #[command(subcommand)]
+        cmd: NodeHardwareCmd,
+    },
+}
+
+/// `node hardware`
+#[derive(Subcommand)]
+enum NodeHardwareCmd {
+    /// 전체 단계, 원천(hwmon·EDAC·SMART·mdraid·IPMI)마다 상태, 전원 이중화, 메모리 오류 수, 마지막 하드웨어 이벤트와 부품
+    /// 표(나쁜 것 먼저 — 노드에 물은 값이 있으면 값까지)
+    Show { node: String },
 }
 
 /// `node fence`
@@ -6761,6 +6774,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             }
             NodeCmd::Checks { node } => node_part(&client, &node, "checks", json_out, out).await?,
             NodeCmd::Disks { node } => node_disks(&client, &node, json_out, out).await?,
+            NodeCmd::Hardware {
+                cmd: NodeHardwareCmd::Show { node },
+            } => crate::hardware::node_hardware_show(&client, &node, json_out, out).await?,
         },
         Cmd::Pool { cmd } => match cmd {
             PoolCmd::List(filter) => {

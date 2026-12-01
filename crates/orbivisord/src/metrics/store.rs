@@ -347,6 +347,7 @@ mod tests {
             fs_used_mib: None,
             fs_total_mib: None,
             interfaces: Vec::new(),
+            temp_max_c: None,
         }
     }
 

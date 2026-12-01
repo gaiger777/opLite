@@ -1,0 +1,1151 @@
+//! 노드 하드웨어 수집기(계획 82 §7.1·§7.2). [`TICK`]마다 원천의 차례가 된 것을 읽는다: hwmon 10초, mdraid 30초, EDAC
+//! 60초(파일 — 블로킹 스레드에서), in-band IPMI 센서 60초·이벤트 기록 5분, SMART 30분(바깥 명령 — 원천마다 작업 하나가
+//! 따로 돌아 회차를 막지 않는다). 부품마다 건강 단계를 정해 요약([`summarize`])을 만들고, 저장된 것과 다를 때만 노드 상태
+//! (`NodeStatus.hardware`)에 쓴다 — 메모리 오류 수만 바뀌면 많아야 1분에 한 번이다(Raft 쓰기 폭주 금지). 값(온도·RPM)은
+//! 메모리 캐시에만 두고 API·다른 노드가 [`LiveSource`](노드 사이 RPC `ReadHardware`)로 읽는다. CPU·보드 최고 온도는 지표
+//! 측정기가 5초 표본의 `temp_max_c`로 싣는다([`Shared::temp_max_c`]).
+//!
+//! 원천이 없으면(장치·모듈·명령 없음 — 실험실 VM, `smartctl`·`ipmitool`을 깔지 않은 호스트) 그 원천은 `unavailable`이고
+//! 로그를 남기지 않는다. 오류는 같은 이유를 회차마다 적지 않는다(바뀔 때만).
+
+mod command;
+mod ipmi;
+mod smart;
+mod sysfs;
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use orbivisor_cluster::Cluster;
+use orbivisor_types::hardware::{
+    Collected, ComponentKind, HardwareEvent, HardwareLive, HardwareStatus, Health, MAX_EVENTS,
+    MAX_REASON, MemoryErrors, Reading, Redundancy, SourceKind, SourceLive, SourceState,
+    SourceStatus, Unit, Write, clip, effective, summarize, write_decision,
+};
+use orbivisor_types::node::{HARDWARE_HEALTH, NodeSpec};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use crate::bootstrap;
+use command::CommandError;
+
+/// 회차 간격(hwmon을 읽는 간격)
+pub const TICK: Duration = Duration::from_secs(10);
+const MD_EVERY: Duration = Duration::from_secs(30);
+const EDAC_EVERY: Duration = Duration::from_secs(60);
+const IPMI_EVERY: Duration = Duration::from_secs(60);
+const SEL_EVERY: Duration = Duration::from_secs(300);
+const SMART_EVERY: Duration = Duration::from_secs(1800);
+/// 없는 명령을 다시 찾는 간격(설치하면 다시 시작하지 않아도 읽게)
+const SEARCH_EVERY: Duration = Duration::from_secs(300);
+/// 파일 원천 한 번을 기다리는 시간(멈춘 I2C 칩)
+const FILE_TIMEOUT: Duration = Duration::from_secs(5);
+/// `ipmitool` 한 번의 시한
+const IPMI_TIMEOUT: Duration = Duration::from_secs(30);
+/// `smartctl` 디스크 하나(와 장치 찾기)의 시한
+const SMART_TIMEOUT: Duration = Duration::from_secs(30);
+/// 메모리 오류 수만 바뀌었을 때 쓰는 최소 간격
+const MEMORY_WRITE_EVERY: Duration = Duration::from_secs(60);
+/// 정정 오류를 세는 창
+const CE_WINDOW: Duration = Duration::from_secs(3600);
+/// 기억한 SMART 기준 파일
+const BASELINE_FILE: &str = "smart.json";
+
+/// 수집기 설정
+#[derive(Debug, Clone)]
+pub struct HardwareConfig {
+    /// `/sys`·`/dev`의 뿌리(배포는 `/`, 시험 빌드는 `[test] hardware_root`)
+    pub root: PathBuf,
+    /// 명령을 `PATH`보다 먼저 찾는 디렉터리(시험 빌드의 `[test] hardware_path` — 가짜 `smartctl`·`ipmitool`)
+    pub path: Vec<PathBuf>,
+    /// 기억할 것(SMART 기준)을 두는 디렉터리(`{data_dir}/hardware`)
+    pub state_dir: PathBuf,
+}
+
+impl HardwareConfig {
+    fn sys(&self) -> PathBuf {
+        self.root.join("sys")
+    }
+
+    /// 호스트 안 IPMI 장치(`/dev/ipmi0`, 배포판에 따라 `/dev/ipmi/0`·`/dev/ipmidev/0`)가 있다.
+    fn has_ipmi_device(&self) -> bool {
+        ["dev/ipmi0", "dev/ipmi/0", "dev/ipmidev/0"]
+            .iter()
+            .any(|p| self.root.join(p).exists())
+    }
+}
+
+/// 수집기와 지표 측정기·API·노드 사이 RPC가 함께 보는 캐시
+#[derive(Debug, Default)]
+pub struct Shared {
+    live: Mutex<HardwareLive>,
+    temp_max_c: Mutex<Option<f64>>,
+}
+
+impl Shared {
+    /// CPU·보드 온도의 최댓값(마지막 hwmon 읽기, 읽지 못했으면 None)
+    pub fn temp_max_c(&self) -> Option<f64> {
+        *self.temp_max_c.lock().unwrap()
+    }
+}
+
+/// API와 노드 사이 RPC `ReadHardware`가 읽는 지금 값(캐시 — 새로 읽지 않는다)
+pub struct LiveSource(pub Arc<Shared>);
+
+#[async_trait]
+impl orbivisor_peer::HardwareSource for LiveSource {
+    async fn live(&self) -> Result<HardwareLive, String> {
+        let mut live = self.0.live.lock().unwrap().clone();
+        live.at = unix_now();
+        Ok(live)
+    }
+}
+
+/// 수집기 작업
+pub struct HardwareWatch {
+    shutdown: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+impl HardwareWatch {
+    pub fn spawn(cluster: Arc<Cluster>, config: HardwareConfig, shared: Arc<Shared>) -> Self {
+        let mut collector = Collector::new(cluster, config, shared);
+        let (shutdown, mut rx) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(TICK);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = &mut rx => return,
+                    _ = interval.tick() => {}
+                }
+                tokio::select! {
+                    _ = &mut rx => return,
+                    () = collector.round() => {}
+                }
+            }
+        });
+        Self { shutdown, task }
+    }
+
+    pub async fn shutdown(self) {
+        let _ = self.shutdown.send(());
+        let _ = self.task.await;
+    }
+}
+
+/// 바깥 명령: 처음 쓸 때 찾고, 없으면 [`SEARCH_EVERY`]마다 다시 찾는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Tool {
+    Unsearched,
+    Missing(Instant),
+    At(PathBuf),
+}
+
+impl Tool {
+    fn get(&mut self, name: &str, first: &[PathBuf]) -> Option<PathBuf> {
+        let search = match self {
+            Tool::Unsearched => true,
+            Tool::Missing(at) => at.elapsed() >= SEARCH_EVERY,
+            Tool::At(_) => false,
+        };
+        if search {
+            *self = match command::find(name, first) {
+                Some(bin) => Tool::At(bin),
+                None => Tool::Missing(Instant::now()),
+            };
+        }
+        match self {
+            Tool::At(bin) => Some(bin.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// 원천 하나의 마지막 결과
+#[derive(Debug, Clone)]
+struct Slot {
+    state: SourceState,
+    readings: Vec<Reading>,
+    read_at: Option<u64>,
+}
+
+impl Slot {
+    fn new(kind: SourceKind, state: SourceStatus, error: Option<String>) -> Self {
+        Self {
+            state: SourceState {
+                kind,
+                state,
+                error: error.map(|e| clip(e, MAX_REASON)),
+            },
+            readings: Vec::new(),
+            read_at: None,
+        }
+    }
+
+    fn ok(kind: SourceKind, readings: Vec<Reading>) -> Self {
+        Self {
+            readings,
+            read_at: Some(unix_now()),
+            ..Self::new(kind, SourceStatus::Ok, None)
+        }
+    }
+}
+
+/// 정정 오류 창의 점 하나
+struct CeMark {
+    at: Instant,
+    total: u64,
+    dimms: BTreeMap<String, u64>,
+}
+
+/// SMART 작업의 결과
+type SmartOutcome = Result<Vec<(String, smart::Read)>, CommandError>;
+
+/// IPMI 작업의 결과(센서, 이벤트 기록 — 차례가 아니었으면 None)
+type IpmiOutcome = Result<(ipmi::Sensors, Option<Vec<ipmi::SelEntry>>), CommandError>;
+
+struct Collector {
+    cluster: Arc<Cluster>,
+    config: HardwareConfig,
+    shared: Arc<Shared>,
+    slots: BTreeMap<SourceKind, Slot>,
+    /// 원천마다 다음 차례(없으면 곧바로)
+    due: BTreeMap<SourceKind, Instant>,
+    next_sel: Option<Instant>,
+    smartctl: Tool,
+    ipmitool: Tool,
+    smart_task: Option<JoinHandle<SmartOutcome>>,
+    ipmi_task: Option<JoinHandle<IpmiOutcome>>,
+    ce_window: VecDeque<CeMark>,
+    memory: Option<MemoryErrors>,
+    psu_redundancy: Option<Redundancy>,
+    sel_last: Option<u64>,
+    events: VecDeque<HardwareEvent>,
+    baselines: smart::Baselines,
+    last_write: Option<Instant>,
+    /// 원천마다 마지막으로 로그에 남긴 (상태, 오류)
+    logged: BTreeMap<SourceKind, (SourceStatus, Option<String>)>,
+}
+
+impl Collector {
+    fn new(cluster: Arc<Cluster>, config: HardwareConfig, shared: Arc<Shared>) -> Self {
+        let baselines = std::fs::read(config.state_dir.join(BASELINE_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Self {
+            cluster,
+            config,
+            shared,
+            slots: BTreeMap::new(),
+            due: BTreeMap::new(),
+            next_sel: None,
+            smartctl: Tool::Unsearched,
+            ipmitool: Tool::Unsearched,
+            smart_task: None,
+            ipmi_task: None,
+            ce_window: VecDeque::new(),
+            memory: None,
+            psu_redundancy: None,
+            sel_last: None,
+            events: VecDeque::new(),
+            baselines,
+            last_write: None,
+            logged: BTreeMap::new(),
+        }
+    }
+
+    /// `kind`의 차례면 다음 차례를 `every` 뒤로 잡고 참
+    fn take_turn(&mut self, kind: SourceKind, every: Duration) -> bool {
+        let now = Instant::now();
+        if self.due.get(&kind).is_some_and(|at| now < *at) {
+            return false;
+        }
+        self.due.insert(kind, now + every);
+        true
+    }
+
+    /// 한 회차
+    async fn round(&mut self) {
+        self.reap().await;
+        if self.take_turn(SourceKind::Hwmon, TICK) {
+            self.read_hwmon().await;
+        }
+        if self.take_turn(SourceKind::Mdraid, MD_EVERY) {
+            self.read_md().await;
+        }
+        if self.take_turn(SourceKind::Edac, EDAC_EVERY) {
+            self.read_edac().await;
+        }
+        if self.ipmi_task.is_none() && self.take_turn(SourceKind::Ipmi, IPMI_EVERY) {
+            self.start_ipmi();
+        }
+        if self.smart_task.is_none() && self.take_turn(SourceKind::Smart, SMART_EVERY) {
+            self.start_smart();
+        }
+        self.publish();
+        self.write().await;
+    }
+
+    fn set(&mut self, slot: Slot) {
+        let kind = slot.state.kind;
+        let now = (slot.state.state, slot.state.error.clone());
+        if self.logged.get(&kind) != Some(&now) {
+            let source = kind.as_str();
+            match (&now, self.logged.get(&kind)) {
+                ((SourceStatus::Error, Some(e)), _) => {
+                    tracing::warn!(source, error = %e, "cannot read the hardware");
+                }
+                ((SourceStatus::Ok, _), Some((SourceStatus::Error, _))) => {
+                    tracing::info!(source, "reading the hardware again");
+                }
+                _ => tracing::debug!(source, state = ?now.0, "hardware source"),
+            }
+            self.logged.insert(kind, now);
+        }
+        self.slots.insert(kind, slot);
+    }
+
+    /// 파일 원천을 블로킹 스레드에서 [`FILE_TIMEOUT`] 안에 읽는다.
+    async fn blocking<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(PathBuf) -> T + Send + 'static,
+    ) -> Option<T> {
+        let sys = self.config.sys();
+        match tokio::time::timeout(FILE_TIMEOUT, tokio::task::spawn_blocking(move || read(sys)))
+            .await
+        {
+            Ok(Ok(v)) => Some(v),
+            _ => None,
+        }
+    }
+
+    async fn read_hwmon(&mut self) {
+        let Some(hw) = self.blocking(|sys| sysfs::read_hwmon(&sys)).await else {
+            *self.shared.temp_max_c.lock().unwrap() = None;
+            self.set(Slot::new(
+                SourceKind::Hwmon,
+                SourceStatus::Error,
+                Some("reading hwmon timed out".into()),
+            ));
+            return;
+        };
+        *self.shared.temp_max_c.lock().unwrap() = hw.temp_max_c;
+        self.set(if hw.found {
+            Slot::ok(SourceKind::Hwmon, hw.readings)
+        } else {
+            Slot::new(SourceKind::Hwmon, SourceStatus::Unavailable, None)
+        });
+    }
+
+    async fn read_md(&mut self) {
+        let Some(arrays) = self.blocking(|sys| sysfs::read_md(&sys)).await else {
+            self.set(Slot::new(
+                SourceKind::Mdraid,
+                SourceStatus::Error,
+                Some("reading md arrays timed out".into()),
+            ));
+            return;
+        };
+        if arrays.is_empty() {
+            self.set(Slot::new(
+                SourceKind::Mdraid,
+                SourceStatus::Unavailable,
+                None,
+            ));
+            return;
+        }
+        let readings = arrays
+            .iter()
+            .map(|md| {
+                let (health, reason) = sysfs::md_health(md);
+                Reading::new(ComponentKind::Raid, md.name.clone(), SourceKind::Mdraid)
+                    .health(health, reason)
+            })
+            .collect();
+        self.set(Slot::ok(SourceKind::Mdraid, readings));
+    }
+
+    async fn read_edac(&mut self) {
+        let Some(edac) = self.blocking(|sys| sysfs::read_edac(&sys)).await else {
+            self.set(Slot::new(
+                SourceKind::Edac,
+                SourceStatus::Error,
+                Some("reading EDAC timed out".into()),
+            ));
+            return;
+        };
+        let Some(edac) = edac else {
+            self.memory = None;
+            self.set(Slot::new(SourceKind::Edac, SourceStatus::Unavailable, None));
+            return;
+        };
+        let now = Instant::now();
+        self.ce_window.push_back(CeMark {
+            at: now,
+            total: edac.ce_total,
+            dimms: edac.dimms.iter().map(|d| (d.id.clone(), d.ce)).collect(),
+        });
+        // 창의 첫 점은 한 시간 전에 가장 가까운(넘지 않는) 점이다.
+        while self.ce_window.len() > 1 && now.duration_since(self.ce_window[1].at) >= CE_WINDOW {
+            self.ce_window.pop_front();
+        }
+        let first = &self.ce_window[0];
+        self.memory = Some(MemoryErrors {
+            corrected_total: edac.ce_total,
+            uncorrected_total: edac.ue_total,
+            corrected_1h: edac.ce_total.saturating_sub(first.total),
+        });
+        let readings = edac
+            .dimms
+            .iter()
+            .map(|d| {
+                let was = first.dimms.get(&d.id).copied().unwrap_or(d.ce);
+                let (health, reason) = sysfs::dimm_health(d.ue, d.ce.saturating_sub(was));
+                Reading::new(ComponentKind::Memory, d.id.clone(), SourceKind::Edac)
+                    .health(health, reason)
+            })
+            .collect();
+        self.set(Slot::ok(SourceKind::Edac, readings));
+    }
+
+    fn start_ipmi(&mut self) {
+        if !self.config.has_ipmi_device() {
+            self.psu_redundancy = None;
+            self.set(Slot::new(SourceKind::Ipmi, SourceStatus::Unavailable, None));
+            return;
+        }
+        let Some(bin) = self.ipmitool.get("ipmitool", &self.config.path) else {
+            self.psu_redundancy = None;
+            self.set(Slot::new(
+                SourceKind::Ipmi,
+                SourceStatus::Unavailable,
+                Some("ipmitool not found: install ipmitool".into()),
+            ));
+            return;
+        };
+        let now = Instant::now();
+        let sel = self.next_sel.is_none_or(|at| now >= at);
+        if sel {
+            self.next_sel = Some(now + SEL_EVERY);
+        }
+        self.ipmi_task = Some(tokio::spawn(async move {
+            let out = command::run(&bin, &ipmi::sdr_args(), &[], IPMI_TIMEOUT).await?;
+            if out.code != Some(0) {
+                return Err(CommandError::Failed(format!(
+                    "ipmitool sdr failed (exit {})",
+                    out.code.unwrap_or(-1)
+                )));
+            }
+            let sensors = ipmi::parse_sdr(&out.stdout, SourceKind::Ipmi);
+            // 이벤트 기록을 읽지 못해도 센서는 쓴다.
+            let entries = if sel {
+                match command::run(&bin, &ipmi::sel_args(), &[], IPMI_TIMEOUT).await {
+                    Ok(out) if out.code == Some(0) => Some(ipmi::parse_sel(&out.stdout)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            Ok((sensors, entries))
+        }));
+    }
+
+    fn start_smart(&mut self) {
+        let Some(bin) = self.smartctl.get("smartctl", &self.config.path) else {
+            self.set(Slot::new(
+                SourceKind::Smart,
+                SourceStatus::Unavailable,
+                Some("smartctl not found: install smartmontools".into()),
+            ));
+            return;
+        };
+        self.smart_task = Some(tokio::spawn(async move {
+            let out = command::run(&bin, &smart::scan_args(), &[], SMART_TIMEOUT).await?;
+            let devices = smart::parse_scan(&out.stdout).map_err(CommandError::Failed)?;
+            let mut reads = Vec::new();
+            // 한 번에 디스크 하나
+            for device in devices {
+                let read = match command::run(&bin, &device.args(), &[], SMART_TIMEOUT).await {
+                    Ok(out) => smart::parse_disk(&out.stdout, out.code),
+                    Err(CommandError::Failed(e)) => smart::Read::Unsupported(e),
+                    Err(CommandError::NotFound) => return Err(CommandError::NotFound),
+                };
+                reads.push((device.id(), read));
+            }
+            Ok(reads)
+        }));
+    }
+
+    /// 끝난 명령 작업의 결과를 받는다.
+    async fn reap(&mut self) {
+        if self.ipmi_task.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(task) = self.ipmi_task.take()
+        {
+            let outcome = task
+                .await
+                .unwrap_or_else(|e| Err(CommandError::Failed(format!("ipmitool task: {e}"))));
+            self.take_ipmi(outcome);
+        }
+        if self
+            .smart_task
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished)
+            && let Some(task) = self.smart_task.take()
+        {
+            let outcome = task
+                .await
+                .unwrap_or_else(|e| Err(CommandError::Failed(format!("smartctl task: {e}"))));
+            self.take_smart(outcome);
+        }
+    }
+
+    fn take_ipmi(&mut self, outcome: IpmiOutcome) {
+        match outcome {
+            Ok((sensors, entries)) => {
+                self.psu_redundancy = sensors.psu_redundancy;
+                if let Some(entries) = entries {
+                    let (last, fresh) = ipmi::new_entries(&entries, self.sel_last);
+                    self.sel_last = last;
+                    for e in fresh.into_iter().filter(|e| e.level >= Health::Warning) {
+                        self.events.push_front(HardwareEvent {
+                            at: unix_now(),
+                            level: e.level,
+                            source: SourceKind::Ipmi,
+                            text: clip(e.text, MAX_REASON),
+                        });
+                    }
+                    self.events.truncate(MAX_EVENTS);
+                }
+                self.set(Slot::ok(SourceKind::Ipmi, sensors.readings));
+            }
+            Err(CommandError::NotFound) => {
+                self.ipmitool = Tool::Missing(Instant::now());
+                self.psu_redundancy = None;
+                self.set(Slot::new(
+                    SourceKind::Ipmi,
+                    SourceStatus::Unavailable,
+                    Some("ipmitool not found: install ipmitool".into()),
+                ));
+            }
+            Err(CommandError::Failed(e)) => {
+                self.psu_redundancy = None;
+                self.set(Slot::new(SourceKind::Ipmi, SourceStatus::Error, Some(e)));
+            }
+        }
+    }
+
+    fn take_smart(&mut self, outcome: SmartOutcome) {
+        let reads = match outcome {
+            Ok(reads) => reads,
+            Err(CommandError::NotFound) => {
+                self.smartctl = Tool::Missing(Instant::now());
+                self.set(Slot::new(
+                    SourceKind::Smart,
+                    SourceStatus::Unavailable,
+                    Some("smartctl not found: install smartmontools".into()),
+                ));
+                return;
+            }
+            Err(CommandError::Failed(e)) => {
+                self.set(Slot::new(SourceKind::Smart, SourceStatus::Error, Some(e)));
+                return;
+            }
+        };
+        if reads.is_empty() {
+            self.set(Slot::new(
+                SourceKind::Smart,
+                SourceStatus::Unavailable,
+                None,
+            ));
+            return;
+        }
+        let previous: BTreeMap<String, Reading> = self
+            .slots
+            .get(&SourceKind::Smart)
+            .map(|s| {
+                s.readings
+                    .iter()
+                    .map(|r| (r.id.clone(), r.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut remembered = false;
+        let readings = reads
+            .into_iter()
+            .map(|(id, read)| match read {
+                smart::Read::Standby => previous.get(&id).cloned().unwrap_or_else(|| {
+                    Reading::new(ComponentKind::Disk, id, SourceKind::Smart)
+                        .health(Health::Unknown, Some("in standby, not read yet".into()))
+                }),
+                smart::Read::Unsupported(why) => {
+                    Reading::new(ComponentKind::Disk, id, SourceKind::Smart)
+                        .health(Health::Unknown, Some(why))
+                }
+                smart::Read::Detail(detail) => {
+                    let base = *self.baselines.entry(id.clone()).or_insert_with(|| {
+                        remembered = true;
+                        smart::Baseline::of(&detail)
+                    });
+                    let (health, reason) = smart::judge(&detail, &base);
+                    let mut r = Reading::new(ComponentKind::Disk, id, SourceKind::Smart)
+                        .health(health, reason);
+                    if let Some(t) = detail.temperature_c {
+                        r = r.value(t, Unit::Celsius);
+                    }
+                    r.smart = Some(detail);
+                    r
+                }
+            })
+            .collect();
+        if remembered {
+            self.save_baselines();
+        }
+        self.set(Slot::ok(SourceKind::Smart, readings));
+    }
+
+    fn save_baselines(&self) {
+        let dir = &self.config.state_dir;
+        let write = || -> std::io::Result<()> {
+            std::fs::create_dir_all(dir)?;
+            let tmp = dir.join(format!("{BASELINE_FILE}.tmp"));
+            std::fs::write(&tmp, serde_json::to_vec_pretty(&self.baselines)?)?;
+            std::fs::rename(tmp, dir.join(BASELINE_FILE))
+        };
+        if let Err(e) = write() {
+            tracing::warn!(error = %e, "cannot remember the SMART baselines");
+        }
+    }
+
+    /// 지금 값 캐시를 고친다.
+    fn publish(&self) {
+        let ignore = self.ignore();
+        let mut readings: Vec<Reading> = self
+            .slots
+            .values()
+            .flat_map(|s| s.readings.iter())
+            .map(|r| {
+                let (health, reason) = effective(r, &ignore);
+                Reading {
+                    health,
+                    reason,
+                    ..r.clone()
+                }
+            })
+            .collect();
+        readings.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.id.cmp(&b.id)));
+        *self.shared.live.lock().unwrap() = HardwareLive {
+            at: unix_now(),
+            sources: self
+                .slots
+                .values()
+                .map(|s| SourceLive {
+                    state: s.state.clone(),
+                    read_at: s.read_at,
+                })
+                .collect(),
+            readings,
+            events: self.events.iter().cloned().collect(),
+        };
+    }
+
+    /// 무시할 부품 id(82-5의 `NodeHardware.ignore`)
+    fn ignore(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn summary(&self) -> HardwareStatus {
+        let readings: Vec<Reading> = self
+            .slots
+            .values()
+            .flat_map(|s| s.readings.iter().cloned())
+            .collect();
+        let ignore = self.ignore();
+        summarize(Collected {
+            sources: self.slots.values().map(|s| s.state.clone()).collect(),
+            readings: &readings,
+            ignore: &ignore,
+            psu_redundancy: self.psu_redundancy,
+            memory: self.memory,
+            bmc: None,
+            last_event: self.events.front().cloned(),
+        })
+    }
+
+    /// 요약이 바뀌었으면 노드 상태에 쓴다(모든 노드가 `hardware-health`를 알 때만).
+    async fn write(&mut self) {
+        let me = self.cluster.id().0;
+        let stored = match self.cluster.get::<NodeSpec>(me) {
+            Ok(Some(node)) => node.status.hardware,
+            _ => return,
+        };
+        if !ready(&self.cluster, me) {
+            return;
+        }
+        let summary = self.summary();
+        let memory_due = self
+            .last_write
+            .is_none_or(|at| at.elapsed() >= MEMORY_WRITE_EVERY);
+        if write_decision(stored.as_ref(), &summary, memory_due) != Write::Now {
+            return;
+        }
+        let written = bootstrap::update_node_status(&self.cluster, |status| {
+            if status.hardware.as_ref() == Some(&summary) {
+                return false;
+            }
+            status.hardware = Some(summary.clone());
+            true
+        })
+        .await;
+        match written {
+            Ok(()) => self.last_write = Some(Instant::now()),
+            Err(e) => tracing::warn!(
+                error = format!("{e:#}"),
+                "cannot record the hardware status"
+            ),
+        }
+    }
+}
+
+/// 이 노드 말고 `hardware-health`를 모르는 노드가 없다.
+fn ready(cluster: &Cluster, me: uuid::Uuid) -> bool {
+    match orbivisor_api::cluster::missing_feature(cluster, HARDWARE_HEALTH) {
+        Ok(old) => {
+            let my_name = cluster
+                .get::<NodeSpec>(me)
+                .ok()
+                .flatten()
+                .map(|n| n.name)
+                .unwrap_or_default();
+            old.iter().all(|n| *n == my_name)
+        }
+        Err(_) => false,
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    use orbivisor_cluster::types::NodeId;
+    use orbivisor_types::hardware::Redundancy;
+    use orbivisor_types::node::Node;
+    use orbivisor_types::resource::Resource;
+
+    use super::*;
+    use crate::bootstrap::tests::single_node;
+
+    fn write(root: &Path, rel: &str, value: &str) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, value).unwrap();
+    }
+
+    fn script(path: &Path, body: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    struct Setup {
+        _dir: tempfile::TempDir,
+        root: PathBuf,
+        cluster: Arc<Cluster>,
+        node: uuid::Uuid,
+        collector: Collector,
+    }
+
+    /// 한 노드 클러스터(이 노드는 `features`를 알림)와 빈 가짜 뿌리. 명령 디렉터리 `root/bin`을 먼저 찾는다.
+    async fn setup(features: &[&str]) -> Setup {
+        let dir = tempfile::tempdir().unwrap();
+        let (cluster, NodeId(node)) = single_node(&dir.path().join("cluster")).await;
+        let cluster = Arc::new(cluster);
+        let mut me: Node = Resource::new(
+            "n1",
+            NodeSpec {
+                sdn: None,
+                host_resources: None,
+                address: "h:8006".into(),
+                maintenance: false,
+                witness: false,
+                roles: None,
+            },
+        );
+        me.id = node;
+        me.status.features = features.iter().map(|f| f.to_string()).collect();
+        cluster.create(&me).await.unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(root.join("sys")).unwrap();
+        let config = HardwareConfig {
+            root: root.clone(),
+            path: vec![root.join("bin")],
+            state_dir: dir.path().join("state"),
+        };
+        let collector = Collector::new(cluster.clone(), config, Arc::new(Shared::default()));
+        Setup {
+            _dir: dir,
+            root,
+            cluster,
+            node,
+            collector,
+        }
+    }
+
+    impl Setup {
+        /// 모든 원천을 지금 다시 읽고 명령 작업이 끝날 때까지 기다린 뒤 한 회차 더(결과를 받아 쓴다).
+        async fn settle(&mut self) {
+            let c = &mut self.collector;
+            c.due.clear();
+            c.round().await;
+            while c.ipmi_task.as_ref().is_some_and(|t| !t.is_finished())
+                || c.smart_task.as_ref().is_some_and(|t| !t.is_finished())
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            c.round().await;
+        }
+
+        fn stored(&self) -> (u64, Option<HardwareStatus>) {
+            let me = self.cluster.get::<NodeSpec>(self.node).unwrap().unwrap();
+            (me.revision, me.status.hardware)
+        }
+
+        /// 가짜 hwmon(코어 온도·팬 둘)·EDAC·md·IPMI 장치와 가짜 `ipmitool`·`smartctl`
+        fn full_host(&self) {
+            let r = &self.root;
+            write(r, "sys/class/hwmon/hwmon0/name", "coretemp\n");
+            write(r, "sys/class/hwmon/hwmon0/temp1_label", "Package id 0\n");
+            write(r, "sys/class/hwmon/hwmon0/temp1_input", "45000\n");
+            write(r, "sys/class/hwmon/hwmon0/temp1_crit", "100000\n");
+            write(r, "sys/class/hwmon/hwmon1/name", "nct6775\n");
+            write(r, "sys/class/hwmon/hwmon1/fan1_input", "1500\n");
+            write(r, "sys/class/hwmon/hwmon1/fan2_input", "1400\n");
+            write(r, "sys/devices/system/edac/mc/mc0/ce_count", "0\n");
+            write(r, "sys/devices/system/edac/mc/mc0/ue_count", "0\n");
+            write(
+                r,
+                "sys/devices/system/edac/mc/mc0/dimm0/dimm_label",
+                "DIMM_A1\n",
+            );
+            write(
+                r,
+                "sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count",
+                "0\n",
+            );
+            write(
+                r,
+                "sys/devices/system/edac/mc/mc0/dimm0/dimm_ue_count",
+                "0\n",
+            );
+            write(r, "sys/block/md0/md/array_state", "clean\n");
+            write(r, "sys/block/md0/md/degraded", "0\n");
+            write(r, "sys/block/md0/md/raid_disks", "2\n");
+            write(r, "dev/ipmi0", "");
+            write(
+                r,
+                "data/sdr.txt",
+                "PS1 Status | 63h | ok | 10.1 | Presence detected\n\
+                 PS2 Status | 64h | ok | 10.2 | Presence detected\n\
+                 PS Redundancy | 77h | ok | 7.1 | Fully Redundant\n",
+            );
+            write(
+                r,
+                "data/sel.txt",
+                "   1 | 05/20/2025 | 10:00:01 | Power Supply PS2 | Failure detected | Asserted\n",
+            );
+            write(
+                r,
+                "data/scan.json",
+                r#"{"devices":[{"name":"/dev/sda","type":"sat"}]}"#,
+            );
+            write(
+                r,
+                "data/sda.json",
+                r#"{"smart_status":{"passed":true},"device":{"protocol":"ATA"},"temperature":{"current":30},
+                "ata_smart_attributes":{"table":[{"id":5,"raw":{"value":0}}]}}"#,
+            );
+            let data = r.join("data");
+            script(
+                &r.join("bin/ipmitool"),
+                &format!(
+                    "#!/bin/sh\ncase \"$1\" in sdr) cat {d}/sdr.txt;; sel) cat {d}/sel.txt;; esac\n",
+                    d = data.display()
+                ),
+            );
+            script(
+                &r.join("bin/smartctl"),
+                &format!(
+                    "#!/bin/sh\nfor a; do last=$a; done\nif [ \"$1\" = --scan-open ]; then cat {d}/scan.json; else cat {d}/$(basename $last).json; fi\n",
+                    d = data.display()
+                ),
+            );
+        }
+    }
+
+    /// 가짜 하드웨어를 모두 읽어 요약을 쓴다. 값만 바뀌면 다시 쓰지 않고, 단계가 바뀌면 곧바로, 메모리 오류 수만 바뀌면
+    /// 1분이 지나야 쓴다.
+    #[tokio::test]
+    async fn writes_the_summary_only_when_it_changes() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        s.full_host();
+        s.settle().await;
+        let (rev, hw) = s.stored();
+        let hw = hw.expect("written");
+        assert_eq!(hw.overall, Health::Ok, "{hw:?}");
+        let kinds: Vec<(SourceKind, SourceStatus)> =
+            hw.sources.iter().map(|s| (s.kind, s.state)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (SourceKind::Hwmon, SourceStatus::Ok),
+                (SourceKind::Edac, SourceStatus::Ok),
+                (SourceKind::Smart, SourceStatus::Ok),
+                (SourceKind::Mdraid, SourceStatus::Ok),
+                (SourceKind::Ipmi, SourceStatus::Ok),
+            ]
+        );
+        assert_eq!(hw.psu_redundancy, Some(Redundancy::Ok));
+        assert_eq!(hw.components.len(), 8, "{:?}", hw.components);
+        // 처음 읽은 이벤트 기록의 지난 항목은 알리지 않는다.
+        assert_eq!(hw.last_event, None);
+        assert_eq!(s.collector.shared.temp_max_c(), Some(45.0));
+        let live = LiveSource(s.collector.shared.clone());
+        let live = orbivisor_peer::HardwareSource::live(&live).await.unwrap();
+        let disk = live.readings.iter().find(|r| r.id == "sda").unwrap();
+        assert_eq!(disk.value, Some(30.0));
+        assert!(disk.smart.is_some());
+
+        // 온도 값만 바뀜 — 쓰지 않는다.
+        write(&s.root, "sys/class/hwmon/hwmon0/temp1_input", "60000\n");
+        s.settle().await;
+        assert_eq!(s.stored().0, rev);
+        assert_eq!(s.collector.shared.temp_max_c(), Some(60.0));
+
+        // 정정 오류만 늘어남 — 1분 안이라 나중에, 1분이 지나면 쓴다. DIMM은 주의가 되므로 단계 변화로 곧바로 쓴다 —
+        // 오류 수만 바뀌는 것을 보려고 DIMM 수는 그대로 둔다.
+        write(&s.root, "sys/devices/system/edac/mc/mc0/ce_count", "5\n");
+        s.settle().await;
+        assert_eq!(s.stored().0, rev, "only the error count changed");
+        s.collector.last_write = Some(Instant::now() - MEMORY_WRITE_EVERY);
+        s.settle().await;
+        let (rev2, hw) = s.stored();
+        assert!(rev2 > rev);
+        assert_eq!(hw.unwrap().memory.unwrap().corrected_1h, 5);
+
+        // PSU2 고장·이중화 상실·팬 알람 — 곧바로 쓴다.
+        write(
+            &s.root,
+            "data/sdr.txt",
+            "PS1 Status | 63h | ok | 10.1 | Presence detected\n\
+             PS2 Status | 64h | ok | 10.2 | Presence detected, Power Supply AC lost\n\
+             PS Redundancy | 77h | ok | 7.1 | Redundancy Lost\n",
+        );
+        write(&s.root, "sys/class/hwmon/hwmon1/fan2_alarm", "1\n");
+        write(
+            &s.root,
+            "data/sel.txt",
+            "   1 | 05/20/2025 | 10:00:01 | Power Supply PS2 | Failure detected | Asserted\n   2 | 05/20/2025 | 10:05:01 | Power Supply PS2 | Power Supply AC lost | Asserted\n",
+        );
+        s.collector.next_sel = None;
+        s.settle().await;
+        let (rev3, hw) = s.stored();
+        assert!(rev3 > rev2);
+        let hw = hw.unwrap();
+        assert_eq!(hw.overall, Health::Critical);
+        assert_eq!(hw.psu_redundancy, Some(Redundancy::Lost));
+        let bad: Vec<&str> = hw
+            .components
+            .iter()
+            .filter(|c| c.health == Health::Critical)
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(bad, ["PS2 Status", "nct6775 fan2"]);
+        let event = hw.last_event.unwrap();
+        assert_eq!(event.level, Health::Critical);
+        assert!(event.text.contains("AC lost"), "{}", event.text);
+
+        // 같은 상태로 다시 읽음 — 쓰지 않는다.
+        s.settle().await;
+        assert_eq!(s.stored().0, rev3);
+    }
+
+    /// 원천이 하나도 없는 노드(실험실 VM·명령 없음): 모두 "없음"(오류 아님), 전체는 모름. SMART 기준은 처음 본 값이다.
+    #[tokio::test]
+    async fn a_bare_host_has_no_sources_and_no_errors() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        s.collector.config.path = Vec::new();
+        s.collector.smartctl = Tool::Missing(Instant::now());
+        s.settle().await;
+        let hw = s.stored().1.unwrap();
+        assert_eq!(hw.overall, Health::Unknown);
+        assert!(hw.components.is_empty());
+        assert!(
+            hw.sources
+                .iter()
+                .all(|s| s.state == SourceStatus::Unavailable),
+            "{:?}",
+            hw.sources
+        );
+        assert_eq!(s.collector.shared.temp_max_c(), None);
+    }
+
+    /// 옛 노드가 남은 클러스터에는 쓰지 않는다.
+    #[tokio::test]
+    async fn nothing_is_written_until_every_node_knows_hardware_health() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        let mut old: Node = Resource::new(
+            "old",
+            NodeSpec {
+                sdn: None,
+                host_resources: None,
+                address: "o:8006".into(),
+                maintenance: false,
+                witness: false,
+                roles: None,
+            },
+        );
+        old.id = uuid::Uuid::now_v7();
+        s.cluster.create(&old).await.unwrap();
+        s.full_host();
+        s.settle().await;
+        assert_eq!(s.stored().1, None);
+        // 지금 값은 그래도 읽는다.
+        assert!(!s.collector.shared.live.lock().unwrap().readings.is_empty());
+    }
+
+    /// 재할당 섹터는 처음 본 값이 기준이고(파일에 기억), 늘어나면 주의다.
+    #[tokio::test]
+    async fn smart_sectors_warn_when_they_grow_past_the_remembered_value() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        s.full_host();
+        write(
+            &s.root,
+            "data/sda.json",
+            r#"{"smart_status":{"passed":true},"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":3}}]}}"#,
+        );
+        s.settle().await;
+        let disk = |s: &Setup| {
+            s.stored()
+                .1
+                .unwrap()
+                .components
+                .into_iter()
+                .find(|c| c.id == "sda")
+                .unwrap()
+        };
+        assert_eq!(disk(&s).health, Health::Ok);
+        write(
+            &s.root,
+            "data/sda.json",
+            r#"{"smart_status":{"passed":true},"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":7}}]}}"#,
+        );
+        // 다시 시작한 수집기도 기준을 안다.
+        s.collector = Collector::new(
+            s.cluster.clone(),
+            s.collector.config.clone(),
+            s.collector.shared.clone(),
+        );
+        s.settle().await;
+        let d = disk(&s);
+        assert_eq!(d.health, Health::Warning);
+        assert_eq!(d.reason.as_deref(), Some("reallocated sectors 3 → 7"));
+    }
+
+    /// 실험실 시나리오(`scripts/fakehw/switch.sh`)마다 부품과 단계가 맞다(정상에서 그 시나리오로 바꾼 뒤).
+    #[tokio::test]
+    async fn lab_scenarios_turn_into_the_expected_parts() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        let switch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fakehw/switch.sh");
+        let root = s.root.clone();
+        let to = |name: &str| {
+            let out = std::process::Command::new("bash")
+                .arg(&switch)
+                .arg(name)
+                .arg(&root)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        to("ok");
+        s.settle().await;
+        let hw = s.stored().1.unwrap();
+        assert_eq!(hw.overall, Health::Ok, "{hw:#?}");
+        assert!(
+            hw.sources.iter().all(|s| s.state == SourceStatus::Ok),
+            "{:?}",
+            hw.sources
+        );
+        assert_eq!(hw.psu_redundancy, Some(Redundancy::Ok));
+        assert_eq!(s.collector.shared.temp_max_c(), Some(47.0));
+        // 꽂히지 않은 팬 헤더(fan4 = 0, 최솟값 없음)는 부품이 아니다.
+        assert!(!hw.components.iter().any(|c| c.id == "nct6775 fan4"));
+
+        for (scenario, part, health) in [
+            ("fan-fail", "nct6775 fan2", Health::Critical),
+            ("hot", "coretemp Package id 0", Health::Critical),
+            ("ecc", "DIMM_B1", Health::Warning),
+            ("md-degraded", "md0", Health::Warning),
+            ("smart-fail", "sda", Health::Critical),
+            ("nvme-wear", "nvme0", Health::Ok),
+            ("psu-fail", "PS2 Status", Health::Critical),
+        ] {
+            to("ok");
+            s.settle().await;
+            to(scenario);
+            s.collector.next_sel = None;
+            s.settle().await;
+            let hw = s.stored().1.unwrap();
+            let c = hw
+                .components
+                .iter()
+                .find(|c| c.id == part)
+                .unwrap_or_else(|| panic!("{scenario}: {hw:#?}"));
+            assert_eq!(c.health, health, "{scenario}: {c:?}");
+            let worst: Vec<&str> = hw
+                .components
+                .iter()
+                .filter(|c| c.health > Health::Ok)
+                .map(|c| c.id.as_str())
+                .collect();
+            if health > Health::Ok {
+                assert_eq!(worst, [part], "{scenario}");
+            } else {
+                assert!(worst.is_empty(), "{scenario}: {worst:?}");
+            }
+            match scenario {
+                "nvme-wear" => assert_eq!(c.wear_percent, Some(93)),
+                "psu-fail" => {
+                    assert_eq!(hw.psu_redundancy, Some(Redundancy::Lost));
+                    assert_eq!(hw.last_event.as_ref().unwrap().level, Health::Critical);
+                }
+                "smart-fail" => {
+                    assert_eq!(c.reason.as_deref(), Some("SMART overall-health FAILED"))
+                }
+                _ => {}
+            }
+        }
+        let calls = std::fs::read_to_string(s.root.join("calls.log")).unwrap();
+        assert!(calls.contains("ipmitool sdr elist"), "{calls}");
+        assert!(
+            calls.contains("smartctl --json=c -a -n standby -d sat /dev/sda"),
+            "{calls}"
+        );
+    }
+}

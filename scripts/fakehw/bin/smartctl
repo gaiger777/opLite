@@ -1,0 +1,20 @@
+#!/bin/sh
+# 가짜 smartctl(계획 82 실험실): 시나리오의 data/scan.json과 data/<장치 이름>.json을 내보낸다. switch.sh가 이 파일을
+# <뿌리>/bin에 깔고, orbivisord는 [test] hardware_path = "<뿌리>/bin"으로 PATH보다 먼저 찾는다.
+root="$(cd "$(dirname "$0")/.." && pwd)"
+data="$root/data"
+echo "smartctl $*" >> "$root/calls.log"
+if [ "$1" = "--scan-open" ]; then
+  cat "$data/scan.json"
+  exit 0
+fi
+for a; do last=$a; done
+file="$data/$(basename "$last").json"
+if [ -f "$file" ]; then
+  cat "$file"
+  # SMART 판정 실패면 비트 3(8)을 세운다(실제 smartctl처럼 — 수집기는 JSON을 읽는다).
+  if grep -q '"passed":false' "$file"; then exit 8; fi
+  exit 0
+fi
+echo '{"smartctl":{"messages":[{"string":"Smartctl open device: '"$last"' failed: No such device","severity":"error"}],"exit_status":2}}'
+exit 2

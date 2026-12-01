@@ -16,6 +16,7 @@ mod dr;
 mod fake_api;
 mod file_restore;
 mod firmware;
+mod hardware;
 mod history;
 mod lb;
 mod media;

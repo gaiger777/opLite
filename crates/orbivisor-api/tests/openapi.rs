@@ -33,6 +33,7 @@ async fn openapi_document_is_served_without_login() {
         "/nodes/{key}/drain",
         "/nodes/{key}/fence",
         "/nodes/{key}/fence-test",
+        "/nodes/{key}/hardware",
         "/nodes/{key}/metrics",
         "/nodes/{key}/disks",
         "/ceph",
