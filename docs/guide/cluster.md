@@ -1474,6 +1474,8 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 - **한 번만.** 깐 뒤 설정 표지 `status.alerts.defaults_installed`(용량 규칙은 `capacity_defaults_installed`)를 쓰고, 그 뒤로는 깔지 않는다 —
   **지운 기본 규칙은 다시 생기지 않는다**.
   같은 이름의 규칙이 이미 있으면 그대로 둔다. 기본 규칙은 라벨 `orbivisor.io/default`로 알아보고, 보통 규칙처럼 바꾸고 끄고 지운다.
+- **꺼진 노드도 센다.** "모든 노드가 안다"는 꺼진(오프라인) 노드까지 본다. 다시 올리지 않을 죽은 옛 노드가 클러스터에 남아 있으면 기본 규칙(용량 규칙 포함)이
+  깔리지 않으므로 그런 노드는 클러스터에서 뺀다(`orbivisorctl cluster remove-node`, 웹 "클러스터에서 빼기" — 빼면 그때 깔린다).
 - **대상 붙이기.** 화면에만 울리는 기본 규칙을 알림으로 보내려면 한 번에 붙인다:
 
 ```bash

@@ -69,6 +69,7 @@ export function statusTone(
     case "beyond_horizon":
       return "success";
     case "insufficient_data":
+    case "no_baseline":
       return "neutral";
   }
 }
@@ -112,6 +113,8 @@ export function fullText(
       return t("capacityPlan.text.alreadyFull");
     case "beyond_horizon":
       return t("capacityPlan.text.beyond", { count: trend.horizon_days });
+    case "no_baseline":
+      return t("capacityPlan.text.noBaseline");
     case "ok":
     case "low_confidence": {
       if (trend.full_at == null) return t("capacityPlan.text.noGrowth");

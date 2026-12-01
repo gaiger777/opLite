@@ -6,6 +6,7 @@ import {
   newStep,
   projection,
   slopeText,
+  statusKey,
   statusTone,
   stepBody,
   stepError,
@@ -40,6 +41,14 @@ it("says in plain words when a resource fills up or why it does not say", () => 
   expect(
     fullText(t, { ...CPU_FLAT, status: "beyond_horizon", horizon_days: 84 }, GENERATED_AT, "en"),
   ).toBe("Not full within 84 days");
+  // 쓸 수 있는 몫이 0(리뷰 1 — 서버 `no_baseline`)
+  const noBaseline = { ...CPU_FLAT, status: "no_baseline" as const, capacity: 0 };
+  expect(fullText(t, noBaseline, GENERATED_AT, "en")).toBe(
+    "No baseline — nothing of this resource is available, so no forecast",
+  );
+  expect(fullText(i18n.getFixedT("ko"), noBaseline, GENERATED_AT, "ko")).toBe(
+    "기준 없음 — 이 자원에 쓸 수 있는 몫이 0이라 예측하지 않습니다",
+  );
   expect(fullText(i18n.getFixedT("ko"), MEMORY_FILLS, GENERATED_AT, "ko")).toMatch(
     /^가득: 약 20일 뒤 · 12월 21일/,
   );
@@ -62,6 +71,10 @@ it("colours a fill within 30 days as danger and no growth as fine", () => {
   expect(statusTone(VCPUS_LOW, GENERATED_AT)).toBe("warning");
   expect(statusTone(CPU_FLAT, GENERATED_AT)).toBe("success");
   expect(statusTone(insufficient(1), GENERATED_AT)).toBe("neutral");
+  expect(statusTone({ ...CPU_FLAT, status: "no_baseline" }, GENERATED_AT)).toBe("neutral");
+  expect(statusKey({ ...CPU_FLAT, status: "no_baseline" }, GENERATED_AT)).toBe(
+    "capacityPlan.status.no_baseline",
+  );
 });
 
 it("projects the fitted line with an 80% band that widens into the future", () => {

@@ -4,8 +4,9 @@ import { http, HttpResponse } from "msw";
 
 import { ForecastWidget } from "@/capacity/ForecastWidget";
 import { DrainPreview, NodeFailurePanel } from "@/capacity/NodePanels";
+import { FailureResult, ReadinessBand } from "@/capacity/parts";
 import { expectNoAxeViolations } from "@/test/axe";
-import { forecast, REPORT } from "@/test/capacity";
+import { forecast, READINESS, REPORT } from "@/test/capacity";
 import { NODE } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -175,4 +176,56 @@ it("offers to try a drain preview again after a timeout (review 1 M2)", async ()
   fail = false;
   await user.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("No running VMs to move.")).toBeVisible();
+});
+
+it("counts VMs the caller cannot see without naming them (review 1)", async () => {
+  mockLists({ node: [NODE, NODE_B] });
+  const readiness = {
+    ...READINESS,
+    nodes: READINESS.nodes.map((n) => (n.node === "n2" ? { ...n, hidden_vms: 2 } : n)),
+  };
+  server.use(
+    http.get(apiUrl("/ha/readiness"), () => HttpResponse.json({ ...REPORT, readiness })),
+    http.post(apiUrl("/simulate"), () =>
+      HttpResponse.json({
+        revision: 1,
+        scored: true,
+        capacity_after: {},
+        steps: [{ drain: { node: "node-a", moved: [], hidden_vms: 3 } }],
+      }),
+    ),
+  );
+  const hiddenText = (n: number) =>
+    `${n} VMs you cannot see — their names are hidden because you lack permission (they are still counted)`;
+  renderPage(
+    <>
+      <NodeFailurePanel node={NODE_B} />
+      <DrainPreview node={NODE} />
+      <ReadinessBand readiness={readiness} />
+      <FailureResult
+        failure={{
+          failed: ["node-b"],
+          moves: [],
+          stranded: [],
+          not_ha: [],
+          nodes_after: [],
+          hidden_vms: 1,
+        }}
+      />
+    </>,
+  );
+  const panel = await screen.findByRole("region", { name: "If this node fails" });
+  expect(within(panel).getByText(hiddenText(2))).toBeVisible();
+  // 판정 띠: 노드마다의 합
+  expect(document.querySelector("[data-readiness]")).toHaveTextContent(hiddenText(2));
+  // 비우기: 옮기는 것이 모두 볼 수 없으면 "옮길 것 없음" 대신 수만
+  const drain = await screen.findByText(hiddenText(3));
+  expect(drain.closest("[data-drain-preview]")).not.toHaveTextContent("No running VMs to move.");
+  // 장애 결과: "옮길 HA VM 없음" 대신 수만
+  expect(
+    screen.getByText(
+      "1 VM you cannot see — its name is hidden because you lack permission (it is still counted)",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText("No HA VMs to move from here.")).not.toBeInTheDocument();
 });

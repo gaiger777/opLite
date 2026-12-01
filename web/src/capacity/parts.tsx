@@ -72,10 +72,22 @@ export function SimError({
   );
 }
 
+/** 요청자가 볼 수 없는(폴더 권한) VM 수 — 서버가 이름 없이 수(`hidden_vms`)로만 낸다(리뷰 1). 0이면 아무것도 없다. */
+export function HiddenVms({ count, className }: { count?: number; className?: string }) {
+  const { t } = useTranslation();
+  if (!count) return null;
+  return (
+    <p className={className ?? "text-sm text-muted-foreground"} data-hidden-vms={count}>
+      {t("capacityPlan.hiddenVms", { count })}
+    </p>
+  );
+}
+
 /** N+1 판정 띠: 칩 + 쉬운 말 설명 + 가장 나쁜 경우에 남는 메모리 + HA 예약 */
 export function ReadinessBand({ readiness }: { readiness: HaReadiness }) {
   const { t } = useTranslation();
   const worst = worstNode(readiness);
+  const hidden = readiness.nodes.reduce((sum, n) => sum + (n.hidden_vms ?? 0), 0);
   const explain =
     readiness.level === "ok"
       ? t("capacityPlan.ha.explain.ok")
@@ -92,6 +104,7 @@ export function ReadinessBand({ readiness }: { readiness: HaReadiness }) {
     >
       <ReadinessChip readiness={readiness} />
       <p className="text-sm">{explain}</p>
+      <HiddenVms count={hidden} />
       <p className="text-sm text-muted-foreground">
         {readiness.worst
           ? t("capacityPlan.ha.spareWorst", {
@@ -199,7 +212,9 @@ export function FailureResult({ failure }: { failure: SimFailure }) {
   return (
     <div className="flex flex-col gap-4">
       {failure.moves.length === 0 && stranded.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("capacityPlan.result.noHaVms")}</p>
+        !failure.hidden_vms && (
+          <p className="text-sm text-muted-foreground">{t("capacityPlan.result.noHaVms")}</p>
+        )
       ) : (
         <Table
           aria-label={t("capacityPlan.result.movesTitle", { nodes: failure.failed.join(", ") })}
@@ -248,6 +263,7 @@ export function FailureResult({ failure }: { failure: SimFailure }) {
           </TableBody>
         </Table>
       )}
+      <HiddenVms count={failure.hidden_vms} />
       {failure.not_ha.length > 0 && (
         <p className="text-sm text-muted-foreground">
           {t("capacityPlan.result.notHa", {

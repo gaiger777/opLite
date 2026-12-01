@@ -16,7 +16,7 @@ import {
   stepsError,
   stepsYaml,
 } from "@/capacity/model";
-import { FailureResult, ReadinessBand, SimError } from "@/capacity/parts";
+import { FailureResult, HiddenVms, ReadinessBand, SimError } from "@/capacity/parts";
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -320,8 +320,11 @@ function StepResult({ result }: { result: SimStepResult }) {
           </TableBody>
         </Table>
       ) : (
-        <p className="text-muted-foreground">{t("capacityPlan.result.nothingToMove")}</p>
+        !r.hidden_vms && (
+          <p className="text-muted-foreground">{t("capacityPlan.result.nothingToMove")}</p>
+        )
       )}
+      <HiddenVms count={r.hidden_vms} className="text-muted-foreground" />
       {blocked.length > 0 && (
         <div className="flex flex-col gap-1">
           <p className="font-medium text-danger-fg">

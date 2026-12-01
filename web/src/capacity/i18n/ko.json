@@ -25,6 +25,7 @@
       "no_growth": "늘지 않음",
       "already_full": "이미 가득",
       "beyond_horizon": "당분간 여유",
+      "no_baseline": "기준 없음",
       "soon": "곧 가득"
     },
     "text": {
@@ -32,6 +33,7 @@
       "insufficient_other": "자료 {{count}}일 더 필요",
       "noGrowth": "늘지 않음 — 가득 찰 날을 말하지 않습니다",
       "alreadyFull": "이미 가득(기준을 넘음)",
+      "noBaseline": "기준 없음 — 이 자원에 쓸 수 있는 몫이 0이라 예측하지 않습니다",
       "beyond_one": "{{count}}일 안에는 가득 차지 않음",
       "beyond_other": "{{count}}일 안에는 가득 차지 않음",
       "full_one": "가득: 약 {{count}}일 뒤 · {{date}}{{range}}",
@@ -59,6 +61,8 @@
     "generatedAt": "{{time}}에 계산(15분마다 새로)",
     "refreshing": "새로 읽는 중…",
     "retry": "다시 시도",
+    "hiddenVms_one": "볼 수 없는 VM {{count}}개 — 권한이 없어 이름을 가렸습니다(셈에는 들어 있음)",
+    "hiddenVms_other": "볼 수 없는 VM {{count}}개 — 권한이 없어 이름을 가렸습니다(셈에는 들어 있음)",
     "partial": {
       "unreachable": "답하지 않은 노드: {{nodes}} — 그 노드의 VM은 빠졌습니다.",
       "unsupported": "예측을 모르는 옛 노드: {{nodes}} — 그 노드의 VM은 빠졌습니다.",

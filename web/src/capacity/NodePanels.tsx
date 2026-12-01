@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { ApiError } from "@/api/client";
 import type { Node } from "@/api/types";
 import { useHaReadiness, useStepPreview } from "@/capacity/api";
-import { SimError } from "@/capacity/parts";
+import { HiddenVms, SimError } from "@/capacity/parts";
 import { LEVEL_TONE, strandedCount } from "@/capacity/ReadinessChip";
 import { StatusChip } from "@/components/StatusChip";
 
@@ -78,6 +78,7 @@ export function NodeFailurePanel({ node }: { node: Node }) {
               ))}
             </ul>
           )}
+          <HiddenVms count={row.hidden_vms} />
           {over.length > 0 && (
             <p className="text-sm text-warning-fg">
               {t("capacityPlan.node.over", { nodes: over.join(", ") })}
@@ -121,16 +122,19 @@ export function DrainPreview({ node }: { node: Node }) {
     const names = moved.slice(0, PREVIEW_NAMES).map((m) => `${m.vm_name} → ${m.to_name}`);
     body = (
       <>
-        <p>
-          {moved.length === 0
-            ? t("capacityPlan.result.nothingToMove")
-            : t("capacityPlan.drain.moves", {
-                count: moved.length,
-                list: [...byNode]
-                  .map(([to, count]) => t("capacityPlan.result.onNode", { node: to, count }))
-                  .join(", "),
-              })}
-        </p>
+        {(moved.length > 0 || !result.drain.hidden_vms) && (
+          <p>
+            {moved.length === 0
+              ? t("capacityPlan.result.nothingToMove")
+              : t("capacityPlan.drain.moves", {
+                  count: moved.length,
+                  list: [...byNode]
+                    .map(([to, count]) => t("capacityPlan.result.onNode", { node: to, count }))
+                    .join(", "),
+                })}
+          </p>
+        )}
+        <HiddenVms count={result.drain.hidden_vms} className="text-muted-foreground" />
         {moved.length > 0 && (
           <p className="text-muted-foreground">
             {t("capacityPlan.drain.list", {
