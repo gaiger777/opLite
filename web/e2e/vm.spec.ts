@@ -147,19 +147,19 @@ async function clusterMap(page: Page, vm: string) {
   const box = (await tileText.boundingBox())!;
   const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   await page.mouse.move(at.x, at.y);
-  await expect(page.locator("[data-map-card]")).toContainText(vm);
+  await expect(drawer.locator("[data-map-card]")).toContainText(vm);
   await page.mouse.click(at.x, at.y);
   sheet = page.getByRole("dialog", { name: vm, exact: true });
   await expect(sheet.getByRole("heading", { name: vm, exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
 
-  // 목록 보기에 같은 노드·VM
-  await page.getByRole("radio", { name: "List" }).click();
-  const list = page.getByRole("region", { name: "Infrastructure map as a list" });
+  // 목록 보기에 같은 노드·VM. 서랍 뒤 노드별 현황의 "맵" 보기에도 같은 도구가 있으므로 서랍 안만 본다.
+  await drawer.getByRole("radio", { name: "List" }).click();
+  const list = drawer.getByRole("region", { name: "Infrastructure map as a list" });
   await expect(list.getByRole("button", { name: "node1", exact: true })).toBeVisible();
   await expect(list.getByRole("button", { name: vm, exact: true })).toBeVisible();
-  await page.getByRole("radio", { name: "Diagram" }).click();
+  await drawer.getByRole("radio", { name: "Diagram" }).click();
   await expect(node).toBeVisible();
 
   // 동작 줄이기면 움직임 키프레임이 없다(그림의 <style>). 어둠 테마에서도 그린다.
@@ -178,8 +178,8 @@ async function clusterMap(page: Page, vm: string) {
   // 휴대폰 폭: 도구 띠는 그림 | 목록과 "보기 설정" 하나, 문서는 가로로 넘치지 않는다.
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("checkbox", { name: "Storage" })).toBeHidden();
-  await page.getByRole("button", { name: "View settings" }).click();
+  await expect(drawer.getByRole("checkbox", { name: "Storage" })).toBeHidden();
+  await drawer.getByRole("button", { name: "View settings" }).click();
   sheet = page.getByRole("dialog", { name: "View settings" });
   await expect(sheet.getByRole("checkbox", { name: "Storage" })).toBeVisible();
   await page.keyboard.press("Escape");
