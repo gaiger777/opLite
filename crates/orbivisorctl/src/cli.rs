@@ -563,6 +563,20 @@ enum NodeHardwareCmd {
     /// 전체 단계, 원천(hwmon·EDAC·SMART·mdraid·IPMI)마다 상태, 전원 이중화, 메모리 오류 수, 마지막 하드웨어 이벤트와 부품
     /// 표(나쁜 것 먼저 — 노드에 물은 값이 있으면 값까지)
     Show { node: String },
+    /// BMC 연결과 원천을 둔다(admin). `--redfish URL`·`--ipmi ADDRESS`·`--from-fence`(이 노드 펜싱 설정의 첫 Redfish·IPMI
+    /// 방법 — 전원 권한이 있는 계정이니 읽기 전용 계정을 권한다)·`--no-bmc` 가운데 하나, 주지 않으면 지금 BMC를 그대로 둔다.
+    /// 비밀번호는 `--password-stdin`(표준 입력 한 줄)으로만 받고, 주지 않으면 같은 종류·주소·사용자의 저장된 비밀번호를 쓴다.
+    Set(crate::hardware::HardwareSetArgs),
+    /// 저장된 BMC 설정으로 한 번 읽어 본다(그 노드 자신이 읽는다 — 롤업·전원, IPMI는 센서 목록).
+    Test { node: String },
+    /// 부품 id를 무시 목록에 더한다(단계 `ok`·이유 `ignored` — 빈 PSU 슬롯·늘 빨간 센서, 32개까지). `--remove`면 뺀다.
+    Ignore {
+        node: String,
+        #[arg(required = true, value_name = "PART")]
+        parts: Vec<String>,
+        #[arg(long)]
+        remove: bool,
+    },
 }
 
 /// `node fence`
@@ -6774,9 +6788,35 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             }
             NodeCmd::Checks { node } => node_part(&client, &node, "checks", json_out, out).await?,
             NodeCmd::Disks { node } => node_disks(&client, &node, json_out, out).await?,
-            NodeCmd::Hardware {
-                cmd: NodeHardwareCmd::Show { node },
-            } => crate::hardware::node_hardware_show(&client, &node, json_out, out).await?,
+            NodeCmd::Hardware { cmd } => match cmd {
+                NodeHardwareCmd::Show { node } => {
+                    crate::hardware::node_hardware_show(&client, &node, json_out, out).await?
+                }
+                NodeHardwareCmd::Set(args) => {
+                    let password = if args.password_stdin {
+                        let mut line = String::new();
+                        std::io::stdin()
+                            .read_line(&mut line)
+                            .context("cannot read the BMC password from standard input")?;
+                        Some(line.trim_end_matches(['\r', '\n']).to_string())
+                    } else {
+                        None
+                    };
+                    crate::hardware::node_hardware_set(&client, &args, password, json_out, out)
+                        .await?
+                }
+                NodeHardwareCmd::Test { node } => {
+                    crate::hardware::node_hardware_test(&client, &node, json_out, out).await?
+                }
+                NodeHardwareCmd::Ignore {
+                    node,
+                    parts,
+                    remove,
+                } => {
+                    crate::hardware::node_hardware_ignore(&client, &node, &parts, remove, out)
+                        .await?
+                }
+            },
         },
         Cmd::Pool { cmd } => match cmd {
             PoolCmd::List(filter) => {

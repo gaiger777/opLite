@@ -18,6 +18,8 @@ pub const MAX_EVENTS: usize = 20;
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+// API 문서 이름은 `HwHealth`(헬스 체크 응답 `Health`와 겹치지 않게)
+#[cfg_attr(feature = "openapi", schema(as = HwHealth))]
 #[serde(rename_all = "snake_case")]
 pub enum Health {
     #[default]

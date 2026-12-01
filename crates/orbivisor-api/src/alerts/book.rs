@@ -332,6 +332,7 @@ mod tests {
                 name: "node1".into(),
                 node: Some("node1".into()),
                 port: None,
+                component: None,
             },
             state: AlertState::Firing,
             since: 1,

@@ -96,6 +96,7 @@ fn node_sample(t: i64) -> NodeSample {
         fs_total_mib: Some(2),
         interfaces: Vec::new(),
         temp_max_c: None,
+        net_errors: None,
     }
 }
 

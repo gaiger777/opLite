@@ -120,6 +120,7 @@ fn node_subject(n: &Node) -> AlertSubject {
         name: n.name.clone(),
         node: Some(n.name.clone()),
         port: None,
+        component: None,
     }
 }
 
@@ -130,6 +131,7 @@ fn sdn_subject(sdn: &Sdn) -> AlertSubject {
         name: sdn.name.clone(),
         node: None,
         port: None,
+        component: None,
     }
 }
 
@@ -262,6 +264,7 @@ fn router_subject(r: &Router) -> AlertSubject {
         name: r.name.clone(),
         node: None,
         port: None,
+        component: None,
     }
 }
 
@@ -463,6 +466,7 @@ fn lb_member_down(inputs: &SdnInputs, observed: Option<&SdnObservations>) -> Vec
                 name: lb.name.clone(),
                 node: None,
                 port: None,
+                component: None,
             };
             let Some(obs) = observed else {
                 return Some(SdnFinding::new(subject, None, None));

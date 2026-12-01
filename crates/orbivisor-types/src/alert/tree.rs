@@ -224,7 +224,7 @@ pub enum Locality {
     Node,
     /// 리더가 Raft·리더 메모리로(노드 오프라인·합류·백업·SDN·DR·인증서 갱신·적용 묶음)
     Leader,
-    /// 노드 레코드 하나로 정해지는 순수 판정(링크·본딩) — 어느 쪽에서나
+    /// 노드 레코드 하나로 정해지는 순수 판정(링크·본딩·하드웨어 `hw_*`) — 어느 쪽에서나
     Either,
 }
 
@@ -240,6 +240,7 @@ impl AlertCondition {
             | Self::TaskFailed { .. }
             | Self::HaRecovery => Locality::Node,
             Self::NodeLinkDown { .. } | Self::BondDegraded => Locality::Either,
+            c if c.is_hw() => Locality::Either,
             Self::All { .. } | Self::Any { .. } | Self::Not { .. } => Locality::Either,
             _ => Locality::Leader,
         }
@@ -1126,6 +1127,7 @@ mod tests {
                 Term::new(AlertCondition::NodeLinkDown {
                     ports: None,
                     role: LinkRole::Any,
+                    speed_drop: false,
                 }),
                 Term::new(cpu(1.0)),
             ],

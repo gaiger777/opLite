@@ -222,9 +222,19 @@ fn leader_preview(state: &AppState, spec: &AlertRuleSpec) -> Result<NodePreview,
                 .into(),
         );
     }
+    // 오프라인 노드의 전원 읽기는 리더 경보 엔진의 메모리에만 있다(계획 82).
+    if trees::has_leaf(&spec.condition, |c| {
+        matches!(c, AlertCondition::NodePowerOff)
+    }) {
+        notes.push(
+            "power readings of offline nodes live in the leader's alert engine: node_power_off shows as unknown here for offline nodes"
+                .into(),
+        );
+    }
     let world = LeaderWorld {
         cluster,
         nodes: &nodes,
+        power: None,
         sdn: sdn
             .as_ref()
             .map(|w| w.inputs(&nodes, observed.as_ref(), None, now)),

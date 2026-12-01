@@ -1,9 +1,13 @@
 //! `node hardware show NODE`(계획 82): 노드 하드웨어의 전체 단계·원천·전원 이중화·메모리 오류·마지막 이벤트와 부품 표
-//! (지금 값이 있으면 값까지, 없으면 노드 상태의 요약만).
+//! (지금 값이 있으면 값까지, 없으면 노드 상태의 요약만). `set`·`test`·`ignore`(계획 82-6)는 BMC 연결·무시 목록을 다룬다
+//! (`/nodes/{key}/hardware-settings`, admin).
 
 use std::io::Write;
+use std::path::PathBuf;
 
-use serde_json::Value;
+use anyhow::{Context, bail};
+use reqwest::Method;
+use serde_json::{Value, json};
 
 use crate::client::{Client, seg};
 use crate::output::{cell, json as print_json, table};
@@ -92,6 +96,268 @@ pub(crate) async fn node_hardware_show(
         return Ok(print_json(out, &info)?);
     }
     print_hardware(&info, out)
+}
+
+/// `node hardware set`
+#[derive(clap::Args, Debug, Clone, Default)]
+#[command(group = clap::ArgGroup::new("bmc").multiple(false))]
+pub(crate) struct HardwareSetArgs {
+    pub node: String,
+    /// BMC Redfish 주소(`https://10.0.9.11`)
+    #[arg(long, value_name = "URL", group = "bmc", requires = "user")]
+    pub redfish: Option<String>,
+    /// BMC IPMI over LAN 주소
+    #[arg(long, value_name = "ADDRESS", group = "bmc", requires = "user")]
+    pub ipmi: Option<String>,
+    /// 이 노드 펜싱 설정의 첫 Redfish·IPMI 방법을 그대로 읽기에 쓴다.
+    #[arg(long, group = "bmc")]
+    pub from_fence: bool,
+    /// BMC를 읽지 않는다.
+    #[arg(long, group = "bmc")]
+    pub no_bmc: bool,
+    /// BMC 계정(읽기 전용 계정을 권한다 — Redfish `ReadOnly`, IPMI `USER`)
+    #[arg(long)]
+    pub user: Option<String>,
+    /// 비밀번호를 표준 입력 한 줄로 받는다.
+    #[arg(long)]
+    pub password_stdin: bool,
+    /// Redfish: 인증서를 검사하지 않는다(자체 서명 BMC).
+    #[arg(long)]
+    pub insecure: bool,
+    /// Redfish: BMC 인증서를 믿을 CA(PEM 파일)
+    #[arg(long, value_name = "FILE")]
+    pub ca_file: Option<PathBuf>,
+    /// Redfish: 시스템 id(BMC가 여러 시스템을 가질 때)
+    #[arg(long)]
+    pub system_id: Option<String>,
+    /// IPMI: 포트(기본 623)
+    #[arg(long)]
+    pub port: Option<u16>,
+    /// IPMI: lanplus(IPMI 2.0)를 쓰지 않는다.
+    #[arg(long)]
+    pub no_lanplus: bool,
+    /// `/dev/ipmi0`가 있으면 호스트 안 IPMI로 읽는다(기본 켬).
+    #[arg(long, value_name = "BOOL")]
+    pub inband_ipmi: Option<bool>,
+    /// `smartctl`로 디스크 SMART를 읽는다(기본 켬).
+    #[arg(long, value_name = "BOOL")]
+    pub smart: Option<bool>,
+}
+
+fn settings_path(node: &str) -> String {
+    format!("/nodes/{}/hardware-settings", seg(node))
+}
+
+/// 응답의 BMC(비밀번호 없이)를 PUT 몸으로: `has_password`·`method`를 뺀다(비밀번호를 빼면 서버가 저장된 것을 쓴다).
+fn bmc_body(view: &Value) -> Value {
+    let mut bmc = view.clone();
+    if let Some(o) = bmc.as_object_mut() {
+        o.remove("has_password");
+        o.remove("method");
+    }
+    bmc
+}
+
+/// 지금 설정을 읽어 `edit`으로 고친 몸을 `If-Match`(읽은 리비전)로 둔다.
+async fn put_settings(
+    client: &Client,
+    node: &str,
+    edit: impl FnOnce(&mut Value) -> anyhow::Result<()>,
+) -> anyhow::Result<Value> {
+    let view = client.get(&settings_path(node)).await?;
+    let mut body = json!({
+        "inband_ipmi": view["inband_ipmi"].as_bool().unwrap_or(true),
+        "smart": view["smart"].as_bool().unwrap_or(true),
+        "ignore": view["ignore"].clone(),
+    });
+    if view["bmc"].is_object() {
+        body["bmc"] = bmc_body(&view["bmc"]);
+    }
+    edit(&mut body)?;
+    let mut r = client
+        .request(Method::PUT, &settings_path(node))
+        .json(&body);
+    if let Some(revision) = view["revision"].as_u64() {
+        r = r.header(reqwest::header::IF_MATCH, revision.to_string());
+    }
+    client.send(r).await
+}
+
+/// BMC 한 줄(`redfish https://10.0.9.11 as monitor (password saved)`)
+fn bmc_text(bmc: &Value) -> String {
+    let saved = if bmc["has_password"].as_bool() == Some(true) {
+        " (password saved)"
+    } else {
+        ""
+    };
+    match bmc["kind"].as_str() {
+        Some("redfish") => format!(
+            "redfish {} as {}{saved}",
+            cell(&bmc["url"]),
+            cell(&bmc["user"])
+        ),
+        Some("ipmi") => format!(
+            "ipmi {}:{} as {}{saved}",
+            cell(&bmc["address"]),
+            cell(&bmc["port"]),
+            cell(&bmc["user"])
+        ),
+        Some("from_fence") => match bmc["method"].as_str() {
+            Some(m) => format!("from power fencing ({m})"),
+            None => "from power fencing (no IPMI or Redfish method)".into(),
+        },
+        _ => "none".into(),
+    }
+}
+
+pub(crate) async fn node_hardware_set(
+    client: &Client,
+    a: &HardwareSetArgs,
+    password: Option<String>,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let ca_pem = match &a.ca_file {
+        Some(path) => Some(
+            std::fs::read_to_string(path)
+                .with_context(|| format!("cannot read {}", path.display()))?,
+        ),
+        None => None,
+    };
+    if password.is_some() && a.redfish.is_none() && a.ipmi.is_none() {
+        bail!("--password-stdin needs --redfish or --ipmi");
+    }
+    let view = put_settings(client, &a.node, |body| {
+        let mut bmc = if let Some(url) = &a.redfish {
+            json!({ "kind": "redfish", "url": url, "user": a.user, "insecure": a.insecure })
+        } else if let Some(address) = &a.ipmi {
+            json!({ "kind": "ipmi", "address": address, "user": a.user, "lanplus": !a.no_lanplus })
+        } else if a.from_fence {
+            json!({ "kind": "from_fence" })
+        } else if a.no_bmc {
+            body.as_object_mut().unwrap().remove("bmc");
+            Value::Null
+        } else {
+            Value::Null
+        };
+        if let Some(o) = bmc.as_object_mut() {
+            if let Some(p) = &password {
+                o.insert("password".into(), json!(p));
+            }
+            if a.redfish.is_some() {
+                if let Some(id) = &a.system_id {
+                    o.insert("system_id".into(), json!(id));
+                }
+                if let Some(pem) = &ca_pem {
+                    o.insert("ca_pem".into(), json!(pem));
+                }
+            }
+            if let (Some(port), true) = (a.port, a.ipmi.is_some()) {
+                o.insert("port".into(), json!(port));
+            }
+            body["bmc"] = bmc;
+        }
+        if let Some(v) = a.inband_ipmi {
+            body["inband_ipmi"] = json!(v);
+        }
+        if let Some(v) = a.smart {
+            body["smart"] = json!(v);
+        }
+        Ok(())
+    })
+    .await?;
+    if json_out {
+        return Ok(print_json(out, &view)?);
+    }
+    writeln!(
+        out,
+        "node {}: hardware settings saved (bmc: {})",
+        a.node,
+        bmc_text(&view["bmc"])
+    )?;
+    if view["bmc"]["kind"] == "from_fence" {
+        writeln!(
+            out,
+            "note: the power fencing account can power the node off; a read-only BMC account is safer for monitoring"
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn node_hardware_test(
+    client: &Client,
+    node: &str,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let r = client
+        .post(&format!("{}/test", settings_path(node)), &json!({}))
+        .await?;
+    if json_out {
+        return Ok(print_json(out, &r)?);
+    }
+    if r["reachable"].as_bool() == Some(true) {
+        let mut line = format!("node {node}: {} BMC reachable", cell(&r["kind"]));
+        if let Some(h) = r["health"].as_str() {
+            line.push_str(&format!(", health {h}"));
+        }
+        if let Some(p) = r["power"].as_str() {
+            line.push_str(&format!(", power {p}"));
+        }
+        writeln!(out, "{line}")?;
+        Ok(())
+    } else {
+        bail!(
+            "node {node}: {} BMC unreachable: {}",
+            cell(&r["kind"]),
+            r["error"].as_str().unwrap_or("no reason given")
+        )
+    }
+}
+
+pub(crate) async fn node_hardware_ignore(
+    client: &Client,
+    node: &str,
+    parts: &[String],
+    remove: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let view = put_settings(client, node, |body| {
+        let mut list: Vec<String> = body["ignore"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if remove {
+            list.retain(|p| !parts.contains(p));
+        } else {
+            for p in parts {
+                if !list.contains(p) {
+                    list.push(p.clone());
+                }
+            }
+        }
+        body["ignore"] = json!(list);
+        Ok(())
+    })
+    .await?;
+    let list: Vec<&str> = view["ignore"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    writeln!(
+        out,
+        "node {node}: ignoring {}",
+        if list.is_empty() {
+            "nothing".to_string()
+        } else {
+            list.join(", ")
+        }
+    )?;
+    Ok(())
 }
 
 fn print_hardware(info: &Value, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
@@ -219,6 +485,88 @@ mod tests {
         assert!(text.contains("45 °C"), "{text}");
         assert!(text.contains("- (wear 93 %)"), "{text}");
         assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    /// `set`은 지금 설정을 읽어(리비전·무시 목록·원천 켜기 그대로) 새 BMC를 `If-Match`로 두고, `ignore`는 저장된 BMC를
+    /// 비밀번호 없이(서버가 저장된 것을 씀) 다시 보내며 무시 목록만 바꾼다. `test`가 닿지 않으면 오류다.
+    #[tokio::test]
+    async fn set_ignore_and_test_keep_the_rest() {
+        let view = json!({
+            "node": "svc01", "revision": 7,
+            "bmc": { "kind": "redfish", "url": "https://10.0.9.11", "user": "monitor", "insecure": true, "has_password": true },
+            "inband_ipmi": false, "smart": true, "ignore": ["PSU3"]
+        });
+        let reply = view.clone();
+        let (client, seen) = fake_api(move |method, path| match (method, path) {
+            ("GET" | "PUT", "/api/v1/nodes/svc01/hardware-settings") => (200, reply.clone()),
+            ("POST", "/api/v1/nodes/svc01/hardware-settings/test") => (
+                200,
+                json!({ "node": "svc01", "kind": "redfish", "reachable": false, "error": "GET returned 401 Unauthorized" }),
+            ),
+            _ => (404, json!({ "code": "not_found", "message": path })),
+        })
+        .await;
+        let args = HardwareSetArgs {
+            node: "svc01".into(),
+            ipmi: Some("10.0.9.12".into()),
+            user: Some("ro".into()),
+            port: Some(624),
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        node_hardware_set(&client, &args, Some("s3cret".into()), false, &mut out)
+            .await
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("hardware settings saved (bmc: redfish https://10.0.9.11 as monitor (password saved))"), "{text}");
+        {
+            let seen = seen.lock().unwrap();
+            let put = &seen[1];
+            assert!(put.line.starts_with("PUT "), "{}", put.line);
+            assert_eq!(put.if_match.as_deref(), Some("7"));
+            assert_eq!(
+                put.body,
+                json!({
+                    "bmc": { "kind": "ipmi", "address": "10.0.9.12", "user": "ro", "lanplus": true, "password": "s3cret", "port": 624 },
+                    "inband_ipmi": false, "smart": true, "ignore": ["PSU3"]
+                })
+            );
+        }
+        let mut out = Vec::new();
+        node_hardware_ignore(&client, "svc01", &["Fan9".into()], false, &mut out)
+            .await
+            .unwrap();
+        {
+            let seen = seen.lock().unwrap();
+            let put = &seen[3];
+            assert_eq!(put.body["ignore"], json!(["PSU3", "Fan9"]));
+            assert_eq!(
+                put.body["bmc"],
+                json!({ "kind": "redfish", "url": "https://10.0.9.11", "user": "monitor", "insecure": true })
+            );
+        }
+        let mut out = Vec::new();
+        let err = node_hardware_test(&client, "svc01", false, &mut out)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "node svc01: redfish BMC unreachable: GET returned 401 Unauthorized"
+        );
+        let no_bmc = HardwareSetArgs {
+            node: "svc01".into(),
+            no_bmc: true,
+            ..Default::default()
+        };
+        node_hardware_set(&client, &no_bmc, None, true, &mut Vec::new())
+            .await
+            .unwrap();
+        assert!(seen.lock().unwrap()[6].body.get("bmc").is_none());
+        assert!(
+            node_hardware_set(&client, &no_bmc, Some("x".into()), false, &mut Vec::new())
+                .await
+                .is_err()
+        );
     }
 
     #[test]

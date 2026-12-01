@@ -379,6 +379,20 @@ var Kinds = []*Kind{
 			{Name: "enabled", Type: Bool, Description: "Run the check (default true)."},
 		},
 	},
+	{
+		TypeName:    "node_hardware",
+		Manifest:    "NodeHardware",
+		Description: "Hardware monitoring of one node (the name is the node's name): the BMC the node reads its sensors from (Redfish, IPMI over LAN or the node's power fencing method), host IPMI and SMART, and parts to ignore. Give the BMC password with `bmc_password_wo`; a read-only BMC account is recommended.",
+		Fields: []Field{
+			{Name: "bmc", Type: Dynamic, Description: "BMC: `{ kind = \"redfish\", url = \"https://10.0.9.11\", user = \"monitor\", insecure = true }`, `{ kind = \"ipmi\", address = \"10.0.9.11\", user = \"monitor\" }` or `{ kind = \"from_fence\" }` (the password goes in `bmc_password_wo`)."},
+			{Name: "inband_ipmi", Type: Bool, Description: "Read sensors through the host's /dev/ipmi0 when it is there (default true)."},
+			{Name: "smart", Type: Bool, Description: "Read disk SMART with smartctl (default true)."},
+			{Name: "ignore", Type: StringList, Description: "Part ids to ignore (up to 32, e.g. an empty PSU slot `PSU3`): shown as ok, never alert."},
+		},
+		Secrets: []Secret{
+			{Attribute: "bmc_password_wo", Path: "bmc.password", Description: "BMC password (write-only: never stored in the state). Sent on create and when `bmc_password_wo_version` changes."},
+		},
+	},
 }
 
 // KindByType finds a kind by its TypeName.

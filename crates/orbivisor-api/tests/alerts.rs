@@ -3085,12 +3085,93 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     rig.env.cluster.create(&settings).await.unwrap();
     let engine = rig.engine();
     until("the default list", || !defaults_listed(&rig.env).is_empty()).await;
+    let all = orbivisor_types::alert::default_safety_rules();
+    assert_eq!(defaults_listed(&rig.env).len(), all.len());
+    // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 82의 하드웨어 넷만 한 번 더한다.
+    let names =
+        |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
-        defaults_listed(&rig.env).len(),
-        orbivisor_types::alert::PLAN79_DEFAULT_RULES.len()
+        names(&rig.env),
+        [
+            "default-hw-disk-failing",
+            "default-hw-memory-errors",
+            "default-hw-psu-redundancy-lost",
+            "default-hw-raid-degraded",
+        ]
     );
-    // 이미 깐 것으로 읽으므로 하나도 만들지 않는다(사용자가 지운 것으로 본다).
-    assert!(default_rules(&rig.env).is_empty());
+    // 하나를 지우고 새 리더(새 엔진)가 와도 다시 생기지 않는다.
+    let admin = rig.env.admin().await;
+    let (status, _) = admin.delete("/alert-rules/default-hw-raid-degraded").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    engine.shutdown().await;
+    let engine = rig.engine();
+    settle().await;
+    assert_eq!(names(&rig.env).len(), 3);
+    engine.shutdown().await;
+}
+
+/// 하드웨어 기본 규칙(계획 82 §7.5)은 모든 노드가 `hardware-health`를 알 때만 깔고 이름 목록에 적는다. 옛 노드가 올라오면
+/// 그때 넷만 더한다.
+#[tokio::test]
+async fn hardware_defaults_wait_for_every_node() {
+    let mut rig = Rig::start().await;
+    rig.install_defaults = true;
+    let old_features: Vec<String> = FEATURES
+        .iter()
+        .filter(|f| **f != orbivisor_types::node::HARDWARE_HEALTH)
+        .map(|f| f.to_string())
+        .collect();
+    let old = add_node(
+        &rig.env,
+        "old1",
+        NodeStatus {
+            online: true,
+            features: old_features,
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    let engine = rig.engine();
+    until("the defaults are installed", || defaults_marked(&rig.env)).await;
+    let hw = |env: &Env| {
+        default_rules(env)
+            .iter()
+            .filter(|r| r.spec.condition.is_hardware())
+            .count()
+    };
+    assert_eq!(default_rules(&rig.env).len(), 13);
+    assert_eq!(hw(&rig.env), 0);
+    assert!(
+        !defaults_listed(&rig.env)
+            .iter()
+            .any(|n| n.starts_with("default-hw-"))
+    );
+    let admin = rig.env.admin().await;
+    let got = admin
+        .post(
+            "/alert-rules",
+            json!({"name": "psu", "spec": {"condition": {"kind": "hw_psu_failed"}, "severity": "warning", "targets": []}}),
+        )
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+    let mut status = rig
+        .env
+        .cluster
+        .get::<NodeSpec>(old)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.features = FEATURES.iter().map(|f| f.to_string()).collect();
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(old, &status)
+        .await
+        .unwrap();
+    until("the hardware defaults", || {
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 17
+    })
+    .await;
+    assert_eq!(default_rules(&rig.env).len(), 17);
     engine.shutdown().await;
 }
 
@@ -3191,6 +3272,10 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-dr-rpo-exceeded",
             "default-dr-run-failed",
             "default-dr-source-returned",
+            "default-hw-disk-failing",
+            "default-hw-memory-errors",
+            "default-hw-psu-redundancy-lost",
+            "default-hw-raid-degraded",
             "default-node-joined",
             "default-node-link-down",
             "default-node-offline",
@@ -3219,7 +3304,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 11);
+    assert_eq!(default_rules(&rig.env).len(), 15);
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -3431,4 +3516,281 @@ async fn targets_are_attached_to_every_default_rule() {
             .0,
         StatusCode::FORBIDDEN
     );
+}
+
+// ---- 하드웨어(계획 82-6) ----
+
+fn hardware(components: Value) -> Option<orbivisor_types::hardware::HardwareStatus> {
+    Some(
+        serde_json::from_value(json!({
+            "overall": "critical",
+            "sources": [{ "kind": "ipmi", "state": "ok" }],
+            "components": components,
+        }))
+        .unwrap(),
+    )
+}
+
+/// 하나짜리 하드웨어 규칙은 부품마다 경보(경보 키·제목·webhook에 부품), 노드 전체의 것(PSU 이중화)은 부품 없이 하나다. 하드웨어
+/// 잎만 있는 트리는 리더가 노드마다 보고 맞은 부품을 `matched`에 싣는다. 부품이 낫으면 60초 뒤 풀린다.
+#[tokio::test]
+async fn hardware_alerts_fire_per_component_and_resolve() {
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    let broken = json!([
+        { "kind": "psu", "id": "PSU1", "health": "ok", "source": "ipmi" },
+        { "kind": "psu", "id": "PSU2", "health": "critical", "reason": "no input power", "source": "ipmi" },
+        { "kind": "fan", "id": "Fan3", "health": "critical", "source": "ipmi" },
+        { "kind": "disk", "id": "nvme0n1", "health": "ok", "source": "smart", "wear_percent": 93 }
+    ]);
+    let svc01 = add_node(
+        &rig.env,
+        "svc01",
+        NodeStatus {
+            online: true,
+            features: FEATURES.iter().map(|f| f.to_string()).collect(),
+            hardware: hardware(broken),
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    rig.rule(
+        "psu",
+        json!({"condition": {"kind": "hw_psu_failed"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    rig.rule(
+        "redundancy",
+        json!({"condition": {"kind": "hw_psu_redundancy_lost"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    rig.rule(
+        "wear",
+        json!({"condition": {"kind": "hw_disk_failing", "level": "critical", "wear_percent": 90},
+               "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    rig.rule(
+        "hw-risk",
+        json!({"condition": {"kind": "any", "of": [{"kind": "hw_fan_failed"}, {"kind": "hw_temperature"}]},
+               "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(4).await;
+    let by_rule = |hits: &[Hit], rule: &str, state: &str| -> Value {
+        hits.iter()
+            .map(Hit::json)
+            .find(|h| h["rule"] == rule && h["state"] == state)
+            .unwrap_or_else(|| panic!("no {state} {rule} in {hits:?}"))
+    };
+    let psu = by_rule(&hits, "psu", "firing");
+    assert_eq!(
+        psu["subject"],
+        json!({ "kind": "node", "id": svc01, "name": "svc01", "node": "svc01", "component": "PSU2" }),
+        "{psu}"
+    );
+    assert_eq!(psu["detail"], "PSU2: no input power", "{psu}");
+    assert!(
+        psu["title"]
+            .as_str()
+            .unwrap()
+            .ends_with("psu on svc01/PSU2"),
+        "{psu}"
+    );
+    let red = by_rule(&hits, "redundancy", "firing");
+    assert!(red["subject"].get("component").is_none(), "{red}");
+    assert_eq!(
+        red["detail"], "PSU redundancy lost (1 of 2 PSUs ok): PSU2: no input power",
+        "{red}"
+    );
+    let wear = by_rule(&hits, "wear", "firing");
+    assert_eq!(wear["subject"]["component"], "nvme0n1", "{wear}");
+    assert_eq!(wear["detail"], "nvme0n1: wear 93%", "{wear}");
+    let tree = by_rule(&hits, "hw-risk", "firing");
+    assert_eq!(
+        tree["matched"][0]["text"], "hw.fan_failed: Fan3 critical",
+        "{tree}"
+    );
+    assert!(tree["subject"].get("component").is_none(), "{tree}");
+    let rule = rig
+        .env
+        .cluster
+        .get_by_name::<orbivisor_types::alert::AlertRuleSpec>("psu")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        rule.status.active[0].key(),
+        format!("{}/node/{svc01}/hw/PSU2", rule.id)
+    );
+    // 값만 바뀌면 그대로다(다시 보내지 않음).
+    settle().await;
+    assert_eq!(rig.hook.hits().len(), 4);
+
+    // PSU2가 돌아옴 → 이중화·PSU 경보가 60초 뒤 풀린다.
+    let mut status = rig
+        .env
+        .cluster
+        .get::<NodeSpec>(svc01)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.hardware = hardware(json!([
+        { "kind": "psu", "id": "PSU1", "health": "ok", "source": "ipmi" },
+        { "kind": "psu", "id": "PSU2", "health": "ok", "source": "ipmi" },
+        { "kind": "fan", "id": "Fan3", "health": "critical", "source": "ipmi" },
+        { "kind": "disk", "id": "nvme0n1", "health": "ok", "source": "smart", "wear_percent": 93 }
+    ]));
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(svc01, &status)
+        .await
+        .unwrap();
+    settle().await;
+    rig.clock.advance(RESOLVE_AFTER_MS + 1_000);
+    let hits = rig.hook.wait(6).await;
+    by_rule(&hits, "psu", "resolved");
+    by_rule(&hits, "redundancy", "resolved");
+    settle().await;
+    assert_eq!(rig.hook.hits().len(), 6, "{:?}", rig.hook.hits());
+    engine.shutdown().await;
+}
+
+/// 리더는 오프라인 노드의 전원을 그 노드 펜싱 방법으로 읽어(끄지 않음) `node_offline` 알림에 붙이고 `node_power_off`로
+/// 알린다. 펜싱 설정이 없는 노드는 모름이라 `node_power_off`가 울리지 않는다.
+#[tokio::test]
+async fn offline_nodes_carry_the_power_reading() {
+    use orbivisor_types::fence::{CommandFence, FenceMethod, NodeFenceSpec};
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    let mut ids = Vec::new();
+    for (name, status) in [("node2", Some("echo off")), ("node3", None)] {
+        let id = add_node(
+            &rig.env,
+            name,
+            NodeStatus {
+                online: false,
+                features: FEATURES.iter().map(|f| f.to_string()).collect(),
+                ..NodeStatus::default()
+            },
+        )
+        .await;
+        if let Some(status) = status {
+            let mut fence = Resource::new(
+                name,
+                NodeFenceSpec {
+                    methods: vec![FenceMethod::Command(CommandFence {
+                        off: "false".into(),
+                        status: status.into(),
+                    })],
+                },
+            );
+            fence.id = id;
+            rig.env.cluster.create(&fence).await.unwrap();
+        }
+        ids.push(id);
+    }
+    rig.rule(
+        "down",
+        json!({"condition": {"kind": "node_offline"}, "severity": "critical", "for_secs": 60, "targets": ["ops"]}),
+    )
+    .await;
+    rig.rule(
+        "off",
+        json!({"condition": {"kind": "node_power_off"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let off = hits[0].json();
+    assert_eq!(off["rule"], "off", "{off}");
+    assert_eq!(off["subject"]["name"], "node2", "{off}");
+    assert_eq!(off["detail"], "power: off (BMC — command)", "{off}");
+    // 지속 시간 뒤 노드 꺼짐: 전원 줄이 붙는다.
+    rig.clock.advance(61_000);
+    let hits = rig.hook.wait(3).await;
+    let down = |name: &str| -> Value {
+        hits.iter()
+            .map(Hit::json)
+            .find(|h| h["rule"] == "down" && h["subject"]["name"] == name)
+            .unwrap_or_else(|| panic!("no down for {name}: {hits:?}"))
+    };
+    assert_eq!(down("node2")["detail"], "power: off (BMC — command)");
+    assert_eq!(
+        down("node3")["detail"],
+        "power: unknown (no power fencing configured)"
+    );
+    settle().await;
+    assert_eq!(rig.hook.hits().len(), 3, "{:?}", rig.hook.hits());
+    // 지금 평가는 리더 엔진의 전원 읽기를 모른다(덧말).
+    let (status, body) = rig
+        .env
+        .admin()
+        .await
+        .post(
+            "/alert-rules/-preview",
+            json!({"spec": {"condition": {"kind": "node_power_off"}, "severity": "warning", "targets": []}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body["notes"]
+            .to_string()
+            .contains("node_power_off shows as unknown"),
+        "{body}"
+    );
+    engine.shutdown().await;
+}
+
+/// 속도 낮아짐(`speed_drop`): 기억한 가장 높은 속도보다 낮게 붙은 포트도 포트마다 경보다.
+#[tokio::test]
+async fn link_alerts_see_speed_drops() {
+    use orbivisor_types::node::NodeInterface;
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    let interfaces: Vec<NodeInterface> = serde_json::from_value(json!([
+        { "name": "ens1f0", "kind": "ethernet", "state": "up", "carrier": true, "speed_mbps": 1000,
+          "addresses": ["10.10.0.11/24"] }
+    ]))
+    .unwrap();
+    let known = serde_json::from_value(json!([
+        { "name": "ens1f0", "kind": "ethernet", "role": "service", "addresses": ["10.10.0.11"],
+          "last_seen_ms": 1, "speed_mbps": 10000 }
+    ]))
+    .unwrap();
+    add_node(
+        &rig.env,
+        "svc01",
+        NodeStatus {
+            online: true,
+            features: FEATURES.iter().map(|f| f.to_string()).collect(),
+            interfaces,
+            known_ports: known,
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    rig.rule(
+        "slow",
+        json!({"condition": {"kind": "node_link_down", "speed_drop": true}, "severity": "warning",
+               "for_secs": 0, "targets": ["ops"]}),
+    )
+    .await;
+    rig.rule(
+        "down-only",
+        json!({"condition": {"kind": "node_link_down"}, "severity": "warning", "for_secs": 0, "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let v = hits[0].json();
+    assert_eq!(v["rule"], "slow", "{v}");
+    assert_eq!(v["subject"]["port"], "ens1f0", "{v}");
+    assert_eq!(
+        v["detail"], "ens1f0 runs at 1 Gb/s (was 10 Gb/s) on svc01",
+        "{v}"
+    );
+    settle().await;
+    assert_eq!(rig.hook.hits().len(), 1);
+    engine.shutdown().await;
 }

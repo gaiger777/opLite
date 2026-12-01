@@ -14,6 +14,7 @@ pub use crate::physical::LinkRole;
 use crate::resource::{Kind, NameError, Resource, ResourceSpec, validate_name};
 
 pub mod expr;
+pub mod hw;
 pub mod sdn;
 pub mod tree;
 
@@ -194,6 +195,10 @@ pub enum NodeAlertMetric {
     DiskWrite,
     NetRx,
     NetTx,
+    /// CPU·보드 온도의 최댓값 °C(계획 82 — 기능 `hardware-health`)
+    TempMax,
+    /// 물리 포트의 받기·보내기 오류 합/초(계획 82 — 기능 `hardware-health`)
+    NetErrors,
 }
 
 impl NodeAlertMetric {
@@ -206,6 +211,8 @@ impl NodeAlertMetric {
             Self::DiskWrite => "disk_write",
             Self::NetRx => "net_rx",
             Self::NetTx => "net_tx",
+            Self::TempMax => "temp_max",
+            Self::NetErrors => "net_errors",
         }
     }
 
@@ -219,6 +226,8 @@ impl NodeAlertMetric {
             Self::DiskWrite => s.disk_write_bps,
             Self::NetRx => s.net_rx_bps,
             Self::NetTx => s.net_tx_bps,
+            Self::TempMax => s.temp_max_c,
+            Self::NetErrors => s.net_errors,
         };
         v.filter(|v| v.is_finite())
     }
@@ -364,6 +373,10 @@ pub enum AlertCondition {
         #[serde(default)]
         #[cfg_attr(feature = "openapi", schema(default))]
         role: LinkRole,
+        /// 기억한 속도보다 낮게 붙은 포트도 참(계획 82 §7.4 — 기능 `hardware-health`, [`crate::physical::speed_drops`])
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        speed_drop: bool,
     },
     /// 본딩이 저하됨(구성 포트 일부가 끊기거나 사라지거나 LACP·속도가 어긋나 이중화를 잃음, 계획 75, 리더, 대상 노드 —
     /// [`crate::physical::bond_faults`]). 본딩이 통째로 끊기면 새로 내지 않고(`node_link_down`이 본딩 이름으로 냄), 이미
@@ -395,6 +408,59 @@ pub enum AlertCondition {
     /// 뒤 [`NODE_JOINED_WINDOW_MS`] 동안 참이라 한 번 울리고 그 뒤 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한
     /// 노드는 라벨이 없어 울리지 않는다). 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게 한다.
     NodeJoined,
+    /// 전원 공급 장치 이중화를 잃음(계획 82 §7.4 — 기능 `hardware-health`, 노드 레코드 `status.hardware`로 정함, 대상 노드):
+    /// BMC·IPMI가 이중화 상실을 알리거나 PSU 부품이 둘 이상인데 정상이 하나 이하
+    HwPsuRedundancyLost,
+    /// PSU 부품이 위험(`critical`) — 하나짜리 규칙은 부품마다 경보(`AlertSubject.component`)
+    HwPsuFailed,
+    /// 팬 부품이 위험
+    HwFanFailed,
+    /// 온도 부품이 `level` 이상(BMC·칩의 문턱)
+    HwTemperature {
+        #[serde(default)]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        level: HwLevel,
+    },
+    /// 디스크 부품이 `level` 이상(SMART 실패·섹터 증가·NVMe 경고), 또는 NVMe 마모가 `wear_percent` 이상
+    HwDiskFailing {
+        #[serde(default)]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        level: HwLevel,
+        #[serde(default = "default_wear_percent")]
+        #[cfg_attr(feature = "openapi", schema(default = 90, minimum = 1, maximum = 100))]
+        wear_percent: u8,
+    },
+    /// 메모리 정정 불가 오류(ECC UE)가 있는 모듈, 또는 지난 1시간 정정 오류가 `corrected_per_hour` 이상(0이면 정정 불가만)
+    HwMemoryErrors {
+        #[serde(default = "default_corrected_per_hour")]
+        #[cfg_attr(
+            feature = "openapi",
+            schema(default = 10, minimum = 0, maximum = 100000)
+        )]
+        corrected_per_hour: u32,
+    },
+    /// RAID 부품(mdraid·BMC 저장 장치)이 주의 이상(저하·재구성)
+    HwRaidDegraded,
+    /// 설정한 BMC를 세 번 이어 읽지 못함
+    HwBmcUnreachable,
+    /// 그 밖의 센서(`kinds`, 비면 전압·프로세서·섀시·그 밖)가 `level` 이상
+    HwSensor {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        kinds: Vec<crate::hardware::ComponentKind>,
+        #[serde(default)]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        level: HwLevel,
+    },
+    /// IPMI SEL·Redfish 로그에 `level` 이상 새 항목(이벤트, 노드 레코드의 `last_event`)
+    HwEvent {
+        #[serde(default)]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        level: HwLevel,
+    },
+    /// 리스를 잃은(오프라인) 노드의 BMC가 전원이 꺼졌다고 답함(계획 82 §7.4 — 리더가 노드의 `NodeFence` 방법으로 전원만
+    /// 읽는다. 펜싱 설정이 없으면 모름)
+    NodePowerOff,
     /// 묶음: 항이 모두 참(그리고, 계획 82 §3 — 기능 `rule-builder`). 항 2~16개, 모든 잎이 같은 대상을 본다([`tree`]).
     All { of: Vec<Term> },
     /// 묶음: 항 가운데 하나라도 참(또는). 항 2~16개
@@ -409,6 +475,44 @@ fn default_expiring_days() -> u16 {
 
 fn default_renew_failures() -> u32 {
     3
+}
+
+fn default_wear_percent() -> u8 {
+    90
+}
+
+fn default_corrected_per_hour() -> u32 {
+    10
+}
+
+/// 하드웨어 조건의 단계 문턱(계획 82 §7.4)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum HwLevel {
+    /// 주의(`warning`) 이상
+    Warning,
+    /// 위험(`critical`)만
+    #[default]
+    Critical,
+}
+
+impl HwLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Warning => "warning",
+            Self::Critical => "critical",
+        }
+    }
+
+    /// 이 단계가 문턱을 넘는지(모름은 넘지 않는다)
+    pub fn met_by(self, h: crate::hardware::Health) -> bool {
+        use crate::hardware::Health;
+        match self {
+            Self::Warning => matches!(h, Health::Warning | Health::Critical),
+            Self::Critical => h == Health::Critical,
+        }
+    }
 }
 
 /// 누가 평가하나
@@ -462,6 +566,17 @@ impl AlertCondition {
             Self::DrRunFailed { .. } => "dr_run_failed",
             Self::DrSourceReturned { .. } => "dr_source_returned",
             Self::NodeJoined => "node_joined",
+            Self::HwPsuRedundancyLost => "hw_psu_redundancy_lost",
+            Self::HwPsuFailed => "hw_psu_failed",
+            Self::HwFanFailed => "hw_fan_failed",
+            Self::HwTemperature { .. } => "hw_temperature",
+            Self::HwDiskFailing { .. } => "hw_disk_failing",
+            Self::HwMemoryErrors { .. } => "hw_memory_errors",
+            Self::HwRaidDegraded => "hw_raid_degraded",
+            Self::HwBmcUnreachable => "hw_bmc_unreachable",
+            Self::HwSensor { .. } => "hw_sensor",
+            Self::HwEvent { .. } => "hw_event",
+            Self::NodePowerOff => "node_power_off",
             Self::All { .. } => "all",
             Self::Any { .. } => "any",
             Self::Not { .. } => "not",
@@ -477,6 +592,7 @@ impl AlertCondition {
                 | Self::BackupJobFailed
                 | Self::SdnGatewayFailover
                 | Self::DrRunFailed { .. }
+                | Self::HwEvent { .. }
         )
     }
 
@@ -534,6 +650,44 @@ impl AlertCondition {
         )
     }
 
+    /// 하드웨어 조건(계획 82 §7.4 — 기능 `hardware-health`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_hardware(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_hardware());
+        }
+        self.is_hw()
+            || matches!(self, Self::NodePowerOff)
+            || matches!(
+                self,
+                Self::NodeMetric {
+                    metric: NodeAlertMetric::TempMax | NodeAlertMetric::NetErrors,
+                    ..
+                } | Self::NodeLinkDown {
+                    speed_drop: true,
+                    ..
+                }
+            )
+    }
+
+    /// 노드 레코드의 하드웨어 요약으로 정하는 `hw_*` 잎인지(평가 자리 `either`, 하나짜리 규칙은 부품마다 경보)
+    pub fn is_hw(&self) -> bool {
+        matches!(
+            self,
+            Self::HwPsuRedundancyLost
+                | Self::HwPsuFailed
+                | Self::HwFanFailed
+                | Self::HwTemperature { .. }
+                | Self::HwDiskFailing { .. }
+                | Self::HwMemoryErrors { .. }
+                | Self::HwRaidDegraded
+                | Self::HwBmcUnreachable
+                | Self::HwSensor { .. }
+                | Self::HwEvent { .. }
+        )
+    }
+
     /// 계획 79 조건(기능 `alert-safety`)인지
     pub fn is_alert_safety(&self) -> bool {
         matches!(self, Self::NodeJoined)
@@ -559,12 +713,15 @@ impl AlertCondition {
     pub fn evaluator(&self) -> Evaluator {
         match self {
             Self::All { .. } | Self::Any { .. } | Self::Not { .. } => tree::evaluator(self),
-            Self::NodeOffline | Self::BackupJobFailed | Self::NodeJoined => Evaluator::Leader,
+            Self::NodeOffline | Self::BackupJobFailed | Self::NodeJoined | Self::NodePowerOff => {
+                Evaluator::Leader
+            }
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
                 || c.is_backup_suspicion()
                 || c.is_link()
+                || c.is_hw()
                 || c.is_dr() =>
             {
                 Evaluator::Leader
@@ -585,7 +742,18 @@ impl AlertCondition {
             | Self::SdnPhysnetNotReady
             | Self::NodeLinkDown { .. }
             | Self::BondDegraded
-            | Self::NodeJoined => SubjectKind::Node,
+            | Self::NodeJoined
+            | Self::NodePowerOff
+            | Self::HwPsuRedundancyLost
+            | Self::HwPsuFailed
+            | Self::HwFanFailed
+            | Self::HwTemperature { .. }
+            | Self::HwDiskFailing { .. }
+            | Self::HwMemoryErrors { .. }
+            | Self::HwRaidDegraded
+            | Self::HwBmcUnreachable
+            | Self::HwSensor { .. }
+            | Self::HwEvent { .. } => SubjectKind::Node,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
             Self::SdnGatewayUnavailable | Self::SdnGatewayFailover => SubjectKind::Router,
             Self::SdnLbMemberDown => SubjectKind::LoadBalancer,
@@ -694,6 +862,22 @@ impl AlertCondition {
                 ports: Some(ports), ..
             } if !crate::physical::valid_port_glob(ports) => {
                 return Err(AlertRuleError::Ports(ports.clone()));
+            }
+            AlertCondition::HwDiskFailing { wear_percent, .. }
+                if !(1..=100).contains(wear_percent) =>
+            {
+                return Err(AlertRuleError::Range("wear_percent", "use 1-100"));
+            }
+            AlertCondition::HwMemoryErrors { corrected_per_hour }
+                if *corrected_per_hour > 100_000 =>
+            {
+                return Err(AlertRuleError::Range("corrected_per_hour", "use 0-100000"));
+            }
+            AlertCondition::HwSensor { kinds, .. } => {
+                let mut seen = BTreeSet::new();
+                if kinds.iter().any(|k| !seen.insert(*k)) {
+                    return Err(AlertRuleError::Range("kinds", "give each kind once"));
+                }
             }
             AlertCondition::DrRpoExceeded { plans }
             | AlertCondition::DrRunFailed { plans }
@@ -965,22 +1149,27 @@ pub struct AlertSubject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub port: Option<String>,
+    /// 하드웨어 경보(`hw_*` 하나짜리 규칙, 계획 82 §3.4)의 부품 id(`PSU2`·`nvme0n1`). 한 노드에서 부품마다 경보가 따로다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub component: Option<String>,
 }
 
 impl AlertSubject {
-    /// 경보 키: 규칙 id + 대상 종류·id(+ 포트)
+    /// 경보 키: 규칙 id + 대상 종류·id(+ 포트, + 부품)
     pub fn key(&self, rule: Uuid) -> String {
-        match &self.port {
-            Some(port) => format!("{rule}/{}/{}/{port}", self.kind.as_str(), self.id),
-            None => format!("{rule}/{}/{}", self.kind.as_str(), self.id),
+        match (&self.port, &self.component) {
+            (Some(port), _) => format!("{rule}/{}/{}/{port}", self.kind.as_str(), self.id),
+            (None, Some(c)) => format!("{rule}/{}/{}/hw/{c}", self.kind.as_str(), self.id),
+            (None, None) => format!("{rule}/{}/{}", self.kind.as_str(), self.id),
         }
     }
 
-    /// 알림에 쓰는 이름: 대상 이름, 포트가 있으면 `노드/포트`
+    /// 알림에 쓰는 이름: 대상 이름, 포트·부품이 있으면 `노드/포트`·`노드/부품`
     pub fn label(&self) -> String {
-        match &self.port {
-            Some(port) => format!("{}/{port}", self.name),
-            None => self.name.clone(),
+        match (&self.port, &self.component) {
+            (Some(part), _) | (None, Some(part)) => format!("{}/{part}", self.name),
+            (None, None) => self.name.clone(),
         }
     }
 }
@@ -1814,6 +2003,7 @@ pub fn link_default_rules(targets: &[String]) -> Vec<(&'static str, AlertRuleSpe
                 AlertCondition::NodeLinkDown {
                     ports: None,
                     role: LinkRole::Uplink,
+                    speed_drop: false,
                 },
                 Severity::Critical,
                 30,
@@ -1950,6 +2140,7 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
                 AlertCondition::NodeLinkDown {
                     ports: None,
                     role: LinkRole::Uplink,
+                    speed_drop: false,
                 },
                 Severity::Critical,
                 30,
@@ -1982,6 +2173,37 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
                 ..rule(AlertCondition::NodeJoined, Severity::Warning, 0)
             },
         ),
+        // 계획 82 §7.5: 하드웨어(기능 `hardware-health` — 모든 노드가 알 때 깐다). 원천이 없는 노드에서는 늘 거짓이라 시끄럽지
+        // 않다. 온도·팬은 BMC마다 문턱 품질이 달라 기본에서 뺀다(템플릿으로).
+        (
+            "default-hw-psu-redundancy-lost",
+            rule(AlertCondition::HwPsuRedundancyLost, Severity::Warning, 60),
+        ),
+        (
+            "default-hw-disk-failing",
+            rule(
+                AlertCondition::HwDiskFailing {
+                    level: HwLevel::Warning,
+                    wear_percent: default_wear_percent(),
+                },
+                Severity::Warning,
+                0,
+            ),
+        ),
+        (
+            "default-hw-memory-errors",
+            rule(
+                AlertCondition::HwMemoryErrors {
+                    corrected_per_hour: 0,
+                },
+                Severity::Critical,
+                0,
+            ),
+        ),
+        (
+            "default-hw-raid-degraded",
+            rule(AlertCondition::HwRaidDegraded, Severity::Warning, 60),
+        ),
     ]
 }
 
@@ -2004,12 +2226,30 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 13);
+        assert_eq!(rules.len(), 17);
+        assert_eq!(
+            rules
+                .iter()
+                .filter(|(_, s)| s.condition.is_hardware())
+                .count(),
+            4
+        );
+        assert!(
+            rules
+                .iter()
+                .all(|(n, s)| s.condition.is_hardware() || PLAN79_DEFAULT_RULES.contains(n))
+        );
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;
+        assert_eq!(sev("default-hw-memory-errors"), Severity::Critical);
+        assert_eq!(sev("default-hw-disk-failing"), Severity::Warning);
         assert_eq!(sev("default-dr-source-returned"), Severity::Critical);
         assert_eq!(sev("default-backup-suspicious"), Severity::Critical);
         assert_eq!(sev("default-node-joined"), Severity::Warning);
-        let joined = &rules.last().unwrap().1;
+        let joined = &rules
+            .iter()
+            .find(|(n, _)| *n == "default-node-joined")
+            .unwrap()
+            .1;
         assert_eq!(joined.condition.evaluator(), Evaluator::Leader);
         assert_eq!(joined.condition.subject_kind(), SubjectKind::Node);
         assert!(!joined.condition.is_event() && joined.condition.is_alert_safety());
@@ -2082,7 +2322,8 @@ mod tests {
             rules[0].1.condition,
             AlertCondition::NodeLinkDown {
                 ports: None,
-                role: LinkRole::Uplink
+                role: LinkRole::Uplink,
+                speed_drop: false,
             }
         );
     }
@@ -2424,6 +2665,7 @@ mod tests {
                 AlertCondition::NodeLinkDown {
                     ports: None,
                     role: LinkRole::Uplink,
+                    speed_drop: false,
                 },
                 json!({ "kind": "node_link_down", "role": "uplink" }),
             ),
@@ -2432,6 +2674,7 @@ mod tests {
                 AlertCondition::NodeLinkDown {
                     ports: Some("eno*".into()),
                     role: LinkRole::Any,
+                    speed_drop: false,
                 },
                 json!({ "kind": "node_link_down", "ports": "eno*", "role": "any" }),
             ),
@@ -2462,6 +2705,7 @@ mod tests {
             let r = rule(AlertCondition::NodeLinkDown {
                 ports: Some(bad.to_string()),
                 role: LinkRole::Uplink,
+                speed_drop: false,
             });
             assert_eq!(r.validate(), Err(AlertRuleError::Ports(bad.to_string())));
         }
@@ -2541,6 +2785,98 @@ mod tests {
             serde_json::to_value(SubjectKind::RecoveryPlan).unwrap(),
             "recovery_plan"
         );
+    }
+
+    /// 계획 82-6: 하드웨어 조건·지표는 기능 `hardware-health`(트리면 잎 가운데 하나라도), `hw_*`는 리더(하나짜리)·노드
+    /// 대상·자리 `either`, `node_power_off`는 리더, `hw_event`만 이벤트다. 새 지표는 표본의 칸을 읽는다.
+    #[test]
+    fn hardware_conditions() {
+        let c = |v: serde_json::Value| -> AlertCondition { serde_json::from_value(v).unwrap() };
+        let psu = c(json!({"kind": "hw_psu_failed"}));
+        assert!(psu.is_hw() && psu.is_hardware() && !psu.is_event());
+        assert_eq!(psu.evaluator(), Evaluator::Leader);
+        assert_eq!(psu.subject_kind(), SubjectKind::Node);
+        assert_eq!(psu.locality(), Locality::Either);
+        let off = c(json!({"kind": "node_power_off"}));
+        assert!(!off.is_hw() && off.is_hardware());
+        assert_eq!(off.locality(), Locality::Leader);
+        assert!(c(json!({"kind": "hw_event"})).is_event());
+        assert!(
+            c(json!({"kind": "node_metric", "metric": "temp_max", "op": "gt", "value": 80}))
+                .is_hardware()
+        );
+        assert!(c(json!({"kind": "node_link_down", "speed_drop": true})).is_hardware());
+        assert!(!c(json!({"kind": "node_link_down"})).is_hardware());
+        assert!(c(json!({"kind": "any", "of": [{"kind": "node_offline"}, {"kind": "hw_raid_degraded"}]})).is_hardware());
+        // 기본값·범위
+        assert_eq!(
+            c(json!({"kind": "hw_disk_failing"})),
+            AlertCondition::HwDiskFailing {
+                level: HwLevel::Critical,
+                wear_percent: 90
+            }
+        );
+        let rule = |condition: AlertCondition| AlertRuleSpec {
+            enabled: true,
+            condition,
+            for_secs: 0,
+            severity: Severity::Warning,
+            targets: vec![],
+            repeat_secs: DEFAULT_REPEAT_SECS,
+            send_resolved: true,
+            nodes: vec![],
+            vms: vec![],
+        };
+        assert!(
+            rule(c(json!({"kind": "hw_disk_failing", "wear_percent": 0})))
+                .validate()
+                .is_err()
+        );
+        assert!(
+            rule(c(
+                json!({"kind": "hw_memory_errors", "corrected_per_hour": 100001})
+            ))
+            .validate()
+            .is_err()
+        );
+        assert!(
+            rule(c(json!({"kind": "hw_sensor", "kinds": ["fan", "fan"]})))
+                .validate()
+                .is_err()
+        );
+        assert!(
+            rule(c(
+                json!({"kind": "hw_sensor", "kinds": ["fan"], "level": "warning"})
+            ))
+            .validate()
+            .is_ok()
+        );
+        // 이벤트는 지속 시간을 받지 않는다.
+        let mut ev = rule(c(json!({"kind": "hw_event"})));
+        ev.for_secs = 60;
+        assert!(ev.validate().is_err());
+        let mut s = node_sample();
+        s.temp_max_c = Some(81.5);
+        s.net_errors = Some(2.0);
+        assert_eq!(NodeAlertMetric::TempMax.read(&s), Some(81.5));
+        assert_eq!(NodeAlertMetric::NetErrors.read(&s), Some(2.0));
+        // 부품 키·이름
+        let mut subject = AlertSubject {
+            kind: SubjectKind::Node,
+            id: Uuid::nil(),
+            name: "svc01".into(),
+            node: None,
+            port: None,
+            component: Some("PSU2".into()),
+        };
+        assert_eq!(subject.label(), "svc01/PSU2");
+        assert!(
+            subject
+                .key(Uuid::nil())
+                .ends_with("/node/00000000-0000-0000-0000-000000000000/hw/PSU2")
+        );
+        subject.component = None;
+        assert_eq!(subject.label(), "svc01");
     }
 
     #[test]
@@ -2689,6 +3025,7 @@ mod tests {
             fs_total_mib: Some(0),
             interfaces: Vec::new(),
             temp_max_c: None,
+            net_errors: None,
         }
     }
 
@@ -2760,6 +3097,7 @@ mod tests {
             name: "n1".into(),
             node: Some("n1".into()),
             port: None,
+            component: None,
         }
     }
 

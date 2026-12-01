@@ -104,6 +104,9 @@ impl Notification {
             if let Some(port) = &s.port {
                 line.push_str(&format!(" port {port}"));
             }
+            if let Some(component) = &s.component {
+                line.push_str(&format!(" component {component}"));
+            }
             lines.push(line);
             // 링크 경보(계획 75 리뷰 1): 웹 지도에서 그 포트로 가는 길(주소 앞부분은 받는 쪽의 웹 주소)
             if let Some(path) = map_path(s) {
@@ -213,6 +216,10 @@ pub(crate) fn webhook_request(w: &WebhookTarget, n: &Notification) -> WebhookReq
                 if let Some(port) = &s.port {
                     v["port"] = json!(port);
                     v["map"] = json!(map_path(s));
+                }
+                // 하드웨어 경보(계획 82)만 부품을 단다.
+                if let Some(component) = &s.component {
+                    v["component"] = json!(component);
                 }
                 v
             });
@@ -498,7 +505,7 @@ impl Job {
             self.target.clone(),
             rule.clone(),
             subject.id,
-            subject.port.clone(),
+            subject.port.clone().or_else(|| subject.component.clone()),
         ))
     }
 
@@ -997,6 +1004,7 @@ mod tests {
                 name: "web1".into(),
                 node: Some("node1".into()),
                 port: None,
+                component: None,
             }),
             value: Some(97.456),
             threshold: Some(90.0),

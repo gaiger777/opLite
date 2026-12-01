@@ -87,6 +87,8 @@ struct NodeCounters {
     nic: Option<(u64, u64)>,
     /// 표본 대상 인터페이스([`iface_targets`])마다 카운터(읽지 못했으면 없음)
     ifaces: Vec<(String, Option<IfaceCounters>)>,
+    /// 표본 대상 가운데 물리(이더넷) 포트 이름(경보 지표 `net_errors`, 계획 82)
+    ethernet: Vec<String>,
 }
 
 /// VM의 직전 누적 카운터. pid가 바뀌면 다시 기준을 잡는다.
@@ -192,6 +194,8 @@ fn node_sample(
     };
     let first = |c: Option<(u64, u64)>| c.map(|c| c.0);
     let second = |c: Option<(u64, u64)>| c.map(|c| c.1);
+    let interfaces = iface_samples(&prev.ifaces, &now.ifaces, secs);
+    let net_errors = physical_errors(&interfaces, &now.ethernet, secs);
     Ok(NodeSample {
         t,
         cpu,
@@ -203,9 +207,24 @@ fn node_sample(
         net_tx_bps: rate(second(prev.nic), second(now.nic), secs)?,
         fs_used_mib: fs.map(|f| f.0),
         fs_total_mib: fs.map(|f| f.1),
-        interfaces: iface_samples(&prev.ifaces, &now.ifaces, secs),
+        interfaces,
         temp_max_c,
+        net_errors,
     })
+}
+
+/// 물리 포트의 받기·보내기 오류 합/초(본딩·VLAN·브리지는 구성 포트의 오류를 다시 세므로 뺀다). 값이 있는 이더넷 표본이
+/// 없으면 None
+fn physical_errors(samples: &[IfaceSample], ethernet: &[String], secs: f64) -> Option<f64> {
+    if secs <= 0.0 {
+        return None;
+    }
+    let counted: Vec<u64> = samples
+        .iter()
+        .filter(|s| ethernet.contains(&s.name))
+        .filter_map(|s| Some(s.rx_errors? + s.tx_errors?))
+        .collect();
+    (!counted.is_empty()).then(|| counted.iter().sum::<u64>() as f64 / secs)
 }
 
 fn vm_sample(
@@ -315,9 +334,17 @@ impl Sampler {
 
     fn sample_node(&mut self, at: Instant, t: i64) {
         // 대상 인터페이스는 이 노드의 상태에서 온다(읽지 못하면 이번에는 없다).
-        let targets = match self.cluster.get::<NodeSpec>(self.cluster.id().0) {
-            Ok(Some(me)) => iface_targets(&me.status.interfaces),
-            _ => Vec::new(),
+        let (targets, ethernet) = match self.cluster.get::<NodeSpec>(self.cluster.id().0) {
+            Ok(Some(me)) => (
+                iface_targets(&me.status.interfaces),
+                me.status
+                    .interfaces
+                    .iter()
+                    .filter(|i| i.kind == InterfaceKind::Ethernet)
+                    .map(|i| i.name.clone())
+                    .collect(),
+            ),
+            _ => (Vec::new(), Vec::new()),
         };
         let now = NodeCounters {
             at,
@@ -331,6 +358,7 @@ impl Sampler {
                     (name, counters)
                 })
                 .collect(),
+            ethernet,
         };
         if let Some(prev) = &self.node
             && let Ok(sample) = node_sample(
@@ -834,6 +862,31 @@ mod tests {
             targets.last().unwrap(),
             &format!("eth{}", MAX_IFACE_SAMPLES - 1)
         );
+    }
+
+    /// 계획 82: 경보 지표 `net_errors`는 이더넷 포트의 받기·보내기 오류 합/초다(본딩·VLAN·브리지는 다시 세므로 뺀다).
+    /// 값이 있는 이더넷 표본이 없으면 없다.
+    #[test]
+    fn net_errors_count_ethernet_ports_only() {
+        let s = |name: &str, rx: Option<u64>, tx: Option<u64>| IfaceSample {
+            name: name.into(),
+            rx_bps: None,
+            tx_bps: None,
+            rx_errors: rx,
+            tx_errors: tx,
+            rx_dropped: None,
+            tx_dropped: None,
+        };
+        let samples = [
+            s("eno1", Some(3), Some(2)),
+            s("eno2", Some(5), Some(0)),
+            s("bond0", Some(8), Some(2)),
+            s("eno3", None, None),
+        ];
+        let eth: Vec<String> = ["eno1", "eno2", "eno3"].map(String::from).to_vec();
+        assert_eq!(physical_errors(&samples, &eth, 5.0), Some(2.0));
+        assert_eq!(physical_errors(&samples[2..], &eth, 5.0), None);
+        assert_eq!(physical_errors(&samples, &eth, 0.0), None);
     }
 
     /// 계획 75: 바이트는 초당, 오류·버림은 늘어난 수. 처음 본·사라진 인터페이스는 값이 없고, 되감긴 카운터는 그 값만 없다.

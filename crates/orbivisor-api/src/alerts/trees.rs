@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use orbivisor_cluster::Cluster;
+use orbivisor_types::alert::hw;
 use orbivisor_types::alert::sdn::{SdnFinding, SdnInputs};
 use orbivisor_types::alert::tree::{self, LeafSeen, LeafTimers, TermOn, TermRef, Truth, Verdict};
 use orbivisor_types::alert::{AlertCondition, AlertRuleSpec, AlertSubject, SubjectKind};
@@ -22,6 +23,8 @@ use orbivisor_types::storage::{StoragePool, is_shared};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use uuid::Uuid;
+
+use super::power::PowerSeen;
 
 /// 경보 키마다 잎 타이머와 그 타이머를 잰 조건(조건이 바뀌면 경로가 다른 잎을 가리킬 수 있어 비운다)
 pub(crate) type Timers = HashMap<String, (AlertCondition, LeafTimers)>;
@@ -149,6 +152,7 @@ impl NodeWorld {
             AlertCondition::NodeLinkDown { .. } | AlertCondition::BondDegraded => {
                 link_leaf(me, c, &self.networks)
             }
+            c if c.is_hw() => hw_leaf(me, c),
             _ => LeafSeen::unknown(),
         }
     }
@@ -206,6 +210,7 @@ impl NodeWorld {
                         name: vm.name.clone(),
                         node: Some(me.name.clone()),
                         port: None,
+                        component: None,
                     };
                     eval(subject, &mut |t| match t.on {
                         TermOn::Host => self.node_leaf(me, t.condition),
@@ -246,6 +251,7 @@ impl NodeWorld {
                         name: pool.name.clone(),
                         node: Some(me.name.clone()),
                         port: None,
+                        component: None,
                     };
                     eval(subject, &mut |t| match t.condition {
                         AlertCondition::PoolUsage { .. } if ps.ready => LeafSeen::observed(
@@ -268,36 +274,67 @@ fn node_subject(n: &Node) -> AlertSubject {
         name: n.name.clone(),
         node: Some(n.name.clone()),
         port: None,
+        component: None,
     }
 }
 
-/// 링크 잎: 맞는 포트·본딩이 하나라도 끊겼거나(저하) 참, 그 이름들을 설명으로(`eno1 down, eno2 down`). 오프라인·유지
-/// 보수 노드의 상태는 낡았으므로 모름이다.
+/// 링크 잎: 맞는 포트·본딩이 하나라도 끊겼거나(저하) 참, 그 이름들을 설명으로(`eno1 down, eno2 down`). `speed_drop`이면
+/// 기억한 속도보다 낮게 붙은 포트도(`eno3 runs at 1 Gb/s (was 10 Gb/s)`, 계획 82). 오프라인·유지 보수 노드의 상태는
+/// 낡았으므로 모름이다.
 fn link_leaf(node: &Node, c: &AlertCondition, networks: &[Network]) -> LeafSeen {
     if !node.status.online || node.spec.maintenance {
         return LeafSeen::unknown();
     }
-    let faults: Vec<_> = match c {
-        AlertCondition::NodeLinkDown { ports, role } => {
-            physical::link_faults(node, *role, ports.as_deref(), networks)
+    let (faults, drops): (Vec<_>, Vec<_>) = match c {
+        AlertCondition::NodeLinkDown {
+            ports,
+            role,
+            speed_drop,
+        } => {
+            let faults = physical::link_faults(node, *role, ports.as_deref(), networks);
+            let drops = if *speed_drop {
+                physical::speed_drops(node, *role, ports.as_deref())
+            } else {
+                Vec::new()
+            };
+            (faults, drops)
         }
-        AlertCondition::BondDegraded => physical::bond_faults(node)
-            .into_iter()
-            .filter(|f| f.severity == FaultSeverity::Degraded)
-            .collect(),
+        AlertCondition::BondDegraded => (
+            physical::bond_faults(node)
+                .into_iter()
+                .filter(|f| f.severity == FaultSeverity::Degraded)
+                .collect(),
+            Vec::new(),
+        ),
         _ => return LeafSeen::unknown(),
     };
-    let detail = (!faults.is_empty()).then(|| {
-        faults
-            .iter()
-            .map(|f| format!("{} {}", f.port, f.severity.as_str()))
-            .collect::<Vec<_>>()
-            .join(", ")
-    });
+    let parts: Vec<String> = faults
+        .iter()
+        .map(|f| format!("{} {}", f.port, f.severity.as_str()))
+        .chain(drops.iter().map(|d| d.describe()))
+        .collect();
     LeafSeen::State {
-        truth: Truth::from_bool(!faults.is_empty()),
+        truth: Truth::from_bool(!parts.is_empty()),
         value: None,
-        detail,
+        detail: (!parts.is_empty()).then(|| parts.join(", ")),
+    }
+}
+
+/// 하드웨어 잎(계획 82 §7.4): 노드 레코드의 요약으로 — 맞는 부품이 하나라도 있으면 참(그 부품들을 설명으로), 요약을 믿을
+/// 수 없으면(오프라인·유지 보수·요약 없음) 모름. `hw_event`는 이벤트 잎(마지막 이벤트 때)이다.
+pub(crate) fn hw_leaf(node: &Node, c: &AlertCondition) -> LeafSeen {
+    if let AlertCondition::HwEvent { level } = c {
+        return LeafSeen::Event {
+            last: hw::last_event(*level, node).flatten().map(|(at, _)| at),
+        };
+    }
+    match hw::findings(c, node) {
+        Some(found) => LeafSeen::State {
+            truth: Truth::from_bool(!found.is_empty()),
+            value: None,
+            detail: hw::join(&found),
+        },
+        None => LeafSeen::unknown(),
     }
 }
 
@@ -312,6 +349,8 @@ pub(crate) struct LeaderWorld<'a> {
     pub nodes: &'a [Node],
     /// SDN 잎의 입력(없으면 SDN 잎은 모름)
     pub sdn: Option<SdnInputs<'a>>,
+    /// 오프라인 노드의 전원 읽기(리더 경보 엔진의 것 — 없으면 `node_power_off` 잎은 오프라인 노드에서 모름)
+    pub power: Option<&'a HashMap<Uuid, PowerSeen>>,
 }
 
 fn from_bools(list: Vec<(AlertSubject, bool, Option<String>)>) -> LeafFindings {
@@ -324,9 +363,10 @@ fn from_bools(list: Vec<(AlertSubject, bool, Option<String>)>) -> LeafFindings {
 fn leader_leaf(
     w: &LeaderWorld<'_>,
     spec: &AlertRuleSpec,
-    c: &AlertCondition,
+    t: &TermRef<'_>,
     now: i64,
 ) -> Option<LeafFindings> {
+    let c = t.condition;
     use super::engine::{
         drift_findings, joined_findings, renew_findings, rpo_findings, source_returned,
         store_findings, suspicion_findings, verify_findings,
@@ -368,6 +408,56 @@ fn leader_leaf(
                 })
                 .collect()
         }
+        // 하드웨어 잎(계획 82): 노드 레코드로. 이벤트 잎(`hw_event`)은 여기서 `within`을 잰다(리더 트리의 잎 판정은 상태다).
+        AlertCondition::HwEvent { level } => w
+            .nodes
+            .iter()
+            .filter(applies)
+            .map(|n| {
+                let found = hw::last_event(*level, n).map(|last| match last {
+                    Some((at, text)) if now - at <= t.within_ms() => (
+                        true,
+                        Some(format!("{text} ({} ago)", tree::elapsed(now - at))),
+                    ),
+                    _ => (false, None),
+                });
+                let (holds, detail) = match found {
+                    Some((h, d)) => (Some(h), d),
+                    None => (None, None),
+                };
+                (n.id, (node_subject(n), holds, detail))
+            })
+            .collect(),
+        c if c.is_hw() => w
+            .nodes
+            .iter()
+            .filter(applies)
+            .map(|n| {
+                let (holds, detail) = match hw::findings(c, n) {
+                    Some(found) => (Some(!found.is_empty()), hw::join(&found)),
+                    None => (None, None),
+                };
+                (n.id, (node_subject(n), holds, detail))
+            })
+            .collect(),
+        // 전원 꺼짐(계획 82): 온라인 노드는 거짓, 오프라인 노드는 리더가 BMC로 읽은 전원
+        AlertCondition::NodePowerOff => w
+            .nodes
+            .iter()
+            .filter(applies)
+            .filter(|n| !n.spec.maintenance && !n.spec.witness)
+            .map(|n| {
+                let (holds, detail) = if n.status.online {
+                    (Some(false), None)
+                } else {
+                    match w.power.and_then(|p| p.get(&n.id)) {
+                        Some(seen) => (seen.holds(), Some(seen.text())),
+                        None => (None, None),
+                    }
+                };
+                (n.id, (node_subject(n), holds, detail))
+            })
+            .collect(),
         c if c.is_sdn() && !c.is_event() => {
             let Some(inputs) = &w.sdn else {
                 return Some(HashMap::new());
@@ -413,7 +503,7 @@ pub(crate) fn leader_verdicts(
     let mut by_path: HashMap<String, LeafFindings> = HashMap::new();
     let mut universe: BTreeMap<Uuid, AlertSubject> = BTreeMap::new();
     for (path, t) in tree::leaves(c) {
-        let found = leader_leaf(w, spec, t.condition, now)?;
+        let found = leader_leaf(w, spec, &t, now)?;
         if t.on == TermOn::Subject {
             for (id, (s, _, _)) in &found {
                 universe.entry(*id).or_insert_with(|| s.clone());
@@ -439,6 +529,7 @@ pub(crate) fn leader_verdicts(
                     name: vm.name.clone(),
                     node: node.map(|n| n.name.clone()),
                     port: None,
+                    component: None,
                 },
             );
         }

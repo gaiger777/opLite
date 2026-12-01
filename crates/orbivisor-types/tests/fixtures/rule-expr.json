@@ -53,6 +53,41 @@
         { "kind": "all", "for_secs": 86400, "of": [
           { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 2 },
           { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 3 } ] } ] } },
+    { "expr": "hw.psu_redundancy_lost",
+      "term": { "kind": "hw_psu_redundancy_lost" } },
+    { "expr": "node.cpu > 90 for 5m and (node.mem_percent > 95 or hw.psu_redundancy_lost)",
+      "term": { "kind": "all", "of": [
+        { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90, "for_secs": 300 },
+        { "kind": "any", "of": [
+          { "kind": "node_metric", "metric": "mem_percent", "op": "gt", "value": 95 },
+          { "kind": "hw_psu_redundancy_lost" } ] } ] } },
+    { "expr": "hw.disk_failing(level=warning, wear_percent=90) or hw.raid_degraded",
+      "term": { "kind": "any", "of": [
+        { "kind": "hw_disk_failing", "level": "warning", "wear_percent": 90 },
+        { "kind": "hw_raid_degraded" } ] } },
+    { "expr": "hw.sensor(kinds=[voltage, chassis], level=warning)",
+      "term": { "kind": "hw_sensor", "kinds": ["voltage", "chassis"], "level": "warning" } },
+    { "expr": "hw.event(level=critical) within 10m and node.temp_max > 80",
+      "term": { "kind": "all", "of": [
+        { "kind": "hw_event", "level": "critical", "within_secs": 600 },
+        { "kind": "node_metric", "metric": "temp_max", "op": "gt", "value": 80 } ] } },
+    { "expr": "node_power_off",
+      "term": { "kind": "node_power_off" } },
+    { "expr": "node_link_down(role=uplink, speed_drop=true)",
+      "term": { "kind": "node_link_down", "role": "uplink", "speed_drop": true } },
+    { "expr": "vm.cpu > 90 and host.hw.fan_failed",
+      "term": { "kind": "all", "of": [
+        { "kind": "vm_metric", "metric": "cpu", "op": "gt", "value": 90 },
+        { "kind": "hw_fan_failed", "on": "host" } ] } },
+    { "expr": "node.net_errors > 10 for 1m",
+      "term": { "kind": "node_metric", "metric": "net_errors", "op": "gt", "value": 10, "for_secs": 60 } },
+    { "expr": "hw.memory_errors(corrected_per_hour=0) or hw.psu_failed or hw.fan_failed or hw.temperature(level=critical) or hw.bmc_unreachable",
+      "term": { "kind": "any", "of": [
+        { "kind": "hw_memory_errors", "corrected_per_hour": 0 },
+        { "kind": "hw_psu_failed" },
+        { "kind": "hw_fan_failed" },
+        { "kind": "hw_temperature", "level": "critical" },
+        { "kind": "hw_bmc_unreachable" } ] } },
     { "expr": "node.fs_percent > 80 and not (node.net_tx > 10 or node_link_down(ports=\"eth?\", role=uplink))",
       "term": { "kind": "all", "of": [
         { "kind": "node_metric", "metric": "fs_percent", "op": "gt", "value": 80 },

@@ -6022,6 +6022,8 @@ export interface components {
             kind: "node_link_down";
             ports?: string;
             role?: components["schemas"]["LinkRole"];
+            /** @description 기억한 속도보다 낮게 붙은 포트도 참(계획 82 §7.4 — 기능 `hardware-health`, [`crate::physical::speed_drops`]) */
+            speed_drop?: boolean;
         } | {
             /** @enum {string} */
             kind: "bond_degraded";
@@ -6040,6 +6042,54 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "node_joined";
+        } | {
+            /** @enum {string} */
+            kind: "hw_psu_redundancy_lost";
+        } | {
+            /** @enum {string} */
+            kind: "hw_psu_failed";
+        } | {
+            /** @enum {string} */
+            kind: "hw_fan_failed";
+        } | {
+            /** @enum {string} */
+            kind: "hw_temperature";
+            level?: components["schemas"]["HwLevel"];
+        } | {
+            /** @enum {string} */
+            kind: "hw_disk_failing";
+            level?: components["schemas"]["HwLevel"];
+            /**
+             * Format: int32
+             * @default 90
+             */
+            wear_percent: number;
+        } | {
+            /**
+             * Format: int32
+             * @default 10
+             */
+            corrected_per_hour: number;
+            /** @enum {string} */
+            kind: "hw_memory_errors";
+        } | {
+            /** @enum {string} */
+            kind: "hw_raid_degraded";
+        } | {
+            /** @enum {string} */
+            kind: "hw_bmc_unreachable";
+        } | {
+            /** @enum {string} */
+            kind: "hw_sensor";
+            kinds?: components["schemas"]["ComponentKind"][];
+            level?: components["schemas"]["HwLevel"];
+        } | {
+            /** @enum {string} */
+            kind: "hw_event";
+            level?: components["schemas"]["HwLevel"];
+        } | {
+            /** @enum {string} */
+            kind: "node_power_off";
         } | {
             /** @enum {string} */
             kind: "all";
@@ -6136,6 +6186,8 @@ export interface components {
         AlertState: "pending" | "firing";
         /** @description 경보가 가리키는 것 */
         AlertSubject: {
+            /** @description 하드웨어 경보(`hw_*` 하나짜리 규칙, 계획 82 §3.4)의 부품 id(`PSU2`·`nvme0n1`). 한 노드에서 부품마다 경보가 따로다. */
+            component?: string;
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["SubjectKind"];
@@ -6851,7 +6903,7 @@ export interface components {
         BmcTest: {
             error?: string;
             /** @description BMC가 알린 전체 단계(Redfish `HealthRollup`, IPMI는 센서의 가장 나쁜 것) */
-            health?: components["schemas"]["Health"];
+            health?: components["schemas"]["HwHealth"];
             kind: components["schemas"]["BmcKind"];
             /** @description 전원(Redfish `PowerState`) */
             power?: string;
@@ -7664,7 +7716,7 @@ export interface components {
         };
         /** @description 부품 하나의 건강(노드 상태 — 바뀔 때만 쓴다) */
         Component: {
-            health: components["schemas"]["Health"];
+            health: components["schemas"]["HwHealth"];
             /** @description 노드 안에서 부품을 가리키는 이름(`PSU2`·`coretemp Package id 0`·`nvme0`·`md0`·`DIMM_A1`, 64바이트까지) */
             id: string;
             kind: components["schemas"]["ComponentKind"];
@@ -9936,7 +9988,7 @@ export interface components {
              */
             at: number;
             /** @description `warning`·`critical`(그보다 가벼운 항목은 싣지 않는다) */
-            level: components["schemas"]["Health"];
+            level: components["schemas"]["HwHealth"];
             source: components["schemas"]["SourceKind"];
             /** @description 항목 글(120바이트까지) */
             text: string;
@@ -9967,7 +10019,7 @@ export interface components {
             last_event?: components["schemas"]["HardwareEvent"];
             memory?: components["schemas"]["MemoryErrors"];
             /** @description 부품의 가장 나쁜 단계. 읽은 원천이 하나도 없으면 `unknown`이다. */
-            overall: components["schemas"]["Health"];
+            overall: components["schemas"]["HwHealth"];
             psu_redundancy?: components["schemas"]["Redundancy"];
             /** @description 원천마다(종류 순) */
             sources: components["schemas"]["SourceState"][];
@@ -10339,6 +10391,16 @@ export interface components {
             host_node?: number;
             size: components["schemas"]["PageKind"];
         };
+        /**
+         * @description 건강 단계. 순서는 나쁜 정도다(`ok` < `unknown` < `warning` < `critical`).
+         * @enum {string}
+         */
+        HwHealth: "ok" | "unknown" | "warning" | "critical";
+        /**
+         * @description 하드웨어 조건의 단계 문턱(계획 82 §7.4)
+         * @enum {string}
+         */
+        HwLevel: "warning" | "critical";
         /**
          * @description 인터페이스 하나의 표본(계획 75, `/sys/class/net/<if>/statistics`의 직전 표본과의 차). 첫 표본·카운터가 되감긴
          *     표본은 값이 없다.
@@ -10927,6 +10989,12 @@ export interface components {
             name: string;
             /** @description 마지막으로 본 역할(업링크·underlay·service) */
             role: components["schemas"]["PortRole"];
+            /**
+             * Format: int32
+             * @description 이 포트(이더넷·그 밖)가 링크가 있을 때 붙었던 가장 높은 속도(Mb/s, 계획 82 — `node_link_down.speed_drop`). 올라갈 때만
+             *     바뀐다(노드 상태를 자주 쓰지 않게).
+             */
+            speed_mbps?: number;
         };
         /** @description 마지막 시험 장애 조치 */
         LastTest: {
@@ -14061,7 +14129,7 @@ export interface components {
          * @description 노드 지표 규칙의 값
          * @enum {string}
          */
-        NodeAlertMetric: "cpu" | "mem_percent" | "fs_percent" | "disk_read" | "disk_write" | "net_rx" | "net_tx";
+        NodeAlertMetric: "cpu" | "mem_percent" | "fs_percent" | "disk_read" | "disk_write" | "net_rx" | "net_tx" | "temp_max" | "net_errors";
         /** @description 노드 하나의 용량 */
         NodeCapacity: {
             cpu: components["schemas"]["CpuCapacity"];
@@ -14409,6 +14477,12 @@ export interface components {
             mem_total_mib?: number | null;
             /** Format: int64 */
             mem_used_mib?: number | null;
+            /**
+             * Format: double
+             * @description 물리(이더넷) 포트의 받기·보내기 오류 합/초(계획 82 §7.4 — 경보 지표 `net_errors`). 실시간 표본에만 있고 기록에는
+             *     두지 않는다. 없으면(이더넷 표본 없음·옛 노드·macOS) 쓰지 않는다.
+             */
+            net_errors?: number;
             /**
              * Format: double
              * @description 실제 NIC의 받기 바이트/초
@@ -15743,7 +15817,7 @@ export interface components {
         ReadinessKind: "recovery-point" | "network" | "security-group" | "pool" | "node";
         /** @description 부품 하나의 지금 값 */
         Reading: {
-            health: components["schemas"]["Health"];
+            health: components["schemas"]["HwHealth"];
             id: string;
             kind: components["schemas"]["ComponentKind"];
             reason?: string;

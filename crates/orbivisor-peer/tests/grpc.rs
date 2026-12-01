@@ -354,6 +354,7 @@ impl MetricsSource for FakeMetrics {
                 fs_total_mib: None,
                 interfaces: Vec::new(),
                 temp_max_c: None,
+                net_errors: None,
             })
             .collect();
         MetricsReply {
@@ -1615,6 +1616,7 @@ impl orbivisor_peer::AlertsSource for FakeAlerts {
                     name: "n2".into(),
                     node: Some("n2".into()),
                     port: None,
+                    component: None,
                 },
                 state: AlertState::Firing,
                 since: 1_000,

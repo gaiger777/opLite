@@ -36,6 +36,11 @@ pub struct NodeSample {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub temp_max_c: Option<f64>,
+    /// 물리(이더넷) 포트의 받기·보내기 오류 합/초(계획 82 §7.4 — 경보 지표 `net_errors`). 실시간 표본에만 있고 기록에는
+    /// 두지 않는다. 없으면(이더넷 표본 없음·옛 노드·macOS) 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub net_errors: Option<f64>,
 }
 
 /// 표본 하나에 담는 인터페이스 수의 상한
@@ -383,6 +388,7 @@ impl NodeSample {
             fs_total_mib: v(8).map(to_mib),
             interfaces: Vec::new(),
             temp_max_c: None,
+            net_errors: None,
         }
     }
 }
@@ -943,6 +949,7 @@ mod tests {
             fs_total_mib: Some(9),
             interfaces: Vec::new(),
             temp_max_c: None,
+            net_errors: None,
         };
         assert_eq!(
             n.values(),
@@ -1006,6 +1013,7 @@ mod tests {
             fs_total_mib: None,
             interfaces: Vec::new(),
             temp_max_c: None,
+            net_errors: None,
         };
         assert_eq!(NodeSample::from_values(5_000, &n.values()), n);
         let v = VmSample {

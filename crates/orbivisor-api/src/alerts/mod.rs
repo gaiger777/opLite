@@ -8,6 +8,7 @@
 
 mod book;
 mod engine;
+mod power;
 pub mod preview;
 mod send;
 mod trees;
@@ -82,6 +83,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     // 링크 조건(계획 75 §3.4)도 옛 노드가 풀지 못한다.
     if spec.condition.is_link() {
         require_feature(&state.cluster, orbivisor_types::node::LINK_ALERTS)?;
+    }
+    // 하드웨어 조건·지표(계획 82 §7.4)도 옛 노드가 풀지 못한다(트리면 잎 가운데 하나라도).
+    if spec.condition.is_hardware() {
+        require_feature(&state.cluster, orbivisor_types::node::HARDWARE_HEALTH)?;
     }
     // DR 조건(계획 76 §3.4)도 옛 노드가 풀지 못한다.
     if spec.condition.is_dr() {

@@ -414,6 +414,11 @@ pub struct KnownPort {
     /// 처음 기억했거나 다시 나타난 때, 사라졌으면 사라진 것을 안 때(유닉스 ms). 매 회차 바꾸지 않는다(노드 상태를
     /// 쓸데없이 다시 쓰지 않게).
     pub last_seen_ms: u64,
+    /// 이 포트(이더넷·그 밖)가 링크가 있을 때 붙었던 가장 높은 속도(Mb/s, 계획 82 — `node_link_down.speed_drop`). 올라갈 때만
+    /// 바뀐다(노드 상태를 자주 쓰지 않게).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub speed_mbps: Option<u32>,
 }
 
 /// 기억하는 포트의 상한(노드 인터페이스 상한과 같음)
@@ -1223,6 +1228,7 @@ pub fn remember_ports(
             last_seen_ms: prev
                 .filter(|k| !k.missing)
                 .map_or(now_ms, |k| k.last_seen_ms),
+            speed_mbps: top_speed(prev.and_then(|k| k.speed_mbps), i),
         });
     }
     // 본딩마다 지난번에 기억한 구성 포트
@@ -1264,6 +1270,84 @@ pub fn remember_ports(
     }
     out.truncate(MAX_KNOWN_PORTS);
     out
+}
+
+/// 기억할 가장 높은 속도: 링크가 있는 이더넷·그 밖 포트의 지금 속도와 지난 기억 가운데 큰 것
+fn top_speed(prev: Option<u32>, i: &NodeInterface) -> Option<u32> {
+    let now = i
+        .speed_mbps
+        .filter(|_| {
+            i.carrier == Some(true)
+                && matches!(i.kind, InterfaceKind::Ethernet | InterfaceKind::Other)
+        })
+        .filter(|s| *s > 0);
+    prev.max(now)
+}
+
+/// 속도가 낮아진 포트 하나(계획 82 §7.4 `node_link_down.speed_drop`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeedDrop {
+    pub port: String,
+    /// 지금 속도(Mb/s)
+    pub now_mbps: u32,
+    /// 기억한 가장 높은 속도(Mb/s)
+    pub was_mbps: u32,
+    /// 이 포트가 든 본딩
+    pub bond: Option<String>,
+}
+
+impl SpeedDrop {
+    /// 알림 설명: `eno1 runs at 1 Gb/s (was 10 Gb/s)`
+    pub fn describe(&self) -> String {
+        format!(
+            "{} runs at {} (was {})",
+            self.port,
+            speed_text(self.now_mbps),
+            speed_text(self.was_mbps)
+        )
+    }
+}
+
+/// `1000` → `1 Gb/s`, `100` → `100 Mb/s`, `2500` → `2.5 Gb/s`
+pub fn speed_text(mbps: u32) -> String {
+    if mbps >= 1000 && mbps.is_multiple_of(100) {
+        let g = f64::from(mbps) / 1000.0;
+        format!("{g} Gb/s")
+    } else {
+        format!("{mbps} Mb/s")
+    }
+}
+
+/// 링크가 살아 있는데 기억한 가장 높은 속도보다 낮게 붙은 이더넷·그 밖 포트(`node_link_down.speed_drop`). `role`·`ports`
+/// 거르기는 [`link_faults`]와 같되 본딩 구성 포트도 본다(본딩 하나가 느려지면 이중화 대역폭을 잃는다).
+pub fn speed_drops(node: &Node, role: LinkRole, ports: Option<&str>) -> Vec<SpeedDrop> {
+    let host = Host::of(node);
+    let list = host.ports();
+    list.iter()
+        .enumerate()
+        .filter(|(_, p)| matches!(p.kind, PortKind::Ethernet | PortKind::Other))
+        .filter(|(_, p)| p.health != LinkHealth::Down && p.carrier == Some(true))
+        .filter(|(n, p)| match role {
+            LinkRole::Uplink => watched(p) || host.bond_name(*n).is_some(),
+            LinkRole::Any => true,
+        })
+        .filter(|(_, p)| ports.is_none_or(|g| glob_match(g, &p.name)))
+        .filter_map(|(n, p)| {
+            let now = p.speed_mbps.filter(|s| *s > 0)?;
+            let was = node
+                .status
+                .known_ports
+                .iter()
+                .find(|k| k.name == p.name)?
+                .speed_mbps?;
+            (now < was).then(|| SpeedDrop {
+                port: p.name.clone(),
+                now_mbps: now,
+                was_mbps: was,
+                bond: host.bond_name(n).map(str::to_string),
+            })
+        })
+        .collect()
 }
 
 /// 노드의 본딩 감시(감사 `node.bond-degraded`)용: 사라진 기억 포트를 그 본딩의 `missing` 구성 포트로 넣고 `up`인 본딩은
@@ -2479,6 +2563,7 @@ mod tests {
             bridges: vec![],
             missing: false,
             last_seen_ms: 1,
+            speed_mbps: None,
         }
     }
 
@@ -2819,6 +2904,36 @@ mod tests {
         n.status.known_ports = remember(&n, &[], 70);
         assert!(k(&n, "eno2").is_none());
         assert!(k(&n, "eno9").is_none());
+    }
+
+    /// 기억 포트는 링크가 있을 때 본 가장 높은 속도를 남기고(내려가도 그대로), 그보다 낮게 붙은 포트가 `speed_drops`다.
+    #[test]
+    fn speed_drops_against_the_remembered_top_speed() {
+        let mut storage = eth("ens1f0", None);
+        storage.addresses = vec!["10.10.0.11/24".into()];
+        storage.carrier = Some(true);
+        storage.speed_mbps = Some(10_000);
+        let mut idle = eth("eno9", None);
+        idle.carrier = Some(true);
+        idle.speed_mbps = Some(1000);
+        let mut n = node("a", vec![storage, idle], &[]);
+        let present: BTreeSet<&str> = ["ens1f0", "eno9"].into_iter().collect();
+        n.status.known_ports = remember_ports(&n.status, &n.spec.address, &present, 1);
+        assert_eq!(n.status.known_ports[0].speed_mbps, Some(10_000));
+        assert!(speed_drops(&n, LinkRole::Uplink, None).is_empty());
+        // 1G로 다시 붙음 → 기억은 10G 그대로, 낮아짐
+        n.status.interfaces[0].speed_mbps = Some(1000);
+        n.status.known_ports = remember_ports(&n.status, &n.spec.address, &present, 2);
+        assert_eq!(n.status.known_ports[0].speed_mbps, Some(10_000));
+        let d = speed_drops(&n, LinkRole::Uplink, None);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].describe(), "ens1f0 runs at 1 Gb/s (was 10 Gb/s)");
+        assert!(speed_drops(&n, LinkRole::Uplink, Some("eno*")).is_empty());
+        // 링크가 끊긴 포트는 속도 낮아짐이 아니라 끊김이다.
+        n.status.interfaces[0] = down(n.status.interfaces[0].clone());
+        assert!(speed_drops(&n, LinkRole::Any, None).is_empty());
+        assert_eq!(speed_text(2500), "2.5 Gb/s");
+        assert_eq!(speed_text(100), "100 Mb/s");
     }
 
     /// 관리자가 내린 브리지(`ip link set vmbr0 down`)는 업링크가 살아도 끊김이다. 올라와 있는 내부 브리지는 아니다.

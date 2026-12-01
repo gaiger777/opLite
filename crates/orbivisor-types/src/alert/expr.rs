@@ -124,7 +124,14 @@ pub(super) fn print_leaf(t: TermRef<'_>) -> String {
             if host {
                 s.push_str("host.");
             }
-            s.push_str(c.kind());
+            // 하드웨어 잎은 `hw.` 꼴(계획 82 §5.3 — `hw.psu_redundancy_lost`)
+            match c.kind().strip_prefix("hw_") {
+                Some(rest) if c.is_hw() => {
+                    s.push_str("hw.");
+                    s.push_str(rest);
+                }
+                _ => s.push_str(c.kind()),
+            }
             let Ok(Value::Object(mut fields)) = serde_json::to_value(c) else {
                 return s;
             };
@@ -490,12 +497,21 @@ impl Parser {
         }
         self.next();
         let (sub, sub_column) = self.word("a metric or condition name")?;
+        // 하드웨어 잎 `hw.psu_failed`(= `hw_psu_failed`)
+        if name == "hw" {
+            return self.generic(format!("hw_{sub}"), column, TermOn::Subject);
+        }
         let op = match self.peek() {
             Tok::Sym('>') => Some(AlertOp::Gt),
             Tok::Sym('<') => Some(AlertOp::Lt),
             _ => None,
         };
         let Some(op) = op else {
+            if name == "host" && sub == "hw" && *self.peek() == Tok::Sym('.') {
+                self.next();
+                let (rest, _) = self.word("a hardware condition name")?;
+                return self.generic(format!("hw_{rest}"), sub_column, TermOn::Host);
+            }
             if name == "host" {
                 return self.generic(sub, sub_column, TermOn::Host);
             }
@@ -525,12 +541,14 @@ impl Parser {
             "node" | "host" => {
                 let metric: NodeAlertMetric = serde_json::from_value(Value::String(sub.clone()))
                     .map_err(|_| bad(format!(
-                        "unknown node metric {sub:?}: use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx or net_tx"
+                        "unknown node metric {sub:?}: use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx, net_tx, temp_max or net_errors"
                     )))?;
                 let kind = match metric {
                     NodeAlertMetric::Cpu
                     | NodeAlertMetric::MemPercent
                     | NodeAlertMetric::FsPercent => Unit::Percent,
+                    NodeAlertMetric::TempMax => Unit::Celsius,
+                    NodeAlertMetric::NetErrors => Unit::Plain,
                     _ => Unit::Rate,
                 };
                 let value = kind
@@ -611,13 +629,20 @@ impl Parser {
             }
             self.expect(')')?;
         }
+        let shown = match name.strip_prefix("hw_") {
+            Some(rest) => format!("hw.{rest}"),
+            None => name.clone(),
+        };
         let condition: AlertCondition =
             serde_json::from_value(Value::Object(fields)).map_err(|e| ExprError {
                 column,
-                message: if e.to_string().starts_with("unknown variant") {
-                    format!("unknown condition {name:?}")
+                message: if e
+                    .to_string()
+                    .starts_with(&format!("unknown variant `{name}`"))
+                {
+                    format!("unknown condition {shown:?}")
                 } else {
-                    format!("{name}: {e}")
+                    format!("{shown}: {e}")
                 },
             })?;
         let mut t = Term::new(condition);
@@ -680,8 +705,10 @@ enum Unit {
     Rate,
     /// MiB 값: `MiB`·`GiB`·`TiB`
     Mib,
-    /// 단위 없음(IOPS)
+    /// 단위 없음(IOPS·오류/초)
     Plain,
+    /// °C: 단위 없음 또는 `C`
+    Celsius,
 }
 
 impl Unit {
@@ -698,6 +725,7 @@ impl Unit {
             (Self::Mib, "MiB") => 1.0,
             (Self::Mib, "GiB") => 1024.0,
             (Self::Mib, "TiB") => 1024.0 * 1024.0,
+            (Self::Celsius, "C") => 1.0,
             _ => return None,
         };
         Some(v * mult)
@@ -763,6 +791,23 @@ mod tests {
             ("certificate_expiring", "certificate_expiring(days=14)"),
             ("not not node_offline", "not not node_offline"),
             ("host.node_link_down", "host.node_link_down(role=uplink)"),
+            ("hw_psu_failed", "hw.psu_failed"),
+            ("host.hw_fan_failed", "host.hw.fan_failed"),
+            ("host . hw . fan_failed", "host.hw.fan_failed"),
+            ("hw.temperature", "hw.temperature(level=critical)"),
+            (
+                "hw.disk_failing(wear_percent=80, level=warning)",
+                "hw.disk_failing(level=warning, wear_percent=80)",
+            ),
+            (
+                "hw.event within 600s",
+                "hw.event(level=critical) within 10m",
+            ),
+            ("node.temp_max > 80C", "node.temp_max > 80"),
+            (
+                "node_link_down(speed_drop=false)",
+                "node_link_down(role=uplink)",
+            ),
         ] {
             if want.is_empty() {
                 assert!(parse(src).is_err());
@@ -775,7 +820,8 @@ mod tests {
             t.condition,
             AlertCondition::NodeLinkDown {
                 ports: Some("eno*".into()),
-                role: LinkRole::Any
+                role: LinkRole::Any,
+                speed_drop: false,
             }
         );
         // and가 or보다 단단하다, not이 가장 단단하다.
@@ -820,7 +866,14 @@ mod tests {
         );
         assert_eq!(
             e("node.cpux > 90"),
-            "at column 6: unknown node metric \"cpux\": use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx or net_tx"
+            "at column 6: unknown node metric \"cpux\": use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx, net_tx, temp_max or net_errors"
+        );
+        assert_eq!(e("hw.psu"), "at column 1: unknown condition \"hw.psu\"");
+        assert!(
+            e("hw.temperature(level=hot)")
+                .starts_with("at column 1: hw.temperature: unknown variant `hot`"),
+            "{}",
+            e("hw.temperature(level=hot)")
         );
         assert_eq!(e("nope"), "at column 1: unknown condition \"nope\"");
         assert_eq!(

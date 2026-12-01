@@ -2,8 +2,10 @@
 
 use orbivisor_types::alert::expr::{parse, print};
 use orbivisor_types::alert::{
-    AlertCondition, AlertOp, AlertRuleSpec, LinkRole, NodeAlertMetric, Term, TermOn, VmAlertMetric,
+    AlertCondition, AlertOp, AlertRuleSpec, HwLevel, LinkRole, NodeAlertMetric, Term, TermOn,
+    VmAlertMetric,
 };
+use orbivisor_types::hardware::ComponentKind;
 
 fn cases() -> Vec<(String, serde_json::Value)> {
     let text = include_str!("fixtures/rule-expr.json");
@@ -72,13 +74,22 @@ fn leaf(r: &mut Rng) -> Term {
     } else {
         AlertOp::Lt
     };
-    let mut t = Term::new(match r.below(8) {
+    let level = |r: &mut Rng| {
+        if r.below(2) == 0 {
+            HwLevel::Warning
+        } else {
+            HwLevel::Critical
+        }
+    };
+    let mut t = Term::new(match r.below(12) {
         0 => AlertCondition::NodeMetric {
             metric: [
                 NodeAlertMetric::Cpu,
                 NodeAlertMetric::NetRx,
                 NodeAlertMetric::FsPercent,
-            ][r.below(3) as usize],
+                NodeAlertMetric::TempMax,
+                NodeAlertMetric::NetErrors,
+            ][r.below(5) as usize],
             op,
             value,
         },
@@ -96,6 +107,7 @@ fn leaf(r: &mut Rng) -> Term {
             } else {
                 LinkRole::Uplink
             },
+            speed_drop: r.below(2) == 0,
         },
         4 => AlertCondition::TaskFailed {
             ops: (0..r.below(3)).map(|i| format!("op-{i}")).collect(),
@@ -104,6 +116,28 @@ fn leaf(r: &mut Rng) -> Term {
             days: r.below(365) as u16 + 1,
         },
         6 => AlertCondition::NodeOffline,
+        8 => AlertCondition::HwDiskFailing {
+            level: level(r),
+            wear_percent: r.below(100) as u8 + 1,
+        },
+        9 => AlertCondition::HwSensor {
+            kinds: [
+                vec![],
+                vec![ComponentKind::Voltage],
+                vec![ComponentKind::Chassis, ComponentKind::Other],
+            ][r.below(3) as usize]
+                .clone(),
+            level: level(r),
+        },
+        10 => AlertCondition::HwEvent { level: level(r) },
+        11 => [
+            AlertCondition::HwPsuFailed,
+            AlertCondition::HwPsuRedundancyLost,
+            AlertCondition::HwMemoryErrors {
+                corrected_per_hour: r.below(100) as u32,
+            },
+        ][r.below(3) as usize]
+            .clone(),
         _ => AlertCondition::BondDegraded,
     });
     if t.condition.is_event() {
@@ -113,10 +147,11 @@ fn leaf(r: &mut Rng) -> Term {
     } else if r.below(3) == 0 {
         t.for_secs = r.below(86_400) as u32 + 1;
     }
-    if matches!(
+    if (matches!(
         t.condition,
         AlertCondition::NodeMetric { .. } | AlertCondition::NodeLinkDown { .. }
-    ) && r.below(4) == 0
+    ) || t.condition.is_hw())
+        && r.below(4) == 0
     {
         t.on = TermOn::Host;
     }

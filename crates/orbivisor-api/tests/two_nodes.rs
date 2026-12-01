@@ -2476,6 +2476,7 @@ impl MetricsSource for FakeMetrics {
                             fs_total_mib: None,
                             interfaces: Vec::new(),
                             temp_max_c: None,
+                            net_errors: None,
                         })
                         .collect(),
                 }),

@@ -19,6 +19,7 @@ use std::time::Duration;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_cluster::watch::{Watch, WatchError, WatchEvent};
 use orbivisor_cluster::{Cluster, Typed};
+use orbivisor_types::alert::hw;
 use orbivisor_types::alert::sdn::{SdnFinding, SdnInputs, SdnObservations};
 use orbivisor_types::alert::tree::Match;
 use orbivisor_types::alert::{
@@ -50,6 +51,7 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::book::{AlertBook, EVENT_KEEP_MS, MAX_ACTIVE, NodeAlertState};
+use super::power::{PowerReads, PowerSeen};
 use super::send::{Notification, Sender, SenderConfig};
 use super::trees::{self, LeaderWorld, NodeWorld, Timers};
 use crate::state::AppState;
@@ -142,6 +144,8 @@ async fn run(state: Arc<AppState>, config: AlertEngineConfig, mut stop: oneshot:
         leader_timers: Timers::new(),
         tick_node: None,
         tick_vms: HashMap::new(),
+        power: PowerReads::default(),
+        hw_events_seen: HashMap::new(),
     };
     let mut watch = engine.subscribe(true);
     let mut interval = tokio::time::interval(config.tick);
@@ -200,6 +204,10 @@ struct Engine {
     /// 이 tick에 읽은 표본(단일 조건 규칙과 트리가 같은 점을 보게 — 읽으면 커서가 나아간다)
     tick_node: Option<Option<NodeSample>>,
     tick_vms: HashMap<Uuid, Option<VmSample>>,
+    /// 리더: 오프라인 노드의 전원 읽기(계획 82 — `node_offline` detail·`node_power_off`)
+    power: PowerReads,
+    /// 리더: `hw_event` 규칙이 노드마다 마지막으로 본 이벤트 때((규칙, 노드) → 유닉스 초)
+    hw_events_seen: HashMap<(Uuid, Uuid), u64>,
 }
 
 /// 새 관찰 `now`에 같은 임기의 앞 관찰 `prev`가 알던 게이트웨이 주인 가운데 `now`에 없는 것을 더한다(리뷰 2 m5: A → 주인
@@ -402,6 +410,7 @@ impl Engine {
                 name: format!("{op} {target_name}"),
                 node: Some(me.name.clone()),
                 port: None,
+                component: None,
             };
             let key = subject.key(rule.id);
             if state.events.contains_key(&key) {
@@ -515,6 +524,7 @@ impl Engine {
                 name: me.name.clone(),
                 node: Some(me.name.clone()),
                 port: None,
+                component: None,
             };
             for r in rules
                 .iter()
@@ -554,6 +564,7 @@ impl Engine {
                     name: vm.name.clone(),
                     node: Some(me.name.clone()),
                     port: None,
+                    component: None,
                 };
                 // 도는 VM만 지표를 본다(멈춘 VM의 지표 경보는 알림 없이 뺀다).
                 let running = vm.status.phase == VmPhase::Running;
@@ -606,6 +617,7 @@ impl Engine {
                     name: pool.name.clone(),
                     node: Some(me.name.clone()),
                     port: None,
+                    component: None,
                 };
                 // 잠깐 준비되지 않은 로컬 풀은 값을 모른다. 공유 풀은 준비된 다른 노드가 이어 본다.
                 if !ps.ready {
@@ -652,6 +664,7 @@ impl Engine {
                     name: me.name.clone(),
                     node: Some(me.name.clone()),
                     port: None,
+                    component: None,
                 };
                 let seen = left.map(|left| {
                     Observation::new(left < f64::from(days), Some(left.max(0.0).floor()))
@@ -821,6 +834,8 @@ impl Engine {
             self.last_observed = None;
             self.events_sent.clear();
             self.leader_timers.clear();
+            self.power.clear();
+            self.hw_events_seen.clear();
             return;
         }
         // 새 리더는 앞 리더가 쓴 상태를 아직 적용하지 않았을 수 있으므로 장벽 뒤에 다음 tick부터 본다.
@@ -843,6 +858,21 @@ impl Engine {
             .any(|r| trees::has_leaf(&r.spec.condition, AlertCondition::is_sdn))
             .then(|| self.sdn_world())
             .flatten();
+        // 오프라인 노드의 전원(계획 82): 노드 꺼짐·전원 꺼짐 규칙이 있을 때만 BMC를 읽는다.
+        if all.iter().any(|r| {
+            r.spec.enabled
+                && trees::has_leaf(&r.spec.condition, |c| {
+                    matches!(
+                        c,
+                        AlertCondition::NodeOffline | AlertCondition::NodePowerOff
+                    )
+                })
+        }) {
+            self.power
+                .refresh(&self.state.cluster, &self.state.fence, nodes, now);
+        } else {
+            self.power.clear();
+        }
         let mut timed = HashSet::new();
         let observed = self.observed();
         // 링크 조건(계획 75)의 영향 문구에 쓰는 네트워크·VM: 장애가 있을 때만 이 tick에 한 번 읽는다.
@@ -907,6 +937,27 @@ impl Engine {
                         }
                         None => continue,
                     }
+                }
+                // 하드웨어 이벤트(계획 82 §7.4): 노드마다 새 이벤트를 한 번
+                AlertCondition::HwEvent { level } => {
+                    let f = self.hw_event_findings(&rule, level, nodes, now);
+                    self.sdn_rule(now, &rule, f)
+                }
+                // 하드웨어 조건(계획 82 §7.4): 노드 레코드의 요약으로 부품마다. 오프라인·유지 보수 노드의 경보는 그대로 두되
+                // 되풀이하지 않는다(낡은 요약).
+                ref c if c.is_hw() => {
+                    let (f, quiet) = hw_rule_findings(&rule, nodes);
+                    let (status, mut out) = self.sdn_rule(now, &rule, f);
+                    out.retain(|p| {
+                        p.state != NotificationState::Firing
+                            || !quiet.contains(&p.alert.subject.key(rule.id))
+                    });
+                    (status, out)
+                }
+                // 전원 꺼짐(계획 82): 리더가 오프라인 노드의 BMC로 읽은 전원
+                AlertCondition::NodePowerOff => {
+                    let f = self.power_findings(&rule, nodes);
+                    self.sdn_rule(now, &rule, f)
                 }
                 // 링크 조건(계획 75 §3.4): 노드 상태의 포트·본딩. 영향을 읽지 못하면 그대로 둔다.
                 ref c if c.is_link() => match self.link_findings(&rule, nodes, &mut link_world) {
@@ -985,9 +1036,11 @@ impl Engine {
         observed: Option<&SdnObservations>,
     ) -> Option<(AlertRuleStatus, Vec<Pending>, Vec<String>)> {
         let verdicts = if rule.spec.enabled {
+            let power = self.power.snapshot();
             let world = LeaderWorld {
                 cluster: &self.state.cluster,
                 nodes,
+                power: Some(&power),
                 sdn: sdn.map(|w| w.inputs(nodes, observed, self.last_observed.as_ref(), now)),
             };
             trees::leader_verdicts(&world, rule.id, &rule.spec, &mut self.leader_timers, now)?
@@ -1008,7 +1061,7 @@ impl Engine {
         use orbivisor_types::alert::{
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
-        use orbivisor_types::node::{ALERT_SAFETY, RULE_BUILDER, all_have};
+        use orbivisor_types::node::{ALERT_SAFETY, HARDWARE_HEALTH, RULE_BUILDER, all_have};
         if !all_have(nodes, ALERT_SAFETY) {
             return;
         }
@@ -1022,14 +1075,20 @@ impl Engine {
             return;
         }
         let installed = installed_defaults(&mark);
+        // 하드웨어 기본 규칙(계획 82 §7.5)은 모든 노드가 `hardware-health`를 알 때만 깔고 이름 목록에 적는다(그 전에는 옛
+        // 노드가 조건을 풀지 못한다 — 다음에 모두 알면 그때 한 번).
+        let hardware = all_have(nodes, HARDWARE_HEALTH);
+        let eligible = |spec: &AlertRuleSpec| hardware || !spec.condition.is_hardware();
         let wanted: Vec<_> = default_safety_rules()
             .into_iter()
             .filter(|(name, _)| !installed.iter().any(|n| n == name))
             .filter(|(name, _)| listed || PLAN79_DEFAULT_RULES.contains(name))
+            .filter(|(_, spec)| eligible(spec))
             .collect();
-        // 깔 것이 없고 표지가 이미 이름 목록이면 끝. 계획 79의 표지만 있으면 이름 목록으로 옮겨 적는다.
+        // 깔 것이 없고 표지가 이미 이름 목록이면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다). 계획 79의 표지만
+        // 있으면 이름 목록으로 옮겨 적는다.
         if wanted.is_empty() && !mark.defaults.is_empty() {
-            self.defaults_done = true;
+            self.defaults_done = hardware;
             return;
         }
         let mut created = Vec::new();
@@ -1058,8 +1117,8 @@ impl Engine {
             a.defaults_installed = true;
             if listed {
                 let mut names = installed_defaults(a);
-                for (name, _) in default_safety_rules() {
-                    if !names.iter().any(|n| n == name) {
+                for (name, spec) in default_safety_rules() {
+                    if eligible(&spec) && !names.iter().any(|n| n == name) {
                         names.push(name.to_string());
                     }
                 }
@@ -1069,7 +1128,7 @@ impl Engine {
         .await;
         match marked {
             Ok(_) => {
-                self.defaults_done = listed;
+                self.defaults_done = listed && hardware;
                 tracing::info!(
                     created = created.len(),
                     "installed the default alert rules (shown on screen until a notification target is attached)"
@@ -1139,8 +1198,17 @@ impl Engine {
                 });
             }
             let w = world.as_ref().expect("just read");
+            // 속도 낮아짐(계획 82 `speed_drop`): 끊긴 포트가 아니면서 기억한 속도보다 낮게 붙은 포트
+            let drops: Vec<physical::SpeedDrop> = match &rule.spec.condition {
+                AlertCondition::NodeLinkDown {
+                    ports,
+                    role,
+                    speed_drop: true,
+                } => physical::speed_drops(node, *role, ports.as_deref()),
+                _ => Vec::new(),
+            };
             let faults: Vec<_> = match &rule.spec.condition {
-                AlertCondition::NodeLinkDown { ports, role } => {
+                AlertCondition::NodeLinkDown { ports, role, .. } => {
                     physical::link_faults(node, *role, ports.as_deref(), &w.networks)
                 }
                 _ => physical::bond_faults(node)
@@ -1160,6 +1228,9 @@ impl Engine {
                         !faults
                             .iter()
                             .any(|f| a.subject.port.as_ref() == Some(&f.port))
+                            && !drops
+                                .iter()
+                                .any(|d| a.subject.port.as_ref() == Some(&d.port))
                     })
                     .map(|a| {
                         let port = a.subject.port.as_deref().unwrap_or_default();
@@ -1169,6 +1240,23 @@ impl Engine {
                             holds: Some(false),
                             detail: gone.then(|| format!("{port} is no longer on {}", node.name)),
                         }
+                    }),
+            );
+            out.extend(
+                drops
+                    .iter()
+                    .filter(|d| !faults.iter().any(|f| f.port == d.port))
+                    .map(|d| SdnFinding {
+                        subject: AlertSubject {
+                            kind: SubjectKind::Node,
+                            id: node.id,
+                            name: node.name.clone(),
+                            node: Some(node.name.clone()),
+                            port: Some(d.port.clone()),
+                            component: None,
+                        },
+                        holds: Some(true),
+                        detail: Some(format!("{} on {}", d.describe(), node.name)),
                     }),
             );
             if faults.is_empty() {
@@ -1216,6 +1304,7 @@ impl Engine {
                         name: node.name.clone(),
                         node: Some(node.name.clone()),
                         port: Some(f.port.clone()),
+                        component: None,
                     },
                     holds: Some(true),
                     detail: Some(detail),
@@ -1223,6 +1312,76 @@ impl Engine {
             }
         }
         Some((out, quiet))
+    }
+
+    /// `hw_event` 규칙 하나(계획 82): 노드의 마지막 하드웨어 이벤트(`level` 이상)가 이 리더가 본 것보다 새로우면 참(한 번).
+    /// 리더가 처음 보는 이벤트는 1분 안의 것만 알린다(리더가 바뀔 때 지난 이벤트를 다시 보내지 않게).
+    fn hw_event_findings(
+        &mut self,
+        rule: &AlertRule,
+        level: orbivisor_types::alert::HwLevel,
+        nodes: &[Node],
+        now: i64,
+    ) -> Vec<SdnFinding> {
+        let mut out = Vec::new();
+        for node in nodes.iter().filter(|n| rule.spec.applies_to_node(&n.name)) {
+            let Some(Some((at, text))) = hw::last_event(level, node) else {
+                continue;
+            };
+            let secs = (at / 1000) as u64;
+            let key = (rule.id, node.id);
+            let new = match self.hw_events_seen.insert(key, secs) {
+                Some(seen) => secs > seen,
+                None => now - at <= HW_EVENT_FRESH_MS,
+            };
+            if new {
+                out.push(SdnFinding {
+                    subject: AlertSubject {
+                        kind: SubjectKind::Node,
+                        id: node.id,
+                        name: node.name.clone(),
+                        node: Some(node.name.clone()),
+                        port: None,
+                        component: None,
+                    },
+                    holds: Some(true),
+                    detail: Some(text),
+                });
+            }
+        }
+        out
+    }
+
+    /// `node_power_off` 규칙 하나(계획 82): 온라인 노드는 거짓, 오프라인 노드는 리더가 읽은 전원(꺼짐 참, 켜짐 거짓, 모름).
+    /// 유지 보수·위트니스 노드는 보지 않는다.
+    fn power_findings(&self, rule: &AlertRule, nodes: &[Node]) -> Vec<SdnFinding> {
+        nodes
+            .iter()
+            .filter(|n| rule.spec.applies_to_node(&n.name))
+            .filter(|n| !n.spec.maintenance && !n.spec.witness)
+            .map(|n| {
+                let (holds, detail) = if n.status.online {
+                    (Some(false), None)
+                } else {
+                    match self.power.get(n.id) {
+                        Some(seen) => (seen.holds(), Some(seen.text())),
+                        None => (None, None),
+                    }
+                };
+                SdnFinding {
+                    subject: AlertSubject {
+                        kind: SubjectKind::Node,
+                        id: n.id,
+                        name: n.name.clone(),
+                        node: Some(n.name.clone()),
+                        port: None,
+                        component: None,
+                    },
+                    holds,
+                    detail,
+                }
+            })
+            .collect()
     }
 
     /// SDN 규칙 하나(계획 67 §11)를 본 결과로 진행한다. 상태 조건은 [`advance`](값을 모르면 단계를 그대로), 이벤트
@@ -1319,6 +1478,7 @@ impl Engine {
                     name: node.name.clone(),
                     node: Some(node.name.clone()),
                     port: None,
+                    component: None,
                 };
                 let before = current.remove(&subject.key(rule.id));
                 let seen = Observation::new(!node.status.online, None);
@@ -1337,11 +1497,14 @@ impl Engine {
                 if let Some(notice) = notice
                     && let Some(alert) = after.or(before)
                 {
+                    // 리더가 BMC로 읽은 전원(계획 82 §7.4 — 펜싱 설정이 있는 노드만 읽는다)
+                    let detail = (notice != Notice::Resolve && !node.status.online)
+                        .then(|| self.power.get(node.id).unwrap_or(PowerSeen::Reading).text());
                     out.push(Pending {
                         rule: rule.clone(),
                         alert,
                         state: notice_state(notice),
-                        detail: None,
+                        detail,
                     });
                 }
             }
@@ -1459,6 +1622,7 @@ impl Engine {
                 name: job.name.clone(),
                 node: None,
                 port: None,
+                component: None,
             };
             out.push(Pending {
                 alert: event_alert(rule, subject, now),
@@ -1528,6 +1692,7 @@ impl Engine {
                 name: run.spec.plan_name.clone(),
                 node: None,
                 port: None,
+                component: None,
             };
             out.push(Pending {
                 alert: event_alert(rule, subject, now),
@@ -1589,6 +1754,7 @@ impl Engine {
                 name: run.spec.plan_name.clone(),
                 node: None,
                 port: None,
+                component: None,
             };
             out.push(Pending {
                 alert: event_alert(rule, subject, now),
@@ -1658,6 +1824,73 @@ impl Engine {
 }
 
 /// 검증이 실패한 백업(`status.verify.state == failed`)마다 참. 저장소 백업만 본다.
+/// `hw_event`가 처음 보는(리더가 바뀐 뒤) 이벤트를 알릴 만큼 새로운지(ms)
+const HW_EVENT_FRESH_MS: i64 = 60_000;
+
+/// 하나짜리 하드웨어 규칙(계획 82 §3.4)의 대상: 노드마다 맞는 부품 하나에 경보 하나(`AlertSubject.component` — 노드 전체의
+/// 것은 부품 없이). 지금 맞지 않는 활성 경보는 거짓(해제 규칙 60초)이다. 요약을 믿을 수 없는 노드(오프라인·유지 보수·요약
+/// 없음)의 활성 경보는 모름으로 그대로 두고, 그 가운데 오프라인·유지 보수 노드의 것은 되풀이하지 않는다(두 번째 값).
+pub(super) fn hw_rule_findings(
+    rule: &AlertRule,
+    nodes: &[Node],
+) -> (Vec<SdnFinding>, HashSet<String>) {
+    let mut out = Vec::new();
+    let mut quiet = HashSet::new();
+    let c = &rule.spec.condition;
+    for node in nodes.iter().filter(|n| rule.spec.applies_to_node(&n.name)) {
+        let mine: Vec<&ActiveAlert> = rule
+            .status
+            .active
+            .iter()
+            .filter(|a| a.subject.id == node.id)
+            .collect();
+        let Some(found) = hw::findings(c, node) else {
+            for a in mine {
+                if !node.status.online || node.spec.maintenance {
+                    quiet.insert(a.subject.key(rule.id));
+                }
+                out.push(SdnFinding {
+                    subject: a.subject.clone(),
+                    holds: None,
+                    detail: None,
+                });
+            }
+            continue;
+        };
+        let subjects: Vec<(AlertSubject, String)> = found
+            .into_iter()
+            .map(|f| {
+                (
+                    AlertSubject {
+                        kind: SubjectKind::Node,
+                        id: node.id,
+                        name: node.name.clone(),
+                        node: Some(node.name.clone()),
+                        port: None,
+                        component: f.component,
+                    },
+                    f.detail,
+                )
+            })
+            .collect();
+        for a in mine {
+            if !subjects.iter().any(|(s, _)| *s == a.subject) {
+                out.push(SdnFinding {
+                    subject: a.subject.clone(),
+                    holds: Some(false),
+                    detail: None,
+                });
+            }
+        }
+        out.extend(subjects.into_iter().map(|(subject, detail)| SdnFinding {
+            subject,
+            holds: Some(true),
+            detail: Some(detail),
+        }));
+    }
+    (out, quiet)
+}
+
 pub(super) fn verify_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
     let (_, backups) = c.list::<BackupSpec>().ok()?;
     Some(
@@ -1683,6 +1916,7 @@ pub(super) fn verify_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Op
                     name: b.name.clone(),
                     node: None,
                     port: None,
+                    component: None,
                 };
                 (subject, failed, detail)
             })
@@ -1711,6 +1945,7 @@ pub(super) fn suspicion_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool,
                     name: b.name.clone(),
                     node: None,
                     port: None,
+                    component: None,
                 };
                 Some((subject, holds, detail))
             })
@@ -1732,6 +1967,7 @@ pub(super) fn drift_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Opt
                     name: s.name.clone(),
                     node: None,
                     port: None,
+                    component: None,
                 };
                 let detail = (n > 0).then(|| {
                     format!(
@@ -1761,6 +1997,7 @@ pub(super) fn renew_findings(
                     name: c.name.clone(),
                     node: None,
                     port: None,
+                    component: None,
                 };
                 // 노드마다 인증서는 노드마다 센다(요약 `failures`는 가장 많이 실패한 노드) — 그 노드들을 적는다.
                 let detail = failing.then(|| {
@@ -1830,6 +2067,7 @@ pub(super) fn store_findings(
                     name: s.name.clone(),
                     node: None,
                     port: None,
+                    component: None,
                 };
                 let detail = (!failing.is_empty()).then(|| {
                     format!(
@@ -1865,6 +2103,7 @@ pub(super) fn rpo_findings(
                     name: p.name.clone(),
                     node: None,
                     port: None,
+                    component: None,
                 };
                 (subject, detail.is_some(), detail)
             })
@@ -1910,6 +2149,7 @@ pub(super) fn source_returned(
                     name: p.name.clone(),
                     node: None,
                     port: None,
+                    component: None,
                 };
                 (subject, back, detail)
             })
@@ -1980,6 +2220,7 @@ pub(super) fn joined_findings(
                 name: n.name.clone(),
                 node: Some(n.name.clone()),
                 port: None,
+                component: None,
             };
             (subject, holds, detail)
         })
@@ -2402,6 +2643,7 @@ mod tests {
             name: format!("vm{n}"),
             node: Some("node1".into()),
             port: None,
+            component: None,
         }
     }
 

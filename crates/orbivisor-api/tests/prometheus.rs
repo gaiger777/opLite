@@ -45,6 +45,7 @@ impl MetricsSource for NowMetrics {
                         fs_total_mib: Some(2),
                         interfaces: Vec::new(),
                         temp_max_c: None,
+                        net_errors: None,
                     }],
                 }),
                 vms: vec![],
