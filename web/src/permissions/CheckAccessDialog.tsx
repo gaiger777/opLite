@@ -68,8 +68,8 @@ export function CheckAccessDialog({
   });
   const roles = useAccessRoles();
   const folderPath = useFolderPaths();
-  const names = usePrincipalNames();
   const data = effective.data;
+  const names = usePrincipalNames(data?.principals);
   const grants = new Map(((data?.grants ?? []) as Grant[]).map((g) => [g.id, g]));
   const have = new Set(data?.privileges ?? []);
 
@@ -87,7 +87,7 @@ export function CheckAccessDialog({
         ? t("inventory.groupNamed", { name: p.id === user.id ? user.name : groupName(p.id) })
         : p.id === user.id
           ? user.name
-          : p.id.slice(-8);
+          : (names.get(p.id) ?? p.id.slice(-8));
     const where =
       g.spec.target.type === "root"
         ? t("inventory.check.fromRoot")

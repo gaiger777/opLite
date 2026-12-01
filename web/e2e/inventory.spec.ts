@@ -1,13 +1,18 @@
 import { expect, test } from "@playwright/test";
 import { openItem } from "./nav";
 
-// 계획 83: admin이 개요 › 폴더에서 공간 team-a를 만들고, 자원 추가로 VM r1과 풀 local을 옮기고(미리 보기), 그룹 team-a-ops에
-// 추천 역할 "공간 운영자"를 권한 한 번으로 준 뒤, 사용자로 확인으로 alice가 그 VM을 켤 수 있는 근거를 본다. 옛 폴더 주소는
-// 넘어온다. 클러스터·VM·풀·사용자·그룹은 Rust 테스트(`crates/orbivisord/tests/web.rs`)가 준비하고 결과도 본다.
+// 계획 83: admin이 개요 › 폴더에서 공간 team-a를 만들고, 자원 추가로 VM r1·네트워크 lan·풀 local을 옮기고(미리 보기), 그룹
+// team-a-ops에 추천 역할 "공간 운영자"를 권한 한 번으로 준 뒤, 사용자로 확인으로 alice가 그 VM을 켤 수 있는 근거를 본다. 옛 폴더
+// 주소는 넘어온다. 그다음 alice(전역 역할 없음 — 그룹으로 위임 받음)로 다시 로그인해 r1의 켜기 단추가 보이고, 눌러 서버가
+// 받는지(202) 본다. 클러스터·VM·네트워크·풀·사용자·그룹은 Rust 테스트(`crates/orbivisord/tests/web.rs`)가 준비하고 결과(r1이
+// 켜짐)도 본다.
 const user = process.env.ORBIVISOR_USER ?? "";
 const password = process.env.ORBIVISOR_PASSWORD ?? "";
-if (!user || !password) {
-  throw new Error("Set ORBIVISOR_USER and ORBIVISOR_PASSWORD (the Rust test sets them).");
+const alicePassword = process.env.ORBIVISOR_ALICE_PASSWORD ?? "";
+if (!user || !password || !alicePassword) {
+  throw new Error(
+    "Set ORBIVISOR_USER, ORBIVISOR_PASSWORD and ORBIVISOR_ALICE_PASSWORD (the Rust test sets them).",
+  );
 }
 
 test.use({ locale: "en-US" });
@@ -37,16 +42,18 @@ test("an admin groups a team's resources in a workspace and grants access once",
     "true",
   );
 
-  // 자원 추가: VM과 풀을 함께, 미리 보기를 거쳐
+  // 자원 추가: VM·네트워크·풀을 함께, 미리 보기를 거쳐
   await page.getByRole("button", { name: "Add resources" }).click();
   const add = page.getByRole("dialog", { name: "Add resources to team-a" });
   await add.getByRole("checkbox", { name: "Choose r1" }).check();
+  await add.getByRole("checkbox", { name: "Choose lan" }).check();
   await add.getByRole("checkbox", { name: "Choose local" }).check();
-  await expect(add.getByText("2 chosen — 1 VM · 1 pool")).toBeVisible();
-  await add.getByRole("button", { name: "Move 2" }).click();
+  await expect(add.getByText("3 chosen — 1 VM · 1 network · 1 pool")).toBeVisible();
+  await add.getByRole("button", { name: "Move 3" }).click();
   await expect(add).toBeHidden();
   const table = page.getByRole("table", { name: "team-a" });
   await expect(table.getByRole("link", { name: "r1" })).toBeVisible();
+  await expect(table.getByRole("button", { name: "lan", exact: true })).toBeVisible();
   await expect(table.getByRole("button", { name: "local" })).toBeVisible();
 
   // 권한 주기: 이름으로 그룹을 찾고, 추천 역할을 만들어 공간 운영자를 준다.
@@ -77,4 +84,27 @@ test("an admin groups a team's resources in a workspace and grants access once",
   // 옛 폴더 보기 주소는 통합 화면으로 넘어온다.
   await page.goto("/vm-folders");
   await expect(page).toHaveURL(/\/inventory\?kind=vm$/);
+
+  // alice(위임 받은 사용자)로: 공간 안 VM r1의 켜기 단추가 보이고, 누르면 서버가 받는다(403이 아니라 202).
+  await page.getByRole("button", { name: /^Account/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await page.getByLabel("Username").fill("alice");
+  await page.getByLabel("Password").fill(alicePassword);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  await openItem(page, "Virtual machines");
+  await page.getByRole("link", { name: "r1", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "r1" })).toBeVisible();
+  await expect(page.getByTestId("vm-phase")).toHaveText("Stopped");
+  const start = page.getByRole("button", { name: "Start", exact: true });
+  await expect(start).toBeEnabled();
+  const [answer] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.request().method() === "POST" && /\/vms\/[^/]+\/actions\/start$/.test(r.url()),
+    ),
+    start.click(),
+  ]);
+  expect(answer.status()).toBe(202);
+  await expect(page.getByTestId("vm-phase")).toHaveText("Running", { timeout: 60_000 });
 });

@@ -125,7 +125,12 @@
     "groupNamed": "group {{name}}",
     "reason": {
       "kind": "A {{kind}} cannot go in a {{folder}}",
-      "denied": "No permission to move into {{name}}"
+      "denied": "No permission to move into {{name}}",
+      "kinds": "Some of the chosen ({{kinds}}) cannot go in a {{folder}}",
+      "workspaceTop": "Only workspaces sit at the top of Workspaces — drop onto a workspace",
+      "cluster": "Resources cannot sit on the cluster itself — drop onto a folder or a top level",
+      "kindTop": "A {{kind}} cannot go in {{folder}}",
+      "kindsTop": "Some of the chosen ({{kinds}}) cannot go in {{folder}}"
     },
     "move": {
       "description": "Moving changes who can use it: the access and quotas of the new folder apply instead of the old one's.",
@@ -137,8 +142,8 @@
       "over": "(over the limit)",
       "noQuota": "No quota limits this move.",
       "loses": "{{who}} will no longer reach {{item}}.",
-      "hiddenLoss_one": "{{count}} more permission you cannot see also stops reaching it.",
-      "hiddenLoss_other": "{{count}} more permissions you cannot see also stop reaching it.",
+      "hiddenLoss_one": "{{count}} more person or group you cannot see also loses access.",
+      "hiddenLoss_other": "{{count}} more people or groups you cannot see also lose access.",
       "cannot": "Cannot move",
       "alreadyHere_one": "{{count}} is already there and is left out.",
       "alreadyHere_other": "{{count}} are already there and are left out.",
@@ -236,7 +241,10 @@
       "submit_other": "Grant {{count}}",
       "done_one": "Gave {{count}} permission on {{name}}.",
       "done_other": "Gave {{count}} permissions on {{name}}.",
-      "partly": "On {{name}}: {{ok}} given, {{failed}} failed."
+      "partly": "On {{name}}: {{ok}} given, {{failed}} failed.",
+      "searchForbidden": "You can look people up only where you can give access.",
+      "searchFailed": "Could not search: {{message}}",
+      "searchOffline": "Could not reach the server. Try again."
     },
     "perm": {
       "here": "Granted here {{count}}",
@@ -256,7 +264,8 @@
       "changeRole": "Change role",
       "changeTitle": "Change the role of {{name}}",
       "changeDescription": "Adds the new role and removes the old one, for the same place and reach.",
-      "roleChanged": "Changed the role of {{name}}."
+      "roleChanged": "Changed the role of {{name}}.",
+      "changeHalf": "{{name}} got the new role, but the old one could not be removed — both apply now. Remove the old one again."
     },
     "human": {
       "view": "View",
@@ -272,7 +281,11 @@
       "move": "Move resources",
       "folder": "Manage folders",
       "grant": "Give access",
-      "quota": "Set quotas"
+      "quota": "Set quotas",
+      "andMore_one": "{{list}} and {{count}} more",
+      "andMore_other": "{{list}} and {{count}} more",
+      "others_one": "{{count}} other permission",
+      "others_other": "{{count}} other permissions"
     },
     "roleSummary": {
       "admin": "Everything in the cluster",
@@ -284,11 +297,15 @@
       "admin": "Workspace admin",
       "offer": "Workspaces work best with two suggested roles: workspace operator and workspace admin.",
       "create": "Create suggested roles",
-      "created": "Created the suggested roles."
+      "created": "Created the suggested roles.",
+      "failed": "Could not create the suggested roles: {{message}}",
+      "forbidden": "only cluster administrators can create roles"
     },
     "recommendedSummary": {
       "operator": "Start, stop, console, snapshot and create VMs, attach networks, make disks in pools",
       "admin": "Operator plus folders, moving and giving access below (no quotas)"
-    }
+    },
+    "grantsHere_one": "grant here",
+    "grantsHere_other": "grants here"
   }
 }

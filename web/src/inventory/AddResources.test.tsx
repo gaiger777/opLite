@@ -15,7 +15,7 @@ afterEach(() => toast.dismiss());
 
 it("adds resources of several kinds to a workspace after a preview", async () => {
   const world = teamWorld();
-  world.loses = { "db-02": [{ type: "group", id: "g1", name: "infra-ops" }] };
+  world.loses = { "db-02": [{ type: "group", id: "g1", name: "infra-ops", lost_privileges: [] }] };
   useFakeInventory(world);
   const moves: unknown[] = [];
   server.use(
@@ -109,4 +109,78 @@ it("puts networks and pools of the same workspace first", () => {
     "b-lan",
   ]);
   expect(sameSpaceFirst(nets, folders, INFRA).map((n) => n.name)).toEqual(nets.map((n) => n.name));
+});
+
+it("offers to create a pool here only to cluster administrators", async () => {
+  const ALICE = {
+    user: "00000000-0000-0000-0000-0000000000a1",
+    name: "alice",
+    role: "none" as const,
+  };
+  // 공간 위임(풀 설정 권한 포함)이 있어도 풀 만들기는 서버가 클러스터 관리자에게만 허락한다.
+  const delegated = [
+    "system.read",
+    "vm.create",
+    "network.config",
+    "storage.config",
+    "inventory.move",
+  ];
+  server.use(
+    http.get(apiUrl("/permissions/mine"), () =>
+      HttpResponse.json({
+        all: false,
+        root: [],
+        root_contents: [],
+        folders: { [TEAM_A]: delegated },
+        contents: { [TEAM_A]: delegated },
+        objects: [],
+      }),
+    ),
+  );
+  useFakeInventory(teamWorld());
+  const user = userEvent.setup();
+  renderPage(<InventoryPage />, {
+    path: "/inventory",
+    url: `/inventory?folder=${TEAM_A}`,
+    as: ALICE,
+  });
+  await user.click(await screen.findByRole("button", { name: "More actions" }));
+  expect(await screen.findByRole("menuitem", { name: "Create a VM here" })).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "Create a network here" })).toBeInTheDocument();
+  expect(
+    screen.queryByRole("menuitem", { name: "Create a storage pool here" }),
+  ).not.toBeInTheDocument();
+});
+
+it("offers to create a pool in a workspace to an administrator", async () => {
+  useFakeInventory(teamWorld());
+  const user = userEvent.setup();
+  renderPage(<InventoryPage />, { path: "/inventory", url: `/inventory?folder=${TEAM_A}` });
+  await user.click(await screen.findByRole("button", { name: "More actions" }));
+  expect(
+    await screen.findByRole("menuitem", { name: "Create a storage pool here" }),
+  ).toHaveAttribute("href", `/storage-pools?create=1&folder=${TEAM_A}`);
+});
+
+it("asks the server for top-level resources only", async () => {
+  useFakeInventory(teamWorld());
+  const asked: (string | null)[] = [];
+  server.events.on("request:start", ({ request }) => {
+    const url = new URL(request.url);
+    if (url.pathname.endsWith("/inventory/search")) {
+      asked.push(url.searchParams.get("folder"));
+    }
+  });
+  const user = userEvent.setup();
+  renderPage(<InventoryPage />, { path: "/inventory", url: `/inventory?folder=${TEAM_A}` });
+  await user.click(await screen.findByRole("button", { name: "Add resources" }));
+  const dialog = await screen.findByRole("dialog", { name: "Add resources to team-a" });
+  const results = within(dialog).getByRole("table", { name: "Resources to add" });
+  expect(await within(results).findByText("db-02")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Top level only" }));
+  // 서버가 거른다(받은 50줄 안이 아니라) — 폴더 infra에 든 db-02는 빠지고 맨 위의 db-01은 남는다.
+  await waitFor(() => expect(within(results).queryByText("db-02")).not.toBeInTheDocument());
+  expect(within(results).getByText("db-01")).toBeInTheDocument();
+  expect(asked).toContain("root");
+  server.events.removeAllListeners();
 });

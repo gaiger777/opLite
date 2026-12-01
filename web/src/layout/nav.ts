@@ -14,6 +14,8 @@ export interface NavPage {
   kind?: Kind;
   admin?: boolean;
   anywhere?: Privilege;
+  /** 볼 수 있는 폴더(폴더 자체의 `system.read`)가 하나라도 있거나 루트 `system.read`가 있을 때만(통합 폴더 화면 — 계획 83) */
+  folders?: boolean;
   /** 팔레트 이동 항목이 더 찾는 낱말(번역 키 — 쉼표로 나눔) */
   keywords?: string;
 }
@@ -79,12 +81,13 @@ export const GROUPS: NavGroup[] = [
         }),
         match: ["/cluster/map"],
       },
-      // 통합 폴더 화면(계획 83 §4.1): 폴더는 VM·인프라를 가로지르므로 어느 한 영역 아래가 아니다. 어떤 폴더든 볼 수 있으면
-      // 보인다(폴더 grant는 그 폴더의 `system.read`를 준다). 옛 `/vm-folders` 등은 이리로 넘긴다.
+      // 통합 폴더 화면(계획 83 §4.1): 폴더는 VM·인프라를 가로지르므로 어느 한 영역 아래가 아니다. 어떤 폴더든 볼 수 있거나
+      // 루트 `system.read`가 있으면 보인다(폴더 grant는 그 폴더의 `system.read`를 준다 — VM 하나에만 권한이 있는 사람에게는
+      // 빈 트리뿐이라 감춘다). 옛 `/vm-folders` 등은 이리로 넘긴다.
       {
         ...one("folders", "nav.item.folders", {
           to: "/inventory",
-          anywhere: "system.read",
+          folders: true,
           keywords: "nav.foldersKeywords",
         }),
         badge: "folders",
@@ -370,13 +373,14 @@ export function isFullWidth(pathname: string) {
 }
 
 /** 화면을 보일지 정하는 권한(`usePermissions()`) */
-export type Gate = Pick<Permissions, "has" | "reads" | "anywhere">;
+export type Gate = Pick<Permissions, "has" | "reads" | "anywhere" | "foldersAllowing">;
 
 export function pageVisible(page: NavPage, gate: Gate) {
   return (
     (!page.kind || gate.reads(page.kind)) &&
     (!page.admin || gate.has("cluster.admin")) &&
-    (!page.anywhere || gate.anywhere(page.anywhere))
+    (!page.anywhere || gate.anywhere(page.anywhere)) &&
+    (!page.folders || gate.has("system.read") || gate.foldersAllowing("system.read").length > 0)
   );
 }
 

@@ -38,7 +38,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { MoveButton } from "@/folders/MoveButton";
 import { MoveDialog, type MoveItem } from "@/folders/MoveDialog";
-import { useContents } from "@/inventory/api";
+import { useContents, useFolderGrantCounts } from "@/inventory/api";
 import { endDrag, startDrag } from "@/inventory/InventoryTree";
 import {
   ancestors,
@@ -59,6 +59,7 @@ import {
   pathOf,
   rootKind,
   TREE_KINDS,
+  visibleFolder,
 } from "@/inventory/model";
 import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import { formatBytes, formatMib } from "@/lib/format";
@@ -293,6 +294,10 @@ function ClusterSections({
           const id = kindRoot(kind);
           const c = counts?.[id];
           const folders = c?.subtree.folder ?? 0;
+          // 빈 묶음(폴더도 자원도 없음)은 트리처럼 감춘다. 개수를 받기 전에는 모두 보인다.
+          if (counts && folders === 0 && countOf(c?.subtree, ITEM_KINDS) === 0) {
+            return null;
+          }
           return (
             <li key={kind}>
               <Link
@@ -372,6 +377,9 @@ function Contents({
 
   const scope = deep ? "subtree" : "direct";
   const mine = counts?.[id];
+  // 이 폴더에 직접 건 권한 수(grant 목록을 읽을 수 있는 사람만 — 설계 §4.3 요약 줄)
+  const grantCounts = useFolderGrantCounts(perms.anywhere("permission.modify"));
+  const grantsHere = grantCounts.data?.get(id) ?? 0;
   const total = (kinds: readonly ItemKind[]) => countOf(mine?.[scope], kinds);
   const all = total(chips.flatMap((c) => CHIPS[c]));
 
@@ -502,9 +510,10 @@ function Contents({
             header: t("inventory.folder"),
             cell: (row: Row) =>
               row.type === "item"
-                ? row.item.folder
-                  ? pathOf(inv, row.item.folder)
-                  : t("inventory.top")
+                ? // 볼 수 없는 폴더에 든 것은 그 종류의 맨 위로 보인다(트리와 같게)
+                  rootKind(visibleFolder(inv, row.item.folder, row.item.kind))
+                  ? t("inventory.top")
+                  : pathOf(inv, row.item.folder!)
                 : "",
             priority: 3 as const,
           },
@@ -545,6 +554,12 @@ function Contents({
               {mine?.direct.folder}
             </span>{" "}
             {t("inventory.subfolders")}
+          </span>
+        )}
+        {grantsHere > 0 && (
+          <span>
+            <span className="font-semibold text-foreground tabular-nums">{grantsHere}</span>{" "}
+            {t("inventory.grantsHere", { count: grantsHere })}
           </span>
         )}
       </p>

@@ -12,6 +12,7 @@ import {
   isFullWidth,
   isLegacyPath,
   itemHome,
+  itemVisible,
   LEGACY_FOLDER_PATHS,
   LEGACY_REDIRECTS,
   legacyTarget,
@@ -376,4 +377,20 @@ it("knows the old addresses so the shell does not deny them before redirecting",
   expect(isLegacyPath("/settings/remotes/")).toBe(true);
   expect(isLegacyPath("/settings")).toBe(false);
   expect(isLegacyPath("/remotes/-manage")).toBe(false);
+});
+
+it("shows Folders only to people who can see a folder or read the root", () => {
+  const folders = allItems.find((i) => i.id === "folders")!;
+  // 폴더 안 VM에만 권한이 있으면 볼 폴더가 없다(빈 트리뿐)
+  expect(itemVisible(folders, FOLDER_ONLY)).toBe(false);
+  const seesFolder = new Permissions({
+    all: false,
+    root: [],
+    root_contents: [],
+    folders: { "00000000-0000-0000-0000-0000000000f1": ["system.read"] },
+    contents: {},
+    objects: [],
+  });
+  expect(itemVisible(folders, seesFolder)).toBe(true);
+  expect(itemVisible(folders, gate("viewer"))).toBe(true);
 });

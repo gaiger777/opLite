@@ -36,10 +36,15 @@ import { VmPeek } from "@/vms/VmPeek";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 import { VmPowerButton } from "@/vms/VmPowerButton";
 
-/** 폴더로 옮기기 확인(미리 보기 — 계획 83)은 열 때 받는다(첫 화면 묶음 밖). */
-const MoveDialog = lazy(async () => ({
-  default: (await import("@/folders/MoveDialog")).MoveDialog,
-}));
+/** 폴더로 옮기기 확인(미리 보기 — 계획 83)은 열 때 받는다(첫 화면 묶음 밖). 그 문구(`inventory.move.*`)도 함께. */
+const MoveDialog = lazy(async () => {
+  const [m, strings] = await Promise.all([
+    import("@/folders/MoveDialog"),
+    import("@/inventory/strings"),
+  ]);
+  await strings.loadInventoryStrings();
+  return { default: m.MoveDialog };
+});
 
 export function vcpus(vm: Vm): number {
   return (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores;

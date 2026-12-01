@@ -2148,8 +2148,8 @@ export interface paths {
         };
         /**
          * 볼 수 있는 폴더(와 트리의 루트)마다 바로 든 것과 하위까지 든 것의 종류별 수. 볼 수 없는 자원은 세지 않는다(볼 수 없는
-         *     폴더의 자원은 그 트리의 루트에, 부모를 볼 수 없는 폴더는 맨 위에). 같은 주체가 5초 안에 다시 물으면 권한이 그대로일 때
-         *     앞 답을 준다.
+         *     폴더의 자원은 그 트리의 루트에, 부모를 볼 수 없는 폴더는 맨 위에). 같은 주체가 같은 리비전에서 다시 물으면 앞 답을
+         *     준다(권한 색인 세대만 바뀐 것은 5초까지).
          */
         get: operations["folder_counts"];
         put?: never;
@@ -5758,12 +5758,12 @@ export interface components {
     schemas: {
         /** @description 옮기면 항목 하나에서 권한을 잃는 주체(계획 83 이동 확인) */
         AccessLoss: {
-            /** @description 부르는 사람이 볼 수 없는 그런 grant의 수 */
+            /** @description 부르는 사람이 그 grant를 볼 수 없는 그런 주체의 수 */
             hidden: number;
             key: string;
             kind: string;
-            /** @description 원본 쪽 grant로 닿던 주체 가운데 대상 쪽 grant가 닿지 않는 것(부르는 사람이 그 grant를 볼 수 있는 것만) */
-            loses: components["schemas"]["PrincipalName"][];
+            /** @description 원본 쪽 grant가 닿던 주체 가운데 대상 자리에서 권한이 빠지는 것(부르는 사람이 그 grant를 볼 수 있는 것만) */
+            loses: components["schemas"]["LostAccess"][];
         };
         /** @description 사용자 정의 역할(`Kind::AccessRole`) */
         AccessRoleSpec: {
@@ -6299,6 +6299,11 @@ export interface components {
             detail?: string | null;
             /** Format: int64 */
             duration_ms: number;
+            /**
+             * @description 이 요청이 다룬 폴더의 id(계획 83 리뷰 1 — 폴더 기록 탭 거르기): 폴더 쓰기의 그 폴더와 옛·새 부모, grant의 대상
+             *     폴더, 옮기기의 대상·원본 폴더. 경로 문자열 대신 id로 맞춰 이름을 바꿔도 옛 줄이 남고 같은 이름이 섞이지 않는다.
+             */
+            folders?: string[];
             /**
              * Format: uuid
              * @description UUID v7
@@ -8903,6 +8908,8 @@ export interface components {
             grants: components["schemas"]["Resource"][];
             name: string;
             object: string;
+            /** @description `grants`의 주체 이름(계획 83 리뷰 1 — 이름만, 사용자 목록을 읽지 못하는 위임자의 화면에) */
+            principals: components["schemas"]["PrincipalName"][];
             privileges: string[];
             /** @description 전역 역할(루트에 건 암묵 grant) */
             role: components["schemas"]["Role"];
@@ -13258,6 +13265,16 @@ export interface components {
             /** @description 둘째 단계가 남았다(`POST /auth/login/second-factor`, 강제 등록이면 `/auth/2fa/…`). 없으면 로그인이 끝났다. */
             second_factor?: components["schemas"]["SecondFactorPrompt"];
         };
+        /** @description 옮기면 권한이 빠지는 주체 하나(리뷰 1 S-M4) */
+        LostAccess: {
+            /** Format: uuid */
+            id: string;
+            /** @description 원본 자리에 있고 대상 자리에 없는 권한(사용자는 유효 권한, 그룹은 그 그룹 grant의 권한) */
+            lost_privileges: string[];
+            name: string;
+            /** @description `user`·`group` */
+            type: string;
+        };
         /** @description `52:54:00:12:34:56` 형식의 MAC 주소. */
         MacAddr: string;
         /** @enum {string} */
@@ -15507,8 +15524,6 @@ export interface components {
             /** @description 그룹의 구성원 수(로컬 구성원) */
             members?: number;
             name: string;
-            /** @description 외부 사용자의 영역(LDAP·OIDC). 로컬 사용자는 없다. */
-            realm?: string;
             type: components["schemas"]["PrincipalType"];
         };
         /** @description 주체 하나(사용자·그룹) */
@@ -22242,6 +22257,8 @@ export interface components {
             /** @description 이 대상에 직접 건 것과 조상에 propagate로 건 것 */
             grants: components["schemas"]["Resource"][];
             object: string;
+            /** @description `grants`의 주체 이름(계획 83 리뷰 1 — 이름만) */
+            principals: components["schemas"]["PrincipalName"][];
             /** @description 전역 역할(`none`이 아닌)이 있는 사용자 — 루트에 건 암묵 grant다. 루트 `cluster.admin`이 아니면 비어 있다. */
             users: components["schemas"]["RoleHolder"][];
         };
@@ -27848,6 +27865,8 @@ export interface operations {
                 kinds?: string;
                 /** @description 이 폴더(`root`면 그 자원 트리의 맨 위)로 옮길 수 있는지 줄마다 판정한다. */
                 movable_to?: string;
+                /** @description `root`면 그 트리의 맨 위(보는 사람에게 — 볼 수 없는 폴더에 든 것 포함)에 있는 것만(리뷰 1 — 화면의 "루트만") */
+                folder?: string;
                 /** @description 최대 줄 수(1~200, 기본 50) */
                 limit?: number;
             };

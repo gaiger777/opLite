@@ -5,7 +5,8 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { toast } from "sonner";
 
 import { InventoryPage } from "@/inventory/InventoryPage";
-import { FolderRedirect } from "@/layout/Redirect";
+import { LEGACY_REDIRECTS } from "@/layout/nav";
+import { FolderRedirect, Redirect } from "@/layout/Redirect";
 import { expectNoAxeViolations } from "@/test/axe";
 import { folder } from "@/test/fixtures";
 import { DMZ, INFRA, PROD, TEAM_A, teamWorld, useFakeInventory } from "@/test/inventory";
@@ -233,7 +234,11 @@ it("converts a top-level kind folder into a workspace", async () => {
 
 it("asks with a preview before moving rows dropped on a tree folder", async () => {
   const world = teamWorld();
-  world.loses = { "db-01": [{ type: "group", id: "g1", name: "infra-ops" }] };
+  world.loses = {
+    "db-01": [
+      { type: "group", id: "g1", name: "infra-ops", lost_privileges: ["system.read", "vm.power"] },
+    ],
+  };
   useFakeInventory(world);
   const moved: unknown[] = [];
   server.use(
@@ -268,7 +273,10 @@ it("asks with a preview before moving rows dropped on a tree folder", async () =
   // 미리 보기: team-a 할당량 vCPU 6 → 10 / 16, 권한을 잃는 그룹
   expect(await within(dialog).findByText(/\/team-a vCPUs: 6 → 10 of 16/)).toBeInTheDocument();
   expect(
-    within(dialog).getByText(/group infra-ops will no longer reach db-01/),
+    // 잃는 권한도 사람 말로(서버 `lost_privileges`)
+    within(dialog).getByText(
+      /group infra-ops \(View, Start and stop VMs\) will no longer reach db-01/,
+    ),
   ).toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "Move 1" }));
   await waitFor(() =>
@@ -306,6 +314,38 @@ it("draws only the visible rows of a very large tree and still reaches the end b
   within(t).getAllByRole("treeitem")[0]!.focus();
   await user.keyboard("{End}");
   await waitFor(() => expect(document.activeElement).toHaveTextContent("f1999"));
+  const last = document.activeElement as HTMLElement;
+  // 형제 기준 자리(가상화로 일부만 그려도)
+  expect(last).toHaveAttribute("aria-posinset", "2000");
+  expect(last).toHaveAttribute("aria-setsize", "2000");
+
+  // 마우스로 맨 위로 스크롤해도 초점 줄은 그려 둔다(지우면 초점이 body로 빠진다).
+  const scroller = t.parentElement!;
+  scroller.scrollTop = 0;
+  fireEvent.scroll(scroller);
+  await waitFor(() =>
+    expect(within(t).getByRole("treeitem", { name: /^f0000/ })).toBeInTheDocument(),
+  );
+  expect(last).toBeInTheDocument();
+  expect(document.activeElement).toBe(last);
+  // 그 사이 빈 줄 자리는 32px씩 그대로
+  const items = within(t).getAllByRole("treeitem");
+  expect(items.at(-1)).toBe(last);
+  // 줄 차례: 클러스터 0, 묶음 1, fNNNN은 NNNN + 2 — 창의 끝 줄과 f1999(2001) 사이에 빠진 줄 수만큼
+  const before = Number(/f(\d{4})/.exec(items.at(-2)!.textContent ?? "")![1]) + 2;
+  expect(last.style.marginTop).toBe(`${(2001 - before - 1) * 32}px`);
+});
+
+it("keeps section labels exactly one row tall so the virtual rows line up", async () => {
+  useFakeInventory(teamWorld());
+  open();
+  const t = await tree();
+  const section = await within(t).findByRole("treeitem", { name: /^Workspaces/ });
+  expect(section.className).toMatch(/\bh-8\b/);
+  expect(section.className).not.toMatch(/\b-?m[tby]?-\d/);
+  // 맨 위 단계의 형제: 클러스터 + 묶음 넷
+  expect(section).toHaveAttribute("aria-posinset", "2");
+  expect(section).toHaveAttribute("aria-setsize", "5");
 });
 
 it("still shows a folder from an old address", async () => {
@@ -320,6 +360,8 @@ it.each([
   ["/vm-folders/f1?tab=permissions", "?folder=f1&tab=permissions"],
   ["/network-folders/f2?tab=contents", "?folder=f2"],
   ["/storage-folders/f3", "?folder=f3"],
+  ["/vm-folders/root", "?folder=root-vm"],
+  ["/network-folders/root?tab=permissions", "?folder=root-network&tab=permissions"],
 ])("sends the old folder page %s to the folders screen", async (url, search) => {
   const router = createMemoryRouter(
     [
@@ -330,5 +372,46 @@ it.each([
   );
   render(<RouterProvider router={router} />);
   expect(await screen.findByText("folders")).toBeInTheDocument();
+  expect(router.state.location.search).toBe(search);
+});
+
+it("opens the top of its kind for a resource in a folder you cannot see", async () => {
+  // db-02는 infra에 들었지만 이 사람은 infra를 볼 수 없다(목록에 없음).
+  const world = teamWorld();
+  useFakeInventory({ ...world, folders: world.folders.filter((f) => f.id !== INFRA) });
+  const user = userEvent.setup();
+  const { router } = open();
+  await tree();
+  await user.type(screen.getByRole("searchbox", { name: "Find folders and resources" }), "db-02");
+  const hits = await screen.findByRole("list", { name: "Resources found" });
+  await user.click(within(hits).getByRole("button", { name: /db-02/ }));
+  await waitFor(() => expect(router.state.location.search).toContain("folder=root-vm"));
+  expect(
+    await screen.findByRole("heading", { name: "VMs and templates", level: 2 }),
+  ).toBeInTheDocument();
+});
+
+it("hides empty sections on the cluster page like the tree does", async () => {
+  const world = teamWorld();
+  useFakeInventory({
+    ...world,
+    folders: world.folders.filter((f) => f.spec.kind !== "storage"),
+    items: world.items.filter((i) => i.kind !== "storage-pool"),
+  });
+  open();
+  const t = await tree();
+  await waitFor(() => expect(names(t)).toContain("dmz1"));
+  expect(screen.getByRole("link", { name: /^Networks/ })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /^Storage pools/ })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["/vm-folders?folder=root", "?kind=vm&folder=root-vm"],
+  ["/network-folders?folder=root", "?kind=network&folder=root-network"],
+])("sends the old folder list root %s to the top of its kind", async (url, search) => {
+  const redirect = LEGACY_REDIRECTS.find((r) => r.from === url.split("?")[0])!;
+  const { router } = renderPage(<Redirect redirect={redirect} />, { path: redirect.from, url });
+  expect(await screen.findByText("moved")).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe("/inventory");
   expect(router.state.location.search).toBe(search);
 });

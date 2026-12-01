@@ -26,6 +26,7 @@ import {
 } from "@/inventory/model";
 import { refreshLbs } from "@/lb/lb";
 import { refreshRouting } from "@/routing/routing";
+import { humanPrivileges } from "@/permissions/human";
 
 /** 옮길 자원 하나 */
 export interface MoveItem extends MoveRef {
@@ -156,9 +157,14 @@ export function MovePreviewBox({
             t("inventory.move.loses", {
               item: loss.key,
               who: loss.loses
-                .map((p) =>
-                  p.type === "group" ? t("inventory.groupNamed", { name: p.name }) : p.name,
-                )
+                .map((p) => {
+                  const name =
+                    p.type === "group" ? t("inventory.groupNamed", { name: p.name }) : p.name;
+                  // 잃는 권한을 사람 말로(서버 `lost_privileges`, 옛 서버는 없다)
+                  return p.lost_privileges.length
+                    ? `${name} (${humanPrivileges(t, p.lost_privileges)})`
+                    : name;
+                })
                 .join(", "),
             })}
           {loss.hidden > 0 && ` ${t("inventory.move.hiddenLoss", { count: loss.hidden })}`}

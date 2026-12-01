@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { FolderTree as TreeIcon, LayoutGrid, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
-import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { FolderKind } from "@/api/types";
 import type { MemberKind } from "@/auth/permissions";
@@ -26,48 +25,36 @@ import {
 } from "@/folders/FolderDialogs";
 import { MoveDialog, type MoveItem } from "@/folders/MoveDialog";
 import { AddResourcesDialog } from "@/inventory/AddResourcesDialog";
-import { useFolderCounts, useInventorySearch } from "@/inventory/api";
+import { useFolderCounts, useFolderGrantCounts, useInventorySearch } from "@/inventory/api";
 import { ContentsPane, folderHref, HeadActions, KIND_ICON } from "@/inventory/ContentsPane";
 import { ConvertFolderDialog, MoveFolderDialog } from "@/inventory/FolderActions";
 import { type DragItems, InventoryTree } from "@/inventory/InventoryTree";
 import {
   accepts,
+  alreadyThere,
   buildInventory,
+  dropRefusal,
   CLUSTER,
   type Inventory,
   itemKind,
   kindRoot,
-  nodeAccepts,
   nodeKind,
   nodeTarget,
   pathOf,
   rootKind,
   TREE_KINDS,
-  treeOf,
+  visibleFolder,
 } from "@/inventory/model";
 import { type SideTab, SidePanel } from "@/inventory/SidePanel";
 import { useAccessRoles } from "@/permissions/grants";
-import { createRecommended, missingRecommended } from "@/permissions/human";
+import { createRecommended, missingRecommended, recommendedError } from "@/permissions/human";
 
 const FILTERS: readonly (FolderKind | null)[] = [null, ...TREE_KINDS];
 
 /** grant가 직접 걸린 폴더(트리의 방패). `permission.modify`가 어디든 있는 사람만 grant 목록을 읽는다. */
 function useShields(enabled: boolean): ReadonlySet<string> {
-  const grants = useQuery({
-    queryKey: ["permissions", "grants-on-folders"],
-    queryFn: () => call(api.GET("/grants")),
-    enabled,
-    staleTime: 30_000,
-  });
-  return useMemo(
-    () =>
-      new Set(
-        (grants.data?.items ?? []).flatMap((g) =>
-          g.spec.target.type === "folder" ? [g.spec.target.id] : [],
-        ),
-      ),
-    [grants.data],
-  );
+  const grants = useFolderGrantCounts(enabled);
+  return useMemo(() => new Set(grants.data?.keys()), [grants.data]);
 }
 
 function useDebounced(value: string, ms: number) {
@@ -114,22 +101,13 @@ function TreePane({
   };
   const navigate = useNavigate();
 
-  const canDrop = (id: string, payload: DragItems) => {
-    if (!payload.items.every((item) => nodeAccepts(inv, id, item.kind))) {
-      return t("inventory.reason.kind", {
-        kind: t(`inventory.itemKind.${payload.items[0]?.kind ?? "vm"}`),
-        folder: t(`inventory.folderKind.${nodeKind(inv, id) ?? "workspace"}`),
-      });
-    }
-    if (!perms.has("inventory.move", nodeTarget(id))) {
-      return t("inventory.reason.denied", {
-        name: inv.byId.get(id)?.spec.name ?? t("inventory.topLevel"),
-      });
-    }
-    const here = (folder: string | null) =>
-      folder === id || (folder === null && rootKind(id) !== null);
-    return payload.items.every((item) => here(item.folder)) ? t("folders.reason.already") : null;
-  };
+  const canDrop = (id: string, payload: DragItems) =>
+    dropRefusal(t, inv, id, payload.items) ??
+    (perms.has("inventory.move", nodeTarget(id))
+      ? alreadyThere(t, id, payload.items)
+      : t("inventory.reason.denied", {
+          name: inv.byId.get(id)?.spec.name ?? t("inventory.topLevel"),
+        }));
 
   return (
     <div className={cn("flex min-h-0 flex-col gap-2", className)}>
@@ -168,7 +146,7 @@ function TreePane({
         <ul aria-label={t("inventory.resourceHits")} className="flex flex-col gap-0.5 text-sm">
           {hits.data.map((hit) => {
             const Icon = KIND_ICON[itemKind(hit)];
-            const where = hit.folder ?? kindRoot(treeOf(hit.kind));
+            const where = visibleFolder(inv, hit.folder, hit.kind);
             return (
               <li key={`${hit.kind}/${hit.id}`}>
                 <button
@@ -285,8 +263,8 @@ export function InventoryPage() {
         ...(accepts(folder.spec.kind, "network") && perms.has("network.config", here("network"))
           ? [{ key: "network", to: `/networks?create=1&folder=${folder.id}` }]
           : []),
-        ...(accepts(folder.spec.kind, "storage-pool") &&
-        perms.has("storage.config", here("storage-pool"))
+        // 풀 만들기는 클러스터 관리자만(서버 `POST /storage-pools` — 폴더 위임으로는 만들지 못한다)
+        ...(accepts(folder.spec.kind, "storage-pool") && perms.has("cluster.admin")
           ? [{ key: "pool", to: `/storage-pools?create=1&folder=${folder.id}` }]
           : []),
       ]
@@ -468,8 +446,12 @@ export function InventoryPage() {
                   label: t("inventory.recommended.create"),
                   onClick: () =>
                     void createRecommended(t, roles.data)
-                      .then(() => queryClient.invalidateQueries({ queryKey: ["access-roles"] }))
-                      .then(() => toast.success(t("inventory.recommended.created"))),
+                      .then(() => toast.success(t("inventory.recommended.created")))
+                      .catch((err: unknown) => toast.error(recommendedError(t, err)))
+                      // 하나만 만들고 실패해도 만든 것은 보이게 다시 읽는다.
+                      .finally(
+                        () => void queryClient.invalidateQueries({ queryKey: ["access-roles"] }),
+                      ),
                 },
               });
             }

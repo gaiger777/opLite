@@ -1,4 +1,6 @@
 // 통합 폴더 화면(계획 83 설계 §4): 네 종류 트리를 한 트리로, 노드 id, 개수, 자원 종류와 칩.
+import type { TFunction } from "i18next";
+
 import type { components } from "@/api/schema";
 import type { Folder, FolderKind } from "@/api/types";
 import type { MemberKind, Target } from "@/auth/permissions";
@@ -201,6 +203,61 @@ export function nodeAccepts(inv: Inventory, id: string, kind: string): boolean {
     return false;
   }
   return rootKind(id) ? treeOf(kind) === folder : accepts(folder, kind);
+}
+
+/**
+ * 자원이 든 폴더를 트리에서 고를 노드로: 볼 수 없는 폴더(목록에 없음)나 폴더 없음은 그 종류 트리의 맨 위(`root-<kind>`) —
+ * 볼 수 없는 id로 가면 화면이 클러스터로 떨어진다.
+ */
+export function visibleFolder(inv: Inventory, folder: string | null | undefined, kind: string) {
+  return folder && inv.byId.has(folder) ? folder : kindRoot(treeOf(kind));
+}
+
+/**
+ * 끌어 놓을 수 없는 까닭(권한 말고 자리·종류만). 클러스터(루트)에는 어느 트리인지 몰라 못 놓고, 공간 묶음 맨 위는 공간만
+ * 담는 자리다. 여러 종류가 섞였으면 들 수 없는 종류만 모아 말한다. 놓을 수 있으면 null.
+ */
+export function dropRefusal(
+  t: TFunction,
+  inv: Inventory,
+  id: string,
+  items: readonly { kind: string }[],
+): string | null {
+  if (id === CLUSTER) {
+    return t("inventory.reason.cluster");
+  }
+  if (id === kindRoot("workspace")) {
+    return t("inventory.reason.workspaceTop");
+  }
+  const refused = items.filter((item) => !nodeAccepts(inv, id, item.kind));
+  if (refused.length === 0) {
+    return null;
+  }
+  const root = rootKind(id);
+  const folder = root
+    ? t(`inventory.topOf.${root}`)
+    : t(`inventory.folderKind.${nodeKind(inv, id) ?? "workspace"}`);
+  const kinds = [...new Set(refused.map((item) => item.kind))];
+  // 종류 트리 맨 위는 묶음 이름이라 관사 없는 문구(`…Top`)
+  const top = root ? "Top" : "";
+  if (kinds.length === 1 && refused.length === items.length) {
+    return t(`inventory.reason.kind${top}`, { kind: t(`inventory.itemKind.${kinds[0]}`), folder });
+  }
+  return t(`inventory.reason.kinds${top}`, {
+    kinds: kinds.map((k) => t(`inventory.itemKind.${k}`)).join(", "),
+    folder,
+  });
+}
+
+/** 고른 것이 모두 이미 거기 있으면 그 까닭, 아니면 null */
+export function alreadyThere(
+  t: TFunction,
+  id: string,
+  items: readonly { folder: string | null }[],
+): string | null {
+  const here = (folder: string | null) =>
+    folder === id || (folder === null && rootKind(id) !== null);
+  return items.every((item) => here(item.folder)) ? t("folders.reason.already") : null;
 }
 
 /** 폴더(와 조상) 가운데 가장 가까운 공간. 없으면 null */

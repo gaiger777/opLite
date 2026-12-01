@@ -1,7 +1,7 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { Check, ChevronDown, ChevronRight, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -23,8 +23,10 @@ import {
 import {
   createRecommended,
   HUMAN,
+  humanPrivileges,
   missingRecommended,
   RECOMMENDED,
+  recommendedError,
   roleLabel,
   roleSummary,
 } from "@/permissions/human";
@@ -85,6 +87,10 @@ export function GrantDialog({
   const role =
     list.find((r) => roleKey(r) === chosenRole && able(r)) ?? (chosenRole ? undefined : fallback);
   const missing = admin && target.type === "folder" ? missingRecommended(roles.data) : [];
+  // 역할 카드의 roving tabindex
+  const cards = useRef(new Map<string, HTMLElement>());
+  const enabled = list.filter(able);
+  const tabStop = role ? roleKey(role) : enabled[0] ? roleKey(enabled[0]) : undefined;
   const object = objectParam(target);
   const scope = target.type === "object" ? undefined : "contents";
 
@@ -225,12 +231,13 @@ export function GrantDialog({
               onClick={() => {
                 setCreating(true);
                 void createRecommended(t, roles.data)
-                  .then(() => queryClient.invalidateQueries({ queryKey: ["access-roles"] }))
                   .then(() => toast.success(t("inventory.recommended.created")))
-                  .catch((err: unknown) =>
-                    toast.error(err instanceof Error ? err.message : String(err)),
-                  )
-                  .finally(() => setCreating(false));
+                  .catch((err: unknown) => toast.error(recommendedError(t, err)))
+                  // 하나만 만들고 실패해도 만든 것은 카드로 보이게 다시 읽는다.
+                  .finally(() => {
+                    setCreating(false);
+                    void queryClient.invalidateQueries({ queryKey: ["access-roles"] });
+                  });
               }}
             >
               {t("inventory.recommended.create")}
@@ -246,11 +253,19 @@ export function GrantDialog({
             const ok = able(r);
             const on = role !== undefined && roleKey(r) === roleKey(role);
             return (
-              // 카드는 두 줄(이름 + 요약)이라 단추 대신 radio 역할의 칸이다(Space·Enter로 고른다).
+              // 카드는 두 줄(이름 + 요약)이라 단추 대신 radio 역할의 칸이다. radio 무리처럼 Tab 자리는 고른 카드 하나(없으면 고를 수
+              // 있는 첫 카드)이고, 화살표가 고를 수 있는 카드 사이를 돌며 고른다. Space·Enter도 고른다.
               <div
                 key={roleKey(r)}
+                ref={(el) => {
+                  if (el) {
+                    cards.current.set(roleKey(r), el);
+                  } else {
+                    cards.current.delete(roleKey(r));
+                  }
+                }}
                 role="radio"
-                tabIndex={0}
+                tabIndex={roleKey(r) === tabStop ? 0 : -1}
                 aria-checked={on}
                 aria-disabled={!ok}
                 onClick={() => ok && setRole(roleKey(r))}
@@ -260,7 +275,22 @@ export function GrantDialog({
                     if (ok) {
                       setRole(roleKey(r));
                     }
+                    return;
                   }
+                  const step =
+                    e.key === "ArrowDown" || e.key === "ArrowRight"
+                      ? 1
+                      : e.key === "ArrowUp" || e.key === "ArrowLeft"
+                        ? -1
+                        : 0;
+                  if (step === 0 || enabled.length === 0) {
+                    return;
+                  }
+                  e.preventDefault();
+                  const at = enabled.findIndex((x) => roleKey(x) === roleKey(r));
+                  const next = enabled[at < 0 ? 0 : (at + step + enabled.length) % enabled.length]!;
+                  setRole(roleKey(next));
+                  cards.current.get(roleKey(next))?.focus();
                 }}
                 className={cn(
                   "flex min-h-16 flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
@@ -352,11 +382,11 @@ export function GrantDialog({
             return (
               <p key={p.id} className="text-muted-foreground">
                 {fresh.length > 0
-                  ? t("inventory.grant.newFor", { name: p.name, list: fresh.join(", ") })
+                  ? t("inventory.grant.newFor", { name: p.name, list: humanPrivileges(t, fresh) })
                   : t("inventory.grant.nothingNew", { name: p.name })}
                 {already.length > 0 &&
                   fresh.length > 0 &&
-                  ` ${t("inventory.grant.already", { list: already.join(", ") })}`}
+                  ` ${t("inventory.grant.already", { list: humanPrivileges(t, already) })}`}
               </p>
             );
           })}

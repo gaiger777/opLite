@@ -6,6 +6,28 @@ import { api, call } from "@/api/client";
 import type { MemberKind } from "@/auth/permissions";
 import type { ItemKind } from "@/inventory/model";
 
+/**
+ * 폴더마다 직접 건 grant 수(트리의 방패·가운데 요약 줄). grant 목록은 `permission.modify`가 어디든 있는 사람만 읽는다. 키가
+ * `permissions`로 시작해 권한을 바꾸면 다시 읽는다.
+ */
+export function useFolderGrantCounts(enabled: boolean) {
+  return useQuery({
+    queryKey: ["permissions", "grants-on-folders"],
+    queryFn: () => call(api.GET("/grants")),
+    enabled,
+    staleTime: 30_000,
+    select: (r) => {
+      const out = new Map<string, number>();
+      for (const g of r.items) {
+        if (g.spec.target.type === "folder") {
+          out.set(g.spec.target.id, (out.get(g.spec.target.id) ?? 0) + 1);
+        }
+      }
+      return out;
+    },
+  });
+}
+
 /** 이 화면의 질의 키 앞부분(옮기기·폴더 사건이 오면 다시 읽는다 — `live.ts` `REFRESH_ON`) */
 export const INVENTORY_KEY = "inventory";
 
@@ -53,18 +75,22 @@ export function useContents({ id, kinds, deep, q }: ContentsQuery, enabled = tru
   });
 }
 
-/** 자원 찾기(트리의 "자원:" 줄·자원 추가 대화상자). `movableTo`면 줄마다 옮길 수 있는지 서버가 판정한다. */
+/**
+ * 자원 찾기(트리의 "자원:" 줄·자원 추가 대화상자). `movableTo`면 줄마다 옮길 수 있는지 서버가 판정한다. `topOnly`면 보는
+ * 사람에게 트리 맨 위에 있는 것만(자원 추가의 "루트만" — 서버 `folder=root`, 볼 수 없는 폴더에 든 것 포함).
+ */
 export function useInventorySearch(
   q: string,
   {
     kinds,
     movableTo,
+    topOnly = false,
     limit = 50,
-  }: { kinds?: readonly string[]; movableTo?: string; limit?: number },
+  }: { kinds?: readonly string[]; movableTo?: string; topOnly?: boolean; limit?: number },
   enabled = true,
 ) {
   return useQuery({
-    queryKey: [INVENTORY_KEY, "search", q, kinds?.join(",") ?? "", movableTo ?? "", limit],
+    queryKey: [INVENTORY_KEY, "search", q, kinds?.join(",") ?? "", movableTo ?? "", topOnly, limit],
     queryFn: () =>
       call(
         api.GET("/inventory/search", {
@@ -73,6 +99,7 @@ export function useInventorySearch(
               ...(q && { q }),
               ...(kinds && kinds.length > 0 && { kinds: kinds.join(",") }),
               ...(movableTo && { movable_to: movableTo }),
+              ...(topOnly && { folder: "root" }),
               limit,
             },
           },

@@ -1,7 +1,7 @@
 // 권한을 사람 말로(계획 83 §6.3): 사용자로 확인·역할 카드 요약·역할 비교가 함께 쓰는 묶음, 추천 역할(공간 운영자·관리자).
 import type { TFunction } from "i18next";
 
-import { api, call } from "@/api/client";
+import { api, ApiError, call } from "@/api/client";
 import type { AccessRole } from "@/api/types";
 import type { Privilege } from "@/auth/permissions";
 
@@ -22,6 +22,25 @@ export const HUMAN: readonly { id: string; privileges: readonly Privilege[] }[] 
   { id: "grant", privileges: ["permission.modify"] },
   { id: "quota", privileges: ["inventory.quota"] },
 ];
+
+/**
+ * 권한 목록을 사람 말로(미리 보기의 "새로 생기는 권한"): 닿는 묶음 이름을 설계 차례대로, 어느 묶음에도 들지 않는 것(경보 읽기·
+ * 복제 같은)은 "외 n개"로 센다.
+ */
+export function humanPrivileges(t: TFunction, privileges: readonly string[]): string {
+  const has = new Set(privileges);
+  const groups = HUMAN.filter((h) => h.privileges.some((p) => has.has(p)));
+  const covered = new Set<string>(groups.flatMap((h) => h.privileges));
+  const names = groups.map((h) => t(`inventory.human.${h.id}`));
+  const rest = privileges.filter((p) => !covered.has(p)).length;
+  if (rest === 0) {
+    return names.join(", ");
+  }
+  if (names.length === 0) {
+    return t("inventory.human.others", { count: rest });
+  }
+  return t("inventory.human.andMore", { list: names.join(", "), count: rest });
+}
 
 /** 역할 한 줄 요약: 내장은 고정 문구, 사용자 정의는 설명(없으면 가진 묶음 이름들) */
 export function roleSummary(t: TFunction, role: AccessRole): string {
@@ -104,4 +123,15 @@ export async function createRecommended(t: TFunction, roles: readonly AccessRole
       }),
     );
   }
+}
+
+/** 추천 역할을 만들지 못한 까닭(이름이 이미 있으면 다른 사람이 먼저 만든 것 — 다시 읽으면 보인다) */
+export function recommendedError(t: TFunction, err: unknown): string {
+  const message =
+    err instanceof ApiError && err.status === 403
+      ? t("inventory.recommended.forbidden")
+      : err instanceof Error
+        ? err.message
+        : String(err);
+  return t("inventory.recommended.failed", { message });
 }

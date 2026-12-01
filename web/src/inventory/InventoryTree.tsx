@@ -44,7 +44,7 @@ export function endDrag() {
   dragging = null;
 }
 
-/** 한 줄 높이(px) — 가상화가 줄 수로 자리를 셈한다 */
+/** 한 줄 높이(px) — 가상화가 줄 수로 자리를 셈한다. 묶음 이름표도 같은 높이다(바깥 여백 없이 — 어긋나면 먼 줄이 밀린다). */
 const ROW = 32;
 /** 이보다 줄이 많으면 보이는 줄만 그린다(설계 목표 6 — 폴더 1만) */
 const VIRTUAL_MIN = 200;
@@ -61,6 +61,9 @@ interface Row {
   type: "cluster" | "section" | FolderKind;
   count?: number;
   dim: boolean;
+  /** 형제 사이 차례(1부터)와 형제 수 — 가상화로 일부만 그려도 화면 읽기 프로그램이 자리를 안다 */
+  pos: number;
+  size: number;
 }
 
 /** 이 노드와 그 조상을 펼친 것 */
@@ -164,13 +167,16 @@ export function InventoryTree({
         hasChildren: false,
         type: "cluster",
         dim: false,
+        pos: 0,
+        size: 0,
       },
     ];
     const walk = (parent: string, level: number) => {
       if (!expanded.has(parent) && keep === null) {
         return;
       }
-      for (const f of childrenOf(parent)) {
+      const siblings = childrenOf(parent);
+      for (const [i, f] of siblings.entries()) {
         const n = count(f.id);
         out.push({
           id: f.id,
@@ -182,6 +188,8 @@ export function InventoryTree({
           count: n,
           // 거르기 칩이 종류면 그 종류가 하나도 없는 공간은 흐리게(설계 §4.2)
           dim: filter !== null && filter !== "workspace" && f.spec.kind === "workspace" && n === 0,
+          pos: i + 1,
+          size: siblings.length,
         });
         walk(f.id, level + 1);
       }
@@ -203,8 +211,16 @@ export function InventoryTree({
         type: "section",
         count: kind === "workspace" ? undefined : count(id),
         dim: false,
+        pos: 0,
+        size: 0,
       });
       walk(id, 2);
+    }
+    // 맨 위 단계(클러스터와 묶음)의 형제 차례
+    const top = out.filter((r) => r.level === 1);
+    for (const [i, r] of top.entries()) {
+      r.pos = i + 1;
+      r.size = top.length;
     }
     return out;
   }, [inv, counts, expanded, filter, kinds, needle, t]);
@@ -220,6 +236,14 @@ export function InventoryTree({
   const end = virtual
     ? Math.min(rows.length, Math.ceil((scroll.top + scroll.height) / ROW) + OVERSCAN)
     : rows.length;
+  // 그릴 줄: 보이는 창 + 키보드 초점 줄(창 밖으로 스크롤해도 지우지 않는다 — 지우면 초점이 body로 빠진다). 사이의 빈 줄은
+  // 다음 그린 줄의 위 여백, 끝의 빈 줄은 아래 채움으로 자리를 지킨다.
+  const focusIndex = rows.findIndex((r) => r.id === focusId);
+  const drawn = Array.from({ length: end - start }, (_, i) => start + i);
+  if (focusIndex >= 0 && (focusIndex < start || focusIndex >= end)) {
+    drawn.push(focusIndex);
+    drawn.sort((a, b) => a - b);
+  }
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -318,12 +342,16 @@ export function InventoryTree({
         className="flex flex-col text-sm"
         style={
           virtual
-            ? { paddingTop: start * ROW, paddingBottom: (rows.length - end) * ROW }
+            ? {
+                paddingTop: (drawn[0] ?? 0) * ROW,
+                paddingBottom: (rows.length - 1 - (drawn.at(-1) ?? -1)) * ROW,
+              }
             : undefined
         }
       >
-        {rows.slice(start, end).map((row, i) => {
-          const index = start + i;
+        {drawn.map((index, i) => {
+          const row = rows[index]!;
+          const gap = i > 0 ? index - drawn[i - 1]! - 1 : 0;
           const open = expanded.has(row.id) || (needle !== "" && row.hasChildren);
           const isOver = over?.id === row.id;
           const section = row.type === "section";
@@ -340,6 +368,8 @@ export function InventoryTree({
               key={row.id}
               role="treeitem"
               aria-level={row.level}
+              aria-posinset={row.pos}
+              aria-setsize={row.size}
               aria-expanded={row.hasChildren ? open : undefined}
               aria-selected={row.id === selected}
               tabIndex={row.id === focusId ? 0 : -1}
@@ -386,15 +416,21 @@ export function InventoryTree({
               }}
               title={isOver && over.reason ? over.reason : undefined}
               className={cn(
-                "flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 outline-none select-none",
+                "flex h-8 shrink-0 cursor-pointer gap-1 rounded-md pr-2 outline-none select-none",
                 "hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
                 "aria-selected:bg-brand-soft aria-selected:font-medium aria-selected:text-brand-fg",
                 "data-[drop=ok]:outline-2 data-[drop=ok]:outline-brand data-[drop=ok]:outline-dashed",
                 "data-[drop=no]:bg-destructive/10",
-                section && "mt-2 text-xs font-medium text-muted-foreground",
+                // 묶음 이름표도 32px 그대로(위 여백 대신 아래로 붙여 묶음 사이를 띄운다)
+                section
+                  ? "items-end pb-1 text-xs font-medium text-muted-foreground"
+                  : "items-center",
                 row.dim && "opacity-55",
               )}
-              style={{ paddingLeft: `${(row.level - 1) * 0.875 + 0.25}rem` }}
+              style={{
+                paddingLeft: `${(row.level - 1) * 0.875 + 0.25}rem`,
+                ...(gap > 0 && { marginTop: gap * ROW }),
+              }}
             >
               {row.hasChildren ? (
                 <button

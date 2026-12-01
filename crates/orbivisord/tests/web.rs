@@ -14,8 +14,8 @@
 //! (`history.spec.ts`, QEMU를 켜지 않음).
 //! 계획 78: 꺼진 VM의 백업 풀 백업 하나를 백업 상세 서랍에서 손으로 잠그고 지우기가 꺼지는지 본다(`backup-lock.spec.ts`,
 //! QEMU를 켜지 않음 — qemu-img만).
-//! 계획 83: admin이 개요 › 폴더에서 공간을 만들고 VM·풀을 자원 추가로 옮긴 뒤 그룹에 공간 운영자를 한 번 주고 사용자로
-//! 확인한다(`inventory.spec.ts`, QEMU를 켜지 않음).
+//! 계획 83: admin이 개요 › 폴더에서 공간을 만들고 VM·네트워크·풀을 자원 추가로 옮긴 뒤 그룹에 공간 운영자를 한 번 주고
+//! 사용자로 확인한 다음, 그 그룹의 alice로 로그인해 VM을 켠다(`inventory.spec.ts`, QEMU로 r1을 켠다).
 //! `pnpm -C web build && cargo test -p orbivisord --features web-it --test web`
 //! QEMU(`qemu-it`와 같다), pnpm, `pnpm -C web exec playwright install chromium`이 필요하다.
 #![cfg(feature = "web-it")]
@@ -270,7 +270,8 @@ async fn browser_shows_a_folder_user_only_their_folder() {
     d.stop();
 }
 
-/// 계획 83: 공간 하나에 VM·풀을 넣고 grant 하나로 그룹에 맡긴다(웹). 브라우저가 만든 공간·옮기기·추천 역할·grant를 API로 본다.
+/// 계획 83: 공간 하나에 VM·네트워크·풀을 넣고 grant 하나로 그룹에 맡긴다(웹). 브라우저가 만든 공간·옮기기·추천 역할·grant를 API로
+/// 보고, 그 그룹의 alice가 브라우저로 켠 r1을 끈다.
 #[tokio::test]
 async fn browser_groups_resources_in_a_workspace() {
     let _one = BROWSER.lock().await;
@@ -304,6 +305,10 @@ async fn browser_groups_resources_in_a_workspace() {
     d.ctl(&["group", "create", "team-a-ops", "--member", "alice"])
         .await
         .unwrap();
+    // 공간에 함께 옮길 네트워크(브리지는 없어도 리소스는 생긴다 — VM을 붙이지 않는다)
+    d.ctl(&["network", "create", "lan", "--bridge", "br0"])
+        .await
+        .unwrap();
 
     let out = playwright(
         "e2e/inventory.spec.ts",
@@ -311,7 +316,14 @@ async fn browser_groups_resources_in_a_workspace() {
             ("ORBIVISOR_URL", d.server()),
             ("ORBIVISOR_USER", "admin".into()),
             ("ORBIVISOR_PASSWORD", d.admin_password.clone().unwrap()),
+            ("ORBIVISOR_ALICE_PASSWORD", "alice-password-1".into()),
         ],
+    )
+    .await;
+    // alice가 켠 r1을 끈다(QEMU가 남지 않게). 실패는 아래 단언이 말한다.
+    let _ = tokio::time::timeout(
+        Duration::from_secs(60),
+        d.ctl(&["vm", "stop", "r1", "--force"]),
     )
     .await;
     assert!(
@@ -336,6 +348,8 @@ async fn browser_groups_resources_in_a_workspace() {
     assert_eq!(r1["spec"]["folder"], id, "{r1}");
     let pool: Value = c.get("/storage-pools/local").await.unwrap();
     assert_eq!(pool["spec"]["folder"], id, "{pool}");
+    let lan: Value = c.get("/networks/lan").await.unwrap();
+    assert_eq!(lan["spec"]["folder"], id, "{lan}");
     let grants: Value = c.get("/grants").await.unwrap();
     let on_space: Vec<&Value> = grants["items"]
         .as_array()

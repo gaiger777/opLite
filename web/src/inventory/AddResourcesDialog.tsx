@@ -70,12 +70,17 @@ export function AddResourcesDialog({
     return () => clearTimeout(timer);
   }, [text]);
   const kinds = chip ? CHIPS[chip] : chips.flatMap((c) => CHIPS[c]);
-  const search = useInventorySearch(q, { kinds, movableTo: folder, limit: 50 });
+  const search = useInventorySearch(q, {
+    kinds,
+    movableTo: folder,
+    topOnly: where === "top",
+    limit: 50,
+  });
   const [chosen, setChosen] = useState<ReadonlyMap<string, MoveItem>>(new Map());
   const items = [...chosen.values()];
   const preview = useMovePreview(folder, items);
   const over = quotaOver(preview.data);
-  const rows = (search.data ?? []).filter((r) => where === "any" || !r.folder);
+  const rows = search.data ?? [];
 
   const toItem = (r: SearchItem): MoveItem => ({
     kind: memberKind(r),

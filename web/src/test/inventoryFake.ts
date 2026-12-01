@@ -32,7 +32,7 @@ export interface FakeWorld {
   groups?: { id: string; name: string; members?: number; external?: boolean }[];
   audit?: S["AuditEntry"][];
   /** 옮기기 미리 보기에서 잃는 주체(항목 key → 주체) */
-  loses?: Record<string, S["PrincipalName"][]>;
+  loses?: Record<string, S["LostAccess"][]>;
 }
 
 export interface FakeResponse {
@@ -98,6 +98,21 @@ export const BUILTIN_ROLES: S["AccessRoleView"][] = [
 /** 가짜 서버 하나. 요청 하나에 답이 없으면(이 가짜가 모르는 경로) null이다. */
 export function fakeInventory(world: FakeWorld) {
   const byId = () => new Map(world.folders.map((f) => [f.id, f]));
+  // grant 주체의 이름(서버 `principals` — 위임자도 이름을 받는다)
+  const principalsOf = (grants: readonly Grant[]): S["PrincipalName"][] => {
+    const out = new Map<string, S["PrincipalName"]>();
+    for (const g of grants) {
+      const p = g.spec.principal;
+      const name =
+        p.type === "user"
+          ? world.users?.find((u) => u.id === p.id)?.name
+          : world.groups?.find((x) => x.id === p.id)?.name;
+      if (name) {
+        out.set(p.id, { type: p.type, id: p.id, name });
+      }
+    }
+    return [...out.values()];
+  };
   const kindOfFolder = (id: string | undefined) => (id ? byId().get(id)?.spec.kind : undefined);
   const descendants = (id: string): Set<string> => {
     const out = new Set([id]);
@@ -242,6 +257,8 @@ export function fakeInventory(world: FakeWorld) {
       const items = world.items
         .filter((i) => !text || i.name.toLowerCase().includes(text))
         .filter((i) => !kinds || kinds.has(itemKind(i)))
+        // `folder=root`: 보는 사람에게 맨 위(폴더 없음·볼 수 없는 폴더)
+        .filter((i) => q.get("folder") !== "root" || !i.folder || !byId().has(i.folder))
         .sort((a, b) => a.name.localeCompare(b.name))
         .slice(0, Number(q.get("limit") ?? 50))
         .map((i) => ({
@@ -400,13 +417,15 @@ export function fakeInventory(world: FakeWorld) {
         chain.add(at.id);
         at = at.spec.parent ? byId().get(at.spec.parent) : undefined;
       }
+      const whoGrants = (world.grants ?? []).filter(
+        (g) =>
+          g.spec.target.type === "root" ||
+          (g.spec.target.type === "folder" && chain.has(g.spec.target.id)),
+      );
       return ok({
         object,
-        grants: (world.grants ?? []).filter(
-          (g) =>
-            g.spec.target.type === "root" ||
-            (g.spec.target.type === "folder" && chain.has(g.spec.target.id)),
-        ),
+        grants: whoGrants,
+        principals: principalsOf(whoGrants),
         users: (world.users ?? [])
           .filter((u) => u.role && u.role !== "none")
           .map((u) => ({ id: u.id, name: u.name, role: u.role })),
@@ -449,6 +468,7 @@ export function fakeInventory(world: FakeWorld) {
         role: user?.role ?? "none",
         privileges: Object.keys(sources).sort(),
         grants: mine,
+        principals: principalsOf(mine),
         sources,
       });
     }

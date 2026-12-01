@@ -53,8 +53,13 @@ import { useFloatingIps, useRouters } from "@/routing/routing";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** 사용자·그룹 id → 이름(읽을 수 있는 것만). 위임자는 사용자·그룹 목록을 읽지 못한다. */
-export function usePrincipalNames(): ReadonlyMap<string, string> {
+/**
+ * 사용자·그룹 id → 이름. 서버가 권한 응답에 함께 준 주체 이름(`principals` — 위임자도 받는다, 계획 83 리뷰 1)이 먼저이고,
+ * 사용자·그룹 목록(admin만 읽는다)으로 채운다.
+ */
+type Named = readonly { id: string; name: string }[] | undefined;
+
+export function usePrincipalNames(first?: Named, second?: Named): ReadonlyMap<string, string> {
   const perms = usePermissions();
   const admin = perms.has("cluster.admin");
   const users = useUsers(admin);
@@ -64,8 +69,9 @@ export function usePrincipalNames(): ReadonlyMap<string, string> {
       new Map([
         ...(users.data ?? []).map((u) => [u.id, u.name] as const),
         ...(groups.data ?? []).map((g) => [g.id, g.name] as const),
+        ...[...(first ?? []), ...(second ?? [])].map((p) => [p.id, p.name] as const),
       ]),
-    [users.data, groups.data],
+    [users.data, groups.data, first, second],
   );
 }
 
@@ -257,7 +263,7 @@ export function PermissionsPanel({ target, label }: { target: Target; label: str
   const counts = useFolderCounts(target.type === "folder");
   const here = target.type === "folder" ? counts.data?.[target.id] : undefined;
   const roles = useAccessRoles();
-  const names = usePrincipalNames();
+  const names = usePrincipalNames(who.data?.principals, mine.data?.principals);
   const folderPath = useFolderPaths();
   const grants = (who.data?.grants ?? []) as Grant[];
   const direct = grants.filter((g) => grantedHere(g, target));
@@ -480,6 +486,8 @@ function ChangeRoleDialog({
     if (!role || value === now) {
       return false;
     }
+    // 새 grant를 더한 뒤 옛 것을 빼다 실패하면(반쯤) 두 역할이 함께 남는다 — 알리고, 어느 쪽이든 목록을 다시 읽는다.
+    let added = false;
     try {
       await call(
         api.POST("/grants", {
@@ -493,12 +501,23 @@ function ChangeRoleDialog({
           },
         }),
       );
+      added = true;
       await call(api.DELETE("/grants/{id}", { params: { path: { id: grant.id } } }));
+      toast.success(t("inventory.perm.roleChanged", { name }));
     } catch (err) {
-      throw grantError(t, err);
+      const e = grantError(t, err);
+      if (added) {
+        toast.error(t("inventory.perm.changeHalf", { name }), {
+          description: e instanceof Error ? e.message : String(e),
+          duration: Infinity,
+        });
+      }
+      throw e;
+    } finally {
+      if (added) {
+        await onDone();
+      }
     }
-    toast.success(t("inventory.perm.roleChanged", { name }));
-    await onDone();
   }
 
   return (

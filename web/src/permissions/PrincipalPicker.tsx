@@ -1,8 +1,10 @@
 import { cn } from "cn";
 import { Search, User, Users, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
+import { ApiError, NetworkError } from "@/api/client";
 import type { components } from "@/api/schema";
 import { usePrincipalSearch } from "@/inventory/api";
 
@@ -31,6 +33,23 @@ export function PrincipalAvatar({ type, name }: { type: string; name: string }) 
       {initials || "?"}
     </span>
   );
+}
+
+/** 찾기가 실패한 까닭을 사용자 말로: 권한(403 — 어디에도 권한을 줄 수 없음), 너무 짧음(400), 연결, 그 밖은 서버 글 */
+function searchError(t: TFunction, err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.status === 403) {
+      return t("inventory.grant.searchForbidden");
+    }
+    if (err.status === 400) {
+      return t("inventory.grant.typeMore");
+    }
+    return t("inventory.grant.searchFailed", { message: err.message });
+  }
+  if (err instanceof NetworkError) {
+    return t("inventory.grant.searchOffline");
+  }
+  return t("inventory.grant.searchFailed", { message: String(err) });
 }
 
 /**
@@ -66,6 +85,8 @@ export function PrincipalPicker({
   const [active, setActive] = useState(0);
   const listId = useId();
   const short = [...text.trim()].length < 2;
+  // 실패한 찾기는 "맞는 사람 없음"이 아니다(지난 결과가 남아 있어도 까닭을 보인다).
+  const failed = found.isError && !found.isFetching;
   const open = !short && text.trim() === q.trim();
 
   const pick = (p: PrincipalMatch) => {
@@ -167,17 +188,22 @@ export function PrincipalPicker({
                     ]
                       .filter(Boolean)
                       .join(" · ")
-                  : (p.realm ?? t("inventory.grant.localUser"))}
+                  : t("inventory.grant.localUser")}
               </span>
             </li>
           ))}
       </ul>
-      <p className="text-xs text-muted-foreground" aria-live="polite">
+      <p
+        className={cn("text-xs", failed ? "text-danger-fg" : "text-muted-foreground")}
+        aria-live="polite"
+      >
         {short
           ? t("inventory.grant.typeMore")
-          : open && options.length === 0 && !found.isFetching
-            ? t("inventory.grant.noneFound")
-            : ""}
+          : failed
+            ? searchError(t, found.error)
+            : open && options.length === 0 && !found.isFetching
+              ? t("inventory.grant.noneFound")
+              : ""}
       </p>
     </div>
   );
