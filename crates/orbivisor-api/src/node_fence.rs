@@ -70,6 +70,31 @@ pub struct RedfishFenceView {
     pub has_password: bool,
 }
 
+impl From<IpmiFence> for IpmiFenceView {
+    fn from(i: IpmiFence) -> Self {
+        Self {
+            has_password: i.password.is_some(),
+            address: i.address,
+            port: i.port,
+            user: i.user,
+            lanplus: i.lanplus,
+        }
+    }
+}
+
+impl From<RedfishFence> for RedfishFenceView {
+    fn from(r: RedfishFence) -> Self {
+        Self {
+            has_password: r.password.is_some(),
+            url: r.url,
+            user: r.user,
+            system_id: r.system_id,
+            ca_pem: r.ca_pem,
+            insecure: r.insecure,
+        }
+    }
+}
+
 impl From<NodeFence> for NodeFenceView {
     fn from(f: NodeFence) -> Self {
         let methods = f
@@ -77,21 +102,8 @@ impl From<NodeFence> for NodeFenceView {
             .methods
             .into_iter()
             .map(|m| match m {
-                FenceMethod::Ipmi(i) => FenceMethodView::Ipmi(IpmiFenceView {
-                    has_password: i.password.is_some(),
-                    address: i.address,
-                    port: i.port,
-                    user: i.user,
-                    lanplus: i.lanplus,
-                }),
-                FenceMethod::Redfish(r) => FenceMethodView::Redfish(RedfishFenceView {
-                    has_password: r.password.is_some(),
-                    url: r.url,
-                    user: r.user,
-                    system_id: r.system_id,
-                    ca_pem: r.ca_pem,
-                    insecure: r.insecure,
-                }),
+                FenceMethod::Ipmi(i) => FenceMethodView::Ipmi(i.into()),
+                FenceMethod::Redfish(r) => FenceMethodView::Redfish(r.into()),
                 FenceMethod::Command(c) => FenceMethodView::Command(c),
             })
             .collect();
@@ -104,7 +116,7 @@ impl From<NodeFence> for NodeFenceView {
 }
 
 /// 비밀번호를 보낼 곳이 같은지(같으면 빠진 비밀번호에 저장된 값을 쓴다)
-fn same_target(new: &FenceMethod, old: &FenceMethod) -> bool {
+pub(crate) fn same_target(new: &FenceMethod, old: &FenceMethod) -> bool {
     match (new, old) {
         (FenceMethod::Ipmi(n), FenceMethod::Ipmi(o)) => {
             n.address == o.address && n.port == o.port && n.user == o.user
@@ -124,7 +136,7 @@ fn password_mut(m: &mut FenceMethod) -> Option<&mut Option<String>> {
     }
 }
 
-fn password_of(m: &FenceMethod) -> Option<&String> {
+pub(crate) fn password_of(m: &FenceMethod) -> Option<&String> {
     match m {
         FenceMethod::Ipmi(i) => i.password.as_ref(),
         FenceMethod::Redfish(r) => r.password.as_ref(),

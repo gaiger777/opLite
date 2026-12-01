@@ -258,6 +258,12 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(node_fence::test_node_fence))
         // 노드 하드웨어(계획 82)
         .routes(routes!(node_hardware::get_node_hardware))
+        .routes(routes!(
+            node_hardware::get_hardware_settings,
+            node_hardware::put_hardware_settings,
+            node_hardware::delete_hardware_settings
+        ))
+        .routes(routes!(node_hardware::test_hardware_settings))
         .routes(routes!(metrics::get_node_metrics))
         .routes(routes!(metrics::list_node_metrics))
         .routes(routes!(metrics::list_vm_metrics))

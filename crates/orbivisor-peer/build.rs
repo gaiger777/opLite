@@ -153,6 +153,12 @@ fn main() {
             "orbivisor_types::hardware::HardwareLive",
         ))
         .method(json(
+            "test_bmc",
+            "TestBmc",
+            "crate::hardware::BmcTestRequest",
+            "orbivisor_types::hardware::BmcTest",
+        ))
+        .method(json(
             "read_history",
             "ReadHistory",
             "crate::history::HistoryRequest",

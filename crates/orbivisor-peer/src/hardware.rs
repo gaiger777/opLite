@@ -3,16 +3,23 @@
 //! (수집기가 도는 Linux 노드만 — 없으면 `unimplemented`).
 
 use async_trait::async_trait;
-use orbivisor_types::hardware::HardwareLive;
+use orbivisor_types::hardware::{BmcTest, HardwareLive};
 use serde::{Deserialize, Serialize};
 
 /// 지금 값 읽기(값 없음). 수집기가 캐시한 값을 돌려준다(새로 읽지 않는다).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HardwareRequest {}
 
+/// BMC 연결 시험(값 없음 — 그 노드에 저장된 `NodeHardware` 설정으로 한 번 읽는다, 계획 82-5)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BmcTestRequest {}
+
 /// 이 노드 하드웨어의 지금 값을 읽는 처리
 #[async_trait]
 pub trait HardwareSource: Send + Sync {
     /// 지금 값. 읽지 못하면 오류다(`failed_precondition`).
     async fn live(&self) -> Result<HardwareLive, String>;
+
+    /// 저장된 설정의 BMC를 한 번 읽는다(읽기 작업과 같은 자물쇠). BMC 설정이 없으면 오류다(`failed_precondition`).
+    async fn test_bmc(&self) -> Result<BmcTest, String>;
 }

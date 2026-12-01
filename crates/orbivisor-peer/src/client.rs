@@ -47,7 +47,7 @@ use crate::firmware::{
     TpmStateRequest, UefiVarsError, UefiVarsRequest,
 };
 use crate::guest::{GuestAgentError, GuestAgentReply, GuestAgentRequest};
-use crate::hardware::HardwareRequest;
+use crate::hardware::{BmcTestRequest, HardwareRequest};
 use crate::metrics::{HistoryError, MetricsReply, PushMetricsHistoryRequest};
 use crate::migration::{
     IncomingError, IncomingMigration, MigrateIncomingRequest, MigrateIncomingResponse,
@@ -1042,6 +1042,29 @@ impl Peers {
                 req.set_timeout(timeout);
                 addressed(&mut req, Some(node));
                 async move { within(timeout, client.read_hardware(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
+    /// 노드 `node`(첫 링크 `addr`)에게 자기 BMC를 한 번 읽어 보라고 한다(계획 82-5). 그 노드가 이 RPC를 모르면 None이다.
+    /// BMC 설정이 없으면 `failed_precondition`이다.
+    pub async fn test_bmc(
+        &self,
+        node: NodeId,
+        addr: &str,
+        timeout: Duration,
+    ) -> Result<Option<orbivisor_types::hardware::BmcTest>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(BmcTestRequest {});
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.test_bmc(req)).await }
             })
             .await;
         match reply {

@@ -69,6 +69,7 @@ VM만 `state`(`running`·`stopped`)다. 한 파일에 여러 문서(`---`)를 �
 | `NotificationTarget`·`AlertRule` | `200`·`210` | |
 | `Settings` | `220-settings.yaml` | 하나뿐(`metadata.name: cluster`), 지우지 않는다(가지치기도 건너뜀). 구독 키·이미지 카탈로그는 매니페스트 밖 |
 | `AcmeAccount`·`AcmeDns`·`Certificate` | `230`~`250` | 계정 키는 서버가 만든다(매니페스트·diff에 없음), 계정은 `email`·`ca_bundle`만 바뀐다. 계정 만들기는 CA에 곧 등록한다 |
+| `NodeHardware` | `260-node-hardware.yaml` | 노드 하드웨어 감시 설정(계획 82): `metadata.name`은 노드 이름, spec은 `PUT /nodes/{key}/hardware-settings` 본문(`bmc`·`inband_ipmi`·`smart`·`ignore`). `bmc.password`는 비밀 칸 |
 
 사용자·노드·Task·스냅샷·백업·가져오기·이전·내보내기·SDN 설치·Ceph·토큰·2단계 인증은 매니페스트 종류가 아니다.
 
@@ -188,7 +189,7 @@ grant면 `permission.modify`와 위임 규칙, ACME 셋은 루트 `cluster.admin
 
 모든 노드가 기능 `config-history`를 알게 된 뒤부터 설정 리소스의 spec·레이블 바뀜이 Raft 상태 머신에 **누가(사용자·토큰)·언제·어디서
 (출처)·왜(사유)** 와 함께 남는다(업그레이드를 마치기 전의 바뀜은 기록이 없다). 같은 값 쓰기와 status 바뀜은 줄을 만들지 않는다.
-기록 종류는 매니페스트 스물다섯에 사용자·노드 펜스·VMware 원본·적용 묶음을 더한 스물아홉이다(Task·세션·노드·토큰·2단계 인증·
+기록 종류는 매니페스트 스물여섯에 사용자·노드 펜스·VMware 원본·적용 묶음·복구 계획을 더한 서른하나다(Task·세션·노드·토큰·2단계 인증·
 스냅샷·백업 같은 작업 기록과 SDN·Ceph 설치 상태는 빼).
 
 ```bash
@@ -232,7 +233,7 @@ orbivisorctl history show vm web01 81234 --compare live   # 지금 리소스와(
 
 되돌리기는 모두 **선언형 계획**이다: 기록의 spec을 매니페스트로 바꿔 서버가 계획을 세우고, CLI·웹이 그 계획을 보인 뒤 확인하면 그
 계획 id를 적용한다(그사이 바뀌었으면 412 `plan_stale`). 의존 차례·권한·미리 확인·막힘은 `apply`와 같다. 되돌릴 수 있는 것은 매니페스트
-스물다섯 종류다.
+스물여섯 종류다.
 
 ```bash
 orbivisorctl restore vm web01 --revision 81190 --dry-run   # 계획만

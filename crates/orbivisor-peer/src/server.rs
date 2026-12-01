@@ -42,7 +42,7 @@ use crate::firmware::{
 use crate::guest::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,
 };
-use crate::hardware::{HardwareRequest, HardwareSource};
+use crate::hardware::{BmcTestRequest, HardwareRequest, HardwareSource};
 use crate::history::{HistoryReadReply, HistoryRequest, MAX_HISTORY_READ, fit_reply};
 use crate::metrics::{
     MAX_HISTORY_BYTES, MetricsReply, MetricsSource, PushMetricsHistoryReply,
@@ -66,7 +66,7 @@ use crate::{
     FIRMWARE_EPOCH_METADATA, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, MAX_MESSAGE_BYTES,
     TARGET_METADATA, VM_METADATA,
 };
-use orbivisor_types::hardware::HardwareLive;
+use orbivisor_types::hardware::{BmcTest, HardwareLive};
 use orbivisor_types::numa::TopologyLive;
 
 /// 다른 노드가 부르는 서비스. 상대 인증서의 노드 id가 이 노드가 아는 멤버(투표 멤버·learner·관찰 노드)여야
@@ -619,6 +619,19 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(live))
+    }
+
+    async fn test_bmc(&self, req: Request<BmcTestRequest>) -> Result<Response<BmcTest>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .hardware
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not watch its hardware"))?;
+        let result = self
+            .offload(async move { source.test_bmc().await })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(result))
     }
 
     async fn read_history(

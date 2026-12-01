@@ -1,0 +1,389 @@
+//! BMC 읽기 일정(계획 82-5 §7.3). 노드가 자기 BMC를 관리망으로 읽는다: Redfish는 롤업 60초, 상세(전원 공급 장치·팬·
+//! 온도·저장 장치)는 10분마다 또는 롤업이 바뀔 때, 이벤트 기록은 5분마다. IPMI over LAN은 센서 60초·이벤트 기록 5분
+//! (세션은 명령마다 닫힌다 — `ipmitool`이 한 번 돌고 끝난다). 한 BMC에 동시에 요청 하나다: 읽기 작업은 하나만 돌고,
+//! 연결 시험(`hardware-settings/test`)도 같은 자물쇠([`super::Shared::bmc_lock`])를 잡는다. 실패하면 1분 → 2 → 4 … 10분까지
+//! 물러나고, 세 번 이어 실패하면 닿지 않음이다. 비밀번호는 IPMI면 `IPMI_PASSWORD` 환경 변수, Redfish면 Basic 인증에만 쓴다.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use orbivisor_types::fence::IpmiFence;
+use orbivisor_types::hardware::{
+    BmcKind, BmcState, BmcTest, ComponentKind, Health, MAX_REASON, Reading, Redundancy, SourceKind,
+    clip,
+};
+use orbivisor_types::node_hardware::Bmc;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use super::command::{self, CommandError};
+use super::{ipmi, redfish};
+
+const ROLLUP_EVERY: Duration = Duration::from_secs(60);
+const DETAIL_EVERY: Duration = Duration::from_secs(600);
+const LOGS_EVERY: Duration = Duration::from_secs(300);
+/// 물러남의 처음과 끝
+const BACKOFF_FIRST: Duration = Duration::from_secs(60);
+const BACKOFF_MAX: Duration = Duration::from_secs(600);
+/// 이만큼 이어 실패하면 닿지 않음
+const UNREACHABLE_AFTER: u32 = 3;
+/// Redfish 요청 하나·`ipmitool` 한 번의 시한
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// 상세·기록을 읽기 전에 남아 있어야 할 요청 수(롤업 몫을 남긴다)
+const DETAIL_RESERVE: usize = 20;
+const LOGS_RESERVE: usize = 5;
+
+/// 한 번 읽은 결과
+#[derive(Debug, Default)]
+pub struct Read {
+    /// BMC가 준 부품(상세·센서를 읽었을 때만 — None이면 지난 것을 둔다)
+    pub readings: Option<Vec<Reading>>,
+    pub psu_redundancy: Option<Option<Redundancy>>,
+    /// 새 이벤트(`warning` 이상)
+    pub events: Vec<(Health, String)>,
+    pub rollup: Option<Health>,
+}
+
+/// 읽기 세션(찾은 경로·본 기록·요청 수를 기억한다)
+enum Session {
+    Redfish(Box<redfish::Reader>),
+    Ipmi {
+        ipmi: IpmiFence,
+        bin: Option<PathBuf>,
+        sel_last: Option<u64>,
+    },
+}
+
+/// 다음에 읽을 것
+#[derive(Debug, Clone, Copy, Default)]
+struct Due {
+    detail: bool,
+    logs: bool,
+}
+
+/// BMC 하나의 일정과 상태
+pub struct BmcWatch {
+    pub target: Bmc,
+    pub kind: BmcKind,
+    session: Arc<tokio::sync::Mutex<Session>>,
+    lock: Arc<tokio::sync::Mutex<()>>,
+    task: Option<JoinHandle<Result<Read, String>>>,
+    next: Instant,
+    next_detail: Instant,
+    next_logs: Instant,
+    failures: u32,
+    reachable: bool,
+    since: Option<u64>,
+    error: Option<String>,
+    last_rollup: Option<Health>,
+    /// BMC가 준 마지막 부품
+    pub readings: Vec<Reading>,
+    pub psu_redundancy: Option<Redundancy>,
+    /// 한 번이라도 읽었다.
+    pub read_once: bool,
+    /// 마지막으로 읽은 시각(유닉스 초)
+    pub read_at: Option<u64>,
+}
+
+impl BmcWatch {
+    pub fn new(
+        target: Bmc,
+        path: &[PathBuf],
+        lock: Arc<tokio::sync::Mutex<()>>,
+    ) -> Result<Self, String> {
+        let (kind, session) = session(&target, path)?;
+        let now = Instant::now();
+        Ok(Self {
+            target,
+            kind,
+            session: Arc::new(tokio::sync::Mutex::new(session)),
+            lock,
+            task: None,
+            next: now,
+            next_detail: now,
+            next_logs: now,
+            failures: 0,
+            reachable: true,
+            since: None,
+            error: None,
+            last_rollup: None,
+            readings: Vec::new(),
+            psu_redundancy: None,
+            read_once: false,
+            read_at: None,
+        })
+    }
+
+    /// 노드 상태에 쓸 BMC 상태
+    pub fn state(&self) -> BmcState {
+        BmcState {
+            reachable: self.reachable,
+            kind: self.kind,
+            since: self.since,
+            error: self.error.clone(),
+        }
+    }
+
+    /// 끝난 읽기를 받고(새 이벤트를 돌려준다), 차례면 새 읽기를 띄운다.
+    pub async fn step(&mut self) -> Vec<(Health, String)> {
+        let mut events = Vec::new();
+        if self.task.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(task) = self.task.take()
+        {
+            let outcome = task.await.unwrap_or_else(|e| Err(format!("BMC task: {e}")));
+            events = self.take(outcome);
+        }
+        let now = Instant::now();
+        if self.task.is_none() && now >= self.next {
+            let due = Due {
+                detail: now >= self.next_detail,
+                logs: now >= self.next_logs,
+            };
+            self.next = now + ROLLUP_EVERY;
+            let session = self.session.clone();
+            let lock = self.lock.clone();
+            let last = self.last_rollup;
+            self.task = Some(tokio::spawn(async move {
+                let _one = lock.lock().await;
+                let mut s = session.lock().await;
+                round(&mut s, due, last).await
+            }));
+            if due.detail {
+                self.next_detail = now + DETAIL_EVERY;
+            }
+            if due.logs {
+                self.next_logs = now + LOGS_EVERY;
+            }
+        }
+        events
+    }
+
+    fn take(&mut self, outcome: Result<Read, String>) -> Vec<(Health, String)> {
+        match outcome {
+            Ok(read) => {
+                if !self.reachable || self.since.is_none() {
+                    self.since = Some(super::unix_now());
+                }
+                self.reachable = true;
+                self.failures = 0;
+                self.error = None;
+                self.read_once = true;
+                self.read_at = Some(super::unix_now());
+                if let Some(r) = read.rollup {
+                    self.last_rollup = Some(r);
+                }
+                if let Some(readings) = read.readings {
+                    self.readings = readings;
+                }
+                if let Some(red) = read.psu_redundancy {
+                    self.psu_redundancy = red;
+                }
+                read.events
+            }
+            Err(e) => {
+                self.failures += 1;
+                let backoff = BACKOFF_FIRST
+                    .saturating_mul(1 << (self.failures - 1).min(4))
+                    .min(BACKOFF_MAX);
+                self.next = Instant::now() + backoff;
+                self.error = Some(clip(e, MAX_REASON));
+                if self.failures >= UNREACHABLE_AFTER && self.reachable {
+                    self.reachable = false;
+                    self.since = Some(super::unix_now());
+                    tracing::warn!(kind = ?self.kind, error = self.error.as_deref().unwrap_or(""), "the BMC is unreachable");
+                } else if self.failures == 1 {
+                    tracing::info!(kind = ?self.kind, error = self.error.as_deref().unwrap_or(""), "cannot read the BMC; backing off");
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// 상세·기록을 다음 회차에 바로 읽는다(시험).
+    #[cfg(test)]
+    pub fn hurry(&mut self) {
+        let now = Instant::now();
+        self.next = now;
+        self.next_detail = now;
+        self.next_logs = now;
+    }
+
+    /// 롤업만 다음 회차에 바로 읽는다(시험).
+    #[cfg(test)]
+    pub fn hurry_rollup_only(&mut self) {
+        self.next = Instant::now();
+    }
+
+    #[cfg(test)]
+    pub fn busy(&self) -> bool {
+        self.task.as_ref().is_some_and(|t| !t.is_finished())
+    }
+}
+
+fn session(target: &Bmc, path: &[PathBuf]) -> Result<(BmcKind, Session), String> {
+    Ok(match target {
+        Bmc::Redfish(r) => (
+            BmcKind::Redfish,
+            Session::Redfish(Box::new(redfish::Reader::new(r.clone(), CALL_TIMEOUT)?)),
+        ),
+        Bmc::Ipmi(i) => (
+            BmcKind::Ipmi,
+            Session::Ipmi {
+                ipmi: i.clone(),
+                bin: command::find("ipmitool", path),
+                sel_last: None,
+            },
+        ),
+    })
+}
+
+/// 롤업 단계를 부품 하나로(시스템 전체 — 상세가 아직 없어도 BMC의 판정이 보인다)
+fn memory_reading(h: Health) -> Reading {
+    Reading::new(ComponentKind::Memory, "Memory", SourceKind::Redfish).health(
+        h,
+        (h != Health::Ok).then(|| format!("BMC reports {} for the memory", h.as_str())),
+    )
+}
+
+async fn round(s: &mut Session, due: Due, last: Option<Health>) -> Result<Read, String> {
+    match s {
+        Session::Redfish(reader) => {
+            let rollup = reader.rollup().await?;
+            let mut read = Read {
+                rollup: Some(rollup.health),
+                ..Default::default()
+            };
+            // 롤업이 바뀌면 상세를 앞당긴다.
+            let changed = last.is_some_and(|l| l != rollup.health);
+            if (due.detail || changed) && reader.budget.allows(DETAIL_RESERVE) {
+                let detail = reader.detail().await?;
+                let mut readings = detail.readings;
+                if let Some(m) = rollup.memory {
+                    readings.push(memory_reading(m));
+                }
+                read.readings = Some(readings);
+                read.psu_redundancy = Some(detail.psu_redundancy);
+            }
+            if due.logs && reader.budget.allows(LOGS_RESERVE) {
+                read.events = reader
+                    .logs()
+                    .await?
+                    .into_iter()
+                    .map(|e| (e.level, e.text))
+                    .collect();
+            }
+            Ok(read)
+        }
+        Session::Ipmi {
+            ipmi: target,
+            bin,
+            sel_last,
+        } => {
+            let Some(bin) = bin.clone() else {
+                return Err("ipmitool not found: install ipmitool".into());
+            };
+            let password = target.password.clone().unwrap_or_default();
+            let env = [("IPMI_PASSWORD", password.as_str())];
+            let run = |what: Vec<String>| {
+                let mut args = orbivisor_api::power_fence::ipmi_connection_args(target);
+                args.extend(what);
+                args
+            };
+            let out = command::run(&bin, &run(ipmi::sdr_args()), &env, CALL_TIMEOUT)
+                .await
+                .map_err(ipmi_error)?;
+            if out.code != Some(0) {
+                return Err(format!(
+                    "ipmitool sdr failed (exit {})",
+                    out.code.unwrap_or(-1)
+                ));
+            }
+            let sensors = ipmi::parse_sdr(&out.stdout, SourceKind::Ipmi);
+            let mut read = Read {
+                readings: Some(sensors.readings),
+                psu_redundancy: Some(sensors.psu_redundancy),
+                ..Default::default()
+            };
+            if due.logs
+                && let Ok(out) =
+                    command::run(&bin, &run(ipmi::sel_args()), &env, CALL_TIMEOUT).await
+                && out.code == Some(0)
+            {
+                let (last, fresh) = ipmi::new_entries(&ipmi::parse_sel(&out.stdout), *sel_last);
+                *sel_last = last;
+                read.events = fresh
+                    .into_iter()
+                    .filter(|e| e.level >= Health::Warning)
+                    .map(|e| (e.level, e.text))
+                    .collect();
+            }
+            Ok(read)
+        }
+    }
+}
+
+fn ipmi_error(e: CommandError) -> String {
+    match e {
+        CommandError::NotFound => "ipmitool not found: install ipmitool".into(),
+        CommandError::Failed(e) => e,
+    }
+}
+
+/// 연결 시험: 롤업(IPMI면 센서 목록) 한 번. 읽기 작업과 같은 자물쇠를 잡는다. 오류는 일반 이유만이다.
+pub async fn test(target: &Bmc, path: &[PathBuf], lock: &tokio::sync::Mutex<()>) -> BmcTest {
+    let _one = lock.lock().await;
+    let (kind, mut s) = match session(target, path) {
+        Ok(s) => s,
+        Err(e) => {
+            return BmcTest {
+                kind: match target {
+                    Bmc::Redfish(_) => BmcKind::Redfish,
+                    Bmc::Ipmi(_) => BmcKind::Ipmi,
+                },
+                reachable: false,
+                health: None,
+                power: None,
+                error: Some(clip(e, MAX_REASON)),
+            };
+        }
+    };
+    let outcome = match &mut s {
+        Session::Redfish(reader) => reader.rollup().await.map(|r| (Some(r.health), r.power)),
+        Session::Ipmi { .. } => round(
+            &mut s,
+            Due {
+                detail: true,
+                logs: false,
+            },
+            None,
+        )
+        .await
+        .map(|read| {
+            let worst = read
+                .readings
+                .unwrap_or_default()
+                .iter()
+                .map(|r| r.health)
+                .max()
+                .unwrap_or(Health::Ok);
+            (Some(worst), None)
+        }),
+    };
+    match outcome {
+        Ok((health, power)) => BmcTest {
+            kind,
+            reachable: true,
+            health,
+            power,
+            error: None,
+        },
+        Err(e) => BmcTest {
+            kind,
+            reachable: false,
+            health: None,
+            power: None,
+            error: Some(clip(e, MAX_REASON)),
+        },
+    }
+}

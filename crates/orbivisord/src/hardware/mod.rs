@@ -8,8 +8,10 @@
 //! 원천이 없으면(장치·모듈·명령 없음 — 실험실 VM, `smartctl`·`ipmitool`을 깔지 않은 호스트) 그 원천은 `unavailable`이고
 //! 로그를 남기지 않는다. 오류는 같은 이유를 회차마다 적지 않는다(바뀔 때만).
 
+mod bmc;
 mod command;
 mod ipmi;
+mod redfish;
 mod smart;
 mod sysfs;
 
@@ -20,12 +22,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use orbivisor_cluster::Cluster;
+use orbivisor_types::fence::NodeFenceSpec;
+use orbivisor_types::hardware::BmcTest;
 use orbivisor_types::hardware::{
     Collected, ComponentKind, HardwareEvent, HardwareLive, HardwareStatus, Health, MAX_EVENTS,
     MAX_REASON, MemoryErrors, Reading, Redundancy, SourceKind, SourceLive, SourceState,
     SourceStatus, Unit, Write, clip, effective, summarize, write_decision,
 };
 use orbivisor_types::node::{HARDWARE_HEALTH, NodeSpec};
+use orbivisor_types::node_hardware::{Bmc, NodeHardwareSpec};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -84,6 +89,8 @@ impl HardwareConfig {
 pub struct Shared {
     live: Mutex<HardwareLive>,
     temp_max_c: Mutex<Option<f64>>,
+    /// 한 BMC에 동시에 요청 하나(읽기 작업과 연결 시험이 함께 잡는다)
+    bmc_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Shared {
@@ -93,16 +100,59 @@ impl Shared {
     }
 }
 
-/// API와 노드 사이 RPC `ReadHardware`가 읽는 지금 값(캐시 — 새로 읽지 않는다)
-pub struct LiveSource(pub Arc<Shared>);
+/// API와 노드 사이 RPC `ReadHardware`가 읽는 지금 값(캐시 — 새로 읽지 않는다)과 BMC 연결 시험(`TestBmc` — 저장된 설정으로
+/// 롤업 한 번)
+pub struct LiveSource {
+    pub shared: Arc<Shared>,
+    pub cluster: Arc<Cluster>,
+    /// 명령을 먼저 찾는 디렉터리(시험 빌드의 `hardware_path`)
+    pub path: Vec<PathBuf>,
+}
 
 #[async_trait]
 impl orbivisor_peer::HardwareSource for LiveSource {
     async fn live(&self) -> Result<HardwareLive, String> {
-        let mut live = self.0.live.lock().unwrap().clone();
+        let mut live = self.shared.live.lock().unwrap().clone();
         live.at = unix_now();
         Ok(live)
     }
+
+    async fn test_bmc(&self) -> Result<BmcTest, String> {
+        let me = self.cluster.id().0;
+        let (bmc, _) = configured_bmc(&self.cluster, me);
+        let bmc = bmc.map_err(|e| e.unwrap_or_else(|| "this node has no BMC settings".into()))?;
+        Ok(bmc::test(&bmc, &self.path, &self.shared.bmc_lock).await)
+    }
+}
+
+/// 이 노드의 설정과 읽을 BMC(`from_fence`를 푼 것). BMC가 없으면 `Err(None)`, 풀지 못하면 `Err(Some(이유))`.
+fn configured_bmc(
+    cluster: &Cluster,
+    me: uuid::Uuid,
+) -> (Result<Bmc, Option<String>>, NodeHardwareSpec) {
+    let spec = cluster
+        .get::<NodeHardwareSpec>(me)
+        .ok()
+        .flatten()
+        .map(|h| h.spec)
+        .unwrap_or_default();
+    let bmc = match &spec.bmc {
+        None => Err(None),
+        Some(config) => {
+            let fence = cluster
+                .get::<NodeFenceSpec>(me)
+                .ok()
+                .flatten()
+                .map(|f| f.spec);
+            config.resolve(fence.as_ref()).ok_or_else(|| {
+                Some(
+                    "from_fence: this node's power fencing has no IPMI or Redfish method"
+                        .to_string(),
+                )
+            })
+        }
+    };
+    (bmc, spec)
 }
 
 /// 수집기 작업
@@ -230,6 +280,10 @@ struct Collector {
     last_write: Option<Instant>,
     /// 원천마다 마지막으로 로그에 남긴 (상태, 오류)
     logged: BTreeMap<SourceKind, (SourceStatus, Option<String>)>,
+    /// 이 노드의 `NodeHardware` 설정(없으면 기본)
+    settings: NodeHardwareSpec,
+    /// 읽는 BMC(설정이 바뀌면 새로 — 세션·물러남이 처음부터)
+    bmc: Option<bmc::BmcWatch>,
 }
 
 impl Collector {
@@ -257,6 +311,8 @@ impl Collector {
             baselines,
             last_write: None,
             logged: BTreeMap::new(),
+            settings: NodeHardwareSpec::default(),
+            bmc: None,
         }
     }
 
@@ -272,6 +328,7 @@ impl Collector {
 
     /// 한 회차
     async fn round(&mut self) {
+        self.load_settings();
         self.reap().await;
         if self.take_turn(SourceKind::Hwmon, TICK) {
             self.read_hwmon().await;
@@ -282,12 +339,34 @@ impl Collector {
         if self.take_turn(SourceKind::Edac, EDAC_EVERY) {
             self.read_edac().await;
         }
-        if self.ipmi_task.is_none() && self.take_turn(SourceKind::Ipmi, IPMI_EVERY) {
-            self.start_ipmi();
+        // BMC가 있으면 호스트 안 IPMI는 읽지 않는다(같은 BMC — 같은 부품을 두 번 세지 않게).
+        if self.bmc.is_none()
+            && self.ipmi_task.is_none()
+            && self.take_turn(SourceKind::Ipmi, IPMI_EVERY)
+        {
+            if self.settings.inband_ipmi {
+                self.start_ipmi();
+            } else {
+                self.psu_redundancy = None;
+                self.set(Slot::new(
+                    SourceKind::Ipmi,
+                    SourceStatus::Unavailable,
+                    Some("turned off".into()),
+                ));
+            }
         }
         if self.smart_task.is_none() && self.take_turn(SourceKind::Smart, SMART_EVERY) {
-            self.start_smart();
+            if self.settings.smart {
+                self.start_smart();
+            } else {
+                self.set(Slot::new(
+                    SourceKind::Smart,
+                    SourceStatus::Unavailable,
+                    Some("turned off".into()),
+                ));
+            }
         }
+        self.step_bmc().await;
         self.publish();
         self.write().await;
     }
@@ -654,9 +733,110 @@ impl Collector {
         };
     }
 
-    /// 무시할 부품 id(82-5의 `NodeHardware.ignore`)
+    /// 무시할 부품 id(`NodeHardware.ignore`)
     fn ignore(&self) -> Vec<String> {
-        Vec::new()
+        self.settings.ignore.clone()
+    }
+
+    /// 설정을 읽고 BMC가 바뀌었으면 읽기를 새로 한다.
+    fn load_settings(&mut self) {
+        let me = self.cluster.id().0;
+        let (bmc, settings) = configured_bmc(&self.cluster, me);
+        if settings.smart != self.settings.smart {
+            self.due.remove(&SourceKind::Smart);
+        }
+        if settings.inband_ipmi != self.settings.inband_ipmi {
+            self.due.remove(&SourceKind::Ipmi);
+        }
+        self.settings = settings;
+        let wanted = match bmc {
+            Ok(b) => Some(b),
+            Err(problem) => {
+                if self.bmc.take().is_some() {
+                    self.after_bmc();
+                }
+                match problem {
+                    Some(e) => {
+                        self.set(Slot::new(SourceKind::Redfish, SourceStatus::Error, Some(e)))
+                    }
+                    None => {
+                        self.slots.remove(&SourceKind::Redfish);
+                        self.logged.remove(&SourceKind::Redfish);
+                    }
+                }
+                None
+            }
+        };
+        let Some(wanted) = wanted else {
+            return;
+        };
+        if self.bmc.as_ref().is_some_and(|b| b.target == wanted) {
+            return;
+        }
+        let had = self.bmc.take().is_some();
+        match bmc::BmcWatch::new(wanted, &self.config.path, self.shared.bmc_lock.clone()) {
+            Ok(w) => {
+                // 호스트 안 IPMI의 결과는 버린다(BMC가 맡는다).
+                self.slots.remove(&SourceKind::Ipmi);
+                self.slots.remove(&SourceKind::Redfish);
+                self.psu_redundancy = None;
+                self.bmc = Some(w);
+            }
+            Err(e) => {
+                if had {
+                    self.after_bmc();
+                }
+                self.set(Slot::new(SourceKind::Redfish, SourceStatus::Error, Some(e)));
+            }
+        }
+    }
+
+    /// BMC를 그만 읽는다(호스트 안 IPMI가 다시 맡는다).
+    fn after_bmc(&mut self) {
+        self.slots.remove(&SourceKind::Redfish);
+        self.slots.remove(&SourceKind::Ipmi);
+        self.due.remove(&SourceKind::Ipmi);
+        self.psu_redundancy = None;
+    }
+
+    /// BMC 읽기를 한 걸음 진행하고 결과를 원천 칸에 옮긴다.
+    async fn step_bmc(&mut self) {
+        let Some(watch) = self.bmc.as_mut() else {
+            return;
+        };
+        let events = watch.step().await;
+        let kind = match watch.kind {
+            orbivisor_types::hardware::BmcKind::Redfish => SourceKind::Redfish,
+            orbivisor_types::hardware::BmcKind::Ipmi => SourceKind::Ipmi,
+        };
+        let state = watch.state();
+        let readings = watch.readings.clone();
+        let read_once = watch.read_once;
+        let watch_read_at = watch.read_at;
+        self.psu_redundancy = watch.psu_redundancy;
+        for (level, text) in events {
+            self.events.push_front(HardwareEvent {
+                at: unix_now(),
+                level,
+                source: kind,
+                text: clip(text, MAX_REASON),
+            });
+        }
+        self.events.truncate(MAX_EVENTS);
+        let slot = if !state.reachable {
+            Slot {
+                readings,
+                ..Slot::new(kind, SourceStatus::Error, state.error.clone())
+            }
+        } else if read_once {
+            Slot::ok(kind, readings)
+        } else {
+            // 아직 한 번도 읽지 않았다(첫 읽기가 도는 중이거나 물러나는 중).
+            Slot::new(kind, SourceStatus::Unavailable, state.error.clone())
+        };
+        let mut slot = slot;
+        slot.read_at = watch_read_at;
+        self.set(slot);
     }
 
     fn summary(&self) -> HardwareStatus {
@@ -672,7 +852,7 @@ impl Collector {
             ignore: &ignore,
             psu_redundancy: self.psu_redundancy,
             memory: self.memory,
-            bmc: None,
+            bmc: self.bmc.as_ref().map(bmc::BmcWatch::state),
             last_event: self.events.front().cloned(),
         })
     }
@@ -812,6 +992,7 @@ mod tests {
             c.round().await;
             while c.ipmi_task.as_ref().is_some_and(|t| !t.is_finished())
                 || c.smart_task.as_ref().is_some_and(|t| !t.is_finished())
+                || c.bmc.as_ref().is_some_and(bmc::BmcWatch::busy)
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -922,7 +1103,11 @@ mod tests {
         // 처음 읽은 이벤트 기록의 지난 항목은 알리지 않는다.
         assert_eq!(hw.last_event, None);
         assert_eq!(s.collector.shared.temp_max_c(), Some(45.0));
-        let live = LiveSource(s.collector.shared.clone());
+        let live = LiveSource {
+            shared: s.collector.shared.clone(),
+            cluster: s.cluster.clone(),
+            path: Vec::new(),
+        };
         let live = orbivisor_peer::HardwareSource::live(&live).await.unwrap();
         let disk = live.readings.iter().find(|r| r.id == "sda").unwrap();
         assert_eq!(disk.value, Some(30.0));
@@ -1147,5 +1332,392 @@ mod tests {
             calls.contains("smartctl --json=c -a -n standby -d sat /dev/sda"),
             "{calls}"
         );
+    }
+
+    /// 가짜 Redfish BMC(경로 → JSON, Basic `monitor:s3cret-pw`, 요청 수)
+    #[derive(Clone, Default)]
+    struct FakeBmc {
+        docs: Arc<Mutex<BTreeMap<String, serde_json::Value>>>,
+        requests: Arc<Mutex<usize>>,
+    }
+
+    impl FakeBmc {
+        async fn start(docs: serde_json::Value) -> (FakeBmc, String) {
+            let bmc = FakeBmc::default();
+            bmc.set(docs);
+            let app = axum::Router::new()
+                .fallback(fake_bmc_handler)
+                .with_state(bmc.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            (bmc, url)
+        }
+
+        fn set(&self, docs: serde_json::Value) {
+            let mut d = self.docs.lock().unwrap();
+            for (k, v) in docs.as_object().unwrap() {
+                if v.is_null() {
+                    d.remove(k);
+                } else {
+                    d.insert(k.clone(), v.clone());
+                }
+            }
+        }
+
+        fn requests(&self) -> usize {
+            *self.requests.lock().unwrap()
+        }
+    }
+
+    async fn fake_bmc_handler(
+        axum::extract::State(bmc): axum::extract::State<FakeBmc>,
+        headers: axum::http::HeaderMap,
+        uri: axum::http::Uri,
+    ) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        *bmc.requests.lock().unwrap() += 1;
+        if headers.get("authorization").and_then(|v| v.to_str().ok())
+            != Some("Basic bW9uaXRvcjpzM2NyZXQtcHc=")
+        {
+            return axum::http::StatusCode::UNAUTHORIZED.into_response();
+        }
+        match bmc.docs.lock().unwrap().get(uri.path()) {
+            Some(v) => axum::Json(v.clone()).into_response(),
+            None => axum::http::StatusCode::NOT_FOUND.into_response(),
+        }
+    }
+
+    /// 옛 스키마 BMC(PSU2 빠짐·이중화 상실)
+    fn old_schema(psu2: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "/redfish/v1/Systems": { "Members": [{ "@odata.id": "/redfish/v1/Systems/1" }] },
+            "/redfish/v1/Systems/1": {
+                "PowerState": "On",
+                "Status": { "State": "Enabled", "Health": "OK", "HealthRollup": "OK" },
+                "MemorySummary": { "Status": { "HealthRollup": "OK" } },
+                "Links": { "Chassis": [{ "@odata.id": "/redfish/v1/Chassis/1" }] },
+                "LogServices": { "@odata.id": "/redfish/v1/Systems/1/LogServices" },
+                "Storage": { "@odata.id": "/redfish/v1/Systems/1/Storage" }
+            },
+            "/redfish/v1/Systems/1/Storage": { "Members": [{ "@odata.id": "/redfish/v1/Systems/1/Storage/RAID" }] },
+            "/redfish/v1/Systems/1/Storage/RAID": { "Name": "PERC", "Status": { "Health": "OK" } },
+            "/redfish/v1/Systems/1/LogServices": { "Members": [{ "@odata.id": "/redfish/v1/Systems/1/LogServices/Sel" }] },
+            "/redfish/v1/Systems/1/LogServices/Sel": { "Entries": { "@odata.id": "/redfish/v1/Systems/1/LogServices/Sel/Entries" } },
+            "/redfish/v1/Systems/1/LogServices/Sel/Entries": { "Members": [{ "Id": "1", "Severity": "OK", "Message": "log cleared" }] },
+            "/redfish/v1/Chassis/1/Power": {
+                "PowerSupplies": [
+                    { "Name": "PSU1", "Status": { "State": "Enabled", "Health": "OK" } },
+                    psu2
+                ],
+                "Redundancy": [{ "Status": { "Health": "OK" } }]
+            },
+            "/redfish/v1/Chassis/1/Thermal": {
+                "Fans": [{ "Name": "Fan1", "Reading": 5800, "ReadingUnits": "RPM", "Status": { "Health": "OK" } }],
+                "Temperatures": [{ "Name": "CPU1 Temp", "ReadingCelsius": 45, "Status": { "Health": "OK" } }]
+            }
+        })
+    }
+
+    async fn put_settings(s: &Setup, spec: serde_json::Value) {
+        let spec: NodeHardwareSpec = serde_json::from_value(spec).unwrap();
+        match s.cluster.get::<NodeHardwareSpec>(s.node).unwrap() {
+            Some(old) => {
+                s.cluster
+                    .update_spec(old.id, None, old.labels, &spec)
+                    .await
+                    .unwrap();
+            }
+            None => {
+                let mut hw: orbivisor_types::node_hardware::NodeHardware =
+                    Resource::new("n1", spec);
+                hw.id = s.node;
+                s.cluster.create(&hw).await.unwrap();
+            }
+        }
+    }
+
+    fn redfish(url: &str, password: &str) -> serde_json::Value {
+        serde_json::json!({ "bmc": { "kind": "redfish", "url": url, "user": "monitor", "password": password } })
+    }
+
+    /// Redfish BMC를 읽어 PSU·이중화·팬·온도·RAID·메모리를 요약에 쓰고, 호스트 안 IPMI는 읽지 않는다. 비밀번호는 요약·지금
+    /// 값 어디에도 없다. 롤업이 바뀌면 상세를 앞당겨 읽고, 새 이벤트 기록 항목을 싣는다.
+    #[tokio::test]
+    async fn the_redfish_bmc_is_read_without_leaking_the_password() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        s.full_host();
+        let (bmc, url) = FakeBmc::start(old_schema(serde_json::json!(
+            { "Name": "PSU2", "Status": { "State": "Enabled", "Health": "OK" } }
+        )))
+        .await;
+        put_settings(&s, redfish(&url, "s3cret-pw")).await;
+        s.settle().await;
+        let hw = s.stored().1.unwrap();
+        assert_eq!(hw.overall, Health::Ok, "{hw:#?}");
+        let bmc_state = hw.bmc.clone().unwrap();
+        assert!(bmc_state.reachable);
+        assert!(
+            hw.sources
+                .iter()
+                .any(|x| x.kind == SourceKind::Redfish && x.state == SourceStatus::Ok)
+        );
+        assert!(
+            !hw.sources.iter().any(|x| x.kind == SourceKind::Ipmi),
+            "{:?}",
+            hw.sources
+        );
+        assert_eq!(hw.psu_redundancy, Some(Redundancy::Ok));
+        for id in ["PSU1", "PSU2", "Fan1", "CPU1 Temp", "PERC", "Memory"] {
+            assert!(
+                hw.components
+                    .iter()
+                    .any(|c| c.id == id && c.source == SourceKind::Redfish),
+                "{id}: {hw:#?}"
+            );
+        }
+        let live = serde_json::to_string(&*s.collector.shared.live.lock().unwrap()).unwrap();
+        let status = serde_json::to_string(&hw).unwrap();
+        for text in [&live, &status] {
+            assert!(!text.contains("s3cret"), "{text}");
+        }
+
+        // PSU2 빠짐 + 이중화 상실 + 롤업 Critical + 새 이벤트 — 롤업이 바뀌어 상세를 곧바로 다시 읽는다.
+        bmc.set(serde_json::json!({
+            "/redfish/v1/Chassis/1/Power": {
+                "PowerSupplies": [
+                    { "Name": "PSU1", "Status": { "State": "Enabled", "Health": "OK" } },
+                    { "Name": "PSU2", "Status": { "State": "Absent" } }
+                ],
+                "Redundancy": [{ "Status": { "Health": "Critical" } }]
+            },
+            "/redfish/v1/Systems/1/LogServices/Sel/Entries": { "Members": [
+                { "Id": "1", "Severity": "OK", "Message": "log cleared" },
+                { "Id": "2", "Severity": "Critical", "Message": "PSU2 lost AC input" }
+            ]}
+        }));
+        let mut system = old_schema(serde_json::json!({}))["/redfish/v1/Systems/1"].clone();
+        system["Status"]["HealthRollup"] = serde_json::json!("Critical");
+        bmc.set(serde_json::json!({ "/redfish/v1/Systems/1": system }));
+        // 롤업 차례만 오게(상세·기록은 아직)
+        let watch = s.collector.bmc.as_mut().unwrap();
+        watch.hurry_rollup_only();
+        s.collector.due.clear();
+        s.collector.round().await;
+        while s.collector.bmc.as_ref().unwrap().busy() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        s.collector.round().await;
+        let hw = s.stored().1.unwrap();
+        let psu2 = hw.components.iter().find(|c| c.id == "PSU2").unwrap();
+        assert_eq!(
+            (psu2.health, psu2.reason.as_deref()),
+            (Health::Critical, Some("absent"))
+        );
+        assert_eq!(hw.psu_redundancy, Some(Redundancy::Lost));
+        // 기록은 아직 차례가 아니다 — 다음 기록 차례에 새 항목을 싣는다.
+        s.collector.bmc.as_mut().unwrap().hurry();
+        s.settle().await;
+        let event = s.stored().1.unwrap().last_event.unwrap();
+        assert_eq!(
+            (event.level, event.source),
+            (Health::Critical, SourceKind::Redfish)
+        );
+        assert_eq!(event.text, "PSU2 lost AC input");
+        assert!(bmc.requests() > 0);
+    }
+
+    /// 잘못된 비밀번호(401): 물러나며 세 번 이어 실패하면 닿지 않음. 오류에 비밀번호·주소가 없다.
+    #[tokio::test]
+    async fn a_refusing_bmc_becomes_unreachable_after_three_failures() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        let (bmc, url) = FakeBmc::start(old_schema(serde_json::json!({}))).await;
+        put_settings(&s, redfish(&url, "wrong-s3cret")).await;
+        for n in 1..=3 {
+            s.settle().await;
+            let state = s.collector.bmc.as_ref().unwrap().state();
+            assert_eq!(state.reachable, n < 3, "{n}: {state:?}");
+            if n < 3 {
+                s.collector.bmc.as_mut().unwrap().hurry();
+            }
+        }
+        let hw = s.stored().1.unwrap();
+        let state = hw.bmc.clone().unwrap();
+        assert!(!state.reachable);
+        let error = state.error.unwrap();
+        assert_eq!(error, "GET returned 401 Unauthorized");
+        let text = serde_json::to_string(&hw).unwrap();
+        assert!(
+            !text.contains("s3cret") && !text.contains("127.0.0.1"),
+            "{text}"
+        );
+        assert!(
+            hw.sources
+                .iter()
+                .any(|x| x.kind == SourceKind::Redfish && x.state == SourceStatus::Error)
+        );
+        // 다음 읽기는 물러남 뒤다(곧바로 다시 묻지 않는다).
+        let before = bmc.requests();
+        s.collector.due.clear();
+        s.collector.round().await;
+        assert_eq!(bmc.requests(), before);
+    }
+
+    /// 새 스키마(`Power` 404): `PowerSubsystem`·`ThermalSubsystem`으로 읽고, 스키마를 기억해 옛 경로를 다시 묻지 않는다.
+    #[tokio::test]
+    async fn the_new_redfish_schema_is_read() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        let mut docs = old_schema(serde_json::json!({}));
+        docs["/redfish/v1/Chassis/1/Power"] = serde_json::Value::Null;
+        docs["/redfish/v1/Chassis/1/Thermal"] = serde_json::Value::Null;
+        let docs = docs
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect::<serde_json::Map<_, _>>();
+        let (bmc, url) = FakeBmc::start(serde_json::Value::Object(docs)).await;
+        bmc.set(serde_json::json!({
+            "/redfish/v1/Chassis/1/PowerSubsystem": {
+                "PowerSupplies": { "@odata.id": "/redfish/v1/Chassis/1/PowerSubsystem/PowerSupplies" },
+                "PowerSupplyRedundancy": [{ "Status": { "Health": "OK" } }]
+            },
+            "/redfish/v1/Chassis/1/PowerSubsystem/PowerSupplies": { "Members": [
+                { "@odata.id": "/redfish/v1/Chassis/1/PowerSubsystem/PowerSupplies/1" }
+            ]},
+            "/redfish/v1/Chassis/1/PowerSubsystem/PowerSupplies/1": { "Id": "1", "Status": { "Health": "Warning" } },
+            "/redfish/v1/Chassis/1/ThermalSubsystem": {
+                "Fans": { "@odata.id": "/redfish/v1/Chassis/1/ThermalSubsystem/Fans" },
+                "ThermalMetrics": { "@odata.id": "/redfish/v1/Chassis/1/ThermalSubsystem/ThermalMetrics" }
+            },
+            "/redfish/v1/Chassis/1/ThermalSubsystem/Fans": { "Members": [] },
+            "/redfish/v1/Chassis/1/ThermalSubsystem/ThermalMetrics": { "TemperatureReadingsCelsius": [
+                { "DeviceName": "CPU1 Temp", "Reading": 50 }
+            ]}
+        }));
+        put_settings(&s, redfish(&url, "s3cret-pw")).await;
+        s.settle().await;
+        let hw = s.stored().1.unwrap();
+        let psu = hw.components.iter().find(|c| c.id == "PSU1").unwrap();
+        assert_eq!(psu.health, Health::Warning);
+        assert_eq!(hw.psu_redundancy, Some(Redundancy::Ok));
+        let live = s.collector.shared.live.lock().unwrap().clone();
+        assert_eq!(
+            live.readings
+                .iter()
+                .find(|r| r.id == "CPU1 Temp")
+                .unwrap()
+                .value,
+            Some(50.0)
+        );
+        let paths_before = bmc.requests();
+        s.collector.bmc.as_mut().unwrap().hurry();
+        s.settle().await;
+        // 두 번째 상세: 시스템·PowerSubsystem·목록·PSU·ThermalSubsystem·팬 목록·ThermalMetrics·저장 장치 둘·기록 하나 = 10(Power 404 없이)
+        assert_eq!(bmc.requests() - paths_before, 10);
+    }
+
+    /// 시간당 요청 상한: 아무리 자주 돌아도 BMC 하나에 한 시간 120번을 넘지 않는다.
+    #[tokio::test]
+    async fn bmc_requests_stay_under_the_hourly_cap() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        let (bmc, url) = FakeBmc::start(old_schema(serde_json::json!(
+            { "Name": "PSU2", "Status": { "State": "Enabled", "Health": "OK" } }
+        )))
+        .await;
+        put_settings(&s, redfish(&url, "s3cret-pw")).await;
+        for _ in 0..200 {
+            s.collector.bmc.as_mut().map(bmc::BmcWatch::hurry);
+            s.settle().await;
+        }
+        assert!(
+            bmc.requests() <= redfish::REQUESTS_PER_HOUR,
+            "{}",
+            bmc.requests()
+        );
+        assert!(bmc.requests() >= 100, "{}", bmc.requests());
+    }
+
+    /// `from_fence`: 펜싱 설정의 IPMI 방법을 LAN으로 읽는다. 비밀번호는 인자가 아니라 `IPMI_PASSWORD`로 간다. 펜싱 방법이
+    /// 없으면 원천 오류다.
+    #[tokio::test]
+    async fn from_fence_reads_ipmi_over_lan_with_the_password_in_the_environment() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        s.full_host();
+        put_settings(&s, serde_json::json!({ "bmc": { "kind": "from_fence" } })).await;
+        s.settle().await;
+        let hw = s.stored().1.unwrap();
+        let src = hw
+            .sources
+            .iter()
+            .find(|x| x.kind == SourceKind::Redfish)
+            .unwrap();
+        assert_eq!(src.state, SourceStatus::Error);
+        assert!(
+            src.error.as_deref().unwrap().contains("from_fence"),
+            "{src:?}"
+        );
+
+        let log = s.root.join("ipmi-env.log");
+        script(
+            &s.root.join("bin/ipmitool"),
+            &format!(
+                "#!/bin/sh\necho \"args: $* env: $IPMI_PASSWORD\" >> {}\ncase \"$*\" in *sdr*) cat {}/data/sdr.txt;; *sel*) cat {}/data/sel.txt;; esac\n",
+                log.display(),
+                s.root.display(),
+                s.root.display()
+            ),
+        );
+        let fence = orbivisor_types::fence::NodeFenceSpec {
+            methods: vec![orbivisor_types::fence::FenceMethod::Ipmi(
+                orbivisor_types::fence::IpmiFence {
+                    address: "10.0.9.11".into(),
+                    port: 623,
+                    user: "admin".into(),
+                    password: Some("fence-s3cret".into()),
+                    lanplus: true,
+                },
+            )],
+        };
+        let mut f: orbivisor_types::fence::NodeFence = Resource::new("n1", fence);
+        f.id = s.node;
+        s.cluster.create(&f).await.unwrap();
+        s.settle().await;
+        let hw = s.stored().1.unwrap();
+        assert_eq!(
+            hw.bmc.as_ref().unwrap().kind,
+            orbivisor_types::hardware::BmcKind::Ipmi
+        );
+        assert!(
+            hw.sources
+                .iter()
+                .any(|x| x.kind == SourceKind::Ipmi && x.state == SourceStatus::Ok),
+            "{:?}",
+            hw.sources
+        );
+        assert!(!hw.sources.iter().any(|x| x.kind == SourceKind::Redfish));
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            calls.contains(
+                "args: -I lanplus -H 10.0.9.11 -p 623 -U admin -E sdr elist env: fence-s3cret"
+            ),
+            "{calls}"
+        );
+        assert!(!calls.contains("-P"), "{calls}");
+        assert!(!serde_json::to_string(&hw).unwrap().contains("s3cret"));
+        // 연결 시험(같은 자물쇠)
+        let live = LiveSource {
+            shared: s.collector.shared.clone(),
+            cluster: s.cluster.clone(),
+            path: vec![s.root.join("bin")],
+        };
+        let t = orbivisor_peer::HardwareSource::test_bmc(&live)
+            .await
+            .unwrap();
+        assert!(t.reachable, "{t:?}");
+        assert_eq!(t.health, Some(Health::Ok));
     }
 }

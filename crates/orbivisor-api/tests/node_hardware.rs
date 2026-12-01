@@ -22,6 +22,10 @@ impl orbivisor_peer::HardwareSource for FakeHardware {
     async fn live(&self) -> Result<HardwareLive, String> {
         Ok(self.0.clone())
     }
+
+    async fn test_bmc(&self) -> Result<orbivisor_types::hardware::BmcTest, String> {
+        Err("this node has no BMC settings".into())
+    }
 }
 
 fn psu_failed() -> Vec<Reading> {
@@ -130,4 +134,304 @@ async fn live_values_are_missing_for_offline_witness_and_unsupported_nodes() {
         env.anonymous().get("/nodes/w/hardware").await.0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 하드웨어 감시 설정(계획 82-5)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// 저장소에만 있는 노드(실행기 없음). `features`가 거짓이면 옛 노드다.
+async fn add_node(env: &Env, name: &str, witness: bool, features: bool) -> uuid::Uuid {
+    let mut node: Node = Resource::new(
+        name,
+        NodeSpec {
+            sdn: None,
+            host_resources: None,
+            address: "10.0.0.7:8006".into(),
+            maintenance: false,
+            witness,
+            roles: None,
+        },
+    );
+    node.status = NodeStatus {
+        online: false,
+        features: if features {
+            orbivisor_types::node::FEATURES
+                .iter()
+                .map(|f| f.to_string())
+                .collect()
+        } else {
+            vec![]
+        },
+        ..Default::default()
+    };
+    env.cluster.create(&node).await.unwrap();
+    node.id
+}
+
+fn stored(env: &Env, node: uuid::Uuid) -> Option<orbivisor_types::node_hardware::NodeHardwareSpec> {
+    env.cluster
+        .get::<orbivisor_types::node_hardware::NodeHardwareSpec>(node)
+        .unwrap()
+        .map(|h| h.spec)
+}
+
+/// 설정을 두고 읽는다 — 비밀번호는 응답·감사·설정 이력 어디에도 없고 `has_password`만. 빠진 비밀번호는 같은 BMC면 두고,
+/// 주소를 바꾸면 다시 줘야 하며, 빈 글이면 지운다.
+#[tokio::test]
+async fn settings_never_show_the_bmc_password() {
+    let env = Env::start().await;
+    let node = add_node(&env, "node2", false, true).await;
+    let admin = env.admin().await;
+    // 둔 적이 없으면 기본값(revision 없음)
+    let (status, view) = admin.get("/nodes/node2/hardware-settings").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(
+        view,
+        json!({ "node": "node2", "inband_ipmi": true, "smart": true, "ignore": [] })
+    );
+
+    let body = json!({
+        "bmc": { "kind": "redfish", "url": "https://10.0.9.11", "user": "monitor", "password": "bmc-s3cret", "insecure": true },
+        "smart": false,
+        "ignore": ["PSU3", "PSU3"]
+    });
+    let (status, view) = admin
+        .put("/nodes/node2/hardware-settings", body, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(!view.to_string().contains("s3cret"), "{view}");
+    assert_eq!(
+        view["bmc"],
+        json!({ "kind": "redfish", "url": "https://10.0.9.11", "user": "monitor", "insecure": true, "has_password": true })
+    );
+    assert_eq!(view["ignore"], json!(["PSU3"]));
+    assert_eq!(view["smart"], false);
+    let revision = view["revision"].as_u64().unwrap();
+    let (_, got) = admin.get(&format!("/nodes/{node}/hardware-settings")).await;
+    assert_eq!(got, view);
+    let spec = stored(&env, node).unwrap();
+    assert!(format!("{spec:?}").contains("***"));
+    assert!(serde_json::to_string(&spec).unwrap().contains("bmc-s3cret"));
+
+    // 비밀번호를 빼면 둔다
+    let (status, view) = admin
+        .put(
+            "/nodes/node2/hardware-settings",
+            json!({ "bmc": { "kind": "redfish", "url": "https://10.0.9.11", "user": "monitor", "insecure": true } }),
+            Some(revision),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["bmc"]["has_password"], true);
+    // 다른 BMC로 저장된 비밀번호를 보내지 않는다
+    let (status, err) = admin
+        .put(
+            "/nodes/node2/hardware-settings",
+            json!({ "bmc": { "kind": "redfish", "url": "https://10.0.9.99", "user": "monitor", "insecure": true } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert!(
+        err["message"]
+            .as_str()
+            .unwrap()
+            .contains("password must be given again"),
+        "{err}"
+    );
+    // 형식이 틀리면 400(경로가 든 URL, 무시 목록 33개)
+    for bad in [
+        json!({ "bmc": { "kind": "redfish", "url": "https://bmc/redfish/v1", "user": "u" } }),
+        json!({ "ignore": (0..33).map(|i| format!("p{i}")).collect::<Vec<_>>() }),
+    ] {
+        let (status, body) = admin
+            .put("/nodes/node2/hardware-settings", bad.clone(), None)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+    // 빈 비밀번호는 지운다
+    let (_, view) = admin
+        .put(
+            "/nodes/node2/hardware-settings",
+            json!({ "bmc": { "kind": "ipmi", "address": "10.0.9.11", "user": "monitor", "password": "" } }),
+            None,
+        )
+        .await;
+    assert_eq!(
+        view["bmc"],
+        json!({ "kind": "ipmi", "address": "10.0.9.11", "port": 623, "user": "monitor", "lanplus": true, "has_password": false })
+    );
+
+    // 감사 로그·설정 이력에 비밀번호가 없다
+    let (status, audit) = admin.get("/audit?limit=100").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(audit.to_string().contains("/hardware-settings"), "{audit}");
+    assert!(!audit.to_string().contains("s3cret"), "{audit}");
+    let rows = env
+        .cluster
+        .history_of(orbivisor_types::resource::Kind::NodeHardware, node)
+        .unwrap();
+    assert!(!rows.is_empty());
+    assert!(!format!("{rows:?}").contains("bmc-s3cret"), "{rows:?}");
+    let (status, history) = admin.get("/history/node-hardware/node2").await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert!(!history.to_string().contains("s3cret"), "{history}");
+
+    // 지우기
+    assert_eq!(
+        admin.delete("/nodes/node2/hardware-settings").await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(stored(&env, node), None);
+    assert_eq!(
+        admin.delete("/nodes/node2/hardware-settings").await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// `from_fence`: 펜싱 설정에 IPMI·Redfish 방법이 있어야 하고, 보기에 가져오는 방법의 종류가 나온다.
+#[tokio::test]
+async fn from_fence_needs_a_bmc_fencing_method() {
+    let env = Env::start().await;
+    add_node(&env, "node2", false, true).await;
+    let admin = env.admin().await;
+    let body = json!({ "bmc": { "kind": "from_fence" } });
+    let (status, err) = admin
+        .put("/nodes/node2/hardware-settings", body.clone(), None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert!(
+        err["message"].as_str().unwrap().contains("from_fence"),
+        "{err}"
+    );
+    let (status, _) = admin
+        .put(
+            "/nodes/node2/fence",
+            json!({ "methods": [
+                { "kind": "command", "off": "pdu off", "status": "pdu status" },
+                { "kind": "ipmi", "address": "10.0.9.11", "user": "admin", "password": "fence-s3cret" }
+            ]}),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, view) = admin
+        .put("/nodes/node2/hardware-settings", body, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(
+        view["bmc"],
+        json!({ "kind": "from_fence", "method": "ipmi" })
+    );
+    assert!(!view.to_string().contains("s3cret"));
+}
+
+#[tokio::test]
+async fn only_admins_handle_hardware_settings() {
+    let env = Env::start().await;
+    add_node(&env, "node2", false, true).await;
+    let body =
+        json!({ "bmc": { "kind": "ipmi", "address": "10.0.9.11", "user": "u", "password": "pw" } });
+    for role in ["operator", "viewer"] {
+        let user = env.user(role, role).await;
+        for (status, what) in [
+            (user.get("/nodes/node2/hardware-settings").await.0, "get"),
+            (
+                user.put("/nodes/node2/hardware-settings", body.clone(), None)
+                    .await
+                    .0,
+                "put",
+            ),
+            (
+                user.delete("/nodes/node2/hardware-settings").await.0,
+                "delete",
+            ),
+            (
+                user.post("/nodes/node2/hardware-settings/test", json!({}))
+                    .await
+                    .0,
+                "test",
+            ),
+        ] {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{role} {what}");
+        }
+        // 하드웨어 상태는 읽는다.
+        assert_eq!(user.get("/nodes/node2/hardware").await.0, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn witnesses_and_old_clusters_are_refused_settings() {
+    let env = Env::start().await;
+    add_node(&env, "witness", true, true).await;
+    let admin = env.admin().await;
+    let body = json!({ "smart": false });
+    let (status, err) = admin
+        .put("/nodes/witness/hardware-settings", body.clone(), None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    add_node(&env, "old", false, false).await;
+    let (status, err) = admin
+        .put(
+            &format!("/nodes/{}/hardware-settings", env.node),
+            body,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["code"], "cluster_upgrading");
+}
+
+/// 연결 시험: 설정이 없으면 404, 이 노드면 수집기에 묻고(결과에 비밀 없음), 오프라인 노드는 409, 노드를 지우면 설정도 지운다.
+#[tokio::test]
+async fn the_bmc_test_runs_on_the_node_itself() {
+    struct Tester;
+    #[async_trait]
+    impl orbivisor_peer::HardwareSource for Tester {
+        async fn live(&self) -> Result<HardwareLive, String> {
+            Ok(HardwareLive::default())
+        }
+        async fn test_bmc(&self) -> Result<orbivisor_types::hardware::BmcTest, String> {
+            Ok(orbivisor_types::hardware::BmcTest {
+                kind: orbivisor_types::hardware::BmcKind::Redfish,
+                reachable: false,
+                health: None,
+                power: None,
+                error: Some("GET returned 401 Unauthorized".into()),
+            })
+        }
+    }
+    let env = Env::start_with_state(|s| s.hardware = Some(Arc::new(Tester))).await;
+    let other = add_node(&env, "node2", false, true).await;
+    let admin = env.admin().await;
+    let me = format!("/nodes/{}/hardware-settings", env.node);
+    assert_eq!(
+        admin.post(&format!("{me}/test"), json!({})).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let body = json!({ "bmc": { "kind": "redfish", "url": "https://10.0.9.11", "user": "monitor", "password": "s3cret" } });
+    assert_eq!(admin.put(&me, body.clone(), None).await.0, StatusCode::OK);
+    let (status, result) = admin.post(&format!("{me}/test"), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["kind"], "redfish");
+    assert_eq!(result["reachable"], false);
+    assert_eq!(result["error"], "GET returned 401 Unauthorized");
+    assert!(result["node"].is_string());
+    // 오프라인 노드
+    assert_eq!(
+        admin
+            .put("/nodes/node2/hardware-settings", body, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, err) = admin
+        .post("/nodes/node2/hardware-settings/test", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["code"], "node_offline");
+    // 노드를 지우면 설정도 지운다
+    assert_eq!(admin.delete("/nodes/node2").await.0, StatusCode::NO_CONTENT);
+    assert_eq!(stored(&env, other), None);
 }

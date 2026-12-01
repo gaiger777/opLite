@@ -235,19 +235,7 @@ impl Fencer {
     /// 리다이렉트를 따르지 않는다(Basic 인증을 다른 곳으로 보내지 않게). BMC는 관리망에 있으므로 프록시 환경
     /// 변수(`HTTP(S)_PROXY`)를 따르지 않는다.
     fn redfish_client(&self, redfish: &RedfishFence) -> Result<reqwest::Client, String> {
-        let mut builder = reqwest::Client::builder()
-            .timeout(self.timeout)
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy();
-        if let Some(pem) = &redfish.ca_pem {
-            let certs = reqwest::Certificate::from_pem_bundle(pem.as_bytes())
-                .map_err(|e| format!("ca_pem: {}", crate::telemetry::chain(&e)))?;
-            builder = builder.tls_certs_only(certs);
-        }
-        if redfish.insecure {
-            builder = builder.tls_danger_accept_invalid_certs(true);
-        }
-        builder.build().map_err(|e| crate::telemetry::chain(&e))
+        redfish_client(redfish, self.timeout)
     }
 
     /// 시스템 리소스의 URL. `system_id`가 없으면 `Systems`의 멤버가 하나일 때 그것이다. 멤버는 `url`과 같은 출처
@@ -316,8 +304,31 @@ impl Fencer {
     }
 }
 
-/// `ipmitool`의 인자(비밀번호는 넣지 않는다 — `-E`가 환경 변수에서 읽는다)
-pub fn ipmi_args(ipmi: &IpmiFence, action: &str) -> Vec<String> {
+/// Redfish 요청용 HTTP 클라이언트(펜싱과 하드웨어 감시가 함께 쓴다). `ca_pem`이 있으면 그 인증서만 루트로 믿고 `insecure`면
+/// 확인하지 않는다. 리다이렉트를 따르지 않는다(Basic 인증을 다른 곳으로 보내지 않게). BMC는 관리망에 있으므로 프록시 환경
+/// 변수(`HTTP(S)_PROXY`)를 따르지 않는다.
+pub fn redfish_client(
+    redfish: &RedfishFence,
+    timeout: Duration,
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy();
+    if let Some(pem) = &redfish.ca_pem {
+        let certs = reqwest::Certificate::from_pem_bundle(pem.as_bytes())
+            .map_err(|e| format!("ca_pem: {}", crate::telemetry::chain(&e)))?;
+        builder = builder.tls_certs_only(certs);
+    }
+    if redfish.insecure {
+        builder = builder.tls_danger_accept_invalid_certs(true);
+    }
+    builder.build().map_err(|e| crate::telemetry::chain(&e))
+}
+
+/// `ipmitool`의 연결 인자(`[-I lanplus] -H … -p … -U … [-E]` — 비밀번호는 넣지 않는다, `-E`가 `IPMI_PASSWORD`에서 읽는다).
+/// 펜싱과 하드웨어 감시(IPMI over LAN)가 함께 쓴다.
+pub fn ipmi_connection_args(ipmi: &IpmiFence) -> Vec<String> {
     let mut args = Vec::new();
     if ipmi.lanplus {
         args.extend(["-I".into(), "lanplus".into()]);
@@ -333,6 +344,12 @@ pub fn ipmi_args(ipmi: &IpmiFence, action: &str) -> Vec<String> {
     if ipmi.password.is_some() {
         args.push("-E".into());
     }
+    args
+}
+
+/// `ipmitool`의 인자(비밀번호는 넣지 않는다 — `-E`가 환경 변수에서 읽는다)
+pub fn ipmi_args(ipmi: &IpmiFence, action: &str) -> Vec<String> {
+    let mut args = ipmi_connection_args(ipmi);
     args.extend(["chassis".into(), "power".into(), action.into()]);
     args
 }
@@ -498,7 +515,7 @@ fn host_port(url: &reqwest::Url) -> String {
 
 /// Redfish 요청 하나(Basic 인증). 2xx가 아니면 오류. 본문이 비었거나 JSON이 아니면 null이다. 오류에는 HTTP 상태나
 /// "connection failed"·"timed out"만 담고 호스트와 자세한 이유는 경고 로그에 남긴다.
-async fn redfish_json(
+pub async fn redfish_json(
     client: &reqwest::Client,
     redfish: &RedfishFence,
     method: reqwest::Method,

@@ -48,7 +48,7 @@ pub use firmware::{
 pub use guest::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,
 };
-pub use hardware::{HardwareRequest, HardwareSource};
+pub use hardware::{BmcTestRequest, HardwareRequest, HardwareSource};
 pub use metrics::{
     HistoryError, MAX_HISTORY_BYTES, MetricsReply, MetricsSource, PushMetricsHistoryReply,
     PushMetricsHistoryRequest,

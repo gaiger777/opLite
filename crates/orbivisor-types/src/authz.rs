@@ -302,6 +302,7 @@ pub fn is_account_kind(kind: Kind) -> bool {
             | Kind::Realm
             | Kind::Session
             | Kind::NodeFence
+            | Kind::NodeHardware
             | Kind::NotificationTarget
             | Kind::Grant
             | Kind::Group
@@ -781,6 +782,7 @@ mod tests {
                 | Kind::Realm
                 | Kind::Session
                 | Kind::NodeFence
+                | Kind::NodeHardware
                 | Kind::NotificationTarget
                 | Kind::Grant
                 | Kind::Group

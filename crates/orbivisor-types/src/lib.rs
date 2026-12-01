@@ -42,6 +42,7 @@ pub mod metrics_math;
 pub mod network;
 pub mod network_migration;
 pub mod node;
+pub mod node_hardware;
 pub mod numa;
 pub mod physical;
 pub mod placement;

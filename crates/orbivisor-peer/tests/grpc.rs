@@ -2259,6 +2259,10 @@ impl orbivisor_peer::HardwareSource for FakeHardware {
     async fn live(&self) -> Result<orbivisor_types::hardware::HardwareLive, String> {
         Ok(self.0.clone())
     }
+
+    async fn test_bmc(&self) -> Result<orbivisor_types::hardware::BmcTest, String> {
+        Err("this node has no BMC settings".into())
+    }
 }
 
 #[tokio::test]
@@ -2314,6 +2318,21 @@ async fn the_live_hardware_is_read_from_another_node() {
         .await
         .unwrap();
     assert_eq!(got, Some(live));
+    // BMC 시험: 설정이 없으면 노드의 오류가 그대로 온다.
+    let err = nodes[0]
+        .peers
+        .test_bmc(target.id(), &target.addr, WAIT)
+        .await
+        .unwrap_err();
+    assert_eq!(err.message(), "this node has no BMC settings");
+    assert_eq!(
+        target
+            .peers
+            .test_bmc(nodes[0].id(), &nodes[0].addr, WAIT)
+            .await
+            .unwrap(),
+        None
+    );
     // 소스가 없는 노드(옛 노드·macOS·위트니스)는 None이다.
     let none = target
         .peers

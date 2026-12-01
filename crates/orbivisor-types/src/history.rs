@@ -332,7 +332,7 @@ fn secret_paths(kind: Kind) -> &'static [SecretPath] {
         Kind::Vm => &[Pointer(&["cloud_init", "password"])],
         Kind::User => &[Key("password_hash")],
         Kind::Realm => &[Key("bind_password"), Key("client_secret")],
-        Kind::NodeFence => &[Key("password")],
+        Kind::NodeFence | Kind::NodeHardware => &[Key("password")],
         Kind::Remote => &[Key("token")],
         Kind::NotificationTarget => &[
             Key("password"),

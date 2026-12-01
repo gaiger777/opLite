@@ -705,8 +705,14 @@ impl Member {
             .map(|_| Arc::new(crate::hardware::Shared::default()));
         let hardware_source: Option<Arc<dyn orbivisor_peer::HardwareSource>> =
             hardware_shared.as_ref().map(|shared| {
-                Arc::new(crate::hardware::LiveSource(shared.clone()))
-                    as Arc<dyn orbivisor_peer::HardwareSource>
+                Arc::new(crate::hardware::LiveSource {
+                    shared: shared.clone(),
+                    cluster: cluster.clone(),
+                    path: hardware_config
+                        .as_ref()
+                        .map(|c| c.path.clone())
+                        .unwrap_or_default(),
+                }) as Arc<dyn orbivisor_peer::HardwareSource>
             });
         // 게스트 정보 캐시(계획 59): reconciler가 모아 넣고 API와 다른 노드가 읽는다.
         let guest = Arc::new(GuestInfoStore::new(cluster.clone(), hv.clone()));

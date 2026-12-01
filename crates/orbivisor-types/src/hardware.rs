@@ -202,6 +202,25 @@ pub struct BmcState {
     pub error: Option<String>,
 }
 
+/// BMC 연결 시험의 결과(계획 82-5 — 롤업 한 번, IPMI는 센서 목록 한 번). 오류는 일반 이유만이다(주소·비밀번호 없이).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BmcTest {
+    pub kind: BmcKind,
+    pub reachable: bool,
+    /// BMC가 알린 전체 단계(Redfish `HealthRollup`, IPMI는 센서의 가장 나쁜 것)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub health: Option<Health>,
+    /// 전원(Redfish `PowerState`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub error: Option<String>,
+}
+
 /// 하드웨어 이벤트(IPMI SEL·Redfish 로그의 새 항목)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

@@ -22,7 +22,7 @@ pub const MAX_DOCUMENTS: usize = 1000;
 /// 폴더 경로 한 칸의 최대 깊이(폴더 트리 한도와 같다)
 const MAX_FOLDER_DEPTH: usize = 16;
 
-/// 매니페스트로 다루는 종류(스물다섯). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
+/// 매니페스트로 다루는 종류(스물여섯). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
 /// 내보내기·SDN 설치·Ceph·사용자 비밀번호·토큰·2FA는 없다(§8.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -52,10 +52,12 @@ pub enum ManifestKind {
     Certificate,
     AcmeAccount,
     AcmeDns,
+    /// 노드 하드웨어 감시 설정(계획 82 — 이름은 노드 이름)
+    NodeHardware,
 }
 
 impl ManifestKind {
-    pub const ALL: [ManifestKind; 25] = [
+    pub const ALL: [ManifestKind; 26] = [
         Self::Vm,
         Self::Volume,
         Self::Network,
@@ -81,6 +83,7 @@ impl ManifestKind {
         Self::Certificate,
         Self::AcmeAccount,
         Self::AcmeDns,
+        Self::NodeHardware,
     ];
 
     /// 저장소 종류
@@ -111,6 +114,7 @@ impl ManifestKind {
             Self::Certificate => Kind::Certificate,
             Self::AcmeAccount => Kind::AcmeAccount,
             Self::AcmeDns => Kind::AcmeDns,
+            Self::NodeHardware => Kind::NodeHardware,
         }
     }
 
@@ -147,6 +151,7 @@ impl ManifestKind {
             Self::Certificate => "Certificate",
             Self::AcmeAccount => "AcmeAccount",
             Self::AcmeDns => "AcmeDns",
+            Self::NodeHardware => "NodeHardware",
         }
     }
 
@@ -319,6 +324,7 @@ pub fn secret_fields(kind: ManifestKind) -> &'static [&'static str] {
         ManifestKind::NotificationTarget => &["target.password", "target.token"],
         ManifestKind::Realm => &["backend.bind_password", "backend.client_secret"],
         ManifestKind::AcmeAccount => &["eab.hmac_key"],
+        ManifestKind::NodeHardware => &["bmc.password"],
         ManifestKind::AcmeDns => &[
             "provider.api_token",
             "provider.secret_access_key",
@@ -375,7 +381,7 @@ mod tests {
             .into_iter()
             .map(ManifestKind::kind)
             .collect();
-        assert_eq!(kinds.len(), 25);
+        assert_eq!(kinds.len(), 26);
         for m in ManifestKind::ALL {
             assert_eq!(ManifestKind::from_kind(m.kind()), Some(m));
             assert_eq!(serde_json::to_value(m).unwrap(), m.as_str());

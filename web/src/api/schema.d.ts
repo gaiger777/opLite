@@ -3240,6 +3240,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{key}/hardware-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드의 하드웨어 감시 설정(BMC 연결 — 비밀번호는 있는지만, 호스트 안 IPMI·SMART 켜기, 무시할 부품). 둔 적이 없으면
+         *     기본값이다(`revision` 없음). admin만 읽는다.
+         */
+        get: operations["get_hardware_settings"];
+        /**
+         * 노드의 하드웨어 감시 설정을 통째로 둔다. BMC는 `redfish`(URL·계정 — 읽기 전용 계정을 권한다), `ipmi`(IPMI over LAN),
+         *     `from_fence`(이 노드 펜싱 설정의 첫 Redfish·IPMI 방법 — 없으면 400)다. 비밀번호를 빼면 같은 종류·주소·사용자의 저장된
+         *     값을 두고(바꾸면 다시 줘야 한다 — 400), 빈 글이면 지운다. 위트니스는 400, 모든 노드가 `hardware-health`를 알아야 한다
+         *     (409 `cluster_upgrading`).
+         */
+        put: operations["put_hardware_settings"];
+        post?: never;
+        /** 노드의 하드웨어 감시 설정을 지운다(기본값으로 — BMC를 읽지 않는다). 없으면 404. */
+        delete: operations["delete_hardware_settings"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{key}/hardware-settings/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드의 저장된 BMC 설정으로 한 번 읽는다(Redfish 롤업·전원, IPMI는 센서 목록). 읽는 것은 그 노드 자신이고(자기 BMC를
+         *     관리망으로) 읽기 작업과 동시에 하지 않는다. 오류는 일반 이유만이다. 설정에 BMC가 없으면 404, 노드가 오프라인이면 409
+         *     `node_offline`, 하드웨어를 읽지 않는 노드면 409 `hardware_unsupported`, 노드가 답하지 않으면 502 `bmc_test_failed`.
+         */
+        post: operations["test_hardware_settings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{key}/metrics": {
         parameters: {
             query?: never;
@@ -6769,6 +6817,20 @@ export interface components {
          */
         BaselineSource: "auto" | "pinned";
         /**
+         * @description BMC 연결. `from_fence`는 이 노드 `NodeFence`의 첫 Redfish·IPMI 방법을 그대로 읽기에 쓴다(전원 권한이 있는 계정 —
+         *     읽기 전용 계정을 따로 두기를 권한다).
+         */
+        BmcConfig: (components["schemas"]["RedfishFence"] & {
+            /** @enum {string} */
+            kind: "redfish";
+        }) | (components["schemas"]["IpmiFence"] & {
+            /** @enum {string} */
+            kind: "ipmi";
+        }) | {
+            /** @enum {string} */
+            kind: "from_fence";
+        };
+        /**
          * @description BMC 연결 방법(계획 82-5)
          * @enum {string}
          */
@@ -6784,6 +6846,34 @@ export interface components {
              * @description 지금 `reachable` 값이 된 시각(유닉스 초)
              */
             since?: number;
+        };
+        /** @description BMC 연결 시험의 결과(계획 82-5 — 롤업 한 번, IPMI는 센서 목록 한 번). 오류는 일반 이유만이다(주소·비밀번호 없이). */
+        BmcTest: {
+            error?: string;
+            /** @description BMC가 알린 전체 단계(Redfish `HealthRollup`, IPMI는 센서의 가장 나쁜 것) */
+            health?: components["schemas"]["Health"];
+            kind: components["schemas"]["BmcKind"];
+            /** @description 전원(Redfish `PowerState`) */
+            power?: string;
+            reachable: boolean;
+        };
+        /** @description `hardware-settings/test`의 결과 */
+        BmcTestResult: components["schemas"]["BmcTest"] & {
+            /** @description 노드 이름(읽은 것은 그 노드 자신이다) */
+            node: string;
+        };
+        /** @description 응답의 BMC 연결. 비밀번호 대신 있는지만 보인다. */
+        BmcView: (components["schemas"]["RedfishFenceView"] & {
+            /** @enum {string} */
+            kind: "redfish";
+        }) | (components["schemas"]["IpmiFenceView"] & {
+            /** @enum {string} */
+            kind: "ipmi";
+        }) | {
+            /** @enum {string} */
+            kind: "from_fence";
+            /** @description 지금 가져오는 방법의 종류(펜싱에 Redfish·IPMI 방법이 없으면 없음) */
+            method?: components["schemas"]["FenceKind"];
         };
         /** @description 본딩 포트 하나 */
         BondPort: {
@@ -10806,7 +10896,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware";
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -13375,11 +13465,11 @@ export interface components {
             spec: components["schemas"]["HaGroupSpec"];
         };
         /**
-         * @description 매니페스트로 다루는 종류(스물다섯). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
+         * @description 매니페스트로 다루는 종류(스물여섯). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
          *     내보내기·SDN 설치·Ceph·사용자 비밀번호·토큰·2FA는 없다(§8.1).
          * @enum {string}
          */
-        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns";
+        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware";
         /** @description 내보낸 매니페스트와 그때의 revision */
         ManifestList: {
             documents: components["schemas"]["Manifest"][];
@@ -13419,6 +13509,14 @@ export interface components {
             kind: "Network";
             metadata: components["schemas"]["ManifestMetadata"];
             spec: components["schemas"]["NetworkSpec"];
+        };
+        ManifestNodeHardware: {
+            /** @enum {string} */
+            apiVersion: "orbivisor.io/v1";
+            /** @enum {string} */
+            kind: "NodeHardware";
+            metadata: components["schemas"]["ManifestMetadata"];
+            spec: components["schemas"]["NodeHardwareSpec"];
         };
         ManifestNotificationTarget: {
             /** @enum {string} */
@@ -14105,6 +14203,37 @@ export interface components {
             live_missing?: components["schemas"]["LiveMissing"];
             /** @description 노드 이름 */
             node: string;
+        };
+        /** @description 노드 하나의 하드웨어 감시 설정 */
+        NodeHardwareSpec: {
+            /** @description 이 노드의 BMC(없으면 BMC를 읽지 않는다). Redfish면 호스트 안 IPMI는 읽지 않는다(같은 부품을 두 번 세지 않게). */
+            bmc?: components["schemas"]["BmcConfig"];
+            /** @description 무시할 부품 id(32개까지 — 빈 PSU 슬롯·늘 빨간 센서). 단계 `ok`, 이유 `ignored`로 적는다. */
+            ignore?: string[];
+            /**
+             * @description `/dev/ipmi0`가 있으면 호스트 안 IPMI(자격 증명 없음)로 센서·이벤트 기록을 읽는다.
+             * @default true
+             */
+            inband_ipmi: boolean;
+            /**
+             * @description `smartctl`로 디스크 SMART를 읽는다.
+             * @default true
+             */
+            smart: boolean;
+        };
+        /** @description 응답의 하드웨어 감시 설정(비밀번호 없이) */
+        NodeHardwareView: {
+            bmc?: components["schemas"]["BmcView"];
+            ignore: string[];
+            inband_ipmi: boolean;
+            /** @description 노드 이름 */
+            node: string;
+            /**
+             * Format: int64
+             * @description 저장된 설정의 리비전(없으면 둔 적 없음 — 기본값)
+             */
+            revision?: number;
+            smart: boolean;
         };
         /** @description 노드의 핫플러그 능력. 디스크·NIC(루트 포트)는 `hotplug` 기능이 있는 모든 노드가 하므로 적지 않는다. */
         NodeHotplug: {
@@ -29247,6 +29376,133 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NodeHardwareInfo"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_hardware_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeHardwareView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_hardware_settings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeHardwareSpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeHardwareView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_hardware_settings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_hardware_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BmcTestResult"];
                 };
             };
             "4XX": {

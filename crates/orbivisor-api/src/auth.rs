@@ -87,6 +87,7 @@ impl Authorizer for RoleAuthorizer {
                 | Kind::Realm
                 | Kind::Session
                 | Kind::NodeFence
+                | Kind::NodeHardware
                 | Kind::NotificationTarget
                 | Kind::Grant
                 | Kind::Group
