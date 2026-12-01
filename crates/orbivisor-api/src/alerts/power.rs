@@ -60,6 +60,31 @@ struct Entry {
     started: i64,
     /// 읽는 중
     busy: bool,
+    /// `seen`을 낸 읽기가 끝난 때(유닉스 ms — 리뷰 1 H1: 꺼짐 확인에는 새로 끝난 읽기만 쓴다). 읽은 적이 없으면 None
+    finished: Option<i64>,
+    /// 읽기 세대(시작할 때마다 하나씩 — 리뷰 1 H5: 늦게 끝난 옛 읽기가 새 결과를 덮지 않게)
+    generation: u64,
+}
+
+/// 노드 하나의 마지막 결과와 그 읽기가 끝난 때(HA 검사의 꺼짐 확인 — [`PowerRead::fresh_off`])
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PowerRead {
+    pub seen: PowerSeen,
+    /// 읽기가 끝난 때(유닉스 ms)
+    pub finished: Option<i64>,
+}
+
+/// 꺼짐 확인(끄기 명령 없이 복구)에 쓸 수 있는 읽기의 나이 상한(ms). HA가 5초마다 다시 읽으므로 몇 번 놓쳐도 된다.
+pub(crate) const FRESH_OFF_MS: i64 = 15_000;
+
+impl PowerRead {
+    /// 꺼짐이고, 그 읽기가 `since_ms`(grace 시작) 뒤에 끝났으며 `now_ms`에서 [`FRESH_OFF_MS`] 안이다.
+    pub(crate) fn fresh_off(&self, since_ms: i64, now_ms: i64) -> bool {
+        matches!(self.seen, PowerSeen::Off(_))
+            && self
+                .finished
+                .is_some_and(|t| t >= since_ms && now_ms - t <= FRESH_OFF_MS)
+    }
 }
 
 /// 리더가 오프라인 노드마다 읽은 전원(엔진과 백그라운드 읽기가 나눠 씀)
@@ -81,6 +106,24 @@ impl PowerReads {
             .unwrap()
             .iter()
             .map(|(k, e)| (*k, e.seen.clone()))
+            .collect()
+    }
+
+    /// 지금 결과와 끝난 때(HA 검사)
+    pub(crate) fn reads(&self) -> HashMap<Uuid, PowerRead> {
+        self.map
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(k, e)| {
+                (
+                    *k,
+                    PowerRead {
+                        seen: e.seen.clone(),
+                        finished: e.finished,
+                    },
+                )
+            })
             .collect()
     }
 
@@ -121,6 +164,8 @@ impl PowerReads {
                             seen: PowerSeen::Unknown("no power fencing configured".into()),
                             started: now,
                             busy: false,
+                            finished: Some(now),
+                            generation: 0,
                         },
                     );
                     continue;
@@ -150,6 +195,8 @@ impl PowerReads {
                         seen: PowerSeen::Unknown("no power fencing configured".into()),
                         started: now,
                         busy: false,
+                        finished: Some(now),
+                        generation: 0,
                     },
                 );
                 continue;
@@ -172,35 +219,58 @@ impl PowerReads {
         spec: NodeFenceSpec,
         now: i64,
     ) {
-        let seen = map
-            .get(&node.id)
-            .map_or(PowerSeen::Reading, |e| e.seen.clone());
+        let old = map.get(&node.id);
+        let seen = old.map_or(PowerSeen::Reading, |e| e.seen.clone());
+        let finished = old.and_then(|e| e.finished);
+        let generation = old.map_or(1, |e| e.generation + 1);
         map.insert(
             node.id,
             Entry {
                 seen,
                 started: now,
                 busy: true,
+                finished,
+                generation,
             },
         );
         let (reads, fence, node) = (self.clone(), fence.clone(), node.clone());
         tokio::spawn(async move {
             let seen = summarize(&check(fence.as_ref(), &node, &spec).await);
-            if let Some(e) = reads.map.lock().unwrap().get_mut(&node.id) {
-                e.seen = seen;
-                e.busy = false;
-            }
+            reads.finish(
+                node.id,
+                generation,
+                seen,
+                orbivisor_types::task::now_ms() as i64,
+            );
         });
     }
 }
 
-/// 방법마다 읽은 결과를 하나로: 하나라도 꺼짐이면 꺼짐, 아니면 하나라도 켜짐이면 켜짐, 아니면 모름(이유를 모음)
-fn summarize(list: &[orbivisor_types::fence::FenceMethodStatus]) -> PowerSeen {
-    if let Some(off) = list.iter().find(|s| s.power == Power::Off) {
-        return PowerSeen::Off(off.kind.as_str().into());
+impl PowerReads {
+    /// 세대 `generation`의 읽기가 끝났다. 그사이 새 읽기가 시작됐거나(세대가 다름) 노드를 잊었으면 버린다(리뷰 1 H5).
+    fn finish(&self, node: Uuid, generation: u64, seen: PowerSeen, at: i64) {
+        if let Some(e) = self.map.lock().unwrap().get_mut(&node)
+            && e.generation == generation
+        {
+            e.seen = seen;
+            e.busy = false;
+            e.finished = Some(at);
+        }
     }
-    if list.iter().any(|s| s.power == Power::On) {
-        return PowerSeen::On;
+}
+
+/// 방법마다 읽은 결과를 하나로: 꺼짐이 하나 이상이고 켜짐이 없으면 꺼짐, 켜짐만 있으면 켜짐, 둘이 엇갈리면 모름(리뷰 1 H1 —
+/// 끄기 명령 없이 복구하는 근거라 한 방법의 꺼짐만 믿지 않는다), 아니면 모름(이유를 모음)
+fn summarize(list: &[orbivisor_types::fence::FenceMethodStatus]) -> PowerSeen {
+    let off = list.iter().find(|s| s.power == Power::Off);
+    let on = list.iter().any(|s| s.power == Power::On);
+    match (off, on) {
+        (Some(off), false) => return PowerSeen::Off(off.kind.as_str().into()),
+        (Some(_), true) => {
+            return PowerSeen::Unknown("the power fencing methods disagree (off and on)".into());
+        }
+        (None, true) => return PowerSeen::On,
+        (None, false) => {}
     }
     let why: Vec<String> = list
         .iter()
@@ -249,5 +319,62 @@ mod tests {
         assert_eq!(unknown.text(), "power: unknown (ipmi: timed out)");
         assert_eq!(unknown.holds(), None);
         assert_eq!(PowerSeen::Reading.holds(), None);
+        // 엇갈리면 모름(리뷰 1 H1)
+        let mixed = summarize(&[
+            st(FenceKind::Ipmi, Power::On, None),
+            st(FenceKind::Redfish, Power::Off, None),
+        ]);
+        assert_eq!(mixed.holds(), None);
+        assert_eq!(
+            mixed.text(),
+            "power: unknown (the power fencing methods disagree (off and on))"
+        );
+    }
+
+    /// 리뷰 1 H1·H5: 꺼짐 확인은 grace 시작 뒤에 끝난 몇 초 안의 읽기만, 늦게 끝난 옛 세대 읽기는 새 결과를 덮지 않는다.
+    #[test]
+    fn fresh_off_and_generations() {
+        let off = |finished| PowerRead {
+            seen: PowerSeen::Off("ipmi".into()),
+            finished,
+        };
+        assert!(off(Some(10_000)).fresh_off(9_000, 20_000));
+        assert!(
+            !off(Some(10_000)).fresh_off(11_000, 20_000),
+            "read before the grace started"
+        );
+        assert!(
+            !off(Some(10_000)).fresh_off(0, 10_000 + FRESH_OFF_MS + 1),
+            "too old"
+        );
+        assert!(!off(None).fresh_off(0, 0));
+        let on = PowerRead {
+            seen: PowerSeen::On,
+            finished: Some(10_000),
+        };
+        assert!(!on.fresh_off(0, 10_000));
+
+        let reads = PowerReads::default();
+        let id = Uuid::new_v4();
+        reads.map.lock().unwrap().insert(
+            id,
+            Entry {
+                seen: PowerSeen::Reading,
+                started: 0,
+                busy: true,
+                finished: None,
+                generation: 2,
+            },
+        );
+        reads.finish(id, 1, PowerSeen::Off("ipmi".into()), 5);
+        assert_eq!(reads.get(id), Some(PowerSeen::Reading));
+        reads.finish(id, 2, PowerSeen::On, 6);
+        assert_eq!(
+            reads.reads()[&id],
+            PowerRead {
+                seen: PowerSeen::On,
+                finished: Some(6)
+            }
+        );
     }
 }

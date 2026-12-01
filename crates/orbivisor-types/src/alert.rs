@@ -1866,7 +1866,26 @@ pub struct NodePreview {
     #[serde(default, skip_serializing_if = "is_false")]
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<String>,
+    pub notes: Vec<PreviewNote>,
+}
+
+/// 지금 평가의 덧말 하나: 화면이 번역할 `code`와 영어 문구(`message`)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PreviewNote {
+    /// `durations_not_checked`(지속 시간을 따지지 않음)·`node_state_unreadable`(노드가 제 상태를 읽지 못함)·
+    /// `sdn_on_leader`(SDN 관찰은 리더에만)·`power_on_leader`(오프라인 노드 전원 읽기는 리더 경보 엔진에만)
+    pub code: String,
+    pub message: String,
+}
+
+impl PreviewNote {
+    pub fn new(code: &str, message: &str) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
 }
 
 /// 미리 평가가 보이는 대상 수 상한
@@ -1909,8 +1928,8 @@ pub struct AlertPreviewResponse {
     pub subjects: Vec<PreviewSubject>,
     /// 대상이 200개를 넘어 잘렸다.
     pub truncated: bool,
-    /// 사람에게 보일 덧말("지속 시간은 따지지 않았습니다" 따위, 영어)
-    pub notes: Vec<String>,
+    /// 사람에게 보일 덧말("지속 시간은 따지지 않았습니다" 따위 — 화면은 `code`로 번역한다)
+    pub notes: Vec<PreviewNote>,
     /// 답하지 않은 노드(그 노드의 대상은 빠진다)
     pub unreachable: Vec<String>,
     /// 미리 평가를 모르는 옛 노드

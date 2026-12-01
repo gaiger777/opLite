@@ -964,7 +964,8 @@ pub(crate) async fn alert(
                     .unwrap_or_default();
                 table(out, PREVIEW_HEADERS, &rows)?;
                 for n in resp["notes"].as_array().into_iter().flatten() {
-                    writeln!(err, "note: {}", cell(n))?;
+                    // 덧말은 `{code, message}`(계획 82 리뷰 1)
+                    writeln!(err, "note: {}", cell(n.get("message").unwrap_or(n)))?;
                 }
                 node_warnings(
                     &resp,
@@ -2383,7 +2384,7 @@ mod tests {
             ("POST", _) => (
                 200,
                 json!({ "evaluator": "node", "truncated": false,
-                        "notes": ["durations (for ...) are not checked"],
+                        "notes": [{ "code": "durations_not_checked", "message": "durations (for ...) are not checked" }],
                         "unreachable": ["svc03"], "unsupported": [],
                         "subjects": [
                             { "subject": { "kind": "node", "id": "i1", "name": "svc01", "node": "svc01" },

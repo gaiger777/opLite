@@ -2485,8 +2485,12 @@ async fn previews_evaluate_without_saving() {
         .map(|m| m["text"].as_str().unwrap())
         .collect();
     assert_eq!(texts, ["cpu 95 > 90", "not node.mem_percent > 80"]);
+    assert_eq!(got["notes"][0]["code"], "durations_not_checked", "{got}");
     assert!(
-        got["notes"][0].as_str().unwrap().contains("durations"),
+        got["notes"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("durations"),
         "{got}"
     );
     assert_eq!(got["unsupported"], json!(["old1"]));

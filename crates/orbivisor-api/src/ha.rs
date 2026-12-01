@@ -751,7 +751,7 @@ async fn tick(
     let inputs = TreeInputs {
         nodes: &inv.nodes,
         now,
-        power: power.reads.snapshot(),
+        power: power.reads.reads(),
     };
     let Ok(health) = Health::load_with(cluster, &leases, inputs) else {
         return;
@@ -764,7 +764,7 @@ async fn tick(
         .collect();
     watch.observe(&health, alive_nodes, now);
     // 새 임기면 다중 조건 검사의 마지막 위험 대응을 기록 Task에서 읽는다(`observe`가 임기를 바꾼 뒤에).
-    watch.seed(cluster, &health);
+    watch.seed(cluster);
     let me = cluster.id().0;
     fence_power(ctx, power, &inv, &leases, now, b, unknown).await;
     let failed: Vec<Uuid> = inv

@@ -22,3 +22,5 @@
 1 632579c7a6c6ad75d851aa31d74f24c05aed83c7b14aced00a5163cb0084fe1e
 # 계획 82와 계획 81을 합침(main 합치기 — 두 쪽 자료형이 같이 든 모양, 기능 상수로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
 1 557679cec37dcbfafa06eff0b84373e4a879915fd01239bf2cdb25fae6ca708b
+# 계획 82 리뷰 1: 응답 자료형만 — 지금 평가 덧말 PreviewNote{code, message}(저장 자료형 변경 없음 — 같은 번호)
+1 b82e6b6551c4f337b424f2f3ec8d5d5d8f84dae33f6b64c8b49b457817f25ae8

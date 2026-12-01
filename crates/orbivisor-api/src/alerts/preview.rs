@@ -16,7 +16,7 @@ use orbivisor_cluster::types::NodeId;
 use orbivisor_types::alert::tree::Truth;
 use orbivisor_types::alert::{
     AlertCondition, AlertPreviewRequest, AlertPreviewResponse, AlertRuleSpec, AlertsQuery,
-    Evaluator, MAX_PREVIEW_SUBJECTS, NodePreview, PreviewSubject, SubjectKind,
+    Evaluator, MAX_PREVIEW_SUBJECTS, NodePreview, PreviewNote, PreviewSubject, SubjectKind,
 };
 use orbivisor_types::clock::{Clock, SystemClock};
 use orbivisor_types::metrics::{MetricsQuery, MetricsScope};
@@ -39,10 +39,12 @@ const PREVIEW_TIMEOUT: Duration = Duration::from_secs(3);
 const PREVIEW_EVERY: Duration = Duration::from_secs(5);
 
 /// 지속 시간을 따지지 않았다는 덧말
-fn duration_note(spec: &AlertRuleSpec, stripped: bool) -> Option<String> {
+fn duration_note(spec: &AlertRuleSpec, stripped: bool) -> Option<PreviewNote> {
     (spec.for_secs > 0 || stripped).then(|| {
-        "durations (for ...) are not checked: this shows whether the conditions hold right now"
-            .to_string()
+        PreviewNote::new(
+            "durations_not_checked",
+            "durations (for ...) are not checked: this shows whether the conditions hold right now",
+        )
     })
 }
 
@@ -75,9 +77,12 @@ pub(crate) fn here(state: &AppState, spec: &AlertRuleSpec) -> NodePreview {
         for_secs: 0,
         ..spec.clone()
     };
-    let mut notes: Vec<String> = duration_note(spec, stripped).into_iter().collect();
+    let mut notes: Vec<PreviewNote> = duration_note(spec, stripped).into_iter().collect();
     let Some(world) = node_world(state, &spec_now.condition, now) else {
-        notes.push("this node could not read its state".into());
+        notes.push(PreviewNote::new(
+            "node_state_unreadable",
+            "this node could not read its state",
+        ));
         return NodePreview {
             notes,
             ..NodePreview::default()
@@ -196,7 +201,7 @@ fn leader_preview(state: &AppState, spec: &AlertRuleSpec) -> Result<NodePreview,
         for_secs: 0,
         ..spec.clone()
     };
-    let mut notes: Vec<String> = duration_note(spec, stripped).into_iter().collect();
+    let mut notes: Vec<PreviewNote> = duration_note(spec, stripped).into_iter().collect();
     let nodes = cluster.list::<NodeSpec>()?.1;
     let has_sdn = trees::has_leaf(&spec.condition, AlertCondition::is_sdn);
     let sdn = if has_sdn {
@@ -217,19 +222,19 @@ fn leader_preview(state: &AppState, spec: &AlertRuleSpec) -> Result<NodePreview,
         })
         .flatten();
     if has_sdn && observed.is_none() {
-        notes.push(
-            "SDN observations live on the leader: conditions that need them show as unknown here"
-                .into(),
-        );
+        notes.push(PreviewNote::new(
+            "sdn_on_leader",
+            "SDN observations live on the leader: conditions that need them show as unknown here",
+        ));
     }
     // 오프라인 노드의 전원 읽기는 리더 경보 엔진의 메모리에만 있다(계획 82).
     if trees::has_leaf(&spec.condition, |c| {
         matches!(c, AlertCondition::NodePowerOff)
     }) {
-        notes.push(
-            "power readings of offline nodes live in the leader's alert engine: node_power_off shows as unknown here for offline nodes"
-                .into(),
-        );
+        notes.push(PreviewNote::new(
+            "power_on_leader",
+            "power readings of offline nodes live in the leader's alert engine: node_power_off shows as unknown here for offline nodes",
+        ));
     }
     let world = LeaderWorld {
         cluster,

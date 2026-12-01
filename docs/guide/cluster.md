@@ -1515,9 +1515,11 @@ Severity: warning
   [{subject, truth, matched, tree}], truncated, notes, unreachable, unsupported}`. `tree`는 트리와 같은 모양에 잎마다 참·거짓·모름·값·문턱이다.
   노드 자리 규칙은 받은 API가 온라인 노드마다 노드 사이 RPC로 묻고(3초 — 답 없으면 `unreachable`, 옛 노드는 `unsupported`) 노드가 최신
   표본·자기 레코드로 평가한다. 리더 자리 규칙은 **받은 API가 자기 Raft 사본으로** 그 자리에서 평가한다 — SDN 관찰처럼 리더 메모리에만 있는 값은
-  받은 노드가 리더가 아니면 모름이고 `notes`에 적는다. **지속 시간은 따지지 않는다**("지금 참인가"만 — `notes`에 "durations (for ...) are not checked",
+  받은 노드가 리더가 아니면 모름이고 `notes`에 적는다(덧말은 `{code, message}` — 코드 `durations_not_checked`·`node_state_unreadable`·`sdn_on_leader`·
+  `power_on_leader`, 화면은 코드로 번역). **지속 시간은 따지지 않는다**("지금 참인가"만 — "durations (for ...) are not checked",
   이미 저장된 같은 규칙이면 "지금 참인 채 3분 10초"). 대상 200개까지(`truncated`), 사용자마다 5초에 한 번(**429** `preview_rate_limited`,
-  `Retry-After`). `GET /alert-rules`의 각 규칙에는 응답에만 `status.evaluator`(노드·리더)와 `status.expression`(식)이 붙는다.
+  `Retry-After` — 한도는 받은 API 노드의 메모리에 사용자마다 두므로 여러 API 노드로 나눠 보내면 노드마다 따로 센다. 노드마다 묻는 일은 3초 시한·
+  대상 200개로 묶여 있어 그대로 둔다). `GET /alert-rules`의 각 규칙에는 응답에만 `status.evaluator`(노드·리더)와 `status.expression`(식)이 붙는다.
 - **버전.** 트리·`matched`·`-preview`는 모든 노드가 기능 `rule-builder`를 알아야 쓴다(아니면 **409** `cluster_upgrading`). 웹은 그 전에 "조건
   더하기"를 막고 옛 노드를 알린다.
 

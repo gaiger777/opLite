@@ -2712,6 +2712,15 @@ fn tree_rule(
                 if seen.is_some_and(|s| s.holds) {
                     a.matched = v.matched;
                 }
+                // 울리는 동안 값·맞은 조건만 바뀌면 저장된 것을 그대로 둔다 — 틱마다 Raft에 다시 쓰지 않게(리뷰 1 A1). 새 값은
+                // 알림을 보낼 때(상태가 바뀌거나 다시 보낼 때) 싣는다.
+                if notice.is_none()
+                    && let Some(b) = &before
+                    && b.state == a.state
+                {
+                    a.matched = b.matched.clone();
+                    a.value = b.value;
+                }
                 active.push(a.clone());
             }
             if let Some(notice) = notice
@@ -3058,6 +3067,41 @@ mod tests {
             damp_events(&mut sent, &r, vec![found(1, "a→b")], NOW + 61_000).len(),
             1
         );
+    }
+
+    /// 리뷰 1 A1: 리더 자리 트리 경보가 울리는 동안 맞은 조건의 값만 바뀌면 상태가 그대로다(Raft에 다시 쓰지 않음). 다시
+    /// 보낼 때(`repeat_secs`)는 새 값을 싣는다.
+    #[test]
+    fn a_firing_tree_alert_is_not_rewritten_for_new_values() {
+        let mut r = rule();
+        r.spec.repeat_secs = 600;
+        let verdict = |v: f64| {
+            (
+                vm(1),
+                orbivisor_types::alert::tree::Verdict {
+                    truth: orbivisor_types::alert::Truth::True,
+                    value: None,
+                    matched: vec![orbivisor_types::alert::tree::Match {
+                        path: "condition.of[0]".into(),
+                        text: format!("cpu {v} > 90"),
+                        value: Some(v),
+                    }],
+                    result: serde_json::from_value(json!({"truth": "true"})).unwrap(),
+                },
+            )
+        };
+        let (first, out) = tree_rule(NOW, &r, vec![verdict(95.0)], 60_000);
+        assert_eq!(out.len(), 1);
+        assert_eq!(first.active[0].state, AlertState::Firing);
+        r.status = first.clone();
+        let (second, out) = tree_rule(NOW + 5_000, &r, vec![verdict(97.5)], 60_000);
+        assert!(out.is_empty());
+        assert_eq!(second, first, "no Raft write while only the values move");
+        r.status = second;
+        let (third, out) = tree_rule(NOW + 601_000, &r, vec![verdict(99.0)], 60_000);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].alert.matched[0].text, "cpu 99 > 90");
+        assert_eq!(third.active[0].matched[0].text, "cpu 99 > 90");
     }
 
     fn rule() -> AlertRule {

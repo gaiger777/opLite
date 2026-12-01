@@ -692,12 +692,15 @@ orbivisorctl ha-check set rack-isolation --act     # 관찰을 끝내고 대응�
 3. **과반이면 경고만** — 같은 검사를 보고한 노드의 과반에서 참이면 공유 장비 문제로 보고 경고만(모름을 낸 노드는 세지 않음).
 4. **grace 하한 30초**(모든 가지가 `power_off` 하나뿐이면 10초 — 꺼짐 확인이라). 짧으면 **400**("grace_secs 29 is too short for this check: use at least 30").
 5. **한 번에 노드 하나** — 다중 조건 검사의 위험 대응은 클러스터에서 10분에 노드 하나뿐이다. 그 사이 참이 된 다른 노드는 경고 한 번과 함께
-   기다린다("another node was handled by a multi-condition HA check in the last 10 minutes; waiting"). 새 리더도 기록 Task로 마지막 때를 이어 받는다.
-   리더 자신은 끄지 않는다(경고만).
+   기다린다("another node was handled by a multi-condition HA check in the last 10 minutes; waiting"). 새 리더도 기록 Task로 마지막 때를 이어 받는다
+   (검사의 종류·켜짐과 상관없이 모든 위험 대응 기록 — 한 조건 검사의 전원 끄기도 든다). 새 리더가 그 기록을 아직 읽지 못했으면 위험 대응은 경고 한 번과
+   함께 기다린다. 리더 자신과 얼린 노드(호스트 종료 정책)·유지보수 노드는 끄지 않는다.
 6. **관찰 모드 먼저**(아래).
 7. **버전** — 모든 노드가 기능 `rule-builder`를 알 때만 만들고(**409** `cluster_upgrading`) 대응한다(그 전에는 경고만).
 
-BMC가 꺼짐을 알린 노드(`power_off` 참)는 끄기 명령 없이 꺼짐 확인으로 바로 복구한다(빠른 HA가 BMC의 `Off`를 믿는 것과 같은 믿음).
+BMC가 꺼짐을 알린 노드(`power_off` 참)는 끄기 명령 없이 꺼짐 확인으로 바로 복구한다(빠른 HA가 BMC의 `Off`를 믿는 것과 같은 믿음). 다만 펜싱 방법이
+여럿이면 꺼짐이 하나 이상이고 켜짐이 없을 때만 꺼짐이고(엇갈리면 모름), 꺼짐 확인에는 grace가 시작한 뒤에 끝난 15초 안의 읽기만 쓴다(오래된 읽기면 다음
+읽기를 기다린다). 관찰 모드 검사는 끄기 요청(`restart_elsewhere`)의 이유로 남지 않는다.
 
 **관찰 모드 → 켜기.** `observe: true`면 grace를 넘긴 참에 대응 대신 기록 Task `ha-check-observe`(검사·노드·참이 된 가지·잎 값·했을 대응)만 쓴다
 (검사·노드마다 참이 이어지는 동안 한 번). 경보 조건 `ha_check_observed`(이벤트, 리더, 대상 노드 — 트리에는 못 넣음)로 알릴 수 있다. API 기본은

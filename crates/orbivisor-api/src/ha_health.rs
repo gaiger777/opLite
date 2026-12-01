@@ -46,7 +46,7 @@ use orbivisor_types::vm::{HaEvict, PowerState, Vm, VmHaStatus, VmPhase, VmSpec, 
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::alerts::power::PowerSeen;
+use crate::alerts::power::PowerRead;
 use crate::auth::unix_now;
 use crate::ha::{
     Ctx, Pick, PowerFencing, RELOCATE_WINDOW, TASK_FAIL_ATTEMPTS, create, pick, pick_live, ready,
@@ -76,14 +76,16 @@ pub struct Health<'a> {
     trees: BTreeMap<(Uuid, String), (TreeEval, CheckReport)>,
     /// 이 리더(자신은 끄지 않는다)
     leader: Uuid,
+    /// 리더가 읽은 리스가 오래된 노드의 전원과 그 읽기가 끝난 때(꺼짐 확인 — 리뷰 1 H1)
+    power: HashMap<Uuid, PowerRead>,
 }
 
 /// 다중 조건 검사 평가의 입력(리더의 HA 틱)
 pub(crate) struct TreeInputs<'i> {
     pub nodes: &'i [Node],
     pub now: Instant,
-    /// 리더가 리스가 오래된 노드의 펜싱 방법으로 읽은 전원(`power_off` 잎)
-    pub power: HashMap<Uuid, PowerSeen>,
+    /// 리더가 리스가 오래된 노드의 펜싱 방법으로 읽은 전원과 읽기가 끝난 때(`power_off` 잎)
+    pub power: HashMap<Uuid, PowerRead>,
 }
 
 /// 노드의 리스가 오래됐다(갱신을 두 번 넘게 놓침, [`ha_tree::stale_after`]). 이 임기에 갱신을 받은 적이 없으면 오래된 것이다.
@@ -95,7 +97,7 @@ pub(crate) fn lease_stale(now: Instant, leases: &Leases, node: &Node) -> bool {
 }
 
 /// 다중 조건 검사가 걸린 노드 가운데 리스가 오래된 노드와 그 펜싱 설정(`power_off` 잎이 있는 검사가 있을 때만 — 리더가 전원을
-/// 읽는다). 리더 자신과 HA 가능하지 않은 노드는 빼다.
+/// 읽는다). 리더 자신, HA 가능하지 않은 노드, 얼린 노드·유지보수 노드(리뷰 1 H6 — 대응하지 않는다)는 뺀다.
 pub(crate) fn power_targets(
     cluster: &Cluster,
     nodes: &[Node],
@@ -114,6 +116,7 @@ pub(crate) fn power_targets(
     nodes
         .iter()
         .filter(|n| n.id != me && n.status.ha.is_some() && !n.spec.witness)
+        .filter(|n| !n.status.frozen() && !n.spec.maintenance)
         .filter(|n| lease_stale(now, leases, n))
         .map(|n| {
             let spec = cluster
@@ -162,6 +165,7 @@ impl<'a> Health<'a> {
             reports: &leases.checks,
             trees: BTreeMap::new(),
             leader: cluster.id().0,
+            power: inputs.power.clone(),
         };
         health.evaluate(leases, &inputs);
         Ok(health)
@@ -180,9 +184,13 @@ impl<'a> Health<'a> {
                     .get(&NodeId(node.id))
                     .and_then(|rs| rs.iter().find(|r| r.name == check.name));
                 let stale = lease_stale(inputs.now, leases, node);
-                if let Some(eval) =
-                    ha_tree::evaluate(check, node, raw, stale, inputs.power.get(&node.id))
-                {
+                if let Some(eval) = ha_tree::evaluate(
+                    check,
+                    node,
+                    raw,
+                    stale,
+                    inputs.power.get(&node.id).map(|r| &r.seen),
+                ) {
                     let report = eval.report(&check.name);
                     self.trees
                         .insert((node.id, check.name.clone()), (eval, report));
@@ -203,6 +211,7 @@ impl<'a> Health<'a> {
             reports,
             trees: BTreeMap::new(),
             leader: Uuid::nil(),
+            power: HashMap::new(),
         }
     }
 
@@ -311,7 +320,12 @@ impl<'a> Health<'a> {
             && self
                 .checks
                 .iter()
-                .any(|c| c.name == check && c.spec.action() == HaCheckAction::RestartElsewhere)
+                // 관찰 모드 검사는 대응하지 않는다(리뷰 1 H4).
+                .any(|c| {
+                    c.name == check
+                        && !c.spec.observe
+                        && c.spec.action() == HaCheckAction::RestartElsewhere
+                })
             && self
                 .report(node, check)
                 .is_some_and(|r| r.state == CheckState::Failing)
@@ -571,14 +585,14 @@ impl CheckWatch {
 
     /// 새 임기의 첫 틱: 다중 조건 검사의 위험 대응 기록 Task(`ha-check` — `fence`·`restart_elsewhere`) 가운데 마지막 것의 노드와
     /// 끝난 때를 `last_dangerous`로 읽는다(리더가 바뀌어도 10분에 노드 하나를 지킨다). 읽지 못하면 다음 틱에 다시.
-    pub(crate) fn seed(&mut self, cluster: &Cluster, health: &Health<'_>) {
+    pub(crate) fn seed(&mut self, cluster: &Cluster) {
         if self.seeded {
             return;
         }
         let Ok((_, tasks)) = cluster.list::<TaskSpec>() else {
             return;
         };
-        let seen = last_dangerous(&tasks, |check| health.is_tree(check));
+        let seen = last_dangerous(&tasks);
         if let Some(seen) = seen
             && self.last_dangerous.is_none_or(|(_, at)| at < seen.1)
         {
@@ -598,12 +612,13 @@ impl CheckWatch {
     }
 }
 
-/// 다중 조건 검사(`is_tree`)의 위험 대응 기록 Task(`ha-check` — `fence`·`restart_elsewhere`) 가운데 마지막 것의 노드와 끝난 때(ms)
-fn last_dangerous(tasks: &[Task], is_tree: impl Fn(&str) -> bool) -> Option<(Uuid, i64)> {
+/// 위험 대응 기록 Task(`ha-check` — `fence`·`restart_elsewhere`) 가운데 마지막 것의 노드와 끝난 때(ms). 검사의 종류·켜짐과
+/// 상관없이 모두 본다(리뷰 1 H3 — 그 뒤 꺼지거나 지운 검사, 한 조건 검사의 대응도 10분 간격에 든다).
+fn last_dangerous(tasks: &[Task]) -> Option<(Uuid, i64)> {
     tasks
         .iter()
         .filter_map(|t| match &t.spec.op {
-            TaskOp::HaCheck { check, action, .. } if is_dangerous(*action) && is_tree(check) => {
+            TaskOp::HaCheck { action, .. } if is_dangerous(*action) => {
                 Some((t.spec.node, t.status.finished_at? as i64))
             }
             _ => None,
@@ -753,6 +768,8 @@ pub(crate) fn decide(
                         HaCheckAction::Warn
                     },
                     now_ms,
+                    since_ms: now_ms
+                        - now.saturating_duration_since(episode.since).as_millis() as i64,
                 },
                 &mut shared,
                 &mut claimed,
@@ -840,6 +857,8 @@ struct TreeCase<'h, 'a> {
     /// 대응(기능이 모자라면 `warn`)
     action: HaCheckAction,
     now_ms: i64,
+    /// 이 실패의 grace가 시작한 때(유닉스 ms — 꺼짐 확인의 읽기는 이 뒤에 끝나야 한다)
+    since_ms: i64,
 }
 
 /// 다중 조건 검사의 판단(계획 82 §8.3): 펜싱 안전 규칙([`hatree::decide`] — 과반 참은 경고만, 위험 대응은 클러스터에서 10분에
@@ -860,7 +879,17 @@ fn decide_tree(
         spec,
         action,
         now_ms,
+        since_ms,
     } = c;
+    // 얼린 노드(호스트 종료 정책)·유지보수 노드에는 대응하지 않는다(리뷰 1 H6).
+    if inv
+        .nodes
+        .iter()
+        .find(|n| n.id == node)
+        .is_some_and(|n| n.status.frozen() || n.spec.maintenance)
+    {
+        return;
+    }
     let (failing, reporting) = health.tally(check, &watch.alive);
     let last = match *claimed {
         Some(other) if other != node => Some(now_ms),
@@ -879,7 +908,13 @@ fn decide_tree(
         now_ms,
     );
     let eval = health.tree(node, check);
-    let powered_off = eval.is_some_and(|e| e.powered_off);
+    // BMC 꺼짐(`power_off` 참)은 grace 시작 뒤에 끝난 몇 초 안의 읽기일 때만 꺼짐 확인으로 쓴다(리뷰 1 H1).
+    let off_seen = eval.is_some_and(|e| e.powered_off);
+    let powered_off = off_seen
+        && health
+            .power
+            .get(&node)
+            .is_some_and(|r| r.fresh_off(since_ms, now_ms));
     let detail = health
         .report(node, check)
         .and_then(|r| r.error.clone())
@@ -976,6 +1011,23 @@ fn decide_tree(
         }
         HaDecision::Respond => {
             if is_dangerous(action) {
+                // 새 리더가 마지막 위험 대응을 기록 Task에서 아직 읽지 못했으면 기다린다(리뷰 1 H2 — 10분 간격을 잇지 못함).
+                if !watch.seeded {
+                    if !episode.acted && !episode.held {
+                        out.push(Decision::Held {
+                            node,
+                            check: check.clone(),
+                            detail: format!(
+                                "{detail}; the new leader has not read the last dangerous HA response yet; waiting"
+                            ),
+                        });
+                    }
+                    return;
+                }
+                // 꺼짐을 본 읽기가 오래됐으면 새 읽기(5초마다)를 기다린다(끄기 명령도, 꺼짐 확인도 하지 않음).
+                if off_seen && !powered_off {
+                    return;
+                }
                 *claimed = Some(node);
                 if powered_off {
                     if !episode.acted {
@@ -1056,13 +1108,12 @@ pub(crate) async fn react(
         watch.old_warned = true;
     }
     for decision in decisions {
-        // 다중 조건 검사의 첫 위험 대응은 클러스터의 마지막 위험 대응이 된다(10분에 노드 하나).
+        // 첫 위험 대응은 클러스터의 마지막 위험 대응이 된다(다중 조건 검사는 10분에 노드 하나 — 리뷰 1 H3: 검사 종류와
+        // 상관없이 잇는다, 새 리더가 기록 Task에서 읽는 것과 같게).
         let dangerous = match &decision {
             Decision::Fence { node, check, .. }
             | Decision::RestartElsewhere { node, check, .. }
-            | Decision::PoweredOff { node, check, .. }
-                if health.is_tree(check) =>
-            {
+            | Decision::PoweredOff { node, check, .. } => {
                 let key = (*node, check.clone());
                 watch
                     .failing
@@ -2186,6 +2237,7 @@ mod tests {
             reports: &reports,
             trees: BTreeMap::new(),
             leader: Uuid::nil(),
+            power: HashMap::new(),
         };
         let t0 = Instant::now();
         let mut watch = CheckWatch::default();
@@ -2246,6 +2298,7 @@ mod tests {
             reports,
             trees: BTreeMap::new(),
             leader: Uuid::nil(),
+            power: HashMap::new(),
         };
         let alive = BTreeSet::from([a, b]);
         let inv = Inventory::default();
@@ -2317,6 +2370,7 @@ mod tests {
             reports,
             trees: BTreeMap::new(),
             leader: Uuid::nil(),
+            power: HashMap::new(),
         };
         let alive = BTreeSet::from([a, b, c]);
         let inv = Inventory::default();
@@ -2363,6 +2417,7 @@ mod tests {
             reports: &reports,
             trees: BTreeMap::new(),
             leader: Uuid::nil(),
+            power: HashMap::new(),
         };
         let t0 = Instant::now();
         let mut watch = CheckWatch::default();
@@ -2414,6 +2469,7 @@ mod tests {
             reports: &reports,
             trees: BTreeMap::new(),
             leader: Uuid::nil(),
+            power: HashMap::new(),
         };
         assert!(health.blocks(&inv.vms[0], &n, &inv));
         assert!(!health.blocks(&inv.vms[1], &n, &inv));
@@ -2459,6 +2515,7 @@ mod tests {
             reports: &reports,
             trees: BTreeMap::new(),
             leader: Uuid::nil(),
+            power: HashMap::new(),
         };
         let t0 = Instant::now();
         let mut watch = CheckWatch::default();
@@ -2491,6 +2548,7 @@ mod tests {
             reports: h.reports,
             trees: h.trees.clone(),
             leader: h.leader,
+            power: h.power.clone(),
         }
     }
 
@@ -2542,6 +2600,20 @@ mod tests {
             reports,
             trees,
             leader,
+            // BMC 꺼짐인 노드는 방금 끝난 읽기
+            power: evals
+                .iter()
+                .filter(|(_, _, off)| *off)
+                .map(|(n, _, _)| {
+                    (
+                        *n,
+                        PowerRead {
+                            seen: crate::alerts::power::PowerSeen::Off("ipmi".into()),
+                            finished: Some(wall_ms()),
+                        },
+                    )
+                })
+                .collect(),
         }
     }
 
@@ -2551,11 +2623,22 @@ mod tests {
         ids
     }
 
-    /// grace(30초)가 지난 뒤의 판단
+    /// grace(30초)가 지난 뒤의 판단(마지막 위험 대응을 기록 Task에서 읽은 리더)
     fn tree_decided(health: &Health<'_>, watch: &mut CheckWatch, inv: &Inventory) -> Vec<Decision> {
+        tree_decided_as_is(health, watch, inv, true)
+    }
+
+    fn tree_decided_as_is(
+        health: &Health<'_>,
+        watch: &mut CheckWatch,
+        inv: &Inventory,
+        seeded: bool,
+    ) -> Vec<Decision> {
         let t0 = Instant::now();
         let alive = health.trees.keys().map(|(n, _)| *n).collect();
         watch.observe(health, alive, t0);
+        // `observe`가 새 임기면 비우므로 그 뒤에 적는다.
+        watch.seeded |= seeded;
         assert!(decide(health, inv, watch, t0 + Duration::from_secs(29), true).is_empty());
         decide(health, inv, watch, t0 + Duration::from_secs(30), true)
     }
@@ -2797,6 +2880,110 @@ mod tests {
         );
     }
 
+    /// 리뷰 1 H1: 꺼짐 읽기가 grace 시작 전에 끝났거나 오래됐으면 꺼짐 확인도 끄기도 하지 않고 새 읽기를 기다린다.
+    #[test]
+    fn a_stale_power_off_read_is_not_trusted() {
+        let ids = sorted(3);
+        let empty = BTreeMap::new();
+        let mut h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, false),
+            &[
+                (ids[0], Truth::True, true),
+                (ids[1], Truth::False, false),
+                (ids[2], Truth::False, false),
+            ],
+            Uuid::nil(),
+        );
+        h.power.get_mut(&ids[0]).unwrap().finished = Some(wall_ms() - 60_000);
+        let d = tree_decided(&h, &mut CheckWatch::default(), &Inventory::default());
+        assert!(d.is_empty(), "{d:?}");
+        h.power.remove(&ids[0]);
+        let d = tree_decided(&h, &mut CheckWatch::default(), &Inventory::default());
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    /// 리뷰 1 H2: 새 리더가 마지막 위험 대응을 아직 읽지 못했으면 위험 대응은 기다린다(경고 한 번).
+    #[test]
+    fn an_unseeded_leader_holds_dangerous_tree_responses() {
+        let ids = sorted(3);
+        let empty = BTreeMap::new();
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, false),
+            &[
+                (ids[0], Truth::True, false),
+                (ids[1], Truth::False, false),
+                (ids[2], Truth::False, false),
+            ],
+            Uuid::nil(),
+        );
+        let d = tree_decided_as_is(&h, &mut CheckWatch::default(), &Inventory::default(), false);
+        assert!(
+            matches!(&d[..], [Decision::Held { node, detail, .. }]
+                if *node == ids[0] && detail.ends_with("has not read the last dangerous HA response yet; waiting")),
+            "{d:?}"
+        );
+    }
+
+    /// 리뷰 1 H6: 얼린 노드·유지보수 노드에는 다중 조건 검사가 대응하지 않는다.
+    #[test]
+    fn frozen_and_maintenance_nodes_are_left_alone() {
+        let ids = sorted(3);
+        let empty = BTreeMap::new();
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, false),
+            &[
+                (ids[0], Truth::True, false),
+                (ids[1], Truth::False, false),
+                (ids[2], Truth::False, false),
+            ],
+            Uuid::nil(),
+        );
+        let mut n = node("svc01", vec![], None);
+        n.id = ids[0];
+        n.spec.maintenance = true;
+        let inv = Inventory {
+            nodes: vec![n.clone()],
+            ..Default::default()
+        };
+        assert!(tree_decided(&h, &mut CheckWatch::default(), &inv).is_empty());
+        n.spec.maintenance = false;
+        n.status.online = false;
+        n.status.shutdown =
+            Some(serde_json::from_value(serde_json::json!({"action": "freeze", "at": 1})).unwrap());
+        assert!(n.status.frozen());
+        let inv = Inventory {
+            nodes: vec![n],
+            ..Default::default()
+        };
+        assert!(tree_decided(&h, &mut CheckWatch::default(), &inv).is_empty());
+    }
+
+    /// 리뷰 1 H4: 관찰 모드 검사의 끄기 요청 이유는 남지 않는다(`still_failing` 거짓).
+    #[test]
+    fn an_observing_check_never_keeps_an_eviction() {
+        let ids = sorted(2);
+        let empty = BTreeMap::new();
+        let alive: BTreeSet<Uuid> = ids.iter().copied().collect();
+        let evals = [(ids[0], Truth::True, false), (ids[1], Truth::False, false)];
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::RestartElsewhere, false),
+            &evals,
+            Uuid::nil(),
+        );
+        assert!(h.still_failing("t", ids[0], &alive, true));
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::RestartElsewhere, true),
+            &evals,
+            Uuid::nil(),
+        );
+        assert!(!h.still_failing("t", ids[0], &alive, true));
+    }
+
     /// 모든 노드가 `rule-builder`를 알지 못하면 경고만 한다.
     #[test]
     fn trees_only_warn_until_every_node_knows_them() {
@@ -2827,7 +3014,7 @@ mod tests {
         );
     }
 
-    /// 새 리더는 다중 조건 검사의 마지막 위험 대응을 기록 Task에서 읽는다(단일 검사·경고·다른 검사는 빼고).
+    /// 새 리더는 마지막 위험 대응을 기록 Task에서 읽는다(경고·끝나지 않은 것은 빼고, 검사 종류와 상관없이).
     #[test]
     fn a_new_leader_reads_the_last_dangerous_tree_response() {
         let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
@@ -2856,7 +3043,9 @@ mod tests {
             task(a, "single", HaCheckAction::Fence, Some(9_000)),
             task(a, "rack", HaCheckAction::Fence, None),
         ];
-        assert_eq!(last_dangerous(&tasks, |c| c == "rack"), Some((b, 2_000)));
-        assert_eq!(last_dangerous(&tasks, |_| false), None);
+        // 검사 종류와 상관없이(리뷰 1 H3 — 한 조건 검사 `single`의 전원 끄기도)
+        assert_eq!(last_dangerous(&tasks), Some((a, 9_000)));
+        assert_eq!(last_dangerous(&tasks[..3]), Some((b, 2_000)));
+        assert_eq!(last_dangerous(&tasks[2..3]), None);
     }
 }

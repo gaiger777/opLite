@@ -6244,8 +6244,8 @@ export interface components {
         AlertPreviewResponse: {
             /** @description 평가하는 자리(`node`·`leader`) */
             evaluator: string;
-            /** @description 사람에게 보일 덧말("지속 시간은 따지지 않았습니다" 따위, 영어) */
-            notes: string[];
+            /** @description 사람에게 보일 덧말("지속 시간은 따지지 않았습니다" 따위 — 화면은 `code`로 번역한다) */
+            notes: components["schemas"]["PreviewNote"][];
             /** @description 참 먼저, 모름, 거짓 순(같으면 대상 이름 순) */
             subjects: components["schemas"]["PreviewSubject"][];
             /** @description 대상이 200개를 넘어 잘렸다. */
@@ -16135,6 +16135,15 @@ export interface components {
         };
         /** @enum {string} */
         PrepareStage: "shutdown" | "stop" | "backup" | "replicate" | "done";
+        /** @description 지금 평가의 덧말 하나: 화면이 번역할 `code`와 영어 문구(`message`) */
+        PreviewNote: {
+            /**
+             * @description `durations_not_checked`(지속 시간을 따지지 않음)·`node_state_unreadable`(노드가 제 상태를 읽지 못함)·
+             *     `sdn_on_leader`(SDN 관찰은 리더에만)·`power_on_leader`(오프라인 노드 전원 읽기는 리더 경보 엔진에만)
+             */
+            code: string;
+            message: string;
+        };
         /** @description 대상 하나의 지금 평가 */
         PreviewSubject: {
             /**
