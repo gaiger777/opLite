@@ -53,6 +53,7 @@ use uuid::Uuid;
 use crate::auth::unix_now;
 use crate::ha_health::{self, CheckWatch, Health, Place};
 use crate::placement::{self, Assign, Candidate};
+use crate::placement_board::HaBoard;
 use crate::power_fence::{PowerFence, PowerOff, power_off};
 use crate::scheduler::{
     Inventory, disk_moves, node_fits, replica_fits_with, replica_migration_fits,
@@ -656,6 +657,7 @@ async fn tick(
         *starting = Starting::default();
         *plans = Plans::default();
         *planner = Planner::default();
+        ctx.state.placement.update(|b| b.ha = None);
         power.reset();
         watch.reset();
         return;
@@ -712,6 +714,7 @@ async fn tick(
     if let Some(done) = planner.finished().await {
         *plans = done;
     }
+    publish(ctx.state, plans, recovering, config.plan_every, now);
     if !recovering && plans.due(now, config.plan_every) {
         let (inv, leases, down) = (inv.clone(), leases.clone(), down.clone());
         planner.start(move || plan(&inv, &leases, now, b, &down, policy, reserve));
@@ -783,6 +786,24 @@ async fn tick(
         )
         .await;
     }
+}
+
+/// 마지막 미리 고르기의 N+1 판정을 게시판에 쓴다(`GET /ha/readiness`, `ReadPlacement`의 `ha_readiness` — 계획 81).
+fn publish(state: &AppState, plans: &Plans, recovering: bool, plan_every: Duration, now: Instant) {
+    let computed_at = plans
+        .at
+        .map(|at| unix_now().saturating_sub(now.saturating_duration_since(at).as_secs()));
+    let ha = HaBoard {
+        readiness: plans.readiness.clone(),
+        computed_at,
+        recovering,
+        plan_every,
+    };
+    state.placement.update(|b| {
+        if b.ha.as_ref() != Some(&ha) {
+            b.ha = Some(ha);
+        }
+    });
 }
 
 /// 임기 `term`의 기준점 b. 그 임기에서 처음이면(임기가 바뀌었거나 리더가 아니었으면) `now`로 잡는다.

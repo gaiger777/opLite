@@ -329,6 +329,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("PUT", "/ha-checks/{key}", Root(ClusterAdmin)),
     ("DELETE", "/ha-checks/{key}", Root(ClusterAdmin)),
     ("GET", "/placement", Root(ClusterRead)),
+    ("POST", "/simulate", Root(ClusterRead)),
+    ("GET", "/ha/readiness", Root(ClusterRead)),
     ("GET", "/placement/recommendations", Root(ClusterRead)),
     // 추천의 VM에서 `vm.migrate`(핸들러가 본다)
     ("POST", "/placement/recommendations/{id}/apply", Handler),

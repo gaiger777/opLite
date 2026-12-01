@@ -739,6 +739,7 @@ mod tests {
             paused: None,
             nodes: vec![view(1, Some(3)), view(2, None)],
             recommendations: vec![],
+            ha_readiness: None,
         };
         let loads = Loads::from_status(&status);
         assert_eq!(

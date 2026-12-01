@@ -2358,6 +2358,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ha/readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * HA의 N+1 판정: 리더가 미리 고를 때마다(10초) HA 가능 노드 하나하나가 죽으면 어느 HA VM이 못 켜지고 어느 노드가
+         *     넘치는지로 낸 `ok`·`degraded`·`insufficient`와 노드마다의 결과, 가장 나쁜 단일 장애 뒤 남는 메모리(`spare_mib`).
+         *     리더가 복구 중이거나 결과가 오래됐으면 `stale`. 리더가 아닌 노드는 리더에 묻는다(못 물으면 503
+         *     `placement_unavailable`, 리더가 옛 판이면 409 `cluster_upgrading`). 루트 `cluster.read`.
+         */
+        get: operations["get_readiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -3911,6 +3933,29 @@ export interface paths {
          *     `cluster_upgrading`), 끄면 설정에서 지운다.
          */
         patch: operations["patch_settings"];
+        trace?: never;
+    };
+    "/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * "이것을 하면?"을 미리 돌려 본다(읽기 전용): 단계(`add_nodes`·`add_vms`·`drain`·`fail`)를 차례로 클러스터 상태의
+         *     사본에 적용하고 단계마다 실제 코드(스케줄러·비우기 대상 고르기·HA 복구)를 부른 결과, 끝 상태의 N+1 판정과 용량.
+         *     `use_load: false`면 부하 없이(할당 메모리만) 결정적이다. 400: 단계 1~16·VM 합 500·노드 합 32 넘음, 모르는 노드·풀·
+         *     HA 그룹, 레이블 모양, `like`가 위트니스. 동시에 둘이 돌면 429 `simulation_busy`, 30초를 넘기면 503
+         *     `simulation_timeout`. 루트 `cluster.read`.
+         */
+        post: operations["simulate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/snapshots": {
@@ -9681,6 +9726,34 @@ export interface components {
             restricted?: boolean;
         };
         HaGroupStatus: Record<string, never>;
+        /** @description N+1 판정: HA 가능 노드 하나하나가 죽을 때의 결과로 */
+        HaReadiness: {
+            level: components["schemas"]["ReadinessLevel"];
+            /** @description HA 가능 노드마다(이름 순) */
+            nodes: components["schemas"]["NodeFailureSummary"][];
+            /** @description 설정 `ha_reserve`가 있으면 지금 지켜지는지 */
+            reserve?: components["schemas"]["ReserveCheck"];
+            /**
+             * Format: int64
+             * @description 가장 나쁜 단일 장애 뒤 남는 메모리(MiB): 노드마다 [`NodeFailureSummary::spare_mib`]의 최솟값. "이만큼의 HA VM을
+             *     더해도 N+1"의 근사(조각남은 무시 — 정확한 답은 VM 더하기 시뮬레이션).
+             */
+            spare_mib: number;
+            /** @description 남는 메모리가 가장 적은 장애 노드 */
+            worst?: string;
+        };
+        /** @description `GET /ha/readiness`의 응답(리더의 마지막 미리 고르기 결과, 리더가 `ReadPlacement` 답에 싣는다) */
+        HaReadinessReport: {
+            /**
+             * Format: int64
+             * @description 계산한 때(유닉스 초)
+             */
+            computed_at?: number;
+            /** @description 판정. 리더가 아직 한 번도 미리 고르지 않았으면 없다. */
+            readiness?: components["schemas"]["HaReadiness"];
+            /** @description 리더가 복구 중이거나(그동안 미리 고르기를 쉰다) 결과가 미리 고르는 간격의 세 배보다 오래됐다. */
+            stale: boolean;
+        };
         /** @description HA 용량 예약: HA 가능 노드의 메모리 가운데 복구 자리로 비워 두는 몫. */
         HaReserve: {
             /**
@@ -13852,6 +13925,36 @@ export interface components {
             /** Format: int64 */
             size_bytes: number;
         };
+        /** @description 노드 하나가 죽으면(N+1의 한 경우) */
+        NodeFailureSummary: {
+            /** @description 어기고 놓는 규칙(이름 순) */
+            broken_rules?: string[];
+            /**
+             * Format: int32
+             * @description 그 노드의 HA VM(복구할 것) 수
+             */
+            ha_vms: number;
+            level: components["schemas"]["ReadinessLevel"];
+            /**
+             * Format: int32
+             * @description 옮기는 수
+             */
+            moves: number;
+            name: string;
+            /** Format: uuid */
+            node: string;
+            /** @description 옮겨 받아 추정 사용이 95 %를 넘는 노드(이름 순) */
+            oom_risk_nodes?: string[];
+            /** @description 옮겨 받아 할당이 넘치는 노드(이름 순) */
+            overcommitted_nodes?: string[];
+            /**
+             * Format: int64
+             * @description 복구 뒤 받을 수 있는 노드들의 `max(0, 쓸 수 있는 − 할당)` 합(MiB)
+             */
+            spare_mib: number;
+            /** @description 놓을 곳이 없는 HA VM */
+            stranded?: components["schemas"]["SimStranded"][];
+        };
         /** @description 노드를 끄는 방법들. 앞의 것부터 해 보고, 꺼진 것을 확인하지 못하면 다음 것을 한다. */
         NodeFenceSpec: {
             /** @description 1~4개 */
@@ -14898,6 +15001,8 @@ export interface components {
          *     노드 사이 RPC(`ReadPlacement`)로 읽는다.
          */
         PlacementStatus: {
+            /** @description HA의 마지막 미리 고르기가 낸 N+1 판정(계획 81, `GET /ha/readiness`). 이 칸을 모르는 옛 리더의 답에는 없다. */
+            ha_readiness?: components["schemas"]["HaReadinessReport"];
             /** @description 마지막 실행의 불균형 */
             imbalance?: components["schemas"]["ImbalanceView"];
             /**
@@ -15360,6 +15465,11 @@ export interface components {
         };
         /** @enum {string} */
         ReadinessKind: "recovery-point" | "network" | "security-group" | "pool" | "node";
+        /**
+         * @description N+1 판정
+         * @enum {string}
+         */
+        ReadinessLevel: "ok" | "degraded" | "insufficient";
         /** @description 영역이 사용자를 확인하는 방법 */
         RealmBackend: (components["schemas"]["LdapRealm"] & {
             /** @enum {string} */
@@ -15914,6 +16024,26 @@ export interface components {
             /** Format: int64 */
             timeout: number;
             userVerification: string;
+        };
+        /** @description 설정 `ha_reserve`가 지금 지켜지는지(HA VM 시작의 409 `ha_capacity`와 같은 메모리 합) */
+        ReserveCheck: {
+            /**
+             * Format: int64
+             * @description HA 가능·온라인·유지보수 아님·종료 표시 없는 노드의 메모리 합(MiB)
+             */
+            capacity_mib: number;
+            /** @description `used ≤ capacity − reserve` */
+            ok: boolean;
+            /**
+             * Format: int64
+             * @description 복구 자리로 비워 두는 몫(MiB)
+             */
+            reserve_mib: number;
+            /**
+             * Format: int64
+             * @description 그 노드들에 자리 잡은 켜진 VM과 곧 옮겨 올 HA VM의 메모리 합(MiB)
+             */
+            used_mib: number;
         };
         ResizeRequest: {
             /**
@@ -18836,6 +18966,289 @@ export interface components {
          * @enum {string}
          */
         ShutdownPolicy: "conditional" | "freeze" | "failover" | "migrate";
+        SimAddNodes: {
+            /**
+             * Format: int32
+             * @default 1
+             */
+            count: number;
+            /** @description 본뜬 노드의 레이블 위에 덮어쓸 레이블 */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 본뜰 노드 이름(CPU·메모리·토폴로지·아키텍처·브리지·SDN·방화벽·펌웨어 능력·CPU 모델·HA 펜싱). 위트니스는 안 된다. */
+            like: string;
+        };
+        SimAddNodesResult: {
+            /**
+             * Format: int32
+             * @description 더한 CPU 스레드·메모리(MiB)
+             */
+            cpus: number;
+            /** Format: int64 */
+            memory_mib: number;
+            /** @description 더한 가짜 노드 이름(`sim-<like>-<n>`) */
+            nodes: string[];
+            /** @description 따라오는 공유 풀(이름 순). 로컬 풀은 따라오지 않는다. */
+            shared_pools: string[];
+        };
+        SimAddVms: {
+            /**
+             * Format: int32
+             * @default 1
+             */
+            count: number;
+            /** @description CPU 정책(`dedicated`면 전용 pCPU) */
+            cpu_policy?: components["schemas"]["CpuPolicy"];
+            /** @description 디스크(풀의 프로비전에 더한다) */
+            disks?: components["schemas"]["SimDisk"][];
+            /** @description HA VM이면 그 정책(`state: started`) */
+            ha?: components["schemas"]["SimHa"];
+            hugepages?: components["schemas"]["PageSize"];
+            /** @description VM 레이블(배치 규칙의 `vm_tag`가 본다) */
+            labels?: {
+                [key: string]: string;
+            };
+            /** Format: int32 */
+            memory_mib: number;
+            /**
+             * Format: int32
+             * @default 1
+             */
+            vcpus: number;
+        };
+        SimAddVmsResult: {
+            /** @description 놓은 VM(차례) */
+            placed: components["schemas"]["SimPlaced"][];
+            /** @description 디스크를 더한 풀(이름 순) */
+            pools?: components["schemas"]["SimPoolAfter"][];
+            /** @description 놓지 못한 VM(차례): 스케줄러의 문구 또는 `ha_capacity` */
+            refused?: components["schemas"]["SimRefused"][];
+        };
+        SimDisk: {
+            pool: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
+        SimDrain: {
+            node: string;
+        };
+        SimDrainMove: {
+            /** Format: uuid */
+            to: string;
+            to_name: string;
+            /** Format: uuid */
+            vm: string;
+            vm_name: string;
+        };
+        SimDrainResult: {
+            /** @description 옮기지 못해 남는 VM: 비우기 Task가 남길 이유 */
+            blocked?: components["schemas"]["SimRefused"][];
+            /** @description 옮기는 VM(비우기 차례) */
+            moved: components["schemas"]["SimDrainMove"][];
+            node: string;
+        };
+        /** @description 죽는 노드: 이름들이나 레이블(`key=value` — 그 레이블의 노드 모두, 영역 장애) 둘 중 하나 */
+        SimFail: {
+            /** @example zone=rack-a */
+            node_tag?: string;
+            nodes?: string[];
+        };
+        /** @description 노드 집합이 죽었을 때 HA 복구가 할 일 */
+        SimFailure: {
+            /** @description 죽은 노드 이름(이름 순) */
+            failed: string[];
+            /** @description 옮기는 HA VM(복구 차례) */
+            moves: components["schemas"]["SimMove"][];
+            /** @description 받을 수 있는 노드의 복구 뒤 상태(이름 순) */
+            nodes_after: components["schemas"]["SimNodeAfter"][];
+            /** @description 꺼진 채 남는 HA가 아닌 VM(이름 순) */
+            not_ha: components["schemas"]["SimVmRef"][];
+            /** @description 놓을 곳이 없는 HA VM(복구 차례) */
+            stranded: components["schemas"]["SimStranded"][];
+        };
+        SimHa: {
+            group?: string;
+            /**
+             * Format: int32
+             * @description 복구 순서(0~100, 기본 50)
+             */
+            priority?: number;
+        };
+        /** @description 옮기는 HA VM 하나 */
+        SimMove: {
+            /** @description 어기고 놓는 배치 규칙(`ha_may_violate`인 hard 규칙, 이름 순) */
+            broken_rules?: string[];
+            /**
+             * Format: uuid
+             * @description 죽은 노드
+             */
+            from: string;
+            from_name: string;
+            /**
+             * Format: int64
+             * @description 노드 로컬 풀 디스크를 대상의 복제본으로 켠다: 그 복제본의 시점(유닉스 초 — 그 뒤 쓰기는 잃는다)
+             */
+            replica_at?: number;
+            /** @description `state: stopped` HA VM: 옮기되 켜지 않는다. */
+            stays_stopped?: boolean;
+            /** Format: uuid */
+            to: string;
+            to_name: string;
+            /** Format: uuid */
+            vm: string;
+            vm_name: string;
+        };
+        /** @description 복구 뒤 받을 수 있는 노드 하나의 상태. 메모리는 보통 메모리(hugepages 풀과 hugepages VM은 뺀다)다. */
+        SimNodeAfter: {
+            /**
+             * Format: int64
+             * @description 전용 pCPU 수(계획 64 장부의 셈)
+             */
+            dedicated_used: number;
+            /**
+             * Format: int64
+             * @description hugepages 메모리(MiB)
+             */
+            hugepages_used_mib: number;
+            /**
+             * Format: int64
+             * @description 자리 잡은 VM에 할당한 보통 메모리 합(MiB)
+             */
+            mem_alloc_mib: number;
+            /**
+             * Format: int64
+             * @description VM이 쓸 수 있는 보통 메모리(MiB, 노드 메모리 − hugepages 풀)
+             */
+            mem_usable_mib: number;
+            /**
+             * Format: int64
+             * @description 추정 사용(MiB): 지금 사용 + 옮겨 받은 VM의 지금 RSS(모르면 할당). 노드 부하를 모르면 없다.
+             */
+            mem_used_est_mib?: number;
+            name: string;
+            /** Format: uuid */
+            node: string;
+            /** @description 추정 사용이 쓸 수 있는 메모리의 95 %를 넘는다. */
+            oom_risk: boolean;
+            /** @description 할당이 쓸 수 있는 메모리를 넘는다(실제 HA는 그래도 켠다). */
+            overcommitted: boolean;
+            /**
+             * Format: int32
+             * @description 이 장애로 옮겨 받은 HA VM 수
+             */
+            received: number;
+            /**
+             * Format: int32
+             * @description 자리 잡은 VM의 vCPU 합
+             */
+            vcpus_alloc: number;
+        };
+        SimPlaced: {
+            /** Format: uuid */
+            node: string;
+            node_name: string;
+            vm_name: string;
+        };
+        /** @description 디스크를 더한 뒤 풀 하나 */
+        SimPoolAfter: {
+            /** @description 프로비전이 전체를 넘는다(씬 프로비전이면 실패가 아니라 넘침 시작). */
+            overflows: boolean;
+            pool: string;
+            /**
+             * Format: int64
+             * @description 볼륨 크기 합(바이트)
+             */
+            provisioned_bytes: number;
+            /**
+             * Format: int64
+             * @description 노드가 잰 풀 전체(바이트, 모르면 없음)
+             */
+            total_bytes?: number;
+        };
+        SimRefused: {
+            reason: string;
+            vm_name: string;
+        };
+        /** @description 시뮬레이션 단계 하나 */
+        SimStep: {
+            /** @description 노드 `like`를 본뜬 가짜 노드를 더한다. */
+            add_nodes: components["schemas"]["SimAddNodes"];
+        } | {
+            /** @description 가짜 VM을 하나씩 스케줄러로 놓는다. */
+            add_vms: components["schemas"]["SimAddVms"];
+        } | {
+            /** @description 노드를 유지보수로 두고 비운다(비우기 Task의 차례·대상 고르기). */
+            drain: components["schemas"]["SimDrain"];
+        } | {
+            /** @description 노드(여럿·레이블의 노드 모두)가 죽는다(HA 복구). */
+            fail: components["schemas"]["SimFail"];
+        };
+        /** @description 단계 하나의 결과 */
+        SimStepResult: {
+            add_nodes: components["schemas"]["SimAddNodesResult"];
+        } | {
+            add_vms: components["schemas"]["SimAddVmsResult"];
+        } | {
+            drain: components["schemas"]["SimDrainResult"];
+        } | {
+            fail: components["schemas"]["SimFailure"];
+        };
+        /** @description 놓을 곳이 없는 HA VM 하나 */
+        SimStranded: {
+            /** Format: uuid */
+            from: string;
+            from_name: string;
+            /** @description 실제 복구가 VM의 `last_error`에 남길 문구(노드 조건·배치 규칙·TPM 사본·복제본) */
+            reason: string;
+            /** @description `state: stopped` HA VM(켜지 않으므로 N+1 판정의 "못 켬"에 세지 않는다) */
+            stays_stopped?: boolean;
+            /** Format: uuid */
+            vm: string;
+            vm_name: string;
+        };
+        /** @description 죽은 노드에서 켜져 있던 HA가 아닌 VM(꺼진 채 남는다) */
+        SimVmRef: {
+            /** Format: uuid */
+            from: string;
+            from_name: string;
+            /** Format: uuid */
+            vm: string;
+            vm_name: string;
+        };
+        /** @description `POST /simulate`의 몸 */
+        SimulateRequest: {
+            /**
+             * @description 끝 상태에서 N+1을 다시 잰다.
+             * @default true
+             */
+            readiness: boolean;
+            /** @description 차례대로 적용할 단계(1~16) */
+            steps: components["schemas"]["SimStep"][];
+            /**
+             * @description 리더가 아는 부하로 순서를 매긴다. false면 할당 메모리만 본다(완전히 결정적).
+             * @default true
+             */
+            use_load: boolean;
+        };
+        /** @description `POST /simulate`의 응답 */
+        SimulateResponse: {
+            /** @description 끝 상태의 용량(`GET /capacity`와 같은 셈) */
+            capacity_after: components["schemas"]["Capacity"];
+            /** @description 끝 상태의 N+1 판정(`readiness`) */
+            readiness?: components["schemas"]["HaReadiness"];
+            /**
+             * Format: int64
+             * @description 처음 상태의 상태 머신 리비전
+             */
+            revision: number;
+            /** @description 리더의 부하로 순서를 매겼다(`use_load`이고 리더에 물었다). */
+            scored: boolean;
+            /** @description 단계마다(요청 차례) */
+            steps: components["schemas"]["SimStepResult"][];
+            /** @description 실제와 다를 수 있는 점 */
+            warnings?: string[];
+        };
         /** @description 노드 하나의 이어진 주문 실패 */
         SlotFailure: {
             error?: string;
@@ -27082,6 +27495,41 @@ export interface operations {
             };
         };
     };
+    get_readiness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HaReadinessReport"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_health: {
         parameters: {
             query?: {
@@ -30560,6 +31008,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsPatched"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    simulate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulateResponse"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

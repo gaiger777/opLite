@@ -176,3 +176,261 @@ pub struct HaReadiness {
     /// HA 가능 노드마다(이름 순)
     pub nodes: Vec<NodeFailureSummary>,
 }
+
+/// `GET /ha/readiness`의 응답(리더의 마지막 미리 고르기 결과, 리더가 `ReadPlacement` 답에 싣는다)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HaReadinessReport {
+    /// 판정. 리더가 아직 한 번도 미리 고르지 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub readiness: Option<HaReadiness>,
+    /// 계산한 때(유닉스 초)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub computed_at: Option<u64>,
+    /// 리더가 복구 중이거나(그동안 미리 고르기를 쉰다) 결과가 미리 고르는 간격의 세 배보다 오래됐다.
+    pub stale: bool,
+}
+
+/// `POST /simulate`의 몸
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SimulateRequest {
+    /// 차례대로 적용할 단계(1~16)
+    pub steps: Vec<SimStep>,
+    /// 리더가 아는 부하로 순서를 매긴다. false면 할당 메모리만 본다(완전히 결정적).
+    #[serde(default = "yes")]
+    #[cfg_attr(feature = "openapi", schema(default = true))]
+    pub use_load: bool,
+    /// 끝 상태에서 N+1을 다시 잰다.
+    #[serde(default = "yes")]
+    #[cfg_attr(feature = "openapi", schema(default = true))]
+    pub readiness: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// 시뮬레이션 단계 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SimStep {
+    /// 노드 `like`를 본뜬 가짜 노드를 더한다.
+    AddNodes(SimAddNodes),
+    /// 가짜 VM을 하나씩 스케줄러로 놓는다.
+    AddVms(SimAddVms),
+    /// 노드를 유지보수로 두고 비운다(비우기 Task의 차례·대상 고르기).
+    Drain(SimDrain),
+    /// 노드(여럿·레이블의 노드 모두)가 죽는다(HA 복구).
+    Fail(SimFail),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SimAddNodes {
+    /// 본뜰 노드 이름(CPU·메모리·토폴로지·아키텍처·브리지·SDN·방화벽·펌웨어 능력·CPU 모델·HA 펜싱). 위트니스는 안 된다.
+    pub like: String,
+    #[serde(default = "one")]
+    #[cfg_attr(feature = "openapi", schema(default = 1, minimum = 1))]
+    pub count: u32,
+    /// 본뜬 노드의 레이블 위에 덮어쓸 레이블
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub labels: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SimAddVms {
+    #[serde(default = "one")]
+    #[cfg_attr(feature = "openapi", schema(default = 1, minimum = 1))]
+    pub count: u32,
+    #[serde(default = "one")]
+    #[cfg_attr(feature = "openapi", schema(default = 1, minimum = 1))]
+    pub vcpus: u32,
+    pub memory_mib: u32,
+    /// 디스크(풀의 프로비전에 더한다)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub disks: Vec<SimDisk>,
+    /// HA VM이면 그 정책(`state: started`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ha: Option<SimHa>,
+    /// VM 레이블(배치 규칙의 `vm_tag`가 본다)
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub labels: std::collections::BTreeMap<String, String>,
+    /// CPU 정책(`dedicated`면 전용 pCPU)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub cpu_policy: Option<crate::numa::CpuPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub hugepages: Option<crate::numa::PageSize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SimDisk {
+    pub pool: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SimHa {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub group: Option<String>,
+    /// 복구 순서(0~100, 기본 50)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub priority: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SimDrain {
+    pub node: String,
+}
+
+/// 죽는 노드: 이름들이나 레이블(`key=value` — 그 레이블의 노드 모두, 영역 장애) 둘 중 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SimFail {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub nodes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, example = "zone=rack-a")
+    )]
+    pub node_tag: Option<String>,
+}
+
+/// `POST /simulate`의 응답
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SimulateResponse {
+    /// 처음 상태의 상태 머신 리비전
+    pub revision: u64,
+    /// 리더의 부하로 순서를 매겼다(`use_load`이고 리더에 물었다).
+    pub scored: bool,
+    /// 단계마다(요청 차례)
+    pub steps: Vec<SimStepResult>,
+    /// 끝 상태의 N+1 판정(`readiness`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub readiness: Option<HaReadiness>,
+    /// 끝 상태의 용량(`GET /capacity`와 같은 셈)
+    pub capacity_after: crate::capacity::Capacity,
+    /// 실제와 다를 수 있는 점
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub warnings: Vec<String>,
+}
+
+/// 단계 하나의 결과
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SimStepResult {
+    AddNodes(SimAddNodesResult),
+    AddVms(SimAddVmsResult),
+    Drain(SimDrainResult),
+    Fail(SimFailure),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SimAddNodesResult {
+    /// 더한 가짜 노드 이름(`sim-<like>-<n>`)
+    pub nodes: Vec<String>,
+    /// 더한 CPU 스레드·메모리(MiB)
+    pub cpus: u32,
+    pub memory_mib: u64,
+    /// 따라오는 공유 풀(이름 순). 로컬 풀은 따라오지 않는다.
+    pub shared_pools: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SimAddVmsResult {
+    /// 놓은 VM(차례)
+    pub placed: Vec<SimPlaced>,
+    /// 놓지 못한 VM(차례): 스케줄러의 문구 또는 `ha_capacity`
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub refused: Vec<SimRefused>,
+    /// 디스크를 더한 풀(이름 순)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub pools: Vec<SimPoolAfter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SimPlaced {
+    pub vm_name: String,
+    pub node: Uuid,
+    pub node_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SimRefused {
+    pub vm_name: String,
+    pub reason: String,
+}
+
+/// 디스크를 더한 뒤 풀 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SimPoolAfter {
+    pub pool: String,
+    /// 볼륨 크기 합(바이트)
+    pub provisioned_bytes: u64,
+    /// 노드가 잰 풀 전체(바이트, 모르면 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub total_bytes: Option<u64>,
+    /// 프로비전이 전체를 넘는다(씬 프로비전이면 실패가 아니라 넘침 시작).
+    pub overflows: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SimDrainResult {
+    pub node: String,
+    /// 옮기는 VM(비우기 차례)
+    pub moved: Vec<SimDrainMove>,
+    /// 옮기지 못해 남는 VM: 비우기 Task가 남길 이유
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub blocked: Vec<SimRefused>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SimDrainMove {
+    pub vm: Uuid,
+    pub vm_name: String,
+    pub to: Uuid,
+    pub to_name: String,
+}

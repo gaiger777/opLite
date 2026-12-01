@@ -2028,6 +2028,7 @@ async fn placement_is_read_from_the_leader() {
             age_secs: Some(1),
         }],
         recommendations: vec![],
+        ha_readiness: None,
     };
     let source = Arc::new(FakePlacement {
         status: status.clone(),

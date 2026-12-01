@@ -82,6 +82,7 @@ mod sdn;
 mod security_groups;
 mod settings;
 mod simulate;
+mod simulate_api;
 mod snapshots;
 mod state;
 pub mod stores;
@@ -385,6 +386,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             ha_checks::delete_ha_check
         ))
         .routes(routes!(placement_api::get_placement))
+        // HA 시뮬레이션·N+1 판정(계획 81)
+        .routes(routes!(simulate_api::simulate))
+        .routes(routes!(simulate_api::get_readiness))
         .routes(routes!(placement_api::list_recommendations))
         .routes(routes!(placement_api::apply_recommendation))
         .routes(routes!(
