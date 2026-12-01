@@ -244,6 +244,68 @@ pub struct AuditParams {
     pub action: Option<String>,
     /// 최대 개수(1~5000, 기본 200)
     pub limit: Option<u32>,
+    /// 이 폴더에 관한 줄만(계획 83 기록 탭): 대상·경로가 그 폴더(id)이거나 설명(`detail`)에 그 폴더 경로가 든 줄 —
+    /// 폴더 쓰기, 그 폴더가 대상인 grant, 그 폴더로·에서 옮기기
+    pub folder: Option<Uuid>,
+    /// `folder`의 하위 폴더에 관한 줄도(기본 거짓)
+    #[serde(default)]
+    pub deep: bool,
+}
+
+/// 폴더 거르기(계획 83): 폴더 id들과 경로(`/team-a`). `deep`이면 하위 경로(`/team-a/…`)도 맞는다.
+struct FolderFilter {
+    ids: Vec<String>,
+    path: String,
+    deep: bool,
+}
+
+impl FolderFilter {
+    fn new(state: &AppState, folder: Uuid, deep: bool) -> Result<Self, ApiError> {
+        let folders = state
+            .cluster
+            .list::<orbivisor_types::folder::FolderSpec>()?
+            .1;
+        if !folders.iter().any(|f| f.id == folder) {
+            return Err(ApiError::not_found(format!("folder {folder} not found")));
+        }
+        let mut ids = vec![folder];
+        if deep {
+            let mut i = 0;
+            while i < ids.len() {
+                let parent = ids[i];
+                ids.extend(
+                    folders
+                        .iter()
+                        .filter(|f| f.spec.parent == Some(parent) && !ids.contains(&f.id))
+                        .map(|f| f.id)
+                        .collect::<Vec<_>>(),
+                );
+                i += 1;
+            }
+        }
+        Ok(FolderFilter {
+            ids: ids.iter().map(Uuid::to_string).collect(),
+            path: crate::folders::folder_path(&state.cluster, folder),
+            deep,
+        })
+    }
+
+    /// 설명에 경로가 낱말로 든다(`/team-a`는 `/team-ab`에 맞지 않는다).
+    fn mentions(&self, detail: &str) -> bool {
+        detail.match_indices(&self.path).any(|(at, _)| {
+            let before = detail[..at].chars().next_back();
+            let after = detail[at + self.path.len()..].chars().next();
+            before.is_none_or(|c| c == ' ' || c == '(')
+                && after
+                    .is_none_or(|c| matches!(c, ' ' | ',' | ';' | ')') || (self.deep && c == '/'))
+        })
+    }
+
+    fn matches(&self, e: &AuditEntry) -> bool {
+        self.ids.iter().any(|id| {
+            e.path.contains(id.as_str()) || e.target.as_ref().is_some_and(|t| t.key == *id)
+        }) || e.detail.as_deref().is_some_and(|d| self.mentions(d))
+    }
 }
 
 /// 모든 노드의 감사 로그를 새 것부터 읽는다. admin만 읽는다. 읽지 못한 노드는 `unreachable`에,
@@ -275,12 +337,21 @@ pub async fn list_audit(
             AuditQuery::MAX_LIMIT
         )));
     }
+    let folder = params
+        .folder
+        .map(|f| FolderFilter::new(&state, f, params.deep))
+        .transpose()?;
+    // 폴더 거르기는 이 노드가 한다(노드 사이 질의는 그대로): 노드마다 최대로 읽어 거른 뒤 자른다.
     let query = AuditQuery {
         since,
         until,
         user: params.user,
         action: params.action,
-        limit,
+        limit: if folder.is_some() {
+            AuditQuery::MAX_LIMIT
+        } else {
+            limit
+        },
     };
     // 위트니스는 API가 없어 감사 로그도 없다. Node 리소스가 없는 멤버는 id를 이름으로 쓴다.
     let nodes = state.cluster.list::<NodeSpec>()?.1;
@@ -316,6 +387,9 @@ pub async fn list_audit(
     }
     unreachable.sort();
     disabled.sort();
+    if let Some(f) = &folder {
+        entries.retain(|e| f.matches(e));
+    }
     entries.sort_by_key(|e| std::cmp::Reverse((e.time, e.id)));
     let truncated = entries.len() > limit as usize;
     entries.truncate(limit as usize);

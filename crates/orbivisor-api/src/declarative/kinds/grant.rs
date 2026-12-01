@@ -376,6 +376,7 @@ impl Adapter for GrantAdapter {
                 State(state.clone()),
                 principal.clone(),
                 AuditNote::detached(),
+                crate::error::Query(crate::network_migrations::DryRunQuery { dry_run: false }),
                 Json(CreateGrantRequest {
                     principal: spec.principal,
                     role: spec.role,

@@ -467,6 +467,21 @@ proptest! {
         }
     }
 
+    /// 계획 83: 근거를 모두 합치면 참조 `effective`와 같고, 근거마다 빈 집합이 아니다(사용자로 확인의 권한별 근거).
+    #[test]
+    fn sources_add_up_to_the_reference(world in arb_world()) {
+        for user in users() {
+            for t in &world.targets {
+                let sources = orbivisor_types::authz_eval::sources(&world.snap, user, t);
+                let union = sources
+                    .iter()
+                    .fold(PrivSet::EMPTY, |acc, (_, set)| acc | *set);
+                prop_assert_eq!(union, effective(&world.snap, user, t), "{:?} {:?}", user, t);
+                prop_assert!(sources.iter().all(|(_, set)| !set.is_empty()));
+            }
+        }
+    }
+
     /// 범위 토큰의 색인 = 참조 `effective_scoped`
     #[test]
     fn scoped_index_matches_reference(

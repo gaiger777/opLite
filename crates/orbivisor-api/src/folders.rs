@@ -483,6 +483,45 @@ pub struct MoveResult {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MoveMembersResponse {
     pub items: Vec<MoveResult>,
+    /// `dry_run`이고 대상이 폴더일 때(계획 83): 대상과 할당량 있는 조상의 전·후 사용량
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub quota: Option<crate::quota::MoveQuotaPreview>,
+    /// `dry_run`일 때(계획 83): 옮기면 그 항목에 더는 닿지 않는 grant의 주체(옮길 수 있는 항목 가운데 잃는 것이 있는 것만)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub access: Option<Vec<AccessLoss>>,
+}
+
+/// 주체 하나(사용자·그룹)
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PrincipalName {
+    /// `user`·`group`
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// 옮기면 항목 하나에서 권한을 잃는 주체(계획 83 이동 확인)
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AccessLoss {
+    #[schema(value_type = String)]
+    pub kind: Kind,
+    pub key: String,
+    /// 원본 쪽 grant로 닿던 주체 가운데 대상 쪽 grant가 닿지 않는 것(부르는 사람이 그 grant를 볼 수 있는 것만)
+    pub loses: Vec<PrincipalName>,
+    /// 부르는 사람이 볼 수 없는 그런 grant의 수
+    pub hidden: usize,
+}
+
+/// 옮긴(또는 옮길) 항목: 이름, id, 옮기기 전 폴더
+struct Moved {
+    name: String,
+    id: Uuid,
+    from: Option<Uuid>,
+    /// 미리 보기에서 할당량·전용 CPU 검사가 막은 까닭(옮길 수 없지만 할당량 전·후에는 넣는다)
+    refused: Option<ApiError>,
 }
 
 /// 리소스 `kind`의 `key`를 폴더 `dest`로 옮긴다(그 리소스의 `inventory.move`). 같은 트리의 폴더나 공간이 아니면 400.
@@ -491,7 +530,8 @@ async fn move_one(
     principal: &Principal,
     dest: Option<&Folder>,
     item: &MemberRef,
-) -> Result<String, ApiError> {
+    dry: bool,
+) -> Result<Moved, ApiError> {
     let tree = FolderKind::of(item.kind).ok_or_else(|| {
         ApiError::bad_request(format!("{} cannot be put in folders", item.kind.as_str()))
     })?;
@@ -512,18 +552,29 @@ async fn move_one(
                 state
                     .authz
                     .require(principal, Privilege::InventoryMove, &r)?;
+                let mut moved = Moved {
+                    name: r.name.clone(),
+                    id: r.id,
+                    from: r.spec.folder,
+                    refused: None,
+                };
                 if r.spec.folder == to {
-                    return Ok(r.name);
+                    return Ok(moved);
                 }
                 let mut spec = r.spec.clone();
                 spec.folder = to;
-                $check(&r, &spec)?;
+                let checked = $check(&r, &spec);
+                if dry {
+                    moved.refused = checked.err();
+                    return Ok(moved);
+                }
+                checked?;
                 match state
                     .cluster
                     .update_spec(r.id, Some(r.revision), r.labels.clone(), &spec)
                     .await
                 {
-                    Ok(_) => return Ok(r.name),
+                    Ok(_) => return Ok(moved),
                     Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
                     Err(e) => return Err(e.into()),
                 }
@@ -600,8 +651,10 @@ async fn move_one(
 /// 리소스를 이 폴더로 옮긴다(일괄, 항목마다 결과). 대상 폴더의 `inventory.move`와 항목마다 그 리소스(원본 쪽)의
 /// `inventory.move`가 있어야 한다. 폴더 id 대신 `root`면 그 트리의 루트로 옮긴다(루트의 `inventory.move`). 항목의
 /// 실패(볼 수 없으면 404, 권한 403, 다른 트리 400 — 공간은 모든 트리를 받는다)는 그 항목의 `error`에 담고 응답은 200이다.
+/// `dry_run`이면(계획 83) 같은 검사만 하고 쓰지 않으며, 대상과 할당량 있는 조상의 전·후 사용량(`quota`, 대상이 폴더일
+/// 때)과 옮기면 권한을 잃는 주체(`access`)를 붙인다.
 #[utoipa::path(post, path = "/folders/{id}/members", tag = "folders",
-    params(("id" = String, Path, description = "folder id, or root")),
+    params(("id" = String, Path, description = "folder id, or root"), crate::network_migrations::DryRunQuery),
     request_body = MoveMembersRequest,
     responses((status = 200, body = MoveMembersResponse), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn move_members(
@@ -609,8 +662,10 @@ pub async fn move_members(
     principal: Principal,
     audit: AuditNote,
     Path(id): Path<String>,
+    Query(query): Query<crate::network_migrations::DryRunQuery>,
     Json(req): Json<MoveMembersRequest>,
 ) -> Result<Json<MoveMembersResponse>, ApiError> {
+    let dry = query.dry_run;
     require_feature(&state.cluster, FOLDERS)?;
     let dest = if id == "root" {
         state
@@ -626,9 +681,28 @@ pub async fn move_members(
         .map_or_else(|| "/".to_string(), |f| folder_path(&state.cluster, f.id));
     let mut items = Vec::with_capacity(req.items.len());
     let mut moved = Vec::new();
+    // 미리 보기에 쓰는 옮길 항목: (종류, 열쇠, id, 옮기기 전 폴더)
+    let mut planned: Vec<(Kind, String, Uuid, Option<Uuid>)> = Vec::new();
     for item in req.items {
-        match move_one(&state, &principal, dest.as_ref(), &item).await {
-            Ok(name) => {
+        match move_one(&state, &principal, dest.as_ref(), &item, dry).await {
+            Ok(m) => {
+                if m.from != dest.as_ref().map(|f| f.id) {
+                    planned.push((item.kind, item.key.clone(), m.id, m.from));
+                }
+                if let Some(e) = m.refused {
+                    items.push(MoveResult {
+                        kind: item.kind,
+                        key: item.key,
+                        ok: false,
+                        error: Some(crate::error::ErrorBody {
+                            code: e.code.to_string(),
+                            message: e.message,
+                            details: e.details,
+                        }),
+                    });
+                    continue;
+                }
+                let name = m.name;
                 moved.push(format!("{} {name}", item.kind.as_str()));
                 items.push(MoveResult {
                     kind: item.kind,
@@ -652,5 +726,112 @@ pub async fn move_members(
     if !moved.is_empty() {
         audit.detail(format!("folder move {} -> {to}", moved.join(", ")));
     }
-    Ok(Json(MoveMembersResponse { items }))
+    if !dry {
+        return Ok(Json(MoveMembersResponse {
+            items,
+            quota: None,
+            access: None,
+        }));
+    }
+    audit.dry_run();
+    let to_id = dest.as_ref().map(|f| f.id);
+    let quota = match to_id {
+        Some(d) => Some(crate::quota::preview_moves(
+            &state,
+            &principal,
+            d,
+            &planned.iter().map(|(_, _, id, _)| (*id, to_id)).collect(),
+        )?),
+        None => None,
+    };
+    let access = access_losses(&state, &principal, to_id, &planned)?;
+    Ok(Json(MoveMembersResponse {
+        items,
+        quota,
+        access: Some(access),
+    }))
+}
+
+/// 옮기면 권한을 잃는 주체(계획 83 설계 §8): 원본 자리에서 그 항목에 닿던 grant 가운데, 그 주체의 어떤 grant도 대상
+/// 자리에서 닿지 않는 것. 부르는 사람이 볼 수 없는 grant는 수만 센다. 전역 역할은 자리와 관계없어 잃지 않는다.
+fn access_losses(
+    state: &AppState,
+    principal: &Principal,
+    to: Option<Uuid>,
+    planned: &[(Kind, String, Uuid, Option<Uuid>)],
+) -> Result<Vec<AccessLoss>, ApiError> {
+    use orbivisor_types::authz::{GrantSpec, PrincipalRef};
+    use orbivisor_types::authz_eval::{chain_of, reaches};
+    let lost: Vec<(usize, Vec<GrantSpec>)> = state.authz.with_snapshot(|snap| {
+        planned
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, _, id, from))| {
+                let at = |folder| AuthzTarget::Object {
+                    kind: *kind,
+                    id: *id,
+                    folder,
+                };
+                let (src, dst) = (at(*from), at(to));
+                let (cs, cd) = (chain_of(snap, &src), chain_of(snap, &dst));
+                let kept: Vec<PrincipalRef> = snap
+                    .grants
+                    .iter()
+                    .filter(|g| reaches(&g.target, g.propagate, &dst, &cd))
+                    .map(|g| g.principal)
+                    .collect();
+                let gone = snap
+                    .grants
+                    .iter()
+                    .filter(|g| reaches(&g.target, g.propagate, &src, &cs))
+                    .filter(|g| !kept.contains(&g.principal))
+                    .cloned()
+                    .collect();
+                (i, gone)
+            })
+            .collect()
+    })?;
+    let index = state.authz.index(crate::authz::Subject::from(principal))?;
+    let groups = crate::permissions::my_groups(state, principal.user)?;
+    let mut out = Vec::new();
+    for (i, grants) in lost {
+        if grants.is_empty() {
+            continue;
+        }
+        let (kind, key, _, _) = &planned[i];
+        let mut loses: Vec<PrincipalName> = Vec::new();
+        let mut hidden = 0;
+        for g in grants {
+            if !crate::permissions::grant_visible(state, &index, principal.user, &groups, &g) {
+                hidden += 1;
+                continue;
+            }
+            let name = match g.principal {
+                PrincipalRef::User { id } => state
+                    .cluster
+                    .get::<orbivisor_types::auth::UserSpec>(id)?
+                    .map(|u| ("user", id, u.name)),
+                PrincipalRef::Group { id } => state
+                    .cluster
+                    .get::<orbivisor_types::authz::GroupSpec>(id)?
+                    .map(|g| ("group", id, g.name)),
+            };
+            if let Some((kind, id, name)) = name
+                && !loses.iter().any(|p| p.id == id)
+            {
+                loses.push(PrincipalName {
+                    kind: kind.into(),
+                    id,
+                    name,
+                });
+            }
+        }
+        out.push(AccessLoss {
+            kind: *kind,
+            key: key.clone(),
+            loses,
+            hidden,
+        });
+    }
+    Ok(out)
 }

@@ -1609,6 +1609,12 @@ pub(crate) enum PermCmd {
         /// 사용자(이름이나 id). 없으면 나
         #[arg(long)]
         user: Option<String>,
+        /// 권한마다 근거(grant·전역 역할)를 보인다(계획 83).
+        #[arg(long)]
+        sources: bool,
+        /// 폴더·루트 대상이면 그 자체 대신 그 안의 자원 권한(계획 83 `scope=contents`)
+        #[arg(long)]
+        contents: bool,
     },
     /// 대상에 닿는 grant와 그 사용자들(대상의 `permission.modify`가 필요하다)
     Who { object: String },
@@ -1680,10 +1686,18 @@ pub(crate) async fn perm(
             }
             table(out, &["TARGET", "ON IT", "ON ITS CONTENTS"], &rows)?;
         }
-        PermCmd::Effective { object, user } => {
+        PermCmd::Effective {
+            object,
+            user,
+            sources,
+            contents,
+        } => {
             let mut query = vec![("object", permission_object(client, &object).await?)];
             if let Some(u) = user {
                 query.push(("user", u));
+            }
+            if contents {
+                query.push(("scope", "contents".into()));
             }
             let view = client
                 .send(
@@ -1703,7 +1717,27 @@ pub(crate) async fn perm(
                 privilege_list(&view["privileges"])
             )?;
             let grants = items(&json!({ "items": view["grants"] }));
-            if !grants.is_empty() {
+            if sources {
+                // 권한마다 근거: 전역 역할 또는 grant(주체 역할 on 대상)
+                let names = Names::load(client, &grants).await;
+                let mut rows = Vec::new();
+                for (privilege, list) in view["sources"].as_object().into_iter().flatten() {
+                    let from: Vec<String> = list
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|src| match src["type"].as_str() {
+                            Some("global_role") => format!("global role {}", cell(&src["role"])),
+                            _ => grants.iter().find(|g| g["id"] == src["id"]).map_or_else(
+                                || format!("grant {}", cell(&src["id"])),
+                                |g| names.grant_row(g)[1..4].join(" "),
+                            ),
+                        })
+                        .collect();
+                    rows.push(vec![privilege.clone(), from.join("; ")]);
+                }
+                table(out, &["PRIVILEGE", "FROM"], &rows)?;
+            } else if !grants.is_empty() {
                 let names = Names::load(client, &grants).await;
                 let rows: Vec<_> = grants.iter().map(|g| names.grant_row(g)).collect();
                 table(out, GRANT_HEADERS, &rows)?;
@@ -2079,7 +2113,9 @@ mod tests {
             ("POST", "/api/v1/grants") => (201, json!({ "id": "grant-id" })),
             ("GET", p) if p.starts_with("/api/v1/permissions/effective") => (
                 200,
-                json!({ "name": "alice", "role": "none", "privileges": ["system.read", "vm.power"], "grants": [] }),
+                json!({ "name": "alice", "role": "none", "privileges": ["system.read", "vm.power"], "grants": [],
+                        "sources": { "system.read": [{ "type": "global_role", "role": "viewer" }],
+                                     "vm.power": [{ "type": "grant", "id": "g-1" }] } }),
             ),
             _ => (404, json!({ "code": "not_found", "message": format!("{method} {path}") })),
         })
@@ -2276,6 +2312,32 @@ mod tests {
         assert_eq!(
             line,
             format!("GET /api/v1/permissions/effective?object=folder%2F{B}&user=alice HTTP/1.1")
+        );
+        // 계획 83: 권한마다 근거, 폴더 안 자원
+        let out = run(
+            &client,
+            &[
+                "perm",
+                "check",
+                "/teamA/prod",
+                "--user",
+                "alice",
+                "--sources",
+                "--contents",
+            ],
+        )
+        .await
+        .unwrap();
+        assert!(
+            out.ends_with("system.read  global role viewer\nvm.power     grant g-1\n"),
+            "{out}"
+        );
+        assert!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.line.starts_with("GET /api/v1/permissions/effective")
+                    && r.line.contains("&scope=contents "))
         );
     }
 }

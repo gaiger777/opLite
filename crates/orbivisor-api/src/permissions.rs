@@ -580,7 +580,7 @@ fn grant_target_or_root(state: &AppState, target: &GrantTarget) -> AuthzTarget {
 
 /// 주체가 이 grant를 볼 수 있는지: `cluster.admin`이거나, 자기(또는 자기 그룹)의 grant이거나, 대상에서
 /// `permission.modify`가 있다.
-fn grant_visible(
+pub(crate) fn grant_visible(
     state: &AppState,
     index: &EffectiveIndex,
     me: Uuid,
@@ -602,7 +602,7 @@ fn grant_visible(
         .contains(Privilege::PermissionModify)
 }
 
-fn my_groups(state: &AppState, me: Uuid) -> Result<HashSet<Uuid>, ApiError> {
+pub(crate) fn my_groups(state: &AppState, me: Uuid) -> Result<HashSet<Uuid>, ApiError> {
     state.authz.with_snapshot(|snap| groups_of(snap, me))
 }
 
@@ -883,13 +883,17 @@ fn contents_of(folder: Option<Uuid>, kind: Kind) -> AuthzTarget {
 
 /// grant를 준다. 루트 grant는 `cluster.admin`, 폴더·객체 grant는 대상의 `permission.modify`가 있어야 하고 역할의 권한이
 /// 그 대상에서 자기 유효 권한 안이어야 한다(403). 주체·역할이 없으면 400, 대상이 없거나 볼 수 없으면 404.
+/// `dry_run`이면(계획 83) 같은 검사만 하고 쓰지 않는다: 통과하면 200과 줄 grant(리비전 0), 아니면 같은 오류.
 #[utoipa::path(post, path = "/grants", tag = "permissions",
+    params(crate::network_migrations::DryRunQuery),
     request_body = CreateGrantRequest,
-    responses((status = 201, body = Resource<GrantSpec, GrantStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+    responses((status = 200, description = "Allowed, nothing written (dry_run)", body = Resource<GrantSpec, GrantStatus>),
+        (status = 201, body = Resource<GrantSpec, GrantStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn create_grant(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     audit: AuditNote,
+    Query(query): Query<crate::network_migrations::DryRunQuery>,
     Json(req): Json<CreateGrantRequest>,
 ) -> Result<(StatusCode, Json<Grant>), ApiError> {
     require_feature(&state.cluster, FOLDERS)?;
@@ -912,7 +916,9 @@ pub async fn create_grant(
     let id = Uuid::now_v7();
     let mut grant: Grant = Resource::new(id.to_string(), spec);
     grant.id = id;
-    grant.revision = state.cluster.create(&grant).await?;
+    if !query.dry_run {
+        grant.revision = state.cluster.create(&grant).await?;
+    }
     audit.detail(format!(
         "grant add {who} {role_name} on {}{}",
         target_name(&state, &grant.spec.target),
@@ -922,6 +928,10 @@ pub async fn create_grant(
             " (no propagate)"
         }
     ));
+    if query.dry_run {
+        audit.dry_run();
+        return Ok((StatusCode::OK, Json(grant)));
+    }
     Ok((StatusCode::CREATED, Json(grant)))
 }
 
@@ -1062,6 +1072,18 @@ pub async fn my_permissions(
     }))
 }
 
+/// 폴더·루트 대상의 어느 쪽 권한인지(계획 83)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectiveScope {
+    /// 폴더 자체(이름 바꾸기·지우기·그 폴더의 grant — propagate 거짓 grant도 닿는다)
+    #[default]
+    #[serde(rename = "self")]
+    Itself,
+    /// 폴더 안의 자원(하위 폴더 포함 — 조상과 그 폴더의 propagate grant만 닿는다). 루트면 루트에 있는 자원
+    Contents,
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
@@ -1070,6 +1092,19 @@ pub struct EffectiveQuery {
     pub user: Option<String>,
     /// 대상: `root`, `folder/<id>`, `vm/<key>`, `network/<key>`, `storage-pool/<key>`(key는 이름이나 id)
     pub object: String,
+    /// 폴더·루트 대상에서 `self`(그 자체, 기본 — 지금 응답 그대로)나 `contents`(그 안의 자원). 객체 대상에는 쓰지 않는다.
+    #[param(inline)]
+    pub scope: Option<EffectiveScope>,
+}
+
+/// 권한 하나의 근거(계획 83)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PrivilegeSource {
+    /// `grants`의 그 grant
+    Grant { id: Uuid },
+    /// 사용자의 전역 역할(루트에 건 암묵 grant)
+    GlobalRole { role: Role },
 }
 
 /// 유효 권한과 그 근거
@@ -1083,6 +1118,8 @@ pub struct EffectivePermissions {
     pub privileges: Vec<String>,
     /// 이 대상에 닿는 그 사용자(와 그 그룹)의 grant
     pub grants: Vec<Grant>,
+    /// 권한마다 그것을 주는 근거(`grants`의 grant id나 전역 역할, 계획 83). `privileges`에 있는 권한만 있다.
+    pub sources: BTreeMap<String, Vec<PrivilegeSource>>,
 }
 
 /// 경로의 대상 문자열을 찾는다(없거나 볼 수 없으면 404).
@@ -1126,22 +1163,28 @@ pub async fn effective_permissions(
     principal: Principal,
     Query(q): Query<EffectiveQuery>,
 ) -> Result<Json<EffectivePermissions>, ApiError> {
-    let target = object_target(&state, &principal, &q.object)?;
-    // 남의 것은 사용자를 찾기 전에 권한을 본다(404·403으로 사용자 이름을 알아내지 못하게, 리뷰 1).
+    let at = object_target(&state, &principal, &q.object)?;
+    // 남의 것은 사용자를 찾기 전에 권한을 본다(404·403으로 사용자 이름을 알아내지 못하게, 리뷰 1). 안 자원(`contents`)을
+    // 물어도 그 폴더 자체의 `permission.modify`다.
     let me = q.user.as_deref().is_none_or(|key| {
         key == principal.name || Uuid::try_parse(key).is_ok_and(|id| id == principal.user)
     });
     if !me {
         state
             .authz
-            .require(&principal, Privilege::PermissionModify, &target)?;
+            .require(&principal, Privilege::PermissionModify, &at)?;
     }
+    let target = match (q.scope.unwrap_or_default(), at) {
+        (EffectiveScope::Contents, AuthzTarget::Folder(f)) => contents_of(Some(f), Kind::Vm),
+        (EffectiveScope::Contents, AuthzTarget::Root) => contents_of(None, Kind::Vm),
+        _ => at,
+    };
     let user = match &q.user {
         None => lookup::<UserSpec>(&state.cluster, &principal.user.to_string())?,
         Some(key) => lookup::<UserSpec>(&state.cluster, key)?,
     };
     let me = user.id == principal.user;
-    let (privileges, grants) = state.authz.with_snapshot(|snap| {
+    let (privileges, grants, sources) = state.authz.with_snapshot(|snap| {
         let privileges = if me {
             None
         } else {
@@ -1149,6 +1192,16 @@ pub async fn effective_permissions(
                 snap, user.id, &target,
             ))
         };
+        let sources: Vec<(Option<GrantSpec>, Role, PrivSet)> =
+            orbivisor_types::authz_eval::sources(snap, user.id, &target)
+                .into_iter()
+                .map(|(source, set)| match source {
+                    orbivisor_types::authz_eval::Source::GlobalRole(role) => (None, role, set),
+                    orbivisor_types::authz_eval::Source::Grant(i) => {
+                        (Some(snap.grants[i].clone()), Role::None, set)
+                    }
+                })
+                .collect();
         let chain = chain_of(snap, &target);
         let groups = groups_of(snap, user.id);
         let ids: Vec<GrantSpec> = snap
@@ -1161,7 +1214,7 @@ pub async fn effective_permissions(
             .filter(|g| reaches(&g.target, g.propagate, &target, &chain))
             .cloned()
             .collect();
-        (privileges, ids)
+        (privileges, ids, sources)
     })?;
     // 자기 것은 토큰 범위까지 본 색인 그대로다.
     let privileges = match privileges {
@@ -1173,6 +1226,26 @@ pub async fn effective_permissions(
         .into_iter()
         .filter(|g| grants.contains(&g.spec))
         .collect();
+    // 근거: 권한마다 그것을 품은 근거(같은 스펙의 grant가 여럿이면 모두). 토큰 범위로 줄어든 권한은 뺀다.
+    let mut by_privilege: BTreeMap<String, Vec<PrivilegeSource>> = BTreeMap::new();
+    for (spec, role, set) in &sources {
+        let refs: Vec<PrivilegeSource> = match spec {
+            None => vec![PrivilegeSource::GlobalRole { role: *role }],
+            Some(spec) => grants
+                .iter()
+                .filter(|g| g.spec == *spec)
+                .map(|g| PrivilegeSource::Grant { id: g.id })
+                .collect(),
+        };
+        for p in (*set & privileges).iter() {
+            let list = by_privilege.entry(p.as_str().to_string()).or_default();
+            for r in &refs {
+                if !list.contains(r) {
+                    list.push(r.clone());
+                }
+            }
+        }
+    }
     Ok(Json(EffectivePermissions {
         user: user.id,
         name: user.name,
@@ -1180,6 +1253,7 @@ pub async fn effective_permissions(
         object: q.object,
         privileges: names(privileges),
         grants,
+        sources: by_privilege,
     }))
 }
 
