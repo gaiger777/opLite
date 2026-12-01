@@ -25,6 +25,7 @@
   --color-chart-cpu: var(--chart-cpu);
   --color-chart-mem: var(--chart-mem);
   --color-chart-io: var(--chart-io);
+  --color-chart-net: var(--chart-net);
   --color-alloc: var(--alloc);
   --color-alloc-track: var(--alloc-track);
   --color-surface-1: var(--surface-1);
@@ -112,18 +113,19 @@
   --elevation-sm: 0 1px 2px 0 oklch(0.2 0.02 264 / 6%);
   --elevation-md: 0 4px 16px -6px oklch(0.2 0.02 264 / 14%), 0 1px 2px 0 oklch(0.2 0.02 264 / 6%);
   --elevation-lg: 0 12px 32px -8px oklch(0.2 0.02 264 / 18%), 0 2px 6px 0 oklch(0.2 0.02 264 / 6%);
-  /* 자원 고정 색(계획 80 §7): CPU 남색 264°, 메모리 청록 185°, 디스크 I/O 주황 60° — 노드 카드·VM 표·VM 상세
-     차트 모두 같은 색. 할당(고정) 막대는 중립 회색 --alloc, 그 바탕 --alloc-track. */
+  /* 자원 고정 색(계획 80 §7): CPU 남색 264°, 메모리 청록 185°, 디스크 I/O 주황 60°, 네트워크 자홍 330°(chart-4) —
+     노드 카드·VM 표·VM 상세 차트 모두 같은 색. 할당(고정) 막대는 중립 회색 --alloc, 그 바탕 --alloc-track. */
   --chart-cpu: oklch(0.55 0.19 264);
   --chart-mem: oklch(0.6 0.12 185);
   --chart-io: oklch(0.63 0.15 55);
+  --chart-net: oklch(0.6 0.2 330);
   --alloc: oklch(0.8 0.01 264);
   --alloc-track: oklch(0.94 0.004 264);
   /* 차트·상태 색(계획 61 설계 §6 표): 1~3은 자원 색, 330°·27°, 초록 150°·주황 70°·빨강 27°·파랑 240° */
   --chart-1: var(--chart-cpu);
   --chart-2: var(--chart-mem);
   --chart-3: var(--chart-io);
-  --chart-4: oklch(0.6 0.2 330);
+  --chart-4: var(--chart-net);
   --chart-5: oklch(0.58 0.21 27);
   --success: oklch(0.6 0.15 150);
   --success-soft: oklch(0.95 0.04 150);
@@ -190,12 +192,13 @@
   --chart-cpu: oklch(0.72 0.15 264);
   --chart-mem: oklch(0.76 0.11 185);
   --chart-io: oklch(0.78 0.13 60);
+  --chart-net: oklch(0.72 0.18 330);
   --alloc: oklch(0.47 0.012 264);
   --alloc-track: oklch(0.26 0.008 264);
   --chart-1: var(--chart-cpu);
   --chart-2: var(--chart-mem);
   --chart-3: var(--chart-io);
-  --chart-4: oklch(0.72 0.18 330);
+  --chart-4: var(--chart-net);
   --chart-5: oklch(0.7 0.19 27);
   --success: oklch(0.72 0.16 150);
   --success-soft: oklch(0.29 0.06 150);

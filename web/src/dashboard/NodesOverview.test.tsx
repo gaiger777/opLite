@@ -167,24 +167,13 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   expect(screen.queryByRole("complementary", { name: "Details" })).not.toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-  // 노드 한 줄(리뷰 1 심각 3): 이름 · 상태 · VM · 할당 셋(고정 막대) · 사용 셋(스파크라인), 묶음 머리는 VM 표와 같다
+  // 노드 한 줄(리뷰 1 심각 3): 이름·문제 · VM · 자원 넷 — 칸마다 사용(스파크라인) 위, 할당(고정 막대) 아래. 할당·사용을 따로
+  // 열로 두면 홈 왼쪽 열 폭에 들지 않는다(오른쪽 기둥이 노드별 현황 옆으로 올라옴).
   expect(
     within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent),
-  ).toEqual([
-    "Allocated · fixed",
-    "Used · live",
-    "Node",
-    "State",
-    "VM",
-    "Allocated · fixed CPU",
-    "Allocated · fixed Memory",
-    "Allocated · fixed Disk",
-    "Used · live CPU",
-    "Used · live Memory",
-    "Used · live Disk I/O",
-  ]);
+  ).toEqual(["Node", "VM", "CPU", "Memory", "Disk", "Network"]);
   const a = within(table).getByRole("row", { name: /node-a/ });
   // 할당 막대는 정상이면 회색(--alloc). 공유 vCPU ×2는 넘쳐도 정상(×4까지) — 빗금과 짧은 "×2.0"
   const cpu = within(a).getByRole("meter", { name: "CPU of node-a Allocated" });
@@ -194,7 +183,7 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   expect(within(cpu).getByText("×2.0")).toBeInTheDocument();
   // 사용은 막대가 아니라 스파크라인
   expect(within(a).queryByRole("meter", { name: "CPU of node-a Used" })).toBeNull();
-  expect(within(a).getAllByRole("img", { name: /over the last 1 h/ })).toHaveLength(3);
+  expect(within(a).getAllByRole("img", { name: /over the last 1 h/ })).toHaveLength(4);
   expect(
     within(a)
       .getByRole("meter", { name: "Memory of node-a Allocated" })
@@ -207,8 +196,8 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
     "Provisioned 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
   );
   expect(provisioned).toHaveAttribute("data-level", "danger");
-  // 공유 vCPU ×2는 문제가 아니다(×4 넘음부터) — 상태 칸에 오버커밋이 없다.
-  const problems = within(a).getAllByRole("cell")[1]!;
+  // 공유 vCPU ×2는 문제가 아니다(×4 넘음부터) — 이름 칸 아래 문제 칩에 오버커밋이 없다.
+  const problems = within(a).getAllByRole("cell")[0]!;
   expect(problems).not.toHaveTextContent("overcommitted");
   expect(problems).toHaveTextContent("over 90 %");
   await waitFor(() => expect(a).toHaveTextContent("1 link fault"));
@@ -235,7 +224,7 @@ it("opens cluster info in a popup with allocation, use charts and storage (home 
   // CPU·메모리: 할당·사용을 줄마다 큰 백분율로
   expect(within(panel).getByRole("meter", { name: "CPU Allocated" })).toHaveAttribute(
     "aria-valuetext",
-    expect.stringMatching(/^Allocated \d+ %, \d+ shared vCPU \/ \d+ threads/),
+    expect.stringMatching(/^Allocated \d+ %, \d+ shared \/ \d+ vCPU/),
   );
   expect(within(panel).getByRole("meter", { name: "Memory Allocated" })).toHaveAttribute(
     "aria-valuetext",
@@ -438,7 +427,7 @@ it("opens a node in four sections with the thread grid and the network chain", a
   // CPU: NUMA 둘, 예약 0, 전용 8-15 가운데 db가 8·9에 고정
   const cpu = within(panel).getByRole("group", { name: "CPU" });
   const grid = await within(cpu).findByRole("img", {
-    name: /^16 threads: 1 reserved, 8 dedicated/,
+    name: /^16 logical CPUs: 1 reserved, 8 dedicated/,
   });
   expect(within(cpu).getByText("NUMA node 0")).toBeInTheDocument();
   expect(within(cpu).getByText("NUMA node 1")).toBeInTheDocument();
@@ -447,7 +436,7 @@ it("opens a node in four sections with the thread grid and the network chain", a
   await waitFor(() => expect(cell(8)).toHaveAttribute("title", "CPU 8 — dedicated (db)"));
   expect(cell(1)).toHaveAttribute("data-kind", "shared");
   expect(
-    within(cpu).getByText("14 shared vCPUs on 7 threads — overcommit ×2.0"),
+    within(cpu).getByText("14 shared vCPUs / capacity 7 vCPU — overcommit ×2.0"),
   ).toBeInTheDocument();
   // VM에 올리면 그 VM의 칸: 고정이면 그 스레드, 공유면 공유 칸 전체
   await user.hover(within(cpu).getByRole("button", { name: "db" }));
@@ -507,7 +496,7 @@ it("falls back to one thread group without NUMA", async () => {
   const cpu = within(await screen.findByRole("dialog", { name: "Details" })).getByRole("group", {
     name: "CPU",
   });
-  const grid = within(cpu).getByRole("img", { name: /^8 threads:/ });
+  const grid = within(cpu).getByRole("img", { name: /^8 logical CPUs:/ });
   expect(grid.querySelectorAll("[data-kind=shared]")).toHaveLength(8);
   expect(within(cpu).queryByText(/^NUMA node/)).not.toBeInTheDocument();
 });

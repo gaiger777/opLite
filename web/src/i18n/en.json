@@ -6267,8 +6267,11 @@
     "memory": "Memory",
     "disk": "Disk",
     "diskIo": "Disk I/O",
+    "network": "Network",
+    "netRx": "Received",
+    "netTx": "Sent",
+    "netNow": "Received {{rx}} · sent {{tx}}",
     "used": "used",
-    "cpuAlloc": "{{vcpus}} vCPU / {{threads}} threads",
     "alertBreakdown": "{{critical}} critical · {{warning}} warning",
     "failedTasks_one": "{{count}} failed task",
     "failedTasks_other": "{{count}} failed tasks",
@@ -6296,12 +6299,14 @@
     "sort": {
       "cpu": "CPU",
       "memory": "Memory",
-      "disk_io": "Disk I/O"
+      "disk_io": "Disk I/O",
+      "network": "Network"
     },
     "sortBy": {
       "cpu": "Highest CPU",
       "memory": "Most memory",
-      "disk_io": "Most disk I/O"
+      "disk_io": "Most disk I/O",
+      "network": "Most network"
     },
     "vmUsageSub": "{{sort}} · top {{count}}",
     "viewAll": "View all",
@@ -6313,6 +6318,11 @@
     "mapThumb": "Infrastructure map thumbnail: {{nodes}} nodes, {{vms}} VMs",
     "mapThumbHint": "See nodes, racks and networks in 2.5D. A thicker block means more VMs.",
     "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
+    "showAllNodes_one": "Show all {{count}} node",
+    "showAllNodes_other": "Show all {{count}} nodes",
+    "showFewerNodes": "Show fewer",
+    "vcpuHelp": "vCPU capacity",
+    "vcpuHelpLine": "A node's logical CPUs (threads) = its vCPU capacity at 1:1",
     "nodeDetails": "{{node}} resources in detail",
     "setupNudge": "{{left}} of {{total}} setup steps left.",
     "setupContinue": "Continue",
