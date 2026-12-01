@@ -14,7 +14,7 @@ export type NodeSample = components["schemas"]["NodeSample"];
 export type VmSample = components["schemas"]["VmSample"];
 export type VmUsage = components["schemas"]["VmUsage"];
 export type VmUsageResponse = components["schemas"]["VmUsageResponse"];
-export type VmSort = "cpu" | "memory" | "disk_io";
+export type VmSort = "cpu" | "memory" | "disk_io" | "network";
 
 /** 스파크라인 기간(설계 §3 — 1시간·6시간·24시간·7일) */
 export const HOME_RANGES = ["1h", "6h", "24h", "7d"] as const;
@@ -31,7 +31,17 @@ export const RANGE_MS: Record<HomeRange, number> = {
 /** 좁은 칸의 값 글: CPU %, 속도·메모리는 10 넘으면 소수 없이("44 MiB/s"). 홈 VM 위젯과 VM 목록(첫 묶음)이 함께 쓴다(리뷰 C6). */
 export const pctText = (v: number) => `${Math.round(v)} %`;
 export function rateText(v: number): string {
-  return formatValue(v, "bytesRate").replace(/^(\d{2,})\.\d /, "$1 ");
+  if (!Number.isFinite(v)) return formatValue(v, "bytesRate");
+  // 1000 넘는 값은 다음 단위로("1022 KiB/s" → "1 MiB/s") — 좁은 값 칸의 글이 9자를 넘지 않게
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let value = Math.max(0, v);
+  let unit = 0;
+  while (value >= 999.5 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const shown = value >= 10 ? Math.round(value) : +value.toFixed(1);
+  return `${shown} ${units[unit]}/s`;
 }
 export const memText = (v: number) => formatValue(v, "mib").replace(/^(\d{2,})\.\d /, "$1 ");
 
@@ -51,6 +61,10 @@ export interface Trend {
   mem: (number | null)[];
   /** 디스크 읽기 + 쓰기 바이트/초 */
   io: (number | null)[];
+  /** 네트워크 받기 + 보내기 바이트/초(차트), 받기·보내기 따로(값 글) */
+  net: (number | null)[];
+  rx: (number | null)[];
+  tx: (number | null)[];
 }
 
 const sum = (a?: number | null, b?: number | null) =>
@@ -85,6 +99,15 @@ export const minLast = (series: readonly (readonly { t: number }[])[]) => {
   return lasts.length > 0 ? Math.min(...lasts) : undefined;
 };
 
+/** 네트워크 칸: 받기·보내기와 그 합 */
+function netOf(samples: readonly { net_rx_bps?: number | null; net_tx_bps?: number | null }[]) {
+  return {
+    net: samples.map((s) => sum(s.net_rx_bps, s.net_tx_bps)),
+    rx: samples.map((s) => s.net_rx_bps ?? null),
+    tx: samples.map((s) => s.net_tx_bps ?? null),
+  };
+}
+
 export function nodeTrend(samples: readonly NodeSample[]): Trend {
   return {
     t: samples.map((s) => s.t),
@@ -93,6 +116,7 @@ export function nodeTrend(samples: readonly NodeSample[]): Trend {
       s.mem_used_mib != null && s.mem_total_mib ? (s.mem_used_mib / s.mem_total_mib) * 100 : null,
     ),
     io: samples.map((s) => sum(s.disk_read_bps, s.disk_write_bps)),
+    ...netOf(samples),
   };
 }
 
@@ -102,6 +126,7 @@ export function vmTrend(samples: readonly VmSample[]): Trend {
     cpu: samples.map((s) => s.cpu ?? null),
     mem: samples.map((s) => s.mem_rss_mib ?? null),
     io: samples.map((s) => sum(s.disk_read_bps, s.disk_write_bps)),
+    ...netOf(samples),
   };
 }
 
@@ -122,6 +147,9 @@ export function historyTrend(reply: HistoryReply, kind: "node" | "vm"): Trend {
       return u !== null && tot ? (u / tot) * 100 : null;
     }),
     io: Array.from({ length: n }, (_, i) => sum(at(col("disk_read"), i), at(col("disk_write"), i))),
+    net: Array.from({ length: n }, (_, i) => sum(at(col("net_rx"), i), at(col("net_tx"), i))),
+    rx: Array.from({ length: n }, (_, i) => at(col("net_rx"), i)),
+    tx: Array.from({ length: n }, (_, i) => at(col("net_tx"), i)),
   };
 }
 

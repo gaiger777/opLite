@@ -117,7 +117,7 @@ export function AddImageDialog({ onClose }: { onClose(): void }) {
       onClose={onClose}
       onSubmit={submit}
     >
-      <div className="-mx-1 flex max-h-[65svh] flex-col gap-4 overflow-y-auto px-1">
+      <div className="flex flex-col gap-4">
         {text("id", t("images.id"), id, setId, { hint: t("images.idHint"), mono: true })}
         {text("title", t("images.title"), title, setTitle, { hint: t("help.images.add.title") })}
         <div className="grid grid-cols-2 gap-4">

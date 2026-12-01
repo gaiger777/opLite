@@ -606,7 +606,7 @@ function LbDialog({ lb, onClose }: { lb: LoadBalancer | null; onClose(): void })
       onClose={onClose}
       onSubmit={submit}
     >
-      <div className="-mx-1 flex max-h-[65svh] flex-col gap-4 overflow-y-auto px-1">
+      <div className="flex flex-col gap-4">
         {!lb && (
           <Field id="lb-name" label={t("common.name")} error={errors.name} help={t("help.lb.name")}>
             {(a11y) => (

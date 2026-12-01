@@ -11,6 +11,7 @@ import { useAlerts } from "@/alerts/alerts";
 import { formatValue } from "@/charts/format";
 import { useList } from "@/api/live";
 import type { Node, Vm } from "@/api/types";
+import { InfoButton } from "@/components/InfoButton";
 import { StatusChip } from "@/components/StatusChip";
 import { Card } from "@/components/ui/card";
 import { UsageMeter } from "@/components/UsageMeter";
@@ -29,6 +30,19 @@ function nodeVersions(nodes: Node[]): string[] {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** CPU 할당 옆 ⓘ: 노드 용량도 vCPU로 말한다 — 논리 CPU(스레드) 수 = 1:1 기준 vCPU 용량(사용자 피드백) */
+export function VcpuHelp({ className }: { className?: string }) {
+  const { t } = useTranslation();
+  return (
+    <InfoButton
+      topic="nodes.vcpu"
+      label={t("home.vcpuHelp")}
+      line={t("home.vcpuHelpLine")}
+      className={className}
+    />
+  );
+}
 
 /**
  * 지난 24시간에 실패한 작업 수. 시각은 끝난 시각, 옛 노드가 끝내 없으면 만든 시각(UUIDv7). 홈을 오래 열어 두어도 맞게 1분마다
@@ -53,12 +67,15 @@ function Kpi({
   title,
   value,
   unit,
+  help,
   first = false,
   children,
 }: {
   title: string;
   value: React.ReactNode;
   unit?: string;
+  /** 제목 옆 ⓘ */
+  help?: React.ReactNode;
   /** 휴대폰의 가로 줄에서 앞에(CPU·메모리 — 리뷰 2 작음 8) */
   first?: boolean;
   children?: React.ReactNode;
@@ -75,8 +92,11 @@ function Kpi({
         first && "max-md:order-first",
       )}
     >
-      <span id={id} className="text-xs text-muted-foreground">
-        {title}
+      <span className="flex items-center gap-1">
+        <span id={id} className="text-xs text-muted-foreground">
+          {title}
+        </span>
+        {help}
       </span>
       <div className="flex items-baseline gap-1.5">
         <span
@@ -183,6 +203,7 @@ export function Kpis({ clusterRead }: { clusterRead: boolean }) {
           <Kpi
             first
             title={t("home.cpu")}
+            help={<VcpuHelp className="-my-1" />}
             value={totals?.cpu.use_pct !== undefined ? `${Math.round(totals.cpu.use_pct)}%` : "—"}
             unit={t("home.used")}
           >

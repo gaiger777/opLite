@@ -91,6 +91,7 @@ const GRAPHIC: [string, string][] = [
     "--chart-cpu",
     "--chart-mem",
     "--chart-io",
+    "--chart-net",
   ].flatMap((chart): [string, string][] => [
     [chart, "--background"],
     [chart, "--card"],
@@ -127,6 +128,7 @@ describe.each(Object.entries(THEMES))("%s theme tokens", (_theme, vars) => {
     expect(vars["--chart-1"]).toBe("var(--chart-cpu)");
     expect(vars["--chart-2"]).toBe("var(--chart-mem)");
     expect(vars["--chart-3"]).toBe("var(--chart-io)");
+    expect(vars["--chart-4"]).toBe("var(--chart-net)");
   });
 
   it("keeps the allocation bar visible on its track", () => {

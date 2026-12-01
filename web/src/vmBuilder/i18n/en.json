@@ -367,7 +367,7 @@
       "disk": "Disk ({{pool}})",
       "cpuText": "{{used}}/{{total}} (+{{add}})",
       "text": "{{used}}/{{total}} (+{{add}})",
-      "overcommit": "Hands out more vCPUs than the node has threads ({{pct}}%) — it can slow down when all are busy (overcommit).",
+      "overcommit": "Hands out more vCPUs than the node's vCPU capacity (its logical CPUs) ({{pct}}%) — it can slow down when all are busy (overcommit).",
       "none": "No node can take this VM now (reason below).",
       "noneOff": "No node could start it now (creating it stopped still works).",
       "other": "The server did not pick a node because of another problem — fix it to see the node.",

@@ -320,7 +320,7 @@ function TargetDialog({
       onClose={onClose}
       onSubmit={submit}
     >
-      <div className="-mx-1 flex max-h-[60svh] flex-col gap-4 overflow-y-auto px-1">
+      <div className="flex flex-col gap-4">
         {/* 종류는 만들 때만 고른다. */}
         {!target && (
           <Field
