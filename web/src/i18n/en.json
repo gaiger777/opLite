@@ -6292,8 +6292,11 @@
     "memory": "Memory",
     "disk": "Disk",
     "diskIo": "Disk I/O",
+    "network": "Network",
+    "netRx": "Received",
+    "netTx": "Sent",
+    "netNow": "Received {{rx}} · sent {{tx}}",
     "used": "used",
-    "cpuAlloc": "{{vcpus}} vCPU / {{threads}} threads",
     "alertBreakdown": "{{critical}} critical · {{warning}} warning",
     "failedTasks_one": "{{count}} failed task",
     "failedTasks_other": "{{count}} failed tasks",
@@ -6321,12 +6324,14 @@
     "sort": {
       "cpu": "CPU",
       "memory": "Memory",
-      "disk_io": "Disk I/O"
+      "disk_io": "Disk I/O",
+      "network": "Network"
     },
     "sortBy": {
       "cpu": "Highest CPU",
       "memory": "Most memory",
-      "disk_io": "Most disk I/O"
+      "disk_io": "Most disk I/O",
+      "network": "Most network"
     },
     "vmUsageSub": "{{sort}} · top {{count}}",
     "viewAll": "View all",
@@ -6338,11 +6343,38 @@
     "mapThumb": "Infrastructure map thumbnail: {{nodes}} nodes, {{vms}} VMs",
     "mapThumbHint": "See nodes, racks and networks in 2.5D. A thicker block means more VMs.",
     "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
+    "showAllNodes_one": "Show all {{count}} node",
+    "showAllNodes_other": "Show all {{count}} nodes",
+    "showFewerNodes": "Show fewer",
+    "vcpuHelp": "vCPU capacity",
+    "vcpuHelpLine": "A node's logical CPUs (threads) = its vCPU capacity at 1:1",
     "nodeDetails": "{{node}} resources in detail",
-    "setupNudge": "{{left}} of {{total}} setup steps left.",
-    "setupContinue": "Continue",
+    "setupNeed": {
+      "pool": {
+        "what": "There is no storage pool for VM disks",
+        "why": "VMs need a pool before you can create them.",
+        "action": "Add a storage pool"
+      },
+      "network": {
+        "what": "There is no network for VMs",
+        "why": "VMs need a network to talk to other computers.",
+        "action": "Add a network"
+      },
+      "backup": {
+        "what": "There is no backup schedule",
+        "why": "Back up on a schedule so you can restore a VM after a broken disk or a mistaken delete.",
+        "action": "Create a backup schedule"
+      },
+      "notify": {
+        "what": "There is nowhere to send notifications",
+        "why": "Add one to also get alerts by email or webhook.",
+        "action": "Add a notification target"
+      }
+    },
+    "setupMore_one": "{{count}} more setup step",
+    "setupMore_other": "{{count}} more setup steps",
+    "setupLater": "Later",
     "more": "Dashboard menu",
-    "setupAgain": "Show the setup guide again",
-    "setupNudgeMore": "Other setup (networks, backups, notifications): {{left}} of {{total}} steps left."
+    "setupAgain": "Show the setup guide again"
   }
 }

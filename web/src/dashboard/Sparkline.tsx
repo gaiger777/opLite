@@ -1,15 +1,51 @@
 // 사용(실시간) 스파크라인(계획 80-5, 설계 §3·§7): SVG 경로 하나(uPlot 없이 — 첫 화면 묶음), 선 1.5px + 12% 면 + 끝점.
-// 색은 자원마다 하나(`--chart-cpu`·`--chart-mem`·`--chart-io`). 새 점은 움직이지 않고 끝점만 바뀐다. 올리면 그 시각·값.
+// 색은 자원마다 하나(`--chart-cpu`·`--chart-mem`·`--chart-io`·`--chart-net`). 새 점은 움직이지 않고 끝점만 바뀐다. 올리면 그
+// 시각·값. 모든 차트는 같은 높이의 옅은 바탕 칸 안에 그린다 — 값이 낮아 선이 바닥에 붙어도 칸마다 높이·위치가 같아 보이게(사용자
+// 피드백). 점이 칸 폭보다 훨씬 많으면(1시간 = 720점) 묶어 평균한다 — 막대처럼 들쭉날쭉한 톱니가 되지 않게.
 import { cn } from "cn";
 import { useState } from "react";
 
-export type Resource = "cpu" | "mem" | "io";
+export type Resource = "cpu" | "mem" | "io" | "net";
 
 const COLOR: Record<Resource, string> = {
   cpu: "var(--chart-cpu)",
   mem: "var(--chart-mem)",
   io: "var(--chart-io)",
+  net: "var(--chart-net)",
 };
+
+/** 그릴 점의 최대 수(가장 넓은 노드 카드 차트에도 점 하나가 몇 px) */
+export const MAX_POINTS = 60;
+
+/**
+ * 점을 `max`개 이하로 묶는다: 묶음마다 아는 값의 평균(모두 모르면 `null`)과 마지막 시각. 적으면 그대로다.
+ */
+export function bucketize(
+  values: readonly (number | null)[],
+  times: readonly number[] | undefined,
+  max = MAX_POINTS,
+): { values: (number | null)[]; times?: number[] } {
+  const n = values.length;
+  if (n <= max) return { values: [...values], times: times && [...times] };
+  const outV: (number | null)[] = [];
+  const outT: number[] = [];
+  for (let b = 0; b < max; b += 1) {
+    const from = Math.floor((b * n) / max);
+    const to = Math.floor(((b + 1) * n) / max);
+    let total = 0;
+    let known = 0;
+    for (let i = from; i < to; i += 1) {
+      const v = values[i];
+      if (v !== null && v !== undefined && Number.isFinite(v)) {
+        total += v;
+        known += 1;
+      }
+    }
+    outV.push(known > 0 ? total / known : null);
+    if (times) outT.push(times[to - 1]!);
+  }
+  return { values: outV, times: times && outT };
+}
 
 /** 그릴 경로(가로 0~100, 세로 0~`h`, 위가 큰 값). 모르는 점은 선을 끊는다. */
 export function sparkPath(
@@ -50,8 +86,8 @@ export function sparkPath(
  * 부하처럼 보이지 않게, 넘치면 넓힌다). `label`은 화면 읽기 이름("CPU 최근 6시간, 지금 41 %").
  */
 export function Sparkline({
-  values,
-  times,
+  values: raw,
+  times: rawTimes,
   resource,
   max,
   label,
@@ -70,6 +106,7 @@ export function Sparkline({
   className?: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const { values, times } = bucketize(raw, rawTimes);
   const known = values.filter((v): v is number => v !== null && Number.isFinite(v));
   const peak = known.length > 0 ? Math.max(...known) : 0;
   const top = max !== undefined ? Math.max(max, peak) : peak > 0 ? peak * 1.1 : 1;
@@ -95,7 +132,11 @@ export function Sparkline({
       role="img"
       aria-label={label}
       data-resource={resource}
-      className={cn("relative h-8 min-w-0", dim && "opacity-45", className)}
+      className={cn(
+        "relative h-6 min-w-0 rounded-[3px] bg-muted/60",
+        dim && "opacity-45",
+        className,
+      )}
       onPointerMove={(e) => {
         if (n === 0) return;
         const box = e.currentTarget.getBoundingClientRect();

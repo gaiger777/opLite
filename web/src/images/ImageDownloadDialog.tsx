@@ -143,7 +143,7 @@ export function ImageDownloadDialog({ entry, onClose }: { entry: CatalogEntry; o
       onClose={onClose}
       onSubmit={submit}
     >
-      <div className="-mx-1 flex max-h-[65svh] flex-col gap-4 overflow-y-auto px-1">
+      <div className="flex flex-col gap-4">
         {entry.min_size_bytes ? (
           <p className="text-sm">
             {t("images.imageSize", { size: formatBytes(entry.min_size_bytes) })}

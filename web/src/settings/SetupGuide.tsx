@@ -17,7 +17,8 @@ export interface GuideStep {
   allowed: boolean;
 }
 
-const ICONS: Record<SetupStep, typeof Check> = {
+/** 단계 아이콘(설정 화면 도우미·대시보드 한 줄) */
+export const SETUP_ICONS: Record<SetupStep, typeof Check> = {
   pool: HardDrive,
   network: Network,
   backup: Archive,
@@ -105,7 +106,7 @@ export function SetupGuide({ steps, onHide }: { steps: GuideStep[]; onHide(): vo
           {steps
             .filter((step) => !step.done)
             .map((step) => {
-              const Icon = ICONS[step.id];
+              const Icon = SETUP_ICONS[step.id];
               const name = t(`setupMode.steps.${step.id}`);
               return (
                 <li
