@@ -148,6 +148,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/alert-rules/-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 규칙(저장하지 않음)을 지금 값으로 평가한다. 대상마다 참·거짓·모름(`truth`), 맞은 조건(`matched`), 트리 모양의 잎 결과
+         *     (`tree` — 잎마다 값·문턱)를 돌려준다. 지속 시간(`for`)은 따지지 않고 `notes`에 적으며, 같은 spec으로 저장된 규칙의
+         *     경보가 이어지고 있으면 `active_ms`를 단다. 노드 자리 규칙은 온라인 노드마다 3초 안에 묻는다(답하지 않으면
+         *     `unreachable`, 옛 노드는 `unsupported`). 대상은 200개까지(`truncated`). 모두 읽을 수 있고(`alerts.read` 루트) 사용자마다
+         *     5초에 하나다(429 `preview_rate_limited`).
+         */
+        post: operations["preview_alert_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/alert-rules/attach-defaults": {
         parameters: {
             query?: never;
@@ -5774,6 +5797,11 @@ export interface components {
              * @description 마지막으로 알린 때
              */
             last_sent?: number;
+            /**
+             * @description 조건 트리(계획 82)에서 마지막으로 참이었을 때 맞은 조건(8개까지). 단일 조건 규칙은 비어 있어 쓰지 않는다(옛 노드도
+             *     모르는 칸을 버리고 읽는다).
+             */
+            matched?: components["schemas"]["Match"][];
             /** Format: uuid */
             rule: string;
             /**
@@ -5961,6 +5989,26 @@ export interface components {
          * @enum {string}
          */
         AlertOp: "gt" | "lt";
+        /** @description `POST /alert-rules/-preview`의 몸 */
+        AlertPreviewRequest: {
+            /** @description 평가할 규칙(저장하지 않는다) */
+            spec: components["schemas"]["AlertRuleSpec"];
+        };
+        /** @description `POST /alert-rules/-preview`의 응답 */
+        AlertPreviewResponse: {
+            /** @description 평가하는 자리(`node`·`leader`) */
+            evaluator: string;
+            /** @description 사람에게 보일 덧말("지속 시간은 따지지 않았습니다" 따위, 영어) */
+            notes: string[];
+            /** @description 참 먼저, 모름, 거짓 순(같으면 대상 이름 순) */
+            subjects: components["schemas"]["PreviewSubject"][];
+            /** @description 대상이 200개를 넘어 잘렸다. */
+            truncated: boolean;
+            /** @description 답하지 않은 노드(그 노드의 대상은 빠진다) */
+            unreachable: string[];
+            /** @description 미리 평가를 모르는 옛 노드 */
+            unsupported: string[];
+        };
         /** @description 경보 규칙 하나 */
         AlertRuleSpec: {
             condition: components["schemas"]["AlertCondition"];
@@ -6000,6 +6048,10 @@ export interface components {
         /** @description 리더가 평가하는 규칙(`NodeOffline`·`BackupJobFailed`)의 활성 경보만 둔다. 노드 경보는 각 노드 파일에 있다. */
         AlertRuleStatus: {
             active?: components["schemas"]["ActiveAlert"][];
+            /** @description 평가하는 자리(`node`·`leader`, 계획 82). API 응답에만 채우고 저장하지 않는다. */
+            evaluator?: string;
+            /** @description 조건을 식 언어 한 줄로(`node.cpu > 90 for 5m and …`, 계획 82). API 응답에만 채우고 저장하지 않는다. */
+            expression?: string;
             /**
              * @description `BackupJobFailed`: 백업 작업(id)마다 이미 알린 마지막 실패 실행의 끝난 시각(ms). 리더가 바뀌어도 같은 실행을 다시
              *     알리지 않는다.
@@ -6036,6 +6088,8 @@ export interface components {
             condition: string;
             /** Format: int64 */
             last_sent?: number;
+            /** @description 조건 트리(계획 82)에서 맞은 조건(웹 경보 목록이 행 아래 작은 글로 보인다) */
+            matched?: components["schemas"]["Match"][];
             /** Format: uuid */
             rule: string;
             rule_name: string;
@@ -6065,6 +6119,11 @@ export interface components {
         };
         /** @description 경보 상태(계획 79) */
         AlertsStatus: {
+            /**
+             * @description 리더가 깐 기본 규칙 이름(계획 82 — 뒤 판이 더한 기본 규칙만 한 번 더 깐다). 비었는데 `defaults_installed`면 계획 79의
+             *     규칙을 깐 것으로 읽는다. 옛 노드는 이 칸을 풀지 못하므로(모르는 칸 거절) 모든 노드가 `rule-builder`를 알 때만 쓴다.
+             */
+            defaults?: string[];
             /** @description 리더가 기본 안전 규칙(`default-*`)을 깔았다. 한 번만 깔므로 지운 규칙은 다시 생기지 않는다. */
             defaults_installed?: boolean;
         };
@@ -11072,6 +11131,10 @@ export interface components {
                 /** @description 리더가 평가하는 규칙(`NodeOffline`·`BackupJobFailed`)의 활성 경보만 둔다. 노드 경보는 각 노드 파일에 있다. */
                 status: {
                     active?: components["schemas"]["ActiveAlert"][];
+                    /** @description 평가하는 자리(`node`·`leader`, 계획 82). API 응답에만 채우고 저장하지 않는다. */
+                    evaluator?: string;
+                    /** @description 조건을 식 언어 한 줄로(`node.cpu > 90 for 5m and …`, 계획 82). API 응답에만 채우고 저장하지 않는다. */
+                    expression?: string;
                     /**
                      * @description `BackupJobFailed`: 백업 작업(id)마다 이미 알린 마지막 실패 실행의 끝난 시각(ms). 리더가 바뀌어도 같은 실행을 다시
                      *     알리지 않는다.
@@ -13329,6 +13392,15 @@ export interface components {
             metadata: components["schemas"]["ManifestMetadata"];
             spec: components["schemas"]["VolumeSpec"];
         };
+        /** @description 맞은(참인) 조건 하나 — 알림 본문 `Matched:`·webhook `matched` */
+        Match: {
+            /** @description 트리 안 경로(`condition.of[0]`) */
+            path: string;
+            /** @description 사람이 읽는 한 줄(120바이트까지, 예: `cpu 93.4 > 90 (for 6m 10s)`) */
+            text: string;
+            /** Format: double */
+            value?: number;
+        };
         /**
          * @description 멤버의 건강(SB `Service_Monitor`)
          * @enum {string}
@@ -15260,6 +15332,20 @@ export interface components {
         };
         /** @enum {string} */
         PrepareStage: "shutdown" | "stop" | "backup" | "replicate" | "done";
+        /** @description 대상 하나의 지금 평가 */
+        PreviewSubject: {
+            /**
+             * Format: int64
+             * @description 저장된 같은 규칙의 경보가 이 대상에서 이어진 시간(ms) — "참인 채 3분 10초"
+             */
+            active_ms?: number;
+            /** @description 맞은(참인) 조건 */
+            matched?: components["schemas"]["Match"][];
+            subject: components["schemas"]["AlertSubject"];
+            /** @description 트리와 같은 모양의 잎마다 결과(카드마다 점) */
+            tree: components["schemas"]["TermResult"];
+            truth: components["schemas"]["Truth"];
+        };
         /** @description 바뀌기 전 기준 */
         PreviousBaseline: {
             flags?: {
@@ -16113,6 +16199,10 @@ export interface components {
             /** @description 리더가 평가하는 규칙(`NodeOffline`·`BackupJobFailed`)의 활성 경보만 둔다. 노드 경보는 각 노드 파일에 있다. */
             status: {
                 active?: components["schemas"]["ActiveAlert"][];
+                /** @description 평가하는 자리(`node`·`leader`, 계획 82). API 응답에만 채우고 저장하지 않는다. */
+                evaluator?: string;
+                /** @description 조건을 식 언어 한 줄로(`node.cpu > 90 for 5m and …`, 계획 82). API 응답에만 채우고 저장하지 않는다. */
+                expression?: string;
                 /**
                  * @description `BackupJobFailed`: 백업 작업(id)마다 이미 알린 마지막 실패 실행의 끝난 시각(ms). 리더가 바뀌어도 같은 실행을 다시
                  *     알리지 않는다.
@@ -19999,6 +20089,16 @@ export interface components {
          * @enum {string}
          */
         TermOn: "self" | "host";
+        /** @description 트리와 같은 모양의 평가 결과(미리 평가 화면이 카드마다 점을 단다) */
+        TermResult: {
+            /** @description 묶음의 항마다(잎이면 비어 있음) */
+            of?: components["schemas"]["TermResult"][];
+            /** Format: double */
+            threshold?: number;
+            truth: components["schemas"]["Truth"];
+            /** Format: double */
+            value?: number;
+        };
         /** @description `POST /dr-plans/{key}/actions/test` 본문(없어도 된다) */
         TestRequest: {
             /** @description 복구 지점이 없는 VM을 모두 `skipped`로 두고 진행(옛 칸 — `skip_vms`를 쓴다) */
@@ -20208,6 +20308,11 @@ export interface components {
             secret: string;
             uri: string;
         };
+        /**
+         * @description 3값 논리(Kleene)의 값
+         * @enum {string}
+         */
+        Truth: "true" | "false" | "unknown";
         /** @enum {string} */
         TsigAlgorithm: "hmac-sha256" | "hmac-sha512";
         /** @description 2단계 인증 정책(`SettingsSpec.two_factor`) */
@@ -22540,6 +22645,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_AlertRuleSpec_AlertRuleStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_alert_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertPreviewResponse"];
                 };
             };
             "4XX": {

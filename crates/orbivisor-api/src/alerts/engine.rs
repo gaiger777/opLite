@@ -20,6 +20,7 @@ use orbivisor_cluster::types::NodeId;
 use orbivisor_cluster::watch::{Watch, WatchError, WatchEvent};
 use orbivisor_cluster::{Cluster, Typed};
 use orbivisor_types::alert::sdn::{SdnFinding, SdnInputs, SdnObservations};
+use orbivisor_types::alert::tree::Match;
 use orbivisor_types::alert::{
     ActiveAlert, AlertCondition, AlertRule, AlertRuleSpec, AlertRuleStatus, AlertState,
     AlertSubject, Evaluator, Notice, NotificationState, Observation, RESOLVE_AFTER_MS, SubjectKind,
@@ -50,6 +51,7 @@ use uuid::Uuid;
 
 use super::book::{AlertBook, EVENT_KEEP_MS, MAX_ACTIVE, NodeAlertState};
 use super::send::{Notification, Sender, SenderConfig};
+use super::trees::{self, LeaderWorld, NodeWorld, Timers};
 use crate::state::AppState;
 
 /// 리비전만 바뀌었을 때 상태 파일을 다시 쓰는 간격(다시 시작하면 그 뒤부터 이어 본다)
@@ -115,6 +117,8 @@ async fn run(state: Arc<AppState>, config: AlertEngineConfig, mut stop: oneshot:
         let _ = stop.await;
         return;
     };
+    // 다른 노드의 지금 평가(`ReadAlerts`의 `preview`)를 이 노드의 상태로 답한다.
+    book.attach(Arc::downgrade(&state));
     let sender = Sender::spawn(
         state.cluster.clone(),
         book.clone(),
@@ -134,6 +138,10 @@ async fn run(state: Arc<AppState>, config: AlertEngineConfig, mut stop: oneshot:
         last_observed: None,
         events_sent: HashMap::new(),
         defaults_done: !config.install_defaults,
+        node_timers: Timers::new(),
+        leader_timers: Timers::new(),
+        tick_node: None,
+        tick_vms: HashMap::new(),
     };
     let mut watch = engine.subscribe(true);
     let mut interval = tokio::time::interval(config.tick);
@@ -186,6 +194,12 @@ struct Engine {
     events_sent: HashMap<(Uuid, Uuid, Option<String>), i64>,
     /// 기본 안전 규칙을 깔았거나 이미 깔린 것을 봤다(그 뒤로는 설정을 읽지 않는다).
     defaults_done: bool,
+    /// 조건 트리(계획 82)의 잎 타이머 — 노드 자리·리더 자리(메모리에만, 경보 키마다)
+    node_timers: Timers,
+    leader_timers: Timers,
+    /// 이 tick에 읽은 표본(단일 조건 규칙과 트리가 같은 점을 보게 — 읽으면 커서가 나아간다)
+    tick_node: Option<Option<NodeSample>>,
+    tick_vms: HashMap<Uuid, Option<VmSample>>,
 }
 
 /// 새 관찰 `now`에 같은 임기의 앞 관찰 `prev`가 알던 게이트웨이 주인 가운데 `now`에 없는 것을 더한다(리뷰 2 m5: A → 주인
@@ -238,7 +252,7 @@ struct LinkWorld {
 }
 
 /// SDN 조건의 Raft 입력(한 tick에 한 번 읽음)
-struct SdnWorld {
+pub(super) struct SdnWorld {
     sdn: Option<orbivisor_types::sdn::Sdn>,
     networks: Vec<orbivisor_types::network::Network>,
     routers: Vec<orbivisor_types::router::Router>,
@@ -247,7 +261,7 @@ struct SdnWorld {
 }
 
 impl SdnWorld {
-    fn inputs<'a>(
+    pub(super) fn inputs<'a>(
         &'a self,
         nodes: &'a [Node],
         observed: Option<&'a SdnObservations>,
@@ -340,7 +354,7 @@ impl Engine {
             return;
         }
         let Some(me) = self.me() else { return };
-        let op = op_name(&task.spec.op);
+        let op = trees::op_name(&task.spec.op);
         let vm = self
             .cluster()
             .get::<VmSpec>(task.spec.target)
@@ -426,18 +440,29 @@ impl Engine {
     async fn node_rules(&mut self, now: i64, rules: &[AlertRule], nodes: &[Node]) {
         let old = self.book.snapshot();
         let mut observed: Vec<(&AlertRule, AlertSubject, Option<Observation>)> = Vec::new();
+        let mut matched: HashMap<String, Vec<Match>> = HashMap::new();
         let mut partial = false;
+        self.tick_node = None;
+        self.tick_vms.clear();
         if let Some(me) = nodes
             .iter()
             .find(|n| n.id == self.state.node && !n.spec.witness)
         {
             partial = !self.observe(rules, me, nodes, &mut observed);
+            partial |= !self.observe_trees(rules, me, nodes, now, &mut observed, &mut matched);
         }
         let Stepped {
             active,
             out,
             overflow,
-        } = step_node_alerts(observed, &old.active, partial, now, self.resolve_after_ms);
+        } = step_node_alerts(
+            observed,
+            &matched,
+            &old.active,
+            partial,
+            now,
+            self.resolve_after_ms,
+        );
         let mut events = old.events.clone();
         events.retain(|_, at| now - *at < EVENT_KEEP_MS);
         let new = NodeAlertState {
@@ -473,6 +498,7 @@ impl Engine {
         let here = |r: &AlertRule| {
             r.spec.condition.evaluator() == Evaluator::Node
                 && !r.spec.condition.is_event()
+                && !r.spec.condition.is_tree()
                 && r.spec.applies_to_node(&me.name)
         };
         let rules: Vec<&AlertRule> = rules.iter().filter(|r| here(r)).collect();
@@ -482,7 +508,7 @@ impl Engine {
         let kinds = |f: fn(&AlertCondition) -> bool| rules.iter().any(|r| f(&r.spec.condition));
         // 노드 지표(유지 보수 중에는 보지 않고, 활성 경보는 알림 없이 뺀다)
         if kinds(|c| matches!(c, AlertCondition::NodeMetric { .. })) && !me.spec.maintenance {
-            let sample = self.latest_node();
+            let sample = self.node_sample();
             let subject = AlertSubject {
                 kind: SubjectKind::Node,
                 id: me.id,
@@ -532,7 +558,7 @@ impl Engine {
                 // 도는 VM만 지표를 본다(멈춘 VM의 지표 경보는 알림 없이 뺀다).
                 let running = vm.status.phase == VmPhase::Running;
                 let sample = (want_samples && running)
-                    .then(|| self.latest_vm(vm.id))
+                    .then(|| self.vm_sample(vm.id))
                     .flatten();
                 for r in vm_rules.iter().filter(|r| r.spec.applies_to_vm(&vm.name)) {
                     match r.spec.condition {
@@ -617,7 +643,7 @@ impl Engine {
         }
         // 인증서 만료(계획 73 §11.6): 이 노드 공개 리스너가 낼 수 있는 인증서와 내부 노드 인증서 가운데 가장 먼저 끝나는 것.
         // 값은 남은 날이다. 읽을 인증서가 없으면(시험·위트니스) 값을 모른다.
-        let soonest = crate::acme::soonest_expiry(&self.state.acme);
+        let left = cert_days(&self.state);
         for r in &rules {
             if let AlertCondition::CertificateExpiring { days } = r.spec.condition {
                 let subject = AlertSubject {
@@ -627,14 +653,136 @@ impl Engine {
                     node: Some(me.name.clone()),
                     port: None,
                 };
-                let seen = soonest.map(|not_after| {
-                    let left = (not_after - crate::backups::now() as i64) as f64 / 86_400.0;
+                let seen = left.map(|left| {
                     Observation::new(left < f64::from(days), Some(left.max(0.0).floor()))
                 });
                 out.push((r, subject, seen));
             }
         }
         complete
+    }
+
+    /// 이 노드가 평가하는 조건 트리(계획 82)의 (규칙, 대상, 본 것)과 맞은 조건(경보 키 → 참일 때의 `matched`). 입력 목록을
+    /// 읽지 못해 다 보지 못했으면 false다(그 tick에는 트리 경보를 그대로 둔다).
+    fn observe_trees<'r>(
+        &mut self,
+        rules: &'r [AlertRule],
+        me: &Node,
+        nodes: &[Node],
+        now: i64,
+        out: &mut Vec<(&'r AlertRule, AlertSubject, Option<Observation>)>,
+        matched: &mut HashMap<String, Vec<Match>>,
+    ) -> bool {
+        let trees: Vec<&AlertRule> = rules
+            .iter()
+            .filter(|r| {
+                r.spec.condition.is_tree() && r.spec.condition.evaluator() == Evaluator::Node
+            })
+            .collect();
+        if trees.is_empty() {
+            self.node_timers.clear();
+            return true;
+        }
+        let Some(world) = self.node_world(&trees, me, nodes, now) else {
+            return false;
+        };
+        let mut seen = HashSet::new();
+        for r in trees {
+            for (subject, v) in world.verdicts(r.id, &r.spec, &mut self.node_timers, now) {
+                let key = subject.key(r.id);
+                if !v.matched.is_empty() {
+                    matched.insert(key.clone(), v.matched.clone());
+                }
+                seen.insert(key);
+                out.push((r, subject, v.observation()));
+            }
+        }
+        // 사라진 대상·규칙의 타이머는 잊는다.
+        self.node_timers.retain(|k, _| seen.contains(k));
+        true
+    }
+
+    /// 노드 자리 트리의 입력: 트리들의 잎이 쓰는 것만 읽는다. 목록을 읽지 못하면 None
+    fn node_world(
+        &mut self,
+        trees: &[&AlertRule],
+        me: &Node,
+        nodes: &[Node],
+        now: i64,
+    ) -> Option<NodeWorld> {
+        let any = |f: fn(&AlertCondition) -> bool| {
+            trees.iter().any(|r| trees::has_leaf(&r.spec.condition, f))
+        };
+        let kind = |k: SubjectKind| trees.iter().any(|r| r.spec.condition.subject_kind() == k);
+        let mut w = NodeWorld {
+            me: Some(me.clone()),
+            nodes: nodes.to_vec(),
+            ..NodeWorld::default()
+        };
+        if any(|c| matches!(c, AlertCondition::NodeMetric { .. })) {
+            w.sample = self.node_sample();
+        }
+        if kind(SubjectKind::Vm) {
+            w.vms = self
+                .cluster()
+                .list::<VmSpec>()
+                .ok()?
+                .1
+                .into_iter()
+                .filter(|v| v.status.node.or(v.spec.node) == Some(me.id))
+                .collect();
+            if any(|c| matches!(c, AlertCondition::VmMetric { .. })) {
+                let running: Vec<Uuid> = w
+                    .vms
+                    .iter()
+                    .filter(|v| v.status.phase == VmPhase::Running)
+                    .map(|v| v.id)
+                    .collect();
+                for id in running {
+                    if let Some(s) = self.vm_sample(id) {
+                        w.vm_samples.insert(id, s);
+                    }
+                }
+            }
+        }
+        if kind(SubjectKind::Pool) {
+            w.pools = self.cluster().list::<StoragePoolSpec>().ok()?.1;
+        }
+        if any(|c| matches!(c, AlertCondition::CertificateExpiring { .. })) {
+            w.cert_days = cert_days(&self.state);
+        }
+        if any(|c| {
+            matches!(
+                c,
+                AlertCondition::TaskFailed { .. } | AlertCondition::HaRecovery
+            )
+        }) {
+            w.tasks = NodeWorld::recent_tasks(self.cluster(), me.id, now)?;
+        }
+        if any(|c| matches!(c, AlertCondition::NodeLinkDown { .. })) {
+            w.networks = self.cluster().list::<NetworkSpec>().ok()?.1;
+        }
+        Some(w)
+    }
+
+    /// 이 tick의 노드 표본(처음 부를 때 읽는다)
+    fn node_sample(&mut self) -> Option<NodeSample> {
+        if let Some(s) = &self.tick_node {
+            return s.clone();
+        }
+        let s = self.latest_node();
+        self.tick_node = Some(s.clone());
+        s
+    }
+
+    /// 이 tick의 VM 표본(VM마다 처음 부를 때 읽는다)
+    fn vm_sample(&mut self, vm: Uuid) -> Option<VmSample> {
+        if let Some(s) = self.tick_vms.get(&vm) {
+            return s.clone();
+        }
+        let s = self.latest_vm(vm);
+        self.tick_vms.insert(vm, s.clone());
+        s
     }
 
     /// 이 노드의 지난 tick 뒤 새 점 가운데 마지막 것
@@ -672,6 +820,7 @@ impl Engine {
             self.leader_ready = false;
             self.last_observed = None;
             self.events_sent.clear();
+            self.leader_timers.clear();
             return;
         }
         // 새 리더는 앞 리더가 쓴 상태를 아직 적용하지 않았을 수 있으므로 장벽 뒤에 다음 tick부터 본다.
@@ -691,9 +840,10 @@ impl Engine {
         // SDN 조건(계획 67 §11)의 입력은 그런 규칙이 있을 때만 한 번 읽는다.
         let sdn = all
             .iter()
-            .any(|r| r.spec.condition.is_sdn())
+            .any(|r| trees::has_leaf(&r.spec.condition, AlertCondition::is_sdn))
             .then(|| self.sdn_world())
             .flatten();
+        let mut timed = HashSet::new();
         let observed = self.observed();
         // 링크 조건(계획 75)의 영향 문구에 쓰는 네트워크·VM: 장애가 있을 때만 이 tick에 한 번 읽는다.
         let mut link_world: Option<LinkWorld> = None;
@@ -705,47 +855,59 @@ impl Engine {
                 AlertCondition::NodeOffline => self.node_offline(now, &rule, nodes),
                 // 합류(계획 79): 합류를 받은 API가 남긴 라벨로 본다.
                 AlertCondition::NodeJoined => {
-                    let f = joined_findings(&rule, nodes, now);
+                    let f = joined_findings(&rule.spec, nodes, now);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
                 AlertCondition::BackupJobFailed => self.backup_failed(now, &rule),
                 // 백업 저장소(계획 68 §10.5·§6): 목록을 읽지 못하면 그대로 둔다.
-                AlertCondition::BackupVerifyFailed => match self.verify_findings() {
+                AlertCondition::BackupVerifyFailed => match verify_findings(self.cluster()) {
                     Some(f) => self.subject_rule(now, &rule, f, "The backup was deleted."),
                     None => continue,
                 },
                 // 의심 백업(계획 78 §5.2): 목록을 읽지 못하면 그대로 둔다.
-                AlertCondition::BackupSuspicious => match self.suspicion_findings() {
+                AlertCondition::BackupSuspicious => match suspicion_findings(self.cluster()) {
                     Some(f) => self.subject_rule(now, &rule, f, "The backup was deleted."),
                     None => continue,
                 },
-                AlertCondition::BackupStoreUnavailable => match self.store_findings(nodes) {
-                    Some(f) => self.subject_rule(now, &rule, f, "The backup store was deleted."),
-                    None => continue,
-                },
+                AlertCondition::BackupStoreUnavailable => {
+                    match store_findings(self.cluster(), nodes) {
+                        Some(f) => {
+                            self.subject_rule(now, &rule, f, "The backup store was deleted.")
+                        }
+                        None => continue,
+                    }
+                }
                 // ACME 주문이 이어 실패함(계획 73 §11.2): 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::CertificateRenewFailed { failures } => {
-                    match self.renew_findings(failures) {
+                    match renew_findings(self.cluster(), failures) {
                         Some(f) => self.subject_rule(now, &rule, f, "The certificate was deleted."),
                         None => continue,
                     }
                 }
                 // 적용 묶음 드리프트(계획 73 §12.5 — 리더 DriftChecker가 status에 쓴 것): 목록을 읽지 못하면 그대로 둔다.
-                AlertCondition::ApplySetDrift => match self.drift_findings() {
+                AlertCondition::ApplySetDrift => match drift_findings(self.cluster()) {
                     Some(f) => self.subject_rule(now, &rule, f, "The apply set was deleted."),
                     None => continue,
                 },
                 // 복구 계획의 RPO(계획 76 §3.4 — 리더가 1분마다 센 `status.protection`): 목록을 읽지 못하면 그대로 둔다.
-                AlertCondition::DrRpoExceeded { .. } => match self.rpo_findings(&rule) {
-                    Some(f) => self.subject_rule(now, &rule, f, "The recovery plan was deleted."),
-                    None => continue,
-                },
+                AlertCondition::DrRpoExceeded { .. } => {
+                    match rpo_findings(self.cluster(), &rule.spec.condition) {
+                        Some(f) => {
+                            self.subject_rule(now, &rule, f, "The recovery plan was deleted.")
+                        }
+                        None => continue,
+                    }
+                }
                 AlertCondition::DrRunFailed { .. } => self.dr_run_failed(now, &rule),
                 // 재해 뒤 돌아온 운영 쪽(리뷰 1): 계획의 `source_fence_pending`과 원격 상태(리더 RemotePoller)
-                AlertCondition::DrSourceReturned { .. } => match self.source_returned(&rule) {
-                    Some(f) => self.subject_rule(now, &rule, f, "The recovery plan was deleted."),
-                    None => continue,
-                },
+                AlertCondition::DrSourceReturned { .. } => {
+                    match source_returned(self.cluster(), &rule.spec.condition) {
+                        Some(f) => {
+                            self.subject_rule(now, &rule, f, "The recovery plan was deleted.")
+                        }
+                        None => continue,
+                    }
+                }
                 // 링크 조건(계획 75 §3.4): 노드 상태의 포트·본딩. 영향을 읽지 못하면 그대로 둔다.
                 ref c if c.is_link() => match self.link_findings(&rule, nodes, &mut link_world) {
                     Some((f, quiet)) => {
@@ -759,6 +921,25 @@ impl Engine {
                     }
                     None => continue,
                 },
+                // 조건 트리(계획 82): 잎마다 위 판정을 대상별로 모아 평가한다. 목록을 읽지 못하면 그대로 둔다.
+                ref c if c.is_tree() => {
+                    match self.leader_tree(now, &rule, nodes, sdn.as_ref(), observed.as_ref()) {
+                        Some((status, out, keys)) => {
+                            timed.extend(keys);
+                            (status, out)
+                        }
+                        None => {
+                            timed.extend(
+                                self.leader_timers
+                                    .keys()
+                                    .filter(|k| k.starts_with(&rule.id.to_string()))
+                                    .cloned()
+                                    .collect::<Vec<_>>(),
+                            );
+                            continue;
+                        }
+                    }
+                }
                 ref c if c.is_sdn() => {
                     // 입력을 읽지 못했으면 그대로 둔다(빈 입력으로 보면 경보를 알림 없이 뺀다).
                     let Some(world) = &sdn else { continue };
@@ -786,33 +967,73 @@ impl Engine {
                 }
             }
         }
+        // 사라진 대상·규칙의 잎 타이머는 잊는다.
+        self.leader_timers.retain(|k, _| timed.contains(k));
         if let Some(o) = observed {
             self.last_observed = Some(merge_hosting(self.last_observed.as_ref(), o));
         }
     }
 
-    /// 기본 안전 규칙(계획 79 §2)을 한 번 깐다: 모든 노드가 `alert-safety`를 알고 설정 표지
-    /// (`status.alerts.defaults_installed`)가 없을 때 같은 이름이 없는 규칙만 만들고 표지를 쓴다. 표지가 있으면 깔지 않으므로
-    /// 지운 규칙은 다시 생기지 않는다. 쓰기가 실패하면 다음 tick에 다시 한다(이미 만든 것은 이름으로 건너뛴다).
+    /// 리더 자리 조건 트리 하나(계획 82 §3.3): 대상마다 평가해 [`advance`]로 진행한다. 세 번째 값은 이 tick에 잰 타이머의
+    /// 경보 키다. 잎의 목록을 읽지 못하면 None이다.
+    fn leader_tree(
+        &mut self,
+        now: i64,
+        rule: &AlertRule,
+        nodes: &[Node],
+        sdn: Option<&SdnWorld>,
+        observed: Option<&SdnObservations>,
+    ) -> Option<(AlertRuleStatus, Vec<Pending>, Vec<String>)> {
+        let verdicts = if rule.spec.enabled {
+            let world = LeaderWorld {
+                cluster: &self.state.cluster,
+                nodes,
+                sdn: sdn.map(|w| w.inputs(nodes, observed, self.last_observed.as_ref(), now)),
+            };
+            trees::leader_verdicts(&world, rule.id, &rule.spec, &mut self.leader_timers, now)?
+        } else {
+            Vec::new()
+        };
+        let keys = verdicts.iter().map(|(s, _)| s.key(rule.id)).collect();
+        let (status, out) = tree_rule(now, rule, verdicts, self.resolve_after_ms);
+        Some((status, out, keys))
+    }
+
+    /// 기본 안전 규칙(계획 79 §2)을 한 번 깐다: 모든 노드가 `alert-safety`를 알면 설정 표지(`status.alerts`)에 아직 깐
+    /// 것으로 적히지 않은 기본 규칙만 만들고(같은 이름이 있으면 건너뜀) 표지를 쓴다. 표지에 적힌 이름은 다시 깔지 않으므로 지운
+    /// 규칙은 다시 생기지 않는다. 계획 82부터 표지는 깐 이름 목록(`defaults`)이라 뒤 판이 더한 기본 규칙만 한 번 더 깔린다 —
+    /// 목록은 모든 노드가 `rule-builder`를 알 때만 쓴다(옛 노드는 그 칸을 풀지 못함). 목록이 비었는데 `defaults_installed`면
+    /// 계획 79의 규칙을 깐 것으로 읽는다. 쓰기가 실패하면 다음 tick에 다시 한다(이미 만든 것은 이름으로 건너뛴다).
     async fn install_defaults(&mut self, nodes: &[Node]) {
-        use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
-        if !orbivisor_types::node::all_have(nodes, orbivisor_types::node::ALERT_SAFETY) {
+        use orbivisor_types::alert::{
+            DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
+        };
+        use orbivisor_types::node::{ALERT_SAFETY, RULE_BUILDER, all_have};
+        if !all_have(nodes, ALERT_SAFETY) {
             return;
         }
         let Ok(settings) = crate::settings::current(self.cluster()) else {
             return;
         };
-        if settings
-            .status
-            .alerts
-            .as_ref()
-            .is_some_and(|a| a.defaults_installed)
-        {
+        let listed = all_have(nodes, RULE_BUILDER);
+        let mark = settings.status.alerts.clone().unwrap_or_default();
+        // 섞인 판: 계획 79 그대로 — 표지가 있으면 그만이고(뒤 판의 규칙은 모든 노드가 알 때 깐다), 없으면 계획 79의 규칙만 깐다.
+        if !listed && mark.defaults_installed {
+            return;
+        }
+        let installed = installed_defaults(&mark);
+        let wanted: Vec<_> = default_safety_rules()
+            .into_iter()
+            .filter(|(name, _)| !installed.iter().any(|n| n == name))
+            .filter(|(name, _)| listed || PLAN79_DEFAULT_RULES.contains(name))
+            .collect();
+        // 깔 것이 없고 표지가 이미 이름 목록이면 끝. 계획 79의 표지만 있으면 이름 목록으로 옮겨 적는다.
+        if wanted.is_empty() && !mark.defaults.is_empty() {
             self.defaults_done = true;
             return;
         }
         let mut created = Vec::new();
-        for (name, spec) in default_safety_rules() {
+        for (name, spec) in wanted {
             match self.cluster().get_by_name::<AlertRuleSpec>(name) {
                 Ok(Some(_)) => continue,
                 Ok(None) => {}
@@ -833,12 +1054,22 @@ impl Engine {
             }
         }
         let marked = crate::settings::write_status(self.cluster(), |s| {
-            s.alerts.get_or_insert_default().defaults_installed = true;
+            let a = s.alerts.get_or_insert_default();
+            a.defaults_installed = true;
+            if listed {
+                let mut names = installed_defaults(a);
+                for (name, _) in default_safety_rules() {
+                    if !names.iter().any(|n| n == name) {
+                        names.push(name.to_string());
+                    }
+                }
+                a.defaults = names;
+            }
         })
         .await;
         match marked {
             Ok(_) => {
-                self.defaults_done = true;
+                self.defaults_done = listed;
                 tracing::info!(
                     created = created.len(),
                     "installed the default alert rules (shown on screen until a notification target is attached)"
@@ -864,14 +1095,7 @@ impl Engine {
 
     /// SDN 조건의 Raft 입력. 하나라도 읽지 못하면 None이다.
     fn sdn_world(&self) -> Option<SdnWorld> {
-        let c = self.cluster();
-        Some(SdnWorld {
-            sdn: c.get_by_name::<SdnSpec>(SDN_NAME).ok()?,
-            networks: c.list::<NetworkSpec>().ok()?.1,
-            routers: c.list::<RouterSpec>().ok()?.1,
-            load_balancers: c.list::<LoadBalancerSpec>().ok()?.1,
-            vms: c.list::<VmSpec>().ok()?.1,
-        })
+        read_sdn_world(self.cluster())
     }
 
     /// 링크 규칙 하나(계획 75 §3.4)의 대상: 노드의 끊긴 포트(`node_link_down`)·저하된 본딩(`bond_degraded`)마다 하나 —
@@ -1143,193 +1367,6 @@ impl Engine {
         (status, out)
     }
 
-    /// 검증이 실패한 백업(`status.verify.state == failed`)마다 참. 저장소 백업만 본다.
-    fn verify_findings(&self) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
-        let (_, backups) = self.cluster().list::<BackupSpec>().ok()?;
-        Some(
-            backups
-                .iter()
-                .filter(|b| b.status.verify.is_some())
-                .map(|b| {
-                    let v = b.status.verify.as_ref().expect("filtered");
-                    let failed = v.state == VerifyState::Failed;
-                    let detail = failed.then(|| {
-                        let mut d = format!(
-                            "Backup {} failed verification ({} bad chunks)",
-                            b.name, v.bad_chunks
-                        );
-                        if let Some(e) = &v.error {
-                            d.push_str(&format!(": {e}"));
-                        }
-                        d
-                    });
-                    let subject = AlertSubject {
-                        kind: SubjectKind::Backup,
-                        id: b.id,
-                        name: b.name.clone(),
-                        node: None,
-                        port: None,
-                    };
-                    (subject, failed, detail)
-                })
-                .collect(),
-        )
-    }
-
-    /// 의심 판정이 있는 백업마다: 오탐으로 표시하지 않았으면 참(까닭을 자세히). 표시하면 풀린다.
-    fn suspicion_findings(&self) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
-        let (_, backups) = self.cluster().list::<BackupSpec>().ok()?;
-        Some(
-            backups
-                .iter()
-                .filter_map(|b| {
-                    let s = b.status.suspicion.as_ref()?;
-                    let holds = s.dismissed_at.is_none();
-                    let detail = holds.then(|| {
-                        format!(
-                            "Backup {} of VM {} looks like ransomware: {}",
-                            b.name, b.spec.vm_name, s.reason
-                        )
-                    });
-                    let subject = AlertSubject {
-                        kind: SubjectKind::Backup,
-                        id: b.id,
-                        name: b.name.clone(),
-                        node: None,
-                        port: None,
-                    };
-                    Some((subject, holds, detail))
-                })
-                .collect(),
-        )
-    }
-
-    /// 인증서마다: 이어진 주문 실패가 `failures`번 이상이면 참(마지막 오류를 자세히)
-    /// 묶음마다: 드리프트 검사가 선언과 다른 객체를 하나라도 찾았으면 참(값은 그 수)
-    fn drift_findings(&self) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
-        let (_, sets) = self
-            .cluster()
-            .list::<orbivisor_types::apply_set::ApplySetSpec>()
-            .ok()?;
-        Some(
-            sets.iter()
-                .map(|s| {
-                    let n = s.status.drift.as_ref().map_or(0, |d| d.items.len());
-                    let subject = AlertSubject {
-                        kind: SubjectKind::ApplySet,
-                        id: s.id,
-                        name: s.name.clone(),
-                        node: None,
-                        port: None,
-                    };
-                    let detail = (n > 0).then(|| {
-                        format!(
-                            "Apply set {} drifted: {n} object(s) differ from the declaration",
-                            s.name
-                        )
-                    });
-                    (subject, n > 0, detail)
-                })
-                .collect(),
-        )
-    }
-
-    fn renew_findings(&self, failures: u32) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
-        let (_, certs) = self
-            .cluster()
-            .list::<orbivisor_types::acme::CertificateSpec>()
-            .ok()?;
-        Some(
-            certs
-                .iter()
-                .map(|c| {
-                    let failing = c.status.failures >= failures;
-                    let subject = AlertSubject {
-                        kind: SubjectKind::Certificate,
-                        id: c.id,
-                        name: c.name.clone(),
-                        node: None,
-                        port: None,
-                    };
-                    // 노드마다 인증서는 노드마다 센다(요약 `failures`는 가장 많이 실패한 노드) — 그 노드들을 적는다.
-                    let detail = failing.then(|| {
-                        let nodes: Vec<String> = c
-                            .status
-                            .node_failures
-                            .values()
-                            .filter(|f| f.failures >= failures)
-                            .map(|f| {
-                                format!(
-                                    "- {} in a row: {}",
-                                    f.failures,
-                                    f.error.as_deref().unwrap_or("unknown error")
-                                )
-                            })
-                            .collect();
-                        if nodes.is_empty() {
-                            format!(
-                                "Certificate {} failed {} ACME orders in a row: {}",
-                                c.name,
-                                c.status.failures,
-                                c.status.error.as_deref().unwrap_or("unknown error")
-                            )
-                        } else {
-                            format!(
-                                "Certificate {} failed ACME orders on {} node(s):\n{}",
-                                c.name,
-                                nodes.len(),
-                                nodes.join("\n")
-                            )
-                        }
-                    });
-                    (subject, failing, detail)
-                })
-                .collect(),
-        )
-    }
-
-    /// 저장소마다: 이 저장소를 쓰는 온라인 노드 가운데 닿지 않는다고 보고한 노드가 있으면 참(노드 보고
-    /// `NodeStatus.backup_stores`, 60초마다).
-    fn store_findings(&self, nodes: &[Node]) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
-        let (_, stores) = self.cluster().list::<BackupStoreSpec>().ok()?;
-        Some(
-            stores
-                .iter()
-                .map(|s| {
-                    let failing: Vec<String> = nodes
-                        .iter()
-                        .filter(|n| n.status.online)
-                        .filter_map(|n| {
-                            let r = n.status.backup_stores.iter().find(|r| r.store == s.id)?;
-                            (!r.ok).then(|| {
-                                format!(
-                                    "- {}: {}",
-                                    n.name,
-                                    r.error.as_deref().unwrap_or("unreachable")
-                                )
-                            })
-                        })
-                        .collect();
-                    let subject = AlertSubject {
-                        kind: SubjectKind::BackupStore,
-                        id: s.id,
-                        name: s.name.clone(),
-                        node: None,
-                        port: None,
-                    };
-                    let detail = (!failing.is_empty()).then(|| {
-                        format!(
-                            "Backup store {} is unreachable from:\n{}",
-                            s.name,
-                            failing.join("\n")
-                        )
-                    });
-                    (subject, !failing.is_empty(), detail)
-                })
-                .collect(),
-        )
-    }
-
     /// 대상마다 참·거짓을 본 상태 조건(`for_secs`·해제 규칙은 [`advance`]). 목록에서 사라진 대상의 `firing` 경보는
     /// `gone`과 함께 해제로 알린다. 끈 규칙은 알림 없이 비운다.
     fn subject_rule(
@@ -1431,80 +1468,6 @@ impl Engine {
             });
         }
         (status, out)
-    }
-
-    /// 계획마다(규칙의 `plans`에 드는 것): 보호 상태에 RPO를 지키지 못하는 VM(복구 지점 없음·검증 실패·RPO 넘음)이 있으면
-    /// 참. RPO 목표가 0(끔)이어도 복구 지점이 없거나 검증에 실패한 VM은 울린다(목표를 끈 것과 보호가 없는 것은 다르다).
-    /// 문구는 [`dr::rpo_summary`]에 계획 화면의 웹 경로를 붙인다.
-    fn rpo_findings(&self, rule: &AlertRule) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
-        let (_, plans) = self.cluster().list::<RecoveryPlanSpec>().ok()?;
-        Some(
-            plans
-                .iter()
-                .filter(|p| rule.spec.condition.applies_to_plan(&p.name))
-                .map(|p| {
-                    let detail =
-                        dr::rpo_summary(&p.name, p.spec.rpo_target_secs, &p.status.protection)
-                            .map(|s| format!("{s}\nPlan: {}", plan_path(&p.name)));
-                    let subject = AlertSubject {
-                        kind: SubjectKind::RecoveryPlan,
-                        id: p.id,
-                        name: p.name.clone(),
-                        node: None,
-                        port: None,
-                    };
-                    (subject, detail.is_some(), detail)
-                })
-                .collect(),
-        )
-    }
-
-    /// 계획마다: 재해 장애 조치로 되살린 VM이 운영 쪽에서 아직 멈추지 않았는데(`source_fence_pending`) 운영 클러스터(원격)가
-    /// 다시 닿으면 참 — 같은 VM이 두 벌 돌 수 있다.
-    fn source_returned(
-        &self,
-        rule: &AlertRule,
-    ) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
-        let (_, plans) = self.cluster().list::<RecoveryPlanSpec>().ok()?;
-        let (_, remotes) = self
-            .cluster()
-            .list::<orbivisor_types::remote::RemoteSpec>()
-            .ok()?;
-        Some(
-            plans
-                .iter()
-                .filter(|p| rule.spec.condition.applies_to_plan(&p.name))
-                .map(|p| {
-                    let back = !p.status.source_fence_pending.is_empty()
-                        && remotes
-                            .iter()
-                            .any(|r| r.name == p.spec.source && r.status.reachable);
-                    let detail = back.then(|| {
-                        format!(
-                            "plan {}: the production cluster {} is reachable again and still runs VMs recovered here: {} — stop them there before both copies serve (POST /dr-plans/{}/actions/fence-source)\nPlan: {}",
-                            p.name,
-                            p.spec.source,
-                            p.status
-                                .source_fence_pending
-                                .iter()
-                                .map(|f| f.vm.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                            p.name,
-                            plan_path(&p.name)
-                        )
-                    });
-                    let subject = AlertSubject {
-                        kind: SubjectKind::RecoveryPlan,
-                        id: p.id,
-                        name: p.name.clone(),
-                        node: None,
-                        port: None,
-                    };
-                    (subject, back, detail)
-                })
-                .collect(),
-        )
     }
 
     /// DR 실행이 `failed`·`partial`로 끝나면 한 번 알린다(이벤트, `backup_failed`처럼 `status.notified`에 실행 id를
@@ -1668,6 +1631,18 @@ impl Engine {
                 severity: p.rule.spec.severity,
                 rule: Some(p.rule.name.clone()),
                 condition: Some(p.rule.spec.condition.kind().into()),
+                // 조건 트리(계획 82)만 식 한 줄과 맞은 조건을 싣는다(단일 조건 규칙의 알림은 그대로).
+                expression: p.rule.spec.condition.is_tree().then(|| {
+                    orbivisor_types::alert::expr::print_rule(
+                        &p.rule.spec.condition,
+                        p.rule.spec.for_secs,
+                    )
+                }),
+                matched: if p.state == NotificationState::Firing {
+                    p.alert.matched.clone()
+                } else {
+                    Vec::new()
+                },
                 subject: Some(p.alert.subject.clone()),
                 value: p.alert.value,
                 threshold: p.rule.spec.condition.threshold(),
@@ -1682,17 +1657,309 @@ impl Engine {
     }
 }
 
+/// 검증이 실패한 백업(`status.verify.state == failed`)마다 참. 저장소 백업만 본다.
+pub(super) fn verify_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, backups) = c.list::<BackupSpec>().ok()?;
+    Some(
+        backups
+            .iter()
+            .filter(|b| b.status.verify.is_some())
+            .map(|b| {
+                let v = b.status.verify.as_ref().expect("filtered");
+                let failed = v.state == VerifyState::Failed;
+                let detail = failed.then(|| {
+                    let mut d = format!(
+                        "Backup {} failed verification ({} bad chunks)",
+                        b.name, v.bad_chunks
+                    );
+                    if let Some(e) = &v.error {
+                        d.push_str(&format!(": {e}"));
+                    }
+                    d
+                });
+                let subject = AlertSubject {
+                    kind: SubjectKind::Backup,
+                    id: b.id,
+                    name: b.name.clone(),
+                    node: None,
+                    port: None,
+                };
+                (subject, failed, detail)
+            })
+            .collect(),
+    )
+}
+
+/// 의심 판정이 있는 백업마다: 오탐으로 표시하지 않았으면 참(까닭을 자세히). 표시하면 풀린다.
+pub(super) fn suspicion_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, backups) = c.list::<BackupSpec>().ok()?;
+    Some(
+        backups
+            .iter()
+            .filter_map(|b| {
+                let s = b.status.suspicion.as_ref()?;
+                let holds = s.dismissed_at.is_none();
+                let detail = holds.then(|| {
+                    format!(
+                        "Backup {} of VM {} looks like ransomware: {}",
+                        b.name, b.spec.vm_name, s.reason
+                    )
+                });
+                let subject = AlertSubject {
+                    kind: SubjectKind::Backup,
+                    id: b.id,
+                    name: b.name.clone(),
+                    node: None,
+                    port: None,
+                };
+                Some((subject, holds, detail))
+            })
+            .collect(),
+    )
+}
+
+/// 인증서마다: 이어진 주문 실패가 `failures`번 이상이면 참(마지막 오류를 자세히)
+/// 묶음마다: 드리프트 검사가 선언과 다른 객체를 하나라도 찾았으면 참(값은 그 수)
+pub(super) fn drift_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, sets) = c.list::<orbivisor_types::apply_set::ApplySetSpec>().ok()?;
+    Some(
+        sets.iter()
+            .map(|s| {
+                let n = s.status.drift.as_ref().map_or(0, |d| d.items.len());
+                let subject = AlertSubject {
+                    kind: SubjectKind::ApplySet,
+                    id: s.id,
+                    name: s.name.clone(),
+                    node: None,
+                    port: None,
+                };
+                let detail = (n > 0).then(|| {
+                    format!(
+                        "Apply set {} drifted: {n} object(s) differ from the declaration",
+                        s.name
+                    )
+                });
+                (subject, n > 0, detail)
+            })
+            .collect(),
+    )
+}
+
+pub(super) fn renew_findings(
+    c: &Cluster,
+    failures: u32,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, certs) = c.list::<orbivisor_types::acme::CertificateSpec>().ok()?;
+    Some(
+        certs
+            .iter()
+            .map(|c| {
+                let failing = c.status.failures >= failures;
+                let subject = AlertSubject {
+                    kind: SubjectKind::Certificate,
+                    id: c.id,
+                    name: c.name.clone(),
+                    node: None,
+                    port: None,
+                };
+                // 노드마다 인증서는 노드마다 센다(요약 `failures`는 가장 많이 실패한 노드) — 그 노드들을 적는다.
+                let detail = failing.then(|| {
+                    let nodes: Vec<String> = c
+                        .status
+                        .node_failures
+                        .values()
+                        .filter(|f| f.failures >= failures)
+                        .map(|f| {
+                            format!(
+                                "- {} in a row: {}",
+                                f.failures,
+                                f.error.as_deref().unwrap_or("unknown error")
+                            )
+                        })
+                        .collect();
+                    if nodes.is_empty() {
+                        format!(
+                            "Certificate {} failed {} ACME orders in a row: {}",
+                            c.name,
+                            c.status.failures,
+                            c.status.error.as_deref().unwrap_or("unknown error")
+                        )
+                    } else {
+                        format!(
+                            "Certificate {} failed ACME orders on {} node(s):\n{}",
+                            c.name,
+                            nodes.len(),
+                            nodes.join("\n")
+                        )
+                    }
+                });
+                (subject, failing, detail)
+            })
+            .collect(),
+    )
+}
+
+/// 저장소마다: 이 저장소를 쓰는 온라인 노드 가운데 닿지 않는다고 보고한 노드가 있으면 참(노드 보고
+/// `NodeStatus.backup_stores`, 60초마다).
+pub(super) fn store_findings(
+    c: &Cluster,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, stores) = c.list::<BackupStoreSpec>().ok()?;
+    Some(
+        stores
+            .iter()
+            .map(|s| {
+                let failing: Vec<String> = nodes
+                    .iter()
+                    .filter(|n| n.status.online)
+                    .filter_map(|n| {
+                        let r = n.status.backup_stores.iter().find(|r| r.store == s.id)?;
+                        (!r.ok).then(|| {
+                            format!(
+                                "- {}: {}",
+                                n.name,
+                                r.error.as_deref().unwrap_or("unreachable")
+                            )
+                        })
+                    })
+                    .collect();
+                let subject = AlertSubject {
+                    kind: SubjectKind::BackupStore,
+                    id: s.id,
+                    name: s.name.clone(),
+                    node: None,
+                    port: None,
+                };
+                let detail = (!failing.is_empty()).then(|| {
+                    format!(
+                        "Backup store {} is unreachable from:\n{}",
+                        s.name,
+                        failing.join("\n")
+                    )
+                });
+                (subject, !failing.is_empty(), detail)
+            })
+            .collect(),
+    )
+}
+
+/// 계획마다(규칙의 `plans`에 드는 것): 보호 상태에 RPO를 지키지 못하는 VM(복구 지점 없음·검증 실패·RPO 넘음)이 있으면
+/// 참. RPO 목표가 0(끔)이어도 복구 지점이 없거나 검증에 실패한 VM은 울린다(목표를 끈 것과 보호가 없는 것은 다르다).
+/// 문구는 [`dr::rpo_summary`]에 계획 화면의 웹 경로를 붙인다.
+pub(super) fn rpo_findings(
+    c: &Cluster,
+    condition: &AlertCondition,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, plans) = c.list::<RecoveryPlanSpec>().ok()?;
+    Some(
+        plans
+            .iter()
+            .filter(|p| condition.applies_to_plan(&p.name))
+            .map(|p| {
+                let detail = dr::rpo_summary(&p.name, p.spec.rpo_target_secs, &p.status.protection)
+                    .map(|s| format!("{s}\nPlan: {}", plan_path(&p.name)));
+                let subject = AlertSubject {
+                    kind: SubjectKind::RecoveryPlan,
+                    id: p.id,
+                    name: p.name.clone(),
+                    node: None,
+                    port: None,
+                };
+                (subject, detail.is_some(), detail)
+            })
+            .collect(),
+    )
+}
+
+/// 계획마다: 재해 장애 조치로 되살린 VM이 운영 쪽에서 아직 멈추지 않았는데(`source_fence_pending`) 운영 클러스터(원격)가
+/// 다시 닿으면 참 — 같은 VM이 두 벌 돌 수 있다.
+pub(super) fn source_returned(
+    c: &Cluster,
+    condition: &AlertCondition,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, plans) = c.list::<RecoveryPlanSpec>().ok()?;
+    let (_, remotes) = c.list::<orbivisor_types::remote::RemoteSpec>().ok()?;
+    Some(
+        plans
+            .iter()
+            .filter(|p| condition.applies_to_plan(&p.name))
+            .map(|p| {
+                let back = !p.status.source_fence_pending.is_empty()
+                    && remotes
+                        .iter()
+                        .any(|r| r.name == p.spec.source && r.status.reachable);
+                let detail = back.then(|| {
+                    format!(
+                        "plan {}: the production cluster {} is reachable again and still runs VMs recovered here: {} — stop them there before both copies serve (POST /dr-plans/{}/actions/fence-source)\nPlan: {}",
+                        p.name,
+                        p.spec.source,
+                        p.status
+                            .source_fence_pending
+                            .iter()
+                            .map(|f| f.vm.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        p.name,
+                        plan_path(&p.name)
+                    )
+                });
+                let subject = AlertSubject {
+                    kind: SubjectKind::RecoveryPlan,
+                    id: p.id,
+                    name: p.name.clone(),
+                    node: None,
+                    port: None,
+                };
+                (subject, back, detail)
+            })
+            .collect(),
+    )
+}
+
+/// SDN 조건의 Raft 입력. 하나라도 읽지 못하면 None이다.
+pub(super) fn read_sdn_world(c: &Cluster) -> Option<SdnWorld> {
+    Some(SdnWorld {
+        sdn: c.get_by_name::<SdnSpec>(SDN_NAME).ok()?,
+        networks: c.list::<NetworkSpec>().ok()?.1,
+        routers: c.list::<RouterSpec>().ok()?.1,
+        load_balancers: c.list::<LoadBalancerSpec>().ok()?.1,
+        vms: c.list::<VmSpec>().ok()?.1,
+    })
+}
+
+/// 표지에 깐 것으로 적힌 기본 규칙 이름: 목록이 있으면 그것, 없는데 `defaults_installed`면 계획 79의 규칙(13개)
+fn installed_defaults(mark: &orbivisor_types::settings::AlertsStatus) -> Vec<String> {
+    if !mark.defaults.is_empty() {
+        return mark.defaults.clone();
+    }
+    if mark.defaults_installed {
+        return orbivisor_types::alert::PLAN79_DEFAULT_RULES
+            .iter()
+            .map(|n| n.to_string())
+            .collect();
+    }
+    Vec::new()
+}
+
+/// 이 노드 공개 리스너가 낼 수 있는 인증서와 내부 노드 인증서 가운데 가장 먼저 끝나는 것까지 남은 날(계획 73 §11.6).
+/// 읽을 인증서가 없으면(시험·위트니스) None이다.
+pub(super) fn cert_days(state: &AppState) -> Option<f64> {
+    crate::acme::soonest_expiry(&state.acme)
+        .map(|not_after| (not_after - crate::backups::now() as i64) as f64 / 86_400.0)
+}
+
 /// 노드마다: 합류를 받은 API가 남긴 [`JOINED_AT_LABEL`](유닉스 ms)이 [`NODE_JOINED_WINDOW_MS`] 안이면 참(계획 79). 라벨이
 /// 없는 노드(첫 노드·이 판 전에 합류한 노드)는 거짓이다. 유지 보수 노드도 본다(합류는 상태와 무관하다).
-fn joined_findings(
-    rule: &AlertRule,
+pub(super) fn joined_findings(
+    spec: &AlertRuleSpec,
     nodes: &[Node],
     now: i64,
 ) -> Vec<(AlertSubject, bool, Option<String>)> {
     use orbivisor_types::alert::{JOINED_AT_LABEL, NODE_JOINED_WINDOW_MS};
     nodes
         .iter()
-        .filter(|n| rule.spec.applies_to_node(&n.name))
+        .filter(|n| spec.applies_to_node(&n.name))
         .map(|n| {
             let at = n
                 .labels
@@ -1729,6 +1996,7 @@ fn event_alert(rule: &AlertRule, subject: AlertSubject, now: i64) -> ActiveAlert
         value: None,
         last_sent: Some(now),
         clear_since: None,
+        matched: Vec::new(),
     }
 }
 
@@ -1739,15 +2007,67 @@ fn notice_state(n: Notice) -> NotificationState {
     }
 }
 
-/// Task 종류 이름(`vm-start` …)
-fn op_name(op: &TaskOp) -> String {
-    serde_json::to_value(op)
-        .ok()
-        .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string))
-        .unwrap_or_default()
+/// UUIDv7 id의 만든 시각(ms). 시각이 없는 id는 0이다.
+/// 리더 자리 조건 트리의 대상별 평가로 규칙의 활성 경보를 진행한다(`subject_rule`과 같되 모름은 단계를 그대로 두고, 참일
+/// 때 맞은 조건을 남긴다). 평가에 없는 대상의 `firing` 경보는 해제로 알린다. 끈 규칙은 알림 없이 비운다.
+fn tree_rule(
+    now: i64,
+    rule: &AlertRule,
+    verdicts: Vec<(AlertSubject, orbivisor_types::alert::tree::Verdict)>,
+    resolve_after_ms: i64,
+) -> (AlertRuleStatus, Vec<Pending>) {
+    let mut status = rule.status.clone();
+    let mut current: HashMap<String, ActiveAlert> =
+        status.active.iter().map(|a| (a.key(), a.clone())).collect();
+    let mut active = Vec::new();
+    let mut out = Vec::new();
+    if rule.spec.enabled {
+        for (subject, v) in verdicts {
+            let before = current.remove(&subject.key(rule.id));
+            let seen = v.observation();
+            let (mut after, notice) = advance(
+                rule.id,
+                &rule.spec,
+                &subject,
+                before.clone(),
+                seen,
+                now,
+                resolve_after_ms,
+            );
+            if let Some(a) = &mut after {
+                a.subject = subject.clone();
+                if seen.is_some_and(|s| s.holds) {
+                    a.matched = v.matched;
+                }
+                active.push(a.clone());
+            }
+            if let Some(notice) = notice
+                && let Some(alert) = after.or(before)
+            {
+                out.push(Pending {
+                    rule: rule.clone(),
+                    alert,
+                    state: notice_state(notice),
+                    detail: None,
+                });
+            }
+        }
+        for (_, a) in current {
+            if rule.spec.send_resolved && a.state == AlertState::Firing {
+                out.push(Pending {
+                    rule: rule.clone(),
+                    alert: a,
+                    state: NotificationState::Resolved,
+                    detail: Some("The subject no longer applies to this condition.".into()),
+                });
+            }
+        }
+    }
+    active.sort_by_key(|a| a.key());
+    status.active = active;
+    (status, out)
 }
 
-/// UUIDv7 id의 만든 시각(ms). 시각이 없는 id는 0이다.
 /// 노드 경보 한 걸음의 결과
 struct Stepped {
     active: Vec<ActiveAlert>,
@@ -1760,6 +2080,7 @@ struct Stepped {
 /// 보지 못함)이면 그대로 두고, 아니면(대상이 사라짐, 규칙을 끄거나 지움, 유지 보수) 알림 없이 뺀다.
 fn step_node_alerts(
     observed: Vec<(&AlertRule, AlertSubject, Option<Observation>)>,
+    matched: &HashMap<String, Vec<Match>>,
     old_active: &[ActiveAlert],
     partial: bool,
     now: i64,
@@ -1771,7 +2092,8 @@ fn step_node_alerts(
     let mut out = Vec::new();
     let mut overflow = false;
     for (rule, subject, seen) in observed {
-        let before = current.remove(&subject.key(rule.id));
+        let key = subject.key(rule.id);
+        let before = current.remove(&key);
         if before.is_none()
             && active.len() + current.len() >= MAX_ACTIVE
             && seen.is_some_and(|s: Observation| s.holds)
@@ -1779,7 +2101,7 @@ fn step_node_alerts(
             overflow = true;
             continue;
         }
-        let (after, notice) = advance(
+        let (mut after, notice) = advance(
             rule.id,
             &rule.spec,
             &subject,
@@ -1788,6 +2110,13 @@ fn step_node_alerts(
             now,
             resolve_after_ms,
         );
+        // 조건 트리(계획 82): 참일 때 맞은 조건을 남긴다(거짓·모름이면 마지막 것을 그대로).
+        if let Some(a) = &mut after
+            && seen.is_some_and(|s| s.holds)
+            && let Some(m) = matched.get(&key)
+        {
+            a.matched = m.clone();
+        }
         if let Some(mut a) = after.clone() {
             // 이름이 바뀌었으면 새 이름으로 알린다.
             a.subject = subject.clone();
@@ -2085,6 +2414,7 @@ mod tests {
             value: None,
             last_sent: Some(NOW - 60_000),
             clear_since: None,
+            matched: Vec::new(),
         }
     }
 
@@ -2098,7 +2428,14 @@ mod tests {
         let observed = std::iter::once((&r, vm(10_000), holds))
             .chain((0..MAX_ACTIVE as u128).map(|n| (&r, vm(n), holds)))
             .collect();
-        let s = step_node_alerts(observed, &old, false, NOW, RESOLVE_AFTER_MS);
+        let s = step_node_alerts(
+            observed,
+            &HashMap::new(),
+            &old,
+            false,
+            NOW,
+            RESOLVE_AFTER_MS,
+        );
         assert!(s.overflow);
         assert_eq!(s.active.len(), MAX_ACTIVE);
         assert!(s.out.is_empty());
@@ -2110,14 +2447,28 @@ mod tests {
         let r = rule();
         let old = vec![firing(&r, 1), firing(&r, 2)];
         let observed = vec![(&r, vm(1), Some(Observation::new(true, None)))];
-        let kept = step_node_alerts(observed.clone(), &old, true, NOW, RESOLVE_AFTER_MS);
+        let kept = step_node_alerts(
+            observed.clone(),
+            &HashMap::new(),
+            &old,
+            true,
+            NOW,
+            RESOLVE_AFTER_MS,
+        );
         assert_eq!(kept.active, old);
         assert!(kept.out.is_empty());
-        let dropped = step_node_alerts(observed, &old, false, NOW, RESOLVE_AFTER_MS);
+        let dropped = step_node_alerts(
+            observed,
+            &HashMap::new(),
+            &old,
+            false,
+            NOW,
+            RESOLVE_AFTER_MS,
+        );
         assert_eq!(dropped.active, [firing(&r, 1)]);
         // 값을 모르면(`None`) 단계를 그대로 둔다.
         let unknown = vec![(&r, vm(1), None), (&r, vm(2), None)];
-        let s = step_node_alerts(unknown, &old, false, NOW, RESOLVE_AFTER_MS);
+        let s = step_node_alerts(unknown, &HashMap::new(), &old, false, NOW, RESOLVE_AFTER_MS);
         assert_eq!(s.active, old);
     }
 

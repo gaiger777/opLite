@@ -262,6 +262,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(metrics_history::get_cluster_history))
         .routes(routes!(prometheus::get_prometheus))
         .routes(routes!(r::list_alert_rules, alerts::create_alert_rule))
+        .routes(routes!(alerts::preview::preview_alert_rule))
         .routes(routes!(alerts::create_sdn_default_rules))
         .routes(routes!(alerts::create_link_default_rules))
         .routes(routes!(alerts::create_dr_default_rules))

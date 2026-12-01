@@ -129,6 +129,15 @@ impl FakeMetrics {
         values[0] = Some(cpu);
         *self.node.lock().unwrap() = Some(NodeSample::from_values(t, &values));
     }
+
+    /// CPU(%)와 메모리 사용률(%, 전체 1000 MiB)
+    fn cpu_mem(&self, t: i64, cpu: f32, mem_percent: f32) {
+        let mut values = [None; 9];
+        values[0] = Some(cpu);
+        values[1] = Some(mem_percent * 10.0);
+        values[2] = Some(1000.0);
+        *self.node.lock().unwrap() = Some(NodeSample::from_values(t, &values));
+    }
 }
 
 impl MetricsSource for FakeMetrics {
@@ -238,6 +247,12 @@ impl Rig {
     fn step(&self, ms: i64, cpu: f32) {
         self.clock.advance(ms);
         self.metrics.cpu(self.clock.now_ms(), cpu);
+    }
+
+    /// 시계를 `ms` 옮기고 그 시각의 CPU·메모리 점을 넣는다.
+    fn step_mem(&self, ms: i64, cpu: f32, mem_percent: f32) {
+        self.clock.advance(ms);
+        self.metrics.cpu_mem(self.clock.now_ms(), cpu, mem_percent);
     }
 
     async fn alerts(&self) -> Value {
@@ -2137,31 +2152,343 @@ async fn dr_rules_wait_for_dr_plans() {
     }
 }
 
-/// 조건 트리(계획 82-1 — 타입만)는 모든 노드가 `rule-builder`를 알 때만 받는다. 아직 어느 노드도 알리지 않으므로(엔진이
-/// 트리를 평가하는 82-2에서 알린다) 늘 409 `cluster_upgrading`이고, 단일 조건 규칙은 그대로 된다.
+/// 조건 트리(계획 82)는 모든 노드가 `rule-builder`를 알 때만 받는다(409 `cluster_upgrading`). 단일 조건 규칙은 그대로 되고,
+/// 모두 알면 트리가 된다. 목록은 응답에만 평가 자리(`status.evaluator`)와 식 한 줄(`status.expression`)을 단다.
 #[tokio::test]
 async fn condition_trees_wait_for_rule_builder() {
     use orbivisor_types::node::{FEATURES, RULE_BUILDER};
-    assert!(!FEATURES.contains(&RULE_BUILDER));
+    assert!(FEATURES.contains(&RULE_BUILDER));
 
     let rig = Rig::start().await;
     let admin = rig.env.admin().await;
     rig.target("ops", "json").await;
+    let old = add_node(
+        &rig.env,
+        "old1",
+        NodeStatus {
+            online: true,
+            features: FEATURES
+                .iter()
+                .filter(|f| **f != RULE_BUILDER)
+                .map(|f| f.to_string())
+                .collect(),
+            ..NodeStatus::default()
+        },
+    )
+    .await;
     let tree = json!({"kind": "all", "of": [
         {"kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90, "for_secs": 300},
         {"kind": "node_metric", "metric": "mem_percent", "op": "gt", "value": 95}]});
-    let got = admin
-        .post(
-            "/alert-rules",
-            json!({"name": "tree", "spec": {"condition": tree, "severity": "warning", "targets": ["ops"]}}),
-        )
-        .await;
+    let body = json!({"name": "tree", "spec": {"condition": tree, "severity": "warning", "targets": ["ops"]}});
+    let got = admin.post("/alert-rules", body.clone()).await;
     assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
     rig.rule(
         "cpu",
         json!({"condition": {"kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90}, "severity": "warning", "targets": ["ops"]}),
     )
     .await;
+    // 옛 노드가 올라오면 받는다.
+    let mut status = rig
+        .env
+        .cluster
+        .get::<NodeSpec>(old)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.features = FEATURES.iter().map(|f| f.to_string()).collect();
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(old, &status)
+        .await
+        .unwrap();
+    let (code, created) = admin.post("/alert-rules", body).await;
+    assert_eq!(code, StatusCode::CREATED, "{created}");
+    // 경로 붙은 400: 대상이 섞인 트리
+    let got = admin
+        .post(
+            "/alert-rules",
+            json!({"name": "mixed", "spec": {"severity": "warning", "targets": ["ops"], "condition": {"kind": "any", "of": [
+                {"kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90},
+                {"kind": "vm_failed"}]}}}),
+        )
+        .await;
+    assert_eq!(got.0, StatusCode::BAD_REQUEST, "{}", got.1);
+    assert!(
+        got.1["message"]
+            .as_str()
+            .unwrap()
+            .contains("condition.of[1]"),
+        "{}",
+        got.1
+    );
+    // 리더 이벤트는 트리에 넣지 않는다.
+    let got = admin
+        .post(
+            "/alert-rules",
+            json!({"name": "ev", "spec": {"severity": "warning", "targets": ["ops"], "condition": {"kind": "any", "of": [
+                {"kind": "backup_job_failed"}, {"kind": "backup_verify_failed"}]}}}),
+        )
+        .await;
+    assert_eq!(got.0, StatusCode::BAD_REQUEST, "{}", got.1);
+    let (_, list) = admin.get("/alert-rules").await;
+    let by_name = |n: &str| {
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == n)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_name("tree")["status"]["evaluator"], "node");
+    assert_eq!(
+        by_name("tree")["status"]["expression"],
+        "node.cpu > 90 for 5m and node.mem_percent > 95"
+    );
+    assert_eq!(by_name("cpu")["status"]["expression"], "node.cpu > 90");
+    let (_, one) = admin.get("/alert-rules/tree").await;
+    assert_eq!(one["status"]["evaluator"], "node", "{one}");
+    // 저장된 status에는 계산 칸이 없다.
+    let stored = rig
+        .env
+        .cluster
+        .get_by_name::<orbivisor_types::alert::AlertRuleSpec>("tree")
+        .unwrap()
+        .unwrap();
+    assert!(stored.status.expression.is_none());
+}
+
+/// 노드 자리 조건 트리(계획 82 §3.2): 잎의 지속 시간은 잎 타이머로 재고, 모름(표본 없음)은 단계를 바꾸지 않고, 참이면
+/// 바로 firing이다. 알림 본문에 `Condition:`·`Matched:` 줄, webhook JSON에 `matched`, `GET /alerts`에 `matched`가 붙고,
+/// 해제 알림에는 맞은 조건이 없다.
+#[tokio::test]
+async fn a_node_tree_rule_fires_with_condition_and_matched() {
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    rig.target("chat", "slack").await;
+    rig.rule(
+        "node-overload",
+        json!({"condition": {"kind": "all", "of": [
+                    {"kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90, "for_secs": 60},
+                    {"kind": "any", "of": [
+                        {"kind": "node_metric", "metric": "mem_percent", "op": "gt", "value": 80},
+                        {"kind": "node_link_down"}]}]},
+               "severity": "critical", "targets": ["ops", "chat"]}),
+    )
+    .await;
+    rig.metrics.cpu_mem(T0, 95.0, 90.0);
+    let engine = rig.engine();
+    // CPU 잎은 60초를 채우지 않아 거짓 — 경보가 없다.
+    settle().await;
+    assert_eq!(rig.alerts().await["alerts"], json!([]));
+    // 새 점이 없으면(모름) 그대로이고, 60초가 지나 참이 되면 바로 firing이다.
+    rig.clock.advance(30_000);
+    settle().await;
+    assert!(rig.hook.hits().is_empty());
+    rig.clock.advance(31_000);
+    rig.metrics.cpu_mem(rig.clock.now_ms(), 96.0, 91.0);
+    let hits = rig.hook.wait(2).await;
+    let json_hit = hits.iter().find(|h| h.path == "/ops").unwrap().json();
+    assert_eq!(json_hit["state"], "firing");
+    assert_eq!(json_hit["rule"], "node-overload");
+    assert!(json_hit["value"].is_null(), "{json_hit}");
+    let matched: Vec<&str> = json_hit["matched"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(matched, ["cpu 96 > 90 (for 1m 1s)", "mem_percent 91 > 80"]);
+    assert_eq!(json_hit["matched"][0]["path"], "condition.of[0]");
+    assert_eq!(json_hit["matched"][0]["value"], 96.0);
+    let slack = hits.iter().find(|h| h.path == "/chat").unwrap().json();
+    let text = slack["text"].as_str().unwrap();
+    assert!(text.contains("Rule: node-overload (all)\n"), "{text}");
+    assert!(
+        text.contains(
+            "Condition: node.cpu > 90 for 1m and (node.mem_percent > 80 or node_link_down(role=uplink))"
+        ) || text.contains("Condition: node.cpu > 90 for 1m and (node.mem_percent > 80 or node_link_down)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Matched: cpu 96 > 90 (for 1m 1s); mem_percent 91 > 80"),
+        "{text}"
+    );
+    let a = rig.wait_alerts(|a| state_of(a) == ["firing"]).await;
+    assert_eq!(a["alerts"][0]["condition"], "all");
+    assert_eq!(a["alerts"][0]["matched"][1]["text"], "mem_percent 91 > 80");
+
+    // 메모리가 내려가면 거짓 — 60초 뒤 해제(맞은 조건 없이)
+    rig.step_mem(1_000, 96.0, 50.0);
+    rig.wait_alerts(|a| a["alerts"][0]["clear_since"].is_i64())
+        .await;
+    rig.step_mem(61_000, 96.0, 50.0);
+    let hits = rig.hook.wait(4).await;
+    let resolved = hits
+        .iter()
+        .skip(2)
+        .find(|h| h.path == "/ops")
+        .unwrap()
+        .json();
+    assert_eq!(resolved["state"], "resolved");
+    assert!(resolved.get("matched").is_none(), "{resolved}");
+    engine.shutdown().await;
+}
+
+/// 리더 자리 조건 트리: 잎마다 리더 판정(노드 오프라인·합류)을 대상별로 모아 평가하고 상태를 Raft에 둔다.
+#[tokio::test]
+async fn a_leader_tree_rule_fires_per_node() {
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    add_node(
+        &rig.env,
+        "node2",
+        NodeStatus {
+            online: false,
+            features: FEATURES.iter().map(|f| f.to_string()).collect(),
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    rig.rule(
+        "gone-or-new",
+        json!({"condition": {"kind": "any", "of": [{"kind": "node_offline"}, {"kind": "node_joined"}]},
+               "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let v = hits[0].json();
+    assert_eq!(v["subject"]["name"], "node2");
+    assert_eq!(v["matched"][0]["text"], "node_offline");
+    let rule = rig
+        .env
+        .cluster
+        .get_by_name::<orbivisor_types::alert::AlertRuleSpec>("gone-or-new")
+        .unwrap()
+        .unwrap();
+    assert_eq!(rule.status.active.len(), 1);
+    assert_eq!(rule.status.active[0].matched[0].text, "node_offline");
+    settle().await;
+    assert_eq!(rig.hook.hits().len(), 1);
+    engine.shutdown().await;
+}
+
+/// 지금 평가(`POST /alert-rules/-preview`): 저장하지 않고 대상마다 참·거짓·모름과 맞은 조건·트리 결과를 준다. 지속
+/// 시간은 따지지 않고 덧말로 알린다. 옛 노드는 `unsupported`, 꺼진 노드는 `unreachable`, 사용자마다 5초에 하나(429).
+#[tokio::test]
+async fn previews_evaluate_without_saving() {
+    use orbivisor_types::node::RULE_BUILDER;
+    let rig = Rig::start().await;
+    rig.metrics.cpu_mem(T0, 95.0, 50.0);
+    add_node(
+        &rig.env,
+        "old1",
+        NodeStatus {
+            online: true,
+            features: FEATURES
+                .iter()
+                .filter(|f| **f != RULE_BUILDER)
+                .map(|f| f.to_string())
+                .collect(),
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    add_node(
+        &rig.env,
+        "off1",
+        NodeStatus {
+            online: false,
+            features: FEATURES.iter().map(|f| f.to_string()).collect(),
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    let viewer = rig.env.user("watcher", "viewer").await;
+    let spec = json!({"severity": "warning", "targets": [], "condition": {"kind": "all", "of": [
+        {"kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90, "for_secs": 300},
+        {"kind": "not", "of": [{"kind": "node_metric", "metric": "mem_percent", "op": "gt", "value": 80}]}]}});
+    let (code, got) = viewer
+        .post("/alert-rules/-preview", json!({"spec": spec}))
+        .await;
+    assert_eq!(code, StatusCode::OK, "{got}");
+    assert_eq!(got["evaluator"], "node");
+    assert_eq!(got["subjects"].as_array().unwrap().len(), 1, "{got}");
+    let s = &got["subjects"][0];
+    assert_eq!(s["subject"]["name"], "node1");
+    assert_eq!(s["truth"], "true");
+    assert_eq!(s["tree"]["of"][0]["value"], 95.0);
+    assert_eq!(s["tree"]["of"][0]["threshold"], 90.0);
+    assert_eq!(s["tree"]["of"][1]["truth"], "true");
+    assert_eq!(s["tree"]["of"][1]["of"][0]["truth"], "false");
+    let texts: Vec<&str> = s["matched"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts, ["cpu 95 > 90", "not node.mem_percent > 80"]);
+    assert!(
+        got["notes"][0].as_str().unwrap().contains("durations"),
+        "{got}"
+    );
+    assert_eq!(got["unsupported"], json!(["old1"]));
+    assert_eq!(got["unreachable"], json!(["off1"]));
+    assert_eq!(got["truncated"], false);
+    // 저장하지 않는다.
+    assert!(
+        rig.env
+            .cluster
+            .list::<orbivisor_types::alert::AlertRuleSpec>()
+            .unwrap()
+            .1
+            .is_empty()
+    );
+    // 바로 다시 물으면 429
+    let got = viewer
+        .post("/alert-rules/-preview", json!({"spec": spec}))
+        .await;
+    assert_error(&got, StatusCode::TOO_MANY_REQUESTS, "preview_rate_limited");
+
+    // 리더 자리: 받은 노드가 Raft로 평가한다(다른 사용자는 따로 센다).
+    let admin = rig.env.admin().await;
+    let (code, got) = admin
+        .post(
+            "/alert-rules/-preview",
+            json!({"spec": {"severity": "warning", "targets": [], "condition": {"kind": "node_offline"}}}),
+        )
+        .await;
+    assert_eq!(code, StatusCode::OK, "{got}");
+    assert_eq!(got["evaluator"], "leader");
+    let truths: Vec<(String, String)> = got["subjects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["subject"]["name"].as_str().unwrap().to_string(),
+                s["truth"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        truths,
+        [
+            ("off1".to_string(), "true".to_string()),
+            ("node1".to_string(), "false".to_string()),
+            ("old1".to_string(), "false".to_string()),
+        ]
+    );
+    // 형식이 틀리면 400
+    tokio::time::sleep(Duration::from_millis(5_100)).await;
+    let got = admin
+        .post(
+            "/alert-rules/-preview",
+            json!({"spec": {"severity": "warning", "targets": [], "condition": {"kind": "not", "of": [{"kind": "node_offline"}]}}}),
+        )
+        .await;
+    assert_eq!(got.0, StatusCode::BAD_REQUEST, "{}", got.1);
 }
 
 /// 링크 조건은 모든 노드가 `link-alerts`를 알 때만 받는다(409 `cluster_upgrading`). "링크 경보 켜기"(`link-defaults`)도
@@ -2728,6 +3055,45 @@ fn default_rules(env: &Env) -> Vec<orbivisor_types::alert::AlertRule> {
     rules
 }
 
+fn defaults_listed(env: &Env) -> Vec<String> {
+    env.cluster
+        .get_by_name::<orbivisor_types::settings::SettingsSpec>(
+            orbivisor_types::settings::SETTINGS_NAME,
+        )
+        .unwrap()
+        .and_then(|s| s.status.alerts)
+        .map(|a| a.defaults)
+        .unwrap_or_default()
+}
+
+/// 계획 79의 표지(`defaults_installed`)만 있는 클러스터: 모든 노드가 `rule-builder`를 알면 리더가 깐 이름 목록으로 옮겨
+/// 적고, 지운 기본 규칙은 다시 만들지 않는다(13개를 깐 클러스터에는 새 기본 규칙만 더해진다).
+#[tokio::test]
+async fn plan79_marks_become_a_list_without_reinstalling() {
+    let mut rig = Rig::start().await;
+    rig.install_defaults = true;
+    // 계획 79 판이 쓴 표지
+    let mut settings: orbivisor_types::settings::Settings =
+        orbivisor_types::resource::Resource::new(
+            orbivisor_types::settings::SETTINGS_NAME,
+            orbivisor_types::settings::SettingsSpec::default(),
+        );
+    settings.status.alerts = Some(orbivisor_types::settings::AlertsStatus {
+        defaults_installed: true,
+        ..Default::default()
+    });
+    rig.env.cluster.create(&settings).await.unwrap();
+    let engine = rig.engine();
+    until("the default list", || !defaults_listed(&rig.env).is_empty()).await;
+    assert_eq!(
+        defaults_listed(&rig.env).len(),
+        orbivisor_types::alert::PLAN79_DEFAULT_RULES.len()
+    );
+    // 이미 깐 것으로 읽으므로 하나도 만들지 않는다(사용자가 지운 것으로 본다).
+    assert!(default_rules(&rig.env).is_empty());
+    engine.shutdown().await;
+}
+
 fn defaults_marked(env: &Env) -> bool {
     env.cluster
         .get_by_name::<orbivisor_types::settings::SettingsSpec>(
@@ -2803,6 +3169,15 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
         .await
         .unwrap();
     until("the defaults are installed", || defaults_marked(&rig.env)).await;
+    // 계획 82: 깐 이름 목록(사용자가 먼저 만든 같은 이름도 깐 것으로 적는다)
+    let mut listed = defaults_listed(&rig.env);
+    listed.sort();
+    let mut all: Vec<String> = orbivisor_types::alert::default_safety_rules()
+        .into_iter()
+        .map(|(n, _)| n.to_string())
+        .collect();
+    all.sort();
+    assert_eq!(listed, all);
     let rules = default_rules(&rig.env);
     let names: Vec<&str> = rules.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(

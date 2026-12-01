@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orbivisor_cluster::Cluster;
+use orbivisor_types::alert::tree::Match;
 use orbivisor_types::alert::{
     AlertSubject, NotificationRecord, NotificationState, NotificationTargetSpec, Severity,
     SmtpTarget, SmtpTls, TargetConfig, WebhookFormat, WebhookTarget, redact_url,
@@ -38,6 +39,10 @@ pub(crate) struct Notification {
     pub rule: Option<String>,
     /// 조건 종류(`node_metric` …)
     pub condition: Option<String>,
+    /// 조건 트리(계획 82)의 식 한 줄(`Condition:` 줄). 단일 조건 규칙은 없다.
+    pub expression: Option<String>,
+    /// 조건 트리에서 맞은 조건(`Matched:` 줄, webhook `matched`). 단일 조건 규칙은 비어 있다.
+    pub matched: Vec<Match>,
     pub subject: Option<AlertSubject>,
     pub value: Option<f64>,
     pub threshold: Option<f64>,
@@ -79,6 +84,13 @@ impl Notification {
             match &self.condition {
                 Some(c) => lines.push(format!("Rule: {rule} ({c})")),
                 None => lines.push(format!("Rule: {rule}")),
+            }
+            if let Some(e) = &self.expression {
+                lines.push(format!("Condition: {e}"));
+            }
+            if !self.matched.is_empty() {
+                let m: Vec<&str> = self.matched.iter().map(|m| m.text.as_str()).collect();
+                lines.push(format!("Matched: {}", m.join("; ")));
             }
             lines.push(format!("Severity: {}", self.severity));
         }
@@ -218,6 +230,11 @@ pub(crate) fn webhook_request(w: &WebhookTarget, n: &Notification) -> WebhookReq
                 "title": title,
                 "detail": n.detail,
             });
+            // 조건 트리(계획 82)만 맞은 조건을 단다(단일 조건 규칙의 본문은 그대로).
+            let mut body = body;
+            if !n.matched.is_empty() {
+                body["matched"] = json!(n.matched);
+            }
             ("application/json", body.to_string().into_bytes())
         }
         WebhookFormat::Slack => (
@@ -883,6 +900,8 @@ fn held_over(
                     severity: w.worst,
                     rule: None,
                     condition: None,
+                    expression: None,
+                    matched: Vec::new(),
                     subject: None,
                     value: None,
                     threshold: None,
@@ -970,6 +989,8 @@ mod tests {
             severity: Severity::Critical,
             rule: Some("cpu-hot".into()),
             condition: Some("node_metric".into()),
+            expression: None,
+            matched: Vec::new(),
             subject: Some(AlertSubject {
                 kind: SubjectKind::Vm,
                 id: Uuid::from_u128(7),
@@ -1047,10 +1068,52 @@ mod tests {
         assert_eq!(v["threshold"], 90.0);
         assert_eq!(v["since"], 1_700_000_000_000i64);
         assert_eq!(v["at"], 1_700_000_060_000i64);
+        // 단일 조건 규칙의 본문에는 맞은 조건 칸이 없다(계획 82 — 바이트 그대로).
+        assert!(v.get("matched").is_none(), "{v}");
         // 대상의 헤더를 붙인다.
         assert_eq!(
             req.headers,
             [("X-Extra".to_string(), "extra-secret".to_string())]
+        );
+    }
+
+    /// 조건 트리(계획 82): 본문에 `Condition:`·`Matched:` 줄(규칙 줄 바로 뒤), webhook JSON에 `matched`
+    #[test]
+    fn tree_notifications_carry_the_condition_and_matches() {
+        let n = Notification {
+            condition: Some("all".into()),
+            expression: Some("node.cpu > 90 for 5m and node.mem_percent > 95".into()),
+            matched: vec![
+                Match {
+                    path: "condition.of[0]".into(),
+                    text: "cpu 93.4 > 90 (for 6m 10s)".into(),
+                    value: Some(93.4),
+                },
+                Match {
+                    path: "condition.of[1]".into(),
+                    text: "mem_percent 96.1 > 95".into(),
+                    value: Some(96.1),
+                },
+            ],
+            value: None,
+            threshold: None,
+            ..firing()
+        };
+        let text = n.text();
+        assert!(
+            text.starts_with(
+                "Rule: cpu-hot (all)\nCondition: node.cpu > 90 for 5m and node.mem_percent > 95\n\
+                 Matched: cpu 93.4 > 90 (for 6m 10s); mem_percent 96.1 > 95\nSeverity: critical\n"
+            ),
+            "{text}"
+        );
+        let v = body(&webhook_request(&webhook(WebhookFormat::Json), &n));
+        assert_eq!(
+            v["matched"],
+            json!([
+                {"path": "condition.of[0]", "text": "cpu 93.4 > 90 (for 6m 10s)", "value": 93.4},
+                {"path": "condition.of[1]", "text": "mem_percent 96.1 > 95", "value": 96.1},
+            ])
         );
     }
 

@@ -162,6 +162,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 경보
     ("GET", "/alert-rules", Root(AlertRead)),
     ("POST", "/alert-rules", Root(AlertManage)),
+    // 지금 평가(계획 82): 저장하지 않으므로 읽기
+    ("POST", "/alert-rules/-preview", Root(AlertRead)),
     ("POST", "/alert-rules/sdn-defaults", Root(AlertManage)),
     ("POST", "/alert-rules/link-defaults", Root(AlertManage)),
     ("POST", "/alert-rules/dr-defaults", Root(AlertManage)),

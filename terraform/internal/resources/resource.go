@@ -43,7 +43,7 @@ func New(k *Kind) func() resource.Resource {
 	return func() resource.Resource { return &manifestResource{kind: k} }
 }
 
-// All are the constructors of the fifteen resources.
+// All are the constructors of the seventeen resources.
 func All() []func() resource.Resource {
 	out := make([]func() resource.Resource, 0, len(Kinds))
 	for _, k := range Kinds {

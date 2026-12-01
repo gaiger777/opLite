@@ -496,6 +496,7 @@ pub const FEATURES: &[&str] = &[
     VM_METRICS_LIST,
     ALERT_SAFETY,
     OVN_CA,
+    RULE_BUILDER,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -540,8 +541,8 @@ pub const BACKUP_SUSPICION: &str = "backup-suspicion";
 pub const ALERT_SAFETY: &str = "alert-safety";
 
 /// 규칙 빌더(계획 82 §3.5): 경보 조건 `all`·`any`·`not`과 항의 덧붙임 칸(`for_secs`·`on`·`within_secs`), `ActiveAlert.matched`,
-/// HA 검사의 `when`. 옛 노드는 새 조건을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`). 82-1은 타입만이라
-/// 아직 [`FEATURES`]에 넣지 않는다 — 엔진이 트리를 평가하는 82-2에서 알린다(그 전에는 트리 규칙이 늘 409).
+/// HA 검사의 `when`, 기본 규칙 이름 목록(`status.alerts.defaults`). 옛 노드는 새 조건·칸을 풀지 못하므로 모든 노드가 알릴 때만
+/// 받는다(409 `cluster_upgrading`). 82-2(엔진이 트리를 평가함)부터 알린다.
 pub const RULE_BUILDER: &str = "rule-builder";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
@@ -1234,7 +1235,8 @@ mod tests {
                 "backup-suspicion",
                 "vm-metrics-list",
                 "alert-safety",
-                "ovn-ca"
+                "ovn-ca",
+                "rule-builder"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1453,7 +1455,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&OVN_CA));
+        assert_eq!(FEATURES.last(), Some(&RULE_BUILDER));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

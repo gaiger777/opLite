@@ -27,12 +27,12 @@ use std::time::{Duration, Instant};
 
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
-use orbivisor_types::node::{ALERT_SAFETY, FEATURES, OVN_CA};
+use orbivisor_types::node::{ALERT_SAFETY, FEATURES, OVN_CA, RULE_BUILDER};
 use serde_json::Value;
 
 /// 섞인 판 단언이 있는 기능. 앞 판에 없던 기능(새 기능)이 여기 없으면 시험이 실패한다 — 새 기능을 더하는 계획은 그 기능이 섞인
 /// 판에서 막히는지 보는 단언을 아래 `mixed_checks`에 더하고 이 목록에 적는다(리뷰 2 I6).
-const MIXED_CHECKED: &[&str] = &[ALERT_SAFETY, OVN_CA];
+const MIXED_CHECKED: &[&str] = &[ALERT_SAFETY, OVN_CA, RULE_BUILDER];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
 const SLOW: Duration = Duration::from_secs(60);
@@ -315,6 +315,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     );
     let alert_safety_is_new = new.contains(&ALERT_SAFETY);
     let ovn_ca_is_new = new.contains(&OVN_CA);
+    let rule_builder_is_new = new.contains(&RULE_BUILDER);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -377,6 +378,26 @@ async fn rolling_upgrade_from_the_previous_build() {
             tokio::time::sleep(Duration::from_secs(7)).await;
             assert!(default_rules(&nodes[i]).await.is_empty(), "{step}");
         }
+        if i + 1 < nodes.len() && rule_builder_is_new {
+            // 섞인 판: 조건 트리(계획 82)는 옛 노드가 풀지 못하므로 새 노드도 409 `cluster_upgrading`으로 거절한다.
+            let err = nodes[i]
+                .ctl(&[
+                    "alert",
+                    "rule",
+                    "create",
+                    "tree",
+                    "--when",
+                    "node.cpu > 90 and node.mem_percent > 90",
+                    "--target",
+                    "hook",
+                ])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+        }
         if i + 1 < nodes.len() && ovn_ca_is_new {
             // 섞인 판: 옛 노드는 ClusterSpec의 OVN CA 칸을 풀지 못하므로 리더가 만들지 않는다(청소 틱 10초 뒤에도).
             tokio::time::sleep(Duration::from_secs(11)).await;
@@ -425,6 +446,17 @@ async fn rolling_upgrade_from_the_previous_build() {
     // 새 기능이 어느 노드로든 된다.
     nodes[2]
         .ctl(&["alert", "rule", "create", "quiet", "--node-offline"])
+        .await
+        .unwrap();
+    nodes[1]
+        .ctl(&[
+            "alert",
+            "rule",
+            "create",
+            "tree",
+            "--when",
+            "node.cpu > 90 and node.mem_percent > 90",
+        ])
         .await
         .unwrap();
     nodes[1]

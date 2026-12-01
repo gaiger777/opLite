@@ -8,7 +8,9 @@
 
 mod book;
 mod engine;
+pub mod preview;
 mod send;
+mod trees;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -696,6 +698,8 @@ pub async fn test_notification_target(
         severity: Severity::Info,
         rule: None,
         condition: None,
+        expression: None,
+        matched: Vec::new(),
         subject: None,
         value: None,
         threshold: None,
@@ -794,6 +798,7 @@ fn view(rule: &AlertRule, a: orbivisor_types::alert::ActiveAlert) -> AlertView {
         threshold: rule.spec.condition.threshold(),
         last_sent: a.last_sent,
         clear_since: a.clear_since,
+        matched: a.matched,
     }
 }
 
@@ -863,7 +868,7 @@ pub async fn list_alerts(
 
 /// 경보 대상(종류와 id 또는 이름)의 주인. 볼 권한은 그 대상의 `alert.read`다. 노드·백업 작업·SDN·백업 저장소·모르는
 /// 대상은 루트다.
-fn subject_owner(
+pub(super) fn subject_owner(
     state: &AppState,
     owners: &crate::authz::Owners,
     kind: SubjectKind,
@@ -1000,6 +1005,7 @@ pub async fn list_alert_history(
             until,
             limit,
         }),
+        preview: None,
     };
     let mut records = Vec::new();
     let mut unreachable = Vec::new();

@@ -118,7 +118,7 @@ pub(crate) enum AlertCmd {
     /// 경보 규칙(모두 읽고 admin만 바꾼다)
     Rule {
         #[command(subcommand)]
-        cmd: RuleCmd,
+        cmd: Box<RuleCmd>,
     },
 }
 
@@ -141,7 +141,9 @@ pub(crate) enum RuleCmd {
     Get {
         rule: String,
     },
-    /// 규칙을 만든다. 예: `alert rule create cpu-hot --node-metric cpu --gt 90 --for 5m --target ops-mail`
+    /// 규칙을 만든다. 예: `alert rule create cpu-hot --node-metric cpu --gt 90 --for 5m --target ops-mail`,
+    /// 여러 조건은 식으로: `alert rule create node-overload --when 'node.cpu > 90 for 5m and (node.mem_percent > 95 or
+    /// node_link_down)' --target ops`, 파일(spec 통째, YAML·JSON)은 `-f rule.yaml`
     Create(RuleCreate),
     /// 준 것만 바꾼다. `--gt`·`--lt`만 주면 지금 지표 조건의 문턱만 바꾼다.
     Set(RuleSet),
@@ -149,6 +151,9 @@ pub(crate) enum RuleCmd {
     Delete {
         rule: String,
     },
+    /// 규칙을 저장하지 않고 지금 값으로 평가한다(대상마다 참·거짓·모름과 맞은 조건, 지속 시간은 따지지 않음). 저장된 규칙
+    /// 이름, `--when`, 조건 인자, `-f` 가운데 하나로 준다.
+    Preview(RulePreview),
     /// 권하는 SDN 경보 규칙 여덟(`sdn-quorum-lost` …)을 한 번에 만든다. 같은 이름의 규칙은 그대로 둔다.
     AddSdnDefaults {
         /// 알림 대상 이름(여러 번 줄 수 있다)
@@ -211,9 +216,14 @@ enum SeverityArg {
 #[derive(Args, Default)]
 #[command(group(ArgGroup::new("condition").args([
     "node_metric", "vm_metric", "pool_usage", "node_offline", "vm_failed", "task_failed", "ha_recovery",
-    "backup_job_failed", "sdn",
+    "backup_job_failed", "sdn", "when",
 ])))]
 struct ConditionArgs {
+    /// 조건을 식으로(여러 조건 — 계획 82): `node.cpu > 90 for 5m and (node.mem_percent > 95 or node_link_down)`.
+    /// `and`·`or`·`not`·괄호, 잎마다 `for 5m`, 이벤트는 `within 10m`, VM 규칙의 호스트 잎은 `host.cpu > 80`. 맨 위의 `for`는
+    /// 규칙의 지속 시간이다.
+    #[arg(long, value_name = "EXPR")]
+    when: Option<String>,
     /// 노드 지표 임계값
     #[arg(long, value_enum)]
     node_metric: Option<NodeMetric>,
@@ -288,8 +298,21 @@ impl ConditionArgs {
         }
     }
 
-    /// 준 조건(없으면 None)
-    fn condition(&self) -> anyhow::Result<Option<Value>> {
+    /// 준 조건과(`--when`이면) 식 맨 위의 지속 시간(없으면 None)
+    fn condition(&self) -> anyhow::Result<Option<(Value, Option<u32>)>> {
+        if let Some(src) = &self.when {
+            if self.compare().is_some() || !self.ops.is_empty() {
+                bail!("--gt, --lt and --op go with a single condition, not --when");
+            }
+            let (c, for_secs) = orbivisor_types::alert::expr::parse_rule(src)
+                .map_err(|e| anyhow::anyhow!("--when {e}"))?;
+            return Ok(Some((serde_json::to_value(c)?, Some(for_secs))));
+        }
+        Ok(self.single()?.map(|c| (c, None)))
+    }
+
+    /// 조건 인자 하나(없으면 None)
+    fn single(&self) -> anyhow::Result<Option<Value>> {
         let metric = |kind: &str, metric: String| -> anyhow::Result<Value> {
             let Some((op, value)) = self.compare() else {
                 bail!("--{} needs --gt or --lt", kind.replace('_', "-"));
@@ -388,11 +411,77 @@ pub(crate) struct RuleCreate {
     name: String,
     #[command(flatten)]
     condition: ConditionArgs,
+    /// spec 통째를 이 파일(YAML·JSON — `spec:` 아래에 있어도 된다)에서 읽는다. 다른 인자는 그 위에 덮는다.
+    #[arg(
+        short = 'f',
+        long = "file",
+        value_name = "FILE",
+        conflicts_with = "condition"
+    )]
+    file: Option<PathBuf>,
     #[command(flatten)]
     opts: RuleOpts,
     /// 꺼 둔 채로 만든다.
     #[arg(long)]
     disabled: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct RulePreview {
+    /// 저장된 규칙 이름(그 spec을 평가한다)
+    #[arg(conflicts_with_all = ["condition", "file"])]
+    rule: Option<String>,
+    #[command(flatten)]
+    condition: ConditionArgs,
+    /// spec 통째를 이 파일(YAML·JSON)에서 읽는다.
+    #[arg(
+        short = 'f',
+        long = "file",
+        value_name = "FILE",
+        conflicts_with = "condition"
+    )]
+    file: Option<PathBuf>,
+    /// 이 노드들만 본다(여러 번 줄 수 있다)
+    #[arg(long = "node", value_name = "NAME")]
+    nodes: Vec<String>,
+    /// 이 VM들만 본다(여러 번 줄 수 있다)
+    #[arg(long = "vm", value_name = "NAME")]
+    vms: Vec<String>,
+}
+
+/// `-f` 파일의 spec(YAML·JSON). 매니페스트처럼 `spec:` 아래에 있으면 그것을 쓴다.
+fn spec_file(path: &PathBuf) -> anyhow::Result<Value> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("{}", path.display()))?;
+    let v: Value = serde_saphyr::from_str(&text).with_context(|| format!("{}", path.display()))?;
+    let spec = match v.get("spec") {
+        Some(spec) => spec.clone(),
+        None => v,
+    };
+    if !spec.is_object() {
+        bail!(
+            "{}: expected an alert rule spec (condition, severity, targets …)",
+            path.display()
+        );
+    }
+    Ok(spec)
+}
+
+/// 조건(`--when`이면 식 맨 위의 지속 시간도)을 spec에 넣는다. 지속 시간은 식과 `--for` 가운데 한 곳에만 준다.
+fn put_condition(
+    spec: &mut Value,
+    given: (Value, Option<u32>),
+    for_flag: Option<u32>,
+) -> anyhow::Result<()> {
+    let (condition, for_secs) = given;
+    spec["condition"] = condition;
+    if let Some(secs) = for_secs {
+        if secs > 0 && for_flag.is_some() {
+            bail!("give the duration once: in --when (... for 5m) or with --for");
+        }
+        // 조건을 통째로 바꾸므로 식에 없으면 지속 시간도 없다(`--for`가 있으면 그 값).
+        spec["for_secs"] = json!(for_flag.unwrap_or(secs));
+    }
+    Ok(())
 }
 
 #[derive(Args)]
@@ -416,14 +505,28 @@ pub(crate) struct RuleSet {
 
 /// `alert rule create`의 본문(`POST /alert-rules`). 심각도 기본은 warning이다.
 fn rule_create_body(c: &RuleCreate) -> anyhow::Result<Value> {
-    let Some(condition) = c.condition.condition()? else {
-        bail!(
-            "give a condition: --node-metric, --vm-metric, --pool-usage, --node-offline, --vm-failed, \
-             --task-failed, --ha-recovery or --backup-job-failed"
-        );
+    let mut spec = match &c.file {
+        Some(path) => {
+            let mut spec = spec_file(path)?;
+            spec.as_object_mut()
+                .expect("checked")
+                .entry("targets")
+                .or_insert(json!([]));
+            spec
+        }
+        None => {
+            let Some(given) = c.condition.condition()? else {
+                bail!(
+                    "give a condition: --when, --node-metric, --vm-metric, --pool-usage, --node-offline, \
+                     --vm-failed, --task-failed, --ha-recovery, --backup-job-failed or -f FILE"
+                );
+            };
+            // `--target`이 없으면 화면에만 울리는 규칙(계획 79)
+            let mut spec = json!({ "severity": "warning", "targets": [] });
+            put_condition(&mut spec, given, c.opts.for_secs)?;
+            spec
+        }
     };
-    // `--target`이 없으면 화면에만 울리는 규칙(계획 79)
-    let mut spec = json!({ "condition": condition, "severity": "warning", "targets": [] });
     c.opts.apply(&mut spec);
     if c.disabled {
         spec["enabled"] = json!(false);
@@ -435,7 +538,7 @@ fn rule_create_body(c: &RuleCreate) -> anyhow::Result<Value> {
 fn rule_set_spec(current: &Value, s: &RuleSet) -> anyhow::Result<Value> {
     let mut spec = current["spec"].clone();
     match s.condition.condition()? {
-        Some(cond) => spec["condition"] = cond,
+        Some(given) => put_condition(&mut spec, given, s.opts.for_secs)?,
         None => {
             if let Some((op, value)) = s.condition.compare() {
                 if spec["condition"]["metric"].is_null() {
@@ -486,13 +589,66 @@ fn condition_text(c: &Value) -> String {
 
 const RULE_HEADERS: &[&str] = &["NAME", "ENABLED", "SEVERITY", "CONDITION", "FOR", "TARGETS"];
 
+/// `alert rule preview`의 본문(`POST /alert-rules/-preview`)
+async fn preview_body(client: &Client, p: &RulePreview) -> anyhow::Result<Value> {
+    let mut spec = if let Some(rule) = &p.rule {
+        client.get(&format!("/alert-rules/{}", seg(rule))).await?["spec"].clone()
+    } else if let Some(path) = &p.file {
+        spec_file(path)?
+    } else {
+        let Some(given) = p.condition.condition()? else {
+            bail!("give a rule name, --when EXPR, a condition argument or -f FILE");
+        };
+        let mut spec = json!({ "severity": "warning" });
+        put_condition(&mut spec, given, None)?;
+        spec
+    };
+    let obj = spec.as_object_mut().expect("an object");
+    obj.entry("severity").or_insert(json!("warning"));
+    // 대상은 지금 평가에 쓰이지 않는다.
+    obj.insert("targets".into(), json!([]));
+    if !p.nodes.is_empty() {
+        obj.insert("nodes".into(), json!(p.nodes));
+    }
+    if !p.vms.is_empty() {
+        obj.insert("vms".into(), json!(p.vms));
+    }
+    Ok(json!({ "spec": spec }))
+}
+
+const PREVIEW_HEADERS: &[&str] = &["SUBJECT", "RESULT", "MATCHED"];
+
+fn preview_row(p: &Value) -> Vec<String> {
+    let mut result = cell(&p["truth"]);
+    if let Some(ms) = p["active_ms"].as_i64() {
+        result.push_str(&format!(" (alert active {}s)", ms / 1000));
+    }
+    let matched: Vec<&str> = p["matched"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|m| m["text"].as_str()).collect())
+        .unwrap_or_default();
+    vec![
+        subject_text(&p["subject"]),
+        result,
+        if matched.is_empty() {
+            "-".into()
+        } else {
+            matched.join("; ")
+        },
+    ]
+}
+
 fn rule_row(r: &Value) -> Vec<String> {
     let spec = &r["spec"];
     vec![
         cell(&r["name"]),
         (spec["enabled"] != false).to_string(),
         cell(&spec["severity"]),
-        condition_text(&spec["condition"]),
+        // 서버가 식 한 줄을 주면(계획 82) 그것, 옛 서버면 짧은 글
+        match r["status"]["expression"].as_str() {
+            Some(e) => e.to_string(),
+            None => condition_text(&spec["condition"]),
+        },
         format!("{}s", spec["for_secs"].as_u64().unwrap_or(0)),
         // 대상 없는 규칙은 화면에만 울린다(계획 79).
         match spec["targets"].as_array() {
@@ -679,7 +835,7 @@ pub(crate) async fn alert(
                 )?;
             }
         }
-        AlertCmd::Rule { cmd } => match cmd {
+        AlertCmd::Rule { cmd } => match *cmd {
             RuleCmd::List => {
                 let list = client.get("/alert-rules").await?;
                 let items = list["items"].as_array().cloned().unwrap_or_default();
@@ -710,6 +866,34 @@ pub(crate) async fn alert(
                     .delete(&format!("/alert-rules/{}", seg(&rule)))
                     .await?;
                 writeln!(out, "alert rule {rule} deleted")?;
+            }
+            RuleCmd::Preview(p) => {
+                let resp = client
+                    .post("/alert-rules/-preview", &preview_body(client, &p).await?)
+                    .await?;
+                if json_out {
+                    print_json(out, &resp)?;
+                    return Ok(());
+                }
+                let rows: Vec<Vec<String>> = resp["subjects"]
+                    .as_array()
+                    .map(|a| a.iter().map(preview_row).collect())
+                    .unwrap_or_default();
+                table(out, PREVIEW_HEADERS, &rows)?;
+                for n in resp["notes"].as_array().into_iter().flatten() {
+                    writeln!(err, "note: {}", cell(n))?;
+                }
+                node_warnings(
+                    &resp,
+                    err,
+                    &[
+                        ("unreachable", "warning: no answer from"),
+                        ("unsupported", "note: these nodes cannot preview rules yet"),
+                    ],
+                )?;
+                if resp["truncated"] == true {
+                    writeln!(err, "note: more subjects match; narrow with --node or --vm")?;
+                }
             }
             RuleCmd::AddSdnDefaults { targets } => {
                 add_default_rules(client, "/alert-rules/sdn-defaults", targets, json_out, out)
@@ -1280,10 +1464,10 @@ mod tests {
     fn rule_create(args: &[&str]) -> anyhow::Result<Value> {
         let mut argv = vec!["rule", "create"];
         argv.extend_from_slice(args);
-        let AlertCmd::Rule {
-            cmd: RuleCmd::Create(c),
-        } = alert_cmd(&argv)
-        else {
+        let AlertCmd::Rule { cmd } = alert_cmd(&argv) else {
+            unreachable!()
+        };
+        let RuleCmd::Create(c) = *cmd else {
             unreachable!()
         };
         rule_create_body(&c)
@@ -1500,10 +1684,10 @@ mod tests {
 
         // 지표 조건이 아니면 문턱만 바꿀 수 없다.
         let current = json!({ "spec": { "condition": { "kind": "node_offline" } } });
-        let AlertCmd::Rule {
-            cmd: RuleCmd::Set(s),
-        } = alert_cmd(&["rule", "set", "x", "--lt", "3"])
-        else {
+        let AlertCmd::Rule { cmd } = alert_cmd(&["rule", "set", "x", "--lt", "3"]) else {
+            unreachable!()
+        };
+        let RuleCmd::Set(s) = *cmd else {
             unreachable!()
         };
         let err = rule_set_spec(&current, &s).unwrap_err().to_string();
@@ -1966,6 +2150,167 @@ mod tests {
         assert_eq!(
             subject_text(&json!({ "kind": "node", "id": "i1", "name": "n1", "node": "n1" })),
             "node/n1"
+        );
+    }
+
+    /// 계획 82: `--when` 식은 조건 트리가 되고 맨 위의 `for`는 규칙의 지속 시간이다. 단일 조건 인자와 함께 주거나 지속
+    /// 시간을 두 곳에 주면 오류다. `set --when`은 조건을 통째로 바꾼다.
+    #[test]
+    fn when_expressions_become_condition_trees() {
+        let body = rule_create(&[
+            "node-overload",
+            "--when",
+            "node.cpu > 90 for 5m and (node.mem_percent > 95 or node_link_down)",
+            "--target",
+            "ops",
+        ])
+        .unwrap();
+        assert_eq!(
+            body["spec"]["condition"],
+            json!({ "kind": "all", "of": [
+                { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90.0, "for_secs": 300 },
+                { "kind": "any", "of": [
+                    { "kind": "node_metric", "metric": "mem_percent", "op": "gt", "value": 95.0 },
+                    { "kind": "node_link_down", "role": "uplink" } ] } ] })
+        );
+        assert_eq!(body["spec"]["targets"], json!(["ops"]));
+        let body = rule_create(&["w", "--when", "(node.cpu > 90 or vm_failed) for 2m"]);
+        // 대상이 섞인 것은 서버가 400으로 거절한다 — CLI는 문법만 본다.
+        assert_eq!(body.unwrap()["spec"]["for_secs"], 120);
+        let err = rule_create(&["w", "--when", "node.cpu > 90 for 2m", "--for", "1m"]).unwrap_err();
+        assert!(err.to_string().contains("give the duration once"), "{err}");
+        let err = rule_create(&["w", "--when", "node.cpu >", "--target", "ops"]).unwrap_err();
+        assert!(err.to_string().starts_with("--when at column"), "{err}");
+        assert!(
+            Cli::try_parse_from([
+                "t",
+                "alert",
+                "rule",
+                "create",
+                "w",
+                "--when",
+                "node.cpu > 1",
+                "--node-offline"
+            ])
+            .is_err()
+        );
+
+        let current = json!({ "spec": { "condition": { "kind": "node_offline" }, "for_secs": 60,
+                                        "severity": "warning", "targets": [] } });
+        let AlertCmd::Rule { cmd } = alert_cmd(&["rule", "set", "x", "--when", "node.cpu > 90"])
+        else {
+            unreachable!()
+        };
+        let RuleCmd::Set(s) = *cmd else {
+            unreachable!()
+        };
+        let spec = rule_set_spec(&current, &s).unwrap();
+        assert_eq!(
+            spec["condition"],
+            json!({ "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90.0 })
+        );
+        assert_eq!(spec["for_secs"], 0);
+    }
+
+    /// `-f`는 spec 통째(YAML, `spec:` 아래여도 됨)를 읽고 다른 인자를 그 위에 덮는다.
+    #[test]
+    fn rule_files_are_whole_specs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rule.yaml");
+        std::fs::write(
+            &path,
+            "spec:\n  condition:\n    kind: any\n    of:\n      - kind: node_offline\n      - kind: node_joined\n  severity: critical\n",
+        )
+        .unwrap();
+        let file = path.to_str().unwrap();
+        let body = rule_create(&["r", "-f", file, "--target", "ops"]).unwrap();
+        assert_eq!(
+            body,
+            json!({ "name": "r", "spec": {
+                "condition": { "kind": "any", "of": [{ "kind": "node_offline" }, { "kind": "node_joined" }] },
+                "severity": "critical", "targets": ["ops"] } })
+        );
+        assert!(
+            Cli::try_parse_from([
+                "t",
+                "alert",
+                "rule",
+                "create",
+                "r",
+                "-f",
+                file,
+                "--node-offline"
+            ])
+            .is_err()
+        );
+    }
+
+    /// `alert rule preview`는 저장하지 않고 `-preview`로 묻고 대상마다 결과·맞은 조건을 줄로, 덧말·응답 없는 노드를
+    /// 오류 쪽에 적는다. `list`의 조건 열은 서버가 준 식 한 줄이다.
+    #[tokio::test]
+    async fn preview_asks_without_saving_and_lists_show_expressions() {
+        let (client, seen) = fake_api(|method, path| match (method, path) {
+            ("POST", _) => (
+                200,
+                json!({ "evaluator": "node", "truncated": false,
+                        "notes": ["durations (for ...) are not checked"],
+                        "unreachable": ["svc03"], "unsupported": [],
+                        "subjects": [
+                            { "subject": { "kind": "node", "id": "i1", "name": "svc01", "node": "svc01" },
+                              "truth": "true", "tree": { "truth": "true" }, "active_ms": 190000,
+                              "matched": [{ "path": "condition.of[0]", "text": "cpu 93.4 > 90", "value": 93.4 }] },
+                            { "subject": { "kind": "node", "id": "i2", "name": "svc02", "node": "svc02" },
+                              "truth": "false", "tree": { "truth": "false" } } ] }),
+            ),
+            _ => (
+                200,
+                json!({ "items": [{ "name": "node-overload", "spec": {
+                            "condition": { "kind": "all", "of": [] }, "severity": "warning", "targets": [] },
+                            "status": { "evaluator": "node", "expression": "node.cpu > 90 and node.mem_percent > 95" } }] }),
+            ),
+        })
+        .await;
+        let cmd = alert_cmd(&[
+            "rule",
+            "preview",
+            "--when",
+            "node.cpu > 90 for 5m and node.mem_percent > 95",
+            "--node",
+            "svc01",
+        ]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        alert(&client, cmd, false, &mut out, &mut err)
+            .await
+            .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("node/svc01"), "{out}");
+        assert!(out.contains("true (alert active 190s)"), "{out}");
+        assert!(out.contains("cpu 93.4 > 90"), "{out}");
+        let err = String::from_utf8(err).unwrap();
+        assert!(err.contains("note: durations"), "{err}");
+        assert!(err.contains("warning: no answer from: svc03"), "{err}");
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen[0].line, "POST /api/v1/alert-rules/-preview HTTP/1.1");
+            assert_eq!(seen[0].body["spec"]["condition"]["of"][0]["for_secs"], 300);
+            assert_eq!(seen[0].body["spec"]["nodes"], json!(["svc01"]));
+            assert_eq!(seen[0].body["spec"]["targets"], json!([]));
+            assert_eq!(seen[0].body["spec"]["condition"]["kind"], "all");
+        }
+        let mut out = Vec::new();
+        alert(
+            &client,
+            alert_cmd(&["rule", "list"]),
+            false,
+            &mut out,
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains("node.cpu > 90 and node.mem_percent > 95"),
+            "{out}"
         );
     }
 }

@@ -441,6 +441,11 @@ pub struct AlertsStatus {
     /// 리더가 기본 안전 규칙(`default-*`)을 깔았다. 한 번만 깔므로 지운 규칙은 다시 생기지 않는다.
     #[serde(default)]
     pub defaults_installed: bool,
+    /// 리더가 깐 기본 규칙 이름(계획 82 — 뒤 판이 더한 기본 규칙만 한 번 더 깐다). 비었는데 `defaults_installed`면 계획 79의
+    /// 규칙을 깐 것으로 읽는다. 옛 노드는 이 칸을 풀지 못하므로(모르는 칸 거절) 모든 노드가 `rule-builder`를 알 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub defaults: Vec<String>,
 }
 
 /// 텔레메트리 상태
@@ -808,6 +813,7 @@ mod tests {
         let status = SettingsStatus {
             alerts: Some(AlertsStatus {
                 defaults_installed: true,
+                ..AlertsStatus::default()
             }),
             ..SettingsStatus::default()
         };

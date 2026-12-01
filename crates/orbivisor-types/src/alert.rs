@@ -106,6 +106,22 @@ pub struct AlertRuleStatus {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub notified: BTreeMap<Uuid, i64>,
+    /// 평가하는 자리(`node`·`leader`, 계획 82). API 응답에만 채우고 저장하지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub evaluator: Option<String>,
+    /// 조건을 식 언어 한 줄로(`node.cpu > 90 for 5m and …`, 계획 82). API 응답에만 채우고 저장하지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub expression: Option<String>,
+}
+
+impl AlertRuleStatus {
+    /// 응답에만 싣는 계산 칸(`evaluator`·`expression`)을 채운다.
+    pub fn describe(&mut self, spec: &AlertRuleSpec) {
+        self.evaluator = Some(spec.condition.evaluator().as_str().into());
+        self.expression = Some(expr::print_rule(&spec.condition, spec.for_secs));
+    }
 }
 
 /// 심각도(낮은 것부터)
@@ -402,6 +418,16 @@ pub enum Evaluator {
     Node,
     /// 리더(`AlertRule.status.active`에 상태)
     Leader,
+}
+
+impl Evaluator {
+    /// API 이름(`node`·`leader` — 목록 `status.evaluator`, 미리 평가 `evaluator`)
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Node => "node",
+            Self::Leader => "leader",
+        }
+    }
 }
 
 impl AlertCondition {
@@ -781,6 +807,10 @@ pub enum AlertRuleError {
         "at least one condition must be a positive 'if ...' condition: this tree is true when nothing happens"
     )]
     NoPositive,
+    #[error(
+        "{0} is an event the leader sends once; it cannot go in a condition tree, keep it as its own rule"
+    )]
+    TreeEvent(&'static str),
 }
 
 impl AlertRuleError {
@@ -987,6 +1017,11 @@ pub struct ActiveAlert {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub clear_since: Option<i64>,
+    /// 조건 트리(계획 82)에서 마지막으로 참이었을 때 맞은 조건(8개까지). 단일 조건 규칙은 비어 있어 쓰지 않는다(옛 노드도
+    /// 모르는 칸을 버리고 읽는다).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub matched: Vec<tree::Match>,
 }
 
 impl ActiveAlert {
@@ -1060,6 +1095,7 @@ pub fn advance(
                 value: seen.value,
                 last_sent: None,
                 clear_since: None,
+                matched: Vec::new(),
             };
             if for_ms == 0 {
                 a.state = AlertState::Firing;
@@ -1488,11 +1524,15 @@ pub struct HistoryWindow {
 }
 
 /// 한 노드의 경보 읽기(peer RPC `ReadAlerts`)
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct AlertsQuery {
     /// 있으면 보낸 기록도 읽는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<HistoryWindow>,
+    /// 있으면 이 규칙(저장 안 함)을 이 노드의 지금 값으로 평가한다(계획 82 `POST /alert-rules/-preview` — 범위
+    /// `AlertPreview`). 옛 노드는 이 칸을 버리므로 답에 `preview`가 없다(`unsupported`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<AlertRuleSpec>,
 }
 
 /// 한 노드가 가진 노드 경보와 보낸 기록
@@ -1507,6 +1547,71 @@ pub struct AlertsReply {
     /// 활성 경보가 상한(노드마다 500개)을 넘어 더 생긴 경보를 따라가지 못하고 있다.
     #[serde(default, skip_serializing_if = "is_false")]
     pub overflow: bool,
+    /// `query.preview`의 평가(그 노드가 보는 대상들)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<NodePreview>,
+}
+
+// ---- 지금 평가(계획 82 `POST /alert-rules/-preview`) ----
+
+/// 미리 평가에서 한 노드가 본 대상들
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct NodePreview {
+    #[serde(default)]
+    pub subjects: Vec<PreviewSubject>,
+    /// 대상이 [`MAX_PREVIEW_SUBJECTS`]개를 넘어 잘렸다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+/// 미리 평가가 보이는 대상 수 상한
+pub const MAX_PREVIEW_SUBJECTS: usize = 200;
+
+/// `POST /alert-rules/-preview`의 몸
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AlertPreviewRequest {
+    /// 평가할 규칙(저장하지 않는다)
+    pub spec: AlertRuleSpec,
+}
+
+/// 대상 하나의 지금 평가
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PreviewSubject {
+    pub subject: AlertSubject,
+    pub truth: tree::Truth,
+    /// 맞은(참인) 조건
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub matched: Vec<tree::Match>,
+    /// 트리와 같은 모양의 잎마다 결과(카드마다 점)
+    pub tree: tree::TermResult,
+    /// 저장된 같은 규칙의 경보가 이 대상에서 이어진 시간(ms) — "참인 채 3분 10초"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub active_ms: Option<i64>,
+}
+
+/// `POST /alert-rules/-preview`의 응답
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AlertPreviewResponse {
+    /// 평가하는 자리(`node`·`leader`)
+    pub evaluator: String,
+    /// 참 먼저, 모름, 거짓 순(같으면 대상 이름 순)
+    pub subjects: Vec<PreviewSubject>,
+    /// 대상이 200개를 넘어 잘렸다.
+    pub truncated: bool,
+    /// 사람에게 보일 덧말("지속 시간은 따지지 않았습니다" 따위, 영어)
+    pub notes: Vec<String>,
+    /// 답하지 않은 노드(그 노드의 대상은 빠진다)
+    pub unreachable: Vec<String>,
+    /// 미리 평가를 모르는 옛 노드
+    pub unsupported: Vec<String>,
 }
 
 /// `GET /alerts`의 경보 하나(규칙 이름·심각도를 붙인 [`ActiveAlert`])
@@ -1535,6 +1640,10 @@ pub struct AlertView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub clear_since: Option<i64>,
+    /// 조건 트리(계획 82)에서 맞은 조건(웹 경보 목록이 행 아래 작은 글로 보인다)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub matched: Vec<tree::Match>,
 }
 
 /// `GET /alerts`의 응답
@@ -1749,6 +1858,24 @@ pub fn dr_default_rules(targets: &[String]) -> Vec<(&'static str, AlertRuleSpec)
         ),
     ]
 }
+
+/// 계획 79가 깐 기본 안전 규칙 이름(13개). 설정 표지가 이름 목록(`status.alerts.defaults`, 계획 82) 없이 `defaults_installed`만
+/// 있으면 이것들을 깐 것으로 읽는다 — 뒤 판이 [`default_safety_rules`]에 더한 규칙만 한 번 더 깔린다.
+pub const PLAN79_DEFAULT_RULES: &[&str] = &[
+    "default-node-offline",
+    "default-vm-failed",
+    "default-dr-source-returned",
+    "default-dr-rpo-exceeded",
+    "default-dr-run-failed",
+    "default-backup-suspicious",
+    "default-backup-verify-failed",
+    "default-backup-store-unavailable",
+    "default-node-link-down",
+    "default-bond-degraded",
+    "default-certificate-expiring",
+    "default-sdn-quorum-lost",
+    "default-node-joined",
+];
 
 /// 기본 안전 규칙(계획 79 §2): 새 클러스터와 이 판으로 처음 올라온 클러스터에 리더가 한 번 깐다(대상 없음 — 화면에만 울리고,
 /// "기본 규칙에 알림 대상 붙이기"로 대상을 더한다). 이름은 `default-<조건>`(`_` → `-`)이고 [`DEFAULT_RULE_LABEL`]을 붙인다.
@@ -2758,6 +2885,7 @@ mod tests {
             value: Some(91.5),
             last_sent: Some(6),
             clear_since: None,
+            matched: Vec::new(),
         };
         assert_eq!(a.key(), format!("{RULE}/node/{}", Uuid::from_u128(7)));
         let v = serde_json::to_value(&a).unwrap();

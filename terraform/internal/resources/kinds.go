@@ -125,7 +125,7 @@ func grantName(key string) string {
 
 var folderExcluded = map[string]string{"folder": "metadata.folder (a path)"}
 
-// Kinds are the fifteen resources (§10.2).
+// Kinds are the seventeen resources (§10.2; alert rules and HA checks — plan 82).
 var Kinds = []*Kind{
 	{
 		TypeName:    "folder",
@@ -348,6 +348,35 @@ var Kinds = []*Kind{
 			{Name: "preferred_chain", Type: String},
 			{Name: "install", Type: String},
 			{Name: "precheck", Type: Bool},
+		},
+	},
+	{
+		TypeName:    "alert_rule",
+		Manifest:    "AlertRule",
+		Description: "An alert rule: a condition (one condition or an all/any/not tree), how long it must hold, the severity and the notification targets.",
+		Fields: []Field{
+			{Name: "condition", Type: Dynamic, Required: true, Description: "Condition in the server's JSON shape: one condition (`{ kind = \"node_metric\", metric = \"cpu\", op = \"gt\", value = 90 }`) or a tree (`{ kind = \"all\", of = [{ kind = \"node_metric\", metric = \"cpu\", op = \"gt\", value = 90, for_secs = 300 }, { kind = \"node_link_down\" }] }` — `all`, `any`, `not`; terms take `for_secs`, `on = \"host\"` and `within_secs`)."},
+			{Name: "for_secs", Type: Int, Description: "Seconds the condition must hold before it fires (0-86400)."},
+			{Name: "severity", Type: String, Required: true, Description: "`info`, `warning` or `critical`."},
+			{Name: "targets", Type: StringList, Required: true, Description: "Notification target names (0-16; empty: shown on screen only)."},
+			{Name: "repeat_secs", Type: Int, Description: "Repeat a firing alert this often (0: never; default 14400)."},
+			{Name: "send_resolved", Type: Bool, Description: "Notify when it resolves (default true)."},
+			{Name: "nodes", Type: StringList, Description: "Only these nodes (names)."},
+			{Name: "vms", Type: StringList, Description: "Only these VMs (names; VM conditions)."},
+			{Name: "enabled", Type: Bool, Description: "Evaluate the rule (default true)."},
+		},
+	},
+	{
+		TypeName:    "ha_check",
+		Manifest:    "HaCheck",
+		Description: "An HA health check: what each node checks (a link, ping targets or a pool) and what the leader does when it fails on a node.",
+		Fields: []Field{
+			{Name: "role", Type: String, Required: true, Description: "`management`, `storage` or `vm`."},
+			{Name: "target", Type: Dynamic, Required: true, Description: "What to check, e.g. `{ kind = \"link\", iface = \"bond0\" }`, `{ kind = \"ping\", addresses = [\"10.0.0.1\"] }` or `{ kind = \"pool\", name = \"ceph-rbd\" }`."},
+			{Name: "on_fail", Type: String, Description: "`warn`, `migrate`, `restart_elsewhere` or `fence` (default: the role's)."},
+			{Name: "grace_secs", Type: Int, Description: "Seconds a failure must last before acting (10-600)."},
+			{Name: "nodes", Type: Dynamic, Description: "Per-node targets, e.g. `{ svc02 = { kind = \"link\", iface = \"eno2\" } }`."},
+			{Name: "enabled", Type: Bool, Description: "Run the check (default true)."},
 		},
 	},
 }

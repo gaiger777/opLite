@@ -1620,6 +1620,7 @@ impl orbivisor_peer::AlertsSource for FakeAlerts {
                 value: Some(97.5),
                 last_sent: Some(1_000),
                 clear_since: None,
+                matched: Vec::new(),
             }],
             history: query
                 .history
@@ -1637,6 +1638,7 @@ impl orbivisor_peer::AlertsSource for FakeAlerts {
                 })
                 .unwrap_or_default(),
             overflow: false,
+            preview: None,
         })
     }
 }
@@ -1685,6 +1687,7 @@ async fn alerts_are_read_from_a_member() {
             &target.addr,
             AlertsQuery {
                 history: Some(window(1_000_000)),
+                preview: None,
             },
             WAIT,
         )

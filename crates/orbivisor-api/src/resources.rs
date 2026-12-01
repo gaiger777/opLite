@@ -464,7 +464,9 @@ list_and_get!(
     AlertRuleStatus,
     "/alert-rules",
     "/alert-rules/{key}",
-    "alerts"
+    "alerts",
+    // 응답에만 평가 자리와 식 한 줄(계획 82)
+    |_, _, _, rule| rule.status.describe(&rule.spec)
 );
 list_and_get!(
     list_placement_rules,

@@ -4,11 +4,13 @@
 //! 파일 IO는 막히는 호출이다(async 쪽은 `spawn_blocking`에서 부른다).
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use orbivisor_peer::AlertsSource;
@@ -49,8 +51,10 @@ pub(crate) struct NodeAlertState {
 impl NodeAlertState {
     /// 파일에 다시 쓸 만큼 바뀌었는지. 지표 값(`value`)과 리비전만 바뀐 것은 쓰지 않는다(5초마다 쓰지 않게).
     pub fn durable_eq(&self, other: &Self) -> bool {
+        // 맞은 조건(계획 82)의 글에도 지표 값과 지난 시간이 든다.
         let strip = |a: &ActiveAlert| ActiveAlert {
             value: None,
+            matched: Vec::new(),
             ..a.clone()
         };
         self.events == other.events
@@ -76,6 +80,10 @@ struct Inner {
     state: Mutex<NodeAlertState>,
     /// 기록 파일 쓰기·돌리기를 하나씩. 메모리 장부는 여기에 기록을 둔다.
     history: Mutex<Vec<NotificationRecord>>,
+    /// 지금 평가(계획 82)를 이 노드의 상태로 답하려고 경보 엔진이 붙인다(없으면 답에 `preview`가 없다 — `unsupported`).
+    app: OnceLock<Weak<crate::state::AppState>>,
+    /// 사용자마다 마지막 지금 평가 요청 때(5초에 하나)
+    previews: Mutex<HashMap<uuid::Uuid, Instant>>,
 }
 
 impl std::fmt::Debug for AlertBook {
@@ -95,6 +103,8 @@ impl AlertBook {
             dir: None,
             state: Mutex::default(),
             history: Mutex::default(),
+            app: OnceLock::new(),
+            previews: Mutex::default(),
         }))
     }
 
@@ -130,7 +140,26 @@ impl AlertBook {
             dir: Some(dir),
             state: Mutex::new(state),
             history: Mutex::default(),
+            app: OnceLock::new(),
+            previews: Mutex::default(),
         })))
+    }
+
+    /// 지금 평가를 답할 앱 상태를 붙인다(경보 엔진이 시작할 때 한 번).
+    pub(crate) fn attach(&self, app: Weak<crate::state::AppState>) {
+        let _ = self.0.app.set(app);
+    }
+
+    /// 사용자의 지금 평가 요청을 받는다: 앞 요청에서 `every`가 지나지 않았으면 남은 시간
+    pub(crate) fn preview_gate(&self, user: uuid::Uuid, every: Duration) -> Result<(), Duration> {
+        let now = Instant::now();
+        let mut map = self.0.previews.lock().unwrap();
+        map.retain(|_, at| now.duration_since(*at) < every);
+        if let Some(at) = map.get(&user) {
+            return Err(every.saturating_sub(now.duration_since(*at)));
+        }
+        map.insert(user, now);
+        Ok(())
     }
 
     /// 이 노드 이름
@@ -222,10 +251,16 @@ impl AlertsSource for AlertBook {
                     .map_err(|e| e.to_string())?
             }
         };
+        // 지금 평가(계획 82): 붙은 앱 상태로 이 노드가 보는 대상을 평가한다.
+        let preview = match (query.preview, self.0.app.get().and_then(Weak::upgrade)) {
+            (Some(spec), Some(app)) => Some(super::preview::here(&app, &spec)),
+            _ => None,
+        };
         Ok(AlertsReply {
             active,
             history,
             overflow,
+            preview,
         })
     }
 }
@@ -303,6 +338,7 @@ mod tests {
             value: Some(value),
             last_sent: Some(1),
             clear_since: None,
+            matched: Vec::new(),
         }
     }
 
@@ -413,6 +449,7 @@ mod tests {
         let reply = AlertsSource::read(
             &book,
             AlertsQuery {
+                preview: None,
                 history: Some(HistoryWindow {
                     since: 0,
                     until: 100,

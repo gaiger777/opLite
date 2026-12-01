@@ -398,6 +398,10 @@ fn shape(
     if !c.is_tree() {
         *leaves += 1;
         c.validate_leaf().map_err(|e| e.at(path))?;
+        // 리더가 보는 이벤트(백업 작업·DR 실행 실패, 게이트웨이 옮김)는 대상마다 일어난 때를 기억하지 않아 트리에 넣지 않는다.
+        if c.is_event() && c.locality() == Locality::Leader {
+            return Err(AlertRuleError::TreeEvent(c.kind()).at(path));
+        }
         if c.is_event() {
             if t.for_secs != 0 {
                 return Err(AlertRuleError::EventFor(c.kind()).at(path));
@@ -1083,6 +1087,25 @@ mod tests {
         assert_eq!(v.matched[0].text, "task_failed: 10m ago");
         assert_eq!(run(Some(1_000_000 - 600_001)).truth, Truth::False);
         assert_eq!(run(None).truth, Truth::False);
+    }
+
+    /// 리더가 한 번 보내는 이벤트(백업 작업·DR 실행 실패, 게이트웨이 옮김)는 트리에 넣지 않는다(계획 82-2 — 대상마다 일어난
+    /// 때를 기억하지 않음). 노드 이벤트(`task_failed`·`ha_recovery`)는 된다.
+    #[test]
+    fn leader_events_stay_out_of_trees() {
+        let e = err(json!({"kind": "any", "of": [
+            {"kind": "backup_verify_failed"}, {"kind": "backup_job_failed"}]}));
+        assert_eq!(
+            e,
+            "condition.of[1]: backup_job_failed is an event the leader sends once; it cannot go in a condition tree, keep it as its own rule"
+        );
+        assert!(
+            rule(json!({"kind": "any", "of": [
+                {"kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90},
+                {"kind": "ha_recovery", "within_secs": 60}]}))
+            .validate()
+            .is_ok()
+        );
     }
 
     /// matched: 참인 가지만, 8개까지, 한 줄 120바이트까지, not은 "not …" 한 줄
