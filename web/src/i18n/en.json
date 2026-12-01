@@ -493,7 +493,8 @@
       "vm-export-delete": "Delete export {{target}}",
       "apply": "Apply {{target}}",
       "apply-set": "YAML apply — set {{target}}",
-      "acme-order": "Order certificate {{target}}"
+      "acme-order": "Order certificate {{target}}",
+      "ha-check-observe": "HA check {{check}} on {{target}} observed: {{action}} (not done)"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -514,7 +515,8 @@
       "vms": "VMs: {{vms}}.",
       "limitedBy": "Limited by {{nodes}}.",
       "runningVms_one": "{{count}} running VM changes at its next power cycle.",
-      "runningVms_other": "{{count}} running VMs change at their next power cycle."
+      "runningVms_other": "{{count}} running VMs change at their next power cycle.",
+      "branches": "Matched: {{branches}}."
     },
     "cephStage": {
       "checking": "Checking the node",
@@ -2066,7 +2068,8 @@
       },
       "checks": "Health checks",
       "noChecks": "The node reports no health checks.",
-      "since": "Since"
+      "since": "Since",
+      "parts": "Several conditions · {{failing}} of {{total}} failing"
     },
     "hotplug": "Add while running: vCPU {{cpu}}, memory {{memory}}",
     "yes": "yes",
@@ -2878,12 +2881,14 @@
     "roles": {
       "management": "Management network",
       "storage": "Shared storage connection",
-      "vm": "VM network"
+      "vm": "VM network",
+      "node": "Whole node"
     },
     "roleHint": {
       "management": "The network used to manage the node. VMs can keep running without it, so by default it only warns.",
       "storage": "Whether the node reaches the shared storage holding VM disks. If not, VMs using those disks are started again on another node.",
-      "vm": "A network VMs use. If it fails, VMs on it are moved to another node while running (live migration)."
+      "vm": "A network VMs use. If it fails, VMs on it are moved to another node while running (live migration).",
+      "node": "When one node is at risk (several conditions). All HA VMs on that node are affected."
     },
     "kinds": {
       "link": "Link",
@@ -2924,7 +2929,16 @@
       "action": "This reaction is not allowed for what it checks.",
       "grace": "The wait time is a whole number of seconds from 10 to 600.",
       "overrideNode": "Choose the node for this override."
-    }
+    },
+    "multiCreate": "Create with several conditions",
+    "wouldHave": "Would have acted",
+    "observeBadge": "Observe",
+    "watching_one": "Observing · would have acted {{count}} time in the last 7 days",
+    "watching_other": "Observing · would have acted {{count}} times in the last 7 days",
+    "endObserve": "End observing and turn on",
+    "endObserveTitle": "End observing {{name}} and turn it on?",
+    "endObserveDescription": "From now on, when the conditions match it will really “{{action}}” instead of only recording it. It would have acted {{count}} times in the last 7 days.",
+    "observeEnded": "HA check {{name}} is no longer observing and is on."
   },
   "placementRules": {
     "pageHint": "Rules for which nodes VMs run on. Creating, starting or moving a VM that would break a 'hard' rule is refused; 'if possible' rules are kept when possible. Adding a rule does not move VMs already placed.",
@@ -3483,7 +3497,8 @@
       "dr_rpo_exceeded": "DR recovery point over RPO",
       "dr_run_failed": "DR run failed",
       "dr_source_returned": "Source cluster back after a DR failover",
-      "node_joined": "Node joined"
+      "node_joined": "Node joined",
+      "ha_check_observed": "HA check observed: would have acted"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3522,7 +3537,8 @@
       "dr_rpo_exceeded": "DR recovery point over RPO",
       "dr_run_failed": "DR run failed",
       "dr_source_returned": "DR source cluster back",
-      "node_joined": "Node joined"
+      "node_joined": "Node joined",
+      "ha_check_observed": "HA check observation"
     },
     "rules": {
       "create": "Create rule",

@@ -160,3 +160,35 @@ it("marks a slower port in the node interfaces dialog", async () => {
     "1 Gb/sSpeed dropped 10G→1G",
   );
 });
+
+// 계획 82-7: 다중 조건 HA 검사의 노드 보고(`parts`)는 "해당 없음" 대신 조건마다 센다.
+it("counts the parts of a check with several conditions", async () => {
+  const node = {
+    ...NODE,
+    status: {
+      ...NODE.status,
+      checks: [
+        {
+          name: "rack",
+          state: "unknown",
+          parts: ["failing", "ok"],
+          rev: 3,
+          error: "link(bond0): failing",
+        },
+        { name: "calm", state: "unknown", parts: ["ok", "ok", "ok"], rev: 1 },
+      ],
+    },
+  } as Node;
+  mockLists({ node: [node] });
+  renderPage(<NodeInterfacesDialog node={node} onClose={() => {}} />);
+  const table = await screen.findByRole("table", { name: "Health checks" });
+  expect(within(table).getByRole("row", { name: /rack/ })).toHaveTextContent(
+    "Several conditions · 1 of 2 failing",
+  );
+  expect(within(table).getByRole("row", { name: /rack/ })).toHaveTextContent(
+    "link(bond0): failing",
+  );
+  expect(within(table).getByRole("row", { name: /calm/ })).toHaveTextContent(
+    "Several conditions · 0 of 3 failing",
+  );
+});

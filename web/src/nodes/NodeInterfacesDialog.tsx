@@ -184,9 +184,7 @@ export function NodeInterfacesDialog({
                   <TableRow key={check.name}>
                     <TableCell className="font-medium">{check.name}</TableCell>
                     <TableCell>
-                      <Badge variant={CHECK_BADGE[check.state]}>
-                        {t(`nodes.checkState.${check.state}`)}
-                      </Badge>
+                      <CheckStateBadge check={check} />
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
                       {check.since ? formatTime(new Date(check.since * 1000), i18n.language) : "—"}
@@ -206,6 +204,23 @@ export function NodeInterfacesDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * 검사 상태 배지. 다중 조건 검사(계획 82-7 — `parts`)는 노드가 상태를 정하지 않고(`unknown`) 리더가 트리를 평가하므로
+ * "해당 없음" 대신 조건마다 결과를 센다(실패한 것이 있으면 빨갛게).
+ */
+function CheckStateBadge({ check }: { check: NonNullable<Node["status"]["checks"]>[number] }) {
+  const { t } = useTranslation();
+  if (check.parts) {
+    const failing = check.parts.filter((p) => p === "failing" || p === "degraded").length;
+    return (
+      <Badge variant={failing > 0 ? "destructive" : "outline"}>
+        {t("nodes.interfaces.parts", { failing, total: check.parts.length })}
+      </Badge>
+    );
+  }
+  return <Badge variant={CHECK_BADGE[check.state]}>{t(`nodes.checkState.${check.state}`)}</Badge>;
 }
 
 /** 검사 상태의 배지 모양 */

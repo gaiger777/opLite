@@ -230,6 +230,18 @@ export const appRoutes: RouteObject[] = [
                 path: "ha-checks",
                 lazy: page(() => import("@/ha-checks/HaChecksPage"), "HaChecksPage"),
               },
+              // HA 검사 편집기(계획 82-7 — 다중 조건, `-new`는 새 검사). 조건 빌더 문구도 그때 받는다.
+              {
+                path: "ha-checks/:name",
+                lazy: async () => {
+                  const [m, s] = await Promise.all([
+                    import("@/ha-checks/HaCheckEditor"),
+                    import("@/rules/strings"),
+                  ]);
+                  await s.loadRuleStrings();
+                  return { Component: m.HaCheckEditorPage };
+                },
+              },
               {
                 path: "placement-rules",
                 lazy: page(() => import("@/placement/PlacementRulesPage"), "PlacementRulesPage"),

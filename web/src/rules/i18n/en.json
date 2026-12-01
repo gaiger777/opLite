@@ -299,6 +299,173 @@
       "forGroup": "for {{d}} in a row:",
       "perSec": "{{n}}/s",
       "listSep": "/"
+    },
+    "ha": {
+      "newTitle": "New HA check (several conditions)",
+      "editTitle": "Edit {{name}}",
+      "back": "Back to the list",
+      "noPermission": "You can’t change HA checks.",
+      "oldNodes": "Checks with several conditions need every node on the new version. Upgrade these nodes first: {{nodes}}",
+      "notFound": "HA check {{name}} was not found.",
+      "settings": "Check settings",
+      "noPool": "remove the pool conditions first",
+      "observe": "Observe mode",
+      "observeOn": "It records what it would have done instead of acting. Watch it for a few days, then use “End observing and turn on” in the list.",
+      "observeOff": "It acts as soon as the conditions match.",
+      "observeOffDanger": "It acts as soon as the conditions match. This is a risky action, so observe it for a few days first.",
+      "fixFirst": "Fix the fields in red first.",
+      "conditions": "Conditions",
+      "count": "{{leaves}}/8 conditions · {{depth}}/3 levels",
+      "treeHint": "A matching condition counts as a failure. “And” needs all of them, “or” needs any one.",
+      "noPositive": "“Not” alone can’t make a check. Add at least one condition that means a failure.",
+      "side": "Sentence, safety check and evaluation",
+      "limitLeaves": "A check can have up to 8 conditions.",
+      "limitDepth": "Groups can be nested up to 3 levels.",
+      "dropLimit": "it would go over the limits (8 conditions, 3 levels)",
+      "problem": {
+        "small": "A group needs at least two conditions.",
+        "big": "A group can hold up to 8 conditions.",
+        "deep": "The groups are nested too deeply. Use up to 3 levels.",
+        "many": "A check can have up to 8 conditions."
+      },
+      "kinds": {
+        "link": "Link down",
+        "ping": "Ping fails",
+        "pool": "Storage pool unreachable",
+        "cluster_link": "Cluster link down",
+        "hardware": "Hardware problem",
+        "power_off": "Powered off (BMC)"
+      },
+      "groups": {
+        "network": "Network",
+        "storage": "Storage",
+        "hardware": "Hardware",
+        "power": "Power"
+      },
+      "parts": {
+        "psu_redundancy": "PSU redundancy",
+        "psu": "Power supply",
+        "fan": "Fan",
+        "temperature": "Temperature",
+        "disk": "Disk",
+        "memory": "Memory",
+        "raid": "RAID"
+      },
+      "partSay": {
+        "psu_redundancy": "PSU redundancy",
+        "psu": "the power supply",
+        "fan": "a fan",
+        "temperature": "the temperature",
+        "disk": "a disk",
+        "memory": "memory",
+        "raid": "RAID"
+      },
+      "actions": {
+        "warn": "Warn",
+        "migrate": "Move (live migration)",
+        "restart_elsewhere": "Restart on another node",
+        "fence": "Power off (fence)"
+      },
+      "actionHint": {
+        "warn": "Only warns and records it. VMs stay where they are.",
+        "migrate": "Moves running VMs to another node. Use it while the node still works.",
+        "restart_elsewhere": "Forces the VMs off and starts them on another node. This is risky, so it needs direct evidence.",
+        "fence": "Powers off the node and starts its VMs on another node. This is risky, so it needs direct evidence."
+      },
+      "roleHint": {
+        "node": "All HA VMs of the node are affected. Pool conditions are allowed.",
+        "storage": "HA VMs that use the pool are affected.",
+        "vm": "HA VMs on that network are affected. Pool conditions are not allowed.",
+        "management": "Only warns or powers off. Pool conditions are not allowed."
+      },
+      "vms": {
+        "node": "all HA VMs of the node",
+        "storage": "the HA VMs using that storage",
+        "vm": "the HA VMs on that network",
+        "management": "the node’s HA VMs"
+      },
+      "do": {
+        "warn": "only warn",
+        "migrate": "move {{vms}} to another node",
+        "restart_elsewhere": "restart {{vms}} on another node",
+        "fence": "power off the node and restart its HA VMs on another node"
+      },
+      "watch": {
+        "warn": "only record that it would warn (observe mode)",
+        "migrate": "only record that it would move {{vms}} (observe mode)",
+        "restart_elsewhere": "only record that it would restart {{vms}} on another node (observe mode)",
+        "fence": "only record that it would power off the node and restart its HA VMs (observe mode)"
+      },
+      "say": {
+        "link_and": "link {{iface}} is down",
+        "link_or": "link {{iface}} is down",
+        "link_end": "link {{iface}} is down",
+        "ping_and": "{{addresses}}{{via}} do not answer ping",
+        "ping_or": "{{addresses}}{{via}} do not answer ping",
+        "ping_end": "{{addresses}}{{via}} do not answer ping",
+        "ping_need_and": "fewer than {{need}} of {{addresses}}{{via}} answer ping",
+        "ping_need_or": "fewer than {{need}} of {{addresses}}{{via}} answer ping",
+        "ping_need_end": "fewer than {{need}} of {{addresses}}{{via}} answer ping",
+        "pool_and": "pool {{name}} can’t be reached",
+        "pool_or": "pool {{name}} can’t be reached",
+        "pool_end": "pool {{name}} can’t be reached",
+        "pool_degraded_and": "pool {{name}} can’t be reached or lost some paths",
+        "pool_degraded_or": "pool {{name}} can’t be reached or lost some paths",
+        "pool_degraded_end": "pool {{name}} can’t be reached or lost some paths",
+        "cluster_link_and": "cluster link {{n}} is down",
+        "cluster_link_or": "cluster link {{n}} is down",
+        "cluster_link_end": "cluster link {{n}} is down",
+        "hardware_critical_and": "{{part}} is critical",
+        "hardware_critical_or": "{{part}} is critical",
+        "hardware_critical_end": "{{part}} is critical",
+        "hardware_warning_and": "{{part}} is at warning or worse",
+        "hardware_warning_or": "{{part}} is at warning or worse",
+        "hardware_warning_end": "{{part}} is at warning or worse",
+        "power_off_and": "the node is powered off (checked by BMC)",
+        "power_off_or": "the node is powered off (checked by BMC)",
+        "power_off_end": "the node is powered off (checked by BMC)",
+        "via": " (via {{via}})",
+        "intro": "If this lasts more than {{grace}} s, {{what}}:",
+        "outro": ""
+      },
+      "safety": {
+        "title": "Safety check",
+        "branch": "This combination has no direct evidence: {{branch}}. Hardware warnings or “not” alone never trigger “{{action}}”. Add a failed link, ping, pool or cluster link, or power off, or change On failure to “Move” or “Warn”.",
+        "grace": "This check needs a wait time of at least {{min}} s.",
+        "shape": "The conditions are not valid: {{message}}",
+        "checking": "Checking…",
+        "ok": "No problems.",
+        "okDanger": "Passed. Every combination has direct evidence.",
+        "rules": "Risky actions (restart on another node, power off) need direct evidence (a failed link, ping, pool or cluster link, or power off) in every combination and a wait time of at least 30 s (10 s if it is only power off). Only one node is handled at a time."
+      },
+      "notes": {
+        "guessed": "Nodes measure new conditions only after the check is saved. Until then the values come from other checks and what the nodes report, or are unknown.",
+        "powerOff": "Power off is read from the BMC by the leader only when a node stops answering. Running nodes show false, silent nodes unknown."
+      },
+      "previewHint": "Evaluated again with the current values after each change. Nothing is saved. Pick a node to show its values on the cards.",
+      "noNodes": "There are no nodes to evaluate.",
+      "byNode": "Results by node",
+      "outcome": {
+        "nothing": "nothing to do",
+        "warn": "warn only",
+        "shared": "several nodes at once — warn only",
+        "leader": "the leader itself — warn only",
+        "respond": "would act"
+      },
+      "branches": "Matching combination: {{branches}}",
+      "cli": "Show as CLI",
+      "copyCli": "Copy the CLI command",
+      "cliWait": "Shown after the conditions are evaluated.",
+      "viaPlaceholder": "via (optional)",
+      "degraded": "Partly down too",
+      "degradedHint": "Also counts as a failure when only some paths are down (degraded).",
+      "linkNumber": "Link number",
+      "part": "Part",
+      "powerOffHint": "when the node stops answering and its BMC says it is off",
+      "poolRole": "only for “Whole node” or “Shared storage”",
+      "errors": {
+        "clusterLink": "The link number is 1–255."
+      }
     }
   }
 }

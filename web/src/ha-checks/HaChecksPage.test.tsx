@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -284,4 +284,88 @@ it("explains HA checks and offers to create one when there are none", async () =
   expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Create HA check" }));
   expect(await screen.findByRole("dialog", { name: "Create HA check" })).toBeVisible();
+});
+
+// 계획 82-7: 다중 조건 검사 — 문장, "관찰" 배지, "했을 일" 열, 관찰 끝내기, 편집기로 가기
+const rack = haCheck("rack", 9, {
+  role: "node",
+  on_fail: "fence",
+  grace_secs: 30,
+  observe: true,
+  when: {
+    kind: "any",
+    of: [
+      { kind: "power_off" },
+      {
+        kind: "all",
+        of: [
+          { kind: "link", iface: "bond0" },
+          { kind: "pool", name: "nas" },
+        ],
+      },
+    ],
+  },
+});
+delete (rack.spec as { target?: unknown }).target;
+const READY_NODES = NODES.map((n) => ({
+  ...n,
+  status: { ...n.status, features: ["ha-checks", "rule-builder"] },
+}));
+
+it("shows checks with several conditions, what they would have done and ends observing", async () => {
+  mockLists({ node: READY_NODES, "storage-pool": POOLS });
+  checks(rack, stor);
+  let put: { body: unknown; ifMatch: string | null } | undefined;
+  server.use(
+    http.get(apiUrl("/ha-checks/-observed"), () =>
+      HttpResponse.json({
+        checks: [
+          {
+            check: "rack",
+            count: 3,
+            last_at: 1_795_000_000_000,
+            last_node: "node-a",
+            last_would: "fence",
+            last_detail: "link(bond0) and pool(nas)",
+          },
+        ],
+      }),
+    ),
+    http.put(apiUrl("/ha-checks/:key"), async ({ request }) => {
+      put = { body: await request.json(), ifMatch: request.headers.get("If-Match") };
+      return HttpResponse.json(rack);
+    }),
+  );
+  const { router } = renderPage(<HaChecksPage />, { path: "/ha-checks" });
+  const user = userEvent.setup();
+  const table = await screen.findByRole("table", { name: "HA failure checks" });
+  await within(table).findByText("rack");
+  const r = cells(table, "rack");
+  expect(r("Name")).toHaveTextContent("rackObserve");
+  expect(r("What it checks")).toHaveTextContent("Whole node");
+  expect(r("Target")).toHaveTextContent(
+    "the node is powered off (checked by BMC), or (link bond0 is down, and pool nas can’t be reached)",
+  );
+  expect(await within(table).findByText("3")).toBeInTheDocument();
+  expect(cells(table, "stor")("Would have acted")).toHaveTextContent("-");
+  expect(screen.getByRole("link", { name: "Create with several conditions" })).toHaveAttribute(
+    "href",
+    "/ha-checks/-new",
+  );
+  expect(
+    screen.getByText(/Observing · would have acted 3 times in the last 7 days/),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "End observing and turn on" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "End observing rack and turn it on?",
+  });
+  expect(dialog).toHaveTextContent("It would have acted 3 times in the last 7 days.");
+  await user.click(within(dialog).getByRole("button", { name: "End observing and turn on" }));
+  await waitFor(() => expect(put).toBeDefined());
+  expect(put!.ifMatch).toBe("1");
+  expect((put!.body as { spec: Record<string, unknown> }).spec.observe).toBeUndefined();
+  expect((put!.body as { spec: Record<string, unknown> }).spec.when).toEqual(rack.spec.when);
+  // 다중 조건 검사의 편집은 편집기 쪽으로
+  await user.click(screen.getByRole("button", { name: "Edit HA check rack" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/ha-checks/rack"));
 });

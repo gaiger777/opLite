@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
-import { type RefObject, useRef, useState } from "react";
+import { Eye, ListTree, Pencil, Plus, Trash2, X } from "lucide-react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
@@ -39,6 +40,7 @@ import {
   emptyTarget,
   fromSpec,
   interfaceNames,
+  isWhenCheck,
   ROLES,
   sameSpec,
   sharedPools,
@@ -47,7 +49,10 @@ import {
   targetKinds,
   targetText,
   toSpec,
+  useRuleBuilderMissing,
 } from "@/ha-checks/checks";
+import { conditionLine } from "@/ha-checks/haTree";
+import { loadRuleStrings } from "@/rules/strings";
 
 /** 검사 목록의 캐시 키. HA 검사는 watch 종류가 아니어서(옛 API 노드의 404) 바꾼 뒤 다시 읽는다. */
 const CHECKS_KEY = ["ha-checks"] as const;
@@ -75,9 +80,31 @@ export function HaChecksPage() {
   const write = perms.can("write", "ha-check");
   const list = [...(checks.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const reload = () => queryClient.invalidateQueries({ queryKey: CHECKS_KEY });
+  const navigate = useNavigate();
+  // 다중 조건 검사(계획 82-7): 모든 노드가 `rule-builder`를 알 때만 편집기로 만든다(아니면 빠른 대화상자만).
+  const builder = useRuleBuilderMissing();
+  const multi = list.some(isWhenCheck);
+  // 관찰 모드 검사의 "했을 일"(지난 7일 기록 Task 수) — 다중 조건 검사가 있을 때만 묻는다.
+  const observed = useQuery({
+    queryKey: [...CHECKS_KEY, "observed"],
+    queryFn: () => call(api.GET("/ha-checks/-observed")),
+    select: (r) => new Map(r.checks.map((c) => [c.check, c])),
+    enabled: multi,
+  });
+  const watching = list.filter((c) => c.spec.observe === true);
+  const [ending, setEnding] = useState<HaCheck | null>(null);
+  const [endOpen, setEndOpen] = useState(false);
+  // 조건 문장(HA 잎의 말)은 빌더 문구에 있다 — 다중 조건 검사가 있으면 받는다.
+  const [, setStrings] = useState(false);
+  useEffect(() => {
+    if (multi) {
+      void loadRuleStrings().then(() => setStrings(true));
+    }
+  }, [multi]);
+  const did = (name: string) => observed.data?.get(name)?.count ?? 0;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 break-keep">
       <PageHeader
         id="ha-checks-title"
         title={t("nav.item.haChecks")}
@@ -89,6 +116,14 @@ export function HaChecksPage() {
               {/* 노드·풀 목록을 읽어야 대상을 고른다. */}
               {!nodes.isSuccess && <ListPending error={nodes.error} />}
               {nodes.isSuccess && !pools.isSuccess && <ListPending error={pools.error} />}
+              {builder.ready && (
+                <Button asChild variant="outline">
+                  <Link to="/ha-checks/-new">
+                    <ListTree />
+                    {t("haChecks.multiCreate")}
+                  </Link>
+                </Button>
+              )}
               <Button
                 disabled={!nodes.isSuccess || !pools.isSuccess || !checks.isSuccess}
                 onClick={(e) => {
@@ -103,6 +138,33 @@ export function HaChecksPage() {
           )
         }
       />
+      {watching.map((check) => (
+        <div
+          key={check.id}
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-info/40 bg-info-soft px-3 py-2 text-sm"
+        >
+          <Eye className="size-4 shrink-0 text-info-fg" aria-hidden />
+          <span className="min-w-0 break-keep">
+            <span className="font-medium">{check.name}</span>
+            {" · "}
+            {t("haChecks.watching", { count: did(check.name) })}
+          </span>
+          {write && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-auto"
+              onClick={(e) => {
+                opener.current = e.currentTarget;
+                setEnding(check);
+                setEndOpen(true);
+              }}
+            >
+              {t("haChecks.endObserve")}
+            </Button>
+          )}
+        </div>
+      ))}
       {checks.isSuccess && list.length === 0 ? (
         <EmptyState
           title={t("haChecks.empty")}
@@ -134,6 +196,7 @@ export function HaChecksPage() {
               <TableHead>{t("haChecks.onFail")}</TableHead>
               <TableHead>{t("haChecks.grace")}</TableHead>
               <TableHead>{t("haChecks.overrides")}</TableHead>
+              <TableHead>{t("haChecks.wouldHave")}</TableHead>
               <TableHead>{t("common.state")}</TableHead>
               {write && (
                 <TableHead>
@@ -144,7 +207,7 @@ export function HaChecksPage() {
           </TableHeader>
           <TableBody>
             {list.length === 0 && (
-              <TableMessage colSpan={write ? 8 : 7} query={checks} empty={t("haChecks.empty")} />
+              <TableMessage colSpan={write ? 9 : 8} query={checks} empty={t("haChecks.empty")} />
             )}
             {list.map((check) => {
               const s = check.spec;
@@ -153,9 +216,24 @@ export function HaChecksPage() {
               );
               return (
                 <TableRow key={check.id}>
-                  <TableCell className="font-medium">{check.name}</TableCell>
+                  <TableCell className="font-medium">
+                    {check.name}
+                    {s.observe && (
+                      <Badge variant="secondary" className="ml-2">
+                        {t("haChecks.observeBadge")}
+                      </Badge>
+                    )}
+                  </TableCell>
                   <TableCell>{t(`haChecks.roles.${s.role}`)}</TableCell>
-                  <TableCell className="font-mono text-xs">{targetText(s.target)}</TableCell>
+                  {s.when ? (
+                    <TableCell className="max-w-96 min-w-48 text-xs break-keep whitespace-normal">
+                      {conditionLine(s.when, t)}
+                    </TableCell>
+                  ) : (
+                    <TableCell className="font-mono text-xs">
+                      {s.target ? targetText(s.target) : "—"}
+                    </TableCell>
+                  )}
                   <TableCell>
                     {s.on_fail ? (
                       t(`haChecks.actions.${s.on_fail}`)
@@ -176,6 +254,9 @@ export function HaChecksPage() {
                       .map(([node, target]) => `${node}=${targetText(target)}`)
                       .join(", ") || "—"}
                   </TableCell>
+                  <TableCell className="tabular-nums">
+                    {s.when && did(check.name) > 0 ? did(check.name) : "-"}
+                  </TableCell>
                   <TableCell>
                     {/* 서버는 켜짐(기본)을 쓰지 않는다. */}
                     <Badge variant={(s.enabled ?? true) ? "default" : "outline"}>
@@ -190,6 +271,11 @@ export function HaChecksPage() {
                         aria-label={t("haChecks.editNamed", { name: check.name })}
                         disabled={!nodes.isSuccess || !pools.isSuccess}
                         onClick={(e) => {
+                          // 다중 조건 검사는 편집기 쪽에서 고친다.
+                          if (isWhenCheck(check)) {
+                            void navigate(`/ha-checks/${encodeURIComponent(check.name)}`);
+                            return;
+                          }
                           opener.current = e.currentTarget;
                           setEditing(check);
                         }}
@@ -226,6 +312,32 @@ export function HaChecksPage() {
           onSaved={reload}
         />
       )}
+      <ConfirmDialog
+        open={endOpen}
+        onOpenChange={setEndOpen}
+        returnFocus={opener}
+        title={t("haChecks.endObserveTitle", { name: ending?.name })}
+        description={t("haChecks.endObserveDescription", {
+          action: ending
+            ? t(`haChecks.actions.${ending.spec.on_fail ?? defaultAction(ending.spec.role)}`)
+            : "",
+          count: ending ? did(ending.name) : 0,
+        })}
+        confirmLabel={t("haChecks.endObserve")}
+        onConfirm={async () => {
+          const check = ending!;
+          const spec = { ...check.spec };
+          delete spec.observe;
+          await call(
+            api.PUT("/ha-checks/{key}", {
+              params: { path: { key: check.id }, header: { "If-Match": check.revision } },
+              body: { labels: check.labels, spec },
+            }),
+          );
+          await reload();
+          toast.success(t("haChecks.observeEnded", { name: check.name }));
+        }}
+      />
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}

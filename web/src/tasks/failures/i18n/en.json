@@ -407,6 +407,10 @@
     "node_power_off": {
       "cause": "The BMC of an offline node says its power is off.",
       "fix": "Find out who turned it off and power it on through the BMC if needed. HA VMs restart on other nodes meanwhile."
+    },
+    "ha_check_observed": {
+      "cause": "An HA check in observe mode matched for longer than its wait time. It only recorded what it would have done.",
+      "fix": "Check the “Would have acted” count and the task record to see whether it matched correctly. If so, use “End observing and turn on”; if not, fix the conditions."
     }
   }
 }

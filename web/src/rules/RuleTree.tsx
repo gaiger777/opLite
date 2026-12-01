@@ -1,27 +1,8 @@
-// 경보 조건 빌더(계획 82-3 §6): 그리고·또는 묶음과 조건 블록을 그림으로 고친다. 끌어 옮기기(계획 71 `dnd` — 마우스·
-// 키보드 Space로 들고 화살표로 자리 고르기)와 위·아래 단추, 묶음 넣기·풀기, "아님", 한도(조건 16·4단) 안내, 서버 오류의
-// 경로를 그 블록에 단다. 식 보기·직접 쓰기(CLI와 같은 식)와 "지금 평가"(`POST /alert-rules/-preview`)도 여기 있다.
-// 규칙 대화상자가 "조건 더하기"를 누르거나 묶음 규칙을 열 때만 늦게 받는다.
-import {
-  ArrowDown,
-  ArrowUp,
-  Braces,
-  GripVertical,
-  Layers,
-  MoreHorizontal,
-  Plus,
-  Rows3,
-  X,
-} from "lucide-react";
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+// 경보 조건 빌더(계획 82-3 §6): 그리고·또는 묶음과 조건 블록을 그림으로 고친다. 트리 편집(끌어 옮기기·위아래·묶음·아님·한도·
+// 서버 오류 경로)은 `TreeEditor.tsx`가 하고 여기는 경보 조건 카드의 칸(`AlertLeafFields`), 식 보기·직접 쓰기(CLI와 같은 식),
+// "지금 평가"(`POST /alert-rules/-preview`)를 둔다. 규칙 대화상자가 "조건 더하기"를 누르거나 묶음 규칙을 열 때만 늦게 받는다.
+import { Braces, Rows3 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { subjectText, type AlertRuleSpec } from "@/alerts/alerts";
@@ -29,42 +10,40 @@ import { LINK_ROLES, NODE_METRICS, VM_METRICS, splitNames } from "@/alerts/rules
 import { api, NetworkError, toApiError } from "@/api/client";
 import type { components } from "@/api/schema";
 import { Field } from "@/components/Field";
-import { StatusChip, type StatusTone } from "@/components/StatusChip";
+import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { DndProvider } from "@/dnd/DndProvider";
-import { useDraggable } from "@/dnd/useDraggable";
-import { useDropSlot } from "@/dnd/useDropSlot";
 import { errorMessage } from "@/i18n/errors";
+import i18n from "@/i18n";
 import { describeTree, durText, kindName, metricName, SENSOR_KINDS } from "@/rules/describe";
 import { ExprError, parseRule, printRule } from "@/rules/expr";
 import { TemplateMenu, templateTree, useHardwareReady } from "@/rules/TemplateMenu";
 import {
+  CheckField,
+  DurationSelect,
+  NamesField,
+  NumField,
+  type Shown,
+  TreeEditor,
+  type TreeKit,
+  truthTone,
+  UnitField,
+  useTree,
+} from "@/rules/TreeEditor";
+import {
+  ALERT_LIMITS,
+  type AnyLeaf,
   blocksInMessage,
   type Block,
   type BuilderState,
-  clone,
   defaultLeaf,
   DEFAULT_WITHIN_SECS,
   evaluatorOf,
-  find,
   fromTerm,
   groupBlock,
-  type Group,
-  type GroupKind,
   height,
   HW_KINDS,
   type HwLevel,
-  insert,
   isEventKind,
   isGroup,
   isHwKind,
@@ -73,64 +52,20 @@ import {
   type LeafKind,
   leafOfKind,
   leaves,
-  MAX_LEAVES,
-  move,
-  remove,
-  shapeProblems,
   toCondition,
   treeShape,
   TREE_KINDS,
-  unwrap,
   update,
-  withinLimits,
-  wrap,
 } from "@/rules/tree";
 
 type Schemas = components["schemas"];
 type PreviewResponse = Schemas["AlertPreviewResponse"];
 type TermResult = Schemas["TermResult"];
-type Truth = Schemas["Truth"];
 
-/** 블록에 다는 지금 평가 결과 */
-interface Shown {
-  truth: Truth;
-  value?: number;
-  threshold?: number;
-}
-
-interface Ctx {
-  root: Block;
-  setRoot(root: Block): void;
-  setBad(key: string, bad: boolean): void;
-  server: BuilderState["server"];
-  problems: Map<string, string>;
-  shown: Map<string, Shown> | null;
-  /** 잎의 차례(1부터) — "조건 2" */
-  number(id: string): number;
-  /** 모든 노드가 하드웨어 감시(`hardware-health`)를 안다 — 아니면 하드웨어 조건을 흐리게 */
-  hwReady: boolean;
-}
-
-const BuilderCtx = createContext<Ctx | null>(null);
-
-function useCtx(): Ctx {
-  return useContext(BuilderCtx)!;
-}
-
-const DURATIONS = [0, 30, 60, 120, 300, 600, 900, 1800, 3600, 21_600, 86_400];
 const WINDOWS = [60, 300, 600, 1800, 3600];
 /** 하드웨어 감시가 있어야 하는 노드 지표(계획 82-6) */
 const HW_METRICS = ["temp_max", "net_errors"];
 const HW_LEVELS: readonly HwLevel[] = ["warning", "critical"];
-
-/** 수 표기(소수 둘째 자리까지) */
-function num(v: number): string {
-  return String(+v.toFixed(2));
-}
-
-function truthTone(truth: Truth): StatusTone {
-  return truth === "true" ? "warning" : truth === "false" ? "success" : "neutral";
-}
 
 /** 서버의 평가 결과를 블록마다(`not`이면 바깥의 참·거짓, 안쪽 잎의 값) */
 function shownOf(root: Block, r: TermResult): Map<string, Shown> {
@@ -173,25 +108,14 @@ export function RuleBuilder({
   const { t } = useTranslation();
   const { root } = state;
   const [shownResult, setShownResult] = useState<TermResult | null>(null);
-  const problems = useMemo(() => shapeProblems(root), [root]);
-  const numbers = useMemo(() => new Map(leaves(root).map((b, i) => [b.id, i + 1])), [root]);
   const shown = useMemo(
     () => (shownResult && state.mode === "blocks" ? shownOf(root, shownResult) : null),
     [root, shownResult, state.mode],
   );
   const hwReady = useHardwareReady();
-  const ctx: Ctx = {
-    hwReady,
-    root,
-    setRoot: (next) => {
-      setShownResult(null);
-      onRoot(next);
-    },
-    setBad: onBad,
-    server: state.server,
-    problems,
-    shown,
-    number: (id) => numbers.get(id) ?? 0,
+  const setRoot = (next: Block) => {
+    setShownResult(null);
+    onRoot(next);
   };
 
   function toExpr() {
@@ -221,7 +145,7 @@ export function RuleBuilder({
   const evaluator = evaluatorOf(root);
   const place = treeShape(root).place;
   return (
-    <BuilderCtx.Provider value={ctx}>
+    <>
       <div className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div
@@ -267,14 +191,21 @@ export function RuleBuilder({
                 const { root: next, forSecs } = templateTree(tpl);
                 onRuleForSecs(forSecs);
                 onState({ mode: "blocks", textError: null, bad: [], server: null });
-                ctx.setRoot(next);
+                setRoot(next);
               }}
             />
           </span>
         </div>
         {state.mode === "blocks" ? (
           <>
-            <Tree />
+            <TreeEditor
+              root={root}
+              onRoot={setRoot}
+              onBad={onBad}
+              server={state.server}
+              shown={shown}
+              kit={ALERT_KIT}
+            />
             {place && (
               <p className="text-xs text-muted-foreground">
                 {t("rules.dimmed.place", { place: t(`rules.dimmed.${place}`) })}
@@ -314,7 +245,7 @@ export function RuleBuilder({
           }
         />
       </div>
-    </BuilderCtx.Provider>
+    </>
   );
 }
 
@@ -341,496 +272,24 @@ function Sentence({ root }: { root: Block }) {
   );
 }
 
-/** 끌어 놓기 칸 id: `묶음 id@자리` */
-function slotOf(id: string): { group: string; index: number } {
-  const at = id.lastIndexOf("@");
-  return { group: id.slice(0, at), index: Number(id.slice(at + 1)) };
-}
+/** 경보 조건의 트리 편집기 설정 */
+const ALERT_KIT: TreeKit = {
+  limits: ALERT_LIMITS,
+  newLeaf: (root) => defaultLeaf(root as Block) as Block<AnyLeaf>,
+  kindName: (leaf) => kindName(i18n.t, leaf.kind as LeafKind),
+  groupDuration: true,
+  LeafFields: AlertLeafFields,
+};
 
-function Tree() {
+/** 경보 조건 카드의 칸: 종류 고르기(대상·평가 자리에 맞지 않으면 흐리게)와 종류마다 칸, 지속 시간·지난 기간 */
+function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; name: string }) {
   const { t } = useTranslation();
-  const { root, setRoot } = useCtx();
-  // 틀(DndProvider)은 그릴 때마다 놓기 규칙을 새로 받는다 — 지금 트리로 셈한다.
-  const groupName = (id: string) => {
-    const g = find(root, id)?.block.cond;
-    return g && isGroup(g) ? t(`rules.groupName.${g.kind}`) : "";
-  };
-  return (
-    <DndProvider<{ id: string; label: string }>
-      accepts={(item, slot) => {
-        const { group, index } = slotOf(slot);
-        const next = move(root, item.id, group, index);
-        if (next === root) {
-          return { ok: false };
-        }
-        return withinLimits(next)
-          ? { ok: true }
-          : { ok: false, reason: { key: "rules.dropLimit" } };
-      }}
-      onDrop={(item, slot) => {
-        const { group, index } = slotOf(slot);
-        setRoot(move(root, item.id, group, index));
-        return t("rules.dropped", { group: groupName(group), n: index + 1 });
-      }}
-    >
-      <GroupBox block={root} parent={null} index={0} />
-    </DndProvider>
-  );
-}
-
-function Slot({ group, index }: { group: Block; index: number }) {
-  const { t } = useTranslation();
-  const g = group.cond as Group;
-  const { ref: slotRef, props } = useDropSlot<HTMLDivElement>(
-    `${group.id}@${index}`,
-    t("rules.slot", { group: t(`rules.groupName.${g.kind}`), n: index + 1 }),
-  );
-  return (
-    <div
-      ref={slotRef}
-      {...props}
-      className="h-0 rounded-md outline-none data-[drop=ok]:my-1 data-[drop=ok]:h-6 data-[drop=ok]:border-2 data-[drop=ok]:border-dashed data-[drop=ok]:border-brand/50 data-[over]:bg-brand/15 focus-visible:ring-3 focus-visible:ring-ring/50"
-    />
-  );
-}
-
-function Handle({ block, name }: { block: Block; name: string }) {
-  const { t } = useTranslation();
-  const drag = useDraggable({ id: block.id, label: name });
-  return (
-    <button
-      type="button"
-      {...drag}
-      aria-label={t("rules.move", { name })}
-      className="inline-flex size-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 data-[held]:bg-brand/15"
-    >
-      <GripVertical className="size-4" />
-    </button>
-  );
-}
-
-/** 블록의 이름(화면 읽기·알림 줄): "조건 2: 노드 지표", "또는 묶음" */
-function useBlockName(block: Block): string {
-  const { t } = useTranslation();
-  const { number } = useCtx();
-  if (isGroup(block.cond)) {
-    return t(`rules.groupName.${block.cond.kind}`);
-  }
-  return `${t("rules.leafName", { n: number(block.id) })}: ${kindName(t, block.cond.kind)}`;
-}
-
-/** 블록 오른쪽의 위·아래·더 보기·지우기 */
-function Actions({
-  block,
-  parent,
-  index,
-  name,
-}: {
-  block: Block;
-  parent: Block;
-  index: number;
-  name: string;
-}) {
-  const { t } = useTranslation();
-  const { root, setRoot } = useCtx();
-  const siblings = (parent.cond as Group).of;
-  const other: GroupKind = (parent.cond as Group).kind === "all" ? "any" : "all";
-  const wrapped = wrap(root, block.id, other, defaultLeaf(root));
-  const negated = update(root, block.id, (b) => ({ ...b, not: !b.not, notFor: 0 }));
-  const copied = insert(root, parent.id, index + 1, clone(block));
-  return (
-    <div className="ml-auto flex items-center gap-0.5">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        aria-label={t("rules.up")}
-        disabled={index === 0}
-        onClick={() => setRoot(move(root, block.id, parent.id, index - 1))}
-      >
-        <ArrowUp />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        aria-label={t("rules.down")}
-        disabled={index === siblings.length - 1}
-        onClick={() => setRoot(move(root, block.id, parent.id, index + 2))}
-      >
-        <ArrowDown />
-      </Button>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t("rules.more", { name })}
-          >
-            <MoreHorizontal />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem disabled={!withinLimits(negated)} onSelect={() => setRoot(negated)}>
-            {t(block.not ? "rules.unnegate" : "rules.negate")}
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={!withinLimits(wrapped)} onSelect={() => setRoot(wrapped)}>
-            {t("rules.wrap")}
-          </DropdownMenuItem>
-          {isGroup(block.cond) && (
-            <DropdownMenuItem onSelect={() => setRoot(unwrap(root, block.id))}>
-              {t("rules.unwrap")}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem disabled={!withinLimits(copied)} onSelect={() => setRoot(copied)}>
-            {t("rules.copy")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        aria-label={t("rules.remove", { name })}
-        onClick={() => setRoot(remove(root, block.id))}
-      >
-        <X />
-      </Button>
-    </div>
-  );
-}
-
-/** 블록 아래의 서버 오류·모양 문제 */
-function Problems({ id }: { id: string }) {
-  const { t } = useTranslation();
-  const { server, problems } = useCtx();
-  const problem = problems.get(id);
-  const mine = server?.ids.includes(id) ? server.message : null;
-  if (!problem && !mine) {
-    return null;
-  }
-  return (
-    <div className="flex flex-col gap-0.5 text-xs break-words text-destructive">
-      {problem && <p>{t(problem)}</p>}
-      {mine && <p>{mine}</p>}
-    </div>
-  );
-}
-
-/** 지금 평가에서 고른 대상의 이 블록 결과 */
-function Result({ id }: { id: string }) {
-  const { t } = useTranslation();
-  const { shown } = useCtx();
-  const s = shown?.get(id);
-  if (!s) {
-    return null;
-  }
-  const detail =
-    s.value === undefined
-      ? ""
-      : s.threshold === undefined
-        ? ` · ${t("rules.preview.value", { value: num(s.value) })}`
-        : ` · ${t("rules.preview.valueThreshold", { value: num(s.value), threshold: num(s.threshold) })}`;
-  return (
-    <StatusChip tone={truthTone(s.truth)} className="tabular-nums">
-      {t(`rules.preview.truth.${s.truth}`)}
-      {detail}
-    </StatusChip>
-  );
-}
-
-function NotChip() {
-  const { t } = useTranslation();
-  return (
-    <StatusChip tone="danger" title={t("rules.notHint")}>
-      {t("rules.not")}
-    </StatusChip>
-  );
-}
-
-/** 지속 시간 고르기(0 = 바로) */
-function DurationSelect({
-  value,
-  label,
-  onValue,
-}: {
-  value: number;
-  label: string;
-  onValue(secs: number): void;
-}) {
-  const { t } = useTranslation();
-  const options = DURATIONS.includes(value)
-    ? DURATIONS
-    : [...DURATIONS, value].sort((a, b) => a - b);
-  return (
-    <NativeSelect
-      size="sm"
-      aria-label={label}
-      value={String(value)}
-      onChange={(e) => onValue(Number(e.target.value))}
-    >
-      {options.map((s) => (
-        <NativeSelectOption key={s} value={String(s)}>
-          {s === 0 ? t("rules.forNone") : t("rules.forValue", { d: durText(t, s) })}
-        </NativeSelectOption>
-      ))}
-    </NativeSelect>
-  );
-}
-
-function GroupBox({ block, parent, index }: { block: Block; parent: Block | null; index: number }) {
-  const { t } = useTranslation();
-  const { root, setRoot } = useCtx();
-  const g = block.cond as Group;
-  const name = useBlockName(block);
-  const join = t(`rules.join.${g.kind}`);
-  const addedLeaf = insert(root, block.id, g.of.length, defaultLeaf(root));
-  const other: GroupKind = g.kind === "all" ? "any" : "all";
-  const addedGroup = insert(
-    root,
-    block.id,
-    g.of.length,
-    groupBlock(other, [defaultLeaf(root), defaultLeaf(root)]),
-  );
-  const leafOk = withinLimits(addedLeaf);
-  const groupOk = withinLimits(addedGroup);
-  const why = !leafOk
-    ? leaves(root).length >= MAX_LEAVES
-      ? t("rules.limitLeaves")
-      : t("rules.limitDepth")
-    : !groupOk
-      ? leaves(root).length + 2 > MAX_LEAVES
-        ? t("rules.limitLeaves")
-        : t("rules.limitDepth")
-      : null;
-  const setKind = (kind: GroupKind) =>
-    kind !== g.kind && setRoot(update(root, block.id, (b) => ({ ...b, cond: { ...g, kind } })));
-  return (
-    <section
-      aria-label={name}
-      className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-muted/30 p-2 data-[not]:border-danger/60 sm:p-2.5"
-      data-not={block.not ? "" : undefined}
-    >
-      <div className="flex flex-wrap items-center gap-1.5">
-        {parent && <Handle block={block} name={name} />}
-        {block.not && <NotChip />}
-        <div
-          role="group"
-          aria-label={t("rules.groupKind")}
-          className="inline-flex rounded-md bg-muted p-0.5"
-        >
-          {(["all", "any"] as const).map((k) => (
-            <Button
-              key={k}
-              type="button"
-              size="xs"
-              variant="ghost"
-              className="text-muted-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-sm"
-              aria-pressed={k === g.kind}
-              onClick={() => setKind(k)}
-            >
-              {t(`rules.${k}`)}
-            </Button>
-          ))}
-        </div>
-        {parent && (
-          <DurationSelect
-            label={`${name} ${t("rules.for")}`}
-            value={block.forSecs}
-            onValue={(forSecs) => setRoot(update(root, block.id, (b) => ({ ...b, forSecs })))}
-          />
-        )}
-        <Result id={block.id} />
-        {parent && <Actions block={block} parent={parent} index={index} name={name} />}
-      </div>
-      <Problems id={block.id} />
-      <ul aria-label={name} className="flex flex-col">
-        {g.of.map((c, i) => (
-          <li key={c.id} className="flex min-w-0 flex-col">
-            <Slot group={block} index={i} />
-            {i > 0 && (
-              <span aria-hidden className="py-1 pl-2 text-xs font-medium text-muted-foreground">
-                {join}
-              </span>
-            )}
-            {i > 0 && <span className="sr-only">{join}</span>}
-            {isGroup(c.cond) ? (
-              <GroupBox block={c} parent={block} index={i} />
-            ) : (
-              <LeafCard block={c} parent={block} index={i} />
-            )}
-          </li>
-        ))}
-      </ul>
-      <Slot group={block} index={g.of.length} />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={!leafOk}
-          aria-label={t("rules.addLeafIn", { group: name })}
-          onClick={() => setRoot(addedLeaf)}
-        >
-          <Plus />
-          {t("rules.addLeaf")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={!groupOk}
-          aria-label={t("rules.addGroupIn", { group: name })}
-          onClick={() => setRoot(addedGroup)}
-        >
-          <Layers />
-          {t("rules.addGroup")}
-        </Button>
-        {why && <span className="text-xs text-muted-foreground">{why}</span>}
-      </div>
-    </section>
-  );
-}
-
-/** 숫자 칸: 입력 그대로 두고 맞는 수일 때만 조건에 넣는다(틀리면 대화상자가 보내지 않는다). */
-function NumField({
-  id,
-  label,
-  value,
-  check,
-  onValue,
-}: {
-  id: string;
-  label: string;
-  value: number;
-  check(n: number): boolean;
-  onValue(n: number): void;
-}) {
-  const { t } = useTranslation();
-  const { setBad } = useCtx();
-  const [text, setText] = useState(String(value));
-  const [bad, setBadHere] = useState(false);
-  useEffect(() => () => setBad(id, false), []); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <span className="inline-flex flex-col gap-0.5">
-      <Input
-        aria-label={label}
-        aria-invalid={bad || undefined}
-        aria-describedby={bad ? `${id}-error` : undefined}
-        inputMode="decimal"
-        autoComplete="off"
-        className="h-7 w-24 text-sm"
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          const s = e.target.value.trim();
-          const n = Number(s);
-          const ok = s !== "" && Number.isFinite(n) && check(n);
-          setBadHere(!ok);
-          setBad(id, !ok);
-          if (ok) {
-            onValue(n);
-          }
-        }}
-      />
-      {bad && (
-        <span id={`${id}-error`} className="text-xs text-destructive">
-          {t("rules.invalidNumber")}
-        </span>
-      )}
-    </span>
-  );
-}
-
-/** 이름 목록 칸(쉼표로 나눔, 비면 칸을 뺀다) */
-function NamesField({
-  label,
-  value,
-  onValue,
-  placeholder,
-}: {
-  label: string;
-  value: string;
-  onValue(text: string): void;
-  placeholder?: string;
-}) {
-  const [text, setText] = useState(value);
-  return (
-    <Input
-      aria-label={label}
-      autoComplete="off"
-      spellCheck={false}
-      placeholder={placeholder}
-      className="h-7 w-40 text-sm"
-      value={text}
-      onChange={(e) => {
-        setText(e.target.value);
-        onValue(e.target.value);
-      }}
-    />
-  );
-}
-
-/** 체크 상자 하나와 이름(카드 안 한 줄) */
-function CheckField({
-  id,
-  label,
-  title,
-  checked,
-  disabled,
-  onChecked,
-}: {
-  id: string;
-  label: string;
-  title?: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChecked(on: boolean): void;
-}) {
-  return (
-    <span className="inline-flex items-center gap-1.5 pt-1" title={title}>
-      <Checkbox
-        id={id}
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={(on) => onChecked(on === true)}
-      />
-      <Label htmlFor={id} className="text-sm font-normal whitespace-nowrap">
-        {label}
-      </Label>
-    </span>
-  );
-}
-
-/** 숫자 칸 앞의 이름과 뒤의 단위("마모 [90] %") */
-function UnitField({
-  label,
-  unit,
-  children,
-}: {
-  label: string;
-  unit: string;
-  children: ReactNode;
-}) {
-  return (
-    <span className="inline-flex items-start gap-1.5">
-      <span aria-hidden className="pt-1 text-sm whitespace-nowrap text-muted-foreground">
-        {label}
-      </span>
-      {children}
-      <span aria-hidden className="pt-1 text-sm whitespace-nowrap text-muted-foreground">
-        {unit}
-      </span>
-    </span>
-  );
-}
-
-function LeafCard({ block, parent, index }: { block: Block; parent: Block; index: number }) {
-  const { t } = useTranslation();
-  const { root, setRoot, hwReady } = useCtx();
+  const { root: anyRoot, setRoot: setAny } = useTree();
+  const root = anyRoot as Block;
+  const setRoot = setAny as (b: Block) => void;
+  const block = anyBlock as Block;
+  const hwReady = useHardwareReady();
   const leaf = block.cond as Leaf;
-  const name = useBlockName(block);
   const set = (next: Leaf) => setRoot(update(root, block.id, (b) => ({ ...b, cond: next })));
   const event = isEventKind(leaf.kind);
   const key = (field: string) => `${block.id}.${leaf.kind}.${field}`;
@@ -870,296 +329,278 @@ function LeafCard({ block, parent, index }: { block: Block; parent: Block; index
     );
   };
   return (
-    <div
-      role="group"
-      aria-label={name}
-      className="flex min-w-0 flex-col gap-1.5 rounded-md border bg-card p-2 data-[not]:border-danger/60"
-      data-not={block.not ? "" : undefined}
-    >
-      <div className="flex flex-wrap items-start gap-1.5">
-        <Handle block={block} name={name} />
-        {block.not && (
-          <span className="pt-1">
-            <NotChip />
-          </span>
+    <>
+      <NativeSelect
+        size="sm"
+        aria-label={`${name} ${t("rules.kind")}`}
+        value={leaf.kind}
+        onChange={(e) => {
+          const kind = e.target.value as LeafKind;
+          const fits = kindFits(root, block.id, kind);
+          setRoot(
+            update(root, block.id, (b) => ({
+              ...b,
+              cond: leafOfKind(kind),
+              host: fits.ok && fits.host,
+              within: undefined,
+              forSecs: isEventKind(kind) ? 0 : b.forSecs,
+            })),
+          );
+        }}
+      >
+        {groups.map((g) =>
+          g.label ? (
+            <optgroup key={g.label} label={g.label} disabled={g.off && !isHwKind(leaf.kind)}>
+              {g.kinds.map(option)}
+            </optgroup>
+          ) : (
+            g.kinds.map(option)
+          ),
         )}
+      </NativeSelect>
+      {block.host && (
+        <span className="pt-1">
+          <StatusChip tone="info" title={t("rules.hostHint")}>
+            {t("rules.host")}
+          </StatusChip>
+        </span>
+      )}
+      {(leaf.kind === "node_metric" || leaf.kind === "vm_metric") && (
+        <>
+          <NativeSelect
+            size="sm"
+            aria-label={t("alerts.rules.metric")}
+            value={leaf.metric}
+            onChange={(e) => set({ ...leaf, metric: e.target.value } as Leaf)}
+            title={!hwReady ? t("rules.hwMetricsOld") : undefined}
+          >
+            {(leaf.kind === "node_metric" ? [...NODE_METRICS, ...HW_METRICS] : VM_METRICS).map(
+              (m) => (
+                <NativeSelectOption
+                  key={m}
+                  value={m}
+                  disabled={!hwReady && HW_METRICS.includes(m) && m !== leaf.metric}
+                >
+                  {metricName(t, m)}
+                </NativeSelectOption>
+              ),
+            )}
+          </NativeSelect>
+          <NativeSelect
+            size="sm"
+            aria-label={t("alerts.rules.op")}
+            value={leaf.op}
+            onChange={(e) => set({ ...leaf, op: e.target.value as "gt" | "lt" })}
+          >
+            <NativeSelectOption value="gt">{t("alerts.rules.gt")}</NativeSelectOption>
+            <NativeSelectOption value="lt">{t("alerts.rules.lt")}</NativeSelectOption>
+          </NativeSelect>
+          <NumField
+            key={key("value")}
+            id={key("value")}
+            label={t("rules.value")}
+            value={leaf.value}
+            check={() => true}
+            onValue={(value) => set({ ...leaf, value })}
+          />
+        </>
+      )}
+      {leaf.kind === "pool_usage" && (
+        <NumField
+          key={key("percent")}
+          id={key("percent")}
+          label={t("alerts.rules.percent")}
+          value={leaf.percent}
+          check={(n) => n >= 0 && n <= 100}
+          onValue={(percent) => set({ ...leaf, percent })}
+        />
+      )}
+      {leaf.kind === "certificate_expiring" && (
+        <NumField
+          key={key("days")}
+          id={key("days")}
+          label={t("rules.days")}
+          value={leaf.days}
+          check={(n) => Number.isInteger(n) && n >= 1}
+          onValue={(days) => set({ ...leaf, days })}
+        />
+      )}
+      {leaf.kind === "certificate_renew_failed" && (
+        <NumField
+          key={key("failures")}
+          id={key("failures")}
+          label={t("rules.failures")}
+          value={leaf.failures}
+          check={(n) => Number.isInteger(n) && n >= 1}
+          onValue={(failures) => set({ ...leaf, failures })}
+        />
+      )}
+      {leaf.kind === "task_failed" && (
+        <NamesField
+          key={key("ops")}
+          label={t("alerts.rules.ops")}
+          placeholder="vm-start"
+          value={(leaf.ops ?? []).join(", ")}
+          onValue={(text) => {
+            const ops = splitNames(text);
+            set(ops.length > 0 ? { kind: "task_failed", ops } : { kind: "task_failed" });
+          }}
+        />
+      )}
+      {leaf.kind === "node_link_down" && (
+        <>
+          <NativeSelect
+            size="sm"
+            aria-label={t("alerts.rules.role")}
+            value={leaf.role ?? "uplink"}
+            onChange={(e) => set({ ...leaf, role: e.target.value as "uplink" | "any" })}
+          >
+            {LINK_ROLES.map((r) => (
+              <NativeSelectOption key={r} value={r}>
+                {t(`alerts.rules.roles.${r}`)}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <NamesField
+            key={key("ports")}
+            label={t("alerts.rules.ports")}
+            placeholder="eno*"
+            value={leaf.ports ?? ""}
+            onValue={(text) => {
+              const ports = text.trim();
+              const rest: Leaf = { ...leaf };
+              delete (rest as { ports?: string }).ports;
+              set(ports === "" ? rest : ({ ...rest, ports } as Leaf));
+            }}
+          />
+          <CheckField
+            id={key("speed_drop")}
+            label={t("rules.speedDrop")}
+            title={hwReady ? t("rules.speedDropHint") : t("rules.hwOld")}
+            checked={leaf.speed_drop === true}
+            disabled={!hwReady && leaf.speed_drop !== true}
+            onChecked={(on) => {
+              const rest = { ...leaf };
+              delete rest.speed_drop;
+              set(on ? { ...rest, speed_drop: true } : rest);
+            }}
+          />
+        </>
+      )}
+      {(leaf.kind === "hw_temperature" ||
+        leaf.kind === "hw_disk_failing" ||
+        leaf.kind === "hw_sensor" ||
+        leaf.kind === "hw_event") && (
         <NativeSelect
           size="sm"
-          aria-label={`${name} ${t("rules.kind")}`}
-          value={leaf.kind}
+          aria-label={`${name} ${t("rules.level")}`}
+          value={leaf.level ?? "critical"}
+          onChange={(e) => set({ ...leaf, level: e.target.value as HwLevel })}
+        >
+          {HW_LEVELS.map((l) => (
+            <NativeSelectOption key={l} value={l}>
+              {t(`rules.levels.${l}`)}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      )}
+      {leaf.kind === "hw_disk_failing" && (
+        <UnitField unit="%" label={t("rules.wear")}>
+          <NumField
+            key={key("wear_percent")}
+            id={key("wear_percent")}
+            label={`${name} ${t("rules.wear")}`}
+            value={leaf.wear_percent ?? 90}
+            check={(n) => Number.isInteger(n) && n >= 1 && n <= 100}
+            onValue={(wear_percent) => set({ ...leaf, wear_percent })}
+          />
+        </UnitField>
+      )}
+      {leaf.kind === "hw_memory_errors" && (
+        <UnitField unit={t("rules.perHour")} label={t("rules.corrected")}>
+          <NumField
+            key={key("corrected_per_hour")}
+            id={key("corrected_per_hour")}
+            label={`${name} ${t("rules.corrected")}`}
+            value={leaf.corrected_per_hour ?? 10}
+            check={(n) => Number.isInteger(n) && n >= 0 && n <= 100_000}
+            onValue={(corrected_per_hour) => set({ ...leaf, corrected_per_hour })}
+          />
+        </UnitField>
+      )}
+      {leaf.kind === "hw_sensor" && (
+        <div
+          role="group"
+          aria-label={`${name} ${t("rules.sensorKindsLabel")}`}
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1"
+        >
+          {SENSOR_KINDS.map((k) => {
+            const kinds = leaf.kinds ?? [];
+            return (
+              <CheckField
+                key={k}
+                id={`${key("kinds")}.${k}`}
+                label={t(`rules.sensorKinds.${k}`)}
+                checked={kinds.includes(k)}
+                onChecked={(on) => {
+                  const next = on ? [...kinds, k] : kinds.filter((x) => x !== k);
+                  const rest = { ...leaf };
+                  delete rest.kinds;
+                  // 서버 순서(부품 종류 차례)로 — 같은 식이 나오게
+                  const sorted = SENSOR_KINDS.filter((x) => next.includes(x));
+                  set(sorted.length > 0 ? { ...rest, kinds: sorted } : rest);
+                }}
+              />
+            );
+          })}
+          {(leaf.kinds ?? []).length === 0 && (
+            <span className="text-xs text-muted-foreground">{t("rules.sensorAll")}</span>
+          )}
+        </div>
+      )}
+      {(leaf.kind === "dr_rpo_exceeded" || leaf.kind === "dr_source_returned") && (
+        <NamesField
+          key={key("plans")}
+          label={t("alerts.rules.plans")}
+          value={(leaf.plans ?? []).join(", ")}
+          onValue={(text) => {
+            const plans = splitNames(text);
+            set(plans.length > 0 ? { kind: leaf.kind, plans } : { kind: leaf.kind });
+          }}
+        />
+      )}
+      {event ? (
+        <NativeSelect
+          size="sm"
+          aria-label={`${name} ${t("rules.within")}`}
+          value={String(block.within ?? DEFAULT_WITHIN_SECS)}
           onChange={(e) => {
-            const kind = e.target.value as LeafKind;
-            const fits = kindFits(root, block.id, kind);
+            const w = Number(e.target.value);
             setRoot(
               update(root, block.id, (b) => ({
                 ...b,
-                cond: leafOfKind(kind),
-                host: fits.ok && fits.host,
-                within: undefined,
-                forSecs: isEventKind(kind) ? 0 : b.forSecs,
+                within: w === DEFAULT_WITHIN_SECS ? undefined : w,
               })),
             );
           }}
         >
-          {groups.map((g) =>
-            g.label ? (
-              <optgroup key={g.label} label={g.label} disabled={g.off && !isHwKind(leaf.kind)}>
-                {g.kinds.map(option)}
-              </optgroup>
-            ) : (
-              g.kinds.map(option)
-            ),
-          )}
+          {(WINDOWS.includes(block.within ?? DEFAULT_WITHIN_SECS)
+            ? WINDOWS
+            : [...WINDOWS, block.within!].sort((a, b) => a - b)
+          ).map((s) => (
+            <NativeSelectOption key={s} value={String(s)}>
+              {t("rules.withinValue", { d: durText(t, s) })}
+            </NativeSelectOption>
+          ))}
         </NativeSelect>
-        {block.host && (
-          <span className="pt-1">
-            <StatusChip tone="info" title={t("rules.hostHint")}>
-              {t("rules.host")}
-            </StatusChip>
-          </span>
-        )}
-        {(leaf.kind === "node_metric" || leaf.kind === "vm_metric") && (
-          <>
-            <NativeSelect
-              size="sm"
-              aria-label={t("alerts.rules.metric")}
-              value={leaf.metric}
-              onChange={(e) => set({ ...leaf, metric: e.target.value } as Leaf)}
-              title={!hwReady ? t("rules.hwMetricsOld") : undefined}
-            >
-              {(leaf.kind === "node_metric" ? [...NODE_METRICS, ...HW_METRICS] : VM_METRICS).map(
-                (m) => (
-                  <NativeSelectOption
-                    key={m}
-                    value={m}
-                    disabled={!hwReady && HW_METRICS.includes(m) && m !== leaf.metric}
-                  >
-                    {metricName(t, m)}
-                  </NativeSelectOption>
-                ),
-              )}
-            </NativeSelect>
-            <NativeSelect
-              size="sm"
-              aria-label={t("alerts.rules.op")}
-              value={leaf.op}
-              onChange={(e) => set({ ...leaf, op: e.target.value as "gt" | "lt" })}
-            >
-              <NativeSelectOption value="gt">{t("alerts.rules.gt")}</NativeSelectOption>
-              <NativeSelectOption value="lt">{t("alerts.rules.lt")}</NativeSelectOption>
-            </NativeSelect>
-            <NumField
-              key={key("value")}
-              id={key("value")}
-              label={t("rules.value")}
-              value={leaf.value}
-              check={() => true}
-              onValue={(value) => set({ ...leaf, value })}
-            />
-          </>
-        )}
-        {leaf.kind === "pool_usage" && (
-          <NumField
-            key={key("percent")}
-            id={key("percent")}
-            label={t("alerts.rules.percent")}
-            value={leaf.percent}
-            check={(n) => n >= 0 && n <= 100}
-            onValue={(percent) => set({ ...leaf, percent })}
-          />
-        )}
-        {leaf.kind === "certificate_expiring" && (
-          <NumField
-            key={key("days")}
-            id={key("days")}
-            label={t("rules.days")}
-            value={leaf.days}
-            check={(n) => Number.isInteger(n) && n >= 1}
-            onValue={(days) => set({ ...leaf, days })}
-          />
-        )}
-        {leaf.kind === "certificate_renew_failed" && (
-          <NumField
-            key={key("failures")}
-            id={key("failures")}
-            label={t("rules.failures")}
-            value={leaf.failures}
-            check={(n) => Number.isInteger(n) && n >= 1}
-            onValue={(failures) => set({ ...leaf, failures })}
-          />
-        )}
-        {leaf.kind === "task_failed" && (
-          <NamesField
-            key={key("ops")}
-            label={t("alerts.rules.ops")}
-            placeholder="vm-start"
-            value={(leaf.ops ?? []).join(", ")}
-            onValue={(text) => {
-              const ops = splitNames(text);
-              set(ops.length > 0 ? { kind: "task_failed", ops } : { kind: "task_failed" });
-            }}
-          />
-        )}
-        {leaf.kind === "node_link_down" && (
-          <>
-            <NativeSelect
-              size="sm"
-              aria-label={t("alerts.rules.role")}
-              value={leaf.role ?? "uplink"}
-              onChange={(e) => set({ ...leaf, role: e.target.value as "uplink" | "any" })}
-            >
-              {LINK_ROLES.map((r) => (
-                <NativeSelectOption key={r} value={r}>
-                  {t(`alerts.rules.roles.${r}`)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <NamesField
-              key={key("ports")}
-              label={t("alerts.rules.ports")}
-              placeholder="eno*"
-              value={leaf.ports ?? ""}
-              onValue={(text) => {
-                const ports = text.trim();
-                const rest: Leaf = { ...leaf };
-                delete (rest as { ports?: string }).ports;
-                set(ports === "" ? rest : ({ ...rest, ports } as Leaf));
-              }}
-            />
-            <CheckField
-              id={key("speed_drop")}
-              label={t("rules.speedDrop")}
-              title={hwReady ? t("rules.speedDropHint") : t("rules.hwOld")}
-              checked={leaf.speed_drop === true}
-              disabled={!hwReady && leaf.speed_drop !== true}
-              onChecked={(on) => {
-                const rest = { ...leaf };
-                delete rest.speed_drop;
-                set(on ? { ...rest, speed_drop: true } : rest);
-              }}
-            />
-          </>
-        )}
-        {(leaf.kind === "hw_temperature" ||
-          leaf.kind === "hw_disk_failing" ||
-          leaf.kind === "hw_sensor" ||
-          leaf.kind === "hw_event") && (
-          <NativeSelect
-            size="sm"
-            aria-label={`${name} ${t("rules.level")}`}
-            value={leaf.level ?? "critical"}
-            onChange={(e) => set({ ...leaf, level: e.target.value as HwLevel })}
-          >
-            {HW_LEVELS.map((l) => (
-              <NativeSelectOption key={l} value={l}>
-                {t(`rules.levels.${l}`)}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        )}
-        {leaf.kind === "hw_disk_failing" && (
-          <UnitField unit="%" label={t("rules.wear")}>
-            <NumField
-              key={key("wear_percent")}
-              id={key("wear_percent")}
-              label={`${name} ${t("rules.wear")}`}
-              value={leaf.wear_percent ?? 90}
-              check={(n) => Number.isInteger(n) && n >= 1 && n <= 100}
-              onValue={(wear_percent) => set({ ...leaf, wear_percent })}
-            />
-          </UnitField>
-        )}
-        {leaf.kind === "hw_memory_errors" && (
-          <UnitField unit={t("rules.perHour")} label={t("rules.corrected")}>
-            <NumField
-              key={key("corrected_per_hour")}
-              id={key("corrected_per_hour")}
-              label={`${name} ${t("rules.corrected")}`}
-              value={leaf.corrected_per_hour ?? 10}
-              check={(n) => Number.isInteger(n) && n >= 0 && n <= 100_000}
-              onValue={(corrected_per_hour) => set({ ...leaf, corrected_per_hour })}
-            />
-          </UnitField>
-        )}
-        {leaf.kind === "hw_sensor" && (
-          <div
-            role="group"
-            aria-label={`${name} ${t("rules.sensorKindsLabel")}`}
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1"
-          >
-            {SENSOR_KINDS.map((k) => {
-              const kinds = leaf.kinds ?? [];
-              return (
-                <CheckField
-                  key={k}
-                  id={`${key("kinds")}.${k}`}
-                  label={t(`rules.sensorKinds.${k}`)}
-                  checked={kinds.includes(k)}
-                  onChecked={(on) => {
-                    const next = on ? [...kinds, k] : kinds.filter((x) => x !== k);
-                    const rest = { ...leaf };
-                    delete rest.kinds;
-                    // 서버 순서(부품 종류 차례)로 — 같은 식이 나오게
-                    const sorted = SENSOR_KINDS.filter((x) => next.includes(x));
-                    set(sorted.length > 0 ? { ...rest, kinds: sorted } : rest);
-                  }}
-                />
-              );
-            })}
-            {(leaf.kinds ?? []).length === 0 && (
-              <span className="text-xs text-muted-foreground">{t("rules.sensorAll")}</span>
-            )}
-          </div>
-        )}
-        {(leaf.kind === "dr_rpo_exceeded" || leaf.kind === "dr_source_returned") && (
-          <NamesField
-            key={key("plans")}
-            label={t("alerts.rules.plans")}
-            value={(leaf.plans ?? []).join(", ")}
-            onValue={(text) => {
-              const plans = splitNames(text);
-              set(plans.length > 0 ? { kind: leaf.kind, plans } : { kind: leaf.kind });
-            }}
-          />
-        )}
-        {event ? (
-          <NativeSelect
-            size="sm"
-            aria-label={`${name} ${t("rules.within")}`}
-            value={String(block.within ?? DEFAULT_WITHIN_SECS)}
-            onChange={(e) => {
-              const w = Number(e.target.value);
-              setRoot(
-                update(root, block.id, (b) => ({
-                  ...b,
-                  within: w === DEFAULT_WITHIN_SECS ? undefined : w,
-                })),
-              );
-            }}
-          >
-            {(WINDOWS.includes(block.within ?? DEFAULT_WITHIN_SECS)
-              ? WINDOWS
-              : [...WINDOWS, block.within!].sort((a, b) => a - b)
-            ).map((s) => (
-              <NativeSelectOption key={s} value={String(s)}>
-                {t("rules.withinValue", { d: durText(t, s) })}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        ) : (
-          <DurationSelect
-            label={`${name} ${t("rules.for")}`}
-            value={block.forSecs}
-            onValue={(forSecs) => setRoot(update(root, block.id, (b) => ({ ...b, forSecs })))}
-          />
-        )}
-        <span className="pt-1">
-          <Result id={block.id} />
-        </span>
-        <Actions block={block} parent={parent} index={index} name={name} />
-      </div>
-      <Problems id={block.id} />
-    </div>
+      ) : (
+        <DurationSelect
+          label={`${name} ${t("rules.for")}`}
+          value={block.forSecs}
+          onValue={(forSecs) => setRoot(update(root, block.id, (b) => ({ ...b, forSecs })))}
+        />
+      )}
+    </>
   );
 }
 

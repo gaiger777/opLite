@@ -493,7 +493,8 @@
       "vm-export-delete": "내보내기 {{target}} 삭제",
       "apply": "{{target}} 적용",
       "apply-set": "YAML 적용 — 묶음 {{target}}",
-      "acme-order": "인증서 {{target}} 주문"
+      "acme-order": "인증서 {{target}} 주문",
+      "ha-check-observe": "{{target}}의 HA 검사 {{check}} 관찰 기록: {{action}}"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -514,7 +515,8 @@
       "vms": "VM: {{vms}}.",
       "limitedBy": "기준을 낮춘 노드: {{nodes}}.",
       "runningVms_one": "실행 중 VM {{count}}개가 다음 전원 껐다 켜기 때 바뀝니다.",
-      "runningVms_other": "실행 중 VM {{count}}개가 다음 전원 껐다 켜기 때 바뀝니다."
+      "runningVms_other": "실행 중 VM {{count}}개가 다음 전원 껐다 켜기 때 바뀝니다.",
+      "branches": "맞은 조건: {{branches}}."
     },
     "cephStage": {
       "checking": "노드 확인",
@@ -2066,7 +2068,8 @@
       },
       "checks": "상태 검사",
       "noChecks": "노드가 보고한 상태 검사가 없습니다.",
-      "since": "시작"
+      "since": "시작",
+      "parts": "여러 조건 · {{total}}개 중 {{failing}}개 실패"
     },
     "hotplug": "켠 채로 늘리기: vCPU {{cpu}}, 메모리 {{memory}}",
     "yes": "예",
@@ -2878,12 +2881,14 @@
     "roles": {
       "management": "관리 네트워크 연결",
       "storage": "공유 스토리지 연결",
-      "vm": "VM 네트워크 연결"
+      "vm": "VM 네트워크 연결",
+      "node": "노드 전체"
     },
     "roleHint": {
       "management": "노드를 관리하는 네트워크입니다. 끊겨도 VM은 돌 수 있어 기본은 경고만 합니다.",
       "storage": "VM 디스크가 있는 공유 스토리지까지 닿는지 봅니다. 끊기면 그 디스크를 쓰는 VM을 다른 노드에서 다시 켭니다.",
-      "vm": "VM이 쓰는 네트워크입니다. 끊기면 그 네트워크에 붙은 VM을 켠 채로 다른 노드로 옮깁니다(라이브 마이그레이션)."
+      "vm": "VM이 쓰는 네트워크입니다. 끊기면 그 네트워크에 붙은 VM을 켠 채로 다른 노드로 옮깁니다(라이브 마이그레이션).",
+      "node": "노드 하나가 위험할 때(여러 조건). 그 노드의 모든 HA VM이 대상입니다."
     },
     "kinds": {
       "link": "링크",
@@ -2924,7 +2929,16 @@
       "action": "이 확인 대상에서는 쓸 수 없는 대응입니다.",
       "grace": "기다릴 시간은 10~600의 정수(초)입니다.",
       "overrideNode": "이 노드별 대상의 노드를 고르세요."
-    }
+    },
+    "multiCreate": "여러 조건으로 만들기",
+    "wouldHave": "했을 일",
+    "observeBadge": "관찰",
+    "watching_one": "관찰 중 · 지난 7일 했을 일 {{count}}번",
+    "watching_other": "관찰 중 · 지난 7일 했을 일 {{count}}번",
+    "endObserve": "관찰 끝내고 켜기",
+    "endObserveTitle": "{{name}}의 관찰을 끝내고 켤까요?",
+    "endObserveDescription": "이제부터 조건이 맞으면 기록만 하지 않고 실제로 “{{action}}”을(를) 합니다. 지난 7일 동안 했을 일은 {{count}}번입니다.",
+    "observeEnded": "HA 검사 {{name}}의 관찰을 끝내고 켰습니다."
   },
   "placementRules": {
     "pageHint": "VM이 어느 노드에서 돌지 정하는 규칙입니다. '반드시' 규칙을 어기게 되는 VM 만들기·시작·옮기기는 거절되고, '되도록' 규칙은 할 수 있으면 지킵니다. 규칙을 더해도 이미 놓인 VM은 옮기지 않습니다.",
@@ -3483,7 +3497,8 @@
       "dr_rpo_exceeded": "DR 복구 지점이 RPO를 넘음",
       "dr_run_failed": "DR 실행 실패",
       "dr_source_returned": "DR 장애 조치 뒤 운영 클러스터가 돌아옴",
-      "node_joined": "노드 합류"
+      "node_joined": "노드 합류",
+      "ha_check_observed": "HA 검사 관찰: 했을 일 기록"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3522,7 +3537,8 @@
       "dr_rpo_exceeded": "DR 복구 지점이 RPO를 넘음",
       "dr_run_failed": "DR 실행 실패",
       "dr_source_returned": "DR 운영 클러스터 돌아옴",
-      "node_joined": "노드 합류"
+      "node_joined": "노드 합류",
+      "ha_check_observed": "HA 검사 관찰 기록"
     },
     "rules": {
       "create": "규칙 만들기",

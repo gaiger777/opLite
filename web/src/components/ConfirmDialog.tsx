@@ -86,7 +86,9 @@ export function ConfirmDialog(props: Props) {
       <AlertDialogContent onCloseAutoFocus={(e) => focusBack(e, props.returnFocus)}>
         <AlertDialogHeader>
           <AlertDialogTitle>{shown.title}</AlertDialogTitle>
-          <AlertDialogDescription>{props.description}</AlertDialogDescription>
+          <AlertDialogDescription className="break-keep">
+            {props.description}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         {props.impact && props.impact.length > 0 && <ImpactList items={props.impact} />}
         {shown.name !== undefined && (

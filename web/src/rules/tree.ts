@@ -37,6 +37,9 @@ export function isHwKind(kind: string): boolean {
 /** 클러스터 기능 이름(서버 `node::HARDWARE_HEALTH`) */
 export const HARDWARE_HEALTH = "hardware-health";
 
+/** 클러스터 기능 이름(서버 `node::RULE_BUILDER` — 조건 트리·HA 다중 조건 검사) */
+export const RULE_BUILDER = "rule-builder";
+
 /**
  * 규칙 대화상자의 간단 폼이 고치지 못하는 잎(계획 82-6 — 하드웨어 조건, 노드 지표 `temp_max`·`net_errors`, `speed_drop`):
  * 조건이 하나뿐이어도 빌더(카드 하나)로 연다.
@@ -65,13 +68,18 @@ export const MAX_GROUP = 16;
 export const MAX_FOR_SECS = 86_400;
 export const DEFAULT_WITHIN_SECS = 300;
 
-export interface Group {
+/** 편집기가 다루는 잎의 가장 작은 모양(경보 조건·HA 검사 조건이 같은 편집기를 쓴다 — 계획 82-7) */
+export interface AnyLeaf {
+  kind: string;
+}
+
+export interface Group<L extends AnyLeaf = Leaf> {
   kind: GroupKind;
-  of: Block[];
+  of: Block<L>[];
 }
 
 /** 블록 하나: 잎 또는 묶음. `not`이면 `{"kind":"not","of":[…]}`로 감싼 것이다(빨간 "아님" 칩). */
-export interface Block {
+export interface Block<L extends AnyLeaf = Leaf> {
   id: string;
   not: boolean;
   /** `not` 묶음 자신의 지속 시간(받은 그대로 지킨다 — 편집기는 고치지 않음) */
@@ -82,7 +90,7 @@ export interface Block {
   host: boolean;
   /** 이벤트 잎: 지난 N초 안에 일어났으면 참(없으면 서버 기본 300) */
   within?: number;
-  cond: Leaf | Group;
+  cond: L | Group<L>;
 }
 
 let seq = 0;
@@ -92,7 +100,7 @@ export function newId(): string {
   return `b${seq}`;
 }
 
-export function isGroup(c: Leaf | Group): c is Group {
+export function isGroup<L extends AnyLeaf>(c: L | Group<L>): c is Group<L> {
   return c.kind === "all" || c.kind === "any";
 }
 
@@ -102,7 +110,7 @@ export function leafBlock(leaf: Leaf, part: Partial<Omit<Block, "cond" | "id">> 
 }
 
 /** 묶음 블록 */
-export function groupBlock(kind: GroupKind, of: Block[]): Block {
+export function groupBlock<L extends AnyLeaf = Leaf>(kind: GroupKind, of: Block<L>[]): Block<L> {
   return { id: newId(), not: false, notFor: 0, forSecs: 0, host: false, cond: { kind, of } };
 }
 
@@ -171,23 +179,30 @@ export interface BlockPath {
   inner: string;
 }
 
-export function blockPaths(root: Block): Map<string, BlockPath> {
+export function blockPaths<L extends AnyLeaf>(
+  root: Block<L>,
+  prefix = "condition",
+): Map<string, BlockPath> {
   const out = new Map<string, BlockPath>();
-  const walk = (b: Block, path: string) => {
+  const walk = (b: Block<L>, path: string) => {
     const inner = b.not ? `${path}.of[0]` : path;
     out.set(b.id, { outer: path, inner });
     if (isGroup(b.cond)) {
       b.cond.of.forEach((c, i) => walk(c, `${inner}.of[${i}]`));
     }
   };
-  walk(root, "condition");
+  walk(root, prefix);
   return out;
 }
 
-/** 서버 오류 문구에 든 경로마다 그 블록 id(가장 깊이 맞는 것) */
-export function blocksInMessage(root: Block, message: string): string[] {
-  const found = message.match(/condition(?:\.of\[\d+\])*/g) ?? [];
-  const paths = [...blockPaths(root)];
+/** 서버 오류 문구에 든 경로마다 그 블록 id(가장 깊이 맞는 것). HA 검사는 경로가 `when`으로 시작한다. */
+export function blocksInMessage<L extends AnyLeaf>(
+  root: Block<L>,
+  message: string,
+  prefix = "condition",
+): string[] {
+  const found = message.match(new RegExp(`\\b${prefix}(?:\\.of\\[\\d+\\])*`, "g")) ?? [];
+  const paths = [...blockPaths(root, prefix)];
   const ids: string[] = [];
   for (const p of found) {
     let best: { id: string; len: number } | null = null;
@@ -205,14 +220,14 @@ export function blocksInMessage(root: Block, message: string): string[] {
   return ids;
 }
 
-export interface Found {
-  block: Block;
+export interface Found<L extends AnyLeaf = Leaf> {
+  block: Block<L>;
   /** 담은 묶음 블록(맨 위면 null)과 그 안의 자리 */
-  parent: Block | null;
+  parent: Block<L> | null;
   index: number;
 }
 
-export function find(root: Block, id: string): Found | null {
+export function find<L extends AnyLeaf>(root: Block<L>, id: string): Found<L> | null {
   if (root.id === id) {
     return { block: root, parent: null, index: 0 };
   }
@@ -232,23 +247,27 @@ export function find(root: Block, id: string): Found | null {
 }
 
 /** `id` 블록과 그 안의 블록 id들 */
-export function idsIn(b: Block): string[] {
+export function idsIn<L extends AnyLeaf>(b: Block<L>): string[] {
   return [b.id, ...(isGroup(b.cond) ? b.cond.of.flatMap(idsIn) : [])];
 }
 
-export function leaves(b: Block): Block[] {
+export function leaves<L extends AnyLeaf>(b: Block<L>): Block<L>[] {
   return isGroup(b.cond) ? b.cond.of.flatMap(leaves) : [b];
 }
 
 /** 높이: 잎 1, 묶음 1 + 가장 깊은 안쪽, `not`은 한 단 더(서버의 깊이와 같은 셈) */
-export function height(b: Block): number {
+export function height<L extends AnyLeaf>(b: Block<L>): number {
   const own = isGroup(b.cond) ? 1 + Math.max(0, ...b.cond.of.map(height)) : 1;
   return own + (b.not ? 1 : 0);
 }
 
 // ---- 고치기(모두 새 트리를 돌려준다) ----
 
-function mapBlock(root: Block, id: string, fn: (b: Block) => Block): Block {
+function mapBlock<L extends AnyLeaf>(
+  root: Block<L>,
+  id: string,
+  fn: (b: Block<L>) => Block<L>,
+): Block<L> {
   if (root.id === id) {
     return fn(root);
   }
@@ -259,12 +278,16 @@ function mapBlock(root: Block, id: string, fn: (b: Block) => Block): Block {
 }
 
 /** 블록 하나를 바꾼다 */
-export function update(root: Block, id: string, fn: (b: Block) => Block): Block {
+export function update<L extends AnyLeaf>(
+  root: Block<L>,
+  id: string,
+  fn: (b: Block<L>) => Block<L>,
+): Block<L> {
   return tidy(mapBlock(root, id, fn));
 }
 
 /** 블록을 뺀다 */
-export function remove(root: Block, id: string): Block {
+export function remove<L extends AnyLeaf>(root: Block<L>, id: string): Block<L> {
   const f = find(root, id);
   if (!f?.parent) {
     return root;
@@ -272,24 +295,34 @@ export function remove(root: Block, id: string): Block {
   return tidy(
     mapBlock(root, f.parent.id, (p) => ({
       ...p,
-      cond: { ...(p.cond as Group), of: (p.cond as Group).of.filter((c) => c.id !== id) },
+      cond: { ...(p.cond as Group<L>), of: (p.cond as Group<L>).of.filter((c) => c.id !== id) },
     })),
   );
 }
 
 /** 묶음 `groupId`의 `index` 자리에 넣는다 */
-export function insert(root: Block, groupId: string, index: number, block: Block): Block {
+export function insert<L extends AnyLeaf>(
+  root: Block<L>,
+  groupId: string,
+  index: number,
+  block: Block<L>,
+): Block<L> {
   return tidy(
     mapBlock(root, groupId, (p) => {
-      const of = [...(p.cond as Group).of];
+      const of = [...(p.cond as Group<L>).of];
       of.splice(index, 0, block);
-      return { ...p, cond: { ...(p.cond as Group), of } };
+      return { ...p, cond: { ...(p.cond as Group<L>), of } };
     }),
   );
 }
 
 /** 블록을 다른 자리로(같은 묶음 안이면 순서 바꾸기). 자기 안으로는 옮기지 않는다. */
-export function move(root: Block, id: string, groupId: string, index: number): Block {
+export function move<L extends AnyLeaf>(
+  root: Block<L>,
+  id: string,
+  groupId: string,
+  index: number,
+): Block<L> {
   const f = find(root, id);
   if (!f?.parent || idsIn(f.block).includes(groupId)) {
     return root;
@@ -297,24 +330,29 @@ export function move(root: Block, id: string, groupId: string, index: number): B
   const at = f.parent.id === groupId && f.index < index ? index - 1 : index;
   const without = mapBlock(root, f.parent.id, (p) => ({
     ...p,
-    cond: { ...(p.cond as Group), of: (p.cond as Group).of.filter((c) => c.id !== id) },
+    cond: { ...(p.cond as Group<L>), of: (p.cond as Group<L>).of.filter((c) => c.id !== id) },
   }));
   return tidy(
     mapBlock(without, groupId, (p) => {
-      const of = [...(p.cond as Group).of];
+      const of = [...(p.cond as Group<L>).of];
       of.splice(at, 0, f.block);
-      return { ...p, cond: { ...(p.cond as Group), of } };
+      return { ...p, cond: { ...(p.cond as Group<L>), of } };
     }),
   );
 }
 
 /** 블록을 새 묶음으로 감싼다(새 조건 `extra`와 함께 — 묶음은 항이 둘 이상이어야 한다) */
-export function wrap(root: Block, id: string, kind: GroupKind, extra: Block): Block {
+export function wrap<L extends AnyLeaf>(
+  root: Block<L>,
+  id: string,
+  kind: GroupKind,
+  extra: Block<L>,
+): Block<L> {
   return update(root, id, (b) => groupBlock(kind, [b, extra]));
 }
 
 /** 새 id로 복제(안의 블록까지) */
-export function clone(b: Block): Block {
+export function clone<L extends AnyLeaf>(b: Block<L>): Block<L> {
   return {
     ...b,
     id: newId(),
@@ -323,7 +361,7 @@ export function clone(b: Block): Block {
 }
 
 /** 묶음을 풀어 안의 블록을 담은 묶음에 바로 넣는다(묶음의 지속 시간·아님은 버린다) */
-export function unwrap(root: Block, id: string): Block {
+export function unwrap<L extends AnyLeaf>(root: Block<L>, id: string): Block<L> {
   const f = find(root, id);
   if (!f?.parent || !isGroup(f.block.cond)) {
     return root;
@@ -331,9 +369,9 @@ export function unwrap(root: Block, id: string): Block {
   const children = f.block.cond.of;
   return tidy(
     mapBlock(root, f.parent.id, (p) => {
-      const of = [...(p.cond as Group).of];
+      const of = [...(p.cond as Group<L>).of];
       of.splice(f.index, 1, ...children);
-      return { ...p, cond: { ...(p.cond as Group), of } };
+      return { ...p, cond: { ...(p.cond as Group<L>), of } };
     }),
   );
 }
@@ -342,13 +380,13 @@ export function unwrap(root: Block, id: string): Block {
  * 서버가 받는 모양으로 다듬는다: 같은 종류 묶음 안의 묶음(지속 시간·아님 없음)은 펴고, 항이 하나뿐인 묶음은 그 항으로
  * 바꾼다(지속 시간·아님을 옮길 수 있을 때). 맨 위는 그대로 둔다 — 하나만 남으면 대화상자가 간단 모드로 돌아간다.
  */
-export function tidy(root: Block): Block {
-  const walk = (b: Block): Block => {
+export function tidy<L extends AnyLeaf>(root: Block<L>): Block<L> {
+  const walk = (b: Block<L>): Block<L> => {
     if (!isGroup(b.cond)) {
       return b;
     }
     const kind = b.cond.kind;
-    const of: Block[] = [];
+    const of: Block<L>[] = [];
     for (const raw of b.cond.of.map(walk)) {
       const c = isGroup(raw.cond) ? collapse(raw) : raw;
       if (isGroup(c.cond) && c.cond.kind === kind && !c.not && c.forSecs === 0) {
@@ -363,8 +401,8 @@ export function tidy(root: Block): Block {
 }
 
 /** 항이 하나뿐인 묶음을 그 항으로(옮길 수 없으면 그대로 — 검사가 알린다) */
-function collapse(g: Block): Block {
-  const of = (g.cond as Group).of;
+function collapse<L extends AnyLeaf>(g: Block<L>): Block<L> {
+  const of = (g.cond as Group<L>).of;
   if (of.length !== 1) {
     return g;
   }
@@ -441,6 +479,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "hw_sensor":
     case "hw_event":
     case "node_power_off":
+    case "ha_check_observed":
       return "node";
     case "sdn_quorum_lost":
     case "sdn_sync_failed":
@@ -484,7 +523,8 @@ export function isEventKind(kind: LeafKind): boolean {
     kind === "backup_job_failed" ||
     kind === "sdn_gateway_failover" ||
     kind === "dr_run_failed" ||
-    kind === "hw_event"
+    kind === "hw_event" ||
+    kind === "ha_check_observed"
   );
 }
 
@@ -535,6 +575,7 @@ export const LEAF_KINDS: readonly LeafKind[] = [
   "backup_job_failed",
   "sdn_gateway_failover",
   "dr_run_failed",
+  "ha_check_observed",
 ];
 
 /** `except` 블록을 뺀 나머지 잎들이 정한 대상과 평가 자리 */
@@ -631,37 +672,61 @@ export function leafOfKind(kind: LeafKind): Leaf {
 
 // ---- 검사 ----
 
+/** 트리 한도(잎 수·깊이·묶음 항 수)와 그 문구 키의 앞부분(`rules` → `rules.problem.many`) */
+export interface Limits {
+  leaves: number;
+  depth: number;
+  group: number;
+  keys: string;
+}
+
+/** 경보 조건 트리의 한도(서버 `alert/tree.rs`) */
+export const ALERT_LIMITS: Limits = {
+  leaves: MAX_LEAVES,
+  depth: MAX_DEPTH,
+  group: MAX_GROUP,
+  keys: "rules",
+};
+
 /** 한도에 닿았는지(새 트리로 셈) */
-export function withinLimits(root: Block): boolean {
-  const groups = (b: Block): Block[] => (isGroup(b.cond) ? [b, ...b.cond.of.flatMap(groups)] : []);
+export function withinLimits<L extends AnyLeaf>(
+  root: Block<L>,
+  limits: Limits = ALERT_LIMITS,
+): boolean {
+  const groups = (b: Block<L>): Block<L>[] =>
+    isGroup(b.cond) ? [b, ...b.cond.of.flatMap(groups)] : [];
   return (
-    leaves(root).length <= MAX_LEAVES &&
-    height(root) <= MAX_DEPTH &&
-    groups(root).every((g) => (g.cond as Group).of.length <= MAX_GROUP)
+    leaves(root).length <= limits.leaves &&
+    height(root) <= limits.depth &&
+    groups(root).every((g) => (g.cond as Group<L>).of.length <= limits.group)
   );
 }
 
 /** 보내기 전에 화면이 알릴 모양 문제(블록 id → 번역 키) */
-export function shapeProblems(root: Block): Map<string, string> {
+export function shapeProblems<L extends AnyLeaf>(
+  root: Block<L>,
+  limits: Limits = ALERT_LIMITS,
+): Map<string, string> {
   const out = new Map<string, string>();
-  const walk = (b: Block, top: boolean) => {
+  const key = (k: string) => `${limits.keys}.problem.${k}`;
+  const walk = (b: Block<L>, top: boolean) => {
     if (!isGroup(b.cond)) {
       return;
     }
     if (b.cond.of.length < 2 && !top) {
-      out.set(b.id, "rules.problem.small");
+      out.set(b.id, key("small"));
     }
-    if (b.cond.of.length > MAX_GROUP) {
-      out.set(b.id, "rules.problem.big");
+    if (b.cond.of.length > limits.group) {
+      out.set(b.id, key("big"));
     }
     b.cond.of.forEach((c) => walk(c, false));
   };
   walk(root, true);
-  if (height(root) > MAX_DEPTH) {
-    out.set(root.id, "rules.problem.deep");
+  if (height(root) > limits.depth) {
+    out.set(root.id, key("deep"));
   }
-  if (leaves(root).length > MAX_LEAVES) {
-    out.set(root.id, "rules.problem.many");
+  if (leaves(root).length > limits.leaves) {
+    out.set(root.id, key("many"));
   }
   return out;
 }

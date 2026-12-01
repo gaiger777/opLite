@@ -14,6 +14,7 @@
 //! (`history.spec.ts`, QEMU를 켜지 않음).
 //! 계획 78: 꺼진 VM의 백업 풀 백업 하나를 백업 상세 서랍에서 손으로 잠그고 지우기가 꺼지는지 본다(`backup-lock.spec.ts`,
 //! QEMU를 켜지 않음 — qemu-img만).
+//! 계획 82-7: HA 검사 편집기로 다중 조건 검사(관찰 모드)를 만들고 목록에서 본다(`ha-checks.spec.ts`, QEMU를 켜지 않음).
 //! `pnpm -C web build && cargo test -p orbivisord --features web-it --test web`
 //! QEMU(`qemu-it`와 같다), pnpm, `pnpm -C web exec playwright install chromium`이 필요하다.
 #![cfg(feature = "web-it")]
@@ -342,6 +343,64 @@ async fn browser_builds_vms_with_the_builder() {
     // 미리 만든 볼륨은 그대로 남고 어디에도 붙지 않았다.
     let taken = d.ctl_json(&["volume", "get", "b1-disk0"]).await;
     assert!(taken["status"]["attached_to"].is_null(), "{taken}");
+    d.stop();
+}
+
+/// 계획 82-7: HA 검사 편집기로 `power_off or (link(bond0) and pool(nas))`(실패하면 전원 끄기 — 새 검사는 관찰 모드)를 만들고
+/// 목록에서 "관찰" 배지를 본다(`ha-checks.spec.ts`, QEMU를 켜지 않음). 공유 풀 `nas`(공유 디렉터리)는 CLI로 미리 만든다.
+#[tokio::test]
+async fn browser_builds_an_ha_check_with_several_conditions() {
+    let _one = BROWSER.lock().await;
+    web_dir();
+    let mut d = Daemon::new("node1", "");
+    d.start().await;
+    d.init("web-ha-checks").await;
+    d.login().await;
+    let dir = d.path("nas");
+    std::fs::create_dir(&dir).unwrap();
+    d.ctl(&[
+        "pool",
+        "create",
+        "nas",
+        "--path",
+        dir.to_str().unwrap(),
+        "--shared",
+    ])
+    .await
+    .unwrap();
+
+    let out = playwright(
+        "e2e/ha-checks.spec.ts",
+        vec![
+            ("ORBIVISOR_URL", d.server()),
+            ("ORBIVISOR_USER", "admin".into()),
+            ("ORBIVISOR_PASSWORD", d.admin_password.clone().unwrap()),
+        ],
+    )
+    .await;
+    assert!(
+        out.status.success(),
+        "playwright failed:\n{}\n{}\nopld log:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+        d.log()
+    );
+    let c = d.ctl_json(&["ha-check", "get", "rack"]).await;
+    let spec = &c["spec"];
+    assert_eq!(spec["role"], "node", "{c}");
+    assert_eq!(spec["on_fail"], "fence", "{c}");
+    assert_eq!(spec["grace_secs"], 30, "{c}");
+    assert_eq!(spec["observe"], true, "{c}");
+    assert!(spec["target"].is_null(), "{c}");
+    assert_eq!(
+        spec["when"],
+        serde_json::json!({ "kind": "any", "of": [
+            { "kind": "all", "of": [
+                { "kind": "link", "iface": "bond0" },
+                { "kind": "pool", "name": "nas" } ] },
+            { "kind": "power_off" } ] }),
+        "{c}"
+    );
     d.stop();
 }
 

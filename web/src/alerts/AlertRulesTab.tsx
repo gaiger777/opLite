@@ -105,6 +105,7 @@ const LEADER_EVENTS: readonly AlertCondition["kind"][] = [
   "backup_job_failed",
   "sdn_gateway_failover",
   "dr_run_failed",
+  "ha_check_observed",
 ];
 
 /** 받은 트리를 빌더의 맨 위 묶음으로(맨 위가 묶음이 아니면 감싼다 — 검사가 알린다) */

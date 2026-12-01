@@ -118,8 +118,14 @@ export function describeTask(
   const remote = op.kind === "backup-replicate" ? op.remote : undefined;
   // 옮기기·복사(계획 68)의 대상 저장소
   const store = op.kind === "backup-convert" || op.kind === "backup-copy" ? op.store : undefined;
-  const check = op.kind === "ha-check" ? op.check : undefined;
-  const action = op.kind === "ha-check" ? t(`haChecks.actions.${op.action}`) : undefined;
+  // HA 검사 대응과 관찰 모드 검사의 "했을 일" 기록(계획 82-7)
+  const check = op.kind === "ha-check" || op.kind === "ha-check-observe" ? op.check : undefined;
+  const action =
+    op.kind === "ha-check"
+      ? t(`haChecks.actions.${op.action}`)
+      : op.kind === "ha-check-observe"
+        ? t(`haChecks.actions.${op.would}`)
+        : undefined;
   const bond = op.kind === "bond-degraded" ? op.bond : undefined;
   // 복제의 대상 노드, Ceph Task는 실행 노드(대상은 Ceph 리소스 하나뿐이다)
   const node =
@@ -177,6 +183,14 @@ export function describeDetail(task: Task, t: TFunction): string | null {
     const parts = [op.detail, vms.length > 0 ? t("tasks.detail.vms", { vms: vms.join(", ") }) : ""];
     const text = parts.filter((p) => p !== "" && p !== task.status.error).join(" ");
     return text || null;
+  }
+  if (op.kind === "ha-check-observe") {
+    const branches = op.branches ?? [];
+    const parts = [
+      op.detail,
+      branches.length > 0 ? t("tasks.detail.branches", { branches: branches.join("; ") }) : "",
+    ];
+    return parts.filter((p) => p !== "" && p !== task.status.error).join(" ") || null;
   }
   if (op.kind === "bond-degraded") {
     return op.ports.join(", ") || null;

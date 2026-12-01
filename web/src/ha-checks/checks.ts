@@ -7,6 +7,8 @@ import type {
   Node,
   StoragePool,
 } from "@/api/types";
+import { useList } from "@/api/live";
+import { RULE_BUILDER } from "@/rules/tree";
 import { isShared, validIpv6 } from "@/storage/pools";
 import { validName } from "@/vms/form";
 
@@ -24,14 +26,14 @@ export const MAX_GRACE_SECS = 600;
 export const MAX_PING_ADDRESSES = 8;
 export const AUTO_PREFIX = "cluster-link-";
 
-/** 서버의 `HaCheckRole::default_action` */
+/** 서버의 `HaCheckRole::default_action`(노드 전체 `node`도 경고) */
 export function defaultAction(role: HaCheckRole): HaCheckAction {
   return role === "storage" ? "restart_elsewhere" : role === "vm" ? "migrate" : "warn";
 }
 
 /**
  * 서버의 `HaCheckRole::allows`. `management`는 경고·전원 끄기만, `storage`는 라이브 마이그레이션을 빼고(디스크
- * I/O가 멈춘 VM은 옮길 수 없다), `vm`은 넷 다.
+ * I/O가 멈춘 VM은 옮길 수 없다), `node`(계획 82 — 노드 전체)는 다른 노드에서 다시 켜기를 빼고, `vm`은 넷 다.
  */
 export function allowedActions(role: HaCheckRole): HaCheckAction[] {
   return ACTIONS.filter((a) =>
@@ -39,7 +41,9 @@ export function allowedActions(role: HaCheckRole): HaCheckAction[] {
       ? a === "warn" || a === "fence"
       : role === "storage"
         ? a !== "migrate"
-        : true,
+        : role === "node"
+          ? a !== "restart_elsewhere"
+          : true,
   );
 }
 
@@ -111,14 +115,15 @@ function targetForm(target: HaCheckTarget): TargetForm {
   return form;
 }
 
-/** 저장된 검사의 폼. 서버는 기본값(`grace_secs` 10, `enabled` true)을 쓰지 않는다. */
+/** 저장된 검사(한 대상 검사 — 다중 조건 검사는 편집기 쪽에서 고친다)의 폼. 서버는 기본값(`grace_secs` 10, `enabled` true)을 쓰지 않는다. */
 export function fromSpec(check: HaCheck): CheckForm {
   const s = check.spec;
+  const target = s.target ?? { kind: "link", iface: "" };
   return {
     name: check.name,
     role: s.role,
-    kind: s.target.kind,
-    target: targetForm(s.target),
+    kind: target.kind,
+    target: targetForm(target),
     onFail: s.on_fail ?? "",
     grace: String(s.grace_secs ?? DEFAULT_GRACE_SECS),
     overrides: Object.entries(s.nodes ?? {})
@@ -258,10 +263,12 @@ export function checkErrors(form: CheckForm, taken: string[] | null): Record<str
 export function sameSpec(a: Spec, b: Spec): boolean {
   const norm = (s: Spec) => {
     // 키 순서와 서버가 쓰지 않는 기본값에 상관없이 비교한다.
-    const target = (t: HaCheckTarget) =>
-      t.kind === "ping"
-        ? [t.kind, t.addresses, t.via ?? null, t.need ?? 1]
-        : [t.kind, t.kind === "link" ? t.iface : t.name];
+    const target = (t: HaCheckTarget | undefined) =>
+      t === undefined
+        ? null
+        : t.kind === "ping"
+          ? [t.kind, t.addresses, t.via ?? null, t.need ?? 1]
+          : [t.kind, t.kind === "link" ? t.iface : t.name];
     return JSON.stringify([
       s.role,
       target(s.target),
@@ -306,6 +313,20 @@ export function sharedPools(pools: readonly StoragePool[]): string[] {
     .filter(isShared)
     .map((p) => p.name)
     .sort();
+}
+
+/** 다중 조건 검사(계획 82 — `when`)인지. 한 대상 검사만 빠른 대화상자로 고친다. */
+export function isWhenCheck(check: HaCheck): boolean {
+  return check.spec.when !== undefined;
+}
+
+/** 다중 조건 검사(계획 82-7)를 만들 수 있는지: 모든 노드가 `rule-builder`를 안다(모르는 노드 이름) */
+export function useRuleBuilderMissing(): { ready: boolean; old: string[] } {
+  const nodes = useList("node");
+  const old = (nodes.data ?? [])
+    .filter((n) => !(n.status.features ?? []).includes(RULE_BUILDER))
+    .map((n) => n.name);
+  return { ready: nodes.isSuccess && old.length === 0, old };
 }
 
 /** 노드가 보고한 검사 가운데 실패한 것 */

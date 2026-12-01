@@ -121,6 +121,9 @@ it("offers SDN conditions and filters nodes only on node subjects (plan 67)", ()
   expect(takesNodes("node_metric")).toBe(true);
   // 게이트웨이 넘김은 이벤트(지속 시간 0)
   expect(isEvent("sdn_gateway_failover")).toBe(true);
+  // 관찰 모드 HA 검사의 기록(계획 82-7)은 리더가 한 번 보내는 이벤트
+  expect(CONDITION_KINDS).toContain("ha_check_observed");
+  expect(isEvent("ha_check_observed")).toBe(true);
   expect(ruleSpecOf({ ...form, kind: "sdn_gateway_failover", forSecs: "60" }).for_secs).toBe(0);
   expect(CONDITION_KINDS.filter(isSdn)).toHaveLength(8);
   expect(SDN_DEFAULTS.map((r) => r.kind).sort()).toEqual(CONDITION_KINDS.filter(isSdn).sort());

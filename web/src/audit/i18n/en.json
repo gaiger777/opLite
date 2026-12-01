@@ -101,6 +101,7 @@
       "PUT /groups/{key}": "Change group {{key}}",
       "DELETE /groups/{key}": "Delete group {{key}}",
       "POST /ha-checks": "Create an HA check",
+      "POST /ha-checks/-preview": "Evaluate an HA check now",
       "PUT /ha-checks/{key}": "Change HA check {{key}}",
       "DELETE /ha-checks/{key}": "Delete HA check {{key}}",
       "POST /ha-groups": "Create an HA group",

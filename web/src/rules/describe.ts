@@ -2,6 +2,7 @@
 // ("넘고"·"넘거나"·"넘으면") 문구마다 i18next 맥락(`_and`·`_or`·`_end`)을 두고, 영어는 한 꼴에 ", and"·", or"를 붙인다.
 // 묶음은 괄호 대신 들여 쓴 줄로 보인다. 문장은 저장하지 않는다(서버 `expression`은 식 언어).
 import {
+  type AnyLeaf,
   type Block,
   DEFAULT_WITHIN_SECS,
   type HwLevel,
@@ -11,9 +12,16 @@ import {
   type LeafKind,
 } from "@/rules/tree";
 
-type Tf = (key: string, vars?: Record<string, unknown>) => string;
+export type Tf = (key: string, vars?: Record<string, unknown>) => string;
 /** 이 항 뒤에 오는 이음: 그리고·또는·끝 */
-type Ending = "and" | "or" | "end";
+export type Ending = "and" | "or" | "end";
+
+/** 다른 잎 종류(HA 검사 조건 — 계획 82-7)의 문장: 잎 말과 앞·뒤 줄(비면 뺀다) */
+export interface DescribeOptions {
+  phrase(t: Tf, leaf: AnyLeaf, e: Ending): string;
+  intro: string;
+  outro: string;
+}
 
 /** 문장 한 줄(`depth`만큼 들여 씀) */
 export interface Line {
@@ -136,9 +144,9 @@ function leafPhrase(t: Tf, leaf: Leaf, e: Ending): string {
   }
 }
 
-function leafLine(t: Tf, b: Block, e: Ending): string {
+function leafLine(t: Tf, b: Block<AnyLeaf>, e: Ending, opts?: DescribeOptions): string {
   const leaf = b.cond as Leaf;
-  let text = leafPhrase(t, leaf, e);
+  let text = opts ? opts.phrase(t, leaf, e) : leafPhrase(t, leaf, e);
   if (b.host) {
     text = t("rules.say.host", { text });
   }
@@ -157,11 +165,15 @@ function leafLine(t: Tf, b: Block, e: Ending): string {
  * 조건 트리를 줄들로: 맨 위 묶음의 항은 들여 쓰지 않고, 안의 묶음은 한 단 들여 쓴다. 아님·지속 시간이 붙은 묶음은 머리 줄
  * ("다음이 아니면:"·"5분 동안 이어서:")을 단다. 앞·뒤 줄(`rules.say.intro`·`outro`)은 비면 뺀다.
  */
-export function describeTree(root: Block, t: Tf): Line[] {
+export function describeTree<L extends AnyLeaf>(
+  root: Block<L>,
+  t: Tf,
+  opts?: DescribeOptions,
+): Line[] {
   const out: Line[] = [];
-  const walk = (b: Block, depth: number, e: Ending, top: boolean) => {
+  const walk = (b: Block<L>, depth: number, e: Ending, top: boolean) => {
     if (!isGroup(b.cond)) {
-      out.push({ depth, text: leafLine(t, b, e) });
+      out.push({ depth, text: leafLine(t, b, e, opts) });
       return;
     }
     let inner = top ? depth : depth + 1;
@@ -179,8 +191,8 @@ export function describeTree(root: Block, t: Tf): Line[] {
     const join: Ending = b.cond.kind === "all" ? "and" : "or";
     of.forEach((c, i) => walk(c, inner, i < of.length - 1 ? join : e, false));
   };
-  const intro = t("rules.say.intro");
-  const outro = t("rules.say.outro");
+  const intro = opts ? opts.intro : t("rules.say.intro");
+  const outro = opts ? opts.outro : t("rules.say.outro");
   if (intro) {
     out.push({ depth: 0, text: intro });
   }

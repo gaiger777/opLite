@@ -101,6 +101,7 @@
       "PUT /groups/{key}": "그룹 {{key}} 바꾸기",
       "DELETE /groups/{key}": "그룹 {{key}} 지우기",
       "POST /ha-checks": "HA 검사 만들기",
+      "POST /ha-checks/-preview": "HA 검사 지금 평가",
       "PUT /ha-checks/{key}": "HA 검사 {{key}} 바꾸기",
       "DELETE /ha-checks/{key}": "HA 검사 {{key}} 지우기",
       "POST /ha-groups": "HA 그룹 만들기",

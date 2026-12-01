@@ -294,6 +294,33 @@ it("names the power-off of a fenced node", () => {
   expect(describeTask(off, i18n.t, "node-b")).toBe("Power off node-b (fencing)");
 });
 
+it("names the record of an observing HA check with the matching branches", () => {
+  const seen = {
+    ...task("8", "succeeded"),
+    spec: {
+      op: {
+        kind: "ha-check-observe",
+        check: "rack",
+        would: "fence",
+        branches: ["link(bond0) and pool(nas)"],
+        leaves: ["link(bond0): failing", "pool(nas): failing"],
+        detail: "HA check rack would fence node-b",
+      },
+      target: "id-b",
+      node: "id-a",
+    },
+  } as Task;
+  expect(describeTask(seen, i18n.t, "node-b")).toBe(
+    "HA check rack on node-b observed: Power off the node (not done)",
+  );
+  expect(describeDetail(seen, i18n.t)).toBe(
+    "HA check rack would fence node-b Matched: link(bond0) and pool(nas).",
+  );
+  expect(describeTask(seen, i18n.getFixedT("ko"), "node-b")).toBe(
+    "node-b의 HA 검사 rack 관찰 기록: 노드 전원 끄기",
+  );
+});
+
 it("names the leader's HA check reactions and bond warnings with their details", () => {
   const moved = {
     ...task("6", "succeeded"),

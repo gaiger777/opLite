@@ -18,6 +18,8 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "vm_failed",
   "task_failed",
   "ha_recovery",
+  // 관찰 모드 HA 검사가 대응했을 일(계획 82-7 §8.4) — 리더가 한 번 보내는 이벤트, 트리에 넣지 않는다.
+  "ha_check_observed",
   "backup_job_failed",
   // 노드 합류(계획 79) — 리더가 합류 라벨로 평가하고 1시간 뒤 풀린다.
   "node_joined",
@@ -79,7 +81,8 @@ export function isEvent(kind: ConditionKind): boolean {
     kind === "ha_recovery" ||
     kind === "backup_job_failed" ||
     kind === "sdn_gateway_failover" ||
-    kind === "dr_run_failed"
+    kind === "dr_run_failed" ||
+    kind === "ha_check_observed"
   );
 }
 
