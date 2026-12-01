@@ -125,8 +125,9 @@ function ItemLink({
       to={itemHome(item, gate)}
       aria-current={current ? "page" : undefined}
       onClick={onNavigate}
+      // 키가 낮은 창(1440×900 — 위 메뉴 16개, 계획 83의 폴더)에서는 한 줄을 28px로 줄여 스크롤 없이 다 보이게 한다.
       className={cn(
-        "flex h-[30px] items-center gap-2.5 rounded-lg px-2 text-[13.5px] text-sidebar-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        "flex h-[30px] items-center gap-2.5 [@media(max-height:960px)]:h-7 rounded-lg px-2 text-[13.5px] text-sidebar-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
         "aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground aria-[current=page]:shadow-sm aria-[current=page]:ring-1 aria-[current=page]:ring-border",
       )}
     >
