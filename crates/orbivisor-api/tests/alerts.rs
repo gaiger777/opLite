@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,13 +11,20 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode as AxumStatus, Uri};
 use common::{Env, WAIT};
-use orbivisor_api::{AlertBook, AlertEngine, AlertEngineConfig, AppState, SenderConfig};
+use orbivisor_api::{
+    AlertBook, AlertEngine, AlertEngineConfig, AppState, HaManager, HaManagerConfig, SenderConfig,
+};
 use orbivisor_driver::Hypervisor;
-use orbivisor_peer::{MetricsReply, MetricsSource};
+use orbivisor_peer::{HistoryError, MetricsReply, MetricsSource};
 use orbivisor_types::alert::RESOLVE_AFTER_MS;
 use orbivisor_types::clock::{Clock, ManualClock};
+use orbivisor_types::forecast::DAY_MS;
+use orbivisor_types::metrics::{Cf, HistoryQuery, HistoryReply, HistoryScope, Tier};
 use orbivisor_types::metrics::{MetricsQuery, MetricsScope, NodeSample, NodeSeries};
-use orbivisor_types::node::{ALERT_SAFETY, FEATURES, NOTIFICATIONS, NodeSpec, NodeStatus};
+use orbivisor_types::metrics_math::bucket_window;
+use orbivisor_types::node::{
+    ALERT_SAFETY, CAPACITY_FORECAST, FEATURES, Fencing, NOTIFICATIONS, NodeHa, NodeSpec, NodeStatus,
+};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskState, TaskStatus};
 use reqwest::StatusCode;
@@ -148,6 +155,46 @@ impl MetricsSource for FakeMetrics {
         };
         MetricsReply { node, vms: vec![] }
     }
+
+    /// 용량 예측(계획 81 `capacity_runway`)용 기록: 풀 사용이 1000 MiB 가운데 500에서 하루 10씩 는다. 노드·수요 기록은 없다
+    /// (자료 모자람).
+    fn history(&self, q: &HistoryQuery) -> Result<HistoryReply, HistoryError> {
+        let tier = Tier::Hour6;
+        let (first, count) = bucket_window(tier, q.from, q.until);
+        let start = first * tier.step_ms();
+        let column = |f: &dyn Fn(f32) -> f32| {
+            // 아직 끝나지 않은 마지막 칸은 모른다.
+            let col: Vec<Option<f32>> = (0..count)
+                .map(|k| {
+                    let day = ((start + k as i64 * tier.step_ms() - q.from) / DAY_MS) as f32;
+                    (k + 1 < count).then(|| f(day))
+                })
+                .collect();
+            Cf {
+                avg: col.clone(),
+                max: col,
+                min: vec![],
+            }
+        };
+        let columns = match q.scope {
+            HistoryScope::Pool { .. } => BTreeMap::from([
+                ("pool_used".to_string(), column(&|d| 500.0 + 10.0 * d)),
+                ("pool_total".to_string(), column(&|_| 1000.0)),
+            ]),
+            _ => BTreeMap::new(),
+        };
+        Ok(HistoryReply {
+            tier,
+            step_ms: tier.step_ms(),
+            start,
+            columns,
+            stats: BTreeMap::new(),
+            pct: BTreeMap::new(),
+            covered_from: None,
+            top: vec![],
+            host_mem_mib: None,
+        })
+    }
 }
 
 // ---- 엔진 ----
@@ -188,6 +235,11 @@ impl Rig {
 
     /// `book`을 장부로 쓰는 엔진(API 서버와 따로 둔 상태)
     fn engine_with(&self, book: AlertBook, sender: SenderConfig) -> AlertEngine {
+        self.engine_on(self.engine_state(book), sender)
+    }
+
+    /// 엔진의 상태(API 서버와 따로)
+    fn engine_state(&self, book: AlertBook) -> Arc<AppState> {
         let hv: Arc<dyn Hypervisor> = self.env.hv.clone();
         let mut state = AppState::new(
             self.env.cluster.clone(),
@@ -197,6 +249,10 @@ impl Rig {
         );
         state.alerts = Some(book);
         state.metrics = Some(self.metrics.clone());
+        Arc::new(state)
+    }
+
+    fn engine_on(&self, state: Arc<AppState>, sender: SenderConfig) -> AlertEngine {
         let config = AlertEngineConfig {
             tick: Duration::from_millis(20),
             resolve_after_ms: RESOLVE_AFTER_MS,
@@ -204,7 +260,7 @@ impl Rig {
             sender,
             install_defaults: self.install_defaults,
         };
-        AlertEngine::spawn(Arc::new(state), config)
+        AlertEngine::spawn(state, config)
     }
 
     fn engine(&self) -> AlertEngine {
@@ -2785,10 +2841,12 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-backup-suspicious",
             "default-backup-verify-failed",
             "default-bond-degraded",
+            "default-capacity-runway",
             "default-certificate-expiring",
             "default-dr-rpo-exceeded",
             "default-dr-run-failed",
             "default-dr-source-returned",
+            "default-ha-capacity-insufficient",
             "default-node-joined",
             "default-node-link-down",
             "default-node-offline",
@@ -2817,7 +2875,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 11);
+    assert_eq!(default_rules(&rig.env).len(), 13);
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -3029,4 +3087,314 @@ async fn targets_are_attached_to_every_default_rule() {
             .0,
         StatusCode::FORBIDDEN
     );
+}
+
+// ---- 계획 81 용량 조건 ----
+
+/// 기본 규칙이 이미 깔린 클러스터(계획 79)에도 용량 기본 규칙 둘은 모든 노드가 `capacity-forecast`를 알게 된 뒤 한 번 더한다
+/// (따로 표지). 그 전에는 용량 조건 규칙을 받지 않고(409), 지운 용량 규칙은 다시 생기지 않는다.
+#[tokio::test]
+async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_forecast() {
+    let mut rig = Rig::start().await;
+    rig.install_defaults = true;
+    let admin = rig.env.admin().await;
+    let old_features: Vec<String> = FEATURES
+        .iter()
+        .filter(|f| **f != CAPACITY_FORECAST)
+        .map(|f| f.to_string())
+        .collect();
+    let old = add_node(
+        &rig.env,
+        "old1",
+        NodeStatus {
+            online: true,
+            features: old_features,
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    for condition in [
+        json!({"kind": "ha_capacity_insufficient"}),
+        json!({"kind": "capacity_runway", "days": 14}),
+    ] {
+        let got = admin
+            .post(
+                "/alert-rules",
+                json!({"name": "r", "spec": {"condition": condition, "severity": "warning", "targets": []}}),
+            )
+            .await;
+        assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+    }
+    let capacity_marked = |env: &Env| {
+        env.cluster
+            .get_by_name::<orbivisor_types::settings::SettingsSpec>(
+                orbivisor_types::settings::SETTINGS_NAME,
+            )
+            .unwrap()
+            .and_then(|s| s.status.alerts)
+            .is_some_and(|a| a.capacity_defaults_installed)
+    };
+    let has = |env: &Env, name: &str| default_rules(env).iter().any(|r| r.name == name);
+
+    // 업그레이드 중: 계획 79 규칙만 깔고 용량 규칙은 아직
+    let engine = rig.engine();
+    until("the defaults are installed", || defaults_marked(&rig.env)).await;
+    settle().await;
+    assert_eq!(default_rules(&rig.env).len(), 13);
+    assert!(!capacity_marked(&rig.env));
+    assert!(!has(&rig.env, "default-ha-capacity-insufficient"));
+
+    // 마지막 노드가 올라오면 둘을 더한다.
+    let mut status = rig
+        .env
+        .cluster
+        .get::<NodeSpec>(old)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.features = FEATURES.iter().map(|f| f.to_string()).collect();
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(old, &status)
+        .await
+        .unwrap();
+    until("the capacity defaults are installed", || {
+        capacity_marked(&rig.env)
+    })
+    .await;
+    assert_eq!(default_rules(&rig.env).len(), 15);
+    let (_, ha) = admin
+        .get("/alert-rules/default-ha-capacity-insufficient")
+        .await;
+    assert_eq!(
+        ha["spec"]["condition"],
+        json!({"kind": "ha_capacity_insufficient", "level": "insufficient"}),
+        "{ha}"
+    );
+    assert_eq!(ha["spec"]["for_secs"], 300, "{ha}");
+    let (_, runway) = admin.get("/alert-rules/default-capacity-runway").await;
+    assert_eq!(
+        runway["spec"]["condition"],
+        json!({"kind": "capacity_runway", "days": 30}),
+        "{runway}"
+    );
+
+    // 지운 용량 규칙은 다시 생기지 않는다(새 엔진도).
+    let (status, _) = admin.delete("/alert-rules/default-capacity-runway").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    engine.shutdown().await;
+    let engine = rig.engine();
+    settle().await;
+    assert_eq!(default_rules(&rig.env).len(), 14);
+    assert!(!has(&rig.env, "default-capacity-runway"));
+    engine.shutdown().await;
+}
+
+/// HA 가능 노드(프로세스 펜싱, 60초 뒤 복구)를 저장소에 직접 만든다.
+async fn ha_node(env: &Env, name: &str) -> Uuid {
+    add_node(
+        env,
+        name,
+        NodeStatus {
+            online: true,
+            cpus: 4,
+            memory_mib: 8192,
+            hypervisor: "mock".into(),
+            arch: Some(orbivisor_types::vm::Arch::Aarch64),
+            ha: Some(NodeHa {
+                fencing: Fencing::Process,
+                recover_after_secs: 60,
+                fence_after_secs: None,
+            }),
+            features: FEATURES.iter().map(|f| f.to_string()).collect(),
+            ..NodeStatus::default()
+        },
+    )
+    .await
+}
+
+/// `ha_capacity_insufficient`(계획 81): 리더 HA 관리자의 N+1 판정이 모자라면 `for_secs`(300초) 뒤 울리고(문구에 어느 노드가
+/// 죽으면 무엇이 왜 못 켜지는지), 모자람이 풀리면 해제한다.
+#[tokio::test]
+async fn ha_capacity_insufficient_fires_after_for_secs_and_resolves() {
+    use orbivisor_cluster::types::{LeaderRequest, NodeId};
+    use orbivisor_types::placement::{HaGroupNode, HaGroupSpec, HaGroupStatus};
+    use orbivisor_types::vm::{PowerState, Vm, VmHa, VmPhase, VmSpec, VmStatus};
+
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    rig.rule(
+        "ha-short",
+        json!({"condition": {"kind": "ha_capacity_insufficient"}, "for_secs": 300,
+               "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let a = ha_node(&rig.env, "a").await;
+    let b = ha_node(&rig.env, "b").await;
+    let group: Resource<HaGroupSpec, HaGroupStatus> = Resource::new(
+        "only-a",
+        HaGroupSpec {
+            nodes: vec![HaGroupNode {
+                node: "a".into(),
+                priority: 1,
+            }],
+            restricted: true,
+            nofailback: false,
+        },
+    );
+    rig.env.cluster.create(&group).await.unwrap();
+    // a에서 켜진 HA VM 둘: x는 b로 옮길 수 있고, y는 a에만 묶여 a가 죽으면 켜지 못한다.
+    let mut ids = HashMap::new();
+    for (name, group) in [("x", None), ("y", Some("only-a"))] {
+        let mut spec: VmSpec =
+            serde_json::from_value(common::vm_request(name)["spec"].clone()).unwrap();
+        spec.memory_mib = 2048;
+        spec.nics.clear();
+        spec.node = Some(a);
+        spec.ha = Some(VmHa {
+            group: group.map(String::from),
+            ..Default::default()
+        });
+        spec.power = PowerState::Running;
+        let mut vm: Vm = Resource::new(name, spec);
+        vm.status = VmStatus {
+            phase: VmPhase::Running,
+            node: Some(a),
+            pid: Some(4242),
+            ..Default::default()
+        };
+        rig.env.cluster.create(&vm).await.unwrap();
+        ids.insert(name, vm.id);
+    }
+    for n in [a, b] {
+        rig.env
+            .cluster
+            .execute_as_leader(LeaderRequest::RenewLease {
+                node: NodeId(n),
+                checks: vec![],
+                load: None,
+            })
+            .await
+            .unwrap();
+    }
+    // HA 관리자와 엔진이 같은 게시판을 보도록 API 서버의 상태(같은 장부·지표)에 함께 띄운다.
+    let state = rig.env.state.clone();
+    let manager = HaManager::spawn(
+        state.clone(),
+        HaManagerConfig {
+            tick: Duration::from_millis(100),
+            plan_every: Duration::from_millis(200),
+            ..Default::default()
+        },
+    );
+    let engine = rig.engine_on(state, fast_sender());
+
+    // 모자라도 300초 전에는 pending이고 알리지 않는다.
+    let a_alerts = |v: &Value| -> Vec<String> {
+        v["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| x["rule_name"] == "ha-short")
+            .map(|x| {
+                format!(
+                    "{}:{}",
+                    x["subject"]["name"].as_str().unwrap(),
+                    x["state"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    rig.wait_alerts(|v| a_alerts(v) == ["a:pending"]).await;
+    rig.clock.advance(200_000);
+    settle().await;
+    assert!(rig.hook.hits().is_empty());
+    rig.clock.advance(100_000);
+    let hits = rig.hook.wait(1).await;
+    let fired = hits[0].json();
+    assert_eq!(fired["state"], "firing", "{fired}");
+    assert_eq!(fired["subject"]["kind"], "node", "{fired}");
+    assert_eq!(fired["subject"]["name"], "a", "{fired}");
+    let detail = fired["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with("If a fails, 1 HA VM cannot start (y: "),
+        "{detail}"
+    );
+    rig.wait_alerts(|v| a_alerts(v) == ["a:firing"]).await;
+
+    // y를 지우면 a가 죽어도 모두 켜진다 → 해제(조건이 거짓인 채 60초)
+    rig.env
+        .cluster
+        .delete::<VmSpec>(ids["y"], None)
+        .await
+        .unwrap();
+    // 미리 고르기가 새 판정을 낼 때까지 기다린 뒤 해제 대기를 지난다.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, r) = rig.env.admin().await.get("/ha/readiness").await;
+        if r["readiness"]["level"] == "ok" {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{r}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    settle().await;
+    rig.clock.advance(RESOLVE_AFTER_MS + 1_000);
+    let hits = rig.hook.wait(2).await;
+    assert_eq!(hits[1].json()["state"], "resolved", "{:?}", hits[1].json());
+    rig.wait_alerts(|v| a_alerts(v).is_empty()).await;
+    engine.shutdown().await;
+    manager.shutdown().await;
+}
+
+/// `capacity_runway`(계획 81): 리더가 예측(`GET /forecast`와 같은 계산)을 받아, 풀 사용이 `days`일 안에 가득 차면 울린다
+/// (문구에 날·80 % 구간). 날이 더 짧은 규칙은 울리지 않고, 자료가 모자란 노드·클러스터 자원도 울리지 않는다.
+#[tokio::test]
+async fn capacity_runway_fires_for_a_pool_filling_within_the_days() {
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    let admin = rig.env.admin().await;
+    let dir = rig.env.dir.path().join("local");
+    let (status, pool) = admin
+        .post(
+            "/storage-pools",
+            json!({ "name": "local", "spec": { "backend": { "kind": "dir", "path": dir } } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{pool}");
+    common::mark_pool_ready(&rig.env.cluster, rig.env.node, "local").await;
+    // 하루 10 MiB씩 1000 MiB에: 27일째 약 770 → 약 23일 뒤 가득
+    rig.rule(
+        "runway-30",
+        json!({"condition": {"kind": "capacity_runway", "days": 30}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    rig.rule(
+        "runway-3",
+        json!({"condition": {"kind": "capacity_runway", "days": 3}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let v = hits[0].json();
+    assert_eq!(v["rule"], "runway-30", "{v}");
+    assert_eq!(v["subject"]["kind"], "pool", "{v}");
+    assert_eq!(v["subject"]["name"], "local", "{v}");
+    let detail = v["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with("pool local used may be full in "),
+        "{detail}"
+    );
+    assert!(detail.contains("80 % range"), "{detail}");
+    settle().await;
+    assert_eq!(rig.hook.hits().len(), 1, "{:?}", rig.hook.hits());
+    let a = rig.alerts().await;
+    let firing: Vec<_> = a["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| (x["rule_name"].clone(), x["subject"]["kind"].clone()))
+        .collect();
+    assert_eq!(firing, [(json!("runway-30"), json!("pool"))], "{a}");
+    engine.shutdown().await;
 }

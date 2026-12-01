@@ -6010,6 +6010,19 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "node_joined";
+        } | {
+            /** @enum {string} */
+            kind: "ha_capacity_insufficient";
+            level?: components["schemas"]["HaAlertLevel"];
+        } | {
+            /**
+             * Format: int32
+             * @default 30
+             */
+            days: number;
+            /** @enum {string} */
+            kind: "capacity_runway";
+            resources?: components["schemas"]["RunwayResource"][];
         };
         /**
          * @description 비교
@@ -6120,6 +6133,12 @@ export interface components {
         };
         /** @description 경보 상태(계획 79) */
         AlertsStatus: {
+            /**
+             * @description 리더가 용량 기본 규칙(계획 81 — `default-ha-capacity-insufficient`·`default-capacity-runway`)을 깔았다. 모든 노드가
+             *     `capacity-forecast`를 알 때 한 번(이미 기본 규칙이 깔린 클러스터에도) 깐다. 옛 노드는 이 칸을 풀지 못하지만 그때
+             *     클러스터에는 옛 노드가 없다.
+             */
+            capacity_defaults_installed?: boolean;
             /** @description 리더가 기본 안전 규칙(`default-*`)을 깔았다. 한 번만 깔므로 지운 규칙은 다시 생기지 않는다. */
             defaults_installed?: boolean;
         };
@@ -9720,6 +9739,11 @@ export interface components {
              */
             timeout_secs: number;
         };
+        /**
+         * @description `ha_capacity_insufficient`가 울리는 판정
+         * @enum {string}
+         */
+        HaAlertLevel: "insufficient" | "degraded";
         /**
          * @description 검사가 grace 넘게 실패했을 때의 대응
          * @enum {string}
@@ -18652,6 +18676,11 @@ export interface components {
          * @enum {string}
          */
         RuntimeHealth: "ok" | "slow";
+        /**
+         * @description `capacity_runway`가 보는 자원
+         * @enum {string}
+         */
+        RunwayResource: "cpu" | "memory" | "vcpus_alloc" | "memory_alloc" | "pool_used" | "pool_provisioned";
         /** @description S3 자격 증명 바꾸기(둘 다) */
         S3Credentials: {
             access_key_id: string;
@@ -19835,7 +19864,7 @@ export interface components {
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**

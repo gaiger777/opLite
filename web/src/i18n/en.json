@@ -3482,7 +3482,10 @@
       "dr_rpo_exceeded": "DR recovery point over RPO",
       "dr_run_failed": "DR run failed",
       "dr_source_returned": "Source cluster back after a DR failover",
-      "node_joined": "Node joined"
+      "node_joined": "Node joined",
+      "ha_capacity_insufficient": "HA capacity short (HA VMs could not start if a node fails)",
+      "ha_capacity_degraded": "HA capacity short or overcommitted (if a node fails)",
+      "capacity_runway": "Capacity full within {{days}} days"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3521,7 +3524,9 @@
       "dr_rpo_exceeded": "DR recovery point over RPO",
       "dr_run_failed": "DR run failed",
       "dr_source_returned": "DR source cluster back",
-      "node_joined": "Node joined"
+      "node_joined": "Node joined",
+      "ha_capacity_insufficient": "HA capacity (N+1) short",
+      "capacity_runway": "Capacity running out"
     },
     "rules": {
       "create": "Create rule",
@@ -3576,7 +3581,8 @@
         "forSecs": "Enter whole seconds from 0 to 86400.",
         "repeatSecs": "Enter 0, or whole seconds from 60 to 604800.",
         "targets": "Choose 1 to 16 notification targets.",
-        "plans": "Recovery plan names: 1–63 lowercase letters, digits and '-', separated by commas."
+        "plans": "Recovery plan names: 1–63 lowercase letters, digits and '-', separated by commas.",
+        "runwayDays": "Enter whole days from 1 to 365."
       },
       "suggestedSeverity": "Recommended: {{severity}}",
       "screenOnly": "On screen only",
@@ -3586,7 +3592,25 @@
       "attachDescription": "The {{count}} default safety rules start without notification targets and only show on screen. The chosen targets are added to all of them (targets already there stay).",
       "attachSubmit": "Attach",
       "attached": "Attached the targets to {{count}} default rules.",
-      "attachTargets": "Choose at least one notification target."
+      "attachTargets": "Choose at least one notification target.",
+      "haLevel": "Fire on",
+      "haLevelHint": "HA recovery is rehearsed for every single node failure. By default the alert fires only when some HA VM could not start.",
+      "haLevels": {
+        "insufficient": "HA VMs that could not start",
+        "degraded": "Also memory overcommit and broken placement rules"
+      },
+      "runwayDays": "Full within (days)",
+      "runwayDaysHint": "Fires when the capacity forecast (early end of the 80 % range) is within this many days, or the resource is already full. Forecasts with too little or unsteady data do not fire (1–365).",
+      "runwayResources": "Resources",
+      "runwayResourcesHint": "Leave all unchecked to watch actual use only (CPU, memory, pool used). Allocation and provisioning can go past capacity without failing.",
+      "resources": {
+        "cpu": "CPU",
+        "memory": "Memory",
+        "vcpus_alloc": "Allocated vCPUs",
+        "memory_alloc": "Allocated memory",
+        "pool_used": "Pool used",
+        "pool_provisioned": "Pool provisioned"
+      }
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",
@@ -3668,7 +3692,8 @@
     },
     "sdnGroup": "SDN (OVN)",
     "backupGroup": "Backup stores",
-    "drGroup": "DR"
+    "drGroup": "DR",
+    "capacityGroup": "Capacity"
   },
   "empty": {
     "docs": "Read the guide"

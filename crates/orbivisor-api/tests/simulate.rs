@@ -21,14 +21,9 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// 모든 기능(+ `capacity-forecast`)
+/// 모든 기능(`capacity-forecast` 포함)
 fn features() -> Vec<String> {
-    FEATURES
-        .iter()
-        .copied()
-        .chain([CAPACITY_FORECAST])
-        .map(String::from)
-        .collect()
+    FEATURES.iter().copied().map(String::from).collect()
 }
 
 /// 이 노드(시험 Env)도 `capacity-forecast`를 알린다.
@@ -191,7 +186,13 @@ async fn simulate_needs_cluster_read_the_feature_and_a_valid_body() {
     let admin = env.admin().await;
     node(&env, "svc01", 8192, 60).await;
     let body = json!({ "steps": [{ "fail": { "nodes": ["svc01"] } }] });
-    // 이 노드가 아직 모른다.
+    // 이 노드가 아직 모른다(옛 판처럼 기능을 빼 둔다).
+    let mut me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    me.status.features.retain(|f| f != CAPACITY_FORECAST);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &me.status)
+        .await
+        .unwrap();
     let (status, got) = admin.post("/simulate", body.clone()).await;
     assert_eq!(status, StatusCode::CONFLICT, "{got}");
     assert_eq!(got["code"], "cluster_upgrading");

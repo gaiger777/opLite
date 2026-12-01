@@ -3482,7 +3482,10 @@
       "dr_rpo_exceeded": "DR 복구 지점이 RPO를 넘음",
       "dr_run_failed": "DR 실행 실패",
       "dr_source_returned": "DR 장애 조치 뒤 운영 클러스터가 돌아옴",
-      "node_joined": "노드 합류"
+      "node_joined": "노드 합류",
+      "ha_capacity_insufficient": "HA 대비 모자람(노드 하나가 죽으면 못 켜는 HA VM)",
+      "ha_capacity_degraded": "HA 대비 모자람·넘침(노드 하나가 죽으면)",
+      "capacity_runway": "{{days}}일 안에 용량 가득"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3521,7 +3524,9 @@
       "dr_rpo_exceeded": "DR 복구 지점이 RPO를 넘음",
       "dr_run_failed": "DR 실행 실패",
       "dr_source_returned": "DR 운영 클러스터 돌아옴",
-      "node_joined": "노드 합류"
+      "node_joined": "노드 합류",
+      "ha_capacity_insufficient": "HA 대비(N+1) 모자람",
+      "capacity_runway": "용량 가득 예상"
     },
     "rules": {
       "create": "규칙 만들기",
@@ -3576,7 +3581,8 @@
         "forSecs": "0~86400 사이의 초를 정수로 넣으세요.",
         "repeatSecs": "0이나 60~604800 사이의 초를 정수로 넣으세요.",
         "targets": "알림 대상을 1~16개 고르세요.",
-        "plans": "복구 계획 이름: 소문자·숫자·'-'로 1~63자, 쉼표로 나눕니다."
+        "plans": "복구 계획 이름: 소문자·숫자·'-'로 1~63자, 쉼표로 나눕니다.",
+        "runwayDays": "1~365 사이의 날 수를 정수로 넣으세요."
       },
       "suggestedSeverity": "권함: {{severity}}",
       "screenOnly": "화면에만",
@@ -3586,7 +3592,25 @@
       "attachDescription": "기본 안전 규칙 {{count}}개는 처음에 알림 대상이 없어 화면에만 울립니다. 고른 대상을 모두에 더합니다(이미 있는 대상은 그대로).",
       "attachSubmit": "붙이기",
       "attached": "기본 규칙 {{count}}개에 알림 대상을 붙였습니다.",
-      "attachTargets": "알림 대상을 하나 이상 고르세요."
+      "attachTargets": "알림 대상을 하나 이상 고르세요.",
+      "haLevel": "울릴 판정",
+      "haLevelHint": "노드 하나가 죽는 경우마다 HA 복구를 미리 돌려 봅니다. 기본은 켜지 못하는 HA VM이 있을 때만 울립니다.",
+      "haLevels": {
+        "insufficient": "켜지 못하는 HA VM이 있을 때",
+        "degraded": "메모리 넘침·배치 규칙 위반에도"
+      },
+      "runwayDays": "이 날 수 안에 가득 차면",
+      "runwayDaysHint": "용량 예측(80 % 구간의 이른 끝)이 이 날 수 안이면 울립니다. 이미 가득 찬 것도 울리고, 자료가 모자라거나 믿기 어려운 예측은 울리지 않습니다(1~365).",
+      "runwayResources": "볼 자원",
+      "runwayResourcesHint": "고르지 않으면 실제 사용(CPU·메모리·풀 사용)만 봅니다. 할당·프로비전은 넘쳐도 실패가 아닙니다.",
+      "resources": {
+        "cpu": "CPU",
+        "memory": "메모리",
+        "vcpus_alloc": "할당 vCPU",
+        "memory_alloc": "할당 메모리",
+        "pool_used": "풀 사용",
+        "pool_provisioned": "풀 프로비전"
+      }
     },
     "targets": {
       "adminOnly": "알림 대상은 관리자만 다룹니다.",
@@ -3668,7 +3692,8 @@
     },
     "sdnGroup": "SDN(OVN)",
     "backupGroup": "백업 저장소",
-    "drGroup": "DR"
+    "drGroup": "DR",
+    "capacityGroup": "용량"
   },
   "empty": {
     "docs": "안내서 읽기"

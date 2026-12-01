@@ -8,3 +8,6 @@
 2 d6d06e10d05d59bb92763962acc2b06d201f8695e24614e8aca7f26d5e6fa19a
 # 계획 81-3: GET /forecast 응답 자료형·HistoryReply.host_mem_mib(응답만, 저장 자료형 변경 없음 — 같은 번호)
 2 887d51f8e2e7935a4e4d4c4e954172305e6e831d5524f352378d41502ff72b8a
+# 계획 81-6: 경보 조건 ha_capacity_insufficient·capacity_runway, 대상 종류 cluster, 설정 status.alerts.capacity_defaults_installed
+# (기능 상수 capacity-forecast로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
+2 2aabad6def068b898295607dcab6566d0632a1ff1b10fab432598bf822cd1ed9

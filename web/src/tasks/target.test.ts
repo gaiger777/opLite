@@ -80,6 +80,8 @@ it("links alert subjects", () => {
   expect(alertHref({ ...s, kind: "apply_set" })).toBe("/apply-sets/a%20b");
   // 계획 76: 복구 계획은 백업·복구 › DR(재해 복구)의 그 계획
   expect(alertHref({ ...s, kind: "recovery_plan" })).toBe("/dr-plans/a%20b");
+  // 계획 81: 클러스터 용량 예측은 용량 계획
+  expect(alertHref({ ...s, kind: "cluster" })).toBe("/capacity-planning");
 });
 
 it("links declarative apply and ACME order tasks (plan 73)", () => {

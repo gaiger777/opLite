@@ -143,7 +143,9 @@ fn node_status(online: bool, features: &[&str]) -> NodeStatus {
 /// 노드 `node`가 기능 `capacity-forecast`를 알리게 한다.
 async fn upgrade(env: &Env, node: Uuid) {
     let mut n = env.cluster.get::<NodeSpec>(node).unwrap().unwrap();
-    n.status.features.push(CAPACITY_FORECAST.into());
+    if !n.status.features.iter().any(|f| f == CAPACITY_FORECAST) {
+        n.status.features.push(CAPACITY_FORECAST.into());
+    }
     env.cluster
         .update_status::<NodeSpec>(node, &n.status)
         .await
@@ -167,7 +169,13 @@ async fn add_pool(env: &Env, name: &str) -> Uuid {
 async fn the_forecast_needs_every_online_node_upgraded() {
     let (env, source) = start().await;
     let viewer = env.user("vera", "viewer").await;
-    // 이 노드도 아직 모른다(기능 목록에 아직 없다).
+    // 이 노드도 아직 모른다(옛 판처럼 기능을 빼 둔다).
+    let mut me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    me.status.features.retain(|f| f != CAPACITY_FORECAST);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &me.status)
+        .await
+        .unwrap();
     let (status, body) = viewer.get("/forecast").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "cluster_upgrading");

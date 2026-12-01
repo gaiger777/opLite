@@ -127,17 +127,7 @@ pub async fn get_forecast(
         )));
     }
     require_forecast(&state.cluster)?;
-    let slot = state.forecast_cache.lock().unwrap().slot(
-        (window, ratio.to_bits()),
-        Instant::now(),
-        FORECAST_CACHE_TTL,
-    );
-    let (_, response) = slot
-        .get_or_try_init(|| async {
-            let r = compute(&state, window, ratio, SystemClock.now_ms()).await?;
-            Ok::<_, ApiError>((Instant::now(), Arc::new(r)))
-        })
-        .await?;
+    let response = cached(&state, window, ratio).await?;
     let mut response = response.as_ref().clone();
     // 풀은 볼 수 있는 것만(캐시는 모든 주체가 함께 쓴다, 계획 62)
     let pools = state.cluster.list::<StoragePoolSpec>()?.1;
@@ -162,6 +152,27 @@ pub async fn get_forecast(
         .unknown_pools
         .retain(|name| visible.iter().any(|p| &p.name == name));
     Ok(Json(response))
+}
+
+/// 캐시를 거친 예측(모든 풀 — 권한으로 거르지 않음). 같은 `(window, ratio)`는 15분 동안 다시 셈하지 않고, 채우는 동안 온
+/// 요청은 기다린다. 경보 `capacity_runway`(리더)도 이것으로 받는다.
+pub(crate) async fn cached(
+    state: &AppState,
+    window: u32,
+    ratio: f64,
+) -> Result<Arc<ForecastResponse>, ApiError> {
+    let slot = state.forecast_cache.lock().unwrap().slot(
+        (window, ratio.to_bits()),
+        Instant::now(),
+        FORECAST_CACHE_TTL,
+    );
+    let (_, response) = slot
+        .get_or_try_init(|| async {
+            let r = compute(state, window, ratio, SystemClock.now_ms()).await?;
+            Ok::<_, ApiError>((Instant::now(), Arc::new(r)))
+        })
+        .await?;
+    Ok(response.clone())
 }
 
 /// 노드 하나의 답: 수요(`demand`)와 노드 기록

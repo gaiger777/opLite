@@ -18,7 +18,9 @@ import {
   checkRuleForm,
   CONDITION_KINDS,
   emptyRuleForm,
+  HA_ALERT_LEVELS,
   isBackupStore,
+  isCapacity,
   isDefaultRule,
   isDr,
   isEvent,
@@ -27,6 +29,7 @@ import {
   NODE_METRICS,
   ruleFormOf,
   ruleSpecOf,
+  RUNWAY_RESOURCES,
   SUGGESTED_SEVERITY,
   takesNodes,
   VM_METRICS,
@@ -85,6 +88,18 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
     case "dr_source_returned": {
       const text = t(`alerts.condition.${c.kind}`);
       return c.plans?.length ? `${text} (${c.plans.join(", ")})` : text;
+    }
+    case "ha_capacity_insufficient":
+      return t(
+        c.level === "degraded"
+          ? "alerts.condition.ha_capacity_degraded"
+          : "alerts.condition.ha_capacity_insufficient",
+      );
+    case "capacity_runway": {
+      const text = t("alerts.condition.capacity_runway", { days: c.days ?? 30 });
+      return c.resources?.length
+        ? `${text} (${c.resources.map((r) => t(`alerts.rules.resources.${r}`)).join(", ")})`
+        : text;
     }
     default:
       return t(`alerts.condition.${c.kind}`);
@@ -401,7 +416,16 @@ function RuleDialog({
   const input = (
     id: string,
     key:
-      "value" | "percent" | "ops" | "ports" | "forSecs" | "repeatSecs" | "nodes" | "vms" | "plans",
+      | "value"
+      | "percent"
+      | "ops"
+      | "ports"
+      | "forSecs"
+      | "repeatSecs"
+      | "nodes"
+      | "vms"
+      | "plans"
+      | "runwayDays",
     label: string,
     hint?: string,
     info?: string,
@@ -469,7 +493,7 @@ function RuleDialog({
               }}
             >
               {CONDITION_KINDS.filter(
-                (kind) => !isSdn(kind) && !isBackupStore(kind) && !isDr(kind),
+                (kind) => !isSdn(kind) && !isBackupStore(kind) && !isDr(kind) && !isCapacity(kind),
               ).map((kind) => (
                 <NativeSelectOption key={kind} value={kind}>
                   {t(`alerts.kind.${kind}`)}
@@ -494,6 +518,14 @@ function RuleDialog({
               {/* DR 묶음(계획 76) */}
               <optgroup label={t("alerts.drGroup")}>
                 {CONDITION_KINDS.filter(isDr).map((kind) => (
+                  <NativeSelectOption key={kind} value={kind}>
+                    {t(`alerts.kind.${kind}`)}
+                  </NativeSelectOption>
+                ))}
+              </optgroup>
+              {/* 용량 묶음(계획 81) */}
+              <optgroup label={t("alerts.capacityGroup")}>
+                {CONDITION_KINDS.filter(isCapacity).map((kind) => (
                   <NativeSelectOption key={kind} value={kind}>
                     {t(`alerts.kind.${kind}`)}
                   </NativeSelectOption>
@@ -574,6 +606,64 @@ function RuleDialog({
               )}
             </Field>
             {input("rule-ports", "ports", t("alerts.rules.ports"), t("alerts.rules.portsHint"))}
+          </>
+        )}
+        {form.kind === "ha_capacity_insufficient" && (
+          <Field
+            id="rule-ha-level"
+            label={t("alerts.rules.haLevel")}
+            help={t("alerts.rules.haLevelHint")}
+          >
+            {(a11y) => (
+              <NativeSelect
+                id="rule-ha-level"
+                className="w-full"
+                value={form.haLevel}
+                onChange={(e) => change({ haLevel: e.target.value as RuleForm["haLevel"] })}
+                {...a11y}
+              >
+                {HA_ALERT_LEVELS.map((l) => (
+                  <NativeSelectOption key={l} value={l}>
+                    {t(`alerts.rules.haLevels.${l}`)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            )}
+          </Field>
+        )}
+        {form.kind === "capacity_runway" && (
+          <>
+            {input(
+              "rule-runway-days",
+              "runwayDays",
+              t("alerts.rules.runwayDays"),
+              t("alerts.rules.runwayDaysHint"),
+            )}
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1 text-sm font-medium">
+                {t("alerts.rules.runwayResources")}
+              </legend>
+              <p className="text-xs text-muted-foreground">
+                {t("alerts.rules.runwayResourcesHint")}
+              </p>
+              {RUNWAY_RESOURCES.map((r) => (
+                <div key={r} className="flex items-center gap-2">
+                  <Checkbox
+                    id={`rule-resource-${r}`}
+                    checked={form.runwayResources.includes(r)}
+                    onCheckedChange={(on) =>
+                      change({
+                        runwayResources:
+                          on === true
+                            ? [...form.runwayResources, r]
+                            : form.runwayResources.filter((x) => x !== r),
+                      })
+                    }
+                  />
+                  <Label htmlFor={`rule-resource-${r}`}>{t(`alerts.rules.resources.${r}`)}</Label>
+                </div>
+              ))}
+            </fieldset>
           </>
         )}
         {!event &&

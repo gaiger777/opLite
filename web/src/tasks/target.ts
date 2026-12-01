@@ -298,5 +298,8 @@ export function alertHref(subject: AlertSubject): string {
     // 복구 계획(계획 76): 백업·복구 › DR(재해 복구)의 그 계획(개요 탭이 보호 상태·보고)
     case "recovery_plan":
       return `/dr-plans/${enc(subject.name)}`;
+    // 클러스터 용량 예측(계획 81): 인프라 › 호스트 › 용량 계획
+    case "cluster":
+      return "/capacity-planning";
   }
 }
