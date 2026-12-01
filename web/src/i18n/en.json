@@ -6350,6 +6350,10 @@
     "vcpuHelp": "vCPU capacity",
     "vcpuHelpLine": "A node's logical CPUs (threads) = its vCPU capacity at 1:1",
     "nodeDetails": "{{node}} resources in detail",
+    "memInstalled": "{{node}} installed memory",
+    "memInstalledLine": "Installed {{installed}} · kdump reserved {{kdump}} · kernel & firmware {{other}}",
+    "memInstalledLineNoKdump": "Installed {{installed}} · kernel & firmware {{other}}",
+    "memInstalledNote": "Allocation counts against the {{usable}} the OS can use.",
     "setupNeed": {
       "pool": {
         "what": "There is no storage pool for VM disks",
