@@ -12,7 +12,7 @@ use orbivisor_types::manifest::{ManifestKind, ManifestState};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::secret::{missing, refs_to_keep, restore_kept};
+use super::secret::{missing, refs_to_keep, restore_kept_if, same_at};
 use super::{
     Adapter, Check, Done, Fut, Live, Update, World, bad, check_route, lives_of, problem, roundtrip,
     typed, write_labels_as,
@@ -60,7 +60,8 @@ impl Adapter for DnsAdapter {
         roundtrip::<AcmeDnsSpec>(store)
     }
 
-    /// 비밀은 같은 공급자 갈래일 때만 저장한 값을 쓴다(다른 갈래의 비밀을 옮기지 않는다).
+    /// 비밀은 같은 공급자 갈래일 때만 저장한 값을 쓴다(다른 갈래의 비밀을 옮기지 않는다). 같은 갈래라도 보내는 곳
+    /// (RFC 2136 `server`·`key_name`, PowerDNS `url`)이 바뀌었으면 쓰지 않는다(`secret_target_changed`).
     fn keep_server_fields(
         &self,
         _state: &AppState,
@@ -69,7 +70,12 @@ impl Adapter for DnsAdapter {
         live: &Value,
     ) {
         if desired.pointer("/provider/kind") == live.pointer("/provider/kind") {
-            restore_kept(desired, live, SECRETS);
+            let same = same_at(
+                desired,
+                live,
+                &["/provider/server", "/provider/key_name", "/provider/url"],
+            );
+            restore_kept_if(desired, live, SECRETS, same);
         }
     }
 

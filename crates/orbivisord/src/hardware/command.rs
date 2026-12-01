@@ -40,8 +40,12 @@ pub fn find(name: &str, first: &[PathBuf]) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// `bin args…`를 `limit` 안에 돌린다. 넘기면 프로세스를 끝낸다(`kill_on_drop`). `env`는 비밀번호(`IPMI_PASSWORD`)를
-/// 인자 대신 넘기는 데 쓴다 — 오류 글에 넣지 않는다.
+/// 시한을 넘긴 명령에 SIGTERM을 보낸 뒤 SIGKILL까지 기다리는 시간(`ipmitool`이 BMC 세션을 닫을 틈)
+pub const TERM_GRACE: Duration = Duration::from_secs(2);
+
+/// `bin args…`를 `limit` 안에 돌린다. 넘기면 SIGTERM을 보내고 [`TERM_GRACE`] 안에 끝나지 않으면 SIGKILL이다(작업이
+/// 취소돼도 `kill_on_drop`으로 끝난다). `env`는 비밀번호(`IPMI_PASSWORD`)를 인자 대신 넘기는 데 쓴다 — 오류 글에 넣지
+/// 않는다.
 pub async fn run(
     bin: &Path,
     args: &[String],
@@ -52,25 +56,31 @@ pub async fn run(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let call = async {
-        let mut child = tokio::process::Command::new(bin)
-            .args(args)
-            .env("LC_ALL", "C")
-            .envs(env.iter().copied())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => CommandError::NotFound,
-                _ => CommandError::Failed(format!("cannot run {name}: {}", e.kind())),
-            })?;
+    let mut child = tokio::process::Command::new(bin)
+        .args(args)
+        .env("LC_ALL", "C")
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => CommandError::NotFound,
+            _ => CommandError::Failed(format!("cannot run {name}: {}", e.kind())),
+        })?;
+    let pid = child.id();
+    let pipe = child.stdout.take();
+    let read = async {
         let mut stdout = Vec::new();
-        if let Some(pipe) = child.stdout.take() {
+        if let Some(pipe) = pipe {
             // 상한 뒤는 읽지 않는다(파이프를 닫으면 명령은 SIGPIPE로 끝난다).
             let _ = pipe.take(OUTPUT_LIMIT).read_to_end(&mut stdout).await;
         }
+        stdout
+    };
+    let call = async {
+        let stdout = read.await;
         let status = child
             .wait()
             .await
@@ -80,12 +90,27 @@ pub async fn run(
             stdout: String::from_utf8_lossy(&stdout).into_owned(),
         })
     };
-    match tokio::time::timeout(limit, call).await {
+    let result = tokio::time::timeout(limit, call).await;
+    match result {
         Ok(result) => result,
-        Err(_) => Err(CommandError::Failed(format!(
-            "{name} timed out after {limit:?}"
-        ))),
+        Err(_) => {
+            terminate(&mut child, pid).await;
+            Err(CommandError::Failed(format!(
+                "{name} timed out after {limit:?}"
+            )))
+        }
     }
+}
+
+/// SIGTERM을 보내고 [`TERM_GRACE`]를 기다린 뒤 아직 돌면 SIGKILL.
+async fn terminate(child: &mut tokio::process::Child, pid: Option<u32>) {
+    if let Some(pid) = pid.and_then(|p| rustix::process::Pid::from_raw(p as i32)) {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        if tokio::time::timeout(TERM_GRACE, child.wait()).await.is_ok() {
+            return;
+        }
+    }
+    let _ = child.kill().await;
 }
 
 #[cfg(test)]
@@ -128,6 +153,24 @@ mod tests {
             err,
             CommandError::Failed("slow timed out after 200ms".into())
         );
+
+        // 시한을 넘기면 SIGTERM 먼저(명령이 정리할 틈 — 받으면 적고 끝난다)
+        let mark = dir.path().join("termed");
+        let polite = script(
+            dir.path(),
+            "polite",
+            &format!(
+                "#!/bin/sh\ntrap 'echo term > {}; exit 0' TERM\nsleep 5 &\nwait\n",
+                mark.display()
+            ),
+        );
+        let started = std::time::Instant::now();
+        let err = run(&polite, &[], &[], Duration::from_millis(300))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CommandError::Failed(_)));
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert_eq!(std::fs::read_to_string(&mark).unwrap(), "term\n");
 
         let missing = dir.path().join("missing");
         assert_eq!(

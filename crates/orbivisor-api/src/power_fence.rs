@@ -513,8 +513,13 @@ fn host_port(url: &reqwest::Url) -> String {
     }
 }
 
-/// Redfish 요청 하나(Basic 인증). 2xx가 아니면 오류. 본문이 비었거나 JSON이 아니면 null이다. 오류에는 HTTP 상태나
-/// "connection failed"·"timed out"만 담고 호스트와 자세한 이유는 경고 로그에 남긴다.
+/// Redfish 응답 본문의 상한(펜싱·하드웨어 감시 — 고장 난 BMC가 끝없이 보내도 메모리를 채우지 않는다)
+pub const REDFISH_BODY_LIMIT: usize = 1 << 20;
+
+/// Redfish 요청 하나(Basic 인증). 2xx가 아니면 오류. 본문은 [`REDFISH_BODY_LIMIT`]까지만 읽는다(넘으면 오류). 빈 본문은
+/// null이고, `GET`의 본문이 JSON이 아니면 오류다(읽기는 문서를 기대한다 — 로그인 화면 같은 HTML 200을 "읽었다"로 세지
+/// 않는다). 다른 방법(`POST` Reset)은 JSON이 아니어도 null이다. 오류에는 HTTP 상태나 "connection failed"·"timed out"만
+/// 담고 호스트와 자세한 이유는 경고 로그에 남긴다.
 pub async fn redfish_json(
     client: &reqwest::Client,
     redfish: &RedfishFence,
@@ -539,14 +544,40 @@ pub async fn redfish_json(
         tracing::warn!(bmc = %host, %method, error = %crate::telemetry::chain(&e.without_url()), "redfish request failed");
         format!("{method} {why}")
     };
-    let response = request.send().await.map_err(failed)?;
+    let mut response = request.send().await.map_err(failed)?;
     let status = response.status();
     if !status.is_success() {
         tracing::warn!(bmc = %host, %method, %status, "redfish request refused");
         return Err(format!("{method} returned {status}"));
     }
-    let bytes = response.bytes().await.map_err(failed)?;
-    Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    let too_large = || {
+        tracing::warn!(bmc = %host, %method, "redfish response is too large");
+        format!("{method} returned a body over {REDFISH_BODY_LIMIT} bytes")
+    };
+    if response
+        .content_length()
+        .is_some_and(|n| n > REDFISH_BODY_LIMIT as u64)
+    {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(failed)? {
+        if bytes.len() + chunk.len() > REDFISH_BODY_LIMIT {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Null);
+    }
+    match serde_json::from_slice(&bytes) {
+        Ok(v) => Ok(v),
+        Err(_) if method == reqwest::Method::GET => {
+            tracing::warn!(bmc = %host, %method, "redfish response is not JSON");
+            Err(format!("{method} returned a body that is not JSON"))
+        }
+        Err(_) => Ok(Value::Null),
+    }
 }
 
 #[cfg(test)]

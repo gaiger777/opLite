@@ -2,7 +2,9 @@
 //! 온도·저장 장치)는 10분마다 또는 롤업이 바뀔 때, 이벤트 기록은 5분마다. IPMI over LAN은 센서 60초·이벤트 기록 5분
 //! (세션은 명령마다 닫힌다 — `ipmitool`이 한 번 돌고 끝난다). 한 BMC에 동시에 요청 하나다: 읽기 작업은 하나만 돌고,
 //! 연결 시험(`hardware-settings/test`)도 같은 자물쇠([`super::Shared::bmc_lock`])를 잡는다. 실패하면 1분 → 2 → 4 … 10분까지
-//! 물러나고, 세 번 이어 실패하면 닿지 않음이다. 비밀번호는 IPMI면 `IPMI_PASSWORD` 환경 변수, Redfish면 Basic 인증에만 쓴다.
+//! 물러나고, 세 번 이어 실패하면 닿지 않음이다. Redfish는 롤업을 읽으면 닿는 것이다 — 상세·기록을 읽지 못하면 그 원천
+//! 칸에만 적는다(계획 82 리뷰 1 B3). 설정이 바뀌거나 그만 읽으면(`Drop`·[`BmcWatch::pause`]) 도는 읽기를 취소한다.
+//! 비밀번호는 IPMI면 `IPMI_PASSWORD` 환경 변수, Redfish면 Basic 인증에만 쓴다.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -43,6 +45,10 @@ pub struct Read {
     /// 새 이벤트(`warning` 이상)
     pub events: Vec<(Health, String)>,
     pub rollup: Option<Health>,
+    /// 롤업은 읽었지만 상세·기록을 읽지 못한 이유(BMC는 닿는 것이다 — 원천 칸에만 적는다)
+    pub partial: Option<String>,
+    /// 상세나 기록을 읽어 보았다(아니면 `partial`은 지난 것을 둔다 — 롤업만 읽은 회차가 지우지 않게).
+    pub tried: bool,
 }
 
 /// 읽기 세션(찾은 경로·본 기록·요청 수를 기억한다)
@@ -84,6 +90,17 @@ pub struct BmcWatch {
     pub read_once: bool,
     /// 마지막으로 읽은 시각(유닉스 초)
     pub read_at: Option<u64>,
+    /// 마지막 읽기에서 상세·기록을 읽지 못한 이유(롤업은 읽었다)
+    pub partial: Option<String>,
+}
+
+impl Drop for BmcWatch {
+    /// 설정이 바뀌어 버리는 BMC의 읽기를 취소한다(옛 주소·계정으로 더 묻지 않는다).
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
 }
 
 impl BmcWatch {
@@ -112,6 +129,7 @@ impl BmcWatch {
             psu_redundancy: None,
             read_once: false,
             read_at: None,
+            partial: None,
         })
     }
 
@@ -123,6 +141,15 @@ impl BmcWatch {
             since: self.since,
             error: self.error.clone(),
         }
+    }
+
+    /// 읽기를 멈춘다: 도는 읽기를 취소하고 다시 시작하면 곧바로 읽는다(이 노드가 클러스터와 끊겨 리스가 오래됐을 때 —
+    /// 이웃이 펜싱으로 BMC를 쓸 수 있다).
+    pub fn pause(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        self.next = Instant::now();
     }
 
     /// 끝난 읽기를 받고(새 이벤트를 돌려준다), 차례면 새 읽기를 띄운다.
@@ -170,6 +197,15 @@ impl BmcWatch {
                 self.error = None;
                 self.read_once = true;
                 self.read_at = Some(super::unix_now());
+                if read.tried {
+                    let partial = read.partial.map(|e| clip(e, MAX_REASON));
+                    if partial != self.partial
+                        && let Some(e) = &partial
+                    {
+                        tracing::info!(kind = ?self.kind, error = %e, "the BMC answers but some of its details cannot be read");
+                    }
+                    self.partial = partial;
+                }
                 if let Some(r) = read.rollup {
                     self.last_rollup = Some(r);
                 }
@@ -256,22 +292,32 @@ async fn round(s: &mut Session, due: Due, last: Option<Health>) -> Result<Read, 
             };
             // 롤업이 바뀌면 상세를 앞당긴다.
             let changed = last.is_some_and(|l| l != rollup.health);
+            // 롤업을 읽었으면 BMC는 닿는다. 상세·기록의 실패는 `partial`에만 적는다(지난 부품을 둔다).
             if (due.detail || changed) && reader.budget.allows(DETAIL_RESERVE) {
-                let detail = reader.detail().await?;
-                let mut readings = detail.readings;
-                if let Some(m) = rollup.memory {
-                    readings.push(memory_reading(m));
+                read.tried = true;
+                match reader.detail().await {
+                    Ok(detail) => {
+                        let mut readings = detail.readings;
+                        if let Some(m) = rollup.memory {
+                            readings.push(memory_reading(m));
+                        }
+                        read.readings = Some(readings);
+                        read.psu_redundancy = Some(detail.psu_redundancy);
+                    }
+                    Err(e) => read.partial = Some(format!("details: {e}")),
                 }
-                read.readings = Some(readings);
-                read.psu_redundancy = Some(detail.psu_redundancy);
             }
             if due.logs && reader.budget.allows(LOGS_RESERVE) {
-                read.events = reader
-                    .logs()
-                    .await?
-                    .into_iter()
-                    .map(|e| (e.level, e.text))
-                    .collect();
+                read.tried = true;
+                match reader.logs().await {
+                    Ok(entries) => {
+                        read.events = entries.into_iter().map(|e| (e.level, e.text)).collect();
+                    }
+                    Err(e) => {
+                        read.partial
+                            .get_or_insert_with(|| format!("event log: {e}"));
+                    }
+                }
             }
             Ok(read)
         }
@@ -303,6 +349,7 @@ async fn round(s: &mut Session, due: Due, last: Option<Health>) -> Result<Read, 
             let mut read = Read {
                 readings: Some(sensors.readings),
                 psu_redundancy: Some(sensors.psu_redundancy),
+                tried: true,
                 ..Default::default()
             };
             if due.logs

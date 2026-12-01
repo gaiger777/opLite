@@ -67,7 +67,7 @@ impl Adapter for RemoteAdapter {
         roundtrip::<RemoteSpec>(store)
     }
 
-    /// 토큰 참조는 지금 토큰, 확인한 CA는 연결 대상(`url`·`ca_fingerprint`)이 그대로일 때 지금 값
+    /// 토큰 참조는 지금 토큰, 확인한 CA도 연결 대상(`url`·`ca_fingerprint`)이 그대로일 때 지금 값
     fn keep_server_fields(
         &self,
         _state: &AppState,
@@ -75,10 +75,11 @@ impl Adapter for RemoteAdapter {
         desired: &mut Value,
         live: &Value,
     ) {
-        secret::restore_kept(desired, live, SECRETS);
         let same = ["url", "ca_fingerprint"]
             .iter()
             .all(|f| desired.get(f) == live.get(f));
+        // 토큰도 연결 대상이 같을 때만(다르면 `secret_target_changed` — 처리기의 "다시 달라"와 같다)
+        secret::restore_kept_if(desired, live, SECRETS, same);
         if same && let (Some(m), Some(pem)) = (desired.as_object_mut(), live.get("ca_pem")) {
             m.insert("ca_pem".into(), pem.clone());
         }

@@ -22,6 +22,15 @@ use crate::realms::{RealmRequest, create_realm, delete_realm, update_realm};
 use crate::state::AppState;
 
 const SECRETS: &[&str] = &["backend.bind_password", "backend.client_secret"];
+/// 비밀을 보내는 대상(처리기의 같은 대상 규칙 — LDAP `url`·`bind_dn`·`ca_pem`, OIDC `issuer`·`client_id`·`ca_pem`)
+const TARGET: &[&str] = &[
+    "/backend/kind",
+    "/backend/url",
+    "/backend/bind_dn",
+    "/backend/issuer",
+    "/backend/client_id",
+    "/backend/ca_pem",
+];
 
 pub(crate) struct RealmAdapter;
 
@@ -69,7 +78,10 @@ impl Adapter for RealmAdapter {
         desired: &mut Value,
         live: &Value,
     ) {
-        secret::restore_kept(desired, live, SECRETS);
+        // 대상이 같을 때만 저장한 비밀을 쓴다(다르면 `secret_target_changed`).
+        let norm = |v: &Value| self.normalize(v).unwrap_or_else(|_| v.clone());
+        let same = secret::same_at(&norm(desired), &norm(live), TARGET);
+        secret::restore_kept_if(desired, live, SECRETS, same);
     }
 
     fn updatable(&self) -> Update {

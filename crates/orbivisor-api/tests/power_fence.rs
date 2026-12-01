@@ -364,6 +364,8 @@ struct Bmc {
     refuse: Arc<AtomicBool>,
     /// `Systems`의 멤버가 다른 출처(포트)를 가리킨다.
     foreign: Arc<AtomicBool>,
+    /// 시스템 리소스가 1 MiB를 넘는 본문(1), JSON이 아닌 200(2)
+    odd_body: Arc<AtomicUsize>,
 }
 
 impl Bmc {
@@ -423,6 +425,17 @@ async fn system(
 ) -> Response {
     if let Err(s) = bmc.check(&headers).await {
         return s.into_response();
+    }
+    match bmc.odd_body.load(Ordering::SeqCst) {
+        1 => {
+            return format!(
+                "{{\"PowerState\":\"On\",\"Pad\":\"{}\"}}",
+                "x".repeat(2 << 20)
+            )
+            .into_response();
+        }
+        2 => return "<html>login</html>".into_response(),
+        _ => {}
     }
     let state = if bmc.off.load(Ordering::SeqCst) {
         "Off"
@@ -556,6 +569,32 @@ async fn redfish_needs_a_system_id_when_there_are_several_systems() {
     assert_eq!(
         *bmc.resets.lock().unwrap(),
         [("2".to_string(), json!({ "ResetType": "ForceOff" }))]
+    );
+}
+
+/// 1 MiB를 넘는 본문, JSON이 아닌 200은 읽지 못함이다(계획 82 리뷰 1 — 펜싱의 Redfish 읽기도 상한).
+#[tokio::test]
+async fn redfish_refuses_huge_or_non_json_bodies() {
+    let (bmc, url) = Bmc::start(1).await;
+    let fencer = Fencer::default();
+    bmc.odd_body.store(1, Ordering::SeqCst);
+    let err = fencer
+        .status(&node(), &redfish(&url, "pw", Some("1")))
+        .await
+        .unwrap_err();
+    assert!(err.contains("over 1048576 bytes"), "{err}");
+    bmc.odd_body.store(2, Ordering::SeqCst);
+    let err = fencer
+        .status(&node(), &redfish(&url, "pw", Some("1")))
+        .await
+        .unwrap_err();
+    assert!(err.contains("not JSON"), "{err}");
+    bmc.odd_body.store(0, Ordering::SeqCst);
+    assert_eq!(
+        fencer
+            .status(&node(), &redfish(&url, "pw", Some("1")))
+            .await,
+        Ok(Power::On)
     );
 }
 

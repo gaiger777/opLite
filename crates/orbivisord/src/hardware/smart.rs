@@ -71,7 +71,25 @@ pub enum Read {
     Standby,
     /// SMART를 읽지 못함(지원 안 함·장치 열기 실패)
     Unsupported(String),
-    Detail(SmartDetail),
+    /// 읽은 것과 기준 열쇠([`baseline_key`] — 시리얼·WWN, 없으면 None)
+    Detail(SmartDetail, Option<String>),
+}
+
+/// SMART 기준의 열쇠: 시리얼(`serial_number`), 없으면 WWN. 장치 이름(`sda`)이 바뀌어도 같은 디스크의 기준을 잇는다
+/// (계획 82 리뷰 1). 둘 다 없으면 None — 수집기가 장치 이름을 쓴다.
+pub fn baseline_key(v: &Value) -> Option<String> {
+    if let Some(serial) = v["serial_number"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(format!("serial {serial}"));
+    }
+    let w = &v["wwn"];
+    match (w["naa"].as_u64(), w["oui"].as_u64(), w["id"].as_u64()) {
+        (Some(naa), Some(oui), Some(id)) => Some(format!("wwn {naa:x} {oui:06x} {id:09x}")),
+        _ => None,
+    }
 }
 
 fn attr(table: &Value, id: u64) -> Option<u64> {
@@ -123,7 +141,7 @@ pub fn parse_disk(out: &str, code: Option<i32>) -> Read {
     if detail.passed.is_none() && table.is_null() && nvme.is_null() {
         return Read::Unsupported("SMART is not supported".into());
     }
-    Read::Detail(detail)
+    Read::Detail(detail, baseline_key(&v))
 }
 
 /// 섹터 수의 기준(처음 본 값). 늘어나면 주의다.
@@ -147,7 +165,7 @@ impl Baseline {
     }
 }
 
-/// 디스크 id → 기준(파일 `smart.json`)
+/// 기준 열쇠(시리얼·WWN, 없으면 디스크 id) → 기준(파일 `smart.json`)
 pub type Baselines = BTreeMap<String, Baseline>;
 
 /// 디스크의 단계: 전체 판정 실패·NVMe 마모 100 % 이상은 위험, NVMe 경고 비트·섹터 수가 기준보다 늘어남은 주의.
@@ -155,8 +173,11 @@ pub fn judge(d: &SmartDetail, base: &Baseline) -> (Health, Option<String>) {
     if d.passed == Some(false) {
         return (Health::Critical, Some("SMART overall-health FAILED".into()));
     }
-    if let Some(wear) = d.wear_percent.filter(|w| *w >= 100) {
-        return (Health::Critical, Some(format!("wear {wear} %")));
+    if d.wear_percent.is_some_and(|w| w >= 100) {
+        return (
+            Health::Critical,
+            Some("worn out (wear at or above 100 %)".into()),
+        );
     }
     if let Some(w) = d.critical_warning.filter(|w| *w != 0) {
         return (
@@ -174,10 +195,7 @@ pub fn judge(d: &SmartDetail, base: &Baseline) -> (Health, Option<String>) {
         ),
     ]
     .into_iter()
-    .filter_map(|(what, now, was)| {
-        now.filter(|n| *n > was)
-            .map(|n| format!("{what} {was} → {n}"))
-    })
+    .filter_map(|(what, now, was)| now.filter(|n| *n > was).map(|_| format!("{what} grew")))
     .collect::<Vec<_>>();
     if !grew.is_empty() {
         return (Health::Warning, Some(grew.join(", ")));
@@ -198,12 +216,12 @@ mod tests {
         {"name":"/dev/bus/0","info_name":"/dev/bus/0 [megaraid_disk_03]","type":"megaraid,3","protocol":"SCSI"}]}"#;
 
     const ATA: &str = r#"{"smartctl":{"exit_status":0},"device":{"name":"/dev/sda","type":"sat","protocol":"ATA"},
-        "model_name":"ST4000NM","smart_status":{"passed":true},"temperature":{"current":34},"power_on_time":{"hours":12000},
+        "model_name":"ST4000NM","serial_number":"ZC1234","smart_status":{"passed":true},"temperature":{"current":34},"power_on_time":{"hours":12000},
         "ata_smart_attributes":{"table":[{"id":5,"name":"Reallocated_Sector_Ct","raw":{"value":8}},
         {"id":197,"name":"Current_Pending_Sector","raw":{"value":0}},{"id":198,"name":"Offline_Uncorrectable","raw":{"value":0}}]}}"#;
 
     const NVME: &str = r#"{"smartctl":{"exit_status":0},"device":{"name":"/dev/nvme0","type":"nvme","protocol":"NVMe"},
-        "model_name":"Samsung 980","smart_status":{"passed":true},
+        "model_name":"Samsung 980","wwn":{"naa":5,"oui":9528,"id":43981},"smart_status":{"passed":true},
         "nvme_smart_health_information_log":{"critical_warning":0,"temperature":41,"percentage_used":93,"media_errors":0}}"#;
 
     #[test]
@@ -228,25 +246,28 @@ mod tests {
 
     #[test]
     fn ata_sectors_warn_only_when_they_grow() {
-        let Read::Detail(d) = parse_disk(ATA, Some(0)) else {
+        let Read::Detail(d, key) = parse_disk(ATA, Some(0)) else {
             panic!()
         };
         assert_eq!(d.reallocated, Some(8));
+        assert_eq!(key.as_deref(), Some("serial ZC1234"));
         assert_eq!(d.temperature_c, Some(34.0));
         assert_eq!(d.protocol.as_deref(), Some("ata"));
         // 처음 본 값이 기준이라 정상
         assert_eq!(judge(&d, &Baseline::of(&d)), (Health::Ok, None));
         let (h, why) = judge(&d, &Baseline::default());
         assert_eq!(h, Health::Warning);
-        assert_eq!(why.unwrap(), "reallocated sectors 0 → 8");
+        // 수는 이유에 넣지 않는다(지금 값의 SMART 요약에 있다).
+        assert_eq!(why.unwrap(), "reallocated sectors grew");
     }
 
     #[test]
     fn nvme_wear_and_failures() {
-        let Read::Detail(d) = parse_disk(NVME, Some(0)) else {
+        let Read::Detail(d, key) = parse_disk(NVME, Some(0)) else {
             panic!()
         };
         assert_eq!(d.wear_percent, Some(93));
+        assert_eq!(key.as_deref(), Some("wwn 5 002538 00000abcd"));
         assert_eq!(judge(&d, &Baseline::default()).0, Health::Ok);
         let worn = SmartDetail {
             wear_percent: Some(100),

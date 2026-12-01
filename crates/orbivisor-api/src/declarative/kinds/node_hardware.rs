@@ -24,6 +24,16 @@ use crate::resources::lookup;
 use crate::state::AppState;
 
 const SECRETS: &[&str] = &["bmc.password"];
+/// 비밀번호를 보내는 대상(처리기 `settings_of`의 같은 대상 규칙 — 종류·주소·포트·사용자, Redfish는 URL·CA·`insecure`)
+const TARGET: &[&str] = &[
+    "/bmc/kind",
+    "/bmc/url",
+    "/bmc/address",
+    "/bmc/port",
+    "/bmc/user",
+    "/bmc/ca_pem",
+    "/bmc/insecure",
+];
 
 pub(crate) struct NodeHardwareAdapter;
 
@@ -66,7 +76,10 @@ impl Adapter for NodeHardwareAdapter {
         desired: &mut Value,
         live: &Value,
     ) {
-        secret::restore_kept(desired, live, SECRETS);
+        // 대상이 같을 때만 저장한 비밀번호를 쓴다(다르면 `secret_target_changed`).
+        let norm = |v: &Value| self.normalize(v).unwrap_or_else(|_| v.clone());
+        let same = secret::same_at(&norm(desired), &norm(live), TARGET);
+        secret::restore_kept_if(desired, live, SECRETS, same);
     }
 
     fn updatable(&self) -> Update {

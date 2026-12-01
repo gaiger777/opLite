@@ -7,6 +7,11 @@
 //!
 //! 원천이 없으면(장치·모듈·명령 없음 — 실험실 VM, `smartctl`·`ipmitool`을 깔지 않은 호스트) 그 원천은 `unavailable`이고
 //! 로그를 남기지 않는다. 오류는 같은 이유를 회차마다 적지 않는다(바뀔 때만).
+//!
+//! 계획 82 리뷰 1: 파일 원천도 앞 읽기가 멈춰 있으면 새 읽기를 쌓지 않는다(원천마다 진행 중 표시). 이전에 있다가 사라진
+//! 디스크·팬은 `warning`·`absent`로 남긴다. 전원 공급 장치 이중화는 BMC·IPMI가 알리지 않아도 PSU 수로 정한다(2개 이상인데
+//! `ok`가 하나 이하면 상실 — 경보 규칙과 같다). 이 노드의 HA 리스가 오래됐으면(클러스터와 끊김 — 이웃이 펜싱으로 BMC를 쓸 수 있다) BMC를 읽지
+//! 않는다.
 
 mod bmc;
 mod command;
@@ -15,8 +20,9 @@ mod redfish;
 mod smart;
 mod sysfs;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -30,7 +36,7 @@ use orbivisor_types::hardware::{
     SourceStatus, Unit, Write, clip, effective, summarize, write_decision,
 };
 use orbivisor_types::node::{HARDWARE_HEALTH, NodeSpec};
-use orbivisor_types::node_hardware::{Bmc, NodeHardwareSpec};
+use orbivisor_types::node_hardware::{Bmc, BmcConfig, NodeHardwareSpec};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -59,6 +65,14 @@ const MEMORY_WRITE_EVERY: Duration = Duration::from_secs(60);
 const CE_WINDOW: Duration = Duration::from_secs(3600);
 /// 기억한 SMART 기준 파일
 const BASELINE_FILE: &str = "smart.json";
+/// BMC 설정이 `from_fence`일 때 원천 칸에 적는 글(펜싱 계정 — 전원 권한 — 으로 읽는다)
+const FROM_FENCE_NOTE: &str =
+    "reading with the power fencing account (from_fence); a read-only BMC account is safer";
+/// 리스가 오래되어 BMC를 읽지 않을 때 원천 칸에 적는 글
+const LEASE_STALE_NOTE: &str = "paused: this node's HA lease is stale (cut off from the cluster)";
+
+/// 참이면 이 노드의 HA 리스가 오래됐다(클러스터와 끊김). HA 펜싱을 쓰지 않는 노드는 없다.
+pub type LeaseStale = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// 수집기 설정
 #[derive(Debug, Clone)]
@@ -162,8 +176,14 @@ pub struct HardwareWatch {
 }
 
 impl HardwareWatch {
-    pub fn spawn(cluster: Arc<Cluster>, config: HardwareConfig, shared: Arc<Shared>) -> Self {
+    pub fn spawn(
+        cluster: Arc<Cluster>,
+        config: HardwareConfig,
+        shared: Arc<Shared>,
+        lease_stale: Option<LeaseStale>,
+    ) -> Self {
         let mut collector = Collector::new(cluster, config, shared);
+        collector.lease_stale = lease_stale;
         let (shutdown, mut rx) = oneshot::channel();
         let task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(TICK);
@@ -284,6 +304,82 @@ struct Collector {
     settings: NodeHardwareSpec,
     /// 읽는 BMC(설정이 바뀌면 새로 — 세션·물러남이 처음부터)
     bmc: Option<bmc::BmcWatch>,
+    /// 원천마다 본 디스크·팬 id(사라지면 `absent`로 남긴다)
+    known: BTreeMap<SourceKind, BTreeMap<String, ComponentKind>>,
+    /// 파일 원천마다 블로킹 읽기가 도는 중(멈춘 읽기 위에 새 읽기를 쌓지 않는다)
+    file_busy: BTreeMap<SourceKind, Arc<AtomicBool>>,
+    /// 이 노드의 HA 리스가 오래됐는지(없으면 늘 읽는다)
+    lease_stale: Option<LeaseStale>,
+}
+
+/// 파일 원천 한 번의 결과
+enum FileRead<T> {
+    Done(T),
+    /// [`FILE_TIMEOUT`] 안에 끝나지 않았다(읽기는 뒤에서 계속 돈다).
+    TimedOut,
+    /// 앞 읽기가 아직 끝나지 않아 새로 읽지 않았다.
+    Busy,
+}
+
+impl<T> FileRead<T> {
+    /// 읽지 못한 이유(`what` — `hwmon`·`md arrays`·`EDAC`)
+    fn error(&self, what: &str) -> String {
+        match self {
+            FileRead::Busy => format!("an earlier read of {what} is still stuck"),
+            _ => format!("reading {what} timed out"),
+        }
+    }
+}
+
+/// 이전에 있다가 이번 읽기에 없는 디스크·팬을 `warning`·`absent`로 남긴다(빠진 디스크·멈춰 사라진 팬을 정상으로 풀지
+/// 않는다 — 무시 목록에 넣거나 노드 에이전트를 다시 시작하면 사라진다). `known`은 이 원천에서 본 디스크·팬 id다.
+fn keep_absent(
+    known: &mut BTreeMap<String, ComponentKind>,
+    readings: &mut Vec<Reading>,
+    source: SourceKind,
+) {
+    let present: BTreeSet<String> = readings.iter().map(|r| r.id.clone()).collect();
+    for (id, kind) in known.iter() {
+        if !present.contains(id) {
+            readings.push(
+                Reading::new(*kind, id.clone(), source)
+                    .health(Health::Warning, Some("absent".into())),
+            );
+        }
+    }
+    for r in readings.iter() {
+        if matches!(r.kind, ComponentKind::Disk | ComponentKind::Fan) {
+            known.insert(r.id.clone(), r.kind);
+        }
+    }
+}
+
+/// 전원 공급 장치 이중화: BMC·IPMI가 알린 것(`reported`)과 PSU 수로 정한 것 — PSU가 2개 이상인데 `ok`(무시한 것은 `ok`)가
+/// 하나 이하면 상실, 아니면 정상(경보 `hw_psu_redundancy_lost`의 규칙과 같다 — 셋 가운데 하나가 고장이면 아직 이중화다).
+/// 어느 쪽이든 상실이면 상실이고, 알린 값이 `unknown`이거나 없으면 수로 정한 것이다.
+fn psu_redundancy(
+    reported: Option<Redundancy>,
+    readings: &[Reading],
+    ignore: &[String],
+) -> Option<Redundancy> {
+    let psus: Vec<Health> = readings
+        .iter()
+        .filter(|r| r.kind == ComponentKind::Psu)
+        .map(|r| effective(r, ignore).0)
+        .collect();
+    let ok = psus.iter().filter(|h| **h == Health::Ok).count();
+    let counted = (psus.len() >= 2).then_some(if ok <= 1 {
+        Redundancy::Lost
+    } else {
+        Redundancy::Ok
+    });
+    if reported == Some(Redundancy::Lost) || counted == Some(Redundancy::Lost) {
+        return Some(Redundancy::Lost);
+    }
+    reported
+        .filter(|r| *r != Redundancy::Unknown)
+        .or(counted)
+        .or(reported)
 }
 
 impl Collector {
@@ -313,6 +409,9 @@ impl Collector {
             logged: BTreeMap::new(),
             settings: NodeHardwareSpec::default(),
             bmc: None,
+            known: BTreeMap::new(),
+            file_busy: BTreeMap::new(),
+            lease_stale: None,
         }
     }
 
@@ -371,8 +470,23 @@ impl Collector {
         self.write().await;
     }
 
-    fn set(&mut self, slot: Slot) {
+    fn set(&mut self, mut slot: Slot) {
         let kind = slot.state.kind;
+        match slot.state.state {
+            SourceStatus::Ok => {
+                keep_absent(
+                    self.known.entry(kind).or_default(),
+                    &mut slot.readings,
+                    kind,
+                );
+            }
+            // 원천이 없어졌다(꺼 둠·장치 없음) — 사라진 것을 세지 않는다(멈춘 BMC처럼 지난 부품을 두면 그대로).
+            SourceStatus::Unavailable if slot.readings.is_empty() => {
+                self.known.remove(&kind);
+            }
+            SourceStatus::Unavailable => {}
+            SourceStatus::Error => {}
+        }
         let now = (slot.state.state, slot.state.error.clone());
         if self.logged.get(&kind) != Some(&now) {
             let source = kind.as_str();
@@ -390,29 +504,49 @@ impl Collector {
         self.slots.insert(kind, slot);
     }
 
-    /// 파일 원천을 블로킹 스레드에서 [`FILE_TIMEOUT`] 안에 읽는다.
+    /// 파일 원천을 블로킹 스레드에서 [`FILE_TIMEOUT`] 안에 읽는다. 그 원천의 앞 읽기가 아직 돌면(멈춘 I2C 칩·NFS가 아닌
+    /// sysfs라도 드라이버가 막힐 수 있다) 새로 띄우지 않는다 — 블로킹 스레드가 쌓이지 않게.
     async fn blocking<T: Send + 'static>(
-        &self,
+        &mut self,
+        kind: SourceKind,
         read: impl FnOnce(PathBuf) -> T + Send + 'static,
-    ) -> Option<T> {
+    ) -> FileRead<T> {
+        let busy = self.file_busy.entry(kind).or_default().clone();
+        if busy.swap(true, Ordering::AcqRel) {
+            return FileRead::Busy;
+        }
         let sys = self.config.sys();
-        match tokio::time::timeout(FILE_TIMEOUT, tokio::task::spawn_blocking(move || read(sys)))
-            .await
-        {
-            Ok(Ok(v)) => Some(v),
-            _ => None,
+        let task = tokio::task::spawn_blocking(move || {
+            let v = read(sys);
+            busy.store(false, Ordering::Release);
+            v
+        });
+        match tokio::time::timeout(FILE_TIMEOUT, task).await {
+            Ok(Ok(v)) => FileRead::Done(v),
+            Ok(Err(_)) => {
+                // 읽기가 멈추지 않고 끝났다(패닉) — 다음 회차에 다시 읽는다.
+                self.file_busy.remove(&kind);
+                FileRead::TimedOut
+            }
+            Err(_) => FileRead::TimedOut,
         }
     }
 
     async fn read_hwmon(&mut self) {
-        let Some(hw) = self.blocking(|sys| sysfs::read_hwmon(&sys)).await else {
-            *self.shared.temp_max_c.lock().unwrap() = None;
-            self.set(Slot::new(
-                SourceKind::Hwmon,
-                SourceStatus::Error,
-                Some("reading hwmon timed out".into()),
-            ));
-            return;
+        let hw = match self
+            .blocking(SourceKind::Hwmon, |sys| sysfs::read_hwmon(&sys))
+            .await
+        {
+            FileRead::Done(hw) => hw,
+            failed => {
+                *self.shared.temp_max_c.lock().unwrap() = None;
+                self.set(Slot::new(
+                    SourceKind::Hwmon,
+                    SourceStatus::Error,
+                    Some(failed.error("hwmon")),
+                ));
+                return;
+            }
         };
         *self.shared.temp_max_c.lock().unwrap() = hw.temp_max_c;
         self.set(if hw.found {
@@ -423,13 +557,19 @@ impl Collector {
     }
 
     async fn read_md(&mut self) {
-        let Some(arrays) = self.blocking(|sys| sysfs::read_md(&sys)).await else {
-            self.set(Slot::new(
-                SourceKind::Mdraid,
-                SourceStatus::Error,
-                Some("reading md arrays timed out".into()),
-            ));
-            return;
+        let arrays = match self
+            .blocking(SourceKind::Mdraid, |sys| sysfs::read_md(&sys))
+            .await
+        {
+            FileRead::Done(arrays) => arrays,
+            failed => {
+                self.set(Slot::new(
+                    SourceKind::Mdraid,
+                    SourceStatus::Error,
+                    Some(failed.error("md arrays")),
+                ));
+                return;
+            }
         };
         if arrays.is_empty() {
             self.set(Slot::new(
@@ -451,13 +591,19 @@ impl Collector {
     }
 
     async fn read_edac(&mut self) {
-        let Some(edac) = self.blocking(|sys| sysfs::read_edac(&sys)).await else {
-            self.set(Slot::new(
-                SourceKind::Edac,
-                SourceStatus::Error,
-                Some("reading EDAC timed out".into()),
-            ));
-            return;
+        let edac = match self
+            .blocking(SourceKind::Edac, |sys| sysfs::read_edac(&sys))
+            .await
+        {
+            FileRead::Done(edac) => edac,
+            failed => {
+                self.set(Slot::new(
+                    SourceKind::Edac,
+                    SourceStatus::Error,
+                    Some(failed.error("EDAC")),
+                ));
+                return;
+            }
         };
         let Some(edac) = edac else {
             self.memory = None;
@@ -666,8 +812,17 @@ impl Collector {
                     Reading::new(ComponentKind::Disk, id, SourceKind::Smart)
                         .health(Health::Unknown, Some(why))
                 }
-                smart::Read::Detail(detail) => {
-                    let base = *self.baselines.entry(id.clone()).or_insert_with(|| {
+                smart::Read::Detail(detail, key) => {
+                    // 기준은 시리얼·WWN으로 잇는다(장치 이름이 바뀌어도). 옛 파일의 장치 이름 열쇠는 옮긴다.
+                    let key = key.unwrap_or_else(|| id.clone());
+                    if !self.baselines.contains_key(&key)
+                        && key != id
+                        && let Some(old) = self.baselines.remove(&id)
+                    {
+                        self.baselines.insert(key.clone(), old);
+                        remembered = true;
+                    }
+                    let base = *self.baselines.entry(key).or_insert_with(|| {
                         remembered = true;
                         smart::Baseline::of(&detail)
                     });
@@ -773,12 +928,20 @@ impl Collector {
         if self.bmc.as_ref().is_some_and(|b| b.target == wanted) {
             return;
         }
+        // 옛 BMC의 도는 읽기는 버릴 때 취소된다(`BmcWatch`의 `Drop`).
         let had = self.bmc.take().is_some();
         match bmc::BmcWatch::new(wanted, &self.config.path, self.shared.bmc_lock.clone()) {
             Ok(w) => {
+                if self.reads_with_fence_account() {
+                    tracing::warn!(
+                        "hardware watch reads the BMC with the power fencing account (from_fence); a read-only BMC account is safer"
+                    );
+                }
                 // 호스트 안 IPMI의 결과는 버린다(BMC가 맡는다).
                 self.slots.remove(&SourceKind::Ipmi);
                 self.slots.remove(&SourceKind::Redfish);
+                self.known.remove(&SourceKind::Ipmi);
+                self.known.remove(&SourceKind::Redfish);
                 self.psu_redundancy = None;
                 self.bmc = Some(w);
             }
@@ -791,24 +954,51 @@ impl Collector {
         }
     }
 
+    /// BMC 설정이 `from_fence`다(펜싱 계정으로 읽는다).
+    fn reads_with_fence_account(&self) -> bool {
+        matches!(self.settings.bmc, Some(BmcConfig::FromFence))
+    }
+
     /// BMC를 그만 읽는다(호스트 안 IPMI가 다시 맡는다).
     fn after_bmc(&mut self) {
         self.slots.remove(&SourceKind::Redfish);
         self.slots.remove(&SourceKind::Ipmi);
+        self.known.remove(&SourceKind::Redfish);
+        self.known.remove(&SourceKind::Ipmi);
         self.due.remove(&SourceKind::Ipmi);
         self.psu_redundancy = None;
     }
 
     /// BMC 읽기를 한 걸음 진행하고 결과를 원천 칸에 옮긴다.
     async fn step_bmc(&mut self) {
+        let stale = self.lease_stale.as_ref().is_some_and(|f| f());
+        let from_fence = self.reads_with_fence_account();
         let Some(watch) = self.bmc.as_mut() else {
             return;
         };
-        let events = watch.step().await;
         let kind = match watch.kind {
             orbivisor_types::hardware::BmcKind::Redfish => SourceKind::Redfish,
             orbivisor_types::hardware::BmcKind::Ipmi => SourceKind::Ipmi,
         };
+        if stale {
+            // 클러스터와 끊겼다 — 이웃이 이 노드를 펜싱하려 BMC를 쓸 수 있으니 묻지 않는다(지난 부품은 둔다).
+            watch.pause();
+            let readings = watch.readings.clone();
+            let read_at = watch.read_at;
+            let mut slot = Slot {
+                readings,
+                ..Slot::new(
+                    kind,
+                    SourceStatus::Unavailable,
+                    Some(LEASE_STALE_NOTE.into()),
+                )
+            };
+            slot.read_at = read_at;
+            self.set(slot);
+            return;
+        }
+        let events = watch.step().await;
+        let partial = watch.partial.clone();
         let state = watch.state();
         let readings = watch.readings.clone();
         let read_once = watch.read_once;
@@ -829,7 +1019,11 @@ impl Collector {
                 ..Slot::new(kind, SourceStatus::Error, state.error.clone())
             }
         } else if read_once {
-            Slot::ok(kind, readings)
+            // 롤업은 읽었다 — 상세·기록의 실패, `from_fence`면 펜싱 계정으로 읽는다는 것을 원천 칸에 적는다.
+            let note = partial.or_else(|| from_fence.then(|| FROM_FENCE_NOTE.to_string()));
+            let mut slot = Slot::ok(kind, readings);
+            slot.state.error = note.map(|n| clip(n, MAX_REASON));
+            slot
         } else {
             // 아직 한 번도 읽지 않았다(첫 읽기가 도는 중이거나 물러나는 중).
             Slot::new(kind, SourceStatus::Unavailable, state.error.clone())
@@ -850,7 +1044,7 @@ impl Collector {
             sources: self.slots.values().map(|s| s.state.clone()).collect(),
             readings: &readings,
             ignore: &ignore,
-            psu_redundancy: self.psu_redundancy,
+            psu_redundancy: psu_redundancy(self.psu_redundancy, &readings, &ignore),
             memory: self.memory,
             bmc: self.bmc.as_ref().map(bmc::BmcWatch::state),
             last_event: self.events.front().cloned(),
@@ -1232,10 +1426,11 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(disk(&s).health, Health::Ok);
+        // 이번엔 시리얼이 보인다 — 장치 이름 열쇠의 기준을 시리얼 열쇠로 옮겨 잇는다(이름이 바뀌어도 같은 디스크).
         write(
             &s.root,
             "data/sda.json",
-            r#"{"smart_status":{"passed":true},"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":7}}]}}"#,
+            r#"{"serial_number":"S1","smart_status":{"passed":true},"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":7}}]}}"#,
         );
         // 다시 시작한 수집기도 기준을 안다.
         s.collector = Collector::new(
@@ -1246,7 +1441,129 @@ mod tests {
         s.settle().await;
         let d = disk(&s);
         assert_eq!(d.health, Health::Warning);
-        assert_eq!(d.reason.as_deref(), Some("reallocated sectors 3 → 7"));
+        assert_eq!(d.reason.as_deref(), Some("reallocated sectors grew"));
+        let file =
+            std::fs::read_to_string(s.collector.config.state_dir.join(BASELINE_FILE)).unwrap();
+        assert!(
+            file.contains("serial S1") && !file.contains("\"sda\""),
+            "{file}"
+        );
+    }
+
+    /// 사라진 디스크·팬은 `warning`·`absent`로 남고, 처음부터 없던 것은 부품이 아니다.
+    #[test]
+    fn vanished_disks_and_fans_stay_as_absent() {
+        let mut known = BTreeMap::new();
+        let mut first = vec![
+            Reading::new(ComponentKind::Disk, "sda", SourceKind::Smart),
+            Reading::new(ComponentKind::Temperature, "t", SourceKind::Smart),
+        ];
+        keep_absent(&mut known, &mut first, SourceKind::Smart);
+        assert_eq!(first.len(), 2);
+        let mut next = vec![];
+        keep_absent(&mut known, &mut next, SourceKind::Smart);
+        assert_eq!(next.len(), 1);
+        assert_eq!(
+            (
+                next[0].id.as_str(),
+                next[0].health,
+                next[0].reason.as_deref()
+            ),
+            ("sda", Health::Warning, Some("absent"))
+        );
+        // 다시 보이면 그 읽기 그대로
+        let mut back = vec![Reading::new(ComponentKind::Disk, "sda", SourceKind::Smart)];
+        keep_absent(&mut known, &mut back, SourceKind::Smart);
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].health, Health::Ok);
+    }
+
+    /// PSU 수로 정한 이중화: 2개 이상인데 `ok`가 하나 이하면 상실(경보 규칙과 같다), 알린 상실이 이긴다, 무시한 PSU는 `ok`다.
+    #[test]
+    fn psu_redundancy_follows_the_psu_count() {
+        let psu = |id: &str, h: Health| {
+            Reading::new(ComponentKind::Psu, id, SourceKind::Redfish).health(h, None)
+        };
+        let two_ok = [psu("PSU1", Health::Ok), psu("PSU2", Health::Ok)];
+        let one_bad = [psu("PSU1", Health::Ok), psu("PSU2", Health::Critical)];
+        assert_eq!(psu_redundancy(None, &two_ok, &[]), Some(Redundancy::Ok));
+        assert_eq!(psu_redundancy(None, &one_bad, &[]), Some(Redundancy::Lost));
+        assert_eq!(
+            psu_redundancy(Some(Redundancy::Ok), &one_bad, &[]),
+            Some(Redundancy::Lost)
+        );
+        assert_eq!(
+            psu_redundancy(Some(Redundancy::Lost), &two_ok, &[]),
+            Some(Redundancy::Lost)
+        );
+        assert_eq!(
+            psu_redundancy(Some(Redundancy::Unknown), &two_ok, &[]),
+            Some(Redundancy::Ok)
+        );
+        // 셋 가운데 하나가 고장이면 아직 이중화다.
+        let three = [
+            psu("PSU1", Health::Ok),
+            psu("PSU2", Health::Ok),
+            psu("PSU3", Health::Critical),
+        ];
+        assert_eq!(psu_redundancy(None, &three, &[]), Some(Redundancy::Ok));
+        // 하나뿐이면 수로 정하지 않고, 무시한 PSU는 `ok`로 센다.
+        assert_eq!(psu_redundancy(None, &one_bad[..1], &[]), None);
+        assert_eq!(
+            psu_redundancy(None, &one_bad, &["PSU2".into()]),
+            Some(Redundancy::Ok)
+        );
+    }
+
+    /// 값만 바뀌면(온도 101 → 105 °C, 둘 다 위험) 요약이 같아 노드 상태를 다시 쓰지 않는다(계획 82 리뷰 1 B2).
+    #[test]
+    fn a_value_only_change_writes_nothing() {
+        let summary_at = |c: f64| {
+            let (h, why) = sysfs::temp_health(c, Some(80.0), Some(100.0));
+            let r = Reading::new(ComponentKind::Temperature, "cpu", SourceKind::Hwmon)
+                .health(h, why)
+                .value(c, Unit::Celsius);
+            summarize(Collected {
+                sources: vec![SourceState {
+                    kind: SourceKind::Hwmon,
+                    state: SourceStatus::Ok,
+                    error: None,
+                }],
+                readings: &[r],
+                ..Default::default()
+            })
+        };
+        let before = summary_at(101.0);
+        assert_eq!(before.overall, Health::Critical);
+        assert_eq!(
+            write_decision(Some(&before), &summary_at(105.0), true),
+            Write::No
+        );
+    }
+
+    /// 앞 읽기가 아직 돌면 그 파일 원천을 새로 읽지 않는다(블로킹 스레드가 쌓이지 않게).
+    #[tokio::test]
+    async fn a_stuck_file_read_is_not_stacked() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        s.full_host();
+        s.collector
+            .file_busy
+            .insert(SourceKind::Hwmon, Arc::new(AtomicBool::new(true)));
+        s.collector.read_hwmon().await;
+        let slot = &s.collector.slots[&SourceKind::Hwmon];
+        assert_eq!(slot.state.state, SourceStatus::Error);
+        assert_eq!(
+            slot.state.error.as_deref(),
+            Some("an earlier read of hwmon is still stuck")
+        );
+        // 앞 읽기가 끝나면 다시 읽는다.
+        s.collector.file_busy[&SourceKind::Hwmon].store(false, Ordering::Release);
+        s.collector.read_hwmon().await;
+        assert_eq!(
+            s.collector.slots[&SourceKind::Hwmon].state.state,
+            SourceStatus::Ok
+        );
+        assert!(!s.collector.file_busy[&SourceKind::Hwmon].load(Ordering::Acquire));
     }
 
     /// 실험실 시나리오(`scripts/fakehw/switch.sh`)마다 부품과 단계가 맞다(정상에서 그 시나리오로 바꾼 뒤).
@@ -1719,5 +2036,67 @@ mod tests {
             .unwrap();
         assert!(t.reachable, "{t:?}");
         assert_eq!(t.health, Some(Health::Ok));
+        // 펜싱 계정으로 읽는다는 것을 원천 칸에 적는다.
+        let src = hw
+            .sources
+            .iter()
+            .find(|x| x.kind == SourceKind::Ipmi)
+            .unwrap();
+        assert_eq!(src.error.as_deref(), Some(FROM_FENCE_NOTE));
+    }
+
+    /// 롤업을 읽으면 BMC는 닿는다 — 상세가 실패해도(500) 닿지 않음으로 세지 않고 그 원천 칸에만 적는다(계획 82 리뷰 1 B3).
+    #[tokio::test]
+    async fn a_failing_detail_does_not_make_the_bmc_unreachable() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        let mut docs = old_schema(serde_json::json!({}));
+        docs["/redfish/v1/Chassis/1/Thermal"] = serde_json::Value::Null;
+        let (_bmc, url) = FakeBmc::start(docs).await;
+        // `Thermal`이 없으면(404 — 옛 스키마의 둘째 요청) 상세가 실패한다.
+        put_settings(&s, redfish(&url, "s3cret-pw")).await;
+        for _ in 0..3 {
+            s.settle().await;
+            s.collector.bmc.as_mut().unwrap().hurry();
+        }
+        let hw = s.stored().1.unwrap();
+        let state = hw.bmc.clone().unwrap();
+        assert!(state.reachable, "{state:?}");
+        assert_eq!(state.error, None);
+        let src = hw
+            .sources
+            .iter()
+            .find(|x| x.kind == SourceKind::Redfish)
+            .unwrap();
+        assert_eq!(src.state, SourceStatus::Ok);
+        assert!(
+            src.error
+                .as_deref()
+                .unwrap()
+                .starts_with("details: GET returned 404"),
+            "{src:?}"
+        );
+    }
+
+    /// 이 노드의 리스가 오래되면 BMC를 읽지 않는다(이웃이 펜싱으로 쓸 수 있다). 리스가 돌아오면 다시 읽는다.
+    #[tokio::test]
+    async fn a_stale_lease_pauses_the_bmc() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        let (bmc, url) = FakeBmc::start(old_schema(serde_json::json!({}))).await;
+        let stale = Arc::new(AtomicBool::new(true));
+        let flag = stale.clone();
+        s.collector.lease_stale = Some(Arc::new(move || flag.load(Ordering::Acquire)));
+        put_settings(&s, redfish(&url, "s3cret-pw")).await;
+        s.settle().await;
+        assert_eq!(bmc.requests(), 0);
+        let slot = &s.collector.slots[&SourceKind::Redfish];
+        assert_eq!(slot.state.state, SourceStatus::Unavailable);
+        assert_eq!(slot.state.error.as_deref(), Some(LEASE_STALE_NOTE));
+        stale.store(false, Ordering::Release);
+        s.settle().await;
+        assert!(bmc.requests() > 0);
+        assert_eq!(
+            s.collector.slots[&SourceKind::Redfish].state.state,
+            SourceStatus::Ok
+        );
     }
 }

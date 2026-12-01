@@ -974,9 +974,13 @@ impl Member {
                 hardware_shared.clone(),
             )
         });
+        // 리스가 오래되면(클러스터와 끊김) BMC를 읽지 않는다(계획 82 리뷰 1 B5).
+        let lease_stale = ha
+            .clone()
+            .map(|guard| Arc::new(move || guard.stale()) as crate::hardware::LeaseStale);
         let hardware = hardware_config.zip(hardware_shared).map(|(c, shared)| {
             on(&rt.work, || {
-                crate::hardware::HardwareWatch::spawn(cluster.clone(), c, shared)
+                crate::hardware::HardwareWatch::spawn(cluster.clone(), c, shared, lease_stale)
             })
         });
         let history = history.enabled().then(|| {

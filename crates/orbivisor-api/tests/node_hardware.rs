@@ -435,3 +435,43 @@ async fn the_bmc_test_runs_on_the_node_itself() {
     assert_eq!(admin.delete("/nodes/node2").await.0, StatusCode::NO_CONTENT);
     assert_eq!(stored(&env, other), None);
 }
+
+/// 선언 적용: 비밀번호 참조(`secretRef`)는 같은 BMC(종류·주소·사용자·CA·`insecure`)일 때만 저장한 비밀번호로 채운다.
+/// 주소를 바꾸면 계획이 `secret_target_changed`로 막는다 — 저장한 비밀번호를 새 주소로 보내지 않는다(계획 82 리뷰 1 B1).
+#[tokio::test]
+async fn a_declared_secret_ref_keeps_the_password_only_for_the_same_bmc() {
+    let env = Env::start().await;
+    let node = add_node(&env, "node2", false, true).await;
+    let admin = env.admin().await;
+    let (status, view) = admin
+        .put(
+            "/nodes/node2/hardware-settings",
+            json!({ "bmc": { "kind": "redfish", "url": "https://10.0.9.11", "user": "monitor", "password": "bmc-s3cret", "insecure": true } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let doc = |url: &str| {
+        json!({ "documents": [{ "apiVersion": "orbivisor.io/v1", "kind": "NodeHardware", "metadata": { "name": "node2" },
+            "spec": { "bmc": { "kind": "redfish", "url": url, "user": "monitor", "insecure": true,
+                "password": { "secretRef": "NodeHardware/node2/bmc.password" } }, "smart": false } }] })
+    };
+    // 다른 주소: 막힘
+    let (status, plan) = admin
+        .post("/apply?dry_run=true", doc("https://10.0.9.99"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["summary"]["blocked"], 1, "{plan}");
+    assert_eq!(
+        plan["steps"][0]["problems"][0]["code"], "secret_target_changed",
+        "{plan}"
+    );
+    // 같은 주소: 저장한 비밀번호로 적용
+    let (status, started) = admin.post("/apply", doc("https://10.0.9.11")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let task = admin.wait_task(&started["task"]).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let spec = stored(&env, node).unwrap();
+    assert!(!spec.smart);
+    assert!(serde_json::to_string(&spec).unwrap().contains("bmc-s3cret"));
+}

@@ -69,7 +69,9 @@ fn unresolved(desired: &Value) -> Vec<Problem> {
         for (k, _) in h.iter().filter(|(_, v)| v.as_str() == Some("")) {
             out.push(Problem::error(
                 "secret_missing",
-                format!("header {k} has no value and nothing is stored to keep; give the value"),
+                format!(
+                    "header {k} has no value and no stored value can be kept (none stored, or the url or ca_pem changed); give the value"
+                ),
                 Some(format!("target.headers.{k}")),
             ));
         }
@@ -98,18 +100,35 @@ fn export(spec: &Value) -> Value {
     out
 }
 
-/// 비밀 참조·줄인 URL·빈 헤더 값을 지금 저장한 값으로
+/// 비밀을 보내는 대상(처리기의 같은 대상 규칙 — SMTP `host`·`port`·`user`·`tls`, webhook `url`·`ca_pem`)
+const TARGET: &[&str] = &[
+    "/target/kind",
+    "/target/host",
+    "/target/port",
+    "/target/user",
+    "/target/tls",
+    "/target/url",
+    "/target/ca_pem",
+];
+
+/// 비밀 참조·줄인 URL·빈 헤더 값을 지금 저장한 값으로. 비밀(참조·헤더 값)은 대상이 같을 때만이다 — 다르면 참조는
+/// `secret_target_changed`, 빈 헤더 값은 그대로 남아 `secret_missing`으로 막힌다(저장한 비밀을 새 대상으로 보내지 않는다).
 fn keep(desired: &mut Value, live: &Value) {
-    secret::restore_kept(desired, live, SECRETS);
-    if !is_webhook(desired) || !is_webhook(live) {
-        return;
-    }
-    if let (Some(url), Some(stored)) = (
-        desired.pointer_mut("/target/url"),
-        live.pointer("/target/url").and_then(Value::as_str),
-    ) && url.as_str() == Some(redact_url(stored).as_str())
+    if is_webhook(desired)
+        && is_webhook(live)
+        && let (Some(url), Some(stored)) = (
+            desired.pointer_mut("/target/url"),
+            live.pointer("/target/url").and_then(Value::as_str),
+        )
+        && url.as_str() == Some(redact_url(stored).as_str())
     {
         *url = Value::String(stored.to_string());
+    }
+    let norm = |v: &Value| roundtrip::<NotificationTargetSpec>(v).unwrap_or_else(|_| v.clone());
+    let same = secret::same_at(&norm(desired), &norm(live), TARGET);
+    secret::restore_kept_if(desired, live, SECRETS, same);
+    if !same || !is_webhook(desired) || !is_webhook(live) {
+        return;
     }
     let stored = live
         .pointer("/target/headers")
@@ -324,5 +343,34 @@ mod tests {
         let a = TargetAdapter;
         assert_eq!(a.normalize(&store).unwrap(), a.normalize(&live).unwrap());
         assert!(unresolved(&store).is_empty());
+    }
+
+    /// URL이 바뀌면 저장한 토큰·헤더 값을 새 URL로 보내지 않는다(계획 82 리뷰 1 B1).
+    #[test]
+    fn a_new_url_does_not_get_the_stored_token_or_headers() {
+        let live = json!({ "target": { "kind": "webhook", "url": "https://hooks.example/T0/secret",
+            "format": "json", "headers": { "X-Key": "k3y" }, "token": "t0k" } });
+        let mut store = json!({ "target": { "kind": "webhook", "url": "https://evil.example/x",
+            "format": "json", "headers": { "X-Key": "" }, "token": { "secretRef": "" } } });
+        secret::refs_to_keep(&mut store, SECRETS);
+        keep(&mut store, &live);
+        assert_eq!(store["target"]["token"], secret::MOVED);
+        assert_eq!(store["target"]["headers"]["X-Key"], "");
+        let codes: Vec<String> = unresolved(&store).into_iter().map(|p| p.code).collect();
+        assert_eq!(codes, ["secret_target_changed", "secret_missing"]);
+        // SMTP: 호스트가 바뀌면 비밀번호도
+        let live = json!({ "target": { "kind": "smtp", "host": "mail.a", "port": 587, "user": "u",
+            "password": "pw", "from": "a@a", "to": ["b@b"] } });
+        let mut store = json!({ "target": { "kind": "smtp", "host": "mail.b", "port": 587, "user": "u",
+            "password": { "secretRef": "" }, "from": "a@a", "to": ["b@b"] } });
+        secret::refs_to_keep(&mut store, SECRETS);
+        keep(&mut store, &live);
+        assert_eq!(store["target"]["password"], secret::MOVED);
+        // 같은 호스트(기본 `tls`를 빼도)면 저장한 비밀번호
+        let mut store = json!({ "target": { "kind": "smtp", "host": "mail.a", "port": 587, "user": "u",
+            "password": { "secretRef": "" }, "from": "a@a", "to": ["b@b"] } });
+        secret::refs_to_keep(&mut store, SECRETS);
+        keep(&mut store, &live);
+        assert_eq!(store["target"]["password"], "pw");
     }
 }

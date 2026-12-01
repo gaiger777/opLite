@@ -239,6 +239,15 @@ async fn alerting_realms_and_settings_apply_round_trip() {
         step(&plan, "corp2")["problems"][0]["code"],
         "secret_missing"
     );
+    // 서버 주소를 바꾼 참조는 막힘(저장한 비밀을 새 서버로 보내지 않는다 — 계획 82 리뷰 1 B1)
+    let mut moved = realm_doc.clone();
+    moved["spec"]["backend"]["url"] = json!("ldaps://other.example.com");
+    let plan = dry_run(&admin, json!({ "documents": [moved], "apply_set": "ops" })).await;
+    assert_eq!(summary(&plan), [0, 0, 0, 0, 1], "{plan}");
+    assert_eq!(
+        step(&plan, "corp")["problems"][0]["code"],
+        "secret_target_changed"
+    );
 
     // 설정은 지우지 않는다: 가지치기는 건너뛰고 DELETE /manifests는 400
     let rest: Vec<Value> = ops("critical")

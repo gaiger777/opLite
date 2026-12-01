@@ -1,5 +1,7 @@
 //! 파일로 읽는 원천(계획 82 §7.1): hwmon(온도·팬·전압·전력), EDAC(메모리 ECC 오류), mdraid(소프트웨어 RAID). 모두
 //! 블로킹 읽기라 수집기가 `spawn_blocking`으로 부른다. 판정은 순수 함수([`temp_health`]·[`fan_health`]·[`md_health`])다.
+//! 이유 글에는 재는 값(온도·RPM·전압·오류 수)을 넣지 않는다 — 문턱·종류만(계획 82 리뷰 1 B2: 이유는 노드 상태 요약에
+//! 들어가므로 값만 바뀐 회차에 Raft 쓰기가 생기지 않게. 값은 지금 값 `HardwareLive`에만).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -39,16 +41,16 @@ fn numbered(dir: &Path, prefix: &str) -> Vec<(u32, std::path::PathBuf)> {
 // hwmon
 // ---------------------------------------------------------------------------------------------------------------
 
-/// 온도의 단계: `crit` 이상 위험, `max` 이상 주의(문턱이 없으면 정상 — 칩이 알리는 것만 믿는다).
+/// 온도의 단계: `crit` 이상 위험, `max` 이상 주의(문턱이 없으면 정상 — 칩이 알리는 것만 믿는다). 이유에는 문턱만이다.
 pub fn temp_health(input: f64, max: Option<f64>, crit: Option<f64>) -> (Health, Option<String>) {
     match (crit, max) {
         (Some(c), _) if c > 0.0 && input >= c => (
             Health::Critical,
-            Some(format!("{input:.0} °C at or above critical {c:.0} °C")),
+            Some(format!("at or above the critical threshold {c:.0} °C")),
         ),
         (_, Some(m)) if m > 0.0 && input >= m => (
             Health::Warning,
-            Some(format!("{input:.0} °C at or above max {m:.0} °C")),
+            Some(format!("at or above the max threshold {m:.0} °C")),
         ),
         _ => (Health::Ok, None),
     }
@@ -57,13 +59,12 @@ pub fn temp_health(input: f64, max: Option<f64>, crit: Option<f64>) -> (Health, 
 /// 팬의 단계. 알람이거나 최솟값보다 느리면 위험. RPM 0인데 최솟값이 없으면 None(꽂히지 않은 팬 헤더 — 부품이 아니다).
 pub fn fan_health(rpm: i64, min: Option<i64>, alarm: bool) -> Option<(Health, Option<String>)> {
     if alarm {
-        return Some((Health::Critical, Some(format!("alarm ({rpm} RPM)"))));
+        return Some((Health::Critical, Some("alarm".into())));
     }
     match min {
-        Some(m) if m > 0 && rpm < m => Some((
-            Health::Critical,
-            Some(format!("{rpm} RPM below minimum {m} RPM")),
-        )),
+        Some(m) if m > 0 && rpm < m => {
+            Some((Health::Critical, Some(format!("below the minimum {m} RPM"))))
+        }
         None | Some(0) if rpm == 0 => None,
         _ => Some((Health::Ok, None)),
     }
@@ -145,7 +146,7 @@ pub fn read_hwmon(sys: &Path) -> Hwmon {
                     };
                     let alarm = number(&chip.join(format!("in{n}_alarm"))).is_some_and(|a| a != 0);
                     let (health, reason) = if alarm {
-                        (Health::Critical, Some(format!("alarm ({volts:.2} V)")))
+                        (Health::Critical, Some("alarm".to_string()))
                     } else {
                         (Health::Ok, None)
                     };
@@ -240,17 +241,15 @@ pub fn read_edac(sys: &Path) -> Option<Edac> {
     Some(out)
 }
 
-/// DIMM의 단계: 정정 불가 오류가 있으면 위험, 지난 1시간에 정정 오류가 늘었으면 주의.
+/// DIMM의 단계: 정정 불가 오류가 있으면 위험, 지난 1시간에 정정 오류가 늘었으면 주의. 수는 이유에 넣지 않는다(요약의
+/// `memory`가 1분에 한 번 싣는다).
 pub fn dimm_health(ue: u64, ce_1h: u64) -> (Health, Option<String>) {
     if ue > 0 {
-        (
-            Health::Critical,
-            Some(format!("{ue} uncorrectable ECC errors")),
-        )
+        (Health::Critical, Some("uncorrectable ECC errors".into()))
     } else if ce_1h > 0 {
         (
             Health::Warning,
-            Some(format!("{ce_1h} corrected ECC errors in the last hour")),
+            Some("corrected ECC errors in the last hour".into()),
         )
     } else {
         (Health::Ok, None)
@@ -330,6 +329,10 @@ mod tests {
         std::fs::write(path, format!("{value}\n")).unwrap();
     }
 
+    fn why_again() -> String {
+        "at or above the critical threshold 100 °C".into()
+    }
+
     #[test]
     fn temperature_follows_the_chip_thresholds() {
         assert_eq!(temp_health(50.0, None, None).0, Health::Ok);
@@ -339,7 +342,12 @@ mod tests {
         );
         let (h, why) = temp_health(101.0, Some(80.0), Some(100.0));
         assert_eq!(h, Health::Critical);
-        assert_eq!(why.unwrap(), "101 °C at or above critical 100 °C");
+        assert_eq!(why.unwrap(), "at or above the critical threshold 100 °C");
+        // 값만 바뀌면 이유가 같다(요약이 같아 쓰지 않는다).
+        assert_eq!(
+            temp_health(105.0, Some(80.0), Some(100.0)).1,
+            Some(why_again())
+        );
         // 0인 문턱은 없는 것으로 본다(값을 채우지 않는 칩).
         assert_eq!(temp_health(40.0, Some(0.0), Some(0.0)).0, Health::Ok);
     }
@@ -351,6 +359,10 @@ mod tests {
         assert_eq!(fan_health(1200, None, false), Some((Health::Ok, None)));
         assert_eq!(fan_health(0, Some(600), false).unwrap().0, Health::Critical);
         assert_eq!(fan_health(3000, None, true).unwrap().0, Health::Critical);
+        assert_eq!(
+            fan_health(100, Some(600), false),
+            fan_health(200, Some(600), false)
+        );
     }
 
     #[test]
@@ -428,6 +440,7 @@ mod tests {
         assert_eq!(dimm_health(1, 0).0, Health::Critical);
         assert_eq!(dimm_health(0, 2).0, Health::Warning);
         assert_eq!(dimm_health(0, 0).0, Health::Ok);
+        assert_eq!(dimm_health(0, 2), dimm_health(0, 9));
     }
 
     #[test]
