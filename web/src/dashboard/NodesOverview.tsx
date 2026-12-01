@@ -51,6 +51,8 @@ import {
   useNodeTrendHistory,
 } from "@/dashboard/usage";
 import { WidgetCard } from "@/dashboard/WidgetCard";
+import { HardwareChip } from "@/hardware/HardwareChip";
+import { hardwareOf, isHardwareBad } from "@/hardware/model";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
@@ -200,6 +202,7 @@ function NodeCard({
           {row.node}
         </button>
         {leader && <StatusChip tone="info">{t("dashboard.leader")}</StatusChip>}
+        {!compact && <HardwareChip hw={node && hardwareOf(node)} />}
         <span className="ml-auto flex items-center gap-1.5">
           {count !== undefined && (
             <span className="text-xs text-muted-foreground tabular-nums">
@@ -236,6 +239,12 @@ function NodeCard({
           )}
         </span>
       </div>
+      {/* 휴대폰의 한 줄 머리에는 자리가 없어 하드웨어 칩은 그 아래 줄에(계획 82) */}
+      {compact && node && isHardwareBad(hardwareOf(node)) && (
+        <div className="pb-1 pl-4">
+          <HardwareChip hw={hardwareOf(node)} />
+        </div>
+      )}
       {(!compact || expanded) && (
         <div id={linesId}>
           <ResourceLine
@@ -453,6 +462,7 @@ function NodeRow({
           </button>
           {leader && <StatusChip tone="info">{t("dashboard.leader")}</StatusChip>}
           {maintenance && <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>}
+          <HardwareChip hw={node && hardwareOf(node)} />
         </span>
         <span className="mt-1 block pl-4">
           <Problems row={row} pending={pending} />

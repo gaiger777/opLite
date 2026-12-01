@@ -67,10 +67,14 @@ export function useAlertHistory(period: HistoryPeriod) {
   });
 }
 
-/** 경보 대상 표시: 노드 경보는 노드 이름(링크 경보는 `노드/포트`), 나머지는 `kind/name@node`(CLI와 같음) */
+/**
+ * 경보 대상 표시: 노드 경보는 노드 이름(링크 경보는 `노드/포트`, 하드웨어 부품 경보는 `노드/부품` — 계획 82-6), 나머지는
+ * `kind/name@node`(CLI와 같음)
+ */
 export function subjectText(subject: AlertSubject): string {
   if (subject.kind === "node") {
-    return subject.port ? `${subject.name}/${subject.port}` : subject.name;
+    const part = subject.port ?? subject.component;
+    return part ? `${subject.name}/${part}` : subject.name;
   }
   return `${subject.kind}/${subject.name}${subject.node ? `@${subject.node}` : ""}`;
 }

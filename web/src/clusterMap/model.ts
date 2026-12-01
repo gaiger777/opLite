@@ -4,6 +4,7 @@ import type { AlertView } from "@/alerts/alerts";
 import type { Node, PlacementMode, PlacementStatus, StoragePool, Vm } from "@/api/types";
 import type { components } from "@/api/schema";
 import { type MapRail, type NodeNet, physicalLayer } from "@/clusterMap/network";
+import { hardwareOf, type HwStatus } from "@/hardware/model";
 import type { PhysicalTopology } from "@/physical/api";
 import { migrationPercent } from "@/tasks/tasks";
 
@@ -75,6 +76,8 @@ export interface MapNode {
   fencing: boolean | null;
   /** HA 레이어: 이웃이 이 노드의 전원을 읽지 못한 이유(펜스 확인 실패) */
   fenceError: string | null;
+  /** 하드웨어 요약(계획 82 — 노드 상태 `hardware`, 모르면 없음) */
+  hardware?: HwStatus;
   /** 네트워크 레이어의 포트 줄·장애(계획 75 — `/topology/physical`을 읽었을 때만, 아니면 `null`) */
   net: NodeNet | null;
 }
@@ -433,6 +436,7 @@ export function toModel(input: MapInput): ClusterModel {
       fencing: witness ? null : n.status.ha ? true : n.status.version === undefined ? null : false,
       fenceError: n.status.fence_check?.error ?? null,
       net: witness ? null : (physical?.nodes.get(n.id) ?? null),
+      hardware: witness ? undefined : hardwareOf(n),
     };
   });
   nodes.sort(byName);

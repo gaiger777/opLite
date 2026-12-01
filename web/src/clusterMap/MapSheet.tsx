@@ -26,6 +26,8 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { dragBlock, dropCheck, toVerdict } from "@/clusterMap/drop";
 import { linkText } from "@/clusterMap/labels";
+import { HardwareMini } from "@/hardware/HardwareChip";
+import { hardwareOf } from "@/hardware/model";
 import type { MapLink } from "@/clusterMap/layout";
 import { byName, placeOf } from "@/clusterMap/model";
 import { formatMib } from "@/lib/format";
@@ -137,6 +139,11 @@ function NodeSheet({
   return (
     <>
       <NodePeek node={node} vms={vms.length} />
+      {!node.spec.witness && hardwareOf(node) && (
+        <div className="px-4 text-sm">
+          <HardwareMini hw={hardwareOf(node)} />
+        </div>
+      )}
       <div className="flex flex-wrap gap-2 px-4">
         {actions.write && (
           <DropdownMenu modal={false}>

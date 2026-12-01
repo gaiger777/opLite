@@ -1,0 +1,107 @@
+{
+  "hardwareUi": {
+    "title": "Hardware health",
+    "overall": "Overall",
+    "upgrading": "Available after every node is upgraded. Nodes still on an older version: {{nodes}}",
+    "witness": "Witness nodes do not watch hardware.",
+    "noData": "This node has not read its hardware yet. It shows up here after the first read.",
+    "unsupported": "This node does not read hardware (a macOS node or an older version).",
+    "liveMissing": {
+      "offline": "The node is offline, so live values are missing. Showing the last reported state.",
+      "unreachable": "The node did not answer, so live values are missing. Showing the last reported state.",
+      "unsupported": "This node does not report live values. Showing states only."
+    },
+    "truncated": "More than 128 parts: only the worst 128 are shown.",
+    "sources": "Sources",
+    "source": {
+      "hwmon": "hwmon",
+      "edac": "EDAC",
+      "smart": "SMART",
+      "mdraid": "mdraid",
+      "ipmi": "IPMI",
+      "redfish": "Redfish"
+    },
+    "bmcSource": "BMC {{kind}}",
+    "sourceState": {
+      "ok": "read",
+      "unavailable": "none",
+      "error": "error"
+    },
+    "bmcDown": "BMC unreachable",
+    "group": {
+      "psu": "Power",
+      "fan": "Fans",
+      "temperature": "Temperature",
+      "voltage": "Voltage",
+      "memory": "Memory",
+      "disk": "Disks",
+      "raid": "RAID",
+      "other": "Other"
+    },
+    "count_one": "{{count}} part",
+    "count_other": "{{count}} parts",
+    "psu": "{{ok}} of {{total}} OK",
+    "redundancyLost": "redundancy lost",
+    "redundancyOk": "redundant",
+    "ecc": "ECC corrected in 1 h: {{hour}} · uncorrectable total: {{uncorrected}}",
+    "ignored": "Ignored",
+    "smart": {
+      "wear": "wear {{pct}}%",
+      "reallocated": "reallocated {{n}}",
+      "pending": "pending {{n}}",
+      "temp": "{{c}}°C",
+      "passed": "SMART passed",
+      "failed": "SMART failed"
+    },
+    "alert": "Create alert",
+    "alertFor": "Create an alert for part {{id}}",
+    "empty": "No parts found. For a machine without sensors (such as a VM), set up the BMC.",
+    "events": "Recent hardware events",
+    "noEvents": "No recent events. The list starts empty when the node restarts.",
+    "bmc": {
+      "open": "BMC settings",
+      "title": "BMC settings for {{name}}",
+      "description": "The node reads its own BMC over the management network for power, fan, temperature, memory and disk health. Use a read-only BMC account (Redfish ReadOnly, IPMI USER).",
+      "method": "Connection",
+      "methods": {
+        "none": "None",
+        "redfish": "Redfish",
+        "ipmi": "IPMI",
+        "from_fence": "Use fencing settings"
+      },
+      "fromFenceWarn": "Sensors are read with an account that can switch power — a read-only account is recommended.",
+      "fromFenceMethod": "Uses the fencing {{kind}} method.",
+      "passwordSaved": "Saved — type only to change",
+      "passwordHelp": "Leave empty to keep the saved password.",
+      "inband": "Read in-host IPMI",
+      "inbandHint": "With /dev/ipmi0, reads sensors and the event log without credentials. Skipped when a Redfish BMC is used.",
+      "smart": "Read disk SMART",
+      "smartHint": "Reads disk health with smartctl every 30 minutes.",
+      "ignore": "Ignored parts",
+      "ignoreHint": "Part ids to ignore, such as an empty PSU slot or a sensor that is always red (up to 32). Ignored parts count as OK.",
+      "ignoreAdd": "Add",
+      "ignoreRemove": "Remove {{id}}",
+      "ignorePlaceholder": "e.g. PSU3",
+      "ignoreFull": "Up to 32 parts.",
+      "ignoreDup": "Already in the list.",
+      "test": "Test connection",
+      "testing": "Testing…",
+      "testSaved": "Tests the saved settings.",
+      "testResult": "Connection test result",
+      "reachable": "Reachable",
+      "unreachable": "Unreachable",
+      "testHealth": "Overall",
+      "testPower": "Power",
+      "testError": "Error",
+      "testBy": "Read by {{node}}.",
+      "remove": "Remove settings",
+      "removed": "Removed the BMC settings of {{name}}.",
+      "saved": "Saved the BMC settings of {{name}}.",
+      "errors": {
+        "bmc_test_failed": "The node did not answer: {{message}}",
+        "node_offline": "The node is offline.",
+        "hardware_unsupported": "This node does not read hardware."
+      }
+    }
+  }
+}

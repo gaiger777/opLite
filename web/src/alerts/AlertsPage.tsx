@@ -1,7 +1,7 @@
 import { BellOff, Send } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { AlertList } from "@/alerts/AlertList";
 import { AlertRulesTab } from "@/alerts/AlertRulesTab";
@@ -27,27 +27,46 @@ import { alertHref } from "@/tasks/target";
 
 const TABS = ["active", "rules", "history"] as const;
 
-/** 경보: 활성 경보, 규칙, 보낸 알림 기록(`?tab=active|rules|history`) */
+/**
+ * 경보: 활성 경보, 규칙, 보낸 알림 기록(`?tab=active|rules|history`). `/alerts/rules/-new?when=<식>&nodes=…&name=…`
+ * (계획 82-6 — 하드웨어 탭의 "이 부품 경보 만들기")는 규칙 탭에서 미리 채운 새 규칙 대화상자를 연다.
+ */
 export function AlertsPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const creating = /\/alerts\/rules\/-new\/?$/.test(useLocation().pathname);
   // 규칙 목록은 루트 `alert.read`다(서버 `Root(AlertRead)`). 폴더에만 있으면 탭을 보이지 않는다.
   const tabs = TABS.filter((id) => id !== "rules" || perms.has("alert.read"));
-  const tab = tabs.find((id) => id === params.get("tab")) ?? "active";
+  const tab =
+    creating && tabs.includes("rules")
+      ? "rules"
+      : (tabs.find((id) => id === params.get("tab")) ?? "active");
+  const [prefill] = useState(() =>
+    creating
+      ? {
+          when: params.get("when") ?? undefined,
+          nodes: params.get("nodes") ?? undefined,
+          name: params.get("name") ?? undefined,
+        }
+      : undefined,
+  );
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title={t("nav.alerts")} help="alerts" intro={t("help.alerts.intro")} />
       <Tabs
         value={tab}
         onValueChange={(value) =>
-          setParams(
-            (p) => {
-              p.set("tab", value);
-              return p;
-            },
-            { replace: true },
-          )
+          creating
+            ? navigate(`/alerts?tab=${value}`, { replace: true })
+            : setParams(
+                (p) => {
+                  p.set("tab", value);
+                  return p;
+                },
+                { replace: true },
+              )
         }
       >
         <TabsList>
@@ -60,7 +79,14 @@ export function AlertsPage() {
         <TabsContent value="active">
           <ActiveAlerts />
         </TabsContent>
-        <TabsContent value="rules">{tab === "rules" && <AlertRulesTab />}</TabsContent>
+        <TabsContent value="rules">
+          {tab === "rules" && (
+            <AlertRulesTab
+              prefill={creating ? prefill : undefined}
+              onPrefillDone={() => navigate("/alerts?tab=rules", { replace: true })}
+            />
+          )}
+        </TabsContent>
         <TabsContent value="history">{tab === "history" && <NotificationHistory />}</TabsContent>
       </Tabs>
     </div>

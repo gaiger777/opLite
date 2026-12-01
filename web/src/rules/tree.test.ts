@@ -9,10 +9,18 @@ import {
   fromTerm,
   groupBlock,
   height,
+  HW_KINDS,
   insert,
+  isEventKind,
   kindFits,
   leafBlock,
+  leafOfKind,
   leaves,
+  locality,
+  needsBuilder,
+  soleLeaf,
+  subjectOf,
+  TREE_KINDS,
   move,
   remove,
   shapeProblems,
@@ -185,4 +193,75 @@ it("tells which conditions fit the rule's subject and evaluator", () => {
       ),
     ),
   ).toEqual({ kind: "node_link_down", role: "uplink" });
+});
+
+// ---- 계획 82-6: 하드웨어 잎 ----
+
+describe("hardware leaves", () => {
+  const hw = (kind: Parameters<typeof leafOfKind>[0]) => leafBlock(leafOfKind(kind));
+  const offline = () => leafBlock({ kind: "node_offline" });
+
+  it("evaluates either place: next to node metrics on the node, next to node_offline on the leader", () => {
+    const withCpu = groupBlock("all", [cpu(90), hw("hw_psu_failed")]);
+    expect(evaluatorOf(withCpu)).toBe("node");
+    expect(kindFits(withCpu, leaves(withCpu)[1]!.id, "hw_fan_failed")).toEqual({
+      ok: true,
+      host: false,
+    });
+    const withOffline = groupBlock("any", [offline(), hw("hw_temperature")]);
+    expect(evaluatorOf(withOffline)).toBe("leader");
+    expect(kindFits(withOffline, leaves(withOffline)[1]!.id, "hw_event").ok).toBe(true);
+    // 노드 전원 꺼짐은 리더 — 노드 지표와 섞이지 않는다(흐림)
+    const mixed = groupBlock("all", [cpu(90), hw("hw_raid_degraded")]);
+    expect(kindFits(mixed, leaves(mixed)[1]!.id, "node_power_off")).toEqual({
+      ok: false,
+      why: "place",
+    });
+    expect(locality("node_power_off")).toBe("leader");
+    expect(locality("hw_sensor")).toBe("either");
+    expect(subjectOf("hw_bmc_unreachable")).toBe("node");
+  });
+
+  it("puts a VM rule's hardware leaf on the host", () => {
+    const vm = groupBlock("all", [
+      leafBlock({ kind: "vm_metric", metric: "cpu", op: "gt", value: 90 }),
+      cpu(1),
+    ]);
+    expect(kindFits(vm, leaves(vm)[1]!.id, "hw_fan_failed")).toEqual({ ok: true, host: true });
+  });
+
+  it("gives each leaf its defaults and keeps the event window", () => {
+    expect(leafOfKind("hw_temperature")).toEqual({ kind: "hw_temperature", level: "critical" });
+    expect(leafOfKind("hw_disk_failing")).toEqual({
+      kind: "hw_disk_failing",
+      level: "warning",
+      wear_percent: 90,
+    });
+    expect(leafOfKind("hw_memory_errors")).toEqual({
+      kind: "hw_memory_errors",
+      corrected_per_hour: 10,
+    });
+    expect(leafOfKind("hw_sensor")).toEqual({
+      kind: "hw_sensor",
+      kinds: ["voltage"],
+      level: "critical",
+    });
+    expect(isEventKind("hw_event")).toBe(true);
+    expect(TREE_KINDS).toEqual(expect.arrayContaining([...HW_KINDS]));
+    const ev = fromTerm({ kind: "hw_event", level: "critical", within_secs: 600 } as Term);
+    expect(ev.within).toBe(600);
+    expect(toTerm(ev)).toEqual({ kind: "hw_event", level: "critical", within_secs: 600 });
+  });
+
+  it("knows what the simple form can't edit and the single card", () => {
+    expect(needsBuilder({ kind: "hw_psu_failed" })).toBe(true);
+    expect(needsBuilder({ kind: "node_metric", metric: "temp_max", op: "gt", value: 80 })).toBe(
+      true,
+    );
+    expect(needsBuilder({ kind: "node_link_down", role: "uplink", speed_drop: true })).toBe(true);
+    expect(needsBuilder({ kind: "node_link_down", role: "uplink" })).toBe(false);
+    const one = groupBlock("all", [hw("hw_fan_failed")]);
+    expect(soleLeaf(one)?.cond).toEqual({ kind: "hw_fan_failed" });
+    expect(soleLeaf(groupBlock("all", [cpu(1), cpu(2)]))).toBeNull();
+  });
 });

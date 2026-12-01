@@ -2091,6 +2091,7 @@
     "tab": {
       "metrics": "지표",
       "hardware": "하드웨어",
+      "cpu": "CPU·NUMA",
       "network": "네트워크",
       "vms": "VM"
     }
@@ -6360,5 +6361,25 @@
     "setupLater": "나중에",
     "more": "대시보드 메뉴",
     "setupAgain": "처음 설정 다시 보기"
+  },
+  "hardware": {
+    "health": {
+      "ok": "정상",
+      "unknown": "모름",
+      "warning": "주의",
+      "critical": "위험"
+    },
+    "chip": "하드웨어 {{health}}",
+    "chipTitle": "하드웨어 이상: {{parts}}",
+    "kpi_one": "하드웨어 이상 {{count}}",
+    "kpi_other": "하드웨어 이상 {{count}}",
+    "kpiNodes": "하드웨어 이상 노드: {{nodes}}",
+    "map": {
+      "title": "하드웨어",
+      "allOk": "이상 부품 없음",
+      "more": "외 {{count}}개"
+    },
+    "speedDrop": "속도 낮아짐 {{from}}→{{to}}",
+    "speedDropTitle": "이 포트가 전에 붙었던 가장 높은 속도보다 낮게 붙었습니다."
   }
 }

@@ -474,13 +474,13 @@ it("opens a node in four sections with the thread grid and the network chain", a
   expect(box("i:eno1")).toHaveTextContent("× eno1");
   expect(box("i:eno2")).not.toHaveAttribute("data-fault");
   expect(box(`n:${LAN}`)).toHaveTextContent("1 VM");
-  // 포트 표: LLDP·속도·실시간 표본
+  // 포트 표: LLDP·속도·실시간 표본(5초 표본에 오류 3 → 초당 0.6, 계획 82)
   const ports = within(network).getByRole("table", { name: "Ports" });
   expect(within(ports).getByRole("row", { name: /^eno1/ })).toHaveTextContent("tor-1 / Gi1/0/1");
   expect(within(ports).getByRole("row", { name: /^eno1/ })).toHaveTextContent("no carrier");
   expect(
     await within(ports).findByText(
-      (_, el) => el?.textContent === "↓ 2 KiB/s ↑ 1 KiB/s3 errors/drops",
+      (_, el) => el?.textContent === "↓ 2 KiB/s ↑ 1 KiB/s0.6 errors/s",
     ),
   ).toBeInTheDocument();
   expect(within(network).getByText("1 unused port not shown.")).toBeInTheDocument();

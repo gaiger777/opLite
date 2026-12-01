@@ -14,6 +14,8 @@ import settingsEn from "@/settings/i18n/en.json";
 import settingsKo from "@/settings/i18n/ko.json";
 import rulesEn from "@/rules/i18n/en.json";
 import rulesKo from "@/rules/i18n/ko.json";
+import hardwareEn from "@/hardware/i18n/en.json";
+import hardwareKo from "@/hardware/i18n/ko.json";
 import builderEn from "@/vmBuilder/i18n/en.json";
 import builderKo from "@/vmBuilder/i18n/ko.json";
 import exportsEn from "@/exports/i18n/en.json";
@@ -77,6 +79,8 @@ it("has the same keys in every language", () => {
     [settingsEn, settingsKo, "settingsUi"],
     // 경보 조건 빌더(계획 82-3 — `rules/strings.ts`)
     [rulesEn, rulesKo, "rules"],
+    // 노드 하드웨어 탭(계획 82-6 — `hardware/strings.ts`)
+    [hardwareEn, hardwareKo, "hardwareUi"],
     // 이전·가져오기(계획 80-7 — `migrate/strings.ts`)
     [migrateEn, migrateKo, "migrations"],
   ] as const) {

@@ -9,7 +9,54 @@ export type Term = Schemas["Term"];
 export type GroupKind = "all" | "any";
 /** 묶음이 아닌 조건(잎) */
 export type Leaf = Exclude<Condition, { kind: "all" | "any" | "not" }>;
+/** 하드웨어 조건의 단계 문턱(계획 82 §7.4 — 기본 `critical`) */
+export type HwLevel = Schemas["HwLevel"];
+export type ComponentKind = Schemas["ComponentKind"];
 export type LeafKind = Leaf["kind"];
+
+/** 하드웨어 잎 종류(계획 82-6 — 부품 상자 "하드웨어" 묶음, 차례대로). 모두 클러스터 기능 `hardware-health`가 있어야 저장된다. */
+export const HW_KINDS = [
+  "hw_psu_redundancy_lost",
+  "hw_psu_failed",
+  "hw_fan_failed",
+  "hw_temperature",
+  "hw_disk_failing",
+  "hw_memory_errors",
+  "hw_raid_degraded",
+  "hw_bmc_unreachable",
+  "hw_sensor",
+  "hw_event",
+  "node_power_off",
+] as const satisfies readonly LeafKind[];
+
+/** 하드웨어 기능(`hardware-health`)이 있어야 하는 잎(노드 지표 `temp_max`·`net_errors`, `speed_drop`도 그렇다) */
+export function isHwKind(kind: string): boolean {
+  return (HW_KINDS as readonly string[]).includes(kind);
+}
+
+/** 클러스터 기능 이름(서버 `node::HARDWARE_HEALTH`) */
+export const HARDWARE_HEALTH = "hardware-health";
+
+/**
+ * 규칙 대화상자의 간단 폼이 고치지 못하는 잎(계획 82-6 — 하드웨어 조건, 노드 지표 `temp_max`·`net_errors`, `speed_drop`):
+ * 조건이 하나뿐이어도 빌더(카드 하나)로 연다.
+ */
+export function needsBuilder(leaf: Leaf): boolean {
+  return (
+    isHwKind(leaf.kind) ||
+    (leaf.kind === "node_metric" && (leaf.metric === "temp_max" || leaf.metric === "net_errors")) ||
+    (leaf.kind === "node_link_down" && leaf.speed_drop === true)
+  );
+}
+
+/** 맨 위 묶음(아님 아님)에 잎 하나만 있으면 그 잎 — 저장할 때는 묶음 없이 그 조건 하나로 보낸다 */
+export function soleLeaf(root: Block): Block | null {
+  if (!isGroup(root.cond) || root.not || root.cond.of.length !== 1) {
+    return null;
+  }
+  const only = root.cond.of[0]!;
+  return isGroup(only.cond) ? null : only;
+}
 
 /** 서버 한도(`orbivisor-types` `alert/tree.rs`) */
 export const MAX_LEAVES = 16;
@@ -353,6 +400,16 @@ export function locality(kind: LeafKind): Locality {
       return "node";
     case "node_link_down":
     case "bond_degraded":
+    case "hw_psu_redundancy_lost":
+    case "hw_psu_failed":
+    case "hw_fan_failed":
+    case "hw_temperature":
+    case "hw_disk_failing":
+    case "hw_memory_errors":
+    case "hw_raid_degraded":
+    case "hw_bmc_unreachable":
+    case "hw_sensor":
+    case "hw_event":
       return "either";
     default:
       return "leader";
@@ -373,6 +430,17 @@ export function subjectOf(kind: LeafKind): Subject {
     case "node_link_down":
     case "bond_degraded":
     case "node_joined":
+    case "hw_psu_redundancy_lost":
+    case "hw_psu_failed":
+    case "hw_fan_failed":
+    case "hw_temperature":
+    case "hw_disk_failing":
+    case "hw_memory_errors":
+    case "hw_raid_degraded":
+    case "hw_bmc_unreachable":
+    case "hw_sensor":
+    case "hw_event":
+    case "node_power_off":
       return "node";
     case "sdn_quorum_lost":
     case "sdn_sync_failed":
@@ -415,7 +483,8 @@ export function isEventKind(kind: LeafKind): boolean {
     kind === "ha_recovery" ||
     kind === "backup_job_failed" ||
     kind === "sdn_gateway_failover" ||
-    kind === "dr_run_failed"
+    kind === "dr_run_failed" ||
+    kind === "hw_event"
   );
 }
 
@@ -457,6 +526,7 @@ export const TREE_KINDS: readonly LeafKind[] = [
   "backup_suspicious",
   "dr_rpo_exceeded",
   "dr_source_returned",
+  ...HW_KINDS,
 ];
 
 /** 모든 잎 종류(식 파서가 이름을 확인한다) */
@@ -541,6 +611,15 @@ export function leafOfKind(kind: LeafKind): Leaf {
       return { kind, percent: 85 };
     case "node_link_down":
       return { kind, role: "uplink" };
+    case "hw_temperature":
+    case "hw_event":
+      return { kind, level: "critical" };
+    case "hw_disk_failing":
+      return { kind, level: "warning", wear_percent: 90 };
+    case "hw_memory_errors":
+      return { kind, corrected_per_hour: 10 };
+    case "hw_sensor":
+      return { kind, kinds: ["voltage"], level: "critical" };
     case "certificate_expiring":
       return { kind, days: 14 };
     case "certificate_renew_failed":

@@ -1,11 +1,12 @@
 // 네트워크 사슬도(계획 75 §4.1 자세히 판 4칸): 평면 SVG — 왼쪽 물리 포트에서 오른쪽 네트워크까지 열마다 칸, 칸 사이 선. 장애 포트에서
 // 닿는 칸·선은 빨강(끊김)·주황(저하)이고 색만이 아니라 ×·빗금·점선과 글이 함께 간다. 그림 아래 포트 표가 LLDP·속도·carrier·
-// rx/tx·오류(실시간 표본)를 글로 보인다.
+// rx/tx·초당 오류·버림(실시간 5초 표본)과 "속도 낮아짐"(노드가 기억한 가장 높은 속도보다 낮게 붙음, 계획 82)을 글로 보인다.
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { components } from "@/api/schema";
 import { formatValue } from "@/charts/metrics";
+import { StatusChip } from "@/components/StatusChip";
 import {
   Table,
   TableBody,
@@ -16,6 +17,7 @@ import {
 } from "@/components/ui/table";
 import { type Chain, CHAIN_COLUMNS, type ChainItem } from "@/physical/chain";
 import { ForgetPort } from "@/physical/ForgetPort";
+import { portRates, shortSpeed, speedDrop } from "@/physical/portHealth";
 import { HEALTH_TOKEN, tokenColor } from "@/physical/colors";
 
 type IfaceSample = components["schemas"]["IfaceSample"];
@@ -41,6 +43,7 @@ export function ChainDiagram({
   highlight,
   samples,
   node,
+  known,
 }: {
   chain: Chain;
   /** 강조할 포트 이름(포트를 골랐을 때 — 관리자가 내린 브리지면 브리지 칸) */
@@ -48,6 +51,8 @@ export function ChainDiagram({
   samples?: readonly IfaceSample[];
   /** 노드 이름(사라진 포트 "잊기") */
   node?: string;
+  /** 포트 이름 → 노드가 기억한 가장 높은 속도(계획 82 "속도 낮아짐") */
+  known?: ReadonlyMap<string, number>;
 }) {
   const { t } = useTranslation();
   const hatch = useId().replace(/:/g, "");
@@ -190,11 +195,8 @@ export function ChainDiagram({
             {ports.map((item) => {
               const p = item.port!;
               const s = sample.get(p.name);
-              const errors =
-                (s?.rx_errors ?? 0) +
-                (s?.tx_errors ?? 0) +
-                (s?.rx_dropped ?? 0) +
-                (s?.tx_dropped ?? 0);
+              const rates = portRates(s);
+              const drop = speedDrop(known, p.name, p.speed_mbps);
               return (
                 <TableRow
                   key={item.id}
@@ -206,6 +208,17 @@ export function ChainDiagram({
                     {item.fault === "down" || p.health === "down" ? "× " : ""}
                     {t(`physical.health.${item.fault ?? p.health}`)}
                     {p.speed_mbps ? ` · ${t("physical.chain.speed", { speed: p.speed_mbps })}` : ""}
+                    {drop && (
+                      <>
+                        {" "}
+                        <StatusChip tone="warning" title={t("hardware.speedDropTitle")}>
+                          {t("hardware.speedDrop", {
+                            from: shortSpeed(drop.from),
+                            to: shortSpeed(drop.to),
+                          })}
+                        </StatusChip>
+                      </>
+                    )}
                     {p.carrier === false ? ` · ${t("physical.chain.noCarrier")}` : ""}
                     {p.bond ? ` · ${p.bond.mode}` : ""}
                     {/* 본딩의 이상한 구성 포트(사라짐·LACP 어긋남 — 리뷰 2: 왜 저하인지) */}
@@ -230,9 +243,14 @@ export function ChainDiagram({
                   </TableCell>
                   <TableCell className="tabular-nums">
                     {s ? `↓ ${rate(s.rx_bps)} ↑ ${rate(s.tx_bps)}` : "—"}
-                    {errors > 0 && (
+                    {rates.errors > 0 && (
                       <span className="ml-1 text-danger-fg">
-                        {t("physical.chain.errors", { count: errors })}
+                        {t("physical.chain.errorRate", { rate: rates.errors })}
+                      </span>
+                    )}
+                    {rates.drops > 0 && (
+                      <span className="ml-1 text-warning-fg">
+                        {t("physical.chain.dropRate", { rate: rates.drops })}
                       </span>
                     )}
                   </TableCell>

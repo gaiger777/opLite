@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { BellPlus, BellRing, Pencil, Plus, Trash2 } from "lucide-react";
-import { lazy, Suspense, useMemo, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -60,7 +60,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { hwConditionText, kindName, metricName } from "@/rules/describe";
 import { ExprError, parseRule, printRule } from "@/rules/expr";
+import { loadRuleStrings } from "@/rules/strings";
+import { TemplateMenu, templateTree, useHardwareReady } from "@/rules/TemplateMenu";
 import {
   type Block,
   blocksInMessage,
@@ -69,10 +72,18 @@ import {
   defaultLeaf,
   fromTerm,
   groupBlock,
+  HW_KINDS,
   idsIn,
+  isEventKind,
   isGroup,
+  type Leaf,
+  type LeafKind,
+  leafBlock,
+  leafOfKind,
   MAX_FOR_SECS,
+  needsBuilder,
   shapeProblems,
+  soleLeaf,
   toCondition,
 } from "@/rules/tree";
 
@@ -102,13 +113,20 @@ function rootOf(c: AlertCondition): Block {
   return isGroup(root.cond) && !root.not ? root : groupBlock("all", [root]);
 }
 
+/** 미리 채운 새 규칙(계획 82-6 — `/alerts/rules/-new?when=<식>&nodes=<노드,…>&name=<이름>`, 하드웨어 탭이 쓴다) */
+export interface RulePrefill {
+  when?: string;
+  nodes?: string;
+  name?: string;
+}
+
 /** 조건을 한 줄로: "노드 CPU > 90", "풀 사용률 > 85 %", "Task 실패(vm-start)" */
 export function conditionText(t: TFunction, c: AlertCondition): string {
   switch (c.kind) {
     case "node_metric":
     case "vm_metric":
       return t(`alerts.condition.${c.kind}`, {
-        metric: t(`alerts.metric.${c.metric}`),
+        metric: metricName(t, c.metric),
         op: c.op === "gt" ? ">" : "<",
         value: c.value,
       });
@@ -124,7 +142,8 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
           ? "alerts.condition.node_link_down_any"
           : "alerts.condition.node_link_down",
       );
-      return c.ports ? `${text} (${c.ports})` : text;
+      const slow = c.speed_drop ? ` · ${t("rules.speedDrop")}` : "";
+      return (c.ports ? `${text} (${c.ports})` : text) + slow;
     }
     case "dr_rpo_exceeded":
     case "dr_run_failed":
@@ -133,18 +152,44 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
       return c.plans?.length ? `${text} (${c.plans.join(", ")})` : text;
     }
     default:
-      return t(`alerts.condition.${c.kind}`);
+      // 하드웨어 조건(계획 82-6)은 빌더 문구로
+      return (
+        hwConditionText(t, c as Leaf) ??
+        t(`alerts.condition.${c.kind}`, { defaultValue: kindName(t, c.kind as LeafKind) })
+      );
   }
 }
 
 /** 경보 규칙 표. 누구나 읽고 admin만 바꾼다. 규칙은 watch로 받지 않으므로 바꾼 뒤 다시 읽는다. */
-export function AlertRulesTab() {
+export function AlertRulesTab({
+  prefill,
+  onPrefillDone,
+}: {
+  /** 이것으로 새 규칙 대화상자를 바로 연다(`/alerts/rules/-new`) */
+  prefill?: RulePrefill;
+  /** 미리 채운 대화상자를 닫음 */
+  onPrefillDone?(): void;
+} = {}) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const admin = perms.can("write", "alert-rule");
   const queryClient = useQueryClient();
   const rules = useAlertRules();
-  const [dialog, setDialog] = useState<{ rule: AlertRule | null } | null>(null);
+  const [dialog, setDialog] = useState<{ rule: AlertRule | null; prefill?: RulePrefill } | null>(
+    null,
+  );
+  // 조건 문장(하드웨어 조건 이름·템플릿)은 빌더 문구에 있다 — 규칙 탭을 열 때 받는다.
+  const [, setStrings] = useState(false);
+  useEffect(() => {
+    void loadRuleStrings().then(() => setStrings(true));
+  }, []);
+  const prefilled = useRef(false);
+  useEffect(() => {
+    if (prefill && admin && rules.isSuccess && !prefilled.current) {
+      prefilled.current = true;
+      setDialog({ rule: null, prefill });
+    }
+  }, [prefill, admin, rules.isSuccess]);
   const [deleting, setDeleting] = useState<AlertRule | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
@@ -306,9 +351,15 @@ export function AlertRulesTab() {
       {dialog && (
         <RuleDialog
           rule={dialog.rule}
+          prefill={dialog.prefill}
           taken={list.map((r) => r.name)}
           returnFocus={opener}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            setDialog(null);
+            if (dialog.prefill) {
+              onPrefillDone?.();
+            }
+          }}
           onDone={changed}
         />
       )}
@@ -409,14 +460,66 @@ export function AttachDefaultsDialog({
 }
 
 /** 규칙 만들기(`rule`이 null)와 고치기. 열 때만 그린다. */
+/** 받은 조건이 간단 폼으로 고칠 수 없는지(조건 트리, 하드웨어 조건 — 계획 82-6) */
+function wantsBuilder(c: AlertCondition): boolean {
+  return isTree(c) || needsBuilder(c as Leaf);
+}
+
+/** 대화상자를 열 때의 폼·빌더(고치기, 새로 만들기, 미리 채운 새로 만들기 — 식을 못 읽으면 빈 편집기와 그 오류) */
+function initialState(
+  rule: AlertRule | null,
+  prefill: RulePrefill | undefined,
+): { form: RuleForm; builder: BuilderState | null; error: string | null } {
+  if (rule) {
+    const c = rule.spec.condition;
+    return wantsBuilder(c)
+      ? {
+          form: { ...ruleFormOf(rule), kind: isTree(c) ? c.kind : "all" },
+          builder: builderOf(rootOf(c)),
+          error: null,
+        }
+      : { form: ruleFormOf(rule), builder: null, error: null };
+  }
+  const form: RuleForm = {
+    ...emptyRuleForm(),
+    name: prefill?.name ?? "",
+    nodes: prefill?.nodes ?? "",
+  };
+  if (!prefill?.when) {
+    return { form, builder: null, error: null };
+  }
+  try {
+    const { condition, forSecs } = parseRule(prefill.when);
+    if (!wantsBuilder(condition) && CONDITION_KINDS.includes(condition.kind)) {
+      return {
+        form: { ...form, ...conditionFields(condition), forSecs: String(forSecs) },
+        builder: null,
+        error: null,
+      };
+    }
+    return {
+      form: { ...form, kind: "all", forSecs: String(forSecs) },
+      builder: builderOf(rootOf(condition)),
+      error: null,
+    };
+  } catch (e) {
+    if (e instanceof ExprError) {
+      return { form, builder: null, error: e.message };
+    }
+    throw e;
+  }
+}
+
 function RuleDialog({
   rule,
+  prefill,
   taken,
   returnFocus,
   onClose,
   onDone,
 }: {
   rule: AlertRule | null;
+  prefill?: RulePrefill;
   taken: string[];
   returnFocus: RefObject<HTMLElement | null>;
   onClose(): void;
@@ -424,13 +527,19 @@ function RuleDialog({
 }) {
   const { t } = useTranslation();
   const targets = useNotificationTargets();
-  const [form, setForm] = useState<RuleForm>(() => (rule ? ruleFormOf(rule) : emptyRuleForm()));
+  const [initial] = useState(() => initialState(rule, prefill));
+  const [form, setForm] = useState<RuleForm>(initial.form);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const change = (part: Partial<RuleForm>) => setForm((f) => ({ ...f, ...part }));
-  // 조건 트리(계획 82): 묶음 규칙이면 처음부터, 아니면 "조건 더하기"로 빌더를 편다. 모든 노드가 `rule-builder`를 알아야 한다.
-  const [builder, setBuilder] = useState<BuilderState | null>(() =>
-    rule && isTree(rule.spec.condition) ? builderOf(rootOf(rule.spec.condition)) : null,
-  );
+  // 조건 트리(계획 82): 묶음 규칙·하드웨어 조건이면 처음부터, 아니면 "조건 더하기"로 빌더를 편다. 묶음은 모든 노드가
+  // `rule-builder`를 알아야 한다.
+  const [builder, setBuilder] = useState<BuilderState | null>(initial.builder);
+  useEffect(() => {
+    if (initial.error) {
+      toast.error(t("rules.prefillError", { message: initial.error }));
+    }
+  }, [initial, t]);
+  const hwReady = useHardwareReady();
   const patchBuilder = (part: Partial<BuilderState>) =>
     setBuilder((b) => (b ? { ...b, ...part } : b));
   const nodes = useList("node");
@@ -465,6 +574,13 @@ function RuleDialog({
     setBuilder(builderOf(root));
   }
 
+  /** 하드웨어 조건 하나로 빌더를 편다(카드 하나 — 간단 폼에는 칸이 없다) */
+  function startHw(kind: LeafKind) {
+    change({ kind: "all", forSecs: "0" });
+    setErrors({});
+    setBuilder(builderOf(groupBlock("all", [leafBlock(leafOfKind(kind))])));
+  }
+
   /** 빌더가 바꾼 트리. 맨 위에 하나만 남으면 그것으로 — 잎이면 간단 모드로 돌아간다(지속 시간은 규칙에 더함). */
   function applyRoot(next: Block) {
     let root = next;
@@ -475,8 +591,17 @@ function RuleDialog({
       if (isGroup(only.cond) && !only.not) {
         change({ forSecs: forSecs(only.forSecs) });
         root = { ...only, forSecs: 0 };
-      } else if (!isGroup(only.cond) && !only.not && !only.host && only.within === undefined) {
-        change({ ...conditionFields(only.cond), forSecs: forSecs(only.forSecs) });
+      } else if (
+        !isGroup(only.cond) &&
+        !only.not &&
+        !only.host &&
+        only.within === undefined &&
+        !needsBuilder(only.cond)
+      ) {
+        change({
+          ...conditionFields(only.cond),
+          forSecs: forSecs(only.forSecs),
+        });
         setBuilder(null);
         setErrors({});
         return;
@@ -490,7 +615,17 @@ function RuleDialog({
     if (b.mode === "expr") {
       return parseRule(b.text);
     }
-    return { condition: toCondition(b.root), forSecs: integer(form.forSecs) ?? 0 };
+    const ruleFor = integer(form.forSecs) ?? 0;
+    // 카드 하나(하드웨어 조건 하나 — 간단 폼이 고치지 못함)는 묶음 없이 그 조건으로 보낸다.
+    const only = soleLeaf(b.root);
+    if (only) {
+      const event = isEventKind((only.cond as Leaf).kind);
+      return {
+        condition: toCondition(only),
+        forSecs: event ? 0 : Math.min(MAX_FOR_SECS, ruleFor + only.forSecs),
+      };
+    }
+    return { condition: toCondition(b.root), forSecs: ruleFor };
   }
 
   // 지금 평가에 보낼 규칙(입력이 틀렸으면 없음)
@@ -681,6 +816,11 @@ function RuleDialog({
                   value={form.kind}
                   onChange={(e) => {
                     const kind = e.target.value as RuleForm["kind"];
+                    // 하드웨어 조건(계획 82-6)은 빌더의 카드 하나로 고친다.
+                    if ((HW_KINDS as readonly string[]).includes(kind)) {
+                      startHw(kind as LeafKind);
+                      return;
+                    }
                     // 권하는 심각도가 있는 조건(dr_source_returned → critical)은 고를 때 그것으로 바꾼다(고칠 수 있다).
                     const severity = SUGGESTED_SEVERITY[kind];
                     change({ kind, ...(severity && { severity }) });
@@ -715,6 +855,19 @@ function RuleDialog({
                     {CONDITION_KINDS.filter(isDr).map((kind) => (
                       <NativeSelectOption key={kind} value={kind}>
                         {t(`alerts.kind.${kind}`)}
+                      </NativeSelectOption>
+                    ))}
+                  </optgroup>
+                  {/* 하드웨어 묶음(계획 82-6) — 모든 노드가 하드웨어 감시를 알아야 한다 */}
+                  <optgroup
+                    label={
+                      hwReady ? t("rules.hwGroup") : `${t("rules.hwGroup")} — ${t("rules.hwOld")}`
+                    }
+                    disabled={!hwReady}
+                  >
+                    {HW_KINDS.map((kind) => (
+                      <NativeSelectOption key={kind} value={kind}>
+                        {kindName(t, kind)}
                       </NativeSelectOption>
                     ))}
                   </optgroup>
@@ -815,6 +968,16 @@ function RuleDialog({
                 <Plus />
                 {t("alerts.rules.addCondition")}
               </Button>
+              <TemplateMenu
+                hwReady={hwReady}
+                disabled={!treeReady}
+                onPick={(tpl) => {
+                  const { root, forSecs } = templateTree(tpl);
+                  change({ kind: "all", forSecs: String(forSecs) });
+                  setErrors({});
+                  setBuilder(builderOf(root));
+                }}
+              />
               {addHint && <span className="text-xs text-muted-foreground">{addHint}</span>}
             </div>
           </>

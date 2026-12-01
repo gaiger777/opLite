@@ -64,9 +64,9 @@
       "traffic": "트래픽",
       "speed": "{{speed}} Mb/s",
       "noCarrier": "carrier 없음",
-      "errors_one": "오류·버림 {{count}}",
-      "errors_other": "오류·버림 {{count}}",
-      "lldpHint": "노드에 lldpd를 설치하면 링크마다 스위치와 포트가 보입니다."
+      "lldpHint": "노드에 lldpd를 설치하면 링크마다 스위치와 포트가 보입니다.",
+      "errorRate": "오류 {{rate}}/초",
+      "dropRate": "버림 {{rate}}/초"
     },
     "cpu": {
       "title": "CPU",

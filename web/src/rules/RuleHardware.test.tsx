@@ -1,0 +1,238 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+
+import { subjectText, type AlertRule, type AlertSubject } from "@/alerts/alerts";
+import { AlertsPage } from "@/alerts/AlertsPage";
+import { expectNoAxeViolations } from "@/test/axe";
+import { NODE } from "@/test/fixtures";
+import { mockLists, renderPage } from "@/test/render";
+import { apiUrl, server } from "@/test/server";
+
+// 계획 82-6: 규칙 편집기의 하드웨어 묶음(카드 칸, 기능 없음 흐림, 평가 자리), 템플릿, 미리 채우기, 부품 경보 대상.
+
+const HW = {
+  ...NODE,
+  status: { ...NODE.status, features: ["rule-builder", "hardware-health"] },
+};
+const OLD = { ...NODE, status: { ...NODE.status, features: ["rule-builder"] } };
+
+function setup(nodes = [HW], items: AlertRule[] = []) {
+  mockLists({ node: nodes });
+  const sent: unknown[] = [];
+  server.use(
+    http.get(apiUrl("/alert-rules"), () => HttpResponse.json({ revision: 1, items })),
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.post(apiUrl("/alert-rules"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({}, { status: 201 });
+    }),
+  );
+  return sent;
+}
+
+async function openCreate(user: ReturnType<typeof userEvent.setup>) {
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await user.click(await screen.findByRole("button", { name: "Create rule" }));
+  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
+  await user.type(within(dialog).getByLabelText("Name"), "hw-rule");
+  return dialog;
+}
+
+const optgroup = (select: HTMLElement, prefix: string) =>
+  [...select.querySelectorAll("optgroup")].find((g) => g.label.startsWith(prefix))!;
+
+it("edits a single hardware condition on one card and saves it unwrapped", async () => {
+  const sent = setup();
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const kind = within(dialog).getByLabelText("Condition");
+  await waitFor(() => expect(optgroup(kind, "Hardware").disabled).toBe(false));
+  await user.selectOptions(kind, "hw_temperature");
+  const card = await within(dialog).findByRole("group", { name: "Condition 1: Temperature" });
+  // 단계 고르기(주의 이상·위험)
+  const level = within(card).getByLabelText("Condition 1: Temperature level");
+  expect(level).toHaveValue("critical");
+  // 디스크: 단계 + 마모 %
+  await user.selectOptions(
+    within(card).getByLabelText("Condition 1: Temperature Condition type"),
+    "hw_disk_failing",
+  );
+  const disk = within(dialog).getByRole("group", { name: "Condition 1: Disk failing" });
+  expect(within(disk).getByLabelText("Condition 1: Disk failing level")).toHaveValue("warning");
+  const wear = within(disk).getByLabelText("Condition 1: Disk failing Wear");
+  expect(wear).toHaveValue("90");
+  await user.clear(wear);
+  await user.type(wear, "85");
+  expect(within(dialog).getByText(/wear 85%|85% worn/)).toBeInTheDocument();
+  await expectNoAxeViolations(dialog, { disable: ["region"] });
+  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({
+    name: "hw-rule",
+    spec: {
+      condition: { kind: "hw_disk_failing", level: "warning", wear_percent: 85 },
+      for_secs: 0,
+    },
+  });
+});
+
+it("shows memory, sensor and link fields on the cards", async () => {
+  setup();
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const kind = within(dialog).getByLabelText("Condition");
+  await waitFor(() => expect(optgroup(kind, "Hardware").disabled).toBe(false));
+  await user.selectOptions(kind, "hw_memory_errors");
+  const card = await within(dialog).findByRole("group", { name: "Condition 1: Memory errors" });
+  expect(within(card).getByLabelText("Condition 1: Memory errors Corrected ECC")).toHaveValue("10");
+  await user.selectOptions(
+    within(card).getByLabelText("Condition 1: Memory errors Condition type"),
+    "hw_sensor",
+  );
+  const sensor = within(dialog).getByRole("group", { name: "Condition 1: Other sensors" });
+  const kinds = within(sensor).getByRole("group", {
+    name: "Condition 1: Other sensors sensor kinds",
+  });
+  expect(within(kinds).getByRole("checkbox", { name: "Voltage" })).toBeChecked();
+  await user.click(within(kinds).getByRole("checkbox", { name: "Chassis" }));
+  expect(within(dialog).getByText(/a sensor \(Voltage\/Chassis\) is critical/)).toBeInTheDocument();
+  // 간단 폼이 고치는 조건으로 바꾸면 간단 폼으로 돌아간다.
+  await user.selectOptions(
+    within(sensor).getByLabelText("Condition 1: Other sensors Condition type"),
+    "node_link_down",
+  );
+  expect(await within(dialog).findByLabelText("Ports to watch")).toBeInTheDocument();
+  // 링크 끊김 카드: "속도가 낮아져도"(묶음 안)
+  await user.click(within(dialog).getByRole("button", { name: "Add condition" }));
+  const link = await within(dialog).findByRole("group", { name: /^Condition 1: / });
+  await user.click(within(link).getByRole("checkbox", { name: "Also when slower" }));
+  expect(within(dialog).getByText(/goes down or slows down/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Expression" }));
+  expect(within(dialog).getByLabelText("Condition expression")).toHaveValue(
+    "node_link_down(role=uplink, speed_drop=true) and node.mem_percent > 90",
+  );
+});
+
+it("dims the hardware group until every node is upgraded", async () => {
+  setup([HW, { ...OLD, id: "n2", name: "node-b" }]);
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const kind = within(dialog).getByLabelText("Condition");
+  await waitFor(() =>
+    expect(within(dialog).getByRole("button", { name: "Add condition" })).toBeEnabled(),
+  );
+  const group = optgroup(kind, "Hardware");
+  expect(group.disabled).toBe(true);
+  expect(group.label).toBe("Hardware — Available after every node is upgraded");
+  // 빌더 카드의 종류 고르기도 같은 묶음이 흐리다(지표 temp_max도)
+  await user.click(within(dialog).getByRole("button", { name: "Add condition" }));
+  const card = await within(dialog).findByRole("group", { name: "Condition 2: Node metric" });
+  expect(
+    optgroup(within(card).getByLabelText("Condition 2: Node metric Condition type"), "Hardware")
+      .disabled,
+  ).toBe(true);
+  const metric = within(card).getByLabelText("Metric") as HTMLSelectElement;
+  expect([...metric.options].find((o) => o.value === "temp_max")!.disabled).toBe(true);
+});
+
+it("dims leaves that would mix evaluation places", async () => {
+  setup();
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
+  const second = await within(dialog).findByRole("group", { name: "Condition 2: Node metric" });
+  const kindOf = (name: string) =>
+    within(dialog).getByLabelText(`${name} Condition type`) as HTMLSelectElement;
+  const option = (select: HTMLSelectElement, value: string) =>
+    [...select.options].find((o) => o.value === value)!;
+  // 노드 지표 옆: 하드웨어(either)는 되고 노드 전원 꺼짐(리더)은 흐림
+  const kind2 = kindOf("Condition 2: Node metric");
+  expect(option(kind2, "hw_psu_failed").disabled).toBe(false);
+  expect(option(kind2, "node_power_off").disabled).toBe(true);
+  // 하드웨어 + 노드 오프라인(리더)도 된다
+  await user.selectOptions(kind2, "hw_fan_failed");
+  const kind1 = kindOf("Condition 1: Node metric");
+  await user.selectOptions(kind1, "node_offline");
+  expect(within(dialog).getByText("Leader evaluates")).toBeInTheDocument();
+  expect(option(kindOf("Condition 2: Fan failed"), "node_power_off").disabled).toBe(false);
+  expect(second).toBeInTheDocument();
+});
+
+it("fills the tree from the hardware-critical template", async () => {
+  setup();
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const tpl = within(dialog).getByRole("button", { name: "Templates" });
+  await waitFor(() => expect(tpl).toBeEnabled());
+  await user.click(tpl);
+  await user.click(await screen.findByRole("menuitem", { name: /Hardware critical/ }));
+  const root = await within(dialog).findByRole("region", { name: "Or group" });
+  expect(within(root).getAllByRole("group", { name: /^Condition \d/ })).toHaveLength(3);
+  const words = within(dialog).getByRole("region", { name: "In words" });
+  expect(words).toHaveTextContent("power supply redundancy is lost, or");
+  expect(words).toHaveTextContent("a fan fails, or");
+  expect(words).toHaveTextContent("a temperature is critical");
+  await expectNoAxeViolations(dialog, { disable: ["region"] });
+});
+
+it("opens a prefilled new rule from /alerts/rules/-new", async () => {
+  setup();
+  const when = encodeURIComponent("hw.sensor(kinds=[voltage], level=critical)");
+  renderPage(<AlertsPage />, {
+    path: "/alerts/rules/-new",
+    url: `/alerts/rules/-new?when=${when}&nodes=node-a&name=node-a-voltage`,
+  });
+  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
+  expect(within(dialog).getByLabelText("Name")).toHaveValue("node-a-voltage");
+  expect(within(dialog).getByLabelText("Only nodes")).toHaveValue("node-a");
+  const card = await within(dialog).findByRole("group", { name: "Condition 1: Other sensors" });
+  expect(within(card).getByRole("checkbox", { name: "Voltage" })).toBeChecked();
+  expect(within(card).getByRole("checkbox", { name: "Chassis" })).not.toBeChecked();
+  await expectNoAxeViolations(dialog, { disable: ["region"] });
+});
+
+it("opens an empty editor with an error when the prefilled expression is wrong", async () => {
+  setup();
+  renderPage(<AlertsPage />, {
+    path: "/alerts/rules/-new",
+    url: `/alerts/rules/-new?when=${encodeURIComponent("hw.psu")}&name=x`,
+  });
+  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
+  expect(await screen.findByText(/Couldn't read the condition/)).toHaveTextContent(
+    'unknown condition "hw.psu"',
+  );
+  expect(within(dialog).getByLabelText("Name")).toHaveValue("x");
+  expect(within(dialog).queryByRole("group", { name: /^Condition 1/ })).not.toBeInTheDocument();
+});
+
+it("shows single hardware rules in the list and part alerts as node/part", async () => {
+  setup(
+    [HW],
+    [
+      {
+        id: "r1",
+        name: "default-hw-disk-failing",
+        revision: 1,
+        labels: { "orbivisor.io/default": "" },
+        spec: {
+          enabled: true,
+          condition: { kind: "hw_disk_failing", level: "warning", wear_percent: 90 },
+          for_secs: 0,
+          severity: "warning",
+          targets: [],
+          repeat_secs: 14_400,
+          send_resolved: true,
+        },
+        status: {},
+      } as unknown as AlertRule,
+    ],
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  expect(await screen.findByText("Disk failing (warning or worse · wear 90%)")).toBeInTheDocument();
+  const subject = { kind: "node", id: "n1", name: "node-a", component: "PSU2" };
+  expect(subjectText(subject as AlertSubject)).toBe("node-a/PSU2");
+  expect(subjectText({ ...subject, port: "eno1" } as AlertSubject)).toBe("node-a/eno1");
+});

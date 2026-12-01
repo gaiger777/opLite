@@ -9,6 +9,7 @@ import type {
   SlabItem,
 } from "@/clusterMap/layout";
 import type { ClusterModel, MapNode, MapVm } from "@/clusterMap/model";
+import { isHardwareBad } from "@/hardware/model";
 import { migrationStageText } from "@/tasks/tasks";
 
 type Translate = (key: string, values?: Record<string, unknown>) => string;
@@ -63,6 +64,10 @@ function nodeText(t: Translate, item: NodeItem, n: MapNode, slab: SlabItem | und
   parts.push(vmsText(t, item));
   if (n.hiddenVms > 0) {
     parts.push(t(`${L}.hiddenCount`, { count: n.hiddenVms }));
+  }
+  // 하드웨어 주의 이상(계획 82) — 카드의 작은 표와 같은 말
+  if (n.hardware && isHardwareBad(n.hardware)) {
+    parts.push(t("hardware.chip", { health: t(`hardware.health.${n.hardware.overall}`) }));
   }
   if (n.alerts > 0) {
     parts.push(t(`${L}.alerts`, { count: n.alerts }));

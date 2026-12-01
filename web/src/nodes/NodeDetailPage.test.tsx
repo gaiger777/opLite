@@ -40,6 +40,7 @@ it("shows the node's charts with AVG, MAX, MIN and exact percentiles", async () 
   expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
     "Metrics",
     "Hardware",
+    "CPU & NUMA",
     "Network",
     "VMs",
   ]);

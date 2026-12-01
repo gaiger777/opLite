@@ -72,3 +72,19 @@ it("reports the column of a mistake", () => {
   expect(err("node.cpu > 9%%")).toEqual([12, 'unit "%%" does not fit cpu']);
   expect(() => parseRule("host.cpu > 3")).toThrow("need an and/or group");
 });
+
+it("reads hardware conditions in every spelling the server reads (plan 82-6)", () => {
+  expect(parse("hw_psu_failed")).toEqual({ kind: "hw_psu_failed" });
+  expect(print(parse("hw_psu_failed"))).toBe("hw.psu_failed");
+  expect(parse("host.hw_fan_failed")).toEqual({ kind: "hw_fan_failed", on: "host" });
+  expect(print(parse("host . hw . fan_failed"))).toBe("host.hw.fan_failed");
+  expect(print(parse("hw.temperature"))).toBe("hw.temperature(level=critical)");
+  expect(print(parse("hw.disk_failing(wear_percent=80, level=warning)"))).toBe(
+    "hw.disk_failing(level=warning, wear_percent=80)",
+  );
+  expect(print(parse("hw.event within 600s"))).toBe("hw.event(level=critical) within 10m");
+  expect(print(parse("node.temp_max > 80C"))).toBe("node.temp_max > 80");
+  expect(print(parse("node_link_down(speed_drop=false)"))).toBe("node_link_down");
+  expect(() => parse("hw.psu")).toThrow('unknown condition "hw.psu"');
+  expect(() => parse("node.net_errors > 3%")).toThrow('unit "%" does not fit net_errors');
+});

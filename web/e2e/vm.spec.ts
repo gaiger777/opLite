@@ -489,8 +489,8 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No storage pools.")).toBeVisible();
 
-  // 계획 63: 노드 상세의 CPU 모델(노드가 자기 QEMU에 물어 알린 것)과 설정 › 일반의 클러스터 CPU 기준
-  await page.goto("/nodes/node1?tab=hardware");
+  // 계획 63: 노드 상세(CPU·NUMA 탭 — 계획 82-6에서 하드웨어 탭과 나뉨)의 CPU 모델(노드가 자기 QEMU에 물어 알린 것)과 설정 › 일반의 클러스터 CPU 기준
+  await page.goto("/nodes/node1?tab=cpu");
   const cpu = page.getByRole("region", { name: "CPU models" });
   await expect(cpu.getByText("QEMU", { exact: true })).toBeVisible();
   await expect(cpu.getByRole("button", { name: "Re-read CPU models" })).toBeEnabled();

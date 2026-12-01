@@ -1,11 +1,12 @@
 // 가리키기·초점 카드(계획 70 §10.1): 그림 위에 떠 있는 작은 카드(`pointer-events: none`, 화면 읽기에는 숨김 — 같은 글이
-// 원소의 `aria-label`이다). 노드는 상태 칩·CPU·메모리 막대·할당·VM 수·경보·로컬 풀, VM은 상태·vCPU·메모리·노드·HA·옮기기.
+// 원소의 `aria-label`이다). 노드는 상태 칩·CPU·메모리 막대·할당·VM 수·로컬 풀·하드웨어(계획 82)·경보, VM은 상태·vCPU·메모리·노드·HA·옮기기.
 import { useTranslation } from "react-i18next";
 
 import type { Vm } from "@/api/types";
 import type { NodeItem } from "@/clusterMap/layout";
 import { isHa, type MapNode } from "@/clusterMap/model";
 import { StatusChip } from "@/components/StatusChip";
+import { HardwareMini } from "@/hardware/HardwareChip";
 import { formatCapacity, formatMib } from "@/lib/format";
 
 function Meter({ label, pct }: { label: string; pct: number | null }) {
@@ -80,6 +81,7 @@ export function NodeCard({ node, item }: { node: MapNode; item: NodeItem }) {
           )}
         </>
       )}
+      {!node.witness && <HardwareMini hw={node.hardware} />}
       {node.alerts > 0 && (
         <p className="font-medium text-danger-fg">
           {t("clusterMap.label.alerts", { count: node.alerts })}

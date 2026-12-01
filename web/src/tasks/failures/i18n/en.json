@@ -363,6 +363,50 @@
     "not": {
       "cause": "A condition this rule expects to hold stopped holding (a 'not' group became true).",
       "fix": "Read the Matched line of the alert and check why the expected condition is gone."
+    },
+    "hw_psu_redundancy_lost": {
+      "cause": "A power supply (PSU) is off or unplugged, so power redundancy is lost.",
+      "fix": "Check the PSU status lights and power cords. See which PSU it is on the node's Hardware tab."
+    },
+    "hw_psu_failed": {
+      "cause": "A power supply (PSU) has failed.",
+      "fix": "Find the failed PSU on the Hardware tab and replace it. Check the power cords while it runs on one PSU."
+    },
+    "hw_fan_failed": {
+      "cause": "A fan stopped or spins too slowly.",
+      "fix": "See which fan it is on the Hardware tab and replace it. Watch the temperatures meanwhile."
+    },
+    "hw_temperature": {
+      "cause": "A CPU, board or disk temperature passed its limit.",
+      "fix": "Check the fans, airflow and room cooling, and move VMs to other nodes to cut the load if needed."
+    },
+    "hw_disk_failing": {
+      "cause": "A disk shows signs of failure (SMART failure, growing sectors, NVMe warning) or is badly worn.",
+      "fix": "Check the disk on the Hardware tab, move the data off it and replace the disk."
+    },
+    "hw_memory_errors": {
+      "cause": "Memory (ECC) errors occurred. Uncorrectable errors can corrupt data.",
+      "fix": "See which module it is on the Hardware tab, move VMs to other nodes and replace the memory."
+    },
+    "hw_raid_degraded": {
+      "cause": "A RAID array is degraded or rebuilding.",
+      "fix": "Find and replace the missing or failed disk, then watch until the rebuild finishes."
+    },
+    "hw_bmc_unreachable": {
+      "cause": "The node's BMC (Redfish or IPMI) can't be reached.",
+      "fix": "Check the BMC network, address and account, and run the connection test on the node's Hardware tab."
+    },
+    "hw_sensor": {
+      "cause": "Another sensor, such as voltage or chassis, passed its limit.",
+      "fix": "See which sensor it is on the Hardware tab and check the power and chassis."
+    },
+    "hw_event": {
+      "cause": "A new hardware event appeared in the BMC event log (SEL or Redfish log).",
+      "fix": "Read the event text in the alert and check that part."
+    },
+    "node_power_off": {
+      "cause": "The BMC of an offline node says its power is off.",
+      "fix": "Find out who turned it off and power it on through the BMC if needed. HA VMs restart on other nodes meanwhile."
     }
   }
 }

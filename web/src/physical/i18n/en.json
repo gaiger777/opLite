@@ -64,9 +64,9 @@
       "traffic": "Traffic",
       "speed": "{{speed}} Mb/s",
       "noCarrier": "no carrier",
-      "errors_one": "{{count}} error/drop",
-      "errors_other": "{{count}} errors/drops",
-      "lldpHint": "Install lldpd on the node to see the switch and port each link plugs into."
+      "lldpHint": "Install lldpd on the node to see the switch and port each link plugs into.",
+      "errorRate": "{{rate}} errors/s",
+      "dropRate": "{{rate}} drops/s"
     },
     "cpu": {
       "title": "CPU",

@@ -2091,6 +2091,7 @@
     "tab": {
       "metrics": "Metrics",
       "hardware": "Hardware",
+      "cpu": "CPU & NUMA",
       "network": "Network",
       "vms": "VMs"
     }
@@ -6360,5 +6361,25 @@
     "setupLater": "Later",
     "more": "Dashboard menu",
     "setupAgain": "Show the setup guide again"
+  },
+  "hardware": {
+    "health": {
+      "ok": "OK",
+      "unknown": "Unknown",
+      "warning": "Warning",
+      "critical": "Critical"
+    },
+    "chip": "Hardware {{health}}",
+    "chipTitle": "Hardware problems: {{parts}}",
+    "kpi_one": "{{count}} hardware issue",
+    "kpi_other": "{{count}} hardware issues",
+    "kpiNodes": "Nodes with hardware issues: {{nodes}}",
+    "map": {
+      "title": "Hardware",
+      "allOk": "No faulty parts",
+      "more": "+{{count}} more"
+    },
+    "speedDrop": "Speed dropped {{from}}→{{to}}",
+    "speedDropTitle": "This port linked at a lower speed than the highest it had before."
   }
 }

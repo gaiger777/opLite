@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useList } from "@/api/live";
 import type { Node, NodeInterface } from "@/api/types";
 import { focusBack } from "@/components/focusBack";
+import { StatusChip } from "@/components/StatusChip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,6 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatTime } from "@/lib/format";
+import { knownSpeeds, shortSpeed, speedDrop } from "@/physical/portHealth";
 
 /** 링크 속도: 10000 → "10 Gb/s", 1000 → "1 Gb/s", 100 → "100 Mb/s" */
 export function speedText(mbps: number | undefined): string {
@@ -36,6 +38,17 @@ function carrierText(t: ReturnType<typeof useTranslation>["t"], iface: NodeInter
   return iface.carrier === undefined
     ? "—"
     : t(iface.carrier ? "nodes.interfaces.carrierYes" : "nodes.interfaces.carrierNo");
+}
+
+/** "속도 낮아짐 10G→1G"(노드가 기억한 가장 높은 속도보다 낮게 붙음, 계획 82) */
+function SpeedDrop({ drop }: { drop: { from: number; to: number } | null }) {
+  const { t } = useTranslation();
+  if (!drop) return null;
+  return (
+    <StatusChip tone="warning" className="ml-2" title={t("hardware.speedDropTitle")}>
+      {t("hardware.speedDrop", { from: shortSpeed(drop.from), to: shortSpeed(drop.to) })}
+    </StatusChip>
+  );
 }
 
 /**
@@ -56,6 +69,7 @@ export function NodeInterfacesDialog({
   const node = nodes.data?.find((n) => n.id === opened.id) ?? opened;
   const interfaces = node.status.interfaces ?? [];
   const checks = node.status.checks ?? [];
+  const known = knownSpeeds(node);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -107,6 +121,7 @@ export function NodeInterfacesDialog({
                       <TableCell>{carrierText(t, iface)}</TableCell>
                       <TableCell className="whitespace-nowrap">
                         {speedText(iface.speed_mbps)}
+                        <SpeedDrop drop={speedDrop(known, iface.name, iface.speed_mbps)} />
                       </TableCell>
                       <TableCell className="font-mono text-xs">{iface.master ?? "—"}</TableCell>
                       <TableCell className="font-mono text-xs">
@@ -140,6 +155,7 @@ export function NodeInterfacesDialog({
                           </TableCell>
                           <TableCell className="whitespace-nowrap">
                             {speedText(port.speed_mbps)}
+                            <SpeedDrop drop={speedDrop(known, port.name, port.speed_mbps)} />
                           </TableCell>
                           <TableCell colSpan={2} />
                         </TableRow>

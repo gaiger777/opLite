@@ -381,3 +381,31 @@ it("shows one setup area on a new cluster: the first steps with the rest of the 
   // 카드가 이미 말하는 풀은 빼고 다음 단계(네트워크)
   expect(first.querySelector("[data-setup-nudge]")).toHaveTextContent(/^There is no network/);
 });
+
+it("counts nodes with hardware problems in the node figure and marks their cards (plan 82)", async () => {
+  const hw = (overall: string) => ({ overall, sources: [], components: [] });
+  const sick = { ...NODE_A, status: { ...NODE_A.status, hardware: hw("critical") } };
+  const fine = { ...NODE_B, status: { ...NODE_B.status, hardware: hw("ok") } };
+  home({ nodes: [sick, fine] as never });
+  const { container } = renderPage(<DashboardPage />);
+  const figure = await screen.findByRole("group", { name: "Nodes" });
+  // 하나면 그 노드의 하드웨어 탭으로
+  expect(await within(figure).findByRole("link", { name: "1 hardware issue" })).toHaveAttribute(
+    "href",
+    "/nodes/node-a?tab=hardware",
+  );
+  const card = await screen.findByRole("group", { name: "node-a" });
+  expect(within(card).getByText("Hardware Critical")).toBeInTheDocument();
+  expect(
+    within(await screen.findByRole("group", { name: "node-b" })).queryByText(/^Hardware/),
+  ).toBeNull();
+  await expectNoAxeViolations(container);
+});
+
+it("hides the hardware figure when every node is fine", async () => {
+  home();
+  renderPage(<DashboardPage />);
+  const figure = await screen.findByRole("group", { name: "Nodes" });
+  await within(figure).findByText("/ 2 healthy");
+  expect(within(figure).queryByText(/hardware/i)).toBeNull();
+});

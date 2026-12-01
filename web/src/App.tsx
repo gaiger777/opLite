@@ -240,6 +240,11 @@ export const appRoutes: RouteObject[] = [
               },
               { path: "tasks", element: <TasksPage /> },
               { path: "alerts", lazy: page(() => import("@/alerts/AlertsPage"), "AlertsPage") },
+              // 미리 채운 새 경보 규칙(계획 82-6 — 하드웨어 탭 "이 부품 경보 만들기")
+              {
+                path: "alerts/rules/-new",
+                lazy: page(() => import("@/alerts/AlertsPage"), "AlertsPage"),
+              },
               {
                 path: "audit",
                 // 동작 이름 표(계획 77-7)는 감사 화면을 열 때 받는다

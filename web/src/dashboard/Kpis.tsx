@@ -1,8 +1,10 @@
 // 요약 숫자 5(계획 80-5, 설계 §3): 노드(정상/전체 + 오프라인·유지보수 칩), 가상 머신(실행/전체 + 정지·실패), CPU(사용 % +
 // 할당 막대), 메모리(사용 % + 할당 막대), 경보(울리는 수 + 위험·경고·실패 작업 24시간). 노드·CPU·메모리는 클러스터 읽기가
 // 있어야 보인다. CPU·메모리 사용·할당은 `/capacity`의 합(온라인 노드, 사용률은 스레드로 가중)이고 섞인 판(409)이면 노드·VM
-// 목록으로 셈한 할당만이다. 노드들이 서로 다른 판을 돌리면 아래에 한 줄 경고(계획 75 그대로).
+// 목록으로 셈한 할당만이다. 노드들이 서로 다른 판을 돌리면 아래에 한 줄 경고(계획 75 그대로). 노드 칸에 하드웨어 이상 노드 수
+// 칩(계획 82 — 0이면 숨김, 누르면 그 노드나 노드 목록)도.
 import { cn } from "cn";
+import { Cpu } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -16,6 +18,7 @@ import { StatusChip } from "@/components/StatusChip";
 import { Card } from "@/components/ui/card";
 import { UsageMeter } from "@/components/UsageMeter";
 import { clusterCapacity } from "@/dashboard/CapacityWidget";
+import { hardwareOf, isHardwareBad } from "@/hardware/model";
 import { errorMessage } from "@/i18n/errors";
 import { uuidTime } from "@/lib/format";
 import { compareVersions } from "@/lib/version";
@@ -137,6 +140,7 @@ export function Kpis({ clusterRead }: { clusterRead: boolean }) {
   const offline = allNodes.filter((n) => !n.status.online).length;
   const maintenance = allNodes.filter((n) => n.status.online && n.spec.maintenance).length;
   const healthy = allNodes.length - offline - maintenance;
+  const hwBad = allNodes.filter((n) => isHardwareBad(hardwareOf(n)));
   const failed = count("failed");
   const ringing = (alerts.data?.alerts ?? []).filter(isRinging);
   const critical = ringing.filter((a) => a.severity === "critical").length;
@@ -161,7 +165,7 @@ export function Kpis({ clusterRead }: { clusterRead: boolean }) {
             value={nodes.data ? healthy : waiting(nodes)}
             unit={nodes.data ? t("home.ofHealthy", { total: allNodes.length }) : undefined}
           >
-            {(offline > 0 || maintenance > 0) && (
+            {(offline > 0 || maintenance > 0 || hwBad.length > 0) && (
               <span className="flex flex-wrap gap-1">
                 {offline > 0 && (
                   <StatusChip tone="danger">
@@ -172,6 +176,30 @@ export function Kpis({ clusterRead }: { clusterRead: boolean }) {
                   <StatusChip tone="warning">
                     {t("home.maintenanceCount", { count: maintenance })}
                   </StatusChip>
+                )}
+                {hwBad.length > 0 && (
+                  // 하드웨어 이상 노드(주의 이상) — 하나면 그 노드의 하드웨어 탭, 여럿이면 노드 목록
+                  <Link
+                    to={
+                      hwBad.length === 1
+                        ? `/nodes/${encodeURIComponent(hwBad[0]!.name)}?tab=hardware`
+                        : "/nodes"
+                    }
+                    title={t("hardware.kpiNodes", { nodes: hwBad.map((n) => n.name).join(", ") })}
+                    className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <StatusChip
+                      tone={
+                        hwBad.some((n) => hardwareOf(n)?.overall === "critical")
+                          ? "danger"
+                          : "warning"
+                      }
+                      icon={Cpu}
+                      className="underline-offset-4 hover:underline"
+                    >
+                      {t("hardware.kpi", { count: hwBad.length })}
+                    </StatusChip>
+                  </Link>
                 )}
               </span>
             )}

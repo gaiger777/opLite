@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams, useSearchParams } from "react-router";
 
@@ -57,9 +58,21 @@ export function NodeDetailPage() {
   );
 }
 
-const TABS = ["metrics", "hardware", "network", "vms"] as const;
+const TABS = ["metrics", "hardware", "cpu", "network", "vms"] as const;
 
-/** 지표·하드웨어(CPU·NUMA)·네트워크(SDN)·VM을 탭으로(계획 77-6 — 한 쪽이 2000~3500px로 길던 것). 탭은 주소 `?tab=`에 둔다. */
+/** 하드웨어 탭(계획 82-6 — 부품 건강·BMC)은 늦게 읽는 조각이다(문구도 그때 받는다). */
+const HardwareTab = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/hardware/HardwareTab"),
+    import("@/hardware/strings").then((s) => s.loadHardwareStrings()),
+  ]);
+  return { default: m.HardwareTab };
+});
+
+/**
+ * 지표·하드웨어(부품 건강, 계획 82)·CPU·NUMA·네트워크(SDN)·VM을 탭으로(계획 77-6 — 한 쪽이 2000~3500px로 길던 것). 탭은 주소
+ * `?tab=`에 둔다. 닫힌 탭은 그리지 않으므로 하드웨어 탭의 10초 폴링은 그 탭이 열려 있을 때만 돈다.
+ */
 function NodeTabs({ node }: { node: Node }) {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
@@ -87,7 +100,12 @@ function NodeTabs({ node }: { node: Node }) {
       <TabsContent value="metrics">
         <NodeMetrics node={node} />
       </TabsContent>
-      <TabsContent value="hardware" className="flex flex-col gap-6">
+      <TabsContent value="hardware">
+        <Suspense fallback={<ListPending error={null} />}>
+          <HardwareTab node={node} />
+        </Suspense>
+      </TabsContent>
+      <TabsContent value="cpu" className="flex flex-col gap-6">
         <NodeCpuSection node={node} />
         <NodeTopologySection node={node} />
       </TabsContent>

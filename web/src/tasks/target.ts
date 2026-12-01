@@ -103,11 +103,11 @@ function vmTab(task: Task): string | undefined {
   return undefined;
 }
 
-/** 노드 상세에서 그 Task를 볼 탭(계획 77-6 노드 탭): CPU 다시 읽기는 하드웨어, SDN 작업은 네트워크 */
+/** 노드 상세에서 그 Task를 볼 탭(계획 77-6 노드 탭): CPU 다시 읽기는 CPU·NUMA(계획 82 — 하드웨어 탭은 부품 건강), SDN 작업은 네트워크 */
 function nodeTab(task: Task): string | undefined {
   const kind = task.spec.op.kind;
   if (kind === "node-cpu-probe") {
-    return "hardware";
+    return "cpu";
   }
   return kind.startsWith("sdn-") ? "network" : undefined;
 }

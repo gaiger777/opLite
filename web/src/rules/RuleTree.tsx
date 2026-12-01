@@ -31,6 +31,7 @@ import type { components } from "@/api/schema";
 import { Field } from "@/components/Field";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,12 +39,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { DndProvider } from "@/dnd/DndProvider";
 import { useDraggable } from "@/dnd/useDraggable";
 import { useDropSlot } from "@/dnd/useDropSlot";
 import { errorMessage } from "@/i18n/errors";
+import { describeTree, durText, kindName, metricName, SENSOR_KINDS } from "@/rules/describe";
 import { ExprError, parseRule, printRule } from "@/rules/expr";
+import { TemplateMenu, templateTree, useHardwareReady } from "@/rules/TemplateMenu";
 import {
   blocksInMessage,
   type Block,
@@ -58,9 +62,12 @@ import {
   type Group,
   type GroupKind,
   height,
+  HW_KINDS,
+  type HwLevel,
   insert,
   isEventKind,
   isGroup,
+  isHwKind,
   kindFits,
   type Leaf,
   type LeafKind,
@@ -100,6 +107,8 @@ interface Ctx {
   shown: Map<string, Shown> | null;
   /** 잎의 차례(1부터) — "조건 2" */
   number(id: string): number;
+  /** 모든 노드가 하드웨어 감시(`hardware-health`)를 안다 — 아니면 하드웨어 조건을 흐리게 */
+  hwReady: boolean;
 }
 
 const BuilderCtx = createContext<Ctx | null>(null);
@@ -110,24 +119,9 @@ function useCtx(): Ctx {
 
 const DURATIONS = [0, 30, 60, 120, 300, 600, 900, 1800, 3600, 21_600, 86_400];
 const WINDOWS = [60, 300, 600, 1800, 3600];
-
-/** 나누어떨어지는 가장 큰 단위 하나로 읽기 좋게("5분", "90초") */
-function durText(t: (k: string, v?: Record<string, unknown>) => string, secs: number): string {
-  for (const [unit, size] of [
-    ["d", 86_400],
-    ["h", 3600],
-    ["m", 60],
-  ] as const) {
-    if (secs % size === 0) {
-      return t(`rules.dur.${unit}`, { n: secs / size });
-    }
-  }
-  return t("rules.dur.s", { n: secs });
-}
-
-function kindName(t: (k: string, v?: Record<string, unknown>) => string, kind: LeafKind): string {
-  return t(`alerts.kind.${kind}`, { defaultValue: t(`rules.kindNames.${kind}`) });
-}
+/** 하드웨어 감시가 있어야 하는 노드 지표(계획 82-6) */
+const HW_METRICS = ["temp_max", "net_errors"];
+const HW_LEVELS: readonly HwLevel[] = ["warning", "critical"];
 
 /** 수 표기(소수 둘째 자리까지) */
 function num(v: number): string {
@@ -185,7 +179,9 @@ export function RuleBuilder({
     () => (shownResult && state.mode === "blocks" ? shownOf(root, shownResult) : null),
     [root, shownResult, state.mode],
   );
+  const hwReady = useHardwareReady();
   const ctx: Ctx = {
+    hwReady,
     root,
     setRoot: (next) => {
       setShownResult(null);
@@ -264,6 +260,17 @@ export function RuleBuilder({
               </span>
             </>
           )}
+          <span className="ml-auto">
+            <TemplateMenu
+              hwReady={hwReady}
+              onPick={(tpl) => {
+                const { root: next, forSecs } = templateTree(tpl);
+                onRuleForSecs(forSecs);
+                onState({ mode: "blocks", textError: null, bad: [], server: null });
+                ctx.setRoot(next);
+              }}
+            />
+          </span>
         </div>
         {state.mode === "blocks" ? (
           <>
@@ -273,6 +280,7 @@ export function RuleBuilder({
                 {t("rules.dimmed.place", { place: t(`rules.dimmed.${place}`) })}
               </p>
             )}
+            <Sentence root={root} />
           </>
         ) : (
           <Field
@@ -307,6 +315,29 @@ export function RuleBuilder({
         />
       </div>
     </BuilderCtx.Provider>
+  );
+}
+
+/** 문장으로(계획 82 §6.1): 트리를 사람 말로 — 안의 묶음은 들여 쓴 줄 */
+function Sentence({ root }: { root: Block }) {
+  const { t } = useTranslation();
+  const lines = describeTree(root, t);
+  return (
+    <section
+      aria-labelledby="rule-sentence-title"
+      className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/20 p-2.5"
+    >
+      <h3 id="rule-sentence-title" className="text-sm font-medium">
+        {t("rules.sentence")}
+      </h3>
+      <div className="flex flex-col text-sm break-words">
+        {lines.map((l, i) => (
+          <p key={i} style={{ paddingLeft: `${l.depth}rem` }}>
+            {l.text}
+          </p>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -741,15 +772,69 @@ function NamesField({
   );
 }
 
+/** 체크 상자 하나와 이름(카드 안 한 줄) */
+function CheckField({
+  id,
+  label,
+  title,
+  checked,
+  disabled,
+  onChecked,
+}: {
+  id: string;
+  label: string;
+  title?: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChecked(on: boolean): void;
+}) {
+  return (
+    <span className="inline-flex items-center gap-1.5 pt-1" title={title}>
+      <Checkbox
+        id={id}
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={(on) => onChecked(on === true)}
+      />
+      <Label htmlFor={id} className="text-sm font-normal whitespace-nowrap">
+        {label}
+      </Label>
+    </span>
+  );
+}
+
+/** 숫자 칸 앞의 이름과 뒤의 단위("마모 [90] %") */
+function UnitField({
+  label,
+  unit,
+  children,
+}: {
+  label: string;
+  unit: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className="inline-flex items-start gap-1.5">
+      <span aria-hidden className="pt-1 text-sm whitespace-nowrap text-muted-foreground">
+        {label}
+      </span>
+      {children}
+      <span aria-hidden className="pt-1 text-sm whitespace-nowrap text-muted-foreground">
+        {unit}
+      </span>
+    </span>
+  );
+}
+
 function LeafCard({ block, parent, index }: { block: Block; parent: Block; index: number }) {
   const { t } = useTranslation();
-  const { root, setRoot } = useCtx();
+  const { root, setRoot, hwReady } = useCtx();
   const leaf = block.cond as Leaf;
   const name = useBlockName(block);
   const set = (next: Leaf) => setRoot(update(root, block.id, (b) => ({ ...b, cond: next })));
   const event = isEventKind(leaf.kind);
   const key = (field: string) => `${block.id}.${leaf.kind}.${field}`;
-  const groups: { label: string | null; kinds: LeafKind[] }[] = [
+  const groups: { label: string | null; kinds: readonly LeafKind[]; off?: boolean }[] = [
     {
       label: null,
       kinds: TREE_KINDS.filter(
@@ -758,8 +843,15 @@ function LeafCard({ block, parent, index }: { block: Block; parent: Block; index
           !k.startsWith("backup_") &&
           !k.startsWith("dr_") &&
           !k.startsWith("certificate_") &&
-          k !== "apply_set_drift",
+          k !== "apply_set_drift" &&
+          !isHwKind(k),
       ),
+    },
+    // 하드웨어(계획 82-6): 모든 노드가 하드웨어 감시를 알 때만 — 아니면 묶음째 흐리게 + 까닭
+    {
+      label: hwReady ? t("rules.hwGroup") : `${t("rules.hwGroup")} — ${t("rules.hwOld")}`,
+      kinds: HW_KINDS,
+      off: !hwReady,
     },
     { label: t("alerts.sdnGroup"), kinds: TREE_KINDS.filter((k) => k.startsWith("sdn_")) },
     { label: t("alerts.backupGroup"), kinds: TREE_KINDS.filter((k) => k.startsWith("backup_")) },
@@ -811,7 +903,7 @@ function LeafCard({ block, parent, index }: { block: Block; parent: Block; index
         >
           {groups.map((g) =>
             g.label ? (
-              <optgroup key={g.label} label={g.label}>
+              <optgroup key={g.label} label={g.label} disabled={g.off && !isHwKind(leaf.kind)}>
                 {g.kinds.map(option)}
               </optgroup>
             ) : (
@@ -833,12 +925,19 @@ function LeafCard({ block, parent, index }: { block: Block; parent: Block; index
               aria-label={t("alerts.rules.metric")}
               value={leaf.metric}
               onChange={(e) => set({ ...leaf, metric: e.target.value } as Leaf)}
+              title={!hwReady ? t("rules.hwMetricsOld") : undefined}
             >
-              {(leaf.kind === "node_metric" ? NODE_METRICS : VM_METRICS).map((m) => (
-                <NativeSelectOption key={m} value={m}>
-                  {t(`alerts.metric.${m}`)}
-                </NativeSelectOption>
-              ))}
+              {(leaf.kind === "node_metric" ? [...NODE_METRICS, ...HW_METRICS] : VM_METRICS).map(
+                (m) => (
+                  <NativeSelectOption
+                    key={m}
+                    value={m}
+                    disabled={!hwReady && HW_METRICS.includes(m) && m !== leaf.metric}
+                  >
+                    {metricName(t, m)}
+                  </NativeSelectOption>
+                ),
+              )}
             </NativeSelect>
             <NativeSelect
               size="sm"
@@ -927,7 +1026,90 @@ function LeafCard({ block, parent, index }: { block: Block; parent: Block; index
                 set(ports === "" ? rest : ({ ...rest, ports } as Leaf));
               }}
             />
+            <CheckField
+              id={key("speed_drop")}
+              label={t("rules.speedDrop")}
+              title={hwReady ? t("rules.speedDropHint") : t("rules.hwOld")}
+              checked={leaf.speed_drop === true}
+              disabled={!hwReady && leaf.speed_drop !== true}
+              onChecked={(on) => {
+                const rest = { ...leaf };
+                delete rest.speed_drop;
+                set(on ? { ...rest, speed_drop: true } : rest);
+              }}
+            />
           </>
+        )}
+        {(leaf.kind === "hw_temperature" ||
+          leaf.kind === "hw_disk_failing" ||
+          leaf.kind === "hw_sensor" ||
+          leaf.kind === "hw_event") && (
+          <NativeSelect
+            size="sm"
+            aria-label={`${name} ${t("rules.level")}`}
+            value={leaf.level ?? "critical"}
+            onChange={(e) => set({ ...leaf, level: e.target.value as HwLevel })}
+          >
+            {HW_LEVELS.map((l) => (
+              <NativeSelectOption key={l} value={l}>
+                {t(`rules.levels.${l}`)}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        )}
+        {leaf.kind === "hw_disk_failing" && (
+          <UnitField unit="%" label={t("rules.wear")}>
+            <NumField
+              key={key("wear_percent")}
+              id={key("wear_percent")}
+              label={`${name} ${t("rules.wear")}`}
+              value={leaf.wear_percent ?? 90}
+              check={(n) => Number.isInteger(n) && n >= 1 && n <= 100}
+              onValue={(wear_percent) => set({ ...leaf, wear_percent })}
+            />
+          </UnitField>
+        )}
+        {leaf.kind === "hw_memory_errors" && (
+          <UnitField unit={t("rules.perHour")} label={t("rules.corrected")}>
+            <NumField
+              key={key("corrected_per_hour")}
+              id={key("corrected_per_hour")}
+              label={`${name} ${t("rules.corrected")}`}
+              value={leaf.corrected_per_hour ?? 10}
+              check={(n) => Number.isInteger(n) && n >= 0 && n <= 100_000}
+              onValue={(corrected_per_hour) => set({ ...leaf, corrected_per_hour })}
+            />
+          </UnitField>
+        )}
+        {leaf.kind === "hw_sensor" && (
+          <div
+            role="group"
+            aria-label={`${name} ${t("rules.sensorKindsLabel")}`}
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1"
+          >
+            {SENSOR_KINDS.map((k) => {
+              const kinds = leaf.kinds ?? [];
+              return (
+                <CheckField
+                  key={k}
+                  id={`${key("kinds")}.${k}`}
+                  label={t(`rules.sensorKinds.${k}`)}
+                  checked={kinds.includes(k)}
+                  onChecked={(on) => {
+                    const next = on ? [...kinds, k] : kinds.filter((x) => x !== k);
+                    const rest = { ...leaf };
+                    delete rest.kinds;
+                    // 서버 순서(부품 종류 차례)로 — 같은 식이 나오게
+                    const sorted = SENSOR_KINDS.filter((x) => next.includes(x));
+                    set(sorted.length > 0 ? { ...rest, kinds: sorted } : rest);
+                  }}
+                />
+              );
+            })}
+            {(leaf.kinds ?? []).length === 0 && (
+              <span className="text-xs text-muted-foreground">{t("rules.sensorAll")}</span>
+            )}
+          </div>
         )}
         {(leaf.kind === "dr_rpo_exceeded" || leaf.kind === "dr_source_returned") && (
           <NamesField

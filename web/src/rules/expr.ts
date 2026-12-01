@@ -12,6 +12,9 @@ const NODE_METRICS = [
   "disk_write",
   "net_rx",
   "net_tx",
+  // 계획 82-6: CPU·보드 최고 온도 °C, 물리 포트 오류/초(단위 없음)
+  "temp_max",
+  "net_errors",
 ];
 const VM_METRICS = [
   "cpu",
@@ -23,6 +26,15 @@ const VM_METRICS = [
   "net_rx",
   "net_tx",
 ];
+
+/** 하드웨어 조건 칸의 서버 기본값(`orbivisor-types` `alert.rs` serde default) */
+const HW_DEFAULTS: Record<string, Record<string, Json>> = {
+  hw_temperature: { level: "critical" },
+  hw_disk_failing: { level: "critical", wear_percent: 90 },
+  hw_memory_errors: { corrected_per_hour: 10 },
+  hw_sensor: { level: "critical" },
+  hw_event: { level: "critical" },
+};
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type T = { [k: string]: Json } & {
@@ -97,7 +109,9 @@ function printLeaf(t: T): string {
   if (t.kind === "pool_usage") {
     return cmp("pool", "usage", "gt", t.percent!);
   }
-  let s = host ? `host.${t.kind}` : t.kind;
+  // 하드웨어 조건은 `hw.` 꼴(`hw_psu_failed` → `hw.psu_failed`, 호스트 잎 `host.hw.psu_failed`)
+  const name = t.kind.startsWith("hw_") ? `hw.${t.kind.slice(3)}` : t.kind;
+  let s = host ? `host.${name}` : name;
   // 칸은 이름 순(서버 JSON 맵과 같다), 덧붙임 칸은 뺀다.
   const keys = Object.keys(t)
     .filter(
@@ -247,8 +261,8 @@ function lex(src: string): Token[] {
   return out;
 }
 
-/** 단위 종류: `%`, 바이트/초, MiB, 없음 */
-type Unit = "percent" | "rate" | "mib" | "plain";
+/** 단위 종류: `%`, 바이트/초, MiB, 없음, °C(없음 또는 `C`) */
+type Unit = "percent" | "rate" | "mib" | "plain" | "celsius";
 
 function applyUnit(kind: Unit, unit: string, v: number): number | null {
   if (unit === "") {
@@ -259,6 +273,7 @@ function applyUnit(kind: Unit, unit: string, v: number): number | null {
     rate: { "B/s": 1, "KiB/s": 1024, "MiB/s": 1024 ** 2, "GiB/s": 1024 ** 3 },
     mib: { MiB: 1, GiB: 1024, TiB: 1024 ** 2 },
     plain: {},
+    celsius: { C: 1 },
   };
   const mult = table[kind][unit];
   return mult === undefined ? null : v * mult;
@@ -436,6 +451,15 @@ class Parser {
     }
     this.next();
     const [sub, subColumn] = this.word("a metric or condition name");
+    // 하드웨어 조건: `hw.psu_failed`, 호스트 잎 `host.hw.psu_failed`(밑줄 꼴 `hw_psu_failed`도 읽는다)
+    if (name === "hw") {
+      return this.generic(`hw_${sub}`, column, false);
+    }
+    if (name === "host" && sub === "hw" && this.isSym(".")) {
+      this.next();
+      const [hw] = this.word("a hardware condition name");
+      return this.generic(`hw_${hw}`, subColumn, true);
+    }
     const opTok = this.peek();
     const op =
       opTok.k === "sym" && opTok.v === ">"
@@ -465,10 +489,16 @@ class Parser {
     if (name === "node" || name === "host") {
       if (!NODE_METRICS.includes(sub)) {
         throw bad(
-          `unknown node metric ${JSON.stringify(sub)}: use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx or net_tx`,
+          `unknown node metric ${JSON.stringify(sub)}: use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx, net_tx, temp_max or net_errors`,
         );
       }
-      const unit: Unit = ["cpu", "mem_percent", "fs_percent"].includes(sub) ? "percent" : "rate";
+      const unit: Unit = ["cpu", "mem_percent", "fs_percent"].includes(sub)
+        ? "percent"
+        : sub === "temp_max"
+          ? "celsius"
+          : sub === "net_errors"
+            ? "plain"
+            : "rate";
       const value = applyUnit(unit, n.unit, v);
       if (value === null) {
         throw unitErr(sub);
@@ -516,7 +546,7 @@ class Parser {
     }
     throw new ExprError(
       column,
-      `unknown subject ${JSON.stringify(name)}: use node, vm, host or pool`,
+      `unknown subject ${JSON.stringify(name)}: use node, vm, host, pool or hw`,
     );
   }
 
@@ -526,7 +556,8 @@ class Parser {
       throw new ExprError(column, `${name} is not a condition: use and, or and not`);
     }
     if (!LEAF_KINDS.includes(name as LeafKind)) {
-      throw new ExprError(column, `unknown condition ${JSON.stringify(name)}`);
+      const shown = name.startsWith("hw_") ? `hw.${name.slice(3)}` : name;
+      throw new ExprError(column, `unknown condition ${JSON.stringify(shown)}`);
     }
     const fields: T = { kind: name };
     if (this.isSym("(")) {
@@ -551,6 +582,18 @@ class Parser {
     }
     if (host) {
       fields.on = "host";
+    }
+    // `speed_drop=false`는 기본값이라 서버가 찍지 않는다.
+    if (name === "node_link_down" && fields.speed_drop === false) {
+      delete fields.speed_drop;
+    }
+    // 하드웨어 조건의 빠진 칸은 서버(serde 기본값)처럼 채운다 — 찍으면 서버와 같은 글이 된다.
+    if (name.startsWith("hw_")) {
+      for (const [k, v] of Object.entries(HW_DEFAULTS[name] ?? {})) {
+        if (!(k in fields)) {
+          fields[k] = v;
+        }
+      }
     }
     return fields;
   }

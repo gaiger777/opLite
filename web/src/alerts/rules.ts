@@ -384,7 +384,10 @@ export function conditionOf(form: RuleForm): AlertCondition {
         ? form.rawCondition
         : { kind: form.kind, of: [] };
     default:
-      return { kind: form.kind };
+      // 하드웨어 조건(계획 82-6)은 빌더가 고친다 — 받은 조건이 있으면 그대로 보낸다.
+      return form.rawCondition?.kind === form.kind
+        ? form.rawCondition
+        : ({ kind: form.kind } as AlertCondition);
   }
 }
 

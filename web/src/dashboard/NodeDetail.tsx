@@ -23,6 +23,7 @@ import {
 } from "@/physical/api";
 import { capacityRow } from "@/physical/capacity";
 import { buildChain } from "@/physical/chain";
+import { knownSpeeds } from "@/physical/portHealth";
 import { THREAD_TOKEN, tokenColor } from "@/physical/colors";
 import { type ThreadCell, threadGroups, threadsOf } from "@/physical/threads";
 import { vcpus } from "@/vms/VmListPage";
@@ -338,6 +339,9 @@ export function NetworkSection({
     for (const id of nets) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   const chain = buildChain(node, rails, counts);
+  const nodes = useList("node");
+  // 포트 이름 → 노드가 기억한 가장 높은 속도("속도 낮아짐", 계획 82)
+  const known = knownSpeeds(nodes.data?.find((n) => n.id === node.id));
   const names = new Map(rails.map((r) => [r.id, r.name]));
   return (
     <Section title={t("physical.network.title")}>
@@ -362,6 +366,7 @@ export function NetworkSection({
         highlight={highlight}
         samples={sample.data?.interfaces}
         node={node.node}
+        known={known}
       />
     </Section>
   );

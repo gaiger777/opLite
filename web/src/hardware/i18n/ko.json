@@ -1,0 +1,107 @@
+{
+  "hardwareUi": {
+    "title": "하드웨어 상태",
+    "overall": "전체 상태",
+    "upgrading": "모든 노드를 업그레이드한 뒤 쓸 수 있습니다. 아직 옛 판인 노드: {{nodes}}",
+    "witness": "위트니스 노드는 하드웨어를 감시하지 않습니다.",
+    "noData": "아직 이 노드의 하드웨어를 읽지 않았습니다. 노드가 처음 읽으면 여기에 보입니다.",
+    "unsupported": "이 노드는 하드웨어를 읽지 않습니다(macOS 노드이거나 옛 판).",
+    "liveMissing": {
+      "offline": "노드가 오프라인이라 지금 값을 읽지 못했습니다. 마지막으로 알린 단계만 보입니다.",
+      "unreachable": "노드가 답하지 않아 지금 값을 읽지 못했습니다. 마지막으로 알린 단계만 보입니다.",
+      "unsupported": "이 노드는 지금 값을 알리지 않습니다. 단계만 보입니다."
+    },
+    "truncated": "부품이 128개를 넘어 나쁜 것부터 128개만 보입니다.",
+    "sources": "읽는 곳",
+    "source": {
+      "hwmon": "hwmon",
+      "edac": "EDAC",
+      "smart": "SMART",
+      "mdraid": "mdraid",
+      "ipmi": "IPMI",
+      "redfish": "Redfish"
+    },
+    "bmcSource": "BMC {{kind}}",
+    "sourceState": {
+      "ok": "읽음",
+      "unavailable": "없음",
+      "error": "오류"
+    },
+    "bmcDown": "BMC에 닿지 않음",
+    "group": {
+      "psu": "전원",
+      "fan": "팬",
+      "temperature": "온도",
+      "voltage": "전압",
+      "memory": "메모리",
+      "disk": "디스크",
+      "raid": "RAID",
+      "other": "그 밖"
+    },
+    "count_one": "{{count}}개",
+    "count_other": "{{count}}개",
+    "psu": "{{total}}개 중 {{ok}}개 정상",
+    "redundancyLost": "이중화 상실",
+    "redundancyOk": "이중화 정상",
+    "ecc": "ECC 정정 오류 1시간 {{hour}} · 정정 불가 누적 {{uncorrected}}",
+    "ignored": "무시함",
+    "smart": {
+      "wear": "마모 {{pct}}%",
+      "reallocated": "재할당 {{n}}",
+      "pending": "대기 섹터 {{n}}",
+      "temp": "{{c}}°C",
+      "passed": "SMART 통과",
+      "failed": "SMART 실패"
+    },
+    "alert": "경보 만들기",
+    "alertFor": "{{id}} 부품 경보 만들기",
+    "empty": "찾은 부품이 없습니다. 센서가 없는 기계(VM 등)라면 BMC를 설정하세요.",
+    "events": "최근 하드웨어 이벤트",
+    "noEvents": "최근 이벤트가 없습니다. 노드가 다시 시작하면 비어 시작합니다.",
+    "bmc": {
+      "open": "BMC 설정",
+      "title": "{{name}}의 BMC 설정",
+      "description": "노드가 자기 BMC를 관리망으로 읽어 전원·팬·온도·메모리·디스크 상태를 가져옵니다. BMC에 읽기 전용 계정(Redfish ReadOnly, IPMI USER)을 만들어 쓰세요.",
+      "method": "연결 방법",
+      "methods": {
+        "none": "없음",
+        "redfish": "Redfish",
+        "ipmi": "IPMI",
+        "from_fence": "펜싱 설정 사용"
+      },
+      "fromFenceWarn": "전원 권한이 있는 계정으로 센서를 읽습니다 — 읽기 전용 계정을 권합니다.",
+      "fromFenceMethod": "지금은 펜싱의 {{kind}} 방법을 씁니다.",
+      "passwordSaved": "저장됨 — 바꿀 때만 입력",
+      "passwordHelp": "비워 두면 저장된 비밀번호를 그대로 둡니다.",
+      "inband": "호스트 안 IPMI 읽기",
+      "inbandHint": "/dev/ipmi0가 있으면 자격 증명 없이 센서와 이벤트 기록을 읽습니다. Redfish BMC를 쓰면 건너뜁니다.",
+      "smart": "디스크 SMART 읽기",
+      "smartHint": "smartctl로 30분마다 디스크 건강을 읽습니다.",
+      "ignore": "무시할 부품",
+      "ignoreHint": "빈 PSU 슬롯이나 늘 빨간 센서처럼 무시할 부품 id(32개까지). 무시한 부품은 정상으로 셉니다.",
+      "ignoreAdd": "더하기",
+      "ignoreRemove": "{{id}} 빼기",
+      "ignorePlaceholder": "예: PSU3",
+      "ignoreFull": "32개까지 넣을 수 있습니다.",
+      "ignoreDup": "이미 넣었습니다.",
+      "test": "연결 시험",
+      "testing": "시험 중…",
+      "testSaved": "저장한 설정으로 시험합니다.",
+      "testResult": "연결 시험 결과",
+      "reachable": "닿음",
+      "unreachable": "안 닿음",
+      "testHealth": "전체 단계",
+      "testPower": "전원",
+      "testError": "오류",
+      "testBy": "{{node}}이(가) 읽었습니다.",
+      "remove": "설정 지우기",
+      "removed": "{{name}}의 BMC 설정을 지웠습니다.",
+      "saved": "{{name}}의 BMC 설정을 저장했습니다.",
+      "errors": {
+        "bmc_test_failed": "노드가 답하지 않았습니다: {{message}}",
+        "node_offline": "노드가 오프라인입니다.",
+        "hardware_unsupported": "이 노드는 하드웨어를 읽지 않습니다."
+      }
+    }
+  }
+}
