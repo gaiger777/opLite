@@ -109,6 +109,11 @@
     "slabName_other": "{{name}} · {{count}} nodes",
     "shared": "Shared: {{names}}",
     "loadShort": "CPU {{cpu}}% · mem {{mem}}%",
+    "quick": {
+      "label": "How to read the map",
+      "node": "Block = node (top: load, left: memory, right: CPU)",
+      "vm": "Small tile = VM"
+    },
     "legendLabel": "Legend",
     "legend": {
       "busy": "Starting or stopping",

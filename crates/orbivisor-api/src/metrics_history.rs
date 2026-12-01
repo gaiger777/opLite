@@ -109,7 +109,7 @@ impl HistoryParams {
 
 /// 노드 `node`의 기록을 읽는다. 그 노드가 `metrics-history`를 알리지 않으면 묻지 않고 `Unsupported`, 이 노드가 아니고
 /// 꺼진 것으로 기록됐으면 묻지 않고 `Unreachable`이다.
-async fn read_history(
+pub(crate) async fn read_history(
     state: &AppState,
     node: &Node,
     query: HistoryQuery,
@@ -257,6 +257,20 @@ fn ready_nodes<'a>(pool: &StoragePool, nodes: &'a [Node], me: Uuid) -> Vec<&'a N
     ready
 }
 
+/// 풀 기록을 물을 노드: 그 풀이 `ready`인 노드 가운데 기록을 알고 켜진 첫 노드(이 노드 먼저), 없으면 기록을 아는 첫
+/// 노드(503이 날 것), 없으면 첫 노드(409가 날 것). `ready`인 노드가 없으면 `None`이다.
+pub(crate) fn pool_reader<'a>(pool: &StoragePool, nodes: &'a [Node], me: Uuid) -> Option<&'a Node> {
+    let ready = ready_nodes(pool, nodes, me);
+    let knows = |n: &&&Node| n.status.features.iter().any(|f| f == METRICS_HISTORY);
+    ready
+        .iter()
+        .filter(knows)
+        .find(|n| n.id == me || n.status.online)
+        .or_else(|| ready.iter().find(knows))
+        .or(ready.first())
+        .copied()
+}
+
 /// 풀 하나의 기록(`pool_used`·`pool_total`, MiB). 그 풀이 `ready`인 노드 하나(이 노드 먼저, 없으면 이름 순으로 켜져 있고
 /// 기록을 아는 노드)에 묻는다. 노드 로컬 풀이면 그 노드의 값이다. 준비된 노드가 없으면 409 `pool_unavailable`, 모두
 /// 옛 노드면 409 `cluster_upgrading`, 모두 꺼져 있거나 닿지 않으면 503 `node_unreachable`이다.
@@ -277,21 +291,12 @@ pub async fn get_pool_history(
         DEFAULT_HISTORY_POINTS,
     )?;
     let nodes = state.cluster.list::<NodeSpec>()?.1;
-    let ready = ready_nodes(&pool, &nodes, state.node);
-    if ready.is_empty() {
+    let Some(node) = pool_reader(&pool, &nodes, state.node) else {
         return Err(ApiError::conflict(
             "pool_unavailable",
             format!("pool {:?} is not ready on any node", pool.name),
         ));
-    }
-    let knows = |n: &&&Node| n.status.features.iter().any(|f| f == METRICS_HISTORY);
-    // 기록을 아는 노드 가운데 켜진 첫 노드, 없으면 기록을 아는 첫 노드(503), 없으면 첫 노드(409)
-    let node = ready
-        .iter()
-        .filter(knows)
-        .find(|n| n.id == state.node || n.status.online)
-        .or_else(|| ready.iter().find(knows))
-        .unwrap_or(&ready[0]);
+    };
     read_history(&state, node, query)
         .await
         .map(Json)
@@ -662,6 +667,7 @@ mod tests {
             pct: BTreeMap::new(),
             covered_from: None,
             top,
+            host_mem_mib: None,
         }
     }
 

@@ -265,41 +265,16 @@ async fn move_vm(
             .collect();
         return Ok(Outcome::BundleNotMoved(partners, why(0)));
     }
-    // HVF는 이 노드의 hypervisor 이름으로만 알 수 있다(macOS 노드).
-    if me.status.hypervisor == HVF {
-        return Ok(Outcome::NotMoved("hvf node".into()));
-    }
-    let target = match pick_target(&bundle, &inv, &all_moves, scorer) {
+    let target = match target(
+        &bundle,
+        &inv,
+        &all_moves,
+        scorer,
+        node,
+        &me.status.hypervisor,
+    ) {
         Ok(target) => target,
-        Err(rules) if !rules.is_empty() => {
-            return Ok(Outcome::NotMoved(format!(
-                "placement rule {}",
-                rules.join(", ")
-            )));
-        }
-        Err(_) => {
-            // 모든 후보가 CPU·NUMA 때문에 받지 못하면 그 까닭이다(리뷰 2 #5 — 메모리를 찾게 하지 않는다).
-            if let Some(reason) = bundle
-                .iter()
-                .find_map(|v| crate::scheduler::blocks_every_move(v, &inv, node))
-            {
-                return Ok(Outcome::NotMoved(reason));
-            }
-            // 옮길 디스크가 없었다면(공유 디스크처럼) 받을 노드가 있었으면 풀 때문이다.
-            let stripped: Vec<Vm> = bundle
-                .iter()
-                .zip(&all_moves)
-                .map(|(v, m)| without_disks(v, &inv, m))
-                .collect();
-            let reason = if all_moves.iter().any(|m| !m.is_empty())
-                && pick_target(&stripped, &inv, &vec![Vec::new(); stripped.len()], scorer).is_ok()
-            {
-                "no node can take its local disks"
-            } else {
-                "no node with capacity"
-            };
-            return Ok(Outcome::NotMoved(reason.into()));
-        }
+        Err(reason) => return Ok(Outcome::NotMoved(reason)),
     };
     // 묶음의 나머지는 아직 이 노드에 있지만 대상 노드로 함께 간다고 보고 규칙을 본다.
     let rules = RuleCheck::Group(bundle[1..].iter().map(|v| v.id).collect());
@@ -322,6 +297,50 @@ async fn move_vm(
             Ok(wait_migration(ctx, task.id, wait).await)
         }
         Err(e) => Ok(rejected(e)),
+    }
+}
+
+/// 노드 `node`를 비울 때 묶음(`bundle`, 첫째가 옮길 VM — [`bundle`])을 옮길 노드. 없으면 비우기가 남길 이유다: HVF 노드,
+/// 막은 배치 규칙, 모든 후보가 CPU·NUMA 때문에 받지 못함, 로컬 디스크를 받을 노드 없음, 자리 없음. 비우기 Task와 비우기
+/// 미리 보기(시뮬레이션 `drain`, 계획 81)가 함께 쓴다. `hypervisor`는 비울 노드의 것이다.
+pub(crate) fn target(
+    bundle: &[Vm],
+    inv: &Inventory,
+    all_moves: &[Vec<DiskMove>],
+    scorer: &Scorer,
+    node: Uuid,
+    hypervisor: &str,
+) -> Result<Uuid, String> {
+    // HVF는 이 노드의 hypervisor 이름으로만 알 수 있다(macOS 노드).
+    if hypervisor == HVF {
+        return Err("hvf node".into());
+    }
+    match pick_target(bundle, inv, all_moves, scorer) {
+        Ok(target) => Ok(target),
+        Err(rules) if !rules.is_empty() => Err(format!("placement rule {}", rules.join(", "))),
+        Err(_) => {
+            // 모든 후보가 CPU·NUMA 때문에 받지 못하면 그 까닭이다(리뷰 2 #5 — 메모리를 찾게 하지 않는다).
+            if let Some(reason) = bundle
+                .iter()
+                .find_map(|v| crate::scheduler::blocks_every_move(v, inv, node))
+            {
+                return Err(reason);
+            }
+            // 옮길 디스크가 없었다면(공유 디스크처럼) 받을 노드가 있었으면 풀 때문이다.
+            let stripped: Vec<Vm> = bundle
+                .iter()
+                .zip(all_moves)
+                .map(|(v, m)| without_disks(v, inv, m))
+                .collect();
+            let reason = if all_moves.iter().any(|m| !m.is_empty())
+                && pick_target(&stripped, inv, &vec![Vec::new(); stripped.len()], scorer).is_ok()
+            {
+                "no node can take its local disks"
+            } else {
+                "no node with capacity"
+            };
+            Err(reason.into())
+        }
     }
 }
 
@@ -359,7 +378,7 @@ fn disks_blocked(
 }
 
 /// 옮길 VM과, 노드 `node`에서 도는 그 VM의 hard `affinity` 상대(추이적). 첫째가 `vm`이다.
-fn bundle(vm: &Vm, node: Uuid, inv: &Inventory) -> Vec<Vm> {
+pub(crate) fn bundle(vm: &Vm, node: Uuid, inv: &Inventory) -> Vec<Vm> {
     let mut found = vec![vm.clone()];
     let mut i = 0;
     while i < found.len() {

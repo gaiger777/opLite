@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams } from "react-router";
 
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
+import { HEAT_COLOR, NEUTRAL, TILE_COLOR } from "@/clusterMap/colors";
 import { COALESCE_MS, type ClusterMapData, useClusterMapData } from "@/clusterMap/data";
 import type { Focus } from "@/clusterMap/keys";
 import { mapLabels, railName, speedText } from "@/clusterMap/labels";
@@ -148,6 +149,8 @@ export interface InfraMapProps {
    * 단추 하나, 서랍 없음 — 고른 것은 `onSelect`로 밖에 알린다).
    */
   variant: "home" | "page";
+  /** `page`를 홈의 넓은 서랍 안에 그린다(화면 머리 없이 — 서랍 제목이 대신, 그림은 서랍 높이에 맞춤) */
+  inSheet?: boolean;
   /** 고른 것(밖의 자세히 판과 짝) — 가리키거나 초점이 없을 때 밝힘 */
   selected?: MapSelection;
   /** 누름·Enter(고름), 빈 곳 누름(`null`) */
@@ -168,7 +171,14 @@ export default function InfraMap(props: InfraMapProps) {
   return ready ? <InfraMapBody {...props} /> : <ListPending error={null} />;
 }
 
-function InfraMapBody({ variant, selected, onSelect, focus: focusProp, focusSeq }: InfraMapProps) {
+function InfraMapBody({
+  variant,
+  inSheet = false,
+  selected,
+  onSelect,
+  focus: focusProp,
+  focusSeq,
+}: InfraMapProps) {
   const home = variant === "home";
   const { t } = useTranslation();
   const { user } = usePrincipal();
@@ -677,7 +687,7 @@ function InfraMapBody({ variant, selected, onSelect, focus: focusProp, focusSeq 
     (selected && scene ? keyOfSelection(selected, scene) : null) ?? (home ? focusLit : null);
   return (
     <div className={home ? "flex flex-col gap-3" : "flex flex-col gap-4"}>
-      {!home && (
+      {!home && !inSheet && (
         <PageHeader
           id="cluster-map-title"
           title={t("nav.clusterMap")}
@@ -729,6 +739,7 @@ function InfraMapBody({ variant, selected, onSelect, focus: focusProp, focusSeq 
           {t("clusterMap.net.stale")}
         </p>
       )}
+      {home && <QuickLegend />}
       <Body
         data={data}
         model={model}
@@ -741,7 +752,15 @@ function InfraMapBody({ variant, selected, onSelect, focus: focusProp, focusSeq 
                 selected={selectedKey}
                 onBlank={onSelect ? () => onSelect(null) : undefined}
                 railName={railTag}
-                heightClass={home ? (phone ? "h-64" : "h-[26rem]") : undefined}
+                heightClass={
+                  home
+                    ? phone
+                      ? "h-64"
+                      : "h-[26rem]"
+                    : inSheet
+                      ? "h-[max(18rem,calc(100dvh-15rem))]"
+                      : undefined
+                }
                 panY={home}
                 scene={s}
                 nodes={nodesByKey}
@@ -833,6 +852,47 @@ function InfraMapBody({ variant, selected, onSelect, focus: focusProp, focusSeq 
       )}
       {!home && actions.dialogs}
     </div>
+  );
+}
+
+/**
+ * 홈 맵의 짧은 읽는 법(늘 보임): 블록은 노드·타일은 VM, 블록 윗면 색은 부하, 빗금은 유지보수, 빨간 테두리는 끊긴 노드.
+ * 전체 범례는 그림 밑 "범례·조작 안내"다.
+ */
+function QuickLegend() {
+  const { t } = useTranslation();
+  const k = (key: string) => t(`clusterMap.legend.${key}`);
+  const items: [React.CSSProperties, string][] = [
+    [{ background: NEUTRAL }, t("clusterMap.quick.node")],
+    [{ background: TILE_COLOR.running }, t("clusterMap.quick.vm")],
+    [{ background: HEAT_COLOR.cool }, k("cool")],
+    [{ background: HEAT_COLOR.warm }, k("warm")],
+    [{ background: HEAT_COLOR.hot }, k("hot")],
+    [
+      {
+        background:
+          "repeating-linear-gradient(45deg, var(--foreground) 0 2px, var(--warning) 2px 6px)",
+      },
+      t("dashboard.maintenance"),
+    ],
+    [
+      { background: NEUTRAL, borderColor: "var(--danger)", borderWidth: 2 },
+      t("dashboard.nodeOffline"),
+    ],
+  ];
+  return (
+    <ul
+      aria-label={t("clusterMap.quick.label")}
+      data-map-quick-legend
+      className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
+    >
+      {items.map(([style, label]) => (
+        <li key={label} className="flex items-center gap-1.5">
+          <span aria-hidden className="size-3 rounded-sm border" style={style} />
+          {label}
+        </li>
+      ))}
+    </ul>
   );
 }
 

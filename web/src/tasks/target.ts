@@ -270,7 +270,7 @@ export function alertHref(subject: AlertSubject): string {
     case "node":
       // 링크 경보(계획 75 리뷰 1)는 지도의 그 포트로
       return subject.port
-        ? `/cluster/map?focus=${enc(`port:${subject.name}/${subject.port}`)}`
+        ? `/?map=1&focus=${enc(`port:${subject.name}/${subject.port}`)}`
         : `/nodes/${enc(subject.name)}`;
     case "vm":
       return `/vms/${enc(subject.name)}`;
@@ -298,5 +298,8 @@ export function alertHref(subject: AlertSubject): string {
     // 복구 계획(계획 76): 백업·복구 › DR(재해 복구)의 그 계획(개요 탭이 보호 상태·보고)
     case "recovery_plan":
       return `/dr-plans/${enc(subject.name)}`;
+    // 클러스터 용량 예측(계획 81): 인프라 › 호스트 › 용량 계획
+    case "cluster":
+      return "/capacity-planning";
   }
 }

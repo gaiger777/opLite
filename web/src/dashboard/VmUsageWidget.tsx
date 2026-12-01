@@ -67,7 +67,7 @@ const LIST_SORT: Record<VmSort, string> = {
 function useTrend(vm: VmUsage, range: HomeRange): Trend | undefined {
   const history = useVmTrendHistory(vm.name, range, vm.usage === "ok");
   if (vm.usage !== "ok") return undefined;
-  return range === "1h" ? vmTrend(vm.samples) : history.data;
+  return range === "hour" ? vmTrend(vm.samples) : history.data;
 }
 
 /** 사용 값 셋(차트 + 현재 값). 쓸 수 없으면 까닭 */

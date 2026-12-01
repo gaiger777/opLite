@@ -9,16 +9,16 @@ export const WIDGETS = [
   "vmUsage",
   "alerts",
   "tasks",
-  "map",
   "pools",
   "clusterCharts",
   "favorites",
+  "capacity",
 ] as const;
 export type WidgetId = (typeof WIDGETS)[number];
 
 /**
  * 위젯 자리: `full`은 한 줄 전체, 나머지는 넓은 화면에서 두 열(`main` 왼쪽 넓게, `side` 오른쪽 고정 폭 기둥)로 이어 쌓는다.
- * 노드별 현황도 왼쪽이다 — 오른쪽 기둥(경보·작업·맵)이 요약 숫자 바로 아래, 노드별 현황과 같은 높이에서 시작한다(사용자 피드백:
+ * 노드별 현황도 왼쪽이다 — 오른쪽 기둥(경보·작업)이 요약 숫자 바로 아래, 노드별 현황과 같은 높이에서 시작한다(사용자 피드백:
  * 기둥이 VM별 사용량 줄에서 시작해 노드 카드 옆이 비었다). 좁은 화면·휴대폰은 한 열이다.
  */
 export const PLACE: Record<WidgetId, "full" | "main" | "side"> = {
@@ -28,25 +28,39 @@ export const PLACE: Record<WidgetId, "full" | "main" | "side"> = {
   clusterCharts: "main",
   alerts: "side",
   tasks: "side",
-  map: "side",
   pools: "side",
   favorites: "side",
+  // 용량 여유(계획 81): 왼쪽 열 끝 — 오른쪽 기둥(경보·작업)과 노드 카드 자리는 그대로다
+  capacity: "main",
 };
 
 export const PRESETS = {
   // 즐겨찾기는 지난 홈에 늘 있었다 — 고정한 것을 잃지 않게 기본으로 켠다(시안은 끔).
   // 클러스터 부하 차트(1시간~1년 고르기)도 켠다 — 꺼 두니 사용자가 긴 기간을 볼 곳을 잃었다(사용자 피드백).
-  operator: ["summary", "nodes", "vmUsage", "clusterCharts", "alerts", "tasks", "map", "favorites"],
-  capacity: ["summary", "nodes", "pools", "clusterCharts", "vmUsage", "map"],
+  // 용량 여유(계획 81)는 끝에 — 저장한 배치가 있는 사용자에게 붙는 자리(`parseLayout`)와 같아 기본 배치가 흔들리지 않는다
+  operator: [
+    "summary",
+    "nodes",
+    "vmUsage",
+    "clusterCharts",
+    "alerts",
+    "tasks",
+    "favorites",
+    "capacity",
+  ],
+  // 용량 여유는 여기서도 끝 — 이 프리셋을 저장한 사용자에게 붙는 자리와 같아 "사용자 지정"으로 바뀌어 보이지 않는다(리뷰 1 S6)
+  capacity: ["summary", "nodes", "pools", "clusterCharts", "vmUsage", "capacity"],
   minimal: ["summary", "alerts", "tasks"],
 } as const satisfies Record<string, readonly WidgetId[]>;
 export type PresetName = keyof typeof PRESETS;
 
 /**
  * 저장 판. 판이 오르며 새로 기본이 된 위젯은 그보다 옛 판으로 저장된 배치에서 한 번 켜 준다(사용자가 다시 끄면 새 판으로
- * 저장되므로 그 뒤로는 존중한다). 판 1(표시 없음) → 2: 클러스터 부하 차트.
+ * 저장되므로 그 뒤로는 존중한다). 판 1(표시 없음) → 2: 클러스터 부하 차트. 판 3: 오른쪽 맵 축소판(`map`)을 뺐다 —
+ * 맵은 노드별 현황의 "맵" 보기와 큰 맵 서랍 하나다(사용자 피드백 — 겹침). 옛 배치의 `map`은 모르는 위젯이라 버린다.
+ * 용량 여유(`capacity`, 계획 81)는 판을 올리지 않는다 — 저장 뒤에 생긴 위젯이라 `parseLayout`이 끝에 켜진 채 붙인다.
  */
-export const LAYOUT_VERSION = 2;
+export const LAYOUT_VERSION = 3;
 const NEWLY_DEFAULT: Record<number, readonly WidgetId[]> = { 2: ["clusterCharts"] };
 
 export interface HomeLayout {

@@ -375,6 +375,88 @@ pub enum AlertCondition {
     /// 뒤 [`NODE_JOINED_WINDOW_MS`] 동안 참이라 한 번 울리고 그 뒤 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한
     /// 노드는 라벨이 없어 울리지 않는다). 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게 한다.
     NodeJoined,
+    /// HA 대비 판정(N+1, 계획 81 §3.7)이 모자람: 이 노드가 죽으면 켜지 못하는 HA VM이 있음(`level: insufficient`, 기본), 또는
+    /// 그에 더해 넘침·규칙 위반이 있음(`degraded`). 리더가 미리 고를 때마다(HA 관리자의 마지막 결과) 평가한다(대상 노드 —
+    /// "이 노드가 죽으면"). 리더가 복구 중이거나 결과가 낡았으면 그대로 둔다.
+    HaCapacityInsufficient {
+        #[serde(default)]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        level: HaAlertLevel,
+    },
+    /// 용량 예측(계획 81 §3.7)이 `days`일 안에 가득 참(80 % 구간의 이른 끝)이거나 이미 가득 참. 리더가 1시간마다 받은 예측
+    /// (기본 창 28일)으로 평가한다(대상 클러스터·노드·풀). `resources`가 비면 실제 셋(`cpu`·`memory`·`pool_used`) — 할당·
+    /// 프로비전은 넘쳐도 실패가 아니다. `low_confidence`·`insufficient_data`는 울리지 않는다. `nodes`가 있으면 그 노드의
+    /// 예측만 본다(클러스터·풀은 보지 않음).
+    CapacityRunway {
+        #[serde(default = "default_runway_days")]
+        #[cfg_attr(feature = "openapi", schema(default = 30, minimum = 1, maximum = 365))]
+        days: u16,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        resources: Vec<RunwayResource>,
+    },
+}
+
+/// `ha_capacity_insufficient`가 울리는 판정
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum HaAlertLevel {
+    /// 켜지 못하는 HA VM이 있을 때만
+    #[default]
+    Insufficient,
+    /// 넘침(`overcommitted`·`oom_risk`)·`ha_may_violate` 위반에도
+    Degraded,
+}
+
+impl HaAlertLevel {
+    /// 노드 하나의 판정 `level`이 이 문턱에 드는지
+    pub fn holds(self, level: crate::simulate::ReadinessLevel) -> bool {
+        use crate::simulate::ReadinessLevel;
+        match self {
+            Self::Insufficient => level == ReadinessLevel::Insufficient,
+            Self::Degraded => level != ReadinessLevel::Ok,
+        }
+    }
+}
+
+/// `capacity_runway`가 보는 자원
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RunwayResource {
+    /// 실제 CPU(클러스터·노드)
+    Cpu,
+    /// 실제 메모리(클러스터·노드)
+    Memory,
+    /// 할당 vCPU(클러스터·노드)
+    VcpusAlloc,
+    /// 할당 메모리(클러스터·노드)
+    MemoryAlloc,
+    /// 풀 실제 사용
+    PoolUsed,
+    /// 풀 프로비전(씬)
+    PoolProvisioned,
+}
+
+impl RunwayResource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Memory => "memory",
+            Self::VcpusAlloc => "vcpus_alloc",
+            Self::MemoryAlloc => "memory_alloc",
+            Self::PoolUsed => "pool_used",
+            Self::PoolProvisioned => "pool_provisioned",
+        }
+    }
+
+    /// `resources`가 비었을 때 보는 것(실제 셋)
+    pub const DEFAULTS: [Self; 3] = [Self::Cpu, Self::Memory, Self::PoolUsed];
+}
+
+fn default_runway_days() -> u16 {
+    30
 }
 
 fn default_expiring_days() -> u16 {
@@ -426,6 +508,8 @@ impl AlertCondition {
             Self::DrRunFailed { .. } => "dr_run_failed",
             Self::DrSourceReturned { .. } => "dr_source_returned",
             Self::NodeJoined => "node_joined",
+            Self::HaCapacityInsufficient { .. } => "ha_capacity_insufficient",
+            Self::CapacityRunway { .. } => "capacity_runway",
         }
     }
 
@@ -500,6 +584,14 @@ impl AlertCondition {
         matches!(self, Self::NodeJoined)
     }
 
+    /// 계획 81 조건(기능 `capacity-forecast`)인지
+    pub fn is_capacity(&self) -> bool {
+        matches!(
+            self,
+            Self::HaCapacityInsufficient { .. } | Self::CapacityRunway { .. }
+        )
+    }
+
     /// DR 조건의 계획 거르기. 다른 조건은 `None`
     pub fn plans(&self) -> Option<&[String]> {
         match self {
@@ -524,7 +616,8 @@ impl AlertCondition {
                 || c.is_backup_store()
                 || c.is_backup_suspicion()
                 || c.is_link()
-                || c.is_dr() =>
+                || c.is_dr()
+                || c.is_capacity() =>
             {
                 Evaluator::Leader
             }
@@ -543,7 +636,10 @@ impl AlertCondition {
             | Self::SdnPhysnetNotReady
             | Self::NodeLinkDown { .. }
             | Self::BondDegraded
-            | Self::NodeJoined => SubjectKind::Node,
+            | Self::NodeJoined
+            | Self::HaCapacityInsufficient { .. } => SubjectKind::Node,
+            // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
+            Self::CapacityRunway { .. } => SubjectKind::Cluster,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
             Self::SdnGatewayUnavailable | Self::SdnGatewayFailover => SubjectKind::Router,
             Self::SdnLbMemberDown => SubjectKind::LoadBalancer,
@@ -693,7 +789,10 @@ impl AlertRuleSpec {
                     return Err(AlertRuleError::Op(op.clone()));
                 }
             }
-            AlertCondition::CertificateExpiring { days } if !(1..=365).contains(days) => {
+            AlertCondition::CertificateExpiring { days }
+            | AlertCondition::CapacityRunway { days, .. }
+                if !(1..=365).contains(days) =>
+            {
                 return Err(AlertRuleError::Range("days", "use 1-365"));
             }
             AlertCondition::CertificateRenewFailed { failures }
@@ -789,6 +888,8 @@ pub enum SubjectKind {
     ApplySet,
     /// DR 복구 계획(계획 76)
     RecoveryPlan,
+    /// 클러스터 전체(계획 81 `capacity_runway`의 클러스터 예측)
+    Cluster,
 }
 
 impl SubjectKind {
@@ -807,6 +908,7 @@ impl SubjectKind {
             Self::Certificate => "certificate",
             Self::ApplySet => "apply_set",
             Self::RecoveryPlan => "recovery_plan",
+            Self::Cluster => "cluster",
         }
     }
 }
@@ -1647,6 +1749,10 @@ pub fn dr_default_rules(targets: &[String]) -> Vec<(&'static str, AlertRuleSpec)
 /// 같은 VM 두 벌(`dr_source_returned`)·의심 백업·노드 꺼짐·SDN 정족수·업링크 끊김은 critical, 합류는 info가 아니라
 /// warning(모르는 합류는 보안 일), 나머지는 warning이다. 설계 목록에 DR 실행 실패(`dr_run_failed`)를 더했다 — DR 계획
 /// 경고(셋 가운데 빠진 것)가 새 클러스터에서 늘 나지 않게.
+///
+/// 용량 조건 둘(계획 81 — [`AlertCondition::is_capacity`])은 모든 노드가 `capacity-forecast`를 알 때만 깔고 따로 표지를
+/// 둔다(`status.alerts.capacity_defaults_installed` — 이미 깔린 클러스터에도 한 번 더한다). HA 대비는 비우기·재시작 중
+/// 잠깐 모자란 것으로 울리지 않게 5분, 용량 예측은 하루 값이라 하루마다 다시 알린다.
 pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
     let rule = |condition, severity, for_secs| AlertRuleSpec {
         enabled: true,
@@ -1747,6 +1853,30 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
                 ..rule(AlertCondition::NodeJoined, Severity::Warning, 0)
             },
         ),
+        (
+            "default-ha-capacity-insufficient",
+            rule(
+                AlertCondition::HaCapacityInsufficient {
+                    level: HaAlertLevel::Insufficient,
+                },
+                Severity::Warning,
+                300,
+            ),
+        ),
+        (
+            "default-capacity-runway",
+            AlertRuleSpec {
+                repeat_secs: 86_400,
+                ..rule(
+                    AlertCondition::CapacityRunway {
+                        days: default_runway_days(),
+                        resources: Vec::new(),
+                    },
+                    Severity::Warning,
+                    0,
+                )
+            },
+        ),
     ]
 }
 
@@ -1769,12 +1899,16 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 13);
+        assert_eq!(rules.len(), 15);
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;
         assert_eq!(sev("default-dr-source-returned"), Severity::Critical);
         assert_eq!(sev("default-backup-suspicious"), Severity::Critical);
         assert_eq!(sev("default-node-joined"), Severity::Warning);
-        let joined = &rules.last().unwrap().1;
+        let joined = &rules
+            .iter()
+            .find(|(n, _)| *n == "default-node-joined")
+            .unwrap()
+            .1;
         assert_eq!(joined.condition.evaluator(), Evaluator::Leader);
         assert_eq!(joined.condition.subject_kind(), SubjectKind::Node);
         assert!(!joined.condition.is_event() && joined.condition.is_alert_safety());
@@ -2236,6 +2370,75 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// 계획 81: 용량 조건 둘. 리더가 평가하고 기본값이 채워지며(`level: insufficient`, `days: 30`), 노드로 거를 수 있지만 VM은
+    /// 아니다. `days`는 1~365, 판정 문턱은 `insufficient`면 못 켬만, `degraded`면 넘침도.
+    #[test]
+    fn capacity_conditions() {
+        use crate::simulate::ReadinessLevel;
+        let cases = [
+            (
+                json!({ "kind": "ha_capacity_insufficient" }),
+                json!({ "kind": "ha_capacity_insufficient", "level": "insufficient" }),
+                AlertCondition::HaCapacityInsufficient {
+                    level: HaAlertLevel::Insufficient,
+                },
+                SubjectKind::Node,
+            ),
+            (
+                json!({ "kind": "capacity_runway" }),
+                json!({ "kind": "capacity_runway", "days": 30 }),
+                AlertCondition::CapacityRunway {
+                    days: 30,
+                    resources: vec![],
+                },
+                SubjectKind::Cluster,
+            ),
+            (
+                json!({ "kind": "capacity_runway", "days": 7, "resources": ["pool_provisioned", "vcpus_alloc"] }),
+                json!({ "kind": "capacity_runway", "days": 7, "resources": ["pool_provisioned", "vcpus_alloc"] }),
+                AlertCondition::CapacityRunway {
+                    days: 7,
+                    resources: vec![RunwayResource::PoolProvisioned, RunwayResource::VcpusAlloc],
+                },
+                SubjectKind::Cluster,
+            ),
+        ];
+        for (given, stored, c, subject) in cases {
+            assert_eq!(serde_json::from_value::<AlertCondition>(given).unwrap(), c);
+            assert_eq!(serde_json::to_value(&c).unwrap(), stored);
+            assert_eq!(c.evaluator(), Evaluator::Leader);
+            assert_eq!(c.subject_kind(), subject);
+            assert!(c.is_capacity() && !c.is_event() && !c.is_alert_safety() && !c.is_dr());
+            let mut r = rule(c.clone());
+            r.nodes = vec!["n1".into()];
+            assert_eq!(r.validate(), Ok(()));
+            r.vms = vec!["web".into()];
+            assert_eq!(r.validate(), Err(AlertRuleError::VmsFilter(c.kind())));
+        }
+        for days in [0, 366] {
+            let r = rule(AlertCondition::CapacityRunway {
+                days,
+                resources: vec![],
+            });
+            assert_eq!(
+                r.validate(),
+                Err(AlertRuleError::Range("days", "use 1-365"))
+            );
+        }
+        assert!(
+            serde_json::from_value::<AlertCondition>(
+                json!({ "kind": "capacity_runway", "resources": ["disk"] })
+            )
+            .is_err()
+        );
+        let (ins, deg) = (HaAlertLevel::Insufficient, HaAlertLevel::Degraded);
+        assert!(!ins.holds(ReadinessLevel::Ok) && !ins.holds(ReadinessLevel::Degraded));
+        assert!(ins.holds(ReadinessLevel::Insufficient));
+        assert!(!deg.holds(ReadinessLevel::Ok) && deg.holds(ReadinessLevel::Degraded));
+        assert!(deg.holds(ReadinessLevel::Insufficient));
+        assert_eq!(SubjectKind::Cluster.as_str(), "cluster");
     }
 
     /// 계획 76: DR 조건 둘. 리더가 계획 상태·실행으로 평가하고(대상 복구 계획), `plans`로 거른다. 실행 실패는 이벤트다.

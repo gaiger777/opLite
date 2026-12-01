@@ -93,6 +93,8 @@ pub struct AppState {
     pub ovn: Option<crate::ovn_sync::OvnSyncConfig>,
     /// 클러스터 지표 모으기(`GET /metrics/cluster`)의 10초 캐시. 조건마다 모으기는 한 번만 돈다.
     pub(crate) digest_cache: std::sync::Mutex<crate::metrics_history::DigestCache>,
+    /// 용량 예측(`GET /forecast`, 계획 81)의 15분 캐시. 조건마다 계산은 한 번만 돈다.
+    pub(crate) forecast_cache: std::sync::Mutex<crate::forecast::ForecastCache>,
     /// Prometheus 끝점(`GET /metrics`)의 5초 캐시
     pub(crate) prometheus_cache: crate::prometheus::PrometheusCache,
     /// 이 노드의 파일 복원 세션(계획 69 — 세션 Task·API·노드 사이 RPC가 함께 쓴다). 기본은 세션을 돌리지 않는 노드다.
@@ -107,6 +109,8 @@ pub struct AppState {
     pub acme: crate::acme::AcmeNodeConfig,
     /// 운영자 대시보드 두 읽기(`/topology/physical`·`/capacity`, 계획 75)의 마지막 결과
     pub(crate) dashboard: crate::dashboard::DashboardCache,
+    /// 이 API 노드에서 동시에 도는 `POST /simulate`의 자리(계획 81)
+    pub(crate) simulations: Arc<tokio::sync::Semaphore>,
     /// 이 노드의 조각 업로드(계획 77-8 — 쓰는 중인 업로드와 버려진 업로드 정리)
     pub(crate) uploads: crate::uploads::Uploads,
 }
@@ -153,6 +157,7 @@ impl AppState {
             ceph_status: Default::default(),
             ovn: None,
             digest_cache: Default::default(),
+            forecast_cache: Default::default(),
             prometheus_cache: Default::default(),
             file_restore: Arc::default(),
             vmware: Default::default(),
@@ -160,6 +165,9 @@ impl AppState {
             plans: Default::default(),
             acme: Default::default(),
             dashboard: Default::default(),
+            simulations: Arc::new(tokio::sync::Semaphore::new(
+                crate::simulate_api::CONCURRENCY,
+            )),
             uploads: Default::default(),
         }
     }

@@ -27,12 +27,12 @@ use std::time::{Duration, Instant};
 
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
-use orbivisor_types::node::{ALERT_SAFETY, FEATURES, OVN_CA};
+use orbivisor_types::node::{ALERT_SAFETY, CAPACITY_FORECAST, FEATURES, FOLDER_WORKSPACES, OVN_CA};
 use serde_json::Value;
 
 /// 섞인 판 단언이 있는 기능. 앞 판에 없던 기능(새 기능)이 여기 없으면 시험이 실패한다 — 새 기능을 더하는 계획은 그 기능이 섞인
 /// 판에서 막히는지 보는 단언을 아래 `mixed_checks`에 더하고 이 목록에 적는다(리뷰 2 I6).
-const MIXED_CHECKED: &[&str] = &[ALERT_SAFETY, OVN_CA];
+const MIXED_CHECKED: &[&str] = &[ALERT_SAFETY, OVN_CA, CAPACITY_FORECAST, FOLDER_WORKSPACES];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
 const SLOW: Duration = Duration::from_secs(60);
@@ -315,6 +315,8 @@ async fn rolling_upgrade_from_the_previous_build() {
     );
     let alert_safety_is_new = new.contains(&ALERT_SAFETY);
     let ovn_ca_is_new = new.contains(&OVN_CA);
+    let forecast_is_new = new.contains(&CAPACITY_FORECAST);
+    let workspaces_is_new = new.contains(&FOLDER_WORKSPACES);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -382,6 +384,25 @@ async fn rolling_upgrade_from_the_previous_build() {
             tokio::time::sleep(Duration::from_secs(11)).await;
             let view = nodes[i].ctl_json(&["cluster", "status"]).await;
             assert!(view.get("ovn_ca_fingerprint").is_none(), "{step}: {view}");
+        }
+        if i + 1 < nodes.len() && forecast_is_new {
+            // 섞인 판: 옛 노드가 할당 기록을 남기지 않으므로 새 노드도 용량 예측을 409 `cluster_upgrading`으로 거절한다(계획 81).
+            let err = nodes[i].ctl(&["forecast"]).await.unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && workspaces_is_new {
+            // 섞인 판: 옛 노드는 폴더 종류 `workspace`를 풀지 못하므로 새 노드가 공간 만들기를 거절한다(계획 83).
+            let err = nodes[i]
+                .ctl(&["folder", "create", "/ws-mixed", "--kind", "workspace"])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
         }
     }
 
@@ -460,6 +481,12 @@ async fn rolling_upgrade_from_the_previous_build() {
     assert_eq!(b2["status"]["lock"]["source"], "policy", "{b2}");
     let err = nodes[0].ctl(&["backup", "delete", "b2"]).await.unwrap_err();
     assert!(err.to_string().ends_with("(backup_locked)"), "{err}");
+    // 용량 예측(계획 81)과 공간(계획 83)이 된다.
+    nodes[1].ctl(&["forecast"]).await.unwrap();
+    nodes[2]
+        .ctl(&["folder", "create", "/ws", "--kind", "workspace"])
+        .await
+        .unwrap();
     check_reads_and_writes(&nodes, "new", &kept, &token).await;
 
     downgrade(&mut nodes, &old, &token).await;

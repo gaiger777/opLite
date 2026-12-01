@@ -278,6 +278,12 @@ pub enum MetricField {
     /// 풀 사용량·전체(MiB). `PoolState`의 바이트를 MiB로 줄여 둔다(f32 칸에 맞게).
     PoolUsed,
     PoolTotal,
+    /// 노드·VM 할당 vCPU(계획 81: 노드는 자리 잡은 VM의 합, VM은 이 노드에서 도는 동안 그 VM). 기록 때 Raft에서 센다.
+    VcpusAlloc,
+    /// 노드·VM 할당 메모리(MiB, 핫플러그로 늘린 몫 포함 — `hotplug::allocated_memory_mib`)
+    MemAlloc,
+    /// 풀 프로비전(MiB): 그 풀 볼륨 `size_bytes`의 합(로컬 풀은 이 노드의 볼륨만)
+    PoolProv,
 }
 
 impl MetricField {
@@ -297,6 +303,9 @@ impl MetricField {
             Self::DiskWriteIops => "disk_write_iops",
             Self::PoolUsed => "pool_used",
             Self::PoolTotal => "pool_total",
+            Self::VcpusAlloc => "vcpus_alloc",
+            Self::MemAlloc => "mem_alloc",
+            Self::PoolProv => "pool_prov",
         }
     }
 }
@@ -332,8 +341,15 @@ pub const VM_FIELDS: [MetricField; 8] = [
     MetricField::NetTx,
 ];
 
+/// 노드·VM 할당 기록의 칸(계획 81, 이 순서가 [`alloc_values`]의 순서다). 노드·VM 기록 파일과 따로 둔다 — 앞 판(계획 80)이
+/// 모르는 칸 id가 든 파일을 깨진 것으로 보지 않게 기존 파일의 칸 목록은 그대로다.
+pub const ALLOC_FIELDS: [MetricField; 2] = [MetricField::VcpusAlloc, MetricField::MemAlloc];
+
 /// 풀 기록의 칸(이 순서가 [`pool_values`]의 순서다)
 pub const POOL_FIELDS: [MetricField; 2] = [MetricField::PoolUsed, MetricField::PoolTotal];
+
+/// 풀 프로비전 기록의 칸(계획 81 — [`ALLOC_FIELDS`]처럼 풀 기록 파일과 따로 둔다)
+pub const PROV_FIELDS: [MetricField; 1] = [MetricField::PoolProv];
 
 const MIB: f64 = 1024.0 * 1024.0;
 
@@ -425,6 +441,19 @@ pub fn pool_values(total_bytes: u64, available_bytes: u64) -> [Option<f32>; 2] {
         Some((used as f64 / MIB) as f32),
         Some((total_bytes as f64 / MIB) as f32),
     ]
+}
+
+/// 풀의 [`PROV_FIELDS`] 순서 값(MiB): 볼륨 크기 합
+pub fn prov_values(provisioned_bytes: u64) -> [Option<f32>; 1] {
+    [Some((provisioned_bytes as f64 / MIB) as f32)]
+}
+
+/// [`ALLOC_FIELDS`] 순서 값: 할당 vCPU와 할당 메모리(MiB). 모르면(Raft를 읽지 못함) 둘 다 `None`이다.
+pub fn alloc_values(alloc: Option<(u32, u64)>) -> [Option<f32>; 2] {
+    match alloc {
+        Some((vcpus, mem_mib)) => [Some(vcpus as f32), Some(mem_mib as f32)],
+        None => [None, None],
+    }
 }
 
 /// 기록 층. 칸 `b = floor(t / step)`(유닉스 기준)라서 모든 노드의 칸 경계가 같다.
@@ -569,6 +598,9 @@ pub enum HistoryScope {
     Pool { id: Uuid },
     /// 클러스터 모으기: 노드 열의 AVG와 범위 평균 CPU 상위 VM `top`개
     Digest { top: u8 },
+    /// 용량 예측(계획 81)의 VM 수요: 이 노드가 주인인 VM 기록을 `Hour6` 칸끼리 더한 열(`forecast::DEMAND_*`)과 이
+    /// 노드의 호스트 몫(`host_mem_mib`). 기능 `capacity-forecast`를 알리는 노드에만 묻는다.
+    Demand,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -681,6 +713,10 @@ pub struct HistoryReply {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub top: Vec<TopVm>,
+    /// `Demand`의 호스트 몫(MiB): 지금 노드 사용 메모리 − 이 노드 VM RSS 합(0 이상). 모르면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub host_mem_mib: Option<f32>,
 }
 
 /// 클러스터 모으기의 노드 줄은 이만큼까지다(넘으면 범위 평균 CPU 상위).
@@ -894,6 +930,9 @@ mod tests {
         }
         assert_eq!(MetricField::DiskReadIops.as_str(), "disk_read_iops");
         assert_eq!(MetricField::PoolUsed.as_str(), "pool_used");
+        assert_eq!(MetricField::VcpusAlloc.as_str(), "vcpus_alloc");
+        assert_eq!(MetricField::MemAlloc.as_str(), "mem_alloc");
+        assert_eq!(MetricField::PoolProv.as_str(), "pool_prov");
     }
 
     /// 계획 75: 인터페이스 표본이 없으면 옛 노드 점 JSON 그대로, 있으면 그대로 오가고 기록 칸에는 들지 않는다.
@@ -981,6 +1020,12 @@ mod tests {
             [Some(6.0 * 1024.0), Some(10.0 * 1024.0)]
         );
         assert_eq!(pool_values(1, 5), [Some(0.0), Some(1.0 / 1048576.0)]);
+        assert_eq!(prov_values(12 * gib), [Some(12.0 * 1024.0)]);
+        assert_eq!(alloc_values(Some((6, 8192))), [Some(6.0), Some(8192.0)]);
+        assert_eq!(alloc_values(None), [None, None]);
+        // 점이 채우는 칸은 계획 80 그대로다(할당은 따로 둔 파일, 계획 81 리뷰 1).
+        assert_eq!(n.values().len(), NODE_FIELDS.len());
+        assert_eq!(v.values().len(), VM_FIELDS.len());
     }
 
     /// 기록 파일에서 되살린 값은 같은 점이 된다(MiB는 반올림, 모르는 값은 `None`).
@@ -1119,6 +1164,7 @@ mod tests {
             pct: BTreeMap::new(),
             covered_from: None,
             top: vec![],
+            host_mem_mib: None,
         };
         let json = serde_json::to_value(&reply).unwrap();
         assert_eq!(

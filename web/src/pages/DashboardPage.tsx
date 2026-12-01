@@ -10,6 +10,7 @@ import type { Task } from "@/api/types";
 import { useList } from "@/api/live";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
+import { RangePicker } from "@/charts/RangePicker";
 import { useIsPhone } from "@/components/data-table/DataTable";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ActiveAlertsWidget } from "@/dashboard/ActiveAlertsWidget";
 import { CapacityWidget } from "@/dashboard/CapacityWidget";
 import { ClusterChartsWidget } from "@/dashboard/ClusterChartsWidget";
@@ -36,7 +36,7 @@ import {
 } from "@/dashboard/layout";
 import { NodeStripWidget } from "@/dashboard/NodeStripWidget";
 import { PoolUsageWidget } from "@/dashboard/PoolUsageWidget";
-import { HOME_RANGES, type HomeRange } from "@/dashboard/usage";
+import { homeRangeOf, type HomeRange } from "@/dashboard/usage";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { isUpgrading, useCapacity } from "@/physical/api";
@@ -44,7 +44,7 @@ import { GUIDE_KEY, SETUP_ICONS, useSetupSteps } from "@/settings/SetupGuide";
 import { SubscriptionBanner } from "@/settings/SubscriptionBanner";
 import { newestFirst, TaskTable } from "@/tasks/TasksPage";
 
-// 노드별 현황·VM별 사용량·맵 축소판·화면 구성 서랍은 늦게 읽는 조각이다(첫 화면 묶음 예산). 운영자 대시보드 문구도 함께 받는다.
+// 노드별 현황·VM별 사용량·화면 구성 서랍은 늦게 읽는 조각이다(첫 화면 묶음 예산). 운영자 대시보드 문구도 함께 받는다.
 const loadWidgets = () =>
   Promise.all([
     import("@/dashboard/HomeWidgets"),
@@ -52,12 +52,31 @@ const loadWidgets = () =>
   ]).then(([m]) => m);
 const NodesOverview = lazy(() => loadWidgets().then((m) => ({ default: m.NodesOverview })));
 const VmUsageWidget = lazy(() => loadWidgets().then((m) => ({ default: m.VmUsageWidget })));
-const MapCard = lazy(() => loadWidgets().then((m) => ({ default: m.MapCard })));
 const CustomizeDrawer = lazy(() => loadWidgets().then((m) => ({ default: m.CustomizeDrawer })));
 const LinkAlertsCard = lazy(() => loadWidgets().then((m) => ({ default: m.LinkAlertsCard })));
+// 용량 문구(`capacityPlan.*`)는 용량 여유 위젯을 실제로 그릴 때만 받는다
+const ForecastWidget = lazy(() =>
+  Promise.all([
+    loadWidgets(),
+    import("@/capacity/strings").then((s) => s.loadCapacityStrings()),
+  ]).then(([m]) => ({ default: m.ForecastWidget })),
+);
+// 큰 인프라 맵 서랍(`?map=1`) — 지도 문구와 끌기 틀 문구도 함께 받는다(옛 `/cluster/map` 화면과 같은 조각)
+const MapDrawer = lazy(() =>
+  Promise.all([
+    import("@/clusterMap/MapDrawer"),
+    import("@/clusterMap/strings").then((s) => s.loadMapStrings()),
+    import("@/dnd/strings").then((s) => s.loadDndStrings()),
+  ]).then(([m]) => ({ default: m.MapDrawer })),
+);
 
 /** 클러스터를 읽어야 보이는 위젯(노드·용량·클러스터 지표). 폴더 사용자는 VM·경보·작업·즐겨찾기만. */
-const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set(["nodes", "map", "pools", "clusterCharts"]);
+const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set([
+  "nodes",
+  "pools",
+  "clusterCharts",
+  "capacity",
+]);
 
 /** 홈 카드의 작업 차례: 진행 중 → 실패 → 나머지, 그 안에서 최근 것부터(설계 §3 — 실패·진행 먼저) */
 export function recentTasks(tasks: readonly Task[], count: number): Task[] {
@@ -168,11 +187,10 @@ function SetupArea() {
   return first ? <FirstSteps footer={<SetupNudge inline />} /> : <SetupNudge />;
 }
 
-/** 홈 기간(사용자별로 기억) */
+/** 홈 기간(사용자별로 기억). 옛 값(6h·24h 등)은 가까운 새 값으로 읽는다. */
 function useHomeRange(user: string): [HomeRange, (r: HomeRange) => void] {
-  const saved = readUserPref(user, "home.range");
-  const [range, setRange] = useState<HomeRange>(
-    HOME_RANGES.includes(saved as HomeRange) ? (saved as HomeRange) : "1h",
+  const [range, setRange] = useState<HomeRange>(() =>
+    homeRangeOf(readUserPref(user, "home.range")),
   );
   return [
     range,
@@ -220,6 +238,16 @@ function Dashboard() {
   const [range, setRange] = useHomeRange(user);
   const [params, setParams] = useSearchParams();
   const editing = params.has("edit");
+  const mapOpen = params.has("map");
+  const closeMap = () =>
+    setParams(
+      (p) => {
+        p.delete("map");
+        p.delete("focus");
+        return p;
+      },
+      { replace: true },
+    );
   const setEditing = (on: boolean) =>
     setParams(
       (p) => {
@@ -247,7 +275,7 @@ function Dashboard() {
             <p className="text-sm text-muted-foreground">{t("dashboard.boardAfterUpgrade")}</p>
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               <CapacityWidget />
-              <NodeStripWidget />
+              <NodeStripWidget range={range} />
             </div>
           </div>
         ) : (
@@ -265,14 +293,14 @@ function Dashboard() {
         );
       case "tasks":
         return <RecentTasksWidget />;
-      case "map":
-        return <MapCard />;
       case "pools":
-        return <PoolUsageWidget />;
+        return <PoolUsageWidget range={range} />;
       case "clusterCharts":
-        return <ClusterChartsWidget />;
+        return <ClusterChartsWidget range={range} />;
       case "favorites":
         return <FavoritesWidget />;
+      case "capacity":
+        return <ForecastWidget />;
     }
   };
   const box = (id: WidgetId) => (
@@ -358,21 +386,7 @@ function Dashboard() {
         description={summary || undefined}
         actions={
           <>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={0}
-              value={range}
-              onValueChange={(v) => v && setRange(v as HomeRange)}
-              aria-label={t("home.rangeLabel")}
-            >
-              {HOME_RANGES.map((r) => (
-                <ToggleGroupItem key={r} value={r} className="px-2.5 text-xs">
-                  {t(`home.range.${r}`)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
+            <RangePicker value={range} onChange={setRange} />
             <Button
               variant="outline"
               size="sm"
@@ -408,6 +422,11 @@ function Dashboard() {
       )}
       {!clusterRead && (
         <p className="text-sm text-muted-foreground">{t("dashboard.clusterHidden")}</p>
+      )}
+      {mapOpen && (
+        <Suspense fallback={null}>
+          <MapDrawer onClose={closeMap} />
+        </Suspense>
       )}
       {editing && (
         <Suspense fallback={null}>

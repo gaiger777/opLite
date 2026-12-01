@@ -4,7 +4,19 @@
 # - 앞 판이 풀지 못한다 → data_format.rs의 DATA_FORMAT을 하나 올리고 그 번호로 새 지문
 1 8ee7d807a09f61c7b537d0f3c55e0b55730d24d81a9e64ac67876a7a1ad03f07
 1 d6d06e10d05d59bb92763962acc2b06d201f8695e24614e8aca7f26d5e6fa19a
+# 계획 81-3: GET /forecast 응답 자료형·HistoryReply.host_mem_mib(응답만, 저장 자료형 변경 없음 — 같은 번호).
+# 지표 기록의 할당·프로비전 칸(id 15~17)은 앞 판이 보지 않는 따로 둔 파일(metrics/alloc/…)에만 든다(리뷰 1) — 같은 번호
+1 887d51f8e2e7935a4e4d4c4e954172305e6e831d5524f352378d41502ff72b8a
+# 계획 81-6: 경보 조건 ha_capacity_insufficient·capacity_runway, 대상 종류 cluster, 설정 status.alerts.capacity_defaults_installed
+# (기능 상수 capacity-forecast로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
+1 2aabad6def068b898295607dcab6566d0632a1ff1b10fab432598bf822cd1ed9
+# 계획 81 리뷰 1: 응답 자료형만 — 예측 상태 no_baseline, 시뮬레이션·HA 대비의 hidden_vms(저장 자료형 변경 없음 — 같은 번호)
+1 787b88f88b9943670a4bacd11a85b0e078286e8743036bc3757ea9601b120475
+# 계획 81 리뷰 2: 응답 자료형만 — PlacementStatus.hidden_recommendations(저장 자료형 변경 없음 — 같은 번호)
+1 1ddac69c9e76c727ae880e0c88a944c5b9a90c94d73f33a897dff4957006b9fb
 # 계획 83-1: 폴더 종류 `workspace`·`FolderPatch.kind` — 기능 상수 `folder-workspaces` 뒤라 섞인 판에서 쓰이지 않는다(공간을 만든 뒤 앞 판으로 되돌리기는 지원하지 않음, 계획 62 `folders`와 같은 규칙) → 같은 번호
 1 7c7be42c1a601856507fa22c185f2e45e6364526f5e28082ec39a95363af624e
 # 계획 83-2·83-3: API 응답·질의 스키마만(폴더 개수·내용·찾기·주체 찾기, 옮기기·grant 미리 보기, 권한 근거) — 저장 자료형 변경 없음 → 같은 번호
 1 e164c2e9c5c57aec916d3dd527de9ace8d7bd9390dc273f681ed21f67a1748a1
+# 계획 81·83 합치기: 두 쪽 저장 자료형 변경(용량 경보 조건·폴더 종류 workspace)을 함께 — 각 기능 상수로 막혀 섞인 판에서 쓰이지 않는다 → 같은 번호
+1 d054bbb01099e052cd01a734dc0868dd0cfe0bd64ee72f1e8a47ef05578f8137

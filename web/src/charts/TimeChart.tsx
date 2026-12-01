@@ -14,6 +14,10 @@ export interface ChartLine {
   values: (number | null)[];
   max?: (number | null)[];
   min?: (number | null)[];
+  /** 시리즈 색 대신 상태 색(용량 예측의 주의·가득 기준선 — 계획 81) */
+  tone?: "warning" | "danger";
+  /** 점선(캔버스 `setLineDash`, 예: `[6, 4]`) */
+  dash?: number[];
 }
 
 export interface TimeChartProps {
@@ -46,9 +50,15 @@ function options(
   const bands: uPlot.Band[] = [];
   const mains: number[] = [];
   for (const line of lines) {
-    const color = colors.series[line.color % colors.series.length]!;
+    const color = line.tone ? colors[line.tone] : colors.series[line.color % colors.series.length]!;
     mains.push(series.length);
-    series.push({ label: line.label, stroke: color, width: 1.5, points: { show: false } });
+    series.push({
+      label: line.label,
+      stroke: color,
+      width: 1.5,
+      points: { show: false },
+      ...(line.dash && { dash: line.dash }),
+    });
     if (line.max && line.min) {
       const edge = { stroke: withAlpha(color, 0.25), width: 1, points: { show: false } };
       series.push({ label: `${line.label} max`, ...edge }, { label: `${line.label} min`, ...edge });
@@ -187,7 +197,9 @@ export default function TimeChart({ times, lines, unit, height }: TimeChartProps
   const colors = useChartColors();
   const data = useMemo(() => toData(times, lines), [times, lines]);
   // 선의 구성이 바뀔 때만 차트를 새로 만든다. 값만 바뀌면 `setData`다.
-  const shape = lines.map((l) => `${l.label}:${l.color}:${l.max && l.min ? 1 : 0}`).join("|");
+  const shape = lines
+    .map((l) => `${l.label}:${l.color}:${l.tone}:${l.dash}:${l.max && l.min ? 1 : 0}`)
+    .join("|");
   const latest = useRef({ data, lines });
 
   // 새 값은 그리던 차트에 넣는다. 아래에서 차트를 새로 만들 때도 이 값을 쓴다(이 효과가 먼저 돈다).

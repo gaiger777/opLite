@@ -377,7 +377,9 @@ it("opens the full-size infrastructure map, which has no menu item (78 review 1)
   const { router } = shell();
   const { user } = await search("map", "Infrastructure map (full size)");
   await user.click(screen.getByRole("option", { name: "Infrastructure map (full size)" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/cluster/map"));
+  // 큰 맵은 홈의 넓은 서랍이다(`?map=1`)
+  await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+  expect(router.state.location.search).toBe("?map=1");
 });
 
 it("runs create, theme and help commands", async () => {

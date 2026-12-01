@@ -71,6 +71,7 @@ impl MetricsSource for FakeHistory {
             } else {
                 vec![]
             },
+            host_mem_mib: None,
         })
     }
 }

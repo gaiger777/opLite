@@ -22,8 +22,8 @@ use orbivisor_cluster::{Cluster, Typed};
 use orbivisor_types::alert::sdn::{SdnFinding, SdnInputs, SdnObservations};
 use orbivisor_types::alert::{
     ActiveAlert, AlertCondition, AlertRule, AlertRuleSpec, AlertRuleStatus, AlertState,
-    AlertSubject, Evaluator, Notice, NotificationState, Observation, RESOLVE_AFTER_MS, SubjectKind,
-    advance,
+    AlertSubject, Evaluator, HaAlertLevel, Notice, NotificationState, Observation,
+    RESOLVE_AFTER_MS, RunwayResource, SubjectKind, advance,
 };
 use orbivisor_types::backup::{BackupSpec, VerifyState};
 use orbivisor_types::backup_job::{BackupJob, BackupJobSpec};
@@ -33,6 +33,7 @@ use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::dr::{
     self as dr, DrPhase, DrRun, DrRunKind, DrRunSpec, DrRunState, RecoveryPlanSpec,
 };
+use orbivisor_types::forecast::ForecastResponse;
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::metrics::{MetricsQuery, MetricsScope, NodeSample, VmSample};
 use orbivisor_types::network::NetworkSpec;
@@ -41,6 +42,7 @@ use orbivisor_types::physical::{self, FaultSeverity, Impact, PortKind};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::router::RouterSpec;
 use orbivisor_types::sdn::{SDN_NAME, SdnSpec};
+use orbivisor_types::simulate::{HaReadiness, NodeFailureSummary};
 use orbivisor_types::storage::{StoragePoolSpec, is_shared};
 use orbivisor_types::task::{Task, TaskOp, TaskState};
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
@@ -54,6 +56,10 @@ use crate::state::AppState;
 
 /// 리비전만 바뀌었을 때 상태 파일을 다시 쓰는 간격(다시 시작하면 그 뒤부터 이어 본다)
 const REVISION_PERSIST_MS: i64 = 60_000;
+/// `capacity_runway`(계획 81)가 예측을 다시 받는 간격(예측은 6시간 칸의 하루 값이라 더 자주 셀 이유가 없다)
+const RUNWAY_EVERY: Duration = Duration::from_secs(3600);
+/// 예측을 받지 못했을 때 다시 해 보는 간격
+const RUNWAY_RETRY: Duration = Duration::from_secs(300);
 
 /// 경보 엔진 설정
 #[derive(Clone)]
@@ -134,6 +140,7 @@ async fn run(state: Arc<AppState>, config: AlertEngineConfig, mut stop: oneshot:
         last_observed: None,
         events_sent: HashMap::new(),
         defaults_done: !config.install_defaults,
+        runway: Runway::default(),
     };
     let mut watch = engine.subscribe(true);
     let mut interval = tokio::time::interval(config.tick);
@@ -184,8 +191,18 @@ struct Engine {
     last_observed: Option<SdnObservations>,
     /// 이벤트 규칙이 대상·문구마다 마지막으로 보낸 때((규칙, 대상, 문구) → ms — 리뷰 2 m5, [`damp_events`])
     events_sent: HashMap<(Uuid, Uuid, Option<String>), i64>,
-    /// 기본 안전 규칙을 깔았거나 이미 깔린 것을 봤다(그 뒤로는 설정을 읽지 않는다).
+    /// 기본 안전 규칙(용량 규칙까지)을 깔았거나 이미 깔린 것을 봤다(그 뒤로는 설정을 읽지 않는다).
     defaults_done: bool,
+    /// `capacity_runway`(계획 81)의 예측(리더일 때)
+    runway: Runway,
+}
+
+/// 리더가 `capacity_runway`에 쓰는 예측: 마지막으로 받은 것, 받는 중인 작업, 다음에 받을 때
+#[derive(Default)]
+struct Runway {
+    last: Option<Arc<ForecastResponse>>,
+    fetching: Option<JoinHandle<Result<Arc<ForecastResponse>, crate::error::ApiError>>>,
+    next_at: Option<std::time::Instant>,
 }
 
 /// 새 관찰 `now`에 같은 임기의 앞 관찰 `prev`가 알던 게이트웨이 주인 가운데 `now`에 없는 것을 더한다(리뷰 2 m5: A → 주인
@@ -672,6 +689,7 @@ impl Engine {
             self.leader_ready = false;
             self.last_observed = None;
             self.events_sent.clear();
+            self.runway = Runway::default();
             return;
         }
         // 새 리더는 앞 리더가 쓴 상태를 아직 적용하지 않았을 수 있으므로 장벽 뒤에 다음 tick부터 본다.
@@ -695,6 +713,14 @@ impl Engine {
             .then(|| self.sdn_world())
             .flatten();
         let observed = self.observed();
+        // 용량 예측(계획 81)은 켠 `capacity_runway` 규칙이 있을 때만 받는다(뒤에서 1시간마다).
+        let runway = if all.iter().any(|r| {
+            r.spec.enabled && matches!(r.spec.condition, AlertCondition::CapacityRunway { .. })
+        }) {
+            self.runway_forecast().await
+        } else {
+            None
+        };
         // 링크 조건(계획 75)의 영향 문구에 쓰는 네트워크·VM: 장애가 있을 때만 이 tick에 한 번 읽는다.
         let mut link_world: Option<LinkWorld> = None;
         for rule in all
@@ -741,6 +767,40 @@ impl Engine {
                     None => continue,
                 },
                 AlertCondition::DrRunFailed { .. } => self.dr_run_failed(now, &rule),
+                // HA 대비(계획 81 §3.7): HA 관리자의 마지막 미리 고르기. 복구 중이거나 낡았으면 그대로 둔다.
+                AlertCondition::HaCapacityInsufficient { level } => match self.ha_readiness() {
+                    Some(r) => self.subject_rule(
+                        now,
+                        &rule,
+                        ha_capacity_findings(&rule, level, &r),
+                        "The node is no longer an HA node.",
+                    ),
+                    None => continue,
+                },
+                // 용량 예측(계획 81 §3.7): 아직 받지 못했으면 그대로 두고, 이번 예측에 빠진 노드·풀의 경보와 노드가 빠진
+                // 예측의 클러스터 경보도 그대로 둔다.
+                AlertCondition::CapacityRunway {
+                    days,
+                    ref resources,
+                } => match &runway {
+                    Some(f) => {
+                        let cluster = self
+                            .cluster()
+                            .list::<ClusterSpec>()
+                            .ok()
+                            .and_then(|(_, c)| c.into_iter().next())
+                            .map(|c| (c.id, c.name));
+                        let findings = runway_findings(&rule, days, resources, f, cluster);
+                        self.subject_rule_keeping(
+                            now,
+                            &rule,
+                            findings,
+                            "The node or pool was removed.",
+                            |s| runway_unknown(f, s),
+                        )
+                    }
+                    None => continue,
+                },
                 // 재해 뒤 돌아온 운영 쪽(리뷰 1): 계획의 `source_fence_pending`과 원격 상태(리더 RemotePoller)
                 AlertCondition::DrSourceReturned { .. } => match self.source_returned(&rule) {
                     Some(f) => self.subject_rule(now, &rule, f, "The recovery plan was deleted."),
@@ -794,25 +854,37 @@ impl Engine {
     /// 기본 안전 규칙(계획 79 §2)을 한 번 깐다: 모든 노드가 `alert-safety`를 알고 설정 표지
     /// (`status.alerts.defaults_installed`)가 없을 때 같은 이름이 없는 규칙만 만들고 표지를 쓴다. 표지가 있으면 깔지 않으므로
     /// 지운 규칙은 다시 생기지 않는다. 쓰기가 실패하면 다음 tick에 다시 한다(이미 만든 것은 이름으로 건너뛴다).
+    ///
+    /// 용량 규칙 둘(계획 81)은 모든 노드가 `capacity-forecast`도 알 때 따로 표지(`capacity_defaults_installed`)를 두고 깐다 —
+    /// 새 클러스터는 처음부터 함께, 이미 기본 규칙이 깔린 클러스터는 업그레이드가 끝난 뒤 한 번 더한다.
     async fn install_defaults(&mut self, nodes: &[Node]) {
         use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
-        if !orbivisor_types::node::all_have(nodes, orbivisor_types::node::ALERT_SAFETY) {
+        use orbivisor_types::node::{ALERT_SAFETY, CAPACITY_FORECAST, all_have};
+        if !all_have(nodes, ALERT_SAFETY) {
             return;
         }
+        let capacity = all_have(nodes, CAPACITY_FORECAST);
         let Ok(settings) = crate::settings::current(self.cluster()) else {
             return;
         };
-        if settings
-            .status
-            .alerts
-            .as_ref()
-            .is_some_and(|a| a.defaults_installed)
-        {
-            self.defaults_done = true;
+        let marks = settings.status.alerts.unwrap_or_default();
+        let base_due = !marks.defaults_installed;
+        let capacity_due = capacity && !marks.capacity_defaults_installed;
+        if !base_due && !capacity_due {
+            // 용량 규칙이 아직이면(업그레이드 중) 다음 tick에 다시 본다.
+            self.defaults_done = capacity;
             return;
         }
         let mut created = Vec::new();
         for (name, spec) in default_safety_rules() {
+            let due = if spec.condition.is_capacity() {
+                capacity_due
+            } else {
+                base_due
+            };
+            if !due {
+                continue;
+            }
             match self.cluster().get_by_name::<AlertRuleSpec>(name) {
                 Ok(Some(_)) => continue,
                 Ok(None) => {}
@@ -833,12 +905,14 @@ impl Engine {
             }
         }
         let marked = crate::settings::write_status(self.cluster(), |s| {
-            s.alerts.get_or_insert_default().defaults_installed = true;
+            let a = s.alerts.get_or_insert_default();
+            a.defaults_installed |= base_due;
+            a.capacity_defaults_installed |= capacity_due;
         })
         .await;
         match marked {
             Ok(_) => {
-                self.defaults_done = true;
+                self.defaults_done = capacity;
                 tracing::info!(
                     created = created.len(),
                     "installed the default alert rules (shown on screen until a notification target is attached)"
@@ -848,6 +922,56 @@ impl Engine {
                 tracing::debug!(error = ?e, "cannot mark the default alert rules as installed")
             }
         }
+    }
+
+    /// HA 관리자의 마지막 N+1 판정(같은 프로세스의 게시판). 아직 없거나 복구 중이거나 낡았으면 `None`이다(경보를 그대로 둔다).
+    fn ha_readiness(&self) -> Option<HaReadiness> {
+        let report = self
+            .state
+            .placement
+            .read()
+            .ha?
+            .report(crate::auth::unix_now());
+        if report.stale {
+            return None;
+        }
+        report.readiness
+    }
+
+    /// `capacity_runway`의 예측: 받은 것이 없거나 1시간이 지났으면 뒤에서 받기 시작하고(기본 창·비율, `GET /forecast`와
+    /// 같은 캐시), 마지막으로 받은 것을 돌려준다. 받지 못하면 5분 뒤 다시 해 본다.
+    async fn runway_forecast(&mut self) -> Option<Arc<ForecastResponse>> {
+        use orbivisor_types::forecast::{DEFAULT_VCPU_RATIO, DEFAULT_WINDOW};
+        let now = std::time::Instant::now();
+        if self
+            .runway
+            .fetching
+            .as_ref()
+            .is_some_and(|h| h.is_finished())
+            && let Some(h) = self.runway.fetching.take()
+        {
+            match h.await {
+                Ok(Ok(f)) => {
+                    self.runway.last = Some(f);
+                    self.runway.next_at = Some(now + RUNWAY_EVERY);
+                }
+                Ok(Err(e)) => {
+                    tracing::debug!(error = ?e, "cannot compute the capacity forecast for alerts");
+                    self.runway.next_at = Some(now + RUNWAY_RETRY);
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "the capacity forecast for alerts stopped");
+                    self.runway.next_at = Some(now + RUNWAY_RETRY);
+                }
+            }
+        }
+        if self.runway.fetching.is_none() && self.runway.next_at.is_none_or(|t| now >= t) {
+            let state = self.state.clone();
+            self.runway.fetching = Some(tokio::spawn(async move {
+                crate::forecast::cached(&state, DEFAULT_WINDOW, DEFAULT_VCPU_RATIO).await
+            }));
+        }
+        self.runway.last.clone()
     }
 
     /// 지금 임기의 SDN 관찰(리더 OvnSync가 이 프로세스에 둔 것). 다른 임기의 것은 쓰지 않는다(§11 — 새 리더의 첫
@@ -1386,6 +1510,35 @@ impl Engine {
         (status, out)
     }
 
+    /// [`Self::subject_rule`]과 같되, 이번에 보지 못한 대상(`missing` — 닿지 않은 노드 등)의 경보는 그대로 둔다(풀림을
+    /// 알리지 않음).
+    fn subject_rule_keeping(
+        &self,
+        now: i64,
+        rule: &AlertRule,
+        findings: Vec<(AlertSubject, bool, Option<String>)>,
+        gone: &str,
+        missing: impl Fn(&AlertSubject) -> bool,
+    ) -> (orbivisor_types::alert::AlertRuleStatus, Vec<Pending>) {
+        let (mut status, mut out) = self.subject_rule(now, rule, findings, gone);
+        if !rule.spec.enabled {
+            return (status, out);
+        }
+        let kept: Vec<ActiveAlert> = rule
+            .status
+            .active
+            .iter()
+            .filter(|a| missing(&a.subject) && !status.active.iter().any(|b| b.key() == a.key()))
+            .cloned()
+            .collect();
+        out.retain(|p| {
+            p.state != NotificationState::Resolved || !kept.iter().any(|a| a.key() == p.alert.key())
+        });
+        status.active.extend(kept);
+        status.active.sort_by_key(|a| a.key());
+        (status, out)
+    }
+
     fn backup_failed(
         &self,
         now: i64,
@@ -1719,6 +1872,207 @@ fn joined_findings(
         .collect()
 }
 
+/// `ha_capacity_insufficient`(계획 81): HA 가능 노드마다 "이 노드가 죽으면"의 판정이 문턱(`level`)에 드는지와 문구
+fn ha_capacity_findings(
+    rule: &AlertRule,
+    level: HaAlertLevel,
+    readiness: &HaReadiness,
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    readiness
+        .nodes
+        .iter()
+        .filter(|n| rule.spec.applies_to_node(&n.name))
+        .map(|n| {
+            let holds = level.holds(n.level);
+            let subject = AlertSubject {
+                kind: SubjectKind::Node,
+                id: n.node,
+                name: n.name.clone(),
+                node: Some(n.name.clone()),
+                port: None,
+            };
+            (subject, holds, holds.then(|| ha_shortfall_text(n)))
+        })
+        .collect()
+}
+
+/// "If svc02 fails, 2 HA VMs cannot start (db1: …; web4: …)", 못 켜는 것이 없으면 넘침·규칙 위반
+fn ha_shortfall_text(n: &NodeFailureSummary) -> String {
+    const SHOWN: usize = 5;
+    let stranded: Vec<_> = n.stranded.iter().filter(|s| !s.stays_stopped).collect();
+    if !stranded.is_empty() {
+        let mut list: Vec<String> = stranded
+            .iter()
+            .take(SHOWN)
+            .map(|s| format!("{}: {}", s.vm_name, s.reason))
+            .collect();
+        if stranded.len() > SHOWN {
+            list.push(format!("{} more", stranded.len() - SHOWN));
+        }
+        return format!(
+            "If {} fails, {} HA VM{} cannot start ({})",
+            n.name,
+            stranded.len(),
+            if stranded.len() == 1 { "" } else { "s" },
+            list.join("; ")
+        );
+    }
+    let mut parts = Vec::new();
+    if !n.overcommitted_nodes.is_empty() {
+        parts.push(format!(
+            "memory is overcommitted on {}",
+            n.overcommitted_nodes.join(", ")
+        ));
+    }
+    if !n.oom_risk_nodes.is_empty() {
+        parts.push(format!(
+            "{} may run out of memory",
+            n.oom_risk_nodes.join(", ")
+        ));
+    }
+    if !n.broken_rules.is_empty() {
+        parts.push(format!(
+            "placement rules are broken: {}",
+            n.broken_rules.join(", ")
+        ));
+    }
+    if parts.is_empty() {
+        parts.push("the other nodes are short of capacity".into());
+    }
+    format!("If {} fails, {}", n.name, parts.join("; "))
+}
+
+/// `capacity_runway`에서 이번 예측이 판단하지 못한 대상(경보를 그대로 둔다): 빠진 노드·풀, 그리고 노드가 빠진 예측의
+/// 클러스터 — 그 추세는 `low_confidence`로 낮춰져 울리지 않으므로, 노드가 잠깐 빠질 때마다 울리던 경보를 풀었다 다시
+/// 울리지 않게 한다(리뷰 1).
+fn runway_unknown(f: &ForecastResponse, s: &AlertSubject) -> bool {
+    match s.kind {
+        SubjectKind::Node => {
+            f.partial.unreachable.contains(&s.name) || f.partial.unsupported.contains(&s.name)
+        }
+        SubjectKind::Pool => f.partial.unknown_pools.contains(&s.name),
+        SubjectKind::Cluster => !f.partial.is_empty(),
+        _ => false,
+    }
+}
+
+/// `capacity_runway`(계획 81): 클러스터(`nodes`가 비었을 때)·노드·풀마다 고른 자원 가운데 `days`일 안에 가득 차거나(80 %
+/// 구간의 이른 끝, `ok`만) 이미 가득 찬 것이 있는지와 문구. 날 셈은 예측을 만든 때(`generated_at`) 기준이다.
+fn runway_findings(
+    rule: &AlertRule,
+    days: u16,
+    resources: &[RunwayResource],
+    f: &ForecastResponse,
+    cluster: Option<(Uuid, String)>,
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    use orbivisor_types::forecast::{DAY_MS, Trend, TrendStatus};
+    let wanted: std::collections::BTreeSet<RunwayResource> = if resources.is_empty() {
+        RunwayResource::DEFAULTS.into_iter().collect()
+    } else {
+        resources.iter().copied().collect()
+    };
+    let today = f.generated_at.div_euclid(DAY_MS) * DAY_MS;
+    let date = |ms: i64| {
+        time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000))
+            .map(|t| t.date().to_string())
+            .unwrap_or_default()
+    };
+    // 한 자원의 문구(울리지 않으면 None)
+    let check = |label: String, t: &Trend| -> Option<String> {
+        match (t.status, t.full_at, t.full_range) {
+            (TrendStatus::AlreadyFull, ..) => Some(format!("{label} is already full")),
+            (TrendStatus::Ok, Some(full), Some(range))
+                if range.early - today < i64::from(days) * DAY_MS =>
+            {
+                let late = range.late.map_or_else(|| "over a year".to_string(), date);
+                Some(format!(
+                    "{label} may be full in {} days ({}; 80 % range {} ~ {late})",
+                    (full - today).div_euclid(DAY_MS).max(0),
+                    date(full),
+                    date(range.early)
+                ))
+            }
+            _ => None,
+        }
+    };
+    let finding = |kind, id, name: &str, node: Option<String>, hits: Vec<String>| {
+        let subject = AlertSubject {
+            kind,
+            id,
+            name: name.to_string(),
+            node,
+            port: None,
+        };
+        let holds = !hits.is_empty();
+        (subject, holds, holds.then(|| hits.join("; ")))
+    };
+    let hits_of = |prefix: &str, c: [(&Trend, RunwayResource); 4]| -> Vec<String> {
+        c.into_iter()
+            .filter(|(_, r)| wanted.contains(r))
+            .filter_map(|(t, r)| check(format!("{prefix} {}", r.as_str()), t))
+            .collect()
+    };
+    let mut out = Vec::new();
+    if rule.spec.nodes.is_empty() {
+        let (id, name) = cluster.unwrap_or_else(|| (Uuid::nil(), "orbivisor".into()));
+        let c = &f.cluster;
+        let hits = hits_of(
+            "cluster",
+            [
+                (&c.cpu, RunwayResource::Cpu),
+                (&c.memory, RunwayResource::Memory),
+                (&c.vcpus_alloc, RunwayResource::VcpusAlloc),
+                (&c.memory_alloc, RunwayResource::MemoryAlloc),
+            ],
+        );
+        out.push(finding(SubjectKind::Cluster, id, &name, None, hits));
+        for p in &f.pools {
+            let hits: Vec<String> = [
+                (&p.used, RunwayResource::PoolUsed, "used"),
+                (
+                    &p.provisioned,
+                    RunwayResource::PoolProvisioned,
+                    "provisioned",
+                ),
+            ]
+            .into_iter()
+            .filter(|(_, r, _)| wanted.contains(r))
+            .filter_map(|(t, _, what)| check(format!("pool {} {what}", p.pool), t))
+            .collect();
+            out.push(finding(
+                SubjectKind::Pool,
+                p.id,
+                &p.pool,
+                Some(p.node.clone()),
+                hits,
+            ));
+        }
+    }
+    for n in f
+        .nodes
+        .iter()
+        .filter(|n| rule.spec.applies_to_node(&n.node))
+    {
+        let hits = hits_of(
+            &format!("node {}", n.node),
+            [
+                (&n.cpu, RunwayResource::Cpu),
+                (&n.memory, RunwayResource::Memory),
+                (&n.vcpus_alloc, RunwayResource::VcpusAlloc),
+                (&n.memory_alloc, RunwayResource::MemoryAlloc),
+            ],
+        );
+        out.push(finding(
+            SubjectKind::Node,
+            n.id,
+            &n.node,
+            Some(n.node.clone()),
+            hits,
+        ));
+    }
+    out
+}
+
 /// 이벤트 알림의 경보 꼴(상태를 두지 않음)
 fn event_alert(rule: &AlertRule, subject: AlertSubject, now: i64) -> ActiveAlert {
     ActiveAlert {
@@ -2000,7 +2354,7 @@ pub(crate) fn firing_counts(state: &AppState) -> Option<[u64; 3]> {
 #[cfg(test)]
 mod tests {
     use orbivisor_types::resource::Resource;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -2197,5 +2551,262 @@ mod tests {
         assert!(w.contains("did not finish copying the disks: web1"), "{w}");
         run.status.steps[0].prepare.as_mut().unwrap().restart_error = None;
         assert!(!run_needs_alert(&run));
+    }
+
+    // ---- 계획 81 용량 조건 ----
+
+    fn capacity_rule(condition: Value) -> AlertRule {
+        let spec: AlertRuleSpec = serde_json::from_value(json!({
+            "condition": condition, "severity": "warning", "targets": []
+        }))
+        .unwrap();
+        Resource::new("cap", spec)
+    }
+
+    fn failure(name: &str, level: orbivisor_types::simulate::ReadinessLevel) -> NodeFailureSummary {
+        NodeFailureSummary {
+            node: Uuid::from_u128(name.len() as u128),
+            name: name.into(),
+            ha_vms: 0,
+            moves: 0,
+            stranded: vec![],
+            broken_rules: vec![],
+            overcommitted_nodes: vec![],
+            oom_risk_nodes: vec![],
+            spare_mib: 0,
+            level,
+            hidden_vms: 0,
+        }
+    }
+
+    fn stranded(
+        vm: &str,
+        reason: &str,
+        stays_stopped: bool,
+    ) -> orbivisor_types::simulate::SimStranded {
+        orbivisor_types::simulate::SimStranded {
+            vm: Uuid::nil(),
+            vm_name: vm.into(),
+            from: Uuid::nil(),
+            from_name: "b".into(),
+            reason: reason.into(),
+            stays_stopped,
+        }
+    }
+
+    /// `ha_capacity_insufficient`: 문턱 `insufficient`는 못 켬만, `degraded`는 넘침도 울리고, 문구가 못 켜는 VM과 이유(꺼진 채
+    /// 두는 VM 빼고)나 넘치는 노드를 말한다. 노드 거르기를 따른다.
+    #[test]
+    fn ha_capacity_findings_follow_the_level_and_name_what_fails() {
+        use orbivisor_types::simulate::ReadinessLevel;
+        let mut b = failure("bb", ReadinessLevel::Insufficient);
+        b.stranded = vec![
+            stranded("db1", "no node can run this VM", false),
+            stranded("idle", "no node", true),
+            stranded("web4", "placement rules leave no node: web-spread", false),
+        ];
+        let mut c = failure("ccc", ReadinessLevel::Degraded);
+        c.overcommitted_nodes = vec!["a".into()];
+        c.broken_rules = vec!["spread".into()];
+        let readiness = HaReadiness {
+            level: ReadinessLevel::Insufficient,
+            spare_mib: 0,
+            worst: Some("bb".into()),
+            reserve: None,
+            nodes: vec![failure("a", ReadinessLevel::Ok), b, c],
+        };
+        let seen = |rule: &AlertRule, level| {
+            ha_capacity_findings(rule, level, &readiness)
+                .into_iter()
+                .map(|(s, holds, detail)| (s.name, holds, detail))
+                .collect::<Vec<_>>()
+        };
+        let rule = capacity_rule(json!({"kind": "ha_capacity_insufficient"}));
+        let got = seen(&rule, HaAlertLevel::Insufficient);
+        assert_eq!(
+            got,
+            [
+                ("a".into(), false, None),
+                (
+                    "bb".into(),
+                    true,
+                    Some(
+                        "If bb fails, 2 HA VMs cannot start (db1: no node can run this VM; \
+                         web4: placement rules leave no node: web-spread)"
+                            .into()
+                    )
+                ),
+                ("ccc".into(), false, None),
+            ]
+        );
+        let got = seen(&rule, HaAlertLevel::Degraded);
+        assert_eq!(
+            got[2],
+            (
+                "ccc".into(),
+                true,
+                Some(
+                    "If ccc fails, memory is overcommitted on a; placement rules are broken: spread"
+                        .into()
+                )
+            )
+        );
+        assert!(got[1].1 && !got[0].1);
+        let mut only = rule.clone();
+        only.spec.nodes = vec!["ccc".into()];
+        assert_eq!(seen(&only, HaAlertLevel::Insufficient).len(), 1);
+    }
+
+    fn trend(
+        status: orbivisor_types::forecast::TrendStatus,
+        full_in: Option<(i64, i64)>,
+    ) -> orbivisor_types::forecast::Trend {
+        use orbivisor_types::forecast::{DAY_MS, FullRange, Trend, TrendUnit};
+        let today = NOW.div_euclid(DAY_MS) * DAY_MS;
+        Trend {
+            status,
+            unit: TrendUnit::Mib,
+            current: Some(1.0),
+            capacity: 2.0,
+            slope_per_day: None,
+            intercept: None,
+            r2: None,
+            unsteady: false,
+            days_used: 28,
+            days_missing: 0,
+            days_needed: 0,
+            horizon_days: 84,
+            warn_at: None,
+            full_at: full_in.map(|(full, _)| today + full * DAY_MS),
+            full_range: full_in.map(|(full, early)| FullRange {
+                early: today + early * DAY_MS,
+                late: Some(today + (2 * full - early) * DAY_MS),
+            }),
+            daily: vec![],
+        }
+    }
+
+    fn forecast() -> ForecastResponse {
+        use orbivisor_types::forecast::{
+            ClusterForecast, ForecastPartial, NodeForecast, PoolForecast, TrendStatus as S,
+        };
+        let flat = || trend(S::NoGrowth, None);
+        ForecastResponse {
+            generated_at: NOW,
+            window_days: 28,
+            vcpu_ratio: 4.0,
+            revision: 1,
+            cluster: ClusterForecast {
+                cpu: trend(S::LowConfidence, Some((5, 3))),
+                memory: trend(S::Ok, Some((40, 25))),
+                vcpus_alloc: trend(S::AlreadyFull, None),
+                memory_alloc: flat(),
+            },
+            nodes: vec![NodeForecast {
+                id: Uuid::from_u128(7),
+                node: "n1".into(),
+                cpu: trend(S::InsufficientData, None),
+                memory: trend(S::Ok, Some((60, 45))),
+                vcpus_alloc: flat(),
+                memory_alloc: flat(),
+                data_fs: trend(S::AlreadyFull, None),
+            }],
+            pools: vec![PoolForecast {
+                id: Uuid::from_u128(9),
+                pool: "ceph".into(),
+                shared: true,
+                node: "n1".into(),
+                used: trend(S::Ok, Some((21, 14))),
+                provisioned: trend(S::AlreadyFull, None),
+            }],
+            partial: ForecastPartial::default(),
+        }
+    }
+
+    /// `capacity_runway`: 기본은 실제 셋(cpu·memory·pool_used), 80 % 구간의 이른 끝이 `days`일 안인 `ok`이거나 이미 가득
+    /// 찬 것만 울린다 — `low_confidence`·`insufficient_data`는 아무리 가까워도 울리지 않는다. 노드를 고르면 그 노드만 본다.
+    #[test]
+    fn runway_findings_fire_only_on_confident_or_full_trends_within_the_days() {
+        let f = forecast();
+        let cluster = Some((Uuid::from_u128(1), "lab".into()));
+        let seen = |rule: &AlertRule, days, resources: &[RunwayResource]| {
+            runway_findings(rule, days, resources, &f, cluster.clone())
+                .into_iter()
+                .map(|(s, holds, detail)| (s.kind, s.name, holds, detail))
+                .collect::<Vec<_>>()
+        };
+        let rule = capacity_rule(json!({"kind": "capacity_runway"}));
+        let got = seen(&rule, 30, &[]);
+        assert_eq!(
+            got,
+            [
+                // 클러스터 CPU는 낮은 신뢰(3일 뒤라도 울리지 않음), 메모리는 25일 뒤가 이른 끝 → 울림
+                (
+                    SubjectKind::Cluster,
+                    "lab".into(),
+                    true,
+                    Some(
+                        "cluster memory may be full in 40 days (2023-12-24; 80 % range 2023-12-09 ~ 2024-01-08)"
+                            .into()
+                    )
+                ),
+                (
+                    SubjectKind::Pool,
+                    "ceph".into(),
+                    true,
+                    Some(
+                        "pool ceph used may be full in 21 days (2023-12-05; 80 % range 2023-11-28 ~ 2023-12-12)"
+                            .into()
+                    )
+                ),
+                // 노드 메모리의 이른 끝은 45일 뒤
+                (SubjectKind::Node, "n1".into(), false, None),
+            ]
+        );
+        // 고른 자원: 할당 vCPU(이미 가득)·풀 프로비전(이미 가득), 날은 10일 — 메모리·풀 사용은 이제 멀다.
+        let got = seen(
+            &rule,
+            10,
+            &[RunwayResource::VcpusAlloc, RunwayResource::PoolProvisioned],
+        );
+        assert_eq!(
+            got[0].3.as_deref(),
+            Some("cluster vcpus_alloc is already full")
+        );
+        assert_eq!(
+            got[1].3.as_deref(),
+            Some("pool ceph provisioned is already full")
+        );
+        assert!(!got[2].2);
+        // 노드를 고르면 클러스터·풀은 보지 않는다.
+        let mut only = rule.clone();
+        only.spec.nodes = vec!["n1".into()];
+        let got = seen(&only, 50, &[]);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].0, got[0].2), (SubjectKind::Node, true), "{got:?}");
+    }
+
+    /// 리뷰 1: 노드가 빠진 예측은 클러스터 경보를 그대로 둔다(풀었다 다시 울리지 않게). 빠진 노드·풀도 그대로.
+    #[test]
+    fn a_partial_forecast_keeps_the_cluster_alert() {
+        let subject = |kind, name: &str| AlertSubject {
+            kind,
+            id: Uuid::nil(),
+            name: name.into(),
+            node: None,
+            port: None,
+        };
+        let mut f = forecast();
+        let cluster = subject(SubjectKind::Cluster, "lab");
+        assert!(!runway_unknown(&f, &cluster));
+        f.partial.unreachable = vec!["n2".into()];
+        assert!(runway_unknown(&f, &cluster));
+        assert!(runway_unknown(&f, &subject(SubjectKind::Node, "n2")));
+        assert!(!runway_unknown(&f, &subject(SubjectKind::Node, "n1")));
+        f.partial = Default::default();
+        f.partial.unknown_pools = vec!["ceph".into()];
+        assert!(runway_unknown(&f, &subject(SubjectKind::Pool, "ceph")));
+        // 풀만 모르는 예측의 클러스터 추세는 그대로 믿는다.
+        assert!(!runway_unknown(&f, &cluster));
     }
 }

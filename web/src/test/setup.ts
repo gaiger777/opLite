@@ -37,6 +37,8 @@ import failuresEn from "@/tasks/failures/i18n/en.json";
 import failuresKo from "@/tasks/failures/i18n/ko.json";
 import settingsEn from "@/settings/i18n/en.json";
 import settingsKo from "@/settings/i18n/ko.json";
+import capacityEn from "@/capacity/i18n/en.json";
+import capacityKo from "@/capacity/i18n/ko.json";
 import inventoryEn from "@/inventory/i18n/en.json";
 import inventoryKo from "@/inventory/i18n/ko.json";
 
@@ -60,6 +62,7 @@ for (const [en, ko] of [
   [failuresEn, failuresKo],
   [auditEn, auditKo],
   [settingsEn, settingsKo],
+  [capacityEn, capacityKo],
   [inventoryEn, inventoryKo],
 ] as const) {
   i18n.addResourceBundle("en", "translation", en, false, false);

@@ -142,9 +142,9 @@ pub(crate) enum RuleCmd {
         rule: String,
     },
     /// 규칙을 만든다. 예: `alert rule create cpu-hot --node-metric cpu --gt 90 --for 5m --target ops-mail`
-    Create(RuleCreate),
+    Create(Box<RuleCreate>),
     /// 준 것만 바꾼다. `--gt`·`--lt`만 주면 지금 지표 조건의 문턱만 바꾼다.
-    Set(RuleSet),
+    Set(Box<RuleSet>),
     /// 규칙을 지운다. 그 규칙의 활성 경보는 알림 없이 사라진다.
     Delete {
         rule: String,
@@ -250,9 +250,37 @@ struct ConditionArgs {
     /// 리더가 보는 조건: 백업(계획 68) backup_verify_failed, backup_store_unavailable, 의심 백업(계획 78)
     /// backup_suspicious, SDN(계획 67) sdn_quorum_lost,
     /// sdn_central_down, sdn_chassis_down, sdn_gateway_unavailable, sdn_gateway_failover(이벤트), sdn_sync_failed,
-    /// sdn_physnet_not_ready, sdn_lb_member_down
+    /// sdn_physnet_not_ready, sdn_lb_member_down, 용량(계획 81) ha_capacity_insufficient(`--level`),
+    /// capacity_runway(`--days`·`--resource`)
     #[arg(long = "condition", value_name = "KIND", value_parser = parse_sdn_condition)]
     sdn: Option<String>,
+    /// `--condition ha_capacity_insufficient`의 문턱: insufficient(못 켜는 HA VM, 기본) 또는 degraded(넘침·규칙 위반도)
+    #[arg(long, value_enum)]
+    level: Option<HaLevel>,
+    /// `--condition capacity_runway`: 이 날 수 안에 가득 차면(1~365, 기본 30)
+    #[arg(long, value_name = "DAYS")]
+    days: Option<u16>,
+    /// `--condition capacity_runway`가 볼 자원(여러 번 줄 수 있다. 없으면 cpu·memory·pool-used)
+    #[arg(long = "resource", value_enum, value_name = "RESOURCE")]
+    resources: Vec<RunwayResource>,
+}
+
+/// `ha_capacity_insufficient`의 문턱(계획 81)
+#[derive(Clone, Copy, ValueEnum)]
+enum HaLevel {
+    Insufficient,
+    Degraded,
+}
+
+/// `capacity_runway`의 자원(계획 81)
+#[derive(Clone, Copy, ValueEnum)]
+enum RunwayResource {
+    Cpu,
+    Memory,
+    VcpusAlloc,
+    MemoryAlloc,
+    PoolUsed,
+    PoolProvisioned,
 }
 
 /// SDN·백업 저장소 경보 조건의 `kind`(`--condition`)
@@ -268,6 +296,8 @@ const SDN_CONDITIONS: &[&str] = &[
     "sdn_sync_failed",
     "sdn_physnet_not_ready",
     "sdn_lb_member_down",
+    "ha_capacity_insufficient",
+    "capacity_runway",
 ];
 
 fn parse_sdn_condition(s: &str) -> Result<String, String> {
@@ -317,10 +347,32 @@ impl ConditionArgs {
         } else if self.backup_job_failed {
             json!({ "kind": "backup_job_failed" })
         } else if let Some(kind) = &self.sdn {
-            json!({ "kind": kind })
+            let mut c = json!({ "kind": kind });
+            if let Some(level) = self.level {
+                c["level"] = json!(api_name(level));
+            }
+            if let Some(days) = self.days {
+                c["days"] = json!(days);
+            }
+            if !self.resources.is_empty() {
+                c["resources"] = json!(
+                    self.resources
+                        .iter()
+                        .map(|r| api_name(*r))
+                        .collect::<Vec<_>>()
+                );
+            }
+            c
         } else {
             return Ok(None);
         };
+        if self.level.is_some() && cond["kind"] != "ha_capacity_insufficient" {
+            bail!("--level goes with --condition ha_capacity_insufficient");
+        }
+        if (self.days.is_some() || !self.resources.is_empty()) && cond["kind"] != "capacity_runway"
+        {
+            bail!("--days and --resource go with --condition capacity_runway");
+        }
         if !self.ops.is_empty() && !self.task_failed {
             bail!("--op goes with --task-failed");
         }
@@ -453,6 +505,26 @@ fn rule_set_spec(current: &Value, s: &RuleSet) -> anyhow::Result<Value> {
                 }
                 spec["condition"]["ops"] = json!(s.condition.ops);
             }
+            // 용량 조건(계획 81)의 문턱·날 수·자원만 바꾼다.
+            let c = &s.condition;
+            if let Some(level) = c.level {
+                if spec["condition"]["kind"] != "ha_capacity_insufficient" {
+                    bail!("--level goes with an ha_capacity_insufficient condition");
+                }
+                spec["condition"]["level"] = json!(api_name(level));
+            }
+            if c.days.is_some() || !c.resources.is_empty() {
+                if spec["condition"]["kind"] != "capacity_runway" {
+                    bail!("--days and --resource go with a capacity_runway condition");
+                }
+                if let Some(days) = c.days {
+                    spec["condition"]["days"] = json!(days);
+                }
+                if !c.resources.is_empty() {
+                    spec["condition"]["resources"] =
+                        json!(c.resources.iter().map(|r| api_name(*r)).collect::<Vec<_>>());
+                }
+            }
         }
     }
     s.opts.apply(&mut spec);
@@ -480,6 +552,17 @@ fn condition_text(c: &Value) -> String {
         }
         "pool_usage" => format!("pool_usage > {}%", number(&c["percent"])),
         "task_failed" if c["ops"].is_array() => format!("task_failed {}", names(&c["ops"])),
+        "ha_capacity_insufficient" if c["level"] == "degraded" => {
+            "ha_capacity_insufficient degraded".into()
+        }
+        "capacity_runway" => {
+            let days = c["days"].as_u64().unwrap_or(30);
+            if c["resources"].is_array() {
+                format!("capacity_runway {days}d {}", names(&c["resources"]))
+            } else {
+                format!("capacity_runway {days}d")
+            }
+        }
         _ => kind,
     }
 }
@@ -1383,6 +1466,53 @@ mod tests {
             .unwrap()["spec"],
             json!({ "condition": { "kind": "sdn_chassis_down" }, "severity": "warning", "for_secs": 60,
                 "targets": ["a"], "nodes": ["n1"] })
+        );
+        // 용량(계획 81): 문턱·날 수·자원
+        assert_eq!(
+            rule_create(&[
+                "r",
+                "--condition",
+                "ha_capacity_insufficient",
+                "--level",
+                "degraded",
+                "--for",
+                "5m"
+            ])
+            .unwrap()["spec"]["condition"],
+            json!({ "kind": "ha_capacity_insufficient", "level": "degraded" })
+        );
+        assert_eq!(
+            rule_create(&[
+                "r",
+                "--condition",
+                "capacity_runway",
+                "--days",
+                "14",
+                "--resource",
+                "pool-used",
+                "--resource",
+                "memory-alloc"
+            ])
+            .unwrap()["spec"]["condition"],
+            json!({ "kind": "capacity_runway", "days": 14, "resources": ["pool_used", "memory_alloc"] })
+        );
+        assert_eq!(
+            condition_text(
+                &json!({ "kind": "capacity_runway", "days": 14, "resources": ["pool_used"] })
+            ),
+            "capacity_runway 14d pool_used"
+        );
+        assert!(
+            rule_create(&["r", "--condition", "capacity_runway", "--level", "degraded"])
+                .unwrap_err()
+                .to_string()
+                .contains("--level")
+        );
+        assert!(
+            rule_create(&["r", "--node-offline", "--days", "3"])
+                .unwrap_err()
+                .to_string()
+                .contains("--days")
         );
         // 의심 백업(계획 78)
         assert_eq!(

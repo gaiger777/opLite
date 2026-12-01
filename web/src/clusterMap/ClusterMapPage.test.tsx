@@ -8,6 +8,7 @@ import { listKey } from "@/api/live";
 import type { Task } from "@/api/types";
 import { ClusterMapPage } from "@/clusterMap/ClusterMapPage";
 import InfraMap, { type MapSelection } from "@/clusterMap/InfraMap";
+import { MapDrawer } from "@/clusterMap/MapDrawer";
 import { AppLayout } from "@/layout/AppLayout";
 import { PLACEMENT_KEY } from "@/placement/balance";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -880,6 +881,21 @@ describe("home variant", () => {
       "false",
     );
     expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
+    // 짧은 읽는 법은 늘 보인다(블록 = 노드, 타일 = VM, 윗면 색 = 부하, 유지보수·끊김)
+    const quick = screen.getByRole("list", { name: "How to read the map" });
+    expect(
+      within(quick)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "Block = node (top: load, left: memory, right: CPU)",
+      "Small tile = VM",
+      "Load under 70%",
+      "Load 70–90%",
+      "Load 90% or more",
+      "Maintenance",
+      "Offline",
+    ]);
     // 도구 띠는 보기 설정 단추 하나로 접힘
     expect(screen.queryByLabelText("Group by")).toBeNull();
     expect(screen.getByRole("button", { name: "View settings" })).toBeVisible();
@@ -954,4 +970,33 @@ describe("home variant", () => {
     await within(map).findAllByText("vmbr0 · 2 networks");
     await expectNoAxeViolations(container, { disable: ["region"] });
   });
+});
+
+it("works inside the home's wide drawer: Esc steps out of tiles and inner drawers before it closes the map", async () => {
+  mockCluster();
+  const closed = vi.fn();
+  renderPage(<MapDrawer onClose={closed} />, { path: "/" });
+  const drawer = await screen.findByRole("dialog", { name: "Infrastructure map" });
+  // 서랍 제목이 화면 머리를 대신한다(h1 없음)
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  const map = await picture();
+  expect(drawer).toContainElement(map);
+  const n1 = await within(map).findByRole("button", { name: /^Node n1,/ });
+  n1.focus();
+  // 타일 단계의 Esc는 그림이 받아 노드로 나온다 — 큰 맵 서랍은 그대로
+  fireEvent.keyDown(n1, { key: "]" });
+  expect(await screen.findByText(/^VM db, Failed, node n1/)).toBeInTheDocument();
+  fireEvent.keyDown(n1, { key: "Escape" });
+  expect(await screen.findByText(/^Node n1, group a/, { selector: "p" })).toBeInTheDocument();
+  expect(closed).not.toHaveBeenCalled();
+  // 안쪽 미리 보기 서랍: Esc는 그것만 닫고 초점을 노드에 돌려준다
+  fireEvent.keyDown(n1, { key: "Enter" });
+  const inner = await screen.findByRole("dialog", { name: "n1" });
+  fireEvent.keyDown(inner, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "n1" })).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(n1));
+  expect(closed).not.toHaveBeenCalled();
+  // 노드 단계의 Esc는 큰 맵 서랍을 닫는다
+  fireEvent.keyDown(n1, { key: "Escape" });
+  expect(closed).toHaveBeenCalledTimes(1);
 });

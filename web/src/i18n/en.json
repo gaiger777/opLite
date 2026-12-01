@@ -1,6 +1,8 @@
 {
   "errors": {
     "network": "Cannot reach the server.",
+    "simulation_busy": "Other simulations are running. Try again in a moment.",
+    "simulation_timeout": "The simulation took too long. Try fewer steps or VMs.",
     "unauthorized": "Your session has ended. Sign in again.",
     "invalid_credentials": "Wrong username or password.",
     "forbidden": "You do not have permission to do this.",
@@ -220,6 +222,7 @@
     "haChecks": "HA checks",
     "placementRules": "Placement rules",
     "placement": "Optimal placement",
+    "capacityPlanning": "Capacity planning",
     "ceph": "Ceph",
     "isos": "ISO images",
     "templates": "Templates",
@@ -266,6 +269,7 @@
     "vmExportsKeywords": "export, ova, ovf, vmdk",
     "history": "Change history",
     "historyKeywords": "history, config history, changes, revision, rollback, restore, drift",
+    "capacityPlanningKeywords": "capacity, forecast, runway, full, headroom, HA readiness, N+1, failure, what if, simulation, what-if",
     "applySets": "Managed as code (YAML)",
     "applySetsKeywords": "managed as code, yaml, apply set, declarative, manifest, gitops, terraform, drift",
     "certificates": "Certificates",
@@ -281,7 +285,6 @@
     },
     "item": {
       "dashboard": "Dashboard",
-      "map": "Infrastructure map",
       "alerts": "Alerts",
       "vms": "All VMs",
       "createVm": "Create VM",
@@ -3486,7 +3489,10 @@
       "dr_rpo_exceeded": "DR recovery point over RPO",
       "dr_run_failed": "DR run failed",
       "dr_source_returned": "Source cluster back after a DR failover",
-      "node_joined": "Node joined"
+      "node_joined": "Node joined",
+      "ha_capacity_insufficient": "HA capacity short (HA VMs could not start if a node fails)",
+      "ha_capacity_degraded": "HA capacity short or overcommitted (if a node fails)",
+      "capacity_runway": "Capacity full within {{days}} days"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3525,7 +3531,9 @@
       "dr_rpo_exceeded": "DR recovery point over RPO",
       "dr_run_failed": "DR run failed",
       "dr_source_returned": "DR source cluster back",
-      "node_joined": "Node joined"
+      "node_joined": "Node joined",
+      "ha_capacity_insufficient": "HA capacity (N+1) short",
+      "capacity_runway": "Capacity running out"
     },
     "rules": {
       "create": "Create rule",
@@ -3580,7 +3588,8 @@
         "forSecs": "Enter whole seconds from 0 to 86400.",
         "repeatSecs": "Enter 0, or whole seconds from 60 to 604800.",
         "targets": "Choose 1 to 16 notification targets.",
-        "plans": "Recovery plan names: 1–63 lowercase letters, digits and '-', separated by commas."
+        "plans": "Recovery plan names: 1–63 lowercase letters, digits and '-', separated by commas.",
+        "runwayDays": "Enter whole days from 1 to 365."
       },
       "suggestedSeverity": "Recommended: {{severity}}",
       "screenOnly": "On screen only",
@@ -3590,7 +3599,25 @@
       "attachDescription": "The {{count}} default safety rules start without notification targets and only show on screen. The chosen targets are added to all of them (targets already there stay).",
       "attachSubmit": "Attach",
       "attached": "Attached the targets to {{count}} default rules.",
-      "attachTargets": "Choose at least one notification target."
+      "attachTargets": "Choose at least one notification target.",
+      "haLevel": "Fire on",
+      "haLevelHint": "HA recovery is rehearsed for every single node failure. By default the alert fires only when some HA VM could not start.",
+      "haLevels": {
+        "insufficient": "HA VMs that could not start",
+        "degraded": "Also memory overcommit and broken placement rules"
+      },
+      "runwayDays": "Full within (days)",
+      "runwayDaysHint": "Fires when the capacity forecast (early end of the 80 % range) is within this many days, or the resource is already full. Forecasts with too little or unsteady data do not fire (1–365).",
+      "runwayResources": "Resources",
+      "runwayResourcesHint": "Leave all unchecked to watch actual use only (CPU, memory, pool used). Allocation (vCPU, memory, disk) can go past capacity without failing.",
+      "resources": {
+        "cpu": "CPU",
+        "memory": "Memory",
+        "vcpus_alloc": "Allocated vCPUs",
+        "memory_alloc": "Allocated memory",
+        "pool_used": "Pool used",
+        "pool_provisioned": "Disk allocated"
+      }
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",
@@ -3672,7 +3699,8 @@
     },
     "sdnGroup": "SDN (OVN)",
     "backupGroup": "Backup stores",
-    "drGroup": "DR"
+    "drGroup": "DR",
+    "capacityGroup": "Capacity"
   },
   "empty": {
     "docs": "Read the guide"
@@ -6184,14 +6212,12 @@
     "nodeCount_other": "{{count}} nodes",
     "vmTotal_one": "{{count}} virtual machine",
     "vmTotal_other": "{{count}} virtual machines",
-    "rangeLabel": "Chart period",
     "range": {
-      "1h": "1 h",
-      "6h": "6 h",
-      "24h": "24 h",
-      "7d": "7 d",
-      "30d": "30 d",
-      "1y": "1 y"
+      "hour": "hour",
+      "day": "day",
+      "week": "week",
+      "month": "month",
+      "year": "year"
     },
     "customize": "Customize",
     "customizeHint": "Turn widgets on or off and drag them (or use the arrows) to reorder. Saved per user in this browser.",
@@ -6202,10 +6228,10 @@
       "vmUsage": "VM usage",
       "alerts": "Alerts",
       "tasks": "Recent tasks",
-      "map": "Infrastructure map",
       "pools": "Storage pool usage",
       "clusterCharts": "Cluster load charts",
-      "favorites": "Favorites"
+      "favorites": "Favorites",
+      "capacity": "Capacity runway"
     },
     "widgetHint": {
       "summary": "Nodes, VMs, CPU, memory, alerts",
@@ -6213,10 +6239,10 @@
       "vmUsage": "Allocated and used for the top 8 VMs, sortable",
       "alerts": "Alerts firing, critical first",
       "tasks": "Last 5 tasks",
-      "map": "2.5D thumbnail with an open link",
-      "pools": "Used and provisioned per pool",
+      "pools": "Used and disk allocated per pool",
       "clusterCharts": "CPU, memory, disk and network trends",
-      "favorites": "Pinned VMs and nodes"
+      "favorites": "Pinned VMs and nodes",
+      "capacity": "When CPU, memory and storage fill up, and N+1"
     },
     "widgetNoAccess": "Needs permission to read the cluster.",
     "presets": "Presets",
@@ -6290,9 +6316,6 @@
     "groupAlloc": "Allocated · fixed",
     "groupUse": "Used · live",
     "state": "State",
-    "open": "Open",
-    "mapThumb": "Infrastructure map thumbnail: {{nodes}} nodes, {{vms}} VMs",
-    "mapThumbHint": "See nodes, racks and networks in 2.5D. A thicker block means more VMs.",
     "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
     "showAllNodes_one": "Show all {{count}} node",
     "showAllNodes_other": "Show all {{count}} nodes",

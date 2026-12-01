@@ -39,7 +39,8 @@ use orbivisor_types::replication::{
     ReplicaRecovery, ReplicaStatus, ReplicationState, ReplicationTarget,
 };
 use orbivisor_types::resource::{Resource, ResourceSpec};
-use orbivisor_types::settings::PlacementPolicy;
+use orbivisor_types::settings::{HaReserve, PlacementPolicy};
+use orbivisor_types::simulate::HaReadiness;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
 use orbivisor_types::vm::{
     DEFAULT_HA_PRIORITY, HaState, PowerState, Vm, VmHaStatus, VmPhase, VmSpec, VmStatus,
@@ -52,12 +53,14 @@ use uuid::Uuid;
 use crate::auth::unix_now;
 use crate::ha_health::{self, CheckWatch, Health, Place};
 use crate::placement::{self, Assign, Candidate};
+use crate::placement_board::HaBoard;
 use crate::power_fence::{PowerFence, PowerOff, power_off};
 use crate::scheduler::{
     Inventory, disk_moves, node_fits, replica_fits_with, replica_migration_fits,
-    replica_migration_fits_with, replica_moves, vm_fits,
+    replica_migration_fits_with, replica_moves, reserve_check, vm_fits,
 };
 use crate::score::{Loads, Scorer};
+use crate::simulate::{failure_outcome, readiness};
 use crate::state::AppState;
 use crate::vms::{RuleCheck, start_migration};
 
@@ -245,34 +248,57 @@ struct Plans {
     at: Option<Instant>,
     /// 노드 → VM → 대상 노드
     targets: BTreeMap<Uuid, BTreeMap<Uuid, Uuid>>,
+    /// HA 가능 노드마다의 결과로 낸 N+1 판정(설계 §3.4)
+    readiness: Option<HaReadiness>,
+    /// 판정을 계산한 때. 복구 중에는 대상(`targets`)은 쉬어도 판정은 복구 틱 뒤에 계속 새로 셈한다(리뷰 1 — 장애가
+    /// 길어도 경보가 낡은 판정에 머물지 않게).
+    readiness_at: Option<Instant>,
 }
 
 /// 미리 고르기 계산([`plan`])은 HA VM × 노드 × VM만큼 걸리므로 core 실행기 밖(`spawn_blocking`)에서 한다. 결과는
 /// 다음 틱에 받고, 계산 중에는 새로 시작하지 않는다. 리더 자리를 잃으면 버린다(계산은 끝까지 가지만 결과를 버린다).
+/// 복구 중에 시작한 계산은 판정만 쓴다(`true`).
 #[derive(Default)]
-struct Planner(Option<JoinHandle<Plans>>);
+struct Planner(Option<(JoinHandle<Plans>, bool)>);
 
 impl Planner {
-    /// 끝난 계산의 결과. 계산 중이거나 시작하지 않았으면 None이다.
-    async fn finished(&mut self) -> Option<Plans> {
-        if !self.0.as_ref()?.is_finished() {
-            return None;
+    /// 끝난 계산을 `plans`에 들인다(복구 중에 시작한 것은 판정만). 지금 복구 중(`recovering`)이면 복구 전에 시작한
+    /// 계산도 판정만 들인다 — 복구가 쓰는 대상을 바꾸지 않고, 판정은 이미 든 것보다 새것일 때만(리뷰 2). 계산 중이거나
+    /// 시작하지 않았으면 그대로다.
+    async fn finished(&mut self, plans: &mut Plans, recovering: bool) {
+        if !self.0.as_ref().is_some_and(|(h, _)| h.is_finished()) {
+            return;
         }
-        match self.0.take()?.await {
-            Ok(plans) => Some(plans),
+        let Some((handle, readiness_only)) = self.0.take() else {
+            return;
+        };
+        match handle.await {
+            Ok(done) if readiness_only || recovering => {
+                if plans
+                    .readiness_at
+                    .is_none_or(|at| done.at.is_some_and(|d| d >= at))
+                {
+                    plans.readiness = done.readiness;
+                    plans.readiness_at = done.at;
+                }
+            }
+            Ok(done) => *plans = done,
             Err(e) => {
                 tracing::warn!(error = %e, "cannot choose HA recovery targets in advance");
-                None
             }
         }
     }
 
-    /// 계산 중이 아니면 `compute`를 시작한다(시작했으면 true).
-    fn start(&mut self, compute: impl FnOnce() -> Plans + Send + 'static) -> bool {
+    /// 계산 중이 아니면 `compute`를 시작한다(시작했으면 true). `readiness_only`면 끝난 뒤 판정만 쓴다.
+    fn start(
+        &mut self,
+        readiness_only: bool,
+        compute: impl FnOnce() -> Plans + Send + 'static,
+    ) -> bool {
         if self.0.is_some() {
             return false;
         }
-        self.0 = Some(tokio::task::spawn_blocking(compute));
+        self.0 = Some((tokio::task::spawn_blocking(compute), readiness_only));
         true
     }
 }
@@ -281,6 +307,12 @@ impl Plans {
     /// 다시 계산할 때다.
     fn due(&self, now: Instant, every: Duration) -> bool {
         self.at
+            .is_none_or(|at| now.saturating_duration_since(at) >= every)
+    }
+
+    /// 판정을 다시 셀 때다(복구 중).
+    fn readiness_due(&self, now: Instant, every: Duration) -> bool {
+        self.readiness_at
             .is_none_or(|at| now.saturating_duration_since(at) >= every)
     }
 
@@ -476,7 +508,8 @@ impl PowerFencing {
 }
 
 /// 노드마다 그 노드가 지금 죽으면 HA VM을 옮길 노드를 고른다: 그 노드의 VM을 모두 자리에서 빼고, 옮길 VM을
-/// 복구 순서([`recovery_order`])로 [`pick`]해 앞 VM의 자리를 다음 VM에 센다(복구와 같은 셈).
+/// 복구 순서([`recovery_order`])로 [`recovery_pick`](복구가 다시 고를 때와 같은 판단 — TPM 사본·꺼진 채 두는 VM)해 앞
+/// VM의 자리를 다음 VM에 센다(복구와 같은 셈).
 fn plan(
     inv: &Inventory,
     leases: &Leases,
@@ -484,56 +517,67 @@ fn plan(
     b: Instant,
     down: &BTreeSet<Uuid>,
     policy: PlacementPolicy,
+    reserve: Option<HaReserve>,
 ) -> Plans {
     let loads = Loads::from_leases(leases, &inv.nodes, now);
     let scorer = Scorer {
         loads: &loads,
         policy,
     };
+    let eligible = |n: &Node| !down.contains(&n.id) && ready(now, b, leases, n);
     let mut targets = BTreeMap::new();
+    let mut cases = Vec::new();
     for node in inv.nodes.iter().filter(|n| n.status.ha.is_some()) {
-        let mut vms: Vec<&Vm> = inv
-            .vms
-            .iter()
-            .filter(|vm| recoverable(vm, node.id))
-            .collect();
-        if vms.is_empty() {
-            continue;
+        let outcome = failure_outcome(inv, &[node.id], eligible, &scorer);
+        if inv.vms.iter().any(|vm| recoverable(vm, node.id)) {
+            let chosen = outcome.moves.iter().map(|m| (m.vm, m.to)).collect();
+            targets.insert(node.id, chosen);
         }
-        vms.sort_by(|a, b| recovery_order(a, b));
-        let mut assign = Assign::default();
-        for vm in inv.vms.iter().filter(|vm| vm.spec.node == Some(node.id)) {
-            assign.unplace(vm.id);
-        }
-        let mut chosen = BTreeMap::new();
-        for vm in vms {
-            let migrating = vm.status.migration.as_ref().map(|m| m.node);
-            let eligible = |n: &Node| {
-                n.id != node.id
-                    && Some(n.id) != migrating
-                    && !down.contains(&n.id)
-                    && ready(now, b, leases, n)
-            };
-            let replicas = !stays_stopped(vm);
-            let target = match pick(vm, inv, &assign, eligible, &scorer, replicas) {
-                Pick::Node(t) | Pick::Violating(t, _) => t,
-                Pick::NoNode(_) | Pick::Blocked(_) => continue,
-            };
-            chosen.insert(vm.id, target);
-            if !stays_stopped(vm) {
-                assign.place(vm.id, target);
-            }
-        }
-        targets.insert(node.id, chosen);
+        cases.push((node, outcome));
     }
+    let reserve = reserve.map(|r| reserve_check(inv, r));
     Plans {
         at: Some(now),
         targets,
+        readiness: Some(readiness(inv, &cases, reserve)),
+        readiness_at: Some(now),
+    }
+}
+
+/// 노드 `node`의 복구 회차를 연다: 그 노드의 옮길 VM([`recoverable`])을 복구 순서([`recovery_order`])로 돌려주고, 그 노드의
+/// VM을 모두 `assign`에서 자리 잡지 않은 것으로 둔다(죽은 노드의 VM은 펜싱으로 꺼졌으므로 자리로 세지 않는다). 복구
+/// ([`recover_node`])와 미리 고르기·시뮬레이션([`failure_outcome`])이 함께 쓴다.
+pub(crate) fn recovery_round<'a>(
+    inv: &'a Inventory,
+    node: Uuid,
+    assign: &mut Assign,
+) -> Vec<&'a Vm> {
+    let mut vms: Vec<&Vm> = inv.vms.iter().filter(|vm| recoverable(vm, node)).collect();
+    vms.sort_by(|a, b| recovery_order(a, b));
+    for vm in inv.vms.iter().filter(|vm| vm.spec.node == Some(node)) {
+        assign.unplace(vm.id);
+    }
+    vms
+}
+
+/// VM `vm`을 받을 수 있는 노드인지(복구의 공통 조건): 죽은 노드(`failed`)와 그 VM의 마이그레이션을 받던 노드(같은 실행
+/// 디렉터리를 쓰는 QEMU가 남아 있을 수 있다)가 아니다. 나머지(리스·HA 검사·끄는 중)는 부르는 쪽이 더한다.
+pub(crate) fn may_receive(n: &Node, vm: &Vm, failed: &[Uuid]) -> bool {
+    !failed.contains(&n.id) && vm.status.migration.as_ref().map(|m| m.node) != Some(n.id)
+}
+
+/// 노드 `target`으로 옮긴 VM을 다음 VM의 규칙과 미할당 메모리에 센다: 켜는 VM은 그 노드에 자리 잡고, 꺼진 채 두는 VM
+/// (`state: stopped`)은 자리 잡지 않는다.
+pub(crate) fn count_move(assign: &mut Assign, vm: &Vm, target: Uuid) {
+    if stays_stopped(vm) {
+        assign.unplace(vm.id);
+    } else {
+        assign.place(vm.id, target);
     }
 }
 
 /// 복구 순서: `ha.priority`가 높은 VM이 먼저, 같으면 이름 순
-fn recovery_order(a: &Vm, b: &Vm) -> Ordering {
+pub(crate) fn recovery_order(a: &Vm, b: &Vm) -> Ordering {
     priority(b)
         .cmp(&priority(a))
         .then_with(|| a.name.cmp(&b.name))
@@ -547,7 +591,7 @@ fn priority(vm: &Vm) -> u8 {
 }
 
 /// `state: stopped`인 HA VM: 옮기되 켜지 않는다.
-fn stays_stopped(vm: &Vm) -> bool {
+pub(crate) fn stays_stopped(vm: &Vm) -> bool {
     vm.spec
         .ha
         .as_ref()
@@ -641,6 +685,7 @@ async fn tick(
         *starting = Starting::default();
         *plans = Plans::default();
         *planner = Planner::default();
+        ctx.state.placement.update(|b| b.ha = None);
         power.reset();
         watch.reset();
         return;
@@ -659,9 +704,12 @@ async fn tick(
     };
     // 노드가 리스 갱신에 실어 보낸 부하 요약과 배치 정책. 이 틱의 모든 대상 고르기가 쓴다.
     let loads = Loads::from_leases(&leases, &inv.nodes, now);
-    let policy = crate::settings::current(cluster)
+    let settings = crate::settings::current(cluster).ok();
+    let policy = settings
+        .as_ref()
         .map(|s| s.spec.placement().policy)
         .unwrap_or_default();
+    let reserve = settings.and_then(|s| s.spec.ha_reserve);
     let scorer = Scorer {
         loads: &loads,
         policy,
@@ -691,12 +739,13 @@ async fn tick(
     let recovering = !failed.is_empty();
     let down = power.attempts.down();
     starting.prune(&inv, now);
-    if let Some(done) = planner.finished().await {
-        *plans = done;
-    }
+    planner.finished(plans, recovering).await;
+    publish(ctx.state, plans, config.plan_every, now);
     if !recovering && plans.due(now, config.plan_every) {
         let (inv, leases, down) = (inv.clone(), leases.clone(), down.clone());
-        planner.start(move || plan(&inv, &leases, now, b, &down, policy));
+        planner.start(false, move || {
+            plan(&inv, &leases, now, b, &down, policy, reserve)
+        });
     }
     for node in failed {
         let plan = plans.of(node, now, config.plan_every);
@@ -725,6 +774,13 @@ async fn tick(
     } else {
         inv
     };
+    // 복구 중에도 N+1 판정은 복구한 뒤의 자리로 다시 센다(대상 미리 고르기는 쉰다 — 리뷰 1).
+    if recovering && plans.readiness_due(now, config.plan_every) {
+        let (inv, leases, down) = (inv.clone(), leases.clone(), down.clone());
+        planner.start(true, move || {
+            plan(&inv, &leases, now, b, &down, policy, reserve)
+        });
+    }
     let relocated = relocate(ctx, &inv, &leases, now, b, &health, &scorer).await;
     // 옮긴 뒤의 자리로 위반을 센다.
     let inv = if relocated {
@@ -765,6 +821,23 @@ async fn tick(
         )
         .await;
     }
+}
+
+/// 마지막 미리 고르기의 N+1 판정을 게시판에 쓴다(`GET /ha/readiness`, `ReadPlacement`의 `ha_readiness` — 계획 81).
+fn publish(state: &AppState, plans: &Plans, plan_every: Duration, now: Instant) {
+    let computed_at = plans
+        .readiness_at
+        .map(|at| unix_now().saturating_sub(now.saturating_duration_since(at).as_secs()));
+    let ha = HaBoard {
+        readiness: plans.readiness.clone(),
+        computed_at,
+        plan_every,
+    };
+    state.placement.update(|b| {
+        if b.ha.as_ref() != Some(&ha) {
+            b.ha = Some(ha);
+        }
+    });
 }
 
 /// 임기 `term`의 기준점 b. 그 임기에서 처음이면(임기가 바뀌었거나 리더가 아니었으면) `now`로 잡는다.
@@ -1074,20 +1147,11 @@ async fn recover_node(
         waiting: 0,
         moved: vec![],
     };
-    let mut vms: Vec<Vm> = inv
-        .vms
-        .iter()
-        .filter(|vm| recoverable(vm, node))
-        .cloned()
-        .collect();
-    vms.sort_by(recovery_order);
     // 죽은 노드의 VM은 펜싱으로 꺼졌으므로 자리로 세지 않는다. 옮긴 VM은 새 자리로 센다(같은 노드의 affinity
     // 상대는 먼저 옮긴 VM을 따라간다).
     let mut assign = Assign::default();
-    for vm in inv.vms.iter().filter(|vm| vm.spec.node == Some(node)) {
-        assign.unplace(vm.id);
-    }
-    for vm in &vms {
+    let vms = recovery_round(&inv, node, &mut assign);
+    for vm in vms {
         let result = recover_vm(
             ctx,
             &mut fence,
@@ -1150,13 +1214,11 @@ async fn recover_vm(
     health: &Health<'_>,
     scorer: &Scorer<'_>,
 ) -> Result<(), ClusterError> {
-    let migrating = vm.status.migration.as_ref().map(|m| m.node);
     let now = Instant::now();
-    // 죽은 노드와 마이그레이션을 받던 노드(같은 실행 디렉터리를 쓰는 QEMU가 남아 있을 수 있다)는 빼고,
-    // 리스가 살아 있어야 하며 이 VM에 영향을 주는 HA 검사가 실패하지 않아야 한다.
+    // 죽은 노드와 마이그레이션을 받던 노드는 빼고([`may_receive`]), 리스가 살아 있어야 하며 이 VM에 영향을 주는 HA
+    // 검사가 실패하지 않아야 한다.
     let eligible = |n: &Node| {
-        n.id != failed.id
-            && Some(n.id) != migrating
+        may_receive(n, vm, &[failed.id])
             && !queue.down.contains(&n.id)
             && ready(now, b, leases, n)
             && !health.blocks(vm, n, inv)
@@ -1288,10 +1350,8 @@ async fn recover_vm(
     // 다음 VM의 규칙과 미할당 메모리에 센다.
     if spec.power == PowerState::Running {
         queue.starting.add(target, vm.id, Instant::now());
-        assign.place(vm.id, target);
-    } else {
-        assign.unplace(vm.id);
     }
+    count_move(assign, vm, target);
     finish(ctx, vm, failed, target).await;
     Ok(())
 }
@@ -1347,8 +1407,8 @@ async fn placed(ctx: Ctx<'_>, vm: &Vm, pick: Pick) -> Result<Option<Uuid>, Clust
             tracing::warn!(vm = %vm.name, rules = ?rules, "HA recovery breaks placement rules that allow it (ha_may_violate)");
             Ok(Some(target))
         }
-        Pick::NoNode(detail) => {
-            let error = detail.unwrap_or_else(|| NO_NODE.into());
+        Pick::NoNode(_) => {
+            let error = pick_error(&pick).unwrap_or_default();
             if vm.status.last_error.as_ref() != Some(&error) {
                 let status = VmStatus {
                     last_error: Some(error.clone()),
@@ -1359,11 +1419,8 @@ async fn placed(ctx: Ctx<'_>, vm: &Vm, pick: Pick) -> Result<Option<Uuid>, Clust
             }
             Ok(None)
         }
-        Pick::Blocked(rules) => {
-            let error = format!(
-                "HA cannot place this VM: placement rule {}",
-                rules.join(", ")
-            );
+        Pick::Blocked(ref rules) => {
+            let error = pick_error(&pick).unwrap_or_default();
             let ha = vm.status.ha.clone().unwrap_or_default();
             if vm.status.last_error.as_ref() != Some(&error) || ha.error.as_ref() != Some(&error) {
                 let status = VmStatus {
@@ -1379,6 +1436,19 @@ async fn placed(ctx: Ctx<'_>, vm: &Vm, pick: Pick) -> Result<Option<Uuid>, Clust
             }
             Ok(None)
         }
+    }
+}
+
+/// 놓을 곳이 없는 [`Pick`]의 문구: 복구가 VM의 `last_error`에 남기는 것([`placed`])이고 시뮬레이션의 `stranded` 이유다.
+/// 놓을 곳이 있으면 None.
+pub(crate) fn pick_error(pick: &Pick) -> Option<String> {
+    match pick {
+        Pick::NoNode(detail) => Some(detail.clone().unwrap_or_else(|| NO_NODE.into())),
+        Pick::Blocked(rules) => Some(format!(
+            "HA cannot place this VM: placement rule {}",
+            rules.join(", ")
+        )),
+        Pick::Node(_) | Pick::Violating(..) => None,
     }
 }
 
@@ -1649,7 +1719,7 @@ fn pick_by(
 /// 죽은 노드 `failed`의 VM을 복구할 노드를 고른다([`pick`]). 꺼진 채 두는 VM은 복제본을 쓰지 않고(꺼진 동안 복제가
 /// 멈춰 낡았을 수 있고, 거기로 옮기면 옛 원본이 돌아온 뒤 그 좋은 디스크가 낡은 복제본으로 덮인다) 노드 로컬 풀 디스크
 /// 때문에 놓을 곳이 없으면 그 이유를 알린다(그 노드가 돌아오기를 기다린다).
-fn recovery_pick(
+pub(crate) fn recovery_pick(
     vm: &Vm,
     inv: &Inventory,
     assign: &Assign,
@@ -1715,7 +1785,7 @@ fn data_point(vm: &Vm, inv: &Inventory, node: Uuid) -> u64 {
 }
 
 /// VM을 노드 `node`에서 켜려면 승격할 복제본: 복제본이 필요하고([`needs_replica`]) 그 노드에 쓸 수 있는 복제본이 있다.
-fn promotion<'a>(vm: &'a Vm, inv: &Inventory, node: Uuid) -> Option<&'a ReplicaStatus> {
+pub(crate) fn promotion<'a>(vm: &'a Vm, inv: &Inventory, node: Uuid) -> Option<&'a ReplicaStatus> {
     if !needs_replica(vm, inv, node) {
         return None;
     }
@@ -2062,7 +2132,7 @@ pub(crate) fn runs_ha(vm: &Vm, node: Uuid) -> bool {
 
 /// 노드 `node`에 배정된 HA VM으로 실행하기로 된 것. `state: stopped`는 꺼져 있어도 노드를 옮긴다.
 /// 라이브 복원 중인 VM(계획 68 §11.4)은 오버레이가 그 노드에만 있어 다른 노드로 옮기지 않는다.
-fn recoverable(vm: &Vm, node: Uuid) -> bool {
+pub(crate) fn recoverable(vm: &Vm, node: Uuid) -> bool {
     vm.spec.node == Some(node)
         && vm.spec.ha_active()
         && vm.status.live_restore.is_none()
@@ -2449,6 +2519,8 @@ mod tests {
         plans = Plans {
             at: Some(t0),
             targets: BTreeMap::from([(node, BTreeMap::from([(vm_id, target)]))]),
+            readiness: None,
+            readiness_at: Some(t0),
         };
         assert!(!plans.due(t0 + Duration::from_secs(9), every));
         assert!(plans.due(t0 + every, every));
@@ -2464,36 +2536,99 @@ mod tests {
         assert!(plans.of(Uuid::now_v7(), t0, every).is_none());
     }
 
-    /// 계획 계산은 실행기 밖에서 하고, 끝나기 전에는 겹쳐 시작하지 않는다. 결과는 끝난 뒤에 받는다.
+    /// 계획 계산은 실행기 밖에서 하고, 끝나기 전에는 겹쳐 시작하지 않는다. 결과는 끝난 뒤에 받는다. 복구 중에 시작한
+    /// 계산(리뷰 1)은 판정과 그 때만 들이고 대상은 그대로 둔다.
     #[tokio::test]
     async fn planning_runs_off_the_runtime_one_at_a_time() {
         let (release, wait) = std::sync::mpsc::channel::<()>();
         let mut planner = Planner::default();
-        assert!(planner.finished().await.is_none());
+        let mut plans = Plans::default();
+        planner.finished(&mut plans, false).await;
+        assert_eq!(plans.at, None);
         let at = Instant::now();
-        assert!(planner.start(move || {
+        assert!(planner.start(false, move || {
             wait.recv().unwrap();
             Plans {
                 at: Some(at),
-                targets: BTreeMap::new(),
+                readiness_at: Some(at),
+                ..Default::default()
             }
         }));
         // 계산 중에는 새로 시작하지 않고 결과도 없다.
-        assert!(!planner.start(|| panic!("started twice")));
+        assert!(!planner.start(false, || panic!("started twice")));
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(planner.finished().await.is_none());
+        planner.finished(&mut plans, false).await;
+        assert_eq!(plans.at, None);
         release.send(()).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        let plans = loop {
-            if let Some(plans) = planner.finished().await {
-                break plans;
-            }
+        while plans.at.is_none() {
+            planner.finished(&mut plans, false).await;
             assert!(std::time::Instant::now() < deadline, "plan never finished");
             tokio::time::sleep(Duration::from_millis(10)).await;
-        };
+        }
         assert_eq!(plans.at, Some(at));
-        // 끝났으니 다시 시작할 수 있다.
-        assert!(planner.start(Plans::default));
+        // 끝났으니 다시 시작할 수 있다. 판정만 쓰는 계산은 대상과 그 때를 바꾸지 않는다.
+        let node = Uuid::now_v7();
+        plans.targets = BTreeMap::from([(node, BTreeMap::new())]);
+        let later = at + Duration::from_secs(30);
+        let readiness = HaReadiness {
+            level: orbivisor_types::simulate::ReadinessLevel::Ok,
+            spare_mib: 1,
+            worst: None,
+            reserve: None,
+            nodes: vec![],
+        };
+        let r = readiness.clone();
+        assert!(planner.start(true, move || Plans {
+            at: Some(later),
+            readiness: Some(r),
+            readiness_at: Some(later),
+            ..Default::default()
+        }));
+        while plans.readiness_at != Some(later) {
+            planner.finished(&mut plans, false).await;
+            assert!(std::time::Instant::now() < deadline, "plan never finished");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(plans.at, Some(at));
+        assert!(plans.targets.contains_key(&node));
+        assert_eq!(plans.readiness, Some(readiness.clone()));
+        assert!(!plans.readiness_due(later, Duration::from_secs(10)));
+        assert!(plans.readiness_due(later + Duration::from_secs(10), Duration::from_secs(10)));
+        // 리뷰 2: 복구 전에 시작한 온전한 계산이 복구 중에 끝나면 판정만 — 대상은 그대로, 이미 든 판정보다 옛것이면 버린다.
+        let earlier = at + Duration::from_secs(20);
+        assert!(planner.start(false, move || Plans {
+            at: Some(earlier),
+            targets: BTreeMap::new(),
+            readiness: None,
+            readiness_at: Some(earlier),
+        }));
+        while planner.0.is_some() {
+            planner.finished(&mut plans, true).await;
+            assert!(std::time::Instant::now() < deadline, "plan never finished");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(plans.at, Some(at));
+        assert!(plans.targets.contains_key(&node));
+        assert_eq!(plans.readiness, Some(readiness.clone()));
+        assert_eq!(plans.readiness_at, Some(later));
+        let newest = at + Duration::from_secs(40);
+        let r = readiness.clone();
+        assert!(planner.start(false, move || Plans {
+            at: Some(newest),
+            targets: BTreeMap::new(),
+            readiness: Some(HaReadiness { spare_mib: 2, ..r }),
+            readiness_at: Some(newest),
+        }));
+        while planner.0.is_some() {
+            planner.finished(&mut plans, true).await;
+            assert!(std::time::Instant::now() < deadline, "plan never finished");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(plans.at, Some(at));
+        assert!(plans.targets.contains_key(&node));
+        assert_eq!(plans.readiness.as_ref().map(|r| r.spare_mib), Some(2));
+        assert_eq!(plans.readiness_at, Some(newest));
     }
 
     fn attempt(term: u64, outcome: Outcome) -> Attempt {
@@ -2692,6 +2827,88 @@ mod tests {
         // 기록된 TPM 상태가 없으면 어디든(메모리가 같으면 이름순 등 배치 순서) 된다.
         none.vms[0].status.tpm_sha256 = None;
         assert!(matches!(recover(&none), Pick::Node(_)));
+    }
+
+    /// 미리 고르기도 복구가 다시 고를 때와 같은 판단([`recovery_pick`])이다: TPM 상태를 가진 노드가 죽으면 사본을 가진
+    /// 노드를 미리 고르고(배치 순서로는 앞서는 노드가 있어도), 사본이 없으면 미리 고르지 않는다. 미리 고른 대상은 복구가
+    /// TPM 사본을 다시 보지 않고 쓰므로 여기서 맞아야 한다.
+    #[test]
+    fn the_plan_picks_a_tpm_vm_only_a_node_with_a_current_copy() {
+        use orbivisor_types::node::FirmwareCaps;
+        let caps = |mut n: Node| {
+            n.status.firmware_caps = Some(FirmwareCaps {
+                tpm: true,
+                secure_boot: false,
+            });
+            n
+        };
+        let (failed, a, b) = (
+            caps(ha_node("failed")),
+            caps(ha_node("a")),
+            caps(ha_node("b")),
+        );
+        // 배치 순서(메모리가 같으면 id)로는 a가 앞선다.
+        assert!(a.id < b.id);
+        let mut web = vm("web", Some(50), failed.id);
+        web.spec.firmware = orbivisor_types::vm::Firmware::Uefi;
+        web.spec.tpm = true;
+        web.status.tpm_node = Some(failed.id);
+        web.status.tpm_sha256 = Some("ab".repeat(32));
+        web.status.firmware_copies = vec![b.id];
+        let mut inv = Inventory {
+            nodes: vec![failed.clone(), a.clone(), b.clone()],
+            vms: vec![web],
+            ..Default::default()
+        };
+        let leases = Leases::default();
+        let now = Instant::now();
+        let planned = |inv: &Inventory| {
+            plan(
+                inv,
+                &leases,
+                now,
+                now,
+                &BTreeSet::new(),
+                PlacementPolicy::default(),
+                None,
+            )
+            .targets
+            .get(&failed.id)
+            .cloned()
+            .unwrap_or_default()
+        };
+        let web = inv.vms[0].id;
+        assert_eq!(planned(&inv).get(&web), Some(&b.id));
+        inv.vms[0].status.firmware_copies.clear();
+        assert_eq!(planned(&inv).get(&web), None);
+        // 미리 고르지 못한 VM은 버리지 않고 N+1 판정에 남는다(설계 §3.4).
+        let plans = plan(
+            &inv,
+            &leases,
+            now,
+            now,
+            &BTreeSet::new(),
+            PlacementPolicy::default(),
+            None,
+        );
+        let readiness = plans.readiness.unwrap();
+        assert_eq!(
+            readiness.level,
+            orbivisor_types::simulate::ReadinessLevel::Insufficient
+        );
+        let failed_case = readiness
+            .nodes
+            .iter()
+            .find(|n| n.node == failed.id)
+            .unwrap();
+        assert_eq!(failed_case.stranded[0].vm_name, "web");
+        assert_eq!(
+            failed_case.stranded[0].reason,
+            tpm_unavailable("web", Some("failed"))
+        );
+        // 기록된 TPM 상태가 없으면 배치 순서대로다.
+        inv.vms[0].status.tpm_sha256 = None;
+        assert_eq!(planned(&inv).get(&web), Some(&a.id));
     }
 
     /// 노드 로컬 풀 디스크가 있는 VM은 쓸 수 있는 복제본이 있는 노드로만 옮기고, 둘이면 시점이 새로운 쪽이다. 복사
