@@ -165,6 +165,7 @@
       "DELETE /security-groups/{key}": "Delete security group {{key}}",
       "PATCH /security-groups/{key}": "Change security group {{key}}",
       "PATCH /settings": "Change cluster settings",
+      "POST /simulate": "Run a capacity simulation",
       "POST /storage-pools": "Create a storage pool",
       "DELETE /storage-pools/{key}": "Delete storage pool {{key}}",
       "PATCH /storage-pools/{key}": "Change storage pool {{key}}",
