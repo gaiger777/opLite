@@ -986,7 +986,8 @@
     "use": {
       "cpu": "CPU use",
       "mem": "Memory use",
-      "io": "Disk I/O"
+      "io": "Disk I/O",
+      "net": "Network"
     },
     "liveNote": "Allocated is what each VM is set to (fixed); used is the real value, refreshed every 5 seconds.",
     "group": {
@@ -6222,7 +6223,7 @@
   "meter": {
     "allocated": "Allocated",
     "used": "Used",
-    "provisioned": "Provisioned",
+    "provisioned": "Allocated",
     "bound": "Bound",
     "dedicated": "Dedicated",
     "over": "×{{times}} overcommitted",
@@ -6242,7 +6243,9 @@
       "1h": "1 h",
       "6h": "6 h",
       "24h": "24 h",
-      "7d": "7 d"
+      "7d": "7 d",
+      "30d": "30 d",
+      "1y": "1 y"
     },
     "customize": "Customize",
     "customizeHint": "Turn widgets on or off and drag them (or use the arrows) to reorder. Saved per user in this browser.",

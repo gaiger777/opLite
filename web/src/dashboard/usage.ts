@@ -16,8 +16,8 @@ export type VmUsage = components["schemas"]["VmUsage"];
 export type VmUsageResponse = components["schemas"]["VmUsageResponse"];
 export type VmSort = "cpu" | "memory" | "disk_io" | "network";
 
-/** 스파크라인 기간(설계 §3 — 1시간·6시간·24시간·7일) */
-export const HOME_RANGES = ["1h", "6h", "24h", "7d"] as const;
+/** 스파크라인 기간(설계 §3 — 1시간·6시간·24시간·7일, 사용자 피드백으로 30일·1년도) */
+export const HOME_RANGES = ["1h", "6h", "24h", "7d", "30d", "1y"] as const;
 export type HomeRange = (typeof HOME_RANGES)[number];
 
 const HOUR = 60 * 60 * 1000;
@@ -26,6 +26,8 @@ export const RANGE_MS: Record<HomeRange, number> = {
   "6h": 6 * HOUR,
   "24h": 24 * HOUR,
   "7d": 7 * 24 * HOUR,
+  "30d": 30 * 24 * HOUR,
+  "1y": 365 * 24 * HOUR,
 };
 
 /** 좁은 칸의 값 글: CPU %, 속도·메모리는 10 넘으면 소수 없이("44 MiB/s"). 홈 VM 위젯과 VM 목록(첫 묶음)이 함께 쓴다(리뷰 C6). */
@@ -188,11 +190,14 @@ export function useNodeLive(enabled = true) {
   });
 }
 
-/** 긴 기간의 기록 질의(6시간은 `from`, 24시간·7일은 `range` day·week) */
-function historyQuery(range: Exclude<HomeRange, "1h">) {
+/** 기록 API의 `range`(6시간은 없어 `from`으로 묻는다) */
+const HISTORY_RANGE = { "24h": "day", "7d": "week", "30d": "month", "1y": "year" } as const;
+
+/** 긴 기간의 기록 질의(6시간은 `from`, 24시간·7일·30일·1년은 `range` day·week·month·year) */
+export function historyQuery(range: Exclude<HomeRange, "1h">) {
   return range === "6h"
     ? { from: Date.now() - RANGE_MS["6h"], points: HISTORY_POINTS }
-    : { range: range === "24h" ? ("day" as const) : ("week" as const), points: HISTORY_POINTS };
+    : { range: HISTORY_RANGE[range], points: HISTORY_POINTS };
 }
 
 /** 노드 하나의 기간 기록(1시간이면 묻지 않는다 — 실시간 점을 쓴다) */
