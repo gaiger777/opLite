@@ -122,7 +122,9 @@ export function AddResourcesDialog({
     <FormDialog
       title={t("inventory.add.title", { name })}
       description={t("inventory.add.description", { name })}
-      submitLabel={t("inventory.move.submit", { count: items.length })}
+      submitLabel={
+        items.length > 0 ? t("inventory.move.submit", { count: items.length }) : t("folders.move")
+      }
       submitDisabled={items.length === 0 || over || preview.isFetching}
       className="sm:max-w-3xl"
       onClose={onClose}

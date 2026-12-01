@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Copy, Monitor, Plus } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -21,7 +21,7 @@ import { cpuPending } from "@/cpu/cpu";
 import { FirstSteps } from "@/dashboard/FirstSteps";
 import { useVmUsageSupport, type VmUsage } from "@/dashboard/usage";
 import { folderPath, folderTree, membersOf } from "@/folders/folders";
-import { MoveButton, MoveDialog } from "@/folders/MoveDialog";
+import { MoveButton } from "@/folders/MoveButton";
 import { formatBytes, formatMib } from "@/lib/format";
 import { useRefs } from "@/lib/recent";
 import { isTemplate } from "@/templates/templates";
@@ -35,6 +35,11 @@ import { VmMenu } from "@/vms/VmMenu";
 import { VmPeek } from "@/vms/VmPeek";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 import { VmPowerButton } from "@/vms/VmPowerButton";
+
+/** 폴더로 옮기기 확인(미리 보기 — 계획 83)은 열 때 받는다(첫 화면 묶음 밖). */
+const MoveDialog = lazy(async () => ({
+  default: (await import("@/folders/MoveDialog")).MoveDialog,
+}));
 
 export function vcpus(vm: Vm): number {
   return (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores;
@@ -437,17 +442,19 @@ export function VmListPage() {
         )}
       />
       {moving && (
-        <MoveDialog
-          items={moving.vms.map((vm) => ({
-            kind: "vm",
-            key: vm.name,
-            id: vm.id,
-            name: vm.name,
-            folder: vm.spec.folder ?? null,
-          }))}
-          onClose={() => setMoving(null)}
-          onDone={moving.clear}
-        />
+        <Suspense fallback={null}>
+          <MoveDialog
+            items={moving.vms.map((vm) => ({
+              kind: "vm",
+              key: vm.name,
+              id: vm.id,
+              name: vm.name,
+              folder: vm.spec.folder ?? null,
+            }))}
+            onClose={() => setMoving(null)}
+            onDone={moving.clear}
+          />
+        </Suspense>
       )}
       {bulk && (
         <VmBulkDialog

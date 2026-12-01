@@ -189,6 +189,7 @@
       "from": "from {{path}}",
       "onItem": "on this resource",
       "summary": "The global role of {{user}} is {{role}}.",
+      "summaryNone": "{{user}} has no global role.",
       "allFromGroups": "Everything above comes from groups.",
       "close": "Close"
     },
@@ -225,7 +226,8 @@
       "preview": "Preview",
       "previewReach": "{{who}} get {{role}} on {{what}} in {{where}}.",
       "previewPlain": "{{who}} get {{role}} on {{where}}.",
-      "groupWithCount": "{{name}} ({{count}} members)",
+      "groupWithCount_one": "{{name}} ({{count}} member)",
+      "groupWithCount_other": "{{name}} ({{count}} members)",
       "newFor": "New for {{name}}: {{list}}.",
       "already": "(already has {{list}})",
       "nothingNew": "{{name}} already has all of it.",

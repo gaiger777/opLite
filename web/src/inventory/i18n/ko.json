@@ -189,6 +189,7 @@
       "from": "{{path}}에서",
       "onItem": "이 자원에",
       "summary": "{{user}}의 전역 역할은 {{role}}입니다.",
+      "summaryNone": "{{user}}에게는 전역 역할이 없습니다.",
       "allFromGroups": "위 권한은 모두 그룹에서 옵니다.",
       "close": "닫기"
     },
@@ -225,7 +226,8 @@
       "preview": "미리 보기",
       "previewReach": "{{who}}이(가) {{where}}의 {{what}}에 {{role}}을(를) 받습니다.",
       "previewPlain": "{{who}}이(가) {{where}}에 {{role}}을(를) 받습니다.",
-      "groupWithCount": "{{name}}({{count}}명)",
+      "groupWithCount_one": "{{name}}({{count}}명)",
+      "groupWithCount_other": "{{name}}({{count}}명)",
       "newFor": "{{name}}에게 새로 생기는 권한: {{list}}.",
       "already": "({{list}}은(는) 이미 있음)",
       "nothingNew": "{{name}}에게는 새로 생기는 권한이 없습니다.",

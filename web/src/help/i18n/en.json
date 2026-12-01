@@ -1366,7 +1366,7 @@
     },
     "folders": {
       "page": {
-        "what": "A folder is a box for VMs (or networks, storage pools). Besides keeping things tidy, it is the unit for permissions and quotas.",
+        "what": "A folder is a box for VMs (or networks, storage pools). Besides keeping things tidy, it is the unit for permissions and quotas. A workspace holds VMs, networks and storage pools together, so one permission covers a whole team.",
         "how": "Permissions: a permission given on a folder with 'Apply inside' passes down to the folders and items below it.\nQuotas (VM folders only): caps on vCPUs, memory, disk and VM count for the folder and everything below it. Parent folders' caps apply too. Network and storage folders pass on permissions only.\nMoving: drag rows onto a folder on the left, or use Move to folder.",
         "when": "Make a folder per team or purpose (production/development), give that team permissions on it, and set a quota.",
         "caution": "Only empty folders can be deleted."

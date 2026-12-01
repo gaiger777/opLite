@@ -246,13 +246,22 @@ export function GrantDialog({
             const ok = able(r);
             const on = role !== undefined && roleKey(r) === roleKey(role);
             return (
-              <button
+              // 카드는 두 줄(이름 + 요약)이라 단추 대신 radio 역할의 칸이다(Space·Enter로 고른다).
+              <div
                 key={roleKey(r)}
-                type="button"
                 role="radio"
+                tabIndex={0}
                 aria-checked={on}
                 aria-disabled={!ok}
                 onClick={() => ok && setRole(roleKey(r))}
+                onKeyDown={(e) => {
+                  if (e.key === " " || e.key === "Enter") {
+                    e.preventDefault();
+                    if (ok) {
+                      setRole(roleKey(r));
+                    }
+                  }
+                }}
                 className={cn(
                   "flex min-h-16 flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                   on && "border-2 border-brand bg-brand-soft/50",
@@ -263,7 +272,7 @@ export function GrantDialog({
                 <span className="line-clamp-2 text-xs text-muted-foreground">
                   {ok ? roleSummary(t, r) : t("inventory.grant.tooBroad")}
                 </span>
-              </button>
+              </div>
             );
           })}
           {admin && (
@@ -286,27 +295,29 @@ export function GrantDialog({
             {t("inventory.grant.scope")}
           </legend>
           {([true, false] as const).map((value) => (
-            <label key={String(value)} className="flex items-start gap-2 text-sm">
+            <div key={String(value)} className="flex items-start gap-2 text-sm">
               <input
+                id={`grant-scope-${value}`}
                 type="radio"
                 name="grant-scope"
+                aria-describedby={`grant-scope-${value}-hint`}
                 className="mt-1 accent-(--brand)"
                 checked={propagate === value}
                 onChange={() => setPropagate(value)}
               />
-              <span>
-                <span className="font-semibold">
+              <div className="min-w-0">
+                <label htmlFor={`grant-scope-${value}`} className="font-semibold">
                   {value
                     ? t("inventory.grant.scopeAll", { name: label })
                     : t("inventory.grant.scopeSelf", { name: label })}
-                </span>{" "}
-                <span className="text-muted-foreground">
+                </label>{" "}
+                <span id={`grant-scope-${value}-hint`} className="text-muted-foreground">
                   {value
                     ? t("inventory.grant.scopeAllHint", { count: counts?.subtree.folder ?? 0 })
                     : t("inventory.grant.scopeSelfHint")}
                 </span>
-              </span>
-            </label>
+              </div>
+            </div>
           ))}
         </fieldset>
       )}

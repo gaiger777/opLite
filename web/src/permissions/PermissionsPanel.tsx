@@ -300,8 +300,8 @@ export function PermissionsPanel({ target, label }: { target: Target; label: str
         className="flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm hover:bg-muted"
       >
         <Eye className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="font-medium">{t("inventory.check.open")}</span>
-        <span className="ml-auto truncate text-xs text-muted-foreground">
+        <span className="shrink-0 font-medium whitespace-nowrap">{t("inventory.check.open")}</span>
+        <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">
           {t("inventory.check.openHint")}
         </span>
       </button>

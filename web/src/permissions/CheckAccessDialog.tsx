@@ -192,10 +192,12 @@ export function CheckAccessDialog({
           )}
           {data && (
             <p className="rounded-[9px] bg-muted px-3 py-2.5 text-sm">
-              {t("inventory.check.summary", {
-                user: user.name,
-                role: t(`roles.${data.role}`),
-              })}
+              {data.role === "none"
+                ? t("inventory.check.summaryNone", { user: user.name })
+                : t("inventory.check.summary", {
+                    user: user.name,
+                    role: t(`roles.${data.role}`),
+                  })}
               {fromGroups && ` ${t("inventory.check.allFromGroups")}`}
             </p>
           )}

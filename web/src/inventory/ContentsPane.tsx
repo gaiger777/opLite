@@ -36,7 +36,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { MoveButton, MoveDialog, type MoveItem } from "@/folders/MoveDialog";
+import { MoveButton } from "@/folders/MoveButton";
+import { MoveDialog, type MoveItem } from "@/folders/MoveDialog";
 import { useContents } from "@/inventory/api";
 import { endDrag, startDrag } from "@/inventory/InventoryTree";
 import {
@@ -585,6 +586,20 @@ function Contents({
         query={contents}
         labelledBy="inventory-folder-title"
         columnMenu={false}
+        phoneCard={(row) =>
+          row.type === "folder" ? (
+            <span className="text-sm text-muted-foreground">
+              {[folderKindLabel(t, row.folder.spec.kind), folderSummary(t, counts?.[row.id])]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          ) : (
+            <span className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="shrink-0">{t(`inventory.itemKind.${itemKind(row.item)}`)}</span>
+              <Summary item={row.item} nodeName={nodeName} />
+            </span>
+          )
+        }
         empty={t("inventory.empty")}
         emptyState={
           <EmptyState
@@ -648,7 +663,7 @@ function Contents({
         ref={sentinel}
         className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
       >
-        <span>{t("inventory.dragHint")}</span>
+        <span className="hidden md:inline">{t("inventory.dragHint")}</span>
         {hasNextPage && (
           <Button
             size="sm"

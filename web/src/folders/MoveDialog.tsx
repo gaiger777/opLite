@@ -9,7 +9,6 @@ import type { MemberKind } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
-import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { moveItems } from "@/folders/folders";
 import { DIMENSIONS, type Dimension, formatDimension } from "@/folders/UsageBars";
@@ -55,34 +54,6 @@ export function announceMove(
       duration: Infinity,
     });
   }
-}
-
-/** 일괄 막대의 "폴더로 옮기기…"(가능 n / 불가 m). 끌어 놓기의 키보드·휴대폰 대안이다. */
-export function MoveButton<T>({
-  items,
-  allowed,
-  onClick,
-}: {
-  items: T[];
-  allowed(item: T): boolean;
-  onClick(): void;
-}) {
-  const { t } = useTranslation();
-  const able = items.filter(allowed).length;
-  return (
-    <Button
-      size="sm"
-      variant="outline"
-      disabled={able === 0}
-      aria-label={t("folders.moveButton", { able, blocked: items.length - able })}
-      onClick={onClick}
-    >
-      {t("folders.moveTo")}
-      <span aria-hidden className="text-xs tabular-nums opacity-70">
-        {able}/{items.length}
-      </span>
-    </Button>
-  );
 }
 
 /** 노드(폴더·종류 묶음)의 이름: `/team-a/prod`, 묶음은 "VM·템플릿 맨 위" */
