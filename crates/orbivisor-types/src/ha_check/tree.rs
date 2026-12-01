@@ -260,6 +260,21 @@ impl HaCondition {
         if self.true_when_nothing() {
             return Err(HaTreeError::NoPositive);
         }
+        // 리뷰 2: `power_off`는 리스가 오래된 노드에서만 읽고 노드 잎은 그때 모름이라(`not`을 씌워도 모름), 긍정의 `power_off`와
+        // 노드 잎이 함께 있는 가지는 참이 될 수 없다.
+        // (가지가 너무 많으면 여기서는 넘어간다 — 위험 대응은 안전 검사가 거절한다.)
+        if let Ok(branches) = self.branches() {
+            for b in &branches {
+                if b.iter()
+                    .any(|(l, pos)| *pos && matches!(l, HaCondition::PowerOff))
+                    && b.iter().any(|(l, _)| l.is_node_leaf())
+                {
+                    return Err(HaTreeError::NeverTrue {
+                        branch: branch_text(b),
+                    });
+                }
+            }
+        }
         Ok(())
     }
 
@@ -534,6 +549,10 @@ pub enum HaTreeError {
         branch: String,
         action: HaCheckAction,
     },
+    #[error(
+        "the branch '{branch}' can never be true: power_off is read only when the node's lease is stale, and link, ping, pool and cluster_link are unknown then; put power_off in its own branch (power_off or (...))"
+    )]
+    NeverTrue { branch: String },
     #[error("grace_secs {grace} is too short for this check: use at least {min}")]
     Grace { grace: u32, min: u32 },
 }
@@ -574,6 +593,29 @@ mod tests {
             serde_json::to_value(c(hw("psu"))).unwrap(),
             json!({"kind": "hardware", "component": "psu", "level": "critical"})
         );
+    }
+
+    /// 리뷰 2: 긍정의 `power_off`와 노드 잎이 한 가지에 있으면 참이 될 수 없어 거절한다(대응과 상관없이).
+    #[test]
+    fn power_off_with_a_node_leaf_in_one_branch_is_rejected() {
+        let never = c(json!({"kind": "all", "of": [{"kind": "power_off"}, link("bond0")]}));
+        assert_eq!(
+            never.validate(HaCheckRole::Vm).unwrap_err().to_string(),
+            "the branch 'power_off and link(bond0)' can never be true: power_off is read only when the node's lease is stale, and link, ping, pool and cluster_link are unknown then; put power_off in its own branch (power_off or (...))"
+        );
+        // not을 씌워도 그때 모름이다
+        assert!(matches!(
+            c(json!({"kind": "all", "of": [{"kind": "power_off"}, {"kind": "not", "of": [link("bond0")]}]}))
+                .validate(HaCheckRole::Vm),
+            Err(HaTreeError::NeverTrue { .. })
+        ));
+        // 따로 가지면 된다, 하드웨어 잎과는 함께 둬도 된다
+        c(json!({"kind": "any", "of": [{"kind": "power_off"}, link("bond0")]}))
+            .validate(HaCheckRole::Vm)
+            .unwrap();
+        c(json!({"kind": "all", "of": [{"kind": "power_off"}, hw("psu")]}))
+            .validate(HaCheckRole::Vm)
+            .unwrap();
     }
 
     /// 끄면 안 되는 경우부터: 하드웨어만 가지·not만 가지는 위험 대응에서 거절, 경고·옮기기는 받는다.

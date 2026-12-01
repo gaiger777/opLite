@@ -908,7 +908,8 @@ fn decide_tree(
         now_ms,
     );
     let eval = health.tree(node, check);
-    // BMC 꺼짐(`power_off` 참)은 grace 시작 뒤에 끝난 몇 초 안의 읽기일 때만 꺼짐 확인으로 쓴다(리뷰 1 H1).
+    // BMC 꺼짐(`power_off` 참)은 노드가 스스로 꺼질 때(`fence_after`)가 지났고 grace 시작 뒤에 시작해 몇 초 안에 끝난, 모든
+    // 방법이 꺼짐이라 답한 읽기일 때만 꺼짐 확인으로 쓴다(리뷰 1 H1·리뷰 2 — [`PowerRead::fresh_off`]).
     let off_seen = eval.is_some_and(|e| e.powered_off);
     let powered_off = off_seen
         && health
@@ -1610,7 +1611,9 @@ async fn follow_evictions(
     }
     for (node, mut vms) in due {
         vms.sort_by(|a, b| a.0.name.cmp(&b.0.name));
-        if watch.escalated.contains(&node) || escalate(ctx, power, inv, node, &vms).await {
+        if watch.escalated.contains(&node)
+            || escalate(ctx, power, inv, node, &vms, &mut watch.last_dangerous).await
+        {
             watch.escalated.insert(node);
             for (vm, _) in &vms {
                 if let Some(entry) = watch.evicting.get_mut(&vm.id) {
@@ -1644,17 +1647,27 @@ async fn withdraw(ctx: Ctx<'_>, vm: &Vm) -> bool {
 /// 노드가 시간 안에 VM들(`vms`, 이름 순, 끄기 요청의 검사와 함께)을 끄지 않았다(답이 없거나 SIGKILL에도 끝나지
 /// 않는 QEMU): 노드마다 한 번에, `NodeFence`가 있으면 전원 끄기를 요청하고(확인 뒤 노드 장애 복구가 모든 HA VM을
 /// 옮긴다), 없으면 경고와 실패 기록 Task만 남긴다. 기록 Task는 노드마다 하나다(검사는 첫 VM의 것). 펜싱 설정을
-/// 읽지 못하면 false(다음 틱에 다시).
+/// 읽지 못하면 false(다음 틱에 다시). 리뷰 2: 그사이 얼렸거나 유지보수로 둔 노드는 끄지 않고 false(풀리면 다시 본다),
+/// 끄기를 요청하면 그것이 클러스터의 마지막 위험 대응이 된다(`last_dangerous` — 10분에 노드 하나).
 async fn escalate(
     ctx: Ctx<'_>,
     power: &mut PowerFencing,
     inv: &Inventory,
     node: Uuid,
     vms: &[(&Vm, String)],
+    last_dangerous: &mut Option<(Uuid, i64)>,
 ) -> bool {
     let Some((_, check)) = vms.first() else {
         return true;
     };
+    if inv
+        .nodes
+        .iter()
+        .find(|n| n.id == node)
+        .is_some_and(|n| n.status.frozen() || n.spec.maintenance)
+    {
+        return false;
+    }
     let name = node_name(inv, node);
     let secs = EVICT_TIMEOUT.as_secs();
     let names: Vec<String> = vms.iter().map(|(vm, _)| vm.name.clone()).collect();
@@ -1679,6 +1692,7 @@ async fn escalate(
                 node,
                 format!("HA check {check} failed and the node did not stop {listed}"),
             );
+            *last_dangerous = Some((node, wall_ms()));
             (
                 format!(
                     "the node did not stop {listed} within {secs}s; requested a power-off of the node"
@@ -2609,7 +2623,9 @@ mod tests {
                         *n,
                         PowerRead {
                             seen: crate::alerts::power::PowerSeen::Off("ipmi".into()),
+                            started: Some(wall_ms()),
                             finished: Some(wall_ms()),
+                            self_fenced: true,
                         },
                     )
                 })
@@ -2899,6 +2915,27 @@ mod tests {
         let d = tree_decided(&h, &mut CheckWatch::default(), &Inventory::default());
         assert!(d.is_empty(), "{d:?}");
         h.power.remove(&ids[0]);
+        let d = tree_decided(&h, &mut CheckWatch::default(), &Inventory::default());
+        assert!(d.is_empty(), "{d:?}");
+    }
+
+    /// 리뷰 2: 노드가 watchdog으로 스스로 꺼질 때(`fence_after`)가 지나지 않았으면 새 꺼짐 읽기여도 꺼짐 확인도 끄기도 하지 않고
+    /// 기다린다.
+    #[test]
+    fn a_power_off_read_before_self_fencing_waits() {
+        let ids = sorted(3);
+        let empty = BTreeMap::new();
+        let mut h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, false),
+            &[
+                (ids[0], Truth::True, true),
+                (ids[1], Truth::False, false),
+                (ids[2], Truth::False, false),
+            ],
+            Uuid::nil(),
+        );
+        h.power.get_mut(&ids[0]).unwrap().self_fenced = false;
         let d = tree_decided(&h, &mut CheckWatch::default(), &Inventory::default());
         assert!(d.is_empty(), "{d:?}");
     }

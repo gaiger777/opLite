@@ -25,7 +25,7 @@
 //! 쪽 먼저), 그 노드에 승격 표시를 하고 복제 방향을 뒤집는다. 대상 노드의 reconciler가 켜기 전에 복제본을 승격한다.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,7 +50,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::alerts::power::PowerReads;
+use crate::alerts::power::{PowerRead, PowerReads};
 use crate::auth::unix_now;
 use crate::ha_health::{self, CheckWatch, Health, Place, TreeInputs};
 use crate::placement::{self, Assign, Candidate};
@@ -751,7 +751,7 @@ async fn tick(
     let inputs = TreeInputs {
         nodes: &inv.nodes,
         now,
-        power: power.reads.reads(),
+        power: self_fenced(power.reads.reads(), &inv.nodes, &leases, now, b),
     };
     let Ok(health) = Health::load_with(cluster, &leases, inputs) else {
         return;
@@ -2200,6 +2200,29 @@ fn expired(now: Instant, b: Instant, leases: &Leases, node: &Node) -> bool {
 /// 받은 갱신이 없다.
 fn dead(now: Instant, b: Instant, leases: &Leases, node: &Node, attempts: &Attempts) -> bool {
     expired(now, b, leases, node) || attempts.confirmed_off(node.id, leases).is_some()
+}
+
+/// 전원 읽기마다 그 노드가 watchdog으로 스스로 꺼졌을 때가 지났는지 적는다: 리스가 `fence_after`(알리지 않는 계획 51 전
+/// 노드는 `recover_after`)보다 오래 끝났다. 리뷰 2: HA 검사의 꺼짐 확인(끄기 명령 없이 복구)은 BMC 읽기 하나만 믿지 않고 이때가
+/// 지나야 한다 — BMC가 다른 서버를 가리키게 잘못 설정됐어도 그 노드는 이미 스스로 꺼졌으므로 두 번 켜지지 않는다. 끄기 요청
+/// ([`PowerFencing::request`])으로 돌리지 않은 까닭: 잘못된 BMC면 다른 서버를 끄고, 끄기도 `fence_after` 전에는 노드가 스스로
+/// 꺼졌다는 보장이 없다.
+fn self_fenced(
+    mut reads: HashMap<Uuid, PowerRead>,
+    nodes: &[Node],
+    leases: &Leases,
+    now: Instant,
+    b: Instant,
+) -> HashMap<Uuid, PowerRead> {
+    for (id, read) in &mut reads {
+        read.self_fenced = nodes.iter().find(|n| n.id == *id).is_some_and(|n| {
+            n.status.ha.is_some_and(|ha| {
+                let after = ha.fence_after_secs.unwrap_or(ha.recover_after_secs);
+                lease_age(now, b, leases, n.id) >= Duration::from_secs(after)
+            })
+        });
+    }
+    reads
 }
 
 /// 복구·미리 고르기의 대상이 될 수 있는 노드: HA 가능 노드이고 리스가 `fence_after`(알리지 않는 계획 51 전 노드는

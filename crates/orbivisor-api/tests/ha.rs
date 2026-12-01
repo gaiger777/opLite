@@ -4041,9 +4041,11 @@ async fn two_nodes_failing_a_tree_check_together_are_handled_one_at_a_time() {
     manager.shutdown().await;
 }
 
-/// `power_off`: 리스가 오래된 노드의 BMC가 꺼짐이라고 답하면 끄기 명령 없이 그 HA VM을 옮긴다(꺼짐 확인).
+/// `power_off`(리뷰 2): BMC가 꺼짐이라고 답해도 노드가 watchdog으로 스스로 꺼질 때(`fence_after`, 알리지 않으면
+/// `recover_after`)가 지나기 전에는 꺼짐 확인으로 옮기지 않는다 — BMC 읽기 하나만 믿지 않는다(잘못 설정된 BMC·한 방법만
+/// 꺼짐이면 두 번 켜진다). 끄기 명령도 보내지 않는다. 그때가 지난 뒤의 꺼짐 확인은 `ha_health`의 판단 시험이 본다.
 #[tokio::test]
-async fn a_power_off_condition_recovers_without_a_power_off_command() {
+async fn a_power_off_condition_waits_for_the_node_to_fence_itself() {
     let env = Env::start().await;
     let failed = fast_node(&env, "failed", None, 600).await;
     let spare = fast_node(&env, "spare", None, 600).await;
@@ -4063,29 +4065,13 @@ async fn a_power_off_condition_recovers_without_a_power_off_command() {
     )
     .await;
     let fence = Arc::new(FakeFence::default());
-    // BMC는 이미 꺼졌다고 답한다(끄기 호출은 적히지 않는다).
+    // BMC는 이미 꺼졌다고 답한다.
     fence.off.lock().unwrap().push(failed);
     let manager = fence_manager(&env, fence.clone());
-    eventually("HA VM recovered", || {
-        let n = get(&env, a.id).spec.node;
-        n == Some(spare) || n == Some(other)
-    })
-    .await;
+    // 리스가 오래되고(5초) grace(1초)가 지나 전에는 꺼짐 확인을 했을 때를 넉넉히 넘긴다.
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    assert_eq!(get(&env, a.id).spec.node, Some(failed));
     assert!(fence.calls().is_empty(), "{:?}", fence.calls());
-    let tasks = check_tasks(&env);
-    assert_eq!(tasks.len(), 1, "{tasks:?}");
-    assert_eq!(
-        tasks[0],
-        (
-            failed,
-            TaskOp::HaCheck {
-                check: "off".into(),
-                action: HaCheckAction::Fence,
-                vms: vec!["a-vm".into()],
-                detail: "condition met: power_off; the BMC reports the node is off; recovering its HA VMs without a power-off".into(),
-            },
-            succeeded(),
-        )
-    );
+    assert!(check_tasks(&env).is_empty(), "{:?}", check_tasks(&env));
     manager.shutdown().await;
 }
