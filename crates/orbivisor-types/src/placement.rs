@@ -409,6 +409,15 @@ pub struct PlacementStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub ha_readiness: Option<crate::simulate::HaReadinessReport>,
+    /// 요청자가 볼 수 없는(폴더 권한) VM이라 `recommendations`에서 이름·id 없이 뺀 수(계획 81 리뷰 2). API가 요청자마다
+    /// 채운다(리더가 만든 상태에는 늘 0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub hidden_recommendations: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// 불균형(0.1% 단위): 노드 CPU·메모리 사용률의 표준편차와 그 평균
@@ -885,6 +894,7 @@ mod tests {
             nodes: vec![node.clone()],
             recommendations: vec![],
             ha_readiness: None,
+            hidden_recommendations: 0,
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(

@@ -1016,10 +1016,15 @@ impl History {
             )));
         }
         // 받은 파일의 종류로 VM 기록인지 할당 기록인지 가른다(계획 81). 할당 파일은 기능 `capacity-forecast`를 아는
-        // 노드에만 보낸다.
+        // 노드에만 보낸다. 그 밖의 종류(깨진 머리 포함)는 파일을 열기(만들기) 전에 거절한다(리뷰 2).
         let key = match rrd::kind_of(bytes) {
             Some(SeriesKind::VmAlloc) => Key::VmAlloc(vm),
-            _ => Key::Vm(vm),
+            Some(SeriesKind::Vm) => Key::Vm(vm),
+            _ => {
+                return Err(HistoryError::Invalid(
+                    "not a VM metrics history file".into(),
+                ));
+            }
         };
         // 밀어 넘긴 뒤 지운 핸들을 잡았으면 새 파일로 한 번 더 한다(지운 파일에 합치면 잃는다).
         for _ in 0..2 {
@@ -1934,6 +1939,12 @@ mod tests {
         ));
         // 받은 쪽 파일은 그대로다.
         assert_eq!(cpu(&b.history.read(&q).unwrap()), vec![Some(30.0); 24]);
+        // 리뷰 2: VM 기록·할당이 아닌 파일은 받는 쪽 파일을 만들기 전에 거절한다.
+        let fresh = Uuid::from_u128(3);
+        assert!(invalid(b.history.receive(fresh, b"not a history file")));
+        assert!(invalid(b.history.receive(fresh, &node)));
+        assert!(!rrd::vm_path(&b.metrics_dir(), fresh).exists());
+        assert!(!rrd::vm_alloc_path(&b.metrics_dir(), fresh).exists());
 
         a.history.remove(Key::Vm(vm)).unwrap();
         assert!(!rrd::vm_path(&a.metrics_dir(), vm).exists());

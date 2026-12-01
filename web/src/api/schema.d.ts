@@ -3493,6 +3493,7 @@ export interface paths {
         };
         /**
          * 최적 배치 상태: 설정, 노드마다의 부하(리더가 리스로 받은 요약), 균형 조정기의 마지막 결과. 로그인한 누구나 읽는다.
+         *     요청자가 볼 수 없는(폴더 권한) VM은 추천·HA 대비에서 이름·id 없이 수(`hidden_recommendations`·`hidden_vms`)로만.
          *     리더가 아닌 노드는 리더에 묻고, 묻지 못하면 503 `placement_unavailable`이다.
          */
         get: operations["get_placement"];
@@ -3551,7 +3552,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 균형 조정기의 마지막 회차가 추천한 옮기기(auto면 시작한 옮기기와 그 Task). 회차마다 새로 계산한다.
+         * 균형 조정기의 마지막 회차가 추천한 옮기기(auto면 시작한 옮기기와 그 Task). 회차마다 새로 계산한다. 요청자가 볼 수
+         *     없는(폴더 권한) VM의 추천은 뺀다.
          *     리더가 아닌 노드는 리더에 묻고, 묻지 못하면 503 `placement_unavailable`이다.
          */
         get: operations["list_recommendations"];
@@ -15142,6 +15144,12 @@ export interface components {
         PlacementStatus: {
             /** @description HA의 마지막 미리 고르기가 낸 N+1 판정(계획 81, `GET /ha/readiness`). 이 칸을 모르는 옛 리더의 답에는 없다. */
             ha_readiness?: components["schemas"]["HaReadinessReport"];
+            /**
+             * Format: int32
+             * @description 요청자가 볼 수 없는(폴더 권한) VM이라 `recommendations`에서 이름·id 없이 뺀 수(계획 81 리뷰 2). API가 요청자마다
+             *     채운다(리더가 만든 상태에는 늘 0).
+             */
+            hidden_recommendations?: number;
             /** @description 마지막 실행의 불균형 */
             imbalance?: components["schemas"]["ImbalanceView"];
             /**

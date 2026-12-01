@@ -262,8 +262,10 @@ struct Plans {
 struct Planner(Option<(JoinHandle<Plans>, bool)>);
 
 impl Planner {
-    /// 끝난 계산을 `plans`에 들인다(복구 중에 시작한 것은 판정만). 계산 중이거나 시작하지 않았으면 그대로다.
-    async fn finished(&mut self, plans: &mut Plans) {
+    /// 끝난 계산을 `plans`에 들인다(복구 중에 시작한 것은 판정만). 지금 복구 중(`recovering`)이면 복구 전에 시작한
+    /// 계산도 판정만 들인다 — 복구가 쓰는 대상을 바꾸지 않고, 판정은 이미 든 것보다 새것일 때만(리뷰 2). 계산 중이거나
+    /// 시작하지 않았으면 그대로다.
+    async fn finished(&mut self, plans: &mut Plans, recovering: bool) {
         if !self.0.as_ref().is_some_and(|(h, _)| h.is_finished()) {
             return;
         }
@@ -271,9 +273,14 @@ impl Planner {
             return;
         };
         match handle.await {
-            Ok(done) if readiness_only => {
-                plans.readiness = done.readiness;
-                plans.readiness_at = done.at;
+            Ok(done) if readiness_only || recovering => {
+                if plans
+                    .readiness_at
+                    .is_none_or(|at| done.at.is_some_and(|d| d >= at))
+                {
+                    plans.readiness = done.readiness;
+                    plans.readiness_at = done.at;
+                }
             }
             Ok(done) => *plans = done,
             Err(e) => {
@@ -732,7 +739,7 @@ async fn tick(
     let recovering = !failed.is_empty();
     let down = power.attempts.down();
     starting.prune(&inv, now);
-    planner.finished(plans).await;
+    planner.finished(plans, recovering).await;
     publish(ctx.state, plans, config.plan_every, now);
     if !recovering && plans.due(now, config.plan_every) {
         let (inv, leases, down) = (inv.clone(), leases.clone(), down.clone());
@@ -2536,7 +2543,7 @@ mod tests {
         let (release, wait) = std::sync::mpsc::channel::<()>();
         let mut planner = Planner::default();
         let mut plans = Plans::default();
-        planner.finished(&mut plans).await;
+        planner.finished(&mut plans, false).await;
         assert_eq!(plans.at, None);
         let at = Instant::now();
         assert!(planner.start(false, move || {
@@ -2550,12 +2557,12 @@ mod tests {
         // 계산 중에는 새로 시작하지 않고 결과도 없다.
         assert!(!planner.start(false, || panic!("started twice")));
         tokio::time::sleep(Duration::from_millis(50)).await;
-        planner.finished(&mut plans).await;
+        planner.finished(&mut plans, false).await;
         assert_eq!(plans.at, None);
         release.send(()).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while plans.at.is_none() {
-            planner.finished(&mut plans).await;
+            planner.finished(&mut plans, false).await;
             assert!(std::time::Instant::now() < deadline, "plan never finished");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -2579,15 +2586,49 @@ mod tests {
             ..Default::default()
         }));
         while plans.readiness_at != Some(later) {
-            planner.finished(&mut plans).await;
+            planner.finished(&mut plans, false).await;
             assert!(std::time::Instant::now() < deadline, "plan never finished");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(plans.at, Some(at));
         assert!(plans.targets.contains_key(&node));
-        assert_eq!(plans.readiness, Some(readiness));
+        assert_eq!(plans.readiness, Some(readiness.clone()));
         assert!(!plans.readiness_due(later, Duration::from_secs(10)));
         assert!(plans.readiness_due(later + Duration::from_secs(10), Duration::from_secs(10)));
+        // 리뷰 2: 복구 전에 시작한 온전한 계산이 복구 중에 끝나면 판정만 — 대상은 그대로, 이미 든 판정보다 옛것이면 버린다.
+        let earlier = at + Duration::from_secs(20);
+        assert!(planner.start(false, move || Plans {
+            at: Some(earlier),
+            targets: BTreeMap::new(),
+            readiness: None,
+            readiness_at: Some(earlier),
+        }));
+        while planner.0.is_some() {
+            planner.finished(&mut plans, true).await;
+            assert!(std::time::Instant::now() < deadline, "plan never finished");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(plans.at, Some(at));
+        assert!(plans.targets.contains_key(&node));
+        assert_eq!(plans.readiness, Some(readiness.clone()));
+        assert_eq!(plans.readiness_at, Some(later));
+        let newest = at + Duration::from_secs(40);
+        let r = readiness.clone();
+        assert!(planner.start(false, move || Plans {
+            at: Some(newest),
+            targets: BTreeMap::new(),
+            readiness: Some(HaReadiness { spare_mib: 2, ..r }),
+            readiness_at: Some(newest),
+        }));
+        while planner.0.is_some() {
+            planner.finished(&mut plans, true).await;
+            assert!(std::time::Instant::now() < deadline, "plan never finished");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(plans.at, Some(at));
+        assert!(plans.targets.contains_key(&node));
+        assert_eq!(plans.readiness.as_ref().map(|r| r.spare_mib), Some(2));
+        assert_eq!(plans.readiness_at, Some(newest));
     }
 
     fn attempt(term: u64, outcome: Outcome) -> Attempt {

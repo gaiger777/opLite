@@ -31,6 +31,7 @@ use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec, is_shared};
 use orbivisor_types::vm::VmSpec;
 use serde::Deserialize;
 use utoipa::IntoParams;
+use uuid::Uuid;
 
 use crate::auth::Principal;
 use crate::error::{ApiError, Json, Query};
@@ -276,7 +277,7 @@ async fn compute(
     );
 
     let mut partial = ForecastPartial::default();
-    // (수요 답, 그 노드 hugepages 풀 예약 MiB)
+    // (수요 답, 그 노드 hugepages 풀 예약 MiB, 노드를 등록한 때)
     let mut demands = Vec::new();
     let mut node_rows = Vec::new();
     for a in answers {
@@ -284,7 +285,7 @@ async fn compute(
             (Ok(d), Ok(h)) => {
                 let c = cap.nodes.iter().find(|c| c.id == a.node.id);
                 let hugepages = c.map_or(0.0, |c| forecast::node_baseline(c, ratio).hugepages_mib);
-                demands.push((d.clone(), hugepages));
+                demands.push((d.clone(), hugepages, registered_ms(a.node.id)));
                 if let Some(c) = c {
                     node_rows.push(node_forecast(&a.node, c, h, ratio, now, window));
                 }
@@ -455,12 +456,20 @@ fn node_forecast(
     }
 }
 
-/// 노드들의 `demand` 답(과 그 노드 hugepages 풀 예약)을 칸끼리 더해 클러스터 추세 넷을 낸다. 답한 노드 가운데 하나라도
-/// 그 칸을 모르면(`covered`가 없거나 그 칸이 없음) 그 칸은 모름이다 — 다만 노드 기록이 시작되기 전의 칸(창 안에 더한
-/// 노드)은 그 노드 수요 0으로 아는 칸이다(리뷰 1: 노드를 더하면 그날 앞이 모두 모름이 되지 않게). 실제 메모리는 RSS 합에
-/// 노드 호스트 몫(지금 값, 상수 — hugepages 풀 예약은 뺀다)을 더한다.
+/// 노드 id(UUIDv7 — 노드를 만들어 클러스터에 등록할 때 매긴다)의 시각(유닉스 밀리초). 시각이 없는 id면 모른다.
+fn registered_ms(id: Uuid) -> Option<i64> {
+    let (secs, nanos) = id.get_timestamp()?.to_unix();
+    Some(i64::try_from(secs).ok()?.saturating_mul(1000) + i64::from(nanos / 1_000_000))
+}
+
+/// 노드들의 `demand` 답(과 그 노드 hugepages 풀 예약, 노드를 등록한 때)을 칸끼리 더해 클러스터 추세 넷을 낸다. 답한 노드
+/// 가운데 하나라도 그 칸을 모르면(`covered`가 없거나 그 칸이 없음) 그 칸은 모름이다 — 다만 노드를 등록하기 전(등록한 칸
+/// 포함)이고 기록이 시작되기 전인 칸(창 안에 더한 노드)은 그 노드 수요 0으로 아는 칸이다(리뷰 1: 노드를 더하면 그날 앞이
+/// 모두 모름이 되지 않게). 등록한 뒤 빈 칸(창 앞부분에 꺼져 있던 노드)은 모름이다(리뷰 2: 0으로 세면 가짜 기울기). 등록한
+/// 때를 모르면 0으로 아는 칸이 없다. 실제 메모리는 RSS 합에 노드 호스트 몫(지금 값, 상수 — hugepages 풀 예약은 뺀다)을
+/// 더한다.
 fn cluster_forecast(
-    demands: &[(HistoryReply, f64)],
+    demands: &[(HistoryReply, f64, Option<i64>)],
     b: forecast::Baseline,
     now: i64,
     window: u32,
@@ -470,7 +479,7 @@ fn cluster_forecast(
     let mut cells: BTreeMap<i64, (usize, usize, [[f64; 2]; 4])> = BTreeMap::new();
     let host: f64 = demands
         .iter()
-        .filter_map(|(d, huge)| Some((f64::from(d.host_mem_mib?) - huge).max(0.0)))
+        .filter_map(|(d, huge, _)| Some((f64::from(d.host_mem_mib?) - huge).max(0.0)))
         .sum();
     let names = [
         DEMAND_BUSY_CORES,
@@ -478,7 +487,7 @@ fn cluster_forecast(
         DEMAND_VCPUS_ALLOC,
         DEMAND_MEM_ALLOC,
     ];
-    for (d, _) in demands {
+    for (d, _, registered) in demands {
         let first = d.start.div_euclid(step);
         let flag = |name: &str, k: usize| {
             d.columns
@@ -487,16 +496,19 @@ fn cluster_forecast(
                 .is_some()
         };
         let count = d.columns.get(DEMAND_COVERED).map_or(0, |c| c.avg.len());
-        // 이 노드 기록이 시작된 칸(그 앞은 이 노드가 없던 때 — 수요 0으로 안다). 기록이 하나도 없으면 막 더한 노드다.
+        // 이 노드 기록이 시작된 칸. 기록이 하나도 없으면 막 더한 노드다.
         let started = (0..count)
             .find(|k| flag(DEMAND_COVERED, *k))
             .unwrap_or(count);
+        // 이 노드가 없던 칸(등록하기 전 — 수요 0으로 안다)
+        let absent =
+            |k: usize| k < started && registered.is_some_and(|r| (first + k as i64) * step <= r);
         for k in 0..count {
             let cell = cells.entry(first + k as i64).or_default();
-            if k < started || flag(DEMAND_COVERED, k) {
+            if absent(k) || flag(DEMAND_COVERED, k) {
                 cell.0 += 1;
             }
-            if k < started || flag(DEMAND_ALLOC_COVERED, k) {
+            if absent(k) || flag(DEMAND_ALLOC_COVERED, k) {
                 cell.1 += 1;
             }
             for (j, name) in names.iter().enumerate() {
@@ -628,7 +640,7 @@ mod tests {
     fn demands_add_up_per_cell() {
         let a = demand(28, |x| 100.0 + 2.0 * x as f32, -20, Some(50.0));
         let b = demand(28, |x| 200.0 + 3.0 * x as f32, -10, None);
-        let c = cluster_forecast(&[(a, 0.0), (b, 0.0)], baseline(), NOW, 28);
+        let c = cluster_forecast(&[(a, 0.0, None), (b, 0.0, None)], baseline(), NOW, 28);
         assert_eq!(c.memory.current, Some(300.0 - 5.0 + 50.0));
         assert!((c.memory.slope_per_day.unwrap() - 5.0).abs() < 1e-6);
         assert_eq!(c.cpu.current, Some(295.0));
@@ -642,22 +654,50 @@ mod tests {
         for k in 0..8 {
             gap.columns.get_mut(DEMAND_COVERED).unwrap().avg[k] = None;
         }
+        // 창 안에 등록한 노드(9번째 칸에 등록 — 그 칸에서 기록 시작): 앞 칸은 0으로 안다.
+        let joined = Some(gap.start + 8 * H6 + 60_000);
         let full = demand(28, |_| 1.0, -28, None);
-        let c = cluster_forecast(&[(full, 0.0), (gap.clone(), 0.0)], baseline(), NOW, 28);
+        let c = cluster_forecast(
+            &[(full, 0.0, None), (gap.clone(), 0.0, joined)],
+            baseline(),
+            NOW,
+            28,
+        );
         assert_eq!(
             c.cpu.days_used, 28,
-            "a node's cells before its record began are known zero"
+            "a node's cells before it joined are known zero"
         );
         // 기록이 시작된 뒤의 빈 칸은 모름이다.
+        let mut later = gap.clone();
         for k in 8..16 {
-            gap.columns.get_mut(DEMAND_COVERED).unwrap().avg[k] = None;
+            later.columns.get_mut(DEMAND_COVERED).unwrap().avg[k] = None;
         }
         for k in 0..8 {
-            gap.columns.get_mut(DEMAND_COVERED).unwrap().avg[k] = Some(1.0);
+            later.columns.get_mut(DEMAND_COVERED).unwrap().avg[k] = Some(1.0);
         }
         let full = demand(28, |_| 1.0, -28, None);
-        let c = cluster_forecast(&[(full, 0.0), (gap, 0.0)], baseline(), NOW, 28);
+        let c = cluster_forecast(
+            &[(full, 0.0, None), (later, 0.0, joined)],
+            baseline(),
+            NOW,
+            28,
+        );
         assert_eq!(c.cpu.days_used, 26);
+        // 리뷰 2: 창 앞부분에 꺼져 있던 기존 노드(창 전에 등록)의 빈 칸은 모름 — 0으로 세지 않는다.
+        let full = demand(28, |_| 1.0, -28, None);
+        let c = cluster_forecast(
+            &[(full, 0.0, None), (gap, 0.0, Some(NOW - 60 * DAY_MS))],
+            baseline(),
+            NOW,
+            28,
+        );
+        assert_eq!(c.cpu.days_used, 26);
+        assert!(c.cpu.slope_per_day.unwrap().abs() < 1e-9, "{:?}", c.cpu);
+        // 노드 id(UUIDv7)의 시각이 등록한 때다. 시각이 없는 id면 모른다.
+        let before = SystemClock.now_ms();
+        let at = registered_ms(Uuid::now_v7()).unwrap();
+        assert!((before..=before + 60_000).contains(&at), "{at} {before}");
+        assert_eq!(registered_ms(Uuid::from_u128(1)), None);
         // 답한 노드가 없으면 자료 모자람
         let none = cluster_forecast(&[], baseline(), NOW, 28);
         assert_eq!(none.cpu.status, TrendStatus::InsufficientData);
@@ -721,7 +761,7 @@ mod tests {
         assert_eq!(f.vcpus_alloc.capacity, 12.0);
         // 클러스터 호스트 몫: 3000 − 풀 2048
         let d = demand(28, |_| 100.0, -28, Some(3000.0));
-        let c = cluster_forecast(&[(d, 2048.0)], baseline(), NOW, 28);
+        let c = cluster_forecast(&[(d, 2048.0, None)], baseline(), NOW, 28);
         assert_eq!(c.memory.current, Some(100.0 + 952.0));
         // 기준이 0이면(공유 스레드 없음) 가득이 아니라 기준 없음
         let zero = forecast::Baseline {
@@ -730,7 +770,9 @@ mod tests {
         };
         let d = demand(28, |_| 1.0, -28, None);
         assert_eq!(
-            cluster_forecast(&[(d, 0.0)], zero, NOW, 28).cpu.status,
+            cluster_forecast(&[(d, 0.0, None)], zero, NOW, 28)
+                .cpu
+                .status,
             TrendStatus::NoBaseline
         );
     }
@@ -746,7 +788,7 @@ mod tests {
             };
             let mut r = empty();
             r.vcpu_ratio = ratio;
-            r.cluster = cluster_forecast(&[(d.clone(), 0.0)], b, NOW, 28);
+            r.cluster = cluster_forecast(&[(d.clone(), 0.0, None)], b, NOW, 28);
             r.partial.unsupported = vec!["old".into()];
             forecast::lower_if_partial(&mut r.cluster.vcpus_alloc, &r.partial);
             r

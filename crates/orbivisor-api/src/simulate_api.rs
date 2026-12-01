@@ -17,7 +17,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use orbivisor_types::capacity;
 use orbivisor_types::node::{CAPACITY_FORECAST, Node, NodeSpec, PoolState, ha_capable};
-use orbivisor_types::placement::NodeLoadView;
+use orbivisor_types::placement::{NodeLoadView, PlacementMove, PlacementStatus};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::SettingsSpec;
 use orbivisor_types::simulate::{
@@ -117,7 +117,7 @@ pub(crate) struct Hidden {
     names: BTreeSet<String>,
 }
 
-fn hidden_vms(state: &AppState, principal: &Principal) -> Result<Hidden, ApiError> {
+pub(crate) fn hidden_vms(state: &AppState, principal: &Principal) -> Result<Hidden, ApiError> {
     let vms = state.cluster.list::<VmSpec>()?.1;
     let owners = crate::authz::Owners::load(&state.cluster)?;
     let visible: BTreeSet<Uuid> = state
@@ -166,6 +166,19 @@ impl Hidden {
         for n in &mut r.nodes {
             n.hidden_vms = self.drop(&mut n.stranded, |s| s.vm);
         }
+    }
+
+    /// `GET /placement`(리뷰 2): HA 대비의 못 켜는 VM과 추천에서 볼 수 없는 VM을 빼고 수로만
+    pub(crate) fn placement(&self, s: &mut PlacementStatus) {
+        if let Some(r) = s.ha_readiness.as_mut().and_then(|h| h.readiness.as_mut()) {
+            self.readiness(r);
+        }
+        s.hidden_recommendations = self.recommendations(&mut s.recommendations);
+    }
+
+    /// 추천에서 볼 수 없는 VM의 것을 빼고 뺀 수를 돌려준다(리뷰 2).
+    pub(crate) fn recommendations(&self, moves: &mut Vec<PlacementMove>) -> u32 {
+        self.drop(moves, |m| m.vm)
     }
 
     fn drain(&self, d: &mut SimDrainResult) {

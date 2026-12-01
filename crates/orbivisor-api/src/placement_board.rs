@@ -155,6 +155,7 @@ pub fn placement_status(
         nodes,
         recommendations: board.recommendations,
         ha_readiness,
+        hidden_recommendations: 0,
     })
 }
 

@@ -604,6 +604,19 @@ async fn the_leader_shows_ha_readiness() {
         (Some(2), Some(1))
     );
     assert_eq!(case_a["stranded"][0]["vm_name"], "y", "{report}");
+    // 리뷰 2: `GET /placement`의 HA 대비도 같이 가린다.
+    let (status, placement) = reader.get("/placement").await;
+    assert_eq!(status, StatusCode::OK, "{placement}");
+    let case = placement["ha_readiness"]["readiness"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["name"] == "a")
+        .unwrap();
+    assert_eq!(case["hidden_vms"], 1, "{placement}");
+    assert!(!placement.to_string().contains("\"y\""), "{placement}");
+    let (_, placement) = admin.get("/placement").await;
+    assert!(placement.to_string().contains("\"y\""), "{placement}");
 }
 
 /// 리뷰 1: 복구할 노드가 오래 남아도(놓을 곳이 없는 HA VM) 리더는 판정을 복구 틱 뒤에 계속 새로 세어 `stale`이 아니고
