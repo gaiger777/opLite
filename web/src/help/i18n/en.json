@@ -173,6 +173,11 @@
       }
     },
     "nodes": {
+      "vcpu": {
+        "what": "vCPU capacity is how many vCPUs a node can hand out to VMs at 1:1. It equals the node's logical CPUs (threads) — 16 cores with hyper-threading make 32.",
+        "how": "Allocated \"58 / 32 vCPU ×1.8\" means the VMs were given 58 vCPUs, 1.8 times the capacity of 32 (overcommit). Host-reserved and dedicated CPUs are taken out of the shared capacity.",
+        "caution": "Shared vCPUs up to ×4 are treated as normal. When all VMs are busy at once, they wait for each other and slow down."
+      },
       "page": {
         "what": "A node is one server that runs VMs. This page shows each node's state, resources and failure handling at a glance.",
         "how": "Maintenance stops placing new VMs on the node, and Drain node moves running VMs to other nodes. HA VMs run only on nodes with a forced-reboot device (watchdog): when a node loses the cluster it first stops its HA VMs, and if that fails the watchdog reboots it, so another node can safely start the same VM.",

@@ -8,7 +8,7 @@
       "full": "Open the map"
     },
     "bar": {
-      "cpu": "{{allocated}} shared vCPU / {{total}} threads",
+      "cpu": "{{allocated}} shared / {{total}} vCPU",
       "noStorage": "no local pools",
       "dedicated": "dedicated {{used}} / {{total}}",
       "nodeWide": "of the whole node"
@@ -76,14 +76,14 @@
         "dedicated": "dedicated",
         "shared": "shared"
       },
-      "gridSummary": "{{threads}} threads: {{reserved}} reserved, {{dedicated}} dedicated ({{used}} in use), {{shared}} shared",
+      "gridSummary": "{{threads}} logical CPUs: {{reserved}} reserved, {{dedicated}} dedicated ({{used}} in use), {{shared}} shared",
       "legend": "Hatched: reserved for the host. Filled: dedicated (dark when a VM is pinned). Outlined: shared.",
-      "shared": "{{vcpus}} shared vCPUs on {{threads}} threads — overcommit {{times}}",
+      "shared": "{{vcpus}} shared vCPUs / capacity {{threads}} vCPU — overcommit {{times}}",
       "vms": "VMs on this node",
       "pinned_one": "{{count}} vCPU pinned to {{cpus}}",
       "pinned_other": "{{count}} vCPUs pinned to {{cpus}}",
-      "floating_one": "{{count}} vCPU on the shared threads",
-      "floating_other": "{{count}} vCPUs on the shared threads"
+      "floating_one": "{{count}} vCPU on the shared CPUs",
+      "floating_other": "{{count}} vCPUs on the shared CPUs"
     },
     "memory": {
       "title": "Memory",
