@@ -7,6 +7,7 @@ mod common;
 use std::collections::HashMap;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -16,8 +17,9 @@ use orbivisor_restore::archive::tar::TarGzWriter;
 use orbivisor_restore::archive::zip::ZipWriter;
 use orbivisor_restore::archive::{Archive, Feeder};
 use orbivisor_restore::proto::{
-    AgentError, Attrs, EntryKind, ErrorCode, Event, Frame, FrameKind, Hello, Name, PROTO_VERSION,
-    Reply, Request, STREAM_WINDOW, StreamCheck, Volume, VolumeKind, read_frame, write_frame,
+    AgentError, Attrs, EntryKind, ErrorCode, Event, Frame, FrameKind, Hello, MAX_PAYLOAD, Name,
+    PROTO_VERSION, Reply, Request, STREAM_WINDOW, StreamCheck, Volume, VolumeKind, read_frame,
+    write_frame,
 };
 
 fn volume(id: &str, fs: Option<&str>) -> Volume {
@@ -35,8 +37,15 @@ fn volume(id: &str, fs: Option<&str>) -> Volume {
     }
 }
 
+/// 틀 하나·쓰기 하나를 기다리는 상한 — 멈추면 묶음 전체를 막지 않고 실패한다.
+const IO_TIMEOUT: Duration = Duration::from_secs(60);
+
 struct Client {
+    /// 쓰는 쪽(읽기는 따로 도는 스레드가 `frames`로)
     sock: UnixStream,
+    /// 받은 틀 — opld처럼 읽기를 쓰기와 떼어, 쓰기(몫·요청)가 막혀 있어도 에이전트의 틀을 계속 받는다. 한 스레드에서
+    /// 읽고 쓰면 에이전트의 읽는 스레드가 나가는 쪽을 기다리는 동안 서로를 기다려 멈춘다.
+    frames: Receiver<Frame>,
     next: u32,
     /// 다른 흐름의 틀(나중에 읽음)
     parked: HashMap<u32, Vec<Frame>>,
@@ -59,14 +68,25 @@ fn start(fs: Arc<dyn Fs>, opts: ServeOptions) -> (Client, Hello) {
     };
     let h = hello.clone();
     let agent = std::thread::spawn(move || serve(Arc::new(volumes), h, reader, theirs, opts));
+    ours.set_write_timeout(Some(IO_TIMEOUT)).unwrap();
+    let mut rd = ours.try_clone().unwrap();
+    let (tx, frames) = mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(Some(f)) = read_frame(&mut rd) {
+            if tx.send(f).is_err() {
+                break;
+            }
+        }
+    });
     let mut c = Client {
         sock: ours,
+        frames,
         next: 1,
         parked: HashMap::new(),
         held: None,
         agent: Some(agent),
     };
-    let f = read_frame(&mut c.sock).unwrap().unwrap();
+    let f = c.recv();
     assert_eq!((f.stream, f.kind), (0, FrameKind::Resp));
     let Reply::Hello(got) = f.parse::<Reply>().unwrap() else {
         panic!("hello first");
@@ -83,6 +103,14 @@ impl Client {
         id
     }
 
+    fn recv(&mut self) -> Frame {
+        match self.frames.recv_timeout(IO_TIMEOUT) {
+            Ok(f) => f,
+            Err(RecvTimeoutError::Timeout) => panic!("no frame from the agent in {IO_TIMEOUT:?}"),
+            Err(RecvTimeoutError::Disconnected) => panic!("agent closed"),
+        }
+    }
+
     fn frame_for(&mut self, id: u32) -> Frame {
         if let Some(q) = self.parked.get_mut(&id)
             && !q.is_empty()
@@ -90,7 +118,7 @@ impl Client {
             return q.remove(0);
         }
         loop {
-            let f = read_frame(&mut self.sock).unwrap().expect("agent closed");
+            let f = self.recv();
             // 받자마자 몫을 돌려준다(이 시험 클라이언트는 다른 흐름의 틀을 메모리에 둔다).
             if f.cost() > 0 && self.held != Some(f.stream) {
                 write_frame(&mut self.sock, &Frame::ack(f.stream, f.cost() as u32)).unwrap();
@@ -571,6 +599,55 @@ fn cancel_stops_a_read() {
     c.shutdown();
 }
 
+/// 에이전트의 읽는 스레드는 취소에 답하는 동안(나가는 쪽이 가득 차 쓰기 잠금을 기다림) 들어오는 틀을 읽지 않는다.
+/// 그때 클라이언트의 쓰기(몫·요청)가 들어오는 쪽을 채우면, 읽기와 쓰기를 한 스레드에서 하는 클라이언트는 서로를
+/// 기다려 멈춘다(`cancel_stops_a_read`가 TCG 실험실에서 3시간 멈춤 — 읽는 스레드가 늦어 몫 틀이 쌓였다). opld처럼
+/// 시험 클라이언트도 쓰기가 막혀 있는 동안 따로 읽어야 한다.
+#[test]
+fn a_blocked_write_does_not_stop_reading() {
+    let opts = ServeOptions {
+        chunk: 4096,
+        ..ServeOptions::default()
+    };
+    let m = MemFs::new();
+    m.file(&path_of("huge"), vec![0u8; 64 << 20]);
+    let (mut c, _) = start(Arc::new(m), opts);
+    let req = Request::Read {
+        volume: "disk0p1".into(),
+        path: path_of("huge"),
+    };
+    let id = c.send(&req);
+    // 나가는 쪽이 가득 차 흐름 스레드가 쓰기 잠금을 쥔 채 막힌다(창 4 MiB > 소켓 버퍼).
+    std::thread::sleep(Duration::from_millis(200));
+    // 읽는 스레드는 취소 깃발을 세우고 끝 틀을 쓰려고 잠금을 기다린다 — 들어오는 쪽을 읽지 않는다.
+    let cancel = c.send(&Request::Cancel { stream: id });
+    std::thread::sleep(Duration::from_millis(200));
+    // 소켓 버퍼보다 큰 요청: 에이전트가 읽어 주어야 다 써진다(멈추면 `IO_TIMEOUT`으로 실패).
+    let big = c.next;
+    c.next += 1;
+    let pad = "x".repeat(MAX_PAYLOAD - 64);
+    let payload = format!("{{\"op\":\"format\",\"pad\":\"{pad}\"}}").into_bytes();
+    write_frame(&mut c.sock, &Frame::new(big, FrameKind::Req, payload))
+        .expect("the agent drains our writes while we keep reading");
+    let mut check = StreamCheck::new(&req, 0);
+    let mut last = None;
+    while !check.done() {
+        last = Some(check.feed(c.frame_for(id)).unwrap());
+    }
+    assert!(matches!(
+        last,
+        Some(Event::Failed(AgentError {
+            code: ErrorCode::Cancelled,
+            ..
+        }))
+    ));
+    assert_eq!(c.frame_for(cancel), Frame::end(cancel));
+    let f = c.frame_for(big);
+    assert_eq!(f.kind, FrameKind::Err);
+    assert_eq!(f.parse::<AgentError>().unwrap().code, ErrorCode::BadRequest);
+    c.shutdown();
+}
+
 #[test]
 fn concurrent_streams_and_busy() {
     let opts = ServeOptions {
@@ -579,8 +656,8 @@ fn concurrent_streams_and_busy() {
         ..ServeOptions::default()
     };
     let m = MemFs::new();
-    m.file(&path_of("a"), vec![b'a'; 3 << 20]);
-    m.file(&path_of("b"), vec![b'b'; 3 << 20]);
+    m.file(&path_of("a"), vec![b'a'; 6 << 20]);
+    m.file(&path_of("b"), vec![b'b'; 6 << 20]);
     let (mut c, _) = start(Arc::new(m), opts);
     let ra = Request::Read {
         volume: "disk0p1".into(),
@@ -592,14 +669,14 @@ fn concurrent_streams_and_busy() {
     };
     let a = c.send(&ra);
     let b = c.send(&rb);
-    // 두 흐름이 소켓 버퍼를 채워 막혀 있는 동안 셋째는 거절된다.
+    // 두 흐름이 창(4 MiB)을 다 써 몫을 기다리는 동안 셋째는 거절된다(파일이 창보다 크다).
     std::thread::sleep(Duration::from_millis(200));
     let third = c.call(Request::Probe);
     assert_eq!(failed(&third).code, ErrorCode::Busy);
     let eb = c.collect(b, &rb);
     let ea = c.collect(a, &ra);
-    assert_eq!(data(&ea), vec![b'a'; 3 << 20]);
-    assert_eq!(data(&eb), vec![b'b'; 3 << 20]);
+    assert_eq!(data(&ea), vec![b'a'; 6 << 20]);
+    assert_eq!(data(&eb), vec![b'b'; 6 << 20]);
     // 끝난 뒤에는 다시 받는다.
     assert!(matches!(
         c.call(Request::Probe)[0],

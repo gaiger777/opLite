@@ -127,6 +127,20 @@ it("picks the pool that fills first, then the fullest", () => {
     used: { ...p.used, full_at: undefined, full_range: undefined },
   }));
   expect(firstFullPool(later)?.pool).toBe("local");
+  // 날을 모르면 막 만든 풀(자료 모자람)은 더 차 있어도 뒤로
+  const fresh = [
+    ...later,
+    {
+      ...later[0]!,
+      pool: "aaa-new",
+      used: {
+        ...later[0]!.used,
+        status: "insufficient_data" as const,
+        current: later[0]!.used.capacity,
+      },
+    },
+  ];
+  expect(firstFullPool(fresh)?.pool).toBe("local");
   expect(firstFullPool([])).toBeUndefined();
 });
 

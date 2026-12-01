@@ -20,3 +20,7 @@
 1 e164c2e9c5c57aec916d3dd527de9ace8d7bd9390dc273f681ed21f67a1748a1
 # 계획 81·83 합치기: 두 쪽 저장 자료형 변경(용량 경보 조건·폴더 종류 workspace)을 함께 — 각 기능 상수로 막혀 섞인 판에서 쓰이지 않는다 → 같은 번호
 1 d054bbb01099e052cd01a734dc0868dd0cfe0bd64ee72f1e8a47ef05578f8137
+# 노드 메모리 장착·kdump 칸(NodeStatus.memory_installed_mib·memory_kdump_mib — 선택 칸, 화면용; 앞 판은 모르는 칸을 무시 — 같은 번호)
+1 8746737b8ddddb7042d2dc1a793334181a3d29bf960d143b7d9a2ea3971f1444
+# 계획 83과 노드 메모리 장착·kdump 칸을 합침(main 합치기 — 선택 칸만 더해짐 — 같은 번호)
+1 1264c60ed4f4eea3c1bea2a00e119cc0f2d30b4e32ca0a5b6378ba7383fa6210

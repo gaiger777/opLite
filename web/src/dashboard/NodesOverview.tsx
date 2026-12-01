@@ -35,6 +35,7 @@ import { UsageMeter } from "@/components/UsageMeter";
 import { usage } from "@/dashboard/CapacityWidget";
 import { DetailPanel } from "@/dashboard/DetailPanel";
 import { HomeMap } from "@/dashboard/HomeMap";
+import { MemoryInstalled } from "@/dashboard/MemoryInstalled";
 import { NetText } from "@/dashboard/NetText";
 import { VcpuHelp } from "@/dashboard/Kpis";
 import { pickFault } from "@/dashboard/pick";
@@ -258,7 +259,14 @@ function NodeCard({
             format={pctText}
             dim={dim}
             range={range}
-            alloc={meter(t("physical.table.memoryOf", { node: row.node }), memory)}
+            alloc={
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="min-w-0 flex-1">
+                  {meter(t("physical.table.memoryOf", { node: row.node }), memory)}
+                </span>
+                <MemoryInstalled node={node} name={row.node} />
+              </span>
+            }
           />
           <ResourceLine
             name={t("home.disk")}
@@ -483,10 +491,15 @@ function NodeRow({
           dim={dim}
           range={range}
           alloc={
-            <AllocCell
-              label={t("physical.table.memoryOf", { node: row.node })}
-              parts={memoryMeter(t, row.memory)}
-            />
+            <span className="flex min-w-0 items-end gap-1">
+              <span className="min-w-0 flex-1">
+                <AllocCell
+                  label={t("physical.table.memoryOf", { node: row.node })}
+                  parts={memoryMeter(t, row.memory)}
+                />
+              </span>
+              <MemoryInstalled node={node} name={row.node} />
+            </span>
           }
         />
       </TableCell>

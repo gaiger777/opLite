@@ -233,7 +233,10 @@ export function firstFullPool(pools: readonly PoolForecast[]): PoolForecast | un
     if (wx != null && wy != null && wx !== wy) return wx - wy;
     if (wx != null && wy == null) return -1;
     if (wx == null && wy != null) return 1;
-    return share(y) - share(x) || x.pool.localeCompare(y.pool);
+    // 가득 찰 날을 모르면 자료가 모자란 풀(막 만든 풀)보다 기록이 있는 풀을 먼저
+    const sx = x.used.status === "insufficient_data" ? 1 : 0;
+    const sy = y.used.status === "insufficient_data" ? 1 : 0;
+    return sx - sy || share(y) - share(x) || x.pool.localeCompare(y.pool);
   })[0];
 }
 

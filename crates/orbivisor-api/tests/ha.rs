@@ -126,6 +126,8 @@ async fn node_with(
         online: true,
         cpus: 4,
         memory_mib,
+        memory_installed_mib: None,
+        memory_kdump_mib: None,
         hypervisor: "mock".into(),
         bridges: vec![],
         arch: Some(Arch::Aarch64),
