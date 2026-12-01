@@ -39,7 +39,8 @@ const slot = (page: Page, name: string | RegExp) =>
   page.getByRole("group", { name: typeof name === "string" ? new RegExp(`^${esc(name)}`) : name });
 const esc = (s: string) => s.replace(/[()]/g, "\\$&");
 /** 끌기 틀의 알림 줄(지도의 노드 줄 `<p aria-live>`와 다름) */
-const announcer = (page: Page) => page.locator("div[role=status][aria-live=polite]");
+const announcer = (page: Page) =>
+  page.locator("div[role=status][aria-live=polite]").filter({ hasText: /\S/ });
 /** 요약의 서버 확인 상태 줄(알림 줄에도 같은 글이 있다) */
 const checkStatus = (page: Page, text: string) =>
   page.getByRole("complementary").getByText(text, { exact: true });
