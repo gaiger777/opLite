@@ -72,8 +72,8 @@
     },
     "move": "{{name}} 옮기기",
     "more": "{{name}} 더 보기",
-    "up": "위로",
-    "down": "아래로",
+    "up": "{{name}} 위로",
+    "down": "{{name}} 아래로",
     "wrap": "묶음으로 감싸기",
     "unwrap": "묶음 풀기",
     "negate": "아님으로 바꾸기",
@@ -118,7 +118,14 @@
       "truncated": "대상이 많아 200개까지만 보입니다.",
       "result": "{{name}}: {{truth}}",
       "value": "값 {{value}}",
-      "valueThreshold": "값 {{value}} · 기준 {{threshold}}"
+      "valueThreshold": "값 {{value}} · 기준 {{threshold}}",
+      "empty": "조건을 더하면 평가할 수 있습니다."
+    },
+    "previewNote": {
+      "durations_not_checked": "지속 시간(for …)은 따지지 않았습니다 — 지금 조건이 맞는지만 봅니다.",
+      "node_state_unreadable": "이 노드가 제 상태를 읽지 못했습니다.",
+      "sdn_on_leader": "SDN 관찰은 리더에만 있어 그것이 필요한 조건은 여기서 모름으로 보입니다.",
+      "power_on_leader": "오프라인 노드의 전원 읽기는 리더의 경보 엔진에만 있어 노드 전원 꺼짐이 여기서 모름으로 보입니다."
     },
     "metricNames": {
       "temp_max": "최고 온도 °C",

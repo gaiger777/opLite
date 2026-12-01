@@ -73,6 +73,7 @@
       "fromFenceMethod": "Uses the fencing {{kind}} method.",
       "passwordSaved": "Saved — type only to change",
       "passwordHelp": "Leave empty to keep the saved password.",
+      "passwordAgain": "The connection target changed — enter the password again.",
       "inband": "Read in-host IPMI",
       "inbandHint": "With /dev/ipmi0, reads sensors and the event log without credentials. Skipped when a Redfish BMC is used.",
       "smart": "Read disk SMART",

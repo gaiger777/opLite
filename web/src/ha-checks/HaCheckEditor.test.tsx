@@ -237,6 +237,36 @@ it("evaluates again only after a change and puts a node's values on the cards", 
   expect(sent.previews[1]).toMatchObject({ spec: { grace_secs: 305 } });
 });
 
+it("does not stay busy when an unanswered evaluation is dropped", async () => {
+  let release: (() => void) | null = null;
+  let first = true;
+  const sent = setup([RACK], {
+    preview: () => {
+      if (first) {
+        first = false;
+        // 첫 묻기는 답하지 않은 채 둔다(아래에서 몸이 바뀐 뒤 버린다).
+        return new Promise<Response>(
+          (r) => (release = () => r(HttpResponse.json(PREVIEW))),
+        ) as never;
+      }
+      return HttpResponse.json(PREVIEW);
+    },
+  });
+  const user = userEvent.setup();
+  open("/ha-checks/rack");
+  const preview = await screen.findByRole("region", { name: "Evaluate now" });
+  await waitFor(() => expect(sent.previews).toHaveLength(1), { timeout: 3000 });
+  expect(within(preview).getByText("Evaluating…")).toBeInTheDocument();
+  // 답을 기다리는 동안 바꿨다 되돌린다 — 버린 묻기 뒤에 같은 몸을 다시 묻는다.
+  const grace = screen.getByLabelText("Wait time (seconds)");
+  await user.type(grace, "5");
+  await user.type(grace, "{Backspace}");
+  await waitFor(() => expect(sent.previews).toHaveLength(2), { timeout: 3000 });
+  await within(preview).findByText("node-a", {}, { timeout: 3000 });
+  expect(within(preview).queryByText("Evaluating…")).toBeNull();
+  release!();
+});
+
 it("marks the cards of a branch without direct evidence", async () => {
   setup([], {
     preview: () =>

@@ -3505,7 +3505,18 @@
       "ha_check_observed": "HA 검사 관찰: 했을 일 기록",
       "ha_capacity_insufficient": "HA 대비 모자람(노드 하나가 죽으면 못 켜는 HA VM)",
       "ha_capacity_degraded": "HA 대비 모자람·넘침(노드 하나가 죽으면)",
-      "capacity_runway": "{{days}}일 안에 용량 가득"
+      "capacity_runway": "{{days}}일 안에 용량 가득",
+      "hw_psu_redundancy_lost": "전원 이중화 상실",
+      "hw_psu_failed": "전원 공급 장치 고장",
+      "hw_fan_failed": "팬 고장",
+      "hw_temperature": "온도",
+      "hw_disk_failing": "디스크 고장 징후",
+      "hw_memory_errors": "메모리 오류",
+      "hw_raid_degraded": "RAID 저하",
+      "hw_bmc_unreachable": "BMC 닿지 않음",
+      "hw_sensor": "그 밖 센서",
+      "hw_event": "하드웨어 이벤트",
+      "node_power_off": "노드 전원 꺼짐"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3517,7 +3528,9 @@
       "net_tx": "네트워크 보내기 B/s",
       "mem_rss": "메모리 RSS MiB",
       "disk_read_iops": "디스크 읽기 IOPS",
-      "disk_write_iops": "디스크 쓰기 IOPS"
+      "disk_write_iops": "디스크 쓰기 IOPS",
+      "temp_max": "최고 온도 °C",
+      "net_errors": "포트 오류/초"
     },
     "kind": {
       "node_metric": "노드 지표",
@@ -3547,7 +3560,18 @@
       "node_joined": "노드 합류",
       "ha_check_observed": "HA 검사 관찰 기록",
       "ha_capacity_insufficient": "HA 대비(N+1) 모자람",
-      "capacity_runway": "용량 가득 예상"
+      "capacity_runway": "용량 가득 예상",
+      "hw_psu_redundancy_lost": "전원 이중화 상실",
+      "hw_psu_failed": "전원 공급 장치 고장",
+      "hw_fan_failed": "팬 고장",
+      "hw_temperature": "온도",
+      "hw_disk_failing": "디스크 고장 징후",
+      "hw_memory_errors": "메모리 오류",
+      "hw_raid_degraded": "RAID 저하",
+      "hw_bmc_unreachable": "BMC 닿지 않음",
+      "hw_sensor": "그 밖 센서",
+      "hw_event": "하드웨어 이벤트",
+      "node_power_off": "노드 전원 꺼짐"
     },
     "rules": {
       "create": "규칙 만들기",

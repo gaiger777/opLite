@@ -192,11 +192,12 @@ function NodeCard({
       aria-current={current ? "true" : undefined}
       className="gap-0 px-4 py-3 aria-[current]:border-brand"
     >
-      <div className="flex items-center gap-2 pb-1">
+      {/* 칩이 많으면 다음 줄로 — 노드 이름은 적어도 몇 글자 보이게(계획 82 리뷰) */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pb-1">
         <span aria-hidden className={cn("size-2 shrink-0 rounded-full", DOT[tone])} />
         <button
           type="button"
-          className="truncate text-sm font-semibold underline-offset-4 hover:underline"
+          className="min-w-20 truncate text-left text-sm font-semibold underline-offset-4 hover:underline"
           onClick={onOpen}
         >
           {row.node}

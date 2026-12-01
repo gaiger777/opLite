@@ -98,7 +98,9 @@ it("builds an and/or tree from one condition, moves blocks and saves it", async 
     "300",
   );
   const first = within(dialog).getByRole("group", { name: "Condition 1: Node metric" });
-  await user.click(within(first).getByRole("button", { name: "Move down" }));
+  await user.click(
+    within(first).getByRole("button", { name: "Move Condition 1: Node metric down" }),
+  );
   // 묶음 더하기(반대 종류 — "그리고" 묶음)
   await user.click(within(dialog).getByRole("button", { name: "Add a group to the Or group" }));
   expect(within(dialog).getByRole("region", { name: "And group" })).toBeInTheDocument();
@@ -181,7 +183,10 @@ it("waits after a 429, evaluates now and shows each block's result", async () =>
       }
       return HttpResponse.json({
         evaluator: "node",
-        notes: ["durations (for) are not checked in a preview"],
+        notes: [
+          { code: "durations_not_checked", message: "durations (for ...) are not checked" },
+          { code: "something_new", message: "a note this screen does not know" },
+        ],
         truncated: false,
         unreachable: ["node-c"],
         unsupported: [],
@@ -222,9 +227,13 @@ it("waits after a 429, evaluates now and shows each block's result", async () =>
   expect(asked).toBe(2);
   expect(within(preview).getByText("cpu 93.4 > 90")).toBeInTheDocument();
   expect(within(preview).getByText("Nodes that did not answer: node-c")).toBeInTheDocument();
+  // 덧말은 code로 번역하고, 모르는 code는 서버 문구 그대로
   expect(
-    within(preview).getByText("durations (for) are not checked in a preview"),
+    within(preview).getByText(
+      "Durations (for …) are not checked: this shows whether the conditions hold right now.",
+    ),
   ).toBeInTheDocument();
+  expect(within(preview).getByText("a note this screen does not know")).toBeInTheDocument();
   const pick = within(preview).getByRole("button", { name: /node-a: True/ });
   await user.click(pick);
   expect(pick).toHaveAttribute("aria-pressed", "true");
@@ -367,3 +376,55 @@ it("shows the matched conditions of a tree alert", async () => {
     await screen.findByText("Matched: cpu 93.4 > 90 (for 6m 10s); bond0 degraded"),
   ).toBeInTheDocument();
 });
+
+it("drops a late answer for an older condition and asks again with the current one", async () => {
+  setup();
+  const asked: unknown[] = [];
+  let release: (() => void) | null = null;
+  server.use(
+    http.post(apiUrl("/alert-rules/-preview"), async ({ request }) => {
+      const body = (await request.json()) as { spec: { condition: unknown } };
+      asked.push(body.spec.condition);
+      const old = asked.length === 1;
+      if (old) {
+        // 첫 답은 늦게 — 그 사이에 조건을 바꾼다.
+        await new Promise<void>((r) => (release = r));
+      }
+      return HttpResponse.json({
+        evaluator: "node",
+        notes: [],
+        truncated: false,
+        unreachable: [],
+        unsupported: [],
+        subjects: [
+          {
+            subject: { kind: "node", id: "n1", name: old ? "old-answer" : "new-answer" },
+            truth: "true",
+            tree: { truth: "true", of: [{ truth: "true" }, { truth: "true" }] },
+          },
+        ],
+      });
+    }),
+  );
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
+  const preview = await within(dialog).findByRole("region", { name: "Evaluate now" });
+  await user.click(within(preview).getByRole("button", { name: "Evaluate now" }));
+  await waitFor(() => expect(asked).toHaveLength(1));
+  const second = within(dialog).getByRole("group", { name: "Condition 2: Node metric" });
+  const value = within(second).getByLabelText("Threshold");
+  await user.clear(value);
+  await user.type(value, "70");
+  release!();
+  // 옛 답은 버린다 — 늦게 온 답이 화면을 덮지 않는다.
+  await new Promise((r) => setTimeout(r, 300));
+  expect(within(preview).queryByText("old-answer")).toBeNull();
+  // 옛 답은 버리고 지금 조건으로 다시 묻는다(5초 한도 뒤).
+  expect(await within(preview).findByText("new-answer", {}, { timeout: 8000 })).toBeInTheDocument();
+  expect(within(preview).queryByText("old-answer")).toBeNull();
+  expect(asked).toHaveLength(2);
+  expect(asked[1]).toMatchObject({ of: [{}, { value: 70 }] });
+}, 15_000);

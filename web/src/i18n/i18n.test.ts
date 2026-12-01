@@ -38,6 +38,7 @@ import helpEn from "@/help/i18n/en.json";
 import helpKo from "@/help/i18n/ko.json";
 import capacityEn from "@/capacity/i18n/en.json";
 import capacityKo from "@/capacity/i18n/ko.json";
+import { HW_KINDS } from "@/rules/tree";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -112,6 +113,23 @@ const MOVED_TO_COMMON = [
   ...["vms", "volumes", "nodes"].map((s) => `${s}.state`),
   ...["vms", "volumes"].map((s) => `${s}.node`),
 ];
+
+it("names the hardware alert kinds and metrics in the main strings (plan 82 review 1)", () => {
+  // 규칙 목록·활성 경보·SDN/링크 카드가 `alerts.kind.*`를 바로 쓴다 — 빌더 문구를 받기 전에도 이름이 나오게.
+  for (const lang of [ko, en]) {
+    for (const k of HW_KINDS) {
+      expect(lang.alerts.kind).toHaveProperty(k);
+      expect(lang.alerts.condition).toHaveProperty(k);
+    }
+    expect(lang.alerts.metric).toHaveProperty("temp_max");
+    expect(lang.alerts.metric).toHaveProperty("net_errors");
+  }
+  // 빌더 카드 이름과 같은 말(`kindName`이 `alerts.kind`를 먼저 본다)
+  for (const k of HW_KINDS) {
+    expect(en.alerts.kind[k]).toBe(rulesEn.rules.kindNames[k]);
+    expect(ko.alerts.kind[k]).toBe(rulesKo.rules.kindNames[k]);
+  }
+});
 
 it("keeps common words only under common", () => {
   for (const language of [en, ko]) {

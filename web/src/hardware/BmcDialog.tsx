@@ -1,6 +1,6 @@
 // BMC 설정 대화상자(계획 82-6 §7.3, admin): 연결 방법(없음·Redfish·IPMI·펜싱 설정 사용), 호스트 안 IPMI·SMART 켜기, 무시할 부품,
 // 저장된 설정으로 연결 시험, 지우기. 펜싱 대화상자(`NodeFenceDialog`)를 본뜨되 틀은 `FormDialog`(본문만 스크롤)다. 저장은 If-Match,
-// 비밀번호는 비워 두면 보내지 않는다(서버가 같은 BMC면 저장된 것을 둔다).
+// 비밀번호는 비워 두면 보내지 않는다(서버가 같은 BMC면 저장된 것을 둔다 — 다른 BMC면 다시 받는다).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { type RefObject, useState } from "react";
@@ -99,9 +99,42 @@ export function specOf(f: BmcForm): Spec {
   };
 }
 
-/** 입력 오류(칸 → 번역 키) */
-export function formErrors(f: BmcForm): Record<string, string> {
+/**
+ * 저장된 것과 같은 BMC인지(서버 `same_target`과 같은 칸 — Redfish는 URL·사용자·CA·`insecure`, IPMI는 주소·포트·사용자).
+ * 같을 때만 빈 비밀번호가 저장된 것을 쓴다.
+ */
+export function sameTarget(f: BmcForm, saved: BmcForm): boolean {
+  if (f.method !== saved.method) return false;
+  if (f.method === "redfish") {
+    return (
+      f.url.trim() === saved.url.trim() &&
+      f.user.trim() === saved.user.trim() &&
+      f.ca_pem.trim() === saved.ca_pem.trim() &&
+      f.insecure === saved.insecure
+    );
+  }
+  if (f.method === "ipmi") {
+    return (
+      f.address.trim() === saved.address.trim() &&
+      Number(f.port) === Number(saved.port) &&
+      f.user.trim() === saved.user.trim()
+    );
+  }
+  return true;
+}
+
+/** 입력 오류(칸 → 번역 키). 저장된 비밀번호가 있는데 다른 BMC로 바꾸면 비밀번호를 다시 받는다. */
+export function formErrors(f: BmcForm, saved?: BmcForm): Record<string, string> {
   const e: Record<string, string> = {};
+  if (
+    (f.method === "redfish" || f.method === "ipmi") &&
+    f.password === "" &&
+    f.hasPassword &&
+    saved &&
+    !sameTarget(f, saved)
+  ) {
+    e.password = "hardwareUi.bmc.passwordAgain";
+  }
   if (f.method === "redfish") {
     if (!/^https?:\/\/\S+$/.test(f.url.trim())) e.url = "nodes.fence.errors.url";
     if (!f.user.trim()) e.user = "nodes.fence.errors.required";
@@ -143,14 +176,17 @@ export function BmcDialog({
   const [test, setTest] = useState<HwBmcTest | null>(null);
 
   const view = saved.data;
-  const form = edited ?? formOf(view);
+  const base = formOf(view);
+  const form = edited ?? base;
+  // 저장된 비밀번호를 그대로 쓸 수 있는지(같은 방식·주소·사용자일 때만)
+  const keeps = form.hasPassword && sameTarget(form, base);
   const set = (patch: Partial<BmcForm>) => {
     setEdited({ ...form, ...patch });
     setTest(null);
   };
 
   async function submit(): Promise<boolean> {
-    const found = formErrors(form);
+    const found = formErrors(form, base);
     setErrors(found);
     if (Object.keys(found).length > 0) return false;
     const updated = await call(
@@ -239,14 +275,15 @@ export function BmcDialog({
     <Field
       id={id("password")}
       label={t("nodes.fence.password")}
-      help={form.hasPassword ? t("hardwareUi.bmc.passwordHelp") : undefined}
+      help={keeps ? t("hardwareUi.bmc.passwordHelp") : undefined}
+      error={errors.password}
     >
       {(a11y) => (
         <Input
           id={id("password")}
           type="password"
           autoComplete="new-password"
-          placeholder={form.hasPassword ? t("hardwareUi.bmc.passwordSaved") : undefined}
+          placeholder={keeps ? t("hardwareUi.bmc.passwordSaved") : undefined}
           value={form.password}
           onChange={(e) => set({ password: e.target.value })}
           {...a11y}

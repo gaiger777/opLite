@@ -72,8 +72,8 @@
     },
     "move": "Move {{name}}",
     "more": "More for {{name}}",
-    "up": "Move up",
-    "down": "Move down",
+    "up": "Move {{name}} up",
+    "down": "Move {{name}} down",
     "wrap": "Wrap in a group",
     "unwrap": "Ungroup",
     "negate": "Make it Not",
@@ -118,7 +118,14 @@
       "truncated": "Only the first 200 subjects are shown.",
       "result": "{{name}}: {{truth}}",
       "value": "Value {{value}}",
-      "valueThreshold": "Value {{value}} · threshold {{threshold}}"
+      "valueThreshold": "Value {{value}} · threshold {{threshold}}",
+      "empty": "Add a condition to evaluate."
+    },
+    "previewNote": {
+      "durations_not_checked": "Durations (for …) are not checked: this shows whether the conditions hold right now.",
+      "node_state_unreadable": "This node could not read its state.",
+      "sdn_on_leader": "SDN observations live on the leader: conditions that need them show as unknown here.",
+      "power_on_leader": "Power readings of offline nodes live in the leader's alert engine: node power off shows as unknown here for offline nodes."
     },
     "metricNames": {
       "temp_max": "Max temperature °C",

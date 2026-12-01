@@ -236,3 +236,81 @@ it("shows single hardware rules in the list and part alerts as node/part", async
   expect(subjectText(subject as AlertSubject)).toBe("node-a/PSU2");
   expect(subjectText({ ...subject, port: "eno1" } as AlertSubject)).toBe("node-a/eno1");
 });
+
+it("shows only the rule duration for a single card and keeps it through the expression", async () => {
+  const sent = setup();
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const kind = within(dialog).getByLabelText("Condition");
+  await waitFor(() => expect(optgroup(kind, "Hardware").disabled).toBe(false));
+  await user.selectOptions(kind, "hw_temperature");
+  const card = await within(dialog).findByRole("group", { name: "Condition 1: Temperature" });
+  // 카드 하나: 카드의 지속 시간 칸은 없고 규칙 칸 하나만
+  expect(within(card).queryByLabelText("Condition 1: Temperature Duration")).toBeNull();
+  const ruleFor = within(dialog).getByLabelText("For (seconds)");
+  await user.clear(ruleFor);
+  await user.type(ruleFor, "300");
+  // 블록 → 식 → 블록 → 식: 같은 규칙
+  await user.click(within(dialog).getByRole("button", { name: "Expression" }));
+  const text = (within(dialog).getByLabelText("Condition expression") as HTMLTextAreaElement).value;
+  expect(text).toMatch(/for 5m$/);
+  await user.click(within(dialog).getByRole("button", { name: "Blocks" }));
+  const again = await within(dialog).findByRole("group", { name: "Condition 1: Temperature" });
+  expect(within(again).queryByLabelText("Condition 1: Temperature Duration")).toBeNull();
+  expect(within(dialog).getByLabelText("For (seconds)")).toHaveValue("300");
+  await user.click(within(dialog).getByRole("button", { name: "Expression" }));
+  expect(within(dialog).getByLabelText("Condition expression")).toHaveValue(text);
+  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({
+    spec: { condition: { kind: "hw_temperature", level: "critical" }, for_secs: 300 },
+  });
+});
+
+it("hides the time window and the rule duration for a single event card", async () => {
+  const sent = setup();
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const kind = within(dialog).getByLabelText("Condition");
+  await waitFor(() => expect(optgroup(kind, "Hardware").disabled).toBe(false));
+  await user.selectOptions(kind, "hw_event");
+  const card = await within(dialog).findByRole("group", { name: "Condition 1: Hardware event" });
+  expect(within(card).queryByLabelText("Condition 1: Hardware event Time window")).toBeNull();
+  expect(within(dialog).queryByLabelText("For (seconds)")).toBeNull();
+  // 카드가 둘이면 다시 보인다(묶음 안의 이벤트는 "지난 N 안에")
+  await user.click(
+    within(dialog).getByRole("button", { name: "Add a condition to the And group" }),
+  );
+  expect(
+    await within(dialog).findByLabelText("Condition 1: Hardware event Time window"),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByLabelText("For (seconds)")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: /^Remove Condition 2/ }));
+  expect(within(dialog).queryByLabelText("For (seconds)")).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({ spec: { condition: { kind: "hw_event" }, for_secs: 0 } });
+});
+
+it("asks for a condition instead of evaluating an empty group", async () => {
+  setup();
+  let asked = 0;
+  server.use(
+    http.post(apiUrl("/alert-rules/-preview"), () => {
+      asked += 1;
+      return HttpResponse.json({}, { status: 500 });
+    }),
+  );
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const kind = within(dialog).getByLabelText("Condition");
+  await waitFor(() => expect(optgroup(kind, "Hardware").disabled).toBe(false));
+  await user.selectOptions(kind, "hw_fan_failed");
+  await user.click(
+    await within(dialog).findByRole("button", { name: "Remove Condition 1: Fan failed" }),
+  );
+  const preview = within(dialog).getByRole("region", { name: "Evaluate now" });
+  expect(within(preview).getByText("Add a condition to evaluate.")).toBeInTheDocument();
+  expect(within(preview).getByRole("button", { name: "Evaluate now" })).toBeDisabled();
+  expect(asked).toBe(0);
+});

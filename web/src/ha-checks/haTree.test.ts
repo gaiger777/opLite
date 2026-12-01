@@ -124,6 +124,14 @@ it("finds the cards of a branch and of an error path", () => {
     fan!.id,
   ]);
   expect(blocksInMessage(root, "when.of[1].of[1]: bad", "when")).toEqual([fan!.id]);
+  // HA 경로는 `:`이 붙은 것만(맨 위 `when:`도, 깊은 경로도) — 영어 문구의 낱말 "when"은 경로가 아니다.
+  expect(blocksInMessage(root, "when.of[1].of[1]: bad", "when", true)).toEqual([fan!.id]);
+  expect(blocksInMessage(root, "when: any needs 2-8 conditions, not 9", "when", true)).toEqual([
+    root.id,
+  ]);
+  expect(
+    blocksInMessage(root, "the leader acts when power_off and when.of[1].of[0]: x", "when", true),
+  ).toEqual([psu!.id]);
   expect(leafName({ kind: "ping", addresses: ["10.0.0.1", "10.0.0.2"], need: 1 })).toBe(
     "ping(10.0.0.1, 10.0.0.2)",
   );

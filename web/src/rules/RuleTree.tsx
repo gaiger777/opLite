@@ -52,6 +52,7 @@ import {
   type LeafKind,
   leafOfKind,
   leaves,
+  soleLeaf,
   toCondition,
   treeShape,
   TREE_KINDS,
@@ -144,6 +145,8 @@ export function RuleBuilder({
 
   const evaluator = evaluatorOf(root);
   const place = treeShape(root).place;
+  // 맨 위 묶음이 비면 보낼 조건이 없다 — 지금 평가 대신 "조건을 더하세요"
+  const empty = state.mode === "blocks" && isGroup(root.cond) && root.cond.of.length === 0;
   return (
     <>
       <div className="flex min-w-0 flex-col gap-3">
@@ -235,8 +238,14 @@ export function RuleBuilder({
           </Field>
         )}
         <PreviewPanel
-          spec={previewSpec}
-          fix={state.mode === "blocks" ? "rules.fixFirst" : "rules.fixExpr"}
+          spec={empty ? null : previewSpec}
+          fix={
+            empty
+              ? "rules.preview.empty"
+              : state.mode === "blocks"
+                ? "rules.fixFirst"
+                : "rules.fixExpr"
+          }
           onResult={(r) => setShownResult(r)}
           onError={(message) =>
             onState({
@@ -292,6 +301,8 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
   const leaf = block.cond as Leaf;
   const set = (next: Leaf) => setRoot(update(root, block.id, (b) => ({ ...b, cond: next })));
   const event = isEventKind(leaf.kind);
+  // 카드가 하나뿐이면 그 조건이 곧 규칙이다 — 지속 시간은 규칙 칸 하나로(이벤트면 "지난 N 안에"도 서버가 받지 않는다).
+  const sole = soleLeaf(root)?.id === block.id;
   const key = (field: string) => `${block.id}.${leaf.kind}.${field}`;
   const groups: { label: string | null; kinds: readonly LeafKind[]; off?: boolean }[] = [
     {
@@ -569,7 +580,7 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
           }}
         />
       )}
-      {event ? (
+      {sole ? null : event ? (
         <NativeSelect
           size="sm"
           aria-label={`${name} ${t("rules.within")}`}
@@ -635,6 +646,11 @@ function PreviewPanel({
   const sent = useRef<string | null>(null);
   const next = useRef(0);
   const body = spec ? JSON.stringify(spec) : null;
+  // 지금 조건(답이 왔을 때 보낸 것과 다르면 옛 답이다 — 버린다)
+  const latest = useRef(body);
+  useEffect(() => {
+    latest.current = body;
+  }, [body]);
 
   async function run(sentBody: string) {
     setBusy(true);
@@ -647,6 +663,11 @@ function PreviewPanel({
       } = await api.POST("/alert-rules/-preview", {
         body: { spec: JSON.parse(sentBody) as AlertRuleSpec },
       });
+      if (sentBody !== latest.current) {
+        // 기다리는 동안 조건이 바뀌었다 — 다음 묻기가 지금 조건으로 다시 간다.
+        next.current = Date.now() + PREVIEW_EVERY_MS;
+        return;
+      }
       if (response.status === 429) {
         const secs = Number(response.headers.get("Retry-After")) || 5;
         next.current = Date.now() + secs * 1000;
@@ -673,6 +694,9 @@ function PreviewPanel({
       onResult(keep === null ? null : data.subjects[keep]!.tree);
     } catch (e) {
       next.current = Date.now() + PREVIEW_EVERY_MS;
+      if (sentBody !== latest.current) {
+        return;
+      }
       sent.current = sentBody;
       setError(errorMessage(t, e instanceof TypeError ? new NetworkError(e) : e));
     } finally {
@@ -810,7 +834,8 @@ function PreviewPanel({
 function Notes({ result }: { result: PreviewResponse }) {
   const { t } = useTranslation();
   const lines: ReactNode[] = [
-    ...result.notes,
+    // 서버 덧말은 code로 번역(모르는 code는 서버 문구)
+    ...result.notes.map((n) => t(`rules.previewNote.${n.code}`, { defaultValue: n.message })),
     ...(result.unreachable.length > 0
       ? [t("rules.preview.unreachable", { nodes: result.unreachable.join(", ") })]
       : []),

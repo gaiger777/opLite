@@ -254,7 +254,7 @@ function Editor({
   // 서버 오류가 가리키는 카드(모양 오류는 경로로, 안전 오류는 가지 글의 잎 이름으로)
   const server =
     safety?.kind === "path"
-      ? { ids: blocksInMessage(root, safety.message, "when"), message: safety.message }
+      ? { ids: blocksInMessage(root, safety.message, "when", true), message: safety.message }
       : null;
   const marked = useMemo(
     () => new Set(safety?.kind === "branch" ? blocksInBranch(root, safety.names) : []),
@@ -690,8 +690,11 @@ function Preview({
       return;
     }
     let live = true;
+    // 보냈으나 아직 답이 없음(정리 때 버린다)
+    let waiting = false;
     const timer = setTimeout(() => {
       sent.current = body;
+      waiting = true;
       setBusy(true);
       void (async () => {
         try {
@@ -725,6 +728,7 @@ function Preview({
             setError(errorMessage(t, e instanceof TypeError ? new NetworkError(e) : e));
           }
         } finally {
+          waiting = false;
           if (live) {
             setBusy(false);
           }
@@ -734,6 +738,11 @@ function Preview({
     return () => {
       live = false;
       clearTimeout(timer);
+      // 답을 기다리던 묻기를 버리면 "평가 중"이 남지 않게, 같은 몸으로 돌아오면 다시 묻게(답을 받은 몸은 그대로 둔다)
+      if (waiting) {
+        sent.current = null;
+        setBusy(false);
+      }
     };
     // onResult·onSafety·t는 그리기마다 새로 만들어지나 body가 같으면 다시 물을 까닭이 없다.
   }, [body]); // eslint-disable-line react-hooks/exhaustive-deps

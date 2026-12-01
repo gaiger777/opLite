@@ -426,6 +426,10 @@ it("counts nodes with hardware problems in the node figure and marks their cards
   );
   const card = await screen.findByRole("group", { name: "node-a" });
   expect(within(card).getByText("Hardware Critical")).toBeInTheDocument();
+  // 칩이 많으면 머리 줄이 다음 줄로 넘어가고 노드 이름은 최소 폭을 지킨다(이름이 잘려 없어지지 않게)
+  const name = within(card).getByRole("button", { name: "node-a" });
+  expect(name).toHaveClass("min-w-20");
+  expect(name.parentElement).toHaveClass("flex-wrap");
   expect(
     within(await screen.findByRole("group", { name: "node-b" })).queryByText(/^Hardware/),
   ).toBeNull();

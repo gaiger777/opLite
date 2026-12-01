@@ -59,8 +59,6 @@ it("keeps the saved password when the field is empty and saves with If-Match", a
   await expectNoAxeViolations(baseElement);
   // 바꾼 것이 없으면 저장을 막는다.
   expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
-  await userEvent.clear(within(dialog).getByLabelText("User"));
-  await userEvent.type(within(dialog).getByLabelText("User"), "reader");
   await userEvent.type(
     within(dialog).getByRole("textbox", { name: "Ignored parts" }),
     "Fan9{Enter}",
@@ -71,13 +69,65 @@ it("keeps the saved password when the field is empty and saves with If-Match", a
     {
       ifMatch: "7",
       body: {
-        bmc: { kind: "redfish", url: "https://10.0.9.11", user: "reader", insecure: true },
+        bmc: { kind: "redfish", url: "https://10.0.9.11", user: "monitor", insecure: true },
         inband_ipmi: true,
         smart: true,
         ignore: ["PSU3", "Fan9"],
       },
     },
   ]);
+});
+
+it("asks for the password again when the BMC target changes", async () => {
+  const sent = mockSettings();
+  const { onClose } = open();
+  const dialog = await screen.findByRole("dialog", { name: "BMC settings for node-a" });
+  const password = await within(dialog).findByLabelText("Password");
+  // 사용자를 바꾸면 저장된 비밀번호를 쓰지 않는다 — "저장됨" 안내가 사라지고 비밀번호를 받는다.
+  await userEvent.clear(within(dialog).getByLabelText("User"));
+  await userEvent.type(within(dialog).getByLabelText("User"), "reader");
+  expect(password).not.toHaveAttribute("placeholder");
+  expect(within(dialog).queryByText("Leave empty to keep the saved password.")).toBeNull();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  expect(
+    await within(dialog).findByText("The connection target changed — enter the password again."),
+  ).toBeInTheDocument();
+  expect(password).toHaveAttribute("aria-invalid", "true");
+  expect(sent).toEqual([]);
+  // 되돌리면 다시 "저장됨"
+  await userEvent.clear(within(dialog).getByLabelText("User"));
+  await userEvent.type(within(dialog).getByLabelText("User"), "monitor");
+  expect(password).toHaveAttribute("placeholder", "Saved — type only to change");
+  await userEvent.clear(within(dialog).getByLabelText("User"));
+  await userEvent.type(within(dialog).getByLabelText("User"), "reader");
+  await userEvent.type(password, "n3w");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(sent[0]!.body).toMatchObject({
+    bmc: { kind: "redfish", user: "reader", password: "n3w" },
+  });
+});
+
+it("shows the server's reason when it still wants the password", async () => {
+  mockSettings();
+  server.use(
+    http.put(apiUrl("/nodes/:key/hardware-settings"), () =>
+      HttpResponse.json(
+        {
+          code: "invalid_request",
+          message: "bmc: password must be given again when the address, port or user changes",
+        },
+        { status: 400 },
+      ),
+    ),
+  );
+  open();
+  const dialog = await screen.findByRole("dialog", { name: "BMC settings for node-a" });
+  await within(dialog).findByLabelText("Password");
+  await userEvent.click(within(dialog).getByLabelText("Do not verify the BMC certificate"));
+  await userEvent.type(within(dialog).getByLabelText("Password"), "x");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  expect(await within(dialog).findByText(/password must be given again/)).toBeInTheDocument();
 });
 
 it("sends a typed password and checks the IPMI fields", async () => {

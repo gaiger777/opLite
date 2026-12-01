@@ -195,13 +195,19 @@ export function blockPaths<L extends AnyLeaf>(
   return out;
 }
 
-/** 서버 오류 문구에 든 경로마다 그 블록 id(가장 깊이 맞는 것). HA 검사는 경로가 `when`으로 시작한다. */
+/**
+ * 서버 오류 문구에 든 경로마다 그 블록 id(가장 깊이 맞는 것). HA 검사는 경로가 `when`으로 시작하고 늘 `:`이 뒤따른다
+ * (`when: …`·`when.of[1].of[0]: …`) — `colon`이면 `:`이 붙은 것만 경로로 본다(영어 문구의 낱말 "when"을 잡지 않게).
+ */
 export function blocksInMessage<L extends AnyLeaf>(
   root: Block<L>,
   message: string,
   prefix = "condition",
+  colon = false,
 ): string[] {
-  const found = message.match(new RegExp(`\\b${prefix}(?:\\.of\\[\\d+\\])*`, "g")) ?? [];
+  const found = [
+    ...message.matchAll(new RegExp(`\\b(${prefix}(?:\\.of\\[\\d+\\])*)${colon ? ":" : ""}`, "g")),
+  ].map((m) => m[1]!);
   const paths = [...blockPaths(root, prefix)];
   const ids: string[] = [];
   for (const p of found) {

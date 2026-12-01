@@ -273,7 +273,7 @@ function Actions({
         type="button"
         variant="ghost"
         size="icon-xs"
-        aria-label={t("rules.up")}
+        aria-label={t("rules.up", { name })}
         disabled={index === 0}
         onClick={() => setRoot(move(root, block.id, parent.id, index - 1))}
       >
@@ -283,7 +283,7 @@ function Actions({
         type="button"
         variant="ghost"
         size="icon-xs"
-        aria-label={t("rules.down")}
+        aria-label={t("rules.down", { name })}
         disabled={index === siblings.length - 1}
         onClick={() => setRoot(move(root, block.id, parent.id, index + 2))}
       >

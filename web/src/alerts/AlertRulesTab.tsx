@@ -88,6 +88,7 @@ import {
   shapeProblems,
   soleLeaf,
   toCondition,
+  update,
 } from "@/rules/tree";
 
 /** 조건 빌더(계획 82-3): "조건 더하기"를 누르거나 묶음 규칙을 열 때만 받는다(문구도 함께). */
@@ -625,6 +626,10 @@ function RuleDialog({
         setBuilder(null);
         setErrors({});
         return;
+      } else if (!isGroup(only.cond) && only.forSecs > 0) {
+        // 카드 하나에는 지속 시간 칸이 없다(규칙 칸 하나) — 카드의 것을 규칙에 옮긴다.
+        change({ forSecs: forSecs(only.forSecs) });
+        root = update(root, only.id, (b) => ({ ...b, forSecs: 0 }));
       }
     }
     setBuilder((b) => (b ? { ...b, root, server: null } : b));
@@ -677,6 +682,11 @@ function RuleDialog({
     }
   })();
   const metric = form.kind === "node_metric" || form.kind === "vm_metric";
+  // 빌더에 이벤트 카드 하나뿐이면 이벤트 규칙이다(서버가 지속 시간을 받지 않는다).
+  const soleEvent = (() => {
+    const only = builder?.mode === "blocks" ? soleLeaf(builder.root) : null;
+    return !!only && isEventKind((only.cond as Leaf).kind);
+  })();
   const event = isEvent(form.kind);
   // 저장된 규칙이 가리키지만 지금 없는 대상도 고를 수 있게 남긴다.
   const names = [
@@ -1079,6 +1089,7 @@ function RuleDialog({
           </>
         )}
         {!event &&
+          !soleEvent &&
           builder?.mode !== "expr" &&
           input(
             "rule-for",

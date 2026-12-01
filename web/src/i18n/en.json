@@ -3505,7 +3505,18 @@
       "ha_check_observed": "HA check observed: would have acted",
       "ha_capacity_insufficient": "HA capacity short (HA VMs could not start if a node fails)",
       "ha_capacity_degraded": "HA capacity short or overcommitted (if a node fails)",
-      "capacity_runway": "Capacity full within {{days}} days"
+      "capacity_runway": "Capacity full within {{days}} days",
+      "hw_psu_redundancy_lost": "PSU redundancy lost",
+      "hw_psu_failed": "Power supply failed",
+      "hw_fan_failed": "Fan failed",
+      "hw_temperature": "Temperature",
+      "hw_disk_failing": "Disk failing",
+      "hw_memory_errors": "Memory errors",
+      "hw_raid_degraded": "RAID degraded",
+      "hw_bmc_unreachable": "BMC unreachable",
+      "hw_sensor": "Other sensors",
+      "hw_event": "Hardware event",
+      "node_power_off": "Node powered off"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3517,7 +3528,9 @@
       "net_tx": "network sent B/s",
       "mem_rss": "memory RSS MiB",
       "disk_read_iops": "disk read IOPS",
-      "disk_write_iops": "disk write IOPS"
+      "disk_write_iops": "disk write IOPS",
+      "temp_max": "max temperature °C",
+      "net_errors": "port errors/s"
     },
     "kind": {
       "node_metric": "Node metric",
@@ -3547,7 +3560,18 @@
       "node_joined": "Node joined",
       "ha_check_observed": "HA check observation",
       "ha_capacity_insufficient": "HA capacity (N+1) short",
-      "capacity_runway": "Capacity running out"
+      "capacity_runway": "Capacity running out",
+      "hw_psu_redundancy_lost": "PSU redundancy lost",
+      "hw_psu_failed": "Power supply failed",
+      "hw_fan_failed": "Fan failed",
+      "hw_temperature": "Temperature",
+      "hw_disk_failing": "Disk failing",
+      "hw_memory_errors": "Memory errors",
+      "hw_raid_degraded": "RAID degraded",
+      "hw_bmc_unreachable": "BMC unreachable",
+      "hw_sensor": "Other sensors",
+      "hw_event": "Hardware event",
+      "node_power_off": "Node powered off"
     },
     "rules": {
       "create": "Create rule",

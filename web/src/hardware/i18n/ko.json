@@ -73,6 +73,7 @@
       "fromFenceMethod": "지금은 펜싱의 {{kind}} 방법을 씁니다.",
       "passwordSaved": "저장됨 — 바꿀 때만 입력",
       "passwordHelp": "비워 두면 저장된 비밀번호를 그대로 둡니다.",
+      "passwordAgain": "방법·주소·사용자를 바꿨으니 비밀번호를 다시 넣으세요.",
       "inband": "호스트 안 IPMI 읽기",
       "inbandHint": "/dev/ipmi0가 있으면 자격 증명 없이 센서와 이벤트 기록을 읽습니다. Redfish BMC를 쓰면 건너뜁니다.",
       "smart": "디스크 SMART 읽기",
