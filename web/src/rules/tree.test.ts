@@ -260,6 +260,9 @@ describe("hardware leaves", () => {
     );
     expect(needsBuilder({ kind: "node_link_down", role: "uplink", speed_drop: true })).toBe(true);
     expect(needsBuilder({ kind: "node_link_down", role: "uplink" })).toBe(false);
+    expect(needsBuilder({ kind: "certificate_expiring", days: 14 })).toBe(true);
+    expect(needsBuilder({ kind: "certificate_renew_failed", failures: 3 })).toBe(true);
+    expect(needsBuilder({ kind: "apply_set_drift" })).toBe(true);
     const one = groupBlock("all", [hw("hw_fan_failed")]);
     expect(soleLeaf(one)?.cond).toEqual({ kind: "hw_fan_failed" });
     expect(soleLeaf(groupBlock("all", [cpu(1), cpu(2)]))).toBeNull();

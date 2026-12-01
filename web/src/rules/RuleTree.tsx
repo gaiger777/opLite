@@ -1,6 +1,7 @@
 // 경보 조건 빌더(계획 82-3 §6): 그리고·또는 묶음과 조건 블록을 그림으로 고친다. 트리 편집(끌어 옮기기·위아래·묶음·아님·한도·
 // 서버 오류 경로)은 `TreeEditor.tsx`가 하고 여기는 경보 조건 카드의 칸(`AlertLeafFields`), 식 보기·직접 쓰기(CLI와 같은 식),
 // "지금 평가"(`POST /alert-rules/-preview`)를 둔다. 규칙 대화상자가 "조건 더하기"를 누르거나 묶음 규칙을 열 때만 늦게 받는다.
+import { cn } from "cn";
 import { Braces, Rows3 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -62,6 +63,7 @@ import {
 type Schemas = components["schemas"];
 type PreviewResponse = Schemas["AlertPreviewResponse"];
 type TermResult = Schemas["TermResult"];
+type TermSubject = PreviewResponse["subjects"][number]["subject"];
 
 const WINDOWS = [60, 300, 600, 1800, 3600];
 /** 하드웨어 감시가 있어야 하는 노드 지표(계획 82-6) */
@@ -114,15 +116,23 @@ export function RuleBuilder({
     [root, shownResult, state.mode],
   );
   const hwReady = useHardwareReady();
+  // 지속 시간 칸이 틀려 식 보기로 못 갔다(까닭을 보인다 — 칸을 고치면 사라진다)
+  const [forBlocked, setForBlocked] = useState(false);
   const setRoot = (next: Block) => {
     setShownResult(null);
     onRoot(next);
   };
 
   function toExpr() {
+    // 식에는 규칙의 지속 시간(`for`)도 들어간다 — 칸이 틀렸으면 0으로 바꿔 쓰지 않고 막는다.
+    if (ruleForSecs === null) {
+      setForBlocked(true);
+      return;
+    }
+    setForBlocked(false);
     onState({
       mode: "expr",
-      text: printRule(toCondition(root), ruleForSecs ?? 0),
+      text: printRule(toCondition(root), ruleForSecs),
       textError: null,
     });
   }
@@ -199,6 +209,11 @@ export function RuleBuilder({
             />
           </span>
         </div>
+        {forBlocked && ruleForSecs === null && state.mode === "blocks" && (
+          <p role="alert" className="text-xs text-destructive">
+            {t("rules.exprNeedsFor")}
+          </p>
+        )}
         {state.mode === "blocks" ? (
           <>
             <TreeEditor
@@ -343,6 +358,7 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
     <>
       <NativeSelect
         size="sm"
+        className="max-w-full min-w-0"
         aria-label={`${name} ${t("rules.kind")}`}
         value={leaf.kind}
         onChange={(e) => {
@@ -620,6 +636,11 @@ const PREVIEW_EVERY_MS = 5000;
 /** 바꾼 뒤 이만큼 기다렸다 묻는다 */
 const PREVIEW_DEBOUNCE_MS = 800;
 
+/** 결과 줄의 대상 열쇠(고른 줄을 자리 대신 대상으로 기억한다) */
+function subjectKey(s: TermSubject): string {
+  return `${s.kind}/${s.id}/${s.port ?? ""}`;
+}
+
 /** "지금 평가": 누르면 묻고, 그 뒤로는 조건을 바꿀 때마다(800 ms 늦춰, 5초에 한 번) 다시 묻는다. */
 function PreviewPanel({
   spec,
@@ -637,10 +658,12 @@ function PreviewPanel({
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<PreviewResponse | null>(null);
+  // 그 결과를 낸 요청(JSON) — 지금 조건과 다르면 옛 결과다
+  const [resultBody, setResultBody] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [waitUntil, setWaitUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
-  const [picked, setPicked] = useState<number | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   // 다시 묻기를 깨우는 수(429 뒤)
   const [wake, setWake] = useState(0);
   const sent = useRef<string | null>(null);
@@ -651,6 +674,17 @@ function PreviewPanel({
   useEffect(() => {
     latest.current = body;
   }, [body]);
+  // 조건을 바꾼 뒤의 옛 결과: 줄은 흐리게 막고, 고른 줄과 블록에 칠한 값은 지운다(자리가 바뀐 블록에 칠하지 않게).
+  const stale = result !== null && resultBody !== body;
+  if (stale && picked !== null) {
+    setPicked(null);
+  }
+  useEffect(() => {
+    if (stale) {
+      onResult(null);
+    }
+    // onResult는 그리기마다 새로 만들어진다 — 옛 결과가 될 때만 지운다.
+  }, [stale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(sentBody: string) {
     setBusy(true);
@@ -689,9 +723,10 @@ function PreviewPanel({
         return;
       }
       setResult(data);
-      const keep = picked !== null && picked < data.subjects.length ? picked : null;
-      setPicked(keep);
-      onResult(keep === null ? null : data.subjects[keep]!.tree);
+      setResultBody(sentBody);
+      const keep = data.subjects.find((s) => picked !== null && subjectKey(s.subject) === picked);
+      setPicked(keep ? picked : null);
+      onResult(keep ? keep.tree : null);
     } catch (e) {
       next.current = Date.now() + PREVIEW_EVERY_MS;
       if (sentBody !== latest.current) {
@@ -766,7 +801,8 @@ function PreviewPanel({
       {error && <p className="text-xs break-words text-destructive">{error}</p>}
       {result && (
         <>
-          <p className="text-sm tabular-nums">
+          {stale && <p className="text-xs text-muted-foreground">{t("rules.preview.stale")}</p>}
+          <p className={cn("text-sm tabular-nums", stale && "opacity-50")}>
             {t("rules.preview.firing", { count: firing, total })}
           </p>
           {many && (
@@ -779,28 +815,27 @@ function PreviewPanel({
           ) : (
             <ul
               aria-label={t("rules.preview.subjects")}
-              className="flex max-h-64 flex-col overflow-y-auto"
+              className={cn("flex max-h-64 flex-col overflow-y-auto", stale && "opacity-50")}
             >
-              {result.subjects.map((s, i) => {
+              {result.subjects.map((s) => {
                 const name = subjectText(s.subject);
+                const k = subjectKey(s.subject);
                 return (
-                  <li
-                    key={`${s.subject.kind}/${s.subject.id}/${s.subject.port ?? ""}`}
-                    className="py-0.5"
-                  >
+                  <li key={k} className="py-0.5">
                     <button
                       type="button"
-                      aria-pressed={picked === i}
+                      disabled={stale}
+                      aria-pressed={picked === k}
                       aria-label={`${t("rules.preview.result", {
                         name,
                         truth: t(`rules.preview.truth.${s.truth}`),
                       })} — ${t("rules.preview.show", { name })}`}
                       onClick={() => {
-                        const pick = picked === i ? null : i;
+                        const pick = picked === k ? null : k;
                         setPicked(pick);
                         onResult(pick === null ? null : s.tree);
                       }}
-                      className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md px-1.5 py-1 text-left text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-brand/10"
+                      className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md px-1.5 py-1 text-left text-xs outline-none enabled:hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-brand/10"
                     >
                       <StatusChip tone={truthTone(s.truth)}>
                         {t(`rules.preview.truth.${s.truth}`)}

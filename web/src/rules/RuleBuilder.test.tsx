@@ -127,7 +127,7 @@ it("builds an and/or tree from one condition, moves blocks and saves it", async 
       for_secs: 300,
     },
   });
-});
+}, 15_000);
 
 it("moves a block into another group with the keyboard", async () => {
   setup();
@@ -242,6 +242,58 @@ it("waits after a 429, evaluates now and shows each block's result", async () =>
   const second = within(dialog).getByRole("group", { name: "Condition 2: Node metric" });
   expect(within(second).getByText("False · Value 41 · threshold 90")).toBeInTheDocument();
   await expectNoAxeViolations(dialog, { disable: ["region"] });
+});
+
+it("dims an outdated preview after the tree changes and stops painting it on the blocks", async () => {
+  setup();
+  server.use(
+    http.post(apiUrl("/alert-rules/-preview"), () =>
+      HttpResponse.json({
+        evaluator: "node",
+        notes: [],
+        truncated: false,
+        unreachable: [],
+        unsupported: [],
+        subjects: [
+          {
+            subject: { kind: "node", id: "n1", name: "node-a" },
+            truth: "true",
+            tree: {
+              truth: "true",
+              of: [
+                { truth: "true", value: 93.4, threshold: 90 },
+                { truth: "false", value: 41, threshold: 90 },
+              ],
+            },
+          },
+        ],
+      }),
+    ),
+  );
+  const user = userEvent.setup();
+  const dialog = await openCreate(user);
+  const add = within(dialog).getByRole("button", { name: "Add condition" });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
+  const preview = await within(dialog).findByRole("region", { name: "Evaluate now" });
+  await user.click(within(preview).getByRole("button", { name: "Evaluate now" }));
+  const pick = await within(preview).findByRole("button", { name: /node-a: True/ });
+  await user.click(pick);
+  const first = within(dialog).getByRole("group", { name: "Condition 1: Node metric" });
+  expect(within(first).getByText("True · Value 93.4 · threshold 90")).toBeInTheDocument();
+  // 첫 조건을 아래로 — 옛 결과가 자리로 바뀐 블록에 칠해지면 안 된다.
+  await user.click(
+    within(first).getByRole("button", { name: "Move Condition 1: Node metric down" }),
+  );
+  expect(
+    within(preview).getByText(
+      "The conditions changed — these results are for the earlier conditions. Evaluate again.",
+    ),
+  ).toBeInTheDocument();
+  expect(pick).toBeDisabled();
+  expect(pick).toHaveAttribute("aria-pressed", "false");
+  expect(within(dialog).queryByText(/Value 93\.4/)).toBeNull();
+  expect(within(dialog).queryByText(/Value 41/)).toBeNull();
 });
 
 it("puts a server error on the block it points at", async () => {

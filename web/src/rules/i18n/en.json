@@ -95,6 +95,7 @@
     "exprError": "Column {{column}}: {{message}}",
     "fixFirst": "Fix the invalid values in the blocks first.",
     "fixExpr": "Fix the expression first.",
+    "exprNeedsFor": "Fix the rule's duration first — the expression includes it.",
     "preview": {
       "title": "Evaluate now",
       "run": "Evaluate now",
@@ -119,7 +120,8 @@
       "result": "{{name}}: {{truth}}",
       "value": "Value {{value}}",
       "valueThreshold": "Value {{value}} · threshold {{threshold}}",
-      "empty": "Add a condition to evaluate."
+      "empty": "Add a condition to evaluate.",
+      "stale": "The conditions changed — these results are for the earlier conditions. Evaluate again."
     },
     "previewNote": {
       "durations_not_checked": "Durations (for …) are not checked: this shows whether the conditions hold right now.",

@@ -606,7 +606,12 @@ function RuleDialog({
   function applyRoot(next: Block) {
     let root = next;
     if (isGroup(root.cond) && !root.not && root.cond.of.length === 1) {
-      const only = root.cond.of[0]!;
+      let only = root.cond.of[0]!;
+      // 하나 남은 잎은 그 자체가 규칙의 대상이다 — VM 규칙에서 붙었던 "호스트"를 뗀다.
+      if (!isGroup(only.cond) && only.host) {
+        only = { ...only, host: false };
+        root = { ...root, cond: { ...root.cond, of: [only] } };
+      }
       const forSecs = (extra: number) =>
         String(Math.min(MAX_FOR_SECS, (integer(form.forSecs) ?? 0) + extra));
       if (isGroup(only.cond) && !only.not) {
@@ -615,7 +620,6 @@ function RuleDialog({
       } else if (
         !isGroup(only.cond) &&
         !only.not &&
-        !only.host &&
         only.within === undefined &&
         !needsBuilder(only.cond)
       ) {

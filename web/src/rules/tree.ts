@@ -41,14 +41,18 @@ export const HARDWARE_HEALTH = "hardware-health";
 export const RULE_BUILDER = "rule-builder";
 
 /**
- * 규칙 대화상자의 간단 폼이 고치지 못하는 잎(계획 82-6 — 하드웨어 조건, 노드 지표 `temp_max`·`net_errors`, `speed_drop`):
+ * 규칙 대화상자의 간단 폼이 고치지 못하는 잎(계획 82-6 — 하드웨어 조건, 노드 지표 `temp_max`·`net_errors`, `speed_drop`,
+ * 인증서·적용 묶음 어긋남 조건):
  * 조건이 하나뿐이어도 빌더(카드 하나)로 연다.
  */
 export function needsBuilder(leaf: Leaf): boolean {
   return (
     isHwKind(leaf.kind) ||
     (leaf.kind === "node_metric" && (leaf.metric === "temp_max" || leaf.metric === "net_errors")) ||
-    (leaf.kind === "node_link_down" && leaf.speed_drop === true)
+    (leaf.kind === "node_link_down" && leaf.speed_drop === true) ||
+    leaf.kind === "certificate_expiring" ||
+    leaf.kind === "certificate_renew_failed" ||
+    leaf.kind === "apply_set_drift"
   );
 }
 

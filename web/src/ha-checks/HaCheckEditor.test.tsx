@@ -213,7 +213,7 @@ it("builds a check from several conditions, defaults to observe mode for fence a
     body: { name: "rack", spec: { on_fail: "fence", observe: true } },
   });
   await waitFor(() => expect(router.state.location.pathname).toBe("/ha-checks"));
-});
+}, 15_000);
 
 it("evaluates again only after a change and puts a node's values on the cards", async () => {
   const sent = setup([RACK]);

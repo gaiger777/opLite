@@ -208,14 +208,15 @@ export function NodeInterfacesDialog({
 
 /**
  * 검사 상태 배지. 다중 조건 검사(계획 82-7 — `parts`)는 노드가 상태를 정하지 않고(`unknown`) 리더가 트리를 평가하므로
- * "해당 없음" 대신 조건마다 결과를 센다(실패한 것이 있으면 빨갛게).
+ * "해당 없음" 대신 실패한 조건을 센다(있으면 빨갛게, 저하만 있으면 회색 — 센 수가 "실패"라는 말과 맞게).
  */
 function CheckStateBadge({ check }: { check: NonNullable<Node["status"]["checks"]>[number] }) {
   const { t } = useTranslation();
   if (check.parts) {
-    const failing = check.parts.filter((p) => p === "failing" || p === "degraded").length;
+    const failing = check.parts.filter((p) => p === "failing").length;
+    const degraded = check.parts.includes("degraded");
     return (
-      <Badge variant={failing > 0 ? "destructive" : "outline"}>
+      <Badge variant={failing > 0 ? "destructive" : degraded ? "secondary" : "outline"}>
         {t("nodes.interfaces.parts", { failing, total: check.parts.length })}
       </Badge>
     );

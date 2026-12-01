@@ -167,7 +167,10 @@ export function BmcDialog({
     queryFn: () =>
       call(api.GET("/nodes/{key}/hardware-settings", { params: { path: { key: node.id } } })),
   });
-  const [edited, setEdited] = useState<BmcForm | null>(null);
+  // 고친 폼과 처음 고칠 때의 판(If-Match — 그 뒤 다시 받아도 고친 바탕의 판으로 저장해 남의 저장을 덮지 않는다)
+  const [edited, setEdited] = useState<{ form: BmcForm; revision: number | undefined } | null>(
+    null,
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [ignoreText, setIgnoreText] = useState("");
   const [ignoreError, setIgnoreError] = useState<string | undefined>();
@@ -177,11 +180,11 @@ export function BmcDialog({
 
   const view = saved.data;
   const base = formOf(view);
-  const form = edited ?? base;
+  const form = edited?.form ?? base;
   // 저장된 비밀번호를 그대로 쓸 수 있는지(같은 방식·주소·사용자일 때만)
   const keeps = form.hasPassword && sameTarget(form, base);
   const set = (patch: Partial<BmcForm>) => {
-    setEdited({ ...form, ...patch });
+    setEdited({ form: { ...form, ...patch }, revision: edited ? edited.revision : view?.revision });
     setTest(null);
   };
 
@@ -193,7 +196,7 @@ export function BmcDialog({
       api.PUT("/nodes/{key}/hardware-settings", {
         params: {
           path: { key: node.id },
-          header: view?.revision !== undefined ? { "If-Match": view.revision } : {},
+          header: edited?.revision !== undefined ? { "If-Match": edited.revision } : {},
         },
         body: specOf(form),
       }),
