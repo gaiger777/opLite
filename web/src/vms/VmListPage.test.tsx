@@ -756,7 +756,15 @@ function usageOf(v: ReturnType<typeof vm>, cpu: number) {
     usage: "ok",
     samples: [
       { t: 1_000, cpu: cpu / 2, mem_rss_mib: 512, disk_read_bps: 0, disk_write_bps: 0 },
-      { t: 6_000, cpu, mem_rss_mib: 1024, disk_read_bps: 2048, disk_write_bps: 0 },
+      {
+        t: 6_000,
+        cpu,
+        mem_rss_mib: 1024,
+        disk_read_bps: 2048,
+        disk_write_bps: 0,
+        net_rx_bps: 3072,
+        net_tx_bps: 1024,
+      },
     ],
   };
 }
@@ -835,6 +843,14 @@ it("splits allocated and live used columns and asks only for the running VMs sho
       name: "CPU use of big, last 5 minutes, now 90 %",
     }),
   ).toBeInTheDocument();
+  // 네트워크 열: 받기↓·보내기↑(홈 VM 위젯과 같은 글)
+  expect(screen.getByRole("columnheader", { name: /Network/ })).toBeInTheDocument();
+  expect(
+    within(rowOf("big")).getByRole("img", {
+      name: "Network of big, last 5 minutes, now Received 3 KiB/s · sent 1 KiB/s",
+    }),
+  ).toBeInTheDocument();
+  expect(rowOf("big")).toHaveTextContent("↓ Received 3 KiB/s↑ Sent 1 KiB/s");
   // 꺼진 VM은 묻지 않고 "—"
   expect(within(rowOf("db")).queryByRole("img")).toBeNull();
   expect(asked[0]!.split(",").sort()).toEqual([web.id, big.id].sort());
@@ -916,6 +932,7 @@ it("shows allocation and live charts on phone cards (plan 80-6)", async () => {
     expect(
       await within(card).findByRole("img", { name: /^Memory use of web, .* now 1 GiB$/ }),
     ).toBeInTheDocument();
+    expect(within(card).getByRole("img", { name: /^Network of web, / })).toBeInTheDocument();
   } finally {
     window.matchMedia = original;
   }

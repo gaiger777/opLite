@@ -35,11 +35,19 @@ export const PLACE: Record<WidgetId, "full" | "main" | "side"> = {
 
 export const PRESETS = {
   // 즐겨찾기는 지난 홈에 늘 있었다 — 고정한 것을 잃지 않게 기본으로 켠다(시안은 끔).
-  operator: ["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites"],
+  // 클러스터 부하 차트(1시간~1년 고르기)도 켠다 — 꺼 두니 사용자가 긴 기간을 볼 곳을 잃었다(사용자 피드백).
+  operator: ["summary", "nodes", "vmUsage", "clusterCharts", "alerts", "tasks", "map", "favorites"],
   capacity: ["summary", "nodes", "pools", "clusterCharts", "vmUsage", "map"],
   minimal: ["summary", "alerts", "tasks"],
 } as const satisfies Record<string, readonly WidgetId[]>;
 export type PresetName = keyof typeof PRESETS;
+
+/**
+ * 저장 판. 판이 오르며 새로 기본이 된 위젯은 그보다 옛 판으로 저장된 배치에서 한 번 켜 준다(사용자가 다시 끄면 새 판으로
+ * 저장되므로 그 뒤로는 존중한다). 판 1(표시 없음) → 2: 클러스터 부하 차트.
+ */
+export const LAYOUT_VERSION = 2;
+const NEWLY_DEFAULT: Record<number, readonly WidgetId[]> = { 2: ["clusterCharts"] };
 
 export interface HomeLayout {
   /** 모든 위젯의 순서(켜지 않은 것도 자리를 기억한다) */
@@ -65,10 +73,23 @@ const isWidget = (v: unknown): v is WidgetId => WIDGETS.includes(v as WidgetId);
 export function parseLayout(raw: string | null): HomeLayout {
   if (!raw) return DEFAULT_LAYOUT;
   try {
-    const v = JSON.parse(raw) as Partial<HomeLayout>;
+    const v = JSON.parse(raw) as Partial<HomeLayout> & { v?: unknown };
     if (!Array.isArray(v.order)) return DEFAULT_LAYOUT;
     const order = [...new Set(v.order.filter(isWidget))];
     const hidden = new Set((Array.isArray(v.hidden) ? v.hidden : []).filter(isWidget));
+    const saved = typeof v.v === "number" ? v.v : 1;
+    for (let n = saved + 1; n <= LAYOUT_VERSION; n += 1) {
+      for (const w of NEWLY_DEFAULT[n] ?? []) {
+        hidden.delete(w);
+        // 운영자 프리셋에서 앞에 오는 위젯 바로 뒤로(옛 기본 순서에서는 맨 뒤쪽이었다)
+        const preset: readonly WidgetId[] = PRESETS.operator;
+        const before = preset[preset.indexOf(w) - 1];
+        if (order.includes(w) && before && order.includes(before)) {
+          order.splice(order.indexOf(w), 1);
+          order.splice(order.indexOf(before) + 1, 0, w);
+        }
+      }
+    }
     for (const w of WIDGETS) {
       if (!order.includes(w)) {
         order.push(w);
@@ -88,7 +109,7 @@ export function readLayout(user: string): HomeLayout {
 }
 
 export function writeLayout(user: string, layout: HomeLayout) {
-  writeUserPref(user, LAYOUT_KEY, JSON.stringify(layout));
+  writeUserPref(user, LAYOUT_KEY, JSON.stringify({ ...layout, v: LAYOUT_VERSION }));
 }
 
 /** 켜고 끄기 */

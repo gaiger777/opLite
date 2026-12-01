@@ -226,12 +226,12 @@ export function VmListPage() {
       numeric: true,
     },
     ...(live
-      ? (["cpu", "mem", "io"] as const).map((resource): Column<Vm> => ({
+      ? (["cpu", "mem", "io", "net"] as const).map((resource): Column<Vm> => ({
           id: `use_${resource}`,
           header: t(`vms.use.${resource}`),
           value: rankOf,
           cell: (vm) => <UsageCell vm={vm} usage={usageOf(vm)} resource={resource} />,
-          priority: resource === "io" ? 3 : 2,
+          priority: resource === "io" || resource === "net" ? 3 : 2,
           group: "use",
         }))
       : []),
@@ -489,7 +489,7 @@ function VmCard({
       </p>
       {live && vm.status.phase === "running" && (
         <div className="grid grid-cols-2 gap-3">
-          {(["cpu", "mem"] as const).map((resource) => (
+          {(["cpu", "mem", "net"] as const).map((resource) => (
             <UsageCell key={resource} vm={vm} usage={usage} resource={resource} stacked />
           ))}
         </div>
