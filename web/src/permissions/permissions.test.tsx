@@ -30,7 +30,7 @@ const ROLES = {
   ],
 };
 
-it("lets a folder delegator who cannot list users add a grant by id", async () => {
+it("lets a folder delegator find people by name and grant a role (계획 83)", async () => {
   mockLists({ folder: [folder("teamA")] });
   const grants: unknown[] = [];
   server.use(
@@ -74,43 +74,64 @@ it("lets a folder delegator who cannot list users add a grant by id", async () =
       }),
     ),
     http.get(apiUrl("/access-roles"), () => HttpResponse.json(ROLES)),
+    http.get(apiUrl("/principals"), ({ request }) =>
+      HttpResponse.json({
+        items:
+          new URL(request.url).searchParams.get("q") === "te"
+            ? [{ type: "group", id: GROUP, name: "team-a-ops", members: 4 }]
+            : [],
+      }),
+    ),
     http.post(apiUrl("/grants"), async ({ request }) => {
-      grants.push(await request.json());
+      const body = await request.json();
+      if (new URL(request.url).searchParams.get("dry_run")) {
+        return HttpResponse.json(body);
+      }
+      grants.push(body);
       return HttpResponse.json({}, { status: 201 });
     }),
   );
   const user = userEvent.setup();
   renderPage(<PermissionsPanel target={{ type: "folder", id: A }} label="/teamA" />, { as: BOB });
-  expect(await screen.findByText("permission.modify")).toBeInTheDocument();
-  const who = await screen.findByRole("table", { name: "Who has access" });
-  expect(within(who).getByRole("cell", { name: "Global role" })).toBeInTheDocument();
-  // 그룹 이름을 읽을 수 없어 id 끝으로 보인다. 그 grant는 빼기 단추가 있다(이 폴더의 permission.modify).
+  // 여기서 준 권한 카드: 그룹 이름을 읽을 수 없어 id 끝, 이 폴더의 permission.modify가 있어 ⋯(역할 바꾸기·빼기)가 있다.
+  const here = await screen.findByRole("list", { name: "Granted here" });
+  expect(within(here).getByText(GROUP.slice(-8))).toBeInTheDocument();
   expect(
-    within(who).getByRole("button", { name: `Remove the permission of ${GROUP.slice(-8)}` }),
+    within(here).getByRole("button", { name: `Actions for ${GROUP.slice(-8)}` }),
   ).toBeInTheDocument();
+  // 위임자는 전역 역할 사용자를 보지 못한다.
+  expect(screen.getByText(/Only administrators see who they are/)).toBeInTheDocument();
 
-  await user.click(screen.getByRole("button", { name: "Add permission" }));
-  const dialog = screen.getByRole("dialog", { name: "Add a permission on /teamA" });
-  await user.selectOptions(within(dialog).getByLabelText("Give to"), "group");
-  const id = within(dialog).getByLabelText("Group");
-  await user.type(id, "not-an-id");
-  await user.click(within(dialog).getByRole("button", { name: "Add permission" }));
-  expect(within(dialog).getByText("Enter a user or group id.")).toBeInTheDocument();
-  await user.clear(id);
-  await user.type(id, GROUP);
-  // 줄 수 있는 역할만 보인다(리뷰 1): 아래로 내려가면 폴더 안에 vm.console이 없어 vm-user는 없고, admin은 늘 없다.
-  const role = within(dialog).getByLabelText("Role");
-  const offered = () =>
-    within(role)
-      .getAllByRole("option")
-      .map((o) => o.textContent);
-  expect(offered()).toEqual(["Operator"]);
-  await user.click(
-    within(dialog).getByRole("checkbox", { name: /Apply inside the folder and its subfolders/ }),
+  await user.click(screen.getByRole("button", { name: "Grant access" }));
+  const dialog = await screen.findByRole("dialog", { name: "Grant access on /teamA" });
+  // UUID를 넣지 않고 이름으로 찾는다(설계 P4).
+  await user.type(within(dialog).getByRole("combobox", { name: "Find users and groups" }), "te");
+  await user.click(await within(dialog).findByRole("option", { name: /team-a-ops/ }));
+  expect(within(dialog).getByRole("list", { name: "Chosen" })).toHaveTextContent("team-a-ops");
+  // 줄 수 있는 역할만 고를 수 있다: 아래로 내려가면 폴더 안에 vm.console이 없어 vm-user는 흐림, admin은 늘 흐림.
+  const roles = within(dialog).getByRole("radiogroup", { name: "2 Which role" });
+  expect(within(roles).getByRole("radio", { name: /^Operator/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
   );
-  expect(offered()).toEqual(["Operator", "vm-user"]);
-  await user.selectOptions(role, "vm-user");
-  await user.click(within(dialog).getByRole("button", { name: "Add permission" }));
+  expect(within(roles).getByRole("radio", { name: /^vm-user/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  expect(within(roles).getByRole("radio", { name: /^Administrator/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await user.click(within(dialog).getByRole("radio", { name: /The \/teamA folder only/ }));
+  await user.click(within(roles).getByRole("radio", { name: /^vm-user/ }));
+  expect(within(roles).getByRole("radio", { name: /^vm-user/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  expect(
+    await within(dialog).findByText(/team-a-ops \(4 members\) get vm-user on \/teamA/),
+  ).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Grant 1" }));
   await waitFor(() =>
     expect(grants).toEqual([
       {
@@ -335,6 +356,9 @@ it("shows the server's reason when a grant is refused and confirms removing your
       }),
     ),
     http.get(apiUrl("/access-roles"), () => HttpResponse.json(ROLES)),
+    http.get(apiUrl("/principals"), () =>
+      HttpResponse.json({ items: [{ type: "group", id: GROUP, name: "ops", members: 2 }] }),
+    ),
     http.post(apiUrl("/grants"), () =>
       HttpResponse.json(
         { code: "forbidden", message: "cannot grant privileges you do not hold: vm.migrate" },
@@ -348,28 +372,30 @@ it("shows the server's reason when a grant is refused and confirms removing your
   );
   const user = userEvent.setup();
   renderPage(<PermissionsPanel target={{ type: "folder", id: A }} label="/teamA" />, { as: BOB });
-  await screen.findByRole("table", { name: "Who has access" });
+  await screen.findByRole("list", { name: "Granted here" });
   expect(screen.getByText(/Only administrators see who they are/)).toBeInTheDocument();
 
-  await user.click(screen.getByRole("button", { name: "Add permission" }));
-  const dialog = screen.getByRole("dialog", { name: "Add a permission on /teamA" });
-  await user.selectOptions(within(dialog).getByLabelText("Give to"), "group");
-  await user.type(within(dialog).getByLabelText("Group"), GROUP);
-  await user.click(within(dialog).getByRole("button", { name: "Add permission" }));
+  // 서버 dry_run이 미리 거절하면 까닭을 보이고 주지 못한다.
+  await user.click(screen.getByRole("button", { name: "Grant access" }));
+  const dialog = await screen.findByRole("dialog", { name: "Grant access on /teamA" });
+  await user.type(within(dialog).getByRole("combobox", { name: "Find users and groups" }), "op");
+  await user.click(await within(dialog).findByRole("option", { name: /ops/ }));
   expect(
     await within(dialog).findByText(
-      "You do not hold every permission this needs: cannot grant privileges you do not hold: vm.migrate",
+      "Cannot give it to ops: cannot grant privileges you do not hold: vm.migrate",
     ),
   ).toBeInTheDocument();
+  expect(within(dialog).getByRole("button", { name: "Grant 1" })).toBeDisabled();
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
   // 줄 수 없는 역할(admin)의 grant는 서버가 빼기도 막으니 빼기 단추가 없다(리뷰 2).
   expect(
-    screen.queryByRole("button", { name: `Remove the permission of ${GROUP.slice(-8)}` }),
+    screen.queryByRole("button", { name: `Actions for ${GROUP.slice(-8)}` }),
   ).not.toBeInTheDocument();
   // 나에게 건 grant를 빼면 대상(폴더) 이름을 넣어야 한다. 주체 id 끝이 아니다(리뷰 2).
   const name = BOB.user.slice(-8);
-  await user.click(screen.getByRole("button", { name: `Remove the permission of ${name}` }));
+  await user.click(screen.getByRole("button", { name: `Actions for ${name}` }));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
   const confirm = await screen.findByRole("alertdialog");
   expect(confirm).toHaveTextContent(/This grant gives you access/);
   const remove = within(confirm).getByRole("button", { name: "Remove" });

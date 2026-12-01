@@ -10,12 +10,13 @@ import type { ItemKind } from "@/inventory/model";
 export const INVENTORY_KEY = "inventory";
 
 /** 폴더별 개수(서버가 5초 캐시). 0인 폴더는 빠진다 — 없으면 0이다. */
-export function useFolderCounts() {
+export function useFolderCounts(enabled = true) {
   return useQuery({
     queryKey: [INVENTORY_KEY, "counts"],
     queryFn: () => call(api.GET("/folders/counts")),
     select: (r) => r.items,
     refetchInterval: 15_000,
+    enabled,
   });
 }
 

@@ -1,8 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { FolderTree as TreeIcon, LayoutGrid, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { api, call } from "@/api/client";
@@ -45,6 +46,8 @@ import {
   treeOf,
 } from "@/inventory/model";
 import { type SideTab, SidePanel } from "@/inventory/SidePanel";
+import { useAccessRoles } from "@/permissions/grants";
+import { createRecommended, missingRecommended } from "@/permissions/human";
 
 const FILTERS: readonly (FolderKind | null)[] = [null, ...TREE_KINDS];
 
@@ -219,6 +222,8 @@ export function InventoryPage() {
   const folders = useList("folder");
   const inv = useMemo(() => buildInventory(folders.data), [folders.data]);
   const counts = useFolderCounts();
+  const roles = useAccessRoles();
+  const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const asked = params.get("folder") ?? CLUSTER;
   // 지운 폴더를 가리키는 주소는 클러스터를 보인다.
@@ -453,7 +458,22 @@ export function InventoryPage() {
           parentPath={dialog === "workspace" ? "/" : path}
           title={dialog === "workspace" ? t("inventory.newWorkspaceTitle") : undefined}
           onClose={() => setDialog(null)}
-          onCreated={(f) => select(f.id)}
+          onCreated={(f) => {
+            select(f.id);
+            // 처음 공간을 만든 admin에게 추천 역할을 한 번 제안한다(설계 §6.2).
+            const missing = missingRecommended(roles.data);
+            if (f.spec.kind === "workspace" && perms.has("cluster.admin") && missing.length > 0) {
+              toast(t("inventory.recommended.offer"), {
+                action: {
+                  label: t("inventory.recommended.create"),
+                  onClick: () =>
+                    void createRecommended(t, roles.data)
+                      .then(() => queryClient.invalidateQueries({ queryKey: ["access-roles"] }))
+                      .then(() => toast.success(t("inventory.recommended.created"))),
+                },
+              });
+            }
+          }}
         />
       )}
       {dialog === "rename" && folder && (

@@ -342,6 +342,30 @@ export function fakeInventory(world: FakeWorld) {
           : {},
       });
     }
+    if (method === "GET" && path === "/users") {
+      return ok({
+        revision: 1,
+        items: (world.users ?? []).map((u) => ({
+          id: u.id,
+          name: u.name,
+          revision: 1,
+          spec: { role: u.role ?? "none" },
+          status: {},
+        })),
+      });
+    }
+    if (method === "GET" && path === "/groups") {
+      return ok({
+        revision: 1,
+        items: (world.groups ?? []).map((g) => ({
+          id: g.id,
+          name: g.name,
+          revision: 1,
+          spec: { members: [] },
+          status: {},
+        })),
+      });
+    }
     if (method === "GET" && path === "/grants") {
       return ok({ revision: 1, items: world.grants ?? [] });
     }
@@ -392,10 +416,21 @@ export function fakeInventory(world: FakeWorld) {
       const name = q.get("user");
       const user =
         (world.users ?? []).find((u) => u.name === name || u.id === name) ?? world.users?.[0];
+      // 대상 폴더와 그 조상에 건 grant만 닿는다(루트 grant는 늘).
+      const object = q.get("object") ?? "";
+      const chain = new Set<string>();
+      let at = object.startsWith("folder/") ? byId().get(object.slice(7)) : undefined;
+      while (at) {
+        chain.add(at.id);
+        at = at.spec.parent ? byId().get(at.spec.parent) : undefined;
+      }
       const mine = (world.grants ?? []).filter(
         (g) =>
-          (g.spec.principal.type === "user" && g.spec.principal.id === user?.id) ||
-          (g.spec.principal.type === "group" && (user?.groups ?? []).includes(g.spec.principal.id)),
+          ((g.spec.principal.type === "user" && g.spec.principal.id === user?.id) ||
+            (g.spec.principal.type === "group" &&
+              (user?.groups ?? []).includes(g.spec.principal.id))) &&
+          (g.spec.target.type === "root" ||
+            (g.spec.target.type === "folder" && chain.has(g.spec.target.id))),
       );
       const sources: Record<string, S["PrivilegeSource"][]> = {};
       for (const g of mine) {

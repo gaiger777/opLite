@@ -1,5 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2 } from "lucide-react";
+import { cn } from "cn";
+import { Ellipsis, Eye, Plus } from "lucide-react";
+import { Link } from "react-router";
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -7,7 +9,7 @@ import { toast } from "sonner";
 import { useUsers } from "@/accounts/UsersPage";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
-import type { Grant, GrantTarget, PrincipalRef, RoleRef } from "@/api/types";
+import type { AccessRole, Grant, GrantTarget, PrincipalRef, RoleRef } from "@/api/types";
 import { type Target } from "@/auth/permissions";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
@@ -15,22 +17,22 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { InfoButton } from "@/components/InfoButton";
-import { TableMessage } from "@/components/TableMessage";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useFolderPaths } from "@/folders/useFolderPaths";
+import { useFolderCounts } from "@/inventory/api";
+import { countOf, ITEM_KINDS } from "@/inventory/model";
+import { CheckAccessDialog } from "@/permissions/CheckAccessDialog";
+import { GrantDialog } from "@/permissions/GrantDialog";
 import {
   grantable,
   grantError,
@@ -45,6 +47,8 @@ import {
   useAccessRoles,
   useGroups,
 } from "@/permissions/grants";
+import { HUMAN } from "@/permissions/human";
+import { PrincipalAvatar } from "@/permissions/PrincipalPicker";
 import { useFloatingIps, useRouters } from "@/routing/routing";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -118,9 +122,116 @@ function asTarget(target: GrantTarget, here: Target): Target {
   }
 }
 
+/** 이 grant가 이 대상에 바로 건 것인지(아니면 조상에서 물려받은 것) */
+function grantedHere(grant: Grant, here: Target): boolean {
+  const g = grant.spec.target;
+  switch (here.type) {
+    case "root":
+      return g.type === "root";
+    case "folder":
+      return g.type === "folder" && g.id === here.id;
+    case "object":
+      return g.type === "object" && g.id === here.id;
+  }
+}
+
+/** 물려받은 grant의 출처 폴더 화면(그 권한 탭) */
+function sourceHref(grant: Grant): string {
+  const g = grant.spec.target;
+  return g.type === "folder"
+    ? `/inventory?folder=${g.id}&tab=permissions`
+    : "/inventory?tab=permissions";
+}
+
+/** grant 카드 하나: 주체 · 역할 · 닿는 범위, ⋯(역할 바꾸기·빼기) */
+function GrantCard({
+  grant,
+  name,
+  role,
+  reachText,
+  inherited,
+  source,
+  onChange,
+  onRemove,
+}: {
+  grant: Grant;
+  name: string;
+  role: string;
+  reachText: string;
+  inherited: boolean;
+  /** 물려받은 것의 출처 이름(링크) */
+  source?: { label: string; href: string };
+  onChange?(): void;
+  onRemove?(): void;
+}) {
+  const { t } = useTranslation();
+  const p = grant.spec.principal;
+  return (
+    <li
+      className={cn(
+        "flex items-start gap-2.5 rounded-lg border px-3 py-2.5",
+        inherited && "border-dashed",
+      )}
+    >
+      <PrincipalAvatar type={p.type} name={name} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex min-w-0 items-baseline justify-between gap-2">
+          <span className="min-w-0 truncate text-sm font-semibold">
+            {name}
+            {p.type === "group" && (
+              <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                {t("permissions.group")}
+              </span>
+            )}
+          </span>
+          <span className="shrink-0 text-sm font-medium">{role}</span>
+        </div>
+        <span className="text-xs text-muted-foreground">
+          {source ? (
+            <>
+              {t("inventory.perm.from")}{" "}
+              <Link to={source.href} className="text-brand-fg underline-offset-4 hover:underline">
+                {source.label}
+              </Link>
+            </>
+          ) : (
+            reachText
+          )}
+        </span>
+      </div>
+      {(onChange || onRemove) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("inventory.perm.actionsFor", { name })}
+            >
+              <Ellipsis />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {onChange && (
+              <DropdownMenuItem onSelect={onChange}>
+                {t("inventory.perm.changeRole")}
+              </DropdownMenuItem>
+            )}
+            {onRemove && (
+              <DropdownMenuItem variant="destructive" onSelect={onRemove}>
+                {t("permissions.remove")}
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </li>
+  );
+}
+
 /**
- * 객체·폴더의 "권한" 탭(설계 §13 웹): 내 유효 권한과 근거, `permission.modify`가 있으면 누가 접근하는지
- * (`/permissions/who`: 이 대상과 조상에 건 grant, 전역 역할 사용자)와 grant 더하기·빼기.
+ * 객체·폴더의 "권한" 탭(계획 83 설계 §6.1 — 자원 하나의 권한 탭·서랍도 이것): 맨 위 "사용자로 확인…", 그 아래
+ * `permission.modify`가 있으면 여기서 준 권한(카드 — 역할 바꾸기·빼기) / 물려받은 권한(점선 — 출처 링크, 여기서 빼지 않음) /
+ * 전역 역할(접힘, admin)과 "권한 주기". 없으면 내 권한만이다.
  */
 export function PermissionsPanel({ target, label }: { target: Target; label: string }) {
   const { t } = useTranslation();
@@ -128,148 +239,185 @@ export function PermissionsPanel({ target, label }: { target: Target; label: str
   const queryClient = useQueryClient();
   const object = objectParam(target);
   const manage = perms.has("permission.modify", target);
+  const folderish = target.type !== "object";
   const mine = useQuery({
-    queryKey: ["permissions", "effective", object],
-    queryFn: () => call(api.GET("/permissions/effective", { params: { query: { object } } })),
+    queryKey: ["permissions", "effective", object, "", folderish ? "contents" : ""],
+    queryFn: () =>
+      call(
+        api.GET("/permissions/effective", {
+          params: { query: { object, ...(folderish && { scope: "contents" as const }) } },
+        }),
+      ),
   });
   const who = useQuery({
     queryKey: ["permissions", "who", object],
     queryFn: () => call(api.GET("/permissions/who", { params: { query: { object } } })),
     enabled: manage,
   });
+  const counts = useFolderCounts(target.type === "folder");
+  const here = target.type === "folder" ? counts.data?.[target.id] : undefined;
   const roles = useAccessRoles();
   const names = usePrincipalNames();
   const folderPath = useFolderPaths();
   const grants = (who.data?.grants ?? []) as Grant[];
-  const objectName = useObjectNames(routingGrants(grants));
-  const [adding, setAdding] = useState(false);
+  const direct = grants.filter((g) => grantedHere(g, target));
+  const inherited = grants.filter((g) => !grantedHere(g, target));
+  const [dialog, setDialog] = useState<"grant" | "check" | null>(null);
+  const [changing, setChanging] = useState<Grant | null>(null);
   const [removing, setRemoving] = useState<Grant | null>(null);
-  const headingId = useId();
   const changed = () => queryClient.invalidateQueries({ queryKey: ["permissions"] });
   const me = usePrincipal();
-  // 내 접근의 근거를 빼면 이 탭과 grant 더하기를 잃을 수 있다. 이름을 넣어 확인한다.
+  // 내 접근의 근거를 빼면 이 탭과 권한 주기를 잃을 수 있다. 이름을 넣어 확인한다.
   const self = removing !== null && revokesSelf(removing, me.user, { mine: mine.data?.grants });
+  const objectName = useObjectNames(routingGrants(grants));
+  const reach = (g: Grant) => {
+    if (g.spec.target.type === "object") {
+      return t("inventory.perm.thisItem");
+    }
+    if (g.spec.propagate === false) {
+      return t("inventory.perm.selfOnly");
+    }
+    const what = ITEM_KINDS.map((k) => [k, countOf(here?.subtree, [k])] as const)
+      .filter(([, n]) => n > 0)
+      .map(([k, n]) => t(`inventory.countOf.${k}`, { count: n }))
+      .join(" · ");
+    return what ? t("inventory.perm.reaches", { what }) : t("inventory.perm.andBelow");
+  };
+  const removable = (g: Grant) =>
+    grantable(
+      perms,
+      rolePrivileges(g.spec.role, roles.data),
+      asTarget(g.spec.target, target),
+      g.spec.propagate !== false,
+    );
+  const users = who.data?.users ?? [];
 
   return (
-    <section
-      className="flex flex-col gap-4 pt-2"
-      aria-label={t("permissions.title", { name: label })}
-    >
-      <div className="flex flex-col gap-2">
-        <h2 className="font-medium">{t("permissions.mine")}</h2>
-        {mine.data ? (
-          <ul className="flex flex-wrap gap-1" aria-label={t("permissions.mine")}>
-            {mine.data.privileges.length === 0 && (
-              <li className="text-sm text-muted-foreground">{t("permissions.none")}</li>
-            )}
-            {mine.data.privileges.map((p) => (
-              <li key={p}>
-                <Badge variant="outline" className="font-mono">
-                  {p}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            {mine.isError ? t("permissions.loadFailed") : t("common.loading")}
-          </p>
-        )}
-      </div>
-      {manage && (
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id={headingId} className="font-medium">
-              {t("permissions.who")}
-            </h2>
-            <Button size="sm" onClick={() => setAdding(true)}>
-              <Plus />
-              {t("permissions.add")}
-            </Button>
-          </div>
-          <Table aria-labelledby={headingId}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("permissions.principal")}</TableHead>
-                <TableHead>{t("permissions.role")}</TableHead>
-                <TableHead>{t("permissions.from")}</TableHead>
-                <TableHead>
-                  <span className="sr-only">{t("vms.actions")}</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {grants.length === 0 && (who.data?.users ?? []).length === 0 && (
-                <TableMessage colSpan={4} query={who} empty={t("permissions.empty")} />
-              )}
-              {(who.data?.users ?? []).map((u) => (
-                <TableRow key={`user-${u.id}`}>
-                  <TableCell className="font-medium">{u.name}</TableCell>
-                  <TableCell>{t(`roles.${u.role}`)}</TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {t("permissions.globalRole")}
-                  </TableCell>
-                  <TableCell />
-                </TableRow>
-              ))}
-              {grants.map((g) => {
-                const p = g.spec.principal;
-                // 빼기도 서버가 위임 규칙(역할의 권한이 grant가 닿는 곳에 다 있을 것)으로 본다(리뷰 2).
-                const removable = grantable(
-                  perms,
-                  rolePrivileges(g.spec.role, roles.data),
-                  asTarget(g.spec.target, target),
-                  g.spec.propagate !== false,
-                );
-                const who = principalName(p, names);
-                return (
-                  <TableRow key={g.id}>
-                    <TableCell className="font-medium">
-                      {who}
-                      {p.type === "group" && (
-                        <Badge variant="secondary" className="ml-2">
-                          {t("permissions.group")}
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {roleName(g.spec.role, roles.data, t)}
-                      {g.spec.propagate === false && (
-                        <span className="ml-2 text-xs text-muted-foreground">
-                          {t("permissions.noPropagate")}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>{targetLabel(g.spec.target, folderPath, objectName, t)}</TableCell>
-                    <TableCell className="text-right">
-                      {removable && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("permissions.removeNamed", { name: who })}
-                          onClick={() => setRemoving(g)}
-                        >
-                          <Trash2 />
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-          {/* 전역 역할 사용자 목록은 관리자에게만 온다(서버가 비워 보낸다, 리뷰 1). */}
-          {!perms.has("cluster.admin") && (
-            <p className="text-sm text-muted-foreground">{t("permissions.globalHidden")}</p>
+    <section className="flex flex-col gap-3" aria-label={t("permissions.title", { name: label })}>
+      <button
+        type="button"
+        onClick={() => setDialog("check")}
+        className="flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm hover:bg-muted"
+      >
+        <Eye className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="font-medium">{t("inventory.check.open")}</span>
+        <span className="ml-auto truncate text-xs text-muted-foreground">
+          {t("inventory.check.openHint")}
+        </span>
+      </button>
+      {!manage && (
+        <div className="flex flex-col gap-1.5">
+          <h3 className="text-xs font-medium text-muted-foreground">{t("permissions.mine")}</h3>
+          {mine.data ? (
+            <p className="text-sm">
+              {HUMAN.filter((h) => h.privileges.every((p) => mine.data.privileges.includes(p)))
+                .map((h) => t(`inventory.human.${h.id}`))
+                .join(" · ") || t("permissions.none")}
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {mine.isError ? t("permissions.loadFailed") : t("common.loading")}
+            </p>
           )}
         </div>
       )}
-      {adding && (
-        <AddGrantDialog
+      {manage && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-medium text-muted-foreground">
+              {t("inventory.perm.here", { count: direct.length })}
+            </h3>
+            <Button size="sm" onClick={() => setDialog("grant")}>
+              <Plus />
+              {t("inventory.perm.grant")}
+            </Button>
+          </div>
+          {who.data ? (
+            direct.length > 0 ? (
+              <ul className="flex flex-col gap-2" aria-label={t("inventory.perm.hereList")}>
+                {direct.map((g) => (
+                  <GrantCard
+                    key={g.id}
+                    grant={g}
+                    name={principalName(g.spec.principal, names)}
+                    role={roleName(g.spec.role, roles.data, t)}
+                    reachText={reach(g)}
+                    inherited={false}
+                    onChange={removable(g) ? () => setChanging(g) : undefined}
+                    onRemove={removable(g) ? () => setRemoving(g) : undefined}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">{t("inventory.perm.noneHere")}</p>
+            )
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {who.isError ? t("permissions.loadFailed") : t("common.loading")}
+            </p>
+          )}
+          {inherited.length > 0 && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-medium text-muted-foreground">
+                  {t("inventory.perm.inherited", { count: inherited.length })}
+                </h3>
+                <span className="text-xs text-muted-foreground">
+                  {t("inventory.perm.inheritedHint")}
+                </span>
+              </div>
+              <ul className="flex flex-col gap-2" aria-label={t("inventory.perm.inheritedList")}>
+                {inherited.map((g) => (
+                  <GrantCard
+                    key={g.id}
+                    grant={g}
+                    name={principalName(g.spec.principal, names)}
+                    role={roleName(g.spec.role, roles.data, t)}
+                    reachText=""
+                    inherited
+                    source={{
+                      label: targetLabel(g.spec.target, folderPath, objectName, t),
+                      href: sourceHref(g),
+                    }}
+                  />
+                ))}
+              </ul>
+            </>
+          )}
+          {perms.has("cluster.admin") ? (
+            users.length > 0 && (
+              <details className="text-sm">
+                <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                  {t("inventory.perm.global", { count: users.length })}
+                </summary>
+                <ul className="mt-1.5 flex flex-col gap-1">
+                  {users.map((u) => (
+                    <li key={u.id} className="flex items-center gap-2">
+                      <PrincipalAvatar type="user" name={u.name} />
+                      <span className="font-medium">{u.name}</span>
+                      <span className="ml-auto text-muted-foreground">{t(`roles.${u.role}`)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )
+          ) : (
+            <p className="text-xs text-muted-foreground">{t("permissions.globalHidden")}</p>
+          )}
+        </>
+      )}
+      {dialog === "grant" && (
+        <GrantDialog target={target} label={label} counts={here} onClose={() => setDialog(null)} />
+      )}
+      {dialog === "check" && (
+        <CheckAccessDialog target={target} label={label} onClose={() => setDialog(null)} />
+      )}
+      {changing && (
+        <ChangeRoleDialog
+          grant={changing}
           target={target}
-          label={label}
-          known={grants.map((g) => g.spec.principal)}
-          onClose={() => setAdding(false)}
+          name={principalName(changing.spec.principal, names)}
+          onClose={() => setChanging(null)}
           onDone={changed}
         />
       )}
@@ -296,6 +444,95 @@ export function PermissionsPanel({ target, label }: { target: Target; label: str
         }}
       />
     </section>
+  );
+}
+
+/** 역할 바꾸기 = 같은 주체·대상·범위로 새 역할 grant를 더하고 옛 것을 뺀다(한 확인, 설계 §6.1) */
+function ChangeRoleDialog({
+  grant,
+  target,
+  name,
+  onClose,
+  onDone,
+}: {
+  grant: Grant;
+  target: Target;
+  name: string;
+  onClose(): void;
+  onDone(): Promise<unknown>;
+}) {
+  const { t } = useTranslation();
+  const perms = usePermissions();
+  const roles = useAccessRoles();
+  const spread = grant.spec.propagate !== false;
+  const offered = (roles.data ?? [])
+    .filter((r) => r.builtin || r.id)
+    .filter((r) => grantable(perms, r.privileges, asTarget(grant.spec.target, target), spread));
+  const key = (r: AccessRole) => (r.builtin ? `builtin:${r.name}` : `custom:${r.id}`);
+  const now =
+    grant.spec.role.type === "builtin"
+      ? `builtin:${grant.spec.role.role}`
+      : `custom:${grant.spec.role.id}`;
+  const [value, setValue] = useState(now);
+
+  async function submit() {
+    const role = offered.find((r) => key(r) === value);
+    if (!role || value === now) {
+      return false;
+    }
+    try {
+      await call(
+        api.POST("/grants", {
+          body: {
+            principal: grant.spec.principal,
+            role: role.builtin
+              ? { type: "builtin", role: role.name as "admin" | "operator" | "viewer" }
+              : { type: "custom", id: role.id! },
+            target: grant.spec.target,
+            propagate: spread,
+          },
+        }),
+      );
+      await call(api.DELETE("/grants/{id}", { params: { path: { id: grant.id } } }));
+    } catch (err) {
+      throw grantError(t, err);
+    }
+    toast.success(t("inventory.perm.roleChanged", { name }));
+    await onDone();
+  }
+
+  return (
+    <FormDialog
+      title={t("inventory.perm.changeTitle", { name })}
+      description={t("inventory.perm.changeDescription")}
+      submitLabel={t("inventory.perm.changeRole")}
+      submitDisabled={value === now}
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <Field id="change-role" label={t("permissions.role")}>
+        {(a11y) => (
+          <NativeSelect
+            id="change-role"
+            className="w-full"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            {...a11y}
+          >
+            {!offered.some((r) => key(r) === now) && (
+              <NativeSelectOption value={now}>
+                {roleName(grant.spec.role, roles.data, t)}
+              </NativeSelectOption>
+            )}
+            {offered.map((r) => (
+              <NativeSelectOption key={key(r)} value={key(r)}>
+                {r.builtin ? t(`roles.${r.name}`) : r.name}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        )}
+      </Field>
+    </FormDialog>
   );
 }
 
