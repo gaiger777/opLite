@@ -6,3 +6,5 @@
 1 d6d06e10d05d59bb92763962acc2b06d201f8695e24614e8aca7f26d5e6fa19a
 # 계획 81: 지표 기록 파일(RRD) 칸 id 15~17 — 앞 판이 파일을 깨진 것으로 본다(지문은 그대로, 손으로 올림)
 2 d6d06e10d05d59bb92763962acc2b06d201f8695e24614e8aca7f26d5e6fa19a
+# 계획 81-3: GET /forecast 응답 자료형·HistoryReply.host_mem_mib(응답만, 저장 자료형 변경 없음 — 같은 번호)
+2 887d51f8e2e7935a4e4d4c4e954172305e6e831d5524f352378d41502ff72b8a

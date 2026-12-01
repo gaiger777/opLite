@@ -34,6 +34,7 @@ mod fan_out;
 pub mod file_restore;
 mod firmware;
 mod folders;
+mod forecast;
 mod guest;
 mod ha;
 mod ha_checks;
@@ -245,6 +246,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         // 운영자 대시보드(계획 75)
         .routes(routes!(dashboard::physical_topology))
         .routes(routes!(dashboard::get_capacity))
+        // 용량 예측(계획 81)
+        .routes(routes!(forecast::get_forecast))
         .routes(routes!(dashboard::forget_ports))
         .routes(routes!(updates::upgrade_node))
         .routes(routes!(drain::drain_node))

@@ -422,6 +422,101 @@ pub fn cluster_baseline(nodes: &[NodeCapacity], vcpu_ratio: f64) -> Baseline {
         })
 }
 
+/// `Demand` 답의 열(계획 81 §3.3): 바쁜 코어(VM CPU % × vCPU ÷ 100의 합), RSS 합, 할당 vCPU·메모리 합, 이 노드
+/// 기록이 살아 있던 칸(1, 모르면 없음)과 할당 칸이 기록되던 칸(같은 뜻 — 업그레이드 전 칸은 할당을 모른다)
+pub const DEMAND_BUSY_CORES: &str = "busy_cores";
+pub const DEMAND_MEM_RSS: &str = "mem_rss";
+pub const DEMAND_VCPUS_ALLOC: &str = "vcpus_alloc";
+pub const DEMAND_MEM_ALLOC: &str = "mem_alloc";
+pub const DEMAND_COVERED: &str = "covered";
+pub const DEMAND_ALLOC_COVERED: &str = "alloc_covered";
+
+/// `GET /forecast`의 클러스터 추세(클러스터 = VM 수요의 합)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ClusterForecast {
+    /// 바쁜 CPU 스레드 — 기준은 온라인 노드 공유 스레드 합
+    pub cpu: Trend,
+    /// 실제 메모리(VM RSS 합 + 노드 호스트 몫) — 기준은 온라인 노드의 메모리 − hugepages 풀 합
+    pub memory: Trend,
+    /// 할당 vCPU — 기준은 공유 스레드 × `vcpu_ratio`
+    pub vcpus_alloc: Trend,
+    /// 할당 메모리 — 기준은 실제 메모리와 같다
+    pub memory_alloc: Trend,
+}
+
+/// `GET /forecast`의 노드 하나(그 노드 기록 그대로 — VM 옮기기 계단이 있을 수 있다)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NodeForecast {
+    pub id: uuid::Uuid,
+    pub node: String,
+    pub cpu: Trend,
+    pub memory: Trend,
+    pub vcpus_alloc: Trend,
+    pub memory_alloc: Trend,
+    /// 데이터 디렉터리 파일 시스템(`fs_used` / `fs_total`)
+    pub data_fs: Trend,
+}
+
+/// `GET /forecast`의 풀 하나(그 풀이 `ready`인 노드 하나의 기록)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PoolForecast {
+    pub id: uuid::Uuid,
+    pub pool: String,
+    pub shared: bool,
+    /// 기록을 읽은 노드 이름(로컬 풀이면 그 노드의 값이다)
+    pub node: String,
+    /// 사용 — 기준은 `pool_total`
+    pub used: Trend,
+    /// 프로비전(볼륨 크기 합) — 기준은 `pool_total`(씬 프로비전이 전체를 넘기 시작하는 날)
+    pub provisioned: Trend,
+}
+
+/// `GET /forecast`가 다 읽지 못한 것
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ForecastPartial {
+    /// 답하지 않은 노드 이름(정렬). 그 노드의 VM은 클러스터 수요에서 빠지고 노드 줄도 없다.
+    pub unreachable: Vec<String>,
+    /// 예측을 모르는 옛 노드 이름(정렬). 위와 같다.
+    pub unsupported: Vec<String>,
+    /// 기록을 읽을 수 있는 노드가 없는 풀 이름(정렬)
+    pub unknown_pools: Vec<String>,
+}
+
+impl ForecastPartial {
+    pub fn is_empty(&self) -> bool {
+        self.unreachable.is_empty() && self.unsupported.is_empty()
+    }
+}
+
+/// `GET /forecast`의 응답
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ForecastResponse {
+    /// 계산한 때(유닉스 ms). 같은 조건은 15분 동안 이 답을 다시 준다.
+    pub generated_at: i64,
+    pub window_days: u32,
+    pub vcpu_ratio: f64,
+    /// 기준을 읽은 Raft 리비전
+    pub revision: u64,
+    pub cluster: ClusterForecast,
+    /// 위트니스가 아닌, 답한 노드(이름 순)
+    pub nodes: Vec<NodeForecast>,
+    /// 볼 수 있는 풀(이름 순)
+    pub pools: Vec<PoolForecast>,
+    pub partial: ForecastPartial,
+}
+
+/// 클러스터 추세는 노드가 빠졌으면(`partial`) `ok`를 `low_confidence`로 낮춘다(빠진 노드의 VM 수요를 모른다).
+pub fn lower_if_partial(trend: &mut Trend, partial: &ForecastPartial) {
+    if !partial.is_empty() && trend.status == TrendStatus::Ok {
+        trend.status = TrendStatus::LowConfidence;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

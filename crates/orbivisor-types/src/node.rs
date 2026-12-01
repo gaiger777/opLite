@@ -503,6 +503,11 @@ pub const FEATURES: &[&str] = &[
 /// 웹은 접속한 노드가 알릴 때만 끝점을 쓴다.
 pub const VM_METRICS_LIST: &str = "vm-metrics-list";
 
+/// 용량 예측·HA 시뮬레이션(계획 81): 노드 사이 기록 읽기의 범위 `demand`, `GET /forecast`·`POST /simulate`·
+/// `GET /ha/readiness`, 새 경보 조건. 옛 노드는 `demand`를 풀지 못하므로 그 노드에는 묻지 않고(`unsupported`), 끝점은
+/// 온라인 노드가 모두 알릴 때만 받는다. 아직 [`FEATURES`]에 넣지 않는다(계획 81-6이 넣는다).
+pub const CAPACITY_FORECAST: &str = "capacity-forecast";
+
 /// 운영자 대시보드(계획 75): `GET /topology/physical`·`GET /capacity`, `NodeInterface`의 `mtu`·`parent`·`vlan_id`·
 /// `lldp`와 `NodeSample.interfaces` 쓰기. 저장하는 것은 새 칸뿐이지만 옛 노드의 상태에는 그 칸이 없어 섞인 판에서는
 /// 웹이 지금 홈을 보이고, 끝점은 모든 노드가 알릴 때만 받는다.

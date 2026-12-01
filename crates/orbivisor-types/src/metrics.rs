@@ -609,6 +609,9 @@ pub enum HistoryScope {
     Pool { id: Uuid },
     /// 클러스터 모으기: 노드 열의 AVG와 범위 평균 CPU 상위 VM `top`개
     Digest { top: u8 },
+    /// 용량 예측(계획 81)의 VM 수요: 이 노드가 주인인 VM 기록을 `Hour6` 칸끼리 더한 열(`forecast::DEMAND_*`)과 이
+    /// 노드의 호스트 몫(`host_mem_mib`). 기능 `capacity-forecast`를 알리는 노드에만 묻는다.
+    Demand,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -721,6 +724,10 @@ pub struct HistoryReply {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub top: Vec<TopVm>,
+    /// `Demand`의 호스트 몫(MiB): 지금 노드 사용 메모리 − 이 노드 VM RSS 합(0 이상). 모르면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub host_mem_mib: Option<f32>,
 }
 
 /// 클러스터 모으기의 노드 줄은 이만큼까지다(넘으면 범위 평균 CPU 상위).
@@ -1172,6 +1179,7 @@ mod tests {
             pct: BTreeMap::new(),
             covered_from: None,
             top: vec![],
+            host_mem_mib: None,
         };
         let json = serde_json::to_value(&reply).unwrap();
         assert_eq!(

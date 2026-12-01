@@ -2201,6 +2201,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/forecast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 클러스터·노드·풀의 용량 예측: 하루 값(하루 중 가장 바쁜 6시간)에 맞춘 직선으로 주의(80 %)·가득(100 %)이 되는 날과
+         *     80 % 구간, 상태(`insufficient_data`·`low_confidence`·`no_growth`·`already_full`·`beyond_horizon`·`ok`). 클러스터는
+         *     VM 수요의 합이다. 루트 `cluster.read`, 온라인 노드가 모두 `capacity-forecast`를 알아야 한다(409
+         *     `cluster_upgrading`). 같은 조건은 이 노드에서 15분 동안 다시 셈하지 않는다.
+         */
+        get: operations["get_forecast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/grants": {
         parameters: {
             query?: never;
@@ -7347,6 +7369,17 @@ export interface components {
             ipv4?: components["schemas"]["IpConfig"];
             ipv6?: components["schemas"]["IpConfig"];
         };
+        /** @description `GET /forecast`의 클러스터 추세(클러스터 = VM 수요의 합) */
+        ClusterForecast: {
+            /** @description 바쁜 CPU 스레드 — 기준은 온라인 노드 공유 스레드 합 */
+            cpu: components["schemas"]["Trend"];
+            /** @description 실제 메모리(VM RSS 합 + 노드 호스트 몫) — 기준은 온라인 노드의 메모리 − hugepages 풀 합 */
+            memory: components["schemas"]["Trend"];
+            /** @description 할당 메모리 — 기준은 실제 메모리와 같다 */
+            memory_alloc: components["schemas"]["Trend"];
+            /** @description 할당 vCPU — 기준은 공유 스레드 × `vcpu_ratio` */
+            vcpus_alloc: components["schemas"]["Trend"];
+        };
         /**
          * @description 클러스터 모으기(`GET /metrics/cluster`)의 답. 열은 노드 열을 시각 칸끼리 합친 AVG다(CPU %는 코어 수로 가중한
          *     평균, 나머지는 합). 점 `i`의 시각은 `start + i × step_ms`다.
@@ -8327,6 +8360,19 @@ export interface components {
              */
             alg: number;
             type: string;
+        };
+        /** @description UTC 하루 하나의 값 */
+        DayValue: {
+            /**
+             * Format: int64
+             * @description 그날 시작(UTC 자정, 유닉스 ms)
+             */
+            t: number;
+            /**
+             * Format: double
+             * @description 그날의 대표값. 4칸 중 3칸 이상 알지 못하면 없다.
+             */
+            value?: number | null;
         };
         /** @enum {string} */
         Direction: "in" | "out";
@@ -9370,10 +9416,55 @@ export interface components {
             /** @description 하위 트리 사용량(할당 기준, 전원과 무관). 템플릿은 디스크만 센다. */
             usage: components["schemas"]["FolderUsage"];
         };
+        /** @description `GET /forecast`가 다 읽지 못한 것 */
+        ForecastPartial: {
+            /** @description 기록을 읽을 수 있는 노드가 없는 풀 이름(정렬) */
+            unknown_pools: string[];
+            /** @description 답하지 않은 노드 이름(정렬). 그 노드의 VM은 클러스터 수요에서 빠지고 노드 줄도 없다. */
+            unreachable: string[];
+            /** @description 예측을 모르는 옛 노드 이름(정렬). 위와 같다. */
+            unsupported: string[];
+        };
+        /** @description `GET /forecast`의 응답 */
+        ForecastResponse: {
+            cluster: components["schemas"]["ClusterForecast"];
+            /**
+             * Format: int64
+             * @description 계산한 때(유닉스 ms). 같은 조건은 15분 동안 이 답을 다시 준다.
+             */
+            generated_at: number;
+            /** @description 위트니스가 아닌, 답한 노드(이름 순) */
+            nodes: components["schemas"]["NodeForecast"][];
+            partial: components["schemas"]["ForecastPartial"];
+            /** @description 볼 수 있는 풀(이름 순) */
+            pools: components["schemas"]["PoolForecast"][];
+            /**
+             * Format: int64
+             * @description 기준을 읽은 Raft 리비전
+             */
+            revision: number;
+            /** Format: double */
+            vcpu_ratio: number;
+            /** Format: int32 */
+            window_days: number;
+        };
         /** @description `POST /nodes/{key}/forget-ports`의 몸 */
         ForgetPorts: {
             /** @description 잊을 포트 이름(1~64개) */
             ports: string[];
+        };
+        /** @description 가득 차는 날의 80 % 예측 구간 */
+        FullRange: {
+            /**
+             * Format: int64
+             * @description 구간 위 끝이 기준에 닿는 날(UTC 자정 ms) — "빠르면"
+             */
+            early: number;
+            /**
+             * Format: int64
+             * @description 구간 아래 끝이 기준에 닿는 날 — "늦으면". 지평선 안에 닿지 않으면 없다.
+             */
+            late?: number;
         };
         /**
          * @description 라우터 게이트웨이의 지금 모양
@@ -9860,6 +9951,11 @@ export interface components {
              * @description 기록이 범위 시작보다 늦게 시작하면 실제로 아는 가장 이른 시각(재시작 직후·마이그레이션 직후)
              */
             covered_from?: number;
+            /**
+             * Format: float
+             * @description `Demand`의 호스트 몫(MiB): 지금 노드 사용 메모리 − 이 노드 VM RSS 합(0 이상). 모르면 없다.
+             */
+            host_mem_mib?: number;
             /** @description 칸 이름 → p50·p95 */
             pct?: {
                 [key: string]: components["schemas"]["Pct"];
@@ -13865,6 +13961,18 @@ export interface components {
             /** Format: int64 */
             revision: number;
         };
+        /** @description `GET /forecast`의 노드 하나(그 노드 기록 그대로 — VM 옮기기 계단이 있을 수 있다) */
+        NodeForecast: {
+            cpu: components["schemas"]["Trend"];
+            /** @description 데이터 디렉터리 파일 시스템(`fs_used` / `fs_total`) */
+            data_fs: components["schemas"]["Trend"];
+            /** Format: uuid */
+            id: string;
+            memory: components["schemas"]["Trend"];
+            memory_alloc: components["schemas"]["Trend"];
+            node: string;
+            vcpus_alloc: components["schemas"]["Trend"];
+        };
         /** @description 노드가 등록할 때 쓰는 HA 펜싱 설정 */
         NodeHa: {
             /**
@@ -15045,6 +15153,19 @@ export interface components {
             used_bytes: number;
             /** Format: int32 */
             volumes: number;
+        };
+        /** @description `GET /forecast`의 풀 하나(그 풀이 `ready`인 노드 하나의 기록) */
+        PoolForecast: {
+            /** Format: uuid */
+            id: string;
+            /** @description 기록을 읽은 노드 이름(로컬 풀이면 그 노드의 값이다) */
+            node: string;
+            pool: string;
+            /** @description 프로비전(볼륨 크기 합) — 기준은 `pool_total`(씬 프로비전이 전체를 넘기 시작하는 날) */
+            provisioned: components["schemas"]["Trend"];
+            shared: boolean;
+            /** @description 사용 — 기준은 `pool_total` */
+            used: components["schemas"]["Trend"];
         };
         /**
          * @description 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`. 적지 않은
@@ -20183,6 +20304,79 @@ export interface components {
             secret: string;
             uri: string;
         };
+        /** @description 자원 하나의 추세와 예측 */
+        Trend: {
+            /**
+             * Format: double
+             * @description 기준(가득) 값 — 지금 용량
+             */
+            capacity: number;
+            /**
+             * Format: double
+             * @description 지금 값: 창에서 가장 최근의 알려진 하루 값(없으면 없음)
+             */
+            current?: number;
+            /** @description 창 안의 하루 값(차트용, 날 순 — 값 없는 날 포함) */
+            daily: components["schemas"]["DayValue"][];
+            /** Format: int32 */
+            days_missing: number;
+            /**
+             * Format: int32
+             * @description `insufficient_data`면 예측까지 더 필요한 날 수
+             */
+            days_needed?: number;
+            /**
+             * Format: int32
+             * @description 창에서 값이 있는 날 수와 없는 날 수
+             */
+            days_used: number;
+            /**
+             * Format: int64
+             * @description 직선이 기준에 닿는 날. `ok`·`low_confidence`일 때만 있다.
+             */
+            full_at?: number;
+            /** @description 가득 차는 날의 80 % 구간. `full_at`이 있을 때만 있다. */
+            full_range?: components["schemas"]["FullRange"];
+            /**
+             * Format: int32
+             * @description 말하는 앞날의 끝(오늘부터 일 수 = `min(365, 3 × days_used)`)
+             */
+            horizon_days: number;
+            /**
+             * Format: double
+             * @description 오늘(자정)의 직선 값. 자료가 모자라면 없다.
+             */
+            intercept?: number;
+            /**
+             * Format: double
+             * @description 결정 계수(0~1). 자료가 모자라면 없다.
+             */
+            r2?: number;
+            /**
+             * Format: double
+             * @description 하루 증가(직선 기울기). 자료가 모자라면 없다.
+             */
+            slope_per_day?: number;
+            status: components["schemas"]["TrendStatus"];
+            unit: components["schemas"]["TrendUnit"];
+            /** @description `r2`가 0.3보다 낮다(추세가 흔들림) */
+            unsteady?: boolean;
+            /**
+             * Format: int64
+             * @description 직선이 주의 선(80 %)에 닿는 날(UTC 자정 ms). 이미 넘었거나 지평선 밖이면 없다.
+             */
+            warn_at?: number;
+        };
+        /**
+         * @description 예측의 상태
+         * @enum {string}
+         */
+        TrendStatus: "ok" | "low_confidence" | "insufficient_data" | "no_growth" | "already_full" | "beyond_horizon";
+        /**
+         * @description 예측의 단위
+         * @enum {string}
+         */
+        TrendUnit: "cores" | "vcpus" | "mib";
         /** @enum {string} */
         TsigAlgorithm: "hmac-sha256" | "hmac-sha512";
         /** @description 2단계 인증 정책(`SettingsSpec.two_factor`) */
@@ -26483,6 +26677,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FolderUsageView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_forecast: {
+        parameters: {
+            query?: {
+                /** @description 직선을 맞추는 창(일): 14, 28, 56, 91. 기본 28. */
+                window?: number;
+                /** @description 할당 vCPU 기준 = 공유 스레드 × 이 비율(0보다 크고 64 이하, 기본 4) */
+                vcpu_ratio?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastResponse"];
                 };
             };
             "4XX": {

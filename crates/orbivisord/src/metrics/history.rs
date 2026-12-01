@@ -22,7 +22,7 @@ use orbivisor_types::capacity::placed_on;
 use orbivisor_types::clock::Clock;
 use orbivisor_types::hotplug::allocated_memory_mib;
 use orbivisor_types::metrics::{
-    HistoryQuery, HistoryReply, HistoryScope, MetricField, NodeSample, Tier, TopVm, VmSample,
+    Cf, HistoryQuery, HistoryReply, HistoryScope, MetricField, NodeSample, Tier, TopVm, VmSample,
     alloc_values, pool_values,
 };
 use orbivisor_types::metrics_math::{
@@ -278,6 +278,7 @@ fn build_reply(
         pct: Default::default(),
         covered_from: None,
         top: vec![],
+        host_mem_mib: None,
     };
     for (field, col) in fields.iter().zip(columns) {
         let cf = to_cf(col);
@@ -672,7 +673,149 @@ impl History {
                 reply.top = self.top_vms(q, now, usize::from(top))?;
                 Ok(reply)
             }
+            HistoryScope::Demand => self.demand(q, now),
         }
+    }
+
+    /// 용량 예측(계획 81 §3.3)의 VM 수요: 이 노드가 주인인 VM(주인을 모르면 파일이 있는 VM 모두) 기록의 `Hour6` 칸을
+    /// 칸끼리 더한다 — 바쁜 코어(CPU % × 할당 vCPU ÷ 100, 할당 칸을 모르는 옛 칸은 지금 vCPU), RSS, 할당 vCPU·메모리.
+    /// 꺼진 VM(모르는 칸)은 0이다. 노드 기록이 없던 칸은 모름이고, 할당 열은 노드의 할당 칸이 없던 칸(업그레이드 전)도
+    /// 모름이다. 점을 묶지 않는다(`points`는 보지 않음). 막히는 호출이다.
+    fn demand(&self, q: &HistoryQuery, now: i64) -> Result<HistoryReply, HistoryError> {
+        use orbivisor_types::forecast::{
+            DEMAND_ALLOC_COVERED, DEMAND_BUSY_CORES, DEMAND_COVERED, DEMAND_MEM_ALLOC,
+            DEMAND_MEM_RSS, DEMAND_VCPUS_ALLOC,
+        };
+        let tier = Tier::Hour6;
+        let (first, node) = self.columns(Key::Node, tier, q.from, q.until)?;
+        let node_at = |f: MetricField| {
+            let i = SeriesKind::Node
+                .fields()
+                .iter()
+                .position(|x| *x == f)
+                .unwrap();
+            &node[i]
+        };
+        let (node_cpu, node_alloc) = (node_at(MetricField::Cpu), node_at(MetricField::VcpusAlloc));
+        let count = node_cpu.len();
+        let owned = self.owned_vms();
+        let mut ids: Vec<Uuid> = self.files(SeriesKind::Vm);
+        if let Some(owned) = &owned {
+            ids.retain(|id| owned.contains_key(id));
+        }
+        let vm_at = |f: MetricField| {
+            SeriesKind::Vm
+                .fields()
+                .iter()
+                .position(|x| *x == f)
+                .unwrap()
+        };
+        let (cpu, rss, va, ma) = (
+            vm_at(MetricField::Cpu),
+            vm_at(MetricField::MemRss),
+            vm_at(MetricField::VcpusAlloc),
+            vm_at(MetricField::MemAlloc),
+        );
+        // 열마다 (AVG 합, MAX 합)
+        let mut sums = vec![[(0f64, 0f64); 4]; count];
+        let add = |acc: &mut (f64, f64), avg: f32, max: f32| {
+            if !avg.is_nan() {
+                acc.0 += f64::from(avg);
+            }
+            if !max.is_nan() {
+                acc.1 += f64::from(max);
+            }
+        };
+        for id in &ids {
+            let (_, cols) = self.columns(Key::Vm(*id), tier, q.from, q.until)?;
+            let now_vcpus = owned.as_ref().and_then(|o| o.get(id)).map(|v| *v as f32);
+            for (k, sum) in sums.iter_mut().enumerate() {
+                let vcpus = |a: f32| {
+                    if a.is_nan() {
+                        now_vcpus.unwrap_or(f32::NAN)
+                    } else {
+                        a
+                    }
+                };
+                let c = cols[cpu][k];
+                let v = vcpus(cols[va][k].avg);
+                add(
+                    &mut sum[0],
+                    c.avg * v / 100.0,
+                    c.max * vcpus(cols[va][k].max) / 100.0,
+                );
+                add(&mut sum[1], cols[rss][k].avg, cols[rss][k].max);
+                add(&mut sum[2], cols[va][k].avg, cols[va][k].max);
+                add(&mut sum[3], cols[ma][k].avg, cols[ma][k].max);
+            }
+        }
+        let column = |j: usize, known: &dyn Fn(usize) -> bool| Cf {
+            avg: (0..count)
+                .map(|k| known(k).then_some(sums[k][j].0 as f32))
+                .collect(),
+            max: (0..count)
+                .map(|k| known(k).then_some(sums[k][j].1 as f32))
+                .collect(),
+            min: vec![],
+        };
+        let covered = |k: usize| !node_cpu[k].is_unknown();
+        let alloc_covered = |k: usize| covered(k) && !node_alloc[k].is_unknown();
+        let flag = |known: &dyn Fn(usize) -> bool| Cf {
+            avg: (0..count).map(|k| known(k).then_some(1.0)).collect(),
+            ..Cf::default()
+        };
+        let columns = BTreeMap::from([
+            (DEMAND_BUSY_CORES.to_string(), column(0, &covered)),
+            (DEMAND_MEM_RSS.to_string(), column(1, &covered)),
+            (DEMAND_VCPUS_ALLOC.to_string(), column(2, &alloc_covered)),
+            (DEMAND_MEM_ALLOC.to_string(), column(3, &alloc_covered)),
+            (DEMAND_COVERED.to_string(), flag(&covered)),
+            (DEMAND_ALLOC_COVERED.to_string(), flag(&alloc_covered)),
+        ]);
+        // 호스트 몫: 지난 1분의 마지막 노드 점 − 같은 때 VM RSS 합
+        let since = now - 60_000;
+        let host_mem_mib = self
+            .store
+            .node_window(since, now)
+            .last()
+            .and_then(|s| s.mem_used_mib)
+            .map(|used| {
+                let vms: u64 = ids
+                    .iter()
+                    .chain(self.store.vm_ids().iter().filter(|id| {
+                        !ids.contains(id) && owned.as_ref().is_none_or(|o| o.contains_key(id))
+                    }))
+                    .filter_map(|id| self.store.vm_window(*id, since, now).last()?.mem_rss_mib)
+                    .sum();
+                used.saturating_sub(vms) as f32
+            });
+        Ok(HistoryReply {
+            tier,
+            step_ms: tier.step_ms(),
+            start: first * tier.step_ms(),
+            columns,
+            stats: BTreeMap::new(),
+            pct: BTreeMap::new(),
+            covered_from: None,
+            top: vec![],
+            host_mem_mib,
+        })
+    }
+
+    /// 이 노드가 주인인 VM(`status.node`, 없으면 `spec.node`)과 지금 vCPU. 주인을 모르면(시험) `None`이다.
+    fn owned_vms(&self) -> Option<HashMap<Uuid, u32>> {
+        let (node, cluster) = self.owner.as_ref()?;
+        Some(
+            cluster
+                .list::<VmSpec>()
+                .map(|(_, vms)| {
+                    vms.into_iter()
+                        .filter(|vm| vm.status.node.or(vm.spec.node) == Some(*node))
+                        .map(|vm| (vm.id, vm.spec.cpu.vcpus()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        )
     }
 
     /// 시리즈 하나의 층 칸들(칸 목록은 그 종류의 지금 순서)
@@ -752,17 +895,8 @@ impl History {
     fn top_vms(&self, q: &HistoryQuery, now: i64, top: usize) -> Result<Vec<TopVm>, HistoryError> {
         let mut ids: HashSet<Uuid> = self.files(SeriesKind::Vm).into_iter().collect();
         ids.extend(self.store.vm_ids());
-        if let Some((node, cluster)) = &self.owner {
-            let owned: HashSet<Uuid> = cluster
-                .list::<VmSpec>()
-                .map(|(_, vms)| {
-                    vms.into_iter()
-                        .filter(|vm| vm.status.node.or(vm.spec.node) == Some(*node))
-                        .map(|vm| vm.id)
-                        .collect()
-                })
-                .unwrap_or_default();
-            ids.retain(|id| owned.contains(id));
+        if let Some(owned) = self.owned_vms() {
+            ids.retain(|id| owned.contains_key(id));
         }
         let tier = choose_tier(q.from, q.until, now);
         let fields = SeriesKind::Vm.fields();
@@ -1992,6 +2126,98 @@ mod tests {
             .unwrap();
         assert!(plain.columns["vcpus_alloc"].avg.iter().all(Option::is_none));
         assert_eq!(plain.columns["cpu"].avg, counted(24));
+    }
+
+    /// 계획 81: `Demand`는 이 노드가 주인인 VM의 `Hour6` 칸을 더한다 — 옮겨 간 VM(주인이 다른 노드, 파일이 아직 남음)은
+    /// 세지 않고, 할당 칸을 모르는 옛 칸의 바쁜 코어는 지금 vCPU로 셈하며, 노드 할당 칸이 없던 칸은 할당 합을 모른다.
+    #[tokio::test]
+    async fn demand_sums_the_owned_vms_once() {
+        let f = Fx::new();
+        let (cluster, NodeId(me)) = single_node(&f.dir.path().join("cluster")).await;
+        let cluster = Arc::new(cluster);
+        let other = add_node(&cluster, "other", &[METRICS_HISTORY]).await;
+        let a = add_vm(&cluster, "a", Some(me)).await; // 1 vCPU(cores 1)
+        let b = add_vm(&cluster, "b", Some(me)).await;
+        let moved = add_vm(&cluster, "moved", Some(other)).await;
+        let history = History::open(
+            Some(f.dir.path().join("owned")),
+            f.store.clone(),
+            f.clock.clone(),
+        )
+        .with_owner(me, cluster.clone());
+        const H6: i64 = 21_600_000;
+        // 두 6시간 칸: 첫 칸은 업그레이드 전(할당 칸 NaN), 둘째 칸은 할당을 안다. 10초마다 한 점.
+        let write = |key: Key, values: &dyn Fn(i64) -> Vec<Option<f32>>| {
+            let h = history.handle(key, true).unwrap().unwrap();
+            let mut rrd = h.lock().unwrap();
+            let mut t = T0;
+            while t < T0 + 2 * H6 {
+                rrd.append(t, &values(t)).unwrap();
+                t += 10_000;
+            }
+            rrd.close(T0 + 2 * H6).unwrap();
+            rrd.flush().unwrap();
+        };
+        let upgraded = |t: i64| t >= T0 + H6;
+        write(Key::Node, &|t| {
+            let mut v = vec![Some(10.0); 9];
+            v.extend(if upgraded(t) {
+                [Some(3.0), Some(3072.0)]
+            } else {
+                [None, None]
+            });
+            v
+        });
+        let vm = |cpu: f32, rss: f32, vcpus: f32, mem: f32| {
+            move |t: i64| {
+                let mut v = vec![Some(cpu), Some(rss), None, None, None, None, None, None];
+                v.extend(if upgraded(t) {
+                    [Some(vcpus), Some(mem)]
+                } else {
+                    [None, None]
+                });
+                v
+            }
+        };
+        write(Key::Vm(a), &vm(50.0, 1000.0, 2.0, 2048.0));
+        write(Key::Vm(b), &vm(100.0, 500.0, 1.0, 1024.0));
+        write(Key::Vm(moved), &vm(100.0, 9999.0, 8.0, 9999.0));
+        // 호스트 몫: 지금 노드 사용 4000 − 주인인 VM의 RSS 256
+        let now = T0 + 2 * H6 + 30_000;
+        f.clock.set(now);
+        f.store.push_node(NodeSample {
+            mem_used_mib: Some(4000),
+            ..node_at(now - 5_000, 1.0)
+        });
+        f.store.push_vm(a, vm_at(now - 5_000, 1.0));
+        f.store.push_vm(moved, vm_at(now - 5_000, 1.0));
+
+        let q = HistoryQuery {
+            scope: HistoryScope::Demand,
+            from: T0,
+            until: T0 + 3 * H6 - 1,
+            points: 1000,
+        };
+        let r = history.read(&q).unwrap();
+        assert_eq!((r.tier, r.start, r.step_ms), (Tier::Hour6, T0, H6));
+        // 첫 칸: a는 지금 vCPU(1)로 0.5코어, b는 1코어. 둘째 칸: a는 기록된 할당 2로 1코어.
+        assert_eq!(
+            r.columns["busy_cores"].avg,
+            vec![Some(1.5), Some(2.0), None]
+        );
+        assert_eq!(
+            r.columns["mem_rss"].avg,
+            vec![Some(1500.0), Some(1500.0), None]
+        );
+        assert_eq!(
+            r.columns["mem_rss"].max,
+            vec![Some(1500.0), Some(1500.0), None]
+        );
+        assert_eq!(r.columns["vcpus_alloc"].avg, vec![None, Some(3.0), None]);
+        assert_eq!(r.columns["mem_alloc"].avg, vec![None, Some(3072.0), None]);
+        assert_eq!(r.columns["covered"].avg, vec![Some(1.0), Some(1.0), None]);
+        assert_eq!(r.columns["alloc_covered"].avg, vec![None, Some(1.0), None]);
+        assert_eq!(r.host_mem_mib, Some(3744.0));
     }
 
     /// 주인이 다른 노드인 VM 기록은 그 노드가 기록을 알 때 밀어 넘기고 지운다. Raft에 없는 VM·풀의 파일은 두 차례

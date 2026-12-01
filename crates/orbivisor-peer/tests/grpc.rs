@@ -1790,6 +1790,7 @@ impl MetricsSource for FakeHistory {
             pct: BTreeMap::new(),
             covered_from: None,
             top: vec![],
+            host_mem_mib: None,
         })
     }
 
