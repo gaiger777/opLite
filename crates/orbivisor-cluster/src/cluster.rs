@@ -1269,6 +1269,14 @@ impl Cluster {
         Ok((revision, items))
     }
 
+    /// 종류를 값으로 받아 전체를 읽는다(JSON 그대로 — 인벤토리 표처럼 스펙의 몇 칸만 볼 때, 계획 83)
+    pub fn list_raw(
+        &self,
+        kind: Kind,
+    ) -> Result<(u64, Vec<crate::types::RawResource>), ClusterError> {
+        Ok(list_objects(self.store.db(), kind)?)
+    }
+
     /// 이 노드가 아직 리더인지 과반수에게 확인하고, 그 시점의 커밋까지 로컬에 적용될 때까지
     /// 기다린다(선형화 읽기). 리더에서만 쓸 수 있다. 팔로워와 learner에서는 리더 정보를 담은
     /// `NotLeader`를 돌려준다.

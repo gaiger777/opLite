@@ -701,6 +701,10 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         Object(Folder, InventoryMove),
     ),
     ("GET", "/folders/{id}/usage", Read(Folder)),
+    // 인벤토리 조회(계획 83): 볼 수 있는 것만 센다·돌려준다(`root-<종류>`도 받으므로 핸들러가 폴더를 찾는다).
+    ("GET", "/folders/counts", List),
+    ("GET", "/folders/{id}/contents", List),
+    ("GET", "/inventory/search", List),
     // 역할·그룹·grant·유효 권한(계획 62)
     ("GET", "/access-roles", Handler),
     ("POST", "/access-roles", Root(ClusterAdmin)),
@@ -720,6 +724,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/permissions/mine", Handler),
     ("GET", "/permissions/effective", Handler),
     ("GET", "/permissions/who", Handler),
+    // 위임자의 주체 찾기(계획 83): 어딘가의 `permission.modify`·2자 이상(핸들러)
+    ("GET", "/principals", Handler),
     // 선언형 적용(계획 73 §13): 핸들러가 루트 `system.read`와 단계마다 그 종류·대상의 지금 권한을 본다. 내보내기는 볼 수
     // 있는 것만, 적용 묶음 보기는 루트 `system.read`, 지우기는 묶음 객체 모두의 바꾸기 권한.
     ("POST", "/apply", Handler),

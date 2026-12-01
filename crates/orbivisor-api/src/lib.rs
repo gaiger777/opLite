@@ -43,6 +43,7 @@ pub mod health;
 mod history;
 mod images;
 mod incoming;
+pub mod inventory;
 mod ipam;
 mod janitor;
 pub mod ldap;
@@ -63,6 +64,7 @@ mod placement_api;
 pub mod placement_board;
 mod placement_rules;
 pub mod power_fence;
+mod principals;
 mod prometheus;
 pub mod proxy;
 mod quota;
@@ -580,6 +582,10 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             folders::delete_folder
         ))
         .routes(routes!(folders::move_members))
+        .routes(routes!(inventory::folder_counts))
+        .routes(routes!(inventory::folder_contents))
+        .routes(routes!(inventory::inventory_search))
+        .routes(routes!(principals::list_principals))
         .routes(routes!(quota::folder_usage))
         .routes(routes!(
             permissions::list_access_roles,

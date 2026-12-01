@@ -592,7 +592,12 @@ pub(crate) async fn layer(
     };
     let method = req.method().clone();
     let read = matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
-    if read && template != "/vms/{key}/console" && template != "/auth/oidc/callback" {
+    // 주체 찾기(계획 83)는 읽기지만 사용자 이름 열거를 감사에 남긴다.
+    if read
+        && template != "/vms/{key}/console"
+        && template != "/auth/oidc/callback"
+        && template != "/principals"
+    {
         return next.run(req).await;
     }
     let path = api_path(req.uri().path()).to_string();

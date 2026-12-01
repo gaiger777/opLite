@@ -470,6 +470,19 @@ pub(crate) enum FolderCmd {
     },
     /// 하위 트리 사용량과 이 폴더를 묶는 할당량(네트워크 폴더는 `network:/tenant`)
     Usage { folder: String },
+    /// 폴더의 하위 폴더와 자원(종류 섞어 이름순, 계획 83). `/`는 그 트리의 맨 위(`network:/`, `workspace:/`).
+    Contents {
+        folder: String,
+        /// 하위 폴더에 든 것도
+        #[arg(long)]
+        deep: bool,
+        /// 이 종류만(쉼표로: vm, template, network, router, floating-ip, load-balancer, storage-pool)
+        #[arg(long)]
+        kinds: Option<String>,
+        /// 이름에 이 글자가 든 것만
+        #[arg(long)]
+        name: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -774,6 +787,83 @@ pub(crate) async fn folder(
                 quota_text(&updated["spec"]["quota"])
             )?;
         }
+        FolderCmd::Contents {
+            folder,
+            deep,
+            kinds,
+            name,
+        } => {
+            let folders = Folders::load(client).await?;
+            let (prefix, rest) = split_tree(&folder);
+            let (tree, id) = if uuid::Uuid::try_parse(rest).is_ok() {
+                folders.resolve(prefix, &folder)?
+            } else {
+                folders.resolve(Some(prefix.unwrap_or("vm")), &folder)?
+            };
+            let id = id.unwrap_or_else(|| format!("root-{tree}"));
+            let mut query = vec![format!("deep={deep}")];
+            if let Some(k) = &kinds {
+                query.push(format!("kinds={}", seg(k)));
+            }
+            if let Some(n) = &name {
+                query.push(format!("q={}", seg(n)));
+            }
+            // 서버 페이지를 끝까지 잇는다.
+            let mut subfolders = Vec::new();
+            let mut items = Vec::new();
+            let mut after: Option<String> = None;
+            loop {
+                let mut q = query.clone();
+                q.push("limit=500".into());
+                if let Some(a) = &after {
+                    q.push(format!("after={}", seg(a)));
+                }
+                let page = client
+                    .get(&format!("/folders/{}/contents?{}", seg(&id), q.join("&")))
+                    .await?;
+                subfolders.extend(page["folders"].as_array().cloned().unwrap_or_default());
+                items.extend(page["items"].as_array().cloned().unwrap_or_default());
+                match page["next"].as_str() {
+                    Some(n) => after = Some(n.to_string()),
+                    None => break,
+                }
+            }
+            if json_out {
+                print_json(out, &json!({ "folders": subfolders, "items": items }))?;
+            } else {
+                let mut rows: Vec<Vec<String>> = subfolders
+                    .iter()
+                    .map(|f| {
+                        vec![
+                            format!("{} folder", cell(&f["spec"]["kind"])),
+                            cell(&f["spec"]["name"]),
+                            String::new(),
+                        ]
+                    })
+                    .collect();
+                rows.extend(items.iter().map(|i| {
+                    let kind = if i["summary"]["template"] == true {
+                        "template".to_string()
+                    } else {
+                        cell(&i["kind"])
+                    };
+                    let mut row = vec![kind, cell(&i["name"]), summary_text(&i["summary"])];
+                    if deep {
+                        row.push(
+                            i["folder"]
+                                .as_str()
+                                .map_or_else(|| "/".to_string(), |f| folders.path(f)),
+                        );
+                    }
+                    row
+                }));
+                let mut headers = vec!["KIND", "NAME", "SUMMARY"];
+                if deep {
+                    headers.push("FOLDER");
+                }
+                table(out, &headers, &rows)?;
+            }
+        }
         FolderCmd::Usage { folder } => {
             let id = quota_folder_id(client, &folder).await?;
             let view = client.get(&format!("/folders/{id}/usage")).await?;
@@ -787,6 +877,30 @@ pub(crate) async fn folder(
         }
     }
     Ok(())
+}
+
+/// 인벤토리 줄의 요약(`running 2 vCPUs 2.0GiB`, `bridge 10.0.0.0/24`, `dir 1.0GiB of 10.0GiB`)
+fn summary_text(s: &Value) -> String {
+    let mut parts = Vec::new();
+    for key in ["phase", "type", "cidr", "network", "address"] {
+        if let Some(v) = s[key].as_str() {
+            parts.push(v.to_string());
+        }
+    }
+    if let Some(n) = s["vcpus"].as_u64() {
+        parts.push(format!("{n} vCPUs"));
+    }
+    if let Some(n) = s["memory_mib"].as_u64() {
+        parts.push(bytes(&json!(n << 20)));
+    }
+    if s["capacity_bytes"].is_u64() {
+        parts.push(format!(
+            "{} of {}",
+            bytes(&s["used_bytes"]),
+            bytes(&s["capacity_bytes"])
+        ));
+    }
+    parts.join(" ")
 }
 
 /// 루트가 아닌 폴더 하나의 id
@@ -1913,6 +2027,19 @@ mod tests {
     async fn api() -> (Client, crate::fake_api::SeenLog) {
         fake_api(|method, path| match (method, path) {
             ("GET", "/api/v1/folders") => (200, folders()),
+            ("GET", p) if p.starts_with(&format!("/api/v1/folders/{A}/contents")) => (
+                200,
+                json!({
+                    "revision": 7,
+                    "folders": [{ "id": B, "spec": { "name": "prod", "kind": "vm", "parent": A } }],
+                    "items": [
+                        { "kind": "vm", "id": P, "name": "web", "folder": A,
+                          "summary": { "phase": "running", "vcpus": 2, "memory_mib": 2048 } },
+                        { "kind": "vm", "id": N, "name": "base", "folder": B,
+                          "summary": { "phase": "stopped", "vcpus": 1, "memory_mib": 512, "template": true } },
+                    ]
+                }),
+            ),
             ("GET", p) if p.starts_with(&format!("/api/v1/folders/{A}/usage")) => (
                 200,
                 json!({
@@ -2004,6 +2131,35 @@ mod tests {
         assert_eq!(
             seen.lock().unwrap().last().unwrap().body,
             json!({ "quota": null })
+        );
+        // 계획 83: 폴더 내용(하위 폴더 먼저, 템플릿은 종류 칸에)
+        let out = run(
+            &client,
+            &[
+                "folder",
+                "contents",
+                "/teamA",
+                "--deep",
+                "--kinds",
+                "vm,template",
+            ],
+        )
+        .await
+        .unwrap();
+        let last = seen.lock().unwrap().last().unwrap().clone();
+        assert!(
+            last.line.starts_with(&format!(
+                "GET /api/v1/folders/{A}/contents?deep=true&kinds=vm%2Ctemplate&limit=500 "
+            )),
+            "{}",
+            last.line
+        );
+        assert_eq!(
+            out,
+            "KIND       NAME  SUMMARY                   FOLDER\n\
+             vm folder  prod\n\
+             vm         web   running 2 vCPUs 2.0GiB    /teamA\n\
+             template   base  stopped 1 vCPUs 512.0MiB  /teamA/prod\n"
         );
         // 계획 83: 공간으로 바꾸기
         let out = run(&client, &["folder", "convert", "/teamA"])
