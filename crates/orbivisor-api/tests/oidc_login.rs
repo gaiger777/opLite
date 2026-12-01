@@ -760,6 +760,7 @@ async fn audit_entries(env: &Env, enough: impl Fn(&[AuditEntry]) -> bool) -> Vec
                 action: None,
                 limit: 1000,
                 folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();

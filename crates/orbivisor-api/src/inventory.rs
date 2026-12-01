@@ -281,10 +281,12 @@ struct CachedCounts {
 
 /// 이 노드의 인벤토리 표. 처음 읽을 때 저장소에서 뜨고, 그 뒤로는 읽을 때마다 변경 구독에 쌓인 것을 기다리지 않고
 /// 꺼내 고친다(권한 색인의 세대와 같은 방식). 구독이 끊기면(밀림·스냅샷 설치) 다시 뜬다. 뜨기는 잠금 밖
-/// `spawn_blocking`에서 해(리뷰 1 S-M6) 다른 요청과 비동기 실행기를 막지 않는다.
+/// `spawn_blocking`에서 해(리뷰 1 S-M6) 다른 요청과 비동기 실행기를 막지 않는다. 동시에 표가 없음을 본 요청들은
+/// `loading`을 차례로 잡아 한 번만 뜬다(리뷰 2).
 pub struct Inventory {
     cluster: Arc<Cluster>,
     inner: Mutex<Inner>,
+    loading: tokio::sync::Mutex<()>,
     counts: Mutex<HashMap<Subject, CachedCounts>>,
 }
 
@@ -312,6 +314,7 @@ impl Inventory {
         Inventory {
             cluster,
             inner: Mutex::default(),
+            loading: tokio::sync::Mutex::new(()),
             counts: Mutex::default(),
         }
     }
@@ -348,6 +351,11 @@ impl Inventory {
     /// 이 노드에 적용된 지금 표
     pub(crate) async fn snapshot(&self) -> Result<Arc<Snapshot>, ApiError> {
         loop {
+            if let Ok(snap) = self.current() {
+                return Ok(snap);
+            }
+            // 뜨기는 한 번에 하나: 기다리는 사이 앞 요청이 넣었으면 그것을 쓴다.
+            let _loading = self.loading.lock().await;
             let epoch = match self.current() {
                 Ok(snap) => return Ok(snap),
                 Err(epoch) => epoch,

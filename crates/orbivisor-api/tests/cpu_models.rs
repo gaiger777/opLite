@@ -704,6 +704,7 @@ async fn audit_details(env: &Env, action: &str, ready: impl Fn(&[String]) -> boo
                 action: None,
                 limit: 1000,
                 folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap()

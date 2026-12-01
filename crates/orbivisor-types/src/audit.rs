@@ -98,6 +98,10 @@ pub struct AuditQuery {
     /// id인 것. 옛 노드는 이 칸을 모르고 버리므로 부르는 쪽이 그 노드의 결과를 다시 거른다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<HashSet<Uuid>>,
+    /// `folders`의 경로(`/team-a`, 리뷰 2): `folders`가 빈 옛 줄(폴더 id를 남기기 전)은 설명(`detail`)에 이 경로가
+    /// 낱말로 든 것도 맞는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folder_paths: Vec<String>,
 }
 
 impl AuditQuery {
@@ -117,16 +121,30 @@ impl AuditQuery {
             && self
                 .folders
                 .as_ref()
-                .is_none_or(|f| touches_folders(entry, f))
+                .is_none_or(|f| touches_folders(entry, f, &self.folder_paths))
     }
 }
 
-/// 항목이 폴더 `folders` 가운데 하나에 관한 것인지: 남긴 폴더 id, 경로 조각(`/folders/{id}/members`), 대상 열쇠
-pub fn touches_folders(entry: &AuditEntry, folders: &HashSet<Uuid>) -> bool {
+/// 항목이 폴더 `folders` 가운데 하나에 관한 것인지: 남긴 폴더 id, 경로 조각(`/folders/{id}/members`), 대상 열쇠.
+/// 폴더 id를 남기지 않은 옛 줄은 설명에 폴더 경로(`paths`)가 낱말로 든 것도(`/team-a`는 `/team-ab`에 맞지 않는다).
+pub fn touches_folders(entry: &AuditEntry, folders: &HashSet<Uuid>, paths: &[String]) -> bool {
     let id_in = |s: &str| Uuid::parse_str(s).is_ok_and(|id| folders.contains(&id));
+    let mentions = |detail: &str, path: &str| {
+        detail.match_indices(path).any(|(at, _)| {
+            let before = detail[..at].chars().next_back();
+            let after = detail[at + path.len()..].chars().next();
+            before.is_none_or(|c| c == ' ' || c == '(')
+                && after.is_none_or(|c| matches!(c, ' ' | ',' | ';' | ')'))
+        })
+    };
     entry.folders.iter().any(|id| folders.contains(id))
         || entry.path.split('/').any(id_in)
         || entry.target.as_ref().is_some_and(|t| id_in(&t.key))
+        || (entry.folders.is_empty()
+            && entry
+                .detail
+                .as_deref()
+                .is_some_and(|d| paths.iter().any(|p| mentions(d, p))))
 }
 
 /// `GET /audit`의 응답: 모든 노드의 항목을 합친 것
@@ -178,6 +196,7 @@ mod tests {
             action: None,
             limit: 10,
             folders: None,
+            folder_paths: Vec::new(),
         }
     }
 
@@ -207,7 +226,32 @@ mod tests {
         assert!(!q.matches(&other));
         // 옛 노드가 읽는 꼴: 칸이 없으면 거르지 않는다.
         let json = serde_json::to_value(query()).unwrap();
-        assert!(json.get("folders").is_none());
+        assert!(json.get("folders").is_none() && json.get("folder_paths").is_none());
+    }
+
+    /// 리뷰 2: 폴더 id가 없는 옛 줄은 설명의 경로로도 맞춘다(낱말로만).
+    #[test]
+    fn old_lines_match_by_the_path_in_the_detail() {
+        let f = Uuid::now_v7();
+        let q = AuditQuery {
+            folders: Some(HashSet::from([f])),
+            folder_paths: vec!["/team-a".into()],
+            ..query()
+        };
+        let old = |detail: &str| AuditEntry {
+            detail: Some(detail.into()),
+            ..entry(150, None, "POST /folders/{id}/members")
+        };
+        assert!(q.matches(&old("move vm web-1 -> /team-a")));
+        assert!(q.matches(&old("folder create /team-a (vm)")));
+        assert!(!q.matches(&old("move vm web-1 -> /team-ab")));
+        assert!(!q.matches(&old("move vm web-1 -> /team-a/sub")));
+        // 폴더 id를 남긴 새 줄은 id로만 맞춘다.
+        let noted = AuditEntry {
+            folders: vec![Uuid::now_v7()],
+            ..old("move vm web-1 -> /team-a")
+        };
+        assert!(!q.matches(&noted));
     }
 
     #[test]

@@ -378,16 +378,6 @@ pub async fn patch_folder(
             Privilege::InventoryFolder,
             AuthzTarget::Folder(folder.id),
         )?;
-        // 리뷰 1 S-M1: 종류 폴더 → 공간은 세 트리를 담는 새 공간을 만드는 것과 같아(폴더 안 grant가 다른 종류에도 닿게
-        // 된다) 부모(없으면 루트)의 `inventory.folder`도 본다 — 공간 만들기와 같은 수준.
-        if kind == FolderKind::Workspace {
-            require_at(
-                &state,
-                &principal,
-                Privilege::InventoryFolder,
-                parent_target(folder.spec.parent),
-            )?;
-        }
         converted = true;
         spec.kind = kind;
     }
@@ -410,6 +400,16 @@ pub async fn patch_folder(
             parent.map_or_else(|| "/".to_string(), |p| folder_path(&state.cluster, p))
         ));
         spec.parent = parent;
+    }
+    // 리뷰 1 S-M1: 종류 폴더 → 공간은 세 트리를 담는 새 공간을 만드는 것과 같아(폴더 안 grant가 다른 종류에도 닿게
+    // 된다) 부모(없으면 루트)의 `inventory.folder`도 본다 — 공간 만들기와 같은 수준. 리뷰 2: 옮기면서 바꾸면 새 부모 쪽에서 본다.
+    if converted && spec.kind == FolderKind::Workspace {
+        require_at(
+            &state,
+            &principal,
+            Privilege::InventoryFolder,
+            parent_target(spec.parent),
+        )?;
     }
     if let Some(quota) = req.quota {
         let quota = quota.filter(|q| !q.is_empty());
@@ -566,7 +566,8 @@ pub struct LostAccess {
     pub kind: String,
     pub id: Uuid,
     pub name: String,
-    /// 원본 자리에 있고 대상 자리에 없는 권한(사용자는 유효 권한, 그룹은 그 그룹 grant의 권한)
+    /// 원본 자리에 있고 대상 자리에 없는 권한(사용자는 유효 권한, 그룹은 그 그룹 grant의 권한) 가운데 부르는 사람이
+    /// 볼 수 있는 원본 쪽 grant가 주는 것만(볼 수 없는 grant의 권한은 드러내지 않는다)
     #[schema(value_type = Vec<String>)]
     pub lost_privileges: Vec<Privilege>,
 }
@@ -816,7 +817,8 @@ pub async fn move_members(
 
 /// 옮기면 권한을 잃는 주체(계획 83 설계 §8, 리뷰 1 S-M4): 원본 자리에서 그 항목에 grant가 닿던 주체마다 원본과 대상
 /// 자리의 권한을 견줘 빠지는 것이 있는 주체. 사용자는 유효 권한(전역 역할·그룹 grant 포함 — 대상 쪽에 그룹 grant가 있으면
-/// 잃지 않는다), 그룹은 그 그룹 grant들의 권한 합이다. 부르는 사람이 그 주체의 원본 쪽 grant를 하나도 볼 수 없으면 수만
+/// 잃지 않는다), 그룹은 그 그룹 grant들의 권한 합이다. 알리는 권한은 그 가운데 부르는 사람이 볼 수 있는 원본 쪽 grant가
+/// 주는 것만이고, 그것이 비면(그 주체의 원본 쪽 grant를 볼 수 없거나 잃는 것이 다 볼 수 없는 grant에서 오면) 수만
 /// 센다. 전역 역할은 자리와 관계없어 잃지 않는다.
 fn access_losses(
     state: &AppState,
@@ -826,8 +828,8 @@ fn access_losses(
 ) -> Result<Vec<AccessLoss>, ApiError> {
     use orbivisor_types::authz::{GrantSpec, PrincipalRef, PrivSet};
     use orbivisor_types::authz_eval::{chain_of, effective, reaches, role_privileges};
-    // 항목마다 (주체, 빠지는 권한, 원본 쪽에서 닿던 그 주체의 grant)
-    type Lost = Vec<(PrincipalRef, PrivSet, Vec<GrantSpec>)>;
+    // 항목마다 (주체, 빠지는 권한, 원본 쪽에서 닿던 그 주체의 grant와 그 권한)
+    type Lost = Vec<(PrincipalRef, PrivSet, Vec<(GrantSpec, PrivSet)>)>;
     let lost: Vec<(usize, Lost)> = state.authz.with_snapshot(|snap| {
         planned
             .iter()
@@ -857,8 +859,9 @@ fn access_losses(
                     .iter()
                     .filter(|g| reaches(&g.target, g.propagate, &src, &cs))
                 {
+                    let gave = role_privileges(snap, &g.role);
                     if let Some(row) = out.iter_mut().find(|(p, _, _)| *p == g.principal) {
-                        row.2.push(g.clone());
+                        row.2.push((g.clone(), gave));
                         continue;
                     }
                     let (before, after) = match g.principal {
@@ -869,7 +872,11 @@ fn access_losses(
                             (group_set(id, &src, &cs), group_set(id, &dst, &cd))
                         }
                     };
-                    out.push((g.principal, before.difference(after), vec![g.clone()]));
+                    out.push((
+                        g.principal,
+                        before.difference(after),
+                        vec![(g.clone(), gave)],
+                    ));
                 }
                 out.retain(|(_, lost, _)| !lost.is_empty());
                 (i, out)
@@ -887,9 +894,15 @@ fn access_losses(
         let mut loses = Vec::new();
         let mut hidden = 0;
         for (who, lost, grants) in rows {
-            if !grants.iter().any(|g| {
-                crate::permissions::grant_visible(state, &index, principal.user, &groups, g)
-            }) {
+            let seen = grants
+                .iter()
+                .filter(|(g, _)| {
+                    crate::permissions::grant_visible(state, &index, principal.user, &groups, g)
+                })
+                .fold(PrivSet::EMPTY, |acc, (_, gave)| acc | *gave)
+                .with_implied();
+            let lost = lost & seen;
+            if lost.is_empty() {
                 hidden += 1;
                 continue;
             }

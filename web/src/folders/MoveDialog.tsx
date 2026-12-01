@@ -161,7 +161,7 @@ export function MovePreviewBox({
                   const name =
                     p.type === "group" ? t("inventory.groupNamed", { name: p.name }) : p.name;
                   // 잃는 권한을 사람 말로(서버 `lost_privileges`, 옛 서버는 없다)
-                  return p.lost_privileges.length
+                  return p.lost_privileges?.length
                     ? `${name} (${humanPrivileges(t, p.lost_privileges)})`
                     : name;
                 })

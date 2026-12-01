@@ -872,6 +872,7 @@ async fn proxied_changes_are_audited_here() {
                 action: None,
                 limit: 1000,
                 folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();

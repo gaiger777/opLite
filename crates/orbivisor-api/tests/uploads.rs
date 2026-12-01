@@ -716,6 +716,7 @@ async fn uploads_keep_the_fingerprint_and_audit_only_open_complete_discard() {
                 action: None,
                 limit: 1000,
                 folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();

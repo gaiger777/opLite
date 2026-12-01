@@ -1587,6 +1587,7 @@ async fn cdrom_media_change_while_running() {
                 action: None,
                 limit: 1000,
                 folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();

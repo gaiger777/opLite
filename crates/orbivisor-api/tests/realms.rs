@@ -854,6 +854,7 @@ async fn realm_changes_are_audited() {
                 action: None,
                 limit: 1000,
                 folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();

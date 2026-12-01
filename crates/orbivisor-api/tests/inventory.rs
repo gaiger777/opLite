@@ -461,6 +461,7 @@ async fn delegates_find_principals_by_name() {
                 action: None,
                 limit: 1000,
                 folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();

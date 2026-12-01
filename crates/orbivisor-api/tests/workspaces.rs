@@ -109,6 +109,7 @@ async fn audit_until(env: &Env, found: impl Fn(&[AuditEntry]) -> bool) -> Vec<Au
                 action: None,
                 limit: 1000,
                 folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();
@@ -367,6 +368,54 @@ async fn converting_to_a_workspace_needs_the_parent() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["spec"]["kind"], "workspace");
+}
+
+/// 리뷰 2: 옮기면서 공간으로 바꾸면 옛 부모가 아니라 새 부모(여기서는 루트)의 `inventory.folder`를 본다. 루트에
+/// `inventory.move`만 있는 위임자는 403, 루트 `inventory.folder`를 더 받으면 된다.
+#[tokio::test]
+async fn converting_while_moving_checks_the_new_parent() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let w = folder(&admin, "ws", "workspace", None).await;
+    let b = folder(&admin, "teamB", "vm", Some(&w)).await;
+    let (_, group) = user_in_group(&admin, "alice", "team-a").await;
+    grant(&admin, &group, "admin", &w).await;
+    let root_grant = |privileges: Value| {
+        let admin = &admin;
+        let group = group.clone();
+        async move {
+            let (status, role) = admin
+                .post(
+                    "/access-roles",
+                    json!({ "name": format!("r{}", privileges.as_array().unwrap().len()), "privileges": privileges }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{role}");
+            let (status, body) = admin
+                .post(
+                    "/grants",
+                    json!({
+                        "principal": { "type": "group", "id": group },
+                        "role": { "type": "custom", "id": role["id"] },
+                        "target": { "type": "root" },
+                    }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+    };
+    root_grant(json!(["inventory.move"])).await;
+    let alice = env.login("alice", "password-1").await;
+    let req = json!({ "kind": "workspace", "parent": null });
+    let (status, body) = alice
+        .patch(&format!("/folders/{b}"), req.clone(), None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    root_grant(json!(["inventory.move", "inventory.folder"])).await;
+    let (status, body) = alice.patch(&format!("/folders/{b}"), req, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["kind"], "workspace");
+    assert!(body["spec"]["parent"].is_null(), "{body}");
 }
 
 /// 공간 할당량은 VM 차원과 네트워크 차원을 함께 받는다. 스토리지 폴더처럼 차원이 없는 것은 그대로 400.

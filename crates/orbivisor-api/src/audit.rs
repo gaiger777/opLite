@@ -245,8 +245,9 @@ pub struct AuditParams {
     pub action: Option<String>,
     /// 최대 개수(1~5000, 기본 200)
     pub limit: Option<u32>,
-    /// 이 폴더에 관한 줄만(계획 83 기록 탭): 대상·경로가 그 폴더(id)이거나 설명(`detail`)에 그 폴더 경로가 든 줄 —
-    /// 폴더 쓰기, 그 폴더가 대상인 grant, 그 폴더로·에서 옮기기
+    /// 이 폴더에 관한 줄만(계획 83 기록 탭): 줄이 남긴 폴더 id(폴더 쓰기의 그 폴더와 옛·새 부모, grant의 대상 폴더,
+    /// 옮기기의 대상·원본 폴더)나 경로·대상이 그 폴더 id인 줄. 폴더 id를 남기지 않은 옛 줄은 설명(`detail`)에 그 폴더의
+    /// 지금 경로가 든 줄도
     pub folder: Option<Uuid>,
     /// `folder`의 하위 폴더에 관한 줄도(기본 거짓)
     #[serde(default)]
@@ -320,11 +321,17 @@ pub async fn list_audit(
         user: params.user,
         action: params.action,
         limit,
+        folder_paths: folders.as_ref().map_or_else(Vec::new, |f| {
+            f.iter()
+                .map(|id| crate::folders::folder_path(&state.cluster, *id))
+                .collect()
+        }),
         folders: folders.clone(),
     };
     let old_query = folders.as_ref().map(|_| AuditQuery {
         limit: AuditQuery::MAX_LIMIT,
         folders: None,
+        folder_paths: Vec::new(),
         ..query.clone()
     });
     // 위트니스는 API가 없어 감사 로그도 없다. Node 리소스가 없는 멤버는 id를 이름으로 쓴다.
@@ -1305,6 +1312,7 @@ mod tests {
             action: None,
             limit,
             folders: None,
+            folder_paths: Vec::new(),
         }
     }
 
@@ -1496,6 +1504,7 @@ mod tests {
             action: Some("/actions/".into()),
             limit: 10,
             folders: None,
+            folder_paths: Vec::new(),
         };
         assert_eq!(times(&read_dir(dir, &q).unwrap()), [400]);
 

@@ -673,6 +673,7 @@ async fn audit_detail(env: &Env, action: &str, status: u16) -> Option<String> {
                 action: None,
                 limit: 1000,
                 folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();

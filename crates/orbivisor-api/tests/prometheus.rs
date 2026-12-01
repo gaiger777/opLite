@@ -112,6 +112,7 @@ async fn audit_details(env: &Env, action: &str, n: usize) -> Vec<Option<String>>
                 action: Some(action.into()),
                 limit: 1000,
                 folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();

@@ -231,6 +231,52 @@ async fn move_preview_compares_effective_privileges() {
     assert!(!lost.contains(&"system.read"), "{lost:?}");
 }
 
+/// 리뷰 2: 잃는 권한은 부르는 사람이 볼 수 있는 grant가 주는 것만 알린다. gina는 sub의 viewer(carl이 볼 수 있다)와
+/// src의 operator(볼 수 없다)를 받았다 — viewer 권한은 나오고 operator에서만 오는 `vm.power`는 숨는다.
+#[tokio::test]
+async fn move_preview_hides_privileges_of_unseen_grants() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let src = folder(&admin, "src", "vm", None, Value::Null).await;
+    let sub = folder(&admin, "sub", "vm", Some(&src), Value::Null).await;
+    let dst = folder(&admin, "dst", "vm", None, Value::Null).await;
+    vm(&admin, "m", Some(&sub)).await;
+    let gina = user(&admin, "gina", "none").await;
+    let carl = user(&admin, "carl", "none").await;
+    for (who, role, at) in [
+        (json!({ "type": "user", "id": gina }), "viewer", &sub),
+        (json!({ "type": "user", "id": gina }), "operator", &src),
+        (json!({ "type": "user", "id": carl }), "admin", &sub),
+        (json!({ "type": "user", "id": carl }), "admin", &dst),
+    ] {
+        grant(&admin, who, builtin(role), at, true).await;
+    }
+    let path = format!("/folders/{dst}/members?dry_run=true");
+    let lost_by = |preview: &Value| -> Vec<String> {
+        preview["access"][0]["loses"][0]["lost_privileges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap().to_string())
+            .collect()
+    };
+    let items = json!({ "items": [{ "kind": "vm", "key": "m" }] });
+    let (status, preview) = admin.post(&path, items.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert!(lost_by(&preview).contains(&"vm.power".into()), "{preview}");
+    let carl = env.login("carl", "password-1").await;
+    let (status, preview) = carl.post(&path, items).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(
+        preview["access"][0]["loses"][0]["name"], "gina",
+        "{preview}"
+    );
+    assert_eq!(preview["access"][0]["hidden"], 0, "{preview}");
+    let lost = lost_by(&preview);
+    assert!(lost.contains(&"system.read".into()), "{lost:?}");
+    assert!(!lost.contains(&"vm.power".into()), "{lost:?}");
+}
+
 /// grant 미리 보기: 위임 검사만 하고 쓰지 않는다(통과 200, 거절은 같은 403·404).
 #[tokio::test]
 async fn grant_dry_run_checks_delegation_without_writing() {

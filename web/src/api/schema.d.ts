@@ -13269,7 +13269,10 @@ export interface components {
         LostAccess: {
             /** Format: uuid */
             id: string;
-            /** @description 원본 자리에 있고 대상 자리에 없는 권한(사용자는 유효 권한, 그룹은 그 그룹 grant의 권한) */
+            /**
+             * @description 원본 자리에 있고 대상 자리에 없는 권한(사용자는 유효 권한, 그룹은 그 그룹 grant의 권한) 가운데 부르는 사람이
+             *     볼 수 있는 원본 쪽 grant가 주는 것만(볼 수 없는 grant의 권한은 드러내지 않는다)
+             */
             lost_privileges: string[];
             name: string;
             /** @description `user`·`group` */
@@ -23309,8 +23312,9 @@ export interface operations {
                 /** @description 최대 개수(1~5000, 기본 200) */
                 limit?: number;
                 /**
-                 * @description 이 폴더에 관한 줄만(계획 83 기록 탭): 대상·경로가 그 폴더(id)이거나 설명(`detail`)에 그 폴더 경로가 든 줄 —
-                 *     폴더 쓰기, 그 폴더가 대상인 grant, 그 폴더로·에서 옮기기
+                 * @description 이 폴더에 관한 줄만(계획 83 기록 탭): 줄이 남긴 폴더 id(폴더 쓰기의 그 폴더와 옛·새 부모, grant의 대상 폴더,
+                 *     옮기기의 대상·원본 폴더)나 경로·대상이 그 폴더 id인 줄. 폴더 id를 남기지 않은 옛 줄은 설명(`detail`)에 그 폴더의
+                 *     지금 경로가 든 줄도
                  */
                 folder?: string;
                 /** @description `folder`의 하위 폴더에 관한 줄도(기본 거짓) */
