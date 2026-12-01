@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse, ws } from "msw";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -317,24 +317,26 @@ it("opens the one create screen lazily with its strings, also from the old build
   expect(router.state.location.search).toBe("?folder=x");
 });
 
-it("opens the cluster map lazily under Overview and keeps [ inside the map", async () => {
-  const router = renderApp("/cluster/map");
+it("opens the cluster map lazily in a wide drawer on the home, also from the old address, and keeps [ inside the map", async () => {
+  // 옛 `/cluster/map`은 홈의 서랍(`?map=1`)으로 넘긴다 — 쿼리는 잇는다
+  const router = renderApp("/cluster/map?focus=node:node-a");
   // 노드 하나(레이블 없음) — 그림이 노드 블록을 그린다
   server.use(http.get(apiUrl("/nodes"), () => HttpResponse.json({ revision: 1, items: [NODE] })));
-  expect(
-    await screen.findByRole("heading", { level: 1, name: "Infrastructure map" }, { timeout: 3000 }),
-  ).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Overview menu" })).toHaveAttribute("data-current");
-  const block = await screen.findByRole("button", { name: /^Node node-a, online/ });
-  // 그림 밖의 `[`는 사이드바를 접는다
-  expect(localStorage.getItem(`opl.${ADMIN.user}.nav.rail`)).toBeNull();
-  fireEvent.keyDown(document.body, { key: "[" });
+  const drawer = await screen.findByRole(
+    "dialog",
+    { name: "Infrastructure map" },
+    { timeout: 3000 },
+  );
+  expect(where(router)).toBe("/?map=1&focus=node:node-a");
+  const block = await within(drawer).findByRole("button", { name: /^Node node-a, online/ });
+  // 그림 안의 `[`·`]`는 그림이 받는다(사이드바 그대로). 타일 단계의 Esc는 그림이 받고(노드로 나옴) 서랍은 그대로다.
   const rail = localStorage.getItem(`opl.${ADMIN.user}.nav.rail`);
-  expect(rail).not.toBeNull();
-  // 그림 안의 `[`·`]`는 그림이 받는다(사이드바 그대로)
   block.focus();
   fireEvent.keyDown(block, { key: "]" });
   fireEvent.keyDown(block, { key: "[" });
   expect(localStorage.getItem(`opl.${ADMIN.user}.nav.rail`)).toBe(rail);
-  expect(where(router)).toBe("/cluster/map");
+  // 노드 단계의 Esc는 서랍을 닫고 주소에서 `map`·`focus`를 지운다
+  fireEvent.keyDown(block, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(where(router)).toBe("/");
 });

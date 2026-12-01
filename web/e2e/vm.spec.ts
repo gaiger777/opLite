@@ -62,30 +62,33 @@ async function scheduledSnapshots(page: Page) {
 }
 
 /**
- * 계획 70: 큰 인프라 지도 `/cluster/map`(늦게 읽는 조각). 켜 둔 VM `vm`이 노드 블록 위 타일로 보이고, 키보드(`]`·화살표·Enter)와
+ * 계획 70: 큰 인프라 지도 — 홈의 넓은 서랍(`/?map=1`, 늦게 읽는 조각). 켜 둔 VM `vm`이 노드 블록 위 타일로 보이고, 키보드(`]`·화살표·Enter)와
  * 진짜 브라우저의 타일 누르기(SVG 점 적중 검사)가 서랍을 열며, 목록 보기·동작 줄이기·어둠 테마·휴대폰 폭(가로 스크롤 없음)을 본다.
- * 지도는 메뉴 항목이 아니다(계획 78 — 홈 지도와 겹침): 홈 인프라 맵 카드의 "열기"로 오고, 팔레트 명령 "인프라 지도(크게)"로도
- * 한 번 온다(리뷰 2 웹 중요 1).
+ * 지도는 메뉴 항목이 아니다(계획 78 — 홈 지도와 겹침): 노드별 현황 "맵" 보기의 "크게 보기"로 서랍을 열고, 팔레트 명령
+ * "인프라 지도(크게)"로도 한 번 연다(리뷰 2 웹 중요 1). 옛 `/cluster/map`은 그 서랍으로 넘긴다.
  */
 async function clusterMap(page: Page, vm: string) {
   await openItem(page, "Dashboard");
   await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
-  // 계획 80: 홈의 인프라 맵 카드(축소판)의 "열기"
-  await page
-    .getByRole("region", { name: "Infrastructure map" })
-    .getByRole("link", { name: "Open", exact: true })
-    .click();
-  await expect(page).toHaveURL(/\/cluster\/map$/);
-  // 팔레트 명령으로도 온다(홈 판이 보이지 않는 사용자의 길).
-  await openItem(page, "Dashboard");
+  // 노드별 현황의 "맵" 보기 → "크게 보기"가 넓은 서랍을 연다(오른쪽 기둥의 맵 축소판은 없다 — 사용자 피드백, 겹침)
+  await page.getByRole("radio", { name: "Map" }).click();
+  await page.getByRole("link", { name: "Open the map" }).click();
+  await expect(page).toHaveURL(/\/\?map=1$/);
+  let drawer = page.getByRole("dialog", { name: "Infrastructure map" });
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
   await expect(page).toHaveURL(/\/$/);
+  // 팔레트 명령으로도 연다(홈 판이 보이지 않는 사용자의 길).
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Command palette" }).fill("full size");
   await palette.getByRole("option", { name: /^Infrastructure map \(full size\)/ }).click();
   await expect(palette).toBeHidden();
-  await expect(page).toHaveURL(/\/cluster\/map$/);
-  const picture = page.getByRole("group", { name: "Infrastructure map" });
+  await expect(page).toHaveURL(/\/\?map=1$/);
+  drawer = page.getByRole("dialog", { name: "Infrastructure map" });
+  await expect(drawer).toBeVisible();
+  const picture = drawer.getByRole("group", { name: "Infrastructure map" });
   const node = picture.getByRole("button", { name: /^Node node1, .*\bonline\b/ });
   await expect(node).toBeVisible();
   await expect(node).toHaveAttribute("aria-label", /\b1 VM \(1 running\)/);
@@ -107,7 +110,7 @@ async function clusterMap(page: Page, vm: string) {
   await expect(node).toBeFocused();
   await page.keyboard.press("Enter");
   // 서랍 조각은 처음 열 때 받는다.
-  let sheet = page.getByRole("dialog");
+  let sheet = page.getByRole("dialog", { name: vm, exact: true });
   await expect(sheet.getByRole("heading", { name: vm, exact: true })).toBeVisible();
   await expect(sheet.getByRole("button", { name: "Migrate…" })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -117,7 +120,7 @@ async function clusterMap(page: Page, vm: string) {
   await page.keyboard.press("[");
   await expect(live).toHaveText(/^Node node1, /);
   await page.keyboard.press("Enter");
-  sheet = page.getByRole("dialog");
+  sheet = page.getByRole("dialog", { name: "node1", exact: true });
   await expect(sheet.getByRole("heading", { name: "node1", exact: true })).toBeVisible();
   await expect(sheet.getByRole("button", { name: "Node actions" })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -145,7 +148,7 @@ async function clusterMap(page: Page, vm: string) {
   await page.mouse.move(at.x, at.y);
   await expect(page.locator("[data-map-card]")).toContainText(vm);
   await page.mouse.click(at.x, at.y);
-  sheet = page.getByRole("dialog");
+  sheet = page.getByRole("dialog", { name: vm, exact: true });
   await expect(sheet.getByRole("heading", { name: vm, exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
@@ -187,6 +190,17 @@ async function clusterMap(page: Page, vm: string) {
     ),
   ).toBe(true);
   await page.setViewportSize(wide);
+
+  // Esc(노드 단계)로 큰 맵 서랍을 닫으면 주소에서 `map`이 빠진다. 옛 주소 `/cluster/map`은 이 서랍으로 넘긴다.
+  await node.focus();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto("/cluster/map");
+  await expect(page).toHaveURL(/\/\?map=1$/);
+  await expect(page.getByRole("dialog", { name: "Infrastructure map" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Infrastructure map" })).toBeHidden();
 
   // 클러스터·가용성 › 노드로 간다.
   await openItem(page, "Nodes & cluster");

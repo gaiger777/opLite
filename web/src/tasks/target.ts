@@ -270,7 +270,7 @@ export function alertHref(subject: AlertSubject): string {
     case "node":
       // 링크 경보(계획 75 리뷰 1)는 지도의 그 포트로
       return subject.port
-        ? `/cluster/map?focus=${enc(`port:${subject.name}/${subject.port}`)}`
+        ? `/?map=1&focus=${enc(`port:${subject.name}/${subject.port}`)}`
         : `/nodes/${enc(subject.name)}`;
     case "vm":
       return `/vms/${enc(subject.name)}`;
