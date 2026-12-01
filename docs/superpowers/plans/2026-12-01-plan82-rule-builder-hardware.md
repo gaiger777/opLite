@@ -56,4 +56,25 @@
 
 ## 실행 후 기록
 
-(실행 뒤 채움)
+- **단계**(2026-12-01): 82-1 조건 트리 타입·3값 평가·식 언어 → 82-2 경보 엔진 트리·`POST /alert-rules/-preview`·CLI `--when`·Terraform →
+  82-3 웹 규칙 빌더 → 82-4 노드 하드웨어 수집(hwmon·EDAC·SMART·mdraid·in-band IPMI) → 82-5 BMC 감시(Redfish·IPMI LAN, `NodeHardware`,
+  `/hardware-settings`) → 82-6 하드웨어 경보·화면 → 82-7 HA 다중 조건 검사(`when`·역할 `node`·관찰 모드·펜싱 안전 규칙) → 82-8 문서.
+- **리뷰 1**: BMC 전원 요약은 켜짐이 없을 때만 꺼짐(엇갈리면 모름), grace 뒤 새 읽기·세대 번호, 새 리더는 기록을 읽기 전 Held, 10분 간격은 모든
+  위험 대응 기록, 관찰 모드는 `still_failing` 아님, 얼린·유지보수 노드 뺌, 선언형 비밀은 같은 대상일 때만 되살림(`secret_target_changed` —
+  realm·remote·알림 대상·acme_dns도), 값만 바뀐 경보는 다시 쓰지 않음, 요약 이유에 잰 값 없음, Redfish 롤업 성공은 닿음, sysfs 읽기 겹침 막기,
+  리스가 오래되면 BMC 읽기 멈춤·SIGTERM 먼저, 지금 평가 덧말 `{code,message}`. 웹: 잎 하나일 때 칸, BMC 비밀번호 안내, 옛 답 버리기 등.
+- **리뷰 2**: (중요) 늦게 끝난 옛 "꺼짐" 읽기가 세대 1로 다시 통과하던 것 → 하나뿐인 증가 세대, 읽기 **시작** 시각으로 새것 판정. BMC 읽기
+  하나로 복구하던 것 → 노드 리스가 그 노드의 `fence_after`를 넘고 응답한 모든 방법이 꺼짐·오류 없음일 때만(끄기 명령을 보내는 길은 BMC가
+  잘못 설정되면 다른 서버를 끄므로 고르지 않음). 같은 대상 키 발견 합치기·Redfish 본 이벤트는 넣은 차례로 2000개, 빈 PSU 슬롯은 부품 아님,
+  BMC를 정하면 in-band IPMI 작업 취소, 선언형 비교는 처리기와 같은 정규화(CRLF·앞뒤 공백), 백업 저장소 S3 키도 대상이 같을 때만, `power_off`와
+  노드 잎이 같은 가지면 400. 웹: 트리가 바뀌면 지금 평가 목록을 흐리게·고른 것은 대상 키로, 큰 시험 시한 15초 등.
+- **검증**: 이 Mac(fmt·clippy·Rust 전체·웹 2983·web-it 9), svc01 일반 시험 13단계 모두 통과, GitHub 탐침 23작업 중 web-it만 실패 —
+  main의 맵 서랍 변경에서 온 것(서랍 뒤 맵 보기와 겹친 찾기, 막 연 VM 서랍의 Esc가 큰 맵 서랍까지 닫던 Radix 층 갱신 틈 — main
+  `e7e701b4`에서 고침).
+- **합침·배포**: main(계획 81·83 포함)을 두 번 합침 — 기능 차례 `… CAPACITY_FORECAST, FOLDER_WORKSPACES, RULE_BUILDER,
+  HARDWARE_HEALTH`, 기본 규칙 설치 표지는 79·81 표지를 이어받음, `data-format.txt` 합친 지문(번호 1). main `6c6b3615`(ff), svc02 → svc01.
+- **실험실**: 두 노드 `rule-builder`·`hardware-health`, 경보 규칙 20개(하드웨어 기본 넷 포함). `GET /nodes/svc01/hardware`는 원천 다섯이
+  unavailable(UTM VM이라 센서 없음, smartctl 없음 — 기대대로 overall unknown). `alert rule preview --when 'node.cpu > 1 for 1m and
+  node.mem_percent > 5'` → svc01 참·맞은 조건 줄, svc02 거짓, 지속 시간 덧말. `ha-check preview --role node --on-fail fence --grace 30 --when
+  'power_off or link(enp0s1)'` → 두 노드 거짓·nothing, power_off "리스가 살아 있음", 덧말 둘. 연속 미리 보기는 5초 제한(429)대로.
+- **남은 것**: 실제 BMC(iDRAC·iLO)와 센서 있는 서버로 확인, 관찰 모드에서 켜기까지 실제 장애로 확인.
