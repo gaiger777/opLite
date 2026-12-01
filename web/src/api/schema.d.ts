@@ -12585,6 +12585,18 @@ export interface components {
                     known_ports?: components["schemas"]["KnownPort"][];
                     /**
                      * Format: int64
+                     * @description 장착 메모리(MiB, 켜진 메모리 블록 × 블록 크기). 노드가 등록할 때 쓴다. 모르면(macOS·옛 노드) None이다.
+                     *     `memory_mib`와의 차이는 kdump 예약(`memory_kdump_mib`)과 커널·펌웨어 예약이다(화면용).
+                     */
+                    memory_installed_mib?: number;
+                    /**
+                     * Format: int64
+                     * @description kdump(crashkernel) 예약 메모리(MiB, `/sys/kernel/kexec_crash_size`). 노드가 등록할 때 쓴다. 없거나 0이면 None이다.
+                     */
+                    memory_kdump_mib?: number;
+                    /**
+                     * Format: int64
+                     * @description 쓸 수 있는 메모리(MiB, Linux `MemTotal`). 용량·할당·배치는 이것을 본다.
                      * @default 0
                      */
                     memory_mib: number;
@@ -15092,6 +15104,18 @@ export interface components {
             known_ports?: components["schemas"]["KnownPort"][];
             /**
              * Format: int64
+             * @description 장착 메모리(MiB, 켜진 메모리 블록 × 블록 크기). 노드가 등록할 때 쓴다. 모르면(macOS·옛 노드) None이다.
+             *     `memory_mib`와의 차이는 kdump 예약(`memory_kdump_mib`)과 커널·펌웨어 예약이다(화면용).
+             */
+            memory_installed_mib?: number;
+            /**
+             * Format: int64
+             * @description kdump(crashkernel) 예약 메모리(MiB, `/sys/kernel/kexec_crash_size`). 노드가 등록할 때 쓴다. 없거나 0이면 None이다.
+             */
+            memory_kdump_mib?: number;
+            /**
+             * Format: int64
+             * @description 쓸 수 있는 메모리(MiB, Linux `MemTotal`). 용량·할당·배치는 이것을 본다.
              * @default 0
              */
             memory_mib: number;
@@ -18080,6 +18104,18 @@ export interface components {
                 known_ports?: components["schemas"]["KnownPort"][];
                 /**
                  * Format: int64
+                 * @description 장착 메모리(MiB, 켜진 메모리 블록 × 블록 크기). 노드가 등록할 때 쓴다. 모르면(macOS·옛 노드) None이다.
+                 *     `memory_mib`와의 차이는 kdump 예약(`memory_kdump_mib`)과 커널·펌웨어 예약이다(화면용).
+                 */
+                memory_installed_mib?: number;
+                /**
+                 * Format: int64
+                 * @description kdump(crashkernel) 예약 메모리(MiB, `/sys/kernel/kexec_crash_size`). 노드가 등록할 때 쓴다. 없거나 0이면 None이다.
+                 */
+                memory_kdump_mib?: number;
+                /**
+                 * Format: int64
+                 * @description 쓸 수 있는 메모리(MiB, Linux `MemTotal`). 용량·할당·배치는 이것을 본다.
                  * @default 0
                  */
                 memory_mib: number;

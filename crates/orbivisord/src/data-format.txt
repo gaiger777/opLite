@@ -24,3 +24,7 @@
 1 557679cec37dcbfafa06eff0b84373e4a879915fd01239bf2cdb25fae6ca708b
 # 계획 82 리뷰 1: 응답 자료형만 — 지금 평가 덧말 PreviewNote{code, message}(저장 자료형 변경 없음 — 같은 번호)
 1 b82e6b6551c4f337b424f2f3ec8d5d5d8f84dae33f6b64c8b49b457817f25ae8
+# 노드 메모리 장착·kdump 칸(NodeStatus.memory_installed_mib·memory_kdump_mib — 선택 칸, 화면용; 앞 판은 모르는 칸을 무시 — 같은 번호)
+1 8746737b8ddddb7042d2dc1a793334181a3d29bf960d143b7d9a2ea3971f1444
+# 계획 82와 노드 메모리 장착·kdump 칸을 합침(main 합치기 — 선택 칸만 더해짐 — 같은 번호)
+1 2068e140bcbf3fbda57c631e9455bc57c808242c9f0ef0d66d892618405a28f7

@@ -252,6 +252,8 @@ async fn record_node(
             online: true,
             cpus,
             memory_mib,
+            memory_installed_mib: crate::host::memory_installed_mib(),
+            memory_kdump_mib: crate::host::memory_kdump_mib(),
             hypervisor: host.hypervisor_name(),
             // 브리지 목록을 얻지 못하면 기록된 목록을 그대로 둔다.
             bridges: bridges.clone().unwrap_or_else(|| status.bridges.clone()),

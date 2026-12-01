@@ -6401,6 +6401,10 @@
     "vcpuHelp": "vCPU 용량",
     "vcpuHelpLine": "노드의 논리 CPU(스레드) 수 = 1:1 기준 vCPU 용량",
     "nodeDetails": "{{node}} 자원 자세히",
+    "memInstalled": "{{node}} 메모리 장착 내역",
+    "memInstalledLine": "장착 {{installed}} · kdump 예약 {{kdump}} · 커널·펌웨어 {{other}}",
+    "memInstalledLineNoKdump": "장착 {{installed}} · 커널·펌웨어 {{other}}",
+    "memInstalledNote": "할당은 운영체제가 쓸 수 있는 {{usable}}에 대해 셉니다.",
     "setupNeed": {
       "pool": {
         "what": "VM 디스크를 둘 스토리지 풀이 없습니다",

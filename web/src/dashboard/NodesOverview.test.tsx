@@ -78,9 +78,9 @@ const WEB = vm("web", "running", {
   spec: { ...vm("web", "running").spec, nics: [{ network: "lan", model: "virtio" }] },
 });
 
-function dashboard({ rules = [] as unknown[], tasks = [] as Task[] } = {}) {
+function dashboard({ rules = [] as unknown[], tasks = [] as Task[], nodeA = LINKED } = {}) {
   const volumes = [volume("db-root", "fast")];
-  mockLists({ node: [LINKED, NODE_B], vm: [DB, WEB], task: tasks });
+  mockLists({ node: [nodeA, NODE_B], vm: [DB, WEB], task: tasks });
   server.use(
     // VM 판은 디스크의 볼륨만 하나씩 묻는다(목록 전체를 지켜보지 않음).
     http.get(apiUrl("/volumes/:key"), ({ params }) => {
@@ -607,6 +607,41 @@ it("shows a VM with its path and a network with its nodes", async () => {
   ).toEqual(["node-adegraded", "node-bup"]);
   await user.click(within(nodes).getByRole("button", { name: "node-b" }));
   expect(within(panel).getByRole("heading", { name: "Node node-b" })).toBeInTheDocument();
+});
+
+it("shows the installed memory that the usable total leaves out (user feedback)", async () => {
+  showView("cards");
+  // 장착 17 GiB, 쓸 수 있음 16 GiB, kdump 320 MiB → 커널·펌웨어 704 MiB
+  dashboard({
+    nodeA: {
+      ...LINKED,
+      status: { ...LINKED.status, memory_installed_mib: 17408, memory_kdump_mib: 320 },
+    },
+  });
+  const user = userEvent.setup();
+  renderPage(<DashboardPage />);
+  const card = await screen.findByRole("group", { name: "node-a" });
+  // 장착 용량을 모르는 노드는 ⓘ가 없다(할당 줄 높이 그대로)
+  const other = screen.getByRole("group", { name: "node-b" });
+  expect(within(other).queryByRole("button", { name: /installed memory/ })).toBeNull();
+  await user.click(within(card).getByRole("button", { name: "node-a installed memory" }));
+  expect(
+    await screen.findByText(
+      "Installed 17 GiB · kdump reserved 320 MiB · kernel & firmware 704 MiB",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("Allocation counts against the 16 GiB the OS can use."),
+  ).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  // 노드 자세히의 메모리 칸에도 같은 글
+  await user.click(within(card).getByRole("button", { name: "node-a" }));
+  const panel = await screen.findByRole("dialog", { name: "Details" });
+  expect(
+    within(within(panel).getByRole("group", { name: "Memory" })).getByText(
+      "Installed 17 GiB · kdump reserved 320 MiB · kernel & firmware 704 MiB",
+    ),
+  ).toBeInTheDocument();
 });
 
 it("stacks the summary and the nodes overview cards on a phone and opens details in a sheet", async () => {

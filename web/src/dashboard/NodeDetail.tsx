@@ -10,6 +10,7 @@ import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
 import { UsageMeter } from "@/components/UsageMeter";
 import { ChainDiagram } from "@/dashboard/ChainDiagram";
+import { memoryBreakdown, memoryInstalledText } from "@/dashboard/MemoryInstalled";
 import type { MapSelection } from "@/dashboard/selection";
 import { cpuMeter, memoryMeter, storageMeter } from "@/dashboard/texts";
 import { formatCapacity, formatMib } from "@/lib/format";
@@ -186,12 +187,19 @@ function CpuSection({
 function MemorySection({ cap, vms, history }: { cap: NodeCapacity; vms: Vm[]; history: History }) {
   const { t } = useTranslation();
   const row = capacityRow(cap);
+  const node = useList("node").data?.find((n) => n.id === cap.id);
+  const installed = node && memoryBreakdown(node.status);
   const top = [...vms]
     .sort((a, b) => b.spec.memory_mib - a.spec.memory_mib || a.name.localeCompare(b.name))
     .slice(0, 5);
   return (
     <Section title={t("physical.memory.title")}>
       <UsageMeter hideLabel label={t("physical.table.memory")} {...memoryMeter(t, row.memory)} />
+      {installed && (
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {memoryInstalledText(t, installed)}
+        </p>
+      )}
       <UseChart history={history} chart={1} />
       {(cap.memory.hugepages ?? []).length > 0 && (
         <p className="text-xs text-muted-foreground">
