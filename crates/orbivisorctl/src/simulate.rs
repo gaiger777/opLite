@@ -307,6 +307,7 @@ fn print_step(out: &mut dyn Write, n: usize, s: &Value) -> anyhow::Result<()> {
             )
             .collect();
         table(out, &["VM", "TO", "BLOCKED"], &rows)?;
+        hidden_line(out, d)?;
     } else if let Some(f) = s.get("fail") {
         writeln!(out, "step {n}: {} fails", names(&f["failed"]))?;
         let rows: Vec<Vec<String>> = f["moves"]
@@ -341,6 +342,7 @@ fn print_step(out: &mut dyn Write, n: usize, s: &Value) -> anyhow::Result<()> {
             }))
             .collect();
         table(out, &["VM", "FROM", "TO", "NOTE"], &rows)?;
+        hidden_line(out, f)?;
         for a in f["nodes_after"].as_array().into_iter().flatten() {
             if a["overcommitted"] == true || a["oom_risk"] == true {
                 writeln!(
@@ -361,6 +363,19 @@ fn print_step(out: &mut dyn Write, n: usize, s: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 볼 수 없는 VM(폴더 권한)이라 빠진 수(계획 81 리뷰 1)
+fn hidden_line(out: &mut dyn Write, v: &Value) -> anyhow::Result<()> {
+    if let Some(n) = v["hidden_vms"].as_u64().filter(|n| *n > 0) {
+        writeln!(out, "{n} VM(s) you cannot see are left out")?;
+    }
+    Ok(())
+}
+
+/// 못 켜는 VM 수(볼 수 없는 것 포함)
+fn stranded_count(n: &Value) -> u64 {
+    n["stranded"].as_array().map_or(0, |s| s.len() as u64) + n["hidden_vms"].as_u64().unwrap_or(0)
+}
+
 /// 노드마다 "이 노드가 죽으면"
 fn nodes_table(out: &mut dyn Write, readiness: &Value) -> anyhow::Result<()> {
     let rows: Vec<Vec<String>> = readiness["nodes"]
@@ -368,12 +383,15 @@ fn nodes_table(out: &mut dyn Write, readiness: &Value) -> anyhow::Result<()> {
         .into_iter()
         .flatten()
         .map(|n| {
-            let stranded: Vec<String> = n["stranded"]
+            let mut stranded: Vec<String> = n["stranded"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|s| cell(&s["vm_name"]))
                 .collect();
+            if let Some(h) = n["hidden_vms"].as_u64().filter(|h| *h > 0) {
+                stranded.push(format!("{h} hidden"));
+            }
             vec![
                 cell(&n["name"]),
                 cell(&n["ha_vms"]),
@@ -417,12 +435,12 @@ fn readiness_line(out: &mut dyn Write, r: &Value) -> anyhow::Result<()> {
         .as_array()
         .into_iter()
         .flatten()
-        .find(|n| n["stranded"].as_array().is_some_and(|s| !s.is_empty()))
+        .find(|n| stranded_count(n) > 0)
     {
         line += &format!(
             " — if {} fails, {} HA VM(s) cannot start",
             cell(&bad["name"]),
-            bad["stranded"].as_array().map_or(0, Vec::len)
+            stranded_count(bad)
         );
     }
     if r["reserve"]["ok"] == false {
@@ -530,8 +548,9 @@ mod tests {
     async fn prints_moves_stranded_vms_and_the_n_plus_one_line() {
         let readiness = json!({
             "level": "insufficient", "spare_mib": 2048, "worst": "svc02",
-            "nodes": [{ "name": "svc02", "ha_vms": 3, "moves": 2, "spare_mib": 2048, "level": "insufficient",
-                        "stranded": [{ "vm_name": "db1", "from_name": "svc02", "reason": "no node" }] }]
+            "nodes": [{ "name": "svc02", "ha_vms": 5, "moves": 2, "spare_mib": 2048, "level": "insufficient",
+                        "stranded": [{ "vm_name": "db1", "from_name": "svc02", "reason": "no node" }],
+                        "hidden_vms": 2 }]
         });
         let reply = readiness.clone();
         let (client, seen) = fake_api(move |_, path| match path {
@@ -544,6 +563,7 @@ mod tests {
                         "moves": [{ "vm_name": "web1", "from_name": "svc02", "to_name": "svc01",
                                     "broken_rules": ["spread"] }],
                         "stranded": [{ "vm_name": "db1", "from_name": "svc02", "reason": "no node" }],
+                        "hidden_vms": 2,
                         "nodes_after": [{ "name": "svc01", "overcommitted": true, "oom_risk": false,
                                           "mem_alloc_mib": 9000, "mem_usable_mib": 8192 }]
                     } }],
@@ -574,7 +594,12 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("N+1: insufficient (spare 2048 MiB if svc02 fails) — if svc02 fails, 1 HA VM(s) cannot start"),
+            text.contains("N+1: insufficient (spare 2048 MiB if svc02 fails) — if svc02 fails, 3 HA VM(s) cannot start"),
+            "{text}"
+        );
+        // 볼 수 없는 VM은 수로만(계획 81 리뷰 1)
+        assert!(
+            text.contains("2 VM(s) you cannot see are left out"),
             "{text}"
         );
         assert_eq!(
@@ -587,7 +612,7 @@ mod tests {
             .unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(
-            text.contains("IF NODE FAILS") && text.contains("db1"),
+            text.contains("IF NODE FAILS") && text.contains("db1, 2 hidden"),
             "{text}"
         );
     }

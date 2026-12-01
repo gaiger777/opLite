@@ -50,14 +50,13 @@ pub(crate) struct HaBoard {
     pub readiness: Option<HaReadiness>,
     /// 계산한 때(유닉스 초)
     pub computed_at: Option<u64>,
-    /// 복구할 노드가 있어 미리 고르기를 쉬는 중
-    pub recovering: bool,
     /// 미리 고르는 간격
     pub plan_every: Duration,
 }
 
 impl HaBoard {
-    /// `GET /ha/readiness`의 모양: 복구 중이거나 간격의 세 배보다 오래됐으면 `stale`
+    /// `GET /ha/readiness`의 모양: 간격의 세 배보다 오래됐으면 `stale`(복구 중에도 판정은 새로 세므로 복구 중인 것만으로는
+    /// 낡지 않는다 — 리뷰 1)
     pub(crate) fn report(&self, unix: u64) -> HaReadinessReport {
         let old = self.computed_at.is_none_or(|at| {
             unix.saturating_sub(at) > self.plan_every.as_secs().saturating_mul(3).max(1)
@@ -65,7 +64,7 @@ impl HaBoard {
         HaReadinessReport {
             readiness: self.readiness.clone(),
             computed_at: self.computed_at,
-            stale: self.recovering || old,
+            stale: old,
         }
     }
 }

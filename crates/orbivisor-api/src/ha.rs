@@ -250,34 +250,48 @@ struct Plans {
     targets: BTreeMap<Uuid, BTreeMap<Uuid, Uuid>>,
     /// HA 가능 노드마다의 결과로 낸 N+1 판정(설계 §3.4)
     readiness: Option<HaReadiness>,
+    /// 판정을 계산한 때. 복구 중에는 대상(`targets`)은 쉬어도 판정은 복구 틱 뒤에 계속 새로 셈한다(리뷰 1 — 장애가
+    /// 길어도 경보가 낡은 판정에 머물지 않게).
+    readiness_at: Option<Instant>,
 }
 
 /// 미리 고르기 계산([`plan`])은 HA VM × 노드 × VM만큼 걸리므로 core 실행기 밖(`spawn_blocking`)에서 한다. 결과는
 /// 다음 틱에 받고, 계산 중에는 새로 시작하지 않는다. 리더 자리를 잃으면 버린다(계산은 끝까지 가지만 결과를 버린다).
+/// 복구 중에 시작한 계산은 판정만 쓴다(`true`).
 #[derive(Default)]
-struct Planner(Option<JoinHandle<Plans>>);
+struct Planner(Option<(JoinHandle<Plans>, bool)>);
 
 impl Planner {
-    /// 끝난 계산의 결과. 계산 중이거나 시작하지 않았으면 None이다.
-    async fn finished(&mut self) -> Option<Plans> {
-        if !self.0.as_ref()?.is_finished() {
-            return None;
+    /// 끝난 계산을 `plans`에 들인다(복구 중에 시작한 것은 판정만). 계산 중이거나 시작하지 않았으면 그대로다.
+    async fn finished(&mut self, plans: &mut Plans) {
+        if !self.0.as_ref().is_some_and(|(h, _)| h.is_finished()) {
+            return;
         }
-        match self.0.take()?.await {
-            Ok(plans) => Some(plans),
+        let Some((handle, readiness_only)) = self.0.take() else {
+            return;
+        };
+        match handle.await {
+            Ok(done) if readiness_only => {
+                plans.readiness = done.readiness;
+                plans.readiness_at = done.at;
+            }
+            Ok(done) => *plans = done,
             Err(e) => {
                 tracing::warn!(error = %e, "cannot choose HA recovery targets in advance");
-                None
             }
         }
     }
 
-    /// 계산 중이 아니면 `compute`를 시작한다(시작했으면 true).
-    fn start(&mut self, compute: impl FnOnce() -> Plans + Send + 'static) -> bool {
+    /// 계산 중이 아니면 `compute`를 시작한다(시작했으면 true). `readiness_only`면 끝난 뒤 판정만 쓴다.
+    fn start(
+        &mut self,
+        readiness_only: bool,
+        compute: impl FnOnce() -> Plans + Send + 'static,
+    ) -> bool {
         if self.0.is_some() {
             return false;
         }
-        self.0 = Some(tokio::task::spawn_blocking(compute));
+        self.0 = Some((tokio::task::spawn_blocking(compute), readiness_only));
         true
     }
 }
@@ -286,6 +300,12 @@ impl Plans {
     /// 다시 계산할 때다.
     fn due(&self, now: Instant, every: Duration) -> bool {
         self.at
+            .is_none_or(|at| now.saturating_duration_since(at) >= every)
+    }
+
+    /// 판정을 다시 셀 때다(복구 중).
+    fn readiness_due(&self, now: Instant, every: Duration) -> bool {
+        self.readiness_at
             .is_none_or(|at| now.saturating_duration_since(at) >= every)
     }
 
@@ -513,6 +533,7 @@ fn plan(
         at: Some(now),
         targets,
         readiness: Some(readiness(inv, &cases, reserve)),
+        readiness_at: Some(now),
     }
 }
 
@@ -711,13 +732,13 @@ async fn tick(
     let recovering = !failed.is_empty();
     let down = power.attempts.down();
     starting.prune(&inv, now);
-    if let Some(done) = planner.finished().await {
-        *plans = done;
-    }
-    publish(ctx.state, plans, recovering, config.plan_every, now);
+    planner.finished(plans).await;
+    publish(ctx.state, plans, config.plan_every, now);
     if !recovering && plans.due(now, config.plan_every) {
         let (inv, leases, down) = (inv.clone(), leases.clone(), down.clone());
-        planner.start(move || plan(&inv, &leases, now, b, &down, policy, reserve));
+        planner.start(false, move || {
+            plan(&inv, &leases, now, b, &down, policy, reserve)
+        });
     }
     for node in failed {
         let plan = plans.of(node, now, config.plan_every);
@@ -746,6 +767,13 @@ async fn tick(
     } else {
         inv
     };
+    // 복구 중에도 N+1 판정은 복구한 뒤의 자리로 다시 센다(대상 미리 고르기는 쉰다 — 리뷰 1).
+    if recovering && plans.readiness_due(now, config.plan_every) {
+        let (inv, leases, down) = (inv.clone(), leases.clone(), down.clone());
+        planner.start(true, move || {
+            plan(&inv, &leases, now, b, &down, policy, reserve)
+        });
+    }
     let relocated = relocate(ctx, &inv, &leases, now, b, &health, &scorer).await;
     // 옮긴 뒤의 자리로 위반을 센다.
     let inv = if relocated {
@@ -789,14 +817,13 @@ async fn tick(
 }
 
 /// 마지막 미리 고르기의 N+1 판정을 게시판에 쓴다(`GET /ha/readiness`, `ReadPlacement`의 `ha_readiness` — 계획 81).
-fn publish(state: &AppState, plans: &Plans, recovering: bool, plan_every: Duration, now: Instant) {
+fn publish(state: &AppState, plans: &Plans, plan_every: Duration, now: Instant) {
     let computed_at = plans
-        .at
+        .readiness_at
         .map(|at| unix_now().saturating_sub(now.saturating_duration_since(at).as_secs()));
     let ha = HaBoard {
         readiness: plans.readiness.clone(),
         computed_at,
-        recovering,
         plan_every,
     };
     state.placement.update(|b| {
@@ -2486,6 +2513,7 @@ mod tests {
             at: Some(t0),
             targets: BTreeMap::from([(node, BTreeMap::from([(vm_id, target)]))]),
             readiness: None,
+            readiness_at: Some(t0),
         };
         assert!(!plans.due(t0 + Duration::from_secs(9), every));
         assert!(plans.due(t0 + every, every));
@@ -2501,36 +2529,65 @@ mod tests {
         assert!(plans.of(Uuid::now_v7(), t0, every).is_none());
     }
 
-    /// 계획 계산은 실행기 밖에서 하고, 끝나기 전에는 겹쳐 시작하지 않는다. 결과는 끝난 뒤에 받는다.
+    /// 계획 계산은 실행기 밖에서 하고, 끝나기 전에는 겹쳐 시작하지 않는다. 결과는 끝난 뒤에 받는다. 복구 중에 시작한
+    /// 계산(리뷰 1)은 판정과 그 때만 들이고 대상은 그대로 둔다.
     #[tokio::test]
     async fn planning_runs_off_the_runtime_one_at_a_time() {
         let (release, wait) = std::sync::mpsc::channel::<()>();
         let mut planner = Planner::default();
-        assert!(planner.finished().await.is_none());
+        let mut plans = Plans::default();
+        planner.finished(&mut plans).await;
+        assert_eq!(plans.at, None);
         let at = Instant::now();
-        assert!(planner.start(move || {
+        assert!(planner.start(false, move || {
             wait.recv().unwrap();
             Plans {
                 at: Some(at),
+                readiness_at: Some(at),
                 ..Default::default()
             }
         }));
         // 계산 중에는 새로 시작하지 않고 결과도 없다.
-        assert!(!planner.start(|| panic!("started twice")));
+        assert!(!planner.start(false, || panic!("started twice")));
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(planner.finished().await.is_none());
+        planner.finished(&mut plans).await;
+        assert_eq!(plans.at, None);
         release.send(()).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        let plans = loop {
-            if let Some(plans) = planner.finished().await {
-                break plans;
-            }
+        while plans.at.is_none() {
+            planner.finished(&mut plans).await;
             assert!(std::time::Instant::now() < deadline, "plan never finished");
             tokio::time::sleep(Duration::from_millis(10)).await;
-        };
+        }
         assert_eq!(plans.at, Some(at));
-        // 끝났으니 다시 시작할 수 있다.
-        assert!(planner.start(Plans::default));
+        // 끝났으니 다시 시작할 수 있다. 판정만 쓰는 계산은 대상과 그 때를 바꾸지 않는다.
+        let node = Uuid::now_v7();
+        plans.targets = BTreeMap::from([(node, BTreeMap::new())]);
+        let later = at + Duration::from_secs(30);
+        let readiness = HaReadiness {
+            level: orbivisor_types::simulate::ReadinessLevel::Ok,
+            spare_mib: 1,
+            worst: None,
+            reserve: None,
+            nodes: vec![],
+        };
+        let r = readiness.clone();
+        assert!(planner.start(true, move || Plans {
+            at: Some(later),
+            readiness: Some(r),
+            readiness_at: Some(later),
+            ..Default::default()
+        }));
+        while plans.readiness_at != Some(later) {
+            planner.finished(&mut plans).await;
+            assert!(std::time::Instant::now() < deadline, "plan never finished");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(plans.at, Some(at));
+        assert!(plans.targets.contains_key(&node));
+        assert_eq!(plans.readiness, Some(readiness));
+        assert!(!plans.readiness_due(later, Duration::from_secs(10)));
+        assert!(plans.readiness_due(later + Duration::from_secs(10), Duration::from_secs(10)));
     }
 
     fn attempt(term: u64, outcome: Outcome) -> Attempt {

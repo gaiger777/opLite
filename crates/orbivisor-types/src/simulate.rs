@@ -97,6 +97,10 @@ pub struct SimFailure {
     pub not_ha: Vec<SimVmRef>,
     /// 받을 수 있는 노드의 복구 뒤 상태(이름 순)
     pub nodes_after: Vec<SimNodeAfter>,
+    /// 요청자가 볼 수 없는(폴더 권한) VM이라 위 목록에서 이름·id 없이 뺀 수(리뷰 1)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub hidden_vms: u32,
 }
 
 /// N+1 판정
@@ -155,6 +159,10 @@ pub struct NodeFailureSummary {
     /// 복구 뒤 받을 수 있는 노드들의 `max(0, 쓸 수 있는 − 할당)` 합(MiB)
     pub spare_mib: u64,
     pub level: ReadinessLevel,
+    /// 요청자가 볼 수 없는(폴더 권한) VM이라 `stranded`에서 이름·id 없이 뺀 수(리뷰 1)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub hidden_vms: u32,
 }
 
 /// N+1 판정: HA 가능 노드 하나하나가 죽을 때의 결과로
@@ -424,6 +432,10 @@ pub struct SimDrainResult {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub blocked: Vec<SimRefused>,
+    /// 요청자가 볼 수 없는(폴더 권한) VM이라 위 목록에서 이름·id 없이 뺀 수(리뷰 1)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub hidden_vms: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -433,4 +445,8 @@ pub struct SimDrainMove {
     pub vm_name: String,
     pub to: Uuid,
     pub to_name: String,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }

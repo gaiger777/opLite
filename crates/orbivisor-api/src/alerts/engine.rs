@@ -777,7 +777,8 @@ impl Engine {
                     ),
                     None => continue,
                 },
-                // 용량 예측(계획 81 §3.7): 아직 받지 못했으면 그대로 두고, 이번 예측에 빠진 노드·풀의 경보도 그대로 둔다.
+                // 용량 예측(계획 81 §3.7): 아직 받지 못했으면 그대로 두고, 이번 예측에 빠진 노드·풀의 경보와 노드가 빠진
+                // 예측의 클러스터 경보도 그대로 둔다.
                 AlertCondition::CapacityRunway {
                     days,
                     ref resources,
@@ -790,20 +791,12 @@ impl Engine {
                             .and_then(|(_, c)| c.into_iter().next())
                             .map(|c| (c.id, c.name));
                         let findings = runway_findings(&rule, days, resources, f, cluster);
-                        let missing = |s: &AlertSubject| match s.kind {
-                            SubjectKind::Node => {
-                                f.partial.unreachable.contains(&s.name)
-                                    || f.partial.unsupported.contains(&s.name)
-                            }
-                            SubjectKind::Pool => f.partial.unknown_pools.contains(&s.name),
-                            _ => false,
-                        };
                         self.subject_rule_keeping(
                             now,
                             &rule,
                             findings,
                             "The node or pool was removed.",
-                            missing,
+                            |s| runway_unknown(f, s),
                         )
                     }
                     None => continue,
@@ -1949,6 +1942,20 @@ fn ha_shortfall_text(n: &NodeFailureSummary) -> String {
     format!("If {} fails, {}", n.name, parts.join("; "))
 }
 
+/// `capacity_runway`에서 이번 예측이 판단하지 못한 대상(경보를 그대로 둔다): 빠진 노드·풀, 그리고 노드가 빠진 예측의
+/// 클러스터 — 그 추세는 `low_confidence`로 낮춰져 울리지 않으므로, 노드가 잠깐 빠질 때마다 울리던 경보를 풀었다 다시
+/// 울리지 않게 한다(리뷰 1).
+fn runway_unknown(f: &ForecastResponse, s: &AlertSubject) -> bool {
+    match s.kind {
+        SubjectKind::Node => {
+            f.partial.unreachable.contains(&s.name) || f.partial.unsupported.contains(&s.name)
+        }
+        SubjectKind::Pool => f.partial.unknown_pools.contains(&s.name),
+        SubjectKind::Cluster => !f.partial.is_empty(),
+        _ => false,
+    }
+}
+
 /// `capacity_runway`(계획 81): 클러스터(`nodes`가 비었을 때)·노드·풀마다 고른 자원 가운데 `days`일 안에 가득 차거나(80 %
 /// 구간의 이른 끝, `ok`만) 이미 가득 찬 것이 있는지와 문구. 날 셈은 예측을 만든 때(`generated_at`) 기준이다.
 fn runway_findings(
@@ -2568,6 +2575,7 @@ mod tests {
             oom_risk_nodes: vec![],
             spare_mib: 0,
             level,
+            hidden_vms: 0,
         }
     }
 
@@ -2776,5 +2784,29 @@ mod tests {
         let got = seen(&only, 50, &[]);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].0, got[0].2), (SubjectKind::Node, true), "{got:?}");
+    }
+
+    /// 리뷰 1: 노드가 빠진 예측은 클러스터 경보를 그대로 둔다(풀었다 다시 울리지 않게). 빠진 노드·풀도 그대로.
+    #[test]
+    fn a_partial_forecast_keeps_the_cluster_alert() {
+        let subject = |kind, name: &str| AlertSubject {
+            kind,
+            id: Uuid::nil(),
+            name: name.into(),
+            node: None,
+            port: None,
+        };
+        let mut f = forecast();
+        let cluster = subject(SubjectKind::Cluster, "lab");
+        assert!(!runway_unknown(&f, &cluster));
+        f.partial.unreachable = vec!["n2".into()];
+        assert!(runway_unknown(&f, &cluster));
+        assert!(runway_unknown(&f, &subject(SubjectKind::Node, "n2")));
+        assert!(!runway_unknown(&f, &subject(SubjectKind::Node, "n1")));
+        f.partial = Default::default();
+        f.partial.unknown_pools = vec!["ceph".into()];
+        assert!(runway_unknown(&f, &subject(SubjectKind::Pool, "ceph")));
+        // 풀만 모르는 예측의 클러스터 추세는 그대로 믿는다.
+        assert!(!runway_unknown(&f, &cluster));
     }
 }

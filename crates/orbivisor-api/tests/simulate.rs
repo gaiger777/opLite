@@ -225,6 +225,12 @@ async fn simulate_needs_cluster_read_the_feature_and_a_valid_body() {
         json!({ "steps": [{ "add_nodes": { "like": "svc01", "count": 33 } }] }),
         json!({ "steps": [{ "add_nodes": { "like": "nope" } }] }),
         json!({ "steps": [{ "drain": { "node": "nope" } }] }),
+        // 리뷰 1: 디스크 16개·레이블 32개·키 63자·값 256자·장애 노드 128개 한도
+        json!({ "steps": [{ "add_vms": { "memory_mib": 512, "disks": (0..17).map(|_| json!({ "pool": "p", "size_bytes": 1 })).collect::<Vec<_>>() } }] }),
+        json!({ "steps": [{ "add_vms": { "memory_mib": 512, "labels": (0..33).map(|i| (format!("k{i}"), json!("v"))).collect::<serde_json::Map<_, _>>() } }] }),
+        json!({ "steps": [{ "add_nodes": { "like": "svc01", "labels": { "k".repeat(64): "v" } } }] }),
+        json!({ "steps": [{ "add_nodes": { "like": "svc01", "labels": { "k": "v".repeat(257) } } }] }),
+        json!({ "steps": [{ "fail": { "nodes": vec!["svc01"; 129] } }] }),
     ] {
         let (status, got) = admin.post("/simulate", bad.clone()).await;
         assert!(
@@ -574,6 +580,19 @@ async fn the_leader_shows_ha_readiness() {
     assert_eq!(report["stale"], false, "{report}");
     let r = &report["readiness"];
     assert_eq!(r["level"], "insufficient", "{report}");
+    // 리뷰 1: VM을 볼 수 없는 사람에게는 못 켜는 VM의 이름 없이 수로만
+    let reader = reader(&env).await;
+    let (status, hidden) = reader.get("/ha/readiness").await;
+    assert_eq!(status, StatusCode::OK, "{hidden}");
+    let case = hidden["readiness"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["name"] == "a")
+        .unwrap();
+    assert_eq!(case.get("stranded"), None, "{hidden}");
+    assert_eq!(case["hidden_vms"], 1, "{hidden}");
+    assert_eq!(case["ha_vms"], 2, "{hidden}");
     let case_a = r["nodes"]
         .as_array()
         .unwrap()
@@ -585,4 +604,160 @@ async fn the_leader_shows_ha_readiness() {
         (Some(2), Some(1))
     );
     assert_eq!(case_a["stranded"][0]["vm_name"], "y", "{report}");
+}
+
+/// 리뷰 1: 복구할 노드가 오래 남아도(놓을 곳이 없는 HA VM) 리더는 판정을 복구 틱 뒤에 계속 새로 세어 `stale`이 아니고
+/// 계산한 때가 앞으로 간다(대상 미리 고르기는 쉰다).
+#[tokio::test]
+async fn readiness_keeps_up_while_a_node_is_being_recovered() {
+    let env = Env::start().await;
+    upgrade_me(&env).await;
+    let admin = env.admin().await;
+    let a = node(&env, "a", 8192, 60).await;
+    // 리스를 갱신하지 않는 노드 — 1초 뒤 죽은 것으로 보고 복구하지만 VM은 그 노드에만 놓을 수 있어 남는다.
+    let dead = node(&env, "dead", 8192, 1).await;
+    group(&env, "only-dead", &[("dead", 1)], true).await;
+    vm(&env, "x", a, ha(), PowerState::Running).await;
+    vm(&env, "stuck", dead, ha_in("only-dead"), PowerState::Running).await;
+    env.cluster
+        .execute_as_leader(LeaderRequest::RenewLease {
+            node: NodeId(a),
+            checks: vec![],
+            load: None,
+        })
+        .await
+        .unwrap();
+    let manager = HaManager::spawn(
+        env.state.clone(),
+        HaManagerConfig {
+            tick: Duration::from_millis(100),
+            plan_every: Duration::from_millis(300),
+            ..Default::default()
+        },
+    );
+    // 노드가 죽은 뒤(1초)에도 계산한 때가 두 번 넘게 바뀐다.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let deadline = std::time::Instant::now() + WAIT;
+    let mut seen = std::collections::BTreeSet::new();
+    let report = loop {
+        let (_, r) = admin.get("/ha/readiness").await;
+        if r["stale"] == false
+            && let Some(at) = r["computed_at"].as_u64()
+        {
+            seen.insert(at);
+        }
+        if seen.len() >= 3 {
+            break r;
+        }
+        assert!(std::time::Instant::now() < deadline, "{r} {seen:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    manager.shutdown().await;
+    // 아직 복구 중이다(놓지 못한 VM이 죽은 노드에 남음).
+    let stuck = env
+        .cluster
+        .list::<VmSpec>()
+        .unwrap()
+        .1
+        .into_iter()
+        .find(|v| v.name == "stuck")
+        .unwrap();
+    assert_eq!(stuck.spec.node, Some(dead), "{report}");
+    assert!(report["readiness"].is_object(), "{report}");
+}
+
+/// 루트 `cluster.read`만 가진 사람(VM은 하나도 볼 수 없다)
+async fn reader(env: &Env) -> common::Client {
+    let admin = env.admin().await;
+    let client = env.user("reader", "none").await;
+    let (status, role) = admin
+        .post(
+            "/access-roles",
+            json!({ "name": "reader", "privileges": ["cluster.read"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{role}");
+    let user = (env.cluster)
+        .get_by_name::<orbivisor_types::auth::UserSpec>("reader")
+        .unwrap()
+        .unwrap()
+        .id;
+    let (status, body) = admin
+        .post(
+            "/grants",
+            json!({
+                "principal": { "type": "user", "id": user },
+                "role": { "type": "custom", "id": role["id"] },
+                "target": { "type": "root" },
+                "propagate": false,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    client
+}
+
+/// 리뷰 1: 시뮬레이션 답은 요청자가 볼 수 없는 VM의 이름·id를 빼고 수(`hidden_vms`)로만 낸다 — 장애의 옮김·못 놓음·HA가
+/// 아닌 VM, 비우기의 옮김·막힘, 끝 판정의 못 켜는 VM. 시뮬레이션이 더한 가짜 VM은 그대로 보인다.
+#[tokio::test]
+async fn simulate_hides_vms_the_caller_cannot_see() {
+    let env = Env::start().await;
+    upgrade_me(&env).await;
+    let admin = env.admin().await;
+    let a = node(&env, "a", 16384, 60).await;
+    node(&env, "b", 16384, 60).await;
+    group(&env, "only-a", &[("a", 1)], true).await;
+    vm(&env, "x", a, ha(), PowerState::Running).await;
+    vm(&env, "y", a, ha_in("only-a"), PowerState::Running).await;
+    vm(&env, "plain", a, None, PowerState::Running).await;
+    let body = json!({
+        "steps": [
+            { "add_vms": { "count": 1, "vcpus": 1, "memory_mib": 512 } },
+            { "fail": { "nodes": ["a"] } },
+            { "drain": { "node": "b" } },
+        ],
+        "use_load": false,
+    });
+    let (status, full) = admin.post("/simulate", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{full}");
+    let reader = reader(&env).await;
+    let (status, got) = reader.post("/simulate", body).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got["steps"][0]["add_vms"]["placed"][0]["vm_name"], "sim-vm-1",
+        "{got}"
+    );
+    // 목록마다: 읽는 사람의 목록 = 전체에서 실제 VM을 뺀 것, 뺀 수가 `hidden_vms`
+    let names = |v: &Value| -> Vec<String> {
+        v.as_array().map_or(vec![], |l| {
+            l.iter()
+                .map(|m| m["vm_name"].as_str().unwrap().to_string())
+                .collect()
+        })
+    };
+    for (step, kind, lists) in [
+        (1, "fail", &["moves", "stranded", "not_ha"][..]),
+        (2, "drain", &["moved", "blocked"][..]),
+    ] {
+        let (mine, all) = (&got["steps"][step][kind], &full["steps"][step][kind]);
+        let mut hidden = 0;
+        for list in lists {
+            let everything = names(&all[*list]);
+            let real = everything.iter().filter(|n| !n.starts_with("sim-")).count();
+            hidden += real;
+            let shown: Vec<String> = everything
+                .into_iter()
+                .filter(|n| n.starts_with("sim-"))
+                .collect();
+            assert_eq!(names(&mine[*list]), shown, "{kind} {list}: {got}");
+        }
+        assert!(hidden > 0, "{kind}: {full}");
+        assert_eq!(
+            mine["hidden_vms"].as_u64(),
+            Some(hidden as u64),
+            "{kind}: {got}"
+        );
+        assert_eq!(all.get("hidden_vms"), None, "{kind}: {full}");
+    }
+    assert!(!got.to_string().contains("\"plain\""), "{got}");
 }

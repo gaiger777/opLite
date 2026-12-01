@@ -1,6 +1,7 @@
-//! HA 시뮬레이션과 N+1 판정 API(계획 81 설계 §3.5·§3.6): `POST /simulate`(읽기 전용 — Raft 쓰기·Task·감사 없음)와
-//! `GET /ha/readiness`(리더의 마지막 미리 고르기). 권한은 경로표의 루트 `cluster.read`, 온라인 노드가 모두 기능
-//! `capacity-forecast`를 알아야 한다(아니면 409 `cluster_upgrading`).
+//! HA 시뮬레이션과 N+1 판정 API(계획 81 설계 §3.5·§3.6): `POST /simulate`(읽기 전용 — Raft 쓰기·Task 없음, 감사 로그는
+//! 다른 `POST`처럼 남는다)와 `GET /ha/readiness`(리더의 마지막 미리 고르기). 권한은 경로표의 루트 `cluster.read`, 온라인
+//! 노드가 모두 기능 `capacity-forecast`를 알아야 한다(아니면 409 `cluster_upgrading`). 요청자가 볼 수 없는(폴더 권한) VM은
+//! 답에서 이름·id 없이 수(`hidden_vms`)로만 낸다.
 //!
 //! 시뮬레이션은 지금 `Inventory`의 **사본**을 단계마다 고친 뒤 실제 코드를 부른다: 노드 더하기(본뜬 가짜 노드), VM 더하기
 //! (`schedule_with`·`ha_capacity`), 비우기(비우기 Task의 대상 고르기 [`crate::tasks::drain::target`]), 장애
@@ -9,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::extract::State;
@@ -19,9 +21,9 @@ use orbivisor_types::placement::NodeLoadView;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::SettingsSpec;
 use orbivisor_types::simulate::{
-    HaReadinessReport, SimAddNodes, SimAddNodesResult, SimAddVms, SimAddVmsResult, SimDrain,
-    SimDrainMove, SimDrainResult, SimFail, SimPlaced, SimPoolAfter, SimRefused, SimStep,
-    SimStepResult, SimulateRequest, SimulateResponse,
+    HaReadiness, HaReadinessReport, SimAddNodes, SimAddNodesResult, SimAddVms, SimAddVmsResult,
+    SimDrain, SimDrainMove, SimDrainResult, SimFail, SimFailure, SimPlaced, SimPoolAfter,
+    SimRefused, SimStep, SimStepResult, SimulateRequest, SimulateResponse,
 };
 use orbivisor_types::storage::{Volume, VolumeSpec, is_shared};
 use orbivisor_types::vm::{
@@ -29,6 +31,7 @@ use orbivisor_types::vm::{
 };
 use uuid::Uuid;
 
+use crate::auth::Principal;
 use crate::error::{ApiError, Json};
 use crate::scheduler::{Inventory, disk_moves, ha_capacity, reserve_check, schedule_with};
 use crate::score::{Loads, Scorer, Scoring};
@@ -41,6 +44,14 @@ pub(crate) const MAX_STEPS: usize = 16;
 pub(crate) const MAX_ADD_VMS: u32 = 500;
 /// 한 요청에서 더하는 노드 수의 합 한도
 pub(crate) const MAX_ADD_NODES: u32 = 32;
+/// `add_vms`의 VM 하나의 디스크 수 한도(가짜 볼륨 id 자리이기도 하다)
+pub(crate) const MAX_DISKS: usize = 16;
+/// 단계 하나의 레이블 수와 키·값 길이 한도
+pub(crate) const MAX_LABELS: usize = 32;
+pub(crate) const MAX_LABEL_KEY: usize = 63;
+pub(crate) const MAX_LABEL_VALUE: usize = 256;
+/// `fail` 단계 하나의 노드 이름 수 한도
+pub(crate) const MAX_FAIL_NODES: usize = 128;
 /// 이보다 오래 걸리면 503 `simulation_timeout`
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// 이 API 노드에서 동시에 도는 시뮬레이션 수(넘으면 429 `simulation_busy`)
@@ -73,38 +84,147 @@ fn require_forecast(cluster: &orbivisor_cluster::Cluster) -> Result<(), ApiError
 
 /// HA의 N+1 판정: 리더가 미리 고를 때마다(10초) HA 가능 노드 하나하나가 죽으면 어느 HA VM이 못 켜지고 어느 노드가
 /// 넘치는지로 낸 `ok`·`degraded`·`insufficient`와 노드마다의 결과, 가장 나쁜 단일 장애 뒤 남는 메모리(`spare_mib`).
-/// 리더가 복구 중이거나 결과가 오래됐으면 `stale`. 리더가 아닌 노드는 리더에 묻는다(못 물으면 503
-/// `placement_unavailable`, 리더가 옛 판이면 409 `cluster_upgrading`). 루트 `cluster.read`.
+/// 결과가 오래됐으면 `stale`(리더가 복구 중이어도 판정은 복구 뒤 자리로 계속 센다). 리더가 아닌 노드는 리더에 묻는다
+/// (못 물으면 503 `placement_unavailable`, 리더가 옛 판이면 409 `cluster_upgrading`). 볼 수 없는 VM은 이름 없이 수
+/// (`hidden_vms`)로만. 루트 `cluster.read`.
 #[utoipa::path(get, path = "/ha/readiness", tag = "placement",
     responses((status = 200, body = HaReadinessReport), (status = "4XX", body = crate::error::ErrorBody),
         (status = 503, body = crate::error::ErrorBody)))]
 pub async fn get_readiness(
     State(state): State<Arc<AppState>>,
+    principal: Principal,
 ) -> Result<Json<HaReadinessReport>, ApiError> {
     require_forecast(&state.cluster)?;
     let report = crate::score::status(&state).await?.ha_readiness;
-    report.map(Json).ok_or_else(|| {
+    let mut report = report.ok_or_else(|| {
         ApiError::conflict(
             "cluster_upgrading",
             "the leader does not support HA readiness yet; upgrade it first",
         )
-    })
+    })?;
+    if let Some(r) = &mut report.readiness {
+        hidden_vms(&state, &principal)?.readiness(r);
+    }
+    Ok(Json(report))
+}
+
+/// 요청자가 볼 수 없는(폴더 권한 — VM의 `system.read`) VM(리뷰 1). 시뮬레이션이 만든 가짜 VM은 클러스터에 없으므로 들지
+/// 않는다(요청자가 만든 것).
+#[derive(Debug, Default)]
+pub(crate) struct Hidden {
+    ids: BTreeSet<Uuid>,
+    /// 이름만 든 목록(비우기의 막힘)용
+    names: BTreeSet<String>,
+}
+
+fn hidden_vms(state: &AppState, principal: &Principal) -> Result<Hidden, ApiError> {
+    let vms = state.cluster.list::<VmSpec>()?.1;
+    let owners = crate::authz::Owners::load(&state.cluster)?;
+    let visible: BTreeSet<Uuid> = state
+        .authz
+        .filter_by(principal, vms.iter().map(|v| v.id), |id| {
+            crate::authz::Owned::object(owners.vm(*id))
+        })?
+        .into_iter()
+        .collect();
+    let mut hidden = Hidden::default();
+    for v in vms.iter().filter(|v| !visible.contains(&v.id)) {
+        hidden.ids.insert(v.id);
+        hidden.names.insert(v.name.clone());
+    }
+    Ok(hidden)
+}
+
+impl Hidden {
+    /// 목록에서 볼 수 없는 것을 빼고 뺀 수를 돌려준다.
+    fn drop<T>(&self, items: &mut Vec<T>, id: impl Fn(&T) -> Uuid) -> u32 {
+        let before = items.len();
+        items.retain(|x| !self.ids.contains(&id(x)));
+        u32::try_from(before - items.len()).unwrap_or(u32::MAX)
+    }
+
+    fn failure(&self, f: &mut SimFailure) {
+        if self.ids.is_empty() {
+            return;
+        }
+        let mut seen = BTreeSet::new();
+        let mut note = |id: Uuid| {
+            if self.ids.contains(&id) {
+                seen.insert(id);
+            }
+        };
+        f.moves.iter().for_each(|m| note(m.vm));
+        f.stranded.iter().for_each(|m| note(m.vm));
+        f.not_ha.iter().for_each(|m| note(m.vm));
+        self.drop(&mut f.moves, |m| m.vm);
+        self.drop(&mut f.stranded, |m| m.vm);
+        self.drop(&mut f.not_ha, |m| m.vm);
+        f.hidden_vms = u32::try_from(seen.len()).unwrap_or(u32::MAX);
+    }
+
+    fn readiness(&self, r: &mut HaReadiness) {
+        for n in &mut r.nodes {
+            n.hidden_vms = self.drop(&mut n.stranded, |s| s.vm);
+        }
+    }
+
+    fn drain(&self, d: &mut SimDrainResult) {
+        let moved = self.drop(&mut d.moved, |m| m.vm);
+        let before = d.blocked.len();
+        d.blocked.retain(|b| !self.names.contains(&b.vm_name));
+        d.hidden_vms = moved + u32::try_from(before - d.blocked.len()).unwrap_or(u32::MAX);
+    }
+
+    fn response(&self, out: &mut SimulateResponse) {
+        for step in &mut out.steps {
+            match step {
+                SimStepResult::Fail(f) => self.failure(f),
+                SimStepResult::Drain(d) => self.drain(d),
+                SimStepResult::AddNodes(_) | SimStepResult::AddVms(_) => {}
+            }
+        }
+        if let Some(r) = &mut out.readiness {
+            self.readiness(r);
+        }
+    }
+}
+
+/// 시간을 넘겨 버린 시뮬레이션을 단계 사이에서 멈추게 하는 표지(`spawn_blocking`은 멈출 수 없다)
+fn cancelled(cancel: &AtomicBool) -> Result<(), ApiError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(timeout_error());
+    }
+    Ok(())
+}
+
+fn timeout_error() -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "simulation_timeout",
+        format!(
+            "the simulation took longer than {} seconds; try fewer steps or VMs",
+            TIMEOUT.as_secs()
+        ),
+    )
 }
 
 /// "이것을 하면?"을 미리 돌려 본다(읽기 전용): 단계(`add_nodes`·`add_vms`·`drain`·`fail`)를 차례로 클러스터 상태의
 /// 사본에 적용하고 단계마다 실제 코드(스케줄러·비우기 대상 고르기·HA 복구)를 부른 결과, 끝 상태의 N+1 판정과 용량.
 /// `use_load: false`면 부하 없이(할당 메모리만) 결정적이다. 400: 단계 1~16·VM 합 500·노드 합 32 넘음, 모르는 노드·풀·
-/// HA 그룹, 레이블 모양, `like`가 위트니스. 동시에 둘이 돌면 429 `simulation_busy`, 30초를 넘기면 503
-/// `simulation_timeout`. 루트 `cluster.read`.
+/// HA 그룹, 레이블 모양·수·길이, VM 하나의 디스크 16개·`fail` 노드 128개 넘음, `like`가 위트니스. 동시에 둘이 돌면 429
+/// `simulation_busy`, 30초를 넘기면 503 `simulation_timeout`. 볼 수 없는 VM은 이름 없이 수(`hidden_vms`)로만. 루트
+/// `cluster.read`.
 #[utoipa::path(post, path = "/simulate", tag = "placement", request_body = SimulateRequest,
     responses((status = 200, body = SimulateResponse), (status = "4XX", body = crate::error::ErrorBody),
         (status = 503, body = crate::error::ErrorBody)))]
 pub async fn simulate(
     State(state): State<Arc<AppState>>,
+    principal: Principal,
     Json(req): Json<SimulateRequest>,
 ) -> Result<Json<SimulateResponse>, ApiError> {
     require_forecast(&state.cluster)?;
     validate(&req)?;
+    let hidden = hidden_vms(&state, &principal)?;
     let permit = state.simulations.clone().try_acquire_owned().map_err(|_| {
         ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -136,21 +256,25 @@ pub async fn simulate(
     };
     let revision = cluster.revision();
     let inv = Inventory::load(cluster)?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let stop = cancel.clone();
     let job = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        run(inv, &settings, &scoring, &req, revision, scored, &loads)
+        run(
+            inv, &settings, &scoring, &req, revision, scored, &loads, &stop,
+        )
     });
     match tokio::time::timeout(TIMEOUT, job).await {
-        Ok(Ok(out)) => out.map(Json),
+        Ok(Ok(out)) => out.map(|mut out| {
+            hidden.response(&mut out);
+            Json(out)
+        }),
         Ok(Err(e)) => Err(ApiError::internal(e)),
-        Err(_) => Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "simulation_timeout",
-            format!(
-                "the simulation took longer than {} seconds; try fewer steps or VMs",
-                TIMEOUT.as_secs()
-            ),
-        )),
+        Err(_) => {
+            // 뒤에서 도는 계산은 다음 단계(또는 VM·노드 하나) 사이에서 멈춘다.
+            cancel.store(true, Ordering::Relaxed);
+            Err(timeout_error())
+        }
     }
 }
 
@@ -158,7 +282,7 @@ pub async fn simulate(
 fn validate(req: &SimulateRequest) -> Result<(), ApiError> {
     if req.steps.is_empty() || req.steps.len() > MAX_STEPS {
         return Err(ApiError::bad_request(format!(
-            "give 1 to {MAX_STEPS} steps"
+            "a simulation needs 1 to {MAX_STEPS} steps"
         )));
     }
     let (mut vms, mut nodes) = (0u32, 0u32);
@@ -180,6 +304,11 @@ fn validate(req: &SimulateRequest) -> Result<(), ApiError> {
                 if a.vcpus > u32::from(u16::MAX) {
                     return Err(ApiError::bad_request("add_vms.vcpus is too large"));
                 }
+                if a.disks.len() > MAX_DISKS {
+                    return Err(ApiError::bad_request(format!(
+                        "each VM in add_vms can have at most {MAX_DISKS} disks"
+                    )));
+                }
                 if a.ha
                     .as_ref()
                     .and_then(|h| h.priority)
@@ -194,6 +323,11 @@ fn validate(req: &SimulateRequest) -> Result<(), ApiError> {
             SimStep::Fail(f) => {
                 if f.nodes.is_empty() == f.node_tag.is_none() {
                     return Err(ApiError::bad_request("fail needs either nodes or node_tag"));
+                }
+                if f.nodes.len() > MAX_FAIL_NODES {
+                    return Err(ApiError::bad_request(format!(
+                        "fail can name at most {MAX_FAIL_NODES} nodes"
+                    )));
                 }
                 if let Some(tag) = &f.node_tag {
                     tag_of(tag)?;
@@ -215,10 +349,23 @@ fn validate(req: &SimulateRequest) -> Result<(), ApiError> {
 }
 
 fn labels_ok(labels: &BTreeMap<String, String>) -> Result<(), ApiError> {
+    if labels.len() > MAX_LABELS {
+        return Err(ApiError::bad_request(format!(
+            "a step can set at most {MAX_LABELS} labels"
+        )));
+    }
     if labels.keys().any(|k| k.is_empty() || k.contains('=')) {
         return Err(ApiError::bad_request(
             "label keys must be non-empty and must not contain '='",
         ));
+    }
+    if labels
+        .iter()
+        .any(|(k, v)| k.chars().count() > MAX_LABEL_KEY || v.chars().count() > MAX_LABEL_VALUE)
+    {
+        return Err(ApiError::bad_request(format!(
+            "label keys can be at most {MAX_LABEL_KEY} characters and values at most {MAX_LABEL_VALUE}"
+        )));
     }
     Ok(())
 }
@@ -246,7 +393,8 @@ fn fake_id(revision: u64, step: usize, n: u32) -> Uuid {
     Uuid::from_bytes(bytes)
 }
 
-/// 시뮬레이션 몸통(실행기 밖에서)
+/// 시뮬레이션 몸통(실행기 밖에서). `cancel`이 서면 단계·VM·노드 사이에서 멈춘다.
+#[allow(clippy::too_many_arguments)]
 fn run(
     mut inv: Inventory,
     settings: &SettingsSpec,
@@ -255,6 +403,7 @@ fn run(
     revision: u64,
     scored: bool,
     loads: &[NodeLoadView],
+    cancel: &AtomicBool,
 ) -> Result<SimulateResponse, ApiError> {
     // 목록 차례에 기대지 않는다(실제 상태 머신 목록도 id 차례).
     inv.nodes.sort_by_key(|n| n.id);
@@ -265,11 +414,12 @@ fn run(
     let mut warnings = BTreeSet::new();
     let mut steps = Vec::new();
     for (i, step) in req.steps.iter().enumerate() {
+        cancelled(cancel)?;
         let result = match step {
             SimStep::AddNodes(a) => SimStepResult::AddNodes(add_nodes(&mut inv, a, revision, i)?),
-            SimStep::AddVms(a) => {
-                SimStepResult::AddVms(add_vms(&mut inv, a, settings, &scorer, revision, i)?)
-            }
+            SimStep::AddVms(a) => SimStepResult::AddVms(add_vms(
+                &mut inv, a, settings, &scorer, revision, i, cancel,
+            )?),
             SimStep::Drain(d) => SimStepResult::Drain(drain(&mut inv, d, scoring, &mut warnings)?),
             SimStep::Fail(f) => {
                 warnings.insert(FAIL_WARNING.to_string());
@@ -278,19 +428,25 @@ fn run(
         };
         steps.push(result);
     }
-    let readiness = req.readiness.then(|| {
-        let cases: Vec<(&Node, FailureOutcome)> = inv
-            .nodes
-            .iter()
-            .filter(|n| ha_capable(n) && n.status.online && !n.spec.maintenance)
-            .map(|n| (n, failure_outcome(&inv, &[n.id], eligible, &scorer)))
-            .collect();
-        readiness(
-            &inv,
-            &cases,
-            settings.ha_reserve.map(|r| reserve_check(&inv, r)),
-        )
-    });
+    let readiness = match req.readiness {
+        true => {
+            let mut cases: Vec<(&Node, FailureOutcome)> = Vec::new();
+            for n in inv
+                .nodes
+                .iter()
+                .filter(|n| ha_capable(n) && n.status.online && !n.spec.maintenance)
+            {
+                cancelled(cancel)?;
+                cases.push((n, failure_outcome(&inv, &[n.id], eligible, &scorer)));
+            }
+            Some(readiness(
+                &inv,
+                &cases,
+                settings.ha_reserve.map(|r| reserve_check(&inv, r)),
+            ))
+        }
+        false => None,
+    };
     Ok(SimulateResponse {
         revision,
         scored,
@@ -314,12 +470,15 @@ fn node_named<'a>(inv: &'a Inventory, name: &str) -> Result<&'a Node, ApiError> 
         .ok_or_else(|| ApiError::bad_request(format!("unknown node {name:?}")))
 }
 
-/// 쓰지 않은 이름 `{prefix}{n}`(n은 1부터)
-fn free_name(taken: impl Fn(&str) -> bool, prefix: &str) -> String {
-    (1..)
-        .map(|n| format!("{prefix}{n}"))
-        .find(|name| !taken(name))
-        .expect("a free name")
+/// 쓰지 않은 이름 `{prefix}{n}`: `next`부터 찾고 다음 번호를 `next`에 기억한다(VM을 많이 더해도 1부터 다시 훑지 않게).
+fn free_name(taken: impl Fn(&str) -> bool, prefix: &str, next: &mut u32) -> String {
+    loop {
+        let name = format!("{prefix}{next}");
+        *next += 1;
+        if !taken(&name) {
+            return name;
+        }
+    }
 }
 
 /// 노드 `like`를 본뜬 가짜 노드 `count`개: 상태(CPU·메모리·토폴로지·아키텍처·브리지·SDN·방화벽·펌웨어 능력·CPU 모델·HA
@@ -343,12 +502,14 @@ fn add_nodes(
         memory_mib: 0,
         shared_pools: Vec::new(),
     };
+    let mut next = 1;
     for n in 0..a.count {
         let mut node = like.clone();
         node.id = fake_id(revision, step, n);
         node.name = free_name(
             |name| inv.nodes.iter().any(|x| x.name == name),
             &format!("sim-{}-", like.name),
+            &mut next,
         );
         node.labels.extend(a.labels.clone());
         node.spec.maintenance = false;
@@ -395,6 +556,7 @@ fn add_vms(
     scorer: &Scorer,
     revision: u64,
     step: usize,
+    cancel: &AtomicBool,
 ) -> Result<SimAddVmsResult, ApiError> {
     for d in &a.disks {
         if !inv.pools.iter().any(|p| p.name == d.pool) {
@@ -429,8 +591,14 @@ fn add_vms(
         pools: Vec::new(),
     };
     let mut touched = BTreeSet::new();
+    let mut next = 1;
     for n in 0..a.count {
-        let name = free_name(|name| inv.vms.iter().any(|v| v.name == name), "sim-vm-");
+        cancelled(cancel)?;
+        let name = free_name(
+            |name| inv.vms.iter().any(|v| v.name == name),
+            "sim-vm-",
+            &mut next,
+        );
         let mut spec: VmSpec = serde_json::from_value(serde_json::json!({
             "cpu": { "cores": a.vcpus, "policy": a.cpu_policy.unwrap_or_default() },
             "memory_mib": a.memory_mib,
@@ -471,8 +639,9 @@ fn add_vms(
         let mut vm: Vm = Resource::new(name.clone(), spec);
         vm.id = fake_id(revision, step, n);
         vm.labels = a.labels.clone();
+        // 볼륨 id 자리: VM 자리(0..count) 뒤에 VM마다 디스크 한도만큼(겹치지 않게 — 디스크 수는 검증이 막는다).
         for (j, v) in volumes.iter_mut().enumerate() {
-            v.id = fake_id(revision, step, a.count + n * 16 + j as u32);
+            v.id = fake_id(revision, step, a.count + n * MAX_DISKS as u32 + j as u32);
         }
         if let Err(c) = ha_capacity(inv, settings, &vm) {
             out.refused.push(SimRefused {
@@ -572,6 +741,7 @@ fn drain(
         node: node.name.clone(),
         moved: Vec::new(),
         blocked: Vec::new(),
+        hidden_vms: 0,
     };
     let mut not_moved: BTreeSet<Uuid> = BTreeSet::new();
     loop {
@@ -671,11 +841,13 @@ fn fail(
             .map(|name| node_named(inv, name).map(|n| n.id))
             .collect::<Result<_, _>>()?,
     };
-    let outcome = failure_outcome(inv, &failed, eligible, scorer);
-    let view = outcome.view(inv);
+    // 죽은 노드를 먼저 오프라인으로 둔다: 같이 죽은 노드가 TPM 상태를 가졌으면 사본을 가진 노드에서만 켠다(리뷰 1 —
+    // 실제 복구가 보는 상태와 같게).
     for n in inv.nodes.iter_mut().filter(|n| failed.contains(&n.id)) {
         n.status.online = false;
     }
+    let outcome = failure_outcome(inv, &failed, eligible, scorer);
+    let view = outcome.view(inv);
     for m in &outcome.moves {
         if let Some(v) = inv.vms.iter_mut().find(|v| v.id == m.vm) {
             v.spec.node = Some(m.to);
@@ -754,7 +926,17 @@ mod tests {
         let scoring = Scoring::default();
         let req = request(steps(&inv));
         let once = |inv: Inventory| {
-            let out = run(inv, &settings, &scoring, &req, 7, false, &[]).unwrap();
+            let out = run(
+                inv,
+                &settings,
+                &scoring,
+                &req,
+                7,
+                false,
+                &[],
+                &AtomicBool::new(false),
+            )
+            .unwrap();
             serde_json::to_vec(&out).unwrap()
         };
         let first = once(inv.clone());
@@ -776,6 +958,115 @@ mod tests {
         assert_eq!(fake_id(3, 1, 2).get_version_num(), 8);
     }
 
+    /// 리뷰 1: 디스크 16개짜리 VM을 여럿 더해도 가짜 VM·볼륨 id가 겹치지 않고, 이름은 앞 번호를 기억해 이어 간다.
+    #[test]
+    fn fake_ids_of_vms_and_disks_do_not_collide() {
+        use crate::simulate::tests::node;
+        let a = node("a", 1 << 20);
+        let pool: orbivisor_types::storage::StoragePool = Resource::new(
+            "local",
+            serde_json::from_value(serde_json::json!({
+                "backend": { "kind": "dir", "path": "/p" }
+            }))
+            .unwrap(),
+        );
+        let mut inv = Inventory {
+            nodes: vec![a],
+            pools: vec![pool],
+            ..Default::default()
+        };
+        let add = SimAddVms {
+            count: 3,
+            vcpus: 1,
+            memory_mib: 256,
+            disks: (0..MAX_DISKS)
+                .map(|_| orbivisor_types::simulate::SimDisk {
+                    pool: "local".into(),
+                    size_bytes: 1,
+                })
+                .collect(),
+            ha: None,
+            labels: BTreeMap::new(),
+            cpu_policy: None,
+            hugepages: None,
+        };
+        let stop = AtomicBool::new(false);
+        let out = add_vms(
+            &mut inv,
+            &add,
+            &SettingsSpec::default(),
+            &Scorer::default(),
+            1,
+            0,
+            &stop,
+        )
+        .unwrap();
+        assert_eq!(out.placed.len(), 3, "{:?}", out.refused);
+        let ids: BTreeSet<Uuid> = (inv.vms.iter().map(|v| v.id))
+            .chain(inv.volumes.iter().map(|v| v.id))
+            .collect();
+        assert_eq!(ids.len(), 3 + 3 * MAX_DISKS);
+        let names: Vec<&str> = inv.vms.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["sim-vm-1", "sim-vm-2", "sim-vm-3"]);
+        let mut next = 2;
+        assert_eq!(free_name(|n| n == "x2" || n == "x3", "x", &mut next), "x4");
+        assert_eq!(next, 5);
+        // 멈춤 표지가 서면 다음 VM 앞에서 멈춘다.
+        stop.store(true, Ordering::Relaxed);
+        let err = add_vms(
+            &mut inv,
+            &add,
+            &SettingsSpec::default(),
+            &Scorer::default(),
+            1,
+            1,
+            &stop,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "simulation_timeout");
+    }
+
+    /// 리뷰 1: 여러 노드가 함께 죽으면 사본은 죽은 노드를 오프라인으로 둔 뒤 셈한다 — TPM 상태를 가진 노드가 같이 죽었으면
+    /// 사본을 가진 노드에서만 켠다(실제 복구와 같게).
+    #[test]
+    fn a_tpm_vm_follows_its_copy_when_the_holder_fails_too() {
+        use crate::simulate::tests::{node, vm};
+        let tpm = |mut n: Node| {
+            n.status.firmware_caps = Some(orbivisor_types::node::FirmwareCaps {
+                tpm: true,
+                secure_boot: false,
+            });
+            n
+        };
+        let (a, b, c, d) = (
+            tpm(node("a", 8192)),
+            tpm(node("b", 8192)),
+            tpm(node("c", 8192)),
+            tpm(node("d", 65536)),
+        );
+        let mut t = vm("t", &a, 1024, Some(serde_json::json!({})));
+        t.spec.firmware = orbivisor_types::vm::Firmware::Uefi;
+        t.spec.tpm = true;
+        t.status.phase = VmPhase::Running;
+        t.status.node = Some(a.id);
+        t.status.tpm_sha256 = Some("x".into());
+        t.status.tpm_node = Some(b.id);
+        t.status.firmware_copies = vec![c.id];
+        let mut inv = Inventory {
+            nodes: vec![a, b, c, d],
+            vms: vec![t],
+            ..Default::default()
+        };
+        let f = SimFail {
+            nodes: vec!["a".into(), "b".into()],
+            node_tag: None,
+        };
+        let out = fail(&mut inv, &f, &Scorer::default()).unwrap();
+        assert_eq!(out.moves.len(), 1, "{out:?}");
+        // 남은 메모리가 많은 d가 아니라 사본을 가진 c
+        assert_eq!(out.moves[0].to_name, "c");
+    }
+
     /// 성능(설계 §6): VM 500개 더하기 < 10 s. release에서 `--ignored simulate_large`.
     #[test]
     #[ignore]
@@ -790,7 +1081,17 @@ mod tests {
         a.count = 500;
         let req = request(vec![add[1].clone()]);
         let t = std::time::Instant::now();
-        let out = run(inv, &settings, &scoring, &req, 1, false, &[]).unwrap();
+        let out = run(
+            inv,
+            &settings,
+            &scoring,
+            &req,
+            1,
+            false,
+            &[],
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         let took = t.elapsed();
         eprintln!("simulate_large: add 500 VMs + readiness {took:?}");
         let SimStepResult::AddVms(r) = &out.steps[0] else {

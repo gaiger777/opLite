@@ -2390,8 +2390,9 @@ export interface paths {
         /**
          * HA의 N+1 판정: 리더가 미리 고를 때마다(10초) HA 가능 노드 하나하나가 죽으면 어느 HA VM이 못 켜지고 어느 노드가
          *     넘치는지로 낸 `ok`·`degraded`·`insufficient`와 노드마다의 결과, 가장 나쁜 단일 장애 뒤 남는 메모리(`spare_mib`).
-         *     리더가 복구 중이거나 결과가 오래됐으면 `stale`. 리더가 아닌 노드는 리더에 묻는다(못 물으면 503
-         *     `placement_unavailable`, 리더가 옛 판이면 409 `cluster_upgrading`). 루트 `cluster.read`.
+         *     결과가 오래됐으면 `stale`(리더가 복구 중이어도 판정은 복구 뒤 자리로 계속 센다). 리더가 아닌 노드는 리더에 묻는다
+         *     (못 물으면 503 `placement_unavailable`, 리더가 옛 판이면 409 `cluster_upgrading`). 볼 수 없는 VM은 이름 없이 수
+         *     (`hidden_vms`)로만. 루트 `cluster.read`.
          */
         get: operations["get_readiness"];
         put?: never;
@@ -3970,8 +3971,9 @@ export interface paths {
          * "이것을 하면?"을 미리 돌려 본다(읽기 전용): 단계(`add_nodes`·`add_vms`·`drain`·`fail`)를 차례로 클러스터 상태의
          *     사본에 적용하고 단계마다 실제 코드(스케줄러·비우기 대상 고르기·HA 복구)를 부른 결과, 끝 상태의 N+1 판정과 용량.
          *     `use_load: false`면 부하 없이(할당 메모리만) 결정적이다. 400: 단계 1~16·VM 합 500·노드 합 32 넘음, 모르는 노드·풀·
-         *     HA 그룹, 레이블 모양, `like`가 위트니스. 동시에 둘이 돌면 429 `simulation_busy`, 30초를 넘기면 503
-         *     `simulation_timeout`. 루트 `cluster.read`.
+         *     HA 그룹, 레이블 모양·수·길이, VM 하나의 디스크 16개·`fail` 노드 128개 넘음, `like`가 위트니스. 동시에 둘이 돌면 429
+         *     `simulation_busy`, 30초를 넘기면 503 `simulation_timeout`. 볼 수 없는 VM은 이름 없이 수(`hidden_vms`)로만. 루트
+         *     `cluster.read`.
          */
         post: operations["simulate"];
         delete?: never;
@@ -14054,6 +14056,11 @@ export interface components {
              * @description 그 노드의 HA VM(복구할 것) 수
              */
             ha_vms: number;
+            /**
+             * Format: int32
+             * @description 요청자가 볼 수 없는(폴더 권한) VM이라 `stranded`에서 이름·id 없이 뺀 수(리뷰 1)
+             */
+            hidden_vms?: number;
             level: components["schemas"]["ReadinessLevel"];
             /**
              * Format: int32
@@ -19194,6 +19201,11 @@ export interface components {
         SimDrainResult: {
             /** @description 옮기지 못해 남는 VM: 비우기 Task가 남길 이유 */
             blocked?: components["schemas"]["SimRefused"][];
+            /**
+             * Format: int32
+             * @description 요청자가 볼 수 없는(폴더 권한) VM이라 위 목록에서 이름·id 없이 뺀 수(리뷰 1)
+             */
+            hidden_vms?: number;
             /** @description 옮기는 VM(비우기 차례) */
             moved: components["schemas"]["SimDrainMove"][];
             node: string;
@@ -19208,6 +19220,11 @@ export interface components {
         SimFailure: {
             /** @description 죽은 노드 이름(이름 순) */
             failed: string[];
+            /**
+             * Format: int32
+             * @description 요청자가 볼 수 없는(폴더 권한) VM이라 위 목록에서 이름·id 없이 뺀 수(리뷰 1)
+             */
+            hidden_vms?: number;
             /** @description 옮기는 HA VM(복구 차례) */
             moves: components["schemas"]["SimMove"][];
             /** @description 받을 수 있는 노드의 복구 뒤 상태(이름 순) */
@@ -20813,7 +20830,7 @@ export interface components {
          * @description 예측의 상태
          * @enum {string}
          */
-        TrendStatus: "ok" | "low_confidence" | "insufficient_data" | "no_growth" | "already_full" | "beyond_horizon";
+        TrendStatus: "ok" | "low_confidence" | "insufficient_data" | "no_growth" | "already_full" | "beyond_horizon" | "no_baseline";
         /**
          * @description 예측의 단위
          * @enum {string}

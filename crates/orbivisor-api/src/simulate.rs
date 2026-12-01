@@ -188,11 +188,13 @@ fn nodes_after(
                         .unwrap_or_else(|| u64::from(hotplug::allocated_memory_mib(v)))
                 })
                 .sum();
+            // 노드가 잰 사용 메모리에는 hugepages 풀 예약이 들어 있다 → 빼고 보통 메모리(`usable`)와 견준다(리뷰 1).
+            let hugepages = n.status.memory_mib.saturating_sub(usable);
             let est = loads
                 .nodes
                 .get(&n.id)
                 .and_then(|l| l.mem_used_mib)
-                .map(|used| used + rss);
+                .map(|used| used.saturating_sub(hugepages) + rss);
             SimNodeAfter {
                 node: n.id,
                 name: n.name.clone(),
@@ -274,6 +276,7 @@ impl FailureOutcome {
             stranded: self.stranded.iter().map(|s| s.view(&names)).collect(),
             not_ha,
             nodes_after,
+            hidden_vms: 0,
         }
     }
 
@@ -308,6 +311,7 @@ impl FailureOutcome {
             oom_risk_nodes: flagged(|n| n.oom_risk),
             spare_mib: self.spare_mib(),
             level: self.level(),
+            hidden_vms: 0,
         }
     }
 }
@@ -516,6 +520,46 @@ pub(crate) mod tests {
         assert!(!after.oom_risk);
         assert_eq!(out.level(), ReadinessLevel::Degraded);
         assert_eq!(out.spare_mib(), 0);
+    }
+
+    /// 리뷰 1: 추정 사용은 노드가 잰 사용 메모리에서 hugepages 풀 예약을 뺀 뒤 옮겨 온 VM의 RSS를 더해 보통 메모리와
+    /// 견준다(풀 예약을 두 번 세어 `oom_risk`를 잘못 내지 않게).
+    #[test]
+    fn estimated_use_leaves_out_the_hugepages_pool() {
+        let a = node("a", 8192);
+        let mut b = node("b", 8192);
+        b.status.topology = Some(
+            serde_json::from_value(json!({
+                "sockets": 1, "threads_per_core": 1, "cpus": "0-7", "probed_at": 1,
+                "nodes": [{ "id": 0, "cpus": "0-7", "memory_mib": 8192,
+                            "hugepages": [{ "size_kib": 2048, "total": 1024 }] }],
+            }))
+            .unwrap(),
+        );
+        let inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![vm("x", &a, 1024, Some(json!({})))],
+            ..Default::default()
+        };
+        // b는 풀 2048 MiB를 예약하고 사용 5000(풀 포함)으로 잰다.
+        let loads = Loads::new(BTreeMap::from([(
+            b.id,
+            crate::score::NodeLoad {
+                mem_used_mib: Some(5000),
+                ..Default::default()
+            },
+        )]));
+        let scorer = Scorer {
+            loads: &loads,
+            policy: Default::default(),
+        };
+        let out = failure_outcome(&inv, &[a.id], all, &scorer);
+        let after = &out.nodes_after[0];
+        assert_eq!(after.name, "b");
+        assert_eq!(after.mem_usable_mib, 6144);
+        // 5000 − 2048 + x의 할당 1024(RSS를 모름) = 3976 < 6144 × 95 %
+        assert_eq!(after.mem_used_est_mib, Some(3976));
+        assert!(!after.oom_risk);
     }
 
     /// 여러 노드가 죽으면 노드 차례로: 뒤 노드의 VM은 앞 노드에서 옮긴 VM의 자리를 센다(anti-affinity).
