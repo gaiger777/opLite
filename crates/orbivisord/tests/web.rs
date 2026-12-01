@@ -14,6 +14,8 @@
 //! (`history.spec.ts`, QEMU를 켜지 않음).
 //! 계획 78: 꺼진 VM의 백업 풀 백업 하나를 백업 상세 서랍에서 손으로 잠그고 지우기가 꺼지는지 본다(`backup-lock.spec.ts`,
 //! QEMU를 켜지 않음 — qemu-img만).
+//! 계획 83: admin이 개요 › 폴더에서 공간을 만들고 VM·풀을 자원 추가로 옮긴 뒤 그룹에 공간 운영자를 한 번 주고 사용자로
+//! 확인한다(`inventory.spec.ts`, QEMU를 켜지 않음).
 //! `pnpm -C web build && cargo test -p orbivisord --features web-it --test web`
 //! QEMU(`qemu-it`와 같다), pnpm, `pnpm -C web exec playwright install chromium`이 필요하다.
 #![cfg(feature = "web-it")]
@@ -265,6 +267,105 @@ async fn browser_shows_a_folder_user_only_their_folder() {
         .find(|u| u["name"] == "alice")
         .unwrap();
     assert_eq!(alice["two_factor"], true, "{alice}");
+    d.stop();
+}
+
+/// 계획 83: 공간 하나에 VM·풀을 넣고 grant 하나로 그룹에 맡긴다(웹). 브라우저가 만든 공간·옮기기·추천 역할·grant를 API로 본다.
+#[tokio::test]
+async fn browser_groups_resources_in_a_workspace() {
+    let _one = BROWSER.lock().await;
+    web_dir();
+    let mut d = Daemon::new("node1", "");
+    d.start().await;
+    d.init("web-inventory").await;
+    d.login().await;
+    let dir = d.path("local");
+    std::fs::create_dir(&dir).unwrap();
+    d.ctl(&["pool", "create", "local", "--path", dir.to_str().unwrap()])
+        .await
+        .unwrap();
+    d.wait_pool_ready("local").await;
+    d.ctl(&["vm", "create", "r1", "--memory", "256"])
+        .await
+        .unwrap();
+    let file = d.path("alice-password");
+    std::fs::write(&file, "alice-password-1").unwrap();
+    d.ctl(&[
+        "user",
+        "create",
+        "alice",
+        "--role",
+        "none",
+        "--password-file",
+        file.to_str().unwrap(),
+    ])
+    .await
+    .unwrap();
+    d.ctl(&["group", "create", "team-a-ops", "--member", "alice"])
+        .await
+        .unwrap();
+
+    let out = playwright(
+        "e2e/inventory.spec.ts",
+        vec![
+            ("ORBIVISOR_URL", d.server()),
+            ("ORBIVISOR_USER", "admin".into()),
+            ("ORBIVISOR_PASSWORD", d.admin_password.clone().unwrap()),
+        ],
+    )
+    .await;
+    assert!(
+        out.status.success(),
+        "playwright failed:\n{}\n{}\nopld log:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+        d.log()
+    );
+    // 공간 하나에 VM과 풀이 들고, 그룹 grant 하나(추천 역할 space-operator, 하위 포함)로 alice가 그 VM을 켤 수 있다.
+    let c = client(&d);
+    let folders: Value = c.get("/folders").await.unwrap();
+    let space = folders["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["spec"]["name"] == "team-a")
+        .unwrap();
+    assert_eq!(space["spec"]["kind"], "workspace", "{space}");
+    let id = space["id"].as_str().unwrap();
+    let r1 = d.ctl_json(&["vm", "get", "r1"]).await;
+    assert_eq!(r1["spec"]["folder"], id, "{r1}");
+    let pool: Value = c.get("/storage-pools/local").await.unwrap();
+    assert_eq!(pool["spec"]["folder"], id, "{pool}");
+    let grants: Value = c.get("/grants").await.unwrap();
+    let on_space: Vec<&Value> = grants["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["spec"]["target"]["id"] == id)
+        .collect();
+    assert_eq!(on_space.len(), 1, "{grants}");
+    assert_eq!(on_space[0]["spec"]["principal"]["type"], "group");
+    // 하위 포함(기본 참 — 참이면 칸이 빠진다)
+    assert_ne!(on_space[0]["spec"]["propagate"], false, "{grants}");
+    let roles: Value = c.get("/access-roles").await.unwrap();
+    let operator = roles["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "space-operator")
+        .unwrap();
+    assert_eq!(
+        on_space[0]["spec"]["role"]["id"], operator["id"],
+        "{grants}"
+    );
+    let check: Value = c
+        .get("/permissions/effective?user=alice&object=vm/r1")
+        .await
+        .unwrap();
+    let privileges = check["privileges"].as_array().unwrap();
+    for p in ["vm.power", "storage.allocate", "network.assign"] {
+        assert!(privileges.iter().any(|x| x == p), "{p}: {check}");
+    }
     d.stop();
 }
 

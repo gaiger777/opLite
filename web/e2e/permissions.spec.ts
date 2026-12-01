@@ -59,15 +59,21 @@ test("a folder user sees only their folder and signs in with a second factor", a
   await expect(page.getByRole("link", { name: "b1", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "r1", exact: true })).toHaveCount(0);
 
-  // 폴더 보기(목록 오른쪽 위 토글): 트리에 teamA만
+  // 폴더 보기(목록 오른쪽 위 토글)
   await page
     .getByRole("navigation", { name: "Show as" })
     .getByRole("link", { name: "Show by folder" })
     .click();
-  const tree = page.getByRole("tree", { name: "VM folders" });
-  await expect(tree.getByRole("treeitem")).toHaveText(["All VMs", "teamA"]);
-  await tree.getByRole("treeitem", { name: "teamA" }).click();
-  await expect(page.getByRole("heading", { name: "/teamA" })).toBeVisible();
+  // 통합 폴더 화면(계획 83)을 VM 거르기로: 트리에 클러스터·VM 묶음·teamA만(teamB는 보이지 않는다)
+  await expect(page).toHaveURL(/\/inventory\?kind=vm/);
+  const tree = page.getByRole("tree", { name: "Folder tree" });
+  await expect(tree.getByRole("treeitem")).toHaveText([
+    "Cluster (root)",
+    /^VMs and templates/,
+    /^teamA/,
+  ]);
+  await tree.getByRole("treeitem", { name: /^teamA/ }).click();
+  await expect(page.getByRole("heading", { name: "teamA", level: 2 })).toBeVisible();
   await expect(page.getByRole("link", { name: "a1", exact: true })).toBeVisible();
 
   // 팔레트: b1은 찾지 못하고 a1은 찾는다.

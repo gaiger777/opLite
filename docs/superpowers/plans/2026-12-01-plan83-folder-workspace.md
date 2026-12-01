@@ -55,4 +55,17 @@
 - 추천 역할은 사용자 정의 역할이라 클러스터마다 만들어야 한다(웹이 한 번 제안).
 
 ## 실행 후 기록
-(구현하면서 덧붙인다)
+- **웹 83-4~83-7(2026-12-01)**: `/inventory`(사이드바 개요 › 폴더, 폴더 수 배지), 트리는 `InventoryTree`(클러스터 + 묶음 넷 =
+  `root-<kind>` 노드, 200줄 넘으면 가상화 — 폴더 2000개 시험), 내용 `ContentsPane`(서버 페이지 100줄, 휴대폰 카드), 옆 칸
+  `SidePanel`, 이동 확인 `MoveDialog`(dry_run — 끌어 놓기·일괄·VM 목록 모두), `AddResourcesDialog`, `PermissionsPanel` 다시 짬
+  (VM 상세·자원 서랍도), `GrantDialog`·`PrincipalPicker`·`CheckAccessDialog`, 추천 역할 `permissions/human.ts`. 옛
+  `FolderViewPage`·`FolderDetailPage`·`FolderTree`는 지우고 주소는 넘긴다(`LEGACY_REDIRECTS` + `FolderRedirect`). 문구는 늦게 받는
+  `inventory` 묶음(권한 탭 조각도 함께 받는다).
+- **설계와 다르게 한 것**: 트리 줄마다의 ⋯·우클릭 메뉴는 두지 않고 가운데 머리 ⋯에 모았다. 트리의 할당량 주의 점은 없다(개수 API에
+  할당량이 없음). 묶음 "VM·템플릿" 수는 그 트리의 자원 전부(공간 안 VM 포함 — 서버 `counts`의 `root-vm` 하위). 사이드바 위 메뉴가
+  16개가 되어 창 높이 960px 이하에서 한 줄 28px(1440×900 스크롤 없음 유지). 위임자에게 이미 있는 grant의 주체 이름은 id 끝이다
+  (주체 목록을 읽지 못함 — `GET /principals`는 찾기만). 클러스터(루트) 노드의 가운데는 묶음 넷 카드다.
+- **검증**: 웹 vitest 227 파일 2837 통과, typecheck·lint, axe(시험 안), web-it 8개 통과(새 `browser_groups_resources_in_a_workspace` 포함),
+  스크린샷 44장(1440·1280·1024·390 × ko/en × 라이트/다크 + 대화상자 셋 1440·390, 가짜 API `web/src/test/inventoryFake.ts`) 가로
+  넘침 0·axe 0·글자 꺾임 0(`uxr83/tools/shoot83w.mjs` — 계획 80 wrapaudit의 잼 그대로). 첫 화면 묶음(같은 셈으로) main 469.7 KB JS →
+  468.3 KB(VM 목록의 이동 확인을 늦게 받는 조각으로).

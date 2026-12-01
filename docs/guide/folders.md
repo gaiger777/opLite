@@ -1,10 +1,13 @@
 # 폴더와 권한
 
-인벤토리 폴더, 폴더·객체 권한(아래로 내려감), 사용자 정의 역할과 그룹, 폴더 할당량, 2단계 인증(TOTP·복구 코드·패스키).
+인벤토리 폴더와 공간(VM·네트워크·스토리지를 함께 담는 폴더), 폴더·객체 권한(아래로 내려감), 사용자 정의 역할과 그룹, 폴더 할당량,
+2단계 인증(TOTP·복구 코드·패스키).
 로그인·LDAP·OIDC·감사 로그는 [접근과 보안](access.md)에, 화면 구성은 [웹 화면 둘러보기](web-ui.md)에 있다.
 
+- [예: 팀에 공간 하나와 권한 한 번](#예-팀에-공간-하나와-권한-한-번)
 - [예: 팀에 폴더 맡기기](#예-팀에-폴더-맡기기)
 - [폴더](#폴더)
+- [공간](#공간)
 - [권한](#권한)
 - [할당량](#할당량)
 - [2단계 인증](#2단계-인증)
@@ -12,6 +15,31 @@
 - [API](#api)
 - [버전이 섞인 클러스터](#버전이-섞인-클러스터)
 - [한계](#한계)
+
+## 예: 팀에 공간 하나와 권한 한 번
+
+A팀에 VM·네트워크·스토리지 풀을 묶어 주고 grant **하나**로 다 맡긴다(계획 83). 웹은 **개요 › 폴더**(`/inventory`)에서:
+
+1. 오른쪽 위 **새 공간** → `team-a`. admin이 처음 공간을 만들면 **추천 역할 만들기**(공간 운영자·공간 관리자)를 한 번 제안한다.
+2. 가운데 머리 **자원 추가** → 이름으로 찾아 VM·네트워크·풀을 고른다. 줄마다 "옮길 수 있나"(가능 · 이미 여기 · 다른 종류 · 권한
+   없음)가 보이고, 아래 **미리 보기**가 할당량 전·후(넘으면 빨강이고 옮기지 않는다)와 **권한을 잃는 사람**("a-db-02를 보던 그룹
+   infra-ops는 더 이상 이 자원에 닿지 못합니다")을 보인다. **n개 옮기기**.
+3. 옆 칸 **권한** 탭 → **권한 주기** → 1 누구에게(이름 2자 이상으로 사용자·그룹 찾기, 여러 명) · 2 어떤 역할(카드 — 내가 가진 것보다
+   넓은 역할은 흐림) · 3 어디까지(`team-a와 그 아래 전부`가 기본). 미리 보기가 "누가 · 무엇에(VM n · 네트워크 n · 풀 n) · 새로
+   생기는 권한"을 보이고, 서버가 미리 거절하면(위임 상승) 까닭을 보이고 막는다.
+4. **사용자로 확인…** → alice를 고르면 권한마다 ✓/–와 근거("그룹 team-a-ops · 공간 운영자 · /team-a에서")가 보인다.
+
+CLI로는:
+
+```bash
+orbivisorctl folder create workspace:/team-a                              # 공간(--kind workspace와 같다)
+orbivisorctl folder members move workspace:/team-a vm/web-1 network/lan-a storage-pool/fast
+orbivisorctl grant add --group team-a-ops --role space-operator --on workspace:/team-a
+orbivisorctl folder contents workspace:/team-a --deep                     # 하위 폴더와 자원(종류 섞어)
+orbivisorctl perm check workspace:/team-a --user alice --sources --contents
+```
+
+team-a-ops 사용자는 그 VM을 켜고, 그 네트워크에 NIC를 붙이고, 그 풀에 디스크를 만든다. 공간 밖 자원은 **404**다.
 
 ## 예: 팀에 폴더 맡기기
 
@@ -35,8 +63,8 @@ alice는 VM 목록·`/watch`·작업·경보·팔레트에서 `/teamA`의 것만
 
 ## 폴더
 
-- **종류별 트리 셋.** VM(템플릿 포함), 네트워크, 스토리지 풀이 따로 트리를 가진다. 한 트리에 종류를 섞지 않으므로 "A팀 VM과
-  A팀 네트워크"는 폴더 둘, grant 둘이다(같은 그룹에 두 줄). 볼륨·백업·보안 그룹·노드에는 폴더가 없다.
+- **종류별 트리 셋과 공간.** VM(템플릿 포함), 네트워크, 스토리지 풀이 따로 트리를 가진다. 종류 폴더는 그 종류만 담는다. 여러
+  종류를 한 팀에 묶으려면 [공간](#공간)을 쓴다(폴더 하나, grant 하나). 볼륨·백업·보안 그룹·노드에는 폴더가 없다.
 - **루트.** 트리마다 보이지 않는 루트가 있다. 폴더를 정하지 않은 리소스는 루트에 있고, 업그레이드 전의 리소스도 그렇다.
   CLI는 `/`, 웹은 "맨 위"(모든 VM·모든 네트워크·모든 스토리지 풀)다. 루트 권한(`grant --on root`, 전역 역할)은 세 트리와
   클러스터 객체(노드·설정·HA 등) 모두의 조상이다.
@@ -73,8 +101,30 @@ orbivisorctl vm list --folder /teamA --recursive
 orbivisorctl network create lan-a --bridge br0 --folder /teamA     # 네트워크 트리의 /teamA
 ```
 
-폴더 인자는 `[종류:]경로`(`/teamA/prod`, `network:/lan`, `storage:/fast`) 또는 폴더 id다. `folder` 명령은 `--kind`(기본
-`vm`)로 트리를 정한다.
+폴더 인자는 `[종류:]경로`(`/teamA/prod`, `network:/lan`, `storage:/fast`, `workspace:/team-a`) 또는 폴더 id다. `folder` 명령은
+`--kind`(기본 `vm`)로 트리를 정한다.
+
+## 공간
+
+**공간**(workspace)은 VM·템플릿, 네트워크·라우터·유동 IP·부하 분산기, 스토리지 풀을 함께 담는 폴더다. 팀·프로젝트 하나를 공간
+하나로 두면 grant 한 번과 할당량 하나로 그 팀의 모든 것을 맡긴다(Proxmox VE 리소스 풀·Nutanix 프로젝트와 비슷하다).
+
+- **담기.** 리소스는 자기 트리의 종류 폴더나 공간에 든다. VM을 네트워크 폴더에 넣으면 **400**이다.
+- **부모.** 공간의 부모는 공간이나 맨 위다. 종류 폴더의 부모는 같은 종류나 공간이다(공간 `team-a` 아래 VM 폴더 `legacy`). 공간을
+  종류 폴더 아래에 두지는 못한다.
+- **바꾸기.** 종류 폴더는 부모가 맨 위나 공간일 때 **공간으로 바꾸기**(`PATCH /folders/{id} {kind:"workspace"}`, CLI
+  `folder convert /teamA`) — 담긴 것·grant·할당량은 그대로다. 되돌리기(`folder convert workspace:/team-a --to vm`)는 담긴 것이
+  그 종류뿐이고 하위에 공간이 없을 때만이다(아니면 **409** `folder_not_empty`).
+- **할당량.** VM 차원과 네트워크 차원(vCPU·메모리·디스크·VM 수·전용 vCPU·백업·네트워크·라우터·유동 IP·부하 분산기)을 함께 둔다.
+  웹은 한 대화상자다.
+- **권한.** 평가는 그대로 합집합이다. 공간에 건 grant는 그 안의 모든 종류에 닿는다 — "VM만 주려던" grant가 네트워크·풀에도 닿으니
+  권한 주기 미리 보기의 종류별 수를 본다. 보안 그룹은 공간에 들지 않는다(루트 종류 — 공간 운영자는 읽기만).
+- **추천 역할.** 내장 역할 셋만으로는 공간에 맞지 않아(operator에는 폴더 정리·위임이 없고 admin은 클러스터 전체) 웹이 사용자 정의
+  역할 둘을 만들어 준다(`POST /access-roles`, 이름이 있으면 건너뜀). **공간 운영자** `space-operator`: `system.read`·`alert.read`·
+  `vm.create`·`vm.delete`·`vm.config`·`vm.power`·`vm.console`·`vm.snapshot`·`vm.clone`·`vm.migrate`·`backup.create`·
+  `backup.restore`·`storage.allocate`·`network.assign`. **공간 관리자** `space-admin`: 운영자 + `inventory.folder`·
+  `inventory.move`·`permission.modify`·`network.config`·`backup.delete`(할당량 `inventory.quota`는 없다 — 자기 상한을 올리지
+  못하게).
 
 ## 권한
 
@@ -170,6 +220,7 @@ orbivisorctl grant list --on /teamA            # --user, --group으로도 거른
 orbivisorctl grant remove <grant id>
 orbivisorctl perm mine                         # 내 권한: 루트, 폴더마다, 객체마다
 orbivisorctl perm check vm/web-1 --user alice  # 권한과 근거 grant(perm effective의 별칭)
+orbivisorctl perm check /teamA --user alice --sources --contents  # 권한마다 근거(grant·전역 역할), 폴더 안 자원 기준
 orbivisorctl perm who /teamA                   # 이 대상에 닿는 grant와 전역 역할 사용자
 ```
 
@@ -345,17 +396,26 @@ orbivisorctl user list                         # 2FA 열
 
 ## 웹 화면
 
-- **폴더 보기.** 가상 머신 › 가상 머신, 인프라 › 스토리지 › 스토리지 풀, 인프라 › 네트워크 › 네트워크 목록 오른쪽 위의 아이콘 토글 `목록 | 폴더`(`/vm-folders`·
-  `/storage-folders`·`/network-folders`). 왼쪽은 트리(화살표 키로 움직이고 펼친다), 오른쪽은 그 폴더의 표와 **하위 포함** 칩이다.
-  폴더 보기 위의 "새 폴더"로 만들고, 이름 바꾸기·지우기·할당량은 폴더 상세 머리의 ⋯ 메뉴에 있다. VM 목록 보기에는 폴더 열과 폴더 거름(하위 포함)이 있고, 템플릿은
-  VM 폴더 보기와 목록 거름에 함께 보인다.
-- **폴더 상세**(`/vm-folders/:id` 등): 머리와 요약 카드(VM 수, 사용량/상한 막대 넷, "부모가 묶음"), 탭 `내용 | 할당량 | 권한`.
-- **옮기기.** 표의 행(여럿 고르면 묶음)을 트리 노드로 **끌어 놓으면** 바로 옮기고 결과를 알림 하나로 묶는다. 놓기 전에 대상
-  폴더가 강조되고 놓을 수 없으면 이유가 보인다. 키보드·휴대폰은 일괄 막대의 **"폴더로 옮기기…"**가 확인 창(대상, 가능·불가 수와
-  이유)을 연다.
-- **권한 탭과 방패 단추.** VM 상세와 폴더 상세에 "권한" 탭이 있다. 네트워크·풀은 상세 화면이 없어 행의 **방패 단추**가 오른쪽
-  서랍으로 같은 내용을 연다. 누구나 "여기서 내 권한"을 보고, `permission.modify`가 있으면 접근할 수 있는 사람(grant와 근거)과
-  권한 더하기·빼기가 보인다. 사용자 목록을 읽지 못하는 위임자는 이미 접근하는 주체에서 고르거나 id를 넣는다.
+- **폴더 화면**(개요 › 폴더, `/inventory?folder=&kind=&deep=1&tab=`). 사이드바 숫자는 볼 수 있는 폴더 수다. 가상 머신·스토리지
+  풀·네트워크 목록 오른쪽 위의 `목록 | 폴더` 토글은 이 화면을 그 종류로 걸러 연다. 옛 주소 `/vm-folders`·`/network-folders`·
+  `/storage-folders`와 상세 `/…-folders/:id?tab=`은 이리로 넘어온다. ⌘K로 폴더 이름·"공간"·"VM 폴더"로도 찾는다.
+- **왼쪽 트리.** 맨 위 "클러스터 (루트)", 그 아래 묶음 넷(공간 · VM·템플릿 · 네트워크 · 스토리지 풀 — 묶음을 고르면 그 트리의
+  맨 위). 줄마다 하위 포함 자원 수, 권한이 직접 걸린 폴더는 작은 방패. 거르기 칩(`모두 | 공간 | VM | 네트워크 | 스토리지` — VM을
+  고르면 VM이 없는 공간은 흐림)과 찾기(`/` — 맞는 폴더와 조상만, 자원 이름이면 아래 "자원:" 줄을 눌러 그 폴더를 열고 줄을 강조).
+  화살표·Home·End·Enter로 움직이고, 줄이 많으면 보이는 줄만 그린다(폴더 1만 개). 1024 아래는 옆 칸이 내용 아래로, 768 아래는
+  트리가 **폴더 고르기** 서랍이다.
+- **가운데 내용.** 이동 경로·이름·종류 배지, **자원 추가**(폴더의 `inventory.move`)·**새 폴더**(공간 안에서는 종류를 고른다)·⋯
+  (여기에 VM·네트워크·풀 만들기, 이름 바꾸기, 폴더 옮기기, 공간으로 바꾸기/한 종류 폴더로 되돌리기, 할당량, 지우기). 요약 줄
+  (종류별 수·하위 폴더), 종류 칩·**하위 포함**·찾기, 표는 하위 폴더가 먼저이고 서버가 100줄씩 준다(끝에 닿으면 다음). VM 이름은
+  상세로, 다른 자원은 권한 서랍으로 간다. VM 만들기에서 고른 폴더가 공간 안이면 그 공간의 네트워크·풀이 목록 앞에 온다.
+- **옮기기.** 표의 행(여럿 고르면 묶음)을 트리에 **끌어 놓거나** 일괄 막대의 **"폴더로 옮기기…"** — 둘 다 이동 확인(대상, 할당량
+  전·후, 권한을 잃는 사람, 옮길 수 없는 까닭)을 거친다. 권한이 바뀌는 일이라 "다시 묻지 않기"는 없다. 할당량을 넘으면 옮기지 않는다.
+- **옆 칸 탭** `요약 | 권한 | 할당량 | 기록`. 처음 열면 권한을 줄 수 있을 때 권한, 아니면 요약이다. 할당량은 사용/상한 막대와
+  "부모가 묶음", 바꾸기는 부모의 `inventory.quota`. **기록**(admin)은 이 폴더와 하위에 관한 최근 30일 감사 줄이다.
+- **권한 탭**(폴더 옆 칸·VM 상세·네트워크·풀 행의 방패 서랍이 같다). 맨 위 **사용자로 확인…**, 그 아래 **여기서 준 권한**(카드 —
+  "이 폴더와 하위 · VM n…에 닿음"/"이 폴더 자체만", ⋯ 역할 바꾸기·빼기), **물려받은 권한**(점선 — 출처 폴더 링크, 빼기는 출처에서),
+  **전역 역할 n명**(접힘, admin). `permission.modify`가 없으면 내 권한만 사람 말로 보인다. 위임자도 이름으로 사용자·그룹을 찾는다
+  (UUID를 넣지 않는다). 이미 있는 grant의 주체 이름은 사용자 목록을 읽지 못하는 위임자에게 id 끝으로 보인다.
 - **설정 탭.** 권한(`/settings/permissions`, 모든 grant 표, 대상으로 루트·모든 폴더를 고르는 더하기)·역할(`/settings/roles`,
   권한 체크 표)·보안(`/settings/security`, 2단계 인증 정책)은 admin, 그룹(`/settings/groups`)은 그룹을 읽을 수 있는 사용자(=
   `cluster.admin`)에게 보인다. **2단계 인증**(`/settings/account`)은 모두에게 보이는 내 계정 화면이다(인증 앱 QR, 패스키, 복구
@@ -376,11 +436,17 @@ orbivisorctl user list                         # 2FA 열
 | `GET`·`POST /folders`(`?kind=vm\|network\|storage`), `GET`·`PATCH`·`DELETE /folders/{id}` | 폴더. `PATCH {name?, parent?(null = 맨 위), quota?(null = 지움)}`, `If-Match` |
 | `POST /folders/{id\|root}/members {items:[{kind, key}]}` | 옮기기(항목마다 `ok`·`error`) |
 | `GET /folders/{id}/usage` | 하위 트리 사용량·상한·묶는 폴더 |
+| `GET /folders/counts` | 볼 수 있는 폴더(와 `root-<kind>`)마다 바로 든 것·하위까지 든 것의 종류별 수(0인 칸은 빠짐, 5초 캐시) |
+| `GET /folders/{id\|root-vm\|root-network\|root-storage\|root-workspace}/contents?kinds=&deep=&q=&limit=&after=` | 하위 폴더와 자원(종류 섞어 이름순, 서버 페이지) |
+| `GET /inventory/search?q=&kinds=&movable_to=&limit=` | 자원 찾기, `movable_to`면 줄마다 `movable`(`true` 또는 `already_here`·`wrong_kind`·`forbidden`) |
+| `POST /folders/{id}/members?dry_run=true` | 옮기기 미리 보기(쓰지 않음): 항목마다 결과, `quota{before, after, limits}`, `access[{loses, hidden}]` |
+| `GET /principals?q=` | 권한을 줄 사용자·그룹 찾기(어딘가 `permission.modify`, 2자 이상, 20개, 감사에 남음) |
 | `GET`·`POST /access-roles`, `GET`·`PUT`·`DELETE /access-roles/{key}` | 역할(내장은 읽기만) |
 | `GET`·`POST /groups`, `GET`·`PUT`·`DELETE /groups/{key}` | 그룹(`cluster.admin`) |
+| `POST /grants?dry_run=true` | 위임 검사만(통과 200 / 같은 403), 쓰지 않음 |
 | `GET /grants`(`?target=root\|folder/ID\|vm/ID…&principal=user/ID\|group/ID`), `POST /grants`, `GET`·`DELETE /grants/{id}` | grant |
 | `GET /permissions/mine` | 내 권한 `{all, root, root_contents, folders, contents, objects}`(웹이 쓴다) |
-| `GET /permissions/effective?user=&object=` | 권한과 근거 grant |
+| `GET /permissions/effective?user=&object=&scope=self\|contents` | 권한과 근거 grant, 권한마다 근거 `sources`(grant id·전역 역할) |
 | `GET /permissions/who?object=` | 대상에 닿는 grant와 사용자(`permission.modify`) |
 | `POST /tokens {name, scope?: {privileges, targets}}` | 범위 토큰 |
 | `GET /auth/2fa`, `POST /auth/2fa/totp` → `/totp/confirm {code}`, `DELETE /auth/2fa/totp {code\|password}` | TOTP |
@@ -391,12 +457,14 @@ orbivisorctl user list                         # 2FA 열
 `/watch`의 종류에 `folder`·`access-role`·`grant`·`group`이 더해졌다. 오류: 404, 403 `forbidden`, 400 `folder_required`, 409
 `quota_exceeded`·`folder_not_empty`·`folder_cycle`·`folder_too_deep`·`name_taken`·`role_in_use`·`group_in_use`·`cluster_upgrading`,
 401 `second_factor_required`·`invalid_second_factor`, 403 `enrollment_required`. 감사 설명 예: `folder create /teamA/prod`,
-`folder move vm web -> /teamA`, `grant add group:team-a operator on /teamA`, `role create team-admin`.
+`folder move vm web -> /teamA`, `grant add group:team-a operator on /teamA`, `role create team-admin`, `folder create workspace
+/team-a`, `folder convert /team-a -> workspace`. 감사 읽기 `GET /audit?folder=<id>&deep=true`는 그 폴더(와 하위)에 관한 줄만이다.
 
 ## 버전이 섞인 클러스터
 
 새 기능은 두 노드 기능으로 가린다. **`folders`**는 폴더·grant·역할·그룹, 리소스의 `folder` 칸, 전역 역할 `none`, 외부 그룹 저장,
-토큰 범위, 할당량이고, **`two-factor`**는 2단계 인증 요소·대기 세션·정책이다. 모든 노드가 그 기능을 알릴 때만 쓰기를 받고, 아니면
+토큰 범위, 할당량이고, **`folder-workspaces`**(계획 83)는 공간 만들기와 종류 바꾸기(공간이 생긴 뒤 앞 판으로 되돌리기는
+지원하지 않는다), **`two-factor`**는 2단계 인증 요소·대기 세션·정책이다. 모든 노드가 그 기능을 알릴 때만 쓰기를 받고, 아니면
 **409** `cluster_upgrading`이다. 옛 노드는 grant를 모르므로 하나라도 있으면 권한을 잘못 볼 수 있어서다. 새 것이 하나도 없는 동안
 새 노드의 판단은 옛 노드와 같다. 역할 `none`으로 매핑하는 영역도 `folders` 뒤다. 2단계 인증은 **닫힌 실패**다: 어느 노드가
 `two-factor`를 아직 알리지 않았어도(합류 중인 노드 등) 요소가 있는 사용자는 둘째 단계를 거치고, 그 대기 세션은 로그인한 노드의
@@ -417,10 +485,11 @@ orbivisorctl user list                         # 2FA 열
 - `/watch`는 목록을 읽은 뒤 구독하기 전(밀리초) 사이에 옮겨진 객체를 놓칠 수 있다(웹은 다시 연결할 때 목록을 다시 읽는다).
 - 웹에 토큰 범위 화면이 없다(CLI `token create --scope`나 API로 만든다). 복제·복원·가져오기의 폴더 고르기도 CLI·웹에 없고 API
   `folder`로만 한다.
-- 웹 트리는 가상 스크롤이 없다(펼친 노드만 그린다 — 폴더 수백 개까지). 템플릿 탭에는 트리가 없다.
+- 템플릿 탭에는 트리가 없다. 웹 트리에는 줄마다의 ⋯ 메뉴·우클릭 메뉴가 없다(폴더를 고른 뒤 가운데 머리의 ⋯를 쓴다). 할당량을
+  넘은 폴더의 주의 점도 아직 없다.
+- 위임자는 폴더의 기록 탭을 보지 못한다(감사 로그 읽기는 루트 `cluster.admin`). 추천 역할은 사용자 정의 역할이라 클러스터마다 만든다.
 - 볼륨·ISO·이미지·가져오기·백업 복원·템플릿 배포 단추는 그 권한이 **어디에든** 있으면 보이고, 그 객체에서 되는지는 서버가 정한다
   (주인 VM·풀을 화면에서 정확히 셈하기 어려워서).
-- 끌어 놓기는 확인 없이 바로 옮긴다("폴더로 옮기기…"는 확인 창을 거친다).
 - 패스키는 증명(attestation)·MDS를 보지 않고, CLI에서 쓸 수 없고, IP 주소로 연 웹에서 쓸 수 없다. SMS·이메일 코드, OIDC의 `amr`
   요구는 없다. 패스키만 있는 LDAP 사용자는 패스키를 빼거나 복구 코드를 다시 만들 때 복구 코드로 확인한다(다 쓰면 관리자 초기화).
 - TOTP 비밀은 Raft에 평문으로 있다(보호는 0700 데이터 디렉터리, 따로 둔 암호화 키가 없다). 정책을 켜기 전 토큰을 따로 표시하지

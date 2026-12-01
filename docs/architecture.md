@@ -852,7 +852,10 @@ SSE는 없다. WebSocket 둘이다.
 - 읽을 수 없는 객체는 404(있는지 숨김), 읽을 수는 있는데 권한이 없으면 403(`authz/mod.rs:355-370`).
 - 기본 역할 `Admin`, `Operator`, `Viewer`, `None`(grant로만 권한)에 사용자 정의 역할(`AccessRole`)·그룹·grant가 더해진다
   (`crates/orbivisor-types/src/auth.rs:19-28`).
-- **폴더(계획 62).** VM·네트워크·풀에 트리가 따로 있고 권한은 위 폴더에서 아래로 내려간다. 거부 규칙은 없다.
+- **폴더(계획 62).** VM·네트워크·풀에 트리가 따로 있고 권한은 위 폴더에서 아래로 내려간다. 거부 규칙은 없다. **공간(계획 83)**
+  `FolderKind::Workspace`는 세 트리의 리소스를 함께 담는다(부모는 공간·루트, 종류 폴더의 부모는 같은 종류·공간, 기능 상수
+  `folder-workspaces`). 평가·색인·할당량 조상 걷기는 종류를 보지 않으므로 바뀌지 않았다. 웹 `/inventory`는 폴더 목록 watch와
+  `GET /folders/counts`·`/folders/{id}/contents`(서버 페이지)·`/inventory/search`만 읽고 VM 전체 목록을 받지 않는다.
 - **권한 색인.** 설계의 이름은 `AuthzIndex`지만 코드의 타입은 `Authz`다(`crates/orbivisor-api/src/authz/mod.rs:177-342`).
   Folder·Grant·AccessRole·Group·User 커밋이 세대를 올리고(watch를 `now_or_never`로 기다리지 않고 읽음), 세대마다
   `AuthzSnapshot` 하나를 만들고, 주체마다 `EffectiveIndex`를 1024개 LRU에 둔다. 색인은 `all`(전역 admin의 빠른 길),

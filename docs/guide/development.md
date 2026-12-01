@@ -466,6 +466,7 @@ pnpm -C web gen:api          # API를 바꾼 뒤 src/api/schema.d.ts를 다시 �
 pnpm -C web exec playwright install chromium
 pnpm -C web build && cargo test -p orbivisord --features web-it --test web   # E2E: 브라우저 → 업로드 → VM → 콘솔 → 정리, 폴더 사용자·2FA
 pnpm -C web build && cargo test -p orbivisord --features web-it --test web browser_shows_a_folder_user_only_their_folder   # 폴더 사용자만(QEMU 없이 돈다)
+pnpm -C web build && cargo test -p orbivisord --features web-it --test web browser_groups_resources_in_a_workspace   # 계획 83: 공간 만들기·자원 추가·권한 주기·사용자로 확인(QEMU 없이)
 ```
 
 브라우저 E2E(`web/e2e/vm.spec.ts`, Playwright Chromium)는 2단 사이드바(`web/e2e/nav.ts`)로 화면을 옮기고, ⌘K 팔레트로 VM을 열고, VM 목록의
