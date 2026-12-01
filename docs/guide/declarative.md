@@ -63,10 +63,10 @@ VM만 `state`(`running`·`stopped`)다. 한 파일에 여러 문서(`---`)를 �
 | `Volume` | `70-volumes.yaml` | 풀·형식 바꾸기와 줄이기는 막힘, 늘리기는 크기 늘리기 길 |
 | `Vm` | `80-vms.yaml` | `state`, 내보내기에 `node`(스케줄러 몫)가 없다, 서버가 만든 MAC은 내보낸다 |
 | `FloatingIp`·`LoadBalancer`·`PlacementRule` | `90`·`100`·`110` | 부하 분산기 `monitors`는 매니페스트 밖 |
-| `HaCheck` | `120-ha-checks.yaml` | 클러스터가 만든 `auto-` 검사는 다루지 않는다 |
+| `HaCheck` | `120-ha-checks.yaml` | 클러스터가 만든 `auto-` 검사는 다루지 않는다. 다중 조건(`when`·`observe` — 계획 82)도 그대로 싣고, `when`의 `pool` 잎 이름은 의존 차례에 든다 |
 | `BackupStore`·`Remote`·`BackupJob` | `130`·`140`·`150` | 백업 저장소는 만들 때 `encryption.key`를 쓰고 init Task를 기다린다. 뒤에 바꿀 수 있는 것은 gc·verify·max_streams·`immutability`(`{days: 30}` — 백업 잠금 정책, 늘리기만, 줄이거나 빼면 막힘 `lock_policy_decrease`)·S3 자격·`ca_pem`뿐. 원격 `ca_pem`은 매니페스트 밖. 백업 작업 `vms`는 통째 |
 | `Realm`·`AccessRole`·`Group`·`Grant` | `160`~`190` | 그룹 멤버는 사용자 이름. grant 열쇠는 아래 |
-| `NotificationTarget`·`AlertRule` | `200`·`210` | |
+| `NotificationTarget`·`AlertRule` | `200`·`210` | `AlertRule`의 `condition`은 조건 트리(`all`·`any`·`not` — 계획 82)일 수 있다 |
 | `Settings` | `220-settings.yaml` | 하나뿐(`metadata.name: cluster`), 지우지 않는다(가지치기도 건너뜀). 구독 키·이미지 카탈로그는 매니페스트 밖 |
 | `AcmeAccount`·`AcmeDns`·`Certificate` | `230`~`250` | 계정 키는 서버가 만든다(매니페스트·diff에 없음), 계정은 `email`·`ca_bundle`만 바뀐다. 계정 만들기는 CA에 곧 등록한다 |
 | `NodeHardware` | `260-node-hardware.yaml` | 노드 하드웨어 감시 설정(계획 82): `metadata.name`은 노드 이름, spec은 `PUT /nodes/{key}/hardware-settings` 본문(`bmc`·`inband_ipmi`·`smart`·`ignore`). `bmc.password`는 비밀 칸 |
@@ -328,9 +328,10 @@ provider "orbivisor" {
   인증서일 때), `ca_fingerprint`(`ORBIVISOR_CA_FINGERPRINT` — `ca_pem` 없이 서버의 CA를 받아 이 지문일 때만 믿는다 — 그때 CA는 인증서 하나여야 한다), `timeout`(적용·지우기
   하나의 Task를 기다리는 한도, Go 기간, 기본 `20m`), `force_conflicts`(적용 묶음이 관리하는 객체를 넘겨받음 — 아니면
   `managed_elsewhere` 오류). 머리 `Orbivisor-Client: terraform/{판}`이라 설정 기록의 출처가 `terraform`이다.
-- **리소스 열일곱.** `orbivisor_folder`, `orbivisor_network`, `orbivisor_router`, `orbivisor_floating_ip`, `orbivisor_security_group`,
+- **리소스 열여덟.** `orbivisor_folder`, `orbivisor_network`, `orbivisor_router`, `orbivisor_floating_ip`, `orbivisor_security_group`,
   `orbivisor_load_balancer`, `orbivisor_volume`, `orbivisor_vm`(`state` 칸 포함), `orbivisor_placement_rule`, `orbivisor_ha_group`,
-  `orbivisor_backup_job`, `orbivisor_backup_store`, `orbivisor_grant`, `orbivisor_access_role`, `orbivisor_certificate`, `orbivisor_alert_rule`(조건 트리는 `condition`에 JSON 모양 그대로), `orbivisor_ha_check`.
+  `orbivisor_backup_job`, `orbivisor_backup_store`, `orbivisor_grant`, `orbivisor_access_role`, `orbivisor_certificate`, `orbivisor_alert_rule`(조건 트리는 `condition`에 JSON 모양 그대로), `orbivisor_ha_check`(다중 조건은 `when`·`observe`, 그때 `target`은 비움),
+  `orbivisor_node_hardware`(이름 = 노드, `bmc` Dynamic, 비밀번호는 write-only `bmc_password_wo`·`bmc_password_wo_version` — [하드웨어 감시](hardware.md#bmc-연결)).
 - **데이터 소스 여섯.** `orbivisor_nodes`(목록 하나), `orbivisor_storage_pool`, `orbivisor_image`(카탈로그 id + `arch`, 받은 볼륨),
   `orbivisor_template`(템플릿이 아니면 오류), `orbivisor_network`, `orbivisor_folder`(경로 + 트리 → id·열쇠·할당량).
 - **백업 잠금 정책(계획 78).** `orbivisor_backup_store`의 `immutability = { days = 30 }`은 늘리기만 된다 — 줄이거나 빼면 `terraform plan`이
@@ -417,5 +418,5 @@ resource "orbivisor_vm" "web01" {
 - `apply_set_drift`·인증서 경보 조건은 CLI 경보 규칙 명령과 웹 폼에 아직 없다(API·매니페스트로).
 - 웹에는 YAML 편집기(붙여 넣어 적용)와 목록에서 여럿 골라 내보내기가 없다(선언 묶음 상세의 "YAML로 내보내기"가 묶음 전체를 낸다).
 - 수백 노드에서 기록 읽기·스냅샷 크기의 부하는 재지 않았다. 관찰 노드 끝까지(orbivisord 여러 노드)의 기록 읽기는 RPC 시험만 있다.
-- Terraform 공급자는 레지스트리에 없다(`dev_overrides`). 리소스 열일곱 밖의 종류(realm·원격·알림 대상·설정·ACME 계정·DNS 공급자 등)는
+- Terraform 공급자는 레지스트리에 없다(`dev_overrides`). 리소스 열여덟 밖의 종류(realm·원격·알림 대상·설정·ACME 계정·DNS 공급자 등)는
   공급자에 없다 — `orbivisorctl apply`로 다룬다.

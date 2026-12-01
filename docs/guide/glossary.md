@@ -65,3 +65,28 @@
 | 전환 | Cutover | 마지막 동기화 후 이쪽에서 켜기 |
 | 되돌리기 | Roll back | 전환 뒤 원본으로 돌아가기 |
 | 내보내기 | Export | 이 클러스터의 VM을 OVA·OVF·VMDK로 |
+
+## 규칙과 하드웨어
+
+계획 82. 경보 규칙·HA 검사 편집기와 하드웨어 탭의 낱말.
+
+| 한국어 | English | 뜻·쓰는 곳 |
+|---|---|---|
+| 조건 | Condition | 카드 하나 — 지표 비교나 상태 하나 |
+| 묶음 | Group | 조건을 "그리고"(모두 맞으면)나 "또는"(하나라도 맞으면)로 묶은 상자 |
+| 아님 | Not | 안의 조건이 맞지 않을 때 참. 빨간 칩 |
+| 지속 시간 | Duration (for) | 조건이 이만큼 이어서 참이어야 함("5분 동안") |
+| 지난 기간 | Within | 이벤트가 이 기간 안에 있었음("지난 10분 안에") |
+| 식 | Expression | CLI `--when`과 같은 한 줄 글(`node.cpu > 90 for 5m and …`) |
+| 문장으로 | In words | 규칙을 사람 말로 푼 미리 보기 |
+| 지금 평가 | Evaluate now | 저장하지 않고 지금 값으로 참·거짓·모름 보기 |
+| 모름 | Unknown | 값을 몰라 참도 거짓도 아님. 거짓으로 세지 않는다 |
+| 호스트 노드 | Host node | VM 규칙에서 그 VM이 도는 노드 |
+| 관찰 모드 | Observe mode | HA 검사가 대응하지 않고 "했을 일"만 기록 |
+| 했을 일 | Would have acted | 관찰 모드에서 대응했을 횟수(지난 7일) |
+| 직접 증거 | Direct evidence | 링크·핑·풀·클러스터 링크 실패나 전원 꺼짐 — 위험 대응에 필요 |
+| 부품 | Part (component) | 하드웨어 탭의 PSU·팬·온도 센서·DIMM·디스크 하나 |
+| 정상 / 주의 / 위험 | OK / Warning / Critical | 부품 건강 단계 |
+| 이중화 상실 | Redundancy lost | PSU가 하나만 남음 |
+| 읽는 곳 | Sources | hwmon·EDAC·SMART·mdraid·IPMI·BMC Redfish |
+| 무시함 | Ignored | 무시 목록의 부품(정상으로 셈, 경보 없음) |

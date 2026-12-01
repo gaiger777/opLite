@@ -1428,6 +1428,7 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `dr_run_failed`(API) | DR 실행(시험·장애 조치·뒷정리)이 `failed`·`partial`로 끝남, 또는 도는 실행이 30분 넘게 나아가지 않음("stalled", 이벤트) | **리더** | 복구 계획 |
 | `dr_source_returned`(API) | 재해 장애 조치 뒤 운영 클러스터가 다시 닿는데 되살린 VM이 운영 쪽에서 아직 멈추지 않음(두 벌 위험 — [fence-source](backup.md#재해-뒤-prod가-돌아올-때두-벌-막기)) | **리더** | 복구 계획 |
 | `node_joined`(API) | 노드가 클러스터에 합류함(계획 79 — 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게). 합류를 받은 API가 노드 라벨 `orbivisor.io/joined-at`과 감사 줄을 남기고, 합류 뒤 1시간 참이라 한 번 울리고 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한 노드는 울리지 않음). **실수 합류**(모르는 사이 토큰을 쓴 합류)를 알리는 장치다 — 악의 있는 합류자는 멤버가 된 뒤 리더가 보기(5초) 전에 자기 노드 라벨이나 규칙을 지울 수 있다. 그런 경우는 감사 기록(`node join …`)으로 본다. 노드를 PUT으로 고칠 때 라벨을 비워 보내도 경보가 조용히 풀린다 | **리더** | 노드 |
+| `hw_*`·`node_power_off`(`--when`·웹·API) | 노드 하드웨어(계획 82): PSU 이중화 상실·PSU·팬 고장·온도·디스크 고장 징후·메모리 오류·RAID 저하·BMC 닿지 않음·그 밖 센서·하드웨어 이벤트, 오프라인 노드의 BMC 전원 꺼짐 — [하드웨어 경보](hardware.md#하드웨어-경보) | **리더**(하나짜리는 부품마다), 여러 조건 안에서는 노드도 | 노드(의 부품) |
 
 - **칸.** `--for`(조건이 이만큼 이어지면 알림, `0`~`24h`, 기본 0), `--severity info|warning|critical`(기본 warning), `--target`
   (알림 대상 이름 0~16개 — 없으면 **화면에만 울리는 규칙**, 아래), `--repeat`(계속 firing이면 이 간격으로 다시, 기본 `4h`, `0`이면 다시 보내지 않음,
@@ -1441,10 +1442,99 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 - **유지보수.** 유지보수 노드(`node maintenance NODE on`·`node drain`)의 노드 지표 규칙과 `node-offline`은 평가하지 않고, 들어갈 때 그 노드의
   활성 노드 경보는 알림 없이 풀린다. 그 노드에서 도는 VM의 규칙은 그대로 본다. 기록은 유지보수 중에도 계속한다.
 
+### 여러 조건 규칙(조건 트리)
+
+조건을 **그리고(`all`)·또는(`any`)·아님(`not`)**으로 묶는다(계획 82). "CPU가 5분 동안 90 %를 넘고, 그리고 메모리가 95 %를 넘거나 PSU 이중화가
+깨지면" 같은 규칙 하나다. 단일 조건 규칙은 그대로다 — JSON·평가·경보 키·알림 문구가 한 글자도 바뀌지 않는다.
+
+```bash
+# 셸에서는 짧은 식(--when). 맨 위의 for는 규칙의 지속 시간이다(--for와 둘 다 주면 오류)
+orbivisorctl alert rule create node-overload --when 'node.cpu > 90 for 5m and (node.mem_percent > 95 or hw.psu_redundancy_lost)' \
+  --severity warning --target ops-mail
+# VM 규칙에서 그 VM이 도는 노드(host.)를 함께 본다
+orbivisorctl alert rule create vm-starved --when 'vm.cpu > 95 for 5m and host.cpu > 85' --target ops-slack
+# 이벤트는 "지난 N 안에 일어났음"(within)으로 상태가 된다
+orbivisorctl alert rule create start-trouble --when 'vm_failed or task_failed(ops=[vm-start]) within 10m' --target ops-slack
+orbivisorctl alert rule create -f rule.yaml          # spec 통째(YAML·JSON, 매니페스트처럼 spec: 아래여도 됨). 다른 인자는 그 위에 덮는다
+orbivisorctl alert rule preview --when 'node.cpu > 90 and node.mem_percent > 80'   # 저장하지 않고 지금 평가
+# SUBJECT     RESULT  MATCHED
+# node/svc01  true    cpu 93.4 > 90; mem_percent 84 > 80
+# node/svc02  false   -
+# note: durations (for ...) are not checked: this shows whether the conditions hold right now
+orbivisorctl alert rule preview cpu-hot              # 저장된 규칙을 지금 평가(--node·--vm으로 좁힘)
+orbivisorctl alert rule list                         # CONDITION 열은 식 한 줄
+```
+
+- **식 언어.** `and`·`or`·`not`·괄호, 지표 잎은 `node.cpu > 90`·`vm.mem_rss > 4096`·`pool.usage > 85`·`host.cpu > 80`(VM 규칙의 호스트), 그 밖은
+  조건 이름과 칸(`node_offline`, `node_link_down(ports="eno*", role=any)`, `task_failed(ops=[vm-start, vm-migrate])`, `certificate_expiring(days=14)`,
+  하드웨어는 `hw.` 꼴 — `hw.disk_failing(level=warning, wear_percent=90)`). 잎·괄호 뒤에 `for 5m`, 이벤트 잎 뒤에 `within 10m`. 지속 시간은
+  `90s`·`5m`·`2h`·`1d`·`1h30m`. 잘못된 식은 글자 위치와 함께 거절한다("at column 12: …"). `alert rule list`·API `expression`·웹 "식" 보기가 같은
+  글을 낸다(Rust와 웹이 같은 시험 표 `crates/orbivisor-types/tests/fixtures/rule-expr.json`을 쓴다). 기존 조건 플래그(`--node-metric cpu --gt 90` …)는
+  잎 하나를 만들고 `--when`과 함께 쓰지 못한다.
+- **JSON 모양.** `condition`이 트리다: `{"kind":"all","of":[{"kind":"node_metric","metric":"cpu","op":"gt","value":90,"for_secs":300},
+  {"kind":"any","of":[…]}]}`. 항마다 덧붙임 칸 `for_secs`(0~86400 — 상태 잎과 묶음), `on`(`self` 기본 | `host` — VM 규칙의 노드 잎만),
+  `within_secs`(이벤트 잎, 1~3600, 기본 300). `not`은 `{"kind":"not","of":[항 하나]}`. 규칙의 `for_secs`는 맨 위 항의 것과 같은 뜻이라 둘 다 주면
+  **400**. 선언형 `AlertRule`, Terraform `orbivisor_alert_rule`(`condition`에 JSON 모양 그대로)도 같은 트리를 싣는다.
+- **한도.** 잎 16개, 깊이 4(`not`도 한 단), 묶음 하나에 항 2~16개(`not`은 1개), `not` 아래 `not` 금지, 같은 종류 묶음 겹침(`all` 안의 `all`)은
+  "펴서 쓰세요"(웹 편집기는 알아서 편다), JSON 16 KiB. 오류에는 경로가 붙는다(`condition.of[1].of[0]: value must be finite`) — 웹은 그 블록에 단다.
+- **대상 하나.** 경보는 대상(노드·VM·풀 …)마다 하나이므로 트리의 잎은 모두 **같은 대상**을 본다. 다른 대상과는 `on: host`(VM이 도는 노드)로만
+  잇는다. 이벤트 잎(`task_failed`·`ha_recovery`)은 그 일이 일어난 노드·VM으로 읽는다. "노드 두 대 이상이 …" 같은 대상 사이 셈은 없다.
+- **평가 자리 하나.** 잎마다 평가 자리가 있다: **노드**(지표·로컬 풀·`vm_failed`·`certificate_expiring`·이벤트 `task_failed`·`ha_recovery`), **리더**
+  (`node_offline`·`node_joined`·`node_power_off`·백업·SDN·DR·인증서 갱신·적용 묶음), **둘 다**(`node_link_down`·`bond_degraded`·`hw_*` — 노드 레코드
+  하나로 정하는 순수 판정). 노드 잎과 리더 잎을 섞으면 **400** "… is evaluated on each node and … on the leader; split them into two rules". 리더 이벤트
+  (`backup_job_failed`·`dr_run_failed`·`sdn_gateway_failover`)와 `ha_check_observed`는 트리에 넣지 못한다(400).
+- **긍정 잎 하나 이상.** `not`만으로 참이 되는 트리(`not node_offline`)는 모든 노드에서 늘 울리므로 **400** "at least one condition must be a positive
+  'if ...' condition".
+- **참·거짓·모름(3값).** 값을 모르는 잎(지표가 빠진 회차, 오프라인 노드의 하드웨어 요약)은 거짓이 아니라 **모름**이다: 그리고(참, 모름) = 모름,
+  또는(참, 모름) = 참, 아님(모름) = 모름. 맨 위가 모름이면 단계를 바꾸지 않는다(지금의 "값을 읽지 못한 점"과 같음) — 지표 한 번 빠짐으로 풀리거나
+  `not` 아래에서 거짓 경보가 나지 않는다.
+- **잎 지속 시간.** `for 5m`은 그 잎(묶음)이 이어서 참인 시간을 잰다. 거짓이면 다시 0부터, 모름이면 멈춘 채 둔다. 잎 타이머는 **메모리에만** 있어
+  orbivisord를 다시 시작하거나 리더가 바뀌면 처음부터 다시 잰다 — 늦게 울릴 뿐 두 번 울리지 않는다(규칙 단계 pending·firing은 지금처럼 장부·Raft에
+  남는다).
+- **포트·부품.** 하나짜리 링크·하드웨어 규칙은 포트·부품마다 경보지만, 트리 안에서는 노드 하나로 접혀 "맞는 포트·부품이 하나라도 있으면 참"이고
+  그 이름이 `Matched:`에 간다.
+- **알림 문구.** 트리 규칙의 본문은 규칙 줄 바로 뒤에 `Condition:`(식 한 줄)과 `Matched:`(참인 잎과 값·문턱, 8개·한 줄 120바이트까지) 줄을
+  더한다. webhook JSON(`json` 형식)은 `"matched": [{"path": "condition.of[0]", "text": "cpu 93.4 > 90 (for 6m 10s)", "value": 93.4}, …]`, Slack·Teams·ntfy·Gotify는 본문 글에 같은 줄이다. 단일 조건
+  규칙의 본문은 바이트까지 그대로다. 웹 경보 목록은 행 아래에 맞은 조건을 보이고, API `GET /alerts`의 경보에 `matched`가 있다(`orbivisorctl -o json alert list`).
+
+```
+Rule: node-overload (all)
+Condition: node.cpu > 90 for 5m and (node.mem_percent > 95 or hw.psu_redundancy_lost)
+Matched: cpu 93.4 > 90 (for 6m 10s); PSU redundancy lost (1 of 2 PSUs ok): PSU2: no input power
+Severity: warning
+```
+
+- **지금 평가(`POST /api/v1/alert-rules/-preview`).** 몸 `{"spec": …}`(저장하지 않음, `alert.read` — 대상을 좁히려면 spec의 `nodes`·`vms`) → `{evaluator, subjects:
+  [{subject, truth, matched, tree}], truncated, notes, unreachable, unsupported}`. `tree`는 트리와 같은 모양에 잎마다 참·거짓·모름·값·문턱이다.
+  노드 자리 규칙은 받은 API가 온라인 노드마다 노드 사이 RPC로 묻고(3초 — 답 없으면 `unreachable`, 옛 노드는 `unsupported`) 노드가 최신
+  표본·자기 레코드로 평가한다. 리더 자리 규칙은 **받은 API가 자기 Raft 사본으로** 그 자리에서 평가한다 — SDN 관찰처럼 리더 메모리에만 있는 값은
+  받은 노드가 리더가 아니면 모름이고 `notes`에 적는다. **지속 시간은 따지지 않는다**("지금 참인가"만 — `notes`에 "durations (for ...) are not checked",
+  이미 저장된 같은 규칙이면 "지금 참인 채 3분 10초"). 대상 200개까지(`truncated`), 사용자마다 5초에 한 번(**429** `preview_rate_limited`,
+  `Retry-After`). `GET /alert-rules`의 각 규칙에는 응답에만 `status.evaluator`(노드·리더)와 `status.expression`(식)이 붙는다.
+- **버전.** 트리·`matched`·`-preview`는 모든 노드가 기능 `rule-builder`를 알아야 쓴다(아니면 **409** `cluster_upgrading`). 웹은 그 전에 "조건
+  더하기"를 막고 옛 노드를 알린다.
+
+#### 되돌리기 전에 지울 것
+
+데이터 형식 번호는 그대로 1이다(새 자료는 기능 `rule-builder`·`hardware-health`로 막혀 섞인 판에서는 쓰이지 않음 — 계획 79·81과 같은 판단).
+그래서 **업그레이드하는 동안**(아직 옛 노드가 있음)은 언제든 노드를 앞 판으로 되돌려도 된다. 업그레이드를 마친 뒤 노드를 앞 판으로 내려 깔면
+그 노드는 새 자료를 풀지 못하므로, 되돌리기 **전에** 지운다:
+
+- 트리 규칙(`all`·`any`·`not` — `orbivisorctl alert rule list`의 CONDITION 열에 `and`·`or`·`not`이 있는 것)과 하드웨어 조건 규칙(`hw.`·`node_power_off`·
+  `node.temp_max`·`node.net_errors`·`speed_drop=true`), 기본 하드웨어 규칙 넷(`default-hw-*`),
+- 다중 조건 HA 검사(`when`·`observe`·역할 `node` — `orbivisorctl ha-check list`의 대상 열이 `when:…`인 것, [다중 조건 검사](ha.md#다중-조건-검사)),
+- 노드 하드웨어 설정(`orbivisorctl node hardware set NODE --no-bmc`가 아니라 `DELETE /api/v1/nodes/{key}/hardware-settings` — 리소스 `NodeHardware`
+  자체를 지운다).
+
+다만 리더가 모든 노드가 `rule-builder`를 알게 된 뒤 쓰는 기본 규칙 표지(`status.alerts.defaults` — 깐 기본 규칙의 이름 목록)는 지울 수 없어, 그
+뒤의 앞 판 노드는 설정을 풀지 못한다(계획 79 → 78과 같은 모양 — `GET /settings`가 500, [신뢰성](../reliability.md#알려진-한계)). 그러니 업그레이드를
+마친 클러스터는 앞 판으로 내리지 않는 것이 기본이다.
+
 ### 기본 안전 규칙
 
-새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 13개를 대상 없이(화면에만) 한 번 깐다(계획 79).
-클러스터를 만들 때, 그리고 업그레이드로 모든 노드가 기능 `alert-safety`를 알게 된 뒤 처음 한 번이다.
+새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 17개를 대상 없이(화면에만) 한 번 깐다(계획 79·82).
+클러스터를 만들 때, 그리고 업그레이드로 모든 노드가 기능 `alert-safety`를 알게 된 뒤 처음 한 번이다. 하드웨어 규칙 넷(아래 끝 넷)은 모든 노드가
+`hardware-health`도 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면 그 넷만 한 번 더한다.
 
 | 규칙 | 조건 | 심각도 | `--for` |
 |---|---|---|---|
@@ -1461,8 +1551,14 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `default-certificate-expiring` | `certificate_expiring`(14일) | warning | 0 |
 | `default-sdn-quorum-lost` | `sdn_quorum_lost` | critical | 0 |
 | `default-node-joined` | `node_joined`(다시 보내지 않고 풀림도 알리지 않음) | warning | 0 |
+| `default-hw-psu-redundancy-lost` | `hw_psu_redundancy_lost` | warning | 0 |
+| `default-hw-disk-failing` | `hw_disk_failing`(`level: warning`) | warning | 0 |
+| `default-hw-memory-errors` | `hw_memory_errors`(정정 불가만 — `corrected_per_hour: 0`) | critical | 0 |
+| `default-hw-raid-degraded` | `hw_raid_degraded` | warning | 0 |
 
-- **한 번만.** 깐 뒤 설정 표지 `status.alerts.defaults_installed`를 쓰고, 그 뒤로는 깔지 않는다 — **지운 기본 규칙은 다시 생기지 않는다**.
+- **한 번만.** 깐 뒤 설정 표지 `status.alerts`에 적고, 적힌 규칙은 다시 깔지 않는다 — **지운 기본 규칙은 다시 생기지 않는다**. 표지는 계획 82부터
+  깐 이름 목록(`defaults`)이라 뒤 판이 더한 기본 규칙만 한 번 더 깔린다(목록은 모든 노드가 `rule-builder`를 알 때 쓰고, 목록 없이
+  `defaults_installed`만 있으면 계획 79의 13개를 깐 것으로 읽는다).
   같은 이름의 규칙이 이미 있으면 그대로 둔다. 기본 규칙은 라벨 `orbivisor.io/default`로 알아보고, 보통 규칙처럼 바꾸고 끄고 지운다.
 - **대상 붙이기.** 화면에만 울리는 기본 규칙을 알림으로 보내려면 한 번에 붙인다:
 
@@ -1586,7 +1682,7 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
 
 - **경보**(개요 › 경보 화면 `/alerts`, 홈 경보 위젯이나 종 서랍의 "모든 경보 보기"): **활성** 탭(심각도·대상·단계
   울림/대기/해제 중·값과 문턱·시작 시각, 답하지 않은·옛 노드 안내), **규칙** 탭(누구나 읽음, admin만 만들기·고치기·지우기 —
-  조건 종류에 따라 칸이 바뀌는 폼, 조건 고르기에 SDN 묶음과 링크 조건(볼 포트 업링크·underlay만 | 모든 랜 포트, 포트 이름 글롭) — 노드 거르기는 대상이 노드인 SDN 조건에만, 게이트웨이 넘김은 지속 시간 없는 이벤트), **보낸 알림** 탭(지난 24시간·7일, 500개까지). 경보는 화면 알림으로 띄우지 않고 머리줄 종의 숫자와 서랍에 보인다([웹 화면 둘러보기](web-ui.md#알림-센터)).
+  조건 종류에 따라 칸이 바뀌는 폼, 조건 고르기에 SDN 묶음과 링크 조건(볼 포트 업링크·underlay만 | 모든 랜 포트, 포트 이름 글롭) — 노드 거르기는 대상이 노드인 SDN 조건에만, 게이트웨이 넘김은 지속 시간 없는 이벤트 — 여러 조건은 "조건 더하기"의 규칙 빌더, [웹 화면](web-ui.md#규칙-빌더ha-검사-편집기하드웨어-화면)), **보낸 알림** 탭(지난 24시간·7일, 500개까지). 경보는 화면 알림으로 띄우지 않고 머리줄 종의 숫자와 서랍에 보인다([웹 화면 둘러보기](web-ui.md#알림-센터)).
 - **알림 대상**(관리 › 알림 보낼 곳 `/settings/notifications`, admin — 규칙 탭의 링크로도 간다): SMTP·webhook 폼, 시험 보내기.
   저장된 비밀은 비워 두면 지키고 "지우기"로 지운다. 서버·포트·사용자·TLS나 URL·CA를 바꾸면서 비밀을 다시 넣지 않으면
   폼이 먼저 막는다.
@@ -1600,7 +1696,8 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
 - **오류.** **400** `invalid_request`(규칙·대상 검증, 없는 대상을 쓰는 규칙, 비밀을 다시 줘야 함, 이름 바꾸기, 모르는 칸,
   잘못된 `since`·`until`·`limit`), **403** `forbidden`, **404** `not_found`, **409** `cluster_upgrading`(`notifications`를
   모르는 노드), **409** `in_use`(규칙이 쓰는 대상 지우기 — 규칙 이름), **409** `busy`(대상이 계속 바뀜), **412**
-  `revision_mismatch`(`If-Match`가 낡음 — CLI `rule set`은 세 번까지 다시 읽어 한다).
+  `revision_mismatch`(`If-Match`가 낡음 — CLI `rule set`은 세 번까지 다시 읽어 한다), **429** `preview_rate_limited`(지금 평가는
+  사용자마다 5초에 한 번), **409** `cluster_upgrading`(트리는 `rule-builder`, 하드웨어 조건은 `hardware-health`를 모르는 노드).
 
 ### 한계
 
@@ -1610,6 +1707,9 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
 - 노드 경보 상태는 쓰기 직후·보내기 전에 orbivisord가 죽으면 그 알림 하나를 보내지 못할 수 있다(다시 보내지 않는 쪽을
   골랐다). 꺼진 노드의 노드 경보는 그 노드가 돌아와야 해제되고, 그동안은 `node-offline` 경보로만 보인다.
 - 업그레이드 중 옛 노드의 지표 경보는 없다(그 노드는 평가하지 않는다).
+- 여러 조건 규칙(계획 82): 대상 사이 셈("노드 두 대 이상이 …")·지난 기록으로 미리 돌려 보기(백테스트)·자유 산술 식·규칙 사이 참조는 없다. 노드 잎과
+  리더 잎은 한 규칙에 섞지 못한다(둘로 나눔). 잎 타이머는 메모리라 다시 시작·리더 교체 뒤 지속 시간을 처음부터 잰다. 지금 평가는 지속 시간을
+  따지지 않고, 리더 자리 규칙은 받은 API의 Raft 사본으로 셈한다(리더 메모리에만 있는 SDN 관찰은 리더가 아니면 모름).
 
 ## Prometheus
 

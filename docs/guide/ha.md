@@ -493,7 +493,7 @@ HA VM과 이 버전 전의 VM은 바이트까지 옛 모양이고, `--ha`/`--no-
 5초마다 검사해 결과를 리스 갱신에 실어 보내고, 리더가 `grace_secs`보다 오래 실패한 검사에 정한 대로 대응하는 것이다
 (VMware의 VM Component Protection·네트워크 격리 검사, Pacemaker `ethmonitor`와 같은 자리, Proxmox VE에는 없다). 검사 만들기·
 바꾸기와 리더의 경고 아닌 대응은 **모든 노드가 이 버전**이어야 한다(아니면 **409** `cluster_upgrading` — 노드가 알리는 기능
-`ha-checks`를 본다).
+`ha-checks`를 본다). 링크·핑·풀·하드웨어·전원 꺼짐을 그리고·또는·아님으로 묶는 검사는 아래 [다중 조건 검사](#다중-조건-검사)(계획 82)다.
 
 ```bash
 # 스토리지: NFS 풀 경로가 멈추면 그 풀에 디스크가 있는 HA VM을 다른 노드에서 다시 켬(역할 기본)
@@ -638,6 +638,111 @@ orbivisorctl task list                 # 리더의 대응 "ha-check", 본딩 알
 멈춤·iSCSI 경로 끊기는 자동 시험 없이 손으로 확인한다(Linux CI는 veth·dummy·본딩으로 링크 판정만 본다). 공유 디렉터리 풀의
 마운트가 사라지면 probe가 마운트 지점(루트 파일시스템)에 써서 통과하고, 읽기 전용 export는 probe 파일을 만들지 못해 늘 실패한다.
 `restart_elsewhere`로 끈 VM은 받을 노드가 사라지면 원래 노드가 회복해도 다른 노드를 기다린다(재시작 옮기기와 같다).
+
+### 다중 조건 검사
+
+검사 대상 하나 대신 **조건 트리(`when`)**를 준다(계획 82): "bond0 링크가 끊기고, 그리고 ceph-rbd 풀에 닿지 않으면", "PSU 이중화가 깨지고 그리고
+팬이 고장 나면 노드를 비움", "BMC가 전원 꺼짐이라고 답하면 기다리지 않고 복구" 같은 것이다. 잎이 참이면 "실패"다. 대상 하나짜리 검사는 그대로다
+(JSON도 바이트까지 같음).
+
+```bash
+# 노드 전체(역할 node): 랙 격리 — 전원이 꺼졌거나, 스토리지 본딩과 Ceph 풀이 함께 실패하면 전원 끄기. 처음에는 관찰 모드로
+orbivisorctl ha-check create rack-isolation --role node --on-fail fence --grace 30 --observe \
+  --when 'power_off or (link(bond0) and pool(ceph-rbd))'
+# 하드웨어가 위험하면 VM을 미리 옮김(옮기기는 하드웨어만으로도 된다)
+orbivisorctl ha-check create hw-evacuate --role node --on-fail migrate --grace 60 --when 'hw.psu_redundancy and hw.fan'
+orbivisorctl ha-check preview --role node --on-fail fence --when 'power_off or (link(bond0) and pool(ceph-rbd))'
+# NODE   TRUTH    OUTCOME  BRANCHES  CONDITIONS
+# svc01  false    nothing  -         power_off: no (the lease is alive); link(bond0): ok; pool(ceph-rbd): ok
+orbivisorctl ha-check list            # 대상 열은 when:식, 관찰 모드는 대응 뒤에 (observe)
+orbivisorctl task list                # 관찰 기록 "ha-check-observe"(했을 일)
+orbivisorctl ha-check set rack-isolation --act     # 관찰을 끝내고 대응한다(--observe로 다시 관찰)
+```
+
+**잎**(식 — JSON `kind`):
+
+| 잎 | 참(= 실패)일 때 | 누가 정하나 | 직접 증거 |
+|---|---|---|---|
+| `link(IFACE)` — `link` | 그 인터페이스의 링크 실패(위 판정과 같음) | 노드(5초) | 예 |
+| `ping(ADDR, …, need=N, via=IFACE)` — `ping` | 답한 주소가 `need`개보다 적음 | 노드 | 예 |
+| `pool(NAME)`, `pool(NAME, degraded)` — `pool` | 풀 경로 실패(`degraded`를 주면 경로 일부 끊김도) | 노드 | 예 |
+| `cluster_link(N)` — `cluster_link` | 자동 검사 `cluster-link-N` 실패 | 노드 | 예 |
+| `hw.PART`, `hw.PART(level=warning)` — `hardware` | 그 부품이 `level`(기본 critical) 이상. 부품: `psu_redundancy`·`psu`·`fan`·`temperature`·`disk`·`memory`·`raid` | 노드 레코드의 하드웨어 요약([하드웨어 감시](hardware.md)) | **아니오** |
+| `power_off` — `power_off` | 리스가 오래된 노드의 BMC가 전원 꺼짐이라고 답함(리더가 펜싱 설정으로 5초마다 읽음, 방법마다 15초 시한) | 리더 | 예 |
+
+- **모양.** `{"role":"node","on_fail":"fence","grace_secs":30,"observe":true,"when":{"kind":"any","of":[{"kind":"power_off"},{"kind":"all","of":[{"kind":"link",
+  "iface":"bond0"},{"kind":"pool","name":"ceph-rbd"}]}]}}`. `target`과 `when`은 하나만(둘 다·둘 다 없음 **400**), 잎 8개·깊이 3·묶음 2~8개(`not`은
+  1개)·`not` 아래 `not` 금지·같은 종류 묶음 겹침 금지·긍정 잎 하나 이상. 노드별 대상 덮기(`nodes`)는 `when`과 함께 쓰지 못한다(인터페이스 이름이 노드마다
+  다르면 검사를 나누거나 이름을 맞춘다). `pool` 잎은 역할 `storage`·`node`에서만, `observe`는 `when` 검사에만.
+- **역할 `node`.** 노드 전체가 위험할 때 — 영향받는 VM은 그 노드의 모든 HA VM이고 대응은 `warn`(기본)·`migrate`·`fence`(`restart_elsewhere`는
+  안 됨). 대상 하나짜리 검사에서도 쓴다.
+- **평가.** 노드가 `when`의 노드 잎(link·ping·pool·cluster_link)을 같은 회차에 재서 잎마다 결과(`parts`, 트리의 깊이 우선 차례)와 잰 spec
+  리비전을 리스 갱신에 실어 보낸다(검사 자체의 상태는 `unknown`). 리더가 `parts`·노드 레코드의 하드웨어·자기가 읽은 전원으로 트리를 참·거짓·모름으로
+  셈하고, 참이면 지금의 "실패"처럼 grace를 잰다. **모름**은 실패가 아니다: 리스가 오래된(갱신을 두 번 넘게 놓친) 노드의 노드 잎, `parts`가 없는 옛
+  노드의 보고, 다른 spec 리비전의 보고, 잎 수가 맞지 않는 보고는 모두 모름이고 대응도 대상 막기도 하지 않는다.
+
+**펜싱 안전 규칙.** 다중 조건이 넓게 참이 되어 멀쩡한 노드를 끄는 일(오탐 펜싱)을 막는다. 대응이 `fence`·`restart_elsewhere`(위험 대응)인 검사는:
+
+1. **모름은 실패가 아니다** — 맨 위가 모름이면 아무것도 하지 않는다.
+2. **가지마다 직접 증거.** 트리를 가지(`any`를 펼친 `all` 묶음들 — 64개까지)로 펼쳐 가지마다 긍정의 `link`·`ping`·`pool`·`cluster_link`·`power_off`가
+   하나 이상 있어야 한다. 하드웨어만·`not`만으로 된 가지는 **400**("the branch 'hardware(fan)' has no direct evidence …: hardware warnings or 'not' alone
+   never trigger fence, use on_fail migrate or warn"). 경고·옮기기에는 이 규칙이 없다.
+3. **과반이면 경고만** — 같은 검사를 보고한 노드의 과반에서 참이면 공유 장비 문제로 보고 경고만(모름을 낸 노드는 세지 않음).
+4. **grace 하한 30초**(모든 가지가 `power_off` 하나뿐이면 10초 — 꺼짐 확인이라). 짧으면 **400**("grace_secs 29 is too short for this check: use at least 30").
+5. **한 번에 노드 하나** — 다중 조건 검사의 위험 대응은 클러스터에서 10분에 노드 하나뿐이다. 그 사이 참이 된 다른 노드는 경고 한 번과 함께
+   기다린다("another node was handled by a multi-condition HA check in the last 10 minutes; waiting"). 새 리더도 기록 Task로 마지막 때를 이어 받는다.
+   리더 자신은 끄지 않는다(경고만).
+6. **관찰 모드 먼저**(아래).
+7. **버전** — 모든 노드가 기능 `rule-builder`를 알 때만 만들고(**409** `cluster_upgrading`) 대응한다(그 전에는 경고만).
+
+BMC가 꺼짐을 알린 노드(`power_off` 참)는 끄기 명령 없이 꺼짐 확인으로 바로 복구한다(빠른 HA가 BMC의 `Off`를 믿는 것과 같은 믿음).
+
+**관찰 모드 → 켜기.** `observe: true`면 grace를 넘긴 참에 대응 대신 기록 Task `ha-check-observe`(검사·노드·참이 된 가지·잎 값·했을 대응)만 쓴다
+(검사·노드마다 참이 이어지는 동안 한 번). 경보 조건 `ha_check_observed`(이벤트, 리더, 대상 노드 — 트리에는 못 넣음)로 알릴 수 있다. API 기본은
+`false`지만(선언형·스크립트가 바꾸지 않게) **웹은 위험 대응의 새 다중 조건 검사를 관찰 모드로 만든다.** 권하는 절차:
+
+1. 관찰 모드로 만든다(`--observe`, 웹 기본).
+2. 며칠 지켜본다 — 목록의 "했을 일" 열(지난 7일 기록 수, `GET /api/v1/ha-checks/-observed` → `{checks: [{check, count, last_at, last_node,
+   last_would, last_detail}]}`)과 작업 목록의 `ha-check-observe`를 본다. 0번이어야 정상이다. 기록이 있으면 그때 정말 끄는 것이 맞았는지
+   확인하고, 아니면 조건·grace를 고친다.
+3. 괜찮으면 켠다 — 웹 목록의 "관찰 끝내고 켜기"(확인 뒤 PUT) 또는 `ha-check set NAME --act`.
+
+**지금 평가(`POST /api/v1/ha-checks/-preview`).** 몸 `{"spec": …, "name"?}`(저장하지 않음, 클러스터 읽기 권한) → 노드마다 참·거짓·모름, 잎마다
+값 한 줄(`link(bond0): failing`, `power_off: no (the lease is alive)`), 참인 가지, 리더가 할 일(`nothing`·`warn`·`shared`·`leader`·`respond` — 10분에
+노드 하나 규칙은 보지 않음)과 식(`expression`). 노드는 **저장한 검사만** 재므로 새 잎은 같은 대상을 재는 다른 검사·자동 클러스터 링크 검사·노드가
+알린 인터페이스로 짐작하고, 없으면 모름이다(`name`을 주고 spec이 같으면 그 검사의 결과를 그대로 씀). `power_off`는 리더만 BMC를 읽으므로 켜진
+노드는 거짓, 응답 없는 노드는 모름이다. 형식·안전 규칙에 어긋나면 **400**(가지 글과 함께).
+
+**리스 경로와의 경계.** 노드가 통째로 죽은 경우는 지금처럼 **리스 경로(빠른 HA)**가 맡고, 다중 조건 검사는 그 옆에서 따로 돈다:
+
+```
+                      노드의 리스(관리망, 2초마다 갱신)
+                ┌──────────────────────────────┬──────────────────────────────────────┐
+                │ 살아 있음                      │ 끊김                                   │
+┌───────────────┼──────────────────────────────┼──────────────────────────────────────┤
+│ 리스 경로       │ 하지 않음                      │ fence_after(10초) 뒤 전원 끄기 →        │
+│ (빠른 HA)      │                              │ 꺼짐 확인 → 모든 HA VM 복구(그대로)     │
+├───────────────┼──────────────────────────────┼──────────────────────────────────────┤
+│ 다중 조건 검사  │ 노드 잎(link·ping·pool·        │ 노드 잎은 모름(갱신 두 번 넘게 놓침)    │
+│ (when)        │ cluster_link)과 hw로 셈 →     │ → 그 잎만으로는 아무것도 하지 않음.     │
+│               │ grace 뒤 warn·migrate·         │ power_off(BMC가 꺼짐이라 답함)만 참이   │
+│               │ restart_elsewhere·fence        │ 될 수 있음 → 끄기 명령 없이 복구         │
+└───────────────┴──────────────────────────────┴──────────────────────────────────────┘
+```
+
+즉 다중 조건 검사는 **"리스는 살아 있는데 일부가 망가진 노드"**와 **"BMC가 꺼짐을 알려 기다릴 필요가 없는 노드"**를 위한 것이다. 리스를 잃은 노드를
+끄고 복구하는 일은 바꾸지 않았다.
+
+**웹.** 인프라 › 가용성·배치 › 장애 감지(HA 검사) 목록의 "여러 조건으로 만들기" → 편집기 `/ha-checks/-new`(고치기 `/ha-checks/<이름>`): 역할·실패하면
+(역할에 맞는 것만)·기다릴 시간·관찰 모드, 네트워크·스토리지·하드웨어·전원 잎을 그리고·또는·아님 묶음으로(경보 규칙 빌더와 같은 끌어 놓기 틀),
+문장 미리 보기, 지금 평가(노드를 누르면 카드에 값), 안전 검사(어긴 가지의 카드에 빨간 테두리와 이유), CLI로 보기. 목록의 다중 조건 줄은 문장·"관찰"
+배지·"했을 일" 열, 노드 인터페이스 대화상자는 "여러 조건 · 2개 중 1개 실패". 자세한 것은 [웹 화면](web-ui.md#규칙-빌더ha-검사-편집기하드웨어-화면).
+선언형 `HaCheck`와 Terraform `orbivisor_ha_check`(`when`·`observe`, `target`은 선택)로도 둔다. 앞 판으로 되돌리기 전에는 다중 조건 검사를 지운다
+([되돌리기 전에 지울 것](cluster.md#되돌리기-전에-지울-것)).
+
+**한계(다중 조건).** 실제 펜싱 경로(IPMI·Redfish 전원 끄기)와 함께 끝까지 돈 것은 HA 시험 틀(FakeStorage·프로세스 펜싱)뿐이고 실험실 확인은 남았다.
+노드별 대상 덮기를 함께 쓰지 못한다. 지금 평가는 새 잎을 짐작으로만 본다(저장해야 노드가 잰다). `hardware` 잎은 직접 증거가 아니라 위험 대응을 혼자
+일으키지 못한다. 잎 수(8)·깊이(3)는 경보 규칙(16·4)보다 작다.
 
 ## 최적 배치
 

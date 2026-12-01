@@ -645,6 +645,15 @@ sequenceDiagram
   갱신에 실어 보낸다. 리더는 유예(기본 10초) 뒤 warn·migrate·restart_elsewhere·fence 가운데 정해진 동작을 한다.
   과반수 노드가 같은 검사에 실패하면 경고만 하고(망 전체 문제를 노드 문제로 오판하지 않게), 노드 복구가 진행 중인
   틱에는 하지 않는다(`crates/orbivisor-api/src/ha_health.rs:1-54`, `ha.rs:733-748`).
+- **다중 조건 검사(계획 82).** `HaCheckSpec.when`(`HaCondition` 트리 — `link`·`ping`·`pool`·`cluster_link`·`hardware`·`power_off`를 `all`·`any`·`not`으로,
+  잎 8·깊이 3, `crates/orbivisor-types/src/ha_check/tree.rs`)과 `observe`, 역할 `node`. 노드 검사기가 노드 잎을 같은 회차에 재서
+  `CheckReport.parts`(깊이 우선 차례)·`rev`(잰 spec 리비전)로 리스 갱신에 싣고, 리더(`ha_health` + 순수 잎 판정 `ha_tree.rs`)가 `parts`·노드 레코드의
+  `hardware`·리더가 읽은 전원(`alerts/power.rs` `PowerReads::refresh_for` — 리스가 오래된 노드를 5초마다, 방법마다 15초)으로 Kleene 평가한다. 리스가
+  오래됨(갱신 두 번 넘게 놓침)·`parts` 없음·다른 `rev`·잎 수 어긋남은 모름이다. 참이면 지금의 실패 길(grace·대응·`blocks`)에 태우되 grace 뒤
+  `tree::decide`(과반 참 → 경고, 위험 대응은 클러스터에서 10분에 노드 하나 — 기록 Task로 새 리더도 잇는다, 리더 자신은 끄지 않음)를 지나고, `power_off`가
+  참인 노드는 끄기 명령 없이 꺼짐 확인으로 복구한다. 형식 쪽 안전 규칙 `check_safety`(위험 대응이면 DNF 가지마다 직접 증거, grace 30초 — `power_off`만이면
+  10초)는 검증에서 400으로 막는다. 관찰 모드는 기록 Task `ha-check-observe`만 쓰고 경보 조건 `ha_check_observed`로 알린다. 지금 평가 `POST /ha-checks/-preview`,
+  관찰 요약 `GET /ha-checks/-observed`. 리스를 잃은 노드의 빠른 HA 경로(§5.5)는 바꾸지 않았다([안내](guide/ha.md#다중-조건-검사)).
 
 ### 5.7 로컬 디스크 HA: 복제 (계획 55)
 
@@ -1723,6 +1732,37 @@ graph LR
   `clusterMap/InfraMap`(`variant: home|page`)이고 네트워크 층(포트 줄·레일, `clusterMap/network.ts`·`netPaths.ts`·늦게 읽는 `netUi.tsx`)을
   더했다. `/capacity`가 409면 지난 홈이다.
 
+### 12.8 조건 트리와 하드웨어 감시 (계획 82)
+
+[설계](superpowers/specs/2026-12-01-rule-builder-hardware-design.md), 안내 [여러 조건 규칙](guide/cluster.md#여러-조건-규칙조건-트리)·[하드웨어 감시](guide/hardware.md).
+
+- **조건 트리.** `AlertCondition`에 `All`·`Any`·`Not{of: Vec<Term>}`을 더했다. `Term`은 조건 하나 + 덧붙임 칸 `for_secs`·`on`(`self`|`host`)·`within_secs`이고
+  손으로 쓴 `Deserialize`라 `deny_unknown_fields`가 그대로다. 단일 조건 규칙은 잎 하나짜리 트리로 읽되 JSON·평가·경보 키·알림 문구가 바이트까지 같다(시험).
+  검증(`AlertRuleSpec::validate`)은 한도(잎 16·깊이 4·묶음 2~16·16 KiB)·대상 종류 하나·평가 자리(`Locality` node|leader|either) 하나·긍정 잎·경로 붙은
+  오류를 본다. 평가는 순수 `alert::tree::evaluate`(Kleene 3값, 짧게 끊지 않음 — `matched`와 미리 보기 때문)이고 잎 타이머(`LeafTimers`)는 경보 키마다
+  메모리에만 둔다(조건이 바뀌면 비움). 맨 위 결과를 기존 `advance()`의 `Observation`으로 넣으므로 상태 기계는 그대로다.
+- **엔진 연결.** 노드 자리 트리는 노드 tick이 자기 표본·VM·풀·Raft 사본의 자기 레코드로(이벤트 잎은 Raft의 끝난 Task로 `within`), 리더 자리 트리는 리더
+  tick이 잎마다 리더 판정을 대상별로 모아(없는 대상은 모름) 셈한다(`crates/orbivisor-api/src/alerts/trees.rs`). `ActiveAlert.matched`(비면 쓰지 않음)를
+  알림 본문 `Condition:`·`Matched:`와 webhook `matched`에 싣는다. 지금 평가 `POST /alert-rules/-preview`(`alerts/preview.rs`)는 노드 자리면 peer
+  `ReadAlerts`의 범위 `preview`로 온라인 노드마다(3초), 리더 자리면 받은 API의 Raft 사본으로 셈한다(사용자마다 5초에 하나, 대상 200).
+- **식 언어.** `alert::expr`(파서·출력기)와 `ha_check::expr`가 같은 낱말 나누기를 쓴다. 웹 `web/src/rules/expr.ts`는 같은 시험 표
+  `crates/orbivisor-types/tests/fixtures/rule-expr.json`으로 같은 글을 내는지 묶고, Rust는 씨앗 고정 무작위 트리 1000개를 왕복한다.
+- **하드웨어 수집.** 노드의 `orbivisord/src/hardware/`(hwmon 10초·mdraid 30초·EDAC 60초·IPMI 센서 60초·SEL 5분·SMART 30분, BMC는 `bmc.rs` — Redfish 롤업
+  60초·상세 10분 또는 롤업이 바뀔 때·로그 5분, IPMI LAN, 한 BMC에 동시에 하나·1→10분 물러남·세 번 실패면 닿지 않음·Redfish 시간당 120요청). 바깥 명령은
+  `command.rs`(찾은 절대 경로·시한·출력 1 MiB, 없으면 `unavailable`로 조용히). 판정은 모두 순수 함수이고, 요약 `orbivisor_types::hardware::HardwareStatus`
+  (부품별 단계, 값 없음)를 `summarize()`·`write_decision()`으로 바뀔 때만 `NodeStatus.hardware`에 쓴다(메모리 오류 수만 바뀌면 1분에 한 번). 지금 값
+  (`HardwareLive`)은 노드 메모리에만 있고 peer RPC `ReadHardware`로 읽는다(`GET /nodes/{key}/hardware`). 5초 표본에 `temp_max_c`·`net_errors`를 실었다
+  (기록에는 두지 않음).
+- **BMC 설정.** 종류 `NodeHardware`(id·이름 = 노드, 계정 종류 — admin, watch 제외, 설정 기록에서 비밀번호 가림, `Debug` 가림)는 펜싱 방법 구조를 다시
+  쓰고(`from_fence`면 `NodeFence`의 첫 IPMI·Redfish), 연결 시험은 peer RPC `TestBmc`로 그 노드가 읽는다(`crates/orbivisor-api/src/node_hardware.rs`).
+- **하드웨어 경보.** `hw_*`는 노드 레코드 요약만 보는 순수 판정(`alert/hw.rs`, 자리 `either`)이고 하나짜리 규칙은 리더가 부품마다 경보한다
+  (`AlertSubject.component`, 키 `…/hw/<부품>`). `node_power_off`와 `node_offline`의 전원 `detail`은 리더가 오프라인 노드를 펜싱 방법으로 읽은 것
+  (`alerts/power.rs` — 노드마다 백그라운드, 5분마다 다시, 메모리에만)이다.
+- **기본 규칙 표지.** `status.alerts.defaults`(깐 기본 규칙 이름 목록)로 바꿔 뒤 판이 더한 기본 규칙(하드웨어 넷)만 한 번 더 깐다. 목록은 모든 노드가
+  `rule-builder`를 알 때만 쓴다.
+- **섞인 판.** 기능 `rule-builder`(트리·`matched`·HA `when`·`-preview`)와 `hardware-health`(하드웨어 상태·종류·조건·끝점)를 모든 노드가 알 때만 받는다
+  (409 `cluster_upgrading`). 데이터 형식 번호는 1 그대로이고 `data-format.txt`에 같은 번호의 지문만 더했다.
+
 ---
 
 ## 13. 보안 모델
@@ -1763,7 +1803,7 @@ ACME로 자동 갱신할 수 있다(계획 73).
 - 클러스터 하나의 "기능 수준" 번호는 없다. 노드마다 자기 버전이 아는 **기능 문자열** 목록(`FEATURES`:
   `voter-limit`, `observer`, `multi-link`, `lease-liveness`, `shared-sessions`, `hotplug`, `folders`, `two-factor`,
   `metrics-history`, `vip`, `cpu-models`, `numa`, `sdn`, `sdn-routing`, `sdn-services`, `backup-store`, `file-restore`, `vm-check`, …,
-  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
+  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
 - 새 기능을 쓰는 API는 `require_feature`로 **모든 노드**가 그 기능을 알리는지 보고, 아니면 **409 `cluster_upgrading`**을
   준다. `require_current`는 이 빌드보다 옛 노드가 있는지, `require_upgraded`는 버전이 없는 노드가 있는지 본다
   (`crates/orbivisor-api/src/cluster.rs:434-519`). 호출하는 곳은 약 100곳이다.
@@ -1941,7 +1981,7 @@ APT 저장소는 trixie 아래 채널 `stable`, `testing`, `enterprise`(`packagi
 | 기능 문자열 | 노드가 아는 기능 이름. 모두가 알아야 새 기능을 씀(409 `cluster_upgrading`) |
 
 **사용 안내**: [시작하기](guide/getting-started.md), [가상 머신](guide/vms.md), [스토리지](guide/storage.md),
-[네트워크](guide/network.md), [고가용성](guide/ha.md), [클러스터 운영](guide/cluster.md),
+[네트워크](guide/network.md), [고가용성](guide/ha.md), [클러스터 운영](guide/cluster.md), [하드웨어 감시](guide/hardware.md),
 [백업·복제·가져오기](guide/backup.md), [웹 화면](guide/web-ui.md), [접근과 보안](guide/access.md),
 [폴더와 권한](guide/folders.md), [선언형 운영](guide/declarative.md), [구독과 텔레메트리](guide/subscription.md), [개발](guide/development.md).
 
@@ -1988,6 +2028,7 @@ APT 저장소는 trixie 아래 채널 `stable`, `testing`, `enterprise`(`packagi
 | API·보안(계획 13) | 세션은 노드마다, `X-Forwarded-For`·감사 로그·버전 섞임 범위 밖, 콘솔은 권한 바뀌어도 안 닫힘 | Raft 세션 공유, 모두 구현, 콘솔 2초마다 다시 확인 |
 | 폴더(계획 62) | `AuthzIndex`가 `cluster.follow`, ApiToken도 세대를 올림 | `Authz`가 `cluster.watch`, ApiToken은 안 올림 |
 | 지표(계획 60) | 노드 RRD 약 380 KiB, 풀 약 90 KiB, `fallocate`, 넘친 알림은 하나로 합침 | 376 KiB, 92 KiB, NaN 파일 쓰고 rename, 넘치면 추적 멈추고 `overflow` 표시 |
+| 규칙 빌더·하드웨어(계획 82) | 경보 규칙 전용 쪽(`/alerts/rules/-new`)과 왼쪽 부품 상자, 템플릿 "로컬 풀 > 85 그리고 디스크 쓰기", 하드웨어 화면 "지금 읽기" | 규칙 대화상자 안 빌더(부품 상자 없음 — `[+ 조건]`과 카드 끌기, `-new`는 대화상자를 여는 주소), 템플릿은 노드 파일 시스템 > 85 %(풀은 노드 지표와 섞이지 않음), "지금 읽기" 없음 |
 
 ---
 
@@ -2031,6 +2072,10 @@ APT 저장소는 trixie 아래 채널 `stable`, `testing`, `enterprise`(`packagi
   [안내](guide/cluster.md#lets-encrypt-스테이징으로-손-확인), 결과는 아직 없다). Terraform 공급자는 레지스트리에 게시하지 않았다(`dev_overrides`로만
   — 수용 시험은 terraform 1.17.2·OpenTofu 1.13.9와 `orbivisor-devserver`). 수백 노드에서 설정 기록의 크기·스냅샷 보내기·`GET /history` 훑기(한 요청
   5만 줄)의 부하는 재지 않았다(잰 것은 노드 하나의 쓰기 비용뿐). 관찰 노드의 기록 읽기는 RPC 시험만, 여러 노드 orbivisord 끝까지는 보지 않았다.
+- **계획 82(규칙 빌더·하드웨어 감시)에서 확인하지 못한 것.** 실제 BMC(iDRAC·iLO·XCC·Supermicro)의 Redfish 경로·센서 이름·이벤트 글과 IPMI LAN은
+  가짜 서버(`scripts/fake-redfish.py`, 옛·새 스키마)와 가짜 `ipmitool`로만 보았다. hwmon·EDAC·SMART·mdraid도 실험실이 VM이라 가짜 sysfs
+  (`scripts/fakehw/`)뿐이다. 다중 조건 HA 검사의 펜싱은 HA 시험 틀(FakeStorage·프로세스 펜싱)로만 끝까지 돌았다. 실험실(svc01·svc02) 시나리오와
+  가짜 Redfish 1시간 요청 수는 이 문서를 쓸 때 아직 재지 않았다.
 - **OVN 24.03 RBAC가 막지 않는 것.** 잠금은 SB `Chassis`·`Encap`·`Chassis_Private`의 주인만 보고, `Port_Binding`·`MAC_Binding`·`FDB` 쓰기는 id 검사
   없이 받는다(OVN이 그렇게 정의). 망가진 chassis의 포트 가로채기는 막지 못하고 탐지 경보도 아직 없다.
 - **OVN 판에 기대는 것.** 바깥 → 안의 큰 DF 패킷에 ICMP가 없는 것(`gateway_mtu`가 게이트웨이로 나가는 방향만 잼), ACL 우선순위
