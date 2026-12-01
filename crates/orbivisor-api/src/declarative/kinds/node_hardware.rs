@@ -13,8 +13,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Adapter, Check, Done, Fut, Live, Update, World, bad, check_route, lives_of, roundtrip, secret,
-    typed, write_labels_as,
+    Adapter, Check, Done, Fut, Live, Update, World, bad, check_route, lives_of, secret, typed,
+    write_labels_as,
 };
 use crate::auth::Principal;
 use crate::declarative::Problem;
@@ -66,7 +66,12 @@ impl Adapter for NodeHardwareAdapter {
     }
 
     fn normalize(&self, store: &Value) -> Result<Value, String> {
-        roundtrip::<NodeHardwareSpec>(store)
+        // 처리기와 같게 다듬는다(리뷰 2 — `ca_pem: |`의 끝 줄바꿈이 대상 변경·차이로 보이지 않게)
+        let mut spec: NodeHardwareSpec = typed(store)?;
+        if let Some(bmc) = spec.bmc.as_mut() {
+            crate::node_hardware::tidy_bmc(bmc);
+        }
+        Ok(serde_json::to_value(spec).expect("a spec serializes"))
     }
 
     fn keep_server_fields(

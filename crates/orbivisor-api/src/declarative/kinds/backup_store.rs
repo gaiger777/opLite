@@ -28,10 +28,26 @@ use crate::error::{ApiError, Json};
 use crate::state::AppState;
 
 const SECRETS: &[&str] = &["encryption.key", "backend.s3.secret_access_key"];
+/// S3 비밀 키를 보내는 대상(리뷰 2 — 끝점·CA·키 id·`insecure_http`가 바뀌면 저장한 비밀 키를 채우지 않고
+/// `secret_target_changed`). 주 키(`encryption.key`)는 대상이 없어 언제나 채운다.
+const S3_TARGET: &[&str] = &[
+    "/backend/s3/endpoint",
+    "/backend/s3/ca_pem",
+    "/backend/s3/access_key_id",
+    "/backend/s3/insecure_http",
+];
 /// PATCH가 바꾸는 S3 칸
 const S3_PATCHABLE: [&str; 3] = ["access_key_id", "secret_access_key", "ca_pem"];
 
 pub(crate) struct StoreAdapter;
+
+/// 저장한 비밀로 참조를 채운다: 주 키는 언제나, S3 비밀 키는 [`S3_TARGET`]이 같을 때만.
+fn keep(desired: &mut Value, live: &Value) {
+    secret::restore_kept(desired, live, &["encryption.key"]);
+    let norm = |v: &Value| roundtrip::<BackupStoreSpec>(v).unwrap_or_else(|_| v.clone());
+    let same = secret::same_at(&norm(desired), &norm(live), S3_TARGET);
+    secret::restore_kept_if(desired, live, &["backend.s3.secret_access_key"], same);
+}
 
 /// 주 키(base64)의 지문
 fn fingerprint_of(key: &str) -> Option<String> {
@@ -170,7 +186,7 @@ impl Adapter for StoreAdapter {
         desired: &mut Value,
         live: &Value,
     ) {
-        secret::restore_kept(desired, live, SECRETS);
+        keep(desired, live);
     }
 
     fn updatable(&self) -> Update {
@@ -358,6 +374,30 @@ impl Adapter for StoreAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 리뷰 2: S3 끝점·CA가 바뀌면 저장한 비밀 키를 채우지 않는다(주 키는 그대로 채운다).
+    #[test]
+    fn the_s3_secret_is_kept_only_for_the_same_target() {
+        let live = json!({ "backend": { "s3": { "endpoint": "https://a", "bucket": "b",
+            "access_key_id": "A", "secret_access_key": "S" } }, "encryption": { "key": "K" } });
+        let declared = |endpoint: &str| {
+            let mut d = json!({ "backend": { "s3": { "endpoint": endpoint, "bucket": "b", "access_key_id": "A",
+                "secret_access_key": { "secretRef": "" } } }, "encryption": { "key": { "secretRef": "" } } });
+            secret::refs_to_keep(&mut d, SECRETS);
+            d
+        };
+        let mut same = declared("https://a");
+        keep(&mut same, &live);
+        assert_eq!(same["backend"]["s3"]["secret_access_key"], "S");
+        assert_eq!(same["encryption"]["key"], "K");
+        let mut moved = declared("https://evil");
+        keep(&mut moved, &live);
+        assert_eq!(moved["encryption"]["key"], "K");
+        assert_eq!(
+            secret::missing(&moved, SECRETS)[0].code,
+            "secret_target_changed"
+        );
+    }
 
     /// 주 키는 복구 키로 넘기고, 자격 증명만 바뀐 백엔드는 `s3_credentials` 하나다.
     #[test]

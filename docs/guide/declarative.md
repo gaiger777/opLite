@@ -49,7 +49,9 @@ VM만 `state`(`running`·`stopped`)다. 한 파일에 여러 문서(`---`)를 �
 - **비밀.** 비밀 칸(cloud-init 비밀번호, 백업 저장소 키·S3 비밀, 원격 토큰, realm 비밀, 알림 비밀, ACME EAB·DNS 공급자 비밀)과
   webhook URL·헤더 값에 `{secretFrom: {env: WEB_PW}}`·`{secretFrom: {file: pw.txt}}`(상대 경로는 매니페스트 파일 옆, 끝 줄바꿈은 뺌)를
   쓰면 CLI가 평문으로 풀어 보낸다. 다른 칸(설명·레이블·`user_data`)의 `secretFrom`은 오류다 — 그 칸은 평문으로 저장되어 보인다. 내보낸 파일의 비밀은 `{secretRef: …}`이고, 다시 적용하면 서버가 저장한 값을 그대로 둔다(파일에 비밀이 없어도
-  왕복이 같다). 저장한 값이 없는데 참조만 오면 막힘 `secret_missing`.
+  왕복이 같다). 저장한 값이 없는데 참조만 오면 막힘 `secret_missing`. 비밀을 보내는 대상(주소·포트·사용자·CA·종류 등 — 영역·원격·
+  알림 대상·ACME DNS·BMC·S3 끝점)이 지금 값과 다른데 참조만 오면 막힘 `secret_target_changed`다(저장한 비밀을 새 대상으로 보내지
+  않는다 — 비밀을 다시 넣는다). 견줄 때 URL·CA의 앞뒤 공백과 CRLF는 처리기처럼 다듬는다(YAML `ca_pem: |`의 끝 줄바꿈은 같은 값).
 - **순서는 서버가 정한다.** 참조를 따라 같은 계획 안에서 만들 것까지 풀고, 아래 표의 차례로 적용한다(지우기는 거꾸로).
 
 | 종류(`kind`) | 내보내기 파일 | 메모 |
@@ -257,7 +259,7 @@ orbivisorctl restore --at 81000 --set web --kind vm --key Network/web-net --dele
   보존 한도로 그 시점을 모르는 리소스는 `blocked: history_expired`다.
 - **되돌리지 않는 것.** 비밀(기록에 평문이 없다 — 지금 비밀을 그대로 두고 경고 `secret_not_restored`, 지운 리소스면 그 칸을 빼고
   경고), 이름(`name_not_restored`), 전원(`state`)은 되돌리지 않는다. 그 뒤 갈래가 바뀌었으면(SMTP → webhook 알림 대상, DNS 공급자
-  종류) 지금 갈래의 비밀은 남지 않고, 그 줄 갈래의 비밀은 채울 값이 없어 그 단계만 `secret_missing`으로 막힌다(비밀을 넣어
+  종류) 지금 갈래의 비밀은 남지 않고, 그 줄 갈래의 비밀은 대상이 바뀐 것이라 그 단계만 `secret_target_changed`로 막힌다(비밀을 넣어
   `apply`한다). 바꿀 수 없는 칸이 다르면(예: 볼륨 풀) 막힘이다.
 - 모든 되돌리기에 `--dry-run`·`--yes`·`--reason`·`--force-conflicts`·`--no-wait`가 있다. API는 `POST /history/{kind}/{key}/restore
   {revision, name?, dry_run?, reason?}`, `POST /history/restore {at: {revision}|{time}, scope, recreate_deleted, delete_created,

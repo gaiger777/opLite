@@ -61,8 +61,25 @@ pub(crate) fn restore_kept_if(desired: &mut Value, live: &Value, paths: &[&str],
 }
 
 /// `a`와 `b`의 `targets`(JSON 포인터) 자리가 모두 같다(없는 자리끼리도 같다). 견주기 전에 기본값을 채운 꼴(정규화)을 준다.
+/// 글은 [`target_text`]로 다듬어 견준다(리뷰 2 — 처리기가 URL·CA를 다듬어 저장하므로, YAML `ca_pem: |`의 끝 줄바꿈 때문에
+/// 매번 대상이 바뀐 것으로 보지 않게).
 pub(crate) fn same_at(a: &Value, b: &Value, targets: &[&str]) -> bool {
-    targets.iter().all(|t| a.pointer(t) == b.pointer(t))
+    targets
+        .iter()
+        .all(|t| target_text(a.pointer(t)) == target_text(b.pointer(t)))
+}
+
+/// 대상 칸 하나를 견줄 꼴로: 글은 CRLF를 LF로 바꿔 앞뒤 공백을 떼고(처리기의 `ca_pem`·URL 다듬기와 같다), 빈 글·null은
+/// 없는 것이다.
+fn target_text(v: Option<&Value>) -> Option<Value> {
+    match v? {
+        Value::Null => None,
+        Value::String(s) => {
+            let t = s.replace("\r\n", "\n").trim().to_string();
+            (!t.is_empty()).then_some(Value::String(t))
+        }
+        v => Some(v.clone()),
+    }
 }
 
 /// 채우지 못한 참조(미리 확인의 문제 — 만들기에는 저장한 비밀이 없다, 대상이 바뀌었다)
@@ -155,5 +172,17 @@ mod tests {
         let same = same_at(&kept, &live, &["/url"]);
         restore_kept_if(&mut kept, &live, &paths, same);
         assert_eq!(kept["token"], "t0k");
+    }
+
+    /// 리뷰 2: 처리기가 다듬어 저장한 CA·URL과 YAML 블록(끝 줄바꿈·CRLF)은 같은 대상이다. 빈 글은 없는 것이다.
+    #[test]
+    fn targets_compare_like_the_handler_stores_them() {
+        let live = json!({ "url": "https://a", "ca_pem": "-----BEGIN-----\nX\n-----END-----" });
+        let yaml =
+            json!({ "url": " https://a ", "ca_pem": "-----BEGIN-----\r\nX\r\n-----END-----\n" });
+        assert!(same_at(&yaml, &live, &["/url", "/ca_pem"]));
+        assert!(same_at(&json!({ "ca_pem": "" }), &json!({}), &["/ca_pem"]));
+        let other = json!({ "url": "https://a", "ca_pem": "-----BEGIN-----\nY\n-----END-----" });
+        assert!(!same_at(&other, &live, &["/url", "/ca_pem"]));
     }
 }

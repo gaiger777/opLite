@@ -536,7 +536,7 @@ opld 수용 시험·Terraform·웹 데모가 함께 쓰는 실행 파일(`crates
 
 ### 리뷰 2
 
-- 엔진: **되돌리기의 갈래 바뀜.** `whole_spec`은 비밀 칸의 부모 `kind`(DNS 공급자·알림 대상 종류)가 문서와 지금 값에서 같을 때만 그 지금 비밀을 남긴다 — 다르면 `forget_dropped`가 지워 다른 갈래의 칸(`deny_unknown_fields`)이 남지 않는다. `fill_secrets`는 갈래가 바뀐 객체의 비밀 표시를 지우지 않고 빈 `secretRef`로 두어(필수 비밀이 빠져 문서가 400이 되지 않게) 그 단계만 `secret_missing`으로 막힌다. 같은 갈래에서 지금 비밀이 없는 경우는 전처럼 그 칸을 뺀다.
+- 엔진: **되돌리기의 갈래 바뀜.** `whole_spec`은 비밀 칸의 부모 `kind`(DNS 공급자·알림 대상 종류)가 문서와 지금 값에서 같을 때만 그 지금 비밀을 남긴다 — 다르면 `forget_dropped`가 지워 다른 갈래의 칸(`deny_unknown_fields`)이 남지 않는다. `fill_secrets`는 갈래가 바뀐 객체의 비밀 표시를 지우지 않고 빈 `secretRef`로 두어(필수 비밀이 빠져 문서가 400이 되지 않게) 그 단계만 막힌다 — 계획 82 리뷰 1 B1 뒤로는 대상(종류·주소 등)이 바뀐 것이라 `secret_target_changed`다. 같은 갈래에서 지금 비밀이 없는 경우는 전처럼 그 칸을 뺀다.
 - 엔진: **설정 지문은 서버가 쓰는 칸을 뺀다.** `Adapter::server_fields`(VM `node`·`power`, Settings `subscription`·`image_catalog`)를 `Live::config_fingerprint`가 넣지 않는다 — HA 넘기기·옮기기·균형·켜고 끄기가 계획을 412로 낡게 하거나 긴 적용 단계를 깨지 않는다. 적용의 바꾸기 단계는 이미 지금 값(`seen_live`)에 대고 `keep_server_fields`를 다시 돌리므로 PUT이 VM을 옛 노드로 되돌리지 않는다(시험 `a_vm_moved_after_the_plan_stays_on_its_new_node`). 선언한 `state`는 적용 때 그대로 이긴다(선언형).
 - 엔진: **이력 404 본문.** 네 끝점(목록·리소스 이력·줄 하나·하나 되돌리기)의 없음·볼 수 없음이 한 문구 `{kind} "{key}" not found`다. 리소스를 볼 수 있을 때만 "has no history row N"이다.
 - 엔진: **진행 기록은 몇 단계마다.** 적용 묶음 status는 50단계마다 또는 5초가 지나면, 그리고 끝에(실패해도) 쓴다(단계마다 쓰면 묶음 전체를 N번 — 1 000 객체면 GB 단위 Raft 로그). 그 사이에 노드가 멈추면 마지막 기록 뒤에 만든 객체는 묶음 레이블만 달고 있고, 같은 파일을 다시 적용하면 `unchanged`로 찾아 기록한다. 압축 진행 칸(새 status 칸)은 옛 노드 호환·스키마 비용에 비해 얻는 것이 적어 쓰지 않았다.
