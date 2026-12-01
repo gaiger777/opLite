@@ -316,9 +316,8 @@ impl std::fmt::Display for MetricField {
     }
 }
 
-/// 노드 기록의 칸. 앞 [`NODE_SAMPLE_FIELDS`]개가 [`NodeSample::values`]의 순서이고, 뒤 [`ALLOC_FIELDS`]는 기록 때
-/// Raft에서 센 할당이다(계획 81 — 칸은 뒤에 붙인다: 옛 파일은 `Rrd::open`이 옮긴다).
-pub const NODE_FIELDS: [MetricField; 11] = [
+/// 노드 기록의 칸(이 순서가 [`NodeSample::values`]의 순서다)
+pub const NODE_FIELDS: [MetricField; 9] = [
     MetricField::Cpu,
     MetricField::MemUsed,
     MetricField::MemTotal,
@@ -328,15 +327,10 @@ pub const NODE_FIELDS: [MetricField; 11] = [
     MetricField::NetTx,
     MetricField::FsUsed,
     MetricField::FsTotal,
-    MetricField::VcpusAlloc,
-    MetricField::MemAlloc,
 ];
 
-/// [`NodeSample::values`]가 채우는 노드 칸 수
-pub const NODE_SAMPLE_FIELDS: usize = 9;
-
-/// VM 기록의 칸. 앞 [`VM_SAMPLE_FIELDS`]개가 [`VmSample::values`]의 순서이고, 뒤는 [`ALLOC_FIELDS`]다.
-pub const VM_FIELDS: [MetricField; 10] = [
+/// VM 기록의 칸(이 순서가 [`VmSample::values`]의 순서다)
+pub const VM_FIELDS: [MetricField; 8] = [
     MetricField::Cpu,
     MetricField::MemRss,
     MetricField::DiskRead,
@@ -345,22 +339,17 @@ pub const VM_FIELDS: [MetricField; 10] = [
     MetricField::DiskWriteIops,
     MetricField::NetRx,
     MetricField::NetTx,
-    MetricField::VcpusAlloc,
-    MetricField::MemAlloc,
 ];
 
-/// [`VmSample::values`]가 채우는 VM 칸 수
-pub const VM_SAMPLE_FIELDS: usize = 8;
-
-/// 노드·VM 칸 끝의 할당 칸(이 순서가 [`alloc_values`]의 순서다)
+/// 노드·VM 할당 기록의 칸(계획 81, 이 순서가 [`alloc_values`]의 순서다). 노드·VM 기록 파일과 따로 둔다 — 앞 판(계획 80)이
+/// 모르는 칸 id가 든 파일을 깨진 것으로 보지 않게 기존 파일의 칸 목록은 그대로다.
 pub const ALLOC_FIELDS: [MetricField; 2] = [MetricField::VcpusAlloc, MetricField::MemAlloc];
 
 /// 풀 기록의 칸(이 순서가 [`pool_values`]의 순서다)
-pub const POOL_FIELDS: [MetricField; 3] = [
-    MetricField::PoolUsed,
-    MetricField::PoolTotal,
-    MetricField::PoolProv,
-];
+pub const POOL_FIELDS: [MetricField; 2] = [MetricField::PoolUsed, MetricField::PoolTotal];
+
+/// 풀 프로비전 기록의 칸(계획 81 — [`ALLOC_FIELDS`]처럼 풀 기록 파일과 따로 둔다)
+pub const PROV_FIELDS: [MetricField; 1] = [MetricField::PoolProv];
 
 const MIB: f64 = 1024.0 * 1024.0;
 
@@ -445,18 +434,18 @@ impl VmSample {
     }
 }
 
-/// 풀의 [`POOL_FIELDS`] 순서 값(MiB): 쓴 양(`total - available`), 전체, 프로비전(볼륨 크기 합 — 모르면 `None`)
-pub fn pool_values(
-    total_bytes: u64,
-    available_bytes: u64,
-    provisioned_bytes: Option<u64>,
-) -> [Option<f32>; 3] {
+/// 풀의 [`POOL_FIELDS`] 순서 값(MiB): 쓴 양(`total - available`)과 전체
+pub fn pool_values(total_bytes: u64, available_bytes: u64) -> [Option<f32>; 2] {
     let used = total_bytes.saturating_sub(available_bytes);
     [
         Some((used as f64 / MIB) as f32),
         Some((total_bytes as f64 / MIB) as f32),
-        provisioned_bytes.map(|p| (p as f64 / MIB) as f32),
     ]
+}
+
+/// 풀의 [`PROV_FIELDS`] 순서 값(MiB): 볼륨 크기 합
+pub fn prov_values(provisioned_bytes: u64) -> [Option<f32>; 1] {
+    [Some((provisioned_bytes as f64 / MIB) as f32)]
 }
 
 /// [`ALLOC_FIELDS`] 순서 값: 할당 vCPU와 할당 메모리(MiB). 모르면(Raft를 읽지 못함) 둘 다 `None`이다.
@@ -1027,20 +1016,16 @@ mod tests {
         );
         let gib = 1024 * 1024 * 1024;
         assert_eq!(
-            pool_values(10 * gib, 4 * gib, Some(12 * gib)),
-            [Some(6.0 * 1024.0), Some(10.0 * 1024.0), Some(12.0 * 1024.0)]
+            pool_values(10 * gib, 4 * gib),
+            [Some(6.0 * 1024.0), Some(10.0 * 1024.0)]
         );
-        assert_eq!(
-            pool_values(1, 5, None),
-            [Some(0.0), Some(1.0 / 1048576.0), None]
-        );
+        assert_eq!(pool_values(1, 5), [Some(0.0), Some(1.0 / 1048576.0)]);
+        assert_eq!(prov_values(12 * gib), [Some(12.0 * 1024.0)]);
         assert_eq!(alloc_values(Some((6, 8192))), [Some(6.0), Some(8192.0)]);
         assert_eq!(alloc_values(None), [None, None]);
-        // 점이 채우는 칸 뒤에 할당 칸이 붙는다(계획 81).
-        assert_eq!(n.values().len(), NODE_SAMPLE_FIELDS);
-        assert_eq!(v.values().len(), VM_SAMPLE_FIELDS);
-        assert_eq!(NODE_FIELDS[NODE_SAMPLE_FIELDS..], ALLOC_FIELDS);
-        assert_eq!(VM_FIELDS[VM_SAMPLE_FIELDS..], ALLOC_FIELDS);
+        // 점이 채우는 칸은 계획 80 그대로다(할당은 따로 둔 파일, 계획 81 리뷰 1).
+        assert_eq!(n.values().len(), NODE_FIELDS.len());
+        assert_eq!(v.values().len(), VM_FIELDS.len());
     }
 
     /// 기록 파일에서 되살린 값은 같은 점이 된다(MiB는 반올림, 모르는 값은 `None`).

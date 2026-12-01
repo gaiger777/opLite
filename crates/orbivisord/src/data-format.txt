@@ -4,10 +4,9 @@
 # - 앞 판이 풀지 못한다 → data_format.rs의 DATA_FORMAT을 하나 올리고 그 번호로 새 지문
 1 8ee7d807a09f61c7b537d0f3c55e0b55730d24d81a9e64ac67876a7a1ad03f07
 1 d6d06e10d05d59bb92763962acc2b06d201f8695e24614e8aca7f26d5e6fa19a
-# 계획 81: 지표 기록 파일(RRD) 칸 id 15~17 — 앞 판이 파일을 깨진 것으로 본다(지문은 그대로, 손으로 올림)
-2 d6d06e10d05d59bb92763962acc2b06d201f8695e24614e8aca7f26d5e6fa19a
-# 계획 81-3: GET /forecast 응답 자료형·HistoryReply.host_mem_mib(응답만, 저장 자료형 변경 없음 — 같은 번호)
-2 887d51f8e2e7935a4e4d4c4e954172305e6e831d5524f352378d41502ff72b8a
+# 계획 81-3: GET /forecast 응답 자료형·HistoryReply.host_mem_mib(응답만, 저장 자료형 변경 없음 — 같은 번호).
+# 지표 기록의 할당·프로비전 칸(id 15~17)은 앞 판이 보지 않는 따로 둔 파일(metrics/alloc/…)에만 든다(리뷰 1) — 같은 번호
+1 887d51f8e2e7935a4e4d4c4e954172305e6e831d5524f352378d41502ff72b8a
 # 계획 81-6: 경보 조건 ha_capacity_insufficient·capacity_runway, 대상 종류 cluster, 설정 status.alerts.capacity_defaults_installed
 # (기능 상수 capacity-forecast로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
-2 2aabad6def068b898295607dcab6566d0632a1ff1b10fab432598bf822cd1ed9
+1 2aabad6def068b898295607dcab6566d0632a1ff1b10fab432598bf822cd1ed9

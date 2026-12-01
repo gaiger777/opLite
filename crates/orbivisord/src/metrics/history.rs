@@ -2,7 +2,8 @@
 //! 1시간을 저장소에 되살리고, 범위 조회(`ReadMetricsHistory`)에 답하고, VM 기록을 VM의 새 주인 노드에 밀어 넘기고
 //! (`PushMetricsHistory`), 지운 VM·풀의 파일을 지운다.
 //!
-//! 파일은 `{data_dir}/metrics`(`node.rrd`, `vm/{id}.rrd`, `pool/{id}.rrd`)에 있고 핸들은 연 채 둔다. 파일 IO는 막히는
+//! 파일은 `{data_dir}/metrics`(`node.rrd`, `vm/{id}.rrd`, `pool/{id}.rrd`)에 있고 핸들은 연 채 둔다. 계획 81의 할당·
+//! 프로비전은 같은 모양으로 `alloc/` 아래 따로 둔다(앞 판이 기존 파일을 그대로 읽게). 파일 IO는 막히는
 //! 호출이므로 비동기 쪽([`HistoryWriter`], 노드 간 서버)은 `spawn_blocking`에서 부른다.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -23,12 +24,12 @@ use orbivisor_types::clock::Clock;
 use orbivisor_types::hotplug::allocated_memory_mib;
 use orbivisor_types::metrics::{
     Cf, HistoryQuery, HistoryReply, HistoryScope, MetricField, NodeSample, Tier, TopVm, VmSample,
-    alloc_values, pool_values,
+    alloc_values, pool_values, prov_values,
 };
 use orbivisor_types::metrics_math::{
     Agg, bucket_window, choose_tier, downsample, group_size, merge_top, percentiles, stats, to_cf,
 };
-use orbivisor_types::node::{METRICS_HISTORY, NodeSpec};
+use orbivisor_types::node::{CAPACITY_FORECAST, METRICS_HISTORY, NodeSpec};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::storage::{StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared};
 use orbivisor_types::task::TaskSpec;
@@ -84,6 +85,10 @@ enum Key {
     Node,
     Vm(Uuid),
     Pool(Uuid),
+    /// 계획 81: 노드·VM 할당과 풀 프로비전(`alloc/` 아래 따로 둔 파일)
+    NodeAlloc,
+    VmAlloc(Uuid),
+    PoolProv(Uuid),
 }
 
 impl Key {
@@ -92,6 +97,9 @@ impl Key {
             Self::Node => SeriesKind::Node,
             Self::Vm(_) => SeriesKind::Vm,
             Self::Pool(_) => SeriesKind::Pool,
+            Self::NodeAlloc => SeriesKind::NodeAlloc,
+            Self::VmAlloc(_) => SeriesKind::VmAlloc,
+            Self::PoolProv(_) => SeriesKind::PoolProv,
         }
     }
 
@@ -100,6 +108,27 @@ impl Key {
             Self::Node => rrd::node_path(dir),
             Self::Vm(id) => rrd::vm_path(dir, id),
             Self::Pool(id) => rrd::pool_path(dir, id),
+            Self::NodeAlloc => rrd::node_alloc_path(dir),
+            Self::VmAlloc(id) => rrd::vm_alloc_path(dir, id),
+            Self::PoolProv(id) => rrd::pool_prov_path(dir, id),
+        }
+    }
+
+    /// 이 시리즈 곁의 할당·프로비전 시리즈(노드·VM·풀 기록에 함께 읽는다)
+    fn alloc(self) -> Option<Key> {
+        match self {
+            Self::Node => Some(Self::NodeAlloc),
+            Self::Vm(id) => Some(Self::VmAlloc(id)),
+            Self::Pool(id) => Some(Self::PoolProv(id)),
+            _ => None,
+        }
+    }
+
+    /// VM 기록이면 그 VM(밀어 넘기기)
+    fn vm(self) -> Option<Uuid> {
+        match self {
+            Self::Vm(id) | Self::VmAlloc(id) => Some(id),
+            _ => None,
         }
     }
 }
@@ -210,13 +239,6 @@ fn count_allocs(me: Uuid, vms: &[Vm], volumes: &[Volume], pools: &[StoragePool])
         vms: vms.iter().map(|vm| (vm.id, one(vm))).collect(),
         pools,
     }
-}
-
-/// `values`(점이 채운 칸) 뒤에 할당 칸을 붙인다.
-fn with_alloc(values: &[Option<f32>], alloc: Option<(u32, u64)>) -> Vec<Option<f32>> {
-    let mut out = values.to_vec();
-    out.extend(alloc_values(alloc));
-    out
 }
 
 /// 기록 파일의 `Raw5s` 칸을 점으로: (칸 시작 시각, 칸 값들). 모든 칸을 모르는 칸은 뺀다.
@@ -378,7 +400,7 @@ impl History {
                 match key {
                     Key::Node => self.store.push_node(NodeSample::from_values(t, &values)),
                     Key::Vm(id) => self.store.push_vm(id, VmSample::from_values(t, &values)),
-                    Key::Pool(_) => {}
+                    _ => {}
                 }
             }
         }
@@ -441,7 +463,7 @@ impl History {
         let tick = open.tick;
         if open.files.len() >= self.max_open
             && let Some(oldest) = (open.files.iter())
-                .filter(|(k, _)| **k != Key::Node)
+                .filter(|(k, _)| !matches!(k, Key::Node | Key::NodeAlloc))
                 .min_by_key(|(_, e)| e.used)
                 .map(|(k, _)| *k)
         {
@@ -464,9 +486,11 @@ impl History {
             return vec![];
         };
         let sub = match kind {
-            SeriesKind::Vm => "vm",
-            SeriesKind::Pool => "pool",
-            SeriesKind::Node => return vec![],
+            SeriesKind::Vm => "vm".to_string(),
+            SeriesKind::Pool => "pool".to_string(),
+            SeriesKind::VmAlloc => format!("{}/vm", rrd::ALLOC_DIR),
+            SeriesKind::PoolProv => format!("{}/pool", rrd::ALLOC_DIR),
+            SeriesKind::Node | SeriesKind::NodeAlloc => return vec![],
         };
         let Ok(entries) = std::fs::read_dir(dir.join(sub)) else {
             return vec![];
@@ -496,15 +520,31 @@ impl History {
         let allocs = self.allocs();
         let pending = self.store.take_pending(&mut self.marks.lock().unwrap());
         let node: Vec<_> = (pending.node.iter())
-            .map(|s| (s.t, with_alloc(&s.values(), allocs.node)))
+            .map(|s| (s.t, s.values().to_vec()))
             .collect();
         self.append(Key::Node, &node, &mut failures);
+        // 할당은 따로 둔 파일에 같은 시각으로 쓴다(모르면 쓰지 않는다 — 파일을 NaN으로 만들지 않게).
+        let with_alloc = |points: &[(i64, Vec<Option<f32>>)], alloc: Option<(u32, u64)>| {
+            alloc.map_or_else(Vec::new, |a| {
+                (points.iter())
+                    .map(|(t, _)| (*t, alloc_values(Some(a)).to_vec()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        self.append(
+            Key::NodeAlloc,
+            &with_alloc(&node, allocs.node),
+            &mut failures,
+        );
         for (id, samples) in &pending.vms {
-            let alloc = allocs.vms.get(id).copied();
-            let points: Vec<_> = (samples.iter())
-                .map(|s| (s.t, with_alloc(&s.values(), alloc)))
-                .collect();
+            let points: Vec<_> = samples.iter().map(|s| (s.t, s.values().to_vec())).collect();
             self.append(Key::Vm(*id), &points, &mut failures);
+            let alloc = allocs.vms.get(id).copied();
+            self.append(
+                Key::VmAlloc(*id),
+                &with_alloc(&points, alloc),
+                &mut failures,
+            );
         }
         // 풀은 5초마다 재지 않으므로 지난 기록 뒤의 칸마다 지금 값을 쓴다(처음은 지금 칸 하나).
         let step = Tier::Raw5s.step_ms();
@@ -515,18 +555,24 @@ impl History {
             prev.map_or(now_b, |p| p.div_euclid(step) + 1)
                 .clamp(now_b - i64::from(Tier::Raw5s.rows()) + 1, now_b)
         };
-        for (id, (total, available)) in pools {
-            let values = pool_values(*total, *available, allocs.pools.get(id).copied()).to_vec();
+        let level = |key: Key, values: Vec<Option<f32>>| {
             // 이미 쓴 칸(같은 5초 안에 두 번 기록함, 시계가 뒤로 감)은 건너뛴다.
-            let last = match self.handle(Key::Pool(*id), false) {
+            let last = match self.handle(key, false) {
                 Ok(Some(h)) => h.lock().unwrap().last(Tier::Raw5s),
                 _ => None,
             };
             let from_b = last.map_or(since_b, |l| since_b.max(l + 1));
-            let points: Vec<_> = (from_b..=now_b)
+            (from_b..=now_b)
                 .map(|b| (b * step, values.clone()))
-                .collect();
+                .collect::<Vec<_>>()
+        };
+        for (id, (total, available)) in pools {
+            let points = level(Key::Pool(*id), pool_values(*total, *available).to_vec());
             self.append(Key::Pool(*id), &points, &mut failures);
+            if let Some(prov) = allocs.pools.get(id) {
+                let points = level(Key::PoolProv(*id), prov_values(*prov).to_vec());
+                self.append(Key::PoolProv(*id), &points, &mut failures);
+            }
         }
         let handles: Vec<(Key, Handle)> = {
             let open = self.open.lock().unwrap();
@@ -688,33 +734,22 @@ impl History {
         };
         let tier = Tier::Hour6;
         let (first, node) = self.columns(Key::Node, tier, q.from, q.until)?;
-        let node_at = |f: MetricField| {
-            let i = SeriesKind::Node
-                .fields()
-                .iter()
-                .position(|x| *x == f)
-                .unwrap();
-            &node[i]
-        };
-        let (node_cpu, node_alloc) = (node_at(MetricField::Cpu), node_at(MetricField::VcpusAlloc));
+        let (_, node_allocs) = self.columns(Key::NodeAlloc, tier, q.from, q.until)?;
+        let at =
+            |kind: SeriesKind, f: MetricField| kind.fields().iter().position(|x| *x == f).unwrap();
+        let node_cpu = &node[at(SeriesKind::Node, MetricField::Cpu)];
+        let node_alloc = &node_allocs[at(SeriesKind::NodeAlloc, MetricField::VcpusAlloc)];
         let count = node_cpu.len();
         let owned = self.owned_vms();
         let mut ids: Vec<Uuid> = self.files(SeriesKind::Vm);
         if let Some(owned) = &owned {
             ids.retain(|id| owned.contains_key(id));
         }
-        let vm_at = |f: MetricField| {
-            SeriesKind::Vm
-                .fields()
-                .iter()
-                .position(|x| *x == f)
-                .unwrap()
-        };
         let (cpu, rss, va, ma) = (
-            vm_at(MetricField::Cpu),
-            vm_at(MetricField::MemRss),
-            vm_at(MetricField::VcpusAlloc),
-            vm_at(MetricField::MemAlloc),
+            at(SeriesKind::Vm, MetricField::Cpu),
+            at(SeriesKind::Vm, MetricField::MemRss),
+            at(SeriesKind::VmAlloc, MetricField::VcpusAlloc),
+            at(SeriesKind::VmAlloc, MetricField::MemAlloc),
         );
         // 열마다 (AVG 합, MAX 합)
         let mut sums = vec![[(0f64, 0f64); 4]; count];
@@ -728,6 +763,7 @@ impl History {
         };
         for id in &ids {
             let (_, cols) = self.columns(Key::Vm(*id), tier, q.from, q.until)?;
+            let (_, allocs) = self.columns(Key::VmAlloc(*id), tier, q.from, q.until)?;
             let now_vcpus = owned.as_ref().and_then(|o| o.get(id)).map(|v| *v as f32);
             for (k, sum) in sums.iter_mut().enumerate() {
                 let vcpus = |a: f32| {
@@ -738,15 +774,15 @@ impl History {
                     }
                 };
                 let c = cols[cpu][k];
-                let v = vcpus(cols[va][k].avg);
+                let v = vcpus(allocs[va][k].avg);
                 add(
                     &mut sum[0],
                     c.avg * v / 100.0,
-                    c.max * vcpus(cols[va][k].max) / 100.0,
+                    c.max * vcpus(allocs[va][k].max) / 100.0,
                 );
                 add(&mut sum[1], cols[rss][k].avg, cols[rss][k].max);
-                add(&mut sum[2], cols[va][k].avg, cols[va][k].max);
-                add(&mut sum[3], cols[ma][k].avg, cols[ma][k].max);
+                add(&mut sum[2], allocs[va][k].avg, allocs[va][k].max);
+                add(&mut sum[3], allocs[ma][k].avg, allocs[ma][k].max);
             }
         }
         let column = |j: usize, known: &dyn Fn(usize) -> bool| Cf {
@@ -866,7 +902,7 @@ impl History {
                         fill(s.t, &s.values());
                     }
                 }
-                Key::Pool(_) => {}
+                _ => {}
             }
         }
         Ok((first, columns))
@@ -880,15 +916,15 @@ impl History {
         full: bool,
     ) -> Result<HistoryReply, HistoryError> {
         let tier = choose_tier(q.from, q.until, now);
-        let (first, columns) = self.columns(key, tier, q.from, q.until)?;
-        Ok(build_reply(
-            tier,
-            first,
-            key.kind().fields(),
-            &columns,
-            q.points,
-            full,
-        ))
+        let (first, mut columns) = self.columns(key, tier, q.from, q.until)?;
+        let mut fields = key.kind().fields().to_vec();
+        // 노드·VM·풀 기록은 곁의 할당·프로비전 파일 열을 붙여 낸다(같은 칸 창이라 길이가 같다).
+        if full && let Some(alloc) = key.alloc() {
+            let (_, more) = self.columns(alloc, tier, q.from, q.until)?;
+            fields.extend_from_slice(alloc.kind().fields());
+            columns.extend(more);
+        }
+        Ok(build_reply(tier, first, &fields, &columns, q.points, full))
     }
 
     /// 범위 평균 CPU 상위 VM `top`개(이 노드가 주인인 VM, 파일이나 저장소에 있는 것)
@@ -925,10 +961,16 @@ impl History {
                 "a metrics history file is at most {MAX_HISTORY_BYTES} bytes"
             )));
         }
+        // 받은 파일의 종류로 VM 기록인지 할당 기록인지 가른다(계획 81). 할당 파일은 기능 `capacity-forecast`를 아는
+        // 노드에만 보낸다.
+        let key = match rrd::kind_of(bytes) {
+            Some(SeriesKind::VmAlloc) => Key::VmAlloc(vm),
+            _ => Key::Vm(vm),
+        };
         // 밀어 넘긴 뒤 지운 핸들을 잡았으면 새 파일로 한 번 더 한다(지운 파일에 합치면 잃는다).
         for _ in 0..2 {
             let handle = self
-                .handle(Key::Vm(vm), true)
+                .handle(key, true)
                 .map_err(io_error)?
                 .ok_or(HistoryError::Disabled)?;
             let mut rrd = handle.lock().unwrap();
@@ -936,7 +978,7 @@ impl History {
                 continue;
             }
             rrd.merge(bytes).map_err(io_error)?;
-            tracing::info!(vm = %vm, "merged metrics history pushed by another node");
+            tracing::info!(vm = %vm, series = ?key, "merged metrics history pushed by another node");
             return Ok(());
         }
         Err(HistoryError::Io(
@@ -944,10 +986,10 @@ impl History {
         ))
     }
 
-    /// VM 파일을 디스크에 닿게 한 뒤 통째로 읽는다(밀어 넘기기): (바이트, 머리 차례). 파일이 없으면 `None`이다.
+    /// VM(할당) 파일을 디스크에 닿게 한 뒤 통째로 읽는다(밀어 넘기기): (바이트, 머리 차례). 파일이 없으면 `None`이다.
     /// 막히는 호출이다.
-    fn file_bytes(&self, vm: Uuid) -> io::Result<Option<(Vec<u8>, u64)>> {
-        let Some(handle) = self.handle(Key::Vm(vm), false)? else {
+    fn file_bytes(&self, key: Key) -> io::Result<Option<(Vec<u8>, u64)>> {
+        let Some(handle) = self.handle(key, false)? else {
             return Ok(None);
         };
         let mut rrd = handle.lock().unwrap();
@@ -962,8 +1004,7 @@ impl History {
 
     /// 밀어 넘긴 VM 파일을 읽은 뒤 바뀌지 않았으면(쓰지 않은 것이 없고 머리 차례 `seq`가 같으면) 닫고 지운다.
     /// 그사이 다른 노드가 합쳐 넣었거나 새 점을 썼으면 두고 false다. 막히는 호출이다.
-    fn remove_pushed(&self, vm: Uuid, seq: u64) -> io::Result<bool> {
-        let key = Key::Vm(vm);
+    fn remove_pushed(&self, key: Key, seq: u64) -> io::Result<bool> {
         let Some(handle) = self.handle(key, false)? else {
             return Ok(true);
         };
@@ -993,10 +1034,14 @@ impl History {
             return 0;
         };
         // (디렉터리, 노드 파일 자리인지): 노드 자리는 `node.rrd`, 나머지는 `{uuid}.rrd` 옆의 것만 본다.
+        let alloc = dir.join(rrd::ALLOC_DIR);
         let places = [
             (dir.clone(), true),
             (dir.join("vm"), false),
             (dir.join("pool"), false),
+            (alloc.clone(), true),
+            (alloc.join("vm"), false),
+            (alloc.join("pool"), false),
         ];
         let now = std::time::SystemTime::now();
         let mut removed = 0;
@@ -1247,8 +1292,8 @@ async fn vm_changed(watch: &mut Option<Watch>, history: &History) -> bool {
 
 /// 밀어 넘길 (주인 노드, VM)을 주인마다 돌아가며 늘어놓는다(리뷰 2 #8: 답하지 않는 노드의 VM이 앞에 몰려 한 차례
 /// 기한을 다 쓰고 다른 노드의 VM이 늘 남지 않게). 주인 순서는 처음 나온 순서, 한 주인 안은 받은 순서다.
-fn by_owner(pushes: Vec<(Uuid, Uuid)>) -> Vec<(Uuid, Uuid)> {
-    let mut owners: Vec<(Uuid, std::collections::VecDeque<Uuid>)> = Vec::new();
+fn by_owner<T>(pushes: Vec<(Uuid, T)>) -> Vec<(Uuid, T)> {
+    let mut owners: Vec<(Uuid, std::collections::VecDeque<T>)> = Vec::new();
     for (owner, vm) in pushes {
         match owners.iter_mut().find(|(o, _)| *o == owner) {
             Some((_, vms)) => vms.push_back(vm),
@@ -1270,8 +1315,8 @@ fn by_owner(pushes: Vec<(Uuid, Uuid)>) -> Vec<(Uuid, Uuid)> {
 /// 앞 정리 차례에 지울 후보였던 파일(두 차례 연속 후보여야 지운다)
 #[derive(Debug, Default)]
 struct Seen {
-    vms: HashSet<Uuid>,
-    pools: HashSet<Uuid>,
+    /// VM·풀 기록과 그 할당·프로비전 기록(계획 81)
+    keys: HashSet<Key>,
 }
 
 struct Scanner {
@@ -1279,8 +1324,8 @@ struct Scanner {
     cluster: Arc<Cluster>,
     pusher: Arc<dyn HistoryPusher>,
     seen: Seen,
-    /// 받는 쪽이 `Invalid`나 `Disabled`로 거절한 VM: (연속 거절 수, 다시 보낼 수 있는 때)
-    refused: Mutex<HashMap<Uuid, (u32, tokio::time::Instant)>>,
+    /// 받는 쪽이 `Invalid`나 `Disabled`로 거절한 VM 기록(할당 기록은 따로): (연속 거절 수, 다시 보낼 수 있는 때)
+    refused: Mutex<HashMap<Key, (u32, tokio::time::Instant)>>,
     /// 한 차례의 밀어 넘기기를 모두 기다리는 시간
     push_deadline: Duration,
 }
@@ -1306,9 +1351,20 @@ impl Scanner {
         let history = self.history.clone();
         let files = tokio::task::spawn_blocking(move || {
             history.sweep_aside(ASIDE_KEEP);
+            let keys = |kind, key: fn(Uuid) -> Key| {
+                history.files(kind).into_iter().map(key).collect::<Vec<_>>()
+            };
             (
-                history.files(SeriesKind::Vm),
-                history.files(SeriesKind::Pool),
+                [
+                    keys(SeriesKind::Vm, Key::Vm),
+                    keys(SeriesKind::VmAlloc, Key::VmAlloc),
+                ]
+                .concat(),
+                [
+                    keys(SeriesKind::Pool, Key::Pool),
+                    keys(SeriesKind::PoolProv, Key::PoolProv),
+                ]
+                .concat(),
             )
         })
         .await;
@@ -1344,7 +1400,8 @@ impl Scanner {
         let mut seen = Seen::default();
         let mut pushes = Vec::new();
         let clock = tokio::time::Instant::now();
-        for id in vm_files {
+        for key in vm_files {
+            let Some(id) = key.vm() else { continue };
             // 아직 재는 중이거나 기록하지 않은 점이 있으면 다음 차례에 본다(리뷰 2 #3: 밀어 넘긴 뒤 다음 기록이 파일을
             // 다시 만들지 않게).
             if busy(id)
@@ -1354,41 +1411,47 @@ impl Scanner {
                 continue;
             }
             let Some(vm) = vms.iter().find(|vm| vm.id == id) else {
-                seen.vms.insert(id);
-                if caught_up && self.seen.vms.contains(&id) {
-                    self.remove_gone(Key::Vm(id)).await;
+                seen.keys.insert(key);
+                if caught_up && self.seen.keys.contains(&key) {
+                    self.remove_gone(key).await;
                 }
                 continue;
             };
             let Some(owner) = vm.status.node.or(vm.spec.node).filter(|o| *o != me) else {
                 continue;
             };
-            // 받는 쪽이 온라인이고 기록을 알 때만 보낸다(옛 노드는 다음 차례에 다시 본다).
+            // 받는 쪽이 온라인이고 기록을 알 때만 보낸다(옛 노드는 다음 차례에 다시 본다). 할당 기록은 용량 예측을
+            // 아는 노드에만 보낸다(앞 판은 그 파일을 받을 수 없다 — 계획 81 리뷰 1).
+            let feature = match key {
+                Key::VmAlloc(_) => CAPACITY_FORECAST,
+                _ => METRICS_HISTORY,
+            };
             let ready = nodes.iter().any(|n| {
-                n.id == owner
-                    && n.status.online
-                    && n.status.features.iter().any(|f| f == METRICS_HISTORY)
+                n.id == owner && n.status.online && n.status.features.iter().any(|f| f == feature)
             });
             let refused =
-                (self.refused.lock().unwrap().get(&id)).is_some_and(|(_, at)| *at > clock);
+                (self.refused.lock().unwrap().get(&key)).is_some_and(|(_, at)| *at > clock);
             if ready && !refused {
-                pushes.push((owner, id));
+                pushes.push((owner, key));
             }
         }
-        for id in pool_files {
+        for key in pool_files {
+            let (Key::Pool(id) | Key::PoolProv(id)) = key else {
+                continue;
+            };
             if busy(id) || pools.iter().any(|p| p.id == id) {
                 continue;
             }
-            seen.pools.insert(id);
-            if caught_up && self.seen.pools.contains(&id) {
-                self.remove_gone(Key::Pool(id)).await;
+            seen.keys.insert(key);
+            if caught_up && self.seen.keys.contains(&key) {
+                self.remove_gone(key).await;
             }
         }
         self.seen = seen;
         self.refused
             .lock()
             .unwrap()
-            .retain(|id, _| vms.iter().any(|vm| vm.id == *id));
+            .retain(|key, _| key.vm().is_some_and(|id| vms.iter().any(|vm| vm.id == id)));
         let this = &*self;
         let all = futures_util::stream::iter(by_owner(pushes))
             .for_each_concurrent(PUSH_CONCURRENCY, |(owner, id)| this.push(owner, id));
@@ -1399,10 +1462,12 @@ impl Scanner {
         }
     }
 
-    /// VM 기록을 주인 노드 `owner`에 밀어 넘기고, 받은 쪽이 합쳤으면 이 노드의 파일을 지운다.
-    async fn push(&self, owner: Uuid, vm: Uuid) {
+    /// VM 기록(또는 그 할당 기록)을 주인 노드 `owner`에 밀어 넘기고, 받은 쪽이 합쳤으면 이 노드의 파일을 지운다.
+    async fn push(&self, owner: Uuid, key: Key) {
+        let Some(vm) = key.vm() else { return };
         let history = self.history.clone();
-        let (bytes, seq) = match tokio::task::spawn_blocking(move || history.file_bytes(vm)).await {
+        let (bytes, seq) = match tokio::task::spawn_blocking(move || history.file_bytes(key)).await
+        {
             Ok(Ok(Some(read))) => read,
             Ok(Ok(None)) | Err(_) => return,
             Ok(Err(e)) => {
@@ -1415,12 +1480,12 @@ impl Scanner {
             result,
             Err(HistoryError::Invalid(_) | HistoryError::Disabled)
         ) {
-            self.refused.lock().unwrap().remove(&vm);
+            self.refused.lock().unwrap().remove(&key);
         }
         match result {
             Ok(()) => {
                 let history = self.history.clone();
-                match tokio::task::spawn_blocking(move || history.remove_pushed(vm, seq)).await {
+                match tokio::task::spawn_blocking(move || history.remove_pushed(key, seq)).await {
                     Ok(Ok(true)) => {
                         tracing::info!(vm = %vm, node = %owner, "pushed metrics history to the VM's node")
                     }
@@ -1442,11 +1507,11 @@ impl Scanner {
             // 때마다 두 배로 늦춰 다시 본다(리뷰 2 #1).
             Err(e @ (HistoryError::Invalid(_) | HistoryError::Disabled)) => {
                 let mut refused = self.refused.lock().unwrap();
-                let n = refused.get(&vm).map_or(0, |(n, _)| *n).saturating_add(1);
+                let n = refused.get(&key).map_or(0, |(n, _)| *n).saturating_add(1);
                 let wait = REFUSED_BACKOFF
                     .saturating_mul(1 << (n - 1).min(16))
                     .min(MAX_REFUSED_BACKOFF);
-                refused.insert(vm, (n, tokio::time::Instant::now() + wait));
+                refused.insert(key, (n, tokio::time::Instant::now() + wait));
                 if e == HistoryError::Disabled {
                     tracing::info!(vm = %vm, node = %owner, retry_in_secs = wait.as_secs(), "the VM's node has metrics history turned off; keeping it");
                 } else {
@@ -1462,9 +1527,11 @@ impl Scanner {
     /// Raft에 없는 VM·풀의 파일을 지우기 바로 전에 다시 읽어 여전히 없으면 지운다.
     async fn remove_gone(&self, key: Key) {
         let still_gone = match key {
-            Key::Vm(id) => matches!(self.cluster.get::<VmSpec>(id), Ok(None)),
-            Key::Pool(id) => matches!(self.cluster.get::<StoragePoolSpec>(id), Ok(None)),
-            Key::Node => false,
+            Key::Vm(id) | Key::VmAlloc(id) => matches!(self.cluster.get::<VmSpec>(id), Ok(None)),
+            Key::Pool(id) | Key::PoolProv(id) => {
+                matches!(self.cluster.get::<StoragePoolSpec>(id), Ok(None))
+            }
+            Key::Node | Key::NodeAlloc => false,
         };
         if !still_gone {
             return;
@@ -1792,9 +1859,9 @@ mod tests {
         a.push(24, Some((vm, 30.0)));
         a.clock.set(T0 + 121_000);
         a.history.flush(&HashMap::new());
-        let (bytes, _) = a.history.file_bytes(vm).unwrap().unwrap();
+        let (bytes, _) = a.history.file_bytes(Key::Vm(vm)).unwrap().unwrap();
         assert!(bytes.len() < MAX_HISTORY_BYTES);
-        assert_eq!(a.history.file_bytes(Uuid::nil()).unwrap(), None);
+        assert_eq!(a.history.file_bytes(Key::Vm(Uuid::nil())).unwrap(), None);
 
         let b = Fx::new();
         b.clock.set(T0 + 121_000);
@@ -1816,7 +1883,7 @@ mod tests {
 
         a.history.remove(Key::Vm(vm)).unwrap();
         assert!(!rrd::vm_path(&a.metrics_dir(), vm).exists());
-        assert_eq!(a.history.file_bytes(vm).unwrap(), None);
+        assert_eq!(a.history.file_bytes(Key::Vm(vm)).unwrap(), None);
     }
 
     /// 모으기는 노드 열의 AVG와 범위 평균 CPU 상위 VM이다.
@@ -2118,6 +2185,31 @@ mod tests {
         assert_eq!(day.tier, Tier::Min1);
         assert_eq!(day.columns["vcpus_alloc"].avg[120], Some(2.0));
 
+        // 할당·프로비전은 `alloc/` 아래 따로 둔 파일이고(기존 파일의 칸 목록은 계획 80 그대로), 밀어 넘긴 할당 파일은
+        // 받는 쪽의 할당 파일과 합쳐진다(계획 81 리뷰 1).
+        let owned = f.dir.path().join("owned");
+        assert!(owned.join("alloc").join("node.rrd").exists());
+        assert!(rrd::vm_alloc_path(&owned, vm.id).exists());
+        assert!(rrd::pool_prov_path(&owned, pool.id).exists());
+        let node_file = Rrd::open(&rrd::node_path(&owned), SeriesKind::Node).unwrap();
+        assert_eq!(node_file.1, Opened::Existing);
+        assert_eq!(node_file.0.fields(), NODE_FIELDS);
+        let (bytes, _) = history.file_bytes(Key::VmAlloc(vm.id)).unwrap().unwrap();
+        let other_dir = f.dir.path().join("other");
+        let other = History::open(Some(other_dir.clone()), f.store.clone(), f.clock.clone());
+        other.receive(vm.id, &bytes).unwrap();
+        assert!(rrd::vm_alloc_path(&other_dir, vm.id).exists());
+        assert!(!rrd::vm_path(&other_dir, vm.id).exists());
+        let v = other
+            .read(&query(
+                HistoryScope::Vm { id: vm.id },
+                T0,
+                T0 + 115_000,
+                300,
+            ))
+            .unwrap();
+        assert_eq!(v.columns["vcpus_alloc"].avg, vec![Some(2.0); 24]);
+
         // 주인을 모르는 기록은 할당 칸을 모른다.
         f.history.flush(&HashMap::new());
         let plain = f
@@ -2159,29 +2251,27 @@ mod tests {
             rrd.flush().unwrap();
         };
         let upgraded = |t: i64| t >= T0 + H6;
-        write(Key::Node, &|t| {
-            let mut v = vec![Some(10.0); 9];
-            v.extend(if upgraded(t) {
-                [Some(3.0), Some(3072.0)]
-            } else {
-                [None, None]
-            });
-            v
-        });
-        let vm = |cpu: f32, rss: f32, vcpus: f32, mem: f32| {
+        // 할당은 따로 둔 파일(계획 81 리뷰 1)
+        let alloc = |vcpus: f32, mem: f32| {
             move |t: i64| {
-                let mut v = vec![Some(cpu), Some(rss), None, None, None, None, None, None];
-                v.extend(if upgraded(t) {
-                    [Some(vcpus), Some(mem)]
+                if upgraded(t) {
+                    vec![Some(vcpus), Some(mem)]
                 } else {
-                    [None, None]
-                });
-                v
+                    vec![None, None]
+                }
             }
         };
-        write(Key::Vm(a), &vm(50.0, 1000.0, 2.0, 2048.0));
-        write(Key::Vm(b), &vm(100.0, 500.0, 1.0, 1024.0));
-        write(Key::Vm(moved), &vm(100.0, 9999.0, 8.0, 9999.0));
+        write(Key::Node, &|_| vec![Some(10.0); 9]);
+        write(Key::NodeAlloc, &alloc(3.0, 3072.0));
+        let vm = |cpu: f32, rss: f32| {
+            move |_| vec![Some(cpu), Some(rss), None, None, None, None, None, None]
+        };
+        write(Key::Vm(a), &vm(50.0, 1000.0));
+        write(Key::VmAlloc(a), &alloc(2.0, 2048.0));
+        write(Key::Vm(b), &vm(100.0, 500.0));
+        write(Key::VmAlloc(b), &alloc(1.0, 1024.0));
+        write(Key::Vm(moved), &vm(100.0, 9999.0));
+        write(Key::VmAlloc(moved), &alloc(8.0, 9999.0));
         // 호스트 몫: 지금 노드 사용 4000 − 주인인 VM의 RSS 256
         let now = T0 + 2 * H6 + 30_000;
         f.clock.set(now);
@@ -2305,6 +2395,48 @@ mod tests {
         scanner.scan().await;
         assert_eq!(pusher.pushed.lock().unwrap().last(), Some(&(old, on_old)));
         assert!(!vms(&history).contains(&on_old));
+        cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 81 리뷰 1: 할당 기록(`alloc/vm`)은 용량 예측을 아는 주인에게만 밀어 넘기고(앞 판은 그 파일을 받을 수 없다),
+    /// 지운 VM·풀의 할당·프로비전 기록은 기록 파일처럼 두 차례 연속 후보일 때 지운다.
+    #[tokio::test]
+    async fn allocation_files_follow_the_vm_only_to_forecast_nodes() {
+        let f = Fx::new();
+        let (cluster, NodeId(_)) = single_node(&f.dir.path().join("cluster")).await;
+        let cluster = Arc::new(cluster);
+        let new = add_node(&cluster, "new", &[METRICS_HISTORY, CAPACITY_FORECAST]).await;
+        let older = add_node(&cluster, "older", &[METRICS_HISTORY]).await;
+        let to_new = add_vm(&cluster, "to-new", Some(new)).await;
+        let to_older = add_vm(&cluster, "to-older", Some(older)).await;
+        let (gone, gone_pool) = (Uuid::now_v7(), Uuid::now_v7());
+        for id in [to_new, to_older, gone] {
+            f.history.handle(Key::Vm(id), true).unwrap().unwrap();
+            f.history.handle(Key::VmAlloc(id), true).unwrap().unwrap();
+        }
+        f.history
+            .handle(Key::PoolProv(gone_pool), true)
+            .unwrap()
+            .unwrap();
+        f.clock.set(T0 + 600_000);
+        let pusher = Arc::new(FakePusher::default());
+        let history = Arc::new(f.history);
+        let mut scanner = Scanner::new(history.clone(), cluster.clone(), pusher.clone());
+        let files = |kind| history.files(kind).into_iter().collect::<HashSet<_>>();
+
+        scanner.scan().await;
+        let mut pushed = pusher.pushed.lock().unwrap().clone();
+        pushed.sort();
+        let mut want = vec![(new, to_new), (new, to_new), (older, to_older)];
+        want.sort();
+        assert_eq!(pushed, want);
+        assert_eq!(files(SeriesKind::Vm), HashSet::from([gone]));
+        assert_eq!(files(SeriesKind::VmAlloc), HashSet::from([to_older, gone]));
+        assert_eq!(history.files(SeriesKind::PoolProv), [gone_pool]);
+        scanner.scan().await;
+        assert_eq!(files(SeriesKind::VmAlloc), HashSet::from([to_older]));
+        assert!(history.files(SeriesKind::Vm).is_empty());
+        assert!(history.files(SeriesKind::PoolProv).is_empty());
         cluster.shutdown().await.unwrap();
     }
 
@@ -2479,13 +2611,13 @@ mod tests {
         let vm = Uuid::now_v7();
         f.push(12, Some((vm, 5.0)));
         f.history.flush(&HashMap::new());
-        let (bytes, seq) = f.history.file_bytes(vm).unwrap().unwrap();
+        let (bytes, seq) = f.history.file_bytes(Key::Vm(vm)).unwrap().unwrap();
         // 그사이 다른 노드가 같은 VM 기록을 합쳐 넣었다.
         f.history.receive(vm, &bytes).unwrap();
-        assert!(!f.history.remove_pushed(vm, seq).unwrap());
+        assert!(!f.history.remove_pushed(Key::Vm(vm), seq).unwrap());
         assert!(rrd::vm_path(&f.metrics_dir(), vm).exists());
-        let (_, seq) = f.history.file_bytes(vm).unwrap().unwrap();
-        assert!(f.history.remove_pushed(vm, seq).unwrap());
+        let (_, seq) = f.history.file_bytes(Key::Vm(vm)).unwrap().unwrap();
+        assert!(f.history.remove_pushed(Key::Vm(vm), seq).unwrap());
         assert!(!rrd::vm_path(&f.metrics_dir(), vm).exists());
         // 지운 뒤 받은 것은 새 파일에 합친다.
         f.history.receive(vm, &bytes).unwrap();
@@ -2549,7 +2681,7 @@ mod tests {
             "pushed again at once"
         );
         assert!(rrd::vm_path(&history.dir.clone().unwrap(), vm).exists());
-        let (n, at) = scanner.refused.lock().unwrap()[&vm];
+        let (n, at) = scanner.refused.lock().unwrap()[&Key::Vm(vm)];
         assert_eq!(n, 1);
         assert!(at > tokio::time::Instant::now() + REFUSED_BACKOFF - Duration::from_secs(5));
         cluster.shutdown().await.unwrap();
