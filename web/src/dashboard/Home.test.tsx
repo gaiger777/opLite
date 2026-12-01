@@ -223,10 +223,13 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
     "/vms?sort=-use_mem",
   );
   expect(screen.getByText("Most memory · top 8")).toBeInTheDocument();
-  // 네트워크 정렬 — VM 목록에는 네트워크 사용 열이 없어 "모두 보기"는 그냥 목록
+  // 네트워크 정렬 — "모두 보기"는 VM 목록의 네트워크 사용 열로
   await user.click(screen.getByRole("radio", { name: "Network" }));
   await waitFor(() => expect(asked.vms).toContain("?sort=network&limit=8"));
-  expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/vms");
+  expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute(
+    "href",
+    "/vms?sort=-use_net",
+  );
   await expectNoAxeViolations(container);
 });
 
@@ -280,6 +283,16 @@ it("reads node and VM history for longer periods", async () => {
   await waitFor(() =>
     expect(asked.history.some((h) => /^node node-a \?from=\d+&points=120$/.test(h))).toBe(true),
   );
+  // 30일·1년은 기록의 month·year(사용자 피드백 — 예전 대시보드의 1개월·1년)
+  await user.click(screen.getByRole("radio", { name: "30 d" }));
+  await waitFor(() => expect(asked.history).toContain("node node-a ?range=month&points=120"));
+  await user.click(screen.getByRole("radio", { name: "1 y" }));
+  await waitFor(() => expect(asked.history).toContain(`vm db ?range=year&points=120`));
+  expect(
+    await within(screen.getByRole("group", { name: "node-a" })).findByRole("img", {
+      name: "CPU over the last 1 y, now 20 %",
+    }),
+  ).toBeInTheDocument();
 });
 
 it("customizes the home in a drawer: switches, order, presets and reset, saved per user", async () => {
@@ -299,12 +312,21 @@ it("customizes the home in a drawer: switches, order, presets and reset, saved p
   expect(saved().hidden).toContain("vmUsage");
   // 키보드로 순서 바꾸기
   await user.click(within(list).getByRole("button", { name: "Move Alerts up" }));
-  expect(saved().order.indexOf("alerts")).toBeLessThan(saved().order.indexOf("vmUsage"));
+  expect(saved().order.indexOf("alerts")).toBeLessThan(saved().order.indexOf("clusterCharts"));
   // 프리셋: 최소 → 요약·경보·작업만
   await user.click(within(drawer).getByRole("radio", { name: "Minimal" }));
   expect(widgets()).toEqual(["summary", "alerts", "tasks"]);
   await user.click(within(drawer).getByRole("button", { name: "Reset to default" }));
-  expect(widgets()).toEqual(["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites"]);
+  expect(widgets()).toEqual([
+    "summary",
+    "nodes",
+    "vmUsage",
+    "clusterCharts",
+    "alerts",
+    "tasks",
+    "map",
+    "favorites",
+  ]);
   expect(within(drawer).getByRole("radio", { name: "Operator" })).toBeChecked();
   await expectNoAxeViolations(drawer);
   await user.click(within(drawer).getByRole("button", { name: "Done" }));

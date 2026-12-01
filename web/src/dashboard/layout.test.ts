@@ -1,6 +1,7 @@
 import {
   DEFAULT_LAYOUT,
   LAYOUT_KEY,
+  LAYOUT_VERSION,
   moveTo,
   parseLayout,
   presetLayout,
@@ -20,11 +21,12 @@ it("turns a preset into an order with the chosen widgets first and the rest hidd
   expect(minimal.hidden).toContain("nodes");
   expect(presetOf(minimal)).toBe("minimal");
   expect(presetOf(DEFAULT_LAYOUT)).toBe("operator");
-  // 운영자 기본: 요약·노드별 현황·VM별 사용량·경보·작업·맵(+ 지난 홈의 즐겨찾기)
+  // 운영자 기본: 요약·노드별 현황·VM별 사용량·클러스터 부하 차트·경보·작업·맵(+ 지난 홈의 즐겨찾기)
   expect(DEFAULT_LAYOUT.order.filter((w) => !DEFAULT_LAYOUT.hidden.includes(w))).toEqual([
     "summary",
     "nodes",
     "vmUsage",
+    "clusterCharts",
     "alerts",
     "tasks",
     "map",
@@ -45,6 +47,18 @@ it("reads a saved layout, drops unknown widgets and adds new ones at the end", (
   expect(saved.hidden).toContain("summary");
   expect(saved.hidden).not.toContain("nodes");
   expect(saved.hidden).toContain("pools");
+});
+
+it("turns a newly default widget on once for a layout saved before it became default", () => {
+  // 판 표시가 없는 옛 운영자 배치(클러스터 부하 차트가 꺼짐) → 한 번 켜 준다
+  const old = { order: [...WIDGETS], hidden: ["pools", "clusterCharts"] };
+  const migrated = parseLayout(JSON.stringify(old));
+  expect(migrated.hidden).toEqual(["pools"]);
+  expect(presetOf(migrated)).toBe("operator");
+  // 그 뒤 사용자가 끄면 새 판으로 저장되어 그대로 꺼져 있다
+  writeLayout("carol", toggle(migrated, "clusterCharts", false));
+  expect(JSON.parse(localStorage.getItem(`opl.carol.${LAYOUT_KEY}`)!).v).toBe(LAYOUT_VERSION);
+  expect(readLayout("carol").hidden).toContain("clusterCharts");
 });
 
 it("saves the layout per user in the browser", () => {

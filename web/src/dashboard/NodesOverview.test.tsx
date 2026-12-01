@@ -156,7 +156,16 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   // 요약 → 노드별 현황(표) → VM별 사용량 → 경보 → 최근 작업 → 맵 축소판(기본 "운영자" 프리셋 순서)
   expect(
     [...container.querySelectorAll("[data-widget]")].map((el) => el.getAttribute("data-widget")),
-  ).toEqual(["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites"]);
+  ).toEqual([
+    "summary",
+    "nodes",
+    "vmUsage",
+    "clusterCharts",
+    "alerts",
+    "tasks",
+    "map",
+    "favorites",
+  ]);
   const names = regionNames();
   expect(names.indexOf("Cluster health")).toBeLessThan(names.indexOf("Nodes overview"));
   // 지난 홈의 용량·노드 부하 위젯은 표가 대신한다.

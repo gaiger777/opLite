@@ -230,7 +230,10 @@ function Dashboard() {
       { replace: true },
     );
   const unavailable = clusterRead ? new Set<WidgetId>() : CLUSTER_ONLY;
-  const visible = layout.order.filter((w) => !layout.hidden.includes(w) && !unavailable.has(w));
+  // 휴대폰에는 클러스터 부하 차트를 그리지 않는다(좁은 폭에 맞지 않고 무겁다 — 당직 보기 설계). 운영자 기본에 켜져 있어도.
+  const visible = layout.order.filter(
+    (w) => !layout.hidden.includes(w) && !unavailable.has(w) && !(phone && w === "clusterCharts"),
+  );
   const loading = <p className="text-sm text-muted-foreground">{t("common.loading")}</p>;
 
   const widget = (id: WidgetId): React.ReactNode => {

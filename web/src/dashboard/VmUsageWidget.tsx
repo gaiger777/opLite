@@ -55,11 +55,12 @@ const DOT: Record<StatusTone, string> = {
 /** 홈에 보이는 VM 수 */
 export const TOP_VMS = 8;
 const SORTS: VmSort[] = ["cpu", "memory", "disk_io", "network"];
-/** "모두 보기"가 여는 VM 목록의 사용 열(큰 값부터). 네트워크는 목록에 열이 없다. */
-const LIST_SORT: Partial<Record<VmSort, string>> = {
+/** "모두 보기"가 여는 VM 목록의 사용 열(큰 값부터) */
+const LIST_SORT: Record<VmSort, string> = {
   cpu: "-use_cpu",
   memory: "-use_mem",
   disk_io: "-use_io",
+  network: "-use_net",
 };
 
 /** VM 한 줄의 사용: 1시간이면 사용 목록의 점, 아니면 VM 기록 */
@@ -291,7 +292,7 @@ export function VmUsageWidget({
   );
   const all = (
     <Link
-      to={LIST_SORT[sort] ? `/vms?sort=${LIST_SORT[sort]}` : "/vms"}
+      to={`/vms?sort=${LIST_SORT[sort]}`}
       className="inline-flex items-center gap-0.5 text-sm whitespace-nowrap underline-offset-4 hover:underline"
     >
       {t("home.viewAll")}

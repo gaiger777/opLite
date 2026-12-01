@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 
 import type { Vm } from "@/api/types";
+import { NetText } from "@/dashboard/NetText";
 import { Sparkline } from "@/dashboard/Sparkline";
 import { lastValue, memText, pctText, rateText, type VmUsage, vmTrend } from "@/dashboard/usage";
 
@@ -14,7 +15,7 @@ export function UsageCell({
 }: {
   vm: Vm;
   usage: VmUsage | undefined;
-  resource: "cpu" | "mem" | "io";
+  resource: "cpu" | "mem" | "io" | "net";
   /** 휴대폰 카드: 차트 아래에 이름·값 */
   stacked?: boolean;
 }) {
@@ -29,7 +30,16 @@ export function UsageCell({
   const values = trend[resource];
   const format = resource === "cpu" ? pctText : resource === "mem" ? memText : rateText;
   const now = lastValue(values);
-  const text = now === null ? "—" : format(now);
+  // 네트워크는 받기·보내기(차트는 둘의 합) — 홈 VM 위젯과 같은 글
+  const rx = lastValue(trend.rx);
+  const tx = lastValue(trend.tx);
+  const net = resource === "net";
+  const text =
+    now === null
+      ? "—"
+      : net
+        ? t("home.netNow", { rx: rateText(rx ?? 0), tx: rateText(tx ?? 0) })
+        : format(now);
   const name = t(`vms.use.${resource}`);
   const chart = (
     <Sparkline
@@ -44,10 +54,10 @@ export function UsageCell({
   );
   if (stacked) {
     return (
-      <div className="flex min-w-0 flex-col gap-0.5">
+      <div className={cn("flex min-w-0 flex-col gap-0.5", net && "col-span-2")}>
         {chart}
         <span className="truncate text-xs tabular-nums">
-          {name} {text}
+          {name} {net ? <NetText rx={rx} tx={tx} /> : text}
         </span>
       </div>
     );
@@ -55,7 +65,9 @@ export function UsageCell({
   return (
     <span className="flex items-center gap-2">
       {chart}
-      <span className="min-w-14 text-right text-[13px] font-medium tabular-nums">{text}</span>
+      <span className="min-w-14 text-right text-[13px] font-medium tabular-nums">
+        {net ? <NetText rx={rx} tx={tx} stacked /> : text}
+      </span>
     </span>
   );
 }
