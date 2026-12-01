@@ -39,7 +39,8 @@ use orbivisor_types::replication::{
     ReplicaRecovery, ReplicaStatus, ReplicationState, ReplicationTarget,
 };
 use orbivisor_types::resource::{Resource, ResourceSpec};
-use orbivisor_types::settings::PlacementPolicy;
+use orbivisor_types::settings::{HaReserve, PlacementPolicy};
+use orbivisor_types::simulate::HaReadiness;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
 use orbivisor_types::vm::{
     DEFAULT_HA_PRIORITY, HaState, PowerState, Vm, VmHaStatus, VmPhase, VmSpec, VmStatus,
@@ -55,10 +56,10 @@ use crate::placement::{self, Assign, Candidate};
 use crate::power_fence::{PowerFence, PowerOff, power_off};
 use crate::scheduler::{
     Inventory, disk_moves, node_fits, replica_fits_with, replica_migration_fits,
-    replica_migration_fits_with, replica_moves, vm_fits,
+    replica_migration_fits_with, replica_moves, reserve_check, vm_fits,
 };
 use crate::score::{Loads, Scorer};
-use crate::simulate::failure_outcome;
+use crate::simulate::{failure_outcome, readiness};
 use crate::state::AppState;
 use crate::vms::{RuleCheck, start_migration};
 
@@ -246,6 +247,8 @@ struct Plans {
     at: Option<Instant>,
     /// 노드 → VM → 대상 노드
     targets: BTreeMap<Uuid, BTreeMap<Uuid, Uuid>>,
+    /// HA 가능 노드마다의 결과로 낸 N+1 판정(설계 §3.4)
+    readiness: Option<HaReadiness>,
 }
 
 /// 미리 고르기 계산([`plan`])은 HA VM × 노드 × VM만큼 걸리므로 core 실행기 밖(`spawn_blocking`)에서 한다. 결과는
@@ -486,6 +489,7 @@ fn plan(
     b: Instant,
     down: &BTreeSet<Uuid>,
     policy: PlacementPolicy,
+    reserve: Option<HaReserve>,
 ) -> Plans {
     let loads = Loads::from_leases(leases, &inv.nodes, now);
     let scorer = Scorer {
@@ -494,17 +498,20 @@ fn plan(
     };
     let eligible = |n: &Node| !down.contains(&n.id) && ready(now, b, leases, n);
     let mut targets = BTreeMap::new();
+    let mut cases = Vec::new();
     for node in inv.nodes.iter().filter(|n| n.status.ha.is_some()) {
-        if !inv.vms.iter().any(|vm| recoverable(vm, node.id)) {
-            continue;
-        }
         let outcome = failure_outcome(inv, &[node.id], eligible, &scorer);
-        let chosen = outcome.moves.iter().map(|m| (m.vm, m.to)).collect();
-        targets.insert(node.id, chosen);
+        if inv.vms.iter().any(|vm| recoverable(vm, node.id)) {
+            let chosen = outcome.moves.iter().map(|m| (m.vm, m.to)).collect();
+            targets.insert(node.id, chosen);
+        }
+        cases.push((node, outcome));
     }
+    let reserve = reserve.map(|r| reserve_check(inv, r));
     Plans {
         at: Some(now),
         targets,
+        readiness: Some(readiness(inv, &cases, reserve)),
     }
 }
 
@@ -667,9 +674,12 @@ async fn tick(
     };
     // 노드가 리스 갱신에 실어 보낸 부하 요약과 배치 정책. 이 틱의 모든 대상 고르기가 쓴다.
     let loads = Loads::from_leases(&leases, &inv.nodes, now);
-    let policy = crate::settings::current(cluster)
+    let settings = crate::settings::current(cluster).ok();
+    let policy = settings
+        .as_ref()
         .map(|s| s.spec.placement().policy)
         .unwrap_or_default();
+    let reserve = settings.and_then(|s| s.spec.ha_reserve);
     let scorer = Scorer {
         loads: &loads,
         policy,
@@ -704,7 +714,7 @@ async fn tick(
     }
     if !recovering && plans.due(now, config.plan_every) {
         let (inv, leases, down) = (inv.clone(), leases.clone(), down.clone());
-        planner.start(move || plan(&inv, &leases, now, b, &down, policy));
+        planner.start(move || plan(&inv, &leases, now, b, &down, policy, reserve));
     }
     for node in failed {
         let plan = plans.of(node, now, config.plan_every);
@@ -1342,8 +1352,8 @@ async fn placed(ctx: Ctx<'_>, vm: &Vm, pick: Pick) -> Result<Option<Uuid>, Clust
             tracing::warn!(vm = %vm.name, rules = ?rules, "HA recovery breaks placement rules that allow it (ha_may_violate)");
             Ok(Some(target))
         }
-        Pick::NoNode(detail) => {
-            let error = detail.unwrap_or_else(|| NO_NODE.into());
+        Pick::NoNode(_) => {
+            let error = pick_error(&pick).unwrap_or_default();
             if vm.status.last_error.as_ref() != Some(&error) {
                 let status = VmStatus {
                     last_error: Some(error.clone()),
@@ -1354,11 +1364,8 @@ async fn placed(ctx: Ctx<'_>, vm: &Vm, pick: Pick) -> Result<Option<Uuid>, Clust
             }
             Ok(None)
         }
-        Pick::Blocked(rules) => {
-            let error = format!(
-                "HA cannot place this VM: placement rule {}",
-                rules.join(", ")
-            );
+        Pick::Blocked(ref rules) => {
+            let error = pick_error(&pick).unwrap_or_default();
             let ha = vm.status.ha.clone().unwrap_or_default();
             if vm.status.last_error.as_ref() != Some(&error) || ha.error.as_ref() != Some(&error) {
                 let status = VmStatus {
@@ -1374,6 +1381,19 @@ async fn placed(ctx: Ctx<'_>, vm: &Vm, pick: Pick) -> Result<Option<Uuid>, Clust
             }
             Ok(None)
         }
+    }
+}
+
+/// 놓을 곳이 없는 [`Pick`]의 문구: 복구가 VM의 `last_error`에 남기는 것([`placed`])이고 시뮬레이션의 `stranded` 이유다.
+/// 놓을 곳이 있으면 None.
+pub(crate) fn pick_error(pick: &Pick) -> Option<String> {
+    match pick {
+        Pick::NoNode(detail) => Some(detail.clone().unwrap_or_else(|| NO_NODE.into())),
+        Pick::Blocked(rules) => Some(format!(
+            "HA cannot place this VM: placement rule {}",
+            rules.join(", ")
+        )),
+        Pick::Node(_) | Pick::Violating(..) => None,
     }
 }
 
@@ -1710,7 +1730,7 @@ fn data_point(vm: &Vm, inv: &Inventory, node: Uuid) -> u64 {
 }
 
 /// VM을 노드 `node`에서 켜려면 승격할 복제본: 복제본이 필요하고([`needs_replica`]) 그 노드에 쓸 수 있는 복제본이 있다.
-fn promotion<'a>(vm: &'a Vm, inv: &Inventory, node: Uuid) -> Option<&'a ReplicaStatus> {
+pub(crate) fn promotion<'a>(vm: &'a Vm, inv: &Inventory, node: Uuid) -> Option<&'a ReplicaStatus> {
     if !needs_replica(vm, inv, node) {
         return None;
     }
@@ -2444,6 +2464,7 @@ mod tests {
         plans = Plans {
             at: Some(t0),
             targets: BTreeMap::from([(node, BTreeMap::from([(vm_id, target)]))]),
+            readiness: None,
         };
         assert!(!plans.due(t0 + Duration::from_secs(9), every));
         assert!(plans.due(t0 + every, every));
@@ -2470,7 +2491,7 @@ mod tests {
             wait.recv().unwrap();
             Plans {
                 at: Some(at),
-                targets: BTreeMap::new(),
+                ..Default::default()
             }
         }));
         // 계산 중에는 새로 시작하지 않고 결과도 없다.
@@ -2730,6 +2751,7 @@ mod tests {
                 now,
                 &BTreeSet::new(),
                 PlacementPolicy::default(),
+                None,
             )
             .targets
             .get(&failed.id)
@@ -2740,6 +2762,31 @@ mod tests {
         assert_eq!(planned(&inv).get(&web), Some(&b.id));
         inv.vms[0].status.firmware_copies.clear();
         assert_eq!(planned(&inv).get(&web), None);
+        // 미리 고르지 못한 VM은 버리지 않고 N+1 판정에 남는다(설계 §3.4).
+        let plans = plan(
+            &inv,
+            &leases,
+            now,
+            now,
+            &BTreeSet::new(),
+            PlacementPolicy::default(),
+            None,
+        );
+        let readiness = plans.readiness.unwrap();
+        assert_eq!(
+            readiness.level,
+            orbivisor_types::simulate::ReadinessLevel::Insufficient
+        );
+        let failed_case = readiness
+            .nodes
+            .iter()
+            .find(|n| n.node == failed.id)
+            .unwrap();
+        assert_eq!(failed_case.stranded[0].vm_name, "web");
+        assert_eq!(
+            failed_case.stranded[0].reason,
+            tpm_unavailable("web", Some("failed"))
+        );
         // 기록된 TPM 상태가 없으면 배치 순서대로다.
         inv.vms[0].status.tpm_sha256 = None;
         assert_eq!(planned(&inv).get(&web), Some(&a.id));

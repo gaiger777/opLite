@@ -55,6 +55,7 @@ pub mod runtime;
 pub mod sdn;
 pub mod security_group;
 pub mod settings;
+pub mod simulate;
 pub mod snapshot;
 pub mod storage;
 pub mod store_recover;
