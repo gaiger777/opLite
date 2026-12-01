@@ -2137,6 +2137,33 @@ async fn dr_rules_wait_for_dr_plans() {
     }
 }
 
+/// 조건 트리(계획 82-1 — 타입만)는 모든 노드가 `rule-builder`를 알 때만 받는다. 아직 어느 노드도 알리지 않으므로(엔진이
+/// 트리를 평가하는 82-2에서 알린다) 늘 409 `cluster_upgrading`이고, 단일 조건 규칙은 그대로 된다.
+#[tokio::test]
+async fn condition_trees_wait_for_rule_builder() {
+    use orbivisor_types::node::{FEATURES, RULE_BUILDER};
+    assert!(!FEATURES.contains(&RULE_BUILDER));
+
+    let rig = Rig::start().await;
+    let admin = rig.env.admin().await;
+    rig.target("ops", "json").await;
+    let tree = json!({"kind": "all", "of": [
+        {"kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90, "for_secs": 300},
+        {"kind": "node_metric", "metric": "mem_percent", "op": "gt", "value": 95}]});
+    let got = admin
+        .post(
+            "/alert-rules",
+            json!({"name": "tree", "spec": {"condition": tree, "severity": "warning", "targets": ["ops"]}}),
+        )
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+    rig.rule(
+        "cpu",
+        json!({"condition": {"kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+}
+
 /// 링크 조건은 모든 노드가 `link-alerts`를 알 때만 받는다(409 `cluster_upgrading`). "링크 경보 켜기"(`link-defaults`)도
 /// 그동안 409이고, SDN 묶음은 링크 규칙 없이 여덟 그대로다. 모두 알면 묶음이 둘을 만들고 다시 부르면 그대로 둔다.
 #[tokio::test]

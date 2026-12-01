@@ -363,6 +363,13 @@ function conditionOf(form: RuleForm): AlertCondition {
       return form.rawCondition?.kind === form.kind
         ? form.rawCondition
         : { kind: "certificate_renew_failed", failures: 3 };
+    // 조건 트리(계획 82)는 편집기가 82-3에 생긴다 — 그때까지는 받은 트리를 그대로 보낸다.
+    case "all":
+    case "any":
+    case "not":
+      return form.rawCondition?.kind === form.kind
+        ? form.rawCondition
+        : { kind: form.kind, of: [] };
     default:
       return { kind: form.kind };
   }

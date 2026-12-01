@@ -5943,6 +5943,18 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "node_joined";
+        } | {
+            /** @enum {string} */
+            kind: "all";
+            of: components["schemas"]["Term"][];
+        } | {
+            /** @enum {string} */
+            kind: "any";
+            of: components["schemas"]["Term"][];
+        } | {
+            /** @enum {string} */
+            kind: "not";
+            of: components["schemas"]["Term"][];
         };
         /**
          * @description 비교
@@ -19974,6 +19986,19 @@ export interface components {
              */
             vcpus: number;
         };
+        /** @description one term of a condition tree: a condition with optional for_secs, on and within_secs */
+        Term: components["schemas"]["AlertCondition"] & {
+            /** @description true only after the term has been true this long (state conditions and groups) */
+            for_secs?: number;
+            on?: components["schemas"]["TermOn"];
+            /** @description event conditions: true when the event happened this long ago or less (default 300) */
+            within_secs?: number;
+        };
+        /**
+         * @description 잎이 보는 것
+         * @enum {string}
+         */
+        TermOn: "self" | "host";
         /** @description `POST /dr-plans/{key}/actions/test` 본문(없어도 된다) */
         TestRequest: {
             /** @description 복구 지점이 없는 VM을 모두 `skipped`로 두고 진행(옛 칸 — `skip_vms`를 쓴다) */

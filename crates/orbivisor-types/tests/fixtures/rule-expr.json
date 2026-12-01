@@ -1,0 +1,63 @@
+{
+  "about": "계획 82 §5.3 — 경보 조건 식 언어의 정한 꼴 표. term은 맨 위 항(맨 위 for_secs = 규칙 for_secs), expr은 출력기가 내는 글. Rust(orbivisor-types tests/rule_expr.rs)와 웹(web/src/rules/expr.ts 시험)이 같은 표로 같은 글을 내는지 묶는다.",
+  "cases": [
+    { "expr": "node.cpu > 90",
+      "term": { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90 } },
+    { "expr": "node.cpu > 90 for 5m",
+      "term": { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90, "for_secs": 300 } },
+    { "expr": "node.mem_percent < 12.5 for 90s",
+      "term": { "kind": "node_metric", "metric": "mem_percent", "op": "lt", "value": 12.5, "for_secs": 90 } },
+    { "expr": "vm.mem_rss > 4096",
+      "term": { "kind": "vm_metric", "metric": "mem_rss", "op": "gt", "value": 4096 } },
+    { "expr": "pool.usage > 85",
+      "term": { "kind": "pool_usage", "percent": 85 } },
+    { "expr": "node_offline",
+      "term": { "kind": "node_offline" } },
+    { "expr": "node_link_down(ports=\"eno*\", role=any) for 30s",
+      "term": { "kind": "node_link_down", "ports": "eno*", "role": "any", "for_secs": 30 } },
+    { "expr": "task_failed(ops=[vm-start, vm-migrate])",
+      "term": { "kind": "task_failed", "ops": ["vm-start", "vm-migrate"] } },
+    { "expr": "certificate_expiring(days=14)",
+      "term": { "kind": "certificate_expiring", "days": 14 } },
+    { "expr": "dr_rpo_exceeded(plans=[dc-a])",
+      "term": { "kind": "dr_rpo_exceeded", "plans": ["dc-a"] } },
+    { "expr": "node.cpu > 90 for 5m and (node.mem_percent > 95 or bond_degraded)",
+      "term": { "kind": "all", "of": [
+        { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90, "for_secs": 300 },
+        { "kind": "any", "of": [
+          { "kind": "node_metric", "metric": "mem_percent", "op": "gt", "value": 95 },
+          { "kind": "bond_degraded" } ] } ] } },
+    { "expr": "vm.cpu > 95 for 5m and host.cpu > 85",
+      "term": { "kind": "all", "of": [
+        { "kind": "vm_metric", "metric": "cpu", "op": "gt", "value": 95, "for_secs": 300 },
+        { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 85, "on": "host" } ] } },
+    { "expr": "vm_failed or task_failed(ops=[vm-start]) within 10m",
+      "term": { "kind": "any", "of": [
+        { "kind": "vm_failed" },
+        { "kind": "task_failed", "ops": ["vm-start"], "within_secs": 600 } ] } },
+    { "expr": "(node.disk_write > 104857600 or node.disk_read > 104857600) for 2h",
+      "term": { "kind": "any", "for_secs": 7200, "of": [
+        { "kind": "node_metric", "metric": "disk_write", "op": "gt", "value": 104857600 },
+        { "kind": "node_metric", "metric": "disk_read", "op": "gt", "value": 104857600 } ] } },
+    { "expr": "vm.cpu > 90 and not host.node_link_down(role=uplink)",
+      "term": { "kind": "all", "of": [
+        { "kind": "vm_metric", "metric": "cpu", "op": "gt", "value": 90 },
+        { "kind": "not", "of": [ { "kind": "node_link_down", "role": "uplink", "on": "host" } ] } ] } },
+    { "expr": "bond_degraded and (not node_link_down(role=uplink)) for 1m",
+      "term": { "kind": "all", "of": [
+        { "kind": "bond_degraded" },
+        { "kind": "not", "for_secs": 60, "of": [ { "kind": "node_link_down", "role": "uplink" } ] } ] } },
+    { "expr": "node.cpu > 1 and (node.cpu > 2 and node.cpu > 3) for 1d",
+      "term": { "kind": "all", "of": [
+        { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 1 },
+        { "kind": "all", "for_secs": 86400, "of": [
+          { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 2 },
+          { "kind": "node_metric", "metric": "cpu", "op": "gt", "value": 3 } ] } ] } },
+    { "expr": "node.fs_percent > 80 and not (node.net_tx > 10 or node_link_down(ports=\"eth?\", role=uplink))",
+      "term": { "kind": "all", "of": [
+        { "kind": "node_metric", "metric": "fs_percent", "op": "gt", "value": 80 },
+        { "kind": "not", "of": [ { "kind": "any", "of": [
+          { "kind": "node_metric", "metric": "net_tx", "op": "gt", "value": 10 },
+          { "kind": "node_link_down", "ports": "eth?", "role": "uplink" } ] } ] } ] } }
+  ]
+}

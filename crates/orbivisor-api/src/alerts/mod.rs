@@ -85,6 +85,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_dr() {
         require_feature(&state.cluster, orbivisor_types::node::DR_PLANS)?;
     }
+    // 조건 트리(계획 82)는 옛 노드가 풀지 못한다.
+    if spec.condition.is_tree() {
+        require_feature(&state.cluster, orbivisor_types::node::RULE_BUILDER)?;
+    }
     // 대상 없는 규칙과 합류 조건(계획 79)은 옛 노드가 고치지 못하거나 풀지 못한다.
     if spec.targets.is_empty() || spec.condition.is_alert_safety() {
         require_feature(&state.cluster, orbivisor_types::node::ALERT_SAFETY)?;

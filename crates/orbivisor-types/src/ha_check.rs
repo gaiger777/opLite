@@ -12,6 +12,8 @@ use thiserror::Error;
 use crate::network::valid_ifname;
 use crate::resource::{Kind, Resource, ResourceSpec};
 
+pub mod tree;
+
 pub type HaCheck = Resource<HaCheckSpec, HaCheckStatus>;
 
 /// 기본 grace(초)

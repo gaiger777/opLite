@@ -351,6 +351,18 @@
     "node_joined": {
       "cause": "A node joined the cluster (whoever used the join token holds node-root power).",
       "fix": "Check that the join was planned. If you do not know the node, remove it on the Nodes page and do not issue more join tokens. The alert clears by itself after an hour."
+    },
+    "all": {
+      "cause": "Every condition in this rule's group matched at the same time.",
+      "fix": "Read the Matched line of the alert and handle each listed condition on its own."
+    },
+    "any": {
+      "cause": "At least one condition in this rule's group matched.",
+      "fix": "Read the Matched line of the alert to see which condition fired and handle it."
+    },
+    "not": {
+      "cause": "A condition this rule expects to hold stopped holding (a 'not' group became true).",
+      "fix": "Read the Matched line of the alert and check why the expected condition is gone."
     }
   }
 }

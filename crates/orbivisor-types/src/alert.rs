@@ -13,7 +13,11 @@ use crate::metrics::{NodeSample, VmSample};
 pub use crate::physical::LinkRole;
 use crate::resource::{Kind, NameError, Resource, ResourceSpec, validate_name};
 
+pub mod expr;
 pub mod sdn;
+pub mod tree;
+
+pub use tree::{Locality, Term, TermOn, Truth};
 
 pub type AlertRule = Resource<AlertRuleSpec, AlertRuleStatus>;
 pub type NotificationTarget = Resource<NotificationTargetSpec, NotificationTargetStatus>;
@@ -375,6 +379,12 @@ pub enum AlertCondition {
     /// 뒤 [`NODE_JOINED_WINDOW_MS`] 동안 참이라 한 번 울리고 그 뒤 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한
     /// 노드는 라벨이 없어 울리지 않는다). 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게 한다.
     NodeJoined,
+    /// 묶음: 항이 모두 참(그리고, 계획 82 §3 — 기능 `rule-builder`). 항 2~16개, 모든 잎이 같은 대상을 본다([`tree`]).
+    All { of: Vec<Term> },
+    /// 묶음: 항 가운데 하나라도 참(또는). 항 2~16개
+    Any { of: Vec<Term> },
+    /// 묶음: 항(한 개 — 배열 한 칸)이 거짓(아님)
+    Not { of: Vec<Term> },
 }
 
 fn default_expiring_days() -> u16 {
@@ -426,6 +436,9 @@ impl AlertCondition {
             Self::DrRunFailed { .. } => "dr_run_failed",
             Self::DrSourceReturned { .. } => "dr_source_returned",
             Self::NodeJoined => "node_joined",
+            Self::All { .. } => "all",
+            Self::Any { .. } => "any",
+            Self::Not { .. } => "not",
         }
     }
 
@@ -516,8 +529,10 @@ impl AlertCondition {
             .is_some_and(|p| p.is_empty() || p.iter().any(|n| n == name))
     }
 
+    /// 묶음은 잎의 평가 자리([`Locality`])로 정한다: 노드 잎이 있으면(리더 잎 없이) 노드, 아니면 리더.
     pub fn evaluator(&self) -> Evaluator {
         match self {
+            Self::All { .. } | Self::Any { .. } | Self::Not { .. } => tree::evaluator(self),
             Self::NodeOffline | Self::BackupJobFailed | Self::NodeJoined => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
@@ -532,9 +547,10 @@ impl AlertCondition {
         }
     }
 
-    /// 경보 대상의 종류
+    /// 경보 대상의 종류. 묶음은 잎이 함께 보는 대상([`tree`] — 검증을 지난 트리면 하나다)
     pub fn subject_kind(&self) -> SubjectKind {
         match self {
+            Self::All { .. } | Self::Any { .. } | Self::Not { .. } => tree::subject(self),
             Self::NodeMetric { .. }
             | Self::NodeOffline
             | Self::CertificateExpiring { .. }
@@ -596,6 +612,78 @@ impl AlertCondition {
         Some(Observation::new(op.holds(v, *value), Some(v)))
     }
 
+    /// 묶음인지(계획 82 — 기능 `rule-builder`)
+    pub fn is_tree(&self) -> bool {
+        matches!(self, Self::All { .. } | Self::Any { .. } | Self::Not { .. })
+    }
+
+    /// 묶음의 항(잎이면 빈 조각)
+    pub fn terms(&self) -> &[Term] {
+        match self {
+            Self::All { of } | Self::Any { of } | Self::Not { of } => of,
+            _ => &[],
+        }
+    }
+
+    /// 노드 거르기(`nodes`)를 받지 않는 잎인지. 노드 거르기는 노드에서 일어나는 일에만 뜻이 있다(SDN 조건은 노드가
+    /// 대상인 것만 — 계획 67 §11).
+    fn forbids_nodes(&self) -> bool {
+        matches!(self, AlertCondition::BackupJobFailed)
+            || self.is_backup_store()
+            || self.is_backup_suspicion()
+            || self.is_declarative()
+            || self.is_dr()
+            || matches!(self, AlertCondition::CertificateRenewFailed { .. })
+            || (self.is_sdn() && self.subject_kind() != SubjectKind::Node)
+    }
+
+    /// 잎 하나의 칸 형식(묶음의 모양은 [`tree::validate`]가 본다)
+    fn validate_leaf(&self) -> Result<(), AlertRuleError> {
+        match self {
+            AlertCondition::NodeMetric { value, .. } | AlertCondition::VmMetric { value, .. }
+                if !value.is_finite() =>
+            {
+                return Err(AlertRuleError::Value);
+            }
+            AlertCondition::PoolUsage { percent } if !(0.0..=100.0).contains(percent) => {
+                return Err(AlertRuleError::Percent(*percent));
+            }
+            AlertCondition::TaskFailed { ops } => {
+                if ops.len() > MAX_RULE_OPS {
+                    return Err(AlertRuleError::TooManyOps);
+                }
+                if let Some(op) = ops.iter().find(|op| validate_name(op).is_err()) {
+                    return Err(AlertRuleError::Op(op.clone()));
+                }
+            }
+            AlertCondition::CertificateExpiring { days } if !(1..=365).contains(days) => {
+                return Err(AlertRuleError::Range("days", "use 1-365"));
+            }
+            AlertCondition::CertificateRenewFailed { failures }
+                if !(1..=100).contains(failures) =>
+            {
+                return Err(AlertRuleError::Range("failures", "use 1-100"));
+            }
+            AlertCondition::NodeLinkDown {
+                ports: Some(ports), ..
+            } if !crate::physical::valid_port_glob(ports) => {
+                return Err(AlertRuleError::Ports(ports.clone()));
+            }
+            AlertCondition::DrRpoExceeded { plans }
+            | AlertCondition::DrRunFailed { plans }
+            | AlertCondition::DrSourceReturned { plans } => {
+                if plans.len() > MAX_RULE_SUBJECTS {
+                    return Err(AlertRuleError::TooManySubjects);
+                }
+                for p in plans {
+                    validate_name(p).map_err(AlertRuleError::SubjectName)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// 풀 용량으로 본 결과(`PoolUsage`만, 전체가 0이면 `None`)
     pub fn observe_pool(&self, total_bytes: u64, available_bytes: u64) -> Option<Observation> {
         let Self::PoolUsage { percent } = self else {
@@ -647,6 +735,62 @@ pub enum AlertRuleError {
         "invalid ports pattern {0:?}: use 1-{MAX_PORTS_PATTERN} characters of an interface name with * and ?"
     )]
     Ports(String),
+    /// 트리 안 항의 오류(계획 82 — 경로는 `condition.of[1].of[0]` 꼴, 편집기가 그 카드에 단다)
+    #[error("{path}: {error}")]
+    At {
+        path: String,
+        error: Box<AlertRuleError>,
+    },
+    #[error("a condition tree has at most {max} conditions, not {0}", max = tree::MAX_TREE_LEAVES)]
+    TooManyLeaves(usize),
+    #[error("the condition tree is nested too deeply: use at most {max} levels", max = tree::MAX_TREE_DEPTH)]
+    TooDeep,
+    #[error("{0} needs 2-{max} conditions, not {1}", max = tree::MAX_GROUP_TERMS)]
+    GroupSize(&'static str, usize),
+    #[error("not needs exactly one condition, not {0}")]
+    NotSize(usize),
+    #[error("not inside not: remove both")]
+    NotNot,
+    #[error("{0} inside {0}: flatten it into the outer {0}")]
+    Flatten(&'static str),
+    #[error("the condition is {0} bytes: use at most {max} bytes", max = tree::MAX_TREE_BYTES)]
+    TooLarge(usize),
+    #[error("within_secs only works with event conditions, not {0}")]
+    Within(&'static str),
+    #[error("on: host only works with node conditions, not {0}")]
+    Host(&'static str),
+    #[error(
+        "{a} is about a {a_kind} and {b} about a {b_kind}: one rule watches one kind of subject, split it into two rules"
+    )]
+    MixedSubjects {
+        a: String,
+        a_kind: &'static str,
+        b: String,
+        b_kind: &'static str,
+    },
+    #[error(
+        "{node} ({node_leaf}) is evaluated on each node and {leader} ({leader_leaf}) on the leader; split them into two rules"
+    )]
+    MixedEvaluators {
+        node: String,
+        node_leaf: &'static str,
+        leader: String,
+        leader_leaf: &'static str,
+    },
+    #[error(
+        "at least one condition must be a positive 'if ...' condition: this tree is true when nothing happens"
+    )]
+    NoPositive,
+}
+
+impl AlertRuleError {
+    /// 트리 안 `path`의 오류로 감싼다.
+    pub(crate) fn at(self, path: &str) -> Self {
+        Self::At {
+            path: path.to_string(),
+            error: Box::new(self),
+        }
+    }
 }
 
 /// `NodeLinkDown.ports` 글롭의 길이 상한
@@ -676,62 +820,26 @@ impl AlertRuleSpec {
         {
             return Err(AlertRuleError::Repeat(self.repeat_secs));
         }
-        match c {
-            AlertCondition::NodeMetric { value, .. } | AlertCondition::VmMetric { value, .. }
-                if !value.is_finite() =>
+        if c.is_tree() {
+            tree::validate(c)?;
+            if !self.vms.is_empty() && c.subject_kind() != SubjectKind::Vm {
+                return Err(AlertRuleError::VmsFilter(c.kind()));
+            }
+            if !self.nodes.is_empty()
+                && let Some((_, leaf)) = tree::leaves(c)
+                    .into_iter()
+                    .find(|(_, t)| t.condition.forbids_nodes())
             {
-                return Err(AlertRuleError::Value);
+                return Err(AlertRuleError::NodesFilter(leaf.condition.kind()));
             }
-            AlertCondition::PoolUsage { percent } if !(0.0..=100.0).contains(percent) => {
-                return Err(AlertRuleError::Percent(*percent));
+        } else {
+            c.validate_leaf()?;
+            if !self.vms.is_empty() && !c.about_vms() {
+                return Err(AlertRuleError::VmsFilter(c.kind()));
             }
-            AlertCondition::TaskFailed { ops } => {
-                if ops.len() > MAX_RULE_OPS {
-                    return Err(AlertRuleError::TooManyOps);
-                }
-                if let Some(op) = ops.iter().find(|op| validate_name(op).is_err()) {
-                    return Err(AlertRuleError::Op(op.clone()));
-                }
+            if !self.nodes.is_empty() && c.forbids_nodes() {
+                return Err(AlertRuleError::NodesFilter(c.kind()));
             }
-            AlertCondition::CertificateExpiring { days } if !(1..=365).contains(days) => {
-                return Err(AlertRuleError::Range("days", "use 1-365"));
-            }
-            AlertCondition::CertificateRenewFailed { failures }
-                if !(1..=100).contains(failures) =>
-            {
-                return Err(AlertRuleError::Range("failures", "use 1-100"));
-            }
-            AlertCondition::NodeLinkDown {
-                ports: Some(ports), ..
-            } if !crate::physical::valid_port_glob(ports) => {
-                return Err(AlertRuleError::Ports(ports.clone()));
-            }
-            AlertCondition::DrRpoExceeded { plans }
-            | AlertCondition::DrRunFailed { plans }
-            | AlertCondition::DrSourceReturned { plans } => {
-                if plans.len() > MAX_RULE_SUBJECTS {
-                    return Err(AlertRuleError::TooManySubjects);
-                }
-                for p in plans {
-                    validate_name(p).map_err(AlertRuleError::SubjectName)?;
-                }
-            }
-            _ => {}
-        }
-        if !self.vms.is_empty() && !c.about_vms() {
-            return Err(AlertRuleError::VmsFilter(c.kind()));
-        }
-        // 노드 거르기는 노드에서 일어나는 일에만 뜻이 있다(SDN 조건은 노드가 대상인 것만 — 계획 67 §11).
-        if !self.nodes.is_empty()
-            && (matches!(c, AlertCondition::BackupJobFailed)
-                || c.is_backup_store()
-                || c.is_backup_suspicion()
-                || c.is_declarative()
-                || c.is_dr()
-                || matches!(c, AlertCondition::CertificateRenewFailed { .. })
-                || (c.is_sdn() && c.subject_kind() != SubjectKind::Node))
-        {
-            return Err(AlertRuleError::NodesFilter(c.kind()));
         }
         if self.nodes.len() > MAX_RULE_SUBJECTS || self.vms.len() > MAX_RULE_SUBJECTS {
             return Err(AlertRuleError::TooManySubjects);
