@@ -1,11 +1,14 @@
 // 용량 계획 화면의 조각: 업그레이드 안내, N+1 판정 띠, 장애 결과(옮김·못 켬·꺼진 채 남음·노드 뒤 상태). HA 대비 탭과 시뮬레이션
 // 탭이 같이 쓴다.
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
+import { ApiError } from "@/api/client";
 import { type HaReadiness, isUpgrading, type SimFailure, type SimNodeAfter } from "@/capacity/api";
 import { ReadinessChip, strandedCount, worstNode } from "@/capacity/ReadinessChip";
 import { ListPending } from "@/components/ListPending";
 import { UsageMeter } from "@/components/UsageMeter";
+import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -14,6 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { errorMessage } from "@/i18n/errors";
 import { formatCapacity, formatTime } from "@/lib/format";
 import { useCapacity } from "@/physical/api";
 
@@ -28,6 +32,44 @@ export function Pending({ error }: { error: unknown }) {
     );
   }
   return <ListPending error={error} />;
+}
+
+/** 시뮬레이션 오류 문장: 429 `simulation_busy`·503 `simulation_timeout`은 쉬운 문구만(서버의 영어 설명을 덧붙이지 않는다) */
+export function simErrorMessage(t: TFunction, error: unknown): string {
+  if (
+    error instanceof ApiError &&
+    (error.code === "simulation_busy" || error.code === "simulation_timeout")
+  ) {
+    return t(`errors.${error.code}`);
+  }
+  return errorMessage(t, error);
+}
+
+/**
+ * 미리 보기·시뮬레이션이 실패했을 때: 문장 + "다시 시도". 섞인 판(409)이면 업그레이드 안내. 다른 대화상자 안의 곁들이 미리
+ * 보기(비우기)는 `alert={false}` — 대화상자 자신의 오류 알림과 겹치지 않게.
+ */
+export function SimError({
+  error,
+  onRetry,
+  alert = true,
+}: {
+  error: unknown;
+  onRetry(): void;
+  alert?: boolean;
+}) {
+  const { t } = useTranslation();
+  if (isUpgrading(error)) return <Pending error={error} />;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <p role={alert ? "alert" : undefined} className="text-destructive">
+        {simErrorMessage(t, error)}
+      </p>
+      <Button variant="outline" size="sm" onClick={onRetry}>
+        {t("capacityPlan.retry")}
+      </Button>
+    </div>
+  );
 }
 
 /** N+1 판정 띠: 칩 + 쉬운 말 설명 + 가장 나쁜 경우에 남는 메모리 + HA 예약 */

@@ -51,10 +51,10 @@ it("forecasts the cluster per resource with a chart, a table and partial answers
   expect(asked.forecast).toContain("?window=28");
   await expectNoAxeViolations(container);
 
-  // 풀로 범위를 바꾸면 사용·프로비저닝 두 자원
+  // 풀로 범위를 바꾸면 사용·디스크 할당 두 자원
   await user.selectOptions(screen.getByRole("combobox", { name: "Scope" }), "pool:p2");
   expect(await screen.findByRole("region", { name: "Pool used" })).toBeVisible();
-  expect(screen.getByRole("region", { name: "Pool provisioned" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Disk allocated" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "Memory used" })).not.toBeInTheDocument();
   // 창 바꾸기는 다시 묻는다
   await user.selectOptions(screen.getByRole("combobox", { name: "Look back" }), "91");
@@ -165,4 +165,124 @@ it("does not run steps that are not filled in", async () => {
   await user.click(screen.getByRole("button", { name: "Run" }));
   expect(screen.getByRole("alert")).toHaveTextContent("Memory must be more than 0 GiB.");
   expect(asked.simulate).toEqual([]);
+});
+
+it("keeps the forecast and the picker focus while another window loads (review 1 M1)", async () => {
+  setup();
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  server.use(
+    http.get(apiUrl("/forecast"), async ({ request }) => {
+      if (new URL(request.url).searchParams.get("window") === "91") await held;
+      return HttpResponse.json(forecast());
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<CapacityPlanningPage />, { path: "/capacity-planning" });
+  expect(await screen.findByRole("region", { name: "Memory used" })).toBeVisible();
+  const picker = screen.getByRole("combobox", { name: "Look back" });
+  await user.selectOptions(picker, "91");
+  // 앞 창의 차트는 그대로, 머리에 한 줄만 바뀐다 — 고르기는 초점을 잃지 않는다
+  expect(await screen.findByText("Refreshing…")).toHaveAttribute("role", "status");
+  expect(screen.getByRole("region", { name: "Memory used" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Look back" })).toBe(picker);
+  expect(picker).toHaveFocus();
+  release();
+  await waitFor(() => expect(screen.queryByText("Refreshing…")).not.toBeInTheDocument());
+  expect(screen.getByText(/^Computed /)).toBeVisible();
+});
+
+it("retries a busy simulation and offers to try a timed-out one again (review 1 M2)", async () => {
+  const asked = setup();
+  let replies = [429, 503];
+  server.use(
+    http.post(apiUrl("/simulate"), async ({ request }) => {
+      asked.simulate.push(await request.json());
+      const status = replies.shift();
+      if (status === 429) {
+        return HttpResponse.json(
+          { code: "simulation_busy", message: "2 simulations are already running" },
+          { status },
+        );
+      }
+      if (status === 503) {
+        return HttpResponse.json(
+          { code: "simulation_timeout", message: "the simulation took longer than 30 seconds" },
+          { status },
+        );
+      }
+      return HttpResponse.json(FAIL_B);
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<CapacityPlanningPage />, {
+    path: "/capacity-planning",
+    url: "/capacity-planning?tab=ha&node=node-b",
+  });
+  // 429는 잠시 뒤 다시 묻고, 503은 묻지 않고 쉬운 문구 + "다시 시도"
+  expect(
+    await screen.findByText("The simulation took too long. Try fewer steps or VMs.", undefined, {
+      timeout: 4000,
+    }),
+  ).toBeVisible();
+  expect(asked.simulate).toHaveLength(2);
+  replies = [];
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("table", { name: "Where VMs go if node-b fails" })).toBeVisible();
+  expect(asked.simulate).toHaveLength(3);
+});
+
+it("asks again for the expanded node when the leader has a new verdict (review 1 S8)", async () => {
+  const asked = setup();
+  let report = REPORT;
+  server.use(http.get(apiUrl("/ha/readiness"), () => HttpResponse.json(report)));
+  const { queryClient } = renderPage(<CapacityPlanningPage />, {
+    path: "/capacity-planning",
+    url: "/capacity-planning?tab=ha&node=node-b",
+  });
+  expect(await screen.findByRole("table", { name: "Where VMs go if node-b fails" })).toBeVisible();
+  expect(asked.simulate).toHaveLength(1);
+  // 같은 판정을 다시 받으면 묻지 않고, 새 판정(`computed_at`)이면 다시 묻는다 — 그동안 앞 답을 그대로 보인다
+  await queryClient.refetchQueries({ queryKey: ["ha", "readiness"] });
+  expect(asked.simulate).toHaveLength(1);
+  report = { ...REPORT, computed_at: REPORT.computed_at! + 10 };
+  await queryClient.refetchQueries({ queryKey: ["ha", "readiness"] });
+  await waitFor(() => expect(asked.simulate).toHaveLength(2));
+  expect(screen.getByRole("table", { name: "Where VMs go if node-b fails" })).toBeVisible();
+});
+
+it("keeps focus on the moved or nearby step and announces the result (review 1 S3, S4)", async () => {
+  setup();
+  const user = userEvent.setup();
+  renderPage(<CapacityPlanningPage />, {
+    path: "/capacity-planning",
+    url: "/capacity-planning?tab=simulate",
+  });
+  await user.click(await screen.findByRole("button", { name: "Add nodes" }));
+  await user.click(screen.getByRole("button", { name: "Add VMs" }));
+  await user.click(screen.getByRole("button", { name: "Node failure" }));
+  // 셋째(장애)를 위로 → 둘째가 된 그 단계의 "위로"에 초점
+  await user.click(screen.getByRole("button", { name: "Move step 3 up" }));
+  expect(screen.getByRole("button", { name: "Move step 2 up" })).toHaveFocus();
+  expect(screen.getByRole("heading", { name: /^2\. Node failure/ })).toBeVisible();
+  // 맨 위로 닿으면 "위로"가 꺼지니 같은 단계의 "아래로"에
+  await user.click(screen.getByRole("button", { name: "Move step 2 up" }));
+  expect(screen.getByRole("button", { name: "Move step 1 down" })).toHaveFocus();
+  expect(screen.getByRole("heading", { name: /^1\. Node failure/ })).toBeVisible();
+  // 입력은 단계를 따라간다(고정 id): 장애 단계의 레이블 칸
+  expect(screen.getByRole("textbox", { name: "Or by label (zone failure)" })).toBeVisible();
+  // 빼면 그 자리의 다음 단계 빼기 단추에, 다 빼면 더하기 단추에
+  await user.click(screen.getByRole("button", { name: "Remove step 1" }));
+  expect(screen.getByRole("button", { name: "Remove step 1" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Remove step 2" }));
+  expect(screen.getByRole("button", { name: "Remove step 1" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Remove step 1" }));
+  expect(screen.getByRole("button", { name: "Node failure" })).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: "Node failure" }));
+  await user.click(screen.getByRole("button", { name: "Run" }));
+  await waitFor(() =>
+    expect(screen.getByRole("status")).toHaveTextContent("Results are in (1 step)."),
+  );
+  expect(screen.getByRole("region", { name: "Result" })).toHaveAttribute("aria-busy", "false");
 });

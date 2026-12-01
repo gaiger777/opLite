@@ -63,6 +63,15 @@ it("turns a newly default widget on once for a layout saved before it became def
   expect(readLayout("carol").hidden).toContain("clusterCharts");
 });
 
+it("keeps a capacity preset saved before the capacity widget as the capacity preset", () => {
+  // 계획 81 전에 저장한 용량 프리셋(용량 여유 위젯이 없음) → 끝에 붙어도 그대로 "용량" 프리셋이다(리뷰 1 S6)
+  const before = ["summary", "nodes", "pools", "clusterCharts", "vmUsage", "map"];
+  const off = WIDGETS.filter((w) => w !== "capacity" && !before.includes(w));
+  const saved = parseLayout(JSON.stringify({ order: [...before, ...off], hidden: off, v: 2 }));
+  expect(saved.order.filter((w) => !saved.hidden.includes(w))).toEqual([...before, "capacity"]);
+  expect(presetOf(saved)).toBe("capacity");
+});
+
 it("saves the layout per user in the browser", () => {
   writeLayout("alice", presetLayout("capacity"));
   expect(localStorage.getItem(`opl.alice.${LAYOUT_KEY}`)).toContain('"order"');

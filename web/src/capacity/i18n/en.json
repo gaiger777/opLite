@@ -16,7 +16,7 @@
       "memory_alloc": "Memory allocated",
       "data_fs": "Data disk",
       "used": "Pool used",
-      "provisioned": "Pool provisioned"
+      "provisioned": "Disk allocated"
     },
     "status": {
       "ok": "Growing",
@@ -35,7 +35,8 @@
       "beyond_one": "Not full within {{count}} day",
       "beyond_other": "Not full within {{count}} days",
       "full_one": "Full in about {{count}} day · {{date}}{{range}}",
-      "full_other": "Full in about {{count}} days · {{date}}{{range}}"
+      "full_other": "Full in about {{count}} days · {{date}}{{range}}",
+      "fullToday": "Full today · {{date}}{{range}}"
     },
     "range": "{{early}} – {{late}}",
     "rangeEarlyOnly": "{{early}} at the earliest",
@@ -50,12 +51,14 @@
     "scopeHint": {
       "cluster": "The cluster is the sum of VM demand, so adding or removing nodes and moving VMs does not break the trend. Decide on the cluster and pools.",
       "node": "This node's own history. Moving VMs can leave steps in it.",
-      "pool": "The pool's use and provisioning (sum of volume sizes). With thin provisioning, going over the total starts overcommit; it does not fail."
+      "pool": "The pool's use and disk allocation (sum of volume sizes). With thin provisioning, going over the total starts overcommit; it does not fail."
     },
     "window": "Look back",
     "windowDays_one": "Last {{count}} day",
     "windowDays_other": "Last {{count}} days",
     "generatedAt": "Computed {{time}} (refreshed every 15 min)",
+    "refreshing": "Refreshing…",
+    "retry": "Try again",
     "partial": {
       "unreachable": "Nodes not answering: {{nodes}} — their VMs are left out.",
       "unsupported": "Older nodes without forecasts: {{nodes}} — their VMs are left out.",
@@ -78,7 +81,7 @@
       "r2": "R²",
       "status": "Status"
     },
-    "method": "Method: a straight line through daily values (the busiest 6 hours of each day). The full range means 8 in 10 outcomes fall inside it. Under 7 days of data there is no forecast; under 14 it is low confidence. Dates further than three times the observed period (at most a year) are not given. Allocation and provisioning history starts the day this version was installed.",
+    "method": "Method: a straight line through daily values (the busiest 6 hours of each day). The full range means 8 in 10 outcomes fall inside it. Under 7 days of data there is no forecast; under 14 it is low confidence. Dates further than three times the observed period (at most a year) are not given. Allocation history (vCPU, memory, disk) starts the day this version was installed.",
     "widget": {
       "open": "Capacity planning →",
       "pool": "Storage · {{pool}}",
@@ -161,8 +164,8 @@
       "haCapacity": "Refused: it would break the HA reserve",
       "more_one": "and {{count}} more",
       "more_other": "and {{count}} more",
-      "pool": "{{pool}}: {{provisioned}} provisioned of {{total}}",
-      "poolOver": "{{pool}}: {{provisioned}} provisioned of {{total}} — over the total",
+      "pool": "{{pool}}: disk allocated {{provisioned}} of {{total}}",
+      "poolOver": "{{pool}}: disk allocated {{provisioned}} of {{total}} — over the total",
       "drainTitle": "Where VMs go when {{node}} is drained",
       "nothingToMove": "No running VMs to move.",
       "blocked_one": "{{count}} VM can't be moved and stays",
@@ -201,6 +204,8 @@
       "pickNode": "Choose a node",
       "run": "Run",
       "running": "Running…",
+      "done_one": "Results are in ({{count}} step).",
+      "done_other": "Results are in ({{count}} steps).",
       "cli": "Show as CLI",
       "copyCli": "Copy the CLI steps file",
       "cliInvalid": "Fill in the steps correctly to see the CLI file.",
@@ -236,7 +241,8 @@
       "title": "Drain preview",
       "loading": "Working out where VMs go…",
       "moves_one": "Moves {{count}} VM: {{list}}",
-      "moves_other": "Moves {{count}} VMs: {{list}}"
+      "moves_other": "Moves {{count}} VMs: {{list}}",
+      "list": "VMs moved: {{list}}"
     }
   }
 }

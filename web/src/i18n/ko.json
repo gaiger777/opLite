@@ -1,6 +1,8 @@
 {
   "errors": {
     "network": "서버에 연결할 수 없습니다.",
+    "simulation_busy": "다른 시뮬레이션이 돌고 있습니다. 잠시 뒤 다시 시도하세요.",
+    "simulation_timeout": "시뮬레이션이 너무 오래 걸렸습니다. 단계나 VM 수를 줄여 다시 시도하세요.",
     "unauthorized": "세션이 끝났습니다. 다시 로그인하세요.",
     "invalid_credentials": "사용자 이름이나 비밀번호가 틀렸습니다.",
     "forbidden": "이 작업을 할 권한이 없습니다.",
@@ -3605,14 +3607,14 @@
       "runwayDays": "이 날 수 안에 가득 차면",
       "runwayDaysHint": "용량 예측(80 % 구간의 이른 끝)이 이 날 수 안이면 울립니다. 이미 가득 찬 것도 울리고, 자료가 모자라거나 믿기 어려운 예측은 울리지 않습니다(1~365).",
       "runwayResources": "볼 자원",
-      "runwayResourcesHint": "고르지 않으면 실제 사용(CPU·메모리·풀 사용)만 봅니다. 할당·프로비전은 넘쳐도 실패가 아닙니다.",
+      "runwayResourcesHint": "고르지 않으면 실제 사용(CPU·메모리·풀 사용)만 봅니다. 할당(vCPU·메모리·디스크)은 넘쳐도 실패가 아닙니다.",
       "resources": {
         "cpu": "CPU",
         "memory": "메모리",
         "vcpus_alloc": "할당 vCPU",
         "memory_alloc": "할당 메모리",
         "pool_used": "풀 사용",
-        "pool_provisioned": "풀 프로비전"
+        "pool_provisioned": "디스크 할당"
       }
     },
     "targets": {
@@ -6269,7 +6271,7 @@
       "alerts": "울리는 경보, 위험 먼저",
       "tasks": "최근 작업 5개",
       "map": "2.5D 축소판과 열기",
-      "pools": "풀마다 사용·프로비저닝",
+      "pools": "풀마다 사용·디스크 할당",
       "clusterCharts": "CPU·메모리·디스크·네트워크 추세",
       "favorites": "고정한 VM·노드",
       "capacity": "CPU·메모리·스토리지가 언제 차는지와 N+1"

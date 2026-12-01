@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Play, Plus, Terminal, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useList } from "@/api/live";
@@ -16,7 +16,7 @@ import {
   stepsError,
   stepsYaml,
 } from "@/capacity/model";
-import { FailureResult, Pending, ReadinessBand } from "@/capacity/parts";
+import { FailureResult, ReadinessBand, SimError } from "@/capacity/parts";
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -78,18 +78,19 @@ function NodeSelect({
 /** 단계 하나의 입력 칸 */
 function StepFields({
   step,
-  index,
+  uid,
   onChange,
 }: {
   step: StepForm;
-  index: number;
+  /** 단계의 고정 번호(순서를 바꿔도 이름표 id가 따라간다) */
+  uid: number;
   onChange(s: StepForm): void;
 }) {
   const { t } = useTranslation();
   const names = hostNames(useList("node").data);
   const pools = useList("storage-pool").data ?? [];
   const groups = useList("ha-group").data ?? [];
-  const id = (f: string) => `sim-${index}-${f}`;
+  const id = (f: string) => `sim-${uid}-${f}`;
   switch (step.kind) {
     case "fail":
       return (
@@ -356,6 +357,18 @@ function stepTitle(
   return `${i + 1}. ${t(`capacityPlan.sim.kind.${step.kind}`)}${what ? ` — ${what}` : ""}`;
 }
 
+/** 편집 중인 단계: 고정 번호(`uid` — React key·초점)와 입력 */
+interface Step {
+  uid: number;
+  form: StepForm;
+}
+
+/** 위·아래·빼기 뒤 초점: 그 단계의 단추, 또는 단계를 다 뺐으면 더하기 단추 */
+interface Focus {
+  uid: number;
+  act: "up" | "down" | "remove" | "add";
+}
+
 /**
  * 시뮬레이션 탭(계획 81 설계 §4): 단계 목록 편집(더하기 단추 넷 — 노드 장애·VM 더하기·노드 더하기·노드 비우기, 위·아래·빼기,
  * 끌어 놓기 없음 — DR 그룹 편집과 같은 방식), "돌려 보기", 단계마다 결과(옮겨 갈 곳·못 켜는 VM·넘침·남는 여유)와 끝의 N+1
@@ -364,7 +377,12 @@ function stepTitle(
 export function SimulateTab() {
   const { t } = useTranslation();
   const names = hostNames(useList("node").data);
-  const [steps, setSteps] = useState<StepForm[]>([]);
+  const [steps, setSteps] = useState<Step[]>([]);
+  const nextUid = useRef(1);
+  const listRef = useRef<HTMLOListElement>(null);
+  const addRef = useRef<HTMLDivElement>(null);
+  /** 위·아래·빼기 뒤 초점을 둘 곳(그린 뒤에 옮긴다) */
+  const focus = useRef<Focus | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   const [cli, setCli] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -372,19 +390,47 @@ export function SimulateTab() {
   const [error, setError] = useState<unknown>(null);
 
   const add = (kind: StepKind) => {
-    setSteps([...steps, newStep(kind, names[0] ?? "")]);
+    setSteps([...steps, { uid: nextUid.current++, form: newStep(kind, names[0] ?? "") }]);
     setShown(null);
   };
-  const update = (i: number, s: StepForm) => setSteps(steps.map((x, j) => (j === i ? s : x)));
+  const update = (i: number, form: StepForm) =>
+    setSteps(steps.map((x, j) => (j === i ? { ...x, form } : x)));
   const move = (i: number, d: -1 | 1) => {
     const next = [...steps];
     [next[i], next[i + d]] = [next[i + d]!, next[i]!];
     setSteps(next);
+    // 옮긴 단계의 같은 단추에 — 끝에 닿아 그 단추가 꺼지면 반대 단추에
+    const to = i + d;
+    const edge = d === -1 ? to === 0 : to === next.length - 1;
+    focus.current = {
+      uid: steps[i]!.uid,
+      act: edge ? (d === -1 ? "down" : "up") : d === -1 ? "up" : "down",
+    };
   };
-  const remove = (i: number) => setSteps(steps.filter((_, j) => j !== i));
+  const remove = (i: number) => {
+    const next = steps.filter((_, j) => j !== i);
+    setSteps(next);
+    // 뒤 단계의 빼기 단추, 없으면 앞 단계의, 다 뺐으면 더하기 단추에
+    const near = next[i] ?? next[i - 1];
+    focus.current = near ? { uid: near.uid, act: "remove" } : { uid: 0, act: "add" };
+  };
+  // 그린 뒤마다: 옮길 초점이 있으면 옮긴다
+  useEffect(() => {
+    const want = focus.current;
+    if (!want) return;
+    focus.current = null;
+    const target =
+      want.act === "add"
+        ? addRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+        : listRef.current?.querySelector<HTMLButtonElement>(
+            `[data-uid="${want.uid}"] [data-act="${want.act}"]`,
+          );
+    target?.focus();
+  });
+  const forms = steps.map((s) => s.form);
   const firstError =
-    steps.map((s, i) => [i, stepError(s)] as const).find(([, e]) => e) ?? undefined;
-  const listError = stepsError(steps);
+    forms.map((s, i) => [i, stepError(s)] as const).find(([, e]) => e) ?? undefined;
+  const listError = stepsError(forms);
   const valid = !firstError && !listError;
 
   async function run() {
@@ -396,8 +442,8 @@ export function SimulateTab() {
     setBusy(true);
     setError(null);
     try {
-      const res = await simulate(steps.map(stepBody));
-      setResult({ ran: steps, res });
+      const res = await simulate(forms.map(stepBody));
+      setResult({ ran: forms, res });
     } catch (err) {
       setError(err);
       setResult(null);
@@ -412,14 +458,15 @@ export function SimulateTab() {
       <h2 id="sim-steps" className="font-medium">
         {t("capacityPlan.sim.stepsLabel")}
       </h2>
-      <ol className="flex flex-col gap-3" aria-labelledby="sim-steps">
-        {steps.map((step, i) => {
+      <ol ref={listRef} className="flex flex-col gap-3" aria-labelledby="sim-steps">
+        {steps.map(({ uid, form: step }, i) => {
           const err = stepError(step);
           return (
             <li
-              key={i}
+              key={uid}
               className="flex flex-col gap-3 rounded-lg border px-4 py-3"
               data-step={step.kind}
+              data-uid={uid}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="min-w-0 text-sm font-medium break-words">{stepTitle(t, step, i)}</h3>
@@ -428,6 +475,7 @@ export function SimulateTab() {
                     variant="ghost"
                     size="icon-sm"
                     disabled={i === 0}
+                    data-act="up"
                     aria-label={t("capacityPlan.sim.up", { n: i + 1 })}
                     onClick={() => move(i, -1)}
                   >
@@ -437,6 +485,7 @@ export function SimulateTab() {
                     variant="ghost"
                     size="icon-sm"
                     disabled={i === steps.length - 1}
+                    data-act="down"
                     aria-label={t("capacityPlan.sim.down", { n: i + 1 })}
                     onClick={() => move(i, 1)}
                   >
@@ -445,6 +494,7 @@ export function SimulateTab() {
                   <Button
                     variant="ghost"
                     size="icon-sm"
+                    data-act="remove"
                     aria-label={t("capacityPlan.sim.remove", { n: i + 1 })}
                     onClick={() => remove(i)}
                   >
@@ -452,7 +502,7 @@ export function SimulateTab() {
                   </Button>
                 </div>
               </div>
-              <StepFields step={step} index={i} onChange={(s) => update(i, s)} />
+              <StepFields step={step} uid={uid} onChange={(s) => update(i, s)} />
               {shown && err && (
                 <p role="alert" className="text-sm text-destructive">
                   {t(err)}
@@ -465,7 +515,7 @@ export function SimulateTab() {
       {steps.length === 0 && (
         <p className="text-sm text-muted-foreground">{t("capacityPlan.sim.empty")}</p>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div ref={addRef} className="flex flex-wrap gap-2">
         {STEP_KINDS.map((kind) => (
           <Button
             key={kind}
@@ -502,17 +552,25 @@ export function SimulateTab() {
       {cli && steps.length > 0 && valid && (
         <div className="flex items-start gap-2">
           <pre className="min-w-0 flex-1 overflow-x-auto rounded-md bg-muted px-3 py-2 text-xs">
-            {stepsYaml(steps.map(stepBody))}
+            {stepsYaml(forms.map(stepBody))}
           </pre>
-          <CopyButton text={stepsYaml(steps.map(stepBody))} label={t("capacityPlan.sim.copyCli")} />
+          <CopyButton text={stepsYaml(forms.map(stepBody))} label={t("capacityPlan.sim.copyCli")} />
         </div>
       )}
       {cli && steps.length > 0 && !valid && (
         <p className="text-sm text-muted-foreground">{t("capacityPlan.sim.cliInvalid")}</p>
       )}
-      {error != null && <Pending error={error} />}
+      {/* 결과가 나오면 화면 읽기 도구에 알린다(늘 있는 알림 칸이라야 바뀜을 읽는다) */}
+      <p role="status" className="sr-only">
+        {busy
+          ? t("capacityPlan.sim.running")
+          : result
+            ? t("capacityPlan.sim.done", { count: result.res.steps.length })
+            : ""}
+      </p>
+      {error != null && <SimError error={error} onRetry={() => void run()} />}
       {result && (
-        <section aria-labelledby="sim-result" className="flex flex-col gap-4">
+        <section aria-labelledby="sim-result" aria-busy={busy} className="flex flex-col gap-4">
           <h2 id="sim-result" className="font-medium">
             {t("capacityPlan.sim.resultTitle")}
           </h2>

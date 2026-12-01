@@ -270,11 +270,18 @@ export function ForecastTab() {
             ))}
           </NativeSelect>
         </div>
-        <p className="text-xs text-muted-foreground sm:ml-auto">
-          {t("capacityPlan.generatedAt", {
-            time: formatTime(new Date(f.generated_at), i18n.language),
-          })}
-        </p>
+        {/* 창을 바꾸는 동안은 앞 답을 그대로 두고 이 한 줄만 바꾼다(고르기 초점이 남는다) */}
+        {forecast.isPlaceholderData ? (
+          <p role="status" className="text-xs text-muted-foreground sm:ml-auto">
+            {t("capacityPlan.refreshing")}
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground sm:ml-auto">
+            {t("capacityPlan.generatedAt", {
+              time: formatTime(new Date(f.generated_at), i18n.language),
+            })}
+          </p>
+        )}
       </div>
       <p className="text-sm text-muted-foreground">{t(`capacityPlan.scopeHint.${scope.kind}`)}</p>
       <Partial forecast={f} />

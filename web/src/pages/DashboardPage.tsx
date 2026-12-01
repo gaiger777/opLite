@@ -49,14 +49,19 @@ const loadWidgets = () =>
   Promise.all([
     import("@/dashboard/HomeWidgets"),
     import("@/physical/strings").then((s) => s.loadPhysicalStrings()),
-    import("@/capacity/strings").then((s) => s.loadCapacityStrings()),
   ]).then(([m]) => m);
 const NodesOverview = lazy(() => loadWidgets().then((m) => ({ default: m.NodesOverview })));
 const VmUsageWidget = lazy(() => loadWidgets().then((m) => ({ default: m.VmUsageWidget })));
 const MapCard = lazy(() => loadWidgets().then((m) => ({ default: m.MapCard })));
 const CustomizeDrawer = lazy(() => loadWidgets().then((m) => ({ default: m.CustomizeDrawer })));
 const LinkAlertsCard = lazy(() => loadWidgets().then((m) => ({ default: m.LinkAlertsCard })));
-const ForecastWidget = lazy(() => loadWidgets().then((m) => ({ default: m.ForecastWidget })));
+// 용량 문구(`capacityPlan.*`)는 용량 여유 위젯을 실제로 그릴 때만 받는다
+const ForecastWidget = lazy(() =>
+  Promise.all([
+    loadWidgets(),
+    import("@/capacity/strings").then((s) => s.loadCapacityStrings()),
+  ]).then(([m]) => ({ default: m.ForecastWidget })),
+);
 
 /** 클러스터를 읽어야 보이는 위젯(노드·용량·클러스터 지표). 폴더 사용자는 VM·경보·작업·즐겨찾기만. */
 const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set([

@@ -1,6 +1,8 @@
 {
   "errors": {
     "network": "Cannot reach the server.",
+    "simulation_busy": "Other simulations are running. Try again in a moment.",
+    "simulation_timeout": "The simulation took too long. Try fewer steps or VMs.",
     "unauthorized": "Your session has ended. Sign in again.",
     "invalid_credentials": "Wrong username or password.",
     "forbidden": "You do not have permission to do this.",
@@ -3605,14 +3607,14 @@
       "runwayDays": "Full within (days)",
       "runwayDaysHint": "Fires when the capacity forecast (early end of the 80 % range) is within this many days, or the resource is already full. Forecasts with too little or unsteady data do not fire (1–365).",
       "runwayResources": "Resources",
-      "runwayResourcesHint": "Leave all unchecked to watch actual use only (CPU, memory, pool used). Allocation and provisioning can go past capacity without failing.",
+      "runwayResourcesHint": "Leave all unchecked to watch actual use only (CPU, memory, pool used). Allocation (vCPU, memory, disk) can go past capacity without failing.",
       "resources": {
         "cpu": "CPU",
         "memory": "Memory",
         "vcpus_alloc": "Allocated vCPUs",
         "memory_alloc": "Allocated memory",
         "pool_used": "Pool used",
-        "pool_provisioned": "Pool provisioned"
+        "pool_provisioned": "Disk allocated"
       }
     },
     "targets": {
@@ -6269,7 +6271,7 @@
       "alerts": "Alerts firing, critical first",
       "tasks": "Last 5 tasks",
       "map": "2.5D thumbnail with an open link",
-      "pools": "Used and provisioned per pool",
+      "pools": "Used and disk allocated per pool",
       "clusterCharts": "CPU, memory, disk and network trends",
       "favorites": "Pinned VMs and nodes",
       "capacity": "When CPU, memory and storage fill up, and N+1"

@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { ForecastWidget } from "@/capacity/ForecastWidget";
@@ -113,9 +114,65 @@ it("previews a drain with where VMs go and what stays", async () => {
     }),
   );
   renderPage(<DrainPreview node={NODE} />);
-  expect(await screen.findByText("Moves 1 VM: web1 → node-b")).toBeVisible();
+  expect(await screen.findByText("Moves 1 VM: 1 on node-b")).toBeVisible();
+  expect(screen.getByText("VMs moved: web1 → node-b")).toBeVisible();
   expect(screen.getByText("db1")).toBeVisible();
   expect(bodies).toEqual([
     { steps: [{ drain: { node: "node-a" } }], readiness: false, use_load: true },
   ]);
+});
+
+it("sums a big drain per node and lists only the first 20 names (review 1 S2)", async () => {
+  const moved = Array.from({ length: 25 }, (_, i) => ({
+    vm: `v${i}`,
+    vm_name: `vm${i}`,
+    to: i < 15 ? "n2" : "n3",
+    to_name: i < 15 ? "node-b" : "node-c",
+  }));
+  const blocked = Array.from({ length: 22 }, (_, i) => ({ vm_name: `db${i}`, reason: "pinned" }));
+  server.use(
+    http.post(apiUrl("/simulate"), () =>
+      HttpResponse.json({
+        revision: 1,
+        scored: true,
+        capacity_after: {},
+        steps: [{ drain: { node: "node-a", moved, blocked } }],
+      }),
+    ),
+  );
+  const { container } = renderPage(<DrainPreview node={NODE} />);
+  expect(await screen.findByText("Moves 25 VMs: 15 on node-b, 10 on node-c")).toBeVisible();
+  const names = screen.getByText(/^VMs moved:/);
+  expect(names).toHaveTextContent("vm19 → node-c, and 5 more");
+  expect(names).not.toHaveTextContent("vm20");
+  const left = container.querySelectorAll("[data-drain-preview] li");
+  expect(left).toHaveLength(21);
+  expect(left[20]).toHaveTextContent("and 2 more");
+});
+
+it("offers to try a drain preview again after a timeout (review 1 M2)", async () => {
+  let fail = true;
+  server.use(
+    http.post(apiUrl("/simulate"), () =>
+      fail
+        ? HttpResponse.json(
+            { code: "simulation_timeout", message: "took longer than 30 seconds" },
+            { status: 503 },
+          )
+        : HttpResponse.json({
+            revision: 1,
+            scored: true,
+            capacity_after: {},
+            steps: [{ drain: { node: "node-a", moved: [] } }],
+          }),
+    ),
+  );
+  const user = userEvent.setup();
+  renderPage(<DrainPreview node={NODE} />);
+  expect(
+    await screen.findByText("The simulation took too long. Try fewer steps or VMs."),
+  ).toBeVisible();
+  fail = false;
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("No running VMs to move.")).toBeVisible();
 });

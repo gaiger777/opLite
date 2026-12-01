@@ -7,9 +7,9 @@ import { Link } from "react-router";
 import { ApiError } from "@/api/client";
 import type { Node } from "@/api/types";
 import { useHaReadiness, useStepPreview } from "@/capacity/api";
+import { SimError } from "@/capacity/parts";
 import { LEVEL_TONE, strandedCount } from "@/capacity/ReadinessChip";
 import { StatusChip } from "@/components/StatusChip";
-import { errorMessage } from "@/i18n/errors";
 
 const hidden = (error: unknown) =>
   error instanceof ApiError && (error.status === 403 || error.status === 409);
@@ -18,7 +18,22 @@ const hidden = (error: unknown) =>
 export function NodeFailurePanel({ node }: { node: Node }) {
   const { t } = useTranslation();
   const report = useHaReadiness(!node.spec.witness);
-  if (node.spec.witness || hidden(report.error) || !report.data?.readiness) return null;
+  if (node.spec.witness || hidden(report.error)) return null;
+  if (!report.data && report.isError) {
+    return (
+      <section
+        aria-labelledby="node-if-fails"
+        className="flex flex-col gap-2 rounded-lg border px-4 py-3"
+        data-node-failure=""
+      >
+        <h2 id="node-if-fails" className="font-medium">
+          {t("capacityPlan.node.title")}
+        </h2>
+        <SimError error={report.error} onRetry={() => void report.refetch()} />
+      </section>
+    );
+  }
+  if (!report.data?.readiness) return null;
   const row = report.data.readiness.nodes.find((n) => n.node === node.id);
   const stranded = row ? (row.stranded ?? []).filter((s) => !s.stays_stopped) : [];
   const over = row
@@ -80,19 +95,30 @@ export function NodeFailurePanel({ node }: { node: Node }) {
   );
 }
 
-/** 비우기 미리 보기: 비우기 Task와 같은 차례·대상 고르기로 어디로 옮기고 무엇이 남는지 */
+/** 비우기 미리 보기에서 이름을 늘어놓는 수(옮기는 VM·남는 VM) — 대화상자가 VM 수백 개로 길어지지 않게 */
+const PREVIEW_NAMES = 20;
+
+/**
+ * 비우기 미리 보기: 비우기 Task와 같은 차례·대상 고르기로 어디로 옮기고 무엇이 남는지. 옮기는 VM은 받는 노드마다 수 + 앞 20개
+ * 이름("외 n개"), 남는 VM도 20개까지.
+ */
 export function DrainPreview({ node }: { node: Node }) {
   const { t } = useTranslation();
   const preview = useStepPreview({ drain: { node: node.name } });
   if (hidden(preview.error)) return null;
   const result = preview.data?.steps[0];
+  const more = (total: number) =>
+    total > PREVIEW_NAMES ? t("capacityPlan.result.more", { count: total - PREVIEW_NAMES }) : "";
   let body: React.ReactNode;
   if (preview.isError) {
-    body = <p className="text-muted-foreground">{errorMessage(t, preview.error)}</p>;
+    body = <SimError alert={false} error={preview.error} onRetry={() => void preview.refetch()} />;
   } else if (!result || !("drain" in result)) {
     body = <p className="text-muted-foreground">{t("capacityPlan.drain.loading")}</p>;
   } else {
     const { moved, blocked = [] } = result.drain;
+    const byNode = new Map<string, number>();
+    for (const m of moved) byNode.set(m.to_name, (byNode.get(m.to_name) ?? 0) + 1);
+    const names = moved.slice(0, PREVIEW_NAMES).map((m) => `${m.vm_name} → ${m.to_name}`);
     body = (
       <>
         <p>
@@ -100,17 +126,27 @@ export function DrainPreview({ node }: { node: Node }) {
             ? t("capacityPlan.result.nothingToMove")
             : t("capacityPlan.drain.moves", {
                 count: moved.length,
-                list: moved.map((m) => `${m.vm_name} → ${m.to_name}`).join(", "),
+                list: [...byNode]
+                  .map(([to, count]) => t("capacityPlan.result.onNode", { node: to, count }))
+                  .join(", "),
               })}
         </p>
+        {moved.length > 0 && (
+          <p className="text-muted-foreground">
+            {t("capacityPlan.drain.list", {
+              list: [...names, more(moved.length)].filter(Boolean).join(", "),
+            })}
+          </p>
+        )}
         {blocked.length > 0 && (
           <ul className="list-disc pl-5 text-danger-fg">
-            {blocked.map((b) => (
+            {blocked.slice(0, PREVIEW_NAMES).map((b) => (
               <li key={b.vm_name}>
                 <span className="font-medium">{b.vm_name}</span>
                 <span className="text-muted-foreground"> — {b.reason}</span>
               </li>
             ))}
+            {blocked.length > PREVIEW_NAMES && <li>{more(blocked.length)}</li>}
           </ul>
         )}
       </>

@@ -97,11 +97,11 @@ function NodeTabs({ node }: { node: Node }) {
         <NodeSdnSection node={node} />
       </TabsContent>
       <TabsContent value="vms" className="flex flex-col gap-6">
-        {/* 이 노드가 죽으면(계획 81): 리더의 HA 미리 고르기 결과에서 이 노드 줄 */}
+        <NodeVms node={node} />
+        {/* 이 노드가 죽으면(계획 81): 리더의 HA 미리 고르기 결과에서 이 노드 줄. VM 표 아래 — 늦게 읽혀도 표를 밀지 않는다. */}
         <Suspense fallback={null}>
           <NodeFailurePanel node={node} />
         </Suspense>
-        <NodeVms node={node} />
       </TabsContent>
     </Tabs>
   );

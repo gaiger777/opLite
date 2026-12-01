@@ -51,7 +51,8 @@ export const PRESETS = {
     "favorites",
     "capacity",
   ],
-  capacity: ["summary", "nodes", "capacity", "pools", "clusterCharts", "vmUsage", "map"],
+  // 용량 여유는 여기서도 끝 — 이 프리셋을 저장한 사용자에게 붙는 자리와 같아 "사용자 지정"으로 바뀌어 보이지 않는다(리뷰 1 S6)
+  capacity: ["summary", "nodes", "pools", "clusterCharts", "vmUsage", "map", "capacity"],
   minimal: ["summary", "alerts", "tasks"],
 } as const satisfies Record<string, readonly WidgetId[]>;
 export type PresetName = keyof typeof PRESETS;

@@ -43,6 +43,10 @@ it("says in plain words when a resource fills up or why it does not say", () => 
   expect(fullText(i18n.getFixedT("ko"), MEMORY_FILLS, GENERATED_AT, "ko")).toMatch(
     /^가득: 약 20일 뒤 · 12월 21일/,
   );
+  // 오늘 차면 "약 0일 뒤"가 아니라 "오늘"(리뷰 1 S7)
+  const today = { ...MEMORY_FILLS, full_at: TODAY, full_range: undefined };
+  expect(fullText(t, today, GENERATED_AT, "en")).toBe("Full today · Dec 1");
+  expect(fullText(i18n.getFixedT("ko"), today, GENERATED_AT, "ko")).toBe("가득: 오늘 · 12월 1일");
 });
 
 it("counts CPUs as vCPUs and memory in bytes, with the daily growth", () => {

@@ -95,7 +95,7 @@ export function rangeText(t: TFunction, trend: Trend, language: string): string 
 
 /**
  * 한 줄 요약(위젯·표·차트 머리): 언제 가득 차는지 또는 왜 말하지 않는지. 쉬운 말 — "자료 5일 더 필요", "늘지 않음", "이미 가득",
- * "가득: 약 21일 뒤 · 12월 22일(12월 15일 ~ 1월 9일)".
+ * "가득: 약 21일 뒤 · 12월 22일(12월 15일 ~ 1월 9일)", 오늘이면 "가득: 오늘 · 12월 1일".
  */
 export function fullText(
   t: TFunction,
@@ -117,7 +117,8 @@ export function fullText(
       if (trend.full_at == null) return t("capacityPlan.text.noGrowth");
       const days = daysFrom(todayOf(generatedAt), trend.full_at);
       const range = rangeText(t, trend, language);
-      return t("capacityPlan.text.full", {
+      // 오늘 차면 "약 0일 뒤" 대신 "오늘"
+      return t(days <= 0 ? "capacityPlan.text.fullToday" : "capacityPlan.text.full", {
         count: days,
         date: dayText(trend.full_at, language),
         range: range ? ` (${range})` : "",

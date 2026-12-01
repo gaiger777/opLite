@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 
 import { type NodeFailureSummary, useHaReadiness, useStepPreview } from "@/capacity/api";
-import { ComputedAt, FailureResult, Pending, ReadinessBand } from "@/capacity/parts";
+import { ComputedAt, FailureResult, Pending, ReadinessBand, SimError } from "@/capacity/parts";
 import { LEVEL_TONE, strandedCount } from "@/capacity/ReadinessChip";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -18,12 +18,19 @@ import {
 } from "@/components/ui/table";
 import { formatCapacity } from "@/lib/format";
 
-/** 펼친 노드: 그 노드의 장애를 한 단계 시뮬레이션해 VM → 대상 표와 받는 노드의 전·후 막대를 보인다. */
-function FailureDetail({ node }: { node: NodeFailureSummary }) {
-  const preview = useStepPreview({ fail: { nodes: [node.name] } });
+/**
+ * 펼친 노드: 그 노드의 장애를 한 단계 시뮬레이션해 VM → 대상 표와 받는 노드의 전·후 막대를 보인다. 판정이 새로 나오면
+ * (`computedAt`) 다시 묻는다 — 따로 폴링하지 않는다.
+ */
+function FailureDetail({ node, computedAt }: { node: NodeFailureSummary; computedAt?: number }) {
+  const preview = useStepPreview({ fail: { nodes: [node.name] } }, computedAt);
   const failure = preview.data?.steps[0];
   if (!failure || !("fail" in failure)) {
-    return <Pending error={preview.error} />;
+    return preview.isError ? (
+      <SimError error={preview.error} onRetry={() => void preview.refetch()} />
+    ) : (
+      <Pending error={null} />
+    );
   }
   return <FailureResult failure={failure.fail} />;
 }
@@ -152,7 +159,7 @@ export function HaTab() {
                               })}
                             </p>
                           )}
-                          <FailureDetail node={n} />
+                          <FailureDetail node={n} computedAt={computed_at} />
                         </div>
                       </TableCell>
                     </TableRow>

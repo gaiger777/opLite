@@ -16,7 +16,7 @@
       "memory_alloc": "메모리 할당",
       "data_fs": "데이터 디스크",
       "used": "풀 사용",
-      "provisioned": "풀 프로비저닝"
+      "provisioned": "디스크 할당"
     },
     "status": {
       "ok": "늘고 있음",
@@ -35,7 +35,8 @@
       "beyond_one": "{{count}}일 안에는 가득 차지 않음",
       "beyond_other": "{{count}}일 안에는 가득 차지 않음",
       "full_one": "가득: 약 {{count}}일 뒤 · {{date}}{{range}}",
-      "full_other": "가득: 약 {{count}}일 뒤 · {{date}}{{range}}"
+      "full_other": "가득: 약 {{count}}일 뒤 · {{date}}{{range}}",
+      "fullToday": "가득: 오늘 · {{date}}{{range}}"
     },
     "range": "{{early}} ~ {{late}}",
     "rangeEarlyOnly": "빠르면 {{early}}",
@@ -50,12 +51,14 @@
     "scopeHint": {
       "cluster": "클러스터는 VM 수요의 합입니다 — 노드를 더하고 빼거나 VM을 옮겨도 추세가 끊기지 않습니다. 결정은 클러스터와 풀 기준으로 하세요.",
       "node": "노드 하나의 기록 그대로입니다. VM을 옮긴 날 계단이 생길 수 있습니다.",
-      "pool": "풀의 사용과 프로비저닝(볼륨 크기 합)입니다. 씬 프로비저닝은 전체를 넘어도 실패가 아니라 넘침의 시작입니다."
+      "pool": "풀의 사용과 디스크 할당(볼륨 크기 합)입니다. 씬(thin) 할당은 전체를 넘어도 실패가 아니라 넘침의 시작입니다."
     },
     "window": "살펴볼 기간",
     "windowDays_one": "최근 {{count}}일",
     "windowDays_other": "최근 {{count}}일",
     "generatedAt": "{{time}}에 계산(15분마다 새로)",
+    "refreshing": "새로 읽는 중…",
+    "retry": "다시 시도",
     "partial": {
       "unreachable": "답하지 않은 노드: {{nodes}} — 그 노드의 VM은 빠졌습니다.",
       "unsupported": "예측을 모르는 옛 노드: {{nodes}} — 그 노드의 VM은 빠졌습니다.",
@@ -78,7 +81,7 @@
       "r2": "R²",
       "status": "상태"
     },
-    "method": "방법: 하루 값(하루 중 가장 바쁜 6시간)에 직선을 맞춥니다. \"가득 범위\"는 열에 여덟은 이 사이라는 뜻입니다. 자료가 7일보다 적으면 말하지 않고, 14일보다 적으면 낮은 신뢰로 보입니다. 관찰한 기간의 세 배(최대 1년)보다 먼 날은 말하지 않습니다. 할당·프로비저닝 기록은 이 판을 깐 날부터 쌓입니다.",
+    "method": "방법: 하루 값(하루 중 가장 바쁜 6시간)에 직선을 맞춥니다. \"가득 범위\"는 열에 여덟은 이 사이라는 뜻입니다. 자료가 7일보다 적으면 말하지 않고, 14일보다 적으면 낮은 신뢰로 보입니다. 관찰한 기간의 세 배(최대 1년)보다 먼 날은 말하지 않습니다. 할당 기록(vCPU·메모리·디스크)은 이 판을 깐 날부터 쌓입니다.",
     "widget": {
       "open": "용량 계획 →",
       "pool": "스토리지 · {{pool}}",
@@ -161,8 +164,8 @@
       "haCapacity": "HA 예약 때문에 시작이 거절됨",
       "more_one": "외 {{count}}개",
       "more_other": "외 {{count}}개",
-      "pool": "{{pool}}: 프로비저닝 {{provisioned}} / 전체 {{total}}",
-      "poolOver": "{{pool}}: 프로비저닝 {{provisioned}} / 전체 {{total}} — 전체를 넘음",
+      "pool": "{{pool}}: 디스크 할당 {{provisioned}} / 전체 {{total}}",
+      "poolOver": "{{pool}}: 디스크 할당 {{provisioned}} / 전체 {{total}} — 전체를 넘음",
       "drainTitle": "{{node}} 노드를 비우면 옮겨 갈 곳",
       "nothingToMove": "옮길 켜진 VM이 없습니다.",
       "blocked_one": "옮기지 못해 남는 VM {{count}}개",
@@ -201,6 +204,8 @@
       "pickNode": "노드 고르기",
       "run": "돌려 보기",
       "running": "돌리는 중…",
+      "done_one": "결과가 나왔습니다(단계 {{count}}개).",
+      "done_other": "결과가 나왔습니다(단계 {{count}}개).",
       "cli": "CLI로 보기",
       "copyCli": "CLI 단계 파일 복사",
       "cliInvalid": "단계를 바르게 채우면 CLI 파일을 보입니다.",
@@ -236,7 +241,8 @@
       "title": "비우기 미리 보기",
       "loading": "어디로 옮길지 미리 보는 중…",
       "moves_one": "{{count}}개 옮김: {{list}}",
-      "moves_other": "{{count}}개 옮김: {{list}}"
+      "moves_other": "{{count}}개 옮김: {{list}}",
+      "list": "옮기는 VM: {{list}}"
     }
   }
 }
