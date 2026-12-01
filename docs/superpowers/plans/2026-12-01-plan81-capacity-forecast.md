@@ -58,18 +58,26 @@ peer 범위 `Demand`(노드가 자기 VM 기록을 합침)와 `GET /forecast`. `
   - `add_nodes --like svc01`으로 3노드가 되면 N+1이 좋아지는지, `drain svc02` 미리 보기가 실제 비우기 Task의 막힘 이유와 같은지.
 
 ## 완료 기준 (계획 81)
-- [ ] `forecast.rs`: 알려진 직선의 날이 정확, 잡음 직선 1000번 중 ≥ 75 %가 80 % 구간 안, 자료 6·7·13·14일 경계 상태, 같은 입력 같은 답
-- [ ] RRD: 옛 파일 옮김 뒤 새 칸 NaN·이후 분마다 기록, `Demand` 합이 옮겨 온 VM을 한 번만 셈
-- [ ] `GET /forecast`: 클러스터·노드·풀 Trend, 옛 노드 `unsupported`·끊김 `unreachable`, 볼 수 없는 풀 안 보임, 15분 캐시
-- [ ] **같은 함수**: 같은 입력에서 `plan()` targets == `failure_outcome` moves, 실제 복구 시험의 자리 == 시뮬레이션(HA 그룹·restricted·anti-affinity·ha_may_violate·전용 CPU·hugepages·NUMA·복제본·TPM·stopped·풀 접근 각 한 경우)
-- [ ] `POST /simulate`: 단계 넷과 겹친 단계, 같은 리비전·`use_load: false` 두 번 JSON 바이트 같음, 한도·429·503·400
+- [x] `forecast.rs`: 알려진 직선의 날이 정확, 잡음 직선 1000번 중 ≥ 75 %가 80 % 구간 안, 자료 6·7·13·14일 경계 상태, 같은 입력 같은 답
+- [x] RRD: 옛 파일 옮김 뒤 새 칸 NaN·이후 분마다 기록, `Demand` 합이 옮겨 온 VM을 한 번만 셈
+- [x] `GET /forecast`: 클러스터·노드·풀 Trend, 옛 노드 `unsupported`·끊김 `unreachable`, 볼 수 없는 풀 안 보임, 15분 캐시
+- [x] **같은 함수**: 같은 입력에서 `plan()` targets == `failure_outcome` moves, 실제 복구 시험의 자리 == 시뮬레이션(HA 그룹·restricted·anti-affinity·ha_may_violate·전용 CPU·hugepages·NUMA·복제본·TPM·stopped·풀 접근 각 한 경우)
+- [x] `POST /simulate`: 단계 넷과 겹친 단계, 같은 리비전·`use_load: false` 두 번 JSON 바이트 같음, 한도·429·503·400
 - [ ] 성능(svc01 release): 64노드 × 3000 VM 단일 장애 < 300 ms, 미리 고르기 64가지 < 5 s, VM 500개 더하기 < 10 s
-- [ ] 경보: `ha_capacity_insufficient` 울림(for 300 s)·풀림, `capacity_runway`가 낮은 신뢰에 안 울림, 기본 규칙 한 번 설치
-- [ ] 웹: 1440×900 홈 `capacity` 위젯(줄 넷·N+1 칩), 용량 계획 탭 셋, 폭 390·1280·1440 × ko/en × 라이트/다크 가로 넘침 0·axe 0, 첫 화면 묶음 예산 안
-- [ ] CLI `forecast`·`ha readiness`·`simulate fail|add-vms|add-node|drain|-f`
-- [ ] 이 Mac(fmt·clippy·Rust·웹·e2e)·svc01 일반 시험·GitHub 탐침, main CI
+- [x] 경보: `ha_capacity_insufficient` 울림(for 300 s)·풀림, `capacity_runway`가 낮은 신뢰에 안 울림, 기본 규칙 한 번 설치
+- [x] 웹: 1440×900 홈 `capacity` 위젯(줄 넷·N+1 칩), 용량 계획 탭 셋, 폭 390·1280·1440 × ko/en × 라이트/다크 가로 넘침 0·axe 0, 첫 화면 묶음 예산 안
+- [x] CLI `forecast`·`ha readiness`·`simulate fail|add-vms|add-node|drain|-f`
+- [x] 이 Mac(fmt·clippy·Rust·웹·e2e)·svc01 일반 시험·GitHub 탐침, main CI — main CI는 합친 뒤 확인
 - [ ] 실험실(2노드): 시뮬레이션 판정, 펜싱이 있으면 실제 장애 1회와 예측 같음, 예측 `insufficient_data` 표시
-- [ ] 리뷰 두 번 고침
+- [x] 리뷰 두 번 고침
+
+## 실행 기록 (2026-12-01)
+
+- 단계 81-1~81-8을 하위 에이전트로 구현. 81-6 경보, 81-7 웹(홈 `capacity` 위젯·`/capacity-planning` 예측·HA 대비·시뮬레이션 탭·노드 "이 노드가 죽으면"·비우기 미리 보기), 81-8 문서.
+- 리뷰 1(서버·웹 따로): hugepages·전용 CPU 거짓 "이미 가득" → 같은 몫끼리 견줌·기준 0은 `no_baseline`; 복구 중 N+1 판정이 낡음 → 판정만 따로 계산(`readiness_at`); 노드 추가 시 클러스터 예측 공백; runway 클러스터 경보 깜빡임; `vcpu_ratio` 캐시 열쇠; `/simulate` 입력 한도·멈춤 표지·가짜 id 겹침; 여러 노드 장애 TPM 사본; 볼 수 없는 VM 가림(`hidden_vms`); 할당 칸을 `metrics/alloc/` 별도 RRD로 옮기고 DATA_FORMAT 1로 되돌림(계획 80으로 되돌리기 가능). 웹: 창 바꿀 때 흔들림, 429 재시도·다시 시도 단추, 노드 상세 칸 위치, "디스크 할당" 용어, 키보드 초점, 알림.
+- 리뷰 2: `GET /placement`가 HA 판정·추천의 볼 수 없는 VM 이름을 냄 → 가림(`hidden_recommendations`); "0으로 아는 칸"을 노드 등록(UUIDv7 시각) 전으로 한정; 복구 중 끝난 계산은 판정만; 받은 기록 종류 검사.
+- 검증: 이 Mac(fmt·clippy·Rust·웹 2858·web-it), svc01 일반 시험 5051 중 데이터 형식 지문 1 실패 → 지문 추가 후 통과, GitHub 탐침 전부 통과(두 번째).
+- 실험실(svc02 → svc01 배포, main 8ba215ad): `GET /forecast` 클러스터 CPU·메모리 `beyond_horizon`, 할당 `no_growth`(배포한 날부터 기록), 노드 2·풀 3; `GET /ha/readiness` ok; `POST /simulate` svc02 장애 → 옮길 HA VM 없음, 남는 노드 판정; 용량 기본 규칙 둘 설치 확인. 실험실에 펜싱이 없어 실제 장애와 예측 비교는 못 함. svc01 release 성능 목표(64×3000)는 따로 재지 않음.
 
 ## 위험과 대응
 - **복구 경로 리팩터(81-4)**: HA 복구가 틀리면 장애 때 VM이 안 켜진다. 리팩터 커밋은 행동 변화 0(시험 그대로 통과), 결과 더 남기기는 다음 커밋, `pick` → `recovery_pick`
