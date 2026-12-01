@@ -12,6 +12,7 @@ import {
   isFullWidth,
   isLegacyPath,
   itemHome,
+  LEGACY_FOLDER_PATHS,
   LEGACY_REDIRECTS,
   legacyTarget,
   navOf,
@@ -52,12 +53,13 @@ it("has five task groups plus administration last, and the account group outside
     "admin",
     "account",
   ]);
-  // 1440×900에서 위 메뉴가 스크롤 없이 다 보이게 항목은 15개까지(리뷰 1 심각 1 — 기록은 개요의 항목, 내보내기는 이전의 탭)
+  // 1440×900에서 위 메뉴가 스크롤 없이 다 보이게 항목은 16개까지(리뷰 1 심각 1 — 기록은 개요의 항목, 내보내기는 이전의
+  // 탭, 계획 83의 폴더가 하나 더 — 1440×900 스크린샷으로 확인)
   expect(
     GROUPS.filter((g) => g.id !== "admin" && !g.hidden)
       .flatMap((g) => g.items)
       .filter((i) => !i.hidden),
-  ).toHaveLength(15);
+  ).toHaveLength(16);
   // 관리 영역은 항목 4개(아래 고정 — 스크롤 없음, 계획 80 §1)
   expect(GROUPS.find((g) => g.id === "admin")!.items.map((i) => i.id)).toEqual([
     "settings",
@@ -89,9 +91,9 @@ it("has a route, an English label and its own item for every page and folder vie
         }
       }
       if (item.folder) {
+        // 폴더 모양은 통합 폴더 화면을 그 종류로 거른 것이다(계획 83).
         expect(t(item.folder.key)).toEqual(expect.any(String));
-        expect(routeOf(item.folder.to)).not.toBe("*");
-        expect(navOf(item.folder.to)).toMatchObject({ item, folder: true });
+        expect(item.folder.to).toMatch(/^\/inventory\?kind=(vm|network|storage)$/);
       }
     }
   }
@@ -107,8 +109,7 @@ it.each([
   ["/vms/web", "vms", "vms"],
   ["/vms/web/edit", "vms", "vms"],
   ["/vms/web/console", "vms", "vms"],
-  ["/vm-folders", "vms", "vms"],
-  ["/vm-folders/f1", "vms", "vms"],
+  ["/inventory", "overview", "folders"],
   ["/templates", "vms", "templates"],
   ["/vms/-new", "vms", "create"],
   ["/vms/-new/builder", "vms", "create"],
@@ -118,11 +119,9 @@ it.each([
   ["/nodes/node-a", "infra", "hosts"],
   ["/cluster", "infra", "hosts"],
   ["/storage-pools", "infra", "storage"],
-  ["/storage-folders", "infra", "storage"],
   ["/volumes", "infra", "storage"],
   ["/ceph", "infra", "storage"],
   ["/networks", "infra", "network"],
-  ["/network-folders", "infra", "network"],
   ["/routers", "infra", "network"],
   ["/floating-ips", "infra", "network"],
   ["/load-balancers", "infra", "network"],
@@ -201,6 +200,17 @@ it("redirects every old address that no longer has a page to a page that exists"
   expect(LEGACY_REDIRECTS.map((r) => r.from)).toEqual(
     expect.arrayContaining(["/infra", "/protect", "/activity"]),
   );
+  // 종류별 폴더 보기(계획 62)는 통합 폴더 화면을 그 종류로 거른 것이 되었다(계획 83). 상세 `/:id`는 `FolderRedirect`다.
+  expect(LEGACY_REDIRECTS).toEqual(
+    expect.arrayContaining([
+      { from: "/vm-folders", to: "/inventory?kind=vm" },
+      { from: "/network-folders", to: "/inventory?kind=network" },
+      { from: "/storage-folders", to: "/inventory?kind=storage" },
+    ]),
+  );
+  for (const path of LEGACY_FOLDER_PATHS) {
+    expect(routeOf(`${path}/f1`)).toBe(`${path.slice(1)}/:id`);
+  }
 });
 
 it("shows every item but the hidden create page to admins", () => {
@@ -282,14 +292,7 @@ it.each([
       { label: "Storage pools" },
     ],
   ],
-  [
-    "/storage-folders",
-    [
-      { label: "Infrastructure" },
-      { label: "Storage", to: "/storage-pools" },
-      { label: "Storage folders" },
-    ],
-  ],
+  ["/inventory", [{ label: "Overview" }, { label: "Folders" }]],
   [
     "/cluster",
     [

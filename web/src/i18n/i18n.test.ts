@@ -32,6 +32,8 @@ import drEn from "@/dr/i18n/en.json";
 import drKo from "@/dr/i18n/ko.json";
 import helpEn from "@/help/i18n/en.json";
 import helpKo from "@/help/i18n/ko.json";
+import inventoryEn from "@/inventory/i18n/en.json";
+import inventoryKo from "@/inventory/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -75,6 +77,8 @@ it("has the same keys in every language", () => {
     [settingsEn, settingsKo, "settingsUi"],
     // 이전·가져오기(계획 80-7 — `migrate/strings.ts`)
     [migrateEn, migrateKo, "migrations"],
+    // 통합 폴더 화면·권한 주기(계획 83 — `inventory/strings.ts`)
+    [inventoryEn, inventoryKo, "inventory"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

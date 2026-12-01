@@ -48,6 +48,12 @@ export const VIEW_KINDS = [
 ] as const;
 export type ViewKind = (typeof VIEW_KINDS)[number];
 
+/** 통합 폴더 화면(계획 83)의 개수·내용: 자원·폴더가 생기거나 옮겨지면 다시 읽는다(서버 개수는 5초 캐시). */
+const INVENTORY = [
+  ["inventory", "counts"],
+  ["inventory", "contents"],
+] as const;
+
 /**
  * 사건이 오면 다시 읽을 질의 키(앞부분). 라우터·유동 IP·부하 분산기는 서로의 상태와 네트워크 주소 표·토폴로지를 바꾼다.
  * 네트워크·VM 사건은 토폴로지·유동 IP 상태·옮기기 진행을 바꾼다.
@@ -59,9 +65,10 @@ export const REFRESH_ON: Partial<Record<ViewKind | WatchKind, readonly (readonly
     ["load-balancers"],
     ["network-ips"],
     ["network-topology"],
+    ...INVENTORY,
   ],
-  "floating-ip": [["floating-ips"], ["network-ips"], ["network-topology"]],
-  "load-balancer": [["load-balancers"], ["network-ips"], ["network-topology"]],
+  "floating-ip": [["floating-ips"], ["network-ips"], ["network-topology"], ...INVENTORY],
+  "load-balancer": [["load-balancers"], ["network-ips"], ["network-topology"], ...INVENTORY],
   "network-migration": [["network-migrations"], ["network-topology"]],
   "backup-store": [["backup-stores"]],
   "vmware-source": [["vmware-sources"]],
@@ -76,8 +83,10 @@ export const REFRESH_ON: Partial<Record<ViewKind | WatchKind, readonly (readonly
   "dr-run": [["dr-runs"], ["dr-plans"]],
   // VM 내보내기(계획 72)는 watch 종류가 아니다 — 내보내기·지우기 Task가 바뀌면 목록을 다시 읽는다.
   task: [["vm-exports"]],
-  network: [["network-topology"], ["load-balancers"]],
-  vm: [["network-topology"], ["floating-ips"]],
+  network: [["network-topology"], ["load-balancers"], ...INVENTORY],
+  vm: [["network-topology"], ["floating-ips"], ...INVENTORY],
+  "storage-pool": INVENTORY,
+  folder: INVENTORY,
 };
 
 /** 다시 읽기를 모으는 시간(사건이 몰려도 한 번 — 설계 §12.3 "1초 모아") */

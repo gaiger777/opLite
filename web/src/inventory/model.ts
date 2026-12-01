@@ -1,0 +1,204 @@
+// 통합 폴더 화면(계획 83 설계 §4): 네 종류 트리를 한 트리로, 노드 id, 개수, 자원 종류와 칩.
+import type { components } from "@/api/schema";
+import type { Folder, FolderKind } from "@/api/types";
+import type { MemberKind, Target } from "@/auth/permissions";
+
+export type InventoryCounts = components["schemas"]["InventoryCounts"];
+export type FolderCounts = components["schemas"]["FolderCounts"];
+export type InventoryItem = components["schemas"]["InventoryItem"];
+export type SearchItem = components["schemas"]["SearchItem"];
+
+/** 트리 맨 위 "클러스터 (루트)" — 주소에 `folder`가 없을 때 */
+export const CLUSTER = "cluster";
+
+/** 트리 묶음의 차례(설계 §4.2 — 공간 · VM·템플릿 · 네트워크 · 스토리지 풀) */
+export const TREE_KINDS: readonly FolderKind[] = ["workspace", "vm", "network", "storage"];
+
+/** 종류 트리의 맨 위 노드 id(서버 `root-<kind>`와 같다) */
+export function kindRoot(kind: FolderKind): string {
+  return `root-${kind}`;
+}
+
+/** `root-vm` → `vm`, 폴더 id면 null */
+export function rootKind(id: string): FolderKind | null {
+  const kind = id.startsWith("root-") ? id.slice(5) : "";
+  return (TREE_KINDS as readonly string[]).includes(kind) ? (kind as FolderKind) : null;
+}
+
+/** 자원 종류(서버 `InventoryItem.kind`, 템플릿은 `template`로 따로 센다) */
+export const ITEM_KINDS = [
+  "vm",
+  "template",
+  "network",
+  "router",
+  "floating-ip",
+  "load-balancer",
+  "storage-pool",
+] as const;
+export type ItemKind = (typeof ITEM_KINDS)[number];
+
+/** 내용 표의 종류 칩: 라우터·유동 IP·부하 분산기는 한 칩이다(시안 "라우터·유동 IP·LB") */
+export const CHIPS = {
+  vm: ["vm"],
+  template: ["template"],
+  network: ["network"],
+  routing: ["router", "floating-ip", "load-balancer"],
+  "storage-pool": ["storage-pool"],
+} as const satisfies Record<string, readonly ItemKind[]>;
+export type Chip = keyof typeof CHIPS;
+
+/** 그 종류의 폴더가 받는 자원 칩(공간은 전부) */
+export function chipsOf(kind: FolderKind | null): Chip[] {
+  switch (kind) {
+    case "vm":
+      return ["vm", "template"];
+    case "network":
+      return ["network", "routing"];
+    case "storage":
+      return ["storage-pool"];
+    default:
+      return ["vm", "template", "network", "routing", "storage-pool"];
+  }
+}
+
+const COUNT_KEY: Record<ItemKind, keyof InventoryCounts> = {
+  vm: "vm",
+  template: "template",
+  network: "network",
+  router: "router",
+  "floating-ip": "floating_ip",
+  "load-balancer": "load_balancer",
+  "storage-pool": "storage_pool",
+};
+
+/** 개수 안의 이 종류들의 합 */
+export function countOf(counts: InventoryCounts | undefined, kinds: readonly ItemKind[]): number {
+  return kinds.reduce((sum, kind) => sum + (counts?.[COUNT_KEY[kind]] ?? 0), 0);
+}
+
+/** 트리 거르기 칩 → 세는 자원 종류 */
+export function filterKinds(filter: FolderKind | null): readonly ItemKind[] {
+  switch (filter) {
+    case "vm":
+      return ["vm", "template"];
+    case "network":
+      return ["network", "router", "floating-ip", "load-balancer"];
+    case "storage":
+      return ["storage-pool"];
+    default:
+      return ITEM_KINDS;
+  }
+}
+
+/** 자원 줄의 종류(VM이 템플릿이면 `template`) */
+export function itemKind(item: InventoryItem): ItemKind {
+  if (item.kind === "vm" && item.summary.template) {
+    return "template";
+  }
+  return item.kind as ItemKind;
+}
+
+/** 자원 줄의 옮기기·권한 종류 */
+export function memberKind(item: InventoryItem): MemberKind {
+  return item.kind as MemberKind;
+}
+
+/** 자원 종류가 드는 종류 트리 */
+export function treeOf(kind: string): FolderKind {
+  switch (kind) {
+    case "vm":
+    case "template":
+      return "vm";
+    case "storage-pool":
+      return "storage";
+    default:
+      return "network";
+  }
+}
+
+/** 이 폴더 종류가 이 자원을 받는지(공간은 모두) */
+export function accepts(folder: FolderKind, kind: string): boolean {
+  return folder === "workspace" || treeOf(kind) === folder;
+}
+
+export interface Inventory {
+  byId: Map<string, Folder>;
+  /** 부모 id(종류 트리의 맨 위는 `root-<kind>`) → 자식(이름순) */
+  children: Map<string, Folder[]>;
+}
+
+/**
+ * 모든 폴더를 한 트리로(설계 §4.2): 폴더는 보이는 부모 아래에, 부모가 없거나 볼 수 없으면 자기 종류의 묶음(`root-<kind>`)
+ * 아래에 든다. 공간 아래의 VM 폴더는 공간 아래에 보인다(종류 트리가 섞이지 않게 서버가 공간 → 종류 폴더만 허락한다).
+ */
+export function buildInventory(all: readonly Folder[] | undefined): Inventory {
+  const folders = [...(all ?? [])].sort(
+    (a, b) => a.spec.name.localeCompare(b.spec.name) || a.id.localeCompare(b.id),
+  );
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const children = new Map<string, Folder[]>();
+  for (const f of folders) {
+    const parent = f.spec.parent && byId.has(f.spec.parent) ? f.spec.parent : kindRoot(f.spec.kind);
+    const list = children.get(parent);
+    if (list) {
+      list.push(f);
+    } else {
+      children.set(parent, [f]);
+    }
+  }
+  return { byId, children };
+}
+
+/** 폴더 id → 조상(맨 위부터, 자기 포함). 볼 수 없는 조상에서 끊는다. */
+export function ancestors(inv: Inventory, id: string): Folder[] {
+  const out: Folder[] = [];
+  const seen = new Set<string>();
+  let at = inv.byId.get(id);
+  while (at && !seen.has(at.id)) {
+    seen.add(at.id);
+    out.unshift(at);
+    at = at.spec.parent ? inv.byId.get(at.spec.parent) : undefined;
+  }
+  return out;
+}
+
+/** 폴더 경로 `/team-a/prod` */
+export function pathOf(inv: Inventory, id: string): string {
+  return `/${ancestors(inv, id)
+    .map((f) => f.spec.name)
+    .join("/")}`;
+}
+
+/** 폴더가 드는 묶음(맨 위 조상의 종류) */
+export function sectionOf(inv: Inventory, id: string): FolderKind | null {
+  const top = ancestors(inv, id)[0];
+  return top ? top.spec.kind : rootKind(id);
+}
+
+/** 노드의 권한 대상: 폴더는 그 폴더, 클러스터·종류 묶음은 루트 */
+export function nodeTarget(id: string): Target {
+  return id === CLUSTER || rootKind(id) ? { type: "root" } : { type: "folder", id };
+}
+
+/** 옮기기 API의 폴더 id(루트 묶음은 `root`) */
+export function moveId(id: string): string {
+  return id === CLUSTER || rootKind(id) ? "root" : id;
+}
+
+/** 이 노드의 폴더 종류(클러스터는 null) */
+export function nodeKind(inv: Inventory, id: string): FolderKind | null {
+  return inv.byId.get(id)?.spec.kind ?? rootKind(id);
+}
+
+/** 이 노드에 이 자원 종류를 옮길 수 있는지(클러스터에는 못 놓는다 — 어느 트리의 루트인지 모른다) */
+export function nodeAccepts(inv: Inventory, id: string, kind: string): boolean {
+  const folder = nodeKind(inv, id);
+  if (folder === null) {
+    return false;
+  }
+  // 공간 트리의 맨 위는 "공간에 들지 않음"이 아니라 공간들만 담는 자리다.
+  if (id === kindRoot("workspace")) {
+    return false;
+  }
+  return rootKind(id) ? treeOf(kind) === folder : accepts(folder, kind);
+}

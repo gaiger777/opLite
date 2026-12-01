@@ -23,9 +23,12 @@ export type Badges = Record<NonNullable<NavItem["badge"]>, number>;
 export function useNavBadges(): Badges {
   const tasks = useList("task");
   const alerts = useAlerts();
+  const folders = useList("folder");
   return {
     alerts: alerts.data?.alerts.filter(isRinging).length ?? 0,
     // 지금 시각 대신 목록을 마지막으로 받은 시각으로 잰다(그리기는 순수해야 한다 — 목록은 실시간으로 바뀐다).
     failedTasks: recentFailures(tasks.data ?? [], tasks.dataUpdatedAt),
+    // 볼 수 있는 폴더 수(계획 83 — 폴더 목록은 실시간으로 이미 받는다)
+    folders: folders.data?.length ?? 0,
   };
 }

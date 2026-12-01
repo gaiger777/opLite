@@ -1,4 +1,4 @@
-import { Navigate, useLocation } from "react-router";
+import { Navigate, useLocation, useParams } from "react-router";
 
 import { useNavUser, usePermissionsReady } from "@/auth/usePermissions";
 import { legacyTarget, type LegacyRedirect } from "@/layout/nav";
@@ -18,4 +18,20 @@ export function Redirect({ redirect }: { redirect: LegacyRedirect }) {
   const [pathname, own] = legacyTarget(redirect, gate).split("?");
   const query = [own, search.replace(/^\?/, "")].filter(Boolean).join("&");
   return <Navigate to={{ pathname, search: query && `?${query}`, hash }} replace />;
+}
+
+/**
+ * 옛 폴더 상세(계획 62 `/vm-folders/:id?tab=`)를 통합 폴더 화면(계획 83)으로. 내용 탭은 가운데 표가 되었으므로 탭을
+ * 버리고, 할당량·권한 탭은 옆 칸의 같은 탭으로 간다.
+ */
+export function FolderRedirect() {
+  const { id = "" } = useParams();
+  const { search, hash } = useLocation();
+  const old = new URLSearchParams(search);
+  const next = new URLSearchParams({ folder: id });
+  const tab = old.get("tab");
+  if (tab === "quota" || tab === "permissions") {
+    next.set("tab", tab);
+  }
+  return <Navigate to={{ pathname: "/inventory", search: `?${next.toString()}`, hash }} replace />;
 }

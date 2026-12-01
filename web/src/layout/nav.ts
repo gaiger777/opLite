@@ -20,7 +20,8 @@ export interface NavPage {
 
 /**
  * 사이드바의 2단 항목. `pages`의 첫 보이는 화면이 항목 링크이고, 화면이 둘 이상이면 그 목록 화면 위에 화면 안 탭으로
- * 보인다(라우터 | 유동 IP). `folder`는 같은 목록의 폴더 모양(목록 오른쪽 위 아이콘 토글)이고 첫 화면과 같은 권한을 본다.
+ * 보인다(라우터 | 유동 IP). `folder`는 같은 목록의 폴더 모양(목록 오른쪽 위 아이콘 토글 — 계획 83부터 통합 폴더 화면을 그
+ * 종류로 걸러 연다)이다.
  * `match`는 이 항목에 속하는 다른 경로 접두사(DR 실행 화면)다. 상세 경로(`/vms/web`)는 그 접두사의 항목에 속한다.
  */
 export interface NavItem {
@@ -33,7 +34,7 @@ export interface NavItem {
   /** 아래 경로가 리소스가 아니라 같은 화면으로 넘기는 옛 주소다(옛 빌더 주소 `/vms/-new/builder` → `/vms/-new`) */
   leaf?: boolean;
   /** 사이드바 항목 옆 숫자 */
-  badge?: "alerts" | "failedTasks";
+  badge?: "alerts" | "failedTasks" | "folders";
   /** 사이드바·팔레트 이동 항목에 없는 항목(VM 만들기 — 주소의 권한·이동 경로만) */
   hidden?: boolean;
   /** 숨긴 항목의 화면에서 사이드바가 지금 항목으로 보일 항목 id */
@@ -78,6 +79,16 @@ export const GROUPS: NavGroup[] = [
         }),
         match: ["/cluster/map"],
       },
+      // 통합 폴더 화면(계획 83 §4.1): 폴더는 VM·인프라를 가로지르므로 어느 한 영역 아래가 아니다. 어떤 폴더든 볼 수 있으면
+      // 보인다(폴더 grant는 그 폴더의 `system.read`를 준다). 옛 `/vm-folders` 등은 이리로 넘긴다.
+      {
+        ...one("folders", "nav.item.folders", {
+          to: "/inventory",
+          anywhere: "system.read",
+          keywords: "nav.foldersKeywords",
+        }),
+        badge: "folders",
+      },
       {
         ...one("alerts", "nav.item.alerts", { to: "/alerts", key: "nav.alerts" }),
         badge: "alerts",
@@ -113,7 +124,7 @@ export const GROUPS: NavGroup[] = [
     items: [
       {
         ...one("vms", "nav.menu.vms", { to: "/vms", key: "nav.item.vms" }),
-        folder: { to: "/vm-folders", key: "nav.vmFolders" },
+        folder: { to: "/inventory?kind=vm", key: "nav.vmFolders" },
       },
       one("templates", "nav.templates", { to: "/templates" }),
       {
@@ -155,7 +166,7 @@ export const GROUPS: NavGroup[] = [
           { to: "/volumes", key: "nav.item.volumes" },
           { to: "/ceph", key: "nav.ceph", kind: "ceph" },
         ],
-        folder: { to: "/storage-folders", key: "nav.storageFolders" },
+        folder: { to: "/inventory?kind=storage", key: "nav.storageFolders" },
       },
       {
         id: "network",
@@ -170,7 +181,7 @@ export const GROUPS: NavGroup[] = [
           // 2.5D 토폴로지(계획 67)
           { to: "/networks/topology", key: "nav.topology", keywords: "nav.topologyKeywords" },
         ],
-        folder: { to: "/network-folders", key: "nav.networkFolders" },
+        folder: { to: "/inventory?kind=network", key: "nav.networkFolders" },
       },
       one("securityGroups", "nav.menu.firewall", {
         to: "/security-groups",
@@ -326,7 +337,14 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/vmware-migrations", to: "/migrations?source=vmware" },
   { from: "/vmware-migrations/-new", to: "/migrations/-new?source=vmware" },
   { from: "/vmware-sources", to: "/migrations/sources" },
+  // 종류별 폴더 보기는 통합 폴더 화면이 되었다(계획 83). 상세 `/vm-folders/:id`는 `FolderRedirect`가 넘긴다.
+  { from: "/vm-folders", to: "/inventory?kind=vm" },
+  { from: "/network-folders", to: "/inventory?kind=network" },
+  { from: "/storage-folders", to: "/inventory?kind=storage" },
 ];
+
+/** 옛 폴더 상세 주소의 목록 부분(계획 62 `/{종류}-folders/:id`) */
+export const LEGACY_FOLDER_PATHS = ["/vm-folders", "/network-folders", "/storage-folders"] as const;
 
 /** 옛 주소가 지금 권한으로 갈 곳 */
 export function legacyTarget(redirect: LegacyRedirect, gate: Gate) {
@@ -391,11 +409,7 @@ export function visibleGroups(gate: Gate) {
 }
 
 function prefixes(item: NavItem) {
-  return [
-    ...item.pages.map((page) => page.to),
-    ...(item.folder ? [item.folder.to] : []),
-    ...(item.match ?? []),
-  ];
+  return [...item.pages.map((page) => page.to), ...(item.match ?? [])];
 }
 
 function under(pathname: string, prefix: string) {
@@ -408,10 +422,8 @@ function under(pathname: string, prefix: string) {
 export interface NavHit {
   group: NavGroup;
   item: NavItem;
-  /** 맞은 접두사가 화면이면 그 화면(폴더 모양·`match`이면 없음) */
+  /** 맞은 접두사가 화면이면 그 화면(`match`이면 없음) */
   page?: NavPage;
-  /** 폴더 모양(`item.folder`) 아래 */
-  folder: boolean;
   /** 맞은 접두사(그 화면의 목록 주소) */
   prefix: string;
 }
@@ -429,7 +441,6 @@ export function navOf(pathname: string): NavHit | null {
             item,
             prefix,
             page: item.pages.find((page) => page.to === prefix),
-            folder: prefix === item.folder?.to,
           };
         }
       }
@@ -458,8 +469,7 @@ export interface Crumb {
 }
 
 /**
- * 이동 경로 `묶음 › 항목 › 화면·리소스`. 화면 안 탭이 있는 항목은 탭 이름이, 폴더 모양은 폴더 이름(`nav.vmFolders`)이
- * 셋째 칸이다. 리소스 이름은 목록 주소 뒤 첫 경로 조각이다(`label`이 주면 그것으로 바꾼다: 폴더 id → 폴더 이름).
+ * 이동 경로 `묶음 › 항목 › 화면·리소스`. 화면 안 탭이 있는 항목은 탭 이름이 셋째 칸이다. 리소스 이름은 목록 주소 뒤 첫 경로 조각이다(`label`이 주면 그것으로 바꾼다: 폴더 id → 폴더 이름).
  * `t`는 i18n 함수다.
  */
 export function crumbsOf(
@@ -483,12 +493,8 @@ export function crumbsOf(
   const path = pathname.replace(/\/+$/, "");
   const rest = path.slice(hit.prefix.length + 1).split("/")[0] ?? "";
   const tabbed = hit.item.pages.length > 1;
-  const here = hit.folder
-    ? t(hit.item.folder!.key)
-    : // 항목과 이름이 같은 첫 탭(이전·가져오기)은 한 번만
-      tabbed && hit.page && hit.page.key !== hit.item.key
-      ? t(hit.page.key)
-      : undefined;
+  // 항목과 이름이 같은 첫 탭(이전·가져오기)은 한 번만
+  const here = tabbed && hit.page && hit.page.key !== hit.item.key ? t(hit.page.key) : undefined;
   const item = { label: itemLabel, to: itemHome(hit.item, gate) };
   if (!rest || hit.item.leaf) {
     return here ? [group, item, { label: here }] : [group, { label: itemLabel }];

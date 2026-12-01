@@ -301,7 +301,9 @@ it("lists readable folders by path and hides migrate without cluster read", asyn
   const folders = await screen.findByRole("group", { name: "Folders" });
   await user.click(within(folders).getByRole("option", { name: "/teamA/sub" }));
   await waitFor(() =>
-    expect(router.state.location.pathname).toBe(`/vm-folders/${folderId("sub")}`),
+    expect(router.state.location.pathname + router.state.location.search).toBe(
+      `/inventory?folder=${folderId("sub")}`,
+    ),
   );
 });
 

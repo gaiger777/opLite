@@ -438,8 +438,13 @@ export function VmListPage() {
       />
       {moving && (
         <MoveDialog
-          kind="vm"
-          items={moving.vms}
+          items={moving.vms.map((vm) => ({
+            kind: "vm",
+            key: vm.name,
+            id: vm.id,
+            name: vm.name,
+            folder: vm.spec.folder ?? null,
+          }))}
           onClose={() => setMoving(null)}
           onDone={moving.clear}
         />

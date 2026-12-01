@@ -70,6 +70,13 @@ function dropLastTabs(user: string) {
   }
 }
 
+/** 항목 옆 숫자의 뜻(화면 읽기 프로그램) */
+const BADGE_TEXT: Record<NonNullable<NavItem["badge"]>, string> = {
+  alerts: "nav.badgeAlerts",
+  failedTasks: "nav.badgeFailedTasks",
+  folders: "nav.badgeFolders",
+};
+
 /** 항목 옆 숫자. 숫자 자체는 화면 읽기 프로그램에 숨기고 뜻을 글로 준다. */
 function BadgeCount({ item, badges }: { item: NavItem; badges: Badges }) {
   const { t } = useTranslation();
@@ -85,15 +92,15 @@ function BadgeCount({ item, badges }: { item: NavItem; badges: Badges }) {
           "ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] leading-none font-semibold tabular-nums",
           item.badge === "alerts"
             ? "bg-danger-fg text-background"
-            : "bg-danger-soft text-danger-fg",
+            : item.badge === "folders"
+              ? // 개수일 뿐 주의가 아니다(계획 83 — 볼 수 있는 폴더 수)
+                "font-medium text-muted-foreground"
+              : "bg-danger-soft text-danger-fg",
         )}
       >
         {n > 99 ? "99+" : n}
       </span>
-      <span className="sr-only">
-        {" "}
-        ({t(item.badge === "alerts" ? "nav.badgeAlerts" : "nav.badgeFailedTasks", { n })})
-      </span>
+      <span className="sr-only"> ({t(BADGE_TEXT[item.badge!], { n })})</span>
     </>
   );
 }
@@ -344,10 +351,11 @@ function RailGroup({
   const Icon = GROUP_ICONS[group.id];
   const items = visibleItems(group, gate);
   const here = hit?.group.id === group.id;
+  // 접은 레일은 주의할 수만 알린다(폴더 수는 빼고)
   const counts = items.flatMap((item) =>
-    item.badge && badges[item.badge] > 0
+    item.badge && item.badge !== "folders" && badges[item.badge] > 0
       ? [
-          t(item.badge === "alerts" ? "nav.badgeAlerts" : "nav.badgeFailedTasks", {
+          t(BADGE_TEXT[item.badge], {
             n: badges[item.badge],
           }),
         ]

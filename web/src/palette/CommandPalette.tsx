@@ -13,7 +13,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ACTION_ICONS } from "@/components/icons";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
-import { FOLDER_PATHS } from "@/folders/folders";
+import { inventoryHref } from "@/folders/folders";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import { createItems } from "@/layout/create";
 import { GROUPS as NAV_GROUPS, visibleItems, visiblePages } from "@/layout/nav";
@@ -431,7 +431,7 @@ function usePaletteItems(
         id: `folder:${f.id}`,
         group: "folders",
         label: folderPath(f.id),
-        to: `${FOLDER_PATHS[f.spec.kind]}/${f.id}`,
+        to: inventoryHref(f.id),
       });
     }
     return list;

@@ -10,8 +10,8 @@ import { RequireAuth } from "@/auth/RequireAuth";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppLayout } from "@/layout/AppLayout";
-import { LEGACY_REDIRECTS } from "@/layout/nav";
-import { Redirect } from "@/layout/Redirect";
+import { LEGACY_FOLDER_PATHS, LEGACY_REDIRECTS } from "@/layout/nav";
+import { FolderRedirect, Redirect } from "@/layout/Redirect";
 import { RouteError } from "@/layout/RouteError";
 import { DensityProvider } from "@/lib/density";
 import { ThemeProvider } from "@/lib/theme";
@@ -95,17 +95,20 @@ export const appRoutes: RouteObject[] = [
             children: [
               { index: true, element: <DashboardPage /> },
               { path: "vms", element: <VmListPage /> },
-              // 계획 62: 목록 | 폴더 보기 전환의 폴더 쪽과 폴더 상세
-              ...(
-                [
-                  ["vm-folders", "VmFoldersPage", "VmFolderDetailPage"],
-                  ["network-folders", "NetworkFoldersPage", "NetworkFolderDetailPage"],
-                  ["storage-folders", "StorageFoldersPage", "StorageFolderDetailPage"],
-                ] as const
-              ).flatMap(([path, list, detail]) => [
-                { path, lazy: page(() => import("@/folders/FolderPages"), list) },
-                { path: `${path}/:id`, lazy: page(() => import("@/folders/FolderPages"), detail) },
-              ]),
+              // 통합 폴더 화면(계획 83). 옛 폴더 보기 `/{vm,network,storage}-folders`는 넘기기(`LEGACY_REDIRECTS`), 옛 폴더
+              // 상세 `/{…}-folders/:id`는 `FolderRedirect`다.
+              {
+                path: "inventory",
+                lazy: async () => {
+                  const m = await import("@/inventory/pages");
+                  await m.loadInventoryStrings();
+                  return { Component: m.InventoryPage };
+                },
+              },
+              ...LEGACY_FOLDER_PATHS.map((path) => ({
+                path: `${path.slice(1)}/:id`,
+                element: <FolderRedirect />,
+              })),
               // VM 이름은 `-`로 시작할 수 없으므로 "new"라는 VM과 겹치지 않는다.
               {
                 // VM 만들기 한 화면(계획 77-5 — 폼과 빌더를 합침). 빌더·끌기 틀 문구는 첫 화면 묶음 밖이라 화면과 함께 받는다.
