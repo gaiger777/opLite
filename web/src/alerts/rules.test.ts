@@ -3,6 +3,7 @@ import {
   checkRuleForm,
   CONDITION_KINDS,
   emptyRuleForm,
+  isCapacity,
   isDr,
   isEvent,
   isLink,
@@ -240,4 +241,42 @@ it("edits the DR source-returned condition and suggests critical (plan 76 review
   expect(spec.condition).toEqual({ kind: "dr_source_returned", plans: ["web-tier"] });
   const back = ruleFormOf(rule({ condition: spec.condition }));
   expect([back.kind, back.plans]).toEqual(["dr_source_returned", "web-tier"]);
+});
+
+it("edits the capacity conditions with a level, days and resources (plan 81)", () => {
+  expect(CONDITION_KINDS.filter(isCapacity)).toEqual([
+    "ha_capacity_insufficient",
+    "capacity_runway",
+  ]);
+  const ha = rule({
+    condition: { kind: "ha_capacity_insufficient", level: "degraded" },
+    nodes: ["svc02"],
+  });
+  expect(ruleSpecOf(ruleFormOf(ha))).toEqual(ha.spec);
+  const runway = rule({
+    condition: { kind: "capacity_runway", days: 14, resources: ["memory", "pool_provisioned"] },
+  });
+  expect(ruleSpecOf(ruleFormOf(runway))).toEqual(runway.spec);
+  expect(takesNodes("capacity_runway") && takesNodes("ha_capacity_insufficient")).toBe(true);
+  expect(isEvent("capacity_runway")).toBe(false);
+
+  // 새로 고르면 기본값(문턱 insufficient, 30일, 자원 비움 → 서버의 실제 셋)
+  const form = { ...emptyRuleForm(), name: "runway", kind: "capacity_runway" as const };
+  expect(ruleSpecOf(form).condition).toEqual({ kind: "capacity_runway", days: 30 });
+  // 자원은 고른 차례와 상관없이 서버 차례로
+  const picked = { ...form, runwayResources: ["pool_used" as const, "cpu" as const] };
+  expect(ruleSpecOf(picked).condition).toEqual({
+    kind: "capacity_runway",
+    days: 30,
+    resources: ["cpu", "pool_used"],
+  });
+  for (const bad of ["0", "366", "x", ""]) {
+    expect(checkRuleForm({ ...form, runwayDays: bad }, []).runwayDays).toBe(
+      "alerts.rules.errors.runwayDays",
+    );
+  }
+  expect(checkRuleForm(form, []).runwayDays).toBeUndefined();
+  expect(
+    ruleSpecOf({ ...emptyRuleForm(), name: "ha", kind: "ha_capacity_insufficient" }).condition,
+  ).toEqual({ kind: "ha_capacity_insufficient", level: "insufficient" });
 });

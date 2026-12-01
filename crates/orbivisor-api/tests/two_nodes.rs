@@ -2424,7 +2424,7 @@ impl MetricsSource for FakeMetrics {
     fn history(&self, q: &HistoryQuery) -> Result<HistoryReply, HistoryError> {
         let digest = matches!(q.scope, HistoryScope::Digest { .. });
         let mem = match q.scope {
-            HistoryScope::Node | HistoryScope::Digest { .. } => 2.0,
+            HistoryScope::Node | HistoryScope::Digest { .. } | HistoryScope::Demand => 2.0,
             HistoryScope::Vm { .. } | HistoryScope::Pool { .. } => 1.0,
         };
         let cf = |v: f32| HistoryCf {
@@ -2451,6 +2451,7 @@ impl MetricsSource for FakeMetrics {
             } else {
                 vec![]
             },
+            host_mem_mib: None,
         })
     }
 

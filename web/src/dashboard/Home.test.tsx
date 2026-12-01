@@ -111,18 +111,18 @@ it("shows a card per node with fixed allocation bars and live sparklines (polled
   );
   expect(within(card).getByText("×2.0")).toBeInTheDocument();
   expect(within(card).getByRole("meter", { name: "Memory of node-a Allocated" })).toBeVisible();
-  // 디스크는 프로비전(볼륨 크기 합 / 로컬 풀 용량) — "할당"이 아니다(리뷰 1 작음 8)
-  expect(within(card).getByRole("meter", { name: "Storage of node-a Provisioned" })).toBeVisible();
+  // 디스크 할당 = 만든 볼륨 크기 합 / 로컬 풀 용량(사용자 요청으로 "프로비전" 대신 "할당")
+  expect(within(card).getByRole("meter", { name: "Storage of node-a Allocated" })).toBeVisible();
   // 사용 = 실시간 스파크라인과 현재 값
   expect(
-    await within(card).findByRole("img", { name: "CPU over the last 1 h, now 41 %" }),
+    await within(card).findByRole("img", { name: "CPU over the last hour, now 41 %" }),
   ).toBeInTheDocument();
   expect(
-    within(card).getByRole("img", { name: "Memory over the last 1 h, now 63 %" }),
+    within(card).getByRole("img", { name: "Memory over the last hour, now 63 %" }),
   ).toBeVisible();
   // 네트워크: 받기 + 보내기 스파크라인, 할당 대신 받기·보내기 따로
   expect(
-    within(card).getByRole("img", { name: "Network over the last 1 h, now 3 KiB/s" }),
+    within(card).getByRole("img", { name: "Network over the last hour, now 3 KiB/s" }),
   ).toBeVisible();
   expect(card).toHaveTextContent("Received 2 KiB/s");
   expect(card).toHaveTextContent("Sent 1 KiB/s");
@@ -203,7 +203,7 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
   const db = await within(table).findByRole("row", { name: /db/ });
   expect(db).toHaveTextContent("dbRunning · node-a48 GiB20 GiB");
   expect(
-    within(db).getByRole("img", { name: "CPU of db over the last 1 h, now 92 %" }),
+    within(db).getByRole("img", { name: "CPU of db over the last hour, now 92 %" }),
   ).toBeVisible();
   expect(within(db).getByRole("img", { name: /^Memory of db .* now 6 GiB$/ })).toBeVisible();
   expect(within(db).getByRole("img", { name: /^Disk I\/O of db .* now 3 KiB\/s$/ })).toBeVisible();
@@ -223,10 +223,13 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
     "/vms?sort=-use_mem",
   );
   expect(screen.getByText("Most memory · top 8")).toBeInTheDocument();
-  // 네트워크 정렬 — VM 목록에는 네트워크 사용 열이 없어 "모두 보기"는 그냥 목록
+  // 네트워크 정렬 — "모두 보기"는 VM 목록의 네트워크 사용 열로
   await user.click(screen.getByRole("radio", { name: "Network" }));
   await waitFor(() => expect(asked.vms).toContain("?sort=network&limit=8"));
-  expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/vms");
+  expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute(
+    "href",
+    "/vms?sort=-use_net",
+  );
   await expectNoAxeViolations(container);
 });
 
@@ -263,23 +266,40 @@ it("reads node and VM history for longer periods", async () => {
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   await screen.findByRole("group", { name: "node-a" });
+  // 홈 머리의 기간 고르기 하나(클러스터 부하와 같은 다섯) — 위젯 안에 따로 고르기가 없다
+  expect(screen.getAllByRole("radiogroup", { name: "Time range" })).toHaveLength(1);
   await user.click(
-    within(screen.getByRole("radiogroup", { name: "Chart period" })).getByRole("radio", {
-      name: "24 h",
+    within(screen.getByRole("radiogroup", { name: "Time range" })).getByRole("radio", {
+      name: "1 day",
     }),
   );
   await waitFor(() => expect(asked.history).toContain("node node-a ?range=day&points=120"));
   await waitFor(() => expect(asked.history).toContain(`vm db ?range=day&points=120`));
   expect(
     await within(screen.getByRole("group", { name: "node-a" })).findByRole("img", {
-      name: "CPU over the last 24 h, now 20 %",
+      name: "CPU over the last day, now 20 %",
     }),
   ).toBeInTheDocument();
-  expect(localStorage.getItem(`opl.${ADMIN.user}.home.range`)).toBe("24h");
-  await user.click(screen.getByRole("radio", { name: "6 h" }));
-  await waitFor(() =>
-    expect(asked.history.some((h) => /^node node-a \?from=\d+&points=120$/.test(h))).toBe(true),
-  );
+  expect(localStorage.getItem(`opl.${ADMIN.user}.home.range`)).toBe("day");
+  await user.click(screen.getByRole("radio", { name: "1 week" }));
+  await waitFor(() => expect(asked.history).toContain("node node-a ?range=week&points=120"));
+  await user.click(screen.getByRole("radio", { name: "1 month" }));
+  await waitFor(() => expect(asked.history).toContain("node node-a ?range=month&points=120"));
+  await user.click(screen.getByRole("radio", { name: "1 year" }));
+  await waitFor(() => expect(asked.history).toContain(`vm db ?range=year&points=120`));
+  expect(
+    await within(screen.getByRole("group", { name: "node-a" })).findByRole("img", {
+      name: "CPU over the last year, now 20 %",
+    }),
+  ).toBeInTheDocument();
+});
+
+it("reads a saved old home period as the nearest new one", async () => {
+  localStorage.setItem(`opl.${ADMIN.user}.home.range`, "30d");
+  const asked = home();
+  renderPage(<DashboardPage />);
+  await waitFor(() => expect(asked.history).toContain("node node-a ?range=month&points=120"));
+  expect(screen.getByRole("radio", { name: "1 month" })).toHaveAttribute("data-state", "on");
 });
 
 it("customizes the home in a drawer: switches, order, presets and reset, saved per user", async () => {
@@ -299,12 +319,22 @@ it("customizes the home in a drawer: switches, order, presets and reset, saved p
   expect(saved().hidden).toContain("vmUsage");
   // 키보드로 순서 바꾸기
   await user.click(within(list).getByRole("button", { name: "Move Alerts up" }));
-  expect(saved().order.indexOf("alerts")).toBeLessThan(saved().order.indexOf("vmUsage"));
+  expect(saved().order.indexOf("alerts")).toBeLessThan(saved().order.indexOf("clusterCharts"));
   // 프리셋: 최소 → 요약·경보·작업만
   await user.click(within(drawer).getByRole("radio", { name: "Minimal" }));
   expect(widgets()).toEqual(["summary", "alerts", "tasks"]);
   await user.click(within(drawer).getByRole("button", { name: "Reset to default" }));
-  expect(widgets()).toEqual(["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites"]);
+  // 용량 여유(계획 81)는 왼쪽 열 끝 — 오른쪽 기둥은 그대로 요약 바로 아래에서 시작한다
+  expect(widgets()).toEqual([
+    "summary",
+    "nodes",
+    "vmUsage",
+    "clusterCharts",
+    "capacity",
+    "alerts",
+    "tasks",
+    "favorites",
+  ]);
   expect(within(drawer).getByRole("radio", { name: "Operator" })).toBeChecked();
   await expectNoAxeViolations(drawer);
   await user.click(within(drawer).getByRole("button", { name: "Done" }));

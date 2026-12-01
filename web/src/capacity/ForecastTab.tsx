@@ -1,0 +1,309 @@
+import { Suspense, useId, useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
+
+import {
+  DEFAULT_WINDOW,
+  type ForecastResponse,
+  type ForecastWindow,
+  type Trend,
+  useForecast,
+  WINDOWS,
+} from "@/capacity/api";
+import {
+  amountText,
+  dayText,
+  fullText,
+  projection,
+  RESOURCE_COLOR,
+  type Resource,
+  rangeText,
+  scopeOf,
+  slopeText,
+  statusKey,
+  statusTone,
+  trendsOf,
+  unitOf,
+} from "@/capacity/model";
+import { Pending } from "@/capacity/parts";
+import type { ChartLine } from "@/charts/TimeChart";
+import { TimeChart } from "@/charts/lazyTimeChart";
+import { StatusChip } from "@/components/StatusChip";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import {
+  NativeSelect,
+  NativeSelectOptGroup,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { formatTime } from "@/lib/format";
+
+const CHART_HEIGHT = 180;
+
+/** 자원 하나의 차트: 하루 값 선, 직선(점선), 앞날의 80 % 구간 면, 주의·가득 가로선 */
+function TrendChart({
+  name,
+  resource,
+  trend,
+  generatedAt,
+  windowDays,
+}: {
+  name: string;
+  resource: Resource;
+  trend: Trend;
+  generatedAt: number;
+  windowDays: number;
+}) {
+  const { t, i18n } = useTranslation();
+  const id = useId();
+  const p = useMemo(
+    () => projection(trend, generatedAt, windowDays),
+    [trend, generatedAt, windowDays],
+  );
+  const color = RESOURCE_COLOR[resource];
+  const lines: ChartLine[] = useMemo(() => {
+    const out: ChartLine[] = [{ label: t("capacityPlan.chart.daily"), color, values: p.daily }];
+    if (p.line.some((v) => v != null)) {
+      out.push({
+        label: t("capacityPlan.chart.line"),
+        color,
+        values: p.line,
+        dash: [6, 4],
+        max: p.upper,
+        min: p.lower,
+      });
+    }
+    out.push(
+      { label: t("capacityPlan.chart.warn"), color, tone: "warning", values: p.warn, dash: [2, 3] },
+      { label: t("capacityPlan.chart.full"), color, tone: "danger", values: p.capacity },
+    );
+    return out;
+  }, [p, color, t]);
+  const tone = statusTone(trend, generatedAt);
+  return (
+    <Card role="region" aria-labelledby={id} className="min-w-0" data-resource={resource}>
+      <CardHeader>
+        <CardTitle id={id}>
+          <h2>{name}</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <p className="text-sm font-medium tabular-nums">{amountText(trend)}</p>
+          <StatusChip tone={tone}>{t(statusKey(trend, generatedAt))}</StatusChip>
+        </div>
+        <p className="text-sm">{fullText(t, trend, generatedAt, i18n.language)}</p>
+        <p className="text-xs text-muted-foreground">
+          {[
+            slopeText(t, trend),
+            trend.r2 != null && t("capacityPlan.r2", { value: trend.r2.toFixed(2) }),
+            trend.unsteady && t("capacityPlan.unsteady"),
+            t("capacityPlan.daysUsed", { used: trend.days_used, missing: trend.days_missing }),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+        <Suspense fallback={<div style={{ height: CHART_HEIGHT }} />}>
+          <TimeChart times={p.times} lines={lines} unit={unitOf(trend)} height={CHART_HEIGHT} />
+        </Suspense>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** 자원 표: 자원·지금·하루 증가·주의·가득·범위·R²·상태 */
+function TrendTable({
+  rows,
+  generatedAt,
+  labelledBy,
+}: {
+  rows: [string, Trend][];
+  generatedAt: number;
+  labelledBy: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const day = (v: number | undefined) => (v == null ? "—" : dayText(v, i18n.language));
+  return (
+    <Table aria-labelledby={labelledBy}>
+      <TableHeader>
+        <TableRow>
+          <TableHead>{t("capacityPlan.col.resource")}</TableHead>
+          <TableHead>{t("capacityPlan.col.now")}</TableHead>
+          <TableHead>{t("capacityPlan.col.slope")}</TableHead>
+          <TableHead>{t("capacityPlan.col.warn")}</TableHead>
+          <TableHead>{t("capacityPlan.col.full")}</TableHead>
+          <TableHead>{t("capacityPlan.col.range")}</TableHead>
+          <TableHead>{t("capacityPlan.col.r2")}</TableHead>
+          <TableHead>{t("capacityPlan.col.status")}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map(([name, trend]) => (
+          <TableRow key={name}>
+            <TableCell className="font-medium">{name}</TableCell>
+            <TableCell className="tabular-nums whitespace-nowrap">{amountText(trend)}</TableCell>
+            <TableCell className="tabular-nums whitespace-nowrap">{slopeText(t, trend)}</TableCell>
+            <TableCell className="whitespace-nowrap">{day(trend.warn_at)}</TableCell>
+            <TableCell className="whitespace-nowrap">{day(trend.full_at)}</TableCell>
+            <TableCell className="whitespace-nowrap">
+              {rangeText(t, trend, i18n.language) ?? "—"}
+            </TableCell>
+            <TableCell className="tabular-nums">{trend.r2?.toFixed(2) ?? "—"}</TableCell>
+            <TableCell>
+              <StatusChip tone={statusTone(trend, generatedAt)}>
+                {t(statusKey(trend, generatedAt))}
+              </StatusChip>
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+/** 답하지 않은 노드·옛 노드·기록을 모르는 풀 */
+function Partial({ forecast }: { forecast: ForecastResponse }) {
+  const { t } = useTranslation();
+  const { unreachable, unsupported, unknown_pools } = forecast.partial;
+  const notes = [
+    unreachable.length > 0 &&
+      t("capacityPlan.partial.unreachable", { nodes: unreachable.join(", ") }),
+    unsupported.length > 0 &&
+      t("capacityPlan.partial.unsupported", { nodes: unsupported.join(", ") }),
+    unknown_pools.length > 0 &&
+      t("capacityPlan.partial.unknownPools", { pools: unknown_pools.join(", ") }),
+  ].filter(Boolean);
+  if (notes.length === 0) return null;
+  return (
+    <div role="status">
+      <ul className="flex flex-col gap-1 text-sm text-warning-fg">
+        {notes.map((n) => (
+          <li key={n as string}>{n}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * 예측 탭(계획 81 설계 §4): 범위(클러스터·노드·풀)와 창 고르기, 자원마다 차트, 그 아래 표. 범위·창은 주소(`?scope=`·`?window=`)에
+ * 둔다. 클러스터는 VM 수요의 합이라 노드를 더하고 빼도 계단이 없다 — 노드 단위는 VM 옮기기 계단이 있을 수 있어 결정은 클러스터·
+ * 풀 기준으로 안내한다.
+ */
+export function ForecastTab() {
+  const { t, i18n } = useTranslation();
+  const [params, setParams] = useSearchParams();
+  const window = (WINDOWS.find((w) => String(w) === params.get("window")) ??
+    DEFAULT_WINDOW) as ForecastWindow;
+  const forecast = useForecast(window);
+  const tableId = useId();
+  const set = (key: string, value: string) =>
+    setParams(
+      (p) => {
+        p.set(key, value);
+        return p;
+      },
+      { replace: true },
+    );
+  if (!forecast.data) {
+    return <Pending error={forecast.error} />;
+  }
+  const f = forecast.data;
+  const scopeValue = params.get("scope") ?? "cluster";
+  const scope = scopeOf(scopeValue, f);
+  const named: [string, Trend][] = trendsOf(scope, f).map(([res, trend]) => [
+    t(`capacityPlan.res.${res}`),
+    trend,
+  ]);
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <Label htmlFor="forecast-scope">{t("capacityPlan.scope")}</Label>
+          <NativeSelect
+            id="forecast-scope"
+            value={scope.kind === "cluster" ? "cluster" : scopeValue}
+            onChange={(e) => set("scope", e.target.value)}
+          >
+            <NativeSelectOption value="cluster">
+              {t("capacityPlan.scopeCluster")}
+            </NativeSelectOption>
+            {f.nodes.length > 0 && (
+              <NativeSelectOptGroup label={t("capacityPlan.scopeNodes")}>
+                {f.nodes.map((n) => (
+                  <NativeSelectOption key={n.id} value={`node:${n.id}`}>
+                    {n.node}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelectOptGroup>
+            )}
+            {f.pools.length > 0 && (
+              <NativeSelectOptGroup label={t("capacityPlan.scopePools")}>
+                {f.pools.map((p) => (
+                  <NativeSelectOption key={p.id} value={`pool:${p.id}`}>
+                    {p.pool}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelectOptGroup>
+            )}
+          </NativeSelect>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="forecast-window">{t("capacityPlan.window")}</Label>
+          <NativeSelect
+            id="forecast-window"
+            value={String(window)}
+            onChange={(e) => set("window", e.target.value)}
+          >
+            {WINDOWS.map((w) => (
+              <NativeSelectOption key={w} value={String(w)}>
+                {t("capacityPlan.windowDays", { count: w })}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+        {/* 창을 바꾸는 동안은 앞 답을 그대로 두고 이 한 줄만 바꾼다(고르기 초점이 남는다) */}
+        {forecast.isPlaceholderData ? (
+          <p role="status" className="text-xs text-muted-foreground sm:ml-auto">
+            {t("capacityPlan.refreshing")}
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground sm:ml-auto">
+            {t("capacityPlan.generatedAt", {
+              time: formatTime(new Date(f.generated_at), i18n.language),
+            })}
+          </p>
+        )}
+      </div>
+      <p className="text-sm text-muted-foreground">{t(`capacityPlan.scopeHint.${scope.kind}`)}</p>
+      <Partial forecast={f} />
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        {trendsOf(scope, f).map(([res, trend]) => (
+          <TrendChart
+            key={res}
+            name={t(`capacityPlan.res.${res}`)}
+            resource={res}
+            trend={trend}
+            generatedAt={f.generated_at}
+            windowDays={f.window_days}
+          />
+        ))}
+      </div>
+      <section className="flex flex-col gap-2">
+        <h2 id={tableId} className="font-medium">
+          {t("capacityPlan.tableTitle")}
+        </h2>
+        <TrendTable rows={named} generatedAt={f.generated_at} labelledBy={tableId} />
+        <p className="text-xs text-muted-foreground">{t("capacityPlan.method")}</p>
+      </section>
+    </div>
+  );
+}

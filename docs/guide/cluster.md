@@ -602,7 +602,7 @@ zone = "rack-a"   # 장애 영역(랙·전원·방). 노드 레이블 zone으로
   관찰 노드(아래)이고 VM·API 일은 투표 멤버와 같다. 모든 멤버가 새 버전이 되기 전(롤링 업그레이드)에는 예전처럼 모든 노드가 투표
   멤버로 올라온다(합류하자마자 죽어 등록하지 못한 learner는 기다리지 않는다; 기다리는 동안 막는 노드를 임기마다 한 번
   경고한다). 합류·재시작한 노드가 스스로 승격을 요청할지도 `VoterKeeper`와 같은 규칙으로 정한다. `[node] zone`의 앞뒤
-  공백은 잘라 적는다. 웹의 클러스터 지도(홈 대시보드와 큰 지도 `/cluster/map`)는 레이블 `zone`마다 바닥 판, 그 안에서 `rack`마다 줄로 노드를
+  공백은 잘라 적는다. 웹의 클러스터 지도(홈 대시보드와 큰 지도 서랍 `/?map=1`)는 레이블 `zone`마다 바닥 판, 그 안에서 `rack`마다 줄로 노드를
   늘어놓는다([클러스터 지도 화면](web-ui.md#클러스터-지도-화면)).
 - **리스로 노드 감시.** 노드의 `online`은 리더가 리스 표로 정한다(마지막 갱신에서 10초 넘으면 오프라인). 모든 노드는
   2초마다 리더에 리스를 갱신한다: HA 펜싱을 켠 노드는 `HaGuard`가, `[ha] fencing = "off"`인 노드와 위트니스는 펜싱 없이
@@ -1271,6 +1271,9 @@ orbivisorctl node stats --range day           # 노드 이름 없이 범위를 �
 
 ### 용량 요약
 
+앞날(언제 가득 차나)·N+1·"이것을 더하면?"은 [용량 계획](capacity.md)이다(계획 81 — 이 기록의 6시간 층으로 셈하고 할당·프로비저닝 칸 `vcpus_alloc`·
+`mem_alloc`·`pool_prov`를 같은 모양의 따로 둔 파일 `metrics/alloc/`에 기록한다 — 앞 판은 그 디렉터리를 보지 않으므로 기존 기록 파일이 그대로다).
+
 홈의 노드별 할당·사용 표(계획 75, [운영자 대시보드](web-ui.md#운영자-대시보드))가 읽는 값이다. 지표 기록과 달리 Raft의 지금 상태와 배치
 부하 요약(리더가 리스로 받은 것)으로 셈한다.
 
@@ -1428,6 +1431,8 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `dr_run_failed`(API) | DR 실행(시험·장애 조치·뒷정리)이 `failed`·`partial`로 끝남, 또는 도는 실행이 30분 넘게 나아가지 않음("stalled", 이벤트) | **리더** | 복구 계획 |
 | `dr_source_returned`(API) | 재해 장애 조치 뒤 운영 클러스터가 다시 닿는데 되살린 VM이 운영 쪽에서 아직 멈추지 않음(두 벌 위험 — [fence-source](backup.md#재해-뒤-prod가-돌아올-때두-벌-막기)) | **리더** | 복구 계획 |
 | `node_joined`(API) | 노드가 클러스터에 합류함(계획 79 — 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게). 합류를 받은 API가 노드 라벨 `orbivisor.io/joined-at`과 감사 줄을 남기고, 합류 뒤 1시간 참이라 한 번 울리고 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한 노드는 울리지 않음). **실수 합류**(모르는 사이 토큰을 쓴 합류)를 알리는 장치다 — 악의 있는 합류자는 멤버가 된 뒤 리더가 보기(5초) 전에 자기 노드 라벨이나 규칙을 지울 수 있다. 그런 경우는 감사 기록(`node join …`)으로 본다. 노드를 PUT으로 고칠 때 라벨을 비워 보내도 경보가 조용히 풀린다 | **리더** | 노드 |
+| `--condition ha_capacity_insufficient [--level insufficient\|degraded]` | HA 대비(N+1)가 모자람(계획 81): 이 노드가 죽으면 켜지 못하는 HA VM이 있음(`insufficient`, 기본), `degraded`면 그에 더해 옮겨 받은 노드의 메모리 넘침·95 % 넘는 추정 사용·`ha_may_violate` 규칙 위반에도. 리더 HA 관리자가 10초마다 미리 고른 결과(`ha readiness`와 같음)로 보고, 문구에 "If svc02 fails, 2 HA VMs cannot start (db1: 이유; web4: 이유)"처럼 무엇이 왜 못 켜지는지 적는다. 리더가 복구 중이거나 결과가 낡았으면 그대로 둔다 | **리더** | 노드(죽는 쪽) |
+| `--condition capacity_runway [--days 30] [--resource R]…` | 용량 예측(계획 81 `forecast`, 기본 창 28일)의 80 % 구간 이른 끝이 `--days`일 안이거나 이미 가득 참. 자원은 `cpu`·`memory`·`vcpus-alloc`·`memory-alloc`·`pool-used`·`pool-provisioned`(없으면 실제 셋 `cpu`·`memory`·`pool-used` — 할당·프로비전은 넘쳐도 실패가 아니다). `low_confidence`(자료 7~13일·노드가 빠진 클러스터)·`insufficient_data`·`no_baseline`(기준 0)은 울리지 않는다. 리더가 1시간마다 예측을 받고(`GET /forecast`와 같은 15분 캐시), 대상마다 경보 하나에 울린 자원을 모두 적는다("pool ceph used may be full in 21 days (2026-12-22; 80 % range 2026-12-15 ~ 2027-01-09)"). `--node`를 주면 그 노드의 예측만 보고 클러스터·풀은 보지 않는다. 예측에서 빠진(닿지 않은) 노드·풀의 경보와 노드가 빠진 예측의 클러스터 경보는 그대로 둔다 | **리더** | 클러스터·노드·풀 |
 | `hw_*`·`node_power_off`(`--when`·웹·API) | 노드 하드웨어(계획 82): PSU 이중화 상실·PSU·팬 고장·온도·디스크 고장 징후·메모리 오류·RAID 저하·BMC 닿지 않음·그 밖 센서·하드웨어 이벤트, 오프라인 노드의 BMC 전원 꺼짐 — [하드웨어 경보](hardware.md#하드웨어-경보) | **리더**(하나짜리는 부품마다), 여러 조건 안에서는 노드도 | 노드(의 부품) |
 
 - **칸.** `--for`(조건이 이만큼 이어지면 알림, `0`~`24h`, 기본 0), `--severity info|warning|critical`(기본 warning), `--target`
@@ -1438,7 +1443,8 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
   `sdn_physnet_not_ready`)에만 쓴다. API 본문은 `POST /alert-rules {"name","spec":{"condition":{"kind":"node_metric","metric":"cpu","op":"gt","value":90},"for_secs":300,"severity":"critical","targets":["ops-mail"]}}`다.
 - **대상 없는 규칙.** `--target`을 하나도 주지 않은 규칙은 평가하고 `alert list`·웹 경보 화면에 울리지만 아무 데도 보내지 않는다(웹 규칙
   목록에 "화면에만"). 대상 없는 규칙과 `node_joined`는 모든 노드가 기능 `alert-safety`를 알아야 만든다(아니면 **409**
-  `cluster_upgrading`).
+  `cluster_upgrading`). 용량 조건 둘(`ha_capacity_insufficient`·`capacity_runway`)은 모든 노드가 기능 `capacity-forecast`를 알아야 한다
+  (계획 81, 같은 409). 그 뒤 노드 하나를 앞 판으로 내려 깔면 그 노드는 용량 규칙과 설정 표지를 풀지 못한다(계획 79와 같은 판단).
 - **유지보수.** 유지보수 노드(`node maintenance NODE on`·`node drain`)의 노드 지표 규칙과 `node-offline`은 평가하지 않고, 들어갈 때 그 노드의
   활성 노드 경보는 알림 없이 풀린다. 그 노드에서 도는 VM의 규칙은 그대로 본다. 기록은 유지보수 중에도 계속한다.
 
@@ -1482,7 +1488,8 @@ orbivisorctl alert rule list                         # CONDITION 열은 식 한 
 - **평가 자리 하나.** 잎마다 평가 자리가 있다: **노드**(지표·로컬 풀·`vm_failed`·`certificate_expiring`·이벤트 `task_failed`·`ha_recovery`), **리더**
   (`node_offline`·`node_joined`·`node_power_off`·백업·SDN·DR·인증서 갱신·적용 묶음), **둘 다**(`node_link_down`·`bond_degraded`·`hw_*` — 노드 레코드
   하나로 정하는 순수 판정). 노드 잎과 리더 잎을 섞으면 **400** "… is evaluated on each node and … on the leader; split them into two rules". 리더 이벤트
-  (`backup_job_failed`·`dr_run_failed`·`sdn_gateway_failover`)와 `ha_check_observed`는 트리에 넣지 못한다(400).
+  (`backup_job_failed`·`dr_run_failed`·`sdn_gateway_failover`)와 `ha_check_observed`, 용량 조건(`ha_capacity_insufficient`·`capacity_runway` — 리더가
+  따로 정한 때에 보는 판정)은 트리에 넣지 못한다(400).
 - **긍정 잎 하나 이상.** `not`만으로 참이 되는 트리(`not node_offline`)는 모든 노드에서 늘 울리므로 **400** "at least one condition must be a positive
   'if ...' condition".
 - **참·거짓·모름(3값).** 값을 모르는 잎(지표가 빠진 회차, 오프라인 노드의 하드웨어 요약)은 거짓이 아니라 **모름**이다: 그리고(참, 모름) = 모름,
@@ -1532,9 +1539,10 @@ Severity: warning
 
 ### 기본 안전 규칙
 
-새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 17개를 대상 없이(화면에만) 한 번 깐다(계획 79·82).
-클러스터를 만들 때, 그리고 업그레이드로 모든 노드가 기능 `alert-safety`를 알게 된 뒤 처음 한 번이다. 하드웨어 규칙 넷(아래 끝 넷)은 모든 노드가
-`hardware-health`도 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면 그 넷만 한 번 더한다.
+새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 19개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82).
+클러스터를 만들 때, 그리고 업그레이드로 모든 노드가 기능 `alert-safety`를 알게 된 뒤 처음 한 번이다. 용량 규칙 둘은 모든 노드가
+`capacity-forecast`를, 하드웨어 규칙 넷(아래 끝 넷)은 `hardware-health`도 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
+새로 더해진 것만 한 번 더한다.
 
 | 규칙 | 조건 | 심각도 | `--for` |
 |---|---|---|---|
@@ -1551,15 +1559,19 @@ Severity: warning
 | `default-certificate-expiring` | `certificate_expiring`(14일) | warning | 0 |
 | `default-sdn-quorum-lost` | `sdn_quorum_lost` | critical | 0 |
 | `default-node-joined` | `node_joined`(다시 보내지 않고 풀림도 알리지 않음) | warning | 0 |
-| `default-hw-psu-redundancy-lost` | `hw_psu_redundancy_lost` | warning | 0 |
+| `default-ha-capacity-insufficient` | `ha_capacity_insufficient`(`insufficient` — 비우기·재시작 중 잠깐 모자란 것으로 울리지 않게 5분) | warning | 300초 |
+| `default-capacity-runway` | `capacity_runway`(30일, 실제 셋 — 하루마다 다시 알림) | warning | 0 |
+| `default-hw-psu-redundancy-lost` | `hw_psu_redundancy_lost` | warning | 60초 |
 | `default-hw-disk-failing` | `hw_disk_failing`(`level: warning`) | warning | 0 |
 | `default-hw-memory-errors` | `hw_memory_errors`(정정 불가만 — `corrected_per_hour: 0`) | critical | 0 |
-| `default-hw-raid-degraded` | `hw_raid_degraded` | warning | 0 |
+| `default-hw-raid-degraded` | `hw_raid_degraded` | warning | 60초 |
 
 - **한 번만.** 깐 뒤 설정 표지 `status.alerts`에 적고, 적힌 규칙은 다시 깔지 않는다 — **지운 기본 규칙은 다시 생기지 않는다**. 표지는 계획 82부터
-  깐 이름 목록(`defaults`)이라 뒤 판이 더한 기본 규칙만 한 번 더 깔린다(목록은 모든 노드가 `rule-builder`를 알 때 쓰고, 목록 없이
-  `defaults_installed`만 있으면 계획 79의 13개를 깐 것으로 읽는다).
+  깐 이름 목록(`defaults`)이라 뒤 판이 더한 기본 규칙만 한 번 더 깔린다(목록은 모든 노드가 `rule-builder`를 알 때 쓴다). 목록이 없으면 앞 판의
+  표지로 읽는다 — `defaults_installed`면 계획 79의 13개, `capacity_defaults_installed`(계획 81)면 용량 규칙 둘을 깐 것으로 본다.
   같은 이름의 규칙이 이미 있으면 그대로 둔다. 기본 규칙은 라벨 `orbivisor.io/default`로 알아보고, 보통 규칙처럼 바꾸고 끄고 지운다.
+- **꺼진 노드도 센다.** "모든 노드가 안다"는 꺼진(오프라인) 노드까지 본다. 다시 올리지 않을 죽은 옛 노드가 클러스터에 남아 있으면 기본 규칙(용량 규칙 포함)이
+  깔리지 않으므로 그런 노드는 클러스터에서 뺀다(`orbivisorctl cluster remove-node`, 웹 "클러스터에서 빼기" — 빼면 그때 깔린다).
 - **대상 붙이기.** 화면에만 울리는 기본 규칙을 알림으로 보내려면 한 번에 붙인다:
 
 ```bash

@@ -1796,6 +1796,7 @@ impl MetricsSource for FakeHistory {
             pct: BTreeMap::new(),
             covered_from: None,
             top: vec![],
+            host_mem_mib: None,
         })
     }
 
@@ -2034,6 +2035,8 @@ async fn placement_is_read_from_the_leader() {
             age_secs: Some(1),
         }],
         recommendations: vec![],
+        ha_readiness: None,
+        hidden_recommendations: 0,
     };
     let source = Arc::new(FakePlacement {
         status: status.clone(),

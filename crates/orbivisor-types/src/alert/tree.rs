@@ -282,6 +282,7 @@ fn leaf_subjects(t: &TermRef<'_>) -> &'static [SubjectKind] {
             SubjectKind::Certificate => &[SubjectKind::Certificate],
             SubjectKind::ApplySet => &[SubjectKind::ApplySet],
             SubjectKind::RecoveryPlan => &[SubjectKind::RecoveryPlan],
+            SubjectKind::Cluster => &[SubjectKind::Cluster],
         },
     }
 }
@@ -402,6 +403,10 @@ fn shape(
         // 리더가 보는 이벤트(백업 작업·DR 실행 실패, 게이트웨이 옮김)는 대상마다 일어난 때를 기억하지 않아 트리에 넣지 않는다.
         if c.is_event() && c.locality() == Locality::Leader {
             return Err(AlertRuleError::TreeEvent(c.kind()).at(path));
+        }
+        // 용량 조건(계획 81)은 리더가 미리 고를 때·1시간마다 한 번 보는 판정이라 다른 잎과 같은 때에 맞춰 보지 않는다.
+        if c.is_capacity() {
+            return Err(AlertRuleError::TreeCapacity(c.kind()).at(path));
         }
         if c.is_event() {
             if t.for_secs != 0 {

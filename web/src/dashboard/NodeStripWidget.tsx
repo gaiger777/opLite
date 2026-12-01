@@ -1,8 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { formatValue, useClusterHistory } from "@/charts/metrics";
-import { useTimeRange } from "@/charts/useTimeRange";
+import { formatValue, type Range, useClusterHistory } from "@/charts/metrics";
 import { TableMessage } from "@/components/TableMessage";
 import {
   Table,
@@ -15,9 +14,8 @@ import {
 import { WidgetCard } from "@/dashboard/WidgetCard";
 
 /** 노드마다 범위 평균(CPU·메모리·디스크·네트워크). 20개 넘으면 평균 CPU 상위 20개다. */
-export function NodeStripWidget() {
+export function NodeStripWidget({ range }: { range: Range }) {
   const { t } = useTranslation();
-  const [range] = useTimeRange();
   const history = useClusterHistory(range);
   const rows = history.data?.nodes ?? [];
   // 둘 다 모르면 모른다(옛 응답에 칸이 없을 수도 있다).

@@ -9,6 +9,8 @@ export type NodeMetric = Schemas["NodeAlertMetric"];
 export type VmMetric = Schemas["VmAlertMetric"];
 type Op = Schemas["AlertOp"];
 export type LinkRole = Schemas["LinkRole"];
+export type HaAlertLevel = Schemas["HaAlertLevel"];
+export type RunwayResource = Schemas["RunwayResource"];
 
 export const CONDITION_KINDS: readonly ConditionKind[] = [
   "node_metric",
@@ -44,6 +46,19 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "dr_rpo_exceeded",
   "dr_run_failed",
   "dr_source_returned",
+  // 용량(계획 81 §3.7) — 리더가 HA 대비 판정과 용량 예측으로 평가한다.
+  "ha_capacity_insufficient",
+  "capacity_runway",
+];
+export const HA_ALERT_LEVELS: readonly HaAlertLevel[] = ["insufficient", "degraded"];
+/** `capacity_runway`가 볼 수 있는 자원(비면 서버가 실제 셋 cpu·memory·pool_used를 본다) */
+export const RUNWAY_RESOURCES: readonly RunwayResource[] = [
+  "cpu",
+  "memory",
+  "vcpus_alloc",
+  "memory_alloc",
+  "pool_used",
+  "pool_provisioned",
 ];
 export const LINK_ROLES: readonly LinkRole[] = ["uplink", "any"];
 export const NODE_METRICS: readonly NodeMetric[] = [
@@ -111,6 +126,11 @@ export function isBackupStore(kind: ConditionKind): boolean {
     kind === "backup_store_unavailable" ||
     kind === "backup_suspicious"
   );
+}
+
+/** 용량 조건(서버 `AlertCondition::is_capacity`, 계획 81) */
+export function isCapacity(kind: ConditionKind): boolean {
+  return kind === "ha_capacity_insufficient" || kind === "capacity_runway";
 }
 
 /** 링크 조건(서버 `AlertCondition::is_link`) */
@@ -213,6 +233,11 @@ export interface RuleForm {
   vms: string;
   /** DR 조건의 복구 계획 이름(쉼표로 나눔, 비면 모두) */
   plans: string;
+  /** `ha_capacity_insufficient`의 문턱 */
+  haLevel: HaAlertLevel;
+  /** `capacity_runway`의 날 수(글)와 자원(비면 실제 셋) */
+  runwayDays: string;
+  runwayResources: RunwayResource[];
   /** 폼이 고치지 않는 조건(인증서 조건 — `CONDITION_KINDS` 밖)의 받은 값. 고치면 그대로 돌려보낸다(문턱값을 지키려고). */
   rawCondition?: AlertCondition;
 }
@@ -238,6 +263,9 @@ export function emptyRuleForm(): RuleForm {
     nodes: "",
     vms: "",
     plans: "",
+    haLevel: "insufficient",
+    runwayDays: "30",
+    runwayResources: [],
   };
 }
 
@@ -254,6 +282,11 @@ export function conditionFields(c: AlertCondition): Partial<RuleForm> {
       c.kind === "dr_run_failed" ||
       c.kind === "dr_source_returned") && {
       plans: (c.plans ?? []).join(", "),
+    }),
+    ...(c.kind === "ha_capacity_insufficient" && { haLevel: c.level ?? "insufficient" }),
+    ...(c.kind === "capacity_runway" && {
+      runwayDays: String(c.days ?? 30),
+      runwayResources: [...(c.resources ?? [])],
     }),
     ...(!CONDITION_KINDS.includes(c.kind) && { rawCondition: c }),
   };
@@ -326,6 +359,12 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
   ) {
     errors.plans = "alerts.rules.errors.plans";
   }
+  if (form.kind === "capacity_runway") {
+    const d = integer(form.runwayDays);
+    if (d === null || d < 1 || d > 365) {
+      errors.runwayDays = "alerts.rules.errors.runwayDays";
+    }
+  }
   if (!isEvent(form.kind)) {
     const f = integer(form.forSecs);
     if (f === null || f > 86_400) {
@@ -370,6 +409,17 @@ export function conditionOf(form: RuleForm): AlertCondition {
       const plans = splitNames(form.plans);
       return plans.length > 0 ? { kind: form.kind, plans } : { kind: form.kind };
     }
+    case "ha_capacity_insufficient":
+      return { kind: form.kind, level: form.haLevel };
+    case "capacity_runway":
+      return {
+        kind: form.kind,
+        days: integer(form.runwayDays)!,
+        ...(form.runwayResources.length > 0 && {
+          // 서버와 같은 차례로 보낸다(고친 차례와 상관없이 같은 규칙).
+          resources: RUNWAY_RESOURCES.filter((r) => form.runwayResources.includes(r)),
+        }),
+      };
     // 인증서 조건(계획 73)은 아직 폼에 없다(CONDITION_KINDS 밖). 받은 조건을 그대로, 없으면 서버 기본값으로 보낸다.
     case "certificate_expiring":
       return form.rawCondition?.kind === form.kind

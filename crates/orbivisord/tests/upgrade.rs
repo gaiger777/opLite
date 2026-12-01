@@ -27,12 +27,20 @@ use std::time::{Duration, Instant};
 
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
-use orbivisor_types::node::{ALERT_SAFETY, FEATURES, HARDWARE_HEALTH, OVN_CA, RULE_BUILDER};
+use orbivisor_types::node::{
+    ALERT_SAFETY, CAPACITY_FORECAST, FEATURES, HARDWARE_HEALTH, OVN_CA, RULE_BUILDER,
+};
 use serde_json::Value;
 
 /// 섞인 판 단언이 있는 기능. 앞 판에 없던 기능(새 기능)이 여기 없으면 시험이 실패한다 — 새 기능을 더하는 계획은 그 기능이 섞인
 /// 판에서 막히는지 보는 단언을 아래 `mixed_checks`에 더하고 이 목록에 적는다(리뷰 2 I6).
-const MIXED_CHECKED: &[&str] = &[ALERT_SAFETY, OVN_CA, RULE_BUILDER, HARDWARE_HEALTH];
+const MIXED_CHECKED: &[&str] = &[
+    ALERT_SAFETY,
+    OVN_CA,
+    CAPACITY_FORECAST,
+    RULE_BUILDER,
+    HARDWARE_HEALTH,
+];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
 const SLOW: Duration = Duration::from_secs(60);
@@ -315,6 +323,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     );
     let alert_safety_is_new = new.contains(&ALERT_SAFETY);
     let ovn_ca_is_new = new.contains(&OVN_CA);
+    let capacity_is_new = new.contains(&CAPACITY_FORECAST);
     let rule_builder_is_new = new.contains(&RULE_BUILDER);
     let hardware_is_new = new.contains(&HARDWARE_HEALTH);
     let kept = snapshot(&nodes[0]).await;
@@ -378,6 +387,26 @@ async fn rolling_upgrade_from_the_previous_build() {
             // 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 까므로 한 번은 지나간 뒤에 본다.
             tokio::time::sleep(Duration::from_secs(7)).await;
             assert!(default_rules(&nodes[i]).await.is_empty(), "{step}");
+        }
+        if i + 1 < nodes.len() && capacity_is_new {
+            // 섞인 판: 용량 조건(계획 81)은 옛 노드가 풀지 못하므로 새 노드도 409 `cluster_upgrading`으로 거절한다.
+            let err = nodes[i]
+                .ctl(&[
+                    "alert",
+                    "rule",
+                    "create",
+                    "runway",
+                    "--condition",
+                    "capacity_runway",
+                    "--target",
+                    "hook",
+                ])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
         }
         if i + 1 < nodes.len() && rule_builder_is_new {
             // 섞인 판: 조건 트리(계획 82)는 옛 노드가 풀지 못하므로 새 노드도 409 `cluster_upgrading`으로 거절한다.

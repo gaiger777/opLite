@@ -67,16 +67,15 @@ export const GROUPS: NavGroup[] = [
     keywords: "nav.oldArea.activity",
     items: [
       {
-        // 홈에 같은 인프라 지도(`InfraMap`)가 있어 지도는 따로 메뉴에 두지 않는다(2026-11-30 사용자 — 메뉴 겹침). 큰 지도
-        // `/cluster/map`(전체 높이·끌어 옮기기·서랍)은 홈 지도의 "크게 보기"와 경보·작업 링크로 연다(`/nodes/map`은 노드
-        // 상세 `/nodes/:name`과 겹쳐 `/cluster` 아래). 팔레트는 지도의 다른 이름으로도 홈을 찾고, 큰 지도는 팔레트 명령
-        // "인프라 지도(크게)"로도 연다(홈 판이 안 보이는 사용자 — 리뷰 1 웹 작음 9).
+        // 홈에 같은 인프라 지도(`InfraMap`)가 있어 지도는 따로 메뉴에 두지 않는다(2026-11-30 사용자 — 메뉴 겹침). 큰 지도는
+        // 홈의 넓은 서랍(`/?map=1`, 끌어 옮기기·서랍)으로, 노드별 현황 맵의 "크게 보기"와 경보·작업 링크가 연다(옛
+        // `/cluster/map`은 넘기기). 팔레트는 지도의 다른 이름으로도 홈을 찾고, 큰 지도는 팔레트 명령 "인프라 지도(크게)"로도
+        // 연다(홈 판이 안 보이는 사용자 — 리뷰 1 웹 작음 9).
         ...one("dashboard", "nav.item.dashboard", {
           to: "/",
           key: "nav.area.home",
           keywords: "nav.clusterMapKeywords",
         }),
-        match: ["/cluster/map"],
       },
       {
         ...one("alerts", "nav.item.alerts", { to: "/alerts", key: "nav.alerts" }),
@@ -145,6 +144,13 @@ export const GROUPS: NavGroup[] = [
         pages: [
           { to: "/nodes", key: "nav.nodes", kind: "node" },
           { to: "/cluster", key: "nav.item.cluster", kind: "node" },
+          // 용량 계획(계획 81 — 예측·HA 대비·시뮬레이션): 사이드바 새 항목 없이 이 항목의 화면 탭(메뉴 높이 — 계획 80)
+          {
+            to: "/capacity-planning",
+            key: "nav.capacityPlanning",
+            kind: "node",
+            keywords: "nav.capacityPlanningKeywords",
+          },
         ],
       },
       {
@@ -326,6 +332,8 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/vmware-migrations", to: "/migrations?source=vmware" },
   { from: "/vmware-migrations/-new", to: "/migrations/-new?source=vmware" },
   { from: "/vmware-sources", to: "/migrations/sources" },
+  // 큰 인프라 맵은 홈의 넓은 서랍이 되었다(`?map=1`, `?focus=`는 그대로 잇는다).
+  { from: "/cluster/map", to: "/?map=1" },
 ];
 
 /** 옛 주소가 지금 권한으로 갈 곳 */
@@ -475,10 +483,7 @@ export function crumbsOf(
   const group = { label: t(hit.group.key) };
   const itemLabel = t(hit.item.key);
   if (hit.item.id === "dashboard") {
-    // 큰 인프라 지도는 메뉴 항목이 아니라 대시보드 아래 화면이다.
-    return hit.prefix === "/cluster/map"
-      ? [group, { label: itemLabel, to: "/" }, { label: t("nav.item.map") }]
-      : [group, { label: itemLabel }];
+    return [group, { label: itemLabel }];
   }
   const path = pathname.replace(/\/+$/, "");
   const rest = path.slice(hit.prefix.length + 1).split("/")[0] ?? "";

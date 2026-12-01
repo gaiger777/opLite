@@ -405,6 +405,19 @@ pub struct PlacementStatus {
     pub nodes: Vec<NodeLoadView>,
     /// 추천한(auto면 한) 옮기기
     pub recommendations: Vec<PlacementMove>,
+    /// HA의 마지막 미리 고르기가 낸 N+1 판정(계획 81, `GET /ha/readiness`). 이 칸을 모르는 옛 리더의 답에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ha_readiness: Option<crate::simulate::HaReadinessReport>,
+    /// 요청자가 볼 수 없는(폴더 권한) VM이라 `recommendations`에서 이름·id 없이 뺀 수(계획 81 리뷰 2). API가 요청자마다
+    /// 채운다(리더가 만든 상태에는 늘 0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub hidden_recommendations: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// 불균형(0.1% 단위): 노드 CPU·메모리 사용률의 표준편차와 그 평균
@@ -880,6 +893,8 @@ mod tests {
             paused: None,
             nodes: vec![node.clone()],
             recommendations: vec![],
+            ha_readiness: None,
+            hidden_recommendations: 0,
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(

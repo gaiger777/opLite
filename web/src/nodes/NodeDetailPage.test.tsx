@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { NodeDetailPage } from "@/nodes/NodeDetailPage";
+import { READINESS } from "@/test/capacity";
 import { history, NODE, NODE_FIELDS, vm } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -144,4 +145,21 @@ it("opens the node dialogs from the header menu", async () => {
   expect(
     await screen.findByRole("dialog", { name: "Network interfaces of node-a" }),
   ).toBeInTheDocument();
+});
+
+it('puts "if this node fails" below the VM table so it never pushes the table (review 1 M3)', async () => {
+  mockLists({ node: [NODE], vm: [vm("web", "running")] });
+  server.use(
+    http.get(apiUrl("/ha/readiness"), () =>
+      HttpResponse.json({
+        readiness: { ...READINESS, nodes: [{ ...READINESS.nodes[0]!, node: NODE.id }] },
+        computed_at: 1,
+        stale: false,
+      }),
+    ),
+  );
+  renderPage(<NodeDetailPage />, { ...at, url: "/nodes/node-a?tab=vms" });
+  const vms = await screen.findByRole("table", { name: "Virtual machines" });
+  const panel = await screen.findByRole("region", { name: "If this node fails" });
+  expect(vms.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

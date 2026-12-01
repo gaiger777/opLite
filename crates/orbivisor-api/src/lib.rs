@@ -34,6 +34,7 @@ mod fan_out;
 pub mod file_restore;
 mod firmware;
 mod folders;
+mod forecast;
 mod guest;
 mod ha;
 mod ha_checks;
@@ -83,6 +84,8 @@ pub mod score;
 mod sdn;
 mod security_groups;
 mod settings;
+mod simulate;
+mod simulate_api;
 mod snapshots;
 mod state;
 pub mod stores;
@@ -247,6 +250,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         // 운영자 대시보드(계획 75)
         .routes(routes!(dashboard::physical_topology))
         .routes(routes!(dashboard::get_capacity))
+        // 용량 예측(계획 81)
+        .routes(routes!(forecast::get_forecast))
         .routes(routes!(dashboard::forget_ports))
         .routes(routes!(updates::upgrade_node))
         .routes(routes!(drain::drain_node))
@@ -397,6 +402,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             ha_checks::delete_ha_check
         ))
         .routes(routes!(placement_api::get_placement))
+        // HA 시뮬레이션·N+1 판정(계획 81)
+        .routes(routes!(simulate_api::simulate))
+        .routes(routes!(simulate_api::get_readiness))
         .routes(routes!(placement_api::list_recommendations))
         .routes(routes!(placement_api::apply_recommendation))
         .routes(routes!(

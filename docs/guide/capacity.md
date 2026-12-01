@@ -1,0 +1,194 @@
+# 용량 계획
+
+"언제 가득 차나"(용량 예측), "노드 X가 죽으면?"(HA 대비, N+1), "이것을 더하면?"(시뮬레이션). 셋 다 읽기만 하고 클러스터를 바꾸지 않는다.
+웹은 **인프라 › 노드·클러스터 › 용량 계획**(`/capacity-planning`, 탭 예측·HA 대비·시뮬레이션)과 홈 위젯 **용량 여유**, CLI는 `forecast`·`ha readiness`·
+`simulate`다. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터, HA 자체는 [고가용성](ha.md), 지표 기록은 [클러스터 운영](cluster.md#지표)에.
+
+- [쓸 수 있는 때와 권한](#쓸-수-있는-때와-권한)
+- [용량 예측](#용량-예측)
+- [HA 대비(N+1)](#ha-대비n1)
+- [시뮬레이션](#시뮬레이션)
+- [경보](#경보)
+- [한계](#한계)
+
+## 쓸 수 있는 때와 권한
+
+- 셋 다 루트 `cluster.read`(viewer도 된다)가 있어야 한다. 폴더 사용자의 홈에는 용량 여유 위젯이 없다. HA 대비와 시뮬레이션의 답에서 요청자가 볼 수
+  없는(폴더 권한) VM은 이름·id 없이 수(`hidden_vms` — "볼 수 없는 VM n개")로만 나온다. 경보 문구는 그대로다(경보는 루트 `alert.read`로 본다).
+- 온라인 노드가 모두 이 판(기능 `capacity-forecast`)이어야 한다. 아니면 409 `cluster_upgrading`이고 웹은 위젯·탭 대신 "모든 노드를 업그레이드하면
+  용량 예측과 HA 대비를 볼 수 있습니다"를 보인다. 노드 상세의 "이 노드가 죽으면" 칸과 비우기 미리 보기는 그때 그냥 보이지 않는다.
+- 할당·프로비저닝 기록(아래)은 **이 판을 깐 날부터** 쌓인다. 깐 뒤 7일이 지나야 할당 vCPU·메모리 할당·풀 프로비저닝의 예측이 나온다(그전에는
+  "자료 n일 더 필요"). 실제 사용(CPU·메모리 RSS·풀 사용)은 지난 1년 기록을 그대로 쓰므로 바로 나온다.
+
+## 용량 예측
+
+```bash
+orbivisorctl forecast                    # 클러스터·노드·풀마다 자원별 한 줄
+orbivisorctl forecast --window 56        # 창(직선을 맞추는 기간): 14 · 28(기본) · 56 · 91일
+orbivisorctl forecast --vcpu-ratio 8     # 할당 vCPU의 "가득" = 공유 스레드 × 이 비율(기본 4)
+orbivisorctl -o json forecast            # 응답 그대로(하루 값 daily 포함)
+# SCOPE      RESOURCE      NOW      CAPACITY  PER DAY    WARN        FULL (80% RANGE)                        STATUS
+# cluster    cpu           1.40     8.00      +0.00      -           -                                       no_growth
+# cluster    memory        10.0GiB  14.8GiB   +138.0MiB  2026-12-12  2027-01-03 (2026-12-24 ~ 2027-01-23)    ok
+# cluster    vcpus_alloc   13       32        +0.05      -           -                                       insufficient_data (4 more days)
+# pool ceph  used          93.2GiB  97.7GiB   +600.0MiB  -           2026-12-04 (2026-12-02 ~ 2026-12-05)    ok
+```
+
+**무엇을 보나.** 범위마다 자원 넷~다섯.
+
+| 범위 | 자원 | 지금 값 | 기준(가득) |
+|---|---|---|---|
+| 클러스터 | CPU 사용 | 공유 CPU VM의 바쁜 vCPU 수(VM CPU % × 그 VM의 vCPU ÷ 100의 합) | 온라인 노드의 공유 스레드(스레드 − 예약 − 전용) 합 |
+| | 메모리 사용 | VM RSS 합 + 노드마다 호스트 몫(지금 노드 사용 − VM RSS − hugepages 풀) | 온라인 노드의 메모리 − hugepages 풀 합 |
+| | vCPU 할당 | 자리 잡은 공유 CPU VM의 vCPU 합(홈 노드 용량의 "공유"와 같다) | 공유 스레드 × `vcpu_ratio`(기본 4 — 웹 오버커밋 "정상" 선과 같다) |
+| | 메모리 할당 | 자리 잡은, hugepages를 쓰지 않는 VM의 할당 메모리 합 | 메모리 사용과 같다(서버에 메모리 오버커밋 한도가 없어 넘침의 시작) |
+| 노드 | 위 넷 + 데이터 디스크 | 그 노드의 기록. CPU는 노드 CPU %(전용 코어의 VM 포함)의 바쁜 스레드, 메모리는 노드 사용 − hugepages 풀 | CPU는 예약만 뺀 스레드(공유 + 전용), 나머지는 위와 같은 그 노드의 값, 데이터 디스크는 `fs_total` |
+| 풀 | 사용·프로비저닝 | 풀 사용, 볼륨 크기 합 | `pool_total`(씬 프로비저닝은 넘쳐도 실패가 아니라 "넘침 시작") |
+
+CPU는 논리 CPU(스레드)도 vCPU로 센다 — 1:1이면 스레드 하나가 vCPU 하나다(홈의 노드 용량과 같은 단위). 지금 값과 기준은 같은 몫끼리 견준다 —
+hugepages 풀은 노드가 잰 사용 메모리에 늘 들어 있으므로 빼고, 전용 CPU VM은 공유 스레드를 쓰지 않으므로 클러스터 CPU·vCPU 할당에서 뺀다(전용·hugepages
+여부는 지금 스펙으로 가른다 — 정책을 바꾼 VM의 과거도 지금 정책으로 센다).
+
+**방법(손으로 검산할 수 있게).**
+
+1. 하루 값: 지표 기록의 6시간 칸(1년 보관) 넷 가운데 **가장 바쁜 칸**. 사용(CPU·RSS)은 칸 평균의 최대(1분 튐에 흔들리지 않게), 수준(풀 사용·할당·
+   프로비저닝)은 칸 최대의 최대. 하루 4칸 가운데 2칸 이상 모르면 그날은 뺀다(0으로 채우지 않는다). 날은 UTC다.
+2. 직선: 창(오늘 앞 14·28·56·91일, 끝나지 않은 오늘은 뺌)의 알려진 날에 보통 최소제곱.
+3. 날짜: 직선이 주의 선(80 %)과 기준(100 %)에 닿는 날. **80 % 구간**(열에 여덟은 이 사이)은 예측 구간
+   `ŷ ± t₀.₉₀(n−2)·s·√(1 + 1/n + (x−x̄)²/Sxx)`의 위 끝이 기준에 닿는 날("빠르면") ~ 아래 끝이 닿는 날("늦으면" — 앞날 안에 닿지 않으면 없음).
+4. 클러스터는 **VM 수요의 합**이다. VM 기록은 VM을 따라 주인 노드로 옮겨 가므로 노드를 더하고 빼거나 VM을 옮겨도 추세에 계단이 없다. 노드
+   단위는 그 노드의 기록이라 VM을 옮긴 날 계단이 생길 수 있다 — **결정은 클러스터와 풀 기준으로** 한다. 창 안에 더한 노드는 기록이 시작되기 전 칸을
+   그 노드 수요 0으로 센다(그 노드에 VM이 없던 때). 기록이 시작된 뒤 빈 칸(노드가 꺼져 있던 때)은 모름이다.
+
+**상태를 읽는 법.**
+
+| 상태(웹) | 뜻 |
+|---|---|
+| `insufficient_data`(자료 모자람, "자료 n일 더 필요") | 창 안에 값이 있는 날이 7일보다 적다. 날짜를 말하지 않는다. |
+| `low_confidence`(낮은 신뢰) | 7~13일. 날짜는 말하되 낮은 신뢰로 보이고 경보는 울리지 않는다. 답하지 않은 노드·옛 노드가 빠진 클러스터 예측도 이것이다. |
+| `ok`(늘고 있음 · 30일 안이면 곧 가득) | 14일 이상, 앞날 안에 가득 찬다. |
+| `no_growth`(늘지 않음) | 기울기가 0 이하이거나 앞날 동안 늘어도 기준의 1 %가 안 된다. |
+| `already_full`(이미 가득) | 지금 값이 기준 이상. |
+| `beyond_horizon`(당분간 여유) | 가득 차는 날이 앞날(관찰한 날의 세 배, 최대 365일)보다 뒤 — 말하지 않는다. |
+| `no_baseline`(기준 없음) | 기준이 0이다(공유 스레드가 없는 클러스터·노드, 전체가 0인 풀). 견줄 것이 없어 날짜를 말하지 않고 경보도 울리지 않는다. |
+
+R²(결정 계수, 0~1)가 0.3보다 낮으면 "추세가 흔들림"을 더한다. 직선은 사건(큰 이전·대량 삭제)을 모르므로 날짜만 보지 말고 R²·구간·차트를 같이 본다.
+
+**웹.** 예측 탭은 범위(클러스터 전체·노드·풀)와 살펴볼 기간을 고르고(주소 `?scope=`·`?window=`), 자원마다 차트 — 하루 값 선, 직선(점선)과 앞날의 80 %
+구간(옅은 면), 주의 선(점선)·가득 선 — 와 머리의 "가득: 약 21일 뒤 · 12월 22일(12월 15일 ~ 1월 9일)", 아래 표(자원·지금/기준·하루 증가·주의·가득·
+가득 범위·R²·상태). 홈 위젯 **용량 여유**(화면 구성에서 켜고 끔, "운영자"·"용량 계획" 프리셋에 켜짐)는 클러스터 CPU·메모리·가장 먼저 차는 풀·vCPU 할당
+네 줄 — 줄마다 지금 막대, 언제 가득 차는지, 창의 하루 값 스파크라인 — 과 머리의 N+1 칩이다. 예측은 창마다 15분에 한 번 셈한다(서버 캐시 —
+`vcpu_ratio`는 캐시 열쇠가 아니고 꺼낸 뒤 vCPU 할당 추세만 그 비율로 다시 맞춘다).
+
+**API.** `GET /api/v1/forecast?window=28&vcpu_ratio=4` → `{generated_at, window_days, vcpu_ratio, revision, cluster: {cpu, memory, vcpus_alloc,
+memory_alloc}, nodes: [{id, node, cpu, memory, vcpus_alloc, memory_alloc, data_fs}], pools: [{id, pool, node, shared, used, provisioned}],
+partial: {unreachable, unsupported, unknown_pools}}`. 자원마다 `Trend{status, unit(cores|vcpus|mib), current, capacity, slope_per_day, intercept, r2,
+unsteady, days_used, days_missing, days_needed, horizon_days, warn_at, full_at, full_range{early, late}, daily[{t, value}]}`(날은 UTC 자정 유닉스 ms).
+볼 수 없는 풀은 빠진다. 400: 창이 넷 밖이거나 `vcpu_ratio`가 (0, 64] 밖.
+
+## HA 대비(N+1)
+
+리더는 10초마다 HA 가능 노드마다 "그 노드가 지금 죽으면 그 노드의 HA VM을 어디로" 미리 고른다(빠른 HA — [고가용성](ha.md)). 그 결과를 버리지 않고
+**N+1 판정**으로 남긴다. 셈은 실제 HA 복구가 쓰는 **같은 함수**다(HA 그룹 우선순위·restricted·배치 규칙·`ha_may_violate`·전용 CPU·hugepages·NUMA·
+로컬 디스크 복제본·TPM 사본·`state: stopped`·풀 접근을 모두 본다).
+
+```bash
+orbivisorctl ha readiness
+# IF NODE FAILS  HA VMS  MOVES  CANNOT START  OVERCOMMITTED  SPARE MIB  LEVEL
+# svc01          2       2      -             svc02          6144       degraded
+# svc02          3       2      db1           -              3072       insufficient
+# N+1: insufficient (spare 3072 MiB if svc02 fails) — if svc02 fails, 1 HA VM(s) cannot start
+```
+
+| 판정 | 뜻 |
+|---|---|
+| `ok`(충족) | 어느 노드 하나가 죽어도 못 켜는 HA VM이 없고, 받는 노드의 메모리도 넘치지 않으며 어기는 규칙도 없다. |
+| `degraded`(주의) | 모두 켤 수 있지만 어떤 장애에서 받는 노드의 할당이 쓸 수 있는 메모리를 넘거나(`overcommitted`), 추정 사용이 95 %를 넘거나(`oom_risk`), `ha_may_violate` 규칙을 어긴다. |
+| `insufficient`(부족) | 어떤 노드가 죽으면 켤 곳이 없는 HA VM이 있다(꺼진 채 두는 `state: stopped` VM은 세지 않는다). |
+
+**메모리 넘침은 "못 켬"이 아니다.** 실제 HA 복구는 보통 메모리가 넘쳐도 VM을 켠다. 그래서 넘침은 `degraded`로 보이고, "못 켬"은 노드 조건·hard 규칙·
+전용 CPU·hugepages·NUMA·풀 접근·복제본·TPM으로 정말 안 되는 것뿐이다. "남는 메모리"(`spare_mib`)는 가장 나쁜 단일 장애 뒤 받는 노드들의
+`max(0, 쓸 수 있는 − 할당)` 합 — "이만큼의 HA VM을 더 놓아도 N+1"의 어림이다(조각남은 무시 — 정확한 답은 VM 더하기 시뮬레이션). 설정 `ha_reserve`가
+있으면 그 예약이 지금 지켜지는지도 같이 보인다.
+
+**웹.** HA 대비 탭: 판정 띠(칩·쉬운 말·남는 메모리·HA 예약), 계산한 때(오래됐으면 "오래된 결과"), 노드마다 한 줄(판정·HA VM·옮김·못 켬·넘치는 노드·
+남는 메모리). 줄을 펼치면 그 노드의 장애를 한 단계 시뮬레이션해 VM → 옮겨 갈 곳(어기는 규칙·복제본 시점·켜지 않음), 못 켜는 VM과 까닭, 꺼진 채
+남는 HA가 아닌 VM, 받는 노드의 메모리 할당 지금·뒤 막대(넘치면 빗금 "×1.3")를 보인다. 펼친 노드는 주소 `?node=`에 남는다. 노드 상세의 VM 탭
+위 **이 노드가 죽으면** 칸이 그 노드 줄이고 "용량 계획에서 자세히 →"가 그 줄을 펼쳐 연다.
+
+**API.** `GET /api/v1/ha/readiness` → `{readiness?: {level, spare_mib, worst?, reserve?: {capacity_mib, reserve_mib, used_mib, ok},
+nodes: [{node, name, level, ha_vms, moves, spare_mib, stranded[{vm, vm_name, from, from_name, reason, stays_stopped?}], broken_rules,
+overcommitted_nodes, oom_risk_nodes, hidden_vms?}]}, computed_at?, stale}`. 리더가 아직 한 번도 계산하지 않았으면 `readiness`가 없고, 결과가 미리
+고르는 간격의 세 배보다 오래됐으면 `stale: true`다. 리더가 복구하는 동안에는 대상 미리 고르기는 쉬지만 판정은 복구 틱 뒤의 자리로 계속 새로 센다(장애가
+길어도 판정과 경보가 그 상태를 따라간다). 옛 리더면 409 `cluster_upgrading`.
+
+## 시뮬레이션
+
+단계를 차례로 쌓아 묻는다 — "노드를 하나 더한 뒤 VM 20개를 더하고 svc02가 죽으면?". 처음 상태는 지금 클러스터(같은 Raft 리비전)이고, 단계마다 그
+사본을 고친 뒤 **지금 코드**(스케줄러·비우기 대상 고르기·HA 복구)를 부른다. 끝에 N+1을 다시 잰다.
+
+```bash
+orbivisorctl simulate fail svc02                         # 노드 장애(여럿이면 이어 적음)
+orbivisorctl simulate fail --zone zone=rack-a            # 영역 장애: 그 레이블의 노드 모두
+orbivisorctl simulate add-vms --count 20 --vcpus 4 --memory 8G --disk ceph:100G --ha-group web
+orbivisorctl simulate add-node --like svc01 --count 2 --label zone=rack-b
+orbivisorctl simulate drain svc03                        # 유지보수(비우기) 미리 보기
+orbivisorctl simulate -f steps.yaml                      # 겹친 질문
+orbivisorctl simulate fail svc02 --no-load               # 부하 점수 없이(완전히 결정적)
+```
+
+```yaml
+# steps.yaml — 웹 "CLI로 보기"가 같은 모양을 만든다
+- add_nodes: {"like":"svc01","count":1}
+- add_vms: {"count":20,"vcpus":4,"memory_mib":8192,"disks":[{"pool":"ceph","size_bytes":107374182400}],"ha":{"group":"web"}}
+- fail: {"nodes":["svc02"]}
+```
+
+| 단계 | 하는 일 | 결과 |
+|---|---|---|
+| `add_nodes {like, count, labels}` | `like` 노드(CPU·메모리·토폴로지·아키텍처·브리지·SDN·방화벽·펌웨어 능력·CPU 모델·HA 펜싱)를 본뜬 가짜 노드 `sim-<like>-<n>`. 공유 풀만 따라온다. 위트니스는 본뜨지 못한다. | 더한 노드·CPU·메모리, 따라온 공유 풀 |
+| `add_vms {count, vcpus, memory_mib, disks, ha, labels, cpu_policy, hugepages}` | 가짜 VM `sim-vm-<n>`을 하나씩 스케줄러로 놓는다(앞 VM의 자리를 다음 VM이 센다). HA VM은 `ha_reserve`도 본다. 디스크는 풀 프로비저닝에 더한다. | 놓은 노드, 못 놓은 VM과 까닭(`ha_capacity` = HA 예약 때문에 거절), 프로비저닝이 풀 전체를 넘는 풀 |
+| `drain {node}` | 그 노드를 유지보수로 두고 비우기 Task와 같은 차례·대상 고르기로 옮긴다. 다음 단계는 그 노드가 없는 클러스터를 본다. | 옮김, 옮기지 못해 남는 VM과 까닭(비우기 Task가 남길 것과 같다) |
+| `fail {nodes}` 또는 `{node_tag: "k=v"}` | 그 노드(들)가 죽는다 — HA 복구와 같은 함수. 여럿이면 노드 차례로, 앞 노드의 복구 자리를 뒤 노드가 센다. | 옮겨 갈 곳, 못 켜는 VM, 꺼진 채 남는 HA가 아닌 VM, 받는 노드의 뒤 상태 |
+
+**웹.** 시뮬레이션 탭: 단추 넷(노드 장애·VM 더하기·노드 더하기·노드 비우기)으로 단계를 더하고 위·아래·빼기로 고친다(최대 16). "돌려 보기"는 단계마다
+접는 결과와 "끝 상태의 N+1", 실제와 다를 수 있는 점(`warnings`)을 보인다. "CLI로 보기"는 같은 단계의 `simulate -f` 파일과 복사 단추다. 노드의 유지보수
+대화상자("노드 비우기…")에는 **비우기 미리 보기**(어디로 옮기고 무엇이 남는지)가 붙는다.
+
+**API.** `POST /api/v1/simulate {steps: [...], use_load: true, readiness: true}` → `{revision, scored, steps: [{add_nodes|add_vms|drain|fail: …}],
+readiness?, capacity_after, warnings}`. 클러스터를 바꾸지 않지만(Raft 쓰기·Task 없음) 다른 `POST`처럼 감사 로그에 남는다. 한도: 단계 1~16, 더하는 VM 합
+≤ 500, 노드 합 ≤ 32, VM 하나의 디스크 ≤ 16, 단계 하나의 레이블 ≤ 32(키 63자·값 256자), `fail`의 노드 이름 ≤ 128(넘으면 400), API 노드마다 동시에 2개
+(429 `simulation_busy`), 30초(503 `simulation_timeout` — 뒤에서 돌던 계산은 다음 단계·VM 사이에서 멈춘다). 400: 모르는 노드·풀·HA 그룹, 레이블 모양,
+위트니스를 본뜸. 같은 리비전에서 `use_load: false`로 두 번 물으면 같은 바이트다(가짜 id는 리비전·단계·순번에서 만든다). 볼 수 없는 VM은 장애의 `moves`·
+`stranded`·`not_ha`, 비우기의 `moved`·`blocked`, 끝 판정의 `stranded`에서 빠지고 그 자리의 `hidden_vms`로 센다(시뮬레이션이 더한 `sim-vm-*`는 그대로).
+남는 막힘 이유가 볼 수 없는 묶음 구성원을 말하면 이름 대신 "a VM you cannot see"로 적는다. 끝 판정의 노드는 리더의 N+1과 같다 — HA 상태를 낸 노드
+모두(꺼진·유지보수 노드도). 그래서 단계 없이 물으면 HA 대비 탭과 같은 판정이다.
+
+## 경보
+
+조건 둘이 있고, 기본 안전 규칙으로 깔린다(모든 노드가 `capacity-forecast`를 알면 이미 기본 규칙이 깔린 클러스터에도 한 번 더해진다). 표와 옵션은
+[클러스터 운영 — 알림](cluster.md#알림).
+
+- `ha_capacity_insufficient {level: insufficient|degraded}`(기본 규칙 `default-ha-capacity-insufficient`, 300초 지속): 대상은 죽는 쪽 노드, 문구에 무엇이 왜
+  못 켜지는지("If svc02 fails, 3 HA VMs cannot start (db1: …)"). 비우기·재시작 중 잠깐 모자란 것으로는 울리지 않는다.
+- `capacity_runway {days: 30, resources}`(기본 규칙 `default-capacity-runway`): 80 % 구간 이른 끝이 `days`일 안이거나 이미 가득. 낮은 신뢰·자료 모자람·
+  기준 없음은 울리지 않는다. 대상 클러스터·노드·풀 — 웹 경보의 대상 링크는 용량 계획 화면이다. 예측에서 빠진 노드·풀의 경보, 그리고 노드가 빠진
+  예측(클러스터 추세가 낮은 신뢰가 됨)의 클러스터 경보는 그대로 둔다(노드가 잠깐 답하지 않을 때마다 풀었다 다시 울리지 않게).
+
+## 한계
+
+- **할당·프로비저닝 추세는 배포한 날부터.** 그 전 할당 vCPU·메모리 할당·풀 프로비저닝은 기록되지 않았다(실제 사용은 1년치 그대로). 할당·프로비저닝은
+  기존 기록 파일과 따로 `{data_dir}/metrics/alloc/`(`node.rrd`, `vm/{id}.rrd`, `pool/{id}.rrd`)에 쌓인다 — 앞 판으로 내려 깔아도 기존 기록 파일은 그대로
+  읽히고(데이터 형식 번호는 그대로) `alloc/`만 쉬다가 다시 올리면 이어진다. VM을 옮기면 할당 기록도 새 주인에 밀어 넘기되, 새 주인이 이 판(`capacity-forecast`)일
+  때만이다(앞 판 노드로 옮긴 VM의 할당 기록은 옛 주인에 남았다가 그 노드가 올라오면 넘어간다).
+- **지운 VM의 과거 수요는 클러스터 수요에서 사라진다.** 지운 VM의 기록 파일도 지우므로 추세가 조금 완만하게 보일 수 있다.
+- **직선만.** 계절(요일·월말) 무늬·사건은 모른다 — 창을 주 단위로 잡고 하루 중 가장 바쁜 값을 써서 요일 무늬를 줄일 뿐이다. 기준(가득)은 지금 용량이다 —
+  노드를 더하는 계획은 시뮬레이션으로 본다. IOPS·망 대역은 예측하지 않는다.
+- **시뮬레이션은 클러스터 상태(Raft) 기준이다.** 실제 복구의 대상 조건은 리스(`ready`)·HA 검사 거르기·끄는 중 노드이지만 시뮬레이션은 Raft의 `online`·HA
+  가능·유지보수 아님·종료 표시 없음을 본다(지금 실패 중인 HA 검사가 있으면 `warnings`에 적는다). 동시 시작 상한(`ha_start_concurrency`)은 시간만 바꾸고 자리는
+  바꾸지 않아 셈하지 않는다. 부하 점수는 리더의 지금 부하라 시간이 지나면 순서가 바뀔 수 있다 — 결정적인 답은 `use_load: false`(`--no-load`).
+- **가짜 노드는 공유 풀만 따라온다.** 로컬 풀 디스크 VM은 가짜 노드로 옮기지 못한다.
+- **N+2 이상은 묻을 때만.** 리더가 상시 재는 것은 단일 노드 장애(N+1)뿐이다. 둘 이상은 `simulate fail a b`나 영역 장애로 묻는다.
+- **추정 사용**(`oom_risk`)은 받는 노드의 지금 사용(hugepages 풀 예약은 뺌) + 옮겨 오는 VM의 지금 RSS(모르면 할당)를 보통 메모리와 견준다. 노드 부하를
+  모르면 없다.
+- 옛 노드가 섞이면(`capacity-forecast`를 모름) 셋 다 409다. 기본 규칙이 깔린 뒤 노드 하나를 앞 판으로 내려 깔면 그 노드는 새 조건을 풀지 못한다(계획 79와 같은 성질).

@@ -8,7 +8,7 @@ import { useList } from "@/api/live";
 import { usePrincipal } from "@/auth/AuthProvider";
 import type { components } from "@/api/schema";
 import { formatValue } from "@/charts/format";
-import type { HistoryReply } from "@/charts/metrics";
+import { RANGES, type HistoryReply, type Range } from "@/charts/metrics";
 
 export type NodeSample = components["schemas"]["NodeSample"];
 export type VmSample = components["schemas"]["VmSample"];
@@ -16,17 +16,30 @@ export type VmUsage = components["schemas"]["VmUsage"];
 export type VmUsageResponse = components["schemas"]["VmUsageResponse"];
 export type VmSort = "cpu" | "memory" | "disk_io" | "network";
 
-/** 스파크라인 기간(설계 §3 — 1시간·6시간·24시간·7일) */
-export const HOME_RANGES = ["1h", "6h", "24h", "7d"] as const;
-export type HomeRange = (typeof HOME_RANGES)[number];
+/**
+ * 홈 기간 — 클러스터 부하 차트와 같은 다섯(1시간·1일·1주·1개월·1년). 홈 머리의 고르기 하나가 노드별 현황·VM별 사용량·클러스터
+ * 부하를 함께 정한다(사용자 피드백 — 고르기가 둘이면 헷갈린다).
+ */
+export const HOME_RANGES = RANGES;
+export type HomeRange = Range;
 
 const HOUR = 60 * 60 * 1000;
-export const RANGE_MS: Record<HomeRange, number> = {
-  "1h": HOUR,
-  "6h": 6 * HOUR,
-  "24h": 24 * HOUR,
-  "7d": 7 * 24 * HOUR,
+
+/** 옛 홈 기간(1h·6h·24h·7d·30d·1y)을 가까운 새 값으로. 6시간은 1시간보다 1일 쪽(비율 4배 대 6배)이다. */
+const OLD_RANGES: Record<string, HomeRange> = {
+  "1h": "hour",
+  "6h": "day",
+  "24h": "day",
+  "7d": "week",
+  "30d": "month",
+  "1y": "year",
 };
+
+/** 저장된 홈 기간 → 지금 값(모르면 1시간) */
+export function homeRangeOf(saved: string | null | undefined): HomeRange {
+  if (!saved) return "hour";
+  return HOME_RANGES.find((r) => r === saved) ?? OLD_RANGES[saved] ?? "hour";
+}
 
 /** 좁은 칸의 값 글: CPU %, 속도·메모리는 10 넘으면 소수 없이("44 MiB/s"). 홈 VM 위젯과 VM 목록(첫 묶음)이 함께 쓴다(리뷰 C6). */
 export const pctText = (v: number) => `${Math.round(v)} %`;
@@ -188,11 +201,9 @@ export function useNodeLive(enabled = true) {
   });
 }
 
-/** 긴 기간의 기록 질의(6시간은 `from`, 24시간·7일은 `range` day·week) */
-function historyQuery(range: Exclude<HomeRange, "1h">) {
-  return range === "6h"
-    ? { from: Date.now() - RANGE_MS["6h"], points: HISTORY_POINTS }
-    : { range: range === "24h" ? ("day" as const) : ("week" as const), points: HISTORY_POINTS };
+/** 긴 기간의 기록 질의(기록 API의 `range` day·week·month·year) */
+export function historyQuery(range: Exclude<HomeRange, "hour">) {
+  return { range, points: HISTORY_POINTS };
 }
 
 /** 노드 하나의 기간 기록(1시간이면 묻지 않는다 — 실시간 점을 쓴다) */
@@ -203,14 +214,14 @@ export function useNodeTrendHistory(key: string, range: HomeRange, enabled = tru
       historyTrend(
         await call(
           api.GET("/nodes/{key}/metrics/history", {
-            params: { path: { key }, query: historyQuery(range as Exclude<HomeRange, "1h">) },
+            params: { path: { key }, query: historyQuery(range as Exclude<HomeRange, "hour">) },
           }),
         ),
         "node",
       ),
     refetchInterval: HISTORY_MS,
     refetchIntervalInBackground: false,
-    enabled: enabled && range !== "1h",
+    enabled: enabled && range !== "hour",
   });
 }
 
@@ -221,14 +232,14 @@ export function useVmTrendHistory(key: string, range: HomeRange, enabled = true)
       historyTrend(
         await call(
           api.GET("/vms/{key}/metrics/history", {
-            params: { path: { key }, query: historyQuery(range as Exclude<HomeRange, "1h">) },
+            params: { path: { key }, query: historyQuery(range as Exclude<HomeRange, "hour">) },
           }),
         ),
         "vm",
       ),
     refetchInterval: HISTORY_MS,
     refetchIntervalInBackground: false,
-    enabled: enabled && range !== "1h",
+    enabled: enabled && range !== "hour",
   });
 }
 

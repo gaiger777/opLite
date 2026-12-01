@@ -1732,7 +1732,44 @@ graph LR
   `clusterMap/InfraMap`(`variant: home|page`)이고 네트워크 층(포트 줄·레일, `clusterMap/network.ts`·`netPaths.ts`·늦게 읽는 `netUi.tsx`)을
   더했다. `/capacity`가 409면 지난 홈이다.
 
-### 12.8 조건 트리와 하드웨어 감시 (계획 82)
+### 12.8 용량 예측과 HA 시뮬레이션 (계획 81)
+
+[설계](superpowers/specs/2026-12-01-capacity-forecast-design.md), [안내](guide/capacity.md).
+
+- **기록 칸.** `MetricField::{VcpusAlloc, MemAlloc, PoolProv}`(RRD 칸 id 15~17)를 `NODE_FIELDS`·`VM_FIELDS`·`POOL_FIELDS` 뒤에 붙였다. 5초 점은
+  그대로이고 `History::flush`가 분마다 기록할 때 Raft에서 센다(노드 = 자리 잡은 VM의 vCPU·할당 메모리 합, VM = 그 VM의 값, 풀 = 볼륨
+  `size_bytes` 합). 옛 파일은 `Rrd::open`이 옮긴다(새 칸 NaN — 과거 할당은 모름). 앞 판은 모르는 칸 id가 든 파일을 깨진 것으로 보고 옆으로
+  옮기므로 데이터 형식 번호를 2로 올렸다. 파일은 VM 336 → 420 KiB, 노드 376 → 460 KiB, 풀 92 → 132 KiB.
+- **`forecast.rs`**(`crates/orbivisor-types/src/forecast.rs`, 순수 — 시계를 읽지 않는다): `fold_daily`(6시간 칸 → UTC 하루 값, 4칸 중 3칸,
+  사용 = AVG의 최대, 수준 = MAX의 최대), `fit`(창의 알려진 날에 최소제곱, 80 % 예측 구간 `t₀.₉₀` 표, 주의·가득 날, 상태 여섯, 지평선
+  `min(365, 3 × days_used)`, R² < 0.3이면 `unsteady`), 기준 `node_baseline`·`cluster_baseline`(공유 스레드, 메모리 − hugepages 풀, × `vcpu_ratio`).
+- **`GET /forecast`**(`crates/orbivisor-api/src/forecast.rs`): 클러스터는 peer 기록 범위 `HistoryScope::Demand`(노드가 자기가 주인인 VM 파일의
+  6시간 칸을 칸마다 더함 — `busy_cores`·`mem_rss`·`vcpus_alloc`·`mem_alloc`, 노드 기록이 있던 칸 `covered`, 호스트 몫 `host_mem_mib`)의 노드
+  답을 칸끼리 합친 것, 노드는 그 노드 기록, 풀은 `ready` 노드 하나의 기록. 기준은 `capacity::build`. 노드 fan-out(동시 32), `(window,
+  vcpu_ratio)`마다 15분 캐시(채우는 동안 온 요청은 기다림), 끊긴·옛 노드는 `partial`(클러스터 Trend는 `low_confidence`로 낮춤), 볼 수 없는 풀은 뺌.
+- **`failure_outcome`**(`crates/orbivisor-api/src/simulate.rs`): "노드 집합이 죽으면"을 셈하는 하나의 함수. 리더의 미리 고르기(`ha::plan`)가
+  부르고, 실제 복구(`recover_node`)는 같은 조각(`recovery_round`·`may_receive`·`recovery_pick`·`count_move`)을 쓴다. 여러 노드면 `inv.nodes`
+  차례로 노드마다 새 회차(앞 노드의 옮김은 새 자리). 결과 `moves`·`stranded`(복구가 `last_error`에 남길 문구)·`not_ha`·`nodes_after`
+  (`overcommitted` = 할당 > 쓸 수 있는 보통 메모리, `oom_risk` = 추정 사용 > 95 %) — 형식은 `orbivisor-types::simulate`. 미리 고르기는 이 리팩터로
+  `pick` 대신 `recovery_pick`을 써 TPM 사본 조건을 미리 맞춘다(유일한 행동 변화). 큰 클러스터는 `Assign::indexed`(노드별 메모리 합 표)로
+  64노드 × VM 3000 단일 장애 206 → 30 ms, 미리 고르기 64가지 12.3 → 1.1 s(release).
+- **N+1.** `readiness()`가 HA 가능 노드마다의 결과로 `HaReadiness{level: ok|degraded|insufficient, spare_mib, worst, reserve}`를 만들어 `Plans`에
+  둔다. HA 관리자는 틱마다 게시판에 쓰고, `ReadPlacement` 답의 새 칸 `ha_readiness`로 어느 노드의 `GET /ha/readiness`에서도 읽는다(옛 리더 409,
+  복구 중·간격의 세 배보다 오래됨 `stale`).
+- **`POST /simulate`**(`simulate_api.rs`, 읽기 전용): 같은 리비전의 `Inventory` 사본에 단계를 차례로 적용하고 지금 코드를 부른다 — `add_nodes`
+  (`like`를 본뜬 가짜 노드, 공유 풀만), `add_vms`(`schedule_with` + `ha_capacity`), `drain`(`tasks::drain::target` — 비우기 Task와 같은 함수),
+  `fail`(`failure_outcome`), 끝에 `readiness`·`capacity_after`. 노드·VM은 id 차례, 가짜 id는 리비전·단계·순번의 v5라 같은 입력은 같은 바이트다.
+  한도 단계 1~16·VM 500·노드 32, API 노드마다 동시 2(429), `spawn_blocking` 30초(503). Raft 쓰기·Task·감사 기록이 없다.
+- **경보**(§12.5): 리더 조건 `ha_capacity_insufficient{level}`(게시판의 판정, 대상 노드)과 `capacity_runway{days, resources}`(리더가 1시간마다
+  `/forecast`와 같은 캐시로 예측, `ok`·`already_full`만, 대상 클러스터·노드·풀 — `SubjectKind::Cluster` 새로), 기본 규칙 둘(표지
+  `status.alerts.capacity_defaults_installed`).
+- **섞인 판.** 기능 상수 `capacity-forecast`: 끝점 셋·새 경보 조건·`Demand` 범위·`ReadPlacement` 새 칸. 온라인 노드가 모두 알아야 끝점이 답한다
+  (409 `cluster_upgrading`). RRD 칸은 기능과 상관없이 새 판이 쓴다.
+- **웹**(`web/src/capacity/`): 홈 위젯 `capacity`(늦게 받는 `HomeWidgets` 조각 — 왼쪽 열 끝, `UsageMeter`·`Sparkline`), 경로 조각 `/capacity-planning`
+  (탭 예측 — `TimeChart`에 직선 점선·80 % 구간 띠·주의·가득 선, 구간은 서버와 같은 식으로 하루 값에서 다시 셈, HA 대비, 시뮬레이션 — 단계 편집 →
+  요청 몸·`simulate -f` YAML), 노드 상세 칸과 비우기 미리 보기(늦게 받는 `capacity/lazy`), 문구 `capacity/i18n`(맨 위 키 `capacityPlan`).
+
+### 12.9 조건 트리와 하드웨어 감시 (계획 82)
 
 [설계](superpowers/specs/2026-12-01-rule-builder-hardware-design.md), 안내 [여러 조건 규칙](guide/cluster.md#여러-조건-규칙조건-트리)·[하드웨어 감시](guide/hardware.md).
 
@@ -1759,7 +1796,8 @@ graph LR
   (`AlertSubject.component`, 키 `…/hw/<부품>`). `node_power_off`와 `node_offline`의 전원 `detail`은 리더가 오프라인 노드를 펜싱 방법으로 읽은 것
   (`alerts/power.rs` — 노드마다 백그라운드, 5분마다 다시, 메모리에만)이다.
 - **기본 규칙 표지.** `status.alerts.defaults`(깐 기본 규칙 이름 목록)로 바꿔 뒤 판이 더한 기본 규칙(하드웨어 넷)만 한 번 더 깐다. 목록은 모든 노드가
-  `rule-builder`를 알 때만 쓴다.
+  `rule-builder`를 알 때만 쓰고, 목록이 없으면 계획 79·81 표지(`defaults_installed`·`capacity_defaults_installed`)로 깐 이름을 읽는다. 용량
+  조건은 트리에 넣지 못한다(`TreeCapacity`).
 - **섞인 판.** 기능 `rule-builder`(트리·`matched`·HA `when`·`-preview`)와 `hardware-health`(하드웨어 상태·종류·조건·끝점)를 모든 노드가 알 때만 받는다
   (409 `cluster_upgrading`). 데이터 형식 번호는 1 그대로이고 `data-format.txt`에 같은 번호의 지문만 더했다.
 

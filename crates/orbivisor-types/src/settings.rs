@@ -441,6 +441,12 @@ pub struct AlertsStatus {
     /// 리더가 기본 안전 규칙(`default-*`)을 깔았다. 한 번만 깔므로 지운 규칙은 다시 생기지 않는다.
     #[serde(default)]
     pub defaults_installed: bool,
+    /// 리더가 용량 기본 규칙(계획 81 — `default-ha-capacity-insufficient`·`default-capacity-runway`)을 깔았다. 모든 노드가
+    /// `capacity-forecast`를 알 때 한 번(이미 기본 규칙이 깔린 클러스터에도) 깐다. 옛 노드는 이 칸을 풀지 못하지만 그때
+    /// 클러스터에는 옛 노드가 없다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub capacity_defaults_installed: bool,
     /// 리더가 깐 기본 규칙 이름(계획 82 — 뒤 판이 더한 기본 규칙만 한 번 더 깐다). 비었는데 `defaults_installed`면 계획 79의
     /// 규칙을 깐 것으로 읽는다. 옛 노드는 이 칸을 풀지 못하므로(모르는 칸 거절) 모든 노드가 `rule-builder`를 알 때만 쓴다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -826,6 +832,11 @@ mod tests {
             serde_json::from_value::<SettingsStatus>(json).unwrap(),
             status
         );
+        // 용량 기본 규칙 표지(계획 81)도 깐 뒤에만 쓴다.
+        let both = serde_json::json!({ "alerts": { "defaults_installed": true, "capacity_defaults_installed": true } });
+        let status = serde_json::from_value::<SettingsStatus>(both.clone()).unwrap();
+        assert!(status.alerts.as_ref().unwrap().capacity_defaults_installed);
+        assert_eq!(serde_json::to_value(&status).unwrap(), both);
     }
 
     #[test]

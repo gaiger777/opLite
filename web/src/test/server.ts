@@ -1,6 +1,8 @@
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 
+import { emptyForecast } from "@/test/capacity";
+
 /** 테스트에서 API 경로의 전체 URL */
 export function apiUrl(path: string) {
   return `${window.location.origin}/api/v1${path}`;
@@ -130,6 +132,10 @@ export const server = setupServer(
       totals: { nodes: 0, cpu, memory, storage },
     });
   }),
+  // 용량 예측·HA 대비(계획 81): 기록이 아직 없는 클러스터(모두 `insufficient_data`)와 리더가 아직 계산하지 않은 판정.
+  // 홈의 용량 여유 위젯·노드 상세가 읽는다.
+  http.get(apiUrl("/forecast"), () => HttpResponse.json(emptyForecast())),
+  http.get(apiUrl("/ha/readiness"), () => HttpResponse.json({ stale: false })),
   http.get(apiUrl("/subscription"), () =>
     HttpResponse.json({
       state: "active",

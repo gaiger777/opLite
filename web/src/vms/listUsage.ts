@@ -24,6 +24,7 @@ export const USAGE_SORT: Record<string, VmSort> = {
   use_cpu: "cpu",
   use_mem: "memory",
   use_io: "disk_io",
+  use_net: "network",
 };
 
 /**

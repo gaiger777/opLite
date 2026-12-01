@@ -11,6 +11,8 @@ import {
   rateText,
   RERANK_MS,
   type VmUsage,
+  historyQuery,
+  homeRangeOf,
 } from "@/dashboard/usage";
 import { apiUrl, server } from "@/test/server";
 
@@ -225,4 +227,19 @@ it("asks the dashboard VMs since the last point of the VMs that were read", asyn
   };
   await fetchVmUsage("cpu", 8, prev, 2000);
   expect(asked[0]!.since).toBe("40");
+});
+
+it("moves saved old home periods to the nearest new one and asks history by range", () => {
+  expect(["1h", "6h", "24h", "7d", "30d", "1y"].map(homeRangeOf)).toEqual([
+    "hour",
+    "day",
+    "day",
+    "week",
+    "month",
+    "year",
+  ]);
+  expect(homeRangeOf("week")).toBe("week");
+  expect(homeRangeOf(null)).toBe("hour");
+  expect(homeRangeOf("12h")).toBe("hour");
+  expect(historyQuery("month")).toEqual({ range: "month", points: 120 });
 });

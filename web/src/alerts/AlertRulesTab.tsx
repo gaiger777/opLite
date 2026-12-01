@@ -22,7 +22,9 @@ import {
   emptyRuleForm,
   filtersOf,
   integer,
+  HA_ALERT_LEVELS,
   isBackupStore,
+  isCapacity,
   isDefaultRule,
   isDr,
   isEvent,
@@ -31,6 +33,7 @@ import {
   NODE_METRICS,
   ruleFormOf,
   ruleSpecOf,
+  RUNWAY_RESOURCES,
   SUGGESTED_SEVERITY,
   takesNodes,
   VM_METRICS,
@@ -151,6 +154,18 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
     case "dr_source_returned": {
       const text = t(`alerts.condition.${c.kind}`);
       return c.plans?.length ? `${text} (${c.plans.join(", ")})` : text;
+    }
+    case "ha_capacity_insufficient":
+      return t(
+        c.level === "degraded"
+          ? "alerts.condition.ha_capacity_degraded"
+          : "alerts.condition.ha_capacity_insufficient",
+      );
+    case "capacity_runway": {
+      const text = t("alerts.condition.capacity_runway", { days: c.days ?? 30 });
+      return c.resources?.length
+        ? `${text} (${c.resources.map((r) => t(`alerts.rules.resources.${r}`)).join(", ")})`
+        : text;
     }
     default:
       // 하드웨어 조건(계획 82-6)은 빌더 문구로
@@ -549,13 +564,17 @@ function RuleDialog({
     .map((n) => n.name);
   const treeReady = nodes.isSuccess && oldNodes.length === 0;
   const leaderEvent = LEADER_EVENTS.includes(form.kind);
+  // 용량 조건(계획 81)도 트리에 넣지 못한다(서버 400 — 리더가 따로 정한 때에 본다).
+  const capacity = isCapacity(form.kind);
   const addHint = !nodes.isSuccess
     ? null
     : oldNodes.length > 0
       ? t("alerts.rules.builderOld", { nodes: oldNodes.join(", ") })
       : leaderEvent
         ? t("alerts.rules.builderEvent")
-        : t("alerts.rules.addConditionHint");
+        : capacity
+          ? t("alerts.rules.builderCapacity")
+          : t("alerts.rules.addConditionHint");
 
   /** 간단 모드의 조건 하나를 첫 블록으로 두고 새 조건을 더해 빌더를 편다. */
   function startBuilder() {
@@ -725,7 +744,16 @@ function RuleDialog({
   const input = (
     id: string,
     key:
-      "value" | "percent" | "ops" | "ports" | "forSecs" | "repeatSecs" | "nodes" | "vms" | "plans",
+      | "value"
+      | "percent"
+      | "ops"
+      | "ports"
+      | "forSecs"
+      | "repeatSecs"
+      | "nodes"
+      | "vms"
+      | "plans"
+      | "runwayDays",
     label: string,
     hint?: string,
     info?: string,
@@ -829,7 +857,8 @@ function RuleDialog({
                   }}
                 >
                   {CONDITION_KINDS.filter(
-                    (kind) => !isSdn(kind) && !isBackupStore(kind) && !isDr(kind),
+                    (kind) =>
+                      !isSdn(kind) && !isBackupStore(kind) && !isDr(kind) && !isCapacity(kind),
                   ).map((kind) => (
                     <NativeSelectOption key={kind} value={kind}>
                       {t(`alerts.kind.${kind}`)}
@@ -854,6 +883,14 @@ function RuleDialog({
                   {/* DR 묶음(계획 76) */}
                   <optgroup label={t("alerts.drGroup")}>
                     {CONDITION_KINDS.filter(isDr).map((kind) => (
+                      <NativeSelectOption key={kind} value={kind}>
+                        {t(`alerts.kind.${kind}`)}
+                      </NativeSelectOption>
+                    ))}
+                  </optgroup>
+                  {/* 용량 묶음(계획 81) */}
+                  <optgroup label={t("alerts.capacityGroup")}>
+                    {CONDITION_KINDS.filter(isCapacity).map((kind) => (
                       <NativeSelectOption key={kind} value={kind}>
                         {t(`alerts.kind.${kind}`)}
                       </NativeSelectOption>
@@ -963,7 +1000,7 @@ function RuleDialog({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={!treeReady || leaderEvent}
+                disabled={!treeReady || leaderEvent || capacity}
                 onClick={startBuilder}
               >
                 <Plus />
@@ -981,6 +1018,64 @@ function RuleDialog({
               />
               {addHint && <span className="text-xs text-muted-foreground">{addHint}</span>}
             </div>
+          </>
+        )}
+        {form.kind === "ha_capacity_insufficient" && (
+          <Field
+            id="rule-ha-level"
+            label={t("alerts.rules.haLevel")}
+            help={t("alerts.rules.haLevelHint")}
+          >
+            {(a11y) => (
+              <NativeSelect
+                id="rule-ha-level"
+                className="w-full"
+                value={form.haLevel}
+                onChange={(e) => change({ haLevel: e.target.value as RuleForm["haLevel"] })}
+                {...a11y}
+              >
+                {HA_ALERT_LEVELS.map((l) => (
+                  <NativeSelectOption key={l} value={l}>
+                    {t(`alerts.rules.haLevels.${l}`)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            )}
+          </Field>
+        )}
+        {form.kind === "capacity_runway" && (
+          <>
+            {input(
+              "rule-runway-days",
+              "runwayDays",
+              t("alerts.rules.runwayDays"),
+              t("alerts.rules.runwayDaysHint"),
+            )}
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1 text-sm font-medium">
+                {t("alerts.rules.runwayResources")}
+              </legend>
+              <p className="text-xs text-muted-foreground">
+                {t("alerts.rules.runwayResourcesHint")}
+              </p>
+              {RUNWAY_RESOURCES.map((r) => (
+                <div key={r} className="flex items-center gap-2">
+                  <Checkbox
+                    id={`rule-resource-${r}`}
+                    checked={form.runwayResources.includes(r)}
+                    onCheckedChange={(on) =>
+                      change({
+                        runwayResources:
+                          on === true
+                            ? [...form.runwayResources, r]
+                            : form.runwayResources.filter((x) => x !== r),
+                      })
+                    }
+                  />
+                  <Label htmlFor={`rule-resource-${r}`}>{t(`alerts.rules.resources.${r}`)}</Label>
+                </div>
+              ))}
+            </fieldset>
           </>
         )}
         {!event &&

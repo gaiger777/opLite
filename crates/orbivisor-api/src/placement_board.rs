@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::placement::{ImbalanceView, NodeLoadView, PlacementMove, PlacementStatus};
+use orbivisor_types::simulate::{HaReadiness, HaReadinessReport};
 use orbivisor_types::vm::PowerState;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -39,6 +40,33 @@ pub(crate) struct Board {
     pub base: Option<Instant>,
     /// 균형 옮기기를 받는 노드가 살아 있어야 하는 시간(`BalancerConfig::settle`)
     pub settle: Duration,
+    /// HA 관리자의 마지막 미리 고르기(리더일 때, 계획 81). HA 관리자가 틱마다 쓴다.
+    pub ha: Option<HaBoard>,
+}
+
+/// HA 관리자가 게시판에 쓰는 미리 고르기 결과
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HaBoard {
+    pub readiness: Option<HaReadiness>,
+    /// 계산한 때(유닉스 초)
+    pub computed_at: Option<u64>,
+    /// 미리 고르는 간격
+    pub plan_every: Duration,
+}
+
+impl HaBoard {
+    /// `GET /ha/readiness`의 모양: 간격의 세 배보다 오래됐으면 `stale`(복구 중에도 판정은 새로 세므로 복구 중인 것만으로는
+    /// 낡지 않는다 — 리뷰 1)
+    pub(crate) fn report(&self, unix: u64) -> HaReadinessReport {
+        let old = self.computed_at.is_none_or(|at| {
+            unix.saturating_sub(at) > self.plan_every.as_secs().saturating_mul(3).max(1)
+        });
+        HaReadinessReport {
+            readiness: self.readiness.clone(),
+            computed_at: self.computed_at,
+            stale: old,
+        }
+    }
 }
 
 impl PlacementBoard {
@@ -108,6 +136,15 @@ pub fn placement_status(
         .collect();
     nodes.sort_by(|a, b| a.name.cmp(&b.name));
     let board = board.read();
+    // HA 관리자가 아직 쓰지 않았어도 칸을 둔다(칸이 없으면 옛 리더).
+    let ha_readiness = Some(board.ha.as_ref().map_or(
+        HaReadinessReport {
+            readiness: None,
+            computed_at: None,
+            stale: true,
+        },
+        |h| h.report(crate::auth::unix_now()),
+    ));
     Ok(PlacementStatus {
         leader: cluster.id().0,
         settings,
@@ -117,6 +154,8 @@ pub fn placement_status(
         paused: board.paused,
         nodes,
         recommendations: board.recommendations,
+        ha_readiness,
+        hidden_recommendations: 0,
     })
 }
 

@@ -19,6 +19,7 @@ use orbivisor_types::replication::{ReplicaVolume, replica_ready};
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::sdn::ChassisState;
 use orbivisor_types::settings::{HaReserve, SETTINGS_NAME, SettingsSpec};
+use orbivisor_types::simulate::ReserveCheck;
 use orbivisor_types::storage::{
     StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared, pool_usable_on,
 };
@@ -999,6 +1000,32 @@ pub fn ha_capacity(inv: &Inventory, settings: &SettingsSpec, vm: &Vm) -> Result<
     {
         return Ok(());
     }
+    let (capacity_mib, reserve_mib, used_mib) = ha_room(inv, reserve, vm.id);
+    let need_mib = u64::from(vm.spec.memory_mib);
+    if used_mib + need_mib <= capacity_mib.saturating_sub(reserve_mib) {
+        return Ok(());
+    }
+    Err(HaCapacity {
+        capacity_mib,
+        reserve_mib,
+        used_mib,
+        need_mib,
+    })
+}
+
+/// HA 용량 예약이 지금 지켜지는지(N+1 판정의 `reserve`, 계획 81): [`ha_capacity`]와 같은 메모리 합으로 켜진 VM 모두를 센다.
+pub fn reserve_check(inv: &Inventory, reserve: HaReserve) -> ReserveCheck {
+    let (capacity_mib, reserve_mib, used_mib) = ha_room(inv, reserve, Uuid::nil());
+    ReserveCheck {
+        capacity_mib,
+        reserve_mib,
+        used_mib,
+        ok: used_mib <= capacity_mib.saturating_sub(reserve_mib),
+    }
+}
+
+/// [`ha_capacity`]의 셈: 대상 노드의 메모리 합, 예약 몫, `skip` 말고 쓰는 메모리(MiB)
+fn ha_room(inv: &Inventory, reserve: HaReserve, skip: Uuid) -> (u64, u64, u64) {
     let targets: Vec<&Node> = inv
         .nodes
         .iter()
@@ -1034,7 +1061,7 @@ pub fn ha_capacity(inv: &Inventory, settings: &SettingsSpec, vm: &Vm) -> Result<
     let used_mib: u64 = inv
         .vms
         .iter()
-        .filter(|v| v.id != vm.id && v.spec.power == PowerState::Running)
+        .filter(|v| v.id != skip && v.spec.power == PowerState::Running)
         .filter(|v| {
             v.spec
                 .node
@@ -1042,16 +1069,7 @@ pub fn ha_capacity(inv: &Inventory, settings: &SettingsSpec, vm: &Vm) -> Result<
         })
         .map(|v| u64::from(hotplug::allocated_memory_mib(v)))
         .sum();
-    let need_mib = u64::from(vm.spec.memory_mib);
-    if used_mib + need_mib <= capacity_mib.saturating_sub(reserve_mib) {
-        return Ok(());
-    }
-    Err(HaCapacity {
-        capacity_mib,
-        reserve_mib,
-        used_mib,
-        need_mib,
-    })
+    (capacity_mib, reserve_mib, used_mib)
 }
 
 #[cfg(test)]

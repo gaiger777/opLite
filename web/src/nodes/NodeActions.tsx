@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -10,6 +10,7 @@ import { useTaskIndex } from "@/api/taskIndex";
 import type { Node, Vm } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { parseLabels } from "@/backups/jobs";
+import { DrainPreview } from "@/capacity/lazy";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
@@ -244,6 +245,12 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
           </p>
         )}
         <p className="text-sm text-muted-foreground">{t("nodes.drain.localNote")}</p>
+        {/* 비우기 미리 보기(계획 81): 비우기 Task와 같은 차례·대상 고르기의 시뮬레이션 한 단계 */}
+        {draining && (
+          <Suspense fallback={null}>
+            <DrainPreview node={draining} />
+          </Suspense>
+        )}
       </ConfirmDialog>
       <ConfirmDialog
         open={ending !== null}

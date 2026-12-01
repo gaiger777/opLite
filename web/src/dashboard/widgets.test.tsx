@@ -162,8 +162,9 @@ it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
   );
   expect(within(top).getByRole("row", { name: /web/ })).toHaveTextContent("Node needs upgrade");
 
-  // 범위를 바꾸면 위젯들이 같은 범위로 다시 읽는다.
-  await userEvent.click(within(load).getByRole("radio", { name: "1 month" }));
+  // 범위는 홈 머리의 고르기 하나 — 바꾸면 위젯들이 같은 범위로 다시 읽는다.
+  expect(within(load).queryByRole("radiogroup")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("radio", { name: "1 month" }));
   expect(await within(load).findByRole("img", { name: /^CPU, last 1 month:/ })).toBeInTheDocument();
   // (늦게 읽는 위젯이 따로 붙으면 같은 범위를 한 번 더 읽을 수 있다 — 범위만 본다.)
   expect([...new Set(ranges)]).toEqual(["hour", "month"]);

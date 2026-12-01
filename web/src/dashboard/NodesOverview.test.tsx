@@ -153,10 +153,20 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   dashboard();
   const { container } = renderPage(<DashboardPage />);
   const table = await screen.findByRole("table", { name: "Allocation and use by node" });
-  // 요약 → 노드별 현황(표) → VM별 사용량 → 경보 → 최근 작업 → 맵 축소판(기본 "운영자" 프리셋 순서)
+  // 요약 → 노드별 현황(표) → VM별 사용량 → 클러스터 부하 → 용량 여유(계획 81, 왼쪽 열 끝) → 경보 → 최근 작업 → 즐겨찾기
+  // (기본 "운영자" 프리셋 — 맵은 노드별 현황의 보기)
   expect(
     [...container.querySelectorAll("[data-widget]")].map((el) => el.getAttribute("data-widget")),
-  ).toEqual(["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites"]);
+  ).toEqual([
+    "summary",
+    "nodes",
+    "vmUsage",
+    "clusterCharts",
+    "capacity",
+    "alerts",
+    "tasks",
+    "favorites",
+  ]);
   const names = regionNames();
   expect(names.indexOf("Cluster health")).toBeLessThan(names.indexOf("Nodes overview"));
   // 지난 홈의 용량·노드 부하 위젯은 표가 대신한다.
@@ -183,17 +193,17 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   expect(within(cpu).getByText("×2.0")).toBeInTheDocument();
   // 사용은 막대가 아니라 스파크라인
   expect(within(a).queryByRole("meter", { name: "CPU of node-a Used" })).toBeNull();
-  expect(within(a).getAllByRole("img", { name: /over the last 1 h/ })).toHaveLength(4);
+  expect(within(a).getAllByRole("img", { name: /over the last hour/ })).toHaveLength(4);
   expect(
     within(a)
       .getByRole("meter", { name: "Memory of node-a Allocated" })
       .querySelector("[data-part=over]"),
   ).toBeNull();
-  // 프로비전이 전체를 넘으면 위험(색·글)
-  const provisioned = within(a).getByRole("meter", { name: "Storage of node-a Provisioned" });
+  // 디스크 할당이 전체를 넘으면 위험(색·글)
+  const provisioned = within(a).getByRole("meter", { name: "Storage of node-a Allocated" });
   expect(provisioned).toHaveAttribute(
     "aria-valuetext",
-    "Provisioned 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
+    "Allocated 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
   );
   expect(provisioned).toHaveAttribute("data-level", "danger");
   // 공유 vCPU ×2는 문제가 아니다(×4 넘음부터) — 이름 칸 아래 문제 칩에 오버커밋이 없다.
@@ -204,7 +214,7 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   expect(within(table).getByRole("row", { name: /node-b/ })).toHaveTextContent("1 pool not ready");
   expect(
     screen.getByText(
-      /^Shared pools: ceph used 100 GiB \/ 1000 GiB, provisioned 300 GiB \(2\/3 nodes\)/,
+      /^Shared pools: ceph used 100 GiB \/ 1000 GiB, disk allocated 300 GiB \(2\/3 nodes\)/,
     ),
   ).toBeInTheDocument();
   await expectNoAxeViolations(container);
@@ -237,8 +247,8 @@ it("opens cluster info in a popup with allocation, use charts and storage (home 
   expect(within(panel).getByRole("region", { name: "CPU use" })).toBeInTheDocument();
   expect(within(panel).getByRole("region", { name: "Memory use" })).toBeInTheDocument();
   expect(within(panel).getByRole("radiogroup", { name: "Time range" })).toBeInTheDocument();
-  // 스토리지도 프로비전·사용 두 줄. 막대 옆에 이름이 있어 범례가 따로 없다.
-  expect(within(panel).getByRole("meter", { name: "Storage Provisioned" })).toBeInTheDocument();
+  // 스토리지도 할당·사용 두 줄. 막대 옆에 이름이 있어 범례가 따로 없다.
+  expect(within(panel).getByRole("meter", { name: "Storage Allocated" })).toBeInTheDocument();
   expect(within(panel).getByRole("meter", { name: "Storage Used" })).toBeInTheDocument();
   expect(within(panel).queryByRole("list", { name: "How to read the bars" })).toBeNull();
   expect(await within(panel).findByRole("button", { name: "bond0 on node-a" })).toBeInTheDocument();
@@ -247,6 +257,28 @@ it("opens cluster info in a popup with allocation, use charts and storage (home 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await waitFor(() => expect(button).toHaveFocus());
+});
+
+it("opens the big map in a wide drawer from the map view, kept in the address (?map=1)", async () => {
+  dashboard();
+  showView("map");
+  const user = userEvent.setup();
+  const { router } = renderPage(<DashboardPage />, { path: "/" });
+  // 맵은 노드별 현황의 보기 하나 — 오른쪽 기둥의 맵 축소판은 없다
+  expect(document.querySelector("[data-widget=map]")).toBeNull();
+  const open = await screen.findByRole("link", { name: "Open the map" });
+  expect(open).toHaveAttribute("href", "/?map=1");
+  await user.click(open);
+  const drawer = await screen.findByRole(
+    "dialog",
+    { name: "Infrastructure map" },
+    { timeout: 3000 },
+  );
+  expect(router.state.location.search).toBe("?map=1");
+  expect(await within(drawer).findByRole("group", { name: "Infrastructure map" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(router.state.location.search).toBe("");
 });
 
 it("closes the popup and clears the pick together", async () => {
@@ -457,9 +489,9 @@ it("opens a node in four sections with the thread grid and the network chain", a
 
   // 스토리지: 씬 비율, 공유 풀
   const storage = within(panel).getByRole("group", { name: "Storage" });
-  expect(within(storage).getByRole("meter", { name: "Pool fast Provisioned" })).toHaveAttribute(
+  expect(within(storage).getByRole("meter", { name: "Pool fast Allocated" })).toHaveAttribute(
     "aria-valuetext",
-    "Provisioned 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
+    "Allocated 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
   );
   expect(within(storage).getByText(/thin ×1\.50$/)).toBeInTheDocument();
   expect(within(storage).getByText("2/3 nodes")).toBeInTheDocument();

@@ -109,6 +109,11 @@
     "slabName_other": "{{name}} · 노드 {{count}}개",
     "shared": "공유: {{names}}",
     "loadShort": "CPU {{cpu}}% · 메모리 {{mem}}%",
+    "quick": {
+      "label": "맵 읽는 법",
+      "node": "블록 = 노드(윗면 부하·왼쪽 면 메모리·오른쪽 면 CPU)",
+      "vm": "작은 타일 = VM"
+    },
     "legendLabel": "범례",
     "legend": {
       "busy": "켜는 중·끄는 중",

@@ -254,7 +254,7 @@ fn schedule_error(e: ScheduleError) -> ApiError {
 }
 
 /// HA 용량 예약을 넘으면 409 `ha_capacity`(`details`에 MiB 단위 셈)
-fn ha_capacity_error(vm: &Vm, c: HaCapacity) -> ApiError {
+pub(crate) fn ha_capacity_error(vm: &Vm, c: HaCapacity) -> ApiError {
     let free = c.capacity_mib.saturating_sub(c.reserve_mib + c.used_mib);
     let mut e = ApiError::conflict(
         "ha_capacity",

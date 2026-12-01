@@ -18,7 +18,9 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use orbivisor_types::metrics::{MetricField, NODE_FIELDS, POOL_FIELDS, TIERS, Tier, VM_FIELDS};
+use orbivisor_types::metrics::{
+    ALLOC_FIELDS, MetricField, NODE_FIELDS, POOL_FIELDS, PROV_FIELDS, TIERS, Tier, VM_FIELDS,
+};
 use orbivisor_types::metrics_math::{Agg, bucket_window, consolidate, consolidate_aggs};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -52,6 +54,11 @@ pub enum SeriesKind {
     Node,
     Vm,
     Pool,
+    /// 계획 81: 노드·VM 할당([`ALLOC_FIELDS`])과 풀 프로비전([`PROV_FIELDS`]). 앞 판이 모르는 칸 id(15~17)는 이
+    /// 종류의 따로 둔 파일(`alloc/…`)에만 든다 — 앞 판은 그 디렉터리를 보지 않으므로 기존 파일을 그대로 읽는다.
+    NodeAlloc,
+    VmAlloc,
+    PoolProv,
 }
 
 impl SeriesKind {
@@ -61,6 +68,8 @@ impl SeriesKind {
             Self::Node => &NODE_FIELDS,
             Self::Vm => &VM_FIELDS,
             Self::Pool => &POOL_FIELDS,
+            Self::NodeAlloc | Self::VmAlloc => &ALLOC_FIELDS,
+            Self::PoolProv => &PROV_FIELDS,
         }
     }
 
@@ -69,6 +78,9 @@ impl SeriesKind {
             Self::Node => 1,
             Self::Vm => 2,
             Self::Pool => 3,
+            Self::NodeAlloc => 4,
+            Self::VmAlloc => 5,
+            Self::PoolProv => 6,
         }
     }
 
@@ -77,6 +89,9 @@ impl SeriesKind {
             1 => Some(Self::Node),
             2 => Some(Self::Vm),
             3 => Some(Self::Pool),
+            4 => Some(Self::NodeAlloc),
+            5 => Some(Self::VmAlloc),
+            6 => Some(Self::PoolProv),
             _ => None,
         }
     }
@@ -99,11 +114,14 @@ fn field_id(f: MetricField) -> u8 {
         MetricField::DiskWriteIops => 12,
         MetricField::PoolUsed => 13,
         MetricField::PoolTotal => 14,
+        MetricField::VcpusAlloc => 15,
+        MetricField::MemAlloc => 16,
+        MetricField::PoolProv => 17,
     }
 }
 
 fn field_from_id(id: u8) -> Option<MetricField> {
-    const ALL: [MetricField; 14] = [
+    const ALL: [MetricField; 17] = [
         MetricField::Cpu,
         MetricField::MemUsed,
         MetricField::MemTotal,
@@ -118,6 +136,9 @@ fn field_from_id(id: u8) -> Option<MetricField> {
         MetricField::DiskWriteIops,
         MetricField::PoolUsed,
         MetricField::PoolTotal,
+        MetricField::VcpusAlloc,
+        MetricField::MemAlloc,
+        MetricField::PoolProv,
     ];
     ALL.into_iter().find(|f| field_id(*f) == id)
 }
@@ -144,6 +165,32 @@ pub fn vm_path(dir: &Path, vm: Uuid) -> PathBuf {
 /// `{dir}/pool/{pool_id}.rrd`(풀 id라서 이름을 바꿔도 이어진다)
 pub fn pool_path(dir: &Path, pool: Uuid) -> PathBuf {
     dir.join("pool").join(format!("{pool}.{EXT}"))
+}
+
+/// 할당·프로비전 기록 디렉터리(계획 81): `{dir}/alloc`. 앞 판(계획 80)은 이 디렉터리를 보지 않는다.
+pub const ALLOC_DIR: &str = "alloc";
+
+/// `{dir}/alloc/node.rrd`
+pub fn node_alloc_path(dir: &Path) -> PathBuf {
+    node_path(&dir.join(ALLOC_DIR))
+}
+
+/// `{dir}/alloc/vm/{id}.rrd`
+pub fn vm_alloc_path(dir: &Path, vm: Uuid) -> PathBuf {
+    vm_path(&dir.join(ALLOC_DIR), vm)
+}
+
+/// `{dir}/alloc/pool/{pool_id}.rrd`
+pub fn pool_prov_path(dir: &Path, pool: Uuid) -> PathBuf {
+    pool_path(&dir.join(ALLOC_DIR), pool)
+}
+
+/// 받은 기록 파일 바이트의 종류(머리가 깨졌거나 더 새 형식이면 `None`) — 밀어 넘긴 VM 파일이 기록인지 할당인지 가른다.
+pub fn kind_of(bytes: &[u8]) -> Option<SeriesKind> {
+    match pick(&bytes[..(2 * HEADER_COPY_BYTES).min(bytes.len())]) {
+        Copy::Valid(h) => Some(h.kind),
+        _ => None,
+    }
 }
 
 /// 층 칸 하나의 f32 수(`Raw5s`는 값 하나, 나머지는 AVG·MAX·MIN)
@@ -1036,11 +1083,20 @@ mod tests {
         assert_eq!(file_size(VM_FIELDS.len()), 336 * 1024);
         assert_eq!(file_size(NODE_FIELDS.len()), 376 * 1024);
         assert_eq!(file_size(POOL_FIELDS.len()), 92 * 1024);
+        // 계획 81: 할당(2칸)·프로비전(1칸)은 따로 둔 파일
+        assert_eq!(file_size(ALLOC_FIELDS.len()), 92 * 1024);
+        assert_eq!(file_size(PROV_FIELDS.len()), 52 * 1024);
         let dir = tempfile::tempdir().unwrap();
         for (kind, path) in [
             (SeriesKind::Node, node_path(dir.path())),
             (SeriesKind::Vm, vm_path(dir.path(), Uuid::nil())),
             (SeriesKind::Pool, pool_path(dir.path(), Uuid::nil())),
+            (SeriesKind::NodeAlloc, node_alloc_path(dir.path())),
+            (SeriesKind::VmAlloc, vm_alloc_path(dir.path(), Uuid::nil())),
+            (
+                SeriesKind::PoolProv,
+                pool_prov_path(dir.path(), Uuid::nil()),
+            ),
         ] {
             let (mut rrd, opened) = Rrd::open(&path, kind).unwrap();
             assert_eq!(opened, Opened::Created);
@@ -1556,6 +1612,52 @@ mod tests {
                 .avg,
             2.0
         );
+    }
+
+    /// 계획 81 리뷰 1: 할당·프로비전은 따로 둔 종류의 파일이라 기존 노드·VM·풀 파일의 칸 목록(계획 80 판이 읽는 것)은
+    /// 그대로이고, 종류가 다른 파일끼리는 합치지 않는다. 받은 바이트의 종류를 머리로 가른다.
+    #[test]
+    fn allocation_files_keep_the_plan80_layout() {
+        assert!(
+            [NODE_FIELDS.as_slice(), &VM_FIELDS, &POOL_FIELDS]
+                .iter()
+                .flat_map(|f| f.iter())
+                .all(|f| field_id(*f) <= 14)
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let vm = vm_path(dir.path(), Uuid::nil());
+        let alloc = vm_alloc_path(dir.path(), Uuid::nil());
+        assert_eq!(
+            alloc,
+            dir.path()
+                .join("alloc")
+                .join("vm")
+                .join(format!("{}.rrd", Uuid::nil()))
+        );
+        let (mut a, _) = Rrd::open(&alloc, SeriesKind::VmAlloc).unwrap();
+        a.append(T0, &[Some(2.0), Some(1024.0)]).unwrap();
+        a.flush().unwrap();
+        let bytes = a.to_bytes().unwrap();
+        assert_eq!(kind_of(&bytes), Some(SeriesKind::VmAlloc));
+        assert_eq!(kind_of(b"short"), None);
+        let (mut v, _) = Rrd::open(&vm, SeriesKind::Vm).unwrap();
+        assert_eq!(kind_of(&v.to_bytes().unwrap()), Some(SeriesKind::Vm));
+        assert_eq!(
+            v.merge(&bytes).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    /// 모르는 칸 id가 든 머리는 깨진 것으로 본다. 그래서 계획 81의 칸(id 15~17)은 앞 판이 열지 않는 따로 둔 파일에만
+    /// 둔다(계획 81 리뷰 1 — 데이터 형식 번호는 그대로).
+    #[test]
+    fn an_unknown_field_id_is_invalid() {
+        let mut b = Header::new(SeriesKind::Vm, &VM_FIELDS).encode();
+        assert!(matches!(decode(&b), Copy::Valid(_)));
+        b[FIELDS_AT + 1] = 200;
+        let sum = Sha256::digest(&b[..HEADER_COPY_BYTES - SUM_BYTES]);
+        b[HEADER_COPY_BYTES - SUM_BYTES..].copy_from_slice(&sum[..SUM_BYTES]);
+        assert_eq!(decode(&b), Copy::Invalid);
     }
 
     #[test]

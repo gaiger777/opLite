@@ -501,6 +501,7 @@ pub const FEATURES: &[&str] = &[
     VM_METRICS_LIST,
     ALERT_SAFETY,
     OVN_CA,
+    CAPACITY_FORECAST,
     RULE_BUILDER,
     HARDWARE_HEALTH,
 ];
@@ -509,6 +510,13 @@ pub const FEATURES: &[&str] = &[
 /// `GET /metrics/vms`는 이 기능을 알리는 노드에만 묻고, 나머지 노드는 `unsupported`(그 노드의 VM은 `unsupported`)로 둔다.
 /// 웹은 접속한 노드가 알릴 때만 끝점을 쓴다.
 pub const VM_METRICS_LIST: &str = "vm-metrics-list";
+
+/// 용량 예측·HA 시뮬레이션(계획 81): 노드 사이 기록 읽기의 범위 `demand`, `GET /forecast`·`POST /simulate`·
+/// `GET /ha/readiness`, 경보 조건 `ha_capacity_insufficient`·`capacity_runway`와 대상 종류 `cluster`. 옛 노드는 `demand`를
+/// 풀지 못하므로 그 노드에는 묻지 않고(`unsupported`), 끝점은 온라인 노드가 모두 알릴 때만 받는다. 옛 노드는 새 조건을
+/// 풀지 못하므로 규칙도 모든 노드가 알릴 때만 받고, 리더는 그때 기본 규칙 둘을 한 번 깐다(설정
+/// `status.alerts.capacity_defaults_installed`).
+pub const CAPACITY_FORECAST: &str = "capacity-forecast";
 
 /// 운영자 대시보드(계획 75): `GET /topology/physical`·`GET /capacity`, `NodeInterface`의 `mtu`·`parent`·`vlan_id`·
 /// `lldp`와 `NodeSample.interfaces` 쓰기. 저장하는 것은 새 칸뿐이지만 옛 노드의 상태에는 그 칸이 없어 섞인 판에서는
@@ -1247,6 +1255,7 @@ mod tests {
                 "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca",
+                "capacity-forecast",
                 "rule-builder",
                 "hardware-health"
             ])

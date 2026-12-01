@@ -230,10 +230,16 @@ pub fn node_use(
     cpu += adding.map_or(0.0, share);
     cpu -= without.map_or(0.0, share);
     let skip: Vec<Uuid> = adding.iter().chain(without.iter()).map(|v| v.id).collect();
-    for (id, placed) in assign.iter().filter(|(id, _)| !skip.contains(id)) {
-        let Some(vm) = inv.vms.iter().find(|v| v.id == id) else {
-            continue;
-        };
+    // 덮어쓴 VM(id 차례). [`Assign::indexed`]면 표로 찾고, 아니면 덮어쓴 VM마다 목록에서 찾는다.
+    let moved: Vec<(&Vm, Option<Uuid>)> = match assign.indexed_vms(inv) {
+        Some(found) => found.filter(|(v, _)| !skip.contains(&v.id)).collect(),
+        None => assign
+            .iter()
+            .filter(|(id, _)| !skip.contains(id))
+            .filter_map(|(id, placed)| Some((inv.vms.iter().find(|v| v.id == id)?, placed)))
+            .collect(),
+    };
+    for (vm, placed) in moved {
         // 이 노드에서 도는 VM의 몫은 이미 노드 `cpu5`에 있다.
         let here = vm.spec.node == Some(node.id)
             && vm.spec.power == orbivisor_types::vm::PowerState::Running;
@@ -733,6 +739,8 @@ mod tests {
             paused: None,
             nodes: vec![view(1, Some(3)), view(2, None)],
             recommendations: vec![],
+            ha_readiness: None,
+            hidden_recommendations: 0,
         };
         let loads = Loads::from_status(&status);
         assert_eq!(

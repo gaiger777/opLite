@@ -411,6 +411,14 @@
     "ha_check_observed": {
       "cause": "An HA check in observe mode matched for longer than its wait time. It only recorded what it would have done.",
       "fix": "Check the “Would have acted” count and the task record to see whether it matched correctly. If so, use “End observing and turn on”; if not, fix the conditions."
+    },
+    "ha_capacity_insufficient": {
+      "cause": "If this node fails, some HA VMs could not start: the other nodes lack room, or placement rules or HA groups leave them no node (N+1 is short).",
+      "fix": "See which VMs and why on the HA readiness tab of Capacity planning. Add a node, widen restricted HA groups or placement rules, or turn off HA on less important VMs. A simulation shows the result before you change anything."
+    },
+    "capacity_runway": {
+      "cause": "At the trend of the last weeks this resource fills up soon (or is already full).",
+      "fix": "See the trend and range on the Forecast tab of Capacity planning. Add nodes or disks, or delete unused VMs, snapshots and volumes. An add-node simulation shows the effect first."
     }
   }
 }

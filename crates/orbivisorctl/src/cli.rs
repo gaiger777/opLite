@@ -175,8 +175,24 @@ enum Cmd {
         #[command(subcommand)]
         cmd: PlacementCmd,
     },
+    /// HA의 N+1 판정(계획 81): 노드 하나하나가 죽으면 못 켜는 HA VM·넘치는 노드
+    Ha {
+        #[command(subcommand)]
+        cmd: crate::simulate::HaCmd,
+    },
+    /// "이것을 하면?"(계획 81, 읽기 전용): 노드 장애·영역 장애·VM 더하기·노드 더하기·비우기, 겹친 질문은 `-f steps.yaml`
+    Simulate(crate::simulate::SimulateArgs),
     /// 노드마다 할당·사용(vCPU·오버커밋·CPU 사용률, 메모리, 로컬 풀 프로비전)과 공유 풀(계획 75 `GET /capacity`)
     Capacity,
+    /// 용량 예측(계획 81 `GET /forecast`): 클러스터·노드·풀의 하루 값 추세와 주의(80 %)·가득이 되는 날(80 % 구간)
+    Forecast {
+        /// 직선을 맞추는 창(일): 14, 28, 56, 91
+        #[arg(long, default_value_t = 28)]
+        window: u32,
+        /// 할당 vCPU 기준 = 공유 스레드 × 이 비율
+        #[arg(long, default_value_t = 4.0)]
+        vcpu_ratio: f64,
+    },
     /// VM 백업(백업 풀에 담은 디스크 복사본과 VM 설정)과 복원
     Backup {
         #[command(subcommand)]
@@ -4669,6 +4685,139 @@ async fn capacity(
     Ok(())
 }
 
+/// `forecast`의 표 열
+const FORECAST_HEADERS: &[&str] = &[
+    "SCOPE",
+    "RESOURCE",
+    "NOW",
+    "CAPACITY",
+    "PER DAY",
+    "WARN",
+    "FULL (80% RANGE)",
+    "STATUS",
+];
+
+/// 유닉스 밀리초의 UTC 날(`2026-12-22`)
+fn forecast_day(v: &Value) -> Option<String> {
+    let ms = v.as_i64()?;
+    let t = time::OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000)).ok()?;
+    Some(t.date().to_string())
+}
+
+/// 예측 값 하나(단위에 맞게). `signed`면 앞에 `+`·`-`를 붙인다(하루 증가).
+fn forecast_value(v: &Value, unit: &Value, signed: bool) -> String {
+    let Some(n) = v.as_f64() else {
+        return "-".into();
+    };
+    let sign = if !signed {
+        ""
+    } else if n < 0.0 {
+        "-"
+    } else {
+        "+"
+    };
+    let a = if signed { n.abs() } else { n };
+    let body = match unit.as_str() {
+        Some("mib") => mib_cell(&json!(a.round() as u64)),
+        Some("vcpus") if !signed => format!("{a:.0}"),
+        _ => format!("{a:.2}"),
+    };
+    format!("{sign}{body}")
+}
+
+/// `forecast`의 한 줄(추세 하나)
+fn forecast_row(scope: &str, resource: &str, t: &Value) -> Vec<String> {
+    let unit = &t["unit"];
+    let full = match forecast_day(&t["full_at"]) {
+        Some(day) => {
+            let early = forecast_day(&t["full_range"]["early"]).unwrap_or_else(|| "-".into());
+            let late = forecast_day(&t["full_range"]["late"]).unwrap_or_else(|| "later".into());
+            format!("{day} ({early} ~ {late})")
+        }
+        None => "-".into(),
+    };
+    let mut status = cell(&t["status"]);
+    if let Some(n) = t["days_needed"].as_u64().filter(|n| *n > 0) {
+        status.push_str(&format!(" ({n} more days)"));
+    }
+    if t["unsteady"].as_bool() == Some(true) {
+        status.push_str(" (unsteady)");
+    }
+    vec![
+        scope.to_string(),
+        resource.to_string(),
+        forecast_value(&t["current"], unit, false),
+        forecast_value(&t["capacity"], unit, false),
+        forecast_value(&t["slope_per_day"], unit, true),
+        forecast_day(&t["warn_at"]).unwrap_or_else(|| "-".into()),
+        full,
+        status,
+    ]
+}
+
+/// `forecast`의 모든 줄: 클러스터, 노드(이름 순), 풀(이름 순)
+fn forecast_rows(f: &Value) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    for r in ["cpu", "memory", "vcpus_alloc", "memory_alloc"] {
+        rows.push(forecast_row("cluster", r, &f["cluster"][r]));
+    }
+    for n in f["nodes"].as_array().into_iter().flatten() {
+        let name = cell(&n["node"]);
+        for r in ["cpu", "memory", "vcpus_alloc", "memory_alloc", "data_fs"] {
+            rows.push(forecast_row(&name, r, &n[r]));
+        }
+    }
+    for p in f["pools"].as_array().into_iter().flatten() {
+        let name = format!("pool {}", cell(&p["pool"]));
+        for r in ["used", "provisioned"] {
+            rows.push(forecast_row(&name, r, &p[r]));
+        }
+    }
+    rows
+}
+
+async fn forecast(
+    client: &Client,
+    window: u32,
+    vcpu_ratio: f64,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let f = client
+        .get(&format!(
+            "/forecast?window={window}&vcpu_ratio={vcpu_ratio}"
+        ))
+        .await?;
+    if json_out {
+        print_json(out, &f)?;
+        return Ok(());
+    }
+    table(out, FORECAST_HEADERS, &forecast_rows(&f))?;
+    let partial = &f["partial"];
+    for (key, what) in [
+        (
+            "unreachable",
+            "nodes that did not answer (their VMs are left out)",
+        ),
+        (
+            "unsupported",
+            "nodes without capacity forecasts (their VMs are left out)",
+        ),
+        ("unknown_pools", "pools with no node to read their history"),
+    ] {
+        let names: Vec<String> = partial[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(cell)
+            .collect();
+        if !names.is_empty() {
+            writeln!(out, "{what}: {}", names.join(", "))?;
+        }
+    }
+    Ok(())
+}
+
 /// `placement recommendations`의 표 열
 const RECOMMENDATION_HEADERS: &[&str] = &["ID", "VM", "FROM", "TO", "REASON", "GAIN", "COST"];
 
@@ -7349,7 +7498,14 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Realm { cmd } => realm(&client, cmd, json_out, out).await?,
         Cmd::Settings { cmd } => settings(&client, cmd, json_out, out).await?,
         Cmd::Placement { cmd } => placement(&client, cmd, json_out, out).await?,
+        Cmd::Ha { cmd } => crate::simulate::ha(&client, cmd, json_out, out).await?,
+        Cmd::Simulate(args) => {
+            Box::pin(crate::simulate::simulate(&client, args, json_out, out)).await?
+        }
         Cmd::Capacity => capacity(&client, json_out, out).await?,
+        Cmd::Forecast { window, vcpu_ratio } => {
+            forecast(&client, window, vcpu_ratio, json_out, out).await?
+        }
         Cmd::Subscription { cmd } => subscription(&client, cmd, json_out, out).await?,
         Cmd::Telemetry { cmd } => telemetry(&client, cmd, json_out, out).await?,
         Cmd::Alert { cmd } => alert(&client, cmd, json_out, out, &mut std::io::stderr()).await?,
@@ -16879,6 +17035,65 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             capacity_pool_row(&pool),
             ["ceph", "2.0KiB", "0B", "1.0KiB", "2", "1/2"]
         );
+    }
+
+    /// `forecast`의 줄: 단위마다 값, 하루 증가의 부호, 날짜(UTC), 범위, 상태 꼬리표
+    #[test]
+    fn forecast_rows_show_values_dates_and_status() {
+        let day = |d: i64| json!(d * 86_400_000);
+        let f = json!({
+            "cluster": {
+                "cpu": { "status": "ok", "unit": "cores", "current": 4.7, "capacity": 8.0,
+                         "slope_per_day": 0.1, "warn_at": day(20_000), "full_at": day(20_033),
+                         "full_range": { "early": day(20_030), "late": day(20_040) }, "unsteady": true },
+                "memory": { "status": "insufficient_data", "unit": "mib", "current": 2048.0,
+                            "capacity": 16384.0, "days_needed": 3 },
+                "vcpus_alloc": { "status": "no_growth", "unit": "vcpus", "current": 6.0, "capacity": 32.0,
+                                 "slope_per_day": -0.5 },
+                "memory_alloc": { "status": "ok", "unit": "mib", "current": 1024.0, "capacity": 16384.0,
+                                  "slope_per_day": 512.0, "full_at": day(20_010),
+                                  "full_range": { "early": day(20_005) } }
+            },
+            "nodes": [{ "node": "svc01", "cpu": {}, "memory": {}, "vcpus_alloc": {}, "memory_alloc": {},
+                        "data_fs": { "status": "beyond_horizon", "unit": "mib" } }],
+            "pools": [{ "pool": "ceph", "used": { "status": "already_full", "unit": "mib" }, "provisioned": {} }],
+            "partial": { "unreachable": [], "unsupported": [], "unknown_pools": [] }
+        });
+        let rows = forecast_rows(&f);
+        assert_eq!(rows.len(), 4 + 5 + 2);
+        assert_eq!(
+            rows[0],
+            [
+                "cluster",
+                "cpu",
+                "4.70",
+                "8.00",
+                "+0.10",
+                "2024-10-04",
+                "2024-11-06 (2024-11-03 ~ 2024-11-13)",
+                "ok (unsteady)"
+            ]
+        );
+        assert_eq!(
+            rows[1],
+            [
+                "cluster",
+                "memory",
+                "2.0GiB",
+                "16.0GiB",
+                "-",
+                "-",
+                "-",
+                "insufficient_data (3 more days)"
+            ]
+        );
+        assert_eq!(rows[2][2..5], ["6", "32", "-0.50"]);
+        assert_eq!(rows[3][4], "+512.0MiB");
+        assert_eq!(rows[3][6], "2024-10-14 (2024-10-09 ~ later)");
+        assert_eq!(rows[8][..2], ["svc01", "data_fs"]);
+        assert_eq!(rows[8][7], "beyond_horizon");
+        assert_eq!(rows[9][..2], ["pool ceph", "used"]);
+        assert_eq!(rows[10][7], "-");
     }
 
     /// `placement status`의 머리 줄(빠진 설정은 기본값)과 노드 행(요약이 없으면 `-`)

@@ -373,9 +373,52 @@ async fn recommends_moving_a_vm_off_the_busy_node() {
             .any(|r| r["vm"] == rec["vm"]),
         "{list}"
     );
+    // 리뷰 2: VM을 볼 수 없는 사람에게는 추천을 빼고 수로만
+    let reader = reader(&c.env).await;
+    let (code, hidden) = reader.get("/placement").await;
+    assert_eq!(code, StatusCode::OK, "{hidden}");
+    assert!(recommendations(&hidden).is_empty(), "{hidden}");
+    assert_eq!(hidden["hidden_recommendations"], 1, "{hidden}");
+    assert!(!hidden.to_string().contains("\"web\""), "{hidden}");
+    let (code, list) = reader.get("/placement/recommendations").await;
+    assert_eq!(code, StatusCode::OK, "{list}");
+    assert!(!list.to_string().contains("\"web\""), "{list}");
+    let (_, all) = c.admin.get("/placement").await;
+    assert_eq!(all.get("hidden_recommendations"), None, "{all}");
     a_few_runs().await;
     assert!(migrations(&c.env).is_empty());
     bal.shutdown().await;
+}
+
+/// 루트 `cluster.read`만 가진 사람(VM은 하나도 볼 수 없다)
+async fn reader(env: &Env) -> Client {
+    let admin = env.admin().await;
+    let client = env.user("reader", "none").await;
+    let (status, role) = admin
+        .post(
+            "/access-roles",
+            json!({ "name": "reader", "privileges": ["cluster.read"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{role}");
+    let user = (env.cluster)
+        .get_by_name::<orbivisor_types::auth::UserSpec>("reader")
+        .unwrap()
+        .unwrap()
+        .id;
+    let (status, body) = admin
+        .post(
+            "/grants",
+            json!({
+                "principal": { "type": "user", "id": user },
+                "role": { "type": "custom", "id": role["id"] },
+                "target": { "type": "root" },
+                "propagate": false,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    client
 }
 
 /// 추천 적용: 202 Task(원본 a의 실행기). 같은 추천을 다시 적용하면 VM이 옮기는 중이라 409 `recommendation_stale`, 없는

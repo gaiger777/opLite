@@ -995,6 +995,7 @@ pub(crate) mod tests {
                 "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca",
+                "capacity-forecast",
                 "rule-builder",
                 "hardware-health"
             ])
@@ -1063,6 +1064,7 @@ pub(crate) mod tests {
                 "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca",
+                "capacity-forecast",
                 "rule-builder",
                 "hardware-health"
             ])
@@ -1150,6 +1152,7 @@ pub(crate) mod tests {
                 "vm-metrics-list",
                 "alert-safety",
                 "ovn-ca",
+                "capacity-forecast",
                 "rule-builder",
                 "hardware-health"
             ])
@@ -1416,6 +1419,7 @@ pub(crate) mod tests {
                     "vm-metrics-list",
                     "alert-safety",
                     "ovn-ca",
+                    "capacity-forecast",
                     "rule-builder",
                     "hardware-health",
                 ]),

@@ -87,7 +87,7 @@ function useTrend(
   live: Record<string, Parameters<typeof nodeTrend>[0]> | undefined,
 ): Trend | undefined {
   const history = useNodeTrendHistory(row.node, range);
-  if (range === "1h") {
+  if (range === "hour") {
     const samples = live?.[row.id];
     return samples ? nodeTrend(samples) : undefined;
   }
@@ -167,7 +167,7 @@ function NodeCard({
   const dim = !row.online || maintenance;
   const tone = !row.online ? "danger" : row.problems.length > 0 ? "warning" : "success";
   const count = node ? usage(node, vms).vms : undefined;
-  // 할당 줄만(사용은 스파크라인). 디스크는 "프로비전"(만든 볼륨 크기 합 / 로컬 풀 용량 — 리뷰 1 작음 8).
+  // 할당 줄만(사용은 스파크라인). 디스크 할당은 만든 볼륨 크기 합 / 로컬 풀 용량("프로비전"이라 부르던 것 — 사용자 요청으로 "할당").
   const meter = (label: string, parts: MeterParts) => {
     const alloc = parts.rows[0];
     return alloc ? <UsageMeter size="inline" hideLabel label={label} rows={[alloc]} /> : null;
@@ -631,7 +631,7 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
   const physical = usePhysicalTopology();
   const nodes = useList("node");
   const vms = useList("vm");
-  const live = useNodeLive(range === "1h");
+  const live = useNodeLive(range === "hour");
   const leader = useLeader();
   const [selection, setSelection] = useState<MapSelection | null>(null);
   // 고른 것 없이 클러스터 정보를 연 때
@@ -783,7 +783,7 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
       <WidgetCard
         title={t("physical.map.title")}
         action={
-          <Link to="/cluster/map" className="text-sm underline-offset-4 hover:underline">
+          <Link to="/?map=1" className="text-sm underline-offset-4 hover:underline">
             {t("physical.map.full")}
           </Link>
         }

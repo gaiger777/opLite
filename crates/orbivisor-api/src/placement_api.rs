@@ -27,6 +27,7 @@ use crate::state::AppState;
 use crate::vms::{RuleCheck, start_migration};
 
 /// 최적 배치 상태: 설정, 노드마다의 부하(리더가 리스로 받은 요약), 균형 조정기의 마지막 결과. 로그인한 누구나 읽는다.
+/// 요청자가 볼 수 없는(폴더 권한) VM은 추천·HA 대비에서 이름·id 없이 수(`hidden_recommendations`·`hidden_vms`)로만.
 /// 리더가 아닌 노드는 리더에 묻고, 묻지 못하면 503 `placement_unavailable`이다.
 #[utoipa::path(get, path = "/placement", tag = "placement",
     responses((status = 200, body = PlacementStatus), (status = "4XX", body = crate::error::ErrorBody),
@@ -36,10 +37,14 @@ pub async fn get_placement(
     principal: Principal,
 ) -> Result<Json<PlacementStatus>, ApiError> {
     state.authorize(&principal, Action::Read, NodeSpec::KIND)?;
-    Ok(Json(crate::score::status(&state).await?))
+    let mut status = crate::score::status(&state).await?;
+    // 요청자가 볼 수 없는 VM은 HA 대비의 못 켜는 VM·추천에서 빼고 수로만(리뷰 2)
+    crate::simulate_api::hidden_vms(&state, &principal)?.placement(&mut status);
+    Ok(Json(status))
 }
 
-/// 균형 조정기의 마지막 회차가 추천한 옮기기(auto면 시작한 옮기기와 그 Task). 회차마다 새로 계산한다.
+/// 균형 조정기의 마지막 회차가 추천한 옮기기(auto면 시작한 옮기기와 그 Task). 회차마다 새로 계산한다. 요청자가 볼 수
+/// 없는(폴더 권한) VM의 추천은 뺀다.
 /// 리더가 아닌 노드는 리더에 묻고, 묻지 못하면 503 `placement_unavailable`이다.
 #[utoipa::path(get, path = "/placement/recommendations", tag = "placement",
     responses((status = 200, body = Vec<PlacementMove>), (status = "4XX", body = crate::error::ErrorBody),
@@ -49,7 +54,9 @@ pub async fn list_recommendations(
     principal: Principal,
 ) -> Result<Json<Vec<PlacementMove>>, ApiError> {
     state.authorize(&principal, Action::Read, NodeSpec::KIND)?;
-    Ok(Json(crate::score::status(&state).await?.recommendations))
+    let mut moves = crate::score::status(&state).await?.recommendations;
+    crate::simulate_api::hidden_vms(&state, &principal)?.recommendations(&mut moves);
+    Ok(Json(moves))
 }
 
 /// 추천 `id`를 적용한다: 그 VM을 추천한 노드로 옮기는 마이그레이션 Task(202, 권한은 VM 마이그레이션과 같음).

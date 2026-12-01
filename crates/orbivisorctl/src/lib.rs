@@ -26,6 +26,7 @@ mod numa;
 mod output;
 mod routing;
 mod sdn;
+mod simulate;
 mod template;
 mod two_factor;
 mod vm_export;

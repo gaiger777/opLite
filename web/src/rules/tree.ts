@@ -480,7 +480,10 @@ export function subjectOf(kind: LeafKind): Subject {
     case "hw_event":
     case "node_power_off":
     case "ha_check_observed":
+    case "ha_capacity_insufficient":
       return "node";
+    case "capacity_runway":
+      return "cluster";
     case "sdn_quorum_lost":
     case "sdn_sync_failed":
       return "sdn";
@@ -569,13 +572,15 @@ export const TREE_KINDS: readonly LeafKind[] = [
   ...HW_KINDS,
 ];
 
-/** 모든 잎 종류(식 파서가 이름을 확인한다) */
+/** 모든 잎 종류(식 파서가 이름을 확인한다). 용량 조건(계획 81)도 트리에 넣지 못한다(서버 400). */
 export const LEAF_KINDS: readonly LeafKind[] = [
   ...TREE_KINDS,
   "backup_job_failed",
   "sdn_gateway_failover",
   "dr_run_failed",
   "ha_check_observed",
+  "ha_capacity_insufficient",
+  "capacity_runway",
 ];
 
 /** `except` 블록을 뺀 나머지 잎들이 정한 대상과 평가 자리 */
