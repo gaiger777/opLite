@@ -13,6 +13,7 @@ export const WIDGETS = [
   "pools",
   "clusterCharts",
   "favorites",
+  "capacity",
 ] as const;
 export type WidgetId = (typeof WIDGETS)[number];
 
@@ -31,12 +32,15 @@ export const PLACE: Record<WidgetId, "full" | "main" | "side"> = {
   map: "side",
   pools: "side",
   favorites: "side",
+  // 용량 여유(계획 81): 왼쪽 열 끝 — 오른쪽 기둥(경보·작업·맵)과 노드 카드 자리는 그대로다
+  capacity: "main",
 };
 
 export const PRESETS = {
   // 즐겨찾기는 지난 홈에 늘 있었다 — 고정한 것을 잃지 않게 기본으로 켠다(시안은 끔).
-  operator: ["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites"],
-  capacity: ["summary", "nodes", "pools", "clusterCharts", "vmUsage", "map"],
+  // 용량 여유(계획 81)는 끝에 — 저장한 배치가 있는 사용자에게 붙는 자리(`parseLayout`)와 같아 기본 배치가 흔들리지 않는다
+  operator: ["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites", "capacity"],
+  capacity: ["summary", "nodes", "capacity", "pools", "clusterCharts", "vmUsage", "map"],
   minimal: ["summary", "alerts", "tasks"],
 } as const satisfies Record<string, readonly WidgetId[]>;
 export type PresetName = keyof typeof PRESETS;

@@ -117,6 +117,7 @@ it.each([
   ["/nodes", "infra", "hosts"],
   ["/nodes/node-a", "infra", "hosts"],
   ["/cluster", "infra", "hosts"],
+  ["/capacity-planning", "infra", "hosts"],
   ["/storage-pools", "infra", "storage"],
   ["/storage-folders", "infra", "storage"],
   ["/volumes", "infra", "storage"],

@@ -145,6 +145,13 @@ export const GROUPS: NavGroup[] = [
         pages: [
           { to: "/nodes", key: "nav.nodes", kind: "node" },
           { to: "/cluster", key: "nav.item.cluster", kind: "node" },
+          // 용량 계획(계획 81 — 예측·HA 대비·시뮬레이션): 사이드바 새 항목 없이 이 항목의 화면 탭(메뉴 높이 — 계획 80)
+          {
+            to: "/capacity-planning",
+            key: "nav.capacityPlanning",
+            kind: "node",
+            keywords: "nav.capacityPlanningKeywords",
+          },
         ],
       },
       {

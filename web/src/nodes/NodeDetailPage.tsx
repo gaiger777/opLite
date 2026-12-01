@@ -1,8 +1,10 @@
+import { Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
 import type { Node, Vm } from "@/api/types";
+import { NodeFailurePanel } from "@/capacity/lazy";
 import { MetricCharts } from "@/charts/MetricChart";
 import { NODE_CHARTS, useNodeHistory } from "@/charts/metrics";
 import { RangePicker } from "@/charts/RangePicker";
@@ -28,7 +30,7 @@ import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
 /**
  * 노드 상세(`/nodes/:name`): 머리 아래 탭 — 지표 차트 넷(범위 고르기), 하드웨어(CPU 계획 63·NUMA 토폴로지 계획 64),
- * 네트워크(SDN physnet·게이트웨이 계획 66), 그 노드의 VM
+ * 네트워크(SDN physnet·게이트웨이 계획 66), 그 노드의 VM과 "이 노드가 죽으면"(계획 81)
  */
 export function NodeDetailPage() {
   const { t } = useTranslation();
@@ -94,7 +96,11 @@ function NodeTabs({ node }: { node: Node }) {
       <TabsContent value="network">
         <NodeSdnSection node={node} />
       </TabsContent>
-      <TabsContent value="vms">
+      <TabsContent value="vms" className="flex flex-col gap-6">
+        {/* 이 노드가 죽으면(계획 81): 리더의 HA 미리 고르기 결과에서 이 노드 줄 */}
+        <Suspense fallback={null}>
+          <NodeFailurePanel node={node} />
+        </Suspense>
         <NodeVms node={node} />
       </TabsContent>
     </Tabs>

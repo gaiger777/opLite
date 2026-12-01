@@ -1,0 +1,220 @@
+// 용량 계획 화면의 조각: 업그레이드 안내, N+1 판정 띠, 장애 결과(옮김·못 켬·꺼진 채 남음·노드 뒤 상태). HA 대비 탭과 시뮬레이션
+// 탭이 같이 쓴다.
+import { useTranslation } from "react-i18next";
+
+import { type HaReadiness, isUpgrading, type SimFailure, type SimNodeAfter } from "@/capacity/api";
+import { ReadinessChip, strandedCount, worstNode } from "@/capacity/ReadinessChip";
+import { ListPending } from "@/components/ListPending";
+import { UsageMeter } from "@/components/UsageMeter";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { formatCapacity, formatTime } from "@/lib/format";
+import { useCapacity } from "@/physical/api";
+
+/** 섞인 판(409)이면 업그레이드 안내, 그 밖의 실패·읽는 중은 `ListPending` */
+export function Pending({ error }: { error: unknown }) {
+  const { t } = useTranslation();
+  if (isUpgrading(error)) {
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {t("capacityPlan.upgrading")}
+      </p>
+    );
+  }
+  return <ListPending error={error} />;
+}
+
+/** N+1 판정 띠: 칩 + 쉬운 말 설명 + 가장 나쁜 경우에 남는 메모리 + HA 예약 */
+export function ReadinessBand({ readiness }: { readiness: HaReadiness }) {
+  const { t } = useTranslation();
+  const worst = worstNode(readiness);
+  const explain =
+    readiness.level === "ok"
+      ? t("capacityPlan.ha.explain.ok")
+      : readiness.level === "degraded"
+        ? t("capacityPlan.ha.explain.degraded")
+        : t("capacityPlan.ha.explain.insufficient", {
+            node: worst?.name ?? "",
+            count: worst ? strandedCount(worst) : 0,
+          });
+  return (
+    <div
+      data-readiness={readiness.level}
+      className="flex flex-col gap-2 rounded-lg border px-4 py-3"
+    >
+      <ReadinessChip readiness={readiness} />
+      <p className="text-sm">{explain}</p>
+      <p className="text-sm text-muted-foreground">
+        {readiness.worst
+          ? t("capacityPlan.ha.spareWorst", {
+              spare: formatCapacity(readiness.spare_mib),
+              node: readiness.worst,
+            })
+          : t("capacityPlan.ha.spare", { spare: formatCapacity(readiness.spare_mib) })}
+      </p>
+      {readiness.reserve && (
+        <p
+          className={
+            readiness.reserve.ok ? "text-sm text-muted-foreground" : "text-sm text-warning-fg"
+          }
+        >
+          {t(readiness.reserve.ok ? "capacityPlan.ha.reserveOk" : "capacityPlan.ha.reserveShort", {
+            used: formatCapacity(readiness.reserve.used_mib),
+            capacity: formatCapacity(readiness.reserve.capacity_mib),
+            reserve: formatCapacity(readiness.reserve.reserve_mib),
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** 계산한 때 + 오래됨 */
+export function ComputedAt({ at, stale }: { at?: number; stale: boolean }) {
+  const { t, i18n } = useTranslation();
+  return (
+    <p className="text-xs text-muted-foreground">
+      {at != null &&
+        t("capacityPlan.ha.computedAt", { time: formatTime(new Date(at * 1000), i18n.language) })}
+      {stale && <span className="ml-2 text-warning-fg">{t("capacityPlan.ha.stale")}</span>}
+    </p>
+  );
+}
+
+/** 노드 뒤 상태: 할당 메모리의 전(지금)·후 막대. 넘치면 빗금과 "×1.3", 추정 사용이 95 %를 넘으면 위험 글. */
+function NodesAfter({ nodes }: { nodes: SimNodeAfter[] }) {
+  const { t } = useTranslation();
+  const capacity = useCapacity();
+  const before = new Map((capacity.data?.nodes ?? []).map((n) => [n.id, n]));
+  const shown = nodes.filter((n) => n.received > 0 || n.overcommitted || n.oom_risk);
+  if (shown.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm font-medium">{t("capacityPlan.result.nodesAfter")}</p>
+      <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {shown.map((n) => {
+          const cap = before.get(n.node);
+          // 지금(보통 메모리): hugepages VM의 몫을 뺀 할당
+          const now = cap
+            ? cap.memory.allocated_mib - (cap.memory.allocated_hugepages_mib ?? 0)
+            : undefined;
+          return (
+            <li key={n.node} className="flex min-w-0 flex-col gap-1 rounded-md border px-3 py-2">
+              <p className="text-sm font-medium">
+                {n.name}
+                <span className="ml-2 text-xs font-normal text-muted-foreground">
+                  {t("capacityPlan.result.received", { count: n.received })}
+                </span>
+              </p>
+              <UsageMeter
+                size="sm"
+                hideLabel
+                label={t("capacityPlan.result.memAlloc", { node: n.name })}
+                rows={[
+                  ...(now != null
+                    ? [
+                        {
+                          name: t("capacityPlan.result.before"),
+                          value: now,
+                          total: n.mem_usable_mib,
+                          text: `${formatCapacity(now)} / ${formatCapacity(n.mem_usable_mib)}`,
+                        },
+                      ]
+                    : []),
+                  {
+                    name: t("capacityPlan.result.after"),
+                    value: n.mem_alloc_mib,
+                    total: n.mem_usable_mib,
+                    text: `${formatCapacity(n.mem_alloc_mib)} / ${formatCapacity(n.mem_usable_mib)}`,
+                  },
+                ]}
+              />
+              {n.oom_risk && (
+                <p className="text-xs text-danger-fg">
+                  {t("capacityPlan.result.oomRisk", {
+                    used: formatCapacity(n.mem_used_est_mib ?? 0),
+                  })}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** 장애 하나의 결과: 옮겨 갈 곳, 못 켜는 VM(까닭), 꺼진 채 남는 VM, 받는 노드의 전·후 */
+export function FailureResult({ failure }: { failure: SimFailure }) {
+  const { t, i18n } = useTranslation();
+  const stranded = failure.stranded;
+  return (
+    <div className="flex flex-col gap-4">
+      {failure.moves.length === 0 && stranded.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("capacityPlan.result.noHaVms")}</p>
+      ) : (
+        <Table
+          aria-label={t("capacityPlan.result.movesTitle", { nodes: failure.failed.join(", ") })}
+        >
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("capacityPlan.result.vm")}</TableHead>
+              <TableHead>{t("capacityPlan.result.to")}</TableHead>
+              <TableHead>{t("capacityPlan.result.note")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {failure.moves.map((m) => (
+              <TableRow key={m.vm}>
+                <TableCell className="font-medium">{m.vm_name}</TableCell>
+                <TableCell>{m.to_name}</TableCell>
+                <TableCell className="text-xs text-muted-foreground">
+                  {[
+                    m.stays_stopped && t("capacityPlan.result.staysStopped"),
+                    m.replica_at != null &&
+                      t("capacityPlan.result.replica", {
+                        time: formatTime(new Date(m.replica_at * 1000), i18n.language),
+                      }),
+                    (m.broken_rules ?? []).length > 0 &&
+                      t("capacityPlan.result.broken", { rules: m.broken_rules!.join(", ") }),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "—"}
+                </TableCell>
+              </TableRow>
+            ))}
+            {stranded.map((s) => (
+              <TableRow key={s.vm} data-stranded="">
+                <TableCell className="font-medium">{s.vm_name}</TableCell>
+                <TableCell className="font-medium text-danger-fg">
+                  {s.stays_stopped
+                    ? t("capacityPlan.result.noPlaceStopped")
+                    : t("capacityPlan.result.cannotStart")}
+                </TableCell>
+                <TableCell className="text-xs">
+                  <span className="text-muted-foreground">{t("capacityPlan.result.why")} </span>
+                  {s.reason}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {failure.not_ha.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {t("capacityPlan.result.notHa", {
+            count: failure.not_ha.length,
+            vms: failure.not_ha.map((v) => v.vm_name).join(", "),
+          })}
+        </p>
+      )}
+      <NodesAfter nodes={failure.nodes_after} />
+    </div>
+  );
+}

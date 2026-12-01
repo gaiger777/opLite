@@ -220,6 +220,7 @@
     "haChecks": "HA checks",
     "placementRules": "Placement rules",
     "placement": "Optimal placement",
+    "capacityPlanning": "Capacity planning",
     "ceph": "Ceph",
     "isos": "ISO images",
     "templates": "Templates",
@@ -266,6 +267,7 @@
     "vmExportsKeywords": "export, ova, ovf, vmdk",
     "history": "Change history",
     "historyKeywords": "history, config history, changes, revision, rollback, restore, drift",
+    "capacityPlanningKeywords": "capacity, forecast, runway, full, headroom, HA readiness, N+1, failure, what if, simulation, what-if",
     "applySets": "Managed as code (YAML)",
     "applySetsKeywords": "managed as code, yaml, apply set, declarative, manifest, gitops, terraform, drift",
     "certificates": "Certificates",
@@ -6254,7 +6256,8 @@
       "map": "Infrastructure map",
       "pools": "Storage pool usage",
       "clusterCharts": "Cluster load charts",
-      "favorites": "Favorites"
+      "favorites": "Favorites",
+      "capacity": "Capacity runway"
     },
     "widgetHint": {
       "summary": "Nodes, VMs, CPU, memory, alerts",
@@ -6265,7 +6268,8 @@
       "map": "2.5D thumbnail with an open link",
       "pools": "Used and provisioned per pool",
       "clusterCharts": "CPU, memory, disk and network trends",
-      "favorites": "Pinned VMs and nodes"
+      "favorites": "Pinned VMs and nodes",
+      "capacity": "When CPU, memory and storage fill up, and N+1"
     },
     "widgetNoAccess": "Needs permission to read the cluster.",
     "presets": "Presets",

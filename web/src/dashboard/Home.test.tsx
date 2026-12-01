@@ -304,7 +304,17 @@ it("customizes the home in a drawer: switches, order, presets and reset, saved p
   await user.click(within(drawer).getByRole("radio", { name: "Minimal" }));
   expect(widgets()).toEqual(["summary", "alerts", "tasks"]);
   await user.click(within(drawer).getByRole("button", { name: "Reset to default" }));
-  expect(widgets()).toEqual(["summary", "nodes", "vmUsage", "alerts", "tasks", "map", "favorites"]);
+  // 용량 여유(계획 81)는 왼쪽 열 끝 — 오른쪽 기둥은 그대로 요약 바로 아래에서 시작한다
+  expect(widgets()).toEqual([
+    "summary",
+    "nodes",
+    "vmUsage",
+    "capacity",
+    "alerts",
+    "tasks",
+    "map",
+    "favorites",
+  ]);
   expect(within(drawer).getByRole("radio", { name: "Operator" })).toBeChecked();
   await expectNoAxeViolations(drawer);
   await user.click(within(drawer).getByRole("button", { name: "Done" }));

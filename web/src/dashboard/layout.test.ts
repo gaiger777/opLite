@@ -20,7 +20,7 @@ it("turns a preset into an order with the chosen widgets first and the rest hidd
   expect(minimal.hidden).toContain("nodes");
   expect(presetOf(minimal)).toBe("minimal");
   expect(presetOf(DEFAULT_LAYOUT)).toBe("operator");
-  // 운영자 기본: 요약·노드별 현황·VM별 사용량·경보·작업·맵(+ 지난 홈의 즐겨찾기)
+  // 운영자 기본: 요약·노드별 현황·VM별 사용량·경보·작업·맵(+ 지난 홈의 즐겨찾기, 용량 여유)
   expect(DEFAULT_LAYOUT.order.filter((w) => !DEFAULT_LAYOUT.hidden.includes(w))).toEqual([
     "summary",
     "nodes",
@@ -29,6 +29,8 @@ it("turns a preset into an order with the chosen widgets first and the rest hidd
     "tasks",
     "map",
     "favorites",
+    // 용량 여유(계획 81)는 끝 — 왼쪽 열 맨 아래
+    "capacity",
   ]);
 });
 

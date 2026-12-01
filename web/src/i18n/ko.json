@@ -220,6 +220,7 @@
     "haChecks": "HA 검사",
     "placementRules": "배치 규칙",
     "placement": "최적 배치",
+    "capacityPlanning": "용량 계획",
     "ceph": "Ceph",
     "isos": "ISO 이미지",
     "templates": "템플릿",
@@ -266,6 +267,7 @@
     "vmExportsKeywords": "내보내기, export, ova, ovf, vmdk",
     "history": "변경 기록",
     "historyKeywords": "변경 기록, 설정 기록, 이력, history, 바뀜, revision, 되돌리기, 드리프트, drift",
+    "capacityPlanningKeywords": "용량, 용량 계획, 예측, 언제 가득, 여유, HA 대비, N+1, 장애, 이 노드가 죽으면, 시뮬레이션, what-if, forecast, capacity",
     "applySets": "코드로 관리(YAML)",
     "applySetsKeywords": "코드로 관리, yaml, 선언 묶음, 적용 묶음, apply set, 선언형, 매니페스트, gitops, terraform, 파일과 달라짐, 드리프트, drift",
     "certificates": "인증서",
@@ -6254,7 +6256,8 @@
       "map": "인프라 맵",
       "pools": "스토리지 풀 사용",
       "clusterCharts": "클러스터 부하 차트",
-      "favorites": "즐겨찾기"
+      "favorites": "즐겨찾기",
+      "capacity": "용량 여유"
     },
     "widgetHint": {
       "summary": "노드·VM·CPU·메모리·경보",
@@ -6265,7 +6268,8 @@
       "map": "2.5D 축소판과 열기",
       "pools": "풀마다 사용·프로비저닝",
       "clusterCharts": "CPU·메모리·디스크·네트워크 추세",
-      "favorites": "고정한 VM·노드"
+      "favorites": "고정한 VM·노드",
+      "capacity": "CPU·메모리·스토리지가 언제 차는지와 N+1"
     },
     "widgetNoAccess": "클러스터를 읽을 권한이 있어야 보입니다.",
     "presets": "프리셋",

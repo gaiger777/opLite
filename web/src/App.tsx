@@ -223,6 +223,15 @@ export const appRoutes: RouteObject[] = [
                 lazy: page(() => import("@/nodes/NodeDetailPage"), "NodeDetailPage"),
               },
               {
+                path: "capacity-planning",
+                // 용량 계획(계획 81): 화면과 문구를 열 때 받는다
+                lazy: async () => {
+                  const m = await import("@/capacity/pages");
+                  await m.loadCapacityStrings();
+                  return { Component: m.CapacityPlanningPage };
+                },
+              },
+              {
                 path: "ha-groups",
                 lazy: page(() => import("@/ha-groups/HaGroupsPage"), "HaGroupsPage"),
               },
