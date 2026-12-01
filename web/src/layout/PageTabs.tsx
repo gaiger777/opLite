@@ -65,17 +65,13 @@ export function ViewToggle() {
   const hit = navOf(pathname);
   const folder = hit?.item.folder;
   // 폴더 모양은 항목의 첫 화면(목록)의 다른 모양이다 — 같은 항목의 다른 탭(볼륨·라우터)에는 없다.
-  if (
-    !hit ||
-    !folder ||
-    !onListPage(pathname, hit) ||
-    (!hit.folder && hit.page !== hit.item.pages[0])
-  ) {
+  if (!hit || !folder || !onListPage(pathname, hit) || hit.page !== hit.item.pages[0]) {
     return null;
   }
+  // 폴더 쪽은 통합 폴더 화면(계획 83)을 이 종류로 걸러 연다.
   const choices = [
-    { to: hit.item.pages[0]!.to, label: t("nav.listView"), Icon: List, current: !hit.folder },
-    { to: folder.to, label: t("nav.folderView"), Icon: FolderTree, current: hit.folder },
+    { to: hit.item.pages[0]!.to, label: t("nav.listView"), Icon: List, current: true },
+    { to: folder.to, label: t("nav.folderView"), Icon: FolderTree, current: false },
   ];
   return (
     <nav aria-label={t("nav.viewAs")}>

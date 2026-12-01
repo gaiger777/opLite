@@ -998,6 +998,7 @@ pub(crate) mod tests {
                 "alert-safety",
                 "ovn-ca",
                 "capacity-forecast",
+                "folder-workspaces",
                 "rule-builder",
                 "hardware-health"
             ])
@@ -1067,6 +1068,7 @@ pub(crate) mod tests {
                 "alert-safety",
                 "ovn-ca",
                 "capacity-forecast",
+                "folder-workspaces",
                 "rule-builder",
                 "hardware-health"
             ])
@@ -1155,6 +1157,7 @@ pub(crate) mod tests {
                 "alert-safety",
                 "ovn-ca",
                 "capacity-forecast",
+                "folder-workspaces",
                 "rule-builder",
                 "hardware-health"
             ])
@@ -1422,6 +1425,7 @@ pub(crate) mod tests {
                     "alert-safety",
                     "ovn-ca",
                     "capacity-forecast",
+                    "folder-workspaces",
                     "rule-builder",
                     "hardware-health",
                 ]),

@@ -512,6 +512,7 @@ pub const FEATURES: &[&str] = &[
     ALERT_SAFETY,
     OVN_CA,
     CAPACITY_FORECAST,
+    FOLDER_WORKSPACES,
     RULE_BUILDER,
     HARDWARE_HEALTH,
 ];
@@ -577,6 +578,11 @@ pub const HARDWARE_HEALTH: &str = "hardware-health";
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
 pub const OVN_CA: &str = "ovn-ca";
+
+/// 공간(계획 83): 폴더 종류 `workspace`(세 트리의 리소스를 함께 담는 폴더)와 종류 폴더 ↔ 공간 바꾸기. 옛 노드는 그
+/// 종류를 풀지 못하고(상태 머신이 없는 폴더로 본다) 종류가 다른 부모·내용을 거절하므로 모든 노드가 알릴 때만 공간을
+/// 만들고 바꾼다(409 `cluster_upgrading`).
+pub const FOLDER_WORKSPACES: &str = "folder-workspaces";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1266,6 +1272,7 @@ mod tests {
                 "alert-safety",
                 "ovn-ca",
                 "capacity-forecast",
+                "folder-workspaces",
                 "rule-builder",
                 "hardware-health"
             ])

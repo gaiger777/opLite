@@ -712,6 +712,8 @@ async fn checks_are_not_audited() {
                 user: None,
                 action: None,
                 limit: 1000,
+                folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();

@@ -39,6 +39,8 @@ import helpKo from "@/help/i18n/ko.json";
 import capacityEn from "@/capacity/i18n/en.json";
 import capacityKo from "@/capacity/i18n/ko.json";
 import { HW_KINDS } from "@/rules/tree";
+import inventoryEn from "@/inventory/i18n/en.json";
+import inventoryKo from "@/inventory/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -88,6 +90,8 @@ it("has the same keys in every language", () => {
     [migrateEn, migrateKo, "migrations"],
     // 용량 예측·HA 대비·시뮬레이션(계획 81 — `capacity/strings.ts`)
     [capacityEn, capacityKo, "capacityPlan"],
+    // 통합 폴더 화면·권한 주기(계획 83 — `inventory/strings.ts`)
+    [inventoryEn, inventoryKo, "inventory"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

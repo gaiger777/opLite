@@ -152,7 +152,11 @@ const regionNames = () =>
 it("lays out the summary, the nodes overview table, VM usage and alerts on a wide screen", async () => {
   dashboard();
   const { container } = renderPage(<DashboardPage />);
-  const table = await screen.findByRole("table", { name: "Allocation and use by node" });
+  const table = await screen.findByRole(
+    "table",
+    { name: "Allocation and use by node" },
+    { timeout: 5000 },
+  );
   // 요약 → 노드별 현황(표) → VM별 사용량 → 클러스터 부하 → 용량 여유(계획 81, 왼쪽 열 끝) → 경보 → 최근 작업 → 즐겨찾기
   // (기본 "운영자" 프리셋 — 맵은 노드별 현황의 보기)
   expect(

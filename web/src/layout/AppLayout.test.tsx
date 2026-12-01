@@ -76,6 +76,7 @@ it("has five task groups in a scrolling menu and administration fixed below it",
   expect(admin.contains(group(nav, "Administration"))).toBe(true);
   expect(links(group(nav, "Overview"))).toEqual([
     ["Dashboard", "/"],
+    ["Folders", "/inventory"],
     ["Alerts", "/alerts"],
     ["Tasks", "/tasks"],
     ["Change history", "/history"],
@@ -83,6 +84,10 @@ it("has five task groups in a scrolling menu and administration fixed below it",
   expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute(
     "aria-current",
     "page",
+  );
+  // 키 낮은 창의 28px 줄은 데스크톱 사이드바에서만(휴대폰 서랍은 손가락 크기 30px 그대로)
+  expect(within(nav).getByRole("link", { name: "Folders" }).className).toContain(
+    "[@media(min-width:768px)_and_(max-height:960px)]:h-7",
   );
   // 영역 탭·보기 전환이 없다.
   expect(container.querySelector("nav[aria-label$=' menu'], nav[aria-label$=' views']")).toBeNull();
@@ -116,7 +121,7 @@ it("lists every group's items for admins", async () => {
   // VMware 전용 항목이 없다 — 이전·가져오기 하나(계획 80 §5).
   // 내보내기는 이전·가져오기의 탭, 기록은 개요의 "변경 기록"(탭: 기록 · 코드로 관리) — 리뷰 1 심각 1
   expect(names("Migration")).toEqual(["Migrate & import"]);
-  expect(names("Overview")).toEqual(["Dashboard", "Alerts", "Tasks", "Change history"]);
+  expect(names("Overview")).toEqual(["Dashboard", "Folders", "Alerts", "Tasks", "Change history"]);
   expect(names("Administration")).toEqual([
     "Settings",
     "Users & permissions",
@@ -248,7 +253,7 @@ it("hides the audit log from operators but keeps the records", async () => {
   shell("/tasks", { ...ADMIN, role: "operator" });
   const nav = await screen.findByRole("navigation", { name: "Main" });
   expect(within(nav).queryByRole("link", { name: "Audit log" })).toBeNull();
-  expect(links(group(nav, "Overview"))[3]).toEqual(["Change history", "/history"]);
+  expect(links(group(nav, "Overview"))[4]).toEqual(["Change history", "/history"]);
   wide.mockRestore();
 });
 
@@ -489,15 +494,20 @@ it("opens my API tokens and two-step verification from the account menu", async 
 });
 
 it.each([
-  ["/vms", "Show as a list"],
-  ["/vm-folders", "Show by folder"],
-  ["/storage-folders", "Show by folder"],
-])("toggles list and folder views on %s", async (url, current) => {
+  ["/vms", "/inventory?kind=vm"],
+  ["/storage-pools", "/inventory?kind=storage"],
+  ["/networks", "/inventory?kind=network"],
+])("toggles list and folder views on %s", async (url, folders) => {
   renderPage(<ViewToggle />, { path: "*", url });
   const toggle = await screen.findByRole("navigation", { name: "Show as" });
-  expect(within(toggle).getByRole("link", { name: current })).toHaveAttribute(
+  expect(within(toggle).getByRole("link", { name: "Show as a list" })).toHaveAttribute(
     "aria-current",
     "page",
+  );
+  // 폴더 쪽은 통합 폴더 화면을 그 종류로 걸러 연다(계획 83).
+  expect(within(toggle).getByRole("link", { name: "Show by folder" })).toHaveAttribute(
+    "href",
+    folders,
   );
   expect(within(toggle).getAllByRole("link")).toHaveLength(2);
 });

@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import type { List } from "@/api/live";
 import { putResource } from "@/api/optimistic";
 import type { Task } from "@/api/types";
-import { snapshot, task, NODE, vm, volume } from "@/test/fixtures";
+import i18n from "@/i18n";
+import { folder, snapshot, task, NODE, vm, volume } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { resetTasks } from "@/tasks/tasks";
@@ -945,4 +946,37 @@ it("shows a filter without choices as a chip that clears it (review C)", async (
   const clear = await screen.findByRole("button", { name: "Clear filter Templates only" });
   await user.click(clear);
   expect(router.state.location.search).not.toContain("template=1");
+});
+
+it("loads the folder wording when it opens the move dialog (not only in the first bundle)", async () => {
+  // `test/setup.ts`는 인벤토리 문구를 미리 넣는다 — 이 시험만 그것을 빼 두어 대화상자가 스스로 받는지 본다.
+  const saved = Object.fromEntries(
+    (["en", "ko"] as const).map((lng) => [
+      lng,
+      (i18n.store.data[lng]!.translation as Record<string, unknown>).inventory,
+    ]),
+  );
+  for (const lng of ["en", "ko"] as const) {
+    delete (i18n.store.data[lng]!.translation as Record<string, unknown>).inventory;
+  }
+  expect(i18n.exists("inventory.move.description")).toBe(false);
+  try {
+    const team = folder("team-a");
+    mockLists({ vm: [web], node: [NODE], folder: [team] });
+    const user = userEvent.setup();
+    renderPage(<VmListPage />);
+    await user.click(await screen.findByRole("checkbox", { name: "Select web" }));
+    await user.click(
+      within(screen.getByRole("region", { name: "Bulk actions" })).getByRole("button", {
+        name: /Move to folder/,
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Move 1 item to a folder" });
+    expect(dialog).toHaveTextContent("Moving changes who can use it");
+    expect(dialog).not.toHaveTextContent("inventory.move");
+  } finally {
+    for (const lng of ["en", "ko"] as const) {
+      (i18n.store.data[lng]!.translation as Record<string, unknown>).inventory = saved[lng];
+    }
+  }
 });

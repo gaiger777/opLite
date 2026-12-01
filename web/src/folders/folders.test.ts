@@ -44,3 +44,19 @@ it("lists the members of a folder, with or without subfolders", () => {
   expect(names(membersOf(tree, items, ROOT_ID, false))).toEqual(["top", "hidden"]);
   expect(names(membersOf(tree, items, ROOT_ID, true))).toHaveLength(4);
 });
+
+it("puts workspaces in every kind tree and only workspaces in the workspace tree", () => {
+  // 계획 83: 공간은 모든 종류를 담는다 — VM 트리에서 공간 아래 VM 폴더의 경로가 이어진다.
+  const all = [
+    folder("team-a", "workspace"),
+    folder("legacy", "vm", "team-a"),
+    folder("lans", "network", "team-a"),
+    folder("teamB"),
+  ];
+  const vms = folderTree(all, "vm");
+  expect(vms.folders.map((f) => f.spec.name)).toEqual(["legacy", "team-a", "teamB"]);
+  expect(folderPath(vms, folderId("legacy"))).toBe("/team-a/legacy");
+  const nets = folderTree(all, "network");
+  expect(nets.folders.map((f) => f.spec.name)).toEqual(["lans", "team-a"]);
+  expect(folderTree(all, "workspace").folders.map((f) => f.spec.name)).toEqual(["team-a"]);
+});

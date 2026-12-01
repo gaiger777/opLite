@@ -27,6 +27,24 @@
 | 복제·재해 복구 | Replication & DR | 원격 복제·DR 계획 |
 | 이전·가져오기 | Migrate & import | 다른 곳의 VM을 이 클러스터로(VMware는 원본 선택지 하나) |
 | 화면 안 탭 | Page tabs | 메뉴 항목 하나에 화면이 여럿일 때 목록 위의 탭 |
+| 폴더 | Folders | 개요 묶음의 항목(`/inventory`) — 모든 종류의 폴더 트리·내용·권한 한 화면 |
+
+## 폴더와 권한
+
+| 한국어 | English | 뜻·쓰는 곳 |
+|---|---|---|
+| 폴더 | Folder | 자원을 묶는 곳. 종류 폴더와 공간 |
+| 공간 | Workspace | VM·네트워크·스토리지를 함께 담는 폴더(팀·프로젝트) |
+| VM 폴더 · 네트워크 폴더 · 스토리지 폴더 | VM / Network / Storage folder | 한 종류만 담는 폴더 |
+| 자원 추가 | Add resources | 다른 곳의 자원을 이 폴더로 옮기기 |
+| 옮기기 | Move | 폴더 바꾸기(권한·할당량이 따라 바뀐다) |
+| 권한 주기 | Grant access | 주체 · 역할 · 범위로 grant 만들기 |
+| 여기서 준 권한 / 물려받은 권한 | Granted here / Inherited | grant 대상이 이 폴더 / 조상 |
+| 이 폴더와 하위 / 이 폴더 자체만 | This folder and below / This folder only | propagate 참 / 거짓 |
+| 전역 역할 | Global role | 사용자의 `role`(루트에 건 암묵 grant) |
+| 사용자로 확인 | Check access as… | 한 사용자의 유효 권한과 근거 |
+| 공간 운영자 / 공간 관리자 | Workspace operator / admin | 추천 사용자 정의 역할 `space-operator` / `space-admin` |
+| 공간으로 바꾸기 | Convert to workspace | 종류 폴더 → 공간 |
 
 ## 자원과 사용량
 

@@ -303,7 +303,8 @@
       "general": "일반·업데이트",
       "realms": "로그인 방식(인증 영역)",
       "tokens": "내 API 토큰",
-      "account": "내 2단계 인증"
+      "account": "내 2단계 인증",
+      "folders": "폴더"
     },
     "pageTabs": "{{item}} 화면",
     "listView": "목록으로 보기",
@@ -348,7 +349,9 @@
     "changed": "메뉴가 바뀌었습니다",
     "changedDetail": "할 일별 묶음으로 정리했고, 관리(설정·사용자·권한·감사 로그·구독)는 사이드바 아래에 늘 보입니다. 찾기(⌘K)는 옛 이름으로도 찾습니다.",
     "tasksKeywords": "작업 기록, 작업, task, 활동",
-    "topologyKeywords": "토폴로지, 토폴로지 그림, 그림, 네트워크 토폴로지, 구성도, 다이어그램, topology"
+    "topologyKeywords": "토폴로지, 토폴로지 그림, 그림, 네트워크 토폴로지, 구성도, 다이어그램, topology",
+    "foldersKeywords": "폴더, 공간, 워크스페이스, VM 폴더, 네트워크 폴더, 스토리지 폴더, 인벤토리, 권한, Permissions, 할당량",
+    "badgeFolders": "폴더 {{n}}개"
   },
   "header": {
     "language": "언어",
@@ -3967,12 +3970,6 @@
   "folders": {
     "folder": "폴더",
     "root": "맨 위",
-    "rootOf": {
-      "vm": "모든 VM",
-      "network": "모든 네트워크",
-      "storage": "모든 스토리지 풀"
-    },
-    "new": "새 폴더",
     "createTitle": "폴더 만들기",
     "createIn": "{{path}} 안에",
     "created": "폴더 {{path}}을(를) 만들었습니다.",
@@ -3983,44 +3980,15 @@
     "deleteTitle": "폴더 {{path}}을(를) 지울까요?",
     "deleteDescription": "빈 폴더만 지울 수 있습니다.",
     "deleted": "폴더 {{path}}을(를) 지웠습니다.",
-    "details": "폴더 상세",
-    "notFound": "폴더가 없습니다",
-    "backToTree": "폴더로 돌아가기",
-    "includeSubfolders": "하위 포함",
-    "type": "종류",
-    "memberKind": {
-      "network": "네트워크",
-      "router": "라우터",
-      "floating-ip": "유동 IP",
-      "load-balancer": "부하 분산기"
-    },
-    "emptyFolder": "이 폴더에 든 것이 없습니다.",
-    "createVmHere": "여기에 VM 만들기",
-    "subfolders": "하위 폴더",
-    "count": {
-      "vm": "VM",
-      "network": "네트워크",
-      "storage": "스토리지 풀"
-    },
-    "tab": {
-      "contents": "내용",
-      "quota": "할당량",
-      "permissions": "권한"
-    },
     "moveTo": "폴더로 옮기기…",
     "move": "옮기기",
     "destination": "대상 폴더",
     "moveButton": "폴더로 옮기기 (가능 {{able}}, 불가 {{blocked}})",
     "moveTitle_one": "{{count}}개를 폴더로 옮기기",
     "moveTitle_other": "{{count}}개를 폴더로 옮기기",
-    "moveCounts": "가능: {{able}} · 불가: {{blocked}}",
-    "willMove": "옮김",
     "moved": "{{path}}(으)로 옮기기: {{total}}개 중 {{ok}}개 성공, {{failed}}개 실패.",
-    "draggable": "끌 수 있음",
     "reason": {
-      "already": "이미 이 폴더에 있음",
-      "denied": "여기로 옮길 권한 없음",
-      "kind": "다른 종류의 폴더"
+      "already": "이미 이 폴더에 있음"
     },
     "setQuota": "할당량 정하기",
     "quotaTitle": "{{name}}의 할당량",
@@ -4049,9 +4017,15 @@
     "over": "상한 넘음",
     "boundBy": "{{path}}이(가) 묶음",
     "badCount": "0 이상의 정수를 넣으세요.",
-    "hiddenLimits": "볼 수 없는 위 폴더에도 할당량이 있을 수 있습니다. 그 할당량에 막히면 오류가 알려 줍니다.",
     "networkQuotaDescription": "이 폴더와 그 아래 전체의 상한입니다. 유동 IP(외부 주소)는 보통 수가 모자라니 상한을 두기를 권합니다.",
-    "backupGib": "백업(GiB)"
+    "backupGib": "백업(GiB)",
+    "kind": "종류",
+    "kindName": {
+      "workspace": "공간 (VM·네트워크·스토리지를 함께)",
+      "vm": "VM 폴더",
+      "network": "네트워크 폴더",
+      "storage": "스토리지 폴더"
+    }
   },
   "permissions": {
     "title": "{{name}}의 권한",
@@ -6260,11 +6234,10 @@
       "empty": "VM을 켜거나 옮기거나 백업하면 그 진행과 결과가 여기에 쌓입니다."
     },
     "folders": {
-      "intro": "VM·네트워크·스토리지를 폴더로 묶어 정리합니다. 폴더에 '안까지 적용'으로 준 권한은 그 안의 것에 물려 가고, VM 폴더에는 할당량으로 쓸 수 있는 자원의 상한을 정합니다. 끌어다 놓아 옮길 수 있습니다.",
-      "empty": "이 폴더는 비어 있습니다. 목록의 행을 끌어다 놓거나 '폴더로 옮기기'로 넣을 수 있습니다.",
       "name": "폴더 이름입니다(예: prod, team-a). '/' 없이 64자까지 씁니다.",
       "folder": "새로 만들 것을 넣을 폴더입니다. 폴더에 '안까지 적용'으로 준 권한을 받고, VM 폴더라면 그 할당량에 셉니다.",
-      "destination": "옮길 폴더입니다. 옮기면 새 폴더에 '안까지 적용'으로 준 권한과, VM 폴더라면 그 할당량을 따릅니다."
+      "destination": "옮길 폴더입니다. 옮기면 새 폴더에 '안까지 적용'으로 준 권한과, VM 폴더라면 그 할당량을 따릅니다.",
+      "kind": "공간은 VM·네트워크·스토리지 풀을 함께 담아 권한 한 번으로 팀 전체에 닿습니다. 한 종류 폴더는 그 종류만 담습니다."
     },
     "aboutPageOf": "{{name}} 화면은?",
     "ransomware": {

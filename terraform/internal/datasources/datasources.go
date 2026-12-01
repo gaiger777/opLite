@@ -480,7 +480,7 @@ func (d *folder) Schema(_ context.Context, _ datasource.SchemaRequest, resp *dat
 		MarkdownDescription: "A folder managed elsewhere (to put objects in by path).",
 		Attributes: map[string]schema.Attribute{
 			"path":  schema.StringAttribute{Required: true, MarkdownDescription: "Path, e.g. `/prod/web`."},
-			"kind":  schema.StringAttribute{Optional: true, MarkdownDescription: "Tree: `vm` (default), `network` or `storage`."},
+			"kind":  schema.StringAttribute{Optional: true, MarkdownDescription: "Tree: `vm` (default), `network`, `storage` or `workspace` (a folder holding every kind; tree paths may pass through workspaces)."},
 			"id":    schema.StringAttribute{Computed: true},
 			"key":   schema.StringAttribute{Computed: true, MarkdownDescription: "Manifest key `tree:/path` (also a grant target)."},
 			"quota": schema.DynamicAttribute{Computed: true},
@@ -536,10 +536,16 @@ func (d *folder) folderID(ctx context.Context, tree, p string) (string, error) {
 	}
 	parent := ""
 	for _, part := range strings.Split(strings.Trim(p, "/"), "/") {
+		// A tree path may pass through workspaces (the server resolves the same way: the tree's own folder first).
 		next := ""
-		for _, f := range got.Items {
-			if f.Spec.Kind == tree && f.Spec.Name == part && f.Spec.Parent == parent {
-				next = f.ID
+		for _, kind := range []string{tree, "workspace"} {
+			for _, f := range got.Items {
+				if f.Spec.Kind == kind && f.Spec.Name == part && f.Spec.Parent == parent {
+					next = f.ID
+					break
+				}
+			}
+			if next != "" || tree == "workspace" {
 				break
 			}
 		}

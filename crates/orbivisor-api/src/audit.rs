@@ -5,6 +5,7 @@
 //! [`AuditSlot`]에 주체와 짧은 설명을 남긴다. `GET /api/v1/audit`는 모든 노드의 감사 로그를
 //! 노드 사이 RPC(`ReadAudit`)로 읽어 합친다.
 
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
@@ -244,6 +245,39 @@ pub struct AuditParams {
     pub action: Option<String>,
     /// 최대 개수(1~5000, 기본 200)
     pub limit: Option<u32>,
+    /// 이 폴더에 관한 줄만(계획 83 기록 탭): 줄이 남긴 폴더 id(폴더 쓰기의 그 폴더와 옛·새 부모, grant의 대상 폴더,
+    /// 옮기기의 대상·원본 폴더)나 경로·대상이 그 폴더 id인 줄. 폴더 id를 남기지 않은 옛 줄은 설명(`detail`)에 그 폴더의
+    /// 지금 경로가 든 줄도
+    pub folder: Option<Uuid>,
+    /// `folder`의 하위 폴더에 관한 줄도(기본 거짓)
+    #[serde(default)]
+    pub deep: bool,
+}
+
+/// 폴더 거르기(계획 83): 그 폴더와 `deep`이면 하위 폴더의 id. 없는 폴더는 404.
+fn folder_filter(state: &AppState, folder: Uuid, deep: bool) -> Result<HashSet<Uuid>, ApiError> {
+    let folders = state
+        .cluster
+        .list::<orbivisor_types::folder::FolderSpec>()?
+        .1;
+    if !folders.iter().any(|f| f.id == folder) {
+        return Err(ApiError::not_found(format!("folder {folder} not found")));
+    }
+    let mut ids = vec![folder];
+    let mut set = HashSet::from([folder]);
+    if deep {
+        let mut i = 0;
+        while i < ids.len() {
+            let parent = ids[i];
+            for f in &folders {
+                if f.spec.parent == Some(parent) && set.insert(f.id) {
+                    ids.push(f.id);
+                }
+            }
+            i += 1;
+        }
+    }
+    Ok(set)
 }
 
 /// 모든 노드의 감사 로그를 새 것부터 읽는다. admin만 읽는다. 읽지 못한 노드는 `unreachable`에,
@@ -275,13 +309,31 @@ pub async fn list_audit(
             AuditQuery::MAX_LIMIT
         )));
     }
+    let folders = params
+        .folder
+        .map(|f| folder_filter(&state, f, params.deep))
+        .transpose()?;
+    // 폴더 거르기는 노드마다 한다(리뷰 1 S-M2 — 거른 뒤 `limit`으로 자른다). 그 칸을 모르는 옛 노드(공간 기능 전)는
+    // 최대로 읽어 여기서 거르고, 최대만큼 돌려주면 더 있을 수 있어 `truncated`다.
     let query = AuditQuery {
         since,
         until,
         user: params.user,
         action: params.action,
         limit,
+        folder_paths: folders.as_ref().map_or_else(Vec::new, |f| {
+            f.iter()
+                .map(|id| crate::folders::folder_path(&state.cluster, *id))
+                .collect()
+        }),
+        folders: folders.clone(),
     };
+    let old_query = folders.as_ref().map(|_| AuditQuery {
+        limit: AuditQuery::MAX_LIMIT,
+        folders: None,
+        folder_paths: Vec::new(),
+        ..query.clone()
+    });
     // 위트니스는 API가 없어 감사 로그도 없다. Node 리소스가 없는 멤버는 id를 이름으로 쓴다.
     let nodes = state.cluster.list::<NodeSpec>()?.1;
     let members = state.cluster.members();
@@ -299,13 +351,31 @@ pub async fn list_audit(
             if params.node.as_ref().is_some_and(|want| *want != name) {
                 return None;
             }
-            Some(read_node(&state, *id, addr, name, query.clone()))
+            let knows_folders = id.0 == state.node
+                || node.is_some_and(|n| {
+                    n.status
+                        .features
+                        .iter()
+                        .any(|f| f == orbivisor_types::node::FOLDER_WORKSPACES)
+                });
+            let (old, q) = match &old_query {
+                Some(old) if !knows_folders => (true, old.clone()),
+                _ => (false, query.clone()),
+            };
+            let state = &state;
+            Some(async move { (old, read_node(state, *id, addr, name, q).await) })
         });
     let mut entries = Vec::new();
     let mut unreachable = Vec::new();
     let mut disabled = Vec::new();
-    for (name, read) in crate::fan_out::gather(reads.collect()).await {
+    let mut truncated = false;
+    for (old, (name, read)) in crate::fan_out::gather(reads.collect()).await {
         match read {
+            // 거르지 않은 옛 노드의 결과(그 노드의 줄에는 `folders`가 없어 경로·대상으로 맞춘다)
+            Ok(Some(mut read)) if old => {
+                truncated |= refilter(&mut read, &query);
+                entries.extend(read);
+            }
             Ok(Some(read)) => entries.extend(read),
             Ok(None) => disabled.push(name),
             Err(e) => {
@@ -317,7 +387,7 @@ pub async fn list_audit(
     unreachable.sort();
     disabled.sort();
     entries.sort_by_key(|e| std::cmp::Reverse((e.time, e.id)));
-    let truncated = entries.len() > limit as usize;
+    let truncated = truncated || entries.len() > limit as usize;
     entries.truncate(limit as usize);
     Ok(Json(AuditResponse {
         entries,
@@ -325,6 +395,14 @@ pub async fn list_audit(
         disabled,
         truncated,
     }))
+}
+
+/// 폴더 칸을 모르는 옛 노드가 최대로 읽어 준 것을 `query`로 다시 거른다. 최대만큼 돌려줬으면 걸러진 것 밖에 더
+/// 있을 수 있어 참(`truncated`)이다.
+fn refilter(read: &mut Vec<AuditEntry>, query: &AuditQuery) -> bool {
+    let full = read.len() >= AuditQuery::MAX_LIMIT as usize;
+    read.retain(|e| query.matches(e));
+    full
 }
 
 /// 노드 하나의 감사 로그. 이 노드면 파일을 직접, 다른 노드면 노드 사이 RPC로 읽는다.
@@ -419,6 +497,8 @@ struct SlotData {
     change: Option<ChangeContext>,
     /// `Orbivisor-Client`가 있었다(없고 세션이면 출처는 웹)
     client_header: bool,
+    /// 이 요청이 다룬 폴더(계획 83 리뷰 1 — 폴더 기록 탭)
+    folders: Vec<Uuid>,
 }
 
 impl AuditSlot {
@@ -521,6 +601,18 @@ impl AuditNote {
         }
     }
 
+    /// 이 요청이 다룬 폴더(계획 83 리뷰 1): 폴더 기록 탭이 경로 문자열 대신 id로 거른다. 없음(루트)·겹침은 버린다.
+    pub(crate) fn folders(&self, folders: impl IntoIterator<Item = Option<Uuid>>) {
+        if let Some(slot) = &self.0 {
+            let mut data = slot.0.lock().unwrap();
+            for f in folders.into_iter().flatten() {
+                if !data.folders.contains(&f) {
+                    data.folders.push(f);
+                }
+            }
+        }
+    }
+
     /// 미리 보기(`dry_run`)였다 — 아무것도 바꾸지 않았다.
     pub(crate) fn dry_run(&self) {
         self.outcome(AuditOutcome::DryRun);
@@ -592,7 +684,12 @@ pub(crate) async fn layer(
     };
     let method = req.method().clone();
     let read = matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
-    if read && template != "/vms/{key}/console" && template != "/auth/oidc/callback" {
+    // 주체 찾기(계획 83)는 읽기지만 사용자 이름 열거를 감사에 남긴다.
+    if read
+        && template != "/vms/{key}/console"
+        && template != "/auth/oidc/callback"
+        && template != "/principals"
+    {
         return next.run(req).await;
     }
     let path = api_path(req.uri().path()).to_string();
@@ -634,6 +731,7 @@ pub(crate) async fn layer(
         detail: data.detail,
         outcome: data.outcome,
         task: data.task,
+        folders: data.folders,
     });
     response
 }
@@ -674,6 +772,7 @@ pub(crate) fn record_stream(
         detail: Some(detail),
         outcome: None,
         task: None,
+        folders: Vec::new(),
     });
 }
 
@@ -766,6 +865,7 @@ fn write_dropped(writer: &mut Writer, dropped: &AtomicU64, node: &str) {
         detail: Some(format!("{n} entries dropped")),
         outcome: None,
         task: None,
+        folders: Vec::new(),
     });
 }
 
@@ -790,6 +890,7 @@ pub fn system_entry(action: &str, target: AuditTarget, detail: impl Into<String>
         detail: Some(detail.into()),
         outcome: None,
         task: None,
+        folders: Vec::new(),
     }
 }
 
@@ -884,6 +985,7 @@ fn suppressed_entry(s: Suppressed) -> AuditEntry {
         )),
         outcome: None,
         task: None,
+        folders: Vec::new(),
     }
 }
 
@@ -1198,6 +1300,7 @@ mod tests {
             detail: None,
             outcome: None,
             task: None,
+            folders: Vec::new(),
         }
     }
 
@@ -1208,6 +1311,8 @@ mod tests {
             user: None,
             action: None,
             limit,
+            folders: None,
+            folder_paths: Vec::new(),
         }
     }
 
@@ -1398,6 +1503,8 @@ mod tests {
             user: Some("alice".into()),
             action: Some("/actions/".into()),
             limit: 10,
+            folders: None,
+            folder_paths: Vec::new(),
         };
         assert_eq!(times(&read_dir(dir, &q).unwrap()), [400]);
 
@@ -1408,6 +1515,44 @@ mod tests {
         // limit + 1개(합칠 때 넘침을 알 수 있게)
         assert_eq!(times(&read_dir(dir, &q).unwrap()), [700, 500, 400]);
         assert_eq!(times(&read_dir(dir, &all(0)).unwrap()), [700]);
+    }
+
+    /// 리뷰 1 S-M2: 폴더 거르기는 읽는 노드가 해서, 새 줄이 많아도 `limit` 안에 폴더 줄이 든다.
+    #[test]
+    fn folder_filter_is_applied_while_reading() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let f = Uuid::now_v7();
+        let mut old = entry(100, "alice", "POST /folders/{id}/members");
+        old.folders = vec![f];
+        let mut rows = vec![old];
+        rows.extend((0..50).map(|i| entry(200 + i, "bob", "POST /vms")));
+        write_files(dir, &[&rows]);
+        let q = AuditQuery {
+            folders: Some(HashSet::from([f])),
+            ..all(1)
+        };
+        assert_eq!(times(&read_dir(dir, &q).unwrap()), [100]);
+    }
+
+    /// 옛 노드의 결과는 다시 거르고, 최대만큼이면 잘렸다고 본다.
+    #[test]
+    fn old_nodes_are_refiltered_and_full_reads_are_truncated() {
+        let f = Uuid::now_v7();
+        let q = AuditQuery {
+            folders: Some(HashSet::from([f])),
+            ..all(10)
+        };
+        let mut hit = entry(100, "alice", "PATCH /folders/{id}");
+        hit.path = format!("/folders/{f}");
+        let mut read = vec![hit.clone(), entry(101, "bob", "POST /vms")];
+        assert!(!refilter(&mut read, &q));
+        assert_eq!(read, [hit.clone()]);
+        let mut full: Vec<_> = (0..AuditQuery::MAX_LIMIT as u64)
+            .map(|i| entry(i, "bob", "POST /vms"))
+            .collect();
+        assert!(refilter(&mut full, &q));
+        assert!(full.is_empty());
     }
 
     #[test]

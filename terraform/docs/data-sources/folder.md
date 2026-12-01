@@ -21,7 +21,7 @@ A folder managed elsewhere (to put objects in by path).
 
 ### Optional
 
-- `kind` (String) Tree: `vm` (default), `network` or `storage`.
+- `kind` (String) Tree: `vm` (default), `network`, `storage` or `workspace` (a folder holding every kind; tree paths may pass through workspaces).
 
 ### Read-Only
 

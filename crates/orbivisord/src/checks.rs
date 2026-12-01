@@ -2299,6 +2299,8 @@ mod tests {
                     user: None,
                     action: None,
                     limit: 100,
+                    folders: None,
+                    folder_paths: Vec::new(),
                 })
                 .await
                 .unwrap();

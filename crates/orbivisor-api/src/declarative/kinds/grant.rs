@@ -53,7 +53,7 @@ const OBJECT_KINDS: [Kind; 7] = [
 ];
 
 fn tree_of(name: &str) -> Option<FolderKind> {
-    [FolderKind::Vm, FolderKind::Network, FolderKind::Storage]
+    FolderKind::ALL
         .into_iter()
         .find(|t| super::tree_name(*t) == name)
 }
@@ -87,7 +87,7 @@ impl Target {
             return Ok(Self::Object(kind, name.to_string()));
         }
         Err(format!(
-            "target {s:?}: give \"/\", a folder \"vm:/path\" (vm, network or storage) or an object \"vm/name\""
+            "target {s:?}: give \"/\", a folder \"vm:/path\" (vm, network, storage or workspace) or an object \"vm/name\""
         ))
     }
 
@@ -376,6 +376,7 @@ impl Adapter for GrantAdapter {
                 State(state.clone()),
                 principal.clone(),
                 AuditNote::detached(),
+                crate::error::Query(crate::network_migrations::DryRunQuery { dry_run: false }),
                 Json(CreateGrantRequest {
                     principal: spec.principal,
                     role: spec.role,

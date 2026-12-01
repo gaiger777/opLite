@@ -3,28 +3,17 @@ import { api, call } from "@/api/client";
 import type { Folder, FolderKind } from "@/api/types";
 import type { MemberKind } from "@/auth/permissions";
 
-/** 폴더 보기의 목록 주소. 상세는 `{주소}/{id}`다. */
-export const FOLDER_PATHS: Record<FolderKind, string> = {
-  vm: "/vm-folders",
-  network: "/network-folders",
-  storage: "/storage-folders",
-};
+/** 통합 폴더 화면(계획 83 `/inventory`)에서 이 폴더를 연 주소 */
+export function inventoryHref(id: string): string {
+  return `/inventory?folder=${encodeURIComponent(id)}`;
+}
 
 /** 트리의 객체 종류(서버 `FolderKind::member_kind`) */
 export const MEMBER_KIND: Record<FolderKind, MemberKind> = {
   vm: "vm",
   network: "network",
   storage: "storage-pool",
-};
-
-/**
- * 트리에 들 수 있는 객체 종류(서버 `FolderKind::member_kinds` — 네트워크 폴더에는 라우터·유동 IP(계획 66)와 부하 분산기
- * (계획 67)도. 네트워크 옮기기는 원본 네트워크의 폴더에 생기는 기록이라 화면에서 옮기지 않는다)
- */
-export const MEMBER_KINDS: Record<FolderKind, readonly MemberKind[]> = {
-  vm: ["vm"],
-  network: ["network", "router", "floating-ip", "load-balancer"],
-  storage: ["storage-pool"],
+  workspace: "vm",
 };
 
 /** 루트(폴더 없음)를 가리키는 트리 노드 id. 주소 `?folder=`에도 쓴다. */
@@ -35,13 +24,6 @@ export interface Foldered {
   id: string;
   name: string;
   spec: { folder?: string | null };
-  /** 트리의 기본 종류(`MEMBER_KIND`)가 아니면 그 종류(네트워크 폴더의 라우터·유동 IP) */
-  memberKind?: MemberKind;
-}
-
-/** 객체의 종류(옮기기 API·권한 대상) */
-export function memberKindOf(item: Foldered, kind: FolderKind): MemberKind {
-  return item.memberKind ?? MEMBER_KIND[kind];
 }
 
 export interface FolderTree {
@@ -52,9 +34,13 @@ export interface FolderTree {
   children: Map<string, Folder[]>;
 }
 
+/**
+ * 트리 `kind`의 폴더. 종류 트리에는 공간(계획 83 — 모든 종류를 담는다)도 든다: VM은 VM 폴더나 공간에 들고, 종류 폴더는
+ * 공간 아래에 둘 수 있다. 공간 트리는 공간만이다.
+ */
 export function folderTree(all: readonly Folder[] | undefined, kind: FolderKind): FolderTree {
   const folders = (all ?? [])
-    .filter((f) => f.spec.kind === kind)
+    .filter((f) => f.spec.kind === kind || f.spec.kind === "workspace")
     .sort((a, b) => a.spec.name.localeCompare(b.spec.name));
   const byId = new Map(folders.map((f) => [f.id, f]));
   const children = new Map<string, Folder[]>();
@@ -113,21 +99,7 @@ export function membersOf<T extends Foldered>(
   return items.filter((item) => inside.has(where(item)));
 }
 
-export type MoveResult = Awaited<ReturnType<typeof moveMembers>>[number];
-
-/** 객체들을 폴더(`null`이면 루트)로 옮긴다. 항목마다 결과(`ok`, 실패면 `error`)다. */
-export async function moveMembers(
-  folder: string | null,
-  kind: MemberKind,
-  keys: readonly string[],
-) {
-  return moveItems(
-    folder,
-    keys.map((key) => ({ kind, key })),
-  );
-}
-
-/** 종류가 섞인 객체들을 옮긴다(네트워크 폴더의 네트워크·라우터·유동 IP). */
+/** 객체들을 폴더(`null`이면 그 트리의 루트)로 옮긴다(종류 섞어). 항목마다 결과(`ok`, 실패면 `error`)다. */
 export async function moveItems(
   folder: string | null,
   items: readonly { kind: MemberKind; key: string }[],
@@ -139,17 +111,4 @@ export async function moveItems(
     }),
   );
   return result.items;
-}
-
-/** 드래그로 옮기는 객체(HTML5 DnD의 `dataTransfer` 형식) */
-export const DRAG_TYPE = "application/x-orbivisor-members";
-
-export interface DragPayload {
-  kind: MemberKind;
-  /** 객체 id */
-  ids: string[];
-  /** 객체 이름(옮기기 API의 key) */
-  names: string[];
-  /** 지금 폴더(`ROOT_ID` 포함) — 같은 폴더에는 놓지 않는다 */
-  from: string[];
 }

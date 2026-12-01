@@ -4,9 +4,8 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router";
 
-import { fetchList, listKey, useList } from "@/api/live";
+import { fetchList, listKey } from "@/api/live";
 import { useNavUser } from "@/auth/usePermissions";
-import { FOLDER_PATHS } from "@/folders/folders";
 import { crumbsOf } from "@/layout/nav";
 
 /**
@@ -17,7 +16,6 @@ export function Breadcrumbs() {
   const { t } = useTranslation();
   const me = useNavUser();
   const { pathname } = useLocation();
-  const folders = useList("folder");
   // 백업 파일 찾아보기(계획 69)의 백업 id는 백업 이름으로 보인다. 그 화면에서만, 백업을 읽을 수 있을 때만 백업 목록을 읽는다
   // (화면이 이미 읽는다). 읽을 수 없으면 id 그대로다.
   const onBackup = pathname.startsWith("/backups/") && me.gate.reads("backup");
@@ -28,13 +26,8 @@ export function Breadcrumbs() {
     select: (list) => list.items,
     enabled: onBackup,
   });
-  // 폴더 상세 주소의 id는 폴더 이름으로 보인다.
   const crumbs = crumbsOf(pathname, me.gate, t, (prefix, segment) =>
-    Object.values(FOLDER_PATHS).includes(prefix)
-      ? folders.data?.find((f) => f.id === segment)?.spec.name
-      : prefix === "/backups"
-        ? backups.data?.find((b) => b.id === segment)?.name
-        : undefined,
+    prefix === "/backups" ? backups.data?.find((b) => b.id === segment)?.name : undefined,
   );
   if (crumbs.length === 0) {
     return null;

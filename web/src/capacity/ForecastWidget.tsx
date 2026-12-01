@@ -57,12 +57,19 @@ function Row({
           note={`${meterName} ${amountText(trend)}`}
         />
       </div>
-      <Sparkline
-        values={values}
-        resource={resource}
-        max={trend.capacity}
-        label={t("capacityPlan.widget.spark", { name, days: trend.daily.length })}
-      />
+      {/* 하루 값이 둘 미만이면 선이 아니라 점 하나라 경고처럼 보인다 — 빈 칸에 "기록 모으는 중" */}
+      {values.filter((v) => v !== null).length < 2 ? (
+        <p className="flex h-6 items-center justify-center rounded-[3px] bg-muted/60 text-[11px] text-muted-foreground">
+          {t("capacityPlan.widget.sparkEmpty")}
+        </p>
+      ) : (
+        <Sparkline
+          values={values}
+          resource={resource}
+          max={trend.capacity}
+          label={t("capacityPlan.widget.spark", { name, days: trend.daily.length })}
+        />
+      )}
       <p
         data-status={trend.status}
         className={`col-span-2 text-xs ${TONE_TEXT[statusTone(trend, generatedAt)]}`}

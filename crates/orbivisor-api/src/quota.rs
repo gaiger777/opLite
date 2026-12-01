@@ -201,13 +201,22 @@ impl BackupBytes {
 
 /// 폴더마다 바로 든 VM의 사용량과(네트워크 폴더) 라우터·유동 IP 수(계획 66), 네트워크·부하 분산기 수와 바깥 VIP(계획 67)
 fn direct_usage(cluster: &Cluster) -> Result<DirectUsage, ApiError> {
+    direct_usage_moved(cluster, &HashMap::new())
+}
+
+/// [`direct_usage`]에서 리소스 id → 새 폴더(`moved`)로 옮긴 셈(계획 83 옮기기 미리 보기)
+fn direct_usage_moved(
+    cluster: &Cluster,
+    moved: &HashMap<Uuid, Option<Uuid>>,
+) -> Result<DirectUsage, ApiError> {
     use orbivisor_types::resource::Kind;
+    let at = |id: Uuid, folder: Option<Uuid>| moved.get(&id).copied().unwrap_or(folder);
     let sizes = volume_sizes(cluster)?;
     let (_, vms) = cluster.list::<VmSpec>()?;
     let backups = backup_bytes(cluster, &vms)?;
     let mut direct = DirectUsage::new();
     for vm in &vms {
-        if let Some(f) = vm.spec.folder {
+        if let Some(f) = at(vm.id, vm.spec.folder) {
             let mut usage = FolderUsage::of_vm(&vm.spec, disk_bytes(&vm.spec, &sizes));
             usage.add(&backups.of(vm.id));
             direct.entry(f).or_default().add(&usage);
@@ -224,16 +233,23 @@ fn direct_usage(cluster: &Cluster) -> Result<DirectUsage, ApiError> {
         .1;
     let members = networks
         .iter()
-        .map(|n| (n.spec.folder, Kind::Network, false))
-        .chain(routers.iter().map(|r| (r.spec.folder, Kind::Router, false)))
+        .map(|n| (at(n.id, n.spec.folder), Kind::Network, false))
         .chain(
-            fips.iter()
-                .map(|f| (f.spec.folder, Kind::FloatingIp, false)),
+            routers
+                .iter()
+                .map(|r| (at(r.id, r.spec.folder), Kind::Router, false)),
         )
         .chain(
-            lbs.iter()
-                .map(|l| (l.spec.folder, Kind::LoadBalancer, l.spec.external.is_some())),
-        );
+            fips.iter()
+                .map(|f| (at(f.id, f.spec.folder), Kind::FloatingIp, false)),
+        )
+        .chain(lbs.iter().map(|l| {
+            (
+                at(l.id, l.spec.folder),
+                Kind::LoadBalancer,
+                l.spec.external.is_some(),
+            )
+        }));
     for (folder, kind, external) in members {
         if let Some(f) = folder {
             direct
@@ -366,6 +382,67 @@ pub(crate) fn check_backup_room(cluster: &Cluster, folder: Option<Uuid>) -> Resu
         }
     }
     Ok(())
+}
+
+/// 옮기기 미리 보기에서 할당량 있는 폴더 하나(계획 83)
+#[derive(Debug, Serialize, ToSchema)]
+pub struct QuotaLimitChange {
+    pub folder: Uuid,
+    /// `/team-a/prod`
+    pub path: String,
+    pub quota: FolderQuota,
+    /// 옮기기 전 하위 트리 사용량
+    pub before: FolderUsage,
+    /// 옮긴 뒤 하위 트리 사용량
+    pub after: FolderUsage,
+}
+
+/// 옮기기 미리 보기의 할당량(계획 83 `dry_run`): 대상 폴더 하위 트리의 전·후 사용량과, 대상과 그 조상 가운데 할당량
+/// 있는 폴더(볼 수 있는 것, 가까운 것부터)의 전·후
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MoveQuotaPreview {
+    pub folder: Uuid,
+    pub before: FolderUsage,
+    pub after: FolderUsage,
+    pub limits: Vec<QuotaLimitChange>,
+}
+
+/// 리소스(id → 새 폴더)를 옮기면 대상 폴더 `dest`와 할당량 있는 조상의 사용량이 어떻게 되는지(쓰지 않는다)
+pub(crate) fn preview_moves(
+    state: &AppState,
+    principal: &Principal,
+    dest: Uuid,
+    moved: &HashMap<Uuid, Option<Uuid>>,
+) -> Result<MoveQuotaPreview, ApiError> {
+    let tree = tree(&state.cluster)?;
+    let before = direct_usage(&state.cluster)?;
+    let after = direct_usage_moved(&state.cluster, moved)?;
+    let mut limits = Vec::new();
+    for f in ancestors(&tree, Some(dest)) {
+        let Some(quota) = tree[&f].quota.filter(|q| !q.is_empty()) else {
+            continue;
+        };
+        if !state.authz.allows(
+            principal,
+            orbivisor_types::authz::Privilege::SystemRead,
+            orbivisor_types::authz_eval::AuthzTarget::Folder(f),
+        ) {
+            continue;
+        }
+        limits.push(QuotaLimitChange {
+            folder: f,
+            path: folder_path(&state.cluster, f),
+            quota,
+            before: subtree_usage(&tree, &before, f),
+            after: subtree_usage(&tree, &after, f),
+        });
+    }
+    Ok(MoveQuotaPreview {
+        folder: dest,
+        before: subtree_usage(&tree, &before, dest),
+        after: subtree_usage(&tree, &after, dest),
+        limits,
+    })
 }
 
 /// 할당량 있는 폴더 하나의 상한과 하위 트리 사용량

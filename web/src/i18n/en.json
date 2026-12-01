@@ -303,7 +303,8 @@
       "general": "General & updates",
       "realms": "Sign-in methods (realms)",
       "tokens": "My API tokens",
-      "account": "My two-step verification"
+      "account": "My two-step verification",
+      "folders": "Folders"
     },
     "pageTabs": "{{item}} pages",
     "listView": "Show as a list",
@@ -348,7 +349,9 @@
     "changed": "The menu has changed",
     "changedDetail": "Items are grouped by task, and Administration (settings, users and permissions, audit log, subscription) always stays at the bottom of the sidebar. Search (⌘K) also finds the old names.",
     "tasksKeywords": "task history, tasks, activity",
-    "topologyKeywords": "topology, topology diagram, picture, network topology, diagram"
+    "topologyKeywords": "topology, topology diagram, picture, network topology, diagram",
+    "foldersKeywords": "folders, workspace, workspaces, VM folders, network folders, storage folders, inventory, permissions, access, quota",
+    "badgeFolders": "{{n}} folders"
   },
   "header": {
     "language": "Language",
@@ -3967,12 +3970,6 @@
   "folders": {
     "folder": "Folder",
     "root": "Top level",
-    "rootOf": {
-      "vm": "All VMs",
-      "network": "All networks",
-      "storage": "All storage pools"
-    },
-    "new": "New folder",
     "createTitle": "Create a folder",
     "createIn": "In {{path}}",
     "created": "Created folder {{path}}.",
@@ -3983,44 +3980,15 @@
     "deleteTitle": "Delete folder {{path}}?",
     "deleteDescription": "Only an empty folder can be deleted.",
     "deleted": "Deleted folder {{path}}.",
-    "details": "Folder details",
-    "notFound": "Folder not found",
-    "backToTree": "Back to folders",
-    "includeSubfolders": "Include subfolders",
-    "type": "Type",
-    "memberKind": {
-      "network": "Network",
-      "router": "Router",
-      "floating-ip": "Floating IP",
-      "load-balancer": "Load balancer"
-    },
-    "emptyFolder": "Nothing in this folder.",
-    "createVmHere": "Create a VM here",
-    "subfolders": "Subfolders",
-    "count": {
-      "vm": "VMs",
-      "network": "Networks",
-      "storage": "Storage pools"
-    },
-    "tab": {
-      "contents": "Contents",
-      "quota": "Quota",
-      "permissions": "Permissions"
-    },
     "moveTo": "Move to folder…",
     "move": "Move",
     "destination": "Destination folder",
     "moveButton": "Move to folder ({{able}} possible, {{blocked}} not possible)",
     "moveTitle_one": "Move {{count}} item to a folder",
     "moveTitle_other": "Move {{count}} items to a folder",
-    "moveCounts": "Possible: {{able}} · Not possible: {{blocked}}",
-    "willMove": "Will move",
     "moved": "Move to {{path}}: {{ok}} of {{total}} succeeded, {{failed}} failed.",
-    "draggable": "draggable",
     "reason": {
-      "already": "Already in this folder",
-      "denied": "No permission to move here",
-      "kind": "Another kind of folder"
+      "already": "Already in this folder"
     },
     "setQuota": "Set quota",
     "quotaTitle": "Quota of {{name}}",
@@ -4049,9 +4017,15 @@
     "over": "Over the limit",
     "boundBy": "Limited by {{path}}",
     "badCount": "Enter a whole number of 0 or more.",
-    "hiddenLimits": "Folders above this one that you cannot see may also have quotas. If one of them blocks a change, the error says so.",
     "networkQuotaDescription": "Limits for this folder and everything below it. Floating IPs (external addresses) are usually scarce, so a limit is recommended.",
-    "backupGib": "Backups (GiB)"
+    "backupGib": "Backups (GiB)",
+    "kind": "Type",
+    "kindName": {
+      "workspace": "Workspace (VMs, networks and storage together)",
+      "vm": "VM folder",
+      "network": "Network folder",
+      "storage": "Storage folder"
+    }
   },
   "permissions": {
     "title": "Permissions of {{name}}",
@@ -6260,11 +6234,10 @@
       "empty": "When you start, move or back up a VM, its progress and result collect here."
     },
     "folders": {
-      "intro": "Group VMs, networks and storage into folders. Permissions given on a folder with 'Apply inside' pass down to what is inside, and VM folders can have quotas that cap the resources they use. Drag and drop to move things.",
-      "empty": "This folder is empty. Drag rows here or use Move to folder to put things in.",
       "name": "The folder name (for example prod, team-a). Up to 64 characters, without '/'.",
       "folder": "The folder the new item goes in. It gets the folder permissions given with 'Apply inside' and, for VM folders, counts toward the quota.",
-      "destination": "Where to move them. Moved items follow the permissions given on the new folder with 'Apply inside' and, for VM folders, its quota."
+      "destination": "Where to move them. Moved items follow the permissions given on the new folder with 'Apply inside' and, for VM folders, its quota.",
+      "kind": "A workspace holds VMs, networks and storage pools together, so one permission covers a whole team. A single-kind folder holds only that kind."
     },
     "aboutPageOf": "About {{name}}",
     "ransomware": {

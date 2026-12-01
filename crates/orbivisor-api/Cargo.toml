@@ -13,6 +13,8 @@ storage-it = []
 # 실제 OpenLDAP(slapd)로 LDAP 영역을 확인하는 테스트. 디렉터리는 .github/scripts/ldap-setup.sh가 만들고
 # ORBIVISOR_TEST_LDAP_* 환경 변수로 알린다.
 ldap-it = []
+# 폴더 1만·VM 5만·grant 1만에서 인벤토리 조회(개수·내용·찾기)의 시간을 재는 규모 시험(계획 83). 릴리스로 돌린다.
+scale-it = []
 # 시험·데모용 가짜 vSphere(vCenter·ESXi SOAP·데이터스토어 `/folder`·호스트 티켓, 계획 72). orbivisor-api·orbivisord 시험과 실행 파일
 # `fake-vsphere`가 켠다. 배포 빌드에는 없다.
 fake-vsphere = []

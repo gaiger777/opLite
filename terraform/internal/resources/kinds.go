@@ -106,7 +106,7 @@ func grantKey(spec map[string]any) string {
 	target, _ := spec["target"].(string)
 	target = strings.TrimSpace(target)
 	if target != "/" {
-		if tree, path, ok := strings.Cut(target, ":"); ok && (tree == "vm" || tree == "network" || tree == "storage") {
+		if tree, path, ok := strings.Cut(target, ":"); ok && (tree == "vm" || tree == "network" || tree == "storage" || tree == "workspace") {
 			target = tree + ":" + strings.TrimRight(path, "/")
 		}
 	}
@@ -130,10 +130,10 @@ var Kinds = []*Kind{
 	{
 		TypeName:    "folder",
 		Manifest:    "Folder",
-		Description: "A folder in the VM, network or storage tree (permissions and quotas follow it). `folder` is the parent path.",
+		Description: "A folder in the VM, network or storage tree, or a workspace holding all three kinds (permissions and quotas follow it). `folder` is the parent path.",
 		Folder:      true,
 		Fields: []Field{
-			{Name: "kind", Type: String, Required: true, Replace: true, Description: "Tree: `vm`, `network` or `storage`."},
+			{Name: "kind", Type: String, Required: true, Replace: true, Description: "Tree: `vm`, `network`, `storage` or `workspace`. Changing it replaces the folder, which fails while the folder holds anything; to turn a folder into a workspace in place run `orbivisorctl folder convert`, then `terraform state rm` the old address and import the new key (`workspace:/path`)."},
 			{Name: "quota", Type: Dynamic, Description: "Quota for the folder and everything under it, e.g. `{ vcpus = 16, memory_mib = 65536 }`."},
 		},
 		Excluded: map[string]string{"name": "metadata.name", "parent": "metadata.folder (parent path)"},

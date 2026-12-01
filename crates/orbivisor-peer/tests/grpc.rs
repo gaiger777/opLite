@@ -325,6 +325,7 @@ impl AuditSource for FakeAudit {
             detail: None,
             outcome: None,
             task: None,
+            folders: Vec::new(),
         }])
     }
 }
@@ -1549,6 +1550,8 @@ async fn audit_logs_are_read_from_a_member() {
         user: user.map(Into::into),
         action: Some("/vms".into()),
         limit,
+        folders: None,
+        folder_paths: Vec::new(),
     };
     let peers = &nodes[0].peers;
     let entries = peers

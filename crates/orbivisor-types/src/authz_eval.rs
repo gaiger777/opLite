@@ -94,7 +94,8 @@ pub fn groups_of(snap: &AuthzSnapshot, user: Uuid) -> HashSet<Uuid> {
         .collect()
 }
 
-fn role_privileges(snap: &AuthzSnapshot, role: &RoleRef) -> PrivSet {
+/// 역할 하나의 권한(지워진 사용자 정의 역할은 빈 것)
+pub fn role_privileges(snap: &AuthzSnapshot, role: &RoleRef) -> PrivSet {
     match role {
         RoleRef::Builtin { role } => builtin_privileges(*role),
         RoleRef::Custom { id } => snap.roles.get(id).copied().unwrap_or_default(),
@@ -146,6 +147,43 @@ pub fn effective(snap: &AuthzSnapshot, user: Uuid, target: &AuthzTarget) -> Priv
         }
     }
     set.with_implied()
+}
+
+/// 유효 권한의 근거 하나(계획 83 "사용자로 확인")
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// 사용자의 전역 역할(루트에 건 암묵 grant)
+    GlobalRole(Role),
+    /// `snap.grants`의 그 번째 grant(사용자나 그 그룹의 것)
+    Grant(usize),
+}
+
+/// 사용자 `user`의 `target`에서의 근거마다 그것이 주는 권한(`system.read`를 품은 것, 빈 것은 뺀다). 모두 합치면
+/// [`effective`]와 같다: 권한 하나의 근거는 그 권한을 품은 근거들이다.
+pub fn sources(snap: &AuthzSnapshot, user: Uuid, target: &AuthzTarget) -> Vec<(Source, PrivSet)> {
+    let Some(entry) = snap.users.get(&user) else {
+        return Vec::new();
+    };
+    let chain = chain_of(snap, target);
+    let groups = groups_of(snap, user);
+    let mut out = Vec::new();
+    let global = builtin_privileges(entry.role).with_implied();
+    if !global.is_empty() {
+        out.push((Source::GlobalRole(entry.role), global));
+    }
+    for (i, g) in snap.grants.iter().enumerate() {
+        let mine = match g.principal {
+            PrincipalRef::User { id } => id == user,
+            PrincipalRef::Group { id } => groups.contains(&id),
+        };
+        if mine && reaches(&g.target, g.propagate, target, &chain) {
+            let set = role_privileges(snap, &g.role).with_implied();
+            if !set.is_empty() {
+                out.push((Source::Grant(i), set));
+            }
+        }
+    }
+    out
 }
 
 /// 범위 있는 API 토큰의 유효 권한(설계 §6.6): 주인 권한 ∩ 범위 천장. 천장은 `targets`마다 `privileges`를 건

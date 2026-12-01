@@ -2151,10 +2151,32 @@ export interface paths {
         get: operations["list_folders"];
         put?: never;
         /**
-         * 폴더를 만든다. 부모(없으면 루트)의 `inventory.folder`가 있어야 한다. 부모가 없거나 다른 트리면 404, 깊이 16을 넘으면
-         *     409 `folder_too_deep`, 형제 이름이 겹치면 409 `name_taken`.
+         * 폴더를 만든다. 부모(없으면 루트)의 `inventory.folder`가 있어야 한다. 부모가 없으면 404, 이 종류를 받지 못하는
+         *     부모(다른 트리, 종류 폴더 아래의 공간)면 400, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409
+         *     `name_taken`. 공간(`workspace`)은 모든 노드가 `folder-workspaces`를 알 때만(409 `cluster_upgrading`).
          */
         post: operations["create_folder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/folders/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 볼 수 있는 폴더(와 트리의 루트)마다 바로 든 것과 하위까지 든 것의 종류별 수. 볼 수 없는 자원은 세지 않는다(볼 수 없는
+         *     폴더의 자원은 그 트리의 루트에, 부모를 볼 수 없는 폴더는 맨 위에). 같은 주체가 같은 리비전에서 다시 물으면 앞 답을
+         *     준다(권한 색인 세대만 바뀐 것은 5초까지).
+         */
+        get: operations["folder_counts"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2176,11 +2198,34 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 폴더의 이름·부모·할당량을 바꾼다. 이름은 그 폴더의 `inventory.folder`, 부모는 그 폴더와 새 부모(없으면 루트)의
-         *     `inventory.move`, 할당량은 부모(없으면 루트)의 `inventory.quota`(팀 관리자가 자기 상한을 올리지 못하게)가 있어야
-         *     한다. 순환은 409 `folder_cycle`, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409 `name_taken`.
+         * 폴더의 이름·부모·할당량·종류를 바꾼다. 이름·종류는 그 폴더의 `inventory.folder`, 부모는 그 폴더와 새 부모(없으면
+         *     루트)의 `inventory.move`, 할당량은 부모(없으면 루트)의 `inventory.quota`(팀 관리자가 자기 상한을 올리지 못하게)가
+         *     있어야 한다. 순환은 409 `folder_cycle`, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409 `name_taken`.
+         *     종류 바꾸기는 모든 노드가 `folder-workspaces`를 알 때만(409 `cluster_upgrading`), 새 종류가 담긴 것을 다 받지
+         *     못하면 409 `folder_not_empty`.
          */
         patch: operations["patch_folder"];
+        trace?: never;
+    };
+    "/folders/{id}/contents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 폴더(`root-vm`·`root-network`·`root-storage`·`root-workspace`면 그 트리의 맨 위)의 하위 폴더와 자원(종류 섞어, 이름순
+         *     서버 페이지). 볼 수 없는 것은 빠진다. `deep`이면 하위 폴더에 든 것도(트리의 루트는 그 트리의 자원 전부, 공간 트리의
+         *     루트는 공간에 든 것). 볼 수 없는 폴더는 404.
+         */
+        get: operations["folder_contents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/folders/{id}/members": {
@@ -2195,7 +2240,9 @@ export interface paths {
         /**
          * 리소스를 이 폴더로 옮긴다(일괄, 항목마다 결과). 대상 폴더의 `inventory.move`와 항목마다 그 리소스(원본 쪽)의
          *     `inventory.move`가 있어야 한다. 폴더 id 대신 `root`면 그 트리의 루트로 옮긴다(루트의 `inventory.move`). 항목의
-         *     실패(볼 수 없으면 404, 권한 403, 다른 트리 400)는 그 항목의 `error`에 담고 응답은 200이다.
+         *     실패(볼 수 없으면 404, 권한 403, 다른 트리 400 — 공간은 모든 트리를 받는다)는 그 항목의 `error`에 담고 응답은 200이다.
+         *     `dry_run`이면(계획 83) 같은 검사만 하고 쓰지 않으며, 대상과 할당량 있는 조상의 전·후 사용량(`quota`, 대상이 폴더일
+         *     때)과 옮기면 권한을 잃는 주체(`access`)를 붙인다.
          */
         post: operations["move_members"];
         delete?: never;
@@ -2262,6 +2309,7 @@ export interface paths {
         /**
          * grant를 준다. 루트 grant는 `cluster.admin`, 폴더·객체 grant는 대상의 `permission.modify`가 있어야 하고 역할의 권한이
          *     그 대상에서 자기 유효 권한 안이어야 한다(403). 주체·역할이 없으면 400, 대상이 없거나 볼 수 없으면 404.
+         *     `dry_run`이면(계획 83) 같은 검사만 하고 쓰지 않는다: 통과하면 200과 줄 grant(리비전 0), 아니면 같은 오류.
          */
         post: operations["create_grant"];
         delete?: never;
@@ -2648,6 +2696,26 @@ export interface paths {
          *     볼륨 쓰기 권한(템플릿이면 VM 쓰기도)이 있어야 하고, 모든 노드가 `templates`를 알아야 한다(409 `cluster_upgrading`).
          */
         post: operations["download_catalog_image"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inventory/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 볼 수 있는 자원을 이름으로 찾는다(종류 섞어, 이름순). `movable_to`를 주면 줄마다 그 폴더로 옮길 수 있는지(`true` 또는
+         *     까닭 — 대상·원본의 `inventory.move`, 종류, 이미 거기)를 붙인다. 할당량·전용 CPU는 옮기기(또는 `dry_run`)가 본다.
+         */
+        get: operations["inventory_search"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3718,6 +3786,27 @@ export interface paths {
          *     `no_capacity`, `placement_rule` 등).
          */
         post: operations["apply_recommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/principals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 권한을 줄 사용자·그룹을 이름으로 찾는다(그룹이 먼저, 앞부분이 맞는 것이 먼저, 그다음 이름순). 어딘가에
+         *     `permission.modify`가 있어야 하고(없으면 403), `q`는 2자 이상이어야 한다(400). 최대 20개, 역할·구성원 목록은 주지
+         *     않는다. 찾을 때마다 감사에 남긴다.
+         */
+        get: operations["list_principals"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5870,6 +5959,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description 옮기면 항목 하나에서 권한을 잃는 주체(계획 83 이동 확인) */
+        AccessLoss: {
+            /** @description 부르는 사람이 그 grant를 볼 수 없는 그런 주체의 수 */
+            hidden: number;
+            key: string;
+            kind: string;
+            /** @description 원본 쪽 grant가 닿던 주체 가운데 대상 자리에서 권한이 빠지는 것(부르는 사람이 그 grant를 볼 수 있는 것만) */
+            loses: components["schemas"]["LostAccess"][];
+        };
         /** @description 사용자 정의 역할(`Kind::AccessRole`) */
         AccessRoleSpec: {
             description?: string;
@@ -6526,6 +6624,11 @@ export interface components {
             detail?: string | null;
             /** Format: int64 */
             duration_ms: number;
+            /**
+             * @description 이 요청이 다룬 폴더의 id(계획 83 리뷰 1 — 폴더 기록 탭 거르기): 폴더 쓰기의 그 폴더와 옛·새 부모, grant의 대상
+             *     폴더, 옮기기의 대상·원본 폴더. 경로 문자열 대신 id로 맞춰 이름을 바꿔도 옛 줄이 남고 같은 이름이 섞이지 않는다.
+             */
+            folders?: string[];
             /**
              * Format: uuid
              * @description UUID v7
@@ -7888,6 +7991,16 @@ export interface components {
          * @enum {string}
          */
         ComponentKind: "psu" | "fan" | "temperature" | "voltage" | "memory" | "disk" | "raid" | "processor" | "bmc" | "chassis" | "other";
+        ContentsResponse: {
+            /** @description 바로 아래 하위 폴더(볼 수 있는 것, 이름순). 첫 페이지(`after` 없음)에만 있다. */
+            folders: components["schemas"]["Resource_FolderSpec_FolderStatus"][];
+            /** @description 자원(이름순) */
+            items: components["schemas"]["InventoryItem"][];
+            /** @description 다음 페이지의 `after`(없으면 끝) */
+            next?: string;
+            /** Format: int64 */
+            revision: number;
+        };
         /**
          * @description 백업 작업의 복사본을 보낼 저장소(계획 68 §12.5). 복사본의 보존은 `keep`(없으면 작업의 `keep`)으로 대상 저장소
          *     안에서 따로 고른다.
@@ -8198,7 +8311,7 @@ export interface components {
              * @description 부모 폴더 id. 없으면 그 트리의 루트 바로 아래다.
              */
             parent?: string;
-            /** @description 하위 트리 할당량(VM 폴더만). 부모(없으면 루트)의 `inventory.quota`가 있어야 한다. */
+            /** @description 하위 트리 할당량(VM·네트워크 폴더와 공간). 부모(없으면 루트)의 `inventory.quota`가 있어야 한다. */
             quota?: components["schemas"]["FolderQuota"];
         };
         CreateGrantRequest: {
@@ -9237,9 +9350,15 @@ export interface components {
             grants: components["schemas"]["Resource"][];
             name: string;
             object: string;
+            /** @description `grants`의 주체 이름(계획 83 리뷰 1 — 이름만, 사용자 목록을 읽지 못하는 위임자의 화면에) */
+            principals: components["schemas"]["PrincipalName"][];
             privileges: string[];
             /** @description 전역 역할(루트에 건 암묵 grant) */
             role: components["schemas"]["Role"];
+            /** @description 권한마다 그것을 주는 근거(`grants`의 grant id나 전역 역할, 계획 83). `privileges`에 있는 권한만 있다. */
+            sources: {
+                [key: string]: components["schemas"]["PrivilegeSource"][];
+            };
             /** Format: uuid */
             user: string;
         };
@@ -9680,12 +9799,39 @@ export interface components {
             /** Format: int64 */
             used: number;
         };
+        /** @description 폴더 하나(또는 트리의 루트)의 개수 */
+        FolderCounts: {
+            /** @description 바로 든 것 */
+            direct: components["schemas"]["InventoryCounts"];
+            /** @description 하위 폴더까지 든 것 */
+            subtree: components["schemas"]["InventoryCounts"];
+        };
+        FolderCountsResponse: {
+            /**
+             * @description 폴더 id 또는 `root-vm`·`root-network`·`root-storage`·`root-workspace` → 개수. 볼 수 있는 폴더와 루트 가운데
+             *     하나라도 0이 아닌 것만 있다(없으면 모두 0).
+             */
+            items: {
+                [key: string]: components["schemas"]["FolderCounts"];
+            };
+            /**
+             * Format: int64
+             * @description 센 인벤토리 표의 리비전
+             */
+            revision: number;
+        };
         /**
          * @description 폴더 트리의 종류
          * @enum {string}
          */
-        FolderKind: "vm" | "network" | "storage";
+        FolderKind: "vm" | "network" | "storage" | "workspace";
         FolderPatch: {
+            /**
+             * @description 종류 바꾸기(계획 83, 그 폴더의 `inventory.folder`): 종류 폴더 → `workspace`(부모가 루트·공간일 때, 담긴 것·grant·
+             *     할당량은 그대로)나 공간 → 종류 폴더(담긴 리소스와 자식 폴더를 그 종류가 다 받을 때만 — 아니면 409
+             *     `folder_not_empty`). 한쪽은 공간이어야 한다.
+             */
+            kind?: components["schemas"]["FolderKind"];
             /** @description 새 이름(그 폴더의 `inventory.folder`) */
             name?: string;
             /**
@@ -9750,7 +9896,8 @@ export interface components {
             name: string;
             /**
              * Format: uuid
-             * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류여야 한다.
+             * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류나 공간이어야 한다(공간의 부모는 공간만,
+             *     [`FolderKind::accepts`]).
              */
             parent?: string;
             /** @description 하위 트리 할당량. VM 폴더(VM 차원)와 네트워크 폴더(`routers`·`floating_ips`, 계획 66)에만 둔다. 없으면 상한이 없다. */
@@ -11097,6 +11244,79 @@ export interface components {
             networks: components["schemas"]["InvNetwork"][];
             vms: components["schemas"]["InvVm"][];
         };
+        /** @description 종류별 개수(0은 빠진다) */
+        InventoryCounts: {
+            /** Format: int64 */
+            floating_ip?: number;
+            /**
+             * Format: int64
+             * @description 하위 폴더(`direct`는 자식, `subtree`는 자손 전부)
+             */
+            folder?: number;
+            /** Format: int64 */
+            load_balancer?: number;
+            /** Format: int64 */
+            network?: number;
+            /** Format: int64 */
+            router?: number;
+            /** Format: int64 */
+            storage_pool?: number;
+            /** Format: int64 */
+            template?: number;
+            /**
+             * Format: int64
+             * @description 템플릿 아닌 VM
+             */
+            vm?: number;
+        };
+        /** @description 자원 한 줄 */
+        InventoryItem: {
+            /**
+             * Format: uuid
+             * @description 든 폴더(없으면 루트)
+             */
+            folder?: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `vm`(템플릿 포함 — `summary.template`), `network`, `router`, `floating-ip`, `load-balancer`, `storage-pool` */
+            kind: string;
+            name: string;
+            summary: components["schemas"]["InventorySummary"];
+        };
+        /** @description 표에 쓰는 몇 칸(종류마다 다름, 없는 칸은 빠진다) */
+        InventorySummary: {
+            /** @description 유동 IP 주소, 부하 분산기 VIP */
+            address?: string;
+            /**
+             * Format: int64
+             * @description 풀 전체 바이트
+             */
+            capacity_bytes?: number;
+            /** @description 네트워크의 첫 서브넷 */
+            cidr?: string;
+            /** Format: int32 */
+            memory_mib?: number;
+            /** @description 라우터의 바깥 네트워크, 유동 IP·부하 분산기의 네트워크 */
+            network?: string;
+            /**
+             * Format: uuid
+             * @description VM이 도는 노드(없으면 정한 노드)
+             */
+            node?: string;
+            /** @description VM 상태 */
+            phase?: components["schemas"]["VmPhase"];
+            /** @description 템플릿 VM */
+            template?: boolean;
+            /** @description 네트워크 종류(`bridge`·`vlan`·`vxlan`·`sdn`·`provider`)나 풀 백엔드(`dir`·`nfs`·…) */
+            type?: string;
+            /**
+             * Format: int64
+             * @description 풀 사용 바이트(전체 − 남은 것)
+             */
+            used_bytes?: number;
+            /** Format: int32 */
+            vcpus?: number;
+        };
         /** @description NIC(또는 라우터 외부·유동 IP) 하나의 주소 */
         IpAllocation: {
             ips: string[];
@@ -12278,7 +12498,8 @@ export interface components {
                     name: string;
                     /**
                      * Format: uuid
-                     * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류여야 한다.
+                     * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류나 공간이어야 한다(공간의 부모는 공간만,
+                     *     [`FolderKind::accepts`]).
                      */
                     parent?: string;
                     /** @description 하위 트리 할당량. VM 폴더(VM 차원)와 네트워크 폴더(`routers`·`floating_ips`, 계획 66)에만 둔다. 없으면 상한이 없다. */
@@ -13781,6 +14002,19 @@ export interface components {
             /** @description 둘째 단계가 남았다(`POST /auth/login/second-factor`, 강제 등록이면 `/auth/2fa/…`). 없으면 로그인이 끝났다. */
             second_factor?: components["schemas"]["SecondFactorPrompt"];
         };
+        /** @description 옮기면 권한이 빠지는 주체 하나(리뷰 1 S-M4) */
+        LostAccess: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description 원본 자리에 있고 대상 자리에 없는 권한(사용자는 유효 권한, 그룹은 그 그룹 grant의 권한) 가운데 부르는 사람이
+             *     볼 수 있는 원본 쪽 grant가 주는 것만(볼 수 없는 grant의 권한은 드러내지 않는다)
+             */
+            lost_privileges: string[];
+            name: string;
+            /** @description `user`·`group` */
+            type: string;
+        };
         /** @description `52:54:00:12:34:56` 형식의 MAC 주소. */
         MacAddr: string;
         /** @enum {string} */
@@ -14296,11 +14530,28 @@ export interface components {
             /** @default  */
             name: string;
         };
+        /** @description 옮길 수 있으면 `true`, 아니면 까닭 */
+        Movable: boolean | components["schemas"]["NotMovable"];
         MoveMembersRequest: {
             items: components["schemas"]["MemberRef"][];
         };
         MoveMembersResponse: {
+            /** @description `dry_run`일 때(계획 83): 옮기면 그 항목에 더는 닿지 않는 grant의 주체(옮길 수 있는 항목 가운데 잃는 것이 있는 것만) */
+            access?: components["schemas"]["AccessLoss"][];
             items: components["schemas"]["MoveResult"][];
+            /** @description `dry_run`이고 대상이 폴더일 때(계획 83): 대상과 할당량 있는 조상의 전·후 사용량 */
+            quota?: components["schemas"]["MoveQuotaPreview"];
+        };
+        /**
+         * @description 옮기기 미리 보기의 할당량(계획 83 `dry_run`): 대상 폴더 하위 트리의 전·후 사용량과, 대상과 그 조상 가운데 할당량
+         *     있는 폴더(볼 수 있는 것, 가까운 것부터)의 전·후
+         */
+        MoveQuotaPreview: {
+            after: components["schemas"]["FolderUsage"];
+            before: components["schemas"]["FolderUsage"];
+            /** Format: uuid */
+            folder: string;
+            limits: components["schemas"]["QuotaLimitChange"][];
         };
         /**
          * @description 옮기는 이유
@@ -15281,6 +15532,15 @@ export interface components {
             /** @description vCPU를 고정할 수 있다(토폴로지가 있는 Linux 노드) */
             pinning: boolean;
         };
+        /** @description 옮길 수 없는 까닭 */
+        NotMovable: {
+            /**
+             * @description `already_here`(이미 그 폴더), `wrong_kind`(그 폴더가 이 종류를 받지 않음), `forbidden`(원본이나 대상의
+             *     `inventory.move`가 없음)
+             */
+            code: string;
+            message: string;
+        };
         /** @description `GET /alerts/history`의 응답 */
         NotificationHistoryResponse: {
             /** @description 새 것부터 */
@@ -16189,6 +16449,28 @@ export interface components {
             };
             model: string;
         };
+        PrincipalList: {
+            items: components["schemas"]["PrincipalMatch"][];
+        };
+        /** @description 찾은 주체 하나(grant의 `principal`에 쓴다) */
+        PrincipalMatch: {
+            /** @description 그룹에 연결된 외부 그룹이 있다(그 영역 사용자도 이 그룹이다). */
+            external?: boolean;
+            /** Format: uuid */
+            id: string;
+            /** @description 그룹의 구성원 수(로컬 구성원) */
+            members?: number;
+            name: string;
+            type: components["schemas"]["PrincipalType"];
+        };
+        /** @description 주체 하나(사용자·그룹) */
+        PrincipalName: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description `user`·`group` */
+            type: string;
+        };
         /** @description grant를 받는 주체 */
         PrincipalRef: {
             /** Format: uuid */
@@ -16200,6 +16482,22 @@ export interface components {
             id: string;
             /** @enum {string} */
             type: "group";
+        };
+        /**
+         * @description 주체 종류
+         * @enum {string}
+         */
+        PrincipalType: "user" | "group";
+        /** @description 권한 하나의 근거(계획 83) */
+        PrivilegeSource: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "grant";
+        } | {
+            role: components["schemas"]["Role"];
+            /** @enum {string} */
+            type: "global_role";
         };
         /** @description 단계의 문제(오류면 막힘) */
         Problem: {
@@ -16265,6 +16563,18 @@ export interface components {
             path: string;
             quota: components["schemas"]["FolderQuota"];
             usage: components["schemas"]["FolderUsage"];
+        };
+        /** @description 옮기기 미리 보기에서 할당량 있는 폴더 하나(계획 83) */
+        QuotaLimitChange: {
+            /** @description 옮긴 뒤 하위 트리 사용량 */
+            after: components["schemas"]["FolderUsage"];
+            /** @description 옮기기 전 하위 트리 사용량 */
+            before: components["schemas"]["FolderUsage"];
+            /** Format: uuid */
+            folder: string;
+            /** @description `/team-a/prod` */
+            path: string;
+            quota: components["schemas"]["FolderQuota"];
         };
         /**
          * @description ovsdb 클러스터에서 이 서버의 역할(`cluster/status`)
@@ -17716,7 +18026,8 @@ export interface components {
                 name: string;
                 /**
                  * Format: uuid
-                 * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류여야 한다.
+                 * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류나 공간이어야 한다(공간의 부모는 공간만,
+                 *     [`FolderKind::accepts`]).
                  */
                 parent?: string;
                 /** @description 하위 트리 할당량. VM 폴더(VM 차원)와 네트워크 폴더(`routers`·`floating_ips`, 계획 66)에만 둔다. 없으면 상한이 없다. */
@@ -19583,6 +19894,17 @@ export interface components {
             sync?: components["schemas"]["SdnSync"];
             /** @description 끝나지 않은 SDN Task */
             tasks: string[];
+        };
+        SearchItem: components["schemas"]["InventoryItem"] & {
+            /** @description 보이는 폴더 경로(`/team-a/prod`, 루트는 `/`) */
+            folder_path: string;
+            /** @description `movable_to`를 줬을 때만 */
+            movable?: components["schemas"]["Movable"];
+        };
+        SearchResponse: {
+            items: components["schemas"]["SearchItem"][];
+            /** Format: int64 */
+            revision: number;
         };
         /**
          * @description 둘째 단계 방법
@@ -23423,6 +23745,8 @@ export interface components {
             /** @description 이 대상에 직접 건 것과 조상에 propagate로 건 것 */
             grants: components["schemas"]["Resource"][];
             object: string;
+            /** @description `grants`의 주체 이름(계획 83 리뷰 1 — 이름만) */
+            principals: components["schemas"]["PrincipalName"][];
             /** @description 전역 역할(`none`이 아닌)이 있는 사용자 — 루트에 건 암묵 grant다. 루트 `cluster.admin`이 아니면 비어 있다. */
             users: components["schemas"]["RoleHolder"][];
         };
@@ -24503,6 +24827,14 @@ export interface operations {
                 action?: string;
                 /** @description 최대 개수(1~5000, 기본 200) */
                 limit?: number;
+                /**
+                 * @description 이 폴더에 관한 줄만(계획 83 기록 탭): 줄이 남긴 폴더 id(폴더 쓰기의 그 폴더와 옛·새 부모, grant의 대상 폴더,
+                 *     옮기기의 대상·원본 폴더)나 경로·대상이 그 폴더 id인 줄. 폴더 id를 남기지 않은 옛 줄은 설명(`detail`)에 그 폴더의
+                 *     지금 경로가 든 줄도
+                 */
+                folder?: string;
+                /** @description `folder`의 하위 폴더에 관한 줄도(기본 거짓) */
+                deep?: boolean;
             };
             header?: never;
             path?: never;
@@ -27792,8 +28124,8 @@ export interface operations {
     list_folders: {
         parameters: {
             query?: {
-                /** @description 이 트리의 폴더만(`vm`, `network`, `storage`) */
-                kind?: "vm" | "network" | "storage";
+                /** @description 이 종류의 폴더만(`vm`, `network`, `storage`, `workspace`) */
+                kind?: "vm" | "network" | "storage" | "workspace";
             };
             header?: never;
             path?: never;
@@ -27838,6 +28170,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_FolderSpec_FolderStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    folder_counts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderCountsResponse"];
                 };
             };
             "4XX": {
@@ -27947,9 +28306,55 @@ export interface operations {
             };
         };
     };
+    folder_contents: {
+        parameters: {
+            query?: {
+                /** @description 이 종류만(쉼표로): `vm`, `template`, `network`, `router`, `floating-ip`, `load-balancer`, `storage-pool` */
+                kinds?: string;
+                /** @description 하위 폴더에 든 것도(기본 거짓) */
+                deep?: boolean;
+                /** @description 이름에 이 글자가 든 것만(대소문자 무시) */
+                q?: string;
+                /** @description 정렬(`name`만 — 이름, 같으면 id) */
+                sort?: string;
+                /** @description 한 페이지 줄 수(1~500, 기본 100) */
+                limit?: number;
+                /** @description 앞 페이지의 `next` */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description folder id, or root-vm, root-network, root-storage, root-workspace */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentsResponse"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     move_members: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 참이면 리소스를 만들지 않고 계획만 돌려준다(200). */
+                dry_run?: boolean;
+            };
             header?: never;
             path: {
                 /** @description folder id, or root */
@@ -28077,7 +28482,10 @@ export interface operations {
     };
     create_grant: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 참이면 리소스를 만들지 않고 계획만 돌려준다(200). */
+                dry_run?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -28088,6 +28496,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Allowed, nothing written (dry_run) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_GrantSpec_GrantStatus"];
+                };
+            };
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -29072,6 +29489,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    inventory_search: {
+        parameters: {
+            query?: {
+                /** @description 이름에 이 글자가 든 것(대소문자 무시). 없으면 이름순 앞에서부터 */
+                q?: string;
+                /** @description 이 종류만(쉼표로, `contents`와 같다) */
+                kinds?: string;
+                /** @description 이 폴더(`root`면 그 자원 트리의 맨 위)로 옮길 수 있는지 줄마다 판정한다. */
+                movable_to?: string;
+                /** @description `root`면 그 트리의 맨 위(보는 사람에게 — 볼 수 없는 폴더에 든 것 포함)에 있는 것만(리뷰 1 — 화면의 "루트만") */
+                folder?: string;
+                /** @description 최대 줄 수(1~200, 기본 50) */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResponse"];
                 };
             };
             "4XX": {
@@ -31017,6 +31472,8 @@ export interface operations {
                 user?: string;
                 /** @description 대상: `root`, `folder/<id>`, `vm/<key>`, `network/<key>`, `storage-pool/<key>`(key는 이름이나 id) */
                 object: string;
+                /** @description 폴더·루트 대상에서 `self`(그 자체, 기본 — 지금 응답 그대로)나 `contents`(그 안의 자원). 객체 대상에는 쓰지 않는다. */
+                scope?: "self" | "contents";
             };
             header?: never;
             path?: never;
@@ -31350,6 +31807,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_principals: {
+        parameters: {
+            query?: {
+                /** @description 이름에 든 글자(2자 이상, 대소문자 무시 — 앞부분이 맞는 것이 먼저) */
+                q?: string;
+                /** @description 최대 수(1~20, 기본 20) */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrincipalList"];
                 };
             };
             "4XX": {

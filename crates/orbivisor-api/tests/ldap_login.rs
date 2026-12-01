@@ -414,6 +414,8 @@ async fn realm_logins_are_audited_with_the_realm() {
                 user: None,
                 action: None,
                 limit: 1000,
+                folders: None,
+                folder_paths: Vec::new(),
             })
             .await
             .unwrap();

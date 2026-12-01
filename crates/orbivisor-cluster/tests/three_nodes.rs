@@ -635,6 +635,112 @@ async fn concurrent_creates_on_two_nodes_keep_the_folder_quota() {
         .unwrap();
 }
 
+/// 공간 할당량(계획 83): 두 팔로워가 같은 공간에 VM(공간 아래 VM 폴더)과 라우터(공간에 바로)를 동시에 만들어도 VM 수·
+/// 라우터 수가 각자 상한을 넘지 않는다(조상 걷기는 폴더 종류를 보지 않는다).
+#[tokio::test]
+async fn concurrent_creates_on_two_nodes_keep_the_workspace_quota() {
+    use orbivisor_types::folder::{Folder, FolderKind, FolderQuota, FolderSpec};
+    use orbivisor_types::resource::Resource;
+    use orbivisor_types::router::{Router, RouterSpec};
+    use orbivisor_types::vm::{Vm, VmSpec};
+
+    const VMS: u64 = 6;
+    const ROUTERS: u64 = 3;
+    const TRIES: usize = 12;
+    let tc = TestCluster::start_forwarding(3).await;
+    let leader = tc.leader().await;
+    let followers: Vec<NodeId> = tc
+        .nodes
+        .keys()
+        .copied()
+        .filter(|id| *id != leader)
+        .collect();
+    let mut team: Folder = Resource::new(
+        "",
+        FolderSpec {
+            name: "team-a".into(),
+            kind: FolderKind::Workspace,
+            parent: None,
+            quota: Some(FolderQuota {
+                vms: Some(VMS),
+                routers: Some(ROUTERS),
+                ..FolderQuota::default()
+            }),
+        },
+    );
+    team.name = team.id.to_string();
+    tc.get(leader).create(&team).await.unwrap();
+    let mut legacy: Folder = Resource::new(
+        "",
+        FolderSpec {
+            name: "legacy".into(),
+            kind: FolderKind::Vm,
+            parent: Some(team.id),
+            quota: None,
+        },
+    );
+    legacy.name = legacy.id.to_string();
+    tc.get(leader).create(&legacy).await.unwrap();
+    let vm = |name: String| -> Vm {
+        let spec = serde_json::json!({
+            "cpu": {"sockets": 1, "cores": 1}, "memory_mib": 256, "machine": "virt",
+            "folder": legacy.id,
+        });
+        Resource::new(name, serde_json::from_value(spec).unwrap())
+    };
+    let router = |name: String| -> Router {
+        Resource::new(
+            name,
+            RouterSpec {
+                folder: Some(team.id),
+                ..serde_json::from_value(serde_json::json!({})).unwrap()
+            },
+        )
+    };
+    let tries: Vec<(NodeId, usize)> = followers
+        .iter()
+        .flat_map(|f| (0..TRIES).map(move |i| (*f, i)))
+        .collect();
+    let (vm_results, router_results) = futures_util::future::join(
+        futures_util::future::join_all(tries.iter().map(|(f, i)| {
+            let c = tc.get(*f);
+            let vm = vm(format!("vm-{f}-{i}"));
+            async move { c.create(&vm).await }
+        })),
+        futures_util::future::join_all(tries.iter().map(|(f, i)| {
+            let c = tc.get(*f);
+            let r = router(format!("r-{f}-{i}"));
+            async move { c.create(&r).await }
+        })),
+    )
+    .await;
+    let ok = |rs: &[Result<u64, ClusterError>]| rs.iter().filter(|r| r.is_ok()).count() as u64;
+    assert_eq!(ok(&vm_results), VMS, "{vm_results:?}");
+    assert_eq!(ok(&router_results), ROUTERS, "{router_results:?}");
+    assert!(
+        vm_results.iter().chain(&router_results).all(|r| matches!(
+            r,
+            Ok(_) | Err(ClusterError::Rejected(Rejection::QuotaExceeded { .. }))
+        )),
+        "{vm_results:?} {router_results:?}"
+    );
+    let last = vm_results
+        .iter()
+        .chain(&router_results)
+        .filter_map(|r| r.as_ref().ok())
+        .max()
+        .copied()
+        .unwrap();
+    for id in tc.nodes.keys().copied().collect::<Vec<_>>() {
+        tc.wait_applied(id, last).await;
+        assert_eq!(tc.get(id).list::<VmSpec>().unwrap().1.len() as u64, VMS);
+        assert_eq!(
+            tc.get(id).list::<RouterSpec>().unwrap().1.len() as u64,
+            ROUTERS
+        );
+    }
+}
+
 /// 전용 CPU·hugepages는 Raft 안에서 센다(계획 64 설계 §9·§14): 두 팔로워(다른 API 노드)가 같은 노드에 전용 VM을 동시에
 /// 만들고 켜도 그 노드의 전용 CPU 수를 넘지 않고, 진 쪽은 `HostResourcesExceeded`다.
 #[tokio::test]

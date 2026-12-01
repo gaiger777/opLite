@@ -28,7 +28,8 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    ALERT_SAFETY, CAPACITY_FORECAST, FEATURES, HARDWARE_HEALTH, OVN_CA, RULE_BUILDER,
+    ALERT_SAFETY, CAPACITY_FORECAST, FEATURES, FOLDER_WORKSPACES, HARDWARE_HEALTH, OVN_CA,
+    RULE_BUILDER,
 };
 use serde_json::Value;
 
@@ -38,6 +39,7 @@ const MIXED_CHECKED: &[&str] = &[
     ALERT_SAFETY,
     OVN_CA,
     CAPACITY_FORECAST,
+    FOLDER_WORKSPACES,
     RULE_BUILDER,
     HARDWARE_HEALTH,
 ];
@@ -323,7 +325,8 @@ async fn rolling_upgrade_from_the_previous_build() {
     );
     let alert_safety_is_new = new.contains(&ALERT_SAFETY);
     let ovn_ca_is_new = new.contains(&OVN_CA);
-    let capacity_is_new = new.contains(&CAPACITY_FORECAST);
+    let forecast_is_new = new.contains(&CAPACITY_FORECAST);
+    let workspaces_is_new = new.contains(&FOLDER_WORKSPACES);
     let rule_builder_is_new = new.contains(&RULE_BUILDER);
     let hardware_is_new = new.contains(&HARDWARE_HEALTH);
     let kept = snapshot(&nodes[0]).await;
@@ -388,7 +391,7 @@ async fn rolling_upgrade_from_the_previous_build() {
             tokio::time::sleep(Duration::from_secs(7)).await;
             assert!(default_rules(&nodes[i]).await.is_empty(), "{step}");
         }
-        if i + 1 < nodes.len() && capacity_is_new {
+        if i + 1 < nodes.len() && forecast_is_new {
             // 섞인 판: 용량 조건(계획 81)은 옛 노드가 풀지 못하므로 새 노드도 409 `cluster_upgrading`으로 거절한다.
             let err = nodes[i]
                 .ctl(&[
@@ -440,6 +443,25 @@ async fn rolling_upgrade_from_the_previous_build() {
             tokio::time::sleep(Duration::from_secs(11)).await;
             let view = nodes[i].ctl_json(&["cluster", "status"]).await;
             assert!(view.get("ovn_ca_fingerprint").is_none(), "{step}: {view}");
+        }
+        if i + 1 < nodes.len() && forecast_is_new {
+            // 섞인 판: 옛 노드가 할당 기록을 남기지 않으므로 새 노드도 용량 예측을 409 `cluster_upgrading`으로 거절한다(계획 81).
+            let err = nodes[i].ctl(&["forecast"]).await.unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && workspaces_is_new {
+            // 섞인 판: 옛 노드는 폴더 종류 `workspace`를 풀지 못하므로 새 노드가 공간 만들기를 거절한다(계획 83).
+            let err = nodes[i]
+                .ctl(&["folder", "create", "/ws-mixed", "--kind", "workspace"])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
         }
     }
 
@@ -529,6 +551,12 @@ async fn rolling_upgrade_from_the_previous_build() {
     assert_eq!(b2["status"]["lock"]["source"], "policy", "{b2}");
     let err = nodes[0].ctl(&["backup", "delete", "b2"]).await.unwrap_err();
     assert!(err.to_string().ends_with("(backup_locked)"), "{err}");
+    // 용량 예측(계획 81)과 공간(계획 83)이 된다.
+    nodes[1].ctl(&["forecast"]).await.unwrap();
+    nodes[2]
+        .ctl(&["folder", "create", "/ws", "--kind", "workspace"])
+        .await
+        .unwrap();
     check_reads_and_writes(&nodes, "new", &kept, &token).await;
 
     downgrade(&mut nodes, &old, &token).await;

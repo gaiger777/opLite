@@ -634,18 +634,24 @@ pub(crate) fn gone_updatable(
     }
 }
 
-/// 트리 이름(`vm`·`network`·`storage`)
+/// 트리 이름(`vm`·`network`·`storage`·`workspace`)
 pub(crate) fn tree_name(tree: FolderKind) -> &'static str {
-    match tree {
-        FolderKind::Vm => "vm",
-        FolderKind::Network => "network",
-        FolderKind::Storage => "storage",
-    }
+    tree.as_str()
 }
 
 /// 폴더 문서의 열쇠(`vm:/prod/web`)
 pub(crate) fn folder_key(tree: FolderKind, path: &str) -> String {
     format!("{}:{path}", tree_name(tree))
+}
+
+/// 트리 `tree`의 문서가 `metadata.folder: path`로 가리킬 수 있는 폴더 문서 열쇠: 그 트리의 폴더, 아니면 같은 경로의
+/// 공간(계획 83 — 공간에 든 VM은 `/team-a`가 `workspace:/team-a`다). 앞이 먼저다.
+pub(crate) fn folder_keys(tree: FolderKind, path: &str) -> Vec<String> {
+    let mut out = vec![folder_key(tree, path)];
+    if tree != FolderKind::Workspace {
+        out.push(folder_key(FolderKind::Workspace, path));
+    }
+    out
 }
 
 /// 경로에 이름 하나를 잇는다(`/` + `web` → `/web`).
@@ -769,11 +775,50 @@ impl World {
         at
     }
 
+    /// 트리 `tree`에서 `parent` 아래 이름 `name`인 폴더. 종류 트리의 경로는 공간을 지날 수 있다(계획 83 — 공간 아래
+    /// VM 폴더 `vm:/team-a/legacy`, 공간에 든 VM의 `metadata.folder: /team-a`). 같은 자리에서 같은 이름의 종류 폴더와
+    /// 공간이 둘 다 있으면 모호해 None이다(리뷰 1 S-M5 — 이제 API가 막지만 그 전에 생긴 것, [`World::ambiguous`]).
     fn child(&self, tree: FolderKind, parent: Option<Uuid>, name: &str) -> Option<Uuid> {
-        self.folders
-            .iter()
-            .find(|(_, (n, p, k))| *k == tree && *p == parent && n.eq_ignore_ascii_case(name))
-            .map(|(id, _)| *id)
+        let found = |want: FolderKind| {
+            self.folders
+                .iter()
+                .find(|(_, (n, p, k))| *k == want && *p == parent && n.eq_ignore_ascii_case(name))
+                .map(|(id, _)| *id)
+        };
+        if tree == FolderKind::Workspace {
+            return found(tree);
+        }
+        match (found(tree), found(FolderKind::Workspace)) {
+            (Some(_), Some(_)) => None,
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// 트리 `tree`의 경로 `path`가 같은 이름의 종류 폴더와 공간 사이에서 모호하면 그 경로 조각까지(`/team-a`)
+    pub(crate) fn ambiguous(&self, tree: FolderKind, path: &str) -> Option<String> {
+        if tree == FolderKind::Workspace {
+            return None;
+        }
+        let parts = folder_path(path).ok()?;
+        let mut at: Option<Uuid> = None;
+        let mut walked = String::from("/");
+        for part in parts {
+            walked = join_path(&walked, part);
+            let count = self
+                .folders
+                .values()
+                .filter(|(n, p, k)| {
+                    (*k == tree || *k == FolderKind::Workspace)
+                        && *p == at
+                        && n.eq_ignore_ascii_case(part)
+                })
+                .count();
+            if count > 1 {
+                return Some(walked);
+            }
+            at = Some(self.child(tree, at, part)?);
+        }
+        None
     }
 
     pub(crate) fn node_id(&self, name: &str) -> Option<Uuid> {

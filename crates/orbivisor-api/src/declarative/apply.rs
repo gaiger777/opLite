@@ -306,6 +306,12 @@ fn folder_now(world: &World, step: &Step) -> Result<Option<Uuid>, ApiError> {
                 .map_err(|e| ApiError::bad_request(e.to_string()))?
                 .is_empty() =>
         {
+            if let Some(at) = world.ambiguous(tree, path) {
+                return Err(ApiError::conflict(
+                    "ambiguous_folder",
+                    format!("folder path {at:?} names both a folder and a workspace; rename one"),
+                ));
+            }
             world
                 .folder_id(tree, path)
                 .map(Some)

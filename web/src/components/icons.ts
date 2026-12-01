@@ -22,6 +22,7 @@ import {
   Download,
   Ellipsis,
   Eye,
+  FolderTree,
   History,
   Keyboard,
   Languages,
@@ -67,6 +68,7 @@ export const GROUP_ICONS: Record<GroupId, LucideIcon> = {
 /** 사이드바 항목 아이콘(계획 80 — 항목마다 하나, 16px 단색). 키는 `nav.ts`의 항목 id다. */
 export const ITEM_ICONS: Record<string, LucideIcon> = {
   dashboard: House,
+  folders: FolderTree,
   alerts: Bell,
   tasks: ListChecks,
   vms: Monitor,

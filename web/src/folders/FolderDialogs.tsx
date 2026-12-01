@@ -8,27 +8,36 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
 /** 폴더 이름 규칙(서버 `validate_folder_name`): 1~64자, `/` 없음, 앞뒤 공백 없음 */
 export function validFolderName(name: string): boolean {
   return name.length > 0 && [...name].length <= 64 && !name.includes("/") && name.trim() === name;
 }
 
-/** 새 폴더(부모가 없으면 그 트리의 루트 바로 아래). 만든 폴더를 돌려준다. */
+/**
+ * 새 폴더(부모가 없으면 그 트리의 루트 바로 아래). 만든 폴더를 돌려준다. `kinds`가 둘 이상이면 종류를 고른다(공간 아래에는
+ * 공간이나 종류 폴더 — 계획 83).
+ */
 export function CreateFolderDialog({
-  kind,
+  kind: initial,
+  kinds,
   parent,
   parentPath,
+  title,
   onClose,
   onCreated,
 }: {
   kind: FolderKind;
+  kinds?: readonly FolderKind[];
   parent: string | null;
   parentPath: string;
+  title?: string;
   onClose(): void;
   onCreated?(folder: Folder): void;
 }) {
   const { t } = useTranslation();
+  const [kind, setKind] = useState(initial);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | undefined>();
 
@@ -46,12 +55,31 @@ export function CreateFolderDialog({
 
   return (
     <FormDialog
-      title={t("folders.createTitle")}
+      title={title ?? t("folders.createTitle")}
       description={t("folders.createIn", { path: parentPath })}
       submitLabel={t("common.create")}
       onClose={onClose}
       onSubmit={submit}
     >
+      {kinds && kinds.length > 1 && (
+        <Field id="folder-kind" label={t("folders.kind")} help={t("help.folders.kind")}>
+          {(a11y) => (
+            <NativeSelect
+              id="folder-kind"
+              className="w-full"
+              value={kind}
+              onChange={(e) => setKind(e.target.value as FolderKind)}
+              {...a11y}
+            >
+              {kinds.map((k) => (
+                <NativeSelectOption key={k} value={k}>
+                  {t(`folders.kindName.${k}`)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          )}
+        </Field>
+      )}
       <Field id="folder-name" label={t("common.name")} error={error} help={t("help.folders.name")}>
         {(a11y) => (
           <Input
@@ -242,7 +270,7 @@ export function NetworkQuotaDialog({ folder, onClose }: { folder: Folder; onClos
 
 /**
  * 할당량: vCPU·메모리(GiB)·디스크(GiB)·VM 수·전용 vCPU(계획 64)·백업(GiB, 계획 68 — 저장소 백업은 처음 쓴 바이트). 빈 칸은
- * 상한이 없다. 모두 비우면 할당량을 지운다.
+ * 상한이 없다. 모두 비우면 할당량을 지운다. 공간(계획 83)은 네트워크 차원도 이 한 창에서 정한다.
  */
 export function QuotaDialog({ folder, onClose }: { folder: Folder; onClose(): void }) {
   const { t } = useTranslation();
@@ -255,6 +283,14 @@ export function QuotaDialog({ folder, onClose }: { folder: Folder; onClose(): vo
     dedicated: q.dedicated_vcpus?.toString() ?? "",
     backups: q.backup_bytes !== undefined ? String(q.backup_bytes / GIB) : "",
   });
+  const workspace = folder.spec.kind === "workspace";
+  const [net, setNet] = useState(
+    () =>
+      Object.fromEntries(NETWORK_DIMS.map((d) => [d, q[d]?.toString() ?? ""])) as Record<
+        (typeof NETWORK_DIMS)[number],
+        string
+      >,
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   async function submit() {
@@ -265,8 +301,16 @@ export function QuotaDialog({ folder, onClose }: { folder: Folder; onClose(): vo
       vms: parseLimit(values.vms, 1),
       dedicated_vcpus: parseLimit(values.dedicated, 1),
       backup_bytes: parseLimit(values.backups, GIB),
-    };
+      ...(workspace ? Object.fromEntries(NETWORK_DIMS.map((d) => [d, parseLimit(net[d], 1)])) : {}),
+    } as Record<string, number | null | undefined>;
     const found: Record<string, string> = {};
+    if (workspace) {
+      for (const d of NETWORK_DIMS) {
+        if (parsed[d] === undefined) {
+          found[d] = "folders.badCount";
+        }
+      }
+    }
     for (const [key, field] of [
       ["vcpus", "vcpus"],
       ["memory_mib", "memory"],
@@ -327,6 +371,27 @@ export function QuotaDialog({ folder, onClose }: { folder: Folder; onClose(): vo
       {field("vms", t("folders.dim.vms"))}
       {field("dedicated", t("folders.dim.dedicated_vcpus"))}
       {field("backups", t("folders.backupGib"))}
+      {workspace &&
+        NETWORK_DIMS.map((id) => (
+          <Field
+            key={id}
+            id={`quota-${id}`}
+            label={t(`folders.dim.${id}`)}
+            error={errors[id]}
+            help={t("folders.noLimitHint")}
+          >
+            {(a11y) => (
+              <Input
+                id={`quota-${id}`}
+                inputMode="numeric"
+                autoComplete="off"
+                value={net[id]}
+                onChange={(e) => setNet({ ...net, [id]: e.target.value })}
+                {...a11y}
+              />
+            )}
+          </Field>
+        ))}
     </FormDialog>
   );
 }

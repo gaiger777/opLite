@@ -26,9 +26,9 @@ pub(crate) struct FolderAdapter;
 
 /// 폴더 문서의 트리(`spec.kind`)
 pub(crate) fn tree_of(spec: &Value) -> Result<FolderKind, String> {
-    let kind = spec
-        .get("kind")
-        .ok_or_else(|| "spec.kind (vm, network or storage) is required for a Folder".to_string())?;
+    let kind = spec.get("kind").ok_or_else(|| {
+        "spec.kind (vm, network, storage or workspace) is required for a Folder".to_string()
+    })?;
     serde_json::from_value(kind.clone()).map_err(|e| format!("spec.kind: {e}"))
 }
 
@@ -169,6 +169,7 @@ impl Adapter for FolderAdapter {
                 name: None,
                 parent: None,
                 quota: Some(quota),
+                kind: None,
             };
             Box::pin(patch_folder(
                 State(state.clone()),
