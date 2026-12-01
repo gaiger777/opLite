@@ -143,6 +143,31 @@
       "alreadyHere_one": "{{count}}개는 이미 거기 있어 뺍니다.",
       "alreadyHere_other": "{{count}}개는 이미 거기 있어 뺍니다.",
       "blocked": "할당량을 넘습니다. 상한을 올리거나 더 적게 고르세요."
+    },
+    "add": {
+      "title": "{{name}}에 자원 추가",
+      "description": "고른 자원을 이 폴더로 옮깁니다. 옮긴 뒤에는 원래 폴더의 권한·할당량 대신 {{name}}의 것이 적용됩니다.",
+      "search": "이름",
+      "where": "지금 있는 곳",
+      "whereOf": {
+        "any": "폴더: 어디든",
+        "top": "맨 위만"
+      },
+      "results": "추가할 자원",
+      "choose": "고르기",
+      "chooseNamed": "{{name}} 고르기",
+      "current": "지금 폴더",
+      "movable": "옮길 수 있나",
+      "can": "가능",
+      "already": "이미 여기",
+      "wrongKind": "다른 종류",
+      "forbidden": "권한 없음",
+      "cannot": "옮길 수 없음"
+    },
+    "createHere": {
+      "vm": "여기에 VM 만들기",
+      "network": "여기에 네트워크 만들기",
+      "pool": "여기에 스토리지 풀 만들기"
     }
   }
 }

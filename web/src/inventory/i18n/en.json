@@ -143,6 +143,31 @@
       "alreadyHere_one": "{{count}} is already there and is left out.",
       "alreadyHere_other": "{{count}} are already there and are left out.",
       "blocked": "A quota would be exceeded. Raise the limit or choose fewer resources."
+    },
+    "add": {
+      "title": "Add resources to {{name}}",
+      "description": "The chosen resources move into this folder. From then on the access and quotas of {{name}} apply to them instead of their old folder's.",
+      "search": "Name",
+      "where": "Where they are now",
+      "whereOf": {
+        "any": "Folder: anywhere",
+        "top": "Top level only"
+      },
+      "results": "Resources to add",
+      "choose": "Choose",
+      "chooseNamed": "Choose {{name}}",
+      "current": "Now in",
+      "movable": "Can move?",
+      "can": "Yes",
+      "already": "Already here",
+      "wrongKind": "Other kind",
+      "forbidden": "No permission",
+      "cannot": "Cannot move"
+    },
+    "createHere": {
+      "vm": "Create a VM here",
+      "network": "Create a network here",
+      "pool": "Create a storage pool here"
     }
   }
 }

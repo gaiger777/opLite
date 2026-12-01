@@ -3,11 +3,12 @@ import { cn } from "cn";
 import { FolderTree as TreeIcon, LayoutGrid, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { FolderKind } from "@/api/types";
+import type { MemberKind } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
@@ -23,11 +24,13 @@ import {
   RenameFolderDialog,
 } from "@/folders/FolderDialogs";
 import { MoveDialog, type MoveItem } from "@/folders/MoveDialog";
+import { AddResourcesDialog } from "@/inventory/AddResourcesDialog";
 import { useFolderCounts, useInventorySearch } from "@/inventory/api";
 import { ContentsPane, folderHref, HeadActions, KIND_ICON } from "@/inventory/ContentsPane";
 import { ConvertFolderDialog, MoveFolderDialog } from "@/inventory/FolderActions";
 import { type DragItems, InventoryTree } from "@/inventory/InventoryTree";
 import {
+  accepts,
   buildInventory,
   CLUSTER,
   type Inventory,
@@ -203,7 +206,7 @@ function TreePane({
 }
 
 type Dialog =
-  "folder" | "workspace" | "rename" | "convert" | "moveFolder" | "quota" | "delete" | null;
+  "add" | "folder" | "workspace" | "rename" | "convert" | "moveFolder" | "quota" | "delete" | null;
 
 /**
  * 통합 폴더 화면 `/inventory`(계획 83 설계 §4): 왼쪽 트리(네 종류, 거르기·찾기·개수), 가운데 고른 폴더의 하위 폴더 +
@@ -261,6 +264,28 @@ export function InventoryPage() {
   // 새 하위 폴더: 폴더 안(그 폴더의 `inventory.folder`)이나 종류 묶음의 맨 위(루트의 `inventory.folder`)
   const canSubfolder = selected !== CLUSTER && perms.has("inventory.folder", target);
   const canWorkspace = perms.has("inventory.folder");
+  // 자원 추가: 폴더 쪽 `inventory.move`(원본 쪽은 줄마다 서버가 본다)
+  const canAdd = folder !== undefined && perms.has("inventory.move", target);
+  // 여기에 만들기(설계 §5 "만들 때 바로 넣기"): 이 폴더가 받는 종류이고 그 만들기 권한이 있을 때
+  const here = (k: MemberKind) => ({
+    type: "object" as const,
+    kind: k,
+    folder: folder?.id ?? null,
+  });
+  const createHere = folder
+    ? [
+        ...(accepts(folder.spec.kind, "vm") && perms.has("vm.create", here("vm"))
+          ? [{ key: "vm", to: `/vms/-new?folder=${folder.id}` }]
+          : []),
+        ...(accepts(folder.spec.kind, "network") && perms.has("network.config", here("network"))
+          ? [{ key: "network", to: `/networks?create=1&folder=${folder.id}` }]
+          : []),
+        ...(accepts(folder.spec.kind, "storage-pool") &&
+        perms.has("storage.config", here("storage-pool"))
+          ? [{ key: "pool", to: `/storage-pools?create=1&folder=${folder.id}` }]
+          : []),
+      ]
+    : [];
   const subKinds: FolderKind[] =
     kind === "workspace"
       ? folder
@@ -279,8 +304,14 @@ export function InventoryPage() {
     folder.spec.kind !== "storage" &&
     perms.has("inventory.quota", parentTarget);
 
-  const menu = folder && (canFolder || canQuota) && (
+  const menu = folder && (canFolder || canQuota || createHere.length > 0) && (
     <>
+      {createHere.map((c) => (
+        <DropdownMenuItem key={c.key} asChild>
+          <Link to={c.to}>{t(`inventory.createHere.${c.key}`)}</Link>
+        </DropdownMenuItem>
+      ))}
+      {createHere.length > 0 && (canFolder || canQuota) && <DropdownMenuSeparator />}
       {canFolder && (
         <DropdownMenuItem onSelect={() => setDialog("rename")}>
           {t("folders.rename")}
@@ -375,9 +406,9 @@ export function InventoryPage() {
             setParam={setParam}
             actions={
               <HeadActions
-                canAdd={false}
+                canAdd={canAdd}
                 canFolder={canSubfolder}
-                onAdd={() => undefined}
+                onAdd={() => setDialog("add")}
                 onFolder={() => setDialog("folder")}
               />
             }
@@ -405,6 +436,14 @@ export function InventoryPage() {
             {tree("h-full min-h-0")}
           </SheetContent>
         </Sheet>
+      )}
+      {dialog === "add" && folder && (
+        <AddResourcesDialog
+          folder={folder.id}
+          name={folder.spec.name}
+          kind={folder.spec.kind}
+          onClose={() => setDialog(null)}
+        />
       )}
       {(dialog === "folder" || dialog === "workspace") && (
         <CreateFolderDialog

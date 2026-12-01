@@ -18,6 +18,7 @@ import { archOf, useCpuModels } from "@/cpu/cpu";
 import { DndProvider, useDnd } from "@/dnd/DndProvider";
 import { folderTree } from "@/folders/folders";
 import { isTemplate } from "@/templates/templates";
+import { sameSpaceFirst } from "@/inventory/model";
 import { useFolderUsage } from "@/folders/UsageBars";
 import { errorMessage } from "@/i18n/errors";
 import { trackTask } from "@/tasks/tasks";
@@ -198,9 +199,10 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   const ctx = useMemo<BuilderCtx>(
     () => ({
       nodes: readsNodes ? (nodes.data ?? []) : null,
-      pools: pools.data ?? [],
+      // 고른 폴더가 공간 안이면 그 공간의 풀·네트워크를 먼저(계획 83 §5)
+      pools: sameSpaceFirst(pools.data ?? [], folders.data ?? [], s.values.folder),
       volumes: volumes.data ?? [],
-      networks: networks.data ?? [],
+      networks: sameSpaceFirst(networks.data ?? [], folders.data ?? [], s.values.folder),
       securityGroups: securityGroups.data ?? [],
       haGroups: haGroups.data ?? [],
       folders: folders.data ?? [],
@@ -214,6 +216,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     [
       readsNodes,
       nodes.data,
+      s.values.folder,
       pools.data,
       volumes.data,
       networks.data,

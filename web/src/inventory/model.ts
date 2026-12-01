@@ -202,3 +202,47 @@ export function nodeAccepts(inv: Inventory, id: string, kind: string): boolean {
   }
   return rootKind(id) ? treeOf(kind) === folder : accepts(folder, kind);
 }
+
+/** 폴더(와 조상) 가운데 가장 가까운 공간. 없으면 null */
+export function nearestWorkspace(
+  folders: readonly Folder[],
+  id: string | null | undefined,
+): string | null {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const seen = new Set<string>();
+  let at = id ? byId.get(id) : undefined;
+  while (at && !seen.has(at.id)) {
+    if (at.spec.kind === "workspace") {
+      return at.id;
+    }
+    seen.add(at.id);
+    at = at.spec.parent ? byId.get(at.spec.parent) : undefined;
+  }
+  return null;
+}
+
+/**
+ * 같은 공간의 것을 앞으로(설계 §5 "VM 만들기의 네트워크·풀 고르기는 같은 공간의 것을 먼저"). 공간 밖이면 차례 그대로다.
+ */
+export function sameSpaceFirst<T extends { spec: { folder?: string | null } }>(
+  items: readonly T[],
+  folders: readonly Folder[],
+  folder: string | null | undefined,
+): T[] {
+  const space = nearestWorkspace(folders, folder);
+  if (space === null) {
+    return [...items];
+  }
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const inside = (item: T) => {
+    let at = item.spec.folder;
+    for (let depth = 0; at && depth < 17; depth++) {
+      if (at === space) {
+        return true;
+      }
+      at = byId.get(at)?.spec.parent;
+    }
+    return false;
+  };
+  return [...items.filter(inside), ...items.filter((item) => !inside(item))];
+}
