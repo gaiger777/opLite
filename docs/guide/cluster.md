@@ -1272,7 +1272,7 @@ orbivisorctl node stats --range day           # 노드 이름 없이 범위를 �
 ### 용량 요약
 
 앞날(언제 가득 차나)·N+1·"이것을 더하면?"은 [용량 계획](capacity.md)이다(계획 81 — 이 기록의 6시간 층으로 셈하고 할당·프로비저닝 칸 `vcpus_alloc`·
-`mem_alloc`·`pool_prov`를 더해 기록한다).
+`mem_alloc`·`pool_prov`를 같은 모양의 따로 둔 파일 `metrics/alloc/`에 기록한다 — 앞 판은 그 디렉터리를 보지 않으므로 기존 기록 파일이 그대로다).
 
 홈의 노드별 할당·사용 표(계획 75, [운영자 대시보드](web-ui.md#운영자-대시보드))가 읽는 값이다. 지표 기록과 달리 Raft의 지금 상태와 배치
 부하 요약(리더가 리스로 받은 것)으로 셈한다.
@@ -1432,7 +1432,7 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `dr_source_returned`(API) | 재해 장애 조치 뒤 운영 클러스터가 다시 닿는데 되살린 VM이 운영 쪽에서 아직 멈추지 않음(두 벌 위험 — [fence-source](backup.md#재해-뒤-prod가-돌아올-때두-벌-막기)) | **리더** | 복구 계획 |
 | `node_joined`(API) | 노드가 클러스터에 합류함(계획 79 — 합류 토큰은 노드 루트와 같으므로 모르는 합류를 알아차리게). 합류를 받은 API가 노드 라벨 `orbivisor.io/joined-at`과 감사 줄을 남기고, 합류 뒤 1시간 참이라 한 번 울리고 풀린다(클러스터를 만든 첫 노드와 이 판 전에 합류한 노드는 울리지 않음). **실수 합류**(모르는 사이 토큰을 쓴 합류)를 알리는 장치다 — 악의 있는 합류자는 멤버가 된 뒤 리더가 보기(5초) 전에 자기 노드 라벨이나 규칙을 지울 수 있다. 그런 경우는 감사 기록(`node join …`)으로 본다. 노드를 PUT으로 고칠 때 라벨을 비워 보내도 경보가 조용히 풀린다 | **리더** | 노드 |
 | `--condition ha_capacity_insufficient [--level insufficient\|degraded]` | HA 대비(N+1)가 모자람(계획 81): 이 노드가 죽으면 켜지 못하는 HA VM이 있음(`insufficient`, 기본), `degraded`면 그에 더해 옮겨 받은 노드의 메모리 넘침·95 % 넘는 추정 사용·`ha_may_violate` 규칙 위반에도. 리더 HA 관리자가 10초마다 미리 고른 결과(`ha readiness`와 같음)로 보고, 문구에 "If svc02 fails, 2 HA VMs cannot start (db1: 이유; web4: 이유)"처럼 무엇이 왜 못 켜지는지 적는다. 리더가 복구 중이거나 결과가 낡았으면 그대로 둔다 | **리더** | 노드(죽는 쪽) |
-| `--condition capacity_runway [--days 30] [--resource R]…` | 용량 예측(계획 81 `forecast`, 기본 창 28일)의 80 % 구간 이른 끝이 `--days`일 안이거나 이미 가득 참. 자원은 `cpu`·`memory`·`vcpus-alloc`·`memory-alloc`·`pool-used`·`pool-provisioned`(없으면 실제 셋 `cpu`·`memory`·`pool-used` — 할당·프로비전은 넘쳐도 실패가 아니다). `low_confidence`(자료 7~13일·노드가 빠진 클러스터)·`insufficient_data`는 울리지 않는다. 리더가 1시간마다 예측을 받고(`GET /forecast`와 같은 15분 캐시), 대상마다 경보 하나에 울린 자원을 모두 적는다("pool ceph used may be full in 21 days (2026-12-22; 80 % range 2026-12-15 ~ 2027-01-09)"). `--node`를 주면 그 노드의 예측만 보고 클러스터·풀은 보지 않는다. 예측에서 빠진(닿지 않은) 노드·풀의 경보는 그대로 둔다 | **리더** | 클러스터·노드·풀 |
+| `--condition capacity_runway [--days 30] [--resource R]…` | 용량 예측(계획 81 `forecast`, 기본 창 28일)의 80 % 구간 이른 끝이 `--days`일 안이거나 이미 가득 참. 자원은 `cpu`·`memory`·`vcpus-alloc`·`memory-alloc`·`pool-used`·`pool-provisioned`(없으면 실제 셋 `cpu`·`memory`·`pool-used` — 할당·프로비전은 넘쳐도 실패가 아니다). `low_confidence`(자료 7~13일·노드가 빠진 클러스터)·`insufficient_data`·`no_baseline`(기준 0)은 울리지 않는다. 리더가 1시간마다 예측을 받고(`GET /forecast`와 같은 15분 캐시), 대상마다 경보 하나에 울린 자원을 모두 적는다("pool ceph used may be full in 21 days (2026-12-22; 80 % range 2026-12-15 ~ 2027-01-09)"). `--node`를 주면 그 노드의 예측만 보고 클러스터·풀은 보지 않는다. 예측에서 빠진(닿지 않은) 노드·풀의 경보와 노드가 빠진 예측의 클러스터 경보는 그대로 둔다 | **리더** | 클러스터·노드·풀 |
 
 - **칸.** `--for`(조건이 이만큼 이어지면 알림, `0`~`24h`, 기본 0), `--severity info|warning|critical`(기본 warning), `--target`
   (알림 대상 이름 0~16개 — 없으면 **화면에만 울리는 규칙**, 아래), `--repeat`(계속 firing이면 이 간격으로 다시, 기본 `4h`, `0`이면 다시 보내지 않음,

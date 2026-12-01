@@ -74,17 +74,23 @@
 
 ## 3. 서버
 
-### 3.1 기록 칸 더하기 (계획 60 RRD, 형식 버전 그대로 — 칸 목록 옮기기)
+### 3.1 기록 칸 더하기 (계획 60 RRD, 형식 버전 그대로 — 따로 둔 파일)
 
-| 시리즈 | 새 칸 | 값(분마다 기록할 때 Raft에서 셈) |
+| 시리즈 | 새 파일(새 칸) | 값(분마다 기록할 때 Raft에서 셈) |
 |---|---|---|
-| 노드 `node.rrd` | `vcpus_alloc`, `mem_alloc`(MiB) | 이 노드에 자리 잡은 VM의 vCPU·`hotplug::allocated_memory_mib` 합(`capacity::build`와 같은 셈) |
-| VM `vm/{id}.rrd` | `vcpus_alloc`, `mem_alloc`(MiB) | 이 노드에서 도는 동안 그 VM의 vCPU·할당 메모리(꺼지면 점 없음 = 0) |
-| 풀 `pool/{id}.rrd` | `pool_prov`(MiB) | 그 풀 볼륨 `size` 합(공유 풀은 노드마다 같은 값) |
+| 노드 | `alloc/node.rrd`(`vcpus_alloc`, `mem_alloc` MiB) | 이 노드에 자리 잡은 공유 CPU VM의 vCPU(`capacity::build`의 `vcpus_shared`)·hugepages를 쓰지 않는 VM의 `hotplug::allocated_memory_mib` 합 — 예측 기준과 같은 몫(리뷰 1) |
+| VM | `alloc/vm/{id}.rrd`(`vcpus_alloc`, `mem_alloc` MiB) | 이 노드에서 도는 동안 그 VM의 vCPU·할당 메모리(꺼지면 점 없음 = 0) |
+| 풀 | `alloc/pool/{id}.rrd`(`pool_prov` MiB) | 그 풀 볼륨 `size` 합(공유 풀은 노드마다 같은 값) |
 
-- `MetricField`에 `VcpusAlloc`·`MemAlloc`·`PoolProv`, `NODE_FIELDS`·`VM_FIELDS`·`POOL_FIELDS` 뒤에 붙임. 5초 점(`NodeSample`·`VmSample`)은 바꾸지 않고
-  `History::flush`가 풀 칸처럼 기록 때 그 분의 칸에 쓴다. 옛 파일은 `Migrated`로 열려 새 칸이 NaN — 과거 할당은 모른다(업그레이드한 날부터 쌓임, §3.2 자료 모자람).
-- 내려 깔면 앞 판이 칸을 버리고 옮긴다(이미 있는 길). 조회 API의 열 이름은 snake_case 그대로(`vcpus_alloc`…) — 옛 노드 답에는 열이 없다.
+- `MetricField`에 `VcpusAlloc`·`MemAlloc`·`PoolProv`, 새 시리즈 종류 `NodeAlloc`·`VmAlloc`·`PoolProv`(칸 `ALLOC_FIELDS`·`PROV_FIELDS`). 기존
+  `node.rrd`·`vm/{id}.rrd`·`pool/{id}.rrd`의 칸 목록(`NODE_FIELDS`·`VM_FIELDS`·`POOL_FIELDS`)은 **계획 80 그대로**다. 처음에는 기존 파일 뒤에 칸을 붙였으나
+  (리뷰 1 전) 앞 판은 모르는 칸 id(15~17)가 든 머리를 깨진 것으로 보고 파일을 옆으로 옮기므로 되돌리면 기록을 잃었다 — 그래서 따로 둔다. 앞 판은
+  `alloc/`을 보지 않는다(파일 찾기·정리는 `vm/`·`pool/`만).
+- 5초 점(`NodeSample`·`VmSample`)은 바꾸지 않고 `History::flush`가 같은 시각으로 할당 파일에 쓴다(Raft를 읽지 못하면 쓰지 않음). 과거 할당은 모른다(업그레이드한
+  날부터 쌓임, §3.2 자료 모자람). 조회(`Node`·`Vm`·`Pool` 범위)는 곁의 할당 파일 열을 붙여 낸다 — 열 이름은 snake_case 그대로(`vcpus_alloc`…), 옛 노드 답에는
+  열이 없다.
+- VM을 옮기면 할당 파일도 `PushMetricsHistory`로 밀어 넘긴다(받는 쪽은 머리의 종류로 가른다). 다만 새 주인이 `capacity-forecast`를 알 때만이다 — 앞 판은 종류
+  코드를 몰라 거절한다. 지운 VM·풀의 할당 파일은 기록 파일과 같은 규칙으로 지운다.
 
 ### 3.2 예측 계산 (순수, `orbivisor-types/src/forecast.rs`)
 
@@ -108,8 +114,12 @@ Trend {
   같은 메모리의 100 %(서버는 메모리 오버커밋 한도가 없으므로 넘침 시작점), 할당 vCPU = 공유 스레드 × `vcpu_ratio`(질의, 기본 4 — 웹 `CPU_OVERCOMMIT_LIMIT`과 같은 값),
   풀 실제 = `pool_total`, 풀 프로비전 = `pool_total`(씬 프로비전이 전체를 넘는 날 — 실패가 아니라 "넘침 시작"으로 표시). 기준은 **지금 값**이다(노드를 더하는 계획은
   §3.4 시뮬레이션이 다룬다).
+- **같은 몫끼리 견줌(리뷰 1)**: 노드가 잰 `mem_used`(`MemTotal − MemAvailable`)에는 hugepages 풀 예약이 들어 있으므로 노드 메모리 값과 클러스터 호스트 몫에서
+  예약을 빼고 견준다. 클러스터 바쁜 코어·할당 vCPU는 공유 정책 VM만(전용 VM은 공유 스레드를 쓰지 않는다), 할당 메모리는 hugepages를 쓰지 않는 VM만
+  (`Demand`가 지금 스펙으로 가른다). 노드 CPU %는 전용 코어의 VM도 들어 있어 노드 CPU 기준은 `threads − reserved`(공유 + 전용)다.
+- **기준 없음**: 기준이 0(공유 스레드가 없음, 풀 전체 0)이면 `no_baseline` — 가득이 아니다(날짜 없음, 경보 없음).
 - **상태**: 알려진 날 < 7 → `insufficient_data`(`days_used`와 "N일 더 필요"); 7~13 → 계산하되 `low_confidence`; 기울기 ≤ 0 또는 `slope·horizon`이 기준의 1 % 미만 →
-  `no_growth`(날짜 없음); 지금 이미 기준 이상 → `already_full`; 닿는 날이 `min(365일, 3 × days_used)`보다 뒤 → `beyond_horizon`("관찰한 기간의 세 배보다 먼 앞날은
+  `no_growth`(날짜 없음); 기준이 0 → `no_baseline`; 지금 이미 기준 이상 → `already_full`; 닿는 날이 `min(365일, 3 × days_used)`보다 뒤 → `beyond_horizon`("관찰한 기간의 세 배보다 먼 앞날은
   말하지 않음"). R² < 0.3이면 `ok`여도 "추세가 흔들림" 표시(`r2`를 그대로 보인다).
 - 결정성: 입력(칸·지금 시각·창)만으로 정해지고 시계를 읽지 않는다.
 
@@ -126,12 +136,15 @@ GET /forecast?window=28&vcpu_ratio=4      # window: 14|28|56|91(기본 28)
 
 - **클러스터**: 새 peer 범위 `HistoryScope::Demand { from, until }` — 노드가 자기 VM 파일의 `Hour6` 칸을 칸마다 더해(`cpu × vcpus_alloc ÷ 100` = 바쁜 코어, `mem_rss`,
   `vcpus_alloc`, `mem_alloc`) 열 넷과 "이 노드 기록이 살아 있던 칸"(`node.rrd`에 값이 있는 칸)을 돌려준다. API가 노드 답을 칸끼리 더하고 날로 접는다. 한 노드라도
-  기록이 없던 칸은 모름(그날 3칸 규칙). 실제 메모리는 `Σ VM RSS + Σ 노드 호스트 몫`(호스트 몫 = 지금 `mem_used − 그 노드 VM RSS 합`, 0 이상)을 기준과 견준다.
+  기록이 없던 칸은 모름(그날 3칸 규칙) — 다만 그 노드 기록이 시작되기 전 칸(창 안에 더한 노드)은 그 노드 수요 0으로 안다(리뷰 1). 실제 메모리는
+  `Σ VM RSS + Σ 노드 호스트 몫`(호스트 몫 = 지금 `mem_used − 그 노드 VM RSS 합 − hugepages 풀`, 0 이상)을 기준과 견준다. VM 파일 하나를 읽지 못하면 그 VM만
+  빼고 경고한다. 기록을 끈 노드는 `Disabled`(→ `partial.unreachable`).
   `Digest`처럼 위트니스를 뺀 노드에 `fan_out::gather`(동시 32), 노드당 5초.
-- **노드**: 그 노드 `HistoryScope::Node`(`Hour6`, 창 + 하루) — `cpu`(% → 공유 스레드 대비), `mem_used`, `vcpus_alloc`, `mem_alloc`, `fs_used/fs_total`(데이터 디렉터리).
+- **노드**: 그 노드 `HistoryScope::Node`(`Hour6`, 창 + 하루) — `cpu`(% → 바쁜 스레드, `threads − reserved` 대비), `mem_used`(− hugepages 풀), `vcpus_alloc`, `mem_alloc`, `fs_used/fs_total`(데이터 디렉터리).
 - **풀**: 풀마다 `ready`인 노드 하나(`get_pool_history`와 같은 고르기)의 `HistoryScope::Pool` — `pool_used`, `pool_prov`, `pool_total`. 볼 수 있는 풀만(권한 거르기,
   `/metrics/cluster`와 같은 방식).
-- 캐시: 같은 `(window, vcpu_ratio)`는 이 API 노드에서 **15분**(자료가 6시간 칸이라 그보다 자주 셀 이유가 없다), 채우는 동안 온 요청은 기다린다(`cached_digest`와 같은 틀).
+- 캐시: 같은 `window`는 이 API 노드에서 **15분**(자료가 6시간 칸이라 그보다 자주 셀 이유가 없다), 채우는 동안 온 요청은 기다린다(`cached_digest`와 같은 틀).
+  캐시는 비율 1의 답이고 `vcpu_ratio`는 꺼낸 뒤 할당 vCPU 추세만 그 기준으로 다시 맞춘다(리뷰 1 — 비율이 열쇠면 비율마다 캐시가 는다).
 - 오류: 기능 모름 409 `cluster_upgrading`(온라인 노드 모두), 옛 노드는 `partial.unsupported`(그 노드 VM은 클러스터 수요에서 빠짐 → 클러스터 Trend `low_confidence`).
 
 ### 3.4 HA 시뮬레이션 핵심 (`orbivisor-api/src/simulate.rs`, `ha.rs`에서 떼어냄)
@@ -192,14 +205,21 @@ POST /simulate
     결과: 옮김·막힘(이유)·남는 VM. 그 뒤 단계는 그 노드가 없는 클러스터를 본다.
   - `fail`: `failure_outcome`. `node_tag`면 그 레이블의 노드 모두(영역 장애).
 - 가짜 id는 `Uuid::new_v5(리비전·단계 번호·n)` — 같은 입력이면 같은 답. 목록은 이름 순(BTreeMap만, HashMap 차례 없음).
-- 한도: 단계 1~16, `add_vms.count` 합 ≤ 500, `add_nodes.count` 합 ≤ 32, 클러스터 VM이 많아도 `spawn_blocking` 안에서 30초(넘으면 503 `simulation_timeout`).
-  API 노드마다 동시에 2개(넘으면 429 `simulation_busy`). 400: 모르는 노드·풀·HA 그룹·레이블 모양, `like`가 위트니스.
-- **쓰지 않는다**: Raft 쓰기·Task·감사 기록 없음(읽기). 감사 로그는 남기지 않는다(`GET`과 같은 무게) — 몸이 커서 `POST`일 뿐.
+- 한도: 단계 1~16, `add_vms.count` 합 ≤ 500, `add_nodes.count` 합 ≤ 32, VM 하나의 디스크 ≤ 16(가짜 볼륨 id 자리 — VM n의 디스크 j는 `count + n·16 + j`),
+  단계 하나의 레이블 ≤ 32(키 63자·값 256자), `fail.nodes` ≤ 128, 클러스터 VM이 많아도 `spawn_blocking` 안에서 30초(넘으면 503 `simulation_timeout` — 뒤의 계산은
+  멈춤 표지를 보고 단계·VM·노드 사이에서 멈춘다). API 노드마다 동시에 2개(넘으면 429 `simulation_busy`). 400: 모르는 노드·풀·HA 그룹·레이블 모양·수·길이,
+  `like`가 위트니스.
+- **쓰지 않는다**: Raft 쓰기·Task 없음(읽기). 감사 로그는 **남긴다** — 다른 `POST`처럼 감사 미들웨어를 거친다(누가 무엇을 물었는지 남는 것이 해롭지 않고, 예외를
+  두지 않는 편이 단순하다).
+- **권한(리뷰 1)**: 답에서 요청자가 볼 수 없는(폴더 권한 — VM의 `system.read`) 실제 VM은 이름·id 없이 빼고 그 자리의 `hidden_vms`로 센다(장애 `moves`·
+  `stranded`·`not_ha`, 비우기 `moved`·`blocked`, 판정 `stranded`). 가짜 VM은 그대로. `GET /ha/readiness`도 같다. 경보 문구는 그대로(루트 `alert.read`).
 
 ### 3.6 `GET /ha/readiness` (루트 `cluster.read`)
 
 - 리더의 마지막 미리 고르기 결과(`HaReadiness` + 노드마다 `{node, ha_vms, moves, stranded[], broken_rules, overcommitted_nodes[]}` + `computed_at`)를 `ReadPlacement` 답에
-  실어(새 칸, 옛 리더면 409 `cluster_upgrading`) 돌려준다. 리더가 복구 중이거나 결과가 `3 × plan_every`보다 오래됐으면 `stale: true`.
+  실어(새 칸, 옛 리더면 409 `cluster_upgrading`) 돌려준다. 결과가 `3 × plan_every`보다 오래됐으면 `stale: true`. 리더가 복구하는 동안 대상 미리 고르기는
+  쉬지만 판정만은 복구 틱 뒤의 자리로 `plan_every`마다 다시 센다(리뷰 1 — 처음에는 복구 중이면 `stale`로 두었는데, 놓지 못한 VM이 남으면 복구가 끝나지 않아
+  판정과 경보가 영원히 낡았다).
 
 ### 3.7 경보 (리더 경보, 기능 `capacity-forecast`를 모든 노드가 알 때만 규칙 받음)
 
@@ -208,7 +228,8 @@ POST /simulate
   `if svc02 fails, svc01 memory is allocated ×1.3`. 기본 `for_secs: 300`(비우기·재시작 중 잠깐 모자란 것으로 울리지 않게).
 - `capacity_runway { days: 30, resources: [] }`(대상 클러스터·노드·풀): 리더가 1시간마다 `/forecast` 계산(기본 창)으로 `full_range.early`가 `days`일 안이거나
   `already_full`이면. `resources`: `cpu`·`memory`·`vcpus_alloc`·`memory_alloc`·`pool_used`·`pool_provisioned`(비면 실제 셋 — `cpu`·`memory`·`pool_used`, 할당·
-  프로비전은 넘쳐도 실패가 아니라서). `low_confidence`·`insufficient_data`는 울리지 않는다. 문구 `pool ceph used may be full in 21 days (2026-12-22; 80 % range 12-15 ~ 01-09)`.
+  프로비전은 넘쳐도 실패가 아니라서). `low_confidence`·`insufficient_data`·`no_baseline`은 울리지 않는다. 문구 `pool ceph used may be full in 21 days (2026-12-22; 80 % range 12-15 ~ 01-09)`.
+  예측에서 빠진 노드·풀의 경보, 노드가 빠진 예측(`partial`)의 클러스터 경보는 그대로 둔다(리뷰 1 — 클러스터 추세가 `low_confidence`로 낮춰져 풀렸다 다시 울리지 않게).
 - `SubjectKind::Cluster`(클러스터 전체 Trend의 경보) 새로. 기본 안전 규칙(계획 79)에 둘 다 더한다: 새 클러스터는 처음부터, 있는 클러스터는 모든 노드가
   `capacity-forecast`를 알게 된 뒤 리더가 한 번(설정 `status.alerts.capacity_defaults_installed`).
 
@@ -235,7 +256,8 @@ POST /simulate
 
 - 기능 상수 `capacity-forecast`: peer 범위 `Demand`, `ReadPlacement`의 새 칸, 새 경보 조건·`SubjectKind::Cluster`, `/forecast`·`/simulate`·`/ha/readiness`.
   끝점은 온라인 노드 모두 알 때만(409 `cluster_upgrading`). `/simulate`는 Raft 읽기뿐이라 리더가 옛 판이어도 되지만 부하 점수 없이(`scored: false`).
-- RRD 칸 더하기는 기능과 상관없이 새 판이 쓴다(옛 판 노드는 NaN — 예측이 그 노드 몫을 `unsupported`로). 데이터 형식 번호는 그대로 1, 지문 새 줄
+- 할당·프로비전 기록은 기능과 상관없이 새 판이 쓴다(옛 판 노드는 없음 — 예측이 그 노드 몫을 `unsupported`로). 따로 둔 파일(`metrics/alloc/`)이라 앞 판으로
+  되돌려도 기존 기록 파일은 그대로 읽힌다(§3.1). 데이터 형식 번호는 그대로 1, 지문 새 줄
   (새 경보 조건은 기능 상수로 막힘 — 계획 79 `node_joined`와 같은 판단. 다만 기본 규칙 설치 뒤 노드 하나를 내려 깔면 그 노드가 규칙을 풀지 못하는 것도 같다 — 문서).
 
 ## 6. 시험
