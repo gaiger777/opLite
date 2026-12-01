@@ -69,3 +69,15 @@
   스크린샷 44장(1440·1280·1024·390 × ko/en × 라이트/다크 + 대화상자 셋 1440·390, 가짜 API `web/src/test/inventoryFake.ts`) 가로
   넘침 0·axe 0·글자 꺾임 0(`uxr83/tools/shoot83w.mjs` — 계획 80 wrapaudit의 잼 그대로). 첫 화면 묶음(같은 셈으로) main 469.7 KB JS →
   468.3 KB(VM 목록의 이동 확인을 늦게 받는 조각으로).
+- **리뷰 1**(서버·웹): 공간 바꾸기 권한, 폴더 감사(노드에서 거르기·폴더 id), 옮기기 미리 보기의 유효 권한, 루트 이름 하나(409 `name_taken`,
+  선언형은 `ambiguous_folder`), 인벤토리 표를 `spawn_blocking`으로 한 번만 뜨기, 서버가 주는 주체 이름, `search?folder=root`, 이동 대화상자
+  문구·트리 가상 스크롤 초점·aria.
+- **리뷰 2**: 옮기며 공간으로 바꾸면 새 부모의 `inventory.folder`가 있어야 함, 인벤토리 표 뜨기를 `tokio::sync::Mutex`로 한 번만, 잃는 권한은
+  보이는 grant 것만(`LostAccess.lost_privileges`), 옛 감사 줄의 설명 경로 맞추기.
+- **검증**(main 합친 뒤): svc01 일반 시험 5073 통과 — `cancel_stops_a_read`(파일 복원 에이전트 시험)가 3시간 멈춰 그 하나는 끊음, 원인은
+  시험 클라이언트의 교착이라 main `53194fad`에서 고침. GitHub 탐침: web-it 맵 서랍 e2e(main의 맵 서랍 변경에서 온 것 — main에서 고침과 원인
+  찾기 진행), 위트니스 시험 하나 리더 뽑기 시한(부하, 83과 무관), 웹 `NodesOverview` 표 찾기 1초 시한(main에서 5초로) 말고 모두 통과.
+- **합침·배포**(2026-12-01): main `44fcd9d5`(ff), svc02 → svc01. 두 노드 `folder-workspaces`. 실험실: `GET /folders/counts`에 묶음 넷,
+  `GET /inventory/search` 정상, CLI `folder create workspace:/lab83` → `root-workspace` 아래 폴더 1 → 내용 빈 칸 → 지움. 출력이
+  `workspace:workspace:/lab83`로 트리를 두 번 적던 것을 main `5620faaf`에서 고침.
+- **남은 것**: 화면으로 공간 만들기 → 자원 추가 → 권한 주기 → 다른 사용자로 확인(완료 기준 마지막 줄), 규모 시험 숫자, main CI 초록.
