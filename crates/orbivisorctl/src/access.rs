@@ -707,11 +707,13 @@ pub(crate) async fn folder(
             if json_out {
                 print_json(out, &created)?;
             } else {
-                writeln!(
-                    out,
-                    "folder {tree}:{path} created ({})",
-                    cell(&created["id"])
-                )?;
+                // `workspace:/a`처럼 트리를 앞에 쓴 경로는 그대로(트리를 두 번 쓰지 않게)
+                let shown = if split_tree(&path).0.is_some() {
+                    path.clone()
+                } else {
+                    format!("{tree}:{path}")
+                };
+                writeln!(out, "folder {shown} created ({})", cell(&created["id"]))?;
             }
         }
         FolderCmd::Rename { folder, name, kind } => {
@@ -2144,6 +2146,11 @@ mod tests {
             seen.lock().unwrap().last().unwrap().body,
             json!({ "name": "dev", "kind": "vm", "parent": A, "quota": { "vms": 5 } })
         );
+        // 트리를 앞에 쓴 경로는 트리를 두 번 쓰지 않는다(`workspace:workspace:/lab` 아님)
+        let out = run(&client, &["folder", "create", "workspace:/lab"])
+            .await
+            .unwrap();
+        assert_eq!(out, "folder workspace:/lab created (new-id)\n");
 
         let out = run(&client, &["folder", "tree"]).await.unwrap();
         assert_eq!(
