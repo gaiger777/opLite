@@ -6324,10 +6324,32 @@
     "vcpuHelp": "vCPU capacity",
     "vcpuHelpLine": "A node's logical CPUs (threads) = its vCPU capacity at 1:1",
     "nodeDetails": "{{node}} resources in detail",
-    "setupNudge": "{{left}} of {{total}} setup steps left.",
-    "setupContinue": "Continue",
+    "setupNeed": {
+      "pool": {
+        "what": "There is no storage pool for VM disks",
+        "why": "VMs need a pool before you can create them.",
+        "action": "Add a storage pool"
+      },
+      "network": {
+        "what": "There is no network for VMs",
+        "why": "VMs need a network to talk to other computers.",
+        "action": "Add a network"
+      },
+      "backup": {
+        "what": "There is no backup schedule",
+        "why": "Back up on a schedule so you can restore a VM after a broken disk or a mistaken delete.",
+        "action": "Create a backup schedule"
+      },
+      "notify": {
+        "what": "There is nowhere to send notifications",
+        "why": "Add one to also get alerts by email or webhook.",
+        "action": "Add a notification target"
+      }
+    },
+    "setupMore_one": "{{count}} more setup step",
+    "setupMore_other": "{{count}} more setup steps",
+    "setupLater": "Later",
     "more": "Dashboard menu",
-    "setupAgain": "Show the setup guide again",
-    "setupNudgeMore": "Other setup (networks, backups, notifications): {{left}} of {{total}} steps left."
+    "setupAgain": "Show the setup guide again"
   }
 }

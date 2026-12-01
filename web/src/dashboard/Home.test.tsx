@@ -318,17 +318,42 @@ it("shows what is left of the setup on the dashboard and reopens the guide from 
   );
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
-  // 풀은 있고(카드 자료) 네트워크·백업·알림이 남았다
-  const nudge = await screen.findByText(/setup steps left\./);
-  expect(nudge.closest("[data-setup-nudge]")).toHaveTextContent("of 4 setup steps left.");
-  expect(screen.getByRole("link", { name: "Continue →" })).toHaveAttribute(
+  // 네 단계가 모두 남았다 — 앞 단계(풀)를 이름·까닭으로, 나머지는 "3개 더"
+  const nudge = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>("[data-setup-nudge]");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(nudge).toHaveAttribute("data-step", "pool");
+  expect(nudge).toHaveTextContent(
+    "There is no storage pool for VM disks — VMs need a pool before you can create them.",
+  );
+  expect(within(nudge).getByRole("link", { name: "Add a storage pool →" })).toHaveAttribute(
+    "href",
+    "/storage-pools?create=1&setup=pool",
+  );
+  expect(within(nudge).getByRole("link", { name: "3 more setup steps" })).toHaveAttribute(
     "href",
     "/settings#setup-guide",
   );
+  await expectNoAxeViolations(nudge);
   await user.click(screen.getByRole("button", { name: "Dashboard menu" }));
   expect(
     await screen.findByRole("menuitem", { name: "Show the setup guide again" }),
   ).toHaveAttribute("href", "/settings?guide=1");
+});
+
+it("hides the setup line with Later, like hiding the guide in the settings", async () => {
+  home();
+  server.use(
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+  );
+  const user = userEvent.setup();
+  renderPage(<DashboardPage />);
+  await waitFor(() => expect(document.querySelector("[data-setup-nudge]")).not.toBeNull());
+  await user.click(screen.getByRole("button", { name: "Later" }));
+  expect(document.querySelector("[data-setup-nudge]")).toBeNull();
+  expect(localStorage.getItem(`opl.${ADMIN.user}.settings.setupGuide`)).toBe("hidden");
 });
 
 it("does not nag on the dashboard once the guide is hidden", async () => {
@@ -353,5 +378,6 @@ it("shows one setup area on a new cluster: the first steps with the rest of the 
   });
   // 남은 처음 설정은 첫 걸음 카드 안의 한 줄 — 따로 한 벌 더 뜨지 않는다
   await waitFor(() => expect(document.querySelectorAll("[data-setup-nudge]")).toHaveLength(1));
-  expect(first.querySelector("[data-setup-nudge]")).toHaveTextContent(/^Other setup/);
+  // 카드가 이미 말하는 풀은 빼고 다음 단계(네트워크)
+  expect(first.querySelector("[data-setup-nudge]")).toHaveTextContent(/^There is no network/);
 });

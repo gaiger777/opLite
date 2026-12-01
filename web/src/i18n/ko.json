@@ -6324,10 +6324,32 @@
     "vcpuHelp": "vCPU 용량",
     "vcpuHelpLine": "노드의 논리 CPU(스레드) 수 = 1:1 기준 vCPU 용량",
     "nodeDetails": "{{node}} 자원 자세히",
-    "setupNudge": "처음 설정 {{total}}단계 중 {{left}}단계가 남았습니다.",
-    "setupContinue": "계속",
+    "setupNeed": {
+      "pool": {
+        "what": "VM 디스크를 둘 스토리지 풀이 없습니다",
+        "why": "VM을 만들려면 먼저 풀이 있어야 합니다.",
+        "action": "스토리지 풀 추가"
+      },
+      "network": {
+        "what": "VM이 쓸 네트워크가 없습니다",
+        "why": "VM이 다른 컴퓨터와 통신하려면 네트워크에 연결해야 합니다.",
+        "action": "네트워크 추가"
+      },
+      "backup": {
+        "what": "백업 일정이 없습니다",
+        "why": "디스크가 망가지거나 VM을 잘못 지워도 되살리려면 정해진 때 백업해 두세요.",
+        "action": "백업 일정 만들기"
+      },
+      "notify": {
+        "what": "알림 받을 곳이 없습니다",
+        "why": "경보가 울릴 때 메일·웹훅으로도 받으려면 추가하세요.",
+        "action": "알림 받을 곳 추가"
+      }
+    },
+    "setupMore_one": "남은 설정 {{count}}개 더",
+    "setupMore_other": "남은 설정 {{count}}개 더",
+    "setupLater": "나중에",
     "more": "대시보드 메뉴",
-    "setupAgain": "처음 설정 다시 보기",
-    "setupNudgeMore": "그 밖의 처음 설정(네트워크·백업·알림 등) {{total}}단계 중 {{left}}단계가 남았습니다."
+    "setupAgain": "처음 설정 다시 보기"
   }
 }
