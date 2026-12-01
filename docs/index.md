@@ -56,6 +56,7 @@
 - [랜섬웨어에 강한 백업 설계 — 백업 잠금·S3 객체 잠금 확인·시점 되돌리기·의심 백업 탐지 (계획 78)](superpowers/specs/2026-11-30-ransomware-resilient-backup-design.md)
 - [신뢰성 증거 설계 — 기본 경보 안전망·간헐 실패 없애기·장애 주입·장시간 측정·롤링 업그레이드 시험 (계획 79)](superpowers/specs/2026-11-30-reliability-evidence-design.md)
 - [웹 화면 리뉴얼 설계 — 고정 관리 메뉴·노드별 현황 대시보드·이전·가져오기 마법사 (계획 80)](superpowers/specs/2026-11-30-ui-renewal-design.md)
+- [폴더·권한 통합 화면 설계 — 공간(섞는 폴더)·한 화면 트리·자원 추가·권한 주기 미리 보기 (계획 83)](superpowers/specs/2026-12-01-folder-workspace-design.md)
 - [계획 1: 워크스페이스, 리소스 모델, QEMU 제어](superpowers/plans/2026-10-20-plan1-workspace-types-qemu.md)
 - [계획 2: 하이퍼바이저·스토리지 드라이버](superpowers/plans/2026-10-20-plan2-opl-driver.md)
 - [계획 3: 클러스터 저장소](superpowers/plans/2026-10-21-plan3-opl-cluster.md)
@@ -136,3 +137,4 @@
 - [계획 78: 랜섬웨어에 강한 백업 — 백업 잠금·S3 객체 잠금 확인·시점 되돌리기·의심 백업 탐지](superpowers/plans/2026-11-30-plan78-ransomware-backup.md)
 - [계획 79: 신뢰성 증거 — 기본 경보 안전망·간헐 실패 없애기·장애 주입·장시간 측정·롤링 업그레이드 시험](superpowers/plans/2026-11-30-plan79-reliability-evidence.md)
 - [계획 80: 웹 화면 리뉴얼](superpowers/plans/2026-11-30-plan80-ui-renewal.md)
+- [계획 83: 폴더·권한 통합 화면](superpowers/plans/2026-12-01-plan83-folder-workspace.md)
