@@ -17,12 +17,13 @@ export const WIDGETS = [
 export type WidgetId = (typeof WIDGETS)[number];
 
 /**
- * 위젯 자리: `full`은 한 줄 전체, 나머지는 넓은 화면에서 두 열(`main` 왼쪽 넓게, `side` 오른쪽 기둥)로 이어 쌓는다.
- * 휴대폰은 모두 한 열이다.
+ * 위젯 자리: `full`은 한 줄 전체, 나머지는 넓은 화면에서 두 열(`main` 왼쪽 넓게, `side` 오른쪽 고정 폭 기둥)로 이어 쌓는다.
+ * 노드별 현황도 왼쪽이다 — 오른쪽 기둥(경보·작업·맵)이 요약 숫자 바로 아래, 노드별 현황과 같은 높이에서 시작한다(사용자 피드백:
+ * 기둥이 VM별 사용량 줄에서 시작해 노드 카드 옆이 비었다). 좁은 화면·휴대폰은 한 열이다.
  */
 export const PLACE: Record<WidgetId, "full" | "main" | "side"> = {
   summary: "full",
-  nodes: "full",
+  nodes: "main",
   vmUsage: "main",
   clusterCharts: "main",
   alerts: "side",

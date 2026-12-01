@@ -74,7 +74,10 @@ export function recentTasks(tasks: readonly Task[], count: number): Task[] {
     .map((x) => x.task);
 }
 
-/** 최근 Task 5개(작업 표와 같은 칩·깊은 링크, 짧은 목록) */
+/** 홈 오른쪽 기둥의 최근 작업 수(기둥이 왼쪽 열보다 길게 늘어지지 않게) */
+const RECENT_TASKS = 4;
+
+/** 최근 Task 몇 개(작업 표와 같은 칩·깊은 링크, 짧은 목록) */
 function RecentTasksWidget() {
   const { t } = useTranslation();
   const tasks = useList("task");
@@ -89,7 +92,7 @@ function RecentTasksWidget() {
         </Link>
       }
     >
-      <TaskTable tasks={recentTasks(tasks.data ?? [], 5)} labelledBy={id} compact />
+      <TaskTable tasks={recentTasks(tasks.data ?? [], RECENT_TASKS)} labelledBy={id} compact />
     </WidgetCard>
   );
 }
@@ -277,10 +280,17 @@ function Dashboard() {
           </div>
         );
       }
+      // 넓은 화면(1400px~): 왼쪽 + 고정 폭 오른쪽 기둥(위끝을 맞추고 각자 제 높이 — `items-start`). 그보다 좁으면 왼쪽 열
+      // 아래에 기둥 위젯을 두 열 격자로(한 줄 전체로 늘어진 좁은 카드가 되지 않게).
       return (
-        <div key={key} className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div
+          key={key}
+          className="grid grid-cols-1 items-start gap-5 min-[1400px]:grid-cols-[minmax(0,1fr)_17rem] 2xl:grid-cols-[minmax(0,1fr)_20rem]"
+        >
           {column(row.main)}
-          {column(row.side)}
+          <div className="grid min-w-0 grid-cols-1 gap-5 md:max-[1399px]:grid-cols-2 min-[1400px]:flex min-[1400px]:flex-col">
+            {row.side.map(box)}
+          </div>
         </div>
       );
     });

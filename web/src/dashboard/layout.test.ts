@@ -70,8 +70,12 @@ it("puts full-width widgets alone and pairs the main and side widgets between th
     rowsOf(["summary", "nodes", "vmUsage", "alerts", "tasks", "clusterCharts", "map"]),
   ).toEqual([
     { kind: "full", id: "summary" },
-    { kind: "full", id: "nodes" },
-    { kind: "split", main: ["vmUsage", "clusterCharts"], side: ["alerts", "tasks", "map"] },
+    // 노드별 현황도 왼쪽 열 — 오른쪽 기둥이 요약 바로 아래에서 시작한다
+    {
+      kind: "split",
+      main: ["nodes", "vmUsage", "clusterCharts"],
+      side: ["alerts", "tasks", "map"],
+    },
   ]);
   expect(rowsOf(["alerts", "summary", "tasks"])).toEqual([
     { kind: "split", main: [], side: ["alerts"] },
