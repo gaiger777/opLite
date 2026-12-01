@@ -175,6 +175,13 @@ enum Cmd {
         #[command(subcommand)]
         cmd: PlacementCmd,
     },
+    /// HA의 N+1 판정(계획 81): 노드 하나하나가 죽으면 못 켜는 HA VM·넘치는 노드
+    Ha {
+        #[command(subcommand)]
+        cmd: crate::simulate::HaCmd,
+    },
+    /// "이것을 하면?"(계획 81, 읽기 전용): 노드 장애·영역 장애·VM 더하기·노드 더하기·비우기, 겹친 질문은 `-f steps.yaml`
+    Simulate(crate::simulate::SimulateArgs),
     /// 노드마다 할당·사용(vCPU·오버커밋·CPU 사용률, 메모리, 로컬 풀 프로비전)과 공유 풀(계획 75 `GET /capacity`)
     Capacity,
     /// VM 백업(백업 풀에 담은 디스크 복사본과 VM 설정)과 복원
@@ -7178,6 +7185,10 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Realm { cmd } => realm(&client, cmd, json_out, out).await?,
         Cmd::Settings { cmd } => settings(&client, cmd, json_out, out).await?,
         Cmd::Placement { cmd } => placement(&client, cmd, json_out, out).await?,
+        Cmd::Ha { cmd } => crate::simulate::ha(&client, cmd, json_out, out).await?,
+        Cmd::Simulate(args) => {
+            Box::pin(crate::simulate::simulate(&client, args, json_out, out)).await?
+        }
         Cmd::Capacity => capacity(&client, json_out, out).await?,
         Cmd::Subscription { cmd } => subscription(&client, cmd, json_out, out).await?,
         Cmd::Telemetry { cmd } => telemetry(&client, cmd, json_out, out).await?,
