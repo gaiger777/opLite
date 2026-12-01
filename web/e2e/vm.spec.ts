@@ -128,7 +128,8 @@ async function clusterMap(page: Page, vm: string) {
 
   // 계획 71: VM 타일에서 `m`(끌어 옮기기의 키보드 길). 판정 함수는 서랍 조각과 함께 오는데 위에서 서랍을 열었으니 왔다.
   // 노드가 하나라 놓을 곳이 없다고 끌기 틀의 알림 줄이 읽고, Esc는 취소하고 초점을 노드에 돌려준다.
-  const announcer = page.locator("div[role=status][aria-live=polite]");
+  // 서랍 뒤 노드별 현황의 "맵" 보기도 끌기 틀(알림 줄)을 가지므로, 말한 줄만 본다.
+  const announcer = page.locator("div[role=status][aria-live=polite]").filter({ hasText: /\S/ });
   await expect(node).toBeFocused();
   await page.keyboard.press("]");
   await expect(live).toHaveText(new RegExp(`^VM ${vm}, `));
