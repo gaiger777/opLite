@@ -14,3 +14,5 @@
 1 787b88f88b9943670a4bacd11a85b0e078286e8743036bc3757ea9601b120475
 # 계획 81 리뷰 2: 응답 자료형만 — PlacementStatus.hidden_recommendations(저장 자료형 변경 없음 — 같은 번호)
 1 1ddac69c9e76c727ae880e0c88a944c5b9a90c94d73f33a897dff4957006b9fb
+# 노드 메모리 장착·kdump 칸(NodeStatus.memory_installed_mib·memory_kdump_mib — 선택 칸, 화면용; 앞 판은 모르는 칸을 무시 — 같은 번호)
+1 8746737b8ddddb7042d2dc1a793334181a3d29bf960d143b7d9a2ea3971f1444

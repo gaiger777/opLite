@@ -143,6 +143,44 @@ pub fn memory_mib() -> u64 {
     bytes().map_or(0, |b| b >> 20)
 }
 
+/// 장착 메모리(MiB): 켜진(`online`) 메모리 블록 수 × 블록 크기(`/sys/devices/system/memory`). `memory_mib`(MemTotal)는
+/// 커널·펌웨어·kdump 예약을 뺀 값이라 장착 용량보다 작다. 그 디렉터리가 없으면(macOS·핫플러그 없는 커널) None이다.
+pub fn memory_installed_mib() -> Option<u64> {
+    let dir = std::path::Path::new("/sys/devices/system/memory");
+    let block = parse_block_size(&std::fs::read_to_string(dir.join("block_size_bytes")).ok()?)?;
+    let states = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("memory"))
+        .filter_map(|e| std::fs::read_to_string(e.path().join("state")).ok());
+    installed_mib(block, states)
+}
+
+/// kdump 예약(MiB, `/sys/kernel/kexec_crash_size`). 없거나 0이면 None이다.
+pub fn memory_kdump_mib() -> Option<u64> {
+    parse_crash_size(&std::fs::read_to_string("/sys/kernel/kexec_crash_size").ok()?)
+}
+
+/// `block_size_bytes`(접두사 없는 16진수, 예 `8000000` = 128 MiB)
+fn parse_block_size(text: &str) -> Option<u64> {
+    u64::from_str_radix(text.trim(), 16).ok().filter(|&b| b > 0)
+}
+
+/// 블록마다 `state` 글 가운데 `online`인 것의 수 × `block`(바이트)을 MiB로. 켜진 블록이 없으면 None이다.
+fn installed_mib(block: u64, states: impl IntoIterator<Item = String>) -> Option<u64> {
+    let online = states.into_iter().filter(|s| s.trim() == "online").count() as u64;
+    (online > 0).then(|| (online * block) >> 20)
+}
+
+/// `kexec_crash_size`(10진수 바이트)를 MiB로. 0이면 None이다.
+fn parse_crash_size(text: &str) -> Option<u64> {
+    text.trim()
+        .parse::<u64>()
+        .ok()
+        .map(|b| b >> 20)
+        .filter(|&m| m > 0)
+}
+
 #[cfg(target_os = "linux")]
 fn bytes() -> Option<u64> {
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
@@ -211,6 +249,22 @@ mod tests {
     #[test]
     fn reads_host_memory() {
         assert!(super::memory_mib() > 0);
+    }
+
+    /// 실험실 노드(8 GiB, 블록 128 MiB × 64, kdump 320 MiB)에서 읽은 값
+    #[test]
+    fn counts_installed_memory_and_kdump() {
+        assert_eq!(super::parse_block_size("8000000\n"), Some(128 << 20));
+        assert_eq!(super::parse_block_size("zz"), None);
+        assert_eq!(super::parse_block_size("0"), None);
+        let mut states = vec!["online\n".to_string(); 64];
+        assert_eq!(super::installed_mib(128 << 20, states.clone()), Some(8192));
+        states[0] = "offline\n".into();
+        assert_eq!(super::installed_mib(128 << 20, states), Some(8064));
+        assert_eq!(super::installed_mib(128 << 20, Vec::new()), None);
+        assert_eq!(super::parse_crash_size("335544320\n"), Some(320));
+        assert_eq!(super::parse_crash_size("0\n"), None);
+        assert_eq!(super::parse_crash_size(""), None);
     }
 
     #[test]

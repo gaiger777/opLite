@@ -78,7 +78,17 @@ impl ResourceSpec for NodeSpec {
 pub struct NodeStatus {
     pub online: bool,
     pub cpus: u32,
+    /// 쓸 수 있는 메모리(MiB, Linux `MemTotal`). 용량·할당·배치는 이것을 본다.
     pub memory_mib: u64,
+    /// 장착 메모리(MiB, 켜진 메모리 블록 × 블록 크기). 노드가 등록할 때 쓴다. 모르면(macOS·옛 노드) None이다.
+    /// `memory_mib`와의 차이는 kdump 예약(`memory_kdump_mib`)과 커널·펌웨어 예약이다(화면용).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub memory_installed_mib: Option<u64>,
+    /// kdump(crashkernel) 예약 메모리(MiB, `/sys/kernel/kexec_crash_size`). 노드가 등록할 때 쓴다. 없거나 0이면 None이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub memory_kdump_mib: Option<u64>,
     /// 예: `qemu-hvf`, `qemu-kvm`, `qemu-tcg`
     pub hypervisor: String,
     /// 이 노드에 있는 Linux 브리지. 스케줄러가 브리지 네트워크를 쓰는 VM을 배치할 때 본다.
