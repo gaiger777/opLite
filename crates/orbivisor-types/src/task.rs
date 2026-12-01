@@ -190,6 +190,21 @@ pub enum TaskOp {
         vms: Vec<String>,
         detail: String,
     },
+    /// 리더의 HA 검사 관찰 기록(계획 82 §8.4): 관찰 모드(`observe`)의 다중 조건 검사 `check`가 대상 노드(Task의 `node`와
+    /// 같다)에서 grace 넘게 참이라 대응했을 일(`would` — 대응 이름이나 `warn`)을 적는다. 아무것도 하지 않았다. `branches`는
+    /// 참이 된 가지(`link(bond0) and pool(nas)`), `leaves`는 잎마다 값(`link(bond0): failing`), `detail`은 했을 일의 설명이다.
+    /// 끝난 상태로 만들고 실행기는 실행하지 않는다. 모든 노드가 `rule-builder`를 알 때만 쓴다.
+    HaCheckObserve {
+        check: String,
+        would: HaCheckAction,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        branches: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        leaves: Vec<String>,
+        detail: String,
+    },
     /// 노드의 본딩 알림 기록: 대상 노드(Task의 `node`와 같다)의 본딩 `bond`가 `degraded`나 `down`이 되었다.
     /// `ports`는 `up`이 아닌 포트(`"eno2: down"`)다. 끝난 상태로 만들고 실행기는 실행하지 않는다.
     BondDegraded {
@@ -1211,6 +1226,22 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), warn);
 
+        let observe = TaskOp::HaCheckObserve {
+            check: "rack".into(),
+            would: HaCheckAction::Fence,
+            branches: vec!["link(bond0) and pool(nas)".into()],
+            leaves: vec!["link(bond0): failing".into(), "pool(nas): failing".into()],
+            detail: "would power off the node".into(),
+        };
+        let json = serde_json::to_value(&observe).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "kind": "ha-check-observe", "check": "rack", "would": "fence",
+                                "branches": ["link(bond0) and pool(nas)"],
+                                "leaves": ["link(bond0): failing", "pool(nas): failing"],
+                                "detail": "would power off the node" })
+        );
+        assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), observe);
         let op = TaskOp::BondDegraded {
             bond: "bond0".into(),
             ports: vec!["eno2: down".into(), "eno3: lacp_mismatch".into()],

@@ -1286,6 +1286,9 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             Err("a node power-off task is a record and is not run".into())
         }
         TaskOp::HaCheck { .. } => Err("an HA check task is a record and is not run".into()),
+        TaskOp::HaCheckObserve { .. } => {
+            Err("an HA check observation task is a record and is not run".into())
+        }
         TaskOp::BondDegraded { .. } => Err("a bond warning task is a record and is not run".into()),
         TaskOp::CpuBaseline { .. } => Err("a CPU baseline task is a record and is not run".into()),
         TaskOp::VmBackup { backup } => return backup::backup(ctx, task, *backup).await,

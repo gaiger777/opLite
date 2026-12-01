@@ -1,6 +1,7 @@
 //! HA 검사의 다중 조건(계획 82 §8). 잎이 참이면 "실패"다. 노드가 재는 잎(`link`·`ping`·`pool`·`cluster_link`), 노드
 //! 레코드로 정하는 잎(`hardware`), 리더가 정하는 잎(`power_off`)을 `all`·`any`·`not`으로 묶는다. 여기에는 타입·형식
-//! 검증·3값 평가와 펜싱 안전 규칙(§8.3)의 순수 함수만 둔다 — `HaCheckSpec.when`·노드 보고·리더 연결은 82-7.
+//! 검증·3값 평가와 펜싱 안전 규칙(§8.3)의 순수 함수만 둔다 — `HaCheckSpec.when`·노드 보고·리더 연결은 82-7
+//! (`orbivisord` 검사기·`orbivisor-api` `ha_health`).
 
 use std::net::IpAddr;
 
@@ -145,6 +146,21 @@ impl HaCondition {
     /// 직접 증거(펜싱 안전 규칙 2): 노드가 잰 경로 실패나 BMC의 전원 꺼짐
     pub fn is_evidence(&self) -> bool {
         self.is_node_leaf() || matches!(self, Self::PowerOff)
+    }
+
+    /// 노드가 재는 잎을 깊이 우선 차례로(노드 보고 `parts`의 차례)
+    pub fn node_leaves(&self) -> Vec<&HaCondition> {
+        self.leaves()
+            .into_iter()
+            .filter(|l| l.is_node_leaf())
+            .collect()
+    }
+
+    /// 트리에 `power_off` 잎이 있다(리더가 리스를 잃은 노드의 전원을 읽는다).
+    pub fn has_power_off(&self) -> bool {
+        self.leaves()
+            .iter()
+            .any(|l| matches!(l, HaCondition::PowerOff))
     }
 
     /// 잎을 깊이 우선 차례로
@@ -374,23 +390,57 @@ pub fn check_safety(
 fn branch_text(b: &[(&HaCondition, bool)]) -> String {
     b.iter()
         .map(|(leaf, pos)| {
-            let name = match leaf {
-                HaCondition::Link { iface } => format!("link({iface})"),
-                HaCondition::Pool { name, .. } => format!("pool({name})"),
-                HaCondition::ClusterLink { n } => format!("cluster_link({n})"),
-                HaCondition::Hardware { component, .. } => format!(
-                    "hardware({})",
-                    serde_json::to_value(component)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_string))
-                        .unwrap_or_default()
-                ),
-                c => c.kind().to_string(),
-            };
+            let name = leaf_name(leaf);
             if *pos { name } else { format!("not {name}") }
         })
         .collect::<Vec<_>>()
         .join(" and ")
+}
+
+/// 잎의 짧은 이름(`link(bond0)`·`pool(nas)`·`hardware(fan)`·`power_off` — 오류·기록 Task 문구)
+pub fn leaf_name(leaf: &HaCondition) -> String {
+    match leaf {
+        HaCondition::Link { iface } => format!("link({iface})"),
+        HaCondition::Pool { name, .. } => format!("pool({name})"),
+        HaCondition::ClusterLink { n } => format!("cluster_link({n})"),
+        HaCondition::Ping { addresses, .. } => format!(
+            "ping({})",
+            addresses
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        HaCondition::Hardware { component, .. } => {
+            format!("hardware({})", super::expr::part_name(*component))
+        }
+        c => c.kind().to_string(),
+    }
+}
+
+/// 참인 가지(DNF)의 글(`link(bond0) and pool(nas)`) — 관찰 기록 Task의 "참이 된 가지". `leaf`가 잎마다 참·거짓·모름을 준다.
+/// 가지의 긍정 잎은 참, 부정 잎은 거짓이어야 그 가지가 참이다. 가지가 너무 많으면 빈 목록이다.
+pub fn true_branches(
+    when: &HaCondition,
+    leaf: &mut dyn FnMut(&HaCondition) -> Truth,
+) -> Vec<String> {
+    let Ok(branches) = when.branches() else {
+        return Vec::new();
+    };
+    branches
+        .iter()
+        .filter(|b| {
+            b.iter().all(|(l, pos)| {
+                let t = leaf(l);
+                if *pos {
+                    t == Truth::True
+                } else {
+                    t == Truth::False
+                }
+            })
+        })
+        .map(|b| branch_text(b))
+        .collect()
 }
 
 /// 리더가 (노드, 검사) 하나의 트리 결과로 내릴 판단
@@ -615,7 +665,7 @@ mod tests {
         let pool = c(json!({"kind": "all", "of": [l, {"kind": "pool", "name": "p"}]}));
         assert_eq!(
             pool.validate(HaCheckRole::Vm).unwrap_err().to_string(),
-            "when.of[1]: a pool target needs role storage, not vm"
+            "when.of[1]: a pool target needs role storage or node, not vm"
         );
         pool.validate(HaCheckRole::Storage).unwrap();
         let bad = c(json!({"kind": "all", "of": [l, link("a/b")]}));

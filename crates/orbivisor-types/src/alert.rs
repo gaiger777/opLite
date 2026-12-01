@@ -461,6 +461,9 @@ pub enum AlertCondition {
     /// 리스를 잃은(오프라인) 노드의 BMC가 전원이 꺼졌다고 답함(계획 82 §7.4 — 리더가 노드의 `NodeFence` 방법으로 전원만
     /// 읽는다. 펜싱 설정이 없으면 모름)
     NodePowerOff,
+    /// 관찰 모드 HA 검사가 대응했을 일을 기록함(계획 82 §8.4 — 기록 Task `ha-check-observe`, 이벤트, 리더, 대상 노드 — 기능
+    /// `rule-builder`). 트리에 넣지 않는다(리더가 한 번 보내는 이벤트).
+    HaCheckObserved,
     /// 묶음: 항이 모두 참(그리고, 계획 82 §3 — 기능 `rule-builder`). 항 2~16개, 모든 잎이 같은 대상을 본다([`tree`]).
     All { of: Vec<Term> },
     /// 묶음: 항 가운데 하나라도 참(또는). 항 2~16개
@@ -577,6 +580,7 @@ impl AlertCondition {
             Self::HwSensor { .. } => "hw_sensor",
             Self::HwEvent { .. } => "hw_event",
             Self::NodePowerOff => "node_power_off",
+            Self::HaCheckObserved => "ha_check_observed",
             Self::All { .. } => "all",
             Self::Any { .. } => "any",
             Self::Not { .. } => "not",
@@ -593,6 +597,7 @@ impl AlertCondition {
                 | Self::SdnGatewayFailover
                 | Self::DrRunFailed { .. }
                 | Self::HwEvent { .. }
+                | Self::HaCheckObserved
         )
     }
 
@@ -713,9 +718,11 @@ impl AlertCondition {
     pub fn evaluator(&self) -> Evaluator {
         match self {
             Self::All { .. } | Self::Any { .. } | Self::Not { .. } => tree::evaluator(self),
-            Self::NodeOffline | Self::BackupJobFailed | Self::NodeJoined | Self::NodePowerOff => {
-                Evaluator::Leader
-            }
+            Self::NodeOffline
+            | Self::BackupJobFailed
+            | Self::NodeJoined
+            | Self::NodePowerOff
+            | Self::HaCheckObserved => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -744,6 +751,7 @@ impl AlertCondition {
             | Self::BondDegraded
             | Self::NodeJoined
             | Self::NodePowerOff
+            | Self::HaCheckObserved
             | Self::HwPsuRedundancyLost
             | Self::HwPsuFailed
             | Self::HwFanFailed

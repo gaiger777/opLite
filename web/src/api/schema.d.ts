@@ -2326,6 +2326,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ha-checks/-observed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 관찰 모드 검사의 기록(`ha-check-observe`)을 검사마다 센다(지난 7일 — 목록의 "했을 일"). 클러스터 읽기 권한이면 된다. */
+        get: operations["observed_ha_checks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ha-checks/-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 다중 조건 검사를 저장하지 않고 지금 값으로 평가한다(계획 82 §6.2): 노드마다 참·거짓·모름, 잎마다 값, 참인 가지, 리더가
+         *     할 일(과반 참 → 공유, 리더 자신 → 경고). 노드는 저장한 검사만 재므로 새 잎은 같은 대상을 재는 다른 검사·자동 클러스터 링크
+         *     검사·노드가 알린 인터페이스로 보고, 없으면 모름이다(저장한 같은 이름·같은 spec이면 그 검사의 결과). 오프라인 노드는
+         *     모름이고, `power_off`는 리더만 BMC를 읽으므로 오프라인 노드에서 모름이다. 형식·펜싱 안전 규칙에 어긋나면 400(가지 글과
+         *     함께). 클러스터 읽기 권한이면 된다.
+         */
+        post: operations["preview_ha_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ha-checks/{key}": {
         parameters: {
             query?: never;
@@ -6092,6 +6132,9 @@ export interface components {
             kind: "node_power_off";
         } | {
             /** @enum {string} */
+            kind: "ha_check_observed";
+        } | {
+            /** @enum {string} */
             kind: "all";
             of: components["schemas"]["Term"][];
         } | {
@@ -7429,6 +7472,16 @@ export interface components {
             /** @description 검사 이름(`HaCheck` 이름이나 자동 검사 `cluster-link-<n>`) */
             name: string;
             /**
+             * @description 다중 조건 검사(계획 82 §8.2): 트리의 노드 잎(`link`·`ping`·`pool`·`cluster_link`)마다 결과, 깊이 우선 차례. 이때
+             *     `state`는 `unknown`이고 리더가 트리를 평가한다. 옛 노드의 보고에는 없다(리더는 모름으로 읽는다).
+             */
+            parts?: components["schemas"]["CheckState"][];
+            /**
+             * Format: int64
+             * @description `parts`를 잰 검사 spec의 리비전. 리더는 지금 spec과 다른 판의 보고를 버린다(모름).
+             */
+            rev?: number;
+            /**
              * Format: int64
              * @description 노드 시계로 실패·degraded가 시작된 때(유닉스 초, 화면용. 리더는 자기 시계로 grace를 잰다)
              */
@@ -8207,6 +8260,8 @@ export interface components {
                 nodes?: {
                     [key: string]: components["schemas"]["HaCheckTarget"];
                 };
+                /** @description 관찰 모드(계획 82 §8.4 — `when` 검사만): grace를 넘긴 참에 대응 대신 기록 Task `ha-check-observe`(했을 일)만 쓴다. */
+                observe?: boolean;
                 /**
                  * @description 실패했을 때의 대응. 없으면 역할의 기본(`storage` → `restart_elsewhere`, `vm` → `migrate`,
                  *     `management` → `warn`)
@@ -8214,8 +8269,10 @@ export interface components {
                 on_fail?: components["schemas"]["HaCheckAction"];
                 /** @description 검사하는 네트워크·장치의 쓰임. 기본 대응과 영향받는 VM을 정한다. */
                 role: components["schemas"]["HaCheckRole"];
-                /** @description 모든 노드의 검사 대상(노드별 덮기가 없을 때) */
-                target: components["schemas"]["HaCheckTarget"];
+                /** @description 모든 노드의 검사 대상(노드별 덮기가 없을 때). `when`과 둘 중 하나만 준다. */
+                target?: components["schemas"]["HaCheckTarget"];
+                /** @description 다중 조건(계획 82 §8 — 잎이 참이면 실패). `target`과 둘 중 하나만 준다. 노드별 덮기(`nodes`)와 같이 쓰지 못한다. */
+                when?: components["schemas"]["HaCondition"];
             };
         };
         CreateRequest_HaGroupSpec: {
@@ -9860,11 +9917,51 @@ export interface components {
          * @enum {string}
          */
         HaCheckAction: "warn" | "migrate" | "restart_elsewhere" | "fence";
+        /** @description 검사 하나의 관찰 기록 요약(`GET /ha-checks/-observed` — 지난 7일) */
+        HaCheckObserved: {
+            check: string;
+            /**
+             * Format: int32
+             * @description 지난 7일의 관찰 기록 Task(`ha-check-observe`) 수 — "했을 일"
+             */
+            count: number;
+            /**
+             * Format: int64
+             * @description 마지막 기록의 때(유닉스 ms)
+             */
+            last_at: number;
+            /** @description 마지막 기록의 설명 */
+            last_detail: string;
+            /** @description 마지막 기록의 노드 이름 */
+            last_node: string;
+            /** @description 마지막 기록에서 했을 대응 */
+            last_would: components["schemas"]["HaCheckAction"];
+        };
+        /** @description `GET /ha-checks/-observed`의 답 */
+        HaCheckObservedList: {
+            /** @description 기록이 있는 검사만(이름 순) */
+            checks: components["schemas"]["HaCheckObserved"][];
+        };
+        /** @description `POST /ha-checks/-preview`의 몸(계획 82 §6.2): 저장하지 않은 검사를 지금 값으로 평가한다. */
+        HaCheckPreviewRequest: {
+            /** @description 고치는 검사의 이름(같은 spec이면 노드가 잰 그 검사의 결과를 그대로 쓴다) */
+            name?: string;
+            spec: components["schemas"]["HaCheckSpec"];
+        };
+        /** @description `POST /ha-checks/-preview`의 답 */
+        HaCheckPreviewResponse: {
+            /** @description 조건 식(CLI `--when`과 같은 글) */
+            expression: string;
+            /** @description 노드 이름 순 */
+            nodes: components["schemas"]["HaPreviewNode"][];
+            /** @description 사람에게 보일 덧말(영어) */
+            notes: string[];
+        };
         /**
          * @description 검사하는 것의 쓰임
          * @enum {string}
          */
-        HaCheckRole: "management" | "storage" | "vm";
+        HaCheckRole: "management" | "storage" | "vm" | "node";
         /** @description 검사 하나 */
         HaCheckSpec: {
             /**
@@ -9882,6 +9979,8 @@ export interface components {
             nodes?: {
                 [key: string]: components["schemas"]["HaCheckTarget"];
             };
+            /** @description 관찰 모드(계획 82 §8.4 — `when` 검사만): grace를 넘긴 참에 대응 대신 기록 Task `ha-check-observe`(했을 일)만 쓴다. */
+            observe?: boolean;
             /**
              * @description 실패했을 때의 대응. 없으면 역할의 기본(`storage` → `restart_elsewhere`, `vm` → `migrate`,
              *     `management` → `warn`)
@@ -9889,8 +9988,10 @@ export interface components {
             on_fail?: components["schemas"]["HaCheckAction"];
             /** @description 검사하는 네트워크·장치의 쓰임. 기본 대응과 영향받는 VM을 정한다. */
             role: components["schemas"]["HaCheckRole"];
-            /** @description 모든 노드의 검사 대상(노드별 덮기가 없을 때) */
-            target: components["schemas"]["HaCheckTarget"];
+            /** @description 모든 노드의 검사 대상(노드별 덮기가 없을 때). `when`과 둘 중 하나만 준다. */
+            target?: components["schemas"]["HaCheckTarget"];
+            /** @description 다중 조건(계획 82 §8 — 잎이 참이면 실패). `target`과 둘 중 하나만 준다. 노드별 덮기(`nodes`)와 같이 쓰지 못한다. */
+            when?: components["schemas"]["HaCondition"];
         };
         HaCheckStatus: Record<string, never>;
         /** @description 검사 대상 */
@@ -9915,6 +10016,52 @@ export interface components {
             /** @enum {string} */
             kind: "pool";
             name: string;
+        };
+        /** @description HA 검사 조건(잎이 참 = 실패) */
+        HaCondition: {
+            /** @enum {string} */
+            kind: "all";
+            of: components["schemas"]["HaCondition"][];
+        } | {
+            /** @enum {string} */
+            kind: "any";
+            of: components["schemas"]["HaCondition"][];
+        } | {
+            /** @enum {string} */
+            kind: "not";
+            of: components["schemas"]["HaCondition"][];
+        } | {
+            iface: string;
+            /** @enum {string} */
+            kind: "link";
+        } | {
+            addresses: string[];
+            /** @enum {string} */
+            kind: "ping";
+            /**
+             * Format: int32
+             * @default 1
+             */
+            need: number;
+            via?: string;
+        } | {
+            degraded?: boolean;
+            /** @enum {string} */
+            kind: "pool";
+            name: string;
+        } | {
+            /** @enum {string} */
+            kind: "cluster_link";
+            /** Format: int32 */
+            n: number;
+        } | {
+            component: components["schemas"]["HaHardwarePart"];
+            /** @enum {string} */
+            kind: "hardware";
+            level?: components["schemas"]["HaHardwareLevel"];
+        } | {
+            /** @enum {string} */
+            kind: "power_off";
         };
         /** @description 리더가 노드에 VM을 끄라고 한 요청(HA 검사 `restart_elsewhere`) */
         HaEvict: {
@@ -9952,6 +10099,36 @@ export interface components {
             restricted?: boolean;
         };
         HaGroupStatus: Record<string, never>;
+        /**
+         * @description 하드웨어 잎의 문턱 단계(이 단계 이상이면 참)
+         * @enum {string}
+         */
+        HaHardwareLevel: "warning" | "critical";
+        /**
+         * @description 하드웨어 잎이 보는 부품
+         * @enum {string}
+         */
+        HaHardwarePart: "psu_redundancy" | "psu" | "fan" | "temperature" | "disk" | "memory" | "raid";
+        /** @description 잎 하나의 지금 평가(트리의 잎 깊이 우선 차례) */
+        HaPreviewLeaf: {
+            /** @description 값 한 줄(`link(bond0): failing`, `power_off: no (the lease is alive)`) */
+            text: string;
+            truth: components["schemas"]["Truth"];
+        };
+        /** @description 노드 하나의 지금 평가 */
+        HaPreviewNode: {
+            /** @description 참인 가지(`link(bond0) and pool(nas)`) */
+            branches?: string[];
+            leaves: components["schemas"]["HaPreviewLeaf"][];
+            node: string;
+            outcome: components["schemas"]["HaPreviewOutcome"];
+            truth: components["schemas"]["Truth"];
+        };
+        /**
+         * @description 리더가 이 결과로 할 일(지금 평가 — 10분에 노드 하나 규칙은 보지 않는다)
+         * @enum {string}
+         */
+        HaPreviewOutcome: "nothing" | "warn" | "shared" | "leader" | "respond";
         /** @description HA 용량 예약: HA 가능 노드의 메모리 가운데 복구 자리로 비워 두는 몫. */
         HaReserve: {
             /**
@@ -12004,6 +12181,8 @@ export interface components {
                     nodes?: {
                         [key: string]: components["schemas"]["HaCheckTarget"];
                     };
+                    /** @description 관찰 모드(계획 82 §8.4 — `when` 검사만): grace를 넘긴 참에 대응 대신 기록 Task `ha-check-observe`(했을 일)만 쓴다. */
+                    observe?: boolean;
                     /**
                      * @description 실패했을 때의 대응. 없으면 역할의 기본(`storage` → `restart_elsewhere`, `vm` → `migrate`,
                      *     `management` → `warn`)
@@ -12011,8 +12190,10 @@ export interface components {
                     on_fail?: components["schemas"]["HaCheckAction"];
                     /** @description 검사하는 네트워크·장치의 쓰임. 기본 대응과 영향받는 VM을 정한다. */
                     role: components["schemas"]["HaCheckRole"];
-                    /** @description 모든 노드의 검사 대상(노드별 덮기가 없을 때) */
-                    target: components["schemas"]["HaCheckTarget"];
+                    /** @description 모든 노드의 검사 대상(노드별 덮기가 없을 때). `when`과 둘 중 하나만 준다. */
+                    target?: components["schemas"]["HaCheckTarget"];
+                    /** @description 다중 조건(계획 82 §8 — 잎이 참이면 실패). `target`과 둘 중 하나만 준다. 노드별 덮기(`nodes`)와 같이 쓰지 못한다. */
+                    when?: components["schemas"]["HaCondition"];
                 };
                 status: Record<string, never>;
             }[];
@@ -17300,6 +17481,8 @@ export interface components {
                 nodes?: {
                     [key: string]: components["schemas"]["HaCheckTarget"];
                 };
+                /** @description 관찰 모드(계획 82 §8.4 — `when` 검사만): grace를 넘긴 참에 대응 대신 기록 Task `ha-check-observe`(했을 일)만 쓴다. */
+                observe?: boolean;
                 /**
                  * @description 실패했을 때의 대응. 없으면 역할의 기본(`storage` → `restart_elsewhere`, `vm` → `migrate`,
                  *     `management` → `warn`)
@@ -17307,8 +17490,10 @@ export interface components {
                 on_fail?: components["schemas"]["HaCheckAction"];
                 /** @description 검사하는 네트워크·장치의 쓰임. 기본 대응과 영향받는 VM을 정한다. */
                 role: components["schemas"]["HaCheckRole"];
-                /** @description 모든 노드의 검사 대상(노드별 덮기가 없을 때) */
-                target: components["schemas"]["HaCheckTarget"];
+                /** @description 모든 노드의 검사 대상(노드별 덮기가 없을 때). `when`과 둘 중 하나만 준다. */
+                target?: components["schemas"]["HaCheckTarget"];
+                /** @description 다중 조건(계획 82 §8 — 잎이 참이면 실패). `target`과 둘 중 하나만 준다. 노드별 덮기(`nodes`)와 같이 쓰지 못한다. */
+                when?: components["schemas"]["HaCondition"];
             };
             status: Record<string, never>;
         };
@@ -20165,6 +20350,14 @@ export interface components {
             kind: "ha-check";
             vms?: string[];
         } | {
+            branches?: string[];
+            check: string;
+            detail: string;
+            /** @enum {string} */
+            kind: "ha-check-observe";
+            leaves?: string[];
+            would: components["schemas"]["HaCheckAction"];
+        } | {
             bond: string;
             /** @enum {string} */
             kind: "bond-degraded";
@@ -20907,6 +21100,8 @@ export interface components {
                 nodes?: {
                     [key: string]: components["schemas"]["HaCheckTarget"];
                 };
+                /** @description 관찰 모드(계획 82 §8.4 — `when` 검사만): grace를 넘긴 참에 대응 대신 기록 Task `ha-check-observe`(했을 일)만 쓴다. */
+                observe?: boolean;
                 /**
                  * @description 실패했을 때의 대응. 없으면 역할의 기본(`storage` → `restart_elsewhere`, `vm` → `migrate`,
                  *     `management` → `warn`)
@@ -20914,8 +21109,10 @@ export interface components {
                 on_fail?: components["schemas"]["HaCheckAction"];
                 /** @description 검사하는 네트워크·장치의 쓰임. 기본 대응과 영향받는 VM을 정한다. */
                 role: components["schemas"]["HaCheckRole"];
-                /** @description 모든 노드의 검사 대상(노드별 덮기가 없을 때) */
-                target: components["schemas"]["HaCheckTarget"];
+                /** @description 모든 노드의 검사 대상(노드별 덮기가 없을 때). `when`과 둘 중 하나만 준다. */
+                target?: components["schemas"]["HaCheckTarget"];
+                /** @description 다중 조건(계획 82 §8 — 잎이 참이면 실패). `target`과 둘 중 하나만 준다. 노드별 덮기(`nodes`)와 같이 쓰지 못한다. */
+                when?: components["schemas"]["HaCondition"];
             };
         };
         UpdateRequest_HaGroupSpec: {
@@ -27431,6 +27628,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_HaCheckSpec_HaCheckStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    observed_ha_checks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HaCheckObservedList"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_ha_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HaCheckPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HaCheckPreviewResponse"];
                 };
             };
             "4XX": {

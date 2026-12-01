@@ -3794,3 +3794,77 @@ async fn link_alerts_see_speed_drops() {
     assert_eq!(rig.hook.hits().len(), 1);
     engine.shutdown().await;
 }
+
+/// HA 검사 관찰(계획 82 §8.4): 관찰 기록 Task(`ha-check-observe`)마다 그 노드를 대상으로 한 번 알린다(규칙 전의 오래된 기록은
+/// 보내지 않음). 트리에는 넣지 못한다.
+#[tokio::test]
+async fn ha_check_observations_are_sent_once() {
+    use orbivisor_types::ha_check::HaCheckAction;
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    let record = |detail: &str, finished_at: u64| {
+        let mut t: orbivisor_types::task::Task = Resource::new(
+            "",
+            TaskSpec {
+                op: TaskOp::HaCheckObserve {
+                    check: "rack".into(),
+                    would: HaCheckAction::Fence,
+                    branches: vec!["link(bond0) and pool(nas)".into()],
+                    leaves: vec![],
+                    detail: detail.into(),
+                },
+                target: rig.env.node,
+                node: rig.env.node,
+            },
+        );
+        t.name = t.id.to_string();
+        t.status = TaskStatus::record(TaskState::Succeeded, None);
+        t.status.finished_at = Some(finished_at);
+        t
+    };
+    // 엔진의 시계(T0) 기준: 한 시간 전의 기록은 보내지 않는다.
+    rig.env
+        .cluster
+        .create(&record("old", T0 as u64 - 3_600_000))
+        .await
+        .unwrap();
+    rig.rule(
+        "observed",
+        json!({"condition": {"kind": "ha_check_observed"}, "severity": "info", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    settle().await;
+    rig.env
+        .cluster
+        .create(&record("would power off the node", T0 as u64 + 1000))
+        .await
+        .unwrap();
+    let hits = rig.hook.wait(1).await;
+    let v = hits[0].json();
+    assert_eq!(v["state"], "event", "{v}");
+    assert_eq!(v["rule"], "observed");
+    assert_eq!(v["subject"]["kind"], "node");
+    assert_eq!(v["subject"]["id"], rig.env.node.to_string());
+    assert_eq!(
+        v["detail"],
+        "HA check rack (observe mode) would fence: would power off the node"
+    );
+    settle().await;
+    assert_eq!(rig.hook.hits().len(), 1, "{:?}", rig.hook.hits());
+    engine.shutdown().await;
+    // 트리에는 넣지 못한다.
+    let admin = rig.env.admin().await;
+    let (status, body) = admin
+        .post(
+            "/alert-rules",
+            json!({"name": "t", "spec": {"condition": {"kind": "any", "of": [
+                {"kind": "ha_check_observed"}, {"kind": "node_offline"}]}, "severity": "info", "targets": []}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["message"],
+        "condition.of[0]: ha_check_observed is an event the leader sends once; it cannot go in a condition tree, keep it as its own rule"
+    );
+}

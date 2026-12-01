@@ -175,7 +175,7 @@ fn value(v: &Value) -> String {
 const KEYWORDS: [&str; 8] = ["and", "or", "not", "for", "within", "true", "false", "null"];
 
 /// 따옴표 없이 쓸 수 있는 낱말(`any`, `vm-start`)
-fn is_word(s: &str) -> bool {
+pub(crate) fn is_word(s: &str) -> bool {
     let mut chars = s.chars();
     chars
         .next()
@@ -184,7 +184,7 @@ fn is_word(s: &str) -> bool {
         && !KEYWORDS.contains(&s)
 }
 
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         if c == '"' || c == '\\' {
@@ -233,7 +233,7 @@ pub fn parse_rule(src: &str) -> Result<(AlertCondition, u32), ExprError> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Tok {
+pub(crate) enum Tok {
     Word(String),
     /// 수(원문)와 바로 붙은 단위(`5m`의 `m`, `90%`의 `%`)
     Num(String, String),
@@ -243,12 +243,12 @@ enum Tok {
 }
 
 #[derive(Debug, Clone)]
-struct Token {
-    tok: Tok,
-    column: usize,
+pub(crate) struct Token {
+    pub(crate) tok: Tok,
+    pub(crate) column: usize,
 }
 
-fn lex(src: &str) -> Result<Vec<Token>, ExprError> {
+pub(crate) fn lex(src: &str) -> Result<Vec<Token>, ExprError> {
     let chars: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -743,6 +743,19 @@ mod tests {
 
     fn e(s: &str) -> String {
         parse(s).unwrap_err().to_string()
+    }
+
+    /// HA 검사 관찰(계획 82-7)은 이름 잎이다(CLI `alert rule create --when ha_check_observed`).
+    #[test]
+    fn ha_check_observed_is_a_name_leaf() {
+        assert_eq!(
+            parse_rule("ha_check_observed").unwrap(),
+            (AlertCondition::HaCheckObserved, 0)
+        );
+        assert_eq!(
+            print_rule(&AlertCondition::HaCheckObserved, 0),
+            "ha_check_observed"
+        );
     }
 
     /// 설계 §4의 예가 그대로 오간다.

@@ -1709,11 +1709,13 @@ mod tests {
         // 이 VM의 풀을 보는 storage 검사가 c에서 실패한다.
         let nas = HaCheckSpec {
             role: HaCheckRole::Storage,
-            target: HaCheckTarget::Pool { name: "nas".into() },
+            target: Some(HaCheckTarget::Pool { name: "nas".into() }),
+            when: None,
             on_fail: None,
             grace_secs: 10,
             nodes: BTreeMap::new(),
             enabled: true,
+            observe: false,
         };
         let failing = BTreeMap::from([(
             NodeId(c.id),

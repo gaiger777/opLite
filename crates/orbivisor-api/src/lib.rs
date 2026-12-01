@@ -39,6 +39,7 @@ mod ha;
 mod ha_checks;
 mod ha_groups;
 mod ha_health;
+mod ha_tree;
 pub mod health;
 mod history;
 mod images;
@@ -387,6 +388,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             ha_groups::update_ha_group,
             ha_groups::delete_ha_group
         ))
+        .routes(routes!(ha_checks::preview_ha_check))
+        .routes(routes!(ha_checks::observed_ha_checks))
         .routes(routes!(r::list_ha_checks, ha_checks::create_ha_check))
         .routes(routes!(
             r::get_ha_check,

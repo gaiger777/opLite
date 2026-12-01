@@ -1,6 +1,10 @@
 //! HA 상태 검사(설계 §8.2). 노드가 네트워크 링크·핑·스토리지 풀 경로를 5초마다 검사해 결과를 리스 갱신에 실어
 //! 보내고, 리더가 `grace_secs` 넘게 실패한 검사에 `on_fail`대로 대응한다. 검사 하나가 `HaCheck` 리소스 하나다
 //! (이름 = 검사 이름). 클러스터 링크의 자동 검사(`cluster-link-<n>`)는 리소스가 아니라 노드의 보고에만 있다.
+//!
+//! 다중 조건 검사(계획 82 §8): `target` 대신 `when`(조건 트리, [`tree`])을 둔다. 노드는 트리의 노드 잎을 재서
+//! `CheckReport.parts`로 보내고, 리더가 트리를 3값으로 평가해 펜싱 안전 규칙([`tree::check_safety`]·[`tree::decide`])을 지나
+//! 대응한다. `observe`면 대응 대신 했을 일만 기록한다.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -12,7 +16,10 @@ use thiserror::Error;
 use crate::network::valid_ifname;
 use crate::resource::{Kind, Resource, ResourceSpec};
 
+pub mod expr;
 pub mod tree;
+
+pub use tree::HaCondition;
 
 pub type HaCheck = Resource<HaCheckSpec, HaCheckStatus>;
 
@@ -38,8 +45,14 @@ pub const MAX_CHECK_ERROR: usize = 200;
 pub struct HaCheckSpec {
     /// 검사하는 네트워크·장치의 쓰임. 기본 대응과 영향받는 VM을 정한다.
     pub role: HaCheckRole,
-    /// 모든 노드의 검사 대상(노드별 덮기가 없을 때)
-    pub target: HaCheckTarget,
+    /// 모든 노드의 검사 대상(노드별 덮기가 없을 때). `when`과 둘 중 하나만 준다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub target: Option<HaCheckTarget>,
+    /// 다중 조건(계획 82 §8 — 잎이 참이면 실패). `target`과 둘 중 하나만 준다. 노드별 덮기(`nodes`)와 같이 쓰지 못한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub when: Option<HaCondition>,
     /// 실패했을 때의 대응. 없으면 역할의 기본(`storage` → `restart_elsewhere`, `vm` → `migrate`,
     /// `management` → `warn`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,6 +70,10 @@ pub struct HaCheckSpec {
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     #[cfg_attr(feature = "openapi", schema(default = true))]
     pub enabled: bool,
+    /// 관찰 모드(계획 82 §8.4 — `when` 검사만): grace를 넘긴 참에 대응 대신 기록 Task `ha-check-observe`(했을 일)만 쓴다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub observe: bool,
 }
 
 impl ResourceSpec for HaCheckSpec {
@@ -80,6 +97,8 @@ pub enum HaCheckRole {
     Storage,
     /// VM 네트워크. 영향받는 VM은 그 인터페이스 뒤의 브리지를 쓰는 VM
     Vm,
+    /// 노드 전체(계획 82 §8.1). 영향받는 VM은 그 노드의 모든 HA VM
+    Node,
 }
 
 impl HaCheckRole {
@@ -88,23 +107,26 @@ impl HaCheckRole {
             Self::Management => "management",
             Self::Storage => "storage",
             Self::Vm => "vm",
+            Self::Node => "node",
         }
     }
 
     /// `on_fail`이 없을 때의 대응
     pub fn default_action(self) -> HaCheckAction {
         match self {
-            Self::Management => HaCheckAction::Warn,
+            Self::Management | Self::Node => HaCheckAction::Warn,
             Self::Storage => HaCheckAction::RestartElsewhere,
             Self::Vm => HaCheckAction::Migrate,
         }
     }
 
     /// 이 역할에 둘 수 있는 대응. 스토리지는 디스크 I/O가 멈추면 라이브 마이그레이션이 끝나지 않으므로
-    /// `migrate`를 받지 않고, 관리 네트워크는 VM을 옮길 까닭이 없으므로 경고와 전원 끄기만 받는다.
+    /// `migrate`를 받지 않고, 관리 네트워크는 VM을 옮길 까닭이 없으므로 경고와 전원 끄기만 받는다. 노드 전체는 경고·옮기기·
+    /// 전원 끄기를 받는다(VM 하나의 네트워크·스토리지가 아니라 노드가 위험할 때 — 예: 비우기).
     pub fn allows(self, action: HaCheckAction) -> bool {
         match self {
             Self::Management => matches!(action, HaCheckAction::Warn | HaCheckAction::Fence),
+            Self::Node => action != HaCheckAction::RestartElsewhere,
             Self::Storage => action != HaCheckAction::Migrate,
             Self::Vm => true,
         }
@@ -210,7 +232,9 @@ impl HaCheckTarget {
                 }
                 via.as_deref().map_or(Ok(()), ifname)
             }
-            Self::Pool { .. } if role != HaCheckRole::Storage => Err(HaCheckError::PoolRole(role)),
+            Self::Pool { .. } if !matches!(role, HaCheckRole::Storage | HaCheckRole::Node) => {
+                Err(HaCheckError::PoolRole(role))
+            }
             Self::Pool { .. } => Ok(()),
         }
     }
@@ -236,7 +260,7 @@ pub enum HaCheckError {
     DuplicateAddress(IpAddr),
     #[error("need {need} is out of range: use 1-{addresses} (the number of addresses)")]
     Need { need: u8, addresses: usize },
-    #[error("a pool target needs role storage, not {0}")]
+    #[error("a pool target needs role storage or node, not {0}")]
     PoolRole(HaCheckRole),
     #[error("on_fail {action} is not allowed for role {role}")]
     Action {
@@ -251,6 +275,18 @@ pub enum HaCheckError {
         want: &'static str,
         got: &'static str,
     },
+    #[error("give either target or when, not both")]
+    TargetAndWhen,
+    #[error("give a target or a when condition")]
+    NoTarget,
+    #[error(
+        "per-node targets (nodes) cannot be used with when: split the check per node or use the same interface names"
+    )]
+    WhenNodes,
+    #[error("observe only applies to checks with a when condition")]
+    ObserveTarget,
+    #[error("{0}")]
+    When(Box<tree::HaTreeError>),
 }
 
 impl HaCheckSpec {
@@ -259,12 +295,33 @@ impl HaCheckSpec {
         self.on_fail.unwrap_or_else(|| self.role.default_action())
     }
 
-    /// 노드 `node`(이름)의 검사 대상: 덮기가 있으면 그것, 없으면 `target`
-    pub fn target_for(&self, node: &str) -> &HaCheckTarget {
-        self.nodes.get(node).unwrap_or(&self.target)
+    /// 노드 `node`(이름)의 검사 대상: 덮기가 있으면 그것, 없으면 `target`(다중 조건 검사는 없음)
+    pub fn target_for(&self, node: &str) -> Option<&HaCheckTarget> {
+        self.nodes.get(node).or(self.target.as_ref())
     }
 
-    /// 형식만 본다(노드·풀이 있는지, 풀이 공유인지는 API가 본다).
+    /// 검사가 보는 풀 이름(대상·덮기·조건의 `pool` 잎 — API가 공유 풀인지 본다)
+    pub fn pools(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = self
+            .target
+            .iter()
+            .chain(self.nodes.values())
+            .filter_map(|t| match t {
+                HaCheckTarget::Pool { name } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        if let Some(when) = &self.when {
+            out.extend(when.leaves().into_iter().filter_map(|l| match l {
+                HaCondition::Pool { name, .. } => Some(name.as_str()),
+                _ => None,
+            }));
+        }
+        out
+    }
+
+    /// 형식만 본다(노드·풀이 있는지, 풀이 공유인지는 API가 본다). 다중 조건 검사는 트리 형식과 펜싱 안전 규칙
+    /// ([`tree::check_safety`] — 위험 대응이면 가지마다 직접 증거, grace 하한)도 본다.
     pub fn validate(&self) -> Result<(), HaCheckError> {
         if !(MIN_GRACE_SECS..=MAX_GRACE_SECS).contains(&self.grace_secs) {
             return Err(HaCheckError::Grace(self.grace_secs));
@@ -277,12 +334,29 @@ impl HaCheckSpec {
                 action,
             });
         }
-        self.target.validate(self.role)?;
+        let main = match (&self.target, &self.when) {
+            (Some(_), Some(_)) => return Err(HaCheckError::TargetAndWhen),
+            (None, None) => return Err(HaCheckError::NoTarget),
+            (None, Some(when)) => {
+                if !self.nodes.is_empty() {
+                    return Err(HaCheckError::WhenNodes);
+                }
+                when.validate(self.role)
+                    .map_err(|e| HaCheckError::When(Box::new(e)))?;
+                return tree::check_safety(when, self.action(), self.grace_secs)
+                    .map_err(|e| HaCheckError::When(Box::new(e)));
+            }
+            (Some(target), None) => target,
+        };
+        if self.observe {
+            return Err(HaCheckError::ObserveTarget);
+        }
+        main.validate(self.role)?;
         for (node, target) in &self.nodes {
-            if target.kind() != self.target.kind() {
+            if target.kind() != main.kind() {
                 return Err(HaCheckError::OverrideKind {
                     node: node.clone(),
-                    want: self.target.kind(),
+                    want: main.kind(),
                     got: target.kind(),
                 });
             }
@@ -308,6 +382,10 @@ fn is_true(b: &bool) -> bool {
     *b
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 fn one() -> u8 {
     1
 }
@@ -327,6 +405,15 @@ pub struct CheckReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub since: Option<u64>,
+    /// 다중 조건 검사(계획 82 §8.2): 트리의 노드 잎(`link`·`ping`·`pool`·`cluster_link`)마다 결과, 깊이 우선 차례. 이때
+    /// `state`는 `unknown`이고 리더가 트리를 평가한다. 옛 노드의 보고에는 없다(리더는 모름으로 읽는다).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub parts: Vec<CheckState>,
+    /// `parts`를 잰 검사 spec의 리비전. 리더는 지금 spec과 다른 판의 보고를 버린다(모름).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub rev: Option<u64>,
 }
 
 impl CheckReport {
@@ -342,6 +429,22 @@ impl CheckReport {
             state,
             error: error.map(truncate_error),
             since,
+            parts: Vec::new(),
+            rev: None,
+        }
+    }
+
+    /// 다중 조건 검사의 보고: 노드 잎마다의 결과(`parts`)와 잰 spec 리비전(`rev`). `state`는 `unknown`이다.
+    pub fn parts(
+        name: impl Into<String>,
+        parts: Vec<CheckState>,
+        rev: u64,
+        error: Option<String>,
+    ) -> Self {
+        Self {
+            parts,
+            rev: Some(rev),
+            ..Self::new(name, CheckState::Unknown, error, None)
         }
     }
 }
@@ -372,6 +475,95 @@ pub enum CheckState {
     Unknown,
 }
 
+/// `POST /ha-checks/-preview`의 몸(계획 82 §6.2): 저장하지 않은 검사를 지금 값으로 평가한다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct HaCheckPreviewRequest {
+    pub spec: HaCheckSpec,
+    /// 고치는 검사의 이름(같은 spec이면 노드가 잰 그 검사의 결과를 그대로 쓴다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub name: Option<String>,
+}
+
+/// 리더가 이 결과로 할 일(지금 평가 — 10분에 노드 하나 규칙은 보지 않는다)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum HaPreviewOutcome {
+    /// 참이 아님(거짓·모름)
+    Nothing,
+    /// 대응이 `warn`
+    Warn,
+    /// 보고한 노드의 과반에서 참 — 공유 장비 문제로 경고만
+    Shared,
+    /// 리더 자신 — 끄지 않고 경고만
+    Leader,
+    /// grace가 지나면 대응한다(관찰 모드면 기록만).
+    Respond,
+}
+
+/// 잎 하나의 지금 평가(트리의 잎 깊이 우선 차례)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HaPreviewLeaf {
+    pub truth: crate::alert::Truth,
+    /// 값 한 줄(`link(bond0): failing`, `power_off: no (the lease is alive)`)
+    pub text: String,
+}
+
+/// 노드 하나의 지금 평가
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HaPreviewNode {
+    pub node: String,
+    pub truth: crate::alert::Truth,
+    pub leaves: Vec<HaPreviewLeaf>,
+    /// 참인 가지(`link(bond0) and pool(nas)`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub branches: Vec<String>,
+    pub outcome: HaPreviewOutcome,
+}
+
+/// `POST /ha-checks/-preview`의 답
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HaCheckPreviewResponse {
+    /// 노드 이름 순
+    pub nodes: Vec<HaPreviewNode>,
+    /// 사람에게 보일 덧말(영어)
+    pub notes: Vec<String>,
+    /// 조건 식(CLI `--when`과 같은 글)
+    pub expression: String,
+}
+
+/// 검사 하나의 관찰 기록 요약(`GET /ha-checks/-observed` — 지난 7일)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HaCheckObserved {
+    pub check: String,
+    /// 지난 7일의 관찰 기록 Task(`ha-check-observe`) 수 — "했을 일"
+    pub count: u32,
+    /// 마지막 기록의 때(유닉스 ms)
+    pub last_at: u64,
+    /// 마지막 기록의 노드 이름
+    pub last_node: String,
+    /// 마지막 기록에서 했을 대응
+    pub last_would: HaCheckAction,
+    /// 마지막 기록의 설명
+    pub last_detail: String,
+}
+
+/// `GET /ha-checks/-observed`의 답
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HaCheckObservedList {
+    /// 기록이 있는 검사만(이름 순)
+    pub checks: Vec<HaCheckObserved>,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -398,13 +590,15 @@ mod tests {
             s,
             HaCheckSpec {
                 role: HaCheckRole::Storage,
-                target: HaCheckTarget::Link {
+                target: Some(HaCheckTarget::Link {
                     iface: "bond1".into()
-                },
+                }),
+                when: None,
                 on_fail: None,
                 grace_secs: 10,
                 nodes: BTreeMap::new(),
                 enabled: true,
+                observe: false,
             }
         );
         assert_eq!(serde_json::to_value(&s).unwrap(), text);
@@ -433,13 +627,16 @@ mod tests {
             "role": "management",
             "target": { "kind": "ping", "addresses": ["10.0.0.1"] }
         }));
-        assert!(matches!(s.target, HaCheckTarget::Ping { need: 1, .. }));
+        assert!(matches!(
+            s.target,
+            Some(HaCheckTarget::Ping { need: 1, .. })
+        ));
         let s = spec(json!({ "role": "storage", "target": { "kind": "pool", "name": "nfs1" } }));
         assert_eq!(
             s.target,
-            HaCheckTarget::Pool {
+            Some(HaCheckTarget::Pool {
                 name: "nfs1".into()
-            }
+            })
         );
     }
 
@@ -630,15 +827,15 @@ mod tests {
         }));
         assert_eq!(
             s.target_for("a"),
-            &HaCheckTarget::Link {
+            Some(&HaCheckTarget::Link {
                 iface: "bond0".into()
-            }
+            })
         );
         assert_eq!(
             s.target_for("b"),
-            &HaCheckTarget::Link {
+            Some(&HaCheckTarget::Link {
                 iface: "bond1".into()
-            }
+            })
         );
     }
 
@@ -669,6 +866,107 @@ mod tests {
         assert_eq!(
             serde_json::to_value(CheckState::Degraded).unwrap(),
             "degraded"
+        );
+    }
+
+    /// 기존 단일 대상 검사의 JSON은 계획 82 전과 바이트까지 같다(새 칸은 쓰지 않는다).
+    #[test]
+    fn single_target_checks_are_written_as_before() {
+        for text in [
+            r#"{"role":"storage","target":{"kind":"link","iface":"bond1"}}"#,
+            r#"{"role":"vm","target":{"kind":"ping","addresses":["10.0.0.1"],"need":1},"on_fail":"fence","grace_secs":30,"nodes":{"b":{"kind":"ping","addresses":["10.0.1.1"],"need":1}},"enabled":false}"#,
+        ] {
+            let s: HaCheckSpec = serde_json::from_str(text).unwrap();
+            assert_eq!(serde_json::to_string(&s).unwrap(), text);
+            assert!(s.when.is_none() && !s.observe);
+        }
+        let r = CheckReport::new("x", CheckState::Ok, None, None);
+        assert_eq!(
+            serde_json::to_string(&r).unwrap(),
+            r#"{"name":"x","state":"ok"}"#
+        );
+    }
+
+    /// 다중 조건 검사(계획 82 §8): target·when 하나만, 노드별 덮기 없음, observe는 when만, 트리 형식과 안전 규칙
+    #[test]
+    fn when_checks() {
+        let when = json!({"kind": "any", "of": [{"kind": "power_off"},
+            {"kind": "all", "of": [{"kind": "link", "iface": "bond0"}, {"kind": "pool", "name": "ceph-rbd"}]}]});
+        let text = json!({"role": "node", "when": when, "on_fail": "fence", "grace_secs": 30, "observe": true});
+        let s = spec(text.clone());
+        assert_eq!(serde_json::to_value(&s).unwrap(), text);
+        assert_eq!(s.validate(), Ok(()));
+        assert_eq!(s.target_for("a"), None);
+        assert_eq!(s.pools(), ["ceph-rbd"]);
+        let r = CheckReport::parts("rack", vec![CheckState::Failing, CheckState::Ok], 7, None);
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            json!({"name": "rack", "state": "unknown", "parts": ["failing", "ok"], "rev": 7})
+        );
+        // 옛 노드의 보고(parts 없음)도 읽는다.
+        let old: CheckReport =
+            serde_json::from_value(json!({"name": "rack", "state": "ok"})).unwrap();
+        assert!(old.parts.is_empty() && old.rev.is_none());
+
+        let check = |v: serde_json::Value| spec(v).validate().map_err(|e| e.to_string());
+        let link = json!({"kind": "link", "iface": "eth0"});
+        assert_eq!(
+            check(json!({"role": "vm", "target": link, "when": link})),
+            Err("give either target or when, not both".into())
+        );
+        assert_eq!(
+            check(json!({"role": "vm"})),
+            Err("give a target or a when condition".into())
+        );
+        assert_eq!(
+            check(json!({"role": "vm", "when": {"kind": "all", "of": [link, link]}, "nodes": {"b": link}})),
+            Err("per-node targets (nodes) cannot be used with when: split the check per node or use the same interface names".into())
+        );
+        assert_eq!(
+            check(json!({"role": "vm", "target": link, "observe": true})),
+            Err("observe only applies to checks with a when condition".into())
+        );
+        // 하드웨어만 가지로는 끄지 않는다(관찰 모드여도 — 켜는 순간 안전해야 한다).
+        let hw = json!({"kind": "all", "of": [{"kind": "hardware", "component": "psu_redundancy"},
+            {"kind": "hardware", "component": "fan"}]});
+        assert!(
+            check(json!({"role": "node", "when": hw, "on_fail": "fence", "grace_secs": 60, "observe": true}))
+                .unwrap_err()
+                .starts_with("the branch 'hardware(psu_redundancy) and hardware(fan)' has no direct evidence")
+        );
+        assert_eq!(
+            check(json!({"role": "node", "when": hw, "on_fail": "migrate"})),
+            Ok(())
+        );
+        // grace 하한(위험 대응 + when 30초, power_off만이면 10초)
+        assert_eq!(
+            check(
+                json!({"role": "storage", "when": {"kind": "all", "of": [link, {"kind": "pool", "name": "p"}]}, "grace_secs": 29})
+            ),
+            Err("grace_secs 29 is too short for this check: use at least 30".into())
+        );
+        assert_eq!(
+            check(json!({"role": "management", "when": {"kind": "power_off"}, "on_fail": "fence"})),
+            Ok(())
+        );
+        // 역할 node: 경고·옮기기·끄기, 다른 노드에서 켜기는 없음. 풀 잎을 받는다.
+        assert_eq!(
+            check(
+                json!({"role": "node", "when": {"kind": "pool", "name": "p"}, "on_fail": "restart_elsewhere", "grace_secs": 60})
+            ),
+            Err("on_fail restart_elsewhere is not allowed for role node".into())
+        );
+        assert_eq!(HaCheckRole::Node.default_action(), HaCheckAction::Warn);
+        assert_eq!(
+            check(json!({"role": "node", "when": {"kind": "pool", "name": "p"}})),
+            Ok(())
+        );
+        // 트리 형식 오류는 경로와 함께
+        assert_eq!(
+            check(
+                json!({"role": "vm", "when": {"kind": "all", "of": [link, {"kind": "pool", "name": "p"}]}})
+            ),
+            Err("when.of[1]: a pool target needs role storage or node, not vm".into())
         );
     }
 

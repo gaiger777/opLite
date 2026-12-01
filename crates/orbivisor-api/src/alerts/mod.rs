@@ -8,7 +8,7 @@
 
 mod book;
 mod engine;
-mod power;
+pub(crate) mod power;
 pub mod preview;
 mod send;
 mod trees;
@@ -92,8 +92,13 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_dr() {
         require_feature(&state.cluster, orbivisor_types::node::DR_PLANS)?;
     }
-    // 조건 트리(계획 82)는 옛 노드가 풀지 못한다.
-    if spec.condition.is_tree() {
+    // 조건 트리와 HA 검사 관찰(계획 82)은 옛 노드가 풀지 못한다.
+    if spec.condition.is_tree()
+        || matches!(
+            spec.condition,
+            orbivisor_types::alert::AlertCondition::HaCheckObserved
+        )
+    {
         require_feature(&state.cluster, orbivisor_types::node::RULE_BUILDER)?;
     }
     // 대상 없는 규칙과 합류 조건(계획 79)은 옛 노드가 고치지 못하거나 풀지 못한다.

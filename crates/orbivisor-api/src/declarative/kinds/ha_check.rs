@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use orbivisor_cluster::Cluster;
-use orbivisor_types::ha_check::{AUTO_PREFIX, HaCheckSpec, HaCheckTarget};
+use orbivisor_types::ha_check::{AUTO_PREFIX, HaCheckSpec};
 use orbivisor_types::manifest::{ManifestKind, ManifestState};
 use serde_json::Value;
 use uuid::Uuid;
@@ -35,12 +35,8 @@ impl Adapter for HaCheckAdapter {
         let Ok(spec) = typed::<HaCheckSpec>(spec) else {
             return Vec::new();
         };
-        let pools = std::iter::once(&spec.target)
-            .chain(spec.nodes.values())
-            .filter_map(|t| match t {
-                HaCheckTarget::Pool { name } => Some(name.clone()),
-                _ => None,
-            });
+        // 대상·덮기·다중 조건의 `pool` 잎(계획 82)
+        let pools: Vec<String> = spec.pools().into_iter().map(str::to_string).collect();
         super::refs_of(ManifestKind::StoragePool, pools)
     }
 

@@ -618,11 +618,13 @@ async fn does_not_move_to_a_node_failing_a_check_on_the_vm() {
         "nas",
         HaCheckSpec {
             role: HaCheckRole::Storage,
-            target: HaCheckTarget::Pool { name: "nas".into() },
+            target: Some(HaCheckTarget::Pool { name: "nas".into() }),
+            when: None,
             on_fail: None,
             grace_secs: 10,
             nodes: Default::default(),
             enabled: true,
+            observe: false,
         },
     );
     c.env.cluster.create(&check).await.unwrap();
@@ -738,11 +740,13 @@ async fn applying_checks_the_recommendation_again() {
         "nas",
         HaCheckSpec {
             role: HaCheckRole::Storage,
-            target: HaCheckTarget::Pool { name: "nas".into() },
+            target: Some(HaCheckTarget::Pool { name: "nas".into() }),
+            when: None,
             on_fail: None,
             grace_secs: 10,
             nodes: Default::default(),
             enabled: true,
+            observe: false,
         },
     );
     c.env.cluster.create(&check).await.unwrap();

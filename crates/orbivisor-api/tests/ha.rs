@@ -2648,11 +2648,13 @@ async fn ha_check(
         name,
         HaCheckSpec {
             role,
-            target,
+            target: Some(target),
+            when: None,
             on_fail,
             grace_secs: 1,
             nodes: Default::default(),
             enabled: true,
+            observe: false,
         },
     );
     env.cluster.create(&check).await.unwrap();
@@ -3679,5 +3681,411 @@ async fn failback_skips_a_vm_being_restarted_elsewhere() {
     eventually("failback task", || !migrate_tasks(&env).is_empty()).await;
     assert_eq!(migrate_tasks(&env), [(a.id, low, high)]);
     renewer.abort();
+    manager.shutdown().await;
+}
+
+// ---- 다중 조건 검사(계획 82 §8) — 끄면 안 되는 경우부터 ----
+
+/// 다중 조건 검사를 저장소에 직접 만든다(grace 1초 — 검증을 건너뛰어 시험을 빠르게). 리비전을 돌려준다.
+async fn tree_check(
+    env: &Env,
+    name: &str,
+    role: HaCheckRole,
+    when: serde_json::Value,
+    on_fail: HaCheckAction,
+    observe: bool,
+) -> u64 {
+    let check = Resource::new(
+        name,
+        HaCheckSpec {
+            role,
+            target: None,
+            when: Some(serde_json::from_value(when).unwrap()),
+            on_fail: Some(on_fail),
+            grace_secs: 1,
+            nodes: Default::default(),
+            enabled: true,
+            observe,
+        },
+    );
+    env.cluster.create(&check).await.unwrap()
+}
+
+fn link_and_pool() -> serde_json::Value {
+    json!({ "kind": "all", "of": [{ "kind": "link", "iface": "bond0" }, { "kind": "pool", "name": "nas" }] })
+}
+
+/// 노드 `node`의 이름으로 `reports`(바꿀 수 있음)를 실어 리스를 200ms마다 갱신한다(검사기 대신 — 다중 조건 검사는
+/// 오래된 리스의 잎을 모름으로 본다). 펜싱 중이면 거절되어도 그대로 돈다.
+fn keep_reporting(
+    env: &Env,
+    node: Uuid,
+    reports: Arc<Mutex<Vec<CheckReport>>>,
+) -> tokio::task::JoinHandle<()> {
+    let cluster = env.cluster.clone();
+    tokio::spawn(async move {
+        loop {
+            let checks = reports.lock().unwrap().clone();
+            let _ = cluster
+                .execute_as_leader(LeaderRequest::RenewLease {
+                    node: NodeId(node),
+                    checks,
+                    load: None,
+                })
+                .await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+}
+
+fn parts(name: &str, states: &[CheckState], rev: u64) -> CheckReport {
+    CheckReport::parts(name, states.to_vec(), rev, None)
+}
+
+/// 기록 Task `ha-check-observe`(대상 노드, op)
+fn observe_tasks(env: &Env) -> Vec<(Uuid, TaskOp)> {
+    let (_, tasks) = env.cluster.list::<TaskSpec>().unwrap();
+    tasks
+        .into_iter()
+        .filter(|t| matches!(t.spec.op, TaskOp::HaCheckObserve { .. }))
+        .map(|t| (t.spec.target, t.spec.op))
+        .collect()
+}
+
+/// `link(bond0) and pool(nas)`: 옛 노드의 보고(parts 없음)·다른 리비전의 보고·잎 하나만 실패는 아무것도 하지 않고, 둘 다
+/// 실패하면 grace 뒤에 끈다. 끄면 리스가 끝난 노드처럼 HA VM을 옮긴다.
+#[tokio::test]
+async fn a_tree_check_fences_only_when_every_condition_of_a_branch_fails() {
+    let env = Env::start().await;
+    let n1 = fast_node(&env, "n1", None, 600).await;
+    let mut others = Vec::new();
+    for name in ["s1", "s2", "s3"] {
+        others.push(fast_node(&env, name, None, 600).await);
+    }
+    fence_node(&env, n1, "n1", &["ok"]).await;
+    let a = vm(&env, "a-vm", n1, true, PowerState::Running).await;
+    let rev = tree_check(
+        &env,
+        "rack",
+        HaCheckRole::Storage,
+        link_and_pool(),
+        HaCheckAction::Fence,
+        false,
+    )
+    .await;
+    let mine = Arc::new(Mutex::new(vec![CheckReport::new(
+        "rack",
+        CheckState::Failing,
+        Some("old node".into()),
+        None,
+    )]));
+    let reporter = keep_reporting(&env, n1, mine.clone());
+    let _keep: Vec<_> = others
+        .iter()
+        .map(|n| {
+            keep_reporting(
+                &env,
+                *n,
+                Arc::new(Mutex::new(vec![parts(
+                    "rack",
+                    &[CheckState::Ok, CheckState::Ok],
+                    rev,
+                )])),
+            )
+        })
+        .collect();
+    let fence = Arc::new(FakeFence::default());
+    let manager = fence_manager(&env, fence.clone());
+    let quiet = |what: &str| {
+        assert!(fence.calls().is_empty(), "{what}");
+        assert!(
+            check_tasks(&env).is_empty(),
+            "{what}: {:?}",
+            check_tasks(&env)
+        );
+    };
+    // 옛 노드의 보고(parts 없음)는 모름
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    quiet("old report");
+    // 다른 리비전을 잰 보고는 버린다.
+    *mine.lock().unwrap() = vec![parts(
+        "rack",
+        &[CheckState::Failing, CheckState::Failing],
+        rev + 1,
+    )];
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    quiet("other revision");
+    // 하나만 실패: 거짓
+    *mine.lock().unwrap() = vec![parts(
+        "rack",
+        &[CheckState::Failing, CheckState::Degraded],
+        rev,
+    )];
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    quiet("one condition");
+    // 둘 다 실패: grace(1초) 뒤에 끈다.
+    *mine.lock().unwrap() = vec![parts(
+        "rack",
+        &[CheckState::Failing, CheckState::Failing],
+        rev,
+    )];
+    eventually("powered off", || !fence.calls().is_empty()).await;
+    reporter.abort();
+    assert_eq!(fence.calls(), [("n1".into(), "ok".into())]);
+    eventually("HA VM recovered", || {
+        get(&env, a.id)
+            .spec
+            .node
+            .is_some_and(|n| others.contains(&n))
+    })
+    .await;
+    assert_eq!(
+        check_tasks(&env),
+        [(
+            n1,
+            TaskOp::HaCheck {
+                check: "rack".into(),
+                action: HaCheckAction::Fence,
+                vms: vec!["a-vm".into()],
+                detail:
+                    "condition met: link(bond0) and pool(nas); requested a power-off of the node"
+                        .into(),
+            },
+            succeeded(),
+        )]
+    );
+    manager.shutdown().await;
+}
+
+/// 리스가 오래된 노드(검사 결과를 보내지 않음)의 노드 잎은 모름이라 실패가 아니다 — 끄지 않는다.
+#[tokio::test]
+async fn a_stale_lease_never_makes_a_tree_check_fail() {
+    let env = Env::start().await;
+    let n1 = fast_node(&env, "n1", None, 600).await;
+    let n2 = fast_node(&env, "n2", None, 600).await;
+    let n3 = fast_node(&env, "n3", None, 600).await;
+    fence_node(&env, n1, "n1", &["ok"]).await;
+    vm(&env, "a-vm", n1, true, PowerState::Running).await;
+    let rev = tree_check(
+        &env,
+        "rack",
+        HaCheckRole::Storage,
+        json!({ "kind": "any", "of": [{ "kind": "link", "iface": "bond0" }, { "kind": "pool", "name": "nas" }] }),
+        HaCheckAction::Fence,
+        false,
+    )
+    .await;
+    // n1은 실패를 한 번 보내고 멈춘다(리스가 오래됨).
+    renew_with(
+        &env.cluster,
+        n1,
+        vec![parts(
+            "rack",
+            &[CheckState::Failing, CheckState::Failing],
+            rev,
+        )],
+    )
+    .await;
+    for n in [n2, n3] {
+        keep_reporting(
+            &env,
+            n,
+            Arc::new(Mutex::new(vec![parts(
+                "rack",
+                &[CheckState::Ok, CheckState::Ok],
+                rev,
+            )])),
+        );
+    }
+    // 갱신 간격(1초)의 2.5배가 지나 리스가 오래된 뒤에 리더가 본다.
+    tokio::time::sleep(Duration::from_millis(2600)).await;
+    let fence = Arc::new(FakeFence::default());
+    let manager = fence_manager(&env, fence.clone());
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(fence.calls().is_empty());
+    assert!(check_tasks(&env).is_empty(), "{:?}", check_tasks(&env));
+    manager.shutdown().await;
+}
+
+/// 관찰 모드: 대응하지 않고 했을 일만 실패마다 한 번 기록한다(끄지 않음, VM 그대로).
+#[tokio::test]
+async fn an_observe_mode_tree_check_only_records() {
+    let env = Env::start().await;
+    let n1 = fast_node(&env, "n1", None, 600).await;
+    let n2 = fast_node(&env, "n2", None, 600).await;
+    let n3 = fast_node(&env, "n3", None, 600).await;
+    fence_node(&env, n1, "n1", &["ok"]).await;
+    let a = vm(&env, "a-vm", n1, true, PowerState::Running).await;
+    let rev = tree_check(
+        &env,
+        "rack",
+        HaCheckRole::Node,
+        link_and_pool(),
+        HaCheckAction::Fence,
+        true,
+    )
+    .await;
+    keep_reporting(
+        &env,
+        n1,
+        Arc::new(Mutex::new(vec![parts(
+            "rack",
+            &[CheckState::Failing, CheckState::Failing],
+            rev,
+        )])),
+    );
+    for n in [n2, n3] {
+        keep_reporting(
+            &env,
+            n,
+            Arc::new(Mutex::new(vec![parts(
+                "rack",
+                &[CheckState::Ok, CheckState::Failing],
+                rev,
+            )])),
+        );
+    }
+    let fence = Arc::new(FakeFence::default());
+    let manager = fence_manager(&env, fence.clone());
+    eventually("observed", || observe_tasks(&env).len() == 1).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        observe_tasks(&env),
+        [(
+            n1,
+            TaskOp::HaCheckObserve {
+                check: "rack".into(),
+                would: HaCheckAction::Fence,
+                branches: vec!["link(bond0) and pool(nas)".into()],
+                leaves: vec!["link(bond0): failing".into(), "pool(nas): failing".into()],
+                detail: "condition met: link(bond0) and pool(nas); would power off the node".into(),
+            }
+        )]
+    );
+    assert!(fence.calls().is_empty());
+    assert!(check_tasks(&env).is_empty());
+    assert_eq!(get(&env, a.id).spec.node, Some(n1));
+    manager.shutdown().await;
+}
+
+/// 두 노드가 함께 참이면 하나만 끄고 다른 하나는 기다린다는 경고 한 번(10분에 노드 하나).
+#[tokio::test]
+async fn two_nodes_failing_a_tree_check_together_are_handled_one_at_a_time() {
+    let env = Env::start().await;
+    let mut ids = Vec::new();
+    for name in ["a", "b", "c", "d", "e"] {
+        ids.push((fast_node(&env, name, None, 600).await, name));
+    }
+    let rev = tree_check(
+        &env,
+        "rack",
+        HaCheckRole::Storage,
+        link_and_pool(),
+        HaCheckAction::Fence,
+        false,
+    )
+    .await;
+    let mut reporters = Vec::new();
+    for (i, (id, name)) in ids.iter().enumerate() {
+        let state = if i < 2 {
+            CheckState::Failing
+        } else {
+            CheckState::Ok
+        };
+        if i < 2 {
+            fence_node(&env, *id, name, &["ok"]).await;
+            vm(&env, &format!("{name}-vm"), *id, true, PowerState::Running).await;
+        }
+        reporters.push(keep_reporting(
+            &env,
+            *id,
+            Arc::new(Mutex::new(vec![parts("rack", &[state, state], rev)])),
+        ));
+    }
+    let fence = Arc::new(FakeFence::default());
+    let manager = fence_manager(&env, fence.clone());
+    eventually("one powered off", || fence.calls().len() == 1).await;
+    eventually("the other held", || check_tasks(&env).len() == 2).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(fence.calls().len(), 1);
+    let off = &fence.calls()[0].0;
+    let mut tasks = check_tasks(&env);
+    tasks.sort_by_key(|(_, op, _)| {
+        !matches!(
+            op,
+            TaskOp::HaCheck {
+                action: HaCheckAction::Fence,
+                ..
+            }
+        )
+    });
+    let fenced = ids.iter().find(|(_, n)| n == off).unwrap().0;
+    let held = ids[..2].iter().find(|(id, _)| *id != fenced).unwrap().0;
+    assert_eq!(tasks[0].0, fenced);
+    assert_eq!(
+        tasks[1],
+        (
+            held,
+            TaskOp::HaCheck {
+                check: "rack".into(),
+                action: HaCheckAction::Warn,
+                vms: vec![],
+                detail: "condition met: link(bond0) and pool(nas); another node was handled by a multi-condition HA check in the last 10 minutes; waiting".into(),
+            },
+            succeeded(),
+        )
+    );
+    for r in reporters {
+        r.abort();
+    }
+    manager.shutdown().await;
+}
+
+/// `power_off`: 리스가 오래된 노드의 BMC가 꺼짐이라고 답하면 끄기 명령 없이 그 HA VM을 옮긴다(꺼짐 확인).
+#[tokio::test]
+async fn a_power_off_condition_recovers_without_a_power_off_command() {
+    let env = Env::start().await;
+    let failed = fast_node(&env, "failed", None, 600).await;
+    let spare = fast_node(&env, "spare", None, 600).await;
+    let other = fast_node(&env, "other", None, 600).await;
+    keep_alive(&env, env.node);
+    keep_alive(&env, spare);
+    keep_alive(&env, other);
+    fence_node(&env, failed, "failed", &["ok"]).await;
+    let a = vm(&env, "a-vm", failed, true, PowerState::Running).await;
+    tree_check(
+        &env,
+        "off",
+        HaCheckRole::Node,
+        json!({ "kind": "power_off" }),
+        HaCheckAction::Fence,
+        false,
+    )
+    .await;
+    let fence = Arc::new(FakeFence::default());
+    // BMC는 이미 꺼졌다고 답한다(끄기 호출은 적히지 않는다).
+    fence.off.lock().unwrap().push(failed);
+    let manager = fence_manager(&env, fence.clone());
+    eventually("HA VM recovered", || {
+        let n = get(&env, a.id).spec.node;
+        n == Some(spare) || n == Some(other)
+    })
+    .await;
+    assert!(fence.calls().is_empty(), "{:?}", fence.calls());
+    let tasks = check_tasks(&env);
+    assert_eq!(tasks.len(), 1, "{tasks:?}");
+    assert_eq!(
+        tasks[0],
+        (
+            failed,
+            TaskOp::HaCheck {
+                check: "off".into(),
+                action: HaCheckAction::Fence,
+                vms: vec!["a-vm".into()],
+                detail: "condition met: power_off; the BMC reports the node is off; recovering its HA VMs without a power-off".into(),
+            },
+            succeeded(),
+        )
+    );
     manager.shutdown().await;
 }

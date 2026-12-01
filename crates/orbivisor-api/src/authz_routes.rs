@@ -341,6 +341,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("PUT", "/ha-groups/{key}", Root(ClusterAdmin)),
     ("DELETE", "/ha-groups/{key}", Root(ClusterAdmin)),
     ("GET", "/ha-checks", Root(ClusterRead)),
+    ("POST", "/ha-checks/-preview", Root(ClusterRead)),
+    ("GET", "/ha-checks/-observed", Root(ClusterRead)),
     ("POST", "/ha-checks", Root(ClusterAdmin)),
     ("GET", "/ha-checks/{key}", Root(ClusterRead)),
     ("PUT", "/ha-checks/{key}", Root(ClusterAdmin)),

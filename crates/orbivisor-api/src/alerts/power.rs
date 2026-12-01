@@ -2,6 +2,9 @@
 //! **전원만** 읽는다(끄지 않는다). 결과는 `node_offline` 알림의 detail(`power: off (BMC)` …)과 조건 `node_power_off`에 쓴다.
 //! 읽기는 노드마다 하나씩 백그라운드로(펜싱 실행기의 시한 — 방법마다 15초), 오프라인인 동안 5분마다 다시 읽는다. 다시
 //! 온라인이 되거나 리더가 아니게 되면 잊는다(메모리에만).
+//!
+//! HA 검사의 `power_off` 잎(계획 82 §8.2)도 같은 읽기를 쓴다([`PowerReads::refresh_for`]): 리더의 HA 관리자가 리스가 오래된
+//! 노드를 5초마다 읽는다(방법마다 시한 15초, 읽는 중에는 새로 시작하지 않음).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -55,6 +58,8 @@ struct Entry {
     seen: PowerSeen,
     /// 마지막으로 읽기를 시작한 때(ms)
     started: i64,
+    /// 읽는 중
+    busy: bool,
 }
 
 /// 리더가 오프라인 노드마다 읽은 전원(엔진과 백그라운드 읽기가 나눠 씀)
@@ -115,25 +120,77 @@ impl PowerReads {
                         Entry {
                             seen: PowerSeen::Unknown("no power fencing configured".into()),
                             started: now,
+                            busy: false,
                         },
                     );
                     continue;
                 }
                 Err(_) => continue,
             };
-            // 다시 읽는 동안은 지난 결과를 그대로 보인다.
-            let seen = map
-                .get(&node.id)
-                .map_or(PowerSeen::Reading, |e| e.seen.clone());
-            map.insert(node.id, Entry { seen, started: now });
-            let (reads, fence, node) = (self.clone(), fence.clone(), node.clone());
-            tokio::spawn(async move {
-                let seen = summarize(&check(fence.as_ref(), &node, &spec).await);
-                if let Some(e) = reads.map.lock().unwrap().get_mut(&node.id) {
-                    e.seen = seen;
-                }
-            });
+            self.start(&mut map, fence, node, spec, now);
         }
+    }
+
+    /// HA 검사의 `power_off`(계획 82 §8.2): `targets`(리스가 오래된 노드와 그 펜싱 설정)만 남기고, 읽는 중이 아니며 처음이거나
+    /// `every_ms`가 지난 노드는 읽기를 시작한다. 펜싱 설정이 없으면 모름이다.
+    pub(crate) fn refresh_for(
+        &self,
+        fence: &Arc<dyn PowerFence>,
+        targets: Vec<(Node, Option<NodeFenceSpec>)>,
+        now: i64,
+        every_ms: i64,
+    ) {
+        let mut map = self.map.lock().unwrap();
+        map.retain(|id, _| targets.iter().any(|(n, _)| n.id == *id));
+        for (node, spec) in targets {
+            let Some(spec) = spec else {
+                map.insert(
+                    node.id,
+                    Entry {
+                        seen: PowerSeen::Unknown("no power fencing configured".into()),
+                        started: now,
+                        busy: false,
+                    },
+                );
+                continue;
+            };
+            let due = map
+                .get(&node.id)
+                .is_none_or(|e| !e.busy && now - e.started >= every_ms);
+            if due {
+                self.start(&mut map, fence, &node, spec, now);
+            }
+        }
+    }
+
+    /// 노드 하나의 읽기를 백그라운드로 시작한다(다시 읽는 동안은 지난 결과를 그대로 보인다).
+    fn start(
+        &self,
+        map: &mut HashMap<Uuid, Entry>,
+        fence: &Arc<dyn PowerFence>,
+        node: &Node,
+        spec: NodeFenceSpec,
+        now: i64,
+    ) {
+        let seen = map
+            .get(&node.id)
+            .map_or(PowerSeen::Reading, |e| e.seen.clone());
+        map.insert(
+            node.id,
+            Entry {
+                seen,
+                started: now,
+                busy: true,
+            },
+        );
+        let (reads, fence, node) = (self.clone(), fence.clone(), node.clone());
+        tokio::spawn(async move {
+            let seen = summarize(&check(fence.as_ref(), &node, &spec).await);
+            if let Some(e) = reads.map.lock().unwrap().get_mut(&node.id) {
+                e.seen = seen;
+                e.busy = false;
+            }
+        });
     }
 }
 

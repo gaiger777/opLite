@@ -146,6 +146,7 @@ async fn run(state: Arc<AppState>, config: AlertEngineConfig, mut stop: oneshot:
         tick_vms: HashMap::new(),
         power: PowerReads::default(),
         hw_events_seen: HashMap::new(),
+        ha_observed_seen: HashMap::new(),
     };
     let mut watch = engine.subscribe(true);
     let mut interval = tokio::time::interval(config.tick);
@@ -208,6 +209,8 @@ struct Engine {
     power: PowerReads,
     /// 리더: `hw_event` 규칙이 노드마다 마지막으로 본 이벤트 때((규칙, 노드) → 유닉스 초)
     hw_events_seen: HashMap<(Uuid, Uuid), u64>,
+    /// 리더: `ha_check_observed` 규칙이 마지막으로 본 관찰 기록 Task의 끝난 때(규칙 → 유닉스 ms)
+    ha_observed_seen: HashMap<Uuid, u64>,
 }
 
 /// 새 관찰 `now`에 같은 임기의 앞 관찰 `prev`가 알던 게이트웨이 주인 가운데 `now`에 없는 것을 더한다(리뷰 2 m5: A → 주인
@@ -836,6 +839,7 @@ impl Engine {
             self.leader_timers.clear();
             self.power.clear();
             self.hw_events_seen.clear();
+            self.ha_observed_seen.clear();
             return;
         }
         // 새 리더는 앞 리더가 쓴 상태를 아직 적용하지 않았을 수 있으므로 장벽 뒤에 다음 tick부터 본다.
@@ -953,6 +957,13 @@ impl Engine {
                             || !quiet.contains(&p.alert.subject.key(rule.id))
                     });
                     (status, out)
+                }
+                // HA 검사 관찰(계획 82 §8.4): 새 `ha-check-observe` 기록 Task마다 한 번. 목록을 읽지 못하면 그대로 둔다.
+                AlertCondition::HaCheckObserved => {
+                    match self.observed_findings(&rule, nodes, now) {
+                        Some(f) => self.sdn_rule(now, &rule, f),
+                        None => continue,
+                    }
                 }
                 // 전원 꺼짐(계획 82): 리더가 오프라인 노드의 BMC로 읽은 전원
                 AlertCondition::NodePowerOff => {
@@ -1350,6 +1361,64 @@ impl Engine {
             }
         }
         out
+    }
+
+    /// `ha_check_observed` 규칙 하나(계획 82 §8.4): 이 리더가 본 것보다 뒤에 끝난 관찰 기록 Task(`ha-check-observe`)마다 그 노드를
+    /// 대상으로 참(한 번). 리더가 처음 보는 기록은 1분 안의 것만 알린다(리더가 바뀔 때 지난 기록을 다시 보내지 않게).
+    fn observed_findings(
+        &mut self,
+        rule: &AlertRule,
+        nodes: &[Node],
+        now: i64,
+    ) -> Option<Vec<SdnFinding>> {
+        let (_, tasks) = self
+            .cluster()
+            .list::<orbivisor_types::task::TaskSpec>()
+            .ok()?;
+        let seen = self.ha_observed_seen.get(&rule.id).copied();
+        let mut latest = seen.unwrap_or(0);
+        let mut out = Vec::new();
+        for t in &tasks {
+            let TaskOp::HaCheckObserve {
+                check,
+                would,
+                detail,
+                ..
+            } = &t.spec.op
+            else {
+                continue;
+            };
+            let Some(at) = t.status.finished_at else {
+                continue;
+            };
+            latest = latest.max(at);
+            let new = match seen {
+                Some(seen) => at > seen,
+                None => now - at as i64 <= HW_EVENT_FRESH_MS,
+            };
+            let Some(node) = nodes.iter().find(|n| n.id == t.spec.node) else {
+                continue;
+            };
+            if !new || !rule.spec.applies_to_node(&node.name) {
+                continue;
+            }
+            out.push(SdnFinding {
+                subject: AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: node.id,
+                    name: node.name.clone(),
+                    node: Some(node.name.clone()),
+                    port: None,
+                    component: None,
+                },
+                holds: Some(true),
+                detail: Some(format!(
+                    "HA check {check} (observe mode) would {would}: {detail}"
+                )),
+            });
+        }
+        self.ha_observed_seen.insert(rule.id, latest);
+        Some(out)
     }
 
     /// `node_power_off` 규칙 하나(계획 82): 온라인 노드는 거짓, 오프라인 노드는 리더가 읽은 전원(꺼짐 참, 켜짐 거짓, 모름).

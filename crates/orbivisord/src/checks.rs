@@ -5,6 +5,9 @@
 //! CPU 탐침(계획 63, [`CpuWatch`])도 회차마다 거두어 카탈로그를 올리고 `NodeStatus.cpu`를 쓴다. 노드 NUMA 토폴로지 탐침(계획 64, [`TopologyWatch`])도
 //! 회차마다 노드 설정 `host_resources`를 적용하고 30초마다 다시 읽어 `NodeStatus.topology`를 쓴다. 노드 SDN 에이전트(계획 65,
 //! [`SdnReport`])가 읽은 `NodeStatus.sdn`도 여기서 쓴다. 위트니스는 띄우지 않는다.
+//!
+//! 다중 조건 검사(계획 82 §8.2, `when`)는 트리의 노드 잎(`link`·`ping`·`pool`·`cluster_link`)을 같은 회차에 따로 재서 잎 결과
+//! 목록(`CheckReport.parts`, 깊이 우선 차례)과 잰 spec 리비전(`rev`)으로 보낸다(`state`는 `unknown` — 리더가 트리를 평가한다).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
@@ -20,6 +23,7 @@ use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_driver::{Hypervisor, NetFs, PING_TIMEOUT, PROBE_TIMEOUT, ProbeError};
 use orbivisor_types::audit::AuditTarget;
+use orbivisor_types::ha_check::tree::{HaCondition, leaf_name};
 use orbivisor_types::ha_check::{AUTO_PREFIX, CheckReport, CheckState, HaCheckSpec, HaCheckTarget};
 use orbivisor_types::node::{
     BondState, BondStatus, FirmwareCaps, HA_CHECKS, LldpNeighbor, NodeHotplug, NodeInterface,
@@ -890,12 +894,30 @@ pub async fn run_once(state: &mut State) -> Vec<CheckReport> {
     let mut targets: Vec<(String, Result<HaCheckTarget, String>)> = checks
         .iter()
         .filter(|c| c.spec.enabled)
-        .map(|c| (c.name.clone(), Ok(c.spec.target_for(&state.name).clone())))
+        .filter_map(|c| Some((c.name.clone(), Ok(c.spec.target_for(&state.name)?.clone()))))
         .collect();
     let interfaces = state.interfaces.as_deref().unwrap_or_default();
     let autos = auto_checks(&state.hosts, interfaces);
-    targets.extend(state.remember_auto(autos));
+    let autos = state.remember_auto(autos);
+    // 다중 조건 검사의 노드 잎: (검사 이름, 리비전, 잎 이름들)과 잎마다의 대상. 클러스터 링크 잎은 자동 검사의 대상을 쓴다.
+    let mut trees: Vec<(String, u64, Vec<String>)> = Vec::new();
+    let mut parts: Vec<Result<HaCheckTarget, String>> = Vec::new();
+    for c in checks.iter().filter(|c| c.spec.enabled) {
+        let Some(when) = &c.spec.when else {
+            continue;
+        };
+        let leaves = when.node_leaves();
+        trees.push((
+            c.name.clone(),
+            c.revision,
+            leaves.iter().map(|l| leaf_name(l)).collect(),
+        ));
+        parts.extend(leaves.into_iter().map(|l| leaf_target(l, &autos)));
+    }
+    targets.extend(autos);
     targets.sort_by(|a, b| a.0.cmp(&b.0));
+    let singles = targets.len();
+    targets.extend(parts.into_iter().map(|t| (String::new(), t)));
 
     let has_pool = targets
         .iter()
@@ -963,13 +985,38 @@ pub async fn run_once(state: &mut State) -> Vec<CheckReport> {
 
     let now = unix_now();
     let mut reports = Vec::with_capacity(results.len());
-    for ((name, _), (check_state, error, stuck)) in targets.into_iter().zip(results) {
+    let mut results = results.into_iter();
+    for ((name, _), (check_state, error, stuck)) in
+        targets.into_iter().take(singles).zip(results.by_ref())
+    {
         if let Some((dir, task)) = stuck {
             state.stuck.insert(dir, task);
         }
         let since = state.since(&name, check_state, now);
         reports.push(CheckReport::new(name, check_state, error, since));
     }
+    // 다중 조건 검사: 잎 결과를 차례대로 모은다. 오류는 처음으로 통과하지 못한 잎의 것(잎 이름과 함께).
+    for (name, rev, leaves) in trees {
+        let mut states = Vec::with_capacity(leaves.len());
+        let mut first = None;
+        for leaf in &leaves {
+            let Some((check_state, error, stuck)) = results.next() else {
+                break;
+            };
+            if let Some((dir, task)) = stuck {
+                state.stuck.insert(dir, task);
+            }
+            if first.is_none() && check_state != CheckState::Ok {
+                first = Some(match error {
+                    Some(e) => format!("{leaf}: {e}"),
+                    None => format!("{leaf}: {check_state:?}").to_lowercase(),
+                });
+            }
+            states.push(check_state);
+        }
+        reports.push(CheckReport::parts(name, states, rev, first));
+    }
+    reports.sort_by(|a, b| a.name.cmp(&b.name));
     state
         .since
         .retain(|name, _| reports.iter().any(|r| r.name == *name));
@@ -1049,6 +1096,37 @@ async fn evaluate(
             Ok(()) => (CheckState::Ok, None, None),
             Err(e) => (e.state(), Some(e.to_string()), None),
         },
+    }
+}
+
+/// 다중 조건 검사의 노드 잎 하나를 잴 대상: `link`·`ping`·`pool`은 같은 대상, `cluster_link(n)`은 자동 검사
+/// `cluster-link-<n>`의 대상(없으면 이유 — 모름)
+fn leaf_target(
+    leaf: &HaCondition,
+    autos: &[(String, Result<HaCheckTarget, String>)],
+) -> Result<HaCheckTarget, String> {
+    match leaf {
+        HaCondition::Link { iface } => Ok(HaCheckTarget::Link {
+            iface: iface.clone(),
+        }),
+        HaCondition::Ping {
+            addresses,
+            via,
+            need,
+        } => Ok(HaCheckTarget::Ping {
+            addresses: addresses.clone(),
+            via: via.clone(),
+            need: *need,
+        }),
+        HaCondition::Pool { name, .. } => Ok(HaCheckTarget::Pool { name: name.clone() }),
+        HaCondition::ClusterLink { n } => {
+            let name = format!("{AUTO_PREFIX}{n}");
+            autos.iter().find(|(a, _)| *a == name).map_or_else(
+                || Err(format!("this node has no cluster link {n}")),
+                |(_, t)| t.clone(),
+            )
+        }
+        other => Err(format!("{} is not measured by the node", other.kind())),
     }
 }
 
@@ -1345,11 +1423,13 @@ mod tests {
     fn spec(role: HaCheckRole, target: HaCheckTarget) -> HaCheckSpec {
         HaCheckSpec {
             role,
-            target,
+            target: Some(target),
+            when: None,
             on_fail: None,
             grace_secs: 10,
             nodes: BTreeMap::new(),
             enabled: true,
+            observe: false,
         }
     }
 
@@ -1858,6 +1938,52 @@ mod tests {
         let reports = run_once(&mut state).await;
         assert_eq!(reports[0].state, CheckState::Ok);
         assert_eq!(reports[0].since, None);
+    }
+
+    /// 다중 조건 검사(계획 82 §8.2): 노드 잎(깊이 우선 차례)마다 결과를 `parts`로, 잰 spec 리비전을 `rev`로 보낸다. 상태는
+    /// `unknown`(리더가 평가), 오류는 처음으로 통과하지 못한 잎의 것. 하드웨어·전원 잎은 재지 않는다. 없는 클러스터 링크는 모름.
+    #[tokio::test]
+    async fn a_when_check_reports_its_node_leaves_as_parts() {
+        let s = setup().await;
+        s.link("eth1", "up", 1);
+        s.link("eth2", "up", 0);
+        let when = serde_json::from_value(serde_json::json!({"kind": "any", "of": [
+            {"kind": "power_off"},
+            {"kind": "all", "of": [{"kind": "link", "iface": "eth1"}, {"kind": "link", "iface": "eth2"}]},
+            {"kind": "not", "of": [{"kind": "hardware", "component": "fan"}]},
+            {"kind": "cluster_link", "n": 9}]}))
+        .unwrap();
+        let mut c = spec(HaCheckRole::Node, link("x"));
+        c.target = None;
+        c.when = Some(when);
+        s.check("rack", c).await;
+        s.check("stor", spec(HaCheckRole::Storage, link("eth1")))
+            .await;
+        let rev = s
+            .cluster
+            .get_by_name::<HaCheckSpec>("rack")
+            .unwrap()
+            .unwrap()
+            .revision;
+        let mut state = s.state(&[]);
+        let reports = run_once(&mut state).await;
+        assert_eq!(
+            reports,
+            [
+                CheckReport::parts(
+                    "rack",
+                    vec![CheckState::Ok, CheckState::Failing, CheckState::Unknown],
+                    rev,
+                    Some("link(eth2): eth2 is down (operstate up, carrier 0)".into()),
+                ),
+                CheckReport::new("stor", CheckState::Ok, None, None),
+            ],
+            "{reports:?}"
+        );
+        assert_eq!(s.cluster.lease_checks(), reports);
+        assert_eq!(s.node().status.checks, reports);
+        // 실패한 다중 조건 검사는 노드 상태의 실패 목록에 넣지 않는다(리더가 트리로 정한다).
+        assert!(s.node().status.failing_checks().is_empty());
     }
 
     /// 노드 덮기가 있으면 그 대상을 쓰고, 꺼진 검사는 돌리지 않는다.

@@ -369,14 +369,16 @@ var Kinds = []*Kind{
 	{
 		TypeName:    "ha_check",
 		Manifest:    "HaCheck",
-		Description: "An HA health check: what each node checks (a link, ping targets or a pool) and what the leader does when it fails on a node.",
+		Description: "An HA health check: what each node checks (a link, ping targets or a pool, or several conditions joined with all/any/not) and what the leader does when it fails on a node.",
 		Fields: []Field{
-			{Name: "role", Type: String, Required: true, Description: "`management`, `storage` or `vm`."},
-			{Name: "target", Type: Dynamic, Required: true, Description: "What to check, e.g. `{ kind = \"link\", iface = \"bond0\" }`, `{ kind = \"ping\", addresses = [\"10.0.0.1\"] }` or `{ kind = \"pool\", name = \"ceph-rbd\" }`."},
+			{Name: "role", Type: String, Required: true, Description: "`management`, `storage`, `vm` or `node` (the whole node: all its HA VMs)."},
+			{Name: "target", Type: Dynamic, Description: "What to check, e.g. `{ kind = \"link\", iface = \"bond0\" }`, `{ kind = \"ping\", addresses = [\"10.0.0.1\"] }` or `{ kind = \"pool\", name = \"ceph-rbd\" }`. Give `target` or `when`, not both."},
+			{Name: "when", Type: Dynamic, Description: "Several conditions instead of `target` (a condition that holds means a failure): `{ kind = \"any\", of = [{ kind = \"power_off\" }, { kind = \"all\", of = [{ kind = \"link\", iface = \"bond0\" }, { kind = \"pool\", name = \"ceph-rbd\" }] }] }` — `all`, `any`, `not`; leaves `link`, `ping`, `pool`, `cluster_link`, `hardware` and `power_off`. With `fence` or `restart_elsewhere` every branch needs a failed link, ping, pool or cluster link, or power_off."},
 			{Name: "on_fail", Type: String, Description: "`warn`, `migrate`, `restart_elsewhere` or `fence` (default: the role's)."},
-			{Name: "grace_secs", Type: Int, Description: "Seconds a failure must last before acting (10-600)."},
-			{Name: "nodes", Type: Dynamic, Description: "Per-node targets, e.g. `{ svc02 = { kind = \"link\", iface = \"eno2\" } }`."},
+			{Name: "grace_secs", Type: Int, Description: "Seconds a failure must last before acting (10-600; at least 30 for a `when` check that fences or restarts elsewhere)."},
+			{Name: "nodes", Type: Dynamic, Description: "Per-node targets, e.g. `{ svc02 = { kind = \"link\", iface = \"eno2\" } }` (not with `when`)."},
 			{Name: "enabled", Type: Bool, Description: "Run the check (default true)."},
+			{Name: "observe", Type: Bool, Description: "Observe mode (`when` checks only): record what the leader would have done instead of doing it (default false)."},
 		},
 	},
 	{

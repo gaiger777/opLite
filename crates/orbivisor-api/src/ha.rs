@@ -49,8 +49,9 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::alerts::power::PowerReads;
 use crate::auth::unix_now;
-use crate::ha_health::{self, CheckWatch, Health, Place};
+use crate::ha_health::{self, CheckWatch, Health, Place, TreeInputs};
 use crate::placement::{self, Assign, Candidate};
 use crate::power_fence::{PowerFence, PowerOff, power_off};
 use crate::scheduler::{
@@ -415,7 +416,12 @@ pub(crate) struct PowerFencing {
     requests: mpsc::UnboundedReceiver<(Uuid, String)>,
     /// 리더 안에서 온 요청(HA 검사의 `fence`, [`PowerFencing::request`])
     queued: Vec<(Uuid, String)>,
+    /// HA 검사의 `power_off` 잎: 리스가 오래된 노드의 전원 읽기(계획 82 §8.2 — 끄지 않고 읽기만)
+    reads: PowerReads,
 }
+
+/// HA 검사의 `power_off` 잎을 위해 리스가 오래된 노드의 전원을 다시 읽는 간격(ms, 방법마다 시한은 15초)
+const POWER_READ_EVERY_MS: i64 = 5_000;
 
 impl PowerFencing {
     fn new(fence: Arc<dyn PowerFence>, requests: mpsc::UnboundedReceiver<(Uuid, String)>) -> Self {
@@ -429,6 +435,7 @@ impl PowerFencing {
             done_rx,
             requests,
             queued: vec![],
+            reads: PowerReads::default(),
         }
     }
 
@@ -438,11 +445,30 @@ impl PowerFencing {
         self.queued.push((node, reason));
     }
 
+    /// HA 검사의 `power_off`(계획 82 §8.2): BMC가 노드 전원이 꺼졌다고 답했다. 끄기 명령 없이 꺼짐을 확인한 것으로 적어
+    /// 다음 틱에 리스가 끝난 노드처럼 HA VM을 옮긴다(그 뒤 갱신이 오면 지운다). 이미 끄는 중이거나 끈 노드면 그대로 둔다.
+    pub(crate) fn confirm_off(&mut self, node: Uuid, reason: String, term: u64) {
+        if self.attempts.0.contains_key(&node) {
+            return;
+        }
+        self.next += 1;
+        self.attempts.0.insert(
+            node,
+            Attempt {
+                id: self.next,
+                term,
+                reason,
+                outcome: Outcome::Off(Instant::now()),
+            },
+        );
+    }
+
     /// 리더가 아니다: 시도와 요청을 버린다.
     fn reset(&mut self) {
         self.attempts = Attempts::default();
         self.budget = Budget::default();
         self.queued.clear();
+        self.reads.clear();
         while let Ok((node, reason)) = self.requests.try_recv() {
             tracing::info!(node = %node, reason = %reason, "not the leader; ignoring a power-off request");
         }
@@ -666,7 +692,20 @@ async fn tick(
         loads: &loads,
         policy,
     };
-    let Ok(health) = Health::load(cluster, &leases) else {
+    // 다중 조건 검사(계획 82 §8.2): `power_off` 잎이 있으면 리스가 오래된 노드의 전원을 읽고, 트리를 평가한다.
+    let targets = ha_health::power_targets(cluster, &inv.nodes, &leases, now);
+    power.reads.refresh_for(
+        &power.fence,
+        targets,
+        orbivisor_types::task::now_ms() as i64,
+        POWER_READ_EVERY_MS,
+    );
+    let inputs = TreeInputs {
+        nodes: &inv.nodes,
+        now,
+        power: power.reads.snapshot(),
+    };
+    let Ok(health) = Health::load_with(cluster, &leases, inputs) else {
         return;
     };
     let alive_nodes = inv
@@ -676,6 +715,8 @@ async fn tick(
         .map(|n| n.id)
         .collect();
     watch.observe(&health, alive_nodes, now);
+    // 새 임기면 다중 조건 검사의 마지막 위험 대응을 기록 Task에서 읽는다(`observe`가 임기를 바꾼 뒤에).
+    watch.seed(cluster, &health);
     let me = cluster.id().0;
     fence_power(ctx, power, &inv, &leases, now, b, unknown).await;
     let failed: Vec<Uuid> = inv

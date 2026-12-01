@@ -3377,14 +3377,19 @@ enum HaCheckCmd {
         check: String,
     },
     /// HA 검사를 만든다. 노드가 5초마다 대상을 검사하고, `--grace`초 넘게 실패하면 리더가 `--on-fail`대로
-    /// 대응한다(기본: storage → restart-elsewhere, vm → migrate, management → warn).
+    /// 대응한다(기본: storage → restart-elsewhere, vm → migrate, management·node → warn). 대상 대신 `--when`으로
+    /// 다중 조건을 준다(계획 82 — `'power_off or (link(bond0) and pool(ceph-rbd))'`). 위험 대응(fence·restart-elsewhere)은
+    /// `--observe`로 먼저 관찰하기를 권한다.
+    #[command(alias = "add")]
     Create(Box<HaCheckCreate>),
-    /// 준 값만 바꾼다. 대상(`--link`·`--ping`·`--pool`)을 주면 대상 전체를, `--node`를 주면 노드별 대상
+    /// 준 값만 바꾼다. 대상(`--link`·`--ping`·`--pool`·`--when`)을 주면 대상 전체를, `--node`를 주면 노드별 대상
     /// 전체를 바꾼다.
     Set(Box<HaCheckSet>),
     Delete {
         check: String,
     },
+    /// 다중 조건을 저장하지 않고 지금 값으로 평가한다(노드마다 참·거짓·모름, 리더가 할 일).
+    Preview(Box<HaCheckPreview>),
 }
 
 /// 검사하는 것의 쓰임
@@ -3393,6 +3398,14 @@ enum CheckRoleArg {
     Management,
     Storage,
     Vm,
+    /// 노드 전체(그 노드의 모든 HA VM — 계획 82)
+    Node,
+}
+
+/// `--when` 식을 조건 JSON으로(계획 82 §5.3)
+fn parse_when(src: &str) -> Result<Value, String> {
+    let c = orbivisor_types::ha_check::expr::parse(src).map_err(|e| e.to_string())?;
+    serde_json::to_value(c).map_err(|e| e.to_string())
 }
 
 /// 검사가 실패했을 때의 대응
@@ -3424,9 +3437,13 @@ struct CheckTargetArgs {
     /// 이만큼의 주소가 답하면 통과(기본 1)
     #[arg(long, value_name = "N", requires = "ping", conflicts_with_all = ["link", "pool"])]
     need: Option<u8>,
-    /// 공유 스토리지 풀의 경로(역할 storage만)
+    /// 공유 스토리지 풀의 경로(역할 storage·node만)
     #[arg(long, value_name = "NAME", value_parser = |s: &str| parse_check_target("pool", s))]
     pool: Option<Value>,
+    /// 다중 조건(대상 대신, 잎이 참이면 실패): `power_off`, `link(IFACE)`, `ping(ADDR, need=N, via=IFACE)`,
+    /// `pool(NAME[, degraded])`, `cluster_link(N)`, `hw.PART[(level=warning)]`을 and·or·not·괄호로
+    #[arg(long, value_name = "EXPR", value_parser = parse_when, conflicts_with_all = ["link", "ping", "pool", "via", "need"])]
+    when: Option<Value>,
 }
 
 impl CheckTargetArgs {
@@ -3448,7 +3465,7 @@ impl CheckTargetArgs {
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("target").required(true).args(["link", "ping", "pool"])))]
+#[command(group(ArgGroup::new("target").required(true).args(["link", "ping", "pool", "when"])))]
 struct HaCheckCreate {
     name: String,
     #[arg(long, value_enum)]
@@ -3466,12 +3483,16 @@ struct HaCheckCreate {
     /// 꺼 둔 채로 만든다.
     #[arg(long)]
     disabled: bool,
+    /// 관찰 모드(`--when`만 — 서버가 확인한다): 대응하지 않고 했을 일만 기록한다.
+    #[arg(long)]
+    observe: bool,
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("target").args(["link", "ping", "pool"])))]
+#[command(group(ArgGroup::new("target").args(["link", "ping", "pool", "when"])))]
 #[command(group(ArgGroup::new("change").required(true).multiple(true).args([
-    "role", "link", "ping", "pool", "on_fail", "grace", "nodes", "no_node_overrides", "enable", "disable",
+    "role", "link", "ping", "pool", "when", "on_fail", "grace", "nodes", "no_node_overrides", "enable", "disable",
+    "observe", "act",
 ])))]
 struct HaCheckSet {
     check: String,
@@ -3493,6 +3514,28 @@ struct HaCheckSet {
     enable: bool,
     #[arg(long)]
     disable: bool,
+    /// 관찰 모드로 바꾼다(대응하지 않고 했을 일만 기록).
+    #[arg(long, conflicts_with = "act")]
+    observe: bool,
+    /// 관찰을 끝내고 대응한다.
+    #[arg(long)]
+    act: bool,
+}
+
+/// `ha-check preview`: 저장하지 않은 다중 조건 검사
+#[derive(Args)]
+struct HaCheckPreview {
+    #[arg(long, value_name = "EXPR", value_parser = parse_when)]
+    when: Value,
+    #[arg(long, value_enum, default_value = "node")]
+    role: CheckRoleArg,
+    #[arg(long, value_enum)]
+    on_fail: Option<CheckActionArg>,
+    #[arg(long, value_name = "SECS")]
+    grace: Option<u32>,
+    /// 고치는 검사의 이름(같은 spec이면 노드가 잰 그 검사의 결과를 쓴다)
+    #[arg(long, value_name = "CHECK")]
+    name: Option<String>,
 }
 
 /// 대상 종류(`link`·`ping`·`pool`)와 값을 검사 대상 값으로. ping 값은 `ADDR[,ADDR...][@IFACE]`.
@@ -3549,10 +3592,13 @@ fn node_overrides(nodes: &[(String, Value)]) -> Value {
 
 /// `ha-check create`의 요청 본문. 주지 않은 값은 보내지 않는다(서버 기본값).
 fn ha_check_create_body(args: &HaCheckCreate) -> Value {
-    let mut spec = json!({
-        "role": value_name(args.role),
-        "target": args.target.target(),
-    });
+    let mut spec = match &args.target.when {
+        Some(when) => json!({ "role": value_name(args.role), "when": when }),
+        None => json!({
+            "role": value_name(args.role),
+            "target": args.target.target(),
+        }),
+    };
     if let Some(action) = args.on_fail {
         spec["on_fail"] = json!(check_action(action));
     }
@@ -3565,7 +3611,52 @@ fn ha_check_create_body(args: &HaCheckCreate) -> Value {
     if args.disabled {
         spec["enabled"] = json!(false);
     }
+    if args.observe {
+        spec["observe"] = json!(true);
+    }
     json!({ "name": args.name, "spec": spec })
+}
+
+/// `ha-check preview`의 요청 본문
+fn ha_check_preview_body(args: &HaCheckPreview) -> Value {
+    let mut spec = json!({ "role": value_name(args.role), "when": args.when });
+    if let Some(action) = args.on_fail {
+        spec["on_fail"] = json!(check_action(action));
+    }
+    if let Some(grace) = args.grace {
+        spec["grace_secs"] = json!(grace);
+    }
+    let mut body = json!({ "spec": spec });
+    if let Some(name) = &args.name {
+        body["name"] = json!(name);
+    }
+    body
+}
+
+/// `ha-check preview`의 열
+const HA_PREVIEW_HEADERS: &[&str] = &["NODE", "TRUTH", "OUTCOME", "BRANCHES", "CONDITIONS"];
+
+fn ha_preview_row(n: &Value) -> Vec<String> {
+    let join = |v: &Value, key: Option<&str>, sep: &str| {
+        let items: Vec<String> = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|x| key.map_or_else(|| cell(x), |k| cell(&x[k])))
+            .collect();
+        if items.is_empty() {
+            "-".to_string()
+        } else {
+            items.join(sep)
+        }
+    };
+    vec![
+        cell(&n["node"]),
+        cell(&n["truth"]),
+        cell(&n["outcome"]),
+        join(&n["branches"], None, "; "),
+        join(&n["leaves"], Some("text"), "; "),
+    ]
 }
 
 /// `ha-check set`의 새 spec: 준 값만 `current`(읽은 검사)에서 바꾼다.
@@ -3577,8 +3668,18 @@ fn ha_check_set_spec(args: &HaCheckSet, current: &Value) -> Value {
     if let Some(role) = args.role {
         obj.insert("role".into(), json!(value_name(role)));
     }
-    if let Some(target) = args.target.target() {
+    if let Some(when) = &args.target.when {
+        obj.remove("target");
+        obj.insert("when".into(), when.clone());
+    } else if let Some(target) = args.target.target() {
+        obj.remove("when");
+        obj.remove("observe");
         obj.insert("target".into(), target);
+    }
+    if args.observe {
+        obj.insert("observe".into(), json!(true));
+    } else if args.act {
+        obj.remove("observe");
     }
     if let Some(action) = args.on_fail {
         obj.insert("on_fail".into(), json!(check_action(action)));
@@ -3627,9 +3728,19 @@ fn check_target_text(t: &Value) -> String {
     }
 }
 
-/// `ha-check list`의 한 행. 대응·grace·켜짐은 빠졌으면 기본값이다.
+/// `ha-check list`의 한 행. 대응·grace·켜짐은 빠졌으면 기본값이다. 다중 조건 검사의 대상 열은 식(`when:…`), 관찰 모드는
+/// 대응 뒤에 `(observe)`.
 fn ha_check_row(c: &Value) -> Vec<String> {
     let spec = &c["spec"];
+    let target = if spec["when"].is_object() {
+        serde_json::from_value::<orbivisor_types::ha_check::HaCondition>(spec["when"].clone())
+            .map_or_else(
+                |_| cell(&spec["when"]),
+                |w| format!("when:{}", orbivisor_types::ha_check::expr::print(&w)),
+            )
+    } else {
+        check_target_text(&spec["target"])
+    };
     let on_fail = spec["on_fail"].as_str().map_or_else(
         || {
             match spec["role"].as_str() {
@@ -3649,8 +3760,12 @@ fn ha_check_row(c: &Value) -> Vec<String> {
     vec![
         cell(&c["name"]),
         cell(&spec["role"]),
-        check_target_text(&spec["target"]),
-        on_fail,
+        target,
+        if spec["observe"].as_bool() == Some(true) {
+            format!("{on_fail} (observe)")
+        } else {
+            on_fail
+        },
         format!("{}s", spec["grace_secs"].as_u64().unwrap_or(10)),
         if nodes.is_empty() {
             "-".into()
@@ -7838,6 +7953,26 @@ async fn ha_check(
         HaCheckCmd::Delete { check } => {
             client.delete(&path(&check)).await?;
             writeln!(out, "HA check {check} deleted")?;
+        }
+        HaCheckCmd::Preview(args) => {
+            let res = client
+                .post("/ha-checks/-preview", &ha_check_preview_body(&args))
+                .await?;
+            if json_out {
+                print_json(out, &res)?;
+            } else {
+                writeln!(out, "when: {}", cell(&res["expression"]))?;
+                let rows: Vec<Vec<String>> = res["nodes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(ha_preview_row)
+                    .collect();
+                table(out, HA_PREVIEW_HEADERS, &rows)?;
+                for note in res["notes"].as_array().into_iter().flatten() {
+                    writeln!(out, "note: {}", cell(note))?;
+                }
+            }
         }
     }
     Ok(())
@@ -20530,6 +20665,142 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             argv.extend_from_slice(bad);
             assert!(Cli::try_parse_from(argv).is_err(), "{bad:?}");
         }
+    }
+
+    /// 다중 조건(계획 82): `create --when`(별칭 `add`)·`--observe`, `set --when`은 대상을 바꾸고 `--act`로 관찰을 끝내며,
+    /// 목록은 식, `preview`의 본문
+    #[test]
+    fn ha_check_when_builds_the_tree() {
+        let when = "power_off or (link(bond0) and pool(ceph-rbd))";
+        let tree = json!({ "kind": "any", "of": [{ "kind": "power_off" }, { "kind": "all", "of": [
+            { "kind": "link", "iface": "bond0" }, { "kind": "pool", "name": "ceph-rbd" }] }] });
+        let parse = |argv: &[&str]| -> Result<Value, clap::Error> {
+            match Cli::try_parse_from(argv)?.cmd {
+                Cmd::HaCheck {
+                    cmd: HaCheckCmd::Create(c),
+                } => Ok(ha_check_create_body(&c)),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(
+            parse(&[
+                "oplctl",
+                "ha-check",
+                "add",
+                "rack",
+                "--role",
+                "node",
+                "--on-fail",
+                "fence",
+                "--grace",
+                "30",
+                "--observe",
+                "--when",
+                when,
+            ])
+            .unwrap(),
+            json!({ "name": "rack", "spec": { "role": "node", "when": tree, "on_fail": "fence",
+                    "grace_secs": 30, "observe": true } })
+        );
+        // 대상과 같이 쓰지 못하고, 잘못된 식은 위치와 함께
+        for bad in [
+            &["--when", "power_off", "--link", "eth0"][..],
+            &["--when", "link(bond0) and frob"],
+        ] {
+            let mut argv = vec!["oplctl", "ha-check", "create", "c", "--role", "node"];
+            argv.extend_from_slice(bad);
+            assert!(parse(&argv).is_err(), "{bad:?}");
+        }
+        let e = parse(&[
+            "oplctl", "ha-check", "create", "c", "--role", "node", "--when", "hw.cpu",
+        ])
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(e.contains("at column 4: expected a part"), "{e}");
+
+        let set = |current: &Value, args: &[&str]| {
+            let mut argv = vec!["oplctl", "ha-check", "set", "c"];
+            argv.extend_from_slice(args);
+            let Cmd::HaCheck {
+                cmd: HaCheckCmd::Set(args),
+            } = Cli::try_parse_from(argv).unwrap().cmd
+            else {
+                unreachable!()
+            };
+            ha_check_set_spec(&args, current)
+        };
+        let single =
+            json!({ "spec": { "role": "storage", "target": { "kind": "link", "iface": "eth0" } } });
+        let multi = set(&single, &["--role", "node", "--when", when, "--observe"]);
+        assert_eq!(
+            multi,
+            json!({ "role": "node", "when": tree, "observe": true })
+        );
+        let current = json!({ "spec": multi });
+        assert_eq!(
+            set(&current, &["--act"]),
+            json!({ "role": "node", "when": tree })
+        );
+        assert_eq!(
+            set(&current, &["--link", "eth1"]),
+            json!({ "role": "node", "target": { "kind": "link", "iface": "eth1" } })
+        );
+
+        let row = ha_check_row(&json!({ "name": "rack", "spec": {
+            "role": "node", "when": tree, "on_fail": "fence", "grace_secs": 30, "observe": true } }));
+        assert_eq!(
+            row,
+            [
+                "rack",
+                "node",
+                "when:power_off or (link(bond0) and pool(ceph-rbd))",
+                "fence (observe)",
+                "30s",
+                "-",
+                "true"
+            ]
+        );
+
+        let Cmd::HaCheck {
+            cmd: HaCheckCmd::Preview(p),
+        } = Cli::try_parse_from([
+            "oplctl",
+            "ha-check",
+            "preview",
+            "--when",
+            when,
+            "--on-fail",
+            "fence",
+            "--grace",
+            "30",
+            "--name",
+            "rack",
+        ])
+        .unwrap()
+        .cmd
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            ha_check_preview_body(&p),
+            json!({ "name": "rack", "spec": { "role": "node", "when": tree, "on_fail": "fence", "grace_secs": 30 } })
+        );
+        assert_eq!(
+            ha_preview_row(
+                &json!({ "node": "svc01", "truth": "true", "outcome": "respond",
+                "branches": ["link(bond0) and pool(ceph-rbd)"],
+                "leaves": [{ "truth": "false", "text": "power_off: no (the lease is alive)" },
+                           { "truth": "true", "text": "link(bond0): failing" }] })
+            ),
+            [
+                "svc01",
+                "true",
+                "respond",
+                "link(bond0) and pool(ceph-rbd)",
+                "power_off: no (the lease is alive); link(bond0): failing"
+            ]
+        );
     }
 
     #[test]

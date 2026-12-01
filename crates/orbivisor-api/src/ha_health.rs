@@ -14,19 +14,31 @@
 //! (`relocate_from`). 그 뒤는 재시작 옮기기와 같다. 노드가 [`EVICT_TIMEOUT`] 안에 거두지 않으면, 검사가 아직 그
 //! 노드에서만 실패하면 노드마다 한 번(임기 안) 전원 끄기 펜싱으로 끄고(없으면 경고만) 요청은 그대로 두며, 이유가
 //! 사라졌으면(넘긴 뒤에도) 요청을 거둔다.
+//!
+//! 다중 조건 검사(계획 82 §8, `when`): 리더가 노드의 잎 결과(`parts`)·노드 레코드·리더가 읽은 전원으로 트리를 3값 평가해
+//! ([`crate::ha_tree`]) 참이면 실패(`failing`), 거짓이면 통과, 모름이면 `unknown`(대응·막기 없음)으로 지금 길에 태운다.
+//! grace가 지나면 펜싱 안전 규칙([`hatree::decide`])을 지난다: 과반 참 → 경고만, 위험 대응(`fence`·`restart_elsewhere`)은
+//! 클러스터에서 10분에 노드 하나(다른 노드는 기다리며 경고 한 번 — 새 리더는 기록 Task로 마지막 때를 잇는다), 리더 자신은
+//! 끄지 않는다. BMC가 꺼짐을 알린 노드(`power_off` 참)는 끄기 명령 없이 꺼짐 확인으로 복구한다. 관찰 모드(`observe`)는
+//! 아무것도 하지 않고 기록 Task `ha-check-observe`(했을 일)만 실패마다 한 번 쓴다. 모든 노드가 `rule-builder`를 알지 못하면
+//! 경고만 한다.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
 use std::time::Duration;
 
 use orbivisor_cluster::types::NodeId;
 use orbivisor_cluster::{Cluster, ClusterError, Leases};
+use orbivisor_types::alert::Truth;
 use orbivisor_types::fence::NodeFenceSpec;
+use orbivisor_types::ha_check::tree::{
+    self as hatree, HaCondition, HaDecision, WarnReason, is_dangerous,
+};
 use orbivisor_types::ha_check::{
     AUTO_PREFIX, CheckReport, CheckState, DEFAULT_GRACE_SECS, HaCheck, HaCheckAction, HaCheckRole,
     HaCheckSpec, HaCheckTarget,
 };
-use orbivisor_types::node::{InterfaceKind, Node};
+use orbivisor_types::node::{InterfaceKind, Node, NodeSpec, RULE_BUILDER};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::storage::is_shared;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
@@ -34,11 +46,13 @@ use orbivisor_types::vm::{HaEvict, PowerState, Vm, VmHaStatus, VmPhase, VmSpec, 
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::alerts::power::PowerSeen;
 use crate::auth::unix_now;
 use crate::ha::{
     Ctx, Pick, PowerFencing, RELOCATE_WINDOW, TASK_FAIL_ATTEMPTS, create, pick, pick_live, ready,
     runs_ha, update_status_checked,
 };
+use crate::ha_tree::{self, TreeEval};
 use crate::placement::Assign;
 use crate::scheduler::Inventory;
 use crate::score::Scorer;
@@ -58,6 +72,58 @@ pub struct Health<'a> {
     term: u64,
     checks: Vec<HaCheck>,
     reports: &'a BTreeMap<NodeId, Vec<CheckReport>>,
+    /// 다중 조건 검사의 리더 평가((노드, 검사) → 판정과 그것으로 만든 보고). [`Health::report`]는 이것을 돌려준다.
+    trees: BTreeMap<(Uuid, String), (TreeEval, CheckReport)>,
+    /// 이 리더(자신은 끄지 않는다)
+    leader: Uuid,
+}
+
+/// 다중 조건 검사 평가의 입력(리더의 HA 틱)
+pub(crate) struct TreeInputs<'i> {
+    pub nodes: &'i [Node],
+    pub now: Instant,
+    /// 리더가 리스가 오래된 노드의 펜싱 방법으로 읽은 전원(`power_off` 잎)
+    pub power: HashMap<Uuid, PowerSeen>,
+}
+
+/// 노드의 리스가 오래됐다(갱신을 두 번 넘게 놓침, [`ha_tree::stale_after`]). 이 임기에 갱신을 받은 적이 없으면 오래된 것이다.
+pub(crate) fn lease_stale(now: Instant, leases: &Leases, node: &Node) -> bool {
+    leases
+        .renewed
+        .get(&NodeId(node.id))
+        .is_none_or(|r| now.saturating_duration_since(*r) >= ha_tree::stale_after(node))
+}
+
+/// 다중 조건 검사가 걸린 노드 가운데 리스가 오래된 노드와 그 펜싱 설정(`power_off` 잎이 있는 검사가 있을 때만 — 리더가 전원을
+/// 읽는다). 리더 자신과 HA 가능하지 않은 노드는 빼다.
+pub(crate) fn power_targets(
+    cluster: &Cluster,
+    nodes: &[Node],
+    leases: &Leases,
+    now: Instant,
+) -> Vec<(Node, Option<NodeFenceSpec>)> {
+    let wanted = cluster.list::<HaCheckSpec>().is_ok_and(|(_, checks)| {
+        checks
+            .iter()
+            .any(|c| c.spec.enabled && c.spec.when.as_ref().is_some_and(HaCondition::has_power_off))
+    });
+    if !wanted {
+        return Vec::new();
+    }
+    let me = cluster.id().0;
+    nodes
+        .iter()
+        .filter(|n| n.id != me && n.status.ha.is_some() && !n.spec.witness)
+        .filter(|n| lease_stale(now, leases, n))
+        .map(|n| {
+            let spec = cluster
+                .get::<NodeFenceSpec>(n.id)
+                .ok()
+                .flatten()
+                .map(|f| f.spec);
+            (n.clone(), spec)
+        })
+        .collect()
 }
 
 /// 검사 하나의 판단 규칙. 자동 관리 검사는 리소스가 없다(`spec` 없음).
@@ -68,14 +134,61 @@ struct Rule<'c> {
 }
 
 impl<'a> Health<'a> {
+    /// 대상 고르기(배치·균형)용: 다중 조건 검사는 전원 읽기 없이 평가한다(`power_off`는 오래된 노드에서 모름).
     pub(crate) fn load(cluster: &Cluster, leases: &'a Leases) -> Result<Self, ClusterError> {
+        let (_, nodes) = cluster.list::<NodeSpec>()?;
+        Self::load_with(
+            cluster,
+            leases,
+            TreeInputs {
+                nodes: &nodes,
+                now: Instant::now(),
+                power: HashMap::new(),
+            },
+        )
+    }
+
+    /// 리더의 HA 틱: 다중 조건 검사를 `inputs`(노드·지금·읽은 전원)로 평가한다.
+    pub(crate) fn load_with(
+        cluster: &Cluster,
+        leases: &'a Leases,
+        inputs: TreeInputs<'_>,
+    ) -> Result<Self, ClusterError> {
         let (_, mut checks) = cluster.list::<HaCheckSpec>()?;
         checks.retain(|c| c.spec.enabled);
-        Ok(Self {
+        let mut health = Self {
             term: leases.term,
             checks,
             reports: &leases.checks,
-        })
+            trees: BTreeMap::new(),
+            leader: cluster.id().0,
+        };
+        health.evaluate(leases, &inputs);
+        Ok(health)
+    }
+
+    /// 다중 조건 검사를 HA 가능 노드마다 평가해 둔다.
+    fn evaluate(&mut self, leases: &Leases, inputs: &TreeInputs<'_>) {
+        for check in self.checks.iter().filter(|c| c.spec.when.is_some()) {
+            for node in inputs
+                .nodes
+                .iter()
+                .filter(|n| n.status.ha.is_some() && !n.spec.witness)
+            {
+                let raw = self
+                    .reports
+                    .get(&NodeId(node.id))
+                    .and_then(|rs| rs.iter().find(|r| r.name == check.name));
+                let stale = lease_stale(inputs.now, leases, node);
+                if let Some(eval) =
+                    ha_tree::evaluate(check, node, raw, stale, inputs.power.get(&node.id))
+                {
+                    let report = eval.report(&check.name);
+                    self.trees
+                        .insert((node.id, check.name.clone()), (eval, report));
+                }
+            }
+        }
     }
 
     /// 시험용: 켜진 검사와 노드별 보고로 만든다.
@@ -88,15 +201,47 @@ impl<'a> Health<'a> {
             term: 0,
             checks,
             reports,
+            trees: BTreeMap::new(),
+            leader: Uuid::nil(),
         }
     }
 
-    /// 노드 `node`가 마지막 갱신에 보낸 검사 `check`의 결과
+    /// 다중 조건 검사인지(켜진 것)
+    fn is_tree(&self, check: &str) -> bool {
+        self.checks
+            .iter()
+            .any(|c| c.name == check && c.spec.when.is_some())
+    }
+
+    /// 노드 `node`의 검사 `check` 결과: 다중 조건 검사는 리더의 평가로 만든 보고, 아니면 노드가 마지막 갱신에 보낸 것
     fn report(&self, node: Uuid, check: &str) -> Option<&CheckReport> {
+        if let Some((_, r)) = self.trees.get(&(node, check.to_string())) {
+            return Some(r);
+        }
+        if self.is_tree(check) {
+            return None;
+        }
         self.reports
             .get(&NodeId(node))?
             .iter()
             .find(|r| r.name == check)
+    }
+
+    /// 다중 조건 검사의 평가
+    fn tree(&self, node: Uuid, check: &str) -> Option<&TreeEval> {
+        self.trees.get(&(node, check.to_string())).map(|(e, _)| e)
+    }
+
+    /// 노드마다 모든 검사의 결과([`Health::report`]와 같은 것)
+    fn all_reports(&self) -> Vec<(Uuid, &CheckReport)> {
+        let mut out: Vec<(Uuid, &CheckReport)> = self
+            .reports
+            .iter()
+            .flat_map(|(node, rs)| rs.iter().map(move |r| (node.0, r)))
+            .filter(|(_, r)| !self.is_tree(&r.name))
+            .collect();
+        out.extend(self.trees.iter().map(|((node, _), (_, r))| (*node, r)));
+        out
     }
 
     fn rule(&self, name: &str) -> Option<Rule<'_>> {
@@ -116,10 +261,12 @@ impl<'a> Health<'a> {
 
     /// 노드 `node`로 VM `vm`을 옮기면 안 된다: 그 노드가 `failing`으로 보고한 켜진 `storage`·`vm` 검사 가운데 이
     /// VM에 영향을 주는 것이 있다. 보고가 없는 노드(옛 노드)와 `unknown`은 막지 않는다.
+    /// 관찰 모드 검사는 막지 않는다(아무 영향이 없다).
     pub(crate) fn blocks(&self, vm: &Vm, node: &Node, inv: &Inventory) -> bool {
         self.checks
             .iter()
             .filter(|c| matches!(c.spec.role, HaCheckRole::Storage | HaCheckRole::Vm))
+            .filter(|c| !c.spec.observe)
             .filter(|c| {
                 self.report(node.id, &c.name)
                     .is_some_and(|r| r.state == CheckState::Failing)
@@ -177,10 +324,54 @@ impl<'a> Health<'a> {
 /// - `vm` + `link`(`ping`의 `via`): NIC의 브리지가 그 인터페이스 뒤([`bridges_behind`])에 있다. `vm` + `via` 없는
 ///   `ping`: NIC가 하나라도 있다.
 /// - `management`: 노드 전체(전원 끄기 대응의 기록용)
+/// - `node`(계획 82): 노드 전체
+/// - 다중 조건 검사: 트리의 `link`·`ping`·`pool` 잎 가운데 하나라도 위처럼 영향을 주면. 그런 잎이 없으면 노드 전체
 pub(crate) fn affects(check: &HaCheckSpec, vm: &Vm, node: &Node, inv: &Inventory) -> bool {
-    let target = check.target_for(&node.name);
-    match (check.role, target) {
-        (HaCheckRole::Management, _) => true,
+    if let Some(target) = check.target_for(&node.name) {
+        return affects_target(check.role, target, vm, node, inv);
+    }
+    let targets: Vec<HaCheckTarget> = check
+        .when
+        .as_ref()
+        .map(|w| {
+            w.node_leaves()
+                .into_iter()
+                .filter_map(|l| match l {
+                    HaCondition::Link { iface } => Some(HaCheckTarget::Link {
+                        iface: iface.clone(),
+                    }),
+                    HaCondition::Ping {
+                        addresses,
+                        via,
+                        need,
+                    } => Some(HaCheckTarget::Ping {
+                        addresses: addresses.clone(),
+                        via: via.clone(),
+                        need: *need,
+                    }),
+                    HaCondition::Pool { name, .. } => {
+                        Some(HaCheckTarget::Pool { name: name.clone() })
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    targets.is_empty()
+        || targets
+            .iter()
+            .any(|t| affects_target(check.role, t, vm, node, inv))
+}
+
+fn affects_target(
+    role: HaCheckRole,
+    target: &HaCheckTarget,
+    vm: &Vm,
+    node: &Node,
+    inv: &Inventory,
+) -> bool {
+    match (role, target) {
+        (HaCheckRole::Management | HaCheckRole::Node, _) => true,
         (HaCheckRole::Storage, target) => vm.spec.disks.iter().any(|disk| {
             let Some(volume) = inv.volumes.iter().find(|v| v.name == disk.volume) else {
                 return false;
@@ -283,6 +474,8 @@ struct Episode {
     acted: bool,
     /// 옮길 노드가 없다고 경고한 VM(한 번만 경고한다)
     no_target: BTreeSet<Uuid>,
+    /// 다중 조건 검사: 다른 노드의 위험 대응 10분 안이라 기다린다고 경고했다(한 번).
+    held: bool,
 }
 
 impl Episode {
@@ -291,6 +484,7 @@ impl Episode {
             since,
             acted: false,
             no_target: BTreeSet::new(),
+            held: false,
         }
     }
 }
@@ -315,6 +509,11 @@ pub(crate) struct CheckWatch {
     escalated: BTreeSet<Uuid>,
     /// 기능이 모자라 대응하지 않는다고 이 임기에 경고했다.
     old_warned: bool,
+    /// 다중 조건 검사의 위험 대응을 마지막으로 한 노드와 때(유닉스 ms, 계획 82 §8.3 규칙 5). 새 임기는 기록 Task로 잇는다
+    /// ([`CheckWatch::seed`]).
+    last_dangerous: Option<(Uuid, i64)>,
+    /// 이 임기에 `last_dangerous`를 기록 Task에서 읽었다.
+    seeded: bool,
 }
 
 impl CheckWatch {
@@ -335,18 +534,16 @@ impl CheckWatch {
         }
         self.alive = alive;
         let mut seen = BTreeSet::new();
-        for (node, reports) in health.reports {
-            if !self.alive.contains(&node.0) {
+        for (node, r) in health.all_reports() {
+            if !self.alive.contains(&node) || r.state != CheckState::Failing {
                 continue;
             }
-            for r in reports.iter().filter(|r| r.state == CheckState::Failing) {
-                let key = (node.0, r.name.clone());
-                self.failing.entry(key.clone()).or_insert_with(|| {
-                    tracing::info!(node = %node.0, check = %r.name, error = ?r.error, "HA check is failing");
-                    Episode::new(now)
-                });
-                seen.insert(key);
-            }
+            let key = (node, r.name.clone());
+            self.failing.entry(key.clone()).or_insert_with(|| {
+                tracing::info!(node = %node, check = %r.name, error = ?r.error, "HA check is failing");
+                Episode::new(now)
+            });
+            seen.insert(key);
         }
         self.failing.retain(|(node, check), _| {
             let keep = seen.contains(&(*node, check.clone()));
@@ -372,6 +569,24 @@ impl CheckWatch {
         }
     }
 
+    /// 새 임기의 첫 틱: 다중 조건 검사의 위험 대응 기록 Task(`ha-check` — `fence`·`restart_elsewhere`) 가운데 마지막 것의 노드와
+    /// 끝난 때를 `last_dangerous`로 읽는다(리더가 바뀌어도 10분에 노드 하나를 지킨다). 읽지 못하면 다음 틱에 다시.
+    pub(crate) fn seed(&mut self, cluster: &Cluster, health: &Health<'_>) {
+        if self.seeded {
+            return;
+        }
+        let Ok((_, tasks)) = cluster.list::<TaskSpec>() else {
+            return;
+        };
+        let seen = last_dangerous(&tasks, |check| health.is_tree(check));
+        if let Some(seen) = seen
+            && self.last_dangerous.is_none_or(|(_, at)| at < seen.1)
+        {
+            self.last_dangerous = Some(seen);
+        }
+        self.seeded = true;
+    }
+
     /// 이 리더가 시작한 마이그레이션이 끝났거나 없어졌으면 뺀다.
     fn prune(&mut self, cluster: &Cluster) {
         for tasks in self.migrating.values_mut() {
@@ -381,6 +596,19 @@ impl CheckWatch {
         }
         self.migrating.retain(|_, tasks| !tasks.is_empty());
     }
+}
+
+/// 다중 조건 검사(`is_tree`)의 위험 대응 기록 Task(`ha-check` — `fence`·`restart_elsewhere`) 가운데 마지막 것의 노드와 끝난 때(ms)
+fn last_dangerous(tasks: &[Task], is_tree: impl Fn(&str) -> bool) -> Option<(Uuid, i64)> {
+    tasks
+        .iter()
+        .filter_map(|t| match &t.spec.op {
+            TaskOp::HaCheck { check, action, .. } if is_dangerous(*action) && is_tree(check) => {
+                Some((t.spec.node, t.status.finished_at? as i64))
+            }
+            _ => None,
+        })
+        .max_by_key(|(_, at)| *at)
 }
 
 /// 노드가 아직 거두지 않은 끄기 요청(리더 메모리)
@@ -434,6 +662,52 @@ pub(crate) enum Decision {
         check: String,
         detail: String,
     },
+    /// 다중 조건 검사: BMC가 노드 전원이 꺼졌다고 답했다(`power_off` 참). 끄기 명령 없이 꺼짐 확인으로 복구한다.
+    PoweredOff {
+        node: Uuid,
+        check: String,
+        detail: String,
+    },
+    /// 다중 조건 검사: 다른 노드의 위험 대응 10분 안이라 기다린다(경고 한 번, 그 뒤 다시 판단한다).
+    Held {
+        node: Uuid,
+        check: String,
+        detail: String,
+    },
+    /// 관찰 모드: 대응하지 않고 했을 일(`would`)만 기록한다.
+    Observe {
+        node: Uuid,
+        check: String,
+        would: HaCheckAction,
+        detail: String,
+        branches: Vec<String>,
+        leaves: Vec<String>,
+    },
+}
+
+/// 지금 시각(유닉스 ms — 다중 조건 검사의 위험 대응 간격)
+fn wall_ms() -> i64 {
+    orbivisor_types::task::now_ms() as i64
+}
+
+/// 관찰 기록의 "했을 일" 문구
+fn would_text(action: HaCheckAction, powered_off: bool, vms: &[String]) -> String {
+    let list = |what: &str| {
+        if vms.is_empty() {
+            format!("would {what} (no affected HA VMs now)")
+        } else {
+            format!("would {what}: {}", vms.join(", "))
+        }
+    };
+    match action {
+        HaCheckAction::Warn => "would only warn".into(),
+        HaCheckAction::Fence | HaCheckAction::RestartElsewhere if powered_off => {
+            "would recover the HA VMs without a power-off: the BMC reports the node is off".into()
+        }
+        HaCheckAction::Fence => "would power off the node".into(),
+        HaCheckAction::Migrate => list("migrate the HA VMs"),
+        HaCheckAction::RestartElsewhere => list("restart the HA VMs elsewhere"),
+    }
 }
 
 /// grace가 지난 실패에 할 일. 경고·전원 끄기는 실패마다 한 번, `migrate`·`restart_elsewhere`는 옮길 VM이 남은
@@ -448,11 +722,41 @@ pub(crate) fn decide(
 ) -> Vec<Decision> {
     let mut out = vec![];
     let mut shared = BTreeSet::new();
+    // 다중 조건 검사: 모든 노드가 `rule-builder`를 알아야 대응한다. 이 틱에 위험 대응을 낸 노드(한 번에 하나).
+    let trees_everywhere = inv
+        .nodes
+        .iter()
+        .all(|n| n.status.features.iter().any(|f| f == RULE_BUILDER));
+    let now_ms = wall_ms();
+    let mut claimed: Option<Uuid> = None;
     for ((node, check), episode) in &watch.failing {
         let Some(rule) = health.rule(check) else {
             continue;
         };
         if now.saturating_duration_since(episode.since) < rule.grace {
+            continue;
+        }
+        if let Some(spec) = rule.spec.filter(|s| s.when.is_some()) {
+            decide_tree(
+                &mut out,
+                TreeCase {
+                    health,
+                    inv,
+                    watch,
+                    node: *node,
+                    check,
+                    episode,
+                    spec,
+                    action: if everywhere && trees_everywhere {
+                        rule.action
+                    } else {
+                        HaCheckAction::Warn
+                    },
+                    now_ms,
+                },
+                &mut shared,
+                &mut claimed,
+            );
             continue;
         }
         if health.shared(check, &watch.alive) {
@@ -524,6 +828,204 @@ pub(crate) fn decide(
     out
 }
 
+/// 다중 조건 검사 하나의 grace가 지난 실패
+struct TreeCase<'h, 'a> {
+    health: &'h Health<'a>,
+    inv: &'h Inventory,
+    watch: &'h CheckWatch,
+    node: Uuid,
+    check: &'h String,
+    episode: &'h Episode,
+    spec: &'h HaCheckSpec,
+    /// 대응(기능이 모자라면 `warn`)
+    action: HaCheckAction,
+    now_ms: i64,
+}
+
+/// 다중 조건 검사의 판단(계획 82 §8.3): 펜싱 안전 규칙([`hatree::decide`] — 과반 참은 경고만, 위험 대응은 클러스터에서 10분에
+/// 노드 하나, 리더 자신은 끄지 않음)을 지나 지금 길의 판단을 낸다. 관찰 모드는 했을 일만([`Decision::Observe`]).
+fn decide_tree(
+    out: &mut Vec<Decision>,
+    c: TreeCase<'_, '_>,
+    shared: &mut BTreeSet<String>,
+    claimed: &mut Option<Uuid>,
+) {
+    let TreeCase {
+        health,
+        inv,
+        watch,
+        node,
+        check,
+        episode,
+        spec,
+        action,
+        now_ms,
+    } = c;
+    let (failing, reporting) = health.tally(check, &watch.alive);
+    let last = match *claimed {
+        Some(other) if other != node => Some(now_ms),
+        _ => watch
+            .last_dangerous
+            .filter(|(n, _)| *n != node)
+            .map(|(_, at)| at),
+    };
+    let decision = hatree::decide(
+        Truth::True,
+        action,
+        failing,
+        reporting,
+        last,
+        node == health.leader,
+        now_ms,
+    );
+    let eval = health.tree(node, check);
+    let powered_off = eval.is_some_and(|e| e.powered_off);
+    let detail = health
+        .report(node, check)
+        .and_then(|r| r.error.clone())
+        .unwrap_or_else(|| "condition met".into());
+    let affected_ha = || -> (Vec<Uuid>, Vec<String>, usize) {
+        let Some(n) = inv.nodes.iter().find(|n| n.id == node) else {
+            return (vec![], vec![], 0);
+        };
+        let (ha, other): (Vec<&Vm>, Vec<&Vm>) = affected(spec, n, inv)
+            .into_iter()
+            .partition(|vm| vm.spec.ha_active());
+        (
+            ha.iter().map(|vm| vm.id).collect(),
+            ha.iter().map(|vm| vm.name.clone()).collect(),
+            other.len(),
+        )
+    };
+    if spec.observe {
+        if episode.acted {
+            return;
+        }
+        let (would, why) = match decision {
+            HaDecision::Nothing => return,
+            HaDecision::Respond => {
+                let (_, names, _) = affected_ha();
+                (action, would_text(action, powered_off, &names))
+            }
+            HaDecision::Warn(WarnReason::Action) => (HaCheckAction::Warn, would_text(HaCheckAction::Warn, false, &[])),
+            HaDecision::Warn(WarnReason::Shared) => (
+                HaCheckAction::Warn,
+                format!("would only warn: true on {failing} of {reporting} nodes (shared failure)"),
+            ),
+            HaDecision::Warn(WarnReason::OneAtATime) => (
+                HaCheckAction::Warn,
+                "would wait: another node was handled by a multi-condition check in the last 10 minutes".into(),
+            ),
+            HaDecision::Warn(WarnReason::Leader) => (
+                HaCheckAction::Warn,
+                "would only warn: the node is the leader and cannot power itself off".into(),
+            ),
+        };
+        let eval = eval.cloned();
+        out.push(Decision::Observe {
+            node,
+            check: check.clone(),
+            would,
+            detail: format!("{detail}; {why}"),
+            branches: eval
+                .as_ref()
+                .map(|e| e.branches.clone())
+                .unwrap_or_default(),
+            leaves: eval
+                .map(|e| e.leaves.into_iter().map(|(_, text)| text).collect())
+                .unwrap_or_default(),
+        });
+        return;
+    }
+    match decision {
+        HaDecision::Nothing => {}
+        HaDecision::Warn(WarnReason::Shared) => {
+            if !watch.shared.contains(check) && shared.insert(check.clone()) {
+                out.push(Decision::Shared {
+                    node,
+                    check: check.clone(),
+                    failing,
+                    reporting,
+                });
+            }
+        }
+        HaDecision::Warn(WarnReason::OneAtATime) => {
+            if !episode.acted && !episode.held {
+                out.push(Decision::Held {
+                    node,
+                    check: check.clone(),
+                    detail: format!(
+                        "{detail}; another node was handled by a multi-condition HA check in the last 10 minutes; waiting"
+                    ),
+                });
+            }
+        }
+        HaDecision::Warn(reason) => {
+            if !episode.acted {
+                let detail = if reason == WarnReason::Leader {
+                    format!("{detail}; the node is the leader and cannot power itself off")
+                } else {
+                    detail
+                };
+                out.push(Decision::Warn {
+                    node,
+                    check: check.clone(),
+                    detail,
+                });
+            }
+        }
+        HaDecision::Respond => {
+            if is_dangerous(action) {
+                *claimed = Some(node);
+                if powered_off {
+                    if !episode.acted {
+                        out.push(Decision::PoweredOff {
+                            node,
+                            check: check.clone(),
+                            detail,
+                        });
+                    }
+                    return;
+                }
+            }
+            match action {
+                HaCheckAction::Migrate | HaCheckAction::RestartElsewhere => {
+                    let (vms, _, unprotected) = affected_ha();
+                    let check = check.clone();
+                    out.push(if action == HaCheckAction::Migrate {
+                        Decision::Migrate {
+                            node,
+                            check,
+                            vms,
+                            unprotected,
+                            detail,
+                        }
+                    } else {
+                        Decision::RestartElsewhere {
+                            node,
+                            check,
+                            vms,
+                            unprotected,
+                            detail,
+                        }
+                    });
+                }
+                _ if episode.acted => {}
+                HaCheckAction::Fence => out.push(Decision::Fence {
+                    node,
+                    check: check.clone(),
+                    detail,
+                }),
+                HaCheckAction::Warn => out.push(Decision::Warn {
+                    node,
+                    check: check.clone(),
+                    detail,
+                }),
+            }
+        }
+    }
+}
+
 /// 리스·대상 고르기에 쓰는 것
 pub(crate) struct Place<'a> {
     pub inv: &'a Inventory,
@@ -554,7 +1056,72 @@ pub(crate) async fn react(
         watch.old_warned = true;
     }
     for decision in decisions {
+        // 다중 조건 검사의 첫 위험 대응은 클러스터의 마지막 위험 대응이 된다(10분에 노드 하나).
+        let dangerous = match &decision {
+            Decision::Fence { node, check, .. }
+            | Decision::RestartElsewhere { node, check, .. }
+            | Decision::PoweredOff { node, check, .. }
+                if health.is_tree(check) =>
+            {
+                let key = (*node, check.clone());
+                watch
+                    .failing
+                    .get(&key)
+                    .is_some_and(|e| !e.acted)
+                    .then_some(key)
+            }
+            _ => None,
+        };
         match decision {
+            Decision::PoweredOff {
+                node,
+                check,
+                detail,
+            } => {
+                let name = node_name(place.inv, node);
+                let mut vms: Vec<String> = place
+                    .inv
+                    .vms
+                    .iter()
+                    .filter(|vm| runs_ha(vm, node))
+                    .map(|vm| vm.name.clone())
+                    .collect();
+                vms.sort();
+                tracing::warn!(node = %name, check = %check, "HA check: the BMC reports the node is off; recovering its HA VMs without a power-off");
+                power.confirm_off(
+                    node,
+                    format!("HA check {check}: the BMC reports the node is off"),
+                    place.leases.term,
+                );
+                let detail = format!(
+                    "{detail}; the BMC reports the node is off; recovering its HA VMs without a power-off"
+                );
+                record_check(ctx, node, &check, HaCheckAction::Fence, vms, detail, true).await;
+                watch.acted(node, &check);
+            }
+            Decision::Held {
+                node,
+                check,
+                detail,
+            } => {
+                tracing::warn!(node = %node_name(place.inv, node), check = %check, "HA check failed, but another node was handled by a multi-condition check in the last 10 minutes; waiting");
+                record_check(ctx, node, &check, HaCheckAction::Warn, vec![], detail, true).await;
+                if let Some(e) = watch.failing.get_mut(&(node, check)) {
+                    e.held = true;
+                }
+            }
+            Decision::Observe {
+                node,
+                check,
+                would,
+                detail,
+                branches,
+                leaves,
+            } => {
+                tracing::info!(node = %node_name(place.inv, node), check = %check, would = %would, "HA check (observe mode) is true; recording what it would have done");
+                record_observe(ctx, node, &check, would, branches, leaves, detail).await;
+                watch.acted(node, &check);
+            }
             Decision::Shared {
                 node,
                 check,
@@ -612,6 +1179,11 @@ pub(crate) async fn react(
                 restart_elsewhere(ctx, watch, health, &place, node, check, vms, reason, detail)
                     .await;
             }
+        }
+        if let Some(key) = dangerous
+            && watch.failing.get(&key).is_some_and(|e| e.acted)
+        {
+            watch.last_dangerous = Some((key.0, wall_ms()));
         }
     }
 }
@@ -1200,6 +1772,46 @@ pub(crate) async fn record_check(
     }
 }
 
+/// 관찰 모드 검사의 기록 Task(`ha-check-observe`, 대상 노드, 성공으로 끝난 상태)를 남긴다. 옛 노드가 이 Task를 풀지 못하므로
+/// 모든 노드가 `rule-builder`일 때만 쓴다.
+pub(crate) async fn record_observe(
+    ctx: Ctx<'_>,
+    node: Uuid,
+    check: &str,
+    would: HaCheckAction,
+    branches: Vec<String>,
+    leaves: Vec<String>,
+    detail: String,
+) {
+    match crate::cluster::missing_feature(ctx.cluster, RULE_BUILDER) {
+        Ok(old) if old.is_empty() => {}
+        Ok(_) => return,
+        Err(e) => {
+            tracing::warn!(node = %node, error = %e, "cannot record the HA check observation");
+            return;
+        }
+    }
+    let mut record: Task = Resource::new(
+        "",
+        TaskSpec {
+            op: TaskOp::HaCheckObserve {
+                check: check.to_string(),
+                would,
+                branches,
+                leaves,
+                detail,
+            },
+            target: node,
+            node,
+        },
+    );
+    record.name = record.id.to_string();
+    record.status = TaskStatus::record(TaskState::Succeeded, None);
+    if let Err(e) = create(ctx, &record).await {
+        tracing::warn!(node = %node, error = %e, "cannot record the HA check observation");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use orbivisor_types::network::{NetworkSpec, Vxlan};
@@ -1382,11 +1994,13 @@ mod tests {
     fn check(role: HaCheckRole, target: HaCheckTarget) -> HaCheckSpec {
         HaCheckSpec {
             role,
-            target,
+            target: Some(target),
+            when: None,
             on_fail: None,
             grace_secs: 10,
             nodes: BTreeMap::new(),
             enabled: true,
+            observe: false,
         }
     }
 
@@ -1570,6 +2184,8 @@ mod tests {
             term: 1,
             checks: vec![resource("c", spec)],
             reports: &reports,
+            trees: BTreeMap::new(),
+            leader: Uuid::nil(),
         };
         let t0 = Instant::now();
         let mut watch = CheckWatch::default();
@@ -1628,6 +2244,8 @@ mod tests {
             term,
             checks: vec![resource("c", spec.clone())],
             reports,
+            trees: BTreeMap::new(),
+            leader: Uuid::nil(),
         };
         let alive = BTreeSet::from([a, b]);
         let inv = Inventory::default();
@@ -1697,6 +2315,8 @@ mod tests {
             term: 1,
             checks: vec![resource("c", spec.clone())],
             reports,
+            trees: BTreeMap::new(),
+            leader: Uuid::nil(),
         };
         let alive = BTreeSet::from([a, b, c]);
         let inv = Inventory::default();
@@ -1741,6 +2361,8 @@ mod tests {
             term: 1,
             checks: vec![],
             reports: &reports,
+            trees: BTreeMap::new(),
+            leader: Uuid::nil(),
         };
         let t0 = Instant::now();
         let mut watch = CheckWatch::default();
@@ -1790,6 +2412,8 @@ mod tests {
             term: 1,
             checks: vec![resource("nas", nas), resource("mgmt", mgmt)],
             reports: &reports,
+            trees: BTreeMap::new(),
+            leader: Uuid::nil(),
         };
         assert!(health.blocks(&inv.vms[0], &n, &inv));
         assert!(!health.blocks(&inv.vms[1], &n, &inv));
@@ -1800,6 +2424,8 @@ mod tests {
             let reports = BTreeMap::from([(NodeId(n.id), vec![report("nas", state)])]);
             let h = Health {
                 reports: &reports,
+                trees: BTreeMap::new(),
+                leader: Uuid::nil(),
                 ..health_with(&health)
             };
             assert!(!h.blocks(&inv.vms[0], &n, &inv));
@@ -1831,6 +2457,8 @@ mod tests {
             term: 1,
             checks: vec![resource("c", spec)],
             reports: &reports,
+            trees: BTreeMap::new(),
+            leader: Uuid::nil(),
         };
         let t0 = Instant::now();
         let mut watch = CheckWatch::default();
@@ -1861,6 +2489,374 @@ mod tests {
             term: h.term,
             checks: h.checks.clone(),
             reports: h.reports,
+            trees: h.trees.clone(),
+            leader: h.leader,
         }
+    }
+
+    // ---- 다중 조건 검사(계획 82 §8.3) — 끄면 안 되는 경우부터 ----
+
+    fn tree_spec(on_fail: HaCheckAction, observe: bool) -> HaCheckSpec {
+        let when: HaCondition = serde_json::from_value(serde_json::json!({"kind": "all", "of": [
+            {"kind": "link", "iface": "bond0"}, {"kind": "pool", "name": "nas"}]}))
+        .unwrap();
+        HaCheckSpec {
+            role: HaCheckRole::Storage,
+            target: None,
+            when: Some(when),
+            on_fail: Some(on_fail),
+            grace_secs: 30,
+            nodes: BTreeMap::new(),
+            enabled: true,
+            observe,
+        }
+    }
+
+    /// 노드마다 트리 결과(참·거짓·모름, BMC 꺼짐)로 만든 [`Health`]
+    fn tree_health<'a>(
+        reports: &'a BTreeMap<NodeId, Vec<CheckReport>>,
+        spec: HaCheckSpec,
+        evals: &[(Uuid, Truth, bool)],
+        leader: Uuid,
+    ) -> Health<'a> {
+        let trees = evals
+            .iter()
+            .map(|(n, truth, off)| {
+                let e = TreeEval {
+                    truth: *truth,
+                    leaves: vec![(*truth, "link(bond0): failing".into())],
+                    branches: if *truth == Truth::True {
+                        vec!["link(bond0) and pool(nas)".into()]
+                    } else {
+                        vec![]
+                    },
+                    powered_off: *off,
+                };
+                let r = e.report("t");
+                ((*n, "t".to_string()), (e, r))
+            })
+            .collect();
+        Health {
+            term: 1,
+            checks: vec![resource("t", spec)],
+            reports,
+            trees,
+            leader,
+        }
+    }
+
+    fn sorted(n: usize) -> Vec<Uuid> {
+        let mut ids: Vec<Uuid> = (0..n).map(|_| Uuid::now_v7()).collect();
+        ids.sort();
+        ids
+    }
+
+    /// grace(30초)가 지난 뒤의 판단
+    fn tree_decided(health: &Health<'_>, watch: &mut CheckWatch, inv: &Inventory) -> Vec<Decision> {
+        let t0 = Instant::now();
+        let alive = health.trees.keys().map(|(n, _)| *n).collect();
+        watch.observe(health, alive, t0);
+        assert!(decide(health, inv, watch, t0 + Duration::from_secs(29), true).is_empty());
+        decide(health, inv, watch, t0 + Duration::from_secs(30), true)
+    }
+
+    const MET: &str = "condition met: link(bond0) and pool(nas)";
+
+    #[test]
+    fn an_unknown_tree_never_fails_or_blocks() {
+        let ids = sorted(3);
+        let empty = BTreeMap::new();
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, false),
+            &[
+                (ids[0], Truth::Unknown, false),
+                (ids[1], Truth::Unknown, false),
+                (ids[2], Truth::False, false),
+            ],
+            Uuid::nil(),
+        );
+        let mut watch = CheckWatch::default();
+        watch.observe(&h, ids.iter().copied().collect(), Instant::now());
+        assert!(watch.failing.is_empty());
+        assert_eq!(h.report(ids[0], "t").unwrap().state, CheckState::Unknown);
+        // 노드가 보낸 날 보고(unknown·parts)는 쓰지 않는다.
+        assert!(
+            h.all_reports()
+                .iter()
+                .all(|(_, r)| r.state != CheckState::Failing)
+        );
+    }
+
+    #[test]
+    fn a_tree_true_on_most_nodes_only_warns() {
+        let ids = sorted(3);
+        let empty = BTreeMap::new();
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, false),
+            &[
+                (ids[0], Truth::True, false),
+                (ids[1], Truth::True, false),
+                (ids[2], Truth::False, false),
+            ],
+            Uuid::nil(),
+        );
+        let d = tree_decided(&h, &mut CheckWatch::default(), &Inventory::default());
+        assert_eq!(
+            d,
+            [Decision::Shared {
+                node: ids[0],
+                check: "t".into(),
+                failing: 2,
+                reporting: 3
+            }]
+        );
+    }
+
+    /// 두 노드가 함께 참이면 하나만 끄고 다른 하나는 기다린다(경고 한 번). 10분 안에 다른 노드에 대응했으면 기다리고,
+    /// 10분이 지나면 대응한다.
+    #[test]
+    fn dangerous_responses_are_one_node_at_a_time() {
+        let ids = sorted(5);
+        let empty = BTreeMap::new();
+        let mut evals: Vec<(Uuid, Truth, bool)> =
+            ids.iter().map(|n| (*n, Truth::False, false)).collect();
+        evals[0].1 = Truth::True;
+        evals[1].1 = Truth::True;
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, false),
+            &evals,
+            Uuid::nil(),
+        );
+        let d = tree_decided(&h, &mut CheckWatch::default(), &Inventory::default());
+        assert_eq!(
+            d,
+            [
+                Decision::Fence {
+                    node: ids[0],
+                    check: "t".into(),
+                    detail: MET.into()
+                },
+                Decision::Held {
+                    node: ids[1],
+                    check: "t".into(),
+                    detail: format!(
+                        "{MET}; another node was handled by a multi-condition HA check in the last 10 minutes; waiting"
+                    )
+                }
+            ]
+        );
+        // 한 노드만 참이어도 9분 전에 다른 노드를 껐으면 기다린다.
+        evals[1].1 = Truth::False;
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::RestartElsewhere, false),
+            &evals,
+            Uuid::nil(),
+        );
+        let mut watch = CheckWatch {
+            last_dangerous: Some((ids[4], wall_ms() - 540_000)),
+            ..Default::default()
+        };
+        watch.term = 1;
+        let d = tree_decided(&h, &mut watch, &Inventory::default());
+        assert!(
+            matches!(&d[..], [Decision::Held { node, .. }] if *node == ids[0]),
+            "{d:?}"
+        );
+        // 같은 노드의 앞 대응은 막지 않는다.
+        watch.last_dangerous = Some((ids[0], wall_ms() - 1000));
+        let d = tree_decided(&h, &mut watch, &Inventory::default());
+        assert!(
+            matches!(&d[..], [Decision::RestartElsewhere { node, .. }] if *node == ids[0]),
+            "{d:?}"
+        );
+        // 10분이 지나면 대응한다.
+        watch.last_dangerous = Some((ids[4], wall_ms() - 600_001));
+        let d = tree_decided(&h, &mut watch, &Inventory::default());
+        assert!(
+            matches!(&d[..], [Decision::RestartElsewhere { node, .. }] if *node == ids[0]),
+            "{d:?}"
+        );
+        // 옮기기는 위험 대응이 아니라 막지 않는다.
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Migrate, false),
+            &evals,
+            Uuid::nil(),
+        );
+        watch.last_dangerous = Some((ids[4], wall_ms()));
+        let d = tree_decided(&h, &mut watch, &Inventory::default());
+        assert!(matches!(&d[..], [Decision::Migrate { .. }]), "{d:?}");
+    }
+
+    #[test]
+    fn the_leader_is_never_powered_off_by_a_tree() {
+        let ids = sorted(3);
+        let empty = BTreeMap::new();
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, false),
+            &[
+                (ids[0], Truth::True, false),
+                (ids[1], Truth::False, false),
+                (ids[2], Truth::False, false),
+            ],
+            ids[0],
+        );
+        let d = tree_decided(&h, &mut CheckWatch::default(), &Inventory::default());
+        assert_eq!(
+            d,
+            [Decision::Warn {
+                node: ids[0],
+                check: "t".into(),
+                detail: format!("{MET}; the node is the leader and cannot power itself off")
+            }]
+        );
+    }
+
+    /// 관찰 모드는 대응하지 않고 했을 일만(실패마다 한 번), 과반이면 경고였을 것을 적는다.
+    #[test]
+    fn observe_mode_only_records() {
+        let ids = sorted(3);
+        let empty = BTreeMap::new();
+        let evals = [
+            (ids[0], Truth::True, false),
+            (ids[1], Truth::False, false),
+            (ids[2], Truth::False, false),
+        ];
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, true),
+            &evals,
+            Uuid::nil(),
+        );
+        let mut watch = CheckWatch::default();
+        let d = tree_decided(&h, &mut watch, &Inventory::default());
+        assert_eq!(
+            d,
+            [Decision::Observe {
+                node: ids[0],
+                check: "t".into(),
+                would: HaCheckAction::Fence,
+                detail: format!("{MET}; would power off the node"),
+                branches: vec!["link(bond0) and pool(nas)".into()],
+                leaves: vec!["link(bond0): failing".into()],
+            }]
+        );
+        watch.acted(ids[0], "t");
+        let t = Instant::now() + Duration::from_secs(60);
+        assert!(decide(&h, &Inventory::default(), &watch, t, true).is_empty());
+        // 관찰 검사는 대상 고르기도 막지 않는다.
+        let mut spec = tree_spec(HaCheckAction::Fence, true);
+        spec.role = HaCheckRole::Storage;
+        assert!(h.checks.iter().all(|c| c.spec.observe));
+        let shared = tree_health(
+            &empty,
+            spec,
+            &[
+                (ids[0], Truth::True, false),
+                (ids[1], Truth::True, false),
+                (ids[2], Truth::False, false),
+            ],
+            Uuid::nil(),
+        );
+        let d = tree_decided(&shared, &mut CheckWatch::default(), &Inventory::default());
+        assert!(
+            matches!(&d[..], [Decision::Observe { would: HaCheckAction::Warn, detail, .. }, Decision::Observe { .. }]
+                if detail.ends_with("would only warn: true on 2 of 3 nodes (shared failure)")),
+            "{d:?}"
+        );
+    }
+
+    /// BMC가 꺼짐을 알린 노드는 끄기 명령 없이 꺼짐 확인으로 복구한다.
+    #[test]
+    fn a_powered_off_node_is_recovered_without_a_power_off() {
+        let ids = sorted(3);
+        let empty = BTreeMap::new();
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, false),
+            &[
+                (ids[0], Truth::True, true),
+                (ids[1], Truth::False, false),
+                (ids[2], Truth::False, false),
+            ],
+            Uuid::nil(),
+        );
+        let d = tree_decided(&h, &mut CheckWatch::default(), &Inventory::default());
+        assert_eq!(
+            d,
+            [Decision::PoweredOff {
+                node: ids[0],
+                check: "t".into(),
+                detail: MET.into()
+            }]
+        );
+    }
+
+    /// 모든 노드가 `rule-builder`를 알지 못하면 경고만 한다.
+    #[test]
+    fn trees_only_warn_until_every_node_knows_them() {
+        let ids = sorted(3);
+        let empty = BTreeMap::new();
+        let h = tree_health(
+            &empty,
+            tree_spec(HaCheckAction::Fence, false),
+            &[
+                (ids[0], Truth::True, false),
+                (ids[1], Truth::False, false),
+                (ids[2], Truth::False, false),
+            ],
+            Uuid::nil(),
+        );
+        let inv = Inventory {
+            nodes: vec![node("old", vec![], None)],
+            ..Default::default()
+        };
+        let d = tree_decided(&h, &mut CheckWatch::default(), &inv);
+        assert_eq!(
+            d,
+            [Decision::Warn {
+                node: ids[0],
+                check: "t".into(),
+                detail: MET.into()
+            }]
+        );
+    }
+
+    /// 새 리더는 다중 조건 검사의 마지막 위험 대응을 기록 Task에서 읽는다(단일 검사·경고·다른 검사는 빼고).
+    #[test]
+    fn a_new_leader_reads_the_last_dangerous_tree_response() {
+        let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+        let task = |node, check: &str, action, at: Option<u64>| {
+            let mut t: Task = Resource::new(
+                "",
+                TaskSpec {
+                    op: TaskOp::HaCheck {
+                        check: check.into(),
+                        action,
+                        vms: vec![],
+                        detail: String::new(),
+                    },
+                    target: node,
+                    node,
+                },
+            );
+            t.status = TaskStatus::record(TaskState::Succeeded, None);
+            t.status.finished_at = at;
+            t
+        };
+        let tasks = vec![
+            task(a, "rack", HaCheckAction::Fence, Some(1_000)),
+            task(b, "rack", HaCheckAction::RestartElsewhere, Some(2_000)),
+            task(a, "rack", HaCheckAction::Warn, Some(9_000)),
+            task(a, "single", HaCheckAction::Fence, Some(9_000)),
+            task(a, "rack", HaCheckAction::Fence, None),
+        ];
+        assert_eq!(last_dangerous(&tasks, |c| c == "rack"), Some((b, 2_000)));
+        assert_eq!(last_dangerous(&tasks, |_| false), None);
     }
 }

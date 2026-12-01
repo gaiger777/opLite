@@ -94,11 +94,11 @@ async fn admins_manage_ha_checks_and_others_read() {
         .unwrap();
     assert_eq!(
         stored.spec.target_for("node1"),
-        &HaCheckTarget::Ping {
+        Some(&HaCheckTarget::Ping {
             addresses: vec!["10.1.0.1".parse().unwrap()],
             via: Some("bond1".into()),
             need: 1,
-        }
+        })
     );
 
     assert_eq!(
@@ -218,13 +218,15 @@ async fn at_most_64_checks() {
             format!("c{i}"),
             HaCheckSpec {
                 role: HaCheckRole::Management,
-                target: HaCheckTarget::Link {
+                target: Some(HaCheckTarget::Link {
                     iface: "eth0".into(),
-                },
+                }),
+                when: None,
                 on_fail: None,
                 grace_secs: 10,
                 nodes: Default::default(),
                 enabled: true,
+                observe: false,
             },
         );
         env.cluster.create(&c).await.unwrap();
@@ -265,4 +267,263 @@ async fn checks_wait_for_all_nodes() {
     assert_eq!(body["code"], "cluster_upgrading");
     // 지우기는 된다.
     assert_eq!(admin.delete("/ha-checks/a").await.0, StatusCode::NO_CONTENT);
+}
+
+/// 이 노드의 `rule-builder` 기능 표시를 지운다(계획 82 전 노드 흉내).
+async fn drop_rule_builder(env: &Env) {
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status
+        .features
+        .retain(|f| f != orbivisor_types::node::RULE_BUILDER);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+}
+
+/// 다중 조건 검사(계획 82 §8): 만들고 읽고, 형식·펜싱 안전 규칙은 400(경로·가지와 함께), 옛 노드가 있으면 409.
+#[tokio::test]
+async fn when_checks_are_validated_with_the_fencing_safety_rules() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let viewer = env.user("viewer", "viewer").await;
+    let dir = env.dir.path().to_str().unwrap();
+    let (status, body) = admin
+        .post(
+            "/storage-pools",
+            json!({ "name": "nas", "spec": { "backend": { "kind": "dir", "path": dir }, "shared": true } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let when = json!({ "kind": "any", "of": [{ "kind": "power_off" },
+        { "kind": "all", "of": [{ "kind": "link", "iface": "bond0" }, { "kind": "pool", "name": "nas" }] }] });
+    let spec = json!({ "role": "node", "when": when, "on_fail": "fence", "grace_secs": 30, "observe": true });
+    let (status, body) = admin.post("/ha-checks", check("rack", spec.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["spec"], spec);
+    let (status, body) = viewer.get("/ha-checks/rack").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"], spec);
+
+    let hw = json!({ "kind": "all", "of": [{ "kind": "hardware", "component": "psu_redundancy" },
+        { "kind": "hardware", "component": "fan" }] });
+    for (body, message) in [
+        (
+            json!({ "role": "node", "when": hw, "on_fail": "fence", "grace_secs": 60 }),
+            "the branch 'hardware(psu_redundancy) and hardware(fan)' has no direct evidence (a failed link, ping, pool or cluster link, or power off): hardware warnings or 'not' alone never trigger fence, use on_fail migrate or warn",
+        ),
+        (
+            json!({ "role": "storage", "when": { "kind": "all", "of": [{ "kind": "link", "iface": "bond0" },
+                { "kind": "not", "of": [{ "kind": "link", "iface": "eth9" }] }] }, "on_fail": "restart_elsewhere", "grace_secs": 29 }),
+            "grace_secs 29 is too short for this check: use at least 30",
+        ),
+        (
+            json!({ "role": "node", "when": { "kind": "not", "of": [{ "kind": "link", "iface": "bond0" }] } }),
+            "at least one condition must be a positive 'if ...' condition: this tree is true when nothing fails",
+        ),
+        (
+            json!({ "role": "vm", "target": { "kind": "link", "iface": "bond0" }, "when": when }),
+            "give either target or when, not both",
+        ),
+        (
+            json!({ "role": "vm", "target": { "kind": "link", "iface": "bond0" }, "observe": true }),
+            "observe only applies to checks with a when condition",
+        ),
+        (
+            json!({ "role": "vm", "when": { "kind": "all", "of": [{ "kind": "link", "iface": "a" }, { "kind": "pool", "name": "nas" }] } }),
+            "when.of[1]: a pool target needs role storage or node, not vm",
+        ),
+        (
+            json!({ "role": "node", "when": { "kind": "all", "of": [{ "kind": "link", "iface": "a" }, { "kind": "pool", "name": "missing" }] } }),
+            "storage pool \"missing\" not found",
+        ),
+    ] {
+        let (status, got) = admin.post("/ha-checks", check("bad", body.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {got}");
+        assert_eq!(got["message"], message, "{body}");
+    }
+    // 하드웨어만으로는 옮기기·경고까지만
+    let (status, body) = admin
+        .post(
+            "/ha-checks",
+            check(
+                "hw",
+                json!({ "role": "node", "when": hw, "on_fail": "migrate" }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // 옛 노드가 있으면 다중 조건·관찰·역할 node는 409, 단일 대상은 그대로 받는다.
+    drop_rule_builder(&env).await;
+    for spec in [
+        json!({ "role": "vm", "when": { "kind": "all", "of": [{ "kind": "link", "iface": "a" }, { "kind": "link", "iface": "b" }] } }),
+        json!({ "role": "node", "target": { "kind": "link", "iface": "a" } }),
+    ] {
+        let (status, body) = admin.post("/ha-checks", check("new", spec.clone())).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{spec}: {body}");
+        assert_eq!(body["code"], "cluster_upgrading");
+    }
+    let (status, body) = admin
+        .post(
+            "/ha-checks",
+            check(
+                "plain",
+                json!({ "role": "vm", "target": { "kind": "link", "iface": "a" } }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+/// 지금 평가: 노드마다 참·거짓·모름과 잎 값, 리더가 할 일. 노드가 아직 재지 않은 잎은 같은 대상을 재는 다른 검사·노드가
+/// 알린 인터페이스로 본다. 관찰 기록 요약은 지난 7일의 `ha-check-observe` Task를 센다.
+#[tokio::test]
+async fn previews_a_when_check_and_counts_observations() {
+    use orbivisor_types::ha_check::{CheckReport, CheckState};
+    use orbivisor_types::node::{InterfaceKind, NodeHa, NodeInterface};
+    use orbivisor_types::task::{TaskOp, TaskSpec, TaskState, TaskStatus};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let viewer = env.user("viewer", "viewer").await;
+    // 이 노드: HA 가능, bond0은 carrier 없음, 저장한 단일 검사 `stor`(pool nas)가 실패로 보고됨
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.online = true;
+    status.ha = Some(NodeHa {
+        fencing: orbivisor_types::node::Fencing::Watchdog,
+        recover_after_secs: 60,
+        fence_after_secs: Some(10),
+    });
+    status.interfaces = vec![NodeInterface {
+        name: "bond0".into(),
+        kind: InterfaceKind::Bond,
+        state: "down".into(),
+        carrier: Some(false),
+        speed_mbps: None,
+        mac: None,
+        master: None,
+        addresses: vec![],
+        bond: None,
+        mtu: None,
+        parent: None,
+        vlan_id: None,
+        lldp: None,
+        admin_up: None,
+    }];
+    status.checks = vec![CheckReport::new(
+        "stor",
+        CheckState::Failing,
+        Some("nas is not responding".into()),
+        Some(1),
+    )];
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let dir = env.dir.path().to_str().unwrap();
+    let (code, body) = admin
+        .post(
+            "/storage-pools",
+            json!({ "name": "nas", "spec": { "backend": { "kind": "dir", "path": dir }, "shared": true } }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{body}");
+    let (code, body) = admin
+        .post(
+            "/ha-checks",
+            check(
+                "stor",
+                json!({ "role": "storage", "target": { "kind": "pool", "name": "nas" } }),
+            ),
+        )
+        .await;
+    assert_eq!(code, StatusCode::CREATED, "{body}");
+
+    let when = json!({ "kind": "any", "of": [{ "kind": "power_off" },
+        { "kind": "all", "of": [{ "kind": "link", "iface": "bond0" }, { "kind": "pool", "name": "nas" }] }] });
+    let body =
+        json!({ "spec": { "role": "node", "when": when, "on_fail": "fence", "grace_secs": 30 } });
+    let (code, got) = viewer.post("/ha-checks/-preview", body).await;
+    assert_eq!(code, StatusCode::OK, "{got}");
+    assert_eq!(
+        got["expression"],
+        "power_off or (link(bond0) and pool(nas))"
+    );
+    let node = &got["nodes"][0];
+    assert_eq!(node["truth"], "true", "{got}");
+    assert_eq!(node["branches"], json!(["link(bond0) and pool(nas)"]));
+    assert_eq!(
+        node["leaves"],
+        json!([
+            { "truth": "false", "text": "power_off: no (the lease is alive)" },
+            { "truth": "true", "text": "link(bond0): failing" },
+            { "truth": "true", "text": "pool(nas): failing" },
+        ])
+    );
+    // 보고한 노드가 하나라 과반이다(공유 장비로 보고 경고만).
+    assert_eq!(node["outcome"], "shared");
+    assert!(got["notes"].as_array().unwrap().len() == 2, "{got}");
+    // 형식·안전 규칙 위반은 400
+    let (code, got) = viewer
+        .post(
+            "/ha-checks/-preview",
+            json!({ "spec": { "role": "node", "when": { "kind": "hardware", "component": "fan" }, "on_fail": "fence", "grace_secs": 60 } }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{got}");
+    assert!(
+        got["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("the branch 'hardware(fan)' has no direct evidence")
+    );
+    let (code, _) = viewer
+        .post(
+            "/ha-checks/-preview",
+            json!({ "spec": { "role": "vm", "target": { "kind": "link", "iface": "a" } } }),
+        )
+        .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+
+    // 관찰 기록 요약
+    let (code, got) = viewer.get("/ha-checks/-observed").await;
+    assert_eq!(code, StatusCode::OK, "{got}");
+    assert_eq!(got, json!({ "checks": [] }));
+    for i in 0..2 {
+        let mut t: orbivisor_types::task::Task = Resource::new(
+            "",
+            TaskSpec {
+                op: TaskOp::HaCheckObserve {
+                    check: "rack".into(),
+                    would: orbivisor_types::ha_check::HaCheckAction::Fence,
+                    branches: vec![],
+                    leaves: vec![],
+                    detail: format!("would power off the node {i}"),
+                },
+                target: env.node,
+                node: env.node,
+            },
+        );
+        t.name = t.id.to_string();
+        t.status = TaskStatus::record(TaskState::Succeeded, None);
+        env.cluster.create(&t).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let (code, got) = viewer.get("/ha-checks/-observed").await;
+    assert_eq!(code, StatusCode::OK, "{got}");
+    let c = &got["checks"][0];
+    assert_eq!(c["check"], "rack");
+    assert_eq!(c["count"], 2);
+    assert_eq!(c["last_would"], "fence");
+    assert_eq!(c["last_detail"], "would power off the node 1");
 }
