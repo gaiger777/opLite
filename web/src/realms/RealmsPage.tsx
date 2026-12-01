@@ -310,7 +310,7 @@ function RealmDialog({
       onSubmit={submit}
     >
       {/* 항목이 많으므로 대화상자 안에서 넘긴다. */}
-      <div className="-mx-1 flex max-h-[60svh] flex-col gap-4 overflow-y-auto px-1">
+      <div className="flex flex-col gap-4">
         {/* 종류는 만들 때만 고른다. */}
         {!realm && (
           <Field

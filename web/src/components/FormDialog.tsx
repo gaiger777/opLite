@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -106,12 +107,17 @@ export function FormDialog({
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && close()}>
       <DialogContent
-        className={className}
+        // 머리·바닥은 그대로 두고 입력만 스크롤한다 — 상자(90svh)와 안쪽이 함께 스크롤하면 막대가 둘이 된다
+        className={cn("flex flex-col overflow-hidden", className)}
         {...(description ? {} : { "aria-describedby": undefined })}
         onCloseAutoFocus={(e) => focusBack(e, returnFocus)}
         onOpenAutoFocus={(e) => focusFirstInput(e)}
       >
-        <form noValidate onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+        <form
+          noValidate
+          onSubmit={(e) => void submit(e)}
+          className="flex min-h-0 flex-1 flex-col gap-4"
+        >
           <DialogHeader>
             {setup && (
               <div data-setup-mode className="flex flex-col gap-1.5">
@@ -139,9 +145,14 @@ export function FormDialog({
               {error}
             </p>
           )}
-          <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
-            {children}
-          </fieldset>
+          <div
+            data-slot="form-dialog-body"
+            className="-mx-4 -my-1 min-h-0 flex-1 overflow-y-auto px-4 py-1"
+          >
+            <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
+              {children}
+            </fieldset>
+          </div>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={close}>
               {t("common.cancel")}

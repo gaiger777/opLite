@@ -430,7 +430,7 @@ function RuleDialog({
       onClose={onClose}
       onSubmit={submit}
     >
-      <div className="-mx-1 flex max-h-[60svh] flex-col gap-4 overflow-y-auto px-1">
+      <div className="flex flex-col gap-4">
         <Field
           id="rule-name"
           label={t("common.name")}
