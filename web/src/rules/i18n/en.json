@@ -1,0 +1,113 @@
+{
+  "rules": {
+    "view": "Condition view",
+    "blocks": "Blocks",
+    "expr": "Expression",
+    "all": "All of these",
+    "any": "Any of these",
+    "join": {
+      "all": "and",
+      "any": "or"
+    },
+    "groupName": {
+      "all": "And group",
+      "any": "Or group"
+    },
+    "groupKind": "Group type",
+    "not": "Not",
+    "notHint": "True when the condition inside does not hold.",
+    "leafName": "Condition {{n}}",
+    "kind": "Condition type",
+    "kindNames": {
+      "certificate_expiring": "Certificate expiring",
+      "certificate_renew_failed": "Certificate renewal failed",
+      "apply_set_drift": "Apply set drift"
+    },
+    "value": "Threshold",
+    "days": "Days left",
+    "failures": "Failures",
+    "unit": {
+      "percent": "%",
+      "rate": "B/s",
+      "mib": "MiB",
+      "iops": "IOPS",
+      "days": "days",
+      "times": "times"
+    },
+    "host": "Host node",
+    "hostHint": "Looks at the node this VM runs on.",
+    "for": "Duration",
+    "forNone": "At once",
+    "forValue": "for {{d}}",
+    "within": "Time window",
+    "withinValue": "in the last {{d}}",
+    "dur": {
+      "s": "{{n}} s",
+      "m": "{{n}} min",
+      "h": "{{n}} h",
+      "d": "{{n}} d"
+    },
+    "addLeaf": "Condition",
+    "addGroup": "Group",
+    "addLeafIn": "Add a condition to the {{group}}",
+    "addGroupIn": "Add a group to the {{group}}",
+    "limitLeaves": "A rule can have up to 16 conditions.",
+    "limitDepth": "Groups can be nested up to 4 levels.",
+    "count": "{{leaves}}/16 conditions · {{depth}}/4 levels",
+    "dimmed": {
+      "place": "Dimmed conditions can't be chosen: this rule is {{place}}. Make two rules instead.",
+      "node": "evaluated on each node",
+      "leader": "evaluated by the leader"
+    },
+    "move": "Move {{name}}",
+    "more": "More for {{name}}",
+    "up": "Move up",
+    "down": "Move down",
+    "wrap": "Wrap in a group",
+    "unwrap": "Ungroup",
+    "negate": "Make it Not",
+    "unnegate": "Remove Not",
+    "copy": "Duplicate",
+    "remove": "Remove {{name}}",
+    "slot": "{{group}}, place {{n}}",
+    "dropped": "Moved to {{group}}, place {{n}}.",
+    "dropLimit": "it would go over the limits (16 conditions, 4 levels)",
+    "problem": {
+      "small": "A group needs at least two conditions.",
+      "big": "A group can hold up to 16 conditions.",
+      "deep": "The groups are nested too deeply. Use up to 4 levels.",
+      "many": "A rule can have up to 16 conditions."
+    },
+    "invalidNumber": "Enter a number.",
+    "exprLabel": "Condition expression",
+    "exprHint": "The same expression as the CLI (orbivisorctl alert rule create --when). Example: node.cpu > 90 for 5m and node.mem_percent > 95",
+    "exprError": "Column {{column}}: {{message}}",
+    "fixFirst": "Fix the invalid values in the blocks first.",
+    "fixExpr": "Fix the expression first.",
+    "preview": {
+      "title": "Evaluate now",
+      "run": "Evaluate now",
+      "hint": "Checks which subjects match this rule with the current values. Nothing is saved.",
+      "busy": "Evaluating…",
+      "wait": "Evaluating again in {{secs}} s.",
+      "auto": "Changes to the conditions are evaluated again.",
+      "firing": "{{count}} of {{total}} subjects match",
+      "many": "This may alert too often. Check the thresholds.",
+      "none": "There is nothing to evaluate.",
+      "truth": {
+        "true": "True",
+        "false": "False",
+        "unknown": "Unknown"
+      },
+      "subjects": "Results by subject",
+      "show": "Show the values of {{name}} on the blocks",
+      "active": "true for {{time}}",
+      "unreachable": "Nodes that did not answer: {{nodes}}",
+      "unsupported": "Nodes on an older version that can't evaluate: {{nodes}}",
+      "truncated": "Only the first 200 subjects are shown.",
+      "result": "{{name}}: {{truth}}",
+      "value": "Value {{value}}",
+      "valueThreshold": "Value {{value}} · threshold {{threshold}}"
+    }
+  }
+}

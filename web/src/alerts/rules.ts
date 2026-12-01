@@ -1,6 +1,7 @@
 import type { AlertCondition, AlertRule, AlertRuleSpec } from "@/alerts/alerts";
 import type { Severity } from "@/alerts/severity";
 import type { components } from "@/api/schema";
+import { fromTerm, isGroup, leaves, treeShape, type Leaf } from "@/rules/tree";
 
 type Schemas = components["schemas"];
 export type ConditionKind = AlertCondition["kind"];
@@ -129,7 +130,13 @@ export function isSdn(kind: ConditionKind): boolean {
  * 준비 안 됨 — 나머지는 서버가 400 `NodesFilter`)
  */
 export function takesNodes(kind: ConditionKind): boolean {
-  if (kind === "backup_job_failed" || isBackupStore(kind) || isDr(kind)) {
+  if (
+    kind === "backup_job_failed" ||
+    isBackupStore(kind) ||
+    isDr(kind) ||
+    kind === "certificate_renew_failed" ||
+    kind === "apply_set_drift"
+  ) {
     return false;
   }
   return (
@@ -231,13 +238,9 @@ export function emptyRuleForm(): RuleForm {
   };
 }
 
-export function ruleFormOf(rule: AlertRule): RuleForm {
-  const spec = rule.spec;
-  const c = spec.condition;
+/** 조건 하나의 폼 칸(규칙 칸은 빼고) */
+export function conditionFields(c: AlertCondition): Partial<RuleForm> {
   return {
-    ...emptyRuleForm(),
-    name: rule.name,
-    enabled: spec.enabled,
     kind: c.kind,
     ...(c.kind === "node_metric" && { nodeMetric: c.metric, op: c.op, value: String(c.value) }),
     ...(c.kind === "vm_metric" && { vmMetric: c.metric, op: c.op, value: String(c.value) }),
@@ -250,6 +253,16 @@ export function ruleFormOf(rule: AlertRule): RuleForm {
       plans: (c.plans ?? []).join(", "),
     }),
     ...(!CONDITION_KINDS.includes(c.kind) && { rawCondition: c }),
+  };
+}
+
+export function ruleFormOf(rule: AlertRule): RuleForm {
+  const spec = rule.spec;
+  return {
+    ...emptyRuleForm(),
+    name: rule.name,
+    enabled: spec.enabled,
+    ...conditionFields(spec.condition),
     forSecs: String(spec.for_secs),
     severity: spec.severity,
     targets: [...spec.targets],
@@ -268,7 +281,7 @@ export function splitNames(text: string): string[] {
     .filter((s) => s !== "");
 }
 
-function integer(text: string): number | null {
+export function integer(text: string): number | null {
   return /^\d+$/.test(text.trim()) ? Number(text.trim()) : null;
 }
 
@@ -327,7 +340,7 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
   return errors;
 }
 
-function conditionOf(form: RuleForm): AlertCondition {
+export function conditionOf(form: RuleForm): AlertCondition {
   switch (form.kind) {
     case "node_metric":
       return {
@@ -376,17 +389,38 @@ function conditionOf(form: RuleForm): AlertCondition {
 }
 
 /**
- * 보낼 규칙. 이벤트 조건은 지속 시간이 0이고 반복이 없다(서버 기본값). `vms`는 VM 조건에만,
- * `nodes`는 노드로 거를 수 있는 조건에만(`takesNodes`) 보낸다(서버가 다른 조합을 거절한다).
+ * 조건이 받는 거르기: 하나짜리는 `takesNodes`·`aboutVms`, 묶음(계획 82)은 잎 가운데 하나라도 노드 거르기를 못 받으면
+ * `nodes` 없음, 대상이 VM인 트리만 `vms`(서버 `AlertRuleSpec::validate`)
  */
-export function ruleSpecOf(form: RuleForm): AlertRuleSpec {
-  const event = isEvent(form.kind);
-  const nodes = takesNodes(form.kind) ? splitNames(form.nodes) : [];
-  const vms = aboutVms(form.kind) ? splitNames(form.vms) : [];
+export function filtersOf(c: AlertCondition): { nodes: boolean; vms: boolean } {
+  if (c.kind !== "all" && c.kind !== "any" && c.kind !== "not") {
+    return { nodes: takesNodes(c.kind), vms: aboutVms(c.kind) };
+  }
+  const root = fromTerm(c);
+  return {
+    nodes: leaves(root).every((b) => isGroup(b.cond) || takesNodes((b.cond as Leaf).kind)),
+    vms: (treeShape(root).subject ?? "node") === "vm",
+  };
+}
+
+/**
+ * 보낼 규칙. 이벤트 조건은 지속 시간이 0이고 반복이 없다(서버 기본값). `vms`는 VM 조건에만,
+ * `nodes`는 노드로 거를 수 있는 조건에만(`filtersOf`) 보낸다(서버가 다른 조합을 거절한다). 조건 트리(계획 82)는
+ * 빌더가 만든 조건과 규칙 지속 시간(`tree`)을 준다.
+ */
+export function ruleSpecOf(
+  form: RuleForm,
+  tree?: { condition: AlertCondition; forSecs: number },
+): AlertRuleSpec {
+  const condition = tree?.condition ?? conditionOf(form);
+  const event = !tree && isEvent(form.kind);
+  const filters = filtersOf(condition);
+  const nodes = filters.nodes ? splitNames(form.nodes) : [];
+  const vms = filters.vms ? splitNames(form.vms) : [];
   return {
     enabled: form.enabled,
-    condition: conditionOf(form),
-    for_secs: event ? 0 : integer(form.forSecs)!,
+    condition,
+    for_secs: event ? 0 : tree ? tree.forSecs : integer(form.forSecs)!,
     severity: form.severity,
     targets: form.targets,
     repeat_secs: event ? 14_400 : integer(form.repeatSecs)!,

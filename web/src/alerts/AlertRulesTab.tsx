@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { BellPlus, BellRing, Pencil, Plus, Trash2 } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -16,8 +16,12 @@ import {
 import {
   aboutVms,
   checkRuleForm,
+  conditionFields,
+  conditionOf,
   CONDITION_KINDS,
   emptyRuleForm,
+  filtersOf,
+  integer,
   isBackupStore,
   isDefaultRule,
   isDr,
@@ -33,7 +37,8 @@ import {
   type RuleForm,
 } from "@/alerts/rules";
 import { SEVERITIES } from "@/alerts/severity";
-import { api, call } from "@/api/client";
+import { ApiError, api, call } from "@/api/client";
+import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
@@ -55,6 +60,47 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ExprError, parseRule, printRule } from "@/rules/expr";
+import {
+  type Block,
+  blocksInMessage,
+  builderOf,
+  type BuilderState,
+  defaultLeaf,
+  fromTerm,
+  groupBlock,
+  idsIn,
+  isGroup,
+  MAX_FOR_SECS,
+  shapeProblems,
+  toCondition,
+} from "@/rules/tree";
+
+/** 조건 빌더(계획 82-3): "조건 더하기"를 누르거나 묶음 규칙을 열 때만 받는다(문구도 함께). */
+const RuleBuilder = lazy(() =>
+  Promise.all([
+    import("@/rules/RuleTree"),
+    import("@/rules/strings").then((s) => s.loadRuleStrings()),
+  ]).then(([m]) => ({ default: m.RuleBuilder })),
+);
+
+/** 조건 트리(계획 82 — 그리고·또는·아님)인지 */
+function isTree(c: AlertCondition): boolean {
+  return c.kind === "all" || c.kind === "any" || c.kind === "not";
+}
+
+/** 트리에 넣지 못하는 조건: 리더가 한 번 보내는 이벤트(서버 400) */
+const LEADER_EVENTS: readonly AlertCondition["kind"][] = [
+  "backup_job_failed",
+  "sdn_gateway_failover",
+  "dr_run_failed",
+];
+
+/** 받은 트리를 빌더의 맨 위 묶음으로(맨 위가 묶음이 아니면 감싼다 — 검사가 알린다) */
+function rootOf(c: AlertCondition): Block {
+  const root = fromTerm(c);
+  return isGroup(root.cond) && !root.not ? root : groupBlock("all", [root]);
+}
 
 /** 조건을 한 줄로: "노드 CPU > 90", "풀 사용률 > 85 %", "Task 실패(vm-start)" */
 export function conditionText(t: TFunction, c: AlertCondition): string {
@@ -189,12 +235,24 @@ export function AlertRulesTab() {
                     </StatusChip>
                   )}
                 </TableCell>
-                <TableCell>
-                  {conditionText(t, rule.spec.condition)}
-                  {rule.spec.for_secs > 0 && (
+                <TableCell className="max-w-md min-w-48 whitespace-normal">
+                  {isTree(rule.spec.condition) ? (
+                    // 조건 트리는 CLI와 같은 식 한 줄(서버 `status.expression`, 옛 서버면 웹 출력기)
+                    <span className="font-mono text-xs [overflow-wrap:anywhere]">
+                      {rule.status.expression ?? printRule(rule.spec.condition, rule.spec.for_secs)}
+                    </span>
+                  ) : (
+                    conditionText(t, rule.spec.condition)
+                  )}
+                  {!isTree(rule.spec.condition) && rule.spec.for_secs > 0 && (
                     <span className="block text-xs text-muted-foreground">
                       {t("alerts.rules.forText", { secs: rule.spec.for_secs })}
                     </span>
+                  )}
+                  {(rule.status.evaluator === "node" || rule.status.evaluator === "leader") && (
+                    <StatusChip tone="neutral" className="mt-1">
+                      {t(`alerts.rules.evaluator.${rule.status.evaluator}`)}
+                    </StatusChip>
                   )}
                 </TableCell>
                 <TableCell>
@@ -369,6 +427,100 @@ function RuleDialog({
   const [form, setForm] = useState<RuleForm>(() => (rule ? ruleFormOf(rule) : emptyRuleForm()));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const change = (part: Partial<RuleForm>) => setForm((f) => ({ ...f, ...part }));
+  // 조건 트리(계획 82): 묶음 규칙이면 처음부터, 아니면 "조건 더하기"로 빌더를 편다. 모든 노드가 `rule-builder`를 알아야 한다.
+  const [builder, setBuilder] = useState<BuilderState | null>(() =>
+    rule && isTree(rule.spec.condition) ? builderOf(rootOf(rule.spec.condition)) : null,
+  );
+  const patchBuilder = (part: Partial<BuilderState>) =>
+    setBuilder((b) => (b ? { ...b, ...part } : b));
+  const nodes = useList("node");
+  const oldNodes = (nodes.data ?? [])
+    .filter((n) => !(n.status.features ?? []).includes("rule-builder"))
+    .map((n) => n.name);
+  const treeReady = nodes.isSuccess && oldNodes.length === 0;
+  const leaderEvent = LEADER_EVENTS.includes(form.kind);
+  const addHint = !nodes.isSuccess
+    ? null
+    : oldNodes.length > 0
+      ? t("alerts.rules.builderOld", { nodes: oldNodes.join(", ") })
+      : leaderEvent
+        ? t("alerts.rules.builderEvent")
+        : t("alerts.rules.addConditionHint");
+
+  /** 간단 모드의 조건 하나를 첫 블록으로 두고 새 조건을 더해 빌더를 편다. */
+  function startBuilder() {
+    const found = checkRuleForm(form, null);
+    const wrong = Object.fromEntries(
+      Object.entries(found).filter(([k]) => ["value", "percent", "ports", "plans"].includes(k)),
+    );
+    if (Object.keys(wrong).length > 0) {
+      setErrors(wrong);
+      return;
+    }
+    const first = fromTerm(conditionOf(form));
+    const root = groupBlock("all", [first, defaultLeaf(groupBlock("all", [first]))]);
+    // 트리는 상태 규칙이다(이벤트 잎은 "지난 N분 안에"로) — 이벤트 규칙의 숨은 지속 시간은 0으로.
+    change({ kind: "all", ...(isEvent(form.kind) && { forSecs: "0" }) });
+    setErrors({});
+    setBuilder(builderOf(root));
+  }
+
+  /** 빌더가 바꾼 트리. 맨 위에 하나만 남으면 그것으로 — 잎이면 간단 모드로 돌아간다(지속 시간은 규칙에 더함). */
+  function applyRoot(next: Block) {
+    let root = next;
+    if (isGroup(root.cond) && !root.not && root.cond.of.length === 1) {
+      const only = root.cond.of[0]!;
+      const forSecs = (extra: number) =>
+        String(Math.min(MAX_FOR_SECS, (integer(form.forSecs) ?? 0) + extra));
+      if (isGroup(only.cond) && !only.not) {
+        change({ forSecs: forSecs(only.forSecs) });
+        root = { ...only, forSecs: 0 };
+      } else if (!isGroup(only.cond) && !only.not && !only.host && only.within === undefined) {
+        change({ ...conditionFields(only.cond), forSecs: forSecs(only.forSecs) });
+        setBuilder(null);
+        setErrors({});
+        return;
+      }
+    }
+    setBuilder((b) => (b ? { ...b, root, server: null } : b));
+  }
+
+  /** 빌더의 조건과 규칙 지속 시간. 식 보기면 식을 읽는다(틀리면 던진다). */
+  function treeOf(b: BuilderState): { condition: AlertCondition; forSecs: number } {
+    if (b.mode === "expr") {
+      return parseRule(b.text);
+    }
+    return { condition: toCondition(b.root), forSecs: integer(form.forSecs) ?? 0 };
+  }
+
+  // 지금 평가에 보낼 규칙(입력이 틀렸으면 없음)
+  const previewSpec = useMemo(() => {
+    if (!builder || (builder.mode === "blocks" && builder.bad.length > 0)) {
+      return null;
+    }
+    if (Object.keys(checkRuleForm(form, null)).length > 0) {
+      return null;
+    }
+    try {
+      return ruleSpecOf(form, treeOf(builder));
+    } catch {
+      // 식 보기의 식이 틀렸다
+      return null;
+    }
+    // treeOf는 form·builder만 읽는다.
+  }, [form, builder]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 거르기 칸: 묶음이면 잎들로 정한다(식이 틀렸으면 노드만)
+  const filters = (() => {
+    if (!builder) {
+      return { nodes: takesNodes(form.kind), vms: aboutVms(form.kind) };
+    }
+    try {
+      return filtersOf(treeOf(builder).condition);
+    } catch {
+      return { nodes: true, vms: false };
+    }
+  })();
   const metric = form.kind === "node_metric" || form.kind === "vm_metric";
   const event = isEvent(form.kind);
   // 저장된 규칙이 가리키지만 지금 없는 대상도 고를 수 있게 남긴다.
@@ -379,10 +531,47 @@ function RuleDialog({
   async function submit() {
     const found = checkRuleForm(form, rule ? null : taken);
     setErrors(found);
+    let tree: { condition: AlertCondition; forSecs: number } | undefined;
+    if (builder) {
+      try {
+        tree = treeOf(builder);
+      } catch (e) {
+        if (e instanceof ExprError) {
+          patchBuilder({
+            textError: t("rules.exprError", { column: e.column, message: e.message }),
+          });
+          return false;
+        }
+        throw e;
+      }
+      const alive = idsIn(builder.root);
+      if (
+        builder.mode === "blocks" &&
+        (builder.bad.some((k) => alive.includes(k.split(".")[0]!)) ||
+          shapeProblems(builder.root).size > 0)
+      ) {
+        return false;
+      }
+    }
     if (Object.keys(found).length > 0) {
       return false;
     }
-    const spec = ruleSpecOf(form);
+    const spec = ruleSpecOf(form, tree);
+    try {
+      await save(spec);
+    } catch (e) {
+      // 서버 오류의 경로(`condition.of[1].of[0]: …`)를 그 블록에 단다(위에도 보인다).
+      if (builder?.mode === "blocks" && e instanceof ApiError && e.status === 400) {
+        patchBuilder({
+          server: { ids: blocksInMessage(builder.root, e.message), message: e.message },
+        });
+      }
+      throw e;
+    }
+    await onDone();
+  }
+
+  async function save(spec: ReturnType<typeof ruleSpecOf>) {
     if (rule) {
       await call(
         api.PUT("/alert-rules/{key}", {
@@ -395,7 +584,6 @@ function RuleDialog({
       await call(api.POST("/alert-rules", { body: { name: form.name, spec } }));
       toast.success(t("alerts.rules.created", { name: form.name }));
     }
-    await onDone();
   }
 
   const input = (
@@ -427,6 +615,7 @@ function RuleDialog({
       }
       submitLabel={rule ? t("common.save") : t("common.create")}
       returnFocus={returnFocus}
+      className={builder ? "sm:max-w-3xl" : undefined}
       onClose={onClose}
       onSubmit={submit}
     >
@@ -448,135 +637,190 @@ function RuleDialog({
             />
           )}
         </Field>
-        <Field
-          id="rule-kind"
-          label={t("alerts.rules.condition")}
-          help={t("help.alertRules.condition")}
-          info="alertRules.condition"
-        >
-          {(a11y) => (
-            <NativeSelect
-              id="rule-kind"
-              className="w-full"
-              {...a11y}
-              value={form.kind}
-              onChange={(e) => {
-                const kind = e.target.value as RuleForm["kind"];
-                // 권하는 심각도가 있는 조건(dr_source_returned → critical)은 고를 때 그것으로 바꾼다(고칠 수 있다).
-                const severity = SUGGESTED_SEVERITY[kind];
-                change({ kind, ...(severity && { severity }) });
-                setErrors({});
-              }}
+        {builder ? (
+          <section aria-label={t("alerts.rules.condition")} className="flex flex-col gap-2">
+            <h3 className="text-sm font-medium">{t("alerts.rules.condition")}</h3>
+            <Suspense
+              fallback={<p className="text-sm text-muted-foreground">{t("common.loading")}</p>}
             >
-              {CONDITION_KINDS.filter(
-                (kind) => !isSdn(kind) && !isBackupStore(kind) && !isDr(kind),
-              ).map((kind) => (
-                <NativeSelectOption key={kind} value={kind}>
-                  {t(`alerts.kind.${kind}`)}
-                </NativeSelectOption>
-              ))}
-              {/* SDN 묶음(계획 67 §11) */}
-              <optgroup label={t("alerts.sdnGroup")}>
-                {CONDITION_KINDS.filter(isSdn).map((kind) => (
-                  <NativeSelectOption key={kind} value={kind}>
-                    {t(`alerts.kind.${kind}`)}
-                  </NativeSelectOption>
-                ))}
-              </optgroup>
-              {/* 백업 저장소 묶음(계획 68) */}
-              <optgroup label={t("alerts.backupGroup")}>
-                {CONDITION_KINDS.filter(isBackupStore).map((kind) => (
-                  <NativeSelectOption key={kind} value={kind}>
-                    {t(`alerts.kind.${kind}`)}
-                  </NativeSelectOption>
-                ))}
-              </optgroup>
-              {/* DR 묶음(계획 76) */}
-              <optgroup label={t("alerts.drGroup")}>
-                {CONDITION_KINDS.filter(isDr).map((kind) => (
-                  <NativeSelectOption key={kind} value={kind}>
-                    {t(`alerts.kind.${kind}`)}
-                  </NativeSelectOption>
-                ))}
-              </optgroup>
-            </NativeSelect>
-          )}
-        </Field>
-        {metric && (
-          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
-            <Field
-              id="rule-metric"
-              label={t("alerts.rules.metric")}
-              help={t("help.alertRules.metric")}
-            >
-              {(a11y) => (
-                <NativeSelect
-                  id="rule-metric"
-                  className="w-full"
-                  {...a11y}
-                  value={form.kind === "node_metric" ? form.nodeMetric : form.vmMetric}
-                  onChange={(e) =>
-                    change(
-                      form.kind === "node_metric"
-                        ? { nodeMetric: e.target.value as RuleForm["nodeMetric"] }
-                        : { vmMetric: e.target.value as RuleForm["vmMetric"] },
-                    )
-                  }
-                >
-                  {(form.kind === "node_metric" ? NODE_METRICS : VM_METRICS).map((m) => (
-                    <NativeSelectOption key={m} value={m}>
-                      {t(`alerts.metric.${m}`)}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              )}
-            </Field>
-            <Field id="rule-op" label={t("alerts.rules.op")} help={t("help.alertRules.op")}>
-              {(a11y) => (
-                <NativeSelect
-                  id="rule-op"
-                  value={form.op}
-                  onChange={(e) => change({ op: e.target.value as RuleForm["op"] })}
-                  {...a11y}
-                >
-                  <NativeSelectOption value="gt">{t("alerts.rules.gt")}</NativeSelectOption>
-                  <NativeSelectOption value="lt">{t("alerts.rules.lt")}</NativeSelectOption>
-                </NativeSelect>
-              )}
-            </Field>
-            {input("rule-value", "value", t("alerts.rules.value"), t("help.alertRules.value"))}
-          </div>
-        )}
-        {metric && (
-          <p className="-mt-2 text-xs text-muted-foreground">{t("alerts.rules.unitHint")}</p>
-        )}
-        {form.kind === "pool_usage" &&
-          input("rule-percent", "percent", t("alerts.rules.percent"), t("help.alertRules.percent"))}
-        {form.kind === "task_failed" &&
-          input("rule-ops", "ops", t("alerts.rules.ops"), t("alerts.rules.opsHint"))}
-        {form.kind === "node_link_down" && (
+              <RuleBuilder
+                state={builder}
+                onState={patchBuilder}
+                onBad={(key, bad) =>
+                  setBuilder((b) =>
+                    b
+                      ? {
+                          ...b,
+                          bad: bad
+                            ? [...b.bad.filter((k) => k !== key), key]
+                            : b.bad.filter((k) => k !== key),
+                        }
+                      : b,
+                  )
+                }
+                onRoot={applyRoot}
+                ruleForSecs={integer(form.forSecs)}
+                onRuleForSecs={(secs) => change({ forSecs: String(secs) })}
+                previewSpec={previewSpec}
+              />
+            </Suspense>
+          </section>
+        ) : (
           <>
-            <Field id="rule-role" label={t("alerts.rules.role")} help={t("help.alertRules.role")}>
+            <Field
+              id="rule-kind"
+              label={t("alerts.rules.condition")}
+              help={t("help.alertRules.condition")}
+              info="alertRules.condition"
+            >
               {(a11y) => (
                 <NativeSelect
-                  id="rule-role"
+                  id="rule-kind"
                   className="w-full"
-                  value={form.role}
-                  onChange={(e) => change({ role: e.target.value as RuleForm["role"] })}
                   {...a11y}
+                  value={form.kind}
+                  onChange={(e) => {
+                    const kind = e.target.value as RuleForm["kind"];
+                    // 권하는 심각도가 있는 조건(dr_source_returned → critical)은 고를 때 그것으로 바꾼다(고칠 수 있다).
+                    const severity = SUGGESTED_SEVERITY[kind];
+                    change({ kind, ...(severity && { severity }) });
+                    setErrors({});
+                  }}
                 >
-                  {LINK_ROLES.map((r) => (
-                    <NativeSelectOption key={r} value={r}>
-                      {t(`alerts.rules.roles.${r}`)}
+                  {CONDITION_KINDS.filter(
+                    (kind) => !isSdn(kind) && !isBackupStore(kind) && !isDr(kind),
+                  ).map((kind) => (
+                    <NativeSelectOption key={kind} value={kind}>
+                      {t(`alerts.kind.${kind}`)}
                     </NativeSelectOption>
                   ))}
+                  {/* SDN 묶음(계획 67 §11) */}
+                  <optgroup label={t("alerts.sdnGroup")}>
+                    {CONDITION_KINDS.filter(isSdn).map((kind) => (
+                      <NativeSelectOption key={kind} value={kind}>
+                        {t(`alerts.kind.${kind}`)}
+                      </NativeSelectOption>
+                    ))}
+                  </optgroup>
+                  {/* 백업 저장소 묶음(계획 68) */}
+                  <optgroup label={t("alerts.backupGroup")}>
+                    {CONDITION_KINDS.filter(isBackupStore).map((kind) => (
+                      <NativeSelectOption key={kind} value={kind}>
+                        {t(`alerts.kind.${kind}`)}
+                      </NativeSelectOption>
+                    ))}
+                  </optgroup>
+                  {/* DR 묶음(계획 76) */}
+                  <optgroup label={t("alerts.drGroup")}>
+                    {CONDITION_KINDS.filter(isDr).map((kind) => (
+                      <NativeSelectOption key={kind} value={kind}>
+                        {t(`alerts.kind.${kind}`)}
+                      </NativeSelectOption>
+                    ))}
+                  </optgroup>
                 </NativeSelect>
               )}
             </Field>
-            {input("rule-ports", "ports", t("alerts.rules.ports"), t("alerts.rules.portsHint"))}
+            {metric && (
+              <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
+                <Field
+                  id="rule-metric"
+                  label={t("alerts.rules.metric")}
+                  help={t("help.alertRules.metric")}
+                >
+                  {(a11y) => (
+                    <NativeSelect
+                      id="rule-metric"
+                      className="w-full"
+                      {...a11y}
+                      value={form.kind === "node_metric" ? form.nodeMetric : form.vmMetric}
+                      onChange={(e) =>
+                        change(
+                          form.kind === "node_metric"
+                            ? { nodeMetric: e.target.value as RuleForm["nodeMetric"] }
+                            : { vmMetric: e.target.value as RuleForm["vmMetric"] },
+                        )
+                      }
+                    >
+                      {(form.kind === "node_metric" ? NODE_METRICS : VM_METRICS).map((m) => (
+                        <NativeSelectOption key={m} value={m}>
+                          {t(`alerts.metric.${m}`)}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  )}
+                </Field>
+                <Field id="rule-op" label={t("alerts.rules.op")} help={t("help.alertRules.op")}>
+                  {(a11y) => (
+                    <NativeSelect
+                      id="rule-op"
+                      value={form.op}
+                      onChange={(e) => change({ op: e.target.value as RuleForm["op"] })}
+                      {...a11y}
+                    >
+                      <NativeSelectOption value="gt">{t("alerts.rules.gt")}</NativeSelectOption>
+                      <NativeSelectOption value="lt">{t("alerts.rules.lt")}</NativeSelectOption>
+                    </NativeSelect>
+                  )}
+                </Field>
+                {input("rule-value", "value", t("alerts.rules.value"), t("help.alertRules.value"))}
+              </div>
+            )}
+            {metric && (
+              <p className="-mt-2 text-xs text-muted-foreground">{t("alerts.rules.unitHint")}</p>
+            )}
+            {form.kind === "pool_usage" &&
+              input(
+                "rule-percent",
+                "percent",
+                t("alerts.rules.percent"),
+                t("help.alertRules.percent"),
+              )}
+            {form.kind === "task_failed" &&
+              input("rule-ops", "ops", t("alerts.rules.ops"), t("alerts.rules.opsHint"))}
+            {form.kind === "node_link_down" && (
+              <>
+                <Field
+                  id="rule-role"
+                  label={t("alerts.rules.role")}
+                  help={t("help.alertRules.role")}
+                >
+                  {(a11y) => (
+                    <NativeSelect
+                      id="rule-role"
+                      className="w-full"
+                      value={form.role}
+                      onChange={(e) => change({ role: e.target.value as RuleForm["role"] })}
+                      {...a11y}
+                    >
+                      {LINK_ROLES.map((r) => (
+                        <NativeSelectOption key={r} value={r}>
+                          {t(`alerts.rules.roles.${r}`)}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  )}
+                </Field>
+                {input("rule-ports", "ports", t("alerts.rules.ports"), t("alerts.rules.portsHint"))}
+              </>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!treeReady || leaderEvent}
+                onClick={startBuilder}
+              >
+                <Plus />
+                {t("alerts.rules.addCondition")}
+              </Button>
+              {addHint && <span className="text-xs text-muted-foreground">{addHint}</span>}
+            </div>
           </>
         )}
         {!event &&
+          builder?.mode !== "expr" &&
           input(
             "rule-for",
             "forSecs",
@@ -670,9 +914,9 @@ function RuleDialog({
             />
           </div>
         )}
-        {takesNodes(form.kind) &&
+        {filters.nodes &&
           input("rule-nodes", "nodes", t("alerts.rules.nodes"), t("alerts.rules.namesHint"))}
-        {aboutVms(form.kind) &&
+        {filters.vms &&
           input("rule-vms", "vms", t("alerts.rules.vms"), t("alerts.rules.namesHint"))}
         {isDr(form.kind) &&
           input("rule-plans", "plans", t("alerts.rules.plans"), t("alerts.rules.namesHint"))}

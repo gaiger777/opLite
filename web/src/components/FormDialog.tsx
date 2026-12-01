@@ -112,6 +112,12 @@ export function FormDialog({
         {...(description ? {} : { "aria-describedby": undefined })}
         onCloseAutoFocus={(e) => focusBack(e, returnFocus)}
         onOpenAutoFocus={(e) => focusFirstInput(e)}
+        // 끌어 놓기로 든 채 누른 Esc는 들기 취소다(계획 82 조건 빌더) — 대화상자를 닫지 않는다.
+        onEscapeKeyDown={(e) => {
+          if (document.documentElement.hasAttribute("data-dnd-held")) {
+            e.preventDefault();
+          }
+        }}
       >
         <form
           noValidate
@@ -147,6 +153,8 @@ export function FormDialog({
           )}
           <div
             data-slot="form-dialog-body"
+            // 끌어 놓기가 가장자리에서 이 본문을 스크롤한다(계획 82 조건 빌더).
+            data-dnd-scroll=""
             className="-mx-4 -my-1 min-h-0 flex-1 overflow-y-auto px-4 py-1"
           >
             <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">

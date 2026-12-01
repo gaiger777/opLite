@@ -12,6 +12,8 @@ import i18n from "@/i18n";
 import ko from "@/i18n/ko.json";
 import settingsEn from "@/settings/i18n/en.json";
 import settingsKo from "@/settings/i18n/ko.json";
+import rulesEn from "@/rules/i18n/en.json";
+import rulesKo from "@/rules/i18n/ko.json";
 import builderEn from "@/vmBuilder/i18n/en.json";
 import builderKo from "@/vmBuilder/i18n/ko.json";
 import exportsEn from "@/exports/i18n/en.json";
@@ -73,6 +75,8 @@ it("has the same keys in every language", () => {
     [helpEn, helpKo, "helpInfo"],
     // 설정 화면(계획 80-8 — `settings/strings.ts`)
     [settingsEn, settingsKo, "settingsUi"],
+    // 경보 조건 빌더(계획 82-3 — `rules/strings.ts`)
+    [rulesEn, rulesKo, "rules"],
     // 이전·가져오기(계획 80-7 — `migrate/strings.ts`)
     [migrateEn, migrateKo, "migrations"],
   ] as const) {

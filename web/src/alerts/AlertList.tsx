@@ -76,6 +76,12 @@ export function AlertList({
             <span className="ml-auto text-xs text-muted-foreground">
               {t("alerts.since", { time: formatTime(new Date(alert.since), i18n.language) })}
             </span>
+            {/* 조건 트리(계획 82)의 맞은 조건 */}
+            {!compact && (alert.matched ?? []).length > 0 && (
+              <p className="basis-full text-xs break-words text-muted-foreground">
+                {t("alerts.matched", { list: alert.matched!.map((m) => m.text).join("; ") })}
+              </p>
+            )}
             {runbook && i18n.exists(`alertRunbook.${alert.condition}.cause`) && (
               <details className="basis-full text-xs">
                 <summary

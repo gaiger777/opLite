@@ -1,0 +1,605 @@
+// 경보 조건 트리의 편집 모델(계획 82 §3·§6): 서버의 조건(`AlertCondition` — all·any·not 묶음과 잎)을 블록으로 바꿔
+// 고치고 다시 조건으로 돌린다. 블록은 화면이 쓰는 고정 id를 가진다(끌어 옮겨도 입력 중인 글이 남게). 순수 함수만 둔다 —
+// 화면(`RuleTree.tsx`)은 늦게 받지만 이 파일은 규칙 대화상자가 바로 쓴다(보내기·오류 경로).
+import type { components } from "@/api/schema";
+
+type Schemas = components["schemas"];
+export type Condition = Schemas["AlertCondition"];
+export type Term = Schemas["Term"];
+export type GroupKind = "all" | "any";
+/** 묶음이 아닌 조건(잎) */
+export type Leaf = Exclude<Condition, { kind: "all" | "any" | "not" }>;
+export type LeafKind = Leaf["kind"];
+
+/** 서버 한도(`orbivisor-types` `alert/tree.rs`) */
+export const MAX_LEAVES = 16;
+export const MAX_DEPTH = 4;
+export const MAX_GROUP = 16;
+export const MAX_FOR_SECS = 86_400;
+export const DEFAULT_WITHIN_SECS = 300;
+
+export interface Group {
+  kind: GroupKind;
+  of: Block[];
+}
+
+/** 블록 하나: 잎 또는 묶음. `not`이면 `{"kind":"not","of":[…]}`로 감싼 것이다(빨간 "아님" 칩). */
+export interface Block {
+  id: string;
+  not: boolean;
+  /** `not` 묶음 자신의 지속 시간(받은 그대로 지킨다 — 편집기는 고치지 않음) */
+  notFor: number;
+  /** 이 항이 참인 채 이어져야 하는 초(0 = 바로) */
+  forSecs: number;
+  /** VM 규칙의 노드 잎이 그 VM이 도는 노드를 본다 */
+  host: boolean;
+  /** 이벤트 잎: 지난 N초 안에 일어났으면 참(없으면 서버 기본 300) */
+  within?: number;
+  cond: Leaf | Group;
+}
+
+let seq = 0;
+/** 새 블록 id(화면 안에서만 쓴다) */
+export function newId(): string {
+  seq += 1;
+  return `b${seq}`;
+}
+
+export function isGroup(c: Leaf | Group): c is Group {
+  return c.kind === "all" || c.kind === "any";
+}
+
+/** 잎 블록 */
+export function leafBlock(leaf: Leaf, part: Partial<Omit<Block, "cond" | "id">> = {}): Block {
+  return { id: newId(), not: false, notFor: 0, forSecs: 0, host: false, ...part, cond: leaf };
+}
+
+/** 묶음 블록 */
+export function groupBlock(kind: GroupKind, of: Block[]): Block {
+  return { id: newId(), not: false, notFor: 0, forSecs: 0, host: false, cond: { kind, of } };
+}
+
+// ---- 조건 ↔ 블록 ----
+
+type AnyTerm = {
+  kind: string;
+  of?: AnyTerm[];
+  for_secs?: number;
+  on?: string;
+  within_secs?: number;
+};
+
+/** 조건(또는 항)을 블록으로. `not` 안의 `not`(서버가 받지 않음)은 서로 지운다. */
+export function fromTerm(term: Term | Condition): Block {
+  const t = term as AnyTerm;
+  if (t.kind === "not") {
+    const inner = fromTerm((t.of?.[0] ?? { kind: "node_offline" }) as Term);
+    if (inner.not) {
+      return { ...inner, not: false, notFor: 0 };
+    }
+    return { ...inner, not: true, notFor: t.for_secs ?? 0 };
+  }
+  const base = {
+    id: newId(),
+    not: false,
+    notFor: 0,
+    forSecs: t.for_secs ?? 0,
+    host: t.on === "host",
+    ...(t.within_secs !== undefined && { within: t.within_secs }),
+  };
+  if (t.kind === "all" || t.kind === "any") {
+    return { ...base, cond: { kind: t.kind, of: (t.of ?? []).map((c) => fromTerm(c as Term)) } };
+  }
+  const leaf: Record<string, unknown> = { ...t };
+  for (const k of ["for_secs", "on", "within_secs"]) {
+    delete leaf[k];
+  }
+  return { ...base, cond: leaf as Leaf };
+}
+
+/** 블록을 항으로(기본값인 칸은 쓰지 않는다 — 서버 출력과 같은 모양) */
+export function toTerm(b: Block): Term {
+  const inner = {
+    ...(isGroup(b.cond) ? { kind: b.cond.kind, of: b.cond.of.map(toTerm) } : b.cond),
+    ...(b.forSecs > 0 && { for_secs: b.forSecs }),
+    ...(b.host && { on: "host" as const }),
+    ...(b.within !== undefined && { within_secs: b.within }),
+  } as Term;
+  if (!b.not) {
+    return inner;
+  }
+  return { kind: "not", of: [inner], ...(b.notFor > 0 && { for_secs: b.notFor }) } as Term;
+}
+
+/** 맨 위 블록을 규칙의 조건으로(맨 위의 지속 시간은 규칙 `for_secs`라 여기 없다) */
+export function toCondition(root: Block): Condition {
+  return toTerm({ ...root, forSecs: 0, host: false, within: undefined }) as Condition;
+}
+
+// ---- 찾기·경로 ----
+
+/** 서버 오류의 경로(`condition.of[1].of[0]`): 블록 바깥(`not` 포함)과 안쪽 */
+export interface BlockPath {
+  outer: string;
+  inner: string;
+}
+
+export function blockPaths(root: Block): Map<string, BlockPath> {
+  const out = new Map<string, BlockPath>();
+  const walk = (b: Block, path: string) => {
+    const inner = b.not ? `${path}.of[0]` : path;
+    out.set(b.id, { outer: path, inner });
+    if (isGroup(b.cond)) {
+      b.cond.of.forEach((c, i) => walk(c, `${inner}.of[${i}]`));
+    }
+  };
+  walk(root, "condition");
+  return out;
+}
+
+/** 서버 오류 문구에 든 경로마다 그 블록 id(가장 깊이 맞는 것) */
+export function blocksInMessage(root: Block, message: string): string[] {
+  const found = message.match(/condition(?:\.of\[\d+\])*/g) ?? [];
+  const paths = [...blockPaths(root)];
+  const ids: string[] = [];
+  for (const p of found) {
+    let best: { id: string; len: number } | null = null;
+    for (const [id, bp] of paths) {
+      for (const cand of [bp.outer, bp.inner]) {
+        if ((p === cand || p.startsWith(`${cand}.`)) && (!best || cand.length > best.len)) {
+          best = { id, len: cand.length };
+        }
+      }
+    }
+    if (best && !ids.includes(best.id)) {
+      ids.push(best.id);
+    }
+  }
+  return ids;
+}
+
+export interface Found {
+  block: Block;
+  /** 담은 묶음 블록(맨 위면 null)과 그 안의 자리 */
+  parent: Block | null;
+  index: number;
+}
+
+export function find(root: Block, id: string): Found | null {
+  if (root.id === id) {
+    return { block: root, parent: null, index: 0 };
+  }
+  if (!isGroup(root.cond)) {
+    return null;
+  }
+  for (const [i, c] of root.cond.of.entries()) {
+    if (c.id === id) {
+      return { block: c, parent: root, index: i };
+    }
+    const deeper = find(c, id);
+    if (deeper) {
+      return deeper;
+    }
+  }
+  return null;
+}
+
+/** `id` 블록과 그 안의 블록 id들 */
+export function idsIn(b: Block): string[] {
+  return [b.id, ...(isGroup(b.cond) ? b.cond.of.flatMap(idsIn) : [])];
+}
+
+export function leaves(b: Block): Block[] {
+  return isGroup(b.cond) ? b.cond.of.flatMap(leaves) : [b];
+}
+
+/** 높이: 잎 1, 묶음 1 + 가장 깊은 안쪽, `not`은 한 단 더(서버의 깊이와 같은 셈) */
+export function height(b: Block): number {
+  const own = isGroup(b.cond) ? 1 + Math.max(0, ...b.cond.of.map(height)) : 1;
+  return own + (b.not ? 1 : 0);
+}
+
+// ---- 고치기(모두 새 트리를 돌려준다) ----
+
+function mapBlock(root: Block, id: string, fn: (b: Block) => Block): Block {
+  if (root.id === id) {
+    return fn(root);
+  }
+  if (!isGroup(root.cond)) {
+    return root;
+  }
+  return { ...root, cond: { ...root.cond, of: root.cond.of.map((c) => mapBlock(c, id, fn)) } };
+}
+
+/** 블록 하나를 바꾼다 */
+export function update(root: Block, id: string, fn: (b: Block) => Block): Block {
+  return tidy(mapBlock(root, id, fn));
+}
+
+/** 블록을 뺀다 */
+export function remove(root: Block, id: string): Block {
+  const f = find(root, id);
+  if (!f?.parent) {
+    return root;
+  }
+  return tidy(
+    mapBlock(root, f.parent.id, (p) => ({
+      ...p,
+      cond: { ...(p.cond as Group), of: (p.cond as Group).of.filter((c) => c.id !== id) },
+    })),
+  );
+}
+
+/** 묶음 `groupId`의 `index` 자리에 넣는다 */
+export function insert(root: Block, groupId: string, index: number, block: Block): Block {
+  return tidy(
+    mapBlock(root, groupId, (p) => {
+      const of = [...(p.cond as Group).of];
+      of.splice(index, 0, block);
+      return { ...p, cond: { ...(p.cond as Group), of } };
+    }),
+  );
+}
+
+/** 블록을 다른 자리로(같은 묶음 안이면 순서 바꾸기). 자기 안으로는 옮기지 않는다. */
+export function move(root: Block, id: string, groupId: string, index: number): Block {
+  const f = find(root, id);
+  if (!f?.parent || idsIn(f.block).includes(groupId)) {
+    return root;
+  }
+  const at = f.parent.id === groupId && f.index < index ? index - 1 : index;
+  const without = mapBlock(root, f.parent.id, (p) => ({
+    ...p,
+    cond: { ...(p.cond as Group), of: (p.cond as Group).of.filter((c) => c.id !== id) },
+  }));
+  return tidy(
+    mapBlock(without, groupId, (p) => {
+      const of = [...(p.cond as Group).of];
+      of.splice(at, 0, f.block);
+      return { ...p, cond: { ...(p.cond as Group), of } };
+    }),
+  );
+}
+
+/** 블록을 새 묶음으로 감싼다(새 조건 `extra`와 함께 — 묶음은 항이 둘 이상이어야 한다) */
+export function wrap(root: Block, id: string, kind: GroupKind, extra: Block): Block {
+  return update(root, id, (b) => groupBlock(kind, [b, extra]));
+}
+
+/** 새 id로 복제(안의 블록까지) */
+export function clone(b: Block): Block {
+  return {
+    ...b,
+    id: newId(),
+    cond: isGroup(b.cond) ? { ...b.cond, of: b.cond.of.map(clone) } : structuredClone(b.cond),
+  };
+}
+
+/** 묶음을 풀어 안의 블록을 담은 묶음에 바로 넣는다(묶음의 지속 시간·아님은 버린다) */
+export function unwrap(root: Block, id: string): Block {
+  const f = find(root, id);
+  if (!f?.parent || !isGroup(f.block.cond)) {
+    return root;
+  }
+  const children = f.block.cond.of;
+  return tidy(
+    mapBlock(root, f.parent.id, (p) => {
+      const of = [...(p.cond as Group).of];
+      of.splice(f.index, 1, ...children);
+      return { ...p, cond: { ...(p.cond as Group), of } };
+    }),
+  );
+}
+
+/**
+ * 서버가 받는 모양으로 다듬는다: 같은 종류 묶음 안의 묶음(지속 시간·아님 없음)은 펴고, 항이 하나뿐인 묶음은 그 항으로
+ * 바꾼다(지속 시간·아님을 옮길 수 있을 때). 맨 위는 그대로 둔다 — 하나만 남으면 대화상자가 간단 모드로 돌아간다.
+ */
+export function tidy(root: Block): Block {
+  const walk = (b: Block): Block => {
+    if (!isGroup(b.cond)) {
+      return b;
+    }
+    const kind = b.cond.kind;
+    const of: Block[] = [];
+    for (const raw of b.cond.of.map(walk)) {
+      const c = isGroup(raw.cond) ? collapse(raw) : raw;
+      if (isGroup(c.cond) && c.cond.kind === kind && !c.not && c.forSecs === 0) {
+        of.push(...c.cond.of);
+      } else if (!isGroup(c.cond) || c.cond.of.length > 0) {
+        of.push(c);
+      }
+    }
+    return { ...b, cond: { kind, of } };
+  };
+  return walk(root);
+}
+
+/** 항이 하나뿐인 묶음을 그 항으로(옮길 수 없으면 그대로 — 검사가 알린다) */
+function collapse(g: Block): Block {
+  const of = (g.cond as Group).of;
+  if (of.length !== 1) {
+    return g;
+  }
+  const c = of[0]!;
+  if (g.forSecs > 0 && c.forSecs > 0) {
+    return g;
+  }
+  if (g.not && c.not) {
+    return g;
+  }
+  return {
+    ...c,
+    forSecs: c.forSecs || g.forSecs,
+    not: c.not || g.not,
+    notFor: c.not ? c.notFor : g.notFor,
+  };
+}
+
+// ---- 대상·평가 자리 ----
+
+export type Locality = "node" | "leader" | "either";
+
+/** 잎의 평가 자리(서버 `AlertCondition::locality`) */
+export function locality(kind: LeafKind): Locality {
+  switch (kind) {
+    case "node_metric":
+    case "vm_metric":
+    case "pool_usage":
+    case "vm_failed":
+    case "certificate_expiring":
+    case "task_failed":
+    case "ha_recovery":
+      return "node";
+    case "node_link_down":
+    case "bond_degraded":
+      return "either";
+    default:
+      return "leader";
+  }
+}
+
+type Subject = Schemas["SubjectKind"];
+
+/** 조건의 대상(서버 `subject_kind`) */
+export function subjectOf(kind: LeafKind): Subject {
+  switch (kind) {
+    case "node_metric":
+    case "node_offline":
+    case "certificate_expiring":
+    case "sdn_central_down":
+    case "sdn_chassis_down":
+    case "sdn_physnet_not_ready":
+    case "node_link_down":
+    case "bond_degraded":
+    case "node_joined":
+      return "node";
+    case "sdn_quorum_lost":
+    case "sdn_sync_failed":
+      return "sdn";
+    case "sdn_gateway_unavailable":
+    case "sdn_gateway_failover":
+      return "router";
+    case "sdn_lb_member_down":
+      return "load_balancer";
+    case "vm_metric":
+    case "vm_failed":
+      return "vm";
+    case "pool_usage":
+      return "pool";
+    case "task_failed":
+    case "ha_recovery":
+      return "task";
+    case "backup_job_failed":
+      return "backup_job";
+    case "backup_verify_failed":
+    case "backup_suspicious":
+      return "backup";
+    case "backup_store_unavailable":
+      return "backup_store";
+    case "certificate_renew_failed":
+      return "certificate";
+    case "apply_set_drift":
+      return "apply_set";
+    case "dr_rpo_exceeded":
+    case "dr_run_failed":
+    case "dr_source_returned":
+      return "recovery_plan";
+  }
+}
+
+/** 한 번 일어나는 일(서버 `is_event`) */
+export function isEventKind(kind: LeafKind): boolean {
+  return (
+    kind === "task_failed" ||
+    kind === "ha_recovery" ||
+    kind === "backup_job_failed" ||
+    kind === "sdn_gateway_failover" ||
+    kind === "dr_run_failed"
+  );
+}
+
+/** 잎이 볼 수 있는 대상(서버 `leaf_subjects` — 트리 안의 Task 이벤트는 그 노드·VM) */
+export function leafSubjects(kind: LeafKind, host: boolean): Subject[] {
+  if (host) {
+    return ["vm"];
+  }
+  if (kind === "task_failed" || kind === "ha_recovery") {
+    return ["node", "vm"];
+  }
+  return [subjectOf(kind)];
+}
+
+/** 트리에 넣을 수 있는 잎 종류. 리더가 한 번 보내는 이벤트는 넣지 않는다(서버 400). */
+export const TREE_KINDS: readonly LeafKind[] = [
+  "node_metric",
+  "vm_metric",
+  "pool_usage",
+  "node_offline",
+  "vm_failed",
+  "task_failed",
+  "ha_recovery",
+  "node_joined",
+  "node_link_down",
+  "bond_degraded",
+  "certificate_expiring",
+  "certificate_renew_failed",
+  "apply_set_drift",
+  "sdn_quorum_lost",
+  "sdn_central_down",
+  "sdn_chassis_down",
+  "sdn_gateway_unavailable",
+  "sdn_sync_failed",
+  "sdn_physnet_not_ready",
+  "sdn_lb_member_down",
+  "backup_verify_failed",
+  "backup_store_unavailable",
+  "backup_suspicious",
+  "dr_rpo_exceeded",
+  "dr_source_returned",
+];
+
+/** 모든 잎 종류(식 파서가 이름을 확인한다) */
+export const LEAF_KINDS: readonly LeafKind[] = [
+  ...TREE_KINDS,
+  "backup_job_failed",
+  "sdn_gateway_failover",
+  "dr_run_failed",
+];
+
+/** `except` 블록을 뺀 나머지 잎들이 정한 대상과 평가 자리 */
+export function treeShape(
+  root: Block,
+  except?: string,
+): { subject: Subject | null; place: "node" | "leader" | null } {
+  const rest = leaves(root).filter((b) => b.id !== except && !isGroup(b.cond));
+  const subjects = rest.map((b) => leafSubjects((b.cond as Leaf).kind, b.host));
+  const fixed = subjects.find((s) => s.length === 1)?.[0] ?? null;
+  const places = rest.map((b) => locality((b.cond as Leaf).kind));
+  const place = places.includes("leader") ? "leader" : places.includes("node") ? "node" : null;
+  return { subject: fixed, place };
+}
+
+/**
+ * 블록 `id`를 `kind`로 바꿀 수 있는지: 대상이 같고(VM 규칙의 노드 조건은 호스트로 — `host`), 평가 자리가 섞이지 않아야
+ * 한다. 안 되면 까닭(`subject` · `place`).
+ */
+export function kindFits(
+  root: Block,
+  id: string,
+  kind: LeafKind,
+): { ok: true; host: boolean } | { ok: false; why: "subject" | "place" } {
+  const { subject, place } = treeShape(root, id);
+  const loc = locality(kind);
+  if (place && loc !== "either" && loc !== place) {
+    return { ok: false, why: "place" };
+  }
+  if (!subject) {
+    return { ok: true, host: false };
+  }
+  if (leafSubjects(kind, false).includes(subject)) {
+    return { ok: true, host: false };
+  }
+  if (subject === "vm" && subjectOf(kind) === "node") {
+    return { ok: true, host: true };
+  }
+  return { ok: false, why: "subject" };
+}
+
+/** 평가 자리(서버 `evaluator` — 리더 잎이 있으면 리더, 노드 잎만 있으면 노드, 모두 either면 리더) */
+export function evaluatorOf(root: Block): "node" | "leader" {
+  return treeShape(root).place === "node" ? "node" : "leader";
+}
+
+/** 새로 더할 잎: 트리의 대상·자리에 맞는 흔한 조건 */
+export function defaultLeaf(root: Block): Block {
+  const { subject, place } = treeShape(root);
+  if (subject === "vm") {
+    return leafBlock({ kind: "vm_metric", metric: "mem_rss", op: "gt", value: 4096 });
+  }
+  if (subject === "pool") {
+    return leafBlock({ kind: "pool_usage", percent: 90 });
+  }
+  if ((subject === "node" || subject === null) && place !== "leader") {
+    return leafBlock({ kind: "node_metric", metric: "mem_percent", op: "gt", value: 90 });
+  }
+  if (subject === "node") {
+    return leafBlock({ kind: "node_link_down", role: "uplink" });
+  }
+  const first = leaves(root)[0];
+  return leafBlock(structuredClone(first!.cond as Leaf));
+}
+
+/** 종류를 바꾼 잎의 기본 칸 */
+export function leafOfKind(kind: LeafKind): Leaf {
+  switch (kind) {
+    case "node_metric":
+      return { kind, metric: "cpu", op: "gt", value: 90 };
+    case "vm_metric":
+      return { kind, metric: "cpu", op: "gt", value: 90 };
+    case "pool_usage":
+      return { kind, percent: 85 };
+    case "node_link_down":
+      return { kind, role: "uplink" };
+    case "certificate_expiring":
+      return { kind, days: 14 };
+    case "certificate_renew_failed":
+      return { kind, failures: 3 };
+    default:
+      return { kind } as Leaf;
+  }
+}
+
+// ---- 검사 ----
+
+/** 한도에 닿았는지(새 트리로 셈) */
+export function withinLimits(root: Block): boolean {
+  const groups = (b: Block): Block[] => (isGroup(b.cond) ? [b, ...b.cond.of.flatMap(groups)] : []);
+  return (
+    leaves(root).length <= MAX_LEAVES &&
+    height(root) <= MAX_DEPTH &&
+    groups(root).every((g) => (g.cond as Group).of.length <= MAX_GROUP)
+  );
+}
+
+/** 보내기 전에 화면이 알릴 모양 문제(블록 id → 번역 키) */
+export function shapeProblems(root: Block): Map<string, string> {
+  const out = new Map<string, string>();
+  const walk = (b: Block, top: boolean) => {
+    if (!isGroup(b.cond)) {
+      return;
+    }
+    if (b.cond.of.length < 2 && !top) {
+      out.set(b.id, "rules.problem.small");
+    }
+    if (b.cond.of.length > MAX_GROUP) {
+      out.set(b.id, "rules.problem.big");
+    }
+    b.cond.of.forEach((c) => walk(c, false));
+  };
+  walk(root, true);
+  if (height(root) > MAX_DEPTH) {
+    out.set(root.id, "rules.problem.deep");
+  }
+  if (leaves(root).length > MAX_LEAVES) {
+    out.set(root.id, "rules.problem.many");
+  }
+  return out;
+}
+
+/** 빌더의 상태(대화상자가 갖는다) */
+export interface BuilderState {
+  root: Block;
+  mode: "blocks" | "expr";
+  /** 식 보기의 글과 그 오류 */
+  text: string;
+  textError: string | null;
+  /** 잘못 넣은 숫자 칸(`블록 id.칸`) */
+  bad: string[];
+  /** 서버 오류가 가리킨 블록과 문구 */
+  server: { ids: string[]; message: string } | null;
+}
+
+export function builderOf(root: Block): BuilderState {
+  return { root, mode: "blocks", text: "", textError: null, bad: [], server: null };
+}

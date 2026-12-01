@@ -3586,7 +3586,15 @@
       "attachDescription": "The {{count}} default safety rules start without notification targets and only show on screen. The chosen targets are added to all of them (targets already there stay).",
       "attachSubmit": "Attach",
       "attached": "Attached the targets to {{count}} default rules.",
-      "attachTargets": "Choose at least one notification target."
+      "attachTargets": "Choose at least one notification target.",
+      "addCondition": "Add condition",
+      "addConditionHint": "Combine several conditions with and/or.",
+      "builderOld": "To combine conditions, upgrade every node first (older version: {{nodes}}).",
+      "builderEvent": "This condition is an event the leader sends once, so it can't be combined with others.",
+      "evaluator": {
+        "node": "Node evaluates",
+        "leader": "Leader evaluates"
+      }
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",
@@ -3668,7 +3676,8 @@
     },
     "sdnGroup": "SDN (OVN)",
     "backupGroup": "Backup stores",
-    "drGroup": "DR"
+    "drGroup": "DR",
+    "matched": "Matched: {{list}}"
   },
   "empty": {
     "docs": "Read the guide"

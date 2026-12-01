@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { Announcer } from "@/dnd/Announcer";
@@ -328,15 +329,18 @@ export function DndProvider<I extends Item>({
       <p id={hint} hidden>
         {t("dnd.hint")}
       </p>
-      {state.phase === "dragging" && (
-        <div
-          ref={ghost}
-          aria-hidden
-          className="pointer-events-none fixed top-0 left-0 z-50 rounded-md border bg-popover px-2 py-1 text-sm text-popover-foreground shadow-md"
-        >
-          {state.item.label}
-        </div>
-      )}
+      {/* 그림자는 body에 둔다 — 변환(transform)된 조상(가운데 놓인 대화상자) 안이면 fixed 자리가 어긋난다. */}
+      {state.phase === "dragging" &&
+        createPortal(
+          <div
+            ref={ghost}
+            aria-hidden
+            className="pointer-events-none fixed top-0 left-0 z-50 rounded-md border bg-popover px-2 py-1 text-sm text-popover-foreground shadow-md"
+          >
+            {state.item.label}
+          </div>,
+          document.body,
+        )}
       <Announcer text={said} />
     </DndContext.Provider>
   );

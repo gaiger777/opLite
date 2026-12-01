@@ -12,6 +12,7 @@
       "DELETE /acme-dns/{key}": "ACME DNS 공급자 {{key}} 지우기",
       "PATCH /acme-dns/{key}": "ACME DNS 공급자 {{key}} 바꾸기",
       "POST /alert-rules": "경보 규칙 만들기",
+      "POST /alert-rules/-preview": "경보 규칙 지금 평가",
       "POST /alert-rules/attach-defaults": "기본 경보 규칙에 알림 대상 붙이기",
       "POST /alert-rules/dr-defaults": "DR 기본 경보 규칙 넣기",
       "POST /alert-rules/link-defaults": "링크 기본 경보 규칙 넣기",

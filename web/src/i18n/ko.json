@@ -3586,7 +3586,15 @@
       "attachDescription": "기본 안전 규칙 {{count}}개는 처음에 알림 대상이 없어 화면에만 울립니다. 고른 대상을 모두에 더합니다(이미 있는 대상은 그대로).",
       "attachSubmit": "붙이기",
       "attached": "기본 규칙 {{count}}개에 알림 대상을 붙였습니다.",
-      "attachTargets": "알림 대상을 하나 이상 고르세요."
+      "attachTargets": "알림 대상을 하나 이상 고르세요.",
+      "addCondition": "조건 더하기",
+      "addConditionHint": "그리고·또는으로 조건을 여러 개 묶습니다.",
+      "builderOld": "조건을 여러 개 묶으려면 모든 노드를 새 판으로 올리세요(옛 판: {{nodes}}).",
+      "builderEvent": "이 조건은 리더가 한 번 보내는 일이라 다른 조건과 묶을 수 없습니다.",
+      "evaluator": {
+        "node": "노드에서 평가",
+        "leader": "리더가 평가"
+      }
     },
     "targets": {
       "adminOnly": "알림 대상은 관리자만 다룹니다.",
@@ -3668,7 +3676,8 @@
     },
     "sdnGroup": "SDN(OVN)",
     "backupGroup": "백업 저장소",
-    "drGroup": "DR"
+    "drGroup": "DR",
+    "matched": "맞은 조건: {{list}}"
   },
   "empty": {
     "docs": "안내서 읽기"
