@@ -1,5 +1,6 @@
 //! 인벤토리 폴더(계획 62). 종류마다(VM·네트워크·스토리지 풀) 따로 중첩 트리를 이루고, 권한(grant)이 아래로
-//! 전파되며, VM 폴더와 네트워크 폴더(계획 66: 라우터·유동 IP 수)에는 할당량을 건다.
+//! 전파되며, VM 폴더와 네트워크 폴더(계획 66: 라우터·유동 IP 수)에는 할당량을 건다. 계획 83의 공간(`workspace`)은
+//! 세 종류의 리소스를 함께 담는 폴더다(팀 하나에 VM·네트워크·풀을 묶고 grant 한 번).
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -26,7 +27,8 @@ pub struct FolderSpec {
     pub name: String,
     /// 이 폴더가 속한 트리
     pub kind: FolderKind,
-    /// 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류여야 한다.
+    /// 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류나 공간이어야 한다(공간의 부모는 공간만,
+    /// [`FolderKind::accepts`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub parent: Option<Uuid>,
@@ -56,20 +58,50 @@ pub enum FolderKind {
     Network,
     /// 스토리지 풀
     Storage,
+    /// 공간(계획 83): 세 트리의 리소스를 함께 담는다. 옛 노드는 이 값을 풀지 못하므로 모든 노드가
+    /// `folder-workspaces`를 알 때만 쓴다.
+    Workspace,
 }
 
+/// 공간에 걸 수 있는 할당량 차원(VM 폴더 ∪ 네트워크 폴더)
+const WORKSPACE_QUOTA: [QuotaDimension; 10] = [
+    QuotaDimension::Vcpus,
+    QuotaDimension::MemoryMib,
+    QuotaDimension::DiskBytes,
+    QuotaDimension::Vms,
+    QuotaDimension::DedicatedVcpus,
+    QuotaDimension::BackupBytes,
+    QuotaDimension::Routers,
+    QuotaDimension::FloatingIps,
+    QuotaDimension::Networks,
+    QuotaDimension::LoadBalancers,
+];
+
 impl FolderKind {
-    pub const ALL: [FolderKind; 3] = [FolderKind::Vm, FolderKind::Network, FolderKind::Storage];
+    pub const ALL: [FolderKind; 4] = [
+        FolderKind::Vm,
+        FolderKind::Network,
+        FolderKind::Storage,
+        FolderKind::Workspace,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             FolderKind::Vm => "vm",
             FolderKind::Network => "network",
             FolderKind::Storage => "storage",
+            FolderKind::Workspace => "workspace",
         }
     }
 
-    /// 이 종류의 리소스가 사는 트리. 폴더에 들지 않는 종류는 None이다.
+    /// 이 종류의 폴더가 `other`(리소스의 트리 종류나 자식 폴더의 종류)를 담을 수 있다: 같은 종류이거나 이 폴더가
+    /// 공간이다. 그래서 리소스는 자기 트리 종류의 폴더나 공간에 들고, 종류 폴더의 부모는 같은 종류나 공간, 공간의
+    /// 부모는 공간뿐이다(계획 83 설계 §3).
+    pub fn accepts(self, other: FolderKind) -> bool {
+        self == other || self == FolderKind::Workspace
+    }
+
+    /// 이 종류의 리소스가 사는 트리(공간이 아닌 종류 폴더). 폴더에 들지 않는 종류는 None이다.
     pub fn of(kind: Kind) -> Option<FolderKind> {
         match kind {
             Kind::Vm => Some(FolderKind::Vm),
@@ -96,6 +128,15 @@ impl FolderKind {
                 Kind::NetworkMigration,
             ],
             FolderKind::Storage => &[Kind::StoragePool],
+            FolderKind::Workspace => &[
+                Kind::Vm,
+                Kind::Network,
+                Kind::Router,
+                Kind::FloatingIp,
+                Kind::LoadBalancer,
+                Kind::NetworkMigration,
+                Kind::StoragePool,
+            ],
         }
     }
 
@@ -117,6 +158,7 @@ impl FolderKind {
                 QuotaDimension::LoadBalancers,
             ],
             FolderKind::Storage => &[],
+            FolderKind::Workspace => &WORKSPACE_QUOTA,
         }
     }
 }
@@ -218,7 +260,7 @@ pub enum FolderError {
         "invalid folder name {0:?}: use 1-64 characters without '/', control characters or surrounding spaces"
     )]
     BadName(String),
-    #[error("a quota can only be set on a vm or network folder")]
+    #[error("a quota can only be set on a vm, network or workspace folder")]
     QuotaOnNonVm,
     #[error("quota {0} cannot be set on a {1} folder")]
     QuotaDimension(QuotaDimension, &'static str),
@@ -424,7 +466,11 @@ mod tests {
     fn folder_kind_maps_resource_kinds() {
         for fk in FolderKind::ALL {
             for kind in fk.member_kinds() {
-                assert_eq!(FolderKind::of(*kind), Some(fk));
+                let tree = FolderKind::of(*kind).unwrap();
+                assert!(fk.accepts(tree), "{fk:?} {kind:?}");
+                if fk != FolderKind::Workspace {
+                    assert_eq!(tree, fk);
+                }
             }
             assert_eq!(serde_json::to_value(fk).unwrap(), fk.as_str());
         }
@@ -437,6 +483,67 @@ mod tests {
         }
         assert_eq!(FolderKind::of(Kind::Volume), None);
         assert_eq!(FolderKind::of(Kind::Folder), None);
+    }
+
+    /// 계획 83: 공간은 세 트리의 리소스와 모든 종류의 자식 폴더를 받고, 종류 폴더는 같은 종류만 받는다. 할당량
+    /// 차원은 VM ∪ 네트워크, 형제 키의 루트는 `root-workspace`.
+    #[test]
+    fn workspace_accepts_every_tree() {
+        use FolderKind::*;
+        let table = [
+            (Vm, Vm, true),
+            (Vm, Network, false),
+            (Vm, Workspace, false),
+            (Network, Network, true),
+            (Network, Storage, false),
+            (Storage, Storage, true),
+            (Storage, Workspace, false),
+            (Workspace, Vm, true),
+            (Workspace, Network, true),
+            (Workspace, Storage, true),
+            (Workspace, Workspace, true),
+        ];
+        for (holder, held, ok) in table {
+            assert_eq!(holder.accepts(held), ok, "{holder:?} holds {held:?}");
+        }
+        let mut union: Vec<Kind> = [Vm, Network, Storage]
+            .iter()
+            .flat_map(|k| k.member_kinds())
+            .copied()
+            .collect();
+        let mut ws = Workspace.member_kinds().to_vec();
+        union.sort_by_key(|k| k.as_str());
+        ws.sort_by_key(|k| k.as_str());
+        assert_eq!(ws, union);
+        assert_eq!(Workspace.member_kinds()[0], Kind::Vm);
+        let mut dims: Vec<QuotaDimension> = [Vm, Network]
+            .iter()
+            .flat_map(|k| k.quota_dimensions())
+            .copied()
+            .collect();
+        dims.sort_by_key(|d| d.as_str());
+        let mut wdims = Workspace.quota_dimensions().to_vec();
+        wdims.sort_by_key(|d| d.as_str());
+        assert_eq!(wdims, dims);
+        assert_eq!(wdims.len(), QuotaDimension::ALL.len());
+        // 저장 형식: "workspace"로 왕복하고, VM·네트워크 할당량을 함께 건다.
+        let f = FolderSpec {
+            quota: Some(FolderQuota {
+                vcpus: Some(64),
+                routers: Some(1),
+                ..FolderQuota::default()
+            }),
+            ..spec("team-a", Workspace)
+        };
+        let json = serde_json::to_value(&f).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "name": "team-a", "kind": "workspace",
+                                "quota": { "vcpus": 64, "routers": 1 } })
+        );
+        assert_eq!(serde_json::from_value::<FolderSpec>(json).unwrap(), f);
+        assert_eq!(f.validate(Uuid::from_u128(1)), Ok(()));
+        assert_eq!(f.sibling_key(), "root-workspace/team-a");
     }
 
     #[test]

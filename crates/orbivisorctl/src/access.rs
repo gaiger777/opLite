@@ -3,7 +3,8 @@
 //!
 //! API는 폴더·사용자·그룹·역할을 id로 받는다. 이 모듈이 이름과 경로(`/teamA/prod`)를 id로 바꾼다. 폴더 인자는
 //! `[KIND:]PATH`(`vm:/teamA`, `/`는 루트)나 폴더 id이고, 보는 사람이 부모를 볼 수 없는 폴더는 그 사람에게 맨 위
-//! 폴더다(서버의 목록과 같다).
+//! 폴더다(서버의 목록과 같다). 계획 83: 공간(`workspace:/team-a`)은 모든 트리의 리소스를 담으므로 종류 트리의 경로가
+//! 공간을 지날 수 있다(`vm:/team-a/legacy`, 공간에 든 VM의 `--folder /team-a`). 같은 이름이면 종류 폴더가 먼저다.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
@@ -18,8 +19,11 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 // ---- 폴더 찾기 ----
 
-/// 폴더 트리 셋의 API 이름
-const TREES: [&str; 3] = ["vm", "network", "storage"];
+/// 폴더 종류 넷(트리 셋과 공간)의 API 이름
+const TREES: [&str; 4] = ["vm", "network", "storage", "workspace"];
+
+/// 공간의 API 이름
+const WORKSPACE: &str = "workspace";
 
 /// 폴더 트리
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -29,6 +33,8 @@ pub(crate) enum Tree {
     Network,
     /// 스토리지 풀
     Storage,
+    /// 공간(계획 83): VM·네트워크·스토리지 리소스를 함께 담는다.
+    Workspace,
 }
 
 impl Tree {
@@ -37,6 +43,7 @@ impl Tree {
             Tree::Vm => "vm",
             Tree::Network => "network",
             Tree::Storage => "storage",
+            Tree::Workspace => WORKSPACE,
         }
     }
 }
@@ -85,15 +92,31 @@ impl Folders {
         format!("/{}", parts.join("/"))
     }
 
-    /// 트리 `tree`에서 `parent`(None = 맨 위)의 자식
+    /// `parent`(None = 맨 위)의 자식 가운데 종류가 `kind`인 것
+    fn kids<'a>(
+        &'a self,
+        kind: &'a str,
+        parent: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a Value> + 'a {
+        self.0.iter().filter(move |f| {
+            f["spec"]["kind"] == kind && self.parent(f).and_then(|p| p["id"].as_str()) == parent
+        })
+    }
+
+    /// 트리 `tree`에서 `parent`(None = 맨 위)의 자식. 종류 트리는 공간도 지난다(계획 83 — 종류 폴더가 먼저).
     fn children<'a>(
         &'a self,
         tree: &'a str,
         parent: Option<&'a str>,
     ) -> impl Iterator<Item = &'a Value> + 'a {
-        self.0.iter().filter(move |f| {
-            f["spec"]["kind"] == tree && self.parent(f).and_then(|p| p["id"].as_str()) == parent
-        })
+        let spaces = (tree != WORKSPACE).then(|| self.kids(WORKSPACE, parent));
+        self.kids(tree, parent).chain(spaces.into_iter().flatten())
+    }
+
+    /// 폴더 id의 종류(`TREES`의 하나)
+    fn kind_of(&self, id: &str) -> Option<&'static str> {
+        let f = self.by_id(id)?;
+        TREES.into_iter().find(|t| f["spec"]["kind"] == *t)
     }
 
     /// `[KIND:]PATH|ID`를 (트리, 폴더 id)로 바꾼다. 루트(`/`)는 id가 None이다. `tree`는 명령이 정한 트리이고
@@ -105,21 +128,20 @@ impl Folders {
     ) -> anyhow::Result<(&'static str, Option<String>)> {
         let (prefix, rest) = split_tree(s);
         let tree = match (prefix, tree) {
+            // 공간은 어느 트리의 것도 담으므로 `workspace:` 접두사는 명령의 트리와 겹쳐도 된다.
+            (Some(WORKSPACE), _) => Some(WORKSPACE),
             (Some(p), Some(t)) if p != t => bail!("{s} is a {p} folder; give a {t} folder"),
             (p, t) => p.or(t),
         };
         if let Ok(id) = uuid::Uuid::try_parse(rest) {
-            let f = self
-                .by_id(&id.to_string())
+            let id = id.to_string();
+            self.by_id(&id)
                 .with_context(|| format!("folder {s} not found"))?;
-            let kind = TREES
-                .into_iter()
-                .find(|t| f["spec"]["kind"] == *t)
-                .context("unknown folder kind")?;
-            if tree.is_some_and(|t| t != kind) {
+            let kind = self.kind_of(&id).context("unknown folder kind")?;
+            if tree.is_some_and(|t| t != kind && kind != WORKSPACE) {
                 bail!("{s} is a {kind} folder; give a {} folder", tree.unwrap());
             }
-            return Ok((kind, Some(id.to_string())));
+            return Ok((kind, Some(id)));
         }
         if !rest.starts_with('/') {
             bail!("folder {s:?} must be a path like /teamA/prod (or vm:/teamA) or a folder id");
@@ -148,17 +170,22 @@ impl Folders {
                 }
             }
             if ok {
-                found.push((t, at));
+                // 공간은 여러 트리의 경로로 찾아진다 — 같은 폴더는 한 번만, 종류는 그 폴더의 것
+                let kind = at.as_deref().and_then(|id| self.kind_of(id)).unwrap_or(t);
+                let kind = if kind == WORKSPACE { kind } else { t };
+                if !found.iter().any(|(_, id)| at.is_some() && *id == at) {
+                    found.push((kind, at));
+                }
             }
         }
         match found.len() {
             0 => bail!("folder {s} not found"),
             1 if !names.is_empty() || tree.is_some() => Ok(found.remove(0)),
             _ if names.is_empty() => {
-                bail!("give the tree of the root: vm:/, network:/ or storage:/")
+                bail!("give the tree of the root: vm:/, network:/, storage:/ or workspace:/")
             }
             _ => bail!(
-                "folder {s} is in more than one tree; give vm:{rest}, network:{rest} or storage:{rest}"
+                "folder {s} is in more than one tree; give vm:{rest}, network:{rest}, storage:{rest} or workspace:{rest}"
             ),
         }
     }
@@ -423,6 +450,14 @@ pub(crate) enum FolderCmd {
         #[arg(long, value_enum, default_value = "vm")]
         kind: Tree,
     },
+    /// 종류 폴더를 공간으로(기본), 또는 공간을 종류 폴더로 바꾼다(계획 83). 공간으로는 부모가 루트·공간일 때, 되돌리기는
+    /// 담긴 것이 그 종류뿐일 때만 된다. 그 폴더의 `inventory.folder`가 필요하다.
+    Convert {
+        folder: String,
+        /// 바꿀 종류
+        #[arg(long, value_enum, default_value = "workspace")]
+        to: Tree,
+    },
     /// 리소스를 폴더로 옮기기
     Members {
         #[command(subcommand)]
@@ -441,7 +476,7 @@ pub(crate) enum FolderCmd {
 pub(crate) enum MembersCmd {
     /// 리소스를 폴더 `DEST`로 옮긴다(`/`는 트리의 맨 위). 항목은 `vm/NAME`·`network/NAME`·`router/NAME`·
     /// `floating-ip/NAME`(`fip/NAME`)·`storage-pool/NAME`(`pool/NAME`)이고 모두 같은 트리여야 한다(네트워크·라우터·유동
-    /// IP는 네트워크 트리). 항목마다 결과를 보인다.
+    /// IP는 네트워크 트리). 공간(`workspace:/team-a`)에는 여러 트리의 항목을 함께 옮길 수 있다. 항목마다 결과를 보인다.
     Move {
         dest: String,
         #[arg(required = true, value_name = "KIND/NAME")]
@@ -502,11 +537,23 @@ fn tree_lines(
     depth: usize,
     lines: &mut Vec<String>,
 ) {
-    let mut kids: Vec<&Value> = folders.children(tree, parent).collect();
+    // 공간 아래에는 어느 종류의 폴더든 들므로 종류를 붙여 다 보인다(종류 트리는 자기 종류만).
+    let inside_space = parent.is_some_and(|p| folders.kind_of(p) == Some(WORKSPACE));
+    let mut kids: Vec<&Value> = if inside_space {
+        TREES
+            .into_iter()
+            .flat_map(|t| folders.kids(t, parent))
+            .collect()
+    } else {
+        folders.kids(tree, parent).collect()
+    };
     kids.sort_by_key(|f| cell(&f["spec"]["name"]).to_lowercase());
     for f in kids {
         let quota = quota_text(&f["spec"]["quota"]);
         let mut line = format!("{}{}", "  ".repeat(depth), cell(&f["spec"]["name"]));
+        if inside_space && f["spec"]["kind"] != WORKSPACE {
+            line.push_str(&format!(" [{}]", cell(&f["spec"]["kind"])));
+        }
         if quota != "-" {
             line.push_str(&format!(" (quota: {quota})"));
         }
@@ -676,6 +723,18 @@ pub(crate) async fn folder(
             client.delete(&format!("/folders/{id}")).await?;
             writeln!(out, "folder {folder} deleted")?;
         }
+        FolderCmd::Convert { folder, to } => {
+            // 바꾸기 전 종류는 모르므로(접두사 없는 경로는 VM 트리, 공간도 지난다) 대상 인자처럼 찾는다.
+            let id = quota_folder_id(client, &folder).await?;
+            let updated = client
+                .patch(&format!("/folders/{id}"), &json!({ "kind": to.api() }))
+                .await?;
+            if json_out {
+                print_json(out, &updated)?;
+            } else {
+                writeln!(out, "folder {folder} is now a {} folder", to.api())?;
+            }
+        }
         FolderCmd::Members {
             cmd: MembersCmd::Move { dest, items },
         } => members_move(client, &dest, &items, json_out, out).await?,
@@ -758,13 +817,17 @@ async fn members_move(
         .map(|s| member_item(s))
         .collect::<anyhow::Result<Vec<_>>>()?;
     let tree = parsed[0].1;
-    if parsed.iter().any(|(_, t, _)| *t != tree) {
+    let mixed = parsed.iter().any(|(_, t, _)| *t != tree);
+    // 여러 트리의 항목은 공간으로만 함께 옮긴다(계획 83).
+    let (kind, id) = Folders::load(client)
+        .await?
+        .resolve(Some(if mixed { WORKSPACE } else { tree }), dest)?;
+    if mixed && (kind != WORKSPACE || id.is_none()) {
         bail!(
             "move VMs, network-tree resources (networks, routers, floating IPs) and storage pools \
-             separately (each has its own folder tree)"
+             separately (each has its own folder tree), or into a workspace"
         );
     }
-    let (_, id) = Folders::load(client).await?.resolve(Some(tree), dest)?;
     let body = json!({
         "items": parsed.iter().map(|(kind, _, key)| json!({ "kind": kind, "key": key })).collect::<Vec<_>>()
     });
@@ -1671,6 +1734,50 @@ mod tests {
         );
     }
 
+    /// 계획 83: 종류 트리의 경로는 공간을 지나고, 공간은 여러 트리로 찾아도 하나다. 같은 이름이면 종류 폴더가 먼저.
+    #[test]
+    fn resolves_paths_through_workspaces() {
+        const W: &str = "0b7f3a52-3f0e-4d5c-9a51-2b8f0c1d2e40";
+        const L: &str = "0b7f3a52-3f0e-4d5c-9a51-2b8f0c1d2e41";
+        let mut list = folders();
+        list["items"].as_array_mut().unwrap().extend([
+            json!({ "id": W, "spec": { "name": "team-b", "kind": "workspace" } }),
+            json!({ "id": L, "spec": { "name": "legacy", "kind": "vm", "parent": W } }),
+        ]);
+        let f = Folders(items(&list));
+        assert_eq!(
+            f.resolve(Some("vm"), "/team-b").unwrap(),
+            ("workspace", Some(W.into()))
+        );
+        assert_eq!(
+            f.resolve(Some("vm"), "/team-b/legacy").unwrap(),
+            ("vm", Some(L.into()))
+        );
+        assert_eq!(
+            f.resolve(Some("network"), "/team-b").unwrap(),
+            ("workspace", Some(W.into()))
+        );
+        // 접두사 없이 찾아도 공간은 하나다.
+        assert_eq!(
+            f.resolve(None, "/team-b").unwrap(),
+            ("workspace", Some(W.into()))
+        );
+        assert_eq!(
+            f.resolve(Some("vm"), "workspace:/team-b").unwrap(),
+            ("workspace", Some(W.into()))
+        );
+        assert_eq!(
+            f.resolve(Some("storage"), W).unwrap(),
+            ("workspace", Some(W.into()))
+        );
+        // 공간 트리에는 공간만
+        assert!(f.resolve(Some("workspace"), "/team-b/legacy").is_err());
+        assert_eq!(
+            f.subtree("vm", Some(W)),
+            HashSet::from([Some(W.to_string()), Some(L.to_string())])
+        );
+    }
+
     #[test]
     fn quota_arguments_merge_and_print() {
         let q = QuotaArgs {
@@ -1878,7 +1985,7 @@ mod tests {
         let out = run(&client, &["folder", "tree"]).await.unwrap();
         assert_eq!(
             out,
-            "vm:/\n  orphan\n  teamA (quota: 32 vCPUs, 2 VMs)\n    prod\nnetwork:/\n  TeamA\nstorage:/\n"
+            "vm:/\n  orphan\n  teamA (quota: 32 vCPUs, 2 VMs)\n    prod\nnetwork:/\n  TeamA\nstorage:/\nworkspace:/\n"
         );
         let out = run(&client, &["folder", "list", "--kind", "vm"])
             .await
@@ -1898,6 +2005,19 @@ mod tests {
             seen.lock().unwrap().last().unwrap().body,
             json!({ "quota": null })
         );
+        // 계획 83: 공간으로 바꾸기
+        let out = run(&client, &["folder", "convert", "/teamA"])
+            .await
+            .unwrap();
+        assert_eq!(out, "folder /teamA is now a workspace folder\n");
+        let last = seen.lock().unwrap().last().unwrap().clone();
+        assert!(
+            last.line
+                .starts_with(&format!("PATCH /api/v1/folders/{A} ")),
+            "{}",
+            last.line
+        );
+        assert_eq!(last.body, json!({ "kind": "workspace" }));
         run(&client, &["folder", "move", "/teamA/prod", "--to", "/"])
             .await
             .unwrap();

@@ -106,15 +106,8 @@ fn has_contents(
     if folders.values().any(|n| n.parent == Some(id)) {
         return Ok(true);
     }
-    // 종류를 모르면(풀 수 없는 스펙) 세 트리를 다 본다.
-    let member_kinds: Vec<Kind> = match kind {
-        Some(k) => k.member_kinds().to_vec(),
-        None => FolderKind::ALL
-            .iter()
-            .flat_map(|k| k.member_kinds())
-            .copied()
-            .collect(),
-    };
+    // 종류를 모르면(풀 수 없는 스펙) 세 트리를 다 본다(공간이 받는 종류가 세 트리 전부다).
+    let member_kinds = kind.unwrap_or(FolderKind::Workspace).member_kinds();
     for member in member_kinds {
         let name = member.as_str();
         for item in objects.range((name, 0u128)..=(name, u128::MAX))? {
@@ -126,6 +119,41 @@ fn has_contents(
         }
     }
     Ok(false)
+}
+
+/// 폴더 `id`(옛 종류 `old`)에 든 자식 폴더와 리소스를 종류 `new`의 폴더가 모두 받을 수 있다. 옛 종류를 모르면
+/// 비었을 때만 참이다.
+fn holds_all(
+    objects: &Objects,
+    folders: &HashMap<Uuid, Node>,
+    id: Uuid,
+    old: Option<FolderKind>,
+    new: FolderKind,
+) -> Result<bool, StoreError> {
+    let Some(old) = old else {
+        return Ok(!has_contents(objects, folders, id, None)?);
+    };
+    if folders
+        .values()
+        .any(|n| n.parent == Some(id) && !new.accepts(n.kind))
+    {
+        return Ok(false);
+    }
+    // 새 종류가 받지 못하는 리소스 종류만 훑는다(공간으로 바꾸기는 훑지 않는다).
+    for member in old.member_kinds() {
+        if FolderKind::of(*member).is_some_and(|t| new.accepts(t)) {
+            continue;
+        }
+        let name = member.as_str();
+        for item in objects.range((name, 0u128)..=(name, u128::MAX))? {
+            let (_, v) = item?;
+            let raw: RawResource = decode(v.value())?;
+            if folder_of(&raw.spec) == Some(id) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// 만들기·스펙 바꾸기의 폴더 검사. `old`는 바꾸기 전 스펙이다(만들기는 None).
@@ -152,7 +180,7 @@ pub(crate) fn check_write(
     let found = match objects.get((Kind::Folder.as_str(), folder.as_u128()))? {
         Some(v) => {
             let raw: RawResource = decode(v.value())?;
-            FolderSpec::deserialize(&raw.spec).is_ok_and(|f| f.kind == tree)
+            FolderSpec::deserialize(&raw.spec).is_ok_and(|f| f.kind.accepts(tree))
         }
         None => false,
     };
@@ -179,12 +207,20 @@ fn check_folder_write(
     };
     let folders = load_folders(objects)?;
     let old_kind = old.and_then(|o| FolderSpec::deserialize(o).ok().map(|f| f.kind));
-    if old.is_some() && old_kind != Some(new.kind) && has_contents(objects, &folders, id, old_kind)?
+    // 종류 바꾸기(계획 83: 종류 폴더 ↔ 공간)는 담긴 것을 새 종류가 모두 받을 때만 된다. 옛 종류를 모르면(풀 수 없는
+    // 스펙) 비었을 때만.
+    if old.is_some()
+        && old_kind != Some(new.kind)
+        && !holds_all(objects, &folders, id, old_kind, new.kind)?
     {
         return Ok(Err(Rejection::FolderNotEmpty { id }));
     }
     if let Some(parent) = new.parent {
-        if folders.get(&parent).is_none_or(|p| p.kind != new.kind) && parent != id {
+        if folders
+            .get(&parent)
+            .is_none_or(|p| !p.kind.accepts(new.kind))
+            && parent != id
+        {
             return Ok(Err(Rejection::NotFound {
                 kind: Kind::Folder,
                 id: parent,
@@ -914,6 +950,175 @@ mod tests {
         assert_eq!(
             sm.update(Kind::Folder, id(1), folder("a", "vm", None)),
             Err(Rejection::FolderNotEmpty { id: id(1) })
+        );
+    }
+
+    fn ws(name: &str, parent: Option<Uuid>) -> Value {
+        folder(name, "workspace", parent)
+    }
+
+    /// 계획 83 설계 §3: 리소스는 자기 트리 종류의 폴더나 공간에 든다. 공간의 부모는 공간·루트, 종류 폴더의 부모는 같은
+    /// 종류·공간. 공간이 종류 폴더 아래에 들 수는 없다.
+    #[test]
+    fn workspace_parent_and_member_rules() {
+        let mut sm = Sm::new();
+        sm.create(Kind::Folder, id(1), ws("team-a", None)).unwrap();
+        sm.create(Kind::Folder, id(2), folder("vms", "vm", None))
+            .unwrap();
+        // 리소스: 세 트리 모두 공간에 든다.
+        assert_eq!(sm.create(Kind::Vm, id(10), vm(Some(id(1)))), Ok(()));
+        assert_eq!(
+            sm.create(Kind::Network, id(11), json!({"folder": id(1)})),
+            Ok(())
+        );
+        assert_eq!(
+            sm.create(Kind::StoragePool, id(12), json!({"folder": id(1)})),
+            Ok(())
+        );
+        assert_eq!(sm.create(Kind::Router, id(13), router(Some(id(1)))), Ok(()));
+        assert_eq!(
+            sm.create(Kind::FloatingIp, id(14), fip(Some(id(1)), "203.0.113.5")),
+            Ok(())
+        );
+        // 종류 폴더는 그대로 자기 트리만
+        assert_eq!(
+            sm.create(Kind::Network, id(15), json!({"folder": id(2)})),
+            not_found(id(2))
+        );
+        // 부모 표: (자식 종류, 부모, 결과)
+        sm.create(Kind::Folder, id(3), folder("nets", "network", None))
+            .unwrap();
+        let table: [(&str, Option<Uuid>, bool); 8] = [
+            ("workspace", None, true),
+            ("workspace", Some(id(1)), true),
+            ("workspace", Some(id(2)), false),
+            ("workspace", Some(id(3)), false),
+            ("vm", Some(id(1)), true),
+            ("network", Some(id(1)), true),
+            ("storage", Some(id(1)), true),
+            ("vm", Some(id(3)), false),
+        ];
+        for (n, (kind, parent, ok)) in table.into_iter().enumerate() {
+            let fid = id(100 + n as u128);
+            let r = sm.create(Kind::Folder, fid, folder(&format!("f{n}"), kind, parent));
+            if ok {
+                assert_eq!(r, Ok(()), "{kind} under {parent:?}");
+            } else {
+                assert_eq!(r, not_found(parent.unwrap()), "{kind} under {parent:?}");
+            }
+        }
+        // 공간 아래 VM 폴더에 VM이 들고, 네트워크는 들지 못한다.
+        assert_eq!(sm.create(Kind::Vm, id(20), vm(Some(id(104)))), Ok(()));
+        assert_eq!(
+            sm.create(Kind::Network, id(21), json!({"folder": id(104)})),
+            not_found(id(104))
+        );
+        // 옮기기도 같은 규칙: VM 폴더를 공간 아래로는 되고, 공간을 VM 폴더 아래로는 안 된다.
+        assert_eq!(
+            sm.update(Kind::Folder, id(2), folder("vms", "vm", Some(id(1)))),
+            Ok(())
+        );
+        assert_eq!(
+            sm.update(Kind::Folder, id(100), ws("f0", Some(id(2)))),
+            not_found(id(2))
+        );
+        // 공간도 내용이 있으면 지우지 않는다(어느 종류든).
+        assert_eq!(
+            sm.delete(Kind::Folder, id(1)),
+            Err(Rejection::FolderNotEmpty { id: id(1) })
+        );
+        // 형제 이름: 루트의 공간과 VM 폴더는 이름 공간이 따로, 공간 아래에서는 종류와 관계없이 하나
+        assert_eq!(
+            sm.create(Kind::Folder, id(30), folder("team-a", "vm", None)),
+            Ok(())
+        );
+        assert!(matches!(
+            sm.create(Kind::Folder, id(31), folder("VMS", "network", Some(id(1)))),
+            Err(Rejection::InUse { .. })
+        ));
+    }
+
+    /// 계획 83 설계 §3: 종류 폴더 → 공간은 부모가 루트·공간일 때 내용과 함께 된다. 공간 → 종류 폴더는 담긴 리소스와
+    /// 자식 폴더를 그 종류가 다 받을 때만.
+    #[test]
+    fn converting_between_kind_folders_and_workspaces() {
+        let mut sm = Sm::new();
+        sm.folder(id(1), "a", None).unwrap();
+        sm.folder(id(2), "b", Some(id(1))).unwrap();
+        sm.create(Kind::Vm, id(10), vm(Some(id(1)))).unwrap();
+        sm.create(Kind::Vm, id(11), vm(Some(id(2)))).unwrap();
+        // 부모가 VM 폴더인 b는 먼저 바꿀 수 없다(공간은 종류 폴더 아래에 들지 못함).
+        assert_eq!(
+            sm.update(Kind::Folder, id(2), ws("b", Some(id(1)))),
+            not_found(id(1))
+        );
+        // 위에서부터: a → 공간(내용·자식 그대로), 그다음 b → 공간
+        assert_eq!(sm.update(Kind::Folder, id(1), ws("a", None)), Ok(()));
+        assert_eq!(sm.update(Kind::Folder, id(2), ws("b", Some(id(1)))), Ok(()));
+        // 공간이 된 a에 네트워크를 넣으면 a는 VM 폴더로 되돌릴 수 없다.
+        sm.create(Kind::Network, id(12), json!({"folder": id(1)}))
+            .unwrap();
+        assert_eq!(
+            sm.update(Kind::Folder, id(1), folder("a", "vm", None)),
+            Err(Rejection::FolderNotEmpty { id: id(1) })
+        );
+        sm.update(Kind::Network, id(12), json!({})).unwrap();
+        // 자식이 공간이면 되돌릴 수 없다.
+        assert_eq!(
+            sm.update(Kind::Folder, id(1), folder("a", "vm", None)),
+            Err(Rejection::FolderNotEmpty { id: id(1) })
+        );
+        // b(VM 하나)를 VM 폴더로, 그다음 a(VM + VM 폴더 자식)를 VM 폴더로
+        assert_eq!(
+            sm.update(Kind::Folder, id(2), folder("b", "vm", Some(id(1)))),
+            Ok(())
+        );
+        assert_eq!(
+            sm.update(Kind::Folder, id(1), folder("a", "vm", None)),
+            Ok(())
+        );
+        // VM이 든 공간은 네트워크 폴더로 되돌리지 못한다.
+        sm.create(Kind::Folder, id(3), ws("c", None)).unwrap();
+        sm.create(Kind::Vm, id(13), vm(Some(id(3)))).unwrap();
+        assert_eq!(
+            sm.update(Kind::Folder, id(3), folder("c", "network", None)),
+            Err(Rejection::FolderNotEmpty { id: id(3) })
+        );
+        assert_eq!(
+            sm.update(Kind::Folder, id(3), folder("c", "vm", None)),
+            Ok(())
+        );
+    }
+
+    /// 계획 83: 공간 할당량은 VM 차원과 네트워크 차원을 함께 센다(조상 걷기는 종류를 보지 않는다). 공간 아래 종류
+    /// 폴더의 사용량도 공간에 더해진다.
+    #[test]
+    fn workspace_quota_counts_vms_and_network_members() {
+        let mut sm = Sm::new();
+        let mut team = ws("team-a", None);
+        team["quota"] = json!({"vms": 1, "routers": 1});
+        sm.create(Kind::Folder, id(1), team).unwrap();
+        sm.create(Kind::Folder, id(2), folder("legacy", "vm", Some(id(1))))
+            .unwrap();
+        assert_eq!(sm.create(Kind::Vm, id(10), vm(Some(id(2)))), Ok(()));
+        assert_eq!(
+            exceeded(sm.create(Kind::Vm, id(11), vm(Some(id(1))))),
+            Some((id(1), QuotaDimension::Vms, 1, 2))
+        );
+        assert_eq!(sm.create(Kind::Router, id(20), router(Some(id(1)))), Ok(()));
+        assert_eq!(
+            exceeded(sm.create(Kind::Router, id(21), router(Some(id(1))))),
+            Some((id(1), QuotaDimension::Routers, 1, 2))
+        );
+        // 루트의 VM을 공간 안으로 옮기면 넘는다.
+        sm.create(Kind::Vm, id(12), vm(None)).unwrap();
+        assert!(exceeded(sm.update(Kind::Vm, id(12), vm(Some(id(1))))).is_some());
+        // VM 폴더 하위 트리를 공간 아래로 옮겨도 더해진다.
+        sm.create(Kind::Folder, id(3), folder("other", "vm", None))
+            .unwrap();
+        sm.update(Kind::Vm, id(12), vm(Some(id(3)))).unwrap();
+        assert!(
+            exceeded(sm.update(Kind::Folder, id(3), folder("other", "vm", Some(id(1))))).is_some()
         );
     }
 

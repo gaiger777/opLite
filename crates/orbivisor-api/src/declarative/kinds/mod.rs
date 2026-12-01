@@ -631,18 +631,24 @@ pub(crate) fn gone_updatable(
     }
 }
 
-/// 트리 이름(`vm`·`network`·`storage`)
+/// 트리 이름(`vm`·`network`·`storage`·`workspace`)
 pub(crate) fn tree_name(tree: FolderKind) -> &'static str {
-    match tree {
-        FolderKind::Vm => "vm",
-        FolderKind::Network => "network",
-        FolderKind::Storage => "storage",
-    }
+    tree.as_str()
 }
 
 /// 폴더 문서의 열쇠(`vm:/prod/web`)
 pub(crate) fn folder_key(tree: FolderKind, path: &str) -> String {
     format!("{}:{path}", tree_name(tree))
+}
+
+/// 트리 `tree`의 문서가 `metadata.folder: path`로 가리킬 수 있는 폴더 문서 열쇠: 그 트리의 폴더, 아니면 같은 경로의
+/// 공간(계획 83 — 공간에 든 VM은 `/team-a`가 `workspace:/team-a`다). 앞이 먼저다.
+pub(crate) fn folder_keys(tree: FolderKind, path: &str) -> Vec<String> {
+    let mut out = vec![folder_key(tree, path)];
+    if tree != FolderKind::Workspace {
+        out.push(folder_key(FolderKind::Workspace, path));
+    }
+    out
 }
 
 /// 경로에 이름 하나를 잇는다(`/` + `web` → `/web`).
@@ -766,11 +772,21 @@ impl World {
         at
     }
 
+    /// 트리 `tree`에서 `parent` 아래 이름 `name`인 폴더. 종류 트리의 경로는 공간을 지날 수 있다(계획 83 — 공간 아래
+    /// VM 폴더 `vm:/team-a/legacy`, 공간에 든 VM의 `metadata.folder: /team-a`). 루트에서 같은 이름의 종류 폴더와 공간이
+    /// 둘 다 있으면 종류 폴더가 먼저다(공간이 생기기 전의 매니페스트가 같은 답을 얻게).
     fn child(&self, tree: FolderKind, parent: Option<Uuid>, name: &str) -> Option<Uuid> {
-        self.folders
-            .iter()
-            .find(|(_, (n, p, k))| *k == tree && *p == parent && n.eq_ignore_ascii_case(name))
-            .map(|(id, _)| *id)
+        let found = |want: FolderKind| {
+            self.folders
+                .iter()
+                .find(|(_, (n, p, k))| *k == want && *p == parent && n.eq_ignore_ascii_case(name))
+                .map(|(id, _)| *id)
+        };
+        found(tree).or_else(|| {
+            (tree != FolderKind::Workspace)
+                .then(|| found(FolderKind::Workspace))
+                .flatten()
+        })
     }
 
     pub(crate) fn node_id(&self, name: &str) -> Option<Uuid> {

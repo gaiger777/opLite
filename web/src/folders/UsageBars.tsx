@@ -29,6 +29,8 @@ export function dimensionsOf(kind: FolderKind): readonly Dimension[] {
       return ["networks", "routers", "floating_ips", "load_balancers"];
     case "storage":
       return [];
+    case "workspace":
+      return [...dimensionsOf("vm"), ...dimensionsOf("network")];
   }
 }
 

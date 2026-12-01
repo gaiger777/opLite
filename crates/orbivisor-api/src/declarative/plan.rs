@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::diff::{Change, diff, forget_dropped, overlay, top_fields};
 use super::kinds::{
-    Check, Live, Planned, Update, World, adapter, check_route, folder_key, key_of_doc, rank,
+    Check, Live, Planned, Update, World, adapter, check_route, folder_keys, key_of_doc, rank,
     readable, tree_of_doc, typed,
 };
 use super::{Manager, PlanView, Problem, StepAction, StepView, Summary};
@@ -206,11 +206,18 @@ fn check_documents(docs: &[Manifest]) -> Result<Vec<String>, ApiError> {
     Ok(keys)
 }
 
-/// 문서가 든 폴더의 열쇠(뿌리면 None)
-fn folder_ref(doc: &Manifest) -> Option<(ManifestKind, String)> {
-    let tree = tree_of_doc(doc).ok().flatten()?;
-    let path = doc.metadata.folder.as_deref().filter(|p| *p != "/")?;
-    Some((ManifestKind::Folder, folder_key(tree, path)))
+/// 문서가 든 폴더가 될 수 있는 열쇠(그 트리의 폴더나 같은 경로의 공간, 뿌리면 없음)
+fn folder_ref(doc: &Manifest) -> Vec<(ManifestKind, String)> {
+    let Some(tree) = tree_of_doc(doc).ok().flatten() else {
+        return Vec::new();
+    };
+    let Some(path) = doc.metadata.folder.as_deref().filter(|p| *p != "/") else {
+        return Vec::new();
+    };
+    folder_keys(tree, path)
+        .into_iter()
+        .map(|k| (ManifestKind::Folder, k))
+        .collect()
 }
 
 /// 문서의 참조(폴더 포함)
@@ -765,15 +772,22 @@ async fn plan_doc(
     let tree = tree_of_doc(doc).map_err(ApiError::bad_request)?;
     let (folder, folder_for_check) = match (tree, doc.metadata.folder.as_deref()) {
         (Some(tree), Some(path)) if path != "/" => {
-            let key = folder_key(tree, path);
-            let found = world
-                .objects
-                .get(&(ManifestKind::Folder, key.clone()))
-                .filter(|l| readable(state, principal, l))
-                .map(|l| l.id);
+            let keys = folder_keys(tree, path);
+            let found = keys.iter().find_map(|key| {
+                world
+                    .objects
+                    .get(&(ManifestKind::Folder, key.clone()))
+                    .filter(|l| readable(state, principal, l))
+                    .map(|l| l.id)
+            });
             match found {
                 Some(id) => (Some(id), Some(id)),
-                None if planned.docs.contains_key(&(ManifestKind::Folder, key)) => {
+                None if keys.iter().any(|key| {
+                    planned
+                        .docs
+                        .contains_key(&(ManifestKind::Folder, key.clone()))
+                }) =>
+                {
                     let near = world.nearest_folder(tree, path).filter(|id| {
                         world
                             .objects

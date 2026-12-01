@@ -496,6 +496,7 @@ pub const FEATURES: &[&str] = &[
     VM_METRICS_LIST,
     ALERT_SAFETY,
     OVN_CA,
+    FOLDER_WORKSPACES,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -542,6 +543,11 @@ pub const ALERT_SAFETY: &str = "alert-safety";
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
 pub const OVN_CA: &str = "ovn-ca";
+
+/// 공간(계획 83): 폴더 종류 `workspace`(세 트리의 리소스를 함께 담는 폴더)와 종류 폴더 ↔ 공간 바꾸기. 옛 노드는 그
+/// 종류를 풀지 못하고(상태 머신이 없는 폴더로 본다) 종류가 다른 부모·내용을 거절하므로 모든 노드가 알릴 때만 공간을
+/// 만들고 바꾼다(409 `cluster_upgrading`).
+pub const FOLDER_WORKSPACES: &str = "folder-workspaces";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1229,7 +1235,8 @@ mod tests {
                 "backup-suspicion",
                 "vm-metrics-list",
                 "alert-safety",
-                "ovn-ca"
+                "ovn-ca",
+                "folder-workspaces"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1448,7 +1455,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&OVN_CA));
+        assert_eq!(FEATURES.last(), Some(&FOLDER_WORKSPACES));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

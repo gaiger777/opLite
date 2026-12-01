@@ -564,7 +564,8 @@ async fn resolve_folder(
     let (_, folders) = cluster.list::<FolderSpec>().map_err(|e| e.to_string())?;
     if let Ok(id) = folder.parse::<Uuid>() {
         return match folders.iter().find(|f| f.id == id) {
-            Some(f) if f.spec.kind == FolderKind::Vm => Ok(Some(id)),
+            // VM은 VM 폴더나 공간(계획 83)에 든다.
+            Some(f) if f.spec.kind.accepts(FolderKind::Vm) => Ok(Some(id)),
             _ => {
                 tracing::warn!(%folder, "DR plan folder not found; restoring to the default folder");
                 Ok(None)
@@ -574,11 +575,15 @@ async fn resolve_folder(
     let parts = parse_folder_path(folder).map_err(|e| e.to_string())?;
     let mut cur: Option<Uuid> = None;
     for part in parts {
-        let found = folders.iter().find(|f| {
-            f.spec.kind == FolderKind::Vm
-                && f.spec.parent == cur
-                && f.spec.name.eq_ignore_ascii_case(part)
-        });
+        // 경로는 공간을 지날 수 있다(계획 83). 같은 이름이면 VM 폴더가 먼저다.
+        let named = |kind: FolderKind| {
+            folders.iter().find(|f| {
+                f.spec.kind == kind
+                    && f.spec.parent == cur
+                    && f.spec.name.eq_ignore_ascii_case(part)
+            })
+        };
+        let found = named(FolderKind::Vm).or_else(|| named(FolderKind::Workspace));
         cur = Some(match found {
             Some(f) => f.id,
             None if create => {

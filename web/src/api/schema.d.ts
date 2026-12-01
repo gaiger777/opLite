@@ -2128,8 +2128,9 @@ export interface paths {
         get: operations["list_folders"];
         put?: never;
         /**
-         * 폴더를 만든다. 부모(없으면 루트)의 `inventory.folder`가 있어야 한다. 부모가 없거나 다른 트리면 404, 깊이 16을 넘으면
-         *     409 `folder_too_deep`, 형제 이름이 겹치면 409 `name_taken`.
+         * 폴더를 만든다. 부모(없으면 루트)의 `inventory.folder`가 있어야 한다. 부모가 없으면 404, 이 종류를 받지 못하는
+         *     부모(다른 트리, 종류 폴더 아래의 공간)면 400, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409
+         *     `name_taken`. 공간(`workspace`)은 모든 노드가 `folder-workspaces`를 알 때만(409 `cluster_upgrading`).
          */
         post: operations["create_folder"];
         delete?: never;
@@ -2153,9 +2154,11 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 폴더의 이름·부모·할당량을 바꾼다. 이름은 그 폴더의 `inventory.folder`, 부모는 그 폴더와 새 부모(없으면 루트)의
-         *     `inventory.move`, 할당량은 부모(없으면 루트)의 `inventory.quota`(팀 관리자가 자기 상한을 올리지 못하게)가 있어야
-         *     한다. 순환은 409 `folder_cycle`, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409 `name_taken`.
+         * 폴더의 이름·부모·할당량·종류를 바꾼다. 이름·종류는 그 폴더의 `inventory.folder`, 부모는 그 폴더와 새 부모(없으면
+         *     루트)의 `inventory.move`, 할당량은 부모(없으면 루트)의 `inventory.quota`(팀 관리자가 자기 상한을 올리지 못하게)가
+         *     있어야 한다. 순환은 409 `folder_cycle`, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409 `name_taken`.
+         *     종류 바꾸기는 모든 노드가 `folder-workspaces`를 알 때만(409 `cluster_upgrading`), 새 종류가 담긴 것을 다 받지
+         *     못하면 409 `folder_not_empty`.
          */
         patch: operations["patch_folder"];
         trace?: never;
@@ -2172,7 +2175,7 @@ export interface paths {
         /**
          * 리소스를 이 폴더로 옮긴다(일괄, 항목마다 결과). 대상 폴더의 `inventory.move`와 항목마다 그 리소스(원본 쪽)의
          *     `inventory.move`가 있어야 한다. 폴더 id 대신 `root`면 그 트리의 루트로 옮긴다(루트의 `inventory.move`). 항목의
-         *     실패(볼 수 없으면 404, 권한 403, 다른 트리 400)는 그 항목의 `error`에 담고 응답은 200이다.
+         *     실패(볼 수 없으면 404, 권한 403, 다른 트리 400 — 공간은 모든 트리를 받는다)는 그 항목의 `error`에 담고 응답은 200이다.
          */
         post: operations["move_members"];
         delete?: never;
@@ -7773,7 +7776,7 @@ export interface components {
              * @description 부모 폴더 id. 없으면 그 트리의 루트 바로 아래다.
              */
             parent?: string;
-            /** @description 하위 트리 할당량(VM 폴더만). 부모(없으면 루트)의 `inventory.quota`가 있어야 한다. */
+            /** @description 하위 트리 할당량(VM·네트워크 폴더와 공간). 부모(없으면 루트)의 `inventory.quota`가 있어야 한다. */
             quota?: components["schemas"]["FolderQuota"];
         };
         CreateGrantRequest: {
@@ -9242,8 +9245,14 @@ export interface components {
          * @description 폴더 트리의 종류
          * @enum {string}
          */
-        FolderKind: "vm" | "network" | "storage";
+        FolderKind: "vm" | "network" | "storage" | "workspace";
         FolderPatch: {
+            /**
+             * @description 종류 바꾸기(계획 83, 그 폴더의 `inventory.folder`): 종류 폴더 → `workspace`(부모가 루트·공간일 때, 담긴 것·grant·
+             *     할당량은 그대로)나 공간 → 종류 폴더(담긴 리소스와 자식 폴더를 그 종류가 다 받을 때만 — 아니면 409
+             *     `folder_not_empty`). 한쪽은 공간이어야 한다.
+             */
+            kind?: components["schemas"]["FolderKind"];
             /** @description 새 이름(그 폴더의 `inventory.folder`) */
             name?: string;
             /**
@@ -9308,7 +9317,8 @@ export interface components {
             name: string;
             /**
              * Format: uuid
-             * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류여야 한다.
+             * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류나 공간이어야 한다(공간의 부모는 공간만,
+             *     [`FolderKind::accepts`]).
              */
             parent?: string;
             /** @description 하위 트리 할당량. VM 폴더(VM 차원)와 네트워크 폴더(`routers`·`floating_ips`, 계획 66)에만 둔다. 없으면 상한이 없다. */
@@ -11567,7 +11577,8 @@ export interface components {
                     name: string;
                     /**
                      * Format: uuid
-                     * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류여야 한다.
+                     * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류나 공간이어야 한다(공간의 부모는 공간만,
+                     *     [`FolderKind::accepts`]).
                      */
                     parent?: string;
                     /** @description 하위 트리 할당량. VM 폴더(VM 차원)와 네트워크 폴더(`routers`·`floating_ips`, 계획 66)에만 둔다. 없으면 상한이 없다. */
@@ -16735,7 +16746,8 @@ export interface components {
                 name: string;
                 /**
                  * Format: uuid
-                 * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류여야 한다.
+                 * @description 부모 폴더. 없으면 그 종류의 루트 바로 아래다. 부모는 같은 종류나 공간이어야 한다(공간의 부모는 공간만,
+                 *     [`FolderKind::accepts`]).
                  */
                 parent?: string;
                 /** @description 하위 트리 할당량. VM 폴더(VM 차원)와 네트워크 폴더(`routers`·`floating_ips`, 계획 66)에만 둔다. 없으면 상한이 없다. */
@@ -26276,8 +26288,8 @@ export interface operations {
     list_folders: {
         parameters: {
             query?: {
-                /** @description 이 트리의 폴더만(`vm`, `network`, `storage`) */
-                kind?: "vm" | "network" | "storage";
+                /** @description 이 종류의 폴더만(`vm`, `network`, `storage`, `workspace`) */
+                kind?: "vm" | "network" | "storage" | "workspace";
             };
             header?: never;
             path?: never;

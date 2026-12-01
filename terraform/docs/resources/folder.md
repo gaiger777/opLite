@@ -3,13 +3,13 @@
 page_title: "orbivisor_folder Resource - Orbivisor"
 subcategory: ""
 description: |-
-  A folder in the VM, network or storage tree (permissions and quotas follow it). folder is the parent path.
+  A folder in the VM, network or storage tree, or a workspace holding all three kinds (permissions and quotas follow it). folder is the parent path.
   Manifest kind Folder: the attributes are the manifest spec's fields in the server's JSON shape. Attributes left out keep the server's value; removing one sets the server default.
 ---
 
 # orbivisor_folder (Resource)
 
-A folder in the VM, network or storage tree (permissions and quotas follow it). `folder` is the parent path.
+A folder in the VM, network or storage tree, or a workspace holding all three kinds (permissions and quotas follow it). `folder` is the parent path.
 
 Manifest kind `Folder`: the attributes are the manifest spec's fields in the server's JSON shape. Attributes left out keep the server's value; removing one sets the server default.
 
@@ -34,7 +34,7 @@ resource "orbivisor_folder" "web" {
 
 ### Required
 
-- `kind` (String) Tree: `vm`, `network` or `storage`.
+- `kind` (String) Tree: `vm`, `network`, `storage` or `workspace`.
 - `name` (String) Name (unique per kind; DNS label). Changing it replaces the object.
 
 ### Optional

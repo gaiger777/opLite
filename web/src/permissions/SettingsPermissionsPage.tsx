@@ -112,7 +112,8 @@ export function GrantsPage() {
     ];
     for (const kind of ["vm", "network", "storage"] as const) {
       const tree = folderTree(folders.data, kind);
-      for (const f of tree.folders) {
+      // 공간(계획 83)은 VM 트리에서 한 번만
+      for (const f of tree.folders.filter((f) => f.spec.kind === kind || kind === "vm")) {
         const path = folderPath(tree, f.id);
         out.push({
           target: { type: "folder", id: f.id },

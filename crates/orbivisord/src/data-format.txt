@@ -4,3 +4,5 @@
 # - 앞 판이 풀지 못한다 → data_format.rs의 DATA_FORMAT을 하나 올리고 그 번호로 새 지문
 1 8ee7d807a09f61c7b537d0f3c55e0b55730d24d81a9e64ac67876a7a1ad03f07
 1 d6d06e10d05d59bb92763962acc2b06d201f8695e24614e8aca7f26d5e6fa19a
+# 계획 83-1: 폴더 종류 `workspace`·`FolderPatch.kind` — 기능 상수 `folder-workspaces` 뒤라 섞인 판에서 쓰이지 않는다(공간을 만든 뒤 앞 판으로 되돌리기는 지원하지 않음, 계획 62 `folders`와 같은 규칙) → 같은 번호
+1 7c7be42c1a601856507fa22c185f2e45e6364526f5e28082ec39a95363af624e

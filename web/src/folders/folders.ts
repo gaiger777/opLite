@@ -8,6 +8,8 @@ export const FOLDER_PATHS: Record<FolderKind, string> = {
   vm: "/vm-folders",
   network: "/network-folders",
   storage: "/storage-folders",
+  // 공간(계획 83)은 종류 트리마다 보인다. 한 화면(`/inventory`)이 생기기 전에는 VM 폴더 보기에서 연다.
+  workspace: "/vm-folders",
 };
 
 /** 트리의 객체 종류(서버 `FolderKind::member_kind`) */
@@ -15,6 +17,7 @@ export const MEMBER_KIND: Record<FolderKind, MemberKind> = {
   vm: "vm",
   network: "network",
   storage: "storage-pool",
+  workspace: "vm",
 };
 
 /**
@@ -25,6 +28,7 @@ export const MEMBER_KINDS: Record<FolderKind, readonly MemberKind[]> = {
   vm: ["vm"],
   network: ["network", "router", "floating-ip", "load-balancer"],
   storage: ["storage-pool"],
+  workspace: ["vm", "network", "router", "floating-ip", "load-balancer", "storage-pool"],
 };
 
 /** 루트(폴더 없음)를 가리키는 트리 노드 id. 주소 `?folder=`에도 쓴다. */
@@ -52,9 +56,13 @@ export interface FolderTree {
   children: Map<string, Folder[]>;
 }
 
+/**
+ * 트리 `kind`의 폴더. 종류 트리에는 공간(계획 83 — 모든 종류를 담는다)도 든다: VM은 VM 폴더나 공간에 들고, 종류 폴더는
+ * 공간 아래에 둘 수 있다. 공간 트리는 공간만이다.
+ */
 export function folderTree(all: readonly Folder[] | undefined, kind: FolderKind): FolderTree {
   const folders = (all ?? [])
-    .filter((f) => f.spec.kind === kind)
+    .filter((f) => f.spec.kind === kind || f.spec.kind === "workspace")
     .sort((a, b) => a.spec.name.localeCompare(b.spec.name));
   const byId = new Map(folders.map((f) => [f.id, f]));
   const children = new Map<string, Folder[]>();

@@ -472,6 +472,7 @@ fn parse_folder(s: &str) -> Result<(Option<FolderKind>, String), ApiError> {
                 "vm" => FolderKind::Vm,
                 "network" => FolderKind::Network,
                 "storage" => FolderKind::Storage,
+                "workspace" => FolderKind::Workspace,
                 _ => return Err(ApiError::bad_request(format!("unknown folder tree {t:?}"))),
             };
             (Some(tree), p)

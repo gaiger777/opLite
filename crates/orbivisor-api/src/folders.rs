@@ -1,6 +1,7 @@
 //! 인벤토리 폴더 API(계획 62 설계 §5·§13): 종류별 트리(VM·네트워크·스토리지 풀)의 폴더 만들기·이름 바꾸기·옮기기·
 //! 지우기와 리소스 옮기기. 부모·순환·깊이·형제 이름·빈 폴더는 상태 머신이 본다(`orbivisor-cluster` `folders.rs`). 쓰기는 모든
-//! 노드가 `folders`를 알 때만 받는다(409 `cluster_upgrading`).
+//! 노드가 `folders`를 알 때만 받는다(409 `cluster_upgrading`). 계획 83: 세 트리의 리소스를 함께 담는 공간(`workspace`)과
+//! 종류 폴더 ↔ 공간 바꾸기(`PATCH {kind}`)는 모든 노드가 `folder-workspaces`를 알 때만.
 
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use orbivisor_types::folder::{
     Folder, FolderKind, FolderQuota, FolderSpec, FolderStatus, MAX_FOLDERS,
 };
 use orbivisor_types::network::NetworkSpec;
-use orbivisor_types::node::{FOLDERS, NUMA};
+use orbivisor_types::node::{FOLDER_WORKSPACES, FOLDERS, NUMA};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::storage::StoragePoolSpec;
 use orbivisor_types::vm::VmSpec;
@@ -116,11 +117,34 @@ pub(crate) fn require_at(
     }
 }
 
+/// 부모 `parent`(없으면 루트)가 종류 `kind`의 폴더를 받을 수 있는지(계획 83: 종류 폴더의 부모는 같은 종류나 공간,
+/// 공간의 부모는 공간·루트). 부모를 볼 수 있는지는 부르는 쪽이 먼저 본다. 없는 부모는 상태 머신이 404로 막는다.
+fn check_parent_kind(
+    state: &AppState,
+    parent: Option<Uuid>,
+    kind: FolderKind,
+) -> Result<(), ApiError> {
+    let Some(p) = parent else { return Ok(()) };
+    match state.cluster.get::<FolderSpec>(p)? {
+        Some(f) if !f.spec.kind.accepts(kind) => Err(ApiError::bad_request(format!(
+            "a {} folder cannot go in a {} folder{}",
+            kind.as_str(),
+            f.spec.kind.as_str(),
+            if kind == FolderKind::Workspace {
+                " (a workspace goes at the top or in another workspace)"
+            } else {
+                ""
+            }
+        ))),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct FolderQuery {
-    /// 이 트리의 폴더만(`vm`, `network`, `storage`)
+    /// 이 종류의 폴더만(`vm`, `network`, `storage`, `workspace`)
     #[param(inline)]
     pub kind: Option<FolderKind>,
 }
@@ -172,14 +196,15 @@ pub struct CreateFolderRequest {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub parent: Option<Uuid>,
-    /// 하위 트리 할당량(VM 폴더만). 부모(없으면 루트)의 `inventory.quota`가 있어야 한다.
+    /// 하위 트리 할당량(VM·네트워크 폴더와 공간). 부모(없으면 루트)의 `inventory.quota`가 있어야 한다.
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub quota: Option<FolderQuota>,
 }
 
-/// 폴더를 만든다. 부모(없으면 루트)의 `inventory.folder`가 있어야 한다. 부모가 없거나 다른 트리면 404, 깊이 16을 넘으면
-/// 409 `folder_too_deep`, 형제 이름이 겹치면 409 `name_taken`.
+/// 폴더를 만든다. 부모(없으면 루트)의 `inventory.folder`가 있어야 한다. 부모가 없으면 404, 이 종류를 받지 못하는
+/// 부모(다른 트리, 종류 폴더 아래의 공간)면 400, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409
+/// `name_taken`. 공간(`workspace`)은 모든 노드가 `folder-workspaces`를 알 때만(409 `cluster_upgrading`).
 #[utoipa::path(post, path = "/folders", tag = "folders",
     request_body = CreateFolderRequest,
     responses((status = 201, body = Resource<FolderSpec, FolderStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -190,6 +215,9 @@ pub async fn create_folder(
     Json(req): Json<CreateFolderRequest>,
 ) -> Result<(StatusCode, Json<Folder>), ApiError> {
     require_feature(&state.cluster, FOLDERS)?;
+    if req.kind == FolderKind::Workspace {
+        require_feature(&state.cluster, FOLDER_WORKSPACES)?;
+    }
     let id = Uuid::now_v7();
     let spec = FolderSpec {
         name: req.name,
@@ -214,6 +242,7 @@ pub async fn create_folder(
             parent_target(spec.parent),
         )?;
     }
+    check_parent_kind(&state, spec.parent, spec.kind)?;
     if state.cluster.list::<FolderSpec>()?.1.len() >= MAX_FOLDERS {
         return Err(ApiError::conflict(
             "too_many_folders",
@@ -223,8 +252,14 @@ pub async fn create_folder(
     let mut folder: Folder = Resource::new(id.to_string(), spec);
     folder.id = id;
     folder.revision = state.cluster.create(&folder).await?;
+    // 공간은 종류를 적는다(`folder create workspace /team-a`, 계획 83 설계 §7). 종류 폴더는 지금 형식 그대로.
+    let kind = if folder.spec.kind == FolderKind::Workspace {
+        "workspace "
+    } else {
+        ""
+    };
     audit.detail(format!(
-        "folder create {}",
+        "folder create {kind}{}",
         folder_path(&state.cluster, folder.id)
     ));
     Ok((StatusCode::CREATED, Json(folder)))
@@ -261,11 +296,19 @@ pub struct FolderPatch {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<FolderQuota>)]
     pub quota: Option<Option<FolderQuota>>,
+    /// 종류 바꾸기(계획 83, 그 폴더의 `inventory.folder`): 종류 폴더 → `workspace`(부모가 루트·공간일 때, 담긴 것·grant·
+    /// 할당량은 그대로)나 공간 → 종류 폴더(담긴 리소스와 자식 폴더를 그 종류가 다 받을 때만 — 아니면 409
+    /// `folder_not_empty`). 한쪽은 공간이어야 한다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub kind: Option<FolderKind>,
 }
 
-/// 폴더의 이름·부모·할당량을 바꾼다. 이름은 그 폴더의 `inventory.folder`, 부모는 그 폴더와 새 부모(없으면 루트)의
-/// `inventory.move`, 할당량은 부모(없으면 루트)의 `inventory.quota`(팀 관리자가 자기 상한을 올리지 못하게)가 있어야
-/// 한다. 순환은 409 `folder_cycle`, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409 `name_taken`.
+/// 폴더의 이름·부모·할당량·종류를 바꾼다. 이름·종류는 그 폴더의 `inventory.folder`, 부모는 그 폴더와 새 부모(없으면
+/// 루트)의 `inventory.move`, 할당량은 부모(없으면 루트)의 `inventory.quota`(팀 관리자가 자기 상한을 올리지 못하게)가
+/// 있어야 한다. 순환은 409 `folder_cycle`, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409 `name_taken`.
+/// 종류 바꾸기는 모든 노드가 `folder-workspaces`를 알 때만(409 `cluster_upgrading`), 새 종류가 담긴 것을 다 받지
+/// 못하면 409 `folder_not_empty`.
 #[utoipa::path(patch, path = "/folders/{id}", tag = "folders",
     params(("id" = String, Path, description = "folder id"), ("If-Match" = Option<u64>, Header)),
     request_body = FolderPatch,
@@ -291,6 +334,24 @@ pub async fn patch_folder(
         )?;
         changes.push(format!("rename {:?}", name));
         spec.name = name;
+    }
+    let mut converted = false;
+    if let Some(kind) = req.kind.filter(|k| *k != folder.spec.kind) {
+        require_feature(&state.cluster, FOLDER_WORKSPACES)?;
+        if kind != FolderKind::Workspace && folder.spec.kind != FolderKind::Workspace {
+            return Err(ApiError::bad_request(format!(
+                "a {} folder can only be converted to a workspace",
+                folder.spec.kind.as_str()
+            )));
+        }
+        require_at(
+            &state,
+            &principal,
+            Privilege::InventoryFolder,
+            AuthzTarget::Folder(folder.id),
+        )?;
+        converted = true;
+        spec.kind = kind;
     }
     if let Some(parent) = req.parent.filter(|p| *p != folder.spec.parent) {
         require_at(
@@ -330,6 +391,9 @@ pub async fn patch_folder(
     if spec == folder.spec {
         return Ok(Json(folder));
     }
+    if converted || spec.parent != folder.spec.parent {
+        check_parent_kind(&state, spec.parent, spec.kind)?;
+    }
     // 하위 트리를 할당량 있는 폴더 아래로 옮기면 그 사용량이 더해진다.
     if spec.parent != folder.spec.parent {
         crate::quota::precheck(
@@ -346,11 +410,16 @@ pub async fn patch_folder(
         .cluster
         .update_spec(folder.id, if_match(&headers)?, folder.labels.clone(), &spec)
         .await?;
-    audit.detail(format!(
-        "folder {} {}",
-        changes.join(", "),
-        folder_path(&state.cluster, folder.id)
-    ));
+    let path = folder_path(&state.cluster, folder.id);
+    // 종류 바꾸기는 `folder convert /team-a -> workspace`(계획 83 설계 §7), 다른 바꾸기가 함께면 뒤에 붙인다.
+    let mut detail = Vec::new();
+    if converted {
+        detail.push(format!("folder convert {path} -> {}", spec.kind.as_str()));
+    }
+    if !changes.is_empty() {
+        detail.push(format!("folder {} {path}", changes.join(", ")));
+    }
+    audit.detail(detail.join("; "));
     Ok(Json(lookup::<FolderSpec>(
         &state.cluster,
         &folder.id.to_string(),
@@ -416,7 +485,7 @@ pub struct MoveMembersResponse {
     pub items: Vec<MoveResult>,
 }
 
-/// 리소스 `kind`의 `key`를 폴더 `dest`로 옮긴다(그 리소스의 `inventory.move`). 같은 트리가 아니면 400.
+/// 리소스 `kind`의 `key`를 폴더 `dest`로 옮긴다(그 리소스의 `inventory.move`). 같은 트리의 폴더나 공간이 아니면 400.
 async fn move_one(
     state: &AppState,
     principal: &Principal,
@@ -427,7 +496,7 @@ async fn move_one(
         ApiError::bad_request(format!("{} cannot be put in folders", item.kind.as_str()))
     })?;
     if let Some(dest) = dest
-        && dest.spec.kind != tree
+        && !dest.spec.kind.accepts(tree)
     {
         return Err(ApiError::bad_request(format!(
             "{} cannot go in a {} folder",
@@ -530,7 +599,7 @@ async fn move_one(
 
 /// 리소스를 이 폴더로 옮긴다(일괄, 항목마다 결과). 대상 폴더의 `inventory.move`와 항목마다 그 리소스(원본 쪽)의
 /// `inventory.move`가 있어야 한다. 폴더 id 대신 `root`면 그 트리의 루트로 옮긴다(루트의 `inventory.move`). 항목의
-/// 실패(볼 수 없으면 404, 권한 403, 다른 트리 400)는 그 항목의 `error`에 담고 응답은 200이다.
+/// 실패(볼 수 없으면 404, 권한 403, 다른 트리 400 — 공간은 모든 트리를 받는다)는 그 항목의 `error`에 담고 응답은 200이다.
 #[utoipa::path(post, path = "/folders/{id}/members", tag = "folders",
     params(("id" = String, Path, description = "folder id, or root")),
     request_body = MoveMembersRequest,
