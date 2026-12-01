@@ -413,7 +413,8 @@ async fn restore_brings_back_fields_that_were_at_their_default() {
     assert_eq!(web01.spec.max_memory_mib, None);
 }
 
-/// 리뷰 2: 갈래(알림 대상 종류)가 바뀐 뒤 되돌리면 지금 갈래의 비밀이 남지 않는다 — 그 단계만 `secret_missing`으로
+/// 리뷰 2: 갈래(알림 대상 종류)가 바뀐 뒤 되돌리면 지금 갈래의 비밀이 남지 않는다 — 그 단계만 `secret_target_changed`(계획 82
+/// 리뷰 1 — 대상이 바뀌면 저장한 비밀을 채우지 않음, 전에는 `secret_missing`)로
 /// 막히고 계획(시점 되돌리기의 다른 객체도)은 선다(전에는 문서 전체가 400 `manifest_invalid`).
 #[tokio::test]
 async fn restoring_across_a_target_kind_switch_blocks_only_that_step() {
@@ -452,7 +453,7 @@ async fn restoring_across_a_target_kind_switch_blocks_only_that_step() {
     assert_eq!(status, StatusCode::OK, "{plan}");
     assert_eq!(summary(&plan), [0, 0, 0, 0, 1], "{plan}");
     assert_eq!(
-        plan["steps"][0]["problems"][0]["code"], "secret_missing",
+        plan["steps"][0]["problems"][0]["code"], "secret_target_changed",
         "{plan}"
     );
     assert_eq!(
