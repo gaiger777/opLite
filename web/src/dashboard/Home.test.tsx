@@ -57,7 +57,15 @@ function home({ nodes = [NODE_A, NODE_B], capacity = CAPACITY } = {}) {
             node: "n1",
             samples: [
               { t: 1000, cpu: 30, mem_used_mib: 4096, mem_total_mib: 8192 },
-              { t: 6000, cpu: 41, mem_used_mib: 5120, mem_total_mib: 8192, disk_read_bps: 1024 },
+              {
+                t: 6000,
+                cpu: 41,
+                mem_used_mib: 5120,
+                mem_total_mib: 8192,
+                disk_read_bps: 1024,
+                net_rx_bps: 2048,
+                net_tx_bps: 1024,
+              },
             ],
           },
         ],
@@ -99,7 +107,7 @@ it("shows a card per node with fixed allocation bars and live sparklines (polled
   // 할당 = 고정 막대·숫자(한 줄)
   expect(within(card).getByRole("meter", { name: "CPU of node-a Allocated" })).toHaveAttribute(
     "aria-valuetext",
-    "Allocated 200 %, 14 vCPU / 7 threads, ×2.0 overcommitted",
+    "Allocated 200 %, 14 / 7 vCPU, ×2.0 overcommitted",
   );
   expect(within(card).getByText("×2.0")).toBeInTheDocument();
   expect(within(card).getByRole("meter", { name: "Memory of node-a Allocated" })).toBeVisible();
@@ -112,6 +120,14 @@ it("shows a card per node with fixed allocation bars and live sparklines (polled
   expect(
     within(card).getByRole("img", { name: "Memory over the last 1 h, now 63 %" }),
   ).toBeVisible();
+  // 네트워크: 받기 + 보내기 스파크라인, 할당 대신 받기·보내기 따로
+  expect(
+    within(card).getByRole("img", { name: "Network over the last 1 h, now 3 KiB/s" }),
+  ).toBeVisible();
+  expect(card).toHaveTextContent("Received 2 KiB/s");
+  expect(card).toHaveTextContent("Sent 1 KiB/s");
+  // 노드 용량도 vCPU로 — ⓘ가 논리 CPU(스레드) = 1:1 vCPU 용량을 말한다
+  expect(screen.getAllByRole("button", { name: /vCPU capacity/ }).length).toBeGreaterThanOrEqual(2);
   expect(within(card).getByText("Leader")).toBeInTheDocument();
   expect(within(card).getByText("1 VM")).toBeInTheDocument();
   // 같은 범례가 색만이 아니라 글로도 할당·사용을 나눈다.
@@ -138,11 +154,21 @@ it("uses the table from 13 nodes and remembers the chosen view", async () => {
     id: `m${i}`,
     node: `node-${String(i).padStart(2, "0")}`,
   }));
+  // node-05는 꺼짐 — 접힌 목록(12개)에서 살필 노드가 앞에 와 가려지지 않는다
+  many[5] = { ...many[5]!, online: false };
   home({ capacity: { ...CAPACITY, nodes: many } });
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   const table = await screen.findByRole("table", { name: "Allocation and use by node" });
-  expect(within(table).getByRole("columnheader", { name: "Used · live" })).toBeInTheDocument();
+  expect(within(table).getByRole("columnheader", { name: "Network" })).toBeInTheDocument();
+  const bodyRows = () => within(table).getAllByRole("row").slice(1);
+  expect(bodyRows()).toHaveLength(12);
+  expect(bodyRows()[0]).toHaveTextContent("node-05");
+  await user.click(screen.getByRole("button", { name: "Show all 13 nodes" }));
+  expect(bodyRows()).toHaveLength(13);
+  expect(bodyRows()[0]).toHaveTextContent("node-00");
+  await user.click(screen.getByRole("button", { name: "Show fewer" }));
+  expect(bodyRows()).toHaveLength(12);
   const view = screen.getByRole("radiogroup", { name: "Node view" });
   expect(within(view).getByRole("radio", { name: "Table" })).toBeChecked();
   await user.click(within(view).getByRole("radio", { name: "Cards" }));
@@ -163,8 +189,8 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
   expect(heads).toEqual([
     "Allocated · fixed",
     "Used · live",
+    // 상태는 이름 앞 점(돌지 않으면 첫 사용 칸에 칩) — 네 사용 열을 넣을 폭
     "Name",
-    "State",
     // 묶음 머리와 잇게 열 이름 앞에 화면 읽기용 묶음 이름(리뷰 2 작음 10)
     "Allocated · fixed vCPU",
     "Allocated · fixed Memory",
@@ -172,17 +198,19 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
     "Used · live CPU",
     "Used · live Memory",
     "Used · live Disk I/O",
+    "Used · live Network",
   ]);
   const db = await within(table).findByRole("row", { name: /db/ });
-  expect(db).toHaveTextContent("dbnode-aRunning48 GiB20 GiB");
+  expect(db).toHaveTextContent("dbRunning · node-a48 GiB20 GiB");
   expect(
     within(db).getByRole("img", { name: "CPU of db over the last 1 h, now 92 %" }),
   ).toBeVisible();
   expect(within(db).getByRole("img", { name: /^Memory of db .* now 6 GiB$/ })).toBeVisible();
   expect(within(db).getByRole("img", { name: /^Disk I\/O of db .* now 3 KiB\/s$/ })).toBeVisible();
-  // 꺼진 VM은 할당만, 사용은 —
+  // 꺼진 VM은 할당과 상태 칩만
   const old = within(table).getByRole("row", { name: /old/ });
   expect(within(old).queryByRole("img")).toBeNull();
+  expect(old).toHaveTextContent("Stopped");
   expect(asked.vms[0]).toBe("?sort=cpu&limit=8");
   expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute(
     "href",
@@ -195,6 +223,10 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
     "/vms?sort=-use_mem",
   );
   expect(screen.getByText("Most memory · top 8")).toBeInTheDocument();
+  // 네트워크 정렬 — VM 목록에는 네트워크 사용 열이 없어 "모두 보기"는 그냥 목록
+  await user.click(screen.getByRole("radio", { name: "Network" }));
+  await waitFor(() => expect(asked.vms).toContain("?sort=network&limit=8"));
+  expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/vms");
   await expectNoAxeViolations(container);
 });
 
@@ -220,7 +252,8 @@ it("keeps the allocation columns while the connected node does not know the VM u
   ).toBeInTheDocument();
   const table = await within(card).findByRole("table", { name: "VM usage" });
   const db = within(table).getByRole("row", { name: /db/ });
-  expect(db).toHaveTextContent("dbnode-aRunning22 GiB");
+  // 상태는 이름 앞 점(글은 화면 읽기)과 노드 줄
+  expect(db).toHaveTextContent("dbRunning · node-a22 GiB");
   expect(db).toHaveTextContent("Node needs upgrade");
   expect(asked.vms).toEqual([]);
 });
@@ -285,17 +318,42 @@ it("shows what is left of the setup on the dashboard and reopens the guide from 
   );
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
-  // 풀은 있고(카드 자료) 네트워크·백업·알림이 남았다
-  const nudge = await screen.findByText(/setup steps left\./);
-  expect(nudge.closest("[data-setup-nudge]")).toHaveTextContent("of 4 setup steps left.");
-  expect(screen.getByRole("link", { name: "Continue →" })).toHaveAttribute(
+  // 네 단계가 모두 남았다 — 앞 단계(풀)를 이름·까닭으로, 나머지는 "3개 더"
+  const nudge = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>("[data-setup-nudge]");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(nudge).toHaveAttribute("data-step", "pool");
+  expect(nudge).toHaveTextContent(
+    "There is no storage pool for VM disks — VMs need a pool before you can create them.",
+  );
+  expect(within(nudge).getByRole("link", { name: "Add a storage pool →" })).toHaveAttribute(
+    "href",
+    "/storage-pools?create=1&setup=pool",
+  );
+  expect(within(nudge).getByRole("link", { name: "3 more setup steps" })).toHaveAttribute(
     "href",
     "/settings#setup-guide",
   );
+  await expectNoAxeViolations(nudge);
   await user.click(screen.getByRole("button", { name: "Dashboard menu" }));
   expect(
     await screen.findByRole("menuitem", { name: "Show the setup guide again" }),
   ).toHaveAttribute("href", "/settings?guide=1");
+});
+
+it("hides the setup line with Later, like hiding the guide in the settings", async () => {
+  home();
+  server.use(
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+  );
+  const user = userEvent.setup();
+  renderPage(<DashboardPage />);
+  await waitFor(() => expect(document.querySelector("[data-setup-nudge]")).not.toBeNull());
+  await user.click(screen.getByRole("button", { name: "Later" }));
+  expect(document.querySelector("[data-setup-nudge]")).toBeNull();
+  expect(localStorage.getItem(`opl.${ADMIN.user}.settings.setupGuide`)).toBe("hidden");
 });
 
 it("does not nag on the dashboard once the guide is hidden", async () => {
@@ -320,5 +378,6 @@ it("shows one setup area on a new cluster: the first steps with the rest of the 
   });
   // 남은 처음 설정은 첫 걸음 카드 안의 한 줄 — 따로 한 벌 더 뜨지 않는다
   await waitFor(() => expect(document.querySelectorAll("[data-setup-nudge]")).toHaveLength(1));
-  expect(first.querySelector("[data-setup-nudge]")).toHaveTextContent(/^Other setup/);
+  // 카드가 이미 말하는 풀은 빼고 다음 단계(네트워크)
+  expect(first.querySelector("[data-setup-nudge]")).toHaveTextContent(/^There is no network/);
 });

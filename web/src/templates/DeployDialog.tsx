@@ -238,7 +238,7 @@ export function DeployDialog({
       onClose={onClose}
       onSubmit={submit}
     >
-      <div className="-mx-1 flex max-h-[65svh] flex-col gap-4 overflow-y-auto px-1">
+      <div className="flex flex-col gap-4">
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="sm:col-span-3">
             <Field

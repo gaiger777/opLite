@@ -18,7 +18,7 @@ export function WidgetCard({
   const made = useId();
   const id = titleId ?? made;
   return (
-    <Card role="region" aria-labelledby={id} className="min-w-0">
+    <Card role="region" aria-labelledby={id} className="h-full min-w-0">
       <CardHeader>
         <CardTitle id={id}>
           <h2>{title}</h2>

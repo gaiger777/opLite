@@ -37,7 +37,7 @@ export function MapCard() {
       <div
         role="img"
         aria-label={t("home.mapThumb", { nodes: all.length, vms: vms.data?.length ?? 0 })}
-        className="flex h-40 items-center justify-center overflow-hidden rounded-md bg-muted/50"
+        className="flex h-32 items-center justify-center overflow-hidden rounded-md bg-muted/50"
       >
         <div
           className="grid gap-2 [transform:rotateX(55deg)_rotateZ(-45deg)]"

@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw";
 
-import { sparkPath } from "@/dashboard/Sparkline";
+import { bucketize, sparkPath } from "@/dashboard/Sparkline";
 import {
   fetchNodeLive,
   fetchVmUsage,
@@ -8,6 +8,7 @@ import {
   lastValue,
   mergeSamples,
   nodeTrend,
+  rateText,
   RERANK_MS,
   type VmUsage,
 } from "@/dashboard/usage";
@@ -26,12 +27,29 @@ it("appends only newer points and keeps the last hour", () => {
   expect(lastValue([null])).toBeNull();
 });
 
-it("turns node samples and history into percent memory and summed disk I/O", () => {
+it("turns node samples and history into percent memory, summed disk I/O and network", () => {
   const trend = nodeTrend([
-    { t: 1, cpu: 10, mem_used_mib: 512, mem_total_mib: 1024, disk_read_bps: 1, disk_write_bps: 2 },
+    {
+      t: 1,
+      cpu: 10,
+      mem_used_mib: 512,
+      mem_total_mib: 1024,
+      disk_read_bps: 1,
+      disk_write_bps: 2,
+      net_rx_bps: 4,
+      net_tx_bps: 1,
+    },
     { t: 2, cpu: null },
   ]);
-  expect(trend).toEqual({ t: [1, 2], cpu: [10, null], mem: [50, null], io: [3, null] });
+  expect(trend).toEqual({
+    t: [1, 2],
+    cpu: [10, null],
+    mem: [50, null],
+    io: [3, null],
+    net: [5, null],
+    rx: [4, null],
+    tx: [1, null],
+  });
   const history = historyTrend(
     {
       start: 1000,
@@ -42,11 +60,21 @@ it("turns node samples and history into percent memory and summed disk I/O", () 
         mem_total: { avg: [4, 4] },
         disk_read: { avg: [1, null] },
         disk_write: { avg: [null, null] },
+        net_rx: { avg: [null, 7] },
+        net_tx: { avg: [null, 3] },
       },
     } as never,
     "node",
   );
-  expect(history).toEqual({ t: [1000, 61_000], cpu: [5, 6], mem: [25, 50], io: [1, null] });
+  expect(history).toEqual({
+    t: [1000, 61_000],
+    cpu: [5, 6],
+    mem: [25, 50],
+    io: [1, null],
+    net: [null, 10],
+    rx: [null, 7],
+    tx: [null, 3],
+  });
 });
 
 it("asks the node metrics again with since and joins the new points", async () => {
@@ -145,6 +173,30 @@ it("breaks the sparkline at unknown points", () => {
   expect(line).toBe("M0,10L33.33,5M100,0L100.01,0");
   expect(area.match(/Z/g)).toHaveLength(2);
   expect(sparkPath([], 1, 10)).toEqual({ line: "", area: "" });
+});
+
+it("keeps the rate text short for the narrow value cells", () => {
+  expect(rateText(0)).toBe("0 B/s");
+  expect(rateText(5.3 * 1024 * 1024)).toBe("5.3 MiB/s");
+  expect(rateText(44.4 * 1024 * 1024)).toBe("44 MiB/s");
+  // 1000 넘으면 다음 단위(9자 안)
+  expect(rateText(1022 * 1024)).toBe("1 MiB/s");
+  expect(rateText(999.7)).toBe("1 KiB/s");
+});
+
+it("averages dense points into buckets so a long range does not draw a saw", () => {
+  expect(bucketize([1, 2, 3], [1, 2, 3], 4)).toEqual({ values: [1, 2, 3], times: [1, 2, 3] });
+  // 6점 → 3묶음: 평균, 모르는 점은 빼고, 모두 모르면 null, 시각은 묶음의 마지막
+  expect(bucketize([0, 10, null, 4, null, null], [1, 2, 3, 4, 5, 6], 3)).toEqual({
+    values: [5, 4, null],
+    times: [2, 4, 6],
+  });
+  expect(
+    bucketize(
+      Array.from({ length: 720 }, (_, i) => i),
+      undefined,
+    ).values,
+  ).toHaveLength(60);
 });
 
 it("asks the dashboard VMs since the last point of the VMs that were read", async () => {
