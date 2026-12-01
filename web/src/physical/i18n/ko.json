@@ -25,7 +25,7 @@
       "offline": "오프라인",
       "noNodes": "노드가 없습니다.",
       "shared": "공유 풀:",
-      "sharedPool": "{{pool}} 사용 {{used}} / {{total}}, 프로비전 {{provisioned}} (노드 {{ready}}/{{nodes}})"
+      "sharedPool": "{{pool}} 사용 {{used}} / {{total}}, 디스크 할당 {{provisioned}} (노드 {{ready}}/{{nodes}})"
     },
     "problem": {
       "offline": "오프라인",

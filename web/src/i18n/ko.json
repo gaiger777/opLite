@@ -6195,7 +6195,7 @@
   "meter": {
     "allocated": "할당",
     "used": "사용",
-    "provisioned": "프로비전",
+    "provisioned": "할당",
     "bound": "묶임",
     "dedicated": "전용",
     "over": "×{{times}} 오버커밋",

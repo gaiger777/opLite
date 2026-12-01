@@ -189,11 +189,11 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
       .getByRole("meter", { name: "Memory of node-a Allocated" })
       .querySelector("[data-part=over]"),
   ).toBeNull();
-  // 프로비전이 전체를 넘으면 위험(색·글)
-  const provisioned = within(a).getByRole("meter", { name: "Storage of node-a Provisioned" });
+  // 디스크 할당이 전체를 넘으면 위험(색·글)
+  const provisioned = within(a).getByRole("meter", { name: "Storage of node-a Allocated" });
   expect(provisioned).toHaveAttribute(
     "aria-valuetext",
-    "Provisioned 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
+    "Allocated 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
   );
   expect(provisioned).toHaveAttribute("data-level", "danger");
   // 공유 vCPU ×2는 문제가 아니다(×4 넘음부터) — 이름 칸 아래 문제 칩에 오버커밋이 없다.
@@ -204,7 +204,7 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   expect(within(table).getByRole("row", { name: /node-b/ })).toHaveTextContent("1 pool not ready");
   expect(
     screen.getByText(
-      /^Shared pools: ceph used 100 GiB \/ 1000 GiB, provisioned 300 GiB \(2\/3 nodes\)/,
+      /^Shared pools: ceph used 100 GiB \/ 1000 GiB, disk allocated 300 GiB \(2\/3 nodes\)/,
     ),
   ).toBeInTheDocument();
   await expectNoAxeViolations(container);
@@ -237,8 +237,8 @@ it("opens cluster info in a popup with allocation, use charts and storage (home 
   expect(within(panel).getByRole("region", { name: "CPU use" })).toBeInTheDocument();
   expect(within(panel).getByRole("region", { name: "Memory use" })).toBeInTheDocument();
   expect(within(panel).getByRole("radiogroup", { name: "Time range" })).toBeInTheDocument();
-  // 스토리지도 프로비전·사용 두 줄. 막대 옆에 이름이 있어 범례가 따로 없다.
-  expect(within(panel).getByRole("meter", { name: "Storage Provisioned" })).toBeInTheDocument();
+  // 스토리지도 할당·사용 두 줄. 막대 옆에 이름이 있어 범례가 따로 없다.
+  expect(within(panel).getByRole("meter", { name: "Storage Allocated" })).toBeInTheDocument();
   expect(within(panel).getByRole("meter", { name: "Storage Used" })).toBeInTheDocument();
   expect(within(panel).queryByRole("list", { name: "How to read the bars" })).toBeNull();
   expect(await within(panel).findByRole("button", { name: "bond0 on node-a" })).toBeInTheDocument();
@@ -457,9 +457,9 @@ it("opens a node in four sections with the thread grid and the network chain", a
 
   // 스토리지: 씬 비율, 공유 풀
   const storage = within(panel).getByRole("group", { name: "Storage" });
-  expect(within(storage).getByRole("meter", { name: "Pool fast Provisioned" })).toHaveAttribute(
+  expect(within(storage).getByRole("meter", { name: "Pool fast Allocated" })).toHaveAttribute(
     "aria-valuetext",
-    "Provisioned 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
+    "Allocated 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
   );
   expect(within(storage).getByText(/thin ×1\.50$/)).toBeInTheDocument();
   expect(within(storage).getByText("2/3 nodes")).toBeInTheDocument();

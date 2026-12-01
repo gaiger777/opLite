@@ -111,8 +111,8 @@ it("shows a card per node with fixed allocation bars and live sparklines (polled
   );
   expect(within(card).getByText("×2.0")).toBeInTheDocument();
   expect(within(card).getByRole("meter", { name: "Memory of node-a Allocated" })).toBeVisible();
-  // 디스크는 프로비전(볼륨 크기 합 / 로컬 풀 용량) — "할당"이 아니다(리뷰 1 작음 8)
-  expect(within(card).getByRole("meter", { name: "Storage of node-a Provisioned" })).toBeVisible();
+  // 디스크 할당 = 만든 볼륨 크기 합 / 로컬 풀 용량(사용자 요청으로 "프로비전" 대신 "할당")
+  expect(within(card).getByRole("meter", { name: "Storage of node-a Allocated" })).toBeVisible();
   // 사용 = 실시간 스파크라인과 현재 값
   expect(
     await within(card).findByRole("img", { name: "CPU over the last 1 h, now 41 %" }),

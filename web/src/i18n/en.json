@@ -6195,7 +6195,7 @@
   "meter": {
     "allocated": "Allocated",
     "used": "Used",
-    "provisioned": "Provisioned",
+    "provisioned": "Allocated",
     "bound": "Bound",
     "dedicated": "Dedicated",
     "over": "×{{times}} overcommitted",
