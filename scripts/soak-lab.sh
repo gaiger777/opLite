@@ -29,7 +29,7 @@
 #   SOAK_REPORT  CSV 경로(기본 ./soak-lab.csv)
 #   ORBIVISORCTL orbivisorctl 경로(기본 orbivisorctl)
 #   SOAK_MAX_FAILURES  실패한 바퀴·읽기의 비율 상한(%, 기본 1)
-#   SOAK_TOKEN_SCOPE   토큰 권한 범위(기본 system.read,vm.create,vm.delete,vm.power@root)
+#   SOAK_TOKEN_SCOPE   토큰 권한 범위(기본 system.read,cluster.read,vm.create,vm.delete,vm.power@root)
 # 문턱(설계 §2): 데우기 뒤 RSS 1 MiB/시간, FD 1개/시간 — 넘으면 끝 상태 1. 실패 비율이 상한을 넘거나 마지막 한 시간(짧은 실행은
 # 끝 1/4)에 성공한 바퀴가 없어도 1. RSS 문턱 1 MiB/시간은 Raft 파일·저장소 캐시가 차는 동안(처음 몇 시간)에도 넘을 수 있다 —
 # 실패면 CSV의 raft_bytes와 함께 해석한다.
@@ -53,7 +53,7 @@ base_config=${ORBIVISOR_CONFIG:-$HOME/.config/orbivisor/orbivisorctl.json}
 if [ -z "${ORBIVISOR_CONFIG:-}" ] && [ ! -e "$base_config" ] && [ -e "$HOME/.config/opl/oplctl.json" ]; then
   base_config=$HOME/.config/opl/oplctl.json
 fi
-scope=${SOAK_TOKEN_SCOPE:-system.read,vm.create,vm.delete,vm.power@root}
+scope=${SOAK_TOKEN_SCOPE:-system.read,cluster.read,vm.create,vm.delete,vm.power@root}
 for old in $("$ctl" token list 2>/dev/null | awk 'index($1, "soak-lab-") == 1 { print $1 }'); do
   "$ctl" token delete "$old" >/dev/null 2>&1 && echo "soak-lab: removed the leftover token $old" >&2 || true
 done

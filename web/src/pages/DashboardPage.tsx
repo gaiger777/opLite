@@ -40,7 +40,7 @@ import { HOME_RANGES, type HomeRange } from "@/dashboard/usage";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { isUpgrading, useCapacity } from "@/physical/api";
-import { GUIDE_KEY, useSetupSteps } from "@/settings/SetupGuide";
+import { GUIDE_KEY, SETUP_ICONS, useSetupSteps } from "@/settings/SetupGuide";
 import { SubscriptionBanner } from "@/settings/SubscriptionBanner";
 import { newestFirst, TaskTable } from "@/tasks/TasksPage";
 
@@ -74,7 +74,10 @@ export function recentTasks(tasks: readonly Task[], count: number): Task[] {
     .map((x) => x.task);
 }
 
-/** 최근 Task 5개(작업 표와 같은 칩·깊은 링크, 짧은 목록) */
+/** 홈 오른쪽 기둥의 최근 작업 수(기둥이 왼쪽 열보다 길게 늘어지지 않게) */
+const RECENT_TASKS = 4;
+
+/** 최근 Task 몇 개(작업 표와 같은 칩·깊은 링크, 짧은 목록) */
 function RecentTasksWidget() {
   const { t } = useTranslation();
   const tasks = useList("task");
@@ -89,43 +92,73 @@ function RecentTasksWidget() {
         </Link>
       }
     >
-      <TaskTable tasks={recentTasks(tasks.data ?? [], 5)} labelledBy={id} compact />
+      <TaskTable tasks={recentTasks(tasks.data ?? [], RECENT_TASKS)} labelledBy={id} compact />
     </WidgetCard>
   );
 }
 
 /**
- * 처음 설정이 남았으면 홈 맨 위 한 줄(리뷰 1 중요 3 — 처음 로그인한 운영자는 홈에 떨어진다). 설정 화면에서 도우미를 숨겼으면
- * 보이지 않는다.
+ * 처음 설정이 남았으면 홈 맨 위 한 줄(리뷰 1 중요 3 — 처음 로그인한 운영자는 홈에 떨어진다). "n단계 남음" 대신 남은 것 하나를
+ * 이름과 까닭으로 말하고(사용자 피드백 — 무엇이 왜 남았는지 몰랐다) 그 만들기로 바로 간다. 여럿 남으면 가장 앞 단계(풀 → 네트워크 →
+ * 백업 → 알림) + "남은 설정 n개 더"(설정 화면 도우미). 끝난 단계·이 사용자가 할 수 없는 단계는 세지 않는다. "나중에"는 설정
+ * 화면의 "숨기기"와 같은 값이라 설정 화면·⋯ 메뉴 "처음 설정 다시 보기"로 다시 켠다. 이미 VM이 도는 클러스터에서는 눈에 덜 띄는
+ * 옅은 한 줄이다(새 클러스터는 첫 걸음 카드 아래 `inline`).
  */
 function SetupNudge({ inline = false }: { inline?: boolean }) {
   const { t } = useTranslation();
   const { user } = usePrincipal();
   const write = usePermissions().can("write", "settings");
   const steps = useSetupSteps();
-  if (!write || !steps || readUserPref(user, GUIDE_KEY) === "hidden") return null;
-  // 이 사용자가 할 수 없는 단계는 세지 않는다(늘 "남음"으로 남지 않게 — 리뷰 2 작음 9)
-  const mine = steps.filter((s) => s.allowed);
-  const left = mine.filter((s) => !s.done).length;
-  if (left === 0) return null;
+  const [hidden, setHidden] = useState(() => readUserPref(user, GUIDE_KEY) === "hidden");
+  if (!write || !steps || hidden) return null;
+  // 첫 걸음 카드(새 클러스터) 안이면 카드가 이미 말하는 풀은 빼고
+  const left = steps.filter((s) => s.allowed && !s.done && !(inline && s.id === "pool"));
+  const top = left[0];
+  if (!top) return null;
+  const Icon = SETUP_ICONS[top.id];
   return (
-    <p
+    <div
       data-setup-nudge
+      data-step={top.id}
       className={cn(
-        "flex flex-wrap items-center gap-x-3 gap-y-1 text-sm",
-        inline ? "border-t pt-3" : "rounded-lg border bg-card px-4 py-2.5",
+        "flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm",
+        inline ? "border-t pt-3" : "rounded-lg border border-dashed px-3 py-2",
       )}
     >
-      <span className="min-w-0 flex-1">
-        {t(inline ? "home.setupNudgeMore" : "home.setupNudge", { left, total: mine.length })}
+      <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <p className="min-w-0 flex-1 text-muted-foreground">
+        <span className="font-medium text-foreground">{t(`home.setupNeed.${top.id}.what`)}</span>
+        {" — "}
+        {t(`home.setupNeed.${top.id}.why`)}
+        {left.length > 1 && (
+          <>
+            {" "}
+            <Link to="/settings#setup-guide" className="underline underline-offset-4">
+              {t("home.setupMore", { count: left.length - 1 })}
+            </Link>
+          </>
+        )}
+      </p>
+      <span className="flex items-center gap-1">
+        <Link
+          to={top.to}
+          className="rounded px-1 font-medium whitespace-nowrap text-brand-fg underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {t(`home.setupNeed.${top.id}.action`)} →
+        </Link>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground"
+          onClick={() => {
+            writeUserPref(user, GUIDE_KEY, "hidden");
+            setHidden(true);
+          }}
+        >
+          {t("home.setupLater")}
+        </Button>
       </span>
-      <Link
-        to="/settings#setup-guide"
-        className="font-medium text-brand-fg underline-offset-4 hover:underline"
-      >
-        {t("home.setupContinue")} →
-      </Link>
-    </p>
+    </div>
   );
 }
 
@@ -277,10 +310,17 @@ function Dashboard() {
           </div>
         );
       }
+      // 넓은 화면(1400px~): 왼쪽 + 고정 폭 오른쪽 기둥(위끝을 맞추고 각자 제 높이 — `items-start`). 그보다 좁으면 왼쪽 열
+      // 아래에 기둥 위젯을 두 열 격자로(한 줄 전체로 늘어진 좁은 카드가 되지 않게).
       return (
-        <div key={key} className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div
+          key={key}
+          className="grid grid-cols-1 items-start gap-5 min-[1400px]:grid-cols-[minmax(0,1fr)_17rem] 2xl:grid-cols-[minmax(0,1fr)_20rem]"
+        >
           {column(row.main)}
-          {column(row.side)}
+          <div className="grid min-w-0 grid-cols-1 gap-5 md:max-[1399px]:grid-cols-2 min-[1400px]:flex min-[1400px]:flex-col">
+            {row.side.map(box)}
+          </div>
         </div>
       );
     });

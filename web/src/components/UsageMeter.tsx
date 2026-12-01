@@ -114,7 +114,12 @@ function Tag({ row, level, short }: { row: MeterRow; level: MeterLevel; short?: 
   const text = over ?? (level === "ok" ? undefined : t(`meter.${level}`));
   if (!text) return null;
   return (
-    <span className={cn("inline-flex items-center gap-0.5 text-xs font-medium", TAG[level])}>
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-0.5 text-xs font-medium whitespace-nowrap",
+        TAG[level],
+      )}
+    >
       {level !== "ok" && <TriangleAlert aria-hidden className="size-3" />}
       {text}
     </span>

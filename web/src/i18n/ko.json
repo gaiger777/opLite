@@ -6267,8 +6267,11 @@
     "memory": "메모리",
     "disk": "디스크",
     "diskIo": "디스크 I/O",
+    "network": "네트워크",
+    "netRx": "받기",
+    "netTx": "보내기",
+    "netNow": "받기 {{rx}} · 보내기 {{tx}}",
     "used": "사용",
-    "cpuAlloc": "{{vcpus}} vCPU / {{threads}} 스레드",
     "alertBreakdown": "위험 {{critical}} · 경고 {{warning}}",
     "failedTasks_one": "실패 작업 {{count}}",
     "failedTasks_other": "실패 작업 {{count}}",
@@ -6296,12 +6299,14 @@
     "sort": {
       "cpu": "CPU",
       "memory": "메모리",
-      "disk_io": "디스크 I/O"
+      "disk_io": "디스크 I/O",
+      "network": "네트워크"
     },
     "sortBy": {
       "cpu": "CPU 높은 순",
       "memory": "메모리 많은 순",
-      "disk_io": "디스크 I/O 많은 순"
+      "disk_io": "디스크 I/O 많은 순",
+      "network": "네트워크 많은 순"
     },
     "vmUsageSub": "{{sort}} · 상위 {{count}}",
     "viewAll": "모두 보기",
@@ -6313,11 +6318,38 @@
     "mapThumb": "인프라 맵 축소판: 노드 {{nodes}}, VM {{vms}}",
     "mapThumbHint": "노드·랙·네트워크를 2.5D로 봅니다. 블록이 두꺼울수록 VM이 많습니다.",
     "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
+    "showAllNodes_one": "노드 {{count}}개 모두 보기",
+    "showAllNodes_other": "노드 {{count}}개 모두 보기",
+    "showFewerNodes": "접기",
+    "vcpuHelp": "vCPU 용량",
+    "vcpuHelpLine": "노드의 논리 CPU(스레드) 수 = 1:1 기준 vCPU 용량",
     "nodeDetails": "{{node}} 자원 자세히",
-    "setupNudge": "처음 설정 {{total}}단계 중 {{left}}단계가 남았습니다.",
-    "setupContinue": "계속",
+    "setupNeed": {
+      "pool": {
+        "what": "VM 디스크를 둘 스토리지 풀이 없습니다",
+        "why": "VM을 만들려면 먼저 풀이 있어야 합니다.",
+        "action": "스토리지 풀 추가"
+      },
+      "network": {
+        "what": "VM이 쓸 네트워크가 없습니다",
+        "why": "VM이 다른 컴퓨터와 통신하려면 네트워크에 연결해야 합니다.",
+        "action": "네트워크 추가"
+      },
+      "backup": {
+        "what": "백업 일정이 없습니다",
+        "why": "디스크가 망가지거나 VM을 잘못 지워도 되살리려면 정해진 때 백업해 두세요.",
+        "action": "백업 일정 만들기"
+      },
+      "notify": {
+        "what": "알림 받을 곳이 없습니다",
+        "why": "경보가 울릴 때 메일·웹훅으로도 받으려면 추가하세요.",
+        "action": "알림 받을 곳 추가"
+      }
+    },
+    "setupMore_one": "남은 설정 {{count}}개 더",
+    "setupMore_other": "남은 설정 {{count}}개 더",
+    "setupLater": "나중에",
     "more": "대시보드 메뉴",
-    "setupAgain": "처음 설정 다시 보기",
-    "setupNudgeMore": "그 밖의 처음 설정(네트워크·백업·알림 등) {{total}}단계 중 {{left}}단계가 남았습니다."
+    "setupAgain": "처음 설정 다시 보기"
   }
 }
