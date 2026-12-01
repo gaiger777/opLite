@@ -153,6 +153,8 @@ async function clusterMap(page: Page, vm: string) {
   await expect(sheet.getByRole("heading", { name: vm, exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
+  // VM 서랍을 닫는 Esc가 큰 맵 서랍까지 닫지 않는다
+  await expect(drawer).toBeVisible();
 
   // 목록 보기에 같은 노드·VM. 서랍 뒤 노드별 현황의 "맵" 보기에도 같은 도구가 있으므로 서랍 안만 본다.
   await drawer.getByRole("radio", { name: "List" }).click();

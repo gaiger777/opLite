@@ -493,6 +493,13 @@ jobs:
           ORBIVISOR_TEST_PROMTOOL: promtool
           # 계획 64: NUMA 탐침 시험이 2M hugepages를 실행 중 예약했다가 되돌린다(`/sys` 쓰기).
           ORBIVISOR_TEST_NUMA_SYS: "1"
+      # 브라우저 E2E가 실패하면 Playwright 화면·추적(trace)을 남긴다(로그만으로는 어느 겹이 열려 있었는지 모른다).
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: web-e2e-results
+          path: web/test-results
+          if-no-files-found: ignore
 
   # 파일 단위 복원(계획 69 설계 §14): 도우미 이미지 빌드(x86_64를 두 번 — 바이트가 같아야 한다, aarch64는 빌드만 — 부팅은
   # svc01)와 시험 게스트(--test-guest, Debian qemu-guest-agent), 고정물 디스크 전체(btrfs·ntfs 포함, LVM은 root, XFS 더러운
