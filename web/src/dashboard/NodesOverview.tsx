@@ -773,7 +773,7 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
       <WidgetCard
         title={t("physical.map.title")}
         action={
-          <Link to="/cluster/map" className="text-sm underline-offset-4 hover:underline">
+          <Link to="/?map=1" className="text-sm underline-offset-4 hover:underline">
             {t("physical.map.full")}
           </Link>
         }

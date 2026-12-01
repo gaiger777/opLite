@@ -331,7 +331,6 @@ it("customizes the home in a drawer: switches, order, presets and reset, saved p
     "clusterCharts",
     "alerts",
     "tasks",
-    "map",
     "favorites",
   ]);
   expect(within(drawer).getByRole("radio", { name: "Operator" })).toBeChecked();

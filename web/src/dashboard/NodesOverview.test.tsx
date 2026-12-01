@@ -153,19 +153,10 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   dashboard();
   const { container } = renderPage(<DashboardPage />);
   const table = await screen.findByRole("table", { name: "Allocation and use by node" });
-  // 요약 → 노드별 현황(표) → VM별 사용량 → 경보 → 최근 작업 → 맵 축소판(기본 "운영자" 프리셋 순서)
+  // 요약 → 노드별 현황(표) → VM별 사용량 → 경보 → 최근 작업(기본 "운영자" 프리셋 순서 — 맵은 노드별 현황의 보기)
   expect(
     [...container.querySelectorAll("[data-widget]")].map((el) => el.getAttribute("data-widget")),
-  ).toEqual([
-    "summary",
-    "nodes",
-    "vmUsage",
-    "clusterCharts",
-    "alerts",
-    "tasks",
-    "map",
-    "favorites",
-  ]);
+  ).toEqual(["summary", "nodes", "vmUsage", "clusterCharts", "alerts", "tasks", "favorites"]);
   const names = regionNames();
   expect(names.indexOf("Cluster health")).toBeLessThan(names.indexOf("Nodes overview"));
   // 지난 홈의 용량·노드 부하 위젯은 표가 대신한다.
@@ -256,6 +247,28 @@ it("opens cluster info in a popup with allocation, use charts and storage (home 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await waitFor(() => expect(button).toHaveFocus());
+});
+
+it("opens the big map in a wide drawer from the map view, kept in the address (?map=1)", async () => {
+  dashboard();
+  showView("map");
+  const user = userEvent.setup();
+  const { router } = renderPage(<DashboardPage />, { path: "/" });
+  // 맵은 노드별 현황의 보기 하나 — 오른쪽 기둥의 맵 축소판은 없다
+  expect(document.querySelector("[data-widget=map]")).toBeNull();
+  const open = await screen.findByRole("link", { name: "Open the map" });
+  expect(open).toHaveAttribute("href", "/?map=1");
+  await user.click(open);
+  const drawer = await screen.findByRole(
+    "dialog",
+    { name: "Infrastructure map" },
+    { timeout: 3000 },
+  );
+  expect(router.state.location.search).toBe("?map=1");
+  expect(await within(drawer).findByRole("group", { name: "Infrastructure map" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(router.state.location.search).toBe("");
 });
 
 it("closes the popup and clears the pick together", async () => {

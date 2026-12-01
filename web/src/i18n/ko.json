@@ -281,7 +281,6 @@
     },
     "item": {
       "dashboard": "대시보드",
-      "map": "인프라 맵",
       "alerts": "경보",
       "vms": "모든 VM",
       "createVm": "VM 만들기",
@@ -6227,7 +6226,6 @@
       "vmUsage": "VM별 사용량",
       "alerts": "경보",
       "tasks": "최근 작업",
-      "map": "인프라 맵",
       "pools": "스토리지 풀 사용",
       "clusterCharts": "클러스터 부하 차트",
       "favorites": "즐겨찾기"
@@ -6238,7 +6236,6 @@
       "vmUsage": "상위 8 VM의 할당과 사용, 정렬 전환",
       "alerts": "울리는 경보, 위험 먼저",
       "tasks": "최근 작업 5개",
-      "map": "2.5D 축소판과 열기",
       "pools": "풀마다 사용·프로비저닝",
       "clusterCharts": "CPU·메모리·디스크·네트워크 추세",
       "favorites": "고정한 VM·노드"
@@ -6315,9 +6312,6 @@
     "groupAlloc": "할당 · 고정",
     "groupUse": "사용 · 실시간",
     "state": "상태",
-    "open": "열기",
-    "mapThumb": "인프라 맵 축소판: 노드 {{nodes}}, VM {{vms}}",
-    "mapThumbHint": "노드·랙·네트워크를 2.5D로 봅니다. 블록이 두꺼울수록 VM이 많습니다.",
     "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
     "showAllNodes_one": "노드 {{count}}개 모두 보기",
     "showAllNodes_other": "노드 {{count}}개 모두 보기",

@@ -636,8 +636,8 @@ function usePaletteItems(
           .split(",")
           .map((w) => w.trim())
           .filter(Boolean),
-        to: "/cluster/map",
-        run: go("/cluster/map"),
+        to: "/?map=1",
+        run: go("/?map=1"),
       });
     }
     // 처음 설정 도우미를 숨겼어도 다시 연다(계획 80-8 — 설정 화면 `?guide=1`).

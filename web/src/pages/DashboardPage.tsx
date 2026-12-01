@@ -44,7 +44,7 @@ import { GUIDE_KEY, SETUP_ICONS, useSetupSteps } from "@/settings/SetupGuide";
 import { SubscriptionBanner } from "@/settings/SubscriptionBanner";
 import { newestFirst, TaskTable } from "@/tasks/TasksPage";
 
-// 노드별 현황·VM별 사용량·맵 축소판·화면 구성 서랍은 늦게 읽는 조각이다(첫 화면 묶음 예산). 운영자 대시보드 문구도 함께 받는다.
+// 노드별 현황·VM별 사용량·화면 구성 서랍은 늦게 읽는 조각이다(첫 화면 묶음 예산). 운영자 대시보드 문구도 함께 받는다.
 const loadWidgets = () =>
   Promise.all([
     import("@/dashboard/HomeWidgets"),
@@ -52,12 +52,19 @@ const loadWidgets = () =>
   ]).then(([m]) => m);
 const NodesOverview = lazy(() => loadWidgets().then((m) => ({ default: m.NodesOverview })));
 const VmUsageWidget = lazy(() => loadWidgets().then((m) => ({ default: m.VmUsageWidget })));
-const MapCard = lazy(() => loadWidgets().then((m) => ({ default: m.MapCard })));
 const CustomizeDrawer = lazy(() => loadWidgets().then((m) => ({ default: m.CustomizeDrawer })));
 const LinkAlertsCard = lazy(() => loadWidgets().then((m) => ({ default: m.LinkAlertsCard })));
+// 큰 인프라 맵 서랍(`?map=1`) — 지도 문구와 끌기 틀 문구도 함께 받는다(옛 `/cluster/map` 화면과 같은 조각)
+const MapDrawer = lazy(() =>
+  Promise.all([
+    import("@/clusterMap/MapDrawer"),
+    import("@/clusterMap/strings").then((s) => s.loadMapStrings()),
+    import("@/dnd/strings").then((s) => s.loadDndStrings()),
+  ]).then(([m]) => ({ default: m.MapDrawer })),
+);
 
 /** 클러스터를 읽어야 보이는 위젯(노드·용량·클러스터 지표). 폴더 사용자는 VM·경보·작업·즐겨찾기만. */
-const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set(["nodes", "map", "pools", "clusterCharts"]);
+const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set(["nodes", "pools", "clusterCharts"]);
 
 /** 홈 카드의 작업 차례: 진행 중 → 실패 → 나머지, 그 안에서 최근 것부터(설계 §3 — 실패·진행 먼저) */
 export function recentTasks(tasks: readonly Task[], count: number): Task[] {
@@ -219,6 +226,16 @@ function Dashboard() {
   const [range, setRange] = useHomeRange(user);
   const [params, setParams] = useSearchParams();
   const editing = params.has("edit");
+  const mapOpen = params.has("map");
+  const closeMap = () =>
+    setParams(
+      (p) => {
+        p.delete("map");
+        p.delete("focus");
+        return p;
+      },
+      { replace: true },
+    );
   const setEditing = (on: boolean) =>
     setParams(
       (p) => {
@@ -264,8 +281,6 @@ function Dashboard() {
         );
       case "tasks":
         return <RecentTasksWidget />;
-      case "map":
-        return <MapCard />;
       case "pools":
         return <PoolUsageWidget range={range} />;
       case "clusterCharts":
@@ -393,6 +408,11 @@ function Dashboard() {
       )}
       {!clusterRead && (
         <p className="text-sm text-muted-foreground">{t("dashboard.clusterHidden")}</p>
+      )}
+      {mapOpen && (
+        <Suspense fallback={null}>
+          <MapDrawer onClose={closeMap} />
+        </Suspense>
       )}
       {editing && (
         <Suspense fallback={null}>

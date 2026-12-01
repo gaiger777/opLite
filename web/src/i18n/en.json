@@ -281,7 +281,6 @@
     },
     "item": {
       "dashboard": "Dashboard",
-      "map": "Infrastructure map",
       "alerts": "Alerts",
       "vms": "All VMs",
       "createVm": "Create VM",
@@ -6227,7 +6226,6 @@
       "vmUsage": "VM usage",
       "alerts": "Alerts",
       "tasks": "Recent tasks",
-      "map": "Infrastructure map",
       "pools": "Storage pool usage",
       "clusterCharts": "Cluster load charts",
       "favorites": "Favorites"
@@ -6238,7 +6236,6 @@
       "vmUsage": "Allocated and used for the top 8 VMs, sortable",
       "alerts": "Alerts firing, critical first",
       "tasks": "Last 5 tasks",
-      "map": "2.5D thumbnail with an open link",
       "pools": "Used and provisioned per pool",
       "clusterCharts": "CPU, memory, disk and network trends",
       "favorites": "Pinned VMs and nodes"
@@ -6315,9 +6312,6 @@
     "groupAlloc": "Allocated · fixed",
     "groupUse": "Used · live",
     "state": "State",
-    "open": "Open",
-    "mapThumb": "Infrastructure map thumbnail: {{nodes}} nodes, {{vms}} VMs",
-    "mapThumbHint": "See nodes, racks and networks in 2.5D. A thicker block means more VMs.",
     "cpuAllocShort": "{{vcpus}} / {{threads}} vCPU",
     "showAllNodes_one": "Show all {{count}} node",
     "showAllNodes_other": "Show all {{count}} nodes",

@@ -1459,6 +1459,8 @@ export function MapScene(props: MapSceneProps) {
         role="group"
         aria-label={t("clusterMap.pictureLabel")}
         aria-describedby={props.describedBy}
+        // 타일·포트·레일 단계면 Esc를 그림이 받는다(노드로 나옴) — 지도를 담은 서랍이 함께 닫히지 않게 표시한다
+        data-map-inner={focus && focus.kind !== "node" ? "" : undefined}
         viewBox={viewBoxAttr(view)}
         className={`block ${props.heightClass ?? "h-[min(70vh,560px)] min-h-72"} w-full ${props.panY ? "touch-pan-y" : "touch-none"} rounded-lg border bg-gradient-to-b from-surface-1 to-background select-none`}
         {...handlers}
