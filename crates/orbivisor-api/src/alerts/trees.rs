@@ -324,8 +324,12 @@ fn link_leaf(node: &Node, c: &AlertCondition, networks: &[Network]) -> LeafSeen 
 /// 수 없으면(오프라인·유지 보수·요약 없음) 모름. `hw_event`는 이벤트 잎(마지막 이벤트 때)이다.
 pub(crate) fn hw_leaf(node: &Node, c: &AlertCondition) -> LeafSeen {
     if let AlertCondition::HwEvent { level } = c {
-        return LeafSeen::Event {
-            last: hw::last_event(*level, node).flatten().map(|(at, _)| at),
+        // 요약을 믿을 수 없으면 모름이다(리뷰 2 — "이벤트 없음" 거짓으로 펴지 않는다)
+        return match hw::last_event(*level, node) {
+            Some(last) => LeafSeen::Event {
+                last: last.map(|(at, _)| at),
+            },
+            None => LeafSeen::unknown(),
         };
     }
     match hw::findings(c, node) {
@@ -591,6 +595,27 @@ mod tests {
             ..NodeStatus::default()
         };
         n
+    }
+
+    /// 리뷰 2: 하드웨어 요약이 없는 노드(옛 노드·아직 읽지 않음)의 `hw_event` 잎은 거짓이 아니라 모름이다.
+    #[test]
+    fn hw_event_without_a_summary_is_unknown() {
+        let c = AlertCondition::HwEvent {
+            level: orbivisor_types::alert::HwLevel::Warning,
+        };
+        assert!(matches!(
+            hw_leaf(&node(false), &c),
+            LeafSeen::State {
+                truth: Truth::Unknown,
+                ..
+            }
+        ));
+        let mut known = node(false);
+        known.status.hardware = Some(Default::default());
+        assert!(matches!(
+            hw_leaf(&known, &c),
+            LeafSeen::Event { last: None }
+        ));
     }
 
     fn sample(cpu: f32) -> NodeSample {

@@ -3,7 +3,7 @@
 //! (`LogServices/*/Entries`). 요청은 펜싱과 같은 클라이언트·Basic 인증([`orbivisor_api::power_fence::redfish_json`])이고,
 //! 오류는 일반 이유만 담는다(주소·비밀번호 없이). 시간당 요청 수는 [`Budget`]이 막는다. 판정은 순수 함수다.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
 use orbivisor_types::fence::RedfishFence;
@@ -91,6 +91,43 @@ pub struct Entry {
     pub text: String,
 }
 
+/// 본 기록 항목 id — 본 순서대로 [`MAX_SEEN`]개까지(넘으면 먼저 본 것부터 잊는다). 리뷰 2: id 글자 순으로 버리면 자릿수가
+/// 늘 때(9999 → 10000) 새 id가 먼저 버려져 다시 알린다.
+#[derive(Debug, Default)]
+struct Seen {
+    order: VecDeque<String>,
+    set: HashSet<String>,
+}
+
+impl Seen {
+    /// 처음 보면 true
+    fn insert(&mut self, id: String) -> bool {
+        if !self.set.insert(id.clone()) {
+            return false;
+        }
+        self.order.push_back(id);
+        while self.order.len() > MAX_SEEN {
+            if let Some(old) = self.order.pop_front() {
+                self.set.remove(&old);
+            }
+        }
+        true
+    }
+}
+
+/// 이번에 읽은 항목 가운데 새것(경고 이상)을 고른다. 처음 읽은 것(`seen`이 None)은 알리지 않는다.
+fn fresh_entries(seen: &mut Option<Seen>, all: Vec<(String, Health, String)>) -> Vec<Entry> {
+    let first = seen.is_none();
+    let seen = seen.get_or_insert_with(Seen::default);
+    let mut fresh = Vec::new();
+    for (id, level, text) in all {
+        if seen.insert(id) && !first && level >= Health::Warning {
+            fresh.push(Entry { level, text });
+        }
+    }
+    fresh
+}
+
 /// BMC 하나의 Redfish 세션(찾은 경로·스키마·본 기록 항목·요청 수를 기억한다)
 pub struct Reader {
     client: reqwest::Client,
@@ -103,7 +140,7 @@ pub struct Reader {
     entries: Option<reqwest::Url>,
     schema: Option<Schema>,
     /// 본 기록 항목 id(None이면 아직 읽지 않음 — 처음 읽은 항목은 알리지 않는다)
-    seen: Option<BTreeSet<String>>,
+    seen: Option<Seen>,
     pub budget: Budget,
 }
 
@@ -150,18 +187,20 @@ fn name_of(v: &Value, prefix: &str) -> String {
         .unwrap_or_else(|| prefix.to_string())
 }
 
-/// 전원 공급 장치 하나(옛 `PowerSupplies[]`·새 `PowerSupplies/{id}`). 빠진 슬롯은 위험 `absent`.
-pub fn psu(v: &Value) -> Reading {
-    let id = name_of(v, "PSU");
-    let r = Reading::new(ComponentKind::Psu, id, SourceKind::Redfish);
-    let r = match status_health(&v["Status"]) {
-        None => r.health(Health::Critical, Some("absent".into())),
-        Some(h) => r.health(h, reason(h)),
-    };
-    match v["PowerInputWatts"].as_f64() {
+/// 전원 공급 장치 하나(옛 `PowerSupplies[]`·새 `PowerSupplies/{id}`). 빈 슬롯(`Status`가 없거나 `State: Absent`)은 없는
+/// 부품이다(리뷰 2 — PSU 하나짜리 서버의 빈 둘째 슬롯이 영원한 "고장·이중화 상실"이 되지 않게, IPMI가 `ns`를 건너뛰는 것과
+/// 같다). 있다가 빠진 PSU는 [`super::keep_absent`]가 `absent`로 남긴다.
+pub fn psu(v: &Value) -> Option<Reading> {
+    if v["Status"].is_null() {
+        return None;
+    }
+    let h = status_health(&v["Status"])?;
+    let r = Reading::new(ComponentKind::Psu, name_of(v, "PSU"), SourceKind::Redfish)
+        .health(h, reason(h));
+    Some(match v["PowerInputWatts"].as_f64() {
         Some(w) => r.value(w, Unit::Watts),
         None => r,
-    }
+    })
 }
 
 /// 이중화 목록(옛 `Redundancy[]`·새 `PowerSupplyRedundancy[]`)의 판정: 하나라도 OK가 아니면 상실
@@ -192,7 +231,7 @@ pub fn old_power(v: &Value) -> Detail {
             .as_array()
             .into_iter()
             .flatten()
-            .map(psu)
+            .filter_map(psu)
             .collect(),
         psu_redundancy: redundancy(&v["Redundancy"]),
     }
@@ -433,7 +472,7 @@ impl Reader {
             if let Some(l) = link(&ps["PowerSupplies"]) {
                 let list = self.get_path(&l).await?;
                 for v in self.follow(&list, &mut left).await? {
-                    detail.readings.push(psu(&v));
+                    detail.readings.extend(psu(&v));
                 }
             }
             let ts = self.get_path(&format!("{ch}/ThermalSubsystem")).await?;
@@ -489,23 +528,7 @@ impl Reader {
         }
         let url = self.entries.clone().expect("found above");
         let v = self.get(url).await?;
-        let all = entries(&v);
-        let first = self.seen.is_none();
-        let seen = self.seen.get_or_insert_with(BTreeSet::new);
-        let mut fresh = Vec::new();
-        for (id, level, text) in all {
-            if seen.insert(id) && !first && level >= Health::Warning {
-                fresh.push(Entry { level, text });
-            }
-        }
-        if seen.len() > MAX_SEEN {
-            // 오래된 것부터 버린다(id 순 — 대개 번호)
-            let drop: Vec<String> = seen.iter().take(seen.len() - MAX_SEEN).cloned().collect();
-            for id in drop {
-                seen.remove(&id);
-            }
-        }
-        Ok(fresh)
+        Ok(fresh_entries(&mut self.seen, entries(&v)))
     }
 }
 
@@ -528,11 +551,9 @@ mod tests {
         assert_eq!(d.psu_redundancy, Some(Redundancy::Lost));
         assert_eq!(d.readings[0].health, Health::Ok);
         assert_eq!(d.readings[0].value, Some(180.0));
-        assert_eq!(d.readings[1].id, "PSU2");
-        assert_eq!(
-            (d.readings[1].health, d.readings[1].reason.as_deref()),
-            (Health::Critical, Some("absent"))
-        );
+        // 빈 슬롯은 부품이 아니다(리뷰 2)
+        assert_eq!(d.readings.len(), 1);
+        assert!(psu(&json!({ "Name": "PSU3" })).is_none());
         let thermal = json!({
             "Fans": [
                 { "Name": "Fan3", "Reading": 0, "ReadingUnits": "RPM", "Status": { "State": "Enabled", "Health": "Critical" } },
@@ -554,9 +575,28 @@ mod tests {
         );
     }
 
+    /// 리뷰 2: 본 id는 본 순서로 잊는다 — 자릿수가 늘어난 새 id(10000)를 먼저 버려 다시 알리지 않는다.
+    #[test]
+    fn seen_entries_forget_the_oldest_first() {
+        let warn = |id: &str| (id.to_string(), Health::Warning, format!("event {id}"));
+        let mut seen = None;
+        let first: Vec<_> = (8000..=9999).map(|i| warn(&i.to_string())).collect();
+        assert!(
+            fresh_entries(&mut seen, first).is_empty(),
+            "the first read is not announced"
+        );
+        let fresh = fresh_entries(&mut seen, vec![warn("9999"), warn("10000")]);
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(fresh[0].text, "event 10000");
+        // 다음 읽기에 같은 페이지가 와도 10000은 다시 알리지 않는다
+        assert!(fresh_entries(&mut seen, vec![warn("9999"), warn("10000")]).is_empty());
+        assert_eq!(seen.as_ref().unwrap().order.len(), MAX_SEEN);
+    }
+
     #[test]
     fn new_schema_members_and_metrics() {
-        let p = psu(&json!({ "Id": "2", "Status": { "State": "Enabled", "Health": "Warning" } }));
+        let p = psu(&json!({ "Id": "2", "Status": { "State": "Enabled", "Health": "Warning" } }))
+            .unwrap();
         assert_eq!((p.id.as_str(), p.health), ("PSU2", Health::Warning));
         let f = fan(&json!({ "Id": "1", "Name": "Fan1", "Status": { "Health": "OK" }, "SpeedPercent": { "SpeedRPM": 5800 } })).unwrap();
         assert_eq!(f.value, Some(5800.0));

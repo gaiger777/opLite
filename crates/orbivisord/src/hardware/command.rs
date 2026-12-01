@@ -165,11 +165,12 @@ mod tests {
             ),
         );
         let started = std::time::Instant::now();
-        let err = run(&polite, &[], &[], Duration::from_millis(300))
+        // 셸이 trap을 걸 틈(병렬 부하에서 300ms로는 trap 전에 TERM이 가 표시가 남지 않았다)
+        let err = run(&polite, &[], &[], Duration::from_secs(2))
             .await
             .unwrap_err();
         assert!(matches!(err, CommandError::Failed(_)));
-        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(started.elapsed() < Duration::from_secs(2) + TERM_GRACE);
         assert_eq!(std::fs::read_to_string(&mark).unwrap(), "term\n");
 
         let missing = dir.path().join("missing");

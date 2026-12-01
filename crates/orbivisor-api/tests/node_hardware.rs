@@ -240,6 +240,22 @@ async fn settings_never_show_the_bmc_password() {
             .contains("password must be given again"),
         "{err}"
     );
+    // 리뷰 2: 종류만 바꿔도(Redfish → 같은 주소의 IPMI) 저장된 비밀번호를 보내지 않는다
+    let (status, err) = admin
+        .put(
+            "/nodes/node2/hardware-settings",
+            json!({ "bmc": { "kind": "ipmi", "address": "10.0.9.11", "user": "monitor" } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert!(
+        err["message"]
+            .as_str()
+            .unwrap()
+            .contains("password must be given again when the kind"),
+        "{err}"
+    );
     // 형식이 틀리면 400(경로가 든 URL, 무시 목록 33개)
     for bad in [
         json!({ "bmc": { "kind": "redfish", "url": "https://bmc/redfish/v1", "user": "u" } }),
@@ -474,4 +490,22 @@ async fn a_declared_secret_ref_keeps_the_password_only_for_the_same_bmc() {
     let spec = stored(&env, node).unwrap();
     assert!(!spec.smart);
     assert!(serde_json::to_string(&spec).unwrap().contains("bmc-s3cret"));
+
+    // 리뷰 2: YAML `ca_pem: |`의 끝 줄바꿈·CRLF는 처리기가 다듬어 저장한 CA와 같은 대상이다(막지 않는다).
+    let pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
+    let (status, view) = admin
+        .put(
+            "/nodes/node2/hardware-settings",
+            json!({ "bmc": { "kind": "redfish", "url": "https://10.0.9.11", "user": "monitor", "password": "bmc-s3cret", "ca_pem": format!("{pem}\n") } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let with_ca = json!({ "documents": [{ "apiVersion": "orbivisor.io/v1", "kind": "NodeHardware", "metadata": { "name": "node2" },
+        "spec": { "bmc": { "kind": "redfish", "url": "https://10.0.9.11", "user": "monitor",
+            "ca_pem": format!("{}\n", pem.replace('\n', "\r\n")),
+            "password": { "secretRef": "NodeHardware/node2/bmc.password" } } } }] });
+    let (status, plan) = admin.post("/apply?dry_run=true", with_ca).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["summary"]["blocked"], 0, "{plan}");
 }

@@ -312,6 +312,18 @@ struct Collector {
     lease_stale: Option<LeaseStale>,
 }
 
+/// 노드 에이전트가 멈추면 도는 ipmitool·smartctl 작업도 멈춘다(리뷰 2).
+impl Drop for Collector {
+    fn drop(&mut self) {
+        if let Some(task) = self.ipmi_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.smart_task.take() {
+            task.abort();
+        }
+    }
+}
+
 /// 파일 원천 한 번의 결과
 enum FileRead<T> {
     Done(T),
@@ -331,8 +343,9 @@ impl<T> FileRead<T> {
     }
 }
 
-/// 이전에 있다가 이번 읽기에 없는 디스크·팬을 `warning`·`absent`로 남긴다(빠진 디스크·멈춰 사라진 팬을 정상으로 풀지
-/// 않는다 — 무시 목록에 넣거나 노드 에이전트를 다시 시작하면 사라진다). `known`은 이 원천에서 본 디스크·팬 id다.
+/// 이전에 있다가 이번 읽기에 없는 디스크·팬·PSU를 `warning`·`absent`로 남긴다(빠진 디스크·멈춰 사라진 팬·뽑은 PSU를 정상으로
+/// 풀지 않는다 — 무시 목록에 넣거나 노드 에이전트를 다시 시작하면 사라진다). `known`은 이 원천에서 본 디스크·팬·PSU id다(본 적
+/// 없는 빈 슬롯은 남기지 않는다 — 리뷰 2).
 fn keep_absent(
     known: &mut BTreeMap<String, ComponentKind>,
     readings: &mut Vec<Reading>,
@@ -348,7 +361,10 @@ fn keep_absent(
         }
     }
     for r in readings.iter() {
-        if matches!(r.kind, ComponentKind::Disk | ComponentKind::Fan) {
+        if matches!(
+            r.kind,
+            ComponentKind::Disk | ComponentKind::Fan | ComponentKind::Psu
+        ) {
             known.insert(r.id.clone(), r.kind);
         }
     }
@@ -731,6 +747,10 @@ impl Collector {
     }
 
     fn take_ipmi(&mut self, outcome: IpmiOutcome) {
+        // BMC가 맡은 뒤에 끝난 호스트 안 읽기는 버린다(리뷰 2 — 다시 읽지 않으므로 영원히 남는다).
+        if self.bmc.is_some() {
+            return;
+        }
         match outcome {
             Ok((sensors, entries)) => {
                 self.psu_redundancy = sensors.psu_redundancy;
@@ -937,7 +957,11 @@ impl Collector {
                         "hardware watch reads the BMC with the power fencing account (from_fence); a read-only BMC account is safer"
                     );
                 }
-                // 호스트 안 IPMI의 결과는 버린다(BMC가 맡는다).
+                // 호스트 안 IPMI의 결과는 버린다(BMC가 맡는다). 도는 ipmitool도 멈춘다(리뷰 2 — 늦게 끝난 결과가 다시
+                // 들어와 다시 읽히지 않는 채 남지 않게).
+                if let Some(task) = self.ipmi_task.take() {
+                    task.abort();
+                }
                 self.slots.remove(&SourceKind::Ipmi);
                 self.slots.remove(&SourceKind::Redfish);
                 self.known.remove(&SourceKind::Ipmi);
@@ -1476,6 +1500,21 @@ mod tests {
         keep_absent(&mut known, &mut back, SourceKind::Smart);
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].health, Health::Ok);
+        // 리뷰 2: 본 PSU가 빠지면 `absent`, 본 적 없는 빈 슬롯은 없다(Redfish가 빈 슬롯을 내지 않는다)
+        let mut known = BTreeMap::new();
+        let mut psus = vec![Reading::new(
+            ComponentKind::Psu,
+            "PSU1",
+            SourceKind::Redfish,
+        )];
+        keep_absent(&mut known, &mut psus, SourceKind::Redfish);
+        assert_eq!(psus.len(), 1);
+        let mut pulled = vec![];
+        keep_absent(&mut known, &mut pulled, SourceKind::Redfish);
+        assert_eq!(
+            (pulled[0].id.as_str(), pulled[0].reason.as_deref()),
+            ("PSU1", Some("absent"))
+        );
     }
 
     /// PSU 수로 정한 이중화: 2개 이상인데 `ok`가 하나 이하면 상실(경보 규칙과 같다), 알린 상실이 이긴다, 무시한 PSU는 `ok`다.
@@ -1795,6 +1834,19 @@ mod tests {
                 "{id}: {hw:#?}"
             );
         }
+        // 리뷰 2: BMC가 맡은 뒤 늦게 끝난 호스트 안 ipmitool 결과는 버린다(다시 읽지 않아 영원히 남지 않게).
+        s.collector.take_ipmi(Ok((
+            ipmi::Sensors {
+                readings: vec![
+                    Reading::new(ComponentKind::Psu, "PS9 Status", SourceKind::Ipmi)
+                        .health(Health::Critical, Some("failure detected".into())),
+                ],
+                psu_redundancy: Some(Redundancy::Lost),
+            },
+            None,
+        )));
+        assert!(!s.collector.slots.contains_key(&SourceKind::Ipmi));
+        assert_eq!(s.collector.psu_redundancy, Some(Redundancy::Ok));
         let live = serde_json::to_string(&*s.collector.shared.live.lock().unwrap()).unwrap();
         let status = serde_json::to_string(&hw).unwrap();
         for text in [&live, &status] {
@@ -1828,10 +1880,11 @@ mod tests {
         }
         s.collector.round().await;
         let hw = s.stored().1.unwrap();
+        // 본 PSU가 빠지면 `absent`(리뷰 2 — 빈 슬롯은 부품이 아니고, 있다가 빠진 것만 남긴다)
         let psu2 = hw.components.iter().find(|c| c.id == "PSU2").unwrap();
         assert_eq!(
             (psu2.health, psu2.reason.as_deref()),
-            (Health::Critical, Some("absent"))
+            (Health::Warning, Some("absent"))
         );
         assert_eq!(hw.psu_redundancy, Some(Redundancy::Lost));
         // 기록은 아직 차례가 아니다 — 다음 기록 차례에 새 항목을 싣는다.

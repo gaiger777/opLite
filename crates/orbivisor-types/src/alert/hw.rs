@@ -30,8 +30,28 @@ pub fn status(node: &Node) -> Option<&HardwareStatus> {
     node.status.hardware.as_ref()
 }
 
-/// 상태 조건(`hw_*`, `hw_event` 빼고)의 발견. 모르면 None, 거짓이면 빈 목록이다. 하드웨어 조건이 아니면 None
+/// 상태 조건(`hw_*`, `hw_event` 빼고)의 발견. 모르면 None, 거짓이면 빈 목록이다. 하드웨어 조건이 아니면 None.
+/// 같은 부품(노드 전체 포함)의 발견은 하나로 합친다(리뷰 2 — 경보 대상 키가 겹치면 엔진이 틱마다 새 경보로 본다).
 pub fn findings(c: &AlertCondition, node: &Node) -> Option<Vec<HwFinding>> {
+    raw_findings(c, node).map(merge)
+}
+
+/// 같은 `component`의 발견을 처음 자리에 하나로(설명은 `; `로 잇는다)
+fn merge(found: Vec<HwFinding>) -> Vec<HwFinding> {
+    let mut out: Vec<HwFinding> = Vec::with_capacity(found.len());
+    for f in found {
+        match out.iter_mut().find(|o| o.component == f.component) {
+            Some(o) => {
+                o.detail.push_str("; ");
+                o.detail.push_str(&f.detail);
+            }
+            None => out.push(f),
+        }
+    }
+    out
+}
+
+fn raw_findings(c: &AlertCondition, node: &Node) -> Option<Vec<HwFinding>> {
     let hw = status(node)?;
     let parts = |kinds: &[ComponentKind], level: HwLevel| -> Vec<HwFinding> {
         hw.components
@@ -416,6 +436,18 @@ mod tests {
         });
         let f = findings(&c(0), &mc).unwrap();
         assert_eq!(f[0].detail, "2 uncorrected ECC errors");
+        // 리뷰 2: 모듈 없는 정정 불가와 정정 오류 문턱이 함께면 노드 전체 발견 하나(대상 키가 겹치지 않게)
+        mc.status.hardware.as_mut().unwrap().memory = Some(MemoryErrors {
+            corrected_total: 30,
+            uncorrected_total: 2,
+            corrected_1h: 30,
+        });
+        let f = findings(&c(10), &mc).unwrap();
+        assert_eq!(ids(&f), [None]);
+        assert_eq!(
+            f[0].detail,
+            "2 uncorrected ECC errors; 30 corrected ECC errors in the last hour (limit 10)"
+        );
     }
 
     #[test]

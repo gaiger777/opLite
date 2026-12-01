@@ -203,9 +203,21 @@ fn watched(state: &AppState, key: &str) -> Result<Node, ApiError> {
     Ok(node)
 }
 
+/// 저장·비교 전에 BMC 설정을 다듬는다(Redfish URL 앞뒤 공백, CA의 CRLF→LF와 앞뒤 공백). 선언형 `NodeHardware`의 정규화도
+/// 이것을 쓴다(리뷰 2 — YAML 블록의 끝 줄바꿈이 대상 변경으로 보이지 않게).
+pub(crate) fn tidy_bmc(bmc: &mut BmcConfig) {
+    if let BmcConfig::Redfish(r) = bmc {
+        r.url = r.url.trim().to_string();
+        r.ca_pem = r
+            .ca_pem
+            .take()
+            .map(|pem| pem.replace("\r\n", "\n").trim().to_string());
+    }
+}
+
 /// 요청을 저장할 spec으로: 빈 비밀번호는 지우고, 빠진 비밀번호는 같은 종류·주소·사용자(Redfish는 CA·`insecure`까지)의
-/// 저장된 BMC에서 가져온다. 주소나 사용자를 바꿨는데 저장된 비밀번호가 있었으면 400 — 저장된 비밀번호를 다른 BMC로
-/// 보내지 않는다(펜싱과 같다).
+/// 저장된 BMC에서 가져온다. 종류·주소·사용자를 바꿨는데 저장된 비밀번호가 있었으면 400 — 저장된 비밀번호를 다른 BMC로
+/// 보내지 않는다(펜싱과 같다, 리뷰 2: Redfish→IPMI처럼 종류만 바꿔도).
 fn settings_of(
     mut spec: NodeHardwareSpec,
     stored: Option<&NodeHardwareSpec>,
@@ -217,21 +229,15 @@ fn settings_of(
     };
     let old = stored.and_then(|s| s.bmc.as_ref()).and_then(as_method);
     if let Some(bmc) = spec.bmc.as_mut() {
-        if let BmcConfig::Redfish(r) = bmc {
-            r.url = r.url.trim().to_string();
-            r.ca_pem = r
-                .ca_pem
-                .take()
-                .map(|pem| pem.replace("\r\n", "\n").trim().to_string());
-        }
+        tidy_bmc(bmc);
         if let Some(new) = as_method(bmc) {
             let kept = old
                 .as_ref()
                 .filter(|o| crate::node_fence::same_target(&new, o))
                 .map(|o| crate::node_fence::password_of(o).cloned());
-            let changed = old.as_ref().is_some_and(|o| {
-                o.kind() == new.kind() && crate::node_fence::password_of(o).is_some()
-            });
+            let changed = old
+                .as_ref()
+                .is_some_and(|o| crate::node_fence::password_of(o).is_some());
             let password = match bmc {
                 BmcConfig::Redfish(r) => &mut r.password,
                 BmcConfig::Ipmi(i) => &mut i.password,
@@ -244,7 +250,7 @@ fn settings_of(
                     Some(kept) => kept,
                     None if changed => {
                         return Err(ApiError::bad_request(
-                            "bmc: password must be given again when the address, port or user changes (redfish: url, user, ca_pem or insecure)",
+                            "bmc: password must be given again when the kind, address, port or user changes (redfish: url, user, ca_pem or insecure)",
                         ));
                     }
                     None => None,

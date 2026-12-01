@@ -87,10 +87,10 @@ orbivisorctl node hardware set svc03 --no-bmc --smart false   # BMC를 읽지 �
   power fencing method").
 - **비밀.** 비밀번호는 Raft에만 있고 응답은 `has_password`뿐이며 watch·설정 기록·로그·오류 문구에 나오지 않는다(펜싱과 같은 틀). CLI는
   `--password-stdin`으로만 받는다. 비밀번호를 빼고 다시 두면 같은 BMC(종류·주소·포트·사용자, Redfish는 CA·`insecure`까지)의 저장된 것을
-  쓰고, 주소나 사용자를 바꾸면서 빼면 **400**("password must be given again …") — 저장된 비밀번호를 다른 BMC로 보내지 않는다.
+  쓰고, 종류(Redfish ↔ IPMI)·주소·사용자를 바꾸면서 빼면 **400**("password must be given again …") — 저장된 비밀번호를 다른 BMC로 보내지 않는다.
   선언 적용(`NodeHardware` 문서)의 `secretRef`도 같다 — 대상이 바뀌면 계획이 `secret_target_changed`로 막는다(영역·원격·알림 대상·ACME DNS도 같다).
 - **읽기 규칙(리뷰 1).** 롤업을 읽으면 BMC는 닿는 것이다(상세·기록 실패는 원천 칸에만). 이 노드의 HA 리스가 오래되면 BMC를 읽지
-  않는다. `from_fence`면 원천 칸에 펜싱 계정으로 읽는다고 적는다. 사라진 디스크·팬은 `warning`·`absent`로 남는다. 이유 글에는 값이
+  않는다. `from_fence`면 원천 칸에 펜싱 계정으로 읽는다고 적는다. 사라진 디스크·팬·PSU는 `warning`·`absent`로 남는다(본 적 없는 빈 PSU 슬롯은 부품이 아니다 — 리뷰 2). 이유 글에는 값이
   없다(값만 바뀌면 Raft에 쓰지 않는다). 시한을 넘긴 명령은 SIGTERM 뒤 2초에 SIGKILL, Redfish 응답은 1 MiB까지(JSON이 아닌 GET 200은 실패).
 - **BMC 부하.** 한 BMC에 동시에 요청 하나(연결 시험도 같은 자물쇠), Redfish는 시간당 요청 120개 상한, IPMI LAN은 명령마다 세션을 닫는다
   (세션이 4~8개뿐인 BMC가 많다 — 펜싱 명령과 겹쳐도 세션을 다 먹지 않게). 실패하면 1분 → 2 → 4 … 10분까지 물러나고, **세 번 이어**

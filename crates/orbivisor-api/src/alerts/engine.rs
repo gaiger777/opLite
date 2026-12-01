@@ -241,6 +241,15 @@ fn merge_hosting(prev: Option<&SdnObservations>, mut now: SdnObservations) -> Sd
     now
 }
 
+/// 대상 키가 겹치는 발견은 처음 것만 남긴다(리뷰 2 — 둘째가 틱마다 새 경보가 되어 Raft 쓰기·알림이 되풀이되지 않게)
+fn unique_subjects(rule: Uuid, findings: Vec<SdnFinding>) -> Vec<SdnFinding> {
+    let mut keys = HashSet::new();
+    findings
+        .into_iter()
+        .filter(|f| keys.insert(f.subject.key(rule)))
+        .collect()
+}
+
 /// 이벤트 규칙(`sdn_gateway_failover`)의 참인 발견 가운데 같은 대상의 같은 일(문구 — "A에서 B로")을 `repeat_secs` 안에
 /// 이미 보낸 것은 뺀다(리뷰 2 m5 — BFD가 두 chassis 사이를 오가도 관찰마다 알리지 않게: A→B·B→A 한 번씩). 보낼 것은
 /// `sent`에 지금을 적는다.
@@ -1577,7 +1586,7 @@ impl Engine {
             .collect()
     }
 
-    /// SDN 규칙 하나(계획 67 §11)를 본 결과로 진행한다. 상태 조건은 [`advance`](값을 모르면 단계를 그대로), 이벤트
+    /// SDN 규칙 하나(계획 67 §11)를 본 결과로 진행한다. 대상 키가 겹치는 발견은 처음 것만 본다([`unique_subjects`]). 상태 조건은 [`advance`](값을 모르면 단계를 그대로), 이벤트
     /// (`sdn_gateway_failover`)는 참인 대상마다 한 번 보낸다. 대상이 사라진(라우터·노드를 지움, 중앙이 아니게 됨) `firing`
     /// 경보는 해제로 알린다. 끈 규칙은 알림 없이 비운다. 링크 규칙(계획 75)도 이 길이다.
     fn sdn_rule(
@@ -1606,7 +1615,7 @@ impl Engine {
             status.active.iter().map(|a| (a.key(), a.clone())).collect();
         let mut active = Vec::new();
         if rule.spec.enabled {
-            for f in findings {
+            for f in unique_subjects(rule.id, findings) {
                 let before = current.remove(&f.subject.key(rule.id));
                 let seen = f.holds.map(|h| Observation::new(h, None));
                 let (after, notice) = advance(
@@ -3035,6 +3044,20 @@ mod tests {
         assert_eq!(b.hosting.get(&r).map(String::as_str), Some("b"));
         let other = merge_hosting(Some(&a), obs(4, None));
         assert!(other.hosting.is_empty());
+    }
+
+    /// 리뷰 2(계획 82): 대상 키가 같은 발견은 처음 것만 남는다.
+    #[test]
+    fn duplicate_subjects_are_dropped() {
+        let r = rule();
+        let found = |n: u128, d: &str| SdnFinding {
+            subject: vm(n),
+            holds: Some(true),
+            detail: Some(d.to_string()),
+        };
+        let kept = unique_subjects(r.id, vec![found(1, "a"), found(2, "b"), found(1, "c")]);
+        let details: Vec<_> = kept.iter().map(|f| f.detail.as_deref()).collect();
+        assert_eq!(details, [Some("a"), Some("b")]);
     }
 
     /// 리뷰 2 m5: 같은 대상의 같은 일은 `repeat_secs` 안에 한 번만 보낸다. 다른 대상·다른 일(되돌아감)·창이 지난 뒤에는

@@ -111,6 +111,8 @@ pub(crate) fn here(state: &AppState, spec: &AlertRuleSpec) -> NodePreview {
             subject_of(s, v, held)
         })
         .collect();
+    // 다른 노드로 보내는 답의 상한 — 참을 먼저 남긴다(리뷰 2). 권한으로 거르고 마지막으로 자르는 것은 받은 API다.
+    sort_subjects(&mut subjects);
     let truncated = subjects.len() > MAX_PREVIEW_SUBJECTS;
     subjects.truncate(MAX_PREVIEW_SUBJECTS);
     NodePreview {
@@ -258,7 +260,7 @@ fn leader_preview(state: &AppState, spec: &AlertRuleSpec) -> Result<NodePreview,
         .1
         .into_iter()
         .find(|r| r.spec == *spec);
-    let mut subjects: Vec<PreviewSubject> = verdicts
+    let subjects: Vec<PreviewSubject> = verdicts
         .into_iter()
         .map(|(s, v)| {
             let held = rule.as_ref().and_then(|r| {
@@ -272,11 +274,10 @@ fn leader_preview(state: &AppState, spec: &AlertRuleSpec) -> Result<NodePreview,
             subject_of(s, v, held)
         })
         .collect();
-    let truncated = subjects.len() > MAX_PREVIEW_SUBJECTS;
-    subjects.truncate(MAX_PREVIEW_SUBJECTS);
+    // 자르지 않는다 — 권한으로 거르고 참 먼저 늘어놓은 뒤 자른다(리뷰 2, [`preview_alert_rule`])
     Ok(NodePreview {
         subjects,
-        truncated,
+        truncated: false,
         notes,
     })
 }
@@ -329,6 +330,16 @@ enum Asked {
     Got(NodePreview),
     Unreachable,
     Unsupported,
+}
+
+/// 참 먼저, 모름, 거짓 순, 같으면 대상 이름·노드 순
+fn sort_subjects(subjects: &mut [PreviewSubject]) {
+    subjects.sort_by(|a, b| {
+        order(a.truth)
+            .cmp(&order(b.truth))
+            .then(a.subject.name.cmp(&b.subject.name))
+            .then(a.subject.node.cmp(&b.subject.node))
+    });
 }
 
 /// 참 먼저, 모름, 거짓 순(같으면 대상 이름 순)
@@ -419,12 +430,7 @@ pub async fn preview_alert_rule(
     let mut subjects = state.authz.filter_by(&principal, subjects, |p| {
         super::subject_owner(&state, &owners, p.subject.kind, Some(p.subject.id), None)
     })?;
-    subjects.sort_by(|a, b| {
-        order(a.truth)
-            .cmp(&order(b.truth))
-            .then(a.subject.name.cmp(&b.subject.name))
-            .then(a.subject.node.cmp(&b.subject.node))
-    });
+    sort_subjects(&mut subjects);
     if subjects.len() > MAX_PREVIEW_SUBJECTS {
         subjects.truncate(MAX_PREVIEW_SUBJECTS);
         truncated = true;
