@@ -357,6 +357,8 @@ export function MapSheet({
   info?(key: string): React.ReactNode;
 }) {
   const { t } = useTranslation();
+  /** Radix가 이 서랍의 Esc로 받은 마지막 키 이벤트 */
+  const escaped = useRef<Event | null>(null);
   const nodeName = (id?: string | null) => nodes.find((n) => n.id === id)?.name ?? "—";
   const pick = (vm: Vm) => onTarget({ kind: "vm", id: vm.id });
   const known = new Set(nodes.map((n) => n.id));
@@ -422,6 +424,20 @@ export function MapSheet({
         side={phone ? "bottom" : "right"}
         className={phone ? "max-h-[85vh] overflow-y-auto" : "overflow-y-auto"}
         aria-describedby={undefined}
+        onEscapeKeyDown={(e) => {
+          escaped.current = e;
+        }}
+        onKeyDown={(e) => {
+          // 막 연 서랍: Radix는 새 층을 기본 우선순위의 다시 그리기에서야 맨 위로 치고 Esc를 듣는다. 그 전에 온 Esc
+          // (느린 브라우저에서 마우스로 열자마자)는 이 층이 받지 못하니 스스로 닫는다 — 큰 맵 서랍은 초점이 밖이라 넘긴다.
+          if (
+            e.key === "Escape" &&
+            escaped.current !== e.nativeEvent &&
+            e.currentTarget.contains(e.target as globalThis.Node)
+          ) {
+            onClose();
+          }
+        }}
         onCloseAutoFocus={(e) => {
           beforeReturn?.();
           focusBack(e, returnFocus);

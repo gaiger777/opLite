@@ -23,11 +23,14 @@ export function MapDrawer({ onClose }: { onClose(): void }) {
         data-map-drawer
         className="w-full overflow-y-auto sm:max-w-none md:w-[min(1200px,92vw)]"
         onEscapeKeyDown={(e) => {
-          // 그림 안 단계(타일·포트·레일)의 Esc와 끌어 옮기기 취소의 Esc는 그림이 받는다 — 서랍은 그대로
+          // 그림 안 단계(타일·포트·레일)의 Esc와 끌어 옮기기 취소의 Esc는 그림이 받는다 — 서랍은 그대로.
+          // 초점이 서랍 밖이면 위에 겹친 서랍(VM·노드 서랍 등)의 Esc다: Radix는 겹친 층을 기본 우선순위의 다시 그리기에서야
+          // 맨 위로 치므로, 막 연 서랍에 바로 온 Esc(느린 브라우저에서 마우스로 열 때)를 이 서랍도 받아 함께 닫혔다.
           const target = e.target instanceof Element ? e.target : null;
           if (
             document.documentElement.hasAttribute("data-dnd-held") ||
-            target?.closest("[data-map-inner]")
+            target?.closest("[data-map-inner]") ||
+            (target && target !== document.body && !target.closest("[data-map-drawer]"))
           ) {
             e.preventDefault();
           }
