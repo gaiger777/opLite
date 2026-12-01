@@ -216,6 +216,18 @@ async fn counts_include_only_what_the_caller_sees() {
     );
 }
 
+/// 리뷰 1: 개수 캐시는 리비전이 바뀌면 버린다(만든 VM이 곧바로 센다).
+#[tokio::test]
+async fn counts_follow_new_resources_at_once() {
+    let w = world().await;
+    let before = ok(&w.alice, "/folders/counts").await;
+    assert_eq!(before["items"][&w.team]["direct"]["vm"], 1, "{before}");
+    vm(&w.admin, "a3", Some(&w.team), false).await;
+    let after = ok(&w.alice, "/folders/counts").await;
+    assert_eq!(after["items"][&w.team]["direct"]["vm"], 2, "{after}");
+    assert!(after["revision"].as_u64() > before["revision"].as_u64());
+}
+
 #[tokio::test]
 async fn contents_mix_kinds_page_by_name_and_hide_the_rest() {
     let w = world().await;
@@ -367,6 +379,22 @@ async fn search_finds_visible_resources_and_judges_moves() {
             .0,
         StatusCode::NOT_FOUND
     );
+    // 루트만(리뷰 1): admin에게는 r1·lan-root, bob에게는 볼 수 없는 폴더에 든 b1도 루트다.
+    assert_eq!(
+        names(&ok(&w.admin, "/inventory/search?folder=root").await["items"]),
+        ["lan-root", "r1"]
+    );
+    assert_eq!(
+        names(&ok(&w.bob, "/inventory/search?folder=root").await["items"]),
+        ["b1"]
+    );
+    assert_eq!(
+        w.admin
+            .get(&format!("/inventory/search?folder={}", w.team))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
     let root = ok(&w.admin, "/inventory/search?q=r1&movable_to=root").await;
     assert_eq!(root["items"][0]["movable"]["code"], "already_here");
     assert_eq!(
@@ -432,6 +460,7 @@ async fn delegates_find_principals_by_name() {
                 user: None,
                 action: None,
                 limit: 1000,
+                folders: None,
             })
             .await
             .unwrap();

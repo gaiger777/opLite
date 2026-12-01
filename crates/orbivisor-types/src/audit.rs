@@ -1,5 +1,7 @@
 //! 감사 로그 항목. 각 노드가 바꾸는 API 요청·로그인·콘솔 열기를 한 줄 JSON으로 적는다.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -41,6 +43,11 @@ pub struct AuditEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub task: Option<Uuid>,
+    /// 이 요청이 다룬 폴더의 id(계획 83 리뷰 1 — 폴더 기록 탭 거르기): 폴더 쓰기의 그 폴더와 옛·새 부모, grant의 대상
+    /// 폴더, 옮기기의 대상·원본 폴더. 경로 문자열 대신 id로 맞춰 이름을 바꿔도 옛 줄이 남고 같은 이름이 섞이지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub folders: Vec<Uuid>,
 }
 
 /// 상태 번호와 다른 결과
@@ -87,6 +94,10 @@ pub struct AuditQuery {
     pub action: Option<String>,
     /// 돌려줄 최대 개수
     pub limit: u32,
+    /// 이 폴더들 가운데 하나에 관한 것만(계획 83 리뷰 1 — 폴더 기록 탭): 항목의 `folders`, 경로 조각이나 대상 열쇠가 그
+    /// id인 것. 옛 노드는 이 칸을 모르고 버리므로 부르는 쪽이 그 노드의 결과를 다시 거른다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<HashSet<Uuid>>,
 }
 
 impl AuditQuery {
@@ -103,7 +114,19 @@ impl AuditQuery {
                 .action
                 .as_deref()
                 .is_none_or(|a| entry.action.contains(a) || entry.path.contains(a))
+            && self
+                .folders
+                .as_ref()
+                .is_none_or(|f| touches_folders(entry, f))
     }
+}
+
+/// 항목이 폴더 `folders` 가운데 하나에 관한 것인지: 남긴 폴더 id, 경로 조각(`/folders/{id}/members`), 대상 열쇠
+pub fn touches_folders(entry: &AuditEntry, folders: &HashSet<Uuid>) -> bool {
+    let id_in = |s: &str| Uuid::parse_str(s).is_ok_and(|id| folders.contains(&id));
+    entry.folders.iter().any(|id| folders.contains(id))
+        || entry.path.split('/').any(id_in)
+        || entry.target.as_ref().is_some_and(|t| id_in(&t.key))
 }
 
 /// `GET /audit`의 응답: 모든 노드의 항목을 합친 것
@@ -143,6 +166,7 @@ mod tests {
             detail: None,
             outcome: None,
             task: None,
+            folders: Vec::new(),
         }
     }
 
@@ -153,7 +177,37 @@ mod tests {
             user: None,
             action: None,
             limit: 10,
+            folders: None,
         }
+    }
+
+    #[test]
+    fn folders_match_by_id_not_by_name() {
+        let (f, g) = (Uuid::now_v7(), Uuid::now_v7());
+        let q = AuditQuery {
+            folders: Some(HashSet::from([f])),
+            ..query()
+        };
+        assert!(!q.matches(&entry(150, None, "x")));
+        let noted = AuditEntry {
+            folders: vec![g, f],
+            ..entry(150, None, "POST /folders/{id}/members")
+        };
+        assert!(q.matches(&noted));
+        let by_path = AuditEntry {
+            path: format!("/folders/{f}"),
+            ..entry(150, None, "PATCH /folders/{id}")
+        };
+        assert!(q.matches(&by_path));
+        let other = AuditEntry {
+            folders: vec![g],
+            detail: Some(format!("folder create /{f}")),
+            ..entry(150, None, "POST /folders")
+        };
+        assert!(!q.matches(&other));
+        // 옛 노드가 읽는 꼴: 칸이 없으면 거르지 않는다.
+        let json = serde_json::to_value(query()).unwrap();
+        assert!(json.get("folders").is_none());
     }
 
     #[test]

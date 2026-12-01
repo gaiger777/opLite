@@ -2173,6 +2173,7 @@ mod tests {
                     user: None,
                     action: None,
                     limit: 100,
+                    folders: None,
                 })
                 .await
                 .unwrap();

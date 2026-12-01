@@ -114,7 +114,11 @@ orbivisorctl network create lan-a --bridge br0 --folder /teamA     # 네트워�
   종류 폴더 아래에 두지는 못한다.
 - **바꾸기.** 종류 폴더는 부모가 맨 위나 공간일 때 **공간으로 바꾸기**(`PATCH /folders/{id} {kind:"workspace"}`, CLI
   `folder convert /teamA`) — 담긴 것·grant·할당량은 그대로다. 되돌리기(`folder convert workspace:/team-a --to vm`)는 담긴 것이
-  그 종류뿐이고 하위에 공간이 없을 때만이다(아니면 **409** `folder_not_empty`).
+  그 종류뿐이고 하위에 공간이 없을 때만이다(아니면 **409** `folder_not_empty`). 공간으로 바꾸기는 공간 만들기와 같아 그 폴더와
+  부모(맨 위면 루트)의 `inventory.folder`가 함께 있어야 한다.
+- **맨 위 이름.** 맨 위에서 공간과 종류 폴더는 같은 이름(대소문자 무시)을 함께 갖지 못한다(**409** `name_taken` — 만들기·바꾸기·
+  이름 바꾸기). 경로 `/team-a`가 공간인지 VM 폴더인지 모호해지기 때문이다. 그 전에 생긴 그런 이름은 선언형 계획(`ambiguous_folder`)·
+  DR 복원 폴더·VMware 이전의 폴더 따라 만들기가 오류로 알린다 — 하나의 이름을 바꾼다.
 - **할당량.** VM 차원과 네트워크 차원(vCPU·메모리·디스크·VM 수·전용 vCPU·백업·네트워크·라우터·유동 IP·부하 분산기)을 함께 둔다.
   웹은 한 대화상자다.
 - **권한.** 평가는 그대로 합집합이다. 공간에 건 grant는 그 안의 모든 종류에 닿는다 — "VM만 주려던" grant가 네트워크·풀에도 닿으니
@@ -457,8 +461,9 @@ orbivisorctl user list                         # 2FA 열
 `/watch`의 종류에 `folder`·`access-role`·`grant`·`group`이 더해졌다. 오류: 404, 403 `forbidden`, 400 `folder_required`, 409
 `quota_exceeded`·`folder_not_empty`·`folder_cycle`·`folder_too_deep`·`name_taken`·`role_in_use`·`group_in_use`·`cluster_upgrading`,
 401 `second_factor_required`·`invalid_second_factor`, 403 `enrollment_required`. 감사 설명 예: `folder create /teamA/prod`,
-`folder move vm web -> /teamA`, `grant add group:team-a operator on /teamA`, `role create team-admin`, `folder create workspace
-/team-a`, `folder convert /team-a -> workspace`. 감사 읽기 `GET /audit?folder=<id>&deep=true`는 그 폴더(와 하위)에 관한 줄만이다.
+`folder move vm web / -> /teamA`(원본 폴더를 함께), `grant add group:team-a operator on /teamA`, `role create team-admin`, `folder create workspace
+/team-a`, `folder convert /team-a -> workspace`. 감사 읽기 `GET /audit?folder=<id>&deep=true`는 그 폴더(와 하위)에 관한 줄만이다 — 감사 줄이 남긴 폴더 id(`folders`: 폴더 쓰기의
+그 폴더와 옛·새 부모, grant 대상, 옮기기의 대상·원본)로 맞추므로 이름을 바꿔도 옛 줄이 남는다.
 
 ## 버전이 섞인 클러스터
 

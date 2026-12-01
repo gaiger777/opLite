@@ -703,6 +703,7 @@ async fn audit_details(env: &Env, action: &str, ready: impl Fn(&[String]) -> boo
                 user: None,
                 action: None,
                 limit: 1000,
+                folders: None,
             })
             .await
             .unwrap()

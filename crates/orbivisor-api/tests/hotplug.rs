@@ -1586,6 +1586,7 @@ async fn cdrom_media_change_while_running() {
                 user: None,
                 action: None,
                 limit: 1000,
+                folders: None,
             })
             .await
             .unwrap();

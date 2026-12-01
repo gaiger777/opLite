@@ -94,7 +94,8 @@ pub fn groups_of(snap: &AuthzSnapshot, user: Uuid) -> HashSet<Uuid> {
         .collect()
 }
 
-fn role_privileges(snap: &AuthzSnapshot, role: &RoleRef) -> PrivSet {
+/// 역할 하나의 권한(지워진 사용자 정의 역할은 빈 것)
+pub fn role_privileges(snap: &AuthzSnapshot, role: &RoleRef) -> PrivSet {
     match role {
         RoleRef::Builtin { role } => builtin_privileges(*role),
         RoleRef::Custom { id } => snap.roles.get(id).copied().unwrap_or_default(),

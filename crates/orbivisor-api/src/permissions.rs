@@ -756,6 +756,14 @@ fn principal_name(state: &AppState, p: &PrincipalRef) -> Result<String, ApiError
     })
 }
 
+/// 감사에 남기는 대상 폴더(계획 83 리뷰 1 — 폴더 기록 탭이 id로 거른다)
+fn target_folder(t: &GrantTarget) -> Option<Uuid> {
+    match *t {
+        GrantTarget::Folder { id } => Some(id),
+        _ => None,
+    }
+}
+
 /// 감사에 쓰는 대상 이름(`/`, `/teamA/prod`, `vm web`)
 fn target_name(state: &AppState, t: &GrantTarget) -> String {
     match *t {
@@ -928,6 +936,7 @@ pub async fn create_grant(
             " (no propagate)"
         }
     ));
+    audit.folders([target_folder(&grant.spec.target)]);
     if query.dry_run {
         audit.dry_run();
         return Ok((StatusCode::OK, Json(grant)));
@@ -992,6 +1001,7 @@ pub async fn delete_grant(
         "grant remove {who} {role} on {}",
         target_name(&state, &grant.spec.target)
     ));
+    audit.folders([target_folder(&grant.spec.target)]);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1120,6 +1130,38 @@ pub struct EffectivePermissions {
     pub grants: Vec<Grant>,
     /// 권한마다 그것을 주는 근거(`grants`의 grant id나 전역 역할, 계획 83). `privileges`에 있는 권한만 있다.
     pub sources: BTreeMap<String, Vec<PrivilegeSource>>,
+    /// `grants`의 주체 이름(계획 83 리뷰 1 — 이름만, 사용자 목록을 읽지 못하는 위임자의 화면에)
+    pub principals: Vec<crate::folders::PrincipalName>,
+}
+
+/// grant들의 주체 이름(겹침 없이, 지워진 주체는 뺀다). 역할·이메일·구성원은 넣지 않는다.
+fn grant_principals(
+    state: &AppState,
+    grants: &[Grant],
+) -> Result<Vec<crate::folders::PrincipalName>, ApiError> {
+    let mut out: Vec<crate::folders::PrincipalName> = Vec::new();
+    for g in grants {
+        let found = match g.spec.principal {
+            PrincipalRef::User { id } => state
+                .cluster
+                .get::<UserSpec>(id)?
+                .map(|u| ("user", id, u.name)),
+            PrincipalRef::Group { id } => state
+                .cluster
+                .get::<GroupSpec>(id)?
+                .map(|g| ("group", id, g.name)),
+        };
+        if let Some((kind, id, name)) = found
+            && !out.iter().any(|p| p.id == id)
+        {
+            out.push(crate::folders::PrincipalName {
+                kind: kind.into(),
+                id,
+                name,
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// 경로의 대상 문자열을 찾는다(없거나 볼 수 없으면 404).
@@ -1252,6 +1294,7 @@ pub async fn effective_permissions(
         role: user.spec.role,
         object: q.object,
         privileges: names(privileges),
+        principals: grant_principals(&state, &grants)?,
         grants,
         sources: by_privilege,
     }))
@@ -1279,6 +1322,8 @@ pub struct WhoPermissions {
     pub object: String,
     /// 이 대상에 직접 건 것과 조상에 propagate로 건 것
     pub grants: Vec<Grant>,
+    /// `grants`의 주체 이름(계획 83 리뷰 1 — 이름만)
+    pub principals: Vec<crate::folders::PrincipalName>,
     /// 전역 역할(`none`이 아닌)이 있는 사용자 — 루트에 건 암묵 grant다. 루트 `cluster.admin`이 아니면 비어 있다.
     pub users: Vec<RoleHolder>,
 }
@@ -1299,7 +1344,7 @@ pub async fn who_permissions(
         .require(&principal, Privilege::PermissionModify, &target)?;
     let chain = state.authz.with_snapshot(|snap| chain_of(snap, &target))?;
     let (_, all) = state.cluster.list::<GrantSpec>()?;
-    let grants = all
+    let grants: Vec<Grant> = all
         .into_iter()
         .filter(|g| reaches(&g.spec.target, g.spec.propagate, &target, &chain))
         .collect();
@@ -1320,6 +1365,7 @@ pub async fn who_permissions(
         .collect();
     Ok(Json(WhoPermissions {
         object: q.object,
+        principals: grant_principals(&state, &grants)?,
         grants,
         users,
     }))

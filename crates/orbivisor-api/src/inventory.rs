@@ -44,7 +44,7 @@ pub(crate) const MEMBER_KINDS: [Kind; 6] = [
     Kind::StoragePool,
 ];
 
-/// 개수 캐시의 수명(설계 §8 — 같은 주체가 5초 안에 다시 물으면 세대가 같을 때 그대로 준다)
+/// 개수 캐시의 수명(설계 §8): 같은 리비전에서 위임 색인 세대만 바뀌었을 때 앞 답을 주는 시간
 const COUNTS_TTL: Duration = Duration::from_secs(5);
 /// 개수 캐시에 두는 주체 수(넘으면 비운다)
 const COUNTS_CACHE: usize = 1024;
@@ -212,12 +212,13 @@ fn entry_of(kind: Kind, raw: &RawResource) -> Option<Entry> {
     })
 }
 
-/// 어느 리비전의 인벤토리 표
+/// 어느 리비전의 인벤토리 표. 줄은 `Arc`라 변경을 적용하려고 표를 복제해도(읽는 쪽이 앞 표를 쥐고 있을 때) 줄 자체는
+/// 복제하지 않는다(리뷰 1 S-M6).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Snapshot {
     pub revision: u64,
-    pub items: HashMap<(Kind, Uuid), Entry>,
-    pub folders: HashMap<Uuid, Folder>,
+    pub items: HashMap<(Kind, Uuid), Arc<Entry>>,
+    pub folders: HashMap<Uuid, Arc<Folder>>,
 }
 
 impl Snapshot {
@@ -228,13 +229,13 @@ impl Snapshot {
                 if kind == Kind::Folder {
                     if let Some((spec, status)) = typed::<FolderSpec>(&resource) {
                         self.folders
-                            .insert(resource.id, folder_of(&resource, spec, status));
+                            .insert(resource.id, Arc::new(folder_of(&resource, spec, status)));
                     } else {
                         self.folders.remove(&resource.id);
                     }
                 } else if MEMBER_KINDS.contains(&kind) {
                     match entry_of(kind, &resource) {
-                        Some(e) => self.items.insert((kind, resource.id), e),
+                        Some(e) => self.items.insert((kind, resource.id), Arc::new(e)),
                         None => self.items.remove(&(kind, resource.id)),
                     };
                 }
@@ -266,6 +267,8 @@ fn folder_of(raw: &RawResource, spec: FolderSpec, status: FolderStatus) -> Folde
 struct Inner {
     feed: Option<Watch>,
     snap: Option<Arc<Snapshot>>,
+    /// 표를 새로 뜰 때마다 오른다: 잠금 밖에서 뜬 표는 그 사이 다른 쪽이 먼저 넣지 않았을 때만 넣는다.
+    epoch: u64,
 }
 
 /// 주체 하나의 개수 캐시
@@ -277,11 +280,31 @@ struct CachedCounts {
 }
 
 /// 이 노드의 인벤토리 표. 처음 읽을 때 저장소에서 뜨고, 그 뒤로는 읽을 때마다 변경 구독에 쌓인 것을 기다리지 않고
-/// 꺼내 고친다(권한 색인의 세대와 같은 방식). 구독이 끊기면(밀림·스냅샷 설치) 다시 뜬다.
+/// 꺼내 고친다(권한 색인의 세대와 같은 방식). 구독이 끊기면(밀림·스냅샷 설치) 다시 뜬다. 뜨기는 잠금 밖
+/// `spawn_blocking`에서 해(리뷰 1 S-M6) 다른 요청과 비동기 실행기를 막지 않는다.
 pub struct Inventory {
     cluster: Arc<Cluster>,
     inner: Mutex<Inner>,
     counts: Mutex<HashMap<Subject, CachedCounts>>,
+}
+
+/// 저장소에서 표를 뜬다(막는 읽기).
+fn load(c: &Cluster) -> Result<Snapshot, ApiError> {
+    let mut snap = Snapshot {
+        revision: c.revision(),
+        ..Snapshot::default()
+    };
+    for f in c.list::<FolderSpec>()?.1 {
+        snap.folders.insert(f.id, Arc::new(f));
+    }
+    for kind in MEMBER_KINDS {
+        for raw in c.list_raw(kind)?.1 {
+            if let Some(e) = entry_of(kind, &raw) {
+                snap.items.insert((kind, raw.id), Arc::new(e));
+            }
+        }
+    }
+    Ok(snap)
 }
 
 impl Inventory {
@@ -293,58 +316,58 @@ impl Inventory {
         }
     }
 
-    fn load(&self) -> Result<Snapshot, ApiError> {
-        let c = &self.cluster;
-        let mut snap = Snapshot {
-            revision: c.revision(),
-            ..Snapshot::default()
+    /// 쌓인 변경을 적용한 지금 표. 표가 없거나 구독이 끊겼으면 None(그때 `epoch`를 준다).
+    fn current(&self) -> Result<Arc<Snapshot>, u64> {
+        let mut inner = self.inner.lock().unwrap();
+        let Inner { feed, snap, epoch } = &mut *inner;
+        let (Some(watch), Some(snap)) = (feed.as_mut(), snap.as_mut()) else {
+            return Err(*epoch);
         };
-        for f in c.list::<FolderSpec>()?.1 {
-            snap.folders.insert(f.id, f);
-        }
-        for kind in MEMBER_KINDS {
-            for raw in c.list_raw(kind)?.1 {
-                if let Some(e) = entry_of(kind, &raw) {
-                    snap.items.insert((kind, raw.id), e);
+        // 쌓인 것을 모아 한 번에 적용한다(표 복제는 많아야 한 번 — 줄은 `Arc`).
+        let mut events = Vec::new();
+        loop {
+            match watch.next().now_or_never() {
+                None => break,
+                Some(Ok(WatchEvent::Reset { .. }) | Err(_)) => {
+                    inner.feed = None;
+                    inner.snap = None;
+                    return Err(inner.epoch);
                 }
+                Some(Ok(event)) => events.push(event),
             }
         }
-        Ok(snap)
+        if !events.is_empty() {
+            let table = Arc::make_mut(snap);
+            for event in events {
+                table.apply(event);
+            }
+        }
+        Ok(snap.clone())
     }
 
     /// 이 노드에 적용된 지금 표
-    pub(crate) fn snapshot(&self) -> Result<Arc<Snapshot>, ApiError> {
-        let mut inner = self.inner.lock().unwrap();
+    pub(crate) async fn snapshot(&self) -> Result<Arc<Snapshot>, ApiError> {
         loop {
-            if inner.feed.is_none() || inner.snap.is_none() {
-                // 구독을 먼저 열고 뜬다: 그 사이의 변경은 다시 적용해도 같다(넣기·지우기를 차례대로).
-                inner.feed = Some(
-                    self.cluster
-                        .watch(self.cluster.revision())
-                        .map_err(|e| ApiError::internal(e.to_string()))?,
-                );
-                inner.snap = Some(Arc::new(self.load()?));
-            }
-            let Inner { feed, snap } = &mut *inner;
-            let (Some(watch), Some(snap)) = (feed.as_mut(), snap.as_mut()) else {
-                unreachable!("loaded above");
+            let epoch = match self.current() {
+                Ok(snap) => return Ok(snap),
+                Err(epoch) => epoch,
             };
-            let mut reload = false;
-            loop {
-                match watch.next().now_or_never() {
-                    None => break,
-                    Some(Ok(WatchEvent::Reset { .. }) | Err(_)) => {
-                        reload = true;
-                        break;
-                    }
-                    Some(Ok(event)) => Arc::make_mut(snap).apply(event),
-                }
+            // 구독을 먼저 열고 뜬다: 그 사이의 변경은 다시 적용해도 같다(넣기·지우기를 차례대로).
+            let watch = self
+                .cluster
+                .watch(self.cluster.revision())
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            let cluster = self.cluster.clone();
+            let snap = tokio::task::spawn_blocking(move || load(&cluster))
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))??;
+            let mut inner = self.inner.lock().unwrap();
+            // 그 사이 다른 요청이 먼저 넣었으면 그것을 쓴다.
+            if inner.epoch == epoch && inner.snap.is_none() {
+                inner.epoch += 1;
+                inner.feed = Some(watch);
+                inner.snap = Some(Arc::new(snap));
             }
-            if reload {
-                inner.feed = None;
-                continue;
-            }
-            return Ok(snap.clone());
         }
     }
 }
@@ -369,7 +392,7 @@ impl<'a> View<'a> {
                         .get(&AuthzTarget::Folder(**id))
                         .contains(Privilege::SystemRead)
             })
-            .map(|(id, f)| (*id, f))
+            .map(|(id, f)| (*id, f.as_ref()))
             .collect();
         View { index, folders }
     }
@@ -594,8 +617,8 @@ pub(crate) fn count(snap: &Snapshot, index: &EffectiveIndex) -> FolderCountsResp
 }
 
 /// 볼 수 있는 폴더(와 트리의 루트)마다 바로 든 것과 하위까지 든 것의 종류별 수. 볼 수 없는 자원은 세지 않는다(볼 수 없는
-/// 폴더의 자원은 그 트리의 루트에, 부모를 볼 수 없는 폴더는 맨 위에). 같은 주체가 5초 안에 다시 물으면 권한이 그대로일 때
-/// 앞 답을 준다.
+/// 폴더의 자원은 그 트리의 루트에, 부모를 볼 수 없는 폴더는 맨 위에). 같은 주체가 같은 리비전에서 다시 물으면 앞 답을
+/// 준다(권한 색인 세대만 바뀐 것은 5초까지).
 #[utoipa::path(get, path = "/folders/counts", tag = "folders",
     responses((status = 200, body = FolderCountsResponse), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn folder_counts(
@@ -604,12 +627,14 @@ pub async fn folder_counts(
 ) -> Result<Json<FolderCountsResponse>, ApiError> {
     let subject = Subject::from(&principal);
     let index = state.authz.index(subject)?;
-    let snap = state.inventory.snapshot()?;
+    let snap = state.inventory.snapshot().await?;
     {
         let cache = state.inventory.counts.lock().unwrap();
+        // 리비전이 바뀌면(자원·폴더가 바뀜) 버린다. 같은 리비전에서 위임 색인 세대만 바뀐 것(스냅샷 설치·구독 끊김)은
+        // 5초 동안 앞 답을 준다(리뷰 1 — 만든 VM이 5초 동안 개수에 빠지던 것).
         if let Some(hit) = cache.get(&subject)
-            && hit.generation == index.generation
-            && (hit.revision == snap.revision || hit.at.elapsed() < COUNTS_TTL)
+            && hit.revision == snap.revision
+            && (hit.generation == index.generation || hit.at.elapsed() < COUNTS_TTL)
         {
             return Ok(Json(hit.counts.as_ref().clone()));
         }
@@ -827,6 +852,7 @@ pub(crate) fn contents(
                 .as_ref()
                 .is_none_or(|(n, i)| (e.name.as_str(), e.id) > (n.as_str(), *i))
         })
+        .map(Arc::as_ref)
         .collect();
     items.sort_by(|a, b| (a.name.as_str(), a.id).cmp(&(b.name.as_str(), b.id)));
     let next = (items.len() > limit).then(|| cursor(items[limit - 1]));
@@ -868,7 +894,7 @@ pub async fn folder_contents(
     Query(q): Query<ContentsQuery>,
 ) -> Result<Json<ContentsResponse>, ApiError> {
     let index = state.authz.index(Subject::from(&principal))?;
-    let snap = state.inventory.snapshot()?;
+    let snap = state.inventory.snapshot().await?;
     Ok(Json(contents(&snap, &index, &id, &q)?))
 }
 
@@ -919,6 +945,8 @@ pub struct SearchQuery {
     pub kinds: Option<String>,
     /// 이 폴더(`root`면 그 자원 트리의 맨 위)로 옮길 수 있는지 줄마다 판정한다.
     pub movable_to: Option<String>,
+    /// `root`면 그 트리의 맨 위(보는 사람에게 — 볼 수 없는 폴더에 든 것 포함)에 있는 것만(리뷰 1 — 화면의 "루트만")
+    pub folder: Option<String>,
     /// 최대 줄 수(1~200, 기본 50)
     pub limit: Option<usize>,
 }
@@ -930,6 +958,16 @@ pub(crate) fn search(
 ) -> Result<SearchResponse, ApiError> {
     let view = View::new(snap, index);
     let limit = q.limit.unwrap_or(50);
+    let root_only = match q.folder.as_deref() {
+        None => false,
+        Some("root") => true,
+        Some(other) => {
+            return Err(ApiError::bad_request(format!(
+                "folder must be root, not {other:?}"
+            )));
+        }
+    };
+
     if !(1..=200).contains(&limit) {
         return Err(ApiError::bad_request("limit must be 1-200"));
     }
@@ -977,7 +1015,9 @@ pub(crate) fn search(
                 .is_none_or(|ks| ks.iter().any(|k| k.matches(e)))
                 && name_matches(&e.name, text.as_deref())
                 && view.sees(e)
+                && (!root_only || view.location(e).is_none())
         })
+        .map(Arc::as_ref)
         .collect();
     found.sort_by(|a, b| (a.name.as_str(), a.id).cmp(&(b.name.as_str(), b.id)));
     found.truncate(limit);
@@ -1039,7 +1079,7 @@ pub async fn inventory_search(
     Query(q): Query<SearchQuery>,
 ) -> Result<Json<SearchResponse>, ApiError> {
     let index = state.authz.index(Subject::from(&principal))?;
-    let snap = state.inventory.snapshot()?;
+    let snap = state.inventory.snapshot().await?;
     Ok(Json(search(&snap, &index, &q)?))
 }
 
@@ -1127,8 +1167,10 @@ mod tests {
                 } else {
                     FolderKind::Vm
                 };
-                snap.folders
-                    .insert(fid, folder(fid, format!("f{depth}-{i}"), kind, parent));
+                snap.folders.insert(
+                    fid,
+                    Arc::new(folder(fid, format!("f{depth}-{i}"), kind, parent)),
+                );
                 auth.folders.insert(fid, FolderNode { parent, kind });
                 level.push(fid);
             }
@@ -1138,7 +1180,7 @@ mod tests {
         for v in 0..vms {
             let f = (rng.below(10) > 0).then(|| all[rng.below(all.len())]);
             let e = vm_entry(v as u128, f);
-            snap.items.insert((Kind::Vm, e.id), e);
+            snap.items.insert((Kind::Vm, e.id), Arc::new(e));
         }
         for u in 0..1000u128 {
             auth.users.insert(
@@ -1278,6 +1320,7 @@ mod tests {
             q: Some("vm-1".into()),
             kinds: None,
             movable_to: Some(target.to_string()),
+            folder: None,
             limit: Some(50),
         };
         let search_time = best(5, || {
@@ -1286,7 +1329,11 @@ mod tests {
         let seen = count(&snap, &index).items["root-vm"].subtree.vm;
         let list = crate::resources::List {
             revision: 1,
-            items: snap.folders.values().cloned().collect::<Vec<_>>(),
+            items: snap
+                .folders
+                .values()
+                .map(|f| f.as_ref().clone())
+                .collect::<Vec<_>>(),
         };
         let json = serde_json::to_vec(&list).unwrap().len();
         let counts_json = serde_json::to_vec(&count(&snap, &admin)).unwrap().len();

@@ -111,6 +111,7 @@ async fn audit_entries(env: &Env, found: impl Fn(&[AuditEntry]) -> bool) -> Vec<
                 user: None,
                 action: None,
                 limit: 1000,
+                folders: None,
             })
             .await
             .unwrap();

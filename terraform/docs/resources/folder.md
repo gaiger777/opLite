@@ -34,7 +34,7 @@ resource "orbivisor_folder" "web" {
 
 ### Required
 
-- `kind` (String) Tree: `vm`, `network`, `storage` or `workspace`.
+- `kind` (String) Tree: `vm`, `network`, `storage` or `workspace`. Changing it replaces the folder, which fails while the folder holds anything; to turn a folder into a workspace in place run `orbivisorctl folder convert`, then `terraform state rm` the old address and import the new key (`workspace:/path`).
 - `name` (String) Name (unique per kind; DNS label). Changing it replaces the object.
 
 ### Optional

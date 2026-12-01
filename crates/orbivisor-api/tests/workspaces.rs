@@ -108,6 +108,7 @@ async fn audit_until(env: &Env, found: impl Fn(&[AuditEntry]) -> bool) -> Vec<Au
                 user: None,
                 action: None,
                 limit: 1000,
+                folders: None,
             })
             .await
             .unwrap();
@@ -190,7 +191,7 @@ async fn one_workspace_one_grant_covers_every_kind() {
             && es.iter().any(|e| {
                 e.detail.as_deref().is_some_and(|d| {
                     d.starts_with(
-                        "folder move vm a-web, network a-lan, storage-pool a-pool -> /team-a",
+                        "folder move vm a-web /, network a-lan /, storage-pool a-pool / -> /team-a",
                     )
                 })
             })
@@ -331,6 +332,43 @@ async fn converting_folders() {
     );
 }
 
+/// 리뷰 1 S-M1: 종류 폴더 → 공간은 공간 만들기와 같은 수준이라 부모(없으면 루트)의 `inventory.folder`도 있어야 한다.
+/// 그 폴더만 다스리는 위임자는 403, 부모 공간을 다스리는 위임자는 된다.
+#[tokio::test]
+async fn converting_to_a_workspace_needs_the_parent() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let a = folder(&admin, "teamA", "vm", None).await;
+    let w = folder(&admin, "ws", "workspace", None).await;
+    let b = folder(&admin, "teamB", "vm", Some(&w)).await;
+    let (_, group) = user_in_group(&admin, "alice", "team-a").await;
+    grant(&admin, &group, "admin", &a).await;
+    let alice = env.login("alice", "password-1").await;
+    let (status, body) = alice
+        .patch(
+            &format!("/folders/{a}"),
+            json!({ "kind": "workspace" }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    // 이름 바꾸기는 그 폴더의 inventory.folder로 그대로 된다.
+    let (status, body) = alice
+        .patch(&format!("/folders/{a}"), json!({ "name": "teamA2" }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    grant(&admin, &group, "admin", &w).await;
+    let (status, body) = alice
+        .patch(
+            &format!("/folders/{b}"),
+            json!({ "kind": "workspace" }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["kind"], "workspace");
+}
+
 /// 공간 할당량은 VM 차원과 네트워크 차원을 함께 받는다. 스토리지 폴더처럼 차원이 없는 것은 그대로 400.
 #[tokio::test]
 async fn workspace_quota_takes_vm_and_network_dimensions() {
@@ -469,4 +507,81 @@ async fn manifests_declare_workspaces() {
     let (status, plan) = admin.post("/apply?dry_run=true", body).await;
     assert_eq!(status, StatusCode::OK, "{plan}");
     assert_eq!(plan["summary"]["unchanged"], 4, "{plan}");
+}
+
+/// 리뷰 1 S-M5: 루트에서 공간과 종류 폴더는 같은 이름(대소문자 무시)을 함께 갖지 못한다(409 `name_taken`) — 만들기,
+/// 바꾸기, 이름 바꾸기 모두. 종류 폴더끼리(VM·네트워크)는 트리가 달라 된다. 이미 있는 모호한 이름(저장소에 바로 넣은 것)은
+/// 선언형 계획이 `ambiguous_folder`로 막는다.
+#[tokio::test]
+async fn top_level_workspaces_and_folders_do_not_share_names() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    folder(&admin, "team-a", "vm", None).await;
+    folder(&admin, "team-a", "network", None).await;
+    let taken = |status: StatusCode, body: &Value| {
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "name_taken", "{body}");
+    };
+    let (status, body) = admin
+        .post("/folders", json!({ "name": "Team-A", "kind": "workspace" }))
+        .await;
+    taken(status, &body);
+    let ws = folder(&admin, "team-b", "workspace", None).await;
+    let (status, body) = admin
+        .post("/folders", json!({ "name": "TEAM-B", "kind": "vm" }))
+        .await;
+    taken(status, &body);
+    // 공간 아래에서는 상관없다(형제 이름 규칙만).
+    folder(&admin, "team-a", "vm", Some(&ws)).await;
+    // 바꾸기·이름 바꾸기도
+    let c = folder(&admin, "c", "vm", None).await;
+    let (status, body) = admin
+        .patch(&format!("/folders/{c}"), json!({ "name": "team-b" }), None)
+        .await;
+    taken(status, &body);
+    let (status, body) = admin
+        .post("/folders", json!({ "name": "c", "kind": "network" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin
+        .patch(
+            &format!("/folders/{c}"),
+            json!({ "kind": "workspace" }),
+            None,
+        )
+        .await;
+    taken(status, &body);
+
+    // 이미 있는 모호한 이름: 루트 VM 폴더 `old`와 공간 `old`
+    folder(&admin, "old", "vm", None).await;
+    let id = uuid::Uuid::now_v7();
+    let mut f: orbivisor_types::folder::Folder = orbivisor_types::resource::Resource::new(
+        id.to_string(),
+        orbivisor_types::folder::FolderSpec {
+            name: "old".into(),
+            kind: orbivisor_types::folder::FolderKind::Workspace,
+            parent: None,
+            quota: None,
+        },
+    );
+    f.id = id;
+    env.cluster.create(&f).await.unwrap();
+    let body = json!({
+        "documents": [doc("Network", "n1", Some("/old"), json!({ "bridge": "vmbr0" }))],
+        "apply_set": "amb",
+    });
+    let (status, plan) = admin.post("/apply?dry_run=true", body).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    // 네트워크 트리에는 `old` 폴더가 없어 공간이 답이다(모호하지 않다).
+    assert_eq!(plan["summary"]["blocked"], 0, "{plan}");
+    let body = json!({
+        "documents": [doc("Vm", "v1", Some("/old"), vm_request("v1")["spec"].clone())],
+        "apply_set": "amb",
+    });
+    let (status, plan) = admin.post("/apply?dry_run=true", body).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(
+        plan["steps"][0]["problems"][0]["code"], "ambiguous_folder",
+        "{plan}"
+    );
 }

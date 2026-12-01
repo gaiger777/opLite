@@ -217,6 +217,7 @@ async fn audit_detail(env: &Env) -> Option<String> {
                 user: None,
                 action: Some("POST /volumes/download".into()),
                 limit: 100,
+                folders: None,
             })
             .await
             .unwrap();

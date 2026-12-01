@@ -133,7 +133,7 @@ var Kinds = []*Kind{
 		Description: "A folder in the VM, network or storage tree, or a workspace holding all three kinds (permissions and quotas follow it). `folder` is the parent path.",
 		Folder:      true,
 		Fields: []Field{
-			{Name: "kind", Type: String, Required: true, Replace: true, Description: "Tree: `vm`, `network`, `storage` or `workspace`."},
+			{Name: "kind", Type: String, Required: true, Replace: true, Description: "Tree: `vm`, `network`, `storage` or `workspace`. Changing it replaces the folder, which fails while the folder holds anything; to turn a folder into a workspace in place run `orbivisorctl folder convert`, then `terraform state rm` the old address and import the new key (`workspace:/path`)."},
 			{Name: "quota", Type: Dynamic, Description: "Quota for the folder and everything under it, e.g. `{ vcpus = 16, memory_mib = 65536 }`."},
 		},
 		Excluded: map[string]string{"name": "metadata.name", "parent": "metadata.folder (parent path)"},

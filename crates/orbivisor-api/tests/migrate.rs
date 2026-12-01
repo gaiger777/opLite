@@ -672,6 +672,7 @@ async fn audit_detail(env: &Env, action: &str, status: u16) -> Option<String> {
                 user: None,
                 action: None,
                 limit: 1000,
+                folders: None,
             })
             .await
             .unwrap();

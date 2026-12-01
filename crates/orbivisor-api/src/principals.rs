@@ -46,10 +46,6 @@ pub struct PrincipalMatch {
     pub kind: PrincipalType,
     pub id: Uuid,
     pub name: String,
-    /// 외부 사용자의 영역(LDAP·OIDC). 로컬 사용자는 없다.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub realm: Option<String>,
     /// 그룹의 구성원 수(로컬 구성원)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -115,7 +111,6 @@ pub async fn list_principals(
                     kind: PrincipalType::Group,
                     id: g.id,
                     name: g.name,
-                    realm: None,
                     members: Some(g.spec.members.len()),
                     external: !g.spec.external.is_empty(),
                 },
@@ -131,7 +126,6 @@ pub async fn list_principals(
                     kind: PrincipalType::User,
                     id: u.id,
                     name: u.name,
-                    realm: u.spec.realm,
                     members: None,
                     external: false,
                 },

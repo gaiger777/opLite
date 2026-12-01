@@ -120,7 +120,8 @@ async fn move_dry_run_previews_quota_and_lost_access() {
     assert_eq!(quota["limits"][0]["after"]["vms"], 2);
     assert_eq!(
         preview["access"],
-        json!([{ "kind": "vm", "key": "x", "loses": [{ "type": "group", "id": group, "name": "legacy-ops" }], "hidden": 0 }]),
+        json!([{ "kind": "vm", "key": "x", "loses": [{ "type": "group", "id": group, "name": "legacy-ops",
+                 "lost_privileges": ["system.read", "alert.read", "cluster.read"] }], "hidden": 0 }]),
         "{preview}"
     );
     // 실제 옮기기는 할당량 때문에 x가 실패한다(미리 보기와 같은 셈).
@@ -181,6 +182,53 @@ async fn move_dry_run_previews_quota_and_lost_access() {
         preview["access"][0]["loses"][0]["name"], "dave",
         "{preview}"
     );
+}
+
+/// 리뷰 1 S-M4: 잃는 것은 주체 id가 아니라 권한으로 견준다. 대상 쪽에 그룹 grant(operator)가 있는 사용자는 잃지
+/// 않고, 대상 쪽에 더 좁은 grant(viewer)만 있는 사용자는 빠지는 권한과 함께 나온다.
+#[tokio::test]
+async fn move_preview_compares_effective_privileges() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let src = folder(&admin, "src", "vm", None, Value::Null).await;
+    let dst = folder(&admin, "dst", "vm", None, Value::Null).await;
+    vm(&admin, "m", Some(&src)).await;
+    let erin = user(&admin, "erin", "none").await;
+    let frank = user(&admin, "frank", "none").await;
+    let (status, body) = admin
+        .post(
+            "/groups",
+            json!({ "name": "ops", "spec": { "members": [erin] } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let ops = body["id"].as_str().unwrap().to_string();
+    for (who, role, at) in [
+        (json!({ "type": "user", "id": erin }), "operator", &src),
+        (json!({ "type": "group", "id": ops }), "operator", &dst),
+        (json!({ "type": "user", "id": frank }), "operator", &src),
+        (json!({ "type": "user", "id": frank }), "viewer", &dst),
+    ] {
+        grant(&admin, who, builtin(role), at, true).await;
+    }
+    let (status, preview) = admin
+        .post(
+            &format!("/folders/{dst}/members?dry_run=true"),
+            json!({ "items": [{ "kind": "vm", "key": "m" }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let loses = preview["access"][0]["loses"].as_array().unwrap();
+    assert_eq!(loses.len(), 1, "{preview}");
+    assert_eq!(loses[0]["name"], "frank");
+    let lost: Vec<&str> = loses[0]["lost_privileges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    assert!(lost.contains(&"vm.power"), "{lost:?}");
+    assert!(!lost.contains(&"system.read"), "{lost:?}");
 }
 
 /// grant 미리 보기: 위임 검사만 하고 쓰지 않는다(통과 200, 거절은 같은 403·404).
@@ -346,7 +394,8 @@ async fn effective_shows_scope_and_sources() {
     );
 }
 
-/// 폴더 기록: 그 폴더(와 하위)에 관한 감사 줄만, 경로는 낱말로(`/team-a`는 `/team-ab`가 아님). admin만.
+/// 폴더 기록: 그 폴더(와 하위)에 관한 감사 줄만, 경로 문자열이 아니라 감사 줄에 남긴 폴더 id로 맞춘다(리뷰 1 S-M3 —
+/// 이름을 바꿔도 옛 줄이 남고, 나중에 같은 이름을 가진 다른 폴더의 줄은 섞이지 않는다). 옮기기에는 원본 폴더도. admin만.
 #[tokio::test]
 async fn audit_filters_by_folder() {
     let env = Env::start().await;
@@ -388,11 +437,23 @@ async fn audit_filters_by_folder() {
             .collect()
     };
     let start = Instant::now();
+    // 이름을 바꾸고 같은 옛 이름으로 다른 폴더를 만든다.
+    let (status, body) = admin
+        .patch(
+            &format!("/folders/{team}"),
+            json!({ "name": "team-x" }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    folder(&admin, "team-a", "vm", None, Value::Null).await;
     let deep = loop {
         let (status, body) = admin.get(&format!("/audit?folder={team}&deep=true")).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let d = details(&body);
-        if d.iter().any(|x| x.starts_with("grant add user:alice")) {
+        if d.iter().any(|x| x.starts_with("grant add user:alice"))
+            && d.iter().any(|x| x == "folder rename \"team-x\" /team-x")
+        {
             break d;
         }
         assert!(start.elapsed() < WAIT, "{d:?}");
@@ -402,19 +463,32 @@ async fn audit_filters_by_folder() {
         "folder create /team-a",
         "folder create /team-a/prod",
         "folder convert /team-a -> workspace",
-        "folder move vm web -> /team-a/prod",
+        "folder move vm web / -> /team-a/prod",
         "grant add user:alice viewer on /team-a",
     ] {
         assert!(deep.iter().any(|d| d == want), "{want}: {deep:?}");
     }
     assert!(!deep.iter().any(|d| d.contains("team-ab")), "{deep:?}");
+    // 새 `team-a`를 만든 줄은 이 폴더의 것이 아니다.
+    assert_eq!(
+        deep.iter()
+            .filter(|d| *d == "folder create /team-a")
+            .count(),
+        1,
+        "{deep:?}"
+    );
     let (_, body) = admin.get(&format!("/audit?folder={team}")).await;
     let flat = details(&body);
     assert!(
         flat.iter().any(|d| d == "folder create /team-a"),
         "{flat:?}"
     );
-    assert!(!flat.iter().any(|d| d.contains("/team-a/prod")), "{flat:?}");
+    // 하위 폴더 만들기는 이 폴더의 내용이 바뀐 것이라 보이지만, 하위 폴더로 옮기기는 `deep`에서만이다.
+    assert!(
+        flat.iter().any(|d| d == "folder create /team-a/prod"),
+        "{flat:?}"
+    );
+    assert!(!flat.iter().any(|d| d.contains("folder move")), "{flat:?}");
     assert_eq!(
         admin
             .get(&format!("/audit?folder={}", uuid::Uuid::now_v7()))

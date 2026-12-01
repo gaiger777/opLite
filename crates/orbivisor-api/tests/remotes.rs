@@ -871,6 +871,7 @@ async fn proxied_changes_are_audited_here() {
                 user: None,
                 action: None,
                 limit: 1000,
+                folders: None,
             })
             .await
             .unwrap();

@@ -140,6 +140,32 @@ fn check_parent_kind(
     }
 }
 
+/// 루트의 이름 하나 규칙(리뷰 1 S-M5): 루트에서 공간과 종류 폴더는 같은 이름(대소문자 무시)을 함께 갖지 못한다 —
+/// 경로 `/team-a`가 공간인지 VM 폴더인지 모호해진다(선언형·DR·Terraform 경로 풀기). 종류 폴더끼리는 트리가 달라 된다.
+/// 상태 머신의 형제 이름 키는 종류마다라 여기(API)에서 본다(섞인 판의 상태 머신 판단을 바꾸지 않게).
+fn check_root_name(state: &AppState, id: Uuid, spec: &FolderSpec) -> Result<(), ApiError> {
+    if spec.parent.is_some() {
+        return Ok(());
+    }
+    let clash = state.cluster.list::<FolderSpec>()?.1.into_iter().find(|f| {
+        f.id != id
+            && f.spec.parent.is_none()
+            && (f.spec.kind == FolderKind::Workspace) != (spec.kind == FolderKind::Workspace)
+            && f.spec.name.to_lowercase() == spec.name.to_lowercase()
+    });
+    match clash {
+        Some(f) => Err(ApiError::conflict(
+            "name_taken",
+            format!(
+                "a {} folder named {:?} is already at the top; a workspace and a folder at the top cannot share a name",
+                f.spec.kind.as_str(),
+                f.spec.name
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
@@ -243,6 +269,7 @@ pub async fn create_folder(
         )?;
     }
     check_parent_kind(&state, spec.parent, spec.kind)?;
+    check_root_name(&state, id, &spec)?;
     if state.cluster.list::<FolderSpec>()?.1.len() >= MAX_FOLDERS {
         return Err(ApiError::conflict(
             "too_many_folders",
@@ -262,6 +289,7 @@ pub async fn create_folder(
         "folder create {kind}{}",
         folder_path(&state.cluster, folder.id)
     ));
+    audit.folders([Some(folder.id), folder.spec.parent]);
     Ok((StatusCode::CREATED, Json(folder)))
 }
 
@@ -350,6 +378,16 @@ pub async fn patch_folder(
             Privilege::InventoryFolder,
             AuthzTarget::Folder(folder.id),
         )?;
+        // 리뷰 1 S-M1: 종류 폴더 → 공간은 세 트리를 담는 새 공간을 만드는 것과 같아(폴더 안 grant가 다른 종류에도 닿게
+        // 된다) 부모(없으면 루트)의 `inventory.folder`도 본다 — 공간 만들기와 같은 수준.
+        if kind == FolderKind::Workspace {
+            require_at(
+                &state,
+                &principal,
+                Privilege::InventoryFolder,
+                parent_target(folder.spec.parent),
+            )?;
+        }
         converted = true;
         spec.kind = kind;
     }
@@ -394,6 +432,9 @@ pub async fn patch_folder(
     if converted || spec.parent != folder.spec.parent {
         check_parent_kind(&state, spec.parent, spec.kind)?;
     }
+    if converted || spec.parent != folder.spec.parent || spec.name != folder.spec.name {
+        check_root_name(&state, folder.id, &spec)?;
+    }
     // 하위 트리를 할당량 있는 폴더 아래로 옮기면 그 사용량이 더해진다.
     if spec.parent != folder.spec.parent {
         crate::quota::precheck(
@@ -420,6 +461,7 @@ pub async fn patch_folder(
         detail.push(format!("folder {} {path}", changes.join(", ")));
     }
     audit.detail(detail.join("; "));
+    audit.folders([Some(folder.id), folder.spec.parent, spec.parent]);
     Ok(Json(lookup::<FolderSpec>(
         &state.cluster,
         &folder.id.to_string(),
@@ -446,6 +488,7 @@ pub async fn delete_folder(
         .await?;
     crate::permissions::drop_orphans(&state.cluster).await;
     audit.detail(format!("folder delete {path}"));
+    audit.folders([Some(folder.id), folder.spec.parent]);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -509,10 +552,23 @@ pub struct AccessLoss {
     #[schema(value_type = String)]
     pub kind: Kind,
     pub key: String,
-    /// 원본 쪽 grant로 닿던 주체 가운데 대상 쪽 grant가 닿지 않는 것(부르는 사람이 그 grant를 볼 수 있는 것만)
-    pub loses: Vec<PrincipalName>,
-    /// 부르는 사람이 볼 수 없는 그런 grant의 수
+    /// 원본 쪽 grant가 닿던 주체 가운데 대상 자리에서 권한이 빠지는 것(부르는 사람이 그 grant를 볼 수 있는 것만)
+    pub loses: Vec<LostAccess>,
+    /// 부르는 사람이 그 grant를 볼 수 없는 그런 주체의 수
     pub hidden: usize,
+}
+
+/// 옮기면 권한이 빠지는 주체 하나(리뷰 1 S-M4)
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LostAccess {
+    /// `user`·`group`
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: Uuid,
+    pub name: String,
+    /// 원본 자리에 있고 대상 자리에 없는 권한(사용자는 유효 권한, 그룹은 그 그룹 grant의 권한)
+    #[schema(value_type = Vec<String>)]
+    pub lost_privileges: Vec<Privilege>,
 }
 
 /// 옮긴(또는 옮길) 항목: 이름, id, 옮기기 전 폴더
@@ -681,6 +737,7 @@ pub async fn move_members(
         .map_or_else(|| "/".to_string(), |f| folder_path(&state.cluster, f.id));
     let mut items = Vec::with_capacity(req.items.len());
     let mut moved = Vec::new();
+    let mut froms = Vec::new();
     // 미리 보기에 쓰는 옮길 항목: (종류, 열쇠, id, 옮기기 전 폴더)
     let mut planned: Vec<(Kind, String, Uuid, Option<Uuid>)> = Vec::new();
     for item in req.items {
@@ -702,8 +759,12 @@ pub async fn move_members(
                     });
                     continue;
                 }
-                let name = m.name;
-                moved.push(format!("{} {name}", item.kind.as_str()));
+                // 원본 폴더도 적는다(리뷰 1 S-M3 — `folder move vm web /F -> /G`).
+                let from = m
+                    .from
+                    .map_or_else(|| "/".to_string(), |f| folder_path(&state.cluster, f));
+                moved.push(format!("{} {} {from}", item.kind.as_str(), m.name));
+                froms.push(m.from);
                 items.push(MoveResult {
                     kind: item.kind,
                     key: item.key,
@@ -725,6 +786,7 @@ pub async fn move_members(
     }
     if !moved.is_empty() {
         audit.detail(format!("folder move {} -> {to}", moved.join(", ")));
+        audit.folders(std::iter::once(dest.as_ref().map(|f| f.id)).chain(froms));
     }
     if !dry {
         return Ok(Json(MoveMembersResponse {
@@ -752,17 +814,21 @@ pub async fn move_members(
     }))
 }
 
-/// 옮기면 권한을 잃는 주체(계획 83 설계 §8): 원본 자리에서 그 항목에 닿던 grant 가운데, 그 주체의 어떤 grant도 대상
-/// 자리에서 닿지 않는 것. 부르는 사람이 볼 수 없는 grant는 수만 센다. 전역 역할은 자리와 관계없어 잃지 않는다.
+/// 옮기면 권한을 잃는 주체(계획 83 설계 §8, 리뷰 1 S-M4): 원본 자리에서 그 항목에 grant가 닿던 주체마다 원본과 대상
+/// 자리의 권한을 견줘 빠지는 것이 있는 주체. 사용자는 유효 권한(전역 역할·그룹 grant 포함 — 대상 쪽에 그룹 grant가 있으면
+/// 잃지 않는다), 그룹은 그 그룹 grant들의 권한 합이다. 부르는 사람이 그 주체의 원본 쪽 grant를 하나도 볼 수 없으면 수만
+/// 센다. 전역 역할은 자리와 관계없어 잃지 않는다.
 fn access_losses(
     state: &AppState,
     principal: &Principal,
     to: Option<Uuid>,
     planned: &[(Kind, String, Uuid, Option<Uuid>)],
 ) -> Result<Vec<AccessLoss>, ApiError> {
-    use orbivisor_types::authz::{GrantSpec, PrincipalRef};
-    use orbivisor_types::authz_eval::{chain_of, reaches};
-    let lost: Vec<(usize, Vec<GrantSpec>)> = state.authz.with_snapshot(|snap| {
+    use orbivisor_types::authz::{GrantSpec, PrincipalRef, PrivSet};
+    use orbivisor_types::authz_eval::{chain_of, effective, reaches, role_privileges};
+    // 항목마다 (주체, 빠지는 권한, 원본 쪽에서 닿던 그 주체의 grant)
+    type Lost = Vec<(PrincipalRef, PrivSet, Vec<GrantSpec>)>;
+    let lost: Vec<(usize, Lost)> = state.authz.with_snapshot(|snap| {
         planned
             .iter()
             .enumerate()
@@ -774,39 +840,60 @@ fn access_losses(
                 };
                 let (src, dst) = (at(*from), at(to));
                 let (cs, cd) = (chain_of(snap, &src), chain_of(snap, &dst));
-                let kept: Vec<PrincipalRef> = snap
-                    .grants
-                    .iter()
-                    .filter(|g| reaches(&g.target, g.propagate, &dst, &cd))
-                    .map(|g| g.principal)
-                    .collect();
-                let gone = snap
+                // 그룹 grant들이 자리에서 주는 권한
+                let group_set = |g: Uuid, t: &AuthzTarget, chain: &[Uuid]| {
+                    snap.grants
+                        .iter()
+                        .filter(|x| x.principal == PrincipalRef::Group { id: g })
+                        .filter(|x| reaches(&x.target, x.propagate, t, chain))
+                        .fold(PrivSet::EMPTY, |acc, x| {
+                            acc | role_privileges(snap, &x.role)
+                        })
+                        .with_implied()
+                };
+                let mut out: Lost = Vec::new();
+                for g in snap
                     .grants
                     .iter()
                     .filter(|g| reaches(&g.target, g.propagate, &src, &cs))
-                    .filter(|g| !kept.contains(&g.principal))
-                    .cloned()
-                    .collect();
-                (i, gone)
+                {
+                    if let Some(row) = out.iter_mut().find(|(p, _, _)| *p == g.principal) {
+                        row.2.push(g.clone());
+                        continue;
+                    }
+                    let (before, after) = match g.principal {
+                        PrincipalRef::User { id } => {
+                            (effective(snap, id, &src), effective(snap, id, &dst))
+                        }
+                        PrincipalRef::Group { id } => {
+                            (group_set(id, &src, &cs), group_set(id, &dst, &cd))
+                        }
+                    };
+                    out.push((g.principal, before.difference(after), vec![g.clone()]));
+                }
+                out.retain(|(_, lost, _)| !lost.is_empty());
+                (i, out)
             })
             .collect()
     })?;
     let index = state.authz.index(crate::authz::Subject::from(principal))?;
     let groups = crate::permissions::my_groups(state, principal.user)?;
     let mut out = Vec::new();
-    for (i, grants) in lost {
-        if grants.is_empty() {
+    for (i, rows) in lost {
+        if rows.is_empty() {
             continue;
         }
         let (kind, key, _, _) = &planned[i];
-        let mut loses: Vec<PrincipalName> = Vec::new();
+        let mut loses = Vec::new();
         let mut hidden = 0;
-        for g in grants {
-            if !crate::permissions::grant_visible(state, &index, principal.user, &groups, &g) {
+        for (who, lost, grants) in rows {
+            if !grants.iter().any(|g| {
+                crate::permissions::grant_visible(state, &index, principal.user, &groups, g)
+            }) {
                 hidden += 1;
                 continue;
             }
-            let name = match g.principal {
+            let name = match who {
                 PrincipalRef::User { id } => state
                     .cluster
                     .get::<orbivisor_types::auth::UserSpec>(id)?
@@ -816,13 +903,12 @@ fn access_losses(
                     .get::<orbivisor_types::authz::GroupSpec>(id)?
                     .map(|g| ("group", id, g.name)),
             };
-            if let Some((kind, id, name)) = name
-                && !loses.iter().any(|p| p.id == id)
-            {
-                loses.push(PrincipalName {
+            if let Some((kind, id, name)) = name {
+                loses.push(LostAccess {
                     kind: kind.into(),
                     id,
                     name,
+                    lost_privileges: lost.iter().collect(),
                 });
             }
         }

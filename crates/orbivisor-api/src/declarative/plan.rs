@@ -772,6 +772,15 @@ async fn plan_doc(
     let tree = tree_of_doc(doc).map_err(ApiError::bad_request)?;
     let (folder, folder_for_check) = match (tree, doc.metadata.folder.as_deref()) {
         (Some(tree), Some(path)) if path != "/" => {
+            // 같은 이름의 종류 폴더와 공간이 함께 있으면 모호하다(리뷰 1 S-M5).
+            if let Some(at) = world.ambiguous(tree, path) {
+                problems.push(Problem::error(
+                    "ambiguous_folder",
+                    format!("folder path {at:?} names both a folder and a workspace; rename one"),
+                    Some("metadata.folder".into()),
+                ));
+                return Ok(blocked(view, step, problems));
+            }
             let keys = folder_keys(tree, path);
             let found = keys.iter().find_map(|key| {
                 world

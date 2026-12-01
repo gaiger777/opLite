@@ -208,6 +208,7 @@ impl Ceph {
                     user: None,
                     action: Some(action.into()),
                     limit: 100,
+                    folders: None,
                 })
                 .await
                 .unwrap();

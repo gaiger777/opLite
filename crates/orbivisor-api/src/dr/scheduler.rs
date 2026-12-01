@@ -583,7 +583,15 @@ async fn resolve_folder(
                     && f.spec.name.eq_ignore_ascii_case(part)
             })
         };
-        let found = named(FolderKind::Vm).or_else(|| named(FolderKind::Workspace));
+        // 같은 자리에 같은 이름의 VM 폴더와 공간이 둘 다 있으면 모호하다(리뷰 1 S-M5 — API가 막기 전에 생긴 것).
+        let found = match (named(FolderKind::Vm), named(FolderKind::Workspace)) {
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "folder path {folder:?}: {part:?} names both a VM folder and a workspace; rename one"
+                ));
+            }
+            (a, b) => a.or(b),
+        };
         cur = Some(match found {
             Some(f) => f.id,
             None if create => {
@@ -1597,6 +1605,56 @@ mod tests {
         let n = source_backup_name(a, &long);
         assert_eq!(n.len(), 63);
         orbivisor_types::resource::validate_name(&n).unwrap();
+    }
+
+    /// 리뷰 1 S-M5: 같은 자리에 같은 이름의 VM 폴더와 공간이 함께 있으면(API가 막기 전에 생긴 것) 경로가 모호해 실패한다.
+    #[tokio::test]
+    async fn an_ambiguous_folder_path_fails() {
+        use orbivisor_cluster::ClusterConfig;
+        use orbivisor_cluster::memnet::MemRouter;
+        use orbivisor_cluster::types::{NodeId, OrbNode};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let router = MemRouter::default();
+        let id = NodeId(Uuid::now_v7());
+        let cluster = Cluster::open(ClusterConfig::new(id, dir.path()), router.network(id))
+            .await
+            .unwrap();
+        router.register(id, &cluster);
+        cluster
+            .initialize(std::collections::BTreeMap::from([(
+                id,
+                OrbNode::single(id.to_string()),
+            )]))
+            .await
+            .unwrap();
+        cluster
+            .raft()
+            .unwrap()
+            .wait(Some(std::time::Duration::from_secs(10)))
+            .metrics(|m| m.state == openraft::ServerState::Leader, "leader")
+            .await
+            .unwrap();
+        for kind in [FolderKind::Vm, FolderKind::Workspace] {
+            let fid = Uuid::now_v7();
+            let spec = FolderSpec {
+                name: "old".into(),
+                kind,
+                parent: None,
+                quota: None,
+            };
+            let mut f: Resource<FolderSpec, _> = Resource::new(fid.to_string(), spec);
+            f.id = fid;
+            cluster.create(&f).await.unwrap();
+        }
+        let err = resolve_folder(&cluster, "/old", false).await.unwrap_err();
+        assert!(err.contains("names both"), "{err}");
+        assert!(
+            resolve_folder(&cluster, "/new", true)
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]

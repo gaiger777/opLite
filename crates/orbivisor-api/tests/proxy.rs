@@ -90,6 +90,7 @@ async fn failed_logins(audit: &AuditLog, n: usize) -> Vec<AuditEntry> {
                 user: None,
                 action: None,
                 limit: 1000,
+                folders: None,
             })
             .await
             .unwrap()

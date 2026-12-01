@@ -787,6 +787,9 @@ async fn final_sync(run: &Run<'_>) -> Result<(), String> {
 }
 
 /// Mirror 폴더: 원본 VM 폴더 경로(`Prod/Web`)의 우리 VM 폴더를 `under` 아래에 찾거나 만든다. 마지막 폴더를 돌려준다.
+/// 이름 하나 규칙(계획 83 리뷰 1 S-M5): 폴더 아래 형제 이름은 종류와 관계없이 하나라 같은 이름의 공간이 있으면 그것을
+/// 쓰고(VM을 받는다), 네트워크·스토리지 폴더면 만들 수 없어 실패한다. 루트에서는 같은 이름의 VM 폴더와 공간이 함께면
+/// 모호해 실패한다.
 async fn mirror_folder(ctx: &Ctx, under: Option<Uuid>, path: &str) -> Result<Uuid, String> {
     let mut parent = under;
     for part in path.split('/').filter(|p| !p.is_empty()) {
@@ -794,12 +797,29 @@ async fn mirror_folder(ctx: &Ctx, under: Option<Uuid>, path: &str) -> Result<Uui
             .cluster
             .list::<FolderSpec>()
             .map_err(|e| e.to_string())?;
-        let found = folders.iter().find(|f| {
-            f.spec.kind == FolderKind::Vm
-                && f.spec.parent == parent
-                && f.spec.name.eq_ignore_ascii_case(part)
-        });
-        let id = match found {
+        let same: Vec<_> = folders
+            .iter()
+            .filter(|f| f.spec.parent == parent && f.spec.name.eq_ignore_ascii_case(part))
+            .collect();
+        let takes_vms: Vec<_> = same
+            .iter()
+            .filter(|f| f.spec.kind.accepts(FolderKind::Vm))
+            .collect();
+        if takes_vms.len() > 1 {
+            return Err(format!(
+                "VM folder {part:?} is ambiguous: a VM folder and a workspace share the name"
+            ));
+        }
+        if parent.is_some()
+            && takes_vms.is_empty()
+            && let Some(other) = same.first()
+        {
+            return Err(format!(
+                "cannot create VM folder {part:?}: a {} folder has that name",
+                other.spec.kind.as_str()
+            ));
+        }
+        let id = match takes_vms.first() {
             Some(f) => f.id,
             None => {
                 let id = Uuid::now_v7();
