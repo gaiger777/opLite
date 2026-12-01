@@ -498,6 +498,11 @@ pub const FEATURES: &[&str] = &[
     OVN_CA,
 ];
 
+/// 용량 예측과 HA 시뮬레이션(계획 81): `GET /forecast`·`POST /simulate`·`GET /ha/readiness`, 노드 사이 지표 읽기의 범위
+/// `demand`, `ReadPlacement` 답의 `ha_readiness`, 새 경보 조건. 끝점은 온라인 노드가 모두 알릴 때만 받는다(아니면 409
+/// `cluster_upgrading`). 계획 81-6에서 [`FEATURES`]에 넣는다.
+pub const CAPACITY_FORECAST: &str = "capacity-forecast";
+
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
 /// `GET /metrics/vms`는 이 기능을 알리는 노드에만 묻고, 나머지 노드는 `unsupported`(그 노드의 VM은 `unsupported`)로 둔다.
 /// 웹은 접속한 노드가 알릴 때만 끝점을 쓴다.

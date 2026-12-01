@@ -8,7 +8,7 @@ pub(crate) mod backup_store;
 mod ceph;
 mod clone;
 mod download;
-mod drain;
+pub(crate) mod drain;
 mod export;
 pub(crate) mod failure;
 pub(crate) mod file_restore;

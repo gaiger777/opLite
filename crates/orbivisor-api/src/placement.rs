@@ -6,6 +6,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use orbivisor_types::hotplug;
 use orbivisor_types::node::Node;
@@ -16,11 +17,47 @@ use uuid::Uuid;
 use crate::scheduler::{Inventory, small_memory_mib, vm_fits, vm_small_mib};
 use crate::score::{self, Scorer, node_use};
 
-/// 자리 덮어쓰기: VM id → 그 VM이 차지한 노드(None이면 자리 잡지 않은 것으로 본다)
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Assign(BTreeMap<Uuid, Option<Uuid>>);
+/// 자리 덮어쓰기: VM id → 그 VM이 차지한 노드(None이면 자리 잡지 않은 것으로 본다).
+///
+/// [`Assign::indexed`]로 만들면 그 `Inventory`의 노드별 메모리 합과 VM 찾기 표를 함께 들고 다녀, 후보마다 VM 전체를 훑던
+/// 셈([`allocated_mib`]·[`score_with`]의 남은 메모리·[`crate::score::node_use`])을 덮어쓴 VM 수만큼으로 줄인다(계획 81 —
+/// 큰 클러스터의 미리 고르기). 결과는 표 없이 셀 때와 같다(정수 합). 표는 그 `Inventory`가 바뀌지 않는 동안에만 쓴다.
+#[derive(Debug, Clone, Default)]
+pub struct Assign(BTreeMap<Uuid, Option<Uuid>>, Option<Arc<Sums>>);
+
+impl PartialEq for Assign {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Assign {}
+
+/// [`Assign::indexed`]의 표: 덮어쓰지 않은 자리(`spec.node`, 켜짐)로 센 노드별 합과 VM id → `inv.vms`의 순번(첫 것)
+#[derive(Debug, Default)]
+struct Sums {
+    /// [`hotplug::allocated_memory_mib`]의 합
+    allocated: BTreeMap<Uuid, u64>,
+    /// [`vm_small_mib`]의 합
+    small: BTreeMap<Uuid, u64>,
+    index: BTreeMap<Uuid, usize>,
+}
 
 impl Assign {
+    /// 이 `Inventory`의 노드별 합을 미리 센 빈 덮어쓰기. `inv`가 바뀌지 않는 동안에만 쓴다.
+    pub fn indexed(inv: &Inventory) -> Self {
+        let mut sums = Sums::default();
+        for (i, v) in inv.vms.iter().enumerate() {
+            sums.index.entry(v.id).or_insert(i);
+            if let Some(node) = v.spec.node.filter(|_| v.spec.power == PowerState::Running) {
+                *sums.allocated.entry(node).or_default() +=
+                    u64::from(hotplug::allocated_memory_mib(v));
+                *sums.small.entry(node).or_default() += u64::from(vm_small_mib(v));
+            }
+        }
+        Self(BTreeMap::new(), Some(Arc::new(sums)))
+    }
+
     /// 이 VM이 이 노드 하나에 자리 잡은 것으로 본다.
     pub fn place(&mut self, vm: Uuid, node: Uuid) {
         self.0.insert(vm, Some(node));
@@ -29,6 +66,56 @@ impl Assign {
     /// 이 VM을 자리 잡지 않은 것으로 본다.
     pub fn unplace(&mut self, vm: Uuid) {
         self.0.insert(vm, None);
+    }
+
+    /// 표가 있으면 덮어쓴 VM과 그 자리(`inv`에 없는 VM은 뺀다, id 차례)
+    pub(crate) fn indexed_vms<'a>(
+        &'a self,
+        inv: &'a Inventory,
+    ) -> Option<impl Iterator<Item = (&'a Vm, Option<Uuid>)> + 'a> {
+        let sums = self.1.as_ref()?;
+        Some(
+            self.0
+                .iter()
+                .filter_map(move |(id, placed)| Some((&inv.vms[*sums.index.get(id)?], *placed))),
+        )
+    }
+
+    /// 표가 있으면 노드 `node`에 자리 잡은 VM(`skip` 빼고, 덮어쓰기를 따름)의 합: `f`는 VM 하나의 몫, `base`는 표의 합
+    fn sum_on(
+        &self,
+        inv: &Inventory,
+        node: &Node,
+        skip: &[Uuid],
+        f: impl Fn(&Vm) -> u64,
+        base: impl Fn(&Sums) -> u64,
+    ) -> Option<u64> {
+        let sums = self.1.as_ref()?;
+        let mut total = base(sums);
+        let here = |v: &Vm| v.spec.node == Some(node.id) && v.spec.power == PowerState::Running;
+        for (id, placed) in &self.0 {
+            let Some(&i) = sums.index.get(id) else {
+                continue;
+            };
+            let v = &inv.vms[i];
+            if here(v) {
+                total -= f(v);
+            }
+            if *placed == Some(node.id) {
+                total += f(v);
+            }
+        }
+        let mut skipped: Vec<&Uuid> = skip.iter().collect();
+        skipped.sort();
+        skipped.dedup();
+        for id in skipped {
+            if let Some(&i) = sums.index.get(id)
+                && placed_on(&inv.vms[i], node, self)
+            {
+                total -= f(&inv.vms[i]);
+            }
+        }
+        Some(total)
     }
 
     /// 덮어쓴 VM과 그 자리
@@ -264,6 +351,16 @@ fn group<'a>(vm: &Vm, inv: &'a Inventory) -> Option<&'a HaGroup> {
 
 /// [`Inventory::free_memory_mib`]과 같되 [`Assign`]의 자리를 따른다(보통 메모리 — hugepages 풀과 hugepages VM은 빼고).
 fn free_mib(vm: &Vm, node: &Node, inv: &Inventory, assign: &Assign) -> i64 {
+    let indexed = assign.sum_on(
+        inv,
+        node,
+        &[vm.id],
+        |v| u64::from(vm_small_mib(v)),
+        |s| s.small.get(&node.id).copied().unwrap_or_default(),
+    );
+    if let Some(used) = indexed {
+        return small_memory_mib(node) as i64 - used as i64;
+    }
     let used: u64 = inv
         .vms
         .iter()
@@ -283,6 +380,16 @@ fn placed_on(v: &Vm, node: &Node, assign: &Assign) -> bool {
 
 /// 이 노드에서 실행하기로 된 VM(`skip` 빼고, [`Assign`]의 자리를 따름)에 배정된 메모리의 합
 pub fn allocated_mib(node: &Node, inv: &Inventory, assign: &Assign, skip: &[Uuid]) -> u64 {
+    let indexed = assign.sum_on(
+        inv,
+        node,
+        skip,
+        |v| u64::from(hotplug::allocated_memory_mib(v)),
+        |s| s.allocated.get(&node.id).copied().unwrap_or_default(),
+    );
+    if let Some(total) = indexed {
+        return total;
+    }
     inv.vms
         .iter()
         .filter(|v| !skip.contains(&v.id))
