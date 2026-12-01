@@ -85,7 +85,7 @@ function useTrend(
   live: Record<string, Parameters<typeof nodeTrend>[0]> | undefined,
 ): Trend | undefined {
   const history = useNodeTrendHistory(row.node, range);
-  if (range === "1h") {
+  if (range === "hour") {
     const samples = live?.[row.id];
     return samples ? nodeTrend(samples) : undefined;
   }
@@ -621,7 +621,7 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
   const physical = usePhysicalTopology();
   const nodes = useList("node");
   const vms = useList("vm");
-  const live = useNodeLive(range === "1h");
+  const live = useNodeLive(range === "hour");
   const leader = useLeader();
   const [selection, setSelection] = useState<MapSelection | null>(null);
   // 고른 것 없이 클러스터 정보를 연 때

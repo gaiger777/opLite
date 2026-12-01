@@ -115,14 +115,14 @@ it("shows a card per node with fixed allocation bars and live sparklines (polled
   expect(within(card).getByRole("meter", { name: "Storage of node-a Allocated" })).toBeVisible();
   // 사용 = 실시간 스파크라인과 현재 값
   expect(
-    await within(card).findByRole("img", { name: "CPU over the last 1 h, now 41 %" }),
+    await within(card).findByRole("img", { name: "CPU over the last hour, now 41 %" }),
   ).toBeInTheDocument();
   expect(
-    within(card).getByRole("img", { name: "Memory over the last 1 h, now 63 %" }),
+    within(card).getByRole("img", { name: "Memory over the last hour, now 63 %" }),
   ).toBeVisible();
   // 네트워크: 받기 + 보내기 스파크라인, 할당 대신 받기·보내기 따로
   expect(
-    within(card).getByRole("img", { name: "Network over the last 1 h, now 3 KiB/s" }),
+    within(card).getByRole("img", { name: "Network over the last hour, now 3 KiB/s" }),
   ).toBeVisible();
   expect(card).toHaveTextContent("Received 2 KiB/s");
   expect(card).toHaveTextContent("Sent 1 KiB/s");
@@ -203,7 +203,7 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
   const db = await within(table).findByRole("row", { name: /db/ });
   expect(db).toHaveTextContent("dbRunning · node-a48 GiB20 GiB");
   expect(
-    within(db).getByRole("img", { name: "CPU of db over the last 1 h, now 92 %" }),
+    within(db).getByRole("img", { name: "CPU of db over the last hour, now 92 %" }),
   ).toBeVisible();
   expect(within(db).getByRole("img", { name: /^Memory of db .* now 6 GiB$/ })).toBeVisible();
   expect(within(db).getByRole("img", { name: /^Disk I\/O of db .* now 3 KiB\/s$/ })).toBeVisible();
@@ -266,33 +266,40 @@ it("reads node and VM history for longer periods", async () => {
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   await screen.findByRole("group", { name: "node-a" });
+  // 홈 머리의 기간 고르기 하나(클러스터 부하와 같은 다섯) — 위젯 안에 따로 고르기가 없다
+  expect(screen.getAllByRole("radiogroup", { name: "Time range" })).toHaveLength(1);
   await user.click(
-    within(screen.getByRole("radiogroup", { name: "Chart period" })).getByRole("radio", {
-      name: "24 h",
+    within(screen.getByRole("radiogroup", { name: "Time range" })).getByRole("radio", {
+      name: "1 day",
     }),
   );
   await waitFor(() => expect(asked.history).toContain("node node-a ?range=day&points=120"));
   await waitFor(() => expect(asked.history).toContain(`vm db ?range=day&points=120`));
   expect(
     await within(screen.getByRole("group", { name: "node-a" })).findByRole("img", {
-      name: "CPU over the last 24 h, now 20 %",
+      name: "CPU over the last day, now 20 %",
     }),
   ).toBeInTheDocument();
-  expect(localStorage.getItem(`opl.${ADMIN.user}.home.range`)).toBe("24h");
-  await user.click(screen.getByRole("radio", { name: "6 h" }));
-  await waitFor(() =>
-    expect(asked.history.some((h) => /^node node-a \?from=\d+&points=120$/.test(h))).toBe(true),
-  );
-  // 30일·1년은 기록의 month·year(사용자 피드백 — 예전 대시보드의 1개월·1년)
-  await user.click(screen.getByRole("radio", { name: "30 d" }));
+  expect(localStorage.getItem(`opl.${ADMIN.user}.home.range`)).toBe("day");
+  await user.click(screen.getByRole("radio", { name: "1 week" }));
+  await waitFor(() => expect(asked.history).toContain("node node-a ?range=week&points=120"));
+  await user.click(screen.getByRole("radio", { name: "1 month" }));
   await waitFor(() => expect(asked.history).toContain("node node-a ?range=month&points=120"));
-  await user.click(screen.getByRole("radio", { name: "1 y" }));
+  await user.click(screen.getByRole("radio", { name: "1 year" }));
   await waitFor(() => expect(asked.history).toContain(`vm db ?range=year&points=120`));
   expect(
     await within(screen.getByRole("group", { name: "node-a" })).findByRole("img", {
-      name: "CPU over the last 1 y, now 20 %",
+      name: "CPU over the last year, now 20 %",
     }),
   ).toBeInTheDocument();
+});
+
+it("reads a saved old home period as the nearest new one", async () => {
+  localStorage.setItem(`opl.${ADMIN.user}.home.range`, "30d");
+  const asked = home();
+  renderPage(<DashboardPage />);
+  await waitFor(() => expect(asked.history).toContain("node node-a ?range=month&points=120"));
+  expect(screen.getByRole("radio", { name: "1 month" })).toHaveAttribute("data-state", "on");
 });
 
 it("customizes the home in a drawer: switches, order, presets and reset, saved per user", async () => {

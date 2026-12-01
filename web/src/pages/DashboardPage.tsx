@@ -10,6 +10,7 @@ import type { Task } from "@/api/types";
 import { useList } from "@/api/live";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
+import { RangePicker } from "@/charts/RangePicker";
 import { useIsPhone } from "@/components/data-table/DataTable";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ActiveAlertsWidget } from "@/dashboard/ActiveAlertsWidget";
 import { CapacityWidget } from "@/dashboard/CapacityWidget";
 import { ClusterChartsWidget } from "@/dashboard/ClusterChartsWidget";
@@ -36,7 +36,7 @@ import {
 } from "@/dashboard/layout";
 import { NodeStripWidget } from "@/dashboard/NodeStripWidget";
 import { PoolUsageWidget } from "@/dashboard/PoolUsageWidget";
-import { HOME_RANGES, type HomeRange } from "@/dashboard/usage";
+import { homeRangeOf, type HomeRange } from "@/dashboard/usage";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { isUpgrading, useCapacity } from "@/physical/api";
@@ -168,11 +168,10 @@ function SetupArea() {
   return first ? <FirstSteps footer={<SetupNudge inline />} /> : <SetupNudge />;
 }
 
-/** 홈 기간(사용자별로 기억) */
+/** 홈 기간(사용자별로 기억). 옛 값(6h·24h 등)은 가까운 새 값으로 읽는다. */
 function useHomeRange(user: string): [HomeRange, (r: HomeRange) => void] {
-  const saved = readUserPref(user, "home.range");
-  const [range, setRange] = useState<HomeRange>(
-    HOME_RANGES.includes(saved as HomeRange) ? (saved as HomeRange) : "1h",
+  const [range, setRange] = useState<HomeRange>(() =>
+    homeRangeOf(readUserPref(user, "home.range")),
   );
   return [
     range,
@@ -247,7 +246,7 @@ function Dashboard() {
             <p className="text-sm text-muted-foreground">{t("dashboard.boardAfterUpgrade")}</p>
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               <CapacityWidget />
-              <NodeStripWidget />
+              <NodeStripWidget range={range} />
             </div>
           </div>
         ) : (
@@ -268,9 +267,9 @@ function Dashboard() {
       case "map":
         return <MapCard />;
       case "pools":
-        return <PoolUsageWidget />;
+        return <PoolUsageWidget range={range} />;
       case "clusterCharts":
-        return <ClusterChartsWidget />;
+        return <ClusterChartsWidget range={range} />;
       case "favorites":
         return <FavoritesWidget />;
     }
@@ -358,21 +357,7 @@ function Dashboard() {
         description={summary || undefined}
         actions={
           <>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={0}
-              value={range}
-              onValueChange={(v) => v && setRange(v as HomeRange)}
-              aria-label={t("home.rangeLabel")}
-            >
-              {HOME_RANGES.map((r) => (
-                <ToggleGroupItem key={r} value={r} className="px-2.5 text-xs">
-                  {t(`home.range.${r}`)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
+            <RangePicker value={range} onChange={setRange} />
             <Button
               variant="outline"
               size="sm"

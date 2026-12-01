@@ -6211,14 +6211,12 @@
     "nodeCount_other": "{{count}} nodes",
     "vmTotal_one": "{{count}} virtual machine",
     "vmTotal_other": "{{count}} virtual machines",
-    "rangeLabel": "Chart period",
     "range": {
-      "1h": "1 h",
-      "6h": "6 h",
-      "24h": "24 h",
-      "7d": "7 d",
-      "30d": "30 d",
-      "1y": "1 y"
+      "hour": "hour",
+      "day": "day",
+      "week": "week",
+      "month": "month",
+      "year": "year"
     },
     "customize": "Customize",
     "customizeHint": "Turn widgets on or off and drag them (or use the arrows) to reorder. Saved per user in this browser.",

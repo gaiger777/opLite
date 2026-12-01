@@ -6211,14 +6211,12 @@
     "nodeCount_other": "노드 {{count}}",
     "vmTotal_one": "가상 머신 {{count}}",
     "vmTotal_other": "가상 머신 {{count}}",
-    "rangeLabel": "차트 기간",
     "range": {
-      "1h": "1시간",
-      "6h": "6시간",
-      "24h": "24시간",
-      "7d": "7일",
-      "30d": "30일",
-      "1y": "1년"
+      "hour": "1시간",
+      "day": "1일",
+      "week": "1주",
+      "month": "1개월",
+      "year": "1년"
     },
     "customize": "화면 구성",
     "customizeHint": "보일 위젯을 켜고 끄고, 끌거나 화살표로 순서를 바꿉니다. 사용자마다 이 브라우저에 저장됩니다.",

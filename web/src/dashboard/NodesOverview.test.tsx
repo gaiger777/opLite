@@ -192,7 +192,7 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   expect(within(cpu).getByText("×2.0")).toBeInTheDocument();
   // 사용은 막대가 아니라 스파크라인
   expect(within(a).queryByRole("meter", { name: "CPU of node-a Used" })).toBeNull();
-  expect(within(a).getAllByRole("img", { name: /over the last 1 h/ })).toHaveLength(4);
+  expect(within(a).getAllByRole("img", { name: /over the last hour/ })).toHaveLength(4);
   expect(
     within(a)
       .getByRole("meter", { name: "Memory of node-a Allocated" })

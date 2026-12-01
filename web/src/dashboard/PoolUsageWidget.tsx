@@ -1,16 +1,14 @@
 import { useTranslation } from "react-i18next";
 
-import { useClusterHistory } from "@/charts/metrics";
-import { useTimeRange } from "@/charts/useTimeRange";
+import { type Range, useClusterHistory } from "@/charts/metrics";
 import { UsageMeter } from "@/components/UsageMeter";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
 
 /** 풀 사용률 막대(Raft의 지금 값) */
-export function PoolUsageWidget() {
+export function PoolUsageWidget({ range }: { range: Range }) {
   const { t } = useTranslation();
-  const [range] = useTimeRange();
   const history = useClusterHistory(range);
   const pools = history.data?.pools ?? [];
   let body: React.ReactNode;
