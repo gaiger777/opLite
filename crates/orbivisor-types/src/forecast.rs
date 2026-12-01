@@ -128,6 +128,9 @@ pub enum TrendStatus {
     AlreadyFull,
     /// 가득 차는 날이 지평선(관찰 기간의 세 배·365일)보다 뒤다.
     BeyondHorizon,
+    /// 기준(가득) 값이 0이다(공유 스레드가 없음, 풀 전체가 0 따위) — 견줄 것이 없어 날짜를 내지 않고 경보도 울리지
+    /// 않는다(계획 81 리뷰 1).
+    NoBaseline,
 }
 
 /// 예측의 단위
@@ -353,7 +356,11 @@ pub fn fit(
     let horizon = trend.horizon_days;
     let day_ms = |x: i64| (today + x) * DAY_MS;
     let current = trend.current.unwrap_or(line.a);
-    if capacity <= 0.0 || current >= capacity {
+    if capacity.is_nan() || capacity <= 0.0 {
+        trend.status = TrendStatus::NoBaseline;
+        return trend;
+    }
+    if current >= capacity {
         trend.status = TrendStatus::AlreadyFull;
         return trend;
     }
@@ -385,26 +392,33 @@ pub fn fit(
 }
 
 /// 예측의 기준(가득) 값(설계 §3.2). 모두 지금 값이다.
+///
+/// 계획 81 리뷰 1: 견주는 값과 기준은 같은 몫을 센다 — 메모리는 hugepages 풀을 뺀 보통 메모리끼리(사용 값에서도 풀
+/// 예약을 뺀다: [`Baseline::hugepages_mib`]), 할당 vCPU·클러스터 바쁜 코어는 공유 정책 VM끼리(`capacity::build`의
+/// `vcpus_shared`와 같다), 노드 CPU %는 전용 코어에서 도는 VM도 들어 있으므로 기준도 전용 스레드를 더한 몫이다.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Baseline {
-    /// 공유 스레드(`threads − reserved − dedicated`) — 실제 CPU의 100 %
+    /// 공유 스레드(`threads − reserved − dedicated`) — 클러스터 바쁜 코어(공유 VM)의 100 %
     pub cpu_cores: f64,
+    /// 예약을 뺀 스레드(`threads − reserved` = 공유 + 전용) — 노드 CPU %(모든 VM·호스트)의 100 %
+    pub node_cpu_cores: f64,
     /// 노드 메모리 − hugepages 풀(보통 VM이 쓸 수 있는 몫) — 실제·할당 메모리의 100 %
     pub memory_mib: f64,
-    /// 공유 스레드 × `vcpu_ratio` — 할당 vCPU의 100 %
+    /// hugepages 풀 예약(MiB) — 노드가 잰 사용 메모리(`MemTotal − MemAvailable`)에 들어 있으므로 뺀 뒤 견준다.
+    pub hugepages_mib: f64,
+    /// 공유 스레드 × `vcpu_ratio` — 할당 vCPU(공유 VM)의 100 %
     pub vcpus: f64,
 }
 
 /// 노드 하나의 기준
 pub fn node_baseline(cap: &NodeCapacity, vcpu_ratio: f64) -> Baseline {
-    let shared = cap
-        .cpu
-        .threads
-        .saturating_sub(cap.cpu.reserved)
-        .saturating_sub(cap.cpu.dedicated_total);
+    let unreserved = cap.cpu.threads.saturating_sub(cap.cpu.reserved);
+    let shared = unreserved.saturating_sub(cap.cpu.dedicated_total);
     Baseline {
         cpu_cores: f64::from(shared),
+        node_cpu_cores: f64::from(unreserved),
         memory_mib: cap.memory.total_mib.saturating_sub(cap.memory.reserved_mib) as f64,
+        hugepages_mib: cap.memory.reserved_mib.min(cap.memory.total_mib) as f64,
         vcpus: f64::from(shared) * vcpu_ratio,
     }
 }
@@ -417,7 +431,9 @@ pub fn cluster_baseline(nodes: &[NodeCapacity], vcpu_ratio: f64) -> Baseline {
         .map(|n| node_baseline(n, vcpu_ratio))
         .fold(Baseline::default(), |a, b| Baseline {
             cpu_cores: a.cpu_cores + b.cpu_cores,
+            node_cpu_cores: a.node_cpu_cores + b.node_cpu_cores,
             memory_mib: a.memory_mib + b.memory_mib,
+            hugepages_mib: a.hugepages_mib + b.hugepages_mib,
             vcpus: a.vcpus + b.vcpus,
         })
 }
@@ -736,10 +752,16 @@ mod tests {
         assert_eq!(t.status, TrendStatus::AlreadyFull);
         assert_eq!(t.current, Some(1201.0));
         assert_eq!(t.full_at, None);
-        // 기준을 모르면(0) 가득으로 본다(나눌 수 없음)
+        // 기준이 0이면(공유 스레드 없음·풀 전체 0) 가득이 아니라 "기준 없음"이다(경보도 울리지 않음, 리뷰 1).
+        for cap in [0.0, f64::NAN] {
+            let t = fit28(&days(28, |_| Some(1.0)), cap);
+            assert_eq!(t.status, TrendStatus::NoBaseline);
+            assert_eq!((t.full_at, t.warn_at), (None, None));
+        }
+        // 자료가 모자라면 그것이 먼저다.
         assert_eq!(
-            fit28(&days(28, |_| Some(1.0)), 0.0).status,
-            TrendStatus::AlreadyFull
+            fit28(&days(3, |_| Some(1.0)), 0.0).status,
+            TrendStatus::InsufficientData
         );
     }
 
@@ -905,7 +927,9 @@ mod tests {
             node_baseline(&a, 4.0),
             Baseline {
                 cpu_cores: 10.0,
+                node_cpu_cores: 14.0,
                 memory_mib: 57_344.0,
+                hugepages_mib: 8_192.0,
                 vcpus: 40.0
             }
         );
@@ -913,7 +937,9 @@ mod tests {
             cluster_baseline(&[a, b, off], 2.0),
             Baseline {
                 cpu_cores: 18.0,
+                node_cpu_cores: 22.0,
                 memory_mib: 90_112.0,
+                hugepages_mib: 8_192.0,
                 vcpus: 36.0
             }
         );

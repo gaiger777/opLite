@@ -5,8 +5,9 @@
 //!   칸끼리 더한다. 답한 노드 가운데 하나라도 기록이 없던 칸은 모름이다. 답하지 않은 노드·옛 노드는 `partial`이고
 //!   클러스터 추세의 `ok`를 `low_confidence`로 낮춘다.
 //! - 노드: 그 노드 기록(`Hour6`) 그대로. 풀: 그 풀이 `ready`인 노드 하나의 기록.
-//! - 기준은 지금 용량(`capacity::build`)이다. 같은 `(window, vcpu_ratio)`는 이 API 노드에서 15분 캐시하고(자료가 6시간
-//!   칸이라 더 자주 셀 이유가 없다), 채우는 동안 온 요청은 기다린다. 풀은 볼 수 있는 것만 낸다(캐시는 함께 쓴다).
+//! - 기준은 지금 용량(`capacity::build`)이다. 같은 창은 이 API 노드에서 15분 캐시하고(자료가 6시간 칸이라 더 자주 셀
+//!   이유가 없다), 채우는 동안 온 요청은 기다린다. `vcpu_ratio`는 캐시 열쇠가 아니다 — 꺼낸 뒤 할당 vCPU 추세만 그
+//!   비율의 기준으로 다시 맞춘다(리뷰 1: 비율을 바꿔 가며 물어도 캐시가 늘지 않게). 풀은 볼 수 있는 것만 낸다.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -50,12 +51,11 @@ pub struct ForecastParams {
     pub vcpu_ratio: Option<f64>,
 }
 
-/// 캐시 열쇠: (창, 비율의 비트)
-type ForecastKey = (u32, u64);
+/// 캐시 열쇠: 창(비율 1로 셈한 답을 둔다)
+type ForecastKey = u32;
 type ForecastSlot = Arc<tokio::sync::OnceCell<(Instant, Arc<ForecastResponse>)>>;
 
-/// 예측 캐시(이 API 노드 메모리). 조건은 창 넷 × 비율이라 많지 않지만, 비율을 바꿔 가며 물어도 끝없이 크지 않게
-/// 오래된 칸은 정리한다.
+/// 예측 캐시(이 API 노드 메모리). 열쇠는 창 넷뿐이다. 오래된 칸은 정리한다.
 #[derive(Default)]
 pub(crate) struct ForecastCache {
     entries: HashMap<ForecastKey, ForecastSlot>,
@@ -154,25 +154,54 @@ pub async fn get_forecast(
     Ok(Json(response))
 }
 
-/// 캐시를 거친 예측(모든 풀 — 권한으로 거르지 않음). 같은 `(window, ratio)`는 15분 동안 다시 셈하지 않고, 채우는 동안 온
-/// 요청은 기다린다. 경보 `capacity_runway`(리더)도 이것으로 받는다.
+/// 캐시를 거친 예측(모든 풀 — 권한으로 거르지 않음). 같은 창은 15분 동안 다시 셈하지 않고, 채우는 동안 온 요청은
+/// 기다린다. 캐시는 비율 1의 답이고 `ratio`는 꺼낸 뒤 [`with_ratio`]로 맞춘다. 경보 `capacity_runway`(리더)도 이것으로
+/// 받는다.
 pub(crate) async fn cached(
     state: &AppState,
     window: u32,
     ratio: f64,
 ) -> Result<Arc<ForecastResponse>, ApiError> {
-    let slot = state.forecast_cache.lock().unwrap().slot(
-        (window, ratio.to_bits()),
-        Instant::now(),
-        FORECAST_CACHE_TTL,
-    );
+    let slot =
+        state
+            .forecast_cache
+            .lock()
+            .unwrap()
+            .slot(window, Instant::now(), FORECAST_CACHE_TTL);
     let (_, response) = slot
         .get_or_try_init(|| async {
-            let r = compute(state, window, ratio, SystemClock.now_ms()).await?;
+            let r = compute(state, window, 1.0, SystemClock.now_ms()).await?;
             Ok::<_, ApiError>((Instant::now(), Arc::new(r)))
         })
         .await?;
-    Ok(response.clone())
+    Ok(with_ratio(response, ratio))
+}
+
+/// 비율 1로 센 예측을 `ratio`의 할당 vCPU 기준(공유 스레드 × 비율)으로 다시 맞춘다. 다른 추세는 비율과 상관없다. 같은
+/// 하루 값(`daily` — 창 그대로)과 같은 때(`generated_at`)로 맞추므로 처음부터 그 비율로 센 것과 같다.
+fn with_ratio(base: &Arc<ForecastResponse>, ratio: f64) -> Arc<ForecastResponse> {
+    if ratio == base.vcpu_ratio {
+        return base.clone();
+    }
+    let k = ratio / base.vcpu_ratio;
+    let refit = |t: &Trend| {
+        forecast::fit(
+            &t.daily,
+            t.capacity * k,
+            t.unit,
+            base.generated_at,
+            base.window_days,
+            HORIZON_CAP_DAYS,
+        )
+    };
+    let mut r = base.as_ref().clone();
+    r.vcpu_ratio = ratio;
+    r.cluster.vcpus_alloc = refit(&base.cluster.vcpus_alloc);
+    forecast::lower_if_partial(&mut r.cluster.vcpus_alloc, &r.partial);
+    for n in &mut r.nodes {
+        n.vcpus_alloc = refit(&n.vcpus_alloc);
+    }
+    Arc::new(r)
 }
 
 /// 노드 하나의 답: 수요(`demand`)와 노드 기록
@@ -247,13 +276,16 @@ async fn compute(
     );
 
     let mut partial = ForecastPartial::default();
+    // (수요 답, 그 노드 hugepages 풀 예약 MiB)
     let mut demands = Vec::new();
     let mut node_rows = Vec::new();
     for a in answers {
         match (&a.demand, &a.history) {
             (Ok(d), Ok(h)) => {
-                demands.push(d.clone());
-                if let Some(c) = cap.nodes.iter().find(|c| c.id == a.node.id) {
+                let c = cap.nodes.iter().find(|c| c.id == a.node.id);
+                let hugepages = c.map_or(0.0, |c| forecast::node_baseline(c, ratio).hugepages_mib);
+                demands.push((d.clone(), hugepages));
+                if let Some(c) = c {
                     node_rows.push(node_forecast(&a.node, c, h, ratio, now, window));
                 }
             }
@@ -357,11 +389,11 @@ fn fit_column(
     )
 }
 
-/// 열의 모든 값에 `k`를 곱한다.
-fn scaled(cf: &Cf, k: f64) -> Cf {
+/// 열의 모든 값에 `k`를 곱하고 `minus`를 뺀다(0 아래로는 내려가지 않음).
+fn scaled(cf: &Cf, k: f64, minus: f64) -> Cf {
     let map = |v: &Vec<Option<f32>>| {
         v.iter()
-            .map(|x| x.map(|x| (f64::from(x) * k) as f32))
+            .map(|x| x.map(|x| (f64::from(x) * k - minus).max(0.0) as f32))
             .collect()
     };
     Cf {
@@ -384,23 +416,21 @@ fn node_forecast(
     let fit = |cf: Option<&Cf>, kind, capacity: f64, unit| {
         fit_column(cf, reply.start, kind, Some(capacity), unit, now, window)
     };
-    // 노드 CPU %는 모든 스레드를 합해 100이다 → 바쁜 스레드
-    let cores = col("cpu").map(|cf| scaled(cf, f64::from(node.status.cpus) / 100.0));
+    // 노드 CPU %는 모든 스레드를 합해 100이다 → 바쁜 스레드. 전용 코어에서 도는 VM도 들어 있으므로 기준은 예약만 뺀
+    // 스레드다(리뷰 1).
+    let cores = col("cpu").map(|cf| scaled(cf, f64::from(node.status.cpus) / 100.0, 0.0));
+    // 노드가 잰 사용 메모리에는 hugepages 풀 예약이 들어 있다 → 빼고 보통 메모리 기준과 견준다(리뷰 1).
+    let used = col("mem_used").map(|cf| scaled(cf, 1.0, b.hugepages_mib));
     NodeForecast {
         id: node.id,
         node: node.name.clone(),
         cpu: fit(
             cores.as_ref(),
             DayKind::Usage,
-            b.cpu_cores,
+            b.node_cpu_cores,
             TrendUnit::Cores,
         ),
-        memory: fit(
-            col("mem_used"),
-            DayKind::Usage,
-            b.memory_mib,
-            TrendUnit::Mib,
-        ),
+        memory: fit(used.as_ref(), DayKind::Usage, b.memory_mib, TrendUnit::Mib),
         vcpus_alloc: fit(
             col("vcpus_alloc"),
             DayKind::Level,
@@ -425,10 +455,12 @@ fn node_forecast(
     }
 }
 
-/// 노드들의 `demand` 답을 칸끼리 더해 클러스터 추세 넷을 낸다. 답한 노드 가운데 하나라도 그 칸을 모르면(`covered`가
-/// 없거나 그 칸이 없음) 그 칸은 모름이다. 실제 메모리는 RSS 합에 노드 호스트 몫(지금 값, 상수)을 더한다.
+/// 노드들의 `demand` 답(과 그 노드 hugepages 풀 예약)을 칸끼리 더해 클러스터 추세 넷을 낸다. 답한 노드 가운데 하나라도
+/// 그 칸을 모르면(`covered`가 없거나 그 칸이 없음) 그 칸은 모름이다 — 다만 노드 기록이 시작되기 전의 칸(창 안에 더한
+/// 노드)은 그 노드 수요 0으로 아는 칸이다(리뷰 1: 노드를 더하면 그날 앞이 모두 모름이 되지 않게). 실제 메모리는 RSS 합에
+/// 노드 호스트 몫(지금 값, 상수 — hugepages 풀 예약은 뺀다)을 더한다.
 fn cluster_forecast(
-    demands: &[HistoryReply],
+    demands: &[(HistoryReply, f64)],
     b: forecast::Baseline,
     now: i64,
     window: u32,
@@ -438,8 +470,7 @@ fn cluster_forecast(
     let mut cells: BTreeMap<i64, (usize, usize, [[f64; 2]; 4])> = BTreeMap::new();
     let host: f64 = demands
         .iter()
-        .filter_map(|d| d.host_mem_mib)
-        .map(f64::from)
+        .filter_map(|(d, huge)| Some((f64::from(d.host_mem_mib?) - huge).max(0.0)))
         .sum();
     let names = [
         DEMAND_BUSY_CORES,
@@ -447,7 +478,7 @@ fn cluster_forecast(
         DEMAND_VCPUS_ALLOC,
         DEMAND_MEM_ALLOC,
     ];
-    for d in demands {
+    for (d, _) in demands {
         let first = d.start.div_euclid(step);
         let flag = |name: &str, k: usize| {
             d.columns
@@ -456,12 +487,16 @@ fn cluster_forecast(
                 .is_some()
         };
         let count = d.columns.get(DEMAND_COVERED).map_or(0, |c| c.avg.len());
+        // 이 노드 기록이 시작된 칸(그 앞은 이 노드가 없던 때 — 수요 0으로 안다). 기록이 하나도 없으면 막 더한 노드다.
+        let started = (0..count)
+            .find(|k| flag(DEMAND_COVERED, *k))
+            .unwrap_or(count);
         for k in 0..count {
             let cell = cells.entry(first + k as i64).or_default();
-            if flag(DEMAND_COVERED, k) {
+            if k < started || flag(DEMAND_COVERED, k) {
                 cell.0 += 1;
             }
-            if flag(DEMAND_ALLOC_COVERED, k) {
+            if k < started || flag(DEMAND_ALLOC_COVERED, k) {
                 cell.1 += 1;
             }
             for (j, name) in names.iter().enumerate() {
@@ -581,7 +616,9 @@ mod tests {
     fn baseline() -> forecast::Baseline {
         forecast::Baseline {
             cpu_cores: 100.0,
+            node_cpu_cores: 100.0,
             memory_mib: 1000.0,
+            hugepages_mib: 0.0,
             vcpus: 400.0,
         }
     }
@@ -591,7 +628,7 @@ mod tests {
     fn demands_add_up_per_cell() {
         let a = demand(28, |x| 100.0 + 2.0 * x as f32, -20, Some(50.0));
         let b = demand(28, |x| 200.0 + 3.0 * x as f32, -10, None);
-        let c = cluster_forecast(&[a, b], baseline(), NOW, 28);
+        let c = cluster_forecast(&[(a, 0.0), (b, 0.0)], baseline(), NOW, 28);
         assert_eq!(c.memory.current, Some(300.0 - 5.0 + 50.0));
         assert!((c.memory.slope_per_day.unwrap() - 5.0).abs() < 1e-6);
         assert_eq!(c.cpu.current, Some(295.0));
@@ -606,33 +643,135 @@ mod tests {
             gap.columns.get_mut(DEMAND_COVERED).unwrap().avg[k] = None;
         }
         let full = demand(28, |_| 1.0, -28, None);
-        let c = cluster_forecast(&[full, gap], baseline(), NOW, 28);
+        let c = cluster_forecast(&[(full, 0.0), (gap.clone(), 0.0)], baseline(), NOW, 28);
+        assert_eq!(
+            c.cpu.days_used, 28,
+            "a node's cells before its record began are known zero"
+        );
+        // 기록이 시작된 뒤의 빈 칸은 모름이다.
+        for k in 8..16 {
+            gap.columns.get_mut(DEMAND_COVERED).unwrap().avg[k] = None;
+        }
+        for k in 0..8 {
+            gap.columns.get_mut(DEMAND_COVERED).unwrap().avg[k] = Some(1.0);
+        }
+        let full = demand(28, |_| 1.0, -28, None);
+        let c = cluster_forecast(&[(full, 0.0), (gap, 0.0)], baseline(), NOW, 28);
         assert_eq!(c.cpu.days_used, 26);
         // 답한 노드가 없으면 자료 모자람
         let none = cluster_forecast(&[], baseline(), NOW, 28);
         assert_eq!(none.cpu.status, TrendStatus::InsufficientData);
     }
 
+    /// 리뷰 1: 노드가 잰 사용 메모리·호스트 몫에서 hugepages 풀 예약을 빼고 보통 메모리 기준과 견주며, 노드 CPU %(전용
+    /// 코어의 VM 포함)는 예약만 뺀 스레드와 견준다.
+    #[test]
+    fn hugepages_and_dedicated_threads_are_counted_on_both_sides() {
+        use orbivisor_types::capacity::{CpuCapacity, MemoryCapacity};
+        use orbivisor_types::resource::Resource;
+        let mut node: Node = Resource::new(
+            "n1",
+            NodeSpec {
+                sdn: None,
+                host_resources: None,
+                address: "127.0.0.1:1".into(),
+                maintenance: false,
+                witness: false,
+                roles: None,
+            },
+        );
+        node.status.cpus = 8;
+        let cap = NodeCapacity {
+            id: node.id,
+            node: "n1".into(),
+            online: true,
+            cpu: CpuCapacity {
+                threads: 8,
+                reserved: 1,
+                dedicated_total: 4,
+                ..Default::default()
+            },
+            memory: MemoryCapacity {
+                total_mib: 8192,
+                reserved_mib: 2048,
+                ..Default::default()
+            },
+            numa: vec![],
+            storage: vec![],
+        };
+        let mut reply = demand(28, |_| 0.0, -28, None);
+        let flat = |v: f32| {
+            let col: Vec<Option<f32>> = vec![Some(v); 28 * 4];
+            Cf {
+                avg: col.clone(),
+                max: col,
+                min: vec![],
+            }
+        };
+        reply.columns = BTreeMap::from([
+            ("cpu".into(), flat(50.0)),
+            ("mem_used".into(), flat(5000.0)),
+        ]);
+        let f = node_forecast(&node, &cap, &reply, 4.0, NOW, 28);
+        assert_eq!((f.cpu.current, f.cpu.capacity), (Some(4.0), 7.0));
+        assert_eq!(
+            (f.memory.current, f.memory.capacity),
+            (Some(5000.0 - 2048.0), 6144.0)
+        );
+        assert_eq!(f.vcpus_alloc.capacity, 12.0);
+        // 클러스터 호스트 몫: 3000 − 풀 2048
+        let d = demand(28, |_| 100.0, -28, Some(3000.0));
+        let c = cluster_forecast(&[(d, 2048.0)], baseline(), NOW, 28);
+        assert_eq!(c.memory.current, Some(100.0 + 952.0));
+        // 기준이 0이면(공유 스레드 없음) 가득이 아니라 기준 없음
+        let zero = forecast::Baseline {
+            cpu_cores: 0.0,
+            ..baseline()
+        };
+        let d = demand(28, |_| 1.0, -28, None);
+        assert_eq!(
+            cluster_forecast(&[(d, 0.0)], zero, NOW, 28).cpu.status,
+            TrendStatus::NoBaseline
+        );
+    }
+
+    /// 리뷰 1: 캐시는 비율 1의 답이고, 다른 비율은 할당 vCPU 추세만 다시 맞춘다 — 처음부터 그 비율로 센 것과 같다.
+    #[test]
+    fn a_ratio_refits_only_the_vcpu_trends() {
+        let d = demand(28, |x| 50.0 + x as f32, -28, None);
+        let at = |ratio: f64| {
+            let b = forecast::Baseline {
+                vcpus: 20.0 * ratio,
+                ..baseline()
+            };
+            let mut r = empty();
+            r.vcpu_ratio = ratio;
+            r.cluster = cluster_forecast(&[(d.clone(), 0.0)], b, NOW, 28);
+            r.partial.unsupported = vec!["old".into()];
+            forecast::lower_if_partial(&mut r.cluster.vcpus_alloc, &r.partial);
+            r
+        };
+        let base = Arc::new(at(1.0));
+        assert_eq!(base.cluster.vcpus_alloc.status, TrendStatus::AlreadyFull);
+        let four = with_ratio(&base, 4.0);
+        assert_eq!(*four, at(4.0));
+        assert_eq!(four.cluster.vcpus_alloc.status, TrendStatus::LowConfidence);
+        assert_eq!(four.cluster.memory, base.cluster.memory);
+        assert!(Arc::ptr_eq(&with_ratio(&base, 1.0), &base));
+    }
+
     #[test]
     fn the_cache_keeps_fifteen_minutes() {
         let mut cache = ForecastCache::default();
         let t0 = Instant::now();
-        let s = cache.slot((28, 4f64.to_bits()), t0, FORECAST_CACHE_TTL);
+        let s = cache.slot(28, t0, FORECAST_CACHE_TTL);
         s.set((t0, Arc::new(empty()))).unwrap();
-        let again = cache.slot(
-            (28, 4f64.to_bits()),
-            t0 + Duration::from_secs(899),
-            FORECAST_CACHE_TTL,
-        );
+        let again = cache.slot(28, t0 + Duration::from_secs(899), FORECAST_CACHE_TTL);
         assert!(Arc::ptr_eq(&s, &again));
-        let later = cache.slot(
-            (28, 4f64.to_bits()),
-            t0 + Duration::from_secs(901),
-            FORECAST_CACHE_TTL,
-        );
+        let later = cache.slot(28, t0 + Duration::from_secs(901), FORECAST_CACHE_TTL);
         assert!(!Arc::ptr_eq(&s, &later));
         assert!(later.get().is_none());
-        let other = cache.slot((14, 4f64.to_bits()), t0, FORECAST_CACHE_TTL);
+        let other = cache.slot(14, t0, FORECAST_CACHE_TTL);
         assert!(!Arc::ptr_eq(&later, &other));
     }
 

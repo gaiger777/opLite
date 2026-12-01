@@ -282,7 +282,7 @@ async fn the_forecast_sums_demand_and_reads_nodes_and_pools() {
     assert_eq!(pools[0]["used"]["status"], "ok", "{}", pools[0]["used"]);
     assert_eq!(pools[0]["provisioned"]["status"], "already_full");
 
-    // 같은 조건은 15분 동안 다시 묻지 않고, 다른 조건은 묻는다.
+    // 같은 조건은 15분 동안 다시 묻지 않고, 다른 창은 묻는다.
     let (_, again) = viewer.get("/forecast?window=28&vcpu_ratio=4").await;
     assert_eq!(again, body);
     assert_eq!(source.asked().len(), 3);
@@ -291,6 +291,13 @@ async fn the_forecast_sums_demand_and_reads_nodes_and_pools() {
     assert_eq!(source.asked().len(), 6);
     assert_eq!(body["cluster"]["vcpus_alloc"]["capacity"], 16.0);
     assert_eq!(body["cluster"]["cpu"]["days_used"], 14);
+    // 비율은 캐시 열쇠가 아니다(리뷰 1): 같은 창의 다른 비율은 다시 묻지 않고 할당 vCPU 기준만 바뀐다.
+    let (status, body) = viewer.get("/forecast?window=28&vcpu_ratio=8").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(source.asked().len(), 6);
+    assert_eq!(body["vcpu_ratio"], 8.0);
+    assert_eq!(body["cluster"]["vcpus_alloc"]["capacity"], 64.0);
+    assert_eq!(body["cluster"]["cpu"], again["cluster"]["cpu"]);
 
     for bad in [
         "/forecast?window=30",

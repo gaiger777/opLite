@@ -30,6 +30,7 @@ use orbivisor_types::metrics_math::{
     Agg, bucket_window, choose_tier, downsample, group_size, merge_top, percentiles, stats, to_cf,
 };
 use orbivisor_types::node::{CAPACITY_FORECAST, METRICS_HISTORY, NodeSpec};
+use orbivisor_types::numa::CpuPolicy;
 use orbivisor_types::resource::Kind;
 use orbivisor_types::storage::{StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared};
 use orbivisor_types::task::TaskSpec;
@@ -214,13 +215,32 @@ struct Allocs {
     pools: HashMap<Uuid, u64>,
 }
 
-/// 노드 `me`의 [`Allocs`]
+/// VM이 hugepages 풀에서 메모리를 쓰는지(도는 VM은 기록, 아니면 스펙 — api `scheduler::vm_small_mib`와 같은 판단)
+fn on_hugepages(vm: &Vm) -> bool {
+    match &vm.status.hardware {
+        Some(hw) => hw.numa.as_ref().is_some_and(|n| n.page.is_some()),
+        None => vm.spec.hugepages.is_some(),
+    }
+}
+
+/// 노드 `me`의 [`Allocs`]. 노드 합은 예측 기준과 같은 몫만 센다(리뷰 1): vCPU는 공유 정책 VM(`capacity::build`의
+/// `vcpus_shared`), 메모리는 hugepages 풀을 쓰지 않는 VM(보통 메모리). VM마다는 그 VM의 값 그대로다.
 fn count_allocs(me: Uuid, vms: &[Vm], volumes: &[Volume], pools: &[StoragePool]) -> Allocs {
     let one = |vm: &Vm| (vm.spec.cpu.vcpus(), u64::from(allocated_memory_mib(vm)));
     let node = vms
         .iter()
         .filter(|vm| placed_on(vm) == Some(me))
-        .map(one)
+        .map(|vm| {
+            let (c, m) = one(vm);
+            (
+                if vm.spec.cpu.policy == CpuPolicy::Shared {
+                    c
+                } else {
+                    0
+                },
+                if on_hugepages(vm) { 0 } else { m },
+            )
+        })
         .fold((0, 0), |(c, m), (vc, vm)| (c + vc, m + vm));
     let pools = pools
         .iter()
@@ -239,6 +259,16 @@ fn count_allocs(me: Uuid, vms: &[Vm], volumes: &[Volume], pools: &[StoragePool])
         vms: vms.iter().map(|vm| (vm.id, one(vm))).collect(),
         pools,
     }
+}
+
+/// 이 노드가 주인인 VM의 지금 스펙(용량 예측 수요가 볼 것)
+#[derive(Debug, Clone, Copy)]
+struct OwnedVm {
+    vcpus: u32,
+    /// 공유 CPU 정책(전용이면 바쁜 코어·할당 vCPU에서 뺀다)
+    shared: bool,
+    /// hugepages 풀을 쓴다(할당 메모리에서 뺀다)
+    hugepages: bool,
 }
 
 /// 기록 파일의 `Raw5s` 칸을 점으로: (칸 시작 시각, 칸 값들). 모든 칸을 모르는 칸은 뺀다.
@@ -725,13 +755,18 @@ impl History {
 
     /// 용량 예측(계획 81 §3.3)의 VM 수요: 이 노드가 주인인 VM(주인을 모르면 파일이 있는 VM 모두) 기록의 `Hour6` 칸을
     /// 칸끼리 더한다 — 바쁜 코어(CPU % × 할당 vCPU ÷ 100, 할당 칸을 모르는 옛 칸은 지금 vCPU), RSS, 할당 vCPU·메모리.
-    /// 꺼진 VM(모르는 칸)은 0이다. 노드 기록이 없던 칸은 모름이고, 할당 열은 노드의 할당 칸이 없던 칸(업그레이드 전)도
-    /// 모름이다. 점을 묶지 않는다(`points`는 보지 않음). 막히는 호출이다.
+    /// 바쁜 코어·할당 vCPU는 공유 정책 VM만, 할당 메모리는 hugepages를 쓰지 않는 VM만 센다(기준과 같은 몫 — 리뷰 1, 지금
+    /// 스펙으로 가른다). 꺼진 VM(모르는 칸)은 0이다. 노드 기록이 없던 칸은 모름이고, 할당 열은 노드의 할당 칸이 없던 칸
+    /// (업그레이드 전)도 모름이다. VM 파일 하나를 읽지 못하면 그 VM만 빼고 경고한다. 기록을 껐으면 `Disabled`다. 점을
+    /// 묶지 않는다(`points`는 보지 않음). 막히는 호출이다.
     fn demand(&self, q: &HistoryQuery, now: i64) -> Result<HistoryReply, HistoryError> {
         use orbivisor_types::forecast::{
             DEMAND_ALLOC_COVERED, DEMAND_BUSY_CORES, DEMAND_COVERED, DEMAND_MEM_ALLOC,
             DEMAND_MEM_RSS, DEMAND_VCPUS_ALLOC,
         };
+        if self.dir.is_none() {
+            return Err(HistoryError::Disabled);
+        }
         let tier = Tier::Hour6;
         let (first, node) = self.columns(Key::Node, tier, q.from, q.until)?;
         let (_, node_allocs) = self.columns(Key::NodeAlloc, tier, q.from, q.until)?;
@@ -762,9 +797,17 @@ impl History {
             }
         };
         for id in &ids {
-            let (_, cols) = self.columns(Key::Vm(*id), tier, q.from, q.until)?;
-            let (_, allocs) = self.columns(Key::VmAlloc(*id), tier, q.from, q.until)?;
-            let now_vcpus = owned.as_ref().and_then(|o| o.get(id)).map(|v| *v as f32);
+            let read = |key| self.columns(key, tier, q.from, q.until);
+            let (cols, allocs) = match (read(Key::Vm(*id)), read(Key::VmAlloc(*id))) {
+                (Ok((_, c)), Ok((_, a))) => (c, a),
+                (Err(e), _) | (_, Err(e)) => {
+                    tracing::warn!(vm = %id, error = %e, "cannot read a VM's metrics history for the capacity forecast; leaving it out");
+                    continue;
+                }
+            };
+            let o = owned.as_ref().and_then(|o| o.get(id));
+            let now_vcpus = o.map(|o| o.vcpus as f32);
+            let (shared, small) = o.map_or((true, true), |o| (o.shared, !o.hugepages));
             for (k, sum) in sums.iter_mut().enumerate() {
                 let vcpus = |a: f32| {
                     if a.is_nan() {
@@ -775,14 +818,18 @@ impl History {
                 };
                 let c = cols[cpu][k];
                 let v = vcpus(allocs[va][k].avg);
-                add(
-                    &mut sum[0],
-                    c.avg * v / 100.0,
-                    c.max * vcpus(allocs[va][k].max) / 100.0,
-                );
+                if shared {
+                    add(
+                        &mut sum[0],
+                        c.avg * v / 100.0,
+                        c.max * vcpus(allocs[va][k].max) / 100.0,
+                    );
+                    add(&mut sum[2], allocs[va][k].avg, allocs[va][k].max);
+                }
                 add(&mut sum[1], cols[rss][k].avg, cols[rss][k].max);
-                add(&mut sum[2], allocs[va][k].avg, allocs[va][k].max);
-                add(&mut sum[3], allocs[ma][k].avg, allocs[ma][k].max);
+                if small {
+                    add(&mut sum[3], allocs[ma][k].avg, allocs[ma][k].max);
+                }
             }
         }
         let column = |j: usize, known: &dyn Fn(usize) -> bool| Cf {
@@ -838,8 +885,8 @@ impl History {
         })
     }
 
-    /// 이 노드가 주인인 VM(`status.node`, 없으면 `spec.node`)과 지금 vCPU. 주인을 모르면(시험) `None`이다.
-    fn owned_vms(&self) -> Option<HashMap<Uuid, u32>> {
+    /// 이 노드가 주인인 VM(`status.node`, 없으면 `spec.node`)과 지금 스펙. 주인을 모르면(시험) `None`이다.
+    fn owned_vms(&self) -> Option<HashMap<Uuid, OwnedVm>> {
         let (node, cluster) = self.owner.as_ref()?;
         Some(
             cluster
@@ -847,7 +894,14 @@ impl History {
                 .map(|(_, vms)| {
                     vms.into_iter()
                         .filter(|vm| vm.status.node.or(vm.spec.node) == Some(*node))
-                        .map(|vm| (vm.id, vm.spec.cpu.vcpus()))
+                        .map(|vm| {
+                            let o = OwnedVm {
+                                vcpus: vm.spec.cpu.vcpus(),
+                                shared: vm.spec.cpu.policy == CpuPolicy::Shared,
+                                hugepages: on_hugepages(&vm),
+                            };
+                            (vm.id, o)
+                        })
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -2095,7 +2149,23 @@ mod tests {
         // 멈춘 VM은 `status.node`가 남아도 세지 않는다.
         let mut stopped = test_vm("stopped", 8, 8192);
         stopped.status.node = Some(me);
-        let vms = vec![here.clone(), migrating, elsewhere.clone(), stopped];
+        // 노드 합에서 전용 CPU VM의 vCPU와 hugepages VM의 메모리는 뺀다(예측 기준과 같은 몫 — 리뷰 1).
+        let mut dedicated = test_vm("dedicated", 4, 256);
+        dedicated.spec.cpu.policy = CpuPolicy::Dedicated;
+        dedicated.status.phase = orbivisor_types::vm::VmPhase::Running;
+        dedicated.status.node = Some(me);
+        let mut huge = test_vm("huge", 2, 4096);
+        huge.spec.hugepages = Some(orbivisor_types::numa::PageSize::Size2M);
+        huge.status.phase = orbivisor_types::vm::VmPhase::Running;
+        huge.status.node = Some(me);
+        let vms = vec![
+            here.clone(),
+            migrating,
+            elsewhere.clone(),
+            stopped,
+            dedicated.clone(),
+            huge.clone(),
+        ];
         let shared = test_pool(
             "nfs",
             serde_json::json!({ "kind": "nfs", "server": "s", "export": "/e" }),
@@ -2111,7 +2181,9 @@ mod tests {
             test_volume("local", 7 * GIB, Some(other)),
         ];
         let a = count_allocs(me, &vms, &volumes, &[shared.clone(), local.clone()]);
-        assert_eq!(a.node, Some((3, 1536)));
+        assert_eq!(a.node, Some((3 + 2, 1536 + 256)));
+        assert_eq!(a.vms[&dedicated.id], (4, 256));
+        assert_eq!(a.vms[&huge.id], (2, 4096));
         assert_eq!(a.vms[&here.id], (2, 1024));
         assert_eq!(a.vms[&elsewhere.id], (4, 4096));
         assert_eq!(a.pools[&shared.id], 15 * GIB);
@@ -2272,6 +2344,25 @@ mod tests {
         write(Key::VmAlloc(b), &alloc(1.0, 1024.0));
         write(Key::Vm(moved), &vm(100.0, 9999.0));
         write(Key::VmAlloc(moved), &alloc(8.0, 9999.0));
+        // 전용 CPU·hugepages VM: RSS만 센다(바쁜 코어·할당 vCPU·할당 메모리는 기준과 같은 몫만 — 리뷰 1).
+        let mut pinned = test_vm("pinned", 2, 512);
+        pinned.spec.cpu.policy = CpuPolicy::Dedicated;
+        pinned.spec.hugepages = Some(orbivisor_types::numa::PageSize::Size2M);
+        cluster.create(&pinned).await.unwrap();
+        // 노드에 전용 CPU가 없어 스펙으로는 놓을 수 없다 — 주인은 상태로 준다.
+        let placed = orbivisor_types::vm::VmStatus {
+            node: Some(me),
+            ..Default::default()
+        };
+        cluster
+            .update_status::<VmSpec>(pinned.id, &placed)
+            .await
+            .unwrap();
+        write(Key::Vm(pinned.id), &vm(100.0, 300.0));
+        write(Key::VmAlloc(pinned.id), &alloc(2.0, 512.0));
+        // 읽을 수 없는 VM 파일(여기서는 파일 자리의 디렉터리)은 그 VM만 빼고 답한다(리뷰 1).
+        let bad = add_vm(&cluster, "bad", Some(me)).await;
+        std::fs::create_dir_all(rrd::vm_path(&f.dir.path().join("owned"), bad)).unwrap();
         // 호스트 몫: 지금 노드 사용 4000 − 주인인 VM의 RSS 256
         let now = T0 + 2 * H6 + 30_000;
         f.clock.set(now);
@@ -2297,17 +2388,20 @@ mod tests {
         );
         assert_eq!(
             r.columns["mem_rss"].avg,
-            vec![Some(1500.0), Some(1500.0), None]
+            vec![Some(1800.0), Some(1800.0), None]
         );
         assert_eq!(
             r.columns["mem_rss"].max,
-            vec![Some(1500.0), Some(1500.0), None]
+            vec![Some(1800.0), Some(1800.0), None]
         );
         assert_eq!(r.columns["vcpus_alloc"].avg, vec![None, Some(3.0), None]);
         assert_eq!(r.columns["mem_alloc"].avg, vec![None, Some(3072.0), None]);
         assert_eq!(r.columns["covered"].avg, vec![Some(1.0), Some(1.0), None]);
         assert_eq!(r.columns["alloc_covered"].avg, vec![None, Some(1.0), None]);
         assert_eq!(r.host_mem_mib, Some(3744.0));
+        // 기록을 끈 노드는 수요를 모른다(예측의 `partial`).
+        let off = History::open(None, f.store.clone(), f.clock.clone());
+        assert_eq!(off.read(&q), Err(HistoryError::Disabled));
     }
 
     /// 주인이 다른 노드인 VM 기록은 그 노드가 기록을 알 때 밀어 넘기고 지운다. Raft에 없는 VM·풀의 파일은 두 차례
