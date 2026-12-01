@@ -161,6 +161,8 @@ readiness?, capacity_after, warnings}`. 클러스터를 바꾸지 않지만(Raft
 (429 `simulation_busy`), 30초(503 `simulation_timeout` — 뒤에서 돌던 계산은 다음 단계·VM 사이에서 멈춘다). 400: 모르는 노드·풀·HA 그룹, 레이블 모양,
 위트니스를 본뜸. 같은 리비전에서 `use_load: false`로 두 번 물으면 같은 바이트다(가짜 id는 리비전·단계·순번에서 만든다). 볼 수 없는 VM은 장애의 `moves`·
 `stranded`·`not_ha`, 비우기의 `moved`·`blocked`, 끝 판정의 `stranded`에서 빠지고 그 자리의 `hidden_vms`로 센다(시뮬레이션이 더한 `sim-vm-*`는 그대로).
+남는 막힘 이유가 볼 수 없는 묶음 구성원을 말하면 이름 대신 "a VM you cannot see"로 적는다. 끝 판정의 노드는 리더의 N+1과 같다 — HA 상태를 낸 노드
+모두(꺼진·유지보수 노드도). 그래서 단계 없이 물으면 HA 대비 탭과 같은 판정이다.
 
 ## 경보
 

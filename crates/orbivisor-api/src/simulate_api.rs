@@ -173,6 +173,23 @@ impl Hidden {
         let before = d.blocked.len();
         d.blocked.retain(|b| !self.names.contains(&b.vm_name));
         d.hidden_vms = moved + u32::try_from(before - d.blocked.len()).unwrap_or(u32::MAX);
+        for b in &mut d.blocked {
+            b.reason = self.mask(&b.reason);
+        }
+    }
+
+    /// 남는 막힘 이유가 볼 수 없는 VM(묶음 구성원)의 이름을 말하면 그 이름을 가린다 — 이름을 넣는 문구는
+    /// "affinity partner {이름} could not move"(비우기)와 `VM "{이름}" has ISO …`([`crate::vms::local_cdrom`]) 둘이다.
+    fn mask(&self, reason: &str) -> String {
+        for name in &self.names {
+            if reason == format!("affinity partner {name} could not move") {
+                return "an affinity partner you cannot see could not move".into();
+            }
+            if let Some(rest) = reason.strip_prefix(&format!("VM {name:?} ")) {
+                return format!("a VM you cannot see {rest}");
+            }
+        }
+        reason.to_string()
     }
 
     fn response(&self, out: &mut SimulateResponse) {
@@ -430,12 +447,9 @@ fn run(
     }
     let readiness = match req.readiness {
         true => {
+            // 리더의 N+1([`crate::ha`]의 `plan`)과 같은 노드: HA 상태를 낸 노드 모두(꺼진·유지보수 노드도 — 리뷰 1).
             let mut cases: Vec<(&Node, FailureOutcome)> = Vec::new();
-            for n in inv
-                .nodes
-                .iter()
-                .filter(|n| ha_capable(n) && n.status.online && !n.spec.maintenance)
-            {
+            for n in inv.nodes.iter().filter(|n| n.status.ha.is_some()) {
                 cancelled(cancel)?;
                 cases.push((n, failure_outcome(&inv, &[n.id], eligible, &scorer)));
             }
@@ -946,6 +960,46 @@ mod tests {
         shuffled.vms.reverse();
         shuffled.vms.rotate_left(17);
         assert_eq!(first, once(shuffled));
+    }
+
+    /// 리뷰 1: 비우기 막힘 이유에 볼 수 없는 VM의 이름이 남지 않는다(보이는 VM 이름은 그대로).
+    #[test]
+    fn drain_reasons_hide_names_the_caller_cannot_see() {
+        let hidden = Hidden {
+            ids: BTreeSet::from([Uuid::now_v7()]),
+            names: BTreeSet::from(["secret".to_string()]),
+        };
+        let blocked = |vm: &str, reason: &str| SimRefused {
+            vm_name: vm.into(),
+            reason: reason.into(),
+        };
+        let mut d = SimDrainResult {
+            node: "a".into(),
+            moved: vec![],
+            blocked: vec![
+                blocked("web", "affinity partner secret could not move"),
+                blocked(
+                    "db",
+                    r#"VM "secret" has ISO "x.iso" from node-local pool "local" in a CD-ROM drive; eject it or keep ISOs in a shared pool"#,
+                ),
+                blocked("app", "affinity partner web could not move"),
+                blocked("secret", "no node with capacity"),
+            ],
+            hidden_vms: 0,
+        };
+        hidden.drain(&mut d);
+        assert_eq!(d.hidden_vms, 1);
+        let reasons: Vec<&str> = d.blocked.iter().map(|b| b.reason.as_str()).collect();
+        assert_eq!(
+            reasons[0],
+            "an affinity partner you cannot see could not move"
+        );
+        assert!(
+            reasons[1].starts_with("a VM you cannot see has ISO"),
+            "{reasons:?}"
+        );
+        assert_eq!(reasons[2], "affinity partner web could not move");
+        assert!(!format!("{d:?}").contains("secret"), "{d:?}");
     }
 
     /// 가짜 id는 리비전·단계·순번에서 정해지고 서로 다르며 실제(v7) id보다 뒤다.
