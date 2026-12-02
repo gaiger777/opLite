@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 
 import type { AlertRule } from "@/alerts/alerts";
 import { AlertsPage } from "@/alerts/AlertsPage";
+import { assistantState } from "@/layout/assistantEntry";
 import { expectNoAxeViolations } from "@/test/axe";
 import { findEnabledButton, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
@@ -75,6 +76,12 @@ it("lists active alerts and nodes that did not answer", async () => {
     screen.getByText(/did not answer, so their alerts are missing: node-b/),
   ).toBeInTheDocument();
   expect(screen.getByText(/older version without alerts: node-c/)).toBeInTheDocument();
+  // AI 도우미(계획 84): 이 경보를 맥락으로 연다
+  await userEvent.click(within(list).getByRole("button", { name: "Ask AI about cpu-hot" }));
+  expect(assistantState()).toEqual({
+    open: true,
+    ask: { context: { kind: "alert", name: "cpu-hot" } },
+  });
 });
 
 it("explains an empty list of active alerts", async () => {

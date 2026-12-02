@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { alertPhase, subjectText, type AlertView } from "@/alerts/alerts";
 import { severityTone, type Severity } from "@/alerts/severity";
 import { StatusChip } from "@/components/StatusChip";
+import { AskAiButton } from "@/layout/assistantEntry";
 import { formatTime } from "@/lib/format";
 import { useFailureStrings } from "@/tasks/failures/strings";
 
@@ -76,6 +77,13 @@ export function AlertList({
             <span className="ml-auto text-xs text-muted-foreground">
               {t("alerts.since", { time: formatTime(new Date(alert.since), i18n.language) })}
             </span>
+            {/* 이 경보를 맥락으로 AI 도우미를 연다(계획 84) — 짧은 목록(홈·종)에는 두지 않는다 */}
+            {!compact && (
+              <AskAiButton
+                context={{ kind: "alert", name: alert.rule_name }}
+                label={t("assistantEntry.askAbout", { name: alert.rule_name })}
+              />
+            )}
             {/* 조건 트리(계획 82)의 맞은 조건 */}
             {!compact && (alert.matched ?? []).length > 0 && (
               <p className="basis-full text-xs break-words text-muted-foreground">

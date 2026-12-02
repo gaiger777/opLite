@@ -239,7 +239,15 @@
       "POST /volumes/import/check": "Check a volume upload",
       "DELETE /volumes/{key}": "Delete volume {{key}}",
       "POST /volumes/{key}/flatten": "Flatten volume {{key}}",
-      "POST /volumes/{key}/resize": "Resize volume {{key}}"
+      "POST /volumes/{key}/resize": "Resize volume {{key}}",
+      "POST /ai/conversations": "Ask the AI assistant (new conversation)",
+      "DELETE /ai/conversations/{id}": "Delete an AI assistant conversation",
+      "POST /ai/conversations/{id}/cancel": "Stop an AI assistant answer",
+      "POST /ai/conversations/{id}/messages": "Ask the AI assistant a follow-up",
+      "POST /ai/proposals/{id}/approve": "Approve an AI assistant proposal",
+      "POST /ai/proposals/{id}/reject": "Reject an AI assistant proposal",
+      "PUT /ai/settings": "Change the AI assistant settings",
+      "POST /ai/settings/test": "Test the AI assistant connection"
     },
     "vmAction": {
       "start": "Start",
@@ -278,6 +286,15 @@
         "rollback": "Roll back the cutover of VMware VM {{key}}",
         "revert": "Revert VMware VM {{key}}",
         "source-power-on": "Source VM of VMware VM {{key}} powered on again"
+      },
+      "ai": {
+        "message": "AI assistant question",
+        "tool": "AI assistant read data",
+        "refusal": "AI assistant: the model declined",
+        "provider_error": "AI assistant: provider error",
+        "proposal": {
+          "create": "AI assistant proposed a change"
+        }
       }
     },
     "ui": {

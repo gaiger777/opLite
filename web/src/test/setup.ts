@@ -9,6 +9,7 @@ import dndKo from "@/dnd/i18n/ko.json";
 import i18n from "@/i18n";
 import mainEn from "@/i18n/en.json";
 import mainKo from "@/i18n/ko.json";
+import { resetAssistantEntry } from "@/layout/assistantEntry";
 import { FakeXhr } from "@/test/fakeXhr";
 import { server } from "@/test/server";
 import builderEn from "@/vmBuilder/i18n/en.json";
@@ -45,6 +46,8 @@ import capacityEn from "@/capacity/i18n/en.json";
 import capacityKo from "@/capacity/i18n/ko.json";
 import inventoryEn from "@/inventory/i18n/en.json";
 import inventoryKo from "@/inventory/i18n/ko.json";
+import assistantEn from "@/assistant/i18n/en.json";
+import assistantKo from "@/assistant/i18n/ko.json";
 
 // 늦게 받는 문구(첫 화면 묶음도 언어마다 늦게 받는다 — `i18n/index.ts`, 클러스터 지도 — `clusterMap/strings.ts`, 끌기 틀 — `dnd/strings.ts`, VM 빌더 —
 // `vmBuilder/strings.ts`, VMware 이전 — `vmware/strings.ts`, 이전·가져오기 — `migrate/strings.ts`, VM 내보내기 — `exports/strings.ts`, 설정 기록·선언 묶음·인증서 —
@@ -70,6 +73,7 @@ for (const [en, ko] of [
   [hardwareEn, hardwareKo],
   [capacityEn, capacityKo],
   [inventoryEn, inventoryKo],
+  [assistantEn, assistantKo],
 ] as const) {
   i18n.addResourceBundle("en", "translation", en, false, false);
   i18n.addResourceBundle("ko", "translation", ko, false, false);
@@ -110,5 +114,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   server.resetHandlers();
+  // 도우미 서랍의 열림은 모듈 상태다 — 다음 시험으로 넘어가지 않게 한다
+  resetAssistantEntry();
 });
 afterAll(() => server.close());

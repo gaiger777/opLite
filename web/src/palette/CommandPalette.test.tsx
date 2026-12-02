@@ -7,6 +7,8 @@ import type { List } from "@/api/live";
 import type { Node, Principal, Vm } from "@/api/types";
 import i18n, { setLanguage } from "@/i18n";
 import { AppLayout } from "@/layout/AppLayout";
+import { assistantState } from "@/layout/assistantEntry";
+import { looksLikeQuestion } from "@/palette/CommandPalette";
 import { resetTasks } from "@/tasks/tasks";
 import { expectNoAxeViolations } from "@/test/axe";
 import { folder, folderId, NODE, pool, task, vm } from "@/test/fixtures";
@@ -131,8 +133,10 @@ it("moves with the arrow keys and opens a VM with Enter", async () => {
 it("finds a VM by its static IP, MAC and CIDR, and a node by its address", async () => {
   shell();
   const { user, box } = await search("10.0.0.21", /^web/);
+  // 맨 아래 줄은 늘 "AI에게 묻기: <입력>"이다(계획 84 — 질문 모양이 아니면 첫 줄을 가로채지 않는다)
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
     "webRunning · node1 · 10.0.0.21",
+    "Ask AI: 10.0.0.21",
   ]);
   await user.clear(box);
   await user.type(box, "52:54:00:aa");
@@ -469,4 +473,50 @@ it.each([
     await waitFor(() => expect(i18n.language).toBe("en"));
     localStorage.removeItem("opl.language");
   }
+});
+
+// AI 도우미(계획 84): "AI에게 묻기: <입력>" 줄 — 질문 모양이면 맨 위, 아니면 맨 아래. 고르면 그 질문으로 서랍을 연다.
+describe("ask AI", () => {
+  const options = () => screen.getAllByRole("option").map((o) => o.textContent);
+
+  it("puts the ask row last for a name or a command and first for a question", async () => {
+    shell();
+    const { user, box } = await search("web", /^web-db/);
+    expect(options().at(-1)).toBe("Ask AI: web");
+    expect(options()[0]).not.toMatch(/^Ask AI/);
+    // 명령 문법의 첫 줄을 가로채지 않는다
+    await user.clear(box);
+    await user.type(box, "migrate web to node2");
+    await screen.findByRole("option", { name: /^Migrate web to node2/ });
+    expect(options()[0]).toMatch(/^Migrate web to node2/);
+    expect(options().at(-1)).toBe("Ask AI: migrate web to node2");
+    await user.clear(box);
+    await user.type(box, "why is web slow?");
+    await screen.findByRole("option", { name: "Ask AI: why is web slow?" });
+    expect(options()[0]).toBe("Ask AI: why is web slow?");
+    expect(looksLikeQuestion("왜 web-1이 느려")).toBe(true);
+    expect(looksLikeQuestion("web-1")).toBe(false);
+    expect(looksLikeQuestion("start web")).toBe(false);
+  });
+
+  it("opens the assistant with the question, and lists the command on an empty query", async () => {
+    shell();
+    const { user, box } = await search("", "Ask AI");
+    await user.type(box, "why is web slow?");
+    await screen.findByRole("option", { name: "Ask AI: why is web slow?" });
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.queryByRole("combobox", { name: "Command palette" })).not.toBeInTheDocument(),
+    );
+    expect(assistantState()).toEqual({ open: true, ask: { question: "why is web slow?" } });
+  });
+
+  it("has no ask row for a user without assistant.use", async () => {
+    shell("/", VIEWER);
+    const { user, box } = await search("web", /^web-db/);
+    expect(options().some((o) => /Ask AI/.test(o ?? ""))).toBe(false);
+    await user.clear(box);
+    await user.type(box, "why is web slow?");
+    expect(await screen.findByText("No matches.")).toBeInTheDocument();
+  });
 });

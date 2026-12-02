@@ -1,0 +1,421 @@
+{
+  "assistant": {
+    "title": "AI assistant",
+    "close": "Close",
+    "new": "New conversation",
+    "you": "My question",
+    "conversation": "Conversation",
+    "thinking": "Working on an answer…",
+    "provider": {
+      "anthropic": "Anthropic"
+    },
+    "empty": {
+      "title": "What would you like to know?",
+      "body": "It looks at the cluster's state, metrics, alerts and task history and answers with evidence. To change something it proposes a preview card; a person always approves."
+    },
+    "input": {
+      "label": "Question",
+      "placeholder": "e.g. Why was web-1 slow last night?",
+      "placeholderAbout": "Ask about {{what}}",
+      "send": "Send",
+      "stop": "Stop",
+      "hint": "Enter sends, Shift+Enter adds a line. Answers can be wrong — check the evidence."
+    },
+    "context": {
+      "about": "Context: {{what}}",
+      "remove": "Remove context",
+      "vm": "VM",
+      "node": "Node",
+      "alert": "Alert",
+      "storage_pool": "Storage pool",
+      "network": "Network"
+    },
+    "progress": {
+      "gathering": "Gathering evidence",
+      "looked": "What it looked at",
+      "calls": "Data it read",
+      "running": "reading…",
+      "status": {
+        "not_found": "not found",
+        "forbidden": "no permission",
+        "error": "could not read"
+      }
+    },
+    "tool": {
+      "cluster_overview": "Cluster overview",
+      "find_objects": "Search",
+      "get_object": "Config and state",
+      "metrics": "Metrics",
+      "alerts": "Alerts",
+      "tasks": "Tasks",
+      "audit_search": "Audit log",
+      "capacity": "Capacity",
+      "topology": "Topology",
+      "hardware": "Hardware",
+      "config_history": "Change history",
+      "data_protection": "Backup and DR",
+      "propose_change": "Proposal"
+    },
+    "evidence": {
+      "title": "Evidence",
+      "chip": "Evidence {{id}}: {{label}}"
+    },
+    "notice": {
+      "no_evidence": "No evidence — this answer cites no evidence. Check the facts yourself.",
+      "refusal": "The model declined to handle this request. Try asking differently.",
+      "fallback": "Another model ({{model}}) answered.",
+      "citations_removed": "Citations that pointed at evidence that does not exist were removed.",
+      "tool_limit": "The data-reading limit for this question was reached; the answer uses what was gathered.",
+      "truncated": "The answer was cut off at the output limit.",
+      "incomplete": "The model stopped before finishing. The answer may be incomplete.",
+      "conversation_full": "This conversation has reached its size limit. Ask the next question in a new conversation."
+    },
+    "stop": {
+      "cancelled": "Stopped.",
+      "timeout": "The question took too long and was stopped.",
+      "interrupted": "The node restarted and this answer was cut short. Ask again.",
+      "session_ended": "Your sign-in ended and this answer stopped."
+    },
+    "errors": {
+      "ai_budget": "Today's token budget is used up. It resets at {{time}} (midnight UTC).",
+      "ai_busy": "The assistant is busy. Ask again once the previous question finishes.",
+      "ai_not_configured": "The assistant is not set up yet (no API key).",
+      "ai_disabled": "The AI assistant is turned off.",
+      "cluster_upgrading": "Available once every node is upgraded.",
+      "ai_response_too_large": "The model's response was too large and was not accepted. Narrow the question and ask again.",
+      "ai_provider_auth": "The provider refused the API key or its permissions. An administrator can run the connection test in Settings › AI assistant.",
+      "ai_provider_request": "The provider rejected the request (address, model or request shape). An administrator can run the connection test in Settings › AI assistant.",
+      "ai_provider_unavailable": "The provider could not be reached or is overloaded. Ask again in a moment.",
+      "ai_timeout": "The question took too long and was stopped.",
+      "ai_interrupted": "The node restarted and this answer was cut short. Ask again.",
+      "ai_session_ended": "The sign-in or token that asked this question is no longer valid.",
+      "ai_settings_changed": "The assistant's settings changed. Ask again in a new conversation.",
+      "ai_egress_node": "This conversation lives on a node that may not connect out. Ask in a new conversation (reading and deleting still work).",
+      "ai_conversation_full": "This conversation has reached its size limit. Ask in a new conversation.",
+      "ai_too_many_conversations": "Too many conversations. Delete old ones from the conversation list, then ask again.",
+      "proposal_stale": "The preview changed in the meantime. Review the new preview and approve again.",
+      "proposal_invalid": "This proposal has a shape that cannot be applied (a kind or field that is not allowed). Nothing was changed. Ask the assistant for a new proposal.",
+      "proposal_expired": "The proposal has expired. Ask the assistant for a new one.",
+      "proposal_resolved": "This proposal is already finished.",
+      "proposal_busy": "Another approval of this proposal is in progress. Try again in a moment.",
+      "proposal_blocked": "A blocked proposal cannot be approved.",
+      "proposal_preview_failed": "The preview could not be rebuilt. Nothing was changed."
+    },
+    "stream": {
+      "reconnecting": "Connection lost — reconnecting…",
+      "forbidden": "You no longer have permission to see this conversation.",
+      "gone": "This conversation cannot be found. It was deleted or the assistant was turned off.",
+      "lost": "The connection dropped while receiving the answer. Open the conversation again."
+    },
+    "state": {
+      "upgrade": "Available after the upgrade",
+      "upgradeBody": "The AI assistant works once every node runs a version that supports it. Finish the cluster upgrade.",
+      "disabled": "The AI assistant is turned off",
+      "disabledAdmin": "When on, it sends some cluster data to an outside provider to answer questions.",
+      "disabledUser": "An administrator has to turn it on.",
+      "openSettings": "Open Settings › AI assistant",
+      "notConfigured": "The assistant is not set up yet",
+      "notConfiguredAdmin": "An API key has to be stored.",
+      "notConfiguredUser": "An administrator has to store an API key first.",
+      "forbidden": "You do not have permission to use the AI assistant",
+      "metaOnly": "The content of this conversation is not visible",
+      "metaOnlyBody": "Administrators cannot read other users' conversations (only when administrator access is turned on in settings)."
+    },
+    "list": {
+      "title": "Conversations",
+      "empty": "No conversations yet.",
+      "untitled": "(untitled)",
+      "pending": "{{count}} pending",
+      "deleteOf": "Delete conversation: {{title}}",
+      "deleteTitle": "Delete this conversation?",
+      "deleteBody": "Deletes the conversation “{{title}}” and its proposals. This cannot be undone.",
+      "unreachable": "Some nodes did not answer, so their conversations are missing: {{nodes}}"
+    },
+    "disclosure": {
+      "link": "What leaves the cluster",
+      "title": "What leaves the cluster",
+      "description": "What the AI assistant sends out of the cluster to answer.",
+      "first": "Read this before the first use. To answer, the AI assistant sends the data below to a provider outside the cluster.",
+      "accept": "I understand",
+      "where": "Where",
+      "whereBody": "Your question and the data below go to the {{provider}} API.",
+      "host": "Address",
+      "model": "Model",
+      "what": "What",
+      "whatBody": "The question text and only the data the assistant read for the answer (only what you may see).",
+      "notSent": "Never sent",
+      "redaction": "Redaction",
+      "hidden": "sent as a pseudonym",
+      "sentAsIs": "sent as is",
+      "retention": "Retention",
+      "retentionBody_one": "Conversations stay on this cluster for {{count}} day, then are deleted. You can delete them sooner.",
+      "retentionBody_other": "Conversations stay on this cluster for {{count}} days, then are deleted. You can delete them sooner.",
+      "adminReads": "Administrators can read your conversations.",
+      "adminMetaOnly": "Administrators only see untitled summary data (times, token counts).",
+      "notice": "Note from your administrator"
+    },
+    "notSent": {
+      "secrets": "Secrets (passwords, keys, tokens)",
+      "console": "Console screens",
+      "disk_contents": "Contents of disks and guest files",
+      "backup_contents": "Contents of backups"
+    },
+    "redaction": {
+      "ip": "IP addresses",
+      "mac": "MAC addresses",
+      "users": "User names and emails",
+      "names": "VM, node, pool, network and folder names",
+      "free_text": "Free text (error messages, descriptions)"
+    },
+    "freeText": {
+      "keep": "sent as is",
+      "truncate": "sent shortened",
+      "drop": "not sent"
+    },
+    "tools": {
+      "inventory": {
+        "name": "Inventory and config",
+        "sends": "Names, states, placement and configuration summaries of nodes, VMs, pools, networks and HA groups you can see"
+      },
+      "metrics": {
+        "name": "Metrics",
+        "sends": "Summaries of CPU, memory, disk and network metrics (min, mean, max, p95, change points) of objects you can see"
+      },
+      "alerts": {
+        "name": "Alerts",
+        "sends": "Active alerts and alert history: rule, target, severity, time"
+      },
+      "tasks": {
+        "name": "Tasks",
+        "sends": "Tasks: kind, target, requester, times, result and the first line of an error"
+      },
+      "audit": {
+        "name": "Audit log",
+        "sends": "Audit log entries: time, user, action, target, status (details shortened)"
+      },
+      "capacity": {
+        "name": "Capacity",
+        "sends": "Capacity forecasts, N+1 readiness and simulation results"
+      },
+      "topology": {
+        "name": "Topology",
+        "sends": "Physical and network topology: racks, switch ports, links, bonds"
+      },
+      "hardware": {
+        "name": "Hardware",
+        "sends": "Health level and reason of each node component"
+      },
+      "history": {
+        "name": "Change history",
+        "sends": "Configuration change history: who changed what and when (values of secret fields left out)"
+      },
+      "backup_dr": {
+        "name": "Backup and DR",
+        "sends": "Last success and failure, RPO/RTO of backups, backup schedules and DR plans"
+      },
+      "proposals": {
+        "name": "Change proposals",
+        "sends": "Lets the assistant propose changes (a preview card — a person approves). When off it only reads and answers."
+      }
+    },
+    "sent": {
+      "open": "See what was sent",
+      "title": "What was sent",
+      "description": "The requests actually sent to the provider in this conversation (after redaction — the API key is not in them). Read only.",
+      "none": "Nothing has been sent yet.",
+      "truncated": "Too large — the oldest part is not shown.",
+      "request": "Request {{n}} of {{total}}"
+    },
+    "card": {
+      "label": "Proposal: {{title}}",
+      "fromServer": "A preview the server computed from the current state.",
+      "title": {
+        "apply": "Apply manifests",
+        "history_restore": "Restore {{target}} to revision {{revision}}",
+        "node_drain": "Drain node {{target}}",
+        "vm": {
+          "start": "Start VM {{target}}",
+          "shutdown": "Shut down VM {{target}}",
+          "stop": "Force stop VM {{target}}",
+          "reboot": "Reboot VM {{target}}",
+          "migrate": "Migrate VM {{target}}",
+          "other": "VM {{target}}: {{action}}"
+        }
+      },
+      "state": {
+        "pending": "Awaiting approval",
+        "stale": "Changed",
+        "applied": "Applied",
+        "failed": "Failed",
+        "rejected": "Rejected",
+        "expired": "Expired"
+      },
+      "expiresIn": "expires in {{time}}",
+      "changed": "The state changed in the meantime, so the preview was rebuilt. Review it and approve again.",
+      "applies": "Approving calls:",
+      "applied": "Applied.",
+      "seeTask": "See the task",
+      "failed": "Could not apply: {{message}} ({{code}})",
+      "unknownOutcome": "Outcome unknown — check the task list.",
+      "taskList": "Task list",
+      "warnings": "Know this before approving",
+      "blocked": "The server preview is blocked.",
+      "blockedBy": "Blocked: {{message}} ({{code}})",
+      "blockedSteps_one": "{{count}} step of the plan is blocked.",
+      "blockedSteps_other": "{{count}} steps of the plan are blocked.",
+      "blockedHint": "A blocked proposal cannot be approved.",
+      "approve": "Approve…",
+      "reject": "Reject",
+      "cli": "Show in CLI",
+      "copyCli": "Copy command",
+      "ownerOnly": "Only the owner of this conversation can approve or reject.",
+      "confirmTitle": "Approve this proposal?",
+      "confirmBody": "{{title}} — approving applies it right away with your permissions.",
+      "confirm": "Approve and apply",
+      "vm": "VM",
+      "move": "Move",
+      "checks": "Checks passed",
+      "disksCopied": "Local disks to copy",
+      "hiddenNode": "(node not visible)",
+      "power": "Power",
+      "phase": "now {{phase}}",
+      "mode": "Mode",
+      "force": "Force — does not wait for the guest",
+      "task": "Task to create",
+      "notes": "Good to know",
+      "movesTo": "Moves to",
+      "cannotMove": "Cannot move because",
+      "drainTable": "Drain simulation of {{node}}",
+      "drainEmpty": "No VMs to move.",
+      "hiddenVms_one": "{{count}} VM you cannot see was left out.",
+      "hiddenVms_other": "{{count}} VMs you cannot see were left out.",
+      "readiness": "N+1 after draining: {{level}}",
+      "firing": "Would fire now — {{name}}",
+      "firingNone": "Nothing would fire now.",
+      "firingUnknown": "Cannot tell: {{error}}",
+      "subject": "Subject",
+      "result": "Result",
+      "matched": "Matched"
+    },
+    "settings": {
+      "description": "An assistant you ask in plain words and that answers with evidence. When on, the data an answer needs goes to a provider outside the cluster.",
+      "use": {
+        "title": "Use"
+      },
+      "provider": {
+        "title": "Connection (advanced)",
+        "sub": "Change only for an internal gateway or an air-gapped site"
+      },
+      "field": {
+        "enabled": "Turn on the AI assistant",
+        "api_key": "API key",
+        "model": "Model",
+        "effort": "Thinking depth",
+        "base_url": "Provider address",
+        "ca_pem": "Private CA certificate",
+        "server_fallback": "Fallback model",
+        "max_tokens": "Max response tokens",
+        "tools": "Tool groups",
+        "redaction": "Redaction",
+        "limits": "Limits",
+        "retention_days": "Conversation retention (days)",
+        "admin_transcripts": "Administrator access",
+        "egress_nodes": "Nodes that connect out",
+        "notice": "Disclosure note",
+        "provider": "Provider"
+      },
+      "help": {
+        "enabled": "When on, questions and the data answers need are sent to the provider. When off, no node connects out.",
+        "api_key": "The provider's API key. It is never shown again after saving.",
+        "model": "The name of the model that answers.",
+        "effort": "Deeper looks at more and uses more tokens.",
+        "base_url": "https only. Leave empty for the provider's default address.",
+        "ca_pem": "The CA (PEM) when the gateway uses a private certificate.",
+        "server_fallback": "If the model declines, the provider answers with another model. Turn off if your gateway does not know it.",
+        "max_tokens": "Longest single response (thinking + text). 1,024–64,000.",
+        "retention_days": "Older conversations are deleted. 1–365 days.",
+        "admin_transcripts": "When on, administrators can read other users' conversations. The disclosure says so.",
+        "egress_nodes": "Only the chosen nodes connect to the provider (the ones the proxy reaches). With none chosen, any node connects.",
+        "notice": "Shown to people before first use (contract or retention terms, up to 2,000 characters)."
+      },
+      "key": {
+        "stored": "Stored",
+        "none": "None",
+        "typed": "New key entered",
+        "placeholder": "Type a new key to replace it",
+        "replaceHint": "Leave empty to keep the stored key. The stored key cannot be shown.",
+        "newHint": "It cannot be shown again after saving."
+      },
+      "keyNeeded": "Changing the provider address or CA needs the API key entered again. The stored key is not sent to a new address.",
+      "keyNeededHint": "Changing this needs the API key entered again.",
+      "ca": {
+        "set": "Set",
+        "none": "None"
+      },
+      "notice": {
+        "set": "Set",
+        "none": "None"
+      },
+      "egress": {
+        "any": "Any node"
+      },
+      "effort": {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "xhigh": "Very high"
+      },
+      "test": {
+        "run": "Test connection",
+        "running": "Testing…",
+        "saved": "The test uses the saved settings. Save your changes first.",
+        "ok": "Connected — model {{model}}, {{ms}} ms",
+        "failed": "Could not connect.",
+        "ai_provider_auth": "The provider refused the API key or its permissions. Check the key.",
+        "ai_provider_request": "The provider rejected the request. Check the address and the model name.",
+        "ai_provider_unavailable": "The provider could not be reached. Check the address, proxy, CA and the nodes that connect out.",
+        "ai_response_too_large": "The provider's response was too large. Check that the address is right.",
+        "ai_not_configured": "There is no API key. Store a key first."
+      },
+      "tools": {
+        "title": "Tool groups",
+        "sub": "The assistant reads only the groups that are on, and that data goes to the provider"
+      },
+      "redaction": {
+        "title": "Redaction",
+        "sub": "Values that are on are sent as per-conversation pseudonyms and restored in the answer",
+        "ip": "Sends IPv4 and IPv6 addresses as pseudonyms (IP_1).",
+        "mac": "Sends MAC addresses as pseudonyms (MAC_1).",
+        "users": "Sends user names and emails as pseudonyms (USER_1).",
+        "names": "Sends object names as pseudonyms too. Answers may be less specific.",
+        "free_text": "How to send text written by others (error messages, guest strings)."
+      },
+      "limits": {
+        "title": "Limits and retention"
+      },
+      "limit": {
+        "daily_tokens_per_user": "Daily tokens per user",
+        "daily_tokens_cluster": "Daily tokens for the cluster",
+        "max_conversations_per_user": "Conversations per user"
+      },
+      "limitHelp": {
+        "daily_tokens_per_user": "Tokens one person may use per day (UTC).",
+        "daily_tokens_cluster": "Tokens the whole cluster may use per day (UTC).",
+        "max_conversations_per_user": "Beyond this, old conversations must be deleted before a new one."
+      },
+      "usage": {
+        "title": "Today's usage",
+        "day": "{{day}} (UTC)",
+        "cluster": "Cluster",
+        "user": "User",
+        "tokens": "Tokens",
+        "byNode": "By node",
+        "none": "Nobody has used it today.",
+        "deletedUser": "(deleted user)",
+        "partial": "Partial",
+        "unreachable": "Usage could not be read from some nodes, so the totals may be low: {{nodes}}",
+        "off": "Today's usage appears here once the assistant is on."
+      }
+    }
+  }
+}

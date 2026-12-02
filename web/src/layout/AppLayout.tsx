@@ -11,6 +11,12 @@ import { PageHeader } from "@/components/PageHeader";
 import { SetupModeProvider } from "@/components/setupMode";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import {
+  AssistantButton,
+  AssistantHost,
+  toggleAssistant,
+  useAssistantAllowed,
+} from "@/layout/assistantEntry";
 import { Breadcrumbs } from "@/layout/Breadcrumbs";
 import { ClusterSwitch, CreateMenu, SearchButton } from "@/layout/HeaderTools";
 import {
@@ -116,6 +122,7 @@ export function AppLayout() {
     setPalette(!palette);
   };
   const desktop = useMatches(DESKTOP);
+  const assistant = useAssistantAllowed();
   const [menu, setMenu] = useState(false);
   useMenuChangedNotice(me.user);
   // `g` 다음 키는 그 항목의 보이는 첫 화면으로 간다(볼 수 있는 화면이 없으면 가만히 있다).
@@ -142,6 +149,7 @@ export function AppLayout() {
       search: () => main.current?.querySelector<HTMLElement>("[data-list-search]")?.focus(),
       favorite: () => main.current?.querySelector<HTMLElement>("[data-pin-toggle]")?.click(),
       center: () => setCenterOpen(true),
+      ...(assistant && { assistant: toggleAssistant }),
     },
     !full,
   );
@@ -196,6 +204,7 @@ export function AppLayout() {
               <SearchButton onOpen={openPalette} />
             </div>
             <CreateMenu open={creating} onOpenChange={setCreating} />
+            <AssistantButton />
             <ClusterSwitch />
             <NotificationBell />
             <LiveBadge />
@@ -240,6 +249,7 @@ export function AppLayout() {
         <ShortcutsHelp open={help} onOpenChange={setHelp} />
         <TaskDrawer />
         <HelpPanel />
+        <AssistantHost />
       </div>
     </div>
   );

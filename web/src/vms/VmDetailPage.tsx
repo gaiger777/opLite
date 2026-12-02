@@ -21,6 +21,7 @@ import { useVisit } from "@/components/PinButton";
 import { Pager, usePage } from "@/components/Pager";
 import { ReasonButton, ReasonList, ReasonMenuItem } from "@/components/Reason";
 import { ResourceHeader } from "@/components/ResourceHeader";
+import { AskAiMenuItem } from "@/layout/assistantEntry";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -320,6 +321,7 @@ function VmHeader({ vm }: { vm: Vm }) {
         </ReasonMenuItem>
       )}
       {config.items}
+      <AskAiMenuItem context={{ kind: "vm", name: vm.name }} />
       {can("vm.delete") && (
         <>
           <DropdownMenuSeparator />
