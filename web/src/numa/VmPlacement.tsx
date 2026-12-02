@@ -30,7 +30,7 @@ export function VmPlacement({ vm }: { vm: Vm }) {
   const rows = hw && placement ? pinningRows(hw) : [];
   const pinned = rows.some((r) => r.pcpu !== null);
   return (
-    <section aria-labelledby="vm-placement" className="mt-6 flex flex-col gap-2">
+    <section aria-labelledby="vm-placement" className="flex flex-col gap-2">
       <h2 id="vm-placement" className="font-medium">
         {t("numa.vm.title")}
       </h2>

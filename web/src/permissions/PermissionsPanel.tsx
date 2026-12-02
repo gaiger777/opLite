@@ -239,7 +239,16 @@ function GrantCard({
  * `permission.modify`가 있으면 여기서 준 권한(카드 — 역할 바꾸기·빼기) / 물려받은 권한(점선 — 출처 링크, 여기서 빼지 않음) /
  * 전역 역할(접힘, admin)과 "권한 주기". 없으면 내 권한만이다.
  */
-export function PermissionsPanel({ target, label }: { target: Target; label: string }) {
+export function PermissionsPanel({
+  target,
+  label,
+  quiet = false,
+}: {
+  target: Target;
+  label: string;
+  /** 화면 머리에 이미 강조한 주 동작이 있으면 "권한 주기"를 중립 단추로(화면에 파란 단추 하나 — 계획 85) */
+  quiet?: boolean;
+}) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const queryClient = useQueryClient();
@@ -333,7 +342,11 @@ export function PermissionsPanel({ target, label }: { target: Target; label: str
             <h3 className="text-xs font-medium text-muted-foreground">
               {t("inventory.perm.here", { count: direct.length })}
             </h3>
-            <Button size="sm" onClick={() => setDialog("grant")}>
+            <Button
+              size="sm"
+              variant={quiet ? "outline" : "default"}
+              onClick={() => setDialog("grant")}
+            >
               <Plus />
               {t("inventory.perm.grant")}
             </Button>

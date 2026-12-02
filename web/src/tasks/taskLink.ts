@@ -1,4 +1,4 @@
-// Task 상세 서랍(계획 77)을 여는 주소: 지금 화면 그대로 `?task=<id>`를 더한다(VM 상세의 `?tab=tasks`도 남는다).
+// Task 상세 서랍(계획 77)을 여는 주소: 지금 화면 그대로 `?task=<id>`를 더한다(VM 상세의 `?tab=history`도 남는다).
 import type { TFunction } from "i18next";
 import { useCallback } from "react";
 import { useLocation } from "react-router";

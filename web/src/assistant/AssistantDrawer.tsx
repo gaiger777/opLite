@@ -19,6 +19,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useOpener } from "@/components/RowActions";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Stamp } from "@/components/Stamp";
 import {
   type AssistantAsk,
   type AssistantContext,
@@ -26,7 +27,6 @@ import {
   takeAssistantAsk,
   useAssistantState,
 } from "@/layout/assistantEntry";
-import { formatTime } from "@/lib/format";
 
 /** 도우미를 쓸 수 없는 까닭(공개 끝점의 답에서) */
 type Gate = "loading" | "ready" | "upgrade" | "disabled" | "forbidden" | "error";
@@ -60,15 +60,6 @@ function StateNote({ title, children }: { title: string; children?: React.ReactN
   );
 }
 
-/**
- * 목록의 시각: 정확한 날짜·시각을 짧게(`12-02 20:41:07`, 이 브라우저의 시간대) — 상대 시각("3분 전")을 쓰지 않는다(2026-12-03
- * 제품 책임자). 연도까지의 전체 시각은 `title`에 둔다.
- */
-export function stamp(date: Date): string {
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
-}
-
 /** 대화 목록: 제목·고친 시각, 지우기(확인) */
 function ConversationList({
   current,
@@ -82,7 +73,7 @@ function ConversationList({
   onOpen(id: string): void;
   onDeleted(id: string): void;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const opener = useOpener();
   const [doomed, setDoomed] = useState<AiConversationMeta | null>(null);
@@ -127,13 +118,8 @@ function ConversationList({
                     {t("assistant.list.pending", { count: pending })}
                   </span>
                 )}
-                <time
-                  dateTime={updated.toISOString()}
-                  title={formatTime(updated, i18n.language)}
-                  className="shrink-0 text-xs text-muted-foreground tabular-nums"
-                >
-                  {stamp(updated)}
-                </time>
+                {/* 정확한 시각(공용 `Stamp` — 상대 시각을 쓰지 않는다), 긴 날짜는 풍선에 */}
+                <Stamp time={updated} className="shrink-0 text-xs text-muted-foreground" />
               </>
             );
             return (

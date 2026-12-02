@@ -1010,8 +1010,8 @@ orbivisorctl vm get web                                                 # 표준
   다음 회차가 끝날 때까지 HA·마이그레이션이 쓰지 않으므로 CLI는 `node2 ready 4m ago (HA cannot use it: disk "data" changed)`(표는
   ERROR 칸), 웹 카드는 같은 안내를 붙인다. 웹은 VM 만들기·
   편집의 "복제" 절(대상 노드 — VM 노드·위트니스 빼고, 주기(분), 대상 풀, 3개까지)과 일반 절의 HA 안내("이 VM은 다른 노드에서
-  다시 켤 수 없습니다 — 복제를 더하세요"), VM 요약 탭의 "복제" 카드(대상마다 노드·상태·마지막 시점과 나이·보낸 양과 증분/
-  전체·다음 회차·오류, "지금 복제" 단추), 스냅샷 탭의 막힌 만들기 단추와 까닭, 노드 표의 "복제본" 칸(그 노드가 대상인 VM 수,
+  다시 켤 수 없습니다 — 복제를 더하세요"), VM "스냅샷·백업" 탭 아래의 "복제" 카드(개요의 "보호" 칸에도 복제 없는 HA 경고와 마지막 복구가 보인다. 대상마다 노드·상태·마지막 시점과 나이·보낸 양과 증분/
+  전체·다음 회차·오류, "지금 복제" 단추), "스냅샷·백업" 탭의 막힌 스냅샷 만들기 단추와 까닭, 노드 표의 "복제본" 칸(그 노드가 대상인 VM 수,
   누르면 VM과 상태)을 보인다. API는 `POST /api/v1/vms/{key}/replicate`(본문 `{"node": "<이름이나 id>"}` — 대상이 하나면
   생략, **202** Task, 운영자 권한, **409** `vm_busy` "VM \"web\" is already being replicated to node \"node2\" (task …)",
   **400** "node \"node3\" is not a replication target of VM \"web\""·"VM \"web\" has several replication targets; choose one

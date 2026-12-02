@@ -12,12 +12,12 @@ import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { PendingRows } from "@/components/data-table/PendingRows";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { Stamp } from "@/components/Stamp";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pager, usePage } from "@/components/Pager";
 import { Label } from "@/components/ui/label";
-import { formatRelative, formatTime, uuidTime } from "@/lib/format";
-import { useNow } from "@/lib/useNow";
+import { uuidTime } from "@/lib/format";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
 import { TaskErrorText } from "@/tasks/TaskErrorText";
@@ -125,19 +125,6 @@ export function useTaskTarget() {
   return useMemo(() => (task: Task) => taskTarget(task, lookup), [lookup]);
 }
 
-/** "3분 전", 1분이 안 됐으면 "방금"(올리면 시각). 화면을 열어 둔 동안 낡지 않게 30초마다 다시 그린다. */
-function Ago({ time }: { time: Date }) {
-  const { t, i18n } = useTranslation();
-  const now = useNow(30_000);
-  return (
-    <time dateTime={time.toISOString()} title={formatTime(time, i18n.language)}>
-      {now - time.getTime() < 60_000
-        ? t("tasks.justNow")
-        : formatRelative(time, now, i18n.language)}
-    </time>
-  );
-}
-
 /**
  * Task 표. VM 화면의 작업 탭도 쓴다. `labelledBy`는 표의 이름이 될 제목의 id, `empty`는 보일 Task가
  * 없을 때의 문장이다.
@@ -163,7 +150,7 @@ export function TaskTable({
    */
   compact?: boolean;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const lookup = useTargetLookup();
   const target = (task: Task) => taskTarget(task, lookup);
   const taskHref = useTaskHref();
@@ -171,15 +158,13 @@ export function TaskTable({
   const nodeById = useMemo(() => new Map(nodes.data?.map((n) => [n.id, n])), [nodes.data]);
   // 실패 원인 사전(계획 77-2): 원인 코드가 있는 실패가 보일 때만 받는다.
   useFailureStrings(tasks.some((task) => task.status.failure));
-  const timeOf = (task: Task) => {
-    const time = uuidTime(task.id);
-    return <time dateTime={time.toISOString()}>{formatTime(time, i18n.language)}</time>;
-  };
+  // 시각은 정확한 값으로(`12-02 20:41:07` — 상대 낱말을 쓰지 않는다), 자릿수가 같아 열 폭이 흔들리지 않는다.
+  const timeOf = (task: Task) => <Stamp time={uuidTime(task.id)} />;
   const all: Column<Task>[] = [
     {
       id: "time",
       header: t("tasks.time"),
-      className: "whitespace-nowrap",
+      className: "w-[8.5rem] whitespace-nowrap",
       cell: timeOf,
     },
     {
@@ -267,9 +252,7 @@ export function TaskTable({
               </Link>
               <div className="flex min-w-0 items-center gap-2">
                 <TaskStateBadge task={task} />
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  <Ago time={uuidTime(task.id)} />
-                </span>
+                <span className="text-xs text-muted-foreground tabular-nums">{timeOf(task)}</span>
               </div>
               {error && (
                 <p

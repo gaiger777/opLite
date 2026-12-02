@@ -135,7 +135,7 @@ function VmRow({ vm, node, range }: { vm: VmUsage; node?: string; range: HomeRan
             className={cn("size-2 shrink-0 rounded-full", DOT[PHASE_TONE[vm.phase]])}
           />
           <Link
-            to={`/vms/${encodeURIComponent(vm.name)}?tab=metrics`}
+            to={`/vms/${encodeURIComponent(vm.name)}?tab=monitor`}
             title={vm.name}
             className="truncate font-medium underline-offset-4 hover:underline"
           >
@@ -187,7 +187,7 @@ function VmCard({ vm, node, range }: { vm: VmUsage; node?: string; range: HomeRa
     <li className="flex flex-col gap-2 border-t py-3 first:border-t-0">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <Link
-          to={`/vms/${encodeURIComponent(vm.name)}?tab=metrics`}
+          to={`/vms/${encodeURIComponent(vm.name)}?tab=monitor`}
           className="font-medium underline-offset-4 hover:underline"
         >
           {vm.name}

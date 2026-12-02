@@ -283,13 +283,18 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await page.getByRole("link", { name: "web", exact: true }).click();
   await expect(page.getByRole("heading", { name: "web" })).toBeVisible();
 
-  await page.getByRole("tab", { name: "Console" }).click();
+  // 계획 85-2: 콘솔 탭 대신 개요의 콘솔 칸 — "화면 미리 보기"를 누르면 그 칸에서 지금 화면을 본다(보기 전용).
+  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("button", { name: "Preview the screen" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Connected" })).toBeVisible();
   await expect.poll(() => consoleShowsSomething(page), { timeout: 60_000 }).toBe(true);
 
   // 실행 중에 메모리까지 담은 스냅샷을 만든다. 만들기 Task가 끝나면 현재 위치가 된다.
   // 스냅샷은 qcow2 디스크에만 만들 수 있다. 위에서 올린 raw 이미지를 qcow2로 가져왔다는 것이 전제다.
-  await page.getByRole("tab", { name: "Snapshots" }).click();
+  await page.getByRole("tab", { name: "Snapshots & backups" }).click();
   await page.getByRole("button", { name: "Take snapshot" }).click();
   dialog = page.getByRole("dialog", { name: "Take a snapshot of web" });
   await dialog.getByLabel("Name").fill("before");
@@ -356,7 +361,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   });
 
   await page.getByRole("link", { name: "web", exact: true }).click();
-  await page.getByRole("tab", { name: "Snapshots" }).click();
+  await page.getByRole("tab", { name: "Snapshots & backups" }).click();
   await page.getByRole("button", { name: "Delete snapshot before" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No snapshots.")).toBeVisible({ timeout: 60_000 });
@@ -388,12 +393,36 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(page.getByTestId("vm-phase")).toHaveText("Running");
 
   // OS가 없는 게스트는 ACPI 종료에 응하지 않으므로 강제로 끈다.
-  await vmMenu(page, "web", "Force stop");
+  // 강제 정지·재시작은 전원 단추 옆 화살표 메뉴에 있다(계획 85-2).
+  await page.getByRole("button", { name: "More power actions" }).click();
+  await page.getByRole("menuitem", { name: "Force stop", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Force stop" }).click();
   await expect(page.getByTestId("vm-phase")).toHaveText("Stopped", { timeout: 60_000 });
 
+  // 계획 85-2: 디스크 더하기는 하드웨어 탭에서 네 번 누름 — 탭 → "+ 디스크" → 볼륨 고르기 → 저장. 서랍 안은 편집 화면과 같은
+  // 폼 구획이다. 지워진 VM copy가 남긴 볼륨 copy-root를 붙였다가, 같은 서랍의 "고치기"로 다시 뗀다(뒤 시험은 디스크 하나로).
+  await page.getByRole("tab", { name: "Hardware" }).click();
+  await page.getByRole("button", { name: "Add a disk" }).click();
+  let sheet = page.getByRole("dialog", { name: "Add a disk — web" });
+  await sheet
+    .getByRole("group", { name: "Disk 2" })
+    .getByRole("combobox", { name: "Volume" })
+    .selectOption("copy-root");
+  // 멈춘 VM이라 "저장됨 · 다음에 켤 때 적용"이다(켜진 VM이면 "곧바로 적용").
+  await expect(sheet.getByText("Saved · applies at next start", { exact: true })).toBeVisible();
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(sheet).toBeHidden();
+  const disks = page.getByRole("table", { name: "Disks" });
+  await expect(disks.getByRole("cell", { name: "copy-root", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Edit Disks" }).click();
+  sheet = page.getByRole("dialog", { name: "Edit Disks — web" });
+  await sheet.getByRole("button", { name: "Remove disk 2" }).click();
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(disks.getByRole("cell", { name: "copy-root", exact: true })).toHaveCount(0);
+
   // 꺼진 VM에는 디스크만 담는 스냅샷을 만든다(메모리 칸이 없다).
-  await page.getByRole("tab", { name: "Snapshots" }).click();
+  await page.getByRole("tab", { name: "Snapshots & backups" }).click();
   await page.getByRole("button", { name: "Take snapshot" }).click();
   dialog = page.getByRole("dialog", { name: "Take a snapshot of web" });
   await dialog.getByLabel("Name", { exact: true }).fill("off");
@@ -406,13 +435,15 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
 
   // 예약 스냅샷을 켠다. 하네스가 한 시간을 2초로 줄였다.
   await expect(page.getByText("No snapshot schedule.")).toBeVisible();
+  // 편집 화면은 구획 탭이다 — "예약 바꾸기"는 스냅샷 구획을 연 채로 온다.
   await page.getByRole("link", { name: "Change schedule" }).click();
   await expect(page.getByRole("heading", { name: "Edit web" })).toBeVisible();
+  await expect(page).toHaveURL(/\/vms\/web\/edit\?section=schedule$/);
   await page.getByLabel("Take snapshots", { exact: true }).selectOption("hourly");
   await page.getByLabel("Snapshots to keep", { exact: true }).fill("2");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("heading", { name: "web" })).toBeVisible();
-  await page.getByRole("tab", { name: "Snapshots" }).click();
+  await page.getByRole("tab", { name: "Snapshots & backups" }).click();
   await expect(page.getByText("Snapshot schedule: Hourly, keep 2")).toBeVisible();
 
   // 넷 이상 만들어질 때까지 본다. 넘친 것은 다음 tick에 지우고 그동안 새로 만들지 않으므로
@@ -440,15 +471,19 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(async () => {
     if (await page.getByRole("heading", { name: "Edit web" }).isVisible()) {
       await page.getByRole("link", { name: "Cancel" }).click();
+      // 바꾼 채 떠나면 묻는다(계획 85-2) — 버리고 나간다.
+      await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
+      await expect(page.getByRole("heading", { name: "web", exact: true })).toBeVisible();
     }
     await vmMenu(page, "web", "Edit");
+    await page.getByRole("tab", { name: "Snapshots", exact: true }).click();
     await page.getByLabel("Take snapshots", { exact: true }).selectOption("off");
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByRole("heading", { name: "Edit web" })).toHaveCount(0, {
       timeout: 5_000,
     });
   }).toPass({ timeout: 60_000 });
-  await page.getByRole("tab", { name: "Snapshots" }).click();
+  await page.getByRole("tab", { name: "Snapshots & backups" }).click();
   await expect(page.getByText("No snapshot schedule.")).toBeVisible();
   // 도는 Task가 끝나면 남은 예약 스냅샷은 keep개(마지막이 만들기였으면 keep+1개)이고 처음 것은 지웠다.
   // 사용자가 만든 스냅샷은 그대로다.
@@ -460,7 +495,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(off).toBeVisible();
   await expect(page.getByText("Last scheduled snapshot failed:")).toHaveCount(0);
 
-  // 계획 64: 꺼진 VM을 소켓 둘·게스트 NUMA 노드 둘로 바꿔 저장하면 요약의 "CPU 배치"가 그것을 보인다.
+  // 계획 64: 꺼진 VM을 소켓 둘·게스트 NUMA 노드 둘로 바꿔 저장하면 하드웨어 탭의 "CPU 배치"가 그것을 보인다.
   await vmMenu(page, "web", "Edit");
   await expect(page.getByRole("heading", { name: "Edit web" })).toBeVisible();
   // 접힌 칸의 요약 줄(제목 뒤에 지금 값이 붙는다)
@@ -469,6 +504,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await page.getByLabel("Guest NUMA nodes", { exact: true }).selectOption("count:2");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("heading", { name: "web" })).toBeVisible();
+  await page.getByRole("tab", { name: "Hardware" }).click();
   await expect(
     page.getByRole("region", { name: "CPU placement" }).getByText("2 NUMA nodes", { exact: true }),
   ).toBeVisible();

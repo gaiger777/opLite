@@ -642,7 +642,7 @@ it("offers a power cycle for a pending CPU change and says a guest reboot does n
       return HttpResponse.json(task("t5", "vm-reboot", PENDING_VM.id), { status: 202 });
     }),
   );
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=hardware" });
   expect(await screen.findByText(/Power cycle required/)).toBeInTheDocument();
   expect(
     screen.getByRole("heading", { name: "Applies at the next power cycle" }),
@@ -891,7 +891,7 @@ it("renders the model × node table only when it is opened", async () => {
 
 it("returns focus to Power cycle now when the confirmation closes", async () => {
   mockLists({ vm: [PENDING_VM], node: [NODE] });
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=hardware" });
   const button = await screen.findByRole("button", { name: "Power cycle now" });
   await userEvent.click(button);
   const dialog = await screen.findByRole("alertdialog", { name: "Reboot web?" });

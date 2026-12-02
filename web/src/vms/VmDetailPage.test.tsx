@@ -48,10 +48,13 @@ it("shows a VM, its hardware and its tasks", async () => {
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
   expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
   expect(await screen.findByText("node-a")).toBeInTheDocument();
-  expect(screen.getByText("1 × 2 cores (host)")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Start" })).toHaveAttribute("aria-disabled", "true");
-  expect(screen.getByRole("button", { name: "Start" })).toHaveAccessibleDescription(
-    "The VM is running.",
+  // 짝 동작은 한 단추다: 도는 VM에는 "정지"만 있고 흐린 "시작"은 없다. 강조는 콘솔 하나.
+  const power = screen.getByRole("group", { name: "Power" });
+  expect(within(power).getByRole("button", { name: "Stop" })).not.toHaveAttribute("aria-disabled");
+  expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open console" })).toHaveAttribute(
+    "data-variant",
+    "default",
   );
   // 나머지 동작은 케밥 메뉴에 있다.
   await userEvent.click(screen.getByRole("button", { name: "Actions for web" }));
@@ -64,12 +67,19 @@ it("shows a VM, its hardware and its tasks", async () => {
   await userEvent.keyboard("{Escape}");
 
   await userEvent.click(screen.getByRole("tab", { name: "Hardware" }));
-  expect(screen.getByText("web-root")).toBeInTheDocument();
-  expect(screen.getByText("52:54:00:12:34:56")).toBeInTheDocument();
-  expect(screen.getByText("web, ssh")).toBeInTheDocument();
+  const panel = screen.getByRole("tabpanel", { name: "Hardware" });
+  expect(within(panel).getByText("1 × 2 cores (host)")).toBeInTheDocument();
+  expect(within(panel).getByText("web-root")).toBeInTheDocument();
+  expect(within(panel).getByText("52:54:00:12:34:56")).toBeInTheDocument();
+  expect(within(panel).getByText("web, ssh")).toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole("tab", { name: "Tasks" }));
-  expect(await screen.findByText("Start web")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("tab", { name: "History" }));
+  const tasks = screen.getByRole("table", { name: "Tasks" });
+  expect(await within(tasks).findByText("Start web")).toBeInTheDocument();
+  // 시작한 시각은 정확한 값으로(올해가 아니면 해도) — 상대 낱말을 쓰지 않는다
+  expect(tasks.querySelector("tbody time")).toHaveTextContent(
+    /^(\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+  );
 });
 
 it("force stops after confirming", async () => {
@@ -82,7 +92,7 @@ it("force stops after confirming", async () => {
     }),
   );
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
-  await userEvent.click(await screen.findByRole("button", { name: "Actions for web" }));
+  await userEvent.click(await screen.findByRole("button", { name: "More power actions" }));
   await userEvent.click(screen.getByRole("menuitem", { name: "Force stop" }));
   const dialog = await screen.findByRole("alertdialog");
   await userEvent.click(within(dialog).getByRole("button", { name: "Force stop" }));
@@ -112,7 +122,7 @@ it("names its hardware tables and says when they are empty", async () => {
       "No network interfaces.",
     ),
   ).toBeVisible();
-  await userEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+  await userEvent.click(screen.getByRole("tab", { name: "History" }));
   expect(screen.getByRole("table", { name: "Tasks" })).toBeInTheDocument();
 });
 
@@ -209,18 +219,21 @@ it("stops deleting snapshots when the page goes away", async () => {
   expect(deleted).toBe(false);
 });
 
-it("hides the console from users who cannot operate VMs", async () => {
+it("hides the console from users who cannot open it", async () => {
   mockLists({ vm: [web], node: [NODE] });
   renderPage(<VmDetailPage />, {
     path: "/vms/:name",
-    url: "/vms/web?tab=console",
+    url: "/vms/web",
     as: { ...ADMIN, role: "viewer" },
   });
-  expect(await screen.findByRole("tab", { name: "Summary" })).toHaveAttribute(
+  expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
-  expect(screen.queryByRole("tab", { name: "Console" })).not.toBeInTheDocument();
+  // 콘솔 단추도, 개요의 콘솔 칸도, 전원 단추도 없다.
+  expect(screen.queryByRole("link", { name: "Open console" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Console" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Power" })).not.toBeInTheDocument();
 });
 
 it("blocks force stop while a snapshot is being reverted and says why", async () => {
@@ -230,7 +243,7 @@ it("blocks force stop while a snapshot is being reverted and says why", async ()
   };
   mockLists({ vm: [web], node: [NODE], task: [revert] });
   const { queryClient } = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
-  await userEvent.click(await screen.findByRole("button", { name: /^Actions for / }));
+  await userEvent.click(await screen.findByRole("button", { name: "More power actions" }));
   const button = screen.getByRole("menuitem", { name: "Force stop" });
   await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "true"));
   expect(button).toHaveAccessibleDescription("Not available while a snapshot is being reverted.");
@@ -254,7 +267,7 @@ it("does not blame a revert for a VM that is already off", async () => {
   };
   mockLists({ vm: [db], node: [NODE], task: [revert] });
   const { queryClient } = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/db" });
-  await userEvent.click(await screen.findByRole("button", { name: /^Actions for / }));
+  await userEvent.click(await screen.findByRole("button", { name: "More power actions" }));
   const button = screen.getByRole("menuitem", { name: "Force stop" });
   await waitFor(() => expect(queryClient.getQueryData(["list", "task"])).toBeDefined());
   expect(button).toHaveAttribute("aria-disabled", "true");
@@ -297,9 +310,10 @@ it("marks an HA VM", async () => {
   expect(screen.getByText("HA")).toBeInTheDocument();
 });
 
-/** 요약의 값(이름표 `label` 아래) */
+/** 개요 "설정" 표의 값(이름표 `label` 옆) */
 function summary(label: string) {
-  return screen.getByText(label, { selector: "dt" }).closest("div")!;
+  const settings = screen.getByRole("region", { name: "Settings" });
+  return within(settings).getByText(label, { selector: "dt" }).closest("div")!;
 }
 
 it("shows the HA policy, broken placement rules and the HA error", async () => {
@@ -324,7 +338,10 @@ it("shows the HA policy, broken placement rules and the HA error", async () => {
   expect(summary("HA recovery priority")).toHaveTextContent("50");
   expect(summary("Guest agent watch")).toHaveTextContent("Off");
   expect(summary("Placement rules not met")).toHaveTextContent("spread, ha-group:rack");
-  expect(summary("HA error")).toHaveTextContent("HA gave up after 1 relocations");
+  // HA 오류는 개요 맨 위 알림 띠에 보인다.
+  expect(screen.getByText("HA gave up after 1 relocations").closest("p")).toHaveTextContent(
+    "HA error: HA gave up after 1 relocations",
+  );
 });
 
 it("shows the recovery priority and the guest watch", async () => {
@@ -355,7 +372,7 @@ it("shows a VM without HA plainly", async () => {
   expect(screen.queryByText("HA group", { selector: "dt" })).not.toBeInTheDocument();
   expect(screen.queryByText("Guest agent watch", { selector: "dt" })).not.toBeInTheDocument();
   expect(summary("Placement rules not met")).toHaveTextContent("—");
-  expect(screen.queryByText("HA error", { selector: "dt" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/HA error/)).not.toBeInTheDocument();
 });
 
 it("says when the balancer does not move the VM", async () => {
@@ -410,6 +427,10 @@ it("shows the running hardware, what was added while running and what waits for 
   mockLists({ vm: [hot], node: [NODE] });
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
   expect(await screen.findByText("Restart needed")).toBeInTheDocument();
+  // 개요는 기다리는 변경이 있다고만 알리고 하드웨어 탭으로 보낸다.
+  expect(screen.getByText(/^2 changes are waiting for the next restart\./)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("link", { name: "See them under Hardware" }));
+  expect(screen.getByRole("tab", { name: "Hardware" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByText("4 (max 8)")).toBeInTheDocument();
   expect(screen.getByText("4 GiB (max 16 GiB)")).toBeInTheDocument();
   expect(
@@ -427,7 +448,6 @@ it("shows the running hardware, what was added while running and what waits for 
   // 실패한 변경이 없으면 다시 적용할 것이 없다.
   expect(screen.queryByRole("button", { name: "Apply again" })).not.toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole("tab", { name: "Hardware" }));
   const rows = within(screen.getByRole("table", { name: "Disks" })).getAllByRole("row");
   expect(rows[1]).not.toHaveTextContent("Added while running");
   expect(rows[2]).toHaveTextContent("web-dataAdded while running");
@@ -458,7 +478,7 @@ it("applies failed hardware changes again", async () => {
       return HttpResponse.json(task("t-hot", "vm-hotplug", hot.id), { status: 202 });
     }),
   );
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=hardware" });
   expect(
     await screen.findByText("the guest released only 0 of 2048 MiB within 60s"),
   ).toBeInTheDocument();
@@ -485,7 +505,7 @@ it("shows the server's reason when applying hardware changes again fails", async
       ),
     ),
   );
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=hardware" });
   await userEvent.click(await screen.findByRole("button", { name: "Apply again" }));
   expect(await screen.findByText(/VM "web" is being migrated/)).toBeInTheDocument();
 });
@@ -495,7 +515,7 @@ it("says when a running VM was started without hotplug", async () => {
     status: { ...vm("web", "running").status, hardware: hardware({ layout: null }) },
   });
   mockLists({ vm: [old], node: [NODE] });
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=hardware" });
   expect(await screen.findByText("None (restart the VM to add devices)")).toBeInTheDocument();
   expect(screen.queryByText("Restart needed")).not.toBeInTheDocument();
 });
@@ -533,7 +553,7 @@ describe("replication card", () => {
       ],
     };
     mockLists({ vm: [{ ...web, spec, status }], node: [NODE, NODE_B, NODE_C] });
-    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=recovery" });
     const list = await screen.findByRole("list", { name: "Replication" });
     const [b, c] = within(list).getAllByRole("listitem");
     expect(await within(b!).findByText("node-b")).toBeInTheDocument();
@@ -562,7 +582,7 @@ describe("replication card", () => {
         return HttpResponse.json(task("t-repl", "vm-replicate", web.id), { status: 202 });
       }),
     );
-    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=recovery" });
     await userEvent.click(await screen.findByRole("button", { name: "Replicate now to node-b" }));
     expect(await screen.findByText("Replicate web to node-b")).toBeInTheDocument();
     expect(bodies).toEqual([{ node: "n2" }]);
@@ -579,7 +599,7 @@ describe("replication card", () => {
         ),
       ),
     );
-    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=recovery" });
     await userEvent.click(await screen.findByRole("button", { name: "Replicate now to node-b" }));
     expect(
       await screen.findByText(/VM "web" is already being replicated to node "node-b"/),
@@ -588,7 +608,7 @@ describe("replication card", () => {
 
   it("does not replicate a stopped VM and says why", async () => {
     mockLists({ vm: [replicatedVm("stopped")], node: [NODE, NODE_B] });
-    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=recovery" });
     const button = await screen.findByRole("button", { name: "Replicate now to node-b" });
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(button).toHaveAccessibleDescription("Only a running VM is replicated.");
@@ -599,7 +619,7 @@ describe("replication card", () => {
     mockLists({ vm: [replicatedVm("running")], node: [NODE, NODE_B] });
     renderPage(<VmDetailPage />, {
       path: "/vms/:name",
-      url: "/vms/web",
+      url: "/vms/web?tab=recovery",
       as: { ...ADMIN, role: "viewer" },
     });
     expect(await screen.findByRole("list", { name: "Replication" })).toBeInTheDocument();
@@ -620,7 +640,7 @@ describe("replication card", () => {
       },
     };
     mockLists({ vm: [recovered], node: [NODE, NODE_B] });
-    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=recovery" });
     expect(
       await screen.findByText(
         /^Last recovery at .*: node-a failed; restarted on node-b from the replica taken at .* \(writes after that were lost\)\.$/,
@@ -643,7 +663,7 @@ describe("replication card", () => {
       volume: [volume("web-root", "local"), volume("web-data", "local")],
       "storage-pool": [pool("local")],
     });
-    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=recovery" });
     expect(
       await screen.findByText(
         "HA cannot use this replica: disk web-data changed after the last run (it can after the next run).",
@@ -667,11 +687,15 @@ describe("replication card", () => {
       },
     };
     mockLists({ vm: [recovered], node: [NODE, NODE_B] });
-    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=recovery" });
     const list = await screen.findByRole("list", { name: "Replication" });
     expect(within(list).getByText("Old source")).toBeInTheDocument();
-    // 요약의 마지막 오류와 복제 카드에 모두 보인다.
-    expect(screen.getAllByText(/restarting from the replica on node n2/)).toHaveLength(2);
+    // 복제 카드에 보이고, 개요에서는 맨 위 "마지막 오류" 띠에 보인다.
+    expect(screen.getAllByText(/restarting from the replica on node n2/)).toHaveLength(1);
+    await userEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(
+      screen.getByText(/restarting from the replica on node n2/).closest("p"),
+    ).toHaveTextContent(/^Last error: recovering: node n1 failed/);
   });
 
   it("warns about an HA VM whose local disk has no replica", async () => {
@@ -687,7 +711,7 @@ describe("replication card", () => {
       volume: [volume("web-root", "local")],
       "storage-pool": [pool("local")],
     });
-    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=recovery" });
     expect(
       await screen.findByText(
         "This VM cannot be restarted on another node: disk web-root is on node-local pool local and has no replica. Add replication.",
@@ -703,7 +727,7 @@ describe("replication card", () => {
       volume: [],
       "storage-pool": [],
     });
-    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+    renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=recovery" });
     expect(await screen.findByRole("heading", { name: "web" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Replication" })).not.toBeInTheDocument();
   });
@@ -733,13 +757,16 @@ describe("install media", () => {
   it("summarizes the boot order and cloud-init", async () => {
     mockLists({ vm: [running], node: [NODE] });
     renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
-    expect(await screen.findByText("disk0, cdrom0, cdrom1")).toBeInTheDocument();
+    // 개요의 하드웨어 요약 한 줄과 설정 표, 인스턴스 id는 접어 둔 고급 값에
+    expect(await screen.findByText(/boots disk0, cdrom0, cdrom1$/)).toBeInTheDocument();
     expect(
       screen.getByText("user orbi, 1 SSH key, password set, nic0 10.0.0.5/24 gw 10.0.0.1"),
     ).toBeInTheDocument();
     expect(screen.getByText("instance iid-0123456789abcdef")).toBeInTheDocument();
     expect(screen.getByText("Changed settings apply at the next restart.")).toBeInTheDocument();
-    // 보류 목록은 CD-ROM 드라이브 번호를 넣어 보인다.
+    // 보류 목록(하드웨어 탭)은 CD-ROM 드라이브 번호를 넣어 보인다.
+    await userEvent.click(screen.getByRole("tab", { name: "Hardware" }));
+    expect(screen.getByText("disk0, cdrom0, cdrom1")).toBeInTheDocument();
     const pending = screen.getByRole("list", { name: "Applies at the next power cycle" });
     expect(pending).toHaveTextContent("Boot order of CD-ROM drive 1");
     expect(pending).toHaveTextContent("First-boot setup");
@@ -795,12 +822,24 @@ describe("install media", () => {
   });
 });
 
-it("shows summary cards under the VM header", async () => {
-  mockLists({ vm: [vm("web", "running")], node: [NODE] });
+it("shows one line of facts under the VM header instead of summary cards", async () => {
+  const addressed = vm("web", "running", {
+    spec: {
+      ...vm("web", "running").spec,
+      nics: [{ network: "blue", model: "virtio", mac: null, ips: ["10.7.0.5"] }],
+    },
+  });
+  mockLists({ vm: [addressed], node: [NODE] });
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
   const heading = await screen.findByRole("heading", { level: 1, name: "web" });
-  const cards = heading.closest("div")!.parentElement!.parentElement!.querySelector("dl")!;
-  expect(within(cards).getByText("Node").nextSibling).toHaveTextContent("node-a");
-  expect(within(cards).getByText("vCPUs")).toBeInTheDocument();
-  expect(within(cards).getByText("Memory")).toBeInTheDocument();
+  const facts = heading
+    .closest("div")!
+    .parentElement!.parentElement!.querySelector("[data-slot=facts-line]")!;
+  await waitFor(() => expect(facts).toHaveTextContent("node-a"));
+  expect(within(facts as HTMLElement).getByText("Node").nextSibling).toHaveTextContent("node-a");
+  expect(facts).toHaveTextContent("Nodenode-a·vCPUs2 vCPU·Memory2 GiB·Addresses10.7.0.5");
+  // 폴더가 없는 클러스터에는 폴더 사실이 없다.
+  expect(within(facts as HTMLElement).queryByText("Folder")).not.toBeInTheDocument();
+  // 요약 카드 줄은 없다.
+  expect(document.querySelector("dl.grid.grid-cols-2")).not.toBeInTheDocument();
 });

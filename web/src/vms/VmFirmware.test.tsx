@@ -31,7 +31,7 @@ function security() {
 
 it("shows where the TPM state and the UEFI variables are", async () => {
   mockLists({ vm: [win()], node: NODES });
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win?tab=hardware" });
   // 노드 목록을 읽으면 id 대신 이름을 보인다.
   expect(await screen.findByText(/copies on node-b, node-c/)).toBeInTheDocument();
   const card = security();
@@ -53,10 +53,13 @@ it("says a TPM VM has no state until it starts and that turned-off TPM state is 
     },
   });
   mockLists({ vm: [fresh, off], node: NODES });
-  const { router } = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/fresh" });
+  const { router } = renderPage(<VmDetailPage />, {
+    path: "/vms/:name",
+    url: "/vms/fresh?tab=hardware",
+  });
   expect(await screen.findByText("No state yet (made on first start)")).toBeInTheDocument();
   expect(screen.getByText("None yet (made on first start)")).toBeInTheDocument();
-  await router.navigate("/vms/off");
+  await router.navigate("/vms/off?tab=hardware");
   expect(await screen.findByText("State kept on node node-a")).toBeInTheDocument();
 });
 
@@ -67,7 +70,7 @@ it("shows TPM and Secure Boot changes that wait for a restart", async () => {
     }),
   });
   mockLists({ vm: [running], node: NODES });
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win?tab=hardware" });
   expect(await screen.findByText("TPM 2.0: off → on at the next restart")).toBeInTheDocument();
   // 요약 아래의 다음 재시작 목록도 이름을 붙인다.
   expect(screen.getByRole("list", { name: "Applies at the next power cycle" })).toHaveTextContent(
@@ -85,7 +88,7 @@ it("resets the firmware after the VM name is typed and tracks the task", async (
       return HttpResponse.json(task("t-fw", "vm-firmware-reset", stopped.id), { status: 202 });
     }),
   );
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win?tab=hardware" });
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Reset firmware" }));
   const dialog = await screen.findByRole("alertdialog");
@@ -111,7 +114,7 @@ it("turns Secure Boot off through the firmware reset", async () => {
       return HttpResponse.json(task("t-fw", "vm-firmware-reset", stopped.id), { status: 202 });
     }),
   );
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win?tab=hardware" });
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Turn Secure Boot off" }));
   const dialog = await screen.findByRole("alertdialog");
@@ -128,7 +131,7 @@ it("turns Secure Boot off through the firmware reset", async () => {
 it("says why the firmware of a running VM cannot be reset", async () => {
   const running = win("running");
   mockLists({ vm: [running], node: NODES });
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win?tab=hardware" });
   const reset = await screen.findByRole("button", { name: "Reset firmware" });
   expect(reset).toHaveAttribute("aria-disabled", "true");
   expect(reset).toHaveAccessibleDescription(
@@ -147,7 +150,7 @@ it("shows the server's reason when the reset is refused", async () => {
       ),
     ),
   );
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/win?tab=hardware" });
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Reset firmware" }));
   const dialog = await screen.findByRole("alertdialog");
@@ -163,7 +166,7 @@ it("hides the firmware reset from users who cannot change VMs", async () => {
   mockLists({ vm: [win()], node: NODES });
   renderPage(<VmDetailPage />, {
     path: "/vms/:name",
-    url: "/vms/win",
+    url: "/vms/win?tab=hardware",
     as: { ...ADMIN, role: "viewer" },
   });
   expect(await screen.findByRole("heading", { name: "Security" })).toBeInTheDocument();

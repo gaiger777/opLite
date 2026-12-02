@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { formatMib } from "@/lib/format";
 import { availability, useVmActions } from "@/vms/actions";
+import { useVmAddresses } from "@/vms/addresses";
 import { useVmActionHost } from "@/vms/actionHost";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
@@ -24,9 +25,7 @@ export function VmPeek({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null):
   const vmTasks = useTaskIndex().get(vm.id) ?? [];
   const operate = can("vm.power");
   const href = `/vms/${encodeURIComponent(vm.name)}`;
-  const ips = (vm.spec.cloud_init?.networks ?? []).flatMap((net) =>
-    [net.ipv4, net.ipv6].flatMap((c) => (c?.mode === "static" ? [c.address] : [])),
-  );
+  const ips = useVmAddresses()(vm);
   const ok = (action: "start" | "stop" | "console") => availability(vm, action, vmTasks).ok;
   const Start = ACTION_ICONS.start;
   const Stop = ACTION_ICONS.stop;
@@ -69,7 +68,7 @@ export function VmPeek({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null):
         )}
         {can("vm.console") && ok("console") && (
           <Button variant="outline" size="sm" asChild>
-            <Link to={`${href}/console`}>
+            <Link to={`${href}/console`} target="_blank">
               <Console />
               {t("vms.action.console")}
             </Link>

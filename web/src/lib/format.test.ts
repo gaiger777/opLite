@@ -4,6 +4,7 @@ import {
   formatDate,
   formatMib,
   formatRelative,
+  formatStamp,
   formatTime,
   formatZoned,
   uuidTime,
@@ -88,4 +89,15 @@ it("builds the relative-time formatter once per language", () => {
   }
   expect(spy).toHaveBeenCalledTimes(1);
   spy.mockRestore();
+});
+
+it("writes an exact compact timestamp, with the year only when it is not this year", () => {
+  const now = new Date(2026, 11, 3, 9, 0, 0);
+  // 브라우저 시간대의 값 그대로, 24시간, 자릿수는 늘 같다
+  expect(formatStamp(new Date(2026, 11, 2, 20, 41, 7), now)).toBe("12-02 20:41:07");
+  expect(formatStamp(new Date(2026, 0, 5, 3, 4, 5), now)).toBe("01-05 03:04:05");
+  expect(formatStamp(new Date(2025, 11, 31, 23, 59, 59), now)).toBe("2025-12-31 23:59:59");
+  // 상대 낱말은 쓰지 않는다 — 방금 것도 시각으로
+  expect(formatStamp(new Date(2026, 11, 3, 8, 59, 58), now)).toBe("12-03 08:59:58");
+  expect(formatStamp(new Date(Number.NaN), now)).toBe("—");
 });

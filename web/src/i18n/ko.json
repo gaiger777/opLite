@@ -721,16 +721,15 @@
     "notFound": "{{name}} VM이 없습니다",
     "backToList": "가상 머신 목록으로",
     "tab": {
-      "summary": "요약",
       "hardware": "하드웨어",
-      "console": "콘솔",
       "snapshots": "스냅샷",
       "backups": "백업",
-      "tasks": "작업",
-      "json": "JSON",
       "guest": "게스트",
-      "metrics": "지표",
-      "permissions": "권한"
+      "permissions": "권한",
+      "overview": "개요",
+      "monitor": "모니터",
+      "recovery": "스냅샷·백업",
+      "history": "기록"
     },
     "cpu": "CPU",
     "cpuValue": "{{sockets}} × {{cores}}코어 ({{model}})",
@@ -1007,7 +1006,106 @@
       "use": "사용 · 실시간"
     },
     "allocLine": "할당 {{vcpus}} vCPU · {{memory}} · {{disk}}",
-    "sparkOf": "{{vm}}의 {{name}} 최근 5분, 지금 {{value}}"
+    "sparkOf": "{{vm}}의 {{name}} 최근 5분, 지금 {{value}}",
+    "facts": {
+      "vcpus": "{{count}} vCPU"
+    },
+    "powerGroup": "전원",
+    "powerMore": "다른 전원 동작",
+    "raw": {
+      "open": "원본(JSON) 보기…",
+      "title": "{{name}} 원본(JSON)",
+      "description": "서버에 저장된 VM 리소스 그대로입니다. YAML은 ⋯ 메뉴의 \"YAML로 내보내기\"로 받습니다.",
+      "copy": "JSON 복사"
+    },
+    "overview": {
+      "aside": "콘솔·최근 작업·보호",
+      "usage": "지금 사용량",
+      "usageOff": "꺼져 있음",
+      "usageNone": "아직 값 없음",
+      "pending_one": "다음 재시작 때 적용할 변경이 {{count}}개 있습니다.",
+      "pending_other": "다음 재시작 때 적용할 변경이 {{count}}개 있습니다.",
+      "pendingLink": "하드웨어에서 보기",
+      "toHardware": "고치기",
+      "size": "CPU·메모리",
+      "sizeValue": "vCPU {{vcpus}} · 메모리 {{memory}}",
+      "firmware": "펌웨어·부팅",
+      "boot": "부팅 {{order}}",
+      "settings": "설정",
+      "advanced": "고급 값(CPU 모델·가상 메인보드·QEMU PID·ID)",
+      "ciInstance": "첫 부팅 설정 ID",
+      "preview": "화면 미리 보기",
+      "consoleOff": "VM이 꺼져 있어 화면이 없습니다.",
+      "recentTasks": "최근 작업",
+      "allTasks": "모두 보기",
+      "noTasks": "아직 작업이 없습니다.",
+      "protection": "보호",
+      "backups": "백업",
+      "count_one": "{{count}}개",
+      "count_other": "{{count}}개",
+      "lastBackup": "마지막",
+      "backupJobs": "백업 일정",
+      "none": "없음",
+      "snapshots": "스냅샷",
+      "scheduled": "예약 {{every}}",
+      "unscheduled": "예약 없음",
+      "replicas_one": "다른 노드 {{count}}곳으로",
+      "replicas_other": "다른 노드 {{count}}곳으로",
+      "openConsole": "새 탭으로 열기",
+      "previewStop": "미리 보기 끄기"
+    },
+    "hw": {
+      "compute": "CPU·메모리",
+      "firmware": "펌웨어·부팅",
+      "edit": "고치기",
+      "editNamed": "{{name}} 고치기",
+      "editAll": "한꺼번에 고치기",
+      "addDisk": "디스크",
+      "addNic": "네트워크 카드",
+      "size": "크기",
+      "pool": "스토리지 풀",
+      "noCdroms": "CD/DVD 드라이브가 없습니다.",
+      "sheetTitle": "{{name}} — {{title}}",
+      "sheetDescription": "저장하면 이 VM의 설정이 바뀝니다. 바뀐 것마다 언제 적용되는지 아래에 보입니다.",
+      "otherErrors": "다른 구획에 고쳐야 할 값이 있습니다. 아래 \"편집 화면에서 고치기\"로 가서 확인하세요.",
+      "toEdit": "다른 구획도 함께 바꾸려면 편집 화면에서 이어서 고치기(바꾼 값은 그대로 가져갑니다)",
+      "addDiskLabel": "디스크 더하기",
+      "addNicLabel": "네트워크 카드 더하기",
+      "general": "일반·CPU·메모리",
+      "firmwareNote": "펌웨어와 가상 메인보드는 \"일반·CPU·메모리 고치기\"에서 바꿉니다."
+    },
+    "apply": {
+      "now": "곧바로 적용",
+      "restart": "재시작 뒤 적용",
+      "boot": "저장됨 · 다음에 켤 때 적용"
+    },
+    "change": {
+      "cpu": "CPU",
+      "memory_mib": "메모리",
+      "max_memory_mib": "최대 메모리",
+      "numa": "게스트 NUMA",
+      "hugepages": "큰 페이지(hugepages)",
+      "firmware": "펌웨어",
+      "machine": "가상 메인보드",
+      "node": "노드",
+      "restart": "재시작 정책",
+      "ha": "고가용성(HA)",
+      "placement": "자동 옮기기 제외",
+      "disks": "디스크",
+      "nics": "네트워크 카드",
+      "cdroms": "CD/DVD",
+      "boot": "부팅 순서",
+      "tpm": "TPM 2.0",
+      "secure_boot": "Secure Boot",
+      "guest_agent": "게스트 에이전트",
+      "cloud_init": "첫 부팅 자동 설정",
+      "snapshot_schedule": "예약 스냅샷",
+      "replication": "복제"
+    },
+    "history": {
+      "tasks": "작업",
+      "config": "설정 변경 기록…"
+    }
   },
   "snapshots": {
     "created": "만든 시각",
@@ -2595,8 +2693,7 @@
     "agentShutdown": "끄는 방법",
     "agentShutdownAgent": "게스트 에이전트로, 안 되면 ACPI",
     "agentShutdownAcpi": "ACPI만",
-    "steps": "폼 단계",
-    "stepErrors": "(오류 {{count}}개)",
+    "steps": "구획",
     "step": {
       "general": "일반",
       "disks": "디스크",
@@ -2607,15 +2704,7 @@
       "agent": "게스트 에이전트",
       "cloudInit": "첫 부팅 설정",
       "schedule": "스냅샷",
-      "replication": "복제",
-      "review": "검토"
-    },
-    "review": {
-      "on": "켬",
-      "off": "끔",
-      "cpu": "CPU",
-      "cpuValue": "{{sockets}} × 코어 {{cores}}",
-      "firmware": "펌웨어"
+      "replication": "복제"
     },
     "machineAuto": "자동(클러스터 기본값)",
     "coresPerSocket": "소켓당 코어",
@@ -2647,7 +2736,20 @@
     "nicModelVirtio": "virtio — 빠른 가상 장치(권장)",
     "nicModelE1000e": "e1000e — 호환용 장치(Windows 설치 전)",
     "busVirtio": "virtio-blk — 빠른 가상 장치(권장)",
-    "busSata": "SATA — 호환용(Windows 설치 전)"
+    "busSata": "SATA — 호환용(Windows 설치 전)",
+    "changed_one": "바뀐 것 {{count}}개",
+    "changed_other": "바뀐 것 {{count}}개",
+    "unchanged": "바뀐 것이 없습니다.",
+    "changedHere": "바뀐 값 있음",
+    "saveBar": "저장",
+    "leaveTitle_one": "저장하지 않은 변경 {{count}}개를 버릴까요?",
+    "leaveTitle_other": "저장하지 않은 변경 {{count}}개를 버릴까요?",
+    "leaveDescription": "이 화면을 떠나면 바꾼 값이 사라집니다.",
+    "stale": "이 VM의 설정이 그 사이 다른 곳에서 바뀌었습니다. 다시 불러와 확인한 뒤 저장하세요(내가 바꾼 값은 남습니다).",
+    "dropped_one": "내가 바꾼 값 가운데 {{count}}개는 그 사이 서버에서도 바뀌어 서버 값으로 되돌렸습니다. 다시 확인하세요.",
+    "dropped_other": "내가 바꾼 값 가운데 {{count}}개는 그 사이 서버에서도 바뀌어 서버 값으로 되돌렸습니다. 다시 확인하세요.",
+    "stepErrors_one": "(오류 {{count}}개)",
+    "stepErrors_other": "(오류 {{count}}개)"
   },
   "console": {
     "connecting": "연결 중…",
@@ -2660,7 +2762,8 @@
     "pasteTruncated": "앞의 {{count}}자만 입력했습니다.",
     "screen": "VM 화면",
     "hint": "화면을 누르면 VM에 입력합니다. 화면 밖을 누르면 키보드를 돌려받습니다.",
-    "forbidden": "콘솔을 쓸 권한이 없습니다."
+    "forbidden": "콘솔을 쓸 권한이 없습니다.",
+    "preview": "{{name}}의 화면 미리 보기"
   },
   "dashboard": {
     "nodes": "노드",

@@ -983,3 +983,117 @@ it("loads the folder wording when it opens the move dialog (not only in the firs
     }
   }
 });
+
+describe("row actions and columns (plan 85-2)", () => {
+  it("gives running rows a Console primary action and none to stopped ones", async () => {
+    mockLists({ vm: [web, db], node: [NODE] });
+    renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "web" });
+    const link = within(rowOf("web")).getByRole("link", { name: "Console web" });
+    expect(link).toHaveAttribute("href", "/vms/web/console");
+    // 콘솔은 어디서나 새 탭으로 연다(상세 머리·개요와 같다).
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveTextContent("Console");
+    // 멈춘 VM에는 자리만 있다(읽어 주지도, 탭으로 닿지도 않는다).
+    expect(within(rowOf("db")).queryByRole("link", { name: "Console db" })).not.toBeInTheDocument();
+    // 나머지 동작은 ⋯에 그대로 있다.
+    expect(within(rowOf("db")).getByRole("button", { name: "Actions for db" })).toBeInTheDocument();
+  });
+
+  it("does not offer the console to users who cannot open it", async () => {
+    mockLists({ vm: [web], node: [NODE] });
+    renderPage(<VmListPage />, { as: { ...ADMIN, role: "viewer" } });
+    await screen.findByRole("link", { name: "web" });
+    expect(screen.queryByRole("link", { name: "Console web" })).not.toBeInTheDocument();
+  });
+
+  it("folds the address column away while no VM has an address", async () => {
+    const addressed = vm("api", "running", {
+      spec: {
+        ...vm("api", "running").spec,
+        nics: [{ network: "blue", model: "virtio", mac: null }],
+        cloud_init: {
+          networks: [{ ipv4: { mode: "static", address: "10.0.0.9/24", gateway: "10.0.0.1" } }],
+        },
+      },
+    });
+    mockLists({ vm: [web, db], node: [NODE] });
+    const { unmount } = renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "web" });
+    const header = () =>
+      screen
+        .getAllByRole("columnheader", { hidden: true })
+        .find((th) => th.textContent === "Addresses");
+    // 주소가 하나도 없으면 열로는 보이지 않는다(펼친 줄에만).
+    expect(header()?.className).toMatch(/(^| )hidden( |$)/);
+    unmount();
+    mockLists({ vm: [web, db, addressed], node: [NODE] });
+    renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "api" });
+    expect(header()?.className).not.toMatch(/(^| )hidden( |$)/);
+    expect(rowOf("api")).toHaveTextContent("10.0.0.9");
+  });
+
+  it("keeps the address column once an address was seen, so a reboot does not fold it (I-5)", async () => {
+    const api = vm("api", "running", {
+      spec: {
+        ...vm("api", "running").spec,
+        nics: [{ network: "blue", model: "virtio", mac: null, ips: ["10.7.0.5"] }],
+      },
+    });
+    mockLists({ vm: [web, db, api], node: [NODE] });
+    const { queryClient } = renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "api" });
+    const header = () =>
+      screen
+        .getAllByRole("columnheader", { hidden: true })
+        .find((th) => th.textContent === "Addresses")!;
+    expect(header().className).not.toMatch(/(^| )hidden( |$)/);
+    expect(rowOf("api")).toHaveTextContent("10.7.0.5");
+    // 주소를 아는 하나뿐인 VM의 주소가 사라졌다 돌아온다 — 열은 그대로 있다(칸만 "—").
+    const gone = {
+      ...api,
+      revision: 5,
+      spec: { ...api.spec, nics: [{ ...api.spec.nics![0]!, ips: [] }] },
+    };
+    act(() => putResource(queryClient, "vm", gone));
+    await waitFor(() => expect(rowOf("api")).not.toHaveTextContent("10.7.0.5"));
+    expect(header().className).not.toMatch(/(^| )hidden( |$)/);
+    act(() => putResource(queryClient, "vm", { ...api, revision: 6 }));
+    await waitFor(() => expect(rowOf("api")).toHaveTextContent("10.7.0.5"));
+    expect(header().className).not.toMatch(/(^| )hidden( |$)/);
+  });
+
+  it("asks before stopping or rebooting from the row menu and opens the console in a new tab", async () => {
+    mockLists({ vm: [web, db], node: [NODE] });
+    const actions: string[] = [];
+    server.use(
+      http.post(apiUrl("/vms/:key/actions/:action"), ({ params }) => {
+        actions.push(String(params.action));
+        return HttpResponse.json(task("t1", "vm-stop", web.id), { status: 202 });
+      }),
+    );
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    const user = userEvent.setup();
+    renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "web" });
+    for (const action of ["Stop", "Reboot"]) {
+      await user.click(screen.getByRole("button", { name: "Actions for web" }));
+      await user.click(screen.getByRole("menuitem", { name: action }));
+      const confirm = await screen.findByRole("alertdialog");
+      expect(actions).toEqual([]);
+      await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(confirm).not.toBeInTheDocument());
+    }
+    await user.click(screen.getByRole("button", { name: "Actions for web" }));
+    await user.click(screen.getByRole("menuitem", { name: "Stop" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Stop" }),
+    );
+    await waitFor(() => expect(actions).toEqual(["stop"]));
+    await user.click(screen.getByRole("button", { name: "Actions for web" }));
+    await user.click(screen.getByRole("menuitem", { name: "Console" }));
+    expect(opened).toHaveBeenCalledWith("/vms/web/console", "_blank", "noopener");
+    opened.mockRestore();
+  });
+});

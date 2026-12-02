@@ -8,6 +8,22 @@ export function formatTime(date: Date, language: string): string {
   return date.toLocaleString(language, { dateStyle: "medium", timeStyle: "medium" });
 }
 
+const two = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * 짧은 정확한 시각(브라우저 시간대, 24시간): `12-02 20:41:07`, 올해가 아니면 해를 붙여 `2025-12-02 20:41:07`. 목록·카드처럼 좁은
+ * 자리에 쓴다 — "방금"·"8일 전" 같은 상대 낱말 대신(2026-12-03 사용자). 자릿수가 늘 같아 고정폭 숫자로 두면 열 폭이 흔들리지
+ * 않는다. 긴 날짜(`formatTime`)는 풍선에 둔다. 읽을 수 없는 시각은 "—".
+ */
+export function formatStamp(date: Date, now: Date = new Date()): string {
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+  const day = `${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+  const time = `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+  return `${date.getFullYear() === now.getFullYear() ? "" : `${date.getFullYear()}-`}${day} ${time}`;
+}
+
 const RELATIVE = new Map<string, Intl.RelativeTimeFormat>();
 
 /**

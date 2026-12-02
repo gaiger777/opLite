@@ -4,11 +4,12 @@ import { http, HttpResponse } from "msw";
 
 import type { AiEvent, AiSeqEvent } from "@/assistant/api";
 import type { Principal } from "@/api/types";
-import { AssistantDrawer, stamp } from "@/assistant/AssistantDrawer";
+import { AssistantDrawer } from "@/assistant/AssistantDrawer";
 import { acknowledge } from "@/assistant/Disclosure";
 import { CONV, DISCLOSURE, E1, PROP, proposal, seq, TYPICAL, usage } from "@/assistant/fixtures";
 import { timing } from "@/assistant/useConversation";
 import { openAssistant, resetAssistantEntry } from "@/layout/assistantEntry";
+import { formatStamp } from "@/lib/format";
 import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -565,7 +566,7 @@ describe("conversation list", () => {
     // 정확한 시각(짧게 — 월-일 시:분:초), 전체 날짜는 풍선에. 상대 시각("3분 전")은 쓰지 않는다
     const times = rows.getAllByText(/^\d\d-\d\d \d\d:\d\d:\d\d$/);
     expect(times).toHaveLength(2);
-    expect(times[0]).toHaveTextContent(stamp(new Date(list[0]!.updated)));
+    expect(times[0]).toHaveTextContent(formatStamp(new Date(list[0]!.updated)));
     expect(times[0]).toHaveAttribute("title", expect.stringMatching(/20\d\d/));
     expect(times[0]).toHaveClass("tabular-nums");
     expect(rows.queryByText(/ago/)).toBeNull();

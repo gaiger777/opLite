@@ -53,7 +53,7 @@ it("gives an SDN interface addresses and keeps its security groups", async () =>
       return HttpResponse.json(web);
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=nics" });
   const user = userEvent.setup();
   const nic = await screen.findByRole("group", { name: "Network interface 1" });
   await within(nic).findByRole("option", { name: "tenant" });
@@ -66,17 +66,20 @@ it("gives an SDN interface addresses and keeps its security groups", async () =>
   const ips = within(nic).getByLabelText("IP addresses");
   expect(ips).toHaveAttribute("placeholder", "Automatic");
   await user.type(ips, "10.10.0.5, 10.10.0.6");
-  // cloud-init의 그 NIC 주소는 IPAM이 정한다.
+  // cloud-init의 그 NIC 주소는 IPAM이 정한다("첫 부팅 설정" 구획).
+  await user.click(screen.getByRole("tab", { name: /^First-boot setup/ }));
   await user.click(screen.getByLabelText("Set up the guest on first boot (cloud-init)"));
   expect(
     screen.getByText("NIC 1 is on an SDN network: its addresses come from the subnet (IPAM)."),
   ).toBeVisible();
   expect(screen.queryByLabelText("nic0 IPv4")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(within(nic).getByText("Give at most one IPv4 and one IPv6 address.")).toBeVisible();
+  // 저장하면 오류가 있는 구획(네트워크)이 다시 열린다.
+  expect(await screen.findByText("Give at most one IPv4 and one IPv6 address.")).toBeVisible();
   expect(bodies).toEqual([]);
-  await user.clear(ips);
-  await user.type(ips, "10.10.0.5");
+  const again = screen.getByLabelText("IP addresses");
+  await user.clear(again);
+  await user.type(again, "10.10.0.5");
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]!.spec.nics).toEqual([
@@ -103,7 +106,7 @@ it("keeps the addresses of a running VM's SDN interface", async () => {
       return HttpResponse.json(web);
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=nics" });
   const ips = await screen.findByLabelText("IP addresses");
   expect(ips).toHaveValue("10.10.0.2");
   expect(ips).toBeDisabled();
@@ -141,7 +144,7 @@ it("lets a running VM give an address to an interface that has none", async () =
       return HttpResponse.json(web);
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=nics" });
   const ips = await screen.findByLabelText("IP addresses");
   expect(ips).toBeEnabled();
   expect(ips).toHaveAccessibleDescription(
@@ -277,7 +280,7 @@ it("keeps security groups on an SDN interface and saved addresses when empty", a
       return HttpResponse.json(web);
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=nics" });
   const ips = await screen.findByLabelText("IP addresses");
   expect(ips).toBeEnabled();
   expect(ips).toHaveAccessibleDescription(/Leave empty to keep the current addresses/);
@@ -302,7 +305,7 @@ it("has no address field for a template's SDN interface", async () => {
     { template: true },
   );
   mockLists({ vm: [tmpl], node: [NODE], network: [TENANT] });
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/tmpl/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/tmpl/edit?section=nics" });
   const nic = await screen.findByRole("group", { name: "Network interface 1" });
   expect(await within(nic).findByText(/Port security lets this interface send only/)).toBeVisible();
   expect(within(nic).queryByLabelText("IP addresses")).not.toBeInTheDocument();

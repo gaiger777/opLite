@@ -1,7 +1,7 @@
 // VM 만들기·고치기의 단계 목록과 프리셋(설계 §5.6). 화면 없이 시험하는 순수 함수다.
 import { windows11, type VmFormValues } from "@/vms/form";
 
-/** 폼의 단계(섹션) 순서. 마지막은 요약 검토다. */
+/** 폼의 구획 순서(편집 화면의 구획 탭). 검토 구획은 없다 — 저장 막대의 "바뀐 것 n개"가 대신한다(계획 85-2). */
 export const FORM_STEPS = [
   "general",
   "disks",
@@ -13,14 +13,8 @@ export const FORM_STEPS = [
   "cloudInit",
   "schedule",
   "replication",
-  "review",
 ] as const;
 export type FormStep = (typeof FORM_STEPS)[number];
-
-/** 단계 섹션의 요소 id */
-export function stepId(step: FormStep): string {
-  return `vm-step-${step}`;
-}
 
 /** 입력 오류 키(`validate()`)가 있는 단계. 모르는 키는 일반이다. */
 export function stepOf(key: string): FormStep {
