@@ -186,7 +186,7 @@ it("opens one drawer with who, when, where and the whole error from the task lis
   expect(within(drawer).getByRole("button", { name: "Copy the error text" })).toBeInTheDocument();
   expect(within(drawer).getByRole("link", { name: "web" })).toHaveAttribute(
     "href",
-    "/vms/web?tab=backups",
+    "/vms/web?tab=recovery#backups",
   );
   expect(within(drawer).getByRole("link", { name: NODE.name })).toHaveAttribute(
     "href",

@@ -158,7 +158,7 @@ it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
   const top = await screen.findByRole("table", { name: "VM usage" });
   expect(within(top).getByRole("link", { name: "web" })).toHaveAttribute(
     "href",
-    "/vms/web?tab=metrics",
+    "/vms/web?tab=monitor",
   );
   expect(within(top).getByRole("row", { name: /web/ })).toHaveTextContent("Node needs upgrade");
 

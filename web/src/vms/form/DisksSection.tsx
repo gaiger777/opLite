@@ -52,7 +52,8 @@ export function DisksSection({
   const setDisk = (i: number, patch: Partial<DiskRow>) =>
     onChange({ disks: values.disks.map((d, j) => (j === i ? { ...d, ...patch } : d)) });
   return (
-    <Card>
+    // 줄의 칸 수는 이 카드의 폭을 따른다(편집 화면은 넓게, 하드웨어 탭의 옆 서랍은 두 칸씩)
+    <Card className="@container">
       <CardHeader>
         <CardTitle>{t("vms.disks")}</CardTitle>
       </CardHeader>
@@ -67,7 +68,7 @@ export function DisksSection({
               key={i}
               disabled={locked || (fixed && !removable)}
               aria-label={t("vmForm.diskN", { n: i + 1 })}
-              className="grid grid-cols-2 items-end gap-2 rounded-md border p-3 sm:grid-cols-5"
+              className="grid grid-cols-2 items-end gap-2 rounded-md border p-3 @3xl:grid-cols-5"
             >
               {disk.kind === "existing" ? (
                 <Field

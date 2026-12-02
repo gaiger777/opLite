@@ -4,11 +4,11 @@ import {
   formatDate,
   formatMib,
   formatRelative,
+  formatStamp,
   formatTime,
   formatZoned,
   uuidTime,
   zoneName,
-  formatStamp,
 } from "@/lib/format";
 
 it("reads the time from a UUIDv7", () => {
@@ -91,16 +91,18 @@ it("builds the relative-time formatter once per language", () => {
   spy.mockRestore();
 });
 
-// 대시보드 2차(사용자: "방금 이런 거 말고 정확한 데이터"): 홈과 알림 서랍의 시각은 모두 짧고 정확한 숫자 꼴이다
-it("formats exact compact timestamps that never change as time passes", () => {
-  const at = new Date(2026, 11, 2, 20, 41, 7);
-  const now = new Date(2026, 11, 2, 20, 41, 9);
-  // 같은 해: 월-일 시:분:초(24시간, 두 자리 — 줄마다 폭이 같다). 언어와 상관없다
-  expect(formatStamp(at, now)).toBe("12-02 20:41:07");
+it("writes an exact compact timestamp, with the year only when it is not this year", () => {
+  const now = new Date(2026, 11, 3, 9, 0, 0);
+  // 브라우저 시간대의 값 그대로, 24시간, 자릿수는 늘 같다
+  expect(formatStamp(new Date(2026, 11, 2, 20, 41, 7), now)).toBe("12-02 20:41:07");
   expect(formatStamp(new Date(2026, 0, 5, 3, 4, 5), now)).toBe("01-05 03:04:05");
+  expect(formatStamp(new Date(2025, 11, 31, 23, 59, 59), now)).toBe("2025-12-31 23:59:59");
+  // 상대 낱말은 쓰지 않는다 — 방금 것도 시각으로
+  expect(formatStamp(new Date(2026, 11, 3, 8, 59, 58), now)).toBe("12-03 08:59:58");
+  expect(formatStamp(new Date(Number.NaN), now)).toBe("—");
   // 시간이 흘러도 같은 글이다(상대 시각처럼 바뀌지 않는다)
+  const at = new Date(2026, 11, 2, 20, 41, 7);
   expect(formatStamp(at, new Date(2026, 11, 30))).toBe("12-02 20:41:07");
-  // 올해가 아니면 해를 붙인다
   expect(formatStamp(at, new Date(2027, 0, 1))).toBe("2026-12-02 20:41:07");
   expect(formatStamp(at, now)).not.toMatch(/ago|전|방금|just/);
 });

@@ -19,9 +19,10 @@ export function consoleUrl(vm: Vm) {
 
 /**
  * VM 화면(VNC). API가 WebSocket으로 RFB를 그대로 넘기므로 noVNC가 곧바로 붙는다. 세션 쿠키는 같은
- * 출처라 브라우저가 붙인다. 연결이 끊기면 다시 연결 버튼을 보여 준다.
+ * 출처라 브라우저가 붙인다. 연결이 끊기면 다시 연결 버튼을 보여 준다. `preview`면 화면만 작게 보인다(보기 전용 — VM 개요의
+ * 콘솔 칸, 입력은 받지 않는다).
  */
-export default function VmConsole({ vm }: { vm: Vm }) {
+export default function VmConsole({ vm, preview = false }: { vm: Vm; preview?: boolean }) {
   const { t } = useTranslation();
   const screen = useRef<HTMLDivElement>(null);
   const rfb = useRef<RFB | null>(null);
@@ -37,6 +38,7 @@ export default function VmConsole({ vm }: { vm: Vm }) {
     setState("connecting");
     const client = new RFB(screen.current, consoleUrl(vm));
     client.scaleViewport = true;
+    client.viewOnly = preview;
     // disconnect()의 이벤트는 나중에 온다. 다시 연결한 뒤 앞 연결의 이벤트는 무시한다.
     const set = (next: State) => () => {
       if (rfb.current === client) {
@@ -74,6 +76,27 @@ export default function VmConsole({ vm }: { vm: Vm }) {
       <p role="status" className="text-sm text-muted-foreground">
         {t("errors.vm_not_running")}
       </p>
+    );
+  }
+  if (preview) {
+    return (
+      <div className="flex flex-col gap-1">
+        <div
+          ref={screen}
+          role="img"
+          aria-label={t("console.preview", { name: vm.name })}
+          data-testid="console-screen"
+          className="aspect-video w-full overflow-hidden rounded-md bg-black"
+        />
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span role="status">{t(`console.${state}`)}</span>
+          {state === "failed" && (
+            <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+              {t("console.reconnect")}
+            </Button>
+          )}
+        </div>
+      </div>
     );
   }
   return (

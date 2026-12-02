@@ -55,7 +55,7 @@ export function useConfigMenu(target: ConfigTarget | null | undefined) {
         </Suspense>
       </div>
     ) : null;
-  return { items, host };
+  return { items, host, open: setOpen };
 }
 
 /** 상세 화면이 없는 종류(볼륨·네트워크·라우터·…)의 목록 줄 ⋯ 메뉴 */

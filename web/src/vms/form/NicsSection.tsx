@@ -13,6 +13,15 @@ import { sdnNetworkNamed } from "@/sdn/ips";
 import { hasQos, MAX_NICS, type NicRow, type QosRow, type VmFormValues } from "@/vms/form";
 import { type DeviceMode, liveRemovable, savedCount } from "@/vms/hotplug";
 
+/** 더하기 단추가 넣는 빈 줄(하드웨어 탭의 "+ 네트워크 카드"도 같은 줄을 넣는다) */
+export const NEW_NIC: NicRow = {
+  network: "user",
+  model: "virtio",
+  mac: "",
+  securityGroups: [],
+  ips: "",
+};
+
 /**
  * 네트워크 카드 행. 실행 중(`live`)에는 끝에 붙이기, 실행 중 붙인 것을 끝에서부터 떼기, 보안 그룹 바꾸기만 한다.
  * SDN 네트워크(계획 65)의 NIC는 주소 칸(비면 자동)이 있고 보안 그룹을 걸 수 없다(포트 보안만, 계획 66에 옴). 켜진 VM의
@@ -69,7 +78,8 @@ export function NicsSection({
   const setNic = (i: number, patch: Partial<NicRow>) =>
     onChange({ nics: values.nics.map((n, j) => (j === i ? { ...n, ...patch } : n)) });
   return (
-    <Card>
+    // 줄의 칸 수는 이 카드의 폭을 따른다(편집 화면은 넓게, 하드웨어 탭의 옆 서랍은 두 칸씩)
+    <Card className="@container">
       <CardHeader>
         <CardTitle>{t("vms.nics")}</CardTitle>
       </CardHeader>
@@ -95,7 +105,7 @@ export function NicsSection({
             <fieldset
               key={i}
               aria-label={t("vmForm.nicN", { n: i + 1 })}
-              className="grid grid-cols-2 items-end gap-2 rounded-md border p-3 sm:grid-cols-4"
+              className="grid grid-cols-2 items-end gap-2 rounded-md border p-3 @3xl:grid-cols-4"
             >
               <Field id={`nic-${i}-network`} label={t("vms.network")} info="vmForm.nicNetwork">
                 <NativeSelect
@@ -226,12 +236,7 @@ export function NicsSection({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() =>
-                onRowsChange([
-                  ...values.nics,
-                  { network: "user", model: "virtio", mac: "", securityGroups: [], ips: "" },
-                ])
-              }
+              onClick={() => onRowsChange([...values.nics, { ...NEW_NIC }])}
             >
               <Plus />
               {t("vmForm.addNic")}

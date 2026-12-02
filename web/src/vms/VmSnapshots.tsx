@@ -98,7 +98,12 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
         {operate &&
           (replicated ? (
             <div className="flex flex-col items-end gap-1">
-              <ReasonButton size="sm" reason="snapshots.replicated" reasons={createReasons}>
+              <ReasonButton
+                variant="outline"
+                size="sm"
+                reason="snapshots.replicated"
+                reasons={createReasons}
+              >
                 <Camera />
                 {t("snapshots.create")}
               </ReasonButton>
@@ -127,6 +132,7 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
               {!volumes.isSuccess && <ListPending error={volumes.error} />}
               {!pools.isSuccess && <ListPending error={pools.error} />}
               <Button
+                variant="outline"
                 size="sm"
                 disabled={busy || !snapshots.isSuccess || !listed}
                 onClick={(e) => {
@@ -161,7 +167,7 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
           {/* 예약은 VM 설정이라 VM 편집에서 바꾼다. */}
           {can("vm.config") && (
             <Link
-              to={`/vms/${encodeURIComponent(vm.name)}/edit`}
+              to={`/vms/${encodeURIComponent(vm.name)}/edit?section=schedule`}
               className="underline-offset-4 hover:underline"
             >
               {t("snapshots.scheduleEdit")}

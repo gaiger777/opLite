@@ -22,9 +22,9 @@ function op(kind: string, target: string, extra: object = {}): Task {
 
 it("links VM tasks to the matching detail tab", () => {
   expect(taskTarget(op("vm-start", web.id), lookup)).toEqual({ name: "web", href: "/vms/web" });
-  expect(taskTarget(op("snapshot-create", web.id), lookup).href).toBe("/vms/web?tab=snapshots");
+  expect(taskTarget(op("snapshot-create", web.id), lookup).href).toBe("/vms/web?tab=recovery");
   expect(taskTarget(op("vm-backup", web.id, { backup: bk.id }), lookup).href).toBe(
-    "/vms/web?tab=backups",
+    "/vms/web?tab=recovery#backups",
   );
   expect(taskTarget(op("vm-firmware-reset", web.id), lookup).href).toBe("/vms/web?tab=hardware");
 });

@@ -529,7 +529,7 @@ it("shows the schedule, its last failure and the snapshots it took", async () =>
   );
   expect(screen.getByRole("link", { name: "Change schedule" })).toHaveAttribute(
     "href",
-    "/vms/web/edit",
+    "/vms/web/edit?section=schedule",
   );
   const table = screen.getByRole("table", { name: "Snapshots" });
   await within(table).findByText("base");

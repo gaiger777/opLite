@@ -93,7 +93,7 @@ export function VmGuestCard({ vm }: { vm: Vm }) {
   const guest = useGuest(vm, channel);
   const info = guest.data?.state === "answered" ? guest.data.info : undefined;
   return (
-    <Card className="mt-6">
+    <Card>
       <CardHeader>
         <CardTitle>
           <h2 id="vm-guest-agent">{t("vms.guest.agent")}</h2>

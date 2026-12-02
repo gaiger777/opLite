@@ -4,6 +4,7 @@ declare module "@novnc/novnc" {
     constructor(target: HTMLElement, url: string, options?: { wsProtocols?: string[] });
     scaleViewport: boolean;
     resizeSession: boolean;
+    viewOnly: boolean;
     disconnect(): void;
     sendCtrlAltDel(): void;
     sendKey(keysym: number, code: string | null, down?: boolean): void;

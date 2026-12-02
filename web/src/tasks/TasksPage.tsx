@@ -12,11 +12,12 @@ import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { PendingRows } from "@/components/data-table/PendingRows";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { Stamp } from "@/components/Stamp";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pager, usePage } from "@/components/Pager";
 import { Label } from "@/components/ui/label";
-import { formatStamp, formatTime, uuidTime } from "@/lib/format";
+import { uuidTime } from "@/lib/format";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
 import { TaskErrorText } from "@/tasks/TaskErrorText";
@@ -69,29 +70,6 @@ export function TaskStateSlot({ task }: { task: Task }) {
         <TaskStateBadge task={task} />
       </span>
     </span>
-  );
-}
-
-/**
- * 정확한 시각(대시보드 2차 — "방금" 대신): `12-02 20:41:07`, 숫자 폭이 같아 줄마다 나란하다. 올리면 해·시간대까지. 시간이
- * 흘러도 글이 바뀌지 않는다.
- */
-export function Stamp({ time, className }: { time: Date; className?: string }) {
-  const { i18n } = useTranslation();
-  return (
-    <time
-      dateTime={time.toISOString()}
-      title={formatTime(time, i18n.language)}
-      className={cn("inline-grid justify-items-end whitespace-nowrap tabular-nums", className)}
-    >
-      {/* 열 폭은 해가 붙은 꼴(`2025-12-31 23:59:59`)에 맞춘다 — 새해 앞뒤로 줄마다 꼴이 달라도 시각 열이 나란하다 */}
-      <span
-        aria-hidden
-        data-label="0000-00-00 00:00:00"
-        className="invisible col-start-1 row-start-1 h-0 overflow-hidden after:content-[attr(data-label)]"
-      />
-      <span className="col-start-1 row-start-1">{formatStamp(time)}</span>
-    </time>
   );
 }
 
@@ -200,7 +178,7 @@ export function TaskTable({
    */
   compact?: boolean;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const lookup = useTargetLookup();
   const target = (task: Task) => taskTarget(task, lookup);
   const taskHref = useTaskHref();
@@ -208,15 +186,14 @@ export function TaskTable({
   const nodeById = useMemo(() => new Map(nodes.data?.map((n) => [n.id, n])), [nodes.data]);
   // 실패 원인 사전(계획 77-2): 원인 코드가 있는 실패가 보일 때만 받는다.
   useFailureStrings(tasks.some((task) => task.status.failure));
-  const timeOf = (task: Task) => {
-    const time = uuidTime(task.id);
-    return <time dateTime={time.toISOString()}>{formatTime(time, i18n.language)}</time>;
-  };
+  // 시각은 정확한 값으로(`12-02 20:41:07` — 상대 낱말을 쓰지 않는다), 자릿수가 같아 열 폭이 흔들리지 않는다.
+  // 표의 시각 열은 폭이 정해져 있다(자리를 따로 잡지 않는다)
+  const timeOf = (task: Task) => <Stamp fit time={uuidTime(task.id)} />;
   const all: Column<Task>[] = [
     {
       id: "time",
       header: t("tasks.time"),
-      className: "whitespace-nowrap",
+      className: "w-[8.5rem] whitespace-nowrap",
       cell: timeOf,
     },
     {
