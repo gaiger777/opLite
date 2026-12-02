@@ -31,23 +31,24 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { UsageMeter } from "@/components/UsageMeter";
+import { ChartRange, RefreshNote } from "@/dashboard/ChartRange";
 import { usage } from "@/dashboard/CapacityWidget";
 import { DetailPanel } from "@/dashboard/DetailPanel";
 import { HomeMap } from "@/dashboard/HomeMap";
 import { MemoryInstalled } from "@/dashboard/MemoryInstalled";
 import { NetText } from "@/dashboard/NetText";
 import { pickFault } from "@/dashboard/pick";
-import { VcpuHelp } from "@/dashboard/ResourcesWidget";
+import { AllocHelp, AllocValue, definedOf, fillText } from "@/dashboard/ResourcesWidget";
 import { focusOf, type MapSelection } from "@/dashboard/selection";
-import { Sparkline } from "@/dashboard/Sparkline";
-import { cpuMeter, type MeterParts, memoryMeter, storageMeter } from "@/dashboard/texts";
+import { Sparkline, TimeAxis } from "@/dashboard/Sparkline";
 import {
   type HomeRange,
   lastValue,
   nodeTrend,
   rateText,
+  refreshSecs,
   type Trend,
+  useChartRange,
   useNodeLive,
   useNodeTrendHistory,
 } from "@/dashboard/usage";
@@ -55,10 +56,10 @@ import { WidgetCard } from "@/dashboard/WidgetCard";
 import { HardwareChip } from "@/hardware/HardwareChip";
 import { hardwareOf, isHardwareBad } from "@/hardware/model";
 import { errorMessage } from "@/i18n/errors";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, formatCapacity } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { type Capacity, useCapacity, usePhysicalTopology } from "@/physical/api";
-import { type CapacityRow, capacityRows } from "@/physical/capacity";
+import { type CapacityRow, capacityRows, CPU_OVERCOMMIT_LIMIT } from "@/physical/capacity";
 import { faultList } from "@/physical/chain";
 
 /** 이만큼 노드가 있으면 기본 보기가 표다(설계 §3). */
@@ -95,7 +96,10 @@ function useTrend(
   return history.data;
 }
 
-/** 자원 한 줄: 이름 · 사용 스파크라인 · 현재 값 / 할당 막대(고정) */
+/**
+ * 자원 한 구획(노드 카드): 윗줄은 이름 · 지금 값(실시간) · 오른쪽에 고정 값들(할당 — 숫자), 아랫줄은 세로 눈금이 있는 사용
+ * 차트다. 가로 눈금(시각)은 카드 맨 아래 한 줄이 네 차트에 함께 쓰인다(`TimeAxis`).
+ */
 function ResourceLine({
   name,
   resource,
@@ -103,7 +107,7 @@ function ResourceLine({
   times,
   max,
   format,
-  alloc,
+  facts,
   dim,
   range,
 }: {
@@ -113,7 +117,8 @@ function ResourceLine({
   times?: readonly number[];
   max?: number;
   format: (v: number) => string;
-  alloc: React.ReactNode;
+  /** 고정 값 글("할당 2 / 4 vCPU") — 막대가 아니라 숫자 */
+  facts: React.ReactNode;
   dim: boolean;
   range: HomeRange;
 }) {
@@ -121,9 +126,23 @@ function ResourceLine({
   const now = lastValue(values);
   const nowText = now === null ? "—" : format(now);
   return (
-    <div className="grid grid-cols-[3.5rem_minmax(0,1fr)_4.75rem] items-center gap-x-2 gap-y-1 border-t border-border/60 py-2 first:border-t-0">
-      <span className="text-xs text-muted-foreground">{name}</span>
+    <div
+      data-resource-line={resource}
+      className="flex flex-col gap-1 border-t border-border/60 py-2 first:border-t-0"
+    >
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="w-[3.25rem] shrink-0 text-xs text-muted-foreground">{name}</span>
+        <span className="w-[4.75rem] shrink-0 text-sm font-semibold tabular-nums">{nowText}</span>
+        <span
+          data-facts
+          className="ml-auto flex min-w-0 items-center gap-1 text-xs text-muted-foreground tabular-nums"
+        >
+          {facts}
+        </span>
+      </div>
       <Sparkline
+        axis
+        points={120}
         values={values}
         times={times}
         resource={resource}
@@ -132,10 +151,77 @@ function ResourceLine({
         dim={dim}
         label={t("home.spark", { name, range: t(`home.range.${range}`), value: nowText })}
       />
-      <span className="text-right text-sm font-semibold tabular-nums">{nowText}</span>
-      <div className="col-span-2 col-start-2">{alloc}</div>
     </div>
   );
+}
+
+/** "이름 값" 한 쌍(고정 값 글): 이름은 옅게, 값은 또렷하게 */
+function Kv({ k, children }: { k: string; children: React.ReactNode }) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-1 whitespace-nowrap">
+      <span>{k}</span>
+      <span className="flex min-w-0 items-baseline gap-1 font-medium text-foreground">
+        {children}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * 노드의 고정 값들(카드·표가 함께 쓴다). 할당은 그 노드에 속한 **모든 VM**(꺼진 것도 — `vcpus_defined`·`defined_mib`, 옛 노드면
+ * VM 목록으로 센다)이고 디스크 할당은 그 노드 로컬 풀에 만든 디스크 크기의 합이다.
+ */
+function useNodeFacts(row: CapacityRow, capacity: Capacity | undefined, vms: Vm[]) {
+  const { t } = useTranslation();
+  const cap = capacity?.nodes.find((n) => n.id === row.id);
+  const listed = definedOf(vms, row.id);
+  const vcpu = cap?.cpu.vcpus_defined ?? listed.vcpus;
+  const threads = cap?.cpu.threads ?? row.cpu.total;
+  const mem = cap?.memory.defined_mib ?? listed.memoryMib;
+  const st = row.storage;
+  return {
+    cpu: (
+      <Kv k={t("meter.allocated")}>
+        <AllocValue
+          text={t("home.cpuAllocShort", { vcpus: vcpu, threads })}
+          value={vcpu}
+          total={threads}
+          limit={CPU_OVERCOMMIT_LIMIT}
+        />
+      </Kv>
+    ),
+    memory: (
+      <Kv k={t("meter.allocated")}>
+        <AllocValue
+          text={`${formatCapacity(mem)} / ${formatCapacity(row.memory.total)}`}
+          value={mem}
+          total={row.memory.total}
+        />
+      </Kv>
+    ),
+    // 스토리지: 전체 · 할당(만든 디스크 크기 합) · 사용(풀이 실제 쓴 양) — 세 숫자. 로컬 풀이 없으면 그렇다고
+    storage:
+      st.total <= 0 && !st.allocated ? (
+        <span>{t("physical.bar.noStorage")}</span>
+      ) : (
+        <span
+          className="flex min-w-0 flex-wrap justify-end gap-x-2"
+          title={t("home.usedOfAllocLine", {
+            pct: fillText(t, st.used ?? 0, st.allocated ?? 0),
+          })}
+        >
+          <Kv k={t("home.capacityTotal")}>{formatBytes(st.total)}</Kv>
+          <Kv k={t("meter.allocated")}>
+            <AllocValue
+              text={formatBytes(st.allocated ?? 0)}
+              value={st.allocated ?? 0}
+              total={st.total}
+            />
+          </Kv>
+          <Kv k={t("meter.used")}>{st.used === undefined ? "—" : formatBytes(st.used)}</Kv>
+        </span>
+      ),
+  };
 }
 
 function NodeCard({
@@ -143,6 +229,7 @@ function NodeCard({
   node,
   leader,
   vms,
+  capacity,
   range,
   live,
   onOpen,
@@ -153,6 +240,7 @@ function NodeCard({
   node?: Node;
   leader: boolean;
   vms: Vm[];
+  capacity?: Capacity;
   range: HomeRange;
   live: Record<string, Parameters<typeof nodeTrend>[0]> | undefined;
   onOpen(): void;
@@ -168,24 +256,9 @@ function NodeCard({
   const dim = !row.online || maintenance;
   const tone = !row.online ? "danger" : row.problems.length > 0 ? "warning" : "success";
   const count = node ? usage(node, vms).vms : undefined;
-  // 할당 줄만(사용은 스파크라인). 디스크 할당은 만든 볼륨 크기 합 / 로컬 풀 용량("프로비전"이라 부르던 것 — 사용자 요청으로 "할당").
-  const meter = (label: string, parts: MeterParts) => {
-    const alloc = parts.rows[0];
-    return alloc ? <UsageMeter size="inline" hideLabel label={label} rows={[alloc]} /> : null;
-  };
-  // 카드는 좁아 CPU 할당 글을 줄인다("64 / 32 vCPU" — 노드 용량도 vCPU로 말한다, 막대·화면 읽기 글은 그대로)
-  const cpuParts = cpuMeter(t, row);
-  const cpu: MeterParts = {
-    rows: cpuParts.rows.slice(0, 1).map((r) => ({
-      ...r,
-      name: t("meter.allocated"),
-      text: t("home.cpuAllocShort", { vcpus: row.cpu.allocated ?? 0, threads: row.cpu.total }),
-    })),
-  };
+  const facts = useNodeFacts(row, capacity, vms);
   const rx = lastValue(trend?.rx ?? []);
   const tx = lastValue(trend?.tx ?? []);
-  const memory = memoryMeter(t, row.memory);
-  const storage = storageMeter(t, row.storage);
   return (
     <Card
       role="group"
@@ -258,7 +331,7 @@ function NodeCard({
             format={pctText}
             dim={dim}
             range={range}
-            alloc={meter(t("physical.table.cpuOf", { node: row.node }), cpu)}
+            facts={facts.cpu}
           />
           <ResourceLine
             name={t("physical.table.memory")}
@@ -269,28 +342,22 @@ function NodeCard({
             format={pctText}
             dim={dim}
             range={range}
-            alloc={
-              <span className="flex min-w-0 items-center gap-1">
-                <span className="min-w-0 flex-1">
-                  {meter(t("physical.table.memoryOf", { node: row.node }), memory)}
-                </span>
+            facts={
+              <>
+                {facts.memory}
                 <MemoryInstalled node={node} name={row.node} />
-              </span>
+              </>
             }
           />
           <ResourceLine
-            name={t("home.disk")}
+            name={t("home.diskIo")}
             resource="io"
             values={trend?.io ?? []}
             times={trend?.t}
             format={rateText}
             dim={dim}
             range={range}
-            alloc={
-              meter(t("physical.table.storageOf", { node: row.node }), storage) ?? (
-                <span className="text-xs text-muted-foreground">{storage.note}</span>
-              )
-            }
+            facts={facts.storage}
           />
           <ResourceLine
             name={t("home.network")}
@@ -300,14 +367,10 @@ function NodeCard({
             format={rateText}
             dim={dim}
             range={range}
-            alloc={
-              <NetText
-                rx={rx}
-                tx={tx}
-                className="block truncate text-xs text-muted-foreground tabular-nums"
-              />
-            }
+            facts={<NetText rx={rx} tx={tx} className="truncate" />}
           />
+          {/* 네 차트가 함께 쓰는 가로 눈금(시각) */}
+          <TimeAxis from={trend?.t[0]} to={trend?.t.at(-1)} range={range} />
         </div>
       )}
     </Card>
@@ -361,15 +424,8 @@ function Problems({ row, pending }: { row: CapacityRow; pending: boolean }) {
   );
 }
 
-/** 할당 칸 하나: 회색 막대(넘치거나 높으면 주의·위험 색) + 짧은 값 */
-function AllocCell({ label, parts, note }: { label: string; parts: MeterParts; note?: string }) {
-  const alloc = parts.rows[0];
-  if (!alloc) return <span className="text-xs text-muted-foreground">{note ?? "—"}</span>;
-  return <UsageMeter size="stack" hideLabel hideName label={label} rows={[alloc]} />;
-}
-
 /**
- * 자원 칸 하나(노드 표): 위는 사용(실시간 스파크라인 + 현재 값), 아래는 할당(고정 막대·숫자) — 카드의 자원 줄과 같은 꼴. 할당과
+ * 자원 칸 하나(노드 표): 위는 사용(실시간 스파크라인 + 현재 값 — 올리면 그 시각·값), 아래는 고정 값(할당 — 숫자). 할당과
  * 사용을 따로 열로 두면 열이 일곱이 되어 홈 왼쪽 열 폭(1440 화면 ≈ 50rem)에 들지 않았다.
  */
 function ResourceCell({
@@ -413,7 +469,9 @@ function ResourceCell({
           {text}
         </span>
       </span>
-      {alloc}
+      <span className="flex min-w-0 items-center justify-end gap-1 truncate text-xs text-muted-foreground tabular-nums">
+        {alloc}
+      </span>
     </div>
   );
 }
@@ -424,6 +482,7 @@ function NodeRow({
   node,
   leader,
   vms,
+  capacity,
   range,
   live,
   onOpen,
@@ -434,6 +493,7 @@ function NodeRow({
   node?: Node;
   leader: boolean;
   vms: Vm[];
+  capacity?: Capacity;
   range: HomeRange;
   live: Record<string, Parameters<typeof nodeTrend>[0]> | undefined;
   onOpen(): void;
@@ -446,15 +506,7 @@ function NodeRow({
   const dim = !row.online || maintenance;
   const tone = !row.online ? "danger" : row.problems.length > 0 ? "warning" : "success";
   const count = node ? usage(node, vms).vms : undefined;
-  const cpu: MeterParts = {
-    rows: cpuMeter(t, row)
-      .rows.slice(0, 1)
-      .map((r) => ({
-        ...r,
-        text: t("home.cpuAllocShort", { vcpus: row.cpu.allocated ?? 0, threads: row.cpu.total }),
-      })),
-  };
-  const storage = storageMeter(t, row.storage);
+  const facts = useNodeFacts(row, capacity, vms);
   const rx = lastValue(trend?.rx ?? []);
   const tx = lastValue(trend?.tx ?? []);
   return (
@@ -488,7 +540,7 @@ function NodeRow({
           format={pctText}
           dim={dim}
           range={range}
-          alloc={<AllocCell label={t("physical.table.cpuOf", { node: row.node })} parts={cpu} />}
+          alloc={facts.cpu}
         />
       </TableCell>
       <TableCell>
@@ -502,15 +554,10 @@ function NodeRow({
           dim={dim}
           range={range}
           alloc={
-            <span className="flex min-w-0 items-end gap-1">
-              <span className="min-w-0 flex-1">
-                <AllocCell
-                  label={t("physical.table.memoryOf", { node: row.node })}
-                  parts={memoryMeter(t, row.memory)}
-                />
-              </span>
+            <>
+              {facts.memory}
               <MemoryInstalled node={node} name={row.node} />
-            </span>
+            </>
           }
         />
       </TableCell>
@@ -523,13 +570,7 @@ function NodeRow({
           format={rateText}
           dim={dim}
           range={range}
-          alloc={
-            <AllocCell
-              label={t("physical.table.storageOf", { node: row.node })}
-              parts={storage}
-              note={storage.note}
-            />
-          }
+          alloc={facts.storage}
         />
       </TableCell>
       <TableCell>
@@ -541,13 +582,7 @@ function NodeRow({
           format={rateText}
           dim={dim}
           range={range}
-          alloc={
-            <NetText
-              rx={rx}
-              tx={tx}
-              className="block truncate text-xs text-muted-foreground tabular-nums"
-            />
-          }
+          alloc={<NetText rx={rx} tx={tx} className="truncate" />}
         />
       </TableCell>
     </TableRow>
@@ -555,9 +590,8 @@ function NodeRow({
 }
 
 /**
- * 노드 표(13개 이상이면 기본 — 설계 §3): 노드 한 줄, 할당은 고정 막대(회색 — 주의·위험일 때만 색)와 숫자, 사용은 자원별 색의
- * 스파크라인 — 자원마다 한 칸에 위아래로(범례 "할당(고정)·사용(실시간)"이 위에 있다). 넓은 용량 표(문제 거르기·정렬)는 노드
- * 화면에 있다.
+ * 노드 표(13개 이상이면 기본 — 설계 §3): 노드 한 줄, 사용은 자원별 색의 스파크라인과 지금 값, 할당은 그 아래 숫자(고정 값은
+ * 막대로 그리지 않는다 — 대시보드 2차). 넓은 용량 표(문제 거르기·정렬)는 노드 화면에 있다.
  */
 function NodeTable({
   rows,
@@ -570,6 +604,7 @@ function NodeTable({
   byId: Map<string, Node>;
   leader?: string;
   vms: Vm[];
+  capacity?: Capacity;
   range: HomeRange;
   live: Record<string, Parameters<typeof nodeTrend>[0]> | undefined;
   current?: string;
@@ -594,7 +629,7 @@ function NodeTable({
               <TableHead className="text-right">VM</TableHead>
               <TableHead>{t("home.cpu")}</TableHead>
               <TableHead>{t("home.memory")}</TableHead>
-              <TableHead>{t("home.disk")}</TableHead>
+              <TableHead>{t("home.diskIo")}</TableHead>
               <TableHead>{t("home.network")}</TableHead>
             </TableRow>
           </TableHeader>
@@ -606,6 +641,7 @@ function NodeTable({
                 node={rest.byId.get(row.id)}
                 leader={rest.leader === row.id}
                 vms={rest.vms}
+                capacity={rest.capacity}
                 range={rest.range}
                 live={rest.live}
                 current={row.id === rest.current}
@@ -637,8 +673,9 @@ function NodeTable({
   );
 }
 
-export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRange }) {
+export function NodesOverview({ phone }: { phone: boolean }) {
   const { t } = useTranslation();
+  const [range, setRange] = useChartRange("nodes");
   const { user } = usePrincipal();
   const titleId = useId();
   const capacity = useCapacity();
@@ -766,6 +803,7 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
               node={byId.get(row.id)}
               leader={leader === row.id}
               vms={vms.data ?? []}
+              capacity={capacity.data}
               range={range}
               live={live.data?.series}
               current={row.id === current}
@@ -786,6 +824,7 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
           byId={byId}
           leader={leader}
           vms={vms.data ?? []}
+          capacity={capacity.data}
           range={range}
           live={live.data?.series}
           current={current}
@@ -856,19 +895,16 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
         <h2 id={titleId} className="text-[15px] font-semibold">
           {t("home.widget.nodes")}
         </h2>
-        <span className="flex items-center gap-3 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1.5">
-            <span aria-hidden className="h-1.5 w-4 rounded-full bg-alloc" />
-            {t("home.legendAlloc")}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span aria-hidden className="h-1.5 w-4 rounded-full bg-chart-cpu" />
-            {t("home.legendUse")}
-          </span>
-          <VcpuHelp />
-        </span>
+        {/* "할당"이 무엇인지(있는 모든 VM — 꺼져 있어도) */}
+        <AllocHelp />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {badge}
+          {view !== "map" && (
+            <span className="flex items-center gap-2 text-[11px]">
+              <RefreshNote secs={refreshSecs(range)} />
+              <ChartRange name={t("home.widget.nodes")} value={range} onChange={setRange} />
+            </span>
+          )}
           <Button variant="outline" size="sm" onClick={() => setClusterOpen(true)}>
             <Info aria-hidden />
             {t("physical.summary.open")}

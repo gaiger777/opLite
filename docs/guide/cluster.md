@@ -1292,8 +1292,12 @@ orbivisorctl -o json capacity    # 응답 그대로(NUMA 노드별·hugepages·�
   `DEDICATED`는 도는 전용 VM이 잡은 전용 CPU / 전용 CPU, `CPU`는 지난 1분 노드 전체(모든 스레드) 사용률, `MEMORY`는 자리 잡은 VM(시작·실행·정지 중·옮기는 중)의 메모리 합 / 노드 메모리, `STORAGE`는 로컬 풀의
   프로비전(볼륨 `size_bytes` 합 — 씬 할당) / 전체 합이다. 아래 표는 공유 풀(노드 = 준비된 노드 / 쓰는 노드)이다.
 - `GET /api/v1/capacity`(루트 `cluster.read`)는 `{"nodes":[{"node","online","cpu":{threads,reserved,dedicated_total,dedicated_used,
-  vcpus_allocated,vcpus_running,vcpus_shared,overcommit?,use_pct?},"memory":{total_mib,reserved_mib,allocated_mib,allocated_hugepages_mib?,
+  vcpus_allocated,vcpus_defined?,vcpus_running,vcpus_shared,overcommit?,use_pct?},"memory":{total_mib,reserved_mib,allocated_mib,defined_mib?,allocated_hugepages_mib?,
   used_mib?,hugepages,overcommit?},"numa":[…],"storage":[{pool,ready,total_bytes,used_bytes,provisioned_bytes,volumes}]}],"shared_pools":[…],"totals":{…}}`다.
+  수가 둘이다: `vcpus_allocated`·`allocated_mib`는 **자리 잡은**(QEMU가 떠 있는 — 시작·실행·정지 중·옮기는 중) VM의 합이고 오버커밋·배치·HA·
+  예측이 쓴다. `vcpus_defined`·`defined_mib`는 **만든 것** — 전원 상태와 상관없이 그 노드에 속한(`status.node`) 모든 VM의 합이고 웹의 "할당"이다
+  (꺼진 VM도 지우기 전에는 할당된 것). `totals`의 만든 것은 클러스터의 모든 VM이다(노드가 아직 없는 VM·오프라인 노드의 VM 포함). 이 칸을 모르는
+  옛 노드의 답에는 없고, 그때 웹은 VM 목록으로 같은 값을 센다. 디스크 할당(`provisioned_bytes`)은 처음부터 모든 볼륨의 크기 합이다.
   위트니스는 빼고 오프라인 노드는 넣는다(`totals`는 온라인 노드의 합). 부하 요약이 없으면 `use_pct`·`used_mib`가 빈다. 메모리 `overcommit`은
   보통 메모리의 비다: hugepages 아닌 VM의 할당(`allocated_mib − allocated_hugepages_mib`) ÷ (노드 메모리 − hugepages로 떼어 둔 것) — 보통 VM은
   그 풀을 쓰지 못한다.

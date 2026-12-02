@@ -622,8 +622,7 @@
         "ceph": "Ceph",
         "sdn": "SDN"
       }
-    },
-    "justNow": "just now"
+    }
   },
   "pager": {
     "label": "Pages",
@@ -3936,10 +3935,9 @@
   },
   "center": {
     "title": "Tasks and alerts",
-    "description": "Running and recent tasks, and active alerts.",
-    "openCount": "Tasks and alerts ({{n}} active)",
+    "description": "Notifications (failures, alerts, long tasks finishing), running tasks, recent tasks and active alerts.",
     "running": "Running ({{n}})",
-    "recent": "Recent",
+    "recent": "Recent tasks",
     "alerts": "Alerts ({{n}} firing)",
     "noRunning": "Nothing is running.",
     "noRecent": "No finished tasks yet.",
@@ -3954,7 +3952,18 @@
     "view": "View",
     "uploads": "Uploads ({{n}})",
     "pending_one": "Show {{count}} new task",
-    "pending_other": "Show {{count}} new tasks"
+    "pending_other": "Show {{count}} new tasks",
+    "unreadCount_one": "{{count}} unread notification",
+    "unreadCount_other": "{{count}} unread notifications",
+    "runningCount_one": "{{count}} running",
+    "runningCount_other": "{{count}} running",
+    "notices": "Notifications ({{n}} unread)",
+    "noNotices": "No notifications. Failed tasks, firing alerts and long tasks finishing collect here.",
+    "markAllRead": "Mark all read",
+    "markRead": "Mark as read",
+    "markReadNamed": "Mark as read: {{label}}",
+    "unreadMark": "Unread:",
+    "finished": "Finished"
   },
   "capacity": {
     "title": "Capacity",
@@ -6307,16 +6316,16 @@
       "capacity": "Capacity runway"
     },
     "widgetHint": {
-      "health": "Quorum, nodes, VMs, alerts, failure readiness and backups at a glance",
-      "resources": "CPU, memory, storage and network now, with a small trend",
-      "nodes": "Allocated (fixed) and used (live) per node — cards, table, map",
+      "health": "Quorum, nodes, VMs, alerts, node failure cover and backups at a glance",
+      "resources": "CPU, memory, storage and network: current value, allocation and a trend chart with axes",
+      "nodes": "Per node: allocation (numbers) and usage (live charts) — cards, table, map",
       "vmUsage": "Allocated and used for the top 8 VMs, sortable",
       "alerts": "Alerts firing, critical first",
-      "tasks": "Last 4 tasks",
+      "tasks": "The 4 most recent tasks — state and exact time",
       "pools": "Used and disk allocated per pool",
       "clusterCharts": "Large CPU, memory, disk and network charts (avg, max, min)",
       "favorites": "Pinned VMs and nodes",
-      "capacity": "When CPU, memory and storage fill up, and N+1"
+      "capacity": "When CPU, memory and storage fill up, and node failure cover"
     },
     "widgetNoAccess": "Needs permission to read the cluster.",
     "presets": "Presets",
@@ -6357,8 +6366,6 @@
     "vmCount_other": "{{count}} VMs",
     "attention": "Attention",
     "usageLive": "Used · live",
-    "legendAlloc": "Allocated (fixed)",
-    "legendUse": "Used (live)",
     "nodesView": "Node view",
     "view": {
       "cards": "Cards",
@@ -6446,18 +6453,18 @@
       "spare_one": "tolerates {{count}} more failure",
       "spare_other": "tolerates {{count}} more failures",
       "noSpare": "No failure headroom",
-      "ha": "Failure readiness (HA)",
+      "ha": "Node failure cover",
       "haLevel": {
-        "ok": "N+1 met",
-        "degraded": "N+1 at risk",
-        "insufficient": "N+1 short"
+        "ok": "Survives 1 node loss",
+        "degraded": "Tight if 1 node fails",
+        "insufficient": "VMs lost if 1 node fails"
       },
-      "haSpare": "{{memory}} memory left if a node fails",
-      "haStranded_one": "{{count}} VM can't start if {{node}} fails",
-      "haStranded_other": "{{count}} VMs can't start if {{node}} fails",
-      "haMemory": "memory overflows if {{node}} fails",
-      "haRules": "placement rules break if {{node}} fails",
-      "haUnknown": "No verdict",
+      "haSpare": "{{memory}} memory to spare after moving every HA VM",
+      "haStranded_one": "If {{node}} fails, {{count}} HA VM has nowhere to restart",
+      "haStranded_other": "If {{node}} fails, {{count}} HA VMs have nowhere to restart",
+      "haMemory": "If {{node}} fails, the nodes taking over run out of memory",
+      "haRules": "If {{node}} fails, placement rules are broken",
+      "haUnknown": "Not known yet",
       "haPending": "The leader has not computed it yet",
       "haStale": "The last verdict is old",
       "backup": "Protection (backup)",
@@ -6484,7 +6491,9 @@
       "suspect_one": "{{count}} suspicious",
       "suspect_other": "{{count}} suspicious",
       "verifyFailed_one": "{{count}} failed verification",
-      "verifyFailed_other": "{{count}} failed verification"
+      "verifyFailed_other": "{{count}} failed verification",
+      "haHelpLine": "Checks whether the remaining nodes could take over and restart every HA-protected VM if one node suddenly failed.",
+      "haTagTitle": "Known as N+1: one node of spare capacity."
     },
     "res": {
       "open": "Open the {{name}} chart",
@@ -6492,9 +6501,46 @@
       "avgMax": "avg {{avg}} · max {{max}}",
       "chartNote": "Cluster-wide values for the last {{range}}. CPU is a core-weighted %, the rest are sums over nodes.",
       "chartTitle": "Cluster {{name}}",
-      "noLive": "{{node}} (no live metrics)"
+      "noLive": "{{node}} (no live metrics)",
+      "chartOf": "{{name}} ({{unit}})",
+      "cpuChart": "Usage",
+      "memChart": "Used",
+      "netChart": "In + out"
     },
-    "leaderUnknown": "leader unknown"
+    "leaderUnknown": "leader unknown",
+    "rangeOf": "{{name}} chart range",
+    "rangeShort": {
+      "hour": "1h",
+      "day": "1d",
+      "week": "1w",
+      "month": "1mo",
+      "year": "1y"
+    },
+    "everySecs_one": "updates every second",
+    "everySecs_other": "updates every {{count}} s",
+    "everyMins_one": "updates every minute",
+    "everyMins_other": "updates every {{count}} min",
+    "allocHelp": "Allocated",
+    "allocHelpLine": "Allocated is what every existing VM was given — a stopped VM still holds its allocation until it is deleted.",
+    "running": "Running",
+    "vcpuCount_one": "{{count}} vCPU",
+    "vcpuCount_other": "{{count}} vCPU",
+    "capacityTotal": "Capacity",
+    "storageHelp": "Storage",
+    "storageHelpLine": "Capacity · allocated (the sizes of all created disks) · used (what the pools actually hold)",
+    "storageAllocHint": "The sizes of all created disks added up (thin provisioning — only written data takes real space)",
+    "usedOfAlloc": "Used of allocated",
+    "usedOfAllocHint": "How much of the created disk sizes is actually written. Used also includes other data in the pools (ISOs, snapshots, backups).",
+    "usedOverAlloc": "More than allocated",
+    "usedOfAllocLine": "Used of allocated: {{pct}}",
+    "netBoth": "in + out",
+    "unitOf": {
+      "percent": "%",
+      "mib": "MiB·GiB",
+      "bytesRate": "bytes/s",
+      "opsRate": "ops/s",
+      "vcpu": "vCPU"
+    }
   },
   "hardware": {
     "health": {

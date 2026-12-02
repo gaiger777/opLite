@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { alertPhase, subjectText, type AlertView } from "@/alerts/alerts";
 import { severityTone, type Severity } from "@/alerts/severity";
 import { StatusChip } from "@/components/StatusChip";
-import { formatTime } from "@/lib/format";
+import { formatStamp, formatTime } from "@/lib/format";
 import { useFailureStrings } from "@/tasks/failures/strings";
 
 /** 심각도 칩 */
@@ -73,8 +73,16 @@ export function AlertList({
                   : t("alerts.value", { value: num(alert.value) })}
               </span>
             )}
-            <span className="ml-auto text-xs text-muted-foreground">
-              {t("alerts.since", { time: formatTime(new Date(alert.since), i18n.language) })}
+            {/* 짧은 목록(홈·종 서랍)은 짧고 정확한 시각(`12-02 20:41:07` — 올리면 해·시간대까지), 경보 화면은 온 시각 */}
+            <span
+              className="ml-auto text-xs text-muted-foreground tabular-nums"
+              title={compact ? formatTime(new Date(alert.since), i18n.language) : undefined}
+            >
+              {t("alerts.since", {
+                time: compact
+                  ? formatStamp(new Date(alert.since))
+                  : formatTime(new Date(alert.since), i18n.language),
+              })}
             </span>
             {/* 조건 트리(계획 82)의 맞은 조건 */}
             {!compact && (alert.matched ?? []).length > 0 && (

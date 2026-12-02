@@ -16,8 +16,7 @@ import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pager, usePage } from "@/components/Pager";
 import { Label } from "@/components/ui/label";
-import { formatRelative, formatTime, uuidTime } from "@/lib/format";
-import { useNow } from "@/lib/useNow";
+import { formatStamp, formatTime, uuidTime } from "@/lib/format";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
 import { TaskErrorText } from "@/tasks/TaskErrorText";
@@ -43,6 +42,50 @@ export function TaskStateBadge({ task }: { task: Task }) {
     <StatusChip tone={TASK_TONE[state]} busy={state === "running"}>
       {t(`tasks.state.${state}`)}
     </StatusChip>
+  );
+}
+
+const STATES: Task["status"]["state"][] = ["pending", "running", "succeeded", "failed"];
+
+/**
+ * 상태 칩의 고정 자리(대시보드 2차 — 사용자: "성공 ↔ 진행 중으로 바뀌면 옆 글이 밀려 어지럽다"): 자리의 폭은 가장 긴 상태 글
+ * ("진행 중"·"Succeeded")의 폭이다 — 네 글을 같은 칸에 보이지 않게 겹쳐 두어 언어·글꼴과 상관없이 맞는다. 상태가 바뀌어도 옆의
+ * 시각·이름은 움직이지 않는다.
+ */
+export function TaskStateSlot({ task }: { task: Task }) {
+  const { t } = useTranslation();
+  return (
+    <span data-state-slot className="inline-grid shrink-0 justify-items-start">
+      {STATES.map((state) => (
+        <span
+          key={state}
+          aria-hidden
+          // 글은 CSS로만 그린다(`attr`) — 자리 폭만 만들고 줄의 글(`textContent`)·읽어 주기에는 들지 않는다
+          data-label={t(`tasks.state.${state}`)}
+          className="invisible col-start-1 row-start-1 inline-flex h-0 gap-1.5 overflow-hidden px-2 text-xs font-medium whitespace-nowrap before:size-1.5 before:shrink-0 after:content-[attr(data-label)]"
+        />
+      ))}
+      <span className="col-start-1 row-start-1">
+        <TaskStateBadge task={task} />
+      </span>
+    </span>
+  );
+}
+
+/**
+ * 정확한 시각(대시보드 2차 — "방금" 대신): `12-02 20:41:07`, 숫자 폭이 같아 줄마다 나란하다. 올리면 해·시간대까지. 시간이
+ * 흘러도 글이 바뀌지 않는다.
+ */
+export function Stamp({ time, className }: { time: Date; className?: string }) {
+  const { i18n } = useTranslation();
+  return (
+    <time
+      dateTime={time.toISOString()}
+      title={formatTime(time, i18n.language)}
+      className={cn("whitespace-nowrap tabular-nums", className)}
+    >
+      {formatStamp(time)}
+    </time>
   );
 }
 
@@ -125,19 +168,6 @@ export function useTaskTarget() {
   return useMemo(() => (task: Task) => taskTarget(task, lookup), [lookup]);
 }
 
-/** "3분 전", 1분이 안 됐으면 "방금"(올리면 시각). 화면을 열어 둔 동안 낡지 않게 30초마다 다시 그린다. */
-function Ago({ time }: { time: Date }) {
-  const { t, i18n } = useTranslation();
-  const now = useNow(30_000);
-  return (
-    <time dateTime={time.toISOString()} title={formatTime(time, i18n.language)}>
-      {now - time.getTime() < 60_000
-        ? t("tasks.justNow")
-        : formatRelative(time, now, i18n.language)}
-    </time>
-  );
-}
-
 /**
  * Task 표. VM 화면의 작업 탭도 쓴다. `labelledBy`는 표의 이름이 될 제목의 id, `empty`는 보일 Task가
  * 없을 때의 문장이다.
@@ -158,8 +188,9 @@ export function TaskTable({
   /** 화면의 주 목록이면 목록 단축키를 받는다. */
   keys?: boolean;
   /**
-   * 좁은 카드(홈 위젯): 표 대신 짧은 목록 — 작업 이름 한 줄(길면 두 줄까지), 그 아래 상태 칩·"3분 전"(올리면 시각 — 긴
-   * 시각과 한 줄이라 이름이 몇 글자로 줄었다), 오류는 그 아래 한 줄(계획 80-9). 노드·요청자·오류 전문은 상세 서랍에.
+   * 좁은 카드(홈 위젯): 표 대신 짧은 목록 — 줄마다 모양이 같다(대시보드 2차): 첫 줄은 작업 이름 한 줄(길면 말줄임, 올리면
+   * 전체), 둘째 줄은 고정 폭 자리의 상태 칩 · 오류 한 줄(있으면) · 오른쪽 고정 열의 정확한 시각. 상태가 바뀌어도 아무것도
+   * 밀리지 않는다. 노드·요청자·오류 전문은 상세 서랍에.
    */
   compact?: boolean;
 }) {
@@ -256,23 +287,22 @@ export function TaskTable({
           const label = describeTask(task, t, target(task).name, (id) => nodeById.get(id)?.name);
           const error = task.status.error;
           return (
-            <li key={task.id} className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
-              {/* 이름이 줄 전체를 쓴다(상태 칩·시각과 한 줄이면 좁은 기둥에서 이름이 몇 글자로 줄었다) */}
+            <li
+              key={task.id}
+              data-task-row
+              className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2 first:pt-0 last:pb-0"
+            >
+              {/* 이름이 줄 전체를 쓴다(상태 칩·시각과 한 줄이면 좁은 기둥에서 이름이 몇 글자로 줄었다) — 늘 한 줄 */}
               <Link
                 to={taskHref(task.id)}
                 title={label}
-                className="line-clamp-2 text-sm font-medium break-words underline-offset-4 hover:underline"
+                className="col-span-3 truncate text-sm font-medium underline-offset-4 hover:underline"
               >
                 {label}
               </Link>
-              <div className="flex min-w-0 items-center gap-2">
-                <TaskStateBadge task={task} />
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  <Ago time={uuidTime(task.id)} />
-                </span>
-              </div>
-              {error && (
-                <p
+              <TaskStateSlot task={task} />
+              {error ? (
+                <span
                   title={error}
                   className={cn(
                     "truncate text-xs",
@@ -280,8 +310,11 @@ export function TaskTable({
                   )}
                 >
                   {failureTitle(task, t) ?? error}
-                </p>
+                </span>
+              ) : (
+                <span />
               )}
+              <Stamp time={uuidTime(task.id)} className="text-xs text-muted-foreground" />
             </li>
           );
         })}

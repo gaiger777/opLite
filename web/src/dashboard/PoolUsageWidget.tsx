@@ -1,15 +1,15 @@
 import { useTranslation } from "react-i18next";
 
-import { type Range, useClusterHistory } from "@/charts/metrics";
+import { useClusterHistory } from "@/charts/metrics";
 import { UsageMeter } from "@/components/UsageMeter";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
 
-/** 풀 사용률 막대(Raft의 지금 값) */
-export function PoolUsageWidget({ range }: { range: Range }) {
+/** 풀 사용률 막대(Raft의 지금 값 — 기간과 상관없어 기간 고르기가 없다. 자원 카드의 1시간과 같은 질의를 나눠 쓴다) */
+export function PoolUsageWidget() {
   const { t } = useTranslation();
-  const history = useClusterHistory(range);
+  const history = useClusterHistory("hour");
   const pools = history.data?.pools ?? [];
   let body: React.ReactNode;
   if (!history.data) {

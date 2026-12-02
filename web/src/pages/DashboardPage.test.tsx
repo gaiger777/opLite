@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -466,10 +466,11 @@ it("stacks the widgets in layout order on a phone while upgrading", async () => 
     // 섞인 판: 자원 줄의 사용률은 모르고("—") 할당은 노드·VM 목록으로 셈한다
     const cpu = await screen.findByRole("group", { name: "CPU" });
     expect(cpu).toHaveTextContent("—");
-    expect(await within(cpu).findByRole("meter", { name: "CPU Allocated" })).toHaveAttribute(
-      "aria-valuetext",
-      "Allocated 25 %, 2 / 8 vCPU",
+    await waitFor(() =>
+      expect(cpu.querySelector('[data-fact="Allocated"]')).toHaveTextContent("Allocated2 / 8 vCPU"),
     );
+    // 할당은 숫자다(막대 없음), 실행 중은 서버가 말해 줄 때까지 모른다
+    expect(within(cpu).queryByRole("meter")).toBeNull();
     // 휴대폰에서는 큰 차트를 그리지 않는다.
     expect(screen.queryByRole("region", { name: "Cluster load" })).not.toBeInTheDocument();
   } finally {

@@ -90,15 +90,17 @@
       "open": "용량 계획 →",
       "pool": "스토리지 · {{pool}}",
       "haLink": "HA 대비 보기",
-      "now": "지금"
+      "now": "지금",
+      "vcpusRunning": "실행 중 vCPU",
+      "running": "실행 중"
     },
     "ha": {
       "chip": {
-        "ok": "N+1 충족",
-        "insufficient_one": "N+1 부족 — {{node}} 노드가 죽으면 {{count}}개 못 켬",
-        "insufficient_other": "N+1 부족 — {{node}} 노드가 죽으면 {{count}}개 못 켬",
-        "degradedMemory": "N+1 주의 — {{node}} 노드가 죽으면 {{targets}} 메모리 넘침",
-        "degradedRules": "N+1 주의 — {{node}} 노드가 죽으면 배치 규칙을 어김"
+        "ok": "노드 1대가 멈춰도 버팀",
+        "insufficient_one": "{{node}} 노드가 멈추면 HA VM {{count}}개를 못 켬",
+        "insufficient_other": "{{node}} 노드가 멈추면 HA VM {{count}}개를 못 켬",
+        "degradedMemory": "{{node}} 노드가 멈추면 {{targets}} 메모리 넘침",
+        "degradedRules": "{{node}} 노드가 멈추면 배치 규칙을 어김"
       },
       "explain": {
         "ok": "어느 노드 하나가 죽어도 모든 HA VM을 다른 노드에서 켤 수 있고, 메모리도 넘치지 않습니다.",

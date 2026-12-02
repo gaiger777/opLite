@@ -8,6 +8,20 @@ export function formatTime(date: Date, language: string): string {
   return date.toLocaleString(language, { dateStyle: "medium", timeStyle: "medium" });
 }
 
+const two = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * 짧고 정확한 시각 `12-02 20:41:07`(이 브라우저의 시간대, 24시간, 숫자 폭이 같다 — `tabular-nums`와 함께 쓴다). 대시보드와 알림
+ * 서랍의 모든 시각이 이 꼴이다(대시보드 2차 — 사용자: "방금 말고 정확한 데이터"). 상대 시각("방금"·"3분 전")처럼 시간이 흐른다고
+ * 글이 바뀌지 않고, 언어와도 상관없다. 올해가 아니면 해를 앞에 붙인다(`2025-12-02 20:41:07`). 해·시간대까지는 `title`의
+ * `formatTime`이 말한다.
+ */
+export function formatStamp(date: Date, now: Date = new Date()): string {
+  const day = `${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+  const time = `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+  return `${date.getFullYear() === now.getFullYear() ? "" : `${date.getFullYear()}-`}${day} ${time}`;
+}
+
 const RELATIVE = new Map<string, Intl.RelativeTimeFormat>();
 
 /**

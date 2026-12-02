@@ -6,8 +6,14 @@ import {
   POOL_COLOR,
   PORT_COLOR,
   RAIL_COLOR,
+  SLAB_COLOR,
+  type TagTone,
+  tagFill,
+  tagStroke,
+  tagText,
   TILE_COLOR,
   TILE_STROKE,
+  TRAY_COLOR,
   UPLINK_COLOR,
 } from "@/clusterMap/colors";
 import { shade } from "@/components/iso/iso";
@@ -111,6 +117,30 @@ describe.each(Object.entries(THEMES))("%s theme map colors", (_theme, vars) => {
     expect(contrast(rgb(vars, TILE_COLOR.more), rgb(vars, TILE_COLOR.stopped))).toBeGreaterThan(
       1.1,
     );
+  });
+});
+
+// 대시보드 2차(사용자: "밝은 테마에서 리더 표시가 바닥과 같은 색이라 보이지 않는다"): 바닥 위의 알약 꼬리표
+describe.each(Object.entries(THEMES))("%s theme map tags on the floor", (_theme, vars) => {
+  const FLOORS = [SLAB_COLOR, TRAY_COLOR, "var(--card)", "var(--background)"];
+  const TONES: TagTone[] = ["brand", "danger", "warning", "info", "success", "neutral"];
+
+  it("draws the leader tag as a solid brand pill that stands out from every floor", () => {
+    expect(tagFill("brand")).toBe("var(--brand)");
+    for (const floor of FLOORS) {
+      // 알약 자체가 그림 원소로 3:1 이상(예전 중립 회색 알약은 바닥 판과 1.1:1이 안 됐다)
+      expect(contrast(rgb(vars, tagFill("brand")), rgb(vars, floor))).toBeGreaterThanOrEqual(3);
+    }
+    expect(contrast(rgb(vars, tagFill("neutral")), rgb(vars, SLAB_COLOR))).toBeLessThan(1.5);
+  });
+
+  it.each(TONES)("%s tag: text 4.5:1 on its pill, outline 3:1 on every floor", (tone) => {
+    expect(contrast(rgb(vars, tagText(tone)), rgb(vars, tagFill(tone)))).toBeGreaterThanOrEqual(
+      4.5,
+    );
+    for (const floor of FLOORS) {
+      expect(contrast(rgb(vars, tagStroke(tone)), rgb(vars, floor))).toBeGreaterThanOrEqual(3);
+    }
   });
 });
 

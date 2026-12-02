@@ -81,7 +81,7 @@ it("shows N+1 per failed node and expands one into where its VMs go", async () =
     path: "/capacity-planning",
     url: "/capacity-planning?tab=ha",
   });
-  expect(await screen.findByText("N+1 short — 1 VM can't start if node-b fails")).toBeVisible();
+  expect(await screen.findByText("If node-b fails, 1 HA VM can't restart")).toBeVisible();
   expect(screen.getByText("If node-b fails, 1 HA VM has nowhere to start.")).toBeVisible();
   expect(
     screen.getByText(/Memory left in the worst case \(if node-b fails\): 2 GiB/),

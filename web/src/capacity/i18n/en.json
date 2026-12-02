@@ -90,15 +90,17 @@
       "open": "Capacity planning →",
       "pool": "Storage · {{pool}}",
       "haLink": "see HA readiness",
-      "now": "Now"
+      "now": "Now",
+      "vcpusRunning": "Running vCPUs",
+      "running": "Running"
     },
     "ha": {
       "chip": {
-        "ok": "N+1 met",
-        "insufficient_one": "N+1 short — {{count}} VM can't start if {{node}} fails",
-        "insufficient_other": "N+1 short — {{count}} VMs can't start if {{node}} fails",
-        "degradedMemory": "N+1 at risk — {{targets}} memory overflows if {{node}} fails",
-        "degradedRules": "N+1 at risk — placement rules are broken if {{node}} fails"
+        "ok": "Survives 1 node loss",
+        "insufficient_one": "If {{node}} fails, {{count}} HA VM can't restart",
+        "insufficient_other": "If {{node}} fails, {{count}} HA VMs can't restart",
+        "degradedMemory": "If {{node}} fails, {{targets}} runs out of memory",
+        "degradedRules": "If {{node}} fails, placement rules are broken"
       },
       "explain": {
         "ok": "If any one node fails, every HA VM can start on another node without overflowing memory.",

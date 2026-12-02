@@ -4,6 +4,7 @@ import "uplot/dist/uPlot.min.css";
 
 import { useChartColors, withAlpha, type ChartColors } from "@/charts/chartColors";
 import { formatValue, type Unit } from "@/charts/format";
+import type { Range } from "@/charts/metrics";
 import { formatTime } from "@/lib/format";
 
 /** 차트의 선 하나. `max`·`min`이 있으면 그 사이를 옅은 띠로 그린다. `null`은 끊어 그린다. */
@@ -18,6 +19,8 @@ export interface ChartLine {
   tone?: "warning" | "danger";
   /** 점선(캔버스 `setLineDash`, 예: `[6, 4]`) */
   dash?: number[];
+  /** 선 아래를 옅게 채운다(홈 자원 카드 — 선 하나짜리 차트) */
+  fill?: boolean;
 }
 
 export interface TimeChartProps {
@@ -26,15 +29,30 @@ export interface TimeChartProps {
   lines: ChartLine[];
   unit: Unit;
   height: number;
+  /**
+   * 카드 안의 작은 차트(대시보드 2차): 축 글 11px, 좁은 세로축, 가로축 눈금은 `range`에 맞춘 짧은 숫자 꼴(1시간·1일은 시각
+   * `20:15`, 1주·1개월은 날짜 `12-02`, 1년은 `2026-03`).
+   */
+  compact?: Range;
+  /**
+   * 가로축 창 `[시작, 끝]`(유닉스 ms). 주면 자료의 처음·끝이 아니라 이 창을 그린다 — 1시간 실시간 차트가 새 점마다 창을 5초씩
+   * 밀어(끝 점이 늘 오른쪽 끝) 선이 왼쪽으로 흐른다. 자료만 바뀌므로 캔버스만 다시 그린다(자리·크기는 그대로).
+   */
+  window?: [number, number];
+  /** 세로축 꼭대기를 이 값 이상으로(메모리 차트의 전체 메모리 — 사용 선이 "얼마 중 얼마"로 읽히게) */
+  top?: number;
 }
 
 /**
  * y축 범위. 백분율(CPU 사용률)은 0~100% 고정 — 최댓값에 맞추면 0.5%의 흔들림이 차트 가득 큰 부하처럼 보였다(2026-11-30 사용자).
  * 100%를 넘는 값(여러 vCPU를 쓰는 VM 따위)이 있으면 그만큼 넓힌다. 그 밖의 단위는 최댓값 + 10%.
  */
-export function yRange(unit: Unit, max: number): [number, number] {
+export function yRange(unit: Unit, max: number, top?: number): [number, number] {
   if (unit === "percent") {
     return [0, max > 100 ? max * 1.1 : 100];
+  }
+  if (top !== undefined && top > 0 && max <= top) {
+    return [0, top];
   }
   // 값이 없거나 아주 작아도 눈금 셋이 서로 다른 글로 들어갈 만큼은 연다(`Y_STEP_FLOOR` × 4)
   return [0, Math.max(max * 1.1, Y_STEP_FLOOR[unit] * 4)];
@@ -47,13 +65,19 @@ export const Y_AXIS_PAD = 20;
  * 폭을 함께 쓴다 — 이보다 긴 글("976.6 KiB/s")이 있는 차트만 더 넓다.
  */
 export const Y_AXIS_MIN = 76;
+/** 카드 안 작은 차트의 축 최소 폭("100 %"가 드는 폭 — 긴 글이면 넓어진다) */
+export const Y_AXIS_MIN_COMPACT = 44;
 
 /**
  * 세로축 폭: 가장 긴 눈금 글이 축 안에 다 들어가게(`measure`는 그 글의 px 폭). 글이 없으면 최소 폭이다.
  */
-export function yAxisSize(labels: readonly string[], measure: (text: string) => number): number {
+export function yAxisSize(
+  labels: readonly string[],
+  measure: (text: string) => number,
+  min = Y_AXIS_MIN,
+): number {
   const widest = Math.max(0, ...labels.map(measure));
-  return Math.max(Y_AXIS_MIN, Math.ceil(widest) + Y_AXIS_PAD);
+  return Math.max(min, Math.ceil(widest) + Y_AXIS_PAD);
 }
 
 /** 축 폭은 줄지 않는다: 지금까지의 폭과 새로 잰 폭 가운데 큰 것 */
@@ -83,14 +107,15 @@ export const Y_STEP_FLOOR: Record<Unit, number> = {
  * - 0~100 % 차트는 25 % 간격
  * 간격은 단위의 바닥(`Y_STEP_FLOOR`) 아래로 내려가지 않는다.
  */
-export function ySplits(unit: Unit, top: number): number[] {
+export function ySplits(unit: Unit, top: number, compact = false): number[] {
   if (!(top > 0) || !Number.isFinite(top)) {
     return [0];
   }
   const floor = Y_STEP_FLOOR[unit];
   let step: number;
   if (unit === "percent" && top === 100) {
-    step = 25;
+    // 작은 차트는 0·50·100 %(눈금 글 다섯이 100px 높이에 빽빽하다)
+    step = compact ? 50 : 25;
   } else if (BINARY_UNITS.includes(unit)) {
     // top의 단위(1024ⁿ)로 본 값 t(1 ≤ t < 1024): t ÷ 간격이 3 이상인 가장 큰 2ᵏ, 다만 0.5 단위 아래로는 가지 않는다
     const scale = 1024 ** Math.max(0, Math.floor(Math.log(top) / Math.log(1024)));
@@ -103,9 +128,19 @@ export function ySplits(unit: Unit, top: number): number[] {
     step = base * Math.max(...steps.filter((m) => top / (base * m) >= 3), 1);
   }
   step = Math.max(step, floor);
+  // 작은 차트는 눈금 넷까지(0 포함) — 간격을 두 배씩 넓힌다
+  while (compact && top / step > 4 - 1e-9) {
+    step *= 2;
+  }
   const count = Math.floor(top / step + 1e-9);
   // 0.1 × 3 = 0.30000000000000004 같은 꼬리를 뗀다
   return Array.from({ length: count + 1 }, (_, i) => +(i * step).toPrecision(12));
+}
+
+/** 그리는 동안 바뀌는 값(창·꼭대기)을 차트를 다시 만들지 않고 읽게 하는 상자 */
+interface Live {
+  window?: [number, number];
+  top?: number;
 }
 
 function options(
@@ -114,6 +149,8 @@ function options(
   width: number,
   height: number,
   colors: ChartColors,
+  compact: Range | undefined,
+  live: { current: Live },
 ): uPlot.Options {
   let widest = 0;
   const series: uPlot.Series[] = [{}];
@@ -128,6 +165,7 @@ function options(
       width: 1.5,
       points: { show: false },
       ...(line.dash && { dash: line.dash }),
+      ...(line.fill && { fill: withAlpha(color, 0.14) }),
     });
     if (line.max && line.min) {
       const edge = { stroke: withAlpha(color, 0.25), width: 1, points: { show: false } };
@@ -139,7 +177,9 @@ function options(
     stroke: colors.text,
     grid: { stroke: colors.grid, width: 1 },
     ticks: { stroke: colors.grid, width: 1 },
+    ...(compact && { font: `11px ${getComputedStyle(document.body).fontFamily || "sans-serif"}` }),
   };
+  const language = document.documentElement.lang || "en";
   return {
     width,
     height,
@@ -147,10 +187,22 @@ function options(
     bands,
     legend: { show: false },
     plugins: [tooltipPlugin(mains, unit)],
-    scales: { y: { range: (_u, _min, max) => yRange(unit, max) } },
+    ...(compact && { padding: [8, 8, 0, 0] as uPlot.Padding }),
+    scales: {
+      x: {
+        range: (_u, min, max) => {
+          const w = live.current.window;
+          return w ? [w[0] / 1000, w[1] / 1000] : [min, max];
+        },
+      },
+      y: { range: (_u, _min, max) => yRange(unit, max, live.current.top) },
+    },
     axes: [
-      // 눈금 사이 80px — 기본 50px이면 "오후 12:40"처럼 긴 시각 글이 넓은 차트에서 서로 겹친다.
-      { ...axis, space: 80, values: timeAxisValues(document.documentElement.lang || "en") },
+      compact
+        ? // 작은 차트: 짧은 숫자 꼴("20:15"·"12-02")이라 눈금 사이 56px이면 겹치지 않는다
+          { ...axis, space: 56, size: 26, values: compactTimeAxis(compact) }
+        : // 눈금 사이 80px — 기본 50px이면 "오후 12:40"처럼 긴 시각 글이 넓은 차트에서 서로 겹친다.
+          { ...axis, space: 80, values: timeAxisValues(language) },
       {
         ...axis,
         // 축 폭은 눈금 글에 맞춘다(72px 고정이던 때 "976.6 KiB/s"가 "76.6"으로 잘렸다 — 계획 85 진단 C10)
@@ -167,11 +219,15 @@ function options(
           // 이 차트가 사는 동안 축은 넓어지기만 한다(값이 오르내릴 때 그림이 좌우로 떨리지 않게)
           widest = growOnly(
             widest,
-            yAxisSize(values ?? [], (text) => u.ctx.measureText(text).width / uPlot.pxRatio),
+            yAxisSize(
+              values ?? [],
+              (text) => u.ctx.measureText(text).width / uPlot.pxRatio,
+              compact ? Y_AXIS_MIN_COMPACT : Y_AXIS_MIN,
+            ),
           );
           return widest;
         },
-        splits: (_u, _axisIdx, _min, max) => ySplits(unit, max),
+        splits: (_u, _axisIdx, _min, max) => ySplits(unit, max, !!compact),
         values: (_u, splits) => splits.map((v) => formatValue(v, unit)),
       },
     ],
@@ -195,6 +251,33 @@ export function timeAxisValues(language: string) {
         return today;
       }
       const text = prev === today ? time.format(date) : `${time.format(date)}\n${today}`;
+      prev = today;
+      return text;
+    });
+  };
+}
+
+/**
+ * 작은 차트의 x축 눈금 글(대시보드 2차 — "가로축 정보가 필요하다"): 범위에 맞는 짧고 정확한 숫자 꼴, 이 브라우저의 시간대.
+ * 1시간·1일은 시각(`20:15` — 24시간), 1주·1개월은 날짜(`12-02`), 1년은 해와 달(`2026-03`). 시각 눈금에서 날이 바뀌면 그 눈금은
+ * 날짜(`12-03`)다 — 어느 날인지 알게. `splits`는 초다.
+ */
+export function compactTimeAxis(range: Range) {
+  const two = (n: number) => String(n).padStart(2, "0");
+  const day = (d: Date) => `${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  return (_u: unknown, splits: number[]): string[] => {
+    let prev: string | null = null;
+    return splits.map((split) => {
+      const d = new Date(split * 1000);
+      if (range === "year") {
+        return `${d.getFullYear()}-${two(d.getMonth() + 1)}`;
+      }
+      if (range === "week" || range === "month") {
+        return day(d);
+      }
+      const today = day(d);
+      const text =
+        prev !== null && prev !== today ? today : `${two(d.getHours())}:${two(d.getMinutes())}`;
       prev = today;
       return text;
     });
@@ -283,27 +366,44 @@ function toData(times: number[], lines: ChartLine[]): uPlot.AlignedData {
  * uPlot 시간 차트. 폭은 컨테이너를 따르고(`ResizeObserver`), 색은 테마 토큰에서 읽는다. 무거우므로
  * `lazyTimeChart`로 차트를 그릴 때만 내려받는다. 시험에서는 가짜로 바꾼다(`test/setup.ts`).
  */
-export default function TimeChart({ times, lines, unit, height }: TimeChartProps) {
+export default function TimeChart({
+  times,
+  lines,
+  unit,
+  height,
+  compact,
+  window: span,
+  top,
+}: TimeChartProps) {
   const box = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
   const colors = useChartColors();
   const data = useMemo(() => toData(times, lines), [times, lines]);
   // 선의 구성이 바뀔 때만 차트를 새로 만든다. 값만 바뀌면 `setData`다.
   const shape = lines
-    .map((l) => `${l.label}:${l.color}:${l.tone}:${l.dash}:${l.max && l.min ? 1 : 0}`)
+    .map((l) => `${l.label}:${l.color}:${l.tone}:${l.dash}:${l.fill}:${l.max && l.min ? 1 : 0}`)
     .join("|");
   const latest = useRef({ data, lines });
+  const live = useRef<Live>({ window: span, top });
+  const from = span?.[0];
+  const to = span?.[1];
 
-  // 새 값은 그리던 차트에 넣는다. 아래에서 차트를 새로 만들 때도 이 값을 쓴다(이 효과가 먼저 돈다).
+  // 새 값은 그리던 차트에 넣는다. 아래에서 차트를 새로 만들 때도 이 값을 쓴다(이 효과가 먼저 돈다). 창·꼭대기는 눈금 셈이
+  // 읽는 상자에 먼저 넣는다 — `setData`가 눈금을 다시 잡으며 읽는다.
   useEffect(() => {
     latest.current = { data, lines };
+    live.current = { window: from === undefined || to === undefined ? undefined : [from, to], top };
     plot.current?.setData(data);
-  }, [data, lines]);
+  }, [data, lines, from, to, top]);
 
   useEffect(() => {
     const el = box.current!;
     const { data: first, lines: current } = latest.current;
-    const u = new uPlot(options(current, unit, el.clientWidth || 300, height, colors), first, el);
+    const u = new uPlot(
+      options(current, unit, el.clientWidth || 300, height, colors, compact, live),
+      first,
+      el,
+    );
     plot.current = u;
     const observer = new ResizeObserver(([entry]) => {
       const width = Math.floor(entry?.contentRect.width ?? 0);
@@ -317,7 +417,7 @@ export default function TimeChart({ times, lines, unit, height }: TimeChartProps
       u.destroy();
       plot.current = null;
     };
-  }, [shape, unit, height, colors]);
+  }, [shape, unit, height, colors, compact]);
 
   return <div ref={box} className="w-full" />;
 }

@@ -13,30 +13,33 @@ import { apiUrl, server } from "@/test/server";
 
 const NODE_B = { ...NODE, id: "n2", name: "node-b" };
 
-it("shows four capacity rows with when they fill up and the N+1 chip", async () => {
+it("shows four capacity rows with when they fill up and the plain-words node failure verdict", async () => {
   server.use(
     http.get(apiUrl("/forecast"), () => HttpResponse.json(forecast())),
     http.get(apiUrl("/ha/readiness"), () => HttpResponse.json(REPORT)),
   );
   const { container } = renderPage(<ForecastWidget />);
   const card = await screen.findByRole("region", { name: "Capacity runway" });
-  // CPU·메모리·가장 먼저 차는 풀(local)·vCPU 할당
+  // CPU·메모리·가장 먼저 차는 풀(local)·실행 중 vCPU(예측이 재는 것은 켜진 VM — 홈의 "할당"은 있는 모든 VM이다)
   const meters = await within(card).findAllByRole("meter");
   expect(meters.map((m) => m.getAttribute("aria-label"))).toEqual([
     "Now CPU used",
     "Now Memory used",
     "Now Storage · local",
-    "Now vCPUs allocated",
+    "Now Running vCPUs",
   ]);
   expect(card).toHaveTextContent("Not growing — no full date");
   expect(card).toHaveTextContent("Full in about 20 days · Dec 21 (Dec 15 – Jan 9)");
   expect(card).toHaveTextContent("Jan 10 at the earliest) · Low confidence");
   // 오른쪽 기둥의 좁은 카드 — 하루 값 차트는 용량 계획 화면에 있다
   expect(within(card).queryByRole("img")).toBeNull();
-  const chip = within(card).getByRole("link", {
-    name: /^N\+1 short — 1 VM can't start if node-b fails/,
-  });
+  // 쉬운 말(대시보드 2차 — "N+1이 뭔지 모르겠다"): 전문 용어 없이 무슨 일이 생기는지, ⓘ가 무엇을 재는지 말한다
+  const chip = within(card).getByRole("link", { name: /^If node-b fails, 1 HA VM can't restart/ });
   expect(chip).toHaveAttribute("href", "/capacity-planning?tab=ha");
+  expect(card).not.toHaveTextContent("N+1");
+  expect(
+    within(card).getByRole("button", { name: "Help: Node failure cover" }),
+  ).toBeInTheDocument();
   expect(within(card).getByRole("link", { name: "Capacity planning →" })).toHaveAttribute(
     "href",
     "/capacity-planning",
@@ -49,7 +52,7 @@ it("says how many more days of data a new cluster needs", async () => {
   const card = await screen.findByRole("region", { name: "Capacity runway" });
   expect(await within(card).findAllByText("Needs 7 more days of data")).toHaveLength(3);
   // 리더가 아직 계산하지 않았으면 칩이 없다
-  expect(within(card).queryByRole("link", { name: /N\+1/ })).not.toBeInTheDocument();
+  expect(card.querySelector("[data-ha-readiness]")).toBeNull();
 });
 
 it("asks a mixed-version cluster to upgrade instead of forecasting", async () => {

@@ -622,8 +622,7 @@
         "ceph": "Ceph",
         "sdn": "SDN"
       }
-    },
-    "justNow": "방금"
+    }
   },
   "pager": {
     "label": "페이지",
@@ -3936,10 +3935,9 @@
   },
   "center": {
     "title": "작업·알림",
-    "description": "도는 작업과 최근 작업, 활성 경보입니다.",
-    "openCount": "작업·알림 ({{n}}개 진행·경보)",
+    "description": "알림(실패·경보·오래 걸린 작업의 끝), 도는 작업, 최근 작업, 활성 경보입니다.",
     "running": "진행 중 ({{n}})",
-    "recent": "최근",
+    "recent": "최근 작업",
     "alerts": "경보 ({{n}}개 울림)",
     "noRunning": "도는 작업이 없습니다.",
     "noRecent": "끝난 작업이 아직 없습니다.",
@@ -3954,7 +3952,18 @@
     "view": "보기",
     "uploads": "올리기 ({{n}})",
     "pending_one": "새 작업 {{count}}개 보기",
-    "pending_other": "새 작업 {{count}}개 보기"
+    "pending_other": "새 작업 {{count}}개 보기",
+    "unreadCount_one": "읽지 않은 알림 {{count}}개",
+    "unreadCount_other": "읽지 않은 알림 {{count}}개",
+    "runningCount_one": "진행 중 {{count}}",
+    "runningCount_other": "진행 중 {{count}}",
+    "notices": "알림 (읽지 않음 {{n}})",
+    "noNotices": "알림이 없습니다. 실패한 작업·울리는 경보·오래 걸린 작업의 끝이 여기에 쌓입니다.",
+    "markAllRead": "모두 읽음",
+    "markRead": "읽음으로 표시",
+    "markReadNamed": "읽음으로 표시: {{label}}",
+    "unreadMark": "읽지 않음:",
+    "finished": "완료"
   },
   "capacity": {
     "title": "용량",
@@ -6307,16 +6316,16 @@
       "capacity": "용량 여유"
     },
     "widgetHint": {
-      "health": "쿼럼·노드·VM·경보·장애 대비·백업이 괜찮은지 한 줄로",
-      "resources": "CPU·메모리·스토리지·네트워크의 지금 값과 작은 추세",
-      "nodes": "노드마다 할당(고정)과 사용(실시간) — 카드·표·맵",
+      "health": "쿼럼·노드·VM·경보·노드 장애 대비·백업이 괜찮은지 한 줄로",
+      "resources": "CPU·메모리·스토리지·네트워크의 지금 값, 할당, 축이 있는 추세 차트",
+      "nodes": "노드마다 할당(숫자)과 사용(실시간 차트) — 카드·표·맵",
       "vmUsage": "상위 8 VM의 할당과 사용, 정렬 전환",
       "alerts": "울리는 경보, 위험 먼저",
-      "tasks": "최근 작업 4개",
+      "tasks": "최근 작업 4개 — 상태와 정확한 시각",
       "pools": "풀마다 사용·디스크 할당",
       "clusterCharts": "CPU·메모리·디스크·네트워크 큰 차트(평균·최대·최소 표)",
       "favorites": "고정한 VM·노드",
-      "capacity": "CPU·메모리·스토리지가 언제 차는지와 N+1"
+      "capacity": "CPU·메모리·스토리지가 언제 차는지와 노드 장애 대비"
     },
     "widgetNoAccess": "클러스터를 읽을 권한이 있어야 보입니다.",
     "presets": "프리셋",
@@ -6357,8 +6366,6 @@
     "vmCount_other": "VM {{count}}",
     "attention": "주의",
     "usageLive": "사용 · 실시간",
-    "legendAlloc": "할당(고정)",
-    "legendUse": "사용(실시간)",
     "nodesView": "노드 보기",
     "view": {
       "cards": "카드",
@@ -6446,18 +6453,18 @@
       "spare_one": "장애 {{count}}대 더 견딤",
       "spare_other": "장애 {{count}}대 더 견딤",
       "noSpare": "장애 여유 없음",
-      "ha": "장애 대비(HA)",
+      "ha": "노드 장애 대비",
       "haLevel": {
-        "ok": "N+1 충족",
-        "degraded": "N+1 주의",
-        "insufficient": "N+1 부족"
+        "ok": "1대 멈춰도 버팀",
+        "degraded": "1대 멈추면 빠듯함",
+        "insufficient": "1대 멈추면 VM 못 켬"
       },
-      "haSpare": "노드 하나가 죽어도 메모리 {{memory}} 남음",
-      "haStranded_one": "{{node}} 노드가 죽으면 VM {{count}}개 못 켬",
-      "haStranded_other": "{{node}} 노드가 죽으면 VM {{count}}개 못 켬",
-      "haMemory": "{{node}} 노드가 죽으면 메모리 넘침",
-      "haRules": "{{node}} 노드가 죽으면 배치 규칙을 어김",
-      "haUnknown": "판정 없음",
+      "haSpare": "HA VM을 모두 옮겨도 남는 메모리 {{memory}}",
+      "haStranded_one": "{{node}} 노드가 멈추면 HA VM {{count}}개를 켤 곳이 없음",
+      "haStranded_other": "{{node}} 노드가 멈추면 HA VM {{count}}개를 켤 곳이 없음",
+      "haMemory": "{{node}} 노드가 멈추면 받는 노드의 메모리가 넘침",
+      "haRules": "{{node}} 노드가 멈추면 배치 규칙을 어김",
+      "haUnknown": "아직 모름",
       "haPending": "리더가 아직 셈하지 않았습니다",
       "haStale": "마지막 판정이 오래됐습니다",
       "backup": "보호(백업)",
@@ -6484,7 +6491,9 @@
       "suspect_one": "의심 {{count}}",
       "suspect_other": "의심 {{count}}",
       "verifyFailed_one": "검증 실패 {{count}}",
-      "verifyFailed_other": "검증 실패 {{count}}"
+      "verifyFailed_other": "검증 실패 {{count}}",
+      "haHelpLine": "노드 한 대가 갑자기 멈췄을 때, HA로 지키는 VM을 남은 노드가 모두 받아 다시 켤 수 있는지 봅니다.",
+      "haTagTitle": "전문 용어로 N+1(노드 하나의 여유)이라 합니다."
     },
     "res": {
       "open": "{{name}} 차트 크게 보기",
@@ -6492,9 +6501,46 @@
       "avgMax": "평균 {{avg}} · 최대 {{max}}",
       "chartNote": "지난 {{range}}의 클러스터 전체 값입니다. CPU는 코어 수로 가중한 %, 나머지는 노드 합입니다.",
       "chartTitle": "클러스터 {{name}}",
-      "noLive": "{{node}}(실시간 지표 없음)"
+      "noLive": "{{node}}(실시간 지표 없음)",
+      "chartOf": "{{name}} ({{unit}})",
+      "cpuChart": "사용률",
+      "memChart": "사용량",
+      "netChart": "받기 + 보내기"
     },
-    "leaderUnknown": "리더 알 수 없음"
+    "leaderUnknown": "리더 알 수 없음",
+    "rangeOf": "{{name}} 차트 기간",
+    "rangeShort": {
+      "hour": "1시간",
+      "day": "1일",
+      "week": "1주",
+      "month": "1달",
+      "year": "1년"
+    },
+    "everySecs_one": "{{count}}초마다 갱신",
+    "everySecs_other": "{{count}}초마다 갱신",
+    "everyMins_one": "{{count}}분마다 갱신",
+    "everyMins_other": "{{count}}분마다 갱신",
+    "allocHelp": "할당",
+    "allocHelpLine": "할당은 있는 모든 VM에 준 양입니다 — 꺼져 있어도 지우기 전에는 할당된 것입니다.",
+    "running": "실행 중",
+    "vcpuCount_one": "{{count}} vCPU",
+    "vcpuCount_other": "{{count}} vCPU",
+    "capacityTotal": "전체 용량",
+    "storageHelp": "스토리지",
+    "storageHelpLine": "전체 용량 · 할당(만든 디스크 크기의 합) · 사용(풀이 실제로 쓴 양)",
+    "storageAllocHint": "만든 디스크 크기의 합(씬 프로비저닝 — 쓴 만큼만 실제 공간을 씁니다)",
+    "usedOfAlloc": "할당 대비 사용",
+    "usedOfAllocHint": "만든 디스크 크기 가운데 실제로 쓴 몫입니다. 사용에는 디스크 말고 풀에 든 다른 자료(ISO·스냅샷·백업)도 듭니다.",
+    "usedOverAlloc": "할당보다 많음",
+    "usedOfAllocLine": "할당 대비 사용: {{pct}}",
+    "netBoth": "받기 + 보내기",
+    "unitOf": {
+      "percent": "%",
+      "mib": "MiB·GiB",
+      "bytesRate": "바이트/초",
+      "opsRate": "회/초",
+      "vcpu": "vCPU"
+    }
   },
   "hardware": {
     "health": {
