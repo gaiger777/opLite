@@ -1,0 +1,482 @@
+// 상태 띠(클러스터 대시보드): 운영자의 첫 물음 "클러스터가 괜찮은가"에 답하는 한 줄 타일 — 제어부(쿼럼), 노드, 가상 머신, 울리는
+// 경보, 장애 대비(N+1), 보호(백업). 타일마다 상태 아이콘(색 + 모양)·이름·큰 값·짧은 한두 줄이고 타일 전체가 그 화면으로 가는
+// 링크다(안의 칩·작은 링크는 따로 눌린다). 머리의 전체 상태 알약(`HealthPill`)은 타일 가운데 가장 나쁜 것이다. 제어부·노드·장애
+// 대비·보호는 클러스터 읽기가 있어야 보인다(폴더 사용자는 가상 머신·경보만). 노드들이 서로 다른 판을 돌리면 아래에 한 줄 경고
+// (계획 75 그대로). 이미 받는 목록과 `/cluster`·`/ha/readiness`만 쓴다(새 끝점 없음).
+import { useQuery } from "@tanstack/react-query";
+import { cn } from "cn";
+import { CircleCheck, CircleDashed, Cpu, OctagonAlert, TriangleAlert } from "lucide-react";
+import { useId } from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+
+import { useAlerts } from "@/alerts/alerts";
+import { api, call } from "@/api/client";
+import { useList } from "@/api/live";
+import type { components } from "@/api/schema";
+import type { Node, Vm } from "@/api/types";
+import { useHaReadiness } from "@/capacity/api";
+import { strandedCount, worstNode } from "@/capacity/ReadinessChip";
+import { StatusChip } from "@/components/StatusChip";
+import { Card } from "@/components/ui/card";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { hardwareOf, isHardwareBad } from "@/hardware/model";
+import { errorMessage } from "@/i18n/errors";
+import { formatCapacity, uuidTime } from "@/lib/format";
+import { useNow } from "@/lib/useNow";
+import { compareVersions } from "@/lib/version";
+import { isRinging } from "@/tasks/center";
+
+type Member = components["schemas"]["MemberView"];
+
+/** 타일의 상태: 정상·주의·위험, 아직 모르거나 판정이 없으면 `neutral`(전체 상태에 넣지 않는다) */
+export type HealthTone = "success" | "warning" | "danger" | "neutral";
+
+export interface HealthTile {
+  id: "quorum" | "nodes" | "vms" | "alerts" | "ha" | "backup";
+  tone: HealthTone;
+  label: string;
+  /** 큰 값("2 / 2 정상", "N+1 충족") */
+  value: string;
+  /** 값 아래 짧은 줄(읽어 주기 이름·전체 상태의 까닭에도 쓴다) */
+  lines: string[];
+  to: string;
+  /** 줄 대신 그릴 것 — 같은 말을 따로 눌리는 칩·링크로(실패 VM, 하드웨어 이상, 실패 작업) */
+  detail?: React.ReactNode;
+  /** 아직 받지 못했다(값 자리가 "불러오는 중"·오류 글) */
+  pending?: boolean;
+}
+
+/** 노드들이 돌리는 서로 다른 버전(낮은 것부터). 버전을 모르는 노드(옛 노드)는 뺀다. */
+export function nodeVersions(nodes: Node[]): string[] {
+  const versions = new Set(nodes.flatMap((n) => (n.status.version ? [n.status.version] : [])));
+  return [...versions].sort(compareVersions);
+}
+
+/**
+ * 쿼럼 셈: 투표 멤버의 과반이 온라인이어야 클러스터가 쓰기를 받는다(온라인 > 전체 ÷ 2). `spare`는 쿼럼을 지킨 채 더 잃어도 되는
+ * 투표 멤버 수다(2대 중 2대 = 0, 3대 중 3대 = 1).
+ */
+export function quorumOf(members: readonly Pick<Member, "voter" | "online">[]) {
+  const voters = members.filter((m) => m.voter);
+  const online = voters.filter((m) => m.online).length;
+  const need = Math.floor(voters.length / 2) + 1;
+  return { voters: voters.length, online, held: online >= need, spare: Math.max(0, online - need) };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const ICON = {
+  success: CircleCheck,
+  warning: TriangleAlert,
+  danger: OctagonAlert,
+  neutral: CircleDashed,
+} as const;
+
+const ICON_COLOR: Record<HealthTone, string> = {
+  success: "text-success-fg",
+  warning: "text-warning-fg",
+  danger: "text-danger-fg",
+  neutral: "text-muted-foreground",
+};
+
+/** 작은 링크(타일 전체 링크 위에서 따로 눌린다) */
+const SMALL_LINK = "font-medium underline underline-offset-4";
+
+/**
+ * 상태 타일들과 노드 버전. 머리의 전체 상태와 상태 띠가 같은 값을 쓴다(질의는 react-query가 한 번만 보낸다). 아직 받지 못한 값은
+ * `neutral` 타일("불러오는 중"·오류 글)이다 — 0으로 보이지 않게.
+ */
+export function useClusterHealth(clusterRead: boolean): {
+  tiles: HealthTile[];
+  versions: string[];
+  cluster: components["schemas"]["ClusterView"] | undefined;
+  /** 리더 이름: Node 리소스, 클러스터 멤버, 그래도 없으면(합류 중) id 끝 8자. 리더가 없으면 없다. */
+  leader: string | undefined;
+} {
+  const { t } = useTranslation();
+  // 지난 24시간(실패 작업·백업)은 홈을 오래 열어 두어도 맞게 1분마다 기준을 옮긴다
+  const since = useNow(60_000) - DAY_MS;
+  const nodes = useList("node");
+  const vms = useList("vm");
+  const tasks = useList("task");
+  const jobs = useList("backup-job");
+  const backups = useList("backup");
+  const alerts = useAlerts();
+  const cluster = useQuery({
+    queryKey: ["cluster"],
+    queryFn: () => call(api.GET("/cluster")),
+    enabled: clusterRead,
+  });
+  const readiness = useHaReadiness(clusterRead);
+  // 아직 받지 못했으면 "불러오는 중", 실패했으면 그 까닭
+  const waiting = (q: { isError: boolean; error: unknown }) =>
+    q.isError ? errorMessage(t, q.error) : t("common.loading");
+  const tiles: HealthTile[] = [];
+  const leaderId = cluster.data?.leader;
+  const leader = leaderId
+    ? ((nodes.data ?? []).find((n) => n.id === leaderId)?.name ??
+      cluster.data!.members.find((m) => m.id === leaderId)?.name ??
+      leaderId.slice(-8))
+    : undefined;
+
+  if (clusterRead) {
+    const tile = { id: "quorum", label: t("home.health.quorum"), to: "/nodes" } as const;
+    if (!cluster.data) {
+      tiles.push({ ...tile, tone: "neutral", value: waiting(cluster), lines: [], pending: true });
+    } else {
+      const q = quorumOf(cluster.data.members);
+      const lost = !leader || !q.held;
+      tiles.push({
+        ...tile,
+        tone: lost ? "danger" : q.online < q.voters ? "warning" : "success",
+        value: !q.held
+          ? t("home.health.quorumLost")
+          : !leader
+            ? t("dashboard.noLeader")
+            : q.online < q.voters
+              ? t("home.health.quorumHeld")
+              : t("home.health.tone.success"),
+        lines: [
+          [
+            t("home.health.voters", { online: q.online, total: q.voters }),
+            leader && t("home.leaderIs", { name: leader }),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          q.spare > 0 ? t("home.health.spare", { count: q.spare }) : t("home.health.noSpare"),
+        ],
+      });
+    }
+  }
+
+  if (clusterRead) {
+    const tile = { id: "nodes", label: t("dashboard.nodes"), to: "/nodes" } as const;
+    if (!nodes.data) {
+      tiles.push({ ...tile, tone: "neutral", value: waiting(nodes), lines: [], pending: true });
+    } else {
+      const all = nodes.data.filter((n) => !n.spec.witness);
+      const offline = all.filter((n) => !n.status.online).length;
+      const maintenance = all.filter((n) => n.status.online && n.spec.maintenance).length;
+      const hwBad = all.filter((n) => isHardwareBad(hardwareOf(n)));
+      const hwCritical = hwBad.some((n) => hardwareOf(n)?.overall === "critical");
+      tiles.push({
+        ...tile,
+        tone:
+          offline > 0 || hwCritical
+            ? "danger"
+            : maintenance > 0 || hwBad.length > 0
+              ? "warning"
+              : "success",
+        value: `${all.length - offline - maintenance} ${t("home.ofHealthy", { total: all.length })}`,
+        lines: [
+          [
+            offline > 0 && t("home.offlineCount", { count: offline }),
+            maintenance > 0 && t("home.maintenanceCount", { count: maintenance }),
+            hwBad.length > 0 && t("hardware.kpi", { count: hwBad.length }),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ].filter(Boolean),
+        detail: (
+          <span className="flex flex-wrap gap-1">
+            {offline > 0 && (
+              <StatusChip tone="danger">{t("home.offlineCount", { count: offline })}</StatusChip>
+            )}
+            {maintenance > 0 && (
+              <StatusChip tone="warning">
+                {t("home.maintenanceCount", { count: maintenance })}
+              </StatusChip>
+            )}
+            {hwBad.length > 0 && (
+              // 하드웨어 이상 노드(주의 이상) — 하나면 그 노드의 하드웨어 탭, 여럿이면 노드 목록
+              <Link
+                to={
+                  hwBad.length === 1
+                    ? `/nodes/${encodeURIComponent(hwBad[0]!.name)}?tab=hardware`
+                    : "/nodes"
+                }
+                title={t("hardware.kpiNodes", { nodes: hwBad.map((n) => n.name).join(", ") })}
+                className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <StatusChip
+                  tone={hwCritical ? "danger" : "warning"}
+                  icon={Cpu}
+                  className="underline-offset-4 hover:underline"
+                >
+                  {t("hardware.kpi", { count: hwBad.length })}
+                </StatusChip>
+              </Link>
+            )}
+          </span>
+        ),
+      });
+    }
+  }
+
+  {
+    const tile = { id: "vms", label: t("dashboard.vms"), to: "/vms" } as const;
+    if (!vms.data) {
+      tiles.push({ ...tile, tone: "neutral", value: waiting(vms), lines: [], pending: true });
+    } else {
+      const count = (phase: Vm["status"]["phase"]) =>
+        vms.data.filter((vm) => vm.status.phase === phase).length;
+      const failed = count("failed");
+      tiles.push({
+        ...tile,
+        tone: failed > 0 ? "warning" : "success",
+        // 옮기는 중인 VM도 실행 중으로 센다
+        value: `${count("running") + count("migrating")} ${t("home.ofRunning", { total: vms.data.length })}`,
+        lines: [
+          `${t("home.stoppedCount", { count: count("stopped") })} · ${t("dashboard.failedCount", { count: failed })}`,
+        ],
+        detail: failed > 0 && (
+          <span>
+            {t("home.stoppedCount", { count: count("stopped") })}
+            {" · "}
+            <Link to="/vms?phase=failed" className={cn(SMALL_LINK, "text-warning-fg")}>
+              {t("dashboard.failedCount", { count: failed })}
+            </Link>
+          </span>
+        ),
+      });
+    }
+  }
+
+  {
+    const tile = { id: "alerts", label: t("dashboard.alerts"), to: "/alerts" } as const;
+    const failedTasks = (tasks.data ?? []).filter(
+      (task) =>
+        task.status.state === "failed" &&
+        // 끝난 시각, 옛 노드가 끝내 없으면 만든 시각(UUIDv7)
+        (task.status.finished_at ?? uuidTime(task.id).getTime()) >= since,
+    ).length;
+    const failedText = failedTasks > 0 ? [t("home.failedTasks", { count: failedTasks })] : [];
+    const failedLink = failedTasks > 0 && (
+      <Link to="/tasks?failed=1" className={cn(SMALL_LINK, "text-warning-fg")}>
+        {failedText[0]}
+      </Link>
+    );
+    if (!alerts.data) {
+      tiles.push({
+        ...tile,
+        tone: failedTasks > 0 ? "warning" : "neutral",
+        value: alerts.isError ? "—" : t("common.loading"),
+        lines: failedText,
+        detail: failedLink,
+        pending: true,
+      });
+    } else {
+      const ringing = alerts.data.alerts.filter(isRinging);
+      const critical = ringing.filter((a) => a.severity === "critical").length;
+      const breakdown = t("home.alertBreakdown", { critical, warning: ringing.length - critical });
+      tiles.push({
+        ...tile,
+        tone:
+          critical > 0 ? "danger" : ringing.length > 0 || failedTasks > 0 ? "warning" : "success",
+        value: String(ringing.length),
+        lines: [breakdown, ...failedText],
+        detail: failedLink && (
+          <span>
+            {breakdown} · {failedLink}
+          </span>
+        ),
+      });
+    }
+  }
+
+  // 장애 대비: 리더가 미리 골라 본 N+1 판정. 섞인 판(409)·읽기 실패면 타일을 두지 않는다(용량 여유 위젯이 까닭을 말한다).
+  if (clusterRead && !readiness.isError) {
+    const tile = {
+      id: "ha",
+      label: t("home.health.ha"),
+      to: "/capacity-planning?tab=ha",
+    } as const;
+    const ready = readiness.data?.readiness;
+    if (!readiness.data) {
+      tiles.push({
+        ...tile,
+        tone: "neutral",
+        value: t("common.loading"),
+        lines: [],
+        pending: true,
+      });
+    } else if (!ready || readiness.data.stale) {
+      tiles.push({
+        ...tile,
+        tone: "neutral",
+        value: t("home.health.haUnknown"),
+        lines: [t(ready ? "home.health.haStale" : "home.health.haPending")],
+      });
+    } else {
+      const worst = worstNode(ready);
+      let line: string;
+      if (ready.level === "ok" || !worst) {
+        line = t("home.health.haSpare", { memory: formatCapacity(Math.max(0, ready.spare_mib)) });
+      } else if (ready.level === "insufficient") {
+        line = t("home.health.haStranded", { node: worst.name, count: strandedCount(worst) });
+      } else {
+        const over = (worst.overcommitted_nodes ?? []).length + (worst.oom_risk_nodes ?? []).length;
+        line = t(over > 0 ? "home.health.haMemory" : "home.health.haRules", { node: worst.name });
+      }
+      tiles.push({
+        ...tile,
+        tone: ready.level === "ok" ? "success" : ready.level === "degraded" ? "warning" : "danger",
+        value: t(`home.health.haLevel.${ready.level}`),
+        lines: [line],
+      });
+    }
+  }
+
+  // 보호: 백업 일정(백업 작업)과 지난 24시간에 만든 백업의 성공·실패. VM이 있는데 켜진 일정이 없으면 주의.
+  if (clusterRead && jobs.data && backups.data) {
+    const enabled = jobs.data.filter((j) => j.spec.enabled).length;
+    const recent = backups.data.filter((b) => (b.status.created_at ?? 0) * 1000 >= since);
+    const ok = recent.filter((b) => b.status.phase === "ready").length;
+    const bad = recent.filter((b) => b.status.phase === "failed").length;
+    const unprotected = enabled === 0 && (vms.data ?? []).length > 0;
+    tiles.push({
+      id: "backup",
+      label: t("home.health.backup"),
+      to: enabled === 0 ? "/backup-jobs" : "/backups",
+      tone: unprotected || bad > 0 ? "warning" : enabled === 0 ? "neutral" : "success",
+      value:
+        enabled === 0
+          ? t("home.health.noSchedule")
+          : t("home.health.schedules", { count: enabled }),
+      lines: [t("home.health.backups24h", { ok, failed: bad })],
+    });
+  }
+
+  return { tiles, versions: nodeVersions(nodes.data ?? []), cluster: cluster.data, leader };
+}
+
+/** 타일의 한 줄 글(전체 상태의 까닭, 링크의 읽어 주기 이름) */
+const tileText = (tile: HealthTile) => [tile.value, ...tile.lines].join(" · ");
+
+function Tile({ tile }: { tile: HealthTile }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const Icon = ICON[tile.tone];
+
+  return (
+    <Card
+      role="group"
+      aria-labelledby={id}
+      data-tile={tile.id}
+      data-tone={tile.tone}
+      className="relative min-w-0 gap-1 px-3.5 py-3 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-muted/40"
+    >
+      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_COLOR[tile.tone])} />
+        <span id={id} className="truncate">
+          {tile.label}
+        </span>
+        {tile.tone !== "neutral" && tile.tone !== "success" && (
+          <span className="sr-only">({t(`home.health.tone.${tile.tone}`)})</span>
+        )}
+      </span>
+      {/* 타일 전체가 링크다(`after`가 카드를 덮는다) — 읽어 주기 이름은 이름 + 값 + 줄 */}
+      <Link
+        to={tile.to}
+        aria-label={`${tile.label}: ${tileText(tile)}`}
+        className={cn(
+          "outline-none after:absolute after:inset-0",
+          // "불러오는 중"·오류 글은 작게(값 자리에 큰 글이 넘치지 않게)
+          tile.pending
+            ? "text-sm text-muted-foreground"
+            : "text-lg leading-tight font-[650] tabular-nums",
+        )}
+      >
+        {tile.value}
+      </Link>
+      {tile.detail ? (
+        <div className="relative z-10 w-fit text-xs text-muted-foreground">{tile.detail}</div>
+      ) : (
+        tile.lines.map((line) => (
+          <span key={line} className="text-xs text-muted-foreground">
+            {line}
+          </span>
+        ))
+      )}
+    </Card>
+  );
+}
+
+/** 상태 띠: 넓은 화면은 한 줄, 좁으면 세 칸씩 두 줄, 휴대폰은 두 칸 */
+export function HealthStrip({ clusterRead }: { clusterRead: boolean }) {
+  const { t } = useTranslation();
+  const { tiles, versions } = useClusterHealth(clusterRead);
+  return (
+    <section aria-label={t("dashboard.health")} className="flex flex-col gap-3">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:auto-cols-fr xl:grid-flow-col xl:grid-cols-none">
+        {tiles.map((tile) => (
+          <Tile key={tile.id} tile={tile} />
+        ))}
+      </div>
+      {/* 롤링 업그레이드 중이거나 멈춘 업그레이드가 있다. */}
+      {versions.length > 1 && (
+        <p
+          role="alert"
+          className="rounded-md border border-warning/50 bg-warning-soft px-3 py-2 text-sm"
+        >
+          {t("dashboard.mixedVersions", { versions: versions.join(", ") })}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 머리의 전체 상태 알약: 타일 가운데 가장 나쁜 것(정상·주의·위험). 주의·위험이면 누르면 까닭 목록(그 화면으로 가는 링크)이
+ * 열린다. 아직 판정한 타일이 없으면 그리지 않는다.
+ */
+export function HealthPill({ tiles }: { tiles: readonly HealthTile[] }) {
+  const { t } = useTranslation();
+  const judged = tiles.filter((x) => x.tone !== "neutral");
+  if (judged.length === 0) return null;
+  const bad = judged.filter((x) => x.tone !== "success");
+  const tone = bad.some((x) => x.tone === "danger")
+    ? "danger"
+    : bad.length > 0
+      ? "warning"
+      : "success";
+  const label = t(`home.health.tone.${tone}`);
+  if (tone === "success") {
+    return (
+      <StatusChip tone="success" data-health={tone} title={t("home.health.allOk")}>
+        {label}
+      </StatusChip>
+    );
+  }
+  return (
+    <Popover>
+      <PopoverTrigger
+        aria-label={t("home.health.why", { state: label, count: bad.length })}
+        className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <StatusChip tone={tone} data-health={tone} className="cursor-pointer">
+          {label} {bad.length}
+        </StatusChip>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-max max-w-80 gap-1.5 text-xs">
+        <ul aria-label={t("home.health.reasons")} className="flex flex-col gap-1.5">
+          {bad.map((tile) => {
+            const Icon = ICON[tile.tone];
+            return (
+              <li key={tile.id} className="flex items-start gap-1.5">
+                <Icon
+                  aria-hidden
+                  className={cn("mt-px size-3.5 shrink-0", ICON_COLOR[tile.tone])}
+                />
+                <Link to={tile.to} className="underline-offset-4 hover:underline">
+                  <span className="font-medium">{tile.label}</span> — {tileText(tile)}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}

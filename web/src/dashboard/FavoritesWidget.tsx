@@ -24,9 +24,10 @@ function hrefOf(ref: ResourceRef): string {
 
 /**
  * 즐겨찾기(★, 설계 §5.7): 이름, 상태 칩, VM이면 전원 단추. 휴대폰 당직 보기에서는 경보·상태 요약 다음에 온다(§5.9).
- * 지운 리소스는 뺀다.
+ * 지운 리소스는 뺀다. 즐겨찾기가 없으면 카드를 그리지 않는다(빈 카드가 자리만 차지했다) — "화면 구성" 중(`editing`)에는
+ * 위젯 자리가 보이게 안내 글을 둔다.
  */
-export function FavoritesWidget() {
+export function FavoritesWidget({ editing = false }: { editing?: boolean }) {
   const { t } = useTranslation();
   const me = usePrincipal();
   const { pins } = useRefs(me.user);
@@ -34,6 +35,7 @@ export function FavoritesWidget() {
   const nodes = useList("node");
   const pools = useList("storage-pool");
   const shown = alive(pins, { vm: vms.data, node: nodes.data, "storage-pool": pools.data });
+  if (shown.length === 0 && !editing) return null;
   return (
     <WidgetCard title={t("favorites.title")}>
       {shown.length === 0 ? (

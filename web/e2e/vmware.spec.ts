@@ -31,7 +31,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Username").fill(user);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
 }
 
 /** 이전 묶음의 화면 하나(합친 목록·원본 연결은 "Migrate & import" 항목의 화면 안 탭, 계획 80-7) */

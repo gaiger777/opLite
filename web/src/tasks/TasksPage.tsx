@@ -14,7 +14,9 @@ import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pager, usePage } from "@/components/Pager";
 import { Label } from "@/components/ui/label";
+import { agoText } from "@/hardware/model";
 import { formatTime, uuidTime } from "@/lib/format";
+import { useNow } from "@/lib/useNow";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
 import { TaskErrorText } from "@/tasks/TaskErrorText";
@@ -122,6 +124,19 @@ export function useTaskTarget() {
   return useMemo(() => (task: Task) => taskTarget(task, lookup), [lookup]);
 }
 
+/** "3분 전", 1분이 안 됐으면 "방금"(올리면 시각). 화면을 열어 둔 동안 낡지 않게 30초마다 다시 그린다. */
+function Ago({ time }: { time: Date }) {
+  const { t, i18n } = useTranslation();
+  const now = useNow(30_000);
+  return (
+    <time dateTime={time.toISOString()} title={formatTime(time, i18n.language)}>
+      {now - time.getTime() < 60_000
+        ? t("tasks.justNow")
+        : agoText(time.getTime() / 1000, now, i18n.language)}
+    </time>
+  );
+}
+
 /**
  * Task 표. VM 화면의 작업 탭도 쓴다. `labelledBy`는 표의 이름이 될 제목의 id, `empty`는 보일 Task가
  * 없을 때의 문장이다.
@@ -139,8 +154,8 @@ export function TaskTable({
   /** 화면의 주 목록이면 목록 단축키를 받는다. */
   keys?: boolean;
   /**
-   * 좁은 카드(홈 위젯): 표 대신 짧은 목록 — 한 줄에 상태 칩·작업 이름(넘치면 줄임)·시각, 오류는 그 아래 한 줄(계획 80-9 — 오른쪽
-   * 기둥에서 작업마다 여러 줄로 길어지던 것). 노드·요청자·오류 전문은 상세 서랍에.
+   * 좁은 카드(홈 위젯): 표 대신 짧은 목록 — 작업 이름 한 줄(길면 두 줄까지), 그 아래 상태 칩·"3분 전"(올리면 시각 — 긴
+   * 시각과 한 줄이라 이름이 몇 글자로 줄었다), 오류는 그 아래 한 줄(계획 80-9). 노드·요청자·오류 전문은 상세 서랍에.
    */
   compact?: boolean;
 }) {
@@ -238,17 +253,18 @@ export function TaskTable({
           const error = task.status.error;
           return (
             <li key={task.id} className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
+              {/* 이름이 줄 전체를 쓴다(상태 칩·시각과 한 줄이면 좁은 기둥에서 이름이 몇 글자로 줄었다) */}
+              <Link
+                to={taskHref(task.id)}
+                title={label}
+                className="line-clamp-2 text-sm font-medium break-words underline-offset-4 hover:underline"
+              >
+                {label}
+              </Link>
               <div className="flex min-w-0 items-center gap-2">
                 <TaskStateBadge task={task} />
-                <Link
-                  to={taskHref(task.id)}
-                  title={label}
-                  className="min-w-0 flex-1 truncate text-sm font-medium underline-offset-4 hover:underline"
-                >
-                  {label}
-                </Link>
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {timeOf(task)}
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  <Ago time={uuidTime(task.id)} />
                 </span>
               </div>
               {error && (

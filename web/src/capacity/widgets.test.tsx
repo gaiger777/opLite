@@ -31,9 +31,8 @@ it("shows four capacity rows with when they fill up and the N+1 chip", async () 
   expect(card).toHaveTextContent("Not growing — no full date");
   expect(card).toHaveTextContent("Full in about 20 days · Dec 21 (Dec 15 – Jan 9)");
   expect(card).toHaveTextContent("Jan 10 at the earliest) · Low confidence");
-  expect(
-    within(card).getAllByRole("img", { name: /daily values for the last 28 days$/ }),
-  ).toHaveLength(4);
+  // 오른쪽 기둥의 좁은 카드 — 하루 값 차트는 용량 계획 화면에 있다
+  expect(within(card).queryByRole("img")).toBeNull();
   const chip = within(card).getByRole("link", {
     name: /^N\+1 short — 1 VM can't start if node-b fails/,
   });

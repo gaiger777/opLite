@@ -622,7 +622,8 @@
         "ceph": "Ceph",
         "sdn": "SDN"
       }
-    }
+    },
+    "justNow": "방금"
   },
   "pager": {
     "label": "페이지",
@@ -6256,7 +6257,6 @@
     "danger": "위험"
   },
   "home": {
-    "greeting": "안녕하세요, {{name}}",
     "clusterName": "{{name}} 클러스터",
     "leaderIs": "리더 {{name}}",
     "nodeCount_one": "노드 {{count}}",
@@ -6274,7 +6274,8 @@
     "customizeHint": "보일 위젯을 켜고 끄고, 끌거나 화살표로 순서를 바꿉니다. 사용자마다 이 브라우저에 저장됩니다.",
     "nothingShown": "켠 위젯이 없습니다. \"화면 구성\"에서 위젯을 켜세요.",
     "widget": {
-      "summary": "요약 숫자",
+      "health": "상태 띠",
+      "resources": "자원 줄",
       "nodes": "노드별 현황",
       "vmUsage": "VM별 사용량",
       "alerts": "경보",
@@ -6285,13 +6286,14 @@
       "capacity": "용량 여유"
     },
     "widgetHint": {
-      "summary": "노드·VM·CPU·메모리·경보",
+      "health": "쿼럼·노드·VM·경보·장애 대비·백업이 괜찮은지 한 줄로",
+      "resources": "CPU·메모리·스토리지·네트워크의 지금 값과 작은 추세",
       "nodes": "노드마다 할당(고정)과 사용(실시간) — 카드·표·맵",
       "vmUsage": "상위 8 VM의 할당과 사용, 정렬 전환",
       "alerts": "울리는 경보, 위험 먼저",
-      "tasks": "최근 작업 5개",
+      "tasks": "최근 작업 4개",
       "pools": "풀마다 사용·디스크 할당",
-      "clusterCharts": "CPU·메모리·디스크·네트워크 추세",
+      "clusterCharts": "CPU·메모리·디스크·네트워크 큰 차트(평균·최대·최소 표)",
       "favorites": "고정한 VM·노드",
       "capacity": "CPU·메모리·스토리지가 언제 차는지와 N+1"
     },
@@ -6404,7 +6406,52 @@
     "setupMore_other": "남은 설정 {{count}}개 더",
     "setupLater": "나중에",
     "more": "대시보드 메뉴",
-    "setupAgain": "처음 설정 다시 보기"
+    "setupAgain": "처음 설정 다시 보기",
+    "versionIs": "버전 {{version}}",
+    "versionMixed": "버전 섞임",
+    "storage": "스토리지",
+    "health": {
+      "tone": {
+        "success": "정상",
+        "warning": "주의",
+        "danger": "위험"
+      },
+      "allOk": "상태 타일이 모두 정상입니다.",
+      "why": "클러스터 상태 {{state}} — 까닭 {{count}}개 보기",
+      "reasons": "살펴볼 것",
+      "quorum": "제어부(쿼럼)",
+      "quorumHeld": "쿼럼 유지",
+      "quorumLost": "쿼럼 잃음",
+      "voters": "투표 멤버 {{online}}/{{total}} 온라인",
+      "spare_one": "장애 {{count}}대 더 견딤",
+      "spare_other": "장애 {{count}}대 더 견딤",
+      "noSpare": "장애 여유 없음",
+      "ha": "장애 대비(HA)",
+      "haLevel": {
+        "ok": "N+1 충족",
+        "degraded": "N+1 주의",
+        "insufficient": "N+1 부족"
+      },
+      "haSpare": "노드 하나가 죽어도 메모리 {{memory}} 남음",
+      "haStranded_one": "{{node}} 노드가 죽으면 VM {{count}}개 못 켬",
+      "haStranded_other": "{{node}} 노드가 죽으면 VM {{count}}개 못 켬",
+      "haMemory": "{{node}} 노드가 죽으면 메모리 넘침",
+      "haRules": "{{node}} 노드가 죽으면 배치 규칙을 어김",
+      "haUnknown": "판정 없음",
+      "haPending": "리더가 아직 셈하지 않았습니다",
+      "haStale": "마지막 판정이 오래됐습니다",
+      "backup": "보호(백업)",
+      "noSchedule": "일정 없음",
+      "schedules_one": "일정 {{count}}개",
+      "schedules_other": "일정 {{count}}개",
+      "backups24h": "24시간 성공 {{ok}} · 실패 {{failed}}"
+    },
+    "res": {
+      "open": "{{name}} 차트 크게 보기",
+      "openHint": "차트 크게 보기",
+      "avgMax": "평균 {{avg}} · 최대 {{max}}",
+      "chartNote": "지난 {{range}}의 클러스터 전체 값입니다. CPU는 코어 수로 가중한 %, 나머지는 노드 합입니다."
+    }
   },
   "hardware": {
     "health": {

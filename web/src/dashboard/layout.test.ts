@@ -15,24 +15,25 @@ import {
 
 it("turns a preset into an order with the chosen widgets first and the rest hidden", () => {
   const minimal = presetLayout("minimal");
-  expect(minimal.order.slice(0, 3)).toEqual(["summary", "alerts", "tasks"]);
+  expect(minimal.order.slice(0, 4)).toEqual(["health", "resources", "alerts", "tasks"]);
   expect(minimal.order).toHaveLength(WIDGETS.length);
   expect(minimal.hidden).not.toContain("alerts");
   expect(minimal.hidden).toContain("nodes");
   expect(presetOf(minimal)).toBe("minimal");
   expect(presetOf(DEFAULT_LAYOUT)).toBe("operator");
-  // 운영자 기본: 요약·노드별 현황·VM별 사용량·클러스터 부하 차트·경보·작업(+ 지난 홈의 즐겨찾기, 용량 여유). 맵은 노드별 현황의 보기다.
+  // 운영자 기본(클러스터 대시보드): 상태 띠·자원 줄·노드별 현황·VM별 사용량, 오른쪽 기둥 경보·작업·용량 여유·즐겨찾기.
+  // 큰 클러스터 부하 차트는 자원 줄이 대신한다(꺼짐). 맵은 노드별 현황의 보기다.
   expect(DEFAULT_LAYOUT.order.filter((w) => !DEFAULT_LAYOUT.hidden.includes(w))).toEqual([
-    "summary",
+    "health",
+    "resources",
     "nodes",
     "vmUsage",
-    "clusterCharts",
     "alerts",
     "tasks",
-    "favorites",
-    // 용량 여유(계획 81)는 끝 — 왼쪽 열 맨 아래
     "capacity",
+    "favorites",
   ]);
+  expect(DEFAULT_LAYOUT.hidden).toContain("clusterCharts");
 });
 
 it("drops the old map thumbnail widget from a saved layout (version 3)", () => {
@@ -43,8 +44,9 @@ it("drops the old map thumbnail widget from a saved layout (version 3)", () => {
   };
   const migrated = parseLayout(JSON.stringify(old));
   expect(migrated.order).not.toContain("map");
-  expect(migrated.order.slice(0, 4)).toEqual(["summary", "nodes", "alerts", "tasks"]);
-  expect(LAYOUT_VERSION).toBe(3);
+  // 요약 숫자는 그 자리의 상태 띠 + 자원 줄(판 4)
+  expect(migrated.order.slice(0, 5)).toEqual(["health", "resources", "nodes", "alerts", "tasks"]);
+  expect(LAYOUT_VERSION).toBe(4);
 });
 
 it("reads a saved layout, drops unknown widgets and adds new ones at the end", () => {
@@ -54,40 +56,118 @@ it("reads a saved layout, drops unknown widgets and adds new ones at the end", (
   const saved = parseLayout(
     JSON.stringify({ order: ["alerts", "gone", "summary", "alerts"], hidden: ["summary", "x"] }),
   );
-  expect(saved.order.slice(0, 2)).toEqual(["alerts", "summary"]);
+  expect(saved.order.slice(0, 3)).toEqual(["alerts", "health", "resources"]);
   expect(saved.order).toHaveLength(WIDGETS.length);
   // 저장 뒤에 생긴 위젯은 기본 켜짐 여부를 따른다(노드별 현황은 켜짐, 풀은 꺼짐).
-  expect(saved.hidden).toContain("summary");
+  // 끈 요약 숫자는 둘 다 꺼진 채
+  expect(saved.hidden).toEqual(expect.arrayContaining(["health", "resources"]));
   expect(saved.hidden).not.toContain("nodes");
   expect(saved.hidden).toContain("pools");
 });
 
-it("turns a newly default widget on once for a layout saved before it became default", () => {
-  // 판 표시가 없는 옛 운영자 배치(클러스터 부하 차트가 꺼짐) → 한 번 켜 준다
-  const old = { order: [...WIDGETS], hidden: ["pools", "clusterCharts"] };
+it("turns the old default operator layout into the new default (version 4)", () => {
+  // 판 3의 운영자 기본 그대로(요약·노드·VM·클러스터 부하·경보·작업·즐겨찾기·용량 여유, 풀 꺼짐)
+  const old = {
+    order: [
+      "summary",
+      "nodes",
+      "vmUsage",
+      "clusterCharts",
+      "alerts",
+      "tasks",
+      "favorites",
+      "capacity",
+      "pools",
+    ],
+    hidden: ["pools"],
+    v: 3,
+  };
+  expect(parseLayout(JSON.stringify(old))).toEqual(DEFAULT_LAYOUT);
+  // 판 표시가 없는 옛 운영자 배치(클러스터 부하 차트가 꺼짐, 용량 여유 없음)도 새 기본이 된다
+  const older = {
+    order: [
+      "summary",
+      "nodes",
+      "vmUsage",
+      "alerts",
+      "tasks",
+      "favorites",
+      "pools",
+      "clusterCharts",
+    ],
+    hidden: ["pools", "clusterCharts"],
+  };
+  expect(parseLayout(JSON.stringify(older))).toEqual(DEFAULT_LAYOUT);
+});
+
+it("keeps a customized layout and splits its summary in place (version 4)", () => {
+  // 손댄 배치: 경보를 맨 앞에, 클러스터 부하 켬, 용량 여유 끔 → 순서·켜짐 그대로, 요약 자리에 상태 띠 + 자원 줄
+  const old = {
+    order: [
+      "alerts",
+      "summary",
+      "nodes",
+      "clusterCharts",
+      "vmUsage",
+      "tasks",
+      "favorites",
+      "capacity",
+      "pools",
+    ],
+    hidden: ["capacity", "pools"],
+    v: 3,
+  };
   const migrated = parseLayout(JSON.stringify(old));
-  expect(migrated.hidden).toEqual(["pools"]);
-  expect(presetOf(migrated)).toBe("operator");
-  // 그 뒤 사용자가 끄면 새 판으로 저장되어 그대로 꺼져 있다
-  writeLayout("carol", toggle(migrated, "clusterCharts", false));
+  expect(migrated.order).toEqual([
+    "alerts",
+    "health",
+    "resources",
+    "nodes",
+    "clusterCharts",
+    "vmUsage",
+    "tasks",
+    "favorites",
+    "capacity",
+    "pools",
+  ]);
+  expect(migrated.hidden).toEqual(["capacity", "pools"]);
+  expect(presetOf(migrated)).toBeUndefined();
+  // 끈 요약은 둘 다 끈 채, 옛 "최소" 프리셋은 그대로 "최소"
+  const minimal = parseLayout(
+    JSON.stringify({
+      order: ["summary", "alerts", "tasks", "nodes"],
+      hidden: ["nodes", "vmUsage", "pools", "clusterCharts", "favorites", "capacity"],
+      v: 3,
+    }),
+  );
+  expect(presetOf(minimal)).toBe("minimal");
+  // 새 판으로 저장한 배치는 다시 옮기지 않는다(사용자가 옛 기본과 같게 골라도 그대로)
+  const again = toggle(DEFAULT_LAYOUT, "clusterCharts", true);
+  writeLayout("carol", again);
   expect(JSON.parse(localStorage.getItem(`opl.carol.${LAYOUT_KEY}`)!).v).toBe(LAYOUT_VERSION);
-  expect(readLayout("carol").hidden).toContain("clusterCharts");
+  expect(readLayout("carol")).toEqual(again);
 });
 
 it("keeps a capacity preset saved before the capacity widget as the capacity preset", () => {
   // 계획 81 전에 저장한 용량 프리셋(용량 여유 위젯이 없음) → 끝에 붙어도 그대로 "용량" 프리셋이다(리뷰 1 S6)
   // 판 2(맵 축소판이 있던 때)의 용량 프리셋 → 맵은 버리고 용량 여유가 끝에 붙는다
   const before = ["summary", "nodes", "pools", "clusterCharts", "vmUsage"];
-  const off = WIDGETS.filter((w) => w !== "capacity" && !before.includes(w));
+  const off = ["alerts", "tasks", "favorites"];
   const saved = parseLayout(
     JSON.stringify({ order: [...before, "map", ...off], hidden: off, v: 2 }),
   );
-  expect(saved.order.filter((w) => !saved.hidden.includes(w))).toEqual([...before, "capacity"]);
+  // 요약 숫자는 상태 띠 + 자원 줄(판 4)
+  expect(saved.order.filter((w) => !saved.hidden.includes(w))).toEqual([
+    "health",
+    "resources",
+    ...before.slice(1),
+    "capacity",
+  ]);
   expect(presetOf(saved)).toBe("capacity");
 });
 
-it("migrates an unversioned operator layout: drops the map, turns cluster charts on, adds capacity", () => {
-  // 판 표시 없는 옛 운영자 배치(맵 축소판 켜짐, 클러스터 부하 꺼짐, 용량 여유 없음)
+it("migrates an unversioned operator layout with the map thumbnail to the new default", () => {
+  // 판 표시 없는 옛 운영자 배치(맵 축소판 켜짐, 클러스터 부하 꺼짐, 용량 여유 없음) — 맵을 버리면 옛 기본이라 새 기본이 된다
   const order = [
     "summary",
     "nodes",
@@ -100,10 +180,7 @@ it("migrates an unversioned operator layout: drops the map, turns cluster charts
     "clusterCharts",
   ];
   const migrated = parseLayout(JSON.stringify({ order, hidden: ["pools", "clusterCharts"] }));
-  expect(migrated.order).not.toContain("map");
-  expect(migrated.hidden).toEqual(["pools"]);
-  expect(migrated.order.at(-1)).toBe("capacity");
-  expect(presetOf(migrated)).toBe("operator");
+  expect(migrated).toEqual(DEFAULT_LAYOUT);
 });
 
 it("saves the layout per user in the browser", () => {
@@ -118,27 +195,28 @@ it("toggles and moves widgets", () => {
   expect(off.hidden).toContain("vmUsage");
   expect(toggle(off, "vmUsage", true).hidden).not.toContain("vmUsage");
   const moved = moveTo(DEFAULT_LAYOUT, "alerts", 0);
-  expect(moved.order.slice(0, 2)).toEqual(["alerts", "summary"]);
-  expect(moveTo(DEFAULT_LAYOUT, "summary", 99).order.at(-1)).toBe("summary");
+  expect(moved.order.slice(0, 2)).toEqual(["alerts", "health"]);
+  expect(moveTo(DEFAULT_LAYOUT, "health", 99).order.at(-1)).toBe("health");
   expect(moved.hidden).toEqual(moved.order.filter((w) => DEFAULT_LAYOUT.hidden.includes(w)));
   expect(presetOf(moved)).toBeUndefined();
 });
 
 it("puts full-width widgets alone and pairs the main and side widgets between them", () => {
   expect(
-    rowsOf(["summary", "nodes", "vmUsage", "alerts", "tasks", "clusterCharts", "favorites"]),
+    rowsOf(["health", "resources", "nodes", "vmUsage", "alerts", "tasks", "capacity", "favorites"]),
   ).toEqual([
-    { kind: "full", id: "summary" },
-    // 노드별 현황도 왼쪽 열 — 오른쪽 기둥이 요약 바로 아래에서 시작한다
+    { kind: "full", id: "health" },
+    { kind: "full", id: "resources" },
+    // 노드별 현황도 왼쪽 열 — 오른쪽 기둥(경보·작업·용량 여유·즐겨찾기)이 자원 줄 바로 아래에서 시작한다
     {
       kind: "split",
-      main: ["nodes", "vmUsage", "clusterCharts"],
-      side: ["alerts", "tasks", "favorites"],
+      main: ["nodes", "vmUsage"],
+      side: ["alerts", "tasks", "capacity", "favorites"],
     },
   ]);
-  expect(rowsOf(["alerts", "summary", "tasks"])).toEqual([
+  expect(rowsOf(["alerts", "health", "tasks"])).toEqual([
     { kind: "split", main: [], side: ["alerts"] },
-    { kind: "full", id: "summary" },
+    { kind: "full", id: "health" },
     { kind: "split", main: [], side: ["tasks"] },
   ]);
 });

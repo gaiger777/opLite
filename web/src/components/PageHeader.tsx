@@ -32,6 +32,7 @@ function useIntroClosed(help: string | undefined) {
  */
 export function PageHeader({
   title,
+  badge,
   description,
   actions,
   id,
@@ -39,6 +40,8 @@ export function PageHeader({
   intro,
 }: {
   title: React.ReactNode;
+  /** 제목 옆 상태 칩(제목 글에는 넣지 않는다 — 홈의 클러스터 상태) */
+  badge?: React.ReactNode;
   description?: React.ReactNode;
   actions?: React.ReactNode;
   id?: string;
@@ -55,10 +58,11 @@ export function PageHeader({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <h1 id={id} className="text-[22px] leading-tight font-[650] tracking-[-0.015em]">
             {title}
           </h1>
+          {badge}
           {help && (
             <InfoButton
               topic={`${help}.page`}

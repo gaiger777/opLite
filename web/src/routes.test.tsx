@@ -132,7 +132,7 @@ afterEach(() => localStorage.clear());
 
 it("shows a thin progress bar while a lazy page loads", async () => {
   const router = renderApp("/");
-  await screen.findByRole("heading", { level: 1, name: /^Hello, / });
+  await screen.findByRole("heading", { level: 1, name: /( cluster|^Dashboard)$/ });
   void router.navigate("/audit");
   expect(await screen.findByRole("progressbar", { name: "Loading page" })).toBeInTheDocument();
   auditGate.open();
@@ -288,7 +288,7 @@ it("merges remote clusters into one item with the manage tab for admins", async 
 
 it("goes to an item with g and a key, and focuses the new page", async () => {
   const router = renderApp("/");
-  await screen.findByRole("heading", { level: 1, name: /^Hello, / });
+  await screen.findByRole("heading", { level: 1, name: /( cluster|^Dashboard)$/ });
   fireEvent.keyDown(document.body, { key: "g" });
   fireEvent.keyDown(document.body, { key: "d" });
   await vi.waitFor(() => expect(where(router)).toBe("/storage-pools"));

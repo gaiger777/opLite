@@ -4,7 +4,8 @@ import { readUserPref, writeUserPref } from "@/lib/prefs";
 
 /** 위젯(보이는 순서의 기본). 이름·설명 문구는 `home.widget.<id>`·`home.widgetHint.<id>`. */
 export const WIDGETS = [
-  "summary",
+  "health",
+  "resources",
   "nodes",
   "vmUsage",
   "alerts",
@@ -18,11 +19,12 @@ export type WidgetId = (typeof WIDGETS)[number];
 
 /**
  * 위젯 자리: `full`은 한 줄 전체, 나머지는 넓은 화면에서 두 열(`main` 왼쪽 넓게, `side` 오른쪽 고정 폭 기둥)로 이어 쌓는다.
- * 노드별 현황도 왼쪽이다 — 오른쪽 기둥(경보·작업)이 요약 숫자 바로 아래, 노드별 현황과 같은 높이에서 시작한다(사용자 피드백:
- * 기둥이 VM별 사용량 줄에서 시작해 노드 카드 옆이 비었다). 좁은 화면·휴대폰은 한 열이다.
+ * 노드별 현황도 왼쪽이다 — 오른쪽 기둥(경보·작업)이 상태 띠·자원 줄 바로 아래, 노드별 현황과 같은 높이에서 시작한다(사용자
+ * 피드백: 기둥이 VM별 사용량 줄에서 시작해 노드 카드 옆이 비었다). 좁은 화면·휴대폰은 한 열이다.
  */
 export const PLACE: Record<WidgetId, "full" | "main" | "side"> = {
-  summary: "full",
+  health: "full",
+  resources: "full",
   nodes: "main",
   vmUsage: "main",
   clusterCharts: "main",
@@ -30,27 +32,18 @@ export const PLACE: Record<WidgetId, "full" | "main" | "side"> = {
   tasks: "side",
   pools: "side",
   favorites: "side",
-  // 용량 여유(계획 81): 왼쪽 열 끝 — 오른쪽 기둥(경보·작업)과 노드 카드 자리는 그대로다
-  capacity: "main",
+  // 용량 여유(계획 81): 오른쪽 기둥의 좁은 카드 — 왼쪽 열 전체 폭의 긴 막대였던 것을 줄였다(클러스터 대시보드)
+  capacity: "side",
 };
 
 export const PRESETS = {
-  // 즐겨찾기는 지난 홈에 늘 있었다 — 고정한 것을 잃지 않게 기본으로 켠다(시안은 끔).
-  // 클러스터 부하 차트(1시간~1년 고르기)도 켠다 — 꺼 두니 사용자가 긴 기간을 볼 곳을 잃었다(사용자 피드백).
-  // 용량 여유(계획 81)는 끝에 — 저장한 배치가 있는 사용자에게 붙는 자리(`parseLayout`)와 같아 기본 배치가 흔들리지 않는다
-  operator: [
-    "summary",
-    "nodes",
-    "vmUsage",
-    "clusterCharts",
-    "alerts",
-    "tasks",
-    "favorites",
-    "capacity",
-  ],
-  // 용량 여유는 여기서도 끝 — 이 프리셋을 저장한 사용자에게 붙는 자리와 같아 "사용자 지정"으로 바뀌어 보이지 않는다(리뷰 1 S6)
-  capacity: ["summary", "nodes", "pools", "clusterCharts", "vmUsage", "capacity"],
-  minimal: ["summary", "alerts", "tasks"],
+  // 클러스터 대시보드: 상태 띠 → 자원 줄(CPU·메모리·스토리지·네트워크와 작은 추세) → 왼쪽 노드·VM, 오른쪽 기둥 경보·작업·
+  // 용량 여유·즐겨찾기. 큰 클러스터 부하 차트는 자원 줄이 대신한다(끈 채 둔다 — 화면 구성에서 켠다).
+  operator: ["health", "resources", "nodes", "vmUsage", "alerts", "tasks", "capacity", "favorites"],
+  // 용량 여유는 끝 — 옛 용량 프리셋(요약 → 상태 띠·자원 줄)을 저장한 사용자가 그대로 "용량" 프리셋이다
+  capacity: ["health", "resources", "nodes", "pools", "clusterCharts", "vmUsage", "capacity"],
+  // 옛 "최소"의 요약 숫자(CPU·메모리 포함)를 잃지 않게 자원 줄도 둔다
+  minimal: ["health", "resources", "alerts", "tasks"],
 } as const satisfies Record<string, readonly WidgetId[]>;
 export type PresetName = keyof typeof PRESETS;
 
@@ -59,8 +52,22 @@ export type PresetName = keyof typeof PRESETS;
  * 저장되므로 그 뒤로는 존중한다). 판 1(표시 없음) → 2: 클러스터 부하 차트. 판 3: 오른쪽 맵 축소판(`map`)을 뺐다 —
  * 맵은 노드별 현황의 "맵" 보기와 큰 맵 서랍 하나다(사용자 피드백 — 겹침). 옛 배치의 `map`은 모르는 위젯이라 버린다.
  * 용량 여유(`capacity`, 계획 81)는 판을 올리지 않는다 — 저장 뒤에 생긴 위젯이라 `parseLayout`이 끝에 켜진 채 붙인다.
+ * 판 4(클러스터 대시보드): 요약 숫자(`summary`)가 상태 띠(`health`)와 자원 줄(`resources`)로 나뉘었다 — 옛 배치의 `summary`
+ * 자리에 둘을 넣는다. 옛 운영자 기본 그대로인 배치는 새 기본이 된다(클러스터 부하 차트 끔, 용량 여유는 오른쪽 기둥).
  */
-export const LAYOUT_VERSION = 3;
+export const LAYOUT_VERSION = 4;
+/** 판 3의 운영자 기본에서 켜진 위젯(`summary`는 이미 둘로 바꾼 뒤) */
+const OLD_OPERATOR: readonly WidgetId[] = [
+  "health",
+  "resources",
+  "nodes",
+  "vmUsage",
+  "clusterCharts",
+  "alerts",
+  "tasks",
+  "favorites",
+  "capacity",
+];
 const NEWLY_DEFAULT: Record<number, readonly WidgetId[]> = { 2: ["clusterCharts"] };
 
 export interface HomeLayout {
@@ -89,15 +96,17 @@ export function parseLayout(raw: string | null): HomeLayout {
   try {
     const v = JSON.parse(raw) as Partial<HomeLayout> & { v?: unknown };
     if (!Array.isArray(v.order)) return DEFAULT_LAYOUT;
-    const order = [...new Set(v.order.filter(isWidget))];
-    const hidden = new Set((Array.isArray(v.hidden) ? v.hidden : []).filter(isWidget));
     const saved = typeof v.v === "number" ? v.v : 1;
+    // 판 4 전의 `summary`는 그 자리의 상태 띠 + 자원 줄
+    const split = (list: unknown[]): unknown[] =>
+      saved < 4 ? list.flatMap((w) => (w === "summary" ? ["health", "resources"] : [w])) : list;
+    const order = [...new Set(split(v.order).filter(isWidget))];
+    const hidden = new Set(split(Array.isArray(v.hidden) ? v.hidden : []).filter(isWidget));
     for (let n = saved + 1; n <= LAYOUT_VERSION; n += 1) {
       for (const w of NEWLY_DEFAULT[n] ?? []) {
         hidden.delete(w);
-        // 운영자 프리셋에서 앞에 오는 위젯 바로 뒤로(옛 기본 순서에서는 맨 뒤쪽이었다)
-        const preset: readonly WidgetId[] = PRESETS.operator;
-        const before = preset[preset.indexOf(w) - 1];
+        // 그때의 운영자 기본에서 앞에 오던 위젯 바로 뒤로(옛 기본 순서에서는 맨 뒤쪽이었다)
+        const before = OLD_OPERATOR[OLD_OPERATOR.indexOf(w) - 1];
         if (order.includes(w) && before && order.includes(before)) {
           order.splice(order.indexOf(w), 1);
           order.splice(order.indexOf(before) + 1, 0, w);
@@ -109,6 +118,10 @@ export function parseLayout(raw: string | null): HomeLayout {
         order.push(w);
         if (DEFAULT_LAYOUT.hidden.includes(w)) hidden.add(w);
       }
+    }
+    // 옛 운영자 기본을 그대로 쓰던 사용자는 새 기본으로(손댄 배치는 순서·켜짐을 그대로 둔다)
+    if (saved < 4 && order.filter((w) => !hidden.has(w)).join() === OLD_OPERATOR.join()) {
+      return DEFAULT_LAYOUT;
     }
     return { order, hidden: order.filter((w) => hidden.has(w)) };
   } catch {

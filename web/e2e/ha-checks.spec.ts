@@ -15,7 +15,7 @@ test("builds an HA check from several conditions in observe mode", async ({ page
   await page.getByLabel("Username").fill(user);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
 
   await page.goto("/ha-checks");
   await page.getByRole("link", { name: "Create with several conditions" }).click();

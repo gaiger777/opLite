@@ -622,7 +622,8 @@
         "ceph": "Ceph",
         "sdn": "SDN"
       }
-    }
+    },
+    "justNow": "just now"
   },
   "pager": {
     "label": "Pages",
@@ -6256,7 +6257,6 @@
     "danger": "Critical"
   },
   "home": {
-    "greeting": "Hello, {{name}}",
     "clusterName": "{{name}} cluster",
     "leaderIs": "leader {{name}}",
     "nodeCount_one": "{{count}} node",
@@ -6274,7 +6274,8 @@
     "customizeHint": "Turn widgets on or off and drag them (or use the arrows) to reorder. Saved per user in this browser.",
     "nothingShown": "No widgets are on. Turn some on in \"Customize\".",
     "widget": {
-      "summary": "Summary",
+      "health": "Health strip",
+      "resources": "Resources",
       "nodes": "Nodes overview",
       "vmUsage": "VM usage",
       "alerts": "Alerts",
@@ -6285,13 +6286,14 @@
       "capacity": "Capacity runway"
     },
     "widgetHint": {
-      "summary": "Nodes, VMs, CPU, memory, alerts",
+      "health": "Quorum, nodes, VMs, alerts, failure readiness and backups at a glance",
+      "resources": "CPU, memory, storage and network now, with a small trend",
       "nodes": "Allocated (fixed) and used (live) per node — cards, table, map",
       "vmUsage": "Allocated and used for the top 8 VMs, sortable",
       "alerts": "Alerts firing, critical first",
-      "tasks": "Last 5 tasks",
+      "tasks": "Last 4 tasks",
       "pools": "Used and disk allocated per pool",
-      "clusterCharts": "CPU, memory, disk and network trends",
+      "clusterCharts": "Large CPU, memory, disk and network charts (avg, max, min)",
       "favorites": "Pinned VMs and nodes",
       "capacity": "When CPU, memory and storage fill up, and N+1"
     },
@@ -6404,7 +6406,52 @@
     "setupMore_other": "{{count}} more setup steps",
     "setupLater": "Later",
     "more": "Dashboard menu",
-    "setupAgain": "Show the setup guide again"
+    "setupAgain": "Show the setup guide again",
+    "versionIs": "version {{version}}",
+    "versionMixed": "mixed versions",
+    "storage": "Storage",
+    "health": {
+      "tone": {
+        "success": "Healthy",
+        "warning": "Warning",
+        "danger": "Critical"
+      },
+      "allOk": "Every status tile is healthy.",
+      "why": "Cluster state {{state}} — show {{count}} reasons",
+      "reasons": "Needs attention",
+      "quorum": "Control plane (quorum)",
+      "quorumHeld": "Quorum held",
+      "quorumLost": "Quorum lost",
+      "voters": "{{online}}/{{total}} voters online",
+      "spare_one": "tolerates {{count}} more failure",
+      "spare_other": "tolerates {{count}} more failures",
+      "noSpare": "no failure headroom",
+      "ha": "Failure readiness (HA)",
+      "haLevel": {
+        "ok": "N+1 met",
+        "degraded": "N+1 at risk",
+        "insufficient": "N+1 short"
+      },
+      "haSpare": "{{memory}} memory left if a node fails",
+      "haStranded_one": "{{count}} VM can't start if {{node}} fails",
+      "haStranded_other": "{{count}} VMs can't start if {{node}} fails",
+      "haMemory": "memory overflows if {{node}} fails",
+      "haRules": "placement rules break if {{node}} fails",
+      "haUnknown": "No verdict",
+      "haPending": "The leader has not computed it yet",
+      "haStale": "The last verdict is old",
+      "backup": "Protection (backup)",
+      "noSchedule": "No schedule",
+      "schedules_one": "{{count}} schedule",
+      "schedules_other": "{{count}} schedules",
+      "backups24h": "24 h: {{ok}} ok · {{failed}} failed"
+    },
+    "res": {
+      "open": "Open the {{name}} chart",
+      "openHint": "open the large chart",
+      "avgMax": "avg {{avg}} · max {{max}}",
+      "chartNote": "Cluster-wide values for the last {{range}}. CPU is a core-weighted %, the rest are sums over nodes."
+    }
   },
   "hardware": {
     "health": {

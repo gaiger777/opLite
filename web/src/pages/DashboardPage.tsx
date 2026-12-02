@@ -1,11 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { LayoutDashboard, MoreHorizontal } from "lucide-react";
 import { lazy, Suspense, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 
-import { api, call } from "@/api/client";
 import type { Task } from "@/api/types";
 import { useList } from "@/api/live";
 import { usePrincipal } from "@/auth/AuthProvider";
@@ -22,10 +20,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ActiveAlertsWidget } from "@/dashboard/ActiveAlertsWidget";
 import { CapacityWidget } from "@/dashboard/CapacityWidget";
-import { ClusterChartsWidget } from "@/dashboard/ClusterChartsWidget";
 import { FavoritesWidget } from "@/dashboard/FavoritesWidget";
 import { FirstSteps, useFirstStepsShown } from "@/dashboard/FirstSteps";
-import { Kpis } from "@/dashboard/Kpis";
+import { HealthPill, HealthStrip, useClusterHealth } from "@/dashboard/HealthStrip";
 import {
   type HomeLayout,
   PLACE,
@@ -54,6 +51,11 @@ const NodesOverview = lazy(() => loadWidgets().then((m) => ({ default: m.NodesOv
 const VmUsageWidget = lazy(() => loadWidgets().then((m) => ({ default: m.VmUsageWidget })));
 const CustomizeDrawer = lazy(() => loadWidgets().then((m) => ({ default: m.CustomizeDrawer })));
 const LinkAlertsCard = lazy(() => loadWidgets().then((m) => ({ default: m.LinkAlertsCard })));
+const ResourcesWidget = lazy(() => loadWidgets().then((m) => ({ default: m.ResourcesWidget })));
+// 큰 클러스터 부하 차트는 기본으로 꺼져 있다 — 첫 화면 묶음에 두지 않는다
+const ClusterChartsWidget = lazy(() =>
+  loadWidgets().then((m) => ({ default: m.ClusterChartsWidget })),
+);
 // 용량 문구(`capacityPlan.*`)는 용량 여유 위젯을 실제로 그릴 때만 받는다
 const ForecastWidget = lazy(() =>
   Promise.all([
@@ -70,8 +72,9 @@ const MapDrawer = lazy(() =>
   ]).then(([m]) => ({ default: m.MapDrawer })),
 );
 
-/** 클러스터를 읽어야 보이는 위젯(노드·용량·클러스터 지표). 폴더 사용자는 VM·경보·작업·즐겨찾기만. */
+/** 클러스터를 읽어야 보이는 위젯(노드·용량·클러스터 지표). 폴더 사용자는 상태 띠(VM·경보)·VM·경보·작업·즐겨찾기만. */
 const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set([
+  "resources",
   "nodes",
   "pools",
   "clusterCharts",
@@ -181,10 +184,24 @@ function SetupNudge({ inline = false }: { inline?: boolean }) {
   );
 }
 
-/** 처음 설정 안내는 하나만: 새 클러스터(VM 없음)는 첫 걸음 카드 + 그 아래 남은 설정 한 줄, 아니면 남은 설정 한 줄 */
-function SetupArea() {
+/**
+ * 홈 위 안내 띠: 구독 안내와 처음 설정. 처음 설정 안내는 하나만 — 새 클러스터(VM 없음)는 첫 걸음 카드 + 그 아래 남은 설정 한 줄,
+ * 아니면 남은 설정 한 줄. 넓은 화면(1400px~)에서는 구독 안내와 남은 설정 한 줄을 한 줄에 나란히 둔다(띠 둘이 두 줄을 먹지 않게).
+ * 첫 걸음 카드는 크므로 늘 아래 줄이다. 둘 다 없으면 자리를 차지하지 않는다.
+ */
+function Notices() {
   const first = useFirstStepsShown();
-  return first ? <FirstSteps footer={<SetupNudge inline />} /> : <SetupNudge />;
+  return (
+    <div
+      className={cn(
+        "flex flex-col gap-5 empty:hidden",
+        !first && "min-[1400px]:flex-row min-[1400px]:items-stretch min-[1400px]:*:flex-1",
+      )}
+    >
+      <SubscriptionBanner />
+      {first ? <FirstSteps footer={<SetupNudge inline />} /> : <SetupNudge />}
+    </div>
+  );
 }
 
 /** 홈 기간(사용자별로 기억). 옛 값(6h·24h 등)은 가까운 새 값으로 읽는다. */
@@ -202,10 +219,12 @@ function useHomeRange(user: string): [HomeRange, (r: HomeRange) => void] {
 }
 
 /**
- * 홈(계획 80-5, 설계 §3): 인사·클러스터 한 줄과 기간 고르기·"화면 구성", 그 아래 위젯을 사용자가 고른 순서로 — 요약 숫자 5,
- * 노드별 현황(카드·표·맵), VM별 사용량, 경보, 최근 작업, 인프라 맵 축소판(기본 "운영자" 프리셋), 스토리지 풀 사용·클러스터 부하
- * 차트·즐겨찾기(켜면). 넓은 화면은 한 줄 전체 위젯과 두 열(넓은 왼쪽 + 오른쪽 기둥)이 번갈고, 휴대폰은 한 열이다. 섞인 판
- * 클러스터(`/capacity`가 409)의 노드별 현황은 지난 용량·노드 부하 위젯과 안내 한 줄이다. 배치는 `{user}.home.layout`(브라우저).
+ * 홈 = 클러스터 대시보드(계획 80-5 설계 §3을 운영 화면으로 다시 짬): 머리는 클러스터 이름과 전체 상태 알약(정상·주의·위험)·
+ * 리더·버전·노드·VM 수 한 줄, 기간 고르기·"화면 구성". 그 아래 위젯을 사용자가 고른 순서로 — 상태 띠(쿼럼·노드·VM·경보·장애
+ * 대비·백업), 자원 줄(CPU·메모리·스토리지·네트워크와 작은 추세), 왼쪽 노드별 현황(카드·표·맵)·VM별 사용량, 오른쪽 기둥 경보·
+ * 최근 작업·용량 여유·즐겨찾기(기본 "운영자" 프리셋), 스토리지 풀 사용·큰 클러스터 부하 차트(켜면). 넓은 화면은 한 줄 전체
+ * 위젯과 두 열(넓은 왼쪽 + 오른쪽 기둥)이 번갈고, 휴대폰은 한 열이다. 섞인 판 클러스터(`/capacity`가 409)의 노드별 현황은 지난
+ * 용량·노드 부하 위젯과 안내 한 줄이다. 배치는 `{user}.home.layout`(브라우저).
  */
 export function DashboardPage() {
   // 사용자마다 배치를 읽는다 — 사용자가 바뀌면(클러스터 전환 등) 다시 읽게 새로 그린다(리뷰 C 작음)
@@ -216,7 +235,7 @@ export function DashboardPage() {
 function Dashboard() {
   const { t } = useTranslation();
   const phone = useIsPhone();
-  const { user, name } = usePrincipal();
+  const { user } = usePrincipal();
   // 노드·용량·클러스터 지표는 루트 `cluster.read`가 있어야 한다. 없으면(폴더 사용자) 숨기고 한 줄로 알린다.
   const perms = usePermissions();
   const clusterRead = perms.has("cluster.read");
@@ -225,11 +244,8 @@ function Dashboard() {
   const legacy = isUpgrading(capacity.error);
   const nodes = useList("node");
   const vms = useList("vm");
-  const cluster = useQuery({
-    queryKey: ["cluster"],
-    queryFn: () => call(api.GET("/cluster")),
-    enabled: clusterRead,
-  });
+  const health = useClusterHealth(clusterRead);
+  const cluster = health.cluster;
   const [layout, setLayoutState] = useState<HomeLayout>(() => readLayout(user));
   const setLayout = (next: HomeLayout) => {
     setLayoutState(next);
@@ -258,7 +274,7 @@ function Dashboard() {
       { replace: true },
     );
   const unavailable = clusterRead ? new Set<WidgetId>() : CLUSTER_ONLY;
-  // 휴대폰에는 클러스터 부하 차트를 그리지 않는다(좁은 폭에 맞지 않고 무겁다 — 당직 보기 설계). 운영자 기본에 켜져 있어도.
+  // 휴대폰에는 큰 클러스터 부하 차트를 그리지 않는다(좁은 폭에 맞지 않고 무겁다 — 당직 보기 설계). 자원 줄의 작은 추세는 그린다.
   const visible = layout.order.filter(
     (w) => !layout.hidden.includes(w) && !unavailable.has(w) && !(phone && w === "clusterCharts"),
   );
@@ -266,8 +282,10 @@ function Dashboard() {
 
   const widget = (id: WidgetId): React.ReactNode => {
     switch (id) {
-      case "summary":
-        return <Kpis clusterRead={clusterRead} />;
+      case "health":
+        return <HealthStrip clusterRead={clusterRead} />;
+      case "resources":
+        return <ResourcesWidget range={range} />;
       case "nodes":
         if (clusterRead && capacity.isPending) return loading;
         return legacy ? (
@@ -298,7 +316,7 @@ function Dashboard() {
       case "clusterCharts":
         return <ClusterChartsWidget range={range} />;
       case "favorites":
-        return <FavoritesWidget />;
+        return <FavoritesWidget editing={editing} />;
       case "capacity":
         return <ForecastWidget />;
     }
@@ -308,7 +326,8 @@ function Dashboard() {
       key={id}
       data-widget={id}
       className={cn(
-        "min-w-0",
+        // 그릴 것이 없는 위젯(즐겨찾기 없음)은 자리도 간격도 차지하지 않는다
+        "min-w-0 empty:hidden",
         editing && "rounded-xl outline-2 outline-offset-4 outline-brand/50 outline-dashed",
       )}
     >
@@ -357,22 +376,17 @@ function Dashboard() {
     });
   }
 
-  // 리더 이름: Node 리소스, 클러스터 멤버, 그래도 없으면(합류 중) id 끝 8자
-  let leader: string | undefined;
-  if (cluster.data) {
-    const id = cluster.data.leader;
-    leader = id
-      ? t("home.leaderIs", {
-          name:
-            (nodes.data ?? []).find((n) => n.id === id)?.name ??
-            cluster.data.members.find((m) => m.id === id)?.name ??
-            id.slice(-8),
-        })
-      : t("dashboard.noLeader");
-  }
+  const leader =
+    cluster &&
+    (health.leader ? t("home.leaderIs", { name: health.leader }) : t("dashboard.noLeader"));
+  // 버전: 모두 같으면 그 버전, 섞였으면 "버전 섞임"(자세한 것은 상태 띠 아래 경고 한 줄)
+  const version =
+    health.versions.length > 1
+      ? t("home.versionMixed")
+      : health.versions[0] && t("home.versionIs", { version: health.versions[0] });
   const summary = [
-    cluster.data && t("home.clusterName", { name: cluster.data.name }),
     leader,
+    clusterRead && version,
     clusterRead && nodes.data && t("home.nodeCount", { count: nodes.data.length }),
     vms.data && t("home.vmTotal", { count: vms.data.length }),
   ]
@@ -382,7 +396,9 @@ function Dashboard() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        title={t("home.greeting", { name })}
+        // 폴더 사용자는 `/cluster`를 읽지 못한다 — 이름·전체 상태 없이 "대시보드"
+        title={cluster ? t("home.clusterName", { name: cluster.name }) : t("nav.item.dashboard")}
+        badge={cluster && <HealthPill tiles={health.tiles} />}
         description={summary || undefined}
         actions={
           <>
@@ -414,8 +430,7 @@ function Dashboard() {
           </>
         }
       />
-      <SubscriptionBanner />
-      <SetupArea />
+      <Notices />
       {content}
       {visible.length === 0 && (
         <p className="text-sm text-muted-foreground">{t("home.nothingShown")}</p>

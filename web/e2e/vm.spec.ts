@@ -20,7 +20,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Username").fill(user);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
 }
 
 /** VM 상세 머리의 케밥 메뉴("Actions for {vm}")에서 항목을 고른다. 주 동작(시작·정지·콘솔·옮기기) 밖은 메뉴에 있다. */
@@ -69,7 +69,7 @@ async function scheduledSnapshots(page: Page) {
  */
 async function clusterMap(page: Page, vm: string) {
   await openItem(page, "Dashboard");
-  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
   // 노드별 현황의 "맵" 보기 → "크게 보기"가 넓은 서랍을 연다(오른쪽 기둥의 맵 축소판은 없다 — 사용자 피드백, 겹침)
   await page.getByRole("radio", { name: "Map" }).click();
   await page.getByRole("link", { name: "Open the map" }).click();

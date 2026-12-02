@@ -89,8 +89,6 @@
     "widget": {
       "open": "용량 계획 →",
       "pool": "스토리지 · {{pool}}",
-      "spark": "{{name}} 최근 {{days}}일 하루 값",
-      "sparkEmpty": "기록 모으는 중",
       "haLink": "HA 대비 보기",
       "now": "지금"
     },

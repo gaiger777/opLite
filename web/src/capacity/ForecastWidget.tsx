@@ -11,7 +11,6 @@ import {
 import { amountText, firstFullPool, fullText, statusTone } from "@/capacity/model";
 import { ReadinessChip } from "@/capacity/ReadinessChip";
 import { UsageMeter } from "@/components/UsageMeter";
-import { Sparkline, type Resource } from "@/dashboard/Sparkline";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
 
@@ -22,57 +21,39 @@ const TONE_TEXT = {
   danger: "text-danger-fg",
 } as const;
 
-/** 위젯의 한 줄: 자원 이름·지금 막대·언제 가득·창의 하루 값 스파크라인 */
+/** 위젯의 한 줄: 자원 이름·지금 막대·지금 양·언제 가득(하루 값 차트는 용량 계획 화면에 — 오른쪽 기둥은 좁다) */
 function Row({
   name,
   meterName,
   trend,
-  resource,
   generatedAt,
 }: {
   name: string;
   meterName: string;
   trend: Trend;
-  resource: Resource;
   generatedAt: number;
 }) {
   const { t, i18n } = useTranslation();
   const text = fullText(t, trend, generatedAt, i18n.language);
-  const values = trend.daily.map((d) => d.value ?? null);
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,1fr)_7rem]">
-      <div className="min-w-0">
-        {/* 줄 이름이 자원 이름이고, 그 아래 한 줄이 지금 양(이름표 "사용"·"할당"이 겹쳐 보이지 않게) */}
-        <UsageMeter
-          size="sm"
-          hideLabel
-          label={t("capacityPlan.widget.now")}
-          rows={[
-            {
-              name,
-              value: trend.current ?? 0,
-              total: trend.current == null ? 0 : trend.capacity,
-            },
-          ]}
-          note={`${meterName} ${amountText(trend)}`}
-        />
-      </div>
-      {/* 하루 값이 둘 미만이면 선이 아니라 점 하나라 경고처럼 보인다 — 빈 칸에 "기록 모으는 중" */}
-      {values.filter((v) => v !== null).length < 2 ? (
-        <p className="flex h-6 items-center justify-center rounded-[3px] bg-muted/60 text-[11px] text-muted-foreground">
-          {t("capacityPlan.widget.sparkEmpty")}
-        </p>
-      ) : (
-        <Sparkline
-          values={values}
-          resource={resource}
-          max={trend.capacity}
-          label={t("capacityPlan.widget.spark", { name, days: trend.daily.length })}
-        />
-      )}
+    <li className="flex min-w-0 flex-col gap-1">
+      {/* 줄 이름이 자원 이름이고, 그 아래 한 줄이 지금 양(이름표 "사용"·"할당"이 겹쳐 보이지 않게) */}
+      <UsageMeter
+        size="sm"
+        hideLabel
+        label={t("capacityPlan.widget.now")}
+        rows={[
+          {
+            name,
+            value: trend.current ?? 0,
+            total: trend.current == null ? 0 : trend.capacity,
+          },
+        ]}
+        note={`${meterName} ${amountText(trend)}`}
+      />
       <p
         data-status={trend.status}
-        className={`col-span-2 text-xs ${TONE_TEXT[statusTone(trend, generatedAt)]}`}
+        className={`text-xs ${TONE_TEXT[statusTone(trend, generatedAt)]}`}
       >
         {text}
         {trend.status === "low_confidence" && ` · ${t("capacityPlan.status.low_confidence")}`}
@@ -87,19 +68,17 @@ function Rows({ forecast }: { forecast: ForecastResponse }) {
   const pool = firstFullPool(forecast.pools);
   const at = forecast.generated_at;
   return (
-    <ul className="flex flex-col gap-4">
+    <ul className="flex flex-col gap-3.5">
       <Row
         name={t("capacityPlan.res.cpu")}
         meterName={t("meter.used")}
         trend={c.cpu}
-        resource="cpu"
         generatedAt={at}
       />
       <Row
         name={t("capacityPlan.res.memory")}
         meterName={t("meter.used")}
         trend={c.memory}
-        resource="mem"
         generatedAt={at}
       />
       {pool && (
@@ -107,7 +86,6 @@ function Rows({ forecast }: { forecast: ForecastResponse }) {
           name={t("capacityPlan.widget.pool", { pool: pool.pool })}
           meterName={t("meter.used")}
           trend={pool.used}
-          resource="io"
           generatedAt={at}
         />
       )}
@@ -115,7 +93,6 @@ function Rows({ forecast }: { forecast: ForecastResponse }) {
         name={t("capacityPlan.res.vcpus_alloc")}
         meterName={t("capacityPlan.allocated")}
         trend={c.vcpus_alloc}
-        resource="cpu"
         generatedAt={at}
       />
     </ul>
@@ -124,8 +101,8 @@ function Rows({ forecast }: { forecast: ForecastResponse }) {
 
 /**
  * 홈 위젯 "용량 여유"(계획 81, 설계 §4): 클러스터 CPU·메모리·가장 먼저 차는 풀·vCPU 할당 네 줄 — 줄마다 지금 막대와 언제 가득
- * 차는지(80 % 구간), 창(28일)의 하루 값 스파크라인. 머리에 N+1 판정 칩(누르면 용량 계획의 HA 대비 탭). 섞인 판 클러스터(409)면
- * 업그레이드 안내 한 줄이다.
+ * 차는지(80 % 구간). 홈 오른쪽 기둥의 좁은 카드다(하루 값 차트는 "용량 계획 →"). 머리에 N+1 판정 칩(누르면 용량 계획의 HA
+ * 대비 탭). 섞인 판 클러스터(409)면 업그레이드 안내 한 줄이다.
  */
 export function ForecastWidget() {
   const { t } = useTranslation();
