@@ -82,7 +82,8 @@ export function VmDetailPage() {
     );
   }
   return (
-    <div className="flex flex-col gap-4">
+    // 다른 VM으로 가면(뒤로 가기·팔레트) 탭 안의 상태 — 열린 서랍의 값, 콘솔 미리 보기, 고른 ISO — 를 버리고 새로 그린다
+    <div key={vm.id} className="flex flex-col gap-4">
       <VmHeader vm={vm} onRaw={() => set(RAW_PARAM, "1")} />
       {vm.status.live_restore && <LiveRestoreStrip vm={vm} />}
       <Tabs value={tab} onValueChange={(value) => set("tab", value)}>
@@ -122,7 +123,7 @@ export function VmDetailPage() {
         <TabsContent value="permissions">
           {tab === "permissions" && (
             <Suspense fallback={null}>
-              <PermissionsPanel target={objectTarget("vm", vm)} label={vm.name} />
+              <PermissionsPanel target={objectTarget("vm", vm)} label={vm.name} quiet />
             </Suspense>
           )}
         </TabsContent>

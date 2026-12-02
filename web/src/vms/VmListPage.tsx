@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { Copy, Monitor, Plus } from "lucide-react";
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -25,9 +24,9 @@ import { MoveButton } from "@/folders/MoveButton";
 import { formatBytes, formatMib } from "@/lib/format";
 import { useRefs } from "@/lib/recent";
 import { isTemplate } from "@/templates/templates";
+import { useVmAddresses } from "@/vms/addresses";
 import { type BulkAction, BULK_ACTIONS, BULK_PRIVILEGE, bulkReason, snapshotVms } from "@/vms/bulk";
 import { haEnabled } from "@/vms/ha";
-import { type GuestInfoResponse, guestAddresses, guestKey } from "@/vms/guest";
 import { USAGE_SORT, useListUsage, useUsageRank } from "@/vms/listUsage";
 import { UsageCell } from "@/vms/UsageCell";
 import { VmBulkDialog } from "@/vms/VmBulkDialog";
@@ -109,25 +108,15 @@ export function VmListPage() {
   const rank = useUsageRank(rankSort, live);
   const rankOf = (vm: Vm) => rank.data?.get(vm.id) ?? 0;
 
-  // 게스트 에이전트가 알린 주소는 이미 읽은 것만(VM 상세·팔레트가 읽어 둔 캐시) — 행마다 묻지 않는다. 지금 노드·상태의
-  // 키 하나만 읽는다(꺼지거나 옮겨진 뒤 남은 옛 키의 주소를 보이지 않게). 캐시를 구독하지 않으므로 상세에서 막 읽은 주소는
-  // 목록이 다시 그려질 때(실시간 목록이 바뀔 때) 보인다 — 일부러 그렇다.
-  const queryClient = useQueryClient();
-  const guestIps = (vm: Vm): string[] => {
-    if (vm.status.phase !== "running") {
-      return [];
-    }
-    const info = queryClient.getQueryData<GuestInfoResponse>(guestKey(vm))?.info;
-    return info ? guestAddresses(info) : [];
-  };
-  const addresses = (vm: Vm): string[] => {
-    const statics = (vm.spec.cloud_init?.networks ?? []).flatMap((net) =>
-      [net.ipv4, net.ipv6].flatMap((c) => (c?.mode === "static" ? [c.address] : [])),
-    );
-    return [...new Set([...statics, ...guestIps(vm)].map((a) => a.split("/")[0] ?? a))];
-  };
-
+  // 주소(머리·미리 보기와 같은 셈): cloud-init 고정 주소·SDN 주소·이미 읽은 게스트 주소
+  const addresses = useVmAddresses();
+  // 주소 열은 주소를 아는 VM이 하나라도 있었으면 이 화면을 떠날 때까지 열로 둔다 — 하나뿐인 그 VM이 재부팅하는 동안 열이
+  // 접혔다 펴지며 표가 다시 재어져 움직이지 않게(리뷰 1 I-5). 처음부터 없으면 접어 둔다(줄을 펼치면 보인다).
   const anyAddress = (vms.data ?? []).some((vm) => addresses(vm).length > 0);
+  const [hadAddress, setHadAddress] = useState(false);
+  if (anyAddress && !hadAddress) {
+    setHadAddress(true);
+  }
 
   const nodeName = useMemo(() => {
     const names = new Map(nodes.data?.map((n) => [n.id, n.name]));
@@ -206,7 +195,7 @@ export function VmListPage() {
         );
       },
       // 주소를 아는 VM이 하나도 없으면(게스트 에이전트·고정 주소 없음) 빈 열을 접는다 — 줄을 펼치면 보인다(계획 85-2).
-      priority: anyAddress ? 2 : 4,
+      priority: hadAddress ? 2 : 4,
     },
     {
       id: "cpu",
@@ -244,7 +233,7 @@ export function VmListPage() {
           header: t(`vms.use.${resource}`),
           value: rankOf,
           cell: (vm) => <UsageCell vm={vm} usage={usageOf(vm)} resource={resource} />,
-          // 디스크 I/O·네트워크는 1536px부터 열로(그 아래에서는 줄을 펼치면 보인다 — 1440에서 표 안 가로 스크롤이 없게, 계획 85-2)
+          // 디스크 I/O·네트워크는 1600px부터 열로(진단 §3.1)(그 아래에서는 줄을 펼치면 보인다 — 1440에서 표 안 가로 스크롤이 없게, 계획 85-2)
           priority: resource === "io" || resource === "net" ? 3.5 : 2,
           group: "use",
         }))
@@ -481,8 +470,8 @@ export function VmListPage() {
 }
 
 /**
- * 행의 주 동작(계획 85-2 틀 T1 규칙 3): 돌고 있는 VM은 "콘솔" — 운영자가 가장 자주 여는 것. 멈춘 VM에는 자리만 남긴다(동작 열
- * 폭이 VM을 켜고 끌 때 흔들리지 않게).
+ * 행의 주 동작(계획 85-2 틀 T1 규칙 3): 돌고 있는 VM은 "콘솔" — 운영자가 가장 자주 여는 것. 상세 머리·개요와 같이 새 탭으로
+ * 연다. 멈춘 VM에는 자리만 남긴다(동작 열 폭이 VM을 켜고 끌 때 흔들리지 않게).
  */
 function ConsoleLink({ vm, allowed }: { vm: Vm; allowed: boolean }) {
   const { t } = useTranslation();
@@ -500,6 +489,7 @@ function ConsoleLink({ vm, allowed }: { vm: Vm; allowed: boolean }) {
     >
       <Link
         to={`/vms/${encodeURIComponent(vm.name)}/console`}
+        target="_blank"
         tabIndex={live ? undefined : -1}
         aria-label={t("rowActions.named", { action: t("vms.action.console"), name: vm.name })}
       >

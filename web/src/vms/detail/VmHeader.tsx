@@ -26,6 +26,7 @@ import { formatMib } from "@/lib/format";
 import { describeProgress } from "@/tasks/tasks";
 import { isTemplate } from "@/templates/templates";
 import { useVmActionHost } from "@/vms/actionHost";
+import { useVmAddresses } from "@/vms/addresses";
 import {
   availability,
   isStopped,
@@ -40,15 +41,6 @@ import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
 /** 전원 단추 옆 화살표 메뉴의 동작 */
 const SECONDARY: readonly VmAction[] = ["reboot", "force-stop"];
-
-/** VM의 주소: cloud-init 고정 주소와 SDN NIC의 IPAM 주소(게스트가 알린 주소는 게스트 탭) */
-export function vmAddresses(vm: Vm): string[] {
-  const statics = (vm.spec.cloud_init?.networks ?? []).flatMap((net) =>
-    [net.ipv4, net.ipv6].flatMap((c) => (c?.mode === "static" ? [c.address] : [])),
-  );
-  const ipam = (vm.spec.nics ?? []).flatMap((nic) => nic.ips ?? []);
-  return [...new Set([...statics, ...ipam])];
-}
 
 /**
  * VM 상세의 머리(계획 85-2 틀 T2): 이름·상태 칩, 사실 한 줄(노드 · vCPU · 메모리 · 주소 · 폴더 — 탭마다 되풀이하던 요약 카드 넉 장
@@ -122,7 +114,7 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
     action === "start"
       ? void run(vm, "start")
       : host.open({ vm, which: action, returnFocus: from });
-  const ips = vmAddresses(vm);
+  const ips = useVmAddresses()(vm);
   const vcpus = (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores;
   const exportable = can("vm.export");
   // 설정 기록·YAML 내보내기(계획 73)·원본 보기는 VM을 읽을 수 있으면 늘 있으므로 케밥도 늘 있다.

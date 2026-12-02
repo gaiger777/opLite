@@ -7,7 +7,10 @@ import { toSpec, type VmFormValues } from "@/vms/form";
 import type { FormStep } from "@/vms/form/steps";
 import { deviceMode } from "@/vms/hotplug";
 
-export type Apply = "now" | "restart";
+/**
+ * 변경이 언제 적용되는지: `now` 저장하자마자, `restart` 다음 재시작(전원 껐다 켜기) 때, `boot` 멈춘 VM — 저장되고 다음에 켤 때.
+ */
+export type Apply = "now" | "restart" | "boot";
 
 export interface FormChange {
   /** spec의 필드(`memory_mib`) — 이름은 `vms.change.<field>` */
@@ -58,25 +61,50 @@ function orders(spec: VmSpec) {
   ];
 }
 
-/** 실행 중인 VM에서 이 필드의 변경이 곧바로 적용되는지 */
+/**
+ * 이 필드의 변경이 언제 적용되는지. 실행 중인 VM의 vCPU·메모리는 서버의 판단(`orbivisor-types/src/hotplug.rs`의
+ * `cpu_changes`·`memory_changes`)을 그대로 따른다 — 노드가 핫플러그를 못 하는 것(caps)만은 여기서 모른다(그때는 서버가 보류로
+ * 남긴다).
+ */
 function applies(vm: Vm, field: string, before: VmSpec, after: VmSpec): Apply {
-  if (isStopped(vm) || SETTINGS.includes(field)) {
+  if (SETTINGS.includes(field)) {
     return "now";
   }
+  if (isStopped(vm)) {
+    return "boot";
+  }
   const hw = vm.status.hardware;
+  const layout = hw?.layout;
   const live = deviceMode(vm) === "live";
   switch (field) {
     case "cpu": {
-      // 코어 수만, 켤 때 정한 상한 안에서
-      const { cores: a, ...restA } = before.cpu;
-      const { cores: b, ...restB } = after.cpu;
-      const max = hw?.cpu.max_vcpus ?? 0;
-      return live && a !== b && same(restA, restB) && (after.cpu.sockets ?? 1) * b <= max
+      // 토폴로지·모델·플래그는 켤 때만 정해진다. vCPU 수는 켤 때 수 ≤ 새 수 ≤ 켤 때 정한 상한이고 상한을 함께 바꾸지 않을 때만 곧바로.
+      if (!hw || !layout) return "restart";
+      const restA = { ...before.cpu, cores: undefined, max_vcpus: undefined };
+      const restB = { ...after.cpu, cores: undefined, max_vcpus: undefined };
+      const boot = (hw.cpu.sockets ?? 1) * hw.cpu.cores;
+      const max = hw.cpu.max_vcpus ?? boot;
+      const want = (after.cpu.sockets ?? 1) * after.cpu.cores;
+      const wantedMax = after.cpu.max_vcpus ?? want;
+      const maxChanged = wantedMax !== max && (after.cpu.max_vcpus != null || max > boot);
+      return same(restA, restB) && want >= boot && want <= max && !maxChanged ? "now" : "restart";
+    }
+    case "memory_mib": {
+      // virtio-mem이 있고(상한 > 켤 때 메모리) 켤 때 메모리 ≤ 새 값 ≤ 상한, 2 MiB 단위, 상한을 함께 바꾸지 않을 때만 곧바로.
+      if (!hw || !layout) return "restart";
+      const max = layout.max_memory_mib ?? hw.memory_mib;
+      const want = after.memory_mib;
+      const wantedMax = after.max_memory_mib ?? want;
+      const virtio = max > hw.memory_mib;
+      const maxChanged = wantedMax !== max && (after.max_memory_mib != null || virtio);
+      return virtio &&
+        want >= hw.memory_mib &&
+        want <= max &&
+        (want - hw.memory_mib) % 2 === 0 &&
+        !maxChanged
         ? "now"
         : "restart";
     }
-    case "memory_mib":
-      return live && after.memory_mib <= (hw?.layout?.max_memory_mib ?? 0) ? "now" : "restart";
     case "disks":
     case "nics":
       return live ? "now" : "restart";

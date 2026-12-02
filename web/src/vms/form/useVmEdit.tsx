@@ -41,10 +41,18 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
   const groups = useList("ha-group");
   const [base, setBase] = useState(() => fromVm(vm));
   const [values, setValues] = useState(() => (prepare ? prepare(base) : base));
+  // 폼이 딛고 선 VM: 읽은 revision과 그때의 설정(spec·labels). 상태(status)만 바뀌어도 revision은 오른다(Raft 로그 번호) —
+  // 설정이 그대로면 새 revision을 조용히 받아들이고(If-Match가 낡아 저장이 막히지 않게), 설정이 바뀌었으면 `stale`이다.
+  const [seen, setSeen] = useState(() => ({ revision: vm.revision, config: configOf(vm) }));
+  if (vm.revision !== seen.revision && configOf(vm) === seen.config) {
+    setSeen({ ...seen, revision: vm.revision });
+  }
+  const stale = vm.revision !== seen.revision && configOf(vm) !== seen.config;
+  /** 다시 불러오며 서버 값으로 되돌린 내 변경의 수(같은 값을 그 사이 다른 사람도 바꿨다) */
+  const [dropped, setDropped] = useState(0);
   // NIC마다 SDN 네트워크인지(계획 65 — 주소 칸과 cloud-init 주소). 목록을 읽기 전에는 모른다(빈 목록 → 단순으로 본다).
   const sdnNics = values.nics.map((n) => sdnNetworkNamed(networks.data, n.network));
   const noTc = tcMissing(nodes.data, values.node || (vm.status.node ?? ""));
-  const [revision, setRevision] = useState(vm.revision);
   const [errors, setErrors] = useState<Record<string, string>>({});
   // 멈추지 않은 VM(서버의 `is_stopped`가 아닌)의 노드는 서버가 바꾸지 않는다.
   const locked = !isStopped(vm);
@@ -114,12 +122,17 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
 
   const changes = formChanges(vm, base, values, sdnNics);
 
-  /** 다른 사람이 바꾼 VM을 다시 읽는다. `vm`은 watch로 늘 최신이다(지워지면 이 폼은 사라진다). */
+  /**
+   * 다른 사람이 바꾼 VM을 다시 읽는다(`vm`은 watch로 늘 최신이다 — 지워지면 이 폼은 사라진다). 내가 바꾼 값은 남기되, 같은 값을
+   * 그 사이 서버에서도 바꿨으면 서버 값으로 되돌리고 그 수를 `dropped`로 알린다(조용히 잃지 않는다).
+   */
   function reload() {
     const fresh = fromVm(vm);
+    const merged = rebase(base, values, fresh);
     setBase(fresh);
-    setValues(fresh);
-    setRevision(vm.revision);
+    setValues(merged.values);
+    setDropped(merged.dropped);
+    setSeen({ revision: vm.revision, config: configOf(vm) });
     setErrors({});
   }
 
@@ -136,7 +149,7 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
   }
 
   /** 보낸다(`PUT /vms/{key}`, 읽은 revision으로). 서버가 핫플러그 Task를 만들었으면 그 id */
-  const send = () => updateVm(vm, revision, values, sdnNics);
+  const send = () => updateVm(vm, seen.revision, values, sdnNics);
 
   /** 구획 하나의 칸들(지금 `vms/form/*` 부품 그대로) */
   function section(step: FormStep) {
@@ -254,7 +267,37 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
     }
   }
 
-  return { values, errors, mode, changes, revision, reload, check, send, section };
+  return { values, errors, mode, changes, stale, dropped, reload, check, send, section };
+}
+
+/** 폼이 딛고 선 설정: spec(전원 상태는 빼고 — 켜고 끄는 것은 폼이 보내는 값이 아니다)과 레이블 */
+function configOf(vm: Vm): string {
+  return JSON.stringify([{ ...vm.spec, power: undefined }, vm.labels ?? {}]);
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * 읽은 값 `base`에서 `mine`으로 고치던 폼을 새로 읽은 `fresh` 위로 옮긴다(칸마다): 내가 바꾼 칸은 남기고 나머지는 새 값. 내가 바꾼
+ * 칸을 서버에서도 바꿨으면(다른 값으로) 새 값을 받고 `dropped`로 센다.
+ */
+export function rebase(
+  base: VmFormValues,
+  mine: VmFormValues,
+  fresh: VmFormValues,
+): { values: VmFormValues; dropped: number } {
+  const values: Record<string, unknown> = { ...fresh };
+  let dropped = 0;
+  for (const key of Object.keys(fresh) as (keyof VmFormValues)[]) {
+    const edited = !same(mine[key], base[key]);
+    const moved = !same(fresh[key], base[key]);
+    if (edited && !moved) {
+      values[key] = mine[key];
+    } else if (edited && !same(mine[key], fresh[key])) {
+      dropped += 1;
+    }
+  }
+  return { values: values as unknown as VmFormValues, dropped };
 }
 
 /** 실행 중인 VM을 고칠 때의 안내(어디까지 켠 채로 되는지) */
@@ -280,7 +323,9 @@ export function ChangeList({ changes, className }: { changes: FormChange[]; clas
       {changes.map((c) => (
         <li key={c.field} className="flex items-center justify-between gap-3 py-0.5">
           <span className="min-w-0 truncate">{t(`vms.change.${c.field}`)}</span>
-          <StatusChip tone={c.apply === "now" ? "success" : "warning"}>
+          <StatusChip
+            tone={c.apply === "now" ? "success" : c.apply === "boot" ? "neutral" : "warning"}
+          >
             {t(`vms.apply.${c.apply}`)}
           </StatusChip>
         </li>

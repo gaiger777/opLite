@@ -251,7 +251,7 @@ it("shows CPU, memory, storage and network now with a trend, and opens the large
   expect(opener).toHaveFocus();
 });
 
-it("says how long ago a recent task ran, with the time on hover", async () => {
+it("says exactly when a recent task ran, with the full date on hover", async () => {
   const web = vm("web", "running");
   const id = (ms: number) => v7(ms);
   mockLists({
@@ -273,9 +273,11 @@ it("says how long ago a recent task ran, with the time on hover", async () => {
   const list = await screen.findByRole("list", { name: "Recent tasks" });
   const start = (await within(list).findByRole("link", { name: "Start web" })).closest("li")!;
   const time = start.querySelector("time")!;
-  expect(time).toHaveTextContent("5 min. ago");
+  // 정확한 시각(`12-02 20:41:07`) — "5분 전"·"방금" 같은 상대 낱말을 쓰지 않는다. 긴 날짜는 풍선에.
+  expect(time).toHaveTextContent(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  expect(time.className).toContain("tabular-nums");
   expect(time.title).not.toBe("");
-  expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent("just now");
+  expect(list).not.toHaveTextContent(/ago|just now/);
 });
 
 it("warns when a cluster with every voter online cannot lose one, but not for a single node", async () => {

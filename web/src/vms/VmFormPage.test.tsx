@@ -149,11 +149,11 @@ it("ties errors to their inputs and clears them when rows change", async () => {
   expect(volume).toHaveAttribute("aria-invalid", "true");
   expect(volume).toHaveAccessibleDescription("Choose a volume.");
   await waitFor(() => expect(volume).toHaveFocus());
-  expect(screen.getByRole("tab", { name: "Disks (1 errors)" })).toHaveAttribute(
+  expect(screen.getByRole("tab", { name: "Disks (1 error)" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
-  await user.click(screen.getByRole("tab", { name: "Network (1 errors)" }));
+  await user.click(screen.getByRole("tab", { name: "Network (1 error)" }));
   expect(screen.getByLabelText("MAC address")).toHaveAccessibleDescription(/multicast address/);
 
   await showSection("Disks");
@@ -1272,8 +1272,14 @@ it("warns when a simple-network rate limit can't run on any node (review 2 m2)",
 });
 
 describe("section tabs and the save bar (plan 85-2)", () => {
+  // 켤 때 상한(8 vCPU·16 GiB)을 둔 VM — 그 안의 메모리 변경은 곧바로 적용된다
   const web = vm("web", "running", {
-    spec: { ...vm("web", "running").spec, nics: [] },
+    spec: {
+      ...vm("web", "running").spec,
+      nics: [],
+      cpu: { sockets: 1, cores: 2, model: "host", max_vcpus: 8 },
+      max_memory_mib: 16384,
+    },
     status: { ...vm("web", "running").status, hardware: hardware({ nics: [] }) },
   });
 

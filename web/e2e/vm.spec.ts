@@ -403,18 +403,19 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   // 폼 구획이다. 지워진 VM copy가 남긴 볼륨 copy-root를 붙였다가, 같은 서랍의 "고치기"로 다시 뗀다(뒤 시험은 디스크 하나로).
   await page.getByRole("tab", { name: "Hardware" }).click();
   await page.getByRole("button", { name: "Add a disk" }).click();
-  let sheet = page.getByRole("dialog", { name: "Edit Disks of web" });
+  let sheet = page.getByRole("dialog", { name: "Add a disk — web" });
   await sheet
     .getByRole("group", { name: "Disk 2" })
     .getByRole("combobox", { name: "Volume" })
     .selectOption("copy-root");
-  await expect(sheet.getByText("Applies right away", { exact: true })).toBeVisible();
+  // 멈춘 VM이라 "저장됨 · 다음에 켤 때 적용"이다(켜진 VM이면 "곧바로 적용").
+  await expect(sheet.getByText("Saved · applies at next start", { exact: true })).toBeVisible();
   await sheet.getByRole("button", { name: "Save" }).click();
   await expect(sheet).toBeHidden();
   const disks = page.getByRole("table", { name: "Disks" });
   await expect(disks.getByRole("cell", { name: "copy-root", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Edit Disks" }).click();
-  sheet = page.getByRole("dialog", { name: "Edit Disks of web" });
+  sheet = page.getByRole("dialog", { name: "Edit Disks — web" });
   await sheet.getByRole("button", { name: "Remove disk 2" }).click();
   await sheet.getByRole("button", { name: "Save" }).click();
   await expect(sheet).toBeHidden();

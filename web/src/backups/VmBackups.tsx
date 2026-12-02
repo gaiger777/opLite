@@ -79,6 +79,7 @@ export function VmBackups({ vm }: { vm: Vm }) {
             action={
               can("backup.create") && (
                 <Button
+                  variant="outline"
                   disabled={busy || !pools.isSuccess || !backups.isSuccess}
                   onClick={(e) => {
                     opener.current = e.currentTarget;

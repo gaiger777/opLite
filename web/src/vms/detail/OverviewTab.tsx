@@ -1,17 +1,18 @@
 // VM 상세 "개요" 탭(계획 85-2, 진단 §3.2): "이 VM이 지금 어떤가"를 한 화면에 — 사용 타일 넷(홈 자원 카드와 같은 모양: 지금 값 +
 // 작은 추세), 하드웨어 요약, 설정 표, 접어 둔 고급 값 / 옆 칸: 콘솔, 최근 작업, 보호(백업·일정·스냅샷·HA·복제).
 import { Archive, Monitor } from "lucide-react";
-import { Suspense, useId, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { useList } from "@/api/live";
-import type { Task, Vm } from "@/api/types";
+import type { Vm } from "@/api/types";
 import { usePermissions, useVmCan } from "@/auth/usePermissions";
 import { newestFirst as newestBackups } from "@/backups/backups";
 import { CreateBackupDialog } from "@/backups/VmBackups";
-import { DetailLayout } from "@/components/DetailLayout";
+import { DetailLayout, DetailSlot } from "@/components/DetailLayout";
 import { Section } from "@/components/Section";
+import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -27,8 +28,7 @@ import {
   vmTrend,
 } from "@/dashboard/usage";
 import { errorMessage } from "@/i18n/errors";
-import { formatBytes, formatMib, formatRelative, formatTime, uuidTime } from "@/lib/format";
-import { useNow } from "@/lib/useNow";
+import { formatBytes, formatMib, formatTime, uuidTime } from "@/lib/format";
 import { formatIps } from "@/sdn/ips";
 import { useTaskHref } from "@/tasks/taskLink";
 import { describeTask } from "@/tasks/tasks";
@@ -40,6 +40,7 @@ import { haPolicy } from "@/vms/ha";
 import { needsRestart } from "@/vms/hotplug";
 import { VmConsole } from "@/vms/lazyConsole";
 import { useListUsage } from "@/vms/listUsage";
+import { replicationWarning } from "@/vms/replication";
 
 /** 옆 칸 "최근 작업"의 줄 수 */
 const RECENT_TASKS = 4;
@@ -50,21 +51,37 @@ export function OverviewTab({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const can = useVmCan(vm);
   return (
+    // 한 칸(1280px 아래·휴대폰)일 때의 차례: 알림·사용 타일 → 최근 작업 → 하드웨어 → 설정 → 콘솔 → 보호(진단 §3.2)
     <DetailLayout
       className="pt-2"
+      stack
       asideLabel={t("vms.overview.aside")}
       aside={
         <>
-          {can("vm.console") && <ConsoleCard vm={vm} />}
-          <RecentTasks vm={vm} />
-          <Protection vm={vm} />
+          {can("vm.console") && (
+            <DetailSlot>
+              <ConsoleCard vm={vm} />
+            </DetailSlot>
+          )}
+          <DetailSlot stack={2}>
+            <RecentTasks vm={vm} />
+          </DetailSlot>
+          <DetailSlot>
+            <Protection vm={vm} />
+          </DetailSlot>
         </>
       }
     >
-      <Notices vm={vm} />
-      <UsageTiles vm={vm} />
-      <HardwareSummary vm={vm} />
-      <Settings vm={vm} />
+      <DetailSlot stack={1} className="flex flex-col gap-(--gap)">
+        <Notices vm={vm} />
+        <UsageTiles vm={vm} />
+      </DetailSlot>
+      <DetailSlot stack={3}>
+        <HardwareSummary vm={vm} />
+      </DetailSlot>
+      <DetailSlot stack={3}>
+        <Settings vm={vm} />
+      </DetailSlot>
     </DetailLayout>
   );
 }
@@ -164,8 +181,12 @@ function UsageTiles({ vm }: { vm: Vm }) {
   const usage = query.data?.get(vm.id);
   const ok = running && usage?.usage === "ok";
   const trend = useMemo(() => vmTrend(ok ? usage.samples : []), [ok, usage]);
+  // 꺼진 VM은 "꺼져 있음", 켜지는·꺼지는·옮기는 중이면 그 상태를 말한다(값이 없는 까닭)
+  const phase = vm.status.phase;
   const note = !running
-    ? t("vms.overview.usageOff")
+    ? phase === "stopped" || phase === "failed"
+      ? t("vms.overview.usageOff")
+      : t(`vms.phase.${phase}`)
     : support === "no"
       ? t("home.usage.unsupported")
       : query.isError
@@ -439,25 +460,51 @@ function Settings({ vm }: { vm: Vm }) {
   );
 }
 
+/** 미리 보기를 켜 둔 채 두면 이만큼 뒤에 끊는다(콘솔 세션을 붙잡아 두지 않게) */
+const PREVIEW_IDLE_MS = 3 * 60 * 1000;
+
 /**
- * 콘솔 칸: 누르면 콘솔 화면이 새 탭으로 열린다. "화면 미리 보기"를 누르면 이 칸에서 지금 화면을 본다(보기 전용 — 입력은 콘솔
- * 화면에서). 미리 보기는 눌렀을 때만 잇는다(개요를 열 때마다 콘솔 세션을 만들지 않는다).
+ * 콘솔 칸: "새 탭으로 열기"는 콘솔 화면을, "화면 미리 보기"는 이 칸에서 지금 화면을 보인다(보기 전용 — 입력은 콘솔 화면에서).
+ * 미리 보기는 눌렀을 때만 잇고(개요를 열 때마다 콘솔 세션을 만들지 않는다) "미리 보기 끄기"로 끊는다. VM이 꺼지거나(다시 켜져도
+ * 저절로 잇지 않는다) 브라우저 탭이 가려지거나 3분이 지나면 스스로 끊는다.
  */
 function ConsoleCard({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const [preview, setPreview] = useState(false);
   const live = vm.status.phase === "running" || vm.status.phase === "migrating";
   const href = `/vms/${encodeURIComponent(vm.name)}/console`;
+  // 꺼지면 미리 보기도 끈다 — 다시 켜졌을 때 묻지 않고 잇지 않게
+  if (preview && !live) {
+    setPreview(false);
+  }
+  useEffect(() => {
+    if (!preview) return;
+    const stop = () => setPreview(false);
+    const hidden = () => document.hidden && stop();
+    const timer = setTimeout(stop, PREVIEW_IDLE_MS);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, [preview]);
   return (
     <Section
       title={t("vms.action.console")}
       actions={
         live && (
-          <Button variant="outline" size="sm" asChild>
-            <Link to={href} target="_blank">
-              {t("vms.overview.openConsole")}
-            </Link>
-          </Button>
+          <>
+            {preview && (
+              <Button variant="outline" size="sm" onClick={() => setPreview(false)}>
+                {t("vms.overview.previewStop")}
+              </Button>
+            )}
+            <Button variant="outline" size="sm" asChild>
+              <Link to={href} target="_blank">
+                {t("vms.overview.openConsole")}
+              </Link>
+            </Button>
+          </>
         )
       }
     >
@@ -481,13 +528,12 @@ function ConsoleCard({ vm }: { vm: Vm }) {
   );
 }
 
-/** 이 VM의 최근 작업 몇 줄(상태 · 무엇 · "3분 전") — 줄을 누르면 작업 서랍, 모두는 기록 탭 */
+/** 이 VM의 최근 작업 몇 줄(상태 · 무엇 · 시작한 시각 `12-02 20:41:07`) — 줄을 누르면 작업 서랍, 모두는 기록 탭 */
 function RecentTasks({ vm }: { vm: Vm }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const tasks = useList("task");
   const nodes = useList("node");
   const taskHref = useTaskHref();
-  const now = useNow(30_000);
   const mine = useMemo(
     () =>
       newestFirst((tasks.data ?? []).filter((task) => task.spec.target === vm.id)).slice(
@@ -496,23 +542,6 @@ function RecentTasks({ vm }: { vm: Vm }) {
       ),
     [tasks.data, vm.id],
   );
-  const ago = (task: Task) => {
-    const time = uuidTime(task.id);
-    if (Number.isNaN(time.getTime())) {
-      return null;
-    }
-    return (
-      <time
-        dateTime={time.toISOString()}
-        title={formatTime(time, i18n.language)}
-        className="shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
-      >
-        {now - time.getTime() < 60_000
-          ? t("tasks.justNow")
-          : formatRelative(time, now, i18n.language)}
-      </time>
-    );
-  };
   return (
     <Section
       title={t("vms.overview.recentTasks")}
@@ -541,7 +570,7 @@ function RecentTasks({ vm }: { vm: Vm }) {
               >
                 {describeTask(task, t, vm.name, (id) => nodes.data?.find((n) => n.id === id)?.name)}
               </Link>
-              {ago(task)}
+              <Stamp time={uuidTime(task.id)} className="shrink-0 text-xs text-muted-foreground" />
             </li>
           ))}
         </ul>
@@ -555,15 +584,23 @@ function Protection({ vm }: { vm: Vm }) {
   const { t, i18n } = useTranslation();
   const can = useVmCan(vm);
   const perms = usePermissions();
+  const nodes = useList("node");
+  const volumes = useList("volume");
   const backups = useList("backup");
   const snapshots = useList("snapshot");
   const pools = useList("storage-pool");
   const jobs = useList("backup-job");
-  const now = useNow(30_000);
   const [creating, setCreating] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const mine = newestBackups((backups.data ?? []).filter((b) => b.spec.vm === vm.id));
-  const last = mine.find((b) => b.status.created_at != null)?.status.created_at;
+  // 마지막 백업 = 되돌릴 수 있는(준비된) 것 가운데 가장 새 것 — 만드는 중이거나 실패한 것은 세지 않는다
+  const last = mine.find((b) => b.status.phase === "ready" && b.status.created_at != null)?.status
+    .created_at;
+  // HA인데 노드 로컬 디스크에 복제가 없으면 다른 노드에서 켤 수 없다(복제 카드와 같은 경고). HA가 복제본으로 켠 마지막 복구도 보인다.
+  const warning =
+    volumes.isSuccess && pools.isSuccess ? replicationWarning(vm, volumes.data, pools.data) : null;
+  const recovery = vm.status.last_recovery;
+  const nodeName = (id: string) => nodes.data?.find((n) => n.id === id)?.name ?? id;
   const count = (snapshots.data ?? []).filter((s) => s.spec.vm === vm.id).length;
   const schedules = (jobs.data ?? []).filter((job) => {
     const sel = job.spec.vms;
@@ -607,14 +644,9 @@ function Protection({ vm }: { vm: Vm }) {
             {backups.data ? t("vms.overview.count", { count: mine.length }) : "—"}
           </Link>
           {last != null && (
-            <span
-              className="text-muted-foreground"
-              title={formatTime(new Date(last * 1000), i18n.language)}
-            >
+            <span className="text-muted-foreground">
               {" · "}
-              {t("vms.overview.lastBackup", {
-                ago: formatRelative(new Date(last * 1000), now, i18n.language),
-              })}
+              {t("vms.overview.lastBackup")} <Stamp time={new Date(last * 1000)} />
             </span>
           )}
         </Row>
@@ -648,6 +680,21 @@ function Protection({ vm }: { vm: Vm }) {
           </Row>
         )}
       </dl>
+      {warning && (
+        <p className="mt-2 border-t pt-2 text-[13px] text-warning-fg">
+          {t("vms.replication.noReplica", warning)}
+        </p>
+      )}
+      {recovery && (
+        <p className="mt-2 border-t pt-2 text-[13px] text-muted-foreground">
+          {t("vms.replication.lastRecovery", {
+            time: formatTime(new Date(recovery.at * 1000), i18n.language),
+            from: nodeName(recovery.from),
+            node: nodeName(recovery.node),
+            synced: formatTime(new Date(recovery.synced_at * 1000), i18n.language),
+          })}
+        </p>
+      )}
       {creating && (
         <CreateBackupDialog
           vm={vm}

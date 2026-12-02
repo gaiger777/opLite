@@ -74,9 +74,12 @@ it("shows a VM, its hardware and its tasks", async () => {
   expect(within(panel).getByText("web, ssh")).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("tab", { name: "History" }));
-  expect(
-    await within(screen.getByRole("table", { name: "Tasks" })).findByText("Start web"),
-  ).toBeInTheDocument();
+  const tasks = screen.getByRole("table", { name: "Tasks" });
+  expect(await within(tasks).findByText("Start web")).toBeInTheDocument();
+  // 시작한 시각은 정확한 값으로(올해가 아니면 해도) — 상대 낱말을 쓰지 않는다
+  expect(tasks.querySelector("tbody time")).toHaveTextContent(
+    /^(\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+  );
 });
 
 it("force stops after confirming", async () => {

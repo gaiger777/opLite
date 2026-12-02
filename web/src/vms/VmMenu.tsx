@@ -1,7 +1,7 @@
 import { MoreHorizontal } from "lucide-react";
 import { useRef, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useHref } from "react-router";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
@@ -40,7 +40,7 @@ export function VmMenu({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const can = useVmCan(vm);
-  const navigate = useNavigate();
+  const consoleHref = useHref(`/vms/${encodeURIComponent(vm.name)}/console`);
   const { run } = useVmActions();
   const host = useVmActionHost();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -82,17 +82,17 @@ export function VmMenu({ vm }: { vm: Vm }) {
               <ReasonMenuItem
                 key={action}
                 reason={reasonOf(action)}
-                onSelect={() =>
-                  action === "force-stop" ? setConfirm("force-stop") : void run(vm, action)
-                }
+                // 시작은 바로, 정지·재시작·강제 정지는 확인을 받는다(상세 머리와 같다 — 게스트의 일을 끊는다)
+                onSelect={() => (action === "start" ? void run(vm, action) : setConfirm(action))}
               >
                 {t(`vms.action.${action}`)}
               </ReasonMenuItem>
             ))}
           {can("vm.console") && (
+            // 콘솔은 어디서나 새 탭으로 연다(상세 머리·개요·목록 행 단추와 같다)
             <ReasonMenuItem
               reason={reasonOf("console")}
-              onSelect={() => void navigate(`/vms/${encodeURIComponent(vm.name)}/console`)}
+              onSelect={() => window.open(consoleHref, "_blank", "noopener")}
             >
               {t("vms.action.console")}
             </ReasonMenuItem>

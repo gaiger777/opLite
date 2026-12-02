@@ -63,7 +63,7 @@ export interface Column<T> {
   /** 칸의 클래스(행에 따라 다르면 함수) */
   className?: string | ((row: T) => string | undefined);
   /**
-   * 1(늘), 2(1024px 미만에서 숨김), 3(1280px 미만에서 숨김), 3.5(1536px 미만에서 숨김 — 넓은 화면에서만 자리가 나는 열, 계획
+   * 1(늘), 2(1024px 미만에서 숨김), 3(1280px 미만에서 숨김), 3.5(1600px 미만에서 숨김 — 넓은 화면에서만 자리가 나는 열, 계획
    * 85-2: VM 목록의 디스크 I/O·네트워크), 4(열로는 안 보이고 펼침 행에만). 숨은 열은 행의 펼침 단추(▸)로
    * 행 아래에 보인다(계획 77-6 — 넓은 화면에서도 가로 스크롤 없이). 휴대폰 카드는 1만 보이고 나머지는 "자세히"로 편다.
    */
@@ -97,7 +97,7 @@ const PRIORITY_CLASS: Record<Priority, string> = {
   1: "",
   2: "max-lg:hidden",
   3: "max-xl:hidden",
-  3.5: "max-2xl:hidden",
+  3.5: "max-[1600px]:hidden",
   4: "hidden",
 };
 /** 펼침 행 안에서 그 열이 보일 폭(표에 열로 보이는 폭에서는 감춘다) */
@@ -105,7 +105,7 @@ const DETAIL_CLASS: Record<Priority, string> = {
   1: "hidden",
   2: "lg:hidden",
   3: "xl:hidden",
-  3.5: "2xl:hidden",
+  3.5: "min-[1600px]:hidden",
   4: "",
 };
 const PHONE = "(max-width: 767px)";
@@ -586,7 +586,8 @@ export function DataTable<T>(props: Props<T>) {
     tableEl,
     // 쪽을 넘기면 새로 잰다(앞 쪽의 넓은 값이 다음 쪽의 최소 폭으로 쌓이지 않게). 언어가 바뀌면 글 폭이 다르다.
     JSON.stringify([
-      visible.map((c) => c.id),
+      // 열의 폭 단계도 — 같은 열이 접혔다 펴지면(주소 열) 새로 잰다
+      visible.map((c) => [c.id, c.priority ?? 1]),
       density,
       loading,
       selectable,

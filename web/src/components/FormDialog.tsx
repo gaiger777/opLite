@@ -52,6 +52,11 @@ export interface FormProps {
   destructive?: boolean;
   /** 보낼 것이 없으면(바뀐 것이 없으면) 보내기 버튼을 막는다. */
   submitDisabled?: boolean;
+  /**
+   * 폼이 바뀌었는지 — 주면 Esc·바깥 누름·×로 닫을 때 이것으로 버릴지 묻는다. 주지 않으면 그릇이 입력 사건(`change`)으로 어림한다
+   * (줄을 빼는 단추나 미리 더해 둔 줄처럼 입력 사건이 없는 변경은 놓친다 — 그런 폼은 이것을 준다).
+   */
+  dirty?: boolean;
   /** 닫으면 포커스를 돌려줄 곳. 메뉴에서 열면 메뉴 항목이 사라지므로 메뉴 버튼을 준다. */
   returnFocus?: RefObject<HTMLElement | null>;
   /**
@@ -71,7 +76,11 @@ export interface FormProps {
  * 폼 그릇(대화상자 `FormDialog`·옆 서랍 `CreateSheet`)이 함께 쓰는 보내기: 보내는 동안 `busy`, 같은 틱의 두 번째 제출은
  * 버리고, 실패하면 서버의 오류 글을 `error`에 둔다. 처음 설정 도우미가 연 폼(`?setup=`)은 닫을 때 도우미로 돌아간다.
  */
-export function useFormSubmit({ onClose, onSubmit }: Pick<FormProps, "onClose" | "onSubmit">) {
+export function useFormSubmit({
+  onClose,
+  onSubmit,
+  dirty: given,
+}: Pick<FormProps, "onClose" | "onSubmit" | "dirty">) {
   const { t } = useTranslation();
   const setup = useSetupMode();
   const [busy, setBusy] = useState(false);
@@ -103,7 +112,7 @@ export function useFormSubmit({ onClose, onSubmit }: Pick<FormProps, "onClose" |
     if (inFlight.current) {
       return;
     }
-    if (dirty.current) {
+    if (given ?? dirty.current) {
       setAsking(true);
     } else {
       close();
@@ -199,6 +208,7 @@ export function FormDialog({
   returnFocus,
   size = "md",
   className,
+  dirty,
   onClose,
   onSubmit,
   children,
@@ -207,6 +217,7 @@ export function FormDialog({
   const { setup, busy, error, close, submit, track, guard, requestClose, discard } = useFormSubmit({
     onClose,
     onSubmit,
+    dirty,
   });
 
   return (

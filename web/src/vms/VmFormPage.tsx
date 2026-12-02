@@ -2,7 +2,14 @@ import { cn } from "cn";
 import { ChevronUp } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
+import {
+  Link,
+  useBlocker,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router";
 
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
@@ -14,6 +21,7 @@ import { HOTPLUG_ERROR_CODES, serverErrorMessage } from "@/i18n/errors";
 import { errorCounts, FORM_STEPS } from "@/vms/form/steps";
 import { isConflict, trackHotplug } from "@/vms/form/submit";
 import { ChangeList, RunningNotes, useVmEdit } from "@/vms/form/useVmEdit";
+import type { CarriedEdit } from "@/vms/detail/HardwareSheet";
 import { useVmByName } from "@/vms/VmDetailPage";
 
 // VM 만들기는 계획 77-5부터 그림 한 화면(`vmBuilder/BuilderPage`)이다. 이 폼은 고치기만 한다.
@@ -51,7 +59,9 @@ function firstInvalid(section: HTMLElement): HTMLElement | null {
 function VmForm({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const form = useVmEdit(vm);
+  // 하드웨어 탭의 서랍에서 "편집 화면에서 이어서 고치기"로 왔으면 그 서랍의 값을 이어 받는다(이 VM의 것일 때만).
+  const carried = useLocation().state as CarriedEdit | null;
+  const form = useVmEdit(vm, carried?.vm === vm.id ? () => carried.values : undefined);
   const [params, setParams] = useSearchParams();
   const step = FORM_STEPS.find((s) => s === params.get("section")) ?? "general";
   const show = (next: string) =>
@@ -67,6 +77,14 @@ function VmForm({ vm }: { vm: Vm }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  // 저장이 입력 오류로 막혔을 때 포커스를 줄 구획. 그 구획이 그려진 뒤(탭이 바뀐 뒤) 첫 틀린 입력으로 간다.
+  const focusIn = useRef<string | null>(null);
+  useEffect(() => {
+    if (focusIn.current === step && panel.current) {
+      focusIn.current = null;
+      firstInvalid(panel.current)?.focus();
+    }
+  });
   // 화면을 떠나면 저장 뒤 VM 화면으로 가지 않는다.
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
@@ -98,15 +116,14 @@ function VmForm({ vm }: { vm: Vm }) {
     if (Object.keys(found).length > 0) {
       // 오류가 있는 첫 구획을 열고 그 안의 첫 틀린 입력에 포커스를 준다(긴 폼·좁은 화면·화면 읽기 프로그램).
       const first = FORM_STEPS.find((s) => errorCounts(found)[s]) ?? "general";
+      focusIn.current = first;
       if (first !== step) {
         show(first);
+      } else if (panel.current) {
+        // 오류는 `check()`가 이미 그렸다
+        focusIn.current = null;
+        firstInvalid(panel.current)?.focus();
       }
-      // 구획이 그려진 뒤에
-      setTimeout(() => {
-        if (panel.current) {
-          firstInvalid(panel.current)?.focus();
-        }
-      });
       return;
     }
     setBusy(true);
@@ -189,18 +206,27 @@ function VmForm({ vm }: { vm: Vm }) {
         {open && dirty && (
           <ChangeList
             changes={form.changes}
-            className="max-h-[max(8rem,30svh)] overflow-y-auto border-b pb-2"
+            className="max-h-[max(8rem,30svh)] overflow-y-auto border-b pb-2 max-md:max-h-[25svh]"
           />
         )}
         {failure && (
-          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
-            <span>{failure.message}</span>
-            {failure.conflict && (
-              <Button type="button" variant="outline" size="sm" onClick={reload}>
-                {t("vmForm.reload")}
-              </Button>
-            )}
+          <p role="alert" className="text-sm text-destructive">
+            {failure.message}
+          </p>
+        )}
+        {/* 그 사이 설정이 다른 곳에서 바뀌었다(저장 전에도 안다 — watch) */}
+        {(form.stale || failure?.conflict) && (
+          <div role="status" className="flex flex-wrap items-center gap-3 text-warning-fg">
+            <span>{t("vmForm.stale")}</span>
+            <Button type="button" variant="outline" size="sm" onClick={reload}>
+              {t("vmForm.reload")}
+            </Button>
           </div>
+        )}
+        {form.dropped > 0 && (
+          <p role="status" className="text-warning-fg">
+            {t("vmForm.dropped", { count: form.dropped })}
+          </p>
         )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           {dirty ? (

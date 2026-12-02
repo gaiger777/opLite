@@ -1041,7 +1041,7 @@
       "backups": "Backups",
       "count_one": "{{count}}",
       "count_other": "{{count}}",
-      "lastBackup": "last {{ago}}",
+      "lastBackup": "last",
       "backupJobs": "Backup schedules",
       "none": "None",
       "snapshots": "Snapshots",
@@ -1049,7 +1049,8 @@
       "unscheduled": "no schedule",
       "replicas_one": "To {{count}} other node",
       "replicas_other": "To {{count}} other nodes",
-      "openConsole": "Open in a new tab"
+      "openConsole": "Open in a new tab",
+      "previewStop": "Stop preview"
     },
     "hw": {
       "compute": "CPU & memory",
@@ -1062,16 +1063,19 @@
       "size": "Size",
       "pool": "Storage pool",
       "noCdroms": "No CD/DVD drives.",
-      "sheetTitle": "Edit {{section}} of {{name}}",
-      "sheetDescription": "Saving changes this VM's configuration. What can change while it runs applies right away; the rest applies at the next restart.",
+      "sheetTitle": "{{title}} — {{name}}",
+      "sheetDescription": "Saving changes this VM's configuration. Below, each change says when it applies.",
       "otherErrors": "Another section has values that need fixing. Open the full editor below to check them.",
-      "toEdit": "To change other sections too, open the full editor",
+      "toEdit": "To change other sections too, continue in the full editor (your changes come along)",
       "addDiskLabel": "Add a disk",
-      "addNicLabel": "Add a network card"
+      "addNicLabel": "Add a network card",
+      "general": "General, CPU & memory",
+      "firmwareNote": "Firmware and the virtual motherboard are changed under \"Edit General, CPU & memory\"."
     },
     "apply": {
       "now": "Applies right away",
-      "restart": "Applies after restart"
+      "restart": "Applies after restart",
+      "boot": "Saved · applies at next start"
     },
     "change": {
       "cpu": "CPU",
@@ -2688,7 +2692,6 @@
     "agentShutdownAgent": "Through the guest agent, then ACPI",
     "agentShutdownAcpi": "ACPI only",
     "steps": "Sections",
-    "stepErrors": "({{count}} errors)",
     "step": {
       "general": "General",
       "disks": "Disks",
@@ -2739,7 +2742,12 @@
     "saveBar": "Save",
     "leaveTitle_one": "Discard {{count}} unsaved change?",
     "leaveTitle_other": "Discard {{count}} unsaved changes?",
-    "leaveDescription": "If you leave this screen, what you changed is lost."
+    "leaveDescription": "If you leave this screen, what you changed is lost.",
+    "stale": "This VM's configuration changed elsewhere in the meantime. Reload and check before saving (your changes are kept).",
+    "dropped_one": "{{count}} of your changes was also changed on the server and now shows the server's value. Please check it.",
+    "dropped_other": "{{count}} of your changes were also changed on the server and now show the server's values. Please check them.",
+    "stepErrors_one": "({{count}} error)",
+    "stepErrors_other": "({{count}} errors)"
   },
   "console": {
     "connecting": "Connecting…",

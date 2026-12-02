@@ -88,9 +88,14 @@ export default function VmConsole({ vm, preview = false }: { vm: Vm; preview?: b
           data-testid="console-screen"
           className="aspect-video w-full overflow-hidden rounded-md bg-black"
         />
-        <span role="status" className="text-xs text-muted-foreground">
-          {t(`console.${state}`)}
-        </span>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span role="status">{t(`console.${state}`)}</span>
+          {state === "failed" && (
+            <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+              {t("console.reconnect")}
+            </Button>
+          )}
+        </div>
       </div>
     );
   }

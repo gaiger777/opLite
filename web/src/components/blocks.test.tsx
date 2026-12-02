@@ -3,7 +3,7 @@ import { createEvent, fireEvent, render, screen, within } from "@testing-library
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-import { DetailLayout } from "@/components/DetailLayout";
+import { DetailLayout, DetailSlot } from "@/components/DetailLayout";
 import { FactsLine } from "@/components/FactsLine";
 import { Field } from "@/components/Field";
 import { FilePicker } from "@/components/FilePicker";
@@ -54,6 +54,36 @@ describe("FactsLine", () => {
 });
 
 describe("DetailLayout", () => {
+  it("interleaves slots by their stack number when it collapses to one column", () => {
+    const { container } = render(
+      <DetailLayout
+        stack
+        aside={
+          <>
+            <DetailSlot>preview</DetailSlot>
+            <DetailSlot stack={2}>recent tasks</DetailSlot>
+          </>
+        }
+      >
+        <DetailSlot stack={1}>usage</DetailSlot>
+        <DetailSlot stack={3}>hardware</DetailSlot>
+      </DetailLayout>,
+    );
+    // 한 칸일 때 두 칸의 구획이 한 줄로 풀리고 번호가 작은 것부터 온다(번호 없는 구획은 맨 뒤)
+    const layout = container.querySelector("[data-slot=detail-layout]")!;
+    expect([...layout.children].every((c) => c.className.includes("max-xl:contents"))).toBe(true);
+    const order = (text: string) =>
+      [...layout.querySelectorAll("[data-slot=detail-slot]")]
+        .find((el) => el.textContent === text)!
+        .className.match(/max-xl:order-\d/)![0];
+    expect(["usage", "recent tasks", "hardware", "preview"].map(order)).toEqual([
+      "max-xl:order-1",
+      "max-xl:order-2",
+      "max-xl:order-3",
+      "max-xl:order-4",
+    ]);
+  });
+
   it("puts the main column at two thirds beside a named side column, capped at 1440px", async () => {
     const { container } = render(
       <DetailLayout aside={<p>recent tasks</p>} asideLabel="At a glance">

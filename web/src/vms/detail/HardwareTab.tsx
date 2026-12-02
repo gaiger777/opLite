@@ -57,27 +57,32 @@ export function HardwareTab({ vm }: { vm: Vm }) {
   const write = can("vm.config");
   const size = useSize(vm);
   const hw = vm.status.hardware;
-  // 열린 서랍: 구획과, "+"로 열었으면 빈 줄을 더해 둘지
-  const [sheet, setSheet] = useState<{ step: FormStep; add: boolean } | null>(null);
+  // 열린 서랍: 구획, "+"로 열었으면 빈 줄을 더해 둘지, 제목(연 단추의 이름 그대로)
+  const [sheet, setSheet] = useState<{ step: FormStep; add: boolean; title: string } | null>(null);
   const opener = useOpener();
-  const edit = (step: FormStep, name: string) =>
-    write && (
-      <Button
-        variant="outline"
-        size="sm"
-        aria-label={t("vms.hw.editNamed", { name })}
-        onClick={(e) => opener.from(e.currentTarget, () => setSheet({ step, add: false }))}
-      >
-        {t("vms.hw.edit")}
-      </Button>
+  /** "고치기" 단추. `what`은 서랍이 여는 것의 이름("디스크") — 단추의 읽어 주기 이름과 서랍 제목이 같다. `label`은 보이는 글. */
+  const edit = (step: FormStep, what: string, label = t("vms.hw.edit")) => {
+    const title = t("vms.hw.editNamed", { name: what });
+    return (
+      write && (
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={title}
+          onClick={(e) => opener.from(e.currentTarget, () => setSheet({ step, add: false, title }))}
+        >
+          {label}
+        </Button>
+      )
     );
-  const add = (step: FormStep, label: string, name: string) =>
+  };
+  const add = (step: FormStep, label: string, title: string) =>
     write && (
       <Button
         variant="outline"
         size="sm"
-        aria-label={name}
-        onClick={(e) => opener.from(e.currentTarget, () => setSheet({ step, add: true }))}
+        aria-label={title}
+        onClick={(e) => opener.from(e.currentTarget, () => setSheet({ step, add: true, title }))}
       >
         <Plus />
         {label}
@@ -101,7 +106,7 @@ export function HardwareTab({ vm }: { vm: Vm }) {
         card
         actions={
           <>
-            {edit("general", t("vms.hw.compute"))}
+            {edit("general", t("vms.hw.general"))}
             {write && (
               <Button variant="ghost" size="sm" asChild>
                 <Link to={`/vms/${encodeURIComponent(vm.name)}/edit`}>{t("vms.hw.editAll")}</Link>
@@ -253,7 +258,16 @@ export function HardwareTab({ vm }: { vm: Vm }) {
           </TableBody>
         </Table>
       </Section>
-      <Section title={t("vms.hw.firmware")} card actions={edit("boot", t("vms.bootOrder"))}>
+      <Section
+        title={t("vms.hw.firmware")}
+        description={write ? t("vms.hw.firmwareNote") : undefined}
+        card
+        actions={edit(
+          "boot",
+          t("vms.bootOrder"),
+          t("vms.hw.editNamed", { name: t("vms.bootOrder") }),
+        )}
+      >
         <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <Field label={t("vms.firmware")} help={t("help.vms.firmware")} info="vmForm.firmware">
             {(vm.spec.firmware ?? "uefi").toUpperCase()}
@@ -274,6 +288,7 @@ export function HardwareTab({ vm }: { vm: Vm }) {
             vm={vm}
             step={sheet.step}
             add={sheet.add}
+            title={sheet.title}
             returnFocus={opener.ref}
             onClose={() => setSheet(null)}
           />

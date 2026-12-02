@@ -26,6 +26,7 @@ export function CreateSheet({
   returnFocus,
   size,
   className,
+  dirty,
   onClose,
   onSubmit,
   children,
@@ -34,6 +35,7 @@ export function CreateSheet({
   const { setup, busy, error, close, submit, track, guard, requestClose, discard } = useFormSubmit({
     onClose,
     onSubmit,
+    dirty,
   });
   return (
     <Sheet open onOpenChange={(open) => !open && !busy && requestClose()}>

@@ -162,8 +162,10 @@ it("blocks other actions and shows the target while migrating", async () => {
   };
   mockLists({ vm: [migrating], node: NODES });
   openDetail();
-  expect(await screen.findByText("Migrating")).toBeInTheDocument();
+  expect(await screen.findByTestId("vm-phase")).toHaveTextContent("Migrating");
   expect(await screen.findByText("node-a → node-b")).toBeInTheDocument();
+  // 사용 타일은 "꺼져 있음"이 아니라 지금 상태를 말한다.
+  expect(screen.getByRole("group", { name: "CPU use" })).toHaveTextContent("—Migrating");
   for (const name of ["Migrate", "Stop"]) {
     const button = screen.getByRole("button", { name });
     expect(button).toHaveAttribute("aria-disabled", "true");
