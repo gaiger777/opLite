@@ -180,6 +180,14 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::simulate::HaCmd,
     },
+    /// AI 운영 도우미에게 묻는다(계획 84): 답과 근거 목록(누르면 그 화면), 바꾸기는 서버 미리 보기로 만든 제안 카드로만 —
+    /// `ai approve`로 사람이 승인해야 적용된다. 진행 줄은 표준 오류가 터미널일 때만, Ctrl-C는 질문을 멈춘다.
+    Ask(crate::ask::AskArgs),
+    /// AI 운영 도우미의 대화·제안·사용량·설정(계획 84)
+    Ai {
+        #[command(subcommand)]
+        cmd: crate::ask::AiCmd,
+    },
     /// "이것을 하면?"(계획 81, 읽기 전용): 노드 장애·영역 장애·VM 더하기·노드 더하기·비우기, 겹친 질문은 `-f steps.yaml`
     Simulate(crate::simulate::SimulateArgs),
     /// 노드마다 할당·사용(vCPU·오버커밋·CPU 사용률, 메모리, 로컬 풀 프로비전)과 공유 풀(계획 75 `GET /capacity`)
@@ -3650,9 +3658,10 @@ fn ha_check_preview_body(args: &HaCheckPreview) -> Value {
 }
 
 /// `ha-check preview`의 열
-const HA_PREVIEW_HEADERS: &[&str] = &["NODE", "TRUTH", "OUTCOME", "BRANCHES", "CONDITIONS"];
+pub(crate) const HA_PREVIEW_HEADERS: &[&str] =
+    &["NODE", "TRUTH", "OUTCOME", "BRANCHES", "CONDITIONS"];
 
-fn ha_preview_row(n: &Value) -> Vec<String> {
+pub(crate) fn ha_preview_row(n: &Value) -> Vec<String> {
     let join = |v: &Value, key: Option<&str>, sep: &str| {
         let items: Vec<String> = v
             .as_array()
@@ -7499,6 +7508,21 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Settings { cmd } => settings(&client, cmd, json_out, out).await?,
         Cmd::Placement { cmd } => placement(&client, cmd, json_out, out).await?,
         Cmd::Ha { cmd } => crate::simulate::ha(&client, cmd, json_out, out).await?,
+        Cmd::Ask(args) => {
+            use std::io::IsTerminal;
+            let mut stderr = std::io::stderr();
+            let tty = stderr.is_terminal();
+            let progress: Option<&mut (dyn Write + Send)> =
+                if tty { Some(&mut stderr) } else { None };
+            let cancel = async {
+                let _ = tokio::signal::ctrl_c().await;
+            };
+            Box::pin(crate::ask::ask(
+                &client, args, json_out, out, progress, cancel,
+            ))
+            .await?
+        }
+        Cmd::Ai { cmd } => Box::pin(crate::ask::ai(&client, cmd, json_out, out)).await?,
         Cmd::Simulate(args) => {
             Box::pin(crate::simulate::simulate(&client, args, json_out, out)).await?
         }

@@ -460,3 +460,13 @@ SSE 이벤트: `turn_start`, `progress`(생각 요약 조각), `text`(답 조각
   종류는 Vm·HaGroup·PlacementRule·AlertRule·HaCheck·BackupJob·Folder이고 `history_restore`도 같은 목록이다.
 - **주입 시험의 자유 글(84-5)**: VM에는 설명 칸이 없다. 시험은 VM의 `status.last_error`(도구 결과의 `untrusted_text`로
   나간다)에 지시 글을 둔다.
+- **CLI의 흐름 출력(84-6)**: `ask`는 답을 조각마다 내지 않고 `usage`(모델 호출 하나의 끝)마다 굳혀 낸다 — `stream_reset`이
+  버리라는 글을 터미널에서 되물릴 수 없어서다. 표준 출력은 답 → 근거 목록(서버 주소 + `href`) → 제안 카드 → 알림(`note:`) →
+  `conversation: <id>`, 진행 줄(생각 요약·도구 호출)은 표준 오류가 터미널일 때만 흐리게. `--json`은 끝난 뒤 JSON 하나다.
+  거절·오류·시한·취소로 끝난 차례는 끝 코드 1, Ctrl-C는 `…/cancel`을 부르고 130.
+- **CLI의 승인(84-6)**: `ai approve`는 늘 `GET /ai/proposals/{id}`의 카드를 먼저 보인다. 409 `proposal_stale`이면 새 카드를
+  보이고 다시 묻는데, `--yes`는 **본 적 없는 새 차이까지 승인하지 않는다**(새 카드를 보이고 실패 — 다시 부르면 승인된다).
+  카드의 "CLI로 보기"(§6.4의 같은 일을 하는 `orbivisorctl` 명령)는 만들지 않았고, 승인이 부를 요청 줄(`applies: POST …`)을 보인다.
+- **CLI의 믿지 않는 글(84-6)**: 모델·도구·서버에서 온 글은 내기 전에 터미널 제어 문자·이스케이프 열(CSI·OSC·DCS, C1)과 글 방향
+  뒤집기 문자를 뺀다. 카드·표의 칸은 한 줄로 붙인다(미리 보기 속 줄바꿈으로 가짜 줄을 만들 수 없다). JSON 출력은 값을 지키되
+  U+007F–U+009F를 `\u`로 쓴다. API 키는 `--api-key-stdin`·`--api-key-file`로만 받는다(값을 받는 `--api-key`는 없다).

@@ -72,6 +72,8 @@ pub struct ApiError {
     pub code: String,
     pub message: String,
     pub details: Value,
+    /// 응답의 `Retry-After`(초 — 429 `ai_busy`·`ai_budget`)
+    pub retry_after: Option<u64>,
 }
 
 impl std::fmt::Display for ApiError {
@@ -106,6 +108,26 @@ pub fn seg(s: &str) -> String {
         }
     }
     out
+}
+
+/// 실패한 응답을 오류로: 401 `unauthorized`는 [`NotLoggedIn`], `{code, message}` 몸은 [`ApiError`], 그 밖은 상태와 몸 그대로.
+pub(crate) fn failure(status: StatusCode, headers: &HeaderMap, body: &Value) -> anyhow::Error {
+    if status == StatusCode::UNAUTHORIZED && body["code"] == "unauthorized" {
+        return NotLoggedIn.into();
+    }
+    match (body["message"].as_str(), body["code"].as_str()) {
+        (Some(message), Some(code)) => ApiError {
+            code: code.into(),
+            message: message.into(),
+            details: body["details"].clone(),
+            retry_after: headers
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse().ok()),
+        }
+        .into(),
+        _ => anyhow::anyhow!("{status}: {body}"),
+    }
 }
 
 #[derive(Clone)]
@@ -165,18 +187,7 @@ impl Client {
         if status.is_success() {
             return Ok((headers, body));
         }
-        if status == StatusCode::UNAUTHORIZED && body["code"] == "unauthorized" {
-            return Err(NotLoggedIn.into());
-        }
-        match (body["message"].as_str(), body["code"].as_str()) {
-            (Some(message), Some(code)) => Err(ApiError {
-                code: code.into(),
-                message: message.into(),
-                details: body["details"].clone(),
-            }
-            .into()),
-            _ => bail!("{status}: {body}"),
-        }
+        Err(failure(status, &headers, &body))
     }
 
     pub async fn get(&self, path: &str) -> anyhow::Result<Value> {
