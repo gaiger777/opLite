@@ -5072,7 +5072,6 @@
     "picture": "다이어그램",
     "list": "목록",
     "folder": "네트워크 폴더",
-    "allFolders": "모든 폴더",
     "hideSimple": "단순 네트워크 감추기",
     "hideVms": "VM 감추기",
     "big": "표시할 항목이 많습니다. 네트워크 폴더를 고르거나 VM을 감추면 읽기 쉽습니다.",
@@ -5142,11 +5141,8 @@
     "search": "찾기",
     "searchPlaceholder": "VM·IP·네트워크·CIDR·라우터",
     "networkFilter": "네트워크",
-    "allNetworks": "모든 네트워크",
     "nodeFilter": "노드",
-    "allNodes": "모든 노드",
     "stateFilter": "VM 상태",
-    "allStates": "모든 상태",
     "state": {
       "running": "켜짐",
       "stopped": "꺼짐",
@@ -5173,7 +5169,8 @@
       "hostBridge": "호스트 브리지 업링크",
       "vip": "VIP {{vip}}",
       "members": "{{total}}개 중 {{online}}개 살아 있음"
-    }
+    },
+    "filters": "구성도 거르기"
   },
   "migration": {
     "title": "{{name}}을(를) SDN으로 옮기기",

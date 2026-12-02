@@ -104,7 +104,10 @@ it("filters by network folder and hides VMs", async () => {
   expect(within(picture).getAllByRole("button", { name: /^VM / })).toHaveLength(4);
   await user.click(screen.getByLabelText("Hide VMs"));
   expect(within(picture).queryAllByRole("button", { name: /^VM / })).toHaveLength(0);
-  await user.selectOptions(screen.getByLabelText("Network folder"), "/tenant-a");
+  // 거름은 이름이 든 칩이다(목록 화면의 거르기 줄과 같은 부품)
+  await user.click(screen.getByRole("button", { name: "Filter by Network folder" }));
+  await user.click(await screen.findByRole("button", { name: "/tenant-a" }));
+  expect(screen.getByRole("button", { name: "Network folder: /tenant-a" })).toBeVisible();
   await waitFor(() =>
     expect(seen.at(-1)?.searchParams.get("folder")).toBe("019a0f3c-0000-7000-8009-000000000001"),
   );
@@ -117,6 +120,19 @@ it("finds a VM and filters by state, in the picture and the list", async () => {
   const { container } = renderPage(<TopologyPage />, { path: "/networks/topology" });
   const picture = await screen.findByRole("group", { name: "Network topology" });
   await expectNoAxeViolations(container, { disable: ["region"] });
+  // 한 줄: 찾기(이름은 읽어 주기에, 자리 글이 무엇으로 찾는지 말한다) + 칩 + 감추기 + 보기 전환. 칸 위 이름표는 없다
+  const bar = screen.getByRole("search", { name: "Filter the diagram" });
+  expect(within(bar).getByRole("searchbox", { name: "Find" })).toHaveAttribute(
+    "placeholder",
+    "VM, IP, network, CIDR, router",
+  );
+  expect(bar.querySelectorAll("label")).toHaveLength(2);
+  expect(within(bar).getByRole("radiogroup", { name: "View" })).toBeInTheDocument();
+  expect(
+    ["Network", "VM state"].map(
+      (name) => within(bar).getByRole("button", { name: `Filter by ${name}` }).textContent,
+    ),
+  ).toEqual(["Network", "VM state"]);
   await user.type(screen.getByLabelText("Find"), "db");
   // db와 그 길(t1 → r1 → ext)만 남는다
   expect(
@@ -136,7 +152,8 @@ it("finds a VM and filters by state, in the picture and the list", async () => {
   await user.type(screen.getByLabelText("Find"), "no-such-thing");
   expect(screen.getByText("Nothing matches the search or filters.")).toBeVisible();
   await user.clear(screen.getByLabelText("Find"));
-  await user.selectOptions(screen.getByLabelText("VM state"), "Running");
+  await user.click(screen.getByRole("button", { name: "Filter by VM state" }));
+  await user.click(await screen.findByRole("button", { name: "Running" }));
   const again = screen.getByRole("group", { name: "Network topology" });
   expect(
     within(again)

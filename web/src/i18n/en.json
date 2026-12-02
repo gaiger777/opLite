@@ -5072,7 +5072,6 @@
     "picture": "Diagram",
     "list": "List",
     "folder": "Network folder",
-    "allFolders": "All folders",
     "hideSimple": "Hide simple networks",
     "hideVms": "Hide VMs",
     "big": "There are many items to show. Pick a network folder or hide VMs to make it easier to read.",
@@ -5142,11 +5141,8 @@
     "search": "Find",
     "searchPlaceholder": "VM, IP, network, CIDR, router",
     "networkFilter": "Network",
-    "allNetworks": "All networks",
     "nodeFilter": "Node",
-    "allNodes": "All nodes",
     "stateFilter": "VM state",
-    "allStates": "All states",
     "state": {
       "running": "Running",
       "stopped": "Stopped",
@@ -5173,7 +5169,8 @@
       "hostBridge": "host bridge uplink",
       "vip": "VIP {{vip}}",
       "members": "{{online}}/{{total}} up"
-    }
+    },
+    "filters": "Filter the diagram"
   },
   "migration": {
     "title": "Migrate {{name}} to SDN",

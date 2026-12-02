@@ -23,7 +23,8 @@ const TONE = {
 } as const;
 
 /**
- * 기록 화면의 거르기 막대(계획 85 틀 T5 — 작업·종 서랍·변경 기록·감사 로그·보낸 알림이 같은 부품): 위 줄은 상태 칩(수 포함,
+ * 거르기 줄(계획 85 — "한 줄·이름은 칸 안"): 기록 화면(틀 T5 — 작업·변경 기록·감사 로그·보낸 알림)과 표가 아닌 화면의 거르기
+ * (네트워크 구성도)가 같은 부품: 위 줄은 상태 칩(수 포함,
  * 하나만 고름), 아래 줄은 찾기 + 거르기 칩(켠 조건은 칩으로 보이고 ×로 지운다) + 오른쪽 `children`(기간·묶기 스위치).
  * "적용" 단추는 없다 — 고르는 대로 `state`(주소 쿼리 또는 화면 안)가 바뀌고, 거르는 일(행 고르기·서버 질의 인자)은
  * 부르는 쪽이 `state.q`·`state.get(id)`로 한다.
@@ -34,6 +35,7 @@ export function LogFilters({
   statuses,
   statusKey = "status",
   searchLabel,
+  searchPlaceholder,
   filters = [],
   children,
 }: {
@@ -43,8 +45,10 @@ export function LogFilters({
   statuses?: readonly LogStatus[];
   /** 상태 칩이 쓰는 쿼리 키 */
   statusKey?: string;
-  /** 주면 찾기 칸이 있다(칸의 이름·자리 글) */
+  /** 주면 찾기 칸이 있다(칸의 이름 — 읽어 주기에, 자리 글이 따로 없으면 자리 글로도) */
   searchLabel?: string;
+  /** 찾기 칸의 자리 글(무엇으로 찾는지 — "VM·IP·네트워크") */
+  searchPlaceholder?: string;
   filters?: ChipFilter[];
   /** 오른쪽 끝(기간 고르기·"같은 작업 묶기") */
   children?: ReactNode;
@@ -99,7 +103,7 @@ export function LogFilters({
                 type="search"
                 data-list-search=""
                 className="w-full pl-8"
-                placeholder={searchLabel}
+                placeholder={searchPlaceholder ?? searchLabel}
                 aria-label={searchLabel}
                 value={state.q}
                 onChange={(e) => state.set("q", e.target.value)}
@@ -107,7 +111,9 @@ export function LogFilters({
             </div>
           )}
           <FilterChips filters={filters} state={state} />
-          {children && <div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>}
+          {children && (
+            <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">{children}</div>
+          )}
         </div>
       )}
     </div>
