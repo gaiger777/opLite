@@ -50,6 +50,9 @@ import { type Density, useDensity } from "@/lib/density";
 import { isTyping, letterKey } from "@/lib/shortcuts";
 
 /** 표의 열 하나 */
+/** 열이 보이는 폭의 단계(`Column.priority`) */
+export type Priority = 1 | 2 | 3 | 3.5 | 4;
+
 export interface Column<T> {
   id: string;
   /** 머리 글. 열 고르기·휴대폰 카드의 이름도 된다. */
@@ -60,10 +63,11 @@ export interface Column<T> {
   /** 칸의 클래스(행에 따라 다르면 함수) */
   className?: string | ((row: T) => string | undefined);
   /**
-   * 1(늘), 2(1024px 미만에서 숨김), 3(1280px 미만에서 숨김), 4(열로는 안 보이고 펼침 행에만). 숨은 열은 행의 펼침 단추(▸)로
+   * 1(늘), 2(1024px 미만에서 숨김), 3(1280px 미만에서 숨김), 3.5(1536px 미만에서 숨김 — 넓은 화면에서만 자리가 나는 열, 계획
+   * 85-2: VM 목록의 디스크 I/O·네트워크), 4(열로는 안 보이고 펼침 행에만). 숨은 열은 행의 펼침 단추(▸)로
    * 행 아래에 보인다(계획 77-6 — 넓은 화면에서도 가로 스크롤 없이). 휴대폰 카드는 1만 보이고 나머지는 "자세히"로 편다.
    */
-  priority?: 1 | 2 | 3 | 4;
+  priority?: Priority;
   /** 행 동작(머리 글은 화면 읽기에만, 카드에서는 오른쪽 위). 숨기거나 정렬하지 않는다. */
   actions?: boolean;
   /** 묶음 띠(`groups`의 id) — 열 머리 위에 "할당 · 고정"처럼 이름과 밑줄을 둔다(계획 80-6). */
@@ -89,9 +93,21 @@ export interface Filter<T> {
   test(row: T, value: string): boolean;
 }
 
-const PRIORITY_CLASS = { 1: "", 2: "max-lg:hidden", 3: "max-xl:hidden", 4: "hidden" } as const;
+const PRIORITY_CLASS: Record<Priority, string> = {
+  1: "",
+  2: "max-lg:hidden",
+  3: "max-xl:hidden",
+  3.5: "max-2xl:hidden",
+  4: "hidden",
+};
 /** 펼침 행 안에서 그 열이 보일 폭(표에 열로 보이는 폭에서는 감춘다) */
-const DETAIL_CLASS = { 1: "hidden", 2: "lg:hidden", 3: "xl:hidden", 4: "" } as const;
+const DETAIL_CLASS: Record<Priority, string> = {
+  1: "hidden",
+  2: "lg:hidden",
+  3: "xl:hidden",
+  3.5: "2xl:hidden",
+  4: "",
+};
 const PHONE = "(max-width: 767px)";
 /** 찾기 칸은 줄이 이보다 많을 때만 보인다(계획 85 틀 T1 규칙 5 — 줄 몇 개인 목록에 빈 도구 줄을 두지 않는다). */
 export const SEARCH_MIN_ROWS = 8;
@@ -497,7 +513,7 @@ export function DataTable<T>(props: Props<T>) {
   );
   // 이 폭에서 열로 안 보이는 것(펼침 행에 보일 것). 가장 늦게 숨는 열이 펼침 단추를 보일 폭을 정한다.
   const detailCols = visible.filter((c) => !c.actions && (c.priority ?? 1) > 1);
-  const deepest = Math.max(1, ...detailCols.map((c) => c.priority ?? 1)) as 1 | 2 | 3 | 4;
+  const deepest = Math.max(1, ...detailCols.map((c) => c.priority ?? 1)) as Priority;
   const expandable = detailCols.length > 0;
   const expandClass = DETAIL_CLASS[deepest];
   const toggleExpanded = (row: T) =>

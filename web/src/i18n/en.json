@@ -719,16 +719,15 @@
     "notFound": "There is no VM {{name}}",
     "backToList": "Back to virtual machines",
     "tab": {
-      "summary": "Summary",
       "hardware": "Hardware",
-      "console": "Console",
       "snapshots": "Snapshots",
       "backups": "Backups",
-      "tasks": "Tasks",
-      "json": "JSON",
       "guest": "Guest",
-      "metrics": "Metrics",
-      "permissions": "Permissions"
+      "permissions": "Permissions",
+      "overview": "Overview",
+      "monitor": "Monitor",
+      "recovery": "Snapshots & backups",
+      "history": "History"
     },
     "cpu": "CPU",
     "cpuValue": "{{sockets}} × {{cores}} cores ({{model}})",
@@ -1005,7 +1004,102 @@
       "use": "Used · live"
     },
     "allocLine": "Allocated {{vcpus}} vCPU · {{memory}} · {{disk}}",
-    "sparkOf": "{{name}} of {{vm}}, last 5 minutes, now {{value}}"
+    "sparkOf": "{{name}} of {{vm}}, last 5 minutes, now {{value}}",
+    "facts": {
+      "vcpus": "{{count}} vCPU"
+    },
+    "powerGroup": "Power",
+    "powerMore": "More power actions",
+    "raw": {
+      "open": "View raw JSON…",
+      "title": "Raw JSON of {{name}}",
+      "description": "The VM resource exactly as the server stores it. For YAML use \"Export as YAML\" in the ⋯ menu.",
+      "copy": "Copy JSON"
+    },
+    "overview": {
+      "aside": "Console, recent tasks and protection",
+      "usage": "Usage right now",
+      "usageOff": "Powered off",
+      "usageNone": "No data yet",
+      "pending_one": "{{count}} change is waiting for the next restart.",
+      "pending_other": "{{count}} changes are waiting for the next restart.",
+      "pendingLink": "See them under Hardware",
+      "toHardware": "Edit",
+      "size": "CPU & memory",
+      "sizeValue": "{{vcpus}} vCPU · {{memory}} memory",
+      "firmware": "Firmware & boot",
+      "boot": "boots {{order}}",
+      "settings": "Settings",
+      "advanced": "Advanced (CPU model, virtual motherboard, QEMU PID, ID)",
+      "ciInstance": "First-boot instance ID",
+      "preview": "Preview the screen",
+      "consoleOff": "The VM is off, so there is no screen.",
+      "recentTasks": "Recent tasks",
+      "allTasks": "View all",
+      "noTasks": "No tasks yet.",
+      "protection": "Protection",
+      "backups": "Backups",
+      "count_one": "{{count}}",
+      "count_other": "{{count}}",
+      "lastBackup": "last {{ago}}",
+      "backupJobs": "Backup schedules",
+      "none": "None",
+      "snapshots": "Snapshots",
+      "scheduled": "scheduled {{every}}",
+      "unscheduled": "no schedule",
+      "replicas_one": "To {{count}} other node",
+      "replicas_other": "To {{count}} other nodes",
+      "openConsole": "Open in a new tab"
+    },
+    "hw": {
+      "compute": "CPU & memory",
+      "firmware": "Firmware & boot",
+      "edit": "Edit",
+      "editNamed": "Edit {{name}}",
+      "editAll": "Edit everything",
+      "addDisk": "Disk",
+      "addNic": "Network card",
+      "size": "Size",
+      "pool": "Storage pool",
+      "noCdroms": "No CD/DVD drives.",
+      "sheetTitle": "Edit {{section}} of {{name}}",
+      "sheetDescription": "Saving changes this VM's configuration. What can change while it runs applies right away; the rest applies at the next restart.",
+      "otherErrors": "Another section has values that need fixing. Open the full editor below to check them.",
+      "toEdit": "To change other sections too, open the full editor",
+      "addDiskLabel": "Add a disk",
+      "addNicLabel": "Add a network card"
+    },
+    "apply": {
+      "now": "Applies right away",
+      "restart": "Applies after restart"
+    },
+    "change": {
+      "cpu": "CPU",
+      "memory_mib": "Memory",
+      "max_memory_mib": "Maximum memory",
+      "numa": "Guest NUMA",
+      "hugepages": "Huge pages",
+      "firmware": "Firmware",
+      "machine": "Virtual motherboard",
+      "node": "Node",
+      "restart": "Restart policy",
+      "ha": "High availability",
+      "placement": "Balancer pin",
+      "disks": "Disks",
+      "nics": "Network cards",
+      "cdroms": "CD/DVD",
+      "boot": "Boot order",
+      "tpm": "TPM 2.0",
+      "secure_boot": "Secure Boot",
+      "guest_agent": "Guest agent",
+      "cloud_init": "First-boot setup",
+      "snapshot_schedule": "Scheduled snapshots",
+      "replication": "Replication"
+    },
+    "history": {
+      "tasks": "Tasks",
+      "config": "Configuration history…"
+    }
   },
   "snapshots": {
     "created": "Created",
@@ -2593,7 +2687,7 @@
     "agentShutdown": "Shutdown",
     "agentShutdownAgent": "Through the guest agent, then ACPI",
     "agentShutdownAcpi": "ACPI only",
-    "steps": "Form steps",
+    "steps": "Sections",
     "stepErrors": "({{count}} errors)",
     "step": {
       "general": "General",
@@ -2605,15 +2699,7 @@
       "agent": "Guest agent",
       "cloudInit": "First-boot setup",
       "schedule": "Snapshots",
-      "replication": "Replication",
-      "review": "Review"
-    },
-    "review": {
-      "on": "On",
-      "off": "Off",
-      "cpu": "CPU",
-      "cpuValue": "{{sockets}} × {{cores}} cores",
-      "firmware": "Firmware"
+      "replication": "Replication"
     },
     "machineAuto": "Automatic (cluster default)",
     "coresPerSocket": "Cores per socket",
@@ -2645,7 +2731,15 @@
     "nicModelVirtio": "virtio — fast virtual device (recommended)",
     "nicModelE1000e": "e1000e — compatible device (before Windows drivers)",
     "busVirtio": "virtio-blk — fast virtual device (recommended)",
-    "busSata": "SATA — compatible (before Windows drivers)"
+    "busSata": "SATA — compatible (before Windows drivers)",
+    "changed_one": "{{count}} change",
+    "changed_other": "{{count}} changes",
+    "unchanged": "Nothing changed.",
+    "changedHere": "Has changes",
+    "saveBar": "Save",
+    "leaveTitle_one": "Discard {{count}} unsaved change?",
+    "leaveTitle_other": "Discard {{count}} unsaved changes?",
+    "leaveDescription": "If you leave this screen, what you changed is lost."
   },
   "console": {
     "connecting": "Connecting…",
@@ -2658,7 +2752,8 @@
     "pasteTruncated": "Only the first {{count}} characters were typed.",
     "screen": "VM screen",
     "hint": "Click the screen to type into the VM. Click outside it to release the keyboard.",
-    "forbidden": "You do not have permission to use the console."
+    "forbidden": "You do not have permission to use the console.",
+    "preview": "Screen preview of {{name}}"
   },
   "dashboard": {
     "nodes": "Nodes",

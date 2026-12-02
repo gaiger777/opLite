@@ -127,6 +127,8 @@ export function VmListPage() {
     return [...new Set([...statics, ...guestIps(vm)].map((a) => a.split("/")[0] ?? a))];
   };
 
+  const anyAddress = (vms.data ?? []).some((vm) => addresses(vm).length > 0);
+
   const nodeName = useMemo(() => {
     const names = new Map(nodes.data?.map((n) => [n.id, n.name]));
     return (id: string | null | undefined) => (id ? (names.get(id) ?? id.slice(-8)) : "—");
@@ -203,7 +205,8 @@ export function VmListPage() {
           <span className="text-muted-foreground">—</span>
         );
       },
-      priority: 2,
+      // 주소를 아는 VM이 하나도 없으면(게스트 에이전트·고정 주소 없음) 빈 열을 접는다 — 줄을 펼치면 보인다(계획 85-2).
+      priority: anyAddress ? 2 : 4,
     },
     {
       id: "cpu",
@@ -241,7 +244,8 @@ export function VmListPage() {
           header: t(`vms.use.${resource}`),
           value: rankOf,
           cell: (vm) => <UsageCell vm={vm} usage={usageOf(vm)} resource={resource} />,
-          priority: resource === "io" || resource === "net" ? 3 : 2,
+          // 디스크 I/O·네트워크는 1536px부터 열로(그 아래에서는 줄을 펼치면 보인다 — 1440에서 표 안 가로 스크롤이 없게, 계획 85-2)
+          priority: resource === "io" || resource === "net" ? 3.5 : 2,
           group: "use",
         }))
       : []),
@@ -257,7 +261,10 @@ export function VmListPage() {
             <VmMenu vm={vm} />
           </div>
         ) : (
-          <VmMenu vm={vm} />
+          <span className="inline-flex items-center justify-end gap-1">
+            <ConsoleLink vm={vm} allowed={allowed(vm, "vm.console")} />
+            <VmMenu vm={vm} />
+          </span>
         ),
     },
   ];
@@ -470,6 +477,35 @@ export function VmListPage() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * 행의 주 동작(계획 85-2 틀 T1 규칙 3): 돌고 있는 VM은 "콘솔" — 운영자가 가장 자주 여는 것. 멈춘 VM에는 자리만 남긴다(동작 열
+ * 폭이 VM을 켜고 끌 때 흔들리지 않게).
+ */
+function ConsoleLink({ vm, allowed }: { vm: Vm; allowed: boolean }) {
+  const { t } = useTranslation();
+  if (!allowed) {
+    return null;
+  }
+  const live = vm.status.phase === "running" || vm.status.phase === "migrating";
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      asChild
+      className={live ? undefined : "invisible"}
+      aria-hidden={live ? undefined : true}
+    >
+      <Link
+        to={`/vms/${encodeURIComponent(vm.name)}/console`}
+        tabIndex={live ? undefined : -1}
+        aria-label={t("rowActions.named", { action: t("vms.action.console"), name: vm.name })}
+      >
+        {t("vms.action.console")}
+      </Link>
+    </Button>
   );
 }
 

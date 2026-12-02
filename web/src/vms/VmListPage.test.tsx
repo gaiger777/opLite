@@ -983,3 +983,52 @@ it("loads the folder wording when it opens the move dialog (not only in the firs
     }
   }
 });
+
+describe("row actions and columns (plan 85-2)", () => {
+  it("gives running rows a Console primary action and none to stopped ones", async () => {
+    mockLists({ vm: [web, db], node: [NODE] });
+    renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "web" });
+    const link = within(rowOf("web")).getByRole("link", { name: "Console web" });
+    expect(link).toHaveAttribute("href", "/vms/web/console");
+    expect(link).toHaveTextContent("Console");
+    // 멈춘 VM에는 자리만 있다(읽어 주지도, 탭으로 닿지도 않는다).
+    expect(within(rowOf("db")).queryByRole("link", { name: "Console db" })).not.toBeInTheDocument();
+    // 나머지 동작은 ⋯에 그대로 있다.
+    expect(within(rowOf("db")).getByRole("button", { name: "Actions for db" })).toBeInTheDocument();
+  });
+
+  it("does not offer the console to users who cannot open it", async () => {
+    mockLists({ vm: [web], node: [NODE] });
+    renderPage(<VmListPage />, { as: { ...ADMIN, role: "viewer" } });
+    await screen.findByRole("link", { name: "web" });
+    expect(screen.queryByRole("link", { name: "Console web" })).not.toBeInTheDocument();
+  });
+
+  it("folds the address column away while no VM has an address", async () => {
+    const addressed = vm("api", "running", {
+      spec: {
+        ...vm("api", "running").spec,
+        nics: [{ network: "blue", model: "virtio", mac: null }],
+        cloud_init: {
+          networks: [{ ipv4: { mode: "static", address: "10.0.0.9/24", gateway: "10.0.0.1" } }],
+        },
+      },
+    });
+    mockLists({ vm: [web, db], node: [NODE] });
+    const { unmount } = renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "web" });
+    const header = () =>
+      screen
+        .getAllByRole("columnheader", { hidden: true })
+        .find((th) => th.textContent === "Addresses");
+    // 주소가 하나도 없으면 열로는 보이지 않는다(펼친 줄에만).
+    expect(header()?.className).toMatch(/(^| )hidden( |$)/);
+    unmount();
+    mockLists({ vm: [web, db, addressed], node: [NODE] });
+    renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "api" });
+    expect(header()?.className).not.toMatch(/(^| )hidden( |$)/);
+    expect(rowOf("api")).toHaveTextContent("10.0.0.9");
+  });
+});

@@ -389,11 +389,12 @@ it("hides cloning from viewers", async () => {
   mockLists({ vm: [db], node: [NODE] });
   openDetail(db, VIEWER);
   await screen.findByRole("heading", { name: "db" });
-  // viewer의 케밥에는 읽기 항목(설정 기록·YAML 내보내기, 계획 73)만 있다.
+  // viewer의 케밥에는 읽기 항목(설정 기록·YAML 내보내기 — 계획 73, 원본 보기 — 계획 85)만 있다.
   await user.click(screen.getByRole("button", { name: "Actions for db" }));
   expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual([
     "Change history…",
     "Export as YAML",
+    "View raw JSON…",
   ]);
   expect(screen.queryByRole("menuitem", { name: "Clone" })).not.toBeInTheDocument();
 });

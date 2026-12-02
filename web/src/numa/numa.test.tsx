@@ -532,7 +532,7 @@ it("keeps dedicated CPUs and hugepages out of reach without vm.dedicated", async
 
 it("shows the CPU placement and the vCPU pinning of a running VM", async () => {
   mockLists({ vm: [DB], node: [NODE] });
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/db" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/db?tab=hardware" });
   const section = await screen.findByRole("region", { name: "CPU placement" });
   expect(within(section).getByText("automatic NUMA, Dedicated, hugepages 2M")).toBeInTheDocument();
   expect(

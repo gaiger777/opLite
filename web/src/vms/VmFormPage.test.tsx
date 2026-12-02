@@ -16,6 +16,7 @@ import {
   vm,
   volume,
 } from "@/test/fixtures";
+import { expectNoAxeViolations } from "@/test/axe";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 import { VmEditPage } from "@/vms/VmFormPage";
@@ -33,8 +34,17 @@ const FRESH = vm("web", "stopped", {
   },
 });
 
-function editFresh() {
-  return renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+/** 편집 화면을 `section` 구획 탭으로 연다(구획 탭은 누른 구획만 그린다 — 계획 85-2). */
+function editFresh(section = "general") {
+  return renderPage(<VmEditPage />, {
+    path: "/vms/:name/edit",
+    url: `/vms/web/edit?section=${section}`,
+  });
+}
+
+/** 다른 구획 탭으로 간다. */
+async function showSection(name: string) {
+  await userEvent.click(screen.getByRole("tab", { name: new RegExp(`^${name}`) }));
 }
 
 it("keeps the machine of an edited VM when its node changes", async () => {
@@ -105,7 +115,7 @@ it("keeps the interfaces and MAC addresses of a running VM", async () => {
     },
   });
   mockLists({ vm: [web], node: [NODE] });
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=nics" });
   expect(await screen.findByLabelText("MAC address")).toBeDisabled();
   expect(screen.getByRole("button", { name: "Remove interface 1" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Add an interface" })).not.toBeInTheDocument();
@@ -115,7 +125,7 @@ it("keeps the interfaces and MAC addresses of a running VM", async () => {
     ),
   ).toBeInTheDocument();
   // 네트워크와 모델은 바꿀 수 있다(다음 시작부터).
-  expect(screen.getByLabelText("Network")).toBeEnabled();
+  expect(screen.getByRole("combobox", { name: "Network" })).toBeEnabled();
 });
 
 it("ties errors to their inputs and clears them when rows change", async () => {
@@ -123,20 +133,32 @@ it("ties errors to their inputs and clears them when rows change", async () => {
     vm: [FRESH],
     node: [NODE],
   });
-  editFresh();
+  editFresh("disks");
   const user = userEvent.setup();
   await screen.findByRole("heading", { name: "Edit web" });
   await user.click(screen.getByRole("button", { name: "Attach a volume" }));
+  await showSection("Network");
   await user.clear(screen.getByLabelText("MAC address"));
   await user.type(screen.getByLabelText("MAC address"), "01:00:5e:00:00:01");
   await user.click(screen.getByRole("button", { name: "Save" }));
 
-  const volume = within(screen.getByRole("group", { name: "Disk 1" })).getByLabelText("Volume");
+  // 오류가 있는 첫 구획(디스크)이 열리고, 구획 탭이 오류 수를 말한다.
+  const volume = within(await screen.findByRole("group", { name: "Disk 1" })).getByLabelText(
+    "Volume",
+  );
   expect(volume).toHaveAttribute("aria-invalid", "true");
   expect(volume).toHaveAccessibleDescription("Choose a volume.");
+  await waitFor(() => expect(volume).toHaveFocus());
+  expect(screen.getByRole("tab", { name: "Disks (1 errors)" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await user.click(screen.getByRole("tab", { name: "Network (1 errors)" }));
   expect(screen.getByLabelText("MAC address")).toHaveAccessibleDescription(/multicast address/);
 
+  await showSection("Disks");
   await user.click(screen.getByRole("button", { name: "Remove disk 1" }));
+  await showSection("Network");
   expect(screen.getByLabelText("MAC address")).not.toHaveAttribute("aria-invalid");
 });
 
@@ -145,7 +167,7 @@ it("allows at most 16 network interfaces", async () => {
     vm: [FRESH],
     node: [NODE],
   });
-  editFresh();
+  editFresh("nics");
   const user = userEvent.setup();
   const add = await screen.findByRole("button", { name: "Add an interface" });
   for (let i = 1; i < 16; i++) {
@@ -178,7 +200,7 @@ it("changes the security groups of a running VM's interfaces", async () => {
       return HttpResponse.json(web);
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=nics" });
   const user = userEvent.setup();
   const groups = await screen.findByRole("group", {
     name: "Security groups of interface 1",
@@ -210,7 +232,7 @@ it("drops the security groups of an interface moved to the user network", async 
     network: [{ id: "net", name: "lan", revision: 1, labels: {}, spec: { bridge: "br0" } }],
     "security-group": [securityGroup("ssh")],
   });
-  editFresh();
+  editFresh("nics");
   const user = userEvent.setup();
   const nic = await screen.findByRole("group", { name: "Network interface 1" });
   await within(nic).findByRole("option", { name: "lan" });
@@ -231,7 +253,7 @@ it("sets a snapshot schedule and checks how many to keep", async () => {
       return HttpResponse.json(web);
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=schedule" });
   const user = userEvent.setup();
   // 실행 중인 VM도 예약은 바꿀 수 있다.
   const every = await screen.findByLabelText("Take snapshots");
@@ -272,7 +294,7 @@ it("turns a snapshot schedule off", async () => {
       return HttpResponse.json(web);
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=schedule" });
   const user = userEvent.setup();
   const every = await screen.findByLabelText("Take snapshots");
   expect(every).toHaveValue("weekly");
@@ -296,7 +318,7 @@ it("explains the schedule and warns about raw disks", async () => {
   const raw = volume("web-data", "local");
   raw.spec.format = "raw";
   mockLists({ vm: [web], node: [NODE], volume: [volume("web-root", "local"), raw] });
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=schedule" });
   const user = userEvent.setup();
   const every = await screen.findByLabelText("Take snapshots");
   expect(every).toHaveAccessibleDescription(
@@ -311,7 +333,9 @@ it("explains the schedule and warns about raw disks", async () => {
     ),
   ).toBeVisible();
   // raw 디스크를 떼면 경고도 사라진다.
+  await showSection("Disks");
   await user.click(screen.getByRole("button", { name: "Remove disk 2" }));
+  await showSection("Snapshots");
   expect(screen.queryByText(/scheduled snapshots will fail/)).not.toBeInTheDocument();
 });
 
@@ -335,7 +359,7 @@ it("does not ask about memory for scheduled snapshots of disks in LVM-thin pools
       return HttpResponse.json(web);
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=schedule" });
   const user = userEvent.setup();
   // LV 스냅샷은 메모리를 담지 못하므로 묻지 않는다. 저장한 선택은 그대로 둔다(예약 작업이 이런 VM은
   // 메모리 없이 찍는다).
@@ -366,7 +390,7 @@ it("warns that disks in shared LVM pools cannot be snapshotted on a schedule", a
     volume: [root],
     "storage-pool": [pool("san", { backend: { kind: "lvm-shared", vg: "san" } })],
   });
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=schedule" });
   const user = userEvent.setup();
   await user.selectOptions(await screen.findByLabelText("Take snapshots"), "daily");
   expect(
@@ -480,7 +504,7 @@ it("says when no node has fencing on", async () => {
 });
 
 /** HA 가능 노드의 멈춘 VM app을 편집하는 화면. 보낸 본문을 모은다. */
-function editStoppedApp() {
+function editStoppedApp(section = "general") {
   mockLists({ vm: [vm("app", "stopped")], node: [FENCED], "ha-group": [haGroup("rack", 1)] });
   const bodies: { spec: { ha: unknown } }[] = [];
   server.use(
@@ -489,7 +513,10 @@ function editStoppedApp() {
       return HttpResponse.json(vm("app", "stopped"));
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/app/edit" });
+  renderPage(<VmEditPage />, {
+    path: "/vms/:name/edit",
+    url: `/vms/app/edit?section=${section}`,
+  });
   return bodies;
 }
 
@@ -610,7 +637,7 @@ it("keeps a running VM with ignored HA from activating HA", async () => {
 });
 
 /** VM `app`을 편집하는 화면. 보낸 본문을 모은다. */
-function editApp(app: ReturnType<typeof vm>) {
+function editApp(app: ReturnType<typeof vm>, section = "general") {
   mockLists({ vm: [app], node: [FENCED] });
   const bodies: { spec: { placement?: unknown } }[] = [];
   server.use(
@@ -619,7 +646,10 @@ function editApp(app: ReturnType<typeof vm>) {
       return HttpResponse.json(app);
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/app/edit" });
+  renderPage(<VmEditPage />, {
+    path: "/vms/:name/edit",
+    url: `/vms/app/edit?section=${section}`,
+  });
   return bodies;
 }
 
@@ -688,14 +718,13 @@ it("attaches a disk to a running VM and tracks the hotplug task", async () => {
     }),
     http.get(apiUrl("/tasks/t-hot"), () => HttpResponse.json(task("t-hot", "vm-hotplug", web.id))),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=disks" });
   const user = userEvent.setup();
   const root = await screen.findByRole("group", { name: "Disk 1" });
   // 켤 때 단 디스크는 바꾸지도 떼지도 못한다.
   expect(within(root).getByLabelText("Volume")).toBeDisabled();
   expect(screen.getByRole("button", { name: "Remove disk 1" })).toBeDisabled();
   expect(screen.getByText(/you can add disks at the end/)).toBeInTheDocument();
-  expect(screen.getByText(/within the maximums apply right away/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Attach a volume" }));
   const added = screen.getByRole("group", { name: "Disk 2" });
   await user.selectOptions(within(added).getByLabelText("Volume"), "web-data");
@@ -737,7 +766,7 @@ it("shows the server's reason when a running VM's hardware cannot change", async
 it("removes only the last device added while a VM runs", async () => {
   const web = hotVm(["web-root", "web-a", "web-b"], { disk_ports: [0, 1] });
   mockLists({ vm: [web], node: [NODE] });
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=disks" });
   const user = userEvent.setup();
   expect(await screen.findByRole("button", { name: "Remove disk 3" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Remove disk 2" })).toBeDisabled();
@@ -754,7 +783,7 @@ it("removes only the last device added while a VM runs", async () => {
 it("adds interfaces to a running VM but keeps the running ones", async () => {
   const web = hotVm(["web-root"]);
   mockLists({ vm: [web], node: [NODE] });
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=nics" });
   const user = userEvent.setup();
   const first = await screen.findByRole("group", { name: "Network interface 1" });
   expect(within(first).getByLabelText("Network")).toBeDisabled();
@@ -771,16 +800,19 @@ it("adds interfaces to a running VM but keeps the running ones", async () => {
 it("asks to restart a VM started without hotplug before changing its devices", async () => {
   const web = hotVm(["web-root"], null);
   mockLists({ vm: [web], node: [NODE] });
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=nics" });
   expect(
     await screen.findByText(
       "This VM was started without room for adding devices. Restart it once to attach or detach disks and interfaces while running.",
     ),
   ).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Attach a volume" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add an interface" })).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Network")).toBeDisabled();
+  expect(screen.getByRole("combobox", { name: "Network" })).toBeDisabled();
+  await showSection("Disks");
+  expect(screen.queryByRole("button", { name: "Attach a volume" })).not.toBeInTheDocument();
   // vCPU 코어와 메모리는 그대로 고칠 수 있다.
+  await showSection("General");
+  expect(screen.getByText(/within the maximums apply right away/)).toBeInTheDocument();
   expect(screen.getByLabelText("vCPU cores")).toBeEnabled();
   expect(screen.getByLabelText("Maximum vCPUs")).toBeEnabled();
 });
@@ -845,6 +877,7 @@ describe("replication", () => {
     await screen.findByRole("heading", { name: "Edit web" });
     await screen.findByRole("option", { name: "node-a" });
     await user.selectOptions(screen.getByLabelText("Node"), "node-a");
+    await showSection("Replication");
     expect(
       screen.getByText(/Copies disks on node-local pools to other nodes on a schedule/),
     ).toBeInTheDocument();
@@ -885,7 +918,7 @@ describe("replication", () => {
         return HttpResponse.json(FRESH);
       }),
     );
-    editFresh();
+    editFresh("replication");
     const user = userEvent.setup();
     await screen.findByRole("heading", { name: "Edit web" });
     const add = screen.getByRole("button", { name: "Add replication target" });
@@ -920,10 +953,11 @@ describe("replication", () => {
         return HttpResponse.json(FRESH);
       }),
     );
-    editFresh();
+    editFresh("schedule");
     const user = userEvent.setup();
     await screen.findByRole("heading", { name: "Edit web" });
     await user.selectOptions(screen.getByLabelText("Take snapshots"), "daily");
+    await showSection("Replication");
     await user.click(screen.getByRole("button", { name: "Add replication target" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(
@@ -960,8 +994,11 @@ describe("replication", () => {
     const user = userEvent.setup();
     const warning =
       "This VM cannot be restarted on another node: disk web-root is on node-local pool local and has no replica. Add replication.";
+    // 경고는 HA 설정 곁(일반 구획)에 있다.
     expect(await screen.findByText(warning)).toBeInTheDocument();
+    await showSection("Replication");
     await user.click(screen.getByRole("button", { name: "Add replication target" }));
+    await showSection("General");
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(body?.spec.replication).toEqual([{ node: "n2", schedule: "*/15" }]));
@@ -977,7 +1014,10 @@ describe("replication", () => {
         return HttpResponse.json(web);
       }),
     );
-    renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+    renderPage(<VmEditPage />, {
+      path: "/vms/:name/edit",
+      url: "/vms/web/edit?section=replication",
+    });
     const user = userEvent.setup();
     const row = await screen.findByRole("group", { name: "Replication target 1" });
     expect(within(row).getByLabelText("Node")).toHaveValue("n2");
@@ -1003,7 +1043,7 @@ describe("install media", () => {
       "storage-pool": [pool("local")],
       volume: media,
     });
-    editFresh();
+    editFresh("cloudInit");
     const user = userEvent.setup();
     await screen.findByRole("heading", { name: "Edit web" });
     await user.click(screen.getByLabelText("Set up the guest on first boot (cloud-init)"));
@@ -1030,7 +1070,7 @@ describe("install media", () => {
         return HttpResponse.json(web);
       }),
     );
-    renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+    renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=cloudInit" });
     const user = userEvent.setup();
     expect(await screen.findByText("A password is set.")).toBeVisible();
     expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
@@ -1059,17 +1099,21 @@ describe("install media", () => {
         HttpResponse.json(task("t-hot", "vm-hotplug", web.id)),
       ),
     );
-    renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+    renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=cdroms" });
     const user = userEvent.setup();
-    const cd = await screen.findByRole("group", { name: "CD-ROM drive 1" });
+    await screen.findByRole("group", { name: "CD-ROM drive 1" });
     expect(screen.queryByRole("button", { name: "Add a CD/DVD drive" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove CD-ROM drive 0" })).toBeDisabled();
+    await showSection("Boot order");
     expect(screen.getByText("Stop the VM to change the boot order.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Move cdrom1 up" })).toBeDisabled();
+    await showSection("First-boot setup");
     expect(screen.getByText(/apply at the next start/)).toBeVisible();
+    await showSection("CD/DVD");
+    const drive = screen.getByRole("group", { name: "CD-ROM drive 1" });
     // 볼륨 목록을 읽으면 ISO를 고를 수 있다.
-    await within(cd).findByRole("option", { name: "ubuntu" });
-    await user.selectOptions(within(cd).getByLabelText("Media of cdrom1"), "ubuntu");
+    await within(drive).findByRole("option", { name: "ubuntu" });
+    await user.selectOptions(within(drive).getByLabelText("Media of cdrom1"), "ubuntu");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Change hardware of web")).toBeInTheDocument();
     expect(body!.spec.cdroms).toEqual([{ iso: "alpine" }, { iso: "ubuntu" }]);
@@ -1080,7 +1124,7 @@ describe("install media", () => {
       spec: { ...installVm("web", "stopped").spec, ha: true },
     });
     mockLists({ vm: [web], node: [NODE], "storage-pool": [pool("local"), nas], volume: media });
-    renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit" });
+    renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=cdroms" });
     const cd = await screen.findByRole("group", { name: "CD-ROM drive 1" });
     await within(cd).findByRole("option", { name: "ubuntu" });
     const options = within(within(cd).getByLabelText("Media of cdrom1")).getAllByRole("option");
@@ -1100,7 +1144,7 @@ it("says why TPM and Secure Boot cannot be turned on and needs UEFI", async () =
     vm: [FRESH],
     node: [NODE],
   });
-  editFresh();
+  editFresh("security");
   const tpm = await screen.findByRole("switch", { name: "TPM 2.0" });
   await waitFor(() => expect(tpm).toBeDisabled());
   expect(
@@ -1114,12 +1158,15 @@ it("asks for UEFI before sending TPM", async () => {
     vm: [FRESH],
     node: [CAPABLE],
   });
-  editFresh();
+  editFresh("security");
   const user = userEvent.setup();
   await screen.findByRole("heading", { name: "Edit web" });
   await user.click(screen.getByRole("switch", { name: "TPM 2.0" }));
+  await showSection("General");
   await user.selectOptions(screen.getByLabelText("Firmware"), "bios");
   await user.click(screen.getByRole("button", { name: "Save" }));
+  // 저장하면 오류가 있는 구획(보안)이 열린다.
+  await screen.findByRole("switch", { name: "TPM 2.0" });
   // 이유와 입력 오류
   expect(screen.getAllByText("Needs UEFI firmware.").length).toBeGreaterThan(0);
   expect(screen.getByRole("switch", { name: "Secure Boot" })).toBeDisabled();
@@ -1130,7 +1177,7 @@ it("changes Secure Boot only through the firmware reset once the VM has UEFI var
     status: { ...vm("win", "stopped").status, firmware_node: "n1" },
   });
   mockLists({ vm: [win], node: [CAPABLE] });
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/win/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/win/edit?section=security" });
   const sb = await screen.findByRole("switch", { name: "Secure Boot" });
   expect(sb).toBeDisabled();
   expect(screen.getByText(/Change Secure Boot with "Reset firmware" on the VM page/)).toBeVisible();
@@ -1150,10 +1197,11 @@ it("changes the guest agent of a running VM and keeps Secure Boot locked", async
       return HttpResponse.json(app);
     }),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/app/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/app/edit?section=security" });
   const user = userEvent.setup();
   expect(await screen.findByRole("switch", { name: "Secure Boot" })).toBeDisabled();
   expect(screen.getByText("Stop the VM to change Secure Boot.")).toBeInTheDocument();
+  await showSection("Guest agent");
   await user.click(screen.getByRole("switch", { name: "QEMU guest agent" }));
   await user.click(
     screen.getByRole("switch", { name: "Freeze file systems for snapshots and backups" }),
@@ -1176,7 +1224,7 @@ it("shows the server's message when Secure Boot needs a firmware reset", async (
       ),
     ),
   );
-  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/win/edit" });
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/win/edit?section=security" });
   const user = userEvent.setup();
   await user.click(await screen.findByRole("switch", { name: "Secure Boot" }));
   await user.click(screen.getByRole("button", { name: "Save" }));
@@ -1190,7 +1238,7 @@ it("moves focus to the first wrong input of the first step with errors", async (
     vm: [FRESH],
     node: [NODE],
   });
-  editFresh();
+  editFresh("nics");
   const user = userEvent.setup();
   await screen.findByRole("heading", { name: "Edit web" });
   const nic = screen.getByRole("group", { name: "Network interface 1" });
@@ -1208,7 +1256,7 @@ it("warns when a simple-network rate limit can't run on any node (review 2 m2)",
     node: [NODE],
     network: [{ id: "net", name: "lan", revision: 1, labels: {}, spec: { bridge: "br0" } }],
   });
-  editFresh();
+  editFresh("nics");
   const user = userEvent.setup();
   const nic = await screen.findByRole("group", { name: "Network interface 1" });
   await within(nic).findByRole("option", { name: "lan" });
@@ -1221,4 +1269,106 @@ it("warns when a simple-network rate limit can't run on any node (review 2 m2)",
       "No node can rate-limit simple-network interfaces (no tc). Remove the rate limit or use an SDN network.",
     ),
   ).toBeVisible();
+});
+
+describe("section tabs and the save bar (plan 85-2)", () => {
+  const web = vm("web", "running", {
+    spec: { ...vm("web", "running").spec, nics: [] },
+    status: { ...vm("web", "running").status, hardware: hardware({ nics: [] }) },
+  });
+
+  it("shows one section at a time, has no review section and keeps Save in the bar", async () => {
+    mockLists({ vm: [web], node: [NODE] });
+    const { router, container } = editFresh();
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "Edit web" });
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "General",
+      "Disks",
+      "Network",
+      "CD/DVD",
+      "Boot order",
+      "Security",
+      "Guest agent",
+      "First-boot setup",
+      "Snapshots",
+      "Replication",
+    ]);
+    expect(screen.queryByText("Review")).not.toBeInTheDocument();
+    // 누른 구획만 보인다.
+    expect(screen.getByLabelText("Memory (MiB)")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Take snapshots")).not.toBeInTheDocument();
+    const bar = screen.getByRole("region", { name: "Save" });
+    expect(bar).toHaveAttribute("data-save-bar");
+    expect(bar.className).toContain("sticky");
+    expect(within(bar).getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(bar).toHaveTextContent("Nothing changed.");
+    await user.click(screen.getByRole("tab", { name: "Snapshots" }));
+    expect(router.state.location.search).toBe("?section=schedule");
+    expect(screen.getByLabelText("Take snapshots")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Memory (MiB)")).not.toBeInTheDocument();
+    // 저장 막대는 어느 구획에서나 있다.
+    expect(within(bar).getByRole("button", { name: "Save" })).toBeInTheDocument();
+    await expectNoAxeViolations(container, { disable: ["region"] });
+  });
+
+  it("counts what changed across sections and says how each change applies", async () => {
+    mockLists({ vm: [web], node: [NODE] });
+    let body: { spec: { memory_mib: number; snapshot_schedule: unknown } } | undefined;
+    server.use(
+      http.put(apiUrl(`/vms/${web.id}`), async ({ request }) => {
+        body = (await request.json()) as typeof body;
+        return HttpResponse.json(web);
+      }),
+    );
+    editFresh();
+    const user = userEvent.setup();
+    const memory = await screen.findByLabelText("Memory (MiB)");
+    const bar = screen.getByRole("region", { name: "Save" });
+    await user.clear(memory);
+    await user.type(memory, "4096");
+    expect(within(bar).getByRole("button", { name: "1 change" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    // 바뀐 구획의 탭에 표시가 붙는다.
+    expect(screen.getByRole("tab", { name: "General, Has changes" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Guest agent" }));
+    await user.click(screen.getByRole("switch", { name: "QEMU guest agent" }));
+    await user.click(within(bar).getByRole("button", { name: "2 changes" }));
+    expect(
+      within(bar)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["MemoryApplies right away", "Guest agentApplies after restart"]);
+    // 되돌리면 수가 준다.
+    await user.click(screen.getByRole("switch", { name: "QEMU guest agent" }));
+    expect(within(bar).getByRole("button", { name: "1 change" })).toBeInTheDocument();
+    await user.click(within(bar).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body!.spec.memory_mib).toBe(4096);
+  });
+
+  it("asks before leaving with unsaved changes", async () => {
+    mockLists({ vm: [web], node: [NODE] });
+    const { router } = editFresh();
+    const user = userEvent.setup();
+    const memory = await screen.findByLabelText("Memory (MiB)");
+    // 바뀐 것이 없으면 묻지 않고 떠난다 — 여기서는 바꾼 뒤 취소를 누른다.
+    await user.clear(memory);
+    await user.type(memory, "4096");
+    // 구획 탭을 오가는 것은 떠나는 것이 아니다.
+    await user.click(screen.getByRole("tab", { name: "Disks" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Cancel" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Discard 1 unsaved change?" });
+    expect(router.state.location.pathname).toBe("/vms/web/edit");
+    await user.click(within(ask).getByRole("button", { name: "Cancel" }));
+    expect(router.state.location.pathname).toBe("/vms/web/edit");
+    await user.click(screen.getByRole("link", { name: "Cancel" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard" }),
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe("/vms/web"));
+  });
 });

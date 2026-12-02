@@ -18,7 +18,7 @@ const FIELDS = [
   "net_tx",
 ];
 
-it("shows the VM's charts in the metrics tab after the summary", async () => {
+it("shows the VM's charts in the monitor tab after the overview", async () => {
   const web = vm("web", "running");
   const asked: { key: unknown; range: string | null }[] = [];
   mockLists({ vm: [web], node: [NODE] });
@@ -32,14 +32,14 @@ it("shows the VM's charts in the metrics tab after the summary", async () => {
   const { router } = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
   const tabs = await screen.findAllByRole("tab");
   expect(tabs.map((tab) => tab.textContent).slice(0, 3)).toEqual([
-    "Summary",
-    "Metrics",
+    "Overview",
+    "Monitor",
     "Hardware",
   ]);
   // 탭을 열기 전에는 묻지 않는다.
   expect(asked).toEqual([]);
-  await user.click(screen.getByRole("tab", { name: "Metrics" }));
-  const panel = screen.getByRole("tabpanel", { name: "Metrics" });
+  await user.click(screen.getByRole("tab", { name: "Monitor" }));
+  const panel = screen.getByRole("tabpanel", { name: "Monitor" });
   expect(
     await within(panel).findByRole("img", { name: /^Memory, last 1 hour: Memory \(RSS\) average/ }),
   ).toBeInTheDocument();
@@ -49,7 +49,7 @@ it("shows the VM's charts in the metrics tab after the summary", async () => {
   );
   await user.click(within(panel).getByRole("radio", { name: "1 year" }));
   expect(await within(panel).findByRole("img", { name: /^CPU, last 1 year:/ })).toBeInTheDocument();
-  expect(router.state.location.search).toBe("?tab=metrics&range=year");
+  expect(router.state.location.search).toBe("?tab=monitor&range=year");
   expect(asked).toEqual([
     { key: web.id, range: "hour" },
     { key: web.id, range: "year" },

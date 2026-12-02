@@ -91,11 +91,12 @@ export function kindHref(kind: string, id: string, name: string): string | undef
 /** VM 상세에서 그 Task를 볼 탭 */
 function vmTab(task: Task): string | undefined {
   const kind = task.spec.op.kind;
+  // 스냅샷과 백업은 한 탭("스냅샷·백업", 계획 85-2) — 백업은 그 탭의 백업 표로 내려 준다.
   if (kind.startsWith("snapshot-")) {
-    return "snapshots";
+    return "recovery";
   }
   if (kind === "vm-backup" || kind === "backup-replicate" || kind === "backup-live-restore") {
-    return "backups";
+    return "recovery#backups";
   }
   if (kind === "vm-firmware-reset" || kind === "vm-hotplug") {
     return "hardware";

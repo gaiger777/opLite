@@ -169,8 +169,8 @@ it("blocks other actions and shows the target while migrating", async () => {
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(button).toHaveAccessibleDescription("Not available while the VM is being migrated.");
   }
-  // 강제 정지·재시작은 케밥 메뉴에 있다.
-  await userEvent.click(screen.getByRole("button", { name: "Actions for web" }));
+  // 강제 정지·재시작은 전원 단추 옆 화살표 메뉴에 있다.
+  await userEvent.click(screen.getByRole("button", { name: "More power actions" }));
   for (const name of ["Force stop", "Reboot"]) {
     const item = screen.getByRole("menuitem", { name });
     expect(item).toHaveAttribute("aria-disabled", "true");

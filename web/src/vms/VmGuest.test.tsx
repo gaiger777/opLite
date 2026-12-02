@@ -52,10 +52,10 @@ function guest(answer: GuestInfoResponse, refreshed: GuestInfoResponse = answer)
   return calls;
 }
 
-it("shows what the guest agent reported on the summary", async () => {
+it("shows what the guest agent reported at the top of the guest tab", async () => {
   mockLists({ vm: [web], node: [NODE] });
   guest(ANSWER);
-  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web" });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=guest" });
   const card = (await screen.findByRole("heading", { name: "Guest agent" })).closest(
     "[data-slot=card]",
   )!;
@@ -66,7 +66,7 @@ it("shows what the guest agent reported on the summary", async () => {
   expect(card).toHaveTextContent("IP addresses10.0.0.5/24, fd00::5/64");
 });
 
-it("does not ask a VM without an agent channel", async () => {
+it("does not ask the guest from the overview", async () => {
   const plain = vm("plain", "running");
   mockLists({ vm: [plain], node: [NODE] });
   let asked = false;
@@ -76,11 +76,12 @@ it("does not ask a VM without an agent channel", async () => {
       return HttpResponse.json({ state: "no_agent" });
     }),
   );
+  // 개요는 에이전트 설정(꺼짐)만 보이고 게스트에 묻지 않는다 — 묻는 것은 게스트 탭을 열 때다.
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/plain" });
-  const card = (await screen.findByRole("heading", { name: "Guest agent" })).closest(
-    "[data-slot=card]",
-  )!;
-  expect(card).toHaveTextContent("SettingsOff");
+  const settings = await screen.findByRole("region", { name: "Settings" });
+  expect(
+    within(settings).getByText("Guest agent", { selector: "dt" }).closest("div"),
+  ).toHaveTextContent("Guest agentOff");
   expect(asked).toBe(false);
 });
 

@@ -1,34 +1,19 @@
-import { useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { cn } from "cn";
+import { ChevronUp } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ListPending } from "@/components/ListPending";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HOTPLUG_ERROR_CODES, serverErrorMessage } from "@/i18n/errors";
-import { choosableIsos } from "@/isos/isos";
-import { sdnNetworkNamed } from "@/sdn/ips";
-import { isStopped } from "@/vms/actions";
-import { fromVm, haActive, type NicRow, tcMissing, validate, type VmFormValues } from "@/vms/form";
-import { BootOrderSection } from "@/vms/form/BootOrderSection";
-import { CdromsSection } from "@/vms/form/CdromsSection";
-import { CloudInitSection } from "@/vms/form/CloudInitSection";
-import { DisksSection } from "@/vms/form/DisksSection";
-import { GuestAgentSection, SecuritySection } from "@/vms/form/FirmwareSection";
-import { GeneralSection } from "@/vms/form/GeneralSection";
-import { haEnabled } from "@/vms/ha";
-import { ownUse } from "@/numa/numa";
-import { deviceMode } from "@/vms/hotplug";
-import { NicsSection } from "@/vms/form/NicsSection";
-import { ReplicationSection } from "@/vms/form/ReplicationSection";
-import { ScheduleSection } from "@/vms/form/ScheduleSection";
-import { FormSteps, ReviewSection, StepSection } from "@/vms/form/FormSteps";
-import { errorCounts, FORM_STEPS, stepId } from "@/vms/form/steps";
-import { isConflict, trackHotplug, updateVm } from "@/vms/form/submit";
-import { firstLocalDisk } from "@/vms/replication";
-import { formSnapshotSupport } from "@/vms/snapshots";
+import { errorCounts, FORM_STEPS } from "@/vms/form/steps";
+import { isConflict, trackHotplug } from "@/vms/form/submit";
+import { ChangeList, RunningNotes, useVmEdit } from "@/vms/form/useVmEdit";
 import { useVmByName } from "@/vms/VmDetailPage";
 
 // VM 만들기는 계획 77-5부터 그림 한 화면(`vmBuilder/BuilderPage`)이다. 이 폼은 고치기만 한다.
@@ -43,7 +28,7 @@ export function VmEditPage() {
   if (vm === null) {
     return <h1 className="text-xl font-semibold">{t("vms.notFound", { name })}</h1>;
   }
-  return <VmForm key={vm.id} vm={vm} initial={fromVm(vm)} />;
+  return <VmForm key={vm.id} vm={vm} />;
 }
 
 /**
@@ -59,118 +44,69 @@ function firstInvalid(section: HTMLElement): HTMLElement | null {
   return error ? document.getElementById(error.id.slice(0, -"-error".length)) : null;
 }
 
-/** VM 고치기 */
-function VmForm({ vm, initial }: { vm: Vm; initial: VmFormValues }) {
+/**
+ * VM 고치기(계획 85-2): 구획 탭(누르면 그 구획만 보인다, 주소 `?section=`) + 아래 붙은 저장 막대("바뀐 것 n개"를 펼치면 무엇이
+ * 곧바로·재시작 뒤 적용되는지). 저장 단추는 늘 보인다. 바꾼 채 떠나려 하면 묻는다.
+ */
+function VmForm({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const nodes = useList("node");
-  const pools = useList("storage-pool");
-  const networks = useList("network");
-  const securityGroups = useList("security-group");
-  const volumes = useList("volume");
-  const groups = useList("ha-group");
-  const [values, setValues] = useState(initial);
-  // NIC마다 SDN 네트워크인지(계획 65 — 주소 칸과 cloud-init 주소). 목록을 읽기 전에는 모른다(빈 목록 → 단순으로 본다).
-  const sdnNics = values.nics.map((n) => sdnNetworkNamed(networks.data, n.network));
-  const noTc = tcMissing(nodes.data, values.node || (vm.status.node ?? ""));
-  const [revision, setRevision] = useState(vm.revision);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const form = useVmEdit(vm);
+  const [params, setParams] = useSearchParams();
+  const step = FORM_STEPS.find((s) => s === params.get("section")) ?? "general";
+  const show = (next: string) =>
+    setParams(
+      (p) => {
+        p.set("section", next);
+        return p;
+      },
+      { replace: true },
+    );
   const [failure, setFailure] = useState<{ message: string; conflict: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const panel = useRef<HTMLDivElement>(null);
   // 화면을 떠나면 저장 뒤 VM 화면으로 가지 않는다.
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
-  // 멈추지 않은 VM(서버의 `is_stopped`가 아닌)의 노드는 서버가 바꾸지 않는다.
-  const locked = !isStopped(vm);
-  // 실행 중인 VM의 디스크·NIC: 핫플러그 배치로 켰으면 끝에 붙이기·실행 중 붙인 것 떼기, 아니면 잠금
-  const mode = deviceMode(vm);
-  const layout = vm.status.hardware?.layout;
-
-  const change = (patch: Partial<VmFormValues>) => setValues((v) => ({ ...v, ...patch }));
-  // 행을 넣거나 빼면 행 번호로 단 오류가 다른 행을 가리키므로 지운다.
-  const changeRows = (
-    patch:
-      | Pick<VmFormValues, "disks">
-      | Pick<VmFormValues, "cdroms">
-      | Pick<VmFormValues, "nics" | "cloudInit">
-      | Pick<VmFormValues, "replication">,
-  ) => {
-    change(patch);
-    setErrors({});
-  };
-  // NIC를 빼면 cloud-init의 그 NIC 주소도 뺀다(주소는 NIC 순번을 따른다).
-  const changeNics = (nics: NicRow[]) => {
-    const removed = values.nics.findIndex((n, i) => nics[i] !== n);
-    const networks =
-      nics.length < values.nics.length && removed !== -1
-        ? values.cloudInit.networks.filter((_, i) => i !== removed)
-        : values.cloudInit.networks;
-    changeRows({
-      nics,
-      cloudInit: { ...values.cloudInit, networks },
-    });
-  };
-
-  // 이 VM에 붙어 있거나 아무 데도 붙지 않은 준비된 디스크 볼륨(ISO는 CD-ROM에만 넣는다)
-  const freeVolumes = (volumes.data ?? []).filter(
-    (v) =>
-      v.spec.content !== "iso" &&
-      v.status.phase === "ready" &&
-      (!v.status.attached_to || v.status.attached_to === vm.id),
+  const count = form.changes.length;
+  const dirty = count > 0;
+  // 바꾼 채 다른 화면으로 가면 묻는다(구획 탭은 같은 화면). 저장 중·로그인으로 보내기는 막지 않는다. 탭 닫기는 브라우저가 묻는다.
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty &&
+      !busy &&
+      !nextLocation.pathname.startsWith("/login") &&
+      currentLocation.pathname !== nextLocation.pathname,
   );
-  // CD-ROM에 넣을 ISO. HA·복제 VM은 공유 풀의 ISO만(서버의 400)
-  const isos = choosableIsos(
-    volumes.data ?? [],
-    pools.data,
-    haActive(values) || values.replication.length > 0,
-  );
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
-  // 디스크의 스냅샷 가능 여부(예약 스냅샷). 볼륨·풀 목록을 다 읽어야 안다.
-  const support = formSnapshotSupport(
-    values,
-    volumes.isSuccess ? volumes.data : undefined,
-    pools.isSuccess ? pools.data : undefined,
-  );
-
-  // 활성 HA인데 노드 로컬 풀의 디스크가 있고 복제가 없으면 그 디스크(그 노드가 죽으면 다른 노드에서 켤 수 없다).
-  // 볼륨·풀 목록을 다 읽어야 안다.
-  const noReplica =
-    haActive(values) && values.replication.length === 0 && volumes.isSuccess && pools.isSuccess
-      ? firstLocalDisk(
-          values.disks.map((d) => ({
-            volume: d.volume,
-            ...(d.kind === "new" && { pool: d.pool }),
-          })),
-          volumes.data,
-          pools.data,
-        )
-      : null;
-
-  /** 다른 사람이 바꾼 VM을 다시 읽는다. `vm`은 watch로 늘 최신이다(지워지면 이 폼은 사라진다). */
   function reload() {
-    setValues(fromVm(vm));
-    setRevision(vm.revision);
+    form.reload();
     setFailure(null);
   }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const found = validate(
-      values,
-      false,
-      (volumes.data ?? []).map((v) => v.name),
-      sdnNics,
-    );
-    // 오류를 바로 그려야 그 입력에 포커스를 줄 수 있다.
-    flushSync(() => setErrors(found));
+    const found = form.check();
     if (Object.keys(found).length > 0) {
-      // 오류가 있는 첫 단계로 옮기고 그 안의 첫 틀린 입력에 포커스를 준다(긴 폼·좁은 화면·화면 읽기 프로그램).
-      const first = FORM_STEPS.find((step) => errorCounts(found)[step]);
-      const section = document.getElementById(stepId(first ?? "general"));
-      section?.scrollIntoView?.({ block: "start" });
-      if (section) {
-        firstInvalid(section)?.focus({ preventScroll: true });
+      // 오류가 있는 첫 구획을 열고 그 안의 첫 틀린 입력에 포커스를 준다(긴 폼·좁은 화면·화면 읽기 프로그램).
+      const first = FORM_STEPS.find((s) => errorCounts(found)[s]) ?? "general";
+      if (first !== step) {
+        show(first);
       }
+      // 구획이 그려진 뒤에
+      setTimeout(() => {
+        if (panel.current) {
+          firstInvalid(panel.current)?.focus();
+        }
+      });
       return;
     }
     setBusy(true);
@@ -179,7 +115,7 @@ function VmForm({ vm, initial }: { vm: Vm; initial: VmFormValues }) {
     abort.current = controller;
     const { signal } = controller;
     try {
-      const task = await updateVm(vm, revision, values, sdnNics);
+      const task = await form.send();
       // 실행 중인 VM의 하드웨어를 바꾸는 Task를 알림으로 지켜본다.
       if (task) {
         void trackHotplug(task, t("tasks.op.vm-hotplug", { target: vm.name }));
@@ -203,143 +139,61 @@ function VmForm({ vm, initial }: { vm: Vm; initial: VmFormValues }) {
     }
   }
 
-  const counts = errorCounts(errors);
+  const counts = errorCounts(form.errors);
   return (
-    <form
-      onSubmit={submit}
-      className="grid max-w-5xl grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-[12rem_minmax(0,1fr)]"
-      noValidate
-    >
-      <div className="flex flex-wrap items-center gap-3 lg:col-span-2">
-        <h1 className="text-xl font-semibold">{t("vmForm.editTitle", { name: vm.name })}</h1>
-      </div>
-      {/* 긴 폼은 넓은 화면에서 쓰기 좋다(설계 §5.9 당직 보기). */}
-      <p className="text-sm text-muted-foreground md:hidden lg:col-span-2">
-        {t("common.desktopOnly")}
-      </p>
-      <FormSteps steps={FORM_STEPS} errors={counts} />
-      <div className="flex min-w-0 flex-col gap-4">
-        {mode === "locked" && (
-          <p className="text-sm text-muted-foreground">{t("vmForm.runningNote")}</p>
+    <form onSubmit={submit} className="flex w-full max-w-5xl flex-col gap-4" noValidate>
+      <h1 className="text-[22px] leading-tight font-[650] tracking-[-0.015em]">
+        {t("vmForm.editTitle", { name: vm.name })}
+      </h1>
+      <RunningNotes mode={form.mode} />
+      <Tabs value={step} onValueChange={show}>
+        <TabsList variant="line" aria-label={t("vmForm.steps")} className="border-b pb-1">
+          {FORM_STEPS.map((s) => {
+            const errors = counts[s] ?? 0;
+            const changed = form.changes.some((c) => c.step === s);
+            return (
+              <TabsTrigger
+                key={s}
+                value={s}
+                className={cn("flex-none px-2.5", errors > 0 && "text-danger-fg!")}
+              >
+                {t(`vmForm.step.${s}`)}
+                {errors > 0 && ` ${t("vmForm.stepErrors", { count: errors })}`}
+                {errors === 0 && changed && (
+                  <>
+                    <span className="sr-only">, {t("vmForm.changedHere")}</span>
+                    <span
+                      aria-hidden
+                      title={t("vmForm.changedHere")}
+                      className="size-1.5 rounded-full bg-primary"
+                    />
+                  </>
+                )}
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+        <TabsContent value={step} ref={panel} className="pt-2">
+          {/* 보내는 동안에는 고치지 못하게 한다. */}
+          <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
+            {form.section(step)}
+          </fieldset>
+        </TabsContent>
+      </Tabs>
+      <div
+        role="region"
+        aria-label={t("vmForm.saveBar")}
+        data-save-bar
+        className="sticky bottom-20 z-20 flex flex-col gap-2 rounded-xl border bg-popover px-4 py-2.5 text-[13px] shadow-md md:bottom-3"
+      >
+        {open && dirty && (
+          <ChangeList
+            changes={form.changes}
+            className="max-h-[max(8rem,30svh)] overflow-y-auto border-b pb-2"
+          />
         )}
-        {(mode === "live" || mode === "restart") && (
-          <p className="text-sm text-muted-foreground">{t("vmForm.runningNoteLive")}</p>
-        )}
-        {mode === "restart" && (
-          <p className="text-sm text-muted-foreground">{t("vmForm.restartForHotplug")}</p>
-        )}
-
-        {/* 보내는 동안에는 고치지 못하게 한다. */}
-        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
-          <StepSection step="general">
-            <GeneralSection
-              values={values}
-              errors={errors}
-              onChange={change}
-              nodes={nodes.data}
-              groups={groups.data?.map((g) => g.name).sort()}
-              creating={false}
-              locked={locked}
-              haLocked={locked && !haEnabled(vm.spec)}
-              live={mode === "live" || mode === "restart"}
-              autoMachine={false}
-              onMachineChosen={() => undefined}
-              noReplica={noReplica}
-              vmId={vm.id}
-              own={ownUse(vm, (id) => nodes.data?.find((n) => n.id === id)?.name)}
-            />
-          </StepSection>
-          <StepSection step="disks">
-            <DisksSection
-              values={values}
-              errors={errors}
-              onChange={change}
-              onRowsChange={(disks) => changeRows({ disks })}
-              volumes={freeVolumes}
-              pools={pools.data}
-              creating={false}
-              mode={mode}
-              saved={(vm.spec.disks ?? []).map((d) => d.volume)}
-              boot={layout?.boot_disks ?? 0}
-            />
-          </StepSection>
-          <StepSection step="nics">
-            <NicsSection
-              values={values}
-              errors={errors}
-              onChange={change}
-              onRowsChange={changeNics}
-              networks={networks.data}
-              securityGroups={securityGroups.data}
-              mode={mode}
-              saved={vm.spec.nics ?? []}
-              boot={layout?.boot_nics ?? 0}
-              template={vm.spec.template === true}
-              noTc={noTc}
-            />
-          </StepSection>
-          <StepSection step="cdroms">
-            <CdromsSection
-              values={values}
-              errors={errors}
-              onChange={change}
-              onRowsChange={(cdroms) => changeRows({ cdroms })}
-              isos={isos}
-              mode={mode}
-            />
-          </StepSection>
-          <StepSection step="boot">
-            <BootOrderSection
-              values={values}
-              errors={errors}
-              onChange={change}
-              locked={mode !== "free"}
-            />
-          </StepSection>
-          <StepSection step="security">
-            <SecuritySection
-              values={values}
-              errors={errors}
-              onChange={change}
-              nodes={nodes.data}
-              stopped={isStopped(vm)}
-              firmwareNode={vm.status.firmware_node ?? null}
-              live={mode !== "free"}
-            />
-          </StepSection>
-          <StepSection step="agent">
-            <GuestAgentSection values={values} onChange={change} live={mode !== "free"} />
-          </StepSection>
-          <StepSection step="cloudInit">
-            <CloudInitSection
-              values={values}
-              errors={errors}
-              onChange={change}
-              running={mode !== "free"}
-              sdn={sdnNics}
-            />
-          </StepSection>
-          <StepSection step="schedule">
-            <ScheduleSection values={values} errors={errors} onChange={change} support={support} />
-          </StepSection>
-          <StepSection step="replication">
-            <ReplicationSection
-              values={values}
-              errors={errors}
-              onChange={change}
-              onRowsChange={(replication) => changeRows({ replication })}
-              nodes={nodes.data}
-              pools={pools.data}
-              ownNode={values.node || (vm.status.node ?? "")}
-            />
-          </StepSection>
-
-          <StepSection step="review">
-            <ReviewSection values={values} nodes={nodes.data} creating={false} />
-          </StepSection>
-        </fieldset>
         {failure && (
-          <div role="alert" className="flex items-center gap-3 text-sm text-destructive">
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
             <span>{failure.message}</span>
             {failure.conflict && (
               <Button type="button" variant="outline" size="sm" onClick={reload}>
@@ -348,15 +202,43 @@ function VmForm({ vm, initial }: { vm: Vm; initial: VmFormValues }) {
             )}
           </div>
         )}
-        <div className="flex gap-2">
-          <Button type="submit" disabled={busy}>
-            {t("common.save")}
-          </Button>
-          <Button variant="ghost" asChild>
-            <Link to={`/vms/${encodeURIComponent(vm.name)}`}>{t("common.cancel")}</Link>
-          </Button>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {dirty ? (
+            <button
+              type="button"
+              id={listId}
+              aria-expanded={open}
+              onClick={() => setOpen((v) => !v)}
+              className="flex items-center gap-1 rounded font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span aria-live="polite" className="tabular-nums">
+                {t("vmForm.changed", { count })}
+              </span>
+              <ChevronUp aria-hidden className={cn("size-4", open && "rotate-180")} />
+            </button>
+          ) : (
+            <span className="text-muted-foreground">{t("vmForm.unchanged")}</span>
+          )}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button variant="ghost" size="sm" asChild>
+              <Link to={`/vms/${encodeURIComponent(vm.name)}`}>{t("common.cancel")}</Link>
+            </Button>
+            <Button type="submit" size="sm" disabled={busy}>
+              {t("common.save")}
+            </Button>
+          </div>
         </div>
       </div>
+      <ConfirmDialog
+        open={blocker.state === "blocked"}
+        onOpenChange={(o) => {
+          if (!o && blocker.state === "blocked") blocker.reset();
+        }}
+        title={t("vmForm.leaveTitle", { count })}
+        description={t("vmForm.leaveDescription")}
+        confirmLabel={t("forms.discard")}
+        onConfirm={async () => blocker.proceed?.()}
+      />
     </form>
   );
 }

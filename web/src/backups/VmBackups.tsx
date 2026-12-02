@@ -47,6 +47,7 @@ export function VmBackups({ vm }: { vm: Vm }) {
             {/* 풀 목록을 읽어야 백업 풀을 고른다. */}
             {!pools.isSuccess && <ListPending error={pools.error} />}
             <Button
+              variant="outline"
               size="sm"
               disabled={busy || !pools.isSuccess || !backups.isSuccess}
               onClick={(e) => {
@@ -104,7 +105,7 @@ export function VmBackups({ vm }: { vm: Vm }) {
   );
 }
 
-function CreateBackupDialog({
+export function CreateBackupDialog({
   vm,
   taken,
   returnFocus,

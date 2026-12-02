@@ -69,7 +69,7 @@ function resetReason(vm: Vm): string | null {
  * 보안 카드: TPM 2.0(상태가 있는 노드와 사본), Secure Boot, UEFI 변수가 있는 노드, 다음 시작 때 적용할 변경과 펌웨어 초기화.
  * UEFI 변수가 있는 VM(`firmware_node`)의 Secure Boot는 변수 초기화와 함께만 바꾼다(PUT은 409 `firmware_reset_required`).
  */
-export function VmSecurity({ vm }: { vm: Vm }) {
+export function VmSecurity({ vm, action }: { vm: Vm; action?: React.ReactNode }) {
   const { t } = useTranslation();
   const can = useVmCan(vm);
   const hint = useId();
@@ -104,11 +104,12 @@ export function VmSecurity({ vm }: { vm: Vm }) {
   }
 
   return (
-    <Card className="mt-6">
-      <CardHeader>
+    <Card>
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle>
           <h2 id="vm-security">{t("vms.security.title")}</h2>
         </CardTitle>
+        {action}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <dl aria-labelledby="vm-security" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
