@@ -52,7 +52,7 @@ const VmUsageWidget = lazy(() => loadWidgets().then((m) => ({ default: m.VmUsage
 const CustomizeDrawer = lazy(() => loadWidgets().then((m) => ({ default: m.CustomizeDrawer })));
 const LinkAlertsCard = lazy(() => loadWidgets().then((m) => ({ default: m.LinkAlertsCard })));
 const ResourcesWidget = lazy(() => loadWidgets().then((m) => ({ default: m.ResourcesWidget })));
-// 큰 클러스터 부하 차트는 기본으로 꺼져 있다 — 첫 화면 묶음에 두지 않는다
+// 큰 클러스터 부하 차트(기본 꺼짐)도 위젯 묶음에서 받는다 — 차트 틀(`MetricChart`)은 자원 줄의 대화상자와 함께 쓴다
 const ClusterChartsWidget = lazy(() =>
   loadWidgets().then((m) => ({ default: m.ClusterChartsWidget })),
 );
@@ -148,7 +148,8 @@ function SetupNudge({ inline = false }: { inline?: boolean }) {
       )}
     >
       <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <p className="min-w-0 flex-1 text-muted-foreground">
+      {/* 휴대폰에서는 글이 한 줄을 다 쓰고 단추는 그 아래(단추 옆에 끼어 한 낱말씩 줄이 바뀌던 것 — 홈 길이) */}
+      <p className="min-w-0 flex-1 text-muted-foreground max-sm:basis-[calc(100%-2rem)]">
         <span className="font-medium text-foreground">{t(`home.setupNeed.${top.id}.what`)}</span>
         {" — "}
         {t(`home.setupNeed.${top.id}.why`)}
@@ -274,7 +275,7 @@ function Dashboard() {
       { replace: true },
     );
   const unavailable = clusterRead ? new Set<WidgetId>() : CLUSTER_ONLY;
-  // 휴대폰에는 큰 클러스터 부하 차트를 그리지 않는다(좁은 폭에 맞지 않고 무겁다 — 당직 보기 설계). 자원 줄의 작은 추세는 그린다.
+  // 휴대폰에는 큰 클러스터 부하 차트를 그리지 않는다(좁은 폭에 맞지 않고 무겁다 — 당직 보기 설계). 자원 줄은 휴대폰에서 값만 보인다.
   const visible = layout.order.filter(
     (w) => !layout.hidden.includes(w) && !unavailable.has(w) && !(phone && w === "clusterCharts"),
   );
@@ -331,7 +332,21 @@ function Dashboard() {
         editing && "rounded-xl outline-2 outline-offset-4 outline-brand/50 outline-dashed",
       )}
     >
-      <Suspense fallback={loading}>{widget(id)}</Suspense>
+      <Suspense
+        fallback={
+          // 자원 줄은 받는 동안 제 높이의 빈 칸(아래 위젯이 밀리지 않게): 휴대폰 2×2 작은 카드, 좁은 화면 2×2, 넓은 화면 한 줄
+          id === "resources" ? (
+            <div
+              aria-hidden
+              className="h-[15.5rem] animate-pulse rounded-xl bg-muted/60 md:h-[28.25rem] xl:h-[13.75rem]"
+            />
+          ) : (
+            loading
+          )
+        }
+      >
+        {widget(id)}
+      </Suspense>
     </div>
   );
 
@@ -361,14 +376,14 @@ function Dashboard() {
         );
       }
       // 넓은 화면(1400px~): 왼쪽 + 고정 폭 오른쪽 기둥(위끝을 맞추고 각자 제 높이 — `items-start`). 그보다 좁으면 왼쪽 열
-      // 아래에 기둥 위젯을 두 열 격자로(한 줄 전체로 늘어진 좁은 카드가 되지 않게).
+      // 아래에 기둥 위젯을 폭에 맞는 만큼 나란히(17rem부터) — 마지막 줄의 위젯은 남는 폭을 채운다(혼자 남은 카드 옆이 비지 않게).
       return (
         <div
           key={key}
           className="grid grid-cols-1 items-start gap-5 min-[1400px]:grid-cols-[minmax(0,1fr)_17rem] 2xl:grid-cols-[minmax(0,1fr)_20rem]"
         >
           {column(row.main)}
-          <div className="grid min-w-0 grid-cols-1 gap-5 md:max-[1399px]:grid-cols-2 min-[1400px]:flex min-[1400px]:flex-col">
+          <div className="flex min-w-0 flex-col gap-5 md:max-[1399px]:flex-row md:max-[1399px]:flex-wrap md:max-[1399px]:*:flex-[1_1_17rem]">
             {row.side.map(box)}
           </div>
         </div>
@@ -376,9 +391,14 @@ function Dashboard() {
     });
   }
 
+  // `/cluster`를 다시 읽지 못했으면 옛 리더를 지금 리더처럼 말하지 않는다
   const leader =
     cluster &&
-    (health.leader ? t("home.leaderIs", { name: health.leader }) : t("dashboard.noLeader"));
+    (health.clusterStale
+      ? t("home.leaderUnknown")
+      : health.leader
+        ? t("home.leaderIs", { name: health.leader })
+        : t("dashboard.noLeader"));
   // 버전: 모두 같으면 그 버전, 섞였으면 "버전 섞임"(자세한 것은 상태 띠 아래 경고 한 줄)
   const version =
     health.versions.length > 1

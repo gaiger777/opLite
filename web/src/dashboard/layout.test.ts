@@ -100,6 +100,27 @@ it("turns the old default operator layout into the new default (version 4)", () 
   expect(parseLayout(JSON.stringify(older))).toEqual(DEFAULT_LAYOUT);
 });
 
+it("does not force the cluster charts on for an unversioned customized layout", () => {
+  // 판 표시 없는 손댄 배치(경보를 앞에, 클러스터 부하 꺼짐) — 판 2의 "한 번 켜 주기"는 없어졌다(판 4 기본은 꺼짐)
+  const old = {
+    order: [
+      "alerts",
+      "summary",
+      "nodes",
+      "vmUsage",
+      "tasks",
+      "favorites",
+      "pools",
+      "clusterCharts",
+    ],
+    hidden: ["pools", "clusterCharts"],
+  };
+  const migrated = parseLayout(JSON.stringify(old));
+  expect(migrated.hidden).toContain("clusterCharts");
+  expect(migrated.order.slice(0, 3)).toEqual(["alerts", "health", "resources"]);
+  expect(migrated.order.indexOf("clusterCharts")).toBeGreaterThan(migrated.order.indexOf("pools"));
+});
+
 it("keeps a customized layout and splits its summary in place (version 4)", () => {
   // 손댄 배치: 경보를 맨 앞에, 클러스터 부하 켬, 용량 여유 끔 → 순서·켜짐 그대로, 요약 자리에 상태 띠 + 자원 줄
   const old = {

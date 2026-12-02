@@ -18,6 +18,7 @@ import {
   type Range,
   useClusterHistory,
 } from "@/charts/metrics";
+import { focusBack } from "@/components/focusBack";
 import { InfoButton } from "@/components/InfoButton";
 import { Card } from "@/components/ui/card";
 import {
@@ -106,7 +107,7 @@ function ResourceCard({
   times: number[];
   range: Range;
   query: { isError: boolean; error: unknown };
-  onOpen(): void;
+  onOpen(from: HTMLButtonElement): void;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -116,7 +117,8 @@ function ResourceCard({
       role="group"
       aria-labelledby={id}
       data-resource-card={spec.id}
-      className="min-w-0 gap-2 px-4 py-3.5"
+      // 휴대폰은 두 칸의 작은 카드: 지금 값과 할당만(추세는 큰 차트로 — 홈 길이)
+      className="min-w-0 gap-2 px-4 py-3.5 max-md:gap-1.5 max-md:px-3 max-md:py-3"
     >
       <span className="flex items-center gap-1">
         {/* 제목이 큰 차트를 여는 단추다 */}
@@ -124,7 +126,7 @@ function ResourceCard({
           type="button"
           aria-haspopup="dialog"
           title={t("home.res.open", { name: title })}
-          onClick={onOpen}
+          onClick={(e) => onOpen(e.currentTarget)}
           className="group/open -mx-1 flex items-center gap-1 rounded px-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span id={id}>{title}</span>
@@ -136,17 +138,20 @@ function ResourceCard({
         </button>
         {help}
       </span>
-      <div className="flex min-w-0 items-baseline gap-1.5">
-        <span className="text-[26px] leading-none font-[650] whitespace-nowrap tabular-nums">
+      <div className="flex min-w-0 items-baseline gap-1.5 max-md:flex-col max-md:gap-1">
+        <span className="text-[26px] leading-none font-[650] whitespace-nowrap tabular-nums max-md:text-[22px]">
           {value}
         </span>
         {unit && (
-          <span className="truncate text-xs text-muted-foreground tabular-nums" title={unit}>
+          <span
+            className="truncate text-xs text-muted-foreground tabular-nums max-md:max-w-full"
+            title={unit}
+          >
             {unit}
           </span>
         )}
       </div>
-      <div className="flex min-h-9 min-w-0 flex-col justify-end text-xs text-muted-foreground">
+      <div className="flex min-w-0 flex-col justify-end text-xs text-muted-foreground md:min-h-9">
         {children}
       </div>
       {trend ? (
@@ -157,24 +162,24 @@ function ResourceCard({
             resource={trend.resource}
             max={trend.max}
             format={trend.format}
-            className="h-10 md:h-16"
+            className="h-16 max-md:hidden"
             label={t("home.spark", {
               name: trend.name ?? title,
               range: t(`home.range.${range}`),
               value: fmt(lastValue(trend.values)),
             })}
           />
-          <p className="truncate text-xs text-muted-foreground tabular-nums">
+          <p className="truncate text-xs text-muted-foreground tabular-nums max-md:hidden">
             {trend.name && `${trend.name} · `}
             {t("home.res.avgMax", { avg: fmt(trend.avg), max: fmt(trend.peak) })}
           </p>
         </>
       ) : query.isError ? (
-        <p className="flex h-10 items-center text-xs text-muted-foreground md:h-16">
+        <p className="flex h-16 items-center text-xs text-muted-foreground max-md:hidden">
           {errorMessage(t, query.error)}
         </p>
       ) : (
-        <div aria-hidden className="h-10 animate-pulse rounded-[3px] bg-muted/60 md:h-16" />
+        <div aria-hidden className="h-16 animate-pulse rounded-[3px] bg-muted/60 max-md:hidden" />
       )}
     </Card>
   );
@@ -193,6 +198,8 @@ export function ResourcesWidget({ range }: { range: Range }) {
   const history = useClusterHistory(range);
   const live = useNodeLive();
   const [open, setOpen] = useState<ChartSpec["id"] | null>(null);
+  // 큰 차트를 닫으면 연 카드 제목으로 포커스를 돌린다
+  const [opener, setOpener] = useState<HTMLButtonElement | null>(null);
 
   const totals = capacity.data?.totals;
   // 섞인 판(409)·읽기 전: 노드·VM 목록으로 셈한 할당
@@ -260,7 +267,10 @@ export function ResourcesWidget({ range }: { range: Range }) {
     times: data ? pointTimes(data, SPEC[id].fields) : [],
     range,
     query: history,
-    onOpen: () => setOpen(id),
+    onOpen: (from: HTMLButtonElement) => {
+      setOpener(from);
+      setOpen(id);
+    },
   });
   const left = [
     ...(data?.unreachable ?? []).map((n) => t("metrics.nodeUnreachable", { node: n })),
@@ -269,7 +279,7 @@ export function ResourcesWidget({ range }: { range: Range }) {
   ];
   return (
     <section aria-label={t("home.widget.resources")} className="flex flex-col gap-2">
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 md:gap-3 xl:grid-cols-4">
         <ResourceCard
           {...card("cpu")}
           title={t("home.cpu")}
@@ -367,9 +377,14 @@ export function ResourcesWidget({ range }: { range: Range }) {
         </p>
       )}
       <Dialog open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent
+          className="sm:max-w-2xl"
+          onCloseAutoFocus={(e) => focusBack(e, { current: opener })}
+        >
           <DialogHeader>
-            <DialogTitle>{t("metrics.clusterLoad")}</DialogTitle>
+            <DialogTitle>
+              {open && t("home.res.chartTitle", { name: t(`metrics.chart.${open}`) })}
+            </DialogTitle>
             {/* CPU는 코어 수로 가중한 %, 나머지는 노드 합이다(AVG만) */}
             <DialogDescription>
               {t("home.res.chartNote", { range: t(`home.range.${range}`) })}

@@ -6417,7 +6417,6 @@
         "danger": "위험"
       },
       "allOk": "상태 타일이 모두 정상입니다.",
-      "why": "클러스터 상태 {{state}} — 까닭 {{count}}개 보기",
       "reasons": "살펴볼 것",
       "quorum": "제어부(쿼럼)",
       "quorumHeld": "쿼럼 유지",
@@ -6444,14 +6443,26 @@
       "noSchedule": "일정 없음",
       "schedules_one": "일정 {{count}}개",
       "schedules_other": "일정 {{count}}개",
-      "backups24h": "24시간 성공 {{ok}} · 실패 {{failed}}"
+      "backups24h": "24시간 성공 {{ok}} · 실패 {{failed}}",
+      "why_one": "클러스터 상태 {{state}} — 까닭 {{count}}개 보기",
+      "why_other": "클러스터 상태 {{state}} — 까닭 {{count}}개 보기",
+      "checking": "확인 중",
+      "partial": "일부 알 수 없음",
+      "unknown": "알 수 없음",
+      "clusterStale": "클러스터를 다시 읽지 못했습니다",
+      "noMembers": "멤버를 아직 모릅니다",
+      "singleNode": "단일 노드",
+      "noSpareHint": "한 대만 멈춰도 클러스터가 멈춥니다 — 투표 전용 노드(위트니스)를 두세요",
+      "noSpareDown": "한 대만 더 멈추면 클러스터가 멈춥니다"
     },
     "res": {
       "open": "{{name}} 차트 크게 보기",
       "openHint": "차트 크게 보기",
       "avgMax": "평균 {{avg}} · 최대 {{max}}",
-      "chartNote": "지난 {{range}}의 클러스터 전체 값입니다. CPU는 코어 수로 가중한 %, 나머지는 노드 합입니다."
-    }
+      "chartNote": "지난 {{range}}의 클러스터 전체 값입니다. CPU는 코어 수로 가중한 %, 나머지는 노드 합입니다.",
+      "chartTitle": "클러스터 {{name}}"
+    },
+    "leaderUnknown": "리더 알 수 없음"
   },
   "hardware": {
     "health": {

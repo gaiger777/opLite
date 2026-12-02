@@ -6417,7 +6417,6 @@
         "danger": "Critical"
       },
       "allOk": "Every status tile is healthy.",
-      "why": "Cluster state {{state}} — show {{count}} reasons",
       "reasons": "Needs attention",
       "quorum": "Control plane (quorum)",
       "quorumHeld": "Quorum held",
@@ -6425,7 +6424,7 @@
       "voters": "{{online}}/{{total}} voters online",
       "spare_one": "tolerates {{count}} more failure",
       "spare_other": "tolerates {{count}} more failures",
-      "noSpare": "no failure headroom",
+      "noSpare": "No failure headroom",
       "ha": "Failure readiness (HA)",
       "haLevel": {
         "ok": "N+1 met",
@@ -6444,14 +6443,26 @@
       "noSchedule": "No schedule",
       "schedules_one": "{{count}} schedule",
       "schedules_other": "{{count}} schedules",
-      "backups24h": "24 h: {{ok}} ok · {{failed}} failed"
+      "backups24h": "24 h: {{ok}} ok · {{failed}} failed",
+      "why_one": "Cluster state {{state}} — show {{count}} reason",
+      "why_other": "Cluster state {{state}} — show {{count}} reasons",
+      "checking": "Checking",
+      "partial": "Partly unknown",
+      "unknown": "Unknown",
+      "clusterStale": "Could not read the cluster again",
+      "noMembers": "Members are not known yet",
+      "singleNode": "Single node",
+      "noSpareHint": "One more stopped node stops the cluster — add a vote-only node (witness)",
+      "noSpareDown": "one more stopped voter stops the cluster"
     },
     "res": {
       "open": "Open the {{name}} chart",
       "openHint": "open the large chart",
       "avgMax": "avg {{avg}} · max {{max}}",
-      "chartNote": "Cluster-wide values for the last {{range}}. CPU is a core-weighted %, the rest are sums over nodes."
-    }
+      "chartNote": "Cluster-wide values for the last {{range}}. CPU is a core-weighted %, the rest are sums over nodes.",
+      "chartTitle": "Cluster {{name}}"
+    },
+    "leaderUnknown": "leader unknown"
   },
   "hardware": {
     "health": {

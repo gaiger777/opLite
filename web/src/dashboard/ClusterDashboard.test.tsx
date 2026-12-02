@@ -14,25 +14,29 @@ import { apiUrl, server } from "@/test/server";
 
 beforeEach(() => localStorage.clear());
 
-const cluster = () =>
+const member = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  name: id,
+  cluster_address: "a",
+  cluster_addresses: ["a"],
+  online: true,
+  voter: true,
+  ...extra,
+});
+
+const cluster = (members: unknown[] = [member("n1", { name: "node-a" })]) =>
   http.get(apiUrl("/cluster"), () =>
-    HttpResponse.json({
-      name: "lab",
-      ca_fingerprint: "x",
-      leader: "n1",
-      node: "n1",
-      members: [
-        {
-          id: "n1",
-          name: "node-a",
-          cluster_address: "a",
-          cluster_addresses: ["a"],
-          online: true,
-          voter: true,
-        },
-      ],
-    }),
+    HttpResponse.json({ name: "lab", ca_fingerprint: "x", leader: "n1", node: "n1", members }),
   );
+
+/** UUIDv7의 앞 48비트가 만든 시각(ms) */
+const v7 = (ms: number, tail = "000000000001") => {
+  const hex = ms.toString(16).padStart(12, "0");
+  return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-${tail}`;
+};
+
+/** 판정 "충족" */
+const READY_OK = { stale: false, readiness: { level: "ok", spare_mib: 4096, nodes: [] } };
 
 it("counts the voters a cluster can still lose before it stops", () => {
   const members = (
@@ -60,17 +64,20 @@ it("counts the voters a cluster can still lose before it stops", () => {
 it("shows failure readiness and backup protection as status tiles", async () => {
   const web = vm("web", "running");
   const now = Math.floor(Date.now() / 1000);
-  const made = (n: number, phase: "ready" | "failed", created_at: number) =>
-    backup(`b${n}`, web, n, { status: { phase, created_at } });
   mockLists({
     node: [NODE],
     vm: [web],
     "backup-job": [backupJob("nightly", 1)],
     backup: [
-      made(1, "ready", now - 3600),
-      made(2, "failed", now - 7200),
-      // 어제보다 오래된 백업은 세지 않는다
-      made(3, "failed", now - 3 * 24 * 3600),
+      backup("b1", web, 1, { status: { phase: "ready", created_at: now - 3600 } }),
+      // 실패한 백업은 서버가 만든 시각을 적지 않는다 — id(UUIDv7)의 시각으로 센다
+      {
+        ...backup("b2", web, 2, { status: { phase: "failed", created_at: null } }),
+        id: v7(Date.now() - 2 * 3600_000),
+      },
+      // 어제보다 오래된 실패(옛 id)는 세지 않는다
+      backup("b3", web, 3, { status: { phase: "failed", created_at: null } }),
+      backup("b4", web, 4, { status: { phase: "ready", created_at: now - 3 * 24 * 3600 } }),
     ],
   });
   server.use(
@@ -101,7 +108,7 @@ it("warns when VMs have no backup schedule and leaves the HA tile neutral before
   server.use(cluster());
   renderPage(<DashboardPage />);
   const protection = await screen.findByRole("group", { name: "Protection (backup)" });
-  expect(protection).toHaveAttribute("data-tone", "warning");
+  await waitFor(() => expect(protection).toHaveAttribute("data-tone", "warning"));
   expect(within(protection).getByRole("link", { name: /No schedule/ })).toHaveAttribute(
     "href",
     "/backup-jobs",
@@ -111,7 +118,7 @@ it("warns when VMs have no backup schedule and leaves the HA tile neutral before
   expect(ha).toHaveAttribute("data-tone", "neutral");
   // 판정 없는 타일은 전체 상태에 넣지 않는다 — 백업 하나만 주의
   expect(
-    await screen.findByRole("button", { name: "Cluster state Warning — show 1 reasons" }),
+    await screen.findByRole("button", { name: "Cluster state Warning — show 1 reason" }),
   ).toBeInTheDocument();
 });
 
@@ -180,23 +187,22 @@ it("shows CPU, memory, storage and network now with a trend, and opens the large
   await expectNoAxeViolations(container);
 
   // 카드 제목을 누르면 그 지표의 큰 차트(평균·최대·최소 표) — 옛 "클러스터 부하" 위젯의 숫자가 한 번에 닿는다
-  await userEvent.click(
-    within(memory).getByRole("button", { name: "Memory, open the large chart" }),
-  );
-  const dialog = await screen.findByRole("dialog", { name: "Cluster load" });
+  const opener = within(memory).getByRole("button", { name: "Memory, open the large chart" });
+  await userEvent.click(opener);
+  const dialog = await screen.findByRole("dialog", { name: "Cluster Memory" });
   const legend = await within(dialog).findByRole("table", { name: "Memory summary" });
   expect(within(legend).getByRole("row", { name: /^Used/ })).toHaveTextContent(
     "Used6.7 GiB8 GiB4 GiB",
   );
+  // 닫으면 연 카드 제목으로 포커스가 돌아간다
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(opener).toHaveFocus();
 });
 
 it("says how long ago a recent task ran, with the time on hover", async () => {
   const web = vm("web", "running");
-  // UUIDv7의 앞 48비트가 만든 시각(ms)
-  const id = (ms: number) => {
-    const hex = ms.toString(16).padStart(12, "0");
-    return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-000000000001`;
-  };
+  const id = (ms: number) => v7(ms);
   mockLists({
     node: [NODE],
     vm: [web],
@@ -219,4 +225,133 @@ it("says how long ago a recent task ran, with the time on hover", async () => {
   expect(time).toHaveTextContent("5 min. ago");
   expect(time.title).not.toBe("");
   expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent("just now");
+});
+
+it("warns when a cluster with every voter online cannot lose one, but not for a single node", async () => {
+  mockLists({ node: [NODE], vm: [] });
+  // 위트니스 없는 2대: 쿼럼은 지키지만 한 대만 멈춰도 멈춘다
+  server.use(cluster([member("n1", { name: "node-a" }), member("n2")]));
+  const two = renderPage(<DashboardPage />);
+  let quorum = await screen.findByRole("group", { name: "Control plane (quorum)" });
+  await waitFor(() => expect(quorum).toHaveAttribute("data-tone", "warning"));
+  expect(quorum).toHaveTextContent(
+    "No failure headroom2/2 voters online · leader node-aOne more stopped node stops the cluster — add a vote-only node (witness)",
+  );
+  // 멤버 표와 위트니스 설명이 있는 클러스터 화면으로
+  expect(within(quorum).getByRole("link")).toHaveAttribute("href", "/cluster");
+  two.unmount();
+
+  // 3대(위트니스 포함)면 한 대를 더 견딘다
+  server.use(cluster([member("n1"), member("n2"), member("w", { witness: true })]));
+  const three = renderPage(<DashboardPage />);
+  quorum = await screen.findByRole("group", { name: "Control plane (quorum)" });
+  await waitFor(() => expect(quorum).toHaveAttribute("data-tone", "success"));
+  expect(quorum).toHaveTextContent("tolerates 1 more failure");
+  three.unmount();
+
+  server.use(cluster());
+  renderPage(<DashboardPage />);
+  quorum = await screen.findByRole("group", { name: "Control plane (quorum)" });
+  await waitFor(() => expect(quorum).toHaveAttribute("data-tone", "success"));
+  expect(quorum).toHaveTextContent("Single node1/1 voters online · leader node-a");
+});
+
+/** 모든 타일이 정상인 한 대짜리 클러스터(판정만 바꿔 가며 본다) */
+function healthy(readiness: Parameters<typeof http.get>[1]) {
+  mockLists({ node: [NODE], vm: [vm("web", "running")], "backup-job": [backupJob("nightly", 1)] });
+  server.use(cluster(), http.get(apiUrl("/ha/readiness"), readiness));
+}
+
+const pill = () => document.querySelector("[data-health]");
+
+it("says healthy only when every tile is known and fine", async () => {
+  healthy(() => HttpResponse.json(READY_OK));
+  renderPage(<DashboardPage />);
+  await waitFor(() => expect(pill()).toHaveAttribute("data-health", "success"));
+  expect(pill()).toHaveTextContent("Healthy");
+});
+
+it("says checking while a tile is still loading, never healthy or critical", async () => {
+  healthy(() => new Promise<never>(() => {}));
+  renderPage(<DashboardPage />);
+  const ha = await screen.findByRole("group", { name: "Failure readiness (HA)" });
+  expect(ha).toHaveTextContent("Loading…");
+  // 다른 타일이 모두 정상이 된 뒤에도 "확인 중"
+  await waitFor(() =>
+    expect(screen.getByRole("group", { name: "Protection (backup)" })).toHaveAttribute(
+      "data-tone",
+      "success",
+    ),
+  );
+  expect(pill()).toHaveAttribute("data-health", "checking");
+  expect(pill()).toHaveTextContent("Checking");
+});
+
+it("says partly unknown when a tile failed to load, and keeps the tile with its error", async () => {
+  healthy(() => HttpResponse.json({ code: "internal", message: "boom" }, { status: 500 }));
+  renderPage(<DashboardPage />);
+  await waitFor(() => expect(pill()).toHaveAttribute("data-health", "partial"), {
+    timeout: 4000,
+  });
+  expect(pill()).toHaveTextContent("Partly unknown");
+  expect(screen.getByRole("group", { name: "Failure readiness (HA)" })).toHaveAttribute(
+    "data-tone",
+    "neutral",
+  );
+});
+
+it("leaves out the HA tile only on a mixed-version cluster", async () => {
+  healthy(() => HttpResponse.json({ code: "cluster_upgrading", message: "x" }, { status: 409 }));
+  renderPage(<DashboardPage />);
+  await waitFor(() => expect(pill()).toHaveAttribute("data-health", "success"));
+  expect(screen.queryByRole("group", { name: "Failure readiness (HA)" })).toBeNull();
+});
+
+it("treats an empty member list as unknown, not as lost quorum", async () => {
+  healthy(() => HttpResponse.json(READY_OK));
+  server.use(cluster([]));
+  renderPage(<DashboardPage />);
+  const quorum = await screen.findByRole("group", { name: "Control plane (quorum)" });
+  await waitFor(() => expect(quorum).toHaveTextContent("UnknownMembers are not known yet"));
+  expect(quorum).toHaveAttribute("data-tone", "neutral");
+  await waitFor(() => expect(pill()).toHaveAttribute("data-health", "partial"));
+});
+
+it("shows the quorum and the leader as unknown when the cluster cannot be read again", async () => {
+  healthy(() => HttpResponse.json(READY_OK));
+  const { queryClient } = renderPage(<DashboardPage />);
+  const quorum = await screen.findByRole("group", { name: "Control plane (quorum)" });
+  await waitFor(() => expect(quorum).toHaveTextContent("Single node"));
+  expect(screen.getByText(/^leader node-a/)).toBeInTheDocument();
+  // 멤버·리더는 watch가 없어 주기로 다시 읽는다
+  expect(
+    queryClient
+      .getQueryCache()
+      .find({ queryKey: ["cluster"] })!
+      .observers.some((o) => o.options.refetchInterval === 10_000),
+  ).toBe(true);
+  server.use(
+    http.get(apiUrl("/cluster"), () =>
+      HttpResponse.json({ code: "internal", message: "boom" }, { status: 500 }),
+    ),
+  );
+  await queryClient.refetchQueries({ queryKey: ["cluster"] });
+  await waitFor(() => expect(quorum).toHaveTextContent("UnknownCould not read the cluster again"));
+  expect(quorum).toHaveAttribute("data-tone", "neutral");
+  // 이름은 그대로, 리더는 옛 값을 말하지 않는다
+  expect(screen.getByRole("heading", { level: 1, name: "lab cluster" })).toBeInTheDocument();
+  expect(screen.getByText(/^leader unknown/)).toBeInTheDocument();
+  expect(pill()).toHaveAttribute("data-health", "partial");
+});
+
+it("lets a click on the nodes tile through unless it lands on the hardware chip", async () => {
+  const down = { ...NODE, id: "n2", name: "node-b", status: { ...NODE.status, online: false } };
+  mockLists({ node: [NODE, down], vm: [] });
+  server.use(cluster());
+  renderPage(<DashboardPage />);
+  const nodes = await screen.findByRole("group", { name: "Nodes" });
+  await waitFor(() => expect(nodes).toHaveTextContent("1 offline"));
+  // 하드웨어 칩이 없으면 따로 눌리는 줄(타일 링크를 덮는 자리)이 없다
+  expect(nodes.querySelector(".z-10")).toBeNull();
+  expect(within(nodes).getAllByRole("link")).toHaveLength(1);
 });

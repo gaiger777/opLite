@@ -48,27 +48,25 @@ export const PRESETS = {
 export type PresetName = keyof typeof PRESETS;
 
 /**
- * 저장 판. 판이 오르며 새로 기본이 된 위젯은 그보다 옛 판으로 저장된 배치에서 한 번 켜 준다(사용자가 다시 끄면 새 판으로
- * 저장되므로 그 뒤로는 존중한다). 판 1(표시 없음) → 2: 클러스터 부하 차트. 판 3: 오른쪽 맵 축소판(`map`)을 뺐다 —
+ * 저장 판. 판 1(표시 없음) → 2: 클러스터 부하 차트가 기본으로 켜졌다(판 4에서 다시 기본 꺼짐 — 옛 배치에서 억지로 켜지
+ * 않는다, 사용자가 둔 대로다). 판 3: 오른쪽 맵 축소판(`map`)을 뺐다 —
  * 맵은 노드별 현황의 "맵" 보기와 큰 맵 서랍 하나다(사용자 피드백 — 겹침). 옛 배치의 `map`은 모르는 위젯이라 버린다.
  * 용량 여유(`capacity`, 계획 81)는 판을 올리지 않는다 — 저장 뒤에 생긴 위젯이라 `parseLayout`이 끝에 켜진 채 붙인다.
  * 판 4(클러스터 대시보드): 요약 숫자(`summary`)가 상태 띠(`health`)와 자원 줄(`resources`)로 나뉘었다 — 옛 배치의 `summary`
  * 자리에 둘을 넣는다. 옛 운영자 기본 그대로인 배치는 새 기본이 된다(클러스터 부하 차트 끔, 용량 여유는 오른쪽 기둥).
  */
 export const LAYOUT_VERSION = 4;
-/** 판 3의 운영자 기본에서 켜진 위젯(`summary`는 이미 둘로 바꾼 뒤) */
+/** 판 3까지의 운영자 기본에서 켜진 위젯(`summary`는 이미 둘로 바꾼 뒤, 클러스터 부하 차트는 빼고 견준다) */
 const OLD_OPERATOR: readonly WidgetId[] = [
   "health",
   "resources",
   "nodes",
   "vmUsage",
-  "clusterCharts",
   "alerts",
   "tasks",
   "favorites",
   "capacity",
 ];
-const NEWLY_DEFAULT: Record<number, readonly WidgetId[]> = { 2: ["clusterCharts"] };
 
 export interface HomeLayout {
   /** 모든 위젯의 순서(켜지 않은 것도 자리를 기억한다) */
@@ -102,17 +100,6 @@ export function parseLayout(raw: string | null): HomeLayout {
       saved < 4 ? list.flatMap((w) => (w === "summary" ? ["health", "resources"] : [w])) : list;
     const order = [...new Set(split(v.order).filter(isWidget))];
     const hidden = new Set(split(Array.isArray(v.hidden) ? v.hidden : []).filter(isWidget));
-    for (let n = saved + 1; n <= LAYOUT_VERSION; n += 1) {
-      for (const w of NEWLY_DEFAULT[n] ?? []) {
-        hidden.delete(w);
-        // 그때의 운영자 기본에서 앞에 오던 위젯 바로 뒤로(옛 기본 순서에서는 맨 뒤쪽이었다)
-        const before = OLD_OPERATOR[OLD_OPERATOR.indexOf(w) - 1];
-        if (order.includes(w) && before && order.includes(before)) {
-          order.splice(order.indexOf(w), 1);
-          order.splice(order.indexOf(before) + 1, 0, w);
-        }
-      }
-    }
     for (const w of WIDGETS) {
       if (!order.includes(w)) {
         order.push(w);
@@ -120,7 +107,9 @@ export function parseLayout(raw: string | null): HomeLayout {
       }
     }
     // 옛 운영자 기본을 그대로 쓰던 사용자는 새 기본으로(손댄 배치는 순서·켜짐을 그대로 둔다)
-    if (saved < 4 && order.filter((w) => !hidden.has(w)).join() === OLD_OPERATOR.join()) {
+    // 큰 클러스터 부하 차트는 판 1의 기본에서 꺼져 있었고 판 2~3에서 켜져 있었다 — 어느 쪽이든 옛 기본이다
+    const shown = order.filter((w) => !hidden.has(w) && w !== "clusterCharts");
+    if (saved < 4 && shown.join() === OLD_OPERATOR.join()) {
       return DEFAULT_LAYOUT;
     }
     return { order, hidden: order.filter((w) => hidden.has(w)) };

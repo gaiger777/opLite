@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Info, X } from "lucide-react";
 import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -58,7 +59,13 @@ export function PageHeader({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <div
+          className={cn(
+            "flex min-w-0 items-center gap-1.5",
+            // 상태 칩이 있으면 좁은 폭에서 다음 줄로 넘긴다(다른 화면의 머리는 그대로)
+            badge != null && badge !== false && "flex-wrap gap-x-2 gap-y-1",
+          )}
+        >
           <h1 id={id} className="text-[22px] leading-tight font-[650] tracking-[-0.015em]">
             {title}
           </h1>
