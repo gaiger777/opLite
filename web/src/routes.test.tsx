@@ -209,16 +209,7 @@ it.each([
   [
     "/settings/certificates",
     "Certificates",
-    [
-      "General",
-      "Updates",
-      "High availability",
-      "CPU & compatibility",
-      "Notification targets",
-      "Monitoring",
-      "Sign-in & two-factor",
-      "Certificates",
-    ],
+    ["General", "Notification targets", "Sign-in & two-factor", "Certificates"],
   ],
 ] as const)("opens %s lazily", async (path, title, tabs) => {
   server.use(
