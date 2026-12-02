@@ -36,6 +36,8 @@ async fn openapi_document_is_served_without_login() {
         "/nodes/{key}/hardware",
         "/nodes/{key}/hardware-settings",
         "/nodes/{key}/hardware-settings/test",
+        "/ai/settings",
+        "/ai/disclosure",
         "/nodes/{key}/metrics",
         "/nodes/{key}/disks",
         "/ceph",

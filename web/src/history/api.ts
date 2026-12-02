@@ -33,6 +33,7 @@ export const SOURCES: readonly ChangeSource[] = [
   "api",
   "apply",
   "terraform",
+  "assistant",
   "task",
   "system",
 ];

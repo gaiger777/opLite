@@ -515,6 +515,7 @@ pub const FEATURES: &[&str] = &[
     FOLDER_WORKSPACES,
     RULE_BUILDER,
     HARDWARE_HEALTH,
+    AI_ASSISTANT,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -574,6 +575,11 @@ pub const RULE_BUILDER: &str = "rule-builder";
 /// `GET /nodes/{key}/hardware`, 종류 `NodeHardware`(82-5), 하드웨어 경보 조건(82-6). 옛 노드는 새 종류·조건을 풀지 못하므로
 /// 모든 노드가 알릴 때만 노드가 상태를 쓰고 API가 설정·규칙을 받는다(409 `cluster_upgrading`).
 pub const HARDWARE_HEALTH: &str = "hardware-health";
+
+/// AI 운영 도우미(계획 84 §9): 종류 `AiAssistant`, 권한 `assistant.use`, 변경 출처 `assistant`, `/ai/*` 끝점, VM 이동·동작의
+/// `dry_run`, 노드 사이 RPC `AiCall`·`AiStream`. 옛 노드는 새 종류·권한·출처를 풀지 못하므로 끝점은 모든 노드가 알릴 때만
+/// 받는다(409 `cluster_upgrading`).
+pub const AI_ASSISTANT: &str = "ai-assistant";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1274,7 +1280,8 @@ mod tests {
                 "capacity-forecast",
                 "folder-workspaces",
                 "rule-builder",
-                "hardware-health"
+                "hardware-health",
+                "ai-assistant"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1493,7 +1500,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&HARDWARE_HEALTH));
+        assert_eq!(FEATURES.last(), Some(&AI_ASSISTANT));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

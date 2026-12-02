@@ -126,6 +126,48 @@ export interface paths {
         patch: operations["patch_dns"];
         trace?: never;
     };
+    "/ai/disclosure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 무엇이 클러스터 밖으로 나가는지: 공급자 호스트·모델·켠 도구 묶음과 묶음마다 보내는 자료·가리기·보존·관리자 문구·보내지
+         *     않는 것. `assistant.use`가 있으면 누구나 읽는다. 꺼져 있으면 404 `ai_disabled`.
+         */
+        get: operations["get_ai_disclosure"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** AI 도우미 설정(API 키는 있는지만). 둔 적이 없으면 기본값(꺼짐, `revision` 없음)이다. admin만 읽는다. */
+        get: operations["get_ai_settings"];
+        /**
+         * AI 도우미 설정을 통째로 둔다. `api_key`를 빼거나 빈 글이면 저장된 키를 둔다(쓰기 전용 — 응답에는 `has_api_key`만).
+         *     `base_url`은 https만, `egress_nodes`는 있는 노드 이름이어야 한다(400). 모든 노드가 `ai-assistant`를 알아야 한다
+         *     (409 `cluster_upgrading`).
+         */
+        put: operations["put_ai_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/alert-rules": {
         parameters: {
             query?: never;
@@ -6138,6 +6180,238 @@ export interface components {
          * @enum {string}
          */
         AgentShutdown: "agent" | "acpi";
+        /** @description 도우미 설정(관리자만 읽고 쓴다) */
+        AiAssistantSpec: {
+            /**
+             * @description 참이면 admin이 남의 대화 내용도 읽는다(기본 거짓 — 메타·감사만).
+             * @default false
+             */
+            admin_transcripts: boolean;
+            /** @description API 키(쓰기 전용 — 응답에는 `has_api_key`만). `PUT`에서 빼거나 빈 글이면 저장된 키를 둔다. */
+            api_key?: string;
+            /** @description 공급자 주소(https만 — 사내 게이트웨이·프록시). 없으면 `https://api.anthropic.com`. */
+            base_url?: string;
+            /** @description 게이트웨이의 사설 CA(PEM) */
+            ca_pem?: string;
+            /** @default medium */
+            effort: components["schemas"]["AiEffort"];
+            /**
+             * @description 바깥에 연결할 노드 이름(비면 아무 노드)
+             * @default []
+             */
+            egress_nodes: string[];
+            /**
+             * @description 거짓(기본)이면 어떤 노드도 바깥에 연결하지 않는다.
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * @default {
+             *       "daily_tokens_cluster": 20000000,
+             *       "daily_tokens_per_user": 2000000,
+             *       "max_calls": 12,
+             *       "max_context_tokens": 300000,
+             *       "max_tool_calls": 30,
+             *       "max_tool_result_bytes": 16384,
+             *       "max_turn_tool_bytes": 131072
+             *     }
+             */
+            limits: components["schemas"]["AiLimits"];
+            /**
+             * Format: int32
+             * @description 응답 하나(생각 + 글)의 최대 토큰(1024–64000)
+             * @default 16000
+             */
+            max_tokens: number;
+            /** @default claude-opus-5-5 */
+            model: string;
+            /** @description 관리자가 쓰는 공개 문구(2000자까지) */
+            notice?: string;
+            /** @default anthropic */
+            provider: components["schemas"]["AiProvider"];
+            /**
+             * @default {
+             *       "free_text": "truncate",
+             *       "ip": true,
+             *       "mac": true,
+             *       "names": false,
+             *       "users": true
+             *     }
+             */
+            redaction: components["schemas"]["AiRedaction"];
+            /**
+             * Format: int32
+             * @description 대화 보존 일수(1–365)
+             * @default 30
+             */
+            retention_days: number;
+            /**
+             * @description 공급자 쪽 대체 모델(`fallbacks: "default"`). 게이트웨이가 모르면 끈다.
+             * @default true
+             */
+            server_fallback: boolean;
+            /**
+             * @description 허용할 도구 묶음(기본: `audit` 빼고 모두)
+             * @default [
+             *       "inventory",
+             *       "metrics",
+             *       "alerts",
+             *       "tasks",
+             *       "capacity",
+             *       "topology",
+             *       "hardware",
+             *       "history",
+             *       "backup_dr",
+             *       "proposals"
+             *     ]
+             */
+            tools: components["schemas"]["AiToolGroup"][];
+        };
+        /** @description `GET /ai/disclosure`: 무엇이 어디로 나가는지(`assistant.use`가 있는 누구나) */
+        AiDisclosure: {
+            /** @description 참이면 관리자가 대화 내용을 읽을 수 있다. */
+            admin_transcripts: boolean;
+            enabled: boolean;
+            /** @description 공급자 호스트(`api.anthropic.com` 또는 게이트웨이) */
+            host: string;
+            model: string;
+            not_sent: components["schemas"]["AiNotSent"][];
+            notice?: string;
+            provider: components["schemas"]["AiProvider"];
+            redaction: components["schemas"]["AiRedaction"];
+            /** Format: int32 */
+            retention_days: number;
+            /** @description 켠 도구 묶음과 묶음마다 보내는 자료 */
+            tools: components["schemas"]["AiToolDisclosure"][];
+        };
+        /**
+         * @description 생각의 깊이(`output_config.effort`)
+         * @enum {string}
+         */
+        AiEffort: "low" | "medium" | "high" | "xhigh";
+        /**
+         * @description 자유 글 칸(VM 설명·감사 `detail`·Task 오류·경보 메시지·게스트 문자열)을 어떻게 보내나
+         * @enum {string}
+         */
+        AiFreeText: "keep" | "truncate" | "drop";
+        /** @description 사용량 한도(§4.5). 토큰 = 입력 + 캐시 쓰기 입력 + 출력, 하루는 UTC. */
+        AiLimits: {
+            /**
+             * Format: int64
+             * @description 클러스터 전체의 하루 토큰(기본 20,000,000)
+             * @default 20000000
+             */
+            daily_tokens_cluster: number;
+            /**
+             * Format: int64
+             * @description 사용자 하나의 하루 토큰(기본 2,000,000)
+             * @default 2000000
+             */
+            daily_tokens_per_user: number;
+            /**
+             * Format: int32
+             * @description 질문 하나의 모델 호출 수(기본 12)
+             * @default 12
+             */
+            max_calls: number;
+            /**
+             * Format: int32
+             * @description 대화 하나의 누적 입력 토큰(기본 300,000)
+             * @default 300000
+             */
+            max_context_tokens: number;
+            /**
+             * Format: int32
+             * @description 질문 하나의 도구 호출 수(기본 30)
+             * @default 30
+             */
+            max_tool_calls: number;
+            /**
+             * Format: int32
+             * @description 도구 결과 하나의 바이트(기본 16 KiB)
+             * @default 16384
+             */
+            max_tool_result_bytes: number;
+            /**
+             * Format: int32
+             * @description 질문 하나의 도구 결과 합 바이트(기본 128 KiB)
+             * @default 131072
+             */
+            max_turn_tool_bytes: number;
+        };
+        /**
+         * @description 공급자에게 보내지 않는 것(공개 화면)
+         * @enum {string}
+         */
+        AiNotSent: "secrets" | "console" | "disk_contents" | "backup_contents";
+        /**
+         * @description 모델 공급자
+         * @enum {string}
+         */
+        AiProvider: "anthropic";
+        /** @description 가리기(§5.4): 켠 값은 대화마다 일관된 가명(`ip-1`·`mac-1`·`user-1`·`vm-a1`)으로 바꿔 보낸다. */
+        AiRedaction: {
+            /** @default truncate */
+            free_text: components["schemas"]["AiFreeText"];
+            /**
+             * @description IPv4·IPv6 주소(기본 켬)
+             * @default true
+             */
+            ip: boolean;
+            /**
+             * @description MAC 주소(기본 켬)
+             * @default true
+             */
+            mac: boolean;
+            /**
+             * @description VM·노드·풀·네트워크·폴더 이름(기본 끔)
+             * @default false
+             */
+            names: boolean;
+            /**
+             * @description 사용자 이름·이메일(기본 켬)
+             * @default true
+             */
+            users: boolean;
+        };
+        /** @description `GET/PUT /ai/settings`의 응답: 설정에서 API 키를 빼고 `has_api_key`만 */
+        AiSettingsView: {
+            admin_transcripts: boolean;
+            base_url?: string;
+            ca_pem?: string;
+            effort: components["schemas"]["AiEffort"];
+            egress_nodes: string[];
+            enabled: boolean;
+            /** @description API 키가 저장되어 있다. */
+            has_api_key: boolean;
+            limits: components["schemas"]["AiLimits"];
+            /** Format: int32 */
+            max_tokens: number;
+            model: string;
+            notice?: string;
+            provider: components["schemas"]["AiProvider"];
+            redaction: components["schemas"]["AiRedaction"];
+            /** Format: int32 */
+            retention_days: number;
+            /**
+             * Format: int64
+             * @description 저장된 설정의 리비전(없으면 둔 적 없음 — 기본값)
+             */
+            revision?: number;
+            server_fallback: boolean;
+            tools: components["schemas"]["AiToolGroup"][];
+        };
+        /** @description 공개 화면의 도구 묶음 하나 */
+        AiToolDisclosure: {
+            group: components["schemas"]["AiToolGroup"];
+            /** @description 이 묶음이 보내는 자료(영어 — 웹은 묶음 이름으로 번역한다) */
+            sends: string;
+        };
+        /**
+         * @description 도구 묶음(허용 목록 단위, §5.1)
+         * @enum {string}
+         */
+        AiToolGroup: "inventory" | "metrics" | "alerts" | "tasks" | "audit" | "capacity" | "topology" | "hardware" | "history" | "backup_dr" | "proposals";
         /** @description 경보 조건 */
         AlertCondition: {
             /** @enum {string} */
@@ -7650,7 +7924,7 @@ export interface components {
          * @description 바뀜이 어디서 왔나
          * @enum {string}
          */
-        ChangeSource: "api" | "web" | "cli" | "apply" | "terraform" | "task" | "system";
+        ChangeSource: "api" | "web" | "cli" | "apply" | "terraform" | "task" | "system" | "assistant";
         /**
          * @description 업데이트 채널. APT 소스 파일의 `Components`가 된다.
          * @enum {string}
@@ -11552,7 +11826,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant";
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -24266,6 +24540,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_AcmeDnsSpec_AcmeDnsStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ai_disclosure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiDisclosure"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ai_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettingsView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_ai_settings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiAssistantSpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettingsView"];
                 };
             };
             "4XX": {

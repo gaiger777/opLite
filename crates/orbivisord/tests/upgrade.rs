@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    ALERT_SAFETY, CAPACITY_FORECAST, FEATURES, FOLDER_WORKSPACES, HARDWARE_HEALTH, OVN_CA,
-    RULE_BUILDER,
+    AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, FEATURES, FOLDER_WORKSPACES, HARDWARE_HEALTH,
+    OVN_CA, RULE_BUILDER,
 };
 use serde_json::Value;
 
@@ -42,6 +42,7 @@ const MIXED_CHECKED: &[&str] = &[
     FOLDER_WORKSPACES,
     RULE_BUILDER,
     HARDWARE_HEALTH,
+    AI_ASSISTANT,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -164,6 +165,20 @@ async fn token_works(d: &Daemon, secret: &str) {
         .await
         .unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::OK, "{}", d.name);
+}
+
+/// 토큰 `secret`으로 `d`의 `GET /ai/settings`를 부른 상태
+async fn ai_settings_status(d: &Daemon, secret: &str) -> reqwest::StatusCode {
+    reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .get(format!("{}/api/v1/ai/settings", d.server()))
+        .bearer_auth(secret)
+        .send()
+        .await
+        .unwrap()
+        .status()
 }
 
 /// 켜진 노드 모두로 읽고 쓰고, 앞 판 자료와 토큰을 본다.
@@ -329,6 +344,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let workspaces_is_new = new.contains(&FOLDER_WORKSPACES);
     let rule_builder_is_new = new.contains(&RULE_BUILDER);
     let hardware_is_new = new.contains(&HARDWARE_HEALTH);
+    let ai_is_new = new.contains(&AI_ASSISTANT);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -438,6 +454,15 @@ async fn rolling_upgrade_from_the_previous_build() {
             let node = nodes[i].ctl_json(&["node", "get", &nodes[i].name]).await;
             assert!(node["status"].get("hardware").is_none(), "{step}: {node}");
         }
+        if i + 1 < nodes.len() && ai_is_new {
+            // 섞인 판: 옛 노드는 종류 `AiAssistant`·권한 `assistant.use`를 풀지 못하므로 새 노드도 `/ai/*`를 409
+            // `cluster_upgrading`으로 거절한다(계획 84).
+            assert_eq!(
+                ai_settings_status(&nodes[i], &token).await,
+                reqwest::StatusCode::CONFLICT,
+                "{step}"
+            );
+        }
         if i + 1 < nodes.len() && ovn_ca_is_new {
             // 섞인 판: 옛 노드는 ClusterSpec의 OVN CA 칸을 풀지 못하므로 리더가 만들지 않는다(청소 틱 10초 뒤에도).
             tokio::time::sleep(Duration::from_secs(11)).await;
@@ -503,6 +528,10 @@ async fn rolling_upgrade_from_the_previous_build() {
     })
     .await;
     // 새 기능이 어느 노드로든 된다.
+    assert_eq!(
+        ai_settings_status(&nodes[1], &token).await,
+        reqwest::StatusCode::OK
+    );
     nodes[2]
         .ctl(&["alert", "rule", "create", "quiet", "--node-offline"])
         .await

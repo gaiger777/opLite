@@ -23,6 +23,7 @@
       "api": "API",
       "apply": "YAML 적용",
       "terraform": "Terraform",
+      "assistant": "AI 도우미",
       "task": "자동 작업",
       "system": "시스템 자동"
     },
@@ -202,6 +203,7 @@
       "api": "스크립트나 다른 프로그램이 API로 바꿈",
       "apply": "YAML 파일을 orbivisorctl apply로 적용해 바꿈",
       "terraform": "Terraform이 바꿈",
+      "assistant": "사람이 AI 도우미의 제안을 승인해 바꿈",
       "task": "실행 중인 작업(마이그레이션 등)이 바꿈",
       "system": "클러스터가 스스로 바꿈(사람 요청 없음)"
     },

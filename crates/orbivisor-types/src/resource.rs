@@ -100,11 +100,13 @@ pub enum Kind {
     DrRun,
     /// 노드 하드웨어 감시 설정 — BMC 연결(계획 82)
     NodeHardware,
+    /// AI 운영 도우미 설정 — 싱글턴 `default`(계획 84)
+    AiAssistant,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 50] = [
+    pub const ALL: [Kind; 51] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -155,6 +157,7 @@ impl Kind {
         Kind::RecoveryPlan,
         Kind::DrRun,
         Kind::NodeHardware,
+        Kind::AiAssistant,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -209,6 +212,7 @@ impl Kind {
             Kind::RecoveryPlan => "recovery-plan",
             Kind::DrRun => "dr-run",
             Kind::NodeHardware => "node-hardware",
+            Kind::AiAssistant => "ai-assistant",
         }
     }
 
@@ -230,6 +234,7 @@ impl Kind {
             | Kind::PlacementRule
             | Kind::NodeFence
             | Kind::NodeHardware
+            | Kind::AiAssistant
             | Kind::HaCheck
             | Kind::AlertRule
             | Kind::NotificationTarget
@@ -411,7 +416,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("node-hardware"),
+            Some("ai-assistant"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
@@ -427,7 +432,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 31, "{tracked:?}");
+        assert_eq!(tracked.len(), 32, "{tracked:?}");
         for k in [
             "task",
             "session",

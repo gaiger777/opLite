@@ -161,6 +161,10 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/nodes/{key}/hardware-settings/test",
         Root(ClusterAdmin),
     ),
+    // AI 운영 도우미(계획 84): 설정은 API 키가 있어 admin, 공개는 `assistant.use`
+    ("GET", "/ai/settings", Root(ClusterAdmin)),
+    ("PUT", "/ai/settings", Root(ClusterAdmin)),
+    ("GET", "/ai/disclosure", Root(AssistantUse)),
     // 지표: 노드·클러스터는 루트 읽기, VM·풀은 그 객체
     ("GET", "/nodes/{key}/metrics", Root(ClusterRead)),
     ("GET", "/metrics/nodes", Root(ClusterRead)),

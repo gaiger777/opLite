@@ -459,6 +459,7 @@ fn parse_source(s: &str) -> Result<ChangeSource, ApiError> {
         ChangeSource::Terraform,
         ChangeSource::Task,
         ChangeSource::System,
+        ChangeSource::Assistant,
     ]
     .into_iter()
     .find(|c| c.as_str() == s)

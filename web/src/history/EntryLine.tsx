@@ -11,13 +11,17 @@ const OP_TONE: Record<HistoryEntry["op"], StatusTone> = {
   delete: "danger",
 };
 
-/** 출처 칩: 사람이 바꾼 것(웹·CLI·API)은 회색, 선언(적용·Terraform)은 파랑, 자동(Task·system)은 노랑 */
+/**
+ * 출처 칩: 사람이 바꾼 것(웹·CLI·API)은 회색, 선언(적용·Terraform)과 사람이 승인한 AI 도우미 제안(계획 84)은 파랑,
+ * 자동(Task·system)은 노랑
+ */
 const SOURCE_TONE: Record<ChangeSource, StatusTone> = {
   web: "neutral",
   cli: "neutral",
   api: "neutral",
   apply: "info",
   terraform: "info",
+  assistant: "info",
   task: "warning",
   system: "warning",
 };

@@ -38,3 +38,5 @@
 1 1264c60ed4f4eea3c1bea2a00e119cc0f2d30b4e32ca0a5b6378ba7383fa6210
 # 계획 82와 계획 83을 합침(main 합치기 — 두 쪽 자료형(조건 트리·하드웨어 칸, 폴더 종류 workspace)이 같이 든 모양, 각 기능 상수로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
 1 1c6670f8859cfe1751c050d4cadab40dd514009411af424bc196cb4f4701530c
+# 계획 84-1: 종류 AiAssistant·권한 assistant.use·변경 출처 assistant(기능 상수 ai-assistant로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
+1 7bde760cc8433e0ef8377b212b7f21ad3ce3fa4ddbb93bcf5260416f7f1e4fbd

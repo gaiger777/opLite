@@ -88,6 +88,7 @@ impl Authorizer for RoleAuthorizer {
                 | Kind::Session
                 | Kind::NodeFence
                 | Kind::NodeHardware
+                | Kind::AiAssistant
                 | Kind::NotificationTarget
                 | Kind::Grant
                 | Kind::Group

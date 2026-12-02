@@ -42,6 +42,8 @@ pub enum ChangeSource {
     /// 리더 루프·reconciler·출처 없는 쓰기
     #[default]
     System,
+    /// AI 도우미 제안을 사람이 승인해 적용한 쓰기(계획 84)
+    Assistant,
 }
 
 impl ChangeSource {
@@ -54,6 +56,7 @@ impl ChangeSource {
             Self::Terraform => "terraform",
             Self::Task => "task",
             Self::System => "system",
+            Self::Assistant => "assistant",
         }
     }
 
@@ -345,6 +348,7 @@ fn secret_paths(kind: Kind) -> &'static [SecretPath] {
             Pointer(&["backend", "s3", "secret_access_key"]),
         ],
         Kind::VmwareSource => &[Key("password")],
+        Kind::AiAssistant => &[Pointer(&["api_key"])],
         Kind::Settings => &[
             Pointer(&["subscription"]),
             Url(&["image_catalog", "*", "url"], redact_source_url),
@@ -713,6 +717,11 @@ mod tests {
                 Kind::VmwareSource,
                 json!({ "host": "h", "user": "u", "password": "p", "fingerprint": "f" }),
                 crate::vmware::redact_source_json,
+            ),
+            (
+                Kind::AiAssistant,
+                json!({ "enabled": true, "api_key": "sk-ant-K", "model": "m" }),
+                crate::ai::redact_json,
             ),
             (
                 Kind::Vm,

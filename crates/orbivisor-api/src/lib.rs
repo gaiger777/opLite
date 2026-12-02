@@ -4,6 +4,7 @@
 //! 각 노드의 reconciler이고, Task의 진행은 대상 노드의 [`TaskRunner`]가 기록한다.
 
 pub mod acme;
+mod ai;
 pub mod alerts;
 mod api_cert;
 pub mod audit;
@@ -272,6 +273,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             node_hardware::delete_hardware_settings
         ))
         .routes(routes!(node_hardware::test_hardware_settings))
+        // AI 운영 도우미(계획 84)
+        .routes(routes!(ai::api::get_ai_settings, ai::api::put_ai_settings))
+        .routes(routes!(ai::api::get_ai_disclosure))
         .routes(routes!(metrics::get_node_metrics))
         .routes(routes!(metrics::list_node_metrics))
         .routes(routes!(metrics::list_vm_metrics))
