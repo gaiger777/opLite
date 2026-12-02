@@ -301,7 +301,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 제안을 승인해 적용한다(그 대화의 주인만 — 남의 제안은 404). 서버가 **이 요청의 주체로** 미리 보기를 다시 돌려 제안 때의
+         * 제안을 승인해 적용한다(그 대화의 주인만 — 남의 제안은 404; API 토큰은 그 토큰이 만든 대화의 제안만). 몸의
+         *     `preview_hash`는 **사람이 본 카드**(`AiProposalView.preview_hash`)의 것이어야 한다 — 지금 제안의 것과 다르면 아무것도
+         *     하지 않고 409 `proposal_stale`(`details`가 지금 카드). 서버가 **이 요청의 주체로** 미리 보기를 다시 돌려 제안 때의
          *     것과 견준다: 달라졌으면 아무것도 하지 않고 409 `proposal_stale`(`details`가 새 미리 보기를 담은 제안 — 보고 다시
          *     승인한다). 같으면 저장된 요청을 이 요청의 세션·토큰과 **지금 권한**으로 보통 API에 보낸다(그 끝점의 권한·검사·할당량이
          *     그대로 든다) — 변경 출처 `assistant`, 변경 이유 `AI proposal <id> approved`. 답은 결과를 적은 제안이다: `state`가
@@ -344,8 +346,9 @@ export interface paths {
         get: operations["get_ai_settings"];
         /**
          * AI 도우미 설정을 통째로 둔다. `api_key`를 빼거나 빈 글이면 저장된 키를 둔다(쓰기 전용 — 응답에는 `has_api_key`만).
-         *     `base_url`은 https만, `egress_nodes`는 있는 노드 이름이어야 한다(400). 모든 노드가 `ai-assistant`를 알아야 한다
-         *     (409 `cluster_upgrading`).
+         *     저장된 키가 있을 때 `base_url`이나 `ca_pem`을 바꾸려면 같은 요청에 `api_key`를 다시 줘야 한다(400 — 저장된 키가 새
+         *     주소로 가지 않게). `base_url`은 https만, `ca_pem`은 풀리는 PEM 인증서만, `egress_nodes`는 있는 노드 이름이어야
+         *     한다(400). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
          */
         put: operations["put_ai_settings"];
         post?: never;
@@ -366,7 +369,8 @@ export interface paths {
         put?: never;
         /**
          * 저장된 설정(주소·CA·키·모델)으로 `max_tokens: 16`짜리 요청 하나를 보내 본다. 답한 모델·걸린 시간·오류 분류만 돌려준다
-         *     (공급자가 답하지 않아도 200 — `ok: false`와 `error`). **꺼져 있어도 된다** — 관리자가 켜기 전에 키를 시험하는 일이고
+         *     (공급자가 답하지 않아도 200 — `ok: false`와 `error`; `error.message`는 분류마다 서버가 쓴 고정 문구이고 공급자의
+         *     응답 글은 돌려주지 않는다). **꺼져 있어도 된다** — 관리자가 켜기 전에 키를 시험하는 일이고
          *     감사에 남는다. 키가 없으면 400. `egress_nodes`가 있는데 이 노드가 그 안에 없으면 egress 노드로 넘겨 거기서 보낸다
          *     (하나도 닿지 않으면 503 `node_unreachable`).
          */
@@ -6423,6 +6427,11 @@ export interface components {
             /** Format: int32 */
             turn: number;
         };
+        /** @description `POST /ai/proposals/{id}/approve`의 몸: 사람이 본 카드의 `preview_hash` */
+        AiApprove: {
+            /** @description 승인하는 카드(`AiProposalView`)의 `preview_hash`. 지금 제안의 것과 다르면 409 `proposal_stale`. */
+            preview_hash: string;
+        };
         /** @description `POST /ai/conversations`: 새 대화의 첫 질문 */
         AiAsk: {
             context?: components["schemas"]["AiContextRef"];
@@ -6459,6 +6468,7 @@ export interface components {
              *       "daily_tokens_per_user": 2000000,
              *       "max_calls": 12,
              *       "max_context_tokens": 300000,
+             *       "max_conversations_per_user": 200,
              *       "max_tool_calls": 30,
              *       "max_tool_result_bytes": 16384,
              *       "max_turn_tool_bytes": 131072
@@ -6537,6 +6547,11 @@ export interface components {
         AiConversationMeta: {
             /** Format: int64 */
             created: number;
+            /**
+             * @description 대화를 만든 자격 증명: `session`이나 `token:<토큰 id>`. API 토큰은 그 토큰이 만든 대화만 본다(세션은 그
+             *     사용자의 대화를 모두 본다).
+             */
+            created_by?: string;
             /** @description 대체 모델이 답한 적이 있다. */
             fallback_used?: boolean;
             /** @description 대화 파일이 있는 노드 */
@@ -6704,6 +6719,13 @@ export interface components {
             max_context_tokens: number;
             /**
              * Format: int32
+             * @description 사용자 하나가 둘 수 있는 대화 수(기본 200 — 넘으면 새 대화가 409 `ai_too_many_conversations`, 사용자가 옛 것을
+             *     지운다)
+             * @default 200
+             */
+            max_conversations_per_user: number;
+            /**
+             * Format: int32
              * @description 질문 하나의 도구 호출 수(기본 30)
              * @default 30
              */
@@ -6797,12 +6819,22 @@ export interface components {
              *     시뮬레이션(`SimulateResponse`). 검사에서 걸렸으면 `{"error": {"code", "message"}}`(`blocked`).
              */
             preview: unknown;
+            /**
+             * @description 이 미리 보기의 지문. 승인 요청(`AiApprove`)에 그대로 돌려보낸다 — 서버는 사람이 본 카드와 지금 것이 같을 때만
+             *     적용한다.
+             */
+            preview_hash?: string;
             request: components["schemas"]["AiProposalRequest"];
             /** @description 적용 결과(상태·Task id) */
             result?: unknown;
             state: components["schemas"]["AiProposalState"];
             /** @description 대상의 이름(서버가 찾은 것 — VM·노드 이름, 되돌리기는 `종류 이름`). `apply`는 비어 있다(미리 보기의 단계가 대상이다). */
             target?: string;
+            /**
+             * @description 서버가 요청과 미리 보기에서 계산한 경고 줄(영어 — 모델의 글이 아니다): 전원 끄기, 폴더 옮기기(물려받는 권한이
+             *     바뀐다), 백업 보존 줄이기, 노드를 끌 수 있는 HA 검사 …
+             */
+            warnings?: string[];
         };
         /**
          * @description 모델 공급자
@@ -6811,9 +6843,12 @@ export interface components {
         AiProvider: "anthropic";
         /** @description 공급자 호출의 실패(관리자에게 보이는 꼴) */
         AiProviderError: {
-            /** @description `ai_provider_auth`(키·권한)·`ai_provider_request`(주소·모델·요청 모양)·`ai_provider_unavailable`(연결·한도·장애) */
+            /**
+             * @description `ai_provider_auth`(키·권한)·`ai_provider_request`(주소·모델·요청 모양)·`ai_provider_unavailable`(연결·한도·장애)·
+             *     `ai_response_too_large`(응답이 크기 상한을 넘음)
+             */
             code: string;
-            /** @description 공급자의 오류 문구 */
+            /** @description 분류마다 서버가 쓴 문구(공급자의 응답 글은 넣지 않는다) */
             message: string;
             /**
              * Format: int32
@@ -6954,7 +6989,10 @@ export interface components {
              * @description 내가 오늘 쓴 토큰(모든 노드 합)
              */
             tokens: number;
-            /** @description 답하지 않은 노드(그 노드의 사용량은 빠져 있다) */
+            /**
+             * @description 사용량을 지금 읽지 못한 노드(일부 노드 사용량을 읽지 못함): 그 노드는 마지막으로 읽은 값으로 세고, 읽은 적이
+             *     없으면 0으로 센다 — 합이 실제보다 작을 수 있다.
+             */
             unreachable?: string[];
             /** @description 사용자별·노드별 표(admin만) */
             users?: components["schemas"]["AiUserUsage"][];
@@ -23641,9 +23679,9 @@ export interface components {
             checks: string[];
             /** @description 대상 노드에 복사할 노드 로컬 풀의 디스크 수 */
             disks_copied: number;
-            /** @description 지금 도는 노드 */
+            /** @description 지금 도는 노드(노드 이름을 볼 수 없는 사용자 — 루트 `cluster.read` 없음 — 에게는 빈 글) */
             source: string;
-            /** @description 옮겨 갈 노드(`node`를 주지 않았으면 비우기와 같은 규칙으로 고른 노드) */
+            /** @description 옮겨 갈 노드(`node`를 주지 않았으면 비우기와 같은 규칙으로 고른 노드). 노드 이름을 볼 수 없으면 빈 글이다. */
             target: string;
             /** Format: uuid */
             target_id: string;
@@ -25455,7 +25493,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiApprove"];
+            };
+        };
         responses: {
             200: {
                 headers: {

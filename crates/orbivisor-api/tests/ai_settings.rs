@@ -177,6 +177,130 @@ async fn the_api_key_is_write_only() {
     assert!(!audit.to_string().contains("s3cret"), "{audit}");
 }
 
+/// 키 빼돌리기 막기: 저장된 키가 있을 때 공급자 주소(`base_url`)나 `ca_pem`을 바꾸는 PUT은 같은 요청에 `api_key`가
+/// 있어야 한다 — 없으면 400이고 아무것도 바뀌지 않는다. 주소·CA가 그대로면 키 없이 다른 칸을 바꿀 수 있다.
+#[tokio::test]
+async fn repointing_the_provider_needs_the_key_again() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let ca = orbivisor_peer::pki::ClusterCa::generate("gw-ca")
+        .unwrap()
+        .cert_pem;
+    let other_ca = orbivisor_peer::pki::ClusterCa::generate("evil-ca")
+        .unwrap()
+        .cert_pem;
+    let base =
+        json!({ "enabled": true, "base_url": "https://gw.example:8443/anthropic", "ca_pem": ca });
+    let with = |more: Value| {
+        let mut body = base.clone();
+        for (key, value) in more.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        body
+    };
+    // 키를 둔 적이 없으면 주소만 먼저 둘 수 있다.
+    let (status, view) = admin.put("/ai/settings", base.clone(), None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let (status, view) = admin
+        .put("/ai/settings", with(json!({ "api_key": KEY })), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let before = stored(&env).unwrap();
+
+    // 주소(호스트·포트·스킴 뒤 경로)나 CA를 바꾸거나 빼는데 키가 없다 → 400
+    for (what, body) in [
+        (
+            "host",
+            with(json!({ "base_url": "https://evil.example:8443/anthropic" })),
+        ),
+        (
+            "port",
+            with(json!({ "base_url": "https://gw.example:9443/anthropic" })),
+        ),
+        (
+            "path",
+            with(json!({ "base_url": "https://gw.example:8443/other" })),
+        ),
+        ("default url", json!({ "enabled": true, "ca_pem": ca })),
+        ("other ca", with(json!({ "ca_pem": other_ca }))),
+        (
+            "no ca",
+            json!({ "enabled": true, "base_url": "https://gw.example:8443/anthropic" }),
+        ),
+        (
+            "empty key",
+            with(json!({ "base_url": "https://evil.example", "api_key": "" })),
+        ),
+    ] {
+        let got = admin.put("/ai/settings", body, None).await;
+        assert_error(&got, StatusCode::BAD_REQUEST, "invalid_request");
+        let message = got.1["message"].as_str().unwrap();
+        assert!(
+            message.contains("api_key") && message.contains("base_url"),
+            "{what}: {message}"
+        );
+        assert!(!got.1.to_string().contains("s3cret"), "{}", got.1);
+        assert_eq!(stored(&env).unwrap(), before, "{what}");
+    }
+
+    // 주소·CA가 그대로면(끝의 `/`·줄 끝만 다른 것 포함) 키 없이 된다.
+    for body in [
+        with(json!({ "effort": "high" })),
+        with(json!({ "base_url": "https://gw.example:8443/anthropic/" })),
+        with(json!({ "ca_pem": format!("{}\r\n", ca.replace('\n', "\r\n")) })),
+    ] {
+        let (status, view) = admin.put("/ai/settings", body, None).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        assert_eq!(stored(&env).unwrap().api_key.as_deref(), Some(KEY));
+    }
+    // 키를 함께 주면 옮긴다.
+    let (status, view) = admin
+        .put(
+            "/ai/settings",
+            json!({ "enabled": true, "base_url": "https://other.example", "api_key": "sk-ant-new" }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let now = stored(&env).unwrap();
+    assert_eq!(now.api_key.as_deref(), Some("sk-ant-new"));
+    assert_eq!(now.base_url.as_deref(), Some("https://other.example"));
+    assert_eq!(now.ca_pem, None);
+}
+
+/// `ca_pem`은 풀리는 PEM 인증서만 받는다(표시 줄만 맞는 글·개인 키가 섞인 묶음·깨진 인증서는 400).
+#[tokio::test]
+async fn ca_pem_must_be_real_certificates() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let ca = orbivisor_peer::pki::ClusterCa::generate("gw-ca")
+        .unwrap()
+        .cert_pem;
+    let broken = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----";
+    for bad in [
+        "-----BEGIN CERTIFICATE-----".to_string(),
+        broken.to_string(),
+        format!("{ca}\n{broken}"),
+        format!("{ca}\n-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"),
+    ] {
+        let got = admin
+            .put("/ai/settings", json!({ "ca_pem": bad }), None)
+            .await;
+        assert_error(&got, StatusCode::BAD_REQUEST, "invalid_request");
+        assert!(
+            got.1["message"].as_str().unwrap().starts_with("ca_pem "),
+            "{}",
+            got.1
+        );
+    }
+    assert_eq!(stored(&env), None);
+    let two = format!("{ca}\n{ca}");
+    let (status, view) = admin
+        .put("/ai/settings", json!({ "ca_pem": two }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+}
+
 /// 형식이 틀리면 400(http 주소, 없는 egress 노드, 범위 밖 max_tokens, 모르는 칸).
 #[tokio::test]
 async fn bad_settings_are_rejected() {

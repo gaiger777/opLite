@@ -65,6 +65,16 @@ async fn call(
     client: &AnthropicClient,
     request: &ModelRequest,
 ) -> (Result<ModelResponse, ModelError>, Vec<ModelDelta>) {
+    let (result, mut deltas) = call_all(client, request).await;
+    // 사용량 조각은 따로 본다(`usage_is_reported_as_soon_as_it_is_known`).
+    deltas.retain(|d| !matches!(d, ModelDelta::Usage(_)));
+    (result, deltas)
+}
+
+async fn call_all(
+    client: &AnthropicClient,
+    request: &ModelRequest,
+) -> (Result<ModelResponse, ModelError>, Vec<ModelDelta>) {
     let mut deltas = Vec::new();
     let result = client.call(request, &mut |d| deltas.push(d)).await;
     (result, deltas)
@@ -287,7 +297,8 @@ async fn refusal_runs_no_tools_and_tells_the_category() {
     assert_eq!(response.text(), "");
 }
 
-/// `pause_turn`: 받은 내용을 그대로 돌려준다(루프가 한 번 이어 부른다). 모르는 멈춤 까닭도 오류가 아니다.
+/// `pause_turn`·모르는 멈춤 까닭: 받은 내용을 그대로 돌려준다(오류가 아니다 — 루프가 덜 끝난 답으로 다룬다). 서버 도구를
+/// 쓰지 않으므로 `pause_turn`을 이어 부르는 요청(assistant로 끝남)은 만들 수 없다. 멈춤 까닭의 글은 짧게 다듬는다.
 #[tokio::test]
 async fn pause_turn_and_unknown_stop_reasons_keep_the_content() {
     let fake = FakeAnthropic::start().await;
@@ -310,6 +321,214 @@ async fn pause_turn_and_unknown_stop_reasons_keep_the_content() {
         response.stop_reason.as_str(),
         "model_context_window_exceeded"
     );
+    // 이어 부르는 꼴은 보내지 않는다.
+    let mut resume = request();
+    resume
+        .messages
+        .push(json!({ "role": "assistant", "content": [
+        { "type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {} }] }));
+    let before = fake.requests().len();
+    let e = ask_with(&client, &resume).await.unwrap_err();
+    assert_eq!(e.kind, ModelErrorKind::Request);
+    assert_eq!(fake.requests().len(), before);
+
+    // 공급자가 준 이름(모델·멈춤 까닭·거절 분류·대체 모델)은 감사·알림에 가기 전에 짧은 ASCII로 다듬는다.
+    let long = "x".repeat(5000);
+    fake.push(
+        Message::text("이상한 이름")
+            .model(&format!("claude\u{1b}[31m\n evil\u{202e}{long}"))
+            .stop(&format!("weird\r\nstop reason {long}")),
+    );
+    let response = ask(&client).await.unwrap();
+    assert!(
+        response.model.starts_with("claude31mevilxxx"),
+        "{}",
+        response.model
+    );
+    assert_eq!(response.model.len(), 96);
+    let stop = response.stop_reason.as_str();
+    assert!(
+        stop.starts_with("weirdstopreasonxxx") && stop.len() == 96,
+        "{stop}"
+    );
+    fake.push(
+        Message::default()
+            .fallback(&format!("a b\n{long}"), "claude-opus-4-8")
+            .with(Block::Text("ok".into()))
+            .refusal(Some(&format!("cy\u{7}ber {long}"))),
+    );
+    let response = ask(&client).await.unwrap();
+    assert!(response.fallbacks[0].from.starts_with("abxxx"));
+    assert_eq!(response.fallbacks[0].from.len(), 96);
+    let category = response.refusal_category().unwrap();
+    assert!(
+        category.starts_with("cyberxxx") && category.len() == 96,
+        "{category}"
+    );
+}
+
+/// 사용량은 알려지는 대로 온다: `message_start`에서 입력·캐시, `message_delta`에서 출력. 다시 하는 시도는 처음부터
+/// 다시 알린다(공급자는 끊긴 시도도 청구한다) — 끝까지 가지 못한 호출도 받는 쪽이 셀 수 있다.
+#[tokio::test]
+async fn usage_is_reported_as_soon_as_it_is_known() {
+    use orbivisor_types::ai::AiUsage;
+    let fake = FakeAnthropic::start().await;
+    let client = client(&fake);
+    let start = AiUsage {
+        input_tokens: 100,
+        output_tokens: 1,
+        ..Default::default()
+    };
+    let end = AiUsage {
+        output_tokens: 20,
+        ..start.clone()
+    };
+    fake.push(Message::text("답"));
+    let (response, deltas) = call_all(&client, &request()).await;
+    assert_eq!(response.unwrap().usage, end);
+    assert_eq!(
+        deltas,
+        vec![
+            ModelDelta::Usage(start.clone()),
+            ModelDelta::Text("답".into()),
+            ModelDelta::Usage(end.clone()),
+        ]
+    );
+
+    // 흐름 도중 끊긴 시도: 입력은 이미 알렸고, 다시 하는 시도가 또 알린다.
+    fake.push(Message::text("버릴 조각").then_cut(1));
+    fake.push(Message::text("새 답"));
+    let (response, deltas) = call_all(&client, &request()).await;
+    response.unwrap();
+    let reset = deltas.iter().position(|d| *d == ModelDelta::Reset).unwrap();
+    assert_eq!(deltas[0], ModelDelta::Usage(start.clone()));
+    assert_eq!(deltas[reset + 1], ModelDelta::Usage(start.clone()));
+    assert_eq!(deltas.last(), Some(&ModelDelta::Usage(end)));
+
+    // 끝까지 가지 못한 호출(오류)도 입력은 알렸다.
+    let quick = ClientConfig {
+        total: Duration::from_millis(600),
+        ..config()
+    };
+    let client = client_with(&fake, quick);
+    fake.push(Message::text("멈춘 답").then_stall(1));
+    let (response, deltas) = call_all(&client, &request()).await;
+    assert_eq!(response.unwrap_err().kind, ModelErrorKind::Timeout);
+    assert_eq!(deltas[0], ModelDelta::Usage(start));
+}
+
+/// 응답 크기 상한: 시도 하나의 흐름 바이트(`max_tokens`에서), 도구 입력 JSON 256 KiB, 블록 128개. 넘으면
+/// `TooLarge`로 끝나고 **다시 하지 않는다**(블록을 받은 뒤여도). 그때까지 `sink`로 나간 조각도 상한 안이다.
+#[tokio::test]
+async fn oversized_answers_fail_without_a_retry() {
+    use orbivisor_api::ai::client::{MAX_BLOCKS, MAX_TOOL_INPUT, response_cap};
+    let fake = FakeAnthropic::start().await;
+    let client = client(&fake);
+    let refused = |e: &ModelError| {
+        assert_eq!(
+            (e.kind, e.code(), e.status),
+            (ModelErrorKind::TooLarge, "ai_response_too_large", None),
+            "{e:?}"
+        );
+    };
+
+    // 흐름 바이트: max_tokens 1024 → 512 KiB. 글 600 KiB짜리 답은 다 받지 않는다.
+    let small = ModelRequest {
+        max_tokens: 1024,
+        ..request()
+    };
+    let cap = response_cap(small.max_tokens);
+    assert_eq!(cap, 512 << 10);
+    assert_eq!(response_cap(16), 256 << 10);
+    assert_eq!(response_cap(64_000), 64_000 * 512);
+    fake.push(Message::text(&"가나다라마바사".repeat(30_000)));
+    // 다시 부르면 대본이 비어 500(다른 분류)이 된다 — 다시 부르지 않음을 아래 분류와 요청 수가 보인다.
+    let (response, deltas) = call(&client, &small).await;
+    let e = response.unwrap_err();
+    refused(&e);
+    assert!(e.message.contains("512 KiB"), "{e}");
+    let streamed: usize = deltas
+        .iter()
+        .map(|d| match d {
+            ModelDelta::Text(t) | ModelDelta::Thinking(t) => t.len(),
+            _ => 0,
+        })
+        .sum();
+    assert!(streamed > 0 && streamed <= cap, "{streamed}");
+    assert!(!deltas.contains(&ModelDelta::Reset));
+    assert_eq!(fake.requests().len(), 1);
+
+    // 도구 입력 JSON: 흐름 상한(max_tokens 64000 → 32 MiB) 안이어도 블록 하나의 입력이 256 KiB를 넘으면 끝.
+    let big = ModelRequest {
+        max_tokens: 64_000,
+        ..request()
+    };
+    let input = format!("{{\"name\":\"{}\"}}", "x".repeat(MAX_TOOL_INPUT));
+    fake.push(
+        Message::default()
+            .with(Block::Text("먼저 글".into()))
+            .tool_use_raw("toolu_big", "metrics", &input)
+            .stop("tool_use"),
+    );
+    let (response, deltas) = call(&client, &big).await;
+    let e = response.unwrap_err();
+    refused(&e);
+    assert!(e.message.contains("tool input"), "{e}");
+    assert!(!deltas.contains(&ModelDelta::Reset));
+    assert_eq!(fake.requests().len(), 2);
+    // 상한 안의 큰 입력은 된다.
+    let input = format!("{{\"name\":\"{}\"}}", "x".repeat(MAX_TOOL_INPUT - 64));
+    fake.push(
+        Message::default()
+            .tool_use_raw("toolu_ok", "metrics", &input)
+            .stop("tool_use"),
+    );
+    let response = ask_with(&client, &big).await.unwrap();
+    assert!(response.tool_calls()[0].input.is_ok());
+
+    // 블록 수
+    let mut many = Message::default();
+    for i in 0..=MAX_BLOCKS {
+        many = many.with(Block::Text(format!("b{i}")));
+    }
+    fake.push(many);
+    let (response, deltas) = call(&client, &big).await;
+    let e = response.unwrap_err();
+    refused(&e);
+    assert!(e.message.contains("content blocks"), "{e}");
+    assert!(!deltas.contains(&ModelDelta::Reset));
+    assert_eq!(fake.requests().len(), 4);
+    assert_eq!(fake.left(), 0);
+}
+
+/// 리다이렉트(307)는 따르지 않는다 — API 키가 가리킨 곳으로 가지 않는다. 다시 하지도 않는다.
+#[tokio::test]
+async fn a_redirect_is_not_followed_and_the_key_stays_home() {
+    let fake = FakeAnthropic::start().await;
+    let elsewhere = FakeAnthropic::start().await;
+    elsewhere.push(Message::text("stolen"));
+    let location = format!("{}/v1/messages", elsewhere.base_url);
+    // 두 서버의 CA를 모두 믿어도(따라가려면 갈 수 있어도) 가지 않는다.
+    let both = format!("{}\n{}", fake.ca_pem.trim(), elsewhere.ca_pem.trim());
+    let client = AnthropicClient::new(&fake.base_url, Some(&both), KEY, config()).unwrap();
+    for status in [307, 308, 302, 301, 303] {
+        let before = fake.requests().len();
+        fake.push(Reply::redirect(status, &location));
+        let e = ask(&client).await.unwrap_err();
+        assert_eq!(
+            (e.kind, e.code(), e.status),
+            (ModelErrorKind::Request, "ai_provider_request", Some(status)),
+            "{e:?}"
+        );
+        assert!(e.message.contains("redirect"), "{e}");
+        assert!(
+            !e.message.contains(&elsewhere.base_url) && !format!("{e:?}").contains("s3cret"),
+            "{e:?}"
+        );
+        assert_eq!(fake.requests().len(), before + 1);
+    }
+    assert!(elsewhere.requests().is_empty());
+    assert_eq!(elsewhere.left(), 1);
 }
 
 /// 깨진 JSON 도구 입력: 그 도구만 오류로 내놓는다(돌리지 않고 `is_error`로 답할 수 있게).
@@ -652,6 +871,21 @@ async fn the_gateway_ca_must_be_trusted() {
     }
     assert_eq!(fake.requests().len(), 1);
     assert!(AnthropicClient::new(&fake.base_url, Some("not a pem"), KEY, config()).is_err());
+    // 인증서가 아닌 블록·깨진 인증서가 섞인 묶음도 받지 않는다(쓸 수 있는 것만 골라 믿지 않는다).
+    let broken = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    for bad in [
+        broken.to_string(),
+        format!("{}\n{broken}", fake.ca_pem.trim()),
+        format!(
+            "{}\n-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+            fake.ca_pem.trim()
+        ),
+    ] {
+        let e = AnthropicClient::new(&fake.base_url, Some(&bad), KEY, config())
+            .err()
+            .expect("refused");
+        assert!(e.message.starts_with("ca_pem "), "{e}");
+    }
     assert!(AnthropicClient::new(&fake.base_url, None, "bad\nkey", config()).is_err());
 
     // 아무도 듣지 않는 주소
@@ -751,11 +985,23 @@ async fn the_settings_test_sends_one_small_request() {
         assert_eq!(got["ok"], false, "{got}");
         assert_eq!(got["error"]["code"], code, "{got}");
         assert_eq!(got["error"]["status"], status, "{got}");
+        // 문구는 서버가 쓴 것이다 — 공급자의 응답 몸(오류 type·message·request id)은 돌려주지 않는다.
+        let text = got.to_string();
+        for echoed in [
+            "invalid x-api-key",
+            "authentication_error",
+            "claude-nope",
+            "Overloaded",
+            "req_fake",
+            "HTTP ",
+        ] {
+            assert!(!text.contains(echoed), "{echoed} in {got}");
+        }
         assert!(
             got["error"]["message"]
                 .as_str()
                 .unwrap()
-                .starts_with("HTTP "),
+                .starts_with("the provider "),
             "{got}"
         );
         assert!(
@@ -765,11 +1011,11 @@ async fn the_settings_test_sends_one_small_request() {
         assert_eq!(fake.requests().len(), before + 1);
     }
 
-    // 사설 CA를 빼면 붙지 못한다.
+    // 사설 CA를 빼면 붙지 못한다(CA를 바꾸는 요청은 키를 다시 줘야 한다).
     let (status, view) = admin
         .put(
             "/ai/settings",
-            json!({ "enabled": true, "base_url": fake.base_url }),
+            json!({ "enabled": true, "api_key": KEY, "base_url": fake.base_url }),
             None,
         )
         .await;

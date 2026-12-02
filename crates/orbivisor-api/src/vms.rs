@@ -2164,9 +2164,9 @@ pub struct VmActionPreview {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ToSchema)]
 pub struct VmMigratePreview {
     pub vm: String,
-    /// 지금 도는 노드
+    /// 지금 도는 노드(노드 이름을 볼 수 없는 사용자 — 루트 `cluster.read` 없음 — 에게는 빈 글)
     pub source: String,
-    /// 옮겨 갈 노드(`node`를 주지 않았으면 비우기와 같은 규칙으로 고른 노드)
+    /// 옮겨 갈 노드(`node`를 주지 않았으면 비우기와 같은 규칙으로 고른 노드). 노드 이름을 볼 수 없으면 빈 글이다.
     pub target: String,
     pub target_id: Uuid,
     /// 지난 검사
@@ -2754,7 +2754,12 @@ pub async fn migrate_vm(
         state.authz.require_pool(&principal, pool)?;
     }
     if query.dry_run {
-        let checked = check_migration(&state, vm.id, target.id, req.pool, None, rules).await?;
+        // 노드 이름을 볼 수 없는 사용자(루트 `cluster.read` 없음)에게는 미리 보기도 노드 이름을 돌려주지 않는다
+        // (계획 84 리뷰 1 — `/vm-checks`·`no_node`와 같은 규칙): 이름 칸은 비우고 까닭에서 노드 이름을 뺀다.
+        let sees = crate::cpu::sees_node_names(&state, &principal);
+        let checked = check_migration(&state, vm.id, target.id, req.pool, None, rules)
+            .await
+            .map_err(|e| hide_node_reasons(&state, &principal, e))?;
         let mut warnings = Vec::new();
         if !checked.broken.is_empty() {
             warnings.push(format!(
@@ -2762,15 +2767,23 @@ pub async fn migrate_vm(
                 checked.broken.join(", ")
             ));
         }
-        warnings.extend(checked.cpu_warning);
-        let source = state
-            .cluster
-            .get::<NodeSpec>(checked.source)?
-            .map_or_else(|| checked.source.to_string(), |n| n.name);
+        warnings.extend(
+            checked
+                .cpu_warning
+                .map(|why| cpu_reason(&state, &principal, why)),
+        );
+        let source = if sees {
+            state
+                .cluster
+                .get::<NodeSpec>(checked.source)?
+                .map_or_else(|| checked.source.to_string(), |n| n.name)
+        } else {
+            String::new()
+        };
         return Ok(Json(VmMigratePreview {
             vm: vm.name,
             source,
-            target: target.name,
+            target: if sees { target.name } else { String::new() },
             target_id: target.id,
             checks: MIGRATION_CHECKS.iter().map(|c| c.to_string()).collect(),
             disks_copied: checked.disks_copied,

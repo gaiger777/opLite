@@ -567,14 +567,14 @@ async fn data_protection(api: &Api<'_>, input: DataProtectionInput) -> Outcome {
         ProtectionView::BackupJobs => {
             let v = body(api.get("/backup-jobs", &[], &[]).await)?;
             done(
-                project_resources(&v, 30),
+                project_resources("backup-job", &v, 30),
                 EvidenceDraft::new("Backup jobs", EvidenceTarget::BackupJobs),
             )
         }
         ProtectionView::DrPlans => {
             let v = body(api.get("/dr-plans", &[], &[]).await)?;
             done(
-                project_resources(&v, 30),
+                project_resources("dr-plan", &v, 30),
                 EvidenceDraft::new("DR plans", EvidenceTarget::DrPlans),
             )
         }

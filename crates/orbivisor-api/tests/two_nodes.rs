@@ -3920,6 +3920,24 @@ async fn vm_exports_on_another_node_are_relayed() {
 
 // ---- AI 운영 도우미(계획 84-4) ----
 
+/// `client`의 토큰으로 다른 노드(`base`)를 부르는 클라이언트(그 노드가 토큰을 볼 때까지 기다린다).
+async fn ai_same_token_at(client: &common::Client, base: &str) -> common::Client {
+    let other = common::Client {
+        base: base.to_string(),
+        http: reqwest::Client::new(),
+        token: client.token.clone(),
+    };
+    let start = Instant::now();
+    while other.get("/auth/whoami").await.0 != StatusCode::OK {
+        assert!(
+            start.elapsed() < WAIT,
+            "the other node did not see the token"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    other
+}
+
 /// `admin`의 노드에 설정을 두고, `other` 노드가 그 리비전을 볼 때까지 기다린다(읽기는 노드 로컬이다).
 async fn ai_configure(
     admin: &common::Client,
@@ -4013,7 +4031,8 @@ async fn ai_conversations_are_reached_through_any_node() {
     use common::anthropic::{FakeAnthropic, Message};
     let (root, a, b) = two_nodes().await;
     let admin_a = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
-    let admin_b = login_at(&b.base, "admin", ADMIN_PASSWORD).await;
+    // 같은 토큰으로 다른 노드를 부른다(토큰은 그 토큰이 만든 대화만 본다 — 계획 84 리뷰 1).
+    let admin_b = ai_same_token_at(&admin_a, &b.base).await;
     let fake = FakeAnthropic::start().await;
     ai_configure(&admin_a, &admin_b, &fake, serde_json::json!({})).await;
 
@@ -4154,7 +4173,8 @@ async fn ai_proposals_are_approved_through_any_node() {
     use serde_json::json;
     let (_root, a, b) = two_nodes().await;
     let admin_a = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
-    let admin_b = login_at(&b.base, "admin", ADMIN_PASSWORD).await;
+    // 같은 토큰으로 다른 노드를 부른다(토큰은 그 토큰이 만든 대화만 본다 — 계획 84 리뷰 1).
+    let admin_b = ai_same_token_at(&admin_a, &b.base).await;
     let fake = FakeAnthropic::start().await;
     ai_configure(&admin_a, &admin_b, &fake, json!({})).await;
     let (status, body) = admin_a
@@ -4218,7 +4238,10 @@ async fn ai_proposals_are_approved_through_any_node() {
     for got in [
         bob_b.get(&format!("/ai/proposals/{wanted}")).await,
         bob_b
-            .post(&format!("/ai/proposals/{wanted}/approve"), json!({}))
+            .post(
+                &format!("/ai/proposals/{wanted}/approve"),
+                json!({ "preview_hash": cards[0]["preview_hash"] }),
+            )
             .await,
         bob_b
             .post(&format!("/ai/proposals/{unwanted}/reject"), json!({}))
@@ -4230,7 +4253,10 @@ async fn ai_proposals_are_approved_through_any_node() {
 
     // B로 승인한다: 적용은 B의 API가, 기록은 집(A)이.
     let (status, done) = admin_b
-        .post(&format!("/ai/proposals/{wanted}/approve"), json!({}))
+        .post(
+            &format!("/ai/proposals/{wanted}/approve"),
+            json!({ "preview_hash": cards[0]["preview_hash"] }),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{done}");
     assert_eq!(done["state"], "applied", "{done}");
@@ -4258,7 +4284,10 @@ async fn ai_proposals_are_approved_through_any_node() {
     assert_eq!(last["event"]["type"], "proposal_update", "{view}");
     assert_eq!(last["event"]["proposal"], done);
     let again = admin_a
-        .post(&format!("/ai/proposals/{wanted}/approve"), json!({}))
+        .post(
+            &format!("/ai/proposals/{wanted}/approve"),
+            json!({ "preview_hash": cards[0]["preview_hash"] }),
+        )
         .await;
     assert_eq!(again.0, StatusCode::CONFLICT, "{}", again.1);
     assert_eq!(again.1["code"], "proposal_resolved", "{}", again.1);
@@ -4284,7 +4313,8 @@ async fn ai_questions_are_handed_to_an_egress_node() {
     use common::anthropic::{FakeAnthropic, Message};
     let (root, a, b) = two_nodes().await;
     let admin_a = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
-    let admin_b = login_at(&b.base, "admin", ADMIN_PASSWORD).await;
+    // 같은 토큰으로 다른 노드를 부른다(토큰은 그 토큰이 만든 대화만 본다 — 계획 84 리뷰 1).
+    let admin_b = ai_same_token_at(&admin_a, &b.base).await;
     let fake = FakeAnthropic::start().await;
     let files = |node: &Node| {
         let dir = root
@@ -4383,4 +4413,61 @@ async fn ai_questions_are_handed_to_an_egress_node() {
     assert_eq!(got.0, StatusCode::TOO_MANY_REQUESTS, "{}", got.1);
     assert_eq!(got.1["code"], "ai_budget", "{}", got.1);
     assert_eq!(fake.requests().len(), before);
+}
+
+/// 닿지 않는 노드(계획 84 리뷰 1): 그 노드의 사용량은 마지막으로 읽은 값으로 세고(`unreachable`로 알린다 — 예산이 조용히
+/// 풀리지 않는다), 모르는 대화 id는 그 노드가 집일 수 있으니 404가 아니라 503이다. 모든 노드가 답하면 404다.
+#[tokio::test]
+async fn ai_unreachable_nodes_keep_their_last_usage_and_may_hold_a_conversation() {
+    use common::anthropic::{FakeAnthropic, Message};
+    let (_root, a, mut b) = two_nodes().await;
+    let admin_a = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let admin_b = ai_same_token_at(&admin_a, &b.base).await;
+    let fake = FakeAnthropic::start().await;
+    // 사용자 한도 100: B의 첫 질문(0에서 시작)은 되고 120을 쓴다.
+    let limits = serde_json::json!({ "limits": { "daily_tokens_per_user": 100 } });
+    ai_configure(&admin_a, &admin_b, &fake, limits).await;
+
+    // B에서 120을 쓴다. A가 그것을 읽어 둔다.
+    fake.push(Message::text("hello from node2"));
+    let (status, got) = admin_b
+        .post("/ai/conversations", serde_json::json!({ "question": "hi" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    ai_finished(&admin_b, got["id"].as_str().unwrap()).await;
+    let (_, usage) = admin_a.get("/ai/usage").await;
+    assert_eq!(usage["tokens"], 120, "{usage}");
+    assert!(usage.get("unreachable").is_none(), "{usage}");
+    // 모든 노드가 답하면 모르는 대화는 404다.
+    let unknown = format!("/ai/conversations/{}", uuid::Uuid::now_v7());
+    assert_eq!(admin_a.get(&unknown).await.0, StatusCode::NOT_FOUND);
+
+    // B의 노드 간 서버를 멈춘다.
+    let _ = b.peer_stop.take().unwrap().send(());
+    b.peer_server.take().unwrap().await.unwrap();
+    let (status, usage) = admin_a.get("/ai/usage").await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    assert_eq!(
+        usage["unreachable"],
+        serde_json::json!(["node2"]),
+        "{usage}"
+    );
+    assert_eq!(
+        usage["tokens"], 120,
+        "the last known value still counts: {usage}"
+    );
+    assert_eq!(usage["users"][0]["nodes"]["node2"], 120, "{usage}");
+    // 예산도 그 값을 센다: B가 답하지 않아도 A에서 막힌다(조용히 풀리지 않는다).
+    let over = admin_a
+        .post(
+            "/ai/conversations",
+            serde_json::json!({ "question": "more" }),
+        )
+        .await;
+    assert_eq!(over.0, StatusCode::TOO_MANY_REQUESTS, "{}", over.1);
+    assert_eq!(over.1["code"], "ai_budget", "{}", over.1);
+    // 모르는 대화: 답하지 않은 노드가 집일 수 있다 — 503.
+    let got = admin_a.get(&unknown).await;
+    assert_eq!(got.0, StatusCode::SERVICE_UNAVAILABLE, "{}", got.1);
+    assert_eq!(got.1["code"], "node_unreachable", "{}", got.1);
 }

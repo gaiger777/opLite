@@ -12,6 +12,11 @@
 //!   때는 [`echo_content`]의 규칙을 따른다.
 //! - 재시도는 아직 아무 블록도 받지 않았을 때만(429는 `retry-after`를 따름, 5xx·529·연결 오류는 지수 물러남, 2번까지).
 //!   흐름 도중 오류는 받은 것을 버리고([`ModelDelta::Reset`]) 한 번만 다시 한다. 오류 문구에 API 키는 들어가지 않는다.
+//! - 응답 크기 상한: 시도 하나의 흐름 바이트([`response_cap`] — `max_tokens`에서), `tool_use` 입력 JSON
+//!   ([`MAX_TOOL_INPUT`]), 블록 수([`MAX_BLOCKS`]). 넘으면 [`ModelErrorKind::TooLarge`]로 **다시 하지 않고** 끝낸다 —
+//!   `sink`로 나간 조각과 조립한 블록도 같은 상한 안이다.
+//! - 공급자가 준 글 가운데 감사·알림에 가는 것(모델 이름·멈춤 까닭·거절 분류·오류 문구)은 여기서 짧고 찍을 수 있는
+//!   꼴로 다듬는다([`ident`]·[`plain`]).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -33,6 +38,70 @@ const MAX_SSE_LINE: usize = 4 << 20;
 const MAX_ERROR_BODY: usize = 64 << 10;
 /// 오류 문구의 최대 글자 수
 const MAX_ERROR_CHARS: usize = 500;
+/// 시도 하나의 흐름 바이트 상한: 출력 토큰 하나에 이만큼(SSE 포장까지 넉넉히)
+const RESPONSE_BYTES_PER_TOKEN: usize = 512;
+/// 시도 하나의 흐름 바이트 상한의 바닥(`max_tokens`가 작아도)
+const MIN_RESPONSE_BYTES: usize = 256 << 10;
+/// `tool_use` 블록 하나의 입력 JSON 상한
+pub const MAX_TOOL_INPUT: usize = 256 << 10;
+/// 응답 하나의 블록 수 상한
+pub const MAX_BLOCKS: usize = 128;
+/// 공급자가 준 이름(모델·멈춤 까닭·거절 분류)의 최대 글자 수
+const MAX_IDENT_CHARS: usize = 96;
+
+/// 시도 하나가 받을 수 있는 흐름 바이트(`max_tokens`에서 — 넘으면 [`ModelErrorKind::TooLarge`])
+pub fn response_cap(max_tokens: u32) -> usize {
+    (max_tokens as usize)
+        .saturating_mul(RESPONSE_BYTES_PER_TOKEN)
+        .max(MIN_RESPONSE_BYTES)
+}
+
+/// 공급자가 준 이름(모델·멈춤 까닭·거절 분류)을 감사·알림에 적을 꼴로: ASCII 영숫자와 `-_.:/@`만, 96자.
+fn ident(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "-_.:/@".contains(*c))
+        .take(MAX_IDENT_CHARS)
+        .collect()
+}
+
+/// 공급자가 준 문구를 한 줄로: 제어 문자·줄바꿈·글 방향 뒤집기·폭 없는 문자는 빈칸으로, [`MAX_ERROR_CHARS`]자.
+fn plain(raw: &str) -> String {
+    raw.chars()
+        .map(|c| match c {
+            c if c.is_control() => ' ',
+            '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{061c}'
+            | '\u{feff}'
+            | '\u{e0000}'..='\u{e007f}' => ' ',
+            c => c,
+        })
+        .take(MAX_ERROR_CHARS)
+        .collect()
+}
+
+/// `ca_pem`을 본다: PEM 블록이 하나 이상이고 모두 풀리는 X.509 인증서여야 한다.
+pub fn check_ca_pem(pem: &str) -> Result<(), String> {
+    let mut count = 0;
+    for block in x509_parser::pem::Pem::iter_from_buffer(pem.as_bytes()) {
+        let block = block.map_err(|_| "not valid PEM".to_string())?;
+        if block.label != "CERTIFICATE" {
+            return Err(format!(
+                "holds a {} block; only CERTIFICATE blocks are allowed",
+                ident(&block.label.replace(' ', "_"))
+            ));
+        }
+        block
+            .parse_x509()
+            .map_err(|_| format!("certificate {} cannot be parsed", count + 1))?;
+        count += 1;
+    }
+    if count == 0 {
+        return Err("holds no PEM certificate".into());
+    }
+    Ok(())
+}
 
 // ---- 요청 ----
 
@@ -116,8 +185,8 @@ pub fn strict_schema(schema: &Value) -> Result<(), String> {
     walk(schema, "input_schema")
 }
 
-/// 첫 메시지는 user, 마지막도 user여야 한다(assistant 미리 채우기는 400). 예외 하나: `pause_turn`을 이어 부를 때는
-/// 서버 도구(`server_tool_use`)로 끝난 assistant 메시지가 마지막이다.
+/// 첫 메시지는 user, 마지막도 user여야 한다(assistant 미리 채우기는 400). 예외는 없다 — 서버 도구를 쓰지 않으므로
+/// `pause_turn`을 이어 부르는 꼴(assistant로 끝나는 요청)도 받지 않는다.
 fn check_messages(messages: &[Value]) -> Result<(), String> {
     let (Some(first), Some(last)) = (messages.first(), messages.last()) else {
         return Err("messages must not be empty".into());
@@ -125,12 +194,7 @@ fn check_messages(messages: &[Value]) -> Result<(), String> {
     if first["role"] != "user" {
         return Err("the first message must be a user message".into());
     }
-    let resumes_server_tool = last["role"] == "assistant"
-        && last["content"]
-            .as_array()
-            .and_then(|blocks| blocks.last())
-            .is_some_and(|block| block["type"] == "server_tool_use");
-    if last["role"] != "user" && !resumes_server_tool {
+    if last["role"] != "user" {
         return Err("the last message must be a user message (no assistant prefill)".into());
     }
     Ok(())
@@ -191,8 +255,9 @@ pub enum StopReason {
     MaxTokens,
     /// 모델(또는 분류기)이 거절했다 — 도구를 돌리지 않고, 받은 글은 버린다.
     Refusal,
-    /// 서버 도구의 멈춤(쓰지 않으므로 오지 않아야 한다) — 받은 내용 그대로 붙여 한 번 이어 부른다.
+    /// 서버 도구의 멈춤. 서버 도구를 쓰지 않으므로 오지 않아야 하고, 이어 부르는 길도 없다 — 덜 끝난 답으로 다룬다.
     PauseTurn,
+    /// 모르는 멈춤 까닭([`ident`]로 다듬은 것) — 덜 끝난 답으로 다룬다.
     Other(String),
 }
 
@@ -204,7 +269,7 @@ impl StopReason {
             "max_tokens" => Self::MaxTokens,
             "refusal" => Self::Refusal,
             "pause_turn" => Self::PauseTurn,
-            other => Self::Other(other.into()),
+            other => Self::Other(ident(other)),
         }
     }
 
@@ -328,6 +393,9 @@ pub enum ModelDelta {
     Thinking(String),
     /// 대체 모델로 넘어갔다.
     Fallback(Fallback),
+    /// 이 시도에서 지금까지 알려진 토큰(`message_start`에서 입력·캐시, `message_delta`에서 출력). 공급자는 끊긴
+    /// 시도도 청구하므로 받는 쪽은 오는 대로 사용량에 더한다. `Reset` 뒤에는 새 시도라 0부터 다시 온다.
+    Usage(AiUsage),
     /// 흐름 도중 오류로 다시 부른다 — 이 호출에서 지금까지 받은 조각을 버린다.
     Reset,
 }
@@ -351,6 +419,8 @@ pub enum ModelErrorKind {
     Timeout,
     /// 응답을 풀지 못함
     Protocol,
+    /// 응답이 상한을 넘었다(흐름 바이트·도구 입력·블록 수) — 다시 하지 않는다.
+    TooLarge,
 }
 
 /// 모델 호출의 실패. `message`는 공급자 문구라 관리자에게만 보인다(API 키는 들어가지 않는다).
@@ -371,7 +441,7 @@ impl ModelError {
         Self {
             kind,
             status: None,
-            message: message.chars().take(MAX_ERROR_CHARS).collect(),
+            message: plain(&message),
             retry_after: None,
         }
     }
@@ -381,9 +451,33 @@ impl ModelError {
         match self.kind {
             ModelErrorKind::Auth => "ai_provider_auth",
             ModelErrorKind::Request => "ai_provider_request",
+            ModelErrorKind::TooLarge => "ai_response_too_large",
             _ => "ai_provider_unavailable",
         }
     }
+
+    /// 분류마다 서버가 쓴 고정 문구(공급자의 글이 들어가지 않는다 — 관리자가 아닌 사용자와 연결 시험의 답에 쓴다).
+    pub fn summary(&self) -> &'static str {
+        match self.kind {
+            ModelErrorKind::Auth => "the provider rejected the API key or its permissions",
+            ModelErrorKind::Request => {
+                "the provider rejected the request; check the address and the model name"
+            }
+            ModelErrorKind::RateLimited => "the provider is rate limiting this API key",
+            ModelErrorKind::SpendLimit => "the spend limit of this API key has been reached",
+            ModelErrorKind::Server => "the provider reported a server error",
+            ModelErrorKind::Connect => {
+                "could not connect to the provider; check the address, TLS and ca_pem"
+            }
+            ModelErrorKind::Timeout => "the provider did not answer in time",
+            ModelErrorKind::Protocol => "the provider's answer could not be read",
+            ModelErrorKind::TooLarge => "the provider's answer was larger than allowed",
+        }
+    }
+}
+
+fn too_large(message: impl Into<String>) -> ModelError {
+    ModelError::new(ModelErrorKind::TooLarge, message)
 }
 
 /// Messages API의 오류 `type`(HTTP 몸 또는 흐름 중 `error` 이벤트) → 분류
@@ -427,6 +521,9 @@ fn classify(status: u16, retry_after: Option<Duration>, body: &str) -> ModelErro
     };
     let message = match error_text(&body) {
         Some(text) => format!("HTTP {status}: {text}"),
+        None if (300..400).contains(&status) => {
+            format!("HTTP {status}: the address redirects; redirects are not followed")
+        }
         None => format!("HTTP {status}"),
     };
     ModelError {
@@ -571,6 +668,13 @@ fn protocol(message: impl Into<String>) -> ModelError {
     ModelError::new(ModelErrorKind::Protocol, message)
 }
 
+fn tool_input_too_large() -> ModelError {
+    too_large(format!(
+        "a tool input is larger than {} KiB",
+        MAX_TOOL_INPUT >> 10
+    ))
+}
+
 impl Assembler {
     fn merge_usage(&mut self, usage: &Value) {
         for (key, value) in usage.as_object().into_iter().flatten() {
@@ -597,9 +701,12 @@ impl Assembler {
         match event["type"].as_str().unwrap_or_default() {
             "message_start" => {
                 let message = &event["message"];
-                self.id = message["id"].as_str().unwrap_or_default().into();
-                self.model = message["model"].as_str().unwrap_or_default().into();
+                self.id = ident(message["id"].as_str().unwrap_or_default());
+                self.model = ident(message["model"].as_str().unwrap_or_default());
                 self.merge_usage(&message["usage"]);
+                sink(ModelDelta::Usage(usage_of(&Value::Object(
+                    self.usage.clone(),
+                ))));
             }
             "content_block_start" => {
                 let (Some(index), Some(value)) =
@@ -608,6 +715,14 @@ impl Assembler {
                     return Err(protocol("a content block start has no index or block"));
                 };
                 self.got_content = true;
+                if !self.blocks.contains_key(&index) && self.blocks.len() >= MAX_BLOCKS {
+                    return Err(too_large(format!(
+                        "the answer has more than {MAX_BLOCKS} content blocks"
+                    )));
+                }
+                if value.get("type") == Some(&json!("tool_use")) && data.len() > MAX_TOOL_INPUT {
+                    return Err(tool_input_too_large());
+                }
                 if value.get("type") == Some(&json!("fallback")) {
                     sink(ModelDelta::Fallback(fallback_of(&event["content_block"])));
                 }
@@ -638,9 +753,13 @@ impl Assembler {
                     "signature_delta" => {
                         block.append("signature", delta["signature"].as_str().unwrap_or_default());
                     }
-                    "input_json_delta" => block
-                        .partial_json
-                        .push_str(delta["partial_json"].as_str().unwrap_or_default()),
+                    "input_json_delta" => {
+                        let piece = delta["partial_json"].as_str().unwrap_or_default();
+                        if block.partial_json.len() + piece.len() > MAX_TOOL_INPUT {
+                            return Err(tool_input_too_large());
+                        }
+                        block.partial_json.push_str(piece);
+                    }
                     _ => {}
                 }
             }
@@ -651,9 +770,16 @@ impl Assembler {
                     self.stop_reason = Some(reason.into());
                 }
                 if let Some(details) = delta.get("stop_details").filter(|d| !d.is_null()) {
-                    self.stop_details = Some(details.clone());
+                    let mut details = details.clone();
+                    if let Some(category) = details.get("category").and_then(Value::as_str) {
+                        details["category"] = json!(ident(category));
+                    }
+                    self.stop_details = Some(details);
                 }
                 self.merge_usage(&event["usage"]);
+                sink(ModelDelta::Usage(usage_of(&Value::Object(
+                    self.usage.clone(),
+                ))));
             }
             "message_stop" => self.stopped = true,
             "error" => {
@@ -725,8 +851,8 @@ impl Assembler {
 
 fn fallback_of(block: &Value) -> Fallback {
     Fallback {
-        from: block["from"]["model"].as_str().unwrap_or_default().into(),
-        to: block["to"]["model"].as_str().unwrap_or_default().into(),
+        from: ident(block["from"]["model"].as_str().unwrap_or_default()),
+        to: ident(block["to"]["model"].as_str().unwrap_or_default()),
     }
 }
 
@@ -801,6 +927,8 @@ impl AnthropicClient {
         api_key.set_sensitive(true);
         let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
         if let Some(pem) = ca_pem {
+            check_ca_pem(pem)
+                .map_err(|e| ModelError::new(ModelErrorKind::Connect, format!("ca_pem {e}")))?;
             let certs = reqwest::Certificate::from_pem_bundle(pem.as_bytes())
                 .ok()
                 .filter(|certs| !certs.is_empty())
@@ -835,6 +963,7 @@ impl AnthropicClient {
         &self,
         body: &Bytes,
         server_fallback: bool,
+        cap: usize,
         sink: &mut (dyn FnMut(ModelDelta) + Send),
         got_content: &mut bool,
     ) -> Result<ModelResponse, ModelError> {
@@ -886,6 +1015,7 @@ impl AnthropicClient {
         let mut parser = SseParser::default();
         let mut assembler = Assembler::default();
         let mut first = true;
+        let mut received = 0usize;
         while !assembler.stopped {
             let next = if std::mem::take(&mut first) {
                 tokio::time::timeout(first_byte, stream.next())
@@ -896,6 +1026,13 @@ impl AnthropicClient {
             };
             let Some(chunk) = next else { break };
             let chunk = chunk.map_err(|e| connect(&e))?;
+            received += chunk.len();
+            if received > cap {
+                return Err(too_large(format!(
+                    "the answer is larger than {} KiB (the limit for max_tokens)",
+                    cap >> 10
+                )));
+            }
             for event in parser.feed(&chunk).map_err(protocol)? {
                 let result = assembler.on_event(&event.data, sink);
                 *got_content = assembler.got_content;
@@ -927,11 +1064,12 @@ impl ModelClient for AnthropicClient {
         let body = request_body(request)
             .map_err(|e| ModelError::new(ModelErrorKind::Request, format!("request: {e}")))?;
         let body = Bytes::from(body.to_string());
+        let cap = response_cap(request.max_tokens);
         let mut early = 0;
         let mut midstream = 0;
         loop {
             let mut got_content = false;
-            let attempt = self.attempt(&body, request.server_fallback, sink, &mut got_content);
+            let attempt = self.attempt(&body, request.server_fallback, cap, sink, &mut got_content);
             let result = tokio::time::timeout(self.config.total, attempt)
                 .await
                 .unwrap_or_else(|_| {
@@ -1136,14 +1274,15 @@ mod tests {
             json!({ "role": "assistant", "content": [{ "type": "text", "text": "{" }] }),
         ]);
         assert!(prefill.unwrap_err().contains("prefill"));
-        // `pause_turn`을 잇는 요청만 assistant로 끝난다.
+        // `pause_turn`을 잇는 꼴(서버 도구로 끝난 assistant)도 받지 않는다 — 서버 도구를 쓰지 않는다.
         assert!(
             with(vec![
                 json!({ "role": "user", "content": "q" }),
                 json!({ "role": "assistant", "content": [
                     { "type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {} }] }),
             ])
-            .is_ok()
+            .unwrap_err()
+            .contains("prefill")
         );
 
         let mut loose = tool("loose");
@@ -1259,7 +1398,7 @@ mod tests {
 
     #[test]
     fn a_stream_is_assembled_into_blocks() {
-        let (response, deltas) = assemble(STREAM.as_bytes(), &[]);
+        let (response, mut deltas) = assemble(STREAM.as_bytes(), &[]);
         let response = response.unwrap();
         assert_eq!(response.id, "msg_01");
         assert_eq!(response.model, "claude-opus-5-5");
@@ -1301,6 +1440,16 @@ mod tests {
         );
         assert_eq!(response.usage.counted(), 227);
         assert!(response.fallbacks.is_empty() && !response.served_by_fallback);
+        // 사용량은 알려지는 대로 온다: `message_start`(입력·캐시)와 `message_delta`(출력).
+        let usage: Vec<u64> = deltas
+            .iter()
+            .filter_map(|d| match d {
+                ModelDelta::Usage(u) => Some(u.counted()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(usage, [151, 227]);
+        deltas.retain(|d| !matches!(d, ModelDelta::Usage(_)));
         assert_eq!(
             deltas,
             vec![
@@ -1544,7 +1693,11 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(deltas.len(), 2);
+        let fallbacks = deltas
+            .iter()
+            .filter(|d| matches!(d, ModelDelta::Fallback(_)))
+            .count();
+        assert_eq!(fallbacks, 2);
         assert_eq!(
             response
                 .tool_calls()

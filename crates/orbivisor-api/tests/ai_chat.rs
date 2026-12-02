@@ -384,12 +384,11 @@ async fn a_question_runs_tools_and_answers_with_evidence() {
     );
     assert_eq!(tools[0].target.as_ref().unwrap().key, id);
     let turns = audit_lines(&env, "ai.message", 2).await;
+    // 차례마다 시작 줄(`start`)과 끝 줄(`stop=`)이 남는다.
+    let details: Vec<&str> = turns.iter().filter_map(|t| t.detail.as_deref()).collect();
     assert!(
-        turns[0]
-            .detail
-            .as_deref()
-            .unwrap()
-            .contains("stop=end_turn"),
+        details.iter().any(|d| d.contains("stop=end_turn"))
+            && details.iter().any(|d| d.ends_with("start")),
         "{turns:#?}"
     );
     let created = audit_lines(&env, "POST /ai/conversations", 2).await;
@@ -565,7 +564,8 @@ async fn budgets_and_busy_limits_answer_429_and_cancel_stops_a_turn() {
     // 화면 기록에는 취소한 질문도 남는다.
     assert_eq!(of_type(&events(&view), "user").len(), 2);
 
-    // 예산: admin은 120을 썼다(취소된 호출은 셈하지 않는다).
+    // 예산: admin은 120을 썼다(취소된 두 호출은 공급자가 답을 시작하기 전이라 알려진 사용량이 없다 — 답을 시작한 뒤에
+    // 끊긴 호출은 `interrupted_calls_are_charged_…`가 본다).
     let (_, usage) = admin.get("/ai/usage").await;
     assert_eq!(usage["tokens"], 120, "{usage}");
     configure(
@@ -786,6 +786,20 @@ async fn cookie_login(env: &Env, user: &str) -> String {
         .to_string()
 }
 
+/// 세션 쿠키로 부르는 클라이언트
+fn cookie_client(env: &Env, cookie: &str) -> Client {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("cookie", cookie.parse().unwrap());
+    Client {
+        base: env.base.clone(),
+        http: reqwest::Client::builder()
+            .default_headers(headers)
+            .build()
+            .unwrap(),
+        token: None,
+    }
+}
+
 /// 차례를 시작한 세션이 로그아웃하거나 사용자가 지워지면 다음 도구가 실패하고 차례가 끝난다(모델을 더 부르지 않는다).
 #[tokio::test]
 async fn a_turn_ends_when_its_session_or_user_is_gone() {
@@ -820,8 +834,15 @@ async fn a_turn_ends_when_its_session_or_user_is_gone() {
         .await
         .unwrap();
     assert!(logout.status().is_success());
-    // 같은 사용자의 토큰으로 본다.
+    // 그 사용자의 토큰은 세션이 만든 대화를 보지 못한다(토큰은 그 토큰이 만든 대화만) — 새 세션으로 본다.
+    assert_error(
+        &carol.get(&format!("/ai/conversations/{id}")).await,
+        StatusCode::NOT_FOUND,
+        "not_found",
+    );
+    let carol = cookie_client(&env, &cookie_login(&env, "carol").await);
     let view = finished(&carol, &id).await;
+    assert_eq!(view["meta"]["created_by"], "session", "{view}");
     assert_eq!(stop_reason(&view), "session_ended", "{view}");
     let results = of_type(&events(&view), "tool_result");
     assert_eq!(results[0]["status"], "forbidden", "{results:?}");
@@ -842,7 +863,7 @@ async fn a_turn_ends_when_its_session_or_user_is_gone() {
     let (status, got) = admin.delete("/users/dave").await;
     assert!(status.is_success(), "{got}");
     let _ = id;
-    let ended = audit_lines(&env, "ai.message", 2).await;
+    let ended = audit_lines(&env, "ai.message", 4).await;
     assert!(
         ended.iter().any(|e| e.user.as_deref() == Some("dave")
             && e.detail.as_deref().unwrap().contains("stop=session_ended")),
@@ -992,9 +1013,9 @@ async fn redaction_hides_values_from_the_provider_and_restores_them_for_the_user
     let erin = env.user("erin-ops", "operator").await;
     fake.push(
         Message::default()
-            .thinking("user-1 asks about ip-1", "sig")
+            .thinking("USER_1 asks about IP_1", "sig")
             .with(common::anthropic::Block::Text(
-                "ip-1 belongs to user-1; mac-1 is its NIC. ip-9 is unknown.".into(),
+                "IP_1 belongs to USER_1; MAC_1 is its NIC. IP_9 is unknown.".into(),
             )),
     );
     let id = ask(
@@ -1014,14 +1035,14 @@ async fn redaction_hides_values_from_the_provider_and_restores_them_for_the_user
         .unwrap()
         .to_string();
     assert!(
-        question.contains("asked by: user-1")
-            && question.contains("ip-1")
-            && question.contains("mac-1"),
+        question.contains("asked by: USER_1")
+            && question.contains("IP_1")
+            && question.contains("MAC_1"),
         "{question}"
     );
     assert_eq!(
         answer(&view),
-        "10.20.30.40 belongs to erin-ops; 52:54:00:aa:bb:cc is its NIC. ip-9 is unknown."
+        "10.20.30.40 belongs to erin-ops; 52:54:00:aa:bb:cc is its NIC. IP_9 is unknown."
     );
     let all = events(&view);
     assert_eq!(
@@ -1035,10 +1056,10 @@ async fn redaction_hides_values_from_the_provider_and_restores_them_for_the_user
     // 보낸 자료 보기에는 가명만 있다.
     let (_, sent) = erin.get(&format!("/ai/conversations/{id}/sent")).await;
     let text = sent.to_string();
-    assert!(text.contains("ip-1") && !text.contains("10.20.30.40") && !text.contains("erin-ops"));
+    assert!(text.contains("IP_1") && !text.contains("10.20.30.40") && !text.contains("erin-ops"));
     // 가명 표는 다시 읽어도 이어진다(메모리에서 내린 뒤): 같은 값은 같은 가명
     env.state.ai.evict(Duration::ZERO);
-    fake.push(Message::text("Still ip-1."));
+    fake.push(Message::text("Still IP_1."));
     follow_up(&erin, &id, "And 10.20.30.40 again, plus 10.9.9.9?").await;
     let view = finished(&erin, &id).await;
     assert_eq!(answer(&view), "Still 10.20.30.40.");
@@ -1047,7 +1068,7 @@ async fn redaction_hides_values_from_the_provider_and_restores_them_for_the_user
         .unwrap()
         .to_string();
     assert!(
-        question.contains("And ip-1 again, plus ip-2?"),
+        question.contains("And IP_1 again, plus IP_2?"),
         "{question}"
     );
 }
@@ -1093,8 +1114,9 @@ async fn conversations_belong_to_their_owner() {
     assert_eq!(view["meta_only"], true);
     assert_eq!(view["events"], json!([]));
     assert_eq!(view["meta"]["owner"], "alice");
-    assert_eq!(view["meta"]["title"], "alice's secret question");
-    assert!(!view.to_string().contains("answer"));
+    // "메타만"에는 질문 글(제목)도 없다.
+    assert_eq!(view["meta"]["title"], "");
+    assert!(!view.to_string().contains("secret"), "{view}");
     assert_eq!(
         admin.get(&format!("{path}/sent")).await.0,
         StatusCode::FORBIDDEN
@@ -1118,6 +1140,8 @@ async fn conversations_belong_to_their_owner() {
         let (status, list) = admin.get(&format!("/ai/conversations{query}")).await;
         assert_eq!(status, StatusCode::OK, "{list}");
         assert_eq!(list["conversations"][0]["id"], id.as_str(), "{query}");
+        assert_eq!(list["conversations"][0]["owner"], "alice", "{query}");
+        assert!(!list.to_string().contains("secret"), "{list}");
     }
     assert_eq!(
         admin.get("/ai/conversations?user=nobody").await.0,
@@ -1128,6 +1152,9 @@ async fn conversations_belong_to_their_owner() {
     configure(&admin, &fake, json!({ "admin_transcripts": true })).await;
     let (_, view) = admin.get(&path).await;
     assert_eq!(view["meta_only"], false);
+    assert_eq!(view["meta"]["title"], "alice's secret question");
+    let (_, list) = admin.get("/ai/conversations?all=true").await;
+    assert_eq!(list["conversations"][0]["title"], "alice's secret question");
     assert_eq!(answer(&view), "alice's secret answer");
     assert_eq!(admin.get(&format!("{path}/sent")).await.0, StatusCode::OK);
     let streamed = read_sse(&admin, &format!("{path}/stream"), None, 1).await;
@@ -1190,7 +1217,7 @@ async fn nothing_runs_while_disabled_or_upgrading() {
                 client
                     .post(
                         &format!("/ai/proposals/p-{}-1/approve", id.simple()),
-                        json!({}),
+                        json!({ "preview_hash": "x" }),
                     )
                     .await,
                 client
@@ -1202,14 +1229,19 @@ async fn nothing_runs_while_disabled_or_upgrading() {
             ]
         }
     };
-    // 둔 적 없음(꺼짐 기본), 꺼 둠
-    for got in calls(&admin).await {
-        assert_error(&got, StatusCode::NOT_FOUND, "ai_disabled");
-    }
+    // 둔 적 없음(꺼짐 기본), 꺼 둠. 목록(0)과 지우기(3)만은 꺼져 있어도 된다 — 사용자가 자기 기록을 찾아 지운다.
+    let disabled = |all: Vec<(StatusCode, Value)>| {
+        for (i, got) in all.iter().enumerate() {
+            match i {
+                0 => assert_eq!(got, &(StatusCode::OK, json!({ "conversations": [] }))),
+                3 => assert_error(got, StatusCode::NOT_FOUND, "not_found"),
+                _ => assert_error(got, StatusCode::NOT_FOUND, "ai_disabled"),
+            }
+        }
+    };
+    disabled(calls(&admin).await);
     configure(&admin, &fake, json!({ "enabled": false })).await;
-    for got in calls(&admin).await {
-        assert_error(&got, StatusCode::NOT_FOUND, "ai_disabled");
-    }
+    disabled(calls(&admin).await);
     assert!(fake.requests().is_empty());
     assert!(!env.dir.path().join("ai/conversations").exists());
 
@@ -1333,4 +1365,373 @@ async fn retention_and_the_conversation_size_limit() {
         StatusCode::CONFLICT,
         "ai_conversation_full",
     );
+}
+
+async fn used(client: &Client) -> u64 {
+    let (status, usage) = client.get("/ai/usage").await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    usage["tokens"].as_u64().unwrap()
+}
+
+/// 리뷰 1 I2: 공급자가 답을 시작한 뒤(`message_start`)에 끊긴 호출 — 취소·시한·흐름 오류 — 도 사용량에 든다(입력은
+/// 알려진 값, 출력은 받은 글로 어림). 예산은 차례마다가 아니라 **모델 호출마다** 다시 본다.
+#[tokio::test]
+async fn interrupted_calls_are_charged_and_the_budget_is_checked_before_every_call() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeAnthropic::start().await;
+    configure(&admin, &fake, json!({})).await;
+    assert_eq!(used(&admin).await, 0);
+
+    // 흐름 도중 취소: 입력 100 + 받은 글의 어림
+    fake.push(Message::text("a long answer that will never finish").then_stall(1));
+    let id = ask(&admin, "one").await;
+    let start = Instant::now();
+    loop {
+        let (_, view) = admin.get(&format!("/ai/conversations/{id}")).await;
+        if !of_type(&events(&view), "text").is_empty() {
+            break;
+        }
+        assert!(start.elapsed() < WAIT, "no text arrived: {view}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (_, got) = admin
+        .post(&format!("/ai/conversations/{id}/cancel"), json!({}))
+        .await;
+    assert_eq!(got["cancelled"], true);
+    assert_eq!(stop_reason(&finished(&admin, &id).await), "cancelled");
+    let cancelled = used(&admin).await;
+    assert!((101..120).contains(&cancelled), "{cancelled}");
+    let lines = audit_lines(&env, "ai.message", 2).await;
+    assert!(
+        lines.iter().any(|l| {
+            let d = l.detail.as_deref().unwrap_or_default();
+            d.contains("stop=cancelled") && d.contains(&format!("tokens={cancelled}"))
+        }),
+        "{lines:#?}"
+    );
+
+    // 답을 시작한 뒤의 흐름 오류(한 번 다시 부른다 — 두 시도 모두 셈한다)
+    env.state
+        .ai
+        .set_client_config(orbivisor_api::ai::client::ClientConfig {
+            retries: 0,
+            backoff: Duration::from_millis(1),
+            ..Default::default()
+        });
+    for _ in 0..2 {
+        fake.push(Message::text("partial").then_error(1, "overloaded_error"));
+    }
+    let id = ask(&admin, "two").await;
+    assert_eq!(stop_reason(&finished(&admin, &id).await), "error");
+    assert_eq!(fake.left(), 0);
+    let errored = used(&admin).await;
+    assert!(errored >= cancelled + 200, "{cancelled} -> {errored}");
+
+    // 시한: 답을 시작하고 멈춘 공급자
+    env.state
+        .ai
+        .set_client_config(orbivisor_api::ai::client::ClientConfig {
+            retries: 0,
+            total: Duration::from_millis(400),
+            backoff: Duration::from_millis(1),
+            ..Default::default()
+        });
+    // 시한은 다시 부르지 않는다(대본 하나).
+    fake.push(Message::text("stuck").then_stall(1));
+    let id = ask(&admin, "three").await;
+    assert_eq!(stop_reason(&finished(&admin, &id).await), "error");
+    let timed_out = used(&admin).await;
+    assert!(timed_out >= errored + 100, "{errored} -> {timed_out}");
+    assert_eq!(fake.left(), 0);
+
+    // 예산은 모델 호출마다 본다: 첫 호출(도구)이 한도를 넘기면 둘째 호출은 나가지 않는다.
+    env.state.ai.set_client_config(Default::default());
+    let bob = env.user("bob", "operator").await;
+    configure(
+        &admin,
+        &fake,
+        json!({ "limits": { "daily_tokens_per_user": 100 } }),
+    )
+    .await;
+    let before = fake.requests().len();
+    fake.push(Message::default().tool_use("t1", "cluster_overview", json!({})));
+    let id = ask(&bob, "status?").await;
+    let view = finished(&bob, &id).await;
+    assert_eq!(stop_reason(&view), "budget", "{view}");
+    assert_eq!(of_type(&events(&view), "error")[0]["code"], "ai_budget");
+    assert_eq!(fake.requests().len(), before + 1, "no second model call");
+    assert_eq!(used(&bob).await, 120);
+}
+
+/// 대화 파일을 `n`개 베껴 둔다(만들기 빠르기 한도를 거치지 않고 많은 대화를 만든다). 새 id들을 돌려준다.
+fn clone_conversations(env: &Env, id: &str, n: usize) -> Vec<String> {
+    let file = conversation_file(env, id);
+    let text = std::fs::read_to_string(&file).unwrap();
+    (0..n)
+        .map(|_| {
+            let new = uuid::Uuid::now_v7().to_string();
+            std::fs::write(
+                file.with_file_name(format!("{new}.jsonl")),
+                text.replace(id, &new),
+            )
+            .unwrap();
+            new
+        })
+        .collect()
+}
+
+/// 대화 파일의 경로(`{data_dir}/ai/conversations/{user}/{id}.jsonl`)
+fn conversation_file(env: &Env, id: &str) -> std::path::PathBuf {
+    std::fs::read_dir(env.dir.path().join("ai/conversations"))
+        .unwrap()
+        .flatten()
+        .map(|user| user.path().join(format!("{id}.jsonl")))
+        .find(|file| file.is_file())
+        .expect("the conversation file")
+}
+
+/// 리뷰 1 I4: 목록은 대화를 메모리에 올리지도 파일을 열어 두지도 않는다. 메모리의 대화 수에는 상한이 있고, 쉬는 대화는
+/// 파일 손잡이를 쥐지 않는다. 사용자당 대화 수와 만들기 빠르기에 한도가 있다. 꺼져 있어도 자기 대화는 보고 지운다.
+#[tokio::test]
+async fn many_conversations_stay_bounded_and_can_be_deleted_while_disabled() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeAnthropic::start().await;
+    configure(&admin, &fake, json!({})).await;
+    fake.push(Message::text("hello"));
+    let id = ask(&admin, "the first question").await;
+    finished(&admin, &id).await;
+    let copies = clone_conversations(&env, &id, 150);
+    env.state.ai.evict(Duration::ZERO);
+    assert_eq!(env.state.ai.loaded(), 0);
+
+    // 목록: 151개가 다 나오고, 아무것도 메모리에 올라오지 않는다.
+    for _ in 0..2 {
+        let (status, list) = admin.get("/ai/conversations").await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let rows = list["conversations"].as_array().unwrap();
+        assert_eq!(rows.len(), 151);
+        assert!(rows.iter().all(|r| r["title"] == "the first question"
+            && r["tokens"] == 120
+            && r["created_by"].as_str().unwrap().starts_with("token:")));
+        assert_eq!(env.state.ai.loaded(), 0);
+        assert_eq!(env.state.ai.open_files(), 0);
+    }
+    // 하나씩 읽어도 메모리의 대화 수는 상한 안이고, 쉬는 대화는 파일을 열어 두지 않는다.
+    for copy in &copies {
+        let (status, view) = admin.get(&format!("/ai/conversations/{copy}")).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        assert_eq!(answer(&view), "hello");
+    }
+    assert!(env.state.ai.loaded() <= orbivisor_api::ai::service::MAX_LOADED);
+    assert_eq!(env.state.ai.open_files(), 0);
+
+    // 사용자당 대화 수: 기본 200 — 151개에서 한도를 100으로 내리면 새 대화는 409, 이어 묻기는 된다.
+    configure(
+        &admin,
+        &fake,
+        json!({ "limits": { "max_conversations_per_user": 100 } }),
+    )
+    .await;
+    let full = admin
+        .post("/ai/conversations", json!({ "question": "one more" }))
+        .await;
+    assert_error(&full, StatusCode::CONFLICT, "ai_too_many_conversations");
+    fake.push(Message::text("still here"));
+    follow_up(&admin, &id, "again").await;
+    assert_eq!(answer(&finished(&admin, &id).await), "still here");
+    assert_eq!(env.state.ai.open_files(), 0, "the turn released its file");
+
+    // 만들기 빠르기: 1분에 10개
+    let bob = env.user("bob", "operator").await;
+    for i in 0..10 {
+        fake.push(Message::text("ok"));
+        let id = ask(&bob, &format!("q{i}")).await;
+        finished(&bob, &id).await;
+    }
+    let fast = bob
+        .post("/ai/conversations", json!({ "question": "q10" }))
+        .await;
+    assert_error(&fast, StatusCode::TOO_MANY_REQUESTS, "ai_busy");
+
+    // 꺼져 있어도 자기 대화는 보고 지운다(읽기·묻기는 404 `ai_disabled`).
+    configure(&admin, &fake, json!({ "enabled": false })).await;
+    let (status, list) = bob.get("/ai/conversations").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let mine = list["conversations"].as_array().unwrap().clone();
+    assert_eq!(mine.len(), 10);
+    let one = mine[0]["id"].as_str().unwrap();
+    assert_error(
+        &bob.get(&format!("/ai/conversations/{one}")).await,
+        StatusCode::NOT_FOUND,
+        "ai_disabled",
+    );
+    // 남의 것은 꺼져 있어도 못 지운다.
+    assert_error(
+        &bob.delete(&format!("/ai/conversations/{id}")).await,
+        StatusCode::NOT_FOUND,
+        "not_found",
+    );
+    for row in &mine {
+        let (status, got) = bob
+            .delete(&format!(
+                "/ai/conversations/{}",
+                row["id"].as_str().unwrap()
+            ))
+            .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{got}");
+    }
+    let (_, list) = bob.get("/ai/conversations").await;
+    assert_eq!(list["conversations"], json!([]));
+}
+
+/// 리뷰 1 I1: API 토큰은 그 토큰이 만든 대화만 다룬다 — 같은 사용자의 다른 토큰·세션이 만든 대화는 어느 길로도 없는
+/// 것처럼 404다. 세션은 그 사용자의 대화를 모두 본다(사용자가 자기 토큰의 주인이다). 칸이 없는 옛 파일은 세션이 만든 것.
+#[tokio::test]
+async fn a_token_only_reaches_the_conversations_it_created() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeAnthropic::start().await;
+    configure(&admin, &fake, json!({})).await;
+    let first = env.user("alice", "operator").await;
+    let second = env.login("alice", "password-1").await;
+    let session = cookie_client(&env, &cookie_login(&env, "alice").await);
+
+    fake.push(Message::text("for the first token"));
+    let by_first = ask(&first, "asked with the first token").await;
+    finished(&first, &by_first).await;
+    fake.push(Message::text("for the session"));
+    let by_session = ask(&session, "asked in the browser").await;
+    finished(&session, &by_session).await;
+
+    // 둘째 토큰: 둘 다 없다.
+    for id in [&by_first, &by_session] {
+        let path = format!("/ai/conversations/{id}");
+        for got in [
+            second.get(&path).await,
+            second.get(&format!("{path}/sent")).await,
+            second.get(&format!("{path}/stream")).await,
+            second
+                .post(&format!("{path}/messages"), json!({ "text": "hi" }))
+                .await,
+            second.post(&format!("{path}/cancel"), json!({})).await,
+            second.delete(&path).await,
+        ] {
+            assert_error(&got, StatusCode::NOT_FOUND, "not_found");
+        }
+    }
+    let (_, list) = second.get("/ai/conversations").await;
+    assert_eq!(list["conversations"], json!([]));
+    // 첫 토큰: 제 것만.
+    let (_, list) = first.get("/ai/conversations").await;
+    let rows = list["conversations"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{list}");
+    assert_eq!(rows[0]["id"], by_first.as_str());
+    assert!(
+        rows[0]["created_by"]
+            .as_str()
+            .unwrap()
+            .starts_with("token:")
+    );
+    assert_error(
+        &first.get(&format!("/ai/conversations/{by_session}")).await,
+        StatusCode::NOT_FOUND,
+        "not_found",
+    );
+    // 세션: 둘 다 보고, 토큰이 만든 대화에 이어 묻고 지울 수 있다.
+    let (_, list) = session.get("/ai/conversations").await;
+    assert_eq!(list["conversations"].as_array().unwrap().len(), 2, "{list}");
+    let (status, view) = session.get(&format!("/ai/conversations/{by_first}")).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(answer(&view), "for the first token");
+    fake.push(Message::text("continued in the browser"));
+    follow_up(&session, &by_first, "and then?").await;
+    finished(&session, &by_first).await;
+
+    // 칸이 없는 옛 파일(`token` 없는 meta 줄)은 세션이 만든 것으로 본다: 토큰에는 없고 세션에는 있다.
+    env.state.ai.evict(Duration::ZERO);
+    let file = conversation_file(&env, &by_first);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let (meta, rest) = text.split_once('\n').unwrap();
+    let mut meta: Value = serde_json::from_str(meta).unwrap();
+    assert!(meta["token"].is_string(), "{meta}");
+    meta.as_object_mut().unwrap().remove("token");
+    std::fs::write(&file, format!("{meta}\n{rest}")).unwrap();
+    assert_error(
+        &first.get(&format!("/ai/conversations/{by_first}")).await,
+        StatusCode::NOT_FOUND,
+        "not_found",
+    );
+    let (status, view) = session.get(&format!("/ai/conversations/{by_first}")).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["meta"]["created_by"], "session");
+    assert_eq!(
+        session
+            .delete(&format!("/ai/conversations/{by_first}"))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+}
+
+/// 열린 흐름: 사용자당 수에 한도가 있고, 차례가 시작할 때 권한을 다시 본다 — `admin_transcripts`가 꺼지면 남의 대화를
+/// 보던 admin의 흐름이 닫힌다.
+#[tokio::test]
+async fn open_streams_are_capped_and_reauthorised() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeAnthropic::start().await;
+    configure(&admin, &fake, json!({ "admin_transcripts": true })).await;
+    let alice = env.user("alice", "operator").await;
+    fake.push(Message::text("first answer"));
+    let id = ask(&alice, "q1").await;
+    finished(&alice, &id).await;
+    let path = format!("/ai/conversations/{id}/stream");
+
+    // admin이 alice의 흐름을 듣는다(기록 재생 뒤 실시간).
+    let watcher = {
+        let (admin, path) = (admin.clone(), path.clone());
+        tokio::spawn(async move { read_sse(&admin, &path, None, 5).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    configure(&admin, &fake, json!({ "admin_transcripts": false })).await;
+    fake.push(Message::text("second answer, not for admin"));
+    follow_up(&alice, &id, "q2").await;
+    finished(&alice, &id).await;
+    let seen = tokio::time::timeout(WAIT, watcher).await.unwrap().unwrap();
+    // 둘째 차례는 하나도 오지 않고 흐름이 닫혔다.
+    assert_eq!(
+        seen.iter().filter(|e| e.1 == "turn_start").count(),
+        1,
+        "{seen:?}"
+    );
+    assert!(!format!("{seen:?}").contains("not for admin"));
+
+    // 사용자당 여덟: 아홉째는 429
+    let open = |client: &Client| {
+        let r = client
+            .http
+            .get(format!("{}/api/v1{path}", client.base))
+            .bearer_auth(client.token.as_ref().unwrap());
+        async move { r.send().await.unwrap() }
+    };
+    let mut held = Vec::new();
+    for _ in 0..8 {
+        let response = open(&alice).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        held.push(response);
+    }
+    assert_eq!(open(&alice).await.status(), StatusCode::TOO_MANY_REQUESTS);
+    // 닫으면 자리가 난다.
+    held.clear();
+    let start = Instant::now();
+    loop {
+        let response = open(&alice).await;
+        if response.status() == StatusCode::OK {
+            break;
+        }
+        assert!(start.elapsed() < WAIT, "stream slots were not released");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }

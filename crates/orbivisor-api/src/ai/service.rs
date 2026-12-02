@@ -4,9 +4,9 @@
 //! 라우터와 상태는 [`crate::router`]가 끝에 넣는다(라우터는 상태를 만든 뒤에 생긴다). 다른 노드가 묻는 일
 //! (`AiCall`·`AiStream`)과 이 노드의 REST 처리기는 같은 [`AiService::local_call`]을 탄다.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -59,6 +59,18 @@ pub(crate) const PEER_TIMEOUT: Duration = Duration::from_secs(10);
 const STREAM_BUFFER: usize = 1024;
 /// 쓰지 않는 대화를 메모리에서 내리는 시간
 const IDLE_EVICT: Duration = Duration::from_secs(3600);
+/// 메모리에 올려 두는 대화 수(넘으면 오래 쓰지 않은 것부터 내린다 — 도는 차례·열린 흐름·잡힌 제안이 있는 것은 둔다)
+pub const MAX_LOADED: usize = 64;
+/// 노드 하나에서 마지막으로 읽은 사용량: (날, 사용자별 토큰)
+type LastUsage = (String, BTreeMap<Uuid, u64>);
+
+/// 목록 요약 캐시의 항목 수
+const MAX_SUMMARIES: usize = 4096;
+/// 사용자 하나가 새 대화를 시작할 수 있는 빠르기: [`CREATE_WINDOW`] 동안 [`CREATE_BURST`]개
+const CREATE_BURST: usize = 10;
+const CREATE_WINDOW: Duration = Duration::from_secs(60);
+/// 사용자 하나가 한 노드에 열어 둘 수 있는 대화 흐름(SSE) 수
+pub const MAX_STREAMS_PER_USER: usize = 8;
 /// 제목: 첫 질문 앞 80자
 const TITLE_CHARS: usize = 80;
 
@@ -91,7 +103,9 @@ fn pinned(spec: &AiAssistantSpec) -> AiAssistantSpec {
 }
 
 struct Inner {
-    file: File,
+    /// 덧붙이기 손잡이: 쓸 때 열고, 차례가 도는 동안(`hold`)만 쥐고 있다 — 쉬는 대화는 파일을 열어 두지 않는다.
+    file: Option<File>,
+    hold: bool,
     seq: u64,
     turn: u32,
     history: Vec<Value>,
@@ -103,8 +117,17 @@ struct Inner {
     used: Instant,
     /// 제안(id → 지금 값)
     proposals: BTreeMap<String, StoredProposal>,
-    /// 승인이 잡고 있는 제안(id → 잡은 때)
-    claims: HashMap<String, Instant>,
+    /// 승인이 잡고 있는 제안(id → (잡은 표, 잡은 때))
+    claims: HashMap<String, (String, Instant)>,
+}
+
+/// "결과 모름"으로 끝난 제안의 결과: 적용을 시작했다고 적은 뒤 결과를 받지 못했다. 다시 적용하지 않는다.
+fn unknown_outcome() -> Value {
+    serde_json::json!({
+        "status": 0,
+        "code": "unknown_outcome",
+        "message": "unknown outcome: applying started but no result was recorded; check the task list before trying again",
+    })
 }
 
 /// 이 노드가 집인 대화 하나(파일 + 메모리)
@@ -113,6 +136,8 @@ pub struct Conversation {
     pub owner: Uuid,
     pub owner_name: String,
     pub title: String,
+    /// 대화를 만든 API 토큰(세션이 만들었으면 없음)
+    pub token: Option<Uuid>,
     pub created: u64,
     /// 대화를 시작할 때의 설정(도구 묶음·모델·가리기 — API 키 없이)
     pub settings: AiAssistantSpec,
@@ -126,14 +151,21 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    fn from_loaded(path: PathBuf, file: File, loaded: Loaded) -> Arc<Self> {
+    fn from_loaded(path: PathBuf, file: Option<File>, mut loaded: Loaded) -> Arc<Self> {
         let (last_evidence, known_evidence) = loaded.evidence();
         let (tx, _) = broadcast::channel(STREAM_BUFFER);
+        // 옛 파일의 제안 보기에는 지문이 없다 — 저장된 지문으로 채운다.
+        for p in loaded.proposals.values_mut() {
+            if p.view.preview_hash.is_empty() {
+                p.view.preview_hash = p.preview_hash.clone();
+            }
+        }
         let conversation = Arc::new(Self {
             id: loaded.id,
             owner: loaded.owner,
             owner_name: loaded.owner_name,
             title: loaded.title,
+            token: loaded.token,
             created: loaded.created,
             settings: loaded.settings,
             fingerprint: loaded.fingerprint,
@@ -141,6 +173,7 @@ impl Conversation {
             evidence: EvidenceIds::resume(last_evidence),
             inner: Mutex::new(Inner {
                 file,
+                hold: false,
                 seq: loaded.seq,
                 turn: loaded.turn,
                 history: loaded.history,
@@ -188,10 +221,48 @@ impl Conversation {
             time: inner.updated,
             record,
         };
-        if let Err(e) = store::append(&mut inner.file, &line) {
+        if inner.file.is_none() {
+            inner.file = store::open(&self.path)
+                .inspect_err(|e| {
+                    tracing::warn!(conversation = %self.id, error = %e, "cannot open the conversation file");
+                })
+                .ok();
+        }
+        if let Some(file) = &mut inner.file
+            && let Err(e) = store::append(file, &line)
+        {
             tracing::warn!(conversation = %self.id, error = %e, "cannot write the conversation file");
         }
+        if !inner.hold {
+            inner.file = None;
+        }
         inner.seq
+    }
+
+    /// 차례가 도는 동안 파일 손잡이를 쥐고 있게 한다(끝나면 놓는다).
+    fn hold_file(&self, hold: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.hold = hold;
+        if !hold {
+            inner.file = None;
+        }
+    }
+
+    /// 이 요청이 이 대화를 다뤄도 되나: 주인이어야 하고, 토큰 요청이면 그 토큰이 만든 대화여야 한다(세션은 그
+    /// 사용자의 대화를 모두 본다 — 사용자가 자기 토큰의 주인이다).
+    pub fn allows(&self, user: Uuid, token: Option<Uuid>) -> bool {
+        self.owner == user && (token.is_none() || token == self.token)
+    }
+
+    /// 내려도 되나: 듣는 흐름도, 잡힌 제안도, 쥔 파일 손잡이도 없다.
+    fn idle(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        self.tx.receiver_count() == 0 && inner.claims.is_empty() && !inner.hold
+    }
+
+    /// 대화를 만든 자격 증명(`session`·`token:<id>`)
+    pub fn created_by(&self) -> String {
+        created_by(self.token)
     }
 
     /// 화면 이벤트 하나: 파일에 적고 구독자에게 보낸다. `seq`를 돌려준다.
@@ -244,11 +315,23 @@ impl Conversation {
         let Inner {
             proposals, claims, ..
         } = inner;
-        claims.retain(|_, at| at.elapsed() < CLAIM_TTL);
+        claims.retain(|_, (_, at)| at.elapsed() < CLAIM_TTL);
+        // 적용한다고 적었는데 잡고 있는 승인이 없다(집 노드가 다시 떴거나 승인하던 노드가 죽었다): 결과를 모른다 —
+        // 실패로 닫고 다시 적용하지 않는다. 늦게 온 결과(`finish`)는 같은 표면 받아 적는다.
+        let lost: Vec<String> = proposals
+            .values_mut()
+            .filter(|p| p.open() && p.applying.is_some() && !claims.contains_key(&p.view.id))
+            .map(|p| {
+                p.view.state = AiProposalState::Failed;
+                p.view.result = Some(unknown_outcome());
+                p.view.id.clone()
+            })
+            .collect();
         let expired: Vec<String> = proposals
             .values_mut()
             .filter(|p| !claims.contains_key(&p.view.id))
             .filter_map(|p| p.expire(now).then(|| p.view.id.clone()))
+            .chain(lost)
             .collect();
         for id in expired {
             self.save_proposal(inner, &id, true);
@@ -285,6 +368,8 @@ impl Conversation {
             action: draft.action,
             preview: draft.preview,
             blocked: draft.blocked,
+            preview_hash: draft.preview_hash.clone(),
+            warnings: draft.warnings,
             created: now,
             expires: now + ttl.as_millis() as u64,
             result: None,
@@ -294,6 +379,7 @@ impl Conversation {
             preview_hash: draft.preview_hash,
             basis_revision: draft.basis_revision,
             reported: false,
+            applying: None,
         };
         inner.proposals.insert(view.id.clone(), stored.clone());
         self.write(
@@ -333,43 +419,59 @@ impl Conversation {
             let view = inner.proposals[id].view.clone();
             Ok(AiAnswer::Proposal(Box::new(view)))
         };
-        if act == AiProposalAct::Get {
-            return answer(&inner);
-        }
-        if act == AiProposalAct::Release {
-            inner.claims.remove(id);
-            return answer(&inner);
+        let busy =
+            || ApiError::conflict("proposal_busy", "this proposal is being approved right now");
+        let holds = |inner: &Inner, claim: &str| {
+            inner.claims.get(id).is_some_and(|(held, _)| held == claim)
+        };
+        match &act {
+            AiProposalAct::Get => return answer(&inner),
+            AiProposalAct::Release { claim } => {
+                if holds(&inner, claim) {
+                    inner.claims.remove(id);
+                }
+                return answer(&inner);
+            }
+            // 늦게 온 결과: 적용을 시작한 그 승인의 것이면 "결과 모름"으로 닫힌 뒤에도 받아 적는다.
+            AiProposalAct::Finish { claim, .. } if found.applying.as_deref() == Some(claim) => {}
+            AiProposalAct::Finish { .. } => return Err(busy()),
+            _ => {}
         }
         // 그 밖은 아직 열려 있는 제안에만 한다.
-        match found.view.state {
-            AiProposalState::Pending | AiProposalState::Stale => {}
-            AiProposalState::Expired => {
-                return Err(ApiError::conflict(
-                    "proposal_expired",
-                    "this proposal has expired; ask the assistant to propose it again",
-                ));
-            }
-            AiProposalState::Applied | AiProposalState::Failed | AiProposalState::Rejected => {
-                return Err(ApiError::conflict(
-                    "proposal_resolved",
-                    "this proposal was already approved or rejected",
-                ));
+        if !matches!(act, AiProposalAct::Finish { .. }) {
+            match found.view.state {
+                AiProposalState::Pending | AiProposalState::Stale => {}
+                AiProposalState::Expired => {
+                    return Err(ApiError::conflict(
+                        "proposal_expired",
+                        "this proposal has expired; ask the assistant to propose it again",
+                    ));
+                }
+                AiProposalState::Applied | AiProposalState::Failed | AiProposalState::Rejected => {
+                    return Err(ApiError::conflict(
+                        "proposal_resolved",
+                        "this proposal was already approved or rejected",
+                    ));
+                }
             }
         }
-        let claimed = inner.claims.contains_key(id);
+        let claimed = inner.claims.contains_key(id) || found.applying.is_some();
         match act {
-            AiProposalAct::Get | AiProposalAct::Release => unreachable!("handled above"),
-            AiProposalAct::Claim | AiProposalAct::Reject if claimed => {
-                return Err(ApiError::conflict(
-                    "proposal_busy",
-                    "this proposal is being approved right now",
-                ));
-            }
-            AiProposalAct::Claim => {
-                inner.claims.insert(id.to_string(), Instant::now());
+            AiProposalAct::Get | AiProposalAct::Release { .. } => unreachable!("handled above"),
+            AiProposalAct::Claim { .. } | AiProposalAct::Reject if claimed => return Err(busy()),
+            AiProposalAct::Claim { preview_hash } => {
+                // 사람이 본 카드가 지금 것이 아니다: 잡지 않고 지금 카드를 돌려준다(부른 쪽이 409 `proposal_stale`).
+                if preview_hash != found.preview_hash {
+                    return answer(&inner);
+                }
+                let claim = Uuid::new_v4().simple().to_string();
+                inner
+                    .claims
+                    .insert(id.to_string(), (claim.clone(), Instant::now()));
                 return Ok(AiAnswer::ProposalClaim {
                     proposal: Box::new(found.view),
                     preview_hash: found.preview_hash,
+                    claim,
                 });
             }
             AiProposalAct::Reject => {
@@ -377,18 +479,40 @@ impl Conversation {
                 p.view.state = AiProposalState::Rejected;
             }
             AiProposalAct::Stale {
+                claim,
                 preview,
                 blocked,
                 preview_hash,
+                warnings,
             } => {
+                if !holds(&inner, &claim) {
+                    return Err(busy());
+                }
                 let p = inner.proposals.get_mut(id).expect("found above");
                 p.view.state = AiProposalState::Stale;
                 p.view.preview = preview;
                 p.view.blocked = blocked;
+                p.view.warnings = warnings;
                 p.view.expires = now + ttl.as_millis() as u64;
+                p.view.preview_hash = preview_hash.clone();
                 p.preview_hash = preview_hash;
             }
-            AiProposalAct::Finish { applied, result } => {
+            AiProposalAct::Applying { claim } => {
+                // 잡은 시간이 지나 다른 승인이 잡았을 수 있다 — 그러면 적용하지 않는다.
+                if !holds(&inner, &claim) {
+                    return Err(busy());
+                }
+                inner
+                    .claims
+                    .insert(id.to_string(), (claim.clone(), Instant::now()));
+                let p = inner.proposals.get_mut(id).expect("found above");
+                p.applying = Some(claim);
+                self.save_proposal(&mut inner, id, false);
+                return answer(&inner);
+            }
+            AiProposalAct::Finish {
+                applied, result, ..
+            } => {
                 let p = inner.proposals.get_mut(id).expect("found above");
                 p.view.state = if applied {
                     AiProposalState::Applied
@@ -396,6 +520,7 @@ impl Conversation {
                     AiProposalState::Failed
                 };
                 p.view.result = Some(result);
+                p.applying = None;
             }
         }
         inner.claims.remove(id);
@@ -423,9 +548,10 @@ impl Conversation {
         notes
     }
 
-    /// 다음 차례 번호를 잡는다.
+    /// 다음 차례 번호를 잡는다(차례가 도는 동안 파일 손잡이를 쥔다 — 끝나면 [`Slot`]이 놓는다).
     pub fn next_turn(&self) -> u32 {
         let mut inner = self.inner.lock().unwrap();
+        inner.hold = true;
         inner.turn += 1;
         inner.turn
     }
@@ -532,6 +658,7 @@ impl Conversation {
             tool_calls: 0,
             proposals: AiProposalCounts::default(),
             fallback_used: false,
+            created_by: self.created_by(),
         };
         for e in &inner.events {
             match &e.event {
@@ -620,6 +747,31 @@ impl ProposalSink for ConversationProposals<'_> {
 /// 다른 노드들의 사용량 합을 읽은 것: (읽은 때, 날, 사용자별 합)
 type PeerUsage = (Instant, String, BTreeMap<Uuid, u64>);
 
+pub(crate) fn created_by(token: Option<Uuid>) -> String {
+    token.map_or_else(|| "session".to_string(), |id| format!("token:{id}"))
+}
+
+/// 열린 대화 흐름 하나의 자리(사용자당 [`MAX_STREAMS_PER_USER`]) — 흐름이 닫히면 놓는다.
+pub(crate) struct StreamSlot {
+    service: Arc<AiService>,
+    user: Uuid,
+}
+
+impl Drop for StreamSlot {
+    fn drop(&mut self) {
+        let mut streams = self.service.streams.lock().unwrap();
+        if let Some(n) = streams.get_mut(&self.user) {
+            *n -= 1;
+            if *n == 0 {
+                streams.remove(&self.user);
+            }
+        }
+    }
+}
+
+/// 목록 요약 캐시의 항목: 파일의 (고친 때, 크기)가 같으면 다시 읽지 않는다.
+type CachedSummary = (SystemTime, u64, store::Summary);
+
 struct Running {
     user: Uuid,
     cancel: Arc<Notify>,
@@ -638,6 +790,17 @@ impl Drop for Slot {
             .lock()
             .unwrap()
             .remove(&self.conversation);
+        // 차례가 끝났다: 파일 손잡이를 놓는다.
+        let found = self
+            .service
+            .conversations
+            .lock()
+            .unwrap()
+            .get(&self.conversation)
+            .cloned();
+        if let Some(found) = found {
+            found.hold_file(false);
+        }
     }
 }
 
@@ -654,6 +817,14 @@ pub struct AiService {
     pub(crate) usage: UsageBook,
     /// 다른 노드들의 오늘 사용량 합(30초)
     peer_usage: Mutex<Option<PeerUsage>>,
+    /// 노드마다 마지막으로 읽은 사용량(노드 이름 → (날, 사용자별)) — 답하지 않는 노드는 이 값으로 센다.
+    last_peer_usage: Mutex<HashMap<String, LastUsage>>,
+    /// 목록 요약 캐시(대화를 메모리에 올리지 않는다)
+    summaries: Mutex<HashMap<PathBuf, CachedSummary>>,
+    /// 사용자마다 새 대화를 시작한 때(빠르기 한도)
+    created: Mutex<HashMap<Uuid, VecDeque<Instant>>>,
+    /// 사용자마다 이 노드에 열린 흐름 수
+    streams: Mutex<HashMap<Uuid, usize>>,
     client_config: Mutex<ClientConfig>,
     /// 제안이 사는 시간(시험이 줄인다)
     proposal_ttl: Mutex<Duration>,
@@ -743,6 +914,9 @@ pub(crate) fn from_fault(fault: AiFault) -> ApiError {
         "ai_not_configured",
         "ai_conversation_full",
         "ai_settings_changed",
+        "ai_too_many_conversations",
+        "proposal_stale",
+        "proposal_invalid",
         "proposal_expired",
         "proposal_resolved",
         "proposal_busy",
@@ -787,6 +961,10 @@ impl AiService {
             running: Mutex::default(),
             homes: Mutex::default(),
             peer_usage: Mutex::default(),
+            last_peer_usage: Mutex::default(),
+            summaries: Mutex::default(),
+            created: Mutex::default(),
+            streams: Mutex::default(),
             client_config: Mutex::new(ClientConfig::default()),
             proposal_ttl: Mutex::new(PROPOSAL_TTL),
         }
@@ -830,31 +1008,88 @@ impl AiService {
 
     // ---- 대화 찾기 ----
 
-    /// 이 노드의 대화(메모리에 없으면 파일에서 읽는다)
-    fn local(&self, id: Uuid) -> Result<Option<Arc<Conversation>>, ApiError> {
+    /// 이 노드의 대화(메모리에 없으면 파일에서 읽는다 — 파일 읽기는 막히는 스레드에서). 메모리에는 [`MAX_LOADED`]개까지
+    /// 두고, 파일 손잡이는 열어 두지 않는다(쓸 때 연다).
+    async fn local(&self, id: Uuid) -> Result<Option<Arc<Conversation>>, ApiError> {
         if let Some(found) = self.conversations.lock().unwrap().get(&id) {
+            found.inner.lock().unwrap().used = Instant::now();
             return Ok(Some(found.clone()));
         }
-        let Some((path, _)) = store::find(&self.dir, id) else {
+        let dir = self.dir.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            let Some((path, _)) = store::find(&dir, id) else {
+                return Ok(None);
+            };
+            store::load(&path).map(|loaded| Some((path, loaded)))
+        })
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::internal)?;
+        let Some((path, loaded)) = read else {
             return Ok(None);
         };
-        let loaded = store::load(&path).map_err(ApiError::internal)?;
-        let file = store::open(&path).map_err(ApiError::internal)?;
         let mut conversations = self.conversations.lock().unwrap();
-        // 그사이 다른 요청이 읽어 넣었으면 그것을 쓴다(파일 손잡이·구독이 하나여야 한다).
-        Ok(Some(
-            conversations
-                .entry(id)
-                .or_insert_with(|| Conversation::from_loaded(path, file, loaded))
-                .clone(),
-        ))
+        // 그사이 다른 요청이 읽어 넣었으면 그것을 쓴다(구독이 하나여야 한다).
+        let found = conversations
+            .entry(id)
+            .or_insert_with(|| Conversation::from_loaded(path, None, loaded))
+            .clone();
+        drop(conversations);
+        self.trim(id);
+        Ok(Some(found))
+    }
+
+    /// 메모리의 대화가 [`MAX_LOADED`]개를 넘으면 오래 쓰지 않은 것부터 내린다. 도는 차례·열린 흐름·잡힌 제안이 있는
+    /// 대화와 `keep`은 둔다.
+    fn trim(&self, keep: Uuid) {
+        let running: HashSet<Uuid> = self.running.lock().unwrap().keys().copied().collect();
+        let mut conversations = self.conversations.lock().unwrap();
+        if conversations.len() <= MAX_LOADED {
+            return;
+        }
+        let mut idle: Vec<(Instant, Uuid)> = conversations
+            .iter()
+            .filter(|(id, c)| **id != keep && !running.contains(id) && c.idle())
+            .map(|(id, c)| (c.inner.lock().unwrap().used, *id))
+            .collect();
+        idle.sort();
+        let over = conversations.len() - MAX_LOADED;
+        for (_, id) in idle.into_iter().take(over) {
+            conversations.remove(&id);
+        }
+    }
+
+    /// 메모리에 올라 있는 대화 수(시험이 상한을 본다)
+    pub fn loaded(&self) -> usize {
+        self.conversations.lock().unwrap().len()
+    }
+
+    /// 열어 둔 대화 파일 손잡이 수(시험이 상한을 본다)
+    pub fn open_files(&self) -> usize {
+        self.conversations
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|c| c.inner.lock().unwrap().file.is_some())
+            .count()
+    }
+
+    fn local_path(&self, id: Uuid) -> Option<PathBuf> {
+        if let Some(found) = self.conversations.lock().unwrap().get(&id) {
+            return Some(found.path.clone());
+        }
+        store::find(&self.dir, id).map(|(path, _)| path)
     }
 
     fn is_local(&self, id: Uuid) -> bool {
-        self.conversations.lock().unwrap().contains_key(&id) || store::find(&self.dir, id).is_some()
+        self.local_path(id).is_some()
     }
 
-    /// 대화의 집을 찾는다: 이 노드의 파일, 캐시, 아니면 모든 노드에 `Locate`. 어디에도 없으면 404.
+    /// 대화의 집을 찾는다: 이 노드의 파일, 캐시, 아니면 모든 노드에 `Locate`.
+    ///
+    /// 어디에도 없으면 404다. 503 `node_unreachable`은 **집일 수 있는 노드**가 답하지 않았을 때만이다: 위트니스와
+    /// `ai-assistant`를 알리지 않는 노드(409 `cluster_upgrading`으로 답한 노드도)는 대화를 둘 수 없으니 빼고, 그 밖의
+    /// 노드가 꺼져 있거나 답하지 않으면 — 그 노드에 대화가 있을 수 있으므로 — 없다고 말하지 않는다.
     pub(crate) async fn home(&self, state: &AppState, id: Uuid) -> Result<Home, ApiError> {
         if self.is_local(id) {
             return Ok(Home::Local);
@@ -870,23 +1105,35 @@ impl AiService {
             let reply = peer_call(state, *node, addr, AiOp::Locate { conversation: id }).await;
             (*node, addr.clone(), reply)
         });
-        let mut unreachable = false;
+        // 물어볼 수 없는(꺼진·주소 없는) 노드 가운데 대화를 둘 수 있는 것
+        let mut unreachable = state.cluster.list::<NodeSpec>().is_ok_and(|(_, nodes)| {
+            nodes.iter().any(|n| {
+                n.id != state.node
+                    && !n.spec.witness
+                    && n.status
+                        .features
+                        .iter()
+                        .any(|f| f == orbivisor_types::node::AI_ASSISTANT)
+                    && !peers.iter().any(|p| p.0.0 == n.id)
+            })
+        });
         for (node, addr, reply) in crate::fan_out::gather(asks.collect()).await {
             match reply {
                 Ok(AiAnswer::Located { .. }) => {
                     self.homes.lock().unwrap().insert(id, node.0);
                     return Ok(Home::Remote(node, addr));
                 }
-                Err(fault) if fault.status != 404 => unreachable = true,
-                _ => {}
+                // 도우미를 모르는 노드에는 대화가 없다.
+                Err(fault) if fault.status == 404 || fault.code == "cluster_upgrading" => {}
+                Err(_) => unreachable = true,
+                Ok(_) => {}
             }
         }
         if unreachable {
-            // 답하지 않은 노드가 집일 수 있다 — 없다고 말하지 않는다.
             return Err(ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "node_unreachable",
-                "a node did not answer; the conversation may live there",
+                "a node that may hold this conversation did not answer",
             ));
         }
         Err(not_found())
@@ -919,20 +1166,35 @@ impl AiService {
         op: AiOp,
     ) -> Result<AiAnswer, ApiError> {
         match op {
-            AiOp::Locate { conversation } => self
-                .local(conversation)?
-                .map(|c| AiAnswer::Located { owner: c.owner })
-                .ok_or_else(not_found),
-            AiOp::List { user } => Ok(AiAnswer::Conversations(self.list_local(state, user))),
+            AiOp::Locate { conversation } => {
+                // 머리 줄만 읽는다(대화를 메모리에 올리지 않는다).
+                let path = self.local_path(conversation).ok_or_else(not_found)?;
+                let (_, owner, _) = tokio::task::spawn_blocking(move || store::header(&path))
+                    .await
+                    .map_err(ApiError::internal)?
+                    .map_err(|_| not_found())?;
+                Ok(AiAnswer::Located { owner })
+            }
+            // 목록과 지우기는 도우미가 꺼져 있어도 된다 — 사용자가 자기 기록을 보고 지울 수 있어야 한다.
+            AiOp::List {
+                user,
+                viewer,
+                token,
+            } => Ok(AiAnswer::Conversations(
+                self.list_local(state, user, viewer, token).await?,
+            )),
             AiOp::Get {
                 conversation,
                 user,
+                token,
                 admin,
                 sent,
             } => {
                 let spec = enabled_spec(state)?;
-                let found = self.local(conversation)?.ok_or_else(not_found)?;
-                let own = found.owner == user;
+                let found = self.local(conversation).await?.ok_or_else(not_found)?;
+                let own = found.allows(user, token);
+                // 제 것이 아닌 대화(남의 것, 토큰이면 다른 자격 증명이 만든 것)는 admin 규칙으로만 본다 — `admin`은 물은
+                // 노드가 그 토큰의 범위로 판정한 것이다.
                 if !own && !admin {
                     return Err(not_found());
                 }
@@ -941,44 +1203,72 @@ impl AiService {
                     if !full {
                         return Err(ApiError::forbidden());
                     }
+                    let path = found.path.clone();
                     let (requests, truncated) =
-                        store::sent_bodies(&found.path).map_err(ApiError::internal)?;
+                        tokio::task::spawn_blocking(move || store::sent_bodies(&path))
+                            .await
+                            .map_err(ApiError::internal)?
+                            .map_err(ApiError::internal)?;
                     return Ok(AiAnswer::Sent(AiSentView {
                         requests,
                         truncated,
                     }));
                 }
-                let (events, last_seq) = found.events();
+                let (events, last_seq) = if full {
+                    found.events()
+                } else {
+                    (Vec::new(), found.inner.lock().unwrap().seq)
+                };
+                let mut meta = found.meta(&node_name(state));
+                if !full {
+                    // "메타만"에는 질문 글(제목)이 없다.
+                    meta.title = String::new();
+                }
                 Ok(AiAnswer::Conversation(Box::new(AiConversationView {
-                    meta: found.meta(&node_name(state)),
+                    meta,
                     running: self.running.lock().unwrap().contains_key(&conversation),
                     meta_only: !full,
-                    events: if full { events } else { Vec::new() },
+                    events,
                     last_seq,
                 })))
             }
-            AiOp::Delete { conversation, user } => {
-                enabled_spec(state)?;
+            AiOp::Delete {
+                conversation,
+                user,
+                token,
+            } => {
                 let found = self
-                    .local(conversation)?
-                    .filter(|c| c.owner == user)
+                    .local(conversation)
+                    .await?
+                    .filter(|c| c.allows(user, token))
                     .ok_or_else(not_found)?;
                 if let Some(running) = self.running.lock().unwrap().get(&conversation) {
                     running.cancel.notify_one();
                 }
                 self.conversations.lock().unwrap().remove(&conversation);
-                std::fs::remove_file(&found.path).map_err(ApiError::internal)?;
+                self.summaries.lock().unwrap().remove(&found.path);
+                let path = found.path.clone();
+                tokio::task::spawn_blocking(move || std::fs::remove_file(path))
+                    .await
+                    .map_err(ApiError::internal)?
+                    .map_err(ApiError::internal)?;
                 Ok(AiAnswer::Deleted)
             }
             AiOp::Usage { day } => Ok(AiAnswer::Usage(self.usage.read(&day))),
-            AiOp::Proposal { id, user, act } => {
+            AiOp::Proposal {
+                id,
+                user,
+                token,
+                act,
+            } => {
                 enabled_spec(state)?;
                 let missing = || ApiError::not_found("proposal not found");
                 let conversation = conversation_of(&id).ok_or_else(missing)?;
-                // 남의 대화의 제안은 없는 것처럼.
+                // 남의 대화의 제안(토큰이면 다른 자격 증명이 만든 대화의 제안)은 없는 것처럼.
                 let found = self
-                    .local(conversation)?
-                    .filter(|c| c.owner == user)
+                    .local(conversation)
+                    .await?
+                    .filter(|c| c.allows(user, token))
                     .ok_or_else(missing)?;
                 found.proposal_act(&id, act, self.proposal_ttl())
             }
@@ -997,10 +1287,15 @@ impl AiService {
                     turn,
                 })
             }
-            AiOp::Record(AiRecord::Cancel { conversation, user }) => {
+            AiOp::Record(AiRecord::Cancel {
+                conversation,
+                user,
+                token,
+            }) => {
                 enabled_spec(state)?;
-                self.local(conversation)?
-                    .filter(|c| c.owner == user)
+                self.local(conversation)
+                    .await?
+                    .filter(|c| c.allows(user, token))
                     .ok_or_else(not_found)?;
                 let running = self.running.lock().unwrap();
                 let cancelled = match running.get(&conversation) {
@@ -1018,15 +1313,15 @@ impl AiService {
         }
     }
 
-    /// 이 노드의 대화 흐름(주인, 또는 `admin_transcripts`가 켜진 admin)
-    pub(crate) fn local_stream(
+    /// 이 노드의 대화 흐름(주인, 또는 `admin_transcripts`가 켜진 admin — 토큰은 그 토큰이 만든 대화만)
+    pub(crate) async fn local_stream(
         &self,
         state: &AppState,
         req: &AiStreamRequest,
     ) -> Result<AiEventStream, ApiError> {
         let spec = enabled_spec(state)?;
-        let found = self.local(req.conversation)?.ok_or_else(not_found)?;
-        if found.owner != req.user {
+        let found = self.local(req.conversation).await?.ok_or_else(not_found)?;
+        if !found.allows(req.user, req.token) {
             if !req.admin {
                 return Err(not_found());
             }
@@ -1037,15 +1332,100 @@ impl AiService {
         Ok(found.stream(req.after))
     }
 
-    fn list_local(&self, state: &AppState, user: Option<Uuid>) -> Vec<AiConversationMeta> {
+    /// 이 노드의 대화 메타: 파일을 한 번씩 훑어 만든다(요약 캐시 — 파일이 그대로면 다시 읽지 않는다). 대화를 메모리에
+    /// 올리지도 파일을 열어 두지도 않는다. 남의 대화는 제목(질문 글)을 비운다 — `admin_transcripts`가 켜져 있지 않으면.
+    async fn list_local(
+        &self,
+        state: &Arc<AppState>,
+        user: Option<Uuid>,
+        viewer: Uuid,
+        token: Option<Uuid>,
+    ) -> Result<Vec<AiConversationMeta>, ApiError> {
         let home = node_name(state);
-        store::list(&self.dir, user)
+        let transcripts = stored_spec(state)?.admin_transcripts;
+        let service = state.ai.clone();
+        let summaries = tokio::task::spawn_blocking(move || {
+            let files = store::list(&service.dir, user);
+            let mut out = Vec::with_capacity(files.len());
+            for (path, _, _) in files {
+                if let Some(summary) = service.summary(&path) {
+                    out.push(summary);
+                }
+            }
+            out
+        })
+        .await
+        .map_err(ApiError::internal)?;
+        let now = store::now_ms();
+        Ok(summaries
             .into_iter()
-            .filter_map(|(_, _, id)| match self.local(id) {
-                Ok(found) => found.map(|c| c.meta(&home)),
-                Err(_) => None,
+            // 토큰은 제 사용자의 대화 가운데 그 토큰이 만든 것만 본다(남의 대화는 admin 목록에서만 온다).
+            .filter(|s| s.owner != viewer || token.is_none() || s.token == token)
+            .map(|s| {
+                let mut proposals = AiProposalCounts::default();
+                for (state, expires) in &s.proposals {
+                    match state {
+                        AiProposalState::Pending | AiProposalState::Stale if now >= *expires => {
+                            proposals.expired += 1;
+                        }
+                        AiProposalState::Pending | AiProposalState::Stale => proposals.pending += 1,
+                        AiProposalState::Applied => proposals.applied += 1,
+                        AiProposalState::Failed => proposals.failed += 1,
+                        AiProposalState::Rejected => proposals.rejected += 1,
+                        AiProposalState::Expired => proposals.expired += 1,
+                    }
+                }
+                AiConversationMeta {
+                    id: s.id,
+                    title: if s.owner == viewer || transcripts {
+                        s.title
+                    } else {
+                        String::new()
+                    },
+                    owner: s.owner_name,
+                    home_node: home.clone(),
+                    created: s.created,
+                    updated: s.updated,
+                    tokens: s.tokens,
+                    tool_calls: s.tool_calls,
+                    proposals,
+                    fallback_used: s.fallback_used,
+                    created_by: created_by(s.token),
+                }
             })
-            .collect()
+            .collect())
+    }
+
+    /// 대화 파일 하나의 요약(막히는 스레드에서 부른다)
+    fn summary(&self, path: &Path) -> Option<store::Summary> {
+        let meta = std::fs::metadata(path).ok()?;
+        let stamp = (meta.modified().ok()?, meta.len());
+        if let Some((at, len, summary)) = self.summaries.lock().unwrap().get(path)
+            && (*at, *len) == stamp
+        {
+            return Some(summary.clone());
+        }
+        let summary = store::summarize(path).ok()?;
+        let mut cache = self.summaries.lock().unwrap();
+        if cache.len() >= MAX_SUMMARIES {
+            cache.clear();
+        }
+        cache.insert(path.to_path_buf(), (stamp.0, stamp.1, summary.clone()));
+        Some(summary)
+    }
+
+    /// 이 사용자의 흐름 자리를 하나 잡는다(사용자당 [`MAX_STREAMS_PER_USER`] — 넘으면 429 `ai_busy`).
+    pub(crate) fn stream_slot(self: &Arc<Self>, user: Uuid) -> Result<StreamSlot, ApiError> {
+        let mut streams = self.streams.lock().unwrap();
+        let n = streams.entry(user).or_default();
+        if *n >= MAX_STREAMS_PER_USER {
+            return Err(busy("you have too many assistant streams open; close one"));
+        }
+        *n += 1;
+        Ok(StreamSlot {
+            service: self.clone(),
+            user,
+        })
     }
 
     // ---- 사용량과 예산 ----
@@ -1069,7 +1449,9 @@ impl AiService {
         sums
     }
 
-    /// 노드 이름 → 그날의 사용자별 토큰. `with_local`이면 이 노드도 넣는다. 둘째 값은 답하지 않은 노드다.
+    /// 노드 이름 → 그날의 사용자별 토큰. `with_local`이면 이 노드도 넣는다. 둘째 값은 답하지 않은 노드다 — 그 노드는
+    /// **마지막으로 읽은 값**(같은 날 것)으로 센다(사용량은 늘기만 하니 모자라게 셀 뿐이다). 읽은 적이 없으면 0으로 세고
+    /// 통과시킨다(`unreachable`로 알린다) — 노드 하나가 내려갔다고 도우미 전체가 막히지 않게.
     pub(crate) async fn usage_by_node(
         &self,
         state: &AppState,
@@ -1088,14 +1470,28 @@ impl AiService {
             };
             (name.clone(), peer_call(state, *node, addr, op).await)
         });
-        for (name, reply) in crate::fan_out::gather(asks.collect()).await {
+        let replies = crate::fan_out::gather(asks.collect()).await;
+        let mut last = self.last_peer_usage.lock().unwrap();
+        last.retain(|_, (known_day, _)| known_day == day);
+        for (name, reply) in replies {
             match reply {
                 Ok(AiAnswer::Usage(users)) => {
+                    last.insert(name.clone(), (day.to_string(), users.clone()));
                     by_node.insert(name, users);
                 }
                 _ => unreachable.push(name),
             }
         }
+        // 이번에 답하지 않은 노드(꺼져서 묻지 못한 노드도): 마지막으로 읽은 값
+        for (name, (_, users)) in last.iter() {
+            if !by_node.contains_key(name) {
+                by_node.insert(name.clone(), users.clone());
+                if !unreachable.contains(name) {
+                    unreachable.push(name.clone());
+                }
+            }
+        }
+        unreachable.sort();
         (by_node, unreachable)
     }
 
@@ -1153,8 +1549,9 @@ impl AiService {
         let principal = state.live_principal(&caller)?;
         let existing = match conversation {
             Some(id) => Some(
-                self.local(id)?
-                    .filter(|c| c.owner == caller.user())
+                self.local(id)
+                    .await?
+                    .filter(|c| c.allows(caller.user(), caller.token_id()))
                     .ok_or_else(not_found)?,
             ),
             None => None,
@@ -1185,6 +1582,9 @@ impl AiService {
         }
         self.check_budget(state, caller.user(), &spec.limits)
             .await?;
+        if existing.is_none() {
+            self.may_create(caller.user(), &spec.limits).await?;
+        }
         let client = AnthropicClient::from_spec(&spec, self.client_config())
             .map_err(|e| ApiError::conflict("ai_not_configured", e.message))?;
 
@@ -1218,7 +1618,10 @@ impl AiService {
         };
         let (found, first) = match existing {
             Some(found) => (found, false),
-            None => (self.create(id, &principal, &spec, &question)?, true),
+            None => (
+                self.create(id, &principal, &spec, &question, caller.token_id())?,
+                true,
+            ),
         };
         // 대화는 시작할 때의 설정으로 가고(도구 묶음·모델·가리기), 한도는 지금 설정을 따른다.
         let settings = AiAssistantSpec {
@@ -1235,17 +1638,29 @@ impl AiService {
             context,
             settings,
             first,
+            charged: Arc::default(),
         };
         let state = state.clone();
+        let chars = input.question.chars().count();
+        // 시작 줄: 차례 도중에 데몬이 내려가도 감사에 질문이 있었다는 줄이 남는다(끝 줄은 따로).
+        self.audit(
+            &state,
+            &input.principal,
+            input.caller.ip(),
+            input.caller.by_token(),
+            "ai.message",
+            found.id,
+            format!("turn={turn} chars={chars} start"),
+        );
         tokio::spawn(async move {
             let _slot = slot;
             let service = state.ai.clone();
             let started = Instant::now();
-            let chars = input.question.chars().count();
-            let (principal, ip, by_token) = (
+            let (principal, ip, by_token, charged) = (
                 input.principal.clone(),
                 input.caller.ip(),
                 input.caller.by_token(),
+                input.charged.clone(),
             );
             let run = std::panic::AssertUnwindSafe(turn::run(&state, &found, &client, input))
                 .catch_unwind();
@@ -1278,8 +1693,10 @@ impl AiService {
                         stop_reason: stop.into(),
                     },
                 );
+                // 끊긴 차례도 받은 데까지는 사용량에 들어 있다(`turn.rs`의 `Meter`).
                 turn::TurnReport {
                     stop: stop.into(),
+                    tokens: charged.load(std::sync::atomic::Ordering::Relaxed),
                     ..Default::default()
                 }
             });
@@ -1310,6 +1727,7 @@ impl AiService {
         owner: &Principal,
         spec: &AiAssistantSpec,
         question: &str,
+        token: Option<Uuid>,
     ) -> Result<Arc<Conversation>, ApiError> {
         let (path, mut file) =
             store::create(&self.dir, owner.user, id).map_err(ApiError::internal)?;
@@ -1327,6 +1745,7 @@ impl AiService {
             title: title.clone(),
             fingerprint: fingerprint(spec),
             settings: Box::new(settings.clone()),
+            token,
         };
         store::append(
             &mut file,
@@ -1345,6 +1764,7 @@ impl AiService {
             title,
             fingerprint: fingerprint(spec),
             settings,
+            token,
             created: now,
             updated: now,
             seq: 1,
@@ -1356,12 +1776,45 @@ impl AiService {
             open_turn: None,
             proposals: BTreeMap::new(),
         };
-        let conversation = Conversation::from_loaded(path, file, loaded);
+        let conversation = Conversation::from_loaded(path, Some(file), loaded);
         self.conversations
             .lock()
             .unwrap()
             .insert(id, conversation.clone());
+        self.trim(id);
         Ok(conversation)
+    }
+
+    /// 새 대화를 시작해도 되나: 사용자당 대화 수(`limits.max_conversations_per_user` — 이 노드에 사는 것. 넘으면 409
+    /// `ai_too_many_conversations`, 사용자가 옛 대화를 지운다)와 빠르기(1분에 [`CREATE_BURST`]개 — 429 `ai_busy`).
+    async fn may_create(&self, user: Uuid, limits: &AiLimits) -> Result<(), ApiError> {
+        let dir = self.dir.clone();
+        let have = tokio::task::spawn_blocking(move || store::list(&dir, Some(user)).len())
+            .await
+            .map_err(ApiError::internal)?;
+        if have >= limits.max_conversations_per_user as usize {
+            return Err(ApiError::conflict(
+                "ai_too_many_conversations",
+                format!(
+                    "you already have {have} assistant conversations on this node (limit {}); delete old ones first",
+                    limits.max_conversations_per_user
+                ),
+            ));
+        }
+        let now = Instant::now();
+        let mut created = self.created.lock().unwrap();
+        created.retain(|_, times| {
+            times.retain(|at| now.duration_since(*at) < CREATE_WINDOW);
+            !times.is_empty()
+        });
+        let times = created.entry(user).or_default();
+        if times.len() >= CREATE_BURST {
+            return Err(busy(
+                "you are starting conversations too quickly; wait a minute",
+            ));
+        }
+        times.push_back(now);
+        Ok(())
     }
 
     /// 요청 밖의 도우미 일(차례 끝·도구 호출·거절·공급자 오류)을 그 사용자의 감사 줄로 적는다. 질문 원문은 넣지 않는다.
@@ -1433,10 +1886,9 @@ impl AiService {
     /// 대화는 둔다.
     pub fn evict(&self, idle: Duration) {
         let running: HashSet<Uuid> = self.running.lock().unwrap().keys().copied().collect();
-        self.conversations
-            .lock()
-            .unwrap()
-            .retain(|id, c| running.contains(id) || c.inner.lock().unwrap().used.elapsed() < idle);
+        self.conversations.lock().unwrap().retain(|id, c| {
+            running.contains(id) || !c.idle() || c.inner.lock().unwrap().used.elapsed() < idle
+        });
     }
 }
 
@@ -1464,7 +1916,7 @@ impl AiSource for AiService {
         let Some(state) = self.state.get().and_then(Weak::upgrade) else {
             return Err(AiFault::unreachable("the API is not up on that node"));
         };
-        self.local_stream(&state, &req).map_err(to_fault)
+        self.local_stream(&state, &req).await.map_err(to_fault)
     }
 }
 

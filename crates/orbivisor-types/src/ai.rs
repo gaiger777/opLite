@@ -383,6 +383,9 @@ pub struct AiLimits {
     pub max_tool_result_bytes: u32,
     /// 질문 하나의 도구 결과 합 바이트(기본 128 KiB)
     pub max_turn_tool_bytes: u32,
+    /// 사용자 하나가 둘 수 있는 대화 수(기본 200 — 넘으면 새 대화가 409 `ai_too_many_conversations`, 사용자가 옛 것을
+    /// 지운다)
+    pub max_conversations_per_user: u32,
 }
 
 impl Default for AiLimits {
@@ -395,6 +398,7 @@ impl Default for AiLimits {
             max_context_tokens: 300_000,
             max_tool_result_bytes: 16 << 10,
             max_turn_tool_bytes: 128 << 10,
+            max_conversations_per_user: 200,
         }
     }
 }
@@ -409,6 +413,10 @@ impl AiLimits {
             ("max_context_tokens", self.max_context_tokens.into()),
             ("max_tool_result_bytes", self.max_tool_result_bytes.into()),
             ("max_turn_tool_bytes", self.max_turn_tool_bytes.into()),
+            (
+                "max_conversations_per_user",
+                self.max_conversations_per_user.into(),
+            ),
         ] {
             if value == 0 {
                 return Err(format!("limits.{name} must be at least 1"));
@@ -482,13 +490,14 @@ impl AiSettingsView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AiProviderError {
-    /// `ai_provider_auth`(키·권한)·`ai_provider_request`(주소·모델·요청 모양)·`ai_provider_unavailable`(연결·한도·장애)
+    /// `ai_provider_auth`(키·권한)·`ai_provider_request`(주소·모델·요청 모양)·`ai_provider_unavailable`(연결·한도·장애)·
+    /// `ai_response_too_large`(응답이 크기 상한을 넘음)
     pub code: String,
     /// 공급자의 HTTP 상태(응답을 받았으면)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub status: Option<u16>,
-    /// 공급자의 오류 문구
+    /// 분류마다 서버가 쓴 문구(공급자의 응답 글은 넣지 않는다)
     pub message: String,
 }
 
@@ -679,12 +688,29 @@ pub struct AiProposalView {
     /// 미리 보기가 막혔다(승인 단추 흐림)
     #[serde(default)]
     pub blocked: bool,
+    /// 이 미리 보기의 지문. 승인 요청(`AiApprove`)에 그대로 돌려보낸다 — 서버는 사람이 본 카드와 지금 것이 같을 때만
+    /// 적용한다.
+    #[serde(default)]
+    pub preview_hash: String,
+    /// 서버가 요청과 미리 보기에서 계산한 경고 줄(영어 — 모델의 글이 아니다): 전원 끄기, 폴더 옮기기(물려받는 권한이
+    /// 바뀐다), 백업 보존 줄이기, 노드를 끌 수 있는 HA 검사 …
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub created: u64,
     pub expires: u64,
     /// 적용 결과(상태·Task id)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub result: Option<serde_json::Value>,
+}
+
+/// `POST /ai/proposals/{id}/approve`의 몸: 사람이 본 카드의 `preview_hash`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AiApprove {
+    /// 승인하는 카드(`AiProposalView`)의 `preview_hash`. 지금 제안의 것과 다르면 409 `proposal_stale`.
+    pub preview_hash: String,
 }
 
 /// 대화의 제안 상태별 수
@@ -719,6 +745,14 @@ pub struct AiConversationMeta {
     /// 대체 모델이 답한 적이 있다.
     #[serde(default)]
     pub fallback_used: bool,
+    /// 대화를 만든 자격 증명: `session`이나 `token:<토큰 id>`. API 토큰은 그 토큰이 만든 대화만 본다(세션은 그
+    /// 사용자의 대화를 모두 본다).
+    #[serde(default = "session_created")]
+    pub created_by: String,
+}
+
+fn session_created() -> String {
+    "session".into()
 }
 
 /// 도구 호출 결과의 상태
@@ -957,7 +991,8 @@ pub struct AiUsageView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub users: Option<Vec<AiUserUsage>>,
-    /// 답하지 않은 노드(그 노드의 사용량은 빠져 있다)
+    /// 사용량을 지금 읽지 못한 노드(일부 노드 사용량을 읽지 못함): 그 노드는 마지막으로 읽은 값으로 세고, 읽은 적이
+    /// 없으면 0으로 센다 — 합이 실제보다 작을 수 있다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreachable: Vec<String>,
 }
@@ -1187,6 +1222,8 @@ mod tests {
             action: Some("stop".into()),
             preview: json!({ "checks": [] }),
             blocked: false,
+            preview_hash: "abc".into(),
+            warnings: Vec::new(),
             created: 1,
             expires: 901,
             result: None,
@@ -1269,6 +1306,7 @@ mod tests {
                 ..Default::default()
             },
             fallback_used: true,
+            created_by: "session".into(),
         };
         let back: AiConversationMeta =
             serde_json::from_value(serde_json::to_value(&meta).unwrap()).unwrap();

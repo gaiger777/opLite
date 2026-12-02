@@ -700,15 +700,53 @@ fn short(v: &Value) -> Value {
     }
 }
 
+/// 값을 내보내지 않을 칸 경로(점으로 이은 것 — 리뷰 1 I7): 조각 하나가 [`DROP_KEYS`]에 있거나(`cloud_init.user_data`),
+/// 어느 종류든 선언형 어댑터의 비밀 칸(`secret_paths()` — `backend.s3.secret_access_key`)이거나 그 아래이거나, 조각
+/// 이름이 비밀 꼴(비밀번호·토큰·키)이다. 종류를 가리지 않고 본다(덜 보내는 쪽으로 틀린다).
+fn hidden_path(path: &str) -> bool {
+    use orbivisor_types::manifest::ManifestKind;
+    let segments: Vec<&str> = path.split('.').collect();
+    if segments.iter().any(|s| DROP_KEYS.contains(s)) {
+        return true;
+    }
+    let under = |secret: &str| {
+        let secret: Vec<&str> = secret.split('.').collect();
+        segments
+            .windows(secret.len())
+            .any(|w| w == secret.as_slice())
+    };
+    if ManifestKind::ALL
+        .into_iter()
+        .filter_map(crate::declarative::kinds::adapter)
+        .any(|a| a.secret_paths().iter().any(|p| under(p)))
+    {
+        return true;
+    }
+    // 비밀 꼴 이름의 조각(가린 사본의 규칙과 같다)
+    let probe = Value::Object(segments.iter().map(|s| (s.to_string(), json!(1))).collect());
+    crate::ai::redact::mask_secrets(&probe) != probe
+}
+
 pub fn project_history_detail(v: &Value) -> Value {
     let diff: Vec<Value> = list(&v["diff"])
         .iter()
         .map(|c| {
+            let path = c["path"].as_str().unwrap_or_default();
+            if hidden_path(path) {
+                // 값은 내보내지 않는다(cloud-init 사용자 자료·비밀 칸) — 바뀌었다는 것만.
+                return obj([
+                    ("op", c["op"].clone()),
+                    ("path", c["path"].clone()),
+                    ("values_hidden", json!(true)),
+                ]);
+            }
+            // 통째로 바뀐 객체 안의 비밀 꼴 칸도 가린다.
+            let value = |v: &Value| short(&crate::ai::redact::mask_secrets(v));
             obj([
                 ("op", c["op"].clone()),
                 ("path", c["path"].clone()),
-                ("old", short(&c["old"])),
-                ("new", short(&c["new"])),
+                ("old", value(&c["old"])),
+                ("new", value(&c["new"])),
             ])
         })
         .collect();
@@ -744,11 +782,13 @@ pub fn project_backups(v: &Value) -> Value {
     capped(items, 30)
 }
 
-pub fn project_resources(v: &Value, cap: usize) -> Value {
+/// 리소스 목록(백업 작업·DR 계획). `kind`는 가리기가 이름을 배우는 표시다(`names`).
+pub fn project_resources(kind: &str, v: &Value, cap: usize) -> Value {
     let items = list(&v["items"])
         .iter()
         .map(|r| {
             obj([
+                ("kind", json!(kind)),
                 ("name", r["name"].clone()),
                 ("id", r["id"].clone()),
                 ("spec", compact(&r["spec"])),
@@ -1028,6 +1068,61 @@ mod tests {
             201
         );
         assert!(out.to_string().len() < 1200);
+    }
+
+    /// 이력 비교의 줄(`declarative::diff` 그대로)에서 cloud-init 자료와 비밀 칸의 값은 나가지 않는다(리뷰 1 I7).
+    #[test]
+    fn history_detail_hides_cloud_init_and_secret_values() {
+        use crate::declarative::diff::diff;
+        let old = json!({ "memory_mib": 1024, "cloud_init": { "user_data": "runcmd: [old-secret]" },
+            "backend": { "s3": { "bucket": "b", "secret_access_key": "AKIA-old" } } });
+        let new = json!({ "memory_mib": 2048,
+            "cloud_init": { "user_data": "runcmd: [new-secret]", "vendor_data": "vendor-secret",
+                "ssh_keys": ["ssh-ed25519 AAAA-key"] },
+            "backend": { "s3": { "bucket": "b", "secret_access_key": "AKIA-new" } },
+            "target": { "kind": "webhook", "token": "tok-secret" } });
+        let rows = serde_json::to_value(diff(&old, &new)).unwrap();
+        assert!(
+            rows.to_string().contains("new-secret"),
+            "the raw diff carries the value"
+        );
+        let out = project_history_detail(
+            &json!({ "record": { "kind": "vm", "name": "web" }, "diff": rows }),
+        );
+        let text = out.to_string();
+        for secret in [
+            "old-secret",
+            "new-secret",
+            "vendor-secret",
+            "AAAA-key",
+            "AKIA",
+            "tok-secret",
+        ] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+        let rows = out["diff"]["items"].as_array().unwrap();
+        let row = |path: &str| rows.iter().find(|r| r["path"] == path).unwrap();
+        assert_eq!(
+            row("cloud_init.user_data"),
+            &json!({ "op": "replace", "path": "cloud_init.user_data", "values_hidden": true })
+        );
+        assert_eq!(row("cloud_init.vendor_data")["values_hidden"], true);
+        assert_eq!(row("backend.s3.secret_access_key")["values_hidden"], true);
+        assert_eq!(row("memory_mib")["new"], 2048);
+        // 통째로 더해진 객체 안의 비밀 꼴 칸은 `***`다.
+        assert!(row("target")["new"].as_str().unwrap().contains("***"));
+        for path in [
+            "cloud_init",
+            "cloud_init.password",
+            "bmc.password",
+            "eab.hmac_key",
+            "labels.x",
+        ] {
+            assert!(hidden_path(path), "{path}");
+        }
+        for path in ["memory_mib", "cpu.cores", "disks", "keep.daily"] {
+            assert!(!hidden_path(path), "{path}");
+        }
     }
 
     #[test]

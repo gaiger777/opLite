@@ -76,6 +76,7 @@ pub struct Line {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum Record {
     /// 첫 줄: 주인·제목·대화를 시작할 때의 설정(API 키·CA 없이)과 그 지문. 대화는 이 설정으로 끝까지 간다.
     Meta {
@@ -85,6 +86,10 @@ pub enum Record {
         title: String,
         fingerprint: String,
         settings: Box<AiAssistantSpec>,
+        /// 대화를 만든 API 토큰(세션이 만들었으면 없음 — 이 칸이 없는 옛 파일도 세션이 만든 것으로 본다). 토큰 요청은
+        /// 그 토큰이 만든 대화만 본다.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<Uuid>,
     },
     /// 화면 이벤트(SSE로 나간 것 그대로 — 가명을 푼 글)
     Event { turn: u32, event: AiEvent },
@@ -118,6 +123,8 @@ pub struct Loaded {
     pub title: String,
     pub fingerprint: String,
     pub settings: AiAssistantSpec,
+    /// 대화를 만든 API 토큰(세션이면 없음)
+    pub token: Option<Uuid>,
     pub created: u64,
     pub updated: u64,
     pub seq: u64,
@@ -253,23 +260,101 @@ pub fn list(dir: &Path, user: Option<Uuid>) -> Vec<(PathBuf, Uuid, Uuid)> {
     found
 }
 
-/// 파일의 줄들. 끝의 덜 쓰인 줄(데몬이 쓰다 내려감)과 모르는 판의 줄은 건너뛴다.
-fn lines(path: &Path) -> io::Result<Vec<Line>> {
+/// 파일의 줄들(하나씩 읽는다 — 파일 전체를 메모리에 올리지 않는다). 끝의 덜 쓰인 줄(데몬이 쓰다 내려감)과 모르는
+/// 판의 줄은 건너뛴다.
+fn lines(path: &Path) -> io::Result<impl Iterator<Item = Line>> {
     let reader = BufReader::new(File::open(path)?);
-    let mut out = Vec::new();
-    for raw in reader.lines() {
-        let raw = raw?;
-        match serde_json::from_str::<Line>(&raw) {
-            Ok(line) if line.v == VERSION => out.push(line),
-            _ => continue,
+    Ok(reader
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|raw| serde_json::from_str::<Line>(&raw).ok())
+        .filter(|line| line.v == VERSION))
+}
+
+/// 목록에 쓰는 대화 요약([`summarize`]) — 대화를 메모리에 올리지 않고 파일을 한 번 훑어 만든다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    pub id: Uuid,
+    pub owner: Uuid,
+    pub owner_name: String,
+    pub title: String,
+    pub token: Option<Uuid>,
+    pub created: u64,
+    pub updated: u64,
+    pub tokens: u64,
+    pub tool_calls: u32,
+    pub fallback_used: bool,
+    /// 제안마다 지금 상태와 만료 시각(만료는 읽을 때 판정한다)
+    pub proposals: Vec<(orbivisor_types::ai::AiProposalState, u64)>,
+}
+
+/// 대화 파일의 머리(첫 줄)만 읽는다: (대화 id, 주인, 만든 토큰). 파일을 끝까지 읽지 않는다.
+pub fn header(path: &Path) -> io::Result<(Uuid, Uuid, Option<Uuid>)> {
+    let bad = || io::Error::new(io::ErrorKind::InvalidData, "not a conversation file");
+    let mut first = String::new();
+    BufReader::new(File::open(path)?).read_line(&mut first)?;
+    match serde_json::from_str::<Line>(&first).map(|l| l.record) {
+        Ok(Record::Meta {
+            id, owner, token, ..
+        }) => Ok((id, owner, token)),
+        _ => Err(bad()),
+    }
+}
+
+/// 대화 파일을 한 번 훑어 목록용 요약을 만든다(줄을 하나씩 읽고 버린다 — 기록을 쌓지 않는다).
+pub fn summarize(path: &Path) -> io::Result<Summary> {
+    let mut lines = lines(path)?;
+    let bad = || io::Error::new(io::ErrorKind::InvalidData, "not a conversation file");
+    let first = lines.next().ok_or_else(bad)?;
+    let Record::Meta {
+        id,
+        owner,
+        owner_name,
+        title,
+        token,
+        ..
+    } = first.record
+    else {
+        return Err(bad());
+    };
+    let mut summary = Summary {
+        id,
+        owner,
+        owner_name,
+        title,
+        token,
+        created: first.time,
+        updated: first.time,
+        tokens: 0,
+        tool_calls: 0,
+        fallback_used: false,
+        proposals: Vec::new(),
+    };
+    let mut proposals: BTreeMap<String, (orbivisor_types::ai::AiProposalState, u64)> =
+        BTreeMap::new();
+    for line in lines {
+        summary.updated = summary.updated.max(line.time);
+        match line.record {
+            Record::Event { event, .. } => match event {
+                AiEvent::Usage { usage } => summary.tokens += usage.counted(),
+                AiEvent::ToolCall { .. } => summary.tool_calls += 1,
+                AiEvent::Notice { code, .. } if code == "fallback" => summary.fallback_used = true,
+                _ => {}
+            },
+            Record::Proposal { proposal, .. } => {
+                let view = proposal.view;
+                proposals.insert(view.id, (view.state, view.expires));
+            }
+            _ => {}
         }
     }
-    Ok(out)
+    summary.proposals = proposals.into_values().collect();
+    Ok(summary)
 }
 
 /// 대화 파일을 읽는다. 첫 줄이 `meta`가 아니면 오류다.
 pub fn load(path: &Path) -> io::Result<Loaded> {
-    let mut lines = lines(path)?.into_iter();
+    let mut lines = lines(path)?;
     let bad = || io::Error::new(io::ErrorKind::InvalidData, "not a conversation file");
     let first = lines.next().ok_or_else(bad)?;
     let Record::Meta {
@@ -279,6 +364,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
         title,
         fingerprint,
         settings,
+        token,
     } = first.record
     else {
         return Err(bad());
@@ -290,6 +376,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
         title,
         fingerprint,
         settings: *settings,
+        token,
         created: first.time,
         updated: first.time,
         seq: first.seq,
@@ -335,44 +422,61 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
 }
 
 /// 이 대화에서 공급자에 보낸 요청 몸들(보낸 차례대로). 너무 크면 오래된 것부터 뺀다(`truncated`).
+///
+/// 파일을 한 번 훑어 요청마다 "그때의 API 기록"을 메시지 번호로만 적어 두고, 몸은 **끝에서부터** 만들다가
+/// [`MAX_SENT_BYTES`]에 이르면 멈춘다 — 큰 대화에서 호출마다 기록 전체를 되풀이해 만들지 않는다. 파일을 읽으므로
+/// 부르는 쪽이 `spawn_blocking`에서 부른다.
 pub fn sent_bodies(path: &Path) -> io::Result<(Vec<Value>, bool)> {
-    let mut history: Vec<Value> = Vec::new();
-    let mut head: Option<Value> = None;
-    let mut bodies: Vec<(usize, Value)> = Vec::new();
+    // 붙인 메시지 모두(자른 것도)와 그 크기, 지금 기록(메시지 번호), 요청마다 (머리 번호, 그때의 기록)
+    let mut all: Vec<(Value, usize)> = Vec::new();
+    let mut history: Vec<usize> = Vec::new();
+    let mut heads: Vec<(Value, usize)> = Vec::new();
+    let mut requests: Vec<(Option<usize>, Vec<usize>)> = Vec::new();
     for line in lines(path)? {
         match line.record {
-            Record::ApiMessage { message, .. } => history.push(message),
+            Record::ApiMessage { message, .. } => {
+                let size = message.to_string().len();
+                history.push(all.len());
+                all.push((message, size));
+            }
             Record::Cut { keep, .. } => history.truncate(keep),
             Record::Sent {
                 head: new,
                 messages,
                 ..
             } => {
-                if new.is_some() {
-                    head = new;
+                if let Some(head) = new {
+                    let size = head.to_string().len();
+                    heads.push((head, size));
                 }
-                let mut body = head.clone().unwrap_or_else(|| serde_json::json!({}));
-                let sent = &history[..messages.min(history.len())];
-                body["messages"] = Value::Array(sent.to_vec());
-                bodies.push((body.to_string().len(), body));
+                let sent = history[..messages.min(history.len())].to_vec();
+                requests.push((heads.len().checked_sub(1), sent));
             }
             _ => {}
         }
     }
+    let size_of = |(head, sent): &(Option<usize>, Vec<usize>)| {
+        head.map_or(2, |h| heads[h].1) + sent.iter().map(|m| all[*m].1 + 1).sum::<usize>()
+    };
     let mut total = 0;
-    let mut keep_from = bodies.len();
-    for (i, (size, _)) in bodies.iter().enumerate().rev() {
-        total += size;
-        if total > MAX_SENT_BYTES && i + 1 < bodies.len() {
+    let mut keep_from = requests.len();
+    for (i, request) in requests.iter().enumerate().rev() {
+        total += size_of(request);
+        if total > MAX_SENT_BYTES && i + 1 < requests.len() {
             break;
         }
         keep_from = i;
     }
     let truncated = keep_from > 0;
-    Ok((
-        bodies.into_iter().skip(keep_from).map(|(_, b)| b).collect(),
-        truncated,
-    ))
+    let bodies = requests[keep_from..]
+        .iter()
+        .map(|(head, sent)| {
+            let mut body = head.map_or_else(|| serde_json::json!({}), |h| heads[h].0.clone());
+            body["messages"] = Value::Array(sent.iter().map(|m| all[*m].0.clone()).collect());
+            body
+        })
+        .collect();
+    Ok((bodies, truncated))
 }
 
 // ---- 사용량 ----
@@ -536,6 +640,7 @@ mod tests {
             title: "why".into(),
             fingerprint: "f".into(),
             settings: Box::default(),
+            token: None,
         }
     }
 

@@ -18,8 +18,8 @@ use futures_util::{Stream, StreamExt};
 use orbivisor_cluster::types::NodeId;
 use orbivisor_peer::{AiAnswer, AiOp, AiRecord, AiStreamRequest};
 use orbivisor_types::ai::{
-    AI_ASSISTANT_NAME, AiAccepted, AiAsk, AiAssistant, AiAssistantSpec, AiCancelled, AiContextRef,
-    AiConversationList, AiConversationView, AiDisclosure, AiMessage, AiProposalState,
+    AI_ASSISTANT_NAME, AiAccepted, AiApprove, AiAsk, AiAssistant, AiAssistantSpec, AiCancelled,
+    AiContextRef, AiConversationList, AiConversationView, AiDisclosure, AiMessage, AiProposalState,
     AiProposalView, AiProviderError, AiSentView, AiSeqEvent, AiSettingsTest, AiSettingsView,
     AiUsageView, AiUserUsage,
 };
@@ -30,7 +30,9 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
-use super::client::{AnthropicClient, ClientConfig, ModelClient, ModelError, ModelRequest};
+use super::client::{
+    AnthropicClient, ClientConfig, ModelClient, ModelError, ModelRequest, check_ca_pem,
+};
 use super::proposal;
 use super::service::{
     Home, PEER_TIMEOUT, enabled_spec, from_fault, is_admin, node_name, peer_call, peer_nodes,
@@ -59,13 +61,23 @@ fn view(stored: Option<&AiAssistant>) -> AiSettingsView {
     }
 }
 
+/// 공급자 주소를 견줄 꼴로(풀리면 정규화한 URL에서 끝의 `/`를 뗀 것)
+fn endpoint(spec: &AiAssistantSpec) -> String {
+    let raw = spec.base_url().trim();
+    let url = reqwest::Url::parse(raw).map_or_else(|_| raw.to_string(), String::from);
+    url.trim_end_matches('/').to_string()
+}
+
 /// 요청을 저장할 spec으로: 빠지거나 빈 API 키는 저장된 키를 두고, 주소·CA를 다듬고, 도구 묶음·egress 노드를 정렬한다.
+/// 저장된 키가 있는데 주소(`base_url` — 스킴·호스트·포트·경로 어느 것이든)나 `ca_pem`을 바꾸면 같은 요청에 `api_key`가
+/// 있어야 한다(400) — 저장된 키가 새 주소로 조용히 따라가지 않는다.
 fn settings_of(
     state: &AppState,
     mut spec: AiAssistantSpec,
     stored: Option<&AiAssistantSpec>,
 ) -> Result<AiAssistantSpec, ApiError> {
-    if spec.api_key.as_deref().is_none_or(str::is_empty) {
+    let key_given = spec.api_key.as_deref().is_some_and(|k| !k.is_empty());
+    if !key_given {
         spec.api_key = stored.and_then(|s| s.api_key.clone());
     }
     spec.base_url = spec
@@ -82,6 +94,17 @@ fn settings_of(
     spec.egress_nodes.sort();
     spec.egress_nodes.dedup();
     spec.validate().map_err(ApiError::bad_request)?;
+    if let Some(pem) = &spec.ca_pem {
+        check_ca_pem(pem).map_err(|e| ApiError::bad_request(format!("ca_pem {e}")))?;
+    }
+    if let Some(old) = stored.filter(|old| old.api_key.is_some())
+        && !key_given
+        && (endpoint(old) != endpoint(&spec) || old.ca_pem != spec.ca_pem)
+    {
+        return Err(ApiError::bad_request(
+            "changing base_url or ca_pem needs api_key in the same request; the stored key is not sent to a new address",
+        ));
+    }
     for name in &spec.egress_nodes {
         if state.cluster.get_by_name::<NodeSpec>(name)?.is_none() {
             return Err(ApiError::bad_request(format!(
@@ -105,8 +128,9 @@ pub async fn get_ai_settings(
 }
 
 /// AI 도우미 설정을 통째로 둔다. `api_key`를 빼거나 빈 글이면 저장된 키를 둔다(쓰기 전용 — 응답에는 `has_api_key`만).
-/// `base_url`은 https만, `egress_nodes`는 있는 노드 이름이어야 한다(400). 모든 노드가 `ai-assistant`를 알아야 한다
-/// (409 `cluster_upgrading`).
+/// 저장된 키가 있을 때 `base_url`이나 `ca_pem`을 바꾸려면 같은 요청에 `api_key`를 다시 줘야 한다(400 — 저장된 키가 새
+/// 주소로 가지 않게). `base_url`은 https만, `ca_pem`은 풀리는 PEM 인증서만, `egress_nodes`는 있는 노드 이름이어야
+/// 한다(400). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
 #[utoipa::path(put, path = "/ai/settings", tag = "ai",
     params(("If-Match" = Option<u64>, Header)),
     request_body = AiAssistantSpec,
@@ -153,11 +177,13 @@ pub async fn get_ai_disclosure(
 /// 연결 시험의 응답 토큰(생각 + 글)
 const TEST_MAX_TOKENS: u32 = 16;
 
+/// 연결 시험의 오류: 분류·HTTP 상태와 **서버가 쓴** 고정 문구뿐이다 — 공급자의 응답 몸은 돌려주지 않는다(시험 끝점이
+/// 임의 주소의 응답을 읽어 주는 길이 되지 않게).
 fn provider_error(e: &ModelError) -> AiProviderError {
     AiProviderError {
         code: e.code().into(),
         status: e.status,
-        message: e.message.clone(),
+        message: e.summary().into(),
     }
 }
 
@@ -249,7 +275,8 @@ pub(crate) async fn run_settings_test(state: &AppState) -> Result<AiSettingsTest
 }
 
 /// 저장된 설정(주소·CA·키·모델)으로 `max_tokens: 16`짜리 요청 하나를 보내 본다. 답한 모델·걸린 시간·오류 분류만 돌려준다
-/// (공급자가 답하지 않아도 200 — `ok: false`와 `error`). **꺼져 있어도 된다** — 관리자가 켜기 전에 키를 시험하는 일이고
+/// (공급자가 답하지 않아도 200 — `ok: false`와 `error`; `error.message`는 분류마다 서버가 쓴 고정 문구이고 공급자의
+/// 응답 글은 돌려주지 않는다). **꺼져 있어도 된다** — 관리자가 켜기 전에 키를 시험하는 일이고
 /// 감사에 남는다. 키가 없으면 400. `egress_nodes`가 있는데 이 노드가 그 안에 없으면 egress 노드로 넘겨 거기서 보낸다
 /// (하나도 닿지 않으면 503 `node_unreachable`).
 #[utoipa::path(post, path = "/ai/settings/test", tag = "ai",
@@ -311,7 +338,8 @@ pub async fn list_conversations(
     principal: Principal,
     Query(params): Query<ConversationsParams>,
 ) -> Result<Json<AiConversationList>, ApiError> {
-    ready(&state)?;
+    // 꺼져 있어도 목록은 본다(사용자가 자기 기록을 찾아 지울 수 있게).
+    require_feature(&state.cluster, AI_ASSISTANT)?;
     let user = if params.all == Some(true) || params.user.is_some() {
         if !is_admin(&state, &principal) {
             return Err(ApiError::forbidden());
@@ -330,20 +358,20 @@ pub async fn list_conversations(
     } else {
         Some(principal.user)
     };
-    let mut conversations = match state.ai.local_call(&state, AiOp::List { user }).await? {
+    let op = AiOp::List {
+        user,
+        viewer: principal.user,
+        token: principal.token,
+    };
+    let mut conversations = match state.ai.local_call(&state, op.clone()).await? {
         AiAnswer::Conversations(list) => list,
         _ => return Err(unexpected()),
     };
     let mut unreachable = Vec::new();
     let peers = peer_nodes(&state);
     let asks = peers.iter().map(|(node, addr, name)| {
-        let state = &state;
-        async move {
-            (
-                name.clone(),
-                peer_call(state, *node, addr, AiOp::List { user }).await,
-            )
-        }
+        let (state, op) = (&state, op.clone());
+        async move { (name.clone(), peer_call(state, *node, addr, op).await) }
     });
     for (name, reply) in crate::fan_out::gather(asks.collect()).await {
         match reply {
@@ -440,6 +468,7 @@ pub async fn get_conversation(
     let op = AiOp::Get {
         conversation: id,
         user: principal.user,
+        token: principal.token,
         admin: is_admin(&state, &principal),
         sent: false,
     };
@@ -458,10 +487,12 @@ pub async fn delete_conversation(
     audit: AuditNote,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    ready(&state)?;
+    // 꺼져 있어도 자기 대화는 지울 수 있다.
+    require_feature(&state.cluster, AI_ASSISTANT)?;
     let op = AiOp::Delete {
         conversation: id,
         user: principal.user,
+        token: principal.token,
     };
     state.ai.conversation_call(&state, id, op).await?;
     audit.detail(format!("ai.conversation.delete conversation={id}"));
@@ -481,6 +512,7 @@ pub async fn get_conversation_sent(
     let op = AiOp::Get {
         conversation: id,
         user: principal.user,
+        token: principal.token,
         admin: is_admin(&state, &principal),
         sent: true,
     };
@@ -527,6 +559,7 @@ pub async fn cancel_conversation(
     let op = AiOp::Record(AiRecord::Cancel {
         conversation: id,
         user: principal.user,
+        token: principal.token,
     });
     match state.ai.conversation_call(&state, id, op).await? {
         AiAnswer::Cancelled { cancelled } => Ok(Json(AiCancelled { cancelled })),
@@ -546,10 +579,12 @@ pub async fn get_proposal(
     Path(id): Path<String>,
 ) -> Result<Json<AiProposalView>, ApiError> {
     ready(&state)?;
-    Ok(Json(proposal::get(&state, &id, principal.user).await?))
+    Ok(Json(proposal::get(&state, &id, &principal).await?))
 }
 
-/// 제안을 승인해 적용한다(그 대화의 주인만 — 남의 제안은 404). 서버가 **이 요청의 주체로** 미리 보기를 다시 돌려 제안 때의
+/// 제안을 승인해 적용한다(그 대화의 주인만 — 남의 제안은 404; API 토큰은 그 토큰이 만든 대화의 제안만). 몸의
+/// `preview_hash`는 **사람이 본 카드**(`AiProposalView.preview_hash`)의 것이어야 한다 — 지금 제안의 것과 다르면 아무것도
+/// 하지 않고 409 `proposal_stale`(`details`가 지금 카드). 서버가 **이 요청의 주체로** 미리 보기를 다시 돌려 제안 때의
 /// 것과 견준다: 달라졌으면 아무것도 하지 않고 409 `proposal_stale`(`details`가 새 미리 보기를 담은 제안 — 보고 다시
 /// 승인한다). 같으면 저장된 요청을 이 요청의 세션·토큰과 **지금 권한**으로 보통 API에 보낸다(그 끝점의 권한·검사·할당량이
 /// 그대로 든다) — 변경 출처 `assistant`, 변경 이유 `AI proposal <id> approved`. 답은 결과를 적은 제안이다: `state`가
@@ -557,6 +592,7 @@ pub async fn get_proposal(
 /// 안 보이면 404)이고 제안은 그대로 남는다. 막힌 제안은 400 `proposal_blocked`, 만료는 409 `proposal_expired`, 이미
 /// 끝난 제안은 409 `proposal_resolved`, 다른 승인이 진행 중이면 409 `proposal_busy`.
 #[utoipa::path(post, path = "/ai/proposals/{id}/approve", tag = "ai", params(("id" = String, Path)),
+    request_body = AiApprove,
     responses((status = 200, body = AiProposalView), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn approve_proposal(
     State(state): State<Arc<AppState>>,
@@ -564,11 +600,12 @@ pub async fn approve_proposal(
     ClientIp(ip): ClientIp,
     audit: AuditNote,
     Path(id): Path<String>,
+    Json(req): Json<AiApprove>,
 ) -> Result<Json<AiProposalView>, ApiError> {
     ready(&state)?;
     let shown: String = id.chars().take(64).collect();
     audit.detail(format!("ai.proposal.approve proposal={shown}"));
-    let view = proposal::approve(&state, &principal, ip, &id)
+    let view = proposal::approve(&state, &principal, ip, &id, &req.preview_hash)
         .await
         .inspect_err(|e| {
             audit.detail(format!(
@@ -603,7 +640,7 @@ pub async fn reject_proposal(
     Path(id): Path<String>,
 ) -> Result<Json<AiProposalView>, ApiError> {
     ready(&state)?;
-    let view = proposal::reject(&state, &id, principal.user).await?;
+    let view = proposal::reject(&state, &id, &principal).await?;
     audit.detail(format!(
         "ai.proposal.reject proposal={} conversation={}",
         view.id, view.conversation
@@ -639,11 +676,15 @@ fn sse_event(e: &AiSeqEvent) -> Event {
 pub async fn stream_conversation(
     State(state): State<Arc<AppState>>,
     principal: Principal,
+    ClientIp(ip): ClientIp,
     Path(id): Path<Uuid>,
     Query(params): Query<StreamParams>,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     ready(&state)?;
+    let caller = Caller::from_request(&state, &principal, &headers, ip)?;
+    // 사용자당 열린 흐름 수(429 `ai_busy`) — 흐름이 닫히면 자리를 놓는다.
+    let slot = state.ai.stream_slot(principal.user)?;
     let after = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
@@ -653,11 +694,13 @@ pub async fn stream_conversation(
     let req = AiStreamRequest {
         conversation: id,
         user: principal.user,
+        token: principal.token,
         admin: is_admin(&state, &principal),
         after,
     };
-    let events = match state.ai.home(&state, id).await? {
-        Home::Local => state.ai.local_stream(&state, &req)?,
+    let home = state.ai.home(&state, id).await?;
+    let events = match &home {
+        Home::Local => state.ai.local_stream(&state, &req).await?,
         Home::Remote(node, addr) => {
             let peers = state.peers.clone().ok_or_else(|| {
                 ApiError::new(
@@ -667,12 +710,93 @@ pub async fn stream_conversation(
                 )
             })?;
             peers
-                .ai_stream(node, &addr, req, PEER_TIMEOUT)
+                .ai_stream(*node, addr, req, PEER_TIMEOUT)
                 .await
                 .map_err(from_fault)?
         }
     };
-    Ok(Sse::new(events.map(|e| Ok(sse_event(&e)))).keep_alive(KeepAlive::default()))
+    // 남의 대화를 보는 admin인가(그러면 `admin_transcripts`가 켜져 있는 동안만 본다)
+    let owner = match state
+        .ai
+        .conversation_call(&state, id, AiOp::Locate { conversation: id })
+        .await?
+    {
+        AiAnswer::Located { owner } => owner,
+        _ => return Err(unexpected()),
+    };
+    let guard = StreamGuard {
+        state: state.clone(),
+        caller,
+        foreign: owner != principal.user,
+        _slot: slot,
+    };
+    Ok(
+        Sse::new(guarded(events, guard).map(|e| Ok(sse_event(&e))))
+            .keep_alive(KeepAlive::default()),
+    )
+}
+
+/// 열린 흐름을 다시 확인하는 틈(차례가 시작할 때마다도 본다)
+const STREAM_RECHECK: Duration = Duration::from_secs(30);
+
+/// 열린 흐름의 권한: 차례가 시작할 때마다, 그리고 [`STREAM_RECHECK`]마다 다시 본다 — 로그아웃·토큰 지움·`assistant.use`
+/// 잃음·도우미 끔·(남의 대화면) `admin_transcripts` 끔이면 흐름을 닫는다.
+struct StreamGuard {
+    state: Arc<AppState>,
+    caller: Caller,
+    foreign: bool,
+    _slot: super::service::StreamSlot,
+}
+
+impl StreamGuard {
+    fn allowed(&self) -> bool {
+        let Ok(principal) = self.state.live_principal(&self.caller) else {
+            return false;
+        };
+        let Ok(spec) = ready(&self.state) else {
+            return false;
+        };
+        let route =
+            crate::authz_routes::rule(&axum::http::Method::GET, "/ai/conversations/{id}/stream");
+        if !route.is_some_and(|rule| {
+            crate::authz_routes::check(&self.state, &principal, rule, None).is_ok()
+        }) {
+            return false;
+        }
+        !self.foreign || (spec.admin_transcripts && is_admin(&self.state, &principal))
+    }
+}
+
+/// `events`를 그대로 내보내되 [`StreamGuard`]가 막으면 끝낸다.
+fn guarded(
+    events: orbivisor_peer::AiEventStream,
+    guard: StreamGuard,
+) -> impl Stream<Item = AiSeqEvent> {
+    let tick =
+        tokio::time::interval_at(tokio::time::Instant::now() + STREAM_RECHECK, STREAM_RECHECK);
+    futures_util::stream::unfold(
+        (events, guard, tick),
+        |(mut events, guard, mut tick)| async move {
+            loop {
+                tokio::select! {
+                    next = events.next() => {
+                        let event = next?;
+                        if matches!(event.event, orbivisor_types::ai::AiEvent::TurnStart { .. })
+                            && !guard.allowed()
+                        {
+                            return None;
+                        }
+                        return Some((event, (events, guard, tick)));
+                    }
+                    _ = tick.tick() => {
+                        if !guard.allowed() {
+                            return None;
+                        }
+                    }
+                }
+            }
+        },
+    )
 }
 
 /// 오늘(UTC) 쓴 토큰과 한도: 내 것과 클러스터 합(모든 노드). admin은 사용자별·노드별 표도 받는다.

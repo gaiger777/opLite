@@ -299,6 +299,11 @@ pub enum Reply {
         retry_after: Option<String>,
         body: Value,
     },
+    /// 리다이렉트(`Location` 머리 — 몸 없음)
+    Redirect {
+        status: u16,
+        location: String,
+    },
 }
 
 impl From<Message> for Reply {
@@ -336,6 +341,14 @@ impl Reply {
                 body,
             },
             other => other,
+        }
+    }
+
+    /// `location`으로 가라는 리다이렉트(307 …)
+    pub fn redirect(status: u16, location: &str) -> Reply {
+        Reply::Redirect {
+            status,
+            location: location.into(),
         }
     }
 
@@ -426,6 +439,13 @@ async fn messages(State(site): State<Site>, headers: HeaderMap, raw: Bytes) -> R
                     .insert(header::RETRY_AFTER, retry_after.parse().unwrap());
             }
             return response;
+        }
+        Some(Reply::Redirect { status, location }) => {
+            return (
+                StatusCode::from_u16(status).unwrap(),
+                [(header::LOCATION, location)],
+            )
+                .into_response();
         }
         Some(Reply::Message(message)) => message,
     };

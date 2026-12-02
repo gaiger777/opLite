@@ -157,6 +157,8 @@ impl AiCallTag {
 #[derive(Clone, PartialEq, Eq)]
 enum Credential {
     Session(String),
+    /// 다른 노드가 넘긴 세션: 쿠키 값의 SHA-256(Raft 세션의 이름) — 쿠키 값은 받은 노드를 떠나지 않는다.
+    SessionHash(String),
     Token(Uuid),
 }
 
@@ -172,7 +174,7 @@ pub struct Caller {
 impl std::fmt::Debug for Caller {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let credential = match &self.credential {
-            Credential::Session(_) => "session".to_string(),
+            Credential::Session(_) | Credential::SessionHash(_) => "session".to_string(),
             Credential::Token(id) => format!("token {id}"),
         };
         f.debug_struct("Caller")
@@ -233,6 +235,14 @@ impl Caller {
         self.ip
     }
 
+    /// 토큰으로 온 질문이면 그 토큰
+    pub fn token_id(&self) -> Option<Uuid> {
+        match self.credential {
+            Credential::Token(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// 토큰으로 온 질문인가(감사 줄의 인증 방법)
     pub fn by_token(&self) -> bool {
         matches!(self.credential, Credential::Token(_))
@@ -241,7 +251,8 @@ impl Caller {
     /// 집 노드로 넘길 꼴(노드 사이 RPC — 계획 84 §4.4)
     pub fn to_asker(&self) -> orbivisor_peer::AiAsker {
         let (session, token) = match &self.credential {
-            Credential::Session(cookie) => (Some(cookie.clone()), None),
+            Credential::Session(cookie) => (Some(crate::auth::sha256_hex(cookie)), None),
+            Credential::SessionHash(hash) => (Some(hash.clone()), None),
             Credential::Token(id) => (None, Some(*id)),
         };
         orbivisor_peer::AiAsker {
@@ -256,7 +267,7 @@ impl Caller {
     pub fn from_asker(asker: &orbivisor_peer::AiAsker) -> Option<Self> {
         let credential = match (&asker.session, asker.token) {
             (_, Some(token)) => Credential::Token(token),
-            (Some(cookie), None) => Credential::Session(cookie.clone()),
+            (Some(hash), None) => Credential::SessionHash(hash.clone()),
             (None, None) => return None,
         };
         Some(Self {
@@ -280,6 +291,11 @@ impl AppState {
         match &caller.credential {
             Credential::Session(cookie) => {
                 if !self.session_alive(cookie, caller.user)? {
+                    return Err(ApiError::unauthorized());
+                }
+            }
+            Credential::SessionHash(hash) => {
+                if !self.session_alive_hashed(hash, caller.user)? {
                     return Err(ApiError::unauthorized());
                 }
             }
@@ -796,9 +812,15 @@ pub async fn learn_visible_names(
             .get("/inventory/search", &[], &[("limit", "200".to_string())])
             .await;
         let nodes = api.get("/nodes", &[], &[]).await;
-        (inventory, nodes)
+        // 백업 작업·DR 계획의 이름과 (지금 울리거나 울렸던) 경보의 규칙 이름도 배운다(리뷰 1 I9) — 읽을 수 없는 것은
+        // 건너뛴다. Task의 대상은 id이고 그 이름은 위 목록(VM·노드·풀 …)에서 배운다.
+        let mut named = Vec::new();
+        for template in ["/backup-jobs", "/dr-plans", "/alerts", "/alerts/history"] {
+            named.push(api.get(template, &[], &[]).await);
+        }
+        (inventory, nodes, named)
     };
-    let Ok((inventory, nodes)) = tokio::time::timeout(TOOL_TIMEOUT, read).await else {
+    let Ok((inventory, nodes, named)) = tokio::time::timeout(TOOL_TIMEOUT, read).await else {
         return;
     };
     let mut seen = Vec::new();
@@ -808,10 +830,22 @@ pub async fn learn_visible_names(
     if nodes.ok() {
         seen.extend(project::project_node_hits(&nodes.body, None));
     }
-    pseudonyms
-        .lock()
-        .unwrap()
-        .redact_value(rules, &mut Value::Array(seen));
+    let mut table = pseudonyms.lock().unwrap();
+    table.redact_value(rules, &mut Value::Array(seen));
+    for reply in named.iter().filter(|r| r.ok()) {
+        let items = reply
+            .body
+            .as_array()
+            .or_else(|| reply.body["items"].as_array());
+        for item in items.into_iter().flatten().take(500) {
+            for name in [item["name"].as_str(), item["rule_name"].as_str()]
+                .into_iter()
+                .flatten()
+            {
+                table.learn_name(rules, crate::ai::redact::NameKind::Other, name);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

