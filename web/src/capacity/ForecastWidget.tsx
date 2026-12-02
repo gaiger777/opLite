@@ -9,9 +9,10 @@ import {
   useHaReadiness,
 } from "@/capacity/api";
 import { amountText, firstFullPool, fullText, statusTone } from "@/capacity/model";
+import { haVerdict } from "@/capacity/haVerdict";
 import { ReadinessChip } from "@/capacity/ReadinessChip";
 import { InfoButton } from "@/components/InfoButton";
-import { formatCapacity } from "@/lib/format";
+import { StatusChip } from "@/components/StatusChip";
 import { UsageMeter } from "@/components/UsageMeter";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
@@ -113,6 +114,7 @@ export function ForecastWidget() {
   const forecast = useForecast();
   const readiness = useHaReadiness();
   const ready = readiness.data?.readiness;
+  const verdict = haVerdict(t, readiness);
   let body: React.ReactNode;
   if (isUpgrading(forecast.error)) {
     body = <p className="text-sm text-muted-foreground">{t("capacityPlan.upgrading")}</p>;
@@ -134,14 +136,22 @@ export function ForecastWidget() {
         </Link>
       }
     >
-      {ready && (
-        <div data-ha-readiness className="flex flex-col gap-1">
+      {/* 상태 띠의 타일과 같은 읽기(`haVerdict`): HA 꺼짐·아직 모름·지킬 VM 없음이면 초록 "버팀"이 아니라 중립 칩이다 */}
+      {verdict.kind !== "upgrading" && verdict.kind !== "loading" && verdict.kind !== "error" && (
+        <div data-ha-readiness={verdict.kind} className="flex flex-col gap-1">
           <span className="flex items-center gap-1">
             <Link
               to="/capacity-planning?tab=ha"
               className="w-fit rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <ReadinessChip readiness={ready} />
+              {ready && (verdict.kind === "degraded" || verdict.kind === "insufficient") ? (
+                // 나쁜 판정은 어느 노드·몇 개인지까지 말하는 칩
+                <ReadinessChip readiness={ready} />
+              ) : (
+                <StatusChip tone={verdict.tone} data-level={verdict.kind}>
+                  {verdict.kind === "ok" ? t("capacityPlan.ha.chip.ok") : verdict.value}
+                </StatusChip>
+              )}
               <span className="sr-only"> — {t("capacityPlan.widget.haLink")}</span>
             </Link>
             <InfoButton
@@ -150,11 +160,9 @@ export function ForecastWidget() {
               line={t("home.health.haHelpLine")}
             />
           </span>
-          {/* 까닭 한 줄: 가장 나쁜 경우에도 남는 메모리 */}
-          {ready.nodes.length > 0 && ready.level === "ok" && (
-            <p className="text-xs text-muted-foreground tabular-nums">
-              {t("home.health.haSpare", { memory: formatCapacity(Math.max(0, ready.spare_mib)) })}
-            </p>
+          {/* 까닭 한 줄(좋은 판정: 남는 메모리, 판정 없음: 왜 없는지 — 나쁜 판정의 까닭은 칩이 말한다) */}
+          {verdict.line && verdict.kind !== "degraded" && verdict.kind !== "insufficient" && (
+            <p className="text-xs text-muted-foreground tabular-nums">{verdict.line}</p>
           )}
         </div>
       )}

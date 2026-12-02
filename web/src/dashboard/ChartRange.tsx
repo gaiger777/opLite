@@ -43,14 +43,34 @@ export function ChartRange({
   );
 }
 
-/** "5초마다 갱신"·"1분마다 갱신": 차트가 새 점을 받는 간격을 말한다(사용자가 실시간인지 짐작하지 않게) */
-export function RefreshNote({ secs, className }: { secs: number; className?: string }) {
+/**
+ * "5초마다 갱신"·"1분마다 갱신": 차트가 새 점을 받는 간격을 말한다(사용자가 실시간인지 짐작하지 않게). 새 점이 오지 않고 있으면
+ * (`stalled` — 읽기 실패·모든 노드가 답하지 않음) 갱신한다고 말하지 않고 "갱신 멈춤"이다.
+ */
+export function RefreshNote({
+  secs,
+  stalled = false,
+  className,
+}: {
+  secs: number;
+  stalled?: boolean;
+  className?: string;
+}) {
   const { t } = useTranslation();
   return (
-    <span data-refresh={secs} className={cn("whitespace-nowrap text-muted-foreground", className)}>
-      {secs < 60
-        ? t("home.everySecs", { count: secs })
-        : t("home.everyMins", { count: Math.round(secs / 60) })}
+    <span
+      data-refresh={stalled ? "stalled" : secs}
+      className={cn(
+        "whitespace-nowrap",
+        stalled ? "text-warning-fg" : "text-muted-foreground",
+        className,
+      )}
+    >
+      {stalled
+        ? t("home.stalled")
+        : secs < 60
+          ? t("home.everySecs", { count: secs })
+          : t("home.everyMins", { count: Math.round(secs / 60) })}
     </span>
   );
 }

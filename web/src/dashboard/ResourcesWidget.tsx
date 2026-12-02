@@ -4,12 +4,14 @@
 // 할당은 **있는 모든 VM**의 합이다(꺼져 있어도 지우기 전에는 할당된 것 — `/capacity`의 `vcpus_defined`·`defined_mib`, 옛 노드면
 // VM 목록으로 센다). "실행 중"은 QEMU가 떠 있는 VM만이다. 1시간 차트는 노드의 5초 지표를 모아 그린다(`clusterLive` — 새 점마다
 // 창이 5초씩 밀린다), 더 긴 기간은 클러스터 모으기(`/metrics/cluster`)다. 네트워크 지금 값은 노드 5초 지표의 합이다.
+import { cn } from "cn";
 import { Maximize2 } from "lucide-react";
 import { Suspense, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useList } from "@/api/live";
-import type { Vm } from "@/api/types";
+import { usePermissions } from "@/auth/usePermissions";
+import type { Node, Vm } from "@/api/types";
 import { formatValue, type Unit } from "@/charts/format";
 import { TimeChart } from "@/charts/lazyTimeChart";
 import { MetricChart } from "@/charts/MetricChart";
@@ -33,10 +35,14 @@ import {
 } from "@/components/ui/dialog";
 import { Bar, meterLevel, type MeterRow, Tag, valueText } from "@/components/UsageMeter";
 import { ChartRange, RefreshNote } from "@/dashboard/ChartRange";
+import { AllocValue } from "@/dashboard/MeterFacts";
+import { RESOURCE_CARD_MIN } from "@/dashboard/resourceRow";
 import {
+  type ClusterLive,
   clusterLive,
   type HomeChart,
   lastValue,
+  liveSeries,
   memText,
   rateText,
   refreshSecs,
@@ -46,6 +52,7 @@ import {
 } from "@/dashboard/usage";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
+import { useNow } from "@/lib/useNow";
 import { useCapacity } from "@/physical/api";
 import { CPU_OVERCOMMIT_LIMIT } from "@/physical/capacity";
 import { vcpus } from "@/vms/VmListPage";
@@ -91,15 +98,44 @@ export function usedPct(value: number, total: number): string {
 }
 
 /**
- * 있는 모든 VM의 할당(꺼진·실패한 VM 포함) — `/capacity`가 새 칸(`vcpus_defined`·`defined_mib`)을 모르는 옛 노드의 답이거나
- * 섞인 판(409)일 때 웹이 VM 목록으로 같은 값을 센다. `node`를 주면 그 노드에 속한(`status.node`) VM만.
+ * 있는 모든 VM의 할당(꺼진·실패한 VM 포함, 템플릿은 빼고 — 켜지 않는 VM이다) — `/capacity`가 새 칸(`vcpus_defined`·
+ * `defined_mib`)을 모르는 옛 노드의 답이거나 섞인 판(409)일 때 웹이 VM 목록으로 서버와 같은 값을 센다. `node`를 주면 그 노드에
+ * 속한(`status.node`) VM만.
  */
-export function definedOf(vms: readonly Vm[], node?: string): { vcpus: number; memoryMib: number } {
-  const mine = node === undefined ? vms : vms.filter((vm) => vm.status.node === node);
+export function definedOf(
+  vms: readonly Vm[],
+  node?: string,
+): { vms: number; vcpus: number; memoryMib: number } {
+  const mine = vms.filter(
+    (vm) => !vm.spec.template && (node === undefined || vm.status.node === node),
+  );
   return {
+    vms: mine.length,
     vcpus: mine.reduce((sum, vm) => sum + vcpus(vm), 0),
     memoryMib: mine.reduce((sum, vm) => sum + vm.spec.memory_mib, 0),
   };
+}
+
+/**
+ * 합의 할당과 빠진 몫(서버 `capacity::build`와 같은 셈): 합은 **온라인 노드의 VM + 아직 노드가 없는 VM**이다 — 분모가 온라인
+ * 노드의 용량이라, 노드 카드의 수를 더하면 합이 된다. 오프라인 노드(위트니스 빼고)의 VM은 `offline`에 따로 센다(카드 아래
+ * "오프라인 노드의 VM n개 … 제외" 한 줄).
+ */
+export function clusterDefined(vms: readonly Vm[], nodes: readonly Node[]) {
+  const offline = new Set(
+    nodes.filter((n) => !n.spec.witness && !n.status.online).map((n) => n.id),
+  );
+  const out = (vm: Vm) => vm.status.node != null && offline.has(vm.status.node);
+  return {
+    total: definedOf(vms.filter((vm) => !out(vm))),
+    offline: definedOf(vms.filter(out)),
+  };
+}
+
+/** 1시간 실시간 선이 살아 있는지: 끝 점이 마지막으로 나아간 지(이 브라우저 시계) 이만큼 안이어야 "5초마다 갱신"이라 말한다 */
+export const LIVE_STALE_MS = 20_000;
+export function isLiveFresh(advancedAt: number | undefined, now: number, failed: boolean): boolean {
+  return !failed && advancedAt !== undefined && now - advancedAt < LIVE_STALE_MS;
 }
 
 /** 두 열의 합(둘 다 모르는 점은 모름) */
@@ -183,31 +219,6 @@ function Fact({
   );
 }
 
-/**
- * 할당 값 글("3 / 8 vCPU")과 넘침 표시: 전체를 넘으면 "×1.6"(한도 — 공유 vCPU ×4, 메모리 ×1 — 에 가까우면 주의·위험 색과 글).
- * 고정 값이라 막대가 아니라 숫자다(대시보드 2차). 분모(`total`)는 부르는 쪽이 준다 — 지금은 물리 용량(스레드·메모리·풀 크기)이지만
- * 설정할 수 있는 오버커밋 비율이 생기면 "할당할 수 있는 양 = 물리 × 비율"을 그대로 넘기면 된다(글·넘침 셈이 분모의 뜻에 묶여 있지 않다).
- */
-export function AllocValue({
-  text,
-  value,
-  total,
-  limit,
-}: {
-  text: string;
-  value: number;
-  total: number;
-  limit?: number;
-}) {
-  const row: MeterRow = { name: "", value, total, limit };
-  return (
-    <>
-      <span>{text}</span>
-      <Tag row={row} level={meterLevel(row)} short />
-    </>
-  );
-}
-
 function ResourceCard({
   id,
   title,
@@ -234,7 +245,12 @@ function ResourceCard({
   /** 차트가 그리는 것("사용률"·"디스크 I/O") */
   caption: string;
   /** 1시간 차트의 선(노드 5초 지표를 모은 것). 아직 없으면 `undefined` */
-  hour: { trend: CardTrend | undefined; query: { isError: boolean; error: unknown } };
+  hour: {
+    trend: CardTrend | undefined;
+    query: { isError: boolean; error: unknown };
+    /** 새 점이 오고 있다(아니면 "5초마다 갱신"이라 말하지 않는다) */
+    fresh: boolean;
+  };
   onOpen(from: HTMLButtonElement): void;
 }) {
   const { t } = useTranslation();
@@ -263,7 +279,11 @@ function ResourceCard({
       aria-labelledby={titleId}
       data-resource-card={id}
       // 휴대폰은 두 칸의 작은 카드: 지금 값·막대·숫자만(추세는 큰 차트로 — 홈 길이)
-      className="min-w-0 gap-2.5 px-4 py-3.5 max-md:gap-2 max-md:px-3 max-md:py-3"
+      // 최소 높이는 조각을 받는 동안의 빈 칸과 같은 상수다(`resourceRow.ts` — 도착할 때 아래가 밀리지 않게)
+      className={cn(
+        "min-w-0 gap-2.5 px-4 py-3.5 max-md:gap-2 max-md:px-3 max-md:py-3",
+        RESOURCE_CARD_MIN,
+      )}
     >
       <span className="flex items-center gap-1">
         {/* 제목이 큰 차트를 여는 단추다 */}
@@ -364,7 +384,7 @@ function ResourceCard({
           <span className="truncate text-muted-foreground">
             {t("home.res.avgMax", { avg: fmt(stats?.avg), max: fmt(stats?.max) })}
           </span>
-          <RefreshNote secs={refreshSecs(range)} />
+          <RefreshNote secs={refreshSecs(range)} stalled={range === "hour" && !hour.fresh} />
         </p>
       </div>
     </Card>
@@ -387,11 +407,23 @@ const SPEC = Object.fromEntries(NODE_CHARTS.map((s) => [s.id, s])) as Record<
   ChartSpec
 >;
 
-/** 큰 차트 대화상자: 그 카드와 같은 기간(바꾸면 카드도 따라 바뀐다 — 같은 기억) */
-function BigChart({ id }: { id: ChartSpec["id"] }) {
+/**
+ * 큰 차트 대화상자: 그 카드와 **같은 기간·같은 자료**다 — 기간은 한 값(`useChartRange`)이라 어느 쪽에서 바꿔도 함께 바뀌고,
+ * 1시간이면 카드가 그리는 실시간 선(`live` — 노드 5초 지표를 모은 15초 묶음)을, 더 긴 기간이면 같은 클러스터 모으기를 그린다.
+ */
+function BigChart({
+  id,
+  live,
+  liveQuery,
+}: {
+  id: ChartSpec["id"];
+  live: ClusterLive | undefined;
+  liveQuery: { isError: boolean; error: unknown };
+}) {
   const { t } = useTranslation();
   const [range, setRange] = useChartRange(id as HomeChart);
-  const history = useClusterHistory(range);
+  const history = useClusterHistory(range, range !== "hour");
+  const hourly = useMemo(() => (live && live.t.length > 0 ? liveSeries(live) : undefined), [live]);
   return (
     <>
       <DialogHeader>
@@ -404,9 +436,9 @@ function BigChart({ id }: { id: ChartSpec["id"] }) {
       <ChartRange name={t(`metrics.chart.${id}`)} value={range} onChange={setRange} />
       <MetricChart
         spec={SPEC[id]}
-        series={history.data}
+        series={range === "hour" ? hourly : history.data}
         range={range}
-        query={history}
+        query={range === "hour" ? liveQuery : history}
         // 큰 차트는 창 높이를 따라 커진다(계획 85 — 큰 화면에서 작은 팝업이던 것)
         height={Math.round(Math.min(640, Math.max(220, window.innerHeight * 0.5)))}
       />
@@ -432,10 +464,20 @@ export function ResourcesWidget() {
   const memTotal =
     totals?.memory.total_mib ??
     (nodes.data ? hosts.reduce((s, n) => s + n.status.memory_mib, 0) : undefined);
-  // 할당 = 있는 모든 VM(꺼진 것도). 서버가 새 칸을 주면 그 값, 아니면(옛 노드·409) VM 목록으로 센다
-  const listed = vms.data ? definedOf(vms.data) : undefined;
+  // 할당 = 있는 모든 VM(꺼진 것도, 템플릿 빼고). 서버가 새 칸을 주면 그 값, 아니면(옛 노드·409) VM 목록으로 센다 — 다만 이
+  // 사용자가 모든 VM을 볼 수 없으면(폴더로 걸러진 목록) 목록으로 센 값은 모자라므로 보이지 않는다("—").
+  const perms = usePermissions();
+  const allVms = perms.has("system.read", { type: "object", kind: "vm" });
+  const counted = vms.data && nodes.data ? clusterDefined(vms.data, nodes.data) : undefined;
+  const listed = allVms ? counted?.total : undefined;
   const cpuAlloc = totals?.cpu.vcpus_defined ?? listed?.vcpus;
   const memAlloc = totals?.memory.defined_mib ?? listed?.memoryMib;
+  const partial =
+    !allVms && totals?.cpu.vcpus_defined === undefined && !!vms.data
+      ? t("home.allocPartial")
+      : undefined;
+  // 합에서 뺀 오프라인 노드의 VM(분모가 온라인 노드의 용량이다) — 조용한 한 줄
+  const excluded = allVms && counted && counted.offline.vms > 0 ? counted.offline : undefined;
   const memUsed = totals?.memory.used_mib;
   const storage = totals?.storage;
   const mib = (v: number) => formatValue(v, "mib");
@@ -457,10 +499,17 @@ export function ResourcesWidget() {
     () => live.data && smoothLive(clusterLive(live.data.series, live.data.answered, cpus)),
     [live.data, cpus],
   );
+  // 선이 실제로 나아가고 있는지: 끝 점의 시각이 바뀐 때를 적어 두고, 한동안 그대로면 "갱신 멈춤"
+  const now = useNow(5_000);
+  const end = hourly?.t.at(-1);
+  const [advanced, setAdvanced] = useState<{ end?: number; at?: number }>({});
+  if (end !== advanced.end) {
+    setAdvanced({ end, at: end === undefined ? undefined : now });
+  }
+  const fresh = isLiveFresh(advanced.at, now, live.isError);
   const hour = (id: ChartSpec["id"]) => {
-    if (!hourly || hourly.t.length === 0) return { trend: undefined, query: live };
-    const end = hourly.t.at(-1)!;
-    const window: [number, number] = [end - HOUR_MS, end];
+    if (!hourly || hourly.t.length === 0) return { trend: undefined, query: live, fresh };
+    const window: [number, number] = [hourly.t.at(-1)! - HOUR_MS, hourly.t.at(-1)!];
     const values = {
       cpu: hourly.cpu,
       memory: hourly.memUsed,
@@ -475,6 +524,7 @@ export function ResourcesWidget() {
         top: id === "memory" ? (lastValue(hourly.memTotal) ?? undefined) : undefined,
       },
       query: live,
+      fresh,
     };
   };
   const card = (id: ChartSpec["id"]) => ({
@@ -485,12 +535,16 @@ export function ResourcesWidget() {
       setOpen(id);
     },
   });
-  // 실시간 값(네트워크 지금 값·1시간 차트)에 들지 못한 온라인 노드
+  // 실시간 값(네트워크 지금 값·1시간 차트)에 들지 못한 온라인 노드: 답하지 않은 노드와, 답은 하지만 새 점이 뒤처진 노드
+  const nameOf = (id: string) => nodes.data?.find((n) => n.id === id)?.name ?? id.slice(-8);
   const left =
     live.data && nodes.data
-      ? hosts
-          .filter((n) => !live.data.answered.includes(n.id))
-          .map((n) => t("home.res.noLive", { node: n.name }))
+      ? [
+          ...hosts
+            .filter((n) => !live.data.answered.includes(n.id))
+            .map((n) => t("home.res.noLive", { node: n.name })),
+          ...(hourly?.lagging ?? []).map((id) => t("home.res.lagging", { node: nameOf(id) })),
+        ]
       : [];
   const used = t("home.used");
   return (
@@ -512,18 +566,32 @@ export function ResourcesWidget() {
             <>
               <Fact name={t("meter.allocated")}>
                 {cpuAlloc !== undefined && threads !== undefined ? (
+                  // 있는 모든 VM ÷ 용량 — 넘쳐도 위험이 아니다(중립 "×2.6")
                   <AllocValue
                     text={t("home.cpuAllocShort", { vcpus: cpuAlloc, threads })}
                     value={cpuAlloc}
                     total={threads}
+                  />
+                ) : (
+                  <span title={partial}>—</span>
+                )}
+              </Fact>
+              <Fact name={t("home.running")}>
+                {totals ? (
+                  // 오버커밋 주의·위험은 켜져 있는 VM의 값에만: 공유 vCPU ÷ 공유 스레드(×4까지 정상)
+                  <AllocValue
+                    text={t("home.vcpuCount", { count: totals.cpu.vcpus_allocated })}
+                    value={totals.cpu.vcpus_shared}
+                    total={Math.max(
+                      0,
+                      totals.cpu.threads - totals.cpu.reserved - totals.cpu.dedicated_total,
+                    )}
                     limit={CPU_OVERCOMMIT_LIMIT}
+                    risk
                   />
                 ) : (
                   "—"
                 )}
-              </Fact>
-              <Fact name={t("home.running")}>
-                {totals ? t("home.vcpuCount", { count: totals.cpu.vcpus_allocated }) : "—"}
               </Fact>
             </>
           }
@@ -553,11 +621,20 @@ export function ResourcesWidget() {
                     total={memTotal}
                   />
                 ) : (
-                  "—"
+                  <span title={partial}>—</span>
                 )}
               </Fact>
               <Fact name={t("home.running")}>
-                {totals ? mib(totals.memory.allocated_mib) : "—"}
+                {totals ? (
+                  <AllocValue
+                    text={mib(totals.memory.allocated_mib)}
+                    value={totals.memory.allocated_mib}
+                    total={totals.memory.total_mib}
+                    risk
+                  />
+                ) : (
+                  "—"
+                )}
               </Fact>
             </>
           }
@@ -598,7 +675,13 @@ export function ResourcesWidget() {
                 )}
               </Fact>
               <Fact name={t("meter.used")}>{storage ? formatBytes(storage.used_bytes) : "—"}</Fact>
-              <Fact name={t("home.usedOfAlloc")} title={t("home.usedOfAllocHint")}>
+              <Fact
+                name={t("home.usedOfAlloc")}
+                // 만든 디스크가 없으면 비율도 설명도 없다
+                title={
+                  storage && storage.provisioned_bytes > 0 ? t("home.usedOfAllocHint") : undefined
+                }
+              >
                 {storage ? fillText(t, storage.used_bytes, storage.provisioned_bytes) : "—"}
               </Fact>
             </>
@@ -627,9 +710,18 @@ export function ResourcesWidget() {
           {t("metrics.leftOut", { nodes: left.join(", ") })}
         </p>
       )}
+      {excluded && (
+        <p data-alloc-excluded className="text-xs text-muted-foreground tabular-nums">
+          {t("home.allocExcluded", {
+            count: excluded.vms,
+            vcpus: excluded.vcpus,
+            memory: mib(excluded.memoryMib),
+          })}
+        </p>
+      )}
       <Dialog open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
         <DialogContent size="xl" onCloseAutoFocus={(e) => focusBack(e, { current: opener })}>
-          {open && <BigChart id={open} />}
+          {open && <BigChart id={open} live={hourly} liveQuery={live} />}
         </DialogContent>
       </Dialog>
     </section>

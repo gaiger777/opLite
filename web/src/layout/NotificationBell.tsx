@@ -33,7 +33,12 @@ export function NotificationBell() {
   const { user } = usePrincipal();
   const tasks = useList("task");
   const alerts = useAlerts();
-  const notices = useNotices(tasks.data ?? NO_TASKS, alerts.data?.alerts ?? NO_ALERTS, user);
+  const notices = useNotices(
+    tasks.data ?? NO_TASKS,
+    alerts.data?.alerts ?? NO_ALERTS,
+    user,
+    tasks.isSuccess,
+  );
   const running = useLongRunning(tasks.data ?? NO_TASKS);
   const unread = notices.unread.length;
   // 읽지 않은 것에 실패·위험 경보가 있으면 빨강, 아니면(오래 걸린 작업이 끝남·경고) 브랜드 색

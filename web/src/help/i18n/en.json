@@ -1400,8 +1400,8 @@
     "home": {
       "alloc": {
         "what": "Allocated is the vCPUs, memory and disk size a VM was given when it was created. A stopped VM still counts until it is deleted.",
-        "how": "\"Allocated 3 / 8 vCPU\" means all existing VMs together were given 3 vCPUs out of a capacity of 8. \"Running\" is the part held by VMs that are powered on now, and used (%) is what is actually consumed. Above capacity a ratio such as \"×1.6\" (overcommit) is shown.",
-        "caution": "If every stopped VM is started, running grows to the allocated figure. Failover readiness (HA) and placement are calculated from running VMs."
+        "how": "\"Allocated 3 / 8 vCPU\" means all existing VMs together were given 3 vCPUs out of a capacity of 8. Above capacity a ratio such as \"×1.6\" is shown, which is not a problem in itself — it includes stopped VMs. \"Running\" is the part held by VMs that are powered on now, and overcommit warnings attach only to that figure. Used (%) is what is actually consumed.",
+        "caution": "Templates never run, so they are not counted in vCPU or memory allocation (their disks count in storage). The total covers VMs on online nodes and VMs not yet placed on a node — VMs on offline nodes are left out and noted under the cards. If every stopped VM is started, running grows to the allocated figure."
       },
       "storage": {
         "what": "Capacity is the size of the storage pools, allocated is the sizes of all created disks added up, and used is what the pools actually hold.",

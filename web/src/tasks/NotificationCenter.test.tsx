@@ -7,7 +7,19 @@ import { listKey } from "@/api/live";
 import type { Principal, Task } from "@/api/types";
 import { AppLayout } from "@/layout/AppLayout";
 import { setCenterOpen } from "@/tasks/center";
-import { forgetReadStates, LONG_TASK_MS, noticesOf, READ_KEY } from "@/tasks/unread";
+import { uuidTime } from "@/lib/format";
+import {
+  firstRead,
+  forgetReadStates,
+  LONG_TASK_MS,
+  markAllRead,
+  markRead,
+  mergeRead,
+  noticesOf,
+  READ_CAP,
+  READ_KEY,
+  unreadOf,
+} from "@/tasks/unread";
 import { expectNoAxeViolations } from "@/test/axe";
 import { backup, backupJob, NODE, vm } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -86,12 +98,16 @@ function shell(as = ADMIN) {
 
 it("shows long-running tasks as a quiet ring, not a number, and opens the center with Shift+N", async () => {
   const { router } = shell();
-  // 처음 보는 사용자는 "지금부터" 센다: 지난 실패·경보는 읽지 않음이 아니다. 오래 도는 Task 1은 숫자가 아니라 고리
-  const bell = await screen.findByRole("button", { name: "Tasks and alerts — 1 running" });
+  // 처음 보는 사용자는 "지금부터" 센다: 지난 실패 작업 둘은 읽지 않음이 아니다(지금 울리는 위험 경보 하나만 — 지금 있는
+  // 문제다). 오래 도는 Task 1은 숫자가 아니라 고리
+  const bell = await screen.findByRole("button", {
+    name: "Tasks and alerts — 1 unread notification — 1 running",
+  });
   expect(bell).toHaveAttribute("aria-keyshortcuts", "Shift+N");
-  expect(bell.querySelector("[data-bell-badge]")).toBeNull();
   expect(bell.querySelector("[data-bell-running]")).not.toBeNull();
-  expect(bell).toHaveTextContent("");
+  expect(bell).toHaveTextContent(/^1$/);
+  // "지금"은 이 브라우저의 시계가 아니라 받은 작업 가운데 가장 새 일의 시각(서버가 적은 값)이다
+  expect(JSON.parse(localStorage.getItem(READ)!).seenAt).toBe(uuidTime(TASKS[2]!.id).getTime());
   fireEvent.keyDown(document.body, { key: "N", shiftKey: true });
   const center = await screen.findByRole("dialog", { name: "Tasks and alerts" });
 
@@ -336,7 +352,7 @@ describe("bell unread count", () => {
     // 하나만 읽음
     await userEvent.click(within(notices).getByRole("button", { name: "Mark as read: Start web" }));
     await within(center).findByRole("list", { name: "Notifications (3 unread)" });
-    expect(JSON.parse(localStorage.getItem(READ)!).read).toHaveLength(1);
+    expect(Object.keys(JSON.parse(localStorage.getItem(READ)!).read)).toHaveLength(1);
     // 읽은 줄은 남되 점·단추가 없다
     expect(within(notices).getAllByRole("listitem")).toHaveLength(4);
     expect(within(notices).queryByRole("button", { name: "Mark as read: Start web" })).toBeNull();
@@ -365,6 +381,83 @@ describe("bell unread count", () => {
     const center = await screen.findByRole("dialog", { name: "Tasks and alerts" });
     const notices = await within(center).findByRole("list", { name: /^Notifications/ });
     await userEvent.click(await within(notices).findByRole("link", { name: /Start db/ }));
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(READ)!).read).toHaveLength(1));
+    await waitFor(() =>
+      expect(Object.keys(JSON.parse(localStorage.getItem(READ)!).read)).toHaveLength(1),
+    );
+  });
+
+  // 리뷰 1: 경보의 `since`는 조건이 참이 된 때다 — 대기(`for`) 뒤에 울리는 경보는 울릴 때 이미 옛 시각이라, 시각으로 견주면
+  // "모두 읽음"(또는 처음 본 때) 뒤에 울린 경보가 영영 숨는다. 경보는 id로 기억한다
+  it("still notifies an alert that starts firing after mark-all-read, even though it began before", () => {
+    const failed = t(60, { kind: "vm-start" }, db.id, { state: "failed", finished_at: at(60) });
+    const waiting = {
+      ...alert("critical", "node-a"),
+      state: "pending",
+      since: at(10),
+    } as AlertView;
+    const ringing = { ...alert("warning", "node-b"), since: at(5) } as AlertView;
+    const before = noticesOf([failed], [waiting, ringing], me);
+    // 지금 있는 것(실패 1, 울리는 경보 1)을 모두 읽음
+    const read = markAllRead(firstRead([]), before);
+    expect(unreadOf(before, read)).toEqual([]);
+    // 대기하던 경보가 울리기 시작한다(`since`는 그대로 — "모두 읽음"보다 앞선 시각)
+    const after = noticesOf([failed], [{ ...waiting, state: "firing" }, ringing], me);
+    expect(unreadOf(after, read).map((n) => n.alert?.subject.name)).toEqual(["node-a"]);
+    // 처음 보는 사용자도 마찬가지다: 지난 작업은 읽은 것, 울리는 경보는 읽지 않은 것
+    expect(unreadOf(after, firstRead(after)).map((n) => n.kind)).toEqual(["alert", "alert"]);
+    // 같은 경보가 풀렸다 다시 울리면(시작 시각이 다르다) 새 알림이다
+    const again = noticesOf([], [{ ...ringing, since: at(500) }], me);
+    expect(unreadOf(again, read)).toHaveLength(1);
+  });
+
+  it("uses server-stamped times, and folds old read marks into the seen time when the list is full", () => {
+    const fail = (n: number) =>
+      t(n, { kind: "vm-start" }, db.id, { state: "failed", finished_at: at(n) });
+    const all = noticesOf(
+      Array.from({ length: READ_CAP + 5 }, (_, i) => fail(i + 1)),
+      [],
+      me,
+    );
+    // "모두 읽음"의 시각은 가장 새 일의 시각(서버) — 브라우저 시계가 한참 뒤처져 있어도 맞다
+    expect(markAllRead(firstRead([]), all).seenAt).toBe(at(READ_CAP + 5));
+    // 하나씩 읽어 가면: 넘친 오래된 읽음은 시각으로 접힌다 — 다시 읽지 않음으로 나오지 않는다
+    let state = firstRead([]);
+    for (const n of [...all].reverse()) state = markRead(state, n);
+    expect(Object.keys(state.read)).toHaveLength(READ_CAP);
+    expect(state.seenAt).toBe(at(5));
+    expect(unreadOf(all, state)).toEqual([]);
+  });
+
+  // 리뷰 1: 같은 브라우저의 두 탭 — 읽음은 합친다(낡은 탭이 다른 탭의 "모두 읽음"을 되돌리지 못한다)
+  it("merges read state across tabs and follows another tab's mark-all-read", async () => {
+    expect(
+      mergeRead(
+        { seenAt: 10, read: { a: 20, old: 5 }, alerts: ["x"] },
+        { seenAt: 15, read: { b: 30, gone: 12 }, alerts: ["y"] },
+      ),
+    ).toEqual({ seenAt: 15, read: { a: 20, b: 30 }, alerts: ["x", "y"] });
+
+    unseen();
+    shell();
+    const bell = await screen.findByRole("button", { name: /3 unread notifications/ });
+    // 다른 탭이 "모두 읽음"을 눌렀다(저장이 바뀌고 `storage` 사건이 온다)
+    const theirs = JSON.stringify({
+      seenAt: uuidTime(TASKS[3]!.id).getTime(),
+      read: {},
+      alerts: noticesOf([], [alert("critical", "node-a")], me).map((n) => n.id),
+    });
+    act(() => {
+      localStorage.setItem(READ, theirs);
+      window.dispatchEvent(new StorageEvent("storage", { key: READ, newValue: theirs }));
+    });
+    await waitFor(() => expect(bell).toHaveAttribute("data-unread", "0"));
+    // 이 탭이 그 뒤에 제 (옛) 읽음으로 무언가를 써도 저장된 "모두 읽음"은 그대로다
+    await userEvent.click(bell);
+    const center = await screen.findByRole("dialog", { name: "Tasks and alerts" });
+    await userEvent.click(
+      within(center).getByRole("button", { name: "Mark all read" }).closest("section")!,
+    );
+    expect(JSON.parse(localStorage.getItem(READ)!).seenAt).toBe(JSON.parse(theirs).seenAt);
+    expect(JSON.parse(localStorage.getItem(READ)!).alerts).toEqual(JSON.parse(theirs).alerts);
   });
 });

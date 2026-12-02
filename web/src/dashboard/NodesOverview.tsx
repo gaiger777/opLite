@@ -16,6 +16,7 @@ import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Node, Vm } from "@/api/types";
 import { usePrincipal } from "@/auth/AuthProvider";
+import { usePermissions } from "@/auth/usePermissions";
 import { focusBack } from "@/components/focusBack";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -38,7 +39,8 @@ import { HomeMap } from "@/dashboard/HomeMap";
 import { MemoryInstalled } from "@/dashboard/MemoryInstalled";
 import { NetText } from "@/dashboard/NetText";
 import { pickFault } from "@/dashboard/pick";
-import { AllocHelp, AllocValue, definedOf, fillText } from "@/dashboard/ResourcesWidget";
+import { AllocValue } from "@/dashboard/MeterFacts";
+import { AllocHelp, definedOf, fillText } from "@/dashboard/ResourcesWidget";
 import { focusOf, type MapSelection } from "@/dashboard/selection";
 import { Sparkline, TimeAxis } from "@/dashboard/Sparkline";
 import {
@@ -59,7 +61,7 @@ import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatCapacity } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { type Capacity, useCapacity, usePhysicalTopology } from "@/physical/api";
-import { type CapacityRow, capacityRows, CPU_OVERCOMMIT_LIMIT } from "@/physical/capacity";
+import { type CapacityRow, capacityRows } from "@/physical/capacity";
 import { faultList } from "@/physical/chain";
 
 /** 이만큼 노드가 있으면 기본 보기가 표다(설계 §3). */
@@ -174,29 +176,39 @@ function Kv({ k, children }: { k: string; children: React.ReactNode }) {
 function useNodeFacts(row: CapacityRow, capacity: Capacity | undefined, vms: Vm[]) {
   const { t } = useTranslation();
   const cap = capacity?.nodes.find((n) => n.id === row.id);
-  const listed = definedOf(vms, row.id);
-  const vcpu = cap?.cpu.vcpus_defined ?? listed.vcpus;
+  // 옛 서버(새 칸 없음)면 VM 목록으로 센다 — 이 사용자가 모든 VM을 볼 수 없으면 모자란 수라 보이지 않는다("—")
+  const allVms = usePermissions().has("system.read", { type: "object", kind: "vm" });
+  const listed = allVms ? definedOf(vms, row.id) : undefined;
+  const vcpu = cap?.cpu.vcpus_defined ?? listed?.vcpus;
   const threads = cap?.cpu.threads ?? row.cpu.total;
-  const mem = cap?.memory.defined_mib ?? listed.memoryMib;
+  const mem = cap?.memory.defined_mib ?? listed?.memoryMib;
+  const partial = <span title={t("home.allocPartial")}>—</span>;
   const st = row.storage;
   return {
     cpu: (
       <Kv k={t("meter.allocated")}>
-        <AllocValue
-          text={t("home.cpuAllocShort", { vcpus: vcpu, threads })}
-          value={vcpu}
-          total={threads}
-          limit={CPU_OVERCOMMIT_LIMIT}
-        />
+        {vcpu === undefined ? (
+          partial
+        ) : (
+          <AllocValue
+            text={t("home.cpuAllocShort", { vcpus: vcpu, threads })}
+            value={vcpu}
+            total={threads}
+          />
+        )}
       </Kv>
     ),
     memory: (
       <Kv k={t("meter.allocated")}>
-        <AllocValue
-          text={`${formatCapacity(mem)} / ${formatCapacity(row.memory.total)}`}
-          value={mem}
-          total={row.memory.total}
-        />
+        {mem === undefined ? (
+          partial
+        ) : (
+          <AllocValue
+            text={`${formatCapacity(mem)} / ${formatCapacity(row.memory.total)}`}
+            value={mem}
+            total={row.memory.total}
+          />
+        )}
       </Kv>
     ),
     // 스토리지: 전체 · 할당(만든 디스크 크기 합) · 사용(풀이 실제 쓴 양) — 세 숫자. 로컬 풀이 없으면 그렇다고
@@ -206,9 +218,11 @@ function useNodeFacts(row: CapacityRow, capacity: Capacity | undefined, vms: Vm[
       ) : (
         <span
           className="flex min-w-0 flex-wrap justify-end gap-x-2"
-          title={t("home.usedOfAllocLine", {
-            pct: fillText(t, st.used ?? 0, st.allocated ?? 0),
-          })}
+          title={
+            st.allocated
+              ? t("home.usedOfAllocLine", { pct: fillText(t, st.used ?? 0, st.allocated) })
+              : undefined
+          }
         >
           <Kv k={t("home.capacityTotal")}>{formatBytes(st.total)}</Kv>
           <Kv k={t("meter.allocated")}>
@@ -901,7 +915,7 @@ export function NodesOverview({ phone }: { phone: boolean }) {
           {badge}
           {view !== "map" && (
             <span className="flex items-center gap-2 text-[11px]">
-              <RefreshNote secs={refreshSecs(range)} />
+              <RefreshNote secs={refreshSecs(range)} stalled={range === "hour" && live.isError} />
               <ChartRange name={t("home.widget.nodes")} value={range} onChange={setRange} />
             </span>
           )}

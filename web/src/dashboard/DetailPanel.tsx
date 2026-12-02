@@ -11,11 +11,11 @@ import { RangePicker } from "@/charts/RangePicker";
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
-import { UsageMeter } from "@/components/UsageMeter";
 import { Sheet } from "@/components/ui/sheet";
 import { NodeDetail } from "@/dashboard/NodeDetail";
 import { pickFault } from "@/dashboard/pick";
 import type { MapSelection } from "@/dashboard/selection";
+import { MeterFacts } from "@/dashboard/MeterFacts";
 import { cpuMeter, memoryMeter, storageMeter } from "@/dashboard/texts";
 import { errorMessage } from "@/i18n/errors";
 import { formatMib } from "@/lib/format";
@@ -97,7 +97,7 @@ function ClusterSummary({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {/* CPU·메모리: 위에 할당·사용 막대(줄마다 하나), 그 아래 사용 기록(클러스터 부하와 같은 자료·차트) */}
         <div className="flex min-w-0 flex-col gap-2">
-          <UsageMeter label={t("physical.table.cpu")} {...cpuMeter(t, row)} />
+          <MeterFacts label={t("physical.table.cpu")} parts={cpuMeter(t, row)} />
           <MetricChart
             spec={CPU_CHART}
             title={t("physical.summary.cpuUse")}
@@ -108,7 +108,7 @@ function ClusterSummary({
           />
         </div>
         <div className="flex min-w-0 flex-col gap-2">
-          <UsageMeter label={t("physical.table.memory")} {...memoryMeter(t, row.memory)} />
+          <MeterFacts label={t("physical.table.memory")} parts={memoryMeter(t, row.memory)} />
           <MetricChart
             spec={MEMORY_CHART}
             title={t("physical.summary.memoryUse")}
@@ -124,7 +124,7 @@ function ClusterSummary({
           {t("metrics.leftOut", { nodes: left.join(", ") })}
         </p>
       )}
-      <UsageMeter label={t("physical.table.storage")} {...storageMeter(t, storage)} />
+      <MeterFacts label={t("physical.table.storage")} parts={storageMeter(t, storage)} />
       <section aria-label={t("physical.panel.faults")} className="flex flex-col gap-1">
         <h3 className="text-sm font-semibold">{t("physical.panel.faults")}</h3>
         {!physical ? (

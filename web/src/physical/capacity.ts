@@ -14,8 +14,11 @@ export const CPU_OVERCOMMIT_LIMIT = 4;
 /** 막대의 값: 총(막대 끝 = 100 %), 할당, 사용(줄마다 막대 하나 — `dashboard/texts.ts`). 모르면 없다. */
 export interface Measure {
   total: number;
+  /** 자리 잡은(켜져 있는) VM의 몫 — 화면의 "실행 중". 스토리지는 만든 디스크 크기의 합("할당") */
   allocated?: number;
   used?: number;
+  /** 있는 모든 VM의 몫(꺼진 것도, 템플릿 빼고) — 화면의 "할당". 옛 서버면 없다 */
+  defined?: number;
 }
 
 export interface CapacityRow {
@@ -27,6 +30,8 @@ export interface CapacityRow {
    * 리뷰 1). 노드 사용률은 `cpuUsePct`, 전용 할당은 `cpuDedicated`.
    */
   cpu: Measure;
+  /** 노드의 논리 CPU 전체(예약·전용 포함) — "할당 n / 전체 vCPU"의 분모 */
+  cpuThreads: number;
   cpuOvercommit?: number;
   /** 지난 1분 노드 전체(모든 스레드) CPU 사용률 % */
   cpuUsePct?: number;
@@ -62,11 +67,16 @@ export function capacityRow(
   linkKnown = true,
 ): CapacityRow {
   const shared = Math.max(0, n.cpu.threads - n.cpu.reserved - n.cpu.dedicated_total);
-  const cpu: Measure = { total: shared, allocated: n.cpu.vcpus_shared };
+  const cpu: Measure = {
+    total: shared,
+    allocated: n.cpu.vcpus_shared,
+    defined: n.cpu.vcpus_defined,
+  };
   const memory: Measure = {
     total: n.memory.total_mib,
     allocated: n.memory.allocated_mib,
     used: n.memory.used_mib,
+    defined: n.memory.defined_mib,
   };
   const storage: Measure = {
     total: n.storage.reduce((s, p) => s + p.total_bytes, 0),
@@ -98,6 +108,7 @@ export function capacityRow(
     node: n.node,
     online: n.online,
     cpu,
+    cpuThreads: n.cpu.threads,
     cpuOvercommit: n.cpu.overcommit,
     cpuUsePct: n.cpu.use_pct,
     cpuDedicated:

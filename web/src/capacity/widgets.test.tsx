@@ -52,7 +52,15 @@ it("says how many more days of data a new cluster needs", async () => {
   const card = await screen.findByRole("region", { name: "Capacity runway" });
   expect(await within(card).findAllByText("Needs 7 more days of data")).toHaveLength(3);
   // 리더가 아직 계산하지 않았으면 칩이 없다
-  expect(card.querySelector("[data-ha-readiness]")).toBeNull();
+  // (상태 띠의 타일과 같은 읽기 — 초록 "버팀"이 아니라 중립 "아직 모름")
+  const ha = await waitFor(() => {
+    const el = card.querySelector("[data-ha-readiness]");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(ha).toHaveAttribute("data-ha-readiness", "unknown");
+  expect(ha).toHaveTextContent("Not known yet");
+  expect(ha.querySelector('[data-tone="success"]')).toBeNull();
 });
 
 it("asks a mixed-version cluster to upgrade instead of forecasting", async () => {

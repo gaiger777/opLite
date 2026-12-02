@@ -12,6 +12,7 @@ import { UsageMeter } from "@/components/UsageMeter";
 import { ChainDiagram } from "@/dashboard/ChainDiagram";
 import { memoryBreakdown, memoryInstalledText } from "@/dashboard/MemoryInstalled";
 import type { MapSelection } from "@/dashboard/selection";
+import { MeterFacts } from "@/dashboard/MeterFacts";
 import { cpuMeter, memoryMeter, storageMeter } from "@/dashboard/texts";
 import { formatCapacity, formatMib } from "@/lib/format";
 import { parseCpuList, useNodeTopology } from "@/numa/numa";
@@ -152,7 +153,7 @@ function CpuSection({
           times: cap.cpu.overcommit === undefined ? "—" : `×${cap.cpu.overcommit.toFixed(1)}`,
         })}
       </p>
-      <UsageMeter hideLabel label={t("physical.table.cpu")} {...cpuMeter(t, row)} />
+      <MeterFacts hideLabel label={t("physical.table.cpu")} parts={cpuMeter(t, row)} />
       <UseChart history={history} chart={0} />
       {top.length > 0 && (
         <ul aria-label={t("physical.cpu.vms")} className="flex flex-col gap-0.5 text-xs">
@@ -194,7 +195,7 @@ function MemorySection({ cap, vms, history }: { cap: NodeCapacity; vms: Vm[]; hi
     .slice(0, 5);
   return (
     <Section title={t("physical.memory.title")}>
-      <UsageMeter hideLabel label={t("physical.table.memory")} {...memoryMeter(t, row.memory)} />
+      <MeterFacts hideLabel label={t("physical.table.memory")} parts={memoryMeter(t, row.memory)} />
       {installed && (
         <p className="text-xs text-muted-foreground tabular-nums">
           {memoryInstalledText(t, installed)}
@@ -289,11 +290,11 @@ export function PoolBars({
           </StatusChip>
           {p.note && <span className="text-xs text-muted-foreground">{p.note}</span>}
         </div>
-        <UsageMeter
+        <MeterFacts
           size="sm"
           hideLabel
           label={t("physical.storage.poolOf", { pool: p.pool })}
-          rows={storageMeter(t, m).rows}
+          parts={storageMeter(t, m)}
           note={
             thin === undefined ? undefined : t("physical.storage.thin", { times: thin.toFixed(2) })
           }

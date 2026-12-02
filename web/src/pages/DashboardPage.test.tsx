@@ -175,13 +175,14 @@ it("shows how much CPU and memory running VMs take", async () => {
   renderPage(<DashboardPage />);
   const capacity = await screen.findByRole("region", { name: "Capacity" });
   const cpu = await within(capacity).findByRole("meter", {
-    name: "vCPUs given to running VMs Allocated",
+    // 도는 VM의 몫이다 — 홈의 "할당"(있는 모든 VM)과 다른 수라 "실행 중"(Running)이라 부른다
+    name: "vCPUs given to running VMs Running",
   });
   expect(cpu).toHaveAttribute("aria-valuenow", "25");
-  expect(cpu).toHaveAttribute("aria-valuetext", "Allocated 25 %, 2 of 8 cores");
+  expect(cpu).toHaveAttribute("aria-valuetext", "Running 25 %, 2 of 8 cores");
   expect(
-    within(capacity).getByRole("meter", { name: "Memory given to running VMs Allocated" }),
-  ).toHaveAttribute("aria-valuetext", "Allocated 13 %, 2 GiB / 16 GiB");
+    within(capacity).getByRole("meter", { name: "Memory given to running VMs Running" }),
+  ).toHaveAttribute("aria-valuetext", "Running 13 %, 2 GiB / 16 GiB");
   // 섞인 판이라 대시보드 대신 안내 한 줄
   expect(screen.getByText(/^Upgrade every node to see the operator dashboard/)).toBeInTheDocument();
   expect(screen.queryByRole("complementary", { name: "Details" })).not.toBeInTheDocument();

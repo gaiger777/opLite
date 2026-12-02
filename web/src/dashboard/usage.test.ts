@@ -1,10 +1,12 @@
 import { http, HttpResponse } from "msw";
 
-import { bucketize, sparkPath, timeTicks } from "@/dashboard/Sparkline";
+import { bucketize, sparkPath, sparkXs, timeTicks } from "@/dashboard/Sparkline";
 import { fillText } from "@/dashboard/ResourcesWidget";
 import i18n from "@/i18n";
 import {
   clusterLive,
+  emptyLive,
+  liveSeries,
   readChartRange,
   refreshSecs,
   smoothLive,
@@ -309,14 +311,7 @@ describe("live cluster line from the 5 s node samples", () => {
     const live = clusterLive({ a, b: b.slice(0, 1) }, ["a"], cpus);
     expect(live.t).toHaveLength(4);
     expect(live.cpu).toEqual([25, 25, 10, 10]);
-    expect(clusterLive({}, [], {})).toEqual({
-      t: [],
-      cpu: [],
-      memUsed: [],
-      memTotal: [],
-      io: [],
-      net: [],
-    });
+    expect(clusterLive({}, [], {})).toEqual(emptyLive());
   });
 
   it("smooths to 15 s points whose newest point still moves with every 5 s sample", () => {
@@ -403,4 +398,98 @@ it("says used-of-allocated as a share, or that more is used than allocated", () 
   // 풀에 디스크 말고 다른 자료가 있어 할당보다 많이 썼으면 1500 % 같은 수가 아니라 그렇다고 말한다(실습 환경)
   expect(fillText(t, 32 * GIB, 2 * GIB)).toBe("More than allocated");
   expect(fillText(t, 5, 0)).toBe("—");
+});
+
+// 리뷰 1: 답하지 않게 된 노드의 옛 점이 선을 망치지 않는다
+describe("live cluster line with dead, stalled and lagging nodes", () => {
+  const T = 1_800_000_000_000;
+  const HOUR_SLOTS = 720;
+  const run = (from: number, n: number, cpu: number) =>
+    Array.from({ length: n }, (_, i) => ({ t: T + (from + i) * 5000, cpu, net_rx_bps: cpu }));
+
+  it("drops a node whose samples are older than the window: no stale start, no stale average", () => {
+    // b는 5시간 전에 멈췄다(그때 CPU 95) — 남아 있던 옛 점. a는 지금 CPU 10으로 1시간 치
+    const dead = run(-5 * HOUR_SLOTS, HOUR_SLOTS, 95);
+    const alive = run(0, HOUR_SLOTS, 10);
+    const live = clusterLive({ a: alive, b: dead }, ["a"], { a: 4, b: 4 });
+    // 창(1시간) 안의 점만: 옛 시각에서 시작해 몇 천 눈금을 돌지 않는다
+    expect(live.t).toHaveLength(HOUR_SLOTS);
+    expect(live.t[0]).toBe(T);
+    // 평균·최대에 죽은 노드만의 값이 섞이지 않는다(52.5/95가 아니라 10/10)
+    const known = live.cpu.filter((v): v is number => v !== null);
+    expect(Math.max(...known)).toBe(10);
+    expect(known.reduce((x, y) => x + y, 0) / known.length).toBe(10);
+    expect(live.lagging).toEqual([]);
+  });
+
+  it("clamps to the window even when a node's own series is longer", () => {
+    const long = run(-HOUR_SLOTS, 2 * HOUR_SLOTS, 20);
+    const live = clusterLive({ a: long }, ["a"], { a: 1 });
+    expect(live.t).toHaveLength(HOUR_SLOTS);
+    expect(live.t.at(-1)).toBe(T + (HOUR_SLOTS - 1) * 5000);
+  });
+
+  it("does not let a stalled, empty or slow-clock node freeze the line, and names it", () => {
+    const a = run(0, 100, 10);
+    // b는 답은 하지만 새 점이 1분 전에 멈췄다 / c는 빈 답 / d는 시계가 5분 느리다
+    const b = run(0, 88, 30);
+    const d = run(-60, 100, 50);
+    const live = clusterLive({ a, b, c: [], d }, ["a", "b", "c", "d"], { a: 1, b: 1, d: 1 });
+    // 끝은 가장 새 노드(a)를 따른다 — 뒤처진 노드를 기다리지 않는다
+    expect(live.t.at(-1)).toBe(T + 99 * 5000);
+    expect(live.lagging.sort()).toEqual(["b", "c", "d"]);
+    // 뒤처진 노드는 점이 있는 구간의 합에만 든다
+    expect(live.net.at(-1)).toBe(10);
+    expect(live.net[live.t.indexOf(T + 50 * 5000)]).toBe(10 + 30);
+    // 몇 초 어긋난 것(15초 안)은 뒤처진 것이 아니다 — 그 노드가 다다른 데까지만 그리고 기다린다
+    const near = clusterLive({ a, b: run(0, 98, 30) }, ["a", "b"], { a: 1, b: 1 });
+    expect(near.lagging).toEqual([]);
+    expect(near.t.at(-1)).toBe(T + 97 * 5000);
+  });
+
+  it("forgets a silent node's samples once they leave the window", async () => {
+    const reply = (nodes: object[]) =>
+      server.use(
+        http.get(apiUrl("/metrics/nodes"), () =>
+          HttpResponse.json({ nodes, unreachable: [], unsupported: [] }),
+        ),
+      );
+    reply([
+      { node: "a", samples: [{ t: T, cpu: 1 }] },
+      { node: "b", samples: [{ t: T, cpu: 2 }] },
+    ]);
+    const first = await fetchNodeLive(undefined);
+    // b가 답하지 않는다: 아직 창 안이면 옛 점을 둔다
+    reply([{ node: "a", samples: [{ t: T + 30 * 60_000, cpu: 1 }] }]);
+    const half = await fetchNodeLive(first);
+    expect(Object.keys(half.series).sort()).toEqual(["a", "b"]);
+    // 1시간이 지나면 버린다
+    reply([{ node: "a", samples: [{ t: T + 61 * 60_000, cpu: 1 }] }]);
+    const later = await fetchNodeLive(half);
+    expect(Object.keys(later.series)).toEqual(["a"]);
+  });
+
+  it("hands the big chart the same line as a history-shaped series", () => {
+    const smooth = smoothLive(clusterLive({ a: run(0, 7, 12) }, ["a"], { a: 1 }));
+    const series = liveSeries(smooth);
+    expect(series.step_ms).toBe(15_000);
+    expect(series.start).toBe(T);
+    expect(series.columns.cpu!.avg).toEqual(smooth.cpu);
+    expect(Object.keys(series.columns).sort()).toEqual(
+      ["cpu", "disk_read", "disk_write", "mem_total", "mem_used", "net_rx", "net_tx"].sort(),
+    );
+  });
+});
+
+// 리뷰 1: 점의 가로 자리는 시각에 비례한다 — 점이 빠진 구간만큼 벌어져 카드 아래의 시각 눈금과 맞는다
+it("places sparkline points by time, not by index", () => {
+  // 0·10·20분, (빈 구간), 60분
+  const times = [0, 10, 20, 60].map((m) => m * 60_000);
+  expect(sparkXs(4, times).map((x) => +x.toFixed(1))).toEqual([0, 16.7, 33.3, 100]);
+  // 시각이 없으면 고르게
+  expect(sparkXs(4).map((x) => +x.toFixed(1))).toEqual([0, 33.3, 66.7, 100]);
+  expect(sparkPath([0, 5, 10, 10], 10, 10, sparkXs(4, times)).line).toBe(
+    "M0,10L16.67,5L33.33,0L100,0",
+  );
+  expect(sparkXs(1, [5])).toEqual([100]);
 });

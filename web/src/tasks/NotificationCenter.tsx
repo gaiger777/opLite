@@ -73,6 +73,7 @@ export function NotificationCenter() {
     tasks.data ?? NO_ALERTS,
     alerts.data?.alerts ?? NO_ALERTS,
     principal?.user ?? "",
+    tasks.isSuccess,
   );
   // 읽지 않은 것은 모두, 읽은 것은 남는 자리만큼(새것부터)
   const shownNotices = [
@@ -257,7 +258,7 @@ function NoticeItems({
 }: {
   notices: Notice[];
   isUnread(notice: Notice): boolean;
-  onRead(id: string): void;
+  onRead(notice: Notice): void;
 }) {
   const { t } = useTranslation();
   const target = useTaskTarget();
@@ -290,7 +291,7 @@ function NoticeItems({
             <Link
               to={to}
               title={label}
-              onClick={() => onRead(notice.id)}
+              onClick={() => onRead(notice)}
               className={
                 "min-w-0 truncate text-sm underline-offset-4 hover:underline " +
                 (unread ? "font-semibold" : "text-muted-foreground")
@@ -305,7 +306,7 @@ function NoticeItems({
                 type="button"
                 aria-label={t("center.markReadNamed", { label })}
                 title={t("center.markRead")}
-                onClick={() => onRead(notice.id)}
+                onClick={() => onRead(notice)}
                 className="flex size-6 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Check aria-hidden className="size-3.5" />

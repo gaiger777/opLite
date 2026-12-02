@@ -8077,8 +8077,9 @@ export interface components {
             vcpus_allocated: number;
             /**
              * Format: int32
-             * @description 이 노드에 속한(`status.node`) 모든 VM의 vCPU 합 — 꺼진·실패한 VM도 센다(화면의 "할당"). 합(`totals`)은
-             *     클러스터의 모든 VM이다(노드가 아직 없는 VM·오프라인 노드의 VM 포함). 이 칸을 모르는 옛 노드의 답에는 없다.
+             * @description 이 노드에 속한(`status.node`) 모든 VM의 vCPU 합 — 꺼진·실패한 VM도 센다(화면의 "할당"), 템플릿은 뺀다.
+             *     합(`totals`)은 온라인 노드의 VM + 아직 노드가 없는 VM이다(오프라인 노드의 VM은 뺀다 — 분모가 온라인 노드의
+             *     용량이다). 이 칸을 모르는 옛 노드의 답에는 없다.
              */
             vcpus_defined?: number;
             /**
@@ -14364,8 +14365,8 @@ export interface components {
             allocated_mib: number;
             /**
              * Format: int64
-             * @description 이 노드에 속한(`status.node`) 모든 VM의 메모리 합 — 꺼진·실패한 VM도 센다(화면의 "할당"). 합(`totals`)은
-             *     클러스터의 모든 VM이다. 이 칸을 모르는 옛 노드의 답에는 없다.
+             * @description 이 노드에 속한(`status.node`) 모든 VM의 메모리 합 — 꺼진·실패한 VM도 센다(화면의 "할당"), 템플릿은 뺀다.
+             *     합(`totals`)은 `vcpus_defined`와 같은 범위다. 이 칸을 모르는 옛 노드의 답에는 없다.
              */
             defined_mib?: number;
             /** @description 크기마다 hugepages(풀이 있거나 쓰는 크기만) */

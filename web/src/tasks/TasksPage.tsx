@@ -82,9 +82,15 @@ export function Stamp({ time, className }: { time: Date; className?: string }) {
     <time
       dateTime={time.toISOString()}
       title={formatTime(time, i18n.language)}
-      className={cn("whitespace-nowrap tabular-nums", className)}
+      className={cn("inline-grid justify-items-end whitespace-nowrap tabular-nums", className)}
     >
-      {formatStamp(time)}
+      {/* 열 폭은 해가 붙은 꼴(`2025-12-31 23:59:59`)에 맞춘다 — 새해 앞뒤로 줄마다 꼴이 달라도 시각 열이 나란하다 */}
+      <span
+        aria-hidden
+        data-label="0000-00-00 00:00:00"
+        className="invisible col-start-1 row-start-1 h-0 overflow-hidden after:content-[attr(data-label)]"
+      />
+      <span className="col-start-1 row-start-1">{formatStamp(time)}</span>
     </time>
   );
 }

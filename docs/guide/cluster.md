@@ -1296,7 +1296,8 @@ orbivisorctl -o json capacity    # 응답 그대로(NUMA 노드별·hugepages·�
   used_mib?,hugepages,overcommit?},"numa":[…],"storage":[{pool,ready,total_bytes,used_bytes,provisioned_bytes,volumes}]}],"shared_pools":[…],"totals":{…}}`다.
   수가 둘이다: `vcpus_allocated`·`allocated_mib`는 **자리 잡은**(QEMU가 떠 있는 — 시작·실행·정지 중·옮기는 중) VM의 합이고 오버커밋·배치·HA·
   예측이 쓴다. `vcpus_defined`·`defined_mib`는 **만든 것** — 전원 상태와 상관없이 그 노드에 속한(`status.node`) 모든 VM의 합이고 웹의 "할당"이다
-  (꺼진 VM도 지우기 전에는 할당된 것). `totals`의 만든 것은 클러스터의 모든 VM이다(노드가 아직 없는 VM·오프라인 노드의 VM 포함). 이 칸을 모르는
+  (꺼진 VM도 지우기 전에는 할당된 것; 템플릿은 켜지 않으므로 뺀다). `totals`의 만든 것은 온라인 노드의 VM + 아직 노드가 없는 VM이다(오프라인
+  노드의 VM은 뺀다 — 분모가 온라인 노드의 용량이라 노드마다의 수를 더하면 합이 된다). 이 칸을 모르는
   옛 노드의 답에는 없고, 그때 웹은 VM 목록으로 같은 값을 센다. 디스크 할당(`provisioned_bytes`)은 처음부터 모든 볼륨의 크기 합이다.
   위트니스는 빼고 오프라인 노드는 넣는다(`totals`는 온라인 노드의 합). 부하 요약이 없으면 `use_pct`·`used_mib`가 빈다. 메모리 `overcommit`은
   보통 메모리의 비다: hugepages 아닌 VM의 할당(`allocated_mib − allocated_hugepages_mib`) ÷ (노드 메모리 − hugepages로 떼어 둔 것) — 보통 VM은

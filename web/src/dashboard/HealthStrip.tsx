@@ -15,15 +15,15 @@ import { useCluster, useList } from "@/api/live";
 import type { components } from "@/api/schema";
 import type { Node, Vm } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
-import { isUpgrading, useHaReadiness } from "@/capacity/api";
-import { strandedCount, worstNode } from "@/capacity/ReadinessChip";
+import { useHaReadiness } from "@/capacity/api";
+import { haVerdict } from "@/capacity/haVerdict";
 import { InfoButton } from "@/components/InfoButton";
 import { StatusChip } from "@/components/StatusChip";
 import { Card } from "@/components/ui/card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { hardwareOf, isHardwareBad } from "@/hardware/model";
 import { errorMessage } from "@/i18n/errors";
-import { formatCapacity, uuidTime } from "@/lib/format";
+import { uuidTime } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
 import { compareVersions } from "@/lib/version";
 import { isRinging } from "@/tasks/center";
@@ -353,9 +353,11 @@ export function useClusterHealth(clusterRead: boolean): {
     }
   }
 
-  // 장애 대비: 리더가 미리 골라 본 N+1 판정. 섞인 판(409)이면 타일을 두지 않는다(용량 여유 위젯이 업그레이드를 말한다).
-  if (clusterRead && !isUpgrading(readiness.error)) {
-    const tile = {
+  // 노드 장애 대비: 리더가 미리 골라 본 판정(`haVerdict` — 용량 여유 카드의 칩과 같은 읽기). 섞인 판(409)이면 타일을 두지
+  // 않는다(용량 여유 위젯이 업그레이드를 말한다).
+  const verdict = haVerdict(t, readiness);
+  if (clusterRead && verdict.kind !== "upgrading") {
+    tiles.push({
       id: "ha",
       label: t("home.health.ha"),
       to: "/capacity-planning?tab=ha",
@@ -365,45 +367,13 @@ export function useClusterHealth(clusterRead: boolean): {
         line: t("home.health.haHelpLine"),
       },
       tag: "N+1",
-    } as const;
-    const ready = readiness.data?.readiness;
-    if (!readiness.data || readiness.isError) {
-      // 다시 읽기가 실패하면 옛 판정을 지금 것으로 보이지 않는다
-      tiles.push({ ...tile, ...waiting(readiness) });
-    } else if (!ready || readiness.data.stale) {
-      tiles.push({
-        ...tile,
-        tone: "neutral",
-        value: t("home.health.haUnknown"),
-        lines: [t(ready ? "home.health.haStale" : "home.health.haPending")],
-        unknown: true,
-      });
-    } else if (ready.nodes.length === 0) {
-      // HA를 받을 노드가 없다(펜싱 없음) — 판정할 것이 없다: 충족도 모름도 아닌 중립
-      tiles.push({
-        ...tile,
-        tone: "neutral",
-        value: t("home.health.haOff"),
-        lines: [t("home.health.haOffLine")],
-      });
-    } else {
-      const worst = worstNode(ready);
-      let line: string;
-      if (ready.level === "ok" || !worst) {
-        line = t("home.health.haSpare", { memory: formatCapacity(Math.max(0, ready.spare_mib)) });
-      } else if (ready.level === "insufficient") {
-        line = t("home.health.haStranded", { node: worst.name, count: strandedCount(worst) });
-      } else {
-        const over = (worst.overcommitted_nodes ?? []).length + (worst.oom_risk_nodes ?? []).length;
-        line = t(over > 0 ? "home.health.haMemory" : "home.health.haRules", { node: worst.name });
-      }
-      tiles.push({
-        ...tile,
-        tone: ready.level === "ok" ? "success" : ready.level === "degraded" ? "warning" : "danger",
-        value: t(`home.health.haLevel.${ready.level}`),
-        lines: [line],
-      });
-    }
+      tone: verdict.tone,
+      value: verdict.value,
+      lines: verdict.line ? [verdict.line] : [],
+      wait: verdict.kind === "loading" || verdict.kind === "error" ? verdict.kind : undefined,
+      // 판정 전·오래된 판정만 "모름"이다(HA 꺼짐·지킬 VM 없음은 모름이 아니다 — 전체 상태를 막지 않는다)
+      unknown: verdict.kind === "unknown" || undefined,
+    });
   }
 
   // 보호: 백업 일정(백업 작업)과 지난 24시간의 백업 성공·실패. VM이 있는데 켜진 일정이 없으면 주의. 성공한 백업은 만든 시각

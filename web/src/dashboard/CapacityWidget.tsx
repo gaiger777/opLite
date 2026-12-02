@@ -58,7 +58,8 @@ export function CapacityWidget() {
           label={t("capacity.vcpus")}
           rows={[
             {
-              name: t("meter.allocated"),
+              // 도는 VM의 몫이다 — 홈의 "할당"(있는 모든 VM)과 다른 수라 "실행 중"이라 부른다
+              name: t("home.running"),
               value: cap.vcpus,
               total: cap.cpus,
               text: t("capacity.vcpusOf", { used: cap.vcpus, total: cap.cpus }),
@@ -70,7 +71,8 @@ export function CapacityWidget() {
           label={t("capacity.memory")}
           rows={[
             {
-              name: t("meter.allocated"),
+              // 도는 VM의 몫이다 — 홈의 "할당"(있는 모든 VM)과 다른 수라 "실행 중"이라 부른다
+              name: t("home.running"),
               value: cap.usedMib,
               total: cap.memoryMib,
               text: `${formatCapacity(cap.usedMib)} / ${formatCapacity(cap.memoryMib)}`,

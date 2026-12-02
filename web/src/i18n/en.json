@@ -6493,7 +6493,9 @@
       "verifyFailed_one": "{{count}} failed verification",
       "verifyFailed_other": "{{count}} failed verification",
       "haHelpLine": "Checks whether the remaining nodes could take over and restart every HA-protected VM if one node suddenly failed.",
-      "haTagTitle": "Known as N+1: one node of spare capacity."
+      "haTagTitle": "Known as N+1: one node of spare capacity.",
+      "haNone": "No HA VMs to protect",
+      "haNoneLine": "No VM has HA turned on"
     },
     "res": {
       "open": "Open the {{name}} chart",
@@ -6505,7 +6507,8 @@
       "chartOf": "{{name}} ({{unit}})",
       "cpuChart": "Usage",
       "memChart": "Used",
-      "netChart": "In + out"
+      "netChart": "In + out",
+      "lagging": "{{node}} (metrics lagging)"
     },
     "leaderUnknown": "leader unknown",
     "rangeOf": "{{name}} chart range",
@@ -6521,7 +6524,7 @@
     "everyMins_one": "updates every minute",
     "everyMins_other": "updates every {{count}} min",
     "allocHelp": "Allocated",
-    "allocHelpLine": "Allocated is what every existing VM was given — a stopped VM still holds its allocation until it is deleted.",
+    "allocHelpLine": "Allocated is what every existing VM was given — a stopped VM still holds its allocation until it is deleted (templates excluded).",
     "running": "Running",
     "vcpuCount_one": "{{count}} vCPU",
     "vcpuCount_other": "{{count}} vCPU",
@@ -6540,7 +6543,11 @@
       "bytesRate": "bytes/s",
       "opsRate": "ops/s",
       "vcpu": "vCPU"
-    }
+    },
+    "stalled": "not updating",
+    "allocPartial": "Cannot be counted from the VMs you can see (shown once every node is upgraded).",
+    "allocExcluded_one": "Not counting {{count}} VM on offline nodes · {{vcpus}} vCPU · {{memory}}",
+    "allocExcluded_other": "Not counting {{count}} VMs on offline nodes · {{vcpus}} vCPU · {{memory}}"
   },
   "hardware": {
     "health": {

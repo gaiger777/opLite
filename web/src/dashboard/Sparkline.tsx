@@ -91,14 +91,26 @@ function timeBuckets(
   return { values: outV, times: outT };
 }
 
-/** 그릴 경로(가로 0~100, 세로 0~`h`, 위가 큰 값). 모르는 점은 선을 끊는다. */
+/**
+ * 점마다의 가로 자리(0~100): 시각이 있으면 **시각에 비례**한다 — 점이 빠진 구간(노드가 꺼져 있던 때)만큼 실제로 벌어져 카드
+ * 아래의 시각 눈금(`TimeAxis`)과 맞는다. 시각이 없으면 번호로 고르게.
+ */
+export function sparkXs(n: number, times?: readonly number[]): number[] {
+  const span = times && times.length === n && n > 1 ? times[n - 1]! - times[0]! : 0;
+  return Array.from({ length: n }, (_, i) =>
+    n <= 1 ? 100 : span > 0 ? ((times![i]! - times![0]!) / span) * 100 : (i / (n - 1)) * 100,
+  );
+}
+
+/** 그릴 경로(가로 0~100, 세로 0~`h`, 위가 큰 값). 모르는 점은 선을 끊는다. `xs`는 점마다의 가로 자리(없으면 고르게). */
 export function sparkPath(
   values: readonly (number | null)[],
   max: number,
   h: number,
+  xs?: readonly number[],
 ): { line: string; area: string } {
   const n = values.length;
-  const x = (i: number) => (n <= 1 ? 100 : (i / (n - 1)) * 100);
+  const x = (i: number) => xs?.[i] ?? (n <= 1 ? 100 : (i / (n - 1)) * 100);
   const y = (v: number) => h - (Math.min(Math.max(v, 0), max) / max) * h;
   let line = "";
   let area = "";
@@ -161,11 +173,12 @@ export function Sparkline({
   const peak = known.length > 0 ? Math.max(...known) : 0;
   const top = max !== undefined ? Math.max(max, peak) : peak > 0 ? peak * 1.1 : 1;
   const H = 32;
-  const { line, area } = sparkPath(values, top, H);
+  const xs = sparkXs(values.length, times);
+  const { line, area } = sparkPath(values, top, H, xs);
   let lastIdx = values.length - 1;
   while (lastIdx >= 0 && !Number.isFinite(values[lastIdx] ?? Number.NaN)) lastIdx -= 1;
   const n = values.length;
-  const pos = (i: number) => (n <= 1 ? 100 : (i / (n - 1)) * 100);
+  const pos = (i: number) => xs[i] ?? 100;
   const color = COLOR[resource];
   const tip = hover !== null && values[hover] != null && format && (
     <span
@@ -191,7 +204,12 @@ export function Sparkline({
         if (n === 0) return;
         const box = e.currentTarget.getBoundingClientRect();
         const r = box.width > 0 ? (e.clientX - box.left) / box.width : 1;
-        setHover(Math.max(0, Math.min(n - 1, Math.round(r * (n - 1)))));
+        // 가리킨 자리에 가장 가까운 점(가로 자리가 시각에 비례하므로 번호로 셈하지 않는다)
+        let best = 0;
+        for (let i = 1; i < n; i += 1) {
+          if (Math.abs(xs[i]! - r * 100) < Math.abs(xs[best]! - r * 100)) best = i;
+        }
+        setHover(best);
       }}
       onPointerLeave={() => setHover(null)}
     >

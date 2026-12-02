@@ -7,7 +7,15 @@ import { listKey } from "@/api/live";
 import i18n from "@/i18n";
 import { formatValue } from "@/charts/format";
 import { quorumOf } from "@/dashboard/HealthStrip";
-import { usedPct } from "@/dashboard/ResourcesWidget";
+import { RefreshNote } from "@/dashboard/ChartRange";
+import { RESOURCE_CARD_MIN, RESOURCE_ROW_HOLD } from "@/dashboard/resourceRow";
+import {
+  clusterDefined,
+  definedOf,
+  isLiveFresh,
+  LIVE_STALE_MS,
+  usedPct,
+} from "@/dashboard/ResourcesWidget";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { REPORT } from "@/test/capacity";
@@ -269,6 +277,9 @@ it("shows each resource as a number, a live bar, labelled facts and a chart with
   const fact = (card: HTMLElement, name: string) =>
     card.querySelector<HTMLElement>(`[data-fact="${name}"]`)!;
   expect(fact(cpu, "Allocated")).toHaveTextContent("Allocated40 / 32 vCPU×1.3");
+  // 할당의 배수는 중립이다(꺼진 VM까지 더해 용량을 넘는 것은 위험이 아니다 — 색·세모 없음). 주의·위험은 실행 중에만
+  expect(fact(cpu, "Allocated").querySelector('[data-ratio="neutral"]')).toHaveTextContent("×1.3");
+  expect(fact(cpu, "Allocated").querySelector("svg")).toBeNull();
   expect(fact(cpu, "Running")).toHaveTextContent("Running24 vCPU");
   // "할당"이 무엇인지 ⓘ가 말한다
   expect(within(cpu).getByRole("button", { name: "Help: Allocated" })).toBeInTheDocument();
@@ -334,9 +345,26 @@ it("shows each resource as a number, a live bar, labelled facts and a chart with
     await within(dialog).findByRole("button", { name: "Show Memory as a table" }),
   );
   const legend = await within(dialog).findByRole("table", { name: "Memory summary" });
+  // 1시간: 큰 차트는 카드와 **같은 자료**(노드 5초 지표를 모은 실시간 선)다 — 평균·최대가 카드의 것과 같다
   expect(within(legend).getByRole("row", { name: /^Used/ })).toHaveTextContent(
-    "Used6.7 GiB8 GiB4 GiB",
+    "Used6 GiB8 GiB4 GiB",
   );
+  expect(memory).toHaveTextContent("avg 6 GiB · max 8 GiB");
+  // 기간은 한 값이다: 큰 차트에서 1일로 바꾸면 카드도 1일이 되고(둘 다 같은 클러스터 모으기), 그대로 기억된다
+  await userEvent.click(
+    within(within(dialog).getByRole("radiogroup", { name: "Memory chart range" })).getByRole(
+      "radio",
+      { name: "1d" },
+    ),
+  );
+  await waitFor(() =>
+    expect(within(legend).getByRole("row", { name: /^Used/ })).toHaveTextContent(
+      "Used6.7 GiB8 GiB4 GiB",
+    ),
+  );
+  expect(memory).toHaveTextContent("avg 6.7 GiB · max 8 GiBupdates every minute");
+  expect(memory.querySelector('[data-chart-range] [data-state="on"]')).toHaveTextContent("1d");
+  expect(localStorage.getItem(`opl.${ADMIN.user}.home.range.memory`)).toBe("day");
   // 닫으면 연 카드 제목으로 포커스가 돌아간다
   await userEvent.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -379,6 +407,166 @@ it("counts stopped VMs as allocated, also when the server is too old to say so",
   expect(memory.querySelector('[data-fact="Allocated"]')).toHaveTextContent(
     `Allocated${formatValue(3 * each.memory_mib, "mib")} / 96 GiB`,
   );
+});
+
+// 리뷰 1: 합의 분모는 온라인 노드의 용량이다 — 오프라인 노드의 VM을 분자에 섞지 않는다(노드마다의 수를 더하면 합이 된다).
+// 뺀 몫은 조용한 한 줄로 적는다. 템플릿은 켜지 않는 VM이라 vCPU·메모리 할당에 세지 않는다
+it("keeps offline nodes' VMs and templates out of the allocation total, and says what was left out", async () => {
+  const on = (name: string, node: string | null, extra: object = {}) => {
+    const v = vm(name, "stopped");
+    return { ...v, spec: { ...v.spec, ...extra }, status: { ...v.status, node } };
+  };
+  const OFF = { ...NODE, id: "n9", name: "node-z", status: { ...NODE.status, online: false } };
+  const vms = [
+    vm("web", "running"), // n1, 2 vCPU
+    on("db", "n1"),
+    on("new", null), // 아직 노드가 없다 — 합에 든다
+    on("gone-1", "n9"),
+    on("gone-2", "n9"),
+    on("golden", "n1", { template: true }),
+  ];
+  expect(definedOf(vms)).toMatchObject({ vms: 5, vcpus: 10 });
+  expect(definedOf(vms, "n1")).toMatchObject({ vms: 2, vcpus: 4, memoryMib: 4096 });
+  const both = clusterDefined(vms, [NODE, OFF]);
+  expect(both.total).toMatchObject({ vms: 3, vcpus: 6 });
+  expect(both.offline).toMatchObject({ vms: 2, vcpus: 4, memoryMib: 4096 });
+  // 온라인 노드마다의 수(n1: 4) + 노드 없는 VM(2) = 합(6)
+  expect(definedOf(vms, "n1").vcpus + 2).toBe(both.total.vcpus);
+
+  mockLists({ node: [NODE, OFF], vm: vms });
+  server.use(
+    cluster(),
+    http.get(apiUrl("/capacity"), () => HttpResponse.json(CAPACITY)),
+    liveNodes(),
+  );
+  renderPage(<DashboardPage />);
+  const row = await screen.findByRole("region", { name: "Resources" });
+  const cpu = within(row).getByRole("group", { name: "CPU" });
+  await waitFor(() =>
+    expect(cpu.querySelector('[data-fact="Allocated"]')).toHaveTextContent("Allocated6 / 32 vCPU"),
+  );
+  expect(row.querySelector("[data-alloc-excluded]")).toHaveTextContent(
+    "Not counting 2 VMs on offline nodes · 4 vCPU · 4 GiB",
+  );
+});
+
+// 리뷰 1: 서버가 새 칸을 주지 않는데 이 사용자가 모든 VM을 볼 수 없으면(폴더로 걸러진 목록) 목록으로 센 "할당"은 모자란
+// 수다 — 보이지 않는다
+it("hides the list-counted allocation when the user cannot see every VM", async () => {
+  mockLists({ node: [NODE], vm: [vm("web", "running")] });
+  server.use(
+    cluster(),
+    http.get(apiUrl("/permissions/mine"), () =>
+      HttpResponse.json({
+        all: false,
+        root: ["cluster.read"],
+        root_contents: [],
+        folders: {},
+        contents: {},
+        objects: [],
+      }),
+    ),
+    http.get(apiUrl("/capacity"), () => HttpResponse.json(CAPACITY)),
+    liveNodes(),
+  );
+  renderPage(<DashboardPage />);
+  const row = await screen.findByRole("region", { name: "Resources" });
+  const cpu = within(row).getByRole("group", { name: "CPU" });
+  await waitFor(() => expect(cpu).toHaveTextContent("25 %used"));
+  const fact = cpu.querySelector('[data-fact="Allocated"]')!;
+  expect(fact).toHaveTextContent(/^Allocated—$/);
+  expect(fact.querySelector("[title]")).toHaveAttribute(
+    "title",
+    expect.stringMatching(/^Cannot be counted from the VMs you can see/),
+  );
+  // 켜져 있는 VM의 몫은 서버가 센 것이라 그대로 보인다
+  expect(cpu.querySelector('[data-fact="Running"]')).toHaveTextContent("Running24 vCPU");
+});
+
+// 리뷰 1: 카드 조각을 받는 동안의 빈 칸과 카드가 같은 높이 상수를 쓴다(도착할 때 아래가 밀리지 않게)
+it("holds the resource row at the cards' own height while the chunk loads", async () => {
+  expect(RESOURCE_CARD_MIN).toBe("min-h-[10.6rem] md:min-h-[23.5rem]");
+  // 줄 = 휴대폰·좁은 화면 2×2(카드 둘 + 틈), 넓은 화면 한 줄 — 카드 최소 높이에서 나온 값
+  expect(RESOURCE_ROW_HOLD).toBe(
+    "h-[calc(2*10.6rem+0.5rem)] md:h-[calc(2*23.5rem+0.75rem)] xl:h-[23.5rem]",
+  );
+  mockLists({ node: [NODE], vm: [] });
+  server.use(
+    cluster(),
+    http.get(apiUrl("/capacity"), () => HttpResponse.json(CAPACITY)),
+  );
+  renderPage(<DashboardPage />);
+  const row = await screen.findByRole("region", { name: "Resources" });
+  for (const card of within(row).getAllByRole("group")) {
+    expect(card.className).toContain(RESOURCE_CARD_MIN);
+  }
+});
+
+// 리뷰 1: 선이 실제로 나아가지 않으면 "5초마다 갱신"이라 말하지 않는다
+it("does not claim live updates when the line has stopped advancing", async () => {
+  expect(isLiveFresh(1000, 1000 + LIVE_STALE_MS - 1, false)).toBe(true);
+  expect(isLiveFresh(1000, 1000 + LIVE_STALE_MS, false)).toBe(false);
+  // 읽기가 실패하고 있으면(옛 점은 남아 있어도) 살아 있지 않다. 점이 아직 없어도 마찬가지
+  expect(isLiveFresh(1000, 1001, true)).toBe(false);
+  expect(isLiveFresh(undefined, 0, false)).toBe(false);
+  renderPage(<RefreshNote secs={5} stalled />);
+  expect(await screen.findByText("not updating")).toHaveAttribute("data-refresh", "stalled");
+});
+
+// 리뷰 1: 상태 띠의 타일과 용량 여유 카드의 칩은 같은 읽기(`haVerdict`)다 — HA 꺼짐·오래된 판정·판정 전·지킬 VM 없음에
+// 카드만 초록 "버팀"인 일이 없다
+describe("node failure cover reads the same on the tile and the capacity card", () => {
+  const node = { node: "n1", name: "node-a", level: "ok", moves: 0, spare_mib: 4096 };
+  const cases: [string, object, string, string][] = [
+    [
+      "HA off (no node can take HA VMs)",
+      { stale: false, readiness: { level: "ok", spare_mib: 0, nodes: [] } },
+      "off",
+      "HA off",
+    ],
+    ["a stale verdict", { ...READY_OK, stale: true }, "unknown", "Not known yet"],
+    ["no verdict yet", { stale: false }, "unknown", "Not known yet"],
+    [
+      "an ok verdict with no HA VM to protect",
+      {
+        stale: false,
+        readiness: { level: "ok", spare_mib: 4096, nodes: [{ ...node, ha_vms: 0 }] },
+      },
+      "none",
+      "No HA VMs to protect",
+    ],
+  ];
+  it.each(cases)("%s", async (_name, report, kind, text) => {
+    healthy(() => HttpResponse.json(report));
+    renderPage(<DashboardPage />);
+    const tile = await screen.findByRole("group", { name: "Node failure cover" });
+    await waitFor(() => expect(tile).toHaveTextContent(text));
+    expect(tile).toHaveAttribute("data-tone", "neutral");
+    const card = await screen.findByRole("region", { name: "Capacity runway" });
+    const chip = await waitFor(() => {
+      const el = card.querySelector("[data-ha-readiness]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(chip).toHaveAttribute("data-ha-readiness", kind);
+    expect(chip).toHaveTextContent(text);
+    expect(chip).not.toHaveTextContent("Survives");
+    expect(chip.querySelector('[data-tone="success"]')).toBeNull();
+  });
+
+  it("an ok verdict with HA VMs is green on both", async () => {
+    healthy(() => HttpResponse.json(READY_OK));
+    renderPage(<DashboardPage />);
+    const tile = await screen.findByRole("group", { name: "Node failure cover" });
+    await waitFor(() => expect(tile).toHaveAttribute("data-tone", "success"));
+    const card = await screen.findByRole("region", { name: "Capacity runway" });
+    await waitFor(() =>
+      expect(card.querySelector("[data-ha-readiness]")).toHaveAttribute("data-ha-readiness", "ok"),
+    );
+    expect(card.querySelector('[data-ha-readiness] [data-tone="success"]')).toHaveTextContent(
+      "Survives 1 node loss",
+    );
+  });
 });
 
 // 대시보드 2차(사용자: "성공 ↔ 진행 중으로 바뀌면 '방금'이 옆으로 밀린다 … 고정 형태, '방금' 대신 날짜"): 줄마다 같은 꼴 —

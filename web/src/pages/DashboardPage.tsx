@@ -32,6 +32,7 @@ import {
   writeLayout,
 } from "@/dashboard/layout";
 import { NodeStripWidget } from "@/dashboard/NodeStripWidget";
+import { RESOURCE_ROW_HOLD } from "@/dashboard/resourceRow";
 import { PoolUsageWidget } from "@/dashboard/PoolUsageWidget";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { uuidTime } from "@/lib/format";
@@ -339,11 +340,12 @@ function Dashboard() {
     >
       <Suspense
         fallback={
-          // 자원 줄은 받는 동안 제 높이의 빈 칸(아래 위젯이 밀리지 않게): 휴대폰 2×2 작은 카드, 좁은 화면 2×2, 넓은 화면 한 줄
+          // 자원 줄은 받는 동안 제 높이의 빈 칸(아래 위젯이 밀리지 않게) — 카드의 최소 높이와 같은 상수에서 나온다
           id === "resources" ? (
             <div
               aria-hidden
-              className="h-[15.5rem] animate-pulse rounded-xl bg-muted/60 md:h-[28.25rem] xl:h-[13.75rem]"
+              data-resources-hold
+              className={cn("animate-pulse rounded-xl bg-muted/60", RESOURCE_ROW_HOLD)}
             />
           ) : (
             loading
