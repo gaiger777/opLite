@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -111,4 +111,37 @@ it("has no axe violations when open", async () => {
   render(<Metric />);
   await userEvent.click(screen.getByRole("combobox", { name: "Metric" }));
   await expectNoAxeViolations(document.body, { disable: ["region"] });
+});
+
+// 2026-12-02 사용자: 고르는 칸을 열었다가 빈 곳을 눌러 닫았는데 파란 포커스 테가 남았다
+it("drops focus when dismissed by a click outside and keeps it when dismissed from the keyboard", async () => {
+  const user = userEvent.setup();
+  render(
+    <>
+      <Metric />
+      <p>elsewhere</p>
+    </>,
+  );
+  const select = screen.getByLabelText("Metric");
+  await user.click(select);
+  expect(await screen.findByRole("listbox")).toBeInTheDocument();
+  await user.click(screen.getByText("elsewhere"));
+  await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+  // 사용자는 다른 곳을 눌렀다 — 칸에 포커스(테)를 돌려 두지 않는다
+  expect(select).not.toHaveFocus();
+
+  // 키보드로 열고 Esc: 칸으로 돌아온다(키보드 사용자는 테가 보여야 한다)
+  select.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("listbox")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+  expect(select).toHaveFocus();
+  // 마우스로 고르면 칸으로 돌아온다
+  await user.click(select);
+  await user.click(
+    within(await screen.findByRole("listbox")).getByRole("option", { name: "Disk read" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+  expect(select).toHaveFocus();
 });

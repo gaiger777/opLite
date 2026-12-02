@@ -77,6 +77,7 @@ function NativeSelect({
   const selectRef = React.useRef<HTMLSelectElement | null>(null)
   const listRef = React.useRef<HTMLDivElement | null>(null)
   const pointerType = React.useRef("mouse")
+  const closedOutside = React.useRef(false)
   const typeahead = React.useRef({ text: "", at: 0 })
   const base = React.useId()
   const listId = `${base}-list`
@@ -265,7 +266,13 @@ function NativeSelect({
           }}
           onCloseAutoFocus={(e) => {
             e.preventDefault()
-            selectRef.current?.focus()
+            // 바깥을 마우스로 눌러 닫았으면 포커스를 돌리지 않는다(테가 남았다) — 키보드·고르기로 닫으면 칸으로 돌린다
+            if (!closedOutside.current) selectRef.current?.focus()
+            else selectRef.current?.blur()
+            closedOutside.current = false
+          }}
+          onPointerDownOutside={(e) => {
+            closedOutside.current = e.target !== selectRef.current
           }}
           onInteractOutside={(e) => {
             // 트리거를 다시 누르면 onMouseDown이 닫는다(여기서 닫으면 곧바로 다시 열린다)
