@@ -6,8 +6,8 @@ const ko = i18n.getFixedT("ko");
 const en = i18n.getFixedT("en");
 
 it("names kinds in plain words, from store and manifest forms", () => {
-  expect(kindName("notification-target", ko)).toBe("알림 대상");
-  expect(kindName("NotificationTarget", ko)).toBe("알림 대상");
+  expect(kindName("notification-target", ko)).toBe("알림 받을 곳");
+  expect(kindName("NotificationTarget", ko)).toBe("알림 받을 곳");
   expect(kindName("Vm", en)).toBe("VM");
   expect(kindName("brand-new", en)).toBe("brand-new");
 });

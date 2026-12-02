@@ -24,7 +24,7 @@ test("an admin groups a team's resources in a workspace and grants access once",
   await page.getByLabel("Username").fill(user);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
 
   await openItem(page, "Folders");
   await expect(page.getByRole("heading", { name: "Folders", level: 1 })).toBeVisible();
@@ -92,7 +92,7 @@ test("an admin groups a team's resources in a workspace and grants access once",
   await page.getByLabel("Username").fill("alice");
   await page.getByLabel("Password").fill(alicePassword);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
   await openItem(page, "Virtual machines");
   await page.getByRole("link", { name: "r1", exact: true }).click();
   await expect(page.getByRole("heading", { name: "r1" })).toBeVisible();

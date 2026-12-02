@@ -361,7 +361,7 @@ export function VmListPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="vms-title"
-        title={t("nav.vms")}
+        nav="/vms"
         help="vms"
         intro={t("help.vms.intro")}
         description={live ? t("vms.liveNote") : undefined}

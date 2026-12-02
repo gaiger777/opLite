@@ -17,11 +17,11 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-/** 요약의 노드 칸이 다 읽혔다(정상 수 / 전체) */
+/** 상태 띠의 노드 타일이 다 읽혔다(정상 수 / 전체) */
 const nodesLoaded = (healthy: number, total: number) =>
   vi.waitFor(() =>
     expect(screen.getByRole("group", { name: "Nodes" })).toHaveTextContent(
-      `Nodes${healthy}/ ${total} healthy`,
+      `${healthy} / ${total} healthy`,
     ),
   );
 
@@ -42,7 +42,7 @@ const cluster = (leader: string | null, members: { id: string; name?: string | n
     }),
   );
 
-it("summarizes nodes, VMs, failures, alerts and the leader (plan 80-5 summary)", async () => {
+it("answers whether the cluster is healthy: status pill, quorum, nodes, VMs, alerts", async () => {
   const down = { ...NODE, id: "n2", name: "node-b", status: { ...NODE.status, online: false } };
   const broken = vm("db", "failed");
   // 옮기는 중인 VM도 실행 중으로 센다.
@@ -50,7 +50,11 @@ it("summarizes nodes, VMs, failures, alerts and the leader (plan 80-5 summary)",
   const migrating = { ...app, status: { ...app.status, phase: "migrating" as const } };
   mockLists({ node: [NODE, down], vm: [vm("web", "running"), migrating, broken] });
   server.use(
-    cluster("n1"),
+    cluster("n1", [
+      { id: "n1", name: "node-a" },
+      { id: "n2", name: "node-b", online: false } as never,
+      { id: "n3" },
+    ]),
     http.get(apiUrl("/alerts"), () =>
       HttpResponse.json({
         alerts: [
@@ -81,23 +85,47 @@ it("summarizes nodes, VMs, failures, alerts and the leader (plan 80-5 summary)",
   const { container } = renderPage(<DashboardPage />);
   const health = await screen.findByRole("region", { name: "Cluster health" });
   await nodesLoaded(1, 2);
-  expect(within(health).getByRole("group", { name: "Nodes" })).toHaveTextContent("1 offline");
+  const nodes = within(health).getByRole("group", { name: "Nodes" });
+  expect(nodes).toHaveAttribute("data-tone", "danger");
+  expect(nodes).toHaveTextContent("1 offline");
+  // 타일 전체가 그 화면으로 가는 링크다(이름 + 값 + 줄)
+  expect(
+    within(nodes).getByRole("link", { name: "Nodes: 1 / 2 healthy · 1 offline" }),
+  ).toHaveAttribute("href", "/nodes");
   const vms = within(health).getByRole("group", { name: "Virtual machines" });
-  expect(vms).toHaveTextContent("Virtual machines2/ 3 running0 stopped · 1 failed");
+  expect(vms).toHaveTextContent("2 / 3 running0 stopped · 1 failed");
   expect(within(vms).getByRole("link", { name: "1 failed" })).toHaveAttribute(
     "href",
     "/vms?phase=failed",
   );
-  expect(await screen.findByText(/leader node-a/)).toHaveTextContent(
-    "lab cluster · leader node-a · 2 nodes · 3 virtual machines",
+  // 머리: 클러스터 이름이 제목, 그 아래 리더·노드·VM 수
+  expect(await screen.findByRole("heading", { level: 1, name: "lab cluster" })).toBeVisible();
+  expect(await screen.findByText(/^leader node-a/)).toHaveTextContent(
+    "leader node-a · 2 nodes · 3 virtual machines",
   );
+  // 제어부: 투표 멤버 3 가운데 2 온라인 — 쿼럼은 지키지만 더 잃으면 멈춘다
+  const quorum = within(health).getByRole("group", { name: "Control plane (quorum)" });
+  expect(quorum).toHaveAttribute("data-tone", "warning");
+  expect(quorum).toHaveTextContent(
+    "Quorum held2/3 voters online · leader node-aone more stopped voter stops it",
+  );
+  expect(within(quorum).getByRole("link")).toHaveAttribute("href", "/cluster");
   // info 경보는 울리는 수에 넣지 않는다.
   const alerts = within(health).getByRole("group", { name: "Alerts firing" });
-  await vi.waitFor(() => expect(alerts).toHaveTextContent(/^Alerts firing1/));
-  expect(within(alerts).getByRole("link", { name: "1 critical · 0 warning" })).toHaveAttribute(
-    "href",
-    "/alerts",
+  await vi.waitFor(() => expect(alerts).toHaveTextContent("1 critical · 0 warning"));
+  expect(
+    within(alerts).getByRole("link", { name: "Alerts firing: 1 · 1 critical · 0 warning" }),
+  ).toHaveAttribute("href", "/alerts");
+  // 전체 상태는 가장 나쁜 타일(위험) — 누르면 까닭 목록
+  await userEvent.click(
+    await screen.findByRole("button", { name: /^Cluster state Critical — show \d reasons$/ }),
   );
+  const reasons = await screen.findByRole("list", { name: "Needs attention" });
+  expect(within(reasons).getByRole("link", { name: /^Nodes — 1 \/ 2 healthy/ })).toHaveAttribute(
+    "href",
+    "/nodes",
+  );
+  await userEvent.keyboard("{Escape}");
   // 지난 홈의 노드별 표와 실패 목록은 없다(노드 부하·작업 위젯이 맡는다).
   expect(screen.queryByRole("table", { name: "Nodes" })).not.toBeInTheDocument();
   await expectNoAxeViolations(container);
@@ -193,9 +221,12 @@ it("shows loading instead of zeros, then errors", async () => {
 
 it("says when there is no leader", async () => {
   mockLists({});
-  server.use(cluster(null));
+  server.use(cluster(null, [{ id: "n1" }]));
   renderPage(<DashboardPage />);
-  expect(await screen.findByText(/^lab cluster · No leader/)).toBeInTheDocument();
+  expect(await screen.findByText(/^No leader · /)).toBeInTheDocument();
+  const quorum = screen.getByRole("group", { name: "Control plane (quorum)" });
+  expect(quorum).toHaveAttribute("data-tone", "danger");
+  expect(quorum).toHaveTextContent("No leader1/1 voters online");
 });
 
 it("names the leader from cluster members, then from its id", async () => {
@@ -203,12 +234,12 @@ it("names the leader from cluster members, then from its id", async () => {
   mockLists({ node: [NODE] });
   server.use(cluster(id, [{ id, name: "joining" }]));
   const { unmount } = renderPage(<DashboardPage />);
-  expect(await screen.findByText(/leader joining/)).toBeInTheDocument();
+  expect(await screen.findByText(/^leader joining/)).toBeInTheDocument();
   unmount();
 
   server.use(cluster(id, [{ id, name: null }]));
   renderPage(<DashboardPage />);
-  expect(await screen.findByText(/leader 0000abcd/)).toBeInTheDocument();
+  expect(await screen.findByText(/^leader 0000abcd/)).toBeInTheDocument();
 });
 
 it("shows the recent tasks in their own card", async () => {
@@ -256,12 +287,14 @@ it("warns while nodes run different versions", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Nodes run different Orbivisor versions (0.9.0, 0.10.0~rc1, 0.10.0). Finish the upgrade on every node.",
   );
+  expect(screen.getByText(/^leader a · /)).toHaveTextContent("leader a · mixed versions · 5 nodes");
   unmount();
 
   mockLists({ node: [at("a", "0.10.0"), at("b", "0.10.0"), at("d")], vm: [] });
   renderPage(<DashboardPage />);
   await nodesLoaded(3, 3);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByText(/^leader a · /)).toHaveTextContent("leader a · version 0.10.0 · 3 nodes");
 });
 
 it("shows the subscription notice above the dashboard", async () => {
@@ -316,7 +349,7 @@ it("lists favorites with their state and a power button", async () => {
   await vi.waitFor(() => expect(started).toBe(true));
 });
 
-it("says when there are no favorites and hides power buttons from viewers", async () => {
+it("leaves out the empty favorites card and hides power buttons from viewers", async () => {
   const web = vm("web", "running");
   setPin(ADMIN.user, { kind: "vm", id: web.id, name: "web" }, true);
   mockLists({ node: [NODE], vm: [web] });
@@ -327,8 +360,13 @@ it("says when there are no favorites and hides power buttons from viewers", asyn
   expect(within(card).queryByRole("button")).not.toBeInTheDocument();
   unmount();
 
+  // 즐겨찾기가 없으면 빈 카드를 그리지 않는다 — "화면 구성" 중에만 자리와 안내가 보인다
   localStorage.clear();
-  renderPage(<DashboardPage />);
+  const plain = renderPage(<DashboardPage />);
+  await nodesLoaded(1, 1);
+  expect(screen.queryByRole("region", { name: "Favorites" })).not.toBeInTheDocument();
+  plain.unmount();
+  renderPage(<DashboardPage />, { url: "/?edit=1" });
   expect(
     await screen.findByText(/^No favorites yet\. Mark VMs, nodes and storage pools/),
   ).toBeInTheDocument();
@@ -381,7 +419,7 @@ it("walks a new cluster through its first steps", async () => {
   // VM이 생기면 사라진다. viewer에게는 보이지 않는다.
   mockLists({ node: [NODE], "storage-pool": [pool("local")], vm: [vm("web", "stopped")] });
   const fourth = renderPage(<DashboardPage />);
-  expect(await screen.findByRole("region", { name: "Favorites" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Recent tasks" })).toBeInTheDocument();
   await nodesLoaded(1, 1);
   expect(screen.queryByRole("region", { name: "First steps" })).not.toBeInTheDocument();
   fourth.unmount();
@@ -422,10 +460,17 @@ it("stacks the widgets in layout order on a phone while upgrading", async () => 
       const id = r.getAttribute("aria-labelledby");
       return r.getAttribute("aria-label") ?? (id ? document.getElementById(id)?.textContent : "");
     });
-    // 요약 → 노드별 현황(섞인 판: 지난 용량·노드 부하) → … → 경보
-    expect(names.slice(0, 3)).toEqual(["Cluster health", "Capacity", "Node load"]);
+    // 상태 띠 → 자원 줄 → 노드별 현황(섞인 판: 지난 용량·노드 부하) → … → 경보
+    expect(names.slice(0, 4)).toEqual(["Cluster health", "Resources", "Capacity", "Node load"]);
     expect(names).toContain("Active alerts");
-    // 휴대폰에서는 차트를 그리지 않는다.
+    // 섞인 판: 자원 줄의 사용률은 모르고("—") 할당은 노드·VM 목록으로 셈한다
+    const cpu = await screen.findByRole("group", { name: "CPU" });
+    expect(cpu).toHaveTextContent("—");
+    expect(await within(cpu).findByRole("meter", { name: "CPU Allocated" })).toHaveAttribute(
+      "aria-valuetext",
+      "Allocated 25 %, 2 / 8 vCPU",
+    );
+    // 휴대폰에서는 큰 차트를 그리지 않는다.
     expect(screen.queryByRole("region", { name: "Cluster load" })).not.toBeInTheDocument();
   } finally {
     media.mockRestore();

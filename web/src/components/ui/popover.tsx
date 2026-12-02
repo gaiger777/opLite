@@ -2,6 +2,8 @@
 
 import * as React from "react"
 import { cn } from "cn"
+
+import { useDismissFocus } from "@/components/ui/dismiss"
 import { Popover as PopoverPrimitive } from "radix-ui"
 
 function Popover({
@@ -20,8 +22,12 @@ function PopoverContent({
   className,
   align = "center",
   sideOffset = 4,
+  onPointerDownOutside,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+  // 바깥을 눌러 닫으면 트리거에 포커스(테)를 돌려 두지 않는다
+  const dismiss = useDismissFocus({ onPointerDownOutside, onCloseAutoFocus })
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
@@ -33,6 +39,7 @@ function PopoverContent({
           className
         )}
         {...props}
+        {...dismiss}
       />
     </PopoverPrimitive.Portal>
   )

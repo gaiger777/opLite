@@ -35,7 +35,7 @@ export function PermissionsSheet({
   const { t } = useTranslation();
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-xl" aria-describedby={undefined}>
+      <SheetContent size="lg" className="overflow-y-auto" aria-describedby={undefined}>
         <SheetTitle className="px-4 pt-4 text-lg">
           {t("permissions.title", { name: label })}
         </SheetTitle>

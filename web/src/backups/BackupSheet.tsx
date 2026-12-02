@@ -72,7 +72,7 @@ export function BackupSheet({
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+      <SheetContent size="lg" className="overflow-y-auto">
         <SheetTitle className="px-4 pt-4 text-lg">
           {t("backups.sheet.title", { name: backup.name })}
         </SheetTitle>

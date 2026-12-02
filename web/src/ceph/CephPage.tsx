@@ -25,7 +25,7 @@ export function CephPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav.ceph")} help="ceph" intro={t("help.ceph.intro")} />
+      <PageHeader nav="/ceph" help="ceph" intro={t("help.ceph.intro")} />
       {ceph.data === undefined ? (
         <ListPending error={ceph.error} />
       ) : inWizard || (ceph.data === null && opened && admin) ? (

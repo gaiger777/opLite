@@ -1,9 +1,11 @@
+import { cn } from "cn";
 import { Info, X } from "lucide-react";
 import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { InfoButton } from "@/components/InfoButton";
+import { navOf, pageTitleKey } from "@/layout/nav";
 import { TabsSlotContext } from "@/layout/PageTabs";
 import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
 
@@ -25,20 +27,9 @@ function useIntroClosed(help: string | undefined) {
   return [closed, close] as const;
 }
 
-/**
- * 화면 머리: 제목(h1, 22px — 계획 80)과 오른쪽 동작 한 줄, 밑에 짧은 설명, 그 아래 화면 안 탭(셸이 이 자리에 그린다 —
- * 리뷰 1 중요 1). 이동 경로는 셸이 그리므로 화면은 이것만 둔다(설계 §6·§8.2 5). `help`(화면 이름)를 주면 제목 옆 ⓘ가 "이 화면은?" 도움말(`helpInfo.<help>.page`)을
- * 열고, `intro`는 처음에 펼친 소개 한 단락이다 — 접으면 기억한다(계획 77-4).
- */
-export function PageHeader({
-  title,
-  description,
-  actions,
-  id,
-  help,
-  intro,
-}: {
-  title: React.ReactNode;
+interface Common {
+  /** 제목 옆 상태 칩(제목 글에는 넣지 않는다 — 홈의 클러스터 상태) */
+  badge?: React.ReactNode;
   description?: React.ReactNode;
   actions?: React.ReactNode;
   id?: string;
@@ -46,8 +37,57 @@ export function PageHeader({
   help?: string;
   /** "이 화면은?" 소개 한 단락: 무엇을 하는 화면이고 언제 쓰나 */
   intro?: string;
-}) {
+}
+
+/** 제목은 둘 가운데 하나로만 준다: 제 이름(`title`)이거나 메뉴 표의 화면(`nav`). */
+type Props = Common &
+  (
+    | {
+        /** 제목(상세·만들기·오류 화면의 제 이름) */
+        title: React.ReactNode;
+        nav?: never;
+      }
+    | {
+        /**
+         * 이 화면의 목록 주소(`/networks`) — 사이드바·탭이 여는 화면은 이것을 준다. 제목을 메뉴 표(`nav.ts`)의 그 화면
+         * 이름에서 읽어 화면 안 탭 = 제목 = 이동 경로 끝이 한 키에서 나온다(계획 85 이름 규칙,
+         * `layout/naming.test.tsx`가 모든 화면을 지킨다). 메뉴 표에 없는 주소면 개발·시험에서 던진다.
+         */
+        nav: string;
+        title?: never;
+      }
+  );
+
+/** `nav` 주소의 화면 이름(번역 키). 메뉴 표에 그 화면이 없으면 개발·시험에서는 던진다(오타로 빈 제목이 나가지 않게). */
+export function navTitleKey(nav: string): string | undefined {
+  const hit = navOf(nav);
+  if (hit?.page?.to === nav) {
+    return pageTitleKey(hit);
+  }
+  if (import.meta.env.DEV || import.meta.env.MODE === "test") {
+    throw new Error(`PageHeader nav="${nav}" is not a page in layout/nav.ts`);
+  }
+  return hit ? pageTitleKey(hit) : undefined;
+}
+
+/**
+ * 화면 머리: 제목(h1, 22px — 계획 80)과 오른쪽 동작 한 줄, 밑에 짧은 설명, 그 아래 화면 안 탭(셸이 이 자리에 그린다 —
+ * 리뷰 1 중요 1). 이동 경로는 셸이 그리므로 화면은 이것만 둔다(설계 §6·§8.2 5). `help`(화면 이름)를 주면 제목 옆 ⓘ가 "이 화면은?" 도움말(`helpInfo.<help>.page`)을
+ * 열고, `intro`는 처음에 펼친 소개 한 단락이다 — 접으면 기억한다(계획 77-4).
+ */
+export function PageHeader({
+  title: given,
+  nav,
+  badge,
+  description,
+  actions,
+  id,
+  help,
+  intro,
+}: Props) {
   const { t } = useTranslation();
+  const key = nav === undefined ? undefined : navTitleKey(nav);
+  const title = given ?? (key ? t(key) : "");
   const [closed, close] = useIntroClosed(help);
   const tabsSlot = useContext(TabsSlotContext);
   // 부제가 있으면 소개 띠는 두지 않는다(같은 말을 두 번 — 리뷰 1 중요 1). 소개는 제목 옆 ⓘ에 남는다.
@@ -55,10 +95,17 @@ export function PageHeader({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div
+          className={cn(
+            "flex min-w-0 items-center gap-1.5",
+            // 상태 칩이 있으면 좁은 폭에서 다음 줄로 넘긴다(다른 화면의 머리는 그대로)
+            badge != null && badge !== false && "flex-wrap gap-x-2 gap-y-1",
+          )}
+        >
           <h1 id={id} className="text-[22px] leading-tight font-[650] tracking-[-0.015em]">
             {title}
           </h1>
+          {badge}
           {help && (
             <InfoButton
               topic={`${help}.page`}

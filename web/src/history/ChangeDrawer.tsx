@@ -110,7 +110,7 @@ export function ChangeDetail({ entry }: { entry: HistoryEntry }) {
           {hasSecret(record.spec) && (
             <p className="mt-2 text-xs text-muted-foreground">{t("history.secretHint")}</p>
           )}
-          <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted p-2 font-mono text-xs">
+          <pre className="mt-2 max-h-[max(12rem,50svh)] overflow-auto rounded-md bg-muted p-2 font-mono text-xs">
             {JSON.stringify(record.spec, null, 2)}
           </pre>
         </details>
@@ -126,7 +126,7 @@ export function ChangeDrawer({ entry, onClose }: { entry: HistoryEntry; onClose(
   const name = useEntryName(entry);
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+      <SheetContent size="xl" className="overflow-y-auto">
         <SheetTitle className="px-4 pt-4 text-lg break-all">
           {t("history.drawerTitle", { kind: kindName(entry.kind, t), name })}
         </SheetTitle>
@@ -160,7 +160,7 @@ export function ResourceHistoryDrawer({
   const [opened, setOpened] = useState<HistoryEntry | null>(null);
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+      <SheetContent size="xl" className="overflow-y-auto">
         <SheetTitle className="px-4 pt-4 text-lg break-all">
           {t("history.resourceTitle", { name })}
         </SheetTitle>

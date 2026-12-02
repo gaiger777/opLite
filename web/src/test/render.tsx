@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { createMemoryRouter, RouterProvider } from "react-router";
 
@@ -92,4 +92,16 @@ export function renderPage(
     </ThemeProvider>,
   );
   return { ...result, router, queryClient };
+}
+
+/**
+ * 그 이름의 단추가 누를 수 있게 될 때까지 기다려 돌려준다. 화면의 주 단추는 목록을 읽는 동안 막힌 채 자리를 지키고(계획 85),
+ * 목록이 비면 빈 상태 판의 단추로 바뀐다 — 읽는 중의 막힌 단추를 누르지 않게 한다.
+ */
+export async function findEnabledButton(name: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const button = screen.getByRole("button", { name });
+    expect(button).toBeEnabled();
+    return button;
+  });
 }

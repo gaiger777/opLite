@@ -34,7 +34,7 @@ it("shows owners to admins", async () => {
     ),
   );
   renderPage(<TokensPage />);
-  const table = await screen.findByRole("table", { name: "API tokens" });
+  const table = await screen.findByRole("table", { name: "My API tokens" });
   expect((await within(table).findByText("cli")).closest("tr")).toHaveTextContent("admin");
   expect(await within(table).findByText("kim")).toBeInTheDocument();
   expect(
@@ -54,7 +54,7 @@ it("does not read users for other roles", async () => {
     }),
   );
   renderPage(<TokensPage />, { as: { ...ADMIN, role: "viewer" } });
-  const table = await screen.findByRole("table", { name: "API tokens" });
+  const table = await screen.findByRole("table", { name: "My API tokens" });
   expect(await within(table).findByText("cli")).toBeInTheDocument();
   expect(within(table).queryByRole("columnheader", { name: "Owner" })).not.toBeInTheDocument();
   expect(reads).toBe(0);
@@ -73,7 +73,7 @@ it("shows a new token's secret once, with a copy button", async () => {
     }),
   );
   renderPage(<TokensPage />, { as: { ...ADMIN, role: "viewer" } });
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create an API token" }));
   const form = await screen.findByRole("dialog", { name: "Create an API token" });
   await user.type(within(form).getByLabelText("Name"), "backup");
   await user.click(within(form).getByRole("button", { name: "Create" }));
@@ -95,18 +95,24 @@ it("shows a new token's secret once, with a copy button", async () => {
   expect(screen.queryByDisplayValue("opl_abc_secret")).not.toBeInTheDocument();
   expect(await screen.findByRole("cell", { name: "backup" })).toBeInTheDocument();
   // 비밀값 대화상자를 닫으면 연 버튼으로 돌아간다.
-  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Create" })).toHaveFocus());
+  // 목록이 비어 빈 상태 판에도 같은 단추가 있다 — 누른 것은 머리의 단추(첫째)다
+  await vi.waitFor(() =>
+    expect(screen.getAllByRole("button", { name: "Create an API token" })[0]).toHaveFocus(),
+  );
 });
 
 it("returns focus to the create button after cancelling", async () => {
   const user = userEvent.setup();
   tokens([]);
   renderPage(<TokensPage />);
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create an API token" }));
   const form = await screen.findByRole("dialog", { name: "Create an API token" });
   await user.click(within(form).getByRole("button", { name: "Cancel" }));
   await vi.waitFor(() => expect(form).not.toBeInTheDocument());
-  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Create" })).toHaveFocus());
+  // 목록이 비어 빈 상태 판에도 같은 단추가 있다 — 누른 것은 머리의 단추(첫째)다
+  await vi.waitFor(() =>
+    expect(screen.getAllByRole("button", { name: "Create an API token" })[0]).toHaveFocus(),
+  );
 });
 
 it("deletes a token after confirming", async () => {

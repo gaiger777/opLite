@@ -259,7 +259,7 @@ it("makes a job that backs up to a store and copies to another store", async () 
     }),
   );
   renderPage(<BackupJobsPage />);
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create backup schedule" }));
   const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
   await user.type(within(dialog).getByLabelText("Name"), "tiered");
   await user.type(within(dialog).getByLabelText("Time (UTC)"), "03:00");
@@ -330,7 +330,7 @@ it("defaults a new job to the first store when the stores arrive after the dialo
     }),
   );
   renderPage(<BackupJobsPage />);
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create backup schedule" }));
   const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
   release();
   expect(await within(dialog).findByLabelText("Target")).toHaveValue("store:st");

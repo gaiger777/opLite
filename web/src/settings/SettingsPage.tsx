@@ -80,7 +80,7 @@ export function SettingsPage() {
   const guide = useGuide();
   const steps = useSetupSteps();
   const loaded = settings.data !== undefined;
-  // 목차의 다른 화면에서 온 `/settings#card-…`: 카드를 그린 뒤 그리로 간다.
+  // `/settings#card-…`(설정 찾기·처음 설정 도우미·옛 링크): 카드를 그린 뒤 그리로 간다. 목차에는 화면만 있다(구획은 없다).
   useEffect(() => {
     if (loaded && hash.startsWith("#card-")) {
       document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "start" });
@@ -96,7 +96,7 @@ export function SettingsPage() {
     <SettingsDraftProvider>
       <div className="flex max-w-[760px] flex-col gap-3.5">
         <PageHeader
-          title={t("nav.settings")}
+          nav="/settings"
           help="settings"
           description={t("settingsUi.description")}
           actions={

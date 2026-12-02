@@ -146,7 +146,7 @@ export function CertificatesPage() {
   if (!readable) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title={t("nav.certificates")} />
+        <PageHeader nav="/settings/certificates" />
         <p className="text-sm text-muted-foreground">{t("nav.noAccess")}</p>
       </div>
     );
@@ -158,7 +158,7 @@ export function CertificatesPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         id="certs-title"
-        title={t("nav.certificates")}
+        nav="/settings/certificates"
         help="certs"
         intro={t("certs.intro")}
       />

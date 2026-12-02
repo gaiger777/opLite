@@ -181,7 +181,7 @@ it("creates a custom role from the privilege checklist", async () => {
   // 내장 역할은 고칠 수 없다.
   await user.click(screen.getByRole("button", { name: /^Operator/ }));
   expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Create" }));
+  await user.click(screen.getByRole("button", { name: "Create a role" }));
   const dialog = screen.getByRole("dialog", { name: "Create a role" });
   await user.type(within(dialog).getByLabelText("Name"), "operator");
   await user.click(within(dialog).getByRole("button", { name: "Create" }));

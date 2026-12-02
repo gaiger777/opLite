@@ -162,7 +162,7 @@ it("creates a pool on the chosen nodes", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "Fast");
   await userEvent.type(within(dialog).getByLabelText("Directory"), "srv/fast");
@@ -196,7 +196,7 @@ it("creates a directory pool on shared storage", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "shared");
   await userEvent.type(within(dialog).getByLabelText("Directory"), "/mnt/vm");
@@ -231,7 +231,7 @@ it("creates an NFS pool", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "nas");
   await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "nfs");
@@ -286,7 +286,7 @@ it("creates an LVM-thin pool", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "fast");
   await userEvent.click(within(dialog).getByRole("checkbox", { name: "Shared storage" }));
@@ -337,7 +337,7 @@ it("creates a ZFS pool", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "tank");
   await userEvent.click(within(dialog).getByRole("checkbox", { name: "Shared storage" }));
@@ -382,7 +382,7 @@ it("creates a Ceph RBD pool", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "ceph");
   await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "rbd");
@@ -461,7 +461,7 @@ it("creates a Ceph RBD pool with a namespace, user and ceph.conf", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "ceph");
   await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "rbd");
@@ -500,7 +500,7 @@ it("creates a shared LVM pool", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "san");
   await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "lvm-shared");
@@ -586,7 +586,7 @@ it("creates a shared LVM pool without iSCSI, ignoring a portal typed before unch
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "san");
   await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "lvm-shared");
@@ -630,7 +630,7 @@ it("sends NFS mount options", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "nas");
   await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "nfs");
@@ -660,7 +660,7 @@ it("does not create a pool when the chosen nodes are gone", async () => {
     }),
   );
   const { queryClient } = renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "fast");
   await userEvent.type(within(dialog).getByLabelText("Directory"), "/srv/fast");
@@ -691,7 +691,7 @@ it("says when the nodes cannot be read", async () => {
     ),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
   const nodes = within(dialog).getByRole("group", { name: "Nodes" });
@@ -738,7 +738,7 @@ it("hides changes from operators", async () => {
   mockLists({ "storage-pool": [pool("local")] });
   renderPage(<PoolsPage />, { as: { ...ADMIN, role: "operator" } });
   expect(await screen.findByText("local")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create a storage pool" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Delete local" })).not.toBeInTheDocument();
   expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   expect(screen.getByText("local").closest("tr")).toHaveTextContent("Node-local");
@@ -883,7 +883,7 @@ it("creates a pool that stores backups", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "bk");
   await userEvent.type(within(dialog).getByLabelText("Directory"), "/srv/bk");
@@ -936,7 +936,7 @@ it("hides pool creation from a folder storage delegator", async () => {
   mockLists({ folder: [folder("store", "storage")], "storage-pool": [mine] });
   renderPage(<PoolsPage />, { path: "/storage-pools", as: { ...ADMIN, role: "none" } });
   expect(await screen.findByRole("button", { name: "Delete p1" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create a storage pool" })).not.toBeInTheDocument();
 });
 
 it("leaves the shared switch to cluster admins", async () => {

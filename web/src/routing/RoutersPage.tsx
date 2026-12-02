@@ -104,7 +104,7 @@ export function RoutersPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="routers-title"
-        title={t("nav.routers")}
+        nav="/routers"
         help="routers"
         intro={t("help.routers.intro")}
         actions={
@@ -112,7 +112,7 @@ export function RoutersPage() {
           items.length > 0 && (
             <Button disabled={blocked} onClick={() => setCreating(true)}>
               <Plus />
-              {t("common.create")}
+              {t("router.create")}
             </Button>
           )
         }
@@ -582,7 +582,7 @@ function RouterSheet({
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-3xl" aria-describedby={undefined}>
+      <SheetContent size="xl" className="overflow-y-auto" aria-describedby={undefined}>
         <SheetTitle className="px-4 pt-4 text-lg">
           {t("router.sheetTitle", { name: router.name })}
         </SheetTitle>

@@ -7,14 +7,17 @@ import { Link, useSearchParams } from "react-router";
 
 import { listKey, useList } from "@/api/live";
 import type { Task } from "@/api/types";
+import { useCalmRows } from "@/components/data-table/calm";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { PendingRows } from "@/components/data-table/PendingRows";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pager, usePage } from "@/components/Pager";
 import { Label } from "@/components/ui/label";
-import { formatTime, uuidTime } from "@/lib/format";
+import { formatRelative, formatTime, uuidTime } from "@/lib/format";
+import { useNow } from "@/lib/useNow";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
 import { TaskErrorText } from "@/tasks/TaskErrorText";
@@ -122,6 +125,19 @@ export function useTaskTarget() {
   return useMemo(() => (task: Task) => taskTarget(task, lookup), [lookup]);
 }
 
+/** "3분 전", 1분이 안 됐으면 "방금"(올리면 시각). 화면을 열어 둔 동안 낡지 않게 30초마다 다시 그린다. */
+function Ago({ time }: { time: Date }) {
+  const { t, i18n } = useTranslation();
+  const now = useNow(30_000);
+  return (
+    <time dateTime={time.toISOString()} title={formatTime(time, i18n.language)}>
+      {now - time.getTime() < 60_000
+        ? t("tasks.justNow")
+        : formatRelative(time, now, i18n.language)}
+    </time>
+  );
+}
+
 /**
  * Task 표. VM 화면의 작업 탭도 쓴다. `labelledBy`는 표의 이름이 될 제목의 id, `empty`는 보일 Task가
  * 없을 때의 문장이다.
@@ -132,15 +148,18 @@ export function TaskTable({
   empty,
   keys = false,
   compact = false,
+  live,
 }: {
+  /** 거짓이면 표가 줄을 받은 그대로 그린다(바깥에서 차분하게 만든 줄 — 작업 화면) */
+  live?: boolean;
   tasks: Task[];
   labelledBy?: string;
   empty?: string;
   /** 화면의 주 목록이면 목록 단축키를 받는다. */
   keys?: boolean;
   /**
-   * 좁은 카드(홈 위젯): 표 대신 짧은 목록 — 한 줄에 상태 칩·작업 이름(넘치면 줄임)·시각, 오류는 그 아래 한 줄(계획 80-9 — 오른쪽
-   * 기둥에서 작업마다 여러 줄로 길어지던 것). 노드·요청자·오류 전문은 상세 서랍에.
+   * 좁은 카드(홈 위젯): 표 대신 짧은 목록 — 작업 이름 한 줄(길면 두 줄까지), 그 아래 상태 칩·"3분 전"(올리면 시각 — 긴
+   * 시각과 한 줄이라 이름이 몇 글자로 줄었다), 오류는 그 아래 한 줄(계획 80-9). 노드·요청자·오류 전문은 상세 서랍에.
    */
   compact?: boolean;
 }) {
@@ -238,17 +257,18 @@ export function TaskTable({
           const error = task.status.error;
           return (
             <li key={task.id} className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
+              {/* 이름이 줄 전체를 쓴다(상태 칩·시각과 한 줄이면 좁은 기둥에서 이름이 몇 글자로 줄었다) */}
+              <Link
+                to={taskHref(task.id)}
+                title={label}
+                className="line-clamp-2 text-sm font-medium break-words underline-offset-4 hover:underline"
+              >
+                {label}
+              </Link>
               <div className="flex min-w-0 items-center gap-2">
                 <TaskStateBadge task={task} />
-                <Link
-                  to={taskHref(task.id)}
-                  title={label}
-                  className="min-w-0 flex-1 truncate text-sm font-medium underline-offset-4 hover:underline"
-                >
-                  {label}
-                </Link>
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {timeOf(task)}
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  <Ago time={uuidTime(task.id)} />
                 </span>
               </div>
               {error && (
@@ -277,6 +297,7 @@ export function TaskTable({
       empty={empty ?? t("tasks.empty")}
       labelledBy={labelledBy}
       keys={keys}
+      live={live}
     />
   );
 }
@@ -297,12 +318,16 @@ export function TasksPage() {
       newestFirst(tasks.data ?? []).filter((task) => !failedOnly || task.status.state === "failed"),
     [tasks.data, failedOnly],
   );
-  const pager = usePage(shown, TASK_PAGE_SIZE, String(failedOnly));
+  // 새 작업이 몇 초마다 맨 위에 생겨도 읽던 줄이 밀리지 않게(계획 85 — `data-table/calm.ts`): 쪽을 나누기 전의 목록을 차분하게
+  // 만든다(쪽에서 밀려난 줄은 지워진 줄이 아니다). 표를 읽는 동안 온 작업은 "새 작업 n개 보기"로 알린다.
+  const [area, setArea] = useState<HTMLDivElement | null>(null);
+  const calm = useCalmRows(shown, (task) => task.id, String(failedOnly), area, { root: area });
+  const pager = usePage(calm.rows, TASK_PAGE_SIZE, String(failedOnly));
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         id="tasks-title"
-        title={t("nav.item.tasks")}
+        nav="/tasks"
         help="tasks"
         intro={t("help.tasks.intro")}
         actions={
@@ -337,14 +362,23 @@ export function TasksPage() {
           help="tasks.page"
         />
       ) : (
-        <TaskTable
-          tasks={pager.pageItems}
-          labelledBy="tasks-title"
-          keys
-          empty={failedOnly ? t("tasks.emptyFailed") : undefined}
-        />
+        <div ref={setArea} className="flex min-w-0 flex-col gap-2">
+          <PendingRows
+            label={
+              calm.pending.length > 0 ? t("center.pending", { count: calm.pending.length }) : null
+            }
+            onShow={calm.flush}
+          />
+          <TaskTable
+            tasks={pager.pageItems}
+            labelledBy="tasks-title"
+            keys
+            live={false}
+            empty={failedOnly ? t("tasks.emptyFailed") : undefined}
+          />
+        </div>
       )}
-      <Pager {...pager} pageSize={TASK_PAGE_SIZE} total={shown.length} />
+      <Pager {...pager} pageSize={TASK_PAGE_SIZE} total={calm.rows.length} />
     </div>
   );
 }

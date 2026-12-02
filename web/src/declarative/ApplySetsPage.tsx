@@ -123,7 +123,7 @@ export function ApplySetsPage() {
   const items = [...(sets.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader id="apply-sets-title" title={t("nav.applySets")} help="applySets" />
+      <PageHeader id="apply-sets-title" nav="/apply-sets" help="applySets" />
       <AboutManagedAsCode />
       {!readable ? (
         <p className="text-sm text-muted-foreground">{t("nav.noAccess")}</p>

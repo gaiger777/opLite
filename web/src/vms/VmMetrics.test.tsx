@@ -43,6 +43,7 @@ it("shows the VM's charts in the metrics tab after the summary", async () => {
   expect(
     await within(panel).findByRole("img", { name: /^Memory, last 1 hour: Memory \(RSS\) average/ }),
   ).toBeInTheDocument();
+  await user.click(within(panel).getByRole("button", { name: "Show Disk as a table" }));
   expect(within(panel).getByRole("table", { name: "Disk summary" })).toHaveTextContent(
     "SeriesAVGMAXMINp50 ≈p95 ≈Read20 B/s40 B/s5 B/s20 B/s38 B/sWrite",
   );

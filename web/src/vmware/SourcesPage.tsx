@@ -105,7 +105,7 @@ export function SourcesPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="vmware-sources-title"
-        title={t("vmware.sources.heading")}
+        nav="/migrations/sources"
         help="vmwareSources"
         intro={t("vmware.help.sourcesIntro")}
         actions={items.length > 0 && addButton}

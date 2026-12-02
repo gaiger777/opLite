@@ -158,7 +158,7 @@ export function NodeFenceDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="sm:max-w-2xl" onCloseAutoFocus={(e) => focusBack(e, returnFocus)}>
+      <DialogContent size="lg" onCloseAutoFocus={(e) => focusBack(e, returnFocus)}>
         <form noValidate onSubmit={(e) => void save(e)} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>{t("nodes.fence.title", { name: node.name })}</DialogTitle>

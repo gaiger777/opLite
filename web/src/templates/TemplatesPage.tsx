@@ -56,7 +56,7 @@ export function TemplatesPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="templates-title"
-        title={t("nav.templates")}
+        nav="/templates"
         help="templates"
         intro={t("help.templates.intro")}
       />

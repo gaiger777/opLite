@@ -49,7 +49,7 @@ function realms(list: unknown[]) {
 it("lists realms by name", async () => {
   realms([LAB, CORP]);
   renderPage(<RealmsPage />);
-  const table = await screen.findByRole("table", { name: "Realms" });
+  const table = await screen.findByRole("table", { name: "Sign-in methods (realms)" });
   await within(table).findByText("corp");
   const rows = within(table).getAllByRole("row");
   expect(
@@ -92,7 +92,7 @@ it("creates an LDAP realm with a group mapping", async () => {
   const user = userEvent.setup();
   renderPage(<RealmsPage />);
   await screen.findByText("corp");
-  await user.click(screen.getByRole("button", { name: "Create" }));
+  await user.click(screen.getByRole("button", { name: "Create an LDAP realm" }));
   const dialog = await screen.findByRole("dialog", { name: "Create an LDAP realm" });
   // 서버의 기본값으로 시작한다.
   expect(within(dialog).getByLabelText("User filter")).toHaveValue(
@@ -443,7 +443,7 @@ const OKTA = {
 it("lists an OIDC realm with its issuer", async () => {
   realms([OKTA, CORP]);
   renderPage(<RealmsPage />);
-  const table = await screen.findByRole("table", { name: "Realms" });
+  const table = await screen.findByRole("table", { name: "Sign-in methods (realms)" });
   const row = (await within(table).findByText("okta")).closest("tr")!;
   expect(
     within(row)
@@ -466,7 +466,7 @@ it("creates an OIDC realm and shows the redirect URI to register", async () => {
   const user = userEvent.setup();
   renderPage(<RealmsPage />);
   await screen.findByText("corp");
-  await user.click(screen.getByRole("button", { name: "Create" }));
+  await user.click(screen.getByRole("button", { name: "Create an LDAP realm" }));
   let dialog = await screen.findByRole("dialog", { name: "Create an LDAP realm" });
   await user.selectOptions(within(dialog).getByLabelText("Kind"), "oidc");
   dialog = await screen.findByRole("dialog", { name: "Create an OIDC realm" });

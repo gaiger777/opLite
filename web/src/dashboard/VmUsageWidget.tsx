@@ -299,6 +299,13 @@ export function VmUsageWidget({
       <ChevronRight aria-hidden className="size-3.5" />
     </Link>
   );
+  // 줄 자리를 지킨다(계획 85 — 실시간으로 VM이 상위 목록에서 빠질 때 카드 높이와 그 아래가 움직이지 않게): 이 화면에서 본
+  // 가장 많은 줄 수만큼 빈 줄을 남긴다. 휴대폰 카드는 높이가 저마다라 그대로 둔다.
+  const count = data?.vms.length ?? 0;
+  const [slots, setSlots] = useState(0);
+  if (count > slots) {
+    setSlots(count);
+  }
   let body: React.ReactNode;
   if (!data) {
     body = (
@@ -383,6 +390,11 @@ export function VmUsageWidget({
               node={vm.node ? names.get(vm.node) : undefined}
               range={range}
             />
+          ))}
+          {Array.from({ length: slots - count }, (_, i) => (
+            <TableRow key={`slot-${i}`} aria-hidden data-slot="vm-usage-slot" className="h-12">
+              <TableCell colSpan={7} />
+            </TableRow>
           ))}
         </TableBody>
       </Table>

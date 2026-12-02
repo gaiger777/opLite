@@ -198,16 +198,6 @@ export function readingText(row: Pick<HwRow, "value" | "unit">): string {
 /** 원천 줄 차례(서버 종류 순) */
 export const SOURCE_ORDER: SourceKind[] = ["hwmon", "edac", "smart", "mdraid", "ipmi", "redfish"];
 
-/** 몇 초 전(언어의 상대 시각 — "12초 전", "12 seconds ago") */
-export function agoText(at: number, now: number, language: string): string {
-  const secs = Math.max(0, Math.round(now / 1000 - at));
-  const fmt = new Intl.RelativeTimeFormat(language, { numeric: "always", style: "short" });
-  if (secs < 60) return fmt.format(-secs, "second");
-  if (secs < 3600) return fmt.format(-Math.floor(secs / 60), "minute");
-  if (secs < 86400) return fmt.format(-Math.floor(secs / 3600), "hour");
-  return fmt.format(-Math.floor(secs / 86400), "day");
-}
-
 /** 탭이 보이고 문서가 보일 때만 다시 묻는다(react-query `refetchInterval`). */
 export function pollInterval(): number | false {
   return typeof document !== "undefined" && document.hidden ? false : HARDWARE_POLL_MS;

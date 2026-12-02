@@ -53,7 +53,7 @@ export function NotificationBell() {
           )}
         </Button>
       </SheetTrigger>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-md">
+      <SheetContent side="right" className="gap-0">
         <SheetHeader>
           <SheetTitle>{t("center.title")}</SheetTitle>
           <SheetDescription>{t("center.description")}</SheetDescription>

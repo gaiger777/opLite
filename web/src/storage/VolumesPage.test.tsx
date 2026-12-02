@@ -81,7 +81,7 @@ it("creates an empty volume and follows its task", async () => {
     }),
   );
   renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create an empty volume" }));
   const dialog = await screen.findByRole("dialog", { name: "Create an empty volume" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "root");
   await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
@@ -120,7 +120,7 @@ it("makes volumes in LVM-thin pools raw", async () => {
     }),
   );
   renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create an empty volume" }));
   const dialog = await screen.findByRole("dialog", { name: "Create an empty volume" });
   const format = within(dialog).getByLabelText("Format");
   const formats = () =>
@@ -154,7 +154,7 @@ it("says when the pools cannot be read", async () => {
     ),
   );
   renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create an empty volume" }));
   const dialog = await screen.findByRole("dialog", { name: "Create an empty volume" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
     "You do not have permission to do this.",
@@ -218,7 +218,7 @@ it("lets viewers only read", async () => {
   mockLists({ volume: [volume("data", "local")] });
   renderPage(<VolumesPage />, { as: { ...ADMIN, role: "viewer" } });
   expect(await screen.findByText("data")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create an empty volume" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Delete data" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Resize data" })).not.toBeInTheDocument();
 });
@@ -417,7 +417,8 @@ it("explains an empty volume list with a create button and more help", async () 
   expect(await screen.findByText("No volumes.")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Create an empty volume" }));
+  // 머리의 단추(첫째)와 빈 상태 판의 단추(둘째)가 같은 이름이다 — 빈 상태 판의 것을 누른다
+  await userEvent.click(screen.getAllByRole("button", { name: "Create an empty volume" })[1]!);
   expect(await screen.findByRole("dialog", { name: "Create an empty volume" })).toBeInTheDocument();
 });
 

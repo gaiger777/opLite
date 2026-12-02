@@ -46,3 +46,16 @@ export async function rowActionOrNull(item: string): Promise<HTMLElement | null>
   await userEvent.keyboard("{Escape}");
   return found;
 }
+
+/**
+ * 행의 ⋯ 메뉴(`RowActions` — 계획 85 틀 T1)를 열고 그 이름의 항목을 돌려준다(없으면 null). 메뉴는 열어 둔다 — 항목을
+ * 누르거나 `aria-disabled`·까닭(`toHaveAccessibleDescription`)을 볼 수 있다.
+ */
+export async function rowMenuItem(row: string, item: string): Promise<HTMLElement | null> {
+  if (screen.queryByRole("menu")) {
+    await userEvent.keyboard("{Escape}");
+  }
+  await userEvent.click(await screen.findByRole("button", { name: `Actions for ${row}` }));
+  await screen.findByRole("menu");
+  return screen.queryByRole("menuitem", { name: item });
+}

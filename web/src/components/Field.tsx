@@ -45,7 +45,7 @@ export function Field({
     ...(described && { "aria-describedby": described }),
   };
   return (
-    <div className="flex flex-col gap-1.5">
+    <div data-slot="field" className="flex min-w-0 flex-col gap-1.5">
       {hideLabel ? (
         <Label htmlFor={id} className="sr-only">
           {label}

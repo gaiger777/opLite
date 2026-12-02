@@ -157,18 +157,18 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
     { name: "Allocation and use by node" },
     { timeout: 5000 },
   );
-  // 요약 → 노드별 현황(표) → VM별 사용량 → 클러스터 부하 → 용량 여유(계획 81, 왼쪽 열 끝) → 경보 → 최근 작업 → 즐겨찾기
-  // (기본 "운영자" 프리셋 — 맵은 노드별 현황의 보기)
+  // 상태 띠 → 자원 줄 → 노드별 현황(표) → VM별 사용량 → 오른쪽 기둥 경보 → 최근 작업 → 용량 여유(계획 81) → 즐겨찾기
+  // (기본 "운영자" 프리셋 — 맵은 노드별 현황의 보기, 큰 클러스터 부하 차트는 자원 줄이 대신한다)
   expect(
     [...container.querySelectorAll("[data-widget]")].map((el) => el.getAttribute("data-widget")),
   ).toEqual([
-    "summary",
+    "health",
+    "resources",
     "nodes",
     "vmUsage",
-    "clusterCharts",
-    "capacity",
     "alerts",
     "tasks",
+    "capacity",
     "favorites",
   ]);
   const names = regionNames();
@@ -454,11 +454,13 @@ it("opens a node in four sections with the thread grid and the network chain", a
       name: "CPU use",
     }),
   ).toBeInTheDocument();
-  expect(
-    await within(within(panel).getByRole("group", { name: "Memory" })).findByRole("table", {
-      name: "Memory use summary",
-    }),
-  ).toHaveTextContent("4 GiB");
+  // 차트 머리의 통계 한 줄(계획 85 — 요약 표는 "표로 보기"를 눌렀을 때만)
+  const memoryGroup = within(panel).getByRole("group", { name: "Memory" });
+  await waitFor(() =>
+    expect(within(memoryGroup).getByRole("region", { name: "Memory use" })).toHaveTextContent(
+      "4 GiB",
+    ),
+  );
 
   // CPU: NUMA 둘, 예약 0, 전용 8-15 가운데 db가 8·9에 고정
   const cpu = within(panel).getByRole("group", { name: "CPU" });
@@ -665,7 +667,7 @@ it("stacks the summary and the nodes overview cards on a phone and opens details
     // 휴대폰은 표 대신 접힌 카드(이름·상태·CPU·메모리 지금 값) — 눌러 펼친다(리뷰 1 중요 6)
     const card = await screen.findByRole("group", { name: "node-b" });
     expect(screen.queryByRole("table", { name: "Allocation and use by node" })).toBeNull();
-    expect(regionNames().slice(0, 2)).toEqual(["Cluster health", "Nodes overview"]);
+    expect(regionNames().slice(0, 3)).toEqual(["Cluster health", "Resources", "Nodes overview"]);
     const more = within(card).getByRole("button", { name: "node-b resources in detail" });
     expect(more).toHaveAttribute("aria-expanded", "false");
     expect(within(card).queryByRole("meter")).toBeNull();
@@ -892,12 +894,30 @@ it("counts failed tasks of the last 24 hours in the alerts summary and keeps rec
 });
 
 it("leaves out the failed-tasks link when no task failed in the last 24 hours (plan 77-6)", async () => {
-  dashboard();
+  // 켜진 규칙이 있어야 "0"이 조용함이다(없으면 "규칙 꺼짐")
+  dashboard({
+    rules: [
+      {
+        id: "019a0f3c-0000-7000-8010-000000000009",
+        name: "cpu-hot",
+        revision: 1,
+        labels: {},
+        spec: {
+          condition: { kind: "bond_degraded" },
+          enabled: true,
+          severity: "warning",
+          targets: [],
+        },
+        status: {},
+      },
+    ],
+  });
   renderPage(<DashboardPage />);
   const health = await screen.findByRole("region", { name: "Cluster health" });
   const alerts = within(health).getByRole("group", { name: "Alerts firing" });
+  // 타일 전체가 경보 화면으로 가는 링크다
   expect(
-    await within(alerts).findByRole("link", { name: "0 critical · 0 warning" }),
-  ).toBeInTheDocument();
+    await within(alerts).findByRole("link", { name: "Alerts firing: 0 · 0 critical · 0 warning" }),
+  ).toHaveAttribute("href", "/alerts");
   expect(within(alerts).queryByRole("link", { name: /failed task/ })).toBeNull();
 });

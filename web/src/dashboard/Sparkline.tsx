@@ -14,6 +14,8 @@ const COLOR: Record<Resource, string> = {
   net: "var(--chart-net)",
 };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /** 그릴 점의 최대 수(가장 넓은 노드 카드 차트에도 점 하나가 몇 px) */
 export const MAX_POINTS = 60;
 
@@ -123,7 +125,12 @@ export function Sparkline({
       style={{ left: `${pos(hover)}%` }}
     >
       {times?.[hover] !== undefined &&
-        `${new Date(times[hover]!).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · `}
+        `${new Date(times[hover]!).toLocaleString([], {
+          // 하루보다 긴 기간(1주~1년)은 날짜도 — 시각만으로는 어느 날인지 모른다
+          ...(times.at(-1)! - times[0]! > DAY_MS ? { month: "numeric", day: "numeric" } : {}),
+          hour: "2-digit",
+          minute: "2-digit",
+        })} · `}
       {format(values[hover]!)}
     </span>
   );

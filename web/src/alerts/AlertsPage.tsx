@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { AlertList } from "@/alerts/AlertList";
-import { AlertRulesTab } from "@/alerts/AlertRulesTab";
+import { AlertRulesTab, RULE_FILTER_KEYS } from "@/alerts/AlertRulesTab";
 import { HISTORY_PERIODS, useAlertHistory, useAlerts, type HistoryPeriod } from "@/alerts/alerts";
 import { usePermissions } from "@/auth/usePermissions";
 import { EmptyState } from "@/components/EmptyState";
@@ -26,6 +26,8 @@ import { formatTime } from "@/lib/format";
 import { alertHref } from "@/tasks/target";
 
 const TABS = ["active", "rules", "history"] as const;
+/** 탭 안의 표가 주소에 두는 키(`useTableState`) */
+const TABLE_KEYS = ["q", "sort", ...RULE_FILTER_KEYS];
 
 /**
  * 경보: 활성 경보, 규칙, 보낸 알림 기록(`?tab=active|rules|history`). `/alerts/rules/-new?when=<식>&nodes=…&name=…`
@@ -54,7 +56,7 @@ export function AlertsPage() {
   );
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title={t("nav.alerts")} help="alerts" intro={t("help.alerts.intro")} />
+      <PageHeader nav="/alerts" help="alerts" intro={t("help.alerts.intro")} />
       <Tabs
         value={tab}
         onValueChange={(value) =>
@@ -63,6 +65,10 @@ export function AlertsPage() {
             : setParams(
                 (p) => {
                   p.set("tab", value);
+                  // 탭마다 표가 다르다 — 앞 탭의 찾기·정렬·거름이 새 탭에 따라오지 않게 지운다
+                  for (const key of TABLE_KEYS) {
+                    p.delete(key);
+                  }
                   return p;
                 },
                 { replace: true },

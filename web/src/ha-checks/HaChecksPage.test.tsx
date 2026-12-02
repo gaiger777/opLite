@@ -90,7 +90,7 @@ it("creates a check with a node override and reads the list again", async () => 
   );
   renderPage(<HaChecksPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create HA check" }));
   const dialog = await screen.findByRole("dialog", { name: "Create HA check" });
   await user.type(within(dialog).getByLabelText("Name"), "cluster-link-9");
   await user.click(within(dialog).getByRole("button", { name: "Create" }));
@@ -154,7 +154,7 @@ it("picks a shared pool for a storage pool check", async () => {
   );
   renderPage(<HaChecksPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create HA check" }));
   const dialog = await screen.findByRole("dialog", { name: "Create HA check" });
   await user.type(within(dialog).getByLabelText("Name"), "nas");
   await user.selectOptions(within(dialog).getByLabelText("Check"), "pool");
@@ -235,7 +235,7 @@ it("says why the cluster cannot take checks yet", async () => {
   );
   renderPage(<HaChecksPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create HA check" }));
   const dialog = await screen.findByRole("dialog", { name: "Create HA check" });
   await user.type(within(dialog).getByLabelText("Name"), "up");
   await user.type(within(dialog).getByLabelText("Interface"), "eth0");
@@ -271,7 +271,7 @@ it("lets only admins change checks", async () => {
   renderPage(<HaChecksPage />, { as: OPERATOR });
   const table = await screen.findByRole("table", { name: "HA failure checks" });
   await within(table).findByText("stor");
-  expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create HA check" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Edit HA check stor" })).not.toBeInTheDocument();
 });
 
@@ -282,7 +282,8 @@ it("explains HA checks and offers to create one when there are none", async () =
   expect(await screen.findByText("No HA checks.")).toBeVisible();
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Create HA check" }));
+  // 머리의 단추(첫째)와 빈 상태 판의 단추(둘째)가 같은 이름이다 — 빈 상태 판의 것을 누른다
+  await userEvent.click(screen.getAllByRole("button", { name: "Create HA check" })[1]!);
   expect(await screen.findByRole("dialog", { name: "Create HA check" })).toBeVisible();
 });
 

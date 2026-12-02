@@ -29,7 +29,7 @@ export function NodeDisksDialog({
   const disks = useNodeDisks(node.id);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-3xl" onCloseAutoFocus={(e) => focusBack(e, returnFocus)}>
+      <DialogContent size="xl" onCloseAutoFocus={(e) => focusBack(e, returnFocus)}>
         <DialogHeader>
           <DialogTitle>{t("nodes.disks.title", { name: node.name })}</DialogTitle>
           <DialogDescription>{t("nodes.disks.description")}</DialogDescription>

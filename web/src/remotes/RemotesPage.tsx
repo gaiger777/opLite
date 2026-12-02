@@ -52,7 +52,7 @@ export function RemotesPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title={t("nav.replication")} help="remotes" intro={t("help.remotes.intro")} />
+      <PageHeader nav="/remotes" help="remotes" intro={t("help.remotes.intro")} />
       {!remotes.data ? (
         <ListPending error={remotes.error} />
       ) : remotes.data.length === 0 ? (

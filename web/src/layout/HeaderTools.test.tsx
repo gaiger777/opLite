@@ -36,7 +36,12 @@ describe("create menu", () => {
   it("lists what the role may create and opens the create dialog of that screen", async () => {
     const user = userEvent.setup();
     const { router } = shell();
-    await user.click(await screen.findByRole("button", { name: "Create new" }));
+    // 중립 아이콘 단추다(계획 85 진단 C8 — 브랜드 파랑은 화면의 주 동작 하나에만). 이름은 읽어 주기·풍선에 있다.
+    const create = await screen.findByRole("button", { name: "Create new" });
+    expect(create).toHaveAttribute("data-variant", "outline");
+    expect(create).toHaveAttribute("title", "Create");
+    expect(create).toHaveTextContent("");
+    await user.click(create);
     const menu = await screen.findByRole("menu");
     expect(
       within(menu)

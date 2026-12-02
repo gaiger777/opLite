@@ -763,32 +763,55 @@ it("hides the finished setup guide until it is asked for again", async () => {
   expect(guide).toHaveTextContent("Setup is complete.");
 });
 
-it("lists the settings screens in the table of contents (plan 80-8)", async () => {
+// 2026-12-02 사용자: 목차에는 제 화면이 있는 것만 — 업데이트·고가용성·CPU·모니터링 연동은 "일반" 화면 안의 구획이다
+it("lists only real screens in the table of contents", async () => {
   renderPage(<SettingsLayout />, { path: "/settings" });
   const toc = await screen.findByRole("navigation", { name: "Settings contents" });
   const links = within(toc).getAllByRole("link");
   expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
-    ["General", "#card-general"],
-    ["Updates", "#card-updates"],
-    ["High availability", "#card-ha"],
-    ["CPU & compatibility", "#card-cpu"],
+    ["General", "/settings"],
     ["Notification targets", "/settings/notifications"],
-    ["Monitoring", "#card-monitoring"],
     ["Sign-in & two-factor", "/settings/security"],
     ["Certificates", "/settings/certificates"],
   ]);
+  expect(within(toc).getByRole("link", { name: "General" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  // 묶음 이름은 남는다(항목이 하나여도)
+  expect(toc).toHaveTextContent("Cluster");
+  expect(toc).toHaveTextContent("Connections");
   await expectNoAxeViolations(toc);
 });
 
-it("links the cards from the other settings screens and hides admin screens", async () => {
+it("marks the current screen and hides admin screens and their emptied groups", async () => {
   renderPage(<SettingsLayout />, { path: "/settings/certificates", as: VIEWER });
   const toc = await screen.findByRole("navigation", { name: "Settings contents" });
   await waitFor(() =>
-    expect(within(toc).getByRole("link", { name: "Updates" })).toHaveAttribute(
-      "href",
-      "/settings#card-updates",
+    expect(within(toc).getByRole("link", { name: "Certificates" })).toHaveAttribute(
+      "aria-current",
+      "page",
     ),
   );
+  expect(within(toc).getByRole("link", { name: "General" })).not.toHaveAttribute("aria-current");
   expect(within(toc).queryByRole("link", { name: "Notification targets" })).not.toBeInTheDocument();
   expect(within(toc).queryByRole("link", { name: "Sign-in & two-factor" })).not.toBeInTheDocument();
+  // 항목이 없어진 묶음(연결)은 이름도 없다
+  expect(toc).not.toHaveTextContent("Connections");
+});
+
+it("still scrolls to a section from an old deep link (/settings#card-updates)", async () => {
+  server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
+  const scrolled: string[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    scrolled.push(this.id);
+  };
+  try {
+    renderPage(<SettingsPage />, { path: "/settings", url: "/settings#card-updates" });
+    await card("Updates");
+    await waitFor(() => expect(scrolled).toContain("card-updates"));
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
 });

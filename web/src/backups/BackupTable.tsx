@@ -63,11 +63,12 @@ import { validName } from "@/vms/form";
 /** 표 거름(주소 쿼리 키): 잠긴 것·의심 */
 const FILTER_KEYS = ["guard"] as const;
 
-const PHASE_VARIANT = {
-  pending: "secondary",
-  ready: "default",
-  failed: "destructive",
-  receiving: "secondary",
+/** 상태 칩의 색(계획 85 진단 C12 — 준비됨은 꽉 찬 파랑 배지가 아니라 다른 화면과 같은 연한 초록 칩) */
+const PHASE_TONE = {
+  pending: "info",
+  ready: "success",
+  failed: "danger",
+  receiving: "info",
 } as const;
 
 type Replica = NonNullable<Backup["status"]["replicas"]>[number];
@@ -354,7 +355,9 @@ export function BackupTable({
         const { phase, error } = rowInfo(backup);
         return (
           <>
-            <Badge variant={PHASE_VARIANT[phase]}>{t(`backups.phase.${phase}`)}</Badge>
+            <StatusChip tone={PHASE_TONE[phase]} busy={phase !== "ready" && phase !== "failed"}>
+              {t(`backups.phase.${phase}`)}
+            </StatusChip>
             {error && (
               <div className="max-w-xs text-xs whitespace-normal break-words text-destructive">
                 {error}

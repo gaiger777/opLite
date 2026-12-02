@@ -319,22 +319,24 @@ it("customizes the home in a drawer: switches, order, presets and reset, saved p
   expect(saved().hidden).toContain("vmUsage");
   // 키보드로 순서 바꾸기
   await user.click(within(list).getByRole("button", { name: "Move Alerts up" }));
-  expect(saved().order.indexOf("alerts")).toBeLessThan(saved().order.indexOf("clusterCharts"));
-  // 프리셋: 최소 → 요약·경보·작업만
+  expect(saved().order.indexOf("alerts")).toBeLessThan(saved().order.indexOf("vmUsage"));
+  // 프리셋: 최소 → 상태 띠·자원 줄·경보·작업만
   await user.click(within(drawer).getByRole("radio", { name: "Minimal" }));
-  expect(widgets()).toEqual(["summary", "alerts", "tasks"]);
+  expect(widgets()).toEqual(["health", "resources", "alerts", "tasks"]);
   await user.click(within(drawer).getByRole("button", { name: "Reset to default" }));
-  // 용량 여유(계획 81)는 왼쪽 열 끝 — 오른쪽 기둥은 그대로 요약 바로 아래에서 시작한다
+  // 상태 띠·자원 줄(한 줄 전체) → 왼쪽 노드·VM → 오른쪽 기둥 경보·작업·용량 여유·즐겨찾기
   expect(widgets()).toEqual([
-    "summary",
+    "health",
+    "resources",
     "nodes",
     "vmUsage",
-    "clusterCharts",
-    "capacity",
     "alerts",
     "tasks",
+    "capacity",
     "favorites",
   ]);
+  // 화면 구성 중에는 빈 즐겨찾기도 자리가 보인다
+  expect(screen.getByRole("region", { name: "Favorites" })).toHaveTextContent("No favorites yet");
   expect(within(drawer).getByRole("radio", { name: "Operator" })).toBeChecked();
   await expectNoAxeViolations(drawer);
   await user.click(within(drawer).getByRole("button", { name: "Done" }));
@@ -440,6 +442,6 @@ it("hides the hardware figure when every node is fine", async () => {
   home();
   renderPage(<DashboardPage />);
   const figure = await screen.findByRole("group", { name: "Nodes" });
-  await within(figure).findByText("/ 2 healthy");
+  await waitFor(() => expect(figure).toHaveTextContent("2 / 2 healthy"));
   expect(within(figure).queryByText(/hardware/i)).toBeNull();
 });

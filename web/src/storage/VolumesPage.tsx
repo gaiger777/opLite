@@ -15,6 +15,7 @@ import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { StatusChip } from "@/components/StatusChip";
 import { ReasonButton, ReasonList } from "@/components/Reason";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
@@ -179,9 +180,12 @@ export function VolumesPage() {
       header: t("common.state"),
       value: (volume) => volume.status.phase,
       cell: (volume) => (
-        <Badge variant={volume.status.phase === "ready" ? "default" : "secondary"}>
+        <StatusChip
+          tone={volume.status.phase === "ready" ? "success" : "info"}
+          busy={volume.status.phase !== "ready"}
+        >
           {t(`volumes.phase.${volume.status.phase}`)}
-        </Badge>
+        </StatusChip>
       ),
     },
     {
@@ -273,7 +277,7 @@ export function VolumesPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="volumes-title"
-        title={t("nav.item.volumes")}
+        nav="/volumes"
         help="volumes"
         intro={t("help.volumes.intro")}
         actions={
@@ -289,7 +293,7 @@ export function VolumesPage() {
               </Button>
               <Button onClick={() => setCreating(true)}>
                 <Plus />
-                {t("common.create")}
+                {t("volumes.createTitle")}
               </Button>
             </div>
           )

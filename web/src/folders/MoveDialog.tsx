@@ -242,7 +242,7 @@ export function MoveDialog({
       description={t("inventory.move.description")}
       submitLabel={t("inventory.move.submit", { count: able.length })}
       submitDisabled={!dest || able.length === 0 || over || preview.isFetching}
-      className="sm:max-w-lg"
+
       onClose={onClose}
       onSubmit={submit}
     >

@@ -21,7 +21,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Username").fill(user);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
 }
 
 /** 가상 머신 › 모든 VM의 "VM 만들기" → 용도 카드 "빈 VM"(늦게 읽는 조각) */
@@ -262,7 +262,7 @@ test("opens the migration and export views at phone width", async ({ page }) => 
   await signIn(page);
   for (const [path, heading] of [
     ["/migrations", "Migrate & import"],
-    ["/migrations/sources", "Connected vCenter & ESXi"],
+    ["/migrations/sources", "Source connections"],
     ["/vm-exports", "Exports"],
     ["/migrations/-new", "New migration"],
   ] as const) {

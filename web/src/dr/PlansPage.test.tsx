@@ -16,7 +16,7 @@ function setup(items = [plan("web-tier", { status: { run: RUN_ID } })], nodes = 
 it("lists plans with their source, VMs, RPO bar, last test and running run", async () => {
   setup();
   const { container } = renderPage(<PlansPage />, { path: "/dr-plans" });
-  const table = await screen.findByRole("table", { name: "DR" });
+  const table = await screen.findByRole("table", { name: "Disaster recovery (DR)" });
   const row = within(table).getByRole("row", { name: /web-tier/ });
   expect(within(row).getByRole("link", { name: "web-tier" })).toHaveAttribute(
     "href",

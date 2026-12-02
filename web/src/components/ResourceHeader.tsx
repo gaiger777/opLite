@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 
+import { type Fact, FactsLine } from "@/components/FactsLine";
 import { ACTION_ICONS } from "@/components/icons";
 import { PinButton } from "@/components/PinButton";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,8 @@ export interface SummaryItem {
 }
 
 /**
- * 상세 화면의 머리(설계 §5.3): 이름(h1), 상태 칩, 즐겨찾기 ★, 주 동작 몇 개, 케밥(나머지), 그 아래 요약 카드 줄.
+ * 상세 화면의 머리(설계 §5.3): 이름(h1), 상태 칩, 즐겨찾기 ★, 주 동작 몇 개, 케밥(나머지), 그 아래 사실 한 줄(`facts` —
+ * 계획 85 틀 T2). 요약 카드 줄(`summary`)은 옮기기 전 화면을 위해 남아 있다 — 새 화면은 `facts`를 쓴다.
  * 이동 경로·영역 탭은 셸이 그린다. `menu`는 `DropdownMenuItem`들이고, 케밥 단추의 이름은 "{name}의 동작"이다.
  */
 export function ResourceHeader({
@@ -32,6 +34,7 @@ export function ResourceHeader({
   menuRef,
   menuTrigger,
   summary,
+  facts,
   children,
 }: {
   name: string;
@@ -49,6 +52,8 @@ export function ResourceHeader({
   /** 케밥 단추에 더할 속성(연 단추 기억하기 …) */
   menuTrigger?: ComponentProps<"button">;
   summary?: SummaryItem[];
+  /** 머리 아래 사실 한 줄("svc01 · 1 vCPU · 512 MiB · …") — 카드 줄 대신 */
+  facts?: readonly Fact[];
   /** 동작 아래 줄(막힌 까닭 …) */
   children?: ReactNode;
 }) {
@@ -89,6 +94,7 @@ export function ResourceHeader({
         )}
         {children}
       </div>
+      {facts && <FactsLine facts={facts} />}
       {summary && summary.length > 0 && <SummaryCards items={summary} />}
     </div>
   );

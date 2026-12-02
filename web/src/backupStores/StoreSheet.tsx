@@ -150,7 +150,7 @@ export function StoreSheet({ store, onClose }: { store: BackupStore; onClose(): 
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-3xl" aria-describedby={undefined}>
+      <SheetContent size="xl" className="overflow-y-auto" aria-describedby={undefined}>
         <SheetTitle className="px-4 pt-4 text-lg">
           {t("backupStores.sheetTitle", { name: store.name })}
         </SheetTitle>

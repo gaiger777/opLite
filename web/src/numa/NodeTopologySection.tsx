@@ -555,6 +555,7 @@ function HostResourcesDialog({
 
   return (
     <FormDialog
+      size="xl"
       title={t("numa.resources.title", { name: node.name })}
       description={t("numa.resources.description")}
       submitLabel={
@@ -565,7 +566,7 @@ function HostResourcesDialog({
             : t("common.save")
       }
       destructive={conflict !== null || confirmClear}
-      className="sm:max-w-3xl"
+
       onClose={onClose}
       onSubmit={submit}
     >

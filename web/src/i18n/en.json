@@ -250,7 +250,7 @@
     "permissions": "Permissions",
     "roles": "Roles",
     "groups": "Groups",
-    "security": "Security",
+    "security": "Sign-in & two-factor",
     "account": "Two-step verification",
     "noAccess": "You do not have permission to view this page.",
     "sdn": "SDN",
@@ -296,7 +296,7 @@
       "haGroups": "Automatic recovery (HA)",
       "haChecks": "HA failure checks",
       "backupJobs": "Backup schedules",
-      "dr": "DR (disaster recovery)",
+      "dr": "Disaster recovery (DR)",
       "tasks": "Task history",
       "history": "Change history",
       "applySets": "Managed as code (YAML)",
@@ -622,13 +622,17 @@
         "ceph": "Ceph",
         "sdn": "SDN"
       }
-    }
+    },
+    "justNow": "just now"
   },
   "pager": {
     "label": "Pages",
     "previous": "Previous",
     "next": "Next",
-    "range": "{{from}}–{{to}} of {{total}}"
+    "range": "{{from}}–{{to}} of {{total}}",
+    "labelTop": "Pages, above the table",
+    "previousPage": "Previous page",
+    "nextPage": "Next page"
   },
   "common": {
     "loading": "Loading…",
@@ -1537,7 +1541,10 @@
     "cpuWarning": "The target node lacks CPU features the guest may be using:"
   },
   "forms": {
-    "name": "Use 1–63 lowercase letters, digits and -, not starting or ending with -."
+    "name": "Use 1–63 lowercase letters, digits and -, not starting or ending with -.",
+    "discardTitle": "Discard what you entered?",
+    "discardDescription": "Closing now loses what you entered.",
+    "discard": "Discard"
   },
   "volumes": {
     "pool": "Storage pool",
@@ -1799,7 +1806,6 @@
     "nodes": "Nodes with the bridge",
     "vms": "VMs",
     "empty": "No networks.",
-    "userNote": "The user network (QEMU NAT) is always available and is not listed.",
     "noNode": "No node has this bridge",
     "noVlanFiltering": "VLAN filtering is off on {{nodes}}",
     "createTitle": "Create a network",
@@ -1816,7 +1822,14 @@
       "managed": "Names like oplv100 and oplx100 are reserved for VXLAN networks.",
       "vni": "Use a number from 1 to 16777215.",
       "mtu": "Use a number from 1280 to 9000."
-    }
+    },
+    "builtin": "Built-in",
+    "builtinKind": "Built-in NAT",
+    "builtinNodes": "Every node · always available",
+    "migrate": "Migrate to SDN",
+    "inUseRouting": "A router or floating IP uses it. Detach that first.",
+    "search": "Find by name, bridge or subnet",
+    "usersUnknown": "Can't check which VMs use this network, so it can't be deleted yet."
   },
   "securityGroups": {
     "rules": "Rules",
@@ -3426,7 +3439,12 @@
     "topVms": "Top VMs by CPU",
     "noVms": "No VM history in this range.",
     "poolUsage": "Storage pool usage",
-    "noPools": "No storage pools."
+    "noPools": "No storage pools.",
+    "now": "Now",
+    "showTableOf": "Show {{title}} as a table",
+    "hideTableOf": "Hide the {{title}} table",
+    "avgShort": "avg",
+    "maxShort": "max"
   },
   "alerts": {
     "active": "Active alerts",
@@ -3580,12 +3598,11 @@
       "create": "Create rule",
       "condition": "Condition",
       "severity": "Severity",
-      "targets": "Notify",
+      "targets": "Notification targets",
       "empty": "No alert rules.",
       "forText": "for {{secs}} s",
       "on": "On",
       "off": "Off",
-      "editNamed": "Edit {{name}}",
       "deleteTitle": "Delete alert rule {{name}}?",
       "deleteDescription": "Its active alerts disappear without a notification.",
       "deleted": "Alert rule {{name}} deleted.",
@@ -3667,7 +3684,9 @@
         "memory_alloc": "Allocated memory",
         "pool_used": "Pool used",
         "pool_provisioned": "Disk allocated"
-      }
+      },
+      "edit": "Edit",
+      "search": "Find by name, condition or target"
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",
@@ -3896,7 +3915,13 @@
       "comfortable": "Comfortable",
       "compact": "Compact"
     },
-    "filterBy": "Filter by {{name}}"
+    "filterBy": "Filter by {{name}}",
+    "pendingRows_one": "Show {{count}} new row",
+    "pendingRows_other": "Show {{count}} new rows",
+    "removed": "Removed",
+    "sortSoon": "Re-sorting soon",
+    "pendingRowsPaged_one": "Show {{count}} new row (may be on another page)",
+    "pendingRowsPaged_other": "Show {{count}} new rows (some on other pages)"
   },
   "impact": {
     "vmsAssigned": "VMs assigned to it: {{count}}",
@@ -3927,7 +3952,9 @@
     "jobRunning": "The backup schedule is running.",
     "jobDisabled": "The backup schedule is turned off.",
     "view": "View",
-    "uploads": "Uploads ({{n}})"
+    "uploads": "Uploads ({{n}})",
+    "pending_one": "Show {{count}} new task",
+    "pending_other": "Show {{count}} new tasks"
   },
   "capacity": {
     "title": "Capacity",
@@ -4515,7 +4542,6 @@
     },
     "sheet": {
       "title": "Network {{name}}",
-      "open": "Open {{name}}",
       "router": "Router",
       "hiddenRouter": "A router you can't see",
       "detach": "Detach from the router",
@@ -5046,7 +5072,6 @@
     "picture": "Diagram",
     "list": "List",
     "folder": "Network folder",
-    "allFolders": "All folders",
     "hideSimple": "Hide simple networks",
     "hideVms": "Hide VMs",
     "big": "There are many items to show. Pick a network folder or hide VMs to make it easier to read.",
@@ -5116,11 +5141,8 @@
     "search": "Find",
     "searchPlaceholder": "VM, IP, network, CIDR, router",
     "networkFilter": "Network",
-    "allNetworks": "All networks",
     "nodeFilter": "Node",
-    "allNodes": "All nodes",
     "stateFilter": "VM state",
-    "allStates": "All states",
     "state": {
       "running": "Running",
       "stopped": "Stopped",
@@ -5147,12 +5169,12 @@
       "hostBridge": "host bridge uplink",
       "vip": "VIP {{vip}}",
       "members": "{{online}}/{{total}} up"
-    }
+    },
+    "filters": "Filter the diagram"
   },
   "migration": {
     "title": "Migrate {{name}} to SDN",
     "description": "Moves the VM interfaces of this simple network to an SDN network, keeping their addresses. Each VM moves stopped, live (about a second without network) or with a restart; a temporary bridge connects both sides until you finish.",
-    "openNamed": "Migrate {{name}} to SDN",
     "chip": "to SDN {{moved}}/{{total}}",
     "chipLabel": "Migration {{name}}: {{moved}} of {{total}} moved",
     "steps": "Steps",
@@ -6256,7 +6278,6 @@
     "danger": "Critical"
   },
   "home": {
-    "greeting": "Hello, {{name}}",
     "clusterName": "{{name}} cluster",
     "leaderIs": "leader {{name}}",
     "nodeCount_one": "{{count}} node",
@@ -6274,7 +6295,8 @@
     "customizeHint": "Turn widgets on or off and drag them (or use the arrows) to reorder. Saved per user in this browser.",
     "nothingShown": "No widgets are on. Turn some on in \"Customize\".",
     "widget": {
-      "summary": "Summary",
+      "health": "Health strip",
+      "resources": "Resources",
       "nodes": "Nodes overview",
       "vmUsage": "VM usage",
       "alerts": "Alerts",
@@ -6285,13 +6307,14 @@
       "capacity": "Capacity runway"
     },
     "widgetHint": {
-      "summary": "Nodes, VMs, CPU, memory, alerts",
+      "health": "Quorum, nodes, VMs, alerts, failure readiness and backups at a glance",
+      "resources": "CPU, memory, storage and network now, with a small trend",
       "nodes": "Allocated (fixed) and used (live) per node — cards, table, map",
       "vmUsage": "Allocated and used for the top 8 VMs, sortable",
       "alerts": "Alerts firing, critical first",
-      "tasks": "Last 5 tasks",
+      "tasks": "Last 4 tasks",
       "pools": "Used and disk allocated per pool",
-      "clusterCharts": "CPU, memory, disk and network trends",
+      "clusterCharts": "Large CPU, memory, disk and network charts (avg, max, min)",
       "favorites": "Pinned VMs and nodes",
       "capacity": "When CPU, memory and storage fill up, and N+1"
     },
@@ -6404,7 +6427,74 @@
     "setupMore_other": "{{count}} more setup steps",
     "setupLater": "Later",
     "more": "Dashboard menu",
-    "setupAgain": "Show the setup guide again"
+    "setupAgain": "Show the setup guide again",
+    "versionIs": "version {{version}}",
+    "versionMixed": "mixed versions",
+    "storage": "Storage",
+    "health": {
+      "tone": {
+        "success": "Healthy",
+        "warning": "Warning",
+        "danger": "Critical"
+      },
+      "allOk": "Every status tile is healthy.",
+      "reasons": "Needs attention",
+      "quorum": "Control plane (quorum)",
+      "quorumHeld": "Quorum held",
+      "quorumLost": "Quorum lost",
+      "voters": "{{online}}/{{total}} voters online",
+      "spare_one": "tolerates {{count}} more failure",
+      "spare_other": "tolerates {{count}} more failures",
+      "noSpare": "No failure headroom",
+      "ha": "Failure readiness (HA)",
+      "haLevel": {
+        "ok": "N+1 met",
+        "degraded": "N+1 at risk",
+        "insufficient": "N+1 short"
+      },
+      "haSpare": "{{memory}} memory left if a node fails",
+      "haStranded_one": "{{count}} VM can't start if {{node}} fails",
+      "haStranded_other": "{{count}} VMs can't start if {{node}} fails",
+      "haMemory": "memory overflows if {{node}} fails",
+      "haRules": "placement rules break if {{node}} fails",
+      "haUnknown": "No verdict",
+      "haPending": "The leader has not computed it yet",
+      "haStale": "The last verdict is old",
+      "backup": "Protection (backup)",
+      "noSchedule": "No schedule",
+      "schedules_one": "{{count}} schedule",
+      "schedules_other": "{{count}} schedules",
+      "backups24h": "24 h: {{ok}} ok · {{failed}} failed",
+      "why_one": "Cluster state {{state}} — show {{count}} reason",
+      "why_other": "Cluster state {{state}} — show {{count}} reasons",
+      "checking": "Checking",
+      "partial": "Partly unknown",
+      "unknown": "Unknown",
+      "clusterStale": "Could not read the cluster again",
+      "noMembers": "Members are not known yet",
+      "singleNode": "Single node",
+      "noSpareHint": "one stopped node stops it · add a witness",
+      "noSpareDown": "one more stopped voter stops it",
+      "haOff": "HA off",
+      "haOffLine": "no node has fencing set up",
+      "rulesOff": "Rules off",
+      "rulesOffLine": "No alert rule is turned on",
+      "alertsSilent_one": "{{count}} node did not answer",
+      "alertsSilent_other": "{{count}} nodes did not answer",
+      "suspect_one": "{{count}} suspicious",
+      "suspect_other": "{{count}} suspicious",
+      "verifyFailed_one": "{{count}} failed verification",
+      "verifyFailed_other": "{{count}} failed verification"
+    },
+    "res": {
+      "open": "Open the {{name}} chart",
+      "openHint": "open the large chart",
+      "avgMax": "avg {{avg}} · max {{max}}",
+      "chartNote": "Cluster-wide values for the last {{range}}. CPU is a core-weighted %, the rest are sums over nodes.",
+      "chartTitle": "Cluster {{name}}",
+      "noLive": "{{node}} (no live metrics)"
+    },
+    "leaderUnknown": "leader unknown"
   },
   "hardware": {
     "health": {
@@ -6425,5 +6515,17 @@
     },
     "speedDrop": "Speed dropped {{from}}→{{to}}",
     "speedDropTitle": "This port linked at a lower speed than the highest it had before."
+  },
+  "rowActions": {
+    "named": "{{action}} {{name}}"
+  },
+  "filePicker": {
+    "drop": "Drop a file here, or",
+    "choose": "Choose a file",
+    "change": "Choose another file",
+    "rejected": "Only {{accept}} files can go here."
+  },
+  "logFilters": {
+    "status": "Filter by status"
   }
 }

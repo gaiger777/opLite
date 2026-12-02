@@ -280,3 +280,16 @@ it("edits the capacity conditions with a level, days and resources (plan 81)", (
     ruleSpecOf({ ...emptyRuleForm(), name: "ha", kind: "ha_capacity_insufficient" }).condition,
   ).toEqual({ kind: "ha_capacity_insufficient", level: "insufficient" });
 });
+
+// 계획 85 리뷰 1: 기본 규칙·옛 서버는 `repeat_secs`를 보내지 않는다 — 칸에 "undefined"가 보였다
+it("leaves the repeat interval empty when the server did not send one and saves the default", () => {
+  const spec = { ...rule({}).spec, repeat_secs: undefined } as unknown as AlertRule["spec"];
+  const form = ruleFormOf({ ...rule({}), spec });
+  expect(form.repeatSecs).toBe("");
+  // 비워 두면 틀린 입력이 아니고 서버 기본값(4시간)으로 보낸다
+  expect(checkRuleForm(form, null).repeatSecs).toBeUndefined();
+  expect(ruleSpecOf(form).repeat_secs).toBe(14_400);
+  // 0(한 번만)은 그대로 0이다
+  expect(ruleFormOf(rule({ repeat_secs: 0 })).repeatSecs).toBe("0");
+  expect(checkRuleForm({ ...form, repeatSecs: "30" }, null).repeatSecs).toBeDefined();
+});

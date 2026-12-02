@@ -18,6 +18,9 @@ import { VmListPage } from "@/vms/VmListPage";
 const web = vm("web", "running");
 const db = vm("db", "stopped", { spec: { ...vm("db", "stopped").spec, memory_mib: 4096 } });
 
+// 찾기 칸은 줄이 8개를 넘을 때만 보인다(계획 85 틀 T1) — 찾기를 쓰는 시험은 이 VM들로 목록을 채운다(이름에 w·e·d 없음).
+const pad = Array.from({ length: 8 }, (_, i) => vm(`u${i}`, "stopped"));
+
 // 알림과 지켜보는 Task는 모듈 전역이므로 테스트마다 비운다.
 afterEach(() => {
   toast.dismiss();
@@ -42,7 +45,7 @@ function rowOf(name: string) {
 }
 
 it("lists, searches and sorts VMs", async () => {
-  mockLists({ vm: [web, db], node: [NODE] });
+  mockLists({ vm: [web, db, ...pad], node: [NODE] });
   renderPage(<VmListPage />);
   await screen.findByRole("link", { name: "web" });
   const row = rowOf("db");
@@ -399,7 +402,7 @@ it("shows a dash for a VM without a node", async () => {
 
 it("acts only on selected VMs that the search still shows", async () => {
   const app = vm("app", "stopped");
-  mockLists({ vm: [web, db, app], node: [NODE] });
+  mockLists({ vm: [web, db, app, ...pad], node: [NODE] });
   const started: string[] = [];
   server.use(
     http.post(apiUrl("/vms/:key/actions/:action"), ({ params }) => {
@@ -457,7 +460,7 @@ it("names the VM that failed and sums up a bulk action", async () => {
 });
 
 it("shows why a VM pinned to a node in maintenance did not start", async () => {
-  mockLists({ vm: [web, db], node: [NODE] });
+  mockLists({ vm: [web, db, ...pad], node: [NODE] });
   const message =
     'node "node-a" is in maintenance and no other node can run this VM; end maintenance first';
   server.use(

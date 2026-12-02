@@ -5,14 +5,13 @@ import { Link, useNavigate } from "react-router";
 import { useList } from "@/api/live";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
+import { LogFilters } from "@/components/data-table/LogFilters";
+import type { TableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
-import { Field } from "@/components/Field";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { folderPath, folderTree } from "@/folders/folders";
 import { readPref, writePref } from "@/lib/prefs";
@@ -126,17 +125,96 @@ export function TopologyPage() {
     }
   };
 
+  // 거르기 막대(`LogFilters`)가 읽고 쓰는 상태: 이 화면의 값들을 그대로 잇는다(주소에는 두지 않는다 — 지금처럼)
+  const filterValues: Record<string, string> = { network, node, power, folder };
+  const filterSetters: Record<string, (value: string) => void> = {
+    q: setQuery,
+    network: setNetwork,
+    node: setNode,
+    power: (value) => setPower(value as PowerGroup | ""),
+    folder: setFolder,
+  };
+  const filterState: TableState = {
+    q: query,
+    sort: null,
+    get: (key) => filterValues[key] ?? "",
+    set: (key, value) => filterSetters[key]?.(value),
+    setSort: () => {},
+    query: "",
+    apply: () => {},
+  };
+
   const opened = sheet ? networks.data?.find((n) => n.id === sheet) : undefined;
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         id="topology-title"
-        title={t("nav.topology")}
+        nav="/networks/topology"
         help="topology"
         intro={t("help.topology.intro")}
       />
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+      {/*
+        거르기 줄(계획 85 — 한 줄·이름은 칸 안): 목록 화면의 거르기 막대와 같은 부품(`LogFilters`). 찾기 칸은 자리 글이
+        이름을 대신하고(읽어 주기 이름은 그대로), 거름은 이름이 든 칩("네트워크" → "네트워크: lan" + ×), 그 뒤에 보기 전환과
+        감추기 체크. 칸 위의 이름표는 없다 — 모든 칸이 같은 높이·같은 밑선에 놓인다.
+      */}
+      <LogFilters
+        label={t("topology.filters")}
+        state={filterState}
+        searchLabel={t("topology.search")}
+        searchPlaceholder={t("topology.searchPlaceholder")}
+        filters={[
+          {
+            id: "network",
+            label: t("topology.networkFilter"),
+            options: [...(all?.networks ?? [])]
+              .sort((x, y) => x.name.localeCompare(y.name))
+              .map((n) => ({ value: n.id, label: n.name })),
+          },
+          ...(nodes.length > 0
+            ? [
+                {
+                  id: "node",
+                  label: t("topology.nodeFilter"),
+                  options: nodes.map((n) => ({ value: n, label: n })),
+                },
+              ]
+            : []),
+          {
+            id: "power",
+            label: t("topology.stateFilter"),
+            options: POWER_GROUPS.map((g) => ({ value: g, label: t(`topology.state.${g}`) })),
+          },
+          ...(tree.folders.length > 0
+            ? [
+                {
+                  id: "folder",
+                  label: t("topology.folder"),
+                  options: tree.folders
+                    .map((f) => ({ value: f.id, label: folderPath(tree, f.id) }))
+                    .sort((x, y) => x.label.localeCompare(y.label)),
+                },
+              ]
+            : []),
+        ]}
+      >
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="topology-hide-simple"
+            checked={hideSimple}
+            onCheckedChange={(on) => setHideSimple(on === true)}
+          />
+          <Label htmlFor="topology-hide-simple">{t("topology.hideSimple")}</Label>
+        </div>
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="topology-hide-vms"
+            checked={hideVms}
+            onCheckedChange={(on) => setHideVms(on === true)}
+          />
+          <Label htmlFor="topology-hide-vms">{t("topology.hideVms")}</Label>
+        </div>
         <ToggleGroup
           type="single"
           variant="outline"
@@ -153,88 +231,7 @@ export function TopologyPage() {
           <ToggleGroupItem value="picture">{t("topology.picture")}</ToggleGroupItem>
           <ToggleGroupItem value="list">{t("topology.list")}</ToggleGroupItem>
         </ToggleGroup>
-        <div className="flex w-full flex-col gap-1.5 sm:w-64">
-          <Label htmlFor="topology-search">{t("topology.search")}</Label>
-          <Input
-            id="topology-search"
-            type="search"
-            value={query}
-            placeholder={t("topology.searchPlaceholder")}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-        <Filter
-          id="topology-network"
-          label={t("topology.networkFilter")}
-          value={network}
-          onChange={setNetwork}
-          options={[
-            ["", t("topology.allNetworks")],
-            ...[...(all?.networks ?? [])]
-              .sort((a, b) => a.name.localeCompare(b.name))
-              .map((n): [string, string] => [n.id, n.name]),
-          ]}
-        />
-        {nodes.length > 0 && (
-          <Filter
-            id="topology-node"
-            label={t("topology.nodeFilter")}
-            value={node}
-            onChange={setNode}
-            options={[["", t("topology.allNodes")], ...nodes.map((n): [string, string] => [n, n])]}
-          />
-        )}
-        <Filter
-          id="topology-state"
-          label={t("topology.stateFilter")}
-          value={power}
-          onChange={(v) => setPower(v as PowerGroup | "")}
-          options={[
-            ["", t("topology.allStates")],
-            ...POWER_GROUPS.map((p): [string, string] => [p, t(`topology.state.${p}`)]),
-          ]}
-        />
-        {tree.folders.length > 0 && (
-          <Field id="topology-folder" label={t("topology.folder")} help={t("help.topology.folder")}>
-            {(a11y) => (
-              <NativeSelect
-                id="topology-folder"
-                value={folder}
-                onChange={(e) => setFolder(e.target.value)}
-                {...a11y}
-              >
-                <NativeSelectOption value="">{t("topology.allFolders")}</NativeSelectOption>
-                {tree.folders
-                  .map((f) => ({ id: f.id, path: folderPath(tree, f.id) }))
-                  .sort((a, b) => a.path.localeCompare(b.path))
-                  .map((f) => (
-                    <NativeSelectOption key={f.id} value={f.id}>
-                      {f.path}
-                    </NativeSelectOption>
-                  ))}
-              </NativeSelect>
-            )}
-          </Field>
-        )}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pb-2">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="topology-hide-simple"
-              checked={hideSimple}
-              onCheckedChange={(on) => setHideSimple(on === true)}
-            />
-            <Label htmlFor="topology-hide-simple">{t("topology.hideSimple")}</Label>
-          </div>
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="topology-hide-vms"
-              checked={hideVms}
-              onCheckedChange={(on) => setHideVms(on === true)}
-            />
-            <Label htmlFor="topology-hide-vms">{t("topology.hideVms")}</Label>
-          </div>
-        </div>
-      </div>
+      </LogFilters>
       {big && (
         <p role="status" className="rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg">
           {t("topology.big")}
@@ -295,34 +292,6 @@ export function TopologyPage() {
           onClose={() => setSheet(null)}
         />
       )}
-    </div>
-  );
-}
-
-/** 이름표 붙은 고르기 하나 */
-function Filter({
-  id,
-  label,
-  value,
-  onChange,
-  options,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange(value: string): void;
-  options: [string, string][];
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <NativeSelect id={id} value={value} onChange={(e) => onChange(e.target.value)}>
-        {options.map(([v, text]) => (
-          <NativeSelectOption key={v} value={v}>
-            {text}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
     </div>
   );
 }

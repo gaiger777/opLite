@@ -54,11 +54,27 @@ const sentAt = new WeakMap<Request, number>();
 /** 401이 세션 끝이 아닌 경로: 로그인과 그 둘째 단계(틀린 비밀번호·코드) */
 const LOGIN_PATHS = ["/auth/login", "/auth/login/second-factor"];
 
+let lastWrite = -Infinity;
+
+/**
+ * 이 브라우저가 마지막으로 바꾸는 요청(GET이 아닌 것)을 보내거나 그 답을 받은 때(ms). 실시간 표가 "이 사용자가 방금 한 일"로
+ * 온 줄 바뀜을 기다리게 하지 않는 데 쓴다(`data-table/calm.ts`).
+ */
+export function lastOwnWrite(): number {
+  return lastWrite;
+}
+
 const unauthorized: Middleware = {
   onRequest({ request }) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      lastWrite = Date.now();
+    }
     sentAt.set(request, authEpoch());
   },
   async onResponse({ request, response }) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      lastWrite = Date.now();
+    }
     const path = new URL(request.url).pathname;
     if (response.status === 401 && !LOGIN_PATHS.some((p) => path.endsWith(p))) {
       const body: unknown = await response

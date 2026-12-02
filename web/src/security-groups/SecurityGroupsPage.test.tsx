@@ -25,7 +25,7 @@ const web = vm("web", "running", {
 it("lists groups with their rule counts and the VMs that use them", async () => {
   mockLists({ "security-group": [ssh, securityGroup("empty")], vm: [web] });
   renderPage(<SecurityGroupsPage />);
-  const table = await screen.findByRole("table", { name: "Firewall (security groups)" });
+  const table = await screen.findByRole("table", { name: "Firewall" });
   const headers = within(table).getAllByRole("columnheader");
   const cell = (row: HTMLElement, name: string) =>
     within(row).getAllByRole("cell")[headers.findIndex((h) => h.textContent === name)];
@@ -68,7 +68,7 @@ it("creates a group and opens it to add rules", async () => {
     }),
   );
   const { router } = renderPage(<SecurityGroupsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a security group" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a security group" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "Web");
   await userEvent.type(within(dialog).getByLabelText("Description (optional)"), "x".repeat(201));
@@ -111,7 +111,7 @@ it("hides changes from operators", async () => {
   mockLists({ "security-group": [ssh] });
   renderPage(<SecurityGroupsPage />, { as: { ...ADMIN, role: "operator" } });
   expect(await screen.findByRole("link", { name: "ssh" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create a security group" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Delete ssh" })).not.toBeInTheDocument();
 });
 
@@ -129,13 +129,11 @@ it("counts the simple and SDN interfaces that use a group", async () => {
   };
   mockLists({ "security-group": [ssh], vm: [both], network: [tenant] });
   renderPage(<SecurityGroupsPage />);
-  const table = await screen.findByRole("table", { name: "Firewall (security groups)" });
+  const table = await screen.findByRole("table", { name: "Firewall" });
   const row = (await within(table).findByRole("link", { name: "ssh" })).closest("tr")!;
   expect(await within(row).findByText("1 simple · 1 SDN")).toBeVisible();
   // SDN 카드와의 차이(OVN ACL)는 화면 도움말 패널로 옮겼다.
-  expect(
-    screen.getByRole("button", { name: "Help: About Firewall (security groups)" }),
-  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "Help: About Firewall" })).toBeVisible();
 });
 
 it("explains an empty group list with a create button and more help", async () => {
@@ -144,7 +142,10 @@ it("explains an empty group list with a create button and more help", async () =
   expect(await screen.findByText("No security groups (firewall rule bundles).")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Create a security group" }));
+  // 머리의 단추와 빈 상태 판의 단추 — 둘 다 같은 대화상자를 연다
+  const create = screen.getAllByRole("button", { name: "Create a security group" });
+  expect(create).toHaveLength(2);
+  await userEvent.click(create[1]!);
   expect(
     await screen.findByRole("dialog", { name: "Create a security group" }),
   ).toBeInTheDocument();

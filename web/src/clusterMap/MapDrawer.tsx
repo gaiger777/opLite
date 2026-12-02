@@ -21,7 +21,8 @@ export function MapDrawer({ onClose }: { onClose(): void }) {
       <SheetContent
         side="right"
         data-map-drawer
-        className="w-full overflow-y-auto sm:max-w-none md:w-[min(1200px,92vw)]"
+        size="full"
+        className="overflow-y-auto"
         onEscapeKeyDown={(e) => {
           // 그림 안 단계(타일·포트·레일)의 Esc와 끌어 옮기기 취소의 Esc는 그림이 받는다 — 서랍은 그대로.
           // 초점이 서랍 밖이면 위에 겹친 서랍(VM·노드 서랍 등)의 Esc다: Radix는 겹친 층을 기본 우선순위의 다시 그리기에서야

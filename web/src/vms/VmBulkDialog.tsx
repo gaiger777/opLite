@@ -207,7 +207,7 @@ export function VmBulkDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{t("vms.bulk.title", { action: label, count: vms.length })}</DialogTitle>
           <DialogDescription>
@@ -231,7 +231,7 @@ export function VmBulkDialog({
             </NativeSelect>
           </div>
         )}
-        <div className="max-h-80 overflow-y-auto">
+        <div className="max-h-[max(12rem,50svh)] overflow-y-auto">
           <Table aria-label={t("vms.bulk.impact")}>
             <TableHeader>
               <TableRow>

@@ -73,7 +73,7 @@ export function hasUsageBar(size: number): boolean {
 }
 
 /** 서브넷 사용률 막대 하나(공용 `UsageMeter` 작은 것 — 수는 옆 글이 말한다) */
-export function UsageBar({ used, size }: { used: number; size: number }) {
+export function SubnetUsageBar({ used, size }: { used: number; size: number }) {
   const { t } = useTranslation();
   return (
     <div className="w-40">
@@ -103,7 +103,7 @@ export function NetworkSheet({
   const { t } = useTranslation();
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-3xl" aria-describedby={undefined}>
+      <SheetContent size="xl" className="overflow-y-auto" aria-describedby={undefined}>
         <SheetTitle className="px-4 pt-4 text-lg">
           {t("sdn.sheet.title", { name: network.name })}
         </SheetTitle>
@@ -364,7 +364,7 @@ function IpsSection({ network }: { network: Network }) {
               {data.subnets.map((s) => (
                 <li key={s.cidr} className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs">{s.cidr}</span>
-                  {hasUsageBar(s.size) && <UsageBar used={s.used} size={s.size} />}
+                  {hasUsageBar(s.size) && <SubnetUsageBar used={s.used} size={s.size} />}
                   <span className="text-muted-foreground">
                     {t("sdn.ips.used", {
                       used: s.used,

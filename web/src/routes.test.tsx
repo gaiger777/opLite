@@ -132,7 +132,7 @@ afterEach(() => localStorage.clear());
 
 it("shows a thin progress bar while a lazy page loads", async () => {
   const router = renderApp("/");
-  await screen.findByRole("heading", { level: 1, name: /^Hello, / });
+  await screen.findByRole("heading", { level: 1, name: /( cluster|^Dashboard)$/ });
   void router.navigate("/audit");
   expect(await screen.findByRole("progressbar", { name: "Loading page" })).toBeInTheDocument();
   auditGate.open();
@@ -176,7 +176,7 @@ it.each(OLD_NAV_PATHS)("still opens %s", async (path) => {
 it.each([
   ["/migrations", "Migrate & import"],
   ["/migrations/-new", "New migration"],
-  ["/migrations/sources", "Connected vCenter & ESXi"],
+  ["/migrations/sources", "Source connections"],
   ["/vm-exports", "Exports"],
 ])("opens %s lazily", async (path, title) => {
   server.use(
@@ -209,16 +209,7 @@ it.each([
   [
     "/settings/certificates",
     "Certificates",
-    [
-      "General",
-      "Updates",
-      "High availability",
-      "CPU & compatibility",
-      "Notification targets",
-      "Monitoring",
-      "Sign-in & two-factor",
-      "Certificates",
-    ],
+    ["General", "Notification targets", "Sign-in & two-factor", "Certificates"],
   ],
 ] as const)("opens %s lazily", async (path, title, tabs) => {
   server.use(
@@ -254,7 +245,11 @@ it("opens /dr-plans under Protection", async () => {
   server.use(http.get(apiUrl("/dr-plans"), () => HttpResponse.json({ revision: 1, items: [] })));
   renderApp("/dr-plans");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "DR" }, { timeout: 3000 }),
+    await screen.findByRole(
+      "heading",
+      { level: 1, name: "Disaster recovery (DR)" },
+      { timeout: 3000 },
+    ),
   ).toBeInTheDocument();
   const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
   expect(within(crumbs).getByText("Protection")).toBeInTheDocument();
@@ -262,7 +257,7 @@ it("opens /dr-plans under Protection", async () => {
     "href",
     "/remotes",
   );
-  expect(within(crumbs).getByText("DR (disaster recovery)")).toHaveAttribute(
+  expect(within(crumbs).getByText("Disaster recovery (DR)")).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -282,13 +277,13 @@ it("merges remote clusters into one item with the manage tab for admins", async 
   ).toEqual([
     ["Remote replication", "/remotes"],
     ["Remote clusters", "/remotes/-manage"],
-    ["DR (disaster recovery)", "/dr-plans"],
+    ["Disaster recovery (DR)", "/dr-plans"],
   ]);
 });
 
 it("goes to an item with g and a key, and focuses the new page", async () => {
   const router = renderApp("/");
-  await screen.findByRole("heading", { level: 1, name: /^Hello, / });
+  await screen.findByRole("heading", { level: 1, name: /( cluster|^Dashboard)$/ });
   fireEvent.keyDown(document.body, { key: "g" });
   fireEvent.keyDown(document.body, { key: "d" });
   await vi.waitFor(() => expect(where(router)).toBe("/storage-pools"));

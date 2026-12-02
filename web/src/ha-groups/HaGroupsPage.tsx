@@ -59,7 +59,7 @@ export function HaGroupsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="ha-groups-title"
-        title={t("nav.item.haGroups")}
+        nav="/ha-groups"
         help="haGroups"
         intro={t("haGroups.pageHint")}
         actions={
@@ -75,7 +75,7 @@ export function HaGroupsPage() {
                 }}
               >
                 <Plus />
-                {t("common.create")}
+                {t("haGroups.createTitle")}
               </Button>
             </div>
           )
@@ -266,6 +266,7 @@ function GroupDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={group ? t("haGroups.editTitle", { name: group.name }) : t("haGroups.createTitle")}
       description={t("haGroups.dialogDescription")}
       submitLabel={group ? t("common.save") : t("common.create")}

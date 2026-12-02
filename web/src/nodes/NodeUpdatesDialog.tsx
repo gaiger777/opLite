@@ -82,8 +82,9 @@ export function NodeUpdatesDialog({
     <>
       <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
         <DialogContent
+          size="lg"
           aria-describedby={undefined}
-          className="sm:max-w-2xl"
+
           onCloseAutoFocus={(e) => focusBack(e, returnFocus)}
         >
           <DialogHeader>
@@ -111,7 +112,7 @@ export function NodeUpdatesDialog({
           ) : !updates?.checked_at ? null : updates.packages.length === 0 ? (
             <p className="text-sm">{t("nodes.updates.none")}</p>
           ) : (
-            <div className="max-h-96 overflow-y-auto">
+            <div className="max-h-[max(12rem,50svh)] overflow-y-auto">
               <Table>
                 <TableHeader>
                   <TableRow>

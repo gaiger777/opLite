@@ -79,7 +79,7 @@ export function RealmsPage() {
   if (!admin) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title={t("nav.realms")} help="realms" intro={t("help.realms.intro")} />
+        <PageHeader nav="/settings/realms" help="realms" intro={t("help.realms.intro")} />
         <p className="text-sm text-muted-foreground">{t("realms.adminOnly")}</p>
       </div>
     );
@@ -90,7 +90,7 @@ export function RealmsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="realms-title"
-        title={t("nav.realms")}
+        nav="/settings/realms"
         help="realms"
         intro={t("help.realms.intro")}
         actions={
@@ -102,7 +102,7 @@ export function RealmsPage() {
             }}
           >
             <Plus />
-            {t("common.create")}
+            {t("realms.createTitle")}
           </Button>
         }
       />
@@ -298,6 +298,7 @@ function RealmDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={
         realm
           ? t("realms.editTitle", { name: realm.name })
@@ -646,7 +647,7 @@ function TestDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="sm:max-w-2xl" onCloseAutoFocus={(e) => focusBack(e, returnFocus)}>
+      <DialogContent size="lg" onCloseAutoFocus={(e) => focusBack(e, returnFocus)}>
         <form onSubmit={(e) => void submit(e)} className="flex min-w-0 flex-col gap-4">
           <DialogHeader>
             <DialogTitle>{t("realms.testTitle", { name: realm.name })}</DialogTitle>

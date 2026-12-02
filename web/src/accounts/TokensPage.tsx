@@ -72,13 +72,13 @@ export function TokensPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="tokens-title"
-        title={t("nav.tokens")}
+        nav="/settings/tokens"
         help="tokens"
         intro={t("help.tokens.intro")}
         actions={
           <Button ref={opener} onClick={() => setCreating(true)}>
             <Plus />
-            {t("common.create")}
+            {t("tokens.createTitle")}
           </Button>
         }
       />

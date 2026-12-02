@@ -74,7 +74,7 @@ it("creates a user and reads the list again", async () => {
     }),
   );
   renderPage(<UsersPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create a user" }));
   const dialog = await screen.findByRole("dialog", { name: "Create a user" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "kim");
   await userEvent.selectOptions(within(dialog).getByLabelText("Role"), "operator");
@@ -100,7 +100,7 @@ it("tells other roles that only admins manage users", async () => {
   );
   renderPage(<UsersPage />, { as: { ...ADMIN, role: "operator" } });
   expect(await screen.findByText("Only administrators can manage users.")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create a user" })).not.toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(reads).toBe(0);
 });

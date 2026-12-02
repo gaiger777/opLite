@@ -4,7 +4,9 @@ import { http, HttpResponse } from "msw";
 
 import type { AlertRule } from "@/alerts/alerts";
 import { AlertsPage } from "@/alerts/AlertsPage";
-import { renderPage } from "@/test/render";
+import { expectNoAxeViolations } from "@/test/axe";
+import { findEnabledButton, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 const RULE: AlertRule = {
@@ -204,7 +206,8 @@ it("edits and deletes a rule with the revision it read", async () => {
     },
   ]);
 
-  await user.click(screen.getByRole("button", { name: "Delete cpu-hot" }));
+  // 지우기는 ⋯ 메뉴 맨 아래(행에는 이름 있는 주 동작 "Edit" 하나 — 계획 85 틀 T1)
+  await user.click((await rowMenuItem("cpu-hot", "Delete"))!);
   const confirm = await screen.findByRole("alertdialog", { name: "Delete alert rule cpu-hot?" });
   await user.click(within(confirm).getByRole("button", { name: "Delete" }));
   expect(await screen.findByText("Alert rule cpu-hot deleted.")).toBeInTheDocument();
@@ -313,7 +316,7 @@ it("offers the DR conditions with a recovery plan filter (plan 76)", async () =>
   );
   const user = userEvent.setup();
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
-  await user.click(await screen.findByRole("button", { name: "Create rule" }));
+  await user.click(await findEnabledButton("Create rule"));
   const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
   await user.type(within(dialog).getByLabelText("Name"), "dr-runs");
   const condition = within(dialog).getByLabelText("Condition");
@@ -349,7 +352,7 @@ it("suggests critical for the DR source-returned condition (plan 76 review 1)", 
   );
   const user = userEvent.setup();
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
-  await user.click(await screen.findByRole("button", { name: "Create rule" }));
+  await user.click(await findEnabledButton("Create rule"));
   const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
   const severity = within(dialog).getByLabelText("Severity");
   expect(severity).toHaveValue("warning");
@@ -413,4 +416,127 @@ it("marks screen-only rules and attaches targets to every default rule", async (
   await user.click(within(dialog).getByRole("button", { name: "Attach" }));
   expect(await screen.findByText("Attached the targets to 1 default rules.")).toBeInTheDocument();
   expect(sent).toEqual([{ targets: ["ops-mail"] }]);
+});
+
+// 계획 85 틀 T1: 규칙 목록은 공용 표 — 찾기(8줄 넘을 때)·거르기 칩·정렬·행 동작 "주 동작 하나 + ⋯"
+it("finds, filters and sorts rules in the shared list and keeps the tab in the address", async () => {
+  const user = userEvent.setup();
+  const many: AlertRule[] = Array.from({ length: 9 }, (_, i) => ({
+    ...RULE,
+    id: `r${i}`,
+    name: i === 3 ? "pool-full" : `cpu-hot-${i}`,
+    spec: {
+      ...RULE.spec,
+      enabled: i % 2 === 0,
+      severity: i === 3 ? "warning" : "critical",
+      condition:
+        i === 3 ? { kind: "pool_usage", percent: 85 } : { ...RULE.spec.condition, value: 80 + i },
+      targets: i === 3 ? [] : ["ops-mail"],
+    },
+  }));
+  server.use(
+    rules(many),
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+  );
+  // 한 쪽 줄 수는 창 높이에 맞춘다 — 아홉 줄이 한 쪽에 드는 높이로
+  vi.stubGlobal("innerHeight", 1200);
+  const { router, container } = renderPage(<AlertsPage />, {
+    path: "/alerts",
+    url: "/alerts?tab=rules",
+  });
+  const table = await screen.findByRole("table", { name: "Rules" });
+  expect(within(table).getAllByRole("row")).toHaveLength(10);
+  expect(
+    within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent),
+  ).toEqual([
+    "Name",
+    "State",
+    "Condition",
+    "Severity",
+    "Notification targets",
+    "Actions",
+    "Details",
+  ]);
+  // 행마다 이름 있는 주 동작 하나와 ⋯
+  const row = within(table).getByText("pool-full").closest("tr")!;
+  expect(within(row).getByRole("button", { name: "Edit pool-full" })).toHaveTextContent("Edit");
+  expect(within(row).getByRole("button", { name: "Actions for pool-full" })).toBeInTheDocument();
+  expect(row).toHaveTextContent("On screen only");
+  await expectNoAxeViolations(container, { disable: ["region"] });
+
+  // 찾기: 이름·조건·알림 받을 곳
+  await user.type(
+    screen.getByRole("textbox", { name: "Find by name, condition or target" }),
+    "pool",
+  );
+  expect(within(table).getAllByRole("row")).toHaveLength(2);
+  expect(router.state.location.search).toBe("?tab=rules&q=pool");
+  await user.clear(screen.getByRole("textbox", { name: "Find by name, condition or target" }));
+
+  // 거르기 칩: 꺼진 규칙만
+  await user.click(screen.getByRole("button", { name: "Filter by State" }));
+  await user.click(await screen.findByRole("button", { name: "Off" }));
+  expect(within(table).getAllByRole("row")).toHaveLength(5);
+  expect(router.state.location.search).toBe("?tab=rules&enabled=off");
+  expect(within(table).getByText("pool-full")).toBeInTheDocument();
+
+  // 탭을 바꾸면 이 표의 찾기·정렬·거름은 주소에서 지운다(다른 탭의 표에 따라가지 않게)
+  await user.click(screen.getByRole("button", { name: /^Name/ }));
+  expect(router.state.location.search).toBe("?tab=rules&enabled=off&sort=name");
+  server.use(
+    http.get(apiUrl("/alerts"), () =>
+      HttpResponse.json({ alerts: [], unreachable: [], unsupported: [] }),
+    ),
+  );
+  await user.click(screen.getByRole("tab", { name: "Active" }));
+  expect(router.state.location.search).toBe("?tab=active");
+  await user.click(screen.getByRole("tab", { name: "Rules" }));
+  expect(router.state.location.search).toBe("?tab=rules");
+  expect(
+    within(await screen.findByRole("table", { name: "Rules" })).getAllByRole("row"),
+  ).toHaveLength(10);
+  vi.unstubAllGlobals();
+});
+
+// 계획 85 리뷰 1: 파란 단추는 화면에 하나 — 규칙이 없으면 빈 상태 판의 단추만, 읽는 동안은 막힌 채 자리를 지킨다
+it("shows one create button: disabled while loading, only in the empty state when there are no rules", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let items: AlertRule[] = [];
+  server.use(
+    http.get(apiUrl("/alert-rules"), async () => {
+      await gate;
+      return HttpResponse.json({ revision: 1, items });
+    }),
+  );
+  const { unmount } = renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  const loading = await screen.findByRole("button", { name: "Create rule" });
+  expect(loading).toBeDisabled();
+  release();
+  expect(await screen.findByText("No alert rules.")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Create rule" })).toHaveLength(1);
+  expect(await findEnabledButton("Create rule")).toBeInTheDocument();
+  unmount();
+
+  items = [RULE];
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await screen.findByRole("table", { name: "Rules" });
+  expect(screen.getAllByRole("button", { name: "Create rule" })).toHaveLength(1);
+});
+
+it("leaves the repeat interval empty with the default as a placeholder for rules without one", async () => {
+  const user = userEvent.setup();
+  const spec = { ...RULE.spec, repeat_secs: undefined } as unknown as AlertRule["spec"];
+  server.use(
+    rules([{ ...RULE, spec }]),
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await user.click(await screen.findByRole("button", { name: "Edit cpu-hot" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit alert rule cpu-hot" });
+  const repeat = within(dialog).getByLabelText("Repeat every (seconds)");
+  expect(repeat).toHaveValue("");
+  expect(repeat).toHaveAttribute("placeholder", "14400");
 });

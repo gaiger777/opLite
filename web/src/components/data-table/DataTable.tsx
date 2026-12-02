@@ -7,7 +7,7 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import { cn } from "cn";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Clock3, Search } from "lucide-react";
 import {
   Fragment,
   type HTMLAttributes,
@@ -22,7 +22,9 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
 import { usePrincipal } from "@/auth/AuthProvider";
+import { useCalmRows, useStableColumns } from "@/components/data-table/calm";
 import { FilterChips } from "@/components/data-table/FilterChips";
+import { PendingRows } from "@/components/data-table/PendingRows";
 import { ColumnMenu, ViewMenu } from "@/components/data-table/Toolbar";
 import { readCols, type TableState, type View, writeCols } from "@/components/data-table/state";
 import { ViewTabs } from "@/components/data-table/ViewTabs";
@@ -91,6 +93,49 @@ const PRIORITY_CLASS = { 1: "", 2: "max-lg:hidden", 3: "max-xl:hidden", 4: "hidd
 /** 펼침 행 안에서 그 열이 보일 폭(표에 열로 보이는 폭에서는 감춘다) */
 const DETAIL_CLASS = { 1: "hidden", 2: "lg:hidden", 3: "xl:hidden", 4: "" } as const;
 const PHONE = "(max-width: 767px)";
+/** 찾기 칸은 줄이 이보다 많을 때만 보인다(계획 85 틀 T1 규칙 5 — 줄 몇 개인 목록에 빈 도구 줄을 두지 않는다). */
+export const SEARCH_MIN_ROWS = 8;
+/** 표 위(화면 머리·탭·도구 줄·표 머리)와 아래(쪽 넘기기·여백)가 쓰는 높이의 어림 */
+const FIT_CHROME_PX = 330;
+const FIT_ROW_PX = { comfortable: 40, compact: 32 } as const;
+const FIT_MIN_ROWS = 5;
+
+/** `pageSize="fit"`의 어림값: 줄 높이(여러 줄 칸이 있는 표)와 표 밖이 쓰는 높이(탭·동작 줄이 더 있는 화면) */
+export interface FitHint {
+  /** 한 줄의 어림 높이(px). 기본은 밀도의 줄 높이(40·32) */
+  rowHeight?: number;
+  /** 표 위아래가 쓰는 높이(px). 기본 330 */
+  chrome?: number;
+}
+
+/** 창 높이에 맞는 한 쪽 줄 수(`pageSize="fit"`): 스크롤 없이 한 화면에 드는 만큼, 적어도 5줄 */
+export function fitRows(viewportHeight: number, density: Density, hint: FitHint = {}): number {
+  const row = hint.rowHeight ?? FIT_ROW_PX[density];
+  return Math.max(
+    FIT_MIN_ROWS,
+    Math.floor((viewportHeight - (hint.chrome ?? FIT_CHROME_PX)) / row),
+  );
+}
+
+function useFitRows(enabled: boolean, hint: FitHint | undefined): number {
+  const { density } = useDensity();
+  const rowHeight = hint?.rowHeight;
+  const chrome = hint?.chrome;
+  // 줄 수를 둔다(창 높이가 아니라) — 창을 끄는 동안 줄 수가 바뀔 때만 다시 그린다
+  const count = () => fitRows(window.innerHeight, density, { rowHeight, chrome });
+  const [rows, setRows] = useState(count);
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    const resize = () => setRows(count());
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, density, rowHeight, chrome]);
+  return rows;
+}
 /** 목록 쿼리를 주지 않은 표 */
 const NO_QUERY = { isPending: false, isError: false, error: null };
 /** 한 글자 키가 이 안에서 눌렸으면 그 요소의 기본 동작에 맡긴다. */
@@ -122,9 +167,11 @@ interface Props<T> {
   /** 목록이 정말 비었을 때(읽었고 행이 0) 표 대신 보일 것 — 보통 `EmptyState`(그림·만들기·자세히, 계획 77-4) */
   emptyState?: ReactNode;
   labelledBy?: string;
+  /** 표의 이름(화면 제목이 표 이름이 아닐 때 — 탭 안의 표). `labelledBy`가 있으면 그것이 먼저다. */
+  label?: string;
   /** 주면 검색·정렬·거름·저장 보기를 쓴다(`useTableState`). */
   state?: TableState;
-  /** 검색이 볼 글(소문자로 비교). 주면 검색 상자가 있다. */
+  /** 검색이 볼 글(소문자로 비교). 주면 줄이 `SEARCH_MIN_ROWS`개를 넘을 때(또는 검색 글이 있을 때) 검색 상자가 있다. */
   search?(row: T): string;
   searchLabel?: string;
   filters?: Filter<T>[];
@@ -142,8 +189,23 @@ interface Props<T> {
   rowProps?(row: T, selected: readonly T[]): HTMLAttributes<HTMLTableRowElement> & { id?: string };
   /** 도구 줄 끝에 더할 것 */
   toolbar?: ReactNode;
-  /** 주면 이만큼씩 페이지를 나눈다(계획 77-6 — 긴 목록을 한 쪽에 다 그리지 않게). 단축키·고르기는 지금 페이지 안에서다. */
-  pageSize?: number;
+  /**
+   * 주면 이만큼씩 페이지를 나눈다(계획 77-6 — 긴 목록을 한 쪽에 다 그리지 않게). 단축키·고르기는 지금 페이지 안에서다.
+   * `"fit"`은 창 높이에 맞는 줄 수다(계획 85 — 스크롤 최소). 쪽이 둘 이상이면 넘기기가 표 위(작게)와 아래에 보인다.
+   */
+  pageSize?: number | "fit";
+  /**
+   * 거짓이면 줄의 드나듦·차례를 차분하게 만들지 않는다 — 바깥에서 이미 그렇게 만든 줄을 받는 표(쪽을 바깥에서 나누는 작업 목록:
+   * 쪽에서 밀려난 줄을 "지워진 줄"로 보지 않게). 열 폭 고정은 그대로다.
+   */
+  live?: boolean;
+  /** `pageSize="fit"`의 어림값(여러 줄 칸이 있는 표의 줄 높이 …) */
+  fit?: FitHint;
+  /**
+   * 늘 맨 위에 있는 줄(네트워크 목록의 내장 NAT `user`처럼 리소스가 아닌 고정 줄). 찾기·거름·정렬·쪽 나누기·고르기·단축키·
+   * `onPageRows`·찾기 칸 기준 줄 수에 들지 않는다 — 어느 쪽에서나, 무엇을 찾든 그 자리에 있다.
+   */
+  pinned?: readonly T[];
   /** 거짓이면 "열" 메뉴를 두지 않는다(행 몇 개의 작은 표). */
   columnMenu?: boolean;
   /** 열 머리 위 묶음 띠(열의 `group`) */
@@ -167,9 +229,10 @@ interface Props<T> {
  * 휴대폰 카드, 체크박스·Shift 범위 고르기와 일괄 막대, 미리 보기 서랍, 목록 단축키.
  */
 export function DataTable<T>(props: Props<T>) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const phone = useIsPhone();
+  const { density } = useDensity();
   const { state, filters = [], rowId, peek, rowHref, keys } = props;
   const rowName = props.rowName ?? rowId;
   const selectable = props.bulk !== undefined;
@@ -181,10 +244,12 @@ export function DataTable<T>(props: Props<T>) {
   const [peekOpen, setPeekOpen] = useState(false);
   // 펼친 행의 id(숨은 열을 행 아래에 보인다)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [searchSeen, setSearchSeen] = useState(false);
   const detailId = useId();
   // Shift 범위의 기준 행 id(색인을 두면 정렬·거름·상태가 바뀐 뒤 다른 행을 가리킨다)
   const anchor = useRef<string | null>(null);
   const rowEls = useRef(new Map<number, HTMLElement>());
+  const areaRef = useRef<HTMLElement | null>(null);
 
   const q = state?.q.trim().toLowerCase() ?? "";
   const filterValues = filters.map((f) => state?.get(f.id) ?? "");
@@ -250,13 +315,41 @@ export function DataTable<T>(props: Props<T>) {
     // 되풀이하고 화면이 바뀌지 않는다(브라우저에서 사이드바를 눌러도 주소만 바뀜).
     autoResetAll: false,
   });
-  const sortedRows = table.getRowModel().rows.map((r) => r.original);
+  // 실시간 자료로 줄이 드나들고 차례가 바뀌어도 표가 흔들리지 않게(계획 85 — `calm.ts`): 사용자가 바꾼 보기(찾기·거름·정렬)는
+  // 곧바로 따르고, 그 밖의 차례 바뀜·새 줄은 차분한 간격으로만 따른다. 값은 늘 새 자료다.
+  // 요소는 상태로 둔다(휴대폰 카드 ↔ 표가 바뀌면 듣는 곳·재는 곳을 다시 건다).
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const [tableEl, setTableEl] = useState<HTMLTableElement | null>(null);
+  // 줄 영역(tbody·카드 목록): 이 안을 만지는 동안이 "읽는 중"이다
+  const [area, setArea] = useState<HTMLElement | null>(null);
+  const setAreaEl = (el: HTMLElement | null) => {
+    areaRef.current = el;
+    setArea(el);
+  };
+  const calm = useCalmRows(
+    table.getRowModel().rows.map((r) => r.original),
+    rowId,
+    JSON.stringify([q, filterValues, sorting]),
+    area,
+    { root, off: props.live === false },
+  );
+  // 그릴 줄(자료에서 사라졌지만 잠깐 남긴 줄 포함)과 살아 있는 줄. 고르기·단축키·일괄 동작·`onPageRows`는 살아 있는 줄만 본다.
+  const sortedRows = calm.rows;
+  const isLive = (row: T) => !calm.departed.has(rowId(row));
+  const liveSorted = calm.departed.size > 0 ? sortedRows.filter(isLive) : sortedRows;
+  // 고정 줄은 한 쪽의 줄 수에서 뺀다(창 높이에 맞춘 쪽이 고정 줄만큼 넘치지 않게)
+  const fit = Math.max(
+    FIT_MIN_ROWS,
+    useFitRows(props.pageSize === "fit", props.fit) - (props.pinned?.length ?? 0),
+  );
+  const pageSize = props.pageSize === "fit" ? fit : props.pageSize;
   const paged = usePage(
     sortedRows,
-    props.pageSize ?? Math.max(sortedRows.length, 1),
+    pageSize ?? Math.max(sortedRows.length, 1),
     JSON.stringify([q, filterValues, sorting]),
   );
-  const rows = paged.pageItems;
+  const pageRows = paged.pageItems;
+  const rows = calm.departed.size > 0 ? pageRows.filter(isLive) : pageRows;
   const visible = allColumns.filter((c) => !hidden.includes(c.id));
   // 보이는 쪽의 행이 바뀌면 알린다(같은 행이면 다시 부르지 않는다).
   const pageKey = rows.map(rowId).join("\n");
@@ -271,7 +364,8 @@ export function DataTable<T>(props: Props<T>) {
   const byId = new Map(allColumns.map((c) => [c.id, c]));
 
   // 거름·검색으로 보이지 않게 된 행은 고르기에서 뺀다(보이지 않는 VM에 일괄 동작이 가지 않게).
-  const visibleKey = sortedRows.map(rowId).join("\n");
+  // 자료에서 사라진 행(남긴 줄)도 뺀다 — 지워진 VM이 일괄 동작에 들지 않게.
+  const visibleKey = liveSorted.map(rowId).join("\n");
   useEffect(() => {
     const shown = new Set(visibleKey.split("\n"));
     setSelected((prev) => {
@@ -280,7 +374,7 @@ export function DataTable<T>(props: Props<T>) {
     });
   }, [visibleKey]);
   // 다른 페이지에서 고른 행도 일괄 동작에 든다.
-  const chosen = sortedRows.filter((row) => selected.has(rowId(row)));
+  const chosen = liveSorted.filter((row) => selected.has(rowId(row)));
   const found = active === null ? -1 : rows.findIndex((row) => rowId(row) === active);
   const current = found >= 0 ? found : null;
   const activeRow = current !== null ? rows[current] : undefined;
@@ -441,8 +535,50 @@ export function DataTable<T>(props: Props<T>) {
       ))}
     </dl>
   );
+  // 그릴 줄: 고정 줄 먼저, 그 아래 지금 쪽의 줄. `index`는 살아 있는 줄 가운데의 차례다(남긴 줄은 -1).
+  let liveIndex = 0;
+  const shown = [
+    ...(props.pinned ?? []).map((row, index) => ({ row, index, pinned: true, departed: false })),
+    ...pageRows.map((row) => {
+      const departed = calm.departed.has(rowId(row));
+      return { row, index: departed ? -1 : liveIndex++, pinned: false, departed };
+    }),
+  ];
+  // "새 줄 n개"는 기다리기 시작할 때(0 → n)만 알린다
+  const [announced, setAnnounced] = useState("");
+  const waiting = calm.pending.length > 0;
+  const [wasWaiting, setWasWaiting] = useState(false);
+  if (waiting !== wasWaiting) {
+    setWasWaiting(waiting);
+    setAnnounced(waiting ? t("table.pendingRows", { count: calm.pending.length }) : "");
+  }
+  // "새 줄 보기"로 끼운 뒤: 포커스를 첫 새 줄로(단추가 사라져 <body>로 가지 않게), 그 줄이 이 쪽에 없으면 표로
+  const flushedN = calm.flushed.n;
+  useEffect(() => {
+    if (flushedN === 0) {
+      return;
+    }
+    const { rows: now, rowId: idOf } = latest.current;
+    const at = now.findIndex((row) => calm.flushed.ids.includes(idOf(row)));
+    (rowEls.current.get(at) ?? areaRef.current)?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flushedN]);
   const colSpan = visible.length + (selectable ? 1 : 0) + (expandable ? 1 : 0);
   const loading = props.query?.isPending === true && props.rows.length === 0;
+  // 열 구성·밀도가 바뀌거나 스켈레톤이 내용으로 바뀌면 폭을 새로 잰다
+  useStableColumns(
+    tableEl,
+    // 쪽을 넘기면 새로 잰다(앞 쪽의 넓은 값이 다음 쪽의 최소 폭으로 쌓이지 않게). 언어가 바뀌면 글 폭이 다르다.
+    JSON.stringify([
+      visible.map((c) => c.id),
+      density,
+      loading,
+      selectable,
+      expandable,
+      i18n.language,
+      paged.page,
+    ]),
+  );
   const hideable =
     props.columnMenu === false ? [] : props.columns.filter((c, i) => i > 0 && !c.actions);
   const rowState = (row: T, index: number) => ({
@@ -458,13 +594,25 @@ export function DataTable<T>(props: Props<T>) {
     },
   });
 
-  const toolbar = (props.search ||
+  // 찾기는 줄이 많을 때만(찾는 중이면 줄이 줄어도 남는다)
+  const wantsSearch =
+    props.search !== undefined &&
+    state !== undefined &&
+    (props.rows.length > SEARCH_MIN_ROWS || state.q !== "");
+  // 한 번 보인 찾기 칸은 남긴다 — 글을 지우는 사이나 줄이 8개로 줄어든 순간에 칸이 사라지지 않게
+  if (wantsSearch && !searchSeen) {
+    setSearchSeen(true);
+  }
+  const searchable = wantsSearch || (searchSeen && props.search !== undefined);
+  const paging = pageSize !== undefined && paged.pageCount > 1;
+  const toolbar = (searchable ||
     filters.length > 0 ||
     props.toolbar ||
     (state && props.views) ||
+    paging ||
     hideable.length > 0) && (
     <div className="flex flex-wrap items-center gap-2">
-      {props.search && state && (
+      {searchable && state && (
         <div className={cn("relative", props.chips ? "w-full sm:w-64" : "w-48")}>
           <Search
             aria-hidden
@@ -502,6 +650,16 @@ export function DataTable<T>(props: Props<T>) {
           ))}
       {props.toolbar}
       <div className="ml-auto flex items-center gap-2">
+        {paging && (
+          <Pager
+            compact
+            page={paged.page}
+            pageCount={paged.pageCount}
+            setPage={paged.setPage}
+            pageSize={pageSize}
+            total={sortedRows.length}
+          />
+        )}
         {state && props.views && !props.viewTabs && (
           <ViewMenu table={props.id} state={state} defaults={props.views} />
         )}
@@ -528,6 +686,10 @@ export function DataTable<T>(props: Props<T>) {
         const params = new URLSearchParams(query);
         const text = (params.get("q") ?? "").trim().toLowerCase();
         const values = filters.map((f) => params.get(f.id) ?? "");
+        // 지금 보기의 수는 표에 보이는 줄 수다(쪽 넘기기의 전체·보이는 줄과 같게 — 기다리는 새 줄은 "새 줄 n개 보기"가 센다)
+        if (text === q && values.join("\n") === filterValues.join("\n")) {
+          return sortedRows.length;
+        }
         return props.rows.filter((row) => matches(row, text, values)).length;
       }}
     />
@@ -540,8 +702,138 @@ export function DataTable<T>(props: Props<T>) {
   // 행은 있는데 검색·거름으로 모두 빠졌을 때의 문장(빈 목록 문장과 구분 — Cloudscape 빈 상태)
   const empty = props.rows.length > 0 ? t("table.noMatch") : props.empty;
 
+  const tableRow = ({ row, index, pinned, departed }: (typeof shown)[number]) => {
+    const extra = pinned || departed ? undefined : props.rowProps?.(row, chosen);
+    const open = expandable && expanded.has(rowId(row));
+    const controls = `${detailId}-${pinned ? "p" : ""}${index}`;
+    return (
+      <Fragment key={rowId(row)}>
+        <TableRow
+          {...extra}
+          {...(pinned ? { "data-pinned": "" } : departed ? {} : rowState(row, index))}
+          // 자료에서 사라졌지만(지워졌다) 줄 수가 흔들리지 않게 잠깐 남긴 줄: 흐리게, 누르거나 포커스할 수 없게(inert)
+          data-leaving={departed ? "" : undefined}
+          inert={departed}
+          className={cn(
+            "outline-none focus-visible:bg-muted/50 data-active:bg-muted/50 data-leaving:opacity-50",
+            extra?.className,
+          )}
+        >
+          {/* 고정 줄·남긴 줄은 고르지 않는다(빈 칸으로 열만 맞춘다) */}
+          {selectable && (
+            <TableCell>
+              {!pinned && !departed && selectBox(row, index)}
+              {departed && <span className="sr-only">{t("table.removed")}</span>}
+            </TableCell>
+          )}
+          {visible.map((c) => (
+            <TableCell
+              key={c.id}
+              className={cn(
+                PRIORITY_CLASS[c.priority ?? 1],
+                c.actions && "text-right whitespace-nowrap",
+                c.numeric && "text-right tabular-nums",
+                typeof c.className === "function" ? c.className(row) : c.className,
+              )}
+            >
+              {c.cell(row)}
+            </TableCell>
+          ))}
+          {expandable && (
+            <TableCell className={expandClass}>{expandButton(row, open, controls)}</TableCell>
+          )}
+        </TableRow>
+        {open && (
+          <TableRow
+            id={controls}
+            data-detail-row=""
+            className={cn("h-auto bg-surface-1 hover:bg-surface-1", expandClass)}
+          >
+            <TableCell colSpan={colSpan} className="px-4 py-3 whitespace-normal">
+              {detailList(row, false)}
+            </TableCell>
+          </TableRow>
+        )}
+      </Fragment>
+    );
+  };
+
+  const phoneCard = ({ row, index, pinned, departed }: (typeof shown)[number]) => {
+    const [first, ...rest] = visible.filter((c) => !c.actions);
+    const open = expanded.has(rowId(row));
+    const controls = `${detailId}-${pinned ? "p" : ""}${index}`;
+    return (
+      <li
+        key={rowId(row)}
+        {...(pinned ? { "data-pinned": "" } : departed ? {} : rowState(row, index))}
+        data-leaving={departed ? "" : undefined}
+        inert={departed}
+        className="flex flex-col gap-2 rounded-lg border p-3 data-leaving:opacity-50 data-[state=selected]:bg-muted"
+      >
+        <div className="flex min-h-10 items-center gap-2">
+          {selectable && !pinned && !departed && selectBox(row, index)}
+          {departed && <span className="sr-only">{t("table.removed")}</span>}
+          <div className="min-w-0 flex-1 font-medium">{first?.cell(row)}</div>
+          {visible
+            .filter((c) => c.actions)
+            .map((c) => (
+              <div key={c.id}>{c.cell(row)}</div>
+            ))}
+        </div>
+        {props.phoneCard ? (
+          props.phoneCard(row)
+        ) : (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+            {rest
+              .filter((c) => (c.priority ?? 1) === 1)
+              .map((c) => (
+                <div key={c.id} className="contents">
+                  <dt className="text-muted-foreground">{c.header}</dt>
+                  <dd className="min-w-0">{c.cell(row)}</dd>
+                </div>
+              ))}
+          </dl>
+        )}
+        {!props.phoneCard && expandable && (
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="self-start"
+              aria-expanded={open}
+              aria-controls={controls}
+              aria-label={t("table.details", { name: rowName(row) })}
+              onClick={() => toggleExpanded(row)}
+            >
+              <ChevronDown
+                aria-hidden
+                className={cn("transition-transform", open && "rotate-180")}
+              />
+              {t("table.more")}
+            </Button>
+            {open && <div id={controls}>{detailList(row, true)}</div>}
+          </>
+        )}
+      </li>
+    );
+  };
+
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div ref={setRoot} className="flex min-w-0 flex-col gap-2">
+      <PendingRows
+        label={
+          calm.pending.length > 0
+            ? t(paging ? "table.pendingRowsPaged" : "table.pendingRows", {
+                count: calm.pending.length,
+              })
+            : null
+        }
+        onShow={calm.flush}
+      />
+      {/* 새 줄이 기다리기 시작할 때 한 번만 읽어 준다(수가 늘 때마다 읽지 않는다) */}
+      <span aria-live="polite" data-slot="pending-status" className="sr-only">
+        {announced}
+      </span>
       {tabs}
       {toolbar}
       {selectable && (
@@ -562,71 +854,29 @@ export function DataTable<T>(props: Props<T>) {
         </div>
       )}
       {phone ? (
-        <ul aria-labelledby={props.labelledBy} className="flex flex-col gap-2">
+        <ul
+          ref={setAreaEl}
+          tabIndex={-1}
+          aria-labelledby={props.labelledBy}
+          aria-label={props.label}
+          className="flex flex-col gap-2 outline-none"
+        >
+          {!loading && shown.filter((e) => e.pinned).map(phoneCard)}
           {(loading || rows.length === 0) && (
             <li className="text-center text-sm text-muted-foreground">
               {tableMessage(t, props.query ?? NO_QUERY, empty)}
             </li>
           )}
-          {rows.map((row, index) => {
-            const [first, ...rest] = visible.filter((c) => !c.actions);
-            const open = expanded.has(rowId(row));
-            const controls = `${detailId}-${index}`;
-            return (
-              <li
-                key={rowId(row)}
-                {...rowState(row, index)}
-                className="flex flex-col gap-2 rounded-lg border p-3 data-[state=selected]:bg-muted"
-              >
-                <div className="flex min-h-10 items-center gap-2">
-                  {selectable && selectBox(row, index)}
-                  <div className="min-w-0 flex-1 font-medium">{first?.cell(row)}</div>
-                  {visible
-                    .filter((c) => c.actions)
-                    .map((c) => (
-                      <div key={c.id}>{c.cell(row)}</div>
-                    ))}
-                </div>
-                {props.phoneCard ? (
-                  props.phoneCard(row)
-                ) : (
-                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-                    {rest
-                      .filter((c) => (c.priority ?? 1) === 1)
-                      .map((c) => (
-                        <div key={c.id} className="contents">
-                          <dt className="text-muted-foreground">{c.header}</dt>
-                          <dd className="min-w-0">{c.cell(row)}</dd>
-                        </div>
-                      ))}
-                  </dl>
-                )}
-                {!props.phoneCard && expandable && (
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="self-start"
-                      aria-expanded={open}
-                      aria-controls={controls}
-                      aria-label={t("table.details", { name: rowName(row) })}
-                      onClick={() => toggleExpanded(row)}
-                    >
-                      <ChevronDown
-                        aria-hidden
-                        className={cn("transition-transform", open && "rotate-180")}
-                      />
-                      {t("table.more")}
-                    </Button>
-                    {open && <div id={controls}>{detailList(row, true)}</div>}
-                  </>
-                )}
-              </li>
-            );
-          })}
+          {shown.filter((e) => !e.pinned).map(phoneCard)}
         </ul>
       ) : (
-        <Table aria-labelledby={props.labelledBy}>
+        // 숫자는 모두 고정폭(값이 바뀌어도 글 폭이 같다), 열 폭은 `useStableColumns`가 고정한다
+        <Table
+          ref={setTableEl}
+          aria-labelledby={props.labelledBy}
+          aria-label={props.label}
+          className="tabular-nums"
+        >
           <TableHeader>
             {props.groups && (
               <TableRow className="h-6 border-b-0 hover:bg-transparent">
@@ -667,8 +917,16 @@ export function DataTable<T>(props: Props<T>) {
               {table.getHeaderGroups()[0]!.headers.map((header) => {
                 const col = byId.get(header.column.id)!;
                 const sorted = header.column.getIsSorted();
-                const SortIcon =
-                  sorted === "asc" ? ArrowUp : sorted === "desc" ? ArrowDown : ArrowUpDown;
+                // 보이는 차례가 정렬보다 뒤처졌으면(읽는 중이거나 간격을 기다린다) 화살표 대신 같은 크기의 시계 —
+                // 정렬됐다고 거짓말하지 않는다. 글은 읽어 주기에("곧 다시 정렬").
+                const late = sorted !== false && calm.behind;
+                const SortIcon = late
+                  ? Clock3
+                  : sorted === "asc"
+                    ? ArrowUp
+                    : sorted === "desc"
+                      ? ArrowDown
+                      : ArrowUpDown;
                 return (
                   <TableHead
                     key={header.id}
@@ -693,6 +951,7 @@ export function DataTable<T>(props: Props<T>) {
                       >
                         {col.header}
                         <SortIcon aria-hidden className={sorted ? "size-3" : "size-3 opacity-50"} />
+                        {late && <span className="sr-only">{t("table.sortSoon")}</span>}
                       </button>
                     ) : (
                       col.header
@@ -707,7 +966,9 @@ export function DataTable<T>(props: Props<T>) {
               )}
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody ref={setAreaEl} tabIndex={-1} className="outline-none">
+            {/* 고정 줄은 맨 위(맞는 줄이 없다는 문장보다도 위) */}
+            {!loading && shown.filter((e) => e.pinned).map(tableRow)}
             {loading ? (
               <>
                 <TableRow>
@@ -730,62 +991,16 @@ export function DataTable<T>(props: Props<T>) {
                 <TableMessage colSpan={colSpan} query={props.query ?? NO_QUERY} empty={empty} />
               )
             )}
-            {rows.map((row, index) => {
-              const extra = props.rowProps?.(row, chosen);
-              const open = expandable && expanded.has(rowId(row));
-              const controls = `${detailId}-${index}`;
-              return (
-                <Fragment key={rowId(row)}>
-                  <TableRow
-                    {...extra}
-                    {...rowState(row, index)}
-                    className={cn(
-                      "outline-none focus-visible:bg-muted/50 data-active:bg-muted/50",
-                      extra?.className,
-                    )}
-                  >
-                    {selectable && <TableCell>{selectBox(row, index)}</TableCell>}
-                    {visible.map((c) => (
-                      <TableCell
-                        key={c.id}
-                        className={cn(
-                          PRIORITY_CLASS[c.priority ?? 1],
-                          c.actions && "text-right whitespace-nowrap",
-                          c.numeric && "text-right tabular-nums",
-                          typeof c.className === "function" ? c.className(row) : c.className,
-                        )}
-                      >
-                        {c.cell(row)}
-                      </TableCell>
-                    ))}
-                    {expandable && (
-                      <TableCell className={expandClass}>
-                        {expandButton(row, open, controls)}
-                      </TableCell>
-                    )}
-                  </TableRow>
-                  {open && (
-                    <TableRow
-                      id={controls}
-                      className={cn("h-auto bg-surface-1 hover:bg-surface-1", expandClass)}
-                    >
-                      <TableCell colSpan={colSpan} className="px-4 py-3 whitespace-normal">
-                        {detailList(row, false)}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </Fragment>
-              );
-            })}
+            {shown.filter((e) => !e.pinned).map(tableRow)}
           </TableBody>
         </Table>
       )}
-      {props.pageSize !== undefined && paged.pageCount > 1 && (
+      {paging && (
         <Pager
           page={paged.page}
           pageCount={paged.pageCount}
           setPage={paged.setPage}
-          pageSize={props.pageSize}
+          pageSize={pageSize}
           total={sortedRows.length}
         />
       )}

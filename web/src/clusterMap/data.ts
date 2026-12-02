@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useAlerts } from "@/alerts/alerts";
 import { api, call } from "@/api/client";
-import { useList } from "@/api/live";
+import { useCluster, useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
 import { usePermissions } from "@/auth/usePermissions";
 import type { Task, Vm } from "@/api/types";
@@ -14,7 +14,6 @@ import { PLACEMENT_KEY } from "@/placement/balance";
 
 /** 최적 배치 화면과 같은 주기(같은 질의 열쇠라 캐시를 함께 쓴다) */
 export const PLACEMENT_REFRESH_MS = 15_000;
-export const CLUSTER_REFRESH_MS = 30_000;
 /** watch 사건을 모으는 시간(토폴로지 `REFRESH_BATCH_MS`와 같은 뜻) */
 export const COALESCE_MS = 1000;
 
@@ -84,13 +83,8 @@ export function useClusterMapData() {
     retry: false,
     enabled: perms.reads("node"),
   });
-  const cluster = useQuery({
-    queryKey: ["cluster"],
-    queryFn: () => call(api.GET("/cluster")),
-    refetchInterval: CLUSTER_REFRESH_MS,
-    // 403(클러스터 읽기 없음)이면 리더 꼬리표 없이 그린다.
-    retry: false,
-  });
+  // 403(클러스터 읽기 없음)이면 리더 꼬리표 없이 그린다(`useCluster`가 다시 묻지 않는다).
+  const cluster = useCluster();
   const alerts = useAlerts();
   const tasks = useTaskIndex();
 

@@ -1,8 +1,9 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import type { AlertView } from "@/alerts/alerts";
+import { listKey } from "@/api/live";
 import type { Principal, Task } from "@/api/types";
 import { AppLayout } from "@/layout/AppLayout";
 import { setCenterOpen } from "@/tasks/center";
@@ -196,4 +197,47 @@ it("asks before retrying a force stop and sends one start per click", async () =
   await waitFor(() => expect(calls).toHaveBeenCalledWith(db.id, "start", null));
   await waitFor(() => expect(startAgain).toBeEnabled());
   expect(calls).toHaveBeenCalledTimes(1);
+});
+
+// 계획 85 리뷰 2: 서랍의 줄은 차분하게 드나들지만 늘 새 자료로 그린다 — 끝난 작업이 "진행 중"으로 보이면 안 된다
+it("never shows a finished task as running while the drawer holds its row", async () => {
+  const { queryClient } = shell();
+  await screen.findByRole("button", { name: "Tasks and alerts (2 active)" });
+  fireEvent.keyDown(document.body, { key: "N", shiftKey: true });
+  const center = await screen.findByRole("dialog", { name: "Tasks and alerts" });
+  await within(center).findByRole("list", { name: "Running (1)" });
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const set = (items: Task[]) =>
+      act(() => {
+        queryClient.setQueryData(listKey("task"), (old: object) => ({ ...old, items }));
+        // react-query는 구독자에게 타이머로 알린다
+        vi.advanceTimersByTime(0);
+      });
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    vi.setSystemTime(Date.now() + 3_600_000);
+    wait(4_000);
+    const start = (state: Task["status"]["state"]) => t(9, { kind: "vm-start" }, db.id, { state });
+    // 새 작업이 돈다(한가하던 서랍: 곧바로 보인다)
+    set([...TASKS, start("running")]);
+    let running = within(center).getByRole("list", { name: "Running (2)" });
+    expect(within(running).getAllByRole("listitem")[0]).toHaveTextContent("RunningStart db");
+    // 1초 뒤 끝났다: 줄은 잠깐 제자리에 남지만 끝 상태로 보이고, 수는 1이고, "최근"에 두 번 나오지 않는다
+    wait(1_000);
+    set([...TASKS, start("succeeded")]);
+    running = within(center).getByRole("list", { name: "Running (1)" });
+    const row = within(running).getAllByRole("listitem")[0]!;
+    expect(row).toHaveTextContent("SucceededStart db");
+    expect(row).not.toHaveTextContent("Running");
+    const recent = () => within(center).getByRole("list", { name: "Recent" });
+    expect(within(recent()).getAllByRole("listitem")).toHaveLength(3);
+    // 다음 드나듦 때 "최근"으로 간다
+    wait(5_000);
+    expect(
+      within(within(center).getByRole("list", { name: "Running (1)" })).getAllByRole("listitem"),
+    ).toHaveLength(1);
+    expect(within(recent()).getAllByRole("listitem")[0]).toHaveTextContent("SucceededStart db");
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -69,7 +69,7 @@ export function BackupStoresPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="backup-stores-title"
-        title={t("nav.backupStores")}
+        nav="/backup-stores"
         help="backupStores"
         intro={t("help.backupStores.intro")}
         actions={

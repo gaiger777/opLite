@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -17,6 +17,7 @@ import {
   type UploadItem,
   useUploads,
 } from "@/storage/chunked";
+import { useCalmRows } from "@/components/data-table/calm";
 import { UploadProgress } from "@/storage/UploadProgress";
 import { formatTime, uuidTime } from "@/lib/format";
 import { isActive, isRinging, setCenterOpen } from "@/tasks/center";
@@ -67,7 +68,30 @@ export function NotificationCenter() {
   }, [chunked]);
   const onTask = (task: Task, up: UploadItem) =>
     trackTask(task, t("tasks.op.volume-import", { target: up.name }));
-  const recent = all.filter((task) => !isActive(task)).slice(0, RECENT_LIMIT);
+  // 작업이 1초마다 드나들어도 서랍이 떨리지 않게(계획 85 — `data-table/calm.ts`): 줄의 드나듦은 차분한 간격으로, 서랍을
+  // 읽는 동안은 끼우지 않고 "새 작업 n개 보기"로 알린다. 줄은 늘 새 작업 자료로 그린다 — 끝난 작업은 "진행 중" 목록에
+  // 잠깐 남아도 제 끝 상태(성공·실패)로 보이고, 그동안 "최근"에는 두 번 나오지 않는다.
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const taskId = (task: Task) => task.id;
+  const byId = useMemo(() => new Map(all.map((task) => [task.id, task])), [all]);
+  // 서랍은 포커스를 안에 가둔다 — 포커스가 아니라 만진 지 얼마 안 됐는지만 "읽는 중"으로 본다
+  const calmOptions = { root: box, resolve: (id: string) => byId.get(id), focus: false };
+  const runningRows = useCalmRows(running, taskId, "", box, calmOptions);
+  const inRunning = new Set(runningRows.rows.map(taskId));
+  const recentRows = useCalmRows(
+    all.filter((task) => !isActive(task) && !inRunning.has(task.id)).slice(0, RECENT_LIMIT),
+    taskId,
+    "",
+    box,
+    calmOptions,
+  );
+  // 수와 빈 문장은 그려진 목록에서 센다(끝난 작업을 진행 중으로 세지 않는다)
+  const runningCount = runningRows.rows.filter(isActive).length;
+  const pending = runningRows.pending.length + recentRows.pending.length;
+  const showPending = () => {
+    runningRows.flush();
+    recentRows.flush();
+  };
   const active = useMemo(
     () =>
       [...(alerts.data?.alerts ?? [])].sort(
@@ -78,7 +102,8 @@ export function NotificationCenter() {
   return (
     // 안의 링크를 누르면 서랍을 닫고 그 화면으로 간다.
     <div
-      className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4"
+      ref={setBox}
+      className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4 [scrollbar-gutter:stable]"
       onClick={(e) => {
         if (e.target instanceof Element && e.target.closest("a")) {
           setCenterOpen(false);
@@ -96,18 +121,32 @@ export function NotificationCenter() {
           </ul>
         </Section>
       )}
-      <Section id="center-running" title={t("center.running", { n: running.length })}>
-        {running.length === 0 ? (
+      <Section
+        id="center-running"
+        title={t("center.running", { n: runningCount })}
+        aside={
+          pending > 0 && (
+            <button
+              type="button"
+              onClick={showPending}
+              className="rounded text-xs font-medium text-brand underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {t("center.pending", { count: pending })}
+            </button>
+          )
+        }
+      >
+        {runningRows.rows.length === 0 ? (
           <Empty>{t("center.noRunning")}</Empty>
         ) : (
-          <TaskItems tasks={running} labelledBy="center-running" />
+          <TaskItems tasks={runningRows.rows} labelledBy="center-running" />
         )}
       </Section>
       <Section id="center-recent" title={t("center.recent")}>
-        {recent.length === 0 ? (
+        {recentRows.rows.length === 0 ? (
           <Empty>{t("center.noRecent")}</Empty>
         ) : (
-          <TaskItems tasks={recent} labelledBy="center-recent" />
+          <TaskItems tasks={recentRows.rows} labelledBy="center-recent" />
         )}
         <Link to="/tasks" className="text-sm text-brand underline-offset-4 hover:underline">
           {t("center.allTasks")}
@@ -135,17 +174,23 @@ export function NotificationCenter() {
 function Section({
   id,
   title,
+  aside,
   children,
 }: {
   id: string;
   title: string;
+  /** 제목 줄 오른쪽(자리를 따로 차지하지 않는다) */
+  aside?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2">
-      <h3 id={id} className="text-xs font-medium text-muted-foreground">
-        {title}
-      </h3>
+      <div className="flex h-4 items-center justify-between gap-2">
+        <h3 id={id} className="text-xs font-medium text-muted-foreground tabular-nums">
+          {title}
+        </h3>
+        {aside}
+      </div>
       {children}
     </section>
   );
@@ -188,7 +233,7 @@ function TaskItems({ tasks, labelledBy }: { tasks: Task[]; labelledBy: string })
               </Link>
               <time
                 dateTime={time.toISOString()}
-                className="ml-auto shrink-0 text-xs text-muted-foreground"
+                className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums"
               >
                 {formatTime(time, i18n.language)}
               </time>

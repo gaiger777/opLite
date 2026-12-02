@@ -30,6 +30,13 @@ it("shows the node's charts with AVG, MAX, MIN and exact percentiles", async () 
   expect(await screen.findByRole("heading", { level: 1, name: "node-a" })).toBeInTheDocument();
   const cpu = await screen.findByRole("img", { name: /^CPU, last 1 hour:/ });
   expect(cpu).toHaveAccessibleName("CPU, last 1 hour: CPU average 20 %, max 40 %, min 5 %");
+  // 머리의 통계 한 줄(계획 85): 지금 · 평균 · 최대. 요약 표는 "표로 보기"를 눌렀을 때만 펴진다
+  const cpuCard = screen.getByRole("region", { name: "CPU" });
+  expect(cpuCard).toHaveTextContent(/Now 30 %\s*· avg 20 %\s*· max 40 %/);
+  expect(screen.queryByRole("table", { name: "CPU summary" })).not.toBeInTheDocument();
+  for (const title of ["CPU", "Memory", "Network"]) {
+    await userEvent.click(screen.getByRole("button", { name: `Show ${title} as a table` }));
+  }
   const legend = screen.getByRole("table", { name: "CPU summary" });
   expect(within(legend).getByRole("columnheader", { name: "p95" })).toBeInTheDocument();
   expect(within(legend).getByRole("row", { name: /CPU/ })).toHaveTextContent(
@@ -69,14 +76,15 @@ it("changes the range with the picker and marks approximate percentiles", async 
   expect(await screen.findByRole("img", { name: /^CPU, last 1 week:/ })).toBeInTheDocument();
   expect(router.state.location.search).toBe("?range=week");
   expect(ranges).toContain("week");
+  // 화살표 키로 옮긴다.
+  await userEvent.keyboard("{ArrowRight}");
+  expect(within(picker).getByRole("radio", { name: "1 month" })).toHaveFocus();
+  await userEvent.click(screen.getByRole("button", { name: "Show CPU as a table" }));
   const legend = screen.getByRole("table", { name: "CPU summary" });
   expect(within(legend).getByRole("columnheader", { name: "p95 ≈" })).toBeInTheDocument();
   expect(
     screen.getAllByText(/Percentiles over this range are computed from averages/),
   ).not.toHaveLength(0);
-  // 화살표 키로 옮긴다.
-  await userEvent.keyboard("{ArrowRight}");
-  expect(within(picker).getByRole("radio", { name: "1 month" })).toHaveFocus();
 });
 
 it("shows the values as a table on request", async () => {
@@ -88,12 +96,12 @@ it("shows the values as a table on request", async () => {
   await screen.findByRole("img", { name: /^CPU,/ });
   const cpu = screen.getByRole("region", { name: "CPU" });
   expect(within(cpu).queryByRole("table", { name: "CPU values" })).not.toBeInTheDocument();
-  await userEvent.click(within(cpu).getByRole("button", { name: "Show as table" }));
+  await userEvent.click(within(cpu).getByRole("button", { name: "Show CPU as a table" }));
   const table = within(cpu).getByRole("table", { name: "CPU values" });
   // 머리 줄과 점 셋. 모르는 점은 "—"
   expect(within(table).getAllByRole("row")).toHaveLength(4);
   expect(within(table).getAllByRole("row")[2]).toHaveTextContent("—");
-  expect(within(cpu).getByRole("button", { name: "Hide table" })).toHaveAttribute(
+  expect(within(cpu).getByRole("button", { name: "Hide the CPU table" })).toHaveAttribute(
     "aria-expanded",
     "true",
   );

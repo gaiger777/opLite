@@ -5,6 +5,7 @@ import { useList } from "@/api/live";
 import type { components } from "@/api/schema";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { Field } from "@/components/Field";
+import { FilePicker } from "@/components/FilePicker";
 import { FormDialog } from "@/components/FormDialog";
 import { ListPending } from "@/components/ListPending";
 import { Button } from "@/components/ui/button";
@@ -199,17 +200,15 @@ export function UploadDialog({
                 sent: formatBytes(resumable.sent),
                 total: formatBytes(resumable.size),
               })
-            : file
-              ? formatBytes(file.size)
-              : t("help.uploads.file")
+            : t("help.uploads.file")
         }
       >
         {(a11y) => (
-          <Input
+          <FilePicker
             id="upload-file"
-            type="file"
+            file={file}
             {...(iso && { accept: ".iso" })}
-            onChange={(e) => choose(e.target.files?.[0] ?? null)}
+            onChange={choose}
             {...a11y}
           />
         )}

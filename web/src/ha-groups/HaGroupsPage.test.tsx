@@ -73,7 +73,7 @@ it("creates a group from the chosen nodes and priorities", async () => {
   );
   renderPage(<HaGroupsPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create HA group" }));
   const dialog = await screen.findByRole("dialog", { name: "Create HA group" });
   // 위트니스는 고를 수 없다.
   expect(within(dialog).queryByLabelText("wit")).not.toBeInTheDocument();
@@ -164,7 +164,7 @@ it("lets only admins change groups", async () => {
   renderPage(<HaGroupsPage />, { as: OPERATOR });
   const table = await screen.findByRole("table", { name: "Automatic recovery (HA)" });
   await within(table).findByText("rack");
-  expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create HA group" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Edit HA group rack" })).not.toBeInTheDocument();
 });
 
@@ -174,6 +174,7 @@ it("explains HA groups and offers to create one when there are none", async () =
   expect(await screen.findByText("No HA groups.")).toBeVisible();
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Create HA group" }));
+  // 머리의 단추(첫째)와 빈 상태 판의 단추(둘째)가 같은 이름이다 — 빈 상태 판의 것을 누른다
+  await userEvent.click(screen.getAllByRole("button", { name: "Create HA group" })[1]!);
   expect(await screen.findByRole("dialog", { name: "Create HA group" })).toBeVisible();
 });

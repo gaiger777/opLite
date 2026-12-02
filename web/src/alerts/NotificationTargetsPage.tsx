@@ -23,8 +23,8 @@ import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { PageHeader } from "@/components/PageHeader";
+import { StatusChip } from "@/components/StatusChip";
 import { TableMessage } from "@/components/TableMessage";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -63,7 +63,7 @@ export function NotificationTargetsPage() {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader
-          title={t("nav.notificationTargets")}
+          nav="/settings/notifications"
           help="notificationTargets"
           intro={t("help.notificationTargets.intro")}
         />
@@ -99,7 +99,7 @@ export function NotificationTargetsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="targets-title"
-        title={t("nav.notificationTargets")}
+        nav="/settings/notifications"
         help="notificationTargets"
         intro={t("help.notificationTargets.intro")}
         actions={
@@ -111,7 +111,7 @@ export function NotificationTargetsPage() {
             }}
           >
             <Plus />
-            {t("common.create")}
+            {t("alerts.targets.createTitle")}
           </Button>
         }
       />
@@ -162,9 +162,9 @@ export function NotificationTargetsPage() {
                   {destinationText(target)}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={target.enabled ? "default" : "outline"}>
+                  <StatusChip tone={target.enabled ? "success" : "neutral"}>
                     {t(target.enabled ? "alerts.targets.on" : "alerts.targets.off")}
-                  </Badge>
+                  </StatusChip>
                 </TableCell>
                 <TableCell className="text-right whitespace-nowrap">
                   <Button
@@ -309,6 +309,7 @@ function TargetDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={
         target
           ? t("alerts.targets.editTitle", { name: target.name })

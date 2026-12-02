@@ -6,11 +6,7 @@
       "connect": "Connections",
       "security": "Security",
       "general": "General",
-      "updates": "Updates",
-      "ha": "High availability",
-      "cpu": "CPU & compatibility",
       "notifications": "Notification targets",
-      "monitoring": "Monitoring",
       "login": "Sign-in & two-factor",
       "certificates": "Certificates"
     },

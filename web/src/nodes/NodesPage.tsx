@@ -477,12 +477,7 @@ export function NodesPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        id="nodes-title"
-        title={t("nav.nodes")}
-        help="nodes"
-        intro={t("help.nodes.intro")}
-      />
+      <PageHeader id="nodes-title" nav="/nodes" help="nodes" intro={t("help.nodes.intro")} />
       <DataTable
         id="nodes"
         rows={nodes.data ?? []}

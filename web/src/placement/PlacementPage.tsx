@@ -85,7 +85,7 @@ export function PlacementPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav.placement")} help="placement" intro={t("help.placement.intro")} />
+      <PageHeader nav="/placement" help="placement" intro={t("help.placement.intro")} />
       {!s ? (
         // 리더에 묻지 못하면(503 `placement_unavailable`) 그 문구를 보인다.
         <ListPending error={status.error} />

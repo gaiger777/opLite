@@ -76,7 +76,7 @@ export function BackupJobsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="backup-jobs-title"
-        title={t("nav.item.backupJobs")}
+        nav="/backup-jobs"
         help="backupJobs"
         intro={t("help.backupJobs.intro")}
         actions={
@@ -92,7 +92,7 @@ export function BackupJobsPage() {
                 }}
               >
                 <Plus />
-                {t("common.create")}
+                {t("backupJobs.createTitle")}
               </Button>
             </div>
           )
@@ -393,6 +393,7 @@ function JobDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={job ? t("backupJobs.editTitle", { name: job.name }) : t("backupJobs.createTitle")}
       description={t(job ? "backupJobs.editDescription" : "backupJobs.createDescription")}
       submitLabel={job ? t("common.save") : t("common.create")}

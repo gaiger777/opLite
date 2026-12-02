@@ -80,7 +80,7 @@ export function MigrationWizard({ source, onClose }: { source: Network; onClose(
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-4xl">
+      <SheetContent size="xl" className="overflow-y-auto">
         <SheetTitle className="px-4 pt-4 text-lg">
           {t("migration.title", { name: source.name })}
         </SheetTitle>

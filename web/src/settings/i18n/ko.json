@@ -6,11 +6,7 @@
       "connect": "연결",
       "security": "보안",
       "general": "일반",
-      "updates": "업데이트",
-      "ha": "고가용성",
-      "cpu": "CPU·호환성",
       "notifications": "알림 받을 곳",
-      "monitoring": "모니터링 연동",
       "login": "로그인·2단계 인증",
       "certificates": "인증서"
     },

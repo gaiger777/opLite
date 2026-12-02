@@ -11,7 +11,7 @@ export function SubscriptionPage() {
   return (
     <div className="flex max-w-xl flex-col gap-6">
       <PageHeader
-        title={t("nav.subscription")}
+        nav="/settings/subscription"
         help="subscription"
         intro={t("help.subscription.intro")}
       />

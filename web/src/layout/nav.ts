@@ -481,7 +481,22 @@ export interface Crumb {
 }
 
 /**
- * 이동 경로 `묶음 › 항목 › 화면·리소스`. 화면 안 탭이 있는 항목은 탭 이름이 셋째 칸이다. 리소스 이름은 목록 주소 뒤 첫 경로 조각이다(`label`이 주면 그것으로 바꾼다: 폴더 id → 폴더 이름).
+ * 화면의 이름(번역 키) 하나 — **화면 안 탭·제목(h1)·이동 경로 끝이 모두 이것을 읽는다**(계획 85 진단 C6: 같은 화면이 자리마다
+ * 다른 이름이던 것). 화면이 여럿인 항목은 그 화면의 `key`(탭 이름), 화면이 하나뿐인 항목과 목차 항목(설정)의 첫 화면은
+ * 사이드바 이름(`item.key`)이다 — 화면 `key`는 팔레트가 찾는 긴 이름("방화벽(보안 그룹)")으로 남는다.
+ */
+export function pageTitleKey(hit: NavHit): string {
+  const { item, page } = hit;
+  if (!page || item.pages.length === 1 || (item.toc && page === item.pages[0])) {
+    return item.key;
+  }
+  return page.key;
+}
+
+/**
+ * 이동 경로 `묶음 › 항목 › 화면·리소스`. 화면 안 탭이 있는 항목은 탭 이름이 셋째 칸이다(`pageTitleKey`). 이웃한 칸의 이름이
+ * 같으면 한 번만 쓴다("가상 머신 › 가상 머신 › web" → "가상 머신 › web", "보호 › 백업 › 백업" → "보호 › 백업" — 계획 85 §3.12).
+ * 리소스 이름은 목록 주소 뒤 첫 경로 조각이다(`label`이 주면 그것으로 바꾼다: 폴더 id → 폴더 이름).
  * `t`는 i18n 함수다.
  */
 export function crumbsOf(
@@ -501,12 +516,14 @@ export function crumbsOf(
   }
   const path = pathname.replace(/\/+$/, "");
   const rest = path.slice(hit.prefix.length + 1).split("/")[0] ?? "";
-  const tabbed = hit.item.pages.length > 1;
-  // 항목과 이름이 같은 첫 탭(이전·가져오기)은 한 번만
-  const here = tabbed && hit.page && hit.page.key !== hit.item.key ? t(hit.page.key) : undefined;
+  const title = t(pageTitleKey(hit));
+  // 항목과 이름이 같은 화면(이전·가져오기의 첫 탭, 백업 › 백업)은 한 번만
+  const here = title !== itemLabel ? title : undefined;
+  // 묶음과 이름이 같은 항목(가상 머신 › 가상 머신)도 한 번만 — 묶음 칸을 뺀다
+  const lead = group.label === itemLabel ? [] : [group];
   const item = { label: itemLabel, to: itemHome(hit.item, gate) };
   if (!rest || hit.item.leaf) {
-    return here ? [group, item, { label: here }] : [group, { label: itemLabel }];
+    return here ? [...lead, item, { label: here }] : [...lead, { label: itemLabel }];
   }
   let resource: string;
   try {
@@ -515,7 +532,7 @@ export function crumbsOf(
     resource = rest;
   }
   return [
-    group,
+    ...lead,
     { label: here ?? itemLabel, to: hit.prefix },
     { label: label?.(hit.prefix, resource) ?? resource },
   ];

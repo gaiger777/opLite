@@ -89,8 +89,6 @@
     "widget": {
       "open": "Capacity planning →",
       "pool": "Storage · {{pool}}",
-      "spark": "{{name}}, daily values for the last {{days}} days",
-      "sparkEmpty": "Collecting history",
       "haLink": "see HA readiness",
       "now": "Now"
     },

@@ -111,7 +111,7 @@ export function ExportsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="vm-exports-title"
-        title={t("nav.vmExports")}
+        nav="/vm-exports"
         help="vmExports"
         intro={t("vmExports.help.intro")}
       />

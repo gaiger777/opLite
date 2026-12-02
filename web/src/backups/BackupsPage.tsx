@@ -15,7 +15,7 @@ export function BackupsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="backups-title"
-        title={t("nav.backups")}
+        nav="/backups"
         help="backups"
         intro={t("help.backups.intro")}
         actions={<RansomwareHelpButton />}

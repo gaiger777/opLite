@@ -37,8 +37,8 @@ import { DetailPanel } from "@/dashboard/DetailPanel";
 import { HomeMap } from "@/dashboard/HomeMap";
 import { MemoryInstalled } from "@/dashboard/MemoryInstalled";
 import { NetText } from "@/dashboard/NetText";
-import { VcpuHelp } from "@/dashboard/Kpis";
 import { pickFault } from "@/dashboard/pick";
+import { VcpuHelp } from "@/dashboard/ResourcesWidget";
 import { focusOf, type MapSelection } from "@/dashboard/selection";
 import { Sparkline } from "@/dashboard/Sparkline";
 import { cpuMeter, type MeterParts, memoryMeter, storageMeter } from "@/dashboard/texts";
@@ -843,7 +843,7 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
     </Sheet>
   ) : (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent aria-describedby={undefined} className="gap-3 sm:max-w-3xl" {...focus}>
+      <DialogContent size="xl" aria-describedby={undefined} className="gap-3" {...focus}>
         <DialogTitle className="sr-only">{t("physical.panel.title")}</DialogTitle>
         {panel}
       </DialogContent>

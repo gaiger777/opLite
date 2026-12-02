@@ -8,6 +8,29 @@ export function formatTime(date: Date, language: string): string {
   return date.toLocaleString(language, { dateStyle: "medium", timeStyle: "medium" });
 }
 
+const RELATIVE = new Map<string, Intl.RelativeTimeFormat>();
+
+/**
+ * 상대 시각("12초 전", "3분 전", "2 hr. ago", "3개월 전" — 언어의 관례). 목록은 이것으로 보이고 절대 시각은 `title`에 둔다
+ * (계획 85 — 상세·서랍·감사 로그는 절대 시각). `now`는 ms(`useNow`), 앞날의 시각은 "0초 전"이다. 달은 30일, 해는 365일로 센다.
+ * 목록의 줄마다 부르므로 언어별 형식기는 한 번만 만든다.
+ */
+export function formatRelative(date: Date, now: number, language: string): string {
+  let fmt = RELATIVE.get(language);
+  if (!fmt) {
+    fmt = new Intl.RelativeTimeFormat(language, { numeric: "always", style: "short" });
+    RELATIVE.set(language, fmt);
+  }
+  const secs = Math.max(0, Math.round((now - date.getTime()) / 1000));
+  if (secs < 60) return fmt.format(-secs, "second");
+  if (secs < 3600) return fmt.format(-Math.floor(secs / 60), "minute");
+  if (secs < 86400) return fmt.format(-Math.floor(secs / 3600), "hour");
+  const days = Math.floor(secs / 86400);
+  if (days < 30) return fmt.format(-days, "day");
+  if (days < 365) return fmt.format(-Math.floor(days / 30), "month");
+  return fmt.format(-Math.floor(days / 365), "year");
+}
+
 /** 이 브라우저의 시간대 이름(`GMT+9`, `UTC` …). 시각 옆에 붙여 어느 시간대인지 보인다. */
 export function zoneName(date: Date, language: string): string {
   const part = new Intl.DateTimeFormat(language, { timeZoneName: "short" })

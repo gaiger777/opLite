@@ -48,7 +48,7 @@ export function RemotesManagePage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="remotes-title"
-        title={t("nav.remotes")}
+        nav="/remotes/-manage"
         help="remotes"
         intro={t("remotes.manageHint")}
         actions={

@@ -15,8 +15,9 @@ import {
   sdnView,
   vm,
 } from "@/test/fixtures";
-import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { ADMIN, mockLists, findEnabledButton, renderPage } from "@/test/render";
 import { expectNoAxeViolations } from "@/test/axe";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 function network(name: string, bridge: string, vlan: number | null = null): Network {
@@ -103,13 +104,32 @@ it("shows which nodes have each bridge and which VMs use it", async () => {
   const table = await screen.findByRole("table", { name: "Networks" });
   const lan = (await within(table).findByText("lan")).closest("tr")!;
   expect(lan).toHaveTextContent("node-a");
-  expect(within(lan).getByRole("button", { name: "Delete lan" })).toBeDisabled();
-  expect(lan).toHaveTextContent("Remove the VM interfaces first.");
   const dmz = within(table).getByText("dmz").closest("tr")!;
   expect(dmz).toHaveTextContent("VLAN filtering is off on node-a");
   const lab = within(table).getByText("lab").closest("tr")!;
   expect(lab).toHaveTextContent("No node has this bridge");
-  expect(within(lab).getByRole("button", { name: "Delete lab" })).toBeEnabled();
+  // 늘 있는 내장 NAT는 흐린 고정 첫 줄이다(표 위 안내문 대신 — 계획 85). 동작은 없다.
+  const builtin = within(table).getAllByRole("row")[1]!;
+  expect(builtin).toHaveTextContent("userBuilt-inBuilt-in NAT");
+  expect(builtin).toHaveTextContent("Every node · always available");
+  expect(screen.queryByRole("button", { name: "Actions for user" })).not.toBeInTheDocument();
+  expect(builtin).toHaveAttribute("data-pinned");
+  // 정렬해도(이름 내림차순이면 "user"가 맨 위가 아닐 자리) 고정 줄은 맨 위다 — 그 아래만 정렬된다
+  const names = () =>
+    within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[0]!.textContent);
+  await userEvent.click(within(table).getByRole("button", { name: /^Name/ }));
+  expect(names()).toEqual(["userBuilt-in", "dmz", "lab", "lan"]);
+  await userEvent.click(within(table).getByRole("button", { name: /^Name/ }));
+  expect(names()).toEqual(["userBuilt-in", "lan", "lab", "dmz"]);
+  // 행 동작은 ⋯ 메뉴에(지우기는 맨 아래): VM이 쓰는 네트워크는 막고 까닭을 말한다
+  const blocked = (await rowMenuItem("lan", "Delete"))!;
+  expect(blocked).toHaveAttribute("aria-disabled", "true");
+  expect(blocked).toHaveAccessibleDescription("Remove the VM interfaces first.");
+  expect(blocked).toHaveTextContent("Remove the VM interfaces first.");
+  expect(await rowMenuItem("lab", "Delete")).not.toHaveAttribute("aria-disabled");
 });
 
 it("warns nothing when the bridge filters VLANs", async () => {
@@ -137,13 +157,17 @@ it("judges nothing without the nodes and VMs", async () => {
   );
   renderPage(<NetworksPage />);
   const lab = (await screen.findByText("lab")).closest("tr")!;
-  expect(within(lab).getByRole("button", { name: "Delete lab" })).toBeDisabled();
   expect(lab).not.toHaveTextContent("No node has this bridge");
   const headers = within(lab.closest("table")!).getAllByRole("columnheader");
   const cell = (name: string) =>
     within(lab).getAllByRole("cell")[headers.findIndex((h) => h.textContent === name)];
   expect(cell("Nodes with the bridge")).toHaveTextContent("—");
   expect(cell("VMs")).toHaveTextContent("—");
+  const del = (await rowMenuItem("lab", "Delete"))!;
+  expect(del).toHaveAttribute("aria-disabled", "true");
+  expect(del).toHaveAccessibleDescription(
+    "Can't check which VMs use this network, so it can't be deleted yet.",
+  );
 });
 
 it("suggests the nodes' bridges except the managed VXLAN ones", async () => {
@@ -163,7 +187,7 @@ it("suggests the nodes' bridges except the managed VXLAN ones", async () => {
     ],
   });
   renderPage(<NetworksPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await findEnabledButton("Create a network"));
   const dialog = await screen.findByRole("dialog", { name: "Create a network" });
   const input = within(dialog).getByLabelText("Bridge");
   const list = document.getElementById(input.getAttribute("list")!)!;
@@ -182,7 +206,7 @@ it("creates a network after checking its fields", async () => {
     }),
   );
   renderPage(<NetworksPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await findEnabledButton("Create a network"));
   const dialog = await screen.findByRole("dialog", { name: "Create a network" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "user");
   await userEvent.type(within(dialog).getByLabelText("VLAN tag (optional)"), "0x10");
@@ -211,7 +235,7 @@ it("rejects VLAN tags out of range and sends no tag when empty", async () => {
     }),
   );
   renderPage(<NetworksPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await findEnabledButton("Create a network"));
   const dialog = await screen.findByRole("dialog", { name: "Create a network" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "wan");
   await userEvent.type(within(dialog).getByLabelText("Bridge"), "vmbr0");
@@ -246,7 +270,7 @@ it("creates a VXLAN network with a VNI and an optional MTU", async () => {
     }),
   );
   renderPage(<NetworksPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await findEnabledButton("Create a network"));
   const dialog = await screen.findByRole("dialog", { name: "Create a network" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "ov");
   await userEvent.selectOptions(within(dialog).getByLabelText("Type"), "vxlan");
@@ -282,7 +306,7 @@ it("sends the MTU of a VXLAN network and explains a VNI in use", async () => {
     }),
   );
   renderPage(<NetworksPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await findEnabledButton("Create a network"));
   const dialog = await screen.findByRole("dialog", { name: "Create a network" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "jumbo");
   await userEvent.selectOptions(within(dialog).getByLabelText("Type"), "vxlan");
@@ -307,7 +331,7 @@ it("deletes an unused network and shows why a delete failed", async () => {
     ),
   );
   renderPage(<NetworksPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Delete lab" }));
+  await userEvent.click((await rowMenuItem("lab", "Delete"))!);
   const dialog = await screen.findByRole("alertdialog");
   await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
@@ -329,7 +353,7 @@ it("hides changes from operators", async () => {
   mockLists({ network: [network("lan", "vmbr0")] });
   renderPage(<NetworksPage />, { as: { ...ADMIN, role: "operator" } });
   expect(await screen.findByText("lan")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create a network" })).not.toBeInTheDocument();
 });
 
 it("lets a folder network delegator create only VXLAN and SDN networks", async () => {
@@ -356,7 +380,7 @@ it("lets a folder network delegator create only VXLAN and SDN networks", async (
   mockLists({ folder: [folder("teamA", "network")] });
   const user = userEvent.setup();
   renderPage(<NetworksPage />, { as: { ...ADMIN, role: "none" } });
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await findEnabledButton("Create a network"));
   const dialog = screen.getByRole("dialog", { name: "Create a network" });
   const kind = within(dialog).getByLabelText("Type");
   expect(
@@ -474,7 +498,7 @@ it("shows IPv6 subnet sizes readably and counts the interfaces of hidden VMs", a
 it("blocks the SDN type until SDN is set up", async () => {
   mockLists({ node: [bridged] });
   renderPage(<NetworksPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await findEnabledButton("Create a network"));
   const dialog = await screen.findByRole("dialog", { name: "Create a network" });
   const option = await within(dialog).findByRole("option", { name: "SDN (OVN) — not set up" });
   expect(option).toBeDisabled();
@@ -498,7 +522,7 @@ it("creates an SDN network with subnets", async () => {
   );
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await findEnabledButton("Create a network"));
   const dialog = await screen.findByRole("dialog", { name: "Create a network" });
   await user.type(within(dialog).getByLabelText("Name"), "tenant");
   await within(dialog).findByRole("option", { name: "SDN (OVN)" });
@@ -792,7 +816,7 @@ it("creates a provider network with a physnet, VLAN and floating IP ranges", asy
   );
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await findEnabledButton("Create a network"));
   const dialog = await screen.findByRole("dialog", { name: "Create a network" });
   await user.type(within(dialog).getByLabelText("Name"), "ext");
   await within(dialog).findByRole("option", { name: "External (provider)" });
@@ -866,8 +890,10 @@ it("offers editing and deleting a provider network only to the root cluster admi
   mockLists({ folder: [folder("teamA", "network")], network: [ext, tenant] });
   renderPage(<NetworksPage />, { as: { ...ADMIN, role: "none" } });
   const table = await screen.findByRole("table", { name: "Networks" });
-  await within(table).findByRole("button", { name: "Delete tenant" });
-  expect(within(table).queryByRole("button", { name: "Delete ext" })).not.toBeInTheDocument();
+  await within(table).findByText("tenant");
+  expect(await rowMenuItem("tenant", "Delete")).toBeInTheDocument();
+  expect(await rowMenuItem("ext", "Delete")).toBeNull();
+  await userEvent.keyboard("{Escape}");
   await userEvent.click(within(table).getByRole("button", { name: "Open ext" }));
   const sheet = await screen.findByRole("dialog", { name: "Network ext" });
   await within(sheet).findByRole("table", { name: "Subnets" });
@@ -916,13 +942,16 @@ it("does not offer deleting a network that routers or floating IPs use", async (
   );
   renderPage(<NetworksPage />);
   const table = await screen.findByRole("table", { name: "Networks" });
-  await waitFor(() =>
-    expect(within(table).getByRole("button", { name: "Delete t1" })).toBeDisabled(),
+  await within(table).findByText("t1");
+  const reason = "A router or floating IP uses it. Detach that first.";
+  await waitFor(async () =>
+    expect(await rowMenuItem("t1", "Delete")).toHaveAccessibleDescription(reason),
   );
-  await waitFor(() =>
-    expect(within(table).getByRole("button", { name: "Delete ext" })).toBeDisabled(),
+  await waitFor(async () =>
+    expect(await rowMenuItem("ext", "Delete")).toHaveAccessibleDescription(reason),
   );
-  expect(within(table).getByRole("button", { name: "Delete t2" })).toBeEnabled();
+  expect(await rowMenuItem("ext", "Delete")).toHaveAttribute("aria-disabled", "true");
+  expect(await rowMenuItem("t2", "Delete")).not.toHaveAttribute("aria-disabled");
 });
 
 it("lets the network owner detach it from a router it cannot see and shows load balancer addresses", async () => {
@@ -1027,10 +1056,71 @@ it("offers migrating a simple network to SDN and shows a running migration", asy
     ),
   );
   renderPage(<NetworksPage />);
-  expect(await screen.findByRole("button", { name: "Migrate lan to SDN" })).toBeVisible();
+  await waitFor(async () => expect(await rowMenuItem("lan", "Migrate to SDN")).toBeInTheDocument());
+  await userEvent.keyboard("{Escape}");
   // 진행 중인 옮기기는 칩(막힌 NIC는 세지 않음)이고 새로 시작할 수 없다.
   expect(
     await screen.findByRole("button", { name: "Migration old-to-t: 1 of 2 moved" }),
   ).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Migrate old to SDN" })).not.toBeInTheDocument();
+  expect(await rowMenuItem("old", "Migrate to SDN")).toBeNull();
+});
+
+// 계획 85 리뷰 1: 고정 줄은 찾기에도 남고(줄 수에도 세지 않는다), 파란 단추는 화면에 하나다
+it("keeps the built-in row while searching and counts only real networks for the search box", async () => {
+  mockLists({
+    network: Array.from({ length: 8 }, (_, i) => network(`net-${i}`, "vmbr0")),
+    node: [NODE],
+  });
+  const { unmount } = renderPage(<NetworksPage />);
+  await screen.findByText("net-7");
+  // 네트워크 8개 + 내장 줄: 찾기 칸은 아직 없다
+  expect(
+    screen.queryByRole("textbox", { name: "Find by name, bridge or subnet" }),
+  ).not.toBeInTheDocument();
+  unmount();
+
+  mockLists({
+    network: Array.from({ length: 9 }, (_, i) => network(`net-${i}`, i === 4 ? "br-odd" : "vmbr0")),
+    node: [NODE],
+  });
+  renderPage(<NetworksPage />);
+  const table = await screen.findByRole("table", { name: "Networks" });
+  await within(table).findByText("net-8");
+  await userEvent.type(
+    screen.getByRole("textbox", { name: "Find by name, bridge or subnet" }),
+    "br-odd",
+  );
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toHaveTextContent("userBuilt-in");
+  expect(rows[1]).toHaveTextContent("net-4");
+});
+
+it("shows one create button: disabled while loading, then only where it belongs", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let items: Network[] = [];
+  mockLists({});
+  server.use(
+    http.get(apiUrl("/networks"), async () => {
+      await gate;
+      return HttpResponse.json({ revision: 1, items });
+    }),
+  );
+  const { unmount } = renderPage(<NetworksPage />);
+  // 읽는 동안: 머리의 단추가 막힌 채 자리를 지킨다(다 읽은 뒤 튀어나오지 않게)
+  const loading = await screen.findByRole("button", { name: "Create a network" });
+  expect(loading).toBeDisabled();
+  release();
+  // 비었으면 빈 상태 판의 단추 하나만
+  expect(await screen.findByText("No networks.")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Create a network" })).toHaveLength(1);
+  expect(await findEnabledButton("Create a network")).toBeInTheDocument();
+  unmount();
+
+  items = [network("lan", "vmbr0")];
+  renderPage(<NetworksPage />);
+  await screen.findByRole("table", { name: "Networks" });
+  expect(screen.getAllByRole("button", { name: "Create a network" })).toHaveLength(1);
+  expect(await findEnabledButton("Create a network")).toBeInTheDocument();
 });

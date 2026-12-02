@@ -61,7 +61,7 @@ export function VmDrawer({
   const state = status.state;
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+      <SheetContent size="lg" className="overflow-y-auto">
         <SheetTitle className="px-4 pt-4 text-lg">{item.spec.target_name}</SheetTitle>
         <SheetDescription className="px-4">
           {t("vmware.drawer.description", { source: source?.vm.name ?? item.spec.source_ref })}

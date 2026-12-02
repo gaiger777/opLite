@@ -83,7 +83,7 @@ it("a store job copies to a remote store and a changed target clears the remote 
     }),
   );
   renderPage(<BackupJobsPage />);
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create backup schedule" }));
   const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
   await user.type(within(dialog).getByLabelText("Name"), "offsite");
   await user.type(within(dialog).getByLabelText("Time (UTC)"), "03:00");
@@ -188,7 +188,7 @@ it("asks again for the remote target when a late list changes a new job's target
     }),
   );
   renderPage(<BackupJobsPage />);
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create backup schedule" }));
   const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
   await user.type(within(dialog).getByLabelText("Name"), "offsite");
   await user.type(within(dialog).getByLabelText("Time (UTC)"), "03:00");

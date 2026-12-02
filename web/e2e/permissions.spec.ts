@@ -50,8 +50,9 @@ test("a folder user sees only their folder and signs in with a second factor", a
   await page.goto("/");
   await expect(page).toHaveURL(/\/login/);
   await signIn(page);
-  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Live" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
+  // 머리줄의 연결 표시는 끊겼을 때만 보인다(계획 85) — 이어진 상태는 속성으로 본다.
+  await expect(page.locator('[data-live="live"]')).toBeAttached();
 
   // VM 목록: /teamA의 a1만. 다른 폴더(b1)와 루트(r1)의 VM은 없다.
   await openItem(page, "Virtual machines");
@@ -139,5 +140,5 @@ test("a folder user sees only their folder and signs in with a second factor", a
   await expect.poll(step, { timeout: 40_000, intervals: [500] }).toBeGreaterThan(confirmed);
   await code.fill(totp(secret, step()));
   await page.getByRole("button", { name: "Verify" }).click();
-  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
 });

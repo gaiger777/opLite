@@ -31,7 +31,7 @@ async function signIn(page: Page) {
   await page.getByLabel("Username").fill(user);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /^Hello, / })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
 }
 
 /** 이전 묶음의 화면 하나(합친 목록·원본 연결은 "Migrate & import" 항목의 화면 안 탭, 계획 80-7) */
@@ -56,7 +56,7 @@ test("migrates a running VMware VM warm, cuts it over and exports it as OVA", as
   await expect(add.getByText(vsphere.fingerprint)).toBeVisible();
   await add.getByRole("button", { name: "Trust and connect" }).click();
   await expect(add).toBeHidden();
-  const sources = page.getByRole("table", { name: "Connected vCenter & ESXi" });
+  const sources = page.getByRole("table", { name: "Source connections" });
   await expect(sources.getByRole("row", { name: /vc1/ })).toContainText("Connected");
 
   // ② 마법사: VMware 카드 → 연결 → 나무에서 Prod 폴더의 web01 → 기본 풀·켜지 않기 → 방식·일정(계획 이름) → 미리 확인 → 시작

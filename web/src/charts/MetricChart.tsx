@@ -12,6 +12,7 @@ import {
 } from "@/charts/metrics";
 import type { ChartLine } from "@/charts/TimeChart";
 import { Button } from "@/components/ui/button";
+import { useNow } from "@/lib/useNow";
 import {
   Table,
   TableBody,
@@ -39,8 +40,33 @@ function timeText(ms: number, range: Range, language: string): string {
     : date.toLocaleString(language, { dateStyle: "short", timeStyle: "short" });
 }
 
+/** "지금"으로 볼 끝 칸 수: 마지막 칸은 아직 차는 중일 수 있어 그 앞 칸까지 본다 */
+const NOW_BUCKETS = 2;
+
 /**
- * 지표 차트 하나: 제목, uPlot 차트(AVG 선과 MAX·MIN 띠), 범례(AVG·MAX·MIN, 있으면 p50·p95 — 근사면 "≈"), "표로 보기".
+ * "지금" 값: 끝 칸(들)에 값이 있을 때만. 그 앞의 값은 지금이 아니다 — 멈춘 VM의 몇 시간 전 값을 "지금"이라 하지 않는다("—").
+ * 서버가 열을 지금까지 채워 주지 않을 수도 있으므로(끝난 뒤의 칸이 아예 없다) `at`을 주면 그 칸의 시각도 본다: 칸의 시작이
+ * 지금보다 세 칸 넘게 옛것이면(끝 두 칸 + 차는 중인 칸) 지금이 아니다.
+ */
+export function nowValue(
+  values: readonly (number | null)[],
+  at?: { start: number; step: number; now: number },
+): number | null {
+  for (let i = values.length - 1; i >= Math.max(0, values.length - NOW_BUCKETS); i -= 1) {
+    const v = values[i];
+    if (v !== null && v !== undefined) {
+      if (at && at.step > 0 && at.now - (at.start + i * at.step) > (NOW_BUCKETS + 1) * at.step) {
+        return null;
+      }
+      return v;
+    }
+  }
+  return null;
+}
+
+/**
+ * 지표 차트 하나(계획 85 틀 T4): 머리에 제목 + 통계 한 줄("지금 8 % · 평균 7.8 % · 최대 18.5 %") + "표로 보기", 그 아래 uPlot
+ * 차트(AVG 선과 MAX·MIN 띠). "표로 보기"를 눌렀을 때만 요약 표(AVG·MAX·MIN, 있으면 p50·p95 — 근사면 "≈")와 시각별 값 표가 펴진다.
  * 차트에는 화면 읽기 프로그램이 읽을 요약(`aria-label`)을 단다.
  */
 export function MetricChart({
@@ -62,6 +88,8 @@ export function MetricChart({
   const { t, i18n } = useTranslation();
   const id = useId();
   const [table, setTable] = useState(false);
+  // "지금" 값이 낡았는지 보는 시각(30초마다)
+  const now = useNow(30_000);
   const title = titleProp ?? t(`metrics.chart.${spec.id}`);
   const times = useMemo(() => (series ? pointTimes(series, spec.fields) : []), [series, spec]);
   const lines = useMemo<ChartLine[]>(
@@ -79,6 +107,8 @@ export function MetricChart({
   );
 
   let body: React.ReactNode;
+  let statLine: React.ReactNode = null;
+  let tableButton: React.ReactNode = null;
   if (!series) {
     body = query.isError ? (
       <p className="text-sm text-destructive">{errorMessage(t, query.error)}</p>
@@ -105,6 +135,55 @@ export function MetricChart({
         )
         .join("; "),
     });
+    const multi = stats.length > 1;
+    // 머리의 통계 한 줄(계획 85 틀 T4): 선마다 "지금 · 평균 · 최대"(선이 여럿이면 색 점과 이름을 앞에). 나머지는 "표로 보기".
+    statLine = (
+      <p
+        data-slot="metric-stats"
+        className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums"
+      >
+        {stats.map(({ field, stat }, i) => (
+          <span key={field} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            {multi && (
+              <>
+                <span
+                  aria-hidden
+                  className="inline-block size-2 rounded-full"
+                  style={{ background: `var(--chart-${(i % 5) + 1})` }}
+                />
+                <span>{t(`metrics.field.${field}`)}</span>
+              </>
+            )}
+            <span>
+              {t("metrics.now")}{" "}
+              <span className="font-medium text-foreground">
+                {fmt(
+                  nowValue(lines[i]!.values, { start: series.start, step: series.step_ms, now }),
+                )}
+              </span>
+            </span>
+            <span>
+              · {t("metrics.avgShort")} {fmt(stat.avg)}
+            </span>
+            <span>
+              · {t("metrics.maxShort")} {fmt(stat.max)}
+            </span>
+          </span>
+        ))}
+      </p>
+    );
+    tableButton = (
+      <Button
+        variant="ghost"
+        size="sm"
+        className="ml-auto shrink-0"
+        aria-expanded={table}
+        aria-label={t(table ? "metrics.hideTableOf" : "metrics.showTableOf", { title })}
+        onClick={() => setTable(!table)}
+      >
+        {t(table ? "metrics.hideTable" : "metrics.showTable")}
+      </Button>
+    );
     body = (
       <>
         <div role="img" aria-label={summary}>
@@ -112,46 +191,6 @@ export function MetricChart({
             <TimeChart times={times} lines={lines} unit={spec.unit} height={height} />
           </Suspense>
         </div>
-        <Table aria-label={t("metrics.legendOf", { title })} className="text-xs">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("metrics.series")}</TableHead>
-              <TableHead>{t("metrics.avg")}</TableHead>
-              <TableHead>{t("metrics.max")}</TableHead>
-              <TableHead>{t("metrics.min")}</TableHead>
-              {hasPct && (
-                <>
-                  <TableHead>{approx ? `${t("metrics.p50")} ≈` : t("metrics.p50")}</TableHead>
-                  <TableHead>{approx ? `${t("metrics.p95")} ≈` : t("metrics.p95")}</TableHead>
-                </>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {stats.map(({ field, stat }, i) => (
-              <TableRow key={field}>
-                <TableCell>
-                  <span
-                    aria-hidden
-                    className="mr-1.5 inline-block size-2 rounded-full"
-                    style={{ background: `var(--chart-${(i % 5) + 1})` }}
-                  />
-                  {t(`metrics.field.${field}`)}
-                </TableCell>
-                <TableCell className="tabular-nums">{fmt(stat.avg)}</TableCell>
-                <TableCell className="tabular-nums">{fmt(stat.max)}</TableCell>
-                <TableCell className="tabular-nums">{fmt(stat.min)}</TableCell>
-                {hasPct && (
-                  <>
-                    <TableCell className="tabular-nums">{fmt(pct[i]?.p50)}</TableCell>
-                    <TableCell className="tabular-nums">{fmt(pct[i]?.p95)}</TableCell>
-                  </>
-                )}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {approx && <p className="text-xs text-muted-foreground">{t("metrics.approxNote")}</p>}
         {series.covered_from !== undefined && (
           <p className="text-xs text-muted-foreground">
             {t("metrics.coveredFrom", {
@@ -159,36 +198,73 @@ export function MetricChart({
             })}
           </p>
         )}
-        <div>
-          <Button variant="ghost" size="sm" aria-expanded={table} onClick={() => setTable(!table)}>
-            {t(table ? "metrics.hideTable" : "metrics.showTable")}
-          </Button>
-        </div>
         {table && (
-          <div className="max-h-64 overflow-y-auto">
-            <Table aria-label={t("metrics.tableOf", { title })} className="text-xs">
+          <>
+            <Table aria-label={t("metrics.legendOf", { title })} className="text-xs">
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t("metrics.time")}</TableHead>
-                  {spec.fields.map((field) => (
-                    <TableHead key={field}>{t(`metrics.field.${field}`)}</TableHead>
-                  ))}
+                  <TableHead>{t("metrics.series")}</TableHead>
+                  <TableHead>{t("metrics.avg")}</TableHead>
+                  <TableHead>{t("metrics.max")}</TableHead>
+                  <TableHead>{t("metrics.min")}</TableHead>
+                  {hasPct && (
+                    <>
+                      <TableHead>{approx ? `${t("metrics.p50")} ≈` : t("metrics.p50")}</TableHead>
+                      <TableHead>{approx ? `${t("metrics.p95")} ≈` : t("metrics.p95")}</TableHead>
+                    </>
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {times.map((time, i) => (
-                  <TableRow key={time}>
-                    <TableCell>{timeText(time, range, i18n.language)}</TableCell>
-                    {lines.map((line) => (
-                      <TableCell key={line.label} className="tabular-nums">
-                        {fmt(line.values[i])}
-                      </TableCell>
-                    ))}
+                {stats.map(({ field, stat }, i) => (
+                  <TableRow key={field}>
+                    <TableCell>
+                      <span
+                        aria-hidden
+                        className="mr-1.5 inline-block size-2 rounded-full"
+                        style={{ background: `var(--chart-${(i % 5) + 1})` }}
+                      />
+                      {t(`metrics.field.${field}`)}
+                    </TableCell>
+                    <TableCell className="tabular-nums">{fmt(stat.avg)}</TableCell>
+                    <TableCell className="tabular-nums">{fmt(stat.max)}</TableCell>
+                    <TableCell className="tabular-nums">{fmt(stat.min)}</TableCell>
+                    {hasPct && (
+                      <>
+                        <TableCell className="tabular-nums">{fmt(pct[i]?.p50)}</TableCell>
+                        <TableCell className="tabular-nums">{fmt(pct[i]?.p95)}</TableCell>
+                      </>
+                    )}
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
-          </div>
+            {approx && <p className="text-xs text-muted-foreground">{t("metrics.approxNote")}</p>}
+            <div className="max-h-64 overflow-y-auto">
+              <Table aria-label={t("metrics.tableOf", { title })} className="text-xs">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t("metrics.time")}</TableHead>
+                    {spec.fields.map((field) => (
+                      <TableHead key={field}>{t(`metrics.field.${field}`)}</TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {times.map((time, i) => (
+                    <TableRow key={time}>
+                      <TableCell>{timeText(time, range, i18n.language)}</TableCell>
+                      {lines.map((line) => (
+                        <TableCell key={line.label} className="tabular-nums">
+                          {fmt(line.values[i])}
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </>
         )}
       </>
     );
@@ -196,9 +272,16 @@ export function MetricChart({
 
   return (
     <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
-      <h3 id={id} className="text-sm font-medium">
-        {title}
-      </h3>
+      {/* 제목 줄(오른쪽 "표로 보기") 아래에 통계 한 줄 — 옆 차트와 머리 높이가 같아 차트가 나란히 선다 */}
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-h-7 items-center gap-3">
+          <h3 id={id} className="text-sm font-medium">
+            {title}
+          </h3>
+          {tableButton}
+        </div>
+        {statLine}
+      </div>
       {body}
     </section>
   );

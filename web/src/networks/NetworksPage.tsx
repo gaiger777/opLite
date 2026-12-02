@@ -1,34 +1,28 @@
-import { ArrowRightLeft, Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { RowConfigMenu } from "@/declarative/ConfigMenu";
+import { useConfigMenu } from "@/declarative/ConfigMenu";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Network, Node } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
-import { PermissionsButton, PermissionsSheet } from "@/permissions/PermissionsSheet";
+import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { PageHeader } from "@/components/PageHeader";
+import { type RowAction, RowActions, useOpener } from "@/components/RowActions";
 import { ViewToggle } from "@/layout/PageTabs";
-import { TableMessage } from "@/components/TableMessage";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
 import { migrationOf, progress, useMigrations } from "@/migration/migration";
@@ -38,7 +32,7 @@ import {
   addressCount,
   hasUsageBar,
   NetworkSheet,
-  UsageBar,
+  SubnetUsageBar,
   useNetworkIps,
 } from "@/sdn/NetworkSheet";
 import {
@@ -133,6 +127,13 @@ export function bridgeNodes(network: Network, nodes: Node[]) {
   return { having, noVlan };
 }
 
+/** 목록의 고정 첫 줄: 늘 있는 내장 NAT(`user`). 리소스가 아니라 동작이 없다. */
+const BUILTIN = { id: "builtin-user", name: USER_NETWORK, builtin: true } as const;
+type Row = Network | typeof BUILTIN;
+const PINNED: readonly Row[] = [BUILTIN];
+const FIT = { rowHeight: 48 };
+const isBuiltin = (row: Row): row is typeof BUILTIN => "builtin" in row;
+
 export function NetworksPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
@@ -154,7 +155,6 @@ export function NetworksPage() {
     (!isProvider(network) || bridges);
   const delegates = (network: Network) =>
     perms.has("permission.modify", objectTarget("network", network));
-  const actions = write || perms.anywhere("permission.modify");
   const [sharingPerms, setSharingPerms] = useState<Network | null>(null);
   // SDN 네트워크의 서랍(서브넷·주소). 목록이 바뀌면 새 것을 보인다.
   const [opened, setOpened] = useState<string | null>(null);
@@ -198,196 +198,284 @@ export function NetworksPage() {
     return lines.length > 0 ? lines : undefined;
   };
 
+  const state = useTableState("networks");
+  // 메뉴·주 동작이 연 대화상자·서랍이 닫히면 포커스를 그 단추로 돌린다(메뉴 항목은 닫히면 사라진다).
+  const opener = useOpener();
+  const { from } = opener;
+  const vlanText = (network: Network) =>
+    isProvider(network)
+      ? providerLabel(network)
+      : String(network.spec.vxlan?.vni ?? network.spec.vlan ?? "—");
+  const rowActions = (network: Network): { primary?: RowAction; items: (RowAction | false)[] } => {
+    const used = users(network);
+    const routingUse = routing(network);
+    // VM·라우터·유동 IP가 쓰는 네트워크는 서버가 지우지 않는다 — 까닭을 메뉴에서 말한다.
+    const deleteReason =
+      used === undefined
+        ? t("networks.usersUnknown")
+        : used > 0
+          ? t("networks.inUse")
+          : routingUse.routers + routingUse.fips > 0
+            ? t("networks.inUseRouting")
+            : null;
+    return {
+      primary: isSdnNetwork(network)
+        ? {
+            id: "open",
+            label: t("table.open"),
+            onSelect: (el) => from(el, () => setOpened(network.id)),
+          }
+        : undefined,
+      items: [
+        writes(network) &&
+          canMigrate &&
+          !isSdnNetwork(network) &&
+          !migrationOf(migrations.data, network.name) && {
+            id: "migrate",
+            label: t("networks.migrate"),
+            onSelect: (el) => from(el, () => setMigrating(network.id)),
+          },
+        delegates(network) && {
+          id: "permissions",
+          label: t("nav.permissions"),
+          onSelect: (el) => from(el, () => setSharingPerms(network)),
+        },
+        writes(network) && {
+          id: "delete",
+          label: t("common.delete"),
+          destructive: true,
+          reason: deleteReason,
+          onSelect: (el) => from(el, () => setDeleting(network)),
+        },
+      ],
+    };
+  };
+  const columns: Column<Row>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (row) => row.name,
+      className: "font-medium",
+      cell: (row) =>
+        isBuiltin(row) ? (
+          <span className="inline-flex items-center gap-2 text-muted-foreground">
+            {row.name}
+            <StatusChip tone="neutral">{t("networks.builtin")}</StatusChip>
+          </span>
+        ) : (
+          <>
+            {isSdnNetwork(row) ? (
+              <button
+                type="button"
+                className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={(e) => from(e.currentTarget, () => setOpened(row.id))}
+              >
+                {row.name}
+              </button>
+            ) : (
+              row.name
+            )}
+            <MigrationChip
+              migration={migrationOf(migrations.data, row.name)}
+              onOpen={(el) => from(el, () => setMigrating(row.id))}
+            />
+          </>
+        ),
+    },
+    {
+      id: "kind",
+      header: t("networks.kind"),
+      value: (row) =>
+        isBuiltin(row) ? t("networks.builtinKind") : t(`networks.kinds.${kindOf(row.spec)}`),
+      cell: (row) =>
+        isBuiltin(row) ? (
+          <span className="text-muted-foreground">{t("networks.builtinKind")}</span>
+        ) : (
+          t(`networks.kinds.${kindOf(row.spec)}`)
+        ),
+    },
+    {
+      id: "bridge",
+      header: t("networks.bridge"),
+      priority: 2,
+      value: (row) => (isBuiltin(row) ? "" : bridgeName(row.spec)),
+      className: "font-mono text-xs",
+      cell: (row) => (isBuiltin(row) ? "—" : bridgeName(row.spec)),
+    },
+    {
+      id: "vlan",
+      header: t("networks.vlanVni"),
+      priority: 3,
+      cell: (row) => (isBuiltin(row) ? "—" : vlanText(row)),
+    },
+    {
+      id: "mtu",
+      header: t("networks.mtu"),
+      priority: 3,
+      cell: (row) => (isBuiltin(row) ? "—" : mtuOf(row.spec)),
+    },
+    {
+      id: "subnets",
+      header: t("sdn.subnets.title"),
+      priority: 2,
+      className: "whitespace-normal",
+      cell: (row) => (!isBuiltin(row) && isSdnNetwork(row) ? <SubnetsCell network={row} /> : "—"),
+    },
+    {
+      id: "nodes",
+      header: t("networks.nodes"),
+      className: "whitespace-normal",
+      cell: (row) => {
+        if (isBuiltin(row)) {
+          return <span className="text-muted-foreground">{t("networks.builtinNodes")}</span>;
+        }
+        const { having, noVlan } = bridgeNodes(row, nodes.data ?? []);
+        return (
+          <>
+            {!nodes.isSuccess ? (
+              "—"
+            ) : having.length === 0 ? (
+              <span className="text-destructive">
+                {isProvider(row)
+                  ? t("sdn.physnet.noNode", { physnet: row.spec.sdn?.provider?.physnet })
+                  : t(isSdnNetwork(row) ? "sdn.noChassis" : "networks.noNode")}
+              </span>
+            ) : (
+              having.map((n) => n.name).join(", ")
+            )}
+            {noVlan.length > 0 && (
+              <div className="text-xs text-destructive">
+                {t("networks.noVlanFiltering", { nodes: noVlan.map((n) => n.name).join(", ") })}
+              </div>
+            )}
+          </>
+        );
+      },
+    },
+    {
+      id: "vms",
+      header: t("networks.vms"),
+      numeric: true,
+      value: (row) => (isBuiltin(row) ? -1 : (users(row) ?? -1)),
+      cell: (row) =>
+        isBuiltin(row)
+          ? vms.isSuccess
+            ? vms.data.filter((vm) => vm.spec.nics?.some((nic) => nic.network === USER_NETWORK))
+                .length
+            : "—"
+          : (users(row) ?? "—"),
+    },
+    {
+      id: "actions",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (row) =>
+        isBuiltin(row) ? null : <NetworkRowActions network={row} {...rowActions(row)} />,
+    },
+  ];
+  const list = networks.data ?? [];
+
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         id="networks-title"
-        title={t("nav.networks")}
+        nav="/networks"
         help="networks"
         intro={t("help.networks.intro")}
         actions={
           <>
             <ViewToggle />
-            {(write || bridges) && (
-              <Button onClick={() => setCreating(true)}>
+            {/*
+              파란 단추는 화면에 하나만: 목록이 비면 빈 상태 판의 단추만 보인다. 읽는 동안은 자리를 지킨 채 막아 둔다
+              (다 읽은 뒤 단추가 튀어나오지 않게).
+            */}
+            {(write || bridges) && !(networks.isSuccess && list.length === 0) && (
+              <Button disabled={networks.isPending} onClick={() => setCreating(true)}>
                 <Plus />
-                {t("common.create")}
+                {t("networks.createTitle")}
               </Button>
             )}
           </>
         }
       />
-      <p className="text-sm text-muted-foreground">{t("networks.userNote")}</p>
-      {networks.isSuccess && networks.data.length === 0 ? (
-        <EmptyState
-          title={t("networks.empty")}
-          description={t("help.networks.empty")}
-          diagram="sdn"
-          help="networks.page"
-          action={
-            (write || bridges) && (
-              <Button onClick={() => setCreating(true)}>
-                <Plus />
-                {t("networks.createTitle")}
-              </Button>
-            )
-          }
-        />
-      ) : (
-        <Table aria-labelledby="networks-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("networks.kind")}</TableHead>
-              <TableHead>{t("networks.bridge")}</TableHead>
-              <TableHead>{t("networks.vlanVni")}</TableHead>
-              <TableHead>{t("networks.mtu")}</TableHead>
-              <TableHead>{t("sdn.subnets.title")}</TableHead>
-              <TableHead>{t("networks.nodes")}</TableHead>
-              <TableHead>{t("networks.vms")}</TableHead>
-              {actions && (
-                <TableHead>
-                  <span className="sr-only">{t("vms.actions")}</span>
-                </TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(networks.data ?? []).length === 0 && (
-              <TableMessage
-                colSpan={actions ? 9 : 8}
-                query={networks}
-                empty={t("networks.empty")}
-              />
-            )}
-            {(networks.data ?? []).map((network) => {
-              const { having, noVlan } = bridgeNodes(network, nodes.data ?? []);
-              const used = users(network);
-              const routingUse = routing(network);
-              return (
-                <TableRow key={network.id}>
-                  <TableCell className="font-medium">
-                    {isSdnNetwork(network) ? (
-                      <button
-                        type="button"
-                        className="underline-offset-4 hover:underline"
-                        aria-label={t("sdn.sheet.open", { name: network.name })}
-                        onClick={() => setOpened(network.id)}
-                      >
-                        {network.name}
-                      </button>
-                    ) : (
-                      network.name
-                    )}
-                    <MigrationChip
-                      migration={migrationOf(migrations.data, network.name)}
-                      onOpen={() => setMigrating(network.id)}
-                    />
-                  </TableCell>
-                  <TableCell>{t(`networks.kinds.${kindOf(network.spec)}`)}</TableCell>
-                  <TableCell className="font-mono text-xs">{bridgeName(network.spec)}</TableCell>
-                  <TableCell>
-                    {isProvider(network)
-                      ? providerLabel(network)
-                      : (network.spec.vxlan?.vni ?? network.spec.vlan ?? "—")}
-                  </TableCell>
-                  <TableCell>{mtuOf(network.spec)}</TableCell>
-                  <TableCell>
-                    {isSdnNetwork(network) ? <SubnetsCell network={network} /> : "—"}
-                  </TableCell>
-                  <TableCell>
-                    {!nodes.isSuccess ? (
-                      "—"
-                    ) : having.length === 0 ? (
-                      <span className="text-destructive">
-                        {isProvider(network)
-                          ? t("sdn.physnet.noNode", {
-                              physnet: network.spec.sdn?.provider?.physnet,
-                            })
-                          : t(isSdnNetwork(network) ? "sdn.noChassis" : "networks.noNode")}
-                      </span>
-                    ) : (
-                      having.map((n) => n.name).join(", ")
-                    )}
-                    {noVlan.length > 0 && (
-                      <div className="text-xs text-destructive">
-                        {t("networks.noVlanFiltering", {
-                          nodes: noVlan.map((n) => n.name).join(", "),
-                        })}
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {used ?? "—"}
-                    {writes(network) && used !== undefined && used > 0 && (
-                      <div className="text-xs text-muted-foreground">{t("networks.inUse")}</div>
-                    )}
-                  </TableCell>
-                  {actions && (
-                    <TableCell className="text-right whitespace-nowrap">
-                      {writes(network) &&
-                        canMigrate &&
-                        !isSdnNetwork(network) &&
-                        !migrationOf(migrations.data, network.name) && (
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("migration.openNamed", { name: network.name })}
-                            onClick={() => setMigrating(network.id)}
-                          >
-                            <ArrowRightLeft />
-                          </Button>
-                        )}
-                      {delegates(network) && (
-                        <PermissionsButton
-                          name={network.name}
-                          onClick={() => setSharingPerms(network)}
-                        />
-                      )}
-                      {writes(network) && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("common.deleteNamed", { name: network.name })}
-                          // VM·라우터·유동 IP가 쓰는 네트워크는 서버가 지우지 않는다.
-                          disabled={used !== 0 || routingUse.routers + routingUse.fips > 0}
-                          onClick={() => setDeleting(network)}
-                        >
-                          <Trash2 />
-                        </Button>
-                      )}
-                      <RowConfigMenu
-                        target={{ kind: "network", id: network.id, name: network.name }}
-                      />
-                    </TableCell>
-                  )}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable<Row>
+        id="networks"
+        labelledBy="networks-title"
+        // 내장 NAT(`user`)는 목록에 없어 따로 문장으로 알리던 것 — 흐린 고정 첫 줄로 보인다(계획 85 §3.5)
+        rows={list}
+        pinned={PINNED}
+        columns={columns}
+        rowId={(row) => row.id}
+        rowName={(row) => row.name}
+        query={networks}
+        state={state}
+        search={(row) =>
+          isBuiltin(row)
+            ? `${row.name} nat`
+            : [
+                row.name,
+                t(`networks.kinds.${kindOf(row.spec)}`),
+                bridgeName(row.spec),
+                vlanText(row),
+                ...(row.spec.subnets ?? []).map((s) => s.cidr),
+              ].join(" ")
+        }
+        searchLabel={t("networks.search")}
+        pageSize="fit"
+        // SDN 네트워크 줄은 서브넷·사용 막대로 두 줄이다
+        fit={FIT}
+        empty={t("networks.empty")}
+        emptyState={
+          <EmptyState
+            title={t("networks.empty")}
+            description={t("help.networks.empty")}
+            diagram="sdn"
+            help="networks.page"
+            action={
+              (write || bridges) && (
+                <Button onClick={() => setCreating(true)}>
+                  <Plus />
+                  {t("networks.createTitle")}
+                </Button>
+              )
+            }
+          />
+        }
+      />
       {creating && <CreateNetworkDialog bridges={bridges} onClose={() => setCreating(false)} />}
       {migratingNetwork && (
-        <MigrationWizard source={migratingNetwork} onClose={() => setMigrating(null)} />
+        <MigrationWizard
+          source={migratingNetwork}
+          onClose={() => {
+            setMigrating(null);
+            opener.back();
+          }}
+        />
       )}
       {openedNetwork && (
         <NetworkSheet
           network={openedNetwork}
           writes={writes(openedNetwork)}
-          onClose={() => setOpened(null)}
+          onClose={() => {
+            setOpened(null);
+            opener.back();
+          }}
         />
       )}
       {sharingPerms && (
         <PermissionsSheet
           target={objectTarget("network", sharingPerms)}
           label={sharingPerms.name}
-          onClose={() => setSharingPerms(null)}
+          onClose={() => {
+            setSharingPerms(null);
+            opener.back();
+          }}
         />
       )}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
+        returnFocus={opener.ref}
         title={t("networks.deleteTitle", { name: deleting?.name })}
         description={t("networks.deleteDescription")}
         confirmLabel={t("common.delete")}
@@ -402,13 +490,32 @@ export function NetworksPage() {
   );
 }
 
+/** 행 동작: 주 동작 "열기"(SDN 네트워크의 서랍) + ⋯(옮기기·권한·변경 기록·YAML·삭제) */
+function NetworkRowActions({
+  network,
+  primary,
+  items,
+}: {
+  network: Network;
+  primary?: RowAction;
+  items: (RowAction | false)[];
+}) {
+  const config = useConfigMenu({ kind: "network", id: network.id, name: network.name });
+  return (
+    <>
+      <RowActions name={network.name} primary={primary} items={items} menu={config.items} />
+      {config.host}
+    </>
+  );
+}
+
 /** 진행 중인 옮기기 칩(누르면 마법사의 진행 단계) */
 function MigrationChip({
   migration,
   onOpen,
 }: {
   migration: ReturnType<typeof migrationOf>;
-  onOpen(): void;
+  onOpen(el: HTMLElement): void;
 }) {
   const { t } = useTranslation();
   if (!migration) {
@@ -420,7 +527,7 @@ function MigrationChip({
       type="button"
       className="ml-2 align-middle"
       aria-label={t("migration.chipLabel", { name: migration.name, moved, total })}
-      onClick={onOpen}
+      onClick={(e) => onOpen(e.currentTarget)}
     >
       <StatusChip tone="info" busy={migration.status.phase === "running"}>
         {t("migration.chip", { moved, total })}
@@ -446,7 +553,7 @@ function SubnetsCell({ network }: { network: Network }) {
             <span className="font-mono text-xs">{s.cidr}</span>
             {usage && (
               <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                {hasUsageBar(usage.size) && <UsageBar used={usage.used} size={usage.size} />}
+                {hasUsageBar(usage.size) && <SubnetUsageBar used={usage.used} size={usage.size} />}
                 {t("sdn.ips.usedShort", { used: usage.used, size: addressCount(usage.size) })}
               </span>
             )}
@@ -564,6 +671,7 @@ function CreateNetworkDialog({ bridges, onClose }: { bridges: boolean; onClose()
 
   return (
     <FormDialog
+      size="lg"
       title={t("networks.createTitle")}
       description={t("networks.createDescription")}
       submitLabel={t("common.create")}
