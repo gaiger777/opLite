@@ -176,7 +176,7 @@ it.each(OLD_NAV_PATHS)("still opens %s", async (path) => {
 it.each([
   ["/migrations", "Migrate & import"],
   ["/migrations/-new", "New migration"],
-  ["/migrations/sources", "Connected vCenter & ESXi"],
+  ["/migrations/sources", "Source connections"],
   ["/vm-exports", "Exports"],
 ])("opens %s lazily", async (path, title) => {
   server.use(
@@ -254,7 +254,11 @@ it("opens /dr-plans under Protection", async () => {
   server.use(http.get(apiUrl("/dr-plans"), () => HttpResponse.json({ revision: 1, items: [] })));
   renderApp("/dr-plans");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "DR" }, { timeout: 3000 }),
+    await screen.findByRole(
+      "heading",
+      { level: 1, name: "Disaster recovery (DR)" },
+      { timeout: 3000 },
+    ),
   ).toBeInTheDocument();
   const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
   expect(within(crumbs).getByText("Protection")).toBeInTheDocument();
@@ -262,7 +266,7 @@ it("opens /dr-plans under Protection", async () => {
     "href",
     "/remotes",
   );
-  expect(within(crumbs).getByText("DR (disaster recovery)")).toHaveAttribute(
+  expect(within(crumbs).getByText("Disaster recovery (DR)")).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -282,7 +286,7 @@ it("merges remote clusters into one item with the manage tab for admins", async 
   ).toEqual([
     ["Remote replication", "/remotes"],
     ["Remote clusters", "/remotes/-manage"],
-    ["DR (disaster recovery)", "/dr-plans"],
+    ["Disaster recovery (DR)", "/dr-plans"],
   ]);
 });
 

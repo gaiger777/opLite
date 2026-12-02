@@ -41,7 +41,7 @@ export function SearchButton({ onOpen }: { onOpen(): void }) {
 }
 
 /**
- * "+ 만들기" 메뉴. 쓰기 권한이 있는 것만 보이고, 하나도 없으면(viewer) 단추가 없다. `c` 단축키가 연다(`open`).
+ * "+"(만들기) 메뉴. 쓰기 권한이 있는 것만 보이고, 하나도 없으면(viewer) 단추가 없다. `c` 단축키가 연다(`open`).
  */
 export function CreateMenu({
   open,
@@ -61,9 +61,14 @@ export function CreateMenu({
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
-        <Button aria-label={t("create.menu")}>
+        {/* 중립 아이콘 단추(계획 85 진단 C8): 브랜드 파랑은 화면의 주 동작 하나에만 쓴다 */}
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label={t("create.menu")}
+          title={t("common.create")}
+        >
           <Icon />
-          <span className="hidden sm:inline">{t("common.create")}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">

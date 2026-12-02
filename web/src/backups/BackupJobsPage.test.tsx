@@ -102,7 +102,7 @@ it("creates a job that copies its backups to a remote cluster", async () => {
     }),
   );
   renderPage(<BackupJobsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create backup schedule" }));
   const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
   await userEvent.type(within(dialog).getByLabelText("Name"), "offsite");
   await userEvent.type(within(dialog).getByLabelText("Time (UTC)"), "03:00");
@@ -164,7 +164,7 @@ it("creates a job after checking the form", async () => {
     }),
   );
   renderPage(<BackupJobsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create backup schedule" }));
   const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
   // 백업 풀만 고를 수 있다.
   expect(
@@ -283,12 +283,12 @@ it("lets operators change jobs and viewers only read them", async () => {
   mockLists({ "backup-job": [nightly] });
   const { unmount } = renderPage(<BackupJobsPage />, { as: { ...ADMIN, role: "operator" } });
   expect(await screen.findByRole("button", { name: "Run nightly now" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Create" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Create backup schedule" })).toBeInTheDocument();
   unmount();
   renderPage(<BackupJobsPage />, { as: { ...ADMIN, role: "viewer" } });
   expect(await screen.findByText("nightly")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Run nightly now" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create backup schedule" })).not.toBeInTheDocument();
 });
 
 it("makes incremental backups between full ones", async () => {
@@ -375,6 +375,7 @@ it("explains backup schedules and offers to create one when there are none", asy
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.getByRole("heading", { name: "Backup schedules" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Create backup schedule" }));
+  // 머리의 단추(첫째)와 빈 상태 판의 단추(둘째)가 같은 이름이다 — 빈 상태 판의 것을 누른다
+  await userEvent.click(screen.getAllByRole("button", { name: "Create backup schedule" })[1]!);
   expect(await screen.findByRole("dialog", { name: "Create backup schedule" })).toBeVisible();
 });

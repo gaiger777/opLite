@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { BellPlus, BellRing, Pencil, Plus, Trash2 } from "lucide-react";
+import { BellPlus, BellRing, Plus } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -44,25 +44,19 @@ import { ApiError, api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { InfoButton } from "@/components/InfoButton";
+import { RowActions } from "@/components/RowActions";
 import { StatusChip } from "@/components/StatusChip";
-import { TableMessage } from "@/components/TableMessage";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { hwConditionText, kindName, metricName } from "@/rules/describe";
 import { ExprError, parseRule, printRule } from "@/rules/expr";
 import { loadRuleStrings } from "@/rules/strings";
@@ -177,6 +171,8 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
   }
 }
 
+const FILTER_KEYS = ["enabled", "severity"] as const;
+
 /** 경보 규칙 표. 누구나 읽고 admin만 바꾼다. 규칙은 watch로 받지 않으므로 바꾼 뒤 다시 읽는다. */
 export function AlertRulesTab({
   prefill,
@@ -212,9 +208,133 @@ export function AlertRulesTab({
   const opener = useRef<HTMLElement | null>(null);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["alert-rules"] });
   const list = rules.data ?? [];
-  const cols = admin ? 6 : 5;
   const defaults = list.filter(isDefaultRule);
   const [attachOpen, setAttachOpen] = useState(false);
+  // 탭(`?tab=rules`)은 그대로 두고 찾기·정렬만 주소에 더한다.
+  const state = useTableState("alert-rules", FILTER_KEYS);
+  const conditionOfRule = (rule: AlertRule) =>
+    isTree(rule.spec.condition)
+      ? (rule.status.expression ?? printRule(rule.spec.condition, rule.spec.for_secs))
+      : conditionText(t, rule.spec.condition);
+  const create = (
+    <Button
+      disabled={!rules.isSuccess}
+      onClick={(e) => {
+        opener.current = e.currentTarget;
+        setDialog({ rule: null });
+      }}
+    >
+      <Plus />
+      {t("alerts.rules.create")}
+    </Button>
+  );
+  const columns: Column<AlertRule>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (rule) => rule.name,
+      className: "font-medium",
+      cell: (rule) => (
+        <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="[overflow-wrap:anywhere] whitespace-normal">{rule.name}</span>
+          {isDefaultRule(rule) && (
+            <StatusChip tone="neutral">{t("alerts.rules.default")}</StatusChip>
+          )}
+        </span>
+      ),
+    },
+    {
+      id: "state",
+      header: t("common.state"),
+      value: (rule) => (rule.spec.enabled ? 0 : 1),
+      cell: (rule) => (
+        <StatusChip tone={rule.spec.enabled ? "success" : "neutral"}>
+          {t(rule.spec.enabled ? "alerts.rules.on" : "alerts.rules.off")}
+        </StatusChip>
+      ),
+    },
+    {
+      id: "condition",
+      header: t("alerts.rules.condition"),
+      // 이름이 영문 id라 조건이 뜻을 말한다 — 휴대폰 카드에도 늘 보인다
+      className: "max-w-md min-w-48 whitespace-normal",
+      cell: (rule) => (
+        <>
+          {isTree(rule.spec.condition) ? (
+            // 조건 트리는 CLI와 같은 식 한 줄(서버 `status.expression`, 옛 서버면 웹 출력기)
+            <span className="font-mono text-xs [overflow-wrap:anywhere]">
+              {conditionOfRule(rule)}
+            </span>
+          ) : (
+            conditionOfRule(rule)
+          )}
+          {!isTree(rule.spec.condition) && rule.spec.for_secs > 0 && (
+            <span className="block text-xs text-muted-foreground">
+              {t("alerts.rules.forText", { secs: rule.spec.for_secs })}
+            </span>
+          )}
+          {(rule.status.evaluator === "node" || rule.status.evaluator === "leader") && (
+            <StatusChip tone="neutral" className="mt-1">
+              {t(`alerts.rules.evaluator.${rule.status.evaluator}`)}
+            </StatusChip>
+          )}
+        </>
+      ),
+    },
+    {
+      id: "severity",
+      header: t("alerts.rules.severity"),
+      value: (rule) => SEVERITIES.indexOf(rule.spec.severity),
+      cell: (rule) => <SeverityBadge severity={rule.spec.severity} />,
+    },
+    {
+      id: "targets",
+      header: t("alerts.rules.targets"),
+      priority: 2,
+      className: "whitespace-normal",
+      cell: (rule) =>
+        rule.spec.targets.length > 0 ? (
+          rule.spec.targets.join(", ")
+        ) : (
+          // 대상 없는 규칙은 화면에만 울린다(계획 79).
+          <span className="text-muted-foreground">{t("alerts.rules.screenOnly")}</span>
+        ),
+    },
+    ...(admin
+      ? [
+          {
+            id: "actions",
+            header: t("vms.actions"),
+            actions: true,
+            cell: (rule: AlertRule) => (
+              <RowActions
+                name={rule.name}
+                primary={{
+                  id: "edit",
+                  label: t("alerts.rules.edit"),
+                  onSelect: (el) => {
+                    opener.current = el;
+                    setDialog({ rule });
+                  },
+                }}
+                items={[
+                  {
+                    id: "delete",
+                    label: t("common.delete"),
+                    destructive: true,
+                    onSelect: (el) => {
+                      opener.current = el;
+                      setDeleting(rule);
+                      setDeleteOpen(true);
+                    },
+                  },
+                ]}
+              />
+            ),
+          } satisfies Column<AlertRule>,
+        ]
+      : []),
+  ];
 
   return (
     <div className="flex flex-col gap-2">
@@ -235,136 +355,50 @@ export function AlertRulesTab({
               {t("alerts.rules.attach")}
             </Button>
           )}
-          <Button
-            disabled={!rules.isSuccess}
-            onClick={(e) => {
-              opener.current = e.currentTarget;
-              setDialog({ rule: null });
-            }}
-          >
-            <Plus />
-            {t("alerts.rules.create")}
-          </Button>
+          {create}
         </div>
       )}
-      {rules.isSuccess && list.length === 0 ? (
-        <EmptyState
-          icon={BellRing}
-          title={t("alerts.rules.empty")}
-          description={t("help.alertRules.empty")}
-          help="alerts.page"
-          action={
-            admin && (
-              <Button
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setDialog({ rule: null });
-                }}
-              >
-                <Plus />
-                {t("alerts.rules.create")}
-              </Button>
-            )
-          }
-        />
-      ) : (
-        <Table aria-label={t("alerts.tab.rules")}>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("alerts.rules.condition")}</TableHead>
-              <TableHead>{t("alerts.rules.severity")}</TableHead>
-              <TableHead>{t("alerts.rules.targets")}</TableHead>
-              <TableHead>{t("common.state")}</TableHead>
-              {admin && (
-                <TableHead>
-                  <span className="sr-only">{t("vms.actions")}</span>
-                </TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.length === 0 && (
-              <TableMessage colSpan={cols} query={rules} empty={t("alerts.rules.empty")} />
-            )}
-            {list.map((rule) => (
-              <TableRow key={rule.id}>
-                <TableCell className="font-medium">
-                  {rule.name}
-                  {isDefaultRule(rule) && (
-                    <StatusChip tone="neutral" className="ml-2">
-                      {t("alerts.rules.default")}
-                    </StatusChip>
-                  )}
-                </TableCell>
-                <TableCell className="max-w-md min-w-48 whitespace-normal">
-                  {isTree(rule.spec.condition) ? (
-                    // 조건 트리는 CLI와 같은 식 한 줄(서버 `status.expression`, 옛 서버면 웹 출력기)
-                    <span className="font-mono text-xs [overflow-wrap:anywhere]">
-                      {rule.status.expression ?? printRule(rule.spec.condition, rule.spec.for_secs)}
-                    </span>
-                  ) : (
-                    conditionText(t, rule.spec.condition)
-                  )}
-                  {!isTree(rule.spec.condition) && rule.spec.for_secs > 0 && (
-                    <span className="block text-xs text-muted-foreground">
-                      {t("alerts.rules.forText", { secs: rule.spec.for_secs })}
-                    </span>
-                  )}
-                  {(rule.status.evaluator === "node" || rule.status.evaluator === "leader") && (
-                    <StatusChip tone="neutral" className="mt-1">
-                      {t(`alerts.rules.evaluator.${rule.status.evaluator}`)}
-                    </StatusChip>
-                  )}
-                </TableCell>
-                <TableCell>
-                  <SeverityBadge severity={rule.spec.severity} />
-                </TableCell>
-                <TableCell>
-                  {rule.spec.targets.length > 0 ? (
-                    rule.spec.targets.join(", ")
-                  ) : (
-                    // 대상 없는 규칙은 화면에만 울린다(계획 79).
-                    <span className="text-muted-foreground">{t("alerts.rules.screenOnly")}</span>
-                  )}
-                </TableCell>
-                <TableCell>
-                  <StatusChip tone={rule.spec.enabled ? "success" : "neutral"}>
-                    {t(rule.spec.enabled ? "alerts.rules.on" : "alerts.rules.off")}
-                  </StatusChip>
-                </TableCell>
-                {admin && (
-                  <TableCell className="text-right whitespace-nowrap">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("alerts.rules.editNamed", { name: rule.name })}
-                      onClick={(e) => {
-                        opener.current = e.currentTarget;
-                        setDialog({ rule });
-                      }}
-                    >
-                      <Pencil />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("common.deleteNamed", { name: rule.name })}
-                      onClick={(e) => {
-                        opener.current = e.currentTarget;
-                        setDeleting(rule);
-                        setDeleteOpen(true);
-                      }}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </TableCell>
-                )}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="alert-rules"
+        rows={list}
+        columns={columns}
+        rowId={(rule) => rule.id}
+        rowName={(rule) => rule.name}
+        query={rules}
+        state={state}
+        search={(rule) => [rule.name, conditionOfRule(rule), rule.spec.targets.join(" ")].join(" ")}
+        searchLabel={t("alerts.rules.search")}
+        filters={[
+          {
+            id: "enabled",
+            label: t("common.state"),
+            options: [
+              { value: "on", label: t("alerts.rules.on") },
+              { value: "off", label: t("alerts.rules.off") },
+            ],
+            test: (rule, value) => rule.spec.enabled === (value === "on"),
+          },
+          {
+            id: "severity",
+            label: t("alerts.rules.severity"),
+            options: SEVERITIES.map((s) => ({ value: s, label: t(`alerts.severity.${s}`) })),
+            test: (rule, value) => rule.spec.severity === value,
+          },
+        ]}
+        chips
+        pageSize="fit"
+        empty={t("alerts.rules.empty")}
+        emptyState={
+          <EmptyState
+            icon={BellRing}
+            title={t("alerts.rules.empty")}
+            description={t("help.alertRules.empty")}
+            help="alerts.page"
+            action={admin && create}
+          />
+        }
+        label={t("alerts.tab.rules")}
+      />
       {dialog && (
         <RuleDialog
           rule={dialog.rule}

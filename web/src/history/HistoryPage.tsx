@@ -81,7 +81,7 @@ export function HistoryPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="history-title"
-        title={t("nav.history")}
+        nav="/history"
         help="history"
         intro={t("history.intro")}
         actions={

@@ -70,7 +70,7 @@ it("creates a node rule chosen by node label and sends only what the kind takes"
   );
   renderPage(<PlacementRulesPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create placement rule" }));
   const dialog = await screen.findByRole("dialog", { name: "Create placement rule" });
   await user.type(within(dialog).getByLabelText("Name"), "zone");
   // VM끼리 규칙은 VM이 둘 이상이고 노드를 고르지 않는다.
@@ -118,7 +118,7 @@ it("shows a contradiction the server finds", async () => {
   );
   renderPage(<PlacementRulesPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("button", { name: "Create placement rule" }));
   const dialog = await screen.findByRole("dialog", { name: "Create placement rule" });
   await user.type(within(dialog).getByLabelText("Name"), "together");
   await user.selectOptions(within(dialog).getByLabelText("Rule"), "affinity");
@@ -176,7 +176,7 @@ it("lets only admins change rules", async () => {
   renderPage(<PlacementRulesPage />, { as: VIEWER });
   const table = await screen.findByRole("table", { name: "Placement rules" });
   await within(table).findByText("spread");
-  expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create placement rule" })).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "Delete placement rule spread" }),
   ).not.toBeInTheDocument();
@@ -189,6 +189,7 @@ it("explains placement rules with examples and offers to create one when there a
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.getByText(/For example 'the two web VMs on different nodes'/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Create placement rule" }));
+  // 머리의 단추(첫째)와 빈 상태 판의 단추(둘째)가 같은 이름이다 — 빈 상태 판의 것을 누른다
+  await userEvent.click(screen.getAllByRole("button", { name: "Create placement rule" })[1]!);
   expect(await screen.findByRole("dialog", { name: "Create placement rule" })).toBeVisible();
 });

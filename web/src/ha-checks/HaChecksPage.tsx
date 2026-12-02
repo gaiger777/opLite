@@ -107,7 +107,7 @@ export function HaChecksPage() {
     <div className="flex flex-col gap-4 break-keep">
       <PageHeader
         id="ha-checks-title"
-        title={t("nav.item.haChecks")}
+        nav="/ha-checks"
         help="haChecks"
         intro={t("help.haChecks.intro")}
         actions={
@@ -132,7 +132,7 @@ export function HaChecksPage() {
                 }}
               >
                 <Plus />
-                {t("common.create")}
+                {t("haChecks.createTitle")}
               </Button>
             </div>
           )

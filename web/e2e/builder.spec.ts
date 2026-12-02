@@ -262,7 +262,7 @@ test("opens the migration and export views at phone width", async ({ page }) => 
   await signIn(page);
   for (const [path, heading] of [
     ["/migrations", "Migrate & import"],
-    ["/migrations/sources", "Connected vCenter & ESXi"],
+    ["/migrations/sources", "Source connections"],
     ["/vm-exports", "Exports"],
     ["/migrations/-new", "New migration"],
   ] as const) {

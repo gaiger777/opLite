@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { InfoButton } from "@/components/InfoButton";
+import { navOf, pageTitleKey } from "@/layout/nav";
 import { TabsSlotContext } from "@/layout/PageTabs";
 import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
 
@@ -26,21 +27,14 @@ function useIntroClosed(help: string | undefined) {
   return [closed, close] as const;
 }
 
-/**
- * 화면 머리: 제목(h1, 22px — 계획 80)과 오른쪽 동작 한 줄, 밑에 짧은 설명, 그 아래 화면 안 탭(셸이 이 자리에 그린다 —
- * 리뷰 1 중요 1). 이동 경로는 셸이 그리므로 화면은 이것만 둔다(설계 §6·§8.2 5). `help`(화면 이름)를 주면 제목 옆 ⓘ가 "이 화면은?" 도움말(`helpInfo.<help>.page`)을
- * 열고, `intro`는 처음에 펼친 소개 한 단락이다 — 접으면 기억한다(계획 77-4).
- */
-export function PageHeader({
-  title,
-  badge,
-  description,
-  actions,
-  id,
-  help,
-  intro,
-}: {
-  title: React.ReactNode;
+interface Props {
+  /** 제목(상세·만들기·오류 화면의 제 이름). 사이드바·탭이 여는 목록 화면은 이것 대신 `nav`를 준다. */
+  title?: React.ReactNode;
+  /**
+   * 이 화면의 목록 주소(`/networks`). 제목을 메뉴 표(`nav.ts`)의 그 화면 이름에서 읽는다 — 화면 안 탭 = 제목 = 이동 경로
+   * 끝이 한 키에서 나온다(계획 85 이름 규칙, `layout/naming.test.tsx`가 모든 화면을 지킨다).
+   */
+  nav?: string;
   /** 제목 옆 상태 칩(제목 글에는 넣지 않는다 — 홈의 클러스터 상태) */
   badge?: React.ReactNode;
   description?: React.ReactNode;
@@ -50,8 +44,26 @@ export function PageHeader({
   help?: string;
   /** "이 화면은?" 소개 한 단락: 무엇을 하는 화면이고 언제 쓰나 */
   intro?: string;
-}) {
+}
+
+/**
+ * 화면 머리: 제목(h1, 22px — 계획 80)과 오른쪽 동작 한 줄, 밑에 짧은 설명, 그 아래 화면 안 탭(셸이 이 자리에 그린다 —
+ * 리뷰 1 중요 1). 이동 경로는 셸이 그리므로 화면은 이것만 둔다(설계 §6·§8.2 5). `help`(화면 이름)를 주면 제목 옆 ⓘ가 "이 화면은?" 도움말(`helpInfo.<help>.page`)을
+ * 열고, `intro`는 처음에 펼친 소개 한 단락이다 — 접으면 기억한다(계획 77-4).
+ */
+export function PageHeader({
+  title: given,
+  nav,
+  badge,
+  description,
+  actions,
+  id,
+  help,
+  intro,
+}: Props) {
   const { t } = useTranslation();
+  const hit = nav === undefined ? null : navOf(nav);
+  const title = given ?? (hit ? t(pageTitleKey(hit)) : "");
   const [closed, close] = useIntroClosed(help);
   const tabsSlot = useContext(TabsSlotContext);
   // 부제가 있으면 소개 띠는 두지 않는다(같은 말을 두 번 — 리뷰 1 중요 1). 소개는 제목 옆 ⓘ에 남는다.

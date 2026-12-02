@@ -65,7 +65,9 @@ export function ClusterPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        title={t("cluster.title", { name })}
+        nav="/cluster"
+        // 클러스터 이름은 제목 옆에(제목은 메뉴 표의 화면 이름 — 계획 85 이름 규칙)
+        badge={<span className="text-sm text-muted-foreground">{name}</span>}
         help="cluster"
         intro={t("help.cluster.intro")}
         actions={

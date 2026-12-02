@@ -55,7 +55,9 @@ it("quotes the join URL in the command", () => {
 
 it("shows the CA and the members", async () => {
   renderPage(<ClusterPage />, { as: { ...ADMIN, role: "viewer" } });
-  expect(await screen.findByRole("heading", { name: "Cluster lab" })).toBeInTheDocument();
+  // 제목은 메뉴 표의 화면 이름이고(계획 85 이름 규칙) 클러스터 이름은 그 옆에 있다
+  const heading = await screen.findByRole("heading", { name: "Cluster (members, CA)" });
+  expect(within(heading.parentElement!).getByText("lab")).toBeInTheDocument();
   expect(screen.getByText("sha256:00ff")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Download the CA" })).toHaveAttribute(
     "href",

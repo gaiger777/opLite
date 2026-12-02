@@ -20,7 +20,7 @@ export function CapacityPlanningPage() {
   const tab = TABS.find((id) => id === params.get("tab")) ?? "forecast";
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title={t("capacityPlan.title")} description={t("capacityPlan.description")} />
+      <PageHeader nav="/capacity-planning" description={t("capacityPlan.description")} />
       <Tabs
         value={tab}
         onValueChange={(value) =>

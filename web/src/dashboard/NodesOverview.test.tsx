@@ -454,11 +454,13 @@ it("opens a node in four sections with the thread grid and the network chain", a
       name: "CPU use",
     }),
   ).toBeInTheDocument();
-  expect(
-    await within(within(panel).getByRole("group", { name: "Memory" })).findByRole("table", {
-      name: "Memory use summary",
-    }),
-  ).toHaveTextContent("4 GiB");
+  // 차트 머리의 통계 한 줄(계획 85 — 요약 표는 "표로 보기"를 눌렀을 때만)
+  const memoryGroup = within(panel).getByRole("group", { name: "Memory" });
+  await waitFor(() =>
+    expect(within(memoryGroup).getByRole("region", { name: "Memory use" })).toHaveTextContent(
+      "4 GiB",
+    ),
+  );
 
   // CPU: NUMA 둘, 예약 0, 전용 8-15 가운데 db가 8·9에 고정
   const cpu = within(panel).getByRole("group", { name: "CPU" });

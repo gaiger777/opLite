@@ -4,7 +4,9 @@ import { http, HttpResponse } from "msw";
 
 import type { AlertRule } from "@/alerts/alerts";
 import { AlertsPage } from "@/alerts/AlertsPage";
+import { expectNoAxeViolations } from "@/test/axe";
 import { renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 const RULE: AlertRule = {
@@ -204,7 +206,8 @@ it("edits and deletes a rule with the revision it read", async () => {
     },
   ]);
 
-  await user.click(screen.getByRole("button", { name: "Delete cpu-hot" }));
+  // 지우기는 ⋯ 메뉴 맨 아래(행에는 이름 있는 주 동작 "Edit" 하나 — 계획 85 틀 T1)
+  await user.click((await rowMenuItem("cpu-hot", "Delete"))!);
   const confirm = await screen.findByRole("alertdialog", { name: "Delete alert rule cpu-hot?" });
   await user.click(within(confirm).getByRole("button", { name: "Delete" }));
   expect(await screen.findByText("Alert rule cpu-hot deleted.")).toBeInTheDocument();
@@ -413,4 +416,67 @@ it("marks screen-only rules and attaches targets to every default rule", async (
   await user.click(within(dialog).getByRole("button", { name: "Attach" }));
   expect(await screen.findByText("Attached the targets to 1 default rules.")).toBeInTheDocument();
   expect(sent).toEqual([{ targets: ["ops-mail"] }]);
+});
+
+// 계획 85 틀 T1: 규칙 목록은 공용 표 — 찾기(8줄 넘을 때)·거르기 칩·정렬·행 동작 "주 동작 하나 + ⋯"
+it("finds, filters and sorts rules in the shared list and keeps the tab in the address", async () => {
+  const user = userEvent.setup();
+  const many: AlertRule[] = Array.from({ length: 9 }, (_, i) => ({
+    ...RULE,
+    id: `r${i}`,
+    name: i === 3 ? "pool-full" : `cpu-hot-${i}`,
+    spec: {
+      ...RULE.spec,
+      enabled: i % 2 === 0,
+      severity: i === 3 ? "warning" : "critical",
+      condition:
+        i === 3 ? { kind: "pool_usage", percent: 85 } : { ...RULE.spec.condition, value: 80 + i },
+      targets: i === 3 ? [] : ["ops-mail"],
+    },
+  }));
+  server.use(
+    rules(many),
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+  );
+  const { router, container } = renderPage(<AlertsPage />, {
+    path: "/alerts",
+    url: "/alerts?tab=rules",
+  });
+  const table = await screen.findByRole("table", { name: "Rules" });
+  expect(within(table).getAllByRole("row")).toHaveLength(10);
+  expect(
+    within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent),
+  ).toEqual([
+    "Name",
+    "State",
+    "Condition",
+    "Severity",
+    "Notification targets",
+    "Actions",
+    "Details",
+  ]);
+  // 행마다 이름 있는 주 동작 하나와 ⋯
+  const row = within(table).getByText("pool-full").closest("tr")!;
+  expect(within(row).getByRole("button", { name: "Edit pool-full" })).toHaveTextContent("Edit");
+  expect(within(row).getByRole("button", { name: "Actions for pool-full" })).toBeInTheDocument();
+  expect(row).toHaveTextContent("On screen only");
+  await expectNoAxeViolations(container, { disable: ["region"] });
+
+  // 찾기: 이름·조건·알림 받을 곳
+  await user.type(
+    screen.getByRole("textbox", { name: "Find by name, condition or target" }),
+    "pool",
+  );
+  expect(within(table).getAllByRole("row")).toHaveLength(2);
+  expect(router.state.location.search).toBe("?tab=rules&q=pool");
+  await user.clear(screen.getByRole("textbox", { name: "Find by name, condition or target" }));
+
+  // 거르기 칩: 꺼진 규칙만
+  await user.click(screen.getByRole("button", { name: "Filter by State" }));
+  await user.click(await screen.findByRole("button", { name: "Off" }));
+  expect(within(table).getAllByRole("row")).toHaveLength(5);
+  expect(router.state.location.search).toBe("?tab=rules&enabled=off");
+  expect(within(table).getByText("pool-full")).toBeInTheDocument();
 });

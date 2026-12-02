@@ -18,7 +18,6 @@ import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { BmcDialog } from "@/hardware/BmcDialog";
 import {
-  agoText,
   type Group,
   groupRows,
   hardwareOldNodes,
@@ -37,7 +36,7 @@ import {
   type SourceKind,
   TONE,
 } from "@/hardware/model";
-import { formatTime } from "@/lib/format";
+import { formatRelative, formatTime } from "@/lib/format";
 
 export const hardwareKey = (node: string) => ["node-hardware", node] as const;
 
@@ -220,7 +219,7 @@ function Sources({ info }: { info: HwInfo }) {
             )}
             {bmcSource && at !== undefined && (
               <span className="text-xs text-muted-foreground">
-                {agoText(at, now, i18n.language)}
+                {formatRelative(new Date(at * 1000), now, i18n.language)}
               </span>
             )}
             {/* 나눔 점은 줄 끝에 — 줄이 꺾여도 새 줄이 "·"로 시작하지 않게 */}

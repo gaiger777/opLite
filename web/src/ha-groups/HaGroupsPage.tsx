@@ -59,7 +59,7 @@ export function HaGroupsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="ha-groups-title"
-        title={t("nav.item.haGroups")}
+        nav="/ha-groups"
         help="haGroups"
         intro={t("haGroups.pageHint")}
         actions={
@@ -75,7 +75,7 @@ export function HaGroupsPage() {
                 }}
               >
                 <Plus />
-                {t("common.create")}
+                {t("haGroups.createTitle")}
               </Button>
             </div>
           )

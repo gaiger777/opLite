@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { type Column, DataTable, fitRows } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -384,4 +384,100 @@ it("splits a long list into pages and keeps selections from other pages", async 
   expect(within(table).queryByText("vm-0")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
   expect(screen.getByText("bulk:vm-0,vm-3,vm-4,vm-5")).toBeInTheDocument();
+});
+
+describe("plan 85 list rules", () => {
+  const many = (n: number): Row[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: String(i),
+      name: `row-${String(i).padStart(2, "0")}`,
+      size: i,
+      kind: "a",
+    }));
+
+  function Fit({ rows }: { rows: Row[] }) {
+    const state = useTableState("fit");
+    return (
+      <DataTable
+        id="fit"
+        label="Fit"
+        rows={rows}
+        columns={COLUMNS}
+        rowId={(r) => r.id}
+        empty="Nothing."
+        state={state}
+        search={(r) => r.name}
+        pageSize="fit"
+      />
+    );
+  }
+
+  it("shows the search box only for lists longer than eight rows", async () => {
+    const { unmount } = renderPage(<Fit rows={many(8)} />);
+    await screen.findByRole("table", { name: "Fit" });
+    expect(screen.queryByRole("textbox", { name: "Search" })).not.toBeInTheDocument();
+    unmount();
+    renderPage(<Fit rows={many(9)} />);
+    await screen.findByRole("table", { name: "Fit" });
+    expect(screen.getByRole("textbox", { name: "Search" })).toBeInTheDocument();
+  });
+
+  it("keeps the search box of a short list that is being searched, also while the text is cleared", async () => {
+    renderPage(<Fit rows={many(4)} />, { url: "/?q=row-01" });
+    await screen.findByRole("table", { name: "Fit" });
+    const search = screen.getByRole("textbox", { name: "Search" });
+    expect(search).toHaveValue("row-01");
+    await userEvent.clear(search);
+    await userEvent.type(screen.getByRole("textbox", { name: "Search" }), "row-03");
+    expect(within(screen.getByRole("table", { name: "Fit" })).getAllByRole("row")).toHaveLength(2);
+  });
+
+  it("fits the page size to the window height, at least ten rows", () => {
+    // 1080px 창: 편안 18줄, 촘촘 23줄 — 스크롤 없이 한 화면
+    expect(fitRows(1080, "comfortable")).toBe(18);
+    expect(fitRows(1080, "compact")).toBe(23);
+    expect(fitRows(900, "comfortable")).toBe(14);
+    expect(fitRows(400, "comfortable")).toBe(10);
+  });
+
+  it("pages by the window height and offers paging above and below the table", async () => {
+    const height = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { value: 900, configurable: true });
+    try {
+      const { container } = renderPage(<Fit rows={many(30)} />);
+      const table = await screen.findByRole("table", { name: "Fit" });
+      // 머리 줄 + 14행
+      expect(within(table).getAllByRole("row")).toHaveLength(15);
+      const top = screen.getByRole("navigation", { name: "Pages, above the table" });
+      const bottom = screen.getByRole("navigation", { name: "Pages" });
+      expect(top).toHaveTextContent("1–14 of 30");
+      expect(bottom).toHaveTextContent("1–14 of 30");
+      expect(within(top).getByRole("button", { name: "Previous page" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      await userEvent.click(within(top).getByRole("button", { name: "Next page" }));
+      expect(bottom).toHaveTextContent("15–28 of 30");
+      expect(within(table).getAllByRole("row")[1]).toHaveTextContent("row-14");
+      await expectNoAxeViolations(container, { disable: ["region"] });
+
+      // 창이 커지면 한 쪽에 더 든다
+      Object.defineProperty(window, "innerHeight", { value: 1600, configurable: true });
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole("navigation", { name: "Pages" })).not.toBeInTheDocument(),
+      );
+      expect(within(table).getAllByRole("row")).toHaveLength(31);
+    } finally {
+      Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
+    }
+  });
+
+  it("has no paging row when everything fits on one page", async () => {
+    renderPage(<Fit rows={many(9)} />);
+    await screen.findByRole("table", { name: "Fit" });
+    expect(screen.queryByRole("navigation", { name: /Pages/ })).not.toBeInTheDocument();
+  });
 });

@@ -151,7 +151,7 @@ export function LoadBalancersPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="lbs-title"
-        title={t("nav.loadBalancers")}
+        nav="/load-balancers"
         help="lb"
         intro={t("help.lb.intro")}
         actions={items.length > 0 && createButton}

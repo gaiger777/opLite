@@ -302,10 +302,26 @@ it.each([
       { label: "Cluster (members, CA)" },
     ],
   ],
+  // 이웃한 칸의 이름이 같으면 한 번만(계획 85 §3.12): "Virtual machines › Virtual machines › web db"가 아니다
+  ["/vms/web%20db/edit", [{ label: "Virtual machines", to: "/vms" }, { label: "web db" }]],
+  ["/vms", [{ label: "Virtual machines" }]],
+  // "Protection › Backups › Backups"가 아니다(항목과 첫 탭의 이름이 같다)
+  ["/backups", [{ label: "Protection" }, { label: "Backups" }]],
   [
-    "/vms/web%20db/edit",
-    [{ label: "Virtual machines" }, { label: "Virtual machines", to: "/vms" }, { label: "web db" }],
+    "/backup-jobs",
+    [{ label: "Protection" }, { label: "Backups", to: "/backups" }, { label: "Backup schedules" }],
   ],
+  // 목차 항목(설정)의 첫 화면은 항목 이름, 다른 화면은 목차 이름
+  ["/settings", [{ label: "Administration" }, { label: "Settings" }]],
+  [
+    "/settings/notifications",
+    [
+      { label: "Administration" },
+      { label: "Settings", to: "/settings" },
+      { label: "Notification targets" },
+    ],
+  ],
+  ["/tasks", [{ label: "Overview" }, { label: "Tasks" }]],
   ["/vms/-new", [{ label: "Virtual machines" }, { label: "Create VM" }]],
   ["/vms/-new/builder", [{ label: "Virtual machines" }, { label: "Create VM" }]],
   [

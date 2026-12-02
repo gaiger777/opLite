@@ -34,3 +34,24 @@ it("has no banner while live", async () => {
   expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
   expect(screen.queryByText(BANNER)).not.toBeInTheDocument();
 });
+
+// 계획 85 §3.12: 평소의 "실시간" 점은 숨기고 끊겼을 때만 머리줄에 보인다
+it("shows the header connection status only while the live connection is lost", async () => {
+  status = "live";
+  const { unmount } = renderPage(<AppLayout />, { path: "*", url: "/vms" });
+  await screen.findByRole("navigation", { name: "Main" });
+  const live = screen.getByRole("banner").querySelector<HTMLElement>("[data-live]")!;
+  expect(live).toHaveAttribute("role", "status");
+  // 화면 읽기에는 남고(이어졌을 때 한 번 읽는다) 눈에는 없다
+  expect(live).toHaveTextContent("Live");
+  expect(live.firstElementChild).toHaveClass("sr-only");
+  expect(live.querySelector(".rounded-full")).toBeNull();
+  unmount();
+
+  status = "offline";
+  renderPage(<AppLayout />, { path: "*", url: "/vms" });
+  await screen.findByRole("navigation", { name: "Main" });
+  const lost = screen.getByRole("banner").querySelector<HTMLElement>("[data-live]")!;
+  expect(lost).toHaveTextContent("Disconnected · reconnecting");
+  expect(lost.querySelector(".rounded-full")).toHaveClass("bg-danger");
+});

@@ -19,7 +19,7 @@ import { errorMessage } from "@/i18n/errors";
  * 열 때 첫 입력 칸에 포커스를 준다. Radix는 첫 tabbable에 주는데, 이름표 옆 ⓘ(`data-info-button`)가 입력보다 앞에 있어
  * 그리로 가면 Enter가 도움말을 연다(계획 77-4 리뷰). ⓘ를 건너뛴 첫 tabbable이 없으면 Radix 기본대로 둔다.
  */
-function focusFirstInput(e: Event) {
+export function focusFirstInput(e: Event) {
   const root = e.currentTarget;
   if (!(root instanceof HTMLElement)) {
     return;
@@ -39,23 +39,7 @@ function focusFirstInput(e: Event) {
   }
 }
 
-/**
- * 대화상자 하나의 폼. 연 쪽은 열 때만 그리고(`{open && <FormDialog ... />}`) 닫으면 지우므로 입력이 매번
- * 새로 시작한다. 보내는 동안은 입력과 닫기를 막고, 실패하면 서버의 오류를 폼 위에 보여 준다. 처음 설정 도우미가 연
- * 대화상자(`?setup=`, 계획 80-8)는 제목 위에 단계를 보이고, 만들면 도우미로 돌아간다.
- */
-export function FormDialog({
-  title,
-  description,
-  submitLabel,
-  destructive = false,
-  submitDisabled = false,
-  returnFocus,
-  className,
-  onClose,
-  onSubmit,
-  children,
-}: {
+export interface FormProps {
   title: string;
   description?: string;
   submitLabel: string;
@@ -70,7 +54,13 @@ export function FormDialog({
   /** 보낸다. 입력 오류로 보내지 않았으면 false를 돌려준다(열어 둔다). 실패하면 던진다. */
   onSubmit(): Promise<boolean | void>;
   children: React.ReactNode;
-}) {
+}
+
+/**
+ * 폼 그릇(대화상자 `FormDialog`·옆 서랍 `CreateSheet`)이 함께 쓰는 보내기: 보내는 동안 `busy`, 같은 틱의 두 번째 제출은
+ * 버리고, 실패하면 서버의 오류 글을 `error`에 둔다. 처음 설정 도우미가 연 폼(`?setup=`)은 닫을 때 도우미로 돌아간다.
+ */
+export function useFormSubmit({ onClose, onSubmit }: Pick<FormProps, "onClose" | "onSubmit">) {
   const { t } = useTranslation();
   const setup = useSetupMode();
   const [busy, setBusy] = useState(false);
@@ -103,6 +93,52 @@ export function FormDialog({
       setBusy(false);
     }
   }
+  return { setup, busy, error, close, submit };
+}
+
+/** 처음 설정 도우미가 연 폼의 머리(단계 이름·진행 막대) */
+export function SetupBanner({ setup }: { setup: NonNullable<ReturnType<typeof useSetupMode>> }) {
+  const { t } = useTranslation();
+  return (
+    <div data-setup-mode className="flex flex-col gap-1.5">
+      <p className="text-xs font-medium text-brand-fg">
+        {t("setupMode.banner", {
+          index: setup.index,
+          total: setup.total,
+          name: t(`setupMode.steps.${setup.step}`),
+        })}
+      </p>
+      <div aria-hidden className="h-1 overflow-hidden rounded-full bg-alloc-track">
+        <div
+          className="h-full bg-brand"
+          style={{ width: `${(setup.index / setup.total) * 100}%` }}
+        />
+      </div>
+      <p className="text-xs text-muted-foreground">{t("setupMode.hint")}</p>
+    </div>
+  );
+}
+
+/**
+ * 대화상자 하나의 폼. 연 쪽은 열 때만 그리고(`{open && <FormDialog ... />}`) 닫으면 지우므로 입력이 매번
+ * 새로 시작한다. 보내는 동안은 입력과 닫기를 막고, 실패하면 서버의 오류를 폼 위에 보여 준다. 처음 설정 도우미가 연
+ * 대화상자(`?setup=`, 계획 80-8)는 제목 위에 단계를 보이고, 만들면 도우미로 돌아간다. 칸이 4개를 넘거나 안에서 스크롤이
+ * 생기면 같은 props의 옆 서랍 `CreateSheet`를 쓴다(계획 85 틀 T3).
+ */
+export function FormDialog({
+  title,
+  description,
+  submitLabel,
+  destructive = false,
+  submitDisabled = false,
+  returnFocus,
+  className,
+  onClose,
+  onSubmit,
+  children,
+}: FormProps) {
+  const { t } = useTranslation();
+  const { setup, busy, error, close, submit } = useFormSubmit({ onClose, onSubmit });
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && close()}>
@@ -125,24 +161,7 @@ export function FormDialog({
           className="flex min-h-0 flex-1 flex-col gap-4"
         >
           <DialogHeader>
-            {setup && (
-              <div data-setup-mode className="flex flex-col gap-1.5">
-                <p className="text-xs font-medium text-brand-fg">
-                  {t("setupMode.banner", {
-                    index: setup.index,
-                    total: setup.total,
-                    name: t(`setupMode.steps.${setup.step}`),
-                  })}
-                </p>
-                <div aria-hidden className="h-1 overflow-hidden rounded-full bg-alloc-track">
-                  <div
-                    className="h-full bg-brand"
-                    style={{ width: `${(setup.index / setup.total) * 100}%` }}
-                  />
-                </div>
-                <p className="text-xs text-muted-foreground">{t("setupMode.hint")}</p>
-              </div>
-            )}
+            {setup && <SetupBanner setup={setup} />}
             <DialogTitle>{title}</DialogTitle>
             {description && <DialogDescription>{description}</DialogDescription>}
           </DialogHeader>

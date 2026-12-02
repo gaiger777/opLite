@@ -3,6 +3,7 @@ import {
   formatCapacity,
   formatDate,
   formatMib,
+  formatRelative,
   formatTime,
   formatZoned,
   uuidTime,
@@ -60,4 +61,16 @@ it("puts the browser time zone name after a zoned time", () => {
   const zone = zoneName(date, "en");
   expect(zone).not.toBe("");
   expect(formatZoned(date, "en").endsWith(` ${zone}`)).toBe(true);
+});
+
+it("formats list times relative to now, in the screen language", () => {
+  const now = Date.UTC(2026, 11, 2, 12, 0, 0);
+  const ago = (secs: number) => new Date(now - secs * 1000);
+  expect(formatRelative(ago(12), now, "en")).toBe("12 sec. ago");
+  expect(formatRelative(ago(3 * 60 + 5), now, "en")).toBe("3 min. ago");
+  expect(formatRelative(ago(2 * 3600), now, "en")).toBe("2 hr. ago");
+  expect(formatRelative(ago(3 * 86400), now, "en")).toBe("3 days ago");
+  expect(formatRelative(ago(3 * 60), now, "ko")).toBe("3분 전");
+  // 시계가 어긋나 앞날로 보여도 "0초 전"
+  expect(formatRelative(ago(-30), now, "en")).toBe("0 sec. ago");
 });

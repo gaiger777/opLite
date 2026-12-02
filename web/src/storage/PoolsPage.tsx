@@ -308,7 +308,7 @@ export function PoolsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="pools-title"
-        title={t("nav.pools")}
+        nav="/storage-pools"
         help="pools"
         intro={t("help.pools.intro")}
         actions={
@@ -317,7 +317,7 @@ export function PoolsPage() {
             {create && (
               <Button onClick={() => setCreating(true)}>
                 <Plus />
-                {t("common.create")}
+                {t("pools.createTitle")}
               </Button>
             )}
           </>

@@ -39,6 +39,44 @@ export function yRange(unit: Unit, max: number): [number, number] {
   return [0, max > 0 ? max * 1.1 : 1];
 }
 
+/** 세로축 눈금 선(10px)·글과의 틈(5px)·왼쪽 여유 */
+export const Y_AXIS_PAD = 20;
+const Y_AXIS_MIN = 44;
+
+/**
+ * 세로축 폭: 가장 긴 눈금 글이 축 안에 다 들어가게(`measure`는 그 글의 px 폭). 글이 없으면 최소 폭이다.
+ */
+export function yAxisSize(labels: readonly string[], measure: (text: string) => number): number {
+  const widest = Math.max(0, ...labels.map(measure));
+  return Math.max(Y_AXIS_MIN, Math.ceil(widest) + Y_AXIS_PAD);
+}
+
+const BINARY_UNITS: readonly Unit[] = ["mib", "bytesRate"];
+const DECIMAL_STEPS = [1, 2, 2.5, 5];
+
+/**
+ * 세로축 눈금 값(0부터 `top`까지): **적어도 셋**(메모리 차트에 "4.9 GiB" 하나만 있던 것 — 계획 85 진단 C10), 많아야 여덟.
+ * 바이트 단위는 2의 거듭제곱 간격("2 GiB · 4 GiB · 6 GiB", "256 KiB/s · 512 KiB/s"), 그 밖은 1·2·2.5·5 × 10ⁿ 간격이다.
+ * 0~100 % 차트는 25 % 간격.
+ */
+export function ySplits(unit: Unit, top: number): number[] {
+  if (!(top > 0) || !Number.isFinite(top)) {
+    return [0];
+  }
+  let step: number;
+  if (unit === "percent" && top === 100) {
+    step = 25;
+  } else if (BINARY_UNITS.includes(unit)) {
+    // top ÷ 간격이 3 이상인 가장 큰 2ⁿ → 눈금 4~6개
+    step = 2 ** Math.floor(Math.log2(top / 3));
+  } else {
+    const base = 10 ** Math.floor(Math.log10(top / 3));
+    step = base * Math.max(...DECIMAL_STEPS.filter((m) => top / (base * m) >= 3), 1);
+  }
+  const count = Math.floor(top / step + 1e-9);
+  return Array.from({ length: count + 1 }, (_, i) => i * step);
+}
+
 function options(
   lines: ChartLine[],
   unit: Unit,
@@ -81,7 +119,24 @@ function options(
     axes: [
       // 눈금 사이 80px — 기본 50px이면 "오후 12:40"처럼 긴 시각 글이 넓은 차트에서 서로 겹친다.
       { ...axis, space: 80, values: timeAxisValues(document.documentElement.lang || "en") },
-      { ...axis, size: 72, values: (_u, splits) => splits.map((v) => formatValue(v, unit)) },
+      {
+        ...axis,
+        // 축 폭은 눈금 글에 맞춘다(72px 고정이던 때 "976.6 KiB/s"가 "76.6"으로 잘렸다 — 계획 85 진단 C10)
+        size: (u, values, axisIdx, cycle) => {
+          const self = u.axes[axisIdx] as uPlot.Axis & { _size?: number; font?: unknown };
+          // uPlot은 크기가 바뀌면 다시 재어 본다 — 둘째 바퀴부터는 정한 값을 그대로(끝없이 돌지 않게)
+          if (cycle > 1 && self._size) {
+            return self._size;
+          }
+          const font = Array.isArray(self.font) ? String(self.font[0]) : undefined;
+          if (font) {
+            u.ctx.font = font;
+          }
+          return yAxisSize(values ?? [], (text) => u.ctx.measureText(text).width / uPlot.pxRatio);
+        },
+        splits: (_u, _axisIdx, _min, max) => ySplits(unit, max),
+        values: (_u, splits) => splits.map((v) => formatValue(v, unit)),
+      },
     ],
   };
 }

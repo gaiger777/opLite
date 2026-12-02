@@ -250,7 +250,7 @@
     "permissions": "Permissions",
     "roles": "Roles",
     "groups": "Groups",
-    "security": "Security",
+    "security": "Sign-in & two-factor",
     "account": "Two-step verification",
     "noAccess": "You do not have permission to view this page.",
     "sdn": "SDN",
@@ -296,7 +296,7 @@
       "haGroups": "Automatic recovery (HA)",
       "haChecks": "HA failure checks",
       "backupJobs": "Backup schedules",
-      "dr": "DR (disaster recovery)",
+      "dr": "Disaster recovery (DR)",
       "tasks": "Task history",
       "history": "Change history",
       "applySets": "Managed as code (YAML)",
@@ -629,7 +629,10 @@
     "label": "Pages",
     "previous": "Previous",
     "next": "Next",
-    "range": "{{from}}–{{to}} of {{total}}"
+    "range": "{{from}}–{{to}} of {{total}}",
+    "labelTop": "Pages, above the table",
+    "previousPage": "Previous page",
+    "nextPage": "Next page"
   },
   "common": {
     "loading": "Loading…",
@@ -1800,7 +1803,6 @@
     "nodes": "Nodes with the bridge",
     "vms": "VMs",
     "empty": "No networks.",
-    "userNote": "The user network (QEMU NAT) is always available and is not listed.",
     "noNode": "No node has this bridge",
     "noVlanFiltering": "VLAN filtering is off on {{nodes}}",
     "createTitle": "Create a network",
@@ -1817,7 +1819,14 @@
       "managed": "Names like oplv100 and oplx100 are reserved for VXLAN networks.",
       "vni": "Use a number from 1 to 16777215.",
       "mtu": "Use a number from 1280 to 9000."
-    }
+    },
+    "builtin": "Built-in",
+    "builtinKind": "Built-in NAT",
+    "builtinNodes": "Every node · always available",
+    "migrate": "Migrate to SDN",
+    "inUseRouting": "A router or floating IP uses it. Detach that first.",
+    "search": "Find by name, bridge or subnet",
+    "usersUnknown": "Can't check which VMs use this network, so it can't be deleted yet."
   },
   "securityGroups": {
     "rules": "Rules",
@@ -3427,7 +3436,12 @@
     "topVms": "Top VMs by CPU",
     "noVms": "No VM history in this range.",
     "poolUsage": "Storage pool usage",
-    "noPools": "No storage pools."
+    "noPools": "No storage pools.",
+    "now": "Now",
+    "showTableOf": "Show {{title}} as a table",
+    "hideTableOf": "Hide the {{title}} table",
+    "avgShort": "avg",
+    "maxShort": "max"
   },
   "alerts": {
     "active": "Active alerts",
@@ -3581,7 +3595,7 @@
       "create": "Create rule",
       "condition": "Condition",
       "severity": "Severity",
-      "targets": "Notify",
+      "targets": "Notification targets",
       "empty": "No alert rules.",
       "forText": "for {{secs}} s",
       "on": "On",
@@ -3668,7 +3682,9 @@
         "memory_alloc": "Allocated memory",
         "pool_used": "Pool used",
         "pool_provisioned": "Disk allocated"
-      }
+      },
+      "edit": "Edit",
+      "search": "Find by name, condition or target"
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",
@@ -6494,5 +6510,17 @@
     },
     "speedDrop": "Speed dropped {{from}}→{{to}}",
     "speedDropTitle": "This port linked at a lower speed than the highest it had before."
+  },
+  "rowActions": {
+    "named": "{{action}} {{name}}"
+  },
+  "filePicker": {
+    "drop": "Drop a file here, or",
+    "choose": "Choose a file",
+    "change": "Choose another file",
+    "rejected": "Only {{accept}} files can go here."
+  },
+  "logFilters": {
+    "status": "Filter by status"
   }
 }

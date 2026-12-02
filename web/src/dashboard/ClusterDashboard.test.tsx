@@ -237,6 +237,10 @@ it("shows CPU, memory, storage and network now with a trend, and opens the large
   const opener = within(memory).getByRole("button", { name: "Memory, open the large chart" });
   await userEvent.click(opener);
   const dialog = await screen.findByRole("dialog", { name: "Cluster Memory" });
+  // 큰 차트도 머리에 통계 한 줄, 요약 표는 "표로 보기"로(계획 85 — 차트마다 같은 모양)
+  await userEvent.click(
+    await within(dialog).findByRole("button", { name: "Show Memory as a table" }),
+  );
   const legend = await within(dialog).findByRole("table", { name: "Memory summary" });
   expect(within(legend).getByRole("row", { name: /^Used/ })).toHaveTextContent(
     "Used6.7 GiB8 GiB4 GiB",

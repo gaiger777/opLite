@@ -149,7 +149,7 @@ export function MigrationsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="migrations-title"
-        title={t("nav.menu.migrate")}
+        nav="/migrations"
         intro={total > 0 ? t("migrations.list.intro") : undefined}
         actions={
           total > 0 && (

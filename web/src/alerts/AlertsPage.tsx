@@ -54,7 +54,7 @@ export function AlertsPage() {
   );
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title={t("nav.alerts")} help="alerts" intro={t("help.alerts.intro")} />
+      <PageHeader nav="/alerts" help="alerts" intro={t("help.alerts.intro")} />
       <Tabs
         value={tab}
         onValueChange={(value) =>

@@ -78,7 +78,7 @@ export function UsersPage() {
   if (!admin) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title={t("nav.users")} help="users" intro={t("help.users.intro")} />
+        <PageHeader nav="/settings/users" help="users" intro={t("help.users.intro")} />
         <p className="text-sm text-muted-foreground">{t("users.adminOnly")}</p>
       </div>
     );
@@ -88,13 +88,13 @@ export function UsersPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="users-title"
-        title={t("nav.users")}
+        nav="/settings/users"
         help="users"
         intro={t("help.users.intro")}
         actions={
           <Button onClick={() => setDialog({ kind: "create" })}>
             <Plus />
-            {t("common.create")}
+            {t("users.createTitle")}
           </Button>
         }
       />

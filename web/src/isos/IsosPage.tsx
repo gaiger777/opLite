@@ -11,9 +11,9 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { StatusChip } from "@/components/StatusChip";
 import { ReasonButton, ReasonList } from "@/components/Reason";
 import { TableMessage } from "@/components/TableMessage";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -64,7 +64,7 @@ export function IsosPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="isos-title"
-        title={t("nav.item.isos")}
+        nav="/isos"
         help="isos"
         intro={t("help.isos.intro")}
         actions={
@@ -155,9 +155,9 @@ export function IsosPage() {
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-col gap-1">
-                      <Badge variant={ready ? "default" : "secondary"}>
+                      <StatusChip tone={ready ? "success" : "info"} busy={!ready}>
                         {t(`volumes.phase.${iso.status.phase}`)}
-                      </Badge>
+                      </StatusChip>
                       {download && progress && (
                         <>
                           {progress.total_bytes > 0 && (

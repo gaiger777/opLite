@@ -132,7 +132,7 @@ export function TopologyPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="topology-title"
-        title={t("nav.topology")}
+        nav="/networks/topology"
         help="topology"
         intro={t("help.topology.intro")}
       />

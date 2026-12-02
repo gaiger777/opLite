@@ -21,6 +21,7 @@ import {
   vm,
 } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 afterEach(() => {
@@ -151,7 +152,9 @@ it("plans, shows blockers and the cloud-init warning, then creates and starts", 
   );
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Migrate lan to SDN" }));
+  // SDN이 준비됐는지 읽은 뒤에야 ⋯ 메뉴에 "SDN으로 옮기기"가 생긴다
+  await waitFor(async () => expect(await rowMenuItem("lan", "Migrate to SDN")).toBeInTheDocument());
+  await user.click(screen.getByRole("menuitem", { name: "Migrate to SDN" }));
   const sheet = await screen.findByRole("dialog", { name: "Migrate lan to SDN" });
   expect(within(sheet).getByLabelText("SDN network")).toHaveValue("t-lan");
   await user.click(within(sheet).getByRole("button", { name: "Make the plan" }));

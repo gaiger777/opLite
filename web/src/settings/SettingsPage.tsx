@@ -96,7 +96,7 @@ export function SettingsPage() {
     <SettingsDraftProvider>
       <div className="flex max-w-[760px] flex-col gap-3.5">
         <PageHeader
-          title={t("nav.settings")}
+          nav="/settings"
           help="settings"
           description={t("settingsUi.description")}
           actions={

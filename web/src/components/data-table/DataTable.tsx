@@ -91,6 +91,31 @@ const PRIORITY_CLASS = { 1: "", 2: "max-lg:hidden", 3: "max-xl:hidden", 4: "hidd
 /** 펼침 행 안에서 그 열이 보일 폭(표에 열로 보이는 폭에서는 감춘다) */
 const DETAIL_CLASS = { 1: "hidden", 2: "lg:hidden", 3: "xl:hidden", 4: "" } as const;
 const PHONE = "(max-width: 767px)";
+/** 찾기 칸은 줄이 이보다 많을 때만 보인다(계획 85 틀 T1 규칙 5 — 줄 몇 개인 목록에 빈 도구 줄을 두지 않는다). */
+export const SEARCH_MIN_ROWS = 8;
+/** 표 위(화면 머리·탭·도구 줄·표 머리)와 아래(쪽 넘기기·여백)가 쓰는 높이의 어림 */
+const FIT_CHROME_PX = 330;
+const FIT_ROW_PX = { comfortable: 40, compact: 32 } as const;
+const FIT_MIN_ROWS = 10;
+
+/** 창 높이에 맞는 한 쪽 줄 수(`pageSize="fit"`): 스크롤 없이 한 화면에 드는 만큼, 적어도 10줄 */
+export function fitRows(viewportHeight: number, density: Density): number {
+  return Math.max(FIT_MIN_ROWS, Math.floor((viewportHeight - FIT_CHROME_PX) / FIT_ROW_PX[density]));
+}
+
+function useFitRows(enabled: boolean): number {
+  const { density } = useDensity();
+  const [height, setHeight] = useState(() => window.innerHeight);
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    const resize = () => setHeight(window.innerHeight);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [enabled]);
+  return fitRows(height, density);
+}
 /** 목록 쿼리를 주지 않은 표 */
 const NO_QUERY = { isPending: false, isError: false, error: null };
 /** 한 글자 키가 이 안에서 눌렸으면 그 요소의 기본 동작에 맡긴다. */
@@ -122,9 +147,11 @@ interface Props<T> {
   /** 목록이 정말 비었을 때(읽었고 행이 0) 표 대신 보일 것 — 보통 `EmptyState`(그림·만들기·자세히, 계획 77-4) */
   emptyState?: ReactNode;
   labelledBy?: string;
+  /** 표의 이름(화면 제목이 표 이름이 아닐 때 — 탭 안의 표). `labelledBy`가 있으면 그것이 먼저다. */
+  label?: string;
   /** 주면 검색·정렬·거름·저장 보기를 쓴다(`useTableState`). */
   state?: TableState;
-  /** 검색이 볼 글(소문자로 비교). 주면 검색 상자가 있다. */
+  /** 검색이 볼 글(소문자로 비교). 주면 줄이 `SEARCH_MIN_ROWS`개를 넘을 때(또는 검색 글이 있을 때) 검색 상자가 있다. */
   search?(row: T): string;
   searchLabel?: string;
   filters?: Filter<T>[];
@@ -142,8 +169,11 @@ interface Props<T> {
   rowProps?(row: T, selected: readonly T[]): HTMLAttributes<HTMLTableRowElement> & { id?: string };
   /** 도구 줄 끝에 더할 것 */
   toolbar?: ReactNode;
-  /** 주면 이만큼씩 페이지를 나눈다(계획 77-6 — 긴 목록을 한 쪽에 다 그리지 않게). 단축키·고르기는 지금 페이지 안에서다. */
-  pageSize?: number;
+  /**
+   * 주면 이만큼씩 페이지를 나눈다(계획 77-6 — 긴 목록을 한 쪽에 다 그리지 않게). 단축키·고르기는 지금 페이지 안에서다.
+   * `"fit"`은 창 높이에 맞는 줄 수다(계획 85 — 스크롤 최소). 쪽이 둘 이상이면 넘기기가 표 위(작게)와 아래에 보인다.
+   */
+  pageSize?: number | "fit";
   /** 거짓이면 "열" 메뉴를 두지 않는다(행 몇 개의 작은 표). */
   columnMenu?: boolean;
   /** 열 머리 위 묶음 띠(열의 `group`) */
@@ -181,6 +211,7 @@ export function DataTable<T>(props: Props<T>) {
   const [peekOpen, setPeekOpen] = useState(false);
   // 펼친 행의 id(숨은 열을 행 아래에 보인다)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [searchSeen, setSearchSeen] = useState(false);
   const detailId = useId();
   // Shift 범위의 기준 행 id(색인을 두면 정렬·거름·상태가 바뀐 뒤 다른 행을 가리킨다)
   const anchor = useRef<string | null>(null);
@@ -251,9 +282,11 @@ export function DataTable<T>(props: Props<T>) {
     autoResetAll: false,
   });
   const sortedRows = table.getRowModel().rows.map((r) => r.original);
+  const fit = useFitRows(props.pageSize === "fit");
+  const pageSize = props.pageSize === "fit" ? fit : props.pageSize;
   const paged = usePage(
     sortedRows,
-    props.pageSize ?? Math.max(sortedRows.length, 1),
+    pageSize ?? Math.max(sortedRows.length, 1),
     JSON.stringify([q, filterValues, sorting]),
   );
   const rows = paged.pageItems;
@@ -458,13 +491,25 @@ export function DataTable<T>(props: Props<T>) {
     },
   });
 
-  const toolbar = (props.search ||
+  // 찾기는 줄이 많을 때만(찾는 중이면 줄이 줄어도 남는다)
+  const wantsSearch =
+    props.search !== undefined &&
+    state !== undefined &&
+    (props.rows.length > SEARCH_MIN_ROWS || state.q !== "");
+  // 한 번 보인 찾기 칸은 남긴다 — 글을 지우는 사이나 줄이 8개로 줄어든 순간에 칸이 사라지지 않게
+  if (wantsSearch && !searchSeen) {
+    setSearchSeen(true);
+  }
+  const searchable = wantsSearch || (searchSeen && props.search !== undefined);
+  const paging = pageSize !== undefined && paged.pageCount > 1;
+  const toolbar = (searchable ||
     filters.length > 0 ||
     props.toolbar ||
     (state && props.views) ||
+    paging ||
     hideable.length > 0) && (
     <div className="flex flex-wrap items-center gap-2">
-      {props.search && state && (
+      {searchable && state && (
         <div className={cn("relative", props.chips ? "w-full sm:w-64" : "w-48")}>
           <Search
             aria-hidden
@@ -502,6 +547,16 @@ export function DataTable<T>(props: Props<T>) {
           ))}
       {props.toolbar}
       <div className="ml-auto flex items-center gap-2">
+        {paging && (
+          <Pager
+            compact
+            page={paged.page}
+            pageCount={paged.pageCount}
+            setPage={paged.setPage}
+            pageSize={pageSize}
+            total={sortedRows.length}
+          />
+        )}
         {state && props.views && !props.viewTabs && (
           <ViewMenu table={props.id} state={state} defaults={props.views} />
         )}
@@ -562,7 +617,11 @@ export function DataTable<T>(props: Props<T>) {
         </div>
       )}
       {phone ? (
-        <ul aria-labelledby={props.labelledBy} className="flex flex-col gap-2">
+        <ul
+          aria-labelledby={props.labelledBy}
+          aria-label={props.label}
+          className="flex flex-col gap-2"
+        >
           {(loading || rows.length === 0) && (
             <li className="text-center text-sm text-muted-foreground">
               {tableMessage(t, props.query ?? NO_QUERY, empty)}
@@ -626,7 +685,7 @@ export function DataTable<T>(props: Props<T>) {
           })}
         </ul>
       ) : (
-        <Table aria-labelledby={props.labelledBy}>
+        <Table aria-labelledby={props.labelledBy} aria-label={props.label}>
           <TableHeader>
             {props.groups && (
               <TableRow className="h-6 border-b-0 hover:bg-transparent">
@@ -780,12 +839,12 @@ export function DataTable<T>(props: Props<T>) {
           </TableBody>
         </Table>
       )}
-      {props.pageSize !== undefined && paged.pageCount > 1 && (
+      {paging && (
         <Pager
           page={paged.page}
           pageCount={paged.pageCount}
           setPage={paged.setPage}
-          pageSize={props.pageSize}
+          pageSize={pageSize}
           total={sortedRows.length}
         />
       )}

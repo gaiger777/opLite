@@ -66,7 +66,7 @@ export function PlansPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="dr-plans-title"
-        title={t("nav.dr")}
+        nav="/dr-plans"
         help="dr"
         intro={t("dr.help.intro")}
         actions={items.length > 0 && newButton}

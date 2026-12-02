@@ -228,7 +228,7 @@
     "templates": "템플릿",
     "images": "이미지 라이브러리",
     "alerts": "경보",
-    "notificationTargets": "알림 대상",
+    "notificationTargets": "알림 받을 곳",
     "area": {
       "home": "홈"
     },
@@ -250,7 +250,7 @@
     "permissions": "권한",
     "roles": "역할",
     "groups": "그룹",
-    "security": "보안",
+    "security": "로그인·2단계 인증",
     "account": "2단계 인증",
     "noAccess": "이 화면을 볼 권한이 없습니다.",
     "sdn": "SDN",
@@ -296,7 +296,7 @@
       "haGroups": "자동 복구(HA)",
       "haChecks": "장애 감지(HA 검사)",
       "backupJobs": "백업 일정",
-      "dr": "DR(재해 복구)",
+      "dr": "재해 복구(DR)",
       "tasks": "작업 기록",
       "history": "변경 기록",
       "applySets": "코드로 관리(YAML)",
@@ -629,7 +629,10 @@
     "label": "페이지",
     "previous": "이전",
     "next": "다음",
-    "range": "{{from}}–{{to}} / {{total}}"
+    "range": "{{from}}–{{to}} / {{total}}",
+    "labelTop": "페이지(표 위)",
+    "previousPage": "이전 쪽",
+    "nextPage": "다음 쪽"
   },
   "common": {
     "loading": "불러오는 중…",
@@ -1800,7 +1803,6 @@
     "nodes": "브리지가 있는 노드",
     "vms": "VM",
     "empty": "네트워크가 없습니다.",
-    "userNote": "user 네트워크(QEMU NAT)는 늘 쓸 수 있으며 목록에 나오지 않습니다.",
     "noNode": "이 브리지가 있는 노드가 없습니다",
     "noVlanFiltering": "{{nodes}}에서 VLAN 필터링이 꺼져 있습니다",
     "createTitle": "네트워크 만들기",
@@ -1817,7 +1819,14 @@
       "managed": "oplv100, oplx100 같은 이름은 VXLAN 네트워크용으로 예약돼 있습니다.",
       "vni": "1부터 16777215까지의 숫자를 쓰세요.",
       "mtu": "1280부터 9000까지의 숫자를 쓰세요."
-    }
+    },
+    "builtin": "내장",
+    "builtinKind": "내장 NAT",
+    "builtinNodes": "모든 노드 · 늘 쓸 수 있음",
+    "migrate": "SDN으로 옮기기",
+    "inUseRouting": "라우터나 유동 IP가 쓰고 있습니다. 먼저 떼세요.",
+    "search": "이름·브리지·서브넷으로 찾기",
+    "usersUnknown": "이 네트워크를 쓰는 VM을 아직 확인하지 못해 지울 수 없습니다."
   },
   "securityGroups": {
     "rules": "규칙",
@@ -3427,7 +3436,12 @@
     "topVms": "CPU 상위 VM",
     "noVms": "이 범위의 VM 기록이 없습니다.",
     "poolUsage": "스토리지 풀 사용률",
-    "noPools": "스토리지 풀이 없습니다."
+    "noPools": "스토리지 풀이 없습니다.",
+    "now": "지금",
+    "showTableOf": "{{title}} 표로 보기",
+    "hideTableOf": "{{title}} 표 닫기",
+    "avgShort": "평균",
+    "maxShort": "최대"
   },
   "alerts": {
     "active": "활성 경보",
@@ -3465,7 +3479,7 @@
       "state": "종류",
       "rule": "규칙",
       "subject": "대상",
-      "target": "알림 대상",
+      "target": "알림 받을 곳",
       "result": "결과",
       "states": {
         "firing": "울림",
@@ -3581,7 +3595,7 @@
       "create": "규칙 만들기",
       "condition": "조건",
       "severity": "심각도",
-      "targets": "알릴 곳",
+      "targets": "알림 받을 곳",
       "empty": "경보 규칙이 없습니다.",
       "forText": "{{secs}}초 동안",
       "on": "켜짐",
@@ -3612,7 +3626,7 @@
       "portsHint": "지켜볼 포트 이름입니다. * 와 ? 를 쓸 수 있습니다(예: eno*). 비우면 모든 포트입니다.",
       "forSecs": "지속 시간(초)",
       "forSecsHint": "조건이 이 시간 동안 이어져야 알립니다. 잠깐 튀는 값을 거르려면 60~300초를 권합니다(0~86400).",
-      "noTargets": "알림 대상이 없습니다. 먼저 만드세요.",
+      "noTargets": "알림 받을 곳이 없습니다. 먼저 만드세요.",
       "repeatSecs": "다시 알리기(초)",
       "repeatSecsHint": "경보가 풀리지 않으면 이 간격으로 다시 알립니다. 0이면 한 번만, 아니면 60~604800초.",
       "sendResolved": "해제도 알리기",
@@ -3629,7 +3643,7 @@
         "ports": "공백·'/'·':' 없이 1~64자로 넣으세요(* 와 ? 를 쓸 수 있습니다).",
         "forSecs": "0~86400 사이의 초를 정수로 넣으세요.",
         "repeatSecs": "0이나 60~604800 사이의 초를 정수로 넣으세요.",
-        "targets": "알림 대상을 1~16개 고르세요.",
+        "targets": "알림 받을 곳을 1~16개 고르세요.",
         "plans": "복구 계획 이름: 소문자·숫자·'-'로 1~63자, 쉼표로 나눕니다.",
         "runwayDays": "1~365 사이의 날 수를 정수로 넣으세요."
       },
@@ -3637,11 +3651,11 @@
       "screenOnly": "화면에만",
       "screenOnlyHint": "고르지 않으면 알림을 보내지 않고 경보 화면에만 울립니다.",
       "default": "기본",
-      "attach": "기본 규칙에 알림 대상 붙이기",
-      "attachDescription": "기본 안전 규칙 {{count}}개는 처음에 알림 대상이 없어 화면에만 울립니다. 고른 대상을 모두에 더합니다(이미 있는 대상은 그대로).",
+      "attach": "기본 규칙에 알림 받을 곳 붙이기",
+      "attachDescription": "기본 안전 규칙 {{count}}개는 처음에 알림 받을 곳이 없어 화면에만 울립니다. 고른 대상을 모두에 더합니다(이미 있는 대상은 그대로).",
       "attachSubmit": "붙이기",
-      "attached": "기본 규칙 {{count}}개에 알림 대상을 붙였습니다.",
-      "attachTargets": "알림 대상을 하나 이상 고르세요.",
+      "attached": "기본 규칙 {{count}}개에 알림 받을 곳을 붙였습니다.",
+      "attachTargets": "알림 받을 곳을 하나 이상 고르세요.",
       "addCondition": "조건 더하기",
       "addConditionHint": "그리고·또는으로 조건을 여러 개 묶습니다.",
       "builderOld": "조건을 여러 개 묶으려면 모든 노드를 새 판으로 올리세요(옛 판: {{nodes}}).",
@@ -3668,10 +3682,12 @@
         "memory_alloc": "할당 메모리",
         "pool_used": "풀 사용",
         "pool_provisioned": "디스크 할당"
-      }
+      },
+      "edit": "고치기",
+      "search": "이름·조건·알림 받을 곳으로 찾기"
     },
     "targets": {
-      "adminOnly": "알림 대상은 관리자만 다룹니다.",
+      "adminOnly": "알림 받을 곳은 관리자만 다룹니다.",
       "testSent": "{{name}}에 시험 알림을 보냈습니다.",
       "testFailed": "{{name}}에 시험 알림을 보내지 못했습니다: {{error}}",
       "kind": "종류",
@@ -3692,13 +3708,13 @@
       "testNamed": "{{name}}에 시험 알림 보내기",
       "test": "시험",
       "editNamed": "{{name}} 고치기",
-      "deleteTitle": "알림 대상 {{name}}을(를) 지울까요?",
+      "deleteTitle": "알림 받을 곳 {{name}}을(를) 지울까요?",
       "deleteDescription": "이 대상을 쓰는 규칙을 먼저 고쳐야 합니다.",
-      "deleted": "알림 대상 {{name}}을(를) 지웠습니다.",
-      "saved": "알림 대상 {{name}}을(를) 저장했습니다.",
-      "created": "알림 대상 {{name}}을(를) 만들었습니다.",
-      "editTitle": "알림 대상 {{name}} 고치기",
-      "createTitle": "알림 대상 만들기",
+      "deleted": "알림 받을 곳 {{name}}을(를) 지웠습니다.",
+      "saved": "알림 받을 곳 {{name}}을(를) 저장했습니다.",
+      "created": "알림 받을 곳 {{name}}을(를) 만들었습니다.",
+      "editTitle": "알림 받을 곳 {{name}} 고치기",
+      "createTitle": "알림 받을 곳 만들기",
       "formDescription": "비워 둔 비밀은 저장된 값을 그대로 씁니다.",
       "host": "SMTP 서버",
       "port": "포트",
@@ -3746,7 +3762,7 @@
         "header": "새 헤더마다 이름과 값을 넣으세요.",
         "headersAgain": "URL이나 CA가 바뀌었습니다. 헤더 값을 다시 넣거나 빼세요."
       },
-      "empty": "알림 대상이 없습니다."
+      "empty": "알림 받을 곳이 없습니다."
     },
     "sdnGroup": "SDN(OVN)",
     "backupGroup": "백업 저장소",
@@ -6000,9 +6016,9 @@
       "network": "주소를 받아 올 외부 네트워크입니다. 그 망의 유동 IP 범위에서 빈 주소를 하나 받습니다."
     },
     "alerts": {
-      "intro": "CPU가 오래 높거나 노드가 꺼지는 것처럼 문제가 생기면 경보가 울리고, 정한 곳(메일·Slack 등)으로 알림이 갑니다. [규칙]에서 무엇을 지켜볼지, 알림 대상에서 어디로 보낼지 정합니다.",
+      "intro": "CPU가 오래 높거나 노드가 꺼지는 것처럼 문제가 생기면 경보가 울리고, 정한 곳(메일·Slack 등)으로 알림이 갑니다. [규칙]에서 무엇을 지켜볼지, 알림 받을 곳에서 어디로 보낼지 정합니다.",
       "empty": "지금 울리는 경보가 없습니다. 규칙에 맞는 문제가 생기면 여기에 나타납니다.",
-      "historyEmpty": "알림 대상의 [시험]으로 알림이 실제로 가는지 확인해 볼 수 있습니다."
+      "historyEmpty": "알림 받을 곳의 [시험]으로 알림이 실제로 가는지 확인해 볼 수 있습니다."
     },
     "alertRules": {
       "empty": "규칙을 만들면 '노드 CPU 90% 넘게 5분' 같은 조건을 지켜보다 알림을 보냅니다.",
@@ -6018,7 +6034,7 @@
     },
     "notificationTargets": {
       "intro": "경보가 울릴 때 알림을 받을 곳(메일·Slack·Teams·webhook 등)입니다. 만든 뒤 [시험]으로 실제로 받아지는지 확인하고, 경보 규칙에서 이 이름을 고르세요.",
-      "empty": "알림 대상이 있어야 경보가 메일이나 메신저로 갑니다. 받을 곳을 하나 만드세요.",
+      "empty": "알림 받을 곳이 있어야 경보가 메일이나 메신저로 갑니다. 받을 곳을 하나 만드세요.",
       "kind": "알림을 보낼 방법입니다. 메일(SMTP)이나 Webhook(Slack·Teams·ntfy·Gotify·직접 받는 서버) 중에서 고릅니다.",
       "name": "경보 규칙에서 고를 이름입니다(예: ops-mail). 소문자·숫자·-만(-로 시작·끝 안 됨) 쓰고, 만든 뒤에는 바꿀 수 없습니다.",
       "host": "메일을 보낼 SMTP 서버 주소입니다(예: smtp.example.com).",
@@ -6494,5 +6510,17 @@
     },
     "speedDrop": "속도 낮아짐 {{from}}→{{to}}",
     "speedDropTitle": "이 포트가 전에 붙었던 가장 높은 속도보다 낮게 붙었습니다."
+  },
+  "rowActions": {
+    "named": "{{name}} {{action}}"
+  },
+  "filePicker": {
+    "drop": "파일을 여기에 끌어다 놓거나",
+    "choose": "파일 고르기",
+    "change": "다른 파일 고르기",
+    "rejected": "이 칸은 {{accept}} 파일만 받습니다."
+  },
+  "logFilters": {
+    "status": "상태로 거르기"
   }
 }

@@ -25,7 +25,7 @@ function mockSources(items = [VC1, ESX]) {
 it("lists the saved connections without passwords and passes axe", async () => {
   mockSources();
   const { container } = renderPage(<SourcesPage />, { path: "/vmware-sources" });
-  const table = await screen.findByRole("table", { name: "Connected vCenter & ESXi" });
+  const table = await screen.findByRole("table", { name: "Source connections" });
   const vc = within(table).getByRole("row", { name: /vc1/ });
   expect(vc).toHaveTextContent("vc1.example.com");
   expect(vc).toHaveTextContent("vCenter 8.0.2");
@@ -210,7 +210,7 @@ it("explains a source that migrations still use", async () => {
 it("shows no buttons to users without cluster.admin", async () => {
   mockSources();
   renderPage(<SourcesPage />, { path: "/vmware-sources", as: { ...ADMIN, role: "viewer" } });
-  await screen.findByRole("table", { name: "Connected vCenter & ESXi" });
+  await screen.findByRole("table", { name: "Source connections" });
   expect(screen.queryByRole("button", { name: "Connect vCenter or ESXi" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Change vc1" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Delete vc1" })).not.toBeInTheDocument();
@@ -220,7 +220,7 @@ it("explains an empty connection list with a connect button and more help", asyn
   mockSources([]);
   renderPage(<SourcesPage />, { path: "/vmware-sources" });
   expect(await screen.findByText("No vCenter or ESXi connected")).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Connected vCenter & ESXi" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Source connections" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Connect vCenter or ESXi" }));
   expect(screen.getByRole("dialog", { name: "Connect a vCenter or ESXi" })).toBeInTheDocument();

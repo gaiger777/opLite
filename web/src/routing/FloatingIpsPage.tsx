@@ -110,7 +110,7 @@ export function FloatingIpsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="fips-title"
-        title={t("nav.floatingIps")}
+        nav="/floating-ips"
         help="fip"
         intro={t("help.fip.intro")}
         actions={items.length > 0 && createButton}

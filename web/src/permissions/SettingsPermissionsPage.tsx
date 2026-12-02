@@ -131,7 +131,7 @@ export function GrantsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="grants-title"
-        title={t("nav.permissions")}
+        nav="/settings/permissions"
         help="permissions"
         intro={t("help.permissions.intro")}
         actions={
@@ -323,13 +323,13 @@ export function RolesPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="roles-title"
-        title={t("nav.roles")}
+        nav="/settings/roles"
         help="roles"
         intro={t("help.roles.intro")}
         actions={
           <Button onClick={() => setEditing("new")}>
             <Plus />
-            {t("common.create")}
+            {t("roleEditor.createTitle")}
           </Button>
         }
       />
@@ -608,13 +608,13 @@ export function GroupsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="groups-title"
-        title={t("nav.groups")}
+        nav="/settings/groups"
         help="groups"
         intro={t("help.groups.intro")}
         actions={
           <Button onClick={() => setEditing("new")}>
             <Plus />
-            {t("common.create")}
+            {t("groupEditor.createTitle")}
           </Button>
         }
       />

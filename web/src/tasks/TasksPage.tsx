@@ -14,8 +14,7 @@ import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pager, usePage } from "@/components/Pager";
 import { Label } from "@/components/ui/label";
-import { agoText } from "@/hardware/model";
-import { formatTime, uuidTime } from "@/lib/format";
+import { formatRelative, formatTime, uuidTime } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
@@ -132,7 +131,7 @@ function Ago({ time }: { time: Date }) {
     <time dateTime={time.toISOString()} title={formatTime(time, i18n.language)}>
       {now - time.getTime() < 60_000
         ? t("tasks.justNow")
-        : agoText(time.getTime() / 1000, now, i18n.language)}
+        : formatRelative(time, now, i18n.language)}
     </time>
   );
 }
@@ -318,7 +317,7 @@ export function TasksPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="tasks-title"
-        title={t("nav.item.tasks")}
+        nav="/tasks"
         help="tasks"
         intro={t("help.tasks.intro")}
         actions={

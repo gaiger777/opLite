@@ -352,7 +352,7 @@ export function InventoryPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="inventory-title"
-        title={t("inventory.title")}
+        nav="/inventory"
         help="folders"
         description={t("inventory.description")}
         actions={

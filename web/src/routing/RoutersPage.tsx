@@ -104,7 +104,7 @@ export function RoutersPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="routers-title"
-        title={t("nav.routers")}
+        nav="/routers"
         help="routers"
         intro={t("help.routers.intro")}
         actions={
@@ -112,7 +112,7 @@ export function RoutersPage() {
           items.length > 0 && (
             <Button disabled={blocked} onClick={() => setCreating(true)}>
               <Plus />
-              {t("common.create")}
+              {t("router.create")}
             </Button>
           )
         }

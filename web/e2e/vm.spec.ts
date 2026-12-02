@@ -216,12 +216,13 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   page,
 }) => {
   await signIn(page);
-  await expect(page.getByRole("status").filter({ hasText: "Live" })).toBeVisible();
+  // 머리줄의 연결 표시는 끊겼을 때만 보인다(계획 85) — 이어진 상태는 속성으로 본다.
+  await expect(page.locator('[data-live="live"]')).toBeAttached();
 
   // 풀을 만들고 이미지를 올린다. 볼륨은 가져오기 Task가 끝나면 준비된다(watch).
   await openItem(page, "Storage");
-  // 머리줄의 "+ 만들기"(Create new)와 겹치지 않게 정확히 찾는다.
-  await page.getByRole("button", { name: "Create", exact: true }).click();
+  // 화면의 주 단추는 "<대상> 만들기"다(계획 85). 풀이 없으면 빈 상태 판에도 같은 단추가 있다 — 머리의 것을 누른다.
+  await page.getByRole("button", { name: "Create a storage pool" }).first().click();
   let dialog = page.getByRole("dialog", { name: "Create a storage pool" });
   await dialog.getByLabel("Name").fill("local");
   await dialog.getByLabel("Directory").fill(poolPath);
@@ -537,8 +538,8 @@ test("SDN is not set up: the empty state and the blocked SDN type", async ({ pag
   await expect(page.getByText("SDN is not set up")).toBeVisible();
   await expect(page.getByRole("button", { name: "Start the SDN setup" })).toBeVisible();
   await openItem(page, "Networking");
-  // 머리줄의 전역 "Create" 메뉴가 아니라 목록의 만들기 단추
-  await page.getByRole("main").getByRole("button", { name: "Create", exact: true }).click();
+  // 머리줄의 전역 만들기 메뉴가 아니라 목록의 만들기 단추
+  await page.getByRole("main").getByRole("button", { name: "Create a network" }).click();
   const dialog = page.getByRole("dialog", { name: "Create a network" });
   await expect(dialog.getByRole("option", { name: "SDN (OVN) — not set up" })).toBeDisabled();
 });
@@ -566,7 +567,7 @@ test("routers and floating IPs before SDN is set up", async ({ page }) => {
 test("network topology and load balancers before SDN is set up", async ({ page }) => {
   await signIn(page);
   await openItem(page, "Networking");
-  await page.getByRole("main").getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("main").getByRole("button", { name: "Create a network" }).click();
   const dialog = page.getByRole("dialog", { name: "Create a network" });
   await dialog.getByLabel("Name", { exact: true }).fill("e2e-lan");
   await dialog.getByLabel("Bridge", { exact: true }).fill("e2ebr0");
@@ -596,7 +597,9 @@ test("network topology and load balancers before SDN is set up", async ({ page }
   await expect(page.getByRole("button", { name: "Create a load balancer" })).toBeDisabled();
 
   await openItem(page, "Networking");
-  await page.getByRole("button", { name: "Delete e2e-lan" }).click();
+  // 행 동작은 ⋯ 메뉴(지우기는 맨 아래 — 계획 85 틀 T1)
+  await page.getByRole("button", { name: "Actions for e2e-lan" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("cell", { name: "e2e-lan", exact: true })).toHaveCount(0);
 });
@@ -606,7 +609,7 @@ test("network topology and load balancers before SDN is set up", async ({ page }
 test("create a local backup store and see it in the list", async ({ page }) => {
   await signIn(page);
   await openItem(page, "Storage");
-  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("button", { name: "Create a storage pool" }).first().click();
   const poolDialog = page.getByRole("dialog", { name: "Create a storage pool" });
   await poolDialog.getByLabel("Name", { exact: true }).fill("e2e-bk");
   await poolDialog.getByLabel("Directory", { exact: true }).fill(backupPoolPath);

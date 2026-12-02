@@ -15,6 +15,7 @@ import { Breadcrumbs } from "@/layout/Breadcrumbs";
 import { ClusterSwitch, CreateMenu, SearchButton } from "@/layout/HeaderTools";
 import {
   crumbsOf,
+  pageTitleKey,
   GROUPS,
   hitVisible,
   isFullWidth,
@@ -214,7 +215,7 @@ export function AppLayout() {
             <div className="min-w-0">
               {denied ? (
                 <div className="flex flex-col gap-4">
-                  <PageHeader title={t((hit.page ?? hit.item).key)} />
+                  <PageHeader title={t(pageTitleKey(hit))} />
                   <EmptyState icon={ShieldOff} title={t("nav.noAccess")} />
                 </div>
               ) : (
@@ -325,18 +326,23 @@ function OfflineBanner() {
   );
 }
 
-/** 실시간 연결이 끊겼으면 화면의 내용이 오래됐을 수 있다고 알린다. */
+/**
+ * 실시간 연결이 끊긴 동안만 보이는 머리줄 표시(계획 85 §3.12 — 평소의 "실시간" 점은 뜻이 약해 숨긴다). `role=status` 자리는
+ * 늘 있어 끊김·다시 이어짐을 화면 읽기 프로그램이 읽는다(이어지면 "실시간"을 한 번 읽고 눈에는 없다).
+ */
 function LiveBadge() {
   const { t } = useTranslation();
   const status = useLiveStatus();
-  const color =
-    status === "live" ? "bg-success" : status === "offline" ? "bg-danger" : "bg-warning";
   return (
-    <span role="status" className="flex items-center gap-2 px-2 text-xs text-muted-foreground">
-      <span className={`size-2 rounded-full ${color}`} />
-      <span className={status === "live" ? "sr-only sm:not-sr-only" : ""}>
-        {t(`live.${status}`)}
-      </span>
+    <span role="status" data-live={status} className="flex items-center text-xs text-warning-fg">
+      {status === "offline" ? (
+        <span className="flex items-center gap-2 px-2">
+          <span aria-hidden className="size-2 shrink-0 rounded-full bg-danger" />
+          <span className="max-sm:sr-only">{t("live.offline")}</span>
+        </span>
+      ) : (
+        <span className="sr-only">{t(`live.${status}`)}</span>
+      )}
     </span>
   );
 }

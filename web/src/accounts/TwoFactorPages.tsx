@@ -143,7 +143,7 @@ export function AccountPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id={titleId}
-        title={t("nav.account")}
+        nav="/settings/account"
         help="account"
         intro={t("help.account.intro")}
         actions={s.required && <Badge variant="secondary">{t("twoFactor.required")}</Badge>}
@@ -303,7 +303,7 @@ export function SecurityPage() {
   if (!admin) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title={t("nav.security")} help="security" intro={t("help.security.intro")} />
+        <PageHeader nav="/settings/security" help="security" intro={t("help.security.intro")} />
         <p className="text-sm text-muted-foreground">{t("users.adminOnly")}</p>
       </div>
     );
@@ -383,7 +383,7 @@ function PolicyForm({
 
   return (
     <form onSubmit={(e) => void save(e)} className="flex flex-col gap-4">
-      <PageHeader title={t("nav.security")} help="security" intro={t("help.security.intro")} />
+      <PageHeader nav="/settings/security" help="security" intro={t("help.security.intro")} />
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}

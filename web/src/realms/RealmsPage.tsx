@@ -79,7 +79,7 @@ export function RealmsPage() {
   if (!admin) {
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader title={t("nav.realms")} help="realms" intro={t("help.realms.intro")} />
+        <PageHeader nav="/settings/realms" help="realms" intro={t("help.realms.intro")} />
         <p className="text-sm text-muted-foreground">{t("realms.adminOnly")}</p>
       </div>
     );
@@ -90,7 +90,7 @@ export function RealmsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="realms-title"
-        title={t("nav.realms")}
+        nav="/settings/realms"
         help="realms"
         intro={t("help.realms.intro")}
         actions={
@@ -102,7 +102,7 @@ export function RealmsPage() {
             }}
           >
             <Plus />
-            {t("common.create")}
+            {t("realms.createTitle")}
           </Button>
         }
       />

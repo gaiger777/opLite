@@ -60,7 +60,7 @@ export function PlacementRulesPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="placement-rules-title"
-        title={t("nav.placementRules")}
+        nav="/placement-rules"
         help="placementRules"
         intro={t("help.placementRules.intro")}
         actions={
@@ -76,7 +76,7 @@ export function PlacementRulesPage() {
                 }}
               >
                 <Plus />
-                {t("common.create")}
+                {t("placementRules.createTitle")}
               </Button>
             </div>
           )

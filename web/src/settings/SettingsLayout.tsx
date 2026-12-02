@@ -128,7 +128,9 @@ export function SettingsLayout() {
               <ul className="contents">
                 {group.entries.map((entry) => {
                   const Icon = entry.icon;
-                  const label = t(`settingsUi.toc.${entry.key}`);
+                  // 다른 화면으로 가는 항목은 메뉴 표의 화면 이름을 그대로 쓴다(목차 = 제목 = 이동 경로 끝 — 계획 85)
+                  const page = SETTINGS_PAGES.find((p) => p.to === entry.to);
+                  const label = page ? t(page.key) : t(`settingsUi.toc.${entry.key}`);
                   const body = (
                     <>
                       <Icon aria-hidden className="size-4" />

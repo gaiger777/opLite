@@ -25,7 +25,7 @@ export function SdnPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav.sdn")} help="sdn" intro={t("help.sdn.intro")} />
+      <PageHeader nav="/sdn" help="sdn" intro={t("help.sdn.intro")} />
       {sdn.data === undefined ? (
         <ListPending error={sdn.error} />
       ) : inWizard || (unset && opened && admin) ? (
