@@ -6452,15 +6452,26 @@
       "clusterStale": "클러스터를 다시 읽지 못했습니다",
       "noMembers": "멤버를 아직 모릅니다",
       "singleNode": "단일 노드",
-      "noSpareHint": "한 대만 멈춰도 클러스터가 멈춥니다 — 투표 전용 노드(위트니스)를 두세요",
-      "noSpareDown": "한 대만 더 멈추면 클러스터가 멈춥니다"
+      "noSpareHint": "한 대만 멈춰도 멈춥니다 · 위트니스 권장",
+      "noSpareDown": "한 대만 더 멈추면 멈춥니다",
+      "haOff": "HA 꺼짐",
+      "haOffLine": "펜싱이 설정된 노드 없음",
+      "rulesOff": "규칙 꺼짐",
+      "rulesOffLine": "경보 규칙이 모두 꺼져 있습니다",
+      "alertsSilent_one": "{{count}}개 노드 응답 없음",
+      "alertsSilent_other": "{{count}}개 노드 응답 없음",
+      "suspect_one": "의심 {{count}}",
+      "suspect_other": "의심 {{count}}",
+      "verifyFailed_one": "검증 실패 {{count}}",
+      "verifyFailed_other": "검증 실패 {{count}}"
     },
     "res": {
       "open": "{{name}} 차트 크게 보기",
       "openHint": "차트 크게 보기",
       "avgMax": "평균 {{avg}} · 최대 {{max}}",
       "chartNote": "지난 {{range}}의 클러스터 전체 값입니다. CPU는 코어 수로 가중한 %, 나머지는 노드 합입니다.",
-      "chartTitle": "클러스터 {{name}}"
+      "chartTitle": "클러스터 {{name}}",
+      "noLive": "{{node}}(실시간 지표 없음)"
     },
     "leaderUnknown": "리더 알 수 없음"
   },

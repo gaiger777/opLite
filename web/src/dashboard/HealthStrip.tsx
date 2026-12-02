@@ -2,17 +2,15 @@
 // 경보, 장애 대비(N+1), 보호(백업). 타일마다 상태 아이콘(색 + 모양)·이름·큰 값·짧은 한두 줄이고 타일 전체가 그 화면으로 가는
 // 링크다(안의 칩·작은 링크는 따로 눌린다). 머리의 전체 상태 알약(`HealthPill`)은 타일 가운데 가장 나쁜 것이다. 제어부·노드·장애
 // 대비·보호는 클러스터 읽기가 있어야 보인다(폴더 사용자는 가상 머신·경보만). 노드들이 서로 다른 판을 돌리면 아래에 한 줄 경고
-// (계획 75 그대로). 이미 받는 목록과 `/cluster`·`/ha/readiness`만 쓴다(새 끝점 없음).
-import { useQuery } from "@tanstack/react-query";
+// (계획 75 그대로). 이미 받는 목록과 `/cluster`·`/ha/readiness`·경보 규칙만 쓴다(새 끝점 없음).
 import { cn } from "cn";
 import { CircleCheck, CircleDashed, Cpu, OctagonAlert, TriangleAlert } from "lucide-react";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { useAlerts } from "@/alerts/alerts";
-import { api, call } from "@/api/client";
-import { useList } from "@/api/live";
+import { useAlertRules, useAlerts } from "@/alerts/alerts";
+import { useCluster, useList } from "@/api/live";
 import type { components } from "@/api/schema";
 import type { Node, Vm } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
@@ -49,9 +47,6 @@ export interface HealthTile {
   /** 받았지만 판정할 수 없다(판정 전·오래된 판정·다시 읽기 실패) — 전체 상태가 "정상"이라 말하지 못한다 */
   unknown?: boolean;
 }
-
-/** `/cluster`는 watch가 없다(멤버·리더) — 클러스터 화면과 같은 간격으로 다시 읽는다 */
-const CLUSTER_REFRESH_MS = 10_000;
 
 /** 노드들이 돌리는 서로 다른 버전(낮은 것부터). 버전을 모르는 노드(옛 노드)는 뺀다. */
 export function nodeVersions(nodes: Node[]): string[] {
@@ -111,14 +106,11 @@ export function useClusterHealth(clusterRead: boolean): {
   const jobs = useList("backup-job");
   const backups = useList("backup");
   const alerts = useAlerts();
-  const cluster = useQuery({
-    queryKey: ["cluster"],
-    queryFn: () => call(api.GET("/cluster")),
-    refetchInterval: CLUSTER_REFRESH_MS,
-    enabled: clusterRead,
-  });
+  const cluster = useCluster(clusterRead);
   const readiness = useHaReadiness(clusterRead);
   const perms = usePermissions();
+  // 경보 규칙은 루트 `alert.read`가 읽는다(없으면 규칙이 꺼졌는지 모른 채 울리는 수만 보인다)
+  const rules = useAlertRules(perms.has("alert.read"));
   // 아직 받지 못했으면 "불러오는 중", 실패했으면 그 까닭(둘 다 중립 — 0이나 정상으로 보이지 않게)
   const waiting = (q: {
     isError: boolean;
@@ -203,8 +195,9 @@ export function useClusterHealth(clusterRead: boolean): {
       tiles.push({ ...tile, ...waiting(nodes) });
     } else {
       const all = nodes.data.filter((n) => !n.spec.witness);
-      const offline = all.filter((n) => !n.status.online).length;
-      const maintenance = all.filter((n) => n.status.online && n.spec.maintenance).length;
+      // 유지보수로 내린 노드는 계획된 것이다(주의) — 위험은 뜻밖에 꺼진 노드와 하드웨어 위험만
+      const offline = all.filter((n) => !n.status.online && !n.spec.maintenance).length;
+      const maintenance = all.filter((n) => n.spec.maintenance).length;
       const hwBad = all.filter((n) => isHardwareBad(hardwareOf(n)));
       const hwCritical = hwBad.some((n) => hardwareOf(n)?.overall === "critical");
       tiles.push({
@@ -317,18 +310,39 @@ export function useClusterHealth(clusterRead: boolean): {
     } else {
       const ringing = alerts.data.alerts.filter(isRinging);
       const critical = ringing.filter((a) => a.severity === "critical").length;
-      const breakdown = t("home.alertBreakdown", { critical, warning: ringing.length - critical });
+      // 답하지 않은·경보를 모르는 노드의 경보는 보이지 않는다 — 0이어도 "없다"고 말할 수 없다
+      const silent = alerts.data.unreachable.length + alerts.data.unsupported.length;
+      const silentText = silent > 0 ? [t("home.health.alertsSilent", { count: silent })] : [];
+      // 켜진 규칙이 하나도 없으면 울릴 것이 없다 — 0은 "조용함"이 아니라 "보지 않음"이다(정상도 모름도 아닌 중립)
+      const rulesOff = !!rules.data && !rules.data.some((r) => r.spec.enabled);
+      const first =
+        rulesOff && ringing.length === 0
+          ? t("home.health.rulesOffLine")
+          : t("home.alertBreakdown", { critical, warning: ringing.length - critical });
       tiles.push({
         ...tile,
-        tone:
-          critical > 0 ? "danger" : ringing.length > 0 || failedTasks > 0 ? "warning" : "success",
-        value: String(ringing.length),
-        lines: [breakdown, ...failedText],
+        ...(rulesOff && ringing.length === 0
+          ? {
+              to: "/alerts?tab=rules",
+              tone: failedTasks > 0 ? "warning" : "neutral",
+              value: t("home.health.rulesOff"),
+            }
+          : {
+              tone:
+                critical > 0
+                  ? "danger"
+                  : ringing.length > 0 || failedTasks > 0
+                    ? "warning"
+                    : "success",
+              value: String(ringing.length),
+            }),
+        lines: [first, ...silentText, ...failedText],
         detail: failedLink && (
           <span>
-            {breakdown} · {failedLink}
+            {[first, ...silentText].join(" · ")} · {failedLink}
           </span>
         ),
+        unknown: silent > 0,
       });
     }
   }
@@ -351,6 +365,14 @@ export function useClusterHealth(clusterRead: boolean): {
         value: t("home.health.haUnknown"),
         lines: [t(ready ? "home.health.haStale" : "home.health.haPending")],
         unknown: true,
+      });
+    } else if (ready.nodes.length === 0) {
+      // HA를 받을 노드가 없다(펜싱 없음) — 판정할 것이 없다: 충족도 모름도 아닌 중립
+      tiles.push({
+        ...tile,
+        tone: "neutral",
+        value: t("home.health.haOff"),
+        lines: [t("home.health.haOffLine")],
       });
     } else {
       const worst = worstNode(ready);
@@ -388,17 +410,37 @@ export function useClusterHealth(clusterRead: boolean): {
       );
       const ok = recent.filter((b) => b.status.phase === "ready").length;
       const bad = recent.filter((b) => b.status.phase === "failed").length;
+      // 의심 판정(오탐으로 표시한 것은 빼고)과 검증 실패(지난 24시간에 검증한 것) — 백업은 있지만 믿기 어렵다
+      const suspect = recent.filter(
+        (b) => b.status.suspicion && b.status.suspicion.dismissed_at == null,
+      ).length;
+      const unverified = backups.data.filter(
+        (b) => b.status.verify?.state === "failed" && b.status.verify.at * 1000 >= since,
+      ).length;
       const unprotected = enabled === 0 && (vms.data ?? []).length > 0;
       tiles.push({
         ...tile,
         to: enabled === 0 ? "/backup-jobs" : "/backups",
         // 지킬 VM도 일정도 없으면 판정할 것이 없다(중립이지만 모름은 아니다 — 전체 상태를 막지 않는다)
-        tone: unprotected || bad > 0 ? "warning" : enabled === 0 ? "neutral" : "success",
+        tone:
+          unprotected || bad + suspect + unverified > 0
+            ? "warning"
+            : enabled === 0
+              ? "neutral"
+              : "success",
         value:
           enabled === 0
             ? t("home.health.noSchedule")
             : t("home.health.schedules", { count: enabled }),
-        lines: [t("home.health.backups24h", { ok, failed: bad })],
+        lines: [
+          [
+            t("home.health.backups24h", { ok, failed: bad }),
+            suspect > 0 && t("home.health.suspect", { count: suspect }),
+            unverified > 0 && t("home.health.verifyFailed", { count: unverified }),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ],
       });
     }
   }
@@ -427,7 +469,7 @@ function Tile({ tile }: { tile: HealthTile }) {
       data-tile={tile.id}
       data-tone={tile.tone}
       // 휴대폰은 가로로 미는 줄의 한 칸. 그 위는 읽는 동안에도 높이가 같게(값이 오며 아래가 밀리지 않게)
-      className="relative min-w-0 gap-1 px-3.5 py-3 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-muted/40 max-md:w-[46%] max-md:shrink-0 max-md:snap-start md:min-h-24"
+      className="relative min-w-0 gap-1 px-3.5 py-3 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-muted/40 max-md:w-[46%] max-md:shrink-0 max-md:snap-start md:min-h-[6.75rem]"
     >
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_COLOR[tile.tone])} />
@@ -469,9 +511,15 @@ function Tile({ tile }: { tile: HealthTile }) {
 }
 
 /** 상태 띠: 넓은 화면은 한 줄, 좁으면 세 칸씩 두 줄, 휴대폰은 가로로 미는 한 줄(홈 길이 — 옛 요약 숫자 줄과 같다) */
-export function HealthStrip({ clusterRead }: { clusterRead: boolean }) {
+export function HealthStrip({
+  tiles,
+  versions,
+}: {
+  tiles: readonly HealthTile[];
+  /** 노드들이 돌리는 서로 다른 버전 */
+  versions: readonly string[];
+}) {
   const { t } = useTranslation();
-  const { tiles, versions } = useClusterHealth(clusterRead);
   return (
     <section aria-label={t("dashboard.health")} className="flex flex-col gap-3">
       <div className="flex snap-x snap-mandatory gap-2 overflow-x-auto [scrollbar-width:none] max-md:-mx-4 max-md:-my-1 max-md:scroll-px-4 max-md:px-4 max-md:py-1 md:grid md:grid-cols-3 md:gap-3 md:overflow-visible xl:auto-cols-fr xl:grid-flow-col xl:grid-cols-none">

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { quorumOf } from "@/dashboard/HealthStrip";
+import { usedPct } from "@/dashboard/ResourcesWidget";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { REPORT } from "@/test/capacity";
@@ -36,7 +37,53 @@ const v7 = (ms: number, tail = "000000000001") => {
 };
 
 /** 판정 "충족" */
-const READY_OK = { stale: false, readiness: { level: "ok", spare_mib: 4096, nodes: [] } };
+const READY_OK = {
+  stale: false,
+  readiness: {
+    level: "ok",
+    spare_mib: 4096,
+    nodes: [{ node: "n1", name: "node-a", level: "ok", ha_vms: 1, moves: 1, spare_mib: 4096 }],
+  },
+};
+
+/** 켜진 경보 규칙 하나(없으면 경보 타일은 "규칙 꺼짐") */
+const rules = (enabled = true) =>
+  http.get(apiUrl("/alert-rules"), () =>
+    HttpResponse.json({
+      revision: 1,
+      items: [
+        {
+          id: "r1",
+          name: "cpu-hot",
+          revision: 1,
+          labels: {},
+          spec: {
+            enabled,
+            condition: { kind: "node_metric", metric: "cpu", op: "gt", value: 90 },
+            for_secs: 300,
+            severity: "critical",
+            targets: [],
+            repeat_secs: 0,
+            send_resolved: true,
+          },
+          status: {},
+        },
+      ],
+    }),
+  );
+
+const alertsOf = (alerts: unknown[], unreachable: string[] = []) =>
+  http.get(apiUrl("/alerts"), () => HttpResponse.json({ alerts, unreachable, unsupported: [] }));
+
+const CRITICAL = {
+  rule: "r1",
+  rule_name: "cpu-hot",
+  severity: "critical",
+  state: "firing",
+  since: 1,
+  condition: "node_metric",
+  subject: { kind: "node", id: "n1", name: "node-a" },
+};
 
 it("counts the voters a cluster can still lose before it stops", () => {
   const members = (
@@ -235,7 +282,7 @@ it("warns when a cluster with every voter online cannot lose one, but not for a 
   let quorum = await screen.findByRole("group", { name: "Control plane (quorum)" });
   await waitFor(() => expect(quorum).toHaveAttribute("data-tone", "warning"));
   expect(quorum).toHaveTextContent(
-    "No failure headroom2/2 voters online · leader node-aOne more stopped node stops the cluster — add a vote-only node (witness)",
+    "No failure headroom2/2 voters online · leader node-aone stopped node stops it · add a witness",
   );
   // 멤버 표와 위트니스 설명이 있는 클러스터 화면으로
   expect(within(quorum).getByRole("link")).toHaveAttribute("href", "/cluster");
@@ -259,7 +306,7 @@ it("warns when a cluster with every voter online cannot lose one, but not for a 
 /** 모든 타일이 정상인 한 대짜리 클러스터(판정만 바꿔 가며 본다) */
 function healthy(readiness: Parameters<typeof http.get>[1]) {
   mockLists({ node: [NODE], vm: [vm("web", "running")], "backup-job": [backupJob("nightly", 1)] });
-  server.use(cluster(), http.get(apiUrl("/ha/readiness"), readiness));
+  server.use(cluster(), rules(), http.get(apiUrl("/ha/readiness"), readiness));
 }
 
 const pill = () => document.querySelector("[data-health]");
@@ -323,13 +370,6 @@ it("shows the quorum and the leader as unknown when the cluster cannot be read a
   const quorum = await screen.findByRole("group", { name: "Control plane (quorum)" });
   await waitFor(() => expect(quorum).toHaveTextContent("Single node"));
   expect(screen.getByText(/^leader node-a/)).toBeInTheDocument();
-  // 멤버·리더는 watch가 없어 주기로 다시 읽는다
-  expect(
-    queryClient
-      .getQueryCache()
-      .find({ queryKey: ["cluster"] })!
-      .observers.some((o) => o.options.refetchInterval === 10_000),
-  ).toBe(true);
   server.use(
     http.get(apiUrl("/cluster"), () =>
       HttpResponse.json({ code: "internal", message: "boom" }, { status: 500 }),
@@ -351,7 +391,193 @@ it("lets a click on the nodes tile through unless it lands on the hardware chip"
   renderPage(<DashboardPage />);
   const nodes = await screen.findByRole("group", { name: "Nodes" });
   await waitFor(() => expect(nodes).toHaveTextContent("1 offline"));
-  // 하드웨어 칩이 없으면 따로 눌리는 줄(타일 링크를 덮는 자리)이 없다
-  expect(nodes.querySelector(".z-10")).toBeNull();
+  // 하드웨어 칩이 없으면 타일 안에 따로 눌리는 것이 없다(타일 링크 하나)
   expect(within(nodes).getAllByRole("link")).toHaveLength(1);
+});
+
+it("reads the cluster again on an interval (members and the leader have no watch)", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let hits = 0;
+    healthy(() => HttpResponse.json(READY_OK));
+    server.use(
+      http.get(apiUrl("/cluster"), () => {
+        hits += 1;
+        return HttpResponse.json({
+          name: "lab",
+          ca_fingerprint: "x",
+          leader: "n1",
+          node: "n1",
+          members: [member("n1")],
+        });
+      }),
+    );
+    renderPage(<DashboardPage />);
+    await waitFor(() => expect(hits).toBe(1));
+    await vi.advanceTimersByTimeAsync(10_500);
+    await waitFor(() => expect(hits).toBeGreaterThan(1));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps quorum with one of three voters down, as a warning", async () => {
+  healthy(() => HttpResponse.json(READY_OK));
+  server.use(
+    cluster([member("n1", { name: "node-a" }), member("n2"), member("n3", { online: false })]),
+  );
+  renderPage(<DashboardPage />);
+  const quorum = await screen.findByRole("group", { name: "Control plane (quorum)" });
+  await waitFor(() => expect(quorum).toHaveAttribute("data-tone", "warning"));
+  expect(quorum).toHaveTextContent(
+    "Quorum held2/3 voters online · leader node-aone more stopped voter stops it",
+  );
+});
+
+it("says HA is off when no node can take HA VMs: neutral, not unknown and not met", async () => {
+  healthy(() =>
+    HttpResponse.json({ stale: false, readiness: { level: "ok", spare_mib: 0, nodes: [] } }),
+  );
+  renderPage(<DashboardPage />);
+  const ha = await screen.findByRole("group", { name: "Failure readiness (HA)" });
+  await waitFor(() => expect(ha).toHaveTextContent("HA offno node has fencing set up"));
+  expect(ha).toHaveAttribute("data-tone", "neutral");
+  // 모름이 아니다 — 다른 타일이 모두 정상이면 전체 상태는 정상
+  await waitFor(() => expect(pill()).toHaveAttribute("data-health", "success"));
+});
+
+it("says partly unknown for a stale HA verdict", async () => {
+  healthy(() => HttpResponse.json({ ...READY_OK, stale: true }));
+  renderPage(<DashboardPage />);
+  const ha = await screen.findByRole("group", { name: "Failure readiness (HA)" });
+  await waitFor(() => expect(ha).toHaveTextContent("No verdictThe last verdict is old"));
+  expect(ha).toHaveAttribute("data-tone", "neutral");
+  await waitFor(() => expect(pill()).toHaveAttribute("data-health", "partial"));
+});
+
+it("says the alert rules are off instead of a quiet zero", async () => {
+  healthy(() => HttpResponse.json(READY_OK));
+  server.use(rules(false));
+  renderPage(<DashboardPage />);
+  const alerts = await screen.findByRole("group", { name: "Alerts firing" });
+  await waitFor(() => expect(alerts).toHaveTextContent("Rules offNo alert rule is turned on"));
+  expect(alerts).toHaveAttribute("data-tone", "neutral");
+  expect(within(alerts).getByRole("link")).toHaveAttribute("href", "/alerts?tab=rules");
+  // 정상도 모름도 아니다 — 전체 상태를 막지 않는다
+  await waitFor(() => expect(pill()).toHaveAttribute("data-health", "success"));
+});
+
+it("marks the alerts tile unknown when nodes did not answer", async () => {
+  healthy(() => HttpResponse.json(READY_OK));
+  server.use(alertsOf([], ["node-c"]));
+  renderPage(<DashboardPage />);
+  const alerts = await screen.findByRole("group", { name: "Alerts firing" });
+  await waitFor(() =>
+    expect(alerts).toHaveTextContent("00 critical · 0 warning1 node did not answer"),
+  );
+  await waitFor(() => expect(pill()).toHaveAttribute("data-health", "partial"));
+});
+
+it("turns the pill critical for a critical alert, even while another tile is loading", async () => {
+  healthy(() => new Promise<never>(() => {}));
+  server.use(alertsOf([CRITICAL]));
+  renderPage(<DashboardPage />);
+  const alerts = await screen.findByRole("group", { name: "Alerts firing" });
+  await waitFor(() => expect(alerts).toHaveAttribute("data-tone", "danger"));
+  expect(screen.getByRole("group", { name: "Failure readiness (HA)" })).toHaveTextContent(
+    "Loading…",
+  );
+  expect(
+    await screen.findByRole("button", { name: "Cluster state Critical — show 1 reason" }),
+  ).toBeInTheDocument();
+  expect(pill()).toHaveAttribute("data-health", "danger");
+});
+
+it("counts suspicious and failed-verification backups as a warning", async () => {
+  const web = vm("web", "running");
+  const now = Math.floor(Date.now() / 1000);
+  const suspicion = {
+    at: now,
+    reason: "entropy",
+    change: 0.9,
+    ratio: 1,
+    baseline_change: 0.1,
+    baseline_ratio: 2,
+  };
+  mockLists({
+    node: [NODE],
+    vm: [web],
+    "backup-job": [backupJob("nightly", 1)],
+    backup: [
+      backup("b1", web, 1, { status: { phase: "ready", created_at: now - 60, suspicion } }),
+      // 오탐으로 표시한 의심은 세지 않는다
+      backup("b2", web, 2, {
+        status: {
+          phase: "ready",
+          created_at: now - 60,
+          suspicion: { ...suspicion, dismissed_at: now },
+        },
+      }),
+      // 오래된 백업이라도 지난 24시간에 검증이 실패했으면 센다
+      backup("b3", web, 3, {
+        status: {
+          phase: "ready",
+          created_at: now - 5 * 24 * 3600,
+          verify: { at: now - 60, state: "failed" },
+        },
+      }),
+    ],
+  });
+  server.use(cluster(), rules());
+  renderPage(<DashboardPage />);
+  const protection = await screen.findByRole("group", { name: "Protection (backup)" });
+  await waitFor(() => expect(protection).toHaveAttribute("data-tone", "warning"));
+  expect(protection).toHaveTextContent(
+    "1 schedule24 h: 2 ok · 0 failed · 1 suspicious · 1 failed verification",
+  );
+});
+
+it("treats a node taken down for maintenance as a warning, not as critical", async () => {
+  const resting = {
+    ...NODE,
+    id: "n2",
+    name: "node-b",
+    spec: { ...NODE.spec, maintenance: true },
+    status: { ...NODE.status, online: false },
+  };
+  mockLists({ node: [NODE, resting], vm: [] });
+  server.use(cluster());
+  renderPage(<DashboardPage />);
+  const nodes = await screen.findByRole("group", { name: "Nodes" });
+  await waitFor(() => expect(nodes).toHaveTextContent("1 / 2 healthy1 in maintenance"));
+  expect(nodes).toHaveAttribute("data-tone", "warning");
+  expect(nodes).not.toHaveTextContent("offline");
+});
+
+it("writes small and nearly full percentages without rounding them to 0 % or 100 %", () => {
+  expect(usedPct(0, 100)).toBe("0 %");
+  expect(usedPct(0.4, 100)).toBe("<1 %");
+  expect(usedPct(41.4, 100)).toBe("41 %");
+  expect(usedPct(99, 100)).toBe("99 %");
+  expect(usedPct(99.6, 100)).toBe(">99 %");
+  expect(usedPct(100, 100)).toBe("100 %");
+  expect(usedPct(1, 0)).toBe("—");
+});
+
+it("says which online nodes are missing from the live network figure", async () => {
+  const other = { ...NODE, id: "n2", name: "node-b" };
+  mockLists({ node: [NODE, other], vm: [] });
+  server.use(
+    cluster(),
+    http.get(apiUrl("/metrics/nodes"), () =>
+      HttpResponse.json({
+        nodes: [{ node: "n1", samples: [{ t: 6000, net_rx_bps: 2048, net_tx_bps: 1024 }] }],
+        unreachable: [],
+        unsupported: [],
+      }),
+    ),
+  );
+  renderPage(<DashboardPage />);
+  const row = await screen.findByRole("region", { name: "Resources" });
+  await waitFor(() => expect(row).toHaveTextContent("Not included: node-b (no live metrics)."));
 });

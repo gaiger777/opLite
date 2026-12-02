@@ -28,11 +28,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { percentText, UsageMeter } from "@/components/UsageMeter";
+import { UsageMeter } from "@/components/UsageMeter";
 import { clusterCapacity } from "@/dashboard/CapacityWidget";
 import { NetText } from "@/dashboard/NetText";
 import { type Resource, Sparkline } from "@/dashboard/Sparkline";
-import { lastValue, memText, pctText, rateText, useNodeLive } from "@/dashboard/usage";
+import { lastValue, memText, rateText, useNodeLive } from "@/dashboard/usage";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
 import { useCapacity } from "@/physical/api";
@@ -52,6 +52,18 @@ export function VcpuHelp({ className }: { className?: string }) {
 }
 
 type Values = (number | null)[];
+
+/**
+ * 카드의 큰 사용률 글(네 카드가 같은 규칙): 0보다 크면 "0 %"라 하지 않고("<1 %") 가득 차지 않았으면 "100 %"라 하지
+ * 않는다(">99 %"). 전체를 모르면 "—".
+ */
+export function usedPct(value: number, total: number): string {
+  if (total <= 0) return "—";
+  const p = (value / total) * 100;
+  if (p > 0 && p < 1) return "<1 %";
+  if (p > 99 && p < 100) return ">99 %";
+  return `${Math.round(p)} %`;
+}
 
 /** 두 열의 합(둘 다 모르는 점은 모름) */
 function added(a: Values = [], b: Values = []): Values {
@@ -175,11 +187,15 @@ function ResourceCard({
           </p>
         </>
       ) : query.isError ? (
-        <p className="flex h-16 items-center text-xs text-muted-foreground max-md:hidden">
+        <p className="flex h-[5.5rem] items-center text-xs text-muted-foreground max-md:hidden">
           {errorMessage(t, query.error)}
         </p>
       ) : (
-        <div aria-hidden className="h-16 animate-pulse rounded-[3px] bg-muted/60 max-md:hidden" />
+        // 차트 + "평균 · 최대" 줄만큼(기간을 바꿀 때 카드 높이가 흔들리지 않게)
+        <div
+          aria-hidden
+          className="h-[5.5rem] animate-pulse rounded-[3px] bg-muted/60 max-md:hidden"
+        />
       )}
     </Card>
   );
@@ -276,6 +292,12 @@ export function ResourcesWidget({ range }: { range: Range }) {
     ...(data?.unreachable ?? []).map((n) => t("metrics.nodeUnreachable", { node: n })),
     ...(data?.unsupported ?? []).map((n) => t("metrics.nodeUnsupported", { node: n })),
     ...(data?.skewed ?? []).map((n) => t("metrics.nodeSkewed", { node: n })),
+    // 네트워크 지금 값(5초 지표의 합)에 들지 못한 온라인 노드
+    ...(live.data && nodes.data
+      ? nodes.data
+          .filter((n) => n.status.online && !n.spec.witness && !live.data.answered.includes(n.id))
+          .map((n) => t("home.res.noLive", { node: n.name }))
+      : []),
   ];
   return (
     <section aria-label={t("home.widget.resources")} className="flex flex-col gap-2">
@@ -284,7 +306,7 @@ export function ResourcesWidget({ range }: { range: Range }) {
           {...card("cpu")}
           title={t("home.cpu")}
           help={<VcpuHelp className="-my-1" />}
-          value={totals?.cpu.use_pct !== undefined ? pctText(totals.cpu.use_pct) : "—"}
+          value={totals?.cpu.use_pct !== undefined ? usedPct(totals.cpu.use_pct, 100) : "—"}
           unit={t("home.used")}
         >
           {cpuAlloc && (
@@ -311,9 +333,7 @@ export function ResourcesWidget({ range }: { range: Range }) {
         <ResourceCard
           {...card("memory")}
           title={t("home.memory")}
-          value={
-            memUsed !== undefined && totals ? percentText(memUsed, totals.memory.total_mib) : "—"
-          }
+          value={memUsed !== undefined && totals ? usedPct(memUsed, totals.memory.total_mib) : "—"}
           unit={
             memUsed !== undefined && totals
               ? `${t("home.used")} · ${of(mib, memUsed, totals.memory.total_mib)}`
@@ -339,7 +359,7 @@ export function ResourcesWidget({ range }: { range: Range }) {
         <ResourceCard
           {...card("disk")}
           title={t("home.storage")}
-          value={storage ? percentText(storage.used_bytes, storage.total_bytes) : "—"}
+          value={storage ? usedPct(storage.used_bytes, storage.total_bytes) : "—"}
           unit={
             storage
               ? `${t("home.used")} · ${of(formatBytes, storage.used_bytes, storage.total_bytes)}`

@@ -6452,15 +6452,26 @@
       "clusterStale": "Could not read the cluster again",
       "noMembers": "Members are not known yet",
       "singleNode": "Single node",
-      "noSpareHint": "One more stopped node stops the cluster — add a vote-only node (witness)",
-      "noSpareDown": "one more stopped voter stops the cluster"
+      "noSpareHint": "one stopped node stops it · add a witness",
+      "noSpareDown": "one more stopped voter stops it",
+      "haOff": "HA off",
+      "haOffLine": "no node has fencing set up",
+      "rulesOff": "Rules off",
+      "rulesOffLine": "No alert rule is turned on",
+      "alertsSilent_one": "{{count}} node did not answer",
+      "alertsSilent_other": "{{count}} nodes did not answer",
+      "suspect_one": "{{count}} suspicious",
+      "suspect_other": "{{count}} suspicious",
+      "verifyFailed_one": "{{count}} failed verification",
+      "verifyFailed_other": "{{count}} failed verification"
     },
     "res": {
       "open": "Open the {{name}} chart",
       "openHint": "open the large chart",
       "avgMax": "avg {{avg}} · max {{max}}",
       "chartNote": "Cluster-wide values for the last {{range}}. CPU is a core-weighted %, the rest are sums over nodes.",
-      "chartTitle": "Cluster {{name}}"
+      "chartTitle": "Cluster {{name}}",
+      "noLive": "{{node}} (no live metrics)"
     },
     "leaderUnknown": "leader unknown"
   },

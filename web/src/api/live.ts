@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { ApiError, api, call } from "@/api/client";
 import type { Resources, WatchKind } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 
@@ -231,5 +231,23 @@ export function useSubscription() {
     staleTime: Infinity,
     refetchInterval: SUBSCRIPTION_REFRESH_MS,
     enabled: readable,
+  });
+}
+
+export const CLUSTER_KEY = ["cluster"] as const;
+/** `/cluster`(멤버·리더)는 watch가 없다 — 클러스터 화면과 같은 간격으로 다시 읽는다 */
+export const CLUSTER_REFRESH_MS = 10_000;
+
+/**
+ * 클러스터 이름·멤버·리더(`GET /cluster`). 홈(머리·상태 띠)과 인프라 맵이 같은 질의를 쓴다. 403(클러스터 읽기 없음)은 다시 묻지
+ * 않고 그 밖의 실패는 한 번만 다시 묻는다(다음 주기에 또 묻는다).
+ */
+export function useCluster(enabled = true) {
+  return useQuery({
+    queryKey: CLUSTER_KEY,
+    queryFn: () => call(api.GET("/cluster")),
+    refetchInterval: CLUSTER_REFRESH_MS,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 403) && count < 1,
+    enabled,
   });
 }

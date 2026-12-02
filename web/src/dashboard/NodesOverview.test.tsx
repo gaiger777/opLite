@@ -892,7 +892,24 @@ it("counts failed tasks of the last 24 hours in the alerts summary and keeps rec
 });
 
 it("leaves out the failed-tasks link when no task failed in the last 24 hours (plan 77-6)", async () => {
-  dashboard();
+  // 켜진 규칙이 있어야 "0"이 조용함이다(없으면 "규칙 꺼짐")
+  dashboard({
+    rules: [
+      {
+        id: "019a0f3c-0000-7000-8010-000000000009",
+        name: "cpu-hot",
+        revision: 1,
+        labels: {},
+        spec: {
+          condition: { kind: "bond_degraded" },
+          enabled: true,
+          severity: "warning",
+          targets: [],
+        },
+        status: {},
+      },
+    ],
+  });
   renderPage(<DashboardPage />);
   const health = await screen.findByRole("region", { name: "Cluster health" });
   const alerts = within(health).getByRole("group", { name: "Alerts firing" });
