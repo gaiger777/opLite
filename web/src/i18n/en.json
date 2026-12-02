@@ -3915,7 +3915,9 @@
       "comfortable": "Comfortable",
       "compact": "Compact"
     },
-    "filterBy": "Filter by {{name}}"
+    "filterBy": "Filter by {{name}}",
+    "pendingRows_one": "Show {{count}} new row",
+    "pendingRows_other": "Show {{count}} new rows"
   },
   "impact": {
     "vmsAssigned": "VMs assigned to it: {{count}}",
@@ -3946,7 +3948,9 @@
     "jobRunning": "The backup schedule is running.",
     "jobDisabled": "The backup schedule is turned off.",
     "view": "View",
-    "uploads": "Uploads ({{n}})"
+    "uploads": "Uploads ({{n}})",
+    "pending_one": "Show {{count}} new task",
+    "pending_other": "Show {{count}} new tasks"
   },
   "capacity": {
     "title": "Capacity",

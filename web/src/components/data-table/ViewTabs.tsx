@@ -74,7 +74,8 @@ export function ViewTabs({
                   i === current && "border-brand font-medium text-foreground",
                 )}
               >
-                {view.name} <span className="text-xs text-muted-foreground tabular-nums">{n}</span>
+                {view.name}{" "}
+                <span className="min-w-[2ch] text-xs text-muted-foreground tabular-nums">{n}</span>
               </button>
             </li>
           );

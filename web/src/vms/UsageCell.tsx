@@ -65,7 +65,7 @@ export function UsageCell({
   return (
     <span className="flex items-center gap-2">
       {chart}
-      <span className="min-w-14 text-right text-[13px] font-medium tabular-nums">
+      <span className="min-w-[4.5rem] text-right text-[13px] font-medium tabular-nums">
         {net ? <NetText rx={rx} tx={tx} stacked /> : text}
       </span>
     </span>

@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
 import { usePrincipal } from "@/auth/AuthProvider";
+import { useCalmRows, useStableColumns } from "@/components/data-table/calm";
 import { FilterChips } from "@/components/data-table/FilterChips";
 import { ColumnMenu, ViewMenu } from "@/components/data-table/Toolbar";
 import { readCols, type TableState, type View, writeCols } from "@/components/data-table/state";
@@ -225,6 +226,7 @@ export function DataTable<T>(props: Props<T>) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const phone = useIsPhone();
+  const { density } = useDensity();
   const { state, filters = [], rowId, peek, rowHref, keys } = props;
   const rowName = props.rowName ?? rowId;
   const selectable = props.bulk !== undefined;
@@ -306,7 +308,17 @@ export function DataTable<T>(props: Props<T>) {
     // 되풀이하고 화면이 바뀌지 않는다(브라우저에서 사이드바를 눌러도 주소만 바뀜).
     autoResetAll: false,
   });
-  const sortedRows = table.getRowModel().rows.map((r) => r.original);
+  // 실시간 자료로 줄이 드나들고 차례가 바뀌어도 표가 흔들리지 않게(계획 85 — `calm.ts`): 사용자가 바꾼 보기(찾기·거름·정렬)는
+  // 곧바로 따르고, 그 밖의 차례 바뀜·새 줄은 차분한 간격으로만 따른다. 값은 늘 새 자료다.
+  const root = useRef<HTMLDivElement>(null);
+  const tableEl = useRef<HTMLTableElement>(null);
+  const calm = useCalmRows(
+    table.getRowModel().rows.map((r) => r.original),
+    rowId,
+    JSON.stringify([q, filterValues, sorting]),
+    root,
+  );
+  const sortedRows = calm.rows;
   const fit = useFitRows(props.pageSize === "fit", props.fit);
   const pageSize = props.pageSize === "fit" ? fit : props.pageSize;
   const paged = usePage(
@@ -506,6 +518,11 @@ export function DataTable<T>(props: Props<T>) {
   ];
   const colSpan = visible.length + (selectable ? 1 : 0) + (expandable ? 1 : 0);
   const loading = props.query?.isPending === true && props.rows.length === 0;
+  // 열 구성·밀도가 바뀌거나 스켈레톤이 내용으로 바뀌면 폭을 새로 잰다
+  useStableColumns(
+    tableEl,
+    JSON.stringify([visible.map((c) => c.id), density, loading, selectable, expandable]),
+  );
   const hideable =
     props.columnMenu === false ? [] : props.columns.filter((c, i) => i > 0 && !c.actions);
   const rowState = (row: T, index: number) => ({
@@ -634,8 +651,10 @@ export function DataTable<T>(props: Props<T>) {
         <TableRow
           {...extra}
           {...(pinned ? { "data-pinned": "" } : rowState(row, index))}
+          // 자료에서 사라졌지만 새 줄과 한 번에 바뀌려고 잠깐 남은 줄: 흐리게, 누를 수 없게
+          data-leaving={calm.held.has(rowId(row)) ? "" : undefined}
           className={cn(
-            "outline-none focus-visible:bg-muted/50 data-active:bg-muted/50",
+            "outline-none focus-visible:bg-muted/50 data-active:bg-muted/50 data-leaving:pointer-events-none data-leaving:opacity-50",
             extra?.className,
           )}
         >
@@ -680,7 +699,8 @@ export function DataTable<T>(props: Props<T>) {
       <li
         key={rowId(row)}
         {...(pinned ? { "data-pinned": "" } : rowState(row, index))}
-        className="flex flex-col gap-2 rounded-lg border p-3 data-[state=selected]:bg-muted"
+        data-leaving={calm.held.has(rowId(row)) ? "" : undefined}
+        className="flex flex-col gap-2 rounded-lg border p-3 data-leaving:pointer-events-none data-leaving:opacity-50 data-[state=selected]:bg-muted"
       >
         <div className="flex min-h-10 items-center gap-2">
           {selectable && !pinned && selectBox(row, index)}
@@ -730,7 +750,18 @@ export function DataTable<T>(props: Props<T>) {
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div ref={root} className="relative flex min-w-0 flex-col gap-2">
+      {/* 표를 읽는 동안 온 새 줄: 끼우지 않고 표 위에 떠 있는 조용한 단추로(자리를 차지하지 않아 표가 밀리지 않는다) */}
+      {calm.pending > 0 && (
+        <button
+          type="button"
+          data-slot="pending-rows"
+          onClick={calm.flush}
+          className="absolute -top-3 left-1/2 z-10 -translate-x-1/2 rounded-full border bg-popover px-3 py-1 text-xs font-medium whitespace-nowrap text-foreground shadow-md outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {t("table.pendingRows", { count: calm.pending })}
+        </button>
+      )}
       {tabs}
       {toolbar}
       {selectable && (
@@ -765,7 +796,13 @@ export function DataTable<T>(props: Props<T>) {
           {shown.filter((e) => !e.pinned).map(phoneCard)}
         </ul>
       ) : (
-        <Table aria-labelledby={props.labelledBy} aria-label={props.label}>
+        // 숫자는 모두 고정폭(값이 바뀌어도 글 폭이 같다), 열 폭은 `useStableColumns`가 고정한다
+        <Table
+          ref={tableEl}
+          aria-labelledby={props.labelledBy}
+          aria-label={props.label}
+          className="tabular-nums"
+        >
           <TableHeader>
             {props.groups && (
               <TableRow className="h-6 border-b-0 hover:bg-transparent">

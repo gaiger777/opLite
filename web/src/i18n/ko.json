@@ -3915,7 +3915,9 @@
       "comfortable": "편안",
       "compact": "촘촘"
     },
-    "filterBy": "{{name}}(으)로 거르기"
+    "filterBy": "{{name}}(으)로 거르기",
+    "pendingRows_one": "새 줄 {{count}}개 보기",
+    "pendingRows_other": "새 줄 {{count}}개 보기"
   },
   "impact": {
     "vmsAssigned": "배정된 VM: {{count}}개",
@@ -3946,7 +3948,9 @@
     "jobRunning": "백업 일정이 도는 중입니다.",
     "jobDisabled": "백업 일정이 꺼져 있습니다.",
     "view": "보기",
-    "uploads": "올리기 ({{n}})"
+    "uploads": "올리기 ({{n}})",
+    "pending_one": "새 작업 {{count}}개 보기",
+    "pending_other": "새 작업 {{count}}개 보기"
   },
   "capacity": {
     "title": "용량",

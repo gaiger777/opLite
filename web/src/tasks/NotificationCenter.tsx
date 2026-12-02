@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -17,6 +17,7 @@ import {
   type UploadItem,
   useUploads,
 } from "@/storage/chunked";
+import { useCalmRows } from "@/components/data-table/calm";
 import { UploadProgress } from "@/storage/UploadProgress";
 import { formatTime, uuidTime } from "@/lib/format";
 import { isActive, isRinging, setCenterOpen } from "@/tasks/center";
@@ -67,7 +68,22 @@ export function NotificationCenter() {
   }, [chunked]);
   const onTask = (task: Task, up: UploadItem) =>
     trackTask(task, t("tasks.op.volume-import", { target: up.name }));
-  const recent = all.filter((task) => !isActive(task)).slice(0, RECENT_LIMIT);
+  // 작업이 1초마다 드나들어도 서랍이 떨리지 않게(계획 85 — `data-table/calm.ts`): 줄의 드나듦은 차분한 간격으로, 서랍을
+  // 읽는 동안(포인터·포커스가 안에 있음)은 끼우지 않고 "새 작업 n개 보기"로 알린다. 보이는 줄의 값은 늘 새것이다.
+  const box = useRef<HTMLDivElement>(null);
+  const taskId = (task: Task) => task.id;
+  const runningRows = useCalmRows(running, taskId, "", box);
+  const recentRows = useCalmRows(
+    all.filter((task) => !isActive(task)).slice(0, RECENT_LIMIT),
+    taskId,
+    "",
+    box,
+  );
+  const pending = runningRows.pending + recentRows.pending;
+  const showPending = () => {
+    runningRows.flush();
+    recentRows.flush();
+  };
   const active = useMemo(
     () =>
       [...(alerts.data?.alerts ?? [])].sort(
@@ -78,7 +94,8 @@ export function NotificationCenter() {
   return (
     // 안의 링크를 누르면 서랍을 닫고 그 화면으로 간다.
     <div
-      className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4"
+      ref={box}
+      className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4 [scrollbar-gutter:stable]"
       onClick={(e) => {
         if (e.target instanceof Element && e.target.closest("a")) {
           setCenterOpen(false);
@@ -96,18 +113,32 @@ export function NotificationCenter() {
           </ul>
         </Section>
       )}
-      <Section id="center-running" title={t("center.running", { n: running.length })}>
-        {running.length === 0 ? (
+      <Section
+        id="center-running"
+        title={t("center.running", { n: running.length })}
+        aside={
+          pending > 0 && (
+            <button
+              type="button"
+              onClick={showPending}
+              className="rounded text-xs font-medium text-brand underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {t("center.pending", { count: pending })}
+            </button>
+          )
+        }
+      >
+        {runningRows.rows.length === 0 ? (
           <Empty>{t("center.noRunning")}</Empty>
         ) : (
-          <TaskItems tasks={running} labelledBy="center-running" />
+          <TaskItems tasks={runningRows.rows} labelledBy="center-running" />
         )}
       </Section>
       <Section id="center-recent" title={t("center.recent")}>
-        {recent.length === 0 ? (
+        {recentRows.rows.length === 0 ? (
           <Empty>{t("center.noRecent")}</Empty>
         ) : (
-          <TaskItems tasks={recent} labelledBy="center-recent" />
+          <TaskItems tasks={recentRows.rows} labelledBy="center-recent" />
         )}
         <Link to="/tasks" className="text-sm text-brand underline-offset-4 hover:underline">
           {t("center.allTasks")}
@@ -135,17 +166,23 @@ export function NotificationCenter() {
 function Section({
   id,
   title,
+  aside,
   children,
 }: {
   id: string;
   title: string;
+  /** 제목 줄 오른쪽(자리를 따로 차지하지 않는다) */
+  aside?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2">
-      <h3 id={id} className="text-xs font-medium text-muted-foreground">
-        {title}
-      </h3>
+      <div className="flex h-4 items-center justify-between gap-2">
+        <h3 id={id} className="text-xs font-medium text-muted-foreground tabular-nums">
+          {title}
+        </h3>
+        {aside}
+      </div>
       {children}
     </section>
   );
@@ -188,7 +225,7 @@ function TaskItems({ tasks, labelledBy }: { tasks: Task[]; labelledBy: string })
               </Link>
               <time
                 dateTime={time.toISOString()}
-                className="ml-auto shrink-0 text-xs text-muted-foreground"
+                className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums"
               >
                 {formatTime(time, i18n.language)}
               </time>
