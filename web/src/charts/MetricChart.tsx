@@ -12,6 +12,7 @@ import {
 } from "@/charts/metrics";
 import type { ChartLine } from "@/charts/TimeChart";
 import { Button } from "@/components/ui/button";
+import { useNow } from "@/lib/useNow";
 import {
   Table,
   TableBody,
@@ -44,11 +45,19 @@ const NOW_BUCKETS = 2;
 
 /**
  * "지금" 값: 끝 칸(들)에 값이 있을 때만. 그 앞의 값은 지금이 아니다 — 멈춘 VM의 몇 시간 전 값을 "지금"이라 하지 않는다("—").
+ * 서버가 열을 지금까지 채워 주지 않을 수도 있으므로(끝난 뒤의 칸이 아예 없다) `at`을 주면 그 칸의 시각도 본다: 칸의 시작이
+ * 지금보다 세 칸 넘게 옛것이면(끝 두 칸 + 차는 중인 칸) 지금이 아니다.
  */
-export function nowValue(values: readonly (number | null)[]): number | null {
+export function nowValue(
+  values: readonly (number | null)[],
+  at?: { start: number; step: number; now: number },
+): number | null {
   for (let i = values.length - 1; i >= Math.max(0, values.length - NOW_BUCKETS); i -= 1) {
     const v = values[i];
     if (v !== null && v !== undefined) {
+      if (at && at.step > 0 && at.now - (at.start + i * at.step) > (NOW_BUCKETS + 1) * at.step) {
+        return null;
+      }
       return v;
     }
   }
@@ -79,6 +88,8 @@ export function MetricChart({
   const { t, i18n } = useTranslation();
   const id = useId();
   const [table, setTable] = useState(false);
+  // "지금" 값이 낡았는지 보는 시각(30초마다)
+  const now = useNow(30_000);
   const title = titleProp ?? t(`metrics.chart.${spec.id}`);
   const times = useMemo(() => (series ? pointTimes(series, spec.fields) : []), [series, spec]);
   const lines = useMemo<ChartLine[]>(
@@ -145,7 +156,11 @@ export function MetricChart({
             )}
             <span>
               {t("metrics.now")}{" "}
-              <span className="font-medium text-foreground">{fmt(nowValue(lines[i]!.values))}</span>
+              <span className="font-medium text-foreground">
+                {fmt(
+                  nowValue(lines[i]!.values, { start: series.start, step: series.step_ms, now }),
+                )}
+              </span>
             </span>
             <span>
               · {t("metrics.avgShort")} {fmt(stat.avg)}

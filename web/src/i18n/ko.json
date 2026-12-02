@@ -3917,7 +3917,11 @@
     },
     "filterBy": "{{name}}(으)로 거르기",
     "pendingRows_one": "새 줄 {{count}}개 보기",
-    "pendingRows_other": "새 줄 {{count}}개 보기"
+    "pendingRows_other": "새 줄 {{count}}개 보기",
+    "removed": "삭제됨",
+    "sortSoon": "곧 다시 정렬",
+    "pendingRowsPaged_one": "새 줄 {{count}}개 보기(다른 쪽 포함)",
+    "pendingRowsPaged_other": "새 줄 {{count}}개 보기(다른 쪽 포함)"
   },
   "impact": {
     "vmsAssigned": "배정된 VM: {{count}}개",

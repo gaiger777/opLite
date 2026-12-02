@@ -3917,7 +3917,11 @@
     },
     "filterBy": "Filter by {{name}}",
     "pendingRows_one": "Show {{count}} new row",
-    "pendingRows_other": "Show {{count}} new rows"
+    "pendingRows_other": "Show {{count}} new rows",
+    "removed": "Removed",
+    "sortSoon": "Re-sorting soon",
+    "pendingRowsPaged_one": "Show {{count}} new row (may be on another page)",
+    "pendingRowsPaged_other": "Show {{count}} new rows (some on other pages)"
   },
   "impact": {
     "vmsAssigned": "VMs assigned to it: {{count}}",

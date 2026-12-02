@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -69,17 +69,25 @@ export function NotificationCenter() {
   const onTask = (task: Task, up: UploadItem) =>
     trackTask(task, t("tasks.op.volume-import", { target: up.name }));
   // 작업이 1초마다 드나들어도 서랍이 떨리지 않게(계획 85 — `data-table/calm.ts`): 줄의 드나듦은 차분한 간격으로, 서랍을
-  // 읽는 동안(포인터·포커스가 안에 있음)은 끼우지 않고 "새 작업 n개 보기"로 알린다. 보이는 줄의 값은 늘 새것이다.
-  const box = useRef<HTMLDivElement>(null);
+  // 읽는 동안은 끼우지 않고 "새 작업 n개 보기"로 알린다. 줄은 늘 새 작업 자료로 그린다 — 끝난 작업은 "진행 중" 목록에
+  // 잠깐 남아도 제 끝 상태(성공·실패)로 보이고, 그동안 "최근"에는 두 번 나오지 않는다.
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
   const taskId = (task: Task) => task.id;
-  const runningRows = useCalmRows(running, taskId, "", box);
+  const byId = useMemo(() => new Map(all.map((task) => [task.id, task])), [all]);
+  // 서랍은 포커스를 안에 가둔다 — 포커스가 아니라 만진 지 얼마 안 됐는지만 "읽는 중"으로 본다
+  const calmOptions = { root: box, resolve: (id: string) => byId.get(id), focus: false };
+  const runningRows = useCalmRows(running, taskId, "", box, calmOptions);
+  const inRunning = new Set(runningRows.rows.map(taskId));
   const recentRows = useCalmRows(
-    all.filter((task) => !isActive(task)).slice(0, RECENT_LIMIT),
+    all.filter((task) => !isActive(task) && !inRunning.has(task.id)).slice(0, RECENT_LIMIT),
     taskId,
     "",
     box,
+    calmOptions,
   );
-  const pending = runningRows.pending + recentRows.pending;
+  // 수와 빈 문장은 그려진 목록에서 센다(끝난 작업을 진행 중으로 세지 않는다)
+  const runningCount = runningRows.rows.filter(isActive).length;
+  const pending = runningRows.pending.length + recentRows.pending.length;
   const showPending = () => {
     runningRows.flush();
     recentRows.flush();
@@ -94,7 +102,7 @@ export function NotificationCenter() {
   return (
     // 안의 링크를 누르면 서랍을 닫고 그 화면으로 간다.
     <div
-      ref={box}
+      ref={setBox}
       className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4 [scrollbar-gutter:stable]"
       onClick={(e) => {
         if (e.target instanceof Element && e.target.closest("a")) {
@@ -115,7 +123,7 @@ export function NotificationCenter() {
       )}
       <Section
         id="center-running"
-        title={t("center.running", { n: running.length })}
+        title={t("center.running", { n: runningCount })}
         aside={
           pending > 0 && (
             <button

@@ -239,6 +239,36 @@ describe("FilePicker", () => {
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
+  it("accepts MIME patterns as well as extensions", () => {
+    function Mime() {
+      const [file, setFile] = useState<File | null>(null);
+      return (
+        <Field id="f" label="File">
+          <FilePicker
+            id="f"
+            file={file}
+            onChange={setFile}
+            accept="image/*, application/x-tar,.iso"
+          />
+        </Field>
+      );
+    }
+    render(<Mime />);
+    const zone = screen.getByLabelText("File").closest("[data-slot=file-picker]")!;
+    const drop = (file: File) => fireEvent.drop(zone, { dataTransfer: { files: [file] } });
+    drop(new File(["x"], "logo.png", { type: "image/png" }));
+    expect(screen.getByText("logo.png")).toBeVisible();
+    drop(new File(["x"], "backup.tar", { type: "application/x-tar" }));
+    expect(screen.getByText("backup.tar")).toBeVisible();
+    drop(new File(["x"], "alpine.iso"));
+    expect(screen.getByText("alpine.iso")).toBeVisible();
+    drop(new File(["x"], "notes.txt", { type: "text/plain" }));
+    expect(screen.queryByText("notes.txt")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Only image/*, application/x-tar,.iso files",
+    );
+  });
+
   it("marks the zone when the field has an error", () => {
     render(<Harness error="uploads.errors.file" />);
     expect(screen.getByLabelText("File")).toHaveAttribute("aria-invalid", "true");

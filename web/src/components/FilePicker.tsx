@@ -23,7 +23,7 @@ export function FilePicker({
   id: string;
   file: File | null;
   onChange(file: File | null): void;
-  /** 받을 확장자(`.iso`, `.ova,.ovf`) — 고른 파일도 끌어 놓은 파일도 이것으로 거른다 */
+  /** 받을 확장자(`.iso`, `.ova,.ovf`)나 MIME 무늬(`image/*`) — 고른 파일도 끌어 놓은 파일도 이것으로 거른다 */
   accept?: string;
   disabled?: boolean;
   className?: string;
@@ -32,18 +32,26 @@ export function FilePicker({
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [rejected, setRejected] = useState(false);
-  const accepts = (name: string) =>
+  // `accept`의 무늬: 확장자(`.iso`)나 MIME(`image/*`, `application/x-tar`) — 브라우저의 `<input accept>`와 같다
+  const accepts = (chosen: File) =>
     !accept ||
     accept
       .split(",")
-      .map((ext) => ext.trim().toLowerCase())
-      .some((ext) => name.toLowerCase().endsWith(ext));
+      .map((pattern) => pattern.trim().toLowerCase())
+      .filter(Boolean)
+      .some((pattern) =>
+        pattern.startsWith(".")
+          ? chosen.name.toLowerCase().endsWith(pattern)
+          : pattern.endsWith("/*")
+            ? chosen.type.toLowerCase().startsWith(pattern.slice(0, -1))
+            : chosen.type.toLowerCase() === pattern,
+      );
   /** 고르거나 끌어 놓은 파일: 맞지 않으면 받지 않고 까닭을 보인다(고른 파일은 그대로). 고르기를 취소하면 그대로 둔다. */
   const take = (chosen: File | undefined) => {
     if (!chosen) {
       return;
     }
-    const ok = accepts(chosen.name);
+    const ok = accepts(chosen);
     setRejected(!ok);
     if (ok) {
       onChange(chosen);

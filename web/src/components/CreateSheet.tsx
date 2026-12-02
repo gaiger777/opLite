@@ -29,21 +29,20 @@ export function CreateSheet({
   children,
 }: FormProps) {
   const { t } = useTranslation();
-  const { setup, busy, error, close, submit, track, guard, discard } = useFormSubmit({
+  const { setup, busy, error, close, submit, track, guard, requestClose, discard } = useFormSubmit({
     onClose,
     onSubmit,
   });
   return (
-    <Sheet open onOpenChange={(open) => !open && !busy && close()}>
+    <Sheet open onOpenChange={(open) => !open && !busy && requestClose()}>
       <SheetContent
         data-slot="create-sheet"
         className={cn("w-full gap-0 sm:max-w-[560px]", className)}
         {...(description ? {} : { "aria-describedby": undefined })}
         onCloseAutoFocus={(e) => focusBack(e, returnFocus)}
         onOpenAutoFocus={(e) => focusFirstInput(e)}
-        // 끌어 놓기로 든 채 누른 Esc는 들기 취소(조건 빌더), 바뀐 폼이면 버릴지 묻는다.
+        // 끌어 놓기로 든 채 누른 Esc는 들기 취소(조건 빌더). 바뀐 폼을 Esc·바깥 누름·×로 닫으면 버릴지 묻는다(`requestClose`).
         onEscapeKeyDown={guard}
-        onInteractOutside={guard}
       >
         <form
           noValidate

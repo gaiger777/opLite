@@ -43,7 +43,7 @@
 | 보호 | 백업(`/backups` \| `/backup-jobs` \| `/backup-stores`) · 복제·재해 복구(`/remotes` \| `/remotes/-manage`(admin) \| `/dr-plans`) |
 | 이전 | 이전·가져오기 `/migrations`(새 이전 `/migrations/-new`, 원본 연결 `/migrations/sources` — [이전·가져오기 화면](#이전가져오기-화면)) · 내보내기 `/vm-exports` |
 | 기록 | 변경 기록 `/history` · 코드로 관리 `/apply-sets`(루트 `system.read`) |
-| **관리** (아래 고정) | 설정(`/settings` 일반·업데이트·고가용성·CPU · `/settings/notifications` · `/settings/security` · `/settings/certificates` — 화면 안 탭 대신 설정 화면의 왼쪽 목차, [설정 화면](#설정-화면)) · 사용자·권한(`/settings/users` \| `/settings/groups` \| `/settings/roles` \| `/settings/permissions` \| `/settings/realms`) · 감사 로그 `/audit`(admin) · 구독 `/settings/subscription` |
+| **관리** (아래 고정) | 설정(`/settings` 일반 — 사용 통계·업데이트·고가용성·CPU·모니터링 연동 구획 · `/settings/notifications` · `/settings/security` · `/settings/certificates` — 화면 안 탭 대신 설정 화면의 왼쪽 목차, [설정 화면](#설정-화면)) · 사용자·권한(`/settings/users` \| `/settings/groups` \| `/settings/roles` \| `/settings/permissions` \| `/settings/realms`) · 감사 로그 `/audit`(admin) · 구독 `/settings/subscription` |
 
 - **VM 만들기는 메뉴 항목이 아니다.** 머리줄 **+ 만들기**, VM 목록의 "VM 만들기", 팔레트 "VM 만들기"로 간다(`/vms/-new`). VMware
   전용 메뉴도 없다 — VMware는 [이전·가져오기](#이전가져오기-화면)의 원본 하나다.
@@ -880,7 +880,7 @@ VMware는 따로 메뉴가 없고 원본 선택지 하나다. 팔레트에서 "v
 
 ## 설정 화면
 
-계획 80. 관리 › 설정(`/settings`)은 **왼쪽 목차**(클러스터: 일반·업데이트·고가용성·CPU·호환성 / 연결: 알림 받을 곳·모니터링 연동 / 보안: 로그인·2단계 인증·인증서 —
+계획 80. 관리 › 설정(`/settings`)은 **왼쪽 목차**(제 화면이 있는 것만 — 클러스터: 일반 / 연결: 알림 받을 곳 / 보안: 로그인·2단계 인증·인증서. 업데이트·고가용성·CPU·호환성·모니터링 연동은 일반 화면 안의 구획이고 `/settings#card-updates` 같은 주소로 바로 간다 —
 휴대폰은 가로 칩)와 **카드**다. 카드 안 줄마다 이름·설명·지금 값·**기본값/권장 배지**·"바꾸기"(펼침 또는 스위치)이고, 업데이트 채널은
 선택 카드다.
 

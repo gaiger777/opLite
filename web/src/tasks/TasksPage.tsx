@@ -7,7 +7,9 @@ import { Link, useSearchParams } from "react-router";
 
 import { listKey, useList } from "@/api/live";
 import type { Task } from "@/api/types";
+import { useCalmRows } from "@/components/data-table/calm";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { PendingRows } from "@/components/data-table/PendingRows";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
@@ -146,7 +148,10 @@ export function TaskTable({
   empty,
   keys = false,
   compact = false,
+  live,
 }: {
+  /** 거짓이면 표가 줄을 받은 그대로 그린다(바깥에서 차분하게 만든 줄 — 작업 화면) */
+  live?: boolean;
   tasks: Task[];
   labelledBy?: string;
   empty?: string;
@@ -292,6 +297,7 @@ export function TaskTable({
       empty={empty ?? t("tasks.empty")}
       labelledBy={labelledBy}
       keys={keys}
+      live={live}
     />
   );
 }
@@ -312,7 +318,11 @@ export function TasksPage() {
       newestFirst(tasks.data ?? []).filter((task) => !failedOnly || task.status.state === "failed"),
     [tasks.data, failedOnly],
   );
-  const pager = usePage(shown, TASK_PAGE_SIZE, String(failedOnly));
+  // 새 작업이 몇 초마다 맨 위에 생겨도 읽던 줄이 밀리지 않게(계획 85 — `data-table/calm.ts`): 쪽을 나누기 전의 목록을 차분하게
+  // 만든다(쪽에서 밀려난 줄은 지워진 줄이 아니다). 표를 읽는 동안 온 작업은 "새 작업 n개 보기"로 알린다.
+  const [area, setArea] = useState<HTMLDivElement | null>(null);
+  const calm = useCalmRows(shown, (task) => task.id, String(failedOnly), area, { root: area });
+  const pager = usePage(calm.rows, TASK_PAGE_SIZE, String(failedOnly));
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
@@ -352,14 +362,23 @@ export function TasksPage() {
           help="tasks.page"
         />
       ) : (
-        <TaskTable
-          tasks={pager.pageItems}
-          labelledBy="tasks-title"
-          keys
-          empty={failedOnly ? t("tasks.emptyFailed") : undefined}
-        />
+        <div ref={setArea} className="flex min-w-0 flex-col gap-2">
+          <PendingRows
+            label={
+              calm.pending.length > 0 ? t("center.pending", { count: calm.pending.length }) : null
+            }
+            onShow={calm.flush}
+          />
+          <TaskTable
+            tasks={pager.pageItems}
+            labelledBy="tasks-title"
+            keys
+            live={false}
+            empty={failedOnly ? t("tasks.emptyFailed") : undefined}
+          />
+        </div>
       )}
-      <Pager {...pager} pageSize={TASK_PAGE_SIZE} total={shown.length} />
+      <Pager {...pager} pageSize={TASK_PAGE_SIZE} total={calm.rows.length} />
     </div>
   );
 }

@@ -78,13 +78,25 @@ export function useFormSubmit({ onClose, onSubmit }: Pick<FormProps, "onClose" |
     setup?.finish(false);
   };
 
-  /** Esc·바깥 누름: 끌어 놓기로 든 채면 들기 취소, 바뀐 폼이면 닫지 않고 묻는다 */
+  /** 끌어 놓기로 든 채 누른 Esc는 들기 취소다(조건 빌더) — 그릇을 닫지 않는다 */
   const guard = (e: Event) => {
     if (document.documentElement.hasAttribute("data-dnd-held")) {
       e.preventDefault();
-    } else if (dirty.current && !inFlight.current) {
-      e.preventDefault();
+    }
+  };
+
+  /**
+   * 그릇이 닫히려 한다(Esc·바깥 누름·오른쪽 위 ×): 보내는 중이면 그대로, 바뀐 폼이면 닫지 않고 묻는다. "취소" 단추는 `close`를
+   * 바로 부른다(묻지 않는다).
+   */
+  const requestClose = () => {
+    if (inFlight.current) {
+      return;
+    }
+    if (dirty.current) {
       setAsking(true);
+    } else {
+      close();
     }
   };
 
@@ -130,8 +142,10 @@ export function useFormSubmit({ onClose, onSubmit }: Pick<FormProps, "onClose" |
     submit,
     /** `<form>`에: 입력이 바뀌었는지 본다 */
     track: { onChange: () => void (dirty.current = true) },
-    /** 그릇의 `onEscapeKeyDown`·`onInteractOutside`에 */
+    /** 그릇의 `onEscapeKeyDown`에 */
     guard,
+    /** 그릇의 `onOpenChange(false)`에 */
+    requestClose,
     /** "버릴까요?" 확인(그릇 안 어디에나 그린다) */
     discard,
   };
@@ -179,13 +193,13 @@ export function FormDialog({
   children,
 }: FormProps) {
   const { t } = useTranslation();
-  const { setup, busy, error, close, submit, track, guard, discard } = useFormSubmit({
+  const { setup, busy, error, close, submit, track, guard, requestClose, discard } = useFormSubmit({
     onClose,
     onSubmit,
   });
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
+    <Dialog open onOpenChange={(open) => !open && !busy && requestClose()}>
       <DialogContent
         // 머리·바닥은 그대로 두고 입력만 스크롤한다 — 상자(90svh)와 안쪽이 함께 스크롤하면 막대가 둘이 된다
         className={cn("flex flex-col overflow-hidden", className)}
@@ -194,7 +208,6 @@ export function FormDialog({
         onOpenAutoFocus={(e) => focusFirstInput(e)}
         // 끌어 놓기로 든 채 누른 Esc는 들기 취소(계획 82 조건 빌더), 바뀐 폼이면 버릴지 묻는다.
         onEscapeKeyDown={guard}
-        onInteractOutside={guard}
       >
         <form
           noValidate

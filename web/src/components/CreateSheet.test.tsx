@@ -194,6 +194,26 @@ describe.each(["sheet", "dialog"] as const)("in a %s", (container) => {
     expect(await screen.findByText("closed")).toBeInTheDocument();
   });
 
+  it("asks on the × button and on a click outside too", async () => {
+    const user = userEvent.setup();
+    render(<Validating container={container} />);
+    const box = await screen.findByRole("dialog", { name: "Create pool" });
+    await user.type(screen.getByLabelText("Name"), "fast");
+    await user.click(within(box).getByRole("button", { name: "Close" }));
+    let ask = await screen.findByRole("alertdialog", { name: "Discard what you entered?" });
+    await user.click(within(ask).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    // 바깥(어둡게 덮인 곳)을 누름
+    const overlay = document.querySelector<HTMLElement>(
+      "[data-slot=dialog-overlay], [data-slot=sheet-overlay]",
+    )!;
+    await user.click(overlay);
+    ask = await screen.findByRole("alertdialog", { name: "Discard what you entered?" });
+    expect(screen.getByLabelText("Name")).toHaveValue("fast");
+    await user.click(within(ask).getByRole("button", { name: "Discard" }));
+    expect(await screen.findByText("closed")).toBeInTheDocument();
+  });
+
   it("closes a changed form from Cancel without asking", async () => {
     const user = userEvent.setup();
     render(<Validating container={container} />);
