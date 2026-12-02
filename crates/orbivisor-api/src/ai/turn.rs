@@ -23,7 +23,7 @@ use super::client::{
 };
 use super::prompt::{LIMIT_NOTE, SYSTEM_PROMPT, user_text};
 use super::redact::{StreamRestorer, truncate_chars};
-use super::service::{Conversation, is_admin};
+use super::service::{Conversation, ConversationProposals, is_admin};
 use super::store;
 use super::tools::dispatch::{Caller, ToolOutcome, ToolRun, learn_visible_names, run_tool};
 use crate::auth::Principal;
@@ -297,6 +297,10 @@ async fn run_one(
         Ok(_) if !allowed => return refused("the tool limit for this question has been reached"),
         Ok(args) => args.clone(),
     };
+    let proposals = ConversationProposals {
+        conversation,
+        ttl: state.ai.proposal_ttl(),
+    };
     let run = ToolRun {
         conversation: conversation.id,
         turn: input.turn,
@@ -305,6 +309,7 @@ async fn run_one(
         pseudonyms: &conversation.pseudonyms,
         evidence: &conversation.evidence,
         turn_bytes,
+        proposals: Some(&proposals),
     };
     run_tool(state, &input.caller, &run, &call.name, args).await
 }
@@ -506,6 +511,8 @@ pub async fn run(
         &crate::alerts::engine::cluster_name(&state.cluster),
         nodes,
         input.context.as_ref(),
+        // 지난 제안의 결과(승인·거절·실패·만료)를 한 줄씩 — 모델이 한 번만 듣는다.
+        &conversation.take_proposal_notes(),
         &input.question,
     );
     let text = {

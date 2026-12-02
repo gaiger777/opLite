@@ -170,6 +170,25 @@ fn leading_addr(run: &str) -> Option<(usize, Addr)> {
     None
 }
 
+/// `rest`가 하이픈 꼴 MAC(`52-54-00-ab-cd-01`)으로 시작하면 콜론 꼴 소문자로(같은 MAC은 꼴이 달라도 같은 가명). 뒤에
+/// 글자·숫자·`_`·`-`가 이어지면(더 긴 하이픈 묶음) MAC이 아니다.
+fn hyphen_mac(rest: &str) -> Option<String> {
+    let bytes = rest.as_bytes();
+    let head = bytes.get(..17)?;
+    let shaped = head.iter().enumerate().all(|(i, b)| {
+        if i % 3 == 2 {
+            *b == b'-'
+        } else {
+            b.is_ascii_hexdigit()
+        }
+    });
+    let ends = rest[17..]
+        .chars()
+        .next()
+        .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '-'));
+    (shaped && ends).then(|| rest[..17].replace('-', ":").to_ascii_lowercase())
+}
+
 /// `word@host.tld` 꼴인가
 fn is_email(token: &str) -> bool {
     let Some((local, host)) = token.split_once('@') else {
@@ -321,6 +340,14 @@ impl Pseudonyms {
                         at += token.len();
                         continue;
                     }
+                }
+                if rules.mac
+                    && !text[..at].ends_with('-')
+                    && let Some(mac) = hyphen_mac(rest)
+                {
+                    out.push_str(&self.addr_alias("mac-", mac));
+                    at += 17;
+                    continue;
                 }
                 let end = rest.find(|c| !is_addr_char(c)).unwrap_or(rest.len());
                 if let Some((len, addr)) = leading_addr(&rest[..end])
@@ -555,6 +582,14 @@ mod tests {
         assert_eq!(
             out,
             "nic mac-1 has ip-1/24 and ip-2; peer ip-1:8080, gw ip-3."
+        );
+        // 하이픈 꼴 MAC도 가리고, 같은 MAC이면 같은 가명이다. 더 긴 하이픈 묶음(UUID 등)은 MAC이 아니다.
+        assert_eq!(
+            p.redact_text(
+                &rules,
+                "52-54-00-ab-CD-01, 52-54-00-ab-cd-02. 52-54-00-ab-cd-01-ff x52-54-00-ab-cd-01"
+            ),
+            "mac-1, mac-2. 52-54-00-ab-cd-01-ff x52-54-00-ab-cd-01"
         );
         // 같은 값은 대화 내내 같은 가명이고, IPv6는 정규화해 같은 주소로 본다.
         assert_eq!(

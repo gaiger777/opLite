@@ -374,7 +374,10 @@ fn all() -> Vec<ToolDef> {
                     ),
                     (
                         "manifest",
-                        string("apply: the manifest documents as YAML or JSON text."),
+                        string(
+                            "apply: the manifest documents as JSON text (one document object or an array of \
+                             up to 20).",
+                        ),
                     ),
                     (
                         "object_kind",
@@ -652,7 +655,7 @@ pub enum VmActionInput {
     Migrate,
 }
 
-/// `propose_change`의 입력(§6.1). 실행(`proposal.rs`)은 84-5가 더한다.
+/// `propose_change`의 입력(§6.1). 실행은 `proposal.rs`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProposeChangeInput {

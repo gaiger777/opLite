@@ -1184,6 +1184,21 @@ async fn nothing_runs_while_disabled_or_upgrading() {
                     .post(&format!("/ai/conversations/{id}/cancel"), json!({}))
                     .await,
                 client.get("/ai/usage").await,
+                client
+                    .get(&format!("/ai/proposals/p-{}-1", id.simple()))
+                    .await,
+                client
+                    .post(
+                        &format!("/ai/proposals/p-{}-1/approve", id.simple()),
+                        json!({}),
+                    )
+                    .await,
+                client
+                    .post(
+                        &format!("/ai/proposals/p-{}-1/reject", id.simple()),
+                        json!({}),
+                    )
+                    .await,
             ]
         }
     };

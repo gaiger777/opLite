@@ -58,6 +58,32 @@ pub enum AiRecord {
     Cancel { conversation: Uuid, user: Uuid },
 }
 
+/// 제안 하나에 할 일(계획 84 §6.4). 승인은 요청을 받은 노드가 한다 — 집 노드에서 제안을 잡고(`claim`), 그 노드에서
+/// 승인한 사람의 주체로 미리 보기를 다시 돌리고 적용한 뒤, 결과를 집 노드에 적는다(`stale`·`finish`·`release`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case")]
+pub enum AiProposalAct {
+    /// 읽기(만료는 읽을 때 판정한다)
+    #[default]
+    Get,
+    /// 승인하려고 잡는다: 대기 중이고 만료되지 않았고 다른 승인이 잡고 있지 않아야 한다. 답은 `proposal_claim`.
+    Claim,
+    /// 잡은 것을 그대로 놓는다(권한 없음·막힘 — 제안은 대기 중으로 남는다).
+    Release,
+    /// 다시 돌린 미리 보기가 달라졌다: 새 미리 보기로 바꾸고 상태 `stale`(사람이 새 차이를 보고 다시 승인).
+    Stale {
+        preview: serde_json::Value,
+        blocked: bool,
+        preview_hash: String,
+    },
+    /// 적용했다(`applied`: 보통 API가 2xx) 또는 적용하지 못했다. `result`는 상태 번호·Task id·오류 코드와 문구.
+    Finish {
+        applied: bool,
+        result: serde_json::Value,
+    },
+    Reject,
+}
+
 /// 집 노드에 할 일
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -88,10 +114,12 @@ pub enum AiOp {
     Usage {
         day: String,
     },
-    /// 제안 읽기(84-5)
+    /// 제안에 할 일(주인만 — 남의 제안은 없는 것처럼 404)
     Proposal {
         id: String,
         user: Uuid,
+        #[serde(default)]
+        act: AiProposalAct,
     },
     Record(AiRecord),
     /// 저장된 설정으로 공급자 연결을 시험한다(egress 노드로 넘긴 `POST /ai/settings/test`).
@@ -118,6 +146,11 @@ pub enum AiAnswer {
     Deleted,
     Usage(BTreeMap<Uuid, u64>),
     Proposal(Box<AiProposalView>),
+    /// 승인하려고 잡은 제안과, 저장된 미리 보기의 지문
+    ProposalClaim {
+        proposal: Box<AiProposalView>,
+        preview_hash: String,
+    },
     Accepted {
         conversation: Uuid,
         turn: u32,
@@ -237,6 +270,24 @@ mod tests {
             AiOp::Proposal {
                 id: "p-1".into(),
                 user: Uuid::nil(),
+                act: AiProposalAct::Get,
+            },
+            AiOp::Proposal {
+                id: "p-1".into(),
+                user: Uuid::nil(),
+                act: AiProposalAct::Stale {
+                    preview: serde_json::json!({ "steps": [] }),
+                    blocked: true,
+                    preview_hash: "ab".into(),
+                },
+            },
+            AiOp::Proposal {
+                id: "p-1".into(),
+                user: Uuid::nil(),
+                act: AiProposalAct::Finish {
+                    applied: true,
+                    result: serde_json::json!({ "status": 202 }),
+                },
             },
             AiOp::Record(AiRecord::Ask {
                 conversation: None,

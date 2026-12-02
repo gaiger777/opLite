@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use super::{ToolCall, definitions, exec, project};
 use crate::ai::evidence::{EvidenceDraft, EvidenceIds, encode};
+use crate::ai::proposal::{self, ProposalSink};
 use crate::ai::redact::{Pseudonyms, split_free_text};
 use crate::auth::Principal;
 use crate::error::ApiError;
@@ -53,8 +54,17 @@ const fn get(template: &'static str) -> AiRoute {
     }
 }
 
-/// 허용 표: 도구가 쓰는 GET과 알려진 미리 보기 POST뿐이다. 84-5가 제안의 미리 보기(`/apply?dry_run=true` 등)를 더할 때도
-/// [`KNOWN_PREVIEWS`]에 있는 것만 들어간다(시험 `the_allowlist_is_reads_and_known_previews`).
+const fn preview(template: &'static str, forced_query: Option<&'static str>) -> AiRoute {
+    AiRoute {
+        method: "POST",
+        template,
+        forced_query,
+    }
+}
+
+/// 허용 표: 도구가 쓰는 GET과 알려진 미리 보기 POST뿐이다 — 제안(`propose_change`)의 미리 보기도 [`KNOWN_PREVIEWS`]에
+/// 있는 것만 들어간다(시험 `the_allowlist_is_reads_and_known_previews`). 승인한 제안을 적용하는 길은 이 표에 없다 —
+/// 그것은 사람의 승인 요청이 한다(`proposal.rs`).
 pub const AI_ROUTES: &[AiRoute] = &[
     get("/cluster"),
     get("/nodes"),
@@ -89,15 +99,18 @@ pub const AI_ROUTES: &[AiRoute] = &[
     get("/backup-jobs"),
     get("/dr-plans"),
     get("/dr-plans/{key}/report"),
-    AiRoute {
-        method: "POST",
-        template: "/simulate",
-        forced_query: None,
-    },
+    preview("/simulate", None),
+    // 제안의 미리 보기(§6.1): 쓰는 끝점은 `dry_run=true`를 꼭 지닌다.
+    preview("/apply", Some("dry_run=true")),
+    preview("/history/{kind}/{key}/restore", Some("dry_run=true")),
+    preview("/alert-rules/-preview", None),
+    preview("/ha-checks/-preview", None),
+    preview("/vms/{key}/actions/{action}", Some("dry_run=true")),
+    preview("/vms/{key}/migrate", Some("dry_run=true")),
 ];
 
 /// 알려진 미리 보기 POST(§5.2): (경로 템플릿, 꼭 지닐 질의). 허용 표의 GET 아닌 항목은 여기 있는 것뿐이어야 한다.
-/// VM 이동·전원 동작의 dry_run 둘(§6.3)은 84-5가 끝점과 함께 더한다.
+/// 질의가 있는 것은 그 질의 없이는 **쓰는** 끝점이다 — 시험이 하나씩 리비전이 그대로임을 본다.
 pub const KNOWN_PREVIEWS: &[(&str, Option<&str>)] = &[
     ("/simulate", None),
     ("/apply", Some("dry_run=true")),
@@ -105,6 +118,8 @@ pub const KNOWN_PREVIEWS: &[(&str, Option<&str>)] = &[
     ("/alert-rules/-preview", None),
     ("/ha-checks/-preview", None),
     ("/vm-checks", None),
+    ("/vms/{key}/actions/{action}", Some("dry_run=true")),
+    ("/vms/{key}/migrate", Some("dry_run=true")),
 ];
 
 /// 감사 표시(요청 확장): 이 요청은 도우미의 도구 호출이다. 감사 미들웨어가 미리 보기 POST의 줄에 대화를 적는다.
@@ -385,7 +400,7 @@ fn uri(route: &AiRoute, params: &[&str], query: &[(&str, String)]) -> Result<Str
 /// 주체 하나로 묶인 API 호출기. 허용 표 밖의 길은 부르지 못한다.
 pub struct Api<'a> {
     router: &'a Router,
-    principal: Principal,
+    pub(crate) principal: Principal,
     ip: IpAddr,
     tag: AiCallTag,
     /// 부른 길(근거의 `api`)
@@ -414,6 +429,17 @@ impl<'a> Api<'a> {
 
     pub async fn post(&self, template: &str, params: &[&str], body: Value) -> Reply {
         self.send("POST", template, params, &[], Some(body)).await
+    }
+
+    /// 질의가 있는 미리 보기 POST(몸은 없을 수 있다). 허용 표의 고정 질의(`dry_run=true`)는 바꾸지 못한다.
+    pub async fn post_query(
+        &self,
+        template: &str,
+        params: &[&str],
+        query: &[(&str, String)],
+        body: Option<Value>,
+    ) -> Reply {
+        self.send("POST", template, params, query, body).await
     }
 
     /// 부른 길들(`GET /vms/web/metrics/history?…; GET …`)
@@ -506,6 +532,8 @@ pub struct ToolRun<'a> {
     pub evidence: &'a EvidenceIds,
     /// 이 차례의 도구 결과 바이트 합
     pub turn_bytes: &'a AtomicU64,
+    /// 제안을 둘 곳(대화). 없으면 `propose_change`는 실패한다.
+    pub proposals: Option<&'a dyn ProposalSink>,
 }
 
 /// 도구 호출 하나의 결과. `content`가 `tool_result`의 글(가린 뒤)이다.
@@ -623,6 +651,12 @@ pub async fn run_tool(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
+    let call = match call {
+        ToolCall::ProposeChange(input) => {
+            return propose_change(state, caller, run, &api, input).await;
+        }
+        call => call,
+    };
     let done = match tokio::time::timeout(TOOL_TIMEOUT, exec::run(&api, call, now)).await {
         Ok(Ok(done)) => done,
         Ok(Err(failure)) => return failed(run, failure, api.called()),
@@ -659,6 +693,75 @@ pub async fn run_tool(
         is_error: false,
         content,
         evidence: Some(evidence),
+        bytes,
+        api: called,
+        end_turn: false,
+    }
+}
+
+/// `propose_change`(§6): 권한을 먼저 보고, 서버가 그 사용자로 미리 보기를 돌려 제안을 대화에 둔다. 모델에게는 제안 id와
+/// 요지만 돌아간다 — 카드는 서버의 미리 보기를 보인다. 아무것도 바꾸지 않는다.
+async fn propose_change(
+    state: &AppState,
+    caller: &Caller,
+    run: &ToolRun<'_>,
+    api: &Api<'_>,
+    input: super::ProposeChangeInput,
+) -> ToolOutcome {
+    let Some(sink) = run.proposals else {
+        return failed(
+            run,
+            Failure::input("proposals are not available here; describe the change instead"),
+            String::new(),
+        );
+    };
+    let proposed = tokio::time::timeout(
+        TOOL_TIMEOUT,
+        proposal::propose(state, api, run.turn, sink, input),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(Failure::input(format!(
+            "timed out after {} s",
+            TOOL_TIMEOUT.as_secs()
+        )))
+    });
+    let called = api.called();
+    let view = match proposed {
+        Ok(view) => view,
+        Err(failure) => return failed(run, failure, called),
+    };
+    state.ai.audit(
+        state,
+        &api.principal,
+        caller.ip,
+        caller.by_token(),
+        "ai.proposal.create",
+        run.conversation,
+        format!(
+            "turn={} proposal={} kind={} request={} {} blocked={}",
+            run.turn,
+            view.id,
+            proposal::kind_str(view.kind),
+            view.request.method,
+            crate::ai::redact::truncate_chars(&view.request.path, 200),
+            view.blocked
+        ),
+    );
+    let mut body = proposal::tool_result(&view);
+    let rules = &run.settings.redaction;
+    run.pseudonyms
+        .lock()
+        .unwrap()
+        .redact_value(rules, &mut body);
+    let content = body.to_string();
+    let bytes = content.len() as u64;
+    run.turn_bytes.fetch_add(bytes, Ordering::SeqCst);
+    ToolOutcome {
+        status: AiToolStatus::Ok,
+        is_error: false,
+        content,
+        evidence: None,
         bytes,
         api: called,
         end_turn: false,
@@ -747,13 +850,41 @@ mod tests {
                 other => panic!("{other} {} can write", route.template),
             }
         }
-        // 지금 쓰는 미리 보기는 하나뿐이다.
-        let posts: Vec<&str> = AI_ROUTES
+        // 쓰는 미리 보기는 이것뿐이다: 읽기 전용 셋과, `dry_run=true`를 꼭 지니는 넷.
+        let posts: Vec<(&str, Option<&str>)> = AI_ROUTES
             .iter()
             .filter(|r| r.method != "GET")
-            .map(|r| r.template)
+            .map(|r| (r.template, r.forced_query))
             .collect();
-        assert_eq!(posts, ["/simulate"]);
+        assert_eq!(
+            posts,
+            [
+                ("/simulate", None),
+                ("/apply", Some("dry_run=true")),
+                ("/history/{kind}/{key}/restore", Some("dry_run=true")),
+                ("/alert-rules/-preview", None),
+                ("/ha-checks/-preview", None),
+                ("/vms/{key}/actions/{action}", Some("dry_run=true")),
+                ("/vms/{key}/migrate", Some("dry_run=true")),
+            ]
+        );
+        // 승인한 제안을 적용하는 길(쓰기)은 표에 없다: 같은 템플릿은 `dry_run=true`로만 불린다.
+        for route in AI_ROUTES.iter().filter(|r| r.method == "POST") {
+            let writes = !matches!(
+                route.template,
+                "/simulate" | "/alert-rules/-preview" | "/ha-checks/-preview"
+            );
+            assert_eq!(route.forced_query.is_some(), writes, "{}", route.template);
+            if writes {
+                let built = uri(
+                    route,
+                    &["a", "b"][..route.template.matches('{').count()],
+                    &[("dry_run", "false".into())],
+                )
+                .unwrap();
+                assert!(built.ends_with("?dry_run=true"), "{built}");
+            }
+        }
         // 같은 길이 두 번 없다.
         let mut seen = std::collections::BTreeSet::new();
         for r in AI_ROUTES {

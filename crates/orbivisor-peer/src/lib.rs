@@ -33,8 +33,8 @@ pub mod vm_export;
 mod wire;
 
 pub use ai::{
-    AiAnswer, AiAsker, AiCallRequest, AiEventStream, AiFault, AiOp, AiRecord, AiReply, AiSource,
-    AiStreamFrame, AiStreamRequest,
+    AiAnswer, AiAsker, AiCallRequest, AiEventStream, AiFault, AiOp, AiProposalAct, AiRecord,
+    AiReply, AiSource, AiStreamFrame, AiStreamRequest,
 };
 pub use alerts::AlertsSource;
 pub use audit::{AuditReply, AuditSource};

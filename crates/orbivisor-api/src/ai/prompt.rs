@@ -68,6 +68,7 @@ summary first, then the evidence, then the likely causes with how confident you 
 low), then what to do next. Keep it as short as the question allows.";
 
 /// 사용자 메시지의 글: `[context]` 앞머리(묻는 사람·시각·클러스터·화면 맥락) + 질문. 통째로 가리기를 거친 뒤 나간다.
+#[allow(clippy::too_many_arguments)]
 pub fn user_text(
     user: &str,
     role: &str,
@@ -75,6 +76,7 @@ pub fn user_text(
     cluster: &str,
     nodes: usize,
     context: Option<&AiContextRef>,
+    notes: &[String],
     question: &str,
 ) -> String {
     let mut text = format!(
@@ -82,6 +84,10 @@ pub fn user_text(
     );
     if let Some(context) = context {
         text.push_str(&format!("on screen: {} {}\n", context.kind, context.name));
+    }
+    for note in notes {
+        text.push_str(note);
+        text.push('\n');
     }
     text.push_str("[/context]\n\n");
     text.push_str(question);
@@ -141,6 +147,7 @@ mod tests {
                 kind: "vm".into(),
                 name: "web-1".into(),
             }),
+            &[],
             "왜 느려?",
         );
         assert_eq!(
@@ -148,7 +155,14 @@ mod tests {
             "[context]\nasked by: alice (role: operator)\ntime: 2026-12-02T10:00:00Z (UTC)\n\
              cluster: prod, 3 node(s)\non screen: vm web-1\n[/context]\n\n왜 느려?"
         );
-        let plain = user_text("a", "viewer", "t", "c", 1, None, "q");
+        let plain = user_text("a", "viewer", "t", "c", 1, None, &[], "q");
         assert!(!plain.contains("on screen"));
+        // 끝난 제안의 결과는 맥락 안에 한 줄씩 들어간다.
+        let notes = ["proposal p-1: rejected by the user".to_string()];
+        let told = user_text("a", "viewer", "t", "c", 1, None, &notes, "q");
+        assert!(
+            told.ends_with("node(s)\nproposal p-1: rejected by the user\n[/context]\n\nq"),
+            "{told}"
+        );
     }
 }

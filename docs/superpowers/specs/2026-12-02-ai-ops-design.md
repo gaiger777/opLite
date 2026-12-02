@@ -439,3 +439,24 @@ SSE 이벤트: `turn_start`, `progress`(생각 요약 조각), `text`(답 조각
 - **egress 노드 밖의 옛 대화(84-4)**: `egress_nodes`를 둔 뒤 그 밖의 노드에 사는 대화에는 더 묻지 못한다(409 `ai_egress_node` —
   읽기·지우기는 됨). 대화를 옮기지 않는다.
 - **맥락 앞머리의 시각(84-4)**: UTC만 넣는다(클러스터 시간대 설정이 없다).
+- **제안의 본체(84-5)**: 제안은 **승인 때 부를 요청**(`method`·`path`·`query`·`body`)이고, 미리 보기는 그 요청의 함수다 —
+  만들 때와 승인 직전에 같은 것을 돌린다. id는 `p-<대화 id 32자>-<번호>`(대화 id가 들어 있어 어느 노드든 집을 찾는다).
+  `preview_hash`는 사람이 승인한 차이만 본다(계획의 단계·요약, 비우기 단계, VM 검사 결과 전체, 막힌 까닭) — 계획 id·
+  리비전·용량 수치·"지금 울릴 대상"(`preview.extra`)은 뺀다. 미리 보기가 409면 막힌 제안(`preview.error`)으로 남고,
+  400·403·404는 제안 없이 도구 오류다.
+- **승인하는 노드(84-5)**: 승인 요청을 받은 노드가 미리 보기 다시 돌리기와 적용을 한다(승인한 사람의 주체가 거기 있다).
+  집 노드에는 잡기(`claim` — 동시에 두 번 승인 막기, 2분)·바뀜(`stale`)·결과(`finish`)·놓기(`release`)만 적는다
+  (`AiOp::Proposal { act }`). 바뀜이면 상태 `stale`로 두고 만료를 다시 15분으로 — `stale`은 다시 승인·거절할 수 있다.
+- **변경 이유·감사(84-5)**: 변경 이유는 영어 `AI proposal <id> approved`다(서버 문구는 모두 영어 — 머리 값도 ASCII).
+  `ai.proposal.create`는 도우미의 감사 줄, 승인·거절은 그 POST의 줄(`ai.proposal.approve …`·`ai.proposal.reject …`),
+  적용은 보통 API 줄 앞에 `ai.proposal.apply proposal=<id>`가 붙는다(따로 줄을 만들지 않는다).
+- **제안 끝점의 경로표(84-5)**: 대화 끝점처럼 `Root(AssistantUse)` + 처리기의 주인 확인이다.
+- **dry_run 둘(84-5)**: 감사에 **적지 않는다**(`/vm-checks`와 같다 — 경로표가 막은 403·404는 보통 줄로 남는다). 켜기
+  미리 보기는 켜기의 검사(노드 고르기·CPU·HA 자리·TPM)를 스펙 사본에 돌린다. 이동은 `node`를 빼면 비우기와 같은 규칙으로
+  대상을 고른다(노드를 읽을 수 있는 사용자만) — 제안은 고른 노드를 요청에 고정하고, 고를 수 없으면 제안이 되지 않는다.
+  진짜 이동 호출은 `node`가 꼭 있어야 한다(400). `POST /history/{kind}/{key}/restore`는 질의 `?dry_run=true`도 받는다
+  (본문 `dry_run`과 같다 — 허용 표가 질의로 고정한다).
+- **매니페스트(84-5)**: 서버에는 YAML 파서가 없어 `apply` 제안의 `manifest`는 JSON 글(문서 하나나 배열)이다. 허용
+  종류는 Vm·HaGroup·PlacementRule·AlertRule·HaCheck·BackupJob·Folder이고 `history_restore`도 같은 목록이다.
+- **주입 시험의 자유 글(84-5)**: VM에는 설명 칸이 없다. 시험은 VM의 `status.last_error`(도구 결과의 `untrusted_text`로
+  나간다)에 지시 글을 둔다.

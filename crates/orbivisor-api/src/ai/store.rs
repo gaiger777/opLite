@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::proposal::StoredProposal;
 use super::redact::Pseudonyms;
 
 /// 대화 파일 줄의 판
@@ -100,6 +101,12 @@ pub enum Record {
     },
     /// 가명 표(더해졌을 때 통째로 — 마지막 줄이 지금 표다). 이 파일 밖으로 나가지 않는다.
     Pseudonyms { table: Pseudonyms },
+    /// 제안(만들 때와 바뀔 때마다 통째로 — 같은 id의 마지막 줄이 지금 값이다). 화면에는 `proposal`·`proposal_update`
+    /// 이벤트로 따로 나간다.
+    Proposal {
+        turn: u32,
+        proposal: Box<StoredProposal>,
+    },
 }
 
 /// 파일에서 읽어 낸 대화
@@ -123,6 +130,8 @@ pub struct Loaded {
     pub last_head: Option<Value>,
     /// 마지막 차례가 `turn_end` 없이 끝났다(데몬이 도중에 내려감) — 그 차례가 시작할 때의 API 기록 길이
     pub open_turn: Option<usize>,
+    /// 제안(id → 지금 값)
+    pub proposals: BTreeMap<String, StoredProposal>,
 }
 
 impl Loaded {
@@ -290,6 +299,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
         pseudonyms: Pseudonyms::default(),
         last_head: None,
         open_turn: None,
+        proposals: BTreeMap::new(),
     };
     for line in lines {
         loaded.seq = loaded.seq.max(line.seq);
@@ -316,6 +326,9 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
                 }
             }
             Record::Pseudonyms { table } => loaded.pseudonyms = table,
+            Record::Proposal { proposal, .. } => {
+                loaded.proposals.insert(proposal.view.id.clone(), *proposal);
+            }
         }
     }
     Ok(loaded)

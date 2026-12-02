@@ -19,8 +19,9 @@ use orbivisor_cluster::types::NodeId;
 use orbivisor_peer::{AiAnswer, AiOp, AiRecord, AiStreamRequest};
 use orbivisor_types::ai::{
     AI_ASSISTANT_NAME, AiAccepted, AiAsk, AiAssistant, AiAssistantSpec, AiCancelled, AiContextRef,
-    AiConversationList, AiConversationView, AiDisclosure, AiMessage, AiProviderError, AiSentView,
-    AiSeqEvent, AiSettingsTest, AiSettingsView, AiUsageView, AiUserUsage,
+    AiConversationList, AiConversationView, AiDisclosure, AiMessage, AiProposalState,
+    AiProposalView, AiProviderError, AiSentView, AiSeqEvent, AiSettingsTest, AiSettingsView,
+    AiUsageView, AiUserUsage,
 };
 use orbivisor_types::auth::UserSpec;
 use orbivisor_types::node::{AI_ASSISTANT, NodeSpec};
@@ -30,6 +31,7 @@ use utoipa::IntoParams;
 use uuid::Uuid;
 
 use super::client::{AnthropicClient, ClientConfig, ModelClient, ModelError, ModelRequest};
+use super::proposal;
 use super::service::{
     Home, PEER_TIMEOUT, enabled_spec, from_fault, is_admin, node_name, peer_call, peer_nodes,
     stored_spec,
@@ -530,6 +532,83 @@ pub async fn cancel_conversation(
         AiAnswer::Cancelled { cancelled } => Ok(Json(AiCancelled { cancelled })),
         _ => Err(unexpected()),
     }
+}
+
+// ---- 제안 ----
+
+/// 제안 하나(계획 카드): 승인 때 부를 요청과 **서버가 계산한** 미리 보기, 상태. 만료는 읽을 때 판정한다(만든 뒤 15분).
+/// 그 대화의 주인만 본다 — 남의 제안·없는 제안은 같은 404다.
+#[utoipa::path(get, path = "/ai/proposals/{id}", tag = "ai", params(("id" = String, Path)),
+    responses((status = 200, body = AiProposalView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_proposal(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Path(id): Path<String>,
+) -> Result<Json<AiProposalView>, ApiError> {
+    ready(&state)?;
+    Ok(Json(proposal::get(&state, &id, principal.user).await?))
+}
+
+/// 제안을 승인해 적용한다(그 대화의 주인만 — 남의 제안은 404). 서버가 **이 요청의 주체로** 미리 보기를 다시 돌려 제안 때의
+/// 것과 견준다: 달라졌으면 아무것도 하지 않고 409 `proposal_stale`(`details`가 새 미리 보기를 담은 제안 — 보고 다시
+/// 승인한다). 같으면 저장된 요청을 이 요청의 세션·토큰과 **지금 권한**으로 보통 API에 보낸다(그 끝점의 권한·검사·할당량이
+/// 그대로 든다) — 변경 출처 `assistant`, 변경 이유 `AI proposal <id> approved`. 답은 결과를 적은 제안이다: `state`가
+/// `applied`(`result.task`가 Task id)거나 `failed`(`result.code`·`result.message`). 제안한 뒤 권한을 잃었으면 403(대상이
+/// 안 보이면 404)이고 제안은 그대로 남는다. 막힌 제안은 400 `proposal_blocked`, 만료는 409 `proposal_expired`, 이미
+/// 끝난 제안은 409 `proposal_resolved`, 다른 승인이 진행 중이면 409 `proposal_busy`.
+#[utoipa::path(post, path = "/ai/proposals/{id}/approve", tag = "ai", params(("id" = String, Path)),
+    responses((status = 200, body = AiProposalView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn approve_proposal(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    ClientIp(ip): ClientIp,
+    audit: AuditNote,
+    Path(id): Path<String>,
+) -> Result<Json<AiProposalView>, ApiError> {
+    ready(&state)?;
+    let shown: String = id.chars().take(64).collect();
+    audit.detail(format!("ai.proposal.approve proposal={shown}"));
+    let view = proposal::approve(&state, &principal, ip, &id)
+        .await
+        .inspect_err(|e| {
+            audit.detail(format!(
+                "ai.proposal.approve proposal={shown} refused={}",
+                e.code
+            ));
+        })?;
+    let result = view.result.as_ref();
+    audit.detail(format!(
+        "ai.proposal.approve proposal={} conversation={} kind={} state={} status={} task={}",
+        view.id,
+        view.conversation,
+        proposal::kind_str(view.kind),
+        if view.state == AiProposalState::Applied {
+            "applied"
+        } else {
+            "failed"
+        },
+        result.map_or(0, |r| r["status"].as_u64().unwrap_or(0)),
+        result.and_then(|r| r["task"].as_str()).unwrap_or("-"),
+    ));
+    Ok(Json(view))
+}
+
+/// 제안을 거절한다(그 대화의 주인만 — 남의 제안은 404). 아무것도 바꾸지 않는다. 만료·끝난 제안은 409.
+#[utoipa::path(post, path = "/ai/proposals/{id}/reject", tag = "ai", params(("id" = String, Path)),
+    responses((status = 200, body = AiProposalView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn reject_proposal(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(id): Path<String>,
+) -> Result<Json<AiProposalView>, ApiError> {
+    ready(&state)?;
+    let view = proposal::reject(&state, &id, principal.user).await?;
+    audit.detail(format!(
+        "ai.proposal.reject proposal={} conversation={}",
+        view.id, view.conversation
+    ));
+    Ok(Json(view))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]

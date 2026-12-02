@@ -271,6 +271,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ai/proposals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 제안 하나(계획 카드): 승인 때 부를 요청과 **서버가 계산한** 미리 보기, 상태. 만료는 읽을 때 판정한다(만든 뒤 15분).
+         *     그 대화의 주인만 본다 — 남의 제안·없는 제안은 같은 404다.
+         */
+        get: operations["get_proposal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/proposals/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 제안을 승인해 적용한다(그 대화의 주인만 — 남의 제안은 404). 서버가 **이 요청의 주체로** 미리 보기를 다시 돌려 제안 때의
+         *     것과 견준다: 달라졌으면 아무것도 하지 않고 409 `proposal_stale`(`details`가 새 미리 보기를 담은 제안 — 보고 다시
+         *     승인한다). 같으면 저장된 요청을 이 요청의 세션·토큰과 **지금 권한**으로 보통 API에 보낸다(그 끝점의 권한·검사·할당량이
+         *     그대로 든다) — 변경 출처 `assistant`, 변경 이유 `AI proposal <id> approved`. 답은 결과를 적은 제안이다: `state`가
+         *     `applied`(`result.task`가 Task id)거나 `failed`(`result.code`·`result.message`). 제안한 뒤 권한을 잃었으면 403(대상이
+         *     안 보이면 404)이고 제안은 그대로 남는다. 막힌 제안은 400 `proposal_blocked`, 만료는 409 `proposal_expired`, 이미
+         *     끝난 제안은 409 `proposal_resolved`, 다른 승인이 진행 중이면 409 `proposal_busy`.
+         */
+        post: operations["approve_proposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/proposals/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 제안을 거절한다(그 대화의 주인만 — 남의 제안은 404). 아무것도 바꾸지 않는다. 만료·끝난 제안은 409. */
+        post: operations["reject_proposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai/settings": {
         parameters: {
             query?: never;
@@ -5149,6 +5211,9 @@ export interface paths {
          *     CPU·hugepages·NUMA 모양이 들지 않으면 켤 수 있는 다른 노드를 고르고, 없으면 `start`는 409 `no_capacity`(까닭)다. 고른
          *     노드의 전용 CPU·hugepages를 그사이 다른 켜기가 잡았으면(클러스터 장부의 거절) 그 노드를 빼고 한 번 다시 고른다.
          *     `reboot`은 그 노드가 새 스펙의 CPU·NUMA를 켤 수 없으면 409 `no_capacity`다.
+         * @description `?dry_run=true`(`start`·`stop`·`reboot`만 — `hotplug`는 400): 같은 권한과 같은 검사를 지나되 쓰기 전에 멈춰 200
+         *     `VmActionPreview`를 돌려준다. 아무것도 바꾸지 않고 Task를 만들지 않으며 감사에 적지 않는다. 모든 노드가
+         *     `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
          */
         post: operations["vm_action"];
         delete?: never;
@@ -5470,6 +5535,10 @@ export interface paths {
          *     (`details.rules`)이고, 관리자는 `force`로 넘을 수 있다(감사 detail `force rules=<이름들>`). CD-ROM에 노드 로컬 풀의
          *     ISO가 들어 있으면 409 `cdrom_local`이다(매체를 빼거나 공유 풀의 ISO를 쓴다). 실행 중 cloud-init을 바꿨으면(호스트
          *     이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다.
+         * @description `?dry_run=true`: 같은 권한과 같은 검사를 지나되 Task를 만들기 전에 멈춰 200 `VmMigratePreview`를 돌려준다. 아무것도
+         *     바꾸지 않고 감사에 적지 않는다. `node`를 빼면 비우기와 같은 규칙으로 대상을 고른다(노드를 읽을 수 있는 사용자만 —
+         *     아니면 400; 받을 노드가 없으면 409 `no_capacity`). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
+         *     `dry_run`이 아닌데 `node`가 없으면 400.
          */
         post: operations["migrate_vm"];
         delete?: never;
@@ -6710,6 +6779,8 @@ export interface components {
         AiProposalState: "pending" | "applied" | "failed" | "rejected" | "expired" | "stale";
         /** @description 제안 보기(계획 카드) */
         AiProposalView: {
+            /** @description `vm_action`의 동작(`start`·`shutdown`·`stop`·`reboot`·`migrate`) */
+            action?: string;
             /** @description 미리 보기가 막혔다(승인 단추 흐림) */
             blocked?: boolean;
             /** Format: uuid */
@@ -6720,12 +6791,18 @@ export interface components {
             expires: number;
             id: string;
             kind: components["schemas"]["AiProposalKind"];
-            /** @description 서버가 계산한 미리 보기(dry run 응답 그대로) */
+            /**
+             * @description 서버가 계산한 미리 보기(dry run 응답 그대로): `apply`·`history_restore`는 계획(`PlanView` — 경보 규칙·HA 검사
+             *     문서가 있으면 `extra`에 지금 울릴 대상), `vm_action`은 `VmActionPreview`나 `VmMigratePreview`, `node_drain`은
+             *     시뮬레이션(`SimulateResponse`). 검사에서 걸렸으면 `{"error": {"code", "message"}}`(`blocked`).
+             */
             preview: unknown;
             request: components["schemas"]["AiProposalRequest"];
             /** @description 적용 결과(상태·Task id) */
             result?: unknown;
             state: components["schemas"]["AiProposalState"];
+            /** @description 대상의 이름(서버가 찾은 것 — VM·노드 이름, 되돌리기는 `종류 이름`). `apply`는 비어 있다(미리 보기의 단계가 대상이다). */
+            target?: string;
         };
         /**
          * @description 모델 공급자
@@ -15173,8 +15250,8 @@ export interface components {
              *     쓸 수 있는 사용자(관리자)만이다(아니면 403). 넘은 규칙은 감사 기록에 남는다.
              */
             force?: boolean;
-            /** @description 옮겨 갈 노드(이름이나 id) */
-            node: string;
+            /** @description 옮겨 갈 노드(이름이나 id). `?dry_run=true`일 때만 뺄 수 있다(대상을 고른다 — 노드를 읽을 수 있어야 한다). */
+            node?: string;
             /** @description 노드 로컬 풀의 디스크를 복사해 둘 대상 노드의 풀. 없으면 디스크마다 같은 이름의 풀이다. */
             pool?: string | null;
         };
@@ -23292,6 +23369,23 @@ export interface components {
             /** @description 이 노드의 orbivisord 빌드 버전 */
             version: string;
         };
+        /** @description `POST /vms/{key}/actions/{action}?dry_run=true`의 답: 동작의 검사를 모두 지났고, 하면 이렇게 된다(계획 84 §6.3). */
+        VmActionPreview: {
+            /** @description `start`·`stop`·`reboot` */
+            action: string;
+            /** @description `stop`이 ACPI를 기다리지 않는다(`mode=force`) */
+            force: boolean;
+            phase: components["schemas"]["VmPhase"];
+            /** @description 지금의 원하는 전원 상태와 단계 */
+            power: components["schemas"]["PowerState"];
+            /** @description 동작 뒤의 원하는 전원 상태 */
+            power_after: components["schemas"]["PowerState"];
+            /** @description 만들 Task의 종류(`vm-start`·`vm-stop`·`vm-force-stop`·`vm-reboot`) */
+            task: string;
+            vm: string;
+            /** @description 알아 둘 것(이미 그 상태임, HA VM을 끄면 HA가 다시 켜지 않음 등) */
+            warnings: string[];
+        };
         /**
          * @description VM 지표 규칙의 값
          * @enum {string}
@@ -23540,6 +23634,22 @@ export interface components {
             unsupported: string[];
             /** Format: uuid */
             vm: string;
+        };
+        /** @description `POST /vms/{key}/migrate?dry_run=true`의 답: 옮기기의 검사를 모두 지났다(계획 84 §6.3). */
+        VmMigratePreview: {
+            /** @description 지난 검사 */
+            checks: string[];
+            /** @description 대상 노드에 복사할 노드 로컬 풀의 디스크 수 */
+            disks_copied: number;
+            /** @description 지금 도는 노드 */
+            source: string;
+            /** @description 옮겨 갈 노드(`node`를 주지 않았으면 비우기와 같은 규칙으로 고른 노드) */
+            target: string;
+            /** Format: uuid */
+            target_id: string;
+            vm: string;
+            /** @description 알아 둘 것(넘은 배치 규칙, `host`·`max` VM의 CPU 차이) */
+            warnings: string[];
         };
         /** @description VM NIC 하나의 옮기기 */
         VmMove: {
@@ -25295,6 +25405,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiDisclosure"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_proposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiProposalView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_proposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiProposalView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reject_proposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiProposalView"];
                 };
             };
             "4XX": {
@@ -30437,7 +30634,10 @@ export interface operations {
     };
     restore_one: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 계획만 세우고 쓰지 않는다(권한·참조·할당량·용량·MAC/IP를 단계에 보인다). */
+                dry_run?: boolean;
+            };
             header?: never;
             path: {
                 /** @description manifest kind */
@@ -35598,6 +35798,8 @@ export interface operations {
             query?: {
                 /** @description `stop`에만 쓴다. `force`면 ACPI 응답을 기다리지 않는다. */
                 mode?: "acpi" | "force";
+                /** @description 검사만 하고 바꾸지 않는다(`start`·`stop`·`reboot` — 200 [`VmActionPreview`], Task 없음, 감사에 적지 않는다). */
+                dry_run?: boolean;
             };
             header?: never;
             path: {
@@ -35610,6 +35812,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description the task; with dry_run=true the answer is 200 and a VmActionPreview instead */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -36096,7 +36299,10 @@ export interface operations {
     };
     migrate_vm: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 검사만 하고 옮기지 않는다(200 [`VmMigratePreview`], Task 없음, 감사에 적지 않는다). `node`를 빼면 대상을 고른다. */
+                dry_run?: boolean;
+            };
             header?: never;
             path: {
                 /** @description id or name */
@@ -36110,6 +36316,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description the task; with dry_run=true the answer is 200 and a VmMigratePreview instead */
             202: {
                 headers: {
                     [name: string]: unknown;

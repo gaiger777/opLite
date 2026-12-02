@@ -4145,6 +4145,138 @@ async fn ai_conversations_are_reached_through_any_node() {
     assert_eq!(admin_b.get(&path).await.0, StatusCode::NOT_FOUND);
 }
 
+/// 제안은 집 노드의 대화 파일에 있다(계획 84-5). 집이 아닌 노드의 API로도 읽고·승인하고·거절한다: 승인은 요청을 받은
+/// 노드가 승인한 사람의 주체로 미리 보기를 다시 돌리고 보통 API에 보낸 뒤 결과를 집 노드에 적는다. 남의 제안은 다른
+/// 노드를 거쳐도 404다.
+#[tokio::test]
+async fn ai_proposals_are_approved_through_any_node() {
+    use common::anthropic::{FakeAnthropic, Message};
+    use serde_json::json;
+    let (_root, a, b) = two_nodes().await;
+    let admin_a = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let admin_b = login_at(&b.base, "admin", ADMIN_PASSWORD).await;
+    let fake = FakeAnthropic::start().await;
+    ai_configure(&admin_a, &admin_b, &fake, json!({})).await;
+    let (status, body) = admin_a
+        .post(
+            "/users",
+            json!({ "name": "bob", "password": "password-1", "role": "operator" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let start = Instant::now();
+    while b.cluster.get_by_name::<UserSpec>("bob").unwrap().is_none() {
+        assert!(start.elapsed() < WAIT, "node2 did not see the new user");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let bob_b = login_at(&b.base, "bob", "password-1").await;
+
+    // A에서 묻는다(집은 node1): 폴더 둘을 만드는 제안 둘.
+    let doc = |name: &str| {
+        json!({ "apiVersion": "orbivisor.io/v1", "kind": "Folder", "metadata": { "name": name },
+            "spec": { "kind": "vm" } })
+        .to_string()
+    };
+    fake.push(
+        Message::default()
+            .tool_use(
+                "p0",
+                "propose_change",
+                json!({ "kind": "apply", "manifest": doc("from-ai") }),
+            )
+            .tool_use(
+                "p1",
+                "propose_change",
+                json!({ "kind": "apply", "manifest": doc("not-wanted") }),
+            ),
+    );
+    fake.push(Message::text("Two proposals are ready."));
+    let (status, got) = admin_a
+        .post("/ai/conversations", json!({ "question": "make folders" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    let conversation = got["id"].as_str().unwrap().to_string();
+    let view = ai_finished(&admin_a, &conversation).await;
+    assert_eq!(view["meta"]["home_node"], "node1", "{view}");
+    let cards: Vec<serde_json::Value> = view["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["event"]["type"] == "proposal")
+        .map(|e| e["event"]["proposal"].clone())
+        .collect();
+    assert_eq!(cards.len(), 2, "{view}");
+    let (wanted, unwanted) = (
+        cards[0]["id"].as_str().unwrap(),
+        cards[1]["id"].as_str().unwrap(),
+    );
+
+    // B의 API로 읽는다. 남의 제안은 B를 거쳐도 404다.
+    let (status, seen) = admin_b.get(&format!("/ai/proposals/{wanted}")).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen, cards[0]);
+    for got in [
+        bob_b.get(&format!("/ai/proposals/{wanted}")).await,
+        bob_b
+            .post(&format!("/ai/proposals/{wanted}/approve"), json!({}))
+            .await,
+        bob_b
+            .post(&format!("/ai/proposals/{unwanted}/reject"), json!({}))
+            .await,
+    ] {
+        assert_eq!(got.0, StatusCode::NOT_FOUND, "{}", got.1);
+        assert_eq!(got.1["message"], "proposal not found");
+    }
+
+    // B로 승인한다: 적용은 B의 API가, 기록은 집(A)이.
+    let (status, done) = admin_b
+        .post(&format!("/ai/proposals/{wanted}/approve"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["state"], "applied", "{done}");
+    assert_eq!(done["result"]["status"], 202, "{done}");
+    let task = done["result"]["task"].as_str().expect("a task id");
+    let start = Instant::now();
+    let task = loop {
+        let (status, task) = admin_a.get(&format!("/tasks/{task}")).await;
+        if status == StatusCode::OK {
+            break task;
+        }
+        assert!(start.elapsed() < WAIT, "node1 did not see the task: {task}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(task["spec"]["op"]["kind"], "apply", "{task}");
+    assert_eq!(task["labels"]["requested-by-name"], "admin", "{task}");
+    // 집 노드의 대화에 결과가 흐른다(`proposal_update`), 어느 노드로 읽어도 같다.
+    for client in [&admin_a, &admin_b] {
+        let (status, seen) = client.get(&format!("/ai/proposals/{wanted}")).await;
+        assert_eq!(status, StatusCode::OK, "{seen}");
+        assert_eq!(seen, done);
+    }
+    let view = ai_finished(&admin_b, &conversation).await;
+    let last = view["events"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["event"]["type"], "proposal_update", "{view}");
+    assert_eq!(last["event"]["proposal"], done);
+    let again = admin_a
+        .post(&format!("/ai/proposals/{wanted}/approve"), json!({}))
+        .await;
+    assert_eq!(again.0, StatusCode::CONFLICT, "{}", again.1);
+    assert_eq!(again.1["code"], "proposal_resolved", "{}", again.1);
+
+    // B로 거절한다.
+    let (status, rejected) = admin_b
+        .post(&format!("/ai/proposals/{unwanted}/reject"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rejected}");
+    assert_eq!(rejected["state"], "rejected");
+    let view = ai_finished(&admin_a, &conversation).await;
+    assert_eq!(
+        view["meta"]["proposals"],
+        json!({ "pending": 0, "applied": 1, "failed": 0, "rejected": 1, "expired": 0 }),
+        "{view}"
+    );
+}
+
 /// `egress_nodes`가 있으면 그 노드만 공급자에 연결한다: 다른 노드가 받은 새 질문과 연결 시험은 egress 노드로 넘어가고,
 /// 대화는 거기 산다. 예산은 두 노드의 사용량을 합쳐 본다.
 #[tokio::test]

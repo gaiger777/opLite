@@ -16,12 +16,12 @@ use axum::http::StatusCode;
 use futures_util::{FutureExt, StreamExt};
 use orbivisor_cluster::types::NodeId;
 use orbivisor_peer::{
-    AiAnswer, AiCallRequest, AiEventStream, AiFault, AiOp, AiRecord, AiReply, AiSource,
-    AiStreamRequest,
+    AiAnswer, AiCallRequest, AiEventStream, AiFault, AiOp, AiProposalAct, AiRecord, AiReply,
+    AiSource, AiStreamRequest,
 };
 use orbivisor_types::ai::{
     AI_ASSISTANT_NAME, AiAssistantSpec, AiContextRef, AiConversationMeta, AiConversationView,
-    AiEvent, AiLimits, AiProposalCounts, AiProposalState, AiSentView, AiSeqEvent,
+    AiEvent, AiLimits, AiProposalCounts, AiProposalState, AiProposalView, AiSentView, AiSeqEvent,
     MAX_QUESTION_CHARS,
 };
 use orbivisor_types::audit::{AuditAuth, AuditEntry, AuditTarget};
@@ -34,6 +34,10 @@ use uuid::Uuid;
 
 use super::client::{AnthropicClient, ClientConfig};
 use super::evidence::EvidenceIds;
+use super::proposal::{
+    CLAIM_TTL, Draft, MAX_PENDING, PROPOSAL_TTL, ProposalSink, StoredProposal, conversation_of,
+    proposal_id,
+};
 use super::redact::Pseudonyms;
 use super::store::{self, Line, Loaded, Record, UsageBook};
 use super::tools::dispatch::Caller;
@@ -97,6 +101,10 @@ struct Inner {
     saved_pseudonyms: usize,
     known_evidence: BTreeSet<String>,
     used: Instant,
+    /// 제안(id → 지금 값)
+    proposals: BTreeMap<String, StoredProposal>,
+    /// 승인이 잡고 있는 제안(id → 잡은 때)
+    claims: HashMap<String, Instant>,
 }
 
 /// 이 노드가 집인 대화 하나(파일 + 메모리)
@@ -142,6 +150,8 @@ impl Conversation {
                 saved_pseudonyms: loaded.pseudonyms.len(),
                 known_evidence,
                 used: Instant::now(),
+                proposals: loaded.proposals,
+                claims: HashMap::new(),
             }),
             pseudonyms: Mutex::new(loaded.pseudonyms),
             tx,
@@ -187,11 +197,15 @@ impl Conversation {
     /// 화면 이벤트 하나: 파일에 적고 구독자에게 보낸다. `seq`를 돌려준다.
     pub fn emit(&self, turn: u32, event: AiEvent) -> u64 {
         let mut inner = self.inner.lock().unwrap();
+        self.emit_locked(&mut inner, turn, event)
+    }
+
+    fn emit_locked(&self, inner: &mut Inner, turn: u32, event: AiEvent) -> u64 {
         if let AiEvent::Evidence { evidence } = &event {
             inner.known_evidence.insert(evidence.id.clone());
         }
         let seq = self.write(
-            &mut inner,
+            inner,
             Record::Event {
                 turn,
                 event: event.clone(),
@@ -201,6 +215,212 @@ impl Conversation {
         inner.events.push(event.clone());
         let _ = self.tx.send(event);
         seq
+    }
+
+    // ---- 제안(§6) ----
+
+    /// 바뀐 제안을 파일에 적고 화면에 `proposal_update`로 알린다.
+    fn save_proposal(&self, inner: &mut Inner, id: &str, announce: bool) {
+        let Some(proposal) = inner.proposals.get(id).cloned() else {
+            return;
+        };
+        let turn = inner.turn;
+        let view = proposal.view.clone();
+        self.write(
+            inner,
+            Record::Proposal {
+                turn,
+                proposal: Box::new(proposal),
+            },
+        );
+        if announce {
+            self.emit_locked(inner, turn, AiEvent::ProposalUpdate { proposal: view });
+        }
+    }
+
+    /// 만료를 판정한다(읽을 때): 지금 만료로 바뀐 제안을 적고 알린다. 승인이 잡고 있는 제안은 그 승인이 끝난 뒤에 본다
+    /// (적용하는 사이에 만료로 바뀌어 결과를 적지 못하는 일이 없게).
+    fn expire_proposals(&self, inner: &mut Inner, now: u64) {
+        let Inner {
+            proposals, claims, ..
+        } = inner;
+        claims.retain(|_, at| at.elapsed() < CLAIM_TTL);
+        let expired: Vec<String> = proposals
+            .values_mut()
+            .filter(|p| !claims.contains_key(&p.view.id))
+            .filter_map(|p| p.expire(now).then(|| p.view.id.clone()))
+            .collect();
+        for id in expired {
+            self.save_proposal(inner, &id, true);
+        }
+    }
+
+    fn pending_proposals(inner: &Inner) -> usize {
+        inner.proposals.values().filter(|p| p.open()).count()
+    }
+
+    /// 새 제안을 둔다(`proposal` 이벤트). 대기 중이 [`MAX_PENDING`]개면 오류 글.
+    fn add_proposal(
+        &self,
+        turn: u32,
+        draft: Draft,
+        ttl: Duration,
+    ) -> Result<AiProposalView, String> {
+        let now = store::now_ms();
+        let mut inner = self.inner.lock().unwrap();
+        self.expire_proposals(&mut inner, now);
+        if Self::pending_proposals(&inner) >= MAX_PENDING {
+            return Err(format!(
+                "this conversation already has {MAX_PENDING} proposals waiting; the user must approve or reject one first"
+            ));
+        }
+        let n = inner.proposals.len() as u32 + 1;
+        let view = AiProposalView {
+            id: proposal_id(self.id, n),
+            conversation: self.id,
+            kind: draft.kind,
+            state: AiProposalState::Pending,
+            request: draft.request,
+            target: draft.target,
+            action: draft.action,
+            preview: draft.preview,
+            blocked: draft.blocked,
+            created: now,
+            expires: now + ttl.as_millis() as u64,
+            result: None,
+        };
+        let stored = StoredProposal {
+            view: view.clone(),
+            preview_hash: draft.preview_hash,
+            basis_revision: draft.basis_revision,
+            reported: false,
+        };
+        inner.proposals.insert(view.id.clone(), stored.clone());
+        self.write(
+            &mut inner,
+            Record::Proposal {
+                turn,
+                proposal: Box::new(stored),
+            },
+        );
+        self.emit_locked(
+            &mut inner,
+            turn,
+            AiEvent::Proposal {
+                proposal: view.clone(),
+            },
+        );
+        Ok(view)
+    }
+
+    /// 제안 하나에 할 일(§6.4 — 주인은 부른 쪽이 맞췄다).
+    fn proposal_act(
+        &self,
+        id: &str,
+        act: AiProposalAct,
+        ttl: Duration,
+    ) -> Result<AiAnswer, ApiError> {
+        let now = store::now_ms();
+        let mut inner = self.inner.lock().unwrap();
+        inner.used = Instant::now();
+        self.expire_proposals(&mut inner, now);
+        let found = inner
+            .proposals
+            .get(id)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found("proposal not found"))?;
+        let answer = |inner: &Inner| {
+            let view = inner.proposals[id].view.clone();
+            Ok(AiAnswer::Proposal(Box::new(view)))
+        };
+        if act == AiProposalAct::Get {
+            return answer(&inner);
+        }
+        if act == AiProposalAct::Release {
+            inner.claims.remove(id);
+            return answer(&inner);
+        }
+        // 그 밖은 아직 열려 있는 제안에만 한다.
+        match found.view.state {
+            AiProposalState::Pending | AiProposalState::Stale => {}
+            AiProposalState::Expired => {
+                return Err(ApiError::conflict(
+                    "proposal_expired",
+                    "this proposal has expired; ask the assistant to propose it again",
+                ));
+            }
+            AiProposalState::Applied | AiProposalState::Failed | AiProposalState::Rejected => {
+                return Err(ApiError::conflict(
+                    "proposal_resolved",
+                    "this proposal was already approved or rejected",
+                ));
+            }
+        }
+        let claimed = inner.claims.contains_key(id);
+        match act {
+            AiProposalAct::Get | AiProposalAct::Release => unreachable!("handled above"),
+            AiProposalAct::Claim | AiProposalAct::Reject if claimed => {
+                return Err(ApiError::conflict(
+                    "proposal_busy",
+                    "this proposal is being approved right now",
+                ));
+            }
+            AiProposalAct::Claim => {
+                inner.claims.insert(id.to_string(), Instant::now());
+                return Ok(AiAnswer::ProposalClaim {
+                    proposal: Box::new(found.view),
+                    preview_hash: found.preview_hash,
+                });
+            }
+            AiProposalAct::Reject => {
+                let p = inner.proposals.get_mut(id).expect("found above");
+                p.view.state = AiProposalState::Rejected;
+            }
+            AiProposalAct::Stale {
+                preview,
+                blocked,
+                preview_hash,
+            } => {
+                let p = inner.proposals.get_mut(id).expect("found above");
+                p.view.state = AiProposalState::Stale;
+                p.view.preview = preview;
+                p.view.blocked = blocked;
+                p.view.expires = now + ttl.as_millis() as u64;
+                p.preview_hash = preview_hash;
+            }
+            AiProposalAct::Finish { applied, result } => {
+                let p = inner.proposals.get_mut(id).expect("found above");
+                p.view.state = if applied {
+                    AiProposalState::Applied
+                } else {
+                    AiProposalState::Failed
+                };
+                p.view.result = Some(result);
+            }
+        }
+        inner.claims.remove(id);
+        self.save_proposal(&mut inner, id, true);
+        answer(&inner)
+    }
+
+    /// 끝난 제안의 결과를 모델에게 한 번씩 알릴 글(다음 차례의 맥락 — §6.4)
+    pub fn take_proposal_notes(&self) -> Vec<String> {
+        let now = store::now_ms();
+        let mut inner = self.inner.lock().unwrap();
+        self.expire_proposals(&mut inner, now);
+        let mut notes = Vec::new();
+        let mut told = Vec::new();
+        for p in inner.proposals.values_mut().filter(|p| !p.reported) {
+            if let Some(note) = p.note() {
+                p.reported = true;
+                notes.push(note);
+                told.push(p.view.id.clone());
+            }
+        }
+        for id in told {
+            self.save_proposal(&mut inner, &id, false);
+        }
+        notes
     }
 
     /// 다음 차례 번호를 잡는다.
@@ -313,20 +533,21 @@ impl Conversation {
             proposals: AiProposalCounts::default(),
             fallback_used: false,
         };
-        let mut proposals: BTreeMap<&str, AiProposalState> = BTreeMap::new();
         for e in &inner.events {
             match &e.event {
                 AiEvent::Usage { usage } => meta.tokens += usage.counted(),
                 AiEvent::ToolCall { .. } => meta.tool_calls += 1,
                 AiEvent::Notice { code, .. } if code == "fallback" => meta.fallback_used = true,
-                AiEvent::Proposal { proposal } | AiEvent::ProposalUpdate { proposal } => {
-                    proposals.insert(&proposal.id, proposal.state);
-                }
                 _ => {}
             }
         }
-        for state in proposals.values() {
-            match state {
+        // 만료는 읽을 때 판정한다.
+        let now = store::now_ms();
+        for p in inner.proposals.values() {
+            match p.view.state {
+                AiProposalState::Pending | AiProposalState::Stale if now >= p.view.expires => {
+                    meta.proposals.expired += 1;
+                }
                 AiProposalState::Pending | AiProposalState::Stale => meta.proposals.pending += 1,
                 AiProposalState::Applied => meta.proposals.applied += 1,
                 AiProposalState::Failed => meta.proposals.failed += 1,
@@ -376,6 +597,26 @@ impl Conversation {
     }
 }
 
+/// 대화를 제안을 둘 곳으로(도구 `propose_change`가 쓴다)
+pub struct ConversationProposals<'a> {
+    pub conversation: &'a Conversation,
+    /// 제안이 사는 시간
+    pub ttl: Duration,
+}
+
+impl ProposalSink for ConversationProposals<'_> {
+    fn room(&self) -> bool {
+        let now = store::now_ms();
+        let mut inner = self.conversation.inner.lock().unwrap();
+        self.conversation.expire_proposals(&mut inner, now);
+        Conversation::pending_proposals(&inner) < MAX_PENDING
+    }
+
+    fn add(&self, turn: u32, draft: Draft) -> Result<AiProposalView, String> {
+        self.conversation.add_proposal(turn, draft, self.ttl)
+    }
+}
+
 /// 다른 노드들의 사용량 합을 읽은 것: (읽은 때, 날, 사용자별 합)
 type PeerUsage = (Instant, String, BTreeMap<Uuid, u64>);
 
@@ -414,6 +655,8 @@ pub struct AiService {
     /// 다른 노드들의 오늘 사용량 합(30초)
     peer_usage: Mutex<Option<PeerUsage>>,
     client_config: Mutex<ClientConfig>,
+    /// 제안이 사는 시간(시험이 줄인다)
+    proposal_ttl: Mutex<Duration>,
 }
 
 /// 대화가 있는 곳
@@ -500,6 +743,9 @@ pub(crate) fn from_fault(fault: AiFault) -> ApiError {
         "ai_not_configured",
         "ai_conversation_full",
         "ai_settings_changed",
+        "proposal_expired",
+        "proposal_resolved",
+        "proposal_busy",
         "cluster_upgrading",
         "node_unreachable",
         "internal",
@@ -542,7 +788,17 @@ impl AiService {
             homes: Mutex::default(),
             peer_usage: Mutex::default(),
             client_config: Mutex::new(ClientConfig::default()),
+            proposal_ttl: Mutex::new(PROPOSAL_TTL),
         }
+    }
+
+    /// 제안이 사는 시간(기본 15분 — 시험이 만료를 건너뛴다)
+    pub fn set_proposal_ttl(&self, ttl: Duration) {
+        *self.proposal_ttl.lock().unwrap() = ttl;
+    }
+
+    pub(crate) fn proposal_ttl(&self) -> Duration {
+        *self.proposal_ttl.lock().unwrap()
     }
 
     /// 이 노드의 API 라우터와 상태(처음 것만 — 같은 상태로 라우터를 다시 만들어도 같은 길이다).
@@ -715,8 +971,17 @@ impl AiService {
                 Ok(AiAnswer::Deleted)
             }
             AiOp::Usage { day } => Ok(AiAnswer::Usage(self.usage.read(&day))),
-            // 제안은 84-5가 잇는다.
-            AiOp::Proposal { .. } => Err(ApiError::not_found("proposal not found")),
+            AiOp::Proposal { id, user, act } => {
+                enabled_spec(state)?;
+                let missing = || ApiError::not_found("proposal not found");
+                let conversation = conversation_of(&id).ok_or_else(missing)?;
+                // 남의 대화의 제안은 없는 것처럼.
+                let found = self
+                    .local(conversation)?
+                    .filter(|c| c.owner == user)
+                    .ok_or_else(missing)?;
+                found.proposal_act(&id, act, self.proposal_ttl())
+            }
             AiOp::Record(AiRecord::Ask {
                 conversation,
                 asker,
@@ -1089,6 +1354,7 @@ impl AiService {
             pseudonyms: Pseudonyms::default(),
             last_head: None,
             open_turn: None,
+            proposals: BTreeMap::new(),
         };
         let conversation = Conversation::from_loaded(path, file, loaded);
         self.conversations

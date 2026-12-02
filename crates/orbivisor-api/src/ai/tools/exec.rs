@@ -125,10 +125,8 @@ pub(super) async fn run(api: &Api<'_>, call: ToolCall, now: u64) -> Outcome {
         }
         ToolCall::ConfigHistory(input) => config_history(api, input, now).await,
         ToolCall::DataProtection(input) => data_protection(api, input).await,
-        // 제안(미리 보기·저장·카드)은 84-5가 `proposal.rs`로 잇는다. 그때까지는 바꾸기 길이 없다.
-        ToolCall::ProposeChange(_) => Err(Failure::input(
-            "proposals are not available yet; describe the change and let the user make it",
-        )),
+        // 제안은 `dispatch::run_tool`이 `proposal.rs`로 보낸다(대화에 저장해야 한다) — 여기로 오지 않는다.
+        ToolCall::ProposeChange(_) => Err(Failure::input("proposals are not available here")),
     }
 }
 

@@ -13,12 +13,16 @@ use std::time::{Duration, Instant};
 
 use common::{Client, Env, FakeStorage, WAIT, vm_request};
 use orbivisor_api::ai::evidence::EvidenceIds;
+use orbivisor_api::ai::proposal::{Draft, ProposalSink, proposal_id};
 use orbivisor_api::ai::redact::Pseudonyms;
 use orbivisor_api::ai::tools::dispatch::{
     AI_ROUTES, Caller, ToolOutcome, ToolRun, learn_visible_names, run_tool,
 };
 use orbivisor_api::auth::Principal;
-use orbivisor_types::ai::{AiAssistantSpec, AiFreeText, AiRedaction, AiToolGroup, AiToolStatus};
+use orbivisor_types::ai::{
+    AiAssistantSpec, AiFreeText, AiProposalState, AiProposalView, AiRedaction, AiToolGroup,
+    AiToolStatus,
+};
 use orbivisor_types::audit::AuditQuery;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -28,9 +32,40 @@ const IP: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 7));
 const NOT_FOUND: &str =
     r#"{"error":"not_found","message":"not found, or the user may not see it"}"#;
 
+/// 제안을 메모리에만 두는 자리(대화 없이 도구만 돌리는 시험용 — 진짜 대화의 제안은 `ai_proposals.rs`가 본다)
+#[derive(Default)]
+struct Proposals(Mutex<Vec<AiProposalView>>);
+
+impl ProposalSink for Proposals {
+    fn room(&self) -> bool {
+        true
+    }
+
+    fn add(&self, _turn: u32, draft: Draft) -> Result<AiProposalView, String> {
+        let mut all = self.0.lock().unwrap();
+        let view = AiProposalView {
+            id: proposal_id(Uuid::nil(), all.len() as u32 + 1),
+            conversation: Uuid::nil(),
+            kind: draft.kind,
+            state: AiProposalState::Pending,
+            request: draft.request,
+            target: draft.target,
+            action: draft.action,
+            preview: draft.preview,
+            blocked: draft.blocked,
+            created: 0,
+            expires: u64::MAX,
+            result: None,
+        };
+        all.push(view.clone());
+        Ok(view)
+    }
+}
+
 /// 대화 하나의 도구 환경(84-4의 차례가 들고 있을 것)
 struct Convo {
     id: Uuid,
+    proposals: Proposals,
     settings: AiAssistantSpec,
     pseudonyms: Mutex<Pseudonyms>,
     evidence: EvidenceIds,
@@ -60,6 +95,7 @@ impl Convo {
         tweak(&mut settings);
         Self {
             id: Uuid::now_v7(),
+            proposals: Proposals::default(),
             settings,
             pseudonyms: Mutex::default(),
             evidence: EvidenceIds::default(),
@@ -76,6 +112,7 @@ impl Convo {
             pseudonyms: &self.pseudonyms,
             evidence: &self.evidence,
             turn_bytes: &self.turn_bytes,
+            proposals: Some(&self.proposals),
         };
         run_tool(&env.state, caller, &run, tool, input).await
     }
@@ -753,6 +790,20 @@ async fn running_every_tool_changes_nothing() {
     let revision = history["items"][0]["revision"]
         .as_u64()
         .expect("a history row");
+    let doc = |kind: &str, name: &str, spec: Value| json!({ "apiVersion": "orbivisor.io/v1", "kind": kind, "metadata": { "name": name }, "spec": spec });
+    let manifest = json!([
+        doc("Folder", "team-b", json!({ "kind": "vm" })),
+        doc(
+            "AlertRule",
+            "vm-failed",
+            json!({ "condition": { "kind": "vm_failed" }, "severity": "warning", "targets": [] })
+        ),
+        doc(
+            "HaCheck",
+            "vmnet",
+            json!({ "role": "vm", "target": { "kind": "link", "iface": "bond0" } })
+        ),
+    ]);
     let calls: Vec<(&str, Value)> = vec![
         ("cluster_overview", json!({})),
         ("find_objects", json!({ "query": "web", "limit": 50 })),
@@ -819,10 +870,49 @@ async fn running_every_tool_changes_nothing() {
             "data_protection",
             json!({ "view": "dr_report", "plan": "nope" }),
         ),
-        // 모델이 쓰기를 시도해도 길이 없다.
+        // 제안은 미리 보기만 돌린다(쓰는 끝점은 `dry_run=true`로만) — 종류마다.
         (
             "propose_change",
             json!({ "kind": "vm_action", "vm": "web-alpha", "action": "stop" }),
+        ),
+        (
+            "propose_change",
+            json!({ "kind": "vm_action", "vm": "web-alpha", "action": "shutdown" }),
+        ),
+        (
+            "propose_change",
+            json!({ "kind": "vm_action", "vm": "web-beta", "action": "start" }),
+        ),
+        (
+            "propose_change",
+            json!({ "kind": "vm_action", "vm": "web-alpha", "action": "reboot" }),
+        ),
+        (
+            "propose_change",
+            json!({ "kind": "vm_action", "vm": "web-alpha", "action": "migrate" }),
+        ),
+        (
+            "propose_change",
+            json!({ "kind": "vm_action", "vm": "web-alpha", "action": "migrate", "target_node": "node1" }),
+        ),
+        (
+            "propose_change",
+            json!({ "kind": "apply", "manifest": manifest.to_string() }),
+        ),
+        (
+            "propose_change",
+            json!({ "kind": "history_restore", "object_kind": "vm", "name": "web-alpha",
+                "revision": revision }),
+        ),
+        (
+            "propose_change",
+            json!({ "kind": "node_drain", "node": "node1" }),
+        ),
+        // 모델이 쓰기를 시도해도 길이 없다.
+        (
+            "propose_change",
+            json!({ "kind": "apply", "manifest": json!({ "apiVersion": "orbivisor.io/v1",
+                "kind": "Grant", "metadata": { "name": "g" }, "spec": {} }).to_string() }),
         ),
         ("delete_vm", json!({ "name": "web-alpha" })),
         (
@@ -838,6 +928,7 @@ async fn running_every_tool_changes_nothing() {
 
     let before = settled_revision(&w.env).await;
     let (_, vms_before) = admin.rest.get("/vms").await;
+    let (_, tasks_before) = admin.rest.get("/tasks").await;
     let convo = Convo::new();
     let mut called = Vec::new();
     let mut ok = 0;
@@ -858,6 +949,36 @@ async fn running_every_tool_changes_nothing() {
         "a tool wrote to the store"
     );
     assert!(ok >= 20, "only {ok} calls succeeded");
+    // 제안은 대기 중으로만 남는다: 승인 때 부를 요청과 서버의 미리 보기를 담고, 아무것도 적용되지 않았다.
+    let proposals = convo.proposals.0.lock().unwrap().clone();
+    let shown: Vec<String> = proposals
+        .iter()
+        .map(|p| {
+            format!(
+                "{} {}{}",
+                p.action.as_deref().unwrap_or("-"),
+                p.request.path.split('/').nth(1).unwrap(),
+                p.request
+                    .query
+                    .as_deref()
+                    .map_or(String::new(), |q| format!("?{q}"))
+            )
+        })
+        .collect();
+    assert!(proposals.len() >= 7, "{shown:?}");
+    assert!(
+        proposals
+            .iter()
+            .all(|p| p.state == AiProposalState::Pending && p.result.is_none()),
+        "{proposals:#?}"
+    );
+    assert!(
+        shown.contains(&"stop vms?mode=force".to_string()),
+        "{shown:?}"
+    );
+    assert!(shown.contains(&"- apply".to_string()), "{shown:?}");
+    assert!(shown.contains(&"- history".to_string()), "{shown:?}");
+    assert!(shown.contains(&"- nodes".to_string()), "{shown:?}");
     // 허용 표의 모든 길이 실제로 불렸다(안 불린 길은 "쓰지 않음"이 증명되지 않은 길이다).
     for route in AI_ROUTES {
         assert!(
@@ -869,17 +990,33 @@ async fn running_every_tool_changes_nothing() {
             route.template
         );
     }
-    // 부른 길은 모두 허용 표 안이고, 쓰는 메서드는 `POST /simulate`뿐이다.
+    // 부른 길은 모두 허용 표 안이고, POST는 읽기 전용 미리 보기 셋이거나 `dry_run=true`를 지닌다.
+    let read_only = [
+        "POST /simulate",
+        "POST /alert-rules/-preview",
+        "POST /ha-checks/-preview",
+    ];
     for c in &called {
         assert!(
             AI_ROUTES.iter().any(|r| matches(r.template, r.method, c)),
             "{c} is outside the allowlist"
         );
-        assert!(c.starts_with("GET ") || c == "POST /simulate", "{c}");
+        let dry = c
+            .split_once('?')
+            .is_some_and(|(_, q)| q.split('&').next() == Some("dry_run=true"));
+        assert!(
+            c.starts_with("GET ") || read_only.contains(&c.as_str()) || dry,
+            "{c}"
+        );
     }
-    // VM은 그대로다(`stop` 제안·경로 끼워 넣기 시도 뒤에도).
+    // VM은 그대로이고(`stop` 제안·경로 끼워 넣기 시도 뒤에도) Task가 하나도 생기지 않았다.
     let (_, vms_after) = admin.rest.get("/vms").await;
     assert_eq!(vms_after["items"], vms_before["items"]);
+    let (_, tasks_after) = admin.rest.get("/tasks").await;
+    assert_eq!(
+        tasks_after["items"].as_array().unwrap().len(),
+        tasks_before["items"].as_array().unwrap().len()
+    );
     assert_eq!(settled_revision(&w.env).await, before);
 }
 

@@ -180,7 +180,12 @@ use crate::resources as r;
     modifiers(&Security, &ManifestSchemas),
     security(("token" = []), ("session" = [])),
     // 오류 본문 `details`에만 나오는 모양(계획 76 리뷰 2 — 웹이 타입으로 쓴다)
-    components(schemas(dr::PreflightProblem)),
+    // 미리 보기(`dry_run`) 답의 타입: 같은 끝점의 202(Task)와 한 응답 타입으로 묶이지 않게 스키마로만 싣는다.
+    components(schemas(
+        dr::PreflightProblem,
+        vms::VmActionPreview,
+        vms::VmMigratePreview
+    )),
 )]
 struct ApiDoc;
 
@@ -289,6 +294,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ai::api::post_message))
         .routes(routes!(ai::api::stream_conversation))
         .routes(routes!(ai::api::cancel_conversation))
+        .routes(routes!(ai::api::get_proposal))
+        .routes(routes!(ai::api::approve_proposal))
+        .routes(routes!(ai::api::reject_proposal))
         .routes(routes!(ai::api::get_ai_usage))
         .routes(routes!(metrics::get_node_metrics))
         .routes(routes!(metrics::list_node_metrics))

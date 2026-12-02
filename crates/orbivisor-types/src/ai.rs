@@ -665,7 +665,16 @@ pub struct AiProposalView {
     pub kind: AiProposalKind,
     pub state: AiProposalState,
     pub request: AiProposalRequest,
-    /// 서버가 계산한 미리 보기(dry run 응답 그대로)
+    /// 대상의 이름(서버가 찾은 것 — VM·노드 이름, 되돌리기는 `종류 이름`). `apply`는 비어 있다(미리 보기의 단계가 대상이다).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub target: String,
+    /// `vm_action`의 동작(`start`·`shutdown`·`stop`·`reboot`·`migrate`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub action: Option<String>,
+    /// 서버가 계산한 미리 보기(dry run 응답 그대로): `apply`·`history_restore`는 계획(`PlanView` — 경보 규칙·HA 검사
+    /// 문서가 있으면 `extra`에 지금 울릴 대상), `vm_action`은 `VmActionPreview`나 `VmMigratePreview`, `node_drain`은
+    /// 시뮬레이션(`SimulateResponse`). 검사에서 걸렸으면 `{"error": {"code", "message"}}`(`blocked`).
     pub preview: serde_json::Value,
     /// 미리 보기가 막혔다(승인 단추 흐림)
     #[serde(default)]
@@ -1174,6 +1183,8 @@ mod tests {
                 query: None,
                 body: None,
             },
+            target: "web".into(),
+            action: Some("stop".into()),
             preview: json!({ "checks": [] }),
             blocked: false,
             created: 1,
