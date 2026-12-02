@@ -156,7 +156,8 @@ export function DisclosureDialog({
           </DialogDescription>
         </DialogHeader>
         <DisclosureBody disclosure={disclosure} />
-        <DialogFooter>
+        {/* 내용이 길어도 단추 줄은 늘 보인다 */}
+        <DialogFooter className="sticky -bottom-4 bg-muted">
           {onAccept ? (
             <>
               <Button type="button" variant="outline" onClick={onClose}>
