@@ -42,8 +42,9 @@ export function CustomizeDrawer({
   return (
     <Sheet open={open} modal={false} onOpenChange={(o) => !o && onClose()}>
       <SheetContent
+        size="sm"
         side="right"
-        className="w-full gap-3 overflow-y-auto p-4 sm:max-w-sm"
+        className="gap-3 overflow-y-auto p-4"
         onInteractOutside={(e) => e.preventDefault()}
       >
         <div className="flex flex-col gap-1 pr-8">

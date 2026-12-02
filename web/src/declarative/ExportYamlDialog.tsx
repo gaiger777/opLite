@@ -43,7 +43,7 @@ export function ExportYamlDialog({
   const yaml = docs.data ? toYaml(docs.data) : "";
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent size="xl">
         <DialogHeader>
           <DialogTitle className="break-all">{title}</DialogTitle>
           <DialogDescription>{t("declarative.export.hint")}</DialogDescription>

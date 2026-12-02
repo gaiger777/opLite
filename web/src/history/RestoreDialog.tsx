@@ -99,6 +99,7 @@ export function RestoreDialog({ entry, onClose }: { entry: HistoryEntry; onClose
 
   return (
     <FormDialog
+      size="xl"
       title={t(deleted ? "history.restore.recreateTitle" : "history.restore.title", {
         name: entry.name,
         revision: entry.revision,
@@ -106,7 +107,7 @@ export function RestoreDialog({ entry, onClose }: { entry: HistoryEntry; onClose
       description={t(deleted ? "history.restore.recreateHint" : "history.restore.hint")}
       submitLabel={t(deleted ? "history.restore.recreate" : "history.restore.submit")}
       submitDisabled={!view || blocked(view) || noop(view)}
-      className="sm:max-w-3xl"
+
       onClose={onClose}
       onSubmit={submit}
     >

@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import type { DialogSize } from "@/components/ui/sizes";
 import { errorMessage } from "@/i18n/errors";
 
 /**
@@ -40,6 +41,10 @@ export function focusFirstInput(e: Event) {
   }
 }
 
+/** 폼 본문의 배치: 좁으면 한 줄, 그릇이 44rem보다 넓으면 `Field`만 두 줄로(`@container` 안에서) */
+export const FORM_GRID =
+  "grid min-w-0 grid-cols-1 gap-4 @[44rem]:grid-cols-2 @[44rem]:gap-x-6 @[44rem]:[&>:not([data-slot=field])]:col-span-full";
+
 export interface FormProps {
   title: string;
   description?: string;
@@ -49,7 +54,12 @@ export interface FormProps {
   submitDisabled?: boolean;
   /** 닫으면 포커스를 돌려줄 곳. 메뉴에서 열면 메뉴 항목이 사라지므로 메뉴 버튼을 준다. */
   returnFocus?: RefObject<HTMLElement | null>;
-  /** 대화상자 상자의 클래스(입력이 많은 창의 너비) */
+  /**
+   * 크기 단계(`ui/sizes.ts`). 대화상자: 기본 `md`(칸 4개 이하), 칸이 5~12개면 `lg`(넓은 화면에서 단순한 칸은 두 줄로 나란히),
+   * 표·비교·미리 보기가 있으면 `xl`. 옆 서랍(`CreateSheet`): 기본 `lg`.
+   */
+  size?: DialogSize;
+  /** 상자의 클래스(폭은 `size`로 — 여기에 `max-w-…`를 쓰지 않는다) */
   className?: string;
   onClose(): void;
   /** 보낸다. 입력 오류로 보내지 않았으면 false를 돌려준다(열어 둔다). 실패하면 던진다. */
@@ -187,6 +197,7 @@ export function FormDialog({
   destructive = false,
   submitDisabled = false,
   returnFocus,
+  size = "md",
   className,
   onClose,
   onSubmit,
@@ -202,6 +213,7 @@ export function FormDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && requestClose()}>
       <DialogContent
         // 머리·바닥은 그대로 두고 입력만 스크롤한다 — 상자(90svh)와 안쪽이 함께 스크롤하면 막대가 둘이 된다
+        size={size}
         className={cn("flex flex-col overflow-hidden", className)}
         {...(description ? {} : { "aria-describedby": undefined })}
         onCloseAutoFocus={(e) => focusBack(e, returnFocus)}
@@ -229,9 +241,13 @@ export function FormDialog({
             data-slot="form-dialog-body"
             // 끌어 놓기가 가장자리에서 이 본문을 스크롤한다(계획 82 조건 빌더).
             data-dnd-scroll=""
-            className="-mx-4 -my-1 min-h-0 flex-1 overflow-y-auto px-4 py-1"
+            className="@container -mx-4 -my-1 min-h-0 flex-1 overflow-y-auto px-4 py-1"
           >
-            <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
+            {/*
+              넓은 대화상자(본문 44rem 이상 — `lg`·`xl`을 큰 화면에서)에서는 단순한 칸(`Field`)을 두 줄로 나란히 둔다 —
+              한 줄이 1000px로 늘어지지 않게. 묶음·표·편집기 같은 그 밖의 것은 줄 전체를 쓴다.
+            */}
+            <fieldset disabled={busy} className={FORM_GRID}>
               {children}
             </fieldset>
           </div>

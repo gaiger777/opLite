@@ -298,6 +298,7 @@ function RealmDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={
         realm
           ? t("realms.editTitle", { name: realm.name })
@@ -646,7 +647,7 @@ function TestDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="sm:max-w-2xl" onCloseAutoFocus={(e) => focusBack(e, returnFocus)}>
+      <DialogContent size="lg" onCloseAutoFocus={(e) => focusBack(e, returnFocus)}>
         <form onSubmit={(e) => void submit(e)} className="flex min-w-0 flex-col gap-4">
           <DialogHeader>
             <DialogTitle>{t("realms.testTitle", { name: realm.name })}</DialogTitle>

@@ -508,9 +508,10 @@ function RoleDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={role ? t("roleEditor.editTitle", { name: role.name }) : t("roleEditor.createTitle")}
       submitLabel={role ? t("common.save") : t("common.create")}
-      className="sm:max-w-2xl"
+
       onClose={onClose}
       onSubmit={submit}
     >
@@ -780,11 +781,12 @@ function GroupDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={
         group ? t("groupEditor.editTitle", { name: group.name }) : t("groupEditor.createTitle")
       }
       submitLabel={group ? t("common.save") : t("common.create")}
-      className="sm:max-w-xl"
+
       onClose={onClose}
       onSubmit={submit}
     >

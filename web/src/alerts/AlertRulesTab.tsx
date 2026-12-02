@@ -833,7 +833,8 @@ function RuleDialog({
       }
       submitLabel={rule ? t("common.save") : t("common.create")}
       returnFocus={returnFocus}
-      className={builder ? "sm:max-w-3xl" : undefined}
+      // 조건 빌더(트리·미리 보기)가 펴지면 자료가 많은 단계로
+      size={builder ? "xl" : "lg"}
       onClose={onClose}
       onSubmit={submit}
     >

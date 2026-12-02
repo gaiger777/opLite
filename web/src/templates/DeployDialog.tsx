@@ -228,10 +228,11 @@ export function DeployDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={t("templates.deployTitle", { name: template.name })}
       description={t("templates.deployDescription")}
       submitLabel={t("templates.deploy")}
-      className="sm:max-w-2xl"
+
       // 볼륨 목록을 읽어야 디스크와 연결 가능 여부를 안다.
       submitDisabled={!volumes.isSuccess}
       returnFocus={returnFocus}

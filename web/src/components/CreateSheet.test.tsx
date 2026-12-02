@@ -7,6 +7,7 @@ import { CreateSheet } from "@/components/CreateSheet";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { Section } from "@/components/Section";
+import { SHEET_SIZE } from "@/components/ui/sizes";
 import { expectNoAxeViolations } from "@/test/axe";
 
 function Harness({ onSubmit }: { onSubmit: () => Promise<boolean | void> }) {
@@ -50,12 +51,13 @@ async function open(onSubmit: () => Promise<boolean | void> = async () => {}) {
   return { user, sheet };
 }
 
-it("is a 560px side sheet with sections and a footer that stays below the fields", async () => {
+it("is a form-sized side sheet with sections and a footer that stays below the fields", async () => {
   const { sheet } = await open();
   expect(sheet).toHaveAttribute("data-slot", "create-sheet");
   expect(sheet).toHaveAttribute("data-side", "right");
-  // 휴대폰은 전체 폭, 넓으면 560px
-  expect(sheet).toHaveClass("w-full", "sm:max-w-[560px]");
+  // 휴대폰은 전체 폭, 넓으면 폼 서랍 단계(화면을 따라 560~768px — `ui/sizes.ts`)
+  expect(sheet).toHaveClass("w-full", SHEET_SIZE.lg);
+  expect(SHEET_SIZE.lg).toBe("sm:max-w-[clamp(35rem,40vw,48rem)]");
   expect(sheet).toHaveAccessibleDescription("Fires when the condition holds.");
   expect(within(sheet).getByRole("region", { name: "Condition" })).toBeInTheDocument();
   expect(within(sheet).getByRole("region", { name: "Notify" })).toBeInTheDocument();

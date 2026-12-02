@@ -383,8 +383,9 @@ export function AuditPage() {
       {opened && (
         <Dialog open onOpenChange={(open) => !open && setOpened(null)}>
           <DialogContent
+            size="lg"
             aria-describedby={undefined}
-            className="sm:max-w-2xl"
+
             onCloseAutoFocus={(e) => focusBack(e, returnFocus)}
           >
             <DialogHeader>
@@ -395,7 +396,7 @@ export function AuditPage() {
             <EntrySummary entry={opened} tasks={tasks} names={names} />
             <details>
               <summary className="cursor-pointer text-sm">{t("auditOps.ui.rawJson")}</summary>
-              <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted p-2 font-mono text-xs">
+              <pre className="mt-2 max-h-[max(12rem,50svh)] overflow-auto rounded-md bg-muted p-2 font-mono text-xs">
                 {JSON.stringify(opened, null, 2)}
               </pre>
             </details>

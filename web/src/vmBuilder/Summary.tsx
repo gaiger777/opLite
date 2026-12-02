@@ -507,7 +507,7 @@ export function CodeSheet({ onClose }: { onClose(): void }) {
   const text = tab === "json" ? jsonText(reqs, t("vmBuilder.json.masked")) : cliText(b.s, b.ctx, t);
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="flex w-full flex-col gap-3 p-4 sm:max-w-xl">
+      <SheetContent size="lg" side="right" className="flex flex-col gap-3 p-4">
         <SheetTitle>{t("vmBuilder.page.code")}</SheetTitle>
         <SheetDescription>{t("vmBuilder.page.codeText")}</SheetDescription>
         {/* 탭 둘(화살표 ←·→로 옮김) */}

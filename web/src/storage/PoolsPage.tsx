@@ -646,6 +646,7 @@ function CreatePoolDialog({ onClose }: { onClose(): void }) {
 
   return (
     <FormDialog
+      size="lg"
       title={t("pools.createTitle")}
       description={t("pools.createDescription")}
       submitLabel={t("common.create")}

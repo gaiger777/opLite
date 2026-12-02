@@ -309,6 +309,7 @@ function TargetDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={
         target
           ? t("alerts.targets.editTitle", { name: target.name })

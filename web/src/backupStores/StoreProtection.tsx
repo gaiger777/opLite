@@ -360,7 +360,7 @@ function RecoverDialog({ store, onClose }: { store: BackupStore; onClose(): void
   const canRun = result !== undefined && !result.error && !stale && typed === store.name && !busy;
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("backupStores.recover.dialogTitle", { name: store.name })}</DialogTitle>
           <DialogDescription>{t("backupStores.recover.description")}</DialogDescription>

@@ -276,6 +276,7 @@ function RuleDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={
         rule ? t("placementRules.editTitle", { name: rule.name }) : t("placementRules.createTitle")
       }

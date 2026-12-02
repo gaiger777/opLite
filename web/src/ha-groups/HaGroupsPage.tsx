@@ -266,6 +266,7 @@ function GroupDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={group ? t("haGroups.editTitle", { name: group.name }) : t("haGroups.createTitle")}
       description={t("haGroups.dialogDescription")}
       submitLabel={group ? t("common.save") : t("common.create")}

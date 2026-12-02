@@ -168,11 +168,12 @@ export function PointInTimeDialog({
 
   return (
     <FormDialog
+      size="xl"
       title={t("history.point.title")}
       description={t("history.point.hint")}
       submitLabel={t("history.point.submit")}
       submitDisabled={!plan || blocked(plan) || noop(plan)}
-      className="sm:max-w-3xl"
+
       onClose={onClose}
       onSubmit={submit}
     >

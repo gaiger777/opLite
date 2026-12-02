@@ -113,7 +113,7 @@ export function AddImageDialog({ onClose }: { onClose(): void }) {
       title={t("images.addTitle")}
       description={t("images.addDescription")}
       submitLabel={t("images.add")}
-      className="sm:max-w-lg"
+
       onClose={onClose}
       onSubmit={submit}
     >

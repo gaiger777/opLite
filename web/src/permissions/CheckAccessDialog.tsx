@@ -109,7 +109,7 @@ export function CheckAccessDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex max-h-[90svh] flex-col sm:max-w-2xl">
+      <DialogContent size="lg" className="flex max-h-[90svh] flex-col">
         <DialogHeader>
           <DialogTitle>{t("inventory.check.title", { user: user.name, name: label })}</DialogTitle>
           <DialogDescription>

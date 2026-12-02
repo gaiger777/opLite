@@ -528,6 +528,7 @@ function CheckDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={check ? t("haChecks.editTitle", { name: check.name }) : t("haChecks.createTitle")}
       description={t("haChecks.dialogDescription")}
       submitLabel={check ? t("common.save") : t("common.create")}

@@ -843,7 +843,7 @@ export function NodesOverview({ phone, range }: { phone: boolean; range: HomeRan
     </Sheet>
   ) : (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent aria-describedby={undefined} className="gap-3 sm:max-w-3xl" {...focus}>
+      <DialogContent size="xl" aria-describedby={undefined} className="gap-3" {...focus}>
         <DialogTitle className="sr-only">{t("physical.panel.title")}</DialogTitle>
         {panel}
       </DialogContent>

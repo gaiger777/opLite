@@ -142,7 +142,7 @@ export function TaskDetail({ task }: { task: Task }) {
     <>
       <pre
         className={
-          "max-h-80 overflow-y-auto rounded-md border bg-muted p-2 font-mono text-xs break-words whitespace-pre-wrap " +
+          "max-h-[max(12rem,50svh)] overflow-y-auto rounded-md border bg-muted p-2 font-mono text-xs break-words whitespace-pre-wrap " +
           (state === "succeeded" ? "text-warning-fg" : "text-danger-fg")
         }
       >
@@ -345,7 +345,8 @@ function OpenTaskDrawer({
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
       <SheetContent
-        className="w-full overflow-y-auto sm:max-w-xl"
+        size="lg"
+        className="overflow-y-auto"
         onCloseAutoFocus={(e) => {
           // 연 곳(링크)이 남아 있으면 그리로, 센터 안의 링크·알림처럼 사라졌으면 알림 종으로
           e.preventDefault();

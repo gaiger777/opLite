@@ -393,6 +393,7 @@ function JobDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={job ? t("backupJobs.editTitle", { name: job.name }) : t("backupJobs.createTitle")}
       description={t(job ? "backupJobs.editDescription" : "backupJobs.createDescription")}
       submitLabel={job ? t("common.save") : t("common.create")}

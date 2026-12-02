@@ -323,12 +323,13 @@ export function BmcDialog({
 
   return (
     <FormDialog
+      size="lg"
       title={t("hardwareUi.bmc.title", { name: node.name })}
       description={t("hardwareUi.bmc.description")}
       submitLabel={t("common.save")}
       submitDisabled={edited === null || busy}
       returnFocus={returnFocus}
-      className="sm:max-w-2xl"
+
       onClose={onClose}
       onSubmit={submit}
     >

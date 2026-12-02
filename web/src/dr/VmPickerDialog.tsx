@@ -73,7 +73,10 @@ export function VmPickerDialog({
           {remoteVms.isLoading ? t("common.loading") : t("dr.pick.none")}
         </p>
       ) : (
-        <ul aria-label={t("dr.pick.list")} className="flex max-h-72 flex-col gap-1 overflow-y-auto">
+        <ul
+          aria-label={t("dr.pick.list")}
+          className="flex max-h-[max(12rem,50svh)] flex-col gap-1 overflow-y-auto"
+        >
           {list.map((c) => (
             <li key={c.vm} className="flex items-center gap-2">
               <Checkbox

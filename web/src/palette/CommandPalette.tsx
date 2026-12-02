@@ -130,10 +130,11 @@ export function CommandPalette({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        size="lg"
         data-palette=""
         showCloseButton={false}
         aria-describedby={undefined}
-        className="top-[12vh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl"
+        className="top-[12vh] translate-y-0 gap-0 overflow-hidden p-0"
         onOpenAutoFocus={() => {
           restore.current = true;
         }}

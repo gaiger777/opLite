@@ -73,7 +73,7 @@ export function NodeInterfacesDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-4xl" onCloseAutoFocus={(e) => focusBack(e, returnFocus)}>
+      <DialogContent size="xl" onCloseAutoFocus={(e) => focusBack(e, returnFocus)}>
         <DialogHeader>
           <DialogTitle>{t("nodes.interfaces.title", { name: node.name })}</DialogTitle>
           <DialogDescription>{t("nodes.interfaces.description")}</DialogDescription>

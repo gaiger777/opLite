@@ -398,7 +398,8 @@ export function ResourcesWidget({ range }: { range: Range }) {
       )}
       <Dialog open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
         <DialogContent
-          className="sm:max-w-2xl"
+          size="xl"
+
           onCloseAutoFocus={(e) => focusBack(e, { current: opener })}
         >
           <DialogHeader>
@@ -416,7 +417,8 @@ export function ResourcesWidget({ range }: { range: Range }) {
               series={data}
               range={range}
               query={history}
-              height={220}
+              // 큰 차트는 창 높이를 따라 커진다(계획 85 — 큰 화면에서 작은 팝업이던 것)
+              height={Math.round(Math.min(640, Math.max(220, window.innerHeight * 0.5)))}
             />
           )}
         </DialogContent>

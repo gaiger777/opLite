@@ -414,7 +414,7 @@ export function InventoryPage() {
       </div>
       {drawer && (
         <Sheet open onOpenChange={setDrawer}>
-          <SheetContent side="left" className="w-full max-w-sm p-3" aria-describedby={undefined}>
+          <SheetContent side="left" size="sm" className="p-3" aria-describedby={undefined}>
             <SheetTitle className="px-1 pt-1 text-base">{t("inventory.chooseFolder")}</SheetTitle>
             {tree("h-full min-h-0")}
           </SheetContent>

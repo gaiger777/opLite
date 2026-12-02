@@ -220,10 +220,11 @@ function NodeSdnDialog({ node, onClose }: { node: Node; onClose(): void }) {
 
   return (
     <FormDialog
+      size="lg"
       title={t("sdn.physnet.editTitle", { name: opened.name })}
       description={t("sdn.physnet.editDescription")}
       submitLabel={t("common.save")}
-      className="sm:max-w-2xl"
+
       onClose={onClose}
       onSubmit={submit}
     >

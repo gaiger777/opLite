@@ -311,7 +311,7 @@ function LbSheet({
   const { t } = useTranslation();
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-3xl" aria-describedby={undefined}>
+      <SheetContent size="xl" className="overflow-y-auto" aria-describedby={undefined}>
         <SheetTitle className="px-4 pt-4 text-lg">
           {t("lb.sheetTitle", { name: lb.name })}
         </SheetTitle>
@@ -599,10 +599,11 @@ function LbDialog({ lb, onClose }: { lb: LoadBalancer | null; onClose(): void })
 
   return (
     <FormDialog
+      size="lg"
       title={lb ? t("lb.editTitle", { name: lb.name }) : t("lb.createTitle")}
       description={t("lb.createDescription")}
       submitLabel={lb ? t("common.save") : t("common.create")}
-      className="sm:max-w-2xl"
+
       onClose={onClose}
       onSubmit={submit}
     >

@@ -319,7 +319,7 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
 
   return (
     <Sheet open onOpenChange={(open) => !open && close()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+      <SheetContent size="lg" className="overflow-y-auto">
         <SheetTitle className="px-4 pt-4 text-lg">{t("backupStores.createTitle")}</SheetTitle>
         <SheetDescription className="px-4 text-sm text-muted-foreground">
           {t("backupStores.createDescription")}

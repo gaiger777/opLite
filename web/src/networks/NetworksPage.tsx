@@ -671,6 +671,7 @@ function CreateNetworkDialog({ bridges, onClose }: { bridges: boolean; onClose()
 
   return (
     <FormDialog
+      size="lg"
       title={t("networks.createTitle")}
       description={t("networks.createDescription")}
       submitLabel={t("common.create")}
