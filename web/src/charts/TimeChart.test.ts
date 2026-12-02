@@ -3,8 +3,16 @@ import type uPlot from "uplot";
 import { formatValue } from "@/charts/format";
 
 // 설정(`test/setup.ts`)은 차트를 가짜로 바꾸므로 진짜 모듈에서 풍선 플러그인만 꺼낸다.
-const { tooltipPlugin, timeAxisValues, yRange, yAxisSize, ySplits, Y_AXIS_PAD } =
-  await vi.importActual<typeof import("@/charts/TimeChart")>("@/charts/TimeChart");
+const {
+  tooltipPlugin,
+  timeAxisValues,
+  yRange,
+  yAxisSize,
+  ySplits,
+  growOnly,
+  Y_AXIS_PAD,
+  Y_AXIS_MIN,
+} = await vi.importActual<typeof import("@/charts/TimeChart")>("@/charts/TimeChart");
 
 /** 플러그인이 쓰는 만큼만 갖춘 uPlot */
 function fakePlot(cursor: { idx?: number | null; left?: number }) {
@@ -102,7 +110,9 @@ it("keeps percent charts at 0-100% and fits other units to the data", () => {
   expect(yRange("percent", 0)).toEqual([0, 100]);
   expect(yRange("percent", 200)[1]).toBeCloseTo(220);
   expect(yRange("mib", 1000)[1]).toBeCloseTo(1100);
-  expect(yRange("bytesRate", 0)).toEqual([0, 1]);
+  // 값이 없어도 눈금 셋이 서로 다른 글로 들어갈 만큼 연다
+  expect(yRange("bytesRate", 0)).toEqual([0, 4]);
+  expect(yRange("opsRate", 0.05)).toEqual([0, 0.4]);
 });
 
 describe("y axis (plan 85 — labels were clipped at a fixed 72px)", () => {
@@ -118,41 +128,78 @@ describe("y axis (plan 85 — labels were clipped at a fixed 72px)", () => {
     }
     // 옛 고정 폭(72px)에는 "976.6 KiB/s"가 들어가지 않았다
     expect(size).toBeGreaterThan(72);
-    // 짧은 글이면 좁다(차트 자리를 더 준다)
-    expect(yAxisSize(["0 %", "50 %", "100 %"], measure)).toBeLessThan(size);
-    expect(yAxisSize([], measure)).toBeGreaterThan(0);
   });
 
-  it.each([
-    ["percent", 100],
-    ["percent", 220],
-    ["mib", 8336], // 7.4 GiB + 10 % — "4.9 GiB" 하나만 보이던 메모리 차트
-    ["mib", 563],
-    ["bytesRate", 1_074_000],
-    ["bytesRate", 1],
-    ["opsRate", 0.4],
-    ["opsRate", 1730],
-    ["vcpu", 17.6],
-  ] as const)("draws at least three ticks for %s up to %d", (unit, top) => {
-    const ticks = ySplits(unit, top);
-    expect(ticks.length).toBeGreaterThanOrEqual(3);
-    expect(ticks.length).toBeLessThanOrEqual(8);
-    expect(ticks[0]).toBe(0);
-    expect(ticks.at(-1)!).toBeLessThanOrEqual(top);
-    // 눈금 글이 서로 다르다(같은 글이 두 번 나오면 축을 읽을 수 없다)
-    const labels = ticks.map((v) => formatValue(v, unit));
-    expect(new Set(labels).size).toBe(labels.length);
+  it("shares a minimum width so stacked charts line up, and never shrinks", () => {
+    // 흔한 눈금 글은 모두 최소 폭 안 — 쌓인 차트의 그림 왼쪽 끝이 같다
+    for (const labels of [["0 %", "100 %"], ["0 B", "8 GiB"], ["0 B/s", "64 MiB/s"], []]) {
+      expect(yAxisSize(labels, measure)).toBe(Y_AXIS_MIN);
+    }
+    expect(yAxisSize(["976.6 KiB/s"], measure)).toBeGreaterThan(Y_AXIS_MIN);
+    // 값이 내려가 눈금 글이 짧아져도 축은 그대로다
+    expect(growOnly(97, 76)).toBe(97);
+    expect(growOnly(76, 97)).toBe(97);
   });
 
-  it("uses round steps: quarters for percent, powers of two for bytes", () => {
+  // [단위, 값의 최대] — `yRange`가 연 범위의 눈금을 본다(차트가 실제로 그리는 것)
+  const CASES = [
+    ["percent", 12],
+    ["percent", 200],
+    ["mib", 7578], // 7.4 GiB — "4.9 GiB" 하나만 보이던 메모리 차트
+    ["mib", 512],
+    ["mib", 0],
+    ["bytesRate", 976_600], // 한 단위를 막 넘는 범위(1.05 MiB/s)
+    ["bytesRate", 1_300_000],
+    ["bytesRate", 5_000_000_000],
+    ["bytesRate", 0], // 쉬는 VM: 모두 0
+    ["bytesRate", 0.4],
+    ["bytesRate", 3],
+    ["opsRate", 0],
+    ["opsRate", 0.1], // "0/s, 0/s, 0.1/s, 0.1/s"가 나오던 범위
+    ["opsRate", 0.37],
+    ["opsRate", 1573],
+    ["vcpu", 0],
+    ["vcpu", 16],
+  ] as const;
+
+  it.each(CASES)(
+    "draws 3–8 distinct ticks whose labels equal their values for %s up to %d",
+    (unit, max) => {
+      const [, top] = yRange(unit, max);
+      const ticks = ySplits(unit, top);
+      expect(ticks.length).toBeGreaterThanOrEqual(3);
+      expect(ticks.length).toBeLessThanOrEqual(8);
+      expect(ticks[0]).toBe(0);
+      expect(ticks.at(-1)!).toBeLessThanOrEqual(top);
+      const labels = ticks.map((v) => formatValue(v, unit));
+      // 같은 글이 두 번 나오지 않는다
+      expect(new Set(labels).size).toBe(labels.length);
+      // 글이 값을 반올림하지 않는다: 글을 다시 읽으면 눈금 값이다
+      expect(labels.map((label) => parse(label, unit))).toEqual(ticks);
+    },
+  );
+
+  it("uses round steps: quarters for percent, the top's unit for bytes, tenths at the least", () => {
     expect(ySplits("percent", 100)).toEqual([0, 25, 50, 75, 100]);
-    expect(ySplits("mib", 8336).map((v) => formatValue(v, "mib"))).toEqual([
-      "0 B",
-      "2 GiB",
-      "4 GiB",
-      "6 GiB",
-      "8 GiB",
-    ]);
+    const labels = (unit: "mib" | "bytesRate" | "opsRate", max: number) =>
+      ySplits(unit, yRange(unit, max)[1]).map((v) => formatValue(v, unit));
+    expect(labels("mib", 7578)).toEqual(["0 B", "2 GiB", "4 GiB", "6 GiB", "8 GiB"]);
+    expect(labels("bytesRate", 976_600)).toEqual(["0 B/s", "512 KiB/s", "1 MiB/s"]);
+    expect(labels("bytesRate", 0)).toEqual(["0 B/s", "1 B/s", "2 B/s", "3 B/s", "4 B/s"]);
+    expect(labels("opsRate", 0.1)).toEqual(["0/s", "0.1/s", "0.2/s", "0.3/s", "0.4/s"]);
     expect(ySplits("bytesRate", 0)).toEqual([0]);
   });
 });
+
+/** 눈금 글을 그 단위의 값으로 되읽는다("1.5 MiB/s" → 1572864, "2 GiB"(MiB 단위) → 2048) */
+function parse(label: string, unit: "percent" | "mib" | "bytesRate" | "opsRate" | "vcpu"): number {
+  const n = parseFloat(label);
+  if (unit !== "mib" && unit !== "bytesRate") {
+    return n;
+  }
+  const power = ["B", "KiB", "MiB", "GiB", "TiB"].findIndex((u) =>
+    new RegExp(` ${u}(/s)?$`).test(label),
+  );
+  const bytes = n * 1024 ** power;
+  return unit === "mib" ? bytes / 1024 ** 2 : bytes;
+}

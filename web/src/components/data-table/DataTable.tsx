@@ -96,25 +96,43 @@ export const SEARCH_MIN_ROWS = 8;
 /** 표 위(화면 머리·탭·도구 줄·표 머리)와 아래(쪽 넘기기·여백)가 쓰는 높이의 어림 */
 const FIT_CHROME_PX = 330;
 const FIT_ROW_PX = { comfortable: 40, compact: 32 } as const;
-const FIT_MIN_ROWS = 10;
+const FIT_MIN_ROWS = 5;
 
-/** 창 높이에 맞는 한 쪽 줄 수(`pageSize="fit"`): 스크롤 없이 한 화면에 드는 만큼, 적어도 10줄 */
-export function fitRows(viewportHeight: number, density: Density): number {
-  return Math.max(FIT_MIN_ROWS, Math.floor((viewportHeight - FIT_CHROME_PX) / FIT_ROW_PX[density]));
+/** `pageSize="fit"`의 어림값: 줄 높이(여러 줄 칸이 있는 표)와 표 밖이 쓰는 높이(탭·동작 줄이 더 있는 화면) */
+export interface FitHint {
+  /** 한 줄의 어림 높이(px). 기본은 밀도의 줄 높이(40·32) */
+  rowHeight?: number;
+  /** 표 위아래가 쓰는 높이(px). 기본 330 */
+  chrome?: number;
 }
 
-function useFitRows(enabled: boolean): number {
+/** 창 높이에 맞는 한 쪽 줄 수(`pageSize="fit"`): 스크롤 없이 한 화면에 드는 만큼, 적어도 5줄 */
+export function fitRows(viewportHeight: number, density: Density, hint: FitHint = {}): number {
+  const row = hint.rowHeight ?? FIT_ROW_PX[density];
+  return Math.max(
+    FIT_MIN_ROWS,
+    Math.floor((viewportHeight - (hint.chrome ?? FIT_CHROME_PX)) / row),
+  );
+}
+
+function useFitRows(enabled: boolean, hint: FitHint | undefined): number {
   const { density } = useDensity();
-  const [height, setHeight] = useState(() => window.innerHeight);
+  const rowHeight = hint?.rowHeight;
+  const chrome = hint?.chrome;
+  // 줄 수를 둔다(창 높이가 아니라) — 창을 끄는 동안 줄 수가 바뀔 때만 다시 그린다
+  const count = () => fitRows(window.innerHeight, density, { rowHeight, chrome });
+  const [rows, setRows] = useState(count);
   useEffect(() => {
     if (!enabled) {
       return;
     }
-    const resize = () => setHeight(window.innerHeight);
+    const resize = () => setRows(count());
+    resize();
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
-  }, [enabled]);
-  return fitRows(height, density);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, density, rowHeight, chrome]);
+  return rows;
 }
 /** 목록 쿼리를 주지 않은 표 */
 const NO_QUERY = { isPending: false, isError: false, error: null };
@@ -174,6 +192,13 @@ interface Props<T> {
    * `"fit"`은 창 높이에 맞는 줄 수다(계획 85 — 스크롤 최소). 쪽이 둘 이상이면 넘기기가 표 위(작게)와 아래에 보인다.
    */
   pageSize?: number | "fit";
+  /** `pageSize="fit"`의 어림값(여러 줄 칸이 있는 표의 줄 높이 …) */
+  fit?: FitHint;
+  /**
+   * 늘 맨 위에 있는 줄(네트워크 목록의 내장 NAT `user`처럼 리소스가 아닌 고정 줄). 찾기·거름·정렬·쪽 나누기·고르기·단축키·
+   * `onPageRows`·찾기 칸 기준 줄 수에 들지 않는다 — 어느 쪽에서나, 무엇을 찾든 그 자리에 있다.
+   */
+  pinned?: readonly T[];
   /** 거짓이면 "열" 메뉴를 두지 않는다(행 몇 개의 작은 표). */
   columnMenu?: boolean;
   /** 열 머리 위 묶음 띠(열의 `group`) */
@@ -282,7 +307,7 @@ export function DataTable<T>(props: Props<T>) {
     autoResetAll: false,
   });
   const sortedRows = table.getRowModel().rows.map((r) => r.original);
-  const fit = useFitRows(props.pageSize === "fit");
+  const fit = useFitRows(props.pageSize === "fit", props.fit);
   const pageSize = props.pageSize === "fit" ? fit : props.pageSize;
   const paged = usePage(
     sortedRows,
@@ -474,6 +499,11 @@ export function DataTable<T>(props: Props<T>) {
       ))}
     </dl>
   );
+  // 그릴 줄: 고정 줄 먼저, 그 아래 지금 쪽의 줄
+  const shown = [
+    ...(props.pinned ?? []).map((row, index) => ({ row, index, pinned: true })),
+    ...rows.map((row, index) => ({ row, index, pinned: false })),
+  ];
   const colSpan = visible.length + (selectable ? 1 : 0) + (expandable ? 1 : 0);
   const loading = props.query?.isPending === true && props.rows.length === 0;
   const hideable =
@@ -595,6 +625,110 @@ export function DataTable<T>(props: Props<T>) {
   // 행은 있는데 검색·거름으로 모두 빠졌을 때의 문장(빈 목록 문장과 구분 — Cloudscape 빈 상태)
   const empty = props.rows.length > 0 ? t("table.noMatch") : props.empty;
 
+  const tableRow = ({ row, index, pinned }: (typeof shown)[number]) => {
+    const extra = pinned ? undefined : props.rowProps?.(row, chosen);
+    const open = expandable && expanded.has(rowId(row));
+    const controls = `${detailId}-${pinned ? "p" : ""}${index}`;
+    return (
+      <Fragment key={rowId(row)}>
+        <TableRow
+          {...extra}
+          {...(pinned ? { "data-pinned": "" } : rowState(row, index))}
+          className={cn(
+            "outline-none focus-visible:bg-muted/50 data-active:bg-muted/50",
+            extra?.className,
+          )}
+        >
+          {/* 고정 줄은 고르지 않는다(빈 칸으로 열만 맞춘다) */}
+          {selectable && <TableCell>{!pinned && selectBox(row, index)}</TableCell>}
+          {visible.map((c) => (
+            <TableCell
+              key={c.id}
+              className={cn(
+                PRIORITY_CLASS[c.priority ?? 1],
+                c.actions && "text-right whitespace-nowrap",
+                c.numeric && "text-right tabular-nums",
+                typeof c.className === "function" ? c.className(row) : c.className,
+              )}
+            >
+              {c.cell(row)}
+            </TableCell>
+          ))}
+          {expandable && (
+            <TableCell className={expandClass}>{expandButton(row, open, controls)}</TableCell>
+          )}
+        </TableRow>
+        {open && (
+          <TableRow
+            id={controls}
+            className={cn("h-auto bg-surface-1 hover:bg-surface-1", expandClass)}
+          >
+            <TableCell colSpan={colSpan} className="px-4 py-3 whitespace-normal">
+              {detailList(row, false)}
+            </TableCell>
+          </TableRow>
+        )}
+      </Fragment>
+    );
+  };
+
+  const phoneCard = ({ row, index, pinned }: (typeof shown)[number]) => {
+    const [first, ...rest] = visible.filter((c) => !c.actions);
+    const open = expanded.has(rowId(row));
+    const controls = `${detailId}-${pinned ? "p" : ""}${index}`;
+    return (
+      <li
+        key={rowId(row)}
+        {...(pinned ? { "data-pinned": "" } : rowState(row, index))}
+        className="flex flex-col gap-2 rounded-lg border p-3 data-[state=selected]:bg-muted"
+      >
+        <div className="flex min-h-10 items-center gap-2">
+          {selectable && !pinned && selectBox(row, index)}
+          <div className="min-w-0 flex-1 font-medium">{first?.cell(row)}</div>
+          {visible
+            .filter((c) => c.actions)
+            .map((c) => (
+              <div key={c.id}>{c.cell(row)}</div>
+            ))}
+        </div>
+        {props.phoneCard ? (
+          props.phoneCard(row)
+        ) : (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+            {rest
+              .filter((c) => (c.priority ?? 1) === 1)
+              .map((c) => (
+                <div key={c.id} className="contents">
+                  <dt className="text-muted-foreground">{c.header}</dt>
+                  <dd className="min-w-0">{c.cell(row)}</dd>
+                </div>
+              ))}
+          </dl>
+        )}
+        {!props.phoneCard && expandable && (
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="self-start"
+              aria-expanded={open}
+              aria-controls={controls}
+              aria-label={t("table.details", { name: rowName(row) })}
+              onClick={() => toggleExpanded(row)}
+            >
+              <ChevronDown
+                aria-hidden
+                className={cn("transition-transform", open && "rotate-180")}
+              />
+              {t("table.more")}
+            </Button>
+            {open && <div id={controls}>{detailList(row, true)}</div>}
+          </>
+        )}
+      </li>
+    );
+  };
+
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {tabs}
@@ -622,67 +756,13 @@ export function DataTable<T>(props: Props<T>) {
           aria-label={props.label}
           className="flex flex-col gap-2"
         >
+          {!loading && shown.filter((e) => e.pinned).map(phoneCard)}
           {(loading || rows.length === 0) && (
             <li className="text-center text-sm text-muted-foreground">
               {tableMessage(t, props.query ?? NO_QUERY, empty)}
             </li>
           )}
-          {rows.map((row, index) => {
-            const [first, ...rest] = visible.filter((c) => !c.actions);
-            const open = expanded.has(rowId(row));
-            const controls = `${detailId}-${index}`;
-            return (
-              <li
-                key={rowId(row)}
-                {...rowState(row, index)}
-                className="flex flex-col gap-2 rounded-lg border p-3 data-[state=selected]:bg-muted"
-              >
-                <div className="flex min-h-10 items-center gap-2">
-                  {selectable && selectBox(row, index)}
-                  <div className="min-w-0 flex-1 font-medium">{first?.cell(row)}</div>
-                  {visible
-                    .filter((c) => c.actions)
-                    .map((c) => (
-                      <div key={c.id}>{c.cell(row)}</div>
-                    ))}
-                </div>
-                {props.phoneCard ? (
-                  props.phoneCard(row)
-                ) : (
-                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-                    {rest
-                      .filter((c) => (c.priority ?? 1) === 1)
-                      .map((c) => (
-                        <div key={c.id} className="contents">
-                          <dt className="text-muted-foreground">{c.header}</dt>
-                          <dd className="min-w-0">{c.cell(row)}</dd>
-                        </div>
-                      ))}
-                  </dl>
-                )}
-                {!props.phoneCard && expandable && (
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="self-start"
-                      aria-expanded={open}
-                      aria-controls={controls}
-                      aria-label={t("table.details", { name: rowName(row) })}
-                      onClick={() => toggleExpanded(row)}
-                    >
-                      <ChevronDown
-                        aria-hidden
-                        className={cn("transition-transform", open && "rotate-180")}
-                      />
-                      {t("table.more")}
-                    </Button>
-                    {open && <div id={controls}>{detailList(row, true)}</div>}
-                  </>
-                )}
-              </li>
-            );
-          })}
+          {shown.filter((e) => !e.pinned).map(phoneCard)}
         </ul>
       ) : (
         <Table aria-labelledby={props.labelledBy} aria-label={props.label}>
@@ -767,6 +847,8 @@ export function DataTable<T>(props: Props<T>) {
             </TableRow>
           </TableHeader>
           <TableBody>
+            {/* 고정 줄은 맨 위(맞는 줄이 없다는 문장보다도 위) */}
+            {!loading && shown.filter((e) => e.pinned).map(tableRow)}
             {loading ? (
               <>
                 <TableRow>
@@ -789,53 +871,7 @@ export function DataTable<T>(props: Props<T>) {
                 <TableMessage colSpan={colSpan} query={props.query ?? NO_QUERY} empty={empty} />
               )
             )}
-            {rows.map((row, index) => {
-              const extra = props.rowProps?.(row, chosen);
-              const open = expandable && expanded.has(rowId(row));
-              const controls = `${detailId}-${index}`;
-              return (
-                <Fragment key={rowId(row)}>
-                  <TableRow
-                    {...extra}
-                    {...rowState(row, index)}
-                    className={cn(
-                      "outline-none focus-visible:bg-muted/50 data-active:bg-muted/50",
-                      extra?.className,
-                    )}
-                  >
-                    {selectable && <TableCell>{selectBox(row, index)}</TableCell>}
-                    {visible.map((c) => (
-                      <TableCell
-                        key={c.id}
-                        className={cn(
-                          PRIORITY_CLASS[c.priority ?? 1],
-                          c.actions && "text-right whitespace-nowrap",
-                          c.numeric && "text-right tabular-nums",
-                          typeof c.className === "function" ? c.className(row) : c.className,
-                        )}
-                      >
-                        {c.cell(row)}
-                      </TableCell>
-                    ))}
-                    {expandable && (
-                      <TableCell className={expandClass}>
-                        {expandButton(row, open, controls)}
-                      </TableCell>
-                    )}
-                  </TableRow>
-                  {open && (
-                    <TableRow
-                      id={controls}
-                      className={cn("h-auto bg-surface-1 hover:bg-surface-1", expandClass)}
-                    >
-                      <TableCell colSpan={colSpan} className="px-4 py-3 whitespace-normal">
-                        {detailList(row, false)}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </Fragment>
-              );
-            })}
+            {shown.filter((e) => !e.pinned).map(tableRow)}
           </TableBody>
         </Table>
       )}

@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { ApiError } from "@/api/client";
 import { CreateSheet } from "@/components/CreateSheet";
 import { Field } from "@/components/Field";
+import { FormDialog } from "@/components/FormDialog";
 import { Section } from "@/components/Section";
 import { expectNoAxeViolations } from "@/test/axe";
 
@@ -105,4 +106,101 @@ it("locks the inputs and closing while it sends", async () => {
   expect(within(sheet).getByRole("button", { name: "Cancel" })).toBeDisabled();
   await user.keyboard("{Escape}");
   expect(screen.getByRole("dialog", { name: "Create alert rule" })).toBeInTheDocument();
+});
+
+// 계획 85 리뷰 1
+it("shows the submit error outside the scrolling body, just above the buttons", async () => {
+  const { user, sheet } = await open(async () => {
+    throw new ApiError(409, "name_taken", "exists");
+  });
+  await user.click(within(sheet).getByRole("button", { name: "Create" }));
+  const alert = await within(sheet).findByRole("alert");
+  const body = sheet.querySelector("[data-slot=create-sheet-body]")!;
+  const footer = sheet.querySelector("[data-slot=create-sheet-footer]")!;
+  // 본문을 맨 아래까지 내려 둔 채 저장해도 보인다
+  expect(body.contains(alert)).toBe(false);
+  expect(alert).toHaveClass("shrink-0");
+  expect(alert.nextElementSibling).toBe(footer);
+  expect(body.nextElementSibling).toBe(alert);
+});
+
+function Validating({ container }: { container: "sheet" | "dialog" }) {
+  const [name, setName] = useState("");
+  const [zone, setZone] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [open, setOpen] = useState(true);
+  const Box = container === "sheet" ? CreateSheet : FormDialog;
+  if (!open) {
+    return <p>closed</p>;
+  }
+  return (
+    <Box
+      title="Create pool"
+      submitLabel="Create"
+      onClose={() => setOpen(false)}
+      onSubmit={async () => {
+        const found: Record<string, string> = zone ? {} : { zone: "forms.name" };
+        setErrors(found);
+        return Object.keys(found).length === 0;
+      }}
+    >
+      <Field id="pool-name" label="Name">
+        <input id="pool-name" value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <Field id="pool-zone" label="Zone" error={errors.zone}>
+        {(a11y) => (
+          <input id="pool-zone" value={zone} onChange={(e) => setZone(e.target.value)} {...a11y} />
+        )}
+      </Field>
+    </Box>
+  );
+}
+
+describe.each(["sheet", "dialog"] as const)("in a %s", (container) => {
+  it("moves to the first invalid field when the form is not sent", async () => {
+    const user = userEvent.setup();
+    render(<Validating container={container} />);
+    const box = await screen.findByRole("dialog", { name: "Create pool" });
+    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
+    await user.click(within(box).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(screen.getByLabelText("Zone")).toHaveFocus());
+    expect(screen.getByLabelText("Zone")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("asks before Escape discards a changed form, but not an untouched one or Cancel", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Validating container={container} />);
+    await screen.findByRole("dialog", { name: "Create pool" });
+    // 바꾸지 않았으면 그냥 닫힌다
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("closed")).toBeInTheDocument();
+    unmount();
+
+    render(<Validating container={container} />);
+    await screen.findByRole("dialog", { name: "Create pool" });
+    await user.type(screen.getByLabelText("Name"), "fast");
+    await user.keyboard("{Escape}");
+    const ask = await screen.findByRole("alertdialog", { name: "Discard what you entered?" });
+    expect(screen.getByLabelText("Name")).toHaveValue("fast");
+    // 계속 쓴다
+    await user.click(within(ask).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Name")).toHaveValue("fast");
+    // 버린다
+    await user.keyboard("{Escape}");
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard" }),
+    );
+    expect(await screen.findByText("closed")).toBeInTheDocument();
+  });
+
+  it("closes a changed form from Cancel without asking", async () => {
+    const user = userEvent.setup();
+    render(<Validating container={container} />);
+    const box = await screen.findByRole("dialog", { name: "Create pool" });
+    await user.type(screen.getByLabelText("Name"), "fast");
+    await user.click(within(box).getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("closed")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
 });

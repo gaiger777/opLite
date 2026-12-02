@@ -36,12 +36,17 @@ export function yRange(unit: Unit, max: number): [number, number] {
   if (unit === "percent") {
     return [0, max > 100 ? max * 1.1 : 100];
   }
-  return [0, max > 0 ? max * 1.1 : 1];
+  // 값이 없거나 아주 작아도 눈금 셋이 서로 다른 글로 들어갈 만큼은 연다(`Y_STEP_FLOOR` × 4)
+  return [0, Math.max(max * 1.1, Y_STEP_FLOOR[unit] * 4)];
 }
 
 /** 세로축 눈금 선(10px)·글과의 틈(5px)·왼쪽 여유 */
 export const Y_AXIS_PAD = 20;
-const Y_AXIS_MIN = 44;
+/**
+ * 축의 최소 폭. 위아래로 쌓인 차트(CPU "100 %", 디스크 "64 MiB/s")의 그림 왼쪽 끝이 나란하도록 흔한 눈금 글이 다 드는
+ * 폭을 함께 쓴다 — 이보다 긴 글("976.6 KiB/s")이 있는 차트만 더 넓다.
+ */
+export const Y_AXIS_MIN = 76;
 
 /**
  * 세로축 폭: 가장 긴 눈금 글이 축 안에 다 들어가게(`measure`는 그 글의 px 폭). 글이 없으면 최소 폭이다.
@@ -51,30 +56,56 @@ export function yAxisSize(labels: readonly string[], measure: (text: string) => 
   return Math.max(Y_AXIS_MIN, Math.ceil(widest) + Y_AXIS_PAD);
 }
 
+/** 축 폭은 줄지 않는다: 지금까지의 폭과 새로 잰 폭 가운데 큰 것 */
+export function growOnly(before: number, measured: number): number {
+  return Math.max(before, measured);
+}
+
 const BINARY_UNITS: readonly Unit[] = ["mib", "bytesRate"];
-const DECIMAL_STEPS = [1, 2, 2.5, 5];
+
+/**
+ * 눈금 간격의 바닥: 눈금 글(`formatValue`)이 값을 그대로 쓸 수 있는 가장 작은 간격. 소수 한 자리로 쓰는 단위는 0.1,
+ * 바이트·MiB는 1(그 아래 간격은 "0.3 B/s"·"0.8 B/s"처럼 반올림된 글이 된다).
+ */
+export const Y_STEP_FLOOR: Record<Unit, number> = {
+  percent: 0.1,
+  opsRate: 0.1,
+  vcpu: 0.1,
+  mib: 1,
+  bytesRate: 1,
+};
 
 /**
  * 세로축 눈금 값(0부터 `top`까지): **적어도 셋**(메모리 차트에 "4.9 GiB" 하나만 있던 것 — 계획 85 진단 C10), 많아야 여덟.
- * 바이트 단위는 2의 거듭제곱 간격("2 GiB · 4 GiB · 6 GiB", "256 KiB/s · 512 KiB/s"), 그 밖은 1·2·2.5·5 × 10ⁿ 간격이다.
- * 0~100 % 차트는 25 % 간격.
+ * 눈금 글이 눈금 값과 같고 서로 다르게 간격을 고른다:
+ * - 바이트 단위는 `top`의 단위(KiB·MiB·…)로 0.5·1·2·4·…·512 — "512 KiB · 1 MiB · 1.5 MiB", "2 GiB · 4 GiB · 6 GiB"
+ * - 그 밖은 1·2·2.5·5 × 10ⁿ(0.1 단위에서는 1·2·5 — 0.25는 소수 한 자리로 못 쓴다)
+ * - 0~100 % 차트는 25 % 간격
+ * 간격은 단위의 바닥(`Y_STEP_FLOOR`) 아래로 내려가지 않는다.
  */
 export function ySplits(unit: Unit, top: number): number[] {
   if (!(top > 0) || !Number.isFinite(top)) {
     return [0];
   }
+  const floor = Y_STEP_FLOOR[unit];
   let step: number;
   if (unit === "percent" && top === 100) {
     step = 25;
   } else if (BINARY_UNITS.includes(unit)) {
-    // top ÷ 간격이 3 이상인 가장 큰 2ⁿ → 눈금 4~6개
-    step = 2 ** Math.floor(Math.log2(top / 3));
+    // top의 단위(1024ⁿ)로 본 값 t(1 ≤ t < 1024): t ÷ 간격이 3 이상인 가장 큰 2ᵏ, 다만 0.5 단위 아래로는 가지 않는다
+    const scale = 1024 ** Math.max(0, Math.floor(Math.log(top) / Math.log(1024)));
+    const t = top / scale;
+    step = Math.max(0.5, 2 ** Math.floor(Math.log2(t / 3))) * scale;
   } else {
-    const base = 10 ** Math.floor(Math.log10(top / 3));
-    step = base * Math.max(...DECIMAL_STEPS.filter((m) => top / (base * m) >= 3), 1);
+    const base = Math.max(floor, 10 ** Math.floor(Math.log10(top / 3)));
+    // 0.1 단위에서 2.5배(0.25)는 글로 쓸 수 없다
+    const steps = base < 1 ? [1, 2, 5] : [1, 2, 2.5, 5];
+    step = base * Math.max(...steps.filter((m) => top / (base * m) >= 3), 1);
   }
+  step = Math.max(step, floor);
   const count = Math.floor(top / step + 1e-9);
-  return Array.from({ length: count + 1 }, (_, i) => i * step);
+  // 0.1 × 3 = 0.30000000000000004 같은 꼬리를 뗀다
+  return Array.from({ length: count + 1 }, (_, i) => +(i * step).toPrecision(12));
 }
 
 function options(
@@ -84,6 +115,7 @@ function options(
   height: number,
   colors: ChartColors,
 ): uPlot.Options {
+  let widest = 0;
   const series: uPlot.Series[] = [{}];
   const bands: uPlot.Band[] = [];
   const mains: number[] = [];
@@ -132,7 +164,12 @@ function options(
           if (font) {
             u.ctx.font = font;
           }
-          return yAxisSize(values ?? [], (text) => u.ctx.measureText(text).width / uPlot.pxRatio);
+          // 이 차트가 사는 동안 축은 넓어지기만 한다(값이 오르내릴 때 그림이 좌우로 떨리지 않게)
+          widest = growOnly(
+            widest,
+            yAxisSize(values ?? [], (text) => u.ctx.measureText(text).width / uPlot.pxRatio),
+          );
+          return widest;
         },
         splits: (_u, _axisIdx, _min, max) => ySplits(unit, max),
         values: (_u, splits) => splits.map((v) => formatValue(v, unit)),

@@ -200,9 +200,7 @@ export function UploadDialog({
                 sent: formatBytes(resumable.sent),
                 total: formatBytes(resumable.size),
               })
-            : file
-              ? formatBytes(file.size)
-              : t("help.uploads.file")
+            : t("help.uploads.file")
         }
       >
         {(a11y) => (

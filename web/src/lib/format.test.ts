@@ -70,7 +70,22 @@ it("formats list times relative to now, in the screen language", () => {
   expect(formatRelative(ago(3 * 60 + 5), now, "en")).toBe("3 min. ago");
   expect(formatRelative(ago(2 * 3600), now, "en")).toBe("2 hr. ago");
   expect(formatRelative(ago(3 * 86400), now, "en")).toBe("3 days ago");
+  expect(formatRelative(ago(29 * 86400), now, "en")).toBe("29 days ago");
+  // 한 달·한 해를 넘으면 달·해로("400일 전"이 아니다)
+  expect(formatRelative(ago(45 * 86400), now, "en")).toBe("1 mo. ago");
+  expect(formatRelative(ago(200 * 86400), now, "ko")).toBe("6개월 전");
+  expect(formatRelative(ago(800 * 86400), now, "en")).toBe("2 yr. ago");
   expect(formatRelative(ago(3 * 60), now, "ko")).toBe("3분 전");
   // 시계가 어긋나 앞날로 보여도 "0초 전"
   expect(formatRelative(ago(-30), now, "en")).toBe("0 sec. ago");
+});
+
+it("builds the relative-time formatter once per language", () => {
+  const spy = vi.spyOn(Intl, "RelativeTimeFormat");
+  const now = Date.now();
+  for (let i = 0; i < 50; i += 1) {
+    formatRelative(new Date(now - i * 1000), now, "fr");
+  }
+  expect(spy).toHaveBeenCalledTimes(1);
+  spy.mockRestore();
 });

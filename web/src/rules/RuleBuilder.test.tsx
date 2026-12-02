@@ -6,7 +6,7 @@ import type { AlertRule } from "@/alerts/alerts";
 import { AlertsPage } from "@/alerts/AlertsPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE } from "@/test/fixtures";
-import { mockLists, renderPage } from "@/test/render";
+import { mockLists, findEnabledButton, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 // 계획 82-3: 경보 규칙 대화상자의 조건 빌더(그리고·또는·아님 묶음, 끌어 옮기기·위아래, 식 보기, 지금 평가).
@@ -65,7 +65,7 @@ function setup(items: AlertRule[] = [], nodes = [READY]) {
 
 async function openCreate(user: ReturnType<typeof userEvent.setup>) {
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
-  await user.click(await screen.findByRole("button", { name: "Create rule" }));
+  await user.click(await findEnabledButton("Create rule"));
   const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
   await user.type(within(dialog).getByLabelText("Name"), "busy-node");
   return dialog;

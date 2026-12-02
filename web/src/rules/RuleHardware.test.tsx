@@ -6,7 +6,7 @@ import { subjectText, type AlertRule, type AlertSubject } from "@/alerts/alerts"
 import { AlertsPage } from "@/alerts/AlertsPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE } from "@/test/fixtures";
-import { mockLists, renderPage } from "@/test/render";
+import { mockLists, findEnabledButton, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 // 계획 82-6: 규칙 편집기의 하드웨어 묶음(카드 칸, 기능 없음 흐림, 평가 자리), 템플릿, 미리 채우기, 부품 경보 대상.
@@ -33,7 +33,7 @@ function setup(nodes = [HW], items: AlertRule[] = []) {
 
 async function openCreate(user: ReturnType<typeof userEvent.setup>) {
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
-  await user.click(await screen.findByRole("button", { name: "Create rule" }));
+  await user.click(await findEnabledButton("Create rule"));
   const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
   await user.type(within(dialog).getByLabelText("Name"), "hw-rule");
   return dialog;

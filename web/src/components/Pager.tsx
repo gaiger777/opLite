@@ -8,17 +8,23 @@ import { Button } from "@/components/ui/button";
 /**
  * `items`를 `pageSize`개씩 나눈다. `page`는 0부터 센다. 항목이 줄어 지금 페이지가 없어지면 마지막
  * 페이지로 옮긴다. `view`(검색·거름·정렬)가 바뀌면 첫 페이지로 돌아간다 — 3쪽에서 검색해 맞는 행이 1~2쪽에
- * 숨지 않게.
+ * 숨지 않게. `pageSize`가 바뀌면 보던 첫 항목이 든 페이지로 옮긴다.
  */
 export function usePage<T>(items: readonly T[], pageSize: number, view: string = "") {
   const [page, setPage] = useState(0);
   const [seenView, setSeenView] = useState(view);
+  const [seenSize, setSeenSize] = useState(pageSize);
   const pageCount = Math.ceil(items.length / pageSize);
   const last = Math.max(pageCount - 1, 0);
   if (seenView !== view) {
     // 렌더 중에 상태를 맞춘다(React가 바로 다시 그린다).
     setSeenView(view);
+    setSeenSize(pageSize);
     setPage(0);
+  } else if (seenSize !== pageSize) {
+    // 쪽 크기가 바뀌면(창 높이에 맞춘 표) 보던 첫 줄이 든 쪽으로 간다 — 창을 키웠다고 다른 줄로 튀지 않게
+    setSeenSize(pageSize);
+    setPage(Math.floor((page * seenSize) / pageSize));
   } else if (page > last) {
     setPage(last);
   }

@@ -39,9 +39,14 @@ function timeText(ms: number, range: Range, language: string): string {
     : date.toLocaleString(language, { dateStyle: "short", timeStyle: "short" });
 }
 
-/** 마지막으로 아는 값("지금") */
-function lastKnown(values: readonly (number | null)[]): number | null {
-  for (let i = values.length - 1; i >= 0; i -= 1) {
+/** "지금"으로 볼 끝 칸 수: 마지막 칸은 아직 차는 중일 수 있어 그 앞 칸까지 본다 */
+const NOW_BUCKETS = 2;
+
+/**
+ * "지금" 값: 끝 칸(들)에 값이 있을 때만. 그 앞의 값은 지금이 아니다 — 멈춘 VM의 몇 시간 전 값을 "지금"이라 하지 않는다("—").
+ */
+export function nowValue(values: readonly (number | null)[]): number | null {
+  for (let i = values.length - 1; i >= Math.max(0, values.length - NOW_BUCKETS); i -= 1) {
     const v = values[i];
     if (v !== null && v !== undefined) {
       return v;
@@ -140,9 +145,7 @@ export function MetricChart({
             )}
             <span>
               {t("metrics.now")}{" "}
-              <span className="font-medium text-foreground">
-                {fmt(lastKnown(lines[i]!.values))}
-              </span>
+              <span className="font-medium text-foreground">{fmt(nowValue(lines[i]!.values))}</span>
             </span>
             <span>
               · {t("metrics.avgShort")} {fmt(stat.avg)}

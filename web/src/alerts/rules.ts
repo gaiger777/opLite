@@ -292,6 +292,14 @@ export function conditionFields(c: AlertCondition): Partial<RuleForm> {
   };
 }
 
+/** 서버의 `repeat_secs` 기본값(4시간) */
+export const DEFAULT_REPEAT_SECS = 14_400;
+
+/** 다시 알리기(초): 비워 두면 기본값이다 */
+function repeatSecsOf(form: Pick<RuleForm, "repeatSecs">): number | null {
+  return form.repeatSecs.trim() === "" ? DEFAULT_REPEAT_SECS : integer(form.repeatSecs);
+}
+
 export function ruleFormOf(rule: AlertRule): RuleForm {
   const spec = rule.spec;
   return {
@@ -302,7 +310,9 @@ export function ruleFormOf(rule: AlertRule): RuleForm {
     forSecs: String(spec.for_secs),
     severity: spec.severity,
     targets: [...spec.targets],
-    repeatSecs: String(spec.repeat_secs),
+    // 옛 서버·기본 규칙은 이 값을 보내지 않는다 — 비워 두고 칸의 자리 글이 기본값을 보인다("undefined"가 아니라)
+    repeatSecs:
+      (spec.repeat_secs as number | undefined) === undefined ? "" : String(spec.repeat_secs),
     sendResolved: spec.send_resolved,
     nodes: (spec.nodes ?? []).join(", "),
     vms: (spec.vms ?? []).join(", "),
@@ -370,7 +380,7 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
     if (f === null || f > 86_400) {
       errors.forSecs = "alerts.rules.errors.forSecs";
     }
-    const r = integer(form.repeatSecs);
+    const r = repeatSecsOf(form);
     if (r === null || (r !== 0 && (r < 60 || r > 604_800))) {
       errors.repeatSecs = "alerts.rules.errors.repeatSecs";
     }
@@ -479,7 +489,7 @@ export function ruleSpecOf(
     for_secs: event ? 0 : tree ? tree.forSecs : integer(form.forSecs)!,
     severity: form.severity,
     targets: form.targets,
-    repeat_secs: event ? 14_400 : integer(form.repeatSecs)!,
+    repeat_secs: event ? DEFAULT_REPEAT_SECS : repeatSecsOf(form)!,
     send_resolved: form.sendResolved,
     ...(nodes.length > 0 && { nodes }),
     ...(vms.length > 0 && { vms }),

@@ -59,7 +59,8 @@ const TAG: Record<MeterLevel, string> = {
   danger: "text-danger-fg",
 };
 
-function Bar({
+/** 막대 하나(`UsageBar`도 쓴다) */
+export function Bar({
   row,
   level,
   size,
@@ -103,7 +104,7 @@ function overText(t: TFunction, row: MeterRow): string | undefined {
 }
 
 /** 넘침·주의·위험 글(정상이고 넘치지 않으면 없음) */
-function Tag({ row, level, short }: { row: MeterRow; level: MeterLevel; short?: boolean }) {
+export function Tag({ row, level, short }: { row: MeterRow; level: MeterLevel; short?: boolean }) {
   const { t } = useTranslation();
   const ratio = ratioOf(row.value, row.total);
   // 짧은 넘침 글: "×1.5"(뜻은 화면 읽기 `aria-valuetext`의 긴 글)
@@ -126,7 +127,7 @@ function Tag({ row, level, short }: { row: MeterRow; level: MeterLevel; short?: 
   );
 }
 
-function valueText(t: TFunction, row: MeterRow, level: MeterLevel): string {
+export function valueText(t: TFunction, row: MeterRow, level: MeterLevel): string {
   return [
     `${row.name} ${percentText(row.value, row.total)}`,
     row.text,

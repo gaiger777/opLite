@@ -19,6 +19,7 @@ import {
   conditionFields,
   conditionOf,
   CONDITION_KINDS,
+  DEFAULT_REPEAT_SECS,
   emptyRuleForm,
   filtersOf,
   integer,
@@ -50,7 +51,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { InfoButton } from "@/components/InfoButton";
-import { RowActions } from "@/components/RowActions";
+import { RowActions, useOpener } from "@/components/RowActions";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -171,7 +172,9 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
   }
 }
 
-const FILTER_KEYS = ["enabled", "severity"] as const;
+/** 규칙 표가 주소에 두는 거름 키(탭을 바꾸면 `AlertsPage`가 `q`·`sort`와 함께 지운다) */
+export const RULE_FILTER_KEYS = ["enabled", "severity"] as const;
+const FIT = { rowHeight: 58, chrome: 420 };
 
 /** 경보 규칙 표. 누구나 읽고 admin만 바꾼다. 규칙은 watch로 받지 않으므로 바꾼 뒤 다시 읽는다. */
 export function AlertRulesTab({
@@ -205,13 +208,13 @@ export function AlertRulesTab({
   }, [prefill, admin, rules.isSuccess]);
   const [deleting, setDeleting] = useState<AlertRule | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useOpener();
   const changed = () => queryClient.invalidateQueries({ queryKey: ["alert-rules"] });
   const list = rules.data ?? [];
   const defaults = list.filter(isDefaultRule);
   const [attachOpen, setAttachOpen] = useState(false);
   // 탭(`?tab=rules`)은 그대로 두고 찾기·정렬만 주소에 더한다.
-  const state = useTableState("alert-rules", FILTER_KEYS);
+  const state = useTableState("alert-rules", RULE_FILTER_KEYS);
   const conditionOfRule = (rule: AlertRule) =>
     isTree(rule.spec.condition)
       ? (rule.status.expression ?? printRule(rule.spec.condition, rule.spec.for_secs))
@@ -220,8 +223,7 @@ export function AlertRulesTab({
     <Button
       disabled={!rules.isSuccess}
       onClick={(e) => {
-        opener.current = e.currentTarget;
-        setDialog({ rule: null });
+        opener.from(e.currentTarget, () => setDialog({ rule: null }));
       }}
     >
       <Plus />
@@ -313,8 +315,7 @@ export function AlertRulesTab({
                   id: "edit",
                   label: t("alerts.rules.edit"),
                   onSelect: (el) => {
-                    opener.current = el;
-                    setDialog({ rule });
+                    opener.from(el, () => setDialog({ rule }));
                   },
                 }}
                 items={[
@@ -323,9 +324,10 @@ export function AlertRulesTab({
                     label: t("common.delete"),
                     destructive: true,
                     onSelect: (el) => {
-                      opener.current = el;
-                      setDeleting(rule);
-                      setDeleteOpen(true);
+                      opener.from(el, () => {
+                        setDeleting(rule);
+                        setDeleteOpen(true);
+                      });
                     },
                   },
                 ]}
@@ -347,15 +349,15 @@ export function AlertRulesTab({
             <Button
               variant="outline"
               onClick={(e) => {
-                opener.current = e.currentTarget;
-                setAttachOpen(true);
+                opener.from(e.currentTarget, () => setAttachOpen(true));
               }}
             >
               <BellPlus />
               {t("alerts.rules.attach")}
             </Button>
           )}
-          {create}
+          {/* 규칙이 없으면 빈 상태 판의 단추만(파란 단추는 화면에 하나), 읽는 동안은 막아 둔 채 자리를 지킨다 */}
+          {!(rules.isSuccess && list.length === 0) && create}
         </div>
       )}
       <DataTable
@@ -387,6 +389,8 @@ export function AlertRulesTab({
         ]}
         chips
         pageSize="fit"
+        // 조건 칸이 두세 줄이고(기본 규칙) 표 위에 탭·동작 줄이 더 있다
+        fit={FIT}
         empty={t("alerts.rules.empty")}
         emptyState={
           <EmptyState
@@ -404,7 +408,7 @@ export function AlertRulesTab({
           rule={dialog.rule}
           prefill={dialog.prefill}
           taken={list.map((r) => r.name)}
-          returnFocus={opener}
+          returnFocus={opener.ref}
           onClose={() => {
             setDialog(null);
             if (dialog.prefill) {
@@ -417,7 +421,7 @@ export function AlertRulesTab({
       {attachOpen && (
         <AttachDefaultsDialog
           count={defaults.length}
-          returnFocus={opener}
+          returnFocus={opener.ref}
           onClose={() => setAttachOpen(false)}
           onDone={changed}
         />
@@ -425,7 +429,7 @@ export function AlertRulesTab({
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        returnFocus={opener}
+        returnFocus={opener.ref}
         title={t("alerts.rules.deleteTitle", { name: deleting?.name })}
         description={t("alerts.rules.deleteDescription")}
         confirmLabel={t("common.delete")}
@@ -813,6 +817,8 @@ function RuleDialog({
           autoComplete="off"
           spellCheck={false}
           value={form[key]}
+          // 다시 알리기를 비워 두면 서버 기본값(4시간)이다
+          placeholder={key === "repeatSecs" ? String(DEFAULT_REPEAT_SECS) : undefined}
           onChange={(e) => change({ [key]: e.target.value })}
           {...a11y}
         />

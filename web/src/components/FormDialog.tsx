@@ -2,6 +2,7 @@ import { cn } from "cn";
 import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { focusBack } from "@/components/focusBack";
 import { useSetupMode } from "@/components/setupMode";
 import { Button } from "@/components/ui/button";
@@ -68,9 +69,23 @@ export function useFormSubmit({ onClose, onSubmit }: Pick<FormProps, "onClose" |
   // busy는 다음 그리기 뒤에야 버튼을 막으므로 같은 틱의 두 번째 제출은 이것으로 막는다.
   const inFlight = useRef(false);
 
+  // 바뀐 폼을 Esc·바깥 누름으로 닫으려 하면 묻는다(계획 85 — 입력을 실수로 잃지 않게). "취소" 단추는 묻지 않는다.
+  const dirty = useRef(false);
+  const [asking, setAsking] = useState(false);
+
   const close = () => {
     onClose();
     setup?.finish(false);
+  };
+
+  /** Esc·바깥 누름: 끌어 놓기로 든 채면 들기 취소, 바뀐 폼이면 닫지 않고 묻는다 */
+  const guard = (e: Event) => {
+    if (document.documentElement.hasAttribute("data-dnd-held")) {
+      e.preventDefault();
+    } else if (dirty.current && !inFlight.current) {
+      e.preventDefault();
+      setAsking(true);
+    }
   };
 
   async function submit(e: React.FormEvent) {
@@ -78,6 +93,7 @@ export function useFormSubmit({ onClose, onSubmit }: Pick<FormProps, "onClose" |
     if (inFlight.current) {
       return;
     }
+    const form = e.currentTarget as HTMLElement;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -85,6 +101,9 @@ export function useFormSubmit({ onClose, onSubmit }: Pick<FormProps, "onClose" |
       if ((await onSubmit()) !== false) {
         onClose();
         setup?.finish(true);
+      } else {
+        // 입력 오류로 보내지 않았다 — 오류가 그려진 뒤 첫 틀린 칸으로 간다(긴 폼에서 오류가 화면 밖에 있어도)
+        setTimeout(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
       }
     } catch (err) {
       setError(errorMessage(t, err));
@@ -93,7 +112,29 @@ export function useFormSubmit({ onClose, onSubmit }: Pick<FormProps, "onClose" |
       setBusy(false);
     }
   }
-  return { setup, busy, error, close, submit };
+  const discard = (
+    <ConfirmDialog
+      open={asking}
+      onOpenChange={setAsking}
+      title={t("forms.discardTitle")}
+      description={t("forms.discardDescription")}
+      confirmLabel={t("forms.discard")}
+      onConfirm={async () => close()}
+    />
+  );
+  return {
+    setup,
+    busy,
+    error,
+    close,
+    submit,
+    /** `<form>`에: 입력이 바뀌었는지 본다 */
+    track: { onChange: () => void (dirty.current = true) },
+    /** 그릇의 `onEscapeKeyDown`·`onInteractOutside`에 */
+    guard,
+    /** "버릴까요?" 확인(그릇 안 어디에나 그린다) */
+    discard,
+  };
 }
 
 /** 처음 설정 도우미가 연 폼의 머리(단계 이름·진행 막대) */
@@ -138,7 +179,10 @@ export function FormDialog({
   children,
 }: FormProps) {
   const { t } = useTranslation();
-  const { setup, busy, error, close, submit } = useFormSubmit({ onClose, onSubmit });
+  const { setup, busy, error, close, submit, track, guard, discard } = useFormSubmit({
+    onClose,
+    onSubmit,
+  });
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && close()}>
@@ -148,16 +192,14 @@ export function FormDialog({
         {...(description ? {} : { "aria-describedby": undefined })}
         onCloseAutoFocus={(e) => focusBack(e, returnFocus)}
         onOpenAutoFocus={(e) => focusFirstInput(e)}
-        // 끌어 놓기로 든 채 누른 Esc는 들기 취소다(계획 82 조건 빌더) — 대화상자를 닫지 않는다.
-        onEscapeKeyDown={(e) => {
-          if (document.documentElement.hasAttribute("data-dnd-held")) {
-            e.preventDefault();
-          }
-        }}
+        // 끌어 놓기로 든 채 누른 Esc는 들기 취소(계획 82 조건 빌더), 바뀐 폼이면 버릴지 묻는다.
+        onEscapeKeyDown={guard}
+        onInteractOutside={guard}
       >
         <form
           noValidate
           onSubmit={(e) => void submit(e)}
+          {...track}
           className="flex min-h-0 flex-1 flex-col gap-4"
         >
           <DialogHeader>
@@ -193,6 +235,7 @@ export function FormDialog({
             </Button>
           </DialogFooter>
         </form>
+        {discard}
       </DialogContent>
     </Dialog>
   );

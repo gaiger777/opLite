@@ -27,14 +27,7 @@ function useIntroClosed(help: string | undefined) {
   return [closed, close] as const;
 }
 
-interface Props {
-  /** 제목(상세·만들기·오류 화면의 제 이름). 사이드바·탭이 여는 목록 화면은 이것 대신 `nav`를 준다. */
-  title?: React.ReactNode;
-  /**
-   * 이 화면의 목록 주소(`/networks`). 제목을 메뉴 표(`nav.ts`)의 그 화면 이름에서 읽는다 — 화면 안 탭 = 제목 = 이동 경로
-   * 끝이 한 키에서 나온다(계획 85 이름 규칙, `layout/naming.test.tsx`가 모든 화면을 지킨다).
-   */
-  nav?: string;
+interface Common {
   /** 제목 옆 상태 칩(제목 글에는 넣지 않는다 — 홈의 클러스터 상태) */
   badge?: React.ReactNode;
   description?: React.ReactNode;
@@ -44,6 +37,37 @@ interface Props {
   help?: string;
   /** "이 화면은?" 소개 한 단락: 무엇을 하는 화면이고 언제 쓰나 */
   intro?: string;
+}
+
+/** 제목은 둘 가운데 하나로만 준다: 제 이름(`title`)이거나 메뉴 표의 화면(`nav`). */
+type Props = Common &
+  (
+    | {
+        /** 제목(상세·만들기·오류 화면의 제 이름) */
+        title: React.ReactNode;
+        nav?: never;
+      }
+    | {
+        /**
+         * 이 화면의 목록 주소(`/networks`) — 사이드바·탭이 여는 화면은 이것을 준다. 제목을 메뉴 표(`nav.ts`)의 그 화면
+         * 이름에서 읽어 화면 안 탭 = 제목 = 이동 경로 끝이 한 키에서 나온다(계획 85 이름 규칙,
+         * `layout/naming.test.tsx`가 모든 화면을 지킨다). 메뉴 표에 없는 주소면 개발·시험에서 던진다.
+         */
+        nav: string;
+        title?: never;
+      }
+  );
+
+/** `nav` 주소의 화면 이름(번역 키). 메뉴 표에 그 화면이 없으면 개발·시험에서는 던진다(오타로 빈 제목이 나가지 않게). */
+export function navTitleKey(nav: string): string | undefined {
+  const hit = navOf(nav);
+  if (hit?.page?.to === nav) {
+    return pageTitleKey(hit);
+  }
+  if (import.meta.env.DEV || import.meta.env.MODE === "test") {
+    throw new Error(`PageHeader nav="${nav}" is not a page in layout/nav.ts`);
+  }
+  return hit ? pageTitleKey(hit) : undefined;
 }
 
 /**
@@ -62,8 +86,8 @@ export function PageHeader({
   intro,
 }: Props) {
   const { t } = useTranslation();
-  const hit = nav === undefined ? null : navOf(nav);
-  const title = given ?? (hit ? t(pageTitleKey(hit)) : "");
+  const key = nav === undefined ? undefined : navTitleKey(nav);
+  const title = given ?? (key ? t(key) : "");
   const [closed, close] = useIntroClosed(help);
   const tabsSlot = useContext(TabsSlotContext);
   // 부제가 있으면 소개 띠는 두지 않는다(같은 말을 두 번 — 리뷰 1 중요 1). 소개는 제목 옆 ⓘ에 남는다.

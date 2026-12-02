@@ -8,6 +8,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { appRoutes } from "@/App";
 import { createQueryClient } from "@/api/queryClient";
 import { AuthProvider } from "@/auth/AuthProvider";
+import { navTitleKey } from "@/components/PageHeader";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import i18n from "@/i18n";
 import { GROUPS, navOf, pageTitleKey } from "@/layout/nav";
@@ -142,4 +143,13 @@ it("writes the notification target term one way in Korean", async () => {
   }
   expect(ko.nav.notificationTargets).toBe("알림 받을 곳");
   expect(ko.alerts.rules.targets).toBe("알림 받을 곳");
+});
+
+// 계획 85 리뷰 1: `nav`가 메뉴 표의 화면이 아니면(오타·상세 주소) 빈 제목 대신 개발·시험에서 던진다
+it("rejects a PageHeader nav that is not a page of the menu table", () => {
+  expect(navTitleKey("/networks")).toBe("nav.networks");
+  expect(navTitleKey("/tasks")).toBe("nav.menu.tasks");
+  expect(() => navTitleKey("/netwroks")).toThrow(/not a page in layout\/nav\.ts/);
+  // 상세 주소는 목록 화면이 아니다
+  expect(() => navTitleKey("/vms/web")).toThrow();
 });

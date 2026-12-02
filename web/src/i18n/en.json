@@ -1541,7 +1541,10 @@
     "cpuWarning": "The target node lacks CPU features the guest may be using:"
   },
   "forms": {
-    "name": "Use 1–63 lowercase letters, digits and -, not starting or ending with -."
+    "name": "Use 1–63 lowercase letters, digits and -, not starting or ending with -.",
+    "discardTitle": "Discard what you entered?",
+    "discardDescription": "Closing now loses what you entered.",
+    "discard": "Discard"
   },
   "volumes": {
     "pool": "Storage pool",
@@ -3600,7 +3603,6 @@
       "forText": "for {{secs}} s",
       "on": "On",
       "off": "Off",
-      "editNamed": "Edit {{name}}",
       "deleteTitle": "Delete alert rule {{name}}?",
       "deleteDescription": "Its active alerts disappear without a notification.",
       "deleted": "Alert rule {{name}} deleted.",
@@ -4532,7 +4534,6 @@
     },
     "sheet": {
       "title": "Network {{name}}",
-      "open": "Open {{name}}",
       "router": "Router",
       "hiddenRouter": "A router you can't see",
       "detach": "Detach from the router",
@@ -5169,7 +5170,6 @@
   "migration": {
     "title": "Migrate {{name}} to SDN",
     "description": "Moves the VM interfaces of this simple network to an SDN network, keeping their addresses. Each VM moves stopped, live (about a second without network) or with a restart; a temporary bridge connects both sides until you finish.",
-    "openNamed": "Migrate {{name}} to SDN",
     "chip": "to SDN {{moved}}/{{total}}",
     "chipLabel": "Migration {{name}}: {{moved}} of {{total}} moved",
     "steps": "Steps",

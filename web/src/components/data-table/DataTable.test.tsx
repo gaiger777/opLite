@@ -395,12 +395,27 @@ describe("plan 85 list rules", () => {
       kind: "a",
     }));
 
-  function Fit({ rows }: { rows: Row[] }) {
+  function Fit({
+    rows,
+    pinned,
+    bulk = false,
+    onPageRows,
+  }: {
+    rows: Row[];
+    pinned?: Row[];
+    bulk?: boolean;
+    onPageRows?(rows: readonly Row[]): void;
+  }) {
     const state = useTableState("fit");
     return (
       <DataTable
         id="fit"
         label="Fit"
+        pinned={pinned}
+        bulk={
+          bulk ? (chosen) => <span>bulk:{chosen.map((r) => r.name).join(",")}</span> : undefined
+        }
+        onPageRows={onPageRows}
         rows={rows}
         columns={COLUMNS}
         rowId={(r) => r.id}
@@ -432,12 +447,15 @@ describe("plan 85 list rules", () => {
     expect(within(screen.getByRole("table", { name: "Fit" })).getAllByRole("row")).toHaveLength(2);
   });
 
-  it("fits the page size to the window height, at least ten rows", () => {
+  it("fits the page size to the window height, at least five rows", () => {
     // 1080px 창: 편안 18줄, 촘촘 23줄 — 스크롤 없이 한 화면
     expect(fitRows(1080, "comfortable")).toBe(18);
     expect(fitRows(1080, "compact")).toBe(23);
     expect(fitRows(900, "comfortable")).toBe(14);
-    expect(fitRows(400, "comfortable")).toBe(10);
+    expect(fitRows(400, "comfortable")).toBe(5);
+    // 여러 줄 칸이 있는 표는 어림 줄 높이를, 탭·동작 줄이 더 있는 화면은 표 밖 높이를 준다
+    expect(fitRows(900, "comfortable", { rowHeight: 58, chrome: 420 })).toBe(8);
+    expect(fitRows(900, "compact", { rowHeight: 58 })).toBe(9);
   });
 
   it("pages by the window height and offers paging above and below the table", async () => {
@@ -473,6 +491,154 @@ describe("plan 85 list rules", () => {
     } finally {
       Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
     }
+  });
+
+  it("keeps the first visible row on its page when the page size changes", async () => {
+    vi.stubGlobal("innerHeight", 900);
+    try {
+      renderPage(<Fit rows={many(60)} />);
+      const table = await screen.findByRole("table", { name: "Fit" });
+      const first = () => within(table).getAllByRole("row")[1]!.textContent;
+      // 14줄씩: 3쪽은 row-28부터
+      await userEvent.click(screen.getAllByRole("button", { name: "Next page" })[0]!);
+      await userEvent.click(screen.getAllByRole("button", { name: "Next page" })[0]!);
+      expect(first()).toContain("row-28");
+      // 창이 작아져 한 쪽이 10줄이 되면 row-28이 든 쪽(row-20~29)으로 간다 — 1쪽이나 다른 줄로 튀지 않는다
+      vi.stubGlobal("innerHeight", 740);
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(11));
+      expect(first()).toContain("row-20");
+      expect(screen.getByRole("navigation", { name: "Pages" })).toHaveTextContent("21–30 of 60");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not render again while a resize leaves the row count unchanged", async () => {
+    vi.stubGlobal("innerHeight", 900);
+    try {
+      const renders = vi.fn();
+      function Counting() {
+        renders();
+        return <Fit rows={many(30)} />;
+      }
+      // 줄 수는 표 안의 상태다 — 바깥(화면)은 다시 그리지 않고, 표도 줄 수가 같으면 그대로다
+      const cell = vi.fn((r: Row) => r.name);
+      function Probe() {
+        const state = useTableState("probe");
+        return (
+          <DataTable
+            id="probe"
+            label="Probe"
+            rows={ROWS}
+            columns={[{ id: "name", header: "Name", cell }]}
+            rowId={(r) => r.id}
+            empty="Nothing."
+            state={state}
+            pageSize="fit"
+          />
+        );
+      }
+      renderPage(
+        <>
+          <Counting />
+          <Probe />
+        </>,
+      );
+      await screen.findByRole("table", { name: "Probe" });
+      const before = cell.mock.calls.length;
+      for (const height of [901, 905, 910, 915]) {
+        vi.stubGlobal("innerHeight", height);
+        act(() => {
+          window.dispatchEvent(new Event("resize"));
+        });
+      }
+      expect(cell.mock.calls.length).toBe(before);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  describe("pinned rows", () => {
+    const PIN: Row[] = [{ id: "pin", name: "zz-builtin", size: 99, kind: "a" }];
+    const order = () =>
+      within(screen.getByRole("table", { name: "Fit" }))
+        .getAllByRole("row")
+        .slice(1)
+        .map(
+          (row) =>
+            within(row)
+              .getAllByRole("cell")
+              .find((c) => c.textContent)!.textContent,
+        );
+
+    it("stay on top through sorting, searching and paging", async () => {
+      vi.stubGlobal("innerHeight", 900);
+      try {
+        const { router } = renderPage(<Fit rows={many(20)} pinned={PIN} />);
+        await screen.findByRole("table", { name: "Fit" });
+        // 고정 줄 + 한 쪽 14줄(고정 줄은 쪽 크기에 들지 않는다)
+        expect(order()).toHaveLength(15);
+        expect(order()[0]).toBe("zz-builtin");
+        expect(screen.getByRole("navigation", { name: "Pages" })).toHaveTextContent("1–14 of 20");
+        // 이름 내림차순이어도("zz-…"가 맨 앞일 정렬이든 아니든) 고정 줄은 제자리, 그 아래만 정렬된다
+        await userEvent.click(screen.getByRole("button", { name: /^Name/ }));
+        expect(order().slice(0, 2)).toEqual(["zz-builtin", "row-00"]);
+        await userEvent.click(screen.getByRole("button", { name: /^Name/ }));
+        expect(router.state.location.search).toBe("?sort=-name");
+        expect(order().slice(0, 2)).toEqual(["zz-builtin", "row-19"]);
+        // 다음 쪽에도 있다
+        await userEvent.click(screen.getByRole("button", { name: "Next" }));
+        expect(order()[0]).toBe("zz-builtin");
+        expect(order()).toHaveLength(7);
+        // 찾기에 맞지 않아도 남는다
+        await userEvent.type(screen.getByRole("textbox", { name: "Search" }), "row-07");
+        expect(order()).toEqual(["zz-builtin", "row-07"]);
+        await userEvent.clear(screen.getByRole("textbox", { name: "Search" }));
+        await userEvent.type(screen.getByRole("textbox", { name: "Search" }), "nothing-like-this");
+        expect(order()[0]).toBe("zz-builtin");
+        expect(screen.getByText("Nothing matches the search or filter.")).toBeInTheDocument();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("are left out of selection, the page callback and the search threshold", async () => {
+      const onPageRows = vi.fn();
+      renderPage(<Fit rows={many(8)} pinned={PIN} bulk onPageRows={onPageRows} />);
+      const table = await screen.findByRole("table", { name: "Fit" });
+      // 줄 8개 + 고정 줄 하나: 찾기 칸은 아직 없다(고정 줄은 세지 않는다)
+      expect(screen.queryByRole("textbox", { name: "Search" })).not.toBeInTheDocument();
+      const pinned = within(table).getAllByRole("row")[1]!;
+      expect(pinned).toHaveAttribute("data-pinned");
+      expect(within(pinned).queryByRole("checkbox")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+      expect(screen.getByText("8 selected")).toBeInTheDocument();
+      expect(screen.getByText(/^bulk:/)).not.toHaveTextContent("zz-builtin");
+      expect(onPageRows.mock.calls.at(-1)![0].map((r: Row) => r.name)).not.toContain("zz-builtin");
+      // 줄이 하나도 없으면 고정 줄이 있어도 빈 목록이다
+    });
+
+    it("show as the first card on a phone, without a checkbox", async () => {
+      const matchMedia = window.matchMedia;
+      window.matchMedia = ((query: string) => ({
+        ...matchMedia(query),
+        matches: query.includes("max-width: 767px"),
+      })) as typeof window.matchMedia;
+      try {
+        renderPage(<Fit rows={many(3)} pinned={PIN} bulk />);
+        const list = await screen.findByRole("list", { name: "Fit" });
+        const cards = within(list).getAllByRole("listitem");
+        expect(cards).toHaveLength(4);
+        expect(cards[0]).toHaveTextContent("zz-builtin");
+        expect(within(cards[0]!).queryByRole("checkbox")).not.toBeInTheDocument();
+        expect(within(cards[1]!).getByRole("checkbox")).toBeInTheDocument();
+      } finally {
+        window.matchMedia = matchMedia;
+      }
+    });
   });
 
   it("has no paging row when everything fits on one page", async () => {

@@ -1541,7 +1541,10 @@
     "cpuWarning": "대상 노드에는 게스트가 쓰고 있을 수 있는 CPU 기능이 없습니다:"
   },
   "forms": {
-    "name": "소문자·숫자·-로 1–63자, -로 시작하거나 끝날 수 없습니다."
+    "name": "소문자·숫자·-로 1–63자, -로 시작하거나 끝날 수 없습니다.",
+    "discardTitle": "입력한 내용을 버릴까요?",
+    "discardDescription": "닫으면 입력한 내용이 사라집니다.",
+    "discard": "버리기"
   },
   "volumes": {
     "pool": "스토리지 풀",
@@ -3600,7 +3603,6 @@
       "forText": "{{secs}}초 동안",
       "on": "켜짐",
       "off": "꺼짐",
-      "editNamed": "{{name}} 고치기",
       "deleteTitle": "경보 규칙 {{name}}을(를) 지울까요?",
       "deleteDescription": "그 규칙의 활성 경보는 알림 없이 사라집니다.",
       "deleted": "경보 규칙 {{name}}을(를) 지웠습니다.",
@@ -4532,7 +4534,6 @@
     },
     "sheet": {
       "title": "네트워크 {{name}}",
-      "open": "{{name}} 열기",
       "router": "라우터",
       "hiddenRouter": "볼 수 없는 라우터",
       "detach": "라우터에서 떼기",
@@ -5169,7 +5170,6 @@
   "migration": {
     "title": "{{name}}을(를) SDN으로 옮기기",
     "description": "이 단순 네트워크의 VM 인터페이스를 주소 그대로 SDN 네트워크로 옮깁니다. VM마다 끈 채, 라이브(1초 안팎 끊김), 다시 켜며 옮기고, 끝낼 때까지 임시 다리가 두 쪽을 잇습니다.",
-    "openNamed": "{{name}}을(를) SDN으로 옮기기",
     "chip": "SDN으로 {{moved}}/{{total}}",
     "chipLabel": "옮기기 {{name}}: {{total}}개 중 {{moved}}개 옮김",
     "steps": "단계",

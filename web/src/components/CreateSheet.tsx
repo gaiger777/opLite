@@ -13,7 +13,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 
 /**
  * 만들기·고치기의 옆 서랍(계획 85 틀 T3-B): 폭 560px·전체 높이, 머리(제목·한 줄 설명) + 스크롤하는 본문 + **아래 붙은 단추
- * 줄**(저장 단추가 칸을 덮지 않는다). 칸이 5~12개이거나 구획이 2~3개인 폼에 쓴다 — props는 `FormDialog`와 같아 그릇만
+ * 줄**(저장 단추가 칸을 덮지 않는다, 보내기 오류는 그 줄 바로 위 — 스크롤 밖). 칸이 5~12개이거나 구획이 2~3개인 폼에 쓴다 — props는 `FormDialog`와 같아 그릇만
  * 바꿔 끼울 수 있다(`className`은 서랍 상자에). 본문의 구획은 `Section level={3}`으로 나눈다. 휴대폰은 전체 폭이다.
  */
 export function CreateSheet({
@@ -29,7 +29,10 @@ export function CreateSheet({
   children,
 }: FormProps) {
   const { t } = useTranslation();
-  const { setup, busy, error, close, submit } = useFormSubmit({ onClose, onSubmit });
+  const { setup, busy, error, close, submit, track, guard, discard } = useFormSubmit({
+    onClose,
+    onSubmit,
+  });
   return (
     <Sheet open onOpenChange={(open) => !open && !busy && close()}>
       <SheetContent
@@ -38,14 +41,16 @@ export function CreateSheet({
         {...(description ? {} : { "aria-describedby": undefined })}
         onCloseAutoFocus={(e) => focusBack(e, returnFocus)}
         onOpenAutoFocus={(e) => focusFirstInput(e)}
-        // 끌어 놓기로 든 채 누른 Esc는 들기 취소다(조건 빌더) — 서랍을 닫지 않는다.
-        onEscapeKeyDown={(e) => {
-          if (document.documentElement.hasAttribute("data-dnd-held")) {
-            e.preventDefault();
-          }
-        }}
+        // 끌어 놓기로 든 채 누른 Esc는 들기 취소(조건 빌더), 바뀐 폼이면 버릴지 묻는다.
+        onEscapeKeyDown={guard}
+        onInteractOutside={guard}
       >
-        <form noValidate onSubmit={(e) => void submit(e)} className="flex min-h-0 flex-1 flex-col">
+        <form
+          noValidate
+          onSubmit={(e) => void submit(e)}
+          {...track}
+          className="flex min-h-0 flex-1 flex-col"
+        >
           <div className="flex shrink-0 flex-col gap-1 border-b px-5 py-4 pr-12">
             {setup && <SetupBanner setup={setup} />}
             <SheetTitle className="text-base font-semibold">{title}</SheetTitle>
@@ -58,15 +63,19 @@ export function CreateSheet({
             data-dnd-scroll=""
             className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
           >
-            {error && (
-              <p role="alert" className="mb-4 text-sm text-destructive">
-                {error}
-              </p>
-            )}
             <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
               {children}
             </fieldset>
           </div>
+          {/* 보내기 오류는 스크롤 밖에(본문을 내려 둔 채 저장해도 보인다) */}
+          {error && (
+            <p
+              role="alert"
+              className="shrink-0 border-t bg-danger-soft px-5 py-2 text-sm text-danger-fg"
+            >
+              {error}
+            </p>
+          )}
           <div
             data-slot="create-sheet-footer"
             className="flex shrink-0 items-center justify-end gap-2 border-t bg-popover px-5 py-3"
@@ -83,6 +92,7 @@ export function CreateSheet({
             </Button>
           </div>
         </form>
+        {discard}
       </SheetContent>
     </Sheet>
   );

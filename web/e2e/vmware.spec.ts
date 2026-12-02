@@ -56,7 +56,7 @@ test("migrates a running VMware VM warm, cuts it over and exports it as OVA", as
   await expect(add.getByText(vsphere.fingerprint)).toBeVisible();
   await add.getByRole("button", { name: "Trust and connect" }).click();
   await expect(add).toBeHidden();
-  const sources = page.getByRole("table", { name: "Connected vCenter & ESXi" });
+  const sources = page.getByRole("table", { name: "Source connections" });
   await expect(sources.getByRole("row", { name: /vc1/ })).toContainText("Connected");
 
   // ② 마법사: VMware 카드 → 연결 → 나무에서 Prod 폴더의 web01 → 기본 풀·켜지 않기 → 방식·일정(계획 이름) → 미리 확인 → 시작

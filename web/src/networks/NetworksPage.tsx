@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -18,7 +18,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { PageHeader } from "@/components/PageHeader";
-import { type RowAction, RowActions } from "@/components/RowActions";
+import { type RowAction, RowActions, useOpener } from "@/components/RowActions";
 import { ViewToggle } from "@/layout/PageTabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,7 +32,7 @@ import {
   addressCount,
   hasUsageBar,
   NetworkSheet,
-  UsageBar,
+  SubnetUsageBar,
   useNetworkIps,
 } from "@/sdn/NetworkSheet";
 import {
@@ -130,6 +130,8 @@ export function bridgeNodes(network: Network, nodes: Node[]) {
 /** 목록의 고정 첫 줄: 늘 있는 내장 NAT(`user`). 리소스가 아니라 동작이 없다. */
 const BUILTIN = { id: "builtin-user", name: USER_NETWORK, builtin: true } as const;
 type Row = Network | typeof BUILTIN;
+const PINNED: readonly Row[] = [BUILTIN];
+const FIT = { rowHeight: 48 };
 const isBuiltin = (row: Row): row is typeof BUILTIN => "builtin" in row;
 
 export function NetworksPage() {
@@ -198,17 +200,8 @@ export function NetworksPage() {
 
   const state = useTableState("networks");
   // 메뉴·주 동작이 연 대화상자·서랍이 닫히면 포커스를 그 단추로 돌린다(메뉴 항목은 닫히면 사라진다).
-  const opener = useRef<HTMLElement | null>(null);
-  const backToOpener = () =>
-    setTimeout(() => {
-      if (opener.current?.isConnected) {
-        opener.current.focus();
-      }
-    });
-  const from = (el: HTMLElement, open: () => void) => {
-    opener.current = el;
-    open();
-  };
+  const opener = useOpener();
+  const { from } = opener;
   const vlanText = (network: Network) =>
     isProvider(network)
       ? providerLabel(network)
@@ -284,7 +277,7 @@ export function NetworksPage() {
             )}
             <MigrationChip
               migration={migrationOf(migrations.data, row.name)}
-              onOpen={() => setMigrating(row.id)}
+              onOpen={(el) => from(el, () => setMigrating(row.id))}
             />
           </>
         ),
@@ -392,9 +385,12 @@ export function NetworksPage() {
         actions={
           <>
             <ViewToggle />
-            {/* 목록이 비면 빈 상태 판이 같은 단추를 보인다 — 파란 단추는 화면에 하나만(읽는 동안은 어느 쪽도 아니다) */}
-            {(write || bridges) && (networks.isSuccess ? list.length > 0 : networks.isError) && (
-              <Button onClick={() => setCreating(true)}>
+            {/*
+              파란 단추는 화면에 하나만: 목록이 비면 빈 상태 판의 단추만 보인다. 읽는 동안은 자리를 지킨 채 막아 둔다
+              (다 읽은 뒤 단추가 튀어나오지 않게).
+            */}
+            {(write || bridges) && !(networks.isSuccess && list.length === 0) && (
+              <Button disabled={networks.isPending} onClick={() => setCreating(true)}>
                 <Plus />
                 {t("networks.createTitle")}
               </Button>
@@ -406,7 +402,8 @@ export function NetworksPage() {
         id="networks"
         labelledBy="networks-title"
         // 내장 NAT(`user`)는 목록에 없어 따로 문장으로 알리던 것 — 흐린 고정 첫 줄로 보인다(계획 85 §3.5)
-        rows={list.length > 0 ? [BUILTIN, ...list] : list}
+        rows={list}
+        pinned={PINNED}
         columns={columns}
         rowId={(row) => row.id}
         rowName={(row) => row.name}
@@ -425,6 +422,8 @@ export function NetworksPage() {
         }
         searchLabel={t("networks.search")}
         pageSize="fit"
+        // SDN 네트워크 줄은 서브넷·사용 막대로 두 줄이다
+        fit={FIT}
         empty={t("networks.empty")}
         emptyState={
           <EmptyState
@@ -449,7 +448,7 @@ export function NetworksPage() {
           source={migratingNetwork}
           onClose={() => {
             setMigrating(null);
-            backToOpener();
+            opener.back();
           }}
         />
       )}
@@ -459,7 +458,7 @@ export function NetworksPage() {
           writes={writes(openedNetwork)}
           onClose={() => {
             setOpened(null);
-            backToOpener();
+            opener.back();
           }}
         />
       )}
@@ -469,14 +468,14 @@ export function NetworksPage() {
           label={sharingPerms.name}
           onClose={() => {
             setSharingPerms(null);
-            backToOpener();
+            opener.back();
           }}
         />
       )}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
-        returnFocus={opener}
+        returnFocus={opener.ref}
         title={t("networks.deleteTitle", { name: deleting?.name })}
         description={t("networks.deleteDescription")}
         confirmLabel={t("common.delete")}
@@ -516,7 +515,7 @@ function MigrationChip({
   onOpen,
 }: {
   migration: ReturnType<typeof migrationOf>;
-  onOpen(): void;
+  onOpen(el: HTMLElement): void;
 }) {
   const { t } = useTranslation();
   if (!migration) {
@@ -528,7 +527,7 @@ function MigrationChip({
       type="button"
       className="ml-2 align-middle"
       aria-label={t("migration.chipLabel", { name: migration.name, moved, total })}
-      onClick={onOpen}
+      onClick={(e) => onOpen(e.currentTarget)}
     >
       <StatusChip tone="info" busy={migration.status.phase === "running"}>
         {t("migration.chip", { moved, total })}
@@ -554,7 +553,7 @@ function SubnetsCell({ network }: { network: Network }) {
             <span className="font-mono text-xs">{s.cidr}</span>
             {usage && (
               <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                {hasUsageBar(usage.size) && <UsageBar used={usage.used} size={usage.size} />}
+                {hasUsageBar(usage.size) && <SubnetUsageBar used={usage.used} size={usage.size} />}
                 {t("sdn.ips.usedShort", { used: usage.used, size: addressCount(usage.size) })}
               </span>
             )}

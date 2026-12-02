@@ -1,7 +1,8 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 
-import { type RowAction, RowActions } from "@/components/RowActions";
+import { type RowAction, RowActions, useOpener } from "@/components/RowActions";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { expectNoAxeViolations } from "@/test/axe";
 
@@ -68,6 +69,13 @@ it("keeps an unavailable action reachable and says why", async () => {
   expect(primary).toHaveAccessibleDescription("Still being created.");
   await user.click(primary);
   expect(open.onSelect).not.toHaveBeenCalled();
+  // 까닭은 포커스(와 올리기)에 풍선으로 보인다 — `title`만이 아니다
+  expect(primary).not.toHaveAttribute("title");
+  await user.tab({ shift: true });
+  await user.tab();
+  expect(primary).toHaveFocus();
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Still being created.");
+  await user.keyboard("{Escape}");
 
   // 키보드로 열고 닿는다
   screen.getByRole("button", { name: "Actions for lan" }).focus();
@@ -94,4 +102,54 @@ it("draws nothing without actions and no ⋯ without menu items", () => {
   rerender(<RowActions name="lan" primary={action("open", "Open")} />);
   expect(screen.getByRole("button", { name: "Open lan" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Actions for lan" })).not.toBeInTheDocument();
+  // 빈 `menu`도 ⋯를 만들지 않는다
+  for (const menu of [null, false, [], [null, false]]) {
+    rerender(<RowActions name="lan" primary={action("open", "Open")} menu={menu} />);
+    expect(screen.queryByRole("button", { name: "Actions for lan" })).not.toBeInTheDocument();
+  }
+  rerender(<RowActions name="lan" menu={<DropdownMenuItem>Export as YAML</DropdownMenuItem>} />);
+  expect(screen.getByRole("button", { name: "Actions for lan" })).toBeInTheDocument();
+});
+
+function OpenerHarness() {
+  const opener = useOpener();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <RowActions
+        name="lan"
+        items={[
+          {
+            id: "perms",
+            label: "Permissions",
+            onSelect: (el) => opener.from(el, () => setOpen(true)),
+          },
+        ]}
+      />
+      {open && (
+        <div role="dialog" aria-label="Permissions of lan">
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              opener.back();
+            }}
+          >
+            Close
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+it("returns focus to the ⋯ button when what a menu item opened closes (useOpener)", async () => {
+  const user = userEvent.setup();
+  render(<OpenerHarness />);
+  await user.click(screen.getByRole("button", { name: "Actions for lan" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Permissions" }));
+  await user.click(await screen.findByRole("button", { name: "Close" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Actions for lan" })).toHaveFocus(),
+  );
 });
