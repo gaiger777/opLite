@@ -40,3 +40,5 @@
 1 1c6670f8859cfe1751c050d4cadab40dd514009411af424bc196cb4f4701530c
 # 계획 84-1: 종류 AiAssistant·권한 assistant.use·변경 출처 assistant(기능 상수 ai-assistant로 막혀 섞인 판에서 쓰이지 않음 — 같은 번호)
 1 7bde760cc8433e0ef8377b212b7f21ad3ce3fa4ddbb93bcf5260416f7f1e4fbd
+# 계획 84-2~84-4: AI 도우미의 API 보기 타입(연결 시험·대화 보기·흐름 이벤트·사용량 — 저장 자료형 아님, 대화는 노드 로컬 파일 v1) — 같은 번호
+1 b12a77e79d263da7fe9d4543c6ff4c5c4db44719e50625ad564a6031eb069a57

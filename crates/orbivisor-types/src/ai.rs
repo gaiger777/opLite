@@ -750,6 +750,10 @@ pub enum AiEvent {
     TurnStart {
         turn: u32,
     },
+    /// 사용자의 질문(차례의 첫 이벤트 다음)
+    User {
+        text: String,
+    },
     /// 생각 요약 조각
     Progress {
         text: String,
@@ -795,6 +799,158 @@ pub enum AiEvent {
         code: String,
         message: String,
     },
+}
+
+/// 화면 맥락: 웹이 보낸 "지금 보는 객체"(질문 앞머리에 한 줄로 들어간다)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AiContextRef {
+    /// `vm`·`node`·`storage_pool`·`network`·`alert` …(영문 소문자·숫자·`_`·`-`, 32자까지)
+    pub kind: String,
+    /// 이름 또는 id(128자까지)
+    pub name: String,
+}
+
+/// 질문 글의 최대 글자 수
+pub const MAX_QUESTION_CHARS: usize = 8000;
+
+impl AiContextRef {
+    pub fn validate(&self) -> Result<(), String> {
+        let kind_ok = !self.kind.is_empty()
+            && self.kind.len() <= 32
+            && self
+                .kind
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+        if !kind_ok {
+            return Err("context.kind must be 1-32 lowercase letters, digits, '_' or '-'".into());
+        }
+        if self.name.is_empty()
+            || self.name.chars().count() > 128
+            || self.name.chars().any(char::is_control)
+        {
+            return Err("context.name must be 1-128 characters without control characters".into());
+        }
+        Ok(())
+    }
+}
+
+/// `POST /ai/conversations`: 새 대화의 첫 질문
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AiAsk {
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub context: Option<AiContextRef>,
+}
+
+/// `POST /ai/conversations/{id}/messages`: 이어 묻기
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AiMessage {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub context: Option<AiContextRef>,
+}
+
+/// 질문을 받았다(202): 차례는 집 노드에서 돌고 결과는 `stream`으로 온다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiAccepted {
+    /// 대화 id
+    pub id: Uuid,
+    pub turn: u32,
+}
+
+/// `POST …/cancel`의 답
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiCancelled {
+    /// 돌던 차례가 있어 멈췄다.
+    pub cancelled: bool,
+}
+
+/// `GET /ai/conversations`: 대화 메타(고친 시각이 새 것부터)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiConversationList {
+    pub conversations: Vec<AiConversationMeta>,
+    /// 답하지 않은 노드(그 노드의 대화는 빠져 있다)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreachable: Vec<String>,
+}
+
+/// 번호가 붙은 흐름 이벤트(`seq` = 대화 파일의 줄 번호 = SSE `id:`)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiSeqEvent {
+    pub seq: u64,
+    pub event: AiEvent,
+}
+
+/// `GET /ai/conversations/{id}`: 화면 기록(가명을 푼 글). 흐름(`stream`)과 같은 이벤트열이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiConversationView {
+    pub meta: AiConversationMeta,
+    /// 지금 차례가 돌고 있다.
+    pub running: bool,
+    /// 참이면 내용 없이 메타만이다(admin이 남의 대화를 볼 때 — `admin_transcripts`가 꺼져 있음).
+    #[serde(default)]
+    pub meta_only: bool,
+    pub events: Vec<AiSeqEvent>,
+    /// 마지막 이벤트의 `seq`(흐름을 `?after=`로 이을 자리)
+    pub last_seq: u64,
+}
+
+/// `GET /ai/conversations/{id}/sent`: 이 대화에서 공급자에 실제로 보낸 요청 몸들(가린 뒤, API 키 없음), 보낸 차례대로
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiSentView {
+    pub requests: Vec<serde_json::Value>,
+    /// 너무 커서 앞쪽(오래된) 요청을 뺐다.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+/// 사용량 표의 한 줄(admin)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiUserUsage {
+    pub user: Uuid,
+    /// 사용자 이름(지워진 사용자는 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub name: Option<String>,
+    pub tokens: u64,
+    /// 노드 이름 → 토큰
+    pub nodes: std::collections::BTreeMap<String, u64>,
+}
+
+/// `GET /ai/usage`: 오늘(UTC)의 토큰(입력 + 캐시 쓰기 입력 + 출력)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiUsageView {
+    /// `YYYY-MM-DD`(UTC)
+    pub day: String,
+    /// 내가 오늘 쓴 토큰(모든 노드 합)
+    pub tokens: u64,
+    pub daily_tokens_per_user: u64,
+    /// 클러스터가 오늘 쓴 토큰
+    pub cluster_tokens: u64,
+    pub daily_tokens_cluster: u64,
+    /// 사용자별·노드별 표(admin만)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub users: Option<Vec<AiUserUsage>>,
+    /// 답하지 않은 노드(그 노드의 사용량은 빠져 있다)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreachable: Vec<String>,
 }
 
 #[cfg(test)]
@@ -1026,6 +1182,7 @@ mod tests {
         };
         let events = vec![
             AiEvent::TurnStart { turn: 1 },
+            AiEvent::User { text: "q".into() },
             AiEvent::Progress { text: "…".into() },
             AiEvent::Text { text: "a".into() },
             AiEvent::ToolCall {

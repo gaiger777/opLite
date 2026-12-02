@@ -792,20 +792,18 @@ async fn the_settings_test_sends_one_small_request() {
     assert_eq!(fake.requests().len(), 4);
 }
 
-/// 꺼져 있으면 바깥에 연결하지 않는다(가짜 서버가 받은 요청 0). 키가 없으면 400, egress 노드가 아니면 409, 기능을 모르는
-/// 노드가 섞이면 409.
+/// 연결 시험은 꺼져 있어도 된다(관리자가 켜기 전에 키를 시험한다 — 감사에 남는다). egress 노드가 따로 있으면 이 노드는
+/// 연결하지 않고 그 노드로 넘긴다(닿지 않으면 503). 기능을 모르는 노드가 섞이면 409.
 #[tokio::test]
-async fn the_settings_test_never_connects_when_it_must_not() {
+async fn the_settings_test_works_while_disabled_and_never_connects_from_a_non_egress_node() {
     let env = Env::start().await;
     let admin = env.admin().await;
     let fake = FakeAnthropic::start().await;
 
-    // 둔 적 없음(꺼짐 기본), 꺼 둠
-    assert_error(
-        &admin.post("/ai/settings/test", json!({})).await,
-        StatusCode::NOT_FOUND,
-        "ai_disabled",
-    );
+    // 둔 적 없음: 키가 없다.
+    let got = admin.post("/ai/settings/test", json!({})).await;
+    assert_eq!(got.0, StatusCode::BAD_REQUEST, "{}", got.1);
+    // 꺼 둔 채로 시험한다.
     let (status, view) = admin
         .put(
             "/ai/settings",
@@ -814,13 +812,46 @@ async fn the_settings_test_never_connects_when_it_must_not() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{view}");
+    fake.push(Message::text("pong"));
+    let (status, got) = admin.post("/ai/settings/test", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["ok"], true, "{got}");
+    assert_eq!(fake.requests().len(), 1);
+    // 시험해도 켜지지는 않는다.
     assert_error(
-        &admin.post("/ai/settings/test", json!({})).await,
+        &admin.get("/ai/disclosure").await,
         StatusCode::NOT_FOUND,
         "ai_disabled",
     );
+    // 감사에 남는다.
+    let start = Instant::now();
+    loop {
+        let entries = env
+            .state
+            .audit
+            .read(orbivisor_types::audit::AuditQuery {
+                since: 0,
+                until: u64::MAX,
+                user: None,
+                action: Some("POST /ai/settings/test".into()),
+                limit: 100,
+                folders: None,
+                folder_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        if let Some(entry) = entries
+            .iter()
+            .find(|e| e.detail.as_deref() == Some("ai.settings.test ok"))
+        {
+            assert_eq!(entry.user.as_deref(), Some("admin"));
+            break;
+        }
+        assert!(start.elapsed() < common::WAIT, "{entries:#?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
-    // egress 노드가 따로 있으면 이 노드는 연결하지 않는다.
+    // egress 노드가 따로 있으면 이 노드는 연결하지 않는다. 그 노드에 닿지 못하면(이 시험에는 노드 사이 연결이 없다) 503.
     let mut other: Node = Resource::new(
         "node2",
         NodeSpec {
@@ -846,13 +877,13 @@ async fn the_settings_test_never_connects_when_it_must_not() {
         .await;
     assert_eq!(status, StatusCode::OK, "{view}");
     let got = admin.post("/ai/settings/test", json!({})).await;
-    assert_error(&got, StatusCode::CONFLICT, "ai_egress_node");
+    assert_error(&got, StatusCode::SERVICE_UNAVAILABLE, "node_unreachable");
     assert!(
         got.1["message"].as_str().unwrap().contains("node2"),
         "{}",
         got.1
     );
-    assert!(fake.requests().is_empty());
+    assert_eq!(fake.requests().len(), 1);
 
     // 이 노드가 egress 노드면 보낸다.
     let (status, view) = admin
@@ -866,7 +897,7 @@ async fn the_settings_test_never_connects_when_it_must_not() {
     fake.push(Message::text("pong"));
     let (_, got) = admin.post("/ai/settings/test", json!({})).await;
     assert_eq!(got["ok"], true, "{got}");
-    assert_eq!(fake.requests().len(), 1);
+    assert_eq!(fake.requests().len(), 2);
 
     // 기능을 모르는 노드가 섞이면 409
     let mut status = env
@@ -885,7 +916,7 @@ async fn the_settings_test_never_connects_when_it_must_not() {
         StatusCode::CONFLICT,
         "cluster_upgrading",
     );
-    assert_eq!(fake.requests().len(), 1);
+    assert_eq!(fake.requests().len(), 2);
 }
 
 /// 키를 둔 적이 없으면 400이고 연결하지 않는다.

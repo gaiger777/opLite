@@ -1,23 +1,46 @@
 //! `/ai/settings`(admin — API 키는 쓰기 전용, 응답은 `has_api_key`만)·`/ai/settings/test`(연결 시험)와 `/ai/disclosure`(`assistant.use` — 무엇이 어디로
-//! 나가는지). 모두 기능 `ai-assistant`를 모든 노드가 알 때만(409 `cluster_upgrading`). 꺼져 있으면 설정 끝점 밖의 `/ai/*`는
+//! 나가는지), 대화(`/ai/conversations` — 목록·만들기·보기·지우기·`sent`·`messages`·`stream`(SSE)·`cancel`)와 `/ai/usage`.
+//! 모두 기능 `ai-assistant`를 모든 노드가 알 때만(409 `cluster_upgrading`). 꺼져 있으면 설정 끝점 밖의 `/ai/*`는
 //! 404 `ai_disabled`다(계획 84 §8.1).
+//!
+//! 대화는 집 노드의 로컬 파일이다(§4.4): 받은 노드가 인증·`assistant.use`를 보고, 집이 다른 노드면 노드 사이 RPC
+//! (`AiCall`·`AiStream`)로 묻는다. 집 노드는 대화 주인을 다시 맞춘다 — 남의 대화는 없는 것처럼 404, admin은 메타만.
 
+use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use futures_util::{Stream, StreamExt};
+use orbivisor_cluster::types::NodeId;
+use orbivisor_peer::{AiAnswer, AiOp, AiRecord, AiStreamRequest};
 use orbivisor_types::ai::{
-    AI_ASSISTANT_NAME, AiAssistant, AiAssistantSpec, AiDisclosure, AiProviderError, AiSettingsTest,
-    AiSettingsView,
+    AI_ASSISTANT_NAME, AiAccepted, AiAsk, AiAssistant, AiAssistantSpec, AiCancelled, AiContextRef,
+    AiConversationList, AiConversationView, AiDisclosure, AiMessage, AiProviderError, AiSentView,
+    AiSeqEvent, AiSettingsTest, AiSettingsView, AiUsageView, AiUserUsage,
 };
+use orbivisor_types::auth::UserSpec;
 use orbivisor_types::node::{AI_ASSISTANT, NodeSpec};
 use orbivisor_types::resource::{Resource, ResourceSpec};
+use serde::Deserialize;
+use utoipa::IntoParams;
+use uuid::Uuid;
 
 use super::client::{AnthropicClient, ClientConfig, ModelClient, ModelError, ModelRequest};
+use super::service::{
+    Home, PEER_TIMEOUT, enabled_spec, from_fault, is_admin, node_name, peer_call, peer_nodes,
+    stored_spec,
+};
+use super::store;
+use super::tools::dispatch::Caller;
+use crate::audit::AuditNote;
 use crate::auth::{Action, Principal};
 use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
+use crate::limit::ClientIp;
 use crate::resources::if_match;
 use crate::state::AppState;
 
@@ -122,19 +145,7 @@ pub async fn get_ai_disclosure(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<AiDisclosure>, ApiError> {
     require_feature(&state.cluster, AI_ASSISTANT)?;
-    let spec = stored(&state)?.map(|s| s.spec).unwrap_or_default();
-    if !spec.enabled {
-        return Err(ai_disabled());
-    }
-    Ok(Json(AiDisclosure::new(&spec)))
-}
-
-fn ai_disabled() -> ApiError {
-    ApiError::new(
-        StatusCode::NOT_FOUND,
-        "ai_disabled",
-        "the AI assistant is turned off; an administrator can turn it on in Settings",
-    )
+    Ok(Json(AiDisclosure::new(&enabled_spec(&state)?)))
 }
 
 /// 연결 시험의 응답 토큰(생각 + 글)
@@ -148,35 +159,59 @@ fn provider_error(e: &ModelError) -> AiProviderError {
     }
 }
 
-/// 저장된 설정(주소·CA·키·모델)으로 `max_tokens: 16`짜리 요청 하나를 보내 본다. 답한 모델·걸린 시간·오류 분류만 돌려준다
-/// (공급자가 답하지 않아도 200 — `ok: false`와 `error`). 꺼져 있으면 바깥에 연결하지 않는다(404 `ai_disabled`). 키가 없으면
-/// 400, `egress_nodes`가 있는데 이 노드가 그 안에 없으면 409 `ai_egress_node`(그 노드로 보낸다).
-#[utoipa::path(post, path = "/ai/settings/test", tag = "ai",
-    responses((status = 200, body = AiSettingsTest), (status = "4XX", body = crate::error::ErrorBody)))]
-pub async fn test_ai_settings(
-    State(state): State<Arc<AppState>>,
-    principal: Principal,
-) -> Result<Json<AiSettingsTest>, ApiError> {
-    state.authorize(&principal, Action::Write, AiAssistantSpec::KIND)?;
-    require_feature(&state.cluster, AI_ASSISTANT)?;
-    let spec = stored(&state)?.map(|s| s.spec).unwrap_or_default();
-    if !spec.enabled {
-        return Err(ai_disabled());
+/// 이 노드가 공급자에 연결해도 되나(`egress_nodes`가 비었거나 이 노드가 그 안에 있다)
+fn egress_here(state: &AppState, spec: &AiAssistantSpec) -> bool {
+    spec.egress_nodes.is_empty() || spec.egress_nodes.contains(&node_name(state))
+}
+
+/// 답할 수 있는 egress 노드(이름 순)
+fn egress_peers(state: &AppState, spec: &AiAssistantSpec) -> Vec<(NodeId, String, String)> {
+    peer_nodes(state)
+        .into_iter()
+        .filter(|(_, _, name)| spec.egress_nodes.contains(name))
+        .collect()
+}
+
+/// `op`를 egress 노드에 넘긴다(이름 순 — 닿지 않으면 다음 노드). 하나도 닿지 않으면 503 `node_unreachable`.
+async fn forward_to_egress(
+    state: &AppState,
+    spec: &AiAssistantSpec,
+    op: AiOp,
+) -> Result<AiAnswer, ApiError> {
+    let mut last = None;
+    for (node, addr, _) in egress_peers(state, spec) {
+        match peer_call(state, node, &addr, op.clone()).await {
+            Err(fault) if fault.status == 503 => last = Some(fault),
+            reply => return reply.map_err(from_fault),
+        }
     }
+    Err(match last {
+        Some(fault) => from_fault(fault),
+        None => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "node_unreachable",
+            format!(
+                "none of the egress nodes is reachable ({})",
+                spec.egress_nodes.join(", ")
+            ),
+        ),
+    })
+}
+
+/// 이 노드에서 저장된 설정으로 작은 요청 하나를 보내 본다. 켜기 전에도 된다(관리자가 키를 시험한다).
+pub(crate) async fn run_settings_test(state: &AppState) -> Result<AiSettingsTest, ApiError> {
+    let spec = stored_spec(state)?;
     if spec.api_key.is_none() {
         return Err(ApiError::bad_request("no API key is stored"));
     }
-    if !spec.egress_nodes.is_empty() {
-        let here = state.cluster.get::<NodeSpec>(state.node)?.map(|n| n.name);
-        if !here.is_some_and(|name| spec.egress_nodes.contains(&name)) {
-            return Err(ApiError::conflict(
-                "ai_egress_node",
-                format!(
-                    "this node does not connect to the provider; send the test to one of: {}",
-                    spec.egress_nodes.join(", ")
-                ),
-            ));
-        }
+    if !egress_here(state, &spec) {
+        return Err(ApiError::conflict(
+            "ai_egress_node",
+            format!(
+                "this node does not connect to the provider; egress nodes: {}",
+                spec.egress_nodes.join(", ")
+            ),
+        ));
     }
     let config = ClientConfig {
         first_byte: Duration::from_secs(20),
@@ -195,7 +230,7 @@ pub async fn test_ai_settings(
         Err(e) => Err(e),
     };
     let latency_ms = started.elapsed().as_millis() as u64;
-    Ok(Json(match result {
+    Ok(match result {
         Ok(response) => AiSettingsTest {
             ok: true,
             model: Some(response.model),
@@ -208,5 +243,399 @@ pub async fn test_ai_settings(
             latency_ms,
             error: Some(provider_error(&e)),
         },
+    })
+}
+
+/// 저장된 설정(주소·CA·키·모델)으로 `max_tokens: 16`짜리 요청 하나를 보내 본다. 답한 모델·걸린 시간·오류 분류만 돌려준다
+/// (공급자가 답하지 않아도 200 — `ok: false`와 `error`). **꺼져 있어도 된다** — 관리자가 켜기 전에 키를 시험하는 일이고
+/// 감사에 남는다. 키가 없으면 400. `egress_nodes`가 있는데 이 노드가 그 안에 없으면 egress 노드로 넘겨 거기서 보낸다
+/// (하나도 닿지 않으면 503 `node_unreachable`).
+#[utoipa::path(post, path = "/ai/settings/test", tag = "ai",
+    responses((status = 200, body = AiSettingsTest), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn test_ai_settings(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+) -> Result<Json<AiSettingsTest>, ApiError> {
+    state.authorize(&principal, Action::Write, AiAssistantSpec::KIND)?;
+    require_feature(&state.cluster, AI_ASSISTANT)?;
+    let spec = stored_spec(&state)?;
+    if spec.api_key.is_none() {
+        return Err(ApiError::bad_request("no API key is stored"));
+    }
+    let result = if egress_here(&state, &spec) {
+        run_settings_test(&state).await?
+    } else {
+        match forward_to_egress(&state, &spec, AiOp::Test).await? {
+            AiAnswer::Tested(result) => result,
+            _ => return Err(ApiError::internal("unexpected answer to the settings test")),
+        }
+    };
+    audit.detail(match &result.error {
+        None => "ai.settings.test ok".to_string(),
+        Some(e) => format!("ai.settings.test failed code={}", e.code),
+    });
+    Ok(Json(result))
+}
+
+// ---- 대화 ----
+
+/// 기능과 켜짐을 본다(대화 끝점 공통): 409 `cluster_upgrading`, 404 `ai_disabled`.
+fn ready(state: &AppState) -> Result<AiAssistantSpec, ApiError> {
+    require_feature(&state.cluster, AI_ASSISTANT)?;
+    enabled_spec(state)
+}
+
+fn unexpected() -> ApiError {
+    ApiError::internal("unexpected answer from the assistant's node")
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct ConversationsParams {
+    /// admin만: 이 사용자(이름이나 id)의 대화 메타
+    pub user: Option<String>,
+    /// admin만: 모든 사용자의 대화 메타
+    pub all: Option<bool>,
+}
+
+/// 내 대화 목록(메타 — 고친 시각이 새 것부터). 모든 노드의 것을 모은다. admin은 `?user=`·`?all=true`로 남의 대화
+/// 메타도 본다(내용은 아니다). 답하지 않은 노드는 `unreachable`에.
+#[utoipa::path(get, path = "/ai/conversations", tag = "ai", params(ConversationsParams),
+    responses((status = 200, body = AiConversationList), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn list_conversations(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Query(params): Query<ConversationsParams>,
+) -> Result<Json<AiConversationList>, ApiError> {
+    ready(&state)?;
+    let user = if params.all == Some(true) || params.user.is_some() {
+        if !is_admin(&state, &principal) {
+            return Err(ApiError::forbidden());
+        }
+        match &params.user {
+            None => None,
+            Some(who) => Some(match who.parse::<Uuid>() {
+                Ok(id) => id,
+                Err(_) => state
+                    .cluster
+                    .get_by_name::<UserSpec>(who)?
+                    .map(|u| u.id)
+                    .ok_or_else(|| ApiError::not_found("user not found"))?,
+            }),
+        }
+    } else {
+        Some(principal.user)
+    };
+    let mut conversations = match state.ai.local_call(&state, AiOp::List { user }).await? {
+        AiAnswer::Conversations(list) => list,
+        _ => return Err(unexpected()),
+    };
+    let mut unreachable = Vec::new();
+    let peers = peer_nodes(&state);
+    let asks = peers.iter().map(|(node, addr, name)| {
+        let state = &state;
+        async move {
+            (
+                name.clone(),
+                peer_call(state, *node, addr, AiOp::List { user }).await,
+            )
+        }
+    });
+    for (name, reply) in crate::fan_out::gather(asks.collect()).await {
+        match reply {
+            Ok(AiAnswer::Conversations(list)) => conversations.extend(list),
+            _ => unreachable.push(name),
+        }
+    }
+    conversations.sort_by_key(|c| std::cmp::Reverse((c.updated, c.id)));
+    Ok(Json(AiConversationList {
+        conversations,
+        unreachable,
+    }))
+}
+
+/// 질문 하나를 집 노드에 적는다: 새 대화면 이 노드(또는 egress 노드)가 집이 된다.
+async fn record_ask(
+    state: &Arc<AppState>,
+    spec: &AiAssistantSpec,
+    caller: Caller,
+    conversation: Option<Uuid>,
+    question: String,
+    context: Option<AiContextRef>,
+) -> Result<AiAccepted, ApiError> {
+    let answer = match conversation {
+        Some(id) => {
+            let op = AiOp::Record(AiRecord::Ask {
+                conversation,
+                asker: caller.to_asker(),
+                question,
+                context,
+            });
+            state.ai.conversation_call(state, id, op).await?
+        }
+        None if egress_here(state, spec) => {
+            let (id, turn) = state.ai.ask(state, caller, None, question, context).await?;
+            AiAnswer::Accepted {
+                conversation: id,
+                turn,
+            }
+        }
+        None => {
+            let op = AiOp::Record(AiRecord::Ask {
+                conversation: None,
+                asker: caller.to_asker(),
+                question,
+                context,
+            });
+            forward_to_egress(state, spec, op).await?
+        }
+    };
+    match answer {
+        AiAnswer::Accepted { conversation, turn } => Ok(AiAccepted {
+            id: conversation,
+            turn,
+        }),
+        _ => Err(unexpected()),
+    }
+}
+
+/// 새 대화를 시작한다(첫 질문). 202와 대화 id·차례 번호를 돌려주고, 답은 `stream`으로 온다. 대화는 이 노드에 산다
+/// (`egress_nodes`가 있고 이 노드가 그 안에 없으면 egress 노드에). 한도: 사용자당 동시 둘·노드당 여덟(429 `ai_busy`),
+/// 하루 토큰 예산(429 `ai_budget`).
+#[utoipa::path(post, path = "/ai/conversations", tag = "ai", request_body = AiAsk,
+    responses((status = 202, body = AiAccepted), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn create_conversation(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    ClientIp(ip): ClientIp,
+    audit: AuditNote,
+    headers: HeaderMap,
+    Json(req): Json<AiAsk>,
+) -> Result<(StatusCode, Json<AiAccepted>), ApiError> {
+    let spec = ready(&state)?;
+    let caller = Caller::from_request(&state, &principal, &headers, ip)?;
+    let chars = req.question.chars().count();
+    let accepted = record_ask(&state, &spec, caller, None, req.question, req.context).await?;
+    audit.detail(format!(
+        "ai.conversation.create conversation={} chars={chars}",
+        accepted.id
+    ));
+    Ok((StatusCode::ACCEPTED, Json(accepted)))
+}
+
+/// 대화의 화면 기록(가명을 푼 글 — `stream`과 같은 이벤트열). 주인만 본다 — 남의 대화는 404. admin은 남의 대화의
+/// 메타만 받는다(`meta_only: true`; `admin_transcripts`가 켜져 있으면 내용도).
+#[utoipa::path(get, path = "/ai/conversations/{id}", tag = "ai", params(("id" = Uuid, Path)),
+    responses((status = 200, body = AiConversationView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_conversation(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<AiConversationView>, ApiError> {
+    ready(&state)?;
+    let op = AiOp::Get {
+        conversation: id,
+        user: principal.user,
+        admin: is_admin(&state, &principal),
+        sent: false,
+    };
+    match state.ai.conversation_call(&state, id, op).await? {
+        AiAnswer::Conversation(view) => Ok(Json(*view)),
+        _ => Err(unexpected()),
+    }
+}
+
+/// 대화를 바로 지운다(주인만 — 도는 차례는 멈춘다). 감사 줄은 남는다.
+#[utoipa::path(delete, path = "/ai/conversations/{id}", tag = "ai", params(("id" = Uuid, Path)),
+    responses((status = 204), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn delete_conversation(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    ready(&state)?;
+    let op = AiOp::Delete {
+        conversation: id,
+        user: principal.user,
+    };
+    state.ai.conversation_call(&state, id, op).await?;
+    audit.detail(format!("ai.conversation.delete conversation={id}"));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 이 대화에서 공급자에 실제로 보낸 요청 몸들(가린 뒤 — API 키는 없다). 무엇이 클러스터 밖으로 나갔는지 직접 본다.
+/// 주인만(`admin_transcripts`가 켜져 있으면 admin도).
+#[utoipa::path(get, path = "/ai/conversations/{id}/sent", tag = "ai", params(("id" = Uuid, Path)),
+    responses((status = 200, body = AiSentView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_conversation_sent(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<AiSentView>, ApiError> {
+    ready(&state)?;
+    let op = AiOp::Get {
+        conversation: id,
+        user: principal.user,
+        admin: is_admin(&state, &principal),
+        sent: true,
+    };
+    match state.ai.conversation_call(&state, id, op).await? {
+        AiAnswer::Sent(view) => Ok(Json(view)),
+        _ => Err(unexpected()),
+    }
+}
+
+/// 대화에 이어 묻는다(주인만). 202와 차례 번호를 돌려준다. 앞 질문이 아직 돌고 있으면 429 `ai_busy`, 대화가 크기
+/// 한도에 이르렀으면 409 `ai_conversation_full`(새 대화를 시작한다).
+#[utoipa::path(post, path = "/ai/conversations/{id}/messages", tag = "ai",
+    params(("id" = Uuid, Path)), request_body = AiMessage,
+    responses((status = 202, body = AiAccepted), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn post_message(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    ClientIp(ip): ClientIp,
+    audit: AuditNote,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(req): Json<AiMessage>,
+) -> Result<(StatusCode, Json<AiAccepted>), ApiError> {
+    let spec = ready(&state)?;
+    let caller = Caller::from_request(&state, &principal, &headers, ip)?;
+    let chars = req.text.chars().count();
+    let accepted = record_ask(&state, &spec, caller, Some(id), req.text, req.context).await?;
+    audit.detail(format!(
+        "ai.conversation.message conversation={id} turn={} chars={chars}",
+        accepted.turn
+    ));
+    Ok((StatusCode::ACCEPTED, Json(accepted)))
+}
+
+/// 도는 차례를 멈춘다(주인만). 멈춘 차례는 API 기록에서 빠지고 다음 질문은 깨끗하게 이어진다.
+#[utoipa::path(post, path = "/ai/conversations/{id}/cancel", tag = "ai", params(("id" = Uuid, Path)),
+    responses((status = 200, body = AiCancelled), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn cancel_conversation(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<AiCancelled>, ApiError> {
+    ready(&state)?;
+    let op = AiOp::Record(AiRecord::Cancel {
+        conversation: id,
+        user: principal.user,
+    });
+    match state.ai.conversation_call(&state, id, op).await? {
+        AiAnswer::Cancelled { cancelled } => Ok(Json(AiCancelled { cancelled })),
+        _ => Err(unexpected()),
+    }
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct StreamParams {
+    /// 이 `seq`보다 뒤의 이벤트부터(기본 0 — 처음부터). `Last-Event-ID` 머리가 있으면 그 값이 이긴다.
+    pub after: Option<u64>,
+}
+
+fn sse_event(e: &AiSeqEvent) -> Event {
+    let data = serde_json::to_value(&e.event).unwrap_or_default();
+    Event::default()
+        .id(e.seq.to_string())
+        .event(data["type"].as_str().unwrap_or("message"))
+        .data(data.to_string())
+}
+
+/// 대화의 흐름(SSE): 기록을 다시 보낸 뒤 실시간으로 잇는다. 이벤트 이름은 `turn_start`·`user`·`progress`·`text`·
+/// `tool_call`·`tool_result`·`evidence`·`proposal`·`proposal_update`·`notice`·`usage`·`turn_end`·`error`, `data`는 그
+/// 이벤트의 JSON(`AiEvent`), `id`는 `seq`다. 끊기면 `Last-Event-ID`(또는 `?after=`)로 다시 잇는다. `notice`의
+/// `stream_reset`을 받으면 마지막 `usage`(없으면 `turn_start`) 뒤의 `text`·`progress`를 버린다. 주인만.
+#[utoipa::path(get, path = "/ai/conversations/{id}/stream", tag = "ai",
+    params(("id" = Uuid, Path), StreamParams, ("Last-Event-ID" = Option<u64>, Header)),
+    responses((status = 200, content_type = "text/event-stream", body = String,
+               description = "server-sent events; each data line is an AiEvent"),
+              (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn stream_conversation(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    Query(params): Query<StreamParams>,
+    headers: HeaderMap,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    ready(&state)?;
+    let after = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .or(params.after)
+        .unwrap_or(0);
+    let req = AiStreamRequest {
+        conversation: id,
+        user: principal.user,
+        admin: is_admin(&state, &principal),
+        after,
+    };
+    let events = match state.ai.home(&state, id).await? {
+        Home::Local => state.ai.local_stream(&state, &req)?,
+        Home::Remote(node, addr) => {
+            let peers = state.peers.clone().ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "node_unreachable",
+                    "no node-to-node connection",
+                )
+            })?;
+            peers
+                .ai_stream(node, &addr, req, PEER_TIMEOUT)
+                .await
+                .map_err(from_fault)?
+        }
+    };
+    Ok(Sse::new(events.map(|e| Ok(sse_event(&e)))).keep_alive(KeepAlive::default()))
+}
+
+/// 오늘(UTC) 쓴 토큰과 한도: 내 것과 클러스터 합(모든 노드). admin은 사용자별·노드별 표도 받는다.
+#[utoipa::path(get, path = "/ai/usage", tag = "ai",
+    responses((status = 200, body = AiUsageView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_ai_usage(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+) -> Result<Json<AiUsageView>, ApiError> {
+    let spec = ready(&state)?;
+    let day = store::day_of(store::now_ms());
+    let (by_node, unreachable) = state.ai.usage_by_node(&state, &day, true).await;
+    let mut users: BTreeMap<Uuid, AiUserUsage> = BTreeMap::new();
+    for (node, tokens) in &by_node {
+        for (user, tokens) in tokens {
+            let row = users.entry(*user).or_insert_with(|| AiUserUsage {
+                user: *user,
+                name: None,
+                tokens: 0,
+                nodes: BTreeMap::new(),
+            });
+            row.tokens += tokens;
+            row.nodes.insert(node.clone(), *tokens);
+        }
+    }
+    let table = if is_admin(&state, &principal) {
+        let mut rows: Vec<AiUserUsage> = users.values().cloned().collect();
+        for row in &mut rows {
+            row.name = state.cluster.get::<UserSpec>(row.user)?.map(|u| u.name);
+        }
+        rows.sort_by(|a, b| b.tokens.cmp(&a.tokens).then(a.user.cmp(&b.user)));
+        Some(rows)
+    } else {
+        None
+    };
+    Ok(Json(AiUsageView {
+        day,
+        tokens: users.get(&principal.user).map_or(0, |u| u.tokens),
+        daily_tokens_per_user: spec.limits.daily_tokens_per_user,
+        cluster_tokens: users.values().map(|u| u.tokens).sum(),
+        daily_tokens_cluster: spec.limits.daily_tokens_cluster,
+        users: table,
+        unreachable,
     }))
 }

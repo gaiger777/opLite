@@ -1,0 +1,278 @@
+//! AI 운영 도우미의 노드 사이 RPC(계획 84 §4.4): 대화는 집 노드의 로컬 파일이라, 집이 아닌 API 노드가 집 노드에 묻는다.
+//! 단항 `AiCall`(찾기·목록·보기·지우기·사용량·제안 읽기·기록·연결 시험 — JSON)과 서버 흐름 `AiStream`(대화 이벤트 —
+//! JSON, 첫 메시지는 열림 또는 거절). 인증·`assistant.use`는 API 노드가 보고, 집 노드는 대화 주인만 다시 맞춘다
+//! (남의 대화는 없는 것처럼 404). 처리는 orbivisor-api가 [`AiSource`]로 넣는다. 기능 `ai-assistant`를 모든 노드가 알릴
+//! 때만 부른다.
+
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use futures_util::stream::BoxStream;
+use orbivisor_types::ai::{
+    AiContextRef, AiConversationMeta, AiConversationView, AiProposalView, AiSentView, AiSeqEvent,
+    AiSettingsTest,
+};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// 질문한 사람의 자격 증명(도구 호출마다 집 노드가 아직 살아 있는지 다시 본다). 세션 쿠키 값은 비밀이라 `Debug`에 내지
+/// 않고, 집 노드도 메모리에만 둔다.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiAsker {
+    pub user: Uuid,
+    /// 세션으로 온 질문이면 그 쿠키 값
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// API 토큰으로 온 질문이면 그 토큰 id
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<Uuid>,
+    /// 질문 요청의 클라이언트 IP
+    pub ip: String,
+}
+
+impl std::fmt::Debug for AiAsker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiAsker")
+            .field("user", &self.user)
+            .field("session", &self.session.as_ref().map(|_| "***"))
+            .field("token", &self.token)
+            .field("ip", &self.ip)
+            .finish()
+    }
+}
+
+/// 집 노드에 적는 일
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "record", rename_all = "snake_case")]
+pub enum AiRecord {
+    /// 질문: `conversation`이 없으면 이 노드를 집으로 새 대화를 만든다(egress 노드 넘기기).
+    Ask {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conversation: Option<Uuid>,
+        asker: AiAsker,
+        question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context: Option<AiContextRef>,
+    },
+    /// 도는 차례를 멈춘다.
+    Cancel { conversation: Uuid, user: Uuid },
+}
+
+/// 집 노드에 할 일
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum AiOp {
+    /// 이 노드에 그 대화가 있나
+    Locate {
+        conversation: Uuid,
+    },
+    /// 이 노드의 대화 메타(`user`가 없으면 모든 사용자 — admin의 목록)
+    List {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<Uuid>,
+    },
+    /// 화면 기록(`sent`면 보낸 요청 몸들). `admin`이면 남의 대화도 본다(내용은 `admin_transcripts`일 때만).
+    Get {
+        conversation: Uuid,
+        user: Uuid,
+        #[serde(default)]
+        admin: bool,
+        #[serde(default)]
+        sent: bool,
+    },
+    Delete {
+        conversation: Uuid,
+        user: Uuid,
+    },
+    /// 그날(`YYYY-MM-DD`, UTC) 이 노드가 쓴 토큰(사용자별)
+    Usage {
+        day: String,
+    },
+    /// 제안 읽기(84-5)
+    Proposal {
+        id: String,
+        user: Uuid,
+    },
+    Record(AiRecord),
+    /// 저장된 설정으로 공급자 연결을 시험한다(egress 노드로 넘긴 `POST /ai/settings/test`).
+    Test,
+}
+
+/// `AiCall` 요청
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiCallRequest {
+    pub op: AiOp,
+}
+
+/// 집 노드의 답
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "answer", content = "value", rename_all = "snake_case")]
+pub enum AiAnswer {
+    /// 대화가 이 노드에 있다(주인)
+    Located {
+        owner: Uuid,
+    },
+    Conversations(Vec<AiConversationMeta>),
+    Conversation(Box<AiConversationView>),
+    Sent(AiSentView),
+    Deleted,
+    Usage(BTreeMap<Uuid, u64>),
+    Proposal(Box<AiProposalView>),
+    Accepted {
+        conversation: Uuid,
+        turn: u32,
+    },
+    Cancelled {
+        cancelled: bool,
+    },
+    Tested(AiSettingsTest),
+}
+
+/// 하지 못한 까닭(API 오류 그대로 — 상태 코드·코드·문구)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[error("{message}")]
+pub struct AiFault {
+    pub status: u16,
+    pub code: String,
+    pub message: String,
+}
+
+impl AiFault {
+    pub fn new(status: u16, code: impl Into<String>, message: impl Into<String>) -> Self {
+        AiFault {
+            status,
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    pub fn not_found() -> Self {
+        Self::new(404, "not_found", "conversation not found")
+    }
+
+    /// 그 노드에 닿지 못했다(503 `node_unreachable`)
+    pub fn unreachable(why: impl std::fmt::Display) -> Self {
+        Self::new(
+            503,
+            "node_unreachable",
+            format!("the assistant's node did not answer: {why}"),
+        )
+    }
+
+    /// 그 노드가 이 RPC를 모른다(409 `cluster_upgrading`)
+    pub fn unsupported() -> Self {
+        Self::new(
+            409,
+            "cluster_upgrading",
+            "that node does not support the AI assistant yet; upgrade it first",
+        )
+    }
+}
+
+/// `AiCall`의 답
+pub type AiReply = Result<AiAnswer, AiFault>;
+
+/// `AiStream` 요청: `after`보다 큰 `seq`의 기록을 다시 보내고 그 뒤로 실시간
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiStreamRequest {
+    pub conversation: Uuid,
+    pub user: Uuid,
+    #[serde(default)]
+    pub admin: bool,
+    #[serde(default)]
+    pub after: u64,
+}
+
+/// `AiStream`의 흐름 메시지: 첫 메시지는 `open` 또는 `fault`, 그 뒤로 `event`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "frame", content = "value", rename_all = "snake_case")]
+pub enum AiStreamFrame {
+    Open,
+    Fault(AiFault),
+    Event(Box<AiSeqEvent>),
+}
+
+/// 대화 이벤트의 흐름. 끝나면(대화가 지워졌거나 받는 쪽이 밀림) 받는 쪽이 `Last-Event-ID`로 다시 잇는다.
+pub type AiEventStream = BoxStream<'static, AiSeqEvent>;
+
+/// 이 노드의 도우미(orbivisor-api의 `AiService`)
+#[async_trait]
+pub trait AiSource: Send + Sync {
+    async fn call(&self, req: AiCallRequest) -> AiReply;
+
+    async fn stream(&self, req: AiStreamRequest) -> Result<AiEventStream, AiFault>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_round_trip_and_the_cookie_stays_out_of_debug() {
+        let asker = AiAsker {
+            user: Uuid::nil(),
+            session: Some("c00kie-value".into()),
+            token: None,
+            ip: "192.0.2.7".into(),
+        };
+        assert!(!format!("{asker:?}").contains("c00kie"));
+        let ops = [
+            AiOp::Locate {
+                conversation: Uuid::nil(),
+            },
+            AiOp::List { user: None },
+            AiOp::Get {
+                conversation: Uuid::nil(),
+                user: Uuid::nil(),
+                admin: true,
+                sent: false,
+            },
+            AiOp::Delete {
+                conversation: Uuid::nil(),
+                user: Uuid::nil(),
+            },
+            AiOp::Usage {
+                day: "2026-12-02".into(),
+            },
+            AiOp::Proposal {
+                id: "p-1".into(),
+                user: Uuid::nil(),
+            },
+            AiOp::Record(AiRecord::Ask {
+                conversation: None,
+                asker,
+                question: "why".into(),
+                context: None,
+            }),
+            AiOp::Record(AiRecord::Cancel {
+                conversation: Uuid::nil(),
+                user: Uuid::nil(),
+            }),
+            AiOp::Test,
+        ];
+        for op in ops {
+            let req = AiCallRequest { op };
+            let back: AiCallRequest =
+                serde_json::from_value(serde_json::to_value(&req).unwrap()).unwrap();
+            assert_eq!(back, req);
+        }
+        let replies: [AiReply; 3] = [
+            Ok(AiAnswer::Located { owner: Uuid::nil() }),
+            Ok(AiAnswer::Usage(BTreeMap::from([(Uuid::nil(), 7)]))),
+            Err(AiFault::not_found()),
+        ];
+        for reply in replies {
+            let back: AiReply =
+                serde_json::from_value(serde_json::to_value(&reply).unwrap()).unwrap();
+            assert_eq!(back, reply);
+        }
+        for frame in [
+            AiStreamFrame::Open,
+            AiStreamFrame::Fault(AiFault::unsupported()),
+        ] {
+            let back: AiStreamFrame =
+                serde_json::from_value(serde_json::to_value(&frame).unwrap()).unwrap();
+            assert_eq!(back, frame);
+        }
+    }
+}

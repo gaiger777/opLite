@@ -7,6 +7,7 @@
 //! 끝났거나 쓸 수 없게 된(주인이 없거나 비밀번호가 바뀐) 로그인 세션을 지운다(가용성 설계 §4). 실패로 끝낸
 //! Ceph Task가 잡은 자리(`CephStatus.pending`)를 놓는다. 어느 노드도 가리키지 않고 만든 지 1시간이 넘은 CPU 카탈로그
 //! (계획 63 §7)를 지우고, 클러스터 CPU 기준을 다시 셈해 기록한다([`crate::cpu_baseline`], 계획 63 §9).
+//! 리더가 아니어도 하는 일 하나: 이 노드의 AI 도우미 대화·사용량 파일의 보존 청소(계획 84 §7).
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -100,12 +101,18 @@ async fn run(
     mut shutdown: oneshot::Receiver<()>,
 ) {
     let mut seen = Seen::default();
+    let mut ai_swept: Option<Instant> = None;
     let mut interval = tokio::time::interval(config.tick);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = &mut shutdown => return,
             _ = interval.tick() => {}
+        }
+        // AI 도우미의 대화·사용량 파일은 노드마다 있으니 리더가 아니어도 치운다(계획 84 §7 보존).
+        if ai_swept.is_none_or(|at| at.elapsed() >= AI_SWEEP_EVERY) {
+            ai_swept = Some(Instant::now());
+            state.ai.sweep(&state);
         }
         // 선거 중에는 기록이 오래 걸릴 수 있으므로 종료 요청과 겨룬다.
         tokio::select! {
@@ -127,6 +134,9 @@ struct Seen {
     /// 고아 grant·그룹 멤버를 마지막으로 정리한 시각
     grants_swept: Option<Instant>,
 }
+
+/// AI 도우미 대화 파일의 보존 청소 간격(노드마다 — 보존은 일 단위라 한 시간마다면 넉넉하다)
+const AI_SWEEP_EVERY: Duration = Duration::from_secs(3600);
 
 /// 고아 grant·그룹 멤버 정리 간격(지우기 핸들러가 바로 정리하므로 놓친 것만 줍는다)
 const GRANT_SWEEP_EVERY: Duration = Duration::from_secs(60);

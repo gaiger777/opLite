@@ -277,6 +277,19 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ai::api::get_ai_settings, ai::api::put_ai_settings))
         .routes(routes!(ai::api::test_ai_settings))
         .routes(routes!(ai::api::get_ai_disclosure))
+        .routes(routes!(
+            ai::api::list_conversations,
+            ai::api::create_conversation
+        ))
+        .routes(routes!(
+            ai::api::get_conversation,
+            ai::api::delete_conversation
+        ))
+        .routes(routes!(ai::api::get_conversation_sent))
+        .routes(routes!(ai::api::post_message))
+        .routes(routes!(ai::api::stream_conversation))
+        .routes(routes!(ai::api::cancel_conversation))
+        .routes(routes!(ai::api::get_ai_usage))
         .routes(routes!(metrics::get_node_metrics))
         .routes(routes!(metrics::list_node_metrics))
         .routes(routes!(metrics::list_vm_metrics))
@@ -709,6 +722,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         ))
         .with_state(state.clone());
     // 도우미의 도구가 이 라우터를 그 사용자의 주체로 부른다(계획 84 §5.2 — 경로표·처리기 검사가 REST와 한 길).
-    state.ai.set_router(router.clone());
+    state.ai.attach(&state, router.clone());
     router
 }

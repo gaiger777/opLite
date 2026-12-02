@@ -430,3 +430,12 @@ SSE 이벤트: `turn_start`, `progress`(생각 요약 조각), `text`(답 조각
 - **강제 끄기**: `vm_action`의 `stop`(강제 끄기)은 제안으로 허용한다 — 다른 제안처럼 미리 보기 카드 + 사람 승인.
 - **API 키 지우기(84-1)**: `PUT /ai/settings`에서 키를 빼거나 빈 글이면 저장된 키를 둔다. 키만 지우는 길은 두지 않았다 — 끄기는
   `enabled: false`, 새 키는 덮어쓰기.
+- **연결 시험(84-4)**: `POST /ai/settings/test`는 꺼져 있어도 된다(관리자가 켜기 전에 키를 시험 — 감사에 남는다). `egress_nodes`가
+  있고 받은 노드가 그 안에 없으면 409 대신 egress 노드로 넘겨(peer `AiCall` `Test`) 거기서 보낸다.
+- **대화 끝점의 경로표(84-4)**: `/ai/conversations/{id}…`도 `Root(AssistantUse)` + 처리기의 주인 확인이다(§8.1의 `Handler`보다
+  좁다 — `assistant.use`를 잃으면 자기 대화도 못 읽는다).
+- **흐름 이벤트(84-4)**: `user`(질문 글)를 더했다. 흐름 도중 다시 부르기·거절·오류는 `notice` `stream_reset`으로 알린다 — 받는 쪽은
+  마지막 `usage`(없으면 `turn_start`) 뒤의 `text`·`progress`를 버린다. 인용 검사는 흐름에서 한다(없는 근거 id는 나가기 전에 지움).
+- **egress 노드 밖의 옛 대화(84-4)**: `egress_nodes`를 둔 뒤 그 밖의 노드에 사는 대화에는 더 묻지 못한다(409 `ai_egress_node` —
+  읽기·지우기는 됨). 대화를 옮기지 않는다.
+- **맥락 앞머리의 시각(84-4)**: UTC만 넣는다(클러스터 시간대 설정이 없다).

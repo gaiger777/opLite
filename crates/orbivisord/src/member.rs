@@ -283,6 +283,8 @@ impl Services {
         {
             self.api.task.abort();
         }
+        // AI 도우미: 도는 차례를 멈추고 라우터를 놓는다(라우터가 API 상태를 쥐고 있어 놓지 않으면 상태가 남는다).
+        self.state.ai.detach();
         // 본딩 알림이 감사 로그에 쓰므로 그보다 먼저 멈춘다.
         self.health.shutdown().await;
         self.audit.shutdown().await;
@@ -723,6 +725,10 @@ impl Member {
             config.run_dir.clone(),
             config.data_dir.clone(),
         ));
+        // AI 도우미(계획 84): 대화·사용량 파일은 이 노드의 `{data_dir}/ai`. API와 노드 사이 RPC(`AiCall`·`AiStream`)가 함께 쓴다.
+        let ai = Arc::new(orbivisor_api::ai::service::AiService::new(
+            config.data_dir.join("ai"),
+        ));
         // 밀어 둔 펌웨어 사본의 변수 크기를 이 노드의 템플릿과 견준다.
         let vars_templates = VarsTemplates {
             uefi: host.profile.uefi_vars_template.clone(),
@@ -745,6 +751,7 @@ impl Member {
             .with_firmware_copies(vars_templates)
             .with_guest_agent(guest.clone())
             .with_file_restore(file_sessions.clone())
+            .with_ai(ai.clone())
             // VM 내보내기 파일(계획 72): 이 노드의 로컬 풀에 쓴 OVF 패키지를 다른 API 노드가 받아 간다.
             .with_exports(Arc::new(orbivisor_api::ExportFiles {
                 cluster: cluster.clone(),
@@ -803,6 +810,7 @@ impl Member {
             state.alerts = Some(alert_book);
             state.guest = Some(guest.clone());
             state.file_restore = file_sessions.clone();
+            state.ai = ai.clone();
             state.topology = topology_source.clone();
             state.hardware = hardware_source.clone();
             state.fence = fence;

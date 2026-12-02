@@ -108,6 +108,8 @@ struct Node {
     guest: Arc<NodeGuest>,
     /// 이 노드의 파일 복원 세션 등록부(도우미 이미지가 있는 노드 — API·노드 간 서버·Task 실행기가 함께 쓴다)
     file_sessions: Arc<orbivisor_api::FileRestoreSessions>,
+    /// 이 노드의 AI 도우미(계획 84 — API와 노드 간 서버가 함께 쓴다)
+    ai: Arc<orbivisor_api::ai::service::AiService>,
 }
 
 impl Node {
@@ -167,6 +169,9 @@ impl Node {
                 passwords: Default::default(),
                 hv,
             }),
+            ai: Arc::new(orbivisor_api::ai::service::AiService::new(
+                root.path().join(format!("{id}-ai")),
+            )),
             file_sessions: {
                 let dir = root.path().join(format!("{id}-fr"));
                 let state = common::file_restore::node_state(
@@ -240,6 +245,7 @@ impl Node {
             .with_audit(audit.clone())
             .with_guest_agent(self.guest.clone())
             .with_file_restore(self.file_sessions.clone())
+            .with_ai(self.ai.clone())
             .with_exports(Arc::new(orbivisor_api::ExportFiles {
                 cluster: self.cluster.clone(),
                 mount_root: MOUNT_ROOT.into(),
@@ -293,6 +299,8 @@ impl Node {
             hv.clone(),
             work.join("uploads"),
         );
+        // opld처럼 API와 노드 간 서버가 같은 AI 도우미를 쓴다(대화 파일은 `work/ai`).
+        state.ai = self.ai.clone();
         state.peers = Some(self.peers.clone());
         state.audit = audit;
         state.metrics = metrics;
@@ -3908,4 +3916,339 @@ async fn vm_exports_on_another_node_are_relayed() {
     let (status, _, disk) = get("?format=ovf&file=web-disk0.vmdk").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(disk, vec![7u8; 3000]);
+}
+
+// ---- AI 운영 도우미(계획 84-4) ----
+
+/// `admin`의 노드에 설정을 두고, `other` 노드가 그 리비전을 볼 때까지 기다린다(읽기는 노드 로컬이다).
+async fn ai_configure(
+    admin: &common::Client,
+    other: &common::Client,
+    fake: &common::anthropic::FakeAnthropic,
+    more: serde_json::Value,
+) {
+    let mut body = serde_json::json!({
+        "enabled": true, "api_key": "sk-ant-api03-T0P-s3cret",
+        "base_url": fake.base_url, "ca_pem": fake.ca_pem,
+    });
+    for (key, value) in more.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    let (status, view) = admin.put("/ai/settings", body, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let start = Instant::now();
+    loop {
+        let (_, seen) = other.get("/ai/settings").await;
+        if seen["revision"] == view["revision"] {
+            return;
+        }
+        assert!(start.elapsed() < WAIT, "the other node did not see {view}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// 차례가 끝날 때까지 기다려 화면 기록을 돌려준다.
+async fn ai_finished(client: &common::Client, id: &str) -> serde_json::Value {
+    let start = Instant::now();
+    loop {
+        let (status, view) = client.get(&format!("/ai/conversations/{id}")).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        if view["running"] == false {
+            return view;
+        }
+        assert!(start.elapsed() < WAIT, "the turn did not finish: {view}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// SSE를 `turn_end`를 `ends`번 볼 때까지 읽는다: (id, 이벤트 이름)
+async fn ai_stream(
+    client: &common::Client,
+    path: &str,
+    last_event_id: Option<u64>,
+    ends: usize,
+) -> Vec<(u64, String)> {
+    let mut request = client
+        .http
+        .get(format!("{}/api/v1{path}", client.base))
+        .bearer_auth(client.token.as_ref().unwrap());
+    if let Some(id) = last_event_id {
+        request = request.header("last-event-id", id.to_string());
+    }
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.bytes_stream();
+    let mut buffer = String::new();
+    let mut out = Vec::new();
+    let read = async {
+        while let Some(chunk) = stream.next().await {
+            buffer.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+            while let Some(end) = buffer.find("\n\n") {
+                let block: String = buffer.drain(..end + 2).collect();
+                let field = |name: &str| {
+                    block
+                        .lines()
+                        .find_map(|l| l.strip_prefix(name))
+                        .map(|v| v.trim().to_string())
+                };
+                if let (Some(id), Some(event)) = (field("id:"), field("event:")) {
+                    out.push((id.parse().unwrap(), event));
+                }
+                if out.iter().filter(|e| e.1 == "turn_end").count() >= ends {
+                    return;
+                }
+            }
+        }
+    };
+    tokio::time::timeout(WAIT, read)
+        .await
+        .expect("the stream did not reach turn_end");
+    out
+}
+
+/// 대화는 질문을 받은 노드(집)의 로컬 파일이다. 집이 아닌 노드의 API로도 목록·보기·`sent`·흐름(다시 잇기)·이어 묻기·취소·
+/// 지우기가 된다(노드 사이 `AiCall`·`AiStream`). 남의 대화는 다른 노드를 거쳐도 404, 사용량은 두 노드의 합이다.
+#[tokio::test]
+async fn ai_conversations_are_reached_through_any_node() {
+    use common::anthropic::{FakeAnthropic, Message};
+    let (root, a, b) = two_nodes().await;
+    let admin_a = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let admin_b = login_at(&b.base, "admin", ADMIN_PASSWORD).await;
+    let fake = FakeAnthropic::start().await;
+    ai_configure(&admin_a, &admin_b, &fake, serde_json::json!({})).await;
+
+    // A에서 묻는다: 집은 node1, 파일은 A의 디렉터리에만 있다.
+    fake.push(Message::default().tool_use("t1", "cluster_overview", serde_json::json!({})));
+    fake.push(Message::text("Two nodes are up [e1]."));
+    let (status, got) = admin_a
+        .post(
+            "/ai/conversations",
+            serde_json::json!({ "question": "how are we?" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    let id = got["id"].as_str().unwrap().to_string();
+    let path = format!("/ai/conversations/{id}");
+
+    // B의 API로 본다.
+    let view = ai_finished(&admin_b, &id).await;
+    assert_eq!(view["meta"]["home_node"], "node1", "{view}");
+    assert_eq!(view["meta"]["tool_calls"], 1);
+    let last = view["events"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["event"]["stop_reason"], "end_turn", "{view}");
+    assert_eq!(view, ai_finished(&admin_a, &id).await);
+    let files = |node: &Node| {
+        let dir = root
+            .path()
+            .join(format!("{}-ai", node.id))
+            .join("conversations");
+        std::fs::read_dir(dir).map_or(0, |d| d.count())
+    };
+    assert_eq!((files(&a), files(&b)), (1, 0));
+    for client in [&admin_a, &admin_b] {
+        let (status, list) = client.get("/ai/conversations").await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        assert_eq!(list["conversations"].as_array().unwrap().len(), 1, "{list}");
+        assert_eq!(list["conversations"][0]["home_node"], "node1");
+        assert!(list.get("unreachable").is_none(), "{list}");
+    }
+    let (status, sent) = admin_b.get(&format!("{path}/sent")).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    assert_eq!(sent["requests"].as_array().unwrap().len(), 2);
+    assert_eq!(sent["requests"][1], fake.requests()[1].body);
+
+    // 흐름: B를 거쳐 처음부터, 그리고 `Last-Event-ID`로 이어서
+    let all = ai_stream(&admin_b, &format!("{path}/stream"), None, 1).await;
+    assert_eq!(all[0].1, "turn_start");
+    assert_eq!(all.last().unwrap().1, "turn_end");
+    assert_eq!(all.len(), view["events"].as_array().unwrap().len());
+    // B로 이어 묻는다: 차례는 집(A)에서 돈다. 실시간 흐름도 B를 거쳐 온다.
+    fake.push(Message::text("Still fine.").delay(Duration::from_millis(300)));
+    let (status, got) = admin_b
+        .post(
+            &format!("{path}/messages"),
+            serde_json::json!({ "text": "and now?" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    assert_eq!(got["turn"], 2);
+    let seen = all.last().unwrap().0;
+    let resumed = ai_stream(&admin_b, &format!("{path}/stream"), Some(seen), 1).await;
+    assert_eq!(resumed[0].1, "turn_start", "{resumed:?}");
+    assert!(resumed.iter().all(|e| e.0 > seen));
+    assert!(resumed.iter().any(|e| e.1 == "text"));
+    ai_finished(&admin_b, &id).await;
+    assert_eq!((files(&a), files(&b)), (1, 0));
+    assert_eq!(
+        fake.requests()[2].body["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+
+    // 남의 대화는 다른 노드를 거쳐도 404, admin이 아닌 사용자의 목록에는 없다.
+    let (status, body) = admin_a
+        .post(
+            "/users",
+            serde_json::json!({ "name": "bob", "password": "password-1", "role": "operator" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let start = Instant::now();
+    while b.cluster.get_by_name::<UserSpec>("bob").unwrap().is_none() {
+        assert!(start.elapsed() < WAIT, "node2 did not see the new user");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let bob_b = login_at(&b.base, "bob", "password-1").await;
+    for got in [
+        bob_b.get(&path).await,
+        bob_b.get(&format!("{path}/sent")).await,
+        bob_b.get(&format!("{path}/stream")).await,
+        bob_b.delete(&path).await,
+        bob_b
+            .post(&format!("{path}/cancel"), serde_json::json!({}))
+            .await,
+    ] {
+        assert_eq!(got.0, StatusCode::NOT_FOUND, "{}", got.1);
+    }
+    let (_, list) = bob_b.get("/ai/conversations").await;
+    assert_eq!(list["conversations"], serde_json::json!([]));
+
+    // 사용량: A가 쓴 것을 B에서도 본다(노드별 표).
+    let (status, usage) = admin_b.get("/ai/usage").await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    assert_eq!(usage["tokens"], 360, "{usage}");
+    assert_eq!(usage["users"][0]["nodes"]["node1"], 360, "{usage}");
+
+    // B로 취소·지우기
+    fake.push(Message::text("late").delay(Duration::from_secs(30)));
+    let (status, _) = admin_b
+        .post(
+            &format!("{path}/messages"),
+            serde_json::json!({ "text": "slow one" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let (status, got) = admin_b
+        .post(&format!("{path}/cancel"), serde_json::json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["cancelled"], true);
+    let view = ai_finished(&admin_b, &id).await;
+    let last = view["events"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["event"]["stop_reason"], "cancelled");
+    let (status, _) = admin_b.delete(&path).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(files(&a), 1, "the user directory stays until the sweep");
+    assert_eq!(admin_a.get(&path).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(admin_b.get(&path).await.0, StatusCode::NOT_FOUND);
+}
+
+/// `egress_nodes`가 있으면 그 노드만 공급자에 연결한다: 다른 노드가 받은 새 질문과 연결 시험은 egress 노드로 넘어가고,
+/// 대화는 거기 산다. 예산은 두 노드의 사용량을 합쳐 본다.
+#[tokio::test]
+async fn ai_questions_are_handed_to_an_egress_node() {
+    use common::anthropic::{FakeAnthropic, Message};
+    let (root, a, b) = two_nodes().await;
+    let admin_a = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let admin_b = login_at(&b.base, "admin", ADMIN_PASSWORD).await;
+    let fake = FakeAnthropic::start().await;
+    let files = |node: &Node| {
+        let dir = root
+            .path()
+            .join(format!("{}-ai", node.id))
+            .join("conversations");
+        std::fs::read_dir(dir)
+            .ok()
+            .and_then(|mut d| d.next())
+            .and_then(|user| std::fs::read_dir(user.unwrap().path()).ok())
+            .map_or(0, |d| d.count())
+    };
+
+    // egress 노드를 두기 전: A에서 한 번 묻는다(A가 120 토큰을 쓴다).
+    ai_configure(&admin_a, &admin_b, &fake, serde_json::json!({})).await;
+    fake.push(Message::text("on node1"));
+    let (status, got) = admin_a
+        .post("/ai/conversations", serde_json::json!({ "question": "q0" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    let old = got["id"].as_str().unwrap().to_string();
+    ai_finished(&admin_a, &old).await;
+    assert_eq!((files(&a), files(&b)), (1, 0));
+
+    // 이제 node2만 바깥에 연결한다.
+    ai_configure(
+        &admin_a,
+        &admin_b,
+        &fake,
+        serde_json::json!({ "egress_nodes": ["node2"] }),
+    )
+    .await;
+    // 연결 시험: A가 받아 B로 넘긴다.
+    fake.push(Message::text("pong"));
+    let (status, got) = admin_a
+        .post("/ai/settings/test", serde_json::json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["ok"], true, "{got}");
+    assert_eq!(fake.requests().len(), 2);
+
+    // A가 받은 새 질문: 집은 node2
+    fake.push(Message::default().tool_use("t1", "cluster_overview", serde_json::json!({})));
+    fake.push(Message::text("Answered from node2 [e1]."));
+    let (status, got) = admin_a
+        .post("/ai/conversations", serde_json::json!({ "question": "q1" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    let id = got["id"].as_str().unwrap().to_string();
+    let view = ai_finished(&admin_a, &id).await;
+    assert_eq!(view["meta"]["home_node"], "node2", "{view}");
+    assert_eq!(view["meta"]["owner"], "admin");
+    assert_eq!(view["meta"]["tool_calls"], 1, "{view}");
+    assert_eq!((files(&a), files(&b)), (1, 1));
+    // 도구는 집 노드의 라우터로, 물은 사람의 권한으로 돌았다.
+    let results: Vec<&serde_json::Value> = view["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["event"]["type"] == "tool_result")
+        .collect();
+    assert_eq!(results[0]["event"]["status"], "ok", "{view}");
+
+    // egress가 아닌 노드에 사는 옛 대화에는 더 묻지 못한다(그 노드는 연결하지 않는다) — 읽기는 된다.
+    let got = admin_b
+        .post(
+            &format!("/ai/conversations/{old}/messages"),
+            serde_json::json!({ "text": "more" }),
+        )
+        .await;
+    assert_eq!(got.0, StatusCode::CONFLICT, "{}", got.1);
+    assert_eq!(got.1["code"], "ai_egress_node", "{}", got.1);
+    assert_eq!(
+        admin_b.get(&format!("/ai/conversations/{old}")).await.0,
+        StatusCode::OK
+    );
+    let (_, list) = admin_a.get("/ai/conversations").await;
+    assert_eq!(list["conversations"].as_array().unwrap().len(), 2, "{list}");
+
+    // 예산은 두 노드의 합: node1 120 + node2 240 = 360
+    let (_, usage) = admin_a.get("/ai/usage").await;
+    assert_eq!(usage["tokens"], 360, "{usage}");
+    assert_eq!(usage["users"][0]["nodes"]["node1"], 120, "{usage}");
+    assert_eq!(usage["users"][0]["nodes"]["node2"], 240, "{usage}");
+    ai_configure(
+        &admin_a,
+        &admin_b,
+        &fake,
+        serde_json::json!({ "egress_nodes": ["node2"], "limits": { "daily_tokens_per_user": 300 } }),
+    )
+    .await;
+    let before = fake.requests().len();
+    let got = admin_a
+        .post("/ai/conversations", serde_json::json!({ "question": "q2" }))
+        .await;
+    assert_eq!(got.0, StatusCode::TOO_MANY_REQUESTS, "{}", got.1);
+    assert_eq!(got.1["code"], "ai_budget", "{}", got.1);
+    assert_eq!(fake.requests().len(), before);
 }

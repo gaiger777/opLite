@@ -213,6 +213,46 @@ impl Caller {
     pub fn user(&self) -> Uuid {
         self.user
     }
+
+    pub fn ip(&self) -> IpAddr {
+        self.ip
+    }
+
+    /// 토큰으로 온 질문인가(감사 줄의 인증 방법)
+    pub fn by_token(&self) -> bool {
+        matches!(self.credential, Credential::Token(_))
+    }
+
+    /// 집 노드로 넘길 꼴(노드 사이 RPC — 계획 84 §4.4)
+    pub fn to_asker(&self) -> orbivisor_peer::AiAsker {
+        let (session, token) = match &self.credential {
+            Credential::Session(cookie) => (Some(cookie.clone()), None),
+            Credential::Token(id) => (None, Some(*id)),
+        };
+        orbivisor_peer::AiAsker {
+            user: self.user,
+            session,
+            token,
+            ip: self.ip.to_string(),
+        }
+    }
+
+    /// 다른 노드가 넘긴 질문의 자격 증명. 세션도 토큰도 없으면 None.
+    pub fn from_asker(asker: &orbivisor_peer::AiAsker) -> Option<Self> {
+        let credential = match (&asker.session, asker.token) {
+            (_, Some(token)) => Credential::Token(token),
+            (Some(cookie), None) => Credential::Session(cookie.clone()),
+            (None, None) => return None,
+        };
+        Some(Self {
+            user: asker.user,
+            credential,
+            ip: asker
+                .ip
+                .parse()
+                .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+        })
+    }
 }
 
 impl AppState {
@@ -579,7 +619,7 @@ pub async fn run_tool(
         );
     };
     let tag = AiCallTag::new(run.conversation, run.turn, run.call_id);
-    let api = Api::new(router, principal, caller.ip, tag);
+    let api = Api::new(&router, principal, caller.ip, tag);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
@@ -643,7 +683,7 @@ pub async fn learn_visible_names(
         return;
     };
     let api = Api::new(
-        router,
+        &router,
         principal,
         caller.ip,
         AiCallTag::new(conversation, 0, "names"),
