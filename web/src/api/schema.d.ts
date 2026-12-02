@@ -168,6 +168,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ai/settings/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 저장된 설정(주소·CA·키·모델)으로 `max_tokens: 16`짜리 요청 하나를 보내 본다. 답한 모델·걸린 시간·오류 분류만 돌려준다
+         *     (공급자가 답하지 않아도 200 — `ok: false`와 `error`). 꺼져 있으면 바깥에 연결하지 않는다(404 `ai_disabled`). 키가 없으면
+         *     400, `egress_nodes`가 있는데 이 노드가 그 안에 없으면 409 `ai_egress_node`(그 노드로 보낸다).
+         */
+        post: operations["test_ai_settings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/alert-rules": {
         parameters: {
             query?: never;
@@ -6349,6 +6370,18 @@ export interface components {
          * @enum {string}
          */
         AiProvider: "anthropic";
+        /** @description 공급자 호출의 실패(관리자에게 보이는 꼴) */
+        AiProviderError: {
+            /** @description `ai_provider_auth`(키·권한)·`ai_provider_request`(주소·모델·요청 모양)·`ai_provider_unavailable`(연결·한도·장애) */
+            code: string;
+            /** @description 공급자의 오류 문구 */
+            message: string;
+            /**
+             * Format: int32
+             * @description 공급자의 HTTP 상태(응답을 받았으면)
+             */
+            status?: number;
+        };
         /** @description 가리기(§5.4): 켠 값은 대화마다 일관된 가명(`ip-1`·`mac-1`·`user-1`·`vm-a1`)으로 바꿔 보낸다. */
         AiRedaction: {
             /** @default truncate */
@@ -6373,6 +6406,18 @@ export interface components {
              * @default true
              */
             users: boolean;
+        };
+        /** @description `POST /ai/settings/test`의 결과: 저장된 설정으로 작은 요청 하나를 보내 본 것 */
+        AiSettingsTest: {
+            error?: components["schemas"]["AiProviderError"];
+            /**
+             * Format: int64
+             * @description 답(또는 오류)까지 걸린 시간
+             */
+            latency_ms: number;
+            /** @description 답한 모델 */
+            model?: string;
+            ok: boolean;
         };
         /** @description `GET/PUT /ai/settings`의 응답: 설정에서 API 키를 빼고 `has_api_key`만 */
         AiSettingsView: {
@@ -24627,6 +24672,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiSettingsView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_ai_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettingsTest"];
                 };
             };
             "4XX": {

@@ -1,17 +1,20 @@
-//! `/ai/settings`(admin — API 키는 쓰기 전용, 응답은 `has_api_key`만)와 `/ai/disclosure`(`assistant.use` — 무엇이 어디로
+//! `/ai/settings`(admin — API 키는 쓰기 전용, 응답은 `has_api_key`만)·`/ai/settings/test`(연결 시험)와 `/ai/disclosure`(`assistant.use` — 무엇이 어디로
 //! 나가는지). 모두 기능 `ai-assistant`를 모든 노드가 알 때만(409 `cluster_upgrading`). 꺼져 있으면 설정 끝점 밖의 `/ai/*`는
 //! 404 `ai_disabled`다(계획 84 §8.1).
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use orbivisor_types::ai::{
-    AI_ASSISTANT_NAME, AiAssistant, AiAssistantSpec, AiDisclosure, AiSettingsView,
+    AI_ASSISTANT_NAME, AiAssistant, AiAssistantSpec, AiDisclosure, AiProviderError, AiSettingsTest,
+    AiSettingsView,
 };
 use orbivisor_types::node::{AI_ASSISTANT, NodeSpec};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 
+use super::client::{AnthropicClient, ClientConfig, ModelClient, ModelError, ModelRequest};
 use crate::auth::{Action, Principal};
 use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
@@ -121,11 +124,89 @@ pub async fn get_ai_disclosure(
     require_feature(&state.cluster, AI_ASSISTANT)?;
     let spec = stored(&state)?.map(|s| s.spec).unwrap_or_default();
     if !spec.enabled {
-        return Err(ApiError::new(
-            StatusCode::NOT_FOUND,
-            "ai_disabled",
-            "the AI assistant is turned off; an administrator can turn it on in Settings",
-        ));
+        return Err(ai_disabled());
     }
     Ok(Json(AiDisclosure::new(&spec)))
+}
+
+fn ai_disabled() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "ai_disabled",
+        "the AI assistant is turned off; an administrator can turn it on in Settings",
+    )
+}
+
+/// 연결 시험의 응답 토큰(생각 + 글)
+const TEST_MAX_TOKENS: u32 = 16;
+
+fn provider_error(e: &ModelError) -> AiProviderError {
+    AiProviderError {
+        code: e.code().into(),
+        status: e.status,
+        message: e.message.clone(),
+    }
+}
+
+/// 저장된 설정(주소·CA·키·모델)으로 `max_tokens: 16`짜리 요청 하나를 보내 본다. 답한 모델·걸린 시간·오류 분류만 돌려준다
+/// (공급자가 답하지 않아도 200 — `ok: false`와 `error`). 꺼져 있으면 바깥에 연결하지 않는다(404 `ai_disabled`). 키가 없으면
+/// 400, `egress_nodes`가 있는데 이 노드가 그 안에 없으면 409 `ai_egress_node`(그 노드로 보낸다).
+#[utoipa::path(post, path = "/ai/settings/test", tag = "ai",
+    responses((status = 200, body = AiSettingsTest), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn test_ai_settings(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+) -> Result<Json<AiSettingsTest>, ApiError> {
+    state.authorize(&principal, Action::Write, AiAssistantSpec::KIND)?;
+    require_feature(&state.cluster, AI_ASSISTANT)?;
+    let spec = stored(&state)?.map(|s| s.spec).unwrap_or_default();
+    if !spec.enabled {
+        return Err(ai_disabled());
+    }
+    if spec.api_key.is_none() {
+        return Err(ApiError::bad_request("no API key is stored"));
+    }
+    if !spec.egress_nodes.is_empty() {
+        let here = state.cluster.get::<NodeSpec>(state.node)?.map(|n| n.name);
+        if !here.is_some_and(|name| spec.egress_nodes.contains(&name)) {
+            return Err(ApiError::conflict(
+                "ai_egress_node",
+                format!(
+                    "this node does not connect to the provider; send the test to one of: {}",
+                    spec.egress_nodes.join(", ")
+                ),
+            ));
+        }
+    }
+    let config = ClientConfig {
+        first_byte: Duration::from_secs(20),
+        total: Duration::from_secs(30),
+        retries: 0,
+        ..ClientConfig::default()
+    };
+    let request = ModelRequest {
+        max_tokens: TEST_MAX_TOKENS,
+        messages: vec![serde_json::json!({ "role": "user", "content": "ping" })],
+        ..ModelRequest::new(&spec)
+    };
+    let started = Instant::now();
+    let result = match AnthropicClient::from_spec(&spec, config) {
+        Ok(client) => client.call(&request, &mut |_| {}).await,
+        Err(e) => Err(e),
+    };
+    let latency_ms = started.elapsed().as_millis() as u64;
+    Ok(Json(match result {
+        Ok(response) => AiSettingsTest {
+            ok: true,
+            model: Some(response.model),
+            latency_ms,
+            error: None,
+        },
+        Err(e) => AiSettingsTest {
+            ok: false,
+            model: None,
+            latency_ms,
+            error: Some(provider_error(&e)),
+        },
+    }))
 }

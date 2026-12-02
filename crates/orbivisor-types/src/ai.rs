@@ -478,6 +478,36 @@ impl AiSettingsView {
     }
 }
 
+/// 공급자 호출의 실패(관리자에게 보이는 꼴)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiProviderError {
+    /// `ai_provider_auth`(키·권한)·`ai_provider_request`(주소·모델·요청 모양)·`ai_provider_unavailable`(연결·한도·장애)
+    pub code: String,
+    /// 공급자의 HTTP 상태(응답을 받았으면)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub status: Option<u16>,
+    /// 공급자의 오류 문구
+    pub message: String,
+}
+
+/// `POST /ai/settings/test`의 결과: 저장된 설정으로 작은 요청 하나를 보내 본 것
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiSettingsTest {
+    pub ok: bool,
+    /// 답한 모델
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub model: Option<String>,
+    /// 답(또는 오류)까지 걸린 시간
+    pub latency_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub error: Option<AiProviderError>,
+}
+
 /// 공개 화면의 도구 묶음 하나
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod acme;
+pub mod anthropic;
 pub mod authenticator;
 pub mod collector;
 pub mod esxi;
