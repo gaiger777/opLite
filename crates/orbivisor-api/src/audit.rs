@@ -702,6 +702,21 @@ pub(crate) async fn layer(
         client_header,
         ..SlotData::default()
     })));
+    // 도우미의 도구 호출(계획 84 §5.2): 주체가 요청 확장에 실려 와 인증 추출기가 slot을 채우지 않으므로 여기서 적는다.
+    let ai_call = req
+        .extensions()
+        .get::<crate::ai::tools::dispatch::AiCallTag>()
+        .cloned();
+    if ai_call.is_some()
+        && let Some(principal) = req.extensions().get::<Principal>().cloned()
+    {
+        let auth = if principal.token.is_some() {
+            AuditAuth::Token
+        } else {
+            AuditAuth::Session
+        };
+        slot.set_principal(principal, auth);
+    }
     req.extensions_mut().insert(slot.clone());
     let start = Instant::now();
     let response = REQUEST
@@ -728,7 +743,12 @@ pub(crate) async fn layer(
         path,
         status: response.status().as_u16(),
         duration_ms: start.elapsed().as_millis() as u64,
-        detail: data.detail,
+        // 도우미의 미리 보기 POST는 어느 대화의 어느 도구 호출인지 설명 앞에 적는다.
+        detail: match (ai_call, data.detail) {
+            (Some(tag), Some(detail)) => Some(format!("{}; {detail}", tag.audit_detail())),
+            (Some(tag), None) => Some(tag.audit_detail()),
+            (None, detail) => detail,
+        },
         outcome: data.outcome,
         task: data.task,
         folders: data.folders,

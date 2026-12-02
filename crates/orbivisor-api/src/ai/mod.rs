@@ -2,3 +2,7 @@
 
 pub(crate) mod api;
 pub mod client;
+pub mod evidence;
+pub mod redact;
+pub mod service;
+pub mod tools;

@@ -116,6 +116,8 @@ pub struct AppState {
     pub(crate) simulations: Arc<tokio::sync::Semaphore>,
     /// 이 노드의 조각 업로드(계획 77-8 — 쓰는 중인 업로드와 버려진 업로드 정리)
     pub(crate) uploads: crate::uploads::Uploads,
+    /// AI 운영 도우미(계획 84 — 도구가 부를 라우터)
+    pub ai: Arc<crate::ai::service::AiService>,
 }
 
 impl AppState {
@@ -173,6 +175,7 @@ impl AppState {
                 crate::simulate_api::CONCURRENCY,
             )),
             uploads: Default::default(),
+            ai: Arc::default(),
         }
     }
 }

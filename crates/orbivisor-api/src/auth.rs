@@ -499,6 +499,21 @@ impl AppState {
             }))
     }
 
+    /// 쿠키가 아직 `user`의 살아 있는 정식 세션인가(계획 84 §5.2 — 도우미가 도구 호출마다 본다). 로그아웃·만료,
+    /// 둘째 단계 대기, 비밀번호가 바뀐 세션(세대 다름)은 거짓이다.
+    pub(crate) fn session_alive(&self, cookie: &str, user: Uuid) -> Result<bool, ApiError> {
+        let Some(found) = self.find_session(cookie)? else {
+            return Ok(false);
+        };
+        if found.user != user || found.pending.is_some() {
+            return Ok(false);
+        }
+        Ok(self
+            .cluster
+            .get::<UserSpec>(user)?
+            .is_some_and(|u| u.spec.session_epoch == found.epoch))
+    }
+
     /// 쿠키 세션의 사용자(감사 로그용). 없거나 읽지 못하면 None
     pub(crate) fn session_user(&self, cookie: &str) -> Option<Uuid> {
         self.find_session(cookie).ok().flatten().map(|s| s.user)

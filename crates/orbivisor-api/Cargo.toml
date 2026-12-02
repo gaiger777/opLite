@@ -102,6 +102,7 @@ thiserror.workspace = true
 time = { workspace = true, features = ["parsing", "formatting"] }
 tokio.workspace = true
 tokio-rustls.workspace = true
+tower.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
