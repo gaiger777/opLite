@@ -71,19 +71,39 @@ export function groupTasks(
   }
   // 묶음의 id: 낱줄(묶을 수 없는 작업)의 id는 이미 쓰였다. 묶음은 이어받을 id → 없으면 가장 새 구성원.
   const used = new Set(rows.filter((row) => row.id !== "").map((row) => row.id));
+  // 이어받기(리뷰 2): 앞 그리기에서 구성원이 가장 많이 들었던 줄의 id — 도는 동안 낱줄이던 작업이 끝나 묶음에 들어와도 묶음이
+  // 그 낱줄의 id로 바뀌지 않는다. 같으면 더 오래된 구성원의 줄(먼저 있던 줄). 많이 이어받는 묶음부터 정한다.
+  const claims: { row: (typeof rows)[number]; id: string; count: number; age: number }[] = [];
   for (const row of rows) {
     if (row.id !== "") {
       continue;
     }
-    const inherited = row.tasks
-      .map((task) => memory.get(task.id))
-      .find((id) => id !== undefined && !used.has(id) && !id.startsWith("c:"));
-    // 이어받을 것이 없으면 아직 쓰이지 않은 가장 새 구성원의 id(다른 줄이 이어받은 id와 겹치지 않게)
-    row.id =
-      inherited ??
-      row.tasks.map((task) => task.id).find((id) => !used.has(id)) ??
-      `g:${row.tasks[0]!.id}`;
-    used.add(row.id);
+    const counts = new Map<string, { count: number; age: number }>();
+    row.tasks.forEach((task, age) => {
+      const id = memory.get(task.id);
+      if (id !== undefined && !id.startsWith("c:")) {
+        const seen = counts.get(id);
+        counts.set(id, { count: (seen?.count ?? 0) + 1, age: Math.max(seen?.age ?? 0, age) });
+      }
+    });
+    for (const [id, { count, age }] of counts) {
+      claims.push({ row, id, count, age });
+    }
+  }
+  claims.sort((x, y) => y.count - x.count || y.age - x.age);
+  for (const { row, id } of claims) {
+    if (row.id === "" && !used.has(id)) {
+      row.id = id;
+      used.add(id);
+    }
+  }
+  for (const row of rows) {
+    if (row.id === "") {
+      // 이어받을 것이 없으면 아직 쓰이지 않은 가장 새 구성원의 id(다른 줄이 이어받은 id와 겹치지 않게)
+      row.id =
+        row.tasks.map((task) => task.id).find((id) => !used.has(id)) ?? `g:${row.tasks[0]!.id}`;
+      used.add(row.id);
+    }
   }
   return rows;
 }

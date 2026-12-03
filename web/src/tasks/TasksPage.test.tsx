@@ -422,6 +422,10 @@ it("folds the same task by the same requester within a minute into one row that 
   expect(rows[1]).toHaveTextContent("Start VM ×3");
   expect(rows[1]).toHaveTextContent("Succeeded");
   expect(rows[1]).toHaveTextContent("avg 2 s");
+  // 상태는 가장 긴 상태 글 폭의 고정 자리(진행 중 줄이 들어와도 열이 넓어지지 않는다 — 리뷰 2)
+  for (const row of rows.slice(1)) {
+    expect(within(row).getAllByRole("cell")[0]!.querySelector("[data-state-slot]")).not.toBeNull();
+  }
   expect(rows[2]).toHaveTextContent("Force stop VM ×2");
   expect(rows[3]).toHaveTextContent("Force stop web");
   expect(rows[3]).toHaveTextContent("boom");
@@ -574,4 +578,58 @@ describe("rows keep their identity while tasks change", () => {
     );
     expect(screen.getAllByRole("row")).toHaveLength(4);
   });
+});
+
+// 리뷰 2(실험실 흔들림 측정): 한 VM을 3초마다 시작·강제 정지하는 동안 표를 읽고 있으면 아무 줄도 움직이지 않는다
+it("holds every row while the table is read during a start/force-stop churn", async () => {
+  const kindOf = (i: number) => (i % 2 ? "vm-force-stop" : "vm-start");
+  const base = Date.now();
+  const at = (i: number) => base - 60_000 + i * 3000;
+  const initial = Array.from({ length: 6 }, (_, i) => taskAt(at(i), i + 1, kindOf(i)));
+  mockLists({ vm: [{ id: VM, name: "web" }], task: initial });
+  const { queryClient } = renderPage(<TasksPage />);
+  await screen.findByRole("button", { name: "Show each task: Start VM ×3" });
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const set = (items: unknown[]) =>
+      act(() => {
+        queryClient.setQueryData(listKey("task"), (old: object) => ({ ...old, items }));
+        vi.advanceTimersByTime(0);
+      });
+    act(() => vi.advanceTimersByTime(10_000));
+    const body = () => screen.getAllByRole("rowgroup")[1]!;
+    const snapshot = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) =>
+          (row.textContent ?? "")
+            .replace(/×\d+/, "×n")
+            .replace(/avg \d+ s/, "avg")
+            .replace(/\d{4}-.*$/, ""),
+        );
+    fireEvent.pointerMove(body());
+    const before = snapshot();
+    let tasks = initial;
+    for (let i = 6; i < 14; i++) {
+      // 새 작업이 돌기 시작하고 1초 뒤 끝난다(사이사이 표를 만진다)
+      const running = taskAt(Date.now(), i + 1, kindOf(i), { state: "running" });
+      tasks = [...tasks, running];
+      set(tasks);
+      act(() => vi.advanceTimersByTime(1000));
+      fireEvent.pointerMove(body());
+      tasks = tasks.map((task) =>
+        task.id === running.id
+          ? { ...task, status: { ...task.status, state: "succeeded", finished_at: Date.now() } }
+          : task,
+      );
+      set(tasks);
+      act(() => vi.advanceTimersByTime(2000));
+      fireEvent.pointerMove(body());
+      expect(snapshot()).toEqual(before);
+      expect(document.querySelector("[data-leaving]")).toBeNull();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
