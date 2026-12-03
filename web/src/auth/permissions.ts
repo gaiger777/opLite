@@ -80,6 +80,8 @@ export const PRIVILEGES = [
   "vm.export",
   // 백업 손 잠금·의심 백업 오탐 표시(계획 78). 루트에서만 보고(폴더 상속 없음) 내장 admin에만 있다 — 보호를 걸고 거두는 일이다.
   "backup.lock",
+  // AI 운영 도우미 쓰기(계획 84, 루트만). 비용이 드는 일이라 내장 viewer에는 없다(admin·operator에 있다).
+  "assistant.use",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 
@@ -203,6 +205,7 @@ const OPERATOR: readonly Privilege[] = [
   "backup.job",
   "storage.allocate",
   "network.assign",
+  "assistant.use",
 ];
 
 /** 내장 역할의 권한(서버 `builtin_privileges`). 전역 역할은 루트에 건 grant다. */

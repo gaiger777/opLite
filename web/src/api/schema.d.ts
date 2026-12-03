@@ -126,6 +126,284 @@ export interface paths {
         patch: operations["patch_dns"];
         trace?: never;
     };
+    "/ai/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 내 대화 목록(메타 — 고친 시각이 새 것부터). 모든 노드의 것을 모은다. admin은 `?user=`·`?all=true`로 남의 대화
+         *     메타도 본다(내용은 아니다). 답하지 않은 노드는 `unreachable`에.
+         */
+        get: operations["list_conversations"];
+        put?: never;
+        /**
+         * 새 대화를 시작한다(첫 질문). 202와 대화 id·차례 번호를 돌려주고, 답은 `stream`으로 온다. 대화는 이 노드에 산다
+         *     (`egress_nodes`가 있고 이 노드가 그 안에 없으면 egress 노드에). 한도: 사용자당 동시 둘·노드당 여덟(429 `ai_busy`),
+         *     하루 토큰 예산(429 `ai_budget`).
+         */
+        post: operations["create_conversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/conversations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 대화의 화면 기록(가명을 푼 글 — `stream`과 같은 이벤트열). 주인만 본다 — 남의 대화는 404. admin은 남의 대화의
+         *     메타만 받는다(`meta_only: true`; `admin_transcripts`가 켜져 있으면 내용도).
+         */
+        get: operations["get_conversation"];
+        put?: never;
+        post?: never;
+        /** 대화를 바로 지운다(주인만 — 도는 차례는 멈춘다). 감사 줄은 남는다. */
+        delete: operations["delete_conversation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/conversations/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 도는 차례를 멈춘다(주인만). 멈춘 차례는 API 기록에서 빠지고 다음 질문은 깨끗하게 이어진다. */
+        post: operations["cancel_conversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/conversations/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 대화에 이어 묻는다(주인만). 202와 차례 번호를 돌려준다. 앞 질문이 아직 돌고 있으면 429 `ai_busy`, 대화가 크기
+         *     한도에 이르렀으면 409 `ai_conversation_full`(새 대화를 시작한다).
+         */
+        post: operations["post_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/conversations/{id}/sent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 이 대화에서 공급자에 실제로 보낸 요청 몸들(가린 뒤 — API 키는 없다). 무엇이 클러스터 밖으로 나갔는지 직접 본다.
+         *     주인만(`admin_transcripts`가 켜져 있으면 admin도).
+         */
+        get: operations["get_conversation_sent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/conversations/{id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 대화의 흐름(SSE): 기록을 다시 보낸 뒤 실시간으로 잇는다. 이벤트 이름은 `turn_start`·`user`·`progress`·`text`·
+         *     `tool_call`·`tool_result`·`evidence`·`proposal`·`proposal_update`·`notice`·`usage`·`turn_end`·`error`, `data`는 그
+         *     이벤트의 JSON(`AiEvent`), `id`는 `seq`다. 끊기면 `Last-Event-ID`(또는 `?after=`)로 다시 잇는다. `notice`의
+         *     `stream_reset`을 받으면 마지막 `usage`(없으면 `turn_start`) 뒤의 `text`·`progress`를 버린다. 주인만.
+         */
+        get: operations["stream_conversation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/disclosure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 무엇이 클러스터 밖으로 나가는지: 공급자 호스트·모델·켠 도구 묶음과 묶음마다 보내는 자료·가리기·보존·관리자 문구·보내지
+         *     않는 것. `assistant.use`가 있으면 누구나 읽는다. 꺼져 있으면 404 `ai_disabled`.
+         */
+        get: operations["get_ai_disclosure"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/proposals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 제안 하나(계획 카드): 승인 때 부를 요청과 **서버가 계산한** 미리 보기, 상태. 만료는 읽을 때 판정한다(만든 뒤 15분).
+         *     그 대화의 주인만 본다 — 남의 제안·없는 제안은 같은 404다.
+         */
+        get: operations["get_proposal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/proposals/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 제안을 승인해 적용한다(그 대화의 주인만 — 남의 제안은 404; API 토큰은 그 토큰이 만든 대화의 제안만). 몸의
+         *     `preview_hash`는 **사람이 본 카드**(`AiProposalView.preview_hash`)의 것이어야 한다 — 지금 제안의 것과 다르면 아무것도
+         *     하지 않고 409 `proposal_stale`(`details`가 지금 카드). 서버가 **이 요청의 주체로** 미리 보기를 다시 돌려 제안 때의
+         *     것과 견준다: 달라졌으면 아무것도 하지 않고 409 `proposal_stale`(`details`가 새 미리 보기를 담은 제안 — 보고 다시
+         *     승인한다). 같으면 저장된 요청을 이 요청의 세션·토큰과 **지금 권한**으로 보통 API에 보낸다(그 끝점의 권한·검사·할당량이
+         *     그대로 든다) — 변경 출처 `assistant`, 변경 이유 `AI proposal <id> approved`. 답은 결과를 적은 제안이다: `state`가
+         *     `applied`(`result.task`가 Task id)거나 `failed`(`result.code`·`result.message`). 제안한 뒤 권한을 잃었으면 403(대상이
+         *     안 보이면 404)이고 제안은 그대로 남는다. 막힌 제안은 400 `proposal_blocked`, 만료는 409 `proposal_expired`, 이미
+         *     끝난 제안은 409 `proposal_resolved`, 다른 승인이 진행 중이면 409 `proposal_busy`.
+         */
+        post: operations["approve_proposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/proposals/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 제안을 거절한다(그 대화의 주인만 — 남의 제안은 404). 아무것도 바꾸지 않는다. 만료·끝난 제안은 409. */
+        post: operations["reject_proposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** AI 도우미 설정(API 키는 있는지만). 둔 적이 없으면 기본값(꺼짐, `revision` 없음)이다. admin만 읽는다. */
+        get: operations["get_ai_settings"];
+        /**
+         * AI 도우미 설정을 통째로 둔다. `api_key`를 빼거나 빈 글이면 저장된 키를 둔다(쓰기 전용 — 응답에는 `has_api_key`만).
+         *     저장된 키가 있을 때 `base_url`이나 `ca_pem`을 바꾸려면 같은 요청에 `api_key`를 다시 줘야 한다(400 — 저장된 키가 새
+         *     주소로 가지 않게). `base_url`은 https만, `ca_pem`은 풀리는 PEM 인증서만, `egress_nodes`는 있는 노드 이름이어야
+         *     한다(400). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        put: operations["put_ai_settings"];
+        post?: never;
+        /**
+         * AI 도우미 설정을 지운다(API 키 포함) — 한 번도 저장하지 않은 상태로 돌아간다(꺼짐, `GET`은 기본값). 키를 클러스터에서
+         *     없애는 길이고(키만 지우는 PUT은 없다), 노드를 앞 판으로 내리기 전에 하는 일이다. `If-Match`를 지킨다(412). 이 노드에서
+         *     도는 질문은 멈추고, 다른 노드의 질문은 다음 모델 호출에서 끝난다. 대화 파일은 그대로다(주인이 지우거나 보존 기간 뒤에
+         *     지워진다). 둔 적이 없어도 204다.
+         */
+        delete: operations["delete_ai_settings"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/settings/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 저장된 설정(주소·CA·키·모델)으로 `max_tokens: 16`짜리 요청 하나를 보내 본다. 답한 모델·걸린 시간·오류 분류만 돌려준다
+         *     (공급자가 답하지 않아도 200 — `ok: false`와 `error`; `error.message`는 분류마다 서버가 쓴 고정 문구이고 공급자의
+         *     응답 글은 돌려주지 않는다). **꺼져 있어도 된다** — 관리자가 켜기 전에 키를 시험하는 일이고
+         *     감사에 남는다. 키가 없으면 400. `egress_nodes`가 있는데 이 노드가 그 안에 없으면 egress 노드로 넘겨 거기서 보낸다
+         *     (하나도 닿지 않으면 503 `node_unreachable`).
+         */
+        post: operations["test_ai_settings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 오늘(UTC) 쓴 토큰과 한도: 내 것과 클러스터 합(모든 노드). admin은 사용자별·노드별 표도 받는다. */
+        get: operations["get_ai_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/alert-rules": {
         parameters: {
             query?: never;
@@ -4943,6 +5221,9 @@ export interface paths {
          *     CPU·hugepages·NUMA 모양이 들지 않으면 켤 수 있는 다른 노드를 고르고, 없으면 `start`는 409 `no_capacity`(까닭)다. 고른
          *     노드의 전용 CPU·hugepages를 그사이 다른 켜기가 잡았으면(클러스터 장부의 거절) 그 노드를 빼고 한 번 다시 고른다.
          *     `reboot`은 그 노드가 새 스펙의 CPU·NUMA를 켤 수 없으면 409 `no_capacity`다.
+         * @description `?dry_run=true`(`start`·`stop`·`reboot`만 — `hotplug`는 400): 같은 권한과 같은 검사를 지나되 쓰기 전에 멈춰 200
+         *     `VmActionPreview`를 돌려준다. 아무것도 바꾸지 않고 Task를 만들지 않으며 감사에 적지 않는다. 모든 노드가
+         *     `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
          */
         post: operations["vm_action"];
         delete?: never;
@@ -5264,6 +5545,10 @@ export interface paths {
          *     (`details.rules`)이고, 관리자는 `force`로 넘을 수 있다(감사 detail `force rules=<이름들>`). CD-ROM에 노드 로컬 풀의
          *     ISO가 들어 있으면 409 `cdrom_local`이다(매체를 빼거나 공유 풀의 ISO를 쓴다). 실행 중 cloud-init을 바꿨으면(호스트
          *     이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다.
+         * @description `?dry_run=true`: 같은 권한과 같은 검사를 지나되 Task를 만들기 전에 멈춰 200 `VmMigratePreview`를 돌려준다. 아무것도
+         *     바꾸지 않고 감사에 적지 않는다. `node`를 빼면 비우기와 같은 규칙으로 대상을 고른다(노드를 읽을 수 있는 사용자만 —
+         *     아니면 400; 받을 노드가 없으면 409 `no_capacity`). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
+         *     `dry_run`이 아닌데 `node`가 없으면 400.
          */
         post: operations["migrate_vm"];
         delete?: never;
@@ -6138,6 +6423,617 @@ export interface components {
          * @enum {string}
          */
         AgentShutdown: "agent" | "acpi";
+        /** @description 질문을 받았다(202): 차례는 집 노드에서 돌고 결과는 `stream`으로 온다. */
+        AiAccepted: {
+            /**
+             * Format: uuid
+             * @description 대화 id
+             */
+            id: string;
+            /** Format: int32 */
+            turn: number;
+        };
+        /** @description `POST /ai/proposals/{id}/approve`의 몸: 사람이 본 카드의 `preview_hash` */
+        AiApprove: {
+            /** @description 승인하는 카드(`AiProposalView`)의 `preview_hash`. 지금 제안의 것과 다르면 409 `proposal_stale`. */
+            preview_hash: string;
+        };
+        /** @description `POST /ai/conversations`: 새 대화의 첫 질문 */
+        AiAsk: {
+            context?: components["schemas"]["AiContextRef"];
+            question: string;
+        };
+        /** @description 도우미 설정(관리자만 읽고 쓴다) */
+        AiAssistantSpec: {
+            /**
+             * @description 참이면 admin이 남의 대화 내용도 읽는다(기본 거짓 — 메타·감사만).
+             * @default false
+             */
+            admin_transcripts: boolean;
+            /** @description API 키(쓰기 전용 — 응답에는 `has_api_key`만). `PUT`에서 빼거나 빈 글이면 저장된 키를 둔다. */
+            api_key?: string;
+            /** @description 공급자 주소(https만 — 사내 게이트웨이·프록시). 없으면 `https://api.anthropic.com`. */
+            base_url?: string;
+            /** @description 게이트웨이의 사설 CA(PEM) */
+            ca_pem?: string;
+            /** @default medium */
+            effort: components["schemas"]["AiEffort"];
+            /**
+             * @description 바깥에 연결할 노드 이름(비면 아무 노드)
+             * @default []
+             */
+            egress_nodes: string[];
+            /**
+             * @description 거짓(기본)이면 어떤 노드도 바깥에 연결하지 않는다.
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * @default {
+             *       "daily_tokens_cluster": 20000000,
+             *       "daily_tokens_per_user": 2000000,
+             *       "max_calls": 12,
+             *       "max_context_tokens": 300000,
+             *       "max_conversations_per_user": 200,
+             *       "max_tool_calls": 30,
+             *       "max_tool_result_bytes": 16384,
+             *       "max_turn_tool_bytes": 131072
+             *     }
+             */
+            limits: components["schemas"]["AiLimits"];
+            /**
+             * Format: int32
+             * @description 응답 하나(생각 + 글)의 최대 토큰(1024–64000)
+             * @default 16000
+             */
+            max_tokens: number;
+            /** @default claude-opus-5-5 */
+            model: string;
+            /** @description 관리자가 쓰는 공개 문구(2000자까지) */
+            notice?: string;
+            /** @default anthropic */
+            provider: components["schemas"]["AiProvider"];
+            /**
+             * @default {
+             *       "free_text": "truncate",
+             *       "ip": true,
+             *       "mac": true,
+             *       "names": false,
+             *       "users": true
+             *     }
+             */
+            redaction: components["schemas"]["AiRedaction"];
+            /**
+             * Format: int32
+             * @description 대화 보존 일수(1–365)
+             * @default 30
+             */
+            retention_days: number;
+            /**
+             * @description 공급자 쪽 대체 모델(`fallbacks: "default"`). 게이트웨이가 모르면 끈다.
+             * @default true
+             */
+            server_fallback: boolean;
+            /**
+             * @description 허용할 도구 묶음(기본: `audit` 빼고 모두)
+             * @default [
+             *       "inventory",
+             *       "metrics",
+             *       "alerts",
+             *       "tasks",
+             *       "capacity",
+             *       "topology",
+             *       "hardware",
+             *       "history",
+             *       "backup_dr",
+             *       "proposals"
+             *     ]
+             */
+            tools: components["schemas"]["AiToolGroup"][];
+        };
+        /** @description `POST …/cancel`의 답 */
+        AiCancelled: {
+            /** @description 돌던 차례가 있어 멈췄다. */
+            cancelled: boolean;
+        };
+        /** @description 화면 맥락: 웹이 보낸 "지금 보는 객체"(질문 앞머리에 한 줄로 들어간다) */
+        AiContextRef: {
+            /** @description `vm`·`node`·`storage_pool`·`network`·`alert` …(영문 소문자·숫자·`_`·`-`, 32자까지) */
+            kind: string;
+            /** @description 이름 또는 id(128자까지) */
+            name: string;
+        };
+        /** @description `GET /ai/conversations`: 대화 메타(고친 시각이 새 것부터) */
+        AiConversationList: {
+            conversations: components["schemas"]["AiConversationMeta"][];
+            /** @description 답하지 않은 노드(그 노드의 대화는 빠져 있다) */
+            unreachable?: string[];
+        };
+        /** @description 대화 메타(목록용, §7) — admin은 남의 대화를 이것만 본다(`admin_transcripts`가 꺼져 있으면). */
+        AiConversationMeta: {
+            /** Format: int64 */
+            created: number;
+            /**
+             * @description 대화를 만든 자격 증명: `session`이나 `token:<토큰 id>`. API 토큰은 그 토큰이 만든 대화만 본다(세션은 그
+             *     사용자의 대화를 모두 본다).
+             */
+            created_by?: string;
+            /** @description 대체 모델이 답한 적이 있다. */
+            fallback_used?: boolean;
+            /** @description 대화 파일이 있는 노드 */
+            home_node: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 주인 사용자 이름 */
+            owner: string;
+            proposals?: components["schemas"]["AiProposalCounts"];
+            /** @description 첫 질문 앞 80자 */
+            title: string;
+            /** Format: int64 */
+            tokens: number;
+            /** Format: int32 */
+            tool_calls: number;
+            /** Format: int64 */
+            updated: number;
+        };
+        /** @description `GET /ai/conversations/{id}`: 화면 기록(가명을 푼 글). 흐름(`stream`)과 같은 이벤트열이다. */
+        AiConversationView: {
+            events: components["schemas"]["AiSeqEvent"][];
+            /**
+             * Format: int64
+             * @description 마지막 이벤트의 `seq`(흐름을 `?after=`로 이을 자리)
+             */
+            last_seq: number;
+            meta: components["schemas"]["AiConversationMeta"];
+            /** @description 참이면 내용 없이 메타만이다(admin이 남의 대화를 볼 때 — `admin_transcripts`가 꺼져 있음). */
+            meta_only?: boolean;
+            /** @description 지금 차례가 돌고 있다. */
+            running: boolean;
+        };
+        /** @description `GET /ai/disclosure`: 무엇이 어디로 나가는지(`assistant.use`가 있는 누구나) */
+        AiDisclosure: {
+            /** @description 참이면 관리자가 대화 내용을 읽을 수 있다. */
+            admin_transcripts: boolean;
+            enabled: boolean;
+            /** @description 공급자 호스트(`api.anthropic.com` 또는 게이트웨이) */
+            host: string;
+            model: string;
+            not_sent: components["schemas"]["AiNotSent"][];
+            notice?: string;
+            provider: components["schemas"]["AiProvider"];
+            redaction: components["schemas"]["AiRedaction"];
+            /** Format: int32 */
+            retention_days: number;
+            /** @description 켠 도구 묶음과 묶음마다 보내는 자료 */
+            tools: components["schemas"]["AiToolDisclosure"][];
+        };
+        /**
+         * @description 생각의 깊이(`output_config.effort`)
+         * @enum {string}
+         */
+        AiEffort: "low" | "medium" | "high" | "xhigh";
+        /** @description 대화 흐름(SSE)의 이벤트(§8.1). 이벤트 이름은 `type`이고 SSE `id:`는 대화 파일의 `seq`다. */
+        AiEvent: {
+            /** Format: int32 */
+            turn: number;
+            /** @enum {string} */
+            type: "turn_start";
+        } | {
+            text: string;
+            /** @enum {string} */
+            type: "user";
+        } | {
+            text: string;
+            /** @enum {string} */
+            type: "progress";
+        } | {
+            text: string;
+            /** @enum {string} */
+            type: "text";
+        } | {
+            id: string;
+            summary: string;
+            tool: string;
+            /** @enum {string} */
+            type: "tool_call";
+        } | {
+            /** Format: int64 */
+            bytes: number;
+            evidence?: string;
+            id: string;
+            status: components["schemas"]["AiToolStatus"];
+            /** @enum {string} */
+            type: "tool_result";
+        } | {
+            evidence: components["schemas"]["AiEvidence"];
+            /** @enum {string} */
+            type: "evidence";
+        } | {
+            proposal: components["schemas"]["AiProposalView"];
+            /** @enum {string} */
+            type: "proposal";
+        } | {
+            proposal: components["schemas"]["AiProposalView"];
+            /** @enum {string} */
+            type: "proposal_update";
+        } | {
+            code: string;
+            message: string;
+            /** @enum {string} */
+            type: "notice";
+        } | {
+            /** @enum {string} */
+            type: "usage";
+            usage: components["schemas"]["AiUsage"];
+        } | {
+            stop_reason: string;
+            /** @enum {string} */
+            type: "turn_end";
+        } | {
+            code: string;
+            message: string;
+            /** @enum {string} */
+            type: "error";
+        };
+        /** @description 근거 하나(§5.5): 도구 결과마다 `e{n}` */
+        AiEvidence: {
+            /** @description 부른 API(메서드·경로·질의) */
+            api: string;
+            /** Format: int64 */
+            from?: number;
+            /** @description 근거 화면의 웹 경로(같은 출처 상대 경로) */
+            href: string;
+            /** @description `e1`, `e2`, … */
+            id: string;
+            label: string;
+            /** @description 관련 객체 id */
+            objects?: string[];
+            tool: string;
+            /** Format: int64 */
+            until?: number;
+        };
+        /**
+         * @description 자유 글 칸(VM 설명·감사 `detail`·Task 오류·경보 메시지·게스트 문자열)을 어떻게 보내나
+         * @enum {string}
+         */
+        AiFreeText: "keep" | "truncate" | "drop";
+        /** @description 사용량 한도(§4.5). 토큰 = 입력 + 캐시 쓰기 입력 + 출력, 하루는 UTC. */
+        AiLimits: {
+            /**
+             * Format: int64
+             * @description 클러스터 전체의 하루 토큰(기본 20,000,000)
+             * @default 20000000
+             */
+            daily_tokens_cluster: number;
+            /**
+             * Format: int64
+             * @description 사용자 하나의 하루 토큰(기본 2,000,000)
+             * @default 2000000
+             */
+            daily_tokens_per_user: number;
+            /**
+             * Format: int32
+             * @description 질문 하나의 모델 호출 수(기본 12)
+             * @default 12
+             */
+            max_calls: number;
+            /**
+             * Format: int32
+             * @description 대화 하나의 누적 입력 토큰(기본 300,000)
+             * @default 300000
+             */
+            max_context_tokens: number;
+            /**
+             * Format: int32
+             * @description 사용자 하나가 둘 수 있는 대화 수(기본 200 — 넘으면 새 대화가 409 `ai_too_many_conversations`, 사용자가 옛 것을
+             *     지운다)
+             * @default 200
+             */
+            max_conversations_per_user: number;
+            /**
+             * Format: int32
+             * @description 질문 하나의 도구 호출 수(기본 30)
+             * @default 30
+             */
+            max_tool_calls: number;
+            /**
+             * Format: int32
+             * @description 도구 결과 하나의 바이트(기본 16 KiB)
+             * @default 16384
+             */
+            max_tool_result_bytes: number;
+            /**
+             * Format: int32
+             * @description 질문 하나의 도구 결과 합 바이트(기본 128 KiB)
+             * @default 131072
+             */
+            max_turn_tool_bytes: number;
+        };
+        /** @description `POST /ai/conversations/{id}/messages`: 이어 묻기 */
+        AiMessage: {
+            context?: components["schemas"]["AiContextRef"];
+            text: string;
+        };
+        /**
+         * @description 공급자에게 보내지 않는 것(공개 화면)
+         * @enum {string}
+         */
+        AiNotSent: "secrets" | "console" | "disk_contents" | "backup_contents";
+        /** @description 대화의 제안 상태별 수 */
+        AiProposalCounts: {
+            /**
+             * Format: int32
+             * @default 0
+             */
+            applied: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            expired: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            pending: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            rejected: number;
+        };
+        /**
+         * @description 제안 종류(§6.1). 삭제·권한·비밀·설정 바꾸기는 없다.
+         * @enum {string}
+         */
+        AiProposalKind: "apply" | "history_restore" | "vm_action" | "node_drain";
+        /** @description 승인 때 부를 요청 */
+        AiProposalRequest: {
+            body?: unknown;
+            method: string;
+            /** @description `/api/v1` 아래 경로 */
+            path: string;
+            query?: string;
+        };
+        /**
+         * @description 제안 상태
+         * @enum {string}
+         */
+        AiProposalState: "pending" | "applied" | "failed" | "rejected" | "expired" | "stale";
+        /** @description 제안 보기(계획 카드) */
+        AiProposalView: {
+            /** @description `vm_action`의 동작(`start`·`shutdown`·`stop`·`reboot`·`migrate`) */
+            action?: string;
+            /** @description 미리 보기가 막혔다(승인 단추 흐림) */
+            blocked?: boolean;
+            /** Format: uuid */
+            conversation: string;
+            /** Format: int64 */
+            created: number;
+            /** Format: int64 */
+            expires: number;
+            id: string;
+            kind: components["schemas"]["AiProposalKind"];
+            /**
+             * @description 서버가 계산한 미리 보기(dry run 응답 그대로): `apply`·`history_restore`는 계획(`PlanView` — 경보 규칙·HA 검사
+             *     문서가 있으면 `extra`에 지금 울릴 대상), `vm_action`은 `VmActionPreview`나 `VmMigratePreview`, `node_drain`은
+             *     시뮬레이션(`SimulateResponse`). 검사에서 걸렸으면 `{"error": {"code", "message"}}`(`blocked`).
+             */
+            preview: unknown;
+            /**
+             * @description 이 미리 보기의 지문. 승인 요청(`AiApprove`)에 그대로 돌려보낸다 — 서버는 사람이 본 카드와 지금 것이 같을 때만
+             *     적용한다.
+             */
+            preview_hash?: string;
+            request: components["schemas"]["AiProposalRequest"];
+            /** @description 적용 결과(상태·Task id) */
+            result?: unknown;
+            state: components["schemas"]["AiProposalState"];
+            /** @description 대상의 이름(서버가 찾은 것 — VM·노드 이름, 되돌리기는 `종류 이름`). `apply`는 비어 있다(미리 보기의 단계가 대상이다). */
+            target?: string;
+            /**
+             * @description 서버가 요청과 미리 보기에서 계산한 경고(모델의 글이 아니다): 전원 끄기, 폴더 옮기기(물려받는 권한이 바뀐다),
+             *     백업 보존 줄이기, 노드를 끌 수 있는 HA 검사 … 화면은 `code`로 제 언어의 글을 그린다.
+             */
+            warnings?: components["schemas"]["AiWarning"][];
+        };
+        /**
+         * @description 모델 공급자
+         * @enum {string}
+         */
+        AiProvider: "anthropic";
+        /** @description 공급자 호출의 실패(관리자에게 보이는 꼴) */
+        AiProviderError: {
+            /**
+             * @description `ai_provider_auth`(키·권한)·`ai_provider_request`(주소·모델·요청 모양)·`ai_provider_unavailable`(연결·한도·장애)·
+             *     `ai_response_too_large`(응답이 크기 상한을 넘음)
+             */
+            code: string;
+            /** @description 분류마다 서버가 쓴 문구(공급자의 응답 글은 넣지 않는다) */
+            message: string;
+            /**
+             * Format: int32
+             * @description 공급자의 HTTP 상태(응답을 받았으면)
+             */
+            status?: number;
+        };
+        /** @description 가리기(§5.4): 켠 값은 대화마다 일관된 가명(`ip-1`·`mac-1`·`user-1`·`vm-a1`)으로 바꿔 보낸다. */
+        AiRedaction: {
+            /** @default truncate */
+            free_text: components["schemas"]["AiFreeText"];
+            /**
+             * @description IPv4·IPv6 주소(기본 켬)
+             * @default true
+             */
+            ip: boolean;
+            /**
+             * @description MAC 주소(기본 켬)
+             * @default true
+             */
+            mac: boolean;
+            /**
+             * @description VM·노드·풀·네트워크·폴더 이름(기본 끔)
+             * @default false
+             */
+            names: boolean;
+            /**
+             * @description 사용자 이름·이메일(기본 켬)
+             * @default true
+             */
+            users: boolean;
+        };
+        /** @description `GET /ai/conversations/{id}/sent`: 이 대화에서 공급자에 실제로 보낸 요청 몸들(가린 뒤, API 키 없음), 보낸 차례대로 */
+        AiSentView: {
+            requests: unknown[];
+            /** @description 너무 커서 앞쪽(오래된) 요청을 뺐다. */
+            truncated?: boolean;
+        };
+        /** @description 번호가 붙은 흐름 이벤트(`seq` = 대화 파일의 줄 번호 = SSE `id:`) */
+        AiSeqEvent: {
+            event: components["schemas"]["AiEvent"];
+            /** Format: int64 */
+            seq: number;
+        };
+        /** @description `POST /ai/settings/test`의 결과: 저장된 설정으로 작은 요청 하나를 보내 본 것 */
+        AiSettingsTest: {
+            error?: components["schemas"]["AiProviderError"];
+            /**
+             * Format: int64
+             * @description 답(또는 오류)까지 걸린 시간
+             */
+            latency_ms: number;
+            /** @description 답한 모델 */
+            model?: string;
+            ok: boolean;
+        };
+        /** @description `GET/PUT /ai/settings`의 응답: 설정에서 API 키를 빼고 `has_api_key`만 */
+        AiSettingsView: {
+            admin_transcripts: boolean;
+            base_url?: string;
+            ca_pem?: string;
+            effort: components["schemas"]["AiEffort"];
+            egress_nodes: string[];
+            enabled: boolean;
+            /** @description API 키가 저장되어 있다. */
+            has_api_key: boolean;
+            limits: components["schemas"]["AiLimits"];
+            /** Format: int32 */
+            max_tokens: number;
+            model: string;
+            notice?: string;
+            provider: components["schemas"]["AiProvider"];
+            redaction: components["schemas"]["AiRedaction"];
+            /** Format: int32 */
+            retention_days: number;
+            /**
+             * Format: int64
+             * @description 저장된 설정의 리비전(없으면 둔 적 없음 — 기본값)
+             */
+            revision?: number;
+            server_fallback: boolean;
+            tools: components["schemas"]["AiToolGroup"][];
+        };
+        /** @description 공개 화면의 도구 묶음 하나 */
+        AiToolDisclosure: {
+            group: components["schemas"]["AiToolGroup"];
+            /** @description 이 묶음이 보내는 자료(영어 — 웹은 묶음 이름으로 번역한다) */
+            sends: string;
+        };
+        /**
+         * @description 도구 묶음(허용 목록 단위, §5.1)
+         * @enum {string}
+         */
+        AiToolGroup: "inventory" | "metrics" | "alerts" | "tasks" | "audit" | "capacity" | "topology" | "hardware" | "history" | "backup_dr" | "proposals";
+        /**
+         * @description 도구 호출 결과의 상태
+         * @enum {string}
+         */
+        AiToolStatus: "ok" | "not_found" | "forbidden" | "error";
+        /** @description 모델 호출 하나의 토큰 */
+        AiUsage: {
+            /**
+             * Format: int64
+             * @default 0
+             */
+            cache_creation_input_tokens: number;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            cache_read_input_tokens: number;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            output_tokens: number;
+        };
+        /** @description `GET /ai/usage`: 오늘(UTC)의 토큰(입력 + 캐시 쓰기 입력 + 출력) */
+        AiUsageView: {
+            /**
+             * Format: int64
+             * @description 클러스터가 오늘 쓴 토큰
+             */
+            cluster_tokens: number;
+            /** Format: int64 */
+            daily_tokens_cluster: number;
+            /** Format: int64 */
+            daily_tokens_per_user: number;
+            /** @description `YYYY-MM-DD`(UTC) */
+            day: string;
+            /**
+             * Format: int64
+             * @description 내가 오늘 쓴 토큰(모든 노드 합)
+             */
+            tokens: number;
+            /**
+             * @description 사용량을 지금 읽지 못한 노드(일부 노드 사용량을 읽지 못함): 그 노드는 마지막으로 읽은 값으로 세고, 읽은 적이
+             *     없으면 0으로 센다 — 합이 실제보다 작을 수 있다.
+             */
+            unreachable?: string[];
+            /** @description 사용자별·노드별 표(admin만) */
+            users?: components["schemas"]["AiUserUsage"][];
+        };
+        /** @description 사용량 표의 한 줄(admin) */
+        AiUserUsage: {
+            /** @description 사용자 이름(지워진 사용자는 없음) */
+            name?: string;
+            /** @description 노드 이름 → 토큰 */
+            nodes: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            tokens: number;
+            /** Format: uuid */
+            user: string;
+        };
+        /**
+         * @description 서버가 쓴 경고·덧말 하나(계획 카드, `dry_run` 미리 보기): 화면·CLI가 번역할 `code`와 그 글에 넣을 값(`params`), 그리고
+         *     같은 내용의 영어 문구(`message` — API·CLI 사용자, 모르는 `code`를 만난 화면이 그대로 보인다).
+         */
+        AiWarning: {
+            /**
+             * @description 제안: `vm_force_stop`·`vm_shutdown`·`vm_reboot`·`node_drain`·`folder_changes`·`folder_inherit`·
+             *     `hardware_running`·`vm_state_stopped`·`vm_power_changes`·`folder_quota`·`backup_keep`·`backup_keep_fewer`·
+             *     `backup_disabled`·`backup_target`·`ha_check_acts`·`ha_check_observe_off`. 미리 보기: `already_in_state`·
+             *     `ha_not_restarted`·`force_stop_data_loss`·`placement_rules_overridden`·`cpu_differs`.
+             */
+            code: string;
+            message: string;
+            /** @description 글에 넣을 값(`object` — "Vm web", `folder`, `field`, `effect`, `power`, `rules` …) */
+            params?: {
+                [key: string]: string;
+            };
+        };
         /** @description 경보 조건 */
         AlertCondition: {
             /** @enum {string} */
@@ -7650,7 +8546,7 @@ export interface components {
          * @description 바뀜이 어디서 왔나
          * @enum {string}
          */
-        ChangeSource: "api" | "web" | "cli" | "apply" | "terraform" | "task" | "system";
+        ChangeSource: "api" | "web" | "cli" | "apply" | "terraform" | "task" | "system" | "assistant";
         /**
          * @description 업데이트 채널. APT 소스 파일의 `Components`가 된다.
          * @enum {string}
@@ -11559,7 +12455,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant";
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -14429,8 +15325,8 @@ export interface components {
              *     쓸 수 있는 사용자(관리자)만이다(아니면 403). 넘은 규칙은 감사 기록에 남는다.
              */
             force?: boolean;
-            /** @description 옮겨 갈 노드(이름이나 id) */
-            node: string;
+            /** @description 옮겨 갈 노드(이름이나 id). `?dry_run=true`일 때만 뺄 수 있다(대상을 고른다 — 노드를 읽을 수 있어야 한다). */
+            node?: string;
             /** @description 노드 로컬 풀의 디스크를 복사해 둘 대상 노드의 풀. 없으면 디스크마다 같은 이름의 풀이다. */
             pool?: string | null;
         };
@@ -22548,6 +23444,23 @@ export interface components {
             /** @description 이 노드의 orbivisord 빌드 버전 */
             version: string;
         };
+        /** @description `POST /vms/{key}/actions/{action}?dry_run=true`의 답: 동작의 검사를 모두 지났고, 하면 이렇게 된다(계획 84 §6.3). */
+        VmActionPreview: {
+            /** @description `start`·`stop`·`reboot` */
+            action: string;
+            /** @description `stop`이 ACPI를 기다리지 않는다(`mode=force`) */
+            force: boolean;
+            phase: components["schemas"]["VmPhase"];
+            /** @description 지금의 원하는 전원 상태와 단계 */
+            power: components["schemas"]["PowerState"];
+            /** @description 동작 뒤의 원하는 전원 상태 */
+            power_after: components["schemas"]["PowerState"];
+            /** @description 만들 Task의 종류(`vm-start`·`vm-stop`·`vm-force-stop`·`vm-reboot`) */
+            task: string;
+            vm: string;
+            /** @description 알아 둘 것(이미 그 상태임, HA VM을 끄면 HA가 다시 켜지 않음 등) — 화면이 번역할 `code`와 영어 문구 */
+            warnings: components["schemas"]["AiWarning"][];
+        };
         /**
          * @description VM 지표 규칙의 값
          * @enum {string}
@@ -22796,6 +23709,22 @@ export interface components {
             unsupported: string[];
             /** Format: uuid */
             vm: string;
+        };
+        /** @description `POST /vms/{key}/migrate?dry_run=true`의 답: 옮기기의 검사를 모두 지났다(계획 84 §6.3). */
+        VmMigratePreview: {
+            /** @description 지난 검사 */
+            checks: string[];
+            /** @description 대상 노드에 복사할 노드 로컬 풀의 디스크 수 */
+            disks_copied: number;
+            /** @description 지금 도는 노드(노드 이름을 볼 수 없는 사용자 — 루트 `cluster.read` 없음 — 에게는 빈 글) */
+            source: string;
+            /** @description 옮겨 갈 노드(`node`를 주지 않았으면 비우기와 같은 규칙으로 고른 노드). 노드 이름을 볼 수 없으면 빈 글이다. */
+            target: string;
+            /** Format: uuid */
+            target_id: string;
+            vm: string;
+            /** @description 알아 둘 것(넘은 배치 규칙, `host`·`max` VM의 CPU 차이) — 화면이 번역할 `code`와 영어 문구 */
+            warnings: components["schemas"]["AiWarning"][];
         };
         /** @description VM NIC 하나의 옮기기 */
         VmMove: {
@@ -24279,6 +25208,510 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_AcmeDnsSpec_AcmeDnsStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_conversations: {
+        parameters: {
+            query?: {
+                /** @description admin만: 이 사용자(이름이나 id)의 대화 메타 */
+                user?: string;
+                /** @description admin만: 모든 사용자의 대화 메타 */
+                all?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiConversationList"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiAsk"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiAccepted"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiConversationView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cancel_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiCancelled"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    post_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiMessage"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiAccepted"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_conversation_sent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSentView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stream_conversation: {
+        parameters: {
+            query?: {
+                /** @description 이 `seq`보다 뒤의 이벤트부터(기본 0 — 처음부터). `Last-Event-ID` 머리가 있으면 그 값이 이긴다. */
+                after?: number;
+            };
+            header?: {
+                "Last-Event-ID"?: number | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description server-sent events; each data line is an AiEvent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ai_disclosure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiDisclosure"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_proposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiProposalView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_proposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiApprove"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiProposalView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reject_proposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiProposalView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ai_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettingsView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_ai_settings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiAssistantSpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettingsView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_ai_settings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_ai_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettingsTest"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_ai_usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiUsageView"];
                 };
             };
             "4XX": {
@@ -29307,7 +30740,10 @@ export interface operations {
     };
     restore_one: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 계획만 세우고 쓰지 않는다(권한·참조·할당량·용량·MAC/IP를 단계에 보인다). */
+                dry_run?: boolean;
+            };
             header?: never;
             path: {
                 /** @description manifest kind */
@@ -34468,6 +35904,8 @@ export interface operations {
             query?: {
                 /** @description `stop`에만 쓴다. `force`면 ACPI 응답을 기다리지 않는다. */
                 mode?: "acpi" | "force";
+                /** @description 검사만 하고 바꾸지 않는다(`start`·`stop`·`reboot` — 200 [`VmActionPreview`], Task 없음, 감사에 적지 않는다). */
+                dry_run?: boolean;
             };
             header?: never;
             path: {
@@ -34480,6 +35918,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description the task; with dry_run=true the answer is 200 and a VmActionPreview instead */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -34966,7 +36405,10 @@ export interface operations {
     };
     migrate_vm: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 검사만 하고 옮기지 않는다(200 [`VmMigratePreview`], Task 없음, 감사에 적지 않는다). `node`를 빼면 대상을 고른다. */
+                dry_run?: boolean;
+            };
             header?: never;
             path: {
                 /** @description id or name */
@@ -34980,6 +36422,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description the task; with dry_run=true the answer is 200 and a VmMigratePreview instead */
             202: {
                 headers: {
                     [name: string]: unknown;

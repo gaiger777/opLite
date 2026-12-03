@@ -88,6 +88,7 @@ impl Authorizer for RoleAuthorizer {
                 | Kind::Session
                 | Kind::NodeFence
                 | Kind::NodeHardware
+                | Kind::AiAssistant
                 | Kind::NotificationTarget
                 | Kind::Grant
                 | Kind::Group
@@ -496,6 +497,41 @@ impl AppState {
                 pending: s.spec.pending.clone(),
                 shared: Some(s),
             }))
+    }
+
+    /// 쿠키가 아직 `user`의 살아 있는 정식 세션인가(계획 84 §5.2 — 도우미가 도구 호출마다 본다). 로그아웃·만료,
+    /// 둘째 단계 대기, 비밀번호가 바뀐 세션(세대 다름)은 거짓이다.
+    pub(crate) fn session_alive(&self, cookie: &str, user: Uuid) -> Result<bool, ApiError> {
+        let Some(found) = self.find_session(cookie)? else {
+            return Ok(false);
+        };
+        if found.user != user || found.pending.is_some() {
+            return Ok(false);
+        }
+        Ok(self
+            .cluster
+            .get::<UserSpec>(user)?
+            .is_some_and(|u| u.spec.session_epoch == found.epoch))
+    }
+
+    /// [`AppState::session_alive`]의 노드 사이 꼴(계획 84 리뷰 1): 쿠키 값 대신 그 SHA-256(Raft 세션의 이름)으로
+    /// 본다 — 쿠키 값은 받은 노드를 떠나지 않는다. 다른 노드의 메모리에만 있는 세션은 어차피 여기서 볼 수 없다.
+    pub(crate) fn session_alive_hashed(&self, hash: &str, user: Uuid) -> Result<bool, ApiError> {
+        let now = unix_now();
+        let Some(found) = self
+            .cluster
+            .get_by_name::<SessionSpec>(hash)?
+            .filter(|s| s.spec.expires_at > now && s.spec.pending.is_none())
+        else {
+            return Ok(false);
+        };
+        if found.spec.user != user {
+            return Ok(false);
+        }
+        Ok(self
+            .cluster
+            .get::<UserSpec>(user)?
+            .is_some_and(|u| u.spec.session_epoch == found.spec.epoch))
     }
 
     /// 쿠키 세션의 사용자(감사 로그용). 없거나 읽지 못하면 None

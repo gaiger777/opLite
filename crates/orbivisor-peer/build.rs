@@ -231,6 +231,22 @@ fn main() {
                 .server_streaming()
                 .build(),
         )
+        .method(json(
+            "ai_call",
+            "AiCall",
+            "crate::ai::AiCallRequest",
+            "crate::ai::AiReply",
+        ))
+        .method(
+            Method::builder()
+                .name("ai_stream")
+                .route_name("AiStream")
+                .input_type("crate::ai::AiStreamRequest")
+                .output_type("crate::ai::AiStreamFrame")
+                .codec_path("crate::codec::JsonCodec")
+                .server_streaming()
+                .build(),
+        )
         .method(
             Method::builder()
                 .name("follow")

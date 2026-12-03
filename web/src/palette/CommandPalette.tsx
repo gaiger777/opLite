@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { inventoryHref } from "@/folders/folders";
 import { useFolderPaths } from "@/folders/useFolderPaths";
+import { openAssistant, useAssistantAllowed } from "@/layout/assistantEntry";
 import { createItems } from "@/layout/create";
 import { GROUPS as NAV_GROUPS, visibleItems, visiblePages } from "@/layout/nav";
 import { useDensity } from "@/lib/density";
@@ -30,6 +31,8 @@ import { migrationTargets } from "@/vms/migrate";
 
 /** 그룹 순서. 즐겨찾기가 맨 위다(설계 §5.7). */
 const GROUPS = [
+  // "AI에게 묻기: <입력>"(계획 84): 입력이 질문 모양이면 맨 위, 아니면 맨 아래
+  "askFirst",
   "favorites",
   "recent",
   "actions",
@@ -44,6 +47,7 @@ const GROUPS = [
   "folders",
   "navigation",
   "commands",
+  "ask",
 ] as const;
 type Group = (typeof GROUPS)[number];
 
@@ -83,6 +87,18 @@ const VERB_PRIVILEGE: Partial<Record<Verb, Privilege>> = {
   snapshot: "vm.snapshot",
   console: "vm.console",
 };
+
+const QUESTION_WORDS =
+  /^(왜|어떻게|어째서|무엇|뭐가|뭘|언제|어디|누가|어느|why|how|what|when|where|who|which|is|are|can|does|did|should)(\s|$)/i;
+
+/**
+ * 입력이 질문 모양인지(물음표로 끝나거나 묻는 말로 시작) — 그러면 "AI에게 묻기" 줄이 맨 위다. 그 밖에는 맨 아래라 명령
+ * 문법(`migrate web to node2`)·이름 찾기의 첫 줄을 가로채지 않는다.
+ */
+export function looksLikeQuestion(q: string): boolean {
+  const text = q.trim();
+  return /[?？]$/.test(text) || QUESTION_WORDS.test(text);
+}
 
 /** 노드 API 주소(`host:port`, `[v6]:port`)의 호스트 */
 function hostOf(address: string): string {
@@ -344,6 +360,7 @@ function usePaletteItems(
 ): Item[] {
   const { t } = useTranslation();
   const me = usePrincipal();
+  const assistant = useAssistantAllowed();
   const { logout } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -534,6 +551,14 @@ function usePaletteItems(
     ...commands(),
   ];
   out.push(...rank(candidates, q));
+  if (assistant && q) {
+    out.push({
+      id: "assistant:ask",
+      group: looksLikeQuestion(q) ? "askFirst" : "ask",
+      label: t("palette.askAi", { question: q }),
+      run: () => openAssistant({ question: q }),
+    });
+  }
   // 보이는 차례(그룹 순서)대로. 화살표 키도 이 차례로 옮긴다.
   return out
     .map((item, i) => ({ item, i }))
@@ -626,6 +651,15 @@ function usePaletteItems(
       to: item.to,
       run: go(item.to),
     }));
+    if (assistant) {
+      list.push({
+        id: "assistant:open",
+        group: "commands",
+        label: t("assistantEntry.ask"),
+        keywords: ["ai", "assistant", t("assistantEntry.open")],
+        run: () => openAssistant(),
+      });
+    }
     // 큰 인프라 지도는 메뉴 항목이 아니다(홈 지도와 겹쳐 뺐다) — 홈 판이 보이지 않는 사용자(업그레이드 중, 노드 읽기만)도
     // 갈 수 있게 팔레트 명령으로 남긴다(리뷰 1 웹 작음 9). 지도는 노드 읽기면 그린다.
     if (perms.reads("node")) {

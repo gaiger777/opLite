@@ -499,6 +499,8 @@ struct SlotData {
     client_header: bool,
     /// 이 요청이 다룬 폴더(계획 83 리뷰 1 — 폴더 기록 탭)
     folders: Vec<Uuid>,
+    /// 적지 않는다(아무것도 바꾸지 않는 VM 동작·이동 미리 보기 — 계획 84 §6.3)
+    quiet: bool,
 }
 
 impl AuditSlot {
@@ -613,6 +615,14 @@ impl AuditNote {
         }
     }
 
+    /// 이 요청은 감사에 적지 않는다: 아무것도 바꾸지 않고 검사만 하는 VM 동작·이동 미리 보기(계획 84 §6.3 —
+    /// `POST /vm-checks`와 같은 판단). 처리기가 `dry_run`을 알아본 뒤에만 부른다.
+    pub(crate) fn quiet(&self) {
+        if let Some(slot) = &self.0 {
+            slot.0.lock().unwrap().quiet = true;
+        }
+    }
+
     /// 미리 보기(`dry_run`)였다 — 아무것도 바꾸지 않았다.
     pub(crate) fn dry_run(&self) {
         self.outcome(AuditOutcome::DryRun);
@@ -702,15 +712,47 @@ pub(crate) async fn layer(
         client_header,
         ..SlotData::default()
     })));
+    // 도우미의 도구 호출(계획 84 §5.2): 주체가 요청 확장에 실려 와 인증 추출기가 slot을 채우지 않으므로 여기서 적는다.
+    let ai_call = req
+        .extensions()
+        .get::<crate::ai::tools::dispatch::AiCallTag>()
+        .cloned();
+    // 사람이 승인한 도우미 제안의 적용(§6.4): 승인한 사람의 주체가 확장에 실려 온다. 변경 출처는 `assistant`다 — 이 표시는
+    // 데몬 안에서만 만들 수 있으므로(요청 확장) 바깥 손님은 머리로 이 출처를 댈 수 없다.
+    let approval = req
+        .extensions()
+        .get::<crate::ai::proposal::ApprovalTag>()
+        .cloned();
+    if (ai_call.is_some() || approval.is_some())
+        && let Some(principal) = req.extensions().get::<Principal>().cloned()
+    {
+        let auth = if principal.token.is_some() {
+            AuditAuth::Token
+        } else {
+            AuditAuth::Session
+        };
+        slot.set_principal(principal, auth);
+    }
+    if approval.is_some() {
+        change.update(|m| m.source = ChangeSource::Assistant);
+    }
+    let ai_detail = match (&ai_call, &approval) {
+        (Some(tag), _) => Some(tag.audit_detail()),
+        (None, Some(tag)) => Some(format!("ai.proposal.apply proposal={}", tag.proposal)),
+        (None, None) => None,
+    };
     req.extensions_mut().insert(slot.clone());
     let start = Instant::now();
     let response = REQUEST
         .scope(slot.clone(), change.scope(next.run(req)))
         .await;
-    if template == QUIET_CHECK || (method == QUIET_CHUNK.0 && template == QUIET_CHUNK.1) {
+    let data = std::mem::take(&mut *slot.0.lock().unwrap());
+    if template == QUIET_CHECK
+        || (method == QUIET_CHUNK.0 && template == QUIET_CHUNK.1)
+        || data.quiet
+    {
         return response;
     }
-    let data = std::mem::take(&mut *slot.0.lock().unwrap());
     let principal = data.principal;
     state.audit.record(AuditEntry {
         id,
@@ -728,7 +770,12 @@ pub(crate) async fn layer(
         path,
         status: response.status().as_u16(),
         duration_ms: start.elapsed().as_millis() as u64,
-        detail: data.detail,
+        // 도우미의 미리 보기 POST는 어느 대화의 어느 도구 호출인지 설명 앞에 적는다.
+        detail: match (ai_detail, data.detail) {
+            (Some(tag), Some(detail)) => Some(format!("{tag}; {detail}")),
+            (Some(tag), None) => Some(tag),
+            (None, detail) => detail,
+        },
         outcome: data.outcome,
         task: data.task,
         folders: data.folders,

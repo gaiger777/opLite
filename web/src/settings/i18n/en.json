@@ -8,7 +8,8 @@
       "general": "General",
       "notifications": "Notification targets",
       "login": "Sign-in & two-factor",
-      "certificates": "Certificates"
+      "certificates": "Certificates",
+      "ai": "AI assistant"
     },
     "change": "Change",
     "close": "Close",

@@ -108,3 +108,28 @@
 | 이중화 상실 | Redundancy lost | PSU가 하나만 남음 |
 | 읽는 곳 | Sources | hwmon·EDAC·SMART·mdraid·IPMI·BMC Redfish |
 | 무시함 | Ignored | 무시 목록의 부품(정상으로 셈, 경보 없음) |
+
+## AI 도우미
+
+계획 84. 도우미 서랍·계획 카드·설정 › AI 도우미의 낱말.
+
+| 한국어 | English | 뜻·쓰는 곳 |
+|---|---|---|
+| AI 도우미 | AI assistant | 사람 말로 묻고 근거로 답을 받는 서랍(`⌘J`). 바꾸기는 제안만 한다 |
+| AI에게 묻기 | Ask AI | 팔레트·상세 화면에서 그 객체를 맥락으로 도우미를 여는 항목 |
+| 맥락 | Context | 질문이 가리키는 "지금 보는 객체"(VM·노드·경보) |
+| 근거 | Evidence | 도우미가 읽은 자료 하나(`e3`). 답의 칩을 누르면 그 화면으로 |
+| 근거 없음 | No evidence | 근거를 하나도 인용하지 않은 답에 붙는 띠 |
+| 제안 / 계획 카드 | Proposal / plan card | 도우미가 낸 바꾸기 — 서버가 계산한 미리 보기를 보이는 카드 |
+| 미리 보기 | Preview | 적용하면 무엇이 바뀌는지 서버가 지금 상태로 계산한 것(dry run) |
+| 승인 / 거절 | Approve / Reject | 사람이 카드를 보고 적용하게 함 / 버림. 대화의 주인만 |
+| 바뀜 | Changed (stale) | 승인 직전 미리 보기가 달라진 제안 — 새 카드를 다시 확인 |
+| 승인 전에 알아 둘 것 | Know this before approving | 서버가 카드에 단 경고(강제 정지·물려받는 권한 …) |
+| 밖으로 나가는 자료 | What leaves the cluster | 무엇이 어디로 나가는지 밝히는 공개 대화상자 |
+| 보낸 자료 보기 | See what was sent | 그 대화에서 공급자에 실제로 보낸 요청 |
+| 도구 묶음 | Tool group | 도우미가 읽을 수 있는 자료의 단위(지표·경보·작업 …) — 켜고 끈다 |
+| 가리기 / 가명 | Redaction / pseudonym | IP·MAC·사용자 이름을 `IP_1` 같은 이름으로 바꿔 보냄 |
+| 공급자 | Provider | 모델을 주는 바깥 API(Anthropic 또는 사내 게이트웨이) |
+| 바깥에 연결하는 노드 | Nodes that connect out | 공급자에 연결해도 되는 노드(egress) |
+| 대체 모델 | Fallback model | 모델이 거절했을 때 공급자가 대신 쓰는 모델 |
+| 집 노드 | Home node | 대화 파일이 있는 노드(질문을 처음 받은 노드) |

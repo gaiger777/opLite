@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
+use orbivisor_types::ai::AiWarning;
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::authz_eval::AuthzTarget;
 use orbivisor_types::cloud_init::{PASSWORD_MASK, is_crypt_hash};
@@ -14,8 +16,8 @@ use orbivisor_types::crypt::{CRYPT_SALT_CHARS, sha512_crypt};
 use orbivisor_types::hotplug;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
-    FAST_HA, FOLDERS, GUEST_AGENT, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA, NODE_REPLICATION, Node,
-    NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
+    AI_ASSISTANT, FAST_HA, FOLDERS, GUEST_AGENT, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA,
+    NODE_REPLICATION, Node, NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
 };
 use orbivisor_types::placement::PlacementRuleSpec;
 use orbivisor_types::resource::{
@@ -2135,6 +2137,66 @@ pub struct ActionQuery {
     #[serde(default)]
     #[param(inline)]
     pub mode: StopMode,
+    /// 검사만 하고 바꾸지 않는다(`start`·`stop`·`reboot` — 200 [`VmActionPreview`], Task 없음, 감사에 적지 않는다).
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// `POST /vms/{key}/actions/{action}?dry_run=true`의 답: 동작의 검사를 모두 지났고, 하면 이렇게 된다(계획 84 §6.3).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct VmActionPreview {
+    pub vm: String,
+    /// `start`·`stop`·`reboot`
+    pub action: String,
+    /// `stop`이 ACPI를 기다리지 않는다(`mode=force`)
+    pub force: bool,
+    /// 지금의 원하는 전원 상태와 단계
+    pub power: PowerState,
+    pub phase: VmPhase,
+    /// 동작 뒤의 원하는 전원 상태
+    pub power_after: PowerState,
+    /// 만들 Task의 종류(`vm-start`·`vm-stop`·`vm-force-stop`·`vm-reboot`)
+    pub task: String,
+    /// 알아 둘 것(이미 그 상태임, HA VM을 끄면 HA가 다시 켜지 않음 등) — 화면이 번역할 `code`와 영어 문구
+    pub warnings: Vec<AiWarning>,
+}
+
+/// `POST /vms/{key}/migrate?dry_run=true`의 답: 옮기기의 검사를 모두 지났다(계획 84 §6.3).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct VmMigratePreview {
+    pub vm: String,
+    /// 지금 도는 노드(노드 이름을 볼 수 없는 사용자 — 루트 `cluster.read` 없음 — 에게는 빈 글)
+    pub source: String,
+    /// 옮겨 갈 노드(`node`를 주지 않았으면 비우기와 같은 규칙으로 고른 노드). 노드 이름을 볼 수 없으면 빈 글이다.
+    pub target: String,
+    pub target_id: Uuid,
+    /// 지난 검사
+    pub checks: Vec<String>,
+    /// 대상 노드에 복사할 노드 로컬 풀의 디스크 수
+    pub disks_copied: usize,
+    /// 알아 둘 것(넘은 배치 규칙, `host`·`max` VM의 CPU 차이) — 화면이 번역할 `code`와 영어 문구
+    pub warnings: Vec<AiWarning>,
+}
+
+/// 마이그레이션 미리 보기가 지난 검사(차례대로 — [`check_migration`])
+const MIGRATION_CHECKS: &[&str] = &[
+    "vm_running",
+    "vm_not_busy",
+    "devices_match",
+    "local_disks",
+    "target_available",
+    "target_cpu_and_numa",
+    "target_capacity",
+    "placement_rules",
+];
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct MigrateQuery {
+    /// 검사만 하고 옮기지 않는다(200 [`VmMigratePreview`], Task 없음, 감사에 적지 않는다). `node`를 빼면 대상을 고른다.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Default, Deserialize, PartialEq, Eq, ToSchema)]
@@ -2157,164 +2219,126 @@ pub enum StopMode {
 /// CPU·hugepages·NUMA 모양이 들지 않으면 켤 수 있는 다른 노드를 고르고, 없으면 `start`는 409 `no_capacity`(까닭)다. 고른
 /// 노드의 전용 CPU·hugepages를 그사이 다른 켜기가 잡았으면(클러스터 장부의 거절) 그 노드를 빼고 한 번 다시 고른다.
 /// `reboot`은 그 노드가 새 스펙의 CPU·NUMA를 켤 수 없으면 409 `no_capacity`다.
+///
+/// `?dry_run=true`(`start`·`stop`·`reboot`만 — `hotplug`는 400): 같은 권한과 같은 검사를 지나되 쓰기 전에 멈춰 200
+/// `VmActionPreview`를 돌려준다. 아무것도 바꾸지 않고 Task를 만들지 않으며 감사에 적지 않는다. 모든 노드가
+/// `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
 #[utoipa::path(post, path = "/vms/{key}/actions/{action}", tag = "vms",
     params(("key" = String, Path, description = "id or name"), ("action" = String, Path, description = "start, stop, reboot or hotplug"), ActionQuery),
-    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>,
+            description = "the task; with dry_run=true the answer is 200 and a VmActionPreview instead"),
+        (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn vm_action(
     State(state): State<Arc<AppState>>,
     principal: Principal,
+    audit: AuditNote,
     Path((key, action)): Path<(String, String)>,
     Query(query): Query<ActionQuery>,
-) -> Result<(StatusCode, Json<Task>), ApiError> {
+) -> Result<Response, ApiError> {
+    if query.dry_run {
+        audit.quiet();
+    }
+    Ok(
+        match act_on_vm(&state, principal, key, action, query).await? {
+            ActionDone::Task(task) => (StatusCode::ACCEPTED, Json(*task)).into_response(),
+            ActionDone::Preview(preview) => Json(preview).into_response(),
+        },
+    )
+}
+
+/// [`vm_action`]이 한 일
+pub(crate) enum ActionDone {
+    Task(Box<Task>),
+    /// `dry_run`: 검사만 했다.
+    Preview(VmActionPreview),
+}
+
+/// [`vm_action`]의 몸(DR 실행도 부른다).
+pub(crate) async fn act_on_vm(
+    state: &Arc<AppState>,
+    principal: Principal,
+    key: String,
+    action: String,
+    query: ActionQuery,
+) -> Result<ActionDone, ApiError> {
     if query.mode == StopMode::Force && action != "stop" {
         return Err(ApiError::bad_request("mode=force applies only to stop"));
     }
+    let dry = query.dry_run;
+    if dry {
+        require_feature(&state.cluster, AI_ASSISTANT)?;
+        if action == "hotplug" {
+            return Err(ApiError::bad_request(
+                "dry_run applies to start, stop and reboot",
+            ));
+        }
+    }
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    let before = (vm.spec.power, vm.status.phase);
     if matches!(action.as_str(), "start" | "reboot") {
         check_not_template(&vm)?;
-        check_no_untemplate_task(&state, &vm)?;
-        check_no_firmware_reset_task(&state, &vm)?;
+        check_no_untemplate_task(state, &vm)?;
+        check_no_firmware_reset_task(state, &vm)?;
     }
     // 스냅샷 Task가 끝나지 않았으면 막는다. 시작한 스냅샷 Task는 실행기의 시간 제한으로 끝난다.
     // 강제 정지는 되돌리기만 막는다. 저장이 멈춘 만들기 중에도 VM을 끌 수 있어야 한다.
     // 마이그레이션 중에는 모두 막는다. 실패하면 원본이 계속 돌고, 시간 제한으로 끝난다.
-    check_no_migration(&state, &vm)?;
+    check_no_migration(state, &vm)?;
     if action == "hotplug" {
         // 마이그레이션 검사와 Task 만들기 사이에 마이그레이션이 시작하지 않게 한다(`start_migration`과 같은 잠금).
         let _lock = state.vm_lock.lock().await;
         let vm = lookup::<VmSpec>(&state.cluster, &vm.id.to_string())?;
-        check_no_migration(&state, &vm)?;
-        check_no_snapshot_task(&state, &vm)?;
-        check_hotplug_room(&state, &vm)?;
-        let task = start_hotplug(&state, &vm).await?;
-        return Ok((StatusCode::ACCEPTED, Json(task)));
+        check_no_migration(state, &vm)?;
+        check_no_snapshot_task(state, &vm)?;
+        check_hotplug_room(state, &vm)?;
+        let task = start_hotplug(state, &vm).await?;
+        return Ok(ActionDone::Task(Box::new(task)));
     }
     if query.mode == StopMode::Force {
-        check_no_revert_task(&state, &vm)?;
+        check_no_revert_task(state, &vm)?;
     } else {
-        check_no_snapshot_task(&state, &vm)?;
+        check_no_snapshot_task(state, &vm)?;
     }
     let id = vm.id;
     let (op, vm) = match action.as_str() {
         // 라이브 복원 중인 VM(계획 68 §11.4 — 강제로 끈 것)은 그 노드에서 같은 배선으로만 켠다(자리를 다시 고르지 않는다).
         "start" if vm.status.live_restore.is_some() => {
-            let vm = modify_spec(&state, id, |spec| {
-                spec.power = PowerState::Running;
-                Ok(())
-            })
-            .await?;
+            let vm = if dry {
+                planned(&vm, |spec| spec.power = PowerState::Running)
+            } else {
+                modify_spec(state, id, |spec| {
+                    spec.power = PowerState::Running;
+                    Ok(())
+                })
+                .await?
+            };
             (TaskOp::VmStart, vm)
         }
+        "start" if dry => {
+            // 켜기의 검사(켤 노드 고르기·규칙·CPU·HA 자리·TPM 상태)를 쓰지 않고 지금 스펙의 사본에 돌린다.
+            let scoring = score::scorer(state, start_picks(state, &vm)?).await;
+            let mut spec = vm.spec.clone();
+            start_spec(state, &principal, &vm, &scoring.scorer(), None, &mut spec)
+                .map_err(|e| hide_node_reasons(state, &principal, e))?;
+            (TaskOp::VmStart, planned(&vm, |s| *s = spec))
+        }
         "start" => {
-            let scoring = score::scorer(&state, start_picks(&state, &vm)?).await;
+            let scoring = score::scorer(state, start_picks(state, &vm)?).await;
             let scorer = scoring.scorer();
             let _lock = state.vm_lock.lock().await;
             // 계획 64: 고른 노드에 전용 CPU·hugepages 자리가 없다고 Raft 장부가 거절하면(다른 API 노드·HA가 먼저
             // 잡았다) 그 노드를 빼고 한 번 다시 고른다.
             let mut full: Option<(Uuid, String)> = None;
             let vm = loop {
-                let load = || -> Result<Inventory, ApiError> {
-                    let mut inv = Inventory::load(&state.cluster)?;
-                    if let Some((node, _)) = &full {
-                        inv.nodes.retain(|n| n.id != *node);
-                    }
-                    Ok(inv)
-                };
-                let result = Box::pin(modify_spec(&state, id, |spec| {
-                // 검사 뒤 템플릿으로 바뀌었을 수 있다(바꾸기와 엇갈림). 쓰기 직전의 스펙으로 다시 본다.
-                if spec.template {
-                    return Err(vm_is_template(&vm.name));
-                }
-                // 배치 규칙은 VM의 이름·레이블로 고른다.
-                let mut me = vm.clone();
-                me.spec = spec.clone();
-                // 고정된 노드는 VM을 고칠 때 확인했지만, 그때 arch를 모르던 노드일 수 있다.
-                // 유지보수 노드나 hard 배치 규칙을 어기는 노드에 고정된 꺼진 VM은 다른 노드를 고른다.
-                // 아직 그 노드에서 돌거나 멈추는 중인 VM은 옮기지 않는다.
-                if let Some(node) = spec.node
-                    && let Some(node) = state.cluster.get::<NodeSpec>(node)?
-                {
-                    if node.spec.maintenance && stopped_now(&state, id)? {
-                        let inv = load()?;
-                        let other = schedule_with(&me, &inv, &scorer).map_err(|e| match e {
-                            ScheduleError::NoNode => ApiError::conflict(
-                                "node_unavailable",
-                                format!(
-                                    "node {:?} is in maintenance and no other node can run this VM; end maintenance first",
-                                    node.name
-                                ),
-                            ),
-                            e => schedule_error(e),
-                        })?;
-                        spec.node = Some(other);
-                    } else {
-                        check_node_arch(&node, spec)?;
-                        let inv = load()?;
-                        let broken = hard_violations(&me, &node, &inv, &Assign::default());
-                        if !broken.is_empty() && stopped_now(&state, id)? {
-                            let other = schedule_with(&me, &inv, &scorer).map_err(|e| {
-                                let rules = match e {
-                                    ScheduleError::PlacementRule(rules) => rules,
-                                    ScheduleError::NoNode => broken.clone(),
-                                };
-                                placement_rule(
-                                    format!(
-                                        "node {:?} breaks placement rules of VM {:?} and no other node can run it: {}",
-                                        node.name,
-                                        me.name,
-                                        rules.join(", ")
-                                    ),
-                                    rules,
-                                )
-                            })?;
-                            spec.node = Some(other);
-                        } else if let Err(why) = starts_on(&me, &inv, &node, full.as_ref())
-                            && stopped_now(&state, id)?
-                        {
-                            // 계획 63: 고정된 노드가 VM의 CPU를 켤 수 없으면(작업자가 켜지 않는다) 켤 수 있는 노드로.
-                            // 계획 64: 전용 CPU·hugepages·NUMA 모양이 맞지 않아도 같다.
-                            let other = schedule_with(&me, &inv, &scorer).map_err(|_| {
-                                ApiError::conflict(
-                                    "no_capacity",
-                                    cpu_reason(&state, &principal, why),
-                                )
-                            })?;
-                            spec.node = Some(other);
-                        }
-                    }
-                }
-                if spec.node.is_none() {
-                    let inv = load()?;
-                    spec.node = Some(
-                        schedule_with(&me, &inv, &scorer).map_err(|e| no_node_error(&me, &inv, e))?,
-                    );
-                }
-                // 끄는 중에 디스크·NIC를 바꾼 VM은 QEMU가 끝난 뒤 켠다.
-                if spec.power != PowerState::Running
-                    && let Some(now) = state.cluster.get::<VmSpec>(id)?
-                {
-                    check_stopping_devices(&now, spec)?;
-                }
-                // 이미 켜기로 된 VM은 자리를 더 쓰지 않는다.
-                if spec.power != PowerState::Running {
-                    me.spec = spec.clone();
-                    check_ha_capacity(&state, &Inventory::load(&state.cluster)?, &me)?;
-                    // 꺼진 TPM VM을 켤 노드가 지금 TPM 상태를 얻을 수 없으면 켜지 않는다(409
-                    // `tpm_state_unavailable`, 작업자도 켜지 않고 기다린다).
-                    if let Some(now) = state.cluster.get::<VmSpec>(id)?.filter(is_stopped) {
-                        me.status = now.status;
-                        check_tpm_state(&state, &me, spec.node.expect("node picked above"))?;
-                    }
-                }
-                spec.power = PowerState::Running;
-                Ok(())
-            }))
-            .await;
+                let result = Box::pin(modify_spec(state, id, |spec| {
+                    start_spec(state, &principal, &vm, &scorer, full.as_ref(), spec)
+                }))
+                .await;
                 match result {
                     Err(e) if full.is_none() && host_full(&e).is_some() => {
                         full = host_full(&e).map(|node| (node, e.message));
                     }
-                    r => break r.map_err(|e| hide_node_reasons(&state, &principal, e))?,
+                    r => break r.map_err(|e| hide_node_reasons(state, &principal, e))?,
                 }
             };
             (TaskOp::VmStart, vm)
@@ -2324,11 +2348,15 @@ pub async fn vm_action(
             if query.mode != StopMode::Force {
                 check_not_restoring(&vm)?;
             }
-            let vm = modify_spec(&state, id, |spec| {
-                spec.power = PowerState::Stopped;
-                Ok(())
-            })
-            .await?;
+            let vm = if dry {
+                planned(&vm, |spec| spec.power = PowerState::Stopped)
+            } else {
+                modify_spec(state, id, |spec| {
+                    spec.power = PowerState::Stopped;
+                    Ok(())
+                })
+                .await?
+            };
             let op = match query.mode {
                 StopMode::Acpi => TaskOp::VmStop,
                 StopMode::Force => TaskOp::VmForceStop,
@@ -2353,7 +2381,7 @@ pub async fn vm_action(
                 if let Err(why) =
                     cpu_starts(&vm.spec, &inv, &node).and_then(|()| numa_starts(&vm, &inv, &node))
                 {
-                    let why = cpu_reason(&state, &principal, why);
+                    let why = cpu_reason(state, &principal, why);
                     return Err(ApiError::conflict(
                         "no_capacity",
                         format!(
@@ -2371,10 +2399,167 @@ pub async fn vm_action(
             )));
         }
     };
+    if dry {
+        let mut warnings = Vec::new();
+        if before.0 == vm.spec.power && action != "reboot" {
+            let power = if vm.spec.power == PowerState::Running {
+                "running"
+            } else {
+                "stopped"
+            };
+            warnings.push(
+                AiWarning::new(
+                    "already_in_state",
+                    format!("the VM is already set to {power}; the action changes nothing"),
+                )
+                .with("power", power),
+            );
+        }
+        if action == "stop" && vm.spec.ha.is_some() {
+            warnings.push(AiWarning::new(
+                "ha_not_restarted",
+                "this is an HA VM: HA does not restart a VM that was stopped on purpose",
+            ));
+        }
+        if op == TaskOp::VmForceStop {
+            warnings.push(AiWarning::new(
+                "force_stop_data_loss",
+                "a forced stop does not wait for the guest to shut down; unsaved data in the guest is lost",
+            ));
+        }
+        return Ok(ActionDone::Preview(VmActionPreview {
+            vm: vm.name.clone(),
+            action,
+            force: query.mode == StopMode::Force,
+            power: before.0,
+            phase: before.1,
+            power_after: vm.spec.power,
+            task: match op {
+                TaskOp::VmStart => "vm-start",
+                TaskOp::VmStop => "vm-stop",
+                TaskOp::VmForceStop => "vm-force-stop",
+                _ => "vm-reboot",
+            }
+            .to_string(),
+            warnings,
+        }));
+    }
     // 배치되지 않은 VM은 돌고 있지 않다. 정지 Task는 이 노드에서 곧바로 끝난다.
     let node = vm.spec.node.unwrap_or(state.node);
     let task = create_task(&state.cluster, op, vm.id, node).await?;
-    Ok((StatusCode::ACCEPTED, Json(task)))
+    Ok(ActionDone::Task(Box::new(task)))
+}
+
+/// 켜기(`start`)가 스펙에 쓰는 것과 그 검사: 켤 노드를 고르고(고정된 노드가 유지보수이거나 hard 배치 규칙을 어기거나 VM의
+/// CPU·NUMA 모양을 켤 수 없으면 다른 노드), 장치·HA 자리·TPM 상태를 본 뒤 `power`를 `running`으로 둔다. `full`은 Raft
+/// 장부가 전용 CPU·hugepages 자리가 없다고 거절한 노드다(빼고 다시 고른다). 쓰기([`modify_spec`])와 미리 보기(`dry_run` —
+/// 스펙의 사본에)가 같은 검사를 지난다.
+fn start_spec(
+    state: &AppState,
+    principal: &Principal,
+    vm: &Vm,
+    scorer: &Scorer,
+    full: Option<&(Uuid, String)>,
+    spec: &mut VmSpec,
+) -> Result<(), ApiError> {
+    let id = vm.id;
+    let load = || -> Result<Inventory, ApiError> {
+        let mut inv = Inventory::load(&state.cluster)?;
+        if let Some((node, _)) = full {
+            inv.nodes.retain(|n| n.id != *node);
+        }
+        Ok(inv)
+    };
+    // 검사 뒤 템플릿으로 바뀌었을 수 있다(바꾸기와 엇갈림). 쓰기 직전의 스펙으로 다시 본다.
+    if spec.template {
+        return Err(vm_is_template(&vm.name));
+    }
+    // 배치 규칙은 VM의 이름·레이블로 고른다.
+    let mut me = vm.clone();
+    me.spec = spec.clone();
+    // 고정된 노드는 VM을 고칠 때 확인했지만, 그때 arch를 모르던 노드일 수 있다.
+    // 유지보수 노드나 hard 배치 규칙을 어기는 노드에 고정된 꺼진 VM은 다른 노드를 고른다.
+    // 아직 그 노드에서 돌거나 멈추는 중인 VM은 옮기지 않는다.
+    if let Some(node) = spec.node
+        && let Some(node) = state.cluster.get::<NodeSpec>(node)?
+    {
+        if node.spec.maintenance && stopped_now(state, id)? {
+            let inv = load()?;
+            let other = schedule_with(&me, &inv, scorer).map_err(|e| match e {
+                ScheduleError::NoNode => ApiError::conflict(
+                    "node_unavailable",
+                    format!(
+                        "node {:?} is in maintenance and no other node can run this VM; end maintenance first",
+                        node.name
+                    ),
+                ),
+                e => schedule_error(e),
+            })?;
+            spec.node = Some(other);
+        } else {
+            check_node_arch(&node, spec)?;
+            let inv = load()?;
+            let broken = hard_violations(&me, &node, &inv, &Assign::default());
+            if !broken.is_empty() && stopped_now(state, id)? {
+                let other = schedule_with(&me, &inv, scorer).map_err(|e| {
+                    let rules = match e {
+                        ScheduleError::PlacementRule(rules) => rules,
+                        ScheduleError::NoNode => broken.clone(),
+                    };
+                    placement_rule(
+                        format!(
+                            "node {:?} breaks placement rules of VM {:?} and no other node can run it: {}",
+                            node.name,
+                            me.name,
+                            rules.join(", ")
+                        ),
+                        rules,
+                    )
+                })?;
+                spec.node = Some(other);
+            } else if let Err(why) = starts_on(&me, &inv, &node, full)
+                && stopped_now(state, id)?
+            {
+                // 계획 63: 고정된 노드가 VM의 CPU를 켤 수 없으면(작업자가 켜지 않는다) 켤 수 있는 노드로.
+                // 계획 64: 전용 CPU·hugepages·NUMA 모양이 맞지 않아도 같다.
+                let other = schedule_with(&me, &inv, scorer).map_err(|_| {
+                    ApiError::conflict("no_capacity", cpu_reason(state, principal, why))
+                })?;
+                spec.node = Some(other);
+            }
+        }
+    }
+    if spec.node.is_none() {
+        let inv = load()?;
+        spec.node =
+            Some(schedule_with(&me, &inv, scorer).map_err(|e| no_node_error(&me, &inv, e))?);
+    }
+    // 끄는 중에 디스크·NIC를 바꾼 VM은 QEMU가 끝난 뒤 켠다.
+    if spec.power != PowerState::Running
+        && let Some(now) = state.cluster.get::<VmSpec>(id)?
+    {
+        check_stopping_devices(&now, spec)?;
+    }
+    // 이미 켜기로 된 VM은 자리를 더 쓰지 않는다.
+    if spec.power != PowerState::Running {
+        me.spec = spec.clone();
+        check_ha_capacity(state, &Inventory::load(&state.cluster)?, &me)?;
+        // 꺼진 TPM VM을 켤 노드가 지금 TPM 상태를 얻을 수 없으면 켜지 않는다(409
+        // `tpm_state_unavailable`, 작업자도 켜지 않고 기다린다).
+        if let Some(now) = state.cluster.get::<VmSpec>(id)?.filter(is_stopped) {
+            me.status = now.status;
+            check_tpm_state(state, &me, spec.node.expect("node picked above"))?;
+        }
+    }
+    spec.power = PowerState::Running;
+    Ok(())
+}
+
+/// 미리 보기(`dry_run`)가 보는, 스펙을 `change`대로 바꾼 VM의 사본(저장하지 않는다)
+fn planned(vm: &Vm, change: impl FnOnce(&mut VmSpec)) -> Vm {
+    let mut vm = vm.clone();
+    change(&mut vm.spec);
+    vm
 }
 
 /// 실행 중인 VM `vm`의 하드웨어를 지금 스펙에 맞출 핫플러그 Task(`vm-hotplug`)를 VM이 도는 노드에 만든다. `vm_lock`
@@ -2491,8 +2676,10 @@ fn stopped_now(state: &AppState, id: Uuid) -> Result<bool, ApiError> {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MigrateRequest {
-    /// 옮겨 갈 노드(이름이나 id)
-    pub node: String,
+    /// 옮겨 갈 노드(이름이나 id). `?dry_run=true`일 때만 뺄 수 있다(대상을 고른다 — 노드를 읽을 수 있어야 한다).
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub node: Option<String>,
     /// 노드 로컬 풀의 디스크를 복사해 둘 대상 노드의 풀. 없으면 디스크마다 같은 이름의 풀이다.
     #[serde(default)]
     pub pool: Option<String>,
@@ -2529,17 +2716,29 @@ pub(crate) enum RuleCheck {
 /// (`details.rules`)이고, 관리자는 `force`로 넘을 수 있다(감사 detail `force rules=<이름들>`). CD-ROM에 노드 로컬 풀의
 /// ISO가 들어 있으면 409 `cdrom_local`이다(매체를 빼거나 공유 풀의 ISO를 쓴다). 실행 중 cloud-init을 바꿨으면(호스트
 /// 이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다.
+///
+/// `?dry_run=true`: 같은 권한과 같은 검사를 지나되 Task를 만들기 전에 멈춰 200 `VmMigratePreview`를 돌려준다. 아무것도
+/// 바꾸지 않고 감사에 적지 않는다. `node`를 빼면 비우기와 같은 규칙으로 대상을 고른다(노드를 읽을 수 있는 사용자만 —
+/// 아니면 400; 받을 노드가 없으면 409 `no_capacity`). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
+/// `dry_run`이 아닌데 `node`가 없으면 400.
 #[utoipa::path(post, path = "/vms/{key}/migrate", tag = "vms",
-    params(("key" = String, Path, description = "id or name")),
+    params(("key" = String, Path, description = "id or name"), MigrateQuery),
     request_body = MigrateRequest,
-    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>,
+            description = "the task; with dry_run=true the answer is 200 and a VmMigratePreview instead"),
+        (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn migrate_vm(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     audit: AuditNote,
     Path(key): Path<String>,
+    Query(query): Query<MigrateQuery>,
     Json(req): Json<MigrateRequest>,
-) -> Result<(StatusCode, Json<Task>), ApiError> {
+) -> Result<Response, ApiError> {
+    if query.dry_run {
+        audit.quiet();
+        require_feature(&state.cluster, AI_ASSISTANT)?;
+    }
     // 규칙을 넘는 것은 규칙을 쓸 수 있는 사용자만이다.
     let rules = if req.force {
         state.authorize(&principal, Action::Write, PlacementRuleSpec::KIND)?;
@@ -2548,10 +2747,58 @@ pub async fn migrate_vm(
         RuleCheck::Enforce
     };
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
-    let target = lookup::<NodeSpec>(&state.cluster, &req.node)?;
+    let target = match &req.node {
+        Some(node) => lookup::<NodeSpec>(&state.cluster, node)?,
+        None if query.dry_run && crate::cpu::sees_node_names(&state, &principal) => {
+            pick_migration_target(&state, &vm).await?
+        }
+        None => return Err(ApiError::bad_request("node is required")),
+    };
     // 디스크를 옮겨 갈 풀에도 볼륨을 만들 권한이 있어야 한다(복제·복원·가져오기와 같다).
     if let Some(pool) = &req.pool {
         state.authz.require_pool(&principal, pool)?;
+    }
+    if query.dry_run {
+        // 노드 이름을 볼 수 없는 사용자(루트 `cluster.read` 없음)에게는 미리 보기도 노드 이름을 돌려주지 않는다
+        // (계획 84 리뷰 1 — `/vm-checks`·`no_node`와 같은 규칙): 이름 칸은 비우고 까닭에서 노드 이름을 뺀다.
+        let sees = crate::cpu::sees_node_names(&state, &principal);
+        let checked = check_migration(&state, vm.id, target.id, req.pool, None, rules)
+            .await
+            .map_err(|e| hide_node_reasons(&state, &principal, e))?;
+        let mut warnings = Vec::new();
+        if !checked.broken.is_empty() {
+            let rules = checked.broken.join(", ");
+            warnings.push(
+                AiWarning::new(
+                    "placement_rules_overridden",
+                    format!("force overrides placement rules: {rules}"),
+                )
+                .with("rules", rules),
+            );
+        }
+        warnings.extend(
+            checked
+                .cpu_warning
+                .map(|why| AiWarning::new("cpu_differs", cpu_reason(&state, &principal, why))),
+        );
+        let source = if sees {
+            state
+                .cluster
+                .get::<NodeSpec>(checked.source)?
+                .map_or_else(|| checked.source.to_string(), |n| n.name)
+        } else {
+            String::new()
+        };
+        return Ok(Json(VmMigratePreview {
+            vm: vm.name,
+            source,
+            target: if sees { target.name } else { String::new() },
+            target_id: target.id,
+            checks: MIGRATION_CHECKS.iter().map(|c| c.to_string()).collect(),
+            disks_copied: checked.disks_copied,
+            warnings,
+        })
+        .into_response());
     }
     let (task, forced, cpu_warning) =
         start_migration_warned(&state, vm.id, target.id, req.pool, None, rules).await?;
@@ -2566,7 +2813,45 @@ pub async fn migrate_vm(
     if !detail.is_empty() {
         audit.detail(detail.join("; "));
     }
-    Ok((StatusCode::ACCEPTED, Json(task)))
+    Ok((StatusCode::ACCEPTED, Json(task)).into_response())
+}
+
+/// 대상을 주지 않은 마이그레이션 미리 보기의 대상: 비우기가 이 VM 하나를 옮길 때 고를 노드([`crate::tasks::drain::target`]).
+/// 없으면 409 `no_capacity`(까닭).
+async fn pick_migration_target(state: &AppState, vm: &Vm) -> Result<Node, ApiError> {
+    let no_node = |why: String| {
+        ApiError::conflict(
+            "no_capacity",
+            format!("no node can take VM {:?}: {why}", vm.name),
+        )
+    };
+    let Some(source) = vm.spec.node else {
+        return Err(ApiError::conflict(
+            "vm_not_running",
+            format!("VM {:?} is not running", vm.name),
+        ));
+    };
+    let scoring = score::scorer(state, true).await;
+    let mut inv = Inventory::load(&state.cluster)?;
+    let hypervisor = inv
+        .nodes
+        .iter()
+        .find(|n| n.id == source)
+        .map(|n| n.status.hypervisor.clone())
+        .unwrap_or_default();
+    // 지금 도는 노드는 후보가 아니다.
+    inv.nodes.retain(|n| n.id != source);
+    let moves = disk_moves(&vm.spec, &inv, None);
+    let target = crate::tasks::drain::target(
+        std::slice::from_ref(vm),
+        &inv,
+        &[moves],
+        &scoring.scorer(),
+        source,
+        &hypervisor,
+    )
+    .map_err(no_node)?;
+    lookup::<NodeSpec>(&state.cluster, &target.to_string())
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
@@ -2644,6 +2929,37 @@ pub(crate) async fn start_migration_warned(
 ) -> Result<(Task, Vec<String>, Option<String>), ApiError> {
     // 두 요청이 함께 검사를 지나 Task를 둘 만들지 않게 한다.
     let _lock = state.vm_lock.lock().await;
+    let checked = check_migration(state, vm, target, pool, source, rules).await?;
+    let task = create_task(&state.cluster, checked.op, checked.vm, checked.source).await?;
+    if let Some(w) = &checked.cpu_warning {
+        tracing::warn!(vm = %checked.vm_name, task = %task.id, "migrating a host-CPU VM: {w}");
+    }
+    Ok((task, checked.broken, checked.cpu_warning))
+}
+
+/// 검사를 지난 마이그레이션([`check_migration`])
+pub(crate) struct MigrationChecked {
+    vm: Uuid,
+    vm_name: String,
+    /// VM이 지금 도는 노드(Task가 도는 곳)
+    source: Uuid,
+    op: TaskOp,
+    /// 대상 노드에서 어기는 hard 배치 규칙(`Force`일 때만 빌 수 없음)
+    broken: Vec<String>,
+    cpu_warning: Option<String>,
+    disks_copied: usize,
+}
+
+/// [`migrate_vm`]의 확인 모두. 아무것도 쓰지 않는다 — 옮기기([`start_migration_warned`], `vm_lock` 안에서)와 미리 보기
+/// (`dry_run`)가 같은 검사를 지난다.
+async fn check_migration(
+    state: &AppState,
+    vm: Uuid,
+    target: Uuid,
+    pool: Option<String>,
+    source: Option<Uuid>,
+    rules: RuleCheck,
+) -> Result<MigrationChecked, ApiError> {
     let vm = lookup::<VmSpec>(&state.cluster, &vm.to_string())?;
     check_not_template(&vm)?;
     let target = lookup::<NodeSpec>(&state.cluster, &target.to_string())?;
@@ -2855,11 +3171,15 @@ pub(crate) async fn start_migration_warned(
         .iter()
         .find(|n| n.id == source)
         .and_then(|from| host_cpu_warning(&vm, &inv, from, &target));
-    let task = create_task(&state.cluster, op, vm.id, source).await?;
-    if let Some(w) = &cpu_warning {
-        tracing::warn!(vm = %vm.name, task = %task.id, "migrating a host-CPU VM: {w}");
-    }
-    Ok((task, broken, cpu_warning))
+    Ok(MigrationChecked {
+        vm: vm.id,
+        vm_name: vm.name,
+        source,
+        op,
+        broken,
+        cpu_warning,
+        disks_copied: moves.len(),
+    })
 }
 
 /// VM 디스크의 크기 늘리기·평탄화 Task가 끝나지 않았으면 409 `vm_busy`. 실행 중인 VM의 디스크는 QMP로

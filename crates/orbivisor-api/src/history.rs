@@ -459,6 +459,7 @@ fn parse_source(s: &str) -> Result<ChangeSource, ApiError> {
         ChangeSource::Terraform,
         ChangeSource::Task,
         ChangeSource::System,
+        ChangeSource::Assistant,
     ]
     .into_iter()
     .find(|c| c.as_str() == s)
@@ -1090,7 +1091,8 @@ fn meta_for(reason: Option<&str>, restored_from: u64) -> ChangeMeta {
 /// 다르면 막힘. 단계마다 그 종류의 지금 쓰기 권한이 든다. 답은 `POST /apply`와 같다(`dry_run` 200 계획, 202 Task,
 /// 막힘 409 `plan_blocked`).
 #[utoipa::path(post, path = "/history/{kind}/{key}/restore", tag = "history",
-    params(("kind" = String, Path, description = "manifest kind"), ("key" = String, Path, description = "id or name")),
+    params(("kind" = String, Path, description = "manifest kind"), ("key" = String, Path, description = "id or name"),
+        crate::declarative::ApplyQuery),
     request_body = HistoryRestoreRequest,
     responses(
         (status = 200, body = PlanView, description = "the plan (dry run)"),
@@ -1102,8 +1104,11 @@ pub async fn restore_one(
     principal: Principal,
     audit: AuditNote,
     Path((kind, key)): Path<(String, String)>,
-    Json(req): Json<HistoryRestoreRequest>,
+    Query(query): Query<crate::declarative::ApplyQuery>,
+    Json(mut req): Json<HistoryRestoreRequest>,
 ) -> Result<Response, ApiError> {
+    // `?dry_run=true`는 본문의 `dry_run`과 같다(`POST /apply`와 같은 꼴 — 도우미의 미리 보기는 질의로 고정한다).
+    req.dry_run |= query.dry_run;
     require_feature(&state.cluster, CONFIG_HISTORY)?;
     require_feature(&state.cluster, DECLARATIVE)?;
     state

@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { assistantState, resetAssistantEntry } from "@/layout/assistantEntry";
 import { expectNoAxeViolations } from "@/test/axe";
 import { backup, hardware, NODE, pool, snapshot, task, vm, volume } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -908,4 +909,28 @@ describe("review 1", () => {
       "Edit Boot order",
     );
   });
+});
+
+// AI 도우미(계획 84): ⋯ 메뉴의 "AI에게 묻기"가 이 VM을 맥락으로 도우미를 연다. `assistant.use`가 없으면 없다.
+it("asks the AI assistant about the VM from the header menu", async () => {
+  resetAssistantEntry();
+  mockLists({ vm: [vm("web", "stopped")], node: [NODE] });
+  const page = at("/vms/web");
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for web" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Ask AI" }));
+  expect(assistantState()).toEqual({
+    open: true,
+    ask: { context: { kind: "vm", name: "web" } },
+  });
+  page.unmount();
+  resetAssistantEntry();
+  mockLists({ vm: [vm("web", "stopped")], node: [NODE] });
+  renderPage(<VmDetailPage />, {
+    path: "/vms/:name",
+    url: "/vms/web",
+    as: { user: "00000000-0000-0000-0000-000000000009", name: "v", role: "viewer" },
+  });
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for web" }));
+  await screen.findByRole("menuitem", { name: "View raw JSON…" });
+  expect(screen.queryByRole("menuitem", { name: "Ask AI" })).not.toBeInTheDocument();
 });

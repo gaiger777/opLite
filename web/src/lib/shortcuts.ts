@@ -11,6 +11,7 @@ export type ShortcutId =
   | "create"
   | "favorite"
   | "center"
+  | "assistant"
   | "go.overview"
   | "go.vms"
   | "go.images"
@@ -49,6 +50,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "favorite", keys: ["f"], group: "general" },
   // Shift+N(키 이름은 대문자 N)
   { id: "center", keys: ["N"], group: "general" },
+  // AI 도우미 서랍(계획 84) — 입력 칸 안에서도, 서랍이 열려 있어도(닫는다) 받는다
+  { id: "assistant", keys: ["mod+j"], group: "general" },
   // 사이드바 묶음(계획 77). `g a`(예전 활동)는 작업이 있는 기록, `g s`(예전 설정)는 관리다.
   { id: "go.overview", keys: ["g", "h"], group: "navigation" },
   { id: "go.vms", keys: ["g", "v"], group: "navigation" },
@@ -160,11 +163,15 @@ export function letterKey(e: Pick<KeyboardEvent, "key" | "code" | "shiftKey">): 
   return e.key;
 }
 
-/** 키 이벤트를 표의 키 이름으로. 수정 키가 있으면 `mod+k` 말고는 null이다. */
+/** 키 이벤트를 표의 키 이름으로. 수정 키가 있으면 `mod+k`·`mod+j` 말고는 null이다. */
 export function keyName(e: KeyboardEvent): string | null {
   const key = letterKey(e);
-  if ((e.metaKey || e.ctrlKey) && !e.altKey && key.toLowerCase() === "k") {
-    return "mod+k";
+  if (
+    (e.metaKey || e.ctrlKey) &&
+    !e.altKey &&
+    (key.toLowerCase() === "k" || key.toLowerCase() === "j")
+  ) {
+    return `mod+${key.toLowerCase()}`;
   }
   if (e.metaKey || e.ctrlKey || e.altKey) {
     return null;
@@ -197,6 +204,17 @@ export function useShortcuts(handlers: Partial<Record<ShortcutId, () => void>>, 
       if (key === "mod+k") {
         if (!document.querySelector("[role=dialog]:not([data-palette]), [role=alertdialog]")) {
           const run = latest.current.palette;
+          if (run) {
+            e.preventDefault();
+            run();
+          }
+        }
+        return;
+      }
+      if (key === "mod+j") {
+        // 도우미 서랍 말고 열린 대화상자가 있으면 받지 않는다(서랍이 열려 있으면 닫는다).
+        if (!document.querySelector("[role=dialog]:not([data-assistant]), [role=alertdialog]")) {
+          const run = latest.current.assistant;
           if (run) {
             e.preventDefault();
             run();
@@ -239,8 +257,9 @@ export function keyLabel(key: string): string {
   if (arrow) {
     return arrow;
   }
-  if (key === "mod+k") {
-    return isMac() ? "⌘K" : "Ctrl K";
+  if (key.startsWith("mod+")) {
+    const letter = key.slice(4).toUpperCase();
+    return isMac() ? `⌘${letter}` : `Ctrl ${letter}`;
   }
   // 대문자는 Shift와 함께 누른다.
   if (/^[A-Z]$/.test(key)) {

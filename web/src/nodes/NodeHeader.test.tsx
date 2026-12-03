@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { assistantState } from "@/layout/assistantEntry";
 import { NodeDetailPage } from "@/nodes/NodeDetailPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { history, NODE, NODE_FIELDS, vm } from "@/test/fixtures";
@@ -137,4 +138,25 @@ it("offers only the read-only dialogs to viewers", async () => {
   expect(await screen.findByRole("menuitem", { name: /interfaces/i })).toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "Edit labels" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Enter maintenance" })).not.toBeInTheDocument();
+});
+
+// AI 도우미(계획 84): ⋯ 메뉴의 "AI에게 묻기"가 이 노드를 맥락으로 도우미를 연다. `assistant.use`가 없으면 없다.
+it("asks the AI assistant about the node from the header menu", async () => {
+  mockLists({ node: [DOWN], vm: [] });
+  const page = renderPage(<NodeDetailPage />, at);
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for node-b" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Ask AI" }));
+  expect(assistantState()).toEqual({
+    open: true,
+    ask: { context: { kind: "node", name: "node-b" } },
+  });
+  page.unmount();
+  mockLists({ node: [DOWN], vm: [] });
+  renderPage(<NodeDetailPage />, {
+    ...at,
+    as: { user: "00000000-0000-0000-0000-000000000009", name: "v", role: "viewer" },
+  });
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for node-b" }));
+  await screen.findByRole("menuitem", { name: /interfaces/i });
+  expect(screen.queryByRole("menuitem", { name: "Ask AI" })).not.toBeInTheDocument();
 });

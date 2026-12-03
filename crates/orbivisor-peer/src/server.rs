@@ -96,6 +96,7 @@ pub struct PeerService {
     guest: Option<Arc<dyn GuestAgentSource>>,
     /// 이 노드의 파일 복원 세션(계획 69). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     file_restore: Option<Arc<dyn FileRestoreSource>>,
+    ai: Option<Arc<dyn crate::ai::AiSource>>,
     /// 이 노드의 VM 내보내기 파일(계획 72). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     exports: Option<Arc<dyn ExportSource>>,
     /// Raft·리스가 아닌 처리(마이그레이션 받기, 콘솔 중계, UEFI 변수·감사 로그·지표 읽기)를 돌릴
@@ -123,6 +124,7 @@ impl PeerService {
             firmware_copies: None,
             guest: None,
             file_restore: None,
+            ai: None,
             exports: None,
             work: None,
         }
@@ -155,6 +157,12 @@ impl PeerService {
     }
 
     /// 이 노드의 파일 복원 세션을 `source`로 다룬다. 없으면 `unimplemented`로 거부한다.
+    /// 이 노드의 AI 도우미(계획 84 — 대화 파일·차례). 없으면 `AiCall`·`AiStream`이 `unimplemented`다.
+    pub fn with_ai(mut self, source: Arc<dyn crate::ai::AiSource>) -> Self {
+        self.ai = Some(source);
+        self
+    }
+
     pub fn with_file_restore(mut self, source: Arc<dyn FileRestoreSource>) -> Self {
         self.file_restore = Some(source);
         self
@@ -928,6 +936,46 @@ impl Peer for PeerService {
             .offload(async move { source.download(req).await })
             .await?;
         Ok(Response::new(chunk_stream(started)))
+    }
+
+    async fn ai_call(
+        &self,
+        req: Request<crate::ai::AiCallRequest>,
+    ) -> Result<Response<crate::ai::AiReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .ai
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not serve the AI assistant"))?;
+        let req = req.into_inner();
+        let reply = self.offload(async move { source.call(req).await }).await?;
+        Ok(Response::new(reply))
+    }
+
+    type AiStreamStream = BoxStream<'static, Result<crate::ai::AiStreamFrame, Status>>;
+
+    /// 대화 이벤트: 열림(또는 거절) 하나 뒤 이벤트들. 받는 쪽이 흐름을 버리면 구독도 버려진다.
+    async fn ai_stream(
+        &self,
+        req: Request<crate::ai::AiStreamRequest>,
+    ) -> Result<Response<Self::AiStreamStream>, Status> {
+        use crate::ai::AiStreamFrame;
+        self.authorize(&req)?;
+        let source = self
+            .ai
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not serve the AI assistant"))?;
+        let req = req.into_inner();
+        let opened = self
+            .offload(async move { source.stream(req).await })
+            .await?;
+        let frames = match opened {
+            Err(fault) => futures_util::stream::iter([Ok(AiStreamFrame::Fault(fault))]).boxed(),
+            Ok(events) => futures_util::stream::iter([Ok(AiStreamFrame::Open)])
+                .chain(events.map(|e| Ok(AiStreamFrame::Event(Box::new(e)))))
+                .boxed(),
+        };
+        Ok(Response::new(frames))
     }
 
     type FollowStream = BoxStream<'static, Result<FollowFrame, Status>>;

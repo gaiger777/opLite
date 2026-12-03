@@ -351,7 +351,9 @@
     "tasksKeywords": "task history, tasks, activity",
     "topologyKeywords": "topology, topology diagram, picture, network topology, diagram",
     "foldersKeywords": "folders, workspace, workspaces, VM folders, network folders, storage folders, inventory, permissions, access, quota",
-    "badgeFolders": "{{n}} folders"
+    "badgeFolders": "{{n}} folders",
+    "aiAssistant": "AI assistant",
+    "aiAssistantKeywords": "AI, assistant, Claude, LLM, chat"
   },
   "header": {
     "language": "Language",
@@ -3949,7 +3951,9 @@
       "haGroups": "HA groups",
       "folders": "Folders",
       "navigation": "Go to",
-      "commands": "Commands"
+      "commands": "Commands",
+      "ask": "AI assistant",
+      "askFirst": "AI assistant"
     },
     "hint": {
       "select": "select",
@@ -3974,7 +3978,8 @@
     "theme": "Theme: {{theme}}",
     "density": "Density: {{density}}",
     "bigMap": "Infrastructure map (full size)",
-    "setupGuide": "Show the setup guide again"
+    "setupGuide": "Show the setup guide again",
+    "askAi": "Ask AI: {{question}}"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -4018,7 +4023,8 @@
       "port": "Go into the node's port row (network layer; ← → between ports)",
       "rail": "From a port down to its network rail (← → between rails)",
       "railUp": "From a rail back up to its port"
-    }
+    },
+    "assistant": "AI assistant"
   },
   "table": {
     "search": "Search",
@@ -6736,5 +6742,10 @@
   },
   "logFilters": {
     "status": "Filter by status"
+  },
+  "assistantEntry": {
+    "open": "AI assistant",
+    "ask": "Ask AI",
+    "askAbout": "Ask AI about {{name}}"
   }
 }

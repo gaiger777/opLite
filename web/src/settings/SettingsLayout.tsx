@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { BadgeCheck, Bell, Lock, SlidersHorizontal } from "lucide-react";
+import { BadgeCheck, Bell, Lock, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation } from "react-router";
 
@@ -22,7 +22,10 @@ const TOC: { key: string; entries: TocEntry[] }[] = [
   { key: "cluster", entries: [{ key: "general", icon: SlidersHorizontal, to: "/settings" }] },
   {
     key: "connect",
-    entries: [{ key: "notifications", icon: Bell, to: "/settings/notifications" }],
+    entries: [
+      { key: "notifications", icon: Bell, to: "/settings/notifications" },
+      { key: "ai", icon: Sparkles, to: "/settings/ai" },
+    ],
   },
   {
     key: "security",

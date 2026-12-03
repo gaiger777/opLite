@@ -209,7 +209,7 @@ it.each([
   [
     "/settings/certificates",
     "Certificates",
-    ["General", "Notification targets", "Sign-in & two-factor", "Certificates"],
+    ["General", "Notification targets", "AI assistant", "Sign-in & two-factor", "Certificates"],
   ],
 ] as const)("opens %s lazily", async (path, title, tabs) => {
   server.use(

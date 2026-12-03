@@ -36,7 +36,7 @@ fn api_name(v: impl ValueEnum) -> String {
 }
 
 /// 유닉스 밀리초를 `2026-11-06T09:30:05Z`처럼(UTC)
-fn ms_time(v: &Value) -> String {
+pub(crate) fn ms_time(v: &Value) -> String {
     let Some(ms) = v.as_i64() else {
         return "-".into();
     };
@@ -699,9 +699,9 @@ async fn preview_body(client: &Client, p: &RulePreview) -> anyhow::Result<Value>
     Ok(json!({ "spec": spec }))
 }
 
-const PREVIEW_HEADERS: &[&str] = &["SUBJECT", "RESULT", "MATCHED"];
+pub(crate) const PREVIEW_HEADERS: &[&str] = &["SUBJECT", "RESULT", "MATCHED"];
 
-fn preview_row(p: &Value) -> Vec<String> {
+pub(crate) fn preview_row(p: &Value) -> Vec<String> {
     let mut result = cell(&p["truth"]);
     if let Some(ms) = p["active_ms"].as_i64() {
         result.push_str(&format!(" (alert active {}s)", ms / 1000));

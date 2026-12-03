@@ -39,6 +39,11 @@ export interface SaveUnit {
   save(latest: Settings): Promise<void>;
   /** 고친 값을 버린다(되돌리기) */
   discard(): void;
+  /**
+   * 클러스터 설정(`/settings`)이 아닌 제 리소스를 저장하는 카드(AI 도우미 — 계획 84): 클러스터 설정을 읽지 않은 화면에서도
+   * 저장한다(`latest`는 쓰지 않는다).
+   */
+  own?: boolean;
 }
 
 interface DraftState {
@@ -112,11 +117,11 @@ export function SettingsDraftProvider({ children }: { children: React.ReactNode 
         // 앞 카드의 저장이 다시 그린 뒤의 것(새 값·새 revision)을 쓴다.
         const unit = units.current.get(id);
         const latest = queryClient.getQueryData<Settings>(SETTINGS_KEY);
-        if (!unit || !latest) {
+        if (!unit || (!latest && !unit.own)) {
           continue;
         }
         try {
-          await unit.save(latest);
+          await unit.save(latest as Settings);
           saved.push(unit.title);
         } catch {
           failed.push(unit.title);

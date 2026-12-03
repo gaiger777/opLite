@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 
 import type { Node } from "@/api/types";
 import { useVisit } from "@/components/PinButton";
+import { AskAiMenuItem, useAssistantAllowed } from "@/layout/assistantEntry";
 import { ReasonButton, ReasonList } from "@/components/Reason";
 import { ResourceHeader } from "@/components/ResourceHeader";
 import { StatusChip } from "@/components/StatusChip";
@@ -30,7 +31,8 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
   useVisit({ kind: "node", id: node.id, name: node.name });
   const witness = node.spec.witness;
   const drain = actions.write && !witness ? actions.drainReason(node) : null;
-  const menu = actions.write || node.status.updates || !witness;
+  const askAi = useAssistantAllowed();
+  const menu = actions.write || node.status.updates || !witness || askAi;
   return (
     <>
       <ResourceHeader
@@ -76,7 +78,14 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
             </>
           )
         }
-        menu={menu ? actions.items(node, { primary: false }) : undefined}
+        menu={
+          menu ? (
+            <>
+              {actions.items(node, { primary: false })}
+              <AskAiMenuItem context={{ kind: "node", name: node.name }} />
+            </>
+          ) : undefined
+        }
         menuTrigger={{
           onPointerDown: actions.rememberTrigger,
           onKeyDown: actions.rememberTrigger,
