@@ -28,7 +28,7 @@ import { isActive, isRinging, setCenterOpen } from "@/tasks/center";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
 import { TaskErrorText } from "@/tasks/TaskErrorText";
-import { groupTasks, type TaskRow } from "@/tasks/group";
+import { AUTOMATIC, requesterKey, TASK_PERIODS, type TaskRow, useTaskRows } from "@/tasks/group";
 import { useTaskHref } from "@/tasks/taskLink";
 import { alertHref } from "@/tasks/target";
 import { describeProgress, describeTask, trackTask } from "@/tasks/tasks";
@@ -120,21 +120,19 @@ export function NotificationCenter() {
   const failedRows = useCalmRows(failedAll.slice(0, FAILED_LIMIT), taskId, "", box, calmOptions);
   // "최근"에는 실패 칸의 작업(24시간 안의 실패 — 칸에 다 보이지 않아도)이 다시 나오지 않는다. 그보다 오래된 실패는 최근에 남는다.
   const inFailed = new Set([...failedAll, ...failedRows.rows].map(taskId));
-  const recentRows = useCalmRows(
-    groupTasks(
-      all.filter((task) => !isActive(task) && !inRunning.has(task.id) && !inFailed.has(task.id)),
-    ).slice(0, RECENT_LIMIT),
-    rowId,
-    "",
-    box,
-    {
-      ...calmOptions,
-      resolve: (id: string) => {
-        const task = byId.get(id);
-        return task ? { id, tasks: [task] } : undefined;
-      },
-    },
+  // 묶음 줄의 id는 그리기마다 같다(`useTaskRows` — 묶음이 자라거나 꼬리를 잃어도)
+  const recentAll = useTaskRows(
+    all.filter((task) => !isActive(task) && !inRunning.has(task.id) && !inFailed.has(task.id)),
+    true,
+    NO_EXPANDED,
   );
+  const recentRows = useCalmRows(recentAll.slice(0, RECENT_LIMIT), rowId, "", box, {
+    ...calmOptions,
+    resolve: (id: string) => {
+      const task = byId.get(id);
+      return task ? { id, tasks: [task] } : undefined;
+    },
+  });
   // 수와 빈 문장은 그려진 목록에서 센다(끝난 작업을 진행 중으로 세지 않는다)
   const runningCount = runningRows.rows.filter(isActive).length;
   const pending =
@@ -224,7 +222,7 @@ export function NotificationCenter() {
         aside={
           failedAll.length > 0 && (
             <Link
-              to="/tasks?status=failed"
+              to="/tasks?status=failed&period=24h"
               className="rounded text-xs font-medium text-brand underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t("center.allFailed")}
@@ -370,6 +368,7 @@ function NoticeItems({
   );
 }
 
+const NO_EXPANDED: ReadonlySet<string> = new Set();
 const single = (task: Task): TaskRow => ({ id: task.id, tasks: [task] });
 const rowId = (row: TaskRow) => row.id;
 
@@ -378,6 +377,7 @@ const rowId = (row: TaskRow) => row.id;
  * 종류·요청자가 1분 안에 이어진 성공 — `group.ts`)은 "VM 시작 ×12 · 대상" 한 줄이고 누르면 작업 화면이 그 종류로 걸러 열린다.
  */
 function TaskItems({ rows, labelledBy }: { rows: TaskRow[]; labelledBy: string }) {
+  const now = useNow(60_000);
   const tasks = rows.map((row) => row.tasks[0]!);
   const { t } = useTranslation();
   const target = useTaskTarget();
@@ -401,7 +401,16 @@ function TaskItems({ rows, labelledBy }: { rows: TaskRow[]; labelledBy: string }
               ? names[0]
               : t("tasks.group.targets", { first: names[0], count: names.length - 1 })
           }`;
-          const query = new URLSearchParams({ kind: task.spec.op.kind });
+          // 그 묶음만 열리게: 종류·요청자, 그리고 묶음의 가장 오래된 작업까지 드는 가장 짧은 기간
+          const oldest = uuidTime(row.tasks.at(-1)!.id).getTime();
+          const period = (Object.keys(TASK_PERIODS) as (keyof typeof TASK_PERIODS)[]).find(
+            (p) => now - oldest <= TASK_PERIODS[p],
+          );
+          const query = new URLSearchParams({
+            kind: task.spec.op.kind,
+            requester: requesterKey(task) || AUTOMATIC,
+            ...(period && { period }),
+          });
           return (
             <li key={row.id} data-group="" className="py-2">
               <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2">

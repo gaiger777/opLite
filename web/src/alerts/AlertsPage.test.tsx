@@ -278,6 +278,10 @@ it("lists sent notifications for the chosen period", async () => {
   await user.click(await screen.findByRole("button", { name: "node-b" }));
   expect(within(table).getAllByRole("row")).toHaveLength(2);
   expect(router.state.location.search).toBe("?tab=history&status=failed&node=node-b");
+  // 읽은 기록 안에서 아무것도 맞지 않으면 "맞는 것 없음"
+  await user.type(within(bar).getByRole("searchbox"), "zzz");
+  expect(within(table).getByText("Nothing matches the search or filter.")).toBeInTheDocument();
+  await user.clear(within(bar).getByRole("searchbox"));
   await user.click(within(bar).getByRole("button", { name: "Period: Last 24 hours" }));
   await user.click(await screen.findByRole("button", { name: "Last 7 days" }));
   await vi.waitFor(() => expect(since).toHaveLength(2));

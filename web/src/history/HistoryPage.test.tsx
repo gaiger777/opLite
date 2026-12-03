@@ -121,7 +121,31 @@ it("filters by kind, source, user, folder and period at once from the filter bar
     within(bar).getByRole("searchbox", { name: "Find by name, user or field" }),
     "zzz",
   );
-  expect(screen.getByText("No changes match.")).toBeInTheDocument();
+  // 읽은 줄 안에서 아무것도 맞지 않으면 "맞는 것 없음"(빈 기록 문장이 아니다)
+  expect(screen.getByText("Nothing matches the search or filter.")).toBeInTheDocument();
+});
+
+it("lets you type any user name and never offers the system actor the server cannot filter by", async () => {
+  const user = userEvent.setup();
+  mockLists({});
+  const queries = mockTimeline([
+    ...TIMELINE,
+    entry(50, { at_ms: TIMELINE[0]!.at_ms - 1000, actor: { auth: { kind: "session" } } as never }),
+  ]);
+  renderPage(<HistoryPage />, { path: "/history" });
+  const bar = await screen.findByRole("search", { name: "Filter changes" });
+  await screen.findAllByRole("button", { name: "VM web" });
+  await user.click(within(bar).getByRole("button", { name: "Filter by User" }));
+  const list = await screen.findByRole("list", { name: "User" });
+  expect(
+    within(list)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["admin", "ci"]);
+  // 읽은 쪽에 없는 사용자(더 오래된 바뀜)도 쳐 넣어 거른다
+  await user.type(screen.getByRole("textbox", { name: "Type a user name" }), "alice{Enter}");
+  await waitFor(() => expect(queries.at(-1)!.get("user")).toBe("alice"));
+  expect(within(bar).getByRole("button", { name: "User: alice" })).toBeVisible();
 });
 
 it("opens a drawer with the before/after table, secret marks and a live comparison", async () => {

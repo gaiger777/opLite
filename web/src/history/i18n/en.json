@@ -224,6 +224,7 @@
     "change": "Change",
     "changes": "Changed fields",
     "details": "Before and after",
-    "openEntry": "Details and restore…"
+    "openEntry": "Details and restore…",
+    "userCustom": "Type a user name"
   }
 }

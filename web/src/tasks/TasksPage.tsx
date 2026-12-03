@@ -20,6 +20,7 @@ import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { formatStamp, uuidTime } from "@/lib/format";
+import { useDebounced } from "@/lib/useDebounced";
 import { useNow } from "@/lib/useNow";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
@@ -34,7 +35,7 @@ import {
   type TaskPeriod,
   type TaskRow,
   taskDuration,
-  taskRows,
+  useTaskRows,
 } from "@/tasks/group";
 import { TaskErrorText } from "@/tasks/TaskErrorText";
 import { requesterName, useTaskHref } from "@/tasks/taskLink";
@@ -342,6 +343,8 @@ export function newestFirst(tasks: Task[]): Task[] {
 /** 작업 화면의 표 이름(저장 보기·열 설정) */
 const TASKS_TABLE = "tasks";
 /** 작업 화면 한 줄의 어림 높이(실패 줄은 원인 한 줄이 더 있다) — 창 높이에 맞춘 쪽(`pageSize="fit"`)이 넘치지 않게 */
+/** 찾기 칸을 거르기 전에 기다리는 시간 */
+const SEARCH_WAIT_MS = 250;
 export const TASK_FIT = { rowHeight: 40, chrome: 400 };
 /** 휴대폰 카드(두 줄)의 어림 높이 */
 const TASK_FIT_PHONE = { rowHeight: 92, chrome: 520 };
@@ -379,8 +382,10 @@ export function TasksPage() {
   }, [legacyFailed, setParams]);
   const status = state.get("status") || (legacyFailed ? "failed" : "");
   const grouped = state.get("group") !== "0";
+  // 찾기는 치기를 멈춘 뒤에 거른다(글자마다 1300줄을 다시 거르고 표를 처음 쪽으로 되돌리지 않게)
+  const q = useDebounced(state.q, SEARCH_WAIT_MS);
   const filter = {
-    q: state.q,
+    q,
     kind: state.get("kind"),
     node: state.get("node"),
     requester: state.get("requester"),
@@ -437,7 +442,8 @@ export function TasksPage() {
       }
       return { view, ids };
     });
-  const rows = useMemo(() => taskRows(shown, grouped, open), [shown, grouped, open]);
+  // 줄 id는 상태가 바뀌어도, 묶음이 자라거나 꼬리를 잃어도 그대로다(`useTaskRows` — 리뷰 1)
+  const rows = useTaskRows(shown, grouped, open);
   // 새 작업이 몇 초마다 맨 위에 생기고 묶음이 자라도 읽던 줄이 밀리지 않게(계획 85 — `data-table/calm.ts`): 쪽을 나누기 전의
   // 줄(묶음·펼친 낱줄 포함)을 차분하게 만든다. 펼치고 접는 것은 사용자가 바꾼 보기라 곧바로 따른다.
   const [area, setArea] = useState<HTMLDivElement | null>(null);
@@ -451,11 +457,17 @@ export function TasksPage() {
     }
     return <TaskStateBadge task={row.tasks[0]!} />;
   };
+  const groupLabel = (row: TaskRow) => {
+    const kind = row.tasks[0]!.spec.op.kind;
+    return t("tasks.group.label", {
+      kind: t(`tasks.kind.${kind}`, { defaultValue: kind }),
+      count: row.tasks.length,
+    });
+  };
   const operationCell = (row: TaskRow) => {
     if (row.tasks.length > 1) {
       const first = row.tasks[0]!;
-      const kind = t(`tasks.kind.${first.spec.op.kind}`, { defaultValue: first.spec.op.kind });
-      const label = t("tasks.group.label", { kind, count: row.tasks.length });
+      const label = groupLabel(row);
       const targets = [...new Set(row.tasks.map((task) => nameOf(task).target))];
       const on = open.has(row.id);
       return (
@@ -500,6 +512,12 @@ export function TasksPage() {
         <Link
           to={taskHref(task.id)}
           title={label}
+          // 펼친 낱줄은 어느 묶음의 것인지 읽어 준다
+          aria-label={
+            row.of
+              ? `${t("tasks.group.member", { label: groupLabel(row.of) })} ${label}`
+              : undefined
+          }
           className="min-w-0 shrink truncate font-medium underline-offset-4 hover:underline"
         >
           {label}
@@ -670,6 +688,7 @@ export function TasksPage() {
               rows={calm.rows}
               columns={columns}
               rowId={rowIdOf}
+              departed={calm.departed}
               rowName={(row) => nameOf(row.tasks[0]!).label}
               query={tasks}
               empty={

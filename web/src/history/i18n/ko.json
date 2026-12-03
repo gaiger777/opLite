@@ -224,6 +224,7 @@
     "change": "바뀜",
     "changes": "바뀐 칸",
     "details": "전·후",
-    "openEntry": "자세히·되돌리기…"
+    "openEntry": "자세히·되돌리기…",
+    "userCustom": "사용자 이름 입력"
   }
 }

@@ -179,6 +179,19 @@ function NotificationHistory() {
         [r.rule, r.subject, r.target, r.error].some((v) => v?.toLowerCase().includes(q))),
   );
   const failed = base.filter((r) => !r.ok).length;
+  // 줄 id: 같은 때·노드·대상·규칙의 기록이 둘 있을 수 있어 차례 번호를 붙인다 — 오래된 쪽부터 세어 새 기록이 위에 와도 바뀌지
+  // 않는다
+  const ids = useMemo(() => {
+    const out = new Map<NotificationRecord, string>();
+    const seen = new Map<string, number>();
+    for (const r of [...records].reverse()) {
+      const base = `${r.at}/${r.node}/${r.target ?? ""}/${r.rule ?? ""}/${r.subject ?? ""}/${r.state}`;
+      const n = seen.get(base) ?? 0;
+      seen.set(base, n + 1);
+      out.set(r, n === 0 ? base : `${base}#${n}`);
+    }
+    return out;
+  }, [records]);
   const shown =
     status === "sent"
       ? base.filter((r) => r.ok)
@@ -290,13 +303,11 @@ function NotificationHistory() {
           id="alert-history"
           rows={shown}
           columns={columns}
-          rowId={(r) =>
-            `${r.at}/${r.node}/${r.target ?? ""}/${r.rule ?? ""}/${r.subject ?? ""}/${r.state}`
-          }
+          rowId={(r) => ids.get(r)!}
           rowName={(r) => r.rule ?? r.target ?? r.node}
           query={history}
           label={t("alerts.tab.history")}
-          empty={t("alerts.history.empty")}
+          empty={records.length > 0 ? t("table.noMatch") : t("alerts.history.empty")}
           pageSize="fit"
           fit={HISTORY_FIT}
           phoneCard={(r) => (

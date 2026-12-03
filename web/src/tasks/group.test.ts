@@ -3,6 +3,7 @@ import {
   GROUP_GAP_MS,
   groupTasks,
   matchesFilter,
+  rowMemory,
   matchesStatus,
   taskDuration,
   taskRows,
@@ -43,11 +44,9 @@ it("groups the same kind by the same requester while each task follows the last 
   ];
   const rows = groupTasks(tasks);
   expect(rows.map((row) => row.tasks.length)).toEqual([3, 1]);
-  // 줄 id는 묶음의 가장 오래된 작업 — 더 새 작업이 들어와도 그대로다
-  expect(rows[0]!.id).toBe(`g:${tasks[2]!.id}`);
-  expect(groupTasks([at(T0 + 30_000), ...tasks])[0]!.id).toBe(`g:${tasks[2]!.id}`);
-  // 하나뿐인 묶음도 묶을 수 있는 줄의 id를 쓴다(다음 작업이 들어와도 줄이 바뀌지 않게)
-  expect(rows[1]!.id).toBe(`g:${tasks[3]!.id}`);
+  // 처음 보는 묶음의 id는 가장 새 구성원의 id(낱 작업과 같은 꼴 — 접두사 없음)
+  expect(rows[0]!.id).toBe(tasks[0]!.id);
+  expect(rows[1]!.id).toBe(tasks[3]!.id);
 });
 
 it("keeps kinds apart even when they alternate (a soak's start and force stop)", () => {
@@ -86,15 +85,49 @@ it("lists a group's tasks under it only when it is open, and nothing when groupi
   const [group] = groupTasks(tasks);
   expect(taskRows(tasks, true, new Set()).map((row) => row.tasks.length)).toEqual([2, 1]);
   const open = taskRows(tasks, true, new Set([group!.id]));
+  // 펼친 낱줄은 `c:` — 묶음 줄(구성원의 id를 쓴다)과 겹치지 않는다
   expect(open.map((row) => [row.id, row.child ?? false])).toEqual([
     [group!.id, false],
-    [tasks[0]!.id, true],
-    [tasks[1]!.id, true],
-    [`g:${tasks[2]!.id}`, false],
+    [`c:${tasks[0]!.id}`, true],
+    [`c:${tasks[1]!.id}`, true],
+    [tasks[2]!.id, false],
   ]);
+  expect(open[1]!.of).toBe(open[0]);
   expect(taskRows(tasks, false, new Set()).map((row) => row.id)).toEqual(
     tasks.map((task) => task.id),
   );
+});
+
+// 리뷰 1: 줄 id는 상태가 바뀌어도, 묶음이 자라거나 꼬리를 잃어도 그대로다(차분한 표가 줄을 빼고 새로 끼우지 않게)
+it("keeps one row id while a task finishes, a single row becomes a group and a group loses its tail", () => {
+  const running = at(T0, "vm-backup", { state: "running" });
+  const before = groupTasks([running]);
+  const done = { ...running, status: { state: "succeeded", error: null } } as Task;
+  const failed = { ...running, status: { state: "failed", error: "x" } } as Task;
+  expect(groupTasks([done], rowMemory(before))[0]!.id).toBe(running.id);
+  expect(groupTasks([failed], rowMemory(before))[0]!.id).toBe(running.id);
+  // 낱줄 → 새 작업이 들어와 묶음: 낱줄의 id를 이어받는다
+  const one = [at(T0 - 5000)];
+  const first = groupTasks(one);
+  const two = [at(T0), ...one];
+  const grown = groupTasks(two, rowMemory(first));
+  expect(grown).toHaveLength(1);
+  expect(grown[0]!.id).toBe(first[0]!.id);
+  // 가장 오래된 구성원이 빠져도(기간·서버 정리) 묶음은 그 id 그대로
+  const three = [at(T0 + 5000), ...two];
+  const g = groupTasks(three, rowMemory(grown));
+  const tail = groupTasks(three.slice(0, 2), rowMemory(g));
+  expect(tail[0]!.id).toBe(first[0]!.id);
+  // 묶음이 둘로 갈라지면 한쪽만 이어받는다(id가 겹치지 않는다)
+  const split = groupTasks(
+    [three[0]!, three[2]!].map((task, i) => ({
+      ...task,
+      id: task.id,
+      ...(i === 1 && { spec: { ...task.spec, op: { kind: "vm-stop" } } }),
+    })) as Task[],
+    rowMemory(g),
+  );
+  expect(new Set(split.map((row) => row.id)).size).toBe(split.length);
 });
 
 it("filters by kind, node, requester, period and text, and by status chip", () => {

@@ -429,7 +429,6 @@
     "error": "Error",
     "empty": "No tasks.",
     "emptyFailed": "No failed tasks.",
-    "failedOnly": "Failed only",
     "done": "{{label}}: done",
     "doneWarning": "{{label}}: done with a warning. {{warning}}",
     "failed": "{{label}}: failed. {{error}}",
@@ -728,7 +727,8 @@
       "avg": "avg {{time}}",
       "expand": "Show each task: {{label}}",
       "collapse": "Hide each task: {{label}}",
-      "span": "From {{from}} to {{to}}"
+      "span": "From {{from}} to {{to}}",
+      "member": "One of {{label}}:"
     }
   },
   "pager": {

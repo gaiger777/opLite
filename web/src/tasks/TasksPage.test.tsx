@@ -1,6 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { listKey } from "@/api/live";
 import type { Task } from "@/api/types";
 import { fitRows } from "@/components/data-table/DataTable";
 import { TASK_FIT, TasksPage } from "@/tasks/TasksPage";
@@ -259,7 +261,8 @@ it("goes back to the first page when the filter changes", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Next" }));
   expect(screen.getAllByText(`${n + 1}–${2 * n} of 120`)).toHaveLength(2);
   await userEvent.type(screen.getByRole("searchbox", { name: "Find by target or task" }), "web");
-  expect(screen.getAllByText(`1–${n} of 120`)).toHaveLength(2);
+  // 찾기는 치기를 멈춘 뒤에 거른다
+  await waitFor(() => expect(screen.getAllByText(`1–${n} of 120`)).toHaveLength(2));
 });
 
 it("shows the progress of running tasks", async () => {
@@ -430,7 +433,8 @@ it("folds the same task by the same requester within a minute into one row that 
     "true",
   );
   expect(screen.getAllByRole("row")).toHaveLength(7);
-  expect(screen.getAllByRole("link", { name: "Start web" })).toHaveLength(3);
+  // 낱줄은 어느 묶음의 것인지 읽어 준다
+  expect(screen.getAllByRole("link", { name: "One of Start VM ×3: Start web" })).toHaveLength(3);
 
   await user.click(screen.getByLabelText("Group repeated tasks"));
   expect(router.state.location.search).toBe("?group=0");
@@ -516,4 +520,58 @@ it("draws only one window of rows for a long soak log", async () => {
   // 묶으면 실패 14줄 + 그 사이의 묶음들뿐이고, 한 쪽은 창 높이만큼이다
   expect(screen.getAllByRole("row").length).toBeLessThanOrEqual(perPage() + 1);
   expect(screen.getByRole("button", { name: /^Failed/ })).toHaveTextContent("14");
+});
+
+// 리뷰 1: 줄 id가 상태와 상관없이 같아야 차분한 표가 줄을 빼고 새로 끼우지 않는다(가짜 "새 작업 1개"·남은 "진행 중" 줄 없음)
+describe("rows keep their identity while tasks change", () => {
+  const set = (queryClient: QueryClient, items: unknown[]) =>
+    act(() => {
+      queryClient.setQueryData(listKey("task"), (old: object) => ({ ...old, items }));
+      vi.advanceTimersByTime(0);
+    });
+
+  it("keeps a running task's row when it succeeds while the table is being read — no pill, no leftover row", async () => {
+    const running = taskAt(NOW, 1, "vm-backup", { state: "running" });
+    mockLists({ vm: [{ id: VM, name: "web" }], task: [running] });
+    const { queryClient } = renderPage(<TasksPage />);
+    await screen.findByText("Running");
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      // 화면을 연 직후(차례를 곧바로 따르는 때)를 지나 표를 읽는 중이다
+      act(() => vi.advanceTimersByTime(10_000));
+      const body = screen.getAllByRole("rowgroup")[1]!;
+      fireEvent.pointerMove(body);
+      set(queryClient, [{ ...running, status: { ...running.status, state: "succeeded" } }]);
+      const rows = screen.getAllByRole("row").slice(1);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toHaveTextContent("Succeeded");
+      expect(rows[0]).not.toHaveAttribute("data-leaving");
+      expect(document.querySelector("[data-slot=pending-rows]")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps an open group open when its oldest task goes away", async () => {
+    const user = userEvent.setup();
+    const tasks = [0, 1, 2].map((i) => taskAt(NOW - i * 1000, i + 1, "vm-start"));
+    mockLists({ vm: [{ id: VM, name: "web" }], task: tasks });
+    const { queryClient } = renderPage(<TasksPage />);
+    await user.click(await screen.findByRole("button", { name: "Show each task: Start VM ×3" }));
+    expect(screen.getAllByRole("row")).toHaveLength(5);
+    // 서버가 가장 오래된 작업을 정리했다
+    await act(async () => {
+      queryClient.setQueryData(listKey("task"), (old: object) => ({
+        ...old,
+        items: tasks.slice(0, 2),
+      }));
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Hide each task: Start VM ×2" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      ),
+    );
+    expect(screen.getAllByRole("row")).toHaveLength(4);
+  });
 });

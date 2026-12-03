@@ -314,7 +314,7 @@ it("orders the drawer running, failed in the last day, then recent tasks grouped
     expect(failed).toHaveTextContent("Start web");
     expect(within(center).getByRole("link", { name: "View all failed tasks" })).toHaveAttribute(
       "href",
-      "/tasks?status=failed",
+      "/tasks?status=failed&period=24h",
     );
     const recent = within(center).getByRole("list", { name: "Recent tasks" });
     const items = within(recent).getAllByRole("listitem");
@@ -326,7 +326,10 @@ it("orders the drawer running, failed in the last day, then recent tasks grouped
       expect.stringContaining("Reboot web"),
       expect.stringContaining("Reboot web"),
     ]);
-    expect(within(items[0]!).getByRole("link")).toHaveAttribute("href", "/tasks?kind=vm-start");
+    expect(within(items[0]!).getByRole("link")).toHaveAttribute(
+      "href",
+      "/tasks?kind=vm-start&requester=auto&period=1h",
+    );
     // 24시간이 지난 실패는 "최근"에 남지 않고 실패 칸에도 없다 — 5줄 밖
     expect(recent).not.toHaveTextContent("old");
   } finally {

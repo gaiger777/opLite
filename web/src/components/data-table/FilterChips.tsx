@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { TableState } from "@/components/data-table/state";
+import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 export interface ChipFilter {
@@ -17,6 +18,11 @@ export interface ChipFilter {
    * 주소에서 지운다.
    */
   fallback?: string;
+  /**
+   * 주면 값 목록 위에 직접 쳐 넣는 칸이 있다(이 글이 칸의 이름·자리 글) — 목록이 읽은 줄에서 모은 값뿐이라 빠진 값(더 오래된
+   * 줄의 사용자)도 고를 수 있게. Enter로 정한다.
+   */
+  custom?: string;
 }
 
 function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
@@ -48,6 +54,25 @@ function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="flex w-max max-w-72 min-w-44 flex-col gap-0.5 p-1">
+          {filter.custom && (
+            <form
+              className="p-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const typed = new FormData(e.currentTarget).get("value");
+                choose(typeof typed === "string" ? typed.trim() : "");
+                setOpen(false);
+              }}
+            >
+              <Input
+                name="value"
+                aria-label={filter.custom}
+                placeholder={filter.custom}
+                defaultValue={chosen ? "" : value}
+                className="h-8"
+              />
+            </form>
+          )}
           <ul aria-label={filter.label} className="flex max-h-72 flex-col overflow-y-auto">
             {filter.options.map((o) => (
               <li key={o.value}>
@@ -107,7 +132,7 @@ export function FilterChips({ filters, state }: { filters: ChipFilter[]; state: 
   return (
     <>
       {filters.map((f) =>
-        f.options.length > 0 ? (
+        f.options.length > 0 || f.custom ? (
           <Chip key={f.id} filter={f} state={state} />
         ) : (
           state.get(f.id) !== "" && <OnlyChip key={f.id} filter={f} state={state} />

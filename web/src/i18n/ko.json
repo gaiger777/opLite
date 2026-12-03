@@ -429,7 +429,6 @@
     "error": "오류",
     "empty": "작업이 없습니다.",
     "emptyFailed": "실패한 작업이 없습니다.",
-    "failedOnly": "실패만",
     "done": "{{label}}: 완료",
     "doneWarning": "{{label}}: 완료(경고). {{warning}}",
     "failed": "{{label}}: 실패. {{error}}",
@@ -728,7 +727,8 @@
       "avg": "평균 {{time}}",
       "expand": "낱줄 펼치기: {{label}}",
       "collapse": "낱줄 접기: {{label}}",
-      "span": "{{from}}부터 {{to}}까지"
+      "span": "{{from}}부터 {{to}}까지",
+      "member": "{{label}} 묶음의 낱 작업:"
     }
   },
   "pager": {

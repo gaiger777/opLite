@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { FileSearch, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dialog";
 import { errorMessage } from "@/i18n/errors";
 import { formatTime } from "@/lib/format";
+import { useDebounced } from "@/lib/useDebounced";
 import { useTaskHref } from "@/tasks/taskLink";
 
 /** 감사 줄의 어림 높이와 표 밖(머리·거르기·알림) — 한 쪽은 창 높이에 맞춘다(로그인 줄이 쌓여도 화면이 길어지지 않게) */
@@ -37,16 +38,6 @@ const AUDIT_FIT_PHONE = { rowHeight: 96, chrome: 560 };
 const FILTER_KEYS = ["status", "user", "range"] as const;
 /** 찾기 칸을 서버에 묻기 전에 기다리는 시간 */
 const SEARCH_WAIT_MS = 400;
-
-/** `value`가 `ms` 동안 바뀌지 않으면 그 값(처음 값은 곧바로) */
-function useDebounced(value: string, ms: number): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), ms);
-    return () => clearTimeout(timer);
-  }, [value, ms]);
-  return settled;
-}
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (

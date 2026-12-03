@@ -1,6 +1,7 @@
 // 같은 작업 묶기와 작업 거르기(계획 85-3, 진단 §3.3): 반복 시험·일괄 작업·백업 일정이 만든 수백 줄을 한 줄로 접는다. 웹에서만
 // 묶는다(서버는 그대로 낱 작업을 준다).
 import type { TFunction } from "i18next";
+import { useMemo, useState } from "react";
 
 import type { Task } from "@/api/types";
 import { uuidTime } from "@/lib/format";
@@ -11,12 +12,15 @@ export const GROUP_GAP_MS = 60_000;
 
 /**
  * 표의 한 줄: 작업 하나, 또는 묶인 작업들(`tasks`가 둘 이상 — 새것부터). `child`는 펼친 묶음 아래의 낱줄이다.
- * 묶일 수 있는 작업의 줄 id는 묶음의 가장 오래된 작업으로 정한다(`g:<id>`) — 새 작업이 묶음에 들어와도 줄이 바뀌지 않는다.
+ * 줄 id는 상태가 바뀌어도 그대로다(리뷰 1): 낱 작업은 늘 제 id(도는 중·실패·성공 모두), 묶음은 구성원 하나의 id(앞 그리기에서
+ * 그 구성원이 들었던 줄의 id를 이어받는다 — `groupTasks`의 `memory`), 펼친 낱줄은 `c:<id>`.
  */
 export interface TaskRow {
   id: string;
   tasks: readonly Task[];
   child?: boolean;
+  /** 펼친 낱줄이 든 묶음 줄 */
+  of?: TaskRow;
 }
 
 /** 작업의 시각(id가 UUIDv7 — 만든 때) */
@@ -36,9 +40,15 @@ export function groupable(task: Task): boolean {
 /**
  * 새것부터 정렬된 작업을 줄로 묶는다. 같은 종류(`op.kind`)·같은 요청자의 묶을 수 있는 작업이 앞 작업과 `GROUP_GAP_MS` 안에
  * 이어지면 그 묶음에 든다 — 사이에 다른 종류(시작·정지가 번갈아 도는 반복 시험)나 실패가 끼어도 이어진다. 줄의 차례는 묶음의
- * 가장 새 작업 자리다. 하나뿐인 묶음은 낱줄로 그린다(줄 id는 그대로 `g:`).
+ * 가장 새 작업 자리다.
+ *
+ * 줄 id: `memory`(앞 그리기의 작업 id → 줄 id, `rowMemory`)에 구성원이 든 줄이 있으면 그 id를 이어받는다 — 낱줄이 묶음이 되어도,
+ * 묶음의 가장 오래된 작업이 기간·서버 정리로 빠져도 줄이 그대로다(펼친 것도 남는다). 처음 보는 묶음은 가장 새 구성원의 id.
  */
-export function groupTasks(tasks: readonly Task[]): TaskRow[] {
+export function groupTasks(
+  tasks: readonly Task[],
+  memory: ReadonlyMap<string, string> = NO_MEMORY,
+): TaskRow[] {
   const rows: { id: string; tasks: Task[] }[] = [];
   /** 열린 묶음: 열쇠 → 그 줄과 마지막(가장 오래된) 작업의 시각 */
   const open = new Map<string, { row: { id: string; tasks: Task[] }; last: number }>();
@@ -59,33 +69,93 @@ export function groupTasks(tasks: readonly Task[]): TaskRow[] {
     rows.push(row);
     open.set(key, { row, last: at });
   }
+  // 묶음의 id: 낱줄(묶을 수 없는 작업)의 id는 이미 쓰였다. 묶음은 이어받을 id → 없으면 가장 새 구성원.
+  const used = new Set(rows.filter((row) => row.id !== "").map((row) => row.id));
   for (const row of rows) {
-    if (row.id === "") {
-      row.id = `g:${row.tasks.at(-1)!.id}`;
+    if (row.id !== "") {
+      continue;
     }
+    const inherited = row.tasks
+      .map((task) => memory.get(task.id))
+      .find((id) => id !== undefined && !used.has(id) && !id.startsWith("c:"));
+    // 이어받을 것이 없으면 아직 쓰이지 않은 가장 새 구성원의 id(다른 줄이 이어받은 id와 겹치지 않게)
+    row.id =
+      inherited ??
+      row.tasks.map((task) => task.id).find((id) => !used.has(id)) ??
+      `g:${row.tasks[0]!.id}`;
+    used.add(row.id);
   }
   return rows;
 }
 
-/** 줄로 펼친다: 묶기를 끄면 낱줄, 켜면 묶음 + 펼친 묶음 아래의 낱줄 */
+const NO_MEMORY: ReadonlyMap<string, string> = new Map();
+
+/** 다음 그리기가 이어받을 기억: 작업 id → 그 작업이 든 줄의 id(펼친 낱줄은 빼고) */
+export function rowMemory(rows: readonly TaskRow[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const row of rows) {
+    if (!row.child) {
+      for (const task of row.tasks) {
+        out.set(task.id, row.id);
+      }
+    }
+  }
+  return out;
+}
+
+/** 줄로 펼친다: 묶기를 끄면 낱줄, 켜면 묶음 + 펼친 묶음 아래의 낱줄(`c:<id>`) */
 export function taskRows(
   tasks: readonly Task[],
   grouped: boolean,
   expanded: ReadonlySet<string>,
+  memory: ReadonlyMap<string, string> = NO_MEMORY,
 ): TaskRow[] {
   if (!grouped) {
     return tasks.map((task) => ({ id: task.id, tasks: [task] }));
   }
   const out: TaskRow[] = [];
-  for (const row of groupTasks(tasks)) {
+  for (const row of groupTasks(tasks, memory)) {
     out.push(row);
     if (row.tasks.length > 1 && expanded.has(row.id)) {
       for (const task of row.tasks) {
-        out.push({ id: task.id, tasks: [task], child: true });
+        out.push({ id: `c:${task.id}`, tasks: [task], child: true, of: row });
       }
     }
   }
   return out;
+}
+
+/**
+ * `taskRows`에 앞 그리기의 줄 id 기억을 이어 준다(줄 id가 그리기마다 같게). 같은 줄이면 기억을 바꾸지 않는다.
+ */
+export function useTaskRows(
+  tasks: readonly Task[],
+  grouped: boolean,
+  expanded: ReadonlySet<string>,
+): TaskRow[] {
+  const [memory, setMemory] = useState<ReadonlyMap<string, string>>(NO_MEMORY);
+  const rows = useMemo(
+    () => taskRows(tasks, grouped, expanded, memory),
+    [tasks, grouped, expanded, memory],
+  );
+  // 그리는 중에 맞춘다(React가 곧바로 다시 그린다 — 줄 id가 같으면 기억도 같아 한 번에 멈춘다)
+  const next = useMemo(() => rowMemory(rows), [rows]);
+  if (!sameMemory(memory, next)) {
+    setMemory(next);
+  }
+  return rows;
+}
+
+function sameMemory(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const [key, value] of a) {
+    if (b.get(key) !== value) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** 기간 거름의 값(지금부터 거꾸로) */

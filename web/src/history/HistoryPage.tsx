@@ -164,10 +164,11 @@ export function HistoryPage() {
           ),
     [rows, q, t],
   );
-  // 사용자 칩의 값: 읽은 줄의 사용자(고른 값은 늘 남는다)
+  // 사용자 칩의 값: 읽은 줄의 사용자(고른 값은 늘 남는다 — 목록에 없는 사용자는 칩에 쳐 넣는다). 사람이 아닌 바뀜(사용자
+  // 없음)은 사용자로 거를 수 없다 — 서버는 사용자 이름이 같은 줄만 준다.
   const users = [
     ...new Set([
-      ...rows.map((e) => e.actor.user ?? "system"),
+      ...rows.flatMap((e) => (e.actor.user ? [e.actor.user] : [])),
       ...(filter.user ? [filter.user] : []),
     ]),
   ].sort();
@@ -299,6 +300,7 @@ export function HistoryPage() {
           {
             id: "user",
             label: t("history.user"),
+            custom: t("history.userCustom"),
             options: users.map((u) => ({ value: u, label: u })),
           },
           {
@@ -359,7 +361,8 @@ export function HistoryPage() {
             columns={columns}
             rowId={(entry) => `${entry.kind}/${entry.id}/${entry.revision}`}
             rowName={(entry) => entry.name}
-            empty={t("history.empty")}
+            // 읽은 줄은 있는데 찾기로 모두 빠졌으면 "맞는 것 없음"(빈 기록과 구분)
+            empty={rows.length > 0 ? t("table.noMatch") : t("history.empty")}
             labelledBy="history-title"
             keys
             pageSize="fit"
