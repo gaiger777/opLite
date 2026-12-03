@@ -147,6 +147,9 @@ fn inert(s: &str) -> bool {
 /// 값이 사용자 이름인 칸
 const USER_FIELDS: &[&str] = &["user", "username", "requested_by", "owner"];
 
+/// 값이 열거값(역할 이름)인 칸: 그 글은 배우지도 바꾸지도 않는다 — 사용자 이름이 `admin`이어도 역할 `admin`은 그대로다.
+const ENUM_FIELDS: &[&str] = &["role", "roles"];
+
 /// 값이 객체 이름인 칸(값이 UUID면 배우지 않는다)
 const NAME_FIELDS: &[(&str, NameKind)] = &[
     ("node", NameKind::Node),
@@ -683,7 +686,15 @@ impl Pseudonyms {
             Value::Object(map) => {
                 let old = std::mem::take(map);
                 for (key, mut v) in old {
-                    self.rewrite(rules, &mut v);
+                    let enum_strings = ENUM_FIELDS.contains(&key.as_str())
+                        && match &v {
+                            Value::String(_) => true,
+                            Value::Array(a) => a.iter().all(Value::is_string),
+                            _ => false,
+                        };
+                    if !enum_strings {
+                        self.rewrite(rules, &mut v);
+                    }
                     map.insert(self.redact_text(rules, &key), v);
                 }
             }
@@ -1184,6 +1195,33 @@ mod tests {
         let mut odd = json!({ "name": "VM_9" });
         p.restore_value(&off, &mut odd).unwrap();
         assert_eq!(odd, json!({ "name": "VM_9" }));
+    }
+
+    /// 역할 칸(`role`·`roles`)의 값은 열거값이다: 사용자 이름이 `admin`이어도 역할 `admin`은 가명이 되지 않는다(실험실
+    /// 계획 84 — `role: USER_1`). 다른 칸의 같은 낱말은 그대로 가린다.
+    #[test]
+    fn role_values_are_never_pseudonymised() {
+        let rules = AiRedaction::default();
+        let mut p = Pseudonyms::default();
+        p.learn_user(&rules, "admin");
+        let mut v = json!({
+            "user": "admin",
+            "role": "admin",
+            "roles": ["admin", "viewer"],
+            "grants": [{ "user": "admin", "role": "admin" }],
+            "detail": "admin changed it",
+        });
+        p.redact_value(&rules, &mut v);
+        assert_eq!(
+            v,
+            json!({
+                "user": "USER_1",
+                "role": "admin",
+                "roles": ["admin", "viewer"],
+                "grants": [{ "user": "USER_1", "role": "admin" }],
+                "detail": "USER_1 changed it",
+            })
+        );
     }
 
     #[test]

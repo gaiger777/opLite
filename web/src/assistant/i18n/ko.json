@@ -58,7 +58,47 @@
     },
     "evidence": {
       "title": "근거",
-      "chip": "근거 {{id}}: {{label}}"
+      "chip": "근거 {{id}}: {{label}}",
+      "label": {
+        "overview": "클러스터 개요",
+        "inventory_search": "인벤토리 검색",
+        "object": "{{kind}} {{name}}",
+        "metrics": "{{kind}} {{name}} 지표",
+        "top_vms": "지금 {{sort}} 상위 VM",
+        "alerts": "활성 경보",
+        "alert_history": "경보 이력",
+        "task": "작업 {{id}}",
+        "tasks": "작업",
+        "audit": "감사 로그",
+        "forecast": "용량 예측",
+        "ha_readiness": "HA 대비(N+1)",
+        "simulation": "시뮬레이션",
+        "placement": "배치 추천",
+        "physical_topology": "물리 구성도",
+        "network_topology": "네트워크 구성도",
+        "numa": "노드 {{node}} NUMA 구성",
+        "hardware": "노드 {{node}} 하드웨어 상태",
+        "change": "{{kind}} {{name}}의 변경 {{revision}}",
+        "history": "{{kind}} {{name}} 설정 이력",
+        "config_history": "설정 이력",
+        "backups": "백업",
+        "backup_jobs": "백업 작업",
+        "dr_plans": "DR 계획",
+        "dr_report": "DR 계획 {{plan}} 보고서"
+      },
+      "kind": {
+        "vm": "VM",
+        "node": "노드",
+        "storagepool": "스토리지 풀",
+        "network": "네트워크",
+        "hagroup": "HA 그룹"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "메모리",
+        "diskio": "디스크 I/O",
+        "network": "네트워크"
+      }
     },
     "notice": {
       "no_evidence": "근거 없음 — 이 답은 근거를 인용하지 않았습니다. 사실인지 직접 확인하세요.",

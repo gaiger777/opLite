@@ -23,6 +23,8 @@ async fn run() -> ExitCode {
     let mut stdout = std::io::stdout();
     match orbivisorctl::run(std::env::args_os(), &mut stdout).await {
         Ok(()) => ExitCode::SUCCESS,
+        // 읽는 쪽이 먼저 닫은 파이프(`… | head`)는 오류가 아니다 — 알리지 않는다.
+        Err(e) if orbivisorctl::broken_pipe(&e) => ExitCode::from(141),
         Err(e) => match e.downcast::<clap::Error>() {
             Ok(clap_err) => clap_err.exit(),
             // 끝 코드를 정한 명령(`diff` — 1 다름, 2 오류)

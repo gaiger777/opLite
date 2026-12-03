@@ -928,14 +928,26 @@ pub(crate) fn from_fault(fault: AiFault) -> ApiError {
         .find(|c| **c == fault.code)
         .copied()
         .unwrap_or("ai_error");
+    // 429는 그 노드가 준 다시 시도 시각(하루 예산은 UTC 자정까지), 그것을 나르지 않는 옛 노드면 5초다.
+    let retry_after =
+        (status == StatusCode::TOO_MANY_REQUESTS).then(|| fault.retry_after.unwrap_or(5));
     ApiError {
-        retry_after: (status == StatusCode::TOO_MANY_REQUESTS).then_some(5),
+        retry_after,
         ..ApiError::new(status, code, fault.message)
     }
 }
 
 fn to_fault(e: ApiError) -> AiFault {
-    AiFault::new(e.status.as_u16(), e.code, e.message)
+    AiFault {
+        retry_after: e.retry_after,
+        ..AiFault::new(e.status.as_u16(), e.code, e.message)
+    }
+}
+
+/// 다음 UTC 자정(하루 예산이 다시 채워지는 때)까지의 초. 초 아래는 버린 지금에서 세므로 1초까지 늦을 수 있다.
+fn until_utc_midnight(now_ms: u64) -> u64 {
+    const DAY: u64 = 86_400;
+    DAY - (now_ms / 1000) % DAY
 }
 
 /// 다른 노드의 도우미에 묻는다.
@@ -1512,13 +1524,14 @@ impl AiService {
         user: Uuid,
         limits: &AiLimits,
     ) -> Result<(), ApiError> {
-        let day = store::day_of(store::now_ms());
+        let now = store::now_ms();
+        let day = store::day_of(now);
         let local = self.usage.read(&day);
         let peers = self.peer_usage(state, &day).await;
         let mine = local.get(&user).copied().unwrap_or(0) + peers.get(&user).copied().unwrap_or(0);
         let all: u64 = local.values().sum::<u64>() + peers.values().sum::<u64>();
         let over = |message: &str| ApiError {
-            retry_after: Some(3600),
+            retry_after: Some(until_utc_midnight(now)),
             ..ApiError::new(StatusCode::TOO_MANY_REQUESTS, "ai_budget", message)
         };
         if mine >= limits.daily_tokens_per_user {
@@ -1983,5 +1996,42 @@ mod tests {
         });
         assert!(kept.api_key.is_none() && kept.base_url.is_none() && kept.ca_pem.is_none());
         assert!(!serde_json::to_string(&kept).unwrap().contains("sk-ant"));
+    }
+
+    /// 하루 예산은 UTC 자정에 다시 채워진다: 다시 시도까지의 초는 다음 자정까지다(실험실 2026-12-03 — 늘 1시간·egress를
+    /// 거치면 5초였다).
+    #[test]
+    fn the_budget_retry_runs_to_the_next_utc_midnight() {
+        // 2026-12-03T05:26:19.500Z → 자정까지 18h33m40s(초 아래는 버린다 — 넉넉히 1초 더)
+        let now = 1_796_275_579_500;
+        assert_eq!(until_utc_midnight(now), 18 * 3600 + 33 * 60 + 41);
+        // 자정 바로 앞·바로 뒤
+        assert_eq!(until_utc_midnight(1_796_342_399_999), 1);
+        assert_eq!(until_utc_midnight(1_796_342_400_000), 86_400);
+    }
+
+    /// 다른 노드(egress·집 노드)가 준 오류의 다시 시도 시각을 그대로 나른다. 옛 노드의 오류(칸 없음)면 429에 5초.
+    #[test]
+    fn peer_faults_carry_retry_after() {
+        let budget = ApiError {
+            retry_after: Some(33_000),
+            ..ApiError::new(StatusCode::TOO_MANY_REQUESTS, "ai_budget", "used up")
+        };
+        let fault = to_fault(budget);
+        let wire: AiFault = serde_json::from_str(&serde_json::to_string(&fault).unwrap()).unwrap();
+        let back = from_fault(wire);
+        assert_eq!((back.code, back.retry_after), ("ai_budget", Some(33_000)));
+        let old: AiFault = serde_json::from_value(serde_json::json!({
+            "status": 429, "code": "ai_busy", "message": "busy"
+        }))
+        .unwrap();
+        assert_eq!(from_fault(old).retry_after, Some(5));
+        let not_found = to_fault(ApiError::new(StatusCode::NOT_FOUND, "not_found", "x"));
+        assert!(
+            !serde_json::to_string(&not_found)
+                .unwrap()
+                .contains("retry_after")
+        );
+        assert_eq!(from_fault(not_found).retry_after, None);
     }
 }

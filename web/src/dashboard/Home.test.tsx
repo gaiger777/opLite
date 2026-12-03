@@ -267,6 +267,31 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
   await expectNoAxeViolations(container);
 });
 
+// VM status가 남긴 것(서버 `started_at`·`guest_os`): 도는 VM은 이름에 올리면(카드는 글로) 켜진 시각, 꺼진 VM은 마지막 게스트 OS
+it("shows when a VM was started and the remembered OS of a stopped VM", async () => {
+  home();
+  const started = new Date(2026, 11, 3, 9, 15, 30).getTime();
+  mockLists({
+    node: [NODE_A, NODE_B],
+    vm: [
+      { ...DB, status: { ...DB.status, started_at: started } },
+      { ...OLD, status: { ...OLD.status, guest_os: "Ubuntu 24.04.1 LTS" } },
+    ],
+  });
+  renderPage(<DashboardPage />);
+  const table = await screen.findByRole("table", { name: "VM usage" });
+  const db = await within(table).findByRole("row", { name: /db/ });
+  await waitFor(() =>
+    expect(within(db).getByRole("link", { name: "db" })).toHaveAttribute(
+      "title",
+      "db · Started 2026-12-03 09:15:30",
+    ),
+  );
+  expect(db).toHaveTextContent("Started 2026-12-03 09:15:30");
+  const old = within(table).getByRole("row", { name: /old/ });
+  expect(old).toHaveTextContent("Ubuntu 24.04.1 LTS");
+});
+
 it("keeps the allocation columns while the connected node does not know the VM usage list", async () => {
   const asked = home({ nodes: [{ ...NODE_A, status: { ...NODE_A.status, features: [] } }] });
   server.use(

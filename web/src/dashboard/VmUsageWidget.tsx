@@ -15,6 +15,7 @@ import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { useClusterHistory } from "@/charts/metrics";
+import { Stamp } from "@/components/Stamp";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Bar, meterLevel, percentText } from "@/components/UsageMeter";
 import {
@@ -49,9 +50,9 @@ import {
 } from "@/dashboard/usage";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
-import { formatBytes, formatCapacity, formatMib } from "@/lib/format";
+import { formatBytes, formatCapacity, formatMib, formatStamp } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
-import { ipFacts, useGuestInfos } from "@/vms/facts";
+import { ipFacts, osOf, startedOf, useGuestInfos } from "@/vms/facts";
 import { IpText } from "@/vms/IpText";
 import { vcpus } from "@/vms/VmListPage";
 import { PHASE_TONE } from "@/vms/VmPhaseBadge";
@@ -291,6 +292,22 @@ function UsageReason({ vm }: { vm: VmUsage }) {
   return <span className="text-xs text-muted-foreground">{t(`home.usage.${vm.usage}`)}</span>;
 }
 
+/** 돌지 않는 VM의 게스트 OS(서버가 남긴 마지막 OS — 에이전트가 한 번도 답하지 않았으면 없다) */
+function StoppedOs({ full, guest }: Pick<RowProps, "full" | "guest">) {
+  const os = full ? osOf(full, guest(full)) : null;
+  return os ? (
+    <span className="min-w-0 truncate text-xs text-muted-foreground" title={os}>
+      {os}
+    </span>
+  ) : null;
+}
+
+/** 이름에 올리면 보이는 글: 이름과, 켜져 있으면 켜진 시각(줄에는 노드·주소를 두어 자리가 없다 — 카드는 글로 보인다) */
+function nameTitle(t: TFunction, vm: VmUsage, full: Vm | undefined): string {
+  const started = full ? startedOf(full) : null;
+  return started ? `${vm.name} · ${t("vms.started")} ${formatStamp(started)}` : vm.name;
+}
+
 interface RowProps {
   vm: VmUsage;
   /** 웹이 가진 VM(주소·할당 디스크) — 읽을 수 없으면 없다 */
@@ -319,6 +336,7 @@ function SubLine({ full, node, guest }: Pick<RowProps, "full" | "node" | "guest"
 
 function VmRow({ vm, full, node, range, peaks, guest }: RowProps) {
   const { t } = useTranslation();
+  const started = full ? startedOf(full) : null;
   const trend = useTrend(vm, range);
   const now = nowOf(vm);
   const running = vm.usage === "ok";
@@ -332,7 +350,7 @@ function VmRow({ vm, full, node, range, peaks, guest }: RowProps) {
           />
           <Link
             to={`/vms/${encodeURIComponent(vm.name)}?tab=monitor`}
-            title={vm.name}
+            title={nameTitle(t, vm, full)}
             className={cn(
               "truncate font-medium underline-offset-4 hover:underline",
               running && "text-foreground",
@@ -341,6 +359,12 @@ function VmRow({ vm, full, node, range, peaks, guest }: RowProps) {
             {vm.name}
           </Link>
           <span className="sr-only"> · {t(`vms.phase.${vm.phase}`)}</span>
+          {started && (
+            <span className="sr-only">
+              {" "}
+              · {t("vms.started")} {formatStamp(started)}
+            </span>
+          )}
         </span>
         <SubLine full={full} node={node} guest={guest} />
       </TableCell>
@@ -364,9 +388,10 @@ function VmRow({ vm, full, node, range, peaks, guest }: RowProps) {
       ) : (
         // 돌지 않는 VM: 흐린 줄에 상태 칩(0 막대를 그리지 않는다)
         <TableCell colSpan={ITEMS.length} className="px-2 py-1.5">
-          <span className="flex items-center gap-2">
+          <span className="flex min-w-0 items-center gap-2">
             <StatusChip tone={PHASE_TONE[vm.phase]}>{t(`vms.phase.${vm.phase}`)}</StatusChip>
             <UsageReason vm={vm} />
+            <StoppedOs full={full} guest={guest} />
           </span>
         </TableCell>
       )}
@@ -376,6 +401,7 @@ function VmRow({ vm, full, node, range, peaks, guest }: RowProps) {
 
 function VmCard({ vm, full, node, range, peaks, guest }: RowProps) {
   const { t } = useTranslation();
+  const started = full ? startedOf(full) : null;
   const trend = useTrend(vm, range);
   const now = nowOf(vm);
   return (
@@ -389,6 +415,11 @@ function VmCard({ vm, full, node, range, peaks, guest }: RowProps) {
         </Link>
         {node && <span className="text-xs text-muted-foreground">{node}</span>}
         {full && <IpText facts={ipFacts(full, guest(full))} />}
+        {started && (
+          <span className="text-xs text-muted-foreground">
+            {t("vms.started")} <Stamp time={started} />
+          </span>
+        )}
         <span className="ml-auto text-xs text-muted-foreground tabular-nums">
           {t("home.allocLine", {
             vcpus: vm.alloc.vcpus,
@@ -413,9 +444,10 @@ function VmCard({ vm, full, node, range, peaks, guest }: RowProps) {
           ))}
         </div>
       ) : (
-        <span className="flex items-center gap-2 text-xs">
+        <span className="flex min-w-0 items-center gap-2 text-xs">
           <StatusChip tone={PHASE_TONE[vm.phase]}>{t(`vms.phase.${vm.phase}`)}</StatusChip>
           <UsageReason vm={vm} />
+          <StoppedOs full={full} guest={guest} />
         </span>
       )}
     </li>

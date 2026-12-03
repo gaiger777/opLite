@@ -1146,7 +1146,7 @@ SDN을 세우기 전에는 모두 거짓이다.
 
 | 조건 | 대상 | 참일 때 |
 |---|---|---|
-| `sdn_quorum_lost` | SDN | NB 또는 SB에 리더를 알리는 중앙이 없거나, 리더·팔로어인 중앙이 과반 미만(오프라인 노드는 꺼짐으로 셈) |
+| `sdn_quorum_lost` | SDN | NB 또는 SB에 리더를 알리는 중앙이 없거나, 리더·팔로어인 중앙이 과반 미만. 오프라인 노드의 중앙은 모름으로 센다(orbivisord를 다시 켜도 OVN 중앙은 돈다) — 모름을 모두 살아 있다고 쳐도 과반 미만일 때만 울리고, 그 사이는 단계를 그대로 둔다. 정말 죽은 노드는 `node_offline`·`sdn_central_down`이 알린다 |
 | `sdn_central_down` | 노드 | 중앙의 NB·SB 가운데 하나가 꺼짐·후보이거나 노드가 오프라인 |
 | `sdn_chassis_down` | 노드 | 온라인 chassis 노드의 ovn-controller가 꺼짐·구성 중 |
 | `sdn_gateway_unavailable` | 라우터 | 바깥이 있는데 게이트웨이 후보가 없음, 또는 모든 후보가 오프라인 |

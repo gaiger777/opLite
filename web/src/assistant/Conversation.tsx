@@ -18,7 +18,7 @@ import {
   toolCounts,
   type Turn,
 } from "@/assistant/reducer";
-import { AnswerText, cleanText } from "@/assistant/text";
+import { AnswerText, cleanText, evidenceLabel } from "@/assistant/text";
 import { usePermissions } from "@/auth/usePermissions";
 
 /** 답 위의 띠로 보이는 알림(나머지는 답 아래 작은 줄) */
@@ -101,7 +101,7 @@ function EvidenceList({ items, onNavigate }: { items: AiEvidence[]; onNavigate?(
       <ul className="flex flex-col gap-0.5">
         {items.map((e) => {
           const href = safeHref(e.href);
-          const label = cleanText(e.label);
+          const label = evidenceLabel(t, e);
           return (
             <li key={e.id} className="flex gap-1.5">
               <span className="font-mono text-muted-foreground">[{e.id}]</span>

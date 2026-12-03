@@ -132,13 +132,31 @@ fn quorum_of_three_centrals() {
         detail.contains("SB: 1 of 3 centrals in the cluster, no leader"),
         "{detail}"
     );
-    // 오프라인 노드의 보고(낡은 follower)는 down으로 센다.
+    // 오프라인 노드(orbivisord가 내려감)의 보고는 낡았다 — 그 중앙의 OVN은 돌 수 있으므로 모름이다. 모름을 모두 살아
+    // 있다고 쳐도 과반이 안 될 때만 잃음이다.
     let offline = vec![
         node(1, true, central(Leader, Leader)),
         node(2, false, central(Follower, Follower)),
         node(3, false, central(Follower, Follower)),
     ];
-    assert_eq!(case(offline).0, Some(true));
+    assert_eq!(case(offline).0, None);
+    let one_offline = vec![
+        node(1, true, central(Leader, Leader)),
+        node(2, true, central(Follower, Follower)),
+        node(3, false, central(Follower, Follower)),
+    ];
+    assert_eq!(case(one_offline).0, Some(false));
+    let lost_anyway = vec![
+        node(1, true, central(Down, Down)),
+        node(2, true, central(Candidate, Candidate)),
+        node(3, false, central(Leader, Leader)),
+    ];
+    let (h, detail) = case(lost_anyway);
+    assert_eq!(h, Some(true));
+    assert!(
+        detail.unwrap().contains("n3 unknown (node offline)"),
+        "offline centrals are named as unknown"
+    );
     // 과반이 따라도 리더가 없으면(선거 중) 잃음
     let electing = vec![
         node(1, true, central(Candidate, Leader)),
@@ -151,6 +169,38 @@ fn quorum_of_three_centrals() {
         detail
             .unwrap()
             .starts_with("The OVN central quorum is lost: NB:")
+    );
+}
+
+/// 롤링 재시작(2026-12-03 실험실): 중앙이 하나·둘인 클러스터에서 중앙 노드의 orbivisord를 다시 켜면 노드가 스스로
+/// 오프라인으로 적고 다시 리스를 갱신할 때까지 오프라인이다. OVN 중앙(`orbivisor-ovn-nb`·`sb`)은 따로 돌아 정족수는
+/// 그대로이므로 critical `sdn_quorum_lost`가 울리면 안 된다(모름 — 엔진은 단계를 그대로 둔다).
+#[test]
+fn a_restarting_central_node_is_unknown_not_lost() {
+    let r = rule("sdn_quorum_lost");
+    let one = sdn(&[1]);
+    let nodes = vec![node(1, false, central(Leader, Leader)), node(2, true, None)];
+    assert_eq!(
+        holds(&evaluate(&r, &inputs(Some(&one), &nodes))),
+        [("sdn".into(), None)]
+    );
+    let two = sdn(&[1, 2]);
+    let nodes = vec![
+        node(1, false, central(Leader, Leader)),
+        node(2, true, central(Follower, Follower)),
+    ];
+    assert_eq!(
+        holds(&evaluate(&r, &inputs(Some(&two), &nodes))),
+        [("sdn".into(), None)]
+    );
+    // 온라인 중앙이 스스로 down이라 알리면 그것은 증거다.
+    let nodes = vec![
+        node(1, true, central(Down, Down)),
+        node(2, true, central(Follower, Follower)),
+    ];
+    assert_eq!(
+        holds(&evaluate(&r, &inputs(Some(&two), &nodes))),
+        [("sdn".into(), Some(true))]
     );
 }
 

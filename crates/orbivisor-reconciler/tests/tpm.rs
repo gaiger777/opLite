@@ -12,7 +12,7 @@ use orbivisor_driver::GuestAnswer;
 use orbivisor_driver::StopMode;
 use orbivisor_reconciler::{FirmwareCopy, FirmwareError, FirmwareFetcher, GuestInfoSink};
 use orbivisor_types::firmware::tpm_unavailable;
-use orbivisor_types::guest::GuestInfo;
+use orbivisor_types::guest::{GuestInfo, GuestOs};
 use orbivisor_types::node::{FirmwareCaps, Node, NodeSpec};
 use orbivisor_types::replication::ReplicationTarget;
 use orbivisor_types::resource::Resource;
@@ -367,6 +367,39 @@ async fn an_answering_agent_is_polled_and_shuts_the_vm_down() {
         .await;
     assert_eq!(env.hv.stop_requests(v.id), [StopMode::Agent]);
     wait_for(|| sink.last(v.id) == Some(None)).await;
+}
+
+/// 에이전트가 알린 OS 이름은 VM status(`guest_os`)에 남아 꺼진 뒤에도 보인다(이름에 버전이 없으면 버전을 붙인다 — 웹
+/// `guestOs`와 같은 글).
+#[tokio::test]
+async fn the_guest_os_is_kept_in_the_status() {
+    let env = Env::start().await;
+    let mut v = vm("web", env.node);
+    v.spec.guest_agent = Some(GuestAgentSpec::default());
+    env.hv.set_guest_agent(v.id, GuestAnswer::Ok);
+    env.hv.set_guest_info(
+        v.id,
+        GuestInfo {
+            os: Some(GuestOs {
+                id: Some("debian".into()),
+                name: Some("Debian GNU/Linux".into()),
+                version: Some("13".into()),
+                kernel: None,
+            }),
+            ..Default::default()
+        },
+    );
+    env.create(&v).await;
+    env.wait(v.id, "guest os", |v| v.status.guest_os.is_some())
+        .await;
+    env.set_power(v.id, PowerState::Stopped).await;
+    let stopped = env
+        .wait(v.id, "stopped", |v| v.status.phase == VmPhase::Stopped)
+        .await;
+    assert_eq!(
+        stopped.status.guest_os.as_deref(),
+        Some("Debian GNU/Linux 13")
+    );
 }
 
 /// 에이전트가 이 QEMU에서 답한 적이 없거나 종료 방법이 ACPI면 ACPI로 끈다. 채널이 없는 VM은 묻지 않는다.

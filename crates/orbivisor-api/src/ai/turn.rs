@@ -656,21 +656,22 @@ pub async fn run(
         .cluster
         .list::<orbivisor_types::node::NodeSpec>()
         .map_or(0, |(_, nodes)| nodes.len());
-    let text = user_text(
-        &input.principal.name,
-        input.principal.role.as_str(),
-        &store::rfc3339(store::now_ms()),
-        &crate::alerts::engine::cluster_name(&state.cluster),
-        nodes,
-        input.context.as_ref(),
-        // 지난 제안의 결과(승인·거절·실패·만료)를 한 줄씩 — 모델이 한 번만 듣는다.
-        &conversation.take_proposal_notes(),
-        &input.question,
-    );
+    // 지난 제안의 결과(승인·거절·실패·만료)를 한 줄씩 — 모델이 한 번만 듣는다.
+    let notes = conversation.take_proposal_notes();
     let text = {
         let mut table = conversation.pseudonyms.locked();
         table.learn_user(rules, &input.principal.name);
-        table.redact_text(rules, &text)
+        user_text(
+            &mut |s| table.redact_text(rules, s),
+            &input.principal.name,
+            input.principal.role.as_str(),
+            &store::rfc3339(store::now_ms()),
+            &crate::alerts::engine::cluster_name(&state.cluster),
+            nodes,
+            input.context.as_ref(),
+            &notes,
+            &input.question,
+        )
     };
     conversation.save_pseudonyms();
     conversation.push_message(n, json!({ "role": "user", "content": text }));

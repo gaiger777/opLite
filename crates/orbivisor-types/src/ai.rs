@@ -610,7 +610,15 @@ pub struct AiEvidence {
     /// `e1`, `e2`, …
     pub id: String,
     pub tool: String,
+    /// 영어 이름(API·CLI 사용자, 모르는 `code`를 만난 화면이 그대로 보인다)
     pub label: String,
+    /// 화면·CLI가 번역할 이름의 종류(`metrics`·`history`·`object` …). 옛 노드의 근거에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub code: Option<String>,
+    /// 이름에 넣을 값(`kind`·`name`·`node`·`id`·`revision`·`sort`·`plan`)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, String>,
     /// 부른 API(메서드·경로·질의)
     pub api: String,
     /// 근거 화면의 웹 경로(같은 출처 상대 경로)
@@ -1281,6 +1289,8 @@ mod tests {
                     id: "e1".into(),
                     tool: "metrics".into(),
                     label: "VM web metrics, 24 h".into(),
+                    code: None,
+                    params: BTreeMap::new(),
                     api: "GET /vms/web/metrics/history".into(),
                     href: "/vms/x?tab=metrics".into(),
                     from: Some(1),

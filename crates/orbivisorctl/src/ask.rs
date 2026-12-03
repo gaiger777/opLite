@@ -464,7 +464,12 @@ impl Turn {
                 } else {
                     href
                 };
-                writeln!(out, "  [{}] {} → {link}", text(&e["id"]), text(&e["label"]))?;
+                writeln!(
+                    out,
+                    "  [{}] {} → {link}",
+                    text(&e["id"]),
+                    evidence_label(e, korean())
+                )?;
             }
         }
         for p in &self.proposals {
@@ -600,6 +605,72 @@ const WARNINGS_KO: &[(&str, &str)] = &[
     ),
     ("cpu_differs", "대상 노드의 CPU가 다릅니다: {message}"),
 ];
+
+/// 근거 이름(`AiEvidence.code`)의 한국어 글. `{이름}`에는 `params`의 값이 들어간다(웹 `assistant/i18n/ko.json`의
+/// `assistant.evidence.label`과 같은 글).
+const EVIDENCE_KO: &[(&str, &str)] = &[
+    ("overview", "클러스터 개요"),
+    ("inventory_search", "인벤토리 검색"),
+    ("object", "{kind} {name}"),
+    ("metrics", "{kind} {name} 지표"),
+    ("top_vms", "지금 {sort} 상위 VM"),
+    ("alerts", "활성 경보"),
+    ("alert_history", "경보 이력"),
+    ("task", "작업 {id}"),
+    ("tasks", "작업"),
+    ("audit", "감사 로그"),
+    ("forecast", "용량 예측"),
+    ("ha_readiness", "HA 대비(N+1)"),
+    ("simulation", "시뮬레이션"),
+    ("placement", "배치 추천"),
+    ("physical_topology", "물리 구성도"),
+    ("network_topology", "네트워크 구성도"),
+    ("numa", "노드 {node} NUMA 구성"),
+    ("hardware", "노드 {node} 하드웨어 상태"),
+    ("change", "{kind} {name}의 변경 {revision}"),
+    ("history", "{kind} {name} 설정 이력"),
+    ("config_history", "설정 이력"),
+    ("backups", "백업"),
+    ("backup_jobs", "백업 작업"),
+    ("dr_plans", "DR 계획"),
+    ("dr_report", "DR 계획 {plan} 보고서"),
+];
+
+/// 근거 하나의 이름: 한국어 터미널이면 아는 `code`를 한국어로(값은 `params` — 객체 종류·정렬은 낱말로), 그 밖에는
+/// (영어 터미널·모르는 `code`·옛 서버의 근거·값이 모자람) 서버의 영어 이름(`label`)이다.
+fn evidence_label(e: &Value, korean: bool) -> String {
+    let template = EVIDENCE_KO
+        .iter()
+        .find(|(code, _)| korean && e["code"] == *code)
+        .map(|(_, text)| *text);
+    let Some(template) = template else {
+        return text(&e["label"]);
+    };
+    let mut out = template.to_string();
+    for (name, value) in e["params"].as_object().into_iter().flatten() {
+        let value = value.as_str().unwrap_or_default();
+        let word = match (
+            name.as_str(),
+            value.to_ascii_lowercase().replace('_', "").as_str(),
+        ) {
+            ("kind", "vm") => "VM",
+            ("kind", "node") => "노드",
+            ("kind", "storagepool") => "스토리지 풀",
+            ("kind", "network") => "네트워크",
+            ("kind", "hagroup") => "HA 그룹",
+            ("sort", "cpu") => "CPU",
+            ("sort", "memory") => "메모리",
+            ("sort", "diskio") => "디스크 I/O",
+            ("sort", "network") => "네트워크",
+            _ => value,
+        };
+        out = out.replace(&format!("{{{name}}}"), word);
+    }
+    if out.contains('{') {
+        return text(&e["label"]);
+    }
+    clean_line(&out)
+}
 
 /// 터미널이 한국어인가(`LC_ALL`·`LC_MESSAGES`·`LANG` 중 처음 정해진 것이 `ko`로 시작). 시험은 돌리는 사람의 로캘을 보지
 /// 않는다(출력 고정 표가 영어다 — 한국어 글은 [`warning_text`]를 바로 부르는 시험이 본다).
@@ -3019,6 +3090,43 @@ mod tests {
         );
     }
 
+    /// 읽는 쪽이 먼저 닫은 파이프(`ai show … | head` — 실험실 계획 84): 쓰기 오류가 깨진 파이프로 남아 `main`이 오류 줄
+    /// 없이 끝낸다([`crate::broken_pipe`]).
+    #[tokio::test]
+    async fn a_closed_pipe_is_reported_as_a_broken_pipe() {
+        struct Closed(usize);
+        impl Write for Closed {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                let n = buf.len().min(self.0);
+                self.0 -= n;
+                Ok(n)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let events: Vec<Value> = typical()
+            .into_iter()
+            .enumerate()
+            .map(|(i, event)| json!({ "seq": i + 1, "event": event }))
+            .collect();
+        let view = json!({
+            "meta": { "id": CONV, "title": "why is vm-3 slow?", "owner": "alice", "home_node": "svc01",
+                "created": 1, "updated": 2, "tokens": 1, "tool_calls": 1 },
+            "running": false, "meta_only": false, "events": events, "last_seq": 9,
+        });
+        let (client, _) = fake_api_with(move |_| Reply::Json(200, view.clone())).await;
+        let Top::Ai { cmd } = parse(&["ai", "show", CONV]).unwrap() else {
+            unreachable!()
+        };
+        let e = ai(&client, cmd, false, &mut Closed(40)).await.unwrap_err();
+        assert!(crate::broken_pipe(&e), "{e:#}");
+        assert!(!crate::broken_pipe(&anyhow!("the server said no")));
+    }
+
     /// `ai list`·`show`·`sent`·`rm`·`proposal show`·`reject`·`usage`
     #[tokio::test]
     async fn conversations_proposals_and_usage() {
@@ -3360,6 +3468,47 @@ mod tests {
             }
         }
         assert!(found >= 21, "{found}");
+    }
+
+    /// 근거 이름은 code로 온다(실험실 계획 84 — 한국어 화면에 "History of Vm …"): 한국어 터미널은 아는 code를 한국어로,
+    /// 모르는 code·옛 서버·영어 터미널은 서버의 영어 이름. 서버가 쓰는 code마다 한국어 글이 있다.
+    #[test]
+    fn evidence_labels_are_drawn_from_their_code() {
+        let history = json!({ "id": "e2", "label": "History of Vm ai-lab-inject", "code": "history",
+            "params": { "kind": "Vm", "name": "ai-lab-inject" } });
+        assert_eq!(evidence_label(&history, true), "VM ai-lab-inject 설정 이력");
+        assert_eq!(
+            evidence_label(&history, false),
+            "History of Vm ai-lab-inject"
+        );
+        let metrics = json!({ "label": "Storage pool nas metrics", "code": "metrics",
+            "params": { "kind": "storage_pool", "name": "nas\x1b[2J" } });
+        assert_eq!(evidence_label(&metrics, true), "스토리지 풀 nas 지표");
+        let top = json!({ "label": "VMs by disk_io now", "code": "top_vms", "params": { "sort": "disk_io" } });
+        assert_eq!(evidence_label(&top, true), "지금 디스크 I/O 상위 VM");
+        // 옛 서버(code 없음)·모르는 code·값이 모자라면 영어 이름
+        let old = json!({ "label": "VM web metrics" });
+        assert_eq!(evidence_label(&old, true), "VM web metrics");
+        let new = json!({ "label": "Something", "code": "brand_new" });
+        assert_eq!(evidence_label(&new, true), "Something");
+        let short = json!({ "label": "Task 1", "code": "task" });
+        assert_eq!(evidence_label(&short, true), "Task 1");
+        let source = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../orbivisor-api/src/ai/tools/exec.rs"
+        ))
+        .unwrap();
+        let mut found = 0;
+        for rest in source.split("EvidenceDraft::new(").skip(1) {
+            let code = rest.trim_start().strip_prefix('"').unwrap();
+            let code = code.split('"').next().unwrap();
+            assert!(
+                EVIDENCE_KO.iter().any(|(c, _)| *c == code),
+                "no Korean text for {code}"
+            );
+            found += 1;
+        }
+        assert!(found >= 25, "{found}");
     }
 
     /// 모르는 오류 코드·JSON이 아닌 실패 몸·취소 실패 문구도 터미널에 가기 전에 깨끗해진다.

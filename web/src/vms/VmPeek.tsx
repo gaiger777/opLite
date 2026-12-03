@@ -21,6 +21,7 @@ import {
   type IpFacts,
   networksOf,
   osOf,
+  startedOf,
   tagsOf,
   useGuestInfos,
 } from "@/vms/facts";
@@ -54,6 +55,7 @@ export function VmPeek({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null):
   );
   const tags = tagsOf(vm);
   const os = osOf(vm, guest);
+  const started = startedOf(vm);
   const ok = (action: "start" | "stop" | "console") => availability(vm, action, vmTasks).ok;
   const Start = ACTION_ICONS.start;
   const Stop = ACTION_ICONS.stop;
@@ -89,6 +91,9 @@ export function VmPeek({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null):
           ...(folder ? [[t("folders.folder"), folder] as [string, ReactNode]] : []),
           ...(tags.length > 0 ? [[t("vms.tags"), tags.join(", ")] as [string, ReactNode]] : []),
           [t("vms.ha"), haEnabled(vm.spec) ? t("vms.on") : t("vms.haOff")],
+          ...(started
+            ? [[t("vms.started"), <Stamp key="started" time={started} />] as [string, ReactNode]]
+            : []),
           [t("vms.created"), <Stamp key="created" time={createdOf(vm)} />],
         ]}
       />
