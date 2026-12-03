@@ -1,5 +1,7 @@
-import { groupByNode } from "@/dashboard/VmUsageWidget";
-import { vm } from "@/test/fixtures";
+import type { Node, Vm } from "@/api/types";
+import { groupByNode, hostsOf } from "@/dashboard/VmUsageWidget";
+import { NODE, vm } from "@/test/fixtures";
+import { CAP_B } from "@/test/physical";
 
 const usage = (name: string, node: string | null, cpu: number | null, vcpus = 2, mem = 1024) => ({
   vm: vm(name, "running").id,
@@ -14,37 +16,125 @@ const usage = (name: string, node: string | null, cpu: number | null, vcpus = 2,
       : [{ t: 1, cpu, mem_rss_mib: mem / 2, disk_read_bps: 100, net_rx_bps: 10, net_tx_bps: 5 }],
 });
 
-it("groups VMs under their node with counts from the VM list and sums of live use", () => {
-  const on = (name: string, node: string) =>
-    vm(name, "running", { status: { ...vm(name, "running").status, node } });
+const node = (
+  id: string,
+  name: string,
+  extra: Partial<Node["status"]> = {},
+  witness = false,
+): Node => ({
+  ...NODE,
+  id,
+  name,
+  spec: { ...NODE.spec, witness },
+  status: { ...NODE.status, ...extra },
+});
+
+/** svc01 실험실 모양: 4 스레드·7.4 GiB, test-vm(실행 1 vCPU·512 MiB), sus78(정지 1 vCPU·256 MiB), 템플릿 하나 */
+const lab = () => {
+  const one = (name: string, phase: Vm["status"]["phase"], memory: number, template = false) => {
+    const base = vm(name, phase);
+    return vm(name, phase, {
+      spec: {
+        ...base.spec,
+        cpu: { sockets: 1, cores: 1, model: "host" },
+        memory_mib: memory,
+        template,
+      },
+      status: { ...base.status, node: "n1" },
+    });
+  };
+  return [
+    one("test-vm", "running", 512),
+    one("sus78", "stopped", 256),
+    one("tpl", "stopped", 4096, true),
+  ];
+};
+const NODES = [
+  node("n2", "svc02", { cpus: 4, memory_mib: 7580 }),
+  node("n1", "svc01", { cpus: 4, memory_mib: 7580 }),
+  node("w", "witness", {}, true),
+  node("n3", "svc03", { online: false, cpus: 8, memory_mib: 16384 }),
+];
+
+it("describes every node (not witnesses) by capacity and allocation of all its VMs, stopped too, without templates", () => {
+  const hosts = hostsOf(NODES, undefined, lab());
+  // 이름 순, 위트니스 빼고, 오프라인 노드도
+  expect(hosts.map((h) => [h.name, h.facts.online])).toEqual([
+    ["svc01", true],
+    ["svc02", true],
+    ["svc03", false],
+  ]);
+  // 옛 서버(`/capacity`에 할당 칸 없음)면 VM 목록으로: 할당 = 모든 VM(정지 포함, 템플릿 빼고), 켜진 몫은 따로
+  expect(hosts[0]!.facts).toEqual({
+    online: true,
+    threads: 4,
+    memoryMib: 7580,
+    cpuOf: 4,
+    memOf: 7580,
+    alloc: { vcpus: 2, memMib: 768, vcpusOn: 1, memOnMib: 512 },
+  });
+  expect(hosts[1]!.facts.alloc).toEqual({ vcpus: 0, memMib: 0, vcpusOn: 0, memOnMib: 0 });
+  // 모든 VM을 볼 수 없으면(일부만이면 모자란 수) 셀 수 없다
+  expect(hostsOf(NODES, undefined, undefined)[0]!.facts.alloc).toBeUndefined();
+});
+
+it("takes capacity and allocation from /capacity like the node cards, and the allocatable limits when present", () => {
+  const cap = {
+    ...CAP_B,
+    id: "n1",
+    node: "svc01",
+    cpu: { ...CAP_B.cpu, threads: 4, vcpus_defined: 2, vcpus_allocated: 1 },
+    memory: { ...CAP_B.memory, total_mib: 7580, defined_mib: 768, allocated_mib: 512 },
+  };
+  // 서버 수가 VM 목록보다 앞선다(VM 목록이 없어도)
+  expect(hostsOf(NODES, [cap], undefined)[0]!.facts).toEqual({
+    online: true,
+    threads: 4,
+    memoryMib: 7580,
+    cpuOf: 4,
+    memOf: 7580,
+    alloc: { vcpus: 2, memMib: 768, vcpusOn: 1, memOnMib: 512 },
+  });
+  // 오프라인은 `/capacity`가 말한다
+  expect(hostsOf(NODES, [{ ...cap, online: false }], undefined)[0]!.facts.online).toBe(false);
+  // 계획 86 한도가 있으면 분모가 할당 가능
+  const limited = { ...cap, limits: { vcpus_allocatable: 16, memory_allocatable_mib: 11370 } };
+  const facts = hostsOf(NODES, [limited], undefined)[0]!.facts;
+  expect([facts.threads, facts.cpuOf, facts.memoryMib, facts.memOf]).toEqual([4, 16, 7580, 11370]);
+});
+
+it("groups VMs under every node — nodes without VMs too — with counts from the VM list, templates left out", () => {
+  const on = (name: string, id: string) =>
+    vm(name, "running", { status: { ...vm(name, "running").status, node: id } });
   const all = [
-    on("a1", "n1"),
-    on("a2", "n1"),
-    vm("a3", "stopped", { spec: { ...vm("a3", "stopped").spec, node: "n1" } }),
-    vm("bad", "failed", { spec: { ...vm("bad", "failed").spec, node: "n2" } }),
-    on("b1", "n2"),
+    ...lab(),
+    vm("bad", "failed", { spec: { ...vm("bad", "failed").spec, node: "n3" } }),
+    on("x1", "gone"),
     vm("loose", "stopped", { spec: { ...vm("loose", "stopped").spec, node: null } }),
   ];
   const rows = [
-    usage("b1", "n2", 50, 4, 4096),
-    usage("a1", "n1", 100, 2),
-    usage("a2", "n1", 50, 2),
-    usage("a3", null, null),
+    usage("test-vm", "n1", 1, 1, 512),
+    usage("sus78", null, null),
+    usage("x1", "gone", 50),
     usage("loose", null, null),
   ];
-  const groups = groupByNode(rows, all, (id) => ({ n1: "svc01", n2: "svc02" })[id] ?? id);
-  // 노드 이름 순, 노드 없는 VM은 끝
+  const hosts = hostsOf(NODES, undefined, all);
+  const groups = groupByNode(rows, all, hosts, (id) => `?${id}`);
+  // 노드 이름 순(모르는 노드는 그 이름으로), 노드 없는 VM은 끝
   expect(groups.map((g) => [g.name, g.vms.map((v) => v.name)])).toEqual([
-    ["svc01", ["a1", "a2", "a3"]],
-    ["svc02", ["b1"]],
+    ["?gone", ["x1"]],
+    ["svc01", ["test-vm", "sus78"]],
+    ["svc02", []],
+    ["svc03", []],
     ["", ["loose"]],
   ]);
-  const [n1, n2, none] = groups;
-  expect([n1!.running, n1!.stopped, n1!.failed]).toEqual([2, 1, 0]);
-  expect([n2!.running, n2!.stopped, n2!.failed]).toEqual([1, 0, 1]);
+  const [gone, n1, n2, n3, none] = groups;
+  expect([n1!.running, n1!.stopped, n1!.failed]).toEqual([1, 1, 0]);
+  expect([n2!.running, n2!.stopped, n2!.failed]).toEqual([0, 0, 0]);
+  expect([n3!.running, n3!.stopped, n3!.failed]).toEqual([0, 0, 1]);
   expect([none!.running, none!.stopped]).toEqual([0, 1]);
-  // CPU 합은 vCPU 수로: 100 % × 2 + 50 % × 2 = 3 vCPU(할당 4), 메모리 512 + 512 / 2048
-  expect([n1!.cpuUsed, n1!.cpuAlloc, n1!.memUsed, n1!.memAlloc]).toEqual([3, 4, 1024, 2048]);
-  expect([n1!.io, n1!.rx, n1!.tx]).toEqual([200, 20, 10]);
-  expect([n2!.cpuUsed, n2!.cpuAlloc]).toEqual([2, 4]);
+  // 노드의 용량·할당이 묶음에 있다(모르는 노드·노드 없음에는 없다)
+  expect(n1!.host?.alloc).toEqual({ vcpus: 2, memMib: 768, vcpusOn: 1, memOnMib: 512 });
+  expect(n3!.host?.online).toBe(false);
+  expect([gone!.host, none!.host]).toEqual([undefined, undefined]);
 });

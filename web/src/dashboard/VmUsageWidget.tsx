@@ -1,5 +1,5 @@
-// VM별 사용량(계획 80-5, VM 목록 2차 — 2026-12-03 사용자): 보기 "전체"(정렬 순 상위 8 VM)와 "노드별"(노드 머리 줄의 합계 +
-// 노드마다 상위 VM). 줄마다 이름·주소(모르면 까닭)·할당과, 사용 넷(CPU·메모리·디스크 I/O·네트워크)의 작은 차트 + 지금 값 +
+// VM별 사용량(계획 80-5, VM 목록 2차 — 2026-12-03 사용자): 보기 "전체"(정렬 순 상위 8 VM)와 "노드별"(모든 노드의 머리 줄 —
+// 노드 전체·노드 사용·할당, 노드별 현황 카드와 같은 수 — + 노드마다 상위 VM, 노드 하나를 골라 볼 수 있다). VM 줄마다 이름·주소(모르면 까닭)·할당과, 사용 넷(CPU·메모리·디스크 I/O·네트워크)의 작은 차트 + 지금 값 +
 // 막대. 위에 한 줄 요약(실행·정지·실패 수와 가장 많이 쓰는 VM). 정렬 CPU·메모리·디스크 I/O·네트워크 전환, "모두 보기"는 VM
 // 목록을 같은 정렬로 연다. 표는 열 폭이 고정(`table-fixed`)이다 — 이름·할당 열은 클러스터의 VM 이름 길이에 맞춘 폭이고 남는
 // 폭은 사용 열(막대)이 나눈다. VM 수·값으로 흔들리지 않는다. 자료는 `GET /metrics/vms`(80-4)이고 접속한 노드가 기능을 알리지
@@ -12,8 +12,9 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { useList } from "@/api/live";
-import type { Vm } from "@/api/types";
+import type { Node, Vm } from "@/api/types";
 import { usePrincipal } from "@/auth/AuthProvider";
+import { usePermissions } from "@/auth/usePermissions";
 import { useClusterHistory } from "@/charts/metrics";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
@@ -26,20 +27,26 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { usage as placedOn } from "@/dashboard/CapacityWidget";
 import { ChartRange, RefreshNote } from "@/dashboard/ChartRange";
 import { NetText } from "@/dashboard/NetText";
-import { AllocHelp } from "@/dashboard/ResourcesWidget";
+import { AllocValue } from "@/dashboard/MeterFacts";
+import { AllocHelp, definedOf } from "@/dashboard/ResourcesWidget";
 import { Sparkline } from "@/dashboard/Sparkline";
 import {
   type HomeRange,
   lastValue,
   memText,
+  nodeTrend,
   pctText,
   rateText,
   refreshSecs,
   type Trend,
   useChartRange,
+  useNodeLive,
+  useNodeTrendHistory,
   useVmTrendHistory,
   useVmUsage,
   useVmUsageSupport,
@@ -52,6 +59,7 @@ import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatCapacity, formatMib, formatStamp } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
+import { type NodeCapacity, useCapacity } from "@/physical/api";
 import { ipFacts, osOf, startedOf, useGuestInfos } from "@/vms/facts";
 import { IpText } from "@/vms/IpText";
 import { vcpus } from "@/vms/VmListPage";
@@ -93,6 +101,10 @@ const SORT_ITEM: Record<VmSort, Item> = {
 export type VmUsageView = "all" | "nodes";
 const VIEW_PREF = "home.vmUsageView";
 const VIEWS: VmUsageView[] = ["all", "nodes"];
+/** "노드별" 보기에서 고른 노드(id, ""이면 모든 노드 — 사용자별로 기억) */
+const NODE_PREF = "home.vmUsageNode";
+/** 노드가 이보다 많으면 노드 고르기가 칩이 아니라 목록 상자다 */
+const NODE_CHIPS = 6;
 
 type Item = "cpu" | "mem" | "io" | "net";
 const ITEMS: Item[] = ["cpu", "mem", "io", "net"];
@@ -114,6 +126,19 @@ function useView(): [VmUsageView, (v: VmUsageView) => void] {
     (v) => {
       setView(v);
       writeUserPref(user, VIEW_PREF, v);
+    },
+  ];
+}
+
+/** "노드별" 보기의 고른 노드(사용자별로 기억 — 없는 노드면 모든 노드로 본다) */
+function useFocusNode(): [string, (id: string) => void] {
+  const { user } = usePrincipal();
+  const [focus, setFocus] = useState(() => readUserPref(user, NODE_PREF) ?? "");
+  return [
+    focus,
+    (id) => {
+      setFocus(id);
+      writeUserPref(user, NODE_PREF, id);
     },
   ];
 }
@@ -454,149 +479,337 @@ function VmCard({ vm, full, node, range, peaks, guest }: RowProps) {
   );
 }
 
-/** 노드 하나의 묶음: 그 노드의 VM 수(웹의 VM 목록)와 읽힌 VM 사용의 합 */
+/** 계획 86의 `nodes[].limits`(아직 main에 없다 — 있으면 노드 카드처럼 할당의 분모가 "할당 가능"이다) */
+interface Limits {
+  vcpus_allocatable: number;
+  memory_allocatable_mib: number;
+}
+
+/**
+ * 노드 하나의 용량·할당(노드별 현황 카드와 같은 자료 — `GET /capacity`, 없으면 노드 상태와 VM 목록). 할당은 그 노드에 속한
+ * **모든 VM**(꺼진 것도, 템플릿 빼고)이고 그 가운데 켜진(QEMU가 뜬) VM의 몫을 따로 든다.
+ */
+export interface HostFacts {
+  online: boolean;
+  /** 노드의 논리 CPU 수 */
+  threads: number;
+  /** 노드 메모리(MiB) */
+  memoryMib: number;
+  /** 할당의 분모: 계획 86 한도가 있으면 할당 가능, 없으면 노드 전체 */
+  cpuOf: number;
+  memOf: number;
+  /** 셀 수 없으면(옛 서버 + 모든 VM을 볼 수 없음) 없다 — 화면은 "—" */
+  alloc?: { vcpus: number; memMib: number; vcpusOn: number; memOnMib: number };
+}
+
+export interface Host {
+  id: string;
+  name: string;
+  facts: HostFacts;
+}
+
+/**
+ * 노드별 보기의 노드(위트니스 빼고, 오프라인 포함, 이름 순). `vms`는 이 사용자가 모든 VM을 볼 수 있을 때만 준다(옛 서버의
+ * 할당을 VM 목록으로 셀 때 — 일부만 보이면 모자란 수다).
+ */
+export function hostsOf(
+  nodes: readonly Node[],
+  caps: readonly NodeCapacity[] | undefined,
+  vms: readonly Vm[] | undefined,
+): Host[] {
+  return nodes
+    .filter((n) => !n.spec.witness)
+    .map((n) => {
+      const cap = caps?.find((c) => c.id === n.id);
+      const limits = (cap as { limits?: Limits } | undefined)?.limits;
+      const threads = cap?.cpu.threads ?? n.status.cpus;
+      const memoryMib = cap?.memory.total_mib ?? n.status.memory_mib;
+      let alloc: HostFacts["alloc"];
+      if (cap?.cpu.vcpus_defined !== undefined && cap.memory.defined_mib !== undefined) {
+        alloc = {
+          vcpus: cap.cpu.vcpus_defined,
+          memMib: cap.memory.defined_mib,
+          vcpusOn: cap.cpu.vcpus_allocated,
+          memOnMib: cap.memory.allocated_mib,
+        };
+      } else if (vms) {
+        const defined = definedOf(vms, n.id);
+        const on = placedOn(n, [...vms]);
+        alloc = {
+          vcpus: defined.vcpus,
+          memMib: defined.memoryMib,
+          vcpusOn: on.vcpus,
+          memOnMib: on.memoryMib,
+        };
+      }
+      return {
+        id: n.id,
+        name: n.name,
+        facts: {
+          online: cap?.online ?? n.status.online,
+          threads,
+          memoryMib,
+          cpuOf: limits?.vcpus_allocatable ?? threads,
+          memOf: limits?.memory_allocatable_mib ?? memoryMib,
+          alloc,
+        },
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** 노드 하나의 묶음: 노드(용량·할당 — 모르는 노드·노드 없는 VM이면 없다), 그 노드의 VM 수(웹의 VM 목록)와 사용 목록의 VM */
 export interface NodeGroup {
   /** 노드 id(없으면 "") */
   id: string;
   name: string;
+  host?: HostFacts;
   /** 정렬 순 VM(읽은 것 모두) */
   vms: VmUsage[];
   running: number;
   stopped: number;
   failed: number;
-  /** 도는 VM의 vCPU 사용(vCPU 수로 — CPU % × vCPU) 합과 그 할당 합 */
-  cpuUsed: number;
-  cpuAlloc: number;
-  memUsed: number;
-  memAlloc: number;
-  io: number;
-  rx: number;
-  tx: number;
 }
 
 /**
- * VM 사용 목록을 노드로 묶는다(노드 이름 순, 노드가 없는 VM은 끝의 ""). 수는 웹의 VM 목록(`all`) — 사용 목록은 100개에서
- * 잘릴 수 있다 — 으로, 사용 합은 읽힌(`ok`) VM으로 센다.
+ * VM 사용 목록을 노드로 묶는다. 모든 노드(`hosts` — VM이 없어도·오프라인이어도)가 한 묶음이고 노드 이름 순, 노드가 없는 VM은
+ * 끝의 "". 수는 웹의 VM 목록(`all`, 템플릿 빼고 — 사용 목록은 100개에서 잘릴 수 있다)으로 센다.
  */
 export function groupByNode(
   usage: readonly VmUsage[],
   all: readonly Vm[],
+  hosts: readonly Host[],
   nodeName: (id: string) => string,
 ): NodeGroup[] {
   const nodeOf = new Map(all.map((vm) => [vm.id, vm.status.node ?? vm.spec.node ?? ""]));
   const groups = new Map<string, NodeGroup>();
-  const group = (id: string) => {
+  const group = (id: string, host?: Host) => {
     let g = groups.get(id);
     if (!g) {
       g = {
         id,
-        name: id ? nodeName(id) : "",
+        name: host?.name ?? (id ? nodeName(id) : ""),
+        host: host?.facts,
         vms: [],
         running: 0,
         stopped: 0,
         failed: 0,
-        cpuUsed: 0,
-        cpuAlloc: 0,
-        memUsed: 0,
-        memAlloc: 0,
-        io: 0,
-        rx: 0,
-        tx: 0,
       };
       groups.set(id, g);
     }
     return g;
   };
+  for (const host of hosts) group(host.id, host);
   for (const vm of all) {
+    if (vm.spec.template) continue;
     const g = group(nodeOf.get(vm.id) ?? "");
     if (vm.status.phase === "stopped") g.stopped += 1;
     else if (vm.status.phase === "failed") g.failed += 1;
     else g.running += 1;
   }
-  for (const vm of usage) {
-    const g = group(vm.node ?? nodeOf.get(vm.vm) ?? "");
-    g.vms.push(vm);
-    if (vm.usage !== "ok") continue;
-    const now = nowOf(vm);
-    g.cpuUsed += ((now.cpu ?? 0) / 100) * vm.alloc.vcpus;
-    g.cpuAlloc += vm.alloc.vcpus;
-    g.memUsed += now.mem ?? 0;
-    g.memAlloc += vm.alloc.memory_mib;
-    g.io += now.io ?? 0;
-    g.rx += now.rx ?? 0;
-    g.tx += now.tx ?? 0;
-  }
+  for (const vm of usage) group(vm.node ?? nodeOf.get(vm.vm) ?? "").vms.push(vm);
   return [...groups.values()].sort(
     (a, b) => (a.id === "" ? 1 : 0) - (b.id === "" ? 1 : 0) || a.name.localeCompare(b.name),
   );
 }
 
-/** 노드의 VM 수 — 실패가 없으면 그 칸은 뺀다(좁은 이름 열에 들게) */
+/** 노드의 VM 수 — 실패가 없으면 그 칸은 뺀다(좁은 이름 열에 들게), VM이 없으면 "VM 없음" */
 function countsText(t: TFunction, g: Pick<NodeGroup, "running" | "stopped" | "failed">) {
+  if (g.running + g.stopped + g.failed === 0) return t("home.nodeNoVms");
   return t(g.failed > 0 ? "home.nodeCounts" : "home.nodeCountsOk", g);
 }
 
-/** 노드 머리 줄: 이름·VM 수, 할당 합, 사용 합(막대는 할당 대비) */
-function NodeRow({ g }: { g: NodeGroup }) {
+type NodeSeries = Record<string, Parameters<typeof nodeTrend>[0]> | undefined;
+
+/** 노드의 사용(노드별 현황 카드와 같다): 1시간이면 실시간 점, 아니면 그 노드의 기록 */
+function useHostTrend(g: NodeGroup, range: HomeRange, live: NodeSeries): Trend | undefined {
+  const history = useNodeTrendHistory(g.name, range, !!g.host);
+  if (!g.host) return undefined;
+  if (range === "hour") {
+    const samples = live?.[g.id];
+    return samples ? nodeTrend(samples) : undefined;
+  }
+  return history.data;
+}
+
+/** 노드의 지금 사용(데스크톱 줄·휴대폰 머리가 함께 쓴다 — 노드 카드의 지금 값과 같다) */
+function hostNow(host: HostFacts, trend: Trend | undefined) {
+  const cpu = lastValue(trend?.cpu ?? []);
+  const memPct = lastValue(trend?.mem ?? []);
+  const rx = lastValue(trend?.rx ?? []);
+  const tx = lastValue(trend?.tx ?? []);
+  return {
+    cpu,
+    memPct,
+    /** 사용 메모리(MiB) — 노드 메모리 × 사용률 */
+    memUsed: memPct === null ? null : Math.round((memPct / 100) * host.memoryMib),
+    io: lastValue(trend?.io ?? []),
+    rx,
+    tx,
+  };
+}
+
+/**
+ * 노드의 할당 글: "할당 2 / 4 vCPU (실행 1)", "할당 768 MiB (실행 512 MiB)" — 노드 카드처럼 분모를 넘으면 배수(×n). 메모리의
+ * 분모가 노드 전체면 사용 글("/ 7.4 GiB")에 이미 있어 적지 않는다(계획 86 한도 — 할당 가능 — 일 때만).
+ */
+function HostAlloc({ host, item }: { host: HostFacts; item: "cpu" | "mem" }) {
   const { t } = useTranslation();
-  const vcpu = (n: number) => +n.toFixed(n < 1 ? 2 : n < 10 ? 1 : 0);
+  const a = host.alloc;
+  if (!a) return <span title={t("home.allocPartial")}>{t("meter.allocated")} —</span>;
+  const text =
+    item === "cpu"
+      ? t("home.cpuAllocShort", { vcpus: a.vcpus, threads: host.cpuOf })
+      : host.memOf === host.memoryMib
+        ? formatCapacity(a.memMib)
+        : `${formatCapacity(a.memMib)} / ${formatCapacity(host.memOf)}`;
+  return (
+    <>
+      {t("meter.allocated")}{" "}
+      <span className="inline-flex items-baseline gap-1">
+        <AllocValue
+          text={text}
+          value={item === "cpu" ? a.vcpus : a.memMib}
+          total={item === "cpu" ? host.cpuOf : host.memOf}
+        />
+      </span>{" "}
+      {t("home.nodeOn", {
+        on: item === "cpu" ? a.vcpusOn : formatCapacity(a.memOnMib),
+      })}
+    </>
+  );
+}
+
+/** 노드 이름(노드 화면으로) + 오프라인 칩 */
+function NodeName({ g }: { g: NodeGroup }) {
+  const { t } = useTranslation();
+  if (!g.id) return <>{t("home.noNode")}</>;
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <Link
+        to={`/nodes/${encodeURIComponent(g.name)}`}
+        className="truncate underline-offset-4 hover:underline"
+      >
+        {g.name}
+      </Link>
+      {g.host && !g.host.online && (
+        <StatusChip tone="danger">{t("dashboard.nodeOffline")}</StatusChip>
+      )}
+    </span>
+  );
+}
+
+/**
+ * 노드 머리 줄: 노드를 말한다 — 이름·VM 수, 노드 전체(할당 열), CPU·메모리는 노드의 사용(노드 지표 — 막대는 노드 전체 대비) +
+ * 그 아래 할당(모든 VM, 켜진 몫), 디스크 I/O·네트워크는 노드의 사용. 노드별 현황 카드와 같은 수다.
+ */
+function NodeRow({ g, range, live }: { g: NodeGroup; range: HomeRange; live: NodeSeries }) {
+  const { t } = useTranslation();
+  const trend = useHostTrend(g, range, live);
+  const host = g.host;
+  const now = host && hostNow(host, trend);
+  const dim = !!host && !host.online;
   const cell = (item: Item): ReactNode => {
-    if (g.cpuAlloc === 0) return null;
+    if (!host || !now) return null;
     if (item === "cpu" || item === "mem") {
-      const used = item === "cpu" ? g.cpuUsed : g.memUsed;
-      const alloc = item === "cpu" ? g.cpuAlloc : g.memAlloc;
-      const row = { name: t(ITEM_NAME[item]), value: used, total: alloc };
+      const pct = item === "cpu" ? now.cpu : now.memPct;
+      const name = t(ITEM_NAME[item]);
+      const main =
+        pct === null ? "—" : item === "cpu" ? pctText(pct) : formatCapacity(now.memUsed!);
+      const of =
+        item === "mem"
+          ? `/ ${formatCapacity(host.memoryMib)}${pct === null ? "" : ` · ${pctText(pct)}`}`
+          : null;
+      const row = { name, value: pct ?? 0, total: 100 };
+      // 할당 글은 칸 폭 전체에 — 좁으면(1440 화면) 접지 않고 다음 줄로
       return (
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="truncate text-xs tabular-nums">
-            <span className="font-medium">{item === "cpu" ? vcpu(used) : memText(used)}</span>
-            <span className="text-muted-foreground">
-              {" / "}
-              {item === "cpu" ? t("home.vcpuCount", { count: alloc }) : formatCapacity(alloc)}
-            </span>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Sparkline
+              values={trend?.[item] ?? []}
+              times={trend?.t}
+              resource={item}
+              max={100}
+              format={pctText}
+              dim={dim}
+              className="w-10 shrink-0"
+              label={t("home.sparkOf", {
+                vm: g.name,
+                name,
+                range: t(`home.range.${range}`),
+                value: pct === null ? "—" : pctText(pct),
+              })}
+            />
+            <div data-value className="@container flex min-w-0 flex-1 flex-col gap-1">
+              <span className="flex min-w-0 items-baseline gap-1 text-[13px] leading-4 tabular-nums">
+                <span className="font-medium">{main}</span>
+                {of && (
+                  <span className="hidden truncate text-xs text-muted-foreground @min-[8.5rem]:inline">
+                    {of}
+                  </span>
+                )}
+              </span>
+              {pct === null ? (
+                <div className="h-1.5" />
+              ) : (
+                <Bar row={row} level={meterLevel(row)} size="sm" />
+              )}
+            </div>
+          </div>
+          <span data-alloc className="text-xs break-keep text-muted-foreground tabular-nums">
+            <HostAlloc host={host} item={item} />
           </span>
-          <Bar row={row} level={meterLevel(row)} size="sm" />
         </div>
       );
     }
     return (
       <span className="@container block truncate text-xs font-medium tabular-nums">
         {item === "io" ? (
-          rateText(g.io)
+          now.io === null ? (
+            "—"
+          ) : (
+            rateText(now.io)
+          )
+        ) : now.rx === null && now.tx === null ? (
+          "—"
         ) : (
           // 좁은 칸은 받기 + 보내기의 합(VM 줄과 같다)
           <>
             <span aria-hidden className="@min-[11rem]:hidden">
-              {rateText(g.rx + g.tx)}
+              {rateText((now.rx ?? 0) + (now.tx ?? 0))}
             </span>
-            <NetText rx={g.rx} tx={g.tx} className="sr-only @min-[11rem]:not-sr-only" />
+            <NetText rx={now.rx} tx={now.tx} className="sr-only @min-[11rem]:not-sr-only" />
           </>
         )}
       </span>
     );
   };
   return (
-    <TableRow data-node-row="" className="h-12 bg-surface-1 hover:bg-surface-1">
+    <TableRow
+      data-node-row=""
+      className={cn("h-16 bg-surface-1 hover:bg-surface-1", dim && "text-muted-foreground")}
+    >
       <TableCell className="py-1.5">
+        <span className="sr-only">
+          {t("home.nodeRowName", { node: g.name || t("home.noNode") })}{" "}
+        </span>
         <span className="block truncate font-medium">
-          {g.id ? (
-            <Link
-              to={`/nodes/${encodeURIComponent(g.name)}`}
-              className="underline-offset-4 hover:underline"
-            >
-              {g.name}
-            </Link>
-          ) : (
-            t("home.noNode")
-          )}
+          <NodeName g={g} />
         </span>
         <span className="block truncate text-xs text-muted-foreground">{countsText(t, g)}</span>
       </TableCell>
-      <TableCell className="py-1.5 text-xs text-muted-foreground">
-        <span className="sr-only">
-          {t("home.nodeTotal", { node: g.name || t("home.noNode") })}{" "}
-        </span>
-        {g.cpuAlloc > 0 && t("home.runningAlloc")}
+      <TableCell className="py-1.5 text-xs leading-5 tabular-nums">
+        {host && (
+          <>
+            <span className="block truncate">
+              {t("home.allocShort", {
+                vcpus: host.threads,
+                memory: formatCapacity(host.memoryMib),
+              })}
+            </span>
+            <span className="block truncate text-muted-foreground">{t("home.nodeCapacity")}</span>
+          </>
+        )}
       </TableCell>
       {ITEMS.map((item) => (
         <TableCell key={item} className="px-2 py-1.5">
@@ -604,6 +817,39 @@ function NodeRow({ g }: { g: NodeGroup }) {
         </TableCell>
       ))}
     </TableRow>
+  );
+}
+
+/** 휴대폰의 노드 머리: 이름·VM 수와 CPU·메모리의 사용 · 할당 두 줄 */
+function NodeHead({ g, range, live }: { g: NodeGroup; range: HomeRange; live: NodeSeries }) {
+  const { t } = useTranslation();
+  const trend = useHostTrend(g, range, live);
+  const now = g.host && hostNow(g.host, trend);
+  return (
+    <div data-node-head="" className="flex flex-col gap-0.5 border-b pb-1">
+      <h3 className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium">
+        <NodeName g={g} />
+        <span className="text-xs font-normal text-muted-foreground">{countsText(t, g)}</span>
+      </h3>
+      {g.host && now && (
+        <p className="flex flex-col text-xs text-muted-foreground tabular-nums">
+          <span>
+            {t("home.cpu")}{" "}
+            <b className="font-medium text-foreground">
+              {now.cpu === null ? "—" : pctText(now.cpu)}
+            </b>{" "}
+            · <HostAlloc host={g.host} item="cpu" />
+          </span>
+          <span>
+            {t("home.memory")}{" "}
+            <b className="font-medium text-foreground">
+              {now.memUsed === null ? "—" : formatCapacity(now.memUsed)}
+            </b>{" "}
+            / {formatCapacity(g.host.memoryMib)} · <HostAlloc host={g.host} item="mem" />
+          </span>
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -672,10 +918,25 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
   const nodeName = (id: string) => names.get(id) ?? id.slice(-8);
   const data = support === "no" ? legacy : usage.data;
   const byId = new Map((vmList.data ?? []).map((vm) => [vm.id, vm]));
-  const groups = view === "nodes" && data ? groupByNode(data.vms, vmList.data ?? [], nodeName) : [];
-  // 보이는 줄: 전체 = 상위 8, 노드별 = 노드마다 상위 NODE_TOP_VMS
-  const shown =
-    view === "nodes" ? groups.flatMap((g) => g.vms.slice(0, NODE_TOP_VMS)) : (data?.vms ?? []);
+  // 노드별: 노드 머리 줄은 노드를 말한다(노드별 현황 카드와 같은 자료 — 용량·할당은 `/capacity`, 사용은 노드 지표)
+  const nodesView = view === "nodes";
+  const capacity = useCapacity(nodesView);
+  const live = useNodeLive(nodesView && range === "hour");
+  // 옛 서버면 할당을 VM 목록으로 센다 — 모든 VM을 볼 수 있을 때만(노드 카드와 같다)
+  const allVms = usePermissions().has("system.read", { type: "object", kind: "vm" });
+  const hosts = hostsOf(nodes.data ?? [], capacity.data?.nodes, allVms ? vmList.data : undefined);
+  const [chosenNode, setFocus] = useFocusNode();
+  const focus = hosts.some((h) => h.id === chosenNode) ? chosenNode : "";
+  const groups =
+    nodesView && data
+      ? groupByNode(data.vms, vmList.data ?? [], hosts, nodeName).filter(
+          (g) => !focus || g.id === focus,
+        )
+      : [];
+  // 노드마다 보이는 VM 수: 모든 노드면 NODE_TOP_VMS, 한 노드를 고르면 전체 보기만큼
+  const perNode = focus ? TOP_VMS : NODE_TOP_VMS;
+  // 보이는 줄: 전체 = 상위 8, 노드별 = 노드마다 상위 perNode
+  const shown = nodesView ? groups.flatMap((g) => g.vms.slice(0, perNode)) : (data?.vms ?? []);
   const guest = useGuestInfos(shown.flatMap((vm) => byId.get(vm.vm) ?? []));
   const peaks = peaksOf(shown);
   // 이름 열의 폭: 클러스터의 VM 이름 길이에 맞춘다(보이는 VM이 바뀌어도 그대로 — 표가 움직이지 않게). 12~24글자
@@ -716,6 +977,46 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
       ))}
     </ToggleGroup>
   );
+  // 노드 고르기(노드별 보기, 노드가 둘 이상): 적으면 칩, 많으면 목록 상자
+  const ALL = "*";
+  const nodePicker =
+    nodesView &&
+    support !== "no" &&
+    hosts.length > 1 &&
+    (hosts.length <= NODE_CHIPS ? (
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        spacing={0}
+        value={focus || ALL}
+        onValueChange={(v) => v && setFocus(v === ALL ? "" : v)}
+        aria-label={t("home.vmNode")}
+      >
+        <ToggleGroupItem value={ALL} className="px-2.5 text-xs">
+          {t("home.allNodes")}
+        </ToggleGroupItem>
+        {hosts.map((h) => (
+          <ToggleGroupItem key={h.id} value={h.id} className="px-2.5 text-xs">
+            {h.name}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+    ) : (
+      <NativeSelect
+        size="sm"
+        aria-label={t("home.vmNode")}
+        value={focus || ALL}
+        onChange={(e) => setFocus(e.target.value === ALL ? "" : e.target.value)}
+      >
+        <NativeSelectOption value={ALL}>{t("home.allNodes")}</NativeSelectOption>
+        {hosts.map((h) => (
+          <NativeSelectOption key={h.id} value={h.id}>
+            {h.name}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+    ));
   const allLink = (
     <Link
       to={`/vms?sort=${LIST_SORT[sort]}`}
@@ -762,15 +1063,17 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
 
   // 줄 자리를 지킨다(계획 85 — 실시간으로 VM이 상위 목록에서 빠질 때 카드 높이와 그 아래가 움직이지 않게): 이 보기에서 본 가장
   // 많은 줄 수만큼 빈 줄을 남긴다. 보기를 바꾸면 그 보기의 줄 수로 다시 센다. 휴대폰 카드는 높이가 저마다라 그대로 둔다.
-  const count = view === "nodes" ? shown.length + groups.length : shown.length;
-  const [slots, setSlots] = useState({ view, n: 0 });
-  if (slots.view !== view) {
-    setSlots({ view, n: count });
+  // 고른 노드를 바꿔도 다시 센다.
+  const count = nodesView ? shown.length + groups.length : shown.length;
+  const slotKey = nodesView ? `nodes:${focus}` : view;
+  const [slots, setSlots] = useState({ key: slotKey, n: 0 });
+  if (slots.key !== slotKey) {
+    setSlots({ key: slotKey, n: count });
   } else if (count > slots.n) {
-    setSlots({ view, n: count });
+    setSlots({ key: slotKey, n: count });
   }
 
-  const more = (g: NodeGroup) => g.vms.length - NODE_TOP_VMS;
+  const more = (g: NodeGroup) => g.vms.length - perNode;
   const moreRow = (g: NodeGroup) =>
     more(g) > 0 && (
       <Link
@@ -795,7 +1098,7 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
         {usage.isError ? errorMessage(t, usage.error) : t("common.loading")}
       </p>
     );
-  } else if (data.vms.length === 0) {
+  } else if (nodesView ? groups.length === 0 : data.vms.length === 0) {
     body = <p className="text-sm text-muted-foreground">{t("home.noVms")}</p>;
   } else if (phone) {
     body =
@@ -803,14 +1106,9 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
         <div className="flex flex-col gap-3" aria-labelledby={titleId}>
           {groups.map((g) => (
             <section key={g.id} aria-label={g.name || t("home.noNode")}>
-              <h3 className="flex flex-wrap items-baseline gap-x-2 border-b pb-1 text-sm font-medium">
-                {g.name || t("home.noNode")}
-                <span className="text-xs font-normal text-muted-foreground">
-                  {countsText(t, g)}
-                </span>
-              </h3>
+              <NodeHead g={g} range={range} live={live.data?.series} />
               <ul>
-                {g.vms.slice(0, NODE_TOP_VMS).map((vm) => (
+                {g.vms.slice(0, perNode).map((vm) => (
                   <VmCard key={vm.vm} {...rowProps(vm)} />
                 ))}
               </ul>
@@ -842,8 +1140,7 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
             <TableHead>{t("home.groupAlloc")}</TableHead>
             {ITEMS.map((item) => (
               <TableHead key={item} className="px-2">
-                <span className="sr-only">{t("home.groupUse")} </span>
-                {t(ITEM_NAME[item])}
+                {t("home.useCol", { name: t(ITEM_NAME[item]) })}
               </TableHead>
             ))}
           </TableRow>
@@ -852,8 +1149,8 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
           {view === "nodes"
             ? groups.map((g) => (
                 <Fragment key={g.id}>
-                  <NodeRow g={g} />
-                  {g.vms.slice(0, NODE_TOP_VMS).map((vm) => (
+                  <NodeRow g={g} range={range} live={live.data?.series} />
+                  {g.vms.slice(0, perNode).map((vm) => (
                     <VmRow key={vm.vm} {...rowProps(vm)} />
                   ))}
                   {more(g) > 0 && (
@@ -909,7 +1206,7 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
               {view === "nodes"
                 ? t("home.vmUsageSubNodes", {
                     sort: t(`home.sortBy.${sort}`),
-                    count: NODE_TOP_VMS,
+                    count: perNode,
                   })
                 : t("home.vmUsageSub", { sort: t(`home.sortBy.${sort}`), count: TOP_VMS })}
             </span>
@@ -922,6 +1219,7 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
       </p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {viewPicker}
+        {nodePicker}
         {/* 휴대폰은 정렬 넷이 제목 옆에 들지 않아 제목이 꺾였다 — 본문 위 줄로 */}
         {support !== "no" && phone && <div className="min-w-0 overflow-x-auto">{sortPicker}</div>}
         {summary}
