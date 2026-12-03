@@ -199,6 +199,9 @@ pub struct AiFault {
     pub status: u16,
     pub code: String,
     pub message: String,
+    /// 다시 시도까지의 초(429 — 하루 예산은 UTC 자정까지). 옛 노드는 보내지 않는다(받는 쪽이 5초로 본다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u64>,
 }
 
 impl AiFault {
@@ -207,6 +210,7 @@ impl AiFault {
             status,
             code: code.into(),
             message: message.into(),
+            retry_after: None,
         }
     }
 
