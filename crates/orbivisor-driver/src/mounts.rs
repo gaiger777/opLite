@@ -21,6 +21,27 @@ pub fn nfs_mount_points(mountinfo: &str) -> BTreeSet<PathBuf> {
         .collect()
 }
 
+/// `stat`의 장치 번호(`st_dev`, Linux glibc 인코딩)를 `(major, minor)`로
+pub fn split_dev(dev: u64) -> (u32, u32) {
+    let major = ((dev >> 8) & 0xfff) | ((dev >> 32) & 0xffff_f000);
+    let minor = (dev & 0xff) | ((dev >> 12) & 0xffff_ff00);
+    (major as u32, minor as u32)
+}
+
+/// mountinfo에서 장치 번호 `major:minor`로 마운트된 파일시스템의 원본(`/dev/mapper/rl-root`). 원본이 장치 경로가
+/// 아니면(`tmpfs`·`none`) 없다 — 부르는 쪽은 번호로 이름 붙인다.
+pub fn mount_source(mountinfo: &str, major: u32, minor: u32) -> Option<String> {
+    let want = format!("{major}:{minor}");
+    mountinfo.lines().find_map(|line| {
+        let (left, right) = line.split_once(" - ")?;
+        if left.split(' ').nth(2)? != want {
+            return None;
+        }
+        let source = unescape(right.split(' ').nth(1)?);
+        source.starts_with('/').then_some(source)
+    })
+}
+
 /// mountinfo가 `\040`처럼 8진수로 적은 공백·탭·줄바꿈·역슬래시를 되돌린다.
 fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -46,6 +67,27 @@ fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_a_device_by_its_mount_source() {
+        let info = "\
+22 1 253:0 / / rw,relatime shared:1 - xfs /dev/mapper/rl-root rw
+23 22 0:45 / /run rw - tmpfs tmpfs rw
+24 22 0:46 / /home rw - btrfs /dev/sdb1 rw
+25 22 0:46 /sub /srv rw - btrfs /dev/sdb1 rw
+";
+        assert_eq!(
+            mount_source(info, 253, 0).as_deref(),
+            Some("/dev/mapper/rl-root")
+        );
+        assert_eq!(mount_source(info, 0, 46).as_deref(), Some("/dev/sdb1"));
+        assert_eq!(mount_source(info, 0, 45), None);
+        assert_eq!(mount_source(info, 8, 1), None);
+        // 실험실 svc01의 루트(`dev:64768` = 253:0)
+        assert_eq!(split_dev(64768), (253, 0));
+        assert_eq!(split_dev(46), (0, 46));
+        assert_eq!(split_dev((259 << 8) | 2), (259, 2));
+    }
 
     #[test]
     fn finds_nfs_mount_points_in_mountinfo() {
