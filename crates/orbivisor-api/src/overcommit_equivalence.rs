@@ -313,7 +313,15 @@ fn decisions(rng: &mut Rng, out: &mut Vec<String>) {
         out.push(format!(
             "ha-pick {} {:?}",
             vm.name,
-            crate::ha::pick(vm, &inv, &indexed, |_| true, &scorer, true)
+            crate::ha::pick(
+                vm,
+                &inv,
+                &indexed,
+                |_| true,
+                &scorer,
+                true,
+                scheduler::Admission::Normal
+            )
         ));
         if vm.spec.power == PowerState::Running
             && let Some(from) = vm.spec.node

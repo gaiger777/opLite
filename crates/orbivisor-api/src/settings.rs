@@ -232,7 +232,7 @@ fn settle_memory_ack(
 }
 
 /// 오버커밋 설정을 검증한다(400 `invalid_overcommit`).
-fn check_overcommit(next: &OvercommitSettings, nodes: &[Node]) -> Result<(), ApiError> {
+pub(crate) fn check_overcommit(next: &OvercommitSettings, nodes: &[Node]) -> Result<(), ApiError> {
     next.validate(nodes).map_err(|e| match e {
         OvercommitError::Range(m) => {
             ApiError::new(StatusCode::BAD_REQUEST, "invalid_overcommit", m)

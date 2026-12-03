@@ -349,14 +349,35 @@ impl Inventory {
         skip: &[Uuid],
         assign: &Assign,
     ) -> Result<(), RoomRefusal> {
-        if self.limits.is_none() {
+        self.room_check_as(node, need, skip, assign, Admission::Normal)
+    }
+
+    /// [`Inventory::room_check`]와 같되 `admission`의 천장으로 본다: HA 복구(`Failover`)는 CPU ×16.0·메모리 max(설정,
+    /// ×1.0)까지([`Allocatable::failover`] — 설계 §5.3), `Unlimited`는 늘 든다.
+    pub fn room_check_as(
+        &self,
+        node: &Node,
+        need: RoomNeed,
+        skip: &[Uuid],
+        assign: &Assign,
+        admission: Admission,
+    ) -> Result<(), RoomRefusal> {
+        if self.limits.is_none() || admission == Admission::Unlimited {
             return Ok(());
         }
-        let room = self.room(node, skip, assign);
-        let Some(a) = room.allocatable else {
+        let mut room = self.room(node, skip, assign);
+        let Some(mut a) = room.allocatable else {
             return Ok(());
         };
+        if admission == Admission::Failover {
+            let f = a.failover();
+            room.vcpus += i64::from(f.vcpus) - i64::from(a.vcpus);
+            room.memory_mib += f.memory_mib as i64 - a.memory_mib as i64;
+            a = f;
+        }
+        let failover = admission == Admission::Failover;
         let refusal = |resource, left: i64, total: u64| RoomRefusal {
+            failover,
             node: node.name.clone(),
             resource,
             left,
@@ -609,6 +630,19 @@ impl RoomNeed {
     }
 }
 
+/// 오버커밋 한도를 어느 천장으로 보나(계획 86 §5.3)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Admission {
+    /// 보통 켜기·옮기기: 설정 비율
+    #[default]
+    Normal,
+    /// HA 복구(죽은 노드의 VM 다시 켜기, 미리 고르기·N+1·시뮬레이션): CPU는 ×16.0까지, 메모리는 max(설정, ×1.0)까지 —
+    /// 비상이 스스로 보통 메모리(물리)를 넘기지는 않는다.
+    Failover,
+    /// 한도를 보지 않는다(한도가 아니었으면 들었는지 까닭을 가릴 때)
+    Unlimited,
+}
+
 /// 한도의 자원
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resource {
@@ -619,6 +653,8 @@ pub enum Resource {
 /// 오버커밋 한도 때문에 들지 않음(409 `overcommit_cpu`·`overcommit_memory`, 노드 조건의 까닭)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomRefusal {
+    /// HA 복구의 비상 천장으로 본 것([`Admission::Failover`])
+    pub failover: bool,
     pub node: String,
     pub resource: Resource,
     /// 남은 몫(넘친 노드는 음수)
@@ -645,15 +681,20 @@ impl std::fmt::Display for RoomRefusal {
         let ratio = overcommit::ratio_text(self.pct);
         let ratio = ratio.trim_start_matches('×');
         let left = self.left.max(0);
+        let what = if self.failover {
+            " for a failover restart"
+        } else {
+            ""
+        };
         match self.resource {
             Resource::Cpu => write!(
                 f,
-                "node {:?} has {left} of {} allocatable vCPUs left ({} used; {} shared threads × {ratio}); the VM needs {} vCPUs",
+                "node {:?} has {left} of {} allocatable vCPUs left{what} ({} used; {} shared threads × {ratio}); the VM needs {} vCPUs",
                 self.node, self.allocatable, self.used, self.base, self.need
             ),
             Resource::Memory => write!(
                 f,
-                "node {:?} has {left} of {} MiB allocatable memory left ({} MiB used; {} MiB normal memory × {ratio}); the VM needs {} MiB",
+                "node {:?} has {left} of {} MiB allocatable memory left{what} ({} MiB used; {} MiB normal memory × {ratio}); the VM needs {} MiB",
                 self.node, self.allocatable, self.used, self.base, self.need
             ),
         }
@@ -717,6 +758,50 @@ pub fn overcommit_hint(vm: &Vm, inv: &Inventory, from: Option<Uuid>) -> Option<S
         a.vcpus,
         room.memory_mib.max(0),
         a.memory_mib
+    ))
+}
+
+/// HA 복구가 VM을 놓을 곳이 없을 때(계획 86 §5.3), 한도가 아니었으면 받았을 노드(`eligible`이고 한도 말고 노드 조건에
+/// 맞음 — `replicas`면 복제본 노드도)가 있으면 사람 말 까닭: `no node has memory room even for a failover restart; most
+/// room: node "b" has …`(메모리가 막은 노드가 하나라도 있으면 메모리, 아니면 vCPU). 한도가 없거나 다른 까닭이면 None이다.
+pub fn failover_shortfall(
+    vm: &Vm,
+    inv: &Inventory,
+    assign: &Assign,
+    eligible: impl Fn(&Node) -> bool,
+    replicas: bool,
+) -> Option<String> {
+    inv.limits.as_ref()?;
+    let need = RoomNeed::fits(&vm.spec, VmCpu::Start);
+    let refusals: Vec<RoomRefusal> = inv
+        .nodes
+        .iter()
+        .filter(|n| eligible(n))
+        .filter(|n| {
+            if replicas {
+                replica_fits_admit(vm, inv, n, assign, Admission::Unlimited).is_ok()
+            } else {
+                vm_fits_admit(vm, inv, n, assign, Admission::Unlimited).is_ok()
+            }
+        })
+        .filter_map(|n| {
+            inv.room_check_as(n, need, &[vm.id], assign, Admission::Failover)
+                .err()
+        })
+        .collect();
+    let memory = refusals.iter().any(|r| r.resource == Resource::Memory);
+    let resource = if memory {
+        Resource::Memory
+    } else {
+        Resource::Cpu
+    };
+    let best = refusals
+        .iter()
+        .filter(|r| r.resource == resource)
+        .max_by_key(|r| (r.left, std::cmp::Reverse(r.node.clone())))?;
+    Some(format!(
+        "no node has {} room even for a failover restart; most room: {best}",
+        if memory { "memory" } else { "vCPU" }
     ))
 }
 
@@ -790,7 +875,27 @@ pub fn node_fits(spec: &VmSpec, inv: &Inventory, node: &Node) -> Result<(), Stri
 /// [`schedule`]가 이 노드를 후보로 보는지(새로 켬): [`node_fits`]와 같되 저장소의 이 VM(같은 id)은 자리로 세지 않고
 /// 전용 CPU·hugepages·NUMA는 `assign`(HA 회차·묶음의 자리)을 따른다(계획 64 §9).
 pub fn vm_fits(vm: &Vm, inv: &Inventory, node: &Node, assign: &Assign) -> Result<(), String> {
-    fits(&vm.spec, inv, node, &[], VmCpu::Start, vm.id, assign)
+    vm_fits_admit(vm, inv, node, assign, Admission::Normal)
+}
+
+/// [`vm_fits`]와 같되 오버커밋 한도를 `admission`의 천장으로 본다(HA 복구는 [`Admission::Failover`]).
+pub fn vm_fits_admit(
+    vm: &Vm,
+    inv: &Inventory,
+    node: &Node,
+    assign: &Assign,
+    admission: Admission,
+) -> Result<(), String> {
+    fits(
+        &vm.spec,
+        inv,
+        node,
+        &[],
+        VmCpu::Start,
+        vm.id,
+        assign,
+        admission,
+    )
 }
 
 /// 마이그레이션이 옮길 디스크(노드 로컬 풀의 디스크): 디스크마다 대상 풀(`pool`, 없으면 같은 이름의
@@ -907,7 +1012,18 @@ pub fn replica_fits_with(
     node: &Node,
     assign: &Assign,
 ) -> Result<(), String> {
-    replica_fits_as(vm, inv, node, VmCpu::Start, assign)
+    replica_fits_admit(vm, inv, node, assign, Admission::Normal)
+}
+
+/// [`replica_fits_with`]와 같되 오버커밋 한도를 `admission`의 천장으로 본다(HA 복구는 [`Admission::Failover`]).
+pub fn replica_fits_admit(
+    vm: &Vm,
+    inv: &Inventory,
+    node: &Node,
+    assign: &Assign,
+    admission: Admission,
+) -> Result<(), String> {
+    replica_fits_as(vm, inv, node, VmCpu::Start, assign, admission)
 }
 
 /// [`replica_fits`]와 같되 CPU·NUMA는 도는 VM의 기록이다([`migration_fits`]).
@@ -922,7 +1038,7 @@ pub fn replica_migration_fits_with(
     node: &Node,
     assign: &Assign,
 ) -> Result<(), String> {
-    replica_fits_as(vm, inv, node, VmCpu::of(vm), assign)
+    replica_fits_as(vm, inv, node, VmCpu::of(vm), assign, Admission::Normal)
 }
 
 fn replica_fits_as(
@@ -931,13 +1047,16 @@ fn replica_fits_as(
     node: &Node,
     cpu: VmCpu<'_>,
     assign: &Assign,
+    admission: Admission,
 ) -> Result<(), String> {
-    let plain = fits(&vm.spec, inv, node, &[], cpu, vm.id, assign);
+    let plain = fits(&vm.spec, inv, node, &[], cpu, vm.id, assign, admission);
     if plain.is_ok() {
         return plain;
     }
     match replica_moves(vm, inv, node.id) {
-        Some(moves) if !moves.is_empty() => fits(&vm.spec, inv, node, &moves, cpu, vm.id, assign),
+        Some(moves) if !moves.is_empty() => {
+            fits(&vm.spec, inv, node, &moves, cpu, vm.id, assign, admission)
+        }
         _ => plain,
     }
 }
@@ -958,6 +1077,7 @@ pub fn node_fits_with(
         VmCpu::Start,
         Uuid::nil(),
         &Assign::default(),
+        Admission::Normal,
     )
 }
 
@@ -982,7 +1102,16 @@ pub fn migration_fits_with(
     moves: &[DiskMove],
     assign: &Assign,
 ) -> Result<(), String> {
-    fits(&vm.spec, inv, node, moves, VmCpu::of(vm), vm.id, assign)
+    fits(
+        &vm.spec,
+        inv,
+        node,
+        moves,
+        VmCpu::of(vm),
+        vm.id,
+        assign,
+        Admission::Normal,
+    )
 }
 
 /// `host`·`max` VM을 `from`에서 `to`로 옮길 때의 경고(계획 63 §10, 막지 않는다): 두 노드의 카탈로그가 다르고 대상
@@ -1081,7 +1210,9 @@ pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<String>
     first
 }
 
-/// 노드 조건. `skip`은 자리로 세지 않을 VM(이 VM), `assign`은 전용 CPU·hugepages·NUMA를 셀 때 따를 자리다.
+/// 노드 조건. `skip`은 자리로 세지 않을 VM(이 VM), `assign`은 전용 CPU·hugepages·NUMA를 셀 때 따를 자리, `admission`은
+/// 오버커밋 한도의 천장이다.
+#[allow(clippy::too_many_arguments)]
 fn fits(
     spec: &VmSpec,
     inv: &Inventory,
@@ -1090,6 +1221,7 @@ fn fits(
     cpu: VmCpu<'_>,
     skip: Uuid,
     assign: &Assign,
+    admission: Admission,
 ) -> Result<(), String> {
     // 템플릿(계획 58)은 켜지 않는다: 어느 노드에도 놓지 않는다(스케줄러·HA·균형 조정기·마이그레이션 대상 모두).
     // API가 켜기를 막지만 방어로.
@@ -1187,9 +1319,9 @@ fn fits(
     inv.cpu_fits(spec, node, cpu)?;
     // 계획 64: 전용 CPU·hugepages·NUMA 모양(노드 할당기와 같은 맞춤)
     inv.numa_fits(skip, spec, node, cpu, assign)?;
-    // 계획 86: 오버커밋 한도(설정이 있을 때만 — 없으면 옛 동작). 이 단계는 보통 켜기·옮기기의 한도다.
+    // 계획 86: 오버커밋 한도(설정이 있을 때만 — 없으면 옛 동작). HA 복구는 비상 천장(`Admission::Failover`)이다.
     if inv.limits.is_some() {
-        inv.room_check(node, RoomNeed::fits(spec, cpu), &[skip], assign)
+        inv.room_check_as(node, RoomNeed::fits(spec, cpu), &[skip], assign, admission)
             .map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -3080,6 +3212,7 @@ mod tests {
             |_| true,
             &Scorer::default(),
             true,
+            Admission::Normal,
         );
         assert_eq!(pick, crate::ha::Pick::Node(nodes[0].id));
         // 메모리가 넉넉한 약한 노드라도 host VM이면 고른다(CPU 확인이 막는 것은 명명 모델뿐).
@@ -3091,6 +3224,7 @@ mod tests {
             |_| true,
             &Scorer::default(),
             true,
+            Admission::Normal,
         );
         assert_eq!(pick, crate::ha::Pick::Node(nodes[1].id));
         // 리뷰 1 I3: HA 검사의 라이브 옮기기는 켤 때 기록한 CPU로 본다. Skylake로 도는 VM의 스펙이 Icelake로 바뀌었어도
@@ -3109,7 +3243,15 @@ mod tests {
         let away = |n: &Node| n.id != nodes[0].id;
         let scorer = Scorer::default();
         assert!(matches!(
-            crate::ha::pick(&vm, &inv, &Assign::default(), away, &scorer, true),
+            crate::ha::pick(
+                &vm,
+                &inv,
+                &Assign::default(),
+                away,
+                &scorer,
+                true,
+                Admission::Normal
+            ),
             crate::ha::Pick::NoNode(_)
         ));
         assert_eq!(

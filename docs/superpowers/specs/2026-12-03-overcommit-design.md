@@ -399,3 +399,19 @@ fn room_fits(inv, spec_or_vm, node, skip, assign, admission) -> Result<(), RoomR
 - 거절 글(영문 API 문구, 웹은 코드로 번역 — 86-5): `node "svc01" has 2 of 32 allocatable vCPUs left (30 used; 8 shared threads × 4.0);
   the VM needs 4 vCPUs`, 메모리는 `… MiB allocatable memory left (… MiB used; … MiB normal memory × 1.0); the VM needs … MiB`.
 
+### 11.3 구현에서 정한 것 (86-3)
+
+- 메모리 비상 천장 = 보통 메모리 × max(설정 %, 100 %): 비상이 스스로 물리(보통 메모리)를 넘기지는 않는다. 위험을 확인해 ×1.3을
+  쓰는 클러스터는 평소에도 ×1.3이므로 비상도 ×1.3까지(§5.3 그대로). CPU 천장은 ×16.0(설정 최대라 설정이 그보다 클 수 없다).
+- `Failover`는 **죽은 노드의 복구**에만 쓴다(`recovery_pick` — 미리 고르기·N+1·시뮬레이션 포함, 꺼진 채 두는 HA VM도 같은 천장).
+  살아 있는 노드에서 옮기는 다시 켜기(너무 자주 실패, HA 검사)는 장애가 아니므로 보통 한도다.
+- `Admission::Unlimited`는 "한도가 아니었으면 들었나"를 가리는 데만 쓴다(비상 천장에도 들지 않은 VM의 까닭).
+- 용량 보기의 "만든 모든 VM"(`limits.vcpus_defined`)은 스케줄러처럼 `spec.node`로 센다(옛 칸 `cpu.vcpus_defined`는 `status.node`) —
+  한도 줄과 같은 노드 기준. 공유 vCPU·보통 메모리 몫(전용·hugepages 빼고)이라 옛 칸과 수가 다를 수 있다.
+- 권유 표지 `overcommit_suggested`는 `GET /capacity`에 둔다(대시보드·설정 화면이 함께 읽음). 사람이 `overcommit: null`로 끈
+  클러스터에도 서므로 웹이 닫기를 둔다(86-4·86-5).
+- 기본 경보 규칙은 따로 표지(`overcommit_defaults_installed`)를 두지 않고 계획 82의 깐 이름 목록(`status.alerts.defaults`)을 쓴다 —
+  기능 `overcommit`은 `rule-builder` 뒤라 그 목록을 늘 쓸 수 있다.
+- `overcommit_exceeded`는 오프라인 노드도 본다(한도는 `spec` 기준이라 꺼진 노드의 켜기로 된 VM도 자리를 잡는다).
+- 미리 보기의 "더는 켜지 못하는 꺼진 VM"은 지금 한도로는 어느 노드에서 켤 수 있고(`schedule`) 제안으로는 아닌 VM이다. 까닭은
+  `/vm-checks`·비우기와 같은 `overcommit_hint`(가장 여유 있는 노드).

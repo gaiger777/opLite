@@ -105,7 +105,9 @@ pub async fn physical_topology(
 }
 
 /// 노드별 용량: CPU(스레드·예약·전용·vCPU 할당·실행·오버커밋·사용률), 메모리(총·예약·할당·사용·hugepages·오버커밋),
-/// NUMA 노드별, 로컬 풀(총·사용·프로비전 = 볼륨 크기 합·볼륨 수), 공유 풀, 온라인 노드의 합. 사용률·사용 메모리는
+/// NUMA 노드별, 로컬 풀(총·사용·프로비전 = 볼륨 크기 합·볼륨 수), 공유 풀, 온라인 노드의 합. 오버커밋 한도가 있으면(계획
+/// 86) 노드마다 `limits`(할당 가능 = 물리 × 비율·출처·켜기로 된 VM의 몫·만든 모든 VM의 몫·넘침 — 스케줄러와 같은 셈)와
+/// 합, 한도가 없는데 모든 노드가 기능을 알면 `overcommit_suggested`. 사용률·사용 메모리는
 /// `GET /placement`의 노드 부하이고, 리더에 묻지 못하면 빈다(나머지는 그대로). 루트 `cluster.read`, 온라인 노드가 모두
 /// `operator-dashboard`를 알아야 한다.
 #[utoipa::path(get, path = "/capacity", tag = "nodes",
@@ -128,11 +130,13 @@ pub async fn get_capacity(State(state): State<Arc<AppState>>) -> Result<Json<Cap
             .collect(),
     );
     let out = state.dashboard.capacity.get_or(key, || {
-        let nodes = cluster.list::<NodeSpec>()?.1;
-        let vms = cluster.list::<VmSpec>()?.1;
+        let inv = crate::overcommit_api::limits_inventory(cluster)?;
         let volumes = cluster.list::<VolumeSpec>()?.1;
         let pools = cluster.list::<StoragePoolSpec>()?.1;
-        Ok::<_, ApiError>(capacity::build(&nodes, &vms, &volumes, &pools, &loads))
+        let mut cap = capacity::build(&inv.nodes, &inv.vms, &volumes, &pools, &loads);
+        // 계획 86: 오버커밋 한도(스케줄러와 같은 셈)와 권유 표지
+        crate::overcommit_api::attach(&mut cap, &inv);
+        Ok::<_, ApiError>(cap)
     })?;
     Ok(Json(out))
 }

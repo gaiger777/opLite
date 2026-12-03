@@ -632,3 +632,226 @@ async fn drains_leave_vms_that_no_node_has_room_for() {
     );
     assert_eq!(node_of(&env, "web"), Some(env.node));
 }
+
+// -------------------------------------------------------------------------------------------------------------
+// 86-3: 용량 보기·미리 보기·새 클러스터 기본값
+// -------------------------------------------------------------------------------------------------------------
+
+/// `GET /capacity`의 `limits`: 노드마다 할당 가능(물리 × 비율)·출처(클러스터·노드 덮어쓰기)·켜기로 된 VM의 몫·만든 모든 VM의
+/// 몫·넘침(비율을 낮춰도 도는 VM은 그대로), 온라인 노드의 합. 한도가 없으면 칸이 없고 권유 표지가 서며, 기능을 모르는
+/// 노드가 섞이면 권유도 없다.
+#[tokio::test]
+async fn capacity_shows_limits_overrides_and_overflow() {
+    let mut env = Env::start().await;
+    let (admin, node2) = two_nodes_at_one(&mut env).await;
+    let viewer = env.user("vera", "viewer").await;
+    let (status, body) = admin
+        .post("/vms", vm("a", 4, 6000, true, Some(env.node)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin
+        .post("/vms", vm("d", 2, 512, false, Some(node2)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let (status, cap) = viewer.get("/capacity").await;
+    assert_eq!(status, StatusCode::OK, "{cap}");
+    assert!(cap.get("overcommit_suggested").is_none(), "{cap}");
+    let row = |cap: &Value, name: &str| {
+        cap["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["node"] == name)
+            .unwrap()["limits"]
+            .clone()
+    };
+    let one = row(&cap, "node1");
+    assert_eq!(
+        one,
+        json!({
+            "cpu_pct": 100, "memory_pct": 100, "source": "cluster", "shared_threads": 4,
+            "normal_memory_mib": 8192, "vcpus_allocatable": 4, "memory_allocatable_mib": 8192,
+            "vcpus_committed": 4, "memory_committed_mib": 6000, "vcpus_defined": 4,
+            "memory_defined_mib": 6000, "over_cpu": false, "over_memory": false
+        })
+    );
+    let two = row(&cap, "node2");
+    assert_eq!(
+        (two["vcpus_committed"].clone(), two["vcpus_defined"].clone()),
+        (json!(0), json!(2))
+    );
+    assert_eq!(cap["totals"]["limits"]["vcpus_allocatable"], 8, "{cap}");
+    assert_eq!(cap["totals"]["limits"]["over_nodes"], 0, "{cap}");
+
+    // 메모리를 ×0.5로 낮추고 node2만 CPU ×2.0: 도는 VM은 그대로, node1은 넘침
+    let (status, got) = set(
+        &admin,
+        json!({ "overcommit": { "memory_pct": 50, "nodes": { node2.to_string(): { "cpu_pct": 200 } } } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let (_, cap) = viewer.get("/capacity").await;
+    let one = row(&cap, "node1");
+    assert_eq!(one["memory_allocatable_mib"], 4096);
+    assert_eq!(
+        (one["over_memory"].clone(), one["over_cpu"].clone()),
+        (json!(true), json!(false))
+    );
+    let two = row(&cap, "node2");
+    assert_eq!(
+        (two["source"].clone(), two["vcpus_allocatable"].clone()),
+        (json!("node"), json!(8))
+    );
+    assert_eq!(cap["totals"]["limits"]["over_nodes"], 1, "{cap}");
+    assert_eq!(cap["totals"]["limits"]["vcpus_allocatable"], 12, "{cap}");
+    assert_eq!(node_of(&env, "a"), Some(env.node));
+
+    // 옛 동작: 칸이 없고 권유가 선다.
+    let (status, got) = set(&admin, json!({ "overcommit": null })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let (_, cap) = viewer.get("/capacity").await;
+    assert!(cap["nodes"][0].get("limits").is_none(), "{cap}");
+    assert!(cap["totals"].get("limits").is_none(), "{cap}");
+    assert_eq!(cap["overcommit_suggested"], true, "{cap}");
+    // 기능을 모르는 노드(꺼진 것도)가 있으면 권유하지 않는다(설정을 쓸 수 없다).
+    add_node(&env, "old", |n| {
+        n.status.online = false;
+        n.status.features.retain(|f| f != OVERCOMMIT)
+    })
+    .await;
+    let (_, cap) = viewer.get("/capacity").await;
+    assert!(cap.get("overcommit_suggested").is_none(), "{cap}");
+}
+
+/// `POST /overcommit/preview`: 읽기 전용(리비전 그대로, viewer도 됨), 노드마다 지금 → 제안, 바로 넘치는 노드, 더는 켜지
+/// 못하는 꺼진 VM. 범위는 400 `invalid_overcommit`, 기능을 모르는 노드가 있으면 409 `cluster_upgrading`.
+#[tokio::test]
+async fn preview_changes_nothing_and_names_what_would_change() {
+    let mut env = Env::start().await;
+    let (admin, node2) = two_nodes_at_one(&mut env).await;
+    let viewer = env.user("vera", "viewer").await;
+    let (status, body) = admin
+        .post("/vms", vm("a", 2, 6000, true, Some(env.node)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin
+        .post("/vms", vm("db", 1, 5000, false, Some(node2)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let before = env.cluster.revision();
+    let settings_before = stored(&env);
+
+    let (status, p) = viewer
+        .post("/overcommit/preview", json!({ "memory_pct": 50 }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(env.cluster.revision(), before);
+    assert_eq!(stored(&env), settings_before);
+    assert_eq!(p["settings"], json!({ "cpu_pct": 100, "memory_pct": 50 }));
+    let one = &p["nodes"][0];
+    assert_eq!(one["node"], "node1");
+    assert_eq!(one["before"]["memory_allocatable_mib"], 8192);
+    assert_eq!(one["after"]["memory_allocatable_mib"], 4096);
+    assert_eq!(p["over"], json!(["node1"]));
+    assert_eq!(p["totals_before"]["memory_allocatable_mib"], 16384);
+    assert_eq!(p["totals_after"]["memory_allocatable_mib"], 8192);
+    let blocked = p["blocked_vms"].as_array().unwrap();
+    assert_eq!(blocked.len(), 1, "{p}");
+    assert_eq!(blocked[0]["name"], "db");
+    assert!(
+        blocked[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("within the overcommit limits"),
+        "{p}"
+    );
+    // 노드 하나의 덮어쓰기만 미리 본다(웹 노드 대화상자).
+    let (status, p) = viewer
+        .post(
+            "/overcommit/preview",
+            json!({ "nodes": { node2.to_string(): { "cpu_pct": 800 } } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(p["nodes"][1]["after"]["vcpus_allocatable"], 32);
+    assert_eq!(p["nodes"][1]["after"]["source"], "node");
+    assert_eq!(p["over"], json!([]));
+
+    let got = viewer
+        .post("/overcommit/preview", json!({ "cpu_pct": 50 }))
+        .await;
+    assert_error(&got, StatusCode::BAD_REQUEST, "invalid_overcommit");
+    let got = viewer
+        .post("/overcommit/preview", json!({ "cpu": 4 }))
+        .await;
+    assert_eq!(got.0, StatusCode::BAD_REQUEST, "{}", got.1);
+    add_node(&env, "old", |n| {
+        n.status.features.retain(|f| f != OVERCOMMIT)
+    })
+    .await;
+    let got = viewer.post("/overcommit/preview", json!({})).await;
+    assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+    assert_eq!(env.cluster.revision(), before + 1);
+}
+
+/// 새 클러스터 기본값(설계 §4.4): 템플릿 아닌 VM이 없으면 리더가 ×4.0·×1.0을 한 번 쓰고 표지를 적는다 — 그 뒤 사람이
+/// 끄면(`null`) 다시 쓰지 않는다. VM이 있는(업그레이드한) 클러스터는 표지만 적고 한도 없는 옛 동작 그대로다. 기능을 모르는
+/// 노드가 있으면 아무것도 하지 않는다.
+#[tokio::test]
+async fn new_clusters_get_the_recommended_limits_once() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let nodes = || env.cluster.list::<NodeSpec>().unwrap().1;
+    let mut old = nodes();
+    old[0].status.features.retain(|f| f != OVERCOMMIT);
+    assert!(!orbivisor_api::ensure_overcommit_defaults(&env.state, &old).await);
+    assert!(stored(&env).overcommit.is_none());
+
+    // 템플릿만 있으면 빈 클러스터다.
+    let mut tpl = vm_request("golden");
+    tpl["spec"]["template"] = json!(true);
+    let (status, body) = admin.post("/vms", tpl).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(orbivisor_api::ensure_overcommit_defaults(&env.state, &nodes()).await);
+    let settings = env
+        .cluster
+        .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&settings.spec.overcommit).unwrap(),
+        json!({ "cpu_pct": 400, "memory_pct": 100 })
+    );
+    assert!(settings.status.overcommit_defaults_checked);
+    // 다시 돌지 않는다: 사람이 끈 것을 되살리지 않는다.
+    let (status, got) = set(&admin, json!({ "overcommit": null })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert!(!orbivisor_api::ensure_overcommit_defaults(&env.state, &nodes()).await);
+    assert!(stored(&env).overcommit.is_none());
+}
+
+#[tokio::test]
+async fn upgraded_clusters_keep_no_limits_and_only_get_the_mark() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, body) = admin.post("/vms", vm_request("web")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let nodes = env.cluster.list::<NodeSpec>().unwrap().1;
+    assert!(!orbivisor_api::ensure_overcommit_defaults(&env.state, &nodes).await);
+    let settings = env
+        .cluster
+        .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+        .unwrap()
+        .unwrap();
+    assert!(settings.spec.overcommit.is_none());
+    assert!(settings.status.overcommit_defaults_checked);
+    // VM을 지워도 다시 보지 않는다(표지).
+    let (status, body) = admin.delete("/vms/web").await;
+    assert!(status.is_success(), "{body}");
+    assert!(!orbivisor_api::ensure_overcommit_defaults(&env.state, &nodes).await);
+    assert!(stored(&env).overcommit.is_none());
+    // 권유는 화면에 남는다.
+    let (_, cap) = admin.get("/capacity").await;
+    assert_eq!(cap["overcommit_suggested"], true, "{cap}");
+}

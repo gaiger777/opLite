@@ -136,6 +136,11 @@ pub(crate) fn hidden_vms(state: &AppState, principal: &Principal) -> Result<Hidd
 }
 
 impl Hidden {
+    /// 볼 수 없는 VM인지
+    pub(crate) fn contains(&self, id: Uuid) -> bool {
+        self.ids.contains(&id)
+    }
+
     /// 목록에서 볼 수 없는 것을 빼고 뺀 수를 돌려준다.
     fn drop<T>(&self, items: &mut Vec<T>, id: impl Fn(&T) -> Uuid) -> u32 {
         let before = items.len();
@@ -486,7 +491,7 @@ fn run(
 
 /// 시뮬레이션의 HA 대상 조건: 리스 대신 Raft 상태(온라인·HA 가능·유지보수 아님·종료 표시 없음). 나머지 노드 조건은
 /// 복구가 보는 그대로다.
-fn eligible(n: &Node) -> bool {
+pub(crate) fn eligible(n: &Node) -> bool {
     n.status.online && ha_capable(n) && !n.spec.maintenance && n.status.shutdown.is_none()
 }
 

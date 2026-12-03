@@ -1603,7 +1603,9 @@ export interface paths {
         };
         /**
          * 노드별 용량: CPU(스레드·예약·전용·vCPU 할당·실행·오버커밋·사용률), 메모리(총·예약·할당·사용·hugepages·오버커밋),
-         *     NUMA 노드별, 로컬 풀(총·사용·프로비전 = 볼륨 크기 합·볼륨 수), 공유 풀, 온라인 노드의 합. 사용률·사용 메모리는
+         *     NUMA 노드별, 로컬 풀(총·사용·프로비전 = 볼륨 크기 합·볼륨 수), 공유 풀, 온라인 노드의 합. 오버커밋 한도가 있으면(계획
+         *     86) 노드마다 `limits`(할당 가능 = 물리 × 비율·출처·켜기로 된 VM의 몫·만든 모든 VM의 몫·넘침 — 스케줄러와 같은 셈)와
+         *     합, 한도가 없는데 모든 노드가 기능을 알면 `overcommit_suggested`. 사용률·사용 메모리는
          *     `GET /placement`의 노드 부하이고, 리더에 묻지 못하면 빈다(나머지는 그대로). 루트 `cluster.read`, 온라인 노드가 모두
          *     `operator-dashboard`를 알아야 한다.
          */
@@ -3899,6 +3901,29 @@ export interface paths {
          *     보낸 기록에 `test`로 남는다.
          */
         post: operations["test_notification_target"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/overcommit/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 오버커밋 한도를 바꾸면 무엇이 바뀌나(읽기 전용 — 쓰지도 감사에 바꿈으로 적지도 않는다): 제안(없는 칸은 지금 값, 지금
+         *     값도 없으면 추천값 ×4.0·×1.0)으로 노드마다 할당 가능 지금 → 제안, 합, 바로 넘치는 노드(도는 VM은 그대로, 새 켜기만
+         *     막힘), 지금은 켤 수 있으나 제안으로는 어느 노드에도 들지 않는 꺼진 VM(볼 수 있는 것만 — 나머지는 수), HA N+1 판정
+         *     지금 → 제안. 400 `invalid_overcommit`(범위)·덮어쓴 노드가 없거나 위트니스, 409 `cluster_upgrading`(기능 `overcommit`).
+         *     루트 `cluster.read`.
+         */
+        post: operations["preview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7224,6 +7249,10 @@ export interface components {
             /** @enum {string} */
             kind: "capacity_runway";
             resources?: components["schemas"]["RunwayResource"][];
+        } | {
+            /** @enum {string} */
+            kind: "overcommit_exceeded";
+            resource?: components["schemas"]["OvercommitResource"];
         };
         /**
          * @description 비교
@@ -8120,6 +8149,11 @@ export interface components {
         Capacity: {
             /** @description 위트니스가 아닌 노드(이름 순, 오프라인 포함) */
             nodes: components["schemas"]["NodeCapacity"][];
+            /**
+             * @description 오버커밋 한도를 권한다(계획 86 §4.4): 모든 노드가 기능 `overcommit`을 아는데 설정 `overcommit`이 없다(업그레이드한
+             *     클러스터 — 한도 없는 옛 동작). 옛 노드의 답에는 없다.
+             */
+            overcommit_suggested?: boolean;
             /** @description 공유 풀(이름 순) */
             shared_pools: components["schemas"]["SharedPoolCapacity"][];
             /** @description 온라인 노드의 합과 공유 풀 */
@@ -8129,6 +8163,8 @@ export interface components {
         CapacityTotals: {
             /** @description 노드 값의 합(오버커밋은 합으로 다시 나눔, 사용률은 스레드 수로 가중 평균) */
             cpu: components["schemas"]["CpuCapacity"];
+            /** @description 온라인 노드 한도의 합(계획 86 — 한도가 없으면 없음) */
+            limits?: components["schemas"]["LimitTotals"];
             memory: components["schemas"]["MemoryCapacity"];
             /**
              * Format: int32
@@ -10880,17 +10916,27 @@ export interface components {
              * @description 계산한 때(유닉스 ms). 같은 조건은 15분 동안 이 답을 다시 준다.
              */
             generated_at: number;
+            /**
+             * Format: double
+             * @description 설정을 따르면 클러스터 메모리 비율(할당 메모리 기준 = 보통 메모리 × 이것, 덮어쓴 노드는 그 노드 값)
+             */
+            memory_ratio?: number;
             /** @description 위트니스가 아닌, 답한 노드(이름 순) */
             nodes: components["schemas"]["NodeForecast"][];
             partial: components["schemas"]["ForecastPartial"];
             /** @description 볼 수 있는 풀(이름 순) */
             pools: components["schemas"]["PoolForecast"][];
+            /** @description 비율이 어디서 왔나(계획 86). 옛 노드의 답에는 없다(늘 질의나 기본). */
+            ratio_source?: components["schemas"]["RatioSource"];
             /**
              * Format: int64
              * @description 기준을 읽은 Raft 리비전
              */
             revision: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description 할당 vCPU 기준의 비율. 설정을 따르면(`ratio_source: settings`) 클러스터 CPU 비율이다(덮어쓴 노드는 그 노드 값으로 셈).
+             */
             vcpu_ratio: number;
             /** Format: int32 */
             window_days: number;
@@ -12661,6 +12707,35 @@ export interface components {
          * @enum {string}
          */
         Level: "standard" | "premium";
+        /** @description 노드 한도의 합(온라인 노드) */
+        LimitTotals: {
+            /** Format: int64 */
+            memory_allocatable_mib: number;
+            /** Format: int64 */
+            memory_committed_mib: number;
+            /** Format: int64 */
+            memory_defined_mib?: number;
+            /**
+             * Format: int32
+             * @description 합에 든 노드 수
+             */
+            nodes: number;
+            /** Format: int64 */
+            normal_memory_mib: number;
+            /**
+             * Format: int32
+             * @description 넘친 노드 수(CPU나 메모리)
+             */
+            over_nodes: number;
+            /** Format: int64 */
+            shared_threads: number;
+            /** Format: int64 */
+            vcpus_allocatable: number;
+            /** Format: int64 */
+            vcpus_committed: number;
+            /** Format: int64 */
+            vcpus_defined?: number;
+        };
         /**
          * @description 링크 상태
          * @enum {string}
@@ -15701,6 +15776,11 @@ export interface components {
             cpu: components["schemas"]["CpuCapacity"];
             /** Format: uuid */
             id: string;
+            /**
+             * @description 오버커밋 한도(계획 86): 할당 가능(물리 × 비율)·켜기로 된 VM의 몫(스케줄러와 같은 셈)·만든 모든 VM의 몫·넘침. 설정
+             *     `overcommit`이 없으면(한도 없음) 없고, 옛 노드의 답에도 없다.
+             */
+            limits?: components["schemas"]["NodeLimits"];
             memory: components["schemas"]["MemoryCapacity"];
             /** @description 노드 이름 */
             node: string;
@@ -15971,6 +16051,68 @@ export interface components {
              * @description VLAN 인터페이스의 VLAN id(계획 75)
              */
             vlan_id?: number;
+        };
+        /**
+         * @description 노드 하나의 한도 보기(`GET /capacity`의 `limits`, 미리 보기·시뮬레이션의 노드): 할당 가능, 켜기로 된 VM이 쓴 몫(한도에
+         *     걸리는 수 — 스케줄러의 `Inventory::room`과 같은 셈), 만든 모든 VM의 몫(꺼진 것 포함, 템플릿 빼고), 넘침
+         */
+        NodeLimits: {
+            /**
+             * Format: int32
+             * @description 실효 CPU 비율(%)
+             */
+            cpu_pct: number;
+            /**
+             * Format: int64
+             * @description 할당 가능 메모리 = floor(보통 메모리 × 메모리 비율), MiB
+             */
+            memory_allocatable_mib: number;
+            /**
+             * Format: int64
+             * @description 켜기로 된 VM의 보통 메모리 합(MiB, hugepages VM은 0)
+             */
+            memory_committed_mib: number;
+            /**
+             * Format: int64
+             * @description 그 보통 메모리 합(MiB)
+             */
+            memory_defined_mib?: number;
+            /**
+             * Format: int32
+             * @description 실효 메모리 비율(%)
+             */
+            memory_pct: number;
+            /**
+             * Format: int64
+             * @description 보통 메모리(물리 — 노드 메모리 − hugepages 풀, MiB)
+             */
+            normal_memory_mib: number;
+            /** @description 켜기로 된 VM의 vCPU가 할당 가능을 넘는다(비율을 낮춘 뒤나 HA 비상 복구 뒤 — 도는 VM은 그대로, 새 켜기만 막힘) */
+            over_cpu: boolean;
+            /** @description 켜기로 된 VM의 메모리가 할당 가능을 넘는다 */
+            over_memory: boolean;
+            /**
+             * Format: int32
+             * @description 공유 스레드(물리 — 스레드 − 예약 − 전용)
+             */
+            shared_threads: number;
+            /** @description 비율이 클러스터 값인지 이 노드의 덮어쓰기인지 */
+            source: components["schemas"]["Source"];
+            /**
+             * Format: int32
+             * @description 할당 가능 vCPU = floor(공유 스레드 × CPU 비율)
+             */
+            vcpus_allocatable: number;
+            /**
+             * Format: int64
+             * @description 켜기로 된 VM(마이그레이션 중이면 원본·대상 둘 다)의 공유 vCPU 합 — 한도에 걸리는 수
+             */
+            vcpus_committed: number;
+            /**
+             * Format: int64
+             * @description 이 노드에 놓인 모든 VM(꺼진 것 포함, 템플릿 빼고)의 공유 vCPU 합 — "모두 켜면". 시뮬레이션의 노드에는 없다.
+             */
+            vcpus_defined?: number;
         };
         /** @description 노드 하나의 부하. 백분율은 0.1% 단위다. */
         NodeLoadView: {
@@ -16730,6 +16872,69 @@ export interface components {
                 [key: string]: components["schemas"]["NodeOvercommitPatch"];
             };
         };
+        /**
+         * @description `POST /overcommit/preview`의 답(쓰지 않음): 노드마다 지금 → 제안, 합, 바로 넘치는 노드, 더는 켜지 못하는 꺼진 VM,
+         *     HA N+1 판정 지금 → 제안
+         */
+        OvercommitPreview: {
+            /** @description 지금은 켤 수 있으나 제안한 설정으로는 어느 노드에도 들지 않는 꺼진 VM(이름 순, 볼 수 있는 것만) */
+            blocked_vms: components["schemas"]["OvercommitPreviewVm"][];
+            ha_after?: components["schemas"]["ReadinessLevel"];
+            /** @description HA N+1 판정(지금 → 제안). HA 노드가 없으면 없다. */
+            ha_before?: components["schemas"]["ReadinessLevel"];
+            /**
+             * Format: int32
+             * @description 볼 수 없어 `blocked_vms`에서 뺀 수
+             */
+            hidden_vms?: number;
+            /** @description 위트니스가 아닌 노드(이름 순, 오프라인 포함) */
+            nodes: components["schemas"]["OvercommitPreviewNode"][];
+            /** @description 제안한 설정으로 바로 넘치는 노드 이름(이름 순 — 도는 VM은 그대로, 새 켜기만 막힘) */
+            over: string[];
+            /** @description 평가한 설정(제안을 지금 값에 합친 것) */
+            settings: components["schemas"]["OvercommitSettings"];
+            totals_after: components["schemas"]["LimitTotals"];
+            /** @description 온라인 노드의 합(지금 — 한도가 없으면 없음) */
+            totals_before?: components["schemas"]["LimitTotals"];
+        };
+        /** @description `POST /overcommit/preview`의 노드 하나(이름 순) */
+        OvercommitPreviewNode: {
+            /** @description 제안한 설정으로 */
+            after: components["schemas"]["NodeLimits"];
+            /** @description 지금(한도가 없으면 없음) */
+            before?: components["schemas"]["NodeLimits"];
+            /** Format: uuid */
+            id: string;
+            node: string;
+            online: boolean;
+        };
+        /**
+         * @description `POST /overcommit/preview`의 몸: 제안하는 설정(없는 칸은 지금 값, 지금 값도 없으면 추천값). 메모리 위험 확인은 보지
+         *     않는다(쓰지 않으므로).
+         */
+        OvercommitPreviewRequest: {
+            /** Format: int32 */
+            cpu_pct?: number;
+            /** Format: int32 */
+            memory_pct?: number;
+            /** @description 노드 id → 덮어쓰기(준 노드는 이것으로 바꿈 — 두 칸이 모두 없으면 지움, 주지 않은 노드는 지금 덮어쓰기 그대로) */
+            nodes?: {
+                [key: string]: components["schemas"]["NodeOvercommit"];
+            };
+        };
+        /** @description 제안한 설정으로는 켜지 못하게 되는 꺼진 VM(지금은 켤 수 있음) */
+        OvercommitPreviewVm: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description 사람 말 까닭(가장 여유 있는 노드) */
+            reason: string;
+        };
+        /**
+         * @description `overcommit_exceeded`가 보는 자원
+         * @enum {string}
+         */
+        OvercommitResource: "cpu" | "memory" | "any";
         /** @description 클러스터 오버커밋 설정(설계 §4.1) */
         OvercommitSettings: {
             /**
@@ -17566,6 +17771,11 @@ export interface components {
          * @enum {string}
          */
         RailState: "up" | "degraded" | "down" | "absent" | "unknown";
+        /**
+         * @description 예측의 할당 기준 비율이 어디서 왔나(계획 86)
+         * @enum {string}
+         */
+        RatioSource: "settings" | "query" | "default";
         /** @description 장애 조치 준비 문제 하나: `kind`의 `name`이 이 클러스터에 없다(복구 지점은 `name` 없음). */
         ReadinessIssue: {
             kind: components["schemas"]["ReadinessKind"];
@@ -19703,6 +19913,12 @@ export interface components {
             status: {
                 /** @description 경보 상태(계획 79). 기본 안전 규칙을 깐 뒤에 생기고, 없으면 쓰지 않는다(옛 노드도 푼다). */
                 alerts?: components["schemas"]["AlertsStatus"];
+                /**
+                 * @description 리더가 새 클러스터의 오버커밋 기본값(계획 86 §4.4 — ×4.0·×1.0)을 한 번 봤다: 템플릿 아닌 VM이 없고 설정이 없었으면
+                 *     썼고, 아니면(업그레이드한 클러스터) 표지만 적었다. 다시 보지 않는다. 모든 노드가 `overcommit`을 알 때만 쓴다(옛
+                 *     노드는 이 칸을 풀지 못한다).
+                 */
+                overcommit_defaults_checked?: boolean;
                 /** @description 텔레메트리 상태. 처음 켤 때 생기고, 없으면 쓰지 않는다. */
                 telemetry?: components["schemas"]["TelemetryStatus"];
             };
@@ -21104,6 +21320,12 @@ export interface components {
         SettingsStatus: {
             /** @description 경보 상태(계획 79). 기본 안전 규칙을 깐 뒤에 생기고, 없으면 쓰지 않는다(옛 노드도 푼다). */
             alerts?: components["schemas"]["AlertsStatus"];
+            /**
+             * @description 리더가 새 클러스터의 오버커밋 기본값(계획 86 §4.4 — ×4.0·×1.0)을 한 번 봤다: 템플릿 아닌 VM이 없고 설정이 없었으면
+             *     썼고, 아니면(업그레이드한 클러스터) 표지만 적었다. 다시 보지 않는다. 모든 노드가 `overcommit`을 알 때만 쓴다(옛
+             *     노드는 이 칸을 풀지 못한다).
+             */
+            overcommit_defaults_checked?: boolean;
             /** @description 텔레메트리 상태. 처음 켤 때 생기고, 없으면 쓰지 않는다. */
             telemetry?: components["schemas"]["TelemetryStatus"];
         };
@@ -21305,6 +21527,8 @@ export interface components {
              * @description hugepages 메모리(MiB)
              */
             hugepages_used_mib: number;
+            /** @description 오버커밋 한도가 있으면 복구 뒤 이 노드의 한도(설정 비율 — 비상 천장이 아님). 만든 모든 VM의 칸은 없다. */
+            limits?: components["schemas"]["NodeLimits"];
             /**
              * Format: int64
              * @description 자리 잡은 VM에 할당한 보통 메모리 합(MiB)
@@ -21325,7 +21549,11 @@ export interface components {
             node: string;
             /** @description 추정 사용이 쓸 수 있는 메모리의 95 %를 넘는다. */
             oom_risk: boolean;
-            /** @description 할당이 쓸 수 있는 메모리를 넘는다(실제 HA는 그래도 켠다). */
+            /**
+             * @description 넘침: 오버커밋 한도가 없으면 할당이 쓸 수 있는 메모리를 넘는다(실제 HA는 그래도 켠다). 한도가 있으면(계획 86) 켜기로
+             *     된 VM의 몫이 이 노드의 설정 비율(할당 가능)을 넘는다 — HA 비상 복구가 CPU ×16·메모리 max(설정, ×1.0)까지 허용해 넘긴
+             *     것이다(`limits.over_cpu`·`over_memory`).
+             */
             overcommitted: boolean;
             /**
              * Format: int32
@@ -21588,6 +21816,11 @@ export interface components {
              */
             vmstate_bytes: number | null;
         };
+        /**
+         * @description 실효 비율이 어디서 왔나
+         * @enum {string}
+         */
+        Source: "cluster" | "node";
         SourceDisk: {
             /** Format: int64 */
             capacity_bytes: number;
@@ -29943,7 +30176,10 @@ export interface operations {
             query?: {
                 /** @description 직선을 맞추는 창(일): 14, 28, 56, 91. 기본 28. */
                 window?: number;
-                /** @description 할당 vCPU 기준 = 공유 스레드 × 이 비율(0보다 크고 64 이하, 기본 4) */
+                /**
+                 * @description "만약" 할당 vCPU 기준 = 공유 스레드 × 이 비율(0보다 크고 64 이하). 없으면 설정 `overcommit`의 비율(노드마다 실효
+                 *     CPU·메모리 비율, 계획 86), 설정이 없으면 4.
+                 */
                 vcpu_ratio?: number;
             };
             header?: never;
@@ -32978,6 +33214,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationTestResult"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OvercommitPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OvercommitPreview"];
                 };
             };
             "4XX": {

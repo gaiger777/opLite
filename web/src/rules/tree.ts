@@ -491,6 +491,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "node_power_off":
     case "ha_check_observed":
     case "ha_capacity_insufficient":
+    case "overcommit_exceeded":
       return "node";
     case "capacity_runway":
       return "cluster";

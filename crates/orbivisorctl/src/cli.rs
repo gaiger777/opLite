@@ -190,16 +190,23 @@ enum Cmd {
     },
     /// "이것을 하면?"(계획 81, 읽기 전용): 노드 장애·영역 장애·VM 더하기·노드 더하기·비우기, 겹친 질문은 `-f steps.yaml`
     Simulate(crate::simulate::SimulateArgs),
-    /// 노드마다 할당·사용(vCPU·오버커밋·CPU 사용률, 메모리, 로컬 풀 프로비전)과 공유 풀(계획 75 `GET /capacity`)
+    /// 노드마다 할당·사용(vCPU·오버커밋·CPU 사용률, 메모리, 로컬 풀 프로비전)과 공유 풀(계획 75 `GET /capacity`). 오버커밋
+    /// 한도가 있으면(계획 86) 노드마다 "vCPU allocated 3 / 32 (8 threads × 4.0, cluster)"와 넘침
     Capacity,
+    /// 오버커밋 한도(계획 86): 바꾸면 무엇이 바뀌나 미리 보기(읽기 전용). 값을 바꾸려면 `settings set overcommit.cpu=…`·
+    /// `node overcommit`
+    Overcommit {
+        #[command(subcommand)]
+        cmd: OvercommitCmd,
+    },
     /// 용량 예측(계획 81 `GET /forecast`): 클러스터·노드·풀의 하루 값 추세와 주의(80 %)·가득이 되는 날(80 % 구간)
     Forecast {
         /// 직선을 맞추는 창(일): 14, 28, 56, 91
         #[arg(long, default_value_t = 28)]
         window: u32,
-        /// 할당 vCPU 기준 = 공유 스레드 × 이 비율
-        #[arg(long, default_value_t = 4.0)]
-        vcpu_ratio: f64,
+        /// "만약" 할당 vCPU 기준 = 공유 스레드 × 이 비율. 주지 않으면 설정 `overcommit`의 비율(설정이 없으면 4)
+        #[arg(long)]
+        vcpu_ratio: Option<f64>,
     },
     /// VM 백업(백업 풀에 담은 디스크 복사본과 VM 설정)과 복원
     Backup {
@@ -1050,6 +1057,224 @@ async fn node_unfreeze(
         "node {node}: shutdown mark cleared; HA moves its VMs to other nodes"
     )?;
     Ok(())
+}
+
+/// `overcommit` 하위 명령
+#[derive(Subcommand)]
+enum OvercommitCmd {
+    /// 제안한 배수로 바꾸면 무엇이 바뀌나(`POST /overcommit/preview`, 쓰지 않음): 노드마다 할당 가능 지금 → 제안, 바로
+    /// 넘치는 노드(도는 VM은 그대로, 새 켜기만 막힘), 더는 켜지 못하는 꺼진 VM, HA N+1. 주지 않은 배수는 지금 값(한도가
+    /// 꺼져 있으면 추천값 ×4.0·×1.0). `--node`를 주면 `--cpu`·`--memory`는 그 노드의 덮어쓰기다.
+    Preview {
+        /// 공유 CPU 스레드 하나에 내줄 vCPU 배수(1.0~16.0)
+        #[arg(long)]
+        cpu: Option<String>,
+        /// 보통 메모리 대비 배수(0.5~1.5)
+        #[arg(long)]
+        memory: Option<String>,
+        /// 이 노드의 덮어쓰기로 미리 본다(이름이나 id).
+        #[arg(long)]
+        node: Option<String>,
+    },
+}
+
+/// `overcommit preview`의 노드 표 열
+const OVERCOMMIT_PREVIEW_HEADERS: &[&str] = &["NODE", "VCPU", "MEMORY", "RATIO", "OVER"];
+
+/// 한도 하나의 칸: `3/32`(켜기로 된 VM / 할당 가능), 메모리는 MiB 쌍
+fn limit_cells(l: &Value) -> (String, String) {
+    (
+        format!(
+            "{}/{}",
+            cell(&l["vcpus_committed"]),
+            cell(&l["vcpus_allocatable"])
+        ),
+        mib_pair_cell(&l["memory_committed_mib"], &l["memory_allocatable_mib"]),
+    )
+}
+
+/// 한도의 배수 칸: `×4.0/×1.0`, 노드 덮어쓰기면 끝에 `*`
+fn limit_ratio(l: &Value) -> String {
+    format!(
+        "{}/{}{}",
+        ratio_text(l["cpu_pct"].as_u64().unwrap_or(0)),
+        ratio_text(l["memory_pct"].as_u64().unwrap_or(0)),
+        if l["source"] == "node" { "*" } else { "" }
+    )
+}
+
+/// `overcommit preview`의 노드 행: 지금 → 제안(지금 한도가 없으면 `unlimited`)
+fn overcommit_preview_row(n: &Value) -> Vec<String> {
+    let (vcpu_after, mem_after) = limit_cells(&n["after"]);
+    let (vcpu_before, mem_before) = if n["before"].is_object() {
+        limit_cells(&n["before"])
+    } else {
+        ("unlimited".into(), "unlimited".into())
+    };
+    let over = |l: &Value| match (l["over_cpu"].as_bool(), l["over_memory"].as_bool()) {
+        (Some(true), Some(true)) => "cpu,memory",
+        (Some(true), _) => "cpu",
+        (_, Some(true)) => "memory",
+        _ => "-",
+    };
+    let ratio = if n["before"].is_object() {
+        format!(
+            "{} -> {}",
+            limit_ratio(&n["before"]),
+            limit_ratio(&n["after"])
+        )
+    } else {
+        limit_ratio(&n["after"])
+    };
+    vec![
+        cell(&n["node"]),
+        format!("{vcpu_before} -> {vcpu_after}"),
+        format!("{mem_before} -> {mem_after}"),
+        ratio,
+        over(&n["after"]).into(),
+    ]
+}
+
+/// `overcommit preview`의 끝 줄들: 합, 바로 넘치는 노드, 켜지 못하게 되는 꺼진 VM, HA N+1
+fn overcommit_preview_lines(p: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    let after = &p["totals_after"];
+    let before = &p["totals_before"];
+    let total = |t: &Value, key: &str| {
+        if t.is_object() {
+            cell(&t[key])
+        } else {
+            "unlimited".into()
+        }
+    };
+    let total_mib = |t: &Value| {
+        if t.is_object() {
+            mib_cell(&t["memory_allocatable_mib"])
+        } else {
+            "unlimited".into()
+        }
+    };
+    lines.push(format!(
+        "allocatable vCPU {} -> {}, memory {} -> {}",
+        total(before, "vcpus_allocatable"),
+        total(after, "vcpus_allocatable"),
+        total_mib(before),
+        total_mib(after)
+    ));
+    let over: Vec<String> = p["over"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(cell)
+        .collect();
+    if over.is_empty() {
+        lines.push("no node would be over its limit".into());
+    } else {
+        lines.push(format!(
+            "over the limit at once: {} (running VMs keep running; new starts are refused)",
+            over.join(", ")
+        ));
+    }
+    for v in p["blocked_vms"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "could no longer start: {} ({})",
+            cell(&v["name"]),
+            cell(&v["reason"])
+        ));
+    }
+    if let Some(n) = p["hidden_vms"].as_u64().filter(|n| *n > 0) {
+        lines.push(format!("could no longer start: {n} VM(s) you cannot see"));
+    }
+    if p["ha_after"].is_string() {
+        lines.push(format!(
+            "HA N+1: {} -> {}",
+            cell(&p["ha_before"]),
+            cell(&p["ha_after"])
+        ));
+    }
+    lines
+}
+
+/// `overcommit preview`
+async fn overcommit_preview(
+    client: &Client,
+    cpu: Option<&str>,
+    memory: Option<&str>,
+    node: Option<&str>,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let mut ratios = json!({});
+    if let Some(v) = cpu {
+        ratios["cpu_pct"] = json!(overcommit_pct("--cpu", v)?);
+    }
+    if let Some(v) = memory {
+        ratios["memory_pct"] = json!(overcommit_pct("--memory", v)?);
+    }
+    let body = match node {
+        Some(node) => {
+            let found = client.get(&format!("/nodes/{}", seg(node))).await?;
+            let id = found["id"].as_str().context("node without id")?.to_string();
+            json!({ "nodes": { id: ratios } })
+        }
+        None => ratios,
+    };
+    let p = client.post("/overcommit/preview", &body).await?;
+    if json_out {
+        print_json(out, &p)?;
+        return Ok(());
+    }
+    let rows: Vec<_> = p["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(overcommit_preview_row)
+        .collect();
+    table(out, OVERCOMMIT_PREVIEW_HEADERS, &rows)?;
+    for line in overcommit_preview_lines(&p) {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+/// `capacity`의 노드 한도 줄(계획 86): `svc01: vCPU allocated 3 / 32 (8 threads × 4.0, cluster); memory allocated
+/// 12.0GiB / 16.0GiB (16.0GiB × 1.0, cluster)`, 넘치면 끝에 `— over (cpu)`. 한도가 없으면 None
+fn capacity_limit_line(n: &Value) -> Option<String> {
+    let l = &n["limits"];
+    if !l.is_object() {
+        return None;
+    }
+    let source = if l["source"] == "node" {
+        "this node"
+    } else {
+        "cluster"
+    };
+    let ratio = |key: &str| {
+        ratio_text(l[key].as_u64().unwrap_or(0))
+            .trim_start_matches('×')
+            .to_string()
+    };
+    let mut line = format!(
+        "{}: vCPU allocated {} / {} ({} threads × {}, {source}); memory allocated {} / {} ({} × {}, {source})",
+        cell(&n["node"]),
+        cell(&l["vcpus_committed"]),
+        cell(&l["vcpus_allocatable"]),
+        cell(&l["shared_threads"]),
+        ratio("cpu_pct"),
+        mib_cell(&l["memory_committed_mib"]),
+        mib_cell(&l["memory_allocatable_mib"]),
+        mib_cell(&l["normal_memory_mib"]),
+        ratio("memory_pct"),
+    );
+    let over: Vec<&str> = [("cpu", "over_cpu"), ("memory", "over_memory")]
+        .into_iter()
+        .filter(|(_, k)| l[*k].as_bool() == Some(true))
+        .map(|(name, _)| name)
+        .collect();
+    if !over.is_empty() {
+        line.push_str(&format!(" — over ({})", over.join(", ")));
+    }
+    Some(line)
 }
 
 /// `node overcommit`의 바꿀 값
@@ -4834,6 +5059,21 @@ async fn capacity(
         let rows: Vec<_> = pools.iter().map(capacity_pool_row).collect();
         table(out, CAPACITY_POOL_HEADERS, &rows)?;
     }
+    // 계획 86: 오버커밋 한도(서버가 수를 보내고 여기서 글로 만든다)
+    let limits: Vec<String> = nodes.iter().filter_map(capacity_limit_line).collect();
+    if !limits.is_empty() {
+        writeln!(out)?;
+        for line in limits {
+            writeln!(out, "{line}")?;
+        }
+    }
+    if cap["overcommit_suggested"].as_bool() == Some(true) {
+        writeln!(out)?;
+        writeln!(
+            out,
+            "overcommit limits are off; see what the recommended ×4.0 / ×1.0 would change with `overcommit preview`"
+        )?;
+    }
     Ok(())
 }
 
@@ -4931,14 +5171,13 @@ fn forecast_rows(f: &Value) -> Vec<Vec<String>> {
 async fn forecast(
     client: &Client,
     window: u32,
-    vcpu_ratio: f64,
+    vcpu_ratio: Option<f64>,
     json_out: bool,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
+    let ratio = vcpu_ratio.map_or_else(String::new, |r| format!("&vcpu_ratio={r}"));
     let f = client
-        .get(&format!(
-            "/forecast?window={window}&vcpu_ratio={vcpu_ratio}"
-        ))
+        .get(&format!("/forecast?window={window}{ratio}"))
         .await?;
     if json_out {
         print_json(out, &f)?;
@@ -7685,6 +7924,19 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             Box::pin(crate::simulate::simulate(&client, args, json_out, out)).await?
         }
         Cmd::Capacity => capacity(&client, json_out, out).await?,
+        Cmd::Overcommit {
+            cmd: OvercommitCmd::Preview { cpu, memory, node },
+        } => {
+            overcommit_preview(
+                &client,
+                cpu.as_deref(),
+                memory.as_deref(),
+                node.as_deref(),
+                json_out,
+                out,
+            )
+            .await?
+        }
         Cmd::Forecast { window, vcpu_ratio } => {
             forecast(&client, window, vcpu_ratio, json_out, out).await?
         }
@@ -17216,6 +17468,125 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         assert_eq!(
             capacity_pool_row(&pool),
             ["ceph", "2.0KiB", "0B", "1.0KiB", "2", "1/2"]
+        );
+    }
+
+    /// 계획 86: `capacity`의 한도 줄은 서버가 보낸 수로 "allocated 3 / 32 (8 threads × 4.0, cluster)"를 만들고 넘침을
+    /// 붙인다. 한도가 없으면 줄이 없다.
+    #[test]
+    fn capacity_limit_lines_read_allocated_over_allocatable() {
+        let node = json!({
+            "node": "svc01",
+            "limits": { "cpu_pct": 400, "memory_pct": 100, "source": "cluster", "shared_threads": 8,
+                        "normal_memory_mib": 16384, "vcpus_allocatable": 32, "memory_allocatable_mib": 16384,
+                        "vcpus_committed": 3, "memory_committed_mib": 12288, "over_cpu": false,
+                        "over_memory": false }
+        });
+        assert_eq!(
+            capacity_limit_line(&node).unwrap(),
+            "svc01: vCPU allocated 3 / 32 (8 threads × 4.0, cluster); memory allocated 12.0GiB / 16.0GiB (16.0GiB × 1.0, cluster)"
+        );
+        let over = json!({
+            "node": "svc02",
+            "limits": { "cpu_pct": 125, "memory_pct": 90, "source": "node", "shared_threads": 8,
+                        "normal_memory_mib": 1024, "vcpus_allocatable": 10, "memory_allocatable_mib": 921,
+                        "vcpus_committed": 12, "memory_committed_mib": 1000, "over_cpu": true,
+                        "over_memory": true }
+        });
+        assert!(
+            capacity_limit_line(&over)
+                .unwrap()
+                .ends_with("(8 threads × 1.25, this node); memory allocated 1000.0MiB / 921.0MiB (1.0GiB × 0.9, this node) — over (cpu, memory)"),
+            "{:?}",
+            capacity_limit_line(&over)
+        );
+        assert_eq!(capacity_limit_line(&json!({ "node": "old" })), None);
+    }
+
+    /// 계획 86: `overcommit preview`의 인자(배수·노드)와 표·끝 줄(지금 한도가 없으면 unlimited)
+    #[test]
+    fn overcommit_preview_args_rows_and_lines() {
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "overcommit",
+            "preview",
+            "--cpu",
+            "4",
+            "--memory",
+            "1.2",
+            "--node",
+            "svc02",
+        ])
+        .unwrap();
+        match cli.cmd {
+            Cmd::Overcommit {
+                cmd: OvercommitCmd::Preview { cpu, memory, node },
+            } => {
+                assert_eq!(
+                    (cpu.as_deref(), memory.as_deref(), node.as_deref()),
+                    (Some("4"), Some("1.2"), Some("svc02"))
+                );
+            }
+            _ => panic!("not overcommit preview"),
+        }
+        assert!(Cli::try_parse_from(["oplctl", "overcommit", "preview"]).is_ok());
+        // forecast의 비율은 주지 않으면 설정을 따른다(서버).
+        let cli = Cli::try_parse_from(["oplctl", "forecast"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Forecast {
+                vcpu_ratio: None,
+                ..
+            }
+        ));
+
+        let limits = |committed: u64, allocatable: u64, pct: u64, over: bool| {
+            json!({ "cpu_pct": pct, "memory_pct": 100, "source": "cluster", "shared_threads": 8,
+                    "normal_memory_mib": 8192, "vcpus_allocatable": allocatable,
+                    "memory_allocatable_mib": 8192, "vcpus_committed": committed,
+                    "memory_committed_mib": 1024, "over_cpu": over, "over_memory": false })
+        };
+        let row = json!({ "node": "svc01", "after": limits(10, 8, 100, true) });
+        assert_eq!(
+            overcommit_preview_row(&row),
+            [
+                "svc01",
+                "unlimited -> 10/8",
+                "unlimited -> 1.0GiB/8.0GiB",
+                "×1.0/×1.0",
+                "cpu"
+            ]
+        );
+        let row = json!({ "node": "svc01", "before": limits(10, 32, 400, false),
+                          "after": limits(10, 8, 100, true) });
+        assert_eq!(overcommit_preview_row(&row)[1], "10/32 -> 10/8");
+        assert_eq!(overcommit_preview_row(&row)[3], "×4.0/×1.0 -> ×1.0/×1.0");
+        let p = json!({
+            "totals_before": { "vcpus_allocatable": 64, "memory_allocatable_mib": 16384 },
+            "totals_after": { "vcpus_allocatable": 16, "memory_allocatable_mib": 16384 },
+            "over": ["svc01"],
+            "blocked_vms": [{ "name": "db", "reason": "no node has room" }],
+            "hidden_vms": 2,
+            "ha_before": "ok", "ha_after": "degraded"
+        });
+        assert_eq!(
+            overcommit_preview_lines(&p),
+            [
+                "allocatable vCPU 64 -> 16, memory 16.0GiB -> 16.0GiB",
+                "over the limit at once: svc01 (running VMs keep running; new starts are refused)",
+                "could no longer start: db (no node has room)",
+                "could no longer start: 2 VM(s) you cannot see",
+                "HA N+1: ok -> degraded",
+            ]
+        );
+        let p = json!({ "totals_after": { "vcpus_allocatable": 16, "memory_allocatable_mib": 1024 },
+                        "over": [], "blocked_vms": [] });
+        assert_eq!(
+            overcommit_preview_lines(&p),
+            [
+                "allocatable vCPU unlimited -> 16, memory unlimited -> 1.0GiB",
+                "no node would be over its limit",
+            ]
         );
     }
 

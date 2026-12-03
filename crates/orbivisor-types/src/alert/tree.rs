@@ -405,7 +405,7 @@ fn shape(
             return Err(AlertRuleError::TreeEvent(c.kind()).at(path));
         }
         // 용량 조건(계획 81)은 리더가 미리 고를 때·1시간마다 한 번 보는 판정이라 다른 잎과 같은 때에 맞춰 보지 않는다.
-        if c.is_capacity() {
+        if c.is_capacity() || c.is_overcommit() {
             return Err(AlertRuleError::TreeCapacity(c.kind()).at(path));
         }
         if c.is_event() {

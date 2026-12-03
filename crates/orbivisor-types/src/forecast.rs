@@ -508,6 +508,20 @@ impl ForecastPartial {
     }
 }
 
+/// 예측의 할당 기준 비율이 어디서 왔나(계획 86)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RatioSource {
+    /// 설정 `overcommit`(노드마다 실효 CPU·메모리 비율 — 할당 vCPU 기준 = 공유 스레드 × CPU 비율, 할당 메모리 기준 = 보통
+    /// 메모리 × 메모리 비율)
+    Settings,
+    /// 질의 `vcpu_ratio`("만약 이 비율이면")
+    Query,
+    /// 한도가 없음(옛 기본 — vCPU × 4.0, 메모리 × 1.0)
+    Default,
+}
+
 /// `GET /forecast`의 응답
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -515,7 +529,16 @@ pub struct ForecastResponse {
     /// 계산한 때(유닉스 ms). 같은 조건은 15분 동안 이 답을 다시 준다.
     pub generated_at: i64,
     pub window_days: u32,
+    /// 할당 vCPU 기준의 비율. 설정을 따르면(`ratio_source: settings`) 클러스터 CPU 비율이다(덮어쓴 노드는 그 노드 값으로 셈).
     pub vcpu_ratio: f64,
+    /// 비율이 어디서 왔나(계획 86). 옛 노드의 답에는 없다(늘 질의나 기본).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ratio_source: Option<RatioSource>,
+    /// 설정을 따르면 클러스터 메모리 비율(할당 메모리 기준 = 보통 메모리 × 이것, 덮어쓴 노드는 그 노드 값)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub memory_ratio: Option<f64>,
     /// 기준을 읽은 Raft 리비전
     pub revision: u64,
     pub cluster: ClusterForecast,
@@ -915,6 +938,7 @@ mod tests {
             },
             numa: vec![],
             storage: vec![],
+            limits: None,
         }
     }
 

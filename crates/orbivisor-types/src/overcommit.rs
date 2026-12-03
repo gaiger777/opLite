@@ -207,6 +207,247 @@ pub fn ratio_text(pct: u16) -> String {
     }
 }
 
+/// HA 복구의 비상 CPU 천장(%, 설계 §5.3): 설정할 수 있는 최대(×16.0). 설정 값이 더 크면 그것(지금 범위에서는 늘 이 값).
+pub const FAILOVER_CPU_PCT: u16 = MAX_CPU_PCT;
+/// HA 복구의 비상 메모리 바닥(%, 설계 §5.3): 보통 메모리 그대로(×1.0). 설정 값이 더 크면(위험을 확인한 ×1.3 등) 그것 —
+/// 비상이 스스로 물리(보통 메모리)를 넘기지는 않는다.
+pub const FAILOVER_MEMORY_PCT: u16 = 100;
+
+impl Allocatable {
+    /// HA 복구(`Admission::Failover`)의 비상 천장: CPU = 공유 스레드 × max(설정, ×16.0), 메모리 = 보통 메모리 ×
+    /// max(설정, ×1.0). 비율 칸은 그 천장의 비율이고 출처는 그대로다.
+    pub fn failover(&self) -> Allocatable {
+        let cpu_pct = self.cpu_pct.max(FAILOVER_CPU_PCT);
+        let memory_pct = self.memory_pct.max(FAILOVER_MEMORY_PCT);
+        let vcpus = u64::from(self.shared_threads) * u64::from(cpu_pct) / 100;
+        Allocatable {
+            vcpus: u32::try_from(vcpus).unwrap_or(u32::MAX),
+            memory_mib: self.normal_memory_mib * u64::from(memory_pct) / 100,
+            cpu_pct,
+            memory_pct,
+            ..*self
+        }
+    }
+}
+
+/// 노드 하나의 한도 보기(`GET /capacity`의 `limits`, 미리 보기·시뮬레이션의 노드): 할당 가능, 켜기로 된 VM이 쓴 몫(한도에
+/// 걸리는 수 — 스케줄러의 `Inventory::room`과 같은 셈), 만든 모든 VM의 몫(꺼진 것 포함, 템플릿 빼고), 넘침
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NodeLimits {
+    /// 실효 CPU 비율(%)
+    pub cpu_pct: u16,
+    /// 실효 메모리 비율(%)
+    pub memory_pct: u16,
+    /// 비율이 클러스터 값인지 이 노드의 덮어쓰기인지
+    pub source: Source,
+    /// 공유 스레드(물리 — 스레드 − 예약 − 전용)
+    pub shared_threads: u32,
+    /// 보통 메모리(물리 — 노드 메모리 − hugepages 풀, MiB)
+    pub normal_memory_mib: u64,
+    /// 할당 가능 vCPU = floor(공유 스레드 × CPU 비율)
+    pub vcpus_allocatable: u32,
+    /// 할당 가능 메모리 = floor(보통 메모리 × 메모리 비율), MiB
+    pub memory_allocatable_mib: u64,
+    /// 켜기로 된 VM(마이그레이션 중이면 원본·대상 둘 다)의 공유 vCPU 합 — 한도에 걸리는 수
+    pub vcpus_committed: u64,
+    /// 켜기로 된 VM의 보통 메모리 합(MiB, hugepages VM은 0)
+    pub memory_committed_mib: u64,
+    /// 이 노드에 놓인 모든 VM(꺼진 것 포함, 템플릿 빼고)의 공유 vCPU 합 — "모두 켜면". 시뮬레이션의 노드에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub vcpus_defined: Option<u64>,
+    /// 그 보통 메모리 합(MiB)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub memory_defined_mib: Option<u64>,
+    /// 켜기로 된 VM의 vCPU가 할당 가능을 넘는다(비율을 낮춘 뒤나 HA 비상 복구 뒤 — 도는 VM은 그대로, 새 켜기만 막힘)
+    pub over_cpu: bool,
+    /// 켜기로 된 VM의 메모리가 할당 가능을 넘는다
+    pub over_memory: bool,
+}
+
+impl NodeLimits {
+    /// 할당 가능 `a`와 켜기로 된 VM의 몫 `(vCPU, MiB)`, 만든 모든 VM의 몫(있으면)으로
+    pub fn new(a: &Allocatable, committed: (u64, u64), defined: Option<(u64, u64)>) -> Self {
+        Self {
+            cpu_pct: a.cpu_pct,
+            memory_pct: a.memory_pct,
+            source: a.source,
+            shared_threads: a.shared_threads,
+            normal_memory_mib: a.normal_memory_mib,
+            vcpus_allocatable: a.vcpus,
+            memory_allocatable_mib: a.memory_mib,
+            vcpus_committed: committed.0,
+            memory_committed_mib: committed.1,
+            vcpus_defined: defined.map(|d| d.0),
+            memory_defined_mib: defined.map(|d| d.1),
+            over_cpu: committed.0 > u64::from(a.vcpus),
+            over_memory: committed.1 > a.memory_mib,
+        }
+    }
+
+    /// CPU나 메모리 가운데 하나라도 넘친다.
+    pub fn over(&self) -> bool {
+        self.over_cpu || self.over_memory
+    }
+}
+
+/// 노드 한도의 합(온라인 노드)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LimitTotals {
+    /// 합에 든 노드 수
+    pub nodes: u32,
+    pub shared_threads: u64,
+    pub normal_memory_mib: u64,
+    pub vcpus_allocatable: u64,
+    pub memory_allocatable_mib: u64,
+    pub vcpus_committed: u64,
+    pub memory_committed_mib: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub vcpus_defined: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub memory_defined_mib: Option<u64>,
+    /// 넘친 노드 수(CPU나 메모리)
+    pub over_nodes: u32,
+}
+
+impl LimitTotals {
+    /// 노드 한도들의 합
+    pub fn sum<'a>(limits: impl IntoIterator<Item = &'a NodeLimits>) -> Self {
+        let add = |a: Option<u64>, b: Option<u64>| match (a, b) {
+            (Some(a), Some(b)) => Some(a + b),
+            _ => None,
+        };
+        let mut t = Self {
+            vcpus_defined: Some(0),
+            memory_defined_mib: Some(0),
+            ..Self::default()
+        };
+        for l in limits {
+            t.nodes += 1;
+            t.shared_threads += u64::from(l.shared_threads);
+            t.normal_memory_mib += l.normal_memory_mib;
+            t.vcpus_allocatable += u64::from(l.vcpus_allocatable);
+            t.memory_allocatable_mib += l.memory_allocatable_mib;
+            t.vcpus_committed += l.vcpus_committed;
+            t.memory_committed_mib += l.memory_committed_mib;
+            t.vcpus_defined = add(t.vcpus_defined, l.vcpus_defined);
+            t.memory_defined_mib = add(t.memory_defined_mib, l.memory_defined_mib);
+            t.over_nodes += u32::from(l.over());
+        }
+        t
+    }
+}
+
+/// `POST /overcommit/preview`의 몸: 제안하는 설정(없는 칸은 지금 값, 지금 값도 없으면 추천값). 메모리 위험 확인은 보지
+/// 않는다(쓰지 않으므로).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct OvercommitPreviewRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, minimum = 100, maximum = 1600)
+    )]
+    pub cpu_pct: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, minimum = 50, maximum = 150)
+    )]
+    pub memory_pct: Option<u16>,
+    /// 노드 id → 덮어쓰기(준 노드는 이것으로 바꿈 — 두 칸이 모두 없으면 지움, 주지 않은 노드는 지금 덮어쓰기 그대로)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub nodes: BTreeMap<Uuid, NodeOvercommit>,
+}
+
+/// `POST /overcommit/preview`의 노드 하나(이름 순)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OvercommitPreviewNode {
+    pub id: Uuid,
+    pub node: String,
+    pub online: bool,
+    /// 지금(한도가 없으면 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub before: Option<NodeLimits>,
+    /// 제안한 설정으로
+    pub after: NodeLimits,
+}
+
+/// 제안한 설정으로는 켜지 못하게 되는 꺼진 VM(지금은 켤 수 있음)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OvercommitPreviewVm {
+    pub id: Uuid,
+    pub name: String,
+    /// 사람 말 까닭(가장 여유 있는 노드)
+    pub reason: String,
+}
+
+/// `POST /overcommit/preview`의 답(쓰지 않음): 노드마다 지금 → 제안, 합, 바로 넘치는 노드, 더는 켜지 못하는 꺼진 VM,
+/// HA N+1 판정 지금 → 제안
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OvercommitPreview {
+    /// 평가한 설정(제안을 지금 값에 합친 것)
+    pub settings: OvercommitSettings,
+    /// 위트니스가 아닌 노드(이름 순, 오프라인 포함)
+    pub nodes: Vec<OvercommitPreviewNode>,
+    /// 온라인 노드의 합(지금 — 한도가 없으면 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub totals_before: Option<LimitTotals>,
+    pub totals_after: LimitTotals,
+    /// 제안한 설정으로 바로 넘치는 노드 이름(이름 순 — 도는 VM은 그대로, 새 켜기만 막힘)
+    pub over: Vec<String>,
+    /// 지금은 켤 수 있으나 제안한 설정으로는 어느 노드에도 들지 않는 꺼진 VM(이름 순, 볼 수 있는 것만)
+    pub blocked_vms: Vec<OvercommitPreviewVm>,
+    /// 볼 수 없어 `blocked_vms`에서 뺀 수
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub hidden_vms: u32,
+    /// HA N+1 판정(지금 → 제안). HA 노드가 없으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ha_before: Option<crate::simulate::ReadinessLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ha_after: Option<crate::simulate::ReadinessLevel>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl OvercommitPreviewRequest {
+    /// 지금 설정 `current`(없으면 추천값)에 합친 제안. 메모리 위험 확인은 지금 것 그대로다.
+    pub fn apply(&self, current: Option<&OvercommitSettings>) -> OvercommitSettings {
+        let mut next = current.cloned().unwrap_or_default();
+        if let Some(p) = self.cpu_pct {
+            next.cpu_pct = p;
+        }
+        if let Some(p) = self.memory_pct {
+            next.memory_pct = p;
+        }
+        for (id, o) in &self.nodes {
+            if o.is_empty() {
+                next.nodes.remove(id);
+            } else {
+                next.nodes.insert(*id, *o);
+            }
+        }
+        next
+    }
+}
+
 /// 공유 스레드: 노드 스레드 − 예약 CPU − 전용 CPU(`GET /capacity`의 셈과 같다 — `capacity::node_capacity`)
 pub fn shared_threads(node: &Node) -> u32 {
     let resources = node.spec.host_resources.as_ref();
@@ -545,6 +786,95 @@ mod tests {
                 serde_json::json!({"cpu_pct": 400, "memory_pct": 100, "x": 1})
             )
             .is_err()
+        );
+    }
+
+    /// HA 비상 천장(설계 §5.3): CPU는 설정과 상관없이 ×16.0(설정할 수 있는 최대), 메모리는 max(설정, ×1.0) — ×0.5·×0.9는
+    /// 보통 메모리까지만(물리를 넘지 않음), 위험을 확인한 ×1.3은 ×1.3. 경계는 floor.
+    #[test]
+    fn failover_ceiling_is_cpu_x16_and_memory_never_beyond_normal_unless_acknowledged() {
+        // 공유 스레드 6(8 − 예약 1 − 전용 1), 보통 메모리 8192 − 2M × 512 = 7168
+        let n = topo_node(8, 8192, 512, "0", "1");
+        for (cpu, mem, want_vcpus, want_mib) in [
+            (100, 50, 96, 7168),
+            (400, 90, 96, 7168),
+            (400, 100, 96, 7168),
+            (1600, 125, 96, 8960),
+            (125, 150, 96, 10752),
+        ] {
+            let a = allocatable(&n, &settings(cpu, mem));
+            let f = a.failover();
+            assert_eq!(
+                (f.vcpus, f.memory_mib),
+                (want_vcpus, want_mib),
+                "{cpu} {mem}"
+            );
+            assert_eq!(f.cpu_pct, FAILOVER_CPU_PCT);
+            assert_eq!(f.memory_pct, mem.max(FAILOVER_MEMORY_PCT));
+            // 보통 메모리(물리)를 넘는 것은 설정이 이미 넘을 때뿐이다.
+            assert!(f.memory_mib <= a.normal_memory_mib.max(a.memory_mib));
+            assert!(f.vcpus >= a.vcpus && f.memory_mib >= a.memory_mib);
+            assert_eq!(
+                (f.shared_threads, f.normal_memory_mib, f.source),
+                (6, 7168, a.source)
+            );
+        }
+        // floor: 보통 메모리 1001 MiB × 1.25 = 1251.25 → 1251
+        let odd = node(3, 1001);
+        let f = allocatable(&odd, &settings(100, 125)).failover();
+        assert_eq!((f.vcpus, f.memory_mib), (48, 1251));
+    }
+
+    /// 한도 보기: 정확히 할당 가능 = 넘침 아님, 1 넘음 = 넘침. 합은 넘친 노드 수와 만든 VM 칸(모두 있을 때만)을 더한다.
+    #[test]
+    fn node_limits_flag_overflow_past_the_boundary_and_sum() {
+        let a = allocatable(&node(4, 8192), &settings(100, 100));
+        let at = NodeLimits::new(&a, (4, 8192), Some((8, 9000)));
+        assert!(!at.over_cpu && !at.over_memory && !at.over());
+        let past = NodeLimits::new(&a, (5, 8193), None);
+        assert!(past.over_cpu && past.over_memory);
+        let t = LimitTotals::sum([&at, &past]);
+        assert_eq!((t.nodes, t.vcpus_allocatable, t.vcpus_committed), (2, 8, 9));
+        assert_eq!((t.over_nodes, t.vcpus_defined), (1, None));
+        let t = LimitTotals::sum([&at]);
+        assert_eq!(
+            (t.vcpus_defined, t.memory_defined_mib),
+            (Some(8), Some(9000))
+        );
+        assert_eq!(serde_json::to_value(at).unwrap()["source"], "cluster");
+        assert!(
+            serde_json::to_value(past)
+                .unwrap()
+                .get("vcpus_defined")
+                .is_none()
+        );
+    }
+
+    /// 미리 보기 요청: 준 칸만 지금 값(없으면 추천값)에 얹고, 노드 덮어쓰기는 준 노드만 바꾸며 빈 덮어쓰기는 지운다.
+    #[test]
+    fn preview_requests_merge_onto_the_current_setting() {
+        let id = Uuid::from_u128(7);
+        let req: OvercommitPreviewRequest =
+            serde_json::from_value(serde_json::json!({ "memory_pct": 120 })).unwrap();
+        assert_eq!(req.apply(None), settings(400, 120));
+        let mut now = settings(800, 100);
+        now.nodes.insert(
+            id,
+            NodeOvercommit {
+                cpu_pct: Some(200),
+                memory_pct: None,
+            },
+        );
+        let req: OvercommitPreviewRequest = serde_json::from_value(serde_json::json!({
+            "cpu_pct": 300, "nodes": { id.to_string(): {} }
+        }))
+        .unwrap();
+        let next = req.apply(Some(&now));
+        assert_eq!((next.cpu_pct, next.memory_pct), (300, 100));
+        assert!(next.nodes.is_empty());
+        assert!(
+            serde_json::from_value::<OvercommitPreviewRequest>(serde_json::json!({ "x": 1 }))
+                .is_err()
         );
     }
 }

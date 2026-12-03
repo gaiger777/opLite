@@ -70,5 +70,25 @@
   복제·복원·템플릿 켜기·DR(`fits` 그대로), `/vm-checks` 경고 `overcommit`(VMware 이전은 경고로 남음). 동치 시험
   `overcommit_equivalence.rs`: 고정 씨앗 무작위 Inventory 200개 × 결정 22,595줄의 FNV 요약이 계획 86 전 코드의 값과 같음.
   HA 복구는 86-3까지 보통 한도(설계 §11.1-3).
-- 남은 것: 86-3(`Admission::Failover`·시뮬레이션·`/overcommit/preview`·`/capacity` `limits`·예측·경보·새 클러스터 기본값), 86-4·86-5 웹,
-  86-6 마무리.
+- **86-3**: `Admission{Normal, Failover, Unlimited}`·`room_check_as`·`vm_fits_admit`·`replica_fits_admit`, `Allocatable::failover`
+  (CPU = 공유 스레드 × max(설정, ×16.0), 메모리 = 보통 메모리 × max(설정, ×1.0) — 비상이 스스로 물리를 넘기지 않고, 위험을 확인한
+  ×1.3·×1.5만 그만큼). `ha::pick`에 `admission` — 죽은 노드 복구(`recovery_pick`·`recover_vm`의 미리 고른 대상 재검사)는
+  `Failover`, 살아 있는 노드의 다시 켜기(너무 자주 실패한 VM 옮기기·HA 검사 옮기기)는 `Normal`. 비상 천장에도 들지 않으면
+  `failover_shortfall` 까닭 `HA cannot find a node for this VM: no node has memory room even for a failover restart; most room: …`
+  (vCPU면 `vCPU room`). `failure_outcome`(미리 고르기·`POST /simulate`·`/ha/readiness`·`ha_capacity_insufficient`)이 같은 함수.
+  `SimNodeAfter.overcommitted` = 한도가 있으면 설정 비율(할당 가능)을 넘음(비상으로 허용됨), 없으면 지금 뜻 그대로 + 새
+  `limits?: NodeLimits`. 새 모듈 `overcommit_api.rs`: `GET /capacity` 노드 `limits`(`NodeLimits` — 비율·출처·공유 스레드·보통
+  메모리·할당 가능·켜기로 된 VM 몫(`placement::committed`)·만든 모든 VM 몫(`spec.node`, 템플릿 빼고)·`over_cpu`·`over_memory`)과
+  `totals.limits`(`LimitTotals`, 온라인 노드), `overcommit_suggested`(모든 노드가 기능을 아는데 설정 없음). `POST /overcommit/preview`
+  (루트 `cluster.read`, 기능 게이트, 쓰지 않음): 몸 `OvercommitPreviewRequest{cpu_pct?, memory_pct?, nodes?}`(지금 값에 합침 — 없으면
+  추천값), 답 `OvercommitPreview{settings, nodes[{before?, after}], totals_before?, totals_after, over[], blocked_vms[], hidden_vms,
+  ha_before?, ha_after?}`. 예측: `ratio_source: settings|query|default`·`memory_ratio`, 설정이 있으면 노드마다 실효 비율(할당
+  vCPU·할당 메모리 기준만 — 실제 사용은 물리), 질의가 이김, 경보 `capacity_runway`도 `forecast::effective`. 경보 조건
+  `overcommit_exceeded{resource: cpu|memory|any}`(리더, 노드, 트리 안 됨, 기능 `overcommit`)와 기본 규칙
+  `default-overcommit-exceeded`(warning, 5분) — 계획 82 이름 목록 표지로 한 번(따로 표지 칸 없음). 새 클러스터 기본값
+  `ensure_overcommit_defaults`(janitor 리더 tick): 표지 `status.overcommit_defaults_checked`, 템플릿 아닌 VM이 없고 설정이 없을
+  때만 ×4.0·×1.0(시스템 감사 `settings.update`), 아니면 표지만. CLI `overcommit preview [--cpu --memory --node]`, `capacity`의
+  `svc01: vCPU allocated 3 / 32 (8 threads × 4.0, cluster); memory allocated …`·권유 줄, `forecast --vcpu-ratio`는 선택(없으면
+  설정), `alert rule create --condition overcommit_exceeded`. OpenAPI·`schema.d.ts`·`web/src/rules/tree.ts`(새 잎 종류의 대상),
+  `data-format.txt` 같은 번호 1. 동치 요약 `0x3473c3469d4c2b0e` 그대로.
+- 남은 것: 86-4·86-5 웹, 86-6 마무리.
