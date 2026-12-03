@@ -18,7 +18,7 @@ use orbivisor_types::storage::{PoolBackend, StoragePoolSpec};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
 use orbivisor_types::vm::{ScheduleError, VmSpec};
 use reqwest::StatusCode;
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 const GRACE: Duration = Duration::from_millis(500);
@@ -464,5 +464,56 @@ async fn expired_sessions_are_deleted() {
     })
     .await;
     assert!(env.cluster.get::<SessionSpec>(live.id).unwrap().is_some());
+    janitor.shutdown().await;
+}
+
+/// 계획 87 §8.2: 모든 노드가 `metering`을 알면 리더가 한 번 켜고, 그 엔트리가 있는 VM의 `baseline`이 된다. 사람이 끈 것은
+/// 다시 켜지 않는다. 기능을 모르는 노드가 있으면 켜지 않는다.
+#[tokio::test]
+async fn the_leader_turns_metering_on_once_every_node_can_meter() {
+    use orbivisor_types::metering::{EventKind, SubjectKind};
+    use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, vm) = admin.post("/vms", vm_request("web")).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    let vm: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
+    let metering = || {
+        env.cluster
+            .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+            .unwrap()
+            .and_then(|s| s.spec.metering)
+    };
+    // 기능을 모르는 노드가 있다(옛 판): 켜지 않는다.
+    let old = other_node(&env, "old-node", true).await;
+    let janitor = fast_janitor(&env);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(metering().is_none());
+    // 그 노드가 올라왔다.
+    let mut node = env.cluster.get::<NodeSpec>(old).unwrap().unwrap();
+    node.status.features = orbivisor_types::node::FEATURES
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
+    env.cluster
+        .update_status::<NodeSpec>(old, &node.status)
+        .await
+        .unwrap();
+    until("metering on", || metering().is_some_and(|m| m.enabled)).await;
+    let events = env.cluster.metering_events(SubjectKind::Vm, vm).unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].kind, EventKind::Baseline);
+    // 사람이 끄면 그대로 둔다(시험 노드는 판 칸이 없어 API가 옛 노드로 본다 — 지운다).
+    env.cluster.delete::<NodeSpec>(old, None).await.unwrap();
+    let (status, got) = admin
+        .patch(
+            "/settings",
+            json!({ "metering": { "enabled": false } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(metering().is_some_and(|m| !m.enabled));
     janitor.shutdown().await;
 }

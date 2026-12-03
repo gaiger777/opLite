@@ -118,6 +118,8 @@ pub struct Store {
     db: Arc<Database>,
     watch: Arc<WatchHub>,
     writer: StoreWriter,
+    /// 계량 곁 장부(계획 87). 없으면 상태 머신이 사건을 내지 않는다(저장소만 여는 시험).
+    ledger: Option<Arc<crate::metering::Ledger>>,
 }
 
 impl Store {
@@ -179,7 +181,18 @@ impl Store {
             db,
             watch: Arc::new(WatchHub::new(applied)),
             writer,
+            ledger: None,
         })
+    }
+
+    /// 계량 곁 장부를 단다(클러스터가 `cluster.redb` 옆 `metering.redb`로 연다).
+    pub fn with_ledger(mut self, ledger: Arc<crate::metering::Ledger>) -> Self {
+        self.ledger = Some(ledger);
+        self
+    }
+
+    pub(crate) fn ledger(&self) -> Option<&Arc<crate::metering::Ledger>> {
+        self.ledger.as_ref()
     }
 
     pub fn log_store(&self) -> LogStore {
@@ -187,7 +200,12 @@ impl Store {
     }
 
     pub fn state_machine(&self) -> StateMachine {
-        StateMachine::new(self.db.clone(), self.watch.clone(), self.writer.clone())
+        StateMachine::new(
+            self.db.clone(),
+            self.watch.clone(),
+            self.writer.clone(),
+            self.ledger.clone(),
+        )
     }
 
     pub(crate) fn writer(&self) -> &StoreWriter {
@@ -390,6 +408,36 @@ pub(crate) fn all_nodes_have(db: &Database, feature: &str) -> Result<bool, Store
         any = true;
     }
     Ok(any)
+}
+
+/// 모든 노드가 기능을 알리는지를 잠깐([`FeatureGate::TTL`]) 기억한다. 쓰기마다 노드 목록 전체를 풀면 노드가 많을 때
+/// (규모 시험 300) 쓰기 하나에 수 ms가 든다. 기억하는 동안 옛 노드가 새로 합류하는 경합은 확인과 제안이 따로인 지금
+/// 규칙(`config-history`)과 같은 종류다.
+pub(crate) struct FeatureGate {
+    feature: &'static str,
+    cached: std::sync::Mutex<Option<(std::time::Instant, bool)>>,
+}
+
+impl FeatureGate {
+    pub(crate) const TTL: std::time::Duration = std::time::Duration::from_secs(1);
+
+    pub(crate) fn new(feature: &'static str) -> Self {
+        Self {
+            feature,
+            cached: Default::default(),
+        }
+    }
+
+    pub(crate) fn check(&self, db: &Database) -> Result<bool, StoreError> {
+        if let Some((at, v)) = *self.cached.lock().unwrap()
+            && at.elapsed() < Self::TTL
+        {
+            return Ok(v);
+        }
+        let v = all_nodes_have(db, self.feature)?;
+        *self.cached.lock().unwrap() = Some((std::time::Instant::now(), v));
+        Ok(v)
+    }
 }
 
 /// 리소스 하나의 이력(revision 차례). 지운 리소스도 id로 찾는다.

@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::exclusive::{SHARED_IP_KINDS, exclusive_values};
 use crate::history::{Prev, Recorder, SnapshotRow, Tables};
+use crate::metering::{self, Ledger};
 use crate::store::{
     HISTORY, HISTORY_SEQ, KEY_LAST_APPLIED, KEY_LAST_MEMBERSHIP, KEY_LEGACY_SNAPSHOT_DATA,
     KEY_LEGACY_SNAPSHOT_META, KEY_SNAPSHOT, META, NAMES, OBJECTS, SCHEMA_VERSION, SNAPSHOT,
@@ -57,15 +58,23 @@ pub struct StateMachine {
     /// 이 상태 머신을 쓰는 Raft가 계획된 전환으로 물러났다. openraft는 `shutdown` 뒤에도 상태 머신 작업이 남은
     /// 적용을 마저 할 수 있어, 전환이 저장소 스레드에서 이것을 세운 뒤의 적용·설치는 쓰지 않고 `Retired`다.
     retired: Arc<AtomicBool>,
+    /// 계량 곁 장부(계획 87-2). 적용 때 VM·볼륨의 청구 모양 바뀜을 사건으로 낸다.
+    ledger: Option<Arc<Ledger>>,
 }
 
 impl StateMachine {
-    pub(crate) fn new(db: Arc<Database>, watch: Arc<WatchHub>, writer: StoreWriter) -> Self {
+    pub(crate) fn new(
+        db: Arc<Database>,
+        watch: Arc<WatchHub>,
+        writer: StoreWriter,
+        ledger: Option<Arc<Ledger>>,
+    ) -> Self {
         Self {
             db,
             watch,
             writer,
             retired: Arc::default(),
+            ledger,
         }
     }
 
@@ -83,8 +92,9 @@ impl StateMachine {
         ))
     }
 
-    fn apply_entries(
+    pub(crate) fn apply_entries(
         db: &Database,
+        ledger: Option<&Ledger>,
         entries: Vec<Entry<TypeConfig>>,
     ) -> Result<(Vec<Response>, Option<FeedBatch>), StoreError> {
         let mut responses = Vec::with_capacity(entries.len());
@@ -99,8 +109,20 @@ impl StateMachine {
             let mut history = txn.open_table(HISTORY)?;
             let mut seq = txn.open_table(HISTORY_SEQ)?;
             let mut recorder = Recorder::new();
+            // 계량(계획 87-2): VM·볼륨의 앞/뒤 청구 모양을 견주어 사건을 낸다(곁 장부 — 사건이 있을 때만 연다).
+            let mut meter = match ledger {
+                Some(l) => Some(metering::Batch::begin(l, &meta)?),
+                None => None,
+            };
             for entry in entries {
                 let index = entry.log_id.index;
+                if let Some(m) = &mut meter {
+                    let change = match &entry.payload {
+                        EntryPayload::Normal(Command::Attributed { meta, .. }) => Some(meta),
+                        _ => None,
+                    };
+                    m.entry(index, change, &objects, &names)?;
+                }
                 let result = match entry.payload {
                     EntryPayload::Blank => Ok(index),
                     EntryPayload::Membership(m) => {
@@ -116,6 +138,10 @@ impl StateMachine {
                         let command = *command;
                         let kind = command.kind();
                         let tracked = command.changes_spec() && kind.history_tracked();
+                        let pre = match &mut meter {
+                            Some(m) => m.before(&objects, &names, &command)?,
+                            None => None,
+                        };
                         // 바꾸기는 앞 값과 견준다(같은 값 쓰기는 줄 없음, 비밀은 바뀜/같음만).
                         let mut prev = None;
                         let result = apply_command_keeping(
@@ -138,6 +164,9 @@ impl StateMachine {
                         if kind == Kind::Settings {
                             recorder.settings_changed();
                         }
+                        if let Some(m) = &mut meter {
+                            m.after(&objects, &names, pre, &result, index, Some(&change))?;
+                        }
                         result.map(|event| {
                             events.push(event);
                             index
@@ -145,9 +174,16 @@ impl StateMachine {
                     }
                     EntryPayload::Normal(cmd) => {
                         let settings = cmd.kind() == Kind::Settings;
+                        let pre = match &mut meter {
+                            Some(m) => m.before(&objects, &names, &cmd)?,
+                            None => None,
+                        };
                         let result = apply_command(&mut objects, &mut names, cmd, index)?;
                         if settings {
                             recorder.settings_changed();
+                        }
+                        if let Some(m) = &mut meter {
+                            m.after(&objects, &names, pre, &result, index, None)?;
                         }
                         result.map(|event| {
                             events.push(event);
@@ -160,6 +196,10 @@ impl StateMachine {
                 responses.push(Response(result));
             }
             recorder.finish(&mut meta)?;
+            // 곁 장부를 먼저 커밋하고 책갈피는 아래 거래와 함께 커밋한다(사이에 죽으면 다시 적용해 같은 줄을 덮어쓴다).
+            if let Some(m) = meter {
+                m.finish(&mut meta)?;
+            }
         }
         txn.commit()?;
         // 이벤트가 없는 묶음도 적용 위치를 알린다.
@@ -753,13 +793,14 @@ impl RaftStateMachine<TypeConfig> for StateMachine {
     {
         let entries: Vec<_> = entries.into_iter().collect();
         let (watch, retired) = (self.watch.clone(), self.retired.clone());
+        let ledger = self.ledger.clone();
         let responses = self
             .writer
             .run(move |db| {
                 if retired.load(Ordering::SeqCst) {
                     return Err(StoreError::Retired);
                 }
-                let (responses, batch) = Self::apply_entries(db, entries)?;
+                let (responses, batch) = Self::apply_entries(db, ledger.as_deref(), entries)?;
                 if let Some(batch) = batch {
                     watch.publish(batch);
                 }
@@ -1012,7 +1053,7 @@ mod tests {
         cmds.into_iter()
             .enumerate()
             .flat_map(|(i, c)| {
-                StateMachine::apply_entries(db, vec![entry(start + i as u64 + 1, c)])
+                StateMachine::apply_entries(db, None, vec![entry(start + i as u64 + 1, c)])
                     .unwrap()
                     .0
             })
@@ -1286,7 +1327,7 @@ mod tests {
             .enumerate()
             .map(|(i, c)| entry(i as u64 + 1, c))
             .collect();
-        StateMachine::apply_entries(b.db(), entries).unwrap();
+        StateMachine::apply_entries(b.db(), None, entries).unwrap();
         assert_eq!(dump(a.db()), dump(b.db()));
         assert!(!dump(a.db()).is_empty());
     }
@@ -1362,6 +1403,7 @@ mod tests {
             let first = if start == 0 {
                 StateMachine::apply_entries(
                     db,
+                    None,
                     vec![entry(1, create(Kind::Vm, 1, "web01", vm_spec(0)))],
                 )
                 .unwrap();
@@ -1373,7 +1415,8 @@ mod tests {
             for i in 1..=N {
                 let cmd = update(Kind::Vm, 1, vm_spec(first + i));
                 let cmd = if attributed { wrap(i, cmd) } else { cmd };
-                let (r, _) = StateMachine::apply_entries(db, vec![entry(first + i, cmd)]).unwrap();
+                let (r, _) =
+                    StateMachine::apply_entries(db, None, vec![entry(first + i, cmd)]).unwrap();
                 assert!(r[0].0.is_ok(), "{:?}", r[0]);
             }
             t.elapsed()
@@ -1460,7 +1503,7 @@ mod tests {
                 .insert(index, serde_json::to_vec(&e).unwrap().as_slice())
                 .unwrap();
             txn.commit().unwrap();
-            StateMachine::apply_entries(db, vec![e]).unwrap();
+            StateMachine::apply_entries(db, None, vec![e]).unwrap();
             if index.is_multiple_of(5000) {
                 save_current_snapshot(db).unwrap();
                 let txn = db.begin_write().unwrap();

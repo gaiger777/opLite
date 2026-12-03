@@ -44,6 +44,7 @@ use crate::guest::{
 };
 use crate::hardware::{BmcTestRequest, HardwareRequest, HardwareSource};
 use crate::history::{HistoryReadReply, HistoryRequest, MAX_HISTORY_READ, fit_reply};
+use crate::metering::{MAX_METERING_PAGE_BYTES, MeteringRangeRequest};
 use crate::metrics::{
     MAX_HISTORY_BYTES, MetricsReply, MetricsSource, PushMetricsHistoryReply,
     PushMetricsHistoryRequest,
@@ -667,6 +668,43 @@ impl Peer for PeerService {
             .await?
             .map_err(|e| Status::internal(e.to_string()))?;
         Ok(Response::new(HistoryReadReply { records }))
+    }
+
+    async fn read_metering_range(
+        &self,
+        req: Request<MeteringRangeRequest>,
+    ) -> Result<Response<orbivisor_cluster::metering::MeteringPage>, Status> {
+        self.authorize(&req)?;
+        if self.cluster.mode() == orbivisor_cluster::store::NodeMode::Observer {
+            return Err(Status::failed_precondition(
+                "an observer node has no metering ledger",
+            ));
+        }
+        let r = req.into_inner();
+        // 이 노드도 그 구간을 다 갖고 있어야 준다(적용이 뒤처졌거나 자기도 메우는 중이면 다른 구성원에게).
+        if self.cluster.revision() < r.to {
+            return Err(Status::failed_precondition(
+                "this member has not applied that range yet",
+            ));
+        }
+        let gaps = self
+            .cluster
+            .metering_state()
+            .map_err(|e| Status::internal(e.to_string()))?
+            .gaps;
+        if gaps.iter().any(|(a, b)| *a <= r.to && r.from <= *b) {
+            return Err(Status::failed_precondition(
+                "this member's metering ledger misses part of that range",
+            ));
+        }
+        let cluster = self.cluster.clone();
+        let page = self
+            .offload(async move {
+                cluster.metering_export(r.from, r.to, r.cursor, MAX_METERING_PAGE_BYTES)
+            })
+            .await?
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(page))
     }
 
     type UefiVarsStream = ReceiverStream<Result<UefiVarsChunk, Status>>;

@@ -52,6 +52,7 @@ mod janitor;
 pub mod ldap;
 pub mod limit;
 mod load_balancers;
+mod metering;
 mod metrics;
 mod metrics_history;
 mod migration_disks;

@@ -13,6 +13,7 @@ mod lease;
 pub mod links;
 mod log_store;
 pub mod memnet;
+pub mod metering;
 mod replica;
 mod roles;
 mod state_machine;

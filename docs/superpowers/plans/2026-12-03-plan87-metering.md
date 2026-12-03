@@ -71,3 +71,39 @@ API·CLI·CSV·화면(`/usage`, VM 상세 모니터 › 사용량, 네트워크 
 6. 보기 권한: 새 권한 없이 그 폴더의 `system.read`(대안 `usage.read`)
 7. 업그레이드한 클러스터 자동 켜기: **켬**(되돌리기 제한을 받아들임)
 8. 볼륨 줄이기 기능: 더하지 않음
+
+## 실행 후 기록
+
+### 단계 (2026-12-03, 가지 `feat/plan87-metering`)
+
+| 단계 | 커밋 | 한 것 |
+|---|---|---|
+| 합치기 | 65343c35 | main(`started_at`·`guest_os`, 홈 VM별 사용량 고침) |
+| 87-1 | a6c728f9 | 모델·순수 셈·설정·기능 상수·`PATCH /settings`·선언형·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
+| 87-2 | 이 기록의 커밋 | 곁 장부 `metering.redb`·적용 때 사건 파생·status 쓰기 싸기·활성화·메우기 RPC·보존 |
+
+주인 물음 8개는 답이 없어 권고안으로 진행했다(설계 §12 "결정(추천안 채택)"). 구현이 설계와 달라진 점·잰 크기·적용 비용은 설계 §13.
+
+### 87-2가 둔 것
+- `orbivisor-cluster/src/metering.rs` — `Ledger`(표 `events (종류, 주체, index) → (시각, lz4 JSON)`·`event_seq`·`subjects`·`usage_day (날, VM)`·
+  `usage_daily (날, VM)`·`meta`, 자체 판 1 — 모르는 판이면 옆으로 치움), 적용 묶음 `Batch`(`entry`·`before`·`after`·`finish`), 보존 `prune`(한 번에 2,000줄),
+  메우기 `export_range`·`import`·`close_gap`, 요약 `digest`(FNV), 시간 칸 `put_usage`(87-3의 `Meter`가 쓴다).
+- 바뀜을 잡는 곳: `state_machine.rs` `apply_entries` — 엔트리마다 `Batch::entry`(빈 구간·리더 시계), 명령 앞 `Batch::before`(앞 모양), 명령 뒤
+  `Batch::after`(새 모양과 `diff`, 설정이면 켜기·끄기와 `baseline`), 묶음 끝 `Batch::finish`(곁 장부 먼저 커밋 → 책갈피는 `cluster.redb` 거래로).
+- 리더 시각: `Cluster::attribute`(출처가 있는 VM·볼륨 status 쓰기)와 `leader::execute`(출처 없는 것 — `System`), 둘 다 `FeatureGate`(1초 기억)로
+  기능 `metering`이 모든 노드에 있을 때만.
+- 활성화·메우기·보존: `orbivisor-api/src/metering.rs`(정리 작업 tick이 부름), 피어 RPC `ReadMeteringRange`(`orbivisor-peer/src/metering.rs`).
+
+### 시험
+- types 942(계량 17), cluster 237(계량 단위 14 + 시험 클러스터 3: 구성원 셋 장부 요약 같음·리더 시각·이력 그대로, 기능 없는 노드면 싸지 않음, 스냅샷으로
+  따라잡은 구성원 메우기 뒤 요약 같음), api 2211(새 2: 설정 검증·저장·기능 게이트, 리더의 한 번 켜기·사람이 끈 것 그대로·옛 노드면 안 켬), orbivisord 372.
+- 크기·비용(릴리스): 설계 §13 — 1,000 VM 할당 358.5 MiB(파일 514 MiB 계단), 적용 +0.3 µs/엔트리.
+
+### 87-3이 할 일(이 단계가 남긴 고리)
+- `Command::Meter{node, hour, sent_at_ms, slots}`(새 명령 — 기능 게이트, 리더가 `at_ms`)와 상태 머신 갈래: `Ledger::put_usage(txn, index, slots)`를
+  `Batch`의 곁 장부 거래로 부르면 된다(칸 열쇠 덮어쓰기·높은 `rev`가 이김·칸마다 Raft index는 이미 됨). 시계 차 > 60초면 `clock_skew`.
+- 노드 계량기(`orbivisord/src/metering/collector.rs`)·tap 패킷 탐침·마지막 읽기·체크포인트·대기열·열린 칸 RPC `ReadOpenUsage`.
+- 메우기는 시간 칸도 이미 싣는다(`export_range`가 날 줄을 훑어 구간의 칸이 든 줄을 낸다 — 날 줄이 많으면 느리니 87-3에서 날 범위로 좁힐 것).
+- 끈 구간(`active`)으로 사건 구간을 자르는 것은 87-4 질의가 한다.
+- 실제 API·Task로 C1~C14를 모두 도는 쓰기 길 행렬은 이 단계에서 상태 머신 수준(모든 명령 모양)과 활성화 API까지만 했다 — 87-7 e2e에서 Task 길(핫플러그·복제·
+  복원·VMware 가져오기·마이그레이션)을 돈다.

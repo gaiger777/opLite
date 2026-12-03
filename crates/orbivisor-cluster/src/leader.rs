@@ -108,6 +108,8 @@ pub(crate) struct LeaderCtx {
     pub(crate) db: Arc<Database>,
     pub(crate) leases: Arc<LeaseTable>,
     pub(crate) vips: Arc<VipTable>,
+    /// 모든 노드가 기능 `metering`을 알리는지(계획 87-2)
+    pub(crate) metering: Arc<crate::store::FeatureGate>,
 }
 
 /// 이 노드가 리더라고 보고 요청을 처리한다. 리더가 아니면 `NotLeader`다. 성공하면 커밋된 로그 인덱스
@@ -145,6 +147,14 @@ pub(crate) async fn execute(
             }
         }
         LeaderRequest::Write { mut command } => {
+            // 계량(계획 87-2): 출처 없이 온 VM·볼륨 status 쓰기(reconciler·HA)도 리더 시각을 받게 `System`으로 싼다 —
+            // 전원·핫플러그 실제 값이 바뀐 시각이 노드마다 같아야 한다. 기능이 모든 노드에 있을 때만(옛 노드는 못 푼다).
+            if crate::metering::metered_status(&command) && ctx.metering.check(&ctx.db)? {
+                command = Command::Attributed {
+                    meta: orbivisor_types::history::ChangeMeta::system(),
+                    command: Box::new(command),
+                };
+            }
             // 출처를 단 쓰기의 시각은 리더가 제안 직전에 찍는다(따르미가 보낸 값은 쓰지 않는다) — 상태 머신의 보존
             // 한도가 노드 시계가 아니라 이 값을 본다(계획 73 §7.3).
             if let Command::Attributed { meta, .. } = &mut command {

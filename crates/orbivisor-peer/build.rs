@@ -164,6 +164,12 @@ fn main() {
             "crate::history::HistoryRequest",
             "crate::history::HistoryReadReply",
         ))
+        .method(json(
+            "read_metering_range",
+            "ReadMeteringRange",
+            "crate::metering::MeteringRangeRequest",
+            "orbivisor_cluster::metering::MeteringPage",
+        ))
         .method(
             Method::builder()
                 .name("uefi_vars")
