@@ -175,7 +175,9 @@ export function NodesPage() {
             {node.name}
           </Link>
           {node.id === cluster.data?.node && (
-            <span className="ml-2 text-xs text-muted-foreground">{t("nodes.thisNode")}</span>
+            <span className="ml-2 text-xs text-muted-foreground" title={t("nodes.thisNodeHint")}>
+              {t("nodes.thisNode")}
+            </span>
           )}
         </>
       ),

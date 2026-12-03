@@ -135,7 +135,10 @@ export function ClusterPage() {
                 <>
                   {m.name ?? m.id.slice(-8)}
                   {m.id === here && (
-                    <span className="ml-2 text-xs text-muted-foreground">
+                    <span
+                      className="ml-2 text-xs text-muted-foreground"
+                      title={t("nodes.thisNodeHint")}
+                    >
                       {t("nodes.thisNode")}
                     </span>
                   )}
