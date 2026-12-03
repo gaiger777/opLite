@@ -76,9 +76,9 @@ it("shows a VM, its hardware and its tasks", async () => {
   await userEvent.click(screen.getByRole("tab", { name: "History" }));
   const tasks = screen.getByRole("table", { name: "Tasks" });
   expect(await within(tasks).findByText("Start web")).toBeInTheDocument();
-  // 시작한 시각은 정확한 값으로(올해가 아니면 해도) — 상대 낱말을 쓰지 않는다
+  // 시작한 시각은 정확한 값으로(해는 늘) — 상대 낱말을 쓰지 않는다
   expect(tasks.querySelector("tbody time")).toHaveTextContent(
-    /^(\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
   );
 });
 

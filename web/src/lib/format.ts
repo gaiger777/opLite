@@ -11,18 +11,18 @@ export function formatTime(date: Date, language: string): string {
 const two = (n: number) => String(n).padStart(2, "0");
 
 /**
- * 짧고 정확한 시각 `12-02 20:41:07`(이 브라우저의 시간대, 24시간), 올해가 아니면 해를 붙여 `2025-12-02 20:41:07`. 제품 전체의
+ * 정확한 시각 `2026-12-02 20:41:07`(이 브라우저의 시간대, 24시간, 해는 늘 — 2026-12-03 사용자). 제품 전체의
  * 목록·카드·홈·알림 서랍이 이 한 꼴을 쓴다 — "방금"·"8일 전" 같은 상대 낱말 대신(사용자: "방금 말고 정확한 데이터"). 시간이
  * 흐른다고 글이 바뀌지 않고 언어와도 상관없다. 자릿수가 늘 같아 고정폭 숫자(`tabular-nums`)로 두면 열 폭이 흔들리지 않는다.
- * 긴 날짜(해·시간대 — `formatTime`)는 풍선에 둔다(`components/Stamp`). 읽을 수 없는 시각은 "—".
+ * 긴 날짜(시간대 — `formatTime`)는 풍선에 둔다(`components/Stamp`). 읽을 수 없는 시각은 "—".
  */
-export function formatStamp(date: Date, now: Date = new Date()): string {
+export function formatStamp(date: Date): string {
   if (Number.isNaN(date.getTime())) {
     return "—";
   }
-  const day = `${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+  const day = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
   const time = `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
-  return `${date.getFullYear() === now.getFullYear() ? "" : `${date.getFullYear()}-`}${day} ${time}`;
+  return `${day} ${time}`;
 }
 
 const RELATIVE = new Map<string, Intl.RelativeTimeFormat>();

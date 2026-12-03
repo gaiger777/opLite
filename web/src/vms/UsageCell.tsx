@@ -1,4 +1,4 @@
-// VM 목록의 사용 칸(계획 80-6): 56px 미니 차트 + 지금 값. 꺼진 VM은 "—", 노드가 닿지 않거나 옛 노드면 그 까닭.
+// VM 목록의 사용 칸(계획 80-6): 48px 미니 차트 + 지금 값. 꺼진 VM은 "—", 노드가 닿지 않거나 옛 노드면 그 까닭.
 import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 
@@ -48,7 +48,7 @@ export function UsageCell({
       resource={resource}
       max={resource === "cpu" ? 100 : resource === "mem" ? vm.spec.memory_mib : undefined}
       format={format}
-      className={cn("h-6 shrink-0", stacked ? "w-full" : "w-14")}
+      className={cn("h-6 shrink-0", stacked ? "w-full" : "w-12")}
       label={t("vms.sparkOf", { name, vm: vm.name, value: text })}
     />
   );

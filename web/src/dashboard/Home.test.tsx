@@ -211,31 +211,39 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
   const heads = within(table)
     .getAllByRole("columnheader")
     .map((h) => h.textContent);
+  // VM 목록 2차: 이름(둘째 줄 노드 · 주소) · 할당 한 칸(vCPU · 메모리, 디스크) · 사용 넷(차트 + 값 + 막대)
   expect(heads).toEqual([
+    "VM",
     "Allocated · fixed",
-    "Used · live",
-    // 상태는 이름 앞 점(돌지 않으면 첫 사용 칸에 칩) — 네 사용 열을 넣을 폭
-    "Name",
-    // 묶음 머리와 잇게 열 이름 앞에 화면 읽기용 묶음 이름(리뷰 2 작음 10)
-    "Allocated · fixed vCPU",
-    "Allocated · fixed Memory",
-    "Allocated · fixed Disk",
+    // 열 이름 앞에 화면 읽기용 묶음 이름(리뷰 2 작음 10)
     "Used · live CPU",
     "Used · live Memory",
     "Used · live Disk I/O",
     "Used · live Network",
   ]);
   const db = await within(table).findByRole("row", { name: /db/ });
-  expect(db).toHaveTextContent("dbRunning · node-a48 GiB20 GiB");
+  // 상태는 이름 앞 점(글은 화면 읽기), 둘째 줄은 노드와 주소(모르면 까닭)
+  expect(db).toHaveTextContent("db · Running");
+  expect(db).toHaveTextContent("node-a·No NIC");
+  expect(db).toHaveTextContent("4 vCPU · 8 GiBDisk 20 GiB");
   expect(
     within(db).getByRole("img", { name: "CPU of db over the last hour, now 92 %" }),
   ).toBeVisible();
-  expect(within(db).getByRole("img", { name: /^Memory of db .* now 6 GiB$/ })).toBeVisible();
+  // 메모리는 할당 대비(값 · / 할당 · %)와 막대
+  expect(
+    within(db).getByRole("img", { name: /^Memory of db .* now 6 GiB \/ 8 GiB · 75 %$/ }),
+  ).toBeVisible();
+  // 막대(꾸밈 — 값은 글로): CPU는 vCPU 대비 %
+  expect(db.querySelector("[data-part=fill]")).toHaveStyle({ width: "92%" });
   expect(within(db).getByRole("img", { name: /^Disk I\/O of db .* now 3 KiB\/s$/ })).toBeVisible();
-  // 꺼진 VM은 할당과 상태 칩만
+  // 꺼진 VM은 할당과 상태 칩만(0 막대 없음)
   const old = within(table).getByRole("row", { name: /old/ });
   expect(within(old).queryByRole("img")).toBeNull();
+  expect(within(old).queryByRole("meter")).toBeNull();
   expect(old).toHaveTextContent("Stopped");
+  // 표 위 한 줄 요약
+  expect(screen.getByText("Running 1 · Stopped 1 · Failed 0")).toBeInTheDocument();
+  expect(screen.getByText(/^Most CPU:/).parentElement).toHaveTextContent("Most CPU: db 92 %");
   expect(asked.vms[0]).toBe("?sort=cpu&limit=8");
   expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute(
     "href",
@@ -281,8 +289,12 @@ it("keeps the allocation columns while the connected node does not know the VM u
   const table = await within(card).findByRole("table", { name: "VM usage" });
   const db = within(table).getByRole("row", { name: /db/ });
   // 상태는 이름 앞 점(글은 화면 읽기)과 노드 줄
-  expect(db).toHaveTextContent("dbRunning · node-a22 GiB");
+  expect(db).toHaveTextContent("db · Running");
+  expect(db).toHaveTextContent("node-a·No NIC");
+  expect(db).toHaveTextContent("2 vCPU · 2 GiBDisk 0 B");
   expect(db).toHaveTextContent("Node needs upgrade");
+  // 옛 노드에는 노드별로 묶을 자료가 없다 — 보기 전환이 없다
+  expect(within(card).queryByRole("radiogroup", { name: "VM view" })).toBeNull();
   expect(asked.vms).toEqual([]);
 });
 
@@ -499,4 +511,42 @@ it("hides the hardware figure when every node is fine", async () => {
   const figure = await screen.findByRole("group", { name: "Nodes" });
   await waitFor(() => expect(figure).toHaveTextContent("2 / 2 healthy"));
   expect(within(figure).queryByText(/hardware/i)).toBeNull();
+});
+
+// VM 목록 2차: 보기 "전체 | 노드별"(사용자별로 기억). 노드별은 노드 머리 줄의 VM 수·사용 합 + 노드마다 상위 VM
+it("groups VM usage by node with subtotals and remembers the view", async () => {
+  const asked = home();
+  const user = userEvent.setup();
+  const { container, unmount } = renderPage(<DashboardPage />);
+  const card = await screen.findByRole("region", { name: "VM usage" });
+  const view = within(card).getByRole("radiogroup", { name: "VM view" });
+  expect(within(view).getByRole("radio", { name: "All" })).toBeChecked();
+  await user.click(within(view).getByRole("radio", { name: "By node" }));
+  // VM 100개까지 묻되 점은 최근 5분만(1분마다 다시 매길 때도 지난번 뒤로만)
+  await waitFor(() =>
+    expect(asked.vms.some((q) => /^\?sort=cpu&limit=100&since=\d+$/.test(q))).toBe(true),
+  );
+  expect(localStorage.getItem(`opl.${ADMIN.user}.home.vmUsageView`)).toBe("nodes");
+  const table = within(card).getByRole("table", { name: "VM usage" });
+  const head = await within(table).findByRole("row", { name: /node-a total/ });
+  // 머리 줄: 노드의 VM 수(꺼진 VM은 그 노드에 둔 것으로), 사용 합 — CPU 92 % × 4 vCPU = 3.7 vCPU, 메모리 6 / 8 GiB
+  expect(head).toHaveTextContent("Running 1 · Stopped 1");
+  expect(head).toHaveTextContent("3.7 / 4 vCPUs");
+  expect(head).toHaveTextContent("6 GiB / 8 GiB");
+  expect(within(head).getByRole("link", { name: "node-a" })).toHaveAttribute(
+    "href",
+    "/nodes/node-a",
+  );
+  // 그 아래 줄이 그 노드의 VM(정렬 순)
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows.map((r) => r.textContent?.slice(0, 6))).toEqual([
+    expect.stringContaining("node-a"),
+    expect.stringContaining("db"),
+    expect.stringContaining("old"),
+  ]);
+  await expectNoAxeViolations(container);
+  unmount();
+  renderPage(<DashboardPage />);
+  const again = await screen.findByRole("region", { name: "VM usage" });
+  expect(within(again).getByRole("radio", { name: "By node" })).toBeChecked();
 });

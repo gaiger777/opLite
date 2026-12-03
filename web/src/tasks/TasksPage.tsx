@@ -186,9 +186,9 @@ export function TaskTable({
   const nodeById = useMemo(() => new Map(nodes.data?.map((n) => [n.id, n])), [nodes.data]);
   // 실패 원인 사전(계획 77-2): 원인 코드가 있는 실패가 보일 때만 받는다.
   useFailureStrings(tasks.some((task) => task.status.failure));
-  // 시각은 정확한 값으로(`12-02 20:41:07` — 상대 낱말을 쓰지 않는다), 자릿수가 같아 열 폭이 흔들리지 않는다.
+  // 시각은 정확한 값으로(`2026-12-02 20:41:07` — 상대 낱말을 쓰지 않는다), 자릿수가 같아 열 폭이 흔들리지 않는다.
   // 표의 시각 열은 폭이 정해져 있다(자리를 따로 잡지 않는다)
-  const timeOf = (task: Task) => <Stamp fit time={uuidTime(task.id)} />;
+  const timeOf = (task: Task) => <Stamp time={uuidTime(task.id)} />;
   const all: Column<Task>[] = [
     {
       id: "time",

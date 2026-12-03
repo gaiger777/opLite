@@ -176,6 +176,11 @@ it("ranks VMs once a minute and only asks for new points of the same VMs in betw
   expect(second.total).toBe(9);
   await fetchVmUsage("cpu", 8, second, 1000 + RERANK_MS);
   expect(asked[2]).toEqual({ sort: "cpu", limit: "8" });
+  // 창을 주면(홈 노드별 — VM 100대) 순위를 매길 때도 점은 처음엔 창만큼, 그 뒤로는 지난 점 뒤로만 받는다
+  const windowed = await fetchVmUsage("cpu", 100, undefined, 400_000, 300_000);
+  expect(asked[3]).toEqual({ sort: "cpu", limit: "100", since: "100000" });
+  await fetchVmUsage("cpu", 100, windowed, 400_000 + RERANK_MS, 300_000);
+  expect(asked[4]).toEqual({ sort: "cpu", limit: "100", since: "1" });
 });
 
 it("breaks the sparkline at unknown points", () => {
