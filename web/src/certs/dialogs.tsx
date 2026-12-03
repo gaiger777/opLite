@@ -16,7 +16,7 @@ import {
   splitNames,
 } from "@/certs/api";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { InfoButton } from "@/components/InfoButton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -74,7 +74,7 @@ export function AccountDialog({ onClose }: { onClose(): void }) {
   };
   const shown = (k: keyof typeof errors) => (tried ? errors[k] : undefined);
   return (
-    <FormDialog
+    <CreateSheet
       title={t("certs.account.title")}
       description={t("certs.account.hint")}
       submitLabel={t("certs.account.submit")}
@@ -226,7 +226,7 @@ export function AccountDialog({ onClose }: { onClose(): void }) {
           />
         )}
       </Field>
-    </FormDialog>
+    </CreateSheet>
   );
 }
 
@@ -276,7 +276,7 @@ export function DnsDialog({ onClose }: { onClose(): void }) {
     kind === "hook" &&
     !["/etc/orbivisor/acme-hooks/", "/etc/opl/acme-hooks/"].some((d) => hookPath.startsWith(d));
   return (
-    <FormDialog
+    <CreateSheet
       title={t("certs.dns.title")}
       description={t("certs.dns.hint")}
       submitLabel={t("certs.dns.submit")}
@@ -366,7 +366,7 @@ export function DnsDialog({ onClose }: { onClose(): void }) {
           />
         )}
       </Field>
-    </FormDialog>
+    </CreateSheet>
   );
 }
 
@@ -412,7 +412,7 @@ export function CertificateDialog({
     dns: challenge === "dns01" && !provider ? "certs.errors.dns" : undefined,
   };
   return (
-    <FormDialog
+    <CreateSheet
       title={t("certs.cert.title")}
       description={t("certs.cert.hint")}
       submitLabel={t("certs.cert.submit")}
@@ -585,6 +585,6 @@ export function CertificateDialog({
           )}
         </Field>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

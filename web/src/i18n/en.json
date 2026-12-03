@@ -763,7 +763,6 @@
   "configMenu": {
     "history": "Change history…",
     "yaml": "Export as YAML",
-    "more": "More for {{name}}",
     "terraform": "Managed by Terraform"
   },
   "confirm": {
@@ -3224,8 +3223,6 @@
     "nodePriority": "{{node}} ({{n}})",
     "restricted": "Restricted",
     "nofailback": "No failback",
-    "editNamed": "Edit HA group {{name}}",
-    "deleteNamed": "Delete HA group {{name}}",
     "deleteTitle": "Delete HA group {{name}}?",
     "deleteDescription": "VMs must not use the group. Placed VMs stay where they are.",
     "deleted": "HA group {{name}} deleted.",
@@ -3304,8 +3301,6 @@
       "restart_elsewhere": "Restart elsewhere",
       "fence": "Power off the node"
     },
-    "editNamed": "Edit HA check {{name}}",
-    "deleteNamed": "Delete HA check {{name}}",
     "deleteTitle": "Delete HA check {{name}}?",
     "deleteDescription": "Nodes stop running the check. VMs already moved stay where they are.",
     "deleted": "HA check {{name}} deleted.",
@@ -3350,8 +3345,6 @@
       "disabled": "Off"
     },
     "haMayViolateShort": "HA may break",
-    "editNamed": "Edit placement rule {{name}}",
-    "deleteNamed": "Delete placement rule {{name}}",
     "deleteTitle": "Delete placement rule {{name}}?",
     "deleteDescription": "VMs stay where they are.",
     "deleted": "Placement rule {{name}} deleted.",
@@ -7039,6 +7032,9 @@
     },
     "speedDrop": "Speed dropped {{from}}→{{to}}",
     "speedDropTitle": "This port linked at a lower speed than the highest it had before."
+  },
+  "tabs": {
+    "more": "More"
   },
   "rowActions": {
     "named": "{{action}} {{name}}"

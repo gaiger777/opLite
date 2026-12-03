@@ -16,7 +16,8 @@ import {
   stepsError,
   stepsYaml,
 } from "@/capacity/model";
-import { FailureResult, HiddenVms, InlineField, ReadinessBand, SimError } from "@/capacity/parts";
+import { FailureResult, HiddenVms, ReadinessBand, SimError } from "@/capacity/parts";
+import { InlineField } from "@/components/InlineField";
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";

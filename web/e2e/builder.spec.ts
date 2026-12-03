@@ -305,10 +305,14 @@ test("opens the change history, managed-as-code and certificates views at phone 
       ).toBe(true);
     }
   }
-  // 변경 기록에 앞 시험이 만든 VM의 "만듦" 줄이 있고, 누르면 서랍이 열린다(휴대폰 폭에서도 넘치지 않음).
+  // 변경 기록에 앞 시험이 만든 VM의 "만듦" 줄이 있고, 대상을 누르면 서랍이 열린다(휴대폰 폭에서도 넘치지 않음).
+  // 계획 85-3부터 줄은 DataTable 카드다 — 대상(종류 + 이름)이 단추이고 "만듦" 칩은 같은 카드의 둘째 줄에 있다.
   await page.emulateMedia({ colorScheme: null });
   await page.goto("/history?kind=vm");
-  const row = page.getByRole("button", { name: /Created.*VM b1/ });
+  const row = page
+    .getByRole("listitem")
+    .filter({ hasText: "Created" })
+    .getByRole("button", { name: "VM b1", exact: true });
   await expect(row).toBeVisible();
   await row.click();
   await expect(page.getByRole("dialog", { name: "VM b1" })).toBeVisible();

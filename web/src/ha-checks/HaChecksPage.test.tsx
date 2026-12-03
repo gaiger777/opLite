@@ -190,7 +190,7 @@ it("replaces a check with its revision and keeps unchanged checks from saving", 
   );
   renderPage(<HaChecksPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Edit HA check lan" }));
+  await user.click(await screen.findByRole("button", { name: "Edit lan" }));
   const dialog = await screen.findByRole("dialog", { name: "Edit lan" });
   expect(within(dialog).getByLabelText("Addresses")).toHaveValue("10.0.0.1, 10.0.0.2");
   expect(within(dialog).getByLabelText("Need")).toHaveValue("2");
@@ -257,7 +257,8 @@ it("deletes a check and reads the list again", async () => {
   );
   renderPage(<HaChecksPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Delete HA check stor" }));
+  await user.click(await screen.findByRole("button", { name: "Actions for stor" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
   const dialog = await screen.findByRole("alertdialog", { name: "Delete HA check stor?" });
   await user.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(await screen.findByText("HA check stor deleted.")).toBeInTheDocument();
@@ -272,7 +273,7 @@ it("lets only admins change checks", async () => {
   const table = await screen.findByRole("table", { name: "HA failure checks" });
   await within(table).findByText("stor");
   expect(screen.queryByRole("button", { name: "Create HA check" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Edit HA check stor" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit stor" })).not.toBeInTheDocument();
 });
 
 it("explains HA checks and offers to create one when there are none", async () => {
@@ -367,6 +368,6 @@ it("shows checks with several conditions, what they would have done and ends obs
   expect((put!.body as { spec: Record<string, unknown> }).spec.observe).toBeUndefined();
   expect((put!.body as { spec: Record<string, unknown> }).spec.when).toEqual(rack.spec.when);
   // 다중 조건 검사의 편집은 편집기 쪽으로
-  await user.click(screen.getByRole("button", { name: "Edit HA check rack" }));
+  await user.click(screen.getByRole("button", { name: "Edit rack" }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/ha-checks/rack"));
 });

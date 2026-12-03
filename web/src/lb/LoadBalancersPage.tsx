@@ -12,7 +12,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { InfoButton } from "@/components/InfoButton";
 import { ConfigRowActions } from "@/components/ConfigRowActions";
 import { useOpener } from "@/components/RowActions";
@@ -643,7 +643,7 @@ function LbDialog({ lb, onClose }: { lb: LoadBalancer | null; onClose(): void })
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       size="lg"
       title={lb ? t("lb.editTitle", { name: lb.name }) : t("lb.createTitle")}
       description={t("lb.createDescription")}
@@ -823,7 +823,7 @@ function LbDialog({ lb, onClose }: { lb: LoadBalancer | null; onClose(): void })
           )}
         </fieldset>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }
 

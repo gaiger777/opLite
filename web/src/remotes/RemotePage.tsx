@@ -9,25 +9,18 @@ import { api, call } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { ListPending } from "@/components/ListPending";
 import { ReasonMenuItem } from "@/components/Reason";
 import { ResourceHeader } from "@/components/ResourceHeader";
 import { StatusChip } from "@/components/StatusChip";
-import { TableMessage } from "@/components/TableMessage";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { formatMib } from "@/lib/format";
 import { REMOTE_ACTIONS, remoteVmAction, remoteVms, type RemoteVmAction } from "@/remotes/remotes";
@@ -61,6 +54,7 @@ export function RemotePage() {
     enabled: remote.isSuccess,
   });
   const [forceStopping, setForceStopping] = useState<Vm | null>(null);
+  const state = useTableState("remote-vms");
 
   async function run(vm: Vm, action: RemoteVmAction) {
     try {
@@ -116,46 +110,57 @@ export function RemotePage() {
           {errorMessage(t, vms.error)}
         </p>
       )}
-      <Table aria-labelledby="remote-vms-title">
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t("common.name")}</TableHead>
-            <TableHead>{t("common.state")}</TableHead>
-            <TableHead>{t("vms.vcpus")}</TableHead>
-            <TableHead>{t("vms.memory")}</TableHead>
-            {admin && (
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            )}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {list.length === 0 && (
-            <TableMessage colSpan={admin ? 5 : 4} query={vms} empty={t("vms.empty")} />
-          )}
-          {list.map((vm) => (
-            <TableRow key={vm.id}>
-              <TableCell className="font-medium">{vm.name}</TableCell>
-              <TableCell>
-                <VmPhaseBadge vm={vm} />
-              </TableCell>
-              <TableCell>{vcpus(vm)}</TableCell>
-              <TableCell>{formatMib(vm.spec.memory_mib)}</TableCell>
-              {admin && (
-                <TableCell className="text-right">
-                  <RemoteVmMenu
-                    vm={vm}
-                    onRun={(action) =>
-                      action === "force-stop" ? setForceStopping(vm) : void run(vm, action)
-                    }
-                  />
-                </TableCell>
-              )}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <DataTable
+        id="remote-vms"
+        labelledBy="remote-vms-title"
+        rows={list}
+        rowId={(vm) => vm.id}
+        rowName={(vm) => vm.name}
+        query={vms}
+        state={state}
+        search={(vm) => vm.name}
+        pageSize="fit"
+        empty={t("vms.empty")}
+        columns={[
+          {
+            id: "name",
+            header: t("common.name"),
+            value: (vm) => vm.name,
+            className: "font-medium",
+            cell: (vm) => vm.name,
+          },
+          { id: "state", header: t("common.state"), cell: (vm) => <VmPhaseBadge vm={vm} /> },
+          {
+            id: "vcpus",
+            header: t("vms.vcpus"),
+            value: (vm) => vcpus(vm),
+            cell: (vm) => vcpus(vm),
+          },
+          {
+            id: "memory",
+            header: t("vms.memory"),
+            value: (vm) => vm.spec.memory_mib,
+            cell: (vm) => formatMib(vm.spec.memory_mib),
+          },
+          ...(admin
+            ? [
+                {
+                  id: "actions",
+                  header: t("vms.actions"),
+                  actions: true,
+                  cell: (vm: Vm) => (
+                    <RemoteVmMenu
+                      vm={vm}
+                      onRun={(action) =>
+                        action === "force-stop" ? setForceStopping(vm) : void run(vm, action)
+                      }
+                    />
+                  ),
+                } satisfies Column<Vm>,
+              ]
+            : []),
+        ]}
+      />
       <ConfirmDialog
         open={forceStopping !== null}
         onOpenChange={(open) => !open && setForceStopping(null)}

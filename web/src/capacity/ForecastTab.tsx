@@ -27,7 +27,8 @@ import {
   trendsOf,
   unitOf,
 } from "@/capacity/model";
-import { InlineField, Pending } from "@/capacity/parts";
+import { Pending } from "@/capacity/parts";
+import { InlineField } from "@/components/InlineField";
 import type { ChartLine } from "@/charts/TimeChart";
 import { TimeChart } from "@/charts/lazyTimeChart";
 import { StatusChip } from "@/components/StatusChip";

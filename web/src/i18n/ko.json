@@ -763,7 +763,6 @@
   "configMenu": {
     "history": "변경 기록…",
     "yaml": "YAML로 내보내기",
-    "more": "{{name}} 더 보기",
     "terraform": "Terraform이 관리"
   },
   "confirm": {
@@ -3224,8 +3223,6 @@
     "nodePriority": "{{node}} ({{n}})",
     "restricted": "그룹 노드만",
     "nofailback": "되돌아가지 않음",
-    "editNamed": "HA 그룹 {{name}} 편집",
-    "deleteNamed": "HA 그룹 {{name}} 삭제",
     "deleteTitle": "HA 그룹 {{name}}을(를) 삭제할까요?",
     "deleteDescription": "그룹을 쓰는 VM이 없어야 합니다. 이미 놓인 VM은 그대로 둡니다.",
     "deleted": "HA 그룹 {{name}}을(를) 삭제했습니다.",
@@ -3304,8 +3301,6 @@
       "restart_elsewhere": "다른 노드에서 다시 켜기",
       "fence": "노드 전원 끄기"
     },
-    "editNamed": "HA 검사 {{name}} 편집",
-    "deleteNamed": "HA 검사 {{name}} 삭제",
     "deleteTitle": "HA 검사 {{name}}을(를) 삭제할까요?",
     "deleteDescription": "노드가 이 검사를 그만합니다. 이미 옮긴 VM은 그대로 둡니다.",
     "deleted": "HA 검사 {{name}}을(를) 삭제했습니다.",
@@ -3350,8 +3345,6 @@
       "disabled": "꺼짐"
     },
     "haMayViolateShort": "HA는 어길 수 있음",
-    "editNamed": "배치 규칙 {{name}} 편집",
-    "deleteNamed": "배치 규칙 {{name}} 삭제",
     "deleteTitle": "배치 규칙 {{name}}을(를) 삭제할까요?",
     "deleteDescription": "VM은 지금 자리에 그대로 둡니다.",
     "deleted": "배치 규칙 {{name}}을(를) 삭제했습니다.",
@@ -7039,6 +7032,9 @@
     },
     "speedDrop": "속도 낮아짐 {{from}}→{{to}}",
     "speedDropTitle": "이 포트가 전에 붙었던 가장 높은 속도보다 낮게 붙었습니다."
+  },
+  "tabs": {
+    "more": "더 보기"
   },
   "rowActions": {
     "named": "{{name}} {{action}}"

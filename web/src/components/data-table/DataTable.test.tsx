@@ -273,6 +273,8 @@ it("draws cards on a phone", async () => {
     expect(cards[0]).toHaveTextContent("alpha");
     expect(cards[0]).not.toHaveTextContent("3 GiB");
     expect(within(cards[0]!).getByRole("button", { name: "Preview alpha" })).toBeInTheDocument();
+    // 카드에는 "열" 메뉴가 없다(계획 85-8)
+    expect(screen.queryByRole("button", { name: "Columns" })).not.toBeInTheDocument();
     await expectNoAxeViolations(container, { disable: ["region"] });
   } finally {
     window.matchMedia = original;

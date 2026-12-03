@@ -8,6 +8,7 @@ import { MetricCharts } from "@/charts/MetricChart";
 import { NODE_CHARTS, useNodeHistory } from "@/charts/metrics";
 import { RangePicker } from "@/charts/RangePicker";
 import { useTimeRange } from "@/charts/useTimeRange";
+import { DetailTabsList } from "@/components/DetailTabsList";
 import { ListPending } from "@/components/ListPending";
 import { Pager, usePage } from "@/components/Pager";
 import { NodeCpuSection } from "@/cpu/NodeCpuSection";
@@ -15,7 +16,7 @@ import { useConfigMenu } from "@/declarative/ConfigMenu";
 import { NodeTopologySection } from "@/numa/NodeTopologySection";
 import { TableMessage } from "@/components/TableMessage";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -113,27 +114,23 @@ function NodeTabs({ node }: { node: Node }) {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const tab = NODE_TABS.find((id) => id === params.get("tab")) ?? "overview";
+  const select = (value: string) =>
+    setParams(
+      (p) => {
+        if (value === "overview") p.delete("tab");
+        else p.set("tab", value);
+        return p;
+      },
+      { replace: true },
+    );
   return (
-    <Tabs
-      value={tab}
-      onValueChange={(value) =>
-        setParams(
-          (p) => {
-            if (value === "overview") p.delete("tab");
-            else p.set("tab", value);
-            return p;
-          },
-          { replace: true },
-        )
-      }
-    >
-      <TabsList>
-        {NODE_TABS.map((id) => (
-          <TabsTrigger key={id} value={id}>
-            {t(`nodes.tab.${id}`)}
-          </TabsTrigger>
-        ))}
-      </TabsList>
+    <Tabs value={tab} onValueChange={select}>
+      {/* 휴대폰에서는 앞의 탭 5개까지 + "더 보기"(탭 여덟이 옆으로 밀리던 것 — 계획 85-8) */}
+      <DetailTabsList
+        tabs={NODE_TABS.map((id) => ({ id, label: t(`nodes.tab.${id}`) }))}
+        value={tab}
+        onSelect={select}
+      />
       <TabsContent value="overview">
         <NodeOverview node={node} />
       </TabsContent>

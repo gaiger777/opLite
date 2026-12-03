@@ -17,8 +17,6 @@
       "add": "vCenter·ESXi 연결",
       "addTitle": "vCenter·ESXi 연결 더하기",
       "editTitle": "{{name}} 바꾸기",
-      "editNamed": "{{name}} 바꾸기",
-      "checkNamed": "{{name}} 다시 확인",
       "description": "클러스터가 연결을 저장하고, 비밀번호를 보내기 전에 서버 인증서 지문을 확인합니다.",
       "host": "호스트",
       "hostHint": "vCenter나 ESXi 호스트 이름 또는 IP 주소",

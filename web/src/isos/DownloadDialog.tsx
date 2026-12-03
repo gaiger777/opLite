@@ -5,7 +5,7 @@ import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { components } from "@/api/schema";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -88,7 +88,7 @@ export function DownloadDialog({
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       title={iso ? t("downloads.isoTitle") : t("downloads.title")}
       description={t("downloads.description")}
       submitLabel={t("downloads.submit")}
@@ -223,6 +223,6 @@ export function DownloadDialog({
           </Field>
         </div>
       )}
-    </FormDialog>
+    </CreateSheet>
   );
 }

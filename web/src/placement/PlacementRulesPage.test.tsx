@@ -140,7 +140,7 @@ it("turns a soft rule back on and changes its weight", async () => {
   );
   renderPage(<PlacementRulesPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Edit placement rule prefer" }));
+  await user.click(await screen.findByRole("button", { name: "Edit prefer" }));
   const dialog = await screen.findByRole("dialog", { name: "Edit prefer" });
   expect(within(dialog).getByLabelText("node-b")).toBeChecked();
   expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
@@ -177,9 +177,7 @@ it("lets only admins change rules", async () => {
   const table = await screen.findByRole("table", { name: "Placement rules" });
   await within(table).findByText("spread");
   expect(screen.queryByRole("button", { name: "Create placement rule" })).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("button", { name: "Delete placement rule spread" }),
-  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Actions for spread" })).not.toBeInTheDocument();
 });
 
 it("explains placement rules with examples and offers to create one when there are none", async () => {
