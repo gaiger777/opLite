@@ -10,6 +10,7 @@ use orbivisor_types::firmware::{
     TpmSource, firmware_copy_nodes, move_firmware_node, tpm_is_current, tpm_source,
     tpm_unavailable, vars_source,
 };
+use orbivisor_types::guest::GuestOs;
 use orbivisor_types::hotplug::{self, Step};
 use orbivisor_types::node::{HA_PLACEMENT, HOTPLUG, NodeSpec, all_have};
 use orbivisor_types::numa::ResolvedNuma;
@@ -592,6 +593,7 @@ impl Worker {
         status.phase = VmPhase::Failed;
         status.pid = None;
         status.hardware = None;
+        status.started_at = None;
         if let Err(e) = self.sync_disks(vm).await {
             tracing::warn!(vm = %self.id, error = %e, "cannot flush the disks of the VM stopped for a failed HA check; will retry");
             status.last_error = Some(format!(
@@ -807,6 +809,7 @@ impl Worker {
         status.phase = VmPhase::Starting;
         status.pid = None;
         status.hardware = None;
+        status.started_at = None;
         status.last_error = Some(format!("{reason}; restarting"));
         self.wake(Instant::now());
         Ok(status)
@@ -847,6 +850,8 @@ impl Worker {
         if actual.is_none() {
             self.started = None;
             status.hardware = None;
+            // 켠 시각은 QEMU의 것이다(다시 켜면 새로 적는다).
+            status.started_at = None;
             // 이 노드의 pCPU·hugepages 예약도 푼다(계획 64).
             self.config.host_alloc.release(self.id);
         }
@@ -975,7 +980,7 @@ impl Worker {
                 if self.guest_hung(vm, &state).await {
                     return self.restart_hung(vm, status).await;
                 }
-                self.poll_guest(vm, &state).await;
+                self.poll_guest(vm, &state, &mut status).await;
             }
             // 방금까지 돌던 VM이 사라졌다. 왜 꺼졌는지(게스트 종료, 크래시) 이벤트로 안 뒤에 움직인다.
             // 기다려도 오지 않으면(이벤트 유실) 원하는 상태대로 다시 시작한다.
@@ -1093,6 +1098,7 @@ impl Worker {
                         status.phase = VmPhase::Stopped;
                         status.pid = None;
                         status.hardware = None;
+                        status.started_at = None;
                         return Ok(status);
                     }
                     // QMP를 붙잡는 작업(메모리 스냅샷 등) 중이면 ACPI 요청도 닿지 않는다. 요청을 보내지도
@@ -1122,6 +1128,7 @@ impl Worker {
                         status.phase = VmPhase::Stopped;
                         status.pid = None;
                         status.hardware = None;
+                        status.started_at = None;
                         return Ok(status);
                     }
                     Some(at) => self.wake(at + self.config.acpi_timeout),
@@ -1211,6 +1218,7 @@ impl Worker {
                 status.phase = VmPhase::Running;
                 status.pid = Some(state.pid);
                 status.last_error = None;
+                status.started_at = Some(unix_ms());
                 status.hardware = self
                     .started
                     .clone()
@@ -1894,7 +1902,7 @@ impl Worker {
 
     /// 게스트 정보 수집(계획 59 §8): 에이전트 채널이 있는 VM의 에이전트에서 `guest_info_interval`마다 정보를 모아 캐시에
     /// 둔다. 답하지 않으면 앞 정보를 그대로 둔다. VM이 실행 중이 아닌 동안(일시 정지 등)은 묻지 않는다.
-    async fn poll_guest(&mut self, vm: &Vm, state: &ActualState) {
+    async fn poll_guest(&mut self, vm: &Vm, state: &ActualState, status: &mut VmStatus) {
         if !vm.spec.agent_channel() {
             self.forget_guest();
             return;
@@ -1922,6 +1930,10 @@ impl Worker {
                 match self.hv.guest_info(self.id).await {
                     Ok(info) => {
                         poll.answered = true;
+                        // 알린 OS는 status에 남긴다(꺼진 뒤에도 보이게). 바뀔 때만 쓴다.
+                        if let Some(os) = info.os.as_ref().and_then(GuestOs::display) {
+                            status.guest_os = Some(os);
+                        }
                         if let Some(sink) = &self.config.guest_info {
                             sink.put(self.id, info);
                         }
@@ -2201,6 +2213,8 @@ impl Worker {
         let read_epoch = vm.status.firmware_epoch;
         let keep_hardware = status.hardware == vm.status.hardware;
         let keep_replication = status.replication == vm.status.replication;
+        let keep_started = status.started_at == vm.status.started_at;
+        let keep_guest_os = status.guest_os == vm.status.guest_os;
         let read_ha = vm.status.ha.clone().unwrap_or_default();
         let mine = status.ha.clone().unwrap_or_default();
         loop {
@@ -2222,6 +2236,12 @@ impl Worker {
             }
             if keep_replication {
                 status.replication = vm.status.replication.clone();
+            }
+            if keep_started {
+                status.started_at = vm.status.started_at;
+            }
+            if keep_guest_os {
+                status.guest_os = vm.status.guest_os.clone();
             }
             status.rule_violations = vm.status.rule_violations.clone();
             status.last_recovery = vm.status.last_recovery;
@@ -2285,6 +2305,8 @@ impl Worker {
             firmware_epoch: vm.status.firmware_epoch,
             tpm_node: vm.status.tpm_node,
             live_restore: vm.status.live_restore.clone(),
+            started_at: None,
+            guest_os: vm.status.guest_os.clone(),
         };
         self.write_status(status, vm).await?;
         self.power_off = None;
@@ -2343,6 +2365,13 @@ fn drop_stale_evict(status: &mut VmStatus, node: Uuid, spec: &VmSpec) {
 }
 
 /// `started` HA VM의 게스트 감시 시간(`ha.guest_watch`). 없으면 감시하지 않는다.
+/// 지금(유닉스 ms)
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 fn guest_watch(vm: &Vm) -> Option<Duration> {
     let ha = vm
         .spec

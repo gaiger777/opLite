@@ -42,6 +42,7 @@ import {
   type IpFacts,
   networksOf,
   osOf,
+  startedOf,
   tagsOf,
   useGuestInfos,
 } from "@/vms/facts";
@@ -145,8 +146,9 @@ export function VmListPage() {
   // 주소·OS: 지금 쪽의 도는(에이전트 채널이 있는) VM의 게스트 정보를 노드 캐시에서 읽는다. 그 밖은 이미 읽어 둔 것.
   const guestOf = useGuestInfos(pageRows);
   const ipOf = (vm: Vm) => ipFacts(vm, guestOf(vm));
-  // OS 열은 에이전트 채널이 있는 VM이 하나라도 있을 때만(스펙으로 정한다 — 답이 올 때 열이 생겨 표가 움직이지 않게)
-  const anyAgent = (vms.data ?? []).some(agentChannel);
+  // OS 열은 에이전트 채널이 있거나 OS 기록(`status.guest_os`)이 있는 VM이 하나라도 있을 때만(답이 올 때 열이 생겨 표가
+  // 움직이지 않게)
+  const anyAgent = (vms.data ?? []).some((vm) => agentChannel(vm) || !!vm.status.guest_os);
   const anyTags = (vms.data ?? []).some((vm) => tagsOf(vm).length > 0);
   // 열의 폭 단계: 사용 열을 켜면 정적인 열이 일찍 접혀 사용 열에 자리를 내준다(1440에서 표 안 가로 스크롤 없이)
   const pri = (off: Priority, on: Priority): Priority => (usageOn ? on : off);
@@ -310,6 +312,23 @@ export function VmListPage() {
           group: "use",
         }))
       : []),
+    {
+      id: "started",
+      header: t("vms.started"),
+      value: (vm) => startedOf(vm)?.getTime() ?? -1,
+      cell: (vm) => {
+        const started = startedOf(vm);
+        return started ? (
+          <Stamp time={started} className="text-muted-foreground" />
+        ) : (
+          <span className="text-muted-foreground" title={t("vms.startedUnknown")}>
+            —
+          </span>
+        );
+      },
+      numeric: true,
+      priority: pri(3.25, 4),
+    },
     {
       id: "created",
       header: t("vms.created"),

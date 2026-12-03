@@ -52,3 +52,5 @@
 1 34cdc66e572542563104ed6413b96d96b694c1e10c1459d9c17550dde04519b3
 # 근거 이름의 code·params(AiEvidence — 선택 칸, 대화 파일에 저장되나 앞 판은 모르는 칸을 버린다) — 같은 번호
 1 8ff440b1d7299b5054d14dc0f95848a3acc958266c4fb7455b41316a6e885e58
+# VM status의 켠 시각·마지막 게스트 OS(started_at·guest_os — 선택 칸, 앞 판은 모르는 칸을 버린다) — 같은 번호
+1 04c77600309fd02a54f9ecea5f55a5a5fff903c91681bb757d7efa8af0ec66bd

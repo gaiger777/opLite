@@ -38,6 +38,7 @@ async fn starts_assigned_vm_and_records_status() {
 
     let got = env.wait(vm.id, "running", running).await;
     let pid = env.pid(vm.id).await.expect("VM was not started");
+    assert!(got.status.started_at.is_some());
     assert_eq!(
         got.status,
         VmStatus {
@@ -61,8 +62,53 @@ async fn starts_assigned_vm_and_records_status() {
             firmware_epoch: 0,
             tpm_node: None,
             live_restore: None,
+            started_at: got.status.started_at,
+            guest_os: None,
         }
     );
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+/// 켠 시각(`status.started_at`): 이 노드가 QEMU를 켜고 `running`을 쓸 때 적고, QEMU가 없어지면 지우고, 다시 켜면 새로 적는다.
+/// 게스트 재부팅(QEMU는 그대로)은 바꾸지 않는다.
+#[tokio::test]
+async fn the_start_time_is_set_on_start_and_cleared_on_stop() {
+    let env = Env::start().await;
+    let vm = vm("web", env.node);
+    let before = now_ms();
+    env.create(&vm).await;
+    let first = env
+        .wait(vm.id, "running", running)
+        .await
+        .status
+        .started_at
+        .expect("started_at");
+    assert!((before..=now_ms()).contains(&first), "{first}");
+    env.hv
+        .guest_event(vm.id, orbivisor_driver::EventKind::Reset);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(env.get(vm.id).status.started_at, Some(first));
+
+    env.set_power(vm.id, PowerState::Stopped).await;
+    let stopped = env
+        .wait(vm.id, "stopped", |v| v.status.phase == VmPhase::Stopped)
+        .await;
+    assert_eq!(stopped.status.started_at, None);
+
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    env.set_power(vm.id, PowerState::Running).await;
+    let again = env
+        .wait(vm.id, "running again", |v| {
+            running(v) && v.status.started_at.is_some()
+        })
+        .await;
+    assert!(again.status.started_at.unwrap() > first);
 }
 
 /// 템플릿(계획 58)은 켜라고 해도 켜지 않고 이유를 남긴다. 보통 VM으로 되돌리면 켠다.

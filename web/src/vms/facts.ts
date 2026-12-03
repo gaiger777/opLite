@@ -82,9 +82,18 @@ export function useGuestInfos(vms: readonly Vm[]): (vm: Vm) => GuestInfoResponse
   }, [key, stamp]);
 }
 
-/** 게스트 OS(`Ubuntu 24.04`) — 에이전트가 답한 VM만. 서버에는 그 밖의 OS 기록이 없다. */
+/**
+ * 게스트 OS(`Ubuntu 24.04`): 도는 VM은 지금 에이전트의 답, 그 밖(꺼진 VM·아직 읽는 중)은 서버가 VM status에 남긴 마지막 OS
+ * (`status.guest_os`). 에이전트가 한 번도 답하지 않았으면(옛 노드가 켠 VM 포함) 없다.
+ */
 export function osOf(vm: Vm, guest: GuestInfoResponse | undefined): string | null {
-  return running(vm) && guest?.state === "answered" && guest.info ? guestOs(guest.info) : null;
+  const now = running(vm) && guest?.state === "answered" && guest.info ? guestOs(guest.info) : null;
+  return now ?? vm.status.guest_os ?? null;
+}
+
+/** QEMU를 켠 시각(`status.started_at`) — 켜져 있는 동안만 서버가 둔다. 이 판 전에 켠 VM은 다시 켤 때까지 없다. */
+export function startedOf(vm: Vm): Date | null {
+  return vm.status.started_at == null ? null : new Date(vm.status.started_at);
 }
 
 /** NIC가 붙은 네트워크 이름(차례대로, 겹침 없이) */

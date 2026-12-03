@@ -994,6 +994,17 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub live_restore: Option<crate::backup_store::LiveRestore>,
+    /// QEMU를 켠 시각(유닉스 ms). VM을 켠 노드가 `running`을 쓸 때 적고 QEMU가 없어지면(꺼짐·실패·크래시) 지운다.
+    /// 라이브 마이그레이션·게스트 재부팅은 그대로 둔다(QEMU가 이어 돈다). 이 판 전에 켠 VM은 다시 켤 때까지 없다. 옛 노드는
+    /// 이 필드를 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub started_at: Option<u64>,
+    /// 게스트 에이전트가 마지막으로 알린 OS(`Ubuntu 24.04.1 LTS`·`Debian GNU/Linux 13` — `GuestOs::display`). 꺼진 뒤에도
+    /// 남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub guest_os: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {

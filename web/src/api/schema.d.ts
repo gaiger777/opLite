@@ -14311,6 +14311,11 @@ export interface components {
                      *     다른 노드에서 켤 때 이 노드에서 변수를 받아 온다. BIOS VM은 늘 없다.
                      */
                     firmware_node?: string;
+                    /**
+                     * @description 게스트 에이전트가 마지막으로 알린 OS(`Ubuntu 24.04.1 LTS`·`Debian GNU/Linux 13` — `GuestOs::display`). 꺼진 뒤에도
+                     *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
+                     */
+                    guest_os?: string;
                     /** @description HA 재시작·옮기기 기록. 기록이 없으면 빼고 쓴다. */
                     ha?: components["schemas"]["VmHaStatus"];
                     /**
@@ -14359,6 +14364,13 @@ export interface components {
                      * @default null
                      */
                     snapshot: string | null;
+                    /**
+                     * Format: int64
+                     * @description QEMU를 켠 시각(유닉스 ms). VM을 켠 노드가 `running`을 쓸 때 적고 QEMU가 없어지면(꺼짐·실패·크래시) 지운다.
+                     *     라이브 마이그레이션·게스트 재부팅은 그대로 둔다(QEMU가 이어 돈다). 이 판 전에 켠 VM은 다시 켤 때까지 없다. 옛 노드는
+                     *     이 필드를 무시한다.
+                     */
+                    started_at?: number;
                     /**
                      * Format: uuid
                      * @description 지금 TPM 상태를 가진 노드(리뷰 2). TPM VM을 켠 노드·마이그레이션 대상·TPM을 되돌리거나 복원한 노드가 쓰고, TPM을
@@ -20005,6 +20017,11 @@ export interface components {
                  *     다른 노드에서 켤 때 이 노드에서 변수를 받아 온다. BIOS VM은 늘 없다.
                  */
                 firmware_node?: string;
+                /**
+                 * @description 게스트 에이전트가 마지막으로 알린 OS(`Ubuntu 24.04.1 LTS`·`Debian GNU/Linux 13` — `GuestOs::display`). 꺼진 뒤에도
+                 *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
+                 */
+                guest_os?: string;
                 /** @description HA 재시작·옮기기 기록. 기록이 없으면 빼고 쓴다. */
                 ha?: components["schemas"]["VmHaStatus"];
                 /**
@@ -20053,6 +20070,13 @@ export interface components {
                  * @default null
                  */
                 snapshot: string | null;
+                /**
+                 * Format: int64
+                 * @description QEMU를 켠 시각(유닉스 ms). VM을 켠 노드가 `running`을 쓸 때 적고 QEMU가 없어지면(꺼짐·실패·크래시) 지운다.
+                 *     라이브 마이그레이션·게스트 재부팅은 그대로 둔다(QEMU가 이어 돈다). 이 판 전에 켠 VM은 다시 켤 때까지 없다. 옛 노드는
+                 *     이 필드를 무시한다.
+                 */
+                started_at?: number;
                 /**
                  * Format: uuid
                  * @description 지금 TPM 상태를 가진 노드(리뷰 2). TPM VM을 켠 노드·마이그레이션 대상·TPM을 되돌리거나 복원한 노드가 쓰고, TPM을
@@ -23964,6 +23988,11 @@ export interface components {
              *     다른 노드에서 켤 때 이 노드에서 변수를 받아 온다. BIOS VM은 늘 없다.
              */
             firmware_node?: string;
+            /**
+             * @description 게스트 에이전트가 마지막으로 알린 OS(`Ubuntu 24.04.1 LTS`·`Debian GNU/Linux 13` — `GuestOs::display`). 꺼진 뒤에도
+             *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
+             */
+            guest_os?: string;
             /** @description HA 재시작·옮기기 기록. 기록이 없으면 빼고 쓴다. */
             ha?: components["schemas"]["VmHaStatus"];
             /**
@@ -24012,6 +24041,13 @@ export interface components {
              * @default null
              */
             snapshot: string | null;
+            /**
+             * Format: int64
+             * @description QEMU를 켠 시각(유닉스 ms). VM을 켠 노드가 `running`을 쓸 때 적고 QEMU가 없어지면(꺼짐·실패·크래시) 지운다.
+             *     라이브 마이그레이션·게스트 재부팅은 그대로 둔다(QEMU가 이어 돈다). 이 판 전에 켠 VM은 다시 켤 때까지 없다. 옛 노드는
+             *     이 필드를 무시한다.
+             */
+            started_at?: number;
             /**
              * Format: uuid
              * @description 지금 TPM 상태를 가진 노드(리뷰 2). TPM VM을 켠 노드·마이그레이션 대상·TPM을 되돌리거나 복원한 노드가 쓰고, TPM을

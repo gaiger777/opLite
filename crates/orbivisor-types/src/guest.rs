@@ -68,6 +68,17 @@ pub struct GuestOs {
     pub kernel: Option<String>,
 }
 
+impl GuestOs {
+    /// 보일 이름: `pretty-name`(없으면 `id`), 이름에 버전이 없으면 버전을 붙인다(웹 `guestOs`와 같은 글).
+    pub fn display(&self) -> Option<String> {
+        let name = self.name.as_deref().or(self.id.as_deref())?;
+        Some(match &self.version {
+            Some(v) if !name.contains(v.as_str()) => format!("{name} {v}"),
+            _ => name.to_string(),
+        })
+    }
+}
+
 /// 게스트의 NIC 하나
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

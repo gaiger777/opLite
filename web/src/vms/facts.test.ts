@@ -1,6 +1,6 @@
 import type { Vm } from "@/api/types";
 import { vm } from "@/test/fixtures";
-import { createdOf, disksOf, ipFacts, networksOf, osOf, tagsOf } from "@/vms/facts";
+import { createdOf, disksOf, ipFacts, networksOf, osOf, startedOf, tagsOf } from "@/vms/facts";
 
 const nic = { network: "blue", model: "virtio" as const, mac: null };
 const running = (extra: Partial<Vm["spec"]> = {}) =>
@@ -69,4 +69,21 @@ it("reads networks, disks, labels, OS and the creation time", () => {
   expect(osOf(v, { state: "no_agent" })).toBeNull();
   // 리소스 id(UUIDv7)의 앞 48비트가 만든 시각(ms)
   expect(createdOf(vm("a", "running")).getTime()).toBe(0x019a0f3c0000);
+});
+
+// 서버가 VM status에 남긴 것: 켠 시각(켜져 있는 동안), 마지막으로 알린 게스트 OS(꺼진 뒤에도)
+it("reads the start time and the remembered guest OS from the status", () => {
+  const on = vm("a", "running", {
+    status: { ...vm("a", "running").status, started_at: 1_796_283_463_910, guest_os: "Debian 13" },
+  });
+  expect(startedOf(on)?.getTime()).toBe(1_796_283_463_910);
+  expect(startedOf(vm("a", "running"))).toBeNull();
+  // 지금 에이전트의 답이 먼저, 없거나(읽는 중·꺼짐) 답하지 않으면 남긴 OS
+  expect(osOf(on, answered([], "Debian GNU/Linux 13"))).toBe("Debian GNU/Linux 13");
+  expect(osOf(on, undefined)).toBe("Debian 13");
+  const off = vm("a", "stopped", {
+    status: { ...vm("a", "stopped").status, guest_os: "Ubuntu 24.04.1 LTS" },
+  });
+  expect(osOf(off, answered([], "Old answer"))).toBe("Ubuntu 24.04.1 LTS");
+  expect(osOf(vm("a", "stopped"), undefined)).toBeNull();
 });

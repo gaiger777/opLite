@@ -130,6 +130,13 @@ async fn received_vm_is_continued_after_the_commit() {
     let source = Uuid::now_v7();
     let mut vm = vm("web", source);
     env.create(&vm).await;
+    // 원본 노드가 켠 시각: 라이브 마이그레이션은 QEMU를 이어 돌리므로 넘겨받아도 그대로다.
+    let mut status = env.get(vm.id).status;
+    status.started_at = Some(1_796_000_000_000);
+    env.cluster
+        .update_status::<VmSpec>(vm.id, &status)
+        .await
+        .unwrap();
     mark_migrating(&env, vm.id, env.node).await;
 
     let spec = VmRuntimeSpec {
@@ -178,6 +185,7 @@ async fn received_vm_is_continued_after_the_commit() {
         })
         .await;
     assert!(got.status.pid.is_some());
+    assert_eq!(got.status.started_at, Some(1_796_000_000_000));
     let deadline = std::time::Instant::now() + common::WAIT;
     while env.hv.is_incoming(vm.id) {
         assert!(std::time::Instant::now() < deadline, "still incoming");

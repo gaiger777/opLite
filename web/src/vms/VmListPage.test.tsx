@@ -1245,6 +1245,30 @@ describe("VM list v2", () => {
     expect(within(drawer).getByText("Agent off")).toBeInTheDocument();
   });
 
+  it("shows when a running VM was started and the remembered OS of a stopped VM", async () => {
+    const on = make("on", "running", { day: 2 });
+    on.status = { ...on.status, started_at: new Date(2026, 11, 3, 9, 15, 30).getTime() };
+    const off = make("off", "stopped", { day: 1 });
+    off.status = { ...off.status, guest_os: "Ubuntu 24.04.1 LTS" };
+    mockLists({ vm: [on, off], node: [NODE], volume: [] });
+    const user = userEvent.setup();
+    renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "on" });
+    expect(screen.getByRole("columnheader", { name: /Started/ })).toBeInTheDocument();
+    expect(rowOf("on")).toHaveTextContent("2026-12-03 09:15:30");
+    expect(rowOf("off")).toHaveTextContent("Ubuntu 24.04.1 LTS");
+    await user.click(screen.getByRole("button", { name: "Preview on" }));
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getByText("Started")).toBeInTheDocument();
+    expect(drawer).toHaveTextContent("2026-12-03 09:15:30");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Preview off" }));
+    const offDrawer = await screen.findByRole("dialog", { name: "off" });
+    expect(within(offDrawer).getByText("Guest OS")).toBeInTheDocument();
+    expect(offDrawer).toHaveTextContent("Ubuntu 24.04.1 LTS");
+    expect(within(offDrawer).queryByText("Started")).toBeNull();
+  });
+
   it("filters by network with a chip", async () => {
     const a = make("alpha", "stopped", { nics: nic("blue") });
     const b = make("beta", "stopped", { nics: nic("green") });
