@@ -5,10 +5,10 @@ import { useNavigate } from "react-router";
 import { useList } from "@/api/live";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { Field } from "@/components/Field";
+import { FilePicker } from "@/components/FilePicker";
 import { Input } from "@/components/ui/input";
 import { importNameError } from "@/imports/imports";
 import { startOvaUpload } from "@/imports/ova";
-import { formatBytes } from "@/lib/format";
 import type { FlowProps } from "@/migrate/flow";
 import { ImportTargetStep } from "@/migrate/ImportTargetStep";
 import { StepForm } from "@/migrate/WizardSteps";
@@ -97,16 +97,10 @@ export function OvaFlow({ onBack, onStep }: FlowProps) {
         id="ova-file"
         label={t("imports.file")}
         error={errors.file}
-        help={file ? formatBytes(file.size) : t("help.imports.ovaFile")}
+        help={t("help.imports.ovaFile")}
       >
         {(a11y) => (
-          <Input
-            id="ova-file"
-            type="file"
-            accept=".ova"
-            onChange={(e) => choose(e.target.files?.[0] ?? null)}
-            {...a11y}
-          />
+          <FilePicker id="ova-file" accept=".ova" file={file} onChange={choose} {...a11y} />
         )}
       </Field>
       <Field

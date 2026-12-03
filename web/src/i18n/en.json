@@ -1657,7 +1657,10 @@
     "copyHint": "Each backup of this schedule is also copied there once it is ready, such as from a fast local store to S3.",
     "noCopy": "Do not copy",
     "copyKeepLabel": "{{unit}} (copies)",
-    "copyKeepHint": "Retention of the copies in the copy store. Leave all empty to use the job's retention."
+    "copyKeepHint": "Retention of the copies in the copy store. Leave all empty to use the job's retention.",
+    "section": {
+      "keep": "Retention and copies"
+    }
   },
   "imports": {
     "uploadTitle": "Upload an OVA",
@@ -1781,7 +1784,10 @@
     "name": "Use 1–63 lowercase letters, digits and -, not starting or ending with -.",
     "discardTitle": "Discard what you entered?",
     "discardDescription": "Closing now loses what you entered.",
-    "discard": "Discard"
+    "discard": "Discard",
+    "section": {
+      "basics": "Basics"
+    }
   },
   "volumes": {
     "pool": "Storage pool",
@@ -2066,7 +2072,8 @@
       "noBackupKind": "Only directory and NFS pools hold backups.",
       "backupsKeep": "It can't be turned off while backups remain."
     },
-    "notFound": "Storage pool {{name}} was not found."
+    "notFound": "Storage pool {{name}} was not found.",
+    "connection": "Connection details"
   },
   "networks": {
     "kind": "Type",
@@ -4050,7 +4057,10 @@
         "any": "vCPU or memory",
         "cpu": "vCPU only",
         "memory": "Memory only"
-      }
+      },
+      "notify": "Notify",
+      "ruleSection": "Rule",
+      "durationScope": "Duration and scope"
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",
@@ -5814,17 +5824,8 @@
     "deleted": "Backup store {{name}} deleted.",
     "createTitle": "Create a backup store",
     "createDescription": "Choose where the pieces go, whether they are encrypted, and when space cleanup and verification run.",
-    "steps": "Steps",
-    "step": {
-      "backend": "Backend",
-      "encryption": "Encryption",
-      "schedule": "Schedule",
-      "key": "Recovery key"
-    },
     "created": "Backup store {{name}} created. It is being initialized.",
     "done": "Done",
-    "back": "Back",
-    "next": "Next",
     "poolHint": "A directory or NFS pool that stores backups. The store lives in store/<id> inside the pool.",
     "endpoint": "Endpoint",
     "endpointHint": "An https:// URL, such as https://s3.eu-central-1.amazonaws.com or your MinIO address.",
@@ -6040,7 +6041,12 @@
       "owned_other": "{{count}} keys that belong to backups Orbivisor knows are not hidden.",
       "failed": "The recovery failed."
     },
-    "recovering": "Recovering to a point in time"
+    "recovering": "Recovering to a point in time",
+    "section": {
+      "backend": "Location",
+      "schedule": "Cleanup and verification",
+      "lock": "Backup lock"
+    }
   },
   "liveRestore": {
     "switch": "Live restore (start right away)",

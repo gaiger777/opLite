@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-// 계획 82-7: HA 검사 편집기로 `(link(bond0) and pool(nas)) or power_off` 검사를 만든다(공유 풀 `nas`는 Rust 테스트가 CLI로
+// 계획 82-7(85-6에서 간단한 만들기 서랍 크기 확인을 더함): HA 검사 편집기로 `(link(bond0) and pool(nas)) or power_off` 검사를 만든다(공유 풀 `nas`는 Rust 테스트가 CLI로
 // 만듦). 실패하면 "전원 끄기"를 고르면 새 검사는 관찰 모드로 켜지고, 안전 검사·지금 평가를 지난 뒤 저장해 목록에 "관찰" 배지와
 // "관찰 중" 띠가 보이는지 본다. 저장한 spec은 Rust 테스트(`crates/orbivisord/tests/web.rs`)가 본다.
 const user = process.env.ORBIVISOR_USER ?? "admin";
@@ -17,7 +17,21 @@ test("builds an HA check from several conditions in observe mode", async ({ page
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
 
+  // 계획 85-6: 간단한 검사 만들기는 옆 서랍이다 — 1440×900에서 서랍 본문 안 스크롤이 없고 단추 줄은 본문 밖(칸을 덮지 않는다)
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/ha-checks");
+  await page.getByRole("button", { name: "Create HA check" }).first().click();
+  const sheet = page.getByRole("dialog", { name: "Create HA check" });
+  await expect(sheet).toHaveAttribute("data-slot", "create-sheet");
+  const body = sheet.locator("[data-slot=create-sheet-body]");
+  await expect(body.getByLabel("Name", { exact: true })).toBeVisible();
+  expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+  const footer = sheet.locator("[data-slot=create-sheet-footer]");
+  const [bodyBox, footerBox] = [await body.boundingBox(), await footer.boundingBox()];
+  expect(bodyBox!.y + bodyBox!.height).toBeLessThanOrEqual(footerBox!.y + 1);
+  await footer.getByRole("button", { name: "Cancel" }).click();
+  await expect(sheet).toBeHidden();
+
   await page.getByRole("link", { name: "Create with several conditions" }).click();
   await expect(
     page.getByRole("heading", { name: "New HA check (several conditions)" }),

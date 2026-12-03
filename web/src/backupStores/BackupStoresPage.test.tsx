@@ -126,23 +126,23 @@ it("creates an encrypted store and does not close until the recovery key is stor
   const { container } = renderPage(<BackupStoresPage />);
   await user.click(await screen.findByRole("button", { name: "Create a backup store" }));
   const wizard = await screen.findByRole("dialog", { name: "Create a backup store" });
-  expect(within(wizard).getByRole("listitem", { current: "step" })).toHaveTextContent("1. Backend");
+  // 계획 85-6: 단계 셋이 옆 서랍의 구획 셋이다 — 단추 줄은 본문 밖에 붙는다
+  expect(wizard).toHaveAttribute("data-slot", "create-sheet");
+  for (const name of ["Location", "Encryption", "Cleanup and verification"]) {
+    expect(within(wizard).getByRole("region", { name })).toBeVisible();
+  }
+  const sheetBody = wizard.querySelector("[data-slot=create-sheet-body]")!;
+  expect(sheetBody.contains(within(wizard).getByRole("button", { name: "Create" }))).toBe(false);
   await expectNoAxeViolations(container, { disable: ["region"] });
-  // ① 이름이 없으면 넘어가지 않는다.
-  await user.click(within(wizard).getByRole("button", { name: "Next" }));
+  // 이름이 없으면 만들지 않는다.
+  await user.click(within(wizard).getByRole("button", { name: "Create" }));
   expect(within(wizard).getByText(/^Use 1–63 lowercase letters/)).toBeVisible();
+  expect(sheetBody).toBeVisible();
   await user.type(within(wizard).getByLabelText("Name"), "st");
   expect(within(wizard).getByLabelText("Backup pool")).toHaveValue("bk");
-  await user.click(within(wizard).getByRole("button", { name: "Next" }));
-  // ② 새 키
+  // 새 키
   await user.click(within(wizard).getByRole("radio", { name: /Encrypt with a new key/ }));
-  expect(within(wizard).getByRole("listitem", { current: "step" })).toHaveTextContent(
-    "2. Encryption",
-  );
-  // 새 키면 ④ 복구 키 단계가 있다.
-  expect(within(wizard).getByText("4. Recovery key")).toBeVisible();
-  await user.click(within(wizard).getByRole("button", { name: "Next" }));
-  // ③ 일정의 기본: GC 매일 05:00, 검증 일요일 06:00
+  // 일정의 기본: GC 매일 05:00, 검증 일요일 06:00
   expect(within(wizard).getByLabelText("Cleanup time (UTC)")).toHaveValue("05:00");
   expect(within(wizard).getByLabelText("Verify time (UTC)")).toHaveValue("06:00");
   await user.click(within(wizard).getByRole("button", { name: "Create" }));
@@ -197,7 +197,7 @@ it("asks for the S3 endpoint, bucket and credentials and imports a recovery key"
   const wizard = await screen.findByRole("dialog", { name: "Create a backup store" });
   await user.type(within(wizard).getByLabelText("Name"), "dr");
   await user.selectOptions(within(wizard).getByLabelText("Backend"), "s3");
-  await user.click(within(wizard).getByRole("button", { name: "Next" }));
+  await user.click(within(wizard).getByRole("button", { name: "Create" }));
   expect(
     within(wizard).getByText("Enter an https:// URL with only a host and an optional port."),
   ).toBeVisible();
@@ -213,16 +213,14 @@ it("asks for the S3 endpoint, bucket and credentials and imports a recovery key"
   await user.type(within(wizard).getByLabelText("Access key ID"), "AK");
   await user.type(within(wizard).getByLabelText("Secret access key"), "SK");
   await user.click(within(wizard).getByLabelText("Attach read-only"));
-  await user.click(within(wizard).getByRole("button", { name: "Next" }));
   // 읽기 전용이면 새 키를 고를 수 없다.
   expect(within(wizard).queryByRole("radio", { name: /Encrypt with a new key/ })).toBeNull();
   await user.click(within(wizard).getByRole("radio", { name: /Use a recovery key/ }));
   await user.type(within(wizard).getByLabelText("Recovery key"), "nope");
-  await user.click(within(wizard).getByRole("button", { name: "Next" }));
+  await user.click(within(wizard).getByRole("button", { name: "Create" }));
   expect(within(wizard).getByText("Enter a recovery key that starts with OPK1-.")).toBeVisible();
   await user.clear(within(wizard).getByLabelText("Recovery key"));
   await user.type(within(wizard).getByLabelText("Recovery key"), KEY);
-  await user.click(within(wizard).getByRole("button", { name: "Next" }));
   await user.click(within(wizard).getByLabelText("Verify on a schedule"));
   await user.click(within(wizard).getByRole("button", { name: "Create" }));
   // 새 키가 아니면 복구 키 화면 없이 닫는다.
@@ -351,17 +349,17 @@ it("hides store changes and the key actions from operators", async () => {
   expect(screen.queryByRole("button", { name: "Delete local" })).toBeNull();
 });
 
-// 리뷰 1(M3): 백업 풀이 없으면 "다음"이 막힌 까닭을 보인다.
-it("explains why Next does nothing when no pool stores backups", async () => {
+// 리뷰 1(M3): 백업 풀이 없으면 만들기가 막힌 까닭을 보인다.
+it("explains why Create does nothing when no pool stores backups", async () => {
   const user = userEvent.setup();
   mockLists({ node: [NODE], "storage-pool": [pool("vmdisks")] });
   renderPage(<BackupStoresPage />);
   await user.click(await screen.findByRole("button", { name: "Create a backup store" }));
   const wizard = await screen.findByRole("dialog", { name: "Create a backup store" });
   await user.type(within(wizard).getByLabelText("Name"), "st");
-  await user.click(within(wizard).getByRole("button", { name: "Next" }));
+  await user.click(within(wizard).getByRole("button", { name: "Create" }));
   expect(within(wizard).getByRole("alert")).toHaveTextContent(/^No storage pool stores backups/);
-  expect(within(wizard).getByRole("listitem", { current: "step" })).toHaveTextContent("1. Backend");
+  expect(screen.getByRole("dialog", { name: "Create a backup store" })).toBeVisible();
 });
 
 // 리뷰 1(M2): 넘겨받기는 `cluster.admin`만으로 보이고, escrow·넘겨받기는 준비된 저장소에서만 된다.

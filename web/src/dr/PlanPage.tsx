@@ -10,6 +10,7 @@ import {
   ShieldOff,
   Trash2,
 } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -21,6 +22,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { Section } from "@/components/Section";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import {
@@ -63,6 +65,7 @@ import { PlanEditor } from "@/dr/PlanEditor";
 import { UpgradeNotice } from "@/dr/PlansPage";
 import { cancelText, ReadinessCell, RpoBar, RunStateChip } from "@/dr/parts";
 import { formatTime } from "@/lib/format";
+import { WizardActions, WizardSteps } from "@/migrate/WizardSteps";
 import { useRemotes } from "@/remotes/remotes";
 
 const TABS = ["overview", "plan", "runs"] as const;
@@ -769,7 +772,25 @@ function OtherPlanLink({ plan }: { plan: string }) {
   );
 }
 
-/** 새 계획(`/dr-plans/-new`): 같은 편집으로 만든다(`POST /dr-plans`). */
+/** 새 계획의 단계(계획 85-6 틀 T3-C): 기본 → VM·차례 → 네트워크 맞추기 → 확인 */
+const NEW_STEPS = ["basics", "groups", "maps", "confirm"] as const;
+type NewStep = (typeof NEW_STEPS)[number];
+
+/** 검사 오류 칸(`validate`)이 어느 단계의 것인지 */
+function stepOfError(key: string): NewStep {
+  if (/^(g\d|groups$|vms$)/.test(key)) {
+    return "groups";
+  }
+  if (/^(net|sg|tnet)\d/.test(key)) {
+    return "maps";
+  }
+  return "basics";
+}
+
+/**
+ * 새 계획(`/dr-plans/-new`, 계획 85-6 — 단계 화면): 위 단계 줄 + 본문(같은 편집의 구획 하나) + 오른쪽 고정 요약 + 아래
+ * [뒤로][다음]. "다음"은 그 단계의 칸만 보고, 마지막 "확인"에서 만든다(`POST /dr-plans` — 보내는 본문은 계획 탭 편집과 같다).
+ */
 export function NewPlanPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -782,12 +803,29 @@ export function NewPlanPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<{ message: string; other?: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [at, setAt] = useState(0);
+  const step = NEW_STEPS[at]!;
   const allowed = perms.can("write", "recovery-plan");
+  const stepName = (s: NewStep) => t(`dr.wizard.step.${s}`);
+
+  /** 이 단계(들)의 칸을 본다. 틀린 칸이 있으면 그 단계로 가서 false. */
+  function check(upto: number): boolean {
+    const found = Object.fromEntries(
+      Object.entries(validate(draft, true)).filter(
+        ([key]) => NEW_STEPS.indexOf(stepOfError(key)) <= upto,
+      ),
+    );
+    setErrors(found);
+    const keys = Object.keys(found);
+    if (keys.length === 0) {
+      return true;
+    }
+    setAt(Math.min(...keys.map((key) => NEW_STEPS.indexOf(stepOfError(key)))));
+    return false;
+  }
 
   async function create() {
-    const found = validate(draft, true);
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
+    if (!check(NEW_STEPS.length - 1)) {
       return;
     }
     setBusy(true);
@@ -808,7 +846,7 @@ export function NewPlanPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       <PageHeader
         title={t("dr.plans.newTitle")}
         description={t("dr.plans.newDescription")}
@@ -821,35 +859,162 @@ export function NewPlanPage() {
         </p>
       ) : (
         <>
-          <PlanEditor
-            draft={draft}
-            onChange={setDraft}
-            isNew
-            readOnly={busy}
-            errors={errors}
-            remotes={remotes.data ?? []}
+          <WizardSteps
+            steps={NEW_STEPS}
+            current={at}
+            label={t("dr.wizard.steps")}
+            name={stepName}
           />
-          {failure && (
-            <p role="alert" className="flex flex-wrap gap-2 text-sm text-destructive">
-              <span>{failure.message}</span>
-              {failure.other && <OtherPlanLink plan={failure.other} />}
-            </p>
-          )}
-          {Object.keys(errors).length > 0 && (
-            <p role="alert" className="text-sm text-destructive">
-              {t("dr.edit.fix")}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <Button disabled={busy || old.length > 0} onClick={() => void create()}>
-              {t("common.create")}
-            </Button>
-            <Button variant="outline" asChild>
-              <Link to="/dr-plans">{t("common.cancel")}</Link>
-            </Button>
+          <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <form
+              noValidate
+              aria-label={stepName(step)}
+              className="flex min-w-0 flex-col gap-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (step === "confirm") {
+                  void create();
+                } else if (check(at)) {
+                  setAt(at + 1);
+                }
+              }}
+            >
+              {step === "confirm" ? (
+                <PlanConfirm draft={draft} />
+              ) : (
+                <PlanEditor
+                  draft={draft}
+                  onChange={setDraft}
+                  isNew
+                  readOnly={busy}
+                  errors={errors}
+                  remotes={remotes.data ?? []}
+                  only={step}
+                />
+              )}
+              {failure && (
+                <p role="alert" className="flex flex-wrap gap-2 text-sm text-destructive">
+                  <span>{failure.message}</span>
+                  {failure.other && <OtherPlanLink plan={failure.other} />}
+                </p>
+              )}
+              {Object.keys(errors).length > 0 && (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("dr.edit.fix")}
+                </p>
+              )}
+              <WizardActions>
+                <Button variant="outline" asChild>
+                  <Link to="/dr-plans">{t("common.cancel")}</Link>
+                </Button>
+                {at > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      setErrors({});
+                      setAt(at - 1);
+                    }}
+                  >
+                    {t("dr.wizard.back")}
+                  </Button>
+                )}
+                {step === "confirm" ? (
+                  <Button type="submit" disabled={busy || old.length > 0}>
+                    {t("common.create")}
+                  </Button>
+                ) : (
+                  <Button type="submit" disabled={busy}>
+                    {t("dr.wizard.next", { step: stepName(NEW_STEPS[at + 1]!) })}
+                    <ChevronRight />
+                  </Button>
+                )}
+              </WizardActions>
+            </form>
+            <PlanSummary draft={draft} />
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** 맵 줄 가운데 찬 것(비운 줄은 보내지 않는다) */
+const filled = (pairs: Draft["networks"]) => pairs.filter((p) => p.from.trim() || p.to.trim());
+
+/** 새 계획 오른쪽 고정 요약: 지금까지 고른 것 */
+function PlanSummary({ draft }: { draft: Draft }) {
+  const { t } = useTranslation();
+  const vms = draft.groups.reduce((n, g) => n + g.vms.length, 0);
+  const maps =
+    filled(draft.networks).length +
+    filled(draft.securityGroups).length +
+    filled(draft.testNetworks).length;
+  const rows: [string, string][] = [
+    [t("common.name"), draft.name || "—"],
+    [t("dr.plan.source"), draft.source || "—"],
+    [t("dr.edit.pool"), draft.pool || "—"],
+    [t("dr.edit.rpo"), draft.rpoHours || "—"],
+    [t("dr.edit.groups"), t("dr.wizard.groupsCount", { groups: draft.groups.length, vms })],
+    [t("dr.wizard.maps"), String(maps)],
+  ];
+  return (
+    <aside
+      aria-labelledby="dr-new-summary"
+      className="flex h-fit flex-col gap-3 rounded-[10px] border bg-card p-5 shadow-[0_1px_2px_oklch(0_0_0/6%)] lg:sticky lg:top-4"
+    >
+      <h2 id="dr-new-summary" className="font-semibold">
+        {t("dr.wizard.summary")}
+      </h2>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="[overflow-wrap:anywhere]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </aside>
+  );
+}
+
+/** 확인 단계: 부팅 차례와 맞출 이름을 한눈에(고치려면 "뒤로") */
+function PlanConfirm({ draft }: { draft: Draft }) {
+  const { t } = useTranslation();
+  const maps: [string, Draft["networks"]][] = [
+    [t("dr.edit.networks"), filled(draft.networks)],
+    [t("dr.edit.securityGroups"), filled(draft.securityGroups)],
+    [t("dr.edit.testNetworks"), filled(draft.testNetworks)],
+  ];
+  return (
+    <div className="flex flex-col gap-5">
+      <Section title={t("dr.edit.groups")} description={t("dr.wizard.confirmHint")}>
+        <ol className="flex flex-col gap-2">
+          {draft.groups.map((g, i) => (
+            <li key={g.key} className="rounded-lg border p-3 text-sm">
+              <p className="font-medium">{t("dr.edit.groupLabel", { n: i + 1, name: g.name })}</p>
+              <p className="text-muted-foreground">
+                {t(`dr.wait.${g.wait}`)} · {g.vms.map((v) => v.vm).join(", ") || "—"}
+              </p>
+            </li>
+          ))}
+        </ol>
+      </Section>
+      <Section title={t("dr.wizard.maps")}>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+          {maps.map(([label, pairs]) => (
+            <div key={label} className="contents">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="[overflow-wrap:anywhere]">
+                {pairs.length === 0
+                  ? t("dr.edit.noMappings")
+                  : pairs.map((p) => `${p.from} → ${p.to}`).join(", ")}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </Section>
     </div>
   );
 }

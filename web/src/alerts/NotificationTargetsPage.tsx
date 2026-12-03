@@ -21,7 +21,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip } from "@/components/StatusChip";
 import { TableMessage } from "@/components/TableMessage";
@@ -308,8 +308,9 @@ function TargetDialog({
     change({ headers: form.headers.map((h, j) => (j === i ? { ...h, ...part } : h)) });
 
   return (
-    <FormDialog
-      size="lg"
+    <CreateSheet
+      // SMTP 칸이 많다 — 1440에서도 칸이 두 줄로 나란히 들어 서랍 안 스크롤이 없다
+      size="xl"
       title={
         target
           ? t("alerts.targets.editTitle", { name: target.name })
@@ -321,275 +322,267 @@ function TargetDialog({
       onClose={onClose}
       onSubmit={submit}
     >
-      <div className="flex flex-col gap-4">
-        {/* 종류는 만들 때만 고른다. */}
-        {!target && (
-          <Field
-            id="target-kind"
-            label={t("alerts.targets.kind")}
-            help={t("help.notificationTargets.kind")}
-            info="notificationTargets.kind"
-          >
-            {(a11y) => (
-              <NativeSelect
-                id="target-kind"
-                className="w-full"
-                value={form.kind}
-                onChange={(e) => {
-                  change({ kind: e.target.value as TargetForm["kind"] });
-                  setErrors({});
-                }}
-                {...a11y}
-              >
-                <NativeSelectOption value="webhook">
-                  {t("alerts.targets.kinds.webhook")}
-                </NativeSelectOption>
-                <NativeSelectOption value="smtp">
-                  {t("alerts.targets.kinds.smtp")}
-                </NativeSelectOption>
-              </NativeSelect>
-            )}
-          </Field>
-        )}
+      {/* 종류는 만들 때만 고른다. */}
+      {!target && (
         <Field
-          id="target-name"
-          label={t("common.name")}
-          error={errors.name}
-          help={t("help.notificationTargets.name")}
+          id="target-kind"
+          label={t("alerts.targets.kind")}
+          help={t("help.notificationTargets.kind")}
+          info="notificationTargets.kind"
         >
           {(a11y) => (
-            <Input
-              id="target-name"
-              autoComplete="off"
-              readOnly={target !== null}
-              value={form.name}
-              onChange={(e) => change({ name: e.target.value })}
+            <NativeSelect
+              id="target-kind"
+              className="w-full"
+              value={form.kind}
+              onChange={(e) => {
+                change({ kind: e.target.value as TargetForm["kind"] });
+                setErrors({});
+              }}
               {...a11y}
-            />
+            >
+              <NativeSelectOption value="webhook">
+                {t("alerts.targets.kinds.webhook")}
+              </NativeSelectOption>
+              <NativeSelectOption value="smtp">{t("alerts.targets.kinds.smtp")}</NativeSelectOption>
+            </NativeSelect>
           )}
         </Field>
-        {form.kind === "smtp" ? (
-          <>
+      )}
+      <Field
+        id="target-name"
+        label={t("common.name")}
+        error={errors.name}
+        help={t("help.notificationTargets.name")}
+      >
+        {(a11y) => (
+          <Input
+            id="target-name"
+            autoComplete="off"
+            readOnly={target !== null}
+            value={form.name}
+            onChange={(e) => change({ name: e.target.value })}
+            {...a11y}
+          />
+        )}
+      </Field>
+      {form.kind === "smtp" ? (
+        <>
+          {text(
+            "target-host",
+            "host",
+            t("alerts.targets.host"),
+            t("help.notificationTargets.host"),
+          )}
+          <div className="grid grid-cols-2 gap-2">
             {text(
-              "target-host",
-              "host",
-              t("alerts.targets.host"),
-              t("help.notificationTargets.host"),
-            )}
-            <div className="grid grid-cols-2 gap-2">
-              {text(
-                "target-port",
-                "port",
-                t("alerts.targets.port"),
-                t("help.notificationTargets.port"),
-              )}
-              <Field
-                id="target-tls"
-                label={t("alerts.targets.tls")}
-                help={t("help.notificationTargets.tls")}
-              >
-                {(a11y) => (
-                  <NativeSelect
-                    id="target-tls"
-                    className="w-full"
-                    value={form.tls}
-                    onChange={(e) => change({ tls: e.target.value as TargetForm["tls"] })}
-                    {...a11y}
-                  >
-                    {SMTP_TLS.map((tls) => (
-                      <NativeSelectOption key={tls} value={tls}>
-                        {t(`alerts.targets.tlsModes.${tls}`)}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                )}
-              </Field>
-            </div>
-            {text("target-user", "user", t("alerts.targets.user"), t("alerts.targets.userHint"))}
-            <Field
-              id="target-password"
-              label={t("alerts.targets.password")}
-              error={errors.password}
-              help={
-                hasPassword
-                  ? t("alerts.targets.secretSaved")
-                  : t("help.notificationTargets.password")
-              }
-            >
-              {(a11y) => (
-                <Input
-                  id="target-password"
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={form.clearPassword}
-                  value={form.password}
-                  onChange={(e) => change({ password: e.target.value })}
-                  {...a11y}
-                />
-              )}
-            </Field>
-            {hasPassword && (
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="target-clear-password"
-                  checked={form.clearPassword}
-                  onCheckedChange={(on) => change({ clearPassword: on === true, password: "" })}
-                />
-                <Label htmlFor="target-clear-password">{t("alerts.targets.clearPassword")}</Label>
-              </div>
-            )}
-            {text(
-              "target-from",
-              "from",
-              t("alerts.targets.from"),
-              t("help.notificationTargets.from"),
-            )}
-            {text("target-to", "to", t("alerts.targets.to"), t("alerts.targets.toHint"))}
-          </>
-        ) : (
-          <>
-            {text(
-              "target-url",
-              "url",
-              t("alerts.targets.url"),
-              target ? t("alerts.targets.urlSaved") : t("alerts.targets.urlHint"),
+              "target-port",
+              "port",
+              t("alerts.targets.port"),
+              t("help.notificationTargets.port"),
             )}
             <Field
-              id="target-format"
-              label={t("alerts.targets.format")}
-              help={t("help.notificationTargets.format")}
-              info="notificationTargets.format"
+              id="target-tls"
+              label={t("alerts.targets.tls")}
+              help={t("help.notificationTargets.tls")}
             >
               {(a11y) => (
                 <NativeSelect
-                  id="target-format"
+                  id="target-tls"
                   className="w-full"
-                  value={form.format}
-                  onChange={(e) => change({ format: e.target.value as TargetForm["format"] })}
+                  value={form.tls}
+                  onChange={(e) => change({ tls: e.target.value as TargetForm["tls"] })}
                   {...a11y}
                 >
-                  {WEBHOOK_FORMATS.map((f) => (
-                    <NativeSelectOption key={f} value={f}>
-                      {t(`alerts.targets.formats.${f}`)}
+                  {SMTP_TLS.map((tls) => (
+                    <NativeSelectOption key={tls} value={tls}>
+                      {t(`alerts.targets.tlsModes.${tls}`)}
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>
               )}
             </Field>
-            {usesToken(form.format) && (
-              <>
-                <Field
-                  id="target-token"
-                  label={t("alerts.targets.token")}
-                  error={errors.token}
-                  help={
-                    hasToken ? t("alerts.targets.secretSaved") : t("help.notificationTargets.token")
-                  }
-                >
-                  {(a11y) => (
-                    <Input
-                      id="target-token"
-                      type="password"
-                      autoComplete="new-password"
-                      disabled={form.clearToken}
-                      value={form.token}
-                      onChange={(e) => change({ token: e.target.value })}
-                      {...a11y}
-                    />
-                  )}
-                </Field>
-                {hasToken && (
-                  <div className="flex items-center gap-2">
-                    <Checkbox
-                      id="target-clear-token"
-                      checked={form.clearToken}
-                      onCheckedChange={(on) => change({ clearToken: on === true, token: "" })}
-                    />
-                    <Label htmlFor="target-clear-token">{t("alerts.targets.clearToken")}</Label>
-                  </div>
-                )}
-              </>
+          </div>
+          {text("target-user", "user", t("alerts.targets.user"), t("alerts.targets.userHint"))}
+          <Field
+            id="target-password"
+            label={t("alerts.targets.password")}
+            error={errors.password}
+            help={
+              hasPassword ? t("alerts.targets.secretSaved") : t("help.notificationTargets.password")
+            }
+          >
+            {(a11y) => (
+              <Input
+                id="target-password"
+                type="password"
+                autoComplete="new-password"
+                disabled={form.clearPassword}
+                value={form.password}
+                onChange={(e) => change({ password: e.target.value })}
+                {...a11y}
+              />
             )}
-            {errors.token && !usesToken(form.format) && (
-              <p className="text-xs text-destructive">{t(errors.token)}</p>
+          </Field>
+          {hasPassword && (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="target-clear-password"
+                checked={form.clearPassword}
+                onCheckedChange={(on) => change({ clearPassword: on === true, password: "" })}
+              />
+              <Label htmlFor="target-clear-password">{t("alerts.targets.clearPassword")}</Label>
+            </div>
+          )}
+          {text(
+            "target-from",
+            "from",
+            t("alerts.targets.from"),
+            t("help.notificationTargets.from"),
+          )}
+          {text("target-to", "to", t("alerts.targets.to"), t("alerts.targets.toHint"))}
+        </>
+      ) : (
+        <>
+          {text(
+            "target-url",
+            "url",
+            t("alerts.targets.url"),
+            target ? t("alerts.targets.urlSaved") : t("alerts.targets.urlHint"),
+          )}
+          <Field
+            id="target-format"
+            label={t("alerts.targets.format")}
+            help={t("help.notificationTargets.format")}
+            info="notificationTargets.format"
+          >
+            {(a11y) => (
+              <NativeSelect
+                id="target-format"
+                className="w-full"
+                value={form.format}
+                onChange={(e) => change({ format: e.target.value as TargetForm["format"] })}
+                {...a11y}
+              >
+                {WEBHOOK_FORMATS.map((f) => (
+                  <NativeSelectOption key={f} value={f}>
+                    {t(`alerts.targets.formats.${f}`)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
             )}
-            <fieldset className="flex flex-col gap-2">
-              <legend className="mb-1 text-sm font-medium">{t("alerts.targets.headers")}</legend>
-              <p className="text-xs text-muted-foreground">
-                {t("help.notificationTargets.headers")}
-              </p>
-              {form.headers.map((header, i) => (
-                <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+          </Field>
+          {usesToken(form.format) && (
+            <>
+              <Field
+                id="target-token"
+                label={t("alerts.targets.token")}
+                error={errors.token}
+                help={
+                  hasToken ? t("alerts.targets.secretSaved") : t("help.notificationTargets.token")
+                }
+              >
+                {(a11y) => (
                   <Input
-                    aria-label={t("alerts.targets.headerName", { n: i + 1 })}
-                    autoComplete="off"
-                    spellCheck={false}
-                    readOnly={header.saved}
-                    value={header.name}
-                    onChange={(e) => setHeader(i, { name: e.target.value })}
-                  />
-                  <Input
-                    aria-label={t("alerts.targets.headerValue", { n: i + 1 })}
+                    id="target-token"
                     type="password"
                     autoComplete="new-password"
-                    placeholder={header.saved ? t("alerts.targets.headerKept") : ""}
-                    value={header.value}
-                    onChange={(e) => setHeader(i, { value: e.target.value })}
+                    disabled={form.clearToken}
+                    value={form.token}
+                    onChange={(e) => change({ token: e.target.value })}
+                    {...a11y}
                   />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("alerts.targets.removeHeader", { n: i + 1 })}
-                    onClick={() => change({ headers: form.headers.filter((_, j) => j !== i) })}
-                  >
-                    <X />
-                  </Button>
+                )}
+              </Field>
+              {hasToken && (
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="target-clear-token"
+                    checked={form.clearToken}
+                    onCheckedChange={(on) => change({ clearToken: on === true, token: "" })}
+                  />
+                  <Label htmlFor="target-clear-token">{t("alerts.targets.clearToken")}</Label>
                 </div>
-              ))}
-              {errors.headers && <p className="text-xs text-destructive">{t(errors.headers)}</p>}
-              <div>
+              )}
+            </>
+          )}
+          {errors.token && !usesToken(form.format) && (
+            <p className="text-xs text-destructive">{t(errors.token)}</p>
+          )}
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1 text-sm font-medium">{t("alerts.targets.headers")}</legend>
+            <p className="text-xs text-muted-foreground">{t("help.notificationTargets.headers")}</p>
+            {form.headers.map((header, i) => (
+              <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+                <Input
+                  aria-label={t("alerts.targets.headerName", { n: i + 1 })}
+                  autoComplete="off"
+                  spellCheck={false}
+                  readOnly={header.saved}
+                  value={header.name}
+                  onChange={(e) => setHeader(i, { name: e.target.value })}
+                />
+                <Input
+                  aria-label={t("alerts.targets.headerValue", { n: i + 1 })}
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={header.saved ? t("alerts.targets.headerKept") : ""}
+                  value={header.value}
+                  onChange={(e) => setHeader(i, { value: e.target.value })}
+                />
                 <Button
                   type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    change({ headers: [...form.headers, { name: "", value: "", saved: false }] })
-                  }
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("alerts.targets.removeHeader", { n: i + 1 })}
+                  onClick={() => change({ headers: form.headers.filter((_, j) => j !== i) })}
                 >
-                  <Plus />
-                  {t("alerts.targets.addHeader")}
+                  <X />
                 </Button>
               </div>
-            </fieldset>
-            <Field
-              id="target-ca"
-              label={t("alerts.targets.caPem")}
-              help={t("alerts.targets.caPemHint")}
-            >
-              {(a11y) => (
-                <textarea
-                  id="target-ca"
-                  rows={3}
-                  spellCheck={false}
-                  className="rounded-md border bg-transparent px-3 py-2 font-mono text-xs"
-                  value={form.caPem}
-                  onChange={(e) => change({ caPem: e.target.value })}
-                  {...a11y}
-                />
-              )}
-            </Field>
-          </>
-        )}
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="target-enabled"
-            checked={form.enabled}
-            onCheckedChange={(on) => change({ enabled: on === true })}
-          />
-          <Label htmlFor="target-enabled">{t("alerts.targets.enabled")}</Label>
-        </div>
+            ))}
+            {errors.headers && <p className="text-xs text-destructive">{t(errors.headers)}</p>}
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  change({ headers: [...form.headers, { name: "", value: "", saved: false }] })
+                }
+              >
+                <Plus />
+                {t("alerts.targets.addHeader")}
+              </Button>
+            </div>
+          </fieldset>
+          <Field
+            id="target-ca"
+            label={t("alerts.targets.caPem")}
+            help={t("alerts.targets.caPemHint")}
+          >
+            {(a11y) => (
+              <textarea
+                id="target-ca"
+                rows={3}
+                spellCheck={false}
+                className="rounded-md border bg-transparent px-3 py-2 font-mono text-xs"
+                value={form.caPem}
+                onChange={(e) => change({ caPem: e.target.value })}
+                {...a11y}
+              />
+            )}
+          </Field>
+        </>
+      )}
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id="target-enabled"
+          checked={form.enabled}
+          onCheckedChange={(on) => change({ enabled: on === true })}
+        />
+        <Label htmlFor="target-enabled">{t("alerts.targets.enabled")}</Label>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

@@ -13,7 +13,7 @@ import { isManagedPool, useCeph } from "@/ceph/ceph";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet, FormSection } from "@/components/CreateSheet";
 import { PageHeader } from "@/components/PageHeader";
 import { ViewToggle } from "@/layout/PageTabs";
 import { ListPending } from "@/components/ListPending";
@@ -562,372 +562,387 @@ function CreatePoolDialog({ onClose }: { onClose(): void }) {
   }
 
   return (
-    <FormDialog
-      size="lg"
+    <CreateSheet
+      // 보관·복사 칸이 많다 — 1440에서도 칸이 두 줄로 나란히 들어 서랍 안 스크롤이 없다
+      size="xl"
       title={t("pools.createTitle")}
       description={t("pools.createDescription")}
       submitLabel={t("common.create")}
       onClose={onClose}
       onSubmit={submit}
     >
-      <FolderSelect id="pool-folder" state={folder} />
-      <Field
-        id="pool-name"
-        label={t("common.name")}
-        error={errors.name}
-        help={t("help.pools.name")}
-      >
-        {(a11y) => (
-          <Input id="pool-name" value={name} onChange={(e) => setName(e.target.value)} {...a11y} />
-        )}
-      </Field>
-      <Field
-        id="pool-kind"
-        label={t("pools.kind")}
-        help={t(`pools.kindHint.${kind}`)}
-        info="pools.kind"
-      >
-        {(a11y) => (
-          <NativeSelect
-            id="pool-kind"
-            className="w-full"
-            value={kind}
-            onChange={(e) => setKind(e.target.value as Kind)}
-            {...a11y}
-          >
-            <NativeSelectOption value="dir">{t("pools.kinds.dir")}</NativeSelectOption>
-            <NativeSelectOption value="nfs">{t("pools.kinds.nfs")}</NativeSelectOption>
-            <NativeSelectOption value="lvm-thin">{t("pools.kinds.lvm-thin")}</NativeSelectOption>
-            <NativeSelectOption value="zfs">{t("pools.kinds.zfs")}</NativeSelectOption>
-            <NativeSelectOption value="rbd">{t("pools.kinds.rbd")}</NativeSelectOption>
-            <NativeSelectOption value="lvm-shared">
-              {t("pools.kinds.lvm-shared")}
-            </NativeSelectOption>
-          </NativeSelect>
-        )}
-      </Field>
-      {kind === "lvm-thin" && (
-        <>
-          <Field id="pool-vg" label={t("pools.vg")} error={errors.vg} help={t("help.pools.vg")}>
-            {(a11y) => (
-              <Input
-                id="pool-vg"
-                placeholder="vg0"
-                value={vg}
-                onChange={(e) => setVg(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-          <Field
-            id="pool-thinpool"
-            label={t("pools.thinpool")}
-            error={errors.thinpool}
-            help={t("help.pools.thinpool")}
-            info="pools.thinpool"
-          >
-            {(a11y) => (
-              <Input
-                id="pool-thinpool"
-                placeholder="thinpool"
-                value={thinpool}
-                onChange={(e) => setThinpool(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-        </>
-      )}
-      {kind === "lvm-shared" && (
-        <>
-          <Field
-            id="pool-vg"
-            label={t("pools.vg")}
-            error={errors.vg}
-            help={t("help.pools.sharedVg")}
-          >
-            {(a11y) => (
-              <Input
-                id="pool-vg"
-                placeholder="san"
-                value={vg}
-                onChange={(e) => setVg(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-          {/* FC·멀티패스처럼 노드가 이미 LUN을 보면 로그인하지 않는다. */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="pool-iscsi"
-                checked={iscsi}
-                onCheckedChange={(v) => {
-                  setIscsi(v === true);
-                  // 바꾸면 포털·타깃의 앞 오류는 맞지 않으므로 지운다.
-                  setErrors((prev) => {
-                    const next = { ...prev };
-                    delete next.portal;
-                    delete next.target;
-                    return next;
-                  });
-                }}
-                aria-describedby="pool-iscsi-hint"
-              />
-              <Label htmlFor="pool-iscsi">{t("pools.iscsi")}</Label>
-            </div>
-            <p id="pool-iscsi-hint" className="text-xs text-muted-foreground">
-              {t("pools.iscsiHint")}
-            </p>
-          </div>
-          {iscsi && (
-            <>
-              <Field
-                id="pool-portal"
-                label={t("pools.portal")}
-                error={errors.portal}
-                help={t("pools.portalHint")}
-              >
-                {(a11y) => (
-                  <Input
-                    id="pool-portal"
-                    placeholder="san.lan:3260"
-                    value={portal}
-                    onChange={(e) => setPortal(e.target.value)}
-                    {...a11y}
-                  />
-                )}
-              </Field>
-              <Field
-                id="pool-target"
-                label={t("pools.target")}
-                error={errors.target}
-                help={t("pools.targetHint")}
-              >
-                {(a11y) => (
-                  <Input
-                    id="pool-target"
-                    placeholder="iqn.2003-01.org.example:storage"
-                    value={target}
-                    onChange={(e) => setTarget(e.target.value)}
-                    {...a11y}
-                  />
-                )}
-              </Field>
-            </>
-          )}
-        </>
-      )}
-      {kind === "zfs" && (
+      <FormSection title={t("forms.section.basics")}>
+        <FolderSelect id="pool-folder" state={folder} />
         <Field
-          id="pool-dataset"
-          label={t("pools.dataset")}
-          error={errors.dataset}
-          help={t("help.pools.dataset")}
+          id="pool-name"
+          label={t("common.name")}
+          error={errors.name}
+          help={t("help.pools.name")}
         >
           {(a11y) => (
             <Input
-              id="pool-dataset"
-              placeholder="tank/opl"
-              value={dataset}
-              onChange={(e) => setDataset(e.target.value)}
+              id="pool-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               {...a11y}
             />
           )}
         </Field>
-      )}
-      {kind === "rbd" && (
-        <>
+        <Field
+          id="pool-kind"
+          label={t("pools.kind")}
+          help={t(`pools.kindHint.${kind}`)}
+          info="pools.kind"
+        >
+          {(a11y) => (
+            <NativeSelect
+              id="pool-kind"
+              className="w-full"
+              value={kind}
+              onChange={(e) => setKind(e.target.value as Kind)}
+              {...a11y}
+            >
+              <NativeSelectOption value="dir">{t("pools.kinds.dir")}</NativeSelectOption>
+              <NativeSelectOption value="nfs">{t("pools.kinds.nfs")}</NativeSelectOption>
+              <NativeSelectOption value="lvm-thin">{t("pools.kinds.lvm-thin")}</NativeSelectOption>
+              <NativeSelectOption value="zfs">{t("pools.kinds.zfs")}</NativeSelectOption>
+              <NativeSelectOption value="rbd">{t("pools.kinds.rbd")}</NativeSelectOption>
+              <NativeSelectOption value="lvm-shared">
+                {t("pools.kinds.lvm-shared")}
+              </NativeSelectOption>
+            </NativeSelect>
+          )}
+        </Field>
+      </FormSection>
+      <FormSection title={t("pools.connection")}>
+        {kind === "lvm-thin" && (
+          <>
+            <Field id="pool-vg" label={t("pools.vg")} error={errors.vg} help={t("help.pools.vg")}>
+              {(a11y) => (
+                <Input
+                  id="pool-vg"
+                  placeholder="vg0"
+                  value={vg}
+                  onChange={(e) => setVg(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            <Field
+              id="pool-thinpool"
+              label={t("pools.thinpool")}
+              error={errors.thinpool}
+              help={t("help.pools.thinpool")}
+              info="pools.thinpool"
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-thinpool"
+                  placeholder="thinpool"
+                  value={thinpool}
+                  onChange={(e) => setThinpool(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+          </>
+        )}
+        {kind === "lvm-shared" && (
+          <>
+            <Field
+              id="pool-vg"
+              label={t("pools.vg")}
+              error={errors.vg}
+              help={t("help.pools.sharedVg")}
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-vg"
+                  placeholder="san"
+                  value={vg}
+                  onChange={(e) => setVg(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            {/* FC·멀티패스처럼 노드가 이미 LUN을 보면 로그인하지 않는다. */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="pool-iscsi"
+                  checked={iscsi}
+                  onCheckedChange={(v) => {
+                    setIscsi(v === true);
+                    // 바꾸면 포털·타깃의 앞 오류는 맞지 않으므로 지운다.
+                    setErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.portal;
+                      delete next.target;
+                      return next;
+                    });
+                  }}
+                  aria-describedby="pool-iscsi-hint"
+                />
+                <Label htmlFor="pool-iscsi">{t("pools.iscsi")}</Label>
+              </div>
+              <p id="pool-iscsi-hint" className="text-xs text-muted-foreground">
+                {t("pools.iscsiHint")}
+              </p>
+            </div>
+            {iscsi && (
+              <>
+                <Field
+                  id="pool-portal"
+                  label={t("pools.portal")}
+                  error={errors.portal}
+                  help={t("pools.portalHint")}
+                >
+                  {(a11y) => (
+                    <Input
+                      id="pool-portal"
+                      placeholder="san.lan:3260"
+                      value={portal}
+                      onChange={(e) => setPortal(e.target.value)}
+                      {...a11y}
+                    />
+                  )}
+                </Field>
+                <Field
+                  id="pool-target"
+                  label={t("pools.target")}
+                  error={errors.target}
+                  help={t("pools.targetHint")}
+                >
+                  {(a11y) => (
+                    <Input
+                      id="pool-target"
+                      placeholder="iqn.2003-01.org.example:storage"
+                      value={target}
+                      onChange={(e) => setTarget(e.target.value)}
+                      {...a11y}
+                    />
+                  )}
+                </Field>
+              </>
+            )}
+          </>
+        )}
+        {kind === "zfs" && (
           <Field
-            id="pool-ceph-pool"
-            label={t("pools.cephPool")}
-            error={errors.cephPool}
-            help={t("help.pools.cephPool")}
+            id="pool-dataset"
+            label={t("pools.dataset")}
+            error={errors.dataset}
+            help={t("help.pools.dataset")}
           >
             {(a11y) => (
               <Input
-                id="pool-ceph-pool"
-                placeholder="rbd"
-                value={cephPool}
-                onChange={(e) => setCephPool(e.target.value)}
+                id="pool-dataset"
+                placeholder="tank/opl"
+                value={dataset}
+                onChange={(e) => setDataset(e.target.value)}
                 {...a11y}
               />
             )}
           </Field>
-          <Field
-            id="pool-namespace"
-            label={t("pools.namespace")}
-            error={errors.namespace}
-            help={t("help.pools.namespace")}
-          >
-            {(a11y) => (
-              <Input
-                id="pool-namespace"
-                value={namespace}
-                onChange={(e) => setNamespace(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-          <Field
-            id="pool-ceph-user"
-            label={t("pools.cephUser")}
-            error={errors.cephUser}
-            help={t("pools.cephUserHint")}
-          >
-            {(a11y) => (
-              <Input
-                id="pool-ceph-user"
-                value={cephUser}
-                onChange={(e) => setCephUser(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-          <Field
-            id="pool-ceph-conf"
-            label={t("pools.cephConf")}
-            error={errors.cephConf}
-            help={t("pools.cephConfHint")}
-          >
-            {(a11y) => (
-              <Input
-                id="pool-ceph-conf"
-                value={cephConf}
-                onChange={(e) => setCephConf(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-        </>
-      )}
-      {kind === "dir" && (
-        <>
-          <Field
-            id="pool-path"
-            label={t("pools.path")}
-            error={errors.path}
-            help={t("pools.pathHint")}
-          >
-            {(a11y) => (
-              <Input
-                id="pool-path"
-                placeholder="/var/lib/orbivisor/pool"
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-          {/* 밖에서 마운트한 공유 디렉터리. 공유가 아닌 풀의 VM은 볼륨이 있는 노드에서만 돈다. */}
+        )}
+        {kind === "rbd" && (
+          <>
+            <Field
+              id="pool-ceph-pool"
+              label={t("pools.cephPool")}
+              error={errors.cephPool}
+              help={t("help.pools.cephPool")}
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-ceph-pool"
+                  placeholder="rbd"
+                  value={cephPool}
+                  onChange={(e) => setCephPool(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            <Field
+              id="pool-namespace"
+              label={t("pools.namespace")}
+              error={errors.namespace}
+              help={t("help.pools.namespace")}
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-namespace"
+                  value={namespace}
+                  onChange={(e) => setNamespace(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            <Field
+              id="pool-ceph-user"
+              label={t("pools.cephUser")}
+              error={errors.cephUser}
+              help={t("pools.cephUserHint")}
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-ceph-user"
+                  value={cephUser}
+                  onChange={(e) => setCephUser(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            <Field
+              id="pool-ceph-conf"
+              label={t("pools.cephConf")}
+              error={errors.cephConf}
+              help={t("pools.cephConfHint")}
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-ceph-conf"
+                  value={cephConf}
+                  onChange={(e) => setCephConf(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+          </>
+        )}
+        {kind === "dir" && (
+          <>
+            <Field
+              id="pool-path"
+              label={t("pools.path")}
+              error={errors.path}
+              help={t("pools.pathHint")}
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-path"
+                  placeholder="/var/lib/orbivisor/pool"
+                  value={path}
+                  onChange={(e) => setPath(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            {/* 밖에서 마운트한 공유 디렉터리. 공유가 아닌 풀의 VM은 볼륨이 있는 노드에서만 돈다. */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="pool-shared"
+                  checked={shared}
+                  onCheckedChange={(v) => setShared(v === true)}
+                  aria-describedby="pool-shared-hint"
+                />
+                <Label htmlFor="pool-shared">{t("pools.shared")}</Label>
+              </div>
+              <p id="pool-shared-hint" className="text-xs text-muted-foreground">
+                {t("pools.sharedHint")}
+              </p>
+            </div>
+          </>
+        )}
+        {kind === "nfs" && (
+          <>
+            <Field
+              id="pool-server"
+              label={t("pools.server")}
+              error={errors.server}
+              help={t("pools.serverHint")}
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-server"
+                  placeholder="nas.lan"
+                  value={nfsServer}
+                  onChange={(e) => setNfsServer(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            <Field
+              id="pool-export"
+              label={t("pools.export")}
+              error={errors.export}
+              help={t("pools.exportHint")}
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-export"
+                  placeholder="/srv/vm"
+                  value={nfsExport}
+                  onChange={(e) => setNfsExport(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            <Field
+              id="pool-options"
+              label={t("pools.options")}
+              error={errors.options}
+              help={t("pools.optionsHint")}
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-options"
+                  value={nfsOptions}
+                  onChange={(e) => setNfsOptions(e.target.value)}
+                  {...a11y}
+                />
+              )}
+            </Field>
+          </>
+        )}
+        {(kind === "dir" || kind === "nfs") && (
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-2">
               <Checkbox
-                id="pool-shared"
-                checked={shared}
-                onCheckedChange={(v) => setShared(v === true)}
-                aria-describedby="pool-shared-hint"
+                id="pool-backups"
+                checked={backups}
+                onCheckedChange={(v) => setBackups(v === true)}
+                aria-describedby="pool-backups-hint"
               />
-              <Label htmlFor="pool-shared">{t("pools.shared")}</Label>
+              <Label htmlFor="pool-backups">{t("pools.storeBackups")}</Label>
             </div>
-            <p id="pool-shared-hint" className="text-xs text-muted-foreground">
-              {t("pools.sharedHint")}
+            <p id="pool-backups-hint" className="text-xs text-muted-foreground">
+              {t("pools.storeBackupsHint")}
             </p>
           </div>
-        </>
-      )}
-      {kind === "nfs" && (
-        <>
-          <Field
-            id="pool-server"
-            label={t("pools.server")}
-            error={errors.server}
-            help={t("pools.serverHint")}
-          >
-            {(a11y) => (
-              <Input
-                id="pool-server"
-                placeholder="nas.lan"
-                value={nfsServer}
-                onChange={(e) => setNfsServer(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-          <Field
-            id="pool-export"
-            label={t("pools.export")}
-            error={errors.export}
-            help={t("pools.exportHint")}
-          >
-            {(a11y) => (
-              <Input
-                id="pool-export"
-                placeholder="/srv/vm"
-                value={nfsExport}
-                onChange={(e) => setNfsExport(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-          <Field
-            id="pool-options"
-            label={t("pools.options")}
-            error={errors.options}
-            help={t("pools.optionsHint")}
-          >
-            {(a11y) => (
-              <Input
-                id="pool-options"
-                value={nfsOptions}
-                onChange={(e) => setNfsOptions(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-        </>
-      )}
-      {(kind === "dir" || kind === "nfs") && (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="pool-backups"
-              checked={backups}
-              onCheckedChange={(v) => setBackups(v === true)}
-              aria-describedby="pool-backups-hint"
-            />
-            <Label htmlFor="pool-backups">{t("pools.storeBackups")}</Label>
-          </div>
-          <p id="pool-backups-hint" className="text-xs text-muted-foreground">
-            {t("pools.storeBackupsHint")}
-          </p>
-        </div>
-      )}
-      <fieldset
-        className="flex flex-col gap-2"
-        aria-describedby={errors.nodes ? "pool-nodes-error" : undefined}
-      >
-        <legend className="mb-2 text-sm font-medium">{t("pools.nodes")}</legend>
-        {!nodes.isSuccess && <ListPending error={nodes.error} />}
-        {(nodes.data ?? []).map((node) => (
-          <div key={node.id} className="flex items-center gap-2">
-            <Checkbox
-              id={`pool-node-${node.id}`}
-              checked={chosen.includes(node.id)}
-              onCheckedChange={(v) =>
-                setChosen((c) => (v === true ? [...c, node.id] : c.filter((id) => id !== node.id)))
-              }
-            />
-            <Label htmlFor={`pool-node-${node.id}`}>{node.name}</Label>
-          </div>
-        ))}
-        <p className="text-xs text-muted-foreground">{t("pools.nodesHint")}</p>
-        {errors.nodes && (
-          <p id="pool-nodes-error" className="text-xs text-destructive">
-            {t(errors.nodes)}
-          </p>
         )}
-      </fieldset>
-    </FormDialog>
+      </FormSection>
+      <FormSection title={t("pools.nodes")}>
+        <fieldset
+          className="flex flex-col gap-2"
+          aria-describedby={errors.nodes ? "pool-nodes-error" : undefined}
+        >
+          {/* 구획 제목이 이름을 보인다 — 묶음 이름은 읽어 주기에만 */}
+          <legend className="sr-only">{t("pools.nodes")}</legend>
+          {!nodes.isSuccess && <ListPending error={nodes.error} />}
+          {(nodes.data ?? []).map((node) => (
+            <div key={node.id} className="flex items-center gap-2">
+              <Checkbox
+                id={`pool-node-${node.id}`}
+                checked={chosen.includes(node.id)}
+                onCheckedChange={(v) =>
+                  setChosen((c) =>
+                    v === true ? [...c, node.id] : c.filter((id) => id !== node.id),
+                  )
+                }
+              />
+              <Label htmlFor={`pool-node-${node.id}`}>{node.name}</Label>
+            </div>
+          ))}
+          <p className="text-xs text-muted-foreground">{t("pools.nodesHint")}</p>
+          {errors.nodes && (
+            <p id="pool-nodes-error" className="text-xs text-destructive">
+              {t(errors.nodes)}
+            </p>
+          )}
+        </fieldset>
+      </FormSection>
+    </CreateSheet>
   );
 }

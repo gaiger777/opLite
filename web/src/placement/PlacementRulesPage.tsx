@@ -10,7 +10,7 @@ import type { PlacementRule, RuleKind } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
@@ -275,8 +275,7 @@ function RuleDialog({
   }
 
   return (
-    <FormDialog
-      size="lg"
+    <CreateSheet
       title={
         rule ? t("placementRules.editTitle", { name: rule.name }) : t("placementRules.createTitle")
       }
@@ -480,6 +479,6 @@ function RuleDialog({
         />
         <Label htmlFor="rule-enabled">{t("placementRules.enabled")}</Label>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

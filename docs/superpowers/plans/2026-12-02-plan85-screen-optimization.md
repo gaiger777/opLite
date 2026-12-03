@@ -33,6 +33,36 @@
 
 85-2·85-3·85-4·85-5는 85-1 뒤 서로 기대지 않는다(파일이 겹치지 않음 — `layout/nav.ts`만 85-4·85-5가 함께 만지므로 85-4 먼저).
 
+### 85-6 기록 — 만들기 그릇
+- **B 옆 서랍**(`CreateSheet`, 단추 줄은 본문 밖에 붙음): 풀(구획 기본·연결 정보·노드, `xl`), 백업 일정(기본(시각·요일 포함)·보관·복사, `xl`), 백업 저장소(단계 셋 → 같은 서랍의 구획 셋 + 백업 잠금, `full`에서 세 칸 나란히 — 만든 뒤 복구 키도 같은 서랍. S3 백엔드는 칸이 25개라 1440·1920에서 서랍 본문이 스크롤한다 — 알고 받아들임), 백업 저장소 설정(고치기 = 만들기 그릇), 경보 규칙(`alerts/RuleForm.tsx`로 나눔, `/alerts/rules/-new` 그대로, 구획 규칙·알림, `xl` — 조건 빌더가 펴지면 `full` 두 칸: 왼쪽 조건, 오른쪽 기간·범위와 알림), HA 그룹(`lg`), HA 검사(`xl`), 배치 규칙(`lg`), 알림 받을 곳(`xl`). 폭은 `ui/sizes.ts` 단계만 쓴다.
+- **C 단계 화면**: DR 새 계획 — 기본 → VM·차례 → 네트워크 맞추기 → 확인, 오른쪽 고정 요약, `migrate/WizardSteps`(단계 이름을 받게 넓힘)·`WizardActions` 재사용. 계획 탭 편집은 그대로(`PlanEditor`의 `only`로 구획 하나씩).
+- **OVA 올리기**는 `FilePicker`.
+- **규칙 시험**: `components/containers.test.ts`(B로 옮긴 폼은 `CreateSheet`, 대화상자는 칸 4개 이하 — 아래 "넘음"만 예외 목록, 옮긴 폼 안 고정 높이 스크롤 상자 0), `components/createSheets.test.tsx`(서랍·단추 줄 위치·구획·axe), web-it `ha-checks.spec.ts`(1440×900에서 서랍 본문 `scrollHeight − clientHeight ≤ 0`, 단추 줄이 본문 아래).
+- **A 대화상자 칸 수**(원본의 `Field`·체크·칸 부품 수 — 함께 보이지 않는 갈래 칸도 센다):
+
+| 대화상자(파일) | 제목 키 | 칸 | 판정 |
+|---|---|---|---|
+| `templates/DeployDialog.tsx` | `templates.deployTitle` | 12 | 넘음 → 85-8 |
+| `images/ImageDownloadDialog.tsx` | `images.downloadTitle` | 11 | 넘음 → 85-8 |
+| `realms/RealmsPage.tsx` | `realms.editTitle` | 10 | 넘음 → 85-8 |
+| `networks/NetworksPage.tsx` | `networks.createTitle` | 9 | 넘음 → 85-8 |
+| `lb/LoadBalancersPage.tsx` | `lb.editTitle` | 8 | 넘음 → 85-8 |
+| `certs/dialogs.tsx` | `certs.cert.title` | 8 | 넘음 → 85-8 |
+| `certs/dialogs.tsx` | `certs.account.title` | 7 | 넘음 → 85-8 |
+| `storage/UploadDialog.tsx` | `uploads.isoTitle` | 6 | 넘음 → 85-8 |
+| `isos/DownloadDialog.tsx` | `downloads.isoTitle` | 6 | 넘음 → 85-8 |
+| `routing/RoutersPage.tsx` | `router.createTitle` | 5 | 넘음 → 85-8 |
+| `permissions/PermissionsPanel.tsx` | `permissions.addTitle` | 5 | 넘음 → 85-8 |
+| `numa/NodeTopologySection.tsx` | `numa.resources.title` | 5 | 넘음 → 85-8 |
+| `exports/ExportDialog.tsx` | `vmExports.dialog.title` | 5 | 넘음 → 85-8 |
+| 10개: `AddImageDialog`(addTitle), `BackupTable`(restoreTitle), `CreateCephPoolDialog`(createTitle), `FloatingIpsPage`(createTitle), `NodeSdnSection`(editTitle), `RemotesManagePage`(editTitle), `VmBackups`(createTitle), `VmCloneDialog`(title), `VolumesPage`(createTitle), `dialogs`(title) | — | 4 | A 그대로 |
+| 8개: `BmcDialog`(title), `NodeOvercommitDialog`(title), `SettingsPermissionsPage`(editTitle), `SettingsPermissionsPage`(editTitle), `UsersPage`(createTitle), `VmGuest`(passwordTitle), `VmMigrateDialog`(title), `VmSnapshots`(createTitle) | — | 3 | A 그대로 |
+| 8개: `AddOsdDialog`(addTitle), `ChangePasswordDialog`(changePassword), `FolderDialogs`(createTitle), `RestoreToVmDialog`(toVmTitle), `SecurityGroupsPage`(createTitle), `StoreSheet`(escrowTitle), `TwoFactorPages`(proofHint), `dialogs`(title) | — | 2 | A 그대로 |
+| 26개: `AddMonDialog`(addTitle), `AddResourcesDialog`(title), `AlertRulesTab`(attach), `BackupTable`(convert), `BackupTable`(replicateNamed), `FolderActions`(convertTitle), `FolderActions`(moveFolderTitle), `FolderDialogs`(quotaTitle), `FolderDialogs`(quotaTitle), `FolderDialogs`(renameTitle), `InstallClientsDialog`(title), `JoinDialogs`(issueTitle), `LinkAlertsCard`(enable), `MoveDialog`(moveTitle), `NodeActions`(labelsTitle), `PermissionsPanel`(changeTitle), `PoolSheet`(lockTitle), `RestoreDialog`(recreateTitle), `SdnAlertsCard`(dialogTitle), `SdnStatusView`(addTitle), `SourceDialog`(editTitle), `TokensPage`(createTitle), `UsersPage`(passwordTitle), `UsersPage`(roleTitle), `VmPickerDialog`(title), `VolumesPage`(resizeTitle) | — | 1 | A 그대로 |
+| 6개: `EsxiImportDialog`(—), `FloatingIpsPage`(attachTitle), `GrantDialog`(title), `PointInTimeDialog`(title), `TelemetrySection`(previewTitle), `dialogs`(title) | — | 0 | A 그대로 |
+
+합계 71개 — A(칸 4 이하) 58개, 넘음 13개
+
 ### 거르기 줄을 옮길 화면 (규칙 "한 줄·이름은 칸 안" — 진단 §4.7, 본보기: 네트워크 구성도 85-1)
 이름표가 칸 위에 있는 거르기 줄이 남은 화면. 그 화면을 맡은 단계에서 `DataTable` 도구 줄이나 `LogFilters`로 옮긴다.
 

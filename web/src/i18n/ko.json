@@ -1657,7 +1657,10 @@
     "copyHint": "이 일정의 백업이 준비되면 그곳으로도 복사합니다. 예: 빠른 로컬 저장소에서 S3로",
     "noCopy": "복사 안 함",
     "copyKeepLabel": "{{unit}}(사본)",
-    "copyKeepHint": "복사 저장소 안 사본의 보존입니다. 모두 비우면 작업의 보존을 씁니다."
+    "copyKeepHint": "복사 저장소 안 사본의 보존입니다. 모두 비우면 작업의 보존을 씁니다.",
+    "section": {
+      "keep": "보관·복사"
+    }
   },
   "imports": {
     "uploadTitle": "OVA 올리기",
@@ -1781,7 +1784,10 @@
     "name": "소문자·숫자·-로 1–63자, -로 시작하거나 끝날 수 없습니다.",
     "discardTitle": "입력한 내용을 버릴까요?",
     "discardDescription": "닫으면 입력한 내용이 사라집니다.",
-    "discard": "버리기"
+    "discard": "버리기",
+    "section": {
+      "basics": "기본"
+    }
   },
   "volumes": {
     "pool": "스토리지 풀",
@@ -2066,7 +2072,8 @@
       "noBackupKind": "디렉터리·NFS 풀만 백업을 담습니다.",
       "backupsKeep": "백업이 남아 있으면 끌 수 없습니다."
     },
-    "notFound": "스토리지 풀 {{name}}을(를) 찾을 수 없습니다."
+    "notFound": "스토리지 풀 {{name}}을(를) 찾을 수 없습니다.",
+    "connection": "연결 정보"
   },
   "networks": {
     "kind": "종류",
@@ -4050,7 +4057,10 @@
         "any": "vCPU나 메모리",
         "cpu": "vCPU만",
         "memory": "메모리만"
-      }
+      },
+      "notify": "알림",
+      "ruleSection": "규칙",
+      "durationScope": "기간·범위"
     },
     "targets": {
       "adminOnly": "알림 받을 곳은 관리자만 다룹니다.",
@@ -5814,17 +5824,8 @@
     "deleted": "백업 저장소 {{name}}을(를) 지웠습니다.",
     "createTitle": "백업 저장소 만들기",
     "createDescription": "조각을 둘 곳, 암호화 여부, 공간 정리와 검증 시각을 고릅니다.",
-    "steps": "단계",
-    "step": {
-      "backend": "백엔드",
-      "encryption": "암호화",
-      "schedule": "일정",
-      "key": "복구 키"
-    },
     "created": "백업 저장소 {{name}}을(를) 만들었습니다. 초기화 중입니다.",
     "done": "완료",
-    "back": "이전",
-    "next": "다음",
     "poolHint": "백업을 담는 디렉터리·NFS 풀입니다. 저장소는 풀 안 store/<id>에 둡니다.",
     "endpoint": "끝점",
     "endpointHint": "https:// 주소입니다. 예: https://s3.eu-central-1.amazonaws.com, MinIO 주소",
@@ -6040,7 +6041,12 @@
       "owned_other": "Orbivisor가 아는 백업의 키 {{count}}개는 가리지 않습니다.",
       "failed": "되돌리기가 실패했습니다."
     },
-    "recovering": "시점으로 되돌리는 중"
+    "recovering": "시점으로 되돌리는 중",
+    "section": {
+      "backend": "저장 위치",
+      "schedule": "정리·검증 일정",
+      "lock": "백업 잠금"
+    }
   },
   "liveRestore": {
     "switch": "라이브 복원(바로 켬)",

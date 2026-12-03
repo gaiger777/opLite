@@ -667,8 +667,7 @@ test("create a local backup store and see it in the list", async ({ page }) => {
   const wizard = page.getByRole("dialog", { name: "Create a backup store" });
   await wizard.getByLabel("Name", { exact: true }).fill("e2e-st");
   await expect(wizard.getByLabel("Backup pool", { exact: true })).toHaveValue("e2e-bk");
-  await wizard.getByRole("button", { name: "Next" }).click();
-  await wizard.getByRole("button", { name: "Next" }).click();
+  // 계획 85-6: 단계 셋이 한 서랍의 구획 셋 — 곧바로 만든다
   await wizard.getByRole("button", { name: "Create" }).click();
   await expect(wizard).toBeHidden();
   const row = page

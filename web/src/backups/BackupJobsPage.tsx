@@ -27,7 +27,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { InfoButton } from "@/components/InfoButton";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet, FormSection } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { TableMessage } from "@/components/TableMessage";
@@ -392,8 +392,9 @@ function JobDialog({
   }
 
   return (
-    <FormDialog
-      size="lg"
+    <CreateSheet
+      // 보관·복사 칸이 많다 — 1440에서도 칸이 두 줄로 나란히 들어 서랍 안 스크롤이 없다
+      size="xl"
       title={job ? t("backupJobs.editTitle", { name: job.name }) : t("backupJobs.createTitle")}
       description={t(job ? "backupJobs.editDescription" : "backupJobs.createDescription")}
       submitLabel={job ? t("common.save") : t("common.create")}
@@ -402,304 +403,314 @@ function JobDialog({
       onClose={onClose}
       onSubmit={submit}
     >
-      {!job && (
-        <Field
-          id="job-name"
-          label={t("common.name")}
-          error={errors.name}
-          help={t("help.backupJobs.name")}
-        >
-          {(a11y) => (
-            <Input
-              id="job-name"
-              value={form.name}
-              onChange={(e) => change({ name: e.target.value })}
-              {...a11y}
-            />
-          )}
-        </Field>
-      )}
-      {pools.length === 0 && stores.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("backups.noPools")}</p>
-      ) : stores.length > 0 ? (
-        // 백업 풀 | 저장소(계획 68 §14 웹)
-        <Field
-          id="job-target-store"
-          label={t("backups.target")}
-          error={errors.pool ?? errors.store}
-          help={t("backups.targetHint")}
-          info="backups.target"
-        >
-          {(a11y) => (
-            <NativeSelect
-              id="job-target-store"
-              className="w-full"
-              value={form.targetKind === "store" ? `store:${form.store}` : `pool:${form.pool}`}
-              onChange={(e) => {
-                const value = e.target.value;
-                const name = value.slice(value.indexOf(":") + 1);
-                const kind = value.startsWith("store:") ? "store" : "pool";
-                // 복제 대상은 풀 작업이면 원격 풀, 저장소 작업이면 원격 저장소다: 바뀌면 다시 고른다.
-                const replicate = kind === form.targetKind ? {} : { replicatePool: "" };
-                change(
-                  kind === "store"
-                    ? { targetKind: "store", store: name, ...replicate }
-                    : { targetKind: "pool", pool: name, copyStore: "", ...replicate },
-                );
-              }}
-              {...a11y}
-            >
-              {pools.length > 0 && (
-                <optgroup label={t("backups.poolsGroup")}>
-                  {pools.map((p) => (
-                    <NativeSelectOption key={p} value={`pool:${p}`}>
-                      {p}
+      <FormSection title={t("forms.section.basics")}>
+        {!job && (
+          <Field
+            id="job-name"
+            label={t("common.name")}
+            error={errors.name}
+            help={t("help.backupJobs.name")}
+          >
+            {(a11y) => (
+              <Input
+                id="job-name"
+                value={form.name}
+                onChange={(e) => change({ name: e.target.value })}
+                {...a11y}
+              />
+            )}
+          </Field>
+        )}
+        {pools.length === 0 && stores.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("backups.noPools")}</p>
+        ) : stores.length > 0 ? (
+          // 백업 풀 | 저장소(계획 68 §14 웹)
+          <Field
+            id="job-target-store"
+            label={t("backups.target")}
+            error={errors.pool ?? errors.store}
+            help={t("backups.targetHint")}
+            info="backups.target"
+          >
+            {(a11y) => (
+              <NativeSelect
+                id="job-target-store"
+                className="w-full"
+                value={form.targetKind === "store" ? `store:${form.store}` : `pool:${form.pool}`}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  const name = value.slice(value.indexOf(":") + 1);
+                  const kind = value.startsWith("store:") ? "store" : "pool";
+                  // 복제 대상은 풀 작업이면 원격 풀, 저장소 작업이면 원격 저장소다: 바뀌면 다시 고른다.
+                  const replicate = kind === form.targetKind ? {} : { replicatePool: "" };
+                  change(
+                    kind === "store"
+                      ? { targetKind: "store", store: name, ...replicate }
+                      : { targetKind: "pool", pool: name, copyStore: "", ...replicate },
+                  );
+                }}
+                {...a11y}
+              >
+                {pools.length > 0 && (
+                  <optgroup label={t("backups.poolsGroup")}>
+                    {pools.map((p) => (
+                      <NativeSelectOption key={p} value={`pool:${p}`}>
+                        {p}
+                      </NativeSelectOption>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label={t("backups.storesGroup")}>
+                  {stores.map((s) => (
+                    <NativeSelectOption key={s} value={`store:${s}`}>
+                      {s}
                     </NativeSelectOption>
                   ))}
                 </optgroup>
-              )}
-              <optgroup label={t("backups.storesGroup")}>
-                {stores.map((s) => (
-                  <NativeSelectOption key={s} value={`store:${s}`}>
-                    {s}
+              </NativeSelect>
+            )}
+          </Field>
+        ) : (
+          <Field
+            id="job-pool"
+            label={t("backups.pool")}
+            error={errors.pool}
+            help={t("help.backups.pool")}
+          >
+            {(a11y) => (
+              <NativeSelect
+                id="job-pool"
+                className="w-full"
+                value={form.pool}
+                onChange={(e) => change({ pool: e.target.value })}
+                {...a11y}
+              >
+                {pools.map((p) => (
+                  <NativeSelectOption key={p} value={p}>
+                    {p}
                   </NativeSelectOption>
                 ))}
-              </optgroup>
-            </NativeSelect>
-          )}
-        </Field>
-      ) : (
-        <Field
-          id="job-pool"
-          label={t("backups.pool")}
-          error={errors.pool}
-          help={t("help.backups.pool")}
-        >
+              </NativeSelect>
+            )}
+          </Field>
+        )}
+        <Field id="job-target" label={t("backupJobs.target")} help={t("help.backupJobs.target")}>
           {(a11y) => (
             <NativeSelect
-              id="job-pool"
+              id="job-target"
               className="w-full"
-              value={form.pool}
-              onChange={(e) => change({ pool: e.target.value })}
+              value={form.target}
+              onChange={(e) => change({ target: e.target.value as JobForm["target"] })}
               {...a11y}
             >
-              {pools.map((p) => (
-                <NativeSelectOption key={p} value={p}>
-                  {p}
+              {(["all", "names", "labels"] as const).map((target) => (
+                <NativeSelectOption key={target} value={target}>
+                  {t(`backupJobs.targets.${target}`)}
                 </NativeSelectOption>
               ))}
             </NativeSelect>
           )}
         </Field>
-      )}
-      <Field id="job-target" label={t("backupJobs.target")} help={t("help.backupJobs.target")}>
-        {(a11y) => (
-          <NativeSelect
-            id="job-target"
-            className="w-full"
-            value={form.target}
-            onChange={(e) => change({ target: e.target.value as JobForm["target"] })}
-            {...a11y}
-          >
-            {(["all", "names", "labels"] as const).map((target) => (
-              <NativeSelectOption key={target} value={target}>
-                {t(`backupJobs.targets.${target}`)}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        )}
-      </Field>
-      {form.target === "names" && (
-        <Field
-          id="job-names"
-          label={t("backupJobs.names")}
-          error={errors.names}
-          help={t("backupJobs.namesHint")}
-        >
-          {(a11y) => (
-            <Input
-              id="job-names"
-              placeholder="web, db"
-              value={form.names}
-              onChange={(e) => change({ names: e.target.value })}
-              {...a11y}
-            />
-          )}
-        </Field>
-      )}
-      {form.target === "labels" && (
-        <Field
-          id="job-labels"
-          label={t("backupJobs.labels")}
-          error={errors.labels}
-          help={t("backupJobs.labelsHint")}
-        >
-          {(a11y) => (
-            <Input
-              id="job-labels"
-              placeholder="tier=prod"
-              value={form.labels}
-              onChange={(e) => change({ labels: e.target.value })}
-              {...a11y}
-            />
-          )}
-        </Field>
-      )}
-      <Field id="job-at" label={t("backupJobs.at")} error={errors.at} help={t("backupJobs.atHint")}>
-        {(a11y) => (
-          <Input
-            id="job-at"
-            placeholder="03:00"
-            value={form.at}
-            onChange={(e) => change({ at: e.target.value })}
-            {...a11y}
-          />
-        )}
-      </Field>
-      <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1.5 text-sm font-medium">{t("backupJobs.days")}</legend>
-        <div className="flex flex-wrap gap-3">
-          {WEEKDAYS.map((day) => (
-            <div key={day} className="flex items-center gap-1.5">
-              <Checkbox
-                id={`job-day-${day}`}
-                checked={form.days.includes(day)}
-                onCheckedChange={(on) =>
-                  change({
-                    days: on === true ? [...form.days, day] : form.days.filter((d) => d !== day),
-                  })
-                }
-              />
-              <Label htmlFor={`job-day-${day}`}>{t(`backupJobs.day.${day}`)}</Label>
-            </div>
-          ))}
-        </div>
-        <p className="text-xs text-muted-foreground">{t("backupJobs.daysHint")}</p>
-      </fieldset>
-      <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1.5 flex items-center gap-1 text-sm font-medium">
-          {t("backupJobs.retention")}
-          <InfoButton
-            topic="backupJobs.retention"
-            label={t("backupJobs.retention")}
-            line={t("backupJobs.retentionHint")}
-          />
-        </legend>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {KEEP_UNITS.map((unit) => (
-            <div key={unit} className="flex flex-col gap-1.5">
-              <Label htmlFor={`job-keep-${unit}`}>{t(`backupJobs.keepLabel.${unit}`)}</Label>
-              <Input
-                id={`job-keep-${unit}`}
-                inputMode="numeric"
-                placeholder="0"
-                value={form.keep[unit]}
-                aria-invalid={errors.keep ? true : undefined}
-                onChange={(e) => change({ keep: { ...form.keep, [unit]: e.target.value } })}
-              />
-            </div>
-          ))}
-        </div>
-        {errors.keep ? (
-          <p className="text-xs text-destructive">{t(errors.keep)}</p>
-        ) : (
-          <p className="text-xs text-muted-foreground">{t("backupJobs.retentionHint")}</p>
-        )}
-      </fieldset>
-      <Field
-        id="job-full-every"
-        label={t("backupJobs.fullEvery")}
-        error={errors.fullEvery}
-        help={t("backupJobs.fullEveryHint")}
-        info="backupJobs.fullEvery"
-      >
-        {(a11y) => (
-          <Input
-            id="job-full-every"
-            inputMode="numeric"
-            placeholder="0"
-            value={form.fullEvery}
-            onChange={(e) => change({ fullEvery: e.target.value })}
-            {...a11y}
-          />
-        )}
-      </Field>
-      {form.targetKind === "store" && copyStores.some((s) => s !== form.store) && (
-        <fieldset className="flex flex-col gap-1.5">
-          <legend className="mb-1.5 text-sm font-medium">{t("backupJobs.copyTo")}</legend>
+        {form.target === "names" && (
           <Field
-            id="job-copy-store"
-            label={t("backupJobs.copyStore")}
-            error={errors.copyStore}
-            help={t("backupJobs.copyHint")}
+            id="job-names"
+            label={t("backupJobs.names")}
+            error={errors.names}
+            help={t("backupJobs.namesHint")}
           >
             {(a11y) => (
-              <NativeSelect
-                id="job-copy-store"
-                className="w-full"
-                value={form.copyStore}
-                onChange={(e) => change({ copyStore: e.target.value })}
+              <Input
+                id="job-names"
+                placeholder="web, db"
+                value={form.names}
+                onChange={(e) => change({ names: e.target.value })}
                 {...a11y}
-              >
-                <NativeSelectOption value="">{t("backupJobs.noCopy")}</NativeSelectOption>
-                {copyStores
-                  .filter((s) => s !== form.store)
-                  .map((s) => (
-                    <NativeSelectOption key={s} value={s}>
-                      {s}
-                    </NativeSelectOption>
-                  ))}
-              </NativeSelect>
+              />
             )}
           </Field>
-          {form.copyStore !== "" && (
-            <>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {KEEP_UNITS.map((unit) => (
-                  <div key={unit} className="flex flex-col gap-1.5">
-                    <Label htmlFor={`job-copy-keep-${unit}`}>
-                      {t("backupJobs.copyKeepLabel", { unit: t(`backupJobs.keepLabel.${unit}`) })}
-                    </Label>
-                    <Input
-                      id={`job-copy-keep-${unit}`}
-                      inputMode="numeric"
-                      placeholder={form.keep[unit] || "0"}
-                      value={form.copyKeep[unit]}
-                      aria-invalid={errors.copyKeep ? true : undefined}
-                      onChange={(e) =>
-                        change({ copyKeep: { ...form.copyKeep, [unit]: e.target.value } })
-                      }
-                    />
-                  </div>
-                ))}
+        )}
+        {form.target === "labels" && (
+          <Field
+            id="job-labels"
+            label={t("backupJobs.labels")}
+            error={errors.labels}
+            help={t("backupJobs.labelsHint")}
+          >
+            {(a11y) => (
+              <Input
+                id="job-labels"
+                placeholder="tier=prod"
+                value={form.labels}
+                onChange={(e) => change({ labels: e.target.value })}
+                {...a11y}
+              />
+            )}
+          </Field>
+        )}
+        <Field
+          id="job-at"
+          label={t("backupJobs.at")}
+          error={errors.at}
+          help={t("backupJobs.atHint")}
+        >
+          {(a11y) => (
+            <Input
+              id="job-at"
+              placeholder="03:00"
+              value={form.at}
+              onChange={(e) => change({ at: e.target.value })}
+              {...a11y}
+            />
+          )}
+        </Field>
+        <Field
+          id="job-full-every"
+          label={t("backupJobs.fullEvery")}
+          error={errors.fullEvery}
+          help={t("backupJobs.fullEveryHint")}
+          info="backupJobs.fullEvery"
+        >
+          {(a11y) => (
+            <Input
+              id="job-full-every"
+              inputMode="numeric"
+              placeholder="0"
+              value={form.fullEvery}
+              onChange={(e) => change({ fullEvery: e.target.value })}
+              {...a11y}
+            />
+          )}
+        </Field>
+        {/* 요일은 칸 하나로 센다 — 넓은 서랍에서 "전체 백업 사이" 옆에 */}
+        <fieldset data-slot="field" className="flex min-w-0 flex-col gap-1.5">
+          <legend className="mb-1.5 text-sm font-medium">{t("backupJobs.days")}</legend>
+          <div className="flex flex-wrap gap-x-3 gap-y-2">
+            {WEEKDAYS.map((day) => (
+              <div key={day} className="flex items-center gap-1.5">
+                <Checkbox
+                  id={`job-day-${day}`}
+                  checked={form.days.includes(day)}
+                  onCheckedChange={(on) =>
+                    change({
+                      days: on === true ? [...form.days, day] : form.days.filter((d) => d !== day),
+                    })
+                  }
+                />
+                <Label htmlFor={`job-day-${day}`}>{t(`backupJobs.day.${day}`)}</Label>
               </div>
-              {errors.copyKeep ? (
-                <p className="text-xs text-destructive">{t(errors.copyKeep)}</p>
-              ) : (
-                <p className="text-xs text-muted-foreground">{t("backupJobs.copyKeepHint")}</p>
-              )}
-            </>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">{t("backupJobs.daysHint")}</p>
+        </fieldset>
+      </FormSection>
+      <FormSection title={t("backupJobs.section.keep")}>
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="mb-1.5 flex items-center gap-1 text-sm font-medium">
+            {t("backupJobs.retention")}
+            <InfoButton
+              topic="backupJobs.retention"
+              label={t("backupJobs.retention")}
+              line={t("backupJobs.retentionHint")}
+            />
+          </legend>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {KEEP_UNITS.map((unit) => (
+              <div key={unit} className="flex flex-col gap-1.5">
+                <Label htmlFor={`job-keep-${unit}`}>{t(`backupJobs.keepLabel.${unit}`)}</Label>
+                <Input
+                  id={`job-keep-${unit}`}
+                  inputMode="numeric"
+                  placeholder="0"
+                  value={form.keep[unit]}
+                  aria-invalid={errors.keep ? true : undefined}
+                  onChange={(e) => change({ keep: { ...form.keep, [unit]: e.target.value } })}
+                />
+              </div>
+            ))}
+          </div>
+          {errors.keep ? (
+            <p className="text-xs text-destructive">{t(errors.keep)}</p>
+          ) : (
+            <p className="text-xs text-muted-foreground">{t("backupJobs.retentionHint")}</p>
           )}
         </fieldset>
-      )}
-      <RemoteTargetFields
-        id="job-replicate"
-        label={t("backupJobs.replicateLabel")}
-        none={t("backupJobs.noReplicate")}
-        help={t(
-          form.targetKind === "store"
-            ? "backupJobs.replicateStoreHint"
-            : "backupJobs.replicateHint",
+        {form.targetKind === "store" && copyStores.some((s) => s !== form.store) && (
+          <fieldset className="flex flex-col gap-1.5">
+            <legend className="mb-1.5 text-sm font-medium">{t("backupJobs.copyTo")}</legend>
+            <Field
+              id="job-copy-store"
+              label={t("backupJobs.copyStore")}
+              error={errors.copyStore}
+              help={t("backupJobs.copyHint")}
+            >
+              {(a11y) => (
+                <NativeSelect
+                  id="job-copy-store"
+                  className="w-full"
+                  value={form.copyStore}
+                  onChange={(e) => change({ copyStore: e.target.value })}
+                  {...a11y}
+                >
+                  <NativeSelectOption value="">{t("backupJobs.noCopy")}</NativeSelectOption>
+                  {copyStores
+                    .filter((s) => s !== form.store)
+                    .map((s) => (
+                      <NativeSelectOption key={s} value={s}>
+                        {s}
+                      </NativeSelectOption>
+                    ))}
+                </NativeSelect>
+              )}
+            </Field>
+            {form.copyStore !== "" && (
+              <>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {KEEP_UNITS.map((unit) => (
+                    <div key={unit} className="flex flex-col gap-1.5">
+                      <Label htmlFor={`job-copy-keep-${unit}`}>
+                        {t("backupJobs.copyKeepLabel", { unit: t(`backupJobs.keepLabel.${unit}`) })}
+                      </Label>
+                      <Input
+                        id={`job-copy-keep-${unit}`}
+                        inputMode="numeric"
+                        placeholder={form.keep[unit] || "0"}
+                        value={form.copyKeep[unit]}
+                        aria-invalid={errors.copyKeep ? true : undefined}
+                        onChange={(e) =>
+                          change({ copyKeep: { ...form.copyKeep, [unit]: e.target.value } })
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+                {errors.copyKeep ? (
+                  <p className="text-xs text-destructive">{t(errors.copyKeep)}</p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">{t("backupJobs.copyKeepHint")}</p>
+                )}
+              </>
+            )}
+          </fieldset>
         )}
-        kind={form.targetKind === "store" ? "store" : "pool"}
-        fingerprint={storeFingerprint}
-        value={{ remote: form.replicateRemote, pool: form.replicatePool }}
-        errors={{ pool: errors.replicatePool }}
-        onChange={(target) => {
-          setReplicateKind(form.targetKind);
-          change({ replicateRemote: target.remote, replicatePool: target.pool });
-        }}
-      />
+        <RemoteTargetFields
+          id="job-replicate"
+          label={t("backupJobs.replicateLabel")}
+          none={t("backupJobs.noReplicate")}
+          help={t(
+            form.targetKind === "store"
+              ? "backupJobs.replicateStoreHint"
+              : "backupJobs.replicateHint",
+          )}
+          kind={form.targetKind === "store" ? "store" : "pool"}
+          fingerprint={storeFingerprint}
+          value={{ remote: form.replicateRemote, pool: form.replicatePool }}
+          errors={{ pool: errors.replicatePool }}
+          onChange={(target) => {
+            setReplicateKind(form.targetKind);
+            change({ replicateRemote: target.remote, replicatePool: target.pool });
+          }}
+        />
+      </FormSection>
       <div className="flex items-center gap-2">
         <Checkbox
           id="job-enabled"
@@ -708,6 +719,6 @@ function JobDialog({
         />
         <Label htmlFor="job-enabled">{t("backupJobs.enabled")}</Label>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

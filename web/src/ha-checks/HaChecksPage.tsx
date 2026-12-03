@@ -11,7 +11,7 @@ import type { HaCheck, HaCheckAction, HaCheckRole } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
@@ -527,8 +527,9 @@ function CheckDialog({
   }
 
   return (
-    <FormDialog
-      size="lg"
+    <CreateSheet
+      // 노드별 대상이 늘어도 — 1440에서도 칸이 두 줄로 나란히 들어 서랍 안 스크롤이 없다
+      size="xl"
       title={check ? t("haChecks.editTitle", { name: check.name }) : t("haChecks.createTitle")}
       description={t("haChecks.dialogDescription")}
       submitLabel={check ? t("common.save") : t("common.create")}
@@ -742,6 +743,6 @@ function CheckDialog({
         />
         <Label htmlFor="check-enabled">{t("haChecks.enabledLabel")}</Label>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

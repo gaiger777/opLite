@@ -1,4 +1,5 @@
 import { cn } from "cn";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { focusBack } from "@/components/focusBack";
@@ -9,6 +10,7 @@ import {
   SetupBanner,
   useFormSubmit,
 } from "@/components/FormDialog";
+import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 
@@ -41,8 +43,9 @@ export function CreateSheet({
     <Sheet open onOpenChange={(open) => !open && !busy && requestClose()}>
       <SheetContent
         data-slot="create-sheet"
-        // 대화상자의 단계 이름을 그대로 받는다(그릇만 바꿔 끼울 수 있게): 기본은 폼 서랍(`lg`), 표·비교가 있으면 `xl`
-        size={size === "xl" || size === "full" ? "xl" : "lg"}
+        // 대화상자의 단계 이름을 그대로 받는다(그릇만 바꿔 끼울 수 있게): 기본은 폼 서랍(`lg`), 표·비교가 있으면 `xl`,
+        // 편집기가 두 칸으로 펴지면 `full`(경보 조건 빌더 — 계획 85-6)
+        size={size === "xl" || size === "full" ? size : "lg"}
         className={cn("gap-0", className)}
         {...(description ? {} : { "aria-describedby": undefined })}
         onCloseAutoFocus={(e) => focusBack(e, returnFocus)}
@@ -100,5 +103,27 @@ export function CreateSheet({
         {discard}
       </SheetContent>
     </Sheet>
+  );
+}
+
+/**
+ * 서랍 폼의 구획 하나(제목·한 줄 설명 + 칸): 안의 단순한 칸(`Field`)은 서랍 본문이 44rem을 넘으면 두 줄로 나란히, 그 밖의 것
+ * (묶음·체크·표)은 줄 전체 — 서랍 본문의 `@container`를 따른다. 칸은 이 구획의 바로 아래 자식으로 둔다.
+ */
+export function FormSection({
+  title,
+  description,
+  actions,
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Section title={title} description={description} actions={actions} level={3}>
+      <div className={FORM_GRID}>{children}</div>
+    </Section>
   );
 }

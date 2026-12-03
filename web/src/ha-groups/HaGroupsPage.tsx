@@ -12,7 +12,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { InfoButton } from "@/components/InfoButton";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { TableMessage } from "@/components/TableMessage";
@@ -265,8 +265,7 @@ function GroupDialog({
   }
 
   return (
-    <FormDialog
-      size="lg"
+    <CreateSheet
       title={group ? t("haGroups.editTitle", { name: group.name }) : t("haGroups.createTitle")}
       description={t("haGroups.dialogDescription")}
       submitLabel={group ? t("common.save") : t("common.create")}
@@ -355,6 +354,6 @@ function GroupDialog({
         </div>
         <p className="text-xs text-muted-foreground">{t("haGroups.nofailbackHint")}</p>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

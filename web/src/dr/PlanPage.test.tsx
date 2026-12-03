@@ -334,17 +334,35 @@ it("creates a plan from the editor", async () => {
       return HttpResponse.json(plan(body.name, { spec: body.spec }), { status: 201 });
     }),
   );
-  const { router } = renderPage(<NewPlanPage />, { path: "/dr-plans/-new" });
-  await user.click(await screen.findByRole("button", { name: "Create" }));
+  const { router, container } = renderPage(<NewPlanPage />, { path: "/dr-plans/-new" });
+  // 계획 85-6: 단계 화면 — 기본 → VM·차례 → 네트워크 맞추기 → 확인, 오른쪽 요약
+  const steps = await screen.findByRole("list", { name: "Steps" });
+  expect(within(steps).getByRole("listitem", { current: "step" })).toHaveTextContent("Basics");
+  await user.click(screen.getByRole("button", { name: "Next: VMs and order" }));
   expect(await screen.findByText("Fix the marked fields.")).toBeInTheDocument();
+  expect(within(steps).getByRole("listitem", { current: "step" })).toHaveTextContent("Basics");
   expect(sent).toHaveLength(0);
   await user.type(screen.getByLabelText("Name"), "app");
   await user.selectOptions(screen.getByLabelText("Source cluster"), "prod");
   await user.selectOptions(screen.getByLabelText("Restore pool"), "fast");
+  await user.click(screen.getByRole("button", { name: "Next: VMs and order" }));
+  expect(within(steps).getByRole("listitem", { current: "step" })).toHaveTextContent(
+    "VMs and order",
+  );
+  // 빈 그룹은 넘어가지 않는다
+  await user.click(screen.getByRole("button", { name: "Next: Network mapping" }));
+  expect(await screen.findByText("Fix the marked fields.")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Add VMs" }));
   const dialog = await screen.findByRole("dialog");
   await user.click(await within(dialog).findByLabelText(/app1/));
   await user.click(within(dialog).getByRole("button", { name: "Add 1 VM" }));
+  await user.click(screen.getByRole("button", { name: "Next: Network mapping" }));
+  await user.click(screen.getByRole("button", { name: "Next: Confirm" }));
+  const summary = screen.getByRole("complementary", { name: "New plan" });
+  expect(summary).toHaveTextContent("app");
+  expect(summary).toHaveTextContent("Groups: 1 · VMs: 1");
+  expect(screen.getByText("Group 1: group-1")).toBeVisible();
+  await expectNoAxeViolations(container, { disable: ["region"] });
   await user.click(screen.getByRole("button", { name: "Create" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toMatchObject({
