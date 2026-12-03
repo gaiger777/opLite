@@ -6046,7 +6046,8 @@
       "backend": "Location",
       "schedule": "Cleanup and verification",
       "lock": "Backup lock"
-    }
+    },
+    "s3Advanced": "More: region, prefix, path style, CA"
   },
   "liveRestore": {
     "switch": "Live restore (start right away)",
@@ -6998,7 +6999,8 @@
     "drop": "Drop a file here, or",
     "choose": "Choose a file",
     "change": "Choose another file",
-    "rejected": "Only {{accept}} files can go here."
+    "rejected": "Only {{accept}} files can go here.",
+    "clear": "Remove {{name}}"
   },
   "logFilters": {
     "status": "Filter by status"

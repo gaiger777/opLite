@@ -21,6 +21,7 @@ import {
   type VerifyMode,
   type WizardStep,
 } from "@/backupStores/stores";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FormSection } from "@/components/CreateSheet";
 import { Field } from "@/components/Field";
 import { InfoButton } from "@/components/InfoButton";
@@ -235,7 +236,10 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const pools = backupPools(useList("storage-pool").data ?? []);
-  const [form, setForm] = useState<StoreForm>(() => emptyStoreForm(pools[0]?.name ?? ""));
+  const [initial] = useState<StoreForm>(() => emptyStoreForm(pools[0]?.name ?? ""));
+  const [form, setForm] = useState<StoreForm>(initial);
+  // 바뀐 폼을 Esc·바깥 누름·×로 닫으면 버릴지 묻는다(`CreateSheet`와 같다 — "취소" 단추는 묻지 않는다)
+  const [asking, setAsking] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -261,12 +265,18 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
     ) as Record<string, string>;
     setErrors(found);
     if (Object.keys(found).length > 0) {
-      // 오류가 그려진 뒤 첫 틀린 칸으로(구획이 셋이라 화면 밖에 있을 수 있다)
-      setTimeout(() =>
-        formRef.current
-          ?.querySelector<HTMLElement>('[aria-invalid="true"], [role="alert"]')
-          ?.focus(),
-      );
+      // 오류가 그려진 뒤 첫 틀린 칸으로(구획이 여럿이라 화면 밖에 있을 수 있다). 고를 칸이 없는 오류(백업 풀 없음)는 그 글로
+      // 스크롤만 한다.
+      setTimeout(() => {
+        const field = formRef.current?.querySelector<HTMLElement>(
+          'input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"]',
+        );
+        if (field) {
+          field.focus();
+        } else {
+          formRef.current?.querySelector('[role="alert"]')?.scrollIntoView?.({ block: "nearest" });
+        }
+      });
       return;
     }
     if (!chosen.readOnly && chosen.immutableDays.trim() !== "") {
@@ -303,6 +313,7 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
     void refreshStores(queryClient);
   }
 
+  /** "취소" 단추: 묻지 않고 닫는다 */
   function close() {
     // 복구 키는 이때 한 번만 보인다(설계 §9.4) — 저장했다고 확인하기 전에는 닫지 않는다.
     if (created && !saved) {
@@ -314,8 +325,24 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
     }
   }
 
+  /** Esc·바깥 누름·×: 복구 키 잠금이 먼저, 그다음 바뀐 폼이면 버릴지 묻는다 */
+  function requestClose() {
+    if (created && !saved) {
+      setNag(true);
+      return;
+    }
+    if (busy) {
+      return;
+    }
+    if (!created && JSON.stringify(form) !== JSON.stringify(initial)) {
+      setAsking(true);
+      return;
+    }
+    onClose();
+  }
+
   return (
-    <Sheet open onOpenChange={(open) => !open && close()}>
+    <Sheet open onOpenChange={(open) => !open && requestClose()}>
       <SheetContent data-slot="create-sheet" size={created ? "lg" : "full"} className="gap-0">
         <form
           ref={formRef}
@@ -445,6 +472,14 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
             )}
           </div>
         </form>
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          title={t("forms.discardTitle")}
+          description={t("forms.discardDescription")}
+          confirmLabel={t("forms.discard")}
+          onConfirm={async () => onClose()}
+        />
         {confirmPolicy && (
           <PolicyConfirmDialog
             open
@@ -473,6 +508,8 @@ interface StepProps {
 /** ① 이름과 백엔드 */
 function BackendStep({ form, pools, errors, onChange }: StepProps & { pools: string[] }) {
   const { t } = useTranslation();
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedError = ["region", "prefix", "caPem"].some((key) => errors[key]);
   const text = (
     id: string,
     key: keyof StoreForm,
@@ -558,23 +595,9 @@ function BackendStep({ form, pools, errors, onChange }: StepProps & { pools: str
             placeholder: "https://s3.example.com",
             hint: t("backupStores.endpointHint"),
           })}
-          {text("store-region", "region", t("backupStores.region"), {
-            hint: t("help.backupStores.region"),
-          })}
           {text("store-bucket", "bucket", t("backupStores.bucket"), {
             hint: t("help.backupStores.bucket"),
           })}
-          {text("store-prefix", "prefix", t("backupStores.prefix"), {
-            hint: t("backupStores.prefixHint"),
-          })}
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="store-path-style"
-              checked={form.pathStyle}
-              onCheckedChange={(on) => onChange({ pathStyle: on === true })}
-            />
-            <Label htmlFor="store-path-style">{t("backupStores.pathStyle")}</Label>
-          </div>
           {text("store-access-key", "accessKeyId", t("backupStores.accessKeyId"), {
             hint: t("help.backupStores.accessKeyId"),
           })}
@@ -582,25 +605,51 @@ function BackendStep({ form, pools, errors, onChange }: StepProps & { pools: str
             type: "password",
             hint: t("backupStores.secretHint"),
           })}
-          <Field
-            id="store-ca"
-            label={t("backupStores.caPem")}
-            error={errors.caPem}
-            help={t("backupStores.caHint")}
+          {/* 자주 바꾸지 않는 S3 칸(리전·접두사·경로 방식·CA)은 접어 둔다 — 틀린 칸이 있으면 펴진다(85-6 리뷰 1) */}
+          <details
+            open={advancedOpen || advancedError}
+            onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
+            className="rounded-md border px-3 py-1.5"
           >
-            {(a11y) => (
-              <textarea
+            <summary className="cursor-pointer text-sm font-medium">
+              {t("backupStores.s3Advanced")}
+            </summary>
+            <div className="mt-3 flex flex-col gap-4">
+              {text("store-region", "region", t("backupStores.region"), {
+                hint: t("help.backupStores.region"),
+              })}
+              {text("store-prefix", "prefix", t("backupStores.prefix"), {
+                hint: t("backupStores.prefixHint"),
+              })}
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="store-path-style"
+                  checked={form.pathStyle}
+                  onCheckedChange={(on) => onChange({ pathStyle: on === true })}
+                />
+                <Label htmlFor="store-path-style">{t("backupStores.pathStyle")}</Label>
+              </div>
+              <Field
                 id="store-ca"
-                rows={3}
-                spellCheck={false}
-                autoComplete="off"
-                value={form.caPem}
-                onChange={(e) => onChange({ caPem: e.target.value })}
-                className={TEXTAREA}
-                {...a11y}
-              />
-            )}
-          </Field>
+                label={t("backupStores.caPem")}
+                error={errors.caPem}
+                help={t("backupStores.caHint")}
+              >
+                {(a11y) => (
+                  <textarea
+                    id="store-ca"
+                    rows={3}
+                    spellCheck={false}
+                    autoComplete="off"
+                    value={form.caPem}
+                    onChange={(e) => onChange({ caPem: e.target.value })}
+                    className={TEXTAREA}
+                    {...a11y}
+                  />
+                )}
+              </Field>
+            </div>
+          </details>
         </>
       )}
       <div className="flex flex-col gap-1.5">

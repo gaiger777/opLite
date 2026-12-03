@@ -100,7 +100,14 @@ export function OvaFlow({ onBack, onStep }: FlowProps) {
         help={t("help.imports.ovaFile")}
       >
         {(a11y) => (
-          <FilePicker id="ova-file" accept=".ova" file={file} onChange={choose} {...a11y} />
+          <FilePicker
+            id="ova-file"
+            accept=".ova"
+            file={file}
+            onChange={choose}
+            clearable
+            {...a11y}
+          />
         )}
       </Field>
       <Field

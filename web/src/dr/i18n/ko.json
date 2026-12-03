@@ -428,7 +428,8 @@
       "summary": "새 계획",
       "maps": "이름 맞추기",
       "groupsCount": "그룹 {{groups}}개 · VM {{vms}}개",
-      "confirmHint": "이 차례로 켭니다. 고치려면 뒤로 가세요."
+      "confirmHint": "이 차례로 켭니다. 고치려면 뒤로 가세요.",
+      "stepOf": "단계 {{n}}/{{total}} · {{name}}"
     }
   }
 }

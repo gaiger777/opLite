@@ -121,6 +121,9 @@ export function useFormSubmit({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // 그릇은 포털로 그려도 React 사건은 컴포넌트 나무를 따라 올라간다 — 바깥 폼(단계 화면·서랍) 안에서 연 대화상자의 제출이
+    // 바깥 폼을 제출하지 않게 여기서 멈춘다(계획 85-6 리뷰 1)
+    e.stopPropagation();
     if (inFlight.current) {
       return;
     }

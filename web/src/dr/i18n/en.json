@@ -428,7 +428,8 @@
       "summary": "New plan",
       "maps": "Name mappings",
       "groupsCount": "Groups: {{groups}} · VMs: {{vms}}",
-      "confirmHint": "VMs start in this order. Go back to change it."
+      "confirmHint": "VMs start in this order. Go back to change it.",
+      "stepOf": "Step {{n}} of {{total}}: {{name}}"
     }
   }
 }

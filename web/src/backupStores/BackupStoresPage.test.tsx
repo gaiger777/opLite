@@ -398,3 +398,29 @@ it("offers take-over to cluster admins without storage.config and only for a rea
   expect(within(sheet).getByRole("button", { name: "Escrow in the store" })).toBeDisabled();
   expect(within(sheet).getByRole("button", { name: "Show the recovery key" })).toBeEnabled();
 });
+
+// 85-6 리뷰 1: 바뀐 만들기 서랍을 Esc로 닫으면 버릴지 묻고("취소"는 묻지 않음), 만들기는 첫 틀린 입력 칸으로 간다
+it("asks before discarding a changed store form and focuses the first invalid field", async () => {
+  const user = userEvent.setup();
+  mockLists({ node: [NODE], "storage-pool": [pool("bk", { backups: true })] });
+  renderPage(<BackupStoresPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a backup store" }));
+  const wizard = await screen.findByRole("dialog", { name: "Create a backup store" });
+  await user.click(within(wizard).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(within(wizard).getByLabelText("Name")).toHaveFocus());
+  await user.type(within(wizard).getByLabelText("Name"), "st");
+  await user.keyboard("{Escape}");
+  const ask = await screen.findByRole("alertdialog", { name: "Discard what you entered?" });
+  await user.click(within(ask).getByRole("button", { name: "Discard" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Create a backup store" })).not.toBeInTheDocument(),
+  );
+  // 고치지 않았으면 묻지 않는다
+  await user.click(screen.getByRole("button", { name: "Create a backup store" }));
+  await screen.findByRole("dialog", { name: "Create a backup store" });
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Create a backup store" })).not.toBeInTheDocument(),
+  );
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+});

@@ -11,9 +11,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { api, ApiError, call } from "@/api/client";
@@ -799,14 +799,62 @@ export function NewPlanPage() {
   const remotes = useRemotes();
   const nodes = useList("node");
   const old = oldNodes(nodes.data);
-  const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const [initial] = useState<Draft>(emptyDraft);
+  const [draft, setDraft] = useState<Draft>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<{ message: string; other?: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [at, setAt] = useState(0);
-  const step = NEW_STEPS[at]!;
   const allowed = perms.can("write", "recovery-plan");
   const stepName = (s: NewStep) => t(`dr.wizard.step.${s}`);
+  // 단계는 주소에(`?step=` — 뒤로·앞으로 가기가 단계 사이를 오간다). 앞 단계에 틀린 칸이 있으면 그 첫 단계를 보인다.
+  const [params, setParams] = useSearchParams();
+  const asked = Math.max(0, NEW_STEPS.indexOf(params.get("step") as NewStep));
+  const invalid = Object.keys(validate(draft, true)).map((key) =>
+    NEW_STEPS.indexOf(stepOfError(key)),
+  );
+  const at = Math.min(asked, ...invalid.filter((i) => i < asked));
+  const step = NEW_STEPS[at]!;
+  const go = (to: number) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (to === 0) {
+          next.delete("step");
+        } else {
+          next.set("step", NEW_STEPS[to]!);
+        }
+        return next;
+      },
+      { preventScrollReset: true },
+    );
+
+  // 단계가 바뀌면 포커스를 단계 제목으로(화면 읽기는 aria-live로 단계 이름을 듣는다). 처음 열 때는 옮기지 않는다.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = useRef(step);
+  useEffect(() => {
+    if (shown.current !== step) {
+      shown.current = step;
+      heading.current?.focus();
+    }
+  }, [step]);
+
+  // 고친 초안을 두고 떠나면(취소·사이드바·새로 고침) 묻는다 — 단계 사이(같은 주소의 `?step=`)는 묻지 않는다.
+  const created = useRef(false);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty &&
+      !busy &&
+      !created.current &&
+      !nextLocation.pathname.startsWith("/login") &&
+      currentLocation.pathname !== nextLocation.pathname,
+  );
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   /** 이 단계(들)의 칸을 본다. 틀린 칸이 있으면 그 단계로 가서 false. */
   function check(upto: number): boolean {
@@ -820,7 +868,10 @@ export function NewPlanPage() {
     if (keys.length === 0) {
       return true;
     }
-    setAt(Math.min(...keys.map((key) => NEW_STEPS.indexOf(stepOfError(key)))));
+    const first = Math.min(...keys.map((key) => NEW_STEPS.indexOf(stepOfError(key))));
+    if (first !== at) {
+      go(first);
+    }
     return false;
   }
 
@@ -836,6 +887,7 @@ export function NewPlanPage() {
       );
       toast.success(t("dr.edit.created", { name: plan.name }));
       warnAlerts(t, plan.warnings);
+      created.current = true;
       await refreshDr(queryClient);
       void navigate(`/dr-plans/${encodeURIComponent(plan.name)}`);
     } catch (err) {
@@ -868,17 +920,35 @@ export function NewPlanPage() {
           <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
             <form
               noValidate
-              aria-label={stepName(step)}
+              aria-labelledby="dr-new-step"
               className="flex min-w-0 flex-col gap-4"
               onSubmit={(e) => {
                 e.preventDefault();
+                // 이 폼의 제출만(안에서 연 대화상자 — VM 고르기 — 의 제출은 포털이어도 React 나무로 올라온다)
+                if (e.target !== e.currentTarget) {
+                  return;
+                }
                 if (step === "confirm") {
                   void create();
                 } else if (check(at)) {
-                  setAt(at + 1);
+                  setErrors({});
+                  go(at + 1);
                 }
               }}
             >
+              <h2
+                id="dr-new-step"
+                ref={heading}
+                tabIndex={-1}
+                aria-live="polite"
+                className="text-[13px] font-medium text-muted-foreground outline-none"
+              >
+                {t("dr.wizard.stepOf", {
+                  n: at + 1,
+                  total: NEW_STEPS.length,
+                  name: stepName(step),
+                })}
+              </h2>
               {step === "confirm" ? (
                 <PlanConfirm draft={draft} />
               ) : (
@@ -914,7 +984,7 @@ export function NewPlanPage() {
                     disabled={busy}
                     onClick={() => {
                       setErrors({});
-                      setAt(at - 1);
+                      go(at - 1);
                     }}
                   >
                     {t("dr.wizard.back")}
@@ -936,6 +1006,16 @@ export function NewPlanPage() {
           </div>
         </>
       )}
+      <ConfirmDialog
+        open={blocker.state === "blocked"}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === "blocked") blocker.reset();
+        }}
+        title={t("forms.discardTitle")}
+        description={t("forms.discardDescription")}
+        confirmLabel={t("forms.discard")}
+        onConfirm={async () => blocker.proceed?.()}
+      />
     </div>
   );
 }

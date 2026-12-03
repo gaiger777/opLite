@@ -226,3 +226,28 @@ describe.each(["sheet", "dialog"] as const)("in a %s", (container) => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });
+
+// 계획 85-6 리뷰 1: 바깥 폼(단계 화면·서랍) 안에서 연 대화상자·서랍의 제출은 포털이어도 React 나무로 올라간다 — 바깥 폼을
+// 제출하지 않는다(DR 새 계획의 VM 고르기가 단계 검사를 돌렸다).
+it.each([
+  ["dialog", FormDialog],
+  ["side sheet", CreateSheet],
+] as const)("does not submit an outer form from a %s opened inside it", async (_, Box) => {
+  const user = userEvent.setup();
+  const outer = vi.fn((e: React.FormEvent) => e.preventDefault());
+  const inner = vi.fn(async () => {});
+  render(
+    <form aria-label="Outer" onSubmit={outer}>
+      <Box title="Pick" submitLabel="Add" onClose={() => {}} onSubmit={inner}>
+        <Field id="pick" label="Pick">
+          <input id="pick" />
+        </Field>
+      </Box>
+    </form>,
+  );
+  await user.click(
+    within(screen.getByRole("dialog", { name: "Pick" })).getByRole("button", { name: "Add" }),
+  );
+  await waitFor(() => expect(inner).toHaveBeenCalledOnce());
+  expect(outer).not.toHaveBeenCalled();
+});

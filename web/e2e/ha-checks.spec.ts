@@ -31,6 +31,8 @@ test("builds an HA check from several conditions in observe mode", async ({ page
   expect(bodyBox!.y + bodyBox!.height).toBeLessThanOrEqual(footerBox!.y + 1);
   await footer.getByRole("button", { name: "Cancel" }).click();
   await expect(sheet).toBeHidden();
+  // 나머지는 기본 창 크기(Desktop Chrome 1280×720)로
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   await page.getByRole("link", { name: "Create with several conditions" }).click();
   await expect(

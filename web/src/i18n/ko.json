@@ -6046,7 +6046,8 @@
       "backend": "저장 위치",
       "schedule": "정리·검증 일정",
       "lock": "백업 잠금"
-    }
+    },
+    "s3Advanced": "더 보기: 리전·접두사·경로 방식·CA"
   },
   "liveRestore": {
     "switch": "라이브 복원(바로 켬)",
@@ -6998,7 +6999,8 @@
     "drop": "파일을 여기에 끌어다 놓거나",
     "choose": "파일 고르기",
     "change": "다른 파일 고르기",
-    "rejected": "이 칸은 {{accept}} 파일만 받습니다."
+    "rejected": "이 칸은 {{accept}} 파일만 받습니다.",
+    "clear": "{{name}} 지우기"
   },
   "logFilters": {
     "status": "상태로 거르기"
