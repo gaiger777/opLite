@@ -43,62 +43,109 @@ function mockTimeline(items = TIMELINE) {
   return queries;
 }
 
-it("groups the timeline by day with source chips, reasons and changed fields, and passes axe", async () => {
+it("lists one line per change with source chips, reasons and changed fields, and passes axe", async () => {
   mockLists({});
   const queries = mockTimeline();
   const { container } = renderPage(<HistoryPage />, { path: "/history" });
-  const days = await screen.findAllByRole("heading", { level: 2 });
-  expect(days).toHaveLength(2);
-  const first = within(days[0]!.closest("section")!).getAllByRole("button");
-  expect(first).toHaveLength(1);
-  expect(first[0]).toHaveTextContent("Changed");
-  expect(first[0]).toHaveTextContent("VM web");
-  expect(first[0]).toHaveTextContent("admin");
-  expect(first[0]).toHaveTextContent("Web UI");
-  // 전·후 값이 없는 옛 줄은 칸 이름만(계획 77-7)
-  expect(first[0]).toHaveTextContent("memory changed");
-  expect(first[0]).toHaveTextContent("“more memory for the sale”");
-  const second = within(days[1]!.closest("section")!).getAllByRole("button");
-  expect(second.map((b) => b.textContent)).toEqual([
-    expect.stringContaining("ci (gitops)"),
-    expect.stringContaining("Created"),
-  ]);
-  // 바뀐 칸은 셋만 사람 말로(서버가 준 전·후 값은 함께), 나머지는 수
-  expect(second[0]).toHaveTextContent(
+  await screen.findAllByRole("button", { name: "VM web" });
+  const rows = screen.getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(3);
+  // 바뀜이 맨 앞, 시각은 해까지 정확하게(상대 낱말 없음)
+  expect(within(rows[0]!).getAllByRole("cell")[0]).toHaveTextContent("Changed");
+  expect(rows[0]).toHaveTextContent("VM web");
+  expect(rows[0]).toHaveTextContent("admin");
+  expect(rows[0]).toHaveTextContent("Web UI");
+  expect(rows[0]!.querySelector("time")!.textContent).toMatch(
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+  );
+  // 전·후 값이 없는 옛 줄은 칸 이름만(계획 77-7), 사유는 같은 줄에
+  expect(rows[0]).toHaveTextContent("memory changed · “more memory for the sale”");
+  expect(rows[1]).toHaveTextContent("ci (gitops)");
+  expect(rows[2]).toHaveTextContent("Created");
+  // 바뀐 칸은 셋만 사람 말로(서버가 준 전·후 값은 함께), 나머지는 수 — 한 줄에 말줄임, 올리면 전부
+  const changes = within(rows[1]!).getByTitle(
     "vCPUs 2 → 4 · label tier: web · network cards (NICs) changed · and 2 more",
   );
-  expect(second[0]).toHaveTextContent("YAML apply");
-  expect(within(second[0]!).getByText("YAML apply").closest("[title]")).toHaveAttribute(
+  expect(changes).toHaveClass("truncate");
+  expect(rows[1]).toHaveTextContent("YAML apply");
+  expect(within(rows[1]!).getByText("YAML apply").closest("[title]")).toHaveAttribute(
     "title",
     "Changed by applying YAML files with orbivisorctl apply",
   );
   expect(queries[0]!.get("limit")).toBe("100");
   expect(queries[0]!.get("since")).not.toBeNull();
   await expectNoAxeViolations(container);
+
+  // 펼치면 그 줄의 전·후 표(펼칠 때 읽는다)
+  const user = userEvent.setup();
+  await user.click(within(rows[0]!).getByRole("button", { name: "Show details for web" }));
+  const table = await screen.findByRole("table", { name: "Changed fields of web" });
+  expect(within(table).getAllByRole("row")[1]).toHaveTextContent("4 GiB");
+  await user.click(screen.getByRole("button", { name: "Details and restore…" }));
+  expect(await screen.findByRole("dialog", { name: "VM web" })).toBeInTheDocument();
 });
 
-it("filters by kind, source, user and folder", async () => {
+it("filters by kind, source, user, folder and period at once from the filter bar", async () => {
   const user = userEvent.setup();
-  mockLists({});
+  mockLists({ folder: [{ id: "f1", name: "f1", spec: { name: "prod", kind: "vm" } }] });
   const queries = mockTimeline();
-  renderPage(<HistoryPage />, { path: "/history" });
-  await screen.findAllByRole("heading", { level: 2 });
-  await user.selectOptions(screen.getByLabelText("Kind"), "security-group");
-  await user.selectOptions(screen.getByLabelText("Source"), "terraform");
-  await user.selectOptions(screen.getByLabelText("Period"), "all");
-  await user.type(screen.getByLabelText("User"), "alice");
-  await user.type(screen.getByLabelText("Folder"), "/prod");
-  await user.click(screen.getByRole("button", { name: "Apply" }));
+  const { router } = renderPage(<HistoryPage />, { path: "/history" });
+  const bar = await screen.findByRole("search", { name: "Filter changes" });
+  await screen.findAllByRole("button", { name: "VM web" });
+  expect(within(bar).queryByRole("button", { name: /apply/i })).not.toBeInTheDocument();
+  // 기간은 늘 켜진 칩(기본 7일 — 지울 ×가 없다)
+  expect(within(bar).getByRole("button", { name: "Period: Last 7 days" })).toBeVisible();
+  expect(within(bar).queryByRole("button", { name: "Clear filter Period" })).toBeNull();
+  const pick = async (chip: string, value: string) => {
+    await user.click(within(bar).getByRole("button", { name: chip }));
+    await user.click(await screen.findByRole("button", { name: value }));
+  };
+  await pick("Filter by Kind", "Security group");
+  await pick("Filter by Source", "Terraform");
+  await pick("Filter by User", "ci");
+  await pick("Filter by Folder", "/prod");
+  await pick("Period: Last 7 days", "All kept history");
   await waitFor(() => {
     const last = queries.at(-1)!;
     expect(Object.fromEntries(last)).toEqual({
       limit: "100",
       kind: "security-group",
       source: "terraform",
-      user: "alice",
+      user: "ci",
       folder: "/prod",
     });
   });
+  expect(new URLSearchParams(router.state.location.search).get("period")).toBe("all");
+  // 찾기는 읽은 줄 안에서 곧바로
+  await user.type(
+    within(bar).getByRole("searchbox", { name: "Find by name, user or field" }),
+    "zzz",
+  );
+  // 읽은 줄 안에서 아무것도 맞지 않으면 "맞는 것 없음"(빈 기록 문장이 아니다)
+  expect(screen.getByText("Nothing matches the search or filter.")).toBeInTheDocument();
+});
+
+it("lets you type any user name and never offers the system actor the server cannot filter by", async () => {
+  const user = userEvent.setup();
+  mockLists({});
+  const queries = mockTimeline([
+    ...TIMELINE,
+    entry(50, { at_ms: TIMELINE[0]!.at_ms - 1000, actor: { auth: { kind: "session" } } as never }),
+  ]);
+  renderPage(<HistoryPage />, { path: "/history" });
+  const bar = await screen.findByRole("search", { name: "Filter changes" });
+  await screen.findAllByRole("button", { name: "VM web" });
+  await user.click(within(bar).getByRole("button", { name: "Filter by User" }));
+  const list = await screen.findByRole("list", { name: "User" });
+  expect(
+    within(list)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["admin", "ci"]);
+  // 읽은 쪽에 없는 사용자(더 오래된 바뀜)도 쳐 넣어 거른다
+  await user.type(screen.getByRole("textbox", { name: "Type a user name" }), "alice{Enter}");
+  await waitFor(() => expect(queries.at(-1)!.get("user")).toBe("alice"));
+  expect(within(bar).getByRole("button", { name: "User: alice" })).toBeVisible();
 });
 
 it("opens a drawer with the before/after table, secret marks and a live comparison", async () => {
@@ -106,7 +153,7 @@ it("opens a drawer with the before/after table, secret marks and a live comparis
   mockLists({});
   mockTimeline();
   renderPage(<HistoryPage />, { path: "/history" });
-  const [first] = await screen.findAllByRole("button", { name: /more memory/ });
+  const [first] = await screen.findAllByRole("button", { name: "VM web" });
   await user.click(first!);
   const drawer = await screen.findByRole("dialog", { name: "VM web" });
   const table = await within(drawer).findByRole("table", { name: "Changed fields of web" });
@@ -147,7 +194,7 @@ it("restores a revision after showing the server's plan and applies that plan", 
     }),
   );
   renderPage(<HistoryPage />, { path: "/history" });
-  const [first] = await screen.findAllByRole("button", { name: /more memory/ });
+  const [first] = await screen.findAllByRole("button", { name: "VM web" });
   await user.click(first!);
   const drawer = await screen.findByRole("dialog", { name: "VM web" });
   await user.click(await within(drawer).findByRole("button", { name: "Restore these values…" }));
@@ -197,7 +244,7 @@ it("keeps Restore off for a blocked plan and explains a cluster upgrade", async 
     }),
   );
   renderPage(<HistoryPage />, { path: "/history" });
-  const [first] = await screen.findAllByRole("button", { name: /more memory/ });
+  const [first] = await screen.findAllByRole("button", { name: "VM web" });
   await user.click(first!);
   const drawer = await screen.findByRole("dialog", { name: "VM web" });
   await user.click(await within(drawer).findByRole("button", { name: "Restore these values…" }));
@@ -230,7 +277,7 @@ it("asks for a new name when recreating a deleted resource whose name is taken",
     }),
   );
   renderPage(<HistoryPage />, { path: "/history" });
-  await user.click(await screen.findByRole("button", { name: /Deleted/ }));
+  await user.click(await screen.findByRole("button", { name: "VM web" }));
   const drawer = await screen.findByRole("dialog", { name: "VM web" });
   await user.click(
     await within(drawer).findByRole("button", { name: "Recreate with these values…" }),
@@ -250,7 +297,7 @@ it("hides restoring from viewers", async () => {
   mockLists({});
   mockTimeline();
   renderPage(<HistoryPage />, { path: "/history", as: VIEWER });
-  const [first] = await screen.findAllByRole("button", { name: /more memory/ });
+  const [first] = await screen.findAllByRole("button", { name: "VM web" });
   expect(
     screen.queryByRole("button", { name: "Restore to a point in time…" }),
   ).not.toBeInTheDocument();
@@ -378,7 +425,7 @@ it("plans again when the restore plan went stale or is gone, and applies the new
     }),
   );
   renderPage(<HistoryPage />, { path: "/history" });
-  const [first] = await screen.findAllByRole("button", { name: /more memory/ });
+  const [first] = await screen.findAllByRole("button", { name: "VM web" });
   await user.click(first!);
   const drawer = await screen.findByRole("dialog", { name: "VM web" });
   await user.click(await within(drawer).findByRole("button", { name: "Restore these values…" }));
@@ -464,7 +511,7 @@ it("explains that restoring replaces the whole spec and shows removed fields goi
     ),
   );
   renderPage(<HistoryPage />, { path: "/history" });
-  const [first] = await screen.findAllByRole("button", { name: /more memory/ });
+  const [first] = await screen.findAllByRole("button", { name: "VM web" });
   await user.click(first!);
   const drawer = await screen.findByRole("dialog", { name: "VM web" });
   await user.click(await within(drawer).findByRole("button", { name: "Restore these values…" }));
@@ -517,7 +564,7 @@ it("offers to take over a Terraform-managed resource and plans with force_confli
     }),
   );
   renderPage(<HistoryPage />, { path: "/history" });
-  const [first] = await screen.findAllByRole("button", { name: /more memory/ });
+  const [first] = await screen.findAllByRole("button", { name: "VM web" });
   await user.click(first!);
   const drawer = await screen.findByRole("dialog", { name: "VM web" });
   await user.click(await within(drawer).findByRole("button", { name: "Restore these values…" }));
@@ -561,7 +608,7 @@ it("does not offer the Terraform takeover for other blocks", async () => {
     ),
   );
   renderPage(<HistoryPage />, { path: "/history" });
-  const [first] = await screen.findAllByRole("button", { name: /more memory/ });
+  const [first] = await screen.findAllByRole("button", { name: "VM web" });
   await user.click(first!);
   const drawer = await screen.findByRole("dialog", { name: "VM web" });
   await user.click(await within(drawer).findByRole("button", { name: "Restore these values…" }));
@@ -577,7 +624,7 @@ it("names a folder by its display name, not its id", async () => {
   mockLists({ folder: [{ id: FOLDER, name: FOLDER, spec: { name: "prod", kind: "vm" } }] });
   mockTimeline([entry(5, { kind: "folder", id: FOLDER, name: FOLDER, op: "create" })]);
   renderPage(<HistoryPage />, { path: "/history" });
-  const line = await screen.findByRole("button", { name: /Created/ });
+  const line = (await screen.findByRole("button", { name: /^Folder/ })).closest("tr")!;
   await waitFor(() => expect(line).toHaveTextContent("prod"));
   expect(line).not.toHaveTextContent(FOLDER);
 });

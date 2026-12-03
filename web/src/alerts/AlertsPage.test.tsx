@@ -255,15 +255,35 @@ it("lists sent notifications for the chosen period", async () => {
     }),
   );
   const user = userEvent.setup();
-  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=history" });
+  const { router } = renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=history" });
   const table = await screen.findByRole("table", { name: "Sent notifications" });
   await within(table).findByText("connection refused");
   const rows = within(table).getAllByRole("row");
-  expect(rows[1]).toHaveTextContent("Firingcpu-hotnode-aops-mailnode-aSent");
-  expect(rows[2]).toHaveTextContent("Test——phonenode-aFailedconnection refused");
-  expect(rows[3]).toHaveTextContent("Event———node-bFailed");
+  // 결과가 맨 앞, 시각은 끝(해·초까지)
+  expect(rows[1]).toHaveTextContent(/^Sentcpu-hotFiringnode-aops-mailnode-a\d{4}-\d{2}-\d{2} /);
+  expect(rows[2]).toHaveTextContent(/^Failedconnection refused—Test—phonenode-a/);
+  expect(rows[3]).toHaveTextContent(/^Failed—Event——node-b/);
   expect(screen.getByText("Only the newest notifications are shown.")).toBeInTheDocument();
-  await user.selectOptions(screen.getByLabelText("Period"), "week");
+  // 다른 기록 화면과 같은 거르기 막대: 상태 칩(수)·찾기·칩, "적용" 없이 바로
+  const bar = screen.getByRole("search", { name: "Filter sent notifications" });
+  const statuses = within(bar).getByRole("list", { name: "Filter by status" });
+  expect(
+    within(statuses)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["All3", "Sent1", "Failed2"]);
+  await user.click(within(statuses).getByRole("button", { name: /^Failed/ }));
+  expect(within(table).getAllByRole("row")).toHaveLength(3);
+  await user.click(within(bar).getByRole("button", { name: "Filter by Node" }));
+  await user.click(await screen.findByRole("button", { name: "node-b" }));
+  expect(within(table).getAllByRole("row")).toHaveLength(2);
+  expect(router.state.location.search).toBe("?tab=history&status=failed&node=node-b");
+  // 읽은 기록 안에서 아무것도 맞지 않으면 "맞는 것 없음"
+  await user.type(within(bar).getByRole("searchbox"), "zzz");
+  expect(within(table).getByText("Nothing matches the search or filter.")).toBeInTheDocument();
+  await user.clear(within(bar).getByRole("searchbox"));
+  await user.click(within(bar).getByRole("button", { name: "Period: Last 24 hours" }));
+  await user.click(await screen.findByRole("button", { name: "Last 7 days" }));
   await vi.waitFor(() => expect(since).toHaveLength(2));
   // 24시간 전부터, 그다음 7일 전부터
   expect(since[0]! - since[1]!).toBeGreaterThan(5.9 * 86_400_000);

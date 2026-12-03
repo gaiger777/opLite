@@ -140,8 +140,9 @@ export function useResourceHistory(kind: string, key: string) {
 }
 
 /** 줄 하나의 전체 spec과 비교(`prev`·`live`·revision) */
-export function useHistoryDetail(entry: HistoryEntry, compare: string) {
+export function useHistoryDetail(entry: HistoryEntry, compare: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: [...HISTORY_KEY, "row", entry.kind, entry.id, entry.revision, compare],
     queryFn: () =>
       call(
@@ -183,25 +184,6 @@ export async function planRestorePoint(body: Omit<PointRestoreRequest, "dry_run"
 export function actorName(actor: Actor): string {
   const user = actor.user ?? "system";
   return actor.auth?.kind === "token" ? `${user} (${actor.auth.name})` : user;
-}
-
-/** 날짜(그 언어의 지역 날짜)마다 묶는다 — 새것부터 받은 차례를 그대로 둔다. */
-export function groupByDay<T extends { at_ms: number }>(
-  rows: readonly T[],
-  language: string,
-): { day: string; rows: T[] }[] {
-  const fmt = new Intl.DateTimeFormat(language, { dateStyle: "full" });
-  const groups: { day: string; rows: T[] }[] = [];
-  for (const row of rows) {
-    const day = fmt.format(new Date(row.at_ms));
-    const last = groups.at(-1);
-    if (last && last.day === day) {
-      last.rows.push(row);
-    } else {
-      groups.push({ day, rows: [row] });
-    }
-  }
-  return groups;
 }
 
 const MEMBER_KINDS: readonly string[] = [

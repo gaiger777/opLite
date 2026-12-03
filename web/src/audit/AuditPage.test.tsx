@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 
 import type { AuditEntry } from "@/api/types";
 import { AuditPage } from "@/audit/AuditPage";
+import { fitRows } from "@/components/data-table/DataTable";
 import { expectNoAxeViolations } from "@/test/axe";
 import { task } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -74,29 +75,33 @@ it("lists entries in plain words: who, what, result, node and IP", async () => {
   expect(rows).toHaveLength(3);
   // "POST /vms/{key}/actions/{action}" 대신 동작 이름(계획 77-7) — 원문은 줄을 열어 본다
   const cells = within(rows[1]!).getAllByRole("cell");
-  expect(cells[1]).toHaveTextContent("alice");
-  expect(cells[2]).toHaveTextContent(/^Start VM web-1$/);
+  // 결과가 맨 앞: 202는 "성공"이 아니라 "시작함"(일의 결과는 작업에)
+  expect(cells[0]).toHaveTextContent(/^Started$/);
+  expect(cells[1]).toHaveTextContent(/^Start VM web-1$/);
   // 대상은 이름에 이미 있으니 따로 쓰지 않는다
-  expect(cells[3]).toHaveTextContent(/^$/);
-  // 202는 "성공"이 아니라 "시작함"(일의 결과는 작업에)
-  expect(cells[4]).toHaveTextContent(/^Started$/);
-  expect(cells[5]).toHaveTextContent("node-a");
-  expect(cells[6]).toHaveTextContent("10.0.0.5");
+  expect(cells[2]).toHaveTextContent(/^$/);
+  expect(cells[3]).toHaveTextContent("alice");
+  expect(cells[4]).toHaveTextContent("node-a");
+  expect(cells[5]).toHaveTextContent("10.0.0.5");
   expect(rows[1]).not.toHaveTextContent("POST");
-  expect(rows[1]!.querySelector("time")).toHaveAttribute("datetime", "2025-10-23T04:03:37.104Z");
+  // 감사는 정확한 시각(해·초까지)
+  const time = rows[1]!.querySelector("time")!;
+  expect(time).toHaveAttribute("datetime", "2025-10-23T04:03:37.104Z");
+  expect(time.textContent).toMatch(/^2025-10-23 \d{2}:03:37$/);
   // 인증 전 실패: 사용자가 없고, detail을 동작 밑에 보이고, 결과는 까닭과 함께 경고 색이다.
   const login = within(rows[2]!).getAllByRole("cell");
-  expect(login[1]).toHaveTextContent("—");
-  expect(login[2]).toHaveTextContent("Sign inusername=mallory");
-  expect(login[4]).toHaveTextContent("Failed — wrong sign-in (401)");
-  expect(login[4]!.firstElementChild).toHaveClass("text-destructive");
-  expect(cells[4]!.firstElementChild).not.toHaveClass("text-destructive");
+  expect(login[3]).toHaveTextContent("—");
+  expect(login[1]).toHaveTextContent("Sign inusername=mallory");
+  expect(login[0]).toHaveTextContent("Failed — wrong sign-in (401)");
+  expect(login[0]!.firstElementChild).toHaveClass("text-destructive");
+  expect(cells[0]!.firstElementChild).not.toHaveClass("text-destructive");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("puts the range and the applied filters in the query", async () => {
+it("puts the range, the user and the address search in the query at once, and counts failures", async () => {
+  const user = userEvent.setup();
   const queries = mockAudit();
-  renderPage(<AuditPage />);
+  const { router } = renderPage(<AuditPage />);
   await screen.findByText("alice");
   // 기본은 지난 24시간이고, 거르기는 넣지 않는다.
   expect(queries).toHaveLength(1);
@@ -104,23 +109,47 @@ it("puts the range and the applied filters in the query", async () => {
   expect(day).toBeGreaterThanOrEqual(86_400_000);
   expect(day).toBeLessThan(86_400_000 + 60_000);
   expect([...queries[0]!.keys()]).toEqual(["since"]);
+  const bar = screen.getByRole("search", { name: "Filter the audit log" });
+  expect(within(bar).queryByRole("button", { name: /apply/i })).not.toBeInTheDocument();
+  const statuses = within(bar).getByRole("list", { name: "Filter by status" });
+  expect(
+    within(statuses)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["All2", "Failed1"]);
+  await user.click(within(statuses).getByRole("button", { name: /^Failed/ }));
+  expect(within(screen.getByRole("table", { name: "Audit log" })).getAllByRole("row")).toHaveLength(
+    2,
+  );
+  // 실패만 보는 것은 읽은 줄 안에서 — 다시 읽지 않는다
+  expect(queries).toHaveLength(1);
+  await user.click(within(statuses).getByRole("button", { name: /^All/ }));
 
-  await userEvent.selectOptions(screen.getByLabelText("Time range"), "Last hour");
+  await user.click(within(bar).getByRole("button", { name: "Time range: Last 24 hours" }));
+  await user.click(await screen.findByRole("button", { name: "Last hour" }));
   await vi.waitFor(() => expect(queries).toHaveLength(2));
   const hour = Date.now() - Number(queries[1]!.get("since"));
   expect(hour).toBeGreaterThanOrEqual(3_600_000);
   expect(hour).toBeLessThan(3_600_000 + 60_000);
 
-  // 입력만 해서는 읽지 않는다. 적용해야 쿼리에 들어간다.
-  await userEvent.type(screen.getByLabelText("User"), " alice ");
-  await userEvent.type(screen.getByLabelText("Action"), "actions/start");
-  expect(queries).toHaveLength(2);
-  await userEvent.click(screen.getByRole("button", { name: "Apply" }));
-  await vi.waitFor(() => expect(queries).toHaveLength(3));
-  expect(queries[2]!.get("user")).toBe("alice");
-  expect(queries[2]!.get("action")).toBe("actions/start");
-  expect(Date.now() - Number(queries[2]!.get("since"))).toBeLessThan(3_600_000 + 60_000);
-  expect(queries[2]!.has("limit")).toBe(false);
+  await user.click(within(bar).getByRole("button", { name: "Filter by User" }));
+  await user.click(await screen.findByRole("button", { name: "alice" }));
+  await vi.waitFor(() => expect(queries.at(-1)!.get("user")).toBe("alice"));
+  // 찾기 칸은 주소의 일부로 서버에 거른다(치는 동안 글자마다 읽지 않는다)
+  const before = queries.length;
+  await user.type(
+    within(bar).getByRole("searchbox", { name: "Find by part of the address" }),
+    "actions/start",
+  );
+  await vi.waitFor(() => expect(queries.at(-1)!.get("action")).toBe("actions/start"));
+  expect(queries.length - before).toBe(1);
+  expect(Date.now() - Number(queries.at(-1)!.get("since"))).toBeLessThan(3_600_000 + 60_000);
+  expect(queries.at(-1)!.has("limit")).toBe(false);
+  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+    range: "1h",
+    user: "alice",
+    q: "actions/start",
+  });
 });
 
 it("reads again on refresh", async () => {
@@ -255,11 +284,11 @@ it("names the balancer's automatic moves and shows what moved", async () => {
   await screen.findByText("alice");
   const rows = within(screen.getByRole("table", { name: "Audit log" })).getAllByRole("row");
   const cells = within(rows[2]!).getAllByRole("cell");
-  expect(cells[1]).toHaveTextContent("The node itself (automatic)");
-  expect(cells[2]).toHaveTextContent(
+  expect(cells[3]).toHaveTextContent("The node itself (automatic)");
+  expect(cells[1]).toHaveTextContent(
     "Automatic move by the balancer — VM web-1auto: web-1 node-a -> node-b (balance), imbalance 21.0% -> 12.5%, cost 4096 MiB",
   );
-  expect(cells[4]).toHaveTextContent("—");
+  expect(cells[0]).toHaveTextContent("—");
 });
 
 const TASK_ID = "019a0f3c-0000-7000-8000-0000000000aa";
@@ -295,7 +324,7 @@ it("tells a preview, a started task (with its result) and a failed SSO redirect 
     within(table)
       .getAllByRole("row")
       .slice(1)
-      .map((row) => within(row).getAllByRole("cell")[4]!.textContent);
+      .map((row) => within(row).getAllByRole("cell")[0]!.textContent);
   await vi.waitFor(() =>
     expect(results()).toEqual([
       "Preview (nothing changed)",
@@ -348,14 +377,14 @@ it("shows the target when the action's name does not say it, and names the nodes
   const table = await screen.findByRole("table", { name: "Audit log" });
   const cells = (i: number) =>
     within(within(table).getAllByRole("row")[i + 1]!).getAllByRole("cell");
-  await vi.waitFor(() => expect(cells(0)[3]).toHaveTextContent("folders/prod"));
-  expect(cells(0)[2]).toHaveTextContent("Delete a folder");
-  expect(cells(1)[2]).toHaveTextContent("YAML apply: change virtual machine web");
-  expect(cells(1)[3]).toHaveTextContent(/^$/);
-  expect(cells(2)[2]).toHaveTextContent("Cut over VMware VM legacy-db");
-  expect(cells(3)[2]).toHaveTextContent("Node node-b: all bonded ports went down");
-  expect(cells(4)[2]).toHaveTextContent("brand.new");
-  expect(cells(4)[3]).toHaveTextContent("things/t1");
+  await vi.waitFor(() => expect(cells(0)[2]).toHaveTextContent("folders/prod"));
+  expect(cells(0)[1]).toHaveTextContent("Delete a folder");
+  expect(cells(1)[1]).toHaveTextContent("YAML apply: change virtual machine web");
+  expect(cells(1)[2]).toHaveTextContent(/^$/);
+  expect(cells(2)[1]).toHaveTextContent("Cut over VMware VM legacy-db");
+  expect(cells(3)[1]).toHaveTextContent("Node node-b: all bonded ports went down");
+  expect(cells(4)[1]).toHaveTextContent("brand.new");
+  expect(cells(4)[2]).toHaveTextContent("things/t1");
 });
 
 it("explains an empty range", async () => {
@@ -368,7 +397,7 @@ it("explains an empty range", async () => {
   expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
 });
 
-it("pages long logs fifty lines at a time", async () => {
+it("pages long logs to fit the window", async () => {
   const many = Array.from({ length: 60 }, (_, i) => ({
     ...LOGIN,
     id: `019a0f3c-8a10-7000-8000-${String(i).padStart(12, "0")}`,
@@ -378,7 +407,8 @@ it("pages long logs fifty lines at a time", async () => {
   renderPage(<AuditPage />);
   const table = await screen.findByRole("table", { name: "Audit log" });
   await within(table).findAllByText("Sign in");
-  // 머리 줄 + 50줄
-  expect(within(table).getAllByRole("row")).toHaveLength(51);
+  // 머리 줄 + 창 높이에 드는 줄
+  const n = fitRows(window.innerHeight, "comfortable", { rowHeight: 44, chrome: 420 });
+  expect(within(table).getAllByRole("row")).toHaveLength(n + 1);
   expect(screen.getByRole("navigation", { name: "Pages" })).toBeInTheDocument();
 });

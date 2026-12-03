@@ -11,9 +11,12 @@ import { auditOutcome, auditTarget, describeAudit } from "@/audit/describe";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { CopyButton } from "@/components/CopyButton";
 import { focusBack } from "@/components/focusBack";
-import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { type Column, DataTable, useIsPhone } from "@/components/data-table/DataTable";
+import { LogFilters } from "@/components/data-table/LogFilters";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { Stamp } from "@/components/Stamp";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,15 +25,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { errorMessage } from "@/i18n/errors";
 import { formatTime } from "@/lib/format";
+import { useDebounced } from "@/lib/useDebounced";
 import { useTaskHref } from "@/tasks/taskLink";
 
-/** 한 쪽에 그리는 감사 줄 수(계획 77 실험실 — 로그인 줄이 쌓이면 화면이 수천 px로 길어졌다). */
-const AUDIT_PAGE_SIZE = 50;
+/** 감사 줄의 어림 높이와 표 밖(머리·거르기·알림) — 한 쪽은 창 높이에 맞춘다(로그인 줄이 쌓여도 화면이 길어지지 않게) */
+const AUDIT_FIT = { rowHeight: 44, chrome: 420 };
+/** 휴대폰 카드(두 줄)의 어림 높이 */
+const AUDIT_FIT_PHONE = { rowHeight: 96, chrome: 560 };
+/** 거르기 막대가 주소에 두는 키 */
+const FILTER_KEYS = ["status", "user", "range"] as const;
+/** 찾기 칸을 서버에 묻기 전에 기다리는 시간 */
+const SEARCH_WAIT_MS = 400;
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -140,19 +147,27 @@ function EntrySummary({
 const RANGES = { "1h": 3_600_000, "24h": 86_400_000, "7d": 604_800_000 } as const;
 type Range = keyof typeof RANGES;
 
+/** 범위의 시작(읽을 때의 지금부터 거꾸로) */
+function sinceOf(range: Range): string {
+  return String(Date.now() - RANGES[range]);
+}
+
 /**
  * 모든 노드의 감사 로그. admin만 읽는다. 자동으로 다시 읽지 않고, 범위·거르기를 바꾸거나 새로고침할 때
  * 읽는다(그때의 지금부터 범위를 잰다).
  */
 export function AuditPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const me = usePrincipal();
+  const phone = useIsPhone();
   const admin = me.role === "admin";
-  const [range, setRange] = useState<Range>("24h");
-  // 입력한 값과 적용한 값. 적용 버튼을 눌러야 쿼리에 들어간다.
-  const [user, setUser] = useState("");
-  const [action, setAction] = useState("");
-  const [filter, setFilter] = useState({ user: "", action: "" });
+  // 거르기는 주소에(`?status=&user=&range=&q=` — 다른 기록 화면과 같은 막대, "적용" 없이 바로)
+  const state = useTableState("audit", FILTER_KEYS);
+  const range = (Object.keys(RANGES) as Range[]).find((r) => r === state.get("range")) ?? "24h";
+  const user = state.get("user");
+  // 찾기 칸은 서버의 주소 거름(`action` — 주소의 일부)이다. 치는 동안 매번 읽지 않게 잠깐 기다린다.
+  const action = useDebounced(state.q.trim(), SEARCH_WAIT_MS);
+  const filter = { user, action };
   const [opened, setOpened] = useState<AuditEntry | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   // id로 부른 VM(콘솔 열기 등)·폴더(저장 이름이 id — 화면 이름은 spec.name)를 이름으로
@@ -179,7 +194,7 @@ export function AuditPage() {
         api.GET("/audit", {
           params: {
             query: {
-              since: String(Date.now() - RANGES[range]),
+              since: sinceOf(range),
               ...(filter.user && { user: filter.user }),
               ...(filter.action && { action: filter.action }),
             },
@@ -199,51 +214,43 @@ export function AuditPage() {
     );
   }
 
+  const resultColumn: Column<AuditEntry> = {
+    id: "status",
+    header: t("auditOps.ui.result"),
+    // 결과가 맨 앞(실패를 찾으려고 오른쪽을 훑지 않게)
+    cell: (entry) => <OutcomeText entry={entry} tasks={tasks} />,
+  };
+  const actionColumn: Column<AuditEntry> = {
+    id: "action",
+    header: t("audit.action"),
+    className: "whitespace-normal",
+    cell: (entry) => {
+      // 사람 말(라우트 → 문구 표, 계획 77-7). 표에 없는 동작은 원문 그대로. 원문·전체는 줄을 열어 본다.
+      const named = describeAudit(entry, t, names);
+      return (
+        <>
+          {/* 키보드로도 열 수 있게 단추로 둔다. 누르면 행의 onClick이 연다. */}
+          <button
+            type="button"
+            className={
+              named
+                ? "text-left underline-offset-4 hover:underline"
+                : "text-left font-mono text-xs underline-offset-4 hover:underline"
+            }
+          >
+            {named ?? entry.action}
+          </button>
+          {/* 대상이 없는 줄의 짧은 설명(로그인의 username=…, 버린 수) */}
+          {entry.detail && (
+            <span className="block text-xs break-words text-muted-foreground">{entry.detail}</span>
+          )}
+        </>
+      );
+    },
+  };
   const columns: Column<AuditEntry>[] = [
-    {
-      id: "time",
-      header: t("audit.time"),
-      className: "whitespace-nowrap",
-      cell: (entry) => {
-        const time = new Date(entry.time);
-        return <time dateTime={time.toISOString()}>{formatTime(time, i18n.language)}</time>;
-      },
-    },
-    {
-      id: "user",
-      header: t("audit.user"),
-      cell: (entry) => entry.user ?? (entry.method ? "—" : t("auditOps.ui.byNode")),
-    },
-    {
-      id: "action",
-      header: t("audit.action"),
-      className: "whitespace-normal",
-      cell: (entry) => {
-        // 사람 말(라우트 → 문구 표, 계획 77-7). 표에 없는 동작은 원문 그대로. 원문·전체는 줄을 열어 본다.
-        const named = describeAudit(entry, t, names);
-        return (
-          <>
-            {/* 키보드로도 열 수 있게 단추로 둔다. 누르면 행의 onClick이 연다. */}
-            <button
-              type="button"
-              className={
-                named
-                  ? "text-left underline-offset-4 hover:underline"
-                  : "text-left font-mono text-xs underline-offset-4 hover:underline"
-              }
-            >
-              {named ?? entry.action}
-            </button>
-            {/* 대상이 없는 줄의 짧은 설명(로그인의 username=…, 버린 수) */}
-            {entry.detail && (
-              <span className="block text-xs break-words text-muted-foreground">
-                {entry.detail}
-              </span>
-            )}
-          </>
-        );
-      },
-    },
+    // 휴대폰 카드는 동작이 첫 줄, 결과·누가·시각이 둘째 줄이다
+    ...(phone ? [actionColumn, resultColumn] : [resultColumn, actionColumn]),
     {
       // 무엇에 한 일인가: 동작 이름에 대상이 없을 때만(폴더 지우기, 권한 거두기, 표에 없는 동작)
       id: "target",
@@ -253,9 +260,9 @@ export function AuditPage() {
       cell: (entry) => auditTarget(entry, describeAudit(entry, t, names), names) ?? "",
     },
     {
-      id: "status",
-      header: t("auditOps.ui.result"),
-      cell: (entry) => <OutcomeText entry={entry} tasks={tasks} />,
+      id: "user",
+      header: t("audit.user"),
+      cell: (entry) => entry.user ?? (entry.method ? "—" : t("auditOps.ui.byNode")),
     },
     { id: "node", header: t("common.node"), priority: 2, cell: (entry) => entry.node },
     {
@@ -265,9 +272,23 @@ export function AuditPage() {
       priority: 3,
       cell: (entry) => entry.ip || "—",
     },
+    {
+      // 감사는 정확한 시각(증적 — 해까지, 초까지)
+      id: "time",
+      header: t("audit.time"),
+      className: "w-[8.5rem] whitespace-nowrap",
+      cell: (entry) => <Stamp time={new Date(entry.time)} />,
+    },
   ];
 
   const entries = audit.data?.entries ?? [];
+  const failedOf = (entry: AuditEntry) => auditOutcome(entry, t)?.failed === true;
+  const failedCount = entries.filter(failedOf).length;
+  const shown = state.get("status") === "failed" ? entries.filter(failedOf) : entries;
+  // 사용자 칩의 값: 읽은 줄의 사용자(고른 값은 늘 남는다)
+  const users = [
+    ...new Set([...entries.flatMap((e) => (e.user ? [e.user] : [])), ...(user ? [user] : [])]),
+  ].sort();
   const unreachable = audit.data?.unreachable ?? [];
   const disabled = audit.data?.disabled ?? [];
   return (
@@ -288,48 +309,37 @@ export function AuditPage() {
           </Button>
         }
       />
-      <div className="flex flex-wrap items-end gap-4">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="audit-range">{t("audit.range")}</Label>
-          <NativeSelect
-            id="audit-range"
-            value={range}
-            onChange={(e) => setRange(e.target.value as Range)}
-          >
-            {(Object.keys(RANGES) as Range[]).map((r) => (
-              <NativeSelectOption key={r} value={r}>
-                {t(`audit.ranges.${r}`)}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </div>
-        <form
-          noValidate
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setFilter({ user: user.trim(), action: action.trim() });
-          }}
-        >
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="audit-user">{t("audit.user")}</Label>
-            <Input id="audit-user" value={user} onChange={(e) => setUser(e.target.value)} />
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="audit-action">{t("audit.action")}</Label>
-            <Input
-              id="audit-action"
-              placeholder={t("auditOps.ui.actionPlaceholder")}
-              title={t("auditOps.ui.actionHint")}
-              value={action}
-              onChange={(e) => setAction(e.target.value)}
-            />
-          </div>
-          <Button type="submit" variant="outline">
-            {t("audit.apply")}
-          </Button>
-        </form>
-      </div>
+      <LogFilters
+        label={t("auditOps.ui.filters")}
+        state={state}
+        statuses={[
+          { value: "", label: t("auditOps.ui.all"), count: entries.length },
+          {
+            value: "failed",
+            label: t("auditOps.ui.failedOnly"),
+            count: failedCount,
+            tone: "danger",
+          },
+        ]}
+        searchLabel={t("auditOps.ui.search")}
+        searchPlaceholder={t("auditOps.ui.searchPlaceholder")}
+        filters={[
+          {
+            id: "user",
+            label: t("audit.user"),
+            options: users.map((u) => ({ value: u, label: u })),
+          },
+          {
+            id: "range",
+            label: t("audit.range"),
+            fallback: "24h",
+            options: (Object.keys(RANGES) as Range[]).map((r) => ({
+              value: r,
+              label: t(`audit.ranges.${r}`),
+            })),
+          },
+        ]}
+      />
       {/* 다시 읽지 못하면 마지막으로 읽은 내용을 그대로 보이고 오류를 알린다. */}
       {audit.isError && entries.length > 0 && (
         <p role="alert" className="text-sm text-destructive">
@@ -356,7 +366,7 @@ export function AuditPage() {
       )}
       <DataTable
         id="audit"
-        rows={entries}
+        rows={shown}
         columns={columns}
         rowId={(entry) => entry.id}
         query={audit}
@@ -371,7 +381,15 @@ export function AuditPage() {
         }
         labelledBy="audit-title"
         keys
-        pageSize={AUDIT_PAGE_SIZE}
+        pageSize="fit"
+        fit={phone ? AUDIT_FIT_PHONE : AUDIT_FIT}
+        phoneCard={(entry) => (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <OutcomeText entry={entry} tasks={tasks} />
+            <span className="text-muted-foreground">{entry.user ?? "—"}</span>
+            <Stamp time={new Date(entry.time)} className="ml-auto text-muted-foreground" />
+          </div>
+        )}
         rowProps={(entry) => ({
           className: "cursor-pointer",
           onClick: (e) => {

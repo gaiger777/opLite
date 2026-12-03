@@ -81,6 +81,8 @@ export interface Column<T> {
   group?: string;
   /** 숫자 열: 머리·칸 오른쪽 맞춤, 고정폭 숫자 */
   numeric?: boolean;
+  /** 펼친 줄에서 한 줄을 다 쓴다(변경 기록의 전·후 표처럼 넓은 내용) */
+  wide?: boolean;
 }
 
 /** 열 머리 위 묶음 띠. `tone`은 밑줄 색(할당 = 중립 회색, 사용 = CPU 남색) */
@@ -231,6 +233,11 @@ interface Props<T> {
   /** `pageSize="fit"`의 어림값(여러 줄 칸이 있는 표의 줄 높이 …) */
   fit?: FitHint;
   /**
+   * 바깥에서 차분하게 만든 줄(`live={false}`) 가운데 자료에서 사라졌지만 잠깐 남긴 줄의 id — 흐리게, 누를 수 없게(inert) 그리고
+   * 고르기·단축키에서 뺀다(표 스스로 차분하게 만들 때의 남긴 줄과 같게).
+   */
+  departed?: ReadonlySet<string>;
+  /**
    * 늘 맨 위에 있는 줄(네트워크 목록의 내장 NAT `user`처럼 리소스가 아닌 고정 줄). 찾기·거름·정렬·쪽 나누기·고르기·단축키·
    * `onPageRows`·찾기 칸 기준 줄 수에 들지 않는다 — 어느 쪽에서나, 무엇을 찾든 그 자리에 있다.
    */
@@ -377,8 +384,9 @@ export function DataTable<T>(props: Props<T>) {
   );
   // 그릴 줄(자료에서 사라졌지만 잠깐 남긴 줄 포함)과 살아 있는 줄. 고르기·단축키·일괄 동작·`onPageRows`는 살아 있는 줄만 본다.
   const sortedRows = calm.rows;
-  const isLive = (row: T) => !calm.departed.has(rowId(row));
-  const liveSorted = calm.departed.size > 0 ? sortedRows.filter(isLive) : sortedRows;
+  const departedIds = props.departed ?? calm.departed;
+  const isLive = (row: T) => !departedIds.has(rowId(row));
+  const liveSorted = departedIds.size > 0 ? sortedRows.filter(isLive) : sortedRows;
   // 고정 줄은 한 쪽의 줄 수에서 뺀다(창 높이에 맞춘 쪽이 고정 줄만큼 넘치지 않게)
   const fit = Math.max(
     FIT_MIN_ROWS,
@@ -391,7 +399,7 @@ export function DataTable<T>(props: Props<T>) {
     JSON.stringify([q, filterValues, sorting]),
   );
   const pageRows = paged.pageItems;
-  const rows = calm.departed.size > 0 ? pageRows.filter(isLive) : pageRows;
+  const rows = departedIds.size > 0 ? pageRows.filter(isLive) : pageRows;
   const visible = allColumns.filter((c) => !hidden.includes(c.id));
   // 보이는 쪽의 행이 바뀌면 알린다(같은 행이면 다시 부르지 않는다).
   const pageKey = rows.map(rowId).join("\n");
@@ -572,7 +580,11 @@ export function DataTable<T>(props: Props<T>) {
       {detailCols.map((c) => (
         <div
           key={c.id}
-          className={cn("flex min-w-0 flex-col", !phoneCard && DETAIL_CLASS[c.priority ?? 1])}
+          className={cn(
+            "flex min-w-0 flex-col",
+            !phoneCard && DETAIL_CLASS[c.priority ?? 1],
+            c.wide && "col-span-full",
+          )}
         >
           <dt className="text-xs text-muted-foreground">{c.header}</dt>
           <dd className="min-w-0 break-words whitespace-normal">{c.cell(row)}</dd>
@@ -585,7 +597,7 @@ export function DataTable<T>(props: Props<T>) {
   const shown = [
     ...(props.pinned ?? []).map((row, index) => ({ row, index, pinned: true, departed: false })),
     ...pageRows.map((row) => {
-      const departed = calm.departed.has(rowId(row));
+      const departed = departedIds.has(rowId(row));
       return { row, index: departed ? -1 : liveIndex++, pinned: false, departed };
     }),
   ];
