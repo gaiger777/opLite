@@ -6,13 +6,76 @@ import type { TFunction } from "i18next";
 
 import type { MeterRow } from "@/components/UsageMeter";
 import { formatBytes, formatCapacity } from "@/lib/format";
-import { CPU_OVERCOMMIT_LIMIT, type CapacityRow, type Measure } from "@/physical/capacity";
+import type { LimitTotals, NodeLimits } from "@/overcommit/model";
+import { type CapacityRow, LEGACY_CPU_WARN_RATIO, type Measure } from "@/physical/capacity";
 
 /** 숫자 사실 하나. `ratio`는 값 ÷ 전체("×1.6"으로 덧붙인다): `risk`면 한도에 가까울 때 주의·위험 색과 글 */
 export interface Fact {
   name: string;
   text: string;
   ratio?: { value: number; total: number; limit?: number; risk: boolean };
+  /** 값 뒤 옅은 덧붙임("물리 8 × 4배") */
+  sub?: string;
+  /** 한도를 넘음(계획 86 — "초과" 꼬리표가 배수를 대신한다) */
+  over?: boolean;
+  /** 값 뒤 중립 알림("모두 켜면 넘음") */
+  hint?: string;
+}
+
+/** 배수 짧은 글(화면 문구): 400 → "4", 450 → "4.5", 125 → "1.25" */
+export function shortRatio(pct: number): string {
+  return String(pct / 100);
+}
+
+/** CPU 할당 가능의 덧붙임: "물리 8 × 4배", 덮어쓴 노드는 "물리 8 · 이 노드 8배" */
+export function cpuLimitSub(t: TFunction, l: NodeLimits): string {
+  return t(l.source === "node" ? "home.oc.nodeCpu" : "home.oc.physCpu", {
+    threads: l.shared_threads,
+    ratio: shortRatio(l.cpu_pct),
+  });
+}
+
+/** 메모리 할당 가능의 덧붙임: "물리 16 GiB × 1배", 덮어쓴 노드는 "물리 16 GiB · 이 노드 1.2배" */
+export function memoryLimitSub(t: TFunction, l: NodeLimits): string {
+  return t(l.source === "node" ? "home.oc.nodeMemory" : "home.oc.physMemory", {
+    memory: formatCapacity(l.normal_memory_mib),
+    ratio: shortRatio(l.memory_pct),
+  });
+}
+
+/**
+ * 한도 줄 둘(계획 86 설계 §3.3): **할당** = 켜기로 된 VM의 몫 ÷ 할당 가능(물리 × 배율 — 넘으면 "초과", 가까우면 주의·위험),
+ * **만든 VM 전체** = 꺼진 것까지(중립, 할당 가능을 넘으면 "모두 켜면 넘음"). `l`은 노드의 한도나 합(합은 `sub`를 부르는 쪽이 준다).
+ */
+export function limitFacts(
+  t: TFunction,
+  resource: "cpu" | "memory",
+  l: NodeLimits | LimitTotals,
+  { sub, over }: { sub?: string; over: boolean },
+): Fact[] {
+  const cpu = resource === "cpu";
+  const used = cpu ? l.vcpus_committed : l.memory_committed_mib;
+  const limit = cpu ? l.vcpus_allocatable : l.memory_allocatable_mib;
+  const defined = cpu ? l.vcpus_defined : l.memory_defined_mib;
+  const facts: Fact[] = [
+    {
+      name: t("meter.allocated"),
+      text: cpu
+        ? t("home.cpuAllocShort", { vcpus: used, threads: limit })
+        : of(formatCapacity, used, limit),
+      ratio: { value: used, total: limit, limit: 1, risk: true },
+      sub,
+      over,
+    },
+  ];
+  if (defined !== undefined) {
+    facts.push({
+      name: t("home.oc.defined"),
+      text: cpu ? t("home.oc.vcpus", { count: defined }) : formatCapacity(defined),
+      hint: defined > limit ? t("home.oc.allOn") : undefined,
+    });
+  }
+  return facts;
 }
 
 export interface MeterParts {
@@ -27,30 +90,40 @@ const of = (format: (n: number) => string, value: number, total: number) =>
 
 /**
  * CPU: 할당(있는 모든 VM ÷ 논리 CPU 전체 — 넘쳐도 위험이 아니다), 실행 중(공유 vCPU ÷ 공유 스레드, ×4까지는 정상 — 넘침 주의는
- * 여기에만), 사용(지난 1분 노드 전체 사용률 — 막대). 전용은 덧붙임 글.
+ * 여기에만), 사용(지난 1분 노드 전체 사용률 — 막대). 전용은 덧붙임 글. 오버커밋 한도가 있으면(계획 86 `limits`) 할당·실행 중 대신
+ * 한도 줄 둘(`limitFacts`)이다.
  */
 export function cpuMeter(
   t: TFunction,
-  row: Pick<CapacityRow, "cpu" | "cpuThreads" | "cpuUsePct" | "cpuDedicated">,
+  row: Pick<CapacityRow, "cpu" | "cpuThreads" | "cpuUsePct" | "cpuDedicated" | "limits">,
 ): MeterParts {
   const facts: Fact[] = [];
-  if (row.cpu.defined !== undefined) {
+  if (row.limits) {
+    facts.push(
+      ...limitFacts(t, "cpu", row.limits, {
+        sub: cpuLimitSub(t, row.limits),
+        over: row.limits.over_cpu,
+      }),
+    );
+  } else if (row.cpu.defined !== undefined) {
     facts.push({
       name: t("meter.allocated"),
       text: t("home.cpuAllocShort", { vcpus: row.cpu.defined, threads: row.cpuThreads }),
       ratio: { value: row.cpu.defined, total: row.cpuThreads, risk: false },
     });
   }
-  facts.push({
-    name: t("home.running"),
-    text: t("physical.bar.cpu", { allocated: row.cpu.allocated ?? 0, total: row.cpu.total }),
-    ratio: {
-      value: row.cpu.allocated ?? 0,
-      total: row.cpu.total,
-      limit: CPU_OVERCOMMIT_LIMIT,
-      risk: true,
-    },
-  });
+  if (!row.limits) {
+    facts.push({
+      name: t("home.running"),
+      text: t("physical.bar.cpu", { allocated: row.cpu.allocated ?? 0, total: row.cpu.total }),
+      ratio: {
+        value: row.cpu.allocated ?? 0,
+        total: row.cpu.total,
+        limit: LEGACY_CPU_WARN_RATIO,
+        risk: true,
+      },
+    });
+  }
   const rows: MeterRow[] = [];
   if (row.cpuUsePct !== undefined) {
     rows.push({
@@ -67,21 +140,33 @@ export function cpuMeter(
   };
 }
 
-/** 메모리(MiB): 할당(있는 모든 VM), 실행 중(켜진 VM — 넘치면 주의), 사용(막대) — 모두 노드 전체 메모리에 대해 */
-export function memoryMeter(t: TFunction, m: Measure): MeterParts {
+/**
+ * 메모리(MiB): 할당(있는 모든 VM), 실행 중(켜진 VM — 넘치면 주의), 사용(막대) — 모두 노드 전체 메모리에 대해. 오버커밋 한도가
+ * 있으면(`limits`) 할당·실행 중 대신 한도 줄 둘이다(사용 막대는 늘 물리 기준).
+ */
+export function memoryMeter(t: TFunction, m: Measure, limits?: NodeLimits): MeterParts {
   const facts: Fact[] = [];
-  if (m.defined !== undefined) {
+  if (limits) {
+    facts.push(
+      ...limitFacts(t, "memory", limits, {
+        sub: memoryLimitSub(t, limits),
+        over: limits.over_memory,
+      }),
+    );
+  } else {
+    if (m.defined !== undefined) {
+      facts.push({
+        name: t("meter.allocated"),
+        text: of(formatCapacity, m.defined, m.total),
+        ratio: { value: m.defined, total: m.total, risk: false },
+      });
+    }
     facts.push({
-      name: t("meter.allocated"),
-      text: of(formatCapacity, m.defined, m.total),
-      ratio: { value: m.defined, total: m.total, risk: false },
+      name: t("home.running"),
+      text: of(formatCapacity, m.allocated ?? 0, m.total),
+      ratio: { value: m.allocated ?? 0, total: m.total, risk: true },
     });
   }
-  facts.push({
-    name: t("home.running"),
-    text: of(formatCapacity, m.allocated ?? 0, m.total),
-    ratio: { value: m.allocated ?? 0, total: m.total, risk: true },
-  });
   const rows: MeterRow[] = [];
   if (m.used !== undefined) {
     rows.push({

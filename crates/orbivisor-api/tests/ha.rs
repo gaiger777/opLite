@@ -1326,6 +1326,96 @@ async fn a_stopped_ha_vm_moves_without_starting_and_an_ignored_one_stays() {
     manager.shutdown().await;
 }
 
+/// 계획 86 리뷰 I1: 한도(CPU ×1.0·메모리 ×1.0)를 켠 3노드 클러스터에서 노드가 죽으면 켜는 HA VM은 비상 천장(CPU ×16.0·
+/// 메모리 max(설정, ×1.0))을 따라 CPU 비율을 넘어 놓이고 보통 메모리를 넘는 하나는 남는다. 꺼진 채 두는 HA VM(`state:
+/// stopped`)은 자리를 잡지 않으므로 어떤 한도에도 막히지 않고 옮겨진다(받는 노드의 CPU가 보통 한도로 꽉 차 있어도).
+#[tokio::test]
+async fn limits_keep_failover_starts_under_the_emergency_ceiling_but_never_strand_a_stopped_ha_vm()
+{
+    let env = Env::start().await;
+    let s: Settings = Resource::new(
+        SETTINGS_NAME,
+        SettingsSpec {
+            overcommit: Some(orbivisor_types::overcommit::OvercommitSettings {
+                cpu_pct: 100,
+                memory_pct: 100,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    env.cluster.create(&s).await.unwrap();
+    let failed = node(&env, "failed", 8192, Some(1)).await;
+    let t1 = node(&env, "t1", 8192, Some(60)).await;
+    let t2 = node(&env, "t2", 8192, Some(60)).await;
+    // t1·t2는 보통 한도로 CPU가 꽉 찼다(4 스레드 × 1.0 = 4 vCPU), 메모리는 512만 쓴다.
+    for (name, on) in [("fill1", t1), ("fill2", t2)] {
+        vm_with(&env, name, on, None, PowerState::Running, |s| {
+            s.cpu.cores = 4;
+            s.memory_mib = 512;
+        })
+        .await;
+    }
+    // 켜는 HA VM 다섯(1 vCPU, 3072 MiB): 노드마다 7680 MiB 남으니 둘씩만 든다.
+    let mut started = vec![];
+    for i in 1..=5 {
+        let v = vm_with(
+            &env,
+            &format!("h{i}"),
+            failed,
+            Some(VmHa::default()),
+            PowerState::Running,
+            |s| s.memory_mib = 3072,
+        )
+        .await;
+        started.push(v.id);
+    }
+    let parked = vm_with(
+        &env,
+        "z-parked",
+        failed,
+        with_state(HaState::Stopped),
+        PowerState::Stopped,
+        |s| s.memory_mib = 3072,
+    )
+    .await;
+    let manager = fast_manager(&env);
+    eventually("parked HA VM moved", || {
+        get(&env, parked.id).spec.node != Some(failed)
+    })
+    .await;
+    eventually("four HA VMs moved", || {
+        started
+            .iter()
+            .filter(|id| get(&env, **id).spec.node != Some(failed))
+            .count()
+            == 4
+    })
+    .await;
+    let moved = get(&env, parked.id);
+    assert!([t1, t2].contains(&moved.spec.node.unwrap()));
+    assert_eq!(moved.spec.power, PowerState::Stopped);
+    // 켜는 VM은 CPU 비율을 넘어(4 + 2 > 4) 노드마다 둘씩
+    for t in [t1, t2] {
+        let here = started
+            .iter()
+            .filter(|id| get(&env, **id).spec.node == Some(t))
+            .count();
+        assert_eq!(here, 2);
+    }
+    let left = get(&env, started[4]);
+    assert_eq!(left.spec.node, Some(failed));
+    eventually("stranded reason", || {
+        get(&env, started[4])
+            .status
+            .last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("no node has memory room even for a failover restart"))
+    })
+    .await;
+    manager.shutdown().await;
+}
+
 #[tokio::test]
 async fn fails_back_to_a_preferred_node_that_stayed_alive() {
     let env = Env::start().await;

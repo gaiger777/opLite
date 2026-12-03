@@ -57,8 +57,9 @@ use crate::placement::{self, Assign, Candidate};
 use crate::placement_board::HaBoard;
 use crate::power_fence::{PowerFence, PowerOff, power_off};
 use crate::scheduler::{
-    Inventory, disk_moves, node_fits, replica_fits_with, replica_migration_fits,
-    replica_migration_fits_with, replica_moves, reserve_check, vm_fits,
+    Admission, Inventory, disk_moves, failover_shortfall, node_fits_admit, replica_fits_admit,
+    replica_migration_fits, replica_migration_fits_with, replica_moves, reserve_check,
+    vm_fits_admit,
 };
 use crate::score::{Loads, Scorer};
 use crate::simulate::{failure_outcome, readiness};
@@ -614,6 +615,17 @@ fn priority(vm: &Vm) -> u8 {
         .ha
         .as_ref()
         .map_or(DEFAULT_HA_PRIORITY, |ha| ha.priority)
+}
+
+/// 죽은 노드의 VM을 복구할 때 오버커밋 한도의 천장(계획 86 §5.3): 켜는 VM은 비상 천장([`Admission::Failover`]), 꺼진 채
+/// 두는 VM은 옮겨도 자리를 잡지 않으므로([`count_move`]) 한도를 보지 않는다([`Admission::Unlimited`] — 리뷰 I1: 한도에 막혀
+/// 죽은 노드에 남지 않게).
+pub(crate) fn recovery_admission(vm: &Vm) -> Admission {
+    if stays_stopped(vm) {
+        Admission::Unlimited
+    } else {
+        Admission::Failover
+    }
 }
 
 /// `state: stopped`인 HA VM: 옮기되 켜지 않는다.
@@ -1266,12 +1278,13 @@ async fn recover_vm(
     };
     let starts = !stays_stopped(vm);
     // 꺼진 채 두는 VM은 복제본으로 옮기지 않는다([`recovery_pick`]). 켜는 VM의 전용 CPU·hugepages는 이 회차에 먼저
-    // 옮긴 VM의 자리(`assign`)까지 센다(계획 64).
+    // 옮긴 VM의 자리(`assign`)까지 센다(계획 64). 꺼진 채 두는 VM은 자리를 잡지 않으므로 오버커밋 한도를 보지 않는다
+    // ([`recovery_admission`]).
     let fits = |n: &Node| {
         if starts {
-            replica_fits_with(vm, inv, n, assign).is_ok()
+            replica_fits_admit(vm, inv, n, assign, Admission::Failover).is_ok()
         } else {
-            node_fits(&vm.spec, inv, n).is_ok()
+            node_fits_admit(&vm.spec, inv, n, Admission::Unlimited).is_ok()
         }
     };
     let limit = queue.limit;
@@ -1601,7 +1614,7 @@ async fn relocate_vm(
             && !health.blocks(vm, n, inv)
     };
     // 노드가 살아 있으므로 복제본(옛 시점)이 아니라 그 노드의 디스크로만 다시 켤 수 있다.
-    let choice = pick(vm, inv, assign, eligible, scorer, false);
+    let choice = pick(vm, inv, assign, eligible, scorer, false, Admission::Normal);
     let Some(target) = placed(ctx, vm, choice).await? else {
         return Ok(false);
     };
@@ -1652,7 +1665,9 @@ pub(crate) enum Pick {
 /// 복구할 노드를 고른다: `eligible`이고 노드 조건에 맞는 노드 가운데 hard 규칙을 어기지 않는 노드를 [`placement::compare`]
 /// 순서(부하 점수 포함)로 견줘 가장 나은 것. `replicas`면 노드 로컬 풀 디스크가 있는 VM은 쓸 수 있는 복제본이 있는
 /// 노드도 받고([`crate::scheduler::replica_fits`]) 복제본의 시점이 새로운 노드가 먼저다(잃는 데이터가 적은 쪽, [`data_point`]). 아니면
-/// (살아 있는 노드에서 옮기는 다시 켜기) 디스크가 있는 노드만 본다.
+/// (살아 있는 노드에서 옮기는 다시 켜기) 디스크가 있는 노드만 본다. 오버커밋 한도는 `admission`의 천장으로 본다(계획 86 —
+/// 죽은 노드의 복구는 [`Admission::Failover`], 살아 있는 노드에서 옮기는 다시 켜기는 보통 한도). 비상 천장에도 들지 않아
+/// 놓을 곳이 없으면 그 까닭([`failover_shortfall`])이다.
 pub(crate) fn pick(
     vm: &Vm,
     inv: &Inventory,
@@ -1660,15 +1675,22 @@ pub(crate) fn pick(
     eligible: impl Fn(&Node) -> bool,
     scorer: &Scorer,
     replicas: bool,
+    admission: Admission,
 ) -> Pick {
     let fits_on = |n: &Node| {
         if replicas {
-            replica_fits_with(vm, inv, n, assign).is_ok()
+            replica_fits_admit(vm, inv, n, assign, admission).is_ok()
         } else {
-            vm_fits(vm, inv, n, assign).is_ok()
+            vm_fits_admit(vm, inv, n, assign, admission).is_ok()
         }
     };
-    pick_by(vm, inv, assign, eligible, scorer, replicas, fits_on)
+    match pick_by(vm, inv, assign, &eligible, scorer, replicas, fits_on) {
+        Pick::NoNode(None) if admission == Admission::Failover => Pick::NoNode(
+            failover_shortfall(vm, inv, assign, &eligible, replicas)
+                .map(|why| format!("{NO_NODE}: {why}")),
+        ),
+        other => other,
+    }
 }
 
 /// [`pick`]과 같되 도는 VM을 라이브 마이그레이션으로 옮길 곳이다(HA 검사의 옮기기): 복제본이 있는 노드도 받고 CPU는
@@ -1769,16 +1791,17 @@ pub(crate) fn recovery_pick(
     failed: &Node,
 ) -> Pick {
     let replicas = !stays_stopped(vm);
+    let admission = recovery_admission(vm);
     // 계획 59: TPM 상태를 가진 노드가 죽었으면 지금 것의 사본을 가진 노드에서만 켠다. 없으면 켜지 않는다(새 TPM으로
     // 몰래 켜면 게스트가 복구 키를 묻고 멈추거나 봉인한 비밀을 잃는다 — 사람이 고른다).
     if replicas && let Some((holder, copies)) = tpm_copies(vm, inv, failed) {
         let eligible = |n: &Node| eligible(n) && copies.contains(&n.id);
-        return match pick(vm, inv, assign, eligible, scorer, replicas) {
+        return match pick(vm, inv, assign, eligible, scorer, replicas, admission) {
             Pick::NoNode(_) => Pick::NoNode(Some(tpm_unavailable(&vm.name, Some(&holder)))),
             other => other,
         };
     }
-    match pick(vm, inv, assign, eligible, scorer, replicas) {
+    match pick(vm, inv, assign, eligible, scorer, replicas, admission) {
         Pick::NoNode(None) if !replicas && !disk_moves(&vm.spec, inv, None).is_empty() => {
             Pick::NoNode(Some(format!(
                 "{NO_NODE}: VM is stopped; its newest data is on node {:?}",
@@ -2997,6 +3020,7 @@ mod tests {
                 eligible,
                 &scorer,
                 true,
+                Admission::Failover,
             )
         };
         let no_replica = Pick::NoNode(Some(
@@ -3012,7 +3036,8 @@ mod tests {
                 &Assign::default(),
                 eligible,
                 &scorer,
-                false
+                false,
+                Admission::Normal
             ),
             Pick::NoNode(None)
         );
@@ -3075,6 +3100,7 @@ mod tests {
                 eligible,
                 &scorer,
                 true,
+                Admission::Failover,
             )
         };
         assert_eq!(pick_web(&inv), Pick::Node(t.id));

@@ -56,6 +56,9 @@ interface DraftState {
   run(only?: string[]): Promise<void>;
   discardAll(): void;
   result: Result | null;
+  /** 저장 막대 안의 덧붙임 자리(카드가 미리 보기를 그 안에 그린다 — `useSaveBarSlot`). 막대가 없으면 null */
+  slot: HTMLElement | null;
+  setSlot(el: HTMLElement | null): void;
 }
 
 interface Result {
@@ -74,6 +77,7 @@ export function SettingsDraftProvider({ children }: { children: React.ReactNode 
   const [changes, setChanges] = useState<DraftState["changes"]>({});
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   // 같은 틱의 두 번째 저장(Enter 두 번)을 막는다 — busy는 다음 그리기 뒤에야 단추를 막는다.
   const inFlight = useRef(false);
 
@@ -146,8 +150,8 @@ export function SettingsDraftProvider({ children }: { children: React.ReactNode 
   }, []);
 
   const value = useMemo(
-    () => ({ units, changes, report, busy, run, discardAll, result }),
-    [changes, report, busy, run, discardAll, result],
+    () => ({ units, changes, report, busy, run, discardAll, result, slot, setSlot }),
+    [changes, report, busy, run, discardAll, result, slot],
   );
   return <DraftContext.Provider value={value}>{children}</DraftContext.Provider>;
 }
@@ -190,6 +194,14 @@ export function useUnsaved(id: string) {
   return useDraft().changes[id] !== undefined;
 }
 
+/**
+ * 저장 막대 안의 덧붙임 자리(바뀐 것이 있어 막대가 보일 때만): 카드가 `createPortal`로 저장 전 미리 보기를 그린다(오버커밋 —
+ * "할당 가능 vCPU 24 → 96"). 막대가 없으면 null.
+ */
+export function useSaveBarSlot() {
+  return useDraft().slot;
+}
+
 /** 이 카드들만 바로 저장한다(CPU "그래도 고정") */
 export function useRunSave() {
   return useDraft().run;
@@ -201,7 +213,7 @@ export function useRunSave() {
  */
 export function SaveBar() {
   const { t } = useTranslation();
-  const { changes, busy, run, discardAll, result } = useDraft();
+  const { changes, busy, run, discardAll, result, setSlot } = useDraft();
   // 저장하는 차례(화면 위에서 아래)로 늘어놓는다.
   const names = Object.values(changes)
     .sort((a, b) => a.order - b.order)
@@ -258,6 +270,7 @@ export function SaveBar() {
                 : t("settingsUi.bar.changed", { count: names.length, names: names.join(", ") })}
             </p>
           )}
+          <div ref={setSlot} data-save-bar-notes className="flex flex-col gap-0.5 empty:hidden" />
           {result && (
             <p role="alert" className="font-medium">
               {t(result.kind === "invalid" ? "settingsUi.bar.invalid" : "settingsUi.bar.failed", {

@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { ApiError, api, call } from "@/api/client";
-import { listKey, useList, type List } from "@/api/live";
+import { listKey, useList, useSettings, type List } from "@/api/live";
 import { optimistic, putResource } from "@/api/optimistic";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Node, Vm } from "@/api/types";
@@ -24,6 +24,7 @@ import { NodeDisksDialog } from "@/nodes/NodeDisksDialog";
 import { NodeFenceDialog } from "@/nodes/NodeFenceDialog";
 import { NodeInterfacesDialog } from "@/nodes/NodeInterfacesDialog";
 import { NodeUpdatesDialog } from "@/nodes/NodeUpdatesDialog";
+import { supportsOvercommit } from "@/overcommit/model";
 import { callWarned } from "@/sdn/sdn";
 import { trackTask } from "@/tasks/tasks";
 
@@ -50,9 +51,27 @@ export function labelText(labels: Node["labels"]): string {
     .join(", ");
 }
 
+/** 노드 배율(계획 86-4)은 늦게 읽는 조각이다 — 문구는 설정 화면의 것을 함께 받는다. */
+const NodeOvercommitDialog = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/settings/NodeOvercommitDialog"),
+    import("@/settings/strings").then((s) => s.loadSettingsStrings()),
+  ]);
+  return { default: m.NodeOvercommitDialog };
+});
+
 /** 노드 동작이 여는 대화상자 */
 type NodeDialog =
-  "updates" | "interfaces" | "disks" | "fence" | "labels" | "drain" | "end" | "unfreeze" | "remove";
+  | "updates"
+  | "interfaces"
+  | "disks"
+  | "fence"
+  | "labels"
+  | "overcommit"
+  | "drain"
+  | "end"
+  | "unfreeze"
+  | "remove";
 
 /**
  * 노드 동작(유지보수·비우기·업데이트·인터페이스·디스크·레이블·펜스·얼림 풀기·지우기)과 그 대화상자. 노드 목록의 행
@@ -64,6 +83,8 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
   const perms = usePermissions();
   const queryClient = useQueryClient();
   const vms = useList("vm");
+  const nodes = useList("node");
+  const settings = useSettings();
   const cluster = useQuery({ queryKey: ["cluster"], queryFn: () => call(api.GET("/cluster")) });
   const tasks = useTaskIndex();
   const [open, setOpen] = useState<{ dialog: NodeDialog; node: Node } | null>(null);
@@ -72,6 +93,8 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
   const [leaving, setLeaving] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const write = perms.can("write", "node");
+  // 노드 배율(계획 86-4)은 클러스터 설정 쓰기다(루트 `cluster.admin`). 모든 노드가 기능 `overcommit`을 알 때만 보인다.
+  const overcommit = perms.can("write", "settings") && supportsOvercommit(nodes.data);
   const close = () => setOpen(null);
   const show = (dialog: NodeDialog, node: Node) => setOpen({ dialog, node });
   const node = open?.node;
@@ -159,6 +182,15 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
             {t("nodes.labelsMenu")}
           </DropdownMenuItem>
         )}
+        {/* 위트니스는 VM을 돌리지 않는다. 클러스터 한도가 꺼져 있으면 노드 값만 둘 수 없다(서버 400). */}
+        {overcommit && !witness && (
+          <ReasonMenuItem
+            reason={settings.data && !settings.data.spec.overcommit ? "nodes.overcommit.off" : null}
+            onSelect={() => show("overcommit", node)}
+          >
+            {t("nodes.overcommit.menu")}
+          </ReasonMenuItem>
+        )}
         {/* 위트니스는 HA VM을 돌리지 않아 끌 일이 없다. */}
         {write && !witness && (
           <DropdownMenuItem onSelect={() => show("fence", node)}>
@@ -213,6 +245,11 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
       )}
       {open?.dialog === "labels" && (
         <LabelsDialog node={open.node} returnFocus={trigger} onClose={close} />
+      )}
+      {open?.dialog === "overcommit" && (
+        <Suspense fallback={null}>
+          <NodeOvercommitDialog node={open.node} returnFocus={trigger} onClose={close} />
+        </Suspense>
       )}
       <ConfirmDialog
         open={draining !== null}

@@ -67,6 +67,24 @@ function useEntries(): Entry[] {
       keywords: `${t("settings.ha.title")} HA concurrency`,
     },
     {
+      id: "overcommit",
+      name: t("settingsUi.overcommit.limit"),
+      description: t("settingsUi.overcommit.limitShort"),
+      keywords: `${t("settingsUi.overcommit.title")} overcommit allocation limit ratio`,
+    },
+    {
+      id: "ocCpu",
+      name: t("settingsUi.overcommit.cpu"),
+      description: t("settingsUi.overcommit.cpuShort"),
+      keywords: `${t("settingsUi.overcommit.title")} overcommit vCPU CPU ratio`,
+    },
+    {
+      id: "ocMemory",
+      name: t("settingsUi.overcommit.memory"),
+      description: t("settingsUi.overcommit.memoryShort"),
+      keywords: `${t("settingsUi.overcommit.title")} overcommit memory ratio`,
+    },
+    {
       id: "cpuMode",
       name: t("cpu.settings.mode"),
       description: t("settingsUi.cpu.modeShort"),

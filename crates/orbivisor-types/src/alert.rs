@@ -490,6 +490,39 @@ pub enum AlertCondition {
         #[cfg_attr(feature = "openapi", schema(default))]
         resources: Vec<RunwayResource>,
     },
+    /// 노드의 할당이 오버커밋 한도를 넘음(계획 86 — 기능 `overcommit`, 리더, 대상 노드): 켜기로 된 VM의 공유 vCPU나 보통
+    /// 메모리가 그 노드의 설정 비율로 센 할당 가능을 넘는다. 비율을 지금 할당 아래로 낮췄거나 HA 비상 복구가 넘겨 켰을 때다
+    /// — 도는 VM은 그대로, 새 켜기·옮겨 오기만 막힌다. 한도가 없으면(설정 없음) 울리지 않는다. 온라인 노드만 본다.
+    OvercommitExceeded {
+        #[serde(default)]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        resource: OvercommitResource,
+    },
+}
+
+/// `overcommit_exceeded`가 보는 자원
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OvercommitResource {
+    /// 공유 vCPU
+    Cpu,
+    /// 보통 메모리
+    Memory,
+    /// 둘 가운데 하나라도
+    #[default]
+    Any,
+}
+
+impl OvercommitResource {
+    /// 노드의 넘침(`over_cpu`, `over_memory`)이 이 자원에 드는지
+    pub fn holds(self, over_cpu: bool, over_memory: bool) -> bool {
+        match self {
+            Self::Cpu => over_cpu,
+            Self::Memory => over_memory,
+            Self::Any => over_cpu || over_memory,
+        }
+    }
 }
 
 /// `ha_capacity_insufficient`가 울리는 판정
@@ -668,6 +701,7 @@ impl AlertCondition {
             Self::Not { .. } => "not",
             Self::HaCapacityInsufficient { .. } => "ha_capacity_insufficient",
             Self::CapacityRunway { .. } => "capacity_runway",
+            Self::OvercommitExceeded { .. } => "overcommit_exceeded",
         }
     }
 
@@ -790,6 +824,11 @@ impl AlertCondition {
         )
     }
 
+    /// 계획 86 조건(기능 `overcommit`)인지
+    pub fn is_overcommit(&self) -> bool {
+        matches!(self, Self::OvercommitExceeded { .. })
+    }
+
     /// DR 조건의 계획 거르기. 다른 조건은 `None`
     pub fn plans(&self) -> Option<&[String]> {
         match self {
@@ -822,7 +861,8 @@ impl AlertCondition {
                 || c.is_link()
                 || c.is_hw()
                 || c.is_dr()
-                || c.is_capacity() =>
+                || c.is_capacity()
+                || c.is_overcommit() =>
             {
                 Evaluator::Leader
             }
@@ -855,7 +895,8 @@ impl AlertCondition {
             | Self::HwBmcUnreachable
             | Self::HwSensor { .. }
             | Self::HwEvent { .. }
-            | Self::HaCapacityInsufficient { .. } => SubjectKind::Node,
+            | Self::HaCapacityInsufficient { .. }
+            | Self::OvercommitExceeded { .. } => SubjectKind::Node,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
             Self::CapacityRunway { .. } => SubjectKind::Cluster,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
@@ -2341,6 +2382,18 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
                 )
             },
         ),
+        // 계획 86: 오버커밋 한도 넘침(기능 `overcommit` — 모든 노드가 알 때 깐다). 한도가 없으면 울리지 않는다. 비율을 바꾼 뒤
+        // 잠깐 넘치는 것(옮기는 중)으로 울리지 않게 5분.
+        (
+            "default-overcommit-exceeded",
+            rule(
+                AlertCondition::OvercommitExceeded {
+                    resource: OvercommitResource::Any,
+                },
+                Severity::Warning,
+                300,
+            ),
+        ),
         // 계획 82 §7.5: 하드웨어(기능 `hardware-health` — 모든 노드가 알 때 깐다). 원천이 없는 노드에서는 늘 거짓이라 시끄럽지
         // 않다. 온도·팬은 BMC마다 문턱 품질이 달라 기본에서 뺀다(템플릿으로).
         (
@@ -2394,7 +2447,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 19);
+        assert_eq!(rules.len(), 20);
         assert_eq!(
             rules
                 .iter()
@@ -2403,6 +2456,7 @@ mod tests {
             4
         );
         assert!(rules.iter().all(|(n, s)| s.condition.is_hardware()
+            || s.condition.is_overcommit()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

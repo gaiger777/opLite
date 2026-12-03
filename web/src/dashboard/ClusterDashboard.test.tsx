@@ -20,6 +20,7 @@ import { DashboardPage } from "@/pages/DashboardPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { REPORT } from "@/test/capacity";
 import { backup, backupJob, NODE, task, vm } from "@/test/fixtures";
+import { limits, totals } from "@/test/overcommit";
 import { CAPACITY } from "@/test/physical";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -921,4 +922,90 @@ it("says which online nodes are missing from the live network figure", async () 
   renderPage(<DashboardPage />);
   const row = await screen.findByRole("region", { name: "Resources" });
   await waitFor(() => expect(row).toHaveTextContent("Not included: node-b (no live metrics)."));
+});
+
+// 계획 86-4: 한도 없는 업그레이드한 클러스터에는 자원 줄 아래 권유 한 줄 — 설정으로 가고, 닫으면 이 사용자에게 다시 없다
+it("suggests the overcommit limit below the resources until dismissed", async () => {
+  mockLists({ node: [NODE], vm: [] });
+  server.use(
+    cluster(),
+    http.get(apiUrl("/capacity"), () =>
+      HttpResponse.json({ ...CAPACITY, overcommit_suggested: true }),
+    ),
+    liveNodes(),
+  );
+  const { unmount } = renderPage(<DashboardPage />);
+  const row = await screen.findByRole("region", { name: "Resources" });
+  const nudge = await within(row).findByText(/The overcommit limit is off/);
+  expect(within(row).getByRole("link", { name: "Preview in Settings" })).toHaveAttribute(
+    "href",
+    "/settings#card-overcommit",
+  );
+  expect(nudge).toBeVisible();
+  await userEvent.click(within(row).getByRole("button", { name: "Dismiss" }));
+  expect(within(row).queryByText(/The overcommit limit is off/)).not.toBeInTheDocument();
+  expect(localStorage.getItem(`opl.${ADMIN.user}.overcommit.nudge`)).toBe("dismissed");
+  unmount();
+  renderPage(<DashboardPage />);
+  const again = await screen.findByRole("region", { name: "Resources" });
+  await within(again).findByRole("group", { name: "CPU" });
+  expect(within(again).queryByText(/The overcommit limit is off/)).not.toBeInTheDocument();
+});
+
+it("does not suggest the overcommit limit to users who cannot change settings", async () => {
+  mockLists({ node: [NODE], vm: [] });
+  server.use(
+    cluster(),
+    http.get(apiUrl("/capacity"), () =>
+      HttpResponse.json({ ...CAPACITY, overcommit_suggested: true }),
+    ),
+    liveNodes(),
+  );
+  renderPage(<DashboardPage />, { as: { ...ADMIN, role: "operator" } });
+  const row = await screen.findByRole("region", { name: "Resources" });
+  await within(row).findByRole("group", { name: "CPU" });
+  expect(within(row).queryByText(/The overcommit limit is off/)).not.toBeInTheDocument();
+});
+
+// 계획 86-5: 한도가 있으면 자원 카드의 할당 = 켜기로 된 VM ÷ 할당 가능(물리 × 배율), 꺼진 것까지는 "만든 VM 전체"(중립)
+it("shows allocated against the allocatable limit and all VMs on the resource cards", async () => {
+  mockLists({ node: [NODE], vm: [] });
+  server.use(
+    cluster(),
+    http.get(apiUrl("/capacity"), () =>
+      HttpResponse.json({
+        ...CAPACITY,
+        nodes: [
+          { ...CAPACITY.nodes[0], limits: limits() },
+          { ...CAPACITY.nodes[1], limits: limits({ over_memory: true }) },
+        ],
+        totals: {
+          ...CAPACITY.totals,
+          limits: totals({ vcpus_committed: 62, vcpus_defined: 90, over_nodes: 1 }),
+        },
+      }),
+    ),
+    liveNodes(),
+  );
+  const { container } = renderPage(<DashboardPage />);
+  const row = await screen.findByRole("region", { name: "Resources" });
+  const fact = (card: HTMLElement, name: string) =>
+    card.querySelector<HTMLElement>(`[data-fact="${name}"]`)!;
+  const cpu = within(row).getByRole("group", { name: "CPU" });
+  // 64의 97 % — 한도(×1)에 가까워 위험 글, 덧붙임은 물리 스레드 × 배율(노드가 모두 ×4)
+  await waitFor(() =>
+    expect(fact(cpu, "Allocated")).toHaveTextContent(
+      "Allocated62 / 64 vCPUCritical16 physical × 4",
+    ),
+  );
+  expect(fact(cpu, "All VMs")).toHaveTextContent("All VMs90 vCPU· over if all start");
+  expect(fact(cpu, "Running")).toBeNull();
+  const memory = within(row).getByRole("group", { name: "Memory" });
+  // 메모리가 넘친 노드 하나 — "초과"
+  expect(fact(memory, "Allocated")).toHaveTextContent("Allocated8 GiB / 32 GiB");
+  expect(fact(memory, "Allocated").querySelector("[data-over]")).toHaveTextContent(/^1 over/);
+  expect(fact(memory, "All VMs")).toHaveTextContent("All VMs12 GiB");
+  expect(fact(memory, "All VMs").querySelector("[data-hint]")).toBeNull();
+  expect(within(cpu).getByRole("button", { name: "Help: Allocated" })).toBeInTheDocument();
+  await expectNoAxeViolations(container);
 });

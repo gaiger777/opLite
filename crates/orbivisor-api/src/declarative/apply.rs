@@ -253,6 +253,9 @@ fn record(state: &AppState, owner: &Principal, plan: Uuid, step: &Step, error: O
         step.kind.as_str(),
         step.name
     );
+    if let Some(note) = &step.note {
+        detail.push_str(&format!("; {note}"));
+    }
     if let Some(e) = error {
         detail.push_str(&format!(": {e}"));
     }

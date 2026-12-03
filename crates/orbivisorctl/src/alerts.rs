@@ -261,7 +261,7 @@ struct ConditionArgs {
     /// backup_suspicious, SDN(계획 67) sdn_quorum_lost,
     /// sdn_central_down, sdn_chassis_down, sdn_gateway_unavailable, sdn_gateway_failover(이벤트), sdn_sync_failed,
     /// sdn_physnet_not_ready, sdn_lb_member_down, 용량(계획 81) ha_capacity_insufficient(`--level`),
-    /// capacity_runway(`--days`·`--resource`)
+    /// capacity_runway(`--days`·`--resource`), 오버커밋(계획 86) overcommit_exceeded(CPU나 메모리)
     #[arg(long = "condition", value_name = "KIND", value_parser = parse_sdn_condition)]
     sdn: Option<String>,
     /// `--condition ha_capacity_insufficient`의 문턱: insufficient(못 켜는 HA VM, 기본) 또는 degraded(넘침·규칙 위반도)
@@ -308,6 +308,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "sdn_lb_member_down",
     "ha_capacity_insufficient",
     "capacity_runway",
+    "overcommit_exceeded",
 ];
 
 fn parse_sdn_condition(s: &str) -> Result<String, String> {
@@ -1686,6 +1687,11 @@ mod tests {
                 &json!({ "kind": "capacity_runway", "days": 14, "resources": ["pool_used"] })
             ),
             "capacity_runway 14d pool_used"
+        );
+        // 계획 86: 오버커밋 한도 넘침(자원은 서버 기본 any)
+        assert_eq!(
+            rule_create(&["r", "--condition", "overcommit_exceeded"]).unwrap()["spec"]["condition"],
+            json!({ "kind": "overcommit_exceeded" })
         );
         assert!(
             rule_create(&["r", "--condition", "capacity_runway", "--level", "degraded"])

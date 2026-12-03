@@ -103,6 +103,71 @@
       "title_other": "저장하지 않은 변경 {{count}}개",
       "description": "이 화면을 떠나면 고친 값({{names}})이 사라집니다.",
       "confirm": "버리고 떠나기"
+    },
+    "overcommit": {
+      "title": "오버커밋(할당 배율)",
+      "sub": "클러스터 전체",
+      "limit": "할당 한도",
+      "limitShort": "켜면 노드마다 '물리 × 배율'까지만 VM을 켭니다. 사용률(%)은 늘 물리 기준입니다.",
+      "on": "켜짐",
+      "off": "꺼짐 — 한도 없음",
+      "offNote": "끄면 '한도 없음'으로 돌아갑니다 — VM을 켜거나 옮길 때 vCPU·메모리 배율을 보지 않습니다(이전 동작). 지금 도는 VM은 그대로입니다.",
+      "cpu": "CPU 배율",
+      "cpuShort": "공유 CPU 스레드 1개에 내줄 vCPU 수(×1.0–×16.0).",
+      "cpuHelp": "vCPU가 넘치면 VM이 느려지지만 멈추지는 않습니다. VMware·OpenStack 관례로 일반 서버는 ×4, 개발·VDI는 더 높게, 지연에 민감한 일은 ×1–×2를 씁니다.",
+      "memory": "메모리 배율",
+      "memoryShort": "보통 메모리(hugepages 뺀 것) 대비 내줄 메모리(×0.5–×1.5).",
+      "memoryHelp": "1.0보다 작게 하면 호스트에 여유를 남깁니다. 1.0보다 크게 하면 VM 메모리의 합이 실제 메모리를 넘을 수 있습니다.",
+      "value": "×{{ratio}}",
+      "errors": {
+        "cpu": "1.0에서 16.0 사이의 수(소수 둘째 자리까지)를 넣으세요.",
+        "memory": "0.5에서 1.5 사이의 수(소수 둘째 자리까지)를 넣으세요.",
+        "ack": "메모리 ×1.0 초과는 위험을 확인해야 저장할 수 있습니다."
+      },
+      "risk": "메모리 위험 확인",
+      "riskShort": "메모리 배율이 ×1.0을 넘습니다.",
+      "riskText": "이 판에는 메모리를 되찾는 기능(벌룬·KSM)이 없습니다. VM들이 메모리를 실제로 다 쓰면 호스트 메모리가 모자라 VM이 강제 종료될 수 있습니다. 메모리를 적게 쓰는 개발·시험 VM에만 권합니다.",
+      "ackLabel": "위험을 알고 적용합니다(×{{ratio}}까지)",
+      "acked": "{{by}}이(가) ×{{ratio}}까지 확인함",
+      "nodes": "노드별 배율",
+      "nodesShort": "이 노드들은 클러스터 값 대신 제 값을 씁니다. 노드 상세의 ⋯ › 노드 배율에서 바꿉니다.",
+      "nodeValue": "CPU {{cpu}} · 메모리 {{memory}}",
+      "clusterValue": "클러스터 값",
+      "nudge": "오버커밋 한도가 꺼져 있습니다(한도 없음). 추천값(CPU ×4, 메모리 ×1)을 넣으면 저장하기 전에 무엇이 바뀌는지 아래 저장 막대에서 미리 봅니다.",
+      "nudgeFill": "추천값 넣기",
+      "nudgeDismiss": "권유 닫기",
+      "preview": {
+        "loading": "미리 보는 중…",
+        "failed": "미리 볼 수 없습니다: {{message}}",
+        "vcpus": "할당 가능 vCPU {{before}} → {{after}}",
+        "memory": "메모리 {{before}} → {{after}}",
+        "none": "한도 없음",
+        "noOver": "바로 초과가 되는 노드 없음",
+        "over": "{{nodes}} 바로 초과 — 지금 도는 VM은 그대로, 새 켜기만 막힙니다",
+        "overNode": "{{node}}({{what}})",
+        "overCpu": "vCPU {{used}} / {{limit}}",
+        "overMemory": "메모리 {{used}} / {{limit}}",
+        "blocked": "더는 켤 수 없는 꺼진 VM: {{vms}}",
+        "hidden_one": "볼 수 없는 VM {{count}}개도 켤 수 없음",
+        "hidden_other": "볼 수 없는 VM {{count}}개도 켤 수 없음",
+        "ha": "HA N+1 {{before}} → {{after}}",
+        "haSame": "HA N+1 그대로({{level}})",
+        "level": {
+          "ok": "충족",
+          "degraded": "주의",
+          "insufficient": "부족"
+        }
+      },
+      "dialog": {
+        "title": "노드 배율 — {{node}}",
+        "description": "이 노드만 클러스터 값(CPU ×{{cpu}}, 메모리 ×{{memory}}) 대신 쓸 배율입니다. 비워 두면 클러스터 값을 따릅니다.",
+        "placeholder": "클러스터 값 ×{{ratio}}",
+        "reset": "클러스터 값으로",
+        "saved": "{{node}}의 노드 배율을 저장했습니다.",
+        "preview": "이 노드 할당 가능 vCPU {{vb}} → {{va}} · 메모리 {{mb}} → {{ma}}",
+        "nowOver": "저장하면 바로 초과({{what}}) — 지금 도는 VM은 그대로, 새 켜기만 막힙니다.",
+        "unchanged": "바뀐 것이 없습니다."
+      }
     }
   }
 }

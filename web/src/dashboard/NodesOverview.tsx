@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { ChevronDown, Info, TriangleAlert } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -39,7 +40,8 @@ import { HomeMap } from "@/dashboard/HomeMap";
 import { MemoryInstalled } from "@/dashboard/MemoryInstalled";
 import { NetText } from "@/dashboard/NetText";
 import { pickFault } from "@/dashboard/pick";
-import { AllocValue } from "@/dashboard/MeterFacts";
+import { AllocValue, LimitValue } from "@/dashboard/MeterFacts";
+import { cpuLimitSub, memoryLimitSub } from "@/dashboard/texts";
 import { AllocHelp, definedOf, fillText } from "@/dashboard/ResourcesWidget";
 import { focusOf, type MapSelection } from "@/dashboard/selection";
 import { Sparkline, TimeAxis } from "@/dashboard/Sparkline";
@@ -184,6 +186,83 @@ function useNodeFacts(row: CapacityRow, capacity: Capacity | undefined, vms: Vm[
   const mem = cap?.memory.defined_mib ?? listed?.memoryMib;
   const partial = <span title={t("home.allocPartial")}>—</span>;
   const st = row.storage;
+  // 오버커밋 한도(계획 86): 할당 = 켜기로 된 VM ÷ 할당 가능, 옅은 "물리 8 × 4배"(덮어쓴 노드는 "이 노드 8배"), 넘으면 "초과".
+  // 만든 VM 전체(꺼진 것까지)는 할당 가능을 넘을 때만 한 줄 더 — 아니면 올리면 보인다.
+  const lim = row.limits;
+  if (lim) {
+    // 이미 넘었으면("초과") 덧붙이지 않는다
+    const definedHint = (
+      defined: number | undefined,
+      limit: number,
+      text: string,
+      over: boolean,
+    ) =>
+      !over && defined !== undefined && defined > limit ? (
+        <span data-hint className="whitespace-nowrap" title={t("home.oc.allOnHint")}>
+          · {t("home.oc.definedOver", { value: text })}
+        </span>
+      ) : null;
+    const cpuDefined = lim.vcpus_defined;
+    const memDefined = lim.memory_defined_mib;
+    return {
+      cpu: (
+        <span
+          className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-1.5"
+          title={
+            cpuDefined !== undefined
+              ? `${t("home.oc.defined")} ${t("home.oc.vcpus", { count: cpuDefined })}`
+              : undefined
+          }
+        >
+          <Kv k={t("meter.allocated")}>
+            <LimitValue
+              text={t("home.cpuAllocShort", {
+                vcpus: lim.vcpus_committed,
+                threads: lim.vcpus_allocatable,
+              })}
+              value={lim.vcpus_committed}
+              total={lim.vcpus_allocatable}
+              over={lim.over_cpu}
+              sub={cpuLimitSub(t, lim)}
+            />
+          </Kv>
+          {definedHint(
+            cpuDefined,
+            lim.vcpus_allocatable,
+            t("home.oc.vcpus", { count: cpuDefined ?? 0 }),
+            lim.over_cpu,
+          )}
+        </span>
+      ),
+      memory: (
+        <span
+          className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-1.5"
+          title={
+            memDefined !== undefined
+              ? `${t("home.oc.defined")} ${formatCapacity(memDefined)}`
+              : undefined
+          }
+        >
+          <Kv k={t("meter.allocated")}>
+            <LimitValue
+              text={`${formatCapacity(lim.memory_committed_mib)} / ${formatCapacity(lim.memory_allocatable_mib)}`}
+              value={lim.memory_committed_mib}
+              total={lim.memory_allocatable_mib}
+              over={lim.over_memory}
+              sub={memoryLimitSub(t, lim)}
+            />
+          </Kv>
+          {definedHint(
+            memDefined,
+            lim.memory_allocatable_mib,
+            formatCapacity(memDefined ?? 0),
+            lim.over_memory,
+          )}
+        </span>
+      ),
+      storage: storageFacts(t, st),
+    };
+  }
   return {
     cpu: (
       <Kv k={t("meter.allocated")}>
@@ -211,31 +290,34 @@ function useNodeFacts(row: CapacityRow, capacity: Capacity | undefined, vms: Vm[
         )}
       </Kv>
     ),
-    // 스토리지: 전체 · 할당(만든 디스크 크기 합) · 사용(풀이 실제 쓴 양) — 세 숫자. 로컬 풀이 없으면 그렇다고
-    storage:
-      st.total <= 0 && !st.allocated ? (
-        <span>{t("physical.bar.noStorage")}</span>
-      ) : (
-        <span
-          className="flex min-w-0 flex-wrap justify-end gap-x-2"
-          title={
-            st.allocated
-              ? t("home.usedOfAllocLine", { pct: fillText(t, st.used ?? 0, st.allocated) })
-              : undefined
-          }
-        >
-          <Kv k={t("home.capacityTotal")}>{formatBytes(st.total)}</Kv>
-          <Kv k={t("meter.allocated")}>
-            <AllocValue
-              text={formatBytes(st.allocated ?? 0)}
-              value={st.allocated ?? 0}
-              total={st.total}
-            />
-          </Kv>
-          <Kv k={t("meter.used")}>{st.used === undefined ? "—" : formatBytes(st.used)}</Kv>
-        </span>
-      ),
+    storage: storageFacts(t, st),
   };
+}
+
+/** 스토리지: 전체 · 할당(만든 디스크 크기 합) · 사용(풀이 실제 쓴 양) — 세 숫자. 로컬 풀이 없으면 그렇다고 */
+function storageFacts(t: TFunction, st: CapacityRow["storage"]) {
+  return st.total <= 0 && !st.allocated ? (
+    <span>{t("physical.bar.noStorage")}</span>
+  ) : (
+    <span
+      className="flex min-w-0 flex-wrap justify-end gap-x-2"
+      title={
+        st.allocated
+          ? t("home.usedOfAllocLine", { pct: fillText(t, st.used ?? 0, st.allocated) })
+          : undefined
+      }
+    >
+      <Kv k={t("home.capacityTotal")}>{formatBytes(st.total)}</Kv>
+      <Kv k={t("meter.allocated")}>
+        <AllocValue
+          text={formatBytes(st.allocated ?? 0)}
+          value={st.allocated ?? 0}
+          total={st.total}
+        />
+      </Kv>
+      <Kv k={t("meter.used")}>{st.used === undefined ? "—" : formatBytes(st.used)}</Kv>
+    </span>
+  );
 }
 
 function NodeCard({

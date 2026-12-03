@@ -419,6 +419,10 @@
     "capacity_runway": {
       "cause": "At the trend of the last weeks this resource fills up soon (or is already full).",
       "fix": "See the trend and range on the Forecast tab of Capacity planning. Add nodes or disks, or delete unused VMs, snapshots and volumes. An add-node simulation shows the effect first."
+    },
+    "overcommit_exceeded": {
+      "cause": "The VMs set to run on this node take more vCPUs or memory than it may allocate (physical × overcommit ratio) — after the ratio was lowered or an HA failover started VMs beyond the limit. Running VMs stay; only new starts on this node are blocked.",
+      "fix": "See the allocation and ratios on the node page. Move or stop VMs, or raise the overcommit ratio (or the node ratio) in Settings › General — the save bar previews what changes before you save."
     }
   }
 }

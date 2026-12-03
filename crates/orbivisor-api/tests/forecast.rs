@@ -283,7 +283,13 @@ async fn the_forecast_sums_demand_and_reads_nodes_and_pools() {
     assert_eq!(pools[0]["provisioned"]["status"], "already_full");
 
     // 같은 조건은 15분 동안 다시 묻지 않고, 다른 창은 묻는다.
-    let (_, again) = viewer.get("/forecast?window=28&vcpu_ratio=4").await;
+    let (_, mut again) = viewer.get("/forecast?window=28&vcpu_ratio=4").await;
+    // 같은 답이되 비율의 출처만 다르다(계획 86 — 질의로 준 4와 기본 4).
+    assert_eq!(
+        (body["ratio_source"].clone(), again["ratio_source"].clone()),
+        (json!("default"), json!("query"))
+    );
+    again["ratio_source"] = body["ratio_source"].clone();
     assert_eq!(again, body);
     assert_eq!(source.asked().len(), 3);
     let (status, body) = viewer.get("/forecast?window=14&vcpu_ratio=2").await;
@@ -358,4 +364,83 @@ async fn the_forecast_needs_cluster_read_and_hides_pools() {
     assert_eq!(body["pools"], json!([]));
     assert_eq!(body["partial"]["unknown_pools"], json!([]));
     assert!(body["cluster"]["cpu"]["status"].is_string());
+}
+
+/// 계획 86: 할당 기준의 기본 비율은 설정 `overcommit`(노드마다 실효 — 덮어쓰기 포함)이다. 할당 vCPU 기준 = 공유 스레드 ×
+/// CPU 비율, 할당 메모리 기준 = 보통 메모리 × 메모리 비율(실제 사용 기준은 물리 그대로). 질의 `vcpu_ratio`는 "만약"으로
+/// 이긴다. 설정이 없으면 옛 기본(×4.0).
+#[tokio::test]
+async fn the_forecast_ratio_defaults_to_the_overcommit_setting() {
+    use orbivisor_types::overcommit::{NodeOvercommit, OvercommitSettings};
+    use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
+
+    let (env, _source) = start().await;
+    let viewer = env.user("vera", "viewer").await;
+    upgrade(&env, env.node).await;
+    let (status, body) = viewer.get("/forecast").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ratio_source"], "default");
+    assert_eq!(body["vcpu_ratio"], 4.0);
+    assert_eq!(body["cluster"]["vcpus_alloc"]["capacity"], 16.0);
+    assert!(body.get("memory_ratio").is_none(), "{body}");
+
+    let mut settings: Resource<SettingsSpec, _> = Resource::new(
+        SETTINGS_NAME,
+        SettingsSpec {
+            overcommit: Some(OvercommitSettings {
+                cpu_pct: 800,
+                memory_pct: 50,
+                ..Default::default()
+            }),
+            ..SettingsSpec::default()
+        },
+    );
+    env.cluster.create(&settings).await.unwrap();
+    let (status, body) = viewer.get("/forecast").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ratio_source"], "settings");
+    assert_eq!(
+        (body["vcpu_ratio"].clone(), body["memory_ratio"].clone()),
+        (json!(8.0), json!(0.5))
+    );
+    assert_eq!(body["cluster"]["vcpus_alloc"]["capacity"], 32.0);
+    assert_eq!(body["cluster"]["memory_alloc"]["capacity"], 4096.0);
+    // 실제 메모리 기준은 물리 그대로
+    assert_eq!(body["cluster"]["memory"]["capacity"], 8192.0);
+    assert_eq!(body["nodes"][0]["vcpus_alloc"]["capacity"], 32.0);
+    assert_eq!(body["nodes"][0]["memory_alloc"]["capacity"], 4096.0);
+
+    // 노드 덮어쓰기
+    settings = env
+        .cluster
+        .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+        .unwrap()
+        .unwrap();
+    let mut spec = settings.spec.clone();
+    spec.overcommit.as_mut().unwrap().nodes.insert(
+        env.node,
+        NodeOvercommit {
+            cpu_pct: Some(200),
+            memory_pct: None,
+        },
+    );
+    env.cluster
+        .update_spec(
+            settings.id,
+            Some(settings.revision),
+            settings.labels.clone(),
+            &spec,
+        )
+        .await
+        .unwrap();
+    let (_, body) = viewer.get("/forecast").await;
+    assert_eq!(body["cluster"]["vcpus_alloc"]["capacity"], 8.0);
+    assert_eq!(body["nodes"][0]["vcpus_alloc"]["capacity"], 8.0);
+
+    // 질의가 이긴다("만약").
+    let (status, body) = viewer.get("/forecast?vcpu_ratio=2").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ratio_source"], "query");
+    assert_eq!(body["cluster"]["vcpus_alloc"]["capacity"], 8.0);
+    assert_eq!(body["cluster"]["memory_alloc"]["capacity"], 8192.0);
 }

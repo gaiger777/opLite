@@ -218,11 +218,18 @@ pub(crate) struct Check<'a> {
     pub desired: &'a Value,
     pub live: Option<&'a Live>,
     pub planned: &'a Planned,
+    /// 문서의 주석(`metadata.annotations` — 저장하지 않는 표시, 예: 메모리 위험 확인)
+    pub annotations: &'a BTreeMap<String, String>,
 }
 
 pub(crate) trait Adapter: Sync {
     /// 든 폴더 트리(폴더를 따르지 않으면 None — `metadata.folder`를 받지 않는다)
     fn tree(&self) -> Option<FolderKind> {
+        None
+    }
+
+    /// 이 단계를 적용하면 감사 줄(적용·되돌리기 요청과 단계 줄)에 함께 적을 말(예: 메모리 위험 확인 — 설정). 기본: 없음.
+    fn audit_note(&self, _check: &Check<'_>) -> Option<String> {
         None
     }
 

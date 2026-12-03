@@ -83,6 +83,8 @@ pub async fn create_cluster(
         },
     );
     cluster.create(&admin).await?;
+    // 계획 86 §4.4: 이 판이 만든 새 클러스터만 오버커밋 한도(×4.0·×1.0)로 시작한다(업그레이드한 클러스터는 한도 없음).
+    orbivisor_api::install_new_cluster_overcommit(cluster).await?;
     Ok(password)
 }
 
@@ -1001,7 +1003,8 @@ pub(crate) mod tests {
                 "folder-workspaces",
                 "rule-builder",
                 "hardware-health",
-                "ai-assistant"
+                "ai-assistant",
+                "overcommit"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1072,7 +1075,8 @@ pub(crate) mod tests {
                 "folder-workspaces",
                 "rule-builder",
                 "hardware-health",
-                "ai-assistant"
+                "ai-assistant",
+                "overcommit"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1162,7 +1166,8 @@ pub(crate) mod tests {
                 "folder-workspaces",
                 "rule-builder",
                 "hardware-health",
-                "ai-assistant"
+                "ai-assistant",
+                "overcommit"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1432,6 +1437,7 @@ pub(crate) mod tests {
                     "rule-builder",
                     "hardware-health",
                     "ai-assistant",
+                    "overcommit",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

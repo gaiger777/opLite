@@ -199,7 +199,12 @@
     "store_not_s3": "S3 저장소만 시점으로 되돌릴 수 있습니다. 옛 버전을 남기는 것은 버전 관리를 켠 S3 버킷뿐입니다.",
     "store_not_versioned": "버킷 버전 관리가 켜져 있지 않아 되돌릴 옛 버전이 없습니다. 버킷에서 버전 관리를 켜고 저장소의 '연결 확인'을 다시 하세요.",
     "backup_not_suspicious": "의심 판정이 없는 백업입니다.",
-    "store_duplicate": "같은 저장소(store.json의 id가 같음)를 이미 다른 이름으로 붙였습니다: {{message}}"
+    "store_duplicate": "같은 저장소(store.json의 id가 같음)를 이미 다른 이름으로 붙였습니다: {{message}}",
+    "overcommit_cpu": "할당 가능한 vCPU가 모자랍니다(오버커밋 한도). 다른 노드를 고르거나, VM을 끄거나, 설정에서 CPU 배율을 올리세요.",
+    "overcommit_memory": "할당 가능한 메모리가 모자랍니다(오버커밋 한도). 다른 노드를 고르거나, VM을 끄거나, 설정에서 메모리 배율을 올리세요.",
+    "memory_risk_unacknowledged": "메모리 배율 ×1.0 초과는 위험을 확인해야 합니다(메모리를 되찾는 기능이 없어 VM이 강제 종료될 수 있음).",
+    "invalid_overcommit": "오버커밋 배율이 맞지 않습니다(CPU ×1.0–×16.0, 메모리 ×0.5–×1.5).",
+    "overcommit": "지금은 오버커밋 한도 안에 이 VM을 켤 자리가 있는 노드가 없습니다. 만들 수는 있지만 켜기는 막힙니다."
   },
   "nav": {
     "vms": "가상 머신",
@@ -2250,7 +2255,13 @@
       "cpu": "CPU·NUMA",
       "network": "네트워크",
       "vms": "VM"
-    }
+    },
+    "overcommit": {
+      "menu": "노드 배율",
+      "off": "먼저 설정 › 일반에서 오버커밋 한도를 켜세요."
+    },
+    "ocCpu": "CPU 할당",
+    "ocMemory": "메모리 할당"
   },
   "accounts": {
     "currentPassword": "현재 비밀번호",
@@ -3675,7 +3686,10 @@
       "hw_bmc_unreachable": "BMC 닿지 않음",
       "hw_sensor": "그 밖 센서",
       "hw_event": "하드웨어 이벤트",
-      "node_power_off": "노드 전원 꺼짐"
+      "node_power_off": "노드 전원 꺼짐",
+      "overcommit_exceeded": "오버커밋 한도 넘음(vCPU나 메모리)",
+      "overcommit_exceeded_cpu": "오버커밋 한도 넘음(vCPU)",
+      "overcommit_exceeded_memory": "오버커밋 한도 넘음(메모리)"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3730,7 +3744,8 @@
       "hw_bmc_unreachable": "BMC 닿지 않음",
       "hw_sensor": "그 밖 센서",
       "hw_event": "하드웨어 이벤트",
-      "node_power_off": "노드 전원 꺼짐"
+      "node_power_off": "노드 전원 꺼짐",
+      "overcommit_exceeded": "오버커밋 한도 넘음"
     },
     "rules": {
       "create": "규칙 만들기",
@@ -3824,7 +3839,14 @@
         "pool_provisioned": "디스크 할당"
       },
       "edit": "고치기",
-      "search": "이름·조건·알림 받을 곳으로 찾기"
+      "search": "이름·조건·알림 받을 곳으로 찾기",
+      "ocResource": "볼 자원",
+      "ocResourceHint": "노드에서 켜기로 된 VM의 vCPU·메모리가 할당 가능(물리 × 오버커밋 배율)을 넘으면 울립니다 — 배율을 낮춘 뒤나 HA 비상 복구 뒤. 도는 VM은 그대로이고 새 켜기만 막힙니다.",
+      "ocResources": {
+        "any": "vCPU나 메모리",
+        "cpu": "vCPU만",
+        "memory": "메모리만"
+      }
     },
     "targets": {
       "adminOnly": "알림 받을 곳은 관리자만 다룹니다.",
@@ -6716,7 +6738,27 @@
     "nodeMore_one": "{{node}}의 VM {{count}}개 더 — 목록에서 보기",
     "nodeMore_other": "{{node}}의 VM {{count}}개 더 — 목록에서 보기",
     "vmUsageSubNodes": "노드 이름 순 · 노드마다 VM 상위 {{count}}({{sort}})",
-    "nodeCountsOk": "실행 {{running}} · 정지 {{stopped}}"
+    "nodeCountsOk": "실행 {{running}} · 정지 {{stopped}}",
+    "oc": {
+      "nudge": "오버커밋 한도가 꺼져 있습니다(한도 없음) — 추천값(CPU ×4, 메모리 ×1)을 적용하면 어떻게 되는지 설정에서 미리 볼 수 있습니다.",
+      "nudgeOpen": "설정에서 미리 보기",
+      "nudgeDismiss": "권유 닫기",
+      "physCpu": "물리 {{threads}} × {{ratio}}배",
+      "nodeCpu": "물리 {{threads}} · 이 노드 {{ratio}}배",
+      "physThreads": "물리 {{threads}} 스레드",
+      "physMemory": "물리 {{memory}} × {{ratio}}배",
+      "nodeMemory": "물리 {{memory}} · 이 노드 {{ratio}}배",
+      "physMemoryOnly": "물리 {{memory}}",
+      "over": "초과",
+      "overNodes": "{{count}}대 초과",
+      "overHint": "켜기로 된 VM이 할당 가능(물리 × 배율)을 넘었습니다 — 도는 VM은 그대로, 새 켜기만 막힙니다.",
+      "defined": "만든 VM 전체",
+      "vcpus": "{{count}} vCPU",
+      "allOn": "모두 켜면 넘음",
+      "allOnHint": "노드에 놓인 VM(꺼진 것 포함)을 모두 켜면 할당 가능(물리 × 배율)을 넘습니다. 노드를 정하지 않은 꺼진 VM은 켤 때 노드가 정해지므로 여기 세지 않습니다.",
+      "definedOver": "만든 VM {{value}} — 모두 켜면 넘음",
+      "allocHelpLine": "할당은 켜기로 된 VM이 받은 양 ÷ 할당 가능(물리 × 오버커밋 배율)입니다. 꺼진 VM까지 더한 수는 '만든 VM 전체'입니다."
+    }
   },
   "hardware": {
     "health": {

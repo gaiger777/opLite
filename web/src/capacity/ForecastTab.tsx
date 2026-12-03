@@ -8,6 +8,7 @@ import {
   type ForecastWindow,
   type Trend,
   useForecast,
+  WHAT_IF_RATIOS,
   WINDOWS,
 } from "@/capacity/api";
 import {
@@ -169,6 +170,60 @@ function TrendTable({
   );
 }
 
+/**
+ * 할당 기준의 비율과 출처(계획 86): "설정값 ×4.0" · 한도가 없으면 "기본 ×4.0" · 고른 "만약 ×8.0". 고르기로 다른 비율을
+ * 물어본다(설정은 바뀌지 않는다). 옛 서버의 답(출처 없음)은 지금 화면 그대로 — 줄이 없다.
+ */
+function RatioLine({
+  forecast,
+  asked,
+  onAsk,
+}: {
+  forecast: ForecastResponse;
+  asked: number | undefined;
+  onAsk(ratio: string): void;
+}) {
+  const { t } = useTranslation();
+  const source = forecast.ratio_source;
+  if (!source) return null;
+  const ratio = forecast.vcpu_ratio.toFixed(1);
+  const memory = forecast.memory_ratio?.toFixed(1);
+  return (
+    <div
+      data-ratio-source={source}
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm"
+    >
+      <p>
+        {t(`capacityPlan.ratio.${source}`, { ratio })}
+        {source === "settings" && memory && (
+          <span className="text-muted-foreground">
+            {" "}
+            · {t("capacityPlan.ratio.memory", { ratio: memory })}
+          </span>
+        )}
+      </p>
+      <div className="flex items-center gap-1.5">
+        <Label htmlFor="forecast-ratio" className="text-muted-foreground">
+          {t("capacityPlan.ratio.whatIf")}
+        </Label>
+        <NativeSelect
+          id="forecast-ratio"
+          size="sm"
+          value={asked === undefined ? "" : String(asked)}
+          onChange={(e) => onAsk(e.target.value)}
+        >
+          <NativeSelectOption value="">{t("capacityPlan.ratio.own")}</NativeSelectOption>
+          {WHAT_IF_RATIOS.map((r) => (
+            <NativeSelectOption key={r} value={String(r)}>
+              ×{r.toFixed(1)}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </div>
+    </div>
+  );
+}
+
 /** 답하지 않은 노드·옛 노드·기록을 모르는 풀 */
 function Partial({ forecast }: { forecast: ForecastResponse }) {
   const { t } = useTranslation();
@@ -203,12 +258,15 @@ export function ForecastTab() {
   const [params, setParams] = useSearchParams();
   const window = (WINDOWS.find((w) => String(w) === params.get("window")) ??
     DEFAULT_WINDOW) as ForecastWindow;
-  const forecast = useForecast(window);
+  // "만약" vCPU 비율(`?ratio=`): 없으면 서버가 설정 값(계획 86 — 노드마다 실효 비율)을 쓴다
+  const ratio = WHAT_IF_RATIOS.find((r) => String(r) === params.get("ratio"));
+  const forecast = useForecast(window, true, ratio);
   const tableId = useId();
   const set = (key: string, value: string) =>
     setParams(
       (p) => {
-        p.set(key, value);
+        if (value === "") p.delete(key);
+        else p.set(key, value);
         return p;
       },
       { replace: true },
@@ -284,6 +342,7 @@ export function ForecastTab() {
         )}
       </div>
       <p className="text-sm text-muted-foreground">{t(`capacityPlan.scopeHint.${scope.kind}`)}</p>
+      <RatioLine forecast={f} asked={ratio} onAsk={(r) => set("ratio", r)} />
       <Partial forecast={f} />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {trendsOf(scope, f).map(([res, trend]) => (

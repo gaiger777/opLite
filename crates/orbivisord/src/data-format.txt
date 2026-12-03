@@ -50,7 +50,15 @@
 1 c8a8c6267a4ffa74ef560ef98139638e868def0026cb5fab9e1bd0074f1aad5a
 # 계획 84-8과 대시보드 2차를 합침(main 합치기): 제안·미리 보기의 경고가 AiWarning{code,params,message}(API 보기 타입 — 저장 자료형 아님; peer AiProposalAct::Stale.warnings도 같은 타입이나 계획 84는 아직 나가지 않은 판), 용량 응답의 "만든 것" 칸 — 같은 번호
 1 34cdc66e572542563104ed6413b96d96b694c1e10c1459d9c17550dde04519b3
+# 계획 86-1: 설정 overcommit(cpu_pct·memory_pct·memory_ack·nodes — 선택 칸, 없으면 쓰지 않아 옛 모양 그대로; 기능 상수 overcommit 뒤에만 쓰이므로 섞인 판에서 옛 노드가 읽지 않음) — 같은 번호
+1 b6aefd94d8bdfa064d732ccb182b590ea68b3d3d40df1fa5825fde9b7a992391
+# 계획 86-3: 설정 status overcommit_defaults_checked(새 클러스터 기본값을 본 표지), 경보 조건 overcommit_exceeded{resource}, 용량·시뮬레이션·예측 응답의 limits·overcommit_suggested·ratio_source(API 보기 타입) — 모두 선택 칸이고 기능 상수 overcommit 뒤에만 쓰이므로 섞인 판에서 옛 노드가 읽지 않음 — 같은 번호
+1 81e8a7c7302449064c74adba94ab5fc0c3903b5b8399a81e8f0ff9952c2fe23d
 # 근거 이름의 code·params(AiEvidence — 선택 칸, 대화 파일에 저장되나 앞 판은 모르는 칸을 버린다) — 같은 번호
 1 8ff440b1d7299b5054d14dc0f95848a3acc958266c4fb7455b41316a6e885e58
 # VM status의 켠 시각·마지막 게스트 OS(started_at·guest_os — 선택 칸, 앞 판은 모르는 칸을 버린다) — 같은 번호
 1 04c77600309fd02a54f9ecea5f55a5a5fff903c91681bb757d7efa8af0ec66bd
+# 계획 86 오버커밋과 main(VM status의 started_at·guest_os, AI 근거 code·params)을 합침 — 양쪽 모두 선택 칸이라 같은 번호
+1 ff0245e47b64213125a17d422a69c3f711ca46e90c805dc358d5659be99b2bac
+# 계획 86 리뷰: 설정 status 표지 overcommit_defaults_checked → created_with_overcommit_defaults(새 클러스터를 만들 때 기본값과 한 번에 씀 — 선택 칸, 계획 86은 아직 나가지 않은 판이라 옛 칸을 읽을 판이 없음) — 같은 번호
+1 868718f75be41a14f3ea25dbd85af3ed75a5e66e54950091e5be4702c6cddfb0

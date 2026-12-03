@@ -1484,9 +1484,15 @@ async fn restart_elsewhere(
         };
         if ha.evict.is_some() || ha.relocate_from.is_some() {
             // 앞서 요청한 VM도 갈 곳을 센다(아직 이 노드에 있다).
-            if let Pick::Node(t) | Pick::Violating(t, _) =
-                pick(vm, inv, &assign, eligible, &scorer, false)
-            {
+            if let Pick::Node(t) | Pick::Violating(t, _) = pick(
+                vm,
+                inv,
+                &assign,
+                eligible,
+                &scorer,
+                false,
+                crate::scheduler::Admission::Normal,
+            ) {
                 assign.place(vm.id, t);
             }
             continue;
@@ -1499,7 +1505,15 @@ async fn restart_elsewhere(
             continue;
         }
         // 끈 뒤 다른 노드에서 다시 켜므로(재시작 옮기기) 디스크가 있는 노드만 받는다.
-        let target = match pick(vm, inv, &assign, eligible, &scorer, false) {
+        let target = match pick(
+            vm,
+            inv,
+            &assign,
+            eligible,
+            &scorer,
+            false,
+            crate::scheduler::Admission::Normal,
+        ) {
             Pick::Node(t) | Pick::Violating(t, _) => t,
             Pick::NoNode(_) | Pick::Blocked(_) => {
                 no_target.push(vm);

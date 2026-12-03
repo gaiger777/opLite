@@ -1,5 +1,8 @@
 // 숫자 사실과 사용 막대를 함께 그리는 묶음(대시보드 2차 리뷰 1): 자세히 판·클러스터 정보·노드 자세히가 쓴다. 고정 값(할당·실행
 // 중·전체 용량)은 숫자 한 줄, 지금 쓰는 양만 막대다 — 홈의 카드와 같은 규칙이고 "할당"의 뜻도 같다.
+import { TriangleAlert } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
 import { ratioOf, meterLevel, type MeterRow, Tag, UsageMeter } from "@/components/UsageMeter";
 import type { Fact, MeterParts } from "@/dashboard/texts";
 
@@ -47,6 +50,73 @@ export function AllocValue({
   );
 }
 
+/**
+ * "초과" 꼬리표(계획 86): 켜기로 된 VM의 몫이 할당 가능(물리 × 배율)을 넘었다 — 서버의 `over_cpu`·`over_memory`. 배율을 낮췄거나
+ * HA 비상 복구 뒤다. 도는 VM은 그대로이고 새 켜기만 막힌다(올리면·읽어 주면 그 뜻).
+ */
+export function OverTag({ label, compact = false }: { label?: string; compact?: boolean }) {
+  const { t } = useTranslation();
+  const hint = t("home.oc.overHint");
+  return (
+    <span
+      data-over
+      title={hint}
+      className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium whitespace-nowrap text-danger-fg"
+    >
+      <TriangleAlert aria-hidden className="size-3" />
+      {/* 휴대폰의 작은 카드(`compact`)는 세모만 — 글은 읽어 주기로 */}
+      <span className={compact ? "max-md:sr-only" : undefined}>{label ?? t("home.oc.over")}</span>
+      <span className="sr-only"> — {hint}</span>
+    </span>
+  );
+}
+
+/**
+ * 한도 줄의 값(계획 86 — "할당 3 / 32 vCPU"): 넘으면 "초과", 아니면 한도(×1)에 가까울 때 주의·위험 글. `sub`는 옅은
+ * 덧붙임("물리 8 × 4배").
+ */
+export function LimitValue({
+  text,
+  value,
+  total,
+  over,
+  sub,
+}: {
+  text: string;
+  value: number;
+  total: number;
+  over: boolean;
+  sub?: string;
+}) {
+  return (
+    <>
+      <span>{text}</span>
+      {over ? <OverTag /> : <Ratio value={value} total={total} limit={1} risk />}
+      {sub && <span className="text-[11px] font-normal text-muted-foreground">{sub}</span>}
+    </>
+  );
+}
+
+/** 사실 하나의 값(글 + 초과·배수 + 알림 + 덧붙임) */
+export function FactValue({ fact }: { fact: Fact }) {
+  return (
+    <>
+      {fact.text}
+      {fact.over ? <OverTag /> : fact.ratio && <Ratio {...fact.ratio} />}
+      {fact.hint && (
+        <span data-hint className="text-xs font-normal text-muted-foreground">
+          · {fact.hint}
+        </span>
+      )}
+      {fact.sub && (
+        <span data-sub className="text-[11px] font-normal text-muted-foreground">
+          {fact.sub}
+        </span>
+      )}
+    </>
+  );
+}
+
 export function MeterFacts({
   label,
   parts,
@@ -72,8 +142,7 @@ export function MeterFacts({
             <div key={fact.name} data-fact={fact.name} className="flex items-baseline gap-1.5">
               <dt className="text-xs text-muted-foreground">{fact.name}</dt>
               <dd className="flex items-baseline gap-1 text-[13px] font-medium whitespace-nowrap tabular-nums">
-                {fact.text}
-                {fact.ratio && <Ratio {...fact.ratio} />}
+                <FactValue fact={fact} />
               </dd>
             </div>
           ))}

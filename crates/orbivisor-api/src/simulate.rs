@@ -6,12 +6,16 @@
 //! 메모리 넘침은 막지 않고 보인다(설계 §2): 실제 HA 복구는 보통 메모리가 넘쳐도 켜므로 놓는 곳은 실제와 같고, 놓은 뒤
 //! 노드 상태(`nodes_after`)에 할당 넘침(`overcommitted`)과 추정 사용 넘침(`oom_risk`)을 따로 적는다. "못 켬"(`stranded`)은
 //! 노드 조건·hard 규칙·TPM 사본·복제본으로 정말 놓을 곳이 없는 것뿐이다.
+//!
+//! 오버커밋 한도가 있으면(계획 86 §5.3) 복구는 비상 천장(`Admission::Failover` — CPU ×16.0, 메모리 max(설정, ×1.0))까지
+//! 놓고, 그 천장에도 들지 않는 VM은 "못 켬"이다. `overcommitted`는 그때 설정 비율(할당 가능)을 넘은 노드다.
 
 use std::collections::BTreeMap;
 
 use orbivisor_types::hotplug;
 use orbivisor_types::node::Node;
 use orbivisor_types::numa;
+use orbivisor_types::overcommit::NodeLimits;
 use orbivisor_types::simulate::{
     HaReadiness, NodeFailureSummary, ReadinessLevel, ReserveCheck, SimFailure, SimMove,
     SimNodeAfter, SimStranded, SimVmRef,
@@ -195,6 +199,20 @@ fn nodes_after(
                 .get(&n.id)
                 .and_then(|l| l.mem_used_mib)
                 .map(|used| used.saturating_sub(hugepages) + rss);
+            // 계획 86: 한도가 있으면 넘침은 설정 비율(비상 천장이 아님)을 넘는 것이다 — 스케줄러와 같은 셈([`Inventory::room`]).
+            let room = inv.limits.as_ref().map(|_| inv.room(n, &[], assign));
+            let limits = room.and_then(|room| {
+                let a = room.allocatable?;
+                let used = |total: i64, left: i64| (total - left).max(0) as u64;
+                Some(NodeLimits::new(
+                    &a,
+                    (
+                        used(i64::from(a.vcpus), room.vcpus),
+                        used(a.memory_mib as i64, room.memory_mib),
+                    ),
+                    None,
+                ))
+            });
             SimNodeAfter {
                 node: n.id,
                 name: n.name.clone(),
@@ -205,8 +223,12 @@ fn nodes_after(
                 mem_used_est_mib: est,
                 dedicated_used: a.pcpus,
                 hugepages_used_mib: a.huge,
-                overcommitted: a.mem > usable,
+                overcommitted: match &limits {
+                    Some(l) => l.over(),
+                    None => a.mem > usable,
+                },
                 oom_risk: est.is_some_and(|e| e * 100 > usable * OOM_RISK_PCT),
+                limits,
             }
         })
         .collect()
@@ -520,6 +542,92 @@ pub(crate) mod tests {
         assert!(!after.oom_risk);
         assert_eq!(out.level(), ReadinessLevel::Degraded);
         assert_eq!(out.spare_mib(), 0);
+    }
+
+    /// 계획 86 §5.3: 한도가 있으면 HA 복구는 비상 천장까지 — CPU는 설정(×1.0)을 넘어 ×16.0까지 놓고, 메모리는 보통 메모리
+    /// (×1.0)를 넘기지 않는다. 들지 않는 VM은 "못 켬"이고 까닭은 메모리 천장이다. 받은 노드는 설정 비율을 넘어
+    /// `overcommitted`(`limits.over_cpu`), 판정은 `insufficient`. 한도가 없으면 지금처럼 넘쳐도 놓는다.
+    #[test]
+    fn failover_restarts_go_past_the_cpu_ratio_but_not_past_normal_memory() {
+        let (a, b, c) = (node("a", 4096), node("b", 4096), node("c", 4096));
+        let mut vms = vec![
+            vm("h1", &a, 3072, Some(json!({}))),
+            vm("h2", &a, 3072, Some(json!({}))),
+            vm("big", &c, 2048, None),
+        ];
+        // b는 CPU가 ×1.0으로 꽉 찼다(2 vCPU × 4 = 8 스레드), 메모리는 1024만 씀.
+        for i in 0..4 {
+            vms.push(vm(&format!("busy{i}"), &b, 256, None));
+        }
+        let mut inv = Inventory {
+            nodes: vec![a.clone(), b.clone(), c.clone()],
+            vms,
+            limits: Some(orbivisor_types::overcommit::OvercommitSettings {
+                cpu_pct: 100,
+                memory_pct: 100,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let out = failure_outcome(&inv, &[a.id], all, &Scorer::default());
+        let view = out.view(&inv);
+        assert_eq!(view.moves.len(), 1, "{view:?}");
+        assert_eq!(view.moves[0].to_name, "b");
+        assert_eq!(out.stranded.len(), 1);
+        assert_eq!(
+            out.stranded[0].reason,
+            "HA cannot find a node for this VM: no node has memory room even for a failover restart; most room: node \"c\" has 2048 of 4096 MiB allocatable memory left for a failover restart (2048 MiB used; 4096 MiB normal memory × 1.0); the VM needs 3072 MiB"
+        );
+        let b_after = view.nodes_after.iter().find(|n| n.name == "b").unwrap();
+        let l = b_after.limits.unwrap();
+        assert_eq!((l.vcpus_allocatable, l.vcpus_committed), (8, 10));
+        assert!(l.over_cpu && !l.over_memory && b_after.overcommitted);
+        let c_after = view.nodes_after.iter().find(|n| n.name == "c").unwrap();
+        assert!(!c_after.overcommitted && c_after.limits.is_some());
+        assert_eq!(out.level(), ReadinessLevel::Insufficient);
+
+        // 위험을 확인한 메모리 ×1.5면 그만큼까지 놓는다(c: 6144 − 2048 = 4096 남음).
+        inv.limits.as_mut().unwrap().memory_pct = 150;
+        let out = failure_outcome(&inv, &[a.id], all, &Scorer::default());
+        assert!(out.stranded.is_empty(), "{:?}", out.stranded);
+        assert_eq!(out.moves.len(), 2);
+        // 설정 비율(×1.5) 안이므로 메모리 넘침은 아니다.
+        assert!(
+            out.nodes_after
+                .iter()
+                .all(|n| n.limits.is_some_and(|l| !l.over_memory))
+        );
+
+        // 한도가 없으면 지금 동작: 넘쳐도 놓고 넘침을 적는다(한도 칸 없음).
+        inv.limits = None;
+        let out = failure_outcome(&inv, &[a.id], all, &Scorer::default());
+        assert!(out.stranded.is_empty());
+        assert_eq!(out.moves.len(), 2);
+        assert!(out.nodes_after.iter().all(|n| n.limits.is_none()));
+    }
+
+    /// 계획 86 리뷰 I1: 꺼진 채 두는 HA VM(`state: stopped`)은 옮겨도 켜지 않아 자리를 잡지 않으므로 어떤 한도에도 막히지
+    /// 않는다 — 비상 천장으로도 꽉 찬 노드로 옮기고 "못 옮김"으로도, 판정을 낮추는 것으로도 보이지 않는다.
+    #[test]
+    fn a_stopped_ha_vm_is_never_stranded_by_the_limits() {
+        let (a, b) = (node("a", 4096), node("b", 4096));
+        let mut parked = vm("parked", &a, 4096, Some(json!({ "state": "stopped" })));
+        parked.spec.power = orbivisor_types::vm::PowerState::Stopped;
+        let inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![vm("full", &b, 4096, None), parked],
+            limits: Some(orbivisor_types::overcommit::OvercommitSettings {
+                cpu_pct: 100,
+                memory_pct: 100,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let out = failure_outcome(&inv, &[a.id], all, &Scorer::default());
+        assert!(out.stranded.is_empty(), "{:?}", out.stranded);
+        assert_eq!(names(&inv, &out), vec![("parked".into(), "b".into())]);
+        assert!(out.moves[0].stays_stopped);
+        assert_eq!(out.level(), ReadinessLevel::Ok);
     }
 
     /// 리뷰 1: 추정 사용은 노드가 잰 사용 메모리에서 hugepages 풀 예약을 뺀 뒤 옮겨 온 VM의 RSS를 더해 보통 메모리와

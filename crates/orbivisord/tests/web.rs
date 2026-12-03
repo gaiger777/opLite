@@ -17,6 +17,8 @@
 //! 계획 83: admin이 개요 › 폴더에서 공간을 만들고 VM·네트워크·풀을 자원 추가로 옮긴 뒤 그룹에 공간 운영자를 한 번 주고
 //! 사용자로 확인한 다음, 그 그룹의 alice로 로그인해 VM을 켠다(`inventory.spec.ts`, QEMU로 r1을 켠다).
 //! 계획 82-7: HA 검사 편집기로 다중 조건 검사(관찰 모드)를 만들고 목록에서 본다(`ha-checks.spec.ts`, QEMU를 켜지 않음).
+//! 계획 86-6: 새 클러스터의 오버커밋 기본값(×4.0·×1.0)을 끈 뒤 설정에서 미리 보기를 보고 한도를 켜 CPU ×1.0으로 저장하고, 홈의
+//! "할당 n / m · 물리 × 배율", 한도를 넘는 켜기의 쉬운 말 오류, 노드 배율 대화상자(`overcommit.spec.ts`, QEMU를 켜지 않음).
 //! 계획 84: 가짜 Anthropic(`scripts/fake-anthropic.py`)을 띄우고 설정 › AI 도우미에서 켠 뒤(연결 시험, 키 없는 주소 바꾸기
 //! 거절), VM ⋯ "AI에게 묻기"로 물어 근거 칩 → 근거 화면 → 켜기 제안 승인 → VM이 돈다. 그사이 바뀐 제안은 새 카드로 다시
 //! 확인받고, 변경 기록 속 지시 글을 따르는 대본은 대기 중 제안만 남기며, 끊긴 흐름은 다시 이어 끝난다(`assistant.spec.ts`,
@@ -743,6 +745,76 @@ async fn browser_restores_a_vm_from_its_config_history() {
     assert_eq!(rows[0]["source"], "web", "{rows:?}");
     assert_eq!(rows[0]["restored_from"], rows[2]["revision"], "{rows:?}");
     assert_eq!(rows[1]["source"], "web", "{rows:?}");
+    d.stop();
+}
+
+/// 계획 86-6: 새 클러스터는 오버커밋 한도 ×4.0·×1.0으로 시작한다(bootstrap — 리뷰 I4). CLI로 한도를 끄고(옛 동작) 이 노드
+/// 공유 스레드보다 vCPU가 하나 많은 꺼진 VM `big`(이 노드에 고정)을 만든 뒤, 브라우저가 설정에서 미리 보기를 보고 한도를 켜
+/// CPU ×1.0으로 저장하고, 홈의 "할당 n / m · 물리 × 배율"을 보고, `big` 켜기가 쉬운 말 오류(409 `overcommit_cpu`)로 막히는
+/// 것을 보고, 노드 배율 대화상자로 이 노드만 ×2.0으로 바꾼다(`overcommit.spec.ts`, QEMU를 켜지 않음).
+#[tokio::test]
+async fn browser_sets_overcommit_limits() {
+    let _one = BROWSER.lock().await;
+    web_dir();
+    let mut d = Daemon::new("node1", "");
+    d.start().await;
+    d.init("web-overcommit").await;
+    d.login().await;
+    let c = client(&d);
+    let settings = c.get("/settings").await.unwrap();
+    assert_eq!(
+        settings["spec"]["overcommit"],
+        serde_json::json!({ "cpu_pct": 400, "memory_pct": 100 }),
+        "{settings}"
+    );
+    assert_eq!(
+        settings["status"]["created_with_overcommit_defaults"], true,
+        "{settings}"
+    );
+    let capacity = c.get("/capacity").await.unwrap();
+    let threads = capacity["nodes"][0]["limits"]["shared_threads"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("{capacity}"));
+    d.ctl(&["settings", "set", "overcommit=off"]).await.unwrap();
+    let cores = (threads + 1).to_string();
+    d.ctl(&[
+        "vm", "create", "big", "--cores", &cores, "--memory", "256", "--nic", "user", "--node",
+        "node1",
+    ])
+    .await
+    .unwrap();
+
+    let out = playwright(
+        "e2e/overcommit.spec.ts",
+        vec![
+            ("ORBIVISOR_URL", d.server()),
+            ("ORBIVISOR_USER", "admin".into()),
+            ("ORBIVISOR_PASSWORD", d.admin_password.clone().unwrap()),
+            ("ORBIVISOR_VM", "big".into()),
+            ("ORBIVISOR_NODE", "node1".into()),
+            ("ORBIVISOR_THREADS", threads.to_string()),
+        ],
+    )
+    .await;
+    assert!(
+        out.status.success(),
+        "playwright failed:\n{}\n{}\nopld log:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+        d.log()
+    );
+    let settings = c.get("/settings").await.unwrap();
+    let oc = &settings["spec"]["overcommit"];
+    assert_eq!(
+        (oc["cpu_pct"].clone(), oc["memory_pct"].clone()),
+        (100.into(), 100.into()),
+        "{settings}"
+    );
+    let node = c.get("/nodes/node1").await.unwrap();
+    let id = node["id"].as_str().unwrap();
+    assert_eq!(oc["nodes"][id]["cpu_pct"], 200, "{settings}");
+    let vm = d.ctl_json(&["vm", "get", "big"]).await;
+    assert_eq!(vm["spec"]["power"], "stopped", "{vm}");
     d.stop();
 }
 

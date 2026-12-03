@@ -491,6 +491,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "node_power_off":
     case "ha_check_observed":
     case "ha_capacity_insufficient":
+    case "overcommit_exceeded":
       return "node";
     case "capacity_runway":
       return "cluster";
@@ -591,6 +592,7 @@ export const LEAF_KINDS: readonly LeafKind[] = [
   "ha_check_observed",
   "ha_capacity_insufficient",
   "capacity_runway",
+  "overcommit_exceeded",
 ];
 
 /** `except` 블록을 뺀 나머지 잎들이 정한 대상과 평가 자리 */

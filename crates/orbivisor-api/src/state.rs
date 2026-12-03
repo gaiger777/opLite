@@ -114,6 +114,8 @@ pub struct AppState {
     pub(crate) dashboard: crate::dashboard::DashboardCache,
     /// 이 API 노드에서 동시에 도는 `POST /simulate`의 자리(계획 81)
     pub(crate) simulations: Arc<tokio::sync::Semaphore>,
+    /// 오버커밋 미리 보기(`POST /overcommit/preview`, 계획 86 리뷰 I3)의 짧은 캐시와 주체별 하나씩
+    pub(crate) overcommit_previews: crate::overcommit_api::PreviewCache,
     /// 이 노드의 조각 업로드(계획 77-8 — 쓰는 중인 업로드와 버려진 업로드 정리)
     pub(crate) uploads: crate::uploads::Uploads,
     /// AI 운영 도우미(계획 84 — 도구가 부를 라우터, 이 노드가 집인 대화·사용량 파일 `{data_dir}/ai`). 기본 자리는 올린
@@ -179,6 +181,7 @@ impl AppState {
                 crate::simulate_api::CONCURRENCY,
             )),
             uploads: Default::default(),
+            overcommit_previews: Default::default(),
             ai,
         }
     }

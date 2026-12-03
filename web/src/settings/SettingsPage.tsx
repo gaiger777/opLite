@@ -12,6 +12,7 @@ import { CpuSettingsSection } from "@/cpu/CpuSettingsSection";
 import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
 import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { HaSection } from "@/settings/HaSection";
+import { OvercommitSection } from "@/settings/OvercommitSection";
 import { PrometheusSection } from "@/settings/PrometheusSection";
 import { SettingsSearch } from "@/settings/SettingsSearch";
 import { GUIDE_KEY, SetupGuide, useSetupSteps } from "@/settings/SetupGuide";
@@ -115,8 +116,9 @@ export function SettingsPage() {
         <TelemetrySection write={write} order={1} />
         <UpdatesSection write={write} order={2} />
         <HaSection write={write} order={3} />
-        <CpuSettingsSection write={write} order={4} />
-        <PrometheusSection write={write} order={5} />
+        <OvercommitSection write={write} order={4} />
+        <CpuSettingsSection write={write} order={5} />
+        <PrometheusSection write={write} order={6} />
         <SaveBar />
       </div>
     </SettingsDraftProvider>
