@@ -35,6 +35,7 @@ import { NetText } from "@/dashboard/NetText";
 import { AllocValue } from "@/dashboard/MeterFacts";
 import { AllocHelp, definedOf } from "@/dashboard/ResourcesWidget";
 import { Sparkline } from "@/dashboard/Sparkline";
+import { cpuLimitSub, memoryLimitSub } from "@/dashboard/texts";
 import {
   type HomeRange,
   lastValue,
@@ -59,6 +60,7 @@ import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatCapacity, formatMib, formatStamp } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
+import type { NodeLimits } from "@/overcommit/model";
 import { type NodeCapacity, useCapacity } from "@/physical/api";
 import {
   diskTotalText,
@@ -532,12 +534,6 @@ function VmCard({ vm, full, node, range, peaks, guest, disk }: RowProps) {
   );
 }
 
-/** 계획 86의 `nodes[].limits`(아직 main에 없다 — 있으면 노드 카드처럼 할당의 분모가 "할당 가능"이다) */
-interface Limits {
-  vcpus_allocatable: number;
-  memory_allocatable_mib: number;
-}
-
 /**
  * 노드 하나의 용량·할당(노드별 현황 카드와 같은 자료 — `GET /capacity`, 없으면 노드 상태와 VM 목록). 할당은 그 노드에 속한
  * **모든 VM**(꺼진 것도, 템플릿 빼고)이고 그 가운데 켜진(QEMU가 뜬) VM의 몫을 따로 든다.
@@ -551,6 +547,8 @@ export interface HostFacts {
   /** 할당의 분모: 계획 86 한도가 있으면 할당 가능, 없으면 노드 전체 */
   cpuOf: number;
   memOf: number;
+  /** 계획 86 한도(있으면 노드 줄의 "할당·고정"이 할당 가능 = 물리 × 배율) */
+  limits?: NodeLimits;
   /** 셀 수 없으면(옛 서버 + 모든 VM을 볼 수 없음) 없다 — 화면은 "—" */
   alloc?: { vcpus: number; memMib: number; vcpusOn: number; memOnMib: number };
   /** 노드의 디스크(디스크마다 한 번 — `/capacity`가 없으면 없다) */
@@ -576,7 +574,7 @@ export function hostsOf(
     .filter((n) => !n.spec.witness)
     .map((n) => {
       const cap = caps?.find((c) => c.id === n.id);
-      const limits = (cap as { limits?: Limits } | undefined)?.limits;
+      const limits = cap?.limits ?? undefined;
       const threads = cap?.cpu.threads ?? n.status.cpus;
       const memoryMib = cap?.memory.total_mib ?? n.status.memory_mib;
       let alloc: HostFacts["alloc"];
@@ -606,6 +604,7 @@ export function hostsOf(
           memoryMib,
           cpuOf: limits?.vcpus_allocatable ?? threads,
           memOf: limits?.memory_allocatable_mib ?? memoryMib,
+          limits,
           alloc,
           disk: cap ? nodeDisks(cap) : undefined,
         },
@@ -854,11 +853,20 @@ function NodeRow({ g, range, live }: { g: NodeGroup; range: HomeRange; live: Nod
           <>
             <span className="block truncate">
               {t("home.allocShort", {
-                vcpus: host.threads,
-                memory: formatCapacity(host.memoryMib),
+                vcpus: host.cpuOf,
+                memory: formatCapacity(host.memOf),
               })}
             </span>
-            <span className="block truncate text-muted-foreground">{t("home.nodeCapacity")}</span>
+            {host.limits ? (
+              <span
+                className="block truncate text-muted-foreground"
+                title={`${cpuLimitSub(t, host.limits)} · ${memoryLimitSub(t, host.limits)}`}
+              >
+                {t("home.nodeAllocatable", { sub: cpuLimitSub(t, host.limits) })}
+              </span>
+            ) : (
+              <span className="block truncate text-muted-foreground">{t("home.nodeCapacity")}</span>
+            )}
           </>
         )}
       </TableCell>

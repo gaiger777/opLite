@@ -6732,6 +6732,7 @@
     "nodeRowName": "{{node}} 노드",
     "nodeNoVms": "VM 없음",
     "nodeCapacity": "노드 전체",
+    "nodeAllocatable": "할당 가능 · {{sub}}",
     "nodeOn": "(실행 {{on}})",
     "vmNode": "노드",
     "allNodes": "모든 노드",

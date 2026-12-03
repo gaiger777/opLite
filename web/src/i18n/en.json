@@ -6732,6 +6732,7 @@
     "nodeRowName": "Node {{node}}",
     "nodeNoVms": "No VMs",
     "nodeCapacity": "Node capacity",
+    "nodeAllocatable": "Allocatable · {{sub}}",
     "nodeOn": "({{on}} running)",
     "vmNode": "Node",
     "allNodes": "All nodes",
