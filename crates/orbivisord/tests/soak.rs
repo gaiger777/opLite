@@ -2,7 +2,8 @@
 //! 노드마다 일꾼 하나가 볼륨 만들기 → VM 만들고 켜기 → 스냅샷 → 백업 → 스냅샷 지우기 → 끄기 → 백업·VM·볼륨 지우기를 되풀이하고,
 //! 1분마다 노드별 RSS·열린 FD·스레드 수·실행기별 tokio 작업 수(`GET /v1/test/runtime`)·Raft 파일 크기·Raft 로그 창(`GET
 //! /v1/test/raft`의 마지막·지운 인덱스)·API 읽기 지연(p50·p99)과 읽기 실패 수를 CSV(환경 변수 `SOAK_REPORT`)에 적는다. 끝에
-//! 데우기 뒤 표본의 최소제곱 기울기로 새는 것이 없는지, 읽기 실패가 1%를 넘지 않는지 판정한다. 판정 전에 노드를 멈추고 Raft
+//! 데우기 뒤 표본의 최소제곱 기울기(RSS는 저장소 크기에 맞춘 천장도)로 새는 것이 없는지, 읽기 실패가 1%를
+//! 넘지 않는지, 지운 VM의 상태 디렉터리가 남지 않았는지 판정한다. 판정 전에 노드를 멈추고 Raft
 //! 파일을 표별 항목 수·바이트와 redb 할당으로 적는다(`soak nodeN store: …` — 파일이 무엇으로 자랐는지).
 //!
 //! 시간은 `SOAK_MINUTES`(기본 20분). 되풀이한 일은 모두 성공해야 한다.
@@ -38,6 +39,12 @@ fn warmup_minutes(minutes: u64) -> u64 {
 /// 노드 자신만 쓰는 것(일꾼 하나, 노드마다 시간당 약 600바퀴)이면 한 바퀴에 약 200 KiB, 모든 노드가 적용하는 복제 상태(Raft에
 /// 적히는 것 — 세 일꾼의 바퀴 합, 시간당 약 1800)면 한 바퀴에 약 73 KiB 넘게 새면 넘는다(`docs/reliability.md`).
 const RSS_MIB_PER_HOUR: f64 = 128.0;
+/// RSS 천장의 여유(MiB): 가장 큰 RSS는 첫 표본 + 이 여유 + 끝의 Raft 파일 크기를 넘지 않아야 한다. 12시간 실험실 soak에서
+/// RSS는 새지 않고 저장소를 따라 한 번 찼다(124 → 826 MiB, 뒤 절반은 내려감) — 기울기만으로는 "차는 중"과 "새는 중"을 못
+/// 가린다. 기울기를 뒤 절반에서만 보는 것(실험실 스크립트)은 10~20분 실행에서는 표본이 적어 오히려 흔들려(svc02 10분: 표본
+/// 다섯에 +174 MiB/시간, 여덟이면 +128) 여기서는 쓰지 않는다. 저장소에 묶인 것은 redb 페이지 캐시(`store_cache_mib`, 기본값의 상한 256 MiB — 이 여유)와 스냅샷 사본(본문은 파일의
+/// 절반을 넘지 않는다 — 파일 크기 하나로 넉넉히 덮는다)뿐이라, 그 합을 넘으면 저장소로 설명되지 않는 메모리다.
+const RSS_HEADROOM_MIB: f64 = 256.0;
 /// 열린 FD 기울기 문턱(개/시간). 노드마다 시간당 600바퀴라 열 바퀴에 FD 하나만 새도 60/시간이다. 재 본 값은 −10~+7/시간
 /// (연결 풀·keep-alive가 한두 개 오르내림 — 10분 창에서 하나가 시간당 7쯤).
 const FD_PER_HOUR: f64 = 30.0;
@@ -492,6 +499,12 @@ async fn three_nodes_do_not_leak_over_time() {
             slope(&points)
         };
         let rss = per_hour(&|s| s.rss_kib as f64 / 1024.0);
+        let all = || samples.iter().filter(|s| s.node == d.name);
+        let mib = |kib: u64| kib as f64 / 1024.0;
+        let first = all().next().map_or(0.0, |s| mib(s.rss_kib));
+        let peak = all().map(|s| mib(s.rss_kib)).fold(0.0, f64::max);
+        let ceiling =
+            first + RSS_HEADROOM_MIB + all().next_back().map_or(0.0, |s| mib(s.raft_bytes / 1024));
         let fds = per_hour(&|s| s.fds as f64);
         let tasks = per_hour(&|s| s.tasks.values().sum::<u64>() as f64);
         let threads = per_hour(&|s| s.threads as f64);
@@ -504,7 +517,8 @@ async fn three_nodes_do_not_leak_over_time() {
             .filter(|s| s.node == d.name)
             .fold((0, 0), |(r, f), s| (r + s.reads, f + s.read_failures));
         eprintln!(
-            "soak {}: rss {rss:+.2} MiB/h, fds {fds:+.2}/h, tokio tasks {tasks:+.2}/h, threads {threads:+.2}/h, \
+            "soak {}: rss {rss:+.2} MiB/h, {first:.0} MiB at first, peak {peak:.0} MiB \
+             (ceiling {ceiling:.0}), fds {fds:+.2}/h, tokio tasks {tasks:+.2}/h, threads {threads:+.2}/h, \
              raft {raft:+.2} MiB/h, raft log {log_len:+.0} entries/h, worst read p99 {p99:.1} ms, \
              read failures {failed}/{}",
             d.name,
@@ -520,6 +534,12 @@ async fn three_nodes_do_not_leak_over_time() {
         if rss > RSS_MIB_PER_HOUR {
             verdicts.push(format!("{}: RSS grows {rss:.2} MiB/h", d.name));
         }
+        if peak > ceiling {
+            verdicts.push(format!(
+                "{}: RSS peaked at {peak:.0} MiB, above the ceiling of {ceiling:.0} MiB",
+                d.name
+            ));
+        }
         if fds > FD_PER_HOUR {
             verdicts.push(format!("{}: open FDs grow {fds:.2}/h", d.name));
         }
@@ -527,7 +547,16 @@ async fn three_nodes_do_not_leak_over_time() {
             verdicts.push(format!("{}: tokio tasks grow {tasks:.2}/h", d.name));
         }
     }
-    // Raft 파일이 무엇으로 찼는지(표별): 멈춘 노드의 파일을 연다.
+    // 지운 VM의 상태 디렉터리(`{data}/vm/{id}`)가 남지 않는다(12시간 실험실 soak의 발견 — 일꾼은 바퀴를 끝내고 멈추므로 남은
+    // VM이 없다). 가짜 하이퍼바이저는 UEFI 변수를 만들지 않아 여기서는 스냅샷·백업이 그 자리에 둔 것만 본다.
+    let vms = nodes[0].ctl_json(&["vm", "list"]).await;
+    assert_eq!(vms.as_array().map(Vec::len), Some(0), "{vms}");
+    for d in &nodes {
+        eventually("no state directory of a deleted VM", || async {
+            std::fs::read_dir(d.data_dir().join("vm")).map_or(true, |dir| dir.count() == 0)
+        })
+        .await;
+    }
     for d in &mut nodes {
         d.stop();
         let path = raft_file(&d.data_dir());

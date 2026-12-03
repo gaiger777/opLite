@@ -714,10 +714,25 @@ impl RaftSnapshotBuilder<TypeConfig> for StateMachine {
             .run(move |db| Self::save_snapshot(db, &meta, &data).map(|()| (meta, data)))
             .await
             .map_err(|e| StorageIOError::write_snapshot(None, &e))?;
+        let _ = tokio::task::spawn_blocking(release_freed_memory).await;
         Ok(Snapshot {
             meta,
             snapshot: Box::new(Cursor::new(data)),
         })
+    }
+}
+
+/// 풀어 준 메모리를 운영체제에 돌려준다(glibc `malloc_trim` — 그 밖의 할당자에서는 아무 일도 없다).
+///
+/// 스냅샷을 만들면 본문의 세 배쯤(리소스·이력 줄의 사본과 JSON)을 잠깐 쓴다. 그 일은 `spawn_blocking` 스레드에서 돌고 glibc는
+/// 스레드마다 다른 arena를 주며, 풀린 arena의 메모리는 꼭대기가 아니면 돌려주지 않는다. 그래서 스냅샷이 클수록, 만든 스레드가
+/// 여럿일수록 RSS가 남았다(12시간 soak: 스냅샷 95 MiB에 RSS 124 → 787 MiB. 같은 파일로 스냅샷을 아홉 번 만들면 126 → 1254 MiB,
+/// 만든 뒤마다 이것을 부르면 110 MiB 안팎 — docs/reliability.md).
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim`은 인자가 수 하나이고 할당자 자신의 잠금으로 다른 스레드의 할당과 함께 돌 수 있다.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 
@@ -783,6 +798,7 @@ impl RaftStateMachine<TypeConfig> for StateMachine {
             })
             .await
             .map_err(|e| StorageIOError::read_snapshot(Some(meta.signature()), &e))?;
+        let _ = tokio::task::spawn_blocking(release_freed_memory).await;
         Ok(())
     }
 
@@ -1470,6 +1486,86 @@ mod tests {
             "file {} KiB for a snapshot of {} KiB",
             file / 1024,
             snapshot / 1024
+        );
+    }
+    /// 12시간 soak의 RSS: 스냅샷을 되풀이해 만들어도 프로세스 메모리가 스냅샷 크기만큼씩 쌓이지 않는다. 데몬처럼 blocking
+    /// 스레드가 계속 바뀌는(스레드마다 glibc arena가 다르다) 가운데 30 MiB쯤의 스냅샷을 아홉 번 만든다 — 돌려주지 않으면 첫
+    /// 번 뒤로 스냅샷의 몇 배가 남는다(고치기 전 재 본 값: 여덟 번에 8.7배). glibc에서만 잰다.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn building_snapshots_does_not_pile_up_memory() {
+        fn rss() -> u64 {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let line = status.lines().find(|l| l.starts_with("VmRSS:")).unwrap();
+            line.split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+                * 1024
+        }
+        let store = open();
+        let big = "x".repeat(10_000);
+        for chunk in 0..30u128 {
+            let cmds = (0..100u128)
+                .map(|i| {
+                    let id = 1 + chunk * 100 + i;
+                    create(Kind::Volume, id, &format!("v{id}"), json!({ "d": big }))
+                })
+                .collect();
+            apply_all(store.db(), cmds);
+        }
+        let churn = tokio::spawn(async {
+            loop {
+                let busy: Vec<_> = (0..6)
+                    .map(|_| {
+                        tokio::task::spawn_blocking(|| {
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        })
+                    })
+                    .collect();
+                for b in busy {
+                    let _ = b.await;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        });
+        let mut sm = store.state_machine();
+        let mut build = async || {
+            // 같은 적용 위치의 스냅샷은 다시 쓰지 않으므로 하나씩 더 적용한다.
+            let n = StateMachine::read_applied_index(store.db()) as u128;
+            apply_all(
+                store.db(),
+                vec![create(
+                    Kind::Volume,
+                    1_000_000 + n,
+                    &format!("n{n}"),
+                    json!({}),
+                )],
+            );
+            let len = sm
+                .build_snapshot()
+                .await
+                .unwrap()
+                .snapshot
+                .into_inner()
+                .len() as u64;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            len
+        };
+        let snapshot = build().await;
+        assert!(snapshot > 25 << 20, "{snapshot}");
+        let before = rss();
+        for _ in 0..8 {
+            build().await;
+        }
+        churn.abort();
+        let grown = rss().saturating_sub(before);
+        assert!(
+            grown < 2 * snapshot,
+            "RSS grew {} MiB over eight snapshots of {} MiB",
+            grown >> 20,
+            snapshot >> 20
         );
     }
 }

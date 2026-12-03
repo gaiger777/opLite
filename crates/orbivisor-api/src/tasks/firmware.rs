@@ -459,6 +459,42 @@ pub(super) async fn push_replica_copy(ctx: &Ctx, vm: Uuid, to: Uuid) {
     }
 }
 
+/// VM `id`가 지워진 것을 이 노드가 본 바로 뒤, 이 노드의 상태 디렉터리(`{state_dir}/vm/{id}` — UEFI 변수·TPM 상태·회차·
+/// 스냅샷 사본)를 지운다. 주기 정리([`sweep_state_dirs`])는 디렉터리만 보고는 "지운 VM"과 "곧 만들 VM"을 가리지 못해 1시간과
+/// 두 차례를 기다리지만, 지우기를 본 id는 기다릴 까닭이 없다(12시간 soak: VM을 분에 66개 지우면 64 MiB 변수 파일을 든
+/// 디렉터리가 늘 4천~8천 개 남았다). 없으면 아무 일도 없다(여러 번 불러도 같다).
+///
+/// 같은 id를 다시 만드는 일이 이미 시작했으면 둔다: 그 id가 대상인 끝나지 않은 Task(백업 복원), 다시 생긴 VM(이력으로
+/// 살리기 — 같은 id), 이 노드에 남은 QEMU. 그때와 이 노드가 지우기를 못 본 때(꺼져 있었음, watch가 끊김)는 주기 정리가
+/// 지운다.
+pub(super) async fn remove_deleted_state_dir(ctx: &Ctx, id: Uuid) {
+    let Some(state) = &ctx.config.state_dir else {
+        return;
+    };
+    let dir = vm_state_dir(state, id);
+    if !tokio::fs::try_exists(&dir).await.unwrap_or(false) {
+        return;
+    }
+    let Ok((_, tasks)) = ctx.cluster.list::<TaskSpec>() else {
+        return;
+    };
+    if tasks
+        .iter()
+        .any(|t| t.spec.target == id && !t.status.state.is_finished())
+        || !matches!(ctx.hv.inspect(id).await, Ok(None))
+        || !matches!(ctx.cluster.get::<VmSpec>(id), Ok(None))
+    {
+        return;
+    }
+    match tokio::fs::remove_dir_all(&dir).await {
+        Ok(()) => tracing::debug!(vm = %id, "removed the state directory of the deleted VM"),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => {
+            tracing::warn!(vm = %id, error = %e, "cannot remove the state directory of the deleted VM; the sweep will retry");
+        }
+    }
+}
+
 /// 정리의 리더 확인 읽기를 기다리는 시간
 const SWEEP_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -471,7 +507,8 @@ pub(super) struct SweepSeen {
     stale_tpm: HashSet<(Uuid, u32)>,
 }
 
-/// 지운 VM의 상태 디렉터리와 초기화 전 TPM 상태를 `tag_sweep`마다 지운다([`sweep_state_dirs`]). 시작할 때는 후보만 모으고,
+/// VM을 지울 때 지우지 못한 상태 디렉터리([`remove_deleted_state_dir`]가 놓친 것)와 초기화 전 TPM 상태를 `tag_sweep`마다
+/// 지운다([`sweep_state_dirs`]). 시작할 때는 후보만 모으고,
 /// 다음 차례에도 후보이면 지운다(리뷰 1 I3): 다시 합류한 노드의 로컬 클러스터 상태가 아직 따라잡지 못해 VM 목록이 모자라도
 /// 그 사이에 따라잡으므로, 살아 있는 VM의 TPM 상태·UEFI 변수를 지우지 않는다. 실행기가 멈추면 함께 멈춘다.
 pub(super) async fn sweep_state_dirs_every(ctx: Arc<Ctx>) {

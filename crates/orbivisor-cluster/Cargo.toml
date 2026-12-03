@@ -26,6 +26,10 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+# 스냅샷을 만든 뒤 glibc 할당자에 남은 메모리를 돌려준다(`malloc_trim` — state_machine.rs `release_freed_memory`).
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 libc.workspace = true
 tempfile.workspace = true

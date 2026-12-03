@@ -1,5 +1,5 @@
 //! 계획 59 Task의 펌웨어 상태: 스냅샷·되돌리기·백업·복원·복제가 TPM 상태(`tpm2-00.permall`)를 다루는 방식, 초기화 Task
-//! (`vm-firmware-reset`)와 회차, 게스트 에이전트 fs-freeze 경고, 지운 VM의 상태 디렉터리 정리. Mock 하이퍼바이저는 swtpm을
+//! (`vm-firmware-reset`)와 회차, 게스트 에이전트 fs-freeze 경고, 지운 VM의 상태 디렉터리 지우기와 정리. Mock 하이퍼바이저는 swtpm을
 //! 띄우지 않으므로 상태 파일은 시험이 직접 쓴다.
 
 mod common;
@@ -512,6 +512,82 @@ async fn state_directories_of_deleted_vms_are_removed() {
         assert!(tpm_state_path(&state(&env), id).exists(), "{id}");
     }
     assert!(state(&env).join("vm/not-a-vm").exists());
+}
+
+/// 12시간 soak의 발견: VM을 지우면 그 상태 디렉터리가 바로 사라진다(주기 정리의 1시간·두 차례를 기다리지 않는다 — 이 시험의
+/// 실행기는 기본값이라 주기 정리로는 지워지지 않는다). soak처럼 만들기 → 켜기 → 강제 끄기 → 지우기를 잇달아 되풀이해도 남는
+/// 디렉터리가 없고, 남아 있는 VM의 디렉터리는 그대로다.
+#[tokio::test]
+async fn deleting_a_vm_removes_its_state_directory() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let kept = tpm_vm(&admin, "kept", &[], |_| {}).await;
+    write_firmware(&env, kept, b"vars", b"tpm");
+    let root = state(&env).join("vm");
+    for i in 0..20 {
+        let name = format!("soak-{i}");
+        let vm = tpm_vm(&admin, &name, &[], |_| {}).await;
+        write_firmware(&env, vm, b"vars", b"tpm");
+        succeeded(&admin.act(&name, "start").await);
+        let (status, task) = admin
+            .post(&format!("/vms/{name}/actions/stop?mode=force"), Value::Null)
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        succeeded(&admin.wait_task(&task).await);
+        let (status, body) = admin.delete(&format!("/vms/{name}")).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    let dirs = || -> Vec<String> {
+        std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    let deadline = tokio::time::Instant::now() + common::WAIT;
+    while dirs() != [kept.to_string()] {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "left behind: {:?}",
+            dirs()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(tpm_state_path(&state(&env), kept).exists());
+}
+
+/// 지운 VM의 id가 끝나지 않은 Task의 대상이면(같은 id로 복원하는 중) 지우기를 보고도 디렉터리를 두고, 다른 Task의 대상이
+/// 아닌 VM의 것만 지운다. 둔 것은 주기 정리가 Task가 끝난 뒤에 본다.
+#[tokio::test]
+async fn a_deleted_vm_keeps_its_state_directory_while_a_task_targets_it() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let restoring = tpm_vm(&admin, "restoring", &[], |_| {}).await;
+    let gone = tpm_vm(&admin, "gone", &[], |_| {}).await;
+    for id in [restoring, gone] {
+        write_firmware(&env, id, b"vars", b"tpm");
+    }
+    // 다른 노드에서 기다리는 Task(끝나지 않는다)
+    let mut task: Task = Resource::new(
+        "",
+        TaskSpec {
+            op: TaskOp::VmStart,
+            target: restoring,
+            node: Uuid::now_v7(),
+        },
+    );
+    task.name = task.id.to_string();
+    env.cluster.create(&task).await.unwrap();
+    env.cluster.delete::<VmSpec>(restoring, None).await.unwrap();
+    // 뒤에 지운 것이 사라지면 앞의 지우기도 이미 처리됐다(이벤트는 차례대로 온다).
+    env.cluster.delete::<VmSpec>(gone, None).await.unwrap();
+    let dir = |id: Uuid| state(&env).join("vm").join(id.to_string());
+    let deadline = tokio::time::Instant::now() + common::WAIT;
+    while dir(gone).exists() {
+        assert!(tokio::time::Instant::now() < deadline, "not removed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(tpm_state_path(&state(&env), restoring).exists());
 }
 
 /// 메모리 스냅샷은 기록한 하드웨어의 TPM·Secure Boot가 스냅샷의 VM 스펙과 다르면 되돌리지 않는다(409 `snapshot_mismatch`,
