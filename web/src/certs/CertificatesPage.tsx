@@ -102,16 +102,12 @@ function IssuedCells({ cert }: { cert: Certificate }) {
 }
 
 /**
- * 설정 › 보안 › 인증서(계획 73 §11·§13): ACME 계정·DNS 공급자·인증서 목록, 노드마다 만료·다음 갱신·오류 칩, "지금 갱신", 만들기
- * 대화상자 셋. 읽기는 루트 `cluster.read`(가린 보기), 쓰기는 `cluster.admin`. 늦게 읽는 조각이다.
- */
-/**
  * 클러스터 인증 기관(CA): 모든 노드의 HTTPS 인증서를 서명한다. 지문·복사·내려받기와 지문 맞추는 법(계획 85-4 — 옛 클러스터 화면의
  * 맨 위에서 옮김. 드물게 쓰므로 이 화면의 맨 아래).
  */
 function ClusterCa() {
   const { t } = useTranslation();
-  const cluster = useCluster();
+  const cluster = useCluster(usePermissions().has("cluster.read"));
   const fingerprint = cluster.data?.ca_fingerprint;
   return (
     <Section id="certs-ca" title={t("cluster.ca")}>
@@ -138,6 +134,10 @@ function ClusterCa() {
   );
 }
 
+/**
+ * 설정 › 보안 › 인증서(계획 73 §11·§13): ACME 계정·DNS 공급자·인증서 목록, 노드마다 만료·다음 갱신·오류 칩, "지금 갱신", 만들기
+ * 대화상자 셋. 읽기는 루트 `cluster.read`(가린 보기), 쓰기는 `cluster.admin`. 늦게 읽는 조각이다.
+ */
 export function CertificatesPage() {
   const { t } = useTranslation();
   const perms = usePermissions();

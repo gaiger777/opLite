@@ -353,6 +353,20 @@ it.each([
     ],
   ],
   ["/settings/tokens", [{ label: "My account" }, { label: "My API tokens" }]],
+  // 상세는 목록의 경로 그대로 + 이름(계획 85-4 리뷰 1)
+  [
+    "/nodes",
+    [{ label: "Infrastructure" }, { label: "Nodes & cluster", to: "/nodes" }, { label: "Nodes" }],
+  ],
+  [
+    "/nodes/svc01",
+    [
+      { label: "Infrastructure" },
+      { label: "Nodes & cluster", to: "/nodes" },
+      { label: "Nodes", to: "/nodes" },
+      { label: "svc01" },
+    ],
+  ],
 ])("builds the breadcrumb of %s", (pathname, crumbs) => {
   expect(crumbsOf(pathname, gate("admin"), t)).toEqual(crumbs);
 });

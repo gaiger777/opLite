@@ -503,7 +503,7 @@ export function pageTitleKey(hit: NavHit): string {
 }
 
 /**
- * 이동 경로 `묶음 › 항목 › 화면·리소스`. 화면 안 탭이 있는 항목은 탭 이름이 셋째 칸이다(`pageTitleKey`). 이웃한 칸의 이름이
+ * 이동 경로 `묶음 › 항목 › 화면 › 리소스`. 화면 안 탭이 있는 항목은 탭 이름이 셋째 칸이다(`pageTitleKey`). 이웃한 칸의 이름이
  * 같으면 한 번만 쓴다("가상 머신 › 가상 머신 › web" → "가상 머신 › web", "보호 › 백업 › 백업" → "보호 › 백업" — 계획 85 §3.12).
  * 리소스 이름은 목록 주소 뒤 첫 경로 조각이다(`label`이 주면 그것으로 바꾼다: 폴더 id → 폴더 이름).
  * `t`는 i18n 함수다.
@@ -540,9 +540,11 @@ export function crumbsOf(
   } catch {
     resource = rest;
   }
+  // 리소스 화면도 목록 화면의 경로 그대로 + 리소스(계획 85-4 리뷰 1 — "인프라 › 노드·클러스터 › 노드 › svc01". 목록은
+  // "… › 노드", 상세는 "인프라 › 노드 › svc01"로 항목 칸이 빠져 어긋났다)
   return [
     ...lead,
-    { label: here ?? itemLabel, to: hit.prefix },
+    ...(here ? [item, { label: here, to: hit.prefix }] : [{ label: itemLabel, to: hit.prefix }]),
     { label: label?.(hit.prefix, resource) ?? resource },
   ];
 }

@@ -33,9 +33,14 @@ export function vmCount(node: Node, vms: Vm[]): number {
   return vms.filter((vm) => (vm.spec.node ?? vm.status.node) === node.id).length;
 }
 
-/** 비우기가 옮길 VM의 수: 그 노드에 고정돼 켜 둔 VM(서버의 비우기 Task와 같은 기준) */
+/**
+ * 그 노드에서 켜 둔 VM의 수: 지금 도는 노드(없으면 고정한 노드)가 그 노드이고 켜기로 된 VM — 스케줄러가 놓은(고정하지 않은)
+ * VM도 센다(리뷰 1). 유지보수 확인과 비우기 대화상자가 쓴다.
+ */
 function runningCount(node: Node, vms: Vm[]): number {
-  return vms.filter((vm) => vm.spec.node === node.id && vm.spec.power === "running").length;
+  return vms.filter(
+    (vm) => (vm.status.node ?? vm.spec.node) === node.id && vm.spec.power === "running",
+  ).length;
 }
 
 /** 서버의 `NodeStatus::frozen`: 종료 정책 `freeze`로 꺼진 채 돌아오지 않은 노드. 리더가 HA VM을 옮기지 않는다. */
@@ -86,7 +91,12 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
   const vms = useList("vm");
   const nodes = useList("node");
   const settings = useSettings();
-  const cluster = useQuery({ queryKey: ["cluster"], queryFn: () => call(api.GET("/cluster")) });
+  // `GET /cluster`는 루트 `cluster.read` — 없으면 묻지 않는다(403을 되풀이하지 않게, 리뷰 1)
+  const cluster = useQuery({
+    queryKey: ["cluster"],
+    queryFn: () => call(api.GET("/cluster")),
+    enabled: perms.has("cluster.read"),
+  });
   const tasks = useTaskIndex();
   const [open, setOpen] = useState<{ dialog: NodeDialog; node: Node } | null>(null);
   // 지우기가 409 `sdn_central_on_node`(OVN 중앙)로 거절된 노드: 대화상자에 SDN에서 빼기를 보인다(리뷰 2 웹 I-3).

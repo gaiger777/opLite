@@ -640,7 +640,7 @@ zone = "rack-a"   # 장애 영역(랙·전원·방). 노드 레이블 zone으로
     동안 내려진 노드는 적용이 30초 멈춘 것을 보고 투표 멤버에게 역할을 물어 관찰 노드가 된다. 새 노드는 지금처럼
     learner로 들어와 따라잡은 뒤 내려간다.
   - 헬스 체크(`GET /api/v1/health`)에서 관찰 노드는 붙은 투표 멤버의 진행이 5초 안에 왔고 리더를 알면 `quorum`이다.
-    웹의 클러스터 화면과 `orbivisorctl cluster status`의 역할에 `observer`로 보인다.
+    웹의 노드 목록 역할 열("읽기 전용 멤버")과 `orbivisorctl cluster status`의 역할에 `observer`로 보인다.
   - 예외: HA·VIP 리스 갱신은 펜싱 안전 때문에 관찰 노드도 리더로 보낸다. 리더에는 노드당 초당 약 0.5 RPC(2초마다
     갱신)와 그 리더 확인(묶임)이 남는다.
   - 내리기 주의: 관찰 노드의 `cluster.redb`는 Raft 로그가 비어 있다(모드 `observer`). 계획 48 전 orbivisord는 이 모드를
@@ -723,8 +723,8 @@ cluster_addresses = ["10.0.0.11", "10.1.0.11"]  # 앞이 우선 링크. 호스�
   the cluster links of a node"). 노드 간 호출은 가려는 노드의 id(`orbivisor-target` 메타데이터)를 실어 보내고, 받은 노드가
   다른 노드면 거절해 보내는 쪽이 다음 링크로 넘어간다(옛 노드는 싣지 않으므로 그대로 받는다).
 - **보기.** `GET /api/v1/cluster`의 `members[].cluster_addresses`(모든 링크, 첫 것이 `cluster_address`)와
-  `orbivisorctl -o json cluster status`에 보인다(표는 우선 링크만). 웹 클러스터 화면은 둘째 링크부터 클러스터 주소 아래
-  작게 보인다.
+  `orbivisorctl -o json cluster status`에 보인다(표는 우선 링크만). 웹 노드 목록의 클러스터 주소 열은 둘째 링크부터 우선
+  링크 아래 작게 보인다.
 - **마이그레이션.** VM 메모리·디스크 스트림은 대상 노드에 지금 쓰는 링크의 호스트로 간다(우선 링크가 죽었어도 옮긴다).
   그래서 `[migration] ports`를 모든 링크의 망에서 연다.
 - **업그레이드.** 노드 기능 `multi-link`다. 모든 노드(위트니스·관찰 노드 포함)가 이 버전이 되기 전에는 링크가 멤버십에

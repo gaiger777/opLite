@@ -2376,7 +2376,7 @@
     },
     "maintenance": {
       "short": "Maintenance",
-      "end": "Resume",
+      "end": "End maintenance",
       "title": "Put {{name}} into maintenance?",
       "description": "A node in maintenance takes no new VMs. Maintenance alone does not move any VM.",
       "running_one": "{{count}} VM set to run here keeps running on this node.",
@@ -2398,8 +2398,11 @@
       "allVms": "All {{count}} VMs",
       "noRunning": "No VMs running on this node.",
       "toHardware": "Details",
-      "noHardware": "This node does not report hardware health."
-    }
+      "noHardware": "This node does not report hardware health.",
+      "noAllocation": "No permission to see the allocation (cluster read is needed)."
+    },
+    "joining_one": "{{count}} member joining (not registered as a node yet): {{names}}",
+    "joining_other": "{{count}} members joining (not registered as nodes yet): {{names}}"
   },
   "accounts": {
     "currentPassword": "Current password",

@@ -221,11 +221,17 @@ export function NodesPage() {
   const { t } = useTranslation();
   const nodes = useList("node");
   const vms = useList("vm");
-  // 멤버·리더·온라인은 감시할 수 없으므로 10초마다 다시 읽는다(옛 클러스터 화면과 같은 질의)
-  const cluster = useCluster();
-  const members = new Map((cluster.data?.members ?? []).map((m) => [m.id, m]));
-  const ceph = useCeph();
   const perms = usePermissions();
+  // 멤버·리더·온라인은 감시할 수 없으므로 10초마다 다시 읽는다(옛 클러스터 화면과 같은 질의). 루트 `cluster.read`가 없으면
+  // 묻지 않는다(403을 되풀이하지 않게 — 역할·클러스터 주소 열은 "—")
+  const cluster = useCluster(perms.has("cluster.read"));
+  const members = new Map((cluster.data?.members ?? []).map((m) => [m.id, m]));
+  // 아직 Node가 없는 멤버(합류 중 — 노드가 등록하기 전): 표의 줄이 될 수 없어 머리 아래 한 줄로 알린다(리뷰 1)
+  const joining =
+    nodes.data && cluster.data
+      ? (cluster.data.members ?? []).filter((m) => !nodes.data.some((n) => n.id === m.id))
+      : [];
+  const ceph = useCeph();
   // CPU·메모리 사용 열: 홈 노드 카드와 같은 5초 지표(`/metrics/nodes`, 루트 `cluster.read`)
   const live = useNodeLive(perms.has("cluster.read"));
   const addNode = useAddNode();
@@ -262,7 +268,7 @@ export function NodesPage() {
           <Link
             to={`/nodes/${encodeURIComponent(node.name)}`}
             title={node.name}
-            className="inline-block max-w-32 truncate align-bottom underline-offset-4 hover:underline"
+            className="inline-block max-w-28 truncate align-bottom xl:max-w-32 underline-offset-4 hover:underline"
           >
             {node.name}
           </Link>
@@ -661,6 +667,14 @@ export function NodesPage() {
         intro={t("help.nodes.intro")}
         actions={addNode.button}
       />
+      {joining.length > 0 && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("nodes.joining", {
+            count: joining.length,
+            names: joining.map((m) => m.name || m.id.slice(-8)).join(", "),
+          })}
+        </p>
+      )}
       <DataTable
         id="nodes"
         rows={nodes.data ?? []}

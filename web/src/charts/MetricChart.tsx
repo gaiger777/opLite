@@ -289,7 +289,7 @@ export function MetricChart({
 }
 
 /**
- * 차트 넷을 한 묶음으로(두 칸 격자). 바깥 여백은 부르는 쪽이 정한다. `wide`면 아주 넓은 화면(1800px~ — 1920)에서 세 칸(틀 T4 —
+ * 차트 넷을 한 묶음으로(두 칸 격자). 바깥 여백은 부르는 쪽이 정한다. `wide`면 아주 넓은 화면(1800px~ — 1920, 단위를 rem으로 써야 `lg:`보다 뒤에 놓인다)에서 세 칸(틀 T4 —
  * 디스크·네트워크가 첫 화면에 들어온다).
  */
 export function MetricCharts({
@@ -307,7 +307,7 @@ export function MetricCharts({
 }) {
   return (
     <div
-      className={cn("grid grid-cols-1 gap-6 lg:grid-cols-2", wide && "min-[1800px]:grid-cols-3")}
+      className={cn("grid grid-cols-1 gap-6 lg:grid-cols-2", wide && "min-[112.5rem]:grid-cols-3")}
     >
       {specs.map((spec) => (
         <MetricChart key={spec.id} spec={spec} series={series} range={range} query={query} />

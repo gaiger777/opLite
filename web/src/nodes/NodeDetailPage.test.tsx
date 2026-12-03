@@ -6,7 +6,7 @@ import { NodeDetailPage } from "@/nodes/NodeDetailPage";
 import { READINESS } from "@/test/capacity";
 import { expectNoAxeViolations } from "@/test/axe";
 import { history, NODE, NODE_FIELDS, task, vm } from "@/test/fixtures";
-import { mockLists, renderPage } from "@/test/render";
+import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 const at = { path: "/nodes/:name", url: "/nodes/node-a" };
@@ -289,4 +289,32 @@ it("lists this node's tasks on the history tab", async () => {
   const table = await screen.findByRole("table", { name: "Tasks" });
   expect(within(table).getAllByRole("row")).toHaveLength(2);
   expect(screen.getByRole("button", { name: "Configuration history…" })).toBeInTheDocument();
+});
+
+it("says the allocation needs cluster read instead of loading forever, and does not ask /cluster", async () => {
+  let clusterAsked = 0;
+  server.use(
+    http.get(apiUrl("/permissions/mine"), () =>
+      HttpResponse.json({
+        all: false,
+        root: ["system.read"],
+        root_contents: ["system.read"],
+        folders: {},
+        contents: {},
+        objects: [],
+      }),
+    ),
+    http.get(apiUrl("/cluster"), () => {
+      clusterAsked++;
+      return HttpResponse.json({ code: "forbidden", message: "no" }, { status: 403 });
+    }),
+  );
+  mockLists({ node: [NODE], vm: [] });
+  renderPage(<NodeDetailPage />, { ...at, as: { ...ADMIN, role: "operator" } });
+  const alloc = await screen.findByRole("region", { name: "Allocation & disks" });
+  expect(
+    await within(alloc).findByText("No permission to see the allocation (cluster read is needed)."),
+  ).toBeInTheDocument();
+  expect(within(alloc).queryByText("Loading…")).not.toBeInTheDocument();
+  expect(clusterAsked).toBe(0);
 });

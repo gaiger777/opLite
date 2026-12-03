@@ -343,7 +343,13 @@ it("turns maintenance on and off with the revision it read", async () => {
   );
   mockLists({
     node: [DOWN],
-    vm: [vm("web", "running", { spec: { ...vm("web", "running").spec, node: "n2" } })],
+    // 스케줄러가 놓은(고정하지 않은) VM도 지금 도는 노드로 센다(리뷰 1)
+    vm: [
+      vm("web", "running", {
+        spec: { ...vm("web", "running").spec, node: null },
+        status: { ...vm("web", "running").status, node: "n2" },
+      }),
+    ],
   });
   renderPage(<NodesPage />);
   // 줄의 주 동작 "유지보수"(계획 85-4)는 무엇이 바뀌는지 말하고 묻는다 — 유지보수만으로는 VM을 옮기지 않는다
@@ -356,7 +362,7 @@ it("turns maintenance on and off with the revision it read", async () => {
   await userEvent.click(within(confirm).getByRole("button", { name: "Enter maintenance" }));
   expect(await screen.findByText("node-b is in maintenance.")).toBeInTheDocument();
   // 응답을 바로 목록에 반영하므로 watch 이벤트를 기다리지 않고 다시 바꿀 수 있다. 끝내기는 묻지 않는다(비우는 중이 아니면).
-  await userEvent.click(await screen.findByRole("button", { name: "Resume node-b" }));
+  await userEvent.click(await screen.findByRole("button", { name: "End maintenance node-b" }));
   expect(await screen.findByText("node-b is out of maintenance.")).toBeInTheDocument();
   expect(sent).toEqual([
     { ifMatch: "7", body: { labels: {}, spec: { address: "10.0.0.1", maintenance: true } } },
@@ -702,6 +708,7 @@ it("drains a node after saying how many running VMs move", async () => {
   cluster();
   const other = vm("api", "running", {
     spec: { ...vm("api", "running").spec, node: "n2" },
+    status: { ...vm("api", "running").status, node: "n2" },
   });
   mockLists({
     node: [NODE, { ...DOWN, status: { ...DOWN.status, online: true } }],
@@ -840,7 +847,7 @@ it("asks before ending maintenance that stops a running drain", async () => {
     ),
   );
   await userEvent.keyboard("{Escape}");
-  await userEvent.click(screen.getByRole("button", { name: "Resume node-b" }));
+  await userEvent.click(screen.getByRole("button", { name: "End maintenance node-b" }));
   const confirm = await screen.findByRole("alertdialog", { name: "End maintenance of node-b?" });
   expect(confirm).toHaveTextContent("Ending maintenance stops the running drain.");
   expect(sent).toEqual([]);

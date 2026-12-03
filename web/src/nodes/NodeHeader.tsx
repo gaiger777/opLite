@@ -31,7 +31,7 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
   // 중앙 역할을 알린 노드만 `GET /sdn`으로 목록의 중앙인지(아니면 남은 중앙 DB) 본다(리뷰 2 웹 I-3).
   const sdn = useSdn(false, perms.reads("sdn") && !!node.status.sdn?.central);
   const stray = strayNodes(sdn.data).has(node.id);
-  const cluster = useCluster();
+  const cluster = useCluster(perms.has("cluster.read"));
   useVisit({ kind: "node", id: node.id, name: node.name });
   const witness = node.spec.witness;
   const drain = actions.write && !witness ? actions.drainReason(node) : null;
@@ -111,7 +111,8 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
                 { label: t("nodes.memory"), value: formatCapacity(node.status.memory_mib) },
                 {
                   label: t("nodes.vms"),
-                  value: vms === undefined ? undefined : t("nodes.facts.vms", { count: vms }),
+                  // VM 목록을 읽는 동안은 "—"(나중에 끼어들어 사실 줄이 밀리지 않게)
+                  value: vms === undefined ? "—" : t("nodes.facts.vms", { count: vms }),
                 },
               ]),
           // SDN(OVN) chassis·중앙 역할(계획 65). SDN을 세우지 않았으면 없다.

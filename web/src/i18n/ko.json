@@ -2398,8 +2398,11 @@
       "allVms": "VM {{count}}개 모두",
       "noRunning": "이 노드에서 도는 VM이 없습니다.",
       "toHardware": "자세히",
-      "noHardware": "이 노드는 하드웨어 상태를 알리지 않습니다."
-    }
+      "noHardware": "이 노드는 하드웨어 상태를 알리지 않습니다.",
+      "noAllocation": "할당을 볼 권한이 없습니다(클러스터 읽기가 필요합니다)."
+    },
+    "joining_one": "참여 중인 멤버 {{count}}개(아직 노드로 등록되지 않음): {{names}}",
+    "joining_other": "참여 중인 멤버 {{count}}개(아직 노드로 등록되지 않음): {{names}}"
   },
   "accounts": {
     "currentPassword": "현재 비밀번호",

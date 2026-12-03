@@ -225,7 +225,8 @@ function BarRow({
  */
 function Allocation({ node }: { node: Node }) {
   const { t } = useTranslation();
-  const capacity = useCapacity(usePermissions().has("cluster.read"));
+  const readable = usePermissions().has("cluster.read");
+  const capacity = useCapacity(readable);
   const cap = capacity.data?.nodes.find((n) => n.id === node.id);
   const lim = cap?.limits;
   const disks = cap?.disks ?? [];
@@ -252,7 +253,12 @@ function Allocation({ node }: { node: Node }) {
     >
       {!cap ? (
         <p className="text-[13px] text-muted-foreground">
-          {capacity.isError ? t("nodes.overview.noCapacity") : t("common.loading")}
+          {/* `GET /capacity`는 루트 `cluster.read` — 없으면 묻지 않으므로 "읽는 중"으로 남지 않게(리뷰 1) */}
+          {!readable
+            ? t("nodes.overview.noAllocation")
+            : capacity.isError
+              ? t("nodes.overview.noCapacity")
+              : t("common.loading")}
         </p>
       ) : (
         <dl className="flex flex-col">

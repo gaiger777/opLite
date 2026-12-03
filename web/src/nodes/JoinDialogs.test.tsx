@@ -97,6 +97,15 @@ it("shows each member's role and cluster address and the quorum line", async () 
   await expectNoAxeViolations(container);
 });
 
+it("lists members that are still joining (no node yet) under the header", async () => {
+  mockLists({ node: MEMBER_NODES });
+  renderPage(<NodesPage />);
+  // n3(이름 없음 — 합류 중)은 Node가 아직 없어 표의 줄이 될 수 없다
+  expect(
+    await screen.findByText("1 member joining (not registered as a node yet): n3"),
+  ).toBeInTheDocument();
+});
+
 it("shows CPU and memory use from the live node metrics", async () => {
   mockLists({ node: MEMBER_NODES });
   const t = Date.now();
