@@ -1,0 +1,73 @@
+# Orbivisor 계획 87: VM 사용량 계량(빌링 지표) — 할당 구간·실행 시간·CPU·디스크·네트워크 바이트와 패킷의 원장, 기간별 합, 사용량 화면 구현 계획
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task.
+
+**Goal:** VM마다 할당 구간(실효 vCPU·메모리·붙은 볼륨 크기·전원, 보류 값, 누가·무엇으로 바꿨나)과 사용 합(CPU 초·디스크 바이트·횟수·게스트 기준
+받은/보낸 바이트와 **패킷**)을 VM을 지운 뒤에도 남는 추가만 하는 원장에 쌓고(Raft 로그로 옮기고 스냅샷 밖 곁 장부 `metering.redb`에 — 구성원마다 한 벌),
+카운터 초기화·마이그레이션·노드 정지·늦은 자료를 견디며 빈틈은 `coverage`·품질로 드러내고, 기간(1시간·1일·1주·1달·1년·달력·사용자 지정)별 합을
+API·CLI·CSV·화면(`/usage`, VM 상세 모니터 › 사용량, 네트워크 차트 기간 합)으로 본다. 요금·청구서는 하지 않는다.
+**설계:** `docs/superpowers/specs/2026-12-03-metering-design.md`(§6.1 표 C1~C15가 덮을 쓰기 길, §9 시험 목록, §12 주인 물음).
+**선행:** 계획 54(`RunningHardware`), 60(표본기·RRD), 62·83(폴더·권한), 73(`Attributed`·`ChangeMeta`), 79(데이터 형식·soak), 85(화면 틀).
+
+## 범위
+| 포함 | 제외 |
+|---|---|
+| `orbivisor-types/src/metering.rs`(모양·사건·칸·품질·구간 셈·기간 자르기·반올림), 설정 `SettingsSpec.metering`, 기능 `metering` | 요금표·청구서·통화·세금·기간 잠금 |
+| 상태 머신 적용 때 사건 파생(C1~C15), VM·볼륨 status 쓰기를 리더 시각으로 싸기, 활성화 `baseline` | 폴더 쇼백(비용), 할당량 연결 |
+| 곁 장부 `metering.redb`(사건·시간 칸·날 합·보존 접기), 빈 구간 메우기 피어 RPC | 스냅샷·백업 저장소, thin 실제 바이트, 떠 있는 IP·LB, 장치 통과 |
+| 노드 계량기(차이의 합·초기화 견딤·마지막 읽기·체크포인트·대기열), tap 패킷 읽기, `Command::Meter`, 열린 칸 RPC | 노드 인터페이스 패킷, 패킷 버림·오류 |
+| `/v1/usage/*` 질의·CSV/JSON 내보내기(결정적)·권한(그때 폴더), CLI `usage` | 바깥 시계열 DB, `/metrics` 누적 카운터(후속) |
+| 웹 `/usage`(VM별·폴더별·붙지 않은 볼륨), VM 모니터 탭 `[지표 \| 사용량]`, 네트워크 차트 기간 합, 문서 | 여러 클러스터 장부 합치기, 볼륨 줄이기 기능 |
+
+## 단계 (이 차례로, 단계마다 리뷰 후 main에)
+| 단계 | 내용 | 파일 | 시험 | 완료 기준 | 의존 |
+|---|---|---|---|---|---|
+| 87-1 | **모델·순수 셈·설정**: `orbivisor-types/src/metering.rs` — `BillingShape{power, vcpus, memory_mib, configured_vcpus?, configured_memory_mib?, cpu_policy, hugepages, disks[volume id], nics, nics_tap, folder{id, path}, name, template, node}`·`VolumeShape{size_bytes, pool{id,name,backend}, format, linked, content, folder}`, 순수 `shape_of(vm, resolve_volume)`(실효 = 돌면 `RunningHardware::vcpus()`·`memory_now()`, 아니면 스펙 — 설계 §3.1·§6.2)·`volume_shape`·`diff → Option<EventKind>`, `MeterEvent{subject, at_ms, raft_index, kind, shape, changed_by{actor, source, task, request}}`, `UsageSlot{vm, hour, node, instance, rev, cpu_ns, disk_{read,write}_{bytes,ops}, net_{rx,tx}_{bytes,packets}, measured_ms, quality}`·`Quality` 비트(설계 §5.6), 구간 셈 `segments(events, from, until)`·`attach_join`(VM 붙음 ∩ 볼륨 크기)·정수 적분(vCPU·ms, MiB·ms, 바이트·ms u128)·마지막 반올림(소수 셋째, GiB = 1024 MiB)·`coverage`, 기간 자르기 `periods(from, until, step, tz)`(`jiff`, ISO 주, 정시 아닌 오프셋 `hour_aligned`), 고정 기간 이름. `SettingsSpec.metering{enabled, hourly_retention_days 400(31~1100), retention_years 5(1~10)}`·검증·`PATCH /settings`·선언형 칸·감사 설명, 기능 상수 `METERING = "metering"`(FEATURES 끝). OpenAPI 스키마만(끝점은 87-4) | `orbivisor-types/src/{metering,settings,node,lib}.rs`, `orbivisor-api/src/{settings,declarative/kinds/settings}.rs`, `Cargo.toml`(`jiff`) | 단위: C1~C15 각각의 앞/뒤 VM → 사건 0/1개·값(핫플러그 실효 vs 보류, 줄이기 실패로 도는 메모리 > 스펙, 꺼진 VM = 스펙, 같은 값 쓰기 = 사건 없음, 복제 상태만 바뀜 = 없음), 붙음 ∩ 크기 구간, 1→2 vCPU 3일째 바뀜의 vCPU·시간, DST 바뀌는 날(America/New_York)·Asia/Kolkata 날 경계, 반올림을 마지막 한 번(합 ≠ 반올림 합의 예), 설정 범위 400 | 모든 셈이 IO 없는 함수로 시험됨, 설정 저장·되돌리기 | — |
+| 87-2 | **바뀜 잡기·곁 장부**: `orbivisor-cluster/src/metering.rs` — `metering.redb`(표 `events`·`usage_day`·`usage_daily`·`subjects`·`meta` — 설계 §4.3, 자체 판 1, 모르는 판이면 옆으로 치움), `apply_entries`(`state_machine.rs` 이력 기록기 :136 옆)에서 계량 종류(Vm·Volume)의 앞 값을 쥐고(`apply_command_keeping`) `diff`로 사건을 냄, 시각 = `meta.at_ms`를 subject별 단조로, 열쇠 `(subject, raft_index)`, 곁 장부 먼저 커밋 → `cluster.redb`. `Cluster::attribute`(`cluster.rs:742`)가 `metering`이 모든 노드에 있으면 Vm·Volume status 쓰기(`UpdateStatus`·`UpdateStatusIf`)도 `Attributed`로 쌈(이력 줄은 늘지 않음 — spec만). 활성화: 리더 janitor tick이 모든 노드가 기능을 알고 설정이 없으면 `metering.enabled = true`를 한 번 씀 → 그 엔트리 적용이 모든 VM·볼륨 `baseline`(C15). 빈 구간: `meta.applied` index 구간, `install_snapshot` 뒤 빈 구간 탐지, 피어 RPC `ReadMeteringRange{from_index, to_index, page}`(`orbivisor-peer`)로 이웃에서 받음(열쇠 덮어쓰기), 메우는 동안 `incomplete`. 보존: 구성원마다 하루 한 번 접기·지우기. 관찰 노드는 장부 없음 | `orbivisor-cluster/src/{metering,state_machine,cluster,store}.rs`, `orbivisor-peer/src/*`, `orbivisor-api/src/janitor.rs`, `orbivisord/src/{bootstrap,member}.rs` | 쓰기 길 행렬: 시험 클러스터에서 C1~C14를 실제 API·Task로(만들기·`update_vm`·핫플러그 Task·켜기/끄기·볼륨 늘리기·복제·배포·복원·VMware 가져오기 흉내·선언형·이력 되돌리기·지운 것 살리기·마이그레이션·지우기) 하고 사건 수·값·`changed_by`를 봄, 같은 값 쓰기 0개, 다시 적용(곁 장부 커밋 뒤 죽음 흉내) 같은 줄, 리더 바뀜에서 시각 단조, 세 구성원 장부 요약(FNV) 같음, 스냅샷으로 따라잡은 구성원이 메운 뒤 같음, 기능 없는 노드가 있으면 싸기·활성화 없음, status 쓰기 싸기 뒤 `history` 줄 수 그대로, 1년치 넣고 접기 10바퀴 파일 크기 ±10 % | Raft에 쓰인 모든 청구 모양 바뀜이 정확히 한 번 사건이 되고 VM을 지워도 남음, 스냅샷 크기 그대로 | 87-1 |
+| 87-3 | **사용 칸 모으기**: 탐침 `tap_counters(name) -> TapCounters{rx/tx_bytes, rx/tx_packets, ifindex}`(`orbivisord/src/metrics/host.rs`, Linux sysfs — 가짜 탐침도), 표본기 `measure_vm`(`sampler.rs:454`)이 tap별·디스크 장치별 카운터를 같이 읽어 새 `orbivisord/src/metering/collector.rs`에 넘김(차트 비율은 그대로). 계량기: 카운터 출처별 기준(CPU = (pid, started_at), 디스크 = (인스턴스, 장치), tap = (이름, ifindex)), 초기화 = 지금 값 전부를 차이로 + `counter_reset`, 게스트 기준 방향, UTC 정시 칸, `measured_ms`. 마지막 읽기 `final_read(vm)` — reconciler 멈춤 길과 마이그레이션 원본 `stop_source`(`tasks/migrate.rs:1253`)가 부름. 1분 체크포인트 `{data_dir}/metering/open.json`(원자 쓰기), 다시 켤 때 같은 인스턴스면 차이 되찾기(정시 넘으면 나눔·`estimated`). 닫기: H+1시간+2분에 `Command::Meter{node, hour, sent_at_ms, slots[≤256]}`(새 명령, 기능 게이트) → 대기열 `metering/outbox/`(커밋 뒤 지움), 늦은 몫은 `rev+1` 전체 칸. 리더가 `Meter`에도 `at_ms` 찍음, 상태 머신이 `usage_day`에 열쇠 `(vm, hour, node, instance)` 덮어쓰기(낮은 `rev` 무시), 시계 차 > 60초 `clock_skew`. 열린 칸 RPC `ReadOpenUsage{vms}` | `orbivisord/src/metrics/{host,sampler}.rs`, `orbivisord/src/metering/*`, `orbivisor-reconciler/src/worker.rs`, `orbivisor-api/src/tasks/migrate.rs`, `orbivisor-cluster/src/{types,leader,state_machine,metering}.rs`, `orbivisor-peer/src/*` | 가짜 탐침·시험 시계: tap ifindex 바뀜·값 줄어듦·NIC 핫플러그·디스크 장치 떼기·QEMU 재시작, 게스트 rx = 호스트 tx, 패킷 합, 데몬 재시작 뒤 되찾기(같은 시간·정시 넘음), 마지막 읽기 있음/없음의 `measured_ms`, 마이그레이션 중간(원본·대상 칸 따로, 합 겹침 0), 같은 `Meter` 두 번·`rev` 덮어쓰기, 대기열 재전송(리더 없음 → 다시), 시계 차 표시, 사용자 모드 NIC `no_tap`, 표본기 tick 시간 +5 % 이하 | 노드가 시간마다 VM별 정확한 차이 합을 장부에 한 번 넣고, 잃은 몫은 `coverage`로 드러남 | 87-2 |
+| 87-4 | **질의 API·내보내기·CLI**: `orbivisor-api/src/usage.rs` — `GET /v1/usage/vms`(기간 합 줄, 찾기·폴더(하위 포함)·지운 것·템플릿·정렬·쪽), `GET /v1/usage/vms/{id}`(지운 것도: 구간 목록·`changed_by`·보류·단계 막대 hour/day/week/month/year·합계·`coverage`·품질·`final`·`window`·`open`), `GET /v1/usage/folders`(구간마다 그때 폴더로 나눔), `GET /v1/usage/volumes?attached=false`, `GET /v1/usage/export?kind&format=csv\|json`(흘려 냄, 열·차례 고정, UTC ISO + 시간대 열, 원 정수 칸, 머리 `Orbivisor-Generated-At`·`Orbivisor-Metering-Index`, 감사 `usage.export`). 고정 기간(롤링 5 + 달력 8) + `from`/`until`, `tz`, 지금 시간은 `ReadOpenUsage` 모으기(`fan_out.rs`). 권한: 구간 폴더의 `system.read`, 지운 폴더는 루트, `hidden_segments`. 빈틈 있는 구성원이면 빈틈 없는 구성원으로 넘김, 관찰 노드는 구성원으로. 기능 게이트·없으면 404 `metering_unavailable`. OpenAPI·`gen:api`·`schema.d.ts`. CLI `usage`·`usage vm`·`usage folders`·`usage volumes --unattached`(`-o table\|csv\|json`, 절대 시각·연도) | `orbivisor-api/src/{usage,lib,fan_out}.rs`, `orbivisorctl/src/usage.rs`, `web/src/api/schema.d.ts` | API(FakeStorage — 메모 "새 API 시험은 FakeStorage"): 1→2 vCPU 구간·합, 메모리 늘림·줄임, 볼륨 늘림·바꿈·뗌의 디스크 GiB·시간, 지운 VM, 폴더 옮김 나뉨, 폴더 사용자 몫만·`hidden_segments`, 지운 폴더 → 루트만, 열린 칸 포함·`open`, `final` 7일, 내보내기 두 번 바이트 같음·CSV 열 순서·소수, Asia/Seoul 이번 달 경계, 1,000 VM 한 달 표 ≤ 1 s·VM 하나 1년 ≤ 200 ms(벤치 시험), CLI 표·CSV 스냅숏 | 설계 §7의 질의가 모두 답하고 내보내기가 결정적 | 87-3 |
+| 87-5 | **웹 `/usage` 화면**: 사이드바 VM 묶음에 `usage`("사용량", 템플릿 뒤 — `layout/nav.ts`·`nav.test.ts`), `web/src/usage/UsagePage.tsx`(T1 — 화면 탭 VM별·폴더별·붙지 않은 볼륨), 기간 고르기 `UsagePeriodPicker`(롤링 5·달력 8·사용자 지정 날짜+시각, 고른 창을 연도 포함 절대 시각 한 줄 + 시간대), 기준 전환 실행/할당(vCPU·메모리 열), `DataTable` 열 우선순위·고정폭 숫자·큰 수 묶음 + 정확한 값 툴팁·합계 줄, 덮음 < 99 % 주의 + 품질 툴팁, "지금 시간 포함 — 확정 아님", 지운 VM 꼬리표, 찾기·폴더 칩·지운 것/템플릿 체크(거르기 줄 규칙), 내보내기 메뉴(CSV·JSON — 지금 질의 그대로), 줄 → VM 모니터 › 사용량 또는 지운 VM 넓은 서랍(T2, 87-6 부품), 폴더별 트리 표, 붙지 않은 볼륨 표, 빈 상태(계량 시작 전·섞인 판 "모든 노드를 올리면 계량이 시작됩니다"), 휴대폰 카드, 팔레트 낱말, i18n ko/en | `web/src/usage/*`, `web/src/layout/nav.ts`, `web/src/i18n/*` | vitest: 기간 고르기 → 질의(`from`·`until`·`tz`), 절대 시각 글(연도), 기준 전환 열, 합계 줄, 덮음 주의, 지운 VM·폴더 칩·체크, 내보내기 주소, 권한 없는 폴더 줄 없음 + 가려짐 알림, 옛 서버(끝점 없음)면 메뉴 숨김, 표 떨림 없음(`calm`) | 운영자·폴더 사용자가 기간·폴더별 VM 사용량을 표로 보고 CSV로 냄 | 87-4 |
+| 87-6 | **웹 VM 상세 사용량·네트워크 기간 합**: VM 모니터 탭에 보기 전환 `[지표 \| 사용량]`(`?tab=monitor&view=usage`, 탭 수 7 그대로), `web/src/usage/VmUsageView.tsx` — 할당 계단 차트(vCPU·메모리·디스크 볼륨별, 꺼진 구간 빗금, 바뀐 곳 표시 → 누가·언제·무엇으로·감사 줄 링크, 보류 ◇ "다음 재시작 때"), 합계 한 줄, 네트워크 막대(시간·날·주·달, 패킷/바이트 전환, 받음·보냄, 올리면 정확한 값·품질), CPU 초·디스크 막대(접힘), 표로 보기(구간 표·단계 표), CSV. 지운 VM용 같은 부품의 넓은 서랍. 지표 보기 네트워크 차트 머리(`charts/MetricChart`·`VM_CHARTS`)에 "이 기간 받음 n 패킷 · n GiB / 보냄 …"(장부 합계, 실제 창 툴팁). 기간 고르기는 지표와 공유 | `web/src/usage/*`, `web/src/vms/VmMetrics.tsx`, `web/src/vms/VmDetailPage.tsx`, `web/src/charts/*`, `web/src/i18n/*` | vitest: 구간 → 계단 점(1 → 2 vCPU 3일째), 꺼진 구간, 바뀐 곳 툴팁 글(연도 포함 절대 시각·누가·출처), 보류 표시, 막대 단위 기본(1일 → 시간별, 1달 → 날별, 1년 → 달별), 패킷/바이트 전환, 네트워크 차트 머리 기간 합 + 옛 서버면 없음, `?view=usage` 주소·뒤로 가기, 지운 VM 서랍 | VM 하나의 할당 바뀜과 기간별 받은/보낸 패킷을 한 화면에서 봄 | 87-4 (87-5와 나란히 가능) |
+| 87-7 | **마무리**: web-it e2e(가짜 시계 클러스터: 1 vCPU로 켬 → 3일 뒤 2 vCPU 핫플러그 → 메모리 늘림·줄임 → 볼륨 늘림·새 볼륨으로 바꿈 → 마이그레이션 → 지움 → `/usage`·VM 사용량·CSV가 그대로), 폭 1024·1280·1440·390 × ko/en × 라이트/다크 스크린샷 가로 넘침 0·axe 0, 문서(`docs/guide/` 사용량 안내 — 무엇을 재나·청구 기준 셋·실효와 보류·품질 표시·확정·시간대·CSV 열 사전·OpenStack·VMware와 견줌, 용어집, `docs/index.md`), `data-format.txt`(같은 번호 1 + 판단: `Meter`·싼 status 쓰기·`metering.redb` 자체 판), soak에 곁 장부 크기 열(`scripts/soak-lab.sh`·`soak node1 store`), 실험실 확인(svc01·svc02: `iperf3`·`ping -c N` 패킷 수와 장부 합 1 % 안, 마이그레이션 중 트래픽, 노드 하나 끈 동안 `coverage`), main CI·svc01 일반 시험·GitHub 탐침 | `web/it/*`, `docs/guide/*`, `docs/index.md`, `crates/orbivisord/src/data-format.txt`, `scripts/soak-lab.sh`, `docs/reliability.md` | e2e·스크린샷·svc01·탐침·실험실 | 아래 완료 기준 모두 | 87-1~87-6 |
+
+## 서버 몫 요약
+- **모델**: `orbivisor-types/src/metering.rs`(순수) + 설정 `SettingsSpec.metering` + 기능 `metering`.
+- **원장**: 상태 머신 적용 때 파생(할당 사건) + `Command::Meter`(사용 칸) → 구성원마다 스냅샷 밖 `metering.redb`. 빈 구간은 이웃에서 메움.
+- **새 명령·RPC**: `Command::Meter`, 피어 `ReadMeteringRange`·`ReadOpenUsage`. **바뀜**: `Cluster::attribute`가 Vm·Volume status 쓰기도 쌈.
+- **새 끝점**: `GET /v1/usage/{vms, vms/{id}, folders, volumes, export}`. **CLI**: `usage`.
+
+## 첫 화면 묶음 예산
+- 계획 77·80 예산(479 KB)을 넘지 않는다. `/usage`와 VM 사용량 보기는 늦게 받는 조각, 네트워크 차트 머리는 문구만.
+
+## 완료 기준 (계획 87)
+- [ ] 설계 §6.1 C1~C15 모든 쓰기 길이 정확히 한 번 사건이 되고(같은 값 쓰기 0), 사건에 실효·보류 값과 누가·무엇으로가 남음
+- [ ] VM을 지워도 사건·사용 칸이 남고, 시간 칸 400일·날 합과 사건 5년 보존(설정), 1,000 VM 정상 상태 구성원당 ≤ 0.5 GiB
+- [ ] Raft 스냅샷·`history` 크기가 계량 전과 같음(곁 장부는 스냅샷에 안 실림)
+- [ ] 카운터 초기화(QEMU 재시작·NIC/디스크 핫플러그)·마이그레이션 중간·데몬 재시작에서 합이 맞고, 노드 정지는 `coverage`로 드러남
+- [ ] 게스트 기준 받은/보낸 바이트·**패킷**이 VM에만, 실험실 패킷 합이 `iperf3`·`ping`과 1 % 안
+- [ ] 같은 `Meter` 다시 받음·늦은 `rev`·다시 적용에서 한 번만, 세 구성원 장부 요약 같음(스냅샷으로 따라잡은 구성원 포함)
+- [ ] 기간(롤링 1시간·1일·1주·1달·1년, 달력, 사용자 지정) × 시간대(DST·+05:30)별 합이 정확하고, 화면은 연도 포함 절대 시각
+- [ ] 폴더 사용자는 자기 폴더의 그때 구간만, 옮긴 VM은 폴더별로 나뉨
+- [ ] CSV·JSON 내보내기가 같은 질의에 바이트까지 같음
+- [ ] 섞인 판에서 아무것도 쓰지 않음, 모든 노드가 올라오면 자동 시작(`baseline`)
+- [ ] 폭 1024·1280·1440·390 × ko/en × 라이트/다크 가로 넘침 0, axe 0, 표 떨림 0
+- [ ] 이 Mac(fmt·clippy·Rust·웹·e2e)·svc01 일반 시험·GitHub 탐침, main CI, 첫 화면 묶음 예산
+
+## 알고 받아들인 제한
+- 노드가 갑자기 죽으면 그 노드의 열린 시간 칸(체크포인트 뒤 최대 1분 + 닫기 전 몫)은 잃는다 — 지어내지 않고 `coverage`로 보인다.
+- 사용 칸은 시간 단위라 롤링 기간·정시가 아닌 시간대 오프셋의 경계는 정시로 맞춰진다(응답 `window`·`hour_aligned`로 알림). 할당 구간은 ms 정확.
+- CPU 초는 QEMU 프로세스 전체(에뮬레이션·I/O 스레드 포함)다 — 게스트 안 CPU 시간과 다르다(TCG 실험실에서는 크게 다름).
+- 계량을 켠 뒤 옛 판으로 되돌리기는 지원하지 않는다(계획 73·76·81·86과 같음 — 설계 §8.3).
+- 계량 시작 전과 섞인 판 동안의 과거는 장부에 없다(되찾을 수 없음).
+- 볼륨은 늘리기만 된다 — "줄이기"는 새 볼륨으로 바꾸기·떼기·지우기로 장부에 나타난다.
+- 관찰 노드는 장부를 갖지 않는다(질의는 구성원으로 넘김).
+
+## 주인 물음 (설계 §12 — 답이 없으면 권고안으로 진행)
+1. 화면 기본 청구 기준: **실행**(전환으로 할당), API·CSV는 둘 다
+2. 보존: 시간 단위 **400일**, 날 합·바뀜 기록 **5년**
+3. 꺼진 VM의 디스크: **셈**(붙지 않은 볼륨도 따로)
+4. 템플릿: 장부에 남기되 기본 화면·CSV에서 뺌
+5. 패킷 버림·오류: 넣지 않음
+6. 보기 권한: 새 권한 없이 그 폴더의 `system.read`(대안 `usage.read`)
+7. 업그레이드한 클러스터 자동 켜기: **켬**(되돌리기 제한을 받아들임)
+8. 볼륨 줄이기 기능: 더하지 않음
