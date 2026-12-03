@@ -2065,7 +2065,8 @@
       "sharedAdminOnly": "Only cluster administrators change sharing.",
       "noBackupKind": "Only directory and NFS pools hold backups.",
       "backupsKeep": "It can't be turned off while backups remain."
-    }
+    },
+    "notFound": "Storage pool {{name}} was not found."
   },
   "networks": {
     "kind": "Type",
@@ -2129,7 +2130,8 @@
       "model": "Model"
     },
     "vmsOf": "VMs connected to {{name}}",
-    "noVms": "No VM is connected to this network."
+    "noVms": "No VM is connected to this network.",
+    "notFound": "Network {{name}} was not found."
   },
   "securityGroups": {
     "rules": "Rules",

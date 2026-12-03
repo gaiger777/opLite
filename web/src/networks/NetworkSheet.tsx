@@ -88,7 +88,8 @@ export function NetworkSheet({
               </TabsTrigger>
             ))}
           </TabsList>
-          <TabsContent value="overview">
+          {/* 개요는 탭을 옮겨도 그대로 둔다 — 고치던 서브넷(저장 전)이 사라지지 않게(리뷰 1) */}
+          <TabsContent value="overview" forceMount className="data-[state=inactive]:hidden">
             <NetworkOverview network={network} writes={writes} />
           </TabsContent>
           <TabsContent value="vms">

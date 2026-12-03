@@ -29,7 +29,7 @@ import { MigrationWizard } from "@/migration/MigrationWizard";
 import { StatusChip } from "@/components/StatusChip";
 import { addressCount, hasUsageBar, SubnetUsageBar, useNetworkIps } from "@/sdn/NetworkSheet";
 import { NETWORK_PARAM, type NetworkTab, NetworkSheet } from "@/networks/NetworkSheet";
-import { useDrawerParam } from "@/lib/drawerParam";
+import { useDrawerParam, useDrawerTarget } from "@/lib/drawerParam";
 import {
   DEFAULT_PROVIDER_MTU,
   isProvider,
@@ -91,7 +91,6 @@ export function NetworksPage() {
     perms.has("permission.modify", objectTarget("network", network));
   // 상세 서랍(`?network=<이름>` — 개요·연결된 VM·권한). 목록이 바뀌면 새 것을 보인다.
   const drawer = useDrawerParam(NETWORK_PARAM);
-  const openedNetwork = networks.data?.find((n) => n.name === drawer.value);
   useCreateParam(() => setCreating(true), write || bridges);
   // VM 목록을 다 읽기 전에는 모른다(undefined).
   const users = (network: Network) =>
@@ -135,6 +134,12 @@ export function NetworksPage() {
   // 메뉴·주 동작이 연 대화상자·서랍이 닫히면 포커스를 그 단추로 돌린다(메뉴 항목은 닫히면 사라진다).
   const opener = useOpener();
   const { from } = opener;
+  const openedNetwork = useDrawerTarget(drawer, networks.data, {
+    back: opener.back,
+    opener: opener.ref,
+    fallback: "networks-title",
+    missing: (name) => t("networks.notFound", { name }),
+  });
   const open = (network: Network, el: HTMLElement, tab?: NetworkTab) =>
     from(el, () => drawer.open(network.name, tab));
   const vlanText = (network: Network) =>
@@ -388,10 +393,7 @@ export function NetworksPage() {
           writes={writes(openedNetwork)}
           tab={drawer.tab}
           onTab={drawer.setTab}
-          onClose={() => {
-            drawer.close();
-            opener.back();
-          }}
+          onClose={drawer.close}
         />
       )}
       <ConfirmDialog

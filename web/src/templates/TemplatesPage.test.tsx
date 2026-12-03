@@ -114,6 +114,29 @@ it("hides template actions from viewers", async () => {
   expect(within(table).queryByRole("button", { name: "Actions for tmpl" })).not.toBeInTheDocument();
 });
 
+// 배포는 서버처럼 원본의 vm.clone + 새 VM 폴더의 vm.create만 본다(POST /vms/{key}/clone — authz_routes `Object(Vm, VmClone)`,
+// 핸들러 `require_new(VmCreate)`). vm.config가 없으면 되돌리기·지우기는 없다(리뷰 1).
+it("offers deploying to users with vm.clone and vm.create but not vm.config", async () => {
+  mockLists({ vm: [tmpl], volume: [root], node: [NODE] });
+  server.use(
+    http.get(apiUrl("/permissions/mine"), () =>
+      HttpResponse.json({
+        all: false,
+        root: ["system.read", "vm.clone", "vm.create"],
+        root_contents: ["system.read", "vm.clone", "vm.create"],
+        folders: {},
+        contents: {},
+        objects: [],
+      }),
+    ),
+  );
+  renderPage(<TemplatesPage />, { as: { ...VIEWER, role: "none" } });
+  const table = await screen.findByRole("table", { name: "Templates" });
+  await within(table).findByRole("link", { name: "tmpl" });
+  expect(await within(table).findByRole("button", { name: "Deploy tmpl" })).toBeVisible();
+  expect(within(table).queryByRole("button", { name: "Actions for tmpl" })).not.toBeInTheDocument();
+});
+
 /** 보낸 배포 요청의 본문을 모은다. `refuse`번째 요청부터는 409로 거절한다. */
 function captureDeploy(refuse = Infinity) {
   const bodies: unknown[] = [];

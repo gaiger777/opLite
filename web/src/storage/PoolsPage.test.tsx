@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -1162,4 +1162,121 @@ it("does not offer a delete without the volumes", async () => {
   expect(del).toHaveAccessibleDescription(
     "Can't check this pool's volumes and backups yet, so it can't be deleted.",
   );
+});
+
+// 리뷰 1: "디스크 전체"·주의 아이콘은 숫자를 보인 노드(가장 찬 노드)의 것만 말한다.
+it("labels the whole disk only when the node whose usage is shown shares it", async () => {
+  const dev = "/dev/mapper/rl-root";
+  const b = { ...NODE, id: "n2", name: "node-b" };
+  mockLists({
+    "storage-pool": [pool("local"), pool("bk", { backups: true, nodes: ["n1"] })],
+    node: [
+      {
+        ...NODE,
+        status: {
+          ...NODE.status,
+          pools: {
+            local: poolState("local", { device: dev, available_bytes: 100 * 1024 ** 3 }),
+            bk: poolState("bk", { device: dev, available_bytes: 100 * 1024 ** 3 }),
+          },
+        },
+      },
+      {
+        ...b,
+        status: {
+          ...b.status,
+          pools: {
+            local: poolState("local", { device: "/dev/sdb1", available_bytes: 8 * 1024 ** 3 }),
+          },
+        },
+      },
+    ],
+  });
+  renderPage(<PoolsPage />);
+  const table = await screen.findByRole("table", { name: "Storage pools" });
+  const local = (await within(table).findByText("local")).closest("tr")!;
+  expect((await within(local).findAllByText(/120 \/ 128 GiB/)).length).toBeGreaterThan(0);
+  // 가장 찬 노드(node-b)는 디스크를 나눠 쓰지 않는다
+  expect(local.querySelector("[data-disk-wide]")).toBeNull();
+  const bk = within(table).getByText("bk").closest("tr")!;
+  expect(bk.querySelector("[data-disk-wide]")).not.toBeNull();
+});
+
+it("sorts the state column by severity", async () => {
+  mockLists({
+    "storage-pool": [pool("aa"), pool("bb"), pool("cc")],
+    node: [
+      {
+        ...NODE,
+        status: {
+          ...NODE.status,
+          pools: { aa: poolState("aa"), bb: poolState("bb", { ready: false, error: "x" }) },
+        },
+      },
+    ],
+  });
+  renderPage(<PoolsPage />);
+  const table = await screen.findByRole("table", { name: "Storage pools" });
+  await within(table).findByText("Not ready");
+  await userEvent.click(within(table).getByRole("button", { name: /^State/ }));
+  const names = () =>
+    within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => within(r).getAllByRole("cell")[0]!.textContent);
+  // 심각한 차례: 준비됨 < 모름 < 준비 안 됨(이름 차례면 aa·bb·cc다)
+  await waitFor(() => expect(names()).toEqual(["bb", "cc", "aa"]));
+  await userEvent.click(within(table).getByRole("button", { name: /^State/ }));
+  await waitFor(() => expect(names()).toEqual(["aa", "cc", "bb"]));
+});
+
+it("clears an address for a pool that does not exist and does not open a later one", async () => {
+  mockLists({ "storage-pool": [pool("local")] });
+  const { router } = renderPage(<PoolsPage />, {
+    path: "/storage-pools",
+    url: "/storage-pools?pool=gone&tab=settings",
+  });
+  expect(await screen.findByText("Storage pool gone was not found.")).toBeInTheDocument();
+  await waitFor(() => expect(router.state.location.search).toBe(""));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("closes the drawer of a pool deleted while it is open and focuses the list", async () => {
+  mockLists({ "storage-pool": [pool("local"), pool("bk")] });
+  const { router, queryClient } = renderPage(<PoolsPage />, { path: "/storage-pools" });
+  await userEvent.click(await screen.findByRole("button", { name: "Open bk" }));
+  await screen.findByRole("dialog", { name: "bk" });
+  act(() =>
+    queryClient.setQueryData(["list", "storage-pool"], { revision: 2, items: [pool("local")] }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(router.state.location.search).toBe("");
+  // 알림 없이 닫는다(지운 쪽이 이미 알렸다)
+  expect(screen.queryByText("Storage pool bk was not found.")).toBeNull();
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Storage pools" })).toHaveFocus());
+});
+
+it("returns focus to the opener when Back closes the drawer", async () => {
+  mockLists({ "storage-pool": [pool("local")] });
+  const { router } = renderPage(<PoolsPage />, { path: "/storage-pools" });
+  const open = await screen.findByRole("button", { name: "Open local" });
+  await userEvent.click(open);
+  await screen.findByRole("dialog", { name: "local" });
+  await act(() => router.navigate(-1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(open).toHaveFocus());
+});
+
+it("keeps the row-opened state when the table writes the address, so closing goes back", async () => {
+  mockLists({ "storage-pool": [pool("local")] });
+  const { router } = renderPage(<PoolsPage />, { path: "/storage-pools" });
+  await userEvent.click(await screen.findByRole("button", { name: "Open local" }));
+  await screen.findByRole("dialog", { name: "local" });
+  // 서랍이 열린 채 표가 주소를 바꿔 쓴다(정렬) — 서랍을 줄에서 열었다는 기록 상태가 남아야 한다
+  fireEvent.click(screen.getByRole("button", { name: /^Name/, hidden: true }));
+  await waitFor(() => expect(router.state.location.search).toContain("sort=name"));
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // 닫기는 "뒤로"였다 — 서랍을 열기 전의 주소
+  expect(router.state.location.search).toBe("");
 });

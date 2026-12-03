@@ -30,7 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useCreateParam } from "@/lib/createParam";
-import { useDrawerParam } from "@/lib/drawerParam";
+import { useDrawerParam, useDrawerTarget } from "@/lib/drawerParam";
 import { pairText } from "@/physical/disks";
 import {
   cephNameError,
@@ -45,6 +45,7 @@ import {
   poolCapacity,
   poolHealth,
   poolLocation,
+  type PoolHealth,
   poolNodes,
   rbdConfError,
   zfsDatasetError,
@@ -58,6 +59,15 @@ import {
   scopeText,
 } from "@/storage/PoolSheet";
 import { validName } from "@/vms/form";
+
+/** 상태 열의 정렬 값(클수록 심각) */
+const HEALTH_RANK: Record<PoolHealth, number> = {
+  ready: 0,
+  unknown: 1,
+  partial: 2,
+  offline: 3,
+  notReady: 3,
+};
 
 /**
  * 스토리지 풀 목록(계획 85 틀 T1, 진단 §3.5): 이름 · 상태 · 종류 · 범위 · 사용(가장 찬 노드 — 노드마다는 펼침과 서랍) · 볼륨 수 ·
@@ -74,8 +84,13 @@ export function PoolsPage() {
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<StoragePool | null>(null);
   const drawer = useDrawerParam(POOL_PARAM);
-  const openedPool = pools.data?.find((p) => p.name === drawer.value);
   const opener = useOpener();
+  const openedPool = useDrawerTarget(drawer, pools.data, {
+    back: opener.back,
+    opener: opener.ref,
+    fallback: "pools-title",
+    missing: (name) => t("pools.notFound", { name }),
+  });
   // 백업 풀이 VM 디스크 풀(백업 풀이 아닌 풀)과 같은 디스크에 있다 — 백업 풀의 줄에만 조용히 말한다
   const backupsMixed = (pool: StoragePool, others: string[]) =>
     pool.spec.backups === true &&
@@ -125,7 +140,8 @@ export function PoolsPage() {
     {
       id: "state",
       header: t("common.state"),
-      value: (pool) => poolHealth(poolNodes(pool, nodeList)).health,
+      // 심각한 차례로 정렬한다(이름 차례가 아니라): 준비 안 됨·오프라인 > 일부 > 모름 > 준비됨
+      value: (pool) => HEALTH_RANK[poolHealth(poolNodes(pool, nodeList)).health],
       cell: (pool) =>
         nodes.isSuccess ? <PoolHealthChip {...poolHealth(poolNodes(pool, nodeList))} /> : "—",
     },
@@ -171,8 +187,9 @@ export function PoolsPage() {
           return "—";
         }
         const used = c.total - c.free;
-        // 같은 디스크(파일시스템)를 나눠 쓰는 풀의 사용은 디스크 전체의 사용이다 — 풀끼리 더하지 않는다
-        const sameDisk = caps.some((x) => x.sharedWith.length > 0);
+        // 같은 디스크(파일시스템)를 나눠 쓰는 풀의 사용은 디스크 전체의 사용이다 — 풀끼리 더하지 않는다. 표시는 숫자를
+        // 보인 노드(가장 찬 노드)의 것만 말한다(리뷰 1 — 다른 노드에서만 디스크를 나눠 써도 이 숫자에는 붙이지 않는다).
+        const sameDisk = c.sharedWith.length > 0;
         return (
           // 노드마다 다르면 가장 찬 노드의 값(이름은 풍선 — 노드마다는 펼침·서랍)
           <span
@@ -190,16 +207,14 @@ export function PoolsPage() {
               <span
                 data-disk-wide
                 title={t("pools.diskWideHint", {
-                  pools: caps.find((x) => x.sharedWith.length > 0)!.sharedWith.join("·"),
+                  pools: c.sharedWith.join("·"),
                 })}
                 className="text-xs whitespace-nowrap text-muted-foreground"
               >
                 {t("pools.diskWide")}
               </span>
             )}
-            {caps.some((x) => x.sharedWith.length > 0 && backupsMixed(pool, x.sharedWith)) && (
-              <BackupsSharedIcon />
-            )}
+            {sameDisk && backupsMixed(pool, c.sharedWith) && <BackupsSharedIcon />}
           </span>
         );
       },
@@ -365,10 +380,7 @@ export function PoolsPage() {
           pool={openedPool}
           tab={drawer.tab}
           onTab={drawer.setTab}
-          onClose={() => {
-            drawer.close();
-            opener.back();
-          }}
+          onClose={drawer.close}
         />
       )}
       <ConfirmDialog

@@ -1183,3 +1183,20 @@ it("closes a drawer opened from the row with Back and opens permissions from the
     "true",
   );
 });
+
+it("keeps unsaved subnet edits when switching drawer tabs", async () => {
+  mockLists({ network: [TENANT], node: [] });
+  server.use(http.get(apiUrl("/networks/:key/ips"), () => HttpResponse.json(ips(true))));
+  const user = userEvent.setup();
+  renderPage(<NetworksPage />);
+  await user.click(await screen.findByRole("button", { name: "Open tenant" }));
+  const sheet = await screen.findByRole("dialog", { name: "tenant" });
+  await user.click(within(sheet).getByRole("button", { name: "Edit subnets" }));
+  await user.click(within(sheet).getByRole("button", { name: "Add a subnet" }));
+  const cidr = () =>
+    within(within(sheet).getByRole("group", { name: "Subnet 2" })).getByLabelText("CIDR");
+  await user.type(cidr(), "10.99.0.0/24");
+  await user.click(within(sheet).getByRole("tab", { name: "Connected VMs" }));
+  await user.click(within(sheet).getByRole("tab", { name: "Overview" }));
+  expect(cidr()).toHaveValue("10.99.0.0/24");
+});
