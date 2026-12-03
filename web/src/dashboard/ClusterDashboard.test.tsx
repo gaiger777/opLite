@@ -922,3 +922,46 @@ it("says which online nodes are missing from the live network figure", async () 
   const row = await screen.findByRole("region", { name: "Resources" });
   await waitFor(() => expect(row).toHaveTextContent("Not included: node-b (no live metrics)."));
 });
+
+// 계획 86-4: 한도 없는 업그레이드한 클러스터에는 자원 줄 아래 권유 한 줄 — 설정으로 가고, 닫으면 이 사용자에게 다시 없다
+it("suggests the overcommit limit below the resources until dismissed", async () => {
+  mockLists({ node: [NODE], vm: [] });
+  server.use(
+    cluster(),
+    http.get(apiUrl("/capacity"), () =>
+      HttpResponse.json({ ...CAPACITY, overcommit_suggested: true }),
+    ),
+    liveNodes(),
+  );
+  const { unmount } = renderPage(<DashboardPage />);
+  const row = await screen.findByRole("region", { name: "Resources" });
+  const nudge = await within(row).findByText(/The overcommit limit is off/);
+  expect(within(row).getByRole("link", { name: "Preview in Settings" })).toHaveAttribute(
+    "href",
+    "/settings#card-overcommit",
+  );
+  expect(nudge).toBeVisible();
+  await userEvent.click(within(row).getByRole("button", { name: "Dismiss" }));
+  expect(within(row).queryByText(/The overcommit limit is off/)).not.toBeInTheDocument();
+  expect(localStorage.getItem(`opl.${ADMIN.user}.overcommit.nudge`)).toBe("dismissed");
+  unmount();
+  renderPage(<DashboardPage />);
+  const again = await screen.findByRole("region", { name: "Resources" });
+  await within(again).findByRole("group", { name: "CPU" });
+  expect(within(again).queryByText(/The overcommit limit is off/)).not.toBeInTheDocument();
+});
+
+it("does not suggest the overcommit limit to users who cannot change settings", async () => {
+  mockLists({ node: [NODE], vm: [] });
+  server.use(
+    cluster(),
+    http.get(apiUrl("/capacity"), () =>
+      HttpResponse.json({ ...CAPACITY, overcommit_suggested: true }),
+    ),
+    liveNodes(),
+  );
+  renderPage(<DashboardPage />, { as: { ...ADMIN, role: "operator" } });
+  const row = await screen.findByRole("region", { name: "Resources" });
+  await within(row).findByRole("group", { name: "CPU" });
+  expect(within(row).queryByText(/The overcommit limit is off/)).not.toBeInTheDocument();
+});

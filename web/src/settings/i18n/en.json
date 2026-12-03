@@ -103,6 +103,71 @@
       "title_other": "{{count}} unsaved changes",
       "description": "Leaving this page drops what you changed ({{names}}).",
       "confirm": "Discard and leave"
+    },
+    "overcommit": {
+      "title": "Overcommit (allocation ratios)",
+      "sub": "Whole cluster",
+      "limit": "Allocation limit",
+      "limitShort": "When on, each node starts VMs only up to physical × ratio. Usage (%) is always against physical capacity.",
+      "on": "On",
+      "off": "Off — no limit",
+      "offNote": "Turning it off returns to \"no limit\": starting or moving VMs no longer checks the vCPU and memory ratios (the earlier behavior). Running VMs are not touched.",
+      "cpu": "CPU ratio",
+      "cpuShort": "vCPUs handed out per shared CPU thread (×1.0–×16.0).",
+      "cpuHelp": "Too many vCPUs make VMs slower but never stop them. Following VMware and OpenStack practice: ×4 for general servers, higher for development and VDI, ×1–×2 for latency-sensitive work.",
+      "memory": "Memory ratio",
+      "memoryShort": "Memory handed out against normal memory (without hugepages) (×0.5–×1.5).",
+      "memoryHelp": "Below 1.0 keeps headroom for the host. Above 1.0 lets the VMs' memory add up to more than the real memory.",
+      "value": "×{{ratio}}",
+      "errors": {
+        "cpu": "Enter a number from 1.0 to 16.0 (up to two decimals).",
+        "memory": "Enter a number from 0.5 to 1.5 (up to two decimals).",
+        "ack": "Memory above ×1.0 needs the risk acknowledged before saving."
+      },
+      "risk": "Memory risk",
+      "riskShort": "The memory ratio is above ×1.0.",
+      "riskText": "This version cannot reclaim memory from VMs (no ballooning or KSM). If the VMs really use all their memory, the host runs out and VMs may be killed. Recommended only for development and test VMs that use little memory.",
+      "ackLabel": "I understand the risk and apply it (up to ×{{ratio}})",
+      "acked": "Acknowledged by {{by}} up to ×{{ratio}}",
+      "nodes": "Per-node ratios",
+      "nodesShort": "These nodes use their own values instead of the cluster's. Change them on the node page under ⋯ › Node ratios.",
+      "nodeValue": "CPU {{cpu}} · memory {{memory}}",
+      "clusterValue": "cluster value",
+      "nudge": "The overcommit limit is off (no limit). Fill in the recommended values (CPU ×4, memory ×1) to see in the save bar below what would change before you save.",
+      "nudgeFill": "Fill in recommended values",
+      "nudgeDismiss": "Dismiss",
+      "preview": {
+        "loading": "Previewing…",
+        "failed": "Cannot preview: {{message}}",
+        "vcpus": "Allocatable vCPUs {{before}} → {{after}}",
+        "memory": "memory {{before}} → {{after}}",
+        "none": "no limit",
+        "noOver": "no node goes over",
+        "over": "{{nodes}} immediately over — running VMs stay, only new starts are blocked",
+        "overNode": "{{node}} ({{what}})",
+        "overCpu": "vCPU {{used}} / {{limit}}",
+        "overMemory": "memory {{used}} / {{limit}}",
+        "blocked": "Stopped VMs that could no longer start: {{vms}}",
+        "hidden_one": "{{count}} VM you cannot see could not start either",
+        "hidden_other": "{{count}} VMs you cannot see could not start either",
+        "ha": "HA N+1 {{before}} → {{after}}",
+        "haSame": "HA N+1 unchanged ({{level}})",
+        "level": {
+          "ok": "met",
+          "degraded": "warning",
+          "insufficient": "short"
+        }
+      },
+      "dialog": {
+        "title": "Node ratios — {{node}}",
+        "description": "Ratios this node uses instead of the cluster's (CPU ×{{cpu}}, memory ×{{memory}}). Leave a field empty to follow the cluster value.",
+        "placeholder": "Cluster value ×{{ratio}}",
+        "reset": "Use cluster values",
+        "saved": "Saved the node ratios of {{node}}.",
+        "preview": "Allocatable on this node: vCPUs {{vb}} → {{va}} · memory {{mb}} → {{ma}}",
+        "nowOver": "Saving puts it over at once ({{what}}) — running VMs stay, only new starts are blocked.",
+        "unchanged": "Nothing changed."
+      }
     }
   }
 }

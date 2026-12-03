@@ -2248,6 +2248,10 @@
       "cpu": "CPU & NUMA",
       "network": "Network",
       "vms": "VMs"
+    },
+    "overcommit": {
+      "menu": "Node ratios",
+      "off": "Turn on the overcommit limit in Settings › General first."
     }
   },
   "accounts": {
@@ -6709,7 +6713,12 @@
     "nodeMore_one": "{{count}} more VM on {{node}} — see the list",
     "nodeMore_other": "{{count}} more VMs on {{node}} — see the list",
     "vmUsageSubNodes": "By node · {{sort}} · top {{count}} per node",
-    "nodeCountsOk": "Running {{running}} · Stopped {{stopped}}"
+    "nodeCountsOk": "Running {{running}} · Stopped {{stopped}}",
+    "oc": {
+      "nudge": "The overcommit limit is off (no limit) — see in Settings what the recommended values (CPU ×4, memory ×1) would change.",
+      "nudgeOpen": "Preview in Settings",
+      "nudgeDismiss": "Dismiss"
+    }
   },
   "hardware": {
     "health": {

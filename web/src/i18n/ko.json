@@ -2248,6 +2248,10 @@
       "cpu": "CPU·NUMA",
       "network": "네트워크",
       "vms": "VM"
+    },
+    "overcommit": {
+      "menu": "노드 배율",
+      "off": "먼저 설정 › 일반에서 오버커밋 한도를 켜세요."
     }
   },
   "accounts": {
@@ -6709,7 +6713,12 @@
     "nodeMore_one": "{{node}}의 VM {{count}}개 더 — 목록에서 보기",
     "nodeMore_other": "{{node}}의 VM {{count}}개 더 — 목록에서 보기",
     "vmUsageSubNodes": "노드별 · {{sort}} · 노드마다 상위 {{count}}",
-    "nodeCountsOk": "실행 {{running}} · 정지 {{stopped}}"
+    "nodeCountsOk": "실행 {{running}} · 정지 {{stopped}}",
+    "oc": {
+      "nudge": "오버커밋 한도가 꺼져 있습니다(한도 없음) — 추천값(CPU ×4, 메모리 ×1)을 적용하면 어떻게 되는지 설정에서 미리 볼 수 있습니다.",
+      "nudgeOpen": "설정에서 미리 보기",
+      "nudgeDismiss": "권유 닫기"
+    }
   },
   "hardware": {
     "health": {

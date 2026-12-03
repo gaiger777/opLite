@@ -36,6 +36,7 @@ import {
 import { Bar, meterLevel, type MeterRow, Tag, valueText } from "@/components/UsageMeter";
 import { ChartRange, RefreshNote } from "@/dashboard/ChartRange";
 import { AllocValue } from "@/dashboard/MeterFacts";
+import { OvercommitNudge } from "@/dashboard/OvercommitNudge";
 import { RESOURCE_CARD_MIN } from "@/dashboard/resourceRow";
 import {
   type ClusterLive,
@@ -705,6 +706,7 @@ export function ResourcesWidget() {
           }
         />
       </div>
+      <OvercommitNudge suggested={capacity.data?.overcommit_suggested} />
       {left.length > 0 && (
         <p className="text-xs text-muted-foreground">
           {t("metrics.leftOut", { nodes: left.join(", ") })}
