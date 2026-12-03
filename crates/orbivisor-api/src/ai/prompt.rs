@@ -70,9 +70,12 @@ language the operator writes in. Write plain text without links, images or HTML.
 summary first, then the evidence, then the likely causes with how confident you are in each (high, medium or \
 low), then what to do next. Keep it as short as the question allows.";
 
-/// 사용자 메시지의 글: `[context]` 앞머리(묻는 사람·시각·클러스터·화면 맥락) + 질문. 통째로 가리기를 거친 뒤 나간다.
+/// 사용자 메시지의 글: `[context]` 앞머리(묻는 사람·시각·클러스터·화면 맥락) + 질문. 이름·질문·제안 결과는 `redact`(가리기)를
+/// 거친다 — 역할·시각·노드 수·화면 맥락의 종류는 열거값·숫자라 거치지 않는다(사용자 이름이 `admin`이면 `role: admin`이
+/// 가명이 되던 것 — 실험실 계획 84).
 #[allow(clippy::too_many_arguments)]
 pub fn user_text(
+    redact: &mut dyn FnMut(&str) -> String,
     user: &str,
     role: &str,
     now_utc: &str,
@@ -82,18 +85,23 @@ pub fn user_text(
     notes: &[String],
     question: &str,
 ) -> String {
+    let (user, cluster) = (redact(user), redact(cluster));
     let mut text = format!(
         "[context]\nasked by: {user} (role: {role})\ntime: {now_utc} (UTC)\ncluster: {cluster}, {nodes} node(s)\n"
     );
     if let Some(context) = context {
-        text.push_str(&format!("on screen: {} {}\n", context.kind, context.name));
+        text.push_str(&format!(
+            "on screen: {} {}\n",
+            context.kind,
+            redact(&context.name)
+        ));
     }
     for note in notes {
-        text.push_str(note);
+        text.push_str(&redact(note));
         text.push('\n');
     }
     text.push_str("[/context]\n\n");
-    text.push_str(question);
+    text.push_str(&redact(question));
     text
 }
 
@@ -138,9 +146,36 @@ mod tests {
 
     const PROMPT_SHA256: &str = "7ac9118bcec27cc5c54bec905ebb74b1b00994cf2f6d25ef0f5411351d8f4de9";
 
+    /// 가리기는 맥락의 이름·질문에만 간다 — 역할은 열거값이라 사용자 이름이 `admin`이어도 `role: admin`이다(실험실 계획 84).
+    #[test]
+    fn the_role_is_never_redacted() {
+        use crate::ai::redact::Pseudonyms;
+        use orbivisor_types::ai::AiRedaction;
+        let rules = AiRedaction::default();
+        let mut table = Pseudonyms::default();
+        table.learn_user(&rules, "admin");
+        let text = user_text(
+            &mut |s| table.redact_text(&rules, s),
+            "admin",
+            "admin",
+            "2026-12-02T10:00:00Z",
+            "prod",
+            1,
+            None,
+            &["proposal p-1: approved by admin".into()],
+            "is admin allowed?",
+        );
+        assert_eq!(
+            text,
+            "[context]\nasked by: USER_1 (role: admin)\ntime: 2026-12-02T10:00:00Z (UTC)\n\
+             cluster: prod, 1 node(s)\nproposal p-1: approved by USER_1\n[/context]\n\nis USER_1 allowed?"
+        );
+    }
+
     #[test]
     fn the_context_goes_before_the_question() {
         let text = user_text(
+            &mut |s| s.to_string(),
             "alice",
             "operator",
             "2026-12-02T10:00:00Z",
@@ -158,11 +193,31 @@ mod tests {
             "[context]\nasked by: alice (role: operator)\ntime: 2026-12-02T10:00:00Z (UTC)\n\
              cluster: prod, 3 node(s)\non screen: vm web-1\n[/context]\n\n왜 느려?"
         );
-        let plain = user_text("a", "viewer", "t", "c", 1, None, &[], "q");
+        let plain = user_text(
+            &mut |s| s.to_string(),
+            "a",
+            "viewer",
+            "t",
+            "c",
+            1,
+            None,
+            &[],
+            "q",
+        );
         assert!(!plain.contains("on screen"));
         // 끝난 제안의 결과는 맥락 안에 한 줄씩 들어간다.
         let notes = ["proposal p-1: rejected by the user".to_string()];
-        let told = user_text("a", "viewer", "t", "c", 1, None, &notes, "q");
+        let told = user_text(
+            &mut |s| s.to_string(),
+            "a",
+            "viewer",
+            "t",
+            "c",
+            1,
+            None,
+            &notes,
+            "q",
+        );
         assert!(
             told.ends_with("node(s)\nproposal p-1: rejected by the user\n[/context]\n\nq"),
             "{told}"
