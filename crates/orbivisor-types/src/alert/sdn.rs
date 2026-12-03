@@ -146,56 +146,77 @@ fn role_name(r: RaftRole) -> &'static str {
     }
 }
 
-/// 중앙 노드의 (NB, SB) 역할. 오프라인이거나 알리지 않았으면 `down`이다.
-fn roles(sdn: &Sdn, nodes: &[Node]) -> Vec<(String, RaftRole, RaftRole)> {
+/// 중앙 노드의 (NB, SB) 역할. 알리지 않았으면 `down`이고, 오프라인이면 `None`(모름)이다 — 오프라인 노드의 보고는
+/// 낡았고, orbivisord가 내려가도(롤링 재시작) OVN 중앙(`orbivisor-ovn-nb`·`sb`)은 따로 돈다. 노드가 정말 죽었으면
+/// `node_offline`·`sdn_central_down`이 알린다.
+type Roles = Option<(RaftRole, RaftRole)>;
+
+fn roles(sdn: &Sdn, nodes: &[Node]) -> Vec<(String, Roles)> {
     sdn.status
         .centrals
         .iter()
         .map(|c| {
             let node = nodes.iter().find(|n| n.id == c.node);
             let name = node.map_or_else(|| c.node.to_string(), |n| n.name.clone());
-            match node
-                .filter(|n| n.status.online)
-                .and_then(|n| n.status.sdn.as_ref()?.central)
-            {
-                Some(h) => (name, h.nb, h.sb),
-                None => (name, RaftRole::Down, RaftRole::Down),
-            }
+            let roles = match node {
+                Some(n) if !n.status.online => None,
+                _ => Some(
+                    node.and_then(|n| n.status.sdn.as_ref()?.central)
+                        .map_or((RaftRole::Down, RaftRole::Down), |h| (h.nb, h.sb)),
+                ),
+            };
+            (name, roles)
         })
         .collect()
 }
 
+/// 정족수: DB(NB·SB)마다 모르는 중앙을 모두 살아 있는 멤버로 쳐도 과반이 아니거나, 모르는 중앙 없이 리더가 없으면
+/// 잃음이다. 알리는 중앙만으로 리더가 있고 과반이면 그대로다. 그 사이(모르는 중앙에 달렸다)는 모름이다.
 fn quorum_lost(sdn: &Sdn, nodes: &[Node]) -> SdnFinding {
     let roles = roles(sdn, nodes);
     let total = roles.len();
+    let unknown = roles.iter().filter(|r| r.1.is_none()).count();
     let mut why = Vec::new();
+    let mut known = true;
     for (db, pick) in [
-        (
-            "NB",
-            (|r: &(String, RaftRole, RaftRole)| r.1) as fn(&_) -> RaftRole,
-        ),
-        ("SB", |r| r.2),
+        ("NB", (|h: (RaftRole, RaftRole)| h.0) as fn(_) -> RaftRole),
+        ("SB", |h| h.1),
     ] {
-        let leaders = roles.iter().filter(|r| pick(r) == RaftRole::Leader).count();
+        let role = |r: &(String, Roles)| r.1.map(pick);
+        let leaders = roles
+            .iter()
+            .filter(|r| role(r) == Some(RaftRole::Leader))
+            .count();
         let members = roles
             .iter()
-            .filter(|r| matches!(pick(r), RaftRole::Leader | RaftRole::Follower))
+            .filter(|r| matches!(role(r), Some(RaftRole::Leader | RaftRole::Follower)))
             .count();
-        if leaders == 0 || members * 2 <= total {
+        let lost = (members + unknown) * 2 <= total || (unknown == 0 && leaders == 0);
+        if lost {
             let detail: Vec<String> = roles
                 .iter()
-                .map(|r| format!("{} {}", r.0, role_name(pick(r))))
+                .map(|r| match role(r) {
+                    Some(x) => format!("{} {}", r.0, role_name(x)),
+                    None => format!("{} unknown (node offline)", r.0),
+                })
                 .collect();
             why.push(format!(
                 "{db}: {members} of {total} centrals in the cluster{} ({})",
                 if leaders == 0 { ", no leader" } else { "" },
                 detail.join(", ")
             ));
+        } else if leaders == 0 || members * 2 <= total {
+            known = false;
         }
     }
+    let holds = if !why.is_empty() {
+        Some(true)
+    } else {
+        known.then_some(false)
+    };
     SdnFinding::new(
         sdn_subject(sdn),
-        Some(!why.is_empty()),
+        holds,
         Some(format!(
             "The OVN central quorum is lost: {}",
             why.join("; ")
