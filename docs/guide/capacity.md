@@ -1,6 +1,7 @@
 # 용량 계획
 
 "언제 가득 차나"(용량 예측), "노드 X가 죽으면?"(HA 대비, N+1), "이것을 더하면?"(시뮬레이션). 셋 다 읽기만 하고 클러스터를 바꾸지 않는다.
+"노드에 vCPU·메모리를 얼마까지 내주나"는 [오버커밋(할당 배율)](#오버커밋할당-배율) 설정이 정한다 — 모든 "들어가나"가 그 한도를 본다.
 웹은 **인프라 › 노드·클러스터 › 용량 계획**(`/capacity-planning`, 탭 예측·HA 대비·시뮬레이션)과 홈 위젯 **용량 여유**, CLI는 `forecast`·`ha readiness`·
 `simulate`다. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터, HA 자체는 [고가용성](ha.md), 지표 기록은 [클러스터 운영](cluster.md#지표)에.
 
@@ -9,6 +10,7 @@
 - [HA 대비(N+1)](#ha-대비n1)
 - [시뮬레이션](#시뮬레이션)
 - [경보](#경보)
+- [오버커밋(할당 배율)](#오버커밋할당-배율)
 - [한계](#한계)
 
 ## 쓸 수 있는 때와 권한
@@ -25,7 +27,7 @@
 ```bash
 orbivisorctl forecast                    # 클러스터·노드·풀마다 자원별 한 줄
 orbivisorctl forecast --window 56        # 창(직선을 맞추는 기간): 14 · 28(기본) · 56 · 91일
-orbivisorctl forecast --vcpu-ratio 8     # 할당 vCPU의 "가득" = 공유 스레드 × 이 비율(기본 4)
+orbivisorctl forecast --vcpu-ratio 8     # "만약 이 비율이면": 할당 vCPU의 "가득" = 공유 스레드 × 8(없으면 설정 값, 설정도 없으면 4)
 orbivisorctl -o json forecast            # 응답 그대로(하루 값 daily 포함)
 # SCOPE      RESOURCE      NOW      CAPACITY  PER DAY    WARN        FULL (80% RANGE)                        STATUS
 # cluster    cpu           1.40     8.00      +0.00      -           -                                       no_growth
@@ -40,8 +42,8 @@ orbivisorctl -o json forecast            # 응답 그대로(하루 값 daily 포
 |---|---|---|---|
 | 클러스터 | CPU 사용 | 공유 CPU VM의 바쁜 vCPU 수(VM CPU % × 그 VM의 vCPU ÷ 100의 합) | 온라인 노드의 공유 스레드(스레드 − 예약 − 전용) 합 |
 | | 메모리 사용 | VM RSS 합 + 노드마다 호스트 몫(지금 노드 사용 − VM RSS − hugepages 풀) | 온라인 노드의 메모리 − hugepages 풀 합 |
-| | vCPU 할당 | 자리 잡은 공유 CPU VM의 vCPU 합(홈 노드 용량의 "공유"와 같다) | 공유 스레드 × `vcpu_ratio`(기본 4 — 웹 오버커밋 "정상" 선과 같다) |
-| | 메모리 할당 | 자리 잡은, hugepages를 쓰지 않는 VM의 할당 메모리 합 | 메모리 사용과 같다(서버에 메모리 오버커밋 한도가 없어 넘침의 시작) |
+| | vCPU 할당 | 자리 잡은 공유 CPU VM의 vCPU 합(홈 노드 용량의 "공유"와 같다) | 공유 스레드 × `vcpu_ratio`(질의가 없으면 [오버커밋 설정](#오버커밋할당-배율)의 노드별 CPU 배율, 설정도 없으면 4 — 응답 `ratio_source: query\|settings\|default`) |
+| | 메모리 할당 | 자리 잡은, hugepages를 쓰지 않는 VM의 할당 메모리 합 | 보통 메모리 × 메모리 배율(설정이 없으면 ×1.0 — 넘침의 시작, 응답 `memory_ratio`) |
 | 노드 | 위 넷 + 데이터 디스크 | 그 노드의 기록. CPU는 노드 CPU %(전용 코어의 VM 포함)의 바쁜 스레드, 메모리는 노드 사용 − hugepages 풀 | CPU는 예약만 뺀 스레드(공유 + 전용), 나머지는 위와 같은 그 노드의 값, 데이터 디스크는 `fs_total` |
 | 풀 | 사용·프로비저닝 | 풀 사용, 볼륨 크기 합 | `pool_total`(씬 프로비저닝은 넘쳐도 실패가 아니라 "넘침 시작") |
 
@@ -174,6 +176,83 @@ readiness?, capacity_after, warnings}`. 클러스터를 바꾸지 않지만(Raft
 - `capacity_runway {days: 30, resources}`(기본 규칙 `default-capacity-runway`): 80 % 구간 이른 끝이 `days`일 안이거나 이미 가득. 낮은 신뢰·자료 모자람·
   기준 없음은 울리지 않는다. 대상 클러스터·노드·풀 — 웹 경보의 대상 링크는 용량 계획 화면이다. 예측에서 빠진 노드·풀의 경보, 그리고 노드가 빠진
   예측(클러스터 추세가 낮은 신뢰가 됨)의 클러스터 경보는 그대로 둔다(노드가 잠깐 답하지 않을 때마다 풀었다 다시 울리지 않게).
+
+## 오버커밋(할당 배율)
+
+**무엇인가.** 노드 하나가 VM에 내주는 vCPU·메모리의 상한이다. **할당 가능 = 물리 × 배율**이고 켜기로 된 VM(`spec.power: running` — 막 켜는
+중 포함, 마이그레이션 중이면 원본·대상 둘 다)의 몫이 그 안이어야 새 켜기·옮겨 오기가 된다. 사용률(%)은 늘 물리 기준이다.
+
+| | 물리(분모) | 배율 범위 | 기본(새 클러스터) | VM 하나의 몫 |
+|---|---|---|---|---|
+| CPU | 공유 스레드 = 스레드 − 예약 − 전용 | ×1.0 ~ ×16.0 | ×4.0 | 공유 정책 VM의 vCPU(도는 VM은 스펙과 도는 수 중 큰 것), 전용 CPU VM은 0 |
+| 메모리 | 보통 메모리 = 노드 메모리 − hugepages 풀 | ×0.5 ~ ×1.5 | ×1.0 | 할당 메모리(핫플러그로 늘린 도는 크기 포함), hugepages VM은 0 |
+
+값은 1 % 단위(`cpu_pct` 100~1600, `memory_pct` 50~150)로 저장하고 화면·CLI는 배수(×4.0)로 보인다. 전용 CPU·hugepages·예약 CPU는 오버커밋하지
+않는다(제 자리를 정확히 센다).
+
+**값의 근거.** OpenStack Nova는 `cpu_allocation_ratio`·`ram_allocation_ratio`를 오래 16.0·1.5로 두다가 Antelope(2023)에 **4.0·1.0**으로 내렸다 —
+기본값은 이것을 따랐다. CPU 최대 ×16은 Nova의 옛 기본이자 ESXi의 코어당 vCPU 상한(32)의 절반이다. vSphere는 고정 비율 대신 DRS 고급 옵션
+(`MaxVcpusPerClusterPct` 0~500 %, `MaxHostMemOvercommitPct`)과 HA 승인 제어로 **켜기를 막는다** — Orbivisor도 넘으면 켜기를 막는다. Proxmox VE는 비율이
+없다(KSM·벌룬에 기대고, 넘치면 호스트 OOM). CPU가 넘치면 VM이 느려질 뿐 죽지 않지만, 메모리가 넘치면 커널이 VM을 죽인다.
+
+**메모리 위험.** 이 판에는 메모리를 되찾는 장치(벌룬·KSM·압축)가 없다. 그래서 메모리 ×1.0을 넘기려면 "넘치면 VM이 강제 종료될 수 있음"을 안다는
+**명시 확인**이 있어야 하고 누가·언제·몇 %까지 확인했는지(`memory_ack`) 설정·감사 로그(`memory overcommit ×1.3 acknowledged by alice`)·설정 이력에
+남는다. 확인한 %보다 더 올리면 다시 확인한다. 모두 ×1.0 이하로 내리면 확인이 지워진다. ×1.0 아래(×0.9)는 호스트 OS·QEMU 몫을 남기는 데 쓴다.
+
+**새 클러스터와 업그레이드한 클러스터.** 이 판으로 **새로 만든** 클러스터만 ×4.0·×1.0으로 시작한다(만들 때 한 번에 씀 — 설정 상태
+`created_with_overcommit_defaults`). 업그레이드한 클러스터는 VM이 없어도 한도 없는 옛 동작 그대로이고, 설정 화면·홈 용량 카드가 "추천값을 넣고 미리 보기"를
+권한다(닫을 수 있음). 사람이 끈 것(`overcommit: null`)은 다시 켜지지 않는다.
+
+**어디서 막나(한도가 있을 때).** 모두 같은 셈 하나다.
+
+- 만들기(켜진 채)·켜기: 자리가 있는 다른 노드를 고르고, 아무 데도 없으면 409 `no_node`(노드마다 까닭). 노드를 고정한 VM은 다른 노드로 켜고, 없으면
+  409 `overcommit_cpu`·`overcommit_memory` — 웹은 "할당 가능한 vCPU가 모자랍니다(오버커밋 한도)…"처럼 쉬운 말로 보인다.
+- 라이브 마이그레이션·vCPU·메모리 핫플러그·**도는 VM의 스펙 늘리기**(다음 껐다 켜기에 적용되는 것도)·껐다 켜기(그때 커질 크기): 409 `overcommit_*`.
+  늘리지 않는 고치기는 넘친 노드에서도 받는다.
+- 비우기·균형 조정·되돌아가기·권고 적용: 그 노드를 고르지 않는다. 비우기가 남긴 VM의 까닭은 "가장 여유 있는 노드"를 적는다(hard affinity 묶음은 합).
+- 복제·복원·템플릿 배포 켜기, DR 실행의 켜기: 같은 길로 실패하고 까닭이 남는다. VMware 이전과 `/vm-checks`는 막지 않고 경고(`overcommit`)만 — 꺼진 채
+  들여오므로 켤 때 막힌다.
+- HA 용량 예약(`ha_reserve`)은 할당 가능 메모리 기준으로 센다.
+
+**HA 비상 천장.** 죽은 노드의 HA VM을 다시 켤 때는 장애 중이므로 설정 비율보다 넓게 본다: **CPU는 ×16.0까지**(느리게라도 켜짐이 안 켜짐보다 낫다),
+**메모리는 max(설정, ×1.0)까지** — 비상이 스스로 물리를 넘기지는 않되, 위험을 확인해 ×1.3을 쓰는 클러스터는 평소처럼 ×1.3까지. 들지 않는 VM은
+"못 켬"이고 까닭은 `no node has memory room even for a failover restart; most room: …`. 꺼진 채 두는 HA VM(`state: stopped`)은 자리를 잡지 않으므로
+한도를 보지 않고 옮긴다. HA 대비(N+1)·`POST /simulate`·`ha_capacity_insufficient` 경보·미리 보기가 같은 함수라 장애 **전에** 같은 답이 보인다. 한도가
+없으면 지금처럼 메모리가 넘쳐도 켠다.
+
+**비율을 낮추기.** 지금 할당 아래로 낮춰도 받는다 — 도는 VM은 옮기지도 끄지도 않고 새 켜기·옮겨 오기만 막는다. 그 노드는 홈·노드 표에 "초과"
+꼬리표, 용량 응답 `limits.over_cpu`·`over_memory`, 경보 조건 `overcommit_exceeded {resource: cpu|memory|any}`(기본 규칙 `default-overcommit-exceeded`,
+warning, 5분 — 온라인 노드만, 내려간 노드는 노드 경보가 알린다)로 보인다. 초과 노드에서 VM을 빼내지는 않는다.
+
+**미리 보기.** 저장하기 전에 `POST /overcommit/preview`(읽기 전용, viewer도 됨)가 노드마다 할당 가능 지금 → 제안, 바로 초과가 되는 노드, 더는 켜지
+못하는 꺼진 VM(볼 수 없는 VM은 수만), HA N+1 지금 → 제안을 보인다. 웹 설정의 저장 막대("할당 가능 vCPU 24 → 96 · 바로 초과가 되는 노드 없음 · HA N+1
+그대로")와 노드 배율 대화상자의 한 줄이 이것이다. 같은 클러스터 리비전·같은 제안은 5초 동안 다시 셈하지 않고, 한 사람이 셈하는 동안 그 사람의 다른
+미리 보기는 429 `busy`다(웹은 잠시 뒤 다시 묻는다). 지운 노드에 남은 덮어쓰기는 무시한다.
+
+**화면.** 설정 › 일반 › **오버커밋(할당 배율)**: 한도 켜고 끄기, CPU·메모리 배율, 메모리 위험 확인 체크(배율을 바꾸면 다시 체크), 노드별 덮어쓰기 목록.
+노드 상세 ⋯ **노드 배율**: 이 노드만의 값(빈 칸 = 클러스터 값). 홈 노드 카드·노드 표: **할당 3 / 32 vCPU · 물리 8 × 4배**(덮어쓴 노드는 "물리 8 ·
+이 노드 8배"), 꺼진 VM까지 더한 "만든 VM 전체"가 넘으면 "모두 켜면 넘음"(노드에 놓인 VM만 센다 — 노드를 정하지 않은 꺼진 VM은 켤 때 노드가 정해진다).
+용량 예측·시뮬레이션 탭의 비율 기본값도 설정 값이다.
+
+**CLI.**
+
+```bash
+orbivisorctl settings set overcommit.cpu=4 overcommit.memory=1.0     # 켜기·바꾸기(소수 둘째 자리까지 — 더 잘게 주면 거절)
+orbivisorctl settings set overcommit.memory=1.3 --acknowledge-memory-risk
+orbivisorctl settings set overcommit=off                              # 한도 없음(옛 동작)
+orbivisorctl node overcommit svc02 --cpu 8                            # 노드 덮어쓰기(--memory, --reset)
+orbivisorctl overcommit preview --cpu 2                               # 노드 표: 할당 / 할당 가능 지금 → 제안, 초과
+orbivisorctl capacity                                                 # svc01: vCPU allocated 3 / 32 (8 threads × 4.0, cluster); …
+orbivisorctl alert rule create … --condition overcommit_exceeded
+```
+
+선언형(`kind: Settings`)·Terraform은 `overcommit` 칸을 그대로 담는다. 메모리를 지금 확인한 %보다 올리는 적용은 문서에 주석
+`orbivisor.io/acknowledge-memory-risk: "true"`가 있어야 하고(이력 되돌리기는 요청의 `acknowledge_memory_risk: true`), 없으면 그 단계가
+`memory_risk_unacknowledged`로 막힌다 — 매니페스트에 적힌 `memory_ack`은 확인이 아니다.
+
+**섞인 판.** 설정 쓰기와 미리 보기는 모든 노드가 기능 `overcommit`을 알 때만(409 `cluster_upgrading`). 설정을 쓴 뒤 앞 판으로 내려 깔기는 지원하지
+않는다 — `overcommit=off`와 `default-overcommit-exceeded` 규칙 지우기 뒤에는 된다. 설정이 없는 클러스터의 결정(배치·막음·HA·균형 조정·비우기)은 이 판
+앞과 같다(동치 시험 — 무작위 클러스터 200개의 결정 26,000여 줄). 응답에는 선택 칸(`limits`·`overcommit_suggested`·`ratio_source` 등)이 더해진다.
 
 ## 한계
 

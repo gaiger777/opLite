@@ -91,4 +91,34 @@
   `svc01: vCPU allocated 3 / 32 (8 threads × 4.0, cluster); memory allocated …`·권유 줄, `forecast --vcpu-ratio`는 선택(없으면
   설정), `alert rule create --condition overcommit_exceeded`. OpenAPI·`schema.d.ts`·`web/src/rules/tree.ts`(새 잎 종류의 대상),
   `data-format.txt` 같은 번호 1. 동치 요약 `0x3473c3469d4c2b0e` 그대로.
-- 남은 것: 86-4·86-5 웹, 86-6 마무리.
+  (리뷰에서 바뀜: 새 클러스터 기본값은 리더의 "VM이 없으면"이 아니라 bootstrap이 만들 때 쓴다 — 아래 리뷰 I4.)
+- **86-4** (`e0ff6f32`): 설정 › 일반 "오버커밋(할당 배율)" 카드(`OvercommitSection` — 켜고 끄기, CPU·메모리 배율, 메모리 위험 상자와
+  확인 체크, 누가·언제 확인, 노드별 배율 목록), 저장 막대의 미리 보기(`POST /overcommit/preview`, 입력이 멈춘 뒤 400 ms), 노드 배율
+  대화상자(`NodeOvercommitDialog` — 노드 상세·노드 목록 ⋯ "노드 배율"), 권유(`overcommit_suggested` — 설정 카드·홈, 사용자별로 닫음).
+- **86-5** (`896fba14`): `limits`가 있으면 홈 자원 카드·노드 카드·자세히 판·노드 상세의 "할당" = 켜기로 된 VM ÷ 할당 가능("할당 3 /
+  32 vCPU · 물리 8 × 4배"), "초과" 꼬리표, "만든 VM 전체"·"모두 켜면 넘음", "문제만" 거르기, 용량 계획의 비율 출처·"바꿔 보기"·비상 복구
+  표시, 오류 문구 ko/en, 경보 `overcommit_exceeded` 편집. `limits`가 없으면 지금 화면 그대로(`LEGACY_CPU_WARN_RATIO`).
+- **리뷰** (86-6 앞, main `7340dab3` 합침 뒤): I1 꺼진 채 두는 HA VM은 복구 때 한도를 보지 않음(`ha::recovery_admission` —
+  `recover_vm`·`recovery_pick`, 같은 함수라 N+1·시뮬레이션·미리 보기도) + 3노드 HA API 시험(`tests/ha.rs`). I2 켜진 채 그 노드에
+  두는 VM이 몫을 늘리면(다음 껐다 켜기에 적용되는 바뀜·켜진 채 노드를 준 만들기 포함) `prepare`가 `room_check` → 409 `overcommit_*`,
+  `reboot`는 다음 켜기 크기가 크면 끄기 전에 같은 검사(`RoomNeed::fits_start`·`running`). I3 미리 보기: 노드별 합의 표(`Assign::indexed`)
+  하나를 지금·제안·한도 없는 사본이 함께, 한도 없는 사본 한 번(`overcommit_hint_with`), HA 판정은 쪽마다 한 번(두 쪽을 함께),
+  리비전·정규화한 제안 5초 캐시(가리기 전 결과 — 주체마다 가림), 주체마다 하나씩(429 `busy`, 웹은 세 번까지 다시 물음), viewer
+  그대로. 20노드 × VM 2,000 시험: 고치기 전 디버그 14초 → 1.4초(시험 한도 디버그 5초·release 500 ms). I4 새 클러스터 기본값은
+  bootstrap(`install_new_cluster_overcommit` — `orbivisord` `create_cluster`)이 첫 설정에 추천값과 표지 `created_with_overcommit_defaults`를
+  한 번에 쓴다. 리더의 `ensure_overcommit_defaults`와 표지 `overcommit_defaults_checked`는 없앴다(빈 업그레이드 클러스터 오인·사람의
+  `null`과 겨룸). I5 선언형 적용·이력 되돌리기는 메모리를 지금 확인한 %보다 올리면 명시 확인(주석
+  `orbivisor.io/acknowledge-memory-risk: "true"`, 되돌리기 요청 `acknowledge_memory_risk`)이 있어야 하고 없으면 그 단계가
+  `memory_risk_unacknowledged`로 막힘, 확인 말은 적용·되돌리기 요청과 단계 감사 줄에(`Adapter::audit_note`·`Step.note`). M1 설계
+  §11.1-3 글, M2 `overcommit_exceeded`는 온라인 노드만, M3 미리 보기·웹 `memoryRisk`가 지운 노드의 덮어쓰기를 무시, M4 메모리 배율을
+  바꾸면 확인 체크가 풀림(설정·노드 대화상자), M5 "바이트 단위로 같음" 글을 "결정은 같고 응답에 선택 칸이 더해짐"으로, M6 비우기의 한도
+  까닭은 묶음 합(`overcommit_bundle_hint`), M7 "모두 켜면 넘음" 풍선 도움말(노드에 놓인 VM만), M8 CLI 배수는 소수 둘째 자리까지(더 잘게면
+  거절), M9 확인이 덮는 바꿈은 `memory_ack`을 다시 적지 않음. 시험 빈칸: 동치 요약에 `recovery_pick`·`failure_outcome`(계획 86 전에 있던
+  칸만)·HA VM의 `ha_capacity`·꺼진 채 두는 HA VM(순번 i % 4 == 3)을 더함 — 새 요약 `0x9e6430d5f40c3e5e`(26,298줄)은 계획 86 전 코드
+  (`ddb43b3c` = `f80aa0e0^`)를 버리는 worktree에 꺼내 같은 시험 파일을 넣고(`ha::pick`의 `admission` 인자만 빼고, `drain::pick_target`을
+  `pub(crate)`로) 돌려 얻었다. 그 밖에 viewer·범위 토큰의 PATCH 403, 폴더 사용자의 미리 보기 `hidden_vms`(API), 오프라인 노드 경보.
+- **86-6**: web-it e2e `overcommit.spec.ts`(`browser_sets_overcommit_limits` — 새 클러스터가 ×4·×1로 시작함을 확인한 뒤 끄고, 설정에서
+  미리 보기를 보고 켜 CPU ×1.0 저장 → 홈 "할당 0 / n vCPU · 물리 n × 1" → 공유 스레드보다 vCPU가 하나 많은 고정 VM 켜기가 409
+  `overcommit_cpu` 쉬운 말 → 노드 배율 ×2.0 대화상자 → 홈 "이 노드 ×2"), 문서 [용량 계획 › 오버커밋(할당 배율)](../../guide/capacity.md#오버커밋할당-배율)
+  (뜻·기본과 상한·VMware·OpenStack·Proxmox 근거·메모리 위험·HA 비상 천장·미리 보기·경보·CLI·선언형), HA 안내 한 단락, 용어집,
+  `docs/index.md`, `data-format.txt`(같은 번호 1). 실험실 확인(설계 §8)·스크린샷 묶음은 남음.
