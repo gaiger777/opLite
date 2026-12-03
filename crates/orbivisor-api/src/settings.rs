@@ -196,7 +196,8 @@ impl OvercommitPatch {
 
 /// 오버커밋 설정 `next`의 메모리 위험 확인을 정한다(설계 §4.3): 모든 메모리 %가 100 이하이면 지우고, 요청이 확인했으면
 /// 새로 적고(`by`·지금·가장 큰 %), 이미 있는 확인이 그만큼을 덮으면 그대로 두며, 아니면 409 `memory_risk_unacknowledged`.
-/// 새로 적었으면 true다.
+/// 새로 적었으면 true다. 이미 있는 확인이 덮으면 확인을 다시 보내도 새로 적지 않는다(리뷰 M9 — 메모리를 올리지 않은
+/// 바꿈이 누가·언제를 덮어쓰지 않게).
 fn settle_memory_ack(
     next: &mut OvercommitSettings,
     previous: Option<&OvercommitSettings>,
@@ -208,6 +209,13 @@ fn settle_memory_ack(
         next.memory_ack = None;
         return Ok(false);
     }
+    if let Some(ack) = previous
+        .and_then(|p| p.memory_ack.clone())
+        .filter(|a| a.max_pct >= max)
+    {
+        next.memory_ack = Some(ack);
+        return Ok(false);
+    }
     if acknowledged {
         next.memory_ack = Some(MemoryRiskAck {
             by: by.to_string(),
@@ -216,19 +224,13 @@ fn settle_memory_ack(
         });
         return Ok(true);
     }
-    match previous.and_then(|p| p.memory_ack.clone()) {
-        Some(ack) if ack.max_pct >= max => {
-            next.memory_ack = Some(ack);
-            Ok(false)
-        }
-        _ => Err(ApiError::conflict(
-            "memory_risk_unacknowledged",
-            format!(
-                "a memory ratio of {} needs acknowledge_memory_risk: this build cannot reclaim memory (no balloon or KSM), so if VMs really use more than the node has, the kernel kills VMs",
-                orbivisor_types::overcommit::ratio_text(max)
-            ),
-        )),
-    }
+    Err(ApiError::conflict(
+        "memory_risk_unacknowledged",
+        format!(
+            "a memory ratio of {} needs acknowledge_memory_risk: this build cannot reclaim memory (no balloon or KSM), so if VMs really use more than the node has, the kernel kills VMs",
+            orbivisor_types::overcommit::ratio_text(max)
+        ),
+    ))
 }
 
 /// 오버커밋 설정을 검증한다(400 `invalid_overcommit`).
@@ -258,8 +260,13 @@ fn overcommit_note(next: Option<&OvercommitSettings>) -> String {
 /// 지운 노드의 덮어쓰기를 걷어 낸다(`nodes`에 없는 id).
 fn drop_gone_nodes(spec: &mut SettingsSpec, nodes: &[Node]) {
     if let Some(o) = spec.overcommit.as_mut() {
-        o.nodes.retain(|id, _| nodes.iter().any(|n| n.id == *id));
+        drop_gone_overrides(o, nodes);
     }
+}
+
+/// 지운 노드(`nodes`에 없는 id)의 덮어쓰기를 뺀다 — 미리 보기가 지금 설정에 남은 낡은 항목으로 400을 내지 않게(리뷰 M3).
+pub(crate) fn drop_gone_overrides(o: &mut OvercommitSettings, nodes: &[Node]) {
+    o.nodes.retain(|id, _| nodes.iter().any(|n| n.id == *id));
 }
 
 /// 노드를 지우면 그 노드의 오버커밋 덮어쓰기를 지운다(`DELETE /nodes/{key}`). 없으면 쓰지 않는다.

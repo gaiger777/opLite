@@ -4610,18 +4610,36 @@ const SETTING_KEYS: &[&str] = &[
     "overcommit.memory",
 ];
 
-/// 오버커밋 배수(`4`, `4.0`, `1.25`, `x4`, `×1.5`)를 백분율 정수로. 범위는 API가 본다.
+/// 오버커밋 배수(`4`, `4.0`, `1.25`, `x4`, `×1.5`)를 백분율 정수로. 서버는 1 % 단위로 저장하므로 소수 둘째 자리보다 잘게
+/// 준 값(`1.234`)은 몰래 반올림하지 않고 거절한다(리뷰 M8). 범위는 API가 본다.
 fn overcommit_pct(key: &str, v: &str) -> anyhow::Result<u16> {
     let t = v
         .trim()
         .trim_start_matches(['x', 'X', '×'])
         .trim_end_matches(['x', 'X']);
-    let ratio: f64 = t
+    let bad = || anyhow::anyhow!("{key} must be a ratio such as 4 or 1.25 (got {v:?})");
+    let (whole, frac) = t.split_once('.').unwrap_or((t, ""));
+    if whole.is_empty() || !whole.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    if !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    if frac.trim_end_matches('0').len() > 2 {
+        return Err(anyhow::anyhow!(
+            "{key} takes at most two decimals (steps of 0.01 — the ratio is stored as a whole percent); got {v:?}"
+        ));
+    }
+    let whole: u32 = whole.parse().map_err(|_| bad())?;
+    let cents: u32 = format!("{:0<2}", &frac[..frac.len().min(2)])
         .parse()
-        .ok()
-        .filter(|r: &f64| r.is_finite() && *r > 0.0 && *r <= 100.0)
-        .ok_or_else(|| anyhow::anyhow!("{key} must be a ratio such as 4 or 1.25 (got {v:?})"))?;
-    Ok((ratio * 100.0).round() as u16)
+        .map_err(|_| bad())?;
+    let pct = whole
+        .checked_mul(100)
+        .and_then(|w| w.checked_add(cents))
+        .filter(|p| *p > 0 && *p <= 10_000)
+        .ok_or_else(bad)?;
+    Ok(pct as u16)
 }
 
 /// `cpu.pinned` 값: `x86_64:Haswell-v4,-hle;aarch64:neoverse-n1`(빈 값은 없음)
@@ -18403,6 +18421,15 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         );
         assert!(body(&["overcommit=maybe"]).is_err());
         assert!(body(&["overcommit.cpu=four"]).is_err());
+        // 리뷰 M8: 1 % 단위보다 잘게 준 값은 반올림하지 않고 거절한다(끝의 0은 괜찮다).
+        let fine = body(&["overcommit.memory=1.234"]).unwrap_err().to_string();
+        assert!(fine.contains("at most two decimals"), "{fine}");
+        assert_eq!(
+            body(&["overcommit.memory=1.250"]).unwrap(),
+            body(&["overcommit.memory=1.25"]).unwrap()
+        );
+        assert!(body(&["overcommit.cpu=0"]).is_err());
+        assert!(body(&["overcommit.cpu=.5"]).is_err());
         assert!(body(&["overcommit.cpu=-1"]).is_err());
         assert!(body(&["overcommit=off", "overcommit.cpu=4"]).is_err());
     }

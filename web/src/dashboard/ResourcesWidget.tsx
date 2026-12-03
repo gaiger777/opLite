@@ -844,7 +844,7 @@ export function DefinedValue({ text, over }: { text: string; over: boolean }) {
       {over && (
         <span
           data-hint
-          title={t("home.oc.allOn")}
+          title={t("home.oc.allOnHint")}
           className="text-xs font-normal text-muted-foreground max-md:sr-only"
         >
           · {t("home.oc.allOn")}

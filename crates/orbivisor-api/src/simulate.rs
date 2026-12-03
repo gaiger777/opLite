@@ -606,6 +606,30 @@ pub(crate) mod tests {
         assert!(out.nodes_after.iter().all(|n| n.limits.is_none()));
     }
 
+    /// 계획 86 리뷰 I1: 꺼진 채 두는 HA VM(`state: stopped`)은 옮겨도 켜지 않아 자리를 잡지 않으므로 어떤 한도에도 막히지
+    /// 않는다 — 비상 천장으로도 꽉 찬 노드로 옮기고 "못 옮김"으로도, 판정을 낮추는 것으로도 보이지 않는다.
+    #[test]
+    fn a_stopped_ha_vm_is_never_stranded_by_the_limits() {
+        let (a, b) = (node("a", 4096), node("b", 4096));
+        let mut parked = vm("parked", &a, 4096, Some(json!({ "state": "stopped" })));
+        parked.spec.power = orbivisor_types::vm::PowerState::Stopped;
+        let inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![vm("full", &b, 4096, None), parked],
+            limits: Some(orbivisor_types::overcommit::OvercommitSettings {
+                cpu_pct: 100,
+                memory_pct: 100,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let out = failure_outcome(&inv, &[a.id], all, &Scorer::default());
+        assert!(out.stranded.is_empty(), "{:?}", out.stranded);
+        assert_eq!(names(&inv, &out), vec![("parked".into(), "b".into())]);
+        assert!(out.moves[0].stays_stopped);
+        assert_eq!(out.level(), ReadinessLevel::Ok);
+    }
+
     /// 리뷰 1: 추정 사용은 노드가 잰 사용 메모리에서 hugepages 풀 예약을 뺀 뒤 옮겨 온 VM의 RSS를 더해 보통 메모리와
     /// 견준다(풀 예약을 두 번 세어 `oom_risk`를 잘못 내지 않게).
     #[test]

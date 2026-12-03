@@ -134,6 +134,30 @@ it("asks for the memory risk before a node goes above ×1.0", async () => {
   );
 });
 
+// 리뷰 M4: 확인한 뒤 메모리 배율을 바꾸면 확인 체크가 풀린다.
+it("asks for the memory risk again after the node's memory ratio changes", async () => {
+  const sent = setup({ cpu_pct: 400, memory_pct: 100 });
+  renderPage(<NodeDetailPage />, at);
+  const dialog = await openDialog();
+  const memory = within(dialog).getByRole("spinbutton", { name: "Memory ratio" });
+  await userEvent.type(memory, "1.2");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await userEvent.click(
+    within(dialog).getByRole("checkbox", {
+      name: "I understand the risk and apply it (up to ×1.2)",
+    }),
+  );
+  await userEvent.clear(memory);
+  await userEvent.type(memory, "1.4");
+  expect(
+    within(dialog).getByRole("checkbox", {
+      name: "I understand the risk and apply it (up to ×1.4)",
+    }),
+  ).not.toBeChecked();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  expect(sent.patches).toEqual([]);
+});
+
 it("cannot set node ratios while the cluster limit is off", async () => {
   setup();
   renderPage(<NodeDetailPage />, at);

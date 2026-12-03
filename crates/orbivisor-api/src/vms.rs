@@ -47,9 +47,9 @@ use crate::resources::{
 };
 use crate::revision::{TASK, WARNING};
 use crate::scheduler::{
-    HaCapacity, Inventory, ScheduleError, cpu_receives, cpu_starts, disk_moves, ha_capacity,
-    host_cpu_warning, migration_fits, migration_moves, numa_receives, numa_starts, room_receives,
-    room_starts, schedule_with,
+    HaCapacity, Inventory, RoomNeed, ScheduleError, cpu_receives, cpu_starts, disk_moves,
+    ha_capacity, host_cpu_warning, migration_fits, migration_moves, numa_receives, numa_starts,
+    room_receives, room_starts, schedule_with,
 };
 use crate::score::{self, Scorer};
 use crate::snapshots::{
@@ -508,6 +508,20 @@ pub(crate) fn prepare_with(
         // 새 규칙을 어겨도 옮기거나 막지 않는다(위반으로 보인다).
         let placed = current
             .is_some_and(|v| v.spec.power == PowerState::Running && v.spec.node == Some(node_id));
+        // 계획 86 리뷰 I2: 켜진 채 그 노드에 두는 VM이 몫을 늘리면(켜진 채 만들기·켜기로 바꾸기·도는 VM의 스펙 늘리기 —
+        // 핫플러그든 다음 껐다 켜기든) 그 노드의 오버커밋 한도 안이어야 한다(409 `overcommit_*`). 늘리지 않는 고치기는
+        // 넘친 노드(비율을 낮춘 뒤)에서도 막지 않는다.
+        if vm.spec.power == PowerState::Running && inv.limits.is_some() {
+            let want = RoomNeed::of(vm);
+            let had = current
+                .filter(|_| placed)
+                .map(RoomNeed::of)
+                .unwrap_or_default();
+            if want.vcpus > had.vcpus || want.memory_mib > had.memory_mib {
+                inv.room_check(node, want, &[id], &Assign::default())
+                    .map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;
+            }
+        }
         if vm.spec.power == PowerState::Running && !placed {
             let broken = hard_violations(vm, node, &inv, &Assign::default());
             if !broken.is_empty() {
@@ -2390,6 +2404,16 @@ pub(crate) async fn act_on_vm(
                             vm.name
                         ),
                     ));
+                }
+                // 계획 86 리뷰 I2: 다음 켜기에 적용될 큰 크기(한도를 끈 동안 받았거나 비율을 낮추기 전에 받은 것)가
+                // 그 노드의 한도를 넘으면 끄기 전에 거절한다.
+                let pending = RoomNeed::fits_start(&vm.spec);
+                let running = RoomNeed::running(&vm);
+                if inv.limits.is_some()
+                    && (pending.vcpus > running.vcpus || pending.memory_mib > running.memory_mib)
+                {
+                    inv.room_check(&node, pending, &[vm.id], &Assign::default())
+                        .map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;
                 }
             }
             (TaskOp::VmReboot, vm)

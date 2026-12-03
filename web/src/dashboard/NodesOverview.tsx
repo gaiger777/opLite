@@ -198,7 +198,7 @@ function useNodeFacts(row: CapacityRow, capacity: Capacity | undefined, vms: Vm[
       over: boolean,
     ) =>
       !over && defined !== undefined && defined > limit ? (
-        <span data-hint className="whitespace-nowrap">
+        <span data-hint className="whitespace-nowrap" title={t("home.oc.allOnHint")}>
           · {t("home.oc.definedOver", { value: text })}
         </span>
       ) : null;

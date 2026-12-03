@@ -144,7 +144,7 @@ pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
 pub use incoming::{IncomingConfig, IncomingMigrations};
 pub use janitor::{ClusterJanitor, ClusterJanitorConfig};
-pub use overcommit_api::ensure_overcommit_defaults;
+pub use overcommit_api::install_new_cluster_overcommit;
 pub use ovn_sync::{
     OvnSync, OvnSyncConfig, OvnSyncer, OvnTransport, SyncOutcome, client_tls as ovn_client_tls,
 };

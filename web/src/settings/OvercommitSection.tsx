@@ -69,6 +69,7 @@ function changedRows(v: OcValues, current: OcValues): Row[] {
 export function ocErrors(
   v: OcValues,
   oc: OvercommitSettings | undefined,
+  known?: readonly string[],
 ): Partial<Record<"cpu" | "memory" | "ack", string>> {
   if (!v.on) return {};
   const cpu = parseRatio(v.cpu, CPU_PCT);
@@ -77,7 +78,7 @@ export function ocErrors(
     ...(cpu === null && { cpu: "settingsUi.overcommit.errors.cpu" }),
     ...(memory === null && { memory: "settingsUi.overcommit.errors.memory" }),
     ...(memory !== null &&
-      memoryRisk(memory, oc?.nodes, oc?.memory_ack).needsAck &&
+      memoryRisk(memory, oc?.nodes, oc?.memory_ack, known).needsAck &&
       !v.ack && { ack: "settingsUi.overcommit.errors.ack" }),
   };
 }
@@ -90,11 +91,12 @@ export function ocPatch(
   v: OcValues,
   current: OcValues,
   oc: OvercommitSettings | undefined,
+  known?: readonly string[],
 ): SettingsPatch {
   if (!v.on) return current.on ? { overcommit: null } : {};
   const cpu = parseRatio(v.cpu, CPU_PCT)!;
   const memory = parseRatio(v.memory, MEMORY_PCT)!;
-  const ack = memoryRisk(memory, oc?.nodes, oc?.memory_ack).needsAck;
+  const ack = memoryRisk(memory, oc?.nodes, oc?.memory_ack, known).needsAck;
   return {
     overcommit: {
       ...((!current.on || cpu !== oc?.cpu_pct) && { cpu_pct: cpu }),
@@ -124,6 +126,7 @@ export function OvercommitSection({ write, order }: { write: boolean; order: num
   const [shown, setShown] = useState<ReturnType<typeof ocErrors>>({});
   const [open, setOpen] = useState<Partial<Record<"cpu" | "memory", boolean>>>({});
   const oc = settings.data?.spec.overcommit;
+  const known = nodes.data?.map((n) => n.id);
   const current = settings.data ? ocValues(settings.data.spec) : null;
   const values = current && { ...current, ...edited };
   const rows = values && current ? changedRows(values, current) : [];
@@ -148,7 +151,7 @@ export function OvercommitSection({ write, order }: { write: boolean; order: num
     title,
     changes: rows.map((row) => names[row]),
     validate() {
-      const errors = values ? ocErrors(values, oc) : {};
+      const errors = values ? ocErrors(values, oc, known) : {};
       setShown(errors);
       if (errors.cpu || errors.memory || errors.ack) {
         setOpen((o) => ({
@@ -164,7 +167,7 @@ export function OvercommitSection({ write, order }: { write: boolean; order: num
       if (!values || !current) return;
       setError(null);
       try {
-        await patchSettings(queryClient, latest.revision, ocPatch(values, current, oc));
+        await patchSettings(queryClient, latest.revision, ocPatch(values, current, oc, known));
         setEdited(null);
         setOpen({});
         setShown({});
@@ -184,11 +187,17 @@ export function OvercommitSection({ write, order }: { write: boolean; order: num
   if (!values || !current || !supportsOvercommit(nodes.data)) {
     return null;
   }
-  const change = (patch: Partial<OcValues>) => setEdited((e) => ({ ...e, ...patch }));
+  // 메모리 배율이 바뀌면 앞서 한 위험 확인은 그 값의 것이 아니다(리뷰 M4): 확인을 다시 받는다.
+  const change = (patch: Partial<OcValues>) =>
+    setEdited((e) => ({
+      ...e,
+      ...patch,
+      ...(patch.memory !== undefined && patch.memory !== values.memory && { ack: false }),
+    }));
   const toggle = (row: "cpu" | "memory") => (next: boolean) =>
     setOpen((o) => ({ ...o, [row]: next }));
   const disabled = !write || busy;
-  const risk = memoryPct !== null ? memoryRisk(memoryPct, oc?.nodes, oc?.memory_ack) : null;
+  const risk = memoryPct !== null ? memoryRisk(memoryPct, oc?.nodes, oc?.memory_ack, known) : null;
   const ackRatio = risk ? ratioText(risk.max) : "";
   const overrides = Object.entries(oc?.nodes ?? {})
     .map(([id, o]) => ({ id, o, node: nodes.data?.find((n) => n.id === id) }))

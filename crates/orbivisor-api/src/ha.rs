@@ -57,7 +57,7 @@ use crate::placement::{self, Assign, Candidate};
 use crate::placement_board::HaBoard;
 use crate::power_fence::{PowerFence, PowerOff, power_off};
 use crate::scheduler::{
-    Admission, Inventory, disk_moves, failover_shortfall, node_fits, replica_fits_admit,
+    Admission, Inventory, disk_moves, failover_shortfall, node_fits_admit, replica_fits_admit,
     replica_migration_fits, replica_migration_fits_with, replica_moves, reserve_check,
     vm_fits_admit,
 };
@@ -615,6 +615,17 @@ fn priority(vm: &Vm) -> u8 {
         .ha
         .as_ref()
         .map_or(DEFAULT_HA_PRIORITY, |ha| ha.priority)
+}
+
+/// 죽은 노드의 VM을 복구할 때 오버커밋 한도의 천장(계획 86 §5.3): 켜는 VM은 비상 천장([`Admission::Failover`]), 꺼진 채
+/// 두는 VM은 옮겨도 자리를 잡지 않으므로([`count_move`]) 한도를 보지 않는다([`Admission::Unlimited`] — 리뷰 I1: 한도에 막혀
+/// 죽은 노드에 남지 않게).
+pub(crate) fn recovery_admission(vm: &Vm) -> Admission {
+    if stays_stopped(vm) {
+        Admission::Unlimited
+    } else {
+        Admission::Failover
+    }
 }
 
 /// `state: stopped`인 HA VM: 옮기되 켜지 않는다.
@@ -1267,12 +1278,13 @@ async fn recover_vm(
     };
     let starts = !stays_stopped(vm);
     // 꺼진 채 두는 VM은 복제본으로 옮기지 않는다([`recovery_pick`]). 켜는 VM의 전용 CPU·hugepages는 이 회차에 먼저
-    // 옮긴 VM의 자리(`assign`)까지 센다(계획 64).
+    // 옮긴 VM의 자리(`assign`)까지 센다(계획 64). 꺼진 채 두는 VM은 자리를 잡지 않으므로 오버커밋 한도를 보지 않는다
+    // ([`recovery_admission`]).
     let fits = |n: &Node| {
         if starts {
             replica_fits_admit(vm, inv, n, assign, Admission::Failover).is_ok()
         } else {
-            node_fits(&vm.spec, inv, n).is_ok()
+            node_fits_admit(&vm.spec, inv, n, Admission::Unlimited).is_ok()
         }
     };
     let limit = queue.limit;
@@ -1779,32 +1791,17 @@ pub(crate) fn recovery_pick(
     failed: &Node,
 ) -> Pick {
     let replicas = !stays_stopped(vm);
+    let admission = recovery_admission(vm);
     // 계획 59: TPM 상태를 가진 노드가 죽었으면 지금 것의 사본을 가진 노드에서만 켠다. 없으면 켜지 않는다(새 TPM으로
     // 몰래 켜면 게스트가 복구 키를 묻고 멈추거나 봉인한 비밀을 잃는다 — 사람이 고른다).
     if replicas && let Some((holder, copies)) = tpm_copies(vm, inv, failed) {
         let eligible = |n: &Node| eligible(n) && copies.contains(&n.id);
-        return match pick(
-            vm,
-            inv,
-            assign,
-            eligible,
-            scorer,
-            replicas,
-            Admission::Failover,
-        ) {
+        return match pick(vm, inv, assign, eligible, scorer, replicas, admission) {
             Pick::NoNode(_) => Pick::NoNode(Some(tpm_unavailable(&vm.name, Some(&holder)))),
             other => other,
         };
     }
-    match pick(
-        vm,
-        inv,
-        assign,
-        eligible,
-        scorer,
-        replicas,
-        Admission::Failover,
-    ) {
+    match pick(vm, inv, assign, eligible, scorer, replicas, admission) {
         Pick::NoNode(None) if !replicas && !disk_moves(&vm.spec, inv, None).is_empty() => {
             Pick::NoNode(Some(format!(
                 "{NO_NODE}: VM is stopped; its newest data is on node {:?}",

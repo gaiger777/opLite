@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { useSettings } from "@/api/live";
+import { useList, useSettings } from "@/api/live";
 import type { Node, SettingsPatch } from "@/api/types";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
@@ -42,6 +42,7 @@ export function nodeOvercommitPatch(
   nodeId: string,
   cpu: number | null,
   memory: number | null,
+  known?: readonly string[],
 ): SettingsPatch {
   const nodes = { ...oc.nodes };
   if (cpu === null && memory === null) {
@@ -52,7 +53,7 @@ export function nodeOvercommitPatch(
       ...(memory !== null && { memory_pct: memory }),
     };
   }
-  const ack = memoryRisk(oc.memory_pct, nodes, oc.memory_ack).needsAck;
+  const ack = memoryRisk(oc.memory_pct, nodes, oc.memory_ack, known).needsAck;
   return {
     overcommit: { nodes: { [nodeId]: { cpu_pct: cpu, memory_pct: memory } } },
     ...(ack && { acknowledge_memory_risk: true }),
@@ -71,6 +72,7 @@ export function NodeOvercommitDialog({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const settings = useSettings();
+  const known = useList("node").data?.map((n) => n.id);
   const oc = settings.data?.spec.overcommit;
   const saved = oc?.nodes?.[node.id];
   const [cpu, setCpu] = useState(saved?.cpu_pct != null ? ratioText(saved.cpu_pct) : "");
@@ -84,7 +86,7 @@ export function NodeOvercommitDialog({
   const valid = cpuPct !== undefined && memoryPct !== undefined;
   const unchanged =
     valid && cpuPct === (saved?.cpu_pct ?? null) && memoryPct === (saved?.memory_pct ?? null);
-  const patch = oc && valid ? nodeOvercommitPatch(oc, node.id, cpuPct, memoryPct) : null;
+  const patch = oc && valid ? nodeOvercommitPatch(oc, node.id, cpuPct, memoryPct, known) : null;
   const needsAck = !!patch?.acknowledge_memory_risk;
   const preview = useOvercommitPreview(
     oc && valid && !unchanged
@@ -160,7 +162,11 @@ export function NodeOvercommitDialog({
             range={MEMORY_PCT}
             value={memory}
             placeholder={t("settingsUi.overcommit.dialog.placeholder", { ratio: clusterMemory })}
-            onChange={setMemory}
+            onChange={(next) => {
+              // 메모리 배율이 바뀌면 앞서 한 위험 확인을 다시 받는다(리뷰 M4).
+              if (next !== memory) setAck(false);
+              setMemory(next);
+            }}
             {...a11y}
           />
         )}
@@ -174,6 +180,7 @@ export function NodeOvercommitDialog({
           onClick={() => {
             setCpu("");
             setMemory("");
+            setAck(false);
             setErrors({});
           }}
         >

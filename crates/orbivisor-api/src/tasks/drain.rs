@@ -327,7 +327,8 @@ pub(crate) fn target(
                 return Err(reason);
             }
             // 계획 86: 받을 노드가 오버커밋 한도에만 막혔으면 그 까닭(가장 여유 있는 노드)
-            if let Some(reason) = crate::scheduler::overcommit_hint(&bundle[0], inv, Some(node)) {
+            if let Some(reason) = crate::scheduler::overcommit_bundle_hint(bundle, inv, Some(node))
+            {
                 return Err(reason);
             }
             // 옮길 디스크가 없었다면(공유 디스크처럼) 받을 노드가 있었으면 풀 때문이다.

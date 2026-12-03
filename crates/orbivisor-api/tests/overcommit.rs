@@ -211,6 +211,121 @@ async fn memory_overcommit_needs_an_acknowledgement_that_is_recorded() {
     assert_error(&got, StatusCode::BAD_REQUEST, "invalid_request");
 }
 
+/// 리뷰 I5: 선언형 적용과 이력 되돌리기는 메모리를 지금 확인한 %보다 올릴 때 명시 확인(문서 주석
+/// `orbivisor.io/acknowledge-memory-risk: "true"`, 되돌리기 요청 `acknowledge_memory_risk: true`)이 있어야 한다 — 없으면 그
+/// 단계가 막히고(매니페스트의 `memory_ack`은 확인이 아니다), 있으면 적용하는 주체의 확인으로 적고 요청·단계 감사 줄에 남긴다.
+/// 리뷰 M9: 확인이 덮는 바꿈은 확인을 다시 보내도 누가·언제를 덮어쓰지 않는다.
+#[tokio::test]
+async fn declarative_apply_and_history_restore_need_an_explicit_memory_acknowledgement() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let settings_doc = |memory: u32, ack: bool, extra: Value| {
+        let mut d = json!({
+            "apiVersion": "orbivisor.io/v1", "kind": "Settings", "metadata": { "name": "cluster" },
+            "spec": { "overcommit": { "cpu_pct": 400, "memory_pct": memory } }
+        });
+        if ack {
+            d["metadata"]["annotations"] =
+                json!({ "orbivisor.io/acknowledge-memory-risk": "true" });
+        }
+        if let Value::Object(o) = extra {
+            d["spec"]["overcommit"].as_object_mut().unwrap().extend(o);
+        }
+        json!({ "documents": [d] })
+    };
+    // 매니페스트가 memory_ack을 적어도 확인이 아니다: 막힘
+    let (status, plan) = admin
+        .post(
+            "/apply",
+            settings_doc(
+                120,
+                false,
+                json!({ "memory_ack": { "by": "mallory", "at": 1, "max_pct": 150 } }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{plan}");
+    assert_eq!(plan["code"], "plan_blocked", "{plan}");
+    assert!(
+        plan.to_string().contains("memory_risk_unacknowledged"),
+        "{plan}"
+    );
+    assert!(stored(&env).overcommit.is_none());
+
+    // 주석으로 확인하면 적용하는 주체(admin)의 확인으로 적고 감사 줄에 남긴다.
+    let (status, started) = admin
+        .post("/apply", settings_doc(120, true, json!({})))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let task = admin.wait_task(&started["task"]).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let ack = stored(&env).overcommit.unwrap().memory_ack.unwrap();
+    assert_eq!((ack.by.as_str(), ack.max_pct), ("admin", 120));
+    // 확인이 덮는 바꿈(CPU만)은 확인을 다시 보내도 그대로다(M9).
+    let (status, got) = set(
+        &admin,
+        json!({ "overcommit": { "cpu_pct": 800 }, "acknowledge_memory_risk": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        stored(&env).overcommit.unwrap().memory_ack,
+        Some(ack.clone())
+    );
+    let (status, history) = admin.get("/history/settings/cluster").await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    let at_120 = history["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["revision"].as_u64().unwrap())
+        .max()
+        .unwrap();
+    // ×1.0으로 내리면 확인이 지워진다.
+    let (status, got) = set(&admin, json!({ "overcommit": { "memory_pct": 100 } })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert!(stored(&env).overcommit.unwrap().memory_ack.is_none());
+
+    // 이력에서 ×1.2로 되돌리기: 확인 없으면 막힘(그때의 memory_ack이 있어도), 있으면 적용·감사
+    let body = json!({ "revision": at_120 });
+    let (status, plan) = admin.post("/history/settings/cluster/restore", body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{plan}");
+    assert!(
+        plan.to_string().contains("memory_risk_unacknowledged"),
+        "{plan}"
+    );
+    let (status, started) = admin
+        .post(
+            "/history/settings/cluster/restore",
+            json!({ "revision": at_120, "acknowledge_memory_risk": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let task = admin.wait_task(&started["task"]).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let o = stored(&env).overcommit.unwrap();
+    assert_eq!(o.memory_pct, 120);
+    assert_eq!(o.memory_ack.unwrap().max_pct, 120);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let (_, audit) = admin.get("/audit?limit=200").await;
+        let text = audit.to_string();
+        let restore = text.contains("history restore settings cluster") && text.contains(&format!(
+            "history restore settings cluster -> r{at_120}; memory overcommit ×1.2 acknowledged by admin"
+        ));
+        let apply = text.contains("apply (1 create, 0 update, 0 delete, plan")
+            && text.contains("); memory overcommit ×1.2 acknowledged by admin");
+        let step = text.contains("apply create Settings cluster (plan")
+            && text.contains("apply update Settings cluster (plan");
+        if restore && apply && step {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{text}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
 /// 노드 덮어쓰기: 준 노드·칸만 바꾸고 `null`로 지운다. 없는 노드·위트니스는 400, 한도가 꺼진 채 덮어쓰기만 주면 400,
 /// 노드를 지우면 그 덮어쓰기도 지운다.
 #[tokio::test]
@@ -607,6 +722,91 @@ async fn hotplug_growth_stays_within_the_limits() {
     assert!(status.is_success(), "{body}");
 }
 
+/// 리뷰 I2: 도는 VM의 스펙을 늘려 다음 껐다 켜기에 적용되는 바뀜(핫플러그 없는 노드)도 그 노드의 한도 안이어야 한다(409
+/// `overcommit_*`). 켜진 채 노드를 주는 만들기도 같다. 한도를 끈 동안 받아 둔 큰 크기는 껐다 켜기가 거절한다(끄기 전에).
+#[tokio::test]
+async fn growing_a_running_vm_for_the_next_restart_stays_within_the_limits() {
+    let mut env = Env::start().await;
+    let (admin, _node2) = two_nodes_at_one(&mut env).await;
+    let (status, body) = admin
+        .post("/vms", vm("web", 2, 1024, false, Some(env.node)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (status, body) = admin
+        .post("/vms", vm("other", 1, 512, true, Some(env.node)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // 켜진 채 꽉 찬 노드를 주는 만들기
+    let got = admin
+        .post("/vms", vm("pinned", 2, 512, true, Some(env.node)))
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "overcommit_cpu");
+
+    // 앞 고치기의 핫플러그 Task(다음 켜기에 적용할 것을 기록)가 끝날 때까지 다시 보낸다.
+    let put = |cores: u32, memory: u32| {
+        let admin = &admin;
+        async move {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let (_, current) = admin.get("/vms/web").await;
+                let mut spec = current["spec"].clone();
+                spec["cpu"]["cores"] = json!(cores);
+                spec["memory_mib"] = json!(memory);
+                let got = admin
+                    .put(
+                        "/vms/web",
+                        json!({ "spec": spec }),
+                        current["revision"].as_u64(),
+                    )
+                    .await;
+                if got.1["code"] != "vm_busy" || std::time::Instant::now() > deadline {
+                    return got;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    };
+    // 이 노드는 핫플러그를 알리지 않는다: 바뀜은 다음 껐다 켜기에 적용된다. 4 vCPU: other 1 + web 4 = 5
+    let got = put(4, 1024).await;
+    assert_error(&got, StatusCode::CONFLICT, "overcommit_cpu");
+    assert!(
+        got.1["message"]
+            .as_str()
+            .unwrap()
+            .contains("the VM needs 4 vCPUs"),
+        "{}",
+        got.1
+    );
+    let got = put(2, 8000).await;
+    assert_error(&got, StatusCode::CONFLICT, "overcommit_memory");
+    let (status, body) = put(3, 1024).await;
+    assert!(status.is_success(), "{body}");
+    // 줄이기·늘리지 않는 고치기는 늘 받는다.
+    let (status, body) = put(2, 1024).await;
+    assert!(status.is_success(), "{body}");
+
+    // 한도를 끈 동안 받아 둔 4 vCPU는 한도를 다시 켠 뒤 껐다 켜기가 거절한다.
+    let (status, got) = set(&admin, json!({ "overcommit": null })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let (status, body) = put(4, 1024).await;
+    assert!(status.is_success(), "{body}");
+    let (status, got) = set(
+        &admin,
+        json!({ "overcommit": { "cpu_pct": 100, "memory_pct": 100 } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let got = admin.post("/vms/web/actions/reboot", json!({})).await;
+    assert_error(&got, StatusCode::CONFLICT, "overcommit_cpu");
+    // 자리가 나면 껐다 켠다.
+    let (status, body) = admin.post("/vms/other/actions/stop", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let (status, body) = admin.post("/vms/web/actions/reboot", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+}
+
 /// 비우기: 받을 노드가 한도에만 막히면 그 VM은 남고 까닭(가장 여유 있는 노드)이 Task에 남는다.
 #[tokio::test]
 async fn drains_leave_vms_that_no_node_has_room_for() {
@@ -795,25 +995,149 @@ async fn preview_changes_nothing_and_names_what_would_change() {
     assert_eq!(env.cluster.revision(), before + 1);
 }
 
-/// 새 클러스터 기본값(설계 §4.4): 템플릿 아닌 VM이 없으면 리더가 ×4.0·×1.0을 한 번 쓰고 표지를 적는다 — 그 뒤 사람이
-/// 끄면(`null`) 다시 쓰지 않는다. VM이 있는(업그레이드한) 클러스터는 표지만 적고 한도 없는 옛 동작 그대로다. 기능을 모르는
-/// 노드가 있으면 아무것도 하지 않는다.
+/// 리뷰 시험 빈칸: 설정을 바꾸는 것은 루트 `cluster.admin`뿐 — viewer와 범위를 좁힌 토큰(관리자가 만든 것이라도)의 PATCH는
+/// 403이고 아무것도 바뀌지 않는다.
 #[tokio::test]
-async fn new_clusters_get_the_recommended_limits_once() {
+async fn only_cluster_admins_change_the_overcommit_settings() {
     let env = Env::start().await;
     let admin = env.admin().await;
-    let nodes = || env.cluster.list::<NodeSpec>().unwrap().1;
-    let mut old = nodes();
-    old[0].status.features.retain(|f| f != OVERCOMMIT);
-    assert!(!orbivisor_api::ensure_overcommit_defaults(&env.state, &old).await);
+    let viewer = env.user("vera", "viewer").await;
+    let body = json!({ "overcommit": { "cpu_pct": 800, "memory_pct": 100 } });
+    let (status, got) = viewer.patch("/settings", body.clone(), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
+    let (status, token) = admin
+        .post(
+            "/tokens",
+            json!({ "name": "ci", "scope": {
+                "privileges": ["cluster.read", "system.read"],
+                "targets": [{ "type": "root" }],
+            } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{token}");
+    let ci = Client {
+        base: admin.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(token["secret"].as_str().unwrap().to_string()),
+    };
+    let (status, got) = ci.patch("/settings", body.clone(), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
+    let (status, got) = ci
+        .patch(
+            "/settings",
+            json!({ "overcommit": { "memory_pct": 130 }, "acknowledge_memory_risk": true }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
     assert!(stored(&env).overcommit.is_none());
+    // 읽기(미리 보기)는 된다.
+    let (status, got) = ci.post("/overcommit/preview", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+}
 
-    // 템플릿만 있으면 빈 클러스터다.
-    let mut tpl = vm_request("golden");
-    tpl["spec"]["template"] = json!(true);
-    let (status, body) = admin.post("/vms", tpl).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    assert!(orbivisor_api::ensure_overcommit_defaults(&env.state, &nodes()).await);
+/// 리뷰 시험 빈칸: 미리 보기의 "더는 켜지 못하는 꺼진 VM"은 폴더 하나만 보는 사람에게 그 폴더의 VM만 이름으로, 나머지는 수
+/// (`hidden_vms`)로 보인다. 리뷰 M3: 지금 설정에 지운 노드의 덮어쓰기가 남아 있어도 400이 아니다.
+#[tokio::test]
+async fn preview_names_only_the_vms_a_folder_scoped_user_can_see() {
+    let mut env = Env::start().await;
+    let (admin, node2) = two_nodes_at_one(&mut env).await;
+    let (status, got) = set(&admin, json!({ "overcommit": { "cpu_pct": 200 } })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    for (name, on) in [("busy1", env.node), ("busy2", node2)] {
+        let (status, body) = admin.post("/vms", vm(name, 4, 512, true, Some(on))).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let (_, mine) = admin
+        .post("/folders", json!({ "name": "mine", "kind": "vm" }))
+        .await;
+    let (_, theirs) = admin
+        .post("/folders", json!({ "name": "theirs", "kind": "vm" }))
+        .await;
+    for (name, folder) in [("a", &mine), ("b", &theirs)] {
+        let mut req = vm(name, 2, 512, false, None);
+        req["spec"]["folder"] = folder["id"].clone();
+        let (status, body) = admin.post("/vms", req).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    // alice: 루트 읽기(cluster.read, 아래로 내리지 않음) + 폴더 mine의 operator
+    let (status, user) = admin
+        .post(
+            "/users",
+            json!({ "name": "alice", "password": "password-1", "role": "none" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{user}");
+    let (status, role) = admin
+        .post(
+            "/access-roles",
+            json!({ "name": "reader", "privileges": ["cluster.read"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{role}");
+    for grant in [
+        json!({ "principal": { "type": "user", "id": user["id"] },
+                "role": { "type": "custom", "id": role["id"] },
+                "target": { "type": "root" }, "propagate": false }),
+        json!({ "principal": { "type": "user", "id": user["id"] },
+                "role": { "type": "builtin", "role": "operator" },
+                "target": { "type": "folder", "id": mine["id"] } }),
+    ] {
+        let (status, body) = admin.post("/grants", grant).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let alice = env.login("alice", "password-1").await;
+    // 지운 노드의 덮어쓰기가 남은 설정(노드 지우기를 거치지 않고 남은 것)
+    let mut settings = env
+        .cluster
+        .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+        .unwrap()
+        .unwrap();
+    settings.spec.overcommit.as_mut().unwrap().nodes.insert(
+        Uuid::now_v7(),
+        serde_json::from_value(json!({ "cpu_pct": 800 })).unwrap(),
+    );
+    env.cluster
+        .update_spec(
+            settings.id,
+            Some(settings.revision),
+            settings.labels.clone(),
+            &settings.spec,
+        )
+        .await
+        .unwrap();
+
+    let body = json!({ "cpu_pct": 100 });
+    let (status, all) = admin.post("/overcommit/preview", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    let names = |p: &Value| -> Vec<String> {
+        p["blocked_vms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(names(&all), ["a", "b"], "{all}");
+    assert!(all.get("hidden_vms").is_none(), "{all}");
+    let (status, got) = alice.post("/overcommit/preview", body).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(names(&got), ["a"], "{got}");
+    assert_eq!(got["hidden_vms"], 1, "{got}");
+    assert!(!got.to_string().contains("\"b\""), "{got}");
+}
+
+/// 새 클러스터 기본값(설계 §4.4, 리뷰 I4): 클러스터를 만드는 노드가 처음 설정에 추천값(×4.0·×1.0)과 표지를 한 번에
+/// 쓴다. 그 뒤 사람이 끄면(`null`) 아무것도(정리 작업의 tick도) 되살리지 않는다 — 표지가 있고 설정이 없으면 "끈 것".
+#[tokio::test]
+async fn new_clusters_start_with_the_recommended_limits() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    assert!(
+        orbivisor_api::install_new_cluster_overcommit(&env.cluster)
+            .await
+            .unwrap()
+    );
     let settings = env
         .cluster
         .get_by_name::<SettingsSpec>(SETTINGS_NAME)
@@ -823,35 +1147,63 @@ async fn new_clusters_get_the_recommended_limits_once() {
         serde_json::to_value(&settings.spec.overcommit).unwrap(),
         json!({ "cpu_pct": 400, "memory_pct": 100 })
     );
-    assert!(settings.status.overcommit_defaults_checked);
-    // 다시 돌지 않는다: 사람이 끈 것을 되살리지 않는다.
+    assert!(settings.status.created_with_overcommit_defaults);
+    // 한 번뿐: 이미 설정이 있으면 쓰지 않는다.
+    assert!(
+        !orbivisor_api::install_new_cluster_overcommit(&env.cluster)
+            .await
+            .unwrap()
+    );
+    let (_, cap) = admin.get("/capacity").await;
+    assert!(cap["nodes"][0]["limits"].is_object(), "{cap}");
+
+    // 사람이 끈 것은 정리 작업이 돌아도 그대로다.
     let (status, got) = set(&admin, json!({ "overcommit": null })).await;
     assert_eq!(status, StatusCode::OK, "{got}");
-    assert!(!orbivisor_api::ensure_overcommit_defaults(&env.state, &nodes()).await);
-    assert!(stored(&env).overcommit.is_none());
-}
-
-#[tokio::test]
-async fn upgraded_clusters_keep_no_limits_and_only_get_the_mark() {
-    let env = Env::start().await;
-    let admin = env.admin().await;
-    let (status, body) = admin.post("/vms", vm_request("web")).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    let nodes = env.cluster.list::<NodeSpec>().unwrap().1;
-    assert!(!orbivisor_api::ensure_overcommit_defaults(&env.state, &nodes).await);
+    let janitor = janitor(&env);
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    janitor.shutdown().await;
     let settings = env
         .cluster
         .get_by_name::<SettingsSpec>(SETTINGS_NAME)
         .unwrap()
         .unwrap();
     assert!(settings.spec.overcommit.is_none());
-    assert!(settings.status.overcommit_defaults_checked);
-    // VM을 지워도 다시 보지 않는다(표지).
-    let (status, body) = admin.delete("/vms/web").await;
-    assert!(status.is_success(), "{body}");
-    assert!(!orbivisor_api::ensure_overcommit_defaults(&env.state, &nodes).await);
-    assert!(stored(&env).overcommit.is_none());
-    // 권유는 화면에 남는다.
+    assert!(settings.status.created_with_overcommit_defaults);
+}
+
+fn janitor(env: &Env) -> orbivisor_api::ClusterJanitor {
+    orbivisor_api::ClusterJanitor::spawn(
+        env.state.clone(),
+        orbivisor_api::ClusterJanitorConfig {
+            tick: std::time::Duration::from_millis(50),
+            ..orbivisor_api::ClusterJanitorConfig::default()
+        },
+    )
+}
+
+/// 업그레이드한 클러스터(이 판이 만들지 않음)는 VM이 하나도 없어도(DR 대기·템플릿만·비운 실험실) 기본값을 받지 않는다 —
+/// 한도 없는 옛 동작 그대로이고 화면이 권한다.
+#[tokio::test]
+async fn upgraded_clusters_never_get_limits_even_without_vms() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let mut tpl = vm_request("golden");
+    tpl["spec"]["template"] = json!(true);
+    let (status, body) = admin.post("/vms", tpl).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let janitor = janitor(&env);
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    janitor.shutdown().await;
+    let settings = stored(&env);
+    assert!(settings.overcommit.is_none());
+    let status = env
+        .cluster
+        .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+        .unwrap()
+        .map(|s| s.status)
+        .unwrap_or_default();
+    assert!(!status.created_with_overcommit_defaults);
     let (_, cap) = admin.get("/capacity").await;
     assert_eq!(cap["overcommit_suggested"], true, "{cap}");
 }

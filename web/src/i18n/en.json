@@ -6750,6 +6750,7 @@
       "defined": "All VMs",
       "vcpus": "{{count}} vCPU",
       "allOn": "over if all start",
+      "allOnHint": "Starting every VM placed on the node (stopped ones too) would go past the allocatable amount (physical × ratio). Stopped VMs without a node get one when they start, so they are not counted here.",
       "definedOver": "all VMs {{value}} — over if all start",
       "allocHelpLine": "Allocated is what the VMs set to run take ÷ what may be allocated (physical × overcommit ratio). Including stopped VMs it is \"All VMs\"."
     }

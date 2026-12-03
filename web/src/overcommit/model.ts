@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { api, call } from "@/api/client";
+import { ApiError, api, call } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Node } from "@/api/types";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
@@ -59,14 +59,18 @@ export function supportsOvercommit(nodes: readonly Node[] | undefined): boolean 
 
 /**
  * 이 설정(과 노드 덮어쓰기)에서 가장 큰 메모리 %와 그것에 위험 확인이 더 필요한지(서버 §4.3과 같은 판단: ×1.0을 넘는데 지금
- * 확인이 없거나 확인한 최대보다 크다).
+ * 확인이 없거나 확인한 최대보다 크다). `known`(노드 id)을 주면 지운 노드에 남은 덮어쓰기는 세지 않는다 — 서버도 걷어 낸다.
  */
 export function memoryRisk(
   memoryPct: number,
   nodes: OvercommitSettings["nodes"] | undefined,
   ack: MemoryRiskAck | undefined,
+  known?: readonly string[],
 ): { max: number; needsAck: boolean } {
-  const max = Math.max(memoryPct, ...Object.values(nodes ?? {}).map((n) => n.memory_pct ?? 0));
+  const overrides = Object.entries(nodes ?? {})
+    .filter(([id]) => !known || known.includes(id))
+    .map(([, n]) => n.memory_pct ?? 0);
+  const max = Math.max(memoryPct, ...overrides);
   return { max, needsAck: max > 100 && (!ack || ack.max_pct < max) };
 }
 
@@ -116,7 +120,9 @@ export function useOvercommitPreview(body: OvercommitPreviewRequest | null) {
       ),
     enabled: debounced !== null,
     placeholderData: keepPreviousData,
-    retry: false,
+    // 서버는 주체마다 미리 보기 하나만 셈한다(429 `busy` — 앞 요청을 끊어도 서버 셈은 끝까지 돈다): 잠시 뒤 다시 묻는다.
+    retry: (count, err) => err instanceof ApiError && err.status === 429 && count < 3,
+    retryDelay: 1000,
     staleTime: 10_000,
   });
   return { ...query, waiting: key !== null && (debounced !== key || query.isFetching) };

@@ -447,8 +447,6 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
     }
     // 클러스터 CPU 기준: 노드·카탈로그·설정이 바뀌었으면 다시 셈해 쓰고 바뀜을 기록한다.
     crate::cpu_baseline::record(state).await;
-    // 새 클러스터의 오버커밋 기본값(계획 86 §4.4): 모든 노드가 알 때 한 번 본다(VM이 없으면 ×4.0·×1.0, 아니면 표지만).
-    crate::overcommit_api::ensure_overcommit_defaults(state, &nodes).await;
     // 지우기 Task가 파일이 있는 노드에서 파일과 리소스를 지운다. 만들지 못하면(노드가 오프라인 등) 다음
     // tick에 다시 한다.
     // 죽은 백업·GC Task가 쥔 채 남은 저장소 쓰기 잠금(계획 68 §10.3)을 푼다. 읽은 revision에서만 쓴다.

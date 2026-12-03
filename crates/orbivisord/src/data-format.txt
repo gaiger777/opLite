@@ -60,3 +60,5 @@
 1 04c77600309fd02a54f9ecea5f55a5a5fff903c91681bb757d7efa8af0ec66bd
 # 계획 86 오버커밋과 main(VM status의 started_at·guest_os, AI 근거 code·params)을 합침 — 양쪽 모두 선택 칸이라 같은 번호
 1 ff0245e47b64213125a17d422a69c3f711ca46e90c805dc358d5659be99b2bac
+# 계획 86 리뷰: 설정 status 표지 overcommit_defaults_checked → created_with_overcommit_defaults(새 클러스터를 만들 때 기본값과 한 번에 씀 — 선택 칸, 계획 86은 아직 나가지 않은 판이라 옛 칸을 읽을 판이 없음) — 같은 번호
+1 868718f75be41a14f3ea25dbd85af3ed75a5e66e54950091e5be4702c6cddfb0

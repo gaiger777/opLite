@@ -198,8 +198,11 @@ pub struct MemoryRiskAck { pub by: String, pub at: Timestamp, pub max_pct: u16 }
 ### 4.4 업그레이드한 클러스터의 기본값 — **조용히 바꾸지 않는다**
 
 - `overcommit`이 **없으면(None) = 옛 동작**: 공유 vCPU 한도 없음, 메모리는 지금 막는 곳(M5~M11·M14)만 지금 셈 그대로. 이 판의 모든 응답·결정이 지금과 같다(동치 시험).
-- **새 클러스터**는 ×4.0·×1.0으로 시작한다: 리더가 모든 노드가 기능 `overcommit`을 알게 된 뒤 한 번 보고(표지 `status.overcommit_defaults_checked`, 계획 79·81의
-  `defaults_installed`와 같은 꼴), **템플릿 아닌 VM이 하나도 없으면** `overcommit = {cpu_pct: 400, memory_pct: 100}`을 쓴다. VM이 있으면 표지만 적는다(옛 동작 유지).
+- **새 클러스터**는 ×4.0·×1.0으로 시작한다: 클러스터를 만드는 노드(`orbivisord` bootstrap — 이 판, 그때 유일한 노드)가 처음 설정에
+  `overcommit = {cpu_pct: 400, memory_pct: 100}`과 표지 `status.created_with_overcommit_defaults`를 **한 번에** 쓴다(리뷰 I4). 업그레이드한
+  클러스터는 이 길을 지나지 않으므로 VM이 없어도(DR 대기·템플릿만·비운 실험실) 기본값을 받지 않는다. 만든 뒤 다시 쓰는 곳이 없어 사람이 끈
+  것(`overcommit: null`)이 되살아나지 않는다 — 표지가 있고 설정이 없으면 "끈 것", 표지가 없으면 "한 번도 켜지 않은 것"이다.
+  (처음 구현은 리더가 "템플릿 아닌 VM이 없으면" 기본값을 썼다 — 비어 있는 업그레이드 클러스터를 새 것으로 오인하고 사람의 `null`과 겨뤄 바꿨다.)
 - 업그레이드한 클러스터에는 **권유**: 설정 화면 맨 위와 대시보드 용량 카드에 "오버커밋 한도가 꺼져 있습니다 — 추천값(CPU ×4, 메모리 ×1)을 적용하면 어떻게 되는지
   보기" 한 줄. 누르면 미리 보기(§5.2)가 "노드 svc02가 바로 초과(vCPU 40 / 32) — 지금 도는 VM은 그대로, 새 켜기만 막힘"처럼 보인다.
 - 견준 길: (a) 업그레이드 때 ×4를 바로 적용 — 이미 4배를 넘은 노드에서 다음 켜기·HA 복구가 갑자기 막힌다(조용한 동작 변화), (b) "넘는 노드가 없으면 적용" —
@@ -224,7 +227,8 @@ fn room_fits(inv, spec_or_vm, node, skip, assign, admission) -> Result<(), RoomR
 - `room`이 M1·M2·`allocated_mib`의 **유일한** 셈이 된다: 한도가 없으면 지금 셈(메모리 = 보통 메모리 − Σ`vm_small_mib`, vCPU = 무한)을 그대로 돌려주고, 있으면
   할당 가능 − 켜기로 된 VM 몫이다. `Assign::indexed`의 표(`Sums`)에 공유 vCPU 합을 더해 큰 클러스터의 미리 고르기 비용을 지금과 같게 둔다(계획 81 규모 시험 그대로).
 - **M8·M9·M11·M14·M20·M21의 "노드 메모리 전체" 분모**: 한도가 있으면 할당 가능 메모리(보통 메모리 기준)로 바꾼다. 한도가 없으면 지금 셈 그대로(동치). 어긋남을
-  고치는 것도 설정을 켠 클러스터에서만 일어나 옛 동작은 바이트 단위로 같다.
+  고치는 것도 설정을 켠 클러스터에서만 일어나 옛 동작의 **결정**(배치·막음·HA·균형 조정·비우기)은 같다. 응답은 선택 칸이
+  더해진다(`limits`·`overcommit_suggested`·`ratio_source`·`memory_ratio` 등 — 옛 칸의 값·뜻은 그대로, 리뷰 M5).
 - `fits`(노드 조건)에 `room_fits`를 **넣는다**(한도가 있을 때만). 그래서 `schedule_with`·`candidates_with`·`vm_fits`·`node_fits_with`·`migration_fits_with`·
   `replica_*_fits`·`blocked`가 모두 한도를 본다 — 부르는 곳(M3~M19)을 하나씩 고치지 않아도 같은 답이 된다. 지금 따로 메모리를 보던 곳(M5·M6·M7·M10·M8 `target_ok`)은
   `room` 하나를 부르도록 바꾸고 따로 셈을 지운다.
@@ -293,8 +297,10 @@ fn room_fits(inv, spec_or_vm, node, skip, assign, admission) -> Result<(), RoomR
   81(용량 경보)과 같은 알려진 제한. `PATCH /settings {overcommit: null}`과 경보 규칙 지우기로 되돌린 뒤 내릴 수 있다(문서).
 - `data-format.txt`: 같은 번호(1)로 새 지문 + 설명 줄("계획 86: 설정 overcommit·경보 조건 overcommit_exceeded·용량 응답 limits — 기능 상수 overcommit 뒤라
   섞인 판에서 쓰이지 않음 → 같은 번호").
-- 선언형(`declarative/kinds/settings.rs`)·Terraform: `overcommit` 칸을 그대로 담는다. 선언형으로 메모리 > 100을 쓰려면 매니페스트에 `acknowledge_memory_risk: true`
-  (적용하는 주체가 확인한 것으로 적음).
+- 선언형(`declarative/kinds/settings.rs`)·Terraform: `overcommit` 칸을 그대로 담는다. 선언형으로 메모리를 지금 확인한 %보다 올리려면 Settings 문서에 주석
+  `orbivisor.io/acknowledge-memory-risk: "true"`(이력 되돌리기는 요청의 `acknowledge_memory_risk: true`) — 없으면 그 단계가 막힌다(`memory_risk_unacknowledged`).
+  매니페스트에 적힌 `memory_ack`은 확인이 아니다. 확인은 적용하는 주체의 것으로 적고, 적용·되돌리기 요청과 단계의 감사 줄에 같은 말(`memory overcommit ×1.3
+  acknowledged by alice`)이 남는다(리뷰 I5).
 
 ## 7. CLI·웹 (설계 물음 6)
 
@@ -341,7 +347,7 @@ fn room_fits(inv, spec_or_vm, node, skip, assign, admission) -> Result<(), RoomR
   막힘), 공유 스레드 0. `vm_shared_vcpus`(전용 0, 핫플러그로 늘린 도는 vCPU). 검증 표(범위·확인·위트니스·없는 노드).
 - **단위(api)**: `room` — 한도 없음이면 지금 `free_memory_mib`·`free_mib`·`allocated_mib`와 **같은 값**(성질 시험: 무작위 Inventory 200개), `Assign::indexed` 표와
   표 없이 센 값이 같음(계획 81 시험 꼴). `fits`가 한도를 보는지, `Admission::Failover`의 CPU ×16·메모리 max(설정, 1.0) 천장.
-- **동치**: 설정이 없는 클러스터에서 스케줄러·HA 미리 고르기·균형 조정 계획·비우기 대상·시뮬레이션·예측·용량 응답이 지금과 바이트 단위로 같음(기존 시험 전부 그대로 통과 +
+- **동치**: 설정이 없는 클러스터에서 스케줄러·HA 미리 고르기·균형 조정 계획·비우기 대상·시뮬레이션·예측·용량 응답의 결정과 옛 칸이 지금과 같음 — 응답에는 선택 칸이 더해질 수 있다(기존 시험 전부 그대로 통과 +
   고정 Inventory 몇 개의 스냅샷).
 - **API(`crates/orbivisor-api/tests/overcommit.rs`, FakeStorage — CI `check` 잡에 qemu-img 없음)**: 설정 쓰기·검증·확인·감사 줄·이력, 기능 없는 노드가 섞이면 409,
   막는 곳마다 하나씩 — 만들기(켜진 채), 켜기, 고정 노드 켜기(다른 노드로·409), 마이그레이션 409 `overcommit_cpu`, 메모리·vCPU 핫플러그 409, 비우기가 자리 없는 VM을 남김,
@@ -382,8 +388,10 @@ fn room_fits(inv, spec_or_vm, node, skip, assign, admission) -> Result<(), RoomR
    지금 `GET /capacity`의 `vcpus_defined`·`defined_mib`(대시보드 2차). 웹 문구는 86-5.
 2. **결정(추천안 채택)**: 업그레이드한 클러스터는 설정을 저장할 때까지 한도 없음(지금 동작 — 86-2 동치 시험이 지킴) + 권유(86-3·86-4),
    새 클러스터만 ×4.0·×1.0 자동(86-3).
-3. **결정(추천안 채택)**: HA 비상 복구는 CPU를 ×16까지 넘겨 켜고, 메모리는 max(설정 %, ×1.0) × 보통 메모리까지(물리를 넘지 않음) —
+3. **결정(추천안 채택)**: HA 비상 복구는 CPU를 ×16까지 넘겨 켜고, 메모리는 max(설정 %, ×1.0) × 보통 메모리까지 — 비상이
+   스스로 물리(×1.0)를 넘기지는 않되, 위험을 확인해 ×1.0을 넘긴 클러스터(×1.3·×1.5)는 평소처럼 그 확인한 비율까지 켠다(리뷰 M1).
    `Admission::Failover`는 86-3. 86-2 사이에는 HA 복구도 노드 조건(`fits`)의 보통 한도를 따른다(한도를 켠 클러스터에서만, 더 보수적).
+   꺼진 채 두는 HA VM(`state: stopped`)은 옮겨도 자리를 잡지 않으므로 어떤 한도도 보지 않는다(리뷰 I1 — `Admission::Unlimited`).
 
 ### 11.2 구현에서 정한 것 (86-1·86-2)
 
@@ -391,7 +399,7 @@ fn room_fits(inv, spec_or_vm, node, skip, assign, admission) -> Result<(), RoomR
 - 한도가 꺼진 채(설정 없음) 노드 덮어쓰기만 보내면 400(클러스터 전체에 추천값이 몰래 켜지지 않게 — 먼저 `overcommit: {}`).
 - PATCH의 `nodes.{id}: null` 말고도 두 칸 모두 `null`인 덮어쓰기가 항목을 지운다(OpenAPI 지도 값이 nullable이 되지 않아
   웹 타입은 객체만 보인다).
-- 선언형: 매니페스트가 지금 것과 다른 `memory_ack`을 적으면 적용하는 주체의 확인으로 본다. 지금 확인이 원하는 %를 덮으면
+- 선언형: (리뷰 I5로 바뀜) 매니페스트의 `memory_ack`은 확인이 아니다 — 위의 주석·요청 칸만. 지금 확인이 원하는 %를 덮으면
   서버 칸처럼 지금 것을 넣어 어긋남이 아니다.
 - 분모 둘(§1 "드러난 어긋남")은 **한도가 있을 때만** 보통 메모리로 맞췄다: 막는 곳(M8 `target_ok`·M9·M11·M14)은 할당 가능
   메모리(보통 메모리 × 비율)와 보통 메모리 몫(`vm_small_mib`), 사용률(M20 점수·M21 판·균형 조정의 불균형)은 보통 메모리(물리 —
@@ -403,15 +411,35 @@ fn room_fits(inv, spec_or_vm, node, skip, assign, admission) -> Result<(), RoomR
 
 - 메모리 비상 천장 = 보통 메모리 × max(설정 %, 100 %): 비상이 스스로 물리(보통 메모리)를 넘기지는 않는다. 위험을 확인해 ×1.3을
   쓰는 클러스터는 평소에도 ×1.3이므로 비상도 ×1.3까지(§5.3 그대로). CPU 천장은 ×16.0(설정 최대라 설정이 그보다 클 수 없다).
-- `Failover`는 **죽은 노드의 복구**에만 쓴다(`recovery_pick` — 미리 고르기·N+1·시뮬레이션 포함, 꺼진 채 두는 HA VM도 같은 천장).
+- `Failover`는 **죽은 노드의 복구**에만 쓴다(`recovery_pick` — 미리 고르기·N+1·시뮬레이션 포함). 꺼진 채 두는 HA VM은 (리뷰 I1로 바뀜)
+  한도를 보지 않는다(`Unlimited` — 자리를 잡지 않으므로).
   살아 있는 노드에서 옮기는 다시 켜기(너무 자주 실패, HA 검사)는 장애가 아니므로 보통 한도다.
-- `Admission::Unlimited`는 "한도가 아니었으면 들었나"를 가리는 데만 쓴다(비상 천장에도 들지 않은 VM의 까닭).
+- `Admission::Unlimited`는 "한도가 아니었으면 들었나"를 가리는 데(비상 천장에도 들지 않은 VM의 까닭)와 꺼진 채 옮기는 HA VM에 쓴다.
 - 용량 보기의 "만든 모든 VM"(`limits.vcpus_defined`)은 스케줄러처럼 `spec.node`로 센다(옛 칸 `cpu.vcpus_defined`는 `status.node`) —
   한도 줄과 같은 노드 기준. 공유 vCPU·보통 메모리 몫(전용·hugepages 빼고)이라 옛 칸과 수가 다를 수 있다.
 - 권유 표지 `overcommit_suggested`는 `GET /capacity`에 둔다(대시보드·설정 화면이 함께 읽음). 사람이 `overcommit: null`로 끈
   클러스터에도 서므로 웹이 닫기를 둔다(86-4·86-5).
 - 기본 경보 규칙은 따로 표지(`overcommit_defaults_installed`)를 두지 않고 계획 82의 깐 이름 목록(`status.alerts.defaults`)을 쓴다 —
   기능 `overcommit`은 `rule-builder` 뒤라 그 목록을 늘 쓸 수 있다.
-- `overcommit_exceeded`는 오프라인 노드도 본다(한도는 `spec` 기준이라 꺼진 노드의 켜기로 된 VM도 자리를 잡는다).
+- `overcommit_exceeded`는 온라인 노드만 본다(리뷰 M2 — 내려간 노드는 노드 경보가 알리고, 그 노드로 새로 켜지는 VM이 없다).
+  용량 보기의 `limits.over_*`는 오프라인 노드도 그대로 셈한다(한도는 `spec` 기준).
 - 미리 보기의 "더는 켜지 못하는 꺼진 VM"은 지금 한도로는 어느 노드에서 켤 수 있고(`schedule`) 제안으로는 아닌 VM이다. 까닭은
   `/vm-checks`·비우기와 같은 `overcommit_hint`(가장 여유 있는 노드).
+
+### 11.4 리뷰에서 정한 것 (86 리뷰 — 86-6 앞)
+
+- 꺼진 채 두는 HA VM은 복구 때 한도를 보지 않는다(I1): `ha::recovery_admission` — 켜는 VM은 `Failover`, 꺼진 채 두는 VM은
+  `Unlimited`(`recover_vm`의 미리 고른 대상 재검사와 `recovery_pick` 둘 다). 미리 고르기·N+1·시뮬레이션·미리 보기는 같은 함수라
+  그 VM을 "못 옮김"으로도, `ha_capacity_insufficient`로도 내지 않는다.
+- 도는 VM의 스펙을 늘리기(I2): 켜진 채 그 노드에 두는 VM이 몫을 늘리면(핫플러그든 다음 껐다 켜기든, 켜진 채 노드를 준 만들기·켜기로
+  바꾸기도) `prepare`가 그 노드의 `room_check`(자기 빼고) → 409 `overcommit_*`. 늘리지 않는 고치기는 넘친 노드에서도 받는다.
+  껐다 켜기(`reboot`)는 다음 켜기에 적용될 크기가 도는 크기보다 크면 끄기 전에 같은 검사.
+- 미리 보기(I3): 노드별 합의 표(`Assign::indexed` — 한도와 상관없어 지금·제안·한도 없는 사본이 함께 씀), 한도 없는 사본은 한 번,
+  HA 판정은 쪽마다 한 번(두 쪽을 함께). 같은 클러스터 리비전·같은 정규화한 제안은 5초 동안 다시 셈하지 않고(가리기 전 결과를
+  캐시 — 주체마다 가림), 한 주체가 셈하는 동안 그 주체의 다른 미리 보기는 429 `busy`(웹은 1초 뒤 세 번까지 다시 묻는다).
+  viewer도 그대로 쓴다(읽기 전용 — 셈은 위로 묶임). 20노드 × VM 2,000: 고치기 전 디버그 14초 → 1.4초.
+- 지운 노드의 덮어쓰기(M3): 미리 보기는 지금 설정에 남은 낡은 항목을 무시한다(400이 아님). 웹 `memoryRisk`도 모르는 노드를 세지 않는다.
+- 비우기의 한도 까닭(M6)은 묶음(첫째와 hard affinity 상대) 전체의 몫으로 본다.
+- "모두 켜면 넘음"(M7)은 노드에 놓인 VM만 센다 — 노드를 정하지 않은 꺼진 VM은 켤 때 노드가 정해진다. 화면의 풍선 도움말이 그렇게 적는다.
+- CLI 배수(M8)는 소수 둘째 자리(1 %)보다 잘게 주면 거절한다(몰래 반올림하지 않음).
+- 확인이 덮는 바꿈(M9)은 확인을 다시 보내도 `memory_ack`(누가·언제)을 다시 적지 않는다.

@@ -175,6 +175,52 @@ it("needs the memory risk acknowledged above ×1.0", async () => {
   );
 });
 
+// 리뷰 M4: 확인한 뒤 메모리 배율을 바꾸면 확인을 다시 받는다(앞 확인은 그 값의 것이 아니다).
+it("asks for the memory risk again after the memory ratio changes", async () => {
+  const sent = setup({ settings: ON });
+  renderPage(<SettingsPage />);
+  const oc = await card();
+  await userEvent.click(within(oc).getByRole("button", { name: /Change memory ratio/i }));
+  const memory = within(oc).getByRole("spinbutton", { name: "Memory ratio" });
+  await userEvent.clear(memory);
+  await userEvent.type(memory, "1.2");
+  await userEvent.click(
+    within(oc).getByRole("checkbox", { name: "I understand the risk and apply it (up to ×1.2)" }),
+  );
+  await userEvent.clear(memory);
+  await userEvent.type(memory, "1.5");
+  expect(
+    within(oc).getByRole("checkbox", { name: "I understand the risk and apply it (up to ×1.5)" }),
+  ).not.toBeChecked();
+  await saveAll();
+  expect(within(oc).getByRole("alert")).toHaveTextContent(
+    "Memory above ×1.0 needs the risk acknowledged before saving.",
+  );
+  expect(sent.patches).toEqual([]);
+});
+
+// 리뷰 M3: 지운 노드에 남은 덮어쓰기(×1.5)는 위험 확인을 요구하지 않는다(서버도 걷어 낸다).
+it("ignores overrides of nodes that are gone", async () => {
+  const sent = setup({
+    settings: {
+      ...ON,
+      spec: {
+        ...ON.spec,
+        overcommit: { cpu_pct: 400, memory_pct: 100, nodes: { gone: { memory_pct: 150 } } },
+      },
+    },
+  });
+  renderPage(<SettingsPage />);
+  const oc = await card();
+  await userEvent.click(within(oc).getByRole("button", { name: /Change CPU ratio/i }));
+  const cpu = within(oc).getByRole("spinbutton", { name: "CPU ratio" });
+  await userEvent.clear(cpu);
+  await userEvent.type(cpu, "8");
+  expect(within(oc).queryByRole("checkbox")).not.toBeInTheDocument();
+  await saveAll();
+  await vi.waitFor(() => expect(sent.patches).toEqual([{ overcommit: { cpu_pct: 800 } }]));
+});
+
 it("shows who acknowledged the memory risk and when", async () => {
   const at = Date.UTC(2026, 11, 3, 1, 2, 3) / 1000;
   setup({

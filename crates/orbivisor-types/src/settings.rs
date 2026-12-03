@@ -437,12 +437,12 @@ pub struct SettingsStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub alerts: Option<AlertsStatus>,
-    /// 리더가 새 클러스터의 오버커밋 기본값(계획 86 §4.4 — ×4.0·×1.0)을 한 번 봤다: 템플릿 아닌 VM이 없고 설정이 없었으면
-    /// 썼고, 아니면(업그레이드한 클러스터) 표지만 적었다. 다시 보지 않는다. 모든 노드가 `overcommit`을 알 때만 쓴다(옛
-    /// 노드는 이 칸을 풀지 못한다).
+    /// 기능 `overcommit`을 아는 판이 만든 클러스터다(계획 86 §4.4, 리뷰 I4): 만들 때 설정 `overcommit`에 추천값(×4.0·
+    /// ×1.0)을 함께 썼다(같은 쓰기). 업그레이드한 클러스터에는 없고 기본값을 받지 않는다(한도 없는 옛 동작 — 화면이 권함).
+    /// 이 표지가 있는데 `overcommit`이 없으면 사람이 끈 것이다. 만든 뒤에는 아무도 이 표지로 설정을 쓰지 않는다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
-    pub overcommit_defaults_checked: bool,
+    pub created_with_overcommit_defaults: bool,
 }
 
 /// 경보 상태(계획 79)
@@ -818,7 +818,7 @@ mod tests {
                 last_error: None,
             }),
             alerts: None,
-            overcommit_defaults_checked: false,
+            created_with_overcommit_defaults: false,
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(

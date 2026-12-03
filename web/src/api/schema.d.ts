@@ -3920,8 +3920,9 @@ export interface paths {
          * 오버커밋 한도를 바꾸면 무엇이 바뀌나(읽기 전용 — 쓰지도 감사에 바꿈으로 적지도 않는다): 제안(없는 칸은 지금 값, 지금
          *     값도 없으면 추천값 ×4.0·×1.0)으로 노드마다 할당 가능 지금 → 제안, 합, 바로 넘치는 노드(도는 VM은 그대로, 새 켜기만
          *     막힘), 지금은 켤 수 있으나 제안으로는 어느 노드에도 들지 않는 꺼진 VM(볼 수 있는 것만 — 나머지는 수), HA N+1 판정
-         *     지금 → 제안. 400 `invalid_overcommit`(범위)·덮어쓴 노드가 없거나 위트니스, 409 `cluster_upgrading`(기능 `overcommit`).
-         *     루트 `cluster.read`.
+         *     지금 → 제안. 지금 설정에 남은 지운 노드의 덮어쓰기는 무시한다. 같은 리비전·같은 제안은 5초 동안 다시 셈하지 않고,
+         *     한 주체가 셈하는 동안 그 주체의 다른 미리 보기는 429 `busy`다. 400 `invalid_overcommit`(범위)·덮어쓴 노드가 없거나
+         *     위트니스, 409 `cluster_upgrading`(기능 `overcommit`). 루트 `cluster.read`.
          */
         post: operations["preview"];
         delete?: never;
@@ -11679,6 +11680,8 @@ export interface components {
         };
         /** @description `POST /history/{kind}/{key}/restore`의 본문 */
         HistoryRestoreRequest: {
+            /** @description 설정을 되돌려 메모리 오버커밋이 지금 확인한 %보다 오르면 그 위험을 안다(계획 86 리뷰 I5 — 없으면 그 단계가 막힘) */
+            acknowledge_memory_risk?: boolean;
             /** @description 계획만(200 — 그 계획 id를 `POST /apply {plan}`으로 적용할 수 있다) */
             dry_run?: boolean;
             /** @description Terraform이 관리하는 객체도 되돌린다 */
@@ -17318,6 +17321,8 @@ export interface components {
         };
         /** @description `POST /history/restore`의 본문 */
         PointRestoreRequest: {
+            /** @description 설정을 되돌려 메모리 오버커밋이 지금 확인한 %보다 오르면 그 위험을 안다(계획 86 리뷰 I5) */
+            acknowledge_memory_risk?: boolean;
             /** @description 그 뒤 만든 VM·볼륨·백업 저장소도 지운다(`delete_created`와 함께) */
             allow_data_loss?: boolean;
             at: components["schemas"]["RestorePoint"];
@@ -19933,11 +19938,11 @@ export interface components {
                 /** @description 경보 상태(계획 79). 기본 안전 규칙을 깐 뒤에 생기고, 없으면 쓰지 않는다(옛 노드도 푼다). */
                 alerts?: components["schemas"]["AlertsStatus"];
                 /**
-                 * @description 리더가 새 클러스터의 오버커밋 기본값(계획 86 §4.4 — ×4.0·×1.0)을 한 번 봤다: 템플릿 아닌 VM이 없고 설정이 없었으면
-                 *     썼고, 아니면(업그레이드한 클러스터) 표지만 적었다. 다시 보지 않는다. 모든 노드가 `overcommit`을 알 때만 쓴다(옛
-                 *     노드는 이 칸을 풀지 못한다).
+                 * @description 기능 `overcommit`을 아는 판이 만든 클러스터다(계획 86 §4.4, 리뷰 I4): 만들 때 설정 `overcommit`에 추천값(×4.0·
+                 *     ×1.0)을 함께 썼다(같은 쓰기). 업그레이드한 클러스터에는 없고 기본값을 받지 않는다(한도 없는 옛 동작 — 화면이 권함).
+                 *     이 표지가 있는데 `overcommit`이 없으면 사람이 끈 것이다. 만든 뒤에는 아무도 이 표지로 설정을 쓰지 않는다.
                  */
-                overcommit_defaults_checked?: boolean;
+                created_with_overcommit_defaults?: boolean;
                 /** @description 텔레메트리 상태. 처음 켤 때 생기고, 없으면 쓰지 않는다. */
                 telemetry?: components["schemas"]["TelemetryStatus"];
             };
@@ -21352,11 +21357,11 @@ export interface components {
             /** @description 경보 상태(계획 79). 기본 안전 규칙을 깐 뒤에 생기고, 없으면 쓰지 않는다(옛 노드도 푼다). */
             alerts?: components["schemas"]["AlertsStatus"];
             /**
-             * @description 리더가 새 클러스터의 오버커밋 기본값(계획 86 §4.4 — ×4.0·×1.0)을 한 번 봤다: 템플릿 아닌 VM이 없고 설정이 없었으면
-             *     썼고, 아니면(업그레이드한 클러스터) 표지만 적었다. 다시 보지 않는다. 모든 노드가 `overcommit`을 알 때만 쓴다(옛
-             *     노드는 이 칸을 풀지 못한다).
+             * @description 기능 `overcommit`을 아는 판이 만든 클러스터다(계획 86 §4.4, 리뷰 I4): 만들 때 설정 `overcommit`에 추천값(×4.0·
+             *     ×1.0)을 함께 썼다(같은 쓰기). 업그레이드한 클러스터에는 없고 기본값을 받지 않는다(한도 없는 옛 동작 — 화면이 권함).
+             *     이 표지가 있는데 `overcommit`이 없으면 사람이 끈 것이다. 만든 뒤에는 아무도 이 표지로 설정을 쓰지 않는다.
              */
-            overcommit_defaults_checked?: boolean;
+            created_with_overcommit_defaults?: boolean;
             /** @description 텔레메트리 상태. 처음 켤 때 생기고, 없으면 쓰지 않는다. */
             telemetry?: components["schemas"]["TelemetryStatus"];
         };

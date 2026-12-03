@@ -609,6 +609,27 @@ impl RoomNeed {
         }
     }
 
+    /// 스펙 `spec`으로 새로 켤 때의 몫(다음 껐다 켜기에 적용될 크기)
+    pub fn fits_start(spec: &VmSpec) -> Self {
+        Self::fits(spec, VmCpu::Start)
+    }
+
+    /// 도는 QEMU가 지금 쓰는 몫(하드웨어 기록 — 없으면 0): 스펙이 이보다 크면 다음 껐다 켜기에 늘어난다.
+    pub fn running(vm: &Vm) -> Self {
+        let Some(hw) = &vm.status.hardware else {
+            return Self::default();
+        };
+        let hugepages = hw.numa.as_ref().is_some_and(|n| n.page.is_some());
+        Self {
+            vcpus: if hw.cpu.policy == orbivisor_types::numa::CpuPolicy::Dedicated {
+                0
+            } else {
+                hw.vcpus()
+            },
+            memory_mib: if hugepages { 0 } else { hw.memory_now() },
+        }
+    }
+
     /// 노드 조건이 보는 몫: 새로 켜면 스펙, 도는 VM을 옮기면 스펙과 도는 하드웨어 가운데 큰 것
     fn fits(spec: &VmSpec, cpu: VmCpu<'_>) -> Self {
         let hw = match cpu {
@@ -721,25 +742,79 @@ pub fn overcommit_hint(vm: &Vm, inv: &Inventory, from: Option<Uuid>) -> Option<S
         limits: None,
         ..inv.clone()
     };
+    overcommit_hint_with(vm, inv, &unlimited, from, &Assign::default())
+}
+
+/// [`overcommit_hint`]와 같되 한도 없는 사본 `unlimited`(`inv`와 같은 것에 `limits`만 없음)와 자리 `assign`을 부르는 쪽이
+/// 준다 — 많은 VM의 까닭을 낼 때(미리 보기) 사본을 VM마다 만들지 않고 노드별 합의 표([`Assign::indexed`])를 쓴다.
+pub fn overcommit_hint_with(
+    vm: &Vm,
+    inv: &Inventory,
+    unlimited: &Inventory,
+    from: Option<Uuid>,
+    assign: &Assign,
+) -> Option<String> {
+    overcommit_hint_for(std::slice::from_ref(vm), inv, unlimited, from, assign)
+}
+
+/// 함께 옮기는 묶음(비우기 — 첫째와 그 hard `affinity` 상대, 리뷰 M6)의 [`overcommit_hint`]: 한 노드가 묶음 전체를 받아야
+/// 하므로 몫은 구성원의 합이고 자리는 구성원 모두를 빼고 센다. 한도 말고도 막는 것이 있으면 None이다.
+pub fn overcommit_bundle_hint(
+    bundle: &[Vm],
+    inv: &Inventory,
+    from: Option<Uuid>,
+) -> Option<String> {
+    inv.limits.as_ref()?;
+    let unlimited = Inventory {
+        limits: None,
+        ..inv.clone()
+    };
+    overcommit_hint_for(bundle, inv, &unlimited, from, &Assign::default())
+}
+
+fn overcommit_hint_for(
+    vms: &[Vm],
+    inv: &Inventory,
+    unlimited: &Inventory,
+    from: Option<Uuid>,
+    assign: &Assign,
+) -> Option<String> {
+    inv.limits.as_ref()?;
+    let lead = vms.first()?;
     let running = from.is_some();
+    // 앞 구성원이 그 노드로 간 것으로 보고(전용 CPU·hugepages) 모두가 한도 말고 노드 조건에 맞아야 한다.
     let fits_without = |n: &Node| {
-        Some(n.id) != from
-            && if running {
-                migration_fits(vm, &unlimited, n, &[]).is_ok()
+        if Some(n.id) == from {
+            return false;
+        }
+        let mut ahead = assign.clone();
+        vms.iter().all(|v| {
+            let ok = if running {
+                migration_fits_with(v, unlimited, n, &[], &ahead).is_ok()
             } else {
-                vm_fits(vm, &unlimited, n, &Assign::default()).is_ok()
-            }
+                vm_fits(v, unlimited, n, &ahead).is_ok()
+            };
+            ahead.place(v.id, n.id);
+            ok
+        })
     };
-    let need = if running {
-        RoomNeed::fits(&vm.spec, VmCpu::of(vm))
-    } else {
-        RoomNeed::fits(&vm.spec, VmCpu::Start)
-    };
+    let need = vms.iter().fold(RoomNeed::default(), |acc, v| {
+        let one = if running {
+            RoomNeed::fits(&v.spec, VmCpu::of(v))
+        } else {
+            RoomNeed::fits(&v.spec, VmCpu::Start)
+        };
+        RoomNeed {
+            vcpus: acc.vcpus + one.vcpus,
+            memory_mib: acc.memory_mib + one.memory_mib,
+        }
+    });
+    let skip: Vec<Uuid> = vms.iter().map(|v| v.id).collect();
     let (node, room) = inv
         .nodes
         .iter()
         .filter(|n| fits_without(n))
-        .map(|n| (n, inv.room(n, &[vm.id], &Assign::default())))
+        .map(|n| (n, inv.room(n, &skip, assign)))
         .max_by_key(|(n, r)| {
             (
                 r.vcpus.min(i64::from(u32::MAX)),
@@ -748,9 +823,24 @@ pub fn overcommit_hint(vm: &Vm, inv: &Inventory, from: Option<Uuid>) -> Option<S
             )
         })?;
     let a = room.allocatable?;
+    let who = match &vms[1..] {
+        [] => format!("VM {:?}", lead.name),
+        rest => format!(
+            "VM {:?} and its affinity partners {}",
+            lead.name,
+            rest.iter()
+                .map(|v| format!("{:?}", v.name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let it = if vms.len() > 1 {
+        "together they need"
+    } else {
+        "it needs"
+    };
     Some(format!(
-        "no node has room for VM {:?} within the overcommit limits (it needs {} vCPUs and {} MiB); most room: node {:?} with {} of {} vCPUs and {} of {} MiB left",
-        vm.name,
+        "no node has room for {who} within the overcommit limits ({it} {} vCPUs and {} MiB); most room: node {:?} with {} of {} vCPUs and {} of {} MiB left",
         need.vcpus,
         need.memory_mib,
         node.name,
@@ -870,6 +960,25 @@ pub fn blocked(vm: &Vm, inv: &Inventory, assign: &Assign) -> ScheduleError {
 /// 어느 VM도 이 VM으로 보지 않고 센다 — 저장된 VM은 [`vm_fits`]를 쓴다.
 pub fn node_fits(spec: &VmSpec, inv: &Inventory, node: &Node) -> Result<(), String> {
     node_fits_with(spec, inv, node, &[])
+}
+
+/// [`node_fits`]와 같되 오버커밋 한도를 `admission`의 천장으로 본다(꺼진 채 옮기는 HA VM은 [`Admission::Unlimited`]).
+pub fn node_fits_admit(
+    spec: &VmSpec,
+    inv: &Inventory,
+    node: &Node,
+    admission: Admission,
+) -> Result<(), String> {
+    fits(
+        spec,
+        inv,
+        node,
+        &[],
+        VmCpu::Start,
+        Uuid::nil(),
+        &Assign::default(),
+        admission,
+    )
 }
 
 /// [`schedule`]가 이 노드를 후보로 보는지(새로 켬): [`node_fits`]와 같되 저장소의 이 VM(같은 id)은 자리로 세지 않고
@@ -3897,5 +4006,31 @@ mod tests {
             ..inv.clone()
         };
         assert_eq!(overcommit_hint(&wanted(4, 512), &old, None), None);
+    }
+
+    /// 리뷰 M6: 묶음(비우기의 hard affinity 상대)은 몫을 합해 본다 — 구성원 하나는 들어도 묶음이 들지 않으면 그 까닭이고
+    /// 글에 상대를 적는다.
+    #[test]
+    fn overcommit_hints_for_a_bundle_add_up_the_members() {
+        let (mut a, mut b) = (node(8192), node(8192));
+        a.name = "a".into();
+        b.name = "b".into();
+        let inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![
+                sized("web", 2, 512, &a),
+                sized("db", 2, 512, &a),
+                sized("y", 1, 1024, &b),
+            ],
+            limits: limits(100, 100),
+            ..Inventory::default()
+        };
+        let bundle = vec![inv.vms[0].clone(), inv.vms[1].clone()];
+        assert_eq!(
+            overcommit_bundle_hint(&bundle, &inv, Some(a.id)).unwrap(),
+            r#"no node has room for VM "web" and its affinity partners "db" within the overcommit limits (together they need 4 vCPUs and 1024 MiB); most room: node "b" with 3 of 4 vCPUs and 7168 of 8192 MiB left"#
+        );
+        // 하나만이면 든다 — 한도 까닭이 아니다(그 VM 혼자의 글).
+        assert!(room_receives(&bundle[0], &inv, &b).is_ok());
     }
 }

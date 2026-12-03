@@ -3,8 +3,11 @@
 //! 고정 씨앗으로 무작위 `Inventory`를 만들고(노드 2~5대 — 온라인·유지보수·위트니스·HA·hugepages 풀·전용 CPU 섞음, VM 0~12개 —
 //! 켜짐·꺼짐·고정·전용·hugepages·핫플러그로 늘린 메모리·마이그레이션 중·HA·anti-affinity 규칙 섞음), 셈과 결정(남은 메모리,
 //! 할당 메모리, 후보와 그 점수 — 표 있음·없음, 스케줄러, 마이그레이션 대상 조건, HA 고르기, 비우기 대상, 균형 조정 계획,
-//! HA 예약 판정)을 줄로 적어 FNV-1a로 묶는다. [`GOLDEN`]은 계획 86 전의 코드(브랜치 `feat/plan86-overcommit`의 86-1 앞,
-//! main `9ed71433`)에서 이 시험을 돌려 얻은 값이다 — 같은 무작위 입력에 옛 코드와 새 코드가 바이트 단위로 같은 답을 낸다.
+//! HA 예약 판정, 리뷰 뒤 더함: 죽은 노드의 HA 복구 고르기 `recovery_pick`, 노드 하나가 죽을 때의 `failure_outcome`(옮김·못
+//! 옮김·HA 아님·받은 노드의 뒤 상태 — 계획 86 전에 있던 칸만), HA VM마다 HA 용량 예약 `ha_capacity`, 꺼진 채 두는 HA VM)을
+//! 줄로 적어 FNV-1a로 묶는다. [`GOLDEN`]은 계획 86 전의 코드(86-1 `f80aa0e0`의 바로 앞 `ddb43b3c`)에 이 시험 파일을 넣어
+//! (바뀐 함수 모양만 맞춤 — `ha::pick`의 `admission` 인자 없음) 돌려 얻은 값이다 — 같은 무작위 입력에 옛 코드와 새 코드가
+//! 바이트 단위로 같은 답을 낸다.
 
 use std::collections::BTreeMap;
 
@@ -12,10 +15,10 @@ use orbivisor_types::node::{Fencing, Node, NodeHa, NodeSpec, NodeStatus};
 use orbivisor_types::numa::{self, HostResources, PageSize};
 use orbivisor_types::placement::{PlacementRule, PlacementRuleSpec, RuleKind, VmLoad};
 use orbivisor_types::resource::Resource;
-use orbivisor_types::settings::{HaReserve, PlacementSettings};
+use orbivisor_types::settings::{HaReserve, PlacementSettings, SettingsSpec};
 use orbivisor_types::vm::{
-    Arch, CpuSpec, MachineType, MigrationStatus, PowerState, RunningHardware, Vm, VmHa, VmPhase,
-    VmSpec,
+    Arch, CpuSpec, HaState, MachineType, MigrationStatus, PowerState, RunningHardware, Vm, VmHa,
+    VmPhase, VmSpec,
 };
 use uuid::Uuid;
 
@@ -26,7 +29,7 @@ use crate::scheduler::{self, Inventory};
 use crate::score::{Loads, NodeLoad, Scorer};
 
 /// 계획 86 전 코드의 요약값(위 설명)
-const GOLDEN: u64 = 0x3473_c346_9d4c_2b0e;
+const GOLDEN: u64 = 0x9e64_30d5_f40c_3e5e;
 /// 만드는 무작위 Inventory 수
 const RUNS: u64 = 200;
 
@@ -155,6 +158,12 @@ fn gen_vm(rng: &mut Rng, i: u128, nodes: &[Node]) -> Vm {
     if rng.chance(10) {
         spec.hugepages = Some(PageSize::Size2M);
         spec.memory_mib = 512;
+    }
+    // 꺼진 채 두는 HA VM(`state: stopped`) — 씨앗을 더 쓰지 않게 순번으로
+    if i % 4 == 3
+        && let Some(ha) = spec.ha.as_mut()
+    {
+        ha.state = HaState::Stopped;
     }
     let mut vm: Vm = Resource::new(format!("v{i}"), spec);
     vm.id = Uuid::from_u128(0x2000 + i);
@@ -348,6 +357,70 @@ fn decisions(rng: &mut Rng, out: &mut Vec<String>) {
             "reserve {:?}",
             scheduler::reserve_check(&inv, reserve)
         ));
+        let settings = SettingsSpec {
+            ha_reserve: Some(reserve),
+            ..SettingsSpec::default()
+        };
+        for vm in inv.vms.iter().filter(|v| v.spec.ha.is_some()) {
+            out.push(format!(
+                "ha-capacity {reserve:?} {} {:?}",
+                vm.name,
+                scheduler::ha_capacity(&inv, &settings, vm)
+            ));
+        }
+    }
+    // 노드 하나가 죽을 때: 복구 고르기(VM마다)와 HA 복구 전체(미리 고르기·N+1·시뮬레이션이 쓰는 것)
+    for n in &inv.nodes {
+        let others = |m: &Node| m.id != n.id;
+        for vm in inv
+            .vms
+            .iter()
+            .filter(|v| v.spec.node == Some(n.id) && v.spec.ha_active())
+        {
+            out.push(format!(
+                "recovery-pick {} {} {:?}",
+                n.name,
+                vm.name,
+                crate::ha::recovery_pick(vm, &inv, &indexed, others, &scorer, n)
+            ));
+        }
+        let o = crate::simulate::failure_outcome(&inv, &[n.id], |_| true, &scorer);
+        out.push(format!(
+            "failure {} moves {:?} stranded {:?} not-ha {:?}",
+            n.name,
+            o.moves
+                .iter()
+                .map(|m| (
+                    m.vm,
+                    m.from,
+                    m.to,
+                    &m.broken_rules,
+                    m.replica_at,
+                    m.stays_stopped
+                ))
+                .collect::<Vec<_>>(),
+            o.stranded
+                .iter()
+                .map(|s| (s.vm, s.from, &s.reason, s.stays_stopped))
+                .collect::<Vec<_>>(),
+            o.not_ha
+        ));
+        for a in &o.nodes_after {
+            out.push(format!(
+                "after {} {} {} {} {} {} {:?} {} {} {} {}",
+                n.name,
+                a.name,
+                a.received,
+                a.vcpus_alloc,
+                a.mem_alloc_mib,
+                a.mem_usable_mib,
+                a.mem_used_est_mib,
+                a.dedicated_used,
+                a.hugepages_used_mib,
+                a.overcommitted,
+                a.oom_risk
+            ));
+        }
     }
     let loads = gen_loads(rng, &inv);
     let reports = BTreeMap::new();

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use orbivisor_cluster::Cluster;
-use orbivisor_types::manifest::{ManifestKind, ManifestState};
+use orbivisor_types::manifest::{ACK_MEMORY_RISK_ANNOTATION, ManifestKind, ManifestState};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::{DEFAULT_VOTERS, SETTINGS_NAME, SettingsSpec};
 use serde_json::{Map, Value, json};
@@ -108,6 +108,35 @@ fn patch_body(spec: &SettingsSpec, fields: &[String]) -> Value {
     Value::Object(out)
 }
 
+/// 원하는 설정(저장 꼴)이 메모리 오버커밋을 지금 확인(`live`의 `memory_ack.max_pct`, 없으면 ×1.0)보다 올리면 그 가장 큰
+/// 메모리 %(클러스터·노드 덮어쓰기)다.
+fn memory_raise(
+    desired: &Value,
+    live: Option<&orbivisor_types::overcommit::OvercommitSettings>,
+) -> Option<u16> {
+    let want: orbivisor_types::overcommit::OvercommitSettings =
+        serde_json::from_value(desired.get("overcommit")?.clone()).ok()?;
+    let max = want.max_memory_pct();
+    let acked = live
+        .and_then(|o| o.memory_ack.as_ref())
+        .map_or(100, |a| a.max_pct.max(100));
+    (max > acked).then_some(max)
+}
+
+/// 지금 값(저장 꼴)의 오버커밋 설정
+fn live_overcommit(check: &Check<'_>) -> Option<orbivisor_types::overcommit::OvercommitSettings> {
+    let o = check.live?.spec.get("overcommit")?;
+    serde_json::from_value(o.clone()).ok()
+}
+
+/// 문서가 메모리 위험을 확인했나(주석 `orbivisor.io/acknowledge-memory-risk: "true"`)
+fn acknowledged(check: &Check<'_>) -> bool {
+    check
+        .annotations
+        .get(ACK_MEMORY_RISK_ANNOTATION)
+        .is_some_and(|v| v == "true")
+}
+
 /// 원하는 설정을 PATCH로 쓴다.
 async fn write(
     state: &Arc<AppState>,
@@ -126,10 +155,10 @@ async fn write(
                 nodes.entry(id.to_string()).or_insert(Value::Null);
             }
         }
-        // 매니페스트가 지금 것과 다른 `memory_ack`을 적었으면 적용하는 주체가 위험을 확인한 것이다(설계 §6). 지금 확인이
-        // 그 %를 덮으면 [`SettingsAdapter::keep_server_fields`]가 지금 것을 넣어 둔다.
-        let declared = spec.overcommit.as_ref().and_then(|o| o.memory_ack.as_ref());
-        if declared.is_some() && declared != live.as_ref().and_then(|o| o.memory_ack.as_ref()) {
+        // 지금 확인한 %보다 메모리를 올리면 계획이 문서의 주석(되돌리기는 요청의 `acknowledge_memory_risk`)을 요구했다
+        // ([`SettingsAdapter::precheck`] — 리뷰 I5). 그래서 여기 온 올림은 적용하는 주체가 확인한 것이다. 매니페스트에 적힌
+        // `memory_ack`은 확인이 아니다(서버가 적는 칸 — 지금 것이 덮으면 [`SettingsAdapter::keep_server_fields`]가 넣는다).
+        if memory_raise(&json!({ "overcommit": spec.overcommit }), live.as_ref()).is_some() {
             body["acknowledge_memory_risk"] = json!(true);
         }
     }
@@ -235,6 +264,18 @@ impl Adapter for SettingsAdapter {
         ("PATCH", "/settings")
     }
 
+    /// 확인한 메모리 올림: `memory overcommit ×1.3 acknowledged by alice`(`PATCH /settings`의 감사 설명과 같은 꼴)
+    fn audit_note(&self, check: &Check<'_>) -> Option<String> {
+        let max = memory_raise(check.desired, live_overcommit(check).as_ref())?;
+        acknowledged(check).then(|| {
+            format!(
+                "memory overcommit {} acknowledged by {}",
+                orbivisor_types::overcommit::ratio_text(max),
+                check.principal.name
+            )
+        })
+    }
+
     fn delete_route(&self) -> (&'static str, &'static str) {
         ("PATCH", "/settings")
     }
@@ -243,6 +284,19 @@ impl Adapter for SettingsAdapter {
     fn precheck<'a>(&'a self, check: Check<'a>) -> Fut<'a, Vec<Problem>> {
         Box::pin(async move {
             let mut out = Vec::new();
+            // 리뷰 I5: 지금 확인한 %보다 메모리를 올리려면 문서가 위험을 확인해야 한다(몰래 확인으로 치지 않는다).
+            if let Some(max) = memory_raise(check.desired, live_overcommit(&check).as_ref())
+                && !acknowledged(&check)
+            {
+                out.push(Problem::error(
+                    "memory_risk_unacknowledged",
+                    format!(
+                        "Settings: a memory overcommit ratio of {} is above the acknowledged one and needs an acknowledgement: this build cannot reclaim memory, so if VMs really use more than a node has, the kernel kills VMs. Annotate the document with {ACK_MEMORY_RISK_ANNOTATION}: \"true\" (history restore: acknowledge_memory_risk: true)",
+                        orbivisor_types::overcommit::ratio_text(max)
+                    ),
+                    Some("overcommit.memory_pct".into()),
+                ));
+            }
             if check.name != SETTINGS_NAME {
                 out.push(Problem::error(
                     "invalid_request",
