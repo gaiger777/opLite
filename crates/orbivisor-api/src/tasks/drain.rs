@@ -326,6 +326,11 @@ pub(crate) fn target(
             {
                 return Err(reason);
             }
+            // 계획 86: 받을 노드가 오버커밋 한도에만 막혔으면 그 까닭(가장 여유 있는 노드)
+            if let Some(reason) = crate::scheduler::overcommit_bundle_hint(bundle, inv, Some(node))
+            {
+                return Err(reason);
+            }
             // 옮길 디스크가 없었다면(공유 디스크처럼) 받을 노드가 있었으면 풀 때문이다.
             let stripped: Vec<Vm> = bundle
                 .iter()
@@ -402,7 +407,7 @@ pub(crate) fn bundle(vm: &Vm, node: Uuid, inv: &Inventory) -> Vec<Vm> {
 /// ([`migration_moves`] — 그 노드가 복제 대상이면 복제본이 온전하지 않아도 그 대상의 풀), 점수까지 같으면 디스크가 있는
 /// 구성원 모두의 쓸 수 있는 복제본이 있는 노드가 먼저다([`replica_moves`] — 마지막 복제 뒤 바뀐 것만 보낸다). 없으면 조건·메모리는 맞는데 막은 hard 규칙의 이름(이름 순)이다. 규칙에 맞는 노드가 메모리
 /// 때문에만 막혔으면(앞 구성원이 옮겨 간 노드에 자리가 없음 등) 규칙이 아니라 자리 탓이므로 비어 있다.
-fn pick_target(
+pub(crate) fn pick_target(
     bundle: &[Vm],
     inv: &Inventory,
     moves: &[Vec<DiskMove>],

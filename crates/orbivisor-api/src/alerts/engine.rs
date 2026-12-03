@@ -1002,6 +1002,23 @@ impl Engine {
                     }
                     None => continue,
                 },
+                // 오버커밋 한도 넘침(계획 86): 노드·VM·설정으로 스케줄러와 같은 셈. 목록을 읽지 못하면 그대로 둔다.
+                AlertCondition::OvercommitExceeded { resource } => {
+                    match crate::overcommit_api::limits_inventory(self.cluster()) {
+                        Ok(inv) => {
+                            let f = crate::overcommit_api::exceeded_findings(
+                                &rule.spec, resource, &inv,
+                            );
+                            self.subject_rule(
+                                now,
+                                &rule,
+                                f,
+                                "The node was removed from the cluster.",
+                            )
+                        }
+                        Err(_) => continue,
+                    }
+                }
                 // 재해 뒤 돌아온 운영 쪽(리뷰 1): 계획의 `source_fence_pending`과 원격 상태(리더 RemotePoller)
                 AlertCondition::DrSourceReturned { .. } => {
                     match source_returned(self.cluster(), &rule.spec.condition) {
@@ -1147,7 +1164,7 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, CAPACITY_FORECAST, HARDWARE_HEALTH, RULE_BUILDER, all_have,
+            ALERT_SAFETY, CAPACITY_FORECAST, HARDWARE_HEALTH, OVERCOMMIT, RULE_BUILDER, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1158,9 +1175,11 @@ impl Engine {
         let listed = all_have(nodes, RULE_BUILDER);
         let capacity = all_have(nodes, CAPACITY_FORECAST);
         let hardware = all_have(nodes, HARDWARE_HEALTH);
+        let overcommit = all_have(nodes, OVERCOMMIT);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
+                && (overcommit || !spec.condition.is_overcommit())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -1186,7 +1205,7 @@ impl Engine {
             })
             .filter(|(_, spec)| eligible(spec))
             .collect();
-        let done = listed && capacity && hardware;
+        let done = listed && capacity && hardware && overcommit;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
         let mut same = mark.clone();
         next_mark(&mut same);
@@ -1248,10 +1267,11 @@ impl Engine {
         report.readiness
     }
 
-    /// `capacity_runway`의 예측: 받은 것이 없거나 1시간이 지났으면 뒤에서 받기 시작하고(기본 창·비율, `GET /forecast`와
-    /// 같은 캐시), 마지막으로 받은 것을 돌려준다. 받지 못하면 5분 뒤 다시 해 본다.
+    /// `capacity_runway`의 예측: 받은 것이 없거나 1시간이 지났으면 뒤에서 받기 시작하고(기본 창, 비율은 설정
+    /// `overcommit` — 없으면 기본, 계획 86 — `GET /forecast`와 같은 캐시), 마지막으로 받은 것을 돌려준다. 받지 못하면 5분 뒤
+    /// 다시 해 본다.
     async fn runway_forecast(&mut self) -> Option<Arc<ForecastResponse>> {
-        use orbivisor_types::forecast::{DEFAULT_VCPU_RATIO, DEFAULT_WINDOW};
+        use orbivisor_types::forecast::DEFAULT_WINDOW;
         let now = std::time::Instant::now();
         if self
             .runway
@@ -1278,7 +1298,7 @@ impl Engine {
         if self.runway.fetching.is_none() && self.runway.next_at.is_none_or(|t| now >= t) {
             let state = self.state.clone();
             self.runway.fetching = Some(tokio::spawn(async move {
-                crate::forecast::cached(&state, DEFAULT_WINDOW, DEFAULT_VCPU_RATIO).await
+                crate::forecast::effective(&state, DEFAULT_WINDOW, None).await
             }));
         }
         self.runway.last.clone()
@@ -3433,6 +3453,8 @@ mod tests {
             generated_at: NOW,
             window_days: 28,
             vcpu_ratio: 4.0,
+            ratio_source: None,
+            memory_ratio: None,
             revision: 1,
             cluster: ClusterForecast {
                 cpu: trend(S::LowConfidence, Some((5, 3))),

@@ -1,15 +1,18 @@
 // 노드별 할당·사용 표(계획 75 §4.1)의 셈: 행(노드마다 CPU·RAM·스토리지의 총·할당·사용), 정렬, "문제만" 거르기. 서버
 // `GET /capacity`와 `GET /topology/physical`(장애 포트)을 받는다. 그리기와 떨어진 순수 함수다.
+import type { NodeLimits } from "@/overcommit/model";
 import type { NodeCapacity, NodePhysical } from "@/physical/api";
+import { type DiskSummary, nodeDisks } from "@/physical/disks";
 
 /** 이만큼(%) 넘게 쓰면 문제다(설계 §4.1 "사용 > 90%") */
 export const HOT_PERCENT = 90;
 
 /**
- * 공유 vCPU 오버커밋이 이만큼 넘으면 문제다(리뷰 1 — KVM에서 2~4배는 흔한 정상 운영이라 ×1로는 "문제만"이 쓸모없어진다). 설정
- * 한도가 생기면 그 값으로 바꾼다. 메모리는 ×1을 넘으면 문제다.
+ * 오버커밋 한도가 **없는**(옛 동작 — 계획 86 설정 전) 클러스터의 주의 선: 공유 vCPU 오버커밋이 이만큼 넘으면 문제다(리뷰 1 — KVM에서
+ * 2~4배는 흔한 정상 운영이라 ×1로는 "문제만"이 쓸모없어진다). 메모리는 ×1을 넘으면 문제다. 한도가 있으면(`limits`) 서버의
+ * `over_cpu`·`over_memory`가 이것을 대신한다.
  */
-export const CPU_OVERCOMMIT_LIMIT = 4;
+export const LEGACY_CPU_WARN_RATIO = 4;
 
 /** 막대의 값: 총(막대 끝 = 100 %), 할당, 사용(줄마다 막대 하나 — `dashboard/texts.ts`). 모르면 없다. */
 export interface Measure {
@@ -40,14 +43,18 @@ export interface CapacityRow {
   /** MiB */
   memory: Measure;
   memoryOvercommit?: number;
-  /** 로컬 풀 합(바이트): 할당 = 프로비전 */
+  /** 로컬 풀이 놓인 디스크의 합(바이트, 디스크마다 한 번 — 옛 서버면 풀마다의 합): 할당 = 프로비전 */
   storage: Measure;
+  /** 디스크 수·풀 수·VM 디스크 실제 사용·백업 같은 디스크 */
+  disk: DiskSummary;
   poolErrors: number;
   faults: number;
   /** 도는 VM이 NIC를 붙였는데 이 노드에 없는 네트워크 수 */
   unreachable: number;
   /** 물리 관계를 받지 못해 링크 상태를 모름(문제 거르기에는 넣지 않는다 — 모든 노드가 걸린다) */
   linkUnknown: boolean;
+  /** 오버커밋 한도(계획 86): 할당 가능·켜기로 된 VM의 몫·넘침. 한도가 없거나 옛 서버면 없다(옛 화면 그대로) */
+  limits?: NodeLimits;
   problems: Problem[];
 }
 
@@ -78,11 +85,8 @@ export function capacityRow(
     used: n.memory.used_mib,
     defined: n.memory.defined_mib,
   };
-  const storage: Measure = {
-    total: n.storage.reduce((s, p) => s + p.total_bytes, 0),
-    allocated: n.storage.reduce((s, p) => s + p.provisioned_bytes, 0),
-    used: n.storage.reduce((s, p) => s + p.used_bytes, 0),
-  };
+  const disk = nodeDisks(n);
+  const storage: Measure = { total: disk.total, allocated: disk.provisioned, used: disk.used };
   const poolErrors = n.storage.filter((p) => !p.ready).length;
   // 본딩 구성 포트의 장애는 본딩 하나로 센다(배지·경보와 같은 수). 오프라인 노드의 마지막으로 본 장애는 세지 않는다
   // (`offline`이 이미 있다 — 리뷰 2).
@@ -91,7 +95,11 @@ export function capacityRow(
   const unreachable = live?.unreachable?.length ?? 0;
   const problems: Problem[] = [];
   if (!n.online) problems.push("offline");
-  if ((n.cpu.overcommit ?? 0) > CPU_OVERCOMMIT_LIMIT || (n.memory.overcommit ?? 0) > 1) {
+  // 한도가 있으면 서버의 넘침(설정 비율 기준), 없으면 옛 주의 선
+  const over = n.limits
+    ? n.limits.over_cpu || n.limits.over_memory
+    : (n.cpu.overcommit ?? 0) > LEGACY_CPU_WARN_RATIO || (n.memory.overcommit ?? 0) > 1;
+  if (over) {
     problems.push("overcommit");
   }
   const hot = [
@@ -118,10 +126,12 @@ export function capacityRow(
     memory,
     memoryOvercommit: n.memory.overcommit,
     storage,
+    disk,
     poolErrors,
     faults,
     unreachable,
     linkUnknown: !linkKnown,
+    limits: n.limits,
     problems,
   };
 }

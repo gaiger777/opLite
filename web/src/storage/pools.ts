@@ -296,16 +296,32 @@ export function poolNodes(
 
 /**
  * 노드가 알린 풀 용량. 공유 풀은 첫 준비된 온라인 노드의 값 하나(`node`는 null), 로컬 풀은 준비된
- * 온라인 노드마다.
+ * 온라인 노드마다. 전체·남은 공간은 풀이 놓인 파일시스템의 값이다 — 같은 장치(`device`)에 있는 그 노드의 다른 준비된 풀
+ * (`sharedWith`, 이름 순)과 같은 디스크를 나눠 쓴다. `data`는 풀 자체가 쓴 바이트(노드가 알렸으면).
  */
 export function poolCapacity(
   pool: StoragePool,
   nodes: Node[],
-): { node: string | null; free: number; total: number }[] {
-  const ready = poolNodes(pool, nodes).flatMap(({ name, state, offline }) =>
-    !offline && state?.ready
-      ? [{ node: name, free: state.available_bytes, total: state.total_bytes }]
-      : [],
-  );
+): { node: string | null; free: number; total: number; data?: number; sharedWith: string[] }[] {
+  const ready = poolNodes(pool, nodes).flatMap(({ id, name, state, offline }) => {
+    if (offline || !state?.ready) return [];
+    const device = state.device;
+    const others = nodes.find((n) => n.id === id)?.status.pools ?? {};
+    const sharedWith = device
+      ? Object.entries(others)
+          .filter(([other, s]) => other !== pool.name && s.ready && s.device === device)
+          .map(([other]) => other)
+          .sort()
+      : [];
+    return [
+      {
+        node: name,
+        free: state.available_bytes,
+        total: state.total_bytes,
+        data: state.data_bytes,
+        sharedWith,
+      },
+    ];
+  });
   return isShared(pool) ? ready.slice(0, 1).map((c) => ({ ...c, node: null })) : ready;
 }

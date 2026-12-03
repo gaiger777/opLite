@@ -23,6 +23,9 @@ export type SimDrainResult = components["schemas"]["SimDrainResult"];
 export type SimulateRequest = components["schemas"]["SimulateRequest"];
 export type SimulateResponse = components["schemas"]["SimulateResponse"];
 
+/** 예측 탭의 "만약" vCPU 비율 고르기(계획 86 — 설정값 대신 물어봄) */
+export const WHAT_IF_RATIOS = [1, 2, 3, 4, 6, 8, 12, 16] as const;
+
 /** 직선을 맞추는 창(일). 서버가 받는 값만. */
 export const WINDOWS = [14, 28, 56, 91] as const;
 export type ForecastWindow = (typeof WINDOWS)[number];
@@ -45,10 +48,22 @@ function retry(count: number, error: unknown): boolean {
 }
 
 /** 창을 바꾸는 동안 앞 창의 답을 그대로 보인다(`isPlaceholderData`) — 화면이 "읽는 중"으로 바뀌어 고르기 초점을 잃지 않게. */
-export function useForecast(window: ForecastWindow = DEFAULT_WINDOW, enabled = true) {
+export function useForecast(
+  window: ForecastWindow = DEFAULT_WINDOW,
+  enabled = true,
+  /** "만약" vCPU 비율(계획 86 — 없으면 서버가 설정 `overcommit`의 비율을 쓴다) */
+  vcpuRatio?: number,
+) {
   return useQuery({
-    queryKey: ["forecast", window],
-    queryFn: () => call(api.GET("/forecast", { params: { query: { window } } })),
+    queryKey: vcpuRatio === undefined ? ["forecast", window] : ["forecast", window, vcpuRatio],
+    queryFn: () =>
+      call(
+        api.GET("/forecast", {
+          params: {
+            query: { window, ...(vcpuRatio !== undefined && { vcpu_ratio: vcpuRatio }) },
+          },
+        }),
+      ),
     refetchInterval: FORECAST_REFRESH_MS,
     placeholderData: keepPreviousData,
     retry,

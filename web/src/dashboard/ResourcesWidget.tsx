@@ -35,7 +35,8 @@ import {
 } from "@/components/ui/dialog";
 import { Bar, meterLevel, type MeterRow, Tag, valueText } from "@/components/UsageMeter";
 import { ChartRange, RefreshNote } from "@/dashboard/ChartRange";
-import { AllocValue } from "@/dashboard/MeterFacts";
+import { AllocValue, LimitValue, OverTag } from "@/dashboard/MeterFacts";
+import { OvercommitNudge } from "@/dashboard/OvercommitNudge";
 import { RESOURCE_CARD_MIN } from "@/dashboard/resourceRow";
 import {
   type ClusterLive,
@@ -53,8 +54,11 @@ import {
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
+import { shortRatio } from "@/dashboard/texts";
 import { useCapacity } from "@/physical/api";
-import { CPU_OVERCOMMIT_LIMIT } from "@/physical/capacity";
+import { LEGACY_CPU_WARN_RATIO } from "@/physical/capacity";
+import { BackupsShared } from "@/physical/BackupsShared";
+import { clusterDisks, diskTotalText, otherUsed } from "@/physical/disks";
 import { vcpus } from "@/vms/VmListPage";
 
 /** CPU 할당 옆 ⓘ: 노드 용량도 vCPU로 말한다 — 논리 CPU(스레드) 수 = 1:1 기준 vCPU 용량(사용자 피드백) */
@@ -70,14 +74,23 @@ export function VcpuHelp({ className }: { className?: string }) {
   );
 }
 
-/** "할당"이 무엇인지(있는 모든 VM — 꺼져 있어도) 말하는 ⓘ. 자원 카드·노드별 현황·VM별 사용량이 함께 쓴다. */
-export function AllocHelp({ className }: { className?: string }) {
+/**
+ * "할당"이 무엇인지(있는 모든 VM — 꺼져 있어도) 말하는 ⓘ. 자원 카드·노드별 현황·VM별 사용량이 함께 쓴다. 오버커밋 한도가
+ * 있으면(`limited` — 계획 86) 할당은 켜기로 된 VM ÷ 할당 가능(물리 × 배율)이고 꺼진 것까지는 "만든 VM 전체"다.
+ */
+export function AllocHelp({
+  className,
+  limited = false,
+}: {
+  className?: string;
+  limited?: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <InfoButton
       topic="home.alloc"
       label={t("home.allocHelp")}
-      line={t("home.allocHelpLine")}
+      line={t(limited ? "home.oc.allocHelpLine" : "home.allocHelpLine")}
       className={className}
     />
   );
@@ -200,10 +213,13 @@ function Fact({
   name,
   children,
   title,
+  sub,
 }: {
   name: string;
   children: React.ReactNode;
   title?: string;
+  /** 값 아래 옅은 한 줄("물리 24 × 4배" — 계획 86). 휴대폰의 작은 카드에는 없다 */
+  sub?: string;
 }) {
   return (
     <div
@@ -215,6 +231,14 @@ function Fact({
       <dd className="flex min-w-0 items-baseline gap-1 text-[13px] leading-4 font-medium whitespace-nowrap tabular-nums">
         {children}
       </dd>
+      {sub && (
+        <dd
+          data-sub
+          className="text-[11px] leading-4 whitespace-nowrap text-muted-foreground tabular-nums max-md:hidden"
+        >
+          {sub}
+        </dd>
+      )}
     </div>
   );
 }
@@ -227,6 +251,7 @@ function ResourceCard({
   unit,
   meter,
   facts,
+  note,
   caption,
   hour,
   onOpen,
@@ -242,6 +267,8 @@ function ResourceCard({
   meter?: MeterRow;
   /** 숫자 사실들(`Fact`) */
   facts: React.ReactNode;
+  /** 사실 아래 조용한 한 줄(주의) */
+  note?: React.ReactNode;
   /** 차트가 그리는 것("사용률"·"디스크 I/O") */
   caption: string;
   /** 1시간 차트의 선(노드 5초 지표를 모은 것). 아직 없으면 `undefined` */
@@ -339,6 +366,7 @@ function ResourceCard({
       </div>
       {/* 사실마다 제 폭(값이 잘리지 않게), 모자라면 다음 줄로. 휴대폰의 좁은 카드는 한 줄에 하나 */}
       <dl className="flex flex-wrap gap-x-6 gap-y-1.5 max-md:flex-col max-md:gap-y-1">{facts}</dl>
+      {note}
       {/* 차트 구획은 카드 바닥에 붙는다 — 숫자 줄 수가 달라도(스토리지는 넷) 네 카드의 차트가 나란하다 */}
       <div className="mt-auto flex min-w-0 flex-col gap-1 border-t border-border/60 pt-2 max-md:hidden">
         <div className="flex min-w-0 items-center justify-between gap-2">
@@ -478,8 +506,26 @@ export function ResourcesWidget() {
       : undefined;
   // 합에서 뺀 오프라인 노드의 VM(분모가 온라인 노드의 용량이다) — 조용한 한 줄
   const excluded = allVms && counted && counted.offline.vms > 0 ? counted.offline : undefined;
+  // 오버커밋 한도(계획 86): 할당 = 켜기로 된 VM ÷ 할당 가능, 꺼진 것까지는 "만든 VM 전체". 없으면 옛 화면 그대로
+  const lim = totals?.limits;
+  const limited = (capacity.data?.nodes ?? []).flatMap((n) =>
+    n.online && n.limits ? [n.limits] : [],
+  );
+  /** 온라인 노드가 모두 같은 비율이면 그 %(덮어쓴 노드가 있으면 없음 — 덧붙임에 배율을 쓰지 않는다) */
+  const same = (key: "cpu_pct" | "memory_pct") => {
+    const all = new Set(limited.map((l) => l[key]));
+    return all.size === 1 ? [...all][0] : undefined;
+  };
+  const cpuPct = same("cpu_pct");
+  const memPct = same("memory_pct");
+  const overCpu = limited.filter((l) => l.over_cpu).length;
+  const overMem = limited.filter((l) => l.over_memory).length;
+  const overLabel = (count: number) =>
+    count > 0 && limited.length > 1 ? t("home.oc.overNodes", { count }) : undefined;
   const memUsed = totals?.memory.used_mib;
-  const storage = totals?.storage;
+  // 디스크마다 한 번 센 스토리지(옛 서버면 풀마다의 합)
+  const storage = capacity.data ? clusterDisks(capacity.data) : undefined;
+  const other = storage && otherUsed(storage);
   const mib = (v: number) => formatValue(v, "mib");
 
   // 네트워크 지금 값: 지난 답에 있던 노드의 가장 새 5초 점의 합
@@ -553,7 +599,7 @@ export function ResourcesWidget() {
         <ResourceCard
           {...card("cpu")}
           title={t("home.cpu")}
-          help={<AllocHelp className="-my-1" />}
+          help={<AllocHelp className="-my-1" limited={!!lim} />}
           value={totals?.cpu.use_pct !== undefined ? usedPct(totals.cpu.use_pct, 100) : "—"}
           unit={used}
           meter={
@@ -563,37 +609,72 @@ export function ResourcesWidget() {
           }
           caption={t("home.res.cpuChart")}
           facts={
-            <>
-              <Fact name={t("meter.allocated")}>
-                {cpuAlloc !== undefined && threads !== undefined ? (
-                  // 있는 모든 VM ÷ 용량 — 넘쳐도 위험이 아니다(중립 "×2.6")
-                  <AllocValue
-                    text={t("home.cpuAllocShort", { vcpus: cpuAlloc, threads })}
-                    value={cpuAlloc}
-                    total={threads}
+            lim ? (
+              <>
+                <Fact
+                  name={t("meter.allocated")}
+                  sub={
+                    cpuPct !== undefined
+                      ? t("home.oc.physCpu", {
+                          threads: lim.shared_threads,
+                          ratio: shortRatio(cpuPct),
+                        })
+                      : t("home.oc.physThreads", { threads: lim.shared_threads })
+                  }
+                >
+                  <LimitValue
+                    text={t("home.cpuAllocShort", {
+                      vcpus: lim.vcpus_committed,
+                      threads: lim.vcpus_allocatable,
+                    })}
+                    value={lim.vcpus_committed}
+                    total={lim.vcpus_allocatable}
+                    over={false}
                   />
-                ) : (
-                  <span title={partial}>—</span>
+                  {overCpu > 0 && <OverTag compact label={overLabel(overCpu)} />}
+                </Fact>
+                {lim.vcpus_defined !== undefined && (
+                  <Fact name={t("home.oc.defined")}>
+                    <DefinedValue
+                      text={t("home.oc.vcpus", { count: lim.vcpus_defined })}
+                      over={lim.vcpus_defined > lim.vcpus_allocatable}
+                    />
+                  </Fact>
                 )}
-              </Fact>
-              <Fact name={t("home.running")}>
-                {totals ? (
-                  // 오버커밋 주의·위험은 켜져 있는 VM의 값에만: 공유 vCPU ÷ 공유 스레드(×4까지 정상)
-                  <AllocValue
-                    text={t("home.vcpuCount", { count: totals.cpu.vcpus_allocated })}
-                    value={totals.cpu.vcpus_shared}
-                    total={Math.max(
-                      0,
-                      totals.cpu.threads - totals.cpu.reserved - totals.cpu.dedicated_total,
-                    )}
-                    limit={CPU_OVERCOMMIT_LIMIT}
-                    risk
-                  />
-                ) : (
-                  "—"
-                )}
-              </Fact>
-            </>
+              </>
+            ) : (
+              <>
+                <Fact name={t("meter.allocated")}>
+                  {cpuAlloc !== undefined && threads !== undefined ? (
+                    // 있는 모든 VM ÷ 용량 — 넘쳐도 위험이 아니다(중립 "×2.6")
+                    <AllocValue
+                      text={t("home.cpuAllocShort", { vcpus: cpuAlloc, threads })}
+                      value={cpuAlloc}
+                      total={threads}
+                    />
+                  ) : (
+                    <span title={partial}>—</span>
+                  )}
+                </Fact>
+                <Fact name={t("home.running")}>
+                  {totals ? (
+                    // 오버커밋 주의·위험은 켜져 있는 VM의 값에만: 공유 vCPU ÷ 공유 스레드(×4까지 정상)
+                    <AllocValue
+                      text={t("home.vcpuCount", { count: totals.cpu.vcpus_allocated })}
+                      value={totals.cpu.vcpus_shared}
+                      total={Math.max(
+                        0,
+                        totals.cpu.threads - totals.cpu.reserved - totals.cpu.dedicated_total,
+                      )}
+                      limit={LEGACY_CPU_WARN_RATIO}
+                      risk
+                    />
+                  ) : (
+                    "—"
+                  )}
+                </Fact>
+              </>
+            )
           }
         />
         <ResourceCard
@@ -612,31 +693,63 @@ export function ResourcesWidget() {
           }
           caption={t("home.res.memChart")}
           facts={
-            <>
-              <Fact name={t("meter.allocated")}>
-                {memAlloc !== undefined && memTotal !== undefined ? (
-                  <AllocValue
-                    text={`${mib(memAlloc)} / ${mib(memTotal)}`}
-                    value={memAlloc}
-                    total={memTotal}
+            lim ? (
+              <>
+                <Fact
+                  name={t("meter.allocated")}
+                  sub={
+                    memPct !== undefined
+                      ? t("home.oc.physMemory", {
+                          memory: mib(lim.normal_memory_mib),
+                          ratio: shortRatio(memPct),
+                        })
+                      : t("home.oc.physMemoryOnly", { memory: mib(lim.normal_memory_mib) })
+                  }
+                >
+                  <LimitValue
+                    text={`${mib(lim.memory_committed_mib)} / ${mib(lim.memory_allocatable_mib)}`}
+                    value={lim.memory_committed_mib}
+                    total={lim.memory_allocatable_mib}
+                    over={false}
                   />
-                ) : (
-                  <span title={partial}>—</span>
+                  {overMem > 0 && <OverTag compact label={overLabel(overMem)} />}
+                </Fact>
+                {lim.memory_defined_mib !== undefined && (
+                  <Fact name={t("home.oc.defined")}>
+                    <DefinedValue
+                      text={mib(lim.memory_defined_mib)}
+                      over={lim.memory_defined_mib > lim.memory_allocatable_mib}
+                    />
+                  </Fact>
                 )}
-              </Fact>
-              <Fact name={t("home.running")}>
-                {totals ? (
-                  <AllocValue
-                    text={mib(totals.memory.allocated_mib)}
-                    value={totals.memory.allocated_mib}
-                    total={totals.memory.total_mib}
-                    risk
-                  />
-                ) : (
-                  "—"
-                )}
-              </Fact>
-            </>
+              </>
+            ) : (
+              <>
+                <Fact name={t("meter.allocated")}>
+                  {memAlloc !== undefined && memTotal !== undefined ? (
+                    <AllocValue
+                      text={`${mib(memAlloc)} / ${mib(memTotal)}`}
+                      value={memAlloc}
+                      total={memTotal}
+                    />
+                  ) : (
+                    <span title={partial}>—</span>
+                  )}
+                </Fact>
+                <Fact name={t("home.running")}>
+                  {totals ? (
+                    <AllocValue
+                      text={mib(totals.memory.allocated_mib)}
+                      value={totals.memory.allocated_mib}
+                      total={totals.memory.total_mib}
+                      risk
+                    />
+                  ) : (
+                    "—"
+                  )}
+                </Fact>
+              </>
+            )
           }
         />
         <ResourceCard
@@ -650,42 +763,62 @@ export function ResourcesWidget() {
               className="-my-1"
             />
           }
-          value={storage ? usedPct(storage.used_bytes, storage.total_bytes) : "—"}
+          value={storage ? usedPct(storage.used, storage.total) : "—"}
           unit={used}
-          meter={
-            storage
-              ? { name: used, value: storage.used_bytes, total: storage.total_bytes }
-              : undefined
-          }
+          meter={storage ? { name: used, value: storage.used, total: storage.total } : undefined}
           caption={t("home.diskIo")}
           facts={
             <>
               <Fact name={t("home.capacityTotal")}>
-                {storage ? formatBytes(storage.total_bytes) : "—"}
+                {storage ? diskTotalText(t, storage) : "—"}
               </Fact>
               <Fact name={t("meter.allocated")} title={t("home.storageAllocHint")}>
                 {storage ? (
                   <AllocValue
-                    text={formatBytes(storage.provisioned_bytes)}
-                    value={storage.provisioned_bytes}
-                    total={storage.total_bytes}
+                    text={formatBytes(storage.provisioned)}
+                    value={storage.provisioned}
+                    total={storage.total}
                   />
                 ) : (
                   "—"
                 )}
               </Fact>
-              <Fact name={t("meter.used")}>{storage ? formatBytes(storage.used_bytes) : "—"}</Fact>
-              <Fact
-                name={t("home.usedOfAlloc")}
-                // 만든 디스크가 없으면 비율도 설명도 없다
-                title={
-                  storage && storage.provisioned_bytes > 0 ? t("home.usedOfAllocHint") : undefined
-                }
-              >
-                {storage ? fillText(t, storage.used_bytes, storage.provisioned_bytes) : "—"}
-              </Fact>
+              {storage?.vmUsed !== undefined && other !== undefined ? (
+                // 사용을 나눈다: VM 디스크(볼륨)의 실제 사용과 그 밖(운영체제·이미지·백업)
+                <>
+                  <Fact
+                    name={t("disk.vmUsed")}
+                    title={
+                      storage.provisioned > 0
+                        ? t("disk.vmUsedHint", {
+                            pct: fillText(t, storage.vmUsed, storage.provisioned),
+                          })
+                        : undefined
+                    }
+                  >
+                    {formatBytes(storage.vmUsed)}
+                  </Fact>
+                  <Fact name={t("disk.otherUsed")} title={t("disk.otherUsedHint")}>
+                    {formatBytes(other)}
+                  </Fact>
+                </>
+              ) : (
+                <>
+                  <Fact name={t("meter.used")}>{storage ? formatBytes(storage.used) : "—"}</Fact>
+                  <Fact
+                    name={t("home.usedOfAlloc")}
+                    // 만든 디스크가 없으면 비율도 설명도 없다
+                    title={
+                      storage && storage.provisioned > 0 ? t("home.usedOfAllocHint") : undefined
+                    }
+                  >
+                    {storage ? fillText(t, storage.used, storage.provisioned) : "—"}
+                  </Fact>
+                </>
+              )}
             </>
           }
+          note={storage?.backupsShared ? <BackupsShared /> : undefined}
         />
         <ResourceCard
           {...card("network")}
@@ -705,6 +838,7 @@ export function ResourcesWidget() {
           }
         />
       </div>
+      <OvercommitNudge suggested={capacity.data?.overcommit_suggested} />
       {left.length > 0 && (
         <p className="text-xs text-muted-foreground">
           {t("metrics.leftOut", { nodes: left.join(", ") })}
@@ -725,6 +859,26 @@ export function ResourcesWidget() {
         </DialogContent>
       </Dialog>
     </section>
+  );
+}
+
+/** "만든 VM 전체"의 값(중립): 할당 가능을 넘으면 "모두 켜면 넘음" — 켤 때 막힐 수 있다(계획 86 설계 §3.2) */
+export function DefinedValue({ text, over }: { text: string; over: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <span>{text}</span>
+      {/* 휴대폰의 작은 카드에는 자리가 없어 올리면·읽어 주면 */}
+      {over && (
+        <span
+          data-hint
+          title={t("home.oc.allOnHint")}
+          className="text-xs font-normal text-muted-foreground max-md:sr-only"
+        >
+          · {t("home.oc.allOn")}
+        </span>
+      )}
+    </>
   );
 }
 

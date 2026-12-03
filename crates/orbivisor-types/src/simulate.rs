@@ -77,10 +77,16 @@ pub struct SimNodeAfter {
     pub dedicated_used: u64,
     /// hugepages 메모리(MiB)
     pub hugepages_used_mib: u64,
-    /// 할당이 쓸 수 있는 메모리를 넘는다(실제 HA는 그래도 켠다).
+    /// 넘침: 오버커밋 한도가 없으면 할당이 쓸 수 있는 메모리를 넘는다(실제 HA는 그래도 켠다). 한도가 있으면(계획 86) 켜기로
+    /// 된 VM의 몫이 이 노드의 설정 비율(할당 가능)을 넘는다 — HA 비상 복구가 CPU ×16·메모리 max(설정, ×1.0)까지 허용해 넘긴
+    /// 것이다(`limits.over_cpu`·`over_memory`).
     pub overcommitted: bool,
     /// 추정 사용이 쓸 수 있는 메모리의 95 %를 넘는다.
     pub oom_risk: bool,
+    /// 오버커밋 한도가 있으면 복구 뒤 이 노드의 한도(설정 비율 — 비상 천장이 아님). 만든 모든 VM의 칸은 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub limits: Option<crate::overcommit::NodeLimits>,
 }
 
 /// 노드 집합이 죽었을 때 HA 복구가 할 일

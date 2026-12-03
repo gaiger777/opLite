@@ -8,7 +8,8 @@ import { NODE_LIVE_KEY } from "@/dashboard/usage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE, vm } from "@/test/fixtures";
-import { CAP_A, CAP_B, CAPACITY } from "@/test/physical";
+import { limits } from "@/test/overcommit";
+import { CAP_A, CAP_B, CAPACITY, LAB, SVC01, SVC02 } from "@/test/physical";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -218,7 +219,8 @@ it("lists VM usage with fixed allocation columns and live mini charts, sortable"
     // 사용 열은 보이는 이름에 "사용"을 단다(할당 열과 헷갈리지 않게 — 노드별 보기 고침)
     "CPU use",
     "Memory use",
-    "Disk I/O use",
+    // 디스크 칸은 실제 사용 / 할당 · I/O(볼륨 사용을 모르면 I/O만)
+    "Disk use",
     "Network use",
   ]);
   const db = await within(table).findByRole("row", { name: /db/ });
@@ -627,4 +629,116 @@ it("groups VM usage under rows describing each node, like the node cards, and fo
   expect(await within(again).findByRole("radio", { name: "node-b" })).toBeChecked();
   // 고른 노드의 VM은 전체 보기만큼(8)
   expect(again).toHaveTextContent("top 8 VMs per node");
+});
+
+// 디스크 사용 정확히(실험실 svc01·svc02 모양): 한 파일시스템의 풀 여럿은 디스크 하나로 한 번 세고, 사용은 VM 디스크 실제 사용과
+// 그 외(운영체제·이미지·백업)로 나눈다. 백업 풀이 VM 디스크와 같은 디스크면 조용히 말한다. VM 줄의 디스크 칸은 실제 사용 /
+// 할당(%) · I/O, 노드 줄은 그 노드 VM 디스크의 합과 노드의 디스크.
+it("counts pools on one disk once and splits disk use on the home cards, node cards and VM rows", async () => {
+  const a = { ...SVC01, id: "n1", node: "node-a" };
+  const b = { ...SVC02, id: "n2", node: "node-b" };
+  home({ capacity: { ...LAB, nodes: [a, b] } });
+  const db = vm("db", "running", {
+    spec: { ...DB.spec, disks: [{ volume: "root", bus: "virtio-blk" }] },
+    status: DB.status,
+  });
+  mockLists({
+    node: [NODE_A, NODE_B],
+    vm: [db, OLD],
+    volume: [
+      {
+        id: "v1",
+        name: "root",
+        revision: 1,
+        labels: {},
+        spec: { pool: "local", size_bytes: 2 * 1024 ** 3, format: "qcow2" },
+        status: {
+          phase: "ready",
+          allocated_bytes: 1.2 * 1024 ** 3,
+          allocated_at: Date.UTC(2026, 11, 3, 7, 0, 0),
+          attached_to: null,
+          node: "n1",
+        },
+      },
+    ],
+  });
+  const user = userEvent.setup();
+  const { container } = renderPage(<DashboardPage />);
+  // 홈 스토리지 카드: 디스크 둘(풀 다섯)의 합, 사용 = VM 디스크 + 그 외, 백업 주의
+  await waitFor(() =>
+    expect(container.querySelector('[data-resource-card="disk"]')).toHaveTextContent(
+      "77.2 GiB (2 disk(s), 5 pools share)",
+    ),
+  );
+  const res = container.querySelector<HTMLElement>('[data-resource-card="disk"]')!;
+  expect(res).toHaveTextContent("16 %used");
+  expect(res).toHaveTextContent("VM disks actual use1.2 GiB");
+  expect(res).toHaveTextContent("Other (OS, images, backups)10.8 GiB");
+  expect(within(res).getByText(/^Backups are on the same disk as VM disks/)).toBeVisible();
+  // 노드 카드: 디스크 하나(풀 셋 공유) — 3배가 아니다
+  const card = await screen.findByRole("group", { name: "node-a" });
+  const io = card.querySelector<HTMLElement>('[data-resource-line="io"] [data-facts]')!;
+  expect(io).toHaveTextContent(
+    "Capacity38.6 GiB (1 disk(s), 3 pools share)Allocated2.1 GiBVM disks1.2 GiBOther4.8 GiB",
+  );
+  expect(io.querySelector("[data-backups-shared]")).not.toBeNull();
+  // VM 줄: 디스크 칸은 실제 사용 / 할당(%) · I/O, 막대는 사용 ÷ 할당
+  const table = await screen.findByRole("table", { name: "VM usage" });
+  const row = await within(table).findByRole("row", { name: /db/ });
+  await waitFor(() => expect(row).toHaveTextContent("1.2 GiB/ 2 GiB (60 %)· I/O 3 KiB/s"));
+  // 노드별: 노드 줄은 그 노드 VM 디스크의 합과 노드의 디스크(한 번)
+  await user.click(screen.getByRole("radio", { name: "By node" }));
+  const head = await within(await screen.findByRole("table", { name: "VM usage" })).findByRole(
+    "row",
+    { name: /Node node-a/ },
+  );
+  const disk = head.querySelector<HTMLElement>("[data-host-disk]")!;
+  await waitFor(() => expect(disk).toHaveTextContent("1.2 GiB/ 2.1 GiB (57 %)· I/O"));
+  expect(disk).toHaveTextContent("Disk 6 GiB / 38.6 GiB (1 disk(s), 3 pools share)");
+  expect(within(disk).getByRole("img", { name: /^Backups are on the same disk/ })).toBeVisible();
+  await expectNoAxeViolations(container);
+});
+
+// 계획 86-5: 오버커밋 한도가 있으면 노드 카드의 할당 = 켜기로 된 VM ÷ 할당 가능(물리 × 배율), 넘으면 "초과" 꼬리표와 문제 칩
+it("shows the allocatable limit on node cards, this node's ratio and an over tag", async () => {
+  home({
+    capacity: {
+      ...CAPACITY,
+      nodes: [
+        { ...CAP_A, limits: limits({ vcpus_defined: 40 }) },
+        {
+          ...CAP_B,
+          storage: [],
+          memory: { ...CAP_B.memory, overcommit: 0.5 },
+          limits: limits({
+            source: "node",
+            cpu_pct: 800,
+            vcpus_allocatable: 64,
+            vcpus_committed: 70,
+            over_cpu: true,
+          }),
+        },
+      ],
+    },
+  });
+  const { container } = renderPage(<DashboardPage />);
+  const a = await screen.findByRole("group", { name: "node-a" });
+  const facts = (card: HTMLElement, r: string) =>
+    card.querySelector<HTMLElement>(`[data-resource-line="${r}"] [data-facts]`)!;
+  // ×2.5 넘는 옛 "할당"(있는 모든 VM ÷ 스레드)이 아니라 한도 줄, 만든 VM 전체가 넘으면 한 줄 더
+  expect(facts(a, "cpu")).toHaveTextContent(
+    "Allocated3 / 32 vCPU8 physical × 4· all VMs 40 vCPU — over if all start",
+  );
+  expect(facts(a, "mem")).toHaveTextContent("Allocated4 GiB / 16 GiB16 GiB physical × 1");
+  expect(facts(a, "cpu").querySelector("[data-over]")).toBeNull();
+  const b = screen.getByRole("group", { name: "node-b" });
+  expect(facts(b, "cpu")).toHaveTextContent("Allocated70 / 64 vCPUOver");
+  expect(facts(b, "cpu")).toHaveTextContent("8 physical · this node ×8");
+  expect(facts(b, "cpu").querySelector("[data-over]")).toHaveAttribute(
+    "title",
+    expect.stringMatching(/only new starts are blocked/),
+  );
+  // 문제 칩도 서버의 넘침을 따른다(메모리 ×1.5였던 옛 판정이 아니라)
+  expect(within(b).getByText("Attention")).toBeInTheDocument();
+  await expectNoAxeViolations(container);
 });

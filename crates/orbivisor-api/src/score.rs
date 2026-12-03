@@ -250,8 +250,23 @@ pub fn node_use(
         }
     }
 
-    let allocated = placement::allocated_mib(node, inv, assign, &skip) as f64
-        + adding.map_or(0.0, |v| f64::from(v.spec.memory_mib));
+    // 오버커밋 한도가 있으면(계획 86) 보통 메모리끼리 견준다(사용률은 물리 기준 — 분모는 보통 메모리). 없으면 지금 셈.
+    let (allocated, total) = match inv.limits {
+        Some(_) => {
+            let normal = crate::scheduler::small_memory_mib(node);
+            let used = normal as i64 - placement::small_free(node, inv, assign, &skip);
+            (
+                used.max(0) as f64
+                    + adding.map_or(0.0, |v| f64::from(crate::scheduler::vm_small_mib(v))),
+                normal,
+            )
+        }
+        None => (
+            placement::allocated_mib(node, inv, assign, &skip) as f64
+                + adding.map_or(0.0, |v| f64::from(v.spec.memory_mib)),
+            node.status.memory_mib,
+        ),
+    };
     let used = match load.and_then(|l| l.mem_used_mib) {
         Some(actual) => {
             let actual = actual as f64 + adding.map_or(0.0, rss) - without.map_or(0.0, rss);
@@ -259,7 +274,7 @@ pub fn node_use(
         }
         None => allocated,
     };
-    let mem = match node.status.memory_mib {
+    let mem = match total {
         0 => 1.0,
         total => used / total as f64,
     };

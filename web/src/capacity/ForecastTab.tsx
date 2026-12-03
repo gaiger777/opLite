@@ -8,6 +8,7 @@ import {
   type ForecastWindow,
   type Trend,
   useForecast,
+  WHAT_IF_RATIOS,
   WINDOWS,
 } from "@/capacity/api";
 import {
@@ -18,6 +19,7 @@ import {
   RESOURCE_COLOR,
   type Resource,
   rangeText,
+  type Scope,
   scopeOf,
   slopeText,
   statusKey,
@@ -44,7 +46,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatTime } from "@/lib/format";
+import { formatBytes, formatTime } from "@/lib/format";
+import { useCapacity } from "@/physical/api";
+import { BackupsShared } from "@/physical/BackupsShared";
+import { clusterDisks, diskTotalText, nodeDisks, otherUsed } from "@/physical/disks";
 
 const CHART_HEIGHT = 180;
 
@@ -169,6 +174,99 @@ function TrendTable({
   );
 }
 
+/**
+ * 지금 스토리지(디스크마다 한 번 — `/capacity`): 클러스터·노드 범위는 전체(디스크·풀 수)와 사용을 VM 디스크·그 외로 나눠 한 줄,
+ * 풀 범위는 그 풀이 다른 풀과 한 디스크를 나눠 쓰면 그 풀의 "사용"이 디스크 전체의 사용임을 말한다. 용량을 읽지 못하면 없다.
+ */
+function DiskNote({ scope }: { scope: Scope }) {
+  const { t } = useTranslation();
+  const capacity = useCapacity();
+  const c = capacity.data;
+  if (!c) return null;
+  if (scope.kind === "pool") {
+    const node = c.nodes.find((n) => n.node === scope.pool.node);
+    const disk = node?.disks?.find((d) => d.pools.includes(scope.pool.pool));
+    if (scope.pool.shared || !disk || disk.pools.length < 2) return null;
+    return (
+      <p data-disk-note className="text-xs text-muted-foreground">
+        {t("disk.forecastPoolShared", {
+          pools: disk.pools.filter((p) => p !== scope.pool.pool).join("·"),
+          total: formatBytes(disk.total_bytes),
+        })}
+      </p>
+    );
+  }
+  const node = scope.kind === "node" ? c.nodes.find((n) => n.id === scope.node.id) : undefined;
+  if (scope.kind === "node" && !node) return null;
+  const s = node ? nodeDisks(node) : clusterDisks(c);
+  const other = otherUsed(s);
+  return (
+    <div data-disk-note className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+      <p className="tabular-nums">
+        {t("disk.planLine", { total: diskTotalText(t, s), used: formatBytes(s.used) })}
+        {s.vmUsed !== undefined &&
+          other !== undefined &&
+          ` (${t("disk.vmUsed")} ${formatBytes(s.vmUsed)} · ${t("disk.otherUsed")} ${formatBytes(other)})`}
+      </p>
+      {s.backupsShared && <BackupsShared />}
+    </div>
+  );
+}
+
+/**
+ * 할당 기준의 비율과 출처(계획 86): "설정값 ×4.0" · 한도가 없으면 "기본 ×4.0" · 고른 "만약 ×8.0". 고르기로 다른 비율을
+ * 물어본다(설정은 바뀌지 않는다). 옛 서버의 답(출처 없음)은 지금 화면 그대로 — 줄이 없다.
+ */
+function RatioLine({
+  forecast,
+  asked,
+  onAsk,
+}: {
+  forecast: ForecastResponse;
+  asked: number | undefined;
+  onAsk(ratio: string): void;
+}) {
+  const { t } = useTranslation();
+  const source = forecast.ratio_source;
+  if (!source) return null;
+  const ratio = forecast.vcpu_ratio.toFixed(1);
+  const memory = forecast.memory_ratio?.toFixed(1);
+  return (
+    <div
+      data-ratio-source={source}
+      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm"
+    >
+      <p>
+        {t(`capacityPlan.ratio.${source}`, { ratio })}
+        {source === "settings" && memory && (
+          <span className="text-muted-foreground">
+            {" "}
+            · {t("capacityPlan.ratio.memory", { ratio: memory })}
+          </span>
+        )}
+      </p>
+      <div className="flex items-center gap-1.5">
+        <Label htmlFor="forecast-ratio" className="text-muted-foreground">
+          {t("capacityPlan.ratio.whatIf")}
+        </Label>
+        <NativeSelect
+          id="forecast-ratio"
+          size="sm"
+          value={asked === undefined ? "" : String(asked)}
+          onChange={(e) => onAsk(e.target.value)}
+        >
+          <NativeSelectOption value="">{t("capacityPlan.ratio.own")}</NativeSelectOption>
+          {WHAT_IF_RATIOS.map((r) => (
+            <NativeSelectOption key={r} value={String(r)}>
+              ×{r.toFixed(1)}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </div>
+    </div>
+  );
+}
+
 /** 답하지 않은 노드·옛 노드·기록을 모르는 풀 */
 function Partial({ forecast }: { forecast: ForecastResponse }) {
   const { t } = useTranslation();
@@ -203,12 +301,15 @@ export function ForecastTab() {
   const [params, setParams] = useSearchParams();
   const window = (WINDOWS.find((w) => String(w) === params.get("window")) ??
     DEFAULT_WINDOW) as ForecastWindow;
-  const forecast = useForecast(window);
+  // "만약" vCPU 비율(`?ratio=`): 없으면 서버가 설정 값(계획 86 — 노드마다 실효 비율)을 쓴다
+  const ratio = WHAT_IF_RATIOS.find((r) => String(r) === params.get("ratio"));
+  const forecast = useForecast(window, true, ratio);
   const tableId = useId();
   const set = (key: string, value: string) =>
     setParams(
       (p) => {
-        p.set(key, value);
+        if (value === "") p.delete(key);
+        else p.set(key, value);
         return p;
       },
       { replace: true },
@@ -284,6 +385,8 @@ export function ForecastTab() {
         )}
       </div>
       <p className="text-sm text-muted-foreground">{t(`capacityPlan.scopeHint.${scope.kind}`)}</p>
+      <DiskNote scope={scope} />
+      <RatioLine forecast={f} asked={ratio} onAsk={(r) => set("ratio", r)} />
       <Partial forecast={f} />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {trendsOf(scope, f).map(([res, trend]) => (

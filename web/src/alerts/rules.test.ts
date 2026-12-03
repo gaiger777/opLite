@@ -1,4 +1,5 @@
 import type { AlertRule } from "@/alerts/alerts";
+import { conditionText } from "@/alerts/AlertRulesTab";
 import {
   checkRuleForm,
   CONDITION_KINDS,
@@ -15,6 +16,7 @@ import {
   SUGGESTED_SEVERITY,
   takesNodes,
 } from "@/alerts/rules";
+import i18n from "@/i18n";
 
 const rule = (spec: Partial<AlertRule["spec"]>): AlertRule => ({
   id: "r1",
@@ -247,6 +249,7 @@ it("edits the capacity conditions with a level, days and resources (plan 81)", (
   expect(CONDITION_KINDS.filter(isCapacity)).toEqual([
     "ha_capacity_insufficient",
     "capacity_runway",
+    "overcommit_exceeded",
   ]);
   const ha = rule({
     condition: { kind: "ha_capacity_insufficient", level: "degraded" },
@@ -279,6 +282,27 @@ it("edits the capacity conditions with a level, days and resources (plan 81)", (
   expect(
     ruleSpecOf({ ...emptyRuleForm(), name: "ha", kind: "ha_capacity_insufficient" }).condition,
   ).toEqual({ kind: "ha_capacity_insufficient", level: "insufficient" });
+});
+
+// 계획 86: 오버커밋 넘침은 자원 하나(기본 둘 다)를 고르는 노드 조건 — 용량 묶음, 트리에 넣지 않는다
+it("edits the overcommit condition with its resource (plan 86)", () => {
+  const cpu = rule({
+    condition: { kind: "overcommit_exceeded", resource: "cpu" },
+    nodes: ["svc02"],
+  });
+  expect(ruleFormOf(cpu).ocResource).toBe("cpu");
+  expect(ruleSpecOf(ruleFormOf(cpu))).toEqual(cpu.spec);
+  const form = { ...emptyRuleForm(), name: "oc", kind: "overcommit_exceeded" as const };
+  expect(ruleSpecOf(form).condition).toEqual({ kind: "overcommit_exceeded", resource: "any" });
+  expect(takesNodes("overcommit_exceeded")).toBe(true);
+  expect(isEvent("overcommit_exceeded")).toBe(false);
+  const t = i18n.getFixedT("ko");
+  expect(conditionText(t, { kind: "overcommit_exceeded", resource: "memory" })).toBe(
+    "오버커밋 한도 넘음(메모리)",
+  );
+  expect(conditionText(i18n.getFixedT("en"), { kind: "overcommit_exceeded" })).toBe(
+    "Over the overcommit limit (vCPU or memory)",
+  );
 });
 
 // 계획 85 리뷰 1: 기본 규칙·옛 서버는 `repeat_secs`를 보내지 않는다 — 칸에 "undefined"가 보였다

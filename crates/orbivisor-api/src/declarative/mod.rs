@@ -361,16 +361,19 @@ pub async fn apply(
     };
     let started = start(&state, &stored).await?;
     let s = &stored.view.summary;
-    audit.detail(format!(
-        "apply ({}{} create, {} update, {} delete, plan {})",
-        stored
-            .apply_set
-            .as_ref()
-            .map_or_else(String::new, |n| format!("set {n}: ")),
-        s.create,
-        s.update,
-        s.delete,
-        stored.id
+    audit.detail(crate::history::with_notes(
+        format!(
+            "apply ({}{} create, {} update, {} delete, plan {})",
+            stored
+                .apply_set
+                .as_ref()
+                .map_or_else(String::new, |n| format!("set {n}: ")),
+            s.create,
+            s.update,
+            s.delete,
+            stored.id
+        ),
+        &stored.steps,
     ));
     Ok((StatusCode::ACCEPTED, Json(started)).into_response())
 }

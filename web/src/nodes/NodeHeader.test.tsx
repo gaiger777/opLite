@@ -6,6 +6,8 @@ import { assistantState } from "@/layout/assistantEntry";
 import { NodeDetailPage } from "@/nodes/NodeDetailPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { history, NODE, NODE_FIELDS, vm } from "@/test/fixtures";
+import { limits } from "@/test/overcommit";
+import { CAP_B, CAPACITY } from "@/test/physical";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -159,4 +161,46 @@ it("asks the AI assistant about the node from the header menu", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Actions for node-b" }));
   await screen.findByRole("menuitem", { name: /interfaces/i });
   expect(screen.queryByRole("menuitem", { name: "Ask AI" })).not.toBeInTheDocument();
+});
+
+// 계획 86-5: 오버커밋 한도가 있으면 요약에 "CPU 할당 70 / 64 vCPU 초과 · 물리 8 · 이 노드 8배"
+it("shows the allocation against this node's limit in the summary", async () => {
+  mockLists({ node: [{ ...DOWN, status: { ...DOWN.status, online: true } }], vm: [] });
+  server.use(
+    http.get(apiUrl("/capacity"), () =>
+      HttpResponse.json({
+        ...CAPACITY,
+        nodes: [
+          {
+            ...CAP_B,
+            limits: limits({
+              source: "node",
+              cpu_pct: 800,
+              vcpus_allocatable: 64,
+              vcpus_committed: 70,
+              over_cpu: true,
+            }),
+          },
+        ],
+      }),
+    ),
+  );
+  const { container } = renderPage(<NodeDetailPage />, at);
+  const cards = (await screen.findByText("API address")).closest("dl")!;
+  const cpu = await within(cards).findByText("CPU allocated");
+  expect(cpu.nextElementSibling).toHaveTextContent("70 / 64 vCPUOver");
+  expect(cpu.nextElementSibling).toHaveTextContent("8 physical · this node ×8");
+  const memory = within(cards).getByText("Memory allocated");
+  expect(memory.nextElementSibling).toHaveTextContent(
+    "4 GiB / 16 GiB16 GiB physical · this node ×1",
+  );
+  await expectNoAxeViolations(container, { disable: ["region"] });
+});
+
+it("keeps the summary as before without limits", async () => {
+  mockLists({ node: [DOWN], vm: [] });
+  renderPage(<NodeDetailPage />, at);
+  const cards = (await screen.findByText("API address")).closest("dl")!;
+  await waitFor(() => expect(cards).toHaveTextContent("VMs0"));
+  expect(within(cards).queryByText("CPU allocated")).not.toBeInTheDocument();
 });

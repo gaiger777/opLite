@@ -517,6 +517,7 @@ pub const FEATURES: &[&str] = &[
     HARDWARE_HEALTH,
     AI_ASSISTANT,
     METERING,
+    OVERCOMMIT,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -587,6 +588,9 @@ pub const AI_ASSISTANT: &str = "ai-assistant";
 /// 풀지 못하므로 모든 노드가 알릴 때만 리더가 계량을 켜고(한 번) status 쓰기를 싼다(켠 뒤 옛 판으로 되돌리기는 지원하지
 /// 않음).
 pub const METERING: &str = "metering";
+/// 오버커밋률(계획 86): 설정 `overcommit`(CPU·메모리 비율, 노드별 덮어쓰기, 메모리 위험 확인)과 그 한도를 지키는 배치.
+/// 옛 노드는 설정의 새 칸을 풀지 못하므로(`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const OVERCOMMIT: &str = "overcommit";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -810,6 +814,17 @@ pub struct PoolState {
     pub error: Option<String>,
     pub total_bytes: u64,
     pub available_bytes: u64,
+    /// 풀이 놓인 파일시스템·장치(노드 안에서만 뜻이 있다): dir 풀은 풀 경로의 `st_dev`(`dev:64768`), LVM-thin은
+    /// `lvm-thin:{vg}/{thinpool}`, ZFS는 `zfs:{dataset}`. 같은 값의 로컬 풀은 디스크 하나를 나눠 쓴다(`GET /capacity`가 한
+    /// 번만 센다). 준비되지 않았거나 이 칸 전의 노드면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub device: Option<String>,
+    /// 풀 자체가 쓴 바이트: dir 풀은 풀 디렉터리 아래 파일의 할당 블록 합(5분마다 잰다 — 64 MiB·1 % 넘게 바뀌어야 다시
+    /// 쓴다), LVM-thin·ZFS는 `total − available`. 아직 재지 않았거나 이 칸 전의 노드면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub data_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1289,7 +1304,8 @@ mod tests {
                 "rule-builder",
                 "hardware-health",
                 "ai-assistant",
-                "metering"
+                "metering",
+                "overcommit"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1435,6 +1451,7 @@ mod tests {
                 error: Some("mount.nfs: access denied".into()),
                 total_bytes: 0,
                 available_bytes: 0,
+                ..Default::default()
             },
         );
         status.pools.insert(
@@ -1445,6 +1462,7 @@ mod tests {
                 error: None,
                 total_bytes: 100 << 30,
                 available_bytes: 40 << 30,
+                ..Default::default()
             },
         );
         let json = serde_json::to_value(&status).unwrap();
@@ -1508,7 +1526,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&METERING));
+        assert_eq!(FEATURES.last(), Some(&OVERCOMMIT));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

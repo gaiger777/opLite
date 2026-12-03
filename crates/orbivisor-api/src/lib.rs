@@ -62,6 +62,9 @@ mod node_hardware;
 mod numa;
 pub mod oidc;
 mod oidc_login;
+mod overcommit_api;
+#[cfg(test)]
+mod overcommit_equivalence;
 pub mod ovn_sync;
 mod permissions;
 pub mod placement;
@@ -111,6 +114,7 @@ pub mod vmware;
 pub mod vmware_migrations;
 mod vmware_scheduler;
 pub mod vmware_sources;
+pub mod volume_usage;
 mod volumes;
 mod watch;
 pub mod webauthn;
@@ -142,6 +146,7 @@ pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
 pub use incoming::{IncomingConfig, IncomingMigrations};
 pub use janitor::{ClusterJanitor, ClusterJanitorConfig};
+pub use overcommit_api::install_new_cluster_overcommit;
 pub use ovn_sync::{
     OvnSync, OvnSyncConfig, OvnSyncer, OvnTransport, SyncOutcome, client_tls as ovn_client_tls,
 };
@@ -259,6 +264,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         // 운영자 대시보드(계획 75)
         .routes(routes!(dashboard::physical_topology))
         .routes(routes!(dashboard::get_capacity))
+        .routes(routes!(overcommit_api::preview))
         // 용량 예측(계획 81)
         .routes(routes!(forecast::get_forecast))
         .routes(routes!(dashboard::forget_ports))

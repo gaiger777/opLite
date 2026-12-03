@@ -262,6 +262,7 @@ mod tests {
                 error: None,
                 total_bytes: 1,
                 available_bytes: 1,
+                ..Default::default()
             },
         );
         cluster.create(&me).await.unwrap();

@@ -6,7 +6,7 @@ import { UsageMeter } from "@/components/UsageMeter";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
 import { formatCapacity } from "@/lib/format";
-import { CPU_OVERCOMMIT_LIMIT } from "@/physical/capacity";
+import { LEGACY_CPU_WARN_RATIO } from "@/physical/capacity";
 import { vcpus } from "@/vms/VmListPage";
 
 /** QEMU가 떠 있는 단계. 실패한 VM도 `status.node`가 남으므로 단계로 거른다. */
@@ -63,7 +63,7 @@ export function CapacityWidget() {
               value: cap.vcpus,
               total: cap.cpus,
               text: t("capacity.vcpusOf", { used: cap.vcpus, total: cap.cpus }),
-              limit: CPU_OVERCOMMIT_LIMIT,
+              limit: LEGACY_CPU_WARN_RATIO,
             },
           ]}
         />

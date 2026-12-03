@@ -31,9 +31,10 @@ import { FirstSteps } from "@/dashboard/FirstSteps";
 import { useVmUsageSupport, type VmUsage } from "@/dashboard/usage";
 import { folderPath, folderTree, membersOf } from "@/folders/folders";
 import { MoveButton } from "@/folders/MoveButton";
-import { formatBytes, formatMib } from "@/lib/format";
+import { formatBytes, formatMib, formatStamp } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { useRefs } from "@/lib/recent";
+import { pairText, type VmDisks, vmDisks } from "@/physical/disks";
 import { isTemplate } from "@/templates/templates";
 import {
   createdOf,
@@ -236,7 +237,15 @@ export function VmListPage() {
       id: "disk",
       header: t("vms.disks"),
       value: (vm) => disksOf(vm, sizes).bytes ?? -1,
-      cell: (vm) => <DisksText disks={disksOf(vm, sizes)} />,
+      cell: (vm) => (
+        <DisksText
+          disks={disksOf(vm, sizes)}
+          use={vmDisks(
+            (vm.spec.disks ?? []).map((d) => d.volume),
+            volumes.data,
+          )}
+        />
+      ),
       priority: pri(3.5, 4),
       group: "alloc",
       numeric: true,
@@ -712,16 +721,46 @@ function ListText({ items, chip = false }: { items: readonly string[]; chip?: bo
   );
 }
 
-/** 디스크 수 · 크기 합("2 · 40 GiB"). 디스크가 없으면 "없음" */
-function DisksText({ disks }: { disks: { count: number; bytes: number | null } }) {
+/**
+ * 디스크 수 · 실제 사용 / 크기 합("2개 · 1.2 / 2 GiB"). 볼륨의 실제 사용을 모르면(옛 서버·한 볼륨이라도 모름) 크기 합만("2개 ·
+ * 2 GiB"). 디스크가 없으면 "없음". 올리면 실제 사용·할당과 가장 오래된 측정 시각.
+ */
+function DisksText({
+  disks,
+  use,
+}: {
+  disks: { count: number; bytes: number | null };
+  use?: VmDisks;
+}) {
   const { t } = useTranslation();
   if (disks.count === 0) {
     return <span className="text-muted-foreground">{t("vms.disksNone")}</span>;
   }
+  const known = use?.known ? use : undefined;
   return (
-    <span className="whitespace-nowrap">
+    <span
+      className="whitespace-nowrap"
+      title={
+        known
+          ? [
+              t("disk.useOf", {
+                used: formatBytes(known.used),
+                size: formatBytes(known.provisioned),
+              }),
+              known.measuredAt !== undefined &&
+                t("disk.measuredAt", { time: formatStamp(new Date(known.measuredAt)) }),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : undefined
+      }
+    >
       <span className="text-muted-foreground">{t("vms.diskCount", { count: disks.count })} · </span>
-      {disks.bytes === null ? "—" : formatBytes(disks.bytes)}
+      {disks.bytes === null
+        ? "—"
+        : known
+          ? pairText(known.used, disks.bytes)
+          : formatBytes(disks.bytes)}
     </span>
   );
 }

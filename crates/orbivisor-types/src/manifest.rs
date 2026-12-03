@@ -17,6 +17,9 @@ pub const APPLY_SET_LABEL: &str = "orbivisor.io/apply-set";
 pub const MANAGED_BY_LABEL: &str = "orbivisor.io/managed-by";
 /// 값이 `"false"`면 가지치기에서 건너뛰는 주석
 pub const PRUNE_ANNOTATION: &str = "orbivisor.io/prune";
+/// 값이 `"true"`면 Settings 문서가 메모리 오버커밋을 지금 확인한 %보다 올리는 위험을 적용하는 주체가 안다는 주석(계획 86
+/// 리뷰 I5 — `PATCH /settings`의 `acknowledge_memory_risk`)
+pub const ACK_MEMORY_RISK_ANNOTATION: &str = "orbivisor.io/acknowledge-memory-risk";
 /// 한 요청의 문서 수 한도
 pub const MAX_DOCUMENTS: usize = 1000;
 /// 폴더 경로 한 칸의 최대 깊이(폴더 트리 한도와 같다)

@@ -174,7 +174,10 @@
       "drainTitle": "Where VMs go when {{node}} is drained",
       "nothingToMove": "No running VMs to move.",
       "blocked_one": "{{count}} VM can't be moved and stays",
-      "blocked_other": "{{count}} VMs can't be moved and stay"
+      "blocked_other": "{{count}} VMs can't be moved and stay",
+      "limits": "Limit (set ratio): vCPU {{vcpus}} / {{vcpuLimit}} · memory {{memory}} / {{memoryLimit}}",
+      "overLimit": "over the limit after the failover",
+      "failoverShortfall": "no room even within the failover ceiling (CPU ×16, memory the larger of the setting and ×1.0)"
     },
     "sim": {
       "intro": "Stack steps to ask what-if questions, for example: add a node, add 20 VMs, then svc02 fails. Running it changes nothing in the cluster.",
@@ -248,6 +251,14 @@
       "moves_one": "Moves {{count}} VM: {{list}}",
       "moves_other": "Moves {{count}} VMs: {{list}}",
       "list": "VMs moved: {{list}}"
+    },
+    "ratio": {
+      "settings": "Allocated vCPU basis: setting ×{{ratio}} (overcommit ratio — nodes with their own ratio use it)",
+      "default": "Allocated vCPU basis: default ×{{ratio}} (the overcommit limit is off)",
+      "query": "Allocated vCPU basis: what if ×{{ratio}} (the setting stays)",
+      "memory": "memory ×{{ratio}}",
+      "whatIf": "Try another",
+      "own": "Setting"
     }
   }
 }

@@ -9,6 +9,7 @@ use crate::cpu::CpuSettings;
 use crate::history::HistorySettings;
 use crate::image_catalog::CatalogImage;
 use crate::metering::MeteringSettings;
+use crate::overcommit::OvercommitSettings;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::two_factor::TwoFactorPolicy;
 
@@ -111,6 +112,11 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub metering: Option<MeteringSettings>,
+    /// 오버커밋률(계획 86): CPU·메모리 비율과 노드별 덮어쓰기. 없으면 한도가 없는 옛 동작이고 쓰지 않는다(기능
+    /// `overcommit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub overcommit: Option<OvercommitSettings>,
 }
 
 /// ACME 동작 설정(계획 73 §11.3)
@@ -442,6 +448,12 @@ pub struct SettingsStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub alerts: Option<AlertsStatus>,
+    /// 기능 `overcommit`을 아는 판이 만든 클러스터다(계획 86 §4.4, 리뷰 I4): 만들 때 설정 `overcommit`에 추천값(×4.0·
+    /// ×1.0)을 함께 썼다(같은 쓰기). 업그레이드한 클러스터에는 없고 기본값을 받지 않는다(한도 없는 옛 동작 — 화면이 권함).
+    /// 이 표지가 있는데 `overcommit`이 없으면 사람이 끈 것이다. 만든 뒤에는 아무도 이 표지로 설정을 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub created_with_overcommit_defaults: bool,
 }
 
 /// 경보 상태(계획 79)
@@ -541,6 +553,7 @@ mod tests {
             acme: None,
             dr_max_parallel: None,
             metering: None,
+            overcommit: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),
@@ -817,6 +830,7 @@ mod tests {
                 last_error: None,
             }),
             alerts: None,
+            created_with_overcommit_defaults: false,
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(

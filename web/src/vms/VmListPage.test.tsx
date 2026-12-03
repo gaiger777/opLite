@@ -1285,3 +1285,33 @@ describe("VM list v2", () => {
     expect(screen.getByRole("link", { name: "beta" })).toBeInTheDocument();
   });
 });
+
+// 디스크 사용 정확히: 디스크 열은 "2개 · 실제 사용 / 크기"(같은 단위면 한 번), 올리면 실제 사용·할당과 가장 오래된 측정 시각(해까지).
+// 한 볼륨이라도 실제 사용을 모르면(옛 서버 — `allocated_bytes` 없음) 크기만.
+it("shows the disks' actual use against their size, and only the size when a use is unknown", async () => {
+  const disks = (...names: string[]) =>
+    names.map((volume) => ({ volume, bus: "virtio-blk" as const }));
+  const two = vm("two", "stopped", {
+    spec: { ...vm("two", "stopped").spec, disks: disks("a", "b") },
+  });
+  const odd = vm("odd", "stopped", { spec: { ...vm("odd", "stopped").spec, disks: disks("c") } });
+  const at = new Date(2026, 11, 3, 16, 0, 0).getTime();
+  mockLists({
+    vm: [two, odd],
+    node: [NODE],
+    volume: [
+      volume("a", "local", { allocated_bytes: 1024 ** 3, allocated_at: at }),
+      volume("b", "local", { allocated_bytes: 512 * 1024 ** 2, allocated_at: at + 60_000 }),
+      volume("c", "local", { allocated_bytes: null }),
+    ],
+  });
+  renderPage(<VmListPage />);
+  await screen.findByRole("link", { name: "two" });
+  const cell = await within(rowOf("two")).findByText(/1\.5 \/ 32 GiB/);
+  expect(cell.closest("[title]")).toHaveAttribute(
+    "title",
+    "1.5 GiB used of 32 GiB allocated · measured 2026-12-03 16:00:00",
+  );
+  expect(rowOf("two")).toHaveTextContent("2 disks · 1.5 / 32 GiB");
+  expect(rowOf("odd")).toHaveTextContent("1 disk · 16 GiB");
+});

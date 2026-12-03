@@ -47,6 +47,7 @@ pub mod network_migration;
 pub mod node;
 pub mod node_hardware;
 pub mod numa;
+pub mod overcommit;
 pub mod physical;
 pub mod placement;
 pub mod qos;

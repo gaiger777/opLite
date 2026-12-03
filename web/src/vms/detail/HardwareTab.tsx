@@ -9,7 +9,7 @@ import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
-import type { NicSpec, Vm } from "@/api/types";
+import type { NicSpec, Vm, Volume } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions, useVmCan } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -18,6 +18,7 @@ import { Section } from "@/components/Section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { percentText } from "@/components/UsageMeter";
 import {
   Table,
   TableBody,
@@ -29,7 +30,7 @@ import {
 import { describeResolved, describeSpec } from "@/cpu/cpu";
 import { HOTPLUG_ERROR_CODES, serverErrorMessage } from "@/i18n/errors";
 import { choosableIsos } from "@/isos/isos";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, formatStamp } from "@/lib/format";
 import { VmPlacement } from "@/numa/VmPlacement";
 import { fipOn, isOverlay, refreshRouting, useFloatingIps } from "@/routing/routing";
 import { PortOffChip } from "@/sdn/chips";
@@ -158,6 +159,7 @@ export function HardwareTab({ vm }: { vm: Vm }) {
             <TableRow>
               <TableHead>{t("vms.volume")}</TableHead>
               <TableHead>{t("vms.hw.size")}</TableHead>
+              <TableHead>{t("disk.actualCol")}</TableHead>
               <TableHead>{t("vms.hw.pool")}</TableHead>
               <TableHead>{t("vms.bus")}</TableHead>
               <TableHead>{t("vms.bootOrder")}</TableHead>
@@ -166,7 +168,7 @@ export function HardwareTab({ vm }: { vm: Vm }) {
           <TableBody>
             {(vm.spec.disks ?? []).length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="text-center text-muted-foreground">
+                <TableCell colSpan={6} className="text-center text-muted-foreground">
                   {t("vms.noDisks")}
                 </TableCell>
               </TableRow>
@@ -181,6 +183,9 @@ export function HardwareTab({ vm }: { vm: Vm }) {
                   </TableCell>
                   <TableCell className="tabular-nums">
                     {volume ? formatBytes(volume.spec.size_bytes) : "—"}
+                  </TableCell>
+                  <TableCell className="tabular-nums">
+                    <ActualUse volume={volume} />
                   </TableCell>
                   <TableCell>{volume?.spec.pool ?? "—"}</TableCell>
                   <TableCell>{disk.bus}</TableCell>
@@ -299,6 +304,30 @@ export function HardwareTab({ vm }: { vm: Vm }) {
 }
 
 /** NIC QoS 칩: `↑100 ↓200 Mbit/s · DSCP 46`(계획 67) */
+/**
+ * 볼륨의 실제 사용(할당 대비 %)과 측정 시각(해까지 — 노드가 5분마다 다시 재어 바뀌었으면 쓴다). 모르면 "—".
+ */
+function ActualUse({ volume }: { volume?: Volume }) {
+  const { t } = useTranslation();
+  const used = volume?.status.allocated_bytes;
+  if (!volume || used == null) return "—";
+  const size = volume.spec.size_bytes;
+  const at = volume.status.allocated_at;
+  return (
+    <span className="flex flex-col">
+      <span>
+        {formatBytes(used)}
+        {size > 0 && <span className="text-muted-foreground"> ({percentText(used, size)})</span>}
+      </span>
+      {at !== undefined && (
+        <span className="text-xs text-muted-foreground">
+          {t("disk.measuredAt", { time: formatStamp(new Date(at)) })}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function QosChip({ qos }: { qos: NicSpec["qos"] }) {
   const { t } = useTranslation();
   if (!qos) {

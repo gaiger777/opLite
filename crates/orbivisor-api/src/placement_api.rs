@@ -202,8 +202,13 @@ fn recheck(state: &AppState, vm: &Vm, m: &PlacementMove) -> Result<(), ApiError>
             if alive.is_none_or(|since| now.saturating_duration_since(*since) < board.settle) {
                 return Err(stale("the target node has not been up long enough"));
             }
-            let free =
-                to.status.memory_mib as i64 - allocated_mib(to, &inv, &none, &[vm.id]) as i64;
+            // 오버커밋 한도가 있으면 할당 가능 기준의 남은 자리(계획 86 — [`Inventory::room`])
+            let free = match inv.limits {
+                Some(_) => inv.room(to, &[vm.id], &none).memory_mib,
+                None => {
+                    to.status.memory_mib as i64 - allocated_mib(to, &inv, &none, &[vm.id]) as i64
+                }
+            };
             balance::target_ok(vm, from, to, &inv, &none, &health, free).map_err(stale)
         }
         // 규칙 바로잡기의 메모리·노드 조건·규칙은 마이그레이션이 본다.

@@ -122,8 +122,17 @@ pub fn placement_status(
                 cpu1_pct: report.and_then(|r| r.load.cpu1),
                 cpu5_pct: report.and_then(|r| r.load.cpu5),
                 mem_used_mib: report.and_then(|r| r.load.mem),
-                mem_allocated_mib: allocated_mib(n, &inv, &none, &[]),
-                mem_total_mib: n.status.memory_mib,
+                // 오버커밋 한도가 있으면(계획 86) 보통 메모리끼리(hugepages 풀·VM 빼고) — 점수와 같은 분모
+                mem_allocated_mib: match inv.limits {
+                    Some(_) => (crate::scheduler::small_memory_mib(n) as i64
+                        - crate::placement::small_free(n, &inv, &none, &[]))
+                    .max(0) as u64,
+                    None => allocated_mib(n, &inv, &none, &[]),
+                },
+                mem_total_mib: match inv.limits {
+                    Some(_) => crate::scheduler::small_memory_mib(n),
+                    None => n.status.memory_mib,
+                },
                 cpu_use_pct: permille(used.cpu),
                 mem_use_pct: permille(used.mem),
                 vms: u32::try_from(placed).unwrap_or(u32::MAX),

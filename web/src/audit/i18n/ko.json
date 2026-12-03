@@ -248,7 +248,8 @@
       "POST /ai/proposals/{id}/reject": "AI 도우미의 제안 거절",
       "PUT /ai/settings": "AI 도우미 설정 바꾸기",
       "DELETE /ai/settings": "AI 도우미 설정 지우기(키 포함)",
-      "POST /ai/settings/test": "AI 도우미 연결 시험"
+      "POST /ai/settings/test": "AI 도우미 연결 시험",
+      "POST /overcommit/preview": "오버커밋 배율 미리 보기"
     },
     "vmAction": {
       "start": "켜기",
@@ -296,6 +297,9 @@
         "proposal": {
           "create": "AI 도우미가 변경을 제안함"
         }
+      },
+      "settings": {
+        "update": "클러스터 설정 바뀜({{key}})"
       }
     },
     "ui": {

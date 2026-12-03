@@ -9,6 +9,7 @@ import { ReadinessChip, strandedCount, worstNode } from "@/capacity/ReadinessChi
 import { ListPending } from "@/components/ListPending";
 import { UsageMeter } from "@/components/UsageMeter";
 import { Button } from "@/components/ui/button";
+import { OverTag } from "@/dashboard/MeterFacts";
 import {
   Table,
   TableBody,
@@ -20,6 +21,26 @@ import {
 import { errorMessage } from "@/i18n/errors";
 import { formatCapacity, formatTime } from "@/lib/format";
 import { useCapacity } from "@/physical/api";
+
+/** HA 비상 천장에도 자리가 없는 까닭(서버 `failover_shortfall` — 계획 86-3)인지 */
+const FAILOVER_SHORTFALL = "even for a failover restart";
+
+/**
+ * 못 켜는 VM의 까닭: 서버의 영어 글 그대로이되, 오버커밋 비상 천장에도 들지 않은 까닭(계획 86)은 쉬운 말을 앞에 두고 서버 글은
+ * 자세히로 남긴다.
+ */
+export function StrandedReason({ reason }: { reason: string }) {
+  const { t } = useTranslation();
+  if (!reason.includes(FAILOVER_SHORTFALL)) {
+    return <>{reason}</>;
+  }
+  return (
+    <>
+      <span data-failover-shortfall>{t("capacityPlan.result.failoverShortfall")}</span>
+      <span className="block text-muted-foreground">{reason}</span>
+    </>
+  );
+}
 
 /** 섞인 판(409)이면 업그레이드 안내, 그 밖의 실패·읽는 중은 `ListPending` */
 export function Pending({ error }: { error: unknown }) {
@@ -148,6 +169,7 @@ function NodesAfter({ nodes }: { nodes: SimNodeAfter[] }) {
   const capacity = useCapacity();
   const before = new Map((capacity.data?.nodes ?? []).map((n) => [n.id, n]));
   const shown = nodes.filter((n) => n.received > 0 || n.overcommitted || n.oom_risk);
+  const gib = formatCapacity;
   if (shown.length === 0) return null;
   return (
     <div className="flex flex-col gap-2">
@@ -190,6 +212,25 @@ function NodesAfter({ nodes }: { nodes: SimNodeAfter[] }) {
                   },
                 ]}
               />
+              {/* 오버커밋 한도(계획 86): 복구 뒤 이 노드의 설정 비율 — 넘으면 비상 복구로 넘긴 것 */}
+              {n.limits && (
+                <p
+                  data-limits
+                  className="flex flex-wrap items-baseline gap-x-1.5 text-xs text-muted-foreground tabular-nums"
+                >
+                  <span>
+                    {t("capacityPlan.result.limits", {
+                      vcpus: n.limits.vcpus_committed,
+                      vcpuLimit: n.limits.vcpus_allocatable,
+                      memory: gib(n.limits.memory_committed_mib),
+                      memoryLimit: gib(n.limits.memory_allocatable_mib),
+                    })}
+                  </span>
+                  {(n.limits.over_cpu || n.limits.over_memory) && (
+                    <OverTag label={t("capacityPlan.result.overLimit")} />
+                  )}
+                </p>
+              )}
               {n.oom_risk && (
                 <p className="text-xs text-danger-fg">
                   {t("capacityPlan.result.oomRisk", {
@@ -256,7 +297,7 @@ export function FailureResult({ failure }: { failure: SimFailure }) {
                 </TableCell>
                 <TableCell className="text-xs">
                   <span className="text-muted-foreground">{t("capacityPlan.result.why")} </span>
-                  {s.reason}
+                  <StrandedReason reason={s.reason} />
                 </TableCell>
               </TableRow>
             ))}
