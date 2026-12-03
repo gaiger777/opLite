@@ -34,6 +34,8 @@
 #   SOAK_RSS_HEADROOM  RSS 천장의 여유(MiB, 기본 128 — 저장소 캐시 `[runtime] store_cache_mib`의 크기. 기본값은 물리 메모리의
 #                      1/64(32~256)라 메모리 8 GiB 노드는 118, 16 GiB부터 256이다)
 #   SOAK_RSS_SLOPE     뒤 절반의 RSS 기울기 문턱(MiB/시간, 기본 4)
+#   SOAK_HISTORY_MIB   클러스터의 설정 이력 한도(설정 `history.max_total_mib`, 기본 64) — Raft 파일 상한을 셈한다
+#   SOAK_RAFT_CAP      Raft 파일 상한(MiB, 기본 8 × SOAK_HISTORY_MIB + 64)
 # 판정(설계 §2, 12시간 soak 뒤 고침 — docs/reliability.md). 넘으면 끝 상태 1:
 # - FD: 데우기 뒤 기울기 1개/시간.
 # - RSS 천장: 가장 큰 RSS ≤ 첫 표본 + SOAK_RSS_HEADROOM + 끝의 Raft 파일 크기. RSS는 저장소(캐시·스냅샷 사본)를 따라 한 번
@@ -41,6 +43,12 @@
 #   저장소에 묶인 것은 캐시(여유)와 스냅샷 사본(본문은 파일의 절반 이하)뿐이라 그 합을 넘으면 저장소로 설명되지 않는 메모리다.
 # - RSS 기울기: 뒤 절반의 기울기 ≤ SOAK_RSS_SLOPE. 뒤 절반이 3시간보다 짧거나 그동안 Raft 파일이 자랐으면(저장소가 아직 차는
 #   중) 적기만 하고 판정하지 않는다 — 짧은 실행은 천장만 본다.
+#   기울기는 표본이 셋보다 적으면(10분쯤보다 짧은 실행) 적지 않고 건너뛴다(FD 기울기도).
+# - Raft 파일: 끝 크기 ≤ SOAK_RAFT_CAP. 이력 한도 H에서 살아 있는 자료는 약 2.5 H(이력 H + 시간 색인 0.1 H + 이력을 base64로
+#   다시 싣는 스냅샷 1.4 H), 스냅샷을 다시 쓰는 동안 한 벌 더(1.4 H) = 3.9 H, redb는 모자라면 파일을 두 배로 늘리므로 그 두 배
+#   아래 = 8 H. 여기에 이력이 아닌 것(리소스·끝난 Task·Raft 로그)의 몫 64 MiB — 기본 576 MiB(12시간 실행은 460). 6시간 넘는
+#   실행에서 뒤 절반에 파일이 자라도 실패다(이 속도면 이력이 한도에 닿기 전 5.5시간째에 마지막 계단을 밟는다 — 그 뒤로도 자라면
+#   상한에 묶이지 않은 것이다).
 # - 상태 디렉터리: 끝에 `/var/lib/orbivisor/vm`의 디렉터리 수 ≤ 남아 있는 VM 수 + 2(지운 VM의 UEFI 변수가 남지 않는다).
 # - 실패 비율이 상한을 넘거나 마지막 한 시간(짧은 실행은 끝 1/4)에 성공한 바퀴가 없음.
 set -euo pipefail
@@ -208,7 +216,8 @@ status=0
 vms=$("$ctl" vm list 2>/dev/null | awk 'NR > 1' | wc -l | tr -d ' ')
 for node in $nodes; do
   verdict=$(awk -F, -v n="$node" -v w="$warmup" -v total="$minutes" -v vms="${vms:-0}" \
-    -v headroom="${SOAK_RSS_HEADROOM:-128}" -v limit="${SOAK_RSS_SLOPE:-4}" '
+    -v headroom="${SOAK_RSS_HEADROOM:-128}" -v limit="${SOAK_RSS_SLOPE:-4}" \
+    -v cap="${SOAK_RAFT_CAP:-$((8 * ${SOAK_HISTORY_MIB:-64} + 64))}" '
     NR > 1 && $2 == n && $3 > 0 {
       r = $3 / 1024; x = $1 / 60
       if (!seen++) first = r
@@ -221,15 +230,25 @@ for node in $nodes; do
       }
     }
     END {
-      if (k < 3 || h < 3) { printf "%s: too few samples after warm-up (%d)\n", n, k; exit 2 }
-      d = k * sxx - sx * sx
-      fs = (k * sxf - sx * sf) / d; ts = (k * sxt - sx * st) / d
-      rs = (h * hxr - hx * hr) / (h * hxx - hx * hx)
+      if (!seen) { printf "%s: no samples\n", n; exit 2 }
       ceiling = first + headroom + raft
-      judged = (total - from >= 180 && raft == raft0)
-      printf "%s: rss %+.2f MiB/h over the second half%s, peak %.0f MiB (first %.0f, ceiling %.0f = first + %d + raft file %.0f), fds %+.2f/h, threads %+.2f/h, %d VM state dirs for %d VMs (%d samples)\n", \
-        n, rs, (judged ? "" : " (not judged: short run or the store still grew)"), peak, first, ceiling, headroom, raft, fs, ts, dirs, vms, k
-      if (fs > 1.0 || peak > ceiling || (judged && rs > limit) || dirs > vms + 2) exit 1
+      bad = (peak > ceiling || raft > cap || dirs > vms + 2)
+      printf "%s: ", n
+      if (k < 3 || h < 3) {
+        printf "slopes skipped (too few samples after warm-up: %d)", k
+      } else {
+        d = k * sxx - sx * sx
+        fs = (k * sxf - sx * sf) / d; ts = (k * sxt - sx * st) / d
+        rs = (h * hxr - hx * hr) / (h * hxx - hx * hx)
+        judged = (total - from >= 180 && raft == raft0)
+        printf "rss %+.2f MiB/h over the second half%s, fds %+.2f/h, threads %+.2f/h (%d samples)", \
+          rs, (judged ? "" : " (not judged: short run or the store still grew)"), fs, ts, k
+        if (fs > 1.0 || (judged && rs > limit)) bad = 1
+        if (total >= 360 && raft > raft0) { printf ", raft file still grew in the second half (%.0f -> %.0f MiB)", raft0, raft; bad = 1 }
+      }
+      printf ", peak %.0f MiB (first %.0f, ceiling %.0f = first + %d + raft file), raft file %.0f MiB (cap %d), %d VM state dirs for %d VMs\n", \
+        peak, first, ceiling, headroom, raft, cap, dirs, vms
+      exit bad
     }' "$report") || status=1
   echo "soak-lab $verdict" >&2
 done

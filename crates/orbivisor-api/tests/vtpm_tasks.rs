@@ -20,7 +20,7 @@ use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, VolumePhase, VolumeSpec};
-use orbivisor_types::task::{Task, TaskOp, TaskSpec};
+use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
 use orbivisor_types::vm::{PowerState, Vm, VmSpec, VmStatus};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -555,39 +555,56 @@ async fn deleting_a_vm_removes_its_state_directory() {
     assert!(tpm_state_path(&state(&env), kept).exists());
 }
 
-/// 지운 VM의 id가 끝나지 않은 Task의 대상이면(같은 id로 복원하는 중) 지우기를 보고도 디렉터리를 두고, 다른 Task의 대상이
-/// 아닌 VM의 것만 지운다. 둔 것은 주기 정리가 Task가 끝난 뒤에 본다.
+/// 지운 VM의 id가 끝나지 않은 Task의 대상이면(같은 id로 복원하는 중, 라이브 복원 버리기) 지우기를 보고도 디렉터리를 두고,
+/// 그 Task가 끝나면 지운다. Task의 대상이 아닌 VM의 것은 바로 지운다.
 #[tokio::test]
 async fn a_deleted_vm_keeps_its_state_directory_while_a_task_targets_it() {
     let env = Env::start().await;
     let admin = env.admin().await;
-    let restoring = tpm_vm(&admin, "restoring", &[], |_| {}).await;
+    let busy = tpm_vm(&admin, "busy", &[], |_| {}).await;
     let gone = tpm_vm(&admin, "gone", &[], |_| {}).await;
-    for id in [restoring, gone] {
+    for id in [busy, gone] {
         write_firmware(&env, id, b"vars", b"tpm");
     }
-    // 다른 노드에서 기다리는 Task(끝나지 않는다)
+    // 다른 노드에서 기다리는 Task(이 시험이 끝낼 때까지 끝나지 않는다)
     let mut task: Task = Resource::new(
         "",
         TaskSpec {
             op: TaskOp::VmStart,
-            target: restoring,
+            target: busy,
             node: Uuid::now_v7(),
         },
     );
     task.name = task.id.to_string();
     env.cluster.create(&task).await.unwrap();
-    env.cluster.delete::<VmSpec>(restoring, None).await.unwrap();
-    // 뒤에 지운 것이 사라지면 앞의 지우기도 이미 처리됐다(이벤트는 차례대로 온다).
+    env.cluster.delete::<VmSpec>(busy, None).await.unwrap();
     env.cluster.delete::<VmSpec>(gone, None).await.unwrap();
     let dir = |id: Uuid| state(&env).join("vm").join(id.to_string());
-    let deadline = tokio::time::Instant::now() + common::WAIT;
-    while dir(gone).exists() {
-        assert!(tokio::time::Instant::now() < deadline, "not removed");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(tpm_state_path(&state(&env), restoring).exists());
+    let wait_gone = async |id: Uuid| {
+        let deadline = tokio::time::Instant::now() + common::WAIT;
+        while dir(id).exists() {
+            assert!(tokio::time::Instant::now() < deadline, "not removed");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    // 두 지우기는 따로 처리된다(차례를 기대지 않는다): 뒤의 것이 사라진 뒤에도 넉넉히 기다려 앞의 것이 남았는지 본다.
+    wait_gone(gone).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(tpm_state_path(&state(&env), busy).exists());
+
+    // Task가 끝나면 지운다.
+    let mut status = env
+        .cluster
+        .get::<TaskSpec>(task.id)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.state = TaskState::Failed;
+    env.cluster
+        .update_status::<TaskSpec>(task.id, &status)
+        .await
+        .unwrap();
+    wait_gone(busy).await;
 }
 
 /// 메모리 스냅샷은 기록한 하드웨어의 TPM·Secure Boot가 스냅샷의 VM 스펙과 다르면 되돌리지 않는다(409 `snapshot_mismatch`,

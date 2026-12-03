@@ -474,7 +474,13 @@ async fn run(ctx: Arc<Ctx>, mut shutdown: oneshot::Receiver<()>, unmounted: Vec<
                         else {
                             continue;
                         };
-                        if task.spec.node == ctx.config.node
+                        // 지운 VM의 상태 디렉터리를 그 id가 대상인 Task 때문에 두었으면(라이브 복원 버리기·전환) 끝난 뒤에 지운다.
+                        if task.status.state.is_finished() {
+                            let (ctx, target) = (ctx.clone(), task.spec.target);
+                            tokio::spawn(async move {
+                                firmware::remove_deleted_state_dir(&ctx, target).await;
+                            });
+                        } else if task.spec.node == ctx.config.node
                             && task.status.state == TaskState::Pending
                             && !started.contains(&task.id)
                         {

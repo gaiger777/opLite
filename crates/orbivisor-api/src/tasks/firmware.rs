@@ -459,29 +459,43 @@ pub(super) async fn push_replica_copy(ctx: &Ctx, vm: Uuid, to: Uuid) {
     }
 }
 
-/// VM `id`가 지워진 것을 이 노드가 본 바로 뒤, 이 노드의 상태 디렉터리(`{state_dir}/vm/{id}` — UEFI 변수·TPM 상태·회차·
-/// 스냅샷 사본)를 지운다. 주기 정리([`sweep_state_dirs`])는 디렉터리만 보고는 "지운 VM"과 "곧 만들 VM"을 가리지 못해 1시간과
-/// 두 차례를 기다리지만, 지우기를 본 id는 기다릴 까닭이 없다(12시간 soak: VM을 분에 66개 지우면 64 MiB 변수 파일을 든
-/// 디렉터리가 늘 4천~8천 개 남았다). 없으면 아무 일도 없다(여러 번 불러도 같다).
+/// 이 노드의 상태 디렉터리(`{state_dir}/vm/{id}` — UEFI 변수·TPM 상태·회차·스냅샷 사본)를, 그 VM이 지워진 것을 이 노드가
+/// 본 바로 뒤와 그 id가 대상이던 Task가 끝난 뒤에 지운다. 주기 정리([`sweep_state_dirs`])는 디렉터리만 보고는 "지운 VM"과
+/// "곧 만들 VM"을 가리지 못해 1시간과 두 차례를 기다리지만, 지우기를 본 id는 기다릴 까닭이 없다(12시간 soak: VM을 분에 66개
+/// 지우면 64 MiB 변수 파일을 든 디렉터리가 늘 4천~8천 개 남았다). 없으면 아무 일도 없다(여러 번 불러도 같다).
 ///
-/// 같은 id를 다시 만드는 일이 이미 시작했으면 둔다: 그 id가 대상인 끝나지 않은 Task(백업 복원), 다시 생긴 VM(이력으로
-/// 살리기 — 같은 id), 이 노드에 남은 QEMU. 그때와 이 노드가 지우기를 못 본 때(꺼져 있었음, watch가 끊김)는 주기 정리가
-/// 지운다.
+/// 지우기 전에 주기 정리처럼 리더가 확인한 읽기로 이 노드가 따라잡았는지 본다(리뷰 1 I1): 다시 합류한 노드가 밀린 기록의 옛
+/// 지우기를 적용하는 동안에는 그 뒤 같은 id로 살린 VM(설정 기록)이 이 노드의 목록에 아직 없어, 다른 노드가 막 밀어 둔 그 VM의
+/// 펌웨어 사본을 지울 수 있다. 확인하지 못하면 두고 주기 정리에 맡긴다.
+///
+/// 같은 id를 쓰는 일이 있으면 둔다: 이 노드에 남은 QEMU, 그 id가 대상인 끝나지 않은 Task(백업 복원, 라이브 복원 버리기,
+/// 전환 — 그 Task가 끝나면 실행기가 다시 부른다), 다시 생긴 VM(이력으로 살리기 — 같은 id). 이 노드가 지우기를 못 본 때(꺼져
+/// 있었음, watch가 끊김)는 주기 정리가 지운다.
 pub(super) async fn remove_deleted_state_dir(ctx: &Ctx, id: Uuid) {
     let Some(state) = &ctx.config.state_dir else {
         return;
     };
     let dir = vm_state_dir(state, id);
-    if !tokio::fs::try_exists(&dir).await.unwrap_or(false) {
+    if !tokio::fs::symlink_metadata(&dir)
+        .await
+        .is_ok_and(|m| m.is_dir())
+    {
         return;
     }
+    if let Err(e) = ctx.cluster.read_index(SWEEP_READ_TIMEOUT).await {
+        tracing::debug!(vm = %id, error = %e, "cannot confirm the cluster state with the leader; leaving the VM state to the sweep");
+        return;
+    }
+    if !matches!(ctx.hv.inspect(id).await, Ok(None)) {
+        return;
+    }
+    // 기다린 뒤에 읽는다: 그사이 시작한 Task와 다시 만든 VM을 본다.
     let Ok((_, tasks)) = ctx.cluster.list::<TaskSpec>() else {
         return;
     };
     if tasks
         .iter()
         .any(|t| t.spec.target == id && !t.status.state.is_finished())
-        || !matches!(ctx.hv.inspect(id).await, Ok(None))
         || !matches!(ctx.cluster.get::<VmSpec>(id), Ok(None))
     {
         return;
