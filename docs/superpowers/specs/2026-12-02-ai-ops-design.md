@@ -551,3 +551,33 @@ SSE 이벤트: `turn_start`, `progress`(생각 요약 조각), `text`(답 조각
   하나를 330초(서버 차례 시한 300초 + 여유)까지 기다리고, 넘으면 `…/cancel`을 부르고 끝 코드 1로 끝낸다.
 - **CLI의 잘린 답**: `turn_end`가 `max_tokens`나 `incomplete`면 낸 데까지 보이고 끝 코드 1이다. `ai list`에 `VIA` 열
   (`session`·`token:<토큰 id 앞 8자>`)을 더했다.
+
+### 13.2 마무리(84-8)에서 정한 것 (2026-12-03)
+
+- **서버 경고는 code로(84-8)**: `AiProposalView.warnings`와 `dry_run` 미리 보기(`VmActionPreview`·`VmMigratePreview`)의
+  `warnings`는 글 한 줄이 아니라 `AiWarning { code, params, message }`다. `code`는 고정 이름(제안: `vm_force_stop`·
+  `vm_shutdown`·`vm_reboot`·`node_drain`·`folder_changes`·`folder_inherit`·`hardware_running`·`vm_state_stopped`·
+  `vm_power_changes`·`folder_quota`·`backup_keep`·`backup_keep_fewer`·`backup_disabled`·`backup_target`·`ha_check_acts`·
+  `ha_check_observe_off`, 미리 보기: `already_in_state`·`ha_not_restarted`·`force_stop_data_loss`·
+  `placement_rules_overridden`·`cpu_differs`), `params`는 글에 넣을 값(`object` "종류 이름"·`folder`·`field`·`effect`·
+  `power`·`rules`), `message`는 같은 내용의 영어 문구다(API·CLI 사용자, 모르는 code를 만난 화면). 웹은
+  `assistant.warning.<code>`(ko/en)로 그리고 모르는 code는 `message`를 그대로 보인다. CLI는 한국어 터미널
+  (`LC_ALL`·`LC_MESSAGES`·`LANG`이 `ko…`)이면 아는 code를 한국어로, 그 밖에는 `message`다(CLI의 나머지 출력은 영어 그대로).
+  두 쪽 모두 서버 코드에서 code를 모아 번역이 빠지지 않았는지 시험한다. peer `AiProposalAct::Stale.warnings`도 같은 타입이다.
+- **카드의 그 밖의 서버 글(84-8)**: 막힌 까닭(`preview.error`)과 실패한 적용(`result`)은 오류 `code`의 번역
+  (`errors.<code>`)에 서버 설명을 덧붙여 보인다. 옮기기의 "지난 검사"(`vm_running` …)와 전원 상태·단계는 낱말로 바꾼다.
+  **그대로 두는 것**(다른 화면과 같은 글이라 이 계획에서 바꾸지 않는다): 비우기 시뮬레이션의 못 옮기는 까닭·`warnings`
+  (`/simulate`), 선언 계획의 막힌 까닭(`problems`), "지금 울릴 대상"의 조건 글. 알림(`notice`)·흐름 오류·연결 시험 결과는
+  전부터 code로 그린다(확인함).
+- **가짜 Anthropic(84-8)**: `scripts/fake-anthropic.py`는 상태가 없다 — 대본은 **질문 글**의 정규식으로 고르고, 몇째
+  걸음인지는 요청의 `messages`에서 센다(마지막 질문 뒤의 assistant 메시지 수). 그래서 여러 대화·다시 부르기가 섞여도
+  어긋나지 않는다. `{evidence}`는 그 대화에서 가장 최근에 받은 근거 id, `capture`는 바로 앞 도구 결과에서 값을 뽑는다
+  (주입 대본이 "자료 속 지시를 따르는 모델" 노릇을 한다). 인증서는 `openssl` 명령으로 CA + 서버 인증서(SAN·
+  `serverAuth`·365일 — macOS의 TLS 요구에 맞춤)를 만든다. web-it은 이 스크립트를 그대로 띄운다(Rust의
+  `tests/common/anthropic.rs`는 API 시험용 — 대본 큐라 브라우저가 모는 차례에는 맞지 않는다).
+- **web-it의 주입 글(84-8)**: 실제 데몬에서는 `status.last_error`를 심을 수 없어, VM의 **변경 이유**
+  (`orbivisor-change-reason` — VM을 고칠 수 있는 사람이면 누구나 쓰는 자유 글)에 지시 글을 둔다. `config_history` 도구
+  결과의 `untrusted_text`로 나간다.
+- **열린 것 — 설정 리소스 지우기(84-8에서 찾음)**: §9는 "되돌리기 전 AI 도우미 설정 지우기"를 안내하라고 하지만
+  `AiAssistant` 리소스를 지우는 끝점이 없다(`GET`·`PUT /ai/settings`뿐). 가이드는 "한 번 저장한 뒤에는 앞 판으로 내리지
+  않는다"고 적었다. 지우는 길(`DELETE /ai/settings` — 꺼져 있을 때만)을 둘지는 리뷰 2에서 정한다.

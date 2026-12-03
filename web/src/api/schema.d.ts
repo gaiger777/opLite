@@ -6831,10 +6831,10 @@ export interface components {
             /** @description 대상의 이름(서버가 찾은 것 — VM·노드 이름, 되돌리기는 `종류 이름`). `apply`는 비어 있다(미리 보기의 단계가 대상이다). */
             target?: string;
             /**
-             * @description 서버가 요청과 미리 보기에서 계산한 경고 줄(영어 — 모델의 글이 아니다): 전원 끄기, 폴더 옮기기(물려받는 권한이
-             *     바뀐다), 백업 보존 줄이기, 노드를 끌 수 있는 HA 검사 …
+             * @description 서버가 요청과 미리 보기에서 계산한 경고(모델의 글이 아니다): 전원 끄기, 폴더 옮기기(물려받는 권한이 바뀐다),
+             *     백업 보존 줄이기, 노드를 끌 수 있는 HA 검사 … 화면은 `code`로 제 언어의 글을 그린다.
              */
-            warnings?: string[];
+            warnings?: components["schemas"]["AiWarning"][];
         };
         /**
          * @description 모델 공급자
@@ -7009,6 +7009,24 @@ export interface components {
             tokens: number;
             /** Format: uuid */
             user: string;
+        };
+        /**
+         * @description 서버가 쓴 경고·덧말 하나(계획 카드, `dry_run` 미리 보기): 화면·CLI가 번역할 `code`와 그 글에 넣을 값(`params`), 그리고
+         *     같은 내용의 영어 문구(`message` — API·CLI 사용자, 모르는 `code`를 만난 화면이 그대로 보인다).
+         */
+        AiWarning: {
+            /**
+             * @description 제안: `vm_force_stop`·`vm_shutdown`·`vm_reboot`·`node_drain`·`folder_changes`·`folder_inherit`·
+             *     `hardware_running`·`vm_state_stopped`·`vm_power_changes`·`folder_quota`·`backup_keep`·`backup_keep_fewer`·
+             *     `backup_disabled`·`backup_target`·`ha_check_acts`·`ha_check_observe_off`. 미리 보기: `already_in_state`·
+             *     `ha_not_restarted`·`force_stop_data_loss`·`placement_rules_overridden`·`cpu_differs`.
+             */
+            code: string;
+            message: string;
+            /** @description 글에 넣을 값(`object` — "Vm web", `folder`, `field`, `effect`, `power`, `rules` …) */
+            params?: {
+                [key: string]: string;
+            };
         };
         /** @description 경보 조건 */
         AlertCondition: {
@@ -23421,8 +23439,8 @@ export interface components {
             /** @description 만들 Task의 종류(`vm-start`·`vm-stop`·`vm-force-stop`·`vm-reboot`) */
             task: string;
             vm: string;
-            /** @description 알아 둘 것(이미 그 상태임, HA VM을 끄면 HA가 다시 켜지 않음 등) */
-            warnings: string[];
+            /** @description 알아 둘 것(이미 그 상태임, HA VM을 끄면 HA가 다시 켜지 않음 등) — 화면이 번역할 `code`와 영어 문구 */
+            warnings: components["schemas"]["AiWarning"][];
         };
         /**
          * @description VM 지표 규칙의 값
@@ -23686,8 +23704,8 @@ export interface components {
             /** Format: uuid */
             target_id: string;
             vm: string;
-            /** @description 알아 둘 것(넘은 배치 규칙, `host`·`max` VM의 CPU 차이) */
-            warnings: string[];
+            /** @description 알아 둘 것(넘은 배치 규칙, `host`·`max` VM의 CPU 차이) — 화면이 번역할 `code`와 영어 문구 */
+            warnings: components["schemas"]["AiWarning"][];
         };
         /** @description VM NIC 하나의 옮기기 */
         VmMove: {

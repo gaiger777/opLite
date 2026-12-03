@@ -8,6 +8,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
+use orbivisor_types::ai::AiWarning;
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::authz_eval::AuthzTarget;
 use orbivisor_types::cloud_init::{PASSWORD_MASK, is_crypt_hash};
@@ -2156,8 +2157,8 @@ pub struct VmActionPreview {
     pub power_after: PowerState,
     /// 만들 Task의 종류(`vm-start`·`vm-stop`·`vm-force-stop`·`vm-reboot`)
     pub task: String,
-    /// 알아 둘 것(이미 그 상태임, HA VM을 끄면 HA가 다시 켜지 않음 등)
-    pub warnings: Vec<String>,
+    /// 알아 둘 것(이미 그 상태임, HA VM을 끄면 HA가 다시 켜지 않음 등) — 화면이 번역할 `code`와 영어 문구
+    pub warnings: Vec<AiWarning>,
 }
 
 /// `POST /vms/{key}/migrate?dry_run=true`의 답: 옮기기의 검사를 모두 지났다(계획 84 §6.3).
@@ -2173,8 +2174,8 @@ pub struct VmMigratePreview {
     pub checks: Vec<String>,
     /// 대상 노드에 복사할 노드 로컬 풀의 디스크 수
     pub disks_copied: usize,
-    /// 알아 둘 것(넘은 배치 규칙, `host`·`max` VM의 CPU 차이)
-    pub warnings: Vec<String>,
+    /// 알아 둘 것(넘은 배치 규칙, `host`·`max` VM의 CPU 차이) — 화면이 번역할 `code`와 영어 문구
+    pub warnings: Vec<AiWarning>,
 }
 
 /// 마이그레이션 미리 보기가 지난 검사(차례대로 — [`check_migration`])
@@ -2401,26 +2402,30 @@ pub(crate) async fn act_on_vm(
     if dry {
         let mut warnings = Vec::new();
         if before.0 == vm.spec.power && action != "reboot" {
-            warnings.push(format!(
-                "the VM is already set to {}; the action changes nothing",
-                if vm.spec.power == PowerState::Running {
-                    "running"
-                } else {
-                    "stopped"
-                }
-            ));
+            let power = if vm.spec.power == PowerState::Running {
+                "running"
+            } else {
+                "stopped"
+            };
+            warnings.push(
+                AiWarning::new(
+                    "already_in_state",
+                    format!("the VM is already set to {power}; the action changes nothing"),
+                )
+                .with("power", power),
+            );
         }
         if action == "stop" && vm.spec.ha.is_some() {
-            warnings.push(
-                "this is an HA VM: HA does not restart a VM that was stopped on purpose"
-                    .to_string(),
-            );
+            warnings.push(AiWarning::new(
+                "ha_not_restarted",
+                "this is an HA VM: HA does not restart a VM that was stopped on purpose",
+            ));
         }
         if op == TaskOp::VmForceStop {
-            warnings.push(
-                "a forced stop does not wait for the guest to shut down; unsaved data in the guest is lost"
-                    .to_string(),
-            );
+            warnings.push(AiWarning::new(
+                "force_stop_data_loss",
+                "a forced stop does not wait for the guest to shut down; unsaved data in the guest is lost",
+            ));
         }
         return Ok(ActionDone::Preview(VmActionPreview {
             vm: vm.name.clone(),
@@ -2762,15 +2767,19 @@ pub async fn migrate_vm(
             .map_err(|e| hide_node_reasons(&state, &principal, e))?;
         let mut warnings = Vec::new();
         if !checked.broken.is_empty() {
-            warnings.push(format!(
-                "force overrides placement rules: {}",
-                checked.broken.join(", ")
-            ));
+            let rules = checked.broken.join(", ");
+            warnings.push(
+                AiWarning::new(
+                    "placement_rules_overridden",
+                    format!("force overrides placement rules: {rules}"),
+                )
+                .with("rules", rules),
+            );
         }
         warnings.extend(
             checked
                 .cpu_warning
-                .map(|why| cpu_reason(&state, &principal, why)),
+                .map(|why| AiWarning::new("cpu_differs", cpu_reason(&state, &principal, why))),
         );
         let source = if sees {
             state

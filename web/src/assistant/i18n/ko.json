@@ -413,6 +413,48 @@
         "unreachable": "사용량을 읽지 못한 노드가 있어 합이 실제보다 작을 수 있습니다: {{nodes}}",
         "off": "도우미를 켜면 여기에 오늘의 사용량이 보입니다."
       }
+    },
+    "warning": {
+      "vm_force_stop": "VM을 바로 강제로 끕니다(전원을 뽑는 것과 같음). 게스트에서 저장하지 않은 자료는 잃습니다.",
+      "vm_shutdown": "VM을 끕니다. 누가 다시 켤 때까지 꺼져 있습니다.",
+      "vm_reboot": "VM을 다시 시작합니다. 다시 시작하는 동안 쓸 수 없습니다.",
+      "node_drain": "노드를 유지보수로 넣고 그 위의 모든 VM을 옮기거나 끕니다.",
+      "folder_changes": "{{object}}: 폴더가 바뀝니다 — 물려받는 권한과 할당량도 함께 바뀝니다.",
+      "folder_inherit": "{{object}}: 폴더 {{folder}}에 만들어지고 그 폴더의 권한과 할당량을 물려받습니다.",
+      "hardware_running": "{{object}}: 실행 중인 VM의 하드웨어를 바꿉니다(지금 핫플러그하거나 다음에 다시 시작할 때 적용).",
+      "vm_state_stopped": "{{object}}: `state: stopped` — VM이 실행 중이면 꺼집니다.",
+      "vm_power_changes": "{{object}}: 전원 상태가 바뀝니다.",
+      "folder_quota": "{{object}}: 폴더 할당량이 바뀝니다 — 이 폴더 아래 모든 것이 그 한도에 묶입니다.",
+      "backup_keep": "{{object}}: 백업 보존(`keep`)이 바뀝니다.",
+      "backup_keep_fewer": "{{object}}: 백업 보존(`keep`)이 바뀝니다 — 다음 실행 때 오래된 백업이 지워질 수 있습니다.",
+      "backup_disabled": "{{object}}: 작업을 끕니다 — 예약 백업이 멈춥니다.",
+      "backup_target": "{{object}}: `{{field}}`이(가) 바뀝니다 — 백업을 두거나 복사하는 곳이 바뀝니다.",
+      "ha_check_acts": "{{object}}: 이 검사가 실패하면 클러스터가 {{effect}} — 관찰 모드가 아닙니다.",
+      "ha_check_observe_off": "{{object}}: 관찰 모드를 끕니다 — 실패를 적기만 하지 않고 실제로 조치합니다.",
+      "already_in_state": "VM이 이미 {{power}} 상태로 정해져 있습니다. 이 동작은 아무것도 바꾸지 않습니다.",
+      "ha_not_restarted": "HA VM입니다: 일부러 끈 VM은 HA가 다시 켜지 않습니다.",
+      "force_stop_data_loss": "강제 정지는 게스트가 꺼지기를 기다리지 않습니다. 게스트에서 저장하지 않은 자료는 잃습니다.",
+      "placement_rules_overridden": "강제 옮기기가 배치 규칙을 넘습니다: {{rules}}",
+      "cpu_differs": "대상 노드의 CPU가 다릅니다: {{message}}"
+    },
+    "warningEffect": {
+      "migrate": "노드의 HA VM을 라이브 마이그레이션합니다",
+      "restart_elsewhere": "노드의 HA VM을 강제로 끄고 다른 노드에서 켭니다",
+      "fence": "노드의 전원을 끕니다(펜싱)"
+    },
+    "check": {
+      "vm_running": "VM 실행 중",
+      "vm_not_busy": "VM에 다른 작업 없음",
+      "devices_match": "장치를 옮길 수 있음",
+      "local_disks": "로컬 디스크 복사 가능",
+      "target_available": "대상 노드 사용 가능",
+      "target_cpu_and_numa": "대상 CPU·NUMA 맞음",
+      "target_capacity": "대상에 자리 있음",
+      "placement_rules": "배치 규칙"
+    },
+    "power": {
+      "running": "실행",
+      "stopped": "정지"
     }
   }
 }

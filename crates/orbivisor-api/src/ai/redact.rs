@@ -222,8 +222,11 @@ pub struct Pseudonyms {
     counters: BTreeMap<String, u32>,
 }
 
+/// 낱말 글자: ASCII 글자·숫자·`_`·`-`. 리소스 이름·주소·가명이 모두 ASCII이므로 그 밖의 글자(한글 …)는 경계다 —
+/// 한국어는 조사를 붙여 쓴다("web-1이", "10.0.0.5의", "IP_1에서"). 유니코드 글자를 낱말로 보면 조사가 붙은 이름·주소가
+/// 가려지지 않고, 답 속의 가명도 풀리지 않는다(계획 84-8).
 fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '-'
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
 }
 
 fn is_uuid(s: &str) -> bool {
@@ -336,11 +339,13 @@ fn hyphen_mac(rest: &str) -> Option<String> {
             b.is_ascii_hexdigit()
         }
     });
-    let ends = rest[17..]
-        .chars()
-        .next()
-        .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '-'));
-    (shaped && ends).then(|| rest[..17].replace('-', ":").to_ascii_lowercase())
+    // 꼴이 맞을 때만 뒤를 본다: 맞으면 앞 17바이트가 ASCII라 17이 글자 경계다(한글 같은 여러 바이트 글자 가운데를
+    // 자르지 않는다 — 계획 84-8, 한국어 질문에서 패닉했다).
+    if !shaped {
+        return None;
+    }
+    let ends = rest[17..].chars().next().is_none_or(|c| !is_word(c));
+    ends.then(|| rest[..17].replace('-', ":").to_ascii_lowercase())
 }
 
 /// `word@host.tld` 꼴인가
@@ -482,7 +487,7 @@ impl Pseudonyms {
             let boundary = text[..at]
                 .chars()
                 .next_back()
-                .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+                .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
             if boundary {
                 if rules.users {
                     let end = rest
@@ -508,7 +513,7 @@ impl Pseudonyms {
                     && rest[len..]
                         .chars()
                         .next()
-                        .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+                        .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
                 {
                     // 구분자 없는 MAC 꼴은 하이픈 묶음(UUID의 끝 열두 자리 등)의 조각이면 MAC이 아니다.
                     let in_hyphens = len == 12
@@ -862,6 +867,38 @@ mod tests {
         assert_eq!(
             p.restore_text("IP_1 and MAC_1, not IP_10 or xIP_1"),
             "10.0.0.5 and 52:54:00:ab:cd:01, not IP_10 or xIP_1"
+        );
+    }
+
+    /// 여러 바이트 글자(한글)가 든 글에서도 주소 찾기가 글자 가운데를 자르지 않는다(계획 84-8 — 한국어 질문
+    /// "왜 ai-web이 느려?"에서 하이픈 MAC 검사가 패닉했다). 글 속의 주소는 그대로 가려진다.
+    #[test]
+    fn text_with_multibyte_characters_is_scanned_without_panicking() {
+        let rules = AiRedaction::default();
+        let mut p = Pseudonyms::default();
+        for text in [
+            "\n\n왜 ai-web이 느려?",
+            "[context]\nasked by: admin\n[/context]\n\n왜 ai-web이 느려?",
+            "어젯밤 svc02에 무슨 일이 있었나요? 그리고 다음 달에 메모리가 모자라나요?",
+            "ab-cd-ef-가나다라마바사아자차카타파하",
+            "😀😀😀😀😀😀😀😀 a-b 한글-한글-한글-한글-한글-한글",
+        ] {
+            assert_eq!(p.redact_text(&rules, text), text);
+        }
+        // 조사가 붙은 주소·이름·사용자도 가린다(한글은 낱말 경계다).
+        assert_eq!(
+            p.redact_text(&rules, "노드 10.0.0.5의 NIC 52-54-00-ab-cd-01이 느려요"),
+            "노드 IP_1의 NIC MAC_1이 느려요"
+        );
+        let rules = all();
+        p.learn_name(&rules, NameKind::Vm, "web-1");
+        p.learn_user(&rules, "alice");
+        let sent = p.redact_text(&rules, "alice가 web-1을 껐나요? web-10은요?");
+        assert_eq!(sent, "USER_1가 VM_1을 껐나요? web-10은요?");
+        // 답 속의 가명도 조사가 붙은 채로 풀린다(더 긴 가명 안에서는 풀리지 않는다).
+        assert_eq!(
+            p.restore_text("VM_1이 느립니다. IP_1에서 USER_1가 껐습니다(MAC_1). VM_10은 모릅니다."),
+            "web-1이 느립니다. 10.0.0.5에서 alice가 껐습니다(52:54:00:ab:cd:01). VM_10은 모릅니다."
         );
     }
 

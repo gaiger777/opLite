@@ -66,10 +66,21 @@ export function proposal(extra: Partial<AiProposal> = {}): AiProposal {
       phase: "running",
       power_after: "stopped",
       task: "vm-force-stop",
-      warnings: ["web-1 is an HA VM; HA will not start it again"],
+      warnings: [
+        {
+          code: "ha_not_restarted",
+          message: "this is an HA VM: HA does not restart a VM that was stopped on purpose",
+        },
+      ],
     },
     preview_hash: "hash-1",
-    warnings: ["force stop: the guest is not shut down cleanly"],
+    warnings: [
+      {
+        code: "vm_force_stop",
+        message:
+          "Forces the VM off immediately (like pulling the power); unsaved data in the guest is lost.",
+      },
+    ],
     blocked: false,
     created: Date.now() - 60_000,
     expires: Date.now() + 14 * 60_000,

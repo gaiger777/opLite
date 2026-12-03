@@ -1,6 +1,7 @@
 // 계획 카드(계획 84 §6·§8.3). 카드는 **서버의 미리 보기**(dry run 응답)와 서버가 정한 종류·대상·동작·경고만 그린다 — 모델이 쓴
 // 글은 한 글자도 들어가지 않는다. 승인은 확인 대화상자에서 한 번 더 묻고, 사람이 본 카드의 지문(`preview_hash`)을 보낸다:
 // 그사이 바뀌었으면(409 `proposal_stale`) 새 카드로 바꾸고 다시 확인을 받는다.
+import type { TFunction } from "i18next";
 import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,6 +17,8 @@ import { useOpener } from "@/components/RowActions";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import type { PlanView } from "@/declarative/api";
+import i18n from "@/i18n";
+import { codeMessage } from "@/i18n/errors";
 import { PlanTable } from "@/declarative/PlanTable";
 import { formatTime } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
@@ -27,6 +30,39 @@ const isObject = (v: unknown): v is Json =>
 const str = (v: unknown): string => (typeof v === "string" ? cleanText(v) : "");
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const strings = (v: unknown): string[] => list(v).map(str).filter(Boolean);
+
+/**
+ * 서버가 쓴 경고·덧말 하나(`{code, params, message}`)를 이 화면의 언어로: 아는 `code`면 번역(값은 `params`), 모르는 `code`면
+ * 서버의 영어 문구 그대로.
+ */
+export function warningText(t: TFunction, w: unknown): string {
+  if (!isObject(w)) {
+    return str(w);
+  }
+  const message = str(w.message);
+  const code = str(w.code);
+  const key = `assistant.warning.${code}`;
+  if (!/^[a-z0-9_]+$/.test(code) || !i18n.exists(key)) {
+    return message;
+  }
+  const values: Record<string, string> = {};
+  for (const [name, value] of Object.entries(isObject(w.params) ? w.params : {})) {
+    values[name] = str(value);
+  }
+  // 열거값인 값은 낱말로 바꾼다(모르는 값은 그대로)
+  if (values.effect) {
+    values.effect = t(`assistant.warningEffect.${values.effect}`, { defaultValue: values.effect });
+  }
+  if (values.power) {
+    values.power = t(`assistant.power.${values.power}`, { defaultValue: values.power });
+  }
+  return t(key, { ...values, message });
+}
+
+const warningTexts = (t: TFunction, v: unknown): string[] =>
+  list(v)
+    .map((w) => warningText(t, w))
+    .filter(Boolean);
 
 /** 사람이 볼 상태: 만료 시각이 지난 대기·바뀜은 만료다(서버는 읽을 때 판정한다) */
 export type CardState = AiProposal["state"];
@@ -75,12 +111,13 @@ export function useCardTitle(): (p: AiProposal) => string {
 }
 
 /** 막힌 까닭(서버 미리 보기에서) */
-function blockedReason(p: AiProposal, t: ReturnType<typeof useTranslation>["t"]): string {
+function blockedReason(p: AiProposal, t: TFunction): string {
   const preview = isObject(p.preview) ? p.preview : {};
   if (isObject(preview.error)) {
+    const code = str(preview.error.code);
     return t("assistant.card.blockedBy", {
-      message: str(preview.error.message),
-      code: str(preview.error.code),
+      message: codeMessage(t, code, str(preview.error.message)),
+      code,
     });
   }
   const summary = isObject(preview.summary) ? preview.summary : {};
@@ -248,7 +285,7 @@ function DrainTable({ preview }: { preview: Json }) {
           </div>
         );
       })}
-      <Notes items={strings(preview.warnings)} label={t("assistant.card.notes")} />
+      <Notes items={warningTexts(t, preview.warnings)} label={t("assistant.card.notes")} />
       {readiness && (
         <p className="text-xs text-muted-foreground">
           {t("assistant.card.readiness", { level: str(readiness.level) })}
@@ -261,6 +298,7 @@ function DrainTable({ preview }: { preview: Json }) {
 /** 서버 미리 보기의 몸(종류마다) */
 function Preview({ p }: { p: AiProposal }) {
   const { t } = useTranslation();
+  const power = (v: unknown) => t(`assistant.power.${str(v)}`, { defaultValue: str(v) });
   const preview = isObject(p.preview) ? p.preview : {};
   if (isObject(preview.error)) {
     return null;
@@ -284,13 +322,18 @@ function Preview({ p }: { p: AiProposal }) {
               t("assistant.card.move"),
               `${str(preview.source) || t("assistant.card.hiddenNode")} → ${str(preview.target) || t("assistant.card.hiddenNode")}`,
             ],
-            [t("assistant.card.checks"), strings(preview.checks).join(", ") || "—"],
+            [
+              t("assistant.card.checks"),
+              strings(preview.checks)
+                .map((c) => t(`assistant.check.${c}`, { defaultValue: c }))
+                .join(", ") || "—",
+            ],
             ...(disks > 0
               ? ([[t("assistant.card.disksCopied"), String(disks)]] as [string, string][])
               : []),
           ]}
         />
-        <Notes items={strings(preview.warnings)} label={t("assistant.card.notes")} />
+        <Notes items={warningTexts(t, preview.warnings)} label={t("assistant.card.notes")} />
       </>
     );
   }
@@ -303,11 +346,17 @@ function Preview({ p }: { p: AiProposal }) {
             [
               t("assistant.card.power"),
               <span key="power">
-                <b className="font-medium">{str(preview.power)}</b> →{" "}
-                <b className="font-medium">{str(preview.power_after)}</b>
+                <b className="font-medium">{power(preview.power)}</b> →{" "}
+                <b className="font-medium">{power(preview.power_after)}</b>
                 <span className="text-muted-foreground">
                   {" "}
-                  ({t("assistant.card.phase", { phase: str(preview.phase) })})
+                  (
+                  {t("assistant.card.phase", {
+                    phase: t(`vms.phase.${str(preview.phase)}`, {
+                      defaultValue: str(preview.phase),
+                    }),
+                  })}
+                  )
                 </span>
               </span>,
             ],
@@ -317,7 +366,7 @@ function Preview({ p }: { p: AiProposal }) {
             [t("assistant.card.task"), <code key="task">{str(preview.task)}</code>],
           ]}
         />
-        <Notes items={strings(preview.warnings)} label={t("assistant.card.notes")} />
+        <Notes items={warningTexts(t, preview.warnings)} label={t("assistant.card.notes")} />
       </>
     );
   }
@@ -349,7 +398,7 @@ export function ProposalCard({
   const title = useCardTitle()(p);
   const state = cardState(p, now);
   const open = state === "pending" || state === "stale";
-  const warnings = strings(p.warnings);
+  const warnings = warningTexts(t, p.warnings);
   const blocked = p.blocked === true;
   const [confirming, setConfirming] = useState(false);
   // 확인 대화상자를 연 순간의 카드 지문 — 승인은 사람이 본 그 카드에 묶인다
@@ -455,7 +504,10 @@ export function ProposalCard({
           </p>
         ) : (
           <p role="alert" className="text-[13px] break-words text-danger-fg">
-            {t("assistant.card.failed", { message: str(result.message), code: str(result.code) })}
+            {t("assistant.card.failed", {
+              message: codeMessage(t, str(result.code), str(result.message)),
+              code: str(result.code),
+            })}
           </p>
         ))}
       {open && warnings.length > 0 && (

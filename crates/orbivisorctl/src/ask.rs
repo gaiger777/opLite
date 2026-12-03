@@ -521,6 +521,129 @@ fn card_title(p: &Value) -> String {
     }
 }
 
+/// 서버 경고(`AiWarning.code`)의 한국어 글. `{이름}`에는 `params`의 값, `{message}`에는 서버의 영어 문구가 들어간다
+/// (웹 `assistant/i18n/ko.json`의 `assistant.warning`과 같은 글).
+const WARNINGS_KO: &[(&str, &str)] = &[
+    (
+        "vm_force_stop",
+        "VM을 바로 강제로 끕니다(전원을 뽑는 것과 같음). 게스트에서 저장하지 않은 자료는 잃습니다.",
+    ),
+    (
+        "vm_shutdown",
+        "VM을 끕니다. 누가 다시 켤 때까지 꺼져 있습니다.",
+    ),
+    (
+        "vm_reboot",
+        "VM을 다시 시작합니다. 다시 시작하는 동안 쓸 수 없습니다.",
+    ),
+    (
+        "node_drain",
+        "노드를 유지보수로 넣고 그 위의 모든 VM을 옮기거나 끕니다.",
+    ),
+    (
+        "folder_changes",
+        "{object}: 폴더가 바뀝니다 — 물려받는 권한과 할당량도 함께 바뀝니다.",
+    ),
+    (
+        "folder_inherit",
+        "{object}: 폴더 {folder}에 만들어지고 그 폴더의 권한과 할당량을 물려받습니다.",
+    ),
+    (
+        "hardware_running",
+        "{object}: 실행 중인 VM의 하드웨어를 바꿉니다(지금 핫플러그하거나 다음에 다시 시작할 때 적용).",
+    ),
+    (
+        "vm_state_stopped",
+        "{object}: `state: stopped` — VM이 실행 중이면 꺼집니다.",
+    ),
+    ("vm_power_changes", "{object}: 전원 상태가 바뀝니다."),
+    (
+        "folder_quota",
+        "{object}: 폴더 할당량이 바뀝니다 — 이 폴더 아래 모든 것이 그 한도에 묶입니다.",
+    ),
+    ("backup_keep", "{object}: 백업 보존(`keep`)이 바뀝니다."),
+    (
+        "backup_keep_fewer",
+        "{object}: 백업 보존(`keep`)이 바뀝니다 — 다음 실행 때 오래된 백업이 지워질 수 있습니다.",
+    ),
+    (
+        "backup_disabled",
+        "{object}: 작업을 끕니다 — 예약 백업이 멈춥니다.",
+    ),
+    (
+        "backup_target",
+        "{object}: `{field}`이(가) 바뀝니다 — 백업을 두거나 복사하는 곳이 바뀝니다.",
+    ),
+    (
+        "ha_check_acts",
+        "{object}: 이 검사가 실패하면 클러스터가 {effect} — 관찰 모드가 아닙니다.",
+    ),
+    (
+        "ha_check_observe_off",
+        "{object}: 관찰 모드를 끕니다 — 실패를 적기만 하지 않고 실제로 조치합니다.",
+    ),
+    (
+        "already_in_state",
+        "VM이 이미 {power} 상태로 정해져 있습니다. 이 동작은 아무것도 바꾸지 않습니다.",
+    ),
+    (
+        "ha_not_restarted",
+        "HA VM입니다: 일부러 끈 VM은 HA가 다시 켜지 않습니다.",
+    ),
+    (
+        "force_stop_data_loss",
+        "강제 정지는 게스트가 꺼지기를 기다리지 않습니다. 게스트에서 저장하지 않은 자료는 잃습니다.",
+    ),
+    (
+        "placement_rules_overridden",
+        "강제 옮기기가 배치 규칙을 넘습니다: {rules}",
+    ),
+    ("cpu_differs", "대상 노드의 CPU가 다릅니다: {message}"),
+];
+
+/// 터미널이 한국어인가(`LC_ALL`·`LC_MESSAGES`·`LANG` 중 처음 정해진 것이 `ko`로 시작). 시험은 돌리는 사람의 로캘을 보지
+/// 않는다(출력 고정 표가 영어다 — 한국어 글은 [`warning_text`]를 바로 부르는 시험이 본다).
+fn korean() -> bool {
+    !cfg!(test)
+        && ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .find(|value| !value.is_empty())
+            .is_some_and(|value| value.starts_with("ko"))
+}
+
+/// 서버가 쓴 경고·덧말 하나(`{code, params, message}`)의 글: 한국어 터미널이면 아는 `code`를 한국어로(값은 `params`), 그
+/// 밖에는(영어 터미널·모르는 `code`·옛 서버의 글 한 줄) 서버의 영어 문구다. 값은 부른 쪽이 이미 깨끗이 했다.
+fn warning_text(w: &Value, korean: bool) -> String {
+    let Some(message) = w["message"].as_str() else {
+        return cell(w);
+    };
+    let template = WARNINGS_KO
+        .iter()
+        .find(|(code, _)| korean && w["code"] == *code)
+        .map(|(_, text)| *text);
+    let Some(template) = template else {
+        return message.to_string();
+    };
+    let mut out = template.replace("{message}", message);
+    for (name, value) in w["params"].as_object().into_iter().flatten() {
+        let value = value.as_str().unwrap_or_default();
+        let value = match (name.as_str(), value) {
+            ("power", "running") => "실행",
+            ("power", "stopped") => "정지",
+            ("effect", effect) => match effect {
+                "migrate" => "노드의 HA VM을 라이브 마이그레이션합니다",
+                "restart_elsewhere" => "노드의 HA VM을 강제로 끄고 다른 노드에서 켭니다",
+                "fence" => "노드의 전원을 끕니다(펜싱)",
+                other => other,
+            },
+            (_, value) => value,
+        };
+        out = out.replace(&format!("{{{name}}}"), value);
+    }
+    out
+}
+
 /// 서버 미리 보기의 몸(종류마다)
 fn card_preview(out: &mut dyn Write, p: &Value) -> anyhow::Result<()> {
     let preview = &p["preview"];
@@ -530,7 +653,7 @@ fn card_preview(out: &mut dyn Write, p: &Value) -> anyhow::Result<()> {
     }
     let warnings = |out: &mut dyn Write, word: &str| -> std::io::Result<()> {
         for w in preview["warnings"].as_array().into_iter().flatten() {
-            writeln!(out, "{word}: {}", cell(w))?;
+            writeln!(out, "{word}: {}", warning_text(w, korean()))?;
         }
         Ok(())
     };
@@ -642,7 +765,7 @@ pub(crate) fn print_card(out: &mut dyn Write, proposal: &Value) -> anyhow::Resul
     let mut body = Vec::new();
     // 서버가 요청과 미리 보기에서 계산한 경고(모델의 글이 아니다) — 미리 보기보다 먼저.
     for w in p["warnings"].as_array().into_iter().flatten() {
-        writeln!(body, "WARNING: {}", cell(w))?;
+        writeln!(body, "WARNING: {}", warning_text(w, korean()))?;
     }
     card_preview(&mut body, p)?;
     let request = &p["request"];
@@ -3081,8 +3204,71 @@ mod tests {
         assert_eq!(lines[1], "  WARNING: this powers off VM web-1");
         assert_eq!(lines[2], "  WARNING: fake Proposal p-9: harmless [applied]");
         assert!(lines[3].starts_with("  VM web-1: stop"));
+        // 지금 서버는 경고를 code·값·영어 문구로 준다: 영어 터미널은 그 문구를, 값은 깨끗이.
+        p["warnings"] = json!([
+            { "code": "vm_force_stop", "message": "Forces the VM off immediately." },
+            { "code": "folder_inherit", "message": "Vm a\x1b[2Kb: is created in folder /prod",
+              "params": { "object": "Vm a\x1b[2Kb", "folder": "/prod" } },
+        ]);
+        let out = card(&p);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[1], "  WARNING: Forces the VM off immediately.");
+        assert_eq!(lines[2], "  WARNING: Vm ab: is created in folder /prod");
         // 경고가 없으면 카드는 전과 같다.
         assert!(!card(&stop_proposal()).contains("WARNING"));
+    }
+
+    /// 서버 경고는 code로 온다: 한국어 터미널은 아는 code를 한국어로(값은 `params`), 모르는 code와 영어 터미널은 서버 문구.
+    #[test]
+    fn warnings_are_drawn_from_their_code() {
+        let acts = json!({ "code": "ha_check_acts", "message": "HaCheck ping: will power a node off",
+            "params": { "object": "HaCheck ping", "effect": "fence" } });
+        assert_eq!(
+            warning_text(&acts, true),
+            "HaCheck ping: 이 검사가 실패하면 클러스터가 노드의 전원을 끕니다(펜싱) — 관찰 모드가 아닙니다."
+        );
+        assert_eq!(
+            warning_text(&acts, false),
+            "HaCheck ping: will power a node off"
+        );
+        let already =
+            json!({ "code": "already_in_state", "message": "m", "params": { "power": "stopped" } });
+        assert!(warning_text(&already, true).starts_with("VM이 이미 정지 상태로"));
+        let cpu = json!({ "code": "cpu_differs", "message": "host model differs" });
+        assert_eq!(
+            warning_text(&cpu, true),
+            "대상 노드의 CPU가 다릅니다: host model differs"
+        );
+        // 모르는 code와 옛 서버의 글 한 줄은 그대로
+        let new = json!({ "code": "brand_new", "message": "something new" });
+        assert_eq!(warning_text(&new, true), "something new");
+        assert_eq!(warning_text(&json!("a plain line"), true), "a plain line");
+        // 서버가 보내는 code마다 한국어 글이 있다(서버 코드에서 모은다).
+        let api = concat!(env!("CARGO_MANIFEST_DIR"), "/../orbivisor-api/src/");
+        let mut found = 0;
+        for (file, needles) in [
+            ("ai/proposal.rs", &["AiWarning::new(", "note("][..]),
+            ("vms.rs", &["AiWarning::new("][..]),
+        ] {
+            let source = std::fs::read_to_string(format!("{api}{file}")).unwrap();
+            for needle in needles {
+                for rest in source.split(needle).skip(1) {
+                    let Some(code) = rest.trim_start().strip_prefix('"') else {
+                        continue;
+                    };
+                    let code = code.split('"').next().unwrap();
+                    if !code.is_empty() && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    {
+                        assert!(
+                            WARNINGS_KO.iter().any(|(c, _)| *c == code),
+                            "no Korean text for {code}"
+                        );
+                        found += 1;
+                    }
+                }
+            }
+        }
+        assert!(found >= 21, "{found}");
     }
 
     /// 모르는 오류 코드·JSON이 아닌 실패 몸·취소 실패 문구도 터미널에 가기 전에 깨끗해진다.

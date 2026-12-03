@@ -18,7 +18,9 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use orbivisor_peer::{AiAnswer, AiOp, AiProposalAct};
-use orbivisor_types::ai::{AiProposalKind, AiProposalRequest, AiProposalState, AiProposalView};
+use orbivisor_types::ai::{
+    AiProposalKind, AiProposalRequest, AiProposalState, AiProposalView, AiWarning,
+};
 use orbivisor_types::manifest::ManifestKind;
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::resource::ResourceSpec;
@@ -158,8 +160,8 @@ pub struct Draft {
     pub blocked: bool,
     pub preview_hash: String,
     pub basis_revision: u64,
-    /// 서버가 계산한 경고 줄(카드에 보인다)
-    pub warnings: Vec<String>,
+    /// 서버가 계산한 경고(카드에 보인다)
+    pub warnings: Vec<AiWarning>,
 }
 
 /// 제안을 둘 곳(대화)
@@ -538,25 +540,37 @@ pub fn validate_request(kind: AiProposalKind, request: &AiProposalRequest) -> Re
     Ok(())
 }
 
-/// 카드의 경고 줄(§6.4 — 리뷰 1 I3): **서버가** 요청과 미리 보기에서 계산한다(모델의 글이 아니다 — 이름은 계획의 것을
+/// 카드의 경고(§6.4 — 리뷰 1 I3): **서버가** 요청과 미리 보기에서 계산한다(모델의 글이 아니다 — 이름은 계획의 것을
 /// 잘라 쓴다). 사람이 차이 표에서 놓치기 쉬운 것: 전원 끄기, 폴더(물려받는 권한), 할당량, 백업 보존·대상, 노드를 끌 수
-/// 있는 HA 검사.
+/// 있는 HA 검사. 경고마다 화면·CLI가 번역할 `code`와 값(`params`), 같은 내용의 영어 문구(`message`)가 있다.
 pub fn warnings(
     kind: AiProposalKind,
     request: &AiProposalRequest,
     action: Option<&str>,
     preview: &Value,
-) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+) -> Vec<AiWarning> {
+    let mut out: Vec<AiWarning> = Vec::new();
     match kind {
         AiProposalKind::VmAction => match action {
-            Some("stop") => out.push("Forces the VM off immediately (like pulling the power); unsaved data in the guest is lost.".into()),
-            Some("shutdown") => out.push("Shuts the VM down; it stays off until someone starts it.".into()),
-            Some("reboot") => out.push("Restarts the VM; it is unavailable while it restarts.".into()),
+            Some("stop") => out.push(AiWarning::new(
+                "vm_force_stop",
+                "Forces the VM off immediately (like pulling the power); unsaved data in the guest is lost.",
+            )),
+            Some("shutdown") => out.push(AiWarning::new(
+                "vm_shutdown",
+                "Shuts the VM down; it stays off until someone starts it.",
+            )),
+            Some("reboot") => out.push(AiWarning::new(
+                "vm_reboot",
+                "Restarts the VM; it is unavailable while it restarts.",
+            )),
             _ => {}
         },
         AiProposalKind::NodeDrain => {
-            out.push("Puts the node into maintenance and moves or stops every VM on it.".into());
+            out.push(AiWarning::new(
+                "node_drain",
+                "Puts the node into maintenance and moves or stops every VM on it.",
+            ));
         }
         AiProposalKind::Apply | AiProposalKind::HistoryRestore => {
             let docs = request
@@ -580,8 +594,18 @@ pub fn warnings(
     out
 }
 
-fn step_warnings(kind: &str, name: &str, step: &Value, doc: Option<&Value>, out: &mut Vec<String>) {
+fn step_warnings(
+    kind: &str,
+    name: &str,
+    step: &Value,
+    doc: Option<&Value>,
+    out: &mut Vec<AiWarning>,
+) {
     let who = format!("{kind} {name}");
+    // 단계의 경고 하나: `params.object`가 "종류 이름"이고 영어 문구는 그것으로 시작한다.
+    let note = |code: &str, text: &str| {
+        AiWarning::new(code, format!("{who}: {text}")).with("object", who.clone())
+    };
     let changes: Vec<&Value> = step["diff"].as_array().into_iter().flatten().collect();
     let touches = |field: &str| {
         changes.iter().any(|c| {
@@ -600,58 +624,78 @@ fn step_warnings(kind: &str, name: &str, step: &Value, doc: Option<&Value>, out:
             .flatten()
             .any(|p| p["path"] == "metadata.folder")
     {
-        out.push(format!(
-            "{who}: its folder changes — the permissions and quotas it inherits change with it."
+        out.push(note(
+            "folder_changes",
+            "its folder changes — the permissions and quotas it inherits change with it.",
         ));
     } else if created && let Some(folder) = folder {
-        out.push(format!(
-            "{who}: is created in folder {} and inherits that folder's permissions and quotas.",
-            truncate_chars(folder, 120)
-        ));
+        let folder = truncate_chars(folder, 120);
+        out.push(
+            AiWarning::new(
+                "folder_inherit",
+                format!(
+                    "{who}: is created in folder {folder} and inherits that folder's permissions and quotas."
+                ),
+            )
+            .with("object", who.clone())
+            .with("folder", folder),
+        );
     }
     if step["restart"] == true {
-        out.push(format!("{who}: changes the hardware of a running VM (hot-plug now, or applied at the next restart)."));
+        out.push(note(
+            "hardware_running",
+            "changes the hardware of a running VM (hot-plug now, or applied at the next restart).",
+        ));
     }
     match kind {
         "Vm" => {
             if doc.is_some_and(|d| d["state"] == "stopped") && step["action"] != "unchanged" {
-                out.push(format!(
-                    "{who}: `state: stopped` — the VM is powered off if it is running."
+                out.push(note(
+                    "vm_state_stopped",
+                    "`state: stopped` — the VM is powered off if it is running.",
                 ));
             }
             if touches("state") && !doc.is_some_and(|d| d["state"] == "stopped") {
-                out.push(format!("{who}: its power state changes."));
+                out.push(note("vm_power_changes", "its power state changes."));
             }
         }
         "Folder" if touches("quota") => {
-            out.push(format!(
-                "{who}: the folder quota changes — everything under this folder is limited by it."
+            out.push(note(
+                "folder_quota",
+                "the folder quota changes — everything under this folder is limited by it.",
             ));
         }
         "BackupJob" => {
             if touches("keep") {
-                let fewer = change("keep").is_none_or(|c| c["op"] != "add");
-                out.push(format!(
-                    "{who}: backup retention (`keep`) changes{}.",
-                    if fewer {
-                        " — older backups may be pruned at the next run"
-                    } else {
-                        ""
-                    }
-                ));
+                out.push(if change("keep").is_none_or(|c| c["op"] != "add") {
+                    note(
+                        "backup_keep_fewer",
+                        "backup retention (`keep`) changes — older backups may be pruned at the next run.",
+                    )
+                } else {
+                    note("backup_keep", "backup retention (`keep`) changes.")
+                });
             }
             if change("enabled").is_some_and(|c| c["new"] == false)
                 || (created && doc.is_some_and(|d| d["spec"]["enabled"] == false))
             {
-                out.push(format!(
-                    "{who}: the job is disabled — scheduled backups stop."
+                out.push(note(
+                    "backup_disabled",
+                    "the job is disabled — scheduled backups stop.",
                 ));
             }
             for field in ["store", "pool", "replicate", "copy_to"] {
                 if !created && touches(field) {
-                    out.push(format!(
-                        "{who}: `{field}` changes — where backups are kept or copied changes."
-                    ));
+                    out.push(
+                        AiWarning::new(
+                            "backup_target",
+                            format!(
+                                "{who}: `{field}` changes — where backups are kept or copied changes."
+                            ),
+                        )
+                        .with("object", who.clone())
+                        .with("field", field),
+                    );
                 }
             }
         }
@@ -663,20 +707,34 @@ fn step_warnings(kind: &str, name: &str, step: &Value, doc: Option<&Value>, out:
             let observing =
                 spec["observe"] == true && change("observe").is_none_or(|c| c["new"] == true);
             let effect = match on_fail {
-                Some("migrate") => Some("live-migrate HA VMs off a node"),
-                Some("restart_elsewhere") => {
-                    Some("force HA VMs off on a node and start them elsewhere")
-                }
-                Some("fence") => Some("power a node off (fencing)"),
+                Some("migrate") => Some(("migrate", "live-migrate HA VMs off a node")),
+                Some("restart_elsewhere") => Some((
+                    "restart_elsewhere",
+                    "force HA VMs off on a node and start them elsewhere",
+                )),
+                Some("fence") => Some(("fence", "power a node off (fencing)")),
                 _ => None,
             };
-            if let Some(effect) = effect
+            if let Some((effect, text)) = effect
                 && !observing
                 && step["action"] != "unchanged"
             {
-                out.push(format!("{who}: when this check fails the cluster will {effect} — it is not in observe mode."));
+                out.push(
+                    AiWarning::new(
+                        "ha_check_acts",
+                        format!(
+                            "{who}: when this check fails the cluster will {text} — it is not in observe mode."
+                        ),
+                    )
+                    .with("object", who.clone())
+                    .with("effect", effect),
+                );
             } else if change("observe").is_some_and(|c| c["new"] != true) {
-                out.push(format!("{who}: observe mode is turned off — the check will act on failures instead of only recording them."));
+                out.push(note(
+                    "ha_check_observe_off",
+                    "observe mode is turned off — the check will act on failures instead of only recording them."
+                        ,
+                ));
             }
         }
         _ => {}
@@ -1643,11 +1701,14 @@ mod tests {
             body: None,
         };
         let w = |action: &str| warnings(AiProposalKind::VmAction, &none, Some(action), &json!({}));
-        assert!(w("stop")[0].contains("Forces the VM off"));
-        assert!(w("shutdown")[0].contains("Shuts the VM down"));
+        assert!(w("stop")[0].message.contains("Forces the VM off"));
+        assert_eq!(w("stop")[0].code, "vm_force_stop");
+        assert!(w("shutdown")[0].message.contains("Shuts the VM down"));
         assert!(w("start").is_empty());
         assert!(
-            warnings(AiProposalKind::NodeDrain, &none, None, &json!({}))[0].contains("maintenance")
+            warnings(AiProposalKind::NodeDrain, &none, None, &json!({}))[0]
+                .message
+                .contains("maintenance")
         );
 
         let doc = |kind: &str, name: &str, spec: Value| json!({ "apiVersion": "orbivisor.io/v1", "kind": kind, "metadata": { "name": name }, "spec": spec });
@@ -1682,7 +1743,7 @@ mod tests {
             step("Vm", "moved", "update", json!([change("folder", json!("/a"), json!("/b"))])),
         ] });
         let got = warnings(AiProposalKind::Apply, &request, None, &preview);
-        let has = |needle: &str| got.iter().any(|w| w.contains(needle));
+        let has = |needle: &str| got.iter().any(|w| w.message.contains(needle));
         for needle in [
             "Vm web: `state: stopped`",
             "Vm new: is created in folder /prod and inherits",
@@ -1696,6 +1757,31 @@ mod tests {
             assert!(has(needle), "{needle}: {got:#?}");
         }
         assert!(!has("HaCheck watch") && !has("HaCheck soft"), "{got:#?}");
+        // 화면·CLI가 번역할 code와 값: 영어 문구와 같은 내용이다.
+        let coded = |code: &str, object: &str| {
+            got.iter()
+                .find(|w| w.code == code && w.params["object"] == object)
+                .unwrap_or_else(|| panic!("{code} {object}: {got:#?}"))
+        };
+        coded("vm_state_stopped", "Vm web");
+        assert_eq!(coded("folder_inherit", "Vm new").params["folder"], "/prod");
+        coded("folder_quota", "Folder team");
+        coded("backup_keep_fewer", "BackupJob nightly");
+        coded("backup_disabled", "BackupJob nightly");
+        assert_eq!(
+            coded("backup_target", "BackupJob nightly").params["field"],
+            "copy_to"
+        );
+        assert_eq!(
+            coded("ha_check_acts", "HaCheck ping").params["effect"],
+            "fence"
+        );
+        coded("folder_changes", "Vm moved");
+        // 영어 문구는 값을 넣은 채로 온전하다(모르는 code를 만난 화면이 그대로 보인다).
+        assert!(
+            got.iter()
+                .all(|w| !w.message.is_empty() && !w.code.is_empty())
+        );
     }
 
     #[test]

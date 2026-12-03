@@ -650,6 +650,19 @@ async fn every_kind_goes_through_its_preview_and_the_normal_api() {
     assert_eq!(card["preview"]["force"], true);
     assert_eq!(card["preview"]["task"], "vm-force-stop");
     assert_eq!(card["preview"]["warnings"].as_array().unwrap().len(), 1);
+    // 경고는 화면이 번역할 code와 영어 문구로 온다(미리 보기의 것과 카드의 것 둘 다).
+    assert_eq!(
+        card["preview"]["warnings"][0]["code"],
+        "force_stop_data_loss"
+    );
+    assert!(
+        card["preview"]["warnings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("forced stop"),
+        "{card}"
+    );
+    assert_eq!(card["warnings"][0]["code"], "vm_force_stop", "{card}");
     let (status, done) = approve(&admin, card["id"].as_str().unwrap()).await;
     assert_eq!(status, StatusCode::OK, "{done}");
     let task = applied_task(&admin, &done).await;
@@ -842,6 +855,14 @@ async fn stale_blocked_rejected_limited_and_expired_proposals() {
     assert_eq!(fresh["state"], "stale", "{fresh}");
     assert_eq!(fresh["preview"]["power"], "stopped", "{fresh}");
     assert_eq!(fresh["preview"]["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        fresh["preview"]["warnings"][0]["code"], "already_in_state",
+        "{fresh}"
+    );
+    assert_eq!(
+        fresh["preview"]["warnings"][0]["params"]["power"], "stopped",
+        "{fresh}"
+    );
     assert!(fresh["expires"].as_u64().unwrap() >= card["expires"].as_u64().unwrap());
     assert_eq!(task_count(&admin).await, tasks, "a stale approval applied");
     let (_, got) = admin.get(&format!("/ai/proposals/{id}")).await;

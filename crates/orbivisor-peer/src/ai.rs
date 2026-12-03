@@ -88,7 +88,7 @@ pub enum AiProposalAct {
         blocked: bool,
         preview_hash: String,
         #[serde(default)]
-        warnings: Vec<String>,
+        warnings: Vec<orbivisor_types::ai::AiWarning>,
     },
     /// 이제 적용한다: 집 노드가 파일에 적는다. 이 뒤로 결과(`finish`) 없이 집 노드가 다시 뜨거나 잡은 시간이 지나면
     /// 제안은 "결과 모름"으로 실패가 되고 다시 적용되지 않는다.
@@ -322,7 +322,10 @@ mod tests {
                     preview: serde_json::json!({ "steps": [] }),
                     blocked: true,
                     preview_hash: "ab".into(),
-                    warnings: vec!["powers off".into()],
+                    warnings: vec![orbivisor_types::ai::AiWarning::new(
+                        "vm_shutdown",
+                        "powers off",
+                    )],
                 },
             },
             AiOp::Proposal {

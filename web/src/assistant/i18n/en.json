@@ -416,6 +416,48 @@
         "unreachable": "Usage could not be read from some nodes, so the totals may be low: {{nodes}}",
         "off": "Today's usage appears here once the assistant is on."
       }
+    },
+    "warning": {
+      "vm_force_stop": "Forces the VM off immediately (like pulling the power); unsaved data in the guest is lost.",
+      "vm_shutdown": "Shuts the VM down; it stays off until someone starts it.",
+      "vm_reboot": "Restarts the VM; it is unavailable while it restarts.",
+      "node_drain": "Puts the node into maintenance and moves or stops every VM on it.",
+      "folder_changes": "{{object}}: its folder changes — the permissions and quotas it inherits change with it.",
+      "folder_inherit": "{{object}}: is created in folder {{folder}} and inherits that folder's permissions and quotas.",
+      "hardware_running": "{{object}}: changes the hardware of a running VM (hot-plug now, or applied at the next restart).",
+      "vm_state_stopped": "{{object}}: `state: stopped` — the VM is powered off if it is running.",
+      "vm_power_changes": "{{object}}: its power state changes.",
+      "folder_quota": "{{object}}: the folder quota changes — everything under this folder is limited by it.",
+      "backup_keep": "{{object}}: backup retention (`keep`) changes.",
+      "backup_keep_fewer": "{{object}}: backup retention (`keep`) changes — older backups may be pruned at the next run.",
+      "backup_disabled": "{{object}}: the job is disabled — scheduled backups stop.",
+      "backup_target": "{{object}}: `{{field}}` changes — where backups are kept or copied changes.",
+      "ha_check_acts": "{{object}}: when this check fails the cluster will {{effect}} — it is not in observe mode.",
+      "ha_check_observe_off": "{{object}}: observe mode is turned off — the check will act on failures instead of only recording them.",
+      "already_in_state": "The VM is already set to {{power}}; the action changes nothing.",
+      "ha_not_restarted": "This is an HA VM: HA does not restart a VM that was stopped on purpose.",
+      "force_stop_data_loss": "A forced stop does not wait for the guest to shut down; unsaved data in the guest is lost.",
+      "placement_rules_overridden": "Force overrides placement rules: {{rules}}",
+      "cpu_differs": "The target node's CPU differs: {{message}}"
+    },
+    "warningEffect": {
+      "migrate": "live-migrate HA VMs off a node",
+      "restart_elsewhere": "force HA VMs off on a node and start them elsewhere",
+      "fence": "power a node off (fencing)"
+    },
+    "check": {
+      "vm_running": "VM is running",
+      "vm_not_busy": "no other task on the VM",
+      "devices_match": "devices can move",
+      "local_disks": "local disks can be copied",
+      "target_available": "target node is available",
+      "target_cpu_and_numa": "target CPU and NUMA fit",
+      "target_capacity": "target has capacity",
+      "placement_rules": "placement rules"
+    },
+    "power": {
+      "running": "running",
+      "stopped": "stopped"
     }
   }
 }

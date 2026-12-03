@@ -3,6 +3,7 @@
 //! 계획 82 `NodeHardware`처럼 따로 둔다. API 키는 비밀이다 — Raft에만, 응답은 `has_api_key`, watch는 칸을 빼고
 //! ([`redact_json`]), `Debug`는 `***`, 설정 이력은 `$secret`. 대화·제안·흐름 이벤트 타입도 여기 둔다(84-4·84-5가 쓴다).
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -665,6 +666,37 @@ pub struct AiProposalRequest {
     pub body: Option<serde_json::Value>,
 }
 
+/// 서버가 쓴 경고·덧말 하나(계획 카드, `dry_run` 미리 보기): 화면·CLI가 번역할 `code`와 그 글에 넣을 값(`params`), 그리고
+/// 같은 내용의 영어 문구(`message` — API·CLI 사용자, 모르는 `code`를 만난 화면이 그대로 보인다).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AiWarning {
+    /// 제안: `vm_force_stop`·`vm_shutdown`·`vm_reboot`·`node_drain`·`folder_changes`·`folder_inherit`·
+    /// `hardware_running`·`vm_state_stopped`·`vm_power_changes`·`folder_quota`·`backup_keep`·`backup_keep_fewer`·
+    /// `backup_disabled`·`backup_target`·`ha_check_acts`·`ha_check_observe_off`. 미리 보기: `already_in_state`·
+    /// `ha_not_restarted`·`force_stop_data_loss`·`placement_rules_overridden`·`cpu_differs`.
+    pub code: String,
+    /// 글에 넣을 값(`object` — "Vm web", `folder`, `field`, `effect`, `power`, `rules` …)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, String>,
+    pub message: String,
+}
+
+impl AiWarning {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            params: BTreeMap::new(),
+            message: message.into(),
+        }
+    }
+
+    pub fn with(mut self, key: &str, value: impl Into<String>) -> Self {
+        self.params.insert(key.into(), value.into());
+        self
+    }
+}
+
 /// 제안 보기(계획 카드)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -692,10 +724,10 @@ pub struct AiProposalView {
     /// 적용한다.
     #[serde(default)]
     pub preview_hash: String,
-    /// 서버가 요청과 미리 보기에서 계산한 경고 줄(영어 — 모델의 글이 아니다): 전원 끄기, 폴더 옮기기(물려받는 권한이
-    /// 바뀐다), 백업 보존 줄이기, 노드를 끌 수 있는 HA 검사 …
+    /// 서버가 요청과 미리 보기에서 계산한 경고(모델의 글이 아니다): 전원 끄기, 폴더 옮기기(물려받는 권한이 바뀐다),
+    /// 백업 보존 줄이기, 노드를 끌 수 있는 HA 검사 … 화면은 `code`로 제 언어의 글을 그린다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<String>,
+    pub warnings: Vec<AiWarning>,
     pub created: u64,
     pub expires: u64,
     /// 적용 결과(상태·Task id)

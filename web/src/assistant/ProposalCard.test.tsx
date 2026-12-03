@@ -1,10 +1,14 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import type { AiProposal } from "@/assistant/api";
 import { PROP, proposal } from "@/assistant/fixtures";
-import { ProposalCard } from "@/assistant/ProposalCard";
+import { ProposalCard, warningText } from "@/assistant/ProposalCard";
+import i18n from "@/i18n";
 import { useState } from "react";
 import { expectNoAxeViolations } from "@/test/axe";
 import { renderPage } from "@/test/render";
@@ -116,10 +120,12 @@ describe("a card per kind, drawn from the server preview", () => {
     expect(within(card).getByText("Force — does not wait for the guest")).toBeInTheDocument();
     expect(within(card).getByText("vm-force-stop")).toBeInTheDocument();
     expect(
-      within(card).getByText("web-1 is an HA VM; HA will not start it again"),
+      within(card).getByText(
+        "This is an HA VM: HA does not restart a VM that was stopped on purpose.",
+      ),
     ).toBeInTheDocument();
     const warnings = within(card).getByRole("group", { name: "Know this before approving" });
-    expect(warnings).toHaveTextContent("force stop: the guest is not shut down cleanly");
+    expect(warnings).toHaveTextContent("Forces the VM off immediately");
     // 경고는 단추보다 앞에 있다
     const approve = within(card).getByRole("button", { name: "Approve…" });
     expect(
@@ -149,7 +155,7 @@ describe("a card per kind, drawn from the server preview", () => {
     );
     const card = await screen.findByRole("article", { name: "Proposal: Migrate VM web-1" });
     expect(within(card).getByText("svc01 → svc02")).toBeInTheDocument();
-    expect(within(card).getByText("vm_running, target_capacity")).toBeInTheDocument();
+    expect(within(card).getByText("VM is running, target has capacity")).toBeInTheDocument();
     expect(within(card).getByText("Local disks to copy")).toBeInTheDocument();
     expect(within(card).getByText("crosses placement rule keep-apart")).toBeInTheDocument();
   });
@@ -175,7 +181,7 @@ describe("a card per kind, drawn from the server preview", () => {
           warnings: ["placed by allocation only"],
           readiness: { level: "ok" },
         },
-        warnings: ["draining moves every VM off svc02"],
+        warnings: [{ code: "node_drain", message: "draining moves every VM off svc02" }],
       }),
     );
     const card = await screen.findByRole("article", { name: "Proposal: Drain node svc02" });
@@ -201,18 +207,79 @@ describe("a card per kind, drawn from the server preview", () => {
     );
     const card = await screen.findByRole("article", { name: "Proposal: Reboot VM web-1" });
     expect(
-      within(card).getByText(/Blocked: the VM has a task running \(vm_busy\)/),
+      // 아는 오류 code는 이 화면의 언어로, 서버의 설명은 덧붙여서
+      within(card).getByText(
+        /Blocked: Another operation on this VM .* Details: the VM has a task running \(vm_busy\)/,
+      ),
     ).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Approve…" })).toBeDisabled();
   });
 
   it("draws server text as text, never as markup", async () => {
     const { container } = show(
-      proposal({ target: "<img src=x onerror=alert(1)>", warnings: ["<b>bold</b> warning"] }),
+      proposal({
+        target: "<img src=x onerror=alert(1)>",
+        warnings: [{ code: "not_known_here", message: "<b>bold</b> warning" }],
+      }),
     );
     await screen.findByRole("article");
     expect(container.querySelectorAll("img, b:not(.font-medium)")).toHaveLength(0);
     expect(screen.getByText("<b>bold</b> warning")).toBeInTheDocument();
+  });
+});
+
+// 서버 경고는 code로 온다: 아는 code는 이 화면의 언어로(값은 params), 모르는 code는 서버의 영어 문구 그대로.
+describe("server warnings by code", () => {
+  const en = i18n.getFixedT("en");
+  const ko = i18n.getFixedT("ko");
+
+  it("translates known codes with their params in both languages", () => {
+    const acts = {
+      code: "ha_check_acts",
+      params: { object: "HaCheck ping", effect: "fence" },
+      message: "HaCheck ping: when this check fails the cluster will power a node off (fencing)",
+    };
+    expect(warningText(en, acts)).toBe(
+      "HaCheck ping: when this check fails the cluster will power a node off (fencing) — it is not in observe mode.",
+    );
+    expect(warningText(ko, acts)).toBe(
+      "HaCheck ping: 이 검사가 실패하면 클러스터가 노드의 전원을 끕니다(펜싱) — 관찰 모드가 아닙니다.",
+    );
+    const already = { code: "already_in_state", params: { power: "stopped" }, message: "m" };
+    expect(warningText(ko, already)).toBe(
+      "VM이 이미 정지 상태로 정해져 있습니다. 이 동작은 아무것도 바꾸지 않습니다.",
+    );
+    expect(warningText(ko, { code: "vm_force_stop", message: "Forces the VM off" })).toMatch(
+      /^VM을 바로 강제로 끕니다/,
+    );
+    // 값이 서버 문구뿐인 경고는 그 문구를 넣는다
+    expect(warningText(ko, { code: "cpu_differs", message: "host model differs" })).toBe(
+      "대상 노드의 CPU가 다릅니다: host model differs",
+    );
+  });
+
+  it("falls back to the server message for unknown codes and odd shapes", () => {
+    expect(warningText(ko, { code: "brand_new", message: "something new" })).toBe("something new");
+    expect(warningText(ko, { code: "effect.fence", message: "not a key" })).toBe("not a key");
+    expect(warningText(ko, "an older server's plain line")).toBe("an older server's plain line");
+    expect(warningText(ko, null)).toBe("");
+  });
+
+  it("has a Korean and an English line for every code the server sends", () => {
+    // 서버 코드에서 경고를 만드는 곳(제안의 경고·`dry_run` 미리 보기)의 code를 모은다 — 서버가 code를 더하면 여기서 걸린다.
+    const crates = join(import.meta.dirname, "../../../crates/orbivisor-api/src");
+    const found = (file: string, pattern: RegExp) =>
+      [...readFileSync(join(crates, file), "utf8").matchAll(pattern)].map((m) => m[1]!);
+    const codes = [
+      ...found("ai/proposal.rs", /(?:AiWarning::new|\bnote)\(\s*"([a-z0-9_]+)"/g),
+      ...found("vms.rs", /AiWarning::new\(\s*"([a-z0-9_]+)"/g),
+    ];
+    expect(new Set(codes).size).toBeGreaterThanOrEqual(21);
+    for (const code of codes) {
+      for (const lng of ["en", "ko"]) {
+        expect(i18n.exists(`assistant.warning.${code}`, { lng }), `${lng} ${code}`).toBe(true);
+      }
+    }
   });
 });
 
@@ -293,7 +360,7 @@ describe("approving", () => {
     await user.click(await screen.findByRole("button", { name: "Approve…" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Approve this proposal?" });
     expect(dialog).toHaveTextContent("Force stop VM web-1");
-    expect(dialog).toHaveTextContent("force stop: the guest is not shut down cleanly");
+    expect(dialog).toHaveTextContent("Forces the VM off immediately");
     expect(dialog).toHaveTextContent("POST /api/v1/vms/v1/actions/stop?mode=force");
     expect(bodies).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: "Approve and apply" }));
