@@ -4,11 +4,14 @@ import { http, HttpResponse } from "msw";
 
 import { NodeDetailPage } from "@/nodes/NodeDetailPage";
 import { READINESS } from "@/test/capacity";
-import { history, NODE, NODE_FIELDS, vm } from "@/test/fixtures";
+import { expectNoAxeViolations } from "@/test/axe";
+import { history, NODE, NODE_FIELDS, task, vm } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 const at = { path: "/nodes/:name", url: "/nodes/node-a" };
+// 지표 차트는 "모니터" 탭(계획 85-4 — 첫 탭은 개요)
+const monitor = { ...at, url: "/nodes/node-a?tab=monitor" };
 
 it("shows the node's charts with AVG, MAX, MIN and exact percentiles", async () => {
   const ranges: (string | null)[] = [];
@@ -26,7 +29,7 @@ it("shows the node's charts with AVG, MAX, MIN and exact percentiles", async () 
       return HttpResponse.json(history(NODE_FIELDS));
     }),
   );
-  renderPage(<NodeDetailPage />, at);
+  renderPage(<NodeDetailPage />, monitor);
   expect(await screen.findByRole("heading", { level: 1, name: "node-a" })).toBeInTheDocument();
   const cpu = await screen.findByRole("img", { name: /^CPU, last 1 hour:/ });
   expect(cpu).toHaveAccessibleName("CPU, last 1 hour: CPU average 20 %, max 40 %, min 5 %");
@@ -44,13 +47,16 @@ it("shows the node's charts with AVG, MAX, MIN and exact percentiles", async () 
   );
   expect(screen.getByRole("table", { name: "Memory summary" })).toHaveTextContent("Used");
   expect(screen.getByRole("table", { name: "Network summary" })).toHaveTextContent("Received");
-  // 그 노드의 VM만(VM 탭, 계획 77-6). 하드웨어·네트워크는 다른 탭이다.
+  // VM 상세와 같은 차례의 탭(계획 85-4). 그 노드의 VM만 VM 탭에(계획 77-6).
   expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-    "Metrics",
+    "Overview",
+    "Monitor",
     "Hardware",
-    "CPU & NUMA",
+    "CPU",
+    "NUMA",
     "Network",
     "VMs",
+    "History",
   ]);
   await userEvent.click(screen.getByRole("tab", { name: "VMs" }));
   const vms = await screen.findByRole("table", { name: "Virtual machines" });
@@ -69,12 +75,12 @@ it("changes the range with the picker and marks approximate percentiles", async 
       return HttpResponse.json(history(NODE_FIELDS, { approx: range !== "hour" }));
     }),
   );
-  const { router } = renderPage(<NodeDetailPage />, at);
+  const { router } = renderPage(<NodeDetailPage />, monitor);
   const picker = await screen.findByRole("radiogroup", { name: "Time range" });
   expect(within(picker).getByRole("radio", { name: "1 hour" })).toBeChecked();
   await userEvent.click(within(picker).getByRole("radio", { name: "1 week" }));
   expect(await screen.findByRole("img", { name: /^CPU, last 1 week:/ })).toBeInTheDocument();
-  expect(router.state.location.search).toBe("?range=week");
+  expect(router.state.location.search).toBe("?tab=monitor&range=week");
   expect(ranges).toContain("week");
   // 화살표 키로 옮긴다.
   await userEvent.keyboard("{ArrowRight}");
@@ -92,7 +98,7 @@ it("shows the values as a table on request", async () => {
   server.use(
     http.get(apiUrl("/nodes/:key/metrics/history"), () => HttpResponse.json(history(NODE_FIELDS))),
   );
-  renderPage(<NodeDetailPage />, at);
+  renderPage(<NodeDetailPage />, monitor);
   await screen.findByRole("img", { name: /^CPU,/ });
   const cpu = screen.getByRole("region", { name: "CPU" });
   expect(within(cpu).queryByRole("table", { name: "CPU values" })).not.toBeInTheDocument();
@@ -117,7 +123,7 @@ it("says why the history could not be read", async () => {
       ),
     ),
   );
-  renderPage(<NodeDetailPage />, at);
+  renderPage(<NodeDetailPage />, monitor);
   expect(
     await within(await screen.findByRole("region", { name: "CPU" })).findByText(
       'The cluster is being upgraded: node "node-a" does not keep metrics history yet',
@@ -155,7 +161,7 @@ it("opens the node dialogs from the header menu", async () => {
   ).toBeInTheDocument();
 });
 
-it('puts "if this node fails" below the VM table so it never pushes the table (review 1 M3)', async () => {
+it('shows "if this node fails" on the overview below the allocation, so it never pushes it (review 1 M3)', async () => {
   mockLists({ node: [NODE], vm: [vm("web", "running")] });
   server.use(
     http.get(apiUrl("/ha/readiness"), () =>
@@ -166,8 +172,121 @@ it('puts "if this node fails" below the VM table so it never pushes the table (r
       }),
     ),
   );
-  renderPage(<NodeDetailPage />, { ...at, url: "/nodes/node-a?tab=vms" });
-  const vms = await screen.findByRole("table", { name: "Virtual machines" });
+  renderPage(<NodeDetailPage />, at);
+  const alloc = await screen.findByRole("region", { name: "Allocation & disks" });
   const panel = await screen.findByRole("region", { name: "If this node fails" });
-  expect(vms.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(alloc.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("moves the old metrics tab address to the monitor tab", async () => {
+  mockLists({ node: [NODE], vm: [] });
+  server.use(
+    http.get(apiUrl("/nodes/:key/metrics/history"), () => HttpResponse.json(history(NODE_FIELDS))),
+  );
+  const { router } = renderPage(<NodeDetailPage />, {
+    ...at,
+    url: "/nodes/node-a?tab=metrics&range=day",
+  });
+  expect(await screen.findByRole("tab", { name: "Monitor" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(router.state.location.search).toBe("?tab=monitor&range=day");
+});
+
+it("shows usage tiles, the busiest VMs, recent tasks and hardware on the overview", async () => {
+  const web = vm("web", "running", { status: { ...vm("web", "running").status, node: "n1" } });
+  const db = vm("db", "running", { status: { ...vm("db", "running").status, node: "n1" } });
+  mockLists({
+    node: [{ ...NODE, status: { ...NODE.status, features: ["vm-metrics-list"] } }],
+    vm: [web, db],
+    task: [
+      {
+        ...task("019a0f3c-8a10-7000-8000-000000000001", "node-cpu-probe", "n1"),
+        status: { state: "succeeded" as const, error: null },
+      },
+      // 다른 노드에서 돈 다른 대상의 작업은 빠진다
+      {
+        ...task("019a0f3c-8a10-7000-8000-000000000002", "vm-start", "other"),
+        spec: { op: { kind: "vm-start" }, target: "other", node: "n2" },
+      } as never,
+    ],
+  });
+  const t = Date.now();
+  server.use(
+    http.get(apiUrl("/cluster"), () =>
+      HttpResponse.json({
+        name: "lab",
+        ca_fingerprint: "x",
+        node: "n1",
+        leader: "n1",
+        members: [],
+      }),
+    ),
+    http.get(apiUrl("/metrics/nodes"), () =>
+      HttpResponse.json({
+        nodes: [
+          { node: "n1", samples: [{ t, cpu: 42, mem_used_mib: 4096, mem_total_mib: 16384 }] },
+        ],
+        unreachable: [],
+        unsupported: [],
+      }),
+    ),
+    http.get(apiUrl("/metrics/vms"), () =>
+      HttpResponse.json({
+        total: 2,
+        unreachable: [],
+        unsupported: [],
+        vms: [web, db].map((v, i) => ({
+          vm: v.id,
+          name: v.name,
+          node: "n1",
+          phase: "running",
+          usage: "ok",
+          alloc: { vcpus: 1, memory_mib: 512, disk_bytes: 0 },
+          samples: [{ t, cpu: i === 0 ? 5 : 60 }],
+        })),
+      }),
+    ),
+  );
+  const { container } = renderPage(<NodeDetailPage />, at);
+  expect(await screen.findByText("(connected)")).toBeInTheDocument();
+  const usage = await screen.findByRole("region", { name: "Current use" });
+  expect(await within(usage).findByText("42 %")).toBeInTheDocument();
+  expect(within(usage).getByText("25 %")).toBeInTheDocument();
+  // CPU 많이 쓰는 VM이 먼저
+  const top = screen.getByRole("region", { name: "Busiest VMs (CPU)" });
+  await vi.waitFor(() =>
+    expect(
+      within(top)
+        .getAllByRole("link")
+        .map((a) => a.textContent),
+    ).toEqual(["All 2 VMs", "db", "web"]),
+  );
+  // 이 노드의 작업만, 정확한 시각(해 포함)
+  const recent = screen.getByRole("region", { name: "Recent tasks" });
+  expect(within(recent).getAllByRole("listitem")).toHaveLength(1);
+  expect(within(recent).getByRole("time")).toHaveTextContent(/^\d{4}-\d{2}-\d{2} /);
+  expect(screen.getByRole("region", { name: "Hardware" })).toHaveTextContent(
+    "This node does not report hardware health.",
+  );
+  await expectNoAxeViolations(container, { disable: ["region"] });
+});
+
+it("lists this node's tasks on the history tab", async () => {
+  mockLists({
+    node: [NODE],
+    vm: [],
+    task: [
+      task("019a0f3c-8a10-7000-8000-000000000001", "node-cpu-probe", "n1"),
+      {
+        ...task("019a0f3c-8a10-7000-8000-000000000002", "vm-start", "x"),
+        spec: { op: { kind: "vm-start" }, target: "x", node: "n2" },
+      } as never,
+    ],
+  });
+  renderPage(<NodeDetailPage />, { ...at, url: "/nodes/node-a?tab=history" });
+  const table = await screen.findByRole("table", { name: "Tasks" });
+  expect(within(table).getAllByRole("row")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "Configuration history…" })).toBeInTheDocument();
 });

@@ -27,12 +27,11 @@ import {
   trendsOf,
   unitOf,
 } from "@/capacity/model";
-import { Pending } from "@/capacity/parts";
+import { InlineField, Pending } from "@/capacity/parts";
 import type { ChartLine } from "@/charts/TimeChart";
 import { TimeChart } from "@/charts/lazyTimeChart";
 import { StatusChip } from "@/components/StatusChip";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Label } from "@/components/ui/label";
 import {
   NativeSelect,
   NativeSelectOptGroup,
@@ -46,7 +45,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatBytes, formatTime } from "@/lib/format";
+import { formatBytes, formatStamp } from "@/lib/format";
 import { useCapacity } from "@/physical/api";
 import { BackupsShared } from "@/physical/BackupsShared";
 import { clusterDisks, diskTotalText, nodeDisks, otherUsed } from "@/physical/disks";
@@ -214,18 +213,10 @@ function DiskNote({ scope }: { scope: Scope }) {
 }
 
 /**
- * 할당 기준의 비율과 출처(계획 86): "설정값 ×4.0" · 한도가 없으면 "기본 ×4.0" · 고른 "만약 ×8.0". 고르기로 다른 비율을
- * 물어본다(설정은 바뀌지 않는다). 옛 서버의 답(출처 없음)은 지금 화면 그대로 — 줄이 없다.
+ * 할당 기준의 비율과 출처(계획 86): "설정값 ×4.0" · 한도가 없으면 "기본 ×4.0" · 고른 "만약 ×8.0". 다른 비율은 거르기 줄의
+ * 고르기(`RatioPicker`)로 물어본다(설정은 바뀌지 않는다). 옛 서버의 답(출처 없음)은 지금 화면 그대로 — 줄이 없다.
  */
-function RatioLine({
-  forecast,
-  asked,
-  onAsk,
-}: {
-  forecast: ForecastResponse;
-  asked: number | undefined;
-  onAsk(ratio: string): void;
-}) {
+function RatioLine({ forecast }: { forecast: ForecastResponse }) {
   const { t } = useTranslation();
   const source = forecast.ratio_source;
   if (!source) return null;
@@ -245,25 +236,28 @@ function RatioLine({
           </span>
         )}
       </p>
-      <div className="flex items-center gap-1.5">
-        <Label htmlFor="forecast-ratio" className="text-muted-foreground">
-          {t("capacityPlan.ratio.whatIf")}
-        </Label>
-        <NativeSelect
-          id="forecast-ratio"
-          size="sm"
-          value={asked === undefined ? "" : String(asked)}
-          onChange={(e) => onAsk(e.target.value)}
-        >
-          <NativeSelectOption value="">{t("capacityPlan.ratio.own")}</NativeSelectOption>
-          {WHAT_IF_RATIOS.map((r) => (
-            <NativeSelectOption key={r} value={String(r)}>
-              ×{r.toFixed(1)}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
     </div>
+  );
+}
+
+/** "만약" vCPU 비율 고르기 — 거르기 줄 안(서버가 비율의 출처를 알릴 때만, 계획 86) */
+function RatioPicker({ asked, onAsk }: { asked: number | undefined; onAsk(ratio: string): void }) {
+  const { t } = useTranslation();
+  return (
+    <InlineField id="forecast-ratio" label={t("capacityPlan.ratio.pick")}>
+      <NativeSelect
+        id="forecast-ratio"
+        value={asked === undefined ? "" : String(asked)}
+        onChange={(e) => onAsk(e.target.value)}
+      >
+        <NativeSelectOption value="">{t("capacityPlan.ratio.own")}</NativeSelectOption>
+        {WHAT_IF_RATIOS.map((r) => (
+          <NativeSelectOption key={r} value={String(r)}>
+            ×{r.toFixed(1)}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+    </InlineField>
   );
 }
 
@@ -297,7 +291,7 @@ function Partial({ forecast }: { forecast: ForecastResponse }) {
  * 풀 기준으로 안내한다.
  */
 export function ForecastTab() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const window = (WINDOWS.find((w) => String(w) === params.get("window")) ??
     DEFAULT_WINDOW) as ForecastWindow;
@@ -326,9 +320,13 @@ export function ForecastTab() {
   ]);
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-end gap-4">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Label htmlFor="forecast-scope">{t("capacityPlan.scope")}</Label>
+      {/* 거르기 줄(한 줄·이름은 칸 안): 범위 · 창 · "만약" 비율 · 오른쪽 끝에 계산한 시각 */}
+      <div
+        role="group"
+        aria-label={t("capacityPlan.filters")}
+        className="flex flex-wrap items-center gap-2"
+      >
+        <InlineField id="forecast-scope" label={t("capacityPlan.scope")}>
           <NativeSelect
             id="forecast-scope"
             value={scope.kind === "cluster" ? "cluster" : scopeValue}
@@ -356,9 +354,8 @@ export function ForecastTab() {
               </NativeSelectOptGroup>
             )}
           </NativeSelect>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="forecast-window">{t("capacityPlan.window")}</Label>
+        </InlineField>
+        <InlineField id="forecast-window" label={t("capacityPlan.window")}>
           <NativeSelect
             id="forecast-window"
             value={String(window)}
@@ -370,7 +367,8 @@ export function ForecastTab() {
               </NativeSelectOption>
             ))}
           </NativeSelect>
-        </div>
+        </InlineField>
+        {f.ratio_source && <RatioPicker asked={ratio} onAsk={(r) => set("ratio", r)} />}
         {/* 창을 바꾸는 동안은 앞 답을 그대로 두고 이 한 줄만 바꾼다(고르기 초점이 남는다) */}
         {forecast.isPlaceholderData ? (
           <p role="status" className="text-xs text-muted-foreground sm:ml-auto">
@@ -379,14 +377,14 @@ export function ForecastTab() {
         ) : (
           <p className="text-xs text-muted-foreground sm:ml-auto">
             {t("capacityPlan.generatedAt", {
-              time: formatTime(new Date(f.generated_at), i18n.language),
+              time: formatStamp(new Date(f.generated_at)),
             })}
           </p>
         )}
       </div>
       <p className="text-sm text-muted-foreground">{t(`capacityPlan.scopeHint.${scope.kind}`)}</p>
       <DiskNote scope={scope} />
-      <RatioLine forecast={f} asked={ratio} onAsk={(r) => set("ratio", r)} />
+      <RatioLine forecast={f} />
       <Partial forecast={f} />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {trendsOf(scope, f).map(([res, trend]) => (

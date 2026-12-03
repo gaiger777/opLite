@@ -1,6 +1,5 @@
 {
   "certs": {
-    "caHint": "노드의 HTTPS 인증서를 서명하는 클러스터 CA(지문·내려받기)는 여기 있습니다:",
     "certificates": "인증서",
     "accounts": "ACME 계정",
     "dnsProviders": "DNS 공급자",

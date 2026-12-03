@@ -1,6 +1,5 @@
 {
   "certs": {
-    "caHint": "The cluster CA that signs every node's HTTPS certificate (fingerprint, download) is under",
     "certificates": "Certificates",
     "accounts": "ACME accounts",
     "dnsProviders": "DNS providers",

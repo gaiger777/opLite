@@ -117,7 +117,6 @@ it.each([
   ["/isos", "vms", "media"],
   ["/nodes", "infra", "hosts"],
   ["/nodes/node-a", "infra", "hosts"],
-  ["/cluster", "infra", "hosts"],
   ["/capacity-planning", "infra", "hosts"],
   ["/storage-pools", "infra", "storage"],
   ["/volumes", "infra", "storage"],
@@ -295,11 +294,11 @@ it.each([
   ],
   ["/inventory", [{ label: "Overview" }, { label: "Folders" }]],
   [
-    "/cluster",
+    "/capacity-planning",
     [
       { label: "Infrastructure" },
       { label: "Nodes & cluster", to: "/nodes" },
-      { label: "Cluster (members, CA)" },
+      { label: "Capacity planning" },
     ],
   ],
   // 이웃한 칸의 이름이 같으면 한 번만(계획 85 §3.12): "Virtual machines › Virtual machines › web db"가 아니다

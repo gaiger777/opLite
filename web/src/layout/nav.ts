@@ -156,8 +156,8 @@ export const GROUPS: NavGroup[] = [
         id: "hosts",
         key: "nav.menu.hosts",
         pages: [
+          // 클러스터 멤버(역할·펜싱 장치·클러스터 주소)·조인 토큰·과반 그림은 노드 목록에 있다(계획 85-4 — 옛 `/cluster`는 넘기기)
           { to: "/nodes", key: "nav.nodes", kind: "node" },
-          { to: "/cluster", key: "nav.item.cluster", kind: "node" },
           // 용량 계획(계획 81 — 예측·HA 대비·시뮬레이션): 사이드바 새 항목 없이 이 항목의 화면 탭(메뉴 높이 — 계획 80)
           {
             to: "/capacity-planning",
@@ -355,6 +355,8 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/vmware-sources", to: "/migrations/sources" },
   // 큰 인프라 맵은 홈의 넓은 서랍이 되었다(`?map=1`, `?focus=`는 그대로 잇는다).
   { from: "/cluster/map", to: "/?map=1" },
+  // 클러스터 화면(멤버·CA)은 노드 목록(멤버 열·"노드 추가")과 설정 › 인증서(CA)로 나뉘었다(계획 85-4).
+  { from: "/cluster", to: "/nodes" },
   // 종류별 폴더 보기는 통합 폴더 화면이 되었다(계획 83). 상세 `/vm-folders/:id`는 `FolderRedirect`가 넘긴다.
   { from: "/vm-folders", to: "/inventory?kind=vm" },
   { from: "/network-folders", to: "/inventory?kind=network" },

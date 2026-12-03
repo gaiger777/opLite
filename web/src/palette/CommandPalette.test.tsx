@@ -349,15 +349,15 @@ it("offers the SDN view to admins", async () => {
 it("goes to every item, page tab and folder view", async () => {
   const { router } = shell();
   const { user } = await search(
-    "cluster",
-    "Infrastructure › Nodes & cluster › Cluster (members, CA)",
+    "capacity planning",
+    "Infrastructure › Nodes & cluster › Capacity planning",
   );
   await user.click(
     screen.getByRole("option", {
-      name: "Infrastructure › Nodes & cluster › Cluster (members, CA)",
+      name: "Infrastructure › Nodes & cluster › Capacity planning",
     }),
   );
-  await waitFor(() => expect(router.state.location.pathname).toBe("/cluster"));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/capacity-planning"));
   const second = await search("floating ips", "Infrastructure › Networking › Floating IPs");
   await second.user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

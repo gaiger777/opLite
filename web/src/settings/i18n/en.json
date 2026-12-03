@@ -75,7 +75,8 @@
       "title": "CPU & compatibility",
       "modeShort": "How VMs with the cluster CPU model get their CPU. Sets live-migration compatibility between nodes.",
       "maskShort": "CPU flags hidden from every VM because of a vulnerability.",
-      "none": "None"
+      "none": "None",
+      "details": "Baseline by architecture and models by node"
     },
     "monitoring": {
       "title": "Monitoring",

@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Suspense, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -287,20 +288,27 @@ export function MetricChart({
   );
 }
 
-/** 차트 넷을 한 묶음으로(두 칸 격자). 바깥 여백은 부르는 쪽이 정한다. */
+/**
+ * 차트 넷을 한 묶음으로(두 칸 격자). 바깥 여백은 부르는 쪽이 정한다. `wide`면 아주 넓은 화면(1800px~ — 1920)에서 세 칸(틀 T4 —
+ * 디스크·네트워크가 첫 화면에 들어온다).
+ */
 export function MetricCharts({
   specs,
   series,
   range,
   query,
+  wide = false,
 }: {
   specs: ChartSpec[];
   series: Series | undefined;
   range: Range;
   query: { isError: boolean; error: unknown };
+  wide?: boolean;
 }) {
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <div
+      className={cn("grid grid-cols-1 gap-6 lg:grid-cols-2", wide && "min-[1800px]:grid-cols-3")}
+    >
       {specs.map((spec) => (
         <MetricChart key={spec.id} spec={spec} series={series} range={range} query={query} />
       ))}

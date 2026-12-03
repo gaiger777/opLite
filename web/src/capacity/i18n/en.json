@@ -257,8 +257,9 @@
       "default": "Allocated vCPU basis: default ×{{ratio}} (the overcommit limit is off)",
       "query": "Allocated vCPU basis: what if ×{{ratio}} (the setting stays)",
       "memory": "memory ×{{ratio}}",
-      "whatIf": "Try another",
-      "own": "Setting"
-    }
+      "own": "Setting",
+      "pick": "vCPU ratio"
+    },
+    "filters": "Forecast filters"
   }
 }

@@ -75,7 +75,8 @@
       "title": "CPU·호환성",
       "modeShort": "VM의 cluster CPU 모델을 어떻게 정할지 고릅니다. 노드 사이 실시간 이전의 호환성을 정합니다.",
       "maskShort": "취약점 때문에 모든 VM에서 숨길 CPU 플래그입니다.",
-      "none": "없음"
+      "none": "없음",
+      "details": "아키텍처별 기준·노드별 모델 보기"
     },
     "monitoring": {
       "title": "모니터링 연동",

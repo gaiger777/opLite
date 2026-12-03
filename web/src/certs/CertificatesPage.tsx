@@ -1,12 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Download, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
-import { useList } from "@/api/live";
+import { useCluster, useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import {
   type AcmeAccount,
@@ -22,6 +21,7 @@ import {
 } from "@/certs/api";
 import { AccountDialog, CertificateDialog, DnsDialog } from "@/certs/dialogs";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { CopyButton } from "@/components/CopyButton";
 import { EmptyState } from "@/components/EmptyState";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
@@ -105,6 +105,39 @@ function IssuedCells({ cert }: { cert: Certificate }) {
  * 설정 › 보안 › 인증서(계획 73 §11·§13): ACME 계정·DNS 공급자·인증서 목록, 노드마다 만료·다음 갱신·오류 칩, "지금 갱신", 만들기
  * 대화상자 셋. 읽기는 루트 `cluster.read`(가린 보기), 쓰기는 `cluster.admin`. 늦게 읽는 조각이다.
  */
+/**
+ * 클러스터 인증 기관(CA): 모든 노드의 HTTPS 인증서를 서명한다. 지문·복사·내려받기와 지문 맞추는 법(계획 85-4 — 옛 클러스터 화면의
+ * 맨 위에서 옮김. 드물게 쓰므로 이 화면의 맨 아래).
+ */
+function ClusterCa() {
+  const { t } = useTranslation();
+  const cluster = useCluster();
+  const fingerprint = cluster.data?.ca_fingerprint;
+  return (
+    <Section id="certs-ca" title={t("cluster.ca")}>
+      <p className="text-sm text-muted-foreground">{t("cluster.caNote")}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {fingerprint && (
+          <>
+            <code className="rounded-md bg-muted px-2 py-1 text-xs break-all">{fingerprint}</code>
+            <CopyButton text={fingerprint} label={t("cluster.copyFingerprint")} />
+          </>
+        )}
+        <Button variant="outline" size="sm" asChild>
+          <a href="/api/v1/cluster/ca" download="opl-ca.pem">
+            <Download />
+            {t("cluster.downloadCa")}
+          </a>
+        </Button>
+      </div>
+      <details className="text-sm text-muted-foreground">
+        <summary className="w-fit cursor-pointer">{t("cluster.caCheck")}</summary>
+        <p className="mt-1">{t("cluster.caCheckNote")}</p>
+      </details>
+    </Section>
+  );
+}
+
 export function CertificatesPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
@@ -162,15 +195,6 @@ export function CertificatesPage() {
         help="certs"
         intro={t("certs.intro")}
       />
-      {/* 노드 HTTPS 인증서를 서명하는 클러스터 CA는 클러스터 화면에 있다(두 화면이 서로 가리킨다). */}
-      {perms.reads("node") && (
-        <p className="text-sm text-muted-foreground">
-          {t("certs.caHint")}{" "}
-          <Link to="/cluster" className="underline underline-offset-4">
-            {t("nav.group.infra")} › {t("nav.menu.hosts")} › {t("nav.item.cluster")}
-          </Link>
-        </p>
-      )}
       <Section
         id="certs-list"
         title={t("certs.certificates")}
@@ -434,6 +458,7 @@ export function CertificatesPage() {
           </div>
         )}
       </Section>
+      <ClusterCa />
       {creating === "account" && <AccountDialog onClose={() => setCreating(null)} />}
       {creating === "dns" && <DnsDialog onClose={() => setCreating(null)} />}
       {creating === "certificate" && (

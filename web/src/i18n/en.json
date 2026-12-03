@@ -297,7 +297,6 @@
       "isos": "ISO files",
       "volumes": "Disks (volumes)",
       "securityGroups": "Firewall (security groups)",
-      "cluster": "Cluster (members, CA)",
       "haGroups": "Automatic recovery (HA)",
       "haChecks": "HA failure checks",
       "backupJobs": "Backup schedules",
@@ -2130,7 +2129,6 @@
     "vms": "VMs",
     "thisNode": "(connected)",
     "thisNodeHint": "The node serving this screen — your browser is connected to this node's address.",
-    "maintenanceNote": "No new VMs are placed on a node in maintenance. VMs already running there keep running.",
     "startMaintenance": "Enter maintenance",
     "endMaintenance": "End maintenance",
     "maintenanceOn": "{{name}} is in maintenance.",
@@ -2157,7 +2155,6 @@
     "remove": "Remove from cluster",
     "removeTitle": "Remove {{name}} from the cluster?",
     "removeDescription": "Only for a node that is dead for good. It cannot rejoin with its current data, and VMs assigned to it stay assigned.",
-    "removeNote": "Only offline nodes can be removed here. To remove a live node, run orbivisorctl cluster leave on it.",
     "removed": "Removed {{name}} from the cluster.",
     "reason": {
       "thisNode": "You are connected through this node.",
@@ -2351,18 +2348,58 @@
     "sdnCentral": "{{name}} is an OVN central. Remove it from the SDN first; if it is offline, another central kicks it out of the OVN databases.",
     "sdnCentralRemove": "Remove it from the SDN",
     "tab": {
-      "metrics": "Metrics",
+      "overview": "Overview",
+      "monitor": "Monitor",
       "hardware": "Hardware",
-      "cpu": "CPU & NUMA",
+      "cpu": "CPU",
+      "numa": "NUMA",
       "network": "Network",
-      "vms": "VMs"
+      "vms": "VMs",
+      "history": "History"
     },
     "overcommit": {
       "menu": "Node ratios",
       "off": "Turn on the overcommit limit in Settings › General first."
     },
     "ocCpu": "CPU allocated",
-    "ocMemory": "Memory allocated"
+    "ocMemory": "Memory allocated",
+    "add": "Add a node",
+    "cpuUse": "CPU use",
+    "memoryUse": "Memory use",
+    "quorum": "{{name}} · {{up}} of {{total}} voters up",
+    "quorumHelp": "Cluster voting (quorum)",
+    "facts": {
+      "cpus_one": "{{count}} CPU",
+      "cpus_other": "{{count}} CPUs",
+      "vms_one": "{{count}} VM",
+      "vms_other": "{{count}} VMs"
+    },
+    "maintenance": {
+      "short": "Maintenance",
+      "end": "Resume",
+      "title": "Put {{name}} into maintenance?",
+      "description": "A node in maintenance takes no new VMs. Maintenance alone does not move any VM.",
+      "running_one": "{{count}} VM set to run here keeps running on this node.",
+      "running_other": "{{count}} VMs set to run here keep running on this node.",
+      "noNew": "New and starting VMs go to other nodes. A stopped VM pinned to this node cannot start until maintenance ends.",
+      "stay": "HA recovery and load balancing do not move VMs onto this node either.",
+      "drainHint": "To move the running VMs off as well, use \"Drain node…\" (it also turns maintenance on)."
+    },
+    "overview": {
+      "aside": "Node side panel",
+      "usage": "Current use",
+      "noMetrics": "No permission to see metrics",
+      "noSamples": "No metrics yet",
+      "sparkOf": "{{name}} of {{node}}, last 5 minutes, now {{value}}",
+      "allocation": "Allocation & disks",
+      "noCapacity": "Could not read the allocation.",
+      "diskPools": "Pools: {{pools}}",
+      "topVms": "Busiest VMs (CPU)",
+      "allVms": "All {{count}} VMs",
+      "noRunning": "No VMs running on this node.",
+      "toHardware": "Details",
+      "noHardware": "This node does not report hardware health."
+    }
   },
   "accounts": {
     "currentPassword": "Current password",
@@ -2530,12 +2567,8 @@
     "title": "Cluster {{name}}",
     "ca": "Certificate authority",
     "caNote": "Every node's HTTPS certificate is signed by this CA. To stop the browser warning, download the CA and import it into your browser.",
-    "acmeHint": "To get or renew public certificates (ACME, Let's Encrypt) for the web UI, go to",
     "copyFingerprint": "Copy the CA fingerprint",
     "downloadCa": "Download the CA",
-    "members": "Members",
-    "membersNote": "The cluster runs only while a majority of voters is alive. With 2 nodes, losing 1 stops the cluster. Use 3 or more nodes, or add a vote-only node (witness — a small node that only votes).",
-    "refreshFailed": "Could not refresh the cluster. {{error}}",
     "role": "Role",
     "leader": "Leader",
     "voter": "Voter",
@@ -2587,7 +2620,7 @@
     "urlHint": "The address of one node of the remote cluster, such as https://10.0.0.5:8006. Then press 'Get CA'.",
     "getCa": "Get the CA",
     "fingerprint": "CA fingerprint",
-    "confirmFingerprint": "This matches the CA fingerprint on the Cluster page of the remote cluster.",
+    "confirmFingerprint": "This matches the CA fingerprint under Settings › Certificates of the remote cluster.",
     "token": "API token",
     "tokenHint": "Create it on the API tokens page of the remote cluster and paste it here. This cluster can do there only what that token's user may do.",
     "tokenSaved": "A token is saved. Leave this empty to keep it.",
@@ -6127,11 +6160,11 @@
       "lockSet": "Now {{days}} days. It can only grow — a smaller value or an empty field is not saved."
     },
     "cluster": {
-      "intro": "The nodes in this cluster and their roles. To add a server, issue a join token to get a join command, then run it on the new server.",
+      "intro": "The roles of the nodes in the cluster (leader, voters, witness) and how voting (quorum) works. Add a server with [Add a node] on the node list.",
       "ttl": "Run the join command on the new node within this time. Default 1 hour — shorter is safer when you join right away."
     },
     "nodes": {
-      "intro": "The servers (nodes) in the cluster. Open a row for its metrics, CPU and VMs; use the ⋯ menu for maintenance (move VMs off), labels and removal. To add a node, issue a join token on the Cluster page.",
+      "intro": "The servers (nodes) in the cluster. Open a row for its overview, metrics, hardware and VMs; use [Maintenance] and the ⋯ menu on a row to drain, label or remove it. Add a server with [Add a node].",
       "fence": {
         "address": "The address of the node's remote management card (BMC, iDRAC, iLO), such as 10.0.0.101 — the card's IP, not the node OS.",
         "port": "The IPMI port. Usually 623.",

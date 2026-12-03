@@ -41,7 +41,7 @@
     "node_no_peers": {
       "title": "This node cannot reach other nodes.",
       "cause": "The node has no cluster link to other nodes (it runs alone).",
-      "fix": "Check on the Cluster page that the node has joined the cluster."
+      "fix": "Check on the node list that the node has joined the cluster (its role column)."
     },
     "pool_not_found": {
       "title": "Storage pool {{pool}} does not exist.",

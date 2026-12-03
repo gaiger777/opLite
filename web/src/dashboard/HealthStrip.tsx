@@ -139,7 +139,7 @@ export function useClusterHealth(clusterRead: boolean): {
 
   if (clusterRead) {
     // 멤버 표(투표 멤버·위트니스 설명)가 있는 클러스터 화면으로
-    const tile = { id: "quorum", label: t("home.health.quorum"), to: "/cluster" } as const;
+    const tile = { id: "quorum", label: t("home.health.quorum"), to: "/nodes" } as const;
     const q = quorumOf(cluster.data?.members ?? []);
     if (!cluster.data) {
       tiles.push({ ...tile, ...waiting(cluster) });

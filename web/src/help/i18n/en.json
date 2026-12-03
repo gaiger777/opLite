@@ -1414,6 +1414,14 @@
         "when": "\"Survives\" needs no action. \"Tight\" means everything can restart but a receiving node overcommits memory or a placement rule is broken; \"can't restart\" means adding a node or shrinking VM memory. Click through for the per-node result.",
         "caution": "The technical term is N+1 (one node of spare capacity). Only HA-enabled VMs count — a VM without HA has to be started by hand after its node fails."
       }
+    },
+    "capacityPlan": {
+      "page": {
+        "what": "Capacity planning shows ahead of time when the cluster fills up (forecast), where HA VMs go if a node dies (HA readiness), and what adding or removing nodes and VMs would do (simulation).",
+        "how": "The forecast projects the usage history to the day it reaches warning (80 %) and full (100 %). HA readiness is what the leader has already worked out, and the simulation runs its steps in order with the scheduler's own rules.",
+        "when": "Before buying or retiring a node, before taking on large VMs, and before draining a node.",
+        "caution": "Everything here is read-only — nothing in the cluster changes."
+      }
     }
   }
 }

@@ -1,18 +1,20 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
-import type { Node, Vm } from "@/api/types";
-import { NodeFailurePanel } from "@/capacity/lazy";
+import type { Node } from "@/api/types";
 import { MetricCharts } from "@/charts/MetricChart";
 import { NODE_CHARTS, useNodeHistory } from "@/charts/metrics";
 import { RangePicker } from "@/charts/RangePicker";
 import { useTimeRange } from "@/charts/useTimeRange";
 import { ListPending } from "@/components/ListPending";
+import { Pager, usePage } from "@/components/Pager";
 import { NodeCpuSection } from "@/cpu/NodeCpuSection";
+import { useConfigMenu } from "@/declarative/ConfigMenu";
 import { NodeTopologySection } from "@/numa/NodeTopologySection";
 import { TableMessage } from "@/components/TableMessage";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
@@ -24,19 +26,29 @@ import {
 } from "@/components/ui/table";
 import { formatMib } from "@/lib/format";
 import { NodeHeader } from "@/nodes/NodeHeader";
+import { NodeOverview, useNodeTasks, vmsOn } from "@/nodes/NodeOverview";
 import { NodeSdnSection } from "@/nodes/NodeSdnSection";
+import { TASK_PAGE_SIZE, TaskTable } from "@/tasks/TasksPage";
 import { vcpus } from "@/vms/VmListPage";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
 /**
- * 노드 상세(`/nodes/:name`): 머리 아래 탭 — 지표 차트 넷(범위 고르기), 하드웨어(CPU 계획 63·NUMA 토폴로지 계획 64),
- * 네트워크(SDN physnet·게이트웨이 계획 66), 그 노드의 VM과 "이 노드가 죽으면"(계획 81)
+ * 노드 상세(`/nodes/:name`, 계획 85-4 틀 T2): 머리(사실 한 줄) 아래 탭 — VM 상세와 같은 차례로 개요 · 모니터 · 하드웨어(부품
+ * 건강, 계획 82) · CPU(계획 63) · NUMA(계획 64) · 네트워크(SDN, 계획 66) · VM · 기록(작업·변경 기록).
  */
 export function NodeDetailPage() {
   const { t } = useTranslation();
   const { name = "" } = useParams();
+  const location = useLocation();
   const nodes = useList("node");
   const vms = useList("vm");
+  // 옛 탭 주소(`?tab=metrics`)는 새 탭으로 넘긴다 — 저장해 둔 링크·작업 알림이 그대로 열린다
+  const moved = legacyTab(location.search);
+  if (moved !== null) {
+    return (
+      <Navigate replace to={{ pathname: location.pathname, search: moved, hash: location.hash }} />
+    );
+  }
   if (!nodes.data) {
     return <ListPending error={nodes.error} />;
   }
@@ -59,7 +71,30 @@ export function NodeDetailPage() {
   );
 }
 
-const TABS = ["metrics", "hardware", "cpu", "network", "vms"] as const;
+export const NODE_TABS = [
+  "overview",
+  "monitor",
+  "hardware",
+  "cpu",
+  "numa",
+  "network",
+  "vms",
+  "history",
+] as const;
+
+/** 옛 탭 값 → 새 탭(계획 85-4 전의 `metrics`) */
+const MOVED: Record<string, (typeof NODE_TABS)[number]> = { metrics: "monitor" };
+
+/** 옛 `?tab=` 주소가 갈 쿼리(`?tab=monitor&range=…`). 넘길 것이 없으면 `null` */
+export function legacyTab(search: string): string | null {
+  const params = new URLSearchParams(search);
+  const to = MOVED[params.get("tab") ?? ""];
+  if (!to) {
+    return null;
+  }
+  params.set("tab", to);
+  return `?${params.toString()}`;
+}
 
 /** 하드웨어 탭(계획 82-6 — 부품 건강·BMC)은 늦게 읽는 조각이다(문구도 그때 받는다). */
 const HardwareTab = lazy(async () => {
@@ -71,20 +106,21 @@ const HardwareTab = lazy(async () => {
 });
 
 /**
- * 지표·하드웨어(부품 건강, 계획 82)·CPU·NUMA·네트워크(SDN)·VM을 탭으로(계획 77-6 — 한 쪽이 2000~3500px로 길던 것). 탭은 주소
- * `?tab=`에 둔다. 닫힌 탭은 그리지 않으므로 하드웨어 탭의 10초 폴링은 그 탭이 열려 있을 때만 돈다.
+ * 탭은 주소 `?tab=`에 둔다. 닫힌 탭은 그리지 않으므로 하드웨어 탭의 10초 폴링은 그 탭이 열려 있을 때만 돈다. 위트니스는 VM을
+ * 돌리지 않아 하드웨어·CPU·NUMA·VM 탭이 뜻이 없지만 탭 자리는 같게 둔다(각 탭이 까닭을 말한다).
  */
 function NodeTabs({ node }: { node: Node }) {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
-  const tab = TABS.find((id) => id === params.get("tab")) ?? "metrics";
+  const tab = NODE_TABS.find((id) => id === params.get("tab")) ?? "overview";
   return (
     <Tabs
       value={tab}
       onValueChange={(value) =>
         setParams(
           (p) => {
-            p.set("tab", value);
+            if (value === "overview") p.delete("tab");
+            else p.set("tab", value);
             return p;
           },
           { replace: true },
@@ -92,13 +128,16 @@ function NodeTabs({ node }: { node: Node }) {
       }
     >
       <TabsList>
-        {TABS.map((id) => (
+        {NODE_TABS.map((id) => (
           <TabsTrigger key={id} value={id}>
             {t(`nodes.tab.${id}`)}
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value="metrics">
+      <TabsContent value="overview">
+        <NodeOverview node={node} />
+      </TabsContent>
+      <TabsContent value="monitor">
         <NodeMetrics node={node} />
       </TabsContent>
       <TabsContent value="hardware">
@@ -106,19 +145,20 @@ function NodeTabs({ node }: { node: Node }) {
           <HardwareTab node={node} />
         </Suspense>
       </TabsContent>
-      <TabsContent value="cpu" className="flex flex-col gap-6">
+      <TabsContent value="cpu">
         <NodeCpuSection node={node} />
+      </TabsContent>
+      <TabsContent value="numa">
         <NodeTopologySection node={node} />
       </TabsContent>
       <TabsContent value="network">
         <NodeSdnSection node={node} />
       </TabsContent>
-      <TabsContent value="vms" className="flex flex-col gap-6">
+      <TabsContent value="vms">
         <NodeVms node={node} />
-        {/* 이 노드가 죽으면(계획 81): 리더의 HA 미리 고르기 결과에서 이 노드 줄. VM 표 아래 — 늦게 읽혀도 표를 밀지 않는다. */}
-        <Suspense fallback={null}>
-          <NodeFailurePanel node={node} />
-        </Suspense>
+      </TabsContent>
+      <TabsContent value="history">
+        <NodeHistory node={node} />
       </TabsContent>
     </Tabs>
   );
@@ -140,17 +180,16 @@ function NodeMetrics({ node }: { node: Node }) {
       {node.spec.witness ? (
         <p className="text-sm text-muted-foreground">{t("metrics.witness")}</p>
       ) : (
-        <MetricCharts specs={NODE_CHARTS} series={history.data} range={range} query={history} />
+        <MetricCharts
+          specs={NODE_CHARTS}
+          series={history.data}
+          range={range}
+          query={history}
+          wide
+        />
       )}
     </section>
   );
-}
-
-/** 그 노드에서 돌거나 그 노드에 고정한 VM */
-export function vmsOn(node: Node, vms: Vm[]): Vm[] {
-  return vms
-    .filter((vm) => (vm.status.node ?? vm.spec.node) === node.id)
-    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function NodeVms({ node }: { node: Node }) {
@@ -193,5 +232,30 @@ function NodeVms({ node }: { node: Node }) {
         </TableBody>
       </Table>
     </section>
+  );
+}
+
+/** "기록" 탭(틀 T5): 이 노드의 작업(그 노드에서 돈 것과 그 노드가 대상인 것, 새것부터)과 "변경 기록" 서랍 */
+function NodeHistory({ node }: { node: Node }) {
+  const { t } = useTranslation();
+  const mine = useNodeTasks(node);
+  const config = useConfigMenu(
+    useMemo(() => ({ kind: "node", id: node.id, name: node.name }), [node.id, node.name]),
+  );
+  const pager = usePage(mine, TASK_PAGE_SIZE);
+  return (
+    <div className="flex flex-col gap-2 pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="node-tasks" className="text-[15px] font-semibold">
+          {t("vms.history.tasks")}
+        </h2>
+        <Button variant="outline" size="sm" onClick={() => config.open("history")}>
+          {t("vms.history.config")}
+        </Button>
+      </div>
+      <TaskTable tasks={pager.pageItems} labelledBy="node-tasks" />
+      <Pager {...pager} pageSize={TASK_PAGE_SIZE} total={mine.length} />
+      {config.host}
+    </div>
   );
 }

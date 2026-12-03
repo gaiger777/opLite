@@ -1,31 +1,31 @@
-import { useQuery } from "@tanstack/react-query";
-import { MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { api, call } from "@/api/client";
-import { useList } from "@/api/live";
+import { useCluster, useList } from "@/api/live";
+import type { components } from "@/api/schema";
 import type { Node, Vm } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { cephRoles, useCeph } from "@/ceph/ceph";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { PageHeader } from "@/components/PageHeader";
-import { StatusChip } from "@/components/StatusChip";
+import { RowActions } from "@/components/RowActions";
+import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { UsageBar } from "@/components/UsageBar";
+import { useNodeLive } from "@/dashboard/usage";
+import { openHelp } from "@/help/help";
 import { formatCapacity, formatMib } from "@/lib/format";
 import { failingChecks } from "@/ha-checks/checks";
+import { useAddNode } from "@/nodes/JoinDialogs";
+import { nodeNow } from "@/nodes/live";
 import { isFrozen, labelText, useNodeActions, vmCount } from "@/nodes/NodeActions";
 import { NodeInterfacesDialog } from "@/nodes/NodeInterfacesDialog";
 import { NodePeek } from "@/nodes/NodePeek";
 import { NodeUpdatesDialog } from "@/nodes/NodeUpdatesDialog";
+import { ThisNode } from "@/nodes/ThisNode";
 import { NodeSdnCell } from "@/sdn/chips";
 import { strayNodes, useSdn } from "@/sdn/sdn";
 import { PoolStatus } from "@/storage/PoolStatus";
@@ -139,13 +139,96 @@ function checksState(t: ReturnType<typeof useTranslation>["t"], node: Node): str
   );
 }
 
+type Member = components["schemas"]["MemberView"];
+
+/** "8.7 / 32 GiB" — 단위가 같으면 앞의 단위를 뺀다(좁은 열) */
+function usedOfText(used: number, total: number): string {
+  const a = formatCapacity(used);
+  const b = formatCapacity(total);
+  const unit = (s: string) => s.split(" ").at(-1);
+  return unit(a) === unit(b) ? `${a.split(" ")[0]} / ${b}` : `${a} / ${b}`;
+}
+
+/** 상태 칸의 칩 하나: 오프라인(얼림) > 유지보수 > 온라인 */
+function nodeState(node: Node): { key: string; tone: StatusTone } {
+  if (!node.status.online) {
+    return isFrozen(node)
+      ? { key: "nodes.frozen", tone: "info" }
+      : { key: "dashboard.nodeOffline", tone: "danger" };
+  }
+  return node.spec.maintenance
+    ? { key: "dashboard.maintenance", tone: "warning" }
+    : { key: "dashboard.nodeOnline", tone: "success" };
+}
+
+const STATE_KEYS = [
+  "dashboard.nodeOnline",
+  "dashboard.nodeOffline",
+  "dashboard.maintenance",
+  "nodes.frozen",
+] as const;
+
+/**
+ * 노드 상태 칩을 늘 같은 폭의 자리에(가장 긴 상태 글의 폭 — 작업 목록의 `TaskStateSlot`과 같은 방법): 실시간 상태가 바뀌어도
+ * 상태 열이 늘었다 줄었다 하지 않는다.
+ */
+function NodeStateSlot({ node }: { node: Node }) {
+  const { t } = useTranslation();
+  const state = nodeState(node);
+  return (
+    <span data-state-slot className="inline-grid shrink-0 justify-items-start align-middle">
+      {STATE_KEYS.map((key) => (
+        <span
+          key={key}
+          aria-hidden
+          data-label={t(key)}
+          className="invisible col-start-1 row-start-1 inline-flex h-0 min-w-max gap-1.5 overflow-hidden px-2 text-xs font-medium whitespace-nowrap before:size-1.5 before:shrink-0 after:content-[attr(data-label)]"
+        />
+      ))}
+      <span className="col-start-1 row-start-1">
+        <StatusChip tone={state.tone}>{t(state.key)}</StatusChip>
+      </span>
+    </span>
+  );
+}
+
+/** 클러스터 역할: 리더 · 투표 멤버 · 합류 중 · 읽기 전용 멤버(+ 위트니스). 멤버를 모르면(클러스터 읽기 없음) 위트니스만 */
+function RoleCell({
+  node,
+  member,
+  leader,
+}: {
+  node: Node;
+  member?: Member;
+  leader?: string | null;
+}) {
+  const { t } = useTranslation();
+  // 위트니스는 늘 투표 멤버다 — 역할 대신 "투표 전용 노드" 한 낱말(줄이 두 줄로 늘지 않게)
+  if (node.spec.witness) {
+    return <span className="whitespace-nowrap">{t("dashboard.witness")}</span>;
+  }
+  if (!member) {
+    return <span className="text-muted-foreground">—</span>;
+  }
+  return (
+    <span className="whitespace-nowrap">
+      {member.id === leader ? t("cluster.leader") : t(`cluster.${member.role}`)}
+    </span>
+  );
+}
+
 export function NodesPage() {
   const { t } = useTranslation();
   const nodes = useList("node");
   const vms = useList("vm");
-  const cluster = useQuery({ queryKey: ["cluster"], queryFn: () => call(api.GET("/cluster")) });
+  // 멤버·리더·온라인은 감시할 수 없으므로 10초마다 다시 읽는다(옛 클러스터 화면과 같은 질의)
+  const cluster = useCluster();
+  const members = new Map((cluster.data?.members ?? []).map((m) => [m.id, m]));
   const ceph = useCeph();
   const perms = usePermissions();
+  // CPU·메모리 사용 열: 홈 노드 카드와 같은 5초 지표(`/metrics/nodes`, 루트 `cluster.read`)
+  const live = useNodeLive(perms.has("cluster.read"));
+  const addNode = useAddNode();
   // 전용 CPU·hugepages 열(계획 64)은 한 번 읽는다(루트 `cluster.read`).
   const usage = useTopologyUsage(perms.has("cluster.read"));
   const usageOf = (node: Node) => usage.data?.nodes.find((n) => n.node === node.name);
@@ -158,6 +241,13 @@ export function NodesPage() {
   // 셀 단추에서 연 대화상자를 닫으면 그 단추로 포커스를 돌린다(메뉴는 `actions.trigger`).
   const trigger = actions.trigger;
   const rememberTrigger = actions.rememberTrigger;
+  /** 줄 동작(`RowActions`)의 단추를 누르면 그 단추를 기억한다 — 메뉴 항목이 연 대화상자가 닫히면 ⋯로 돌아간다 */
+  const rememberButton = (e: React.SyntheticEvent) => {
+    const button = (e.target as HTMLElement).closest("button");
+    if (button) {
+      actions.remember(button);
+    }
+  };
   const state = useTableState("nodes");
 
   const columns: Column<Node>[] = [
@@ -165,19 +255,22 @@ export function NodesPage() {
       id: "name",
       header: t("common.name"),
       value: (node) => node.name,
-      className: "font-medium",
+      className: "font-medium whitespace-nowrap",
       cell: (node) => (
         <>
+          {/* 긴 호스트 이름은 말줄임(올리면 전체) — VM 목록과 같다. 좁은 화면에서 표가 가로로 밀리지 않게 */}
           <Link
             to={`/nodes/${encodeURIComponent(node.name)}`}
-            className="underline-offset-4 hover:underline"
+            title={node.name}
+            className="inline-block max-w-32 truncate align-bottom underline-offset-4 hover:underline"
           >
             {node.name}
           </Link>
           {node.id === cluster.data?.node && (
-            <span className="ml-2 text-xs text-muted-foreground" title={t("nodes.thisNodeHint")}>
-              {t("nodes.thisNode")}
-            </span>
+            <>
+              {" "}
+              <ThisNode />
+            </>
           )}
         </>
       ),
@@ -185,42 +278,107 @@ export function NodesPage() {
     {
       id: "state",
       header: t("common.state"),
-      value: (node) => (node.status.online ? 1 : 0),
+      value: (node) => (node.status.online ? (node.spec.maintenance ? 1 : 2) : 0),
+      // 칩 하나(오프라인·얼림 > 유지보수 > 온라인)를 고정 폭 자리에 — 상태가 바뀌어도 열이 움직이지 않는다. 리더는 얼린 노드의 HA
+      // VM을 옮기지 않는다(돌아오면 그 노드에서 켠다).
+      cell: (node) => <NodeStateSlot node={node} />,
+    },
+    {
+      id: "role",
+      header: t("cluster.role"),
+      priority: 3.25,
+      value: (node) =>
+        node.id === cluster.data?.leader ? 0 : (members.get(node.id)?.voter ?? false) ? 1 : 2,
       cell: (node) => (
-        <div className="flex flex-wrap gap-1">
-          {/* 상태 칩은 화면마다 같은 규칙(옅은 바탕 + 글자색 — 리뷰 1 중요 1) */}
-          <StatusChip tone={node.status.online ? "success" : "danger"}>
-            {t(node.status.online ? "dashboard.nodeOnline" : "dashboard.nodeOffline")}
-          </StatusChip>
-          {node.spec.maintenance && (
-            <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>
-          )}
-          {node.spec.witness && <Badge variant="outline">{t("dashboard.witness")}</Badge>}
-          {/* 리더는 얼린 노드의 HA VM을 옮기지 않는다(돌아오면 그 노드에서 켠다). */}
-          {isFrozen(node) && <Badge variant="secondary">{t("nodes.frozen")}</Badge>}
-        </div>
+        <RoleCell node={node} member={members.get(node.id)} leader={cluster.data?.leader} />
       ),
+    },
+    {
+      id: "cpu-use",
+      header: t("nodes.cpuUse"),
+      value: (node) => nodeNow(live.data, node)?.cpu ?? -1,
+      cell: (node) => {
+        const now = nodeNow(live.data, node);
+        return now?.cpu != null ? (
+          <UsageBar label={`${node.name} ${t("nodes.cpuUse")}`} value={now.cpu} total={100} />
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        );
+      },
+    },
+    {
+      id: "memory-use",
+      header: t("nodes.memoryUse"),
+      value: (node) => {
+        const now = nodeNow(live.data, node);
+        return now?.memUsed != null && now.memTotal ? now.memUsed / now.memTotal : -1;
+      },
+      cell: (node) => {
+        const now = nodeNow(live.data, node);
+        return now?.memUsed != null && now.memTotal ? (
+          <UsageBar
+            label={`${node.name} ${t("nodes.memoryUse")}`}
+            value={now.memUsed}
+            total={now.memTotal}
+            text={usedOfText(now.memUsed, now.memTotal)}
+          />
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        );
+      },
+    },
+    {
+      id: "vms",
+      header: t("nodes.vms"),
+      numeric: true,
+      value: (node) => (vms.isSuccess ? vmCount(node, vms.data) : -1),
+      // VM 목록을 다 읽기 전에는 모른다.
+      cell: (node) => (vms.isSuccess ? vmCount(node, vms.data) : "—"),
+    },
+    {
+      id: "cluster-address",
+      header: t("cluster.clusterAddress"),
+      className: "font-mono text-xs",
+      priority: 5,
+      value: (node) => members.get(node.id)?.cluster_address ?? "",
+      cell: (node) => {
+        const m = members.get(node.id);
+        return m ? (
+          <>
+            {m.cluster_address}
+            {/* 둘째 링크부터(넘어갈 링크)는 우선 링크 아래 작게 */}
+            {m.cluster_addresses.slice(1).map((link) => (
+              <div key={link} className="text-muted-foreground">
+                {link}
+              </div>
+            ))}
+          </>
+        ) : (
+          "—"
+        );
+      },
     },
     {
       id: "address",
       header: t("nodes.address"),
       value: (node) => node.spec.address,
       className: "font-mono text-xs",
-      priority: 2,
+      // 노드 상세 머리의 사실 줄에 있다 — 목록에서는 펼침에만
+      priority: 4,
       cell: (node) => node.spec.address,
     },
     {
       id: "version",
       header: t("nodes.version"),
       className: "font-mono text-xs",
-      priority: 3,
+      priority: 3.5,
       // 옛 버전으로 등록한 노드는 모른다.
       cell: (node) => node.status.version ?? "—",
     },
     {
       id: "updates",
       header: t("nodes.updates.column"),
-      priority: 3,
+      priority: 4,
       // 업데이트를 확인하지 않는 노드(위트니스, 꺼 둔 노드)는 `updates`가 없다.
       cell: (node) =>
         node.status.updates ? (
@@ -295,7 +453,7 @@ export function NodesPage() {
     {
       id: "fencing",
       header: t("nodes.fencing"),
-      priority: 4,
+      priority: 5,
       // 펜싱이 꺼진 노드(위트니스 포함)는 HA VM을 돌리지 않는다.
       cell: (node) => (
         <>
@@ -328,7 +486,7 @@ export function NodesPage() {
     {
       id: "checks",
       header: t("nodes.checks"),
-      priority: 2,
+      priority: 3.5,
       // HA 검사를 하지 않는 노드(위트니스, 옛 버전)는 결과도 인터페이스도 없다.
       cell: (node) =>
         (node.status.checks ?? []).length > 0 || (node.status.interfaces ?? []).length > 0 ? (
@@ -353,14 +511,14 @@ export function NodesPage() {
       id: "cpus",
       header: t("nodes.cpus"),
       value: (node) => node.status.cpus,
-      priority: 2,
+      priority: 4,
       cell: (node) => node.status.cpus,
     },
     {
       id: "memory",
       header: t("nodes.memory"),
       value: (node) => node.status.memory_mib,
-      priority: 2,
+      priority: 4,
       cell: (node) => formatCapacity(node.status.memory_mib),
     },
     {
@@ -431,13 +589,6 @@ export function NodesPage() {
       cell: (node) => labelText(node.labels) || "—",
     },
     {
-      id: "vms",
-      header: t("nodes.vms"),
-      value: (node) => (vms.isSuccess ? vmCount(node, vms.data) : -1),
-      // VM 목록을 다 읽기 전에는 모른다.
-      cell: (node) => (vms.isSuccess ? vmCount(node, vms.data) : "—"),
-    },
-    {
       id: "replicas",
       header: t("nodes.replicas"),
       priority: 4,
@@ -458,28 +609,58 @@ export function NodesPage() {
       id: "menu",
       header: t("vms.actions"),
       actions: true,
+      // 주 동작 "유지보수"(유지보수 중이면 "유지보수 끝") + ⋯(비우기·업데이트·인터페이스·디스크·레이블·펜스·얼림 풀기·제거).
+      // 메뉴에서 연 대화상자가 닫히면 그 줄의 단추로 포커스를 돌린다(`actions.trigger`).
       cell: (node) => (
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("vms.actionsFor", { name: node.name })}
-              onPointerDown={rememberTrigger}
-              onKeyDown={rememberTrigger}
-            >
-              <MoreHorizontal />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">{actions.items(node)}</DropdownMenuContent>
-        </DropdownMenu>
+        <span onPointerDownCapture={rememberButton} onKeyDownCapture={rememberButton}>
+          <RowActions
+            name={node.name}
+            primary={{
+              id: "maintenance",
+              label: t(node.spec.maintenance ? "nodes.maintenance.end" : "nodes.maintenance.short"),
+              onSelect: (el) => {
+                actions.remember(el);
+                actions.toggleMaintenance(node);
+              },
+            }}
+            menu={actions.items(node, { maintenance: false })}
+          />
+        </span>
       ),
     });
   }
+  const voters = (cluster.data?.members ?? []).filter((m) => m.voter);
+  const quorum = cluster.data && voters.length > 0 && (
+    // 과반 그림·역할 설명(옛 클러스터 화면의 그림과 문단)은 도움말 서랍에(계획 85-4)
+    <button
+      type="button"
+      onClick={() =>
+        openHelp({
+          topic: "cluster.page",
+          label: t("nodes.quorumHelp"),
+          line: t("help.cluster.intro"),
+        })
+      }
+      className="rounded text-sm text-muted-foreground underline decoration-dotted underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {t("nodes.quorum", {
+        name: cluster.data.name,
+        up: voters.filter((m) => m.online).length,
+        total: voters.length,
+      })}
+    </button>
+  );
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader id="nodes-title" nav="/nodes" help="nodes" intro={t("help.nodes.intro")} />
+      <PageHeader
+        id="nodes-title"
+        nav="/nodes"
+        badge={quorum}
+        help="nodes"
+        intro={t("help.nodes.intro")}
+        actions={addNode.button}
+      />
       <DataTable
         id="nodes"
         rows={nodes.data ?? []}
@@ -497,12 +678,6 @@ export function NodesPage() {
         )}
         keys
       />
-      {actions.write && (
-        <>
-          <p className="text-sm text-muted-foreground">{t("nodes.maintenanceNote")}</p>
-          <p className="text-sm text-muted-foreground">{t("nodes.removeNote")}</p>
-        </>
-      )}
       {showingUpdates && (
         <NodeUpdatesDialog
           node={showingUpdates}
@@ -518,6 +693,7 @@ export function NodesPage() {
         />
       )}
       {actions.dialogs}
+      {addNode.dialogs}
     </div>
   );
 }

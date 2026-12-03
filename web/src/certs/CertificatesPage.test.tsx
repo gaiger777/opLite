@@ -35,6 +35,9 @@ function mockCerts({ accounts = [LE], dns = [CF], certs = [API, SOON] } = {}) {
     http.get(apiUrl("/acme-accounts"), () => HttpResponse.json({ revision: 1, items: accounts })),
     http.get(apiUrl("/acme-dns"), () => HttpResponse.json({ revision: 1, items: dns })),
     http.get(apiUrl("/certificates"), () => HttpResponse.json({ revision: 1, items: certs })),
+    http.get(apiUrl("/cluster"), () =>
+      HttpResponse.json({ name: "lab", ca_fingerprint: "sha256:00ff", node: "n1", members: [] }),
+    ),
   );
 }
 
@@ -68,10 +71,14 @@ it("lists certificates with expiry and failure chips, accounts and DNS providers
   const accounts = screen.getByRole("table", { name: "ACME accounts" });
   expect(within(accounts).getByRole("row", { name: /le/ })).toHaveTextContent("Registered");
   expect(screen.getByRole("table", { name: "DNS providers" })).toHaveTextContent("Cloudflare");
-  // 노드 HTTPS 인증서를 서명하는 클러스터 CA는 클러스터 화면에 있다.
-  expect(
-    screen.getByRole("link", { name: "Infrastructure › Nodes & cluster › Cluster (members, CA)" }),
-  ).toHaveAttribute("href", "/cluster");
+  // 노드 HTTPS 인증서를 서명하는 클러스터 CA(계획 85-4 — 옛 클러스터 화면에서 옮김): 지문·복사·내려받기
+  const ca = screen.getByRole("region", { name: "Certificate authority" });
+  expect(await within(ca).findByText("sha256:00ff")).toBeInTheDocument();
+  expect(within(ca).getByRole("button", { name: "Copy the CA fingerprint" })).toBeInTheDocument();
+  expect(within(ca).getByRole("link", { name: "Download the CA" })).toHaveAttribute(
+    "href",
+    "/api/v1/cluster/ca",
+  );
   // DNS 비밀은 보기에 없다
   expect(container).not.toHaveTextContent("api_token");
   await expectNoAxeViolations(container);

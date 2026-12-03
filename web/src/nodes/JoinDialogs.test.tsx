@@ -2,7 +2,9 @@ import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import { ClusterPage, joinCommand } from "@/cluster/ClusterPage";
+import { joinCommand } from "@/nodes/JoinDialogs";
+import { NodesPage } from "@/nodes/NodesPage";
+import { expectNoAxeViolations } from "@/test/axe";
 import { NODE } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -53,55 +55,70 @@ it("quotes the join URL in the command", () => {
   );
 });
 
-it("shows the CA and the members", async () => {
-  renderPage(<ClusterPage />, { as: { ...ADMIN, role: "viewer" } });
-  // 제목은 메뉴 표의 화면 이름이고(계획 85 이름 규칙) 클러스터 이름은 그 옆에 있다
-  const heading = await screen.findByRole("heading", { name: "Cluster (members, CA)" });
-  expect(within(heading.parentElement!).getByText("lab")).toBeInTheDocument();
-  expect(screen.getByText("sha256:00ff")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Download the CA" })).toHaveAttribute(
-    "href",
-    "/api/v1/cluster/ca",
+// 계획 85-4: 옛 클러스터 화면의 멤버 표는 노드 목록의 열(역할·클러스터 주소·펜싱)과 머리의 과반 줄이 되었다
+const nodeOf = (id: string, name: string, extra = {}) => ({ ...NODE, id, name, ...extra });
+const MEMBER_NODES = [
+  nodeOf("n1", "node-a"),
+  nodeOf("n2", "node-b"),
+  nodeOf("n4", "witness-w", { spec: { ...NODE.spec, witness: true } }),
+  nodeOf("n5", "node-o"),
+];
+
+it("shows each member's role and cluster address and the quorum line", async () => {
+  mockLists({ node: MEMBER_NODES });
+  const { container } = renderPage(<NodesPage />, { as: { ...ADMIN, role: "viewer" } });
+  const table = await screen.findByRole("table", { name: "Nodes" });
+  const row = (name: string) => within(table).getByText(name).closest("tr")!;
+  const column = (header: string) =>
+    within(table)
+      .getAllByRole("columnheader")
+      .findIndex((h) => h.textContent === header);
+  const cell = (name: string, header: string) =>
+    within(row(name)).getAllByRole("cell")[column(header)]!;
+  await vi.waitFor(() => expect(cell("node-a", "Role")).toHaveTextContent("Leader"));
+  expect(cell("node-b", "Role")).toHaveTextContent("Voter");
+  // 관찰 노드(Raft 밖에서 투표 멤버를 따름)는 learner와 따로 보인다
+  expect(cell("node-o", "Role")).toHaveTextContent("Read-only member");
+  // 위트니스는 역할 대신 "투표 전용 노드"
+  expect(cell("witness-w", "Role")).toHaveTextContent(/^Vote-only node$/);
+  // 접속한 노드
+  expect(within(row("node-b")).getByText("(connected)")).toHaveAttribute(
+    "title",
+    "The node serving this screen — your browser is connected to this node's address.",
   );
-  // 공인 인증서(ACME)는 관리 › 설정 › 인증서에 있다.
-  expect(
-    screen.getByRole("link", { name: "Administration › Settings › Certificates" }),
-  ).toHaveAttribute("href", "/settings/certificates");
-  const table = screen.getByRole("table", { name: "Members" });
-  expect(within(table).getByText("node-a").closest("tr")).toHaveTextContent("Leader");
-  // 행 몇 개의 표라 "열" 메뉴는 없다.
-  expect(screen.queryByRole("button", { name: "Columns" })).not.toBeInTheDocument();
-  expect(within(table).getByText("node-b").closest("tr")).toHaveTextContent("(connected)");
-  const joining = within(table).getByText("n3").closest("tr")!;
-  expect(joining).toHaveTextContent("Joining");
-  expect(joining).toHaveTextContent("Offline");
-  // 관찰 노드(Raft 밖에서 투표 멤버를 따름)는 learner와 따로 보인다.
-  const observer = within(table).getByText("node-o").closest("tr")!;
-  expect(observer).toHaveTextContent("Read-only member");
-  expect(observer).not.toHaveTextContent("Joining");
-  // 위트니스는 역할 옆에 배지가 붙는다.
-  expect(within(table).getByText("witness-w").closest("tr")).toHaveTextContent(
-    "VoterVote-only node",
+  // 클러스터 주소는 우선 링크이고 둘째 링크부터 그 아래 보인다
+  expect(cell("node-a", "Cluster address")).toHaveTextContent("node-a:800710.1.0.11:8007");
+  expect(cell("node-b", "Cluster address")).toHaveTextContent(/^node-b:8007$/);
+  // 머리: 클러스터 이름과 살아 있는 투표 멤버(합류 중 n3·관찰 노드는 투표 멤버가 아니다). 누르면 과반 도움말
+  const quorum = screen.getByRole("button", { name: "lab · 3 of 3 voters up" });
+  expect(quorum).toBeInTheDocument();
+  // 바꿀 수 없는 사람에게는 "노드 추가"가 없다
+  expect(screen.queryByRole("button", { name: "Add a node" })).not.toBeInTheDocument();
+  await expectNoAxeViolations(container);
+});
+
+it("shows CPU and memory use from the live node metrics", async () => {
+  mockLists({ node: MEMBER_NODES });
+  const t = Date.now();
+  server.use(
+    http.get(apiUrl("/metrics/nodes"), () =>
+      HttpResponse.json({
+        nodes: [
+          { node: "n1", samples: [{ t, cpu: 37, mem_used_mib: 4096, mem_total_mib: 16384 }] },
+        ],
+        unreachable: [],
+        unsupported: [],
+      }),
+    ),
   );
-  expect(within(table).queryAllByText("Vote-only node")).toHaveLength(1);
-  // 펜싱이 꺼졌거나(null) 모르면(옛 서버) 대시다.
-  const column = within(table)
-    .getAllByRole("columnheader")
-    .findIndex((h) => h.textContent === "Forced reboot on failure");
-  const fencing = (name: string) =>
-    within(within(table).getByText(name).closest("tr")!).getAllByRole("cell")[column];
-  expect(fencing("node-a")).toHaveTextContent("Watchdog");
-  expect(fencing("node-b")).toHaveTextContent("—");
-  expect(fencing("witness-w")).toHaveTextContent("—");
-  // 클러스터 주소는 우선 링크이고 둘째 링크부터 그 아래 보인다.
-  const links = within(table)
-    .getAllByRole("columnheader")
-    .findIndex((h) => h.textContent === "Cluster address");
-  const linksOf = (name: string) =>
-    within(within(table).getByText(name).closest("tr")!).getAllByRole("cell")[links];
-  expect(linksOf("node-a")).toHaveTextContent("node-a:800710.1.0.11:8007");
-  expect(linksOf("node-b")).toHaveTextContent(/^node-b:8007$/);
-  expect(screen.queryByRole("button", { name: "Issue a join token" })).not.toBeInTheDocument();
+  renderPage(<NodesPage />);
+  const table = await screen.findByRole("table", { name: "Nodes" });
+  const cpu = await within(table).findByRole("meter", { name: "node-a CPU use Used" });
+  expect(cpu).toHaveAttribute("aria-valuenow", "37");
+  const memory = within(table).getByRole("meter", { name: "node-a Memory use Used" });
+  expect(memory).toHaveTextContent("4 / 16 GiB · 25 %");
+  // 답하지 않은 노드는 지금 값을 모른다
+  expect(within(table).queryByRole("meter", { name: /^node-b/ })).not.toBeInTheDocument();
 });
 
 it("issues a join token and shows the command once", async () => {
@@ -117,8 +134,8 @@ it("issues a join token and shows the command once", async () => {
     }),
   );
   mockLists({ node: [NODE] });
-  const { queryClient } = renderPage(<ClusterPage />);
-  await user.click(await screen.findByRole("button", { name: "Issue a join token" }));
+  const { queryClient } = renderPage(<NodesPage />);
+  await user.click(await screen.findByRole("button", { name: "Add a node" }));
   const form = await screen.findByRole("dialog", { name: "Issue a join token" });
   // 합류 마법사: 토큰 → 명령 → 기다리기
   const steps = (el: HTMLElement) => within(el).getByRole("list", { name: "Join steps" });
@@ -163,25 +180,20 @@ it("issues a join token and shows the command once", async () => {
   await user.click(within(dialog).getByRole("button", { name: "Done" }));
   await vi.waitFor(() => expect(dialog).not.toBeInTheDocument());
   // 명령 대화상자를 닫으면 연 버튼으로 돌아간다.
-  await vi.waitFor(() =>
-    expect(screen.getByRole("button", { name: "Issue a join token" })).toHaveFocus(),
-  );
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Add a node" })).toHaveFocus());
 });
 
 it("returns focus to the issue button after cancelling", async () => {
   const user = userEvent.setup();
-  renderPage(<ClusterPage />);
-  await user.click(await screen.findByRole("button", { name: "Issue a join token" }));
+  renderPage(<NodesPage />);
+  await user.click(await screen.findByRole("button", { name: "Add a node" }));
   const form = await screen.findByRole("dialog", { name: "Issue a join token" });
   await user.click(within(form).getByRole("button", { name: "Cancel" }));
   await vi.waitFor(() => expect(form).not.toBeInTheDocument());
-  await vi.waitFor(() =>
-    expect(screen.getByRole("button", { name: "Issue a join token" })).toHaveFocus(),
-  );
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Add a node" })).toHaveFocus());
 });
 
-it("shows no leader while there is none and shortens unnamed ids", async () => {
-  const id = "019a0f3c-8a10-7000-8000-00000000abcd";
+it("shows no leader while there is none", async () => {
   server.use(
     http.get(apiUrl("/cluster"), () =>
       HttpResponse.json({
@@ -189,14 +201,16 @@ it("shows no leader while there is none and shortens unnamed ids", async () => {
         ca_fingerprint: "sha256:00ff",
         leader: null,
         node: "n1",
-        members: [member("n1", "node-a"), member(id, null)],
+        members: [member("n1", "node-a")],
       }),
     ),
   );
-  renderPage(<ClusterPage />);
-  const table = await screen.findByRole("table", { name: "Members" });
-  expect(within(table).getByText("node-a").closest("tr")).toHaveTextContent("Voter");
-  expect(within(table).getByText("0000abcd")).toBeInTheDocument();
+  mockLists({ node: [NODE] });
+  renderPage(<NodesPage />);
+  const table = await screen.findByRole("table", { name: "Nodes" });
+  await vi.waitFor(() =>
+    expect(within(table).getByText("node-a").closest("tr")).toHaveTextContent("Voter"),
+  );
   expect(within(table).queryByText("Leader")).not.toBeInTheDocument();
 });
 
@@ -207,28 +221,12 @@ it("keeps the form open when issuing fails", async () => {
       HttpResponse.json({ code: "forbidden", message: "forbidden" }, { status: 403 }),
     ),
   );
-  renderPage(<ClusterPage />);
-  await user.click(await screen.findByRole("button", { name: "Issue a join token" }));
+  renderPage(<NodesPage />);
+  await user.click(await screen.findByRole("button", { name: "Add a node" }));
   const form = await screen.findByRole("dialog", { name: "Issue a join token" });
   await user.click(within(form).getByRole("button", { name: "Issue a join token" }));
   expect(await within(form).findByRole("alert")).toHaveTextContent(
     "You do not have permission to do this.",
   );
   expect(screen.queryByRole("dialog", { name: "Join a new node" })).not.toBeInTheDocument();
-});
-
-it("keeps the members and says when it cannot read the cluster again", async () => {
-  const { queryClient } = renderPage(<ClusterPage />);
-  expect(await screen.findByRole("table", { name: "Members" })).toBeInTheDocument();
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  server.use(
-    http.get(apiUrl("/cluster"), () =>
-      HttpResponse.json({ code: "forbidden", message: "no" }, { status: 403 }),
-    ),
-  );
-  await act(() => queryClient.refetchQueries({ queryKey: ["cluster"] }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Could not refresh the cluster. You do not have permission to do this.",
-  );
-  expect(screen.getByRole("table", { name: "Members" })).toBeInTheDocument();
 });

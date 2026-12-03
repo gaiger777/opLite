@@ -109,7 +109,7 @@ it("answers whether the cluster is healthy: status pill, quorum, nodes, VMs, ale
   expect(quorum).toHaveTextContent(
     "Quorum held2/3 voters online · leader node-aone more stopped voter stops it",
   );
-  expect(within(quorum).getByRole("link")).toHaveAttribute("href", "/cluster");
+  expect(within(quorum).getByRole("link")).toHaveAttribute("href", "/nodes");
   // info 경보는 울리는 수에 넣지 않는다.
   const alerts = within(health).getByRole("group", { name: "Alerts firing" });
   await vi.waitFor(() => expect(alerts).toHaveTextContent("1 critical · 0 warning"));

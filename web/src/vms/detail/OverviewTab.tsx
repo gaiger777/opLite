@@ -123,7 +123,7 @@ function Notices({ vm }: { vm: Vm }) {
   );
 }
 
-function Tile({
+export function Tile({
   title,
   value,
   unit,

@@ -285,7 +285,6 @@ export const appRoutes: RouteObject[] = [
               { path: "history", lazy: declarativePage("HistoryPage") },
               { path: "apply-sets", lazy: declarativePage("ApplySetsPage") },
               { path: "apply-sets/:name", lazy: declarativePage("ApplySetPage") },
-              { path: "cluster", lazy: page(() => import("@/cluster/ClusterPage"), "ClusterPage") },
               { path: "remotes", lazy: page(() => import("@/remotes/RemotesPage"), "RemotesPage") },
               // 원격 클러스터 주소·토큰 관리(예전 설정 › 원격 클러스터, admin): 백업·복구 › 원격 클러스터·복제의 화면 안 탭
               {
