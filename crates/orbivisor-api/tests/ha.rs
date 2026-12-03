@@ -2207,6 +2207,9 @@ async fn a_hard_rule_made_after_planning_is_followed() {
 struct FakeFence {
     calls: Mutex<Vec<(String, String, std::time::Instant)>>,
     off: Mutex<Vec<Uuid>>,
+    /// 끄기와 [`keep_reporting_until_off`]의 갱신을 줄 세운다: 끄기는 진행 중인 갱신이 끝난 뒤에 노드를 끄고, 그 뒤의
+    /// 갱신은 꺼진 것을 보고 멈춘다(꺼진 노드는 리스를 갱신하지 않는다).
+    power: tokio::sync::RwLock<()>,
 }
 
 impl FakeFence {
@@ -2237,6 +2240,7 @@ impl PowerFence for FakeFence {
         if c.off.ends_with("fail") {
             return Err("BMC unreachable".into());
         }
+        let _power = self.power.write().await;
         self.off.lock().unwrap().push(node.id);
         Ok(())
     }
@@ -3740,6 +3744,36 @@ fn keep_reporting(
     })
 }
 
+/// [`keep_reporting`]과 같되 `fence`가 노드를 끄면 갱신을 멈춘다(진짜 노드처럼). 꺼짐을 확인한 뒤 받은 갱신은 노드가
+/// 다시 켜진 것으로 보므로(복구하지 않는다) 시험이 끄기를 본 뒤에 멈추면 그 사이의 갱신이 복구를 막는다.
+fn keep_reporting_until_off(
+    env: &Env,
+    node: Uuid,
+    reports: Arc<Mutex<Vec<CheckReport>>>,
+    fence: Arc<FakeFence>,
+) -> tokio::task::JoinHandle<()> {
+    let cluster = env.cluster.clone();
+    tokio::spawn(async move {
+        loop {
+            {
+                let _on = fence.power.read().await;
+                if fence.off.lock().unwrap().contains(&node) {
+                    return;
+                }
+                let checks = reports.lock().unwrap().clone();
+                let _ = cluster
+                    .execute_as_leader(LeaderRequest::RenewLease {
+                        node: NodeId(node),
+                        checks,
+                        load: None,
+                    })
+                    .await;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+}
+
 fn parts(name: &str, states: &[CheckState], rev: u64) -> CheckReport {
     CheckReport::parts(name, states.to_vec(), rev, None)
 }
@@ -3781,7 +3815,8 @@ async fn a_tree_check_fences_only_when_every_condition_of_a_branch_fails() {
         Some("old node".into()),
         None,
     )]));
-    let reporter = keep_reporting(&env, n1, mine.clone());
+    let fence = Arc::new(FakeFence::default());
+    let _reporter = keep_reporting_until_off(&env, n1, mine.clone(), fence.clone());
     let _keep: Vec<_> = others
         .iter()
         .map(|n| {
@@ -3796,7 +3831,6 @@ async fn a_tree_check_fences_only_when_every_condition_of_a_branch_fails() {
             )
         })
         .collect();
-    let fence = Arc::new(FakeFence::default());
     let manager = fence_manager(&env, fence.clone());
     let quiet = |what: &str| {
         assert!(fence.calls().is_empty(), "{what}");
@@ -3832,7 +3866,6 @@ async fn a_tree_check_fences_only_when_every_condition_of_a_branch_fails() {
         rev,
     )];
     eventually("powered off", || !fence.calls().is_empty()).await;
-    reporter.abort();
     assert_eq!(fence.calls(), [("n1".into(), "ok".into())]);
     eventually("HA VM recovered", || {
         get(&env, a.id)
