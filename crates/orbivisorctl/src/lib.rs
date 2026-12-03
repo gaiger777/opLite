@@ -38,3 +38,13 @@ mod web_cross;
 pub use cli::run;
 pub use client::Client;
 pub use declarative::Exit;
+
+/// 출력을 읽는 쪽이 먼저 닫았다(`… | head`): 오류 사슬에 깨진 파이프(EPIPE)가 있다. `main`은 오류 줄 없이 끝 코드 141(SIGPIPE로
+/// 끝난 프로세스의 관례 — `cat`·`yes`와 같다)로 끝낸다.
+pub fn broken_pipe(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::BrokenPipe)
+    })
+}

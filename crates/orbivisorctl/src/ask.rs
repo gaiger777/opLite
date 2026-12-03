@@ -3090,6 +3090,43 @@ mod tests {
         );
     }
 
+    /// 읽는 쪽이 먼저 닫은 파이프(`ai show … | head` — 실험실 계획 84): 쓰기 오류가 깨진 파이프로 남아 `main`이 오류 줄
+    /// 없이 끝낸다([`crate::broken_pipe`]).
+    #[tokio::test]
+    async fn a_closed_pipe_is_reported_as_a_broken_pipe() {
+        struct Closed(usize);
+        impl Write for Closed {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                let n = buf.len().min(self.0);
+                self.0 -= n;
+                Ok(n)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let events: Vec<Value> = typical()
+            .into_iter()
+            .enumerate()
+            .map(|(i, event)| json!({ "seq": i + 1, "event": event }))
+            .collect();
+        let view = json!({
+            "meta": { "id": CONV, "title": "why is vm-3 slow?", "owner": "alice", "home_node": "svc01",
+                "created": 1, "updated": 2, "tokens": 1, "tool_calls": 1 },
+            "running": false, "meta_only": false, "events": events, "last_seq": 9,
+        });
+        let (client, _) = fake_api_with(move |_| Reply::Json(200, view.clone())).await;
+        let Top::Ai { cmd } = parse(&["ai", "show", CONV]).unwrap() else {
+            unreachable!()
+        };
+        let e = ai(&client, cmd, false, &mut Closed(40)).await.unwrap_err();
+        assert!(crate::broken_pipe(&e), "{e:#}");
+        assert!(!crate::broken_pipe(&anyhow!("the server said no")));
+    }
+
     /// `ai list`·`show`·`sent`·`rm`·`proposal show`·`reject`·`usage`
     #[tokio::test]
     async fn conversations_proposals_and_usage() {
