@@ -78,9 +78,11 @@ export function TaskStateSlot({ task }: { task: Task }) {
         <span
           key={state}
           aria-hidden
-          // 글은 CSS로만 그린다(`attr`) — 자리 폭만 만들고 줄의 글(`textContent`)·읽어 주기에는 들지 않는다
+          // 글은 CSS로만 그린다(`attr`) — 자리 폭만 만들고 줄의 글(`textContent`)·읽어 주기에는 들지 않는다.
+          // `min-w-max`: 넘침을 숨긴 격자 칸은 최소 폭이 0이라, 표가 열을 가장 좁게 잡으면(`w-px`) 자리가 실제 칩 폭으로 줄었다 —
+          // 첫 "진행 중" 줄이 들어올 때 상태 열이 14px 넓어지던 것(리뷰 3)
           data-label={t(`tasks.state.${state}`)}
-          className="invisible col-start-1 row-start-1 inline-flex h-0 gap-1.5 overflow-hidden px-2 text-xs font-medium whitespace-nowrap before:size-1.5 before:shrink-0 after:content-[attr(data-label)]"
+          className="invisible col-start-1 row-start-1 inline-flex h-0 min-w-max gap-1.5 overflow-hidden px-2 text-xs font-medium whitespace-nowrap before:size-1.5 before:shrink-0 after:content-[attr(data-label)]"
         />
       ))}
       <span className="col-start-1 row-start-1">
