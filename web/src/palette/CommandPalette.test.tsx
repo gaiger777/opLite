@@ -329,7 +329,7 @@ it("offers only the views the user can read", async () => {
   shell("/", FOLDER_USER);
   await search("network", "Infrastructure › Networking › Networks");
   expect(
-    screen.queryByRole("option", { name: "Infrastructure › Networking › SDN" }),
+    screen.queryByRole("option", { name: "Infrastructure › Networking › SDN status" }),
   ).not.toBeInTheDocument();
   // 노드를 읽지 못하면 큰 지도 명령도 없다.
   const user = userEvent.setup();
@@ -343,7 +343,7 @@ it("offers only the views the user can read", async () => {
 
 it("offers the SDN view to admins", async () => {
   shell();
-  await search("sdn", "Infrastructure › Networking › SDN");
+  await search("sdn", "Infrastructure › Networking › SDN status");
 });
 
 it("goes to every item, page tab and folder view", async () => {

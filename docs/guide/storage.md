@@ -46,14 +46,14 @@ orbivisorctl pool get nas                            # 노드별 준비·용량�
   orbivisord 밖에서(fstab 등) 마운트한 공유 디렉터리는 디렉터리 풀을 공유로 만든다: `orbivisorctl pool create --path ... --shared`
   (API `"shared": true`, 웹은 "공유 스토리지" 체크). `--shared`는 `--nfs`와 함께 쓰지 않는다.
 - **공유 여부 바꾸기.** 디렉터리 풀만 `orbivisorctl pool set POOL --shared|--no-shared`(관리자)로 바꾼다(API
-  `PATCH /api/v1/storage-pools/{key}` `{"shared": bool}`, `If-Match` 선택. 웹은 스토리지 풀 목록의 "공유" 스위치와
-  확인 대화상자). 다른 풀은 같은 값이어도 **400** `invalid_request`다(NFS·RBD·공유 LVM은 늘 공유, LVM-thin·ZFS는
+  `PATCH /api/v1/storage-pools/{key}` `{"shared": bool}`, `If-Match` 선택. 웹은 풀 상세 서랍 `?pool=<이름>`의 설정 탭
+  "공유 스토리지" 스위치와 확인 대화상자 — 계획 85-5부터 목록 줄에는 스위치가 없다). 다른 풀은 같은 값이어도 **400** `invalid_request`다(NFS·RBD·공유 LVM은 늘 공유, LVM-thin·ZFS는
   늘 로컬). 같은 값이면 바꾸지 않고 200이다. 로컬 → 공유는 언제나 된다(그 경로가 풀의 모든 노드에서 같은 공유 파일
   시스템인지는 관리자가 보증한다). 공유 → 로컬은 그 풀의 볼륨을 쓰는 VM이 볼륨을 만든 노드가 아닌 노드에 있거나
   마이그레이션 중이면 **409** `pool_in_use`(VM 이름)다. VM을 볼륨의 노드로 되돌린 뒤 다시 한다. 로컬이 되면 볼륨은
   만든 노드에 있는 것으로 돌아간다.
 - **백업 풀과 잠금 정책.** dir·NFS 풀의 `--backups`는 백업을 둘 수 있게 하고([백업과 복원](backup.md#백업과-복원)), 백업 풀의
-  `--backup-lock-days N`(계획 78, `pool create`·`pool set`, API `backup_lock_days`, 웹 풀 목록의 "잠금 정책")은 그 풀의 백업을 만든 뒤
+  `--backup-lock-days N`(계획 78, `pool create`·`pool set`, API `backup_lock_days`, 웹 풀 서랍 설정 탭의 "잠금 정책")은 그 풀의 백업을 만든 뒤
   N일 동안 누구도 지우지 못하게 한다 — 늘리기만 된다(409 `lock_policy_decrease`). 켜거나 늘리기는 루트 `backup.lock`(admin)만 되고
   CLI `pool set`은 `--confirm <풀 이름>`이 있어야 한다. [랜섬웨어 대비](backup.md#잠금-정책저장소백업-풀).
 - **노드별 풀 상태.** 노드는 자기가 쓸 수 있는 풀마다 준비 여부·용량·오류를 노드 상태(`status.pools`)에 알린다.

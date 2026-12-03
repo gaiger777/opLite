@@ -17,9 +17,20 @@ import {
 } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
-it("lists pools with their nodes, space and volumes", async () => {
+/** 줄의 주 동작 "열기"로 풀 서랍을 열고(탭을 주면 그 탭으로) 서랍을 돌려준다 */
+async function openPool(name: string, tab?: string) {
+  await userEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
+  const sheet = await screen.findByRole("dialog", { name });
+  if (tab) {
+    await userEvent.click(within(sheet).getByRole("tab", { name: tab }));
+  }
+  return sheet;
+}
+
+it("lists pools with their state, kind, scope, usage and uses", async () => {
   mockLists({
     "storage-pool": [
       pool("local"),
@@ -27,6 +38,7 @@ it("lists pools with their nodes, space and volumes", async () => {
       pool("fast", { backend: { kind: "lvm-thin", vg: "vg0", thinpool: "tp" } }),
       pool("tank", { backend: { kind: "zfs", dataset: "tank/opl" } }),
       pool("ceph", { backend: { kind: "rbd", pool: "rbd", namespace: "opl" } }),
+      pool("bk", { backups: true, backup_lock_days: 7 }),
       pool("san", {
         backend: {
           kind: "lvm-shared",
@@ -43,39 +55,41 @@ it("lists pools with their nodes, space and volumes", async () => {
     ],
     volume: [volume("disk", "busy")],
   });
-  renderPage(<PoolsPage />);
+  const { container } = renderPage(<PoolsPage />);
   const table = await screen.findByRole("table", { name: "Storage pools" });
   const local = (await within(table).findByText("local")).closest("tr")!;
+  expect(local).toHaveTextContent("Ready");
   expect(local).toHaveTextContent("Directory");
-  expect(local).toHaveTextContent("/srv/local");
-  expect(local).toHaveTextContent("All nodes");
-  expect(local).toHaveTextContent("node-a: Ready");
-  // 용량은 노드가 알린 값이다.
-  expect(local).toHaveTextContent("64 GiB / 128 GiB");
+  expect(local).toHaveTextContent("Local · 1 node");
+  expect(local).toHaveTextContent("VM disks");
+  // 사용은 노드가 알린 값(막대 + 숫자)이다 — 스위치는 줄에 없다(서랍의 설정 탭).
+  expect(within(local).getByRole("meter", { name: "local Used" })).toHaveAttribute(
+    "aria-valuenow",
+    "50",
+  );
+  expect(local).toHaveTextContent("64 / 128 GiB · 50");
+  expect(within(table).queryByRole("switch")).toBeNull();
   const busy = within(table).getByText("busy").closest("tr")!;
-  expect(busy).toHaveTextContent("node-a");
-  expect(busy).not.toHaveTextContent("All nodes");
-  expect(within(busy).getByRole("button", { name: "Delete busy" })).toBeDisabled();
-  // 지울 수 없는 이유를 행에 글로 보인다.
-  expect(busy).toHaveTextContent("Delete its volumes first.");
-  expect(within(local).getByRole("button", { name: "Delete local" })).toBeEnabled();
-  expect(local).not.toHaveTextContent("Delete its volumes first.");
+  expect(busy).toHaveTextContent("1");
+  // 지울 수 없는 까닭은 ⋯ 메뉴 항목에 있다.
+  const del = await rowMenuItem("busy", "Delete");
+  expect(del).toHaveAttribute("aria-disabled", "true");
+  expect(del).toHaveAccessibleDescription("Delete its volumes first.");
+  expect(await rowMenuItem("local", "Delete")).not.toHaveAttribute("aria-disabled");
+  await userEvent.keyboard("{Escape}");
   const fast = within(table).getByText("fast").closest("tr")!;
   expect(fast).toHaveTextContent("LVM-thin");
-  expect(fast).toHaveTextContent("vg0/tp");
-  expect(fast).toHaveTextContent("node-a: No status reported yet");
-  const tank = within(table).getByText("tank").closest("tr")!;
-  expect(tank).toHaveTextContent("ZFS");
-  expect(tank).toHaveTextContent("tank/opl");
-  const ceph = within(table).getByText("ceph").closest("tr")!;
-  expect(ceph).toHaveTextContent("Ceph RBD");
-  expect(ceph).toHaveTextContent("rbd/opl");
+  expect(fast).toHaveTextContent("Unknown");
+  const bk = within(table).getByText("bk").closest("tr")!;
+  expect(bk).toHaveTextContent("Backups · 7 d lock");
+  expect(bk).not.toHaveTextContent("VM disks");
   const san = within(table).getByText("san").closest("tr")!;
   expect(san).toHaveTextContent("Shared LVM");
-  expect(san).toHaveTextContent("san @ 10.0.0.5:3260 iqn.2003-01.org:opl");
+  expect(san).toHaveTextContent("Shared · 1 node");
+  await expectNoAxeViolations(container);
 });
 
-it("shows each node's pool state and space", async () => {
+it("shows each node's pool state and space in the drawer and the fullest node in the row", async () => {
   const nas = pool("nas", { backend: { kind: "nfs", server: "fd00::5", export: "/srv/vm" } });
   const b = { ...NODE, id: "n2", name: "node-b" };
   const c = { ...NODE, id: "n3", name: "node-c" };
@@ -100,7 +114,7 @@ it("shows each node's pool state and space", async () => {
           ...NODE.status,
           pools: {
             nas: poolState("nas", { ready: false, error: "access denied by server" }),
-            local: poolState("local", { available_bytes: 1024 ** 3 }),
+            local: poolState("local", { available_bytes: 32 * 1024 ** 3 }),
           },
         },
       },
@@ -110,7 +124,7 @@ it("shows each node's pool state and space", async () => {
           ...b.status,
           pools: {
             nas: poolState("nas"),
-            local: poolState("local", { available_bytes: 2 * 1024 ** 3 }),
+            local: poolState("local", { available_bytes: 96 * 1024 ** 3 }),
           },
         },
       },
@@ -121,35 +135,96 @@ it("shows each node's pool state and space", async () => {
   renderPage(<PoolsPage />);
   const table = await screen.findByRole("table", { name: "Storage pools" });
   const row = (await within(table).findByText("nas")).closest("tr")!;
-  expect(row).toHaveTextContent("NFS");
-  expect(row).toHaveTextContent("[fd00::5]:/srv/vm");
-  expect(row).toHaveTextContent("node-a: Not ready");
-  expect(row).toHaveTextContent("access denied by server");
-  expect(row).toHaveTextContent("node-b: Ready");
-  expect(row).toHaveTextContent("node-c: No status reported yet");
-  expect(row).toHaveTextContent("node-d: Offline");
+  expect(row).toHaveTextContent("Partly ready 1/4");
+  expect(row).toHaveTextContent("Shared · 4 nodes");
   // 공유 풀은 첫 준비된 노드의 값 하나다.
-  const space = within(row).getAllByRole("cell")[6];
-  expect(space).toHaveTextContent(/^64 GiB \/ 128 GiB$/);
-  // 로컬 풀은 준비된 노드마다 값을 보인다.
+  expect(row).toHaveTextContent("64 / 128 GiB");
+  // 로컬 풀은 가장 찬 노드의 값과 그 이름
   const local = within(table).getByText("local").closest("tr")!;
-  expect(within(local).getAllByRole("cell")[6]).toHaveTextContent(
-    "node-a: 1 GiB / 128 GiBnode-b: 2 GiB / 128 GiB",
-  );
+  expect(local).toHaveTextContent("96 / 128 GiB");
+  expect(local.querySelector('[title="fullest: node-a"]')).not.toBeNull();
+
+  const sheet = await openPool("nas");
+  expect(sheet).toHaveTextContent("[fd00::5]:/srv/vm");
+  const node = (name: string) => sheet.querySelector(`[data-pool-node="${name}"]`)!;
+  expect(node("node-a")).toHaveTextContent("node-a: Not ready");
+  expect(node("node-a")).toHaveTextContent("access denied by server");
+  expect(node("node-b")).toHaveTextContent("node-b: Ready");
+  expect(node("node-b")).toHaveTextContent("64 / 128 GiB");
+  expect(node("node-c")).toHaveTextContent("node-c: No status reported yet");
+  expect(node("node-d")).toHaveTextContent("node-d: Offline");
+  await expectNoAxeViolations(sheet);
 });
 
-// 볼륨 목록을 읽기 전·읽지 못했을 때는 쓰지 않는 풀인지 모른다.
-it("does not offer a delete without the volumes", async () => {
-  mockLists({ "storage-pool": [pool("local")] });
-  server.use(
-    http.get(apiUrl("/volumes"), () =>
-      HttpResponse.json({ code: "forbidden", message: "no" }, { status: 403 }),
-    ),
-  );
+it("says a pool's usage is the whole disk's when pools share a disk", async () => {
+  const dev = "/dev/mapper/rl-root";
+  mockLists({
+    "storage-pool": [pool("local"), pool("bk", { backups: true })],
+    node: [
+      {
+        ...NODE,
+        status: {
+          ...NODE.status,
+          pools: {
+            local: poolState("local", { device: dev, data_bytes: 2 * 1024 ** 3 }),
+            bk: poolState("bk", { device: dev }),
+          },
+        },
+      },
+    ],
+  });
   renderPage(<PoolsPage />);
-  const local = (await screen.findByText("local")).closest("tr")!;
-  expect(within(local).getByRole("button", { name: "Delete local" })).toBeDisabled();
-  expect(within(local).getAllByRole("cell").at(-3)).toHaveTextContent("—");
+  const table = await screen.findByRole("table", { name: "Storage pools" });
+  const bk = (await within(table).findByText("bk")).closest("tr")!;
+  expect(bk).toHaveTextContent("whole disk");
+  // 백업 풀이 VM 디스크 풀과 같은 디스크에 있다
+  expect(bk).toHaveTextContent("Backups are on the same disk as VM disks");
+  const sheet = await openPool("local");
+  expect(sheet).toHaveTextContent(`disk ${dev} · pool data 2 GiB · same disk: bk`);
+  expect(sheet.querySelector("[data-disk-note]")).toHaveTextContent(/whole disk's use \(128 GiB\)/);
+});
+
+it("opens the drawer from the address, closes it with Back and keeps the list", async () => {
+  mockLists({ "storage-pool": [pool("local"), pool("bk")] });
+  const { router } = renderPage(<PoolsPage />, {
+    path: "/storage-pools",
+    url: "/storage-pools?pool=bk&tab=settings",
+  });
+  const sheet = await screen.findByRole("dialog", { name: "bk" });
+  expect(within(sheet).getByRole("tab", { name: "Settings" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  // 바로 연 서랍을 닫으면 주소에서 빠진다(기록을 바꿔 써 "뒤로"가 다시 열지 않는다).
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(router.state.location.search).toBe("");
+  // 줄에서 연 서랍은 기록을 하나 더한다 — 뒤로 가기가 닫는다.
+  await openPool("local", "Disks");
+  expect(router.state.location.search).toBe("?pool=local&tab=disks");
+  await act(() => router.navigate(-1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(router.state.location.search).toBe("");
+  expect(screen.getByRole("table", { name: "Storage pools" })).toBeInTheDocument();
+});
+
+it("lists the pool's disks in the drawer", async () => {
+  mockLists({
+    "storage-pool": [pool("local"), pool("other")],
+    volume: [volume("web-disk", "local"), volume("x", "other")],
+    vm: [
+      {
+        ...vm("web", "running"),
+        spec: { ...vm("web", "running").spec, disks: [{ volume: "web-disk", bus: "virtio-blk" }] },
+      },
+    ],
+  });
+  renderPage(<PoolsPage />);
+  const sheet = await openPool("local", "Disks");
+  const disks = await within(sheet).findByRole("table", { name: "Disks of local" });
+  expect(disks).toHaveTextContent("web-disk");
+  expect(disks).toHaveTextContent("web");
+  expect(disks).not.toHaveTextContent("x");
 });
 
 it("creates a pool on the chosen nodes", async () => {
@@ -707,7 +782,8 @@ it("keeps the confirmation open when the pool is still in use", async () => {
     ),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Delete local" }));
+  await screen.findByText("local");
+  await userEvent.click((await rowMenuItem("local", "Delete"))!);
   const dialog = await screen.findByRole("alertdialog");
   await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
@@ -727,7 +803,8 @@ it("deletes an unused pool after confirming", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Delete local" }));
+  await screen.findByText("local");
+  await userEvent.click((await rowMenuItem("local", "Delete"))!);
   const dialog = await screen.findByRole("alertdialog");
   await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(await screen.findByText("Deleted storage pool local.")).toBeInTheDocument();
@@ -739,12 +816,14 @@ it("hides changes from operators", async () => {
   renderPage(<PoolsPage />, { as: { ...ADMIN, role: "operator" } });
   expect(await screen.findByText("local")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Create a storage pool" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Delete local" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("switch")).not.toBeInTheDocument();
-  expect(screen.getByText("local").closest("tr")).toHaveTextContent("Node-local");
+  expect(await rowMenuItem("local", "Delete")).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  const sheet = await openPool("local", "Settings");
+  expect(within(sheet).queryByRole("switch")).not.toBeInTheDocument();
+  expect(sheet).toHaveTextContent("Node-local");
 });
 
-it("makes a directory pool shared after confirming", async () => {
+it("makes a directory pool shared after confirming, only inside the drawer", async () => {
   const local = pool("local");
   mockLists({ "storage-pool": [local] });
   let body: unknown;
@@ -755,8 +834,13 @@ it("makes a directory pool shared after confirming", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  const toggle = await screen.findByRole("switch", { name: "Shared storage: local" });
+  await screen.findByText("local");
+  // 줄에는 스위치가 없다
+  expect(screen.queryByRole("switch")).toBeNull();
+  const sheet = await openPool("local", "Settings");
+  const toggle = within(sheet).getByRole("switch", { name: "Shared storage: local" });
   expect(toggle).not.toBeChecked();
+  expect(sheet).toHaveTextContent("every node of the pool sees the same files");
   await userEvent.click(toggle);
   const dialog = await screen.findByRole("alertdialog", {
     name: "Make local shared storage?",
@@ -781,7 +865,8 @@ it("shows why a shared pool cannot become node-local", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  const toggle = await screen.findByRole("switch", { name: "Shared storage: local" });
+  const sheet = await openPool("local", "Settings");
+  const toggle = within(sheet).getByRole("switch", { name: "Shared storage: local" });
   expect(toggle).toBeChecked();
   await userEvent.click(toggle);
   const dialog = await screen.findByRole("alertdialog", { name: "Make local node-local?" });
@@ -795,34 +880,33 @@ it("shows why a shared pool cannot become node-local", async () => {
   expect(body).toEqual({ shared: false });
 });
 
-// 디렉터리 풀만 공유 여부를 바꿀 수 있다. 다른 풀과 바꿀 수 없는 사용자에게는 글로만 보인다.
+// 디렉터리 풀만 공유 여부를 바꿀 수 있다. 다른 풀은 종류가 정한 값을 글로 보인다.
 it("shows the sharing of other pools without a switch", async () => {
   mockLists({
     "storage-pool": [
-      pool("local"),
       pool("nas", { backend: { kind: "nfs", server: "nas", export: "/srv/vm" } }),
       pool("fast", { backend: { kind: "lvm-thin", vg: "vg0", thinpool: "tp" } }),
     ],
   });
   renderPage(<PoolsPage />);
-  const table = await screen.findByRole("table", { name: "Storage pools" });
-  const nas = (await within(table).findByText("nas")).closest("tr")!;
   const sharing = { name: /^Shared storage/ };
-  expect(nas).toHaveTextContent("Shared");
-  expect(within(nas).queryByRole("switch", sharing)).not.toBeInTheDocument();
-  const fast = within(table).getByText("fast").closest("tr")!;
-  expect(fast).toHaveTextContent("Node-local");
-  expect(within(fast).queryByRole("switch", sharing)).not.toBeInTheDocument();
-  expect(within(table).getAllByRole("switch", sharing)).toHaveLength(1);
+  let sheet = await openPool("nas", "Settings");
+  expect(sheet).toHaveTextContent("always used by all their nodes");
+  expect(within(sheet).queryByRole("switch", sharing)).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  sheet = await openPool("fast", "Settings");
+  expect(sheet).toHaveTextContent("Node-local");
+  expect(within(sheet).queryByRole("switch", sharing)).not.toBeInTheDocument();
+  expect(sheet).toHaveTextContent("Only directory and NFS pools hold backups.");
 });
 
-it("turns backups on for directory and NFS pools only", async () => {
+it("turns backups on for directory and NFS pools in the drawer", async () => {
   const local = pool("local");
   mockLists({
     "storage-pool": [
       local,
       pool("nas", { backend: { kind: "nfs", server: "nas", export: "/srv/vm" }, backups: true }),
-      pool("fast", { backend: { kind: "lvm-thin", vg: "vg0", thinpool: "tp" } }),
     ],
   });
   let body: unknown;
@@ -833,13 +917,12 @@ it("turns backups on for directory and NFS pools only", async () => {
     }),
   );
   renderPage(<PoolsPage />);
-  const table = await screen.findByRole("table", { name: "Storage pools" });
-  const backups = { name: /^Store backups/ };
-  expect(await within(table).findByRole("switch", { name: "Store backups: nas" })).toBeChecked();
-  const fast = within(table).getByText("fast").closest("tr")!;
-  expect(within(fast).queryByRole("switch", backups)).not.toBeInTheDocument();
-  expect(within(table).getAllByRole("switch", backups)).toHaveLength(2);
-  const toggle = within(table).getByRole("switch", { name: "Store backups: local" });
+  let sheet = await openPool("nas", "Settings");
+  expect(within(sheet).getByRole("switch", { name: "Store backups: nas" })).toBeChecked();
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  sheet = await openPool("local", "Settings");
+  const toggle = within(sheet).getByRole("switch", { name: "Store backups: local" });
   expect(toggle).not.toBeChecked();
   await userEvent.click(toggle);
   expect(await screen.findByText("local now stores backups.")).toBeInTheDocument();
@@ -862,11 +945,16 @@ it("says why backups cannot be turned off and keeps the pool while it holds back
     ),
   );
   renderPage(<PoolsPage />);
-  const table = await screen.findByRole("table", { name: "Storage pools" });
-  const row = (await within(table).findByText("bk")).closest("tr")!;
-  expect(await within(row).findByText("1 backup")).toBeInTheDocument();
-  expect(within(row).getByRole("button", { name: "Delete bk" })).toBeDisabled();
-  await userEvent.click(within(row).getByRole("switch", { name: "Store backups: bk" }));
+  await screen.findByText("bk");
+  await waitFor(async () =>
+    expect(await rowMenuItem("bk", "Delete")).toHaveAccessibleDescription(
+      "Delete its backups first.",
+    ),
+  );
+  await userEvent.keyboard("{Escape}");
+  const sheet = await openPool("bk", "Settings");
+  expect(sheet).toHaveTextContent("1 backup");
+  await userEvent.click(within(sheet).getByRole("switch", { name: "Store backups: bk" }));
   // 지우기의 pool_in_use 문구(볼륨이 남음)가 아니라 이 동작의 문구
   expect(
     await screen.findByText(/^The pool still holds backups\. Delete them first\. Details: /),
@@ -935,7 +1023,8 @@ it("hides pool creation from a folder storage delegator", async () => {
   );
   mockLists({ folder: [folder("store", "storage")], "storage-pool": [mine] });
   renderPage(<PoolsPage />, { path: "/storage-pools", as: { ...ADMIN, role: "none" } });
-  expect(await screen.findByRole("button", { name: "Delete p1" })).toBeInTheDocument();
+  await screen.findByText("p1");
+  await waitFor(async () => expect(await rowMenuItem("p1", "Delete")).not.toBeNull());
   expect(screen.queryByRole("button", { name: "Create a storage pool" })).not.toBeInTheDocument();
 });
 
@@ -955,10 +1044,12 @@ it("leaves the shared switch to cluster admins", async () => {
     ),
   );
   renderPage(<PoolsPage />, { as: { ...ADMIN, role: "operator" } });
-  expect(await screen.findByText("local")).toBeInTheDocument();
+  const sheet = await openPool("local", "Settings");
   await waitFor(() =>
-    expect(screen.queryByRole("switch", { name: "Shared storage: local" })).not.toBeInTheDocument(),
+    expect(within(sheet).getByRole("switch", { name: "Store backups: local" })).toBeInTheDocument(),
   );
+  expect(within(sheet).queryByRole("switch", { name: "Shared storage: local" })).toBeNull();
+  expect(sheet).toHaveTextContent("Only cluster administrators change sharing.");
 });
 
 // 계획 78: 백업 풀의 잠금 정책은 늘리기만 된다.
@@ -979,12 +1070,14 @@ it("raises the backup lock policy of a backup pool but never shrinks it", async 
     }),
   );
   renderPage(<PoolsPage />);
-  const table = await screen.findByRole("table", { name: "Storage pools" });
-  const row = (await within(table).findByText("bk")).closest("tr")!;
-  expect(row).toHaveTextContent("Locked 30 days");
   // 백업 풀이 아니면 정책이 없다.
-  expect(within(table).queryByRole("button", { name: "Lock policy of local" })).toBeNull();
-  await userEvent.click(within(row).getByRole("button", { name: "Lock policy of bk" }));
+  let sheet = await openPool("local", "Settings");
+  expect(within(sheet).queryByRole("button", { name: "Lock policy of local" })).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  sheet = await openPool("bk", "Settings");
+  expect(sheet).toHaveTextContent("Locked 30 days");
+  await userEvent.click(within(sheet).getByRole("button", { name: "Lock policy of bk" }));
   const dialog = await screen.findByRole("dialog", { name: "Backup lock policy of bk" });
   expect(dialog).toHaveTextContent("Lock policies can only grow.");
   const days = within(dialog).getByLabelText("Backup lock days");
@@ -1033,8 +1126,40 @@ it("hides the backup lock policy without backup.lock", async () => {
   renderPage(<PoolsPage />, { as: { ...ADMIN, role: "operator" } });
   const table = await screen.findByRole("table", { name: "Storage pools" });
   const row = (await within(table).findByText("bk")).closest("tr")!;
-  expect(row).toHaveTextContent("Locked 30 days");
+  expect(row).toHaveTextContent("Backups · 30 d lock");
+  const sheet = await openPool("bk", "Settings");
   // 풀은 바꿀 수 있다(백업 스위치) — 정책 단추만 없다.
-  expect(within(row).getByRole("switch", { name: "Store backups: bk" })).toBeVisible();
-  expect(within(row).queryByRole("button", { name: "Lock policy of bk" })).toBeNull();
+  await waitFor(() =>
+    expect(within(sheet).getByRole("switch", { name: "Store backups: bk" })).toBeVisible(),
+  );
+  expect(within(sheet).queryByRole("button", { name: "Lock policy of bk" })).toBeNull();
+});
+
+it("shows the permissions of a pool in its drawer to delegators", async () => {
+  mockLists({ "storage-pool": [pool("local")] });
+  renderPage(<PoolsPage />);
+  await screen.findByText("local");
+  await userEvent.click((await rowMenuItem("local", "Permissions"))!);
+  const sheet = await screen.findByRole("dialog", { name: "local" });
+  expect(within(sheet).getByRole("tab", { name: "Permissions" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
+
+// 볼륨 목록을 읽기 전·읽지 못했을 때는 쓰지 않는 풀인지 모른다.
+it("does not offer a delete without the volumes", async () => {
+  mockLists({ "storage-pool": [pool("local")] });
+  server.use(
+    http.get(apiUrl("/volumes"), () =>
+      HttpResponse.json({ code: "forbidden", message: "no" }, { status: 403 }),
+    ),
+  );
+  renderPage(<PoolsPage />);
+  await screen.findByText("local");
+  const del = await rowMenuItem("local", "Delete");
+  expect(del).toHaveAttribute("aria-disabled", "true");
+  expect(del).toHaveAccessibleDescription(
+    "Can't check this pool's volumes and backups yet, so it can't be deleted.",
+  );
 });

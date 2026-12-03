@@ -8,6 +8,7 @@ import { resetTasks } from "@/tasks/tasks";
 import { TemplatesPage } from "@/templates/TemplatesPage";
 import { NODE, pool, task, vm, volume } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 import { VmDetailPage } from "@/vms/VmDetailPage";
 import { VmListPage } from "@/vms/VmListPage";
@@ -63,16 +64,15 @@ it("lists templates with their disks, pool and linked clones", async () => {
   expect(cells[2]).toHaveTextContent("local");
   expect(cells[3]).toHaveTextContent("1");
   // 연결 복제가 남은 템플릿은 되돌리거나 지울 수 없다.
-  for (const name of ["Convert tmpl to a VM", "Delete tmpl"]) {
-    expect(within(row).getByRole("button", { name })).toHaveAccessibleDescription(
+  for (const name of ["Convert to VM", "Delete"]) {
+    expect(await rowMenuItem("tmpl", name)).toHaveAccessibleDescription(
       "Linked clones remain. Delete or flatten them first.",
     );
   }
+  await userEvent.keyboard("{Escape}");
   const other = within(table).getByRole("link", { name: "spare" }).closest("tr")!;
   expect(within(other).getAllByRole("cell")[3]).toHaveTextContent("0");
-  expect(within(other).getByRole("button", { name: "Delete spare" })).not.toHaveAttribute(
-    "aria-disabled",
-  );
+  expect(await rowMenuItem("spare", "Delete")).not.toHaveAttribute("aria-disabled");
 });
 
 it("converts a template back and deletes one after the untemplate task", async () => {
@@ -97,7 +97,8 @@ it("converts a template back and deletes one after the untemplate task", async (
   );
   renderPage(<TemplatesPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Delete spare" }));
+  await screen.findByRole("link", { name: "spare" });
+  await user.click((await rowMenuItem("spare", "Delete"))!);
   const dialog = await screen.findByRole("alertdialog", { name: "Delete template spare?" });
   await user.type(within(dialog).getByRole("textbox"), "spare");
   await user.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -109,7 +110,8 @@ it("hides template actions from viewers", async () => {
   renderPage(<TemplatesPage />, { as: VIEWER });
   const table = await screen.findByRole("table", { name: "Templates" });
   await within(table).findByRole("link", { name: "tmpl" });
-  expect(within(table).queryByRole("button")).not.toBeInTheDocument();
+  expect(within(table).queryByRole("button", { name: "Deploy tmpl" })).not.toBeInTheDocument();
+  expect(within(table).queryByRole("button", { name: "Actions for tmpl" })).not.toBeInTheDocument();
 });
 
 /** 보낸 배포 요청의 본문을 모은다. `refuse`번째 요청부터는 409로 거절한다. */
@@ -129,7 +131,7 @@ function captureDeploy(refuse = Infinity) {
 
 async function openDeploy() {
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Deploy from tmpl" }));
+  await user.click(await screen.findByRole("button", { name: "Deploy tmpl" }));
   const dialog = await screen.findByRole("dialog", { name: "Deploy from tmpl" });
   return { user, dialog };
 }

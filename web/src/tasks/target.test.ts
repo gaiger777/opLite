@@ -65,7 +65,7 @@ it("links alert subjects", () => {
   expect(alertHref({ ...s, kind: "node" })).toBe("/nodes/a%20b");
   expect(alertHref({ ...s, kind: "node", port: "eno1" })).toBe("/?map=1&focus=port%3Aa%20b%2Feno1");
   expect(alertHref({ ...s, kind: "vm" })).toBe("/vms/a%20b");
-  expect(alertHref({ ...s, kind: "pool" })).toBe("/storage-pools?q=a%20b");
+  expect(alertHref({ ...s, kind: "pool" })).toBe("/storage-pools?pool=a%20b");
   expect(alertHref({ ...s, kind: "backup_job" })).toBe("/backup-jobs");
   expect(alertHref({ ...s, kind: "task" })).toBe("/tasks");
   expect(alertHref({ ...s, kind: "sdn" })).toBe("/sdn");

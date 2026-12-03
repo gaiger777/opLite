@@ -10,6 +10,7 @@ import { isSdn, SDN_DEFAULTS } from "@/alerts/rules";
 import { api, call } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { FormDialog } from "@/components/FormDialog";
+import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -29,33 +30,32 @@ export function SdnAlertsCard() {
   }
   const sdnRules = (rules.data ?? []).filter((r) => isSdn(r.spec.condition.kind));
   return (
-    <section aria-labelledby="sdn-alerts" className="flex flex-col gap-2 rounded-lg border p-4">
-      <h2 id="sdn-alerts" className="font-medium">
-        {t("sdn.alerts.title")}
-      </h2>
-      <p className="text-sm text-muted-foreground">
-        {sdnRules.length > 0
-          ? t("sdn.alerts.some", { count: sdnRules.length })
-          : t("sdn.alerts.none")}{" "}
-        <Link to="/alerts?tab=rules" className="underline">
-          {t("sdn.alerts.rulesLink")}
-        </Link>
-      </p>
-      {manage && (
-        <div>
-          <Button variant="outline" onClick={() => setOpen(true)}>
-            <BellPlus />
-            {t("sdn.alerts.enable")}
-          </Button>
-        </div>
-      )}
-      {open && (
-        <SdnDefaultsDialog
-          taken={(rules.data ?? []).map((r) => r.name)}
-          onClose={() => setOpen(false)}
-        />
-      )}
-    </section>
+    <Section card title={t("sdn.alerts.title")}>
+      <div className="flex flex-col gap-2">
+        <p className="text-sm text-muted-foreground">
+          {sdnRules.length > 0
+            ? t("sdn.alerts.some", { count: sdnRules.length })
+            : t("sdn.alerts.none")}{" "}
+          <Link to="/alerts?tab=rules" className="underline">
+            {t("sdn.alerts.rulesLink")}
+          </Link>
+        </p>
+        {manage && (
+          <div>
+            <Button variant="outline" onClick={() => setOpen(true)}>
+              <BellPlus />
+              {t("sdn.alerts.enable")}
+            </Button>
+          </div>
+        )}
+        {open && (
+          <SdnDefaultsDialog
+            taken={(rules.data ?? []).map((r) => r.name)}
+            onClose={() => setOpen(false)}
+          />
+        )}
+      </div>
+    </Section>
   );
 }
 

@@ -1,11 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { Pencil, Plus, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
-import { RowConfigMenu } from "@/declarative/ConfigMenu";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import { objectTarget } from "@/auth/permissions";
@@ -15,7 +14,10 @@ import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { InfoButton } from "@/components/InfoButton";
-import { ListPending } from "@/components/ListPending";
+import { ConfigRowActions } from "@/components/ConfigRowActions";
+import { useOpener } from "@/components/RowActions";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -53,7 +55,7 @@ import {
   useLoadBalancers,
   vipNetworks,
 } from "@/lb/lb";
-import { PermissionsButton, PermissionsSheet } from "@/permissions/PermissionsSheet";
+import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import { routedOf, serverText, useRouted, useRouters } from "@/routing/routing";
 import { ipFamily } from "@/sdn/ips";
 import { callWarned, sdnReady, useSdn } from "@/sdn/sdn";
@@ -118,6 +120,9 @@ export function HealthBar({ lb }: { lb: LoadBalancer }) {
  * 네트워크 › 부하 분산(계획 67 §7): 목록(이름·VIP·바깥 VIP·리스너·멤버 건강 막대)과 서랍(리스너 표·멤버
  * 건강·보안 그룹 경고·바깥 VIP), 만들기·고치기 대화상자. SDN을 세우기 전에는 빈 상태와 안내만 보인다.
  */
+/** VIP·외부 VIP 칸이 주소 + 네트워크 두 줄이다 */
+const FIT = { rowHeight: 52 };
+
 export function LoadBalancersPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
@@ -138,6 +143,8 @@ export function LoadBalancersPage() {
   const delegates = (l: LoadBalancer) =>
     perms.has("permission.modify", objectTarget("load-balancer", l));
   const items = lbs.data ?? [];
+  const state = useTableState("load-balancers");
+  const opener = useOpener();
   const openedLb = items.find((l) => l.id === opened);
 
   const createButton = write && (
@@ -146,6 +153,98 @@ export function LoadBalancersPage() {
       {t("lb.create")}
     </Button>
   );
+
+  const columns: Column<LoadBalancer>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (l) => l.name,
+      className: "font-medium",
+      cell: (l) => (
+        <button
+          type="button"
+          className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={t("lb.open", { name: l.name })}
+          onClick={(e) => opener.from(e.currentTarget, () => setOpened(l.id))}
+        >
+          {l.name}
+        </button>
+      ),
+    },
+    {
+      id: "vip",
+      header: t("lb.vip"),
+      cell: (l) => (
+        <span className="flex flex-col">
+          <span className="font-mono">{l.spec.vip ?? "—"}</span>
+          <span className="text-xs text-muted-foreground">{l.spec.network}</span>
+        </span>
+      ),
+    },
+    {
+      id: "external",
+      header: t("lb.externalVip"),
+      priority: 2,
+      cell: (l) =>
+        l.spec.external ? (
+          <span className="flex flex-col">
+            <span className="font-mono">{l.spec.external.ip ?? "—"}</span>
+            <span className="text-xs text-muted-foreground">{l.spec.external.network}</span>
+          </span>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      id: "listeners",
+      header: t("lb.listeners"),
+      className: "font-mono text-xs",
+      cell: (l) => l.spec.listeners.map(listenerName).join(", "),
+    },
+    { id: "health", header: t("lb.memberHealth"), cell: (l) => <HealthBar lb={l} /> },
+    {
+      id: "folder",
+      header: t("folders.folder"),
+      priority: 3,
+      cell: (l) => (l.spec.folder ? folderPath(l.spec.folder) : "/"),
+    },
+    {
+      id: "menu",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (l) => (
+        <ConfigRowActions
+          target={{ kind: "load-balancer", id: l.id, name: l.name }}
+          primary={
+            writes(l)
+              ? {
+                  id: "edit",
+                  label: t("lb.edit"),
+                  onSelect: (el) => opener.from(el, () => setEditing(l)),
+                }
+              : {
+                  id: "open",
+                  label: t("table.open"),
+                  onSelect: (el) => opener.from(el, () => setOpened(l.id)),
+                }
+          }
+          items={[
+            delegates(l) && {
+              id: "permissions",
+              label: t("nav.permissions"),
+              onSelect: (el) => opener.from(el, () => setSharing(l)),
+            },
+            writes(l) && {
+              id: "delete",
+              label: t("common.delete"),
+              destructive: true,
+              onSelect: (el) => opener.from(el, () => setDeleting(l)),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -161,122 +260,68 @@ export function LoadBalancersPage() {
           {t("lb.sdnNotReady")}
         </p>
       )}
-      {lbs.data === undefined ? (
-        <ListPending error={lbs.error} />
-      ) : items.length === 0 ? (
-        <EmptyState
-          diagram="sdn"
-          help="lb.page"
-          title={t("lb.empty.title")}
-          description={t("lb.empty.description")}
-          action={createButton}
-        />
-      ) : (
-        <Table aria-labelledby="lbs-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("lb.vip")}</TableHead>
-              <TableHead>{t("lb.externalVip")}</TableHead>
-              <TableHead>{t("lb.listeners")}</TableHead>
-              <TableHead>{t("lb.memberHealth")}</TableHead>
-              <TableHead>{t("folders.folder")}</TableHead>
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((l) => (
-              <TableRow key={l.id}>
-                <TableCell className="font-medium">
-                  <button
-                    type="button"
-                    className="underline-offset-4 hover:underline"
-                    aria-label={t("lb.open", { name: l.name })}
-                    onClick={() => setOpened(l.id)}
-                  >
-                    {l.name}
-                  </button>
-                </TableCell>
-                <TableCell>
-                  <span className="flex flex-col">
-                    <span className="font-mono">{l.spec.vip ?? "—"}</span>
-                    <span className="text-xs text-muted-foreground">{l.spec.network}</span>
-                  </span>
-                </TableCell>
-                <TableCell>
-                  {l.spec.external ? (
-                    <span className="flex flex-col">
-                      <span className="font-mono">{l.spec.external.ip ?? "—"}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {l.spec.external.network}
-                      </span>
-                    </span>
-                  ) : (
-                    "—"
-                  )}
-                </TableCell>
-                <TableCell className="font-mono text-xs">
-                  {l.spec.listeners.map(listenerName).join(", ")}
-                </TableCell>
-                <TableCell>
-                  <HealthBar lb={l} />
-                </TableCell>
-                <TableCell className="text-sm">
-                  {l.spec.folder ? folderPath(l.spec.folder) : "/"}
-                </TableCell>
-                <TableCell className="text-right whitespace-nowrap">
-                  {writes(l) && (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("lb.editNamed", { name: l.name })}
-                      onClick={() => setEditing(l)}
-                    >
-                      <Pencil />
-                    </Button>
-                  )}
-                  {delegates(l) && (
-                    <PermissionsButton name={l.name} onClick={() => setSharing(l)} />
-                  )}
-                  {writes(l) && (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("common.deleteNamed", { name: l.name })}
-                      onClick={() => setDeleting(l)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  )}
-                  <RowConfigMenu target={{ kind: "load-balancer", id: l.id, name: l.name }} />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="load-balancers"
+        labelledBy="lbs-title"
+        rows={items}
+        columns={columns}
+        rowId={(l) => l.id}
+        rowName={(l) => l.name}
+        query={{
+          isPending: lbs.data === undefined && !lbs.error,
+          isError: !!lbs.error,
+          error: lbs.error,
+        }}
+        state={state}
+        search={(l) => `${l.name} ${l.spec.vip ?? ""} ${l.spec.network}`}
+        pageSize="fit"
+        fit={FIT}
+        empty={t("lb.empty.title")}
+        emptyState={
+          <EmptyState
+            diagram="sdn"
+            help="lb.page"
+            title={t("lb.empty.title")}
+            description={t("lb.empty.description")}
+            action={createButton}
+          />
+        }
+      />
       {creating && <LbDialog lb={null} onClose={() => setCreating(false)} />}
-      {editing && <LbDialog lb={editing} onClose={() => setEditing(null)} />}
+      {editing && (
+        <LbDialog
+          lb={editing}
+          onClose={() => {
+            setEditing(null);
+            opener.back();
+          }}
+        />
+      )}
       {openedLb && (
         <LbSheet
           lb={openedLb}
           writes={writes(openedLb)}
           onEdit={() => setEditing(openedLb)}
-          onClose={() => setOpened(null)}
+          onClose={() => {
+            setOpened(null);
+            opener.back();
+          }}
         />
       )}
       {sharing && (
         <PermissionsSheet
           target={objectTarget("load-balancer", sharing)}
           label={sharing.name}
-          onClose={() => setSharing(null)}
+          onClose={() => {
+            setSharing(null);
+            opener.back();
+          }}
         />
       )}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
+        returnFocus={opener.ref}
         title={t("lb.deleteTitle", { name: deleting?.name })}
         description={t("lb.deleteDescription")}
         confirmLabel={t("common.delete")}

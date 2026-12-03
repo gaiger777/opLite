@@ -1,9 +1,8 @@
-import { Download, Maximize2, Plus, SquareStack, Trash2, Upload } from "lucide-react";
-import { type RefObject, useId, useMemo, useRef, useState } from "react";
+import { Download, Plus, Upload } from "lucide-react";
+import { type RefObject, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { RowConfigMenu } from "@/declarative/ConfigMenu";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { components } from "@/api/schema";
@@ -16,7 +15,8 @@ import { FormDialog } from "@/components/FormDialog";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip } from "@/components/StatusChip";
-import { ReasonButton, ReasonList } from "@/components/Reason";
+import { ConfigRowActions } from "@/components/ConfigRowActions";
+import { SplitButton } from "@/components/SplitButton";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { Badge } from "@/components/ui/badge";
@@ -86,7 +86,6 @@ export function VolumesPage() {
     [volumes.data],
   );
   const nodeById = useMemo(() => new Map(nodes.data?.map((n) => [n.id, n])), [nodes.data]);
-  const reasonBase = useId();
 
   /** 행 동작을 막는 까닭 */
   const info = (volume: Volume) => {
@@ -128,22 +127,25 @@ export function VolumesPage() {
       header: t("common.name"),
       value: (volume) => volume.name,
       className: "font-medium",
+      // 긴 이름은 말줄임(전체는 풍선) — 표를 옆으로 밀지 않게
       cell: (volume) => (
-        <>
-          {volume.name}
-          {isIso(volume) && (
-            <Badge variant="outline" className="ml-2">
-              ISO
-            </Badge>
-          )}
-        </>
+        <span className="flex min-w-0 items-center gap-2">
+          <span title={volume.name} className="max-w-48 truncate">
+            {volume.name}
+          </span>
+          {isIso(volume) && <Badge variant="outline">ISO</Badge>}
+        </span>
       ),
     },
     {
       id: "pool",
       header: t("volumes.pool"),
       value: (volume) => volume.spec.pool,
-      cell: (volume) => volume.spec.pool,
+      cell: (volume) => (
+        <span title={volume.spec.pool} className="block max-w-40 truncate">
+          {volume.spec.pool}
+        </span>
+      ),
     },
     {
       id: "size",
@@ -163,13 +165,13 @@ export function VolumesPage() {
     {
       id: "format",
       header: t("volumes.format"),
-      priority: 2,
+      priority: 3,
       cell: (volume) => volume.spec.format,
     },
     {
       id: "base",
       header: t("volumes.base"),
-      priority: 3,
+      priority: 3.5,
       cell: (volume) =>
         volume.spec.base != null
           ? (nameById.get(volume.spec.base) ?? volume.spec.base.slice(-8))
@@ -191,7 +193,7 @@ export function VolumesPage() {
     {
       id: "node",
       header: t("common.node"),
-      priority: 3,
+      priority: 3.5,
       cell: (volume) =>
         (volume.status.node ? nodeById.get(volume.status.node)?.name : undefined) ??
         volume.status.node?.slice(-8) ??
@@ -223,51 +225,40 @@ export function VolumesPage() {
       actions: true,
       cell: (volume) => {
         const { resizeReason, deleteReason, flattenReason } = info(volume);
-        const base = volume.spec.base;
-        const reasons = `${reasonBase}-${volume.id}`;
         return (
-          <>
-            {base != null && (
-              <ReasonButton
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("volumes.flattenNamed", { name: volume.name })}
-                reason={flattenReason}
-                reasons={reasons}
-                onClick={() => setFlattening(volume)}
-              >
-                <SquareStack />
-              </ReasonButton>
-            )}
-            <ReasonButton
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("volumes.resizeNamed", { name: volume.name })}
-              reason={resizeReason}
-              reasons={reasons}
-              onClick={(e) => {
-                opener.current = e.currentTarget;
+          <ConfigRowActions
+            target={{ kind: "volume", id: volume.id, name: volume.name }}
+            primary={{
+              id: "resize",
+              label: t("volumes.resize"),
+              reason: resizeReason && t(resizeReason),
+              onSelect: (el) => {
+                opener.current = el;
                 setResizing(volume.id);
-              }}
-            >
-              <Maximize2 />
-            </ReasonButton>
-            <ReasonButton
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("common.deleteNamed", { name: volume.name })}
-              reason={deleteReason}
-              reasons={reasons}
-              onClick={() => setDeleting(volume)}
-            >
-              <Trash2 />
-            </ReasonButton>
-            <ReasonList
-              base={reasons}
-              reasons={[base != null ? flattenReason : null, resizeReason, deleteReason]}
-            />
-            <RowConfigMenu target={{ kind: "volume", id: volume.id, name: volume.name }} />
-          </>
+              },
+            }}
+            items={[
+              volume.spec.base != null && {
+                id: "flatten",
+                label: t("volumes.flatten"),
+                reason: flattenReason && t(flattenReason),
+                onSelect: (el) => {
+                  opener.current = el;
+                  setFlattening(volume);
+                },
+              },
+              {
+                id: "delete",
+                label: t("common.delete"),
+                destructive: true,
+                reason: deleteReason && t(deleteReason),
+                onSelect: (el) => {
+                  opener.current = el;
+                  setDeleting(volume);
+                },
+              },
+            ]}
+          />
         );
       },
     });
@@ -282,20 +273,25 @@ export function VolumesPage() {
         intro={t("help.volumes.intro")}
         actions={
           write && (
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={() => setDownloading(true)}>
-                <Download />
-                {t("downloads.open")}
-              </Button>
-              <Button variant="outline" onClick={() => setUploading(true)}>
-                <Upload />
-                {t("uploads.open")}
-              </Button>
-              <Button onClick={() => setCreating(true)}>
-                <Plus />
-                {t("volumes.createTitle")}
-              </Button>
-            </div>
+            <SplitButton
+              icon={<Plus />}
+              label={t("volumes.createTitle")}
+              onClick={() => setCreating(true)}
+              items={[
+                {
+                  id: "upload",
+                  icon: <Upload />,
+                  label: t("uploads.open"),
+                  onSelect: () => setUploading(true),
+                },
+                {
+                  id: "download",
+                  icon: <Download />,
+                  label: t("downloads.open"),
+                  onSelect: () => setDownloading(true),
+                },
+              ]}
+            />
           )
         }
       />
@@ -308,7 +304,7 @@ export function VolumesPage() {
         query={volumes}
         empty={t("volumes.empty")}
         emptyState={
-          // ISO만 숨겨 비었으면 표(와 "ISO 이미지도 보기")를 그대로 둔다.
+          // ISO만 숨겨 비었으면 표(와 "ISO 이미지" 거르기 칩)를 그대로 둔다.
           volumes.isSuccess && volumes.data.length === 0 ? (
             <EmptyState
               title={t("volumes.empty")}
@@ -330,16 +326,16 @@ export function VolumesPage() {
         state={state}
         search={(volume) => `${volume.name} ${volume.spec.pool}`}
         keys
-        toolbar={
-          <Button
-            variant={showIsos ? "secondary" : "outline"}
-            size="sm"
-            aria-pressed={showIsos}
-            onClick={() => state.set("iso", showIsos ? "" : "1")}
-          >
-            {t("volumes.showIsos")}
-          </Button>
-        }
+        chips
+        filters={[
+          {
+            // ISO 이미지는 ISO 화면에서 다룬다 — 이 칩(`?iso=1`)으로 함께 볼 수 있다
+            id: "iso",
+            label: t("volumes.isoFilter"),
+            options: [{ value: "1", label: t("volumes.isoInclude") }],
+            test: () => true,
+          },
+        ]}
       />
       {creating && <CreateVolumeDialog onClose={() => setCreating(false)} />}
       {uploading && <UploadDialog onClose={() => setUploading(false)} />}
@@ -354,6 +350,7 @@ export function VolumesPage() {
       <ConfirmDialog
         open={flattening !== null}
         onOpenChange={(open) => !open && setFlattening(null)}
+        returnFocus={opener}
         title={t("volumes.flattenTitle", { name: flattening?.name })}
         description={t("volumes.flattenDescription")}
         confirmLabel={t("volumes.flatten")}
@@ -368,6 +365,7 @@ export function VolumesPage() {
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
+        returnFocus={opener}
         title={t("volumes.deleteTitle", { name: deleting?.name })}
         description={t("volumes.deleteDescription")}
         confirmLabel={t("common.delete")}

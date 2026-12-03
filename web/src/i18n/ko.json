@@ -131,7 +131,7 @@
     "cpu_flag_restricted": "클러스터 관리자만 켤 수 있는 CPU 플래그입니다: {{message}}",
     "invalid_cpu_flags": "CPU 플래그가 잘못되었습니다: {{message}}",
     "cpu_baseline_unsupported": "고정 CPU 모델을 켤 수 없는 노드가 있습니다: {{message}}",
-    "sdn_not_ready": "SDN(OVN)이 아직 설정되지 않았습니다. 인프라 › 네트워크 › SDN에서 설정하세요.",
+    "sdn_not_ready": "SDN(OVN)이 아직 설정되지 않았습니다. 인프라 › 네트워크 › SDN 상태에서 설정하세요.",
     "sdn_exists": "{{message}}",
     "sdn_limit": "SDN(OVN) 중앙 노드는 5개까지입니다.",
     "sdn_last_central": "마지막 OVN 중앙 노드는 뺄 수 없습니다.",
@@ -258,7 +258,7 @@
     "security": "로그인·2단계 인증",
     "account": "2단계 인증",
     "noAccess": "이 화면을 볼 권한이 없습니다.",
-    "sdn": "SDN",
+    "sdn": "SDN 상태",
     "routers": "라우터",
     "floatingIps": "유동 IP",
     "loadBalancers": "부하 분산",
@@ -1799,7 +1799,6 @@
     "deleteTitle": "볼륨 {{name}}을(를) 삭제할까요?",
     "deleteDescription": "디스크 이미지와 그 안의 데이터가 모두 지워집니다.",
     "resize": "크기 늘리기",
-    "resizeNamed": "{{name}} 크기 늘리기",
     "resizeTitle": "볼륨 {{name}} 크기 늘리기",
     "resizeDescription": "볼륨은 늘리기만 할 수 있습니다. 실행 중인 VM은 바로 새 크기를 봅니다. 게스트 안의 파티션과 파일 시스템은 직접 늘리세요.",
     "currentSize": "지금 크기: {{size}}",
@@ -1818,12 +1817,12 @@
       "hasClones": "연결 복제의 기반입니다. 복제를 먼저 지우거나 평탄화하세요.",
       "vmRunning": "쓰는 VM을 먼저 정지하세요."
     },
-    "showIsos": "ISO 이미지도 보기",
     "base": "복제 원본(템플릿)",
     "flatten": "평탄화",
-    "flattenNamed": "{{name}} 평탄화",
     "flattenTitle": "볼륨 {{name}}을(를) 평탄화할까요?",
-    "flattenDescription": "기반(템플릿 디스크)의 데이터를 복사해 독립 볼륨으로 만듭니다. 쓰는 VM은 꺼져 있어야 하고, 기반만큼 풀 공간을 더 씁니다."
+    "flattenDescription": "기반(템플릿 디스크)의 데이터를 복사해 독립 볼륨으로 만듭니다. 쓰는 VM은 꺼져 있어야 하고, 기반만큼 풀 공간을 더 씁니다.",
+    "isoFilter": "ISO 이미지",
+    "isoInclude": "함께 보기"
   },
   "uploads": {
     "open": "이미지 올리기",
@@ -1904,7 +1903,6 @@
   "pools": {
     "path": "디렉터리",
     "nodes": "노드",
-    "free": "남은 공간 / 전체",
     "volumes": "볼륨",
     "empty": "스토리지 풀이 없습니다.",
     "allNodes": "모든 노드",
@@ -1913,7 +1911,6 @@
     "pathHint": "노드의 절대 경로입니다.",
     "shared": "공유 스토리지",
     "sharedHint": "모든 노드가 이 경로에서 같은 파일을 보면 고르세요(예: Orbivisor 밖에서 마운트한 NFS 공유).",
-    "sharing": "공유",
     "sharedState": "공유",
     "localState": "노드 로컬",
     "sharedNamed": "공유 스토리지: {{name}}",
@@ -2015,7 +2012,60 @@
     "lockDescription": "이 백업 풀의 백업은 만든 뒤 정한 날 수 동안 누구도(관리자도) 지우지 못합니다.",
     "lockLabel": "백업 잠금 날 수",
     "lockSaved_one": "{{name}}의 백업을 {{count}}일 동안 잠급니다.",
-    "lockSaved_other": "{{name}}의 백업을 {{count}}일 동안 잠급니다."
+    "lockSaved_other": "{{name}}의 백업을 {{count}}일 동안 잠급니다.",
+    "scope": {
+      "title": "범위",
+      "shared_one": "공유 · 노드 {{count}}개",
+      "shared_other": "공유 · 노드 {{count}}개",
+      "local_one": "로컬 · 노드 {{count}}개",
+      "local_other": "로컬 · 노드 {{count}}개"
+    },
+    "usage": "사용",
+    "fullestNode": "가장 찬 노드 {{node}}",
+    "diskWide": "디스크 전체",
+    "diskWideHint": "같은 디스크를 {{pools}}와(과) 나눠 씁니다 — 사용은 디스크 전체의 사용입니다.",
+    "perNode": "노드마다 사용",
+    "uses": "쓰임",
+    "useVmDisks": "VM 디스크",
+    "useBackups": "백업",
+    "useBackupsLocked_one": "백업 · {{count}}일 잠금",
+    "useBackupsLocked_other": "백업 · {{count}}일 잠금",
+    "reason": {
+      "unknown": "이 풀의 볼륨·백업을 아직 확인하지 못해 지울 수 없습니다.",
+      "backups": "먼저 백업을 지우세요."
+    },
+    "tab": {
+      "overview": "개요",
+      "disks": "디스크",
+      "settings": "설정",
+      "permissions": "권한"
+    },
+    "health": {
+      "ready": "준비됨",
+      "partial": "일부 준비됨 {{ready}}/{{total}}",
+      "notReady": "준비 안 됨",
+      "offline": "오프라인",
+      "unknown": "상태 모름"
+    },
+    "usageOf": "{{node}}의 풀 {{name}}",
+    "overview": {
+      "nodes": "노드마다 상태와 사용",
+      "device": "디스크 {{device}}",
+      "contents": "담긴 것"
+    },
+    "backupsNotStored": "담지 않음",
+    "lockTitleShort": "잠금 정책",
+    "lockChange": "바꾸기",
+    "disksOf": "{{name}}의 디스크",
+    "noDisks": "이 풀에 디스크가 없습니다.",
+    "settings": {
+      "sharedDir": "풀의 모든 노드가 이 경로에서 같은 파일을 볼 때(예: Orbivisor 밖에서 마운트한 NFS 공유) 켜세요. 공유 풀의 VM은 어느 노드에서나 켜고 그리로 옮길 수 있습니다.",
+      "alwaysShared": "이 종류의 풀은 늘 모든 노드가 함께 씁니다.",
+      "alwaysLocal": "이 종류의 풀은 늘 노드마다 따로입니다.",
+      "sharedAdminOnly": "공유 여부는 클러스터 관리자만 바꿉니다.",
+      "noBackupKind": "디렉터리·NFS 풀만 백업을 담습니다.",
+      "backupsKeep": "백업이 남아 있으면 끌 수 없습니다."
+    }
   },
   "networks": {
     "kind": "종류",
@@ -2066,7 +2116,20 @@
     "migrate": "SDN으로 옮기기",
     "inUseRouting": "라우터나 유동 IP가 쓰고 있습니다. 먼저 떼세요.",
     "search": "이름·브리지·서브넷으로 찾기",
-    "usersUnknown": "이 네트워크를 쓰는 VM을 아직 확인하지 못해 지울 수 없습니다."
+    "usersUnknown": "이 네트워크를 쓰는 VM을 아직 확인하지 못해 지울 수 없습니다.",
+    "tab": {
+      "overview": "개요",
+      "vms": "연결된 VM",
+      "permissions": "권한"
+    },
+    "overview": {
+      "chassis": "준비된 노드(OVN)"
+    },
+    "vmsTable": {
+      "model": "모델"
+    },
+    "vmsOf": "{{name}}에 연결된 VM",
+    "noVms": "이 네트워크에 연결된 VM이 없습니다."
   },
   "securityGroups": {
     "rules": "규칙",
@@ -2115,7 +2178,8 @@
       "icmpv6Remote": "ICMPv6 규칙에는 IPv6 주소만 씁니다."
     },
     "nics": "인터페이스",
-    "nicCounts": "단순 {{simple}} · SDN {{sdn}}"
+    "nicCounts": "단순 {{simple}} · SDN {{sdn}}",
+    "usersUnknown": "이 그룹을 쓰는 VM을 아직 확인하지 못해 지울 수 없습니다."
   },
   "nodes": {
     "address": "API 주소",
@@ -3547,9 +3611,7 @@
     "disks": "디스크",
     "clones": "연결 복제",
     "deploy": "배포",
-    "deployNamed": "{{name}}에서 배포",
     "revert": "VM으로 되돌리기",
-    "revertNamed": "{{name}}을(를) VM으로 되돌리기",
     "revertTitle": "{{name}}을(를) VM으로 되돌릴까요?",
     "revertDescription": "기반 스냅샷을 풀고 보통 VM으로 되돌립니다. 연결 복제가 남아 있으면 되돌릴 수 없습니다.",
     "deleteTitle": "템플릿 {{name}}을(를) 삭제할까요?",
@@ -3637,7 +3699,6 @@
     "volumes": "받은 볼륨",
     "empty": "카탈로그 항목이 없습니다.",
     "queued": "받기 대기 중",
-    "downloadNamed": "{{name}} 받기",
     "removeTitle": "카탈로그 항목 {{name}}({{arch}})을(를) 지울까요?",
     "removeDescription": "목록에서만 지웁니다. 이미 받은 볼륨과 템플릿은 남습니다.",
     "downloadTitle": "{{name}} 받기",
@@ -3667,7 +3728,8 @@
       "sha256": "16진 64자를 넣으세요.",
       "sha512": "16진 128자를 넣으세요.",
       "aarch64Bios": "aarch64 이미지는 UEFI만 됩니다."
-    }
+    },
+    "download": "받기"
   },
   "metrics": {
     "title": "지표",
@@ -4895,7 +4957,7 @@
     },
     "noChassis": "SDN이 준비된 노드가 없음",
     "kindNotReady": "SDN(OVN) — 설정 안 됨",
-    "notReadyHint": "SDN 네트워크를 만들려면 먼저 인프라 › 네트워크 › SDN에서 SDN(OVN)을 설정하세요.",
+    "notReadyHint": "SDN 네트워크를 만들려면 먼저 인프라 › 네트워크 › SDN 상태에서 SDN(OVN)을 설정하세요.",
     "statusUnknown": "SDN 상태를 읽지 못했습니다({{error}}). 네트워크를 만들 때 서버가 확인합니다.",
     "mtuHint": "비우면 1442(터널 머리 58바이트를 뺀 값) — 보통 그대로 두세요. 물리망이 큰 패킷(점보 프레임)을 받으면 키울 수 있습니다.",
     "wizard": {
@@ -4942,9 +5004,8 @@
     "sync": {
       "title": "마지막 동기화",
       "never": "아직 동기화하지 않음",
-      "at": "{{at}}",
-      "caughtUp": "모든 노드가 최신 설정을 반영했습니다.",
-      "behind": "노드 반영 {{hv}} / {{nb}}(설정 판 번호)."
+      "behind": "노드 반영 {{hv}} / {{nb}}(설정 판 번호).",
+      "caughtUpShort": "모든 노드 반영됨"
     },
     "tasks": "작업",
     "running_one": "SDN 작업 {{count}}개 진행 중",
@@ -5122,7 +5183,7 @@
     }
   },
   "router": {
-    "sdnNotReady": "라우터와 유동 IP는 먼저 인프라 › 네트워크 › SDN에서 SDN을 설정해야 합니다.",
+    "sdnNotReady": "라우터와 유동 IP는 먼저 인프라 › 네트워크 › SDN 상태에서 SDN을 설정해야 합니다.",
     "empty": {
       "title": "라우터가 없습니다",
       "description": "SDN 사설망끼리 잇거나 사설망 VM을 인터넷에 내보내려면 라우터를 만드세요."
@@ -5207,7 +5268,6 @@
     "deleteDescription": "주소는 외부 네트워크로 돌아갑니다.",
     "deleteAttached": "VM에 붙어 있습니다: 밖에서 들어오던 길이 사라지고 주소는 외부 네트워크로 돌아갑니다.",
     "attach": "붙이기",
-    "attachNamed": "{{name}} 붙이기",
     "attachTitle": "{{name}} 붙이기",
     "attachDescription": "{{network}}로 나가는 라우터에 붙은 SDN 네트워크의 인터페이스에 붙일 수 있습니다.",
     "attached": "{{name}}을(를) {{vm}}에 붙였습니다.",
@@ -5280,7 +5340,7 @@
     }
   },
   "lb": {
-    "sdnNotReady": "부하 분산기는 먼저 인프라 › 네트워크 › SDN에서 SDN을 설정해야 합니다.",
+    "sdnNotReady": "부하 분산기는 먼저 인프라 › 네트워크 › SDN 상태에서 SDN을 설정해야 합니다.",
     "empty": {
       "title": "부하 분산기가 없습니다",
       "description": "웹 서버 여러 대를 주소 하나로 묶으려면, 라우터에 붙은 SDN 네트워크에 부하 분산기를 만드세요."
@@ -5296,7 +5356,6 @@
     "deleteDescription": "VIP·바깥 VIP·건강 검사 주소는 네트워크로 돌아갑니다. VIP로 맺은 연결은 멈춥니다.",
     "open": "부하 분산기 {{name}} 열기",
     "edit": "고치기",
-    "editNamed": "{{name}} 고치기",
     "sheetTitle": "부하 분산기 {{name}}",
     "vip": "VIP",
     "externalVip": "바깥 VIP",
@@ -6961,5 +7020,8 @@
     "forecastPoolShared": "이 풀의 사용은 디스크 전체({{total}})의 사용입니다 — 같은 디스크의 다른 풀({{pools}})과 운영체제 자료가 함께 듭니다.",
     "noVmDisks": "VM 디스크 없음",
     "planLine": "지금 스토리지: 전체 {{total}} · 사용 {{used}}"
+  },
+  "splitButton": {
+    "more": "{{action}} 말고 다른 방법"
   }
 }

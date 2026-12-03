@@ -316,7 +316,7 @@ it("explains a coded failure: what, why, what to do, related pages and the raw t
   // 원인 값의 화면
   expect(within(explain).getByRole("link", { name: "storage pool local" })).toHaveAttribute(
     "href",
-    "/storage-pools?q=local",
+    "/storage-pools?pool=local",
   );
   expect(within(explain).getByRole("link", { name: "node svc02" })).toHaveAttribute(
     "href",

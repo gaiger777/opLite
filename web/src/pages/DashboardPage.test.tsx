@@ -338,7 +338,7 @@ it("lists favorites with their state and a power button", async () => {
   );
   expect(within(list).getByRole("link", { name: "local" })).toHaveAttribute(
     "href",
-    "/storage-pools?q=local",
+    "/storage-pools?pool=local",
   );
   const webItem = within(list).getByRole("link", { name: "web" }).closest("li")!;
   expect(webItem).toHaveTextContent("Running");

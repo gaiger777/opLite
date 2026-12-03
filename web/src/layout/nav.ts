@@ -181,14 +181,15 @@ export const GROUPS: NavGroup[] = [
         id: "network",
         key: "nav.menu.network",
         pages: [
+          // 탭 차례(계획 85 진단 §3.5): 구성도는 자주 보므로 둘째, SDN 상태(설정·상태 화면)는 드물게 보므로 끝
           { to: "/networks", key: "nav.networks" },
+          // 2.5D 토폴로지(계획 67)
+          { to: "/networks/topology", key: "nav.topology", keywords: "nav.topologyKeywords" },
           { to: "/routers", key: "nav.routers" },
           { to: "/floating-ips", key: "nav.floatingIps", keywords: "nav.floatingIpsKeywords" },
           { to: "/load-balancers", key: "nav.loadBalancers" },
           // SDN(OVN) 설정·상태(계획 65)
           { to: "/sdn", key: "nav.sdn", kind: "sdn" },
-          // 2.5D 토폴로지(계획 67)
-          { to: "/networks/topology", key: "nav.topology", keywords: "nav.topologyKeywords" },
         ],
         folder: { to: "/inventory?kind=network", key: "nav.networkFolders" },
       },

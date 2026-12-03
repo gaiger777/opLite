@@ -75,3 +75,9 @@ export function PortOffChip({ hint = true }: { hint?: boolean }) {
     </span>
   );
 }
+
+/** 휴대폰(768px 미만)에서 감추는 상태 표의 열 — 표 안 가로 스크롤 없이(나머지는 노드 상세에) */
+export const PHONE_HIDDEN = "max-md:hidden";
+
+/** 휴대폰에서 상태 표의 노드 이름 칸 — 긴 이름은 말줄임 */
+export const PHONE_NAME = "max-md:max-w-36 max-md:truncate";

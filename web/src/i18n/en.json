@@ -131,7 +131,7 @@
     "cpu_flag_restricted": "Only a cluster administrator can turn on these CPU flags: {{message}}",
     "invalid_cpu_flags": "Invalid CPU flags: {{message}}",
     "cpu_baseline_unsupported": "Some nodes cannot run the pinned CPU model: {{message}}",
-    "sdn_not_ready": "SDN (OVN) is not set up yet. Set it up under Infrastructure › Networking › SDN.",
+    "sdn_not_ready": "SDN (OVN) is not set up yet. Set it up under Infrastructure › Networking › SDN status.",
     "sdn_exists": "{{message}}",
     "sdn_limit": "SDN (OVN) can have at most 5 central nodes.",
     "sdn_last_central": "The last OVN central node cannot be removed.",
@@ -258,7 +258,7 @@
     "security": "Sign-in & two-factor",
     "account": "Two-step verification",
     "noAccess": "You do not have permission to view this page.",
-    "sdn": "SDN",
+    "sdn": "SDN status",
     "routers": "Routers",
     "floatingIps": "Floating IPs",
     "loadBalancers": "Load balancers",
@@ -1799,7 +1799,6 @@
     "deleteTitle": "Delete volume {{name}}?",
     "deleteDescription": "The disk image and all data on it are deleted.",
     "resize": "Resize",
-    "resizeNamed": "Resize {{name}}",
     "resizeTitle": "Resize volume {{name}}",
     "resizeDescription": "Volumes can only grow. A running VM sees the new size right away; grow the partition and file system inside the guest yourself.",
     "currentSize": "Current size: {{size}}",
@@ -1818,12 +1817,12 @@
       "hasClones": "It is the base of linked clones. Delete or flatten them first.",
       "vmRunning": "Stop the VM using it first."
     },
-    "showIsos": "Show ISO images",
     "base": "Clone source (template)",
     "flatten": "Flatten",
-    "flattenNamed": "Flatten {{name}}",
     "flattenTitle": "Flatten volume {{name}}?",
-    "flattenDescription": "Copies the data of the base (template disk) to make an independent volume. The VM using it must be stopped, and it uses as much more pool space as the base."
+    "flattenDescription": "Copies the data of the base (template disk) to make an independent volume. The VM using it must be stopped, and it uses as much more pool space as the base.",
+    "isoFilter": "ISO images",
+    "isoInclude": "Show too"
   },
   "uploads": {
     "open": "Upload image",
@@ -1904,7 +1903,6 @@
   "pools": {
     "path": "Directory",
     "nodes": "Nodes",
-    "free": "Free / total",
     "volumes": "Volumes",
     "empty": "No storage pools.",
     "allNodes": "All nodes",
@@ -1913,7 +1911,6 @@
     "pathHint": "An absolute path on the nodes.",
     "shared": "Shared storage",
     "sharedHint": "Check when every node sees the same files at this path, such as an NFS share mounted outside Orbivisor.",
-    "sharing": "Sharing",
     "sharedState": "Shared",
     "localState": "Node-local",
     "sharedNamed": "Shared storage: {{name}}",
@@ -2015,7 +2012,60 @@
     "lockDescription": "Nobody (not even an administrator) can delete this backup pool's backups for the chosen number of days after they are made.",
     "lockLabel": "Backup lock days",
     "lockSaved_one": "Backups in {{name}} are locked for {{count}} day.",
-    "lockSaved_other": "Backups in {{name}} are locked for {{count}} days."
+    "lockSaved_other": "Backups in {{name}} are locked for {{count}} days.",
+    "scope": {
+      "title": "Scope",
+      "shared_one": "Shared · {{count}} node",
+      "shared_other": "Shared · {{count}} nodes",
+      "local_one": "Local · {{count}} node",
+      "local_other": "Local · {{count}} nodes"
+    },
+    "usage": "Usage",
+    "fullestNode": "fullest: {{node}}",
+    "diskWide": "whole disk",
+    "diskWideHint": "Shares its disk with {{pools}} — the usage is the whole disk's.",
+    "perNode": "Usage per node",
+    "uses": "Holds",
+    "useVmDisks": "VM disks",
+    "useBackups": "Backups",
+    "useBackupsLocked_one": "Backups · {{count}} d lock",
+    "useBackupsLocked_other": "Backups · {{count}} d lock",
+    "reason": {
+      "unknown": "Can't check this pool's volumes and backups yet, so it can't be deleted.",
+      "backups": "Delete its backups first."
+    },
+    "tab": {
+      "overview": "Overview",
+      "disks": "Disks",
+      "settings": "Settings",
+      "permissions": "Permissions"
+    },
+    "health": {
+      "ready": "Ready",
+      "partial": "Partly ready {{ready}}/{{total}}",
+      "notReady": "Not ready",
+      "offline": "Offline",
+      "unknown": "Unknown"
+    },
+    "usageOf": "pool {{name}} on {{node}}",
+    "overview": {
+      "nodes": "State and usage per node",
+      "device": "disk {{device}}",
+      "contents": "Contents"
+    },
+    "backupsNotStored": "not stored",
+    "lockTitleShort": "Lock policy",
+    "lockChange": "Change",
+    "disksOf": "Disks of {{name}}",
+    "noDisks": "This pool has no disks.",
+    "settings": {
+      "sharedDir": "Turn on when every node of the pool sees the same files at this path (such as an NFS share mounted outside Orbivisor). VMs on a shared pool start and migrate on any of its nodes.",
+      "alwaysShared": "Pools of this kind are always used by all their nodes.",
+      "alwaysLocal": "Pools of this kind are always separate on each node.",
+      "sharedAdminOnly": "Only cluster administrators change sharing.",
+      "noBackupKind": "Only directory and NFS pools hold backups.",
+      "backupsKeep": "It can't be turned off while backups remain."
+    }
   },
   "networks": {
     "kind": "Type",
@@ -2066,7 +2116,20 @@
     "migrate": "Migrate to SDN",
     "inUseRouting": "A router or floating IP uses it. Detach that first.",
     "search": "Find by name, bridge or subnet",
-    "usersUnknown": "Can't check which VMs use this network, so it can't be deleted yet."
+    "usersUnknown": "Can't check which VMs use this network, so it can't be deleted yet.",
+    "tab": {
+      "overview": "Overview",
+      "vms": "Connected VMs",
+      "permissions": "Permissions"
+    },
+    "overview": {
+      "chassis": "Ready nodes (OVN)"
+    },
+    "vmsTable": {
+      "model": "Model"
+    },
+    "vmsOf": "VMs connected to {{name}}",
+    "noVms": "No VM is connected to this network."
   },
   "securityGroups": {
     "rules": "Rules",
@@ -2115,7 +2178,8 @@
       "icmpv6Remote": "ICMPv6 rules take only IPv6 addresses."
     },
     "nics": "Interfaces",
-    "nicCounts": "{{simple}} simple · {{sdn}} SDN"
+    "nicCounts": "{{simple}} simple · {{sdn}} SDN",
+    "usersUnknown": "Can't check which VMs use this group yet, so it can't be deleted."
   },
   "nodes": {
     "address": "API address",
@@ -3547,9 +3611,7 @@
     "disks": "Disks",
     "clones": "Linked clones",
     "deploy": "Deploy",
-    "deployNamed": "Deploy from {{name}}",
     "revert": "Convert to VM",
-    "revertNamed": "Convert {{name}} to a VM",
     "revertTitle": "Convert {{name}} back to a VM?",
     "revertDescription": "Releases the base snapshots and makes it an ordinary VM. Not possible while linked clones remain.",
     "deleteTitle": "Delete template {{name}}?",
@@ -3637,7 +3699,6 @@
     "volumes": "Downloaded volumes",
     "empty": "No catalog entries.",
     "queued": "Waiting to download",
-    "downloadNamed": "Download {{name}}",
     "removeTitle": "Remove catalog entry {{name}} ({{arch}})?",
     "removeDescription": "Removes it from the list only. Downloaded volumes and templates are kept.",
     "downloadTitle": "Download {{name}}",
@@ -3667,7 +3728,8 @@
       "sha256": "Use 64 hex digits.",
       "sha512": "Use 128 hex digits.",
       "aarch64Bios": "aarch64 images need UEFI."
-    }
+    },
+    "download": "Download"
   },
   "metrics": {
     "title": "Metrics",
@@ -4895,7 +4957,7 @@
     },
     "noChassis": "No node is ready for SDN",
     "kindNotReady": "SDN (OVN) — not set up",
-    "notReadyHint": "SDN networks need SDN (OVN) set up first, under Infrastructure › Networking › SDN.",
+    "notReadyHint": "SDN networks need SDN (OVN) set up first, under Infrastructure › Networking › SDN status.",
     "statusUnknown": "Cannot read the SDN state ({{error}}); the server checks it when you create the network.",
     "mtuHint": "Empty means 1442 (1500 minus 58 bytes of tunnel header); usually leave it. Raise it if the physical network takes large (jumbo) frames.",
     "wizard": {
@@ -4942,9 +5004,8 @@
     "sync": {
       "title": "Last sync",
       "never": "Not synced yet",
-      "at": "{{at}}",
-      "caughtUp": "Every node has applied the latest settings.",
-      "behind": "Nodes applied {{hv}} of {{nb}} (settings version)."
+      "behind": "Nodes applied {{hv}} of {{nb}} (settings version).",
+      "caughtUpShort": "All nodes caught up"
     },
     "tasks": "Tasks",
     "running_one": "{{count}} SDN task running",
@@ -5122,7 +5183,7 @@
     }
   },
   "router": {
-    "sdnNotReady": "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN.",
+    "sdnNotReady": "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN status.",
     "empty": {
       "title": "No routers",
       "description": "Create a router to join SDN private networks or let private VMs reach the internet."
@@ -5207,7 +5268,6 @@
     "deleteDescription": "The address goes back to the external network.",
     "deleteAttached": "It is attached to a VM: the way in from outside goes away and the address goes back to the external network.",
     "attach": "Attach",
-    "attachNamed": "Attach {{name}}",
     "attachTitle": "Attach {{name}}",
     "attachDescription": "Interfaces on SDN networks attached to a router that goes out to {{network}} can take it.",
     "attached": "Attached {{name}} to {{vm}}.",
@@ -5280,7 +5340,7 @@
     }
   },
   "lb": {
-    "sdnNotReady": "Load balancers need SDN set up first, under Infrastructure › Networking › SDN.",
+    "sdnNotReady": "Load balancers need SDN set up first, under Infrastructure › Networking › SDN status.",
     "empty": {
       "title": "No load balancers",
       "description": "To put several web servers behind one address, create a load balancer on an SDN network attached to a router."
@@ -5296,7 +5356,6 @@
     "deleteDescription": "Its VIP, external VIP and health check addresses go back to their networks. Open connections through the VIP stop.",
     "open": "Open load balancer {{name}}",
     "edit": "Edit",
-    "editNamed": "Edit {{name}}",
     "sheetTitle": "Load balancer {{name}}",
     "vip": "VIP",
     "externalVip": "External VIP",
@@ -6961,5 +7020,8 @@
     "forecastPoolShared": "This pool's use is the whole disk's use ({{total}}) — it includes the pools {{pools}} on the same disk and the OS.",
     "noVmDisks": "No VM disks",
     "planLine": "Storage now: total {{total}} · used {{used}}"
+  },
+  "splitButton": {
+    "more": "Other ways besides {{action}}"
   }
 }

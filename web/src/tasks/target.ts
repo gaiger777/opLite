@@ -64,9 +64,9 @@ export function kindHref(kind: string, id: string, name: string): string | undef
     case "vmware-vm":
       return "/migrations?source=vmware";
     case "network":
-      return "/networks";
+      return `/networks?network=${enc(name)}`;
     case "storage-pool":
-      return `/storage-pools?q=${enc(name)}`;
+      return `/storage-pools?pool=${enc(name)}`;
     case "router":
       return `/routers?open=${enc(id)}`;
     case "load-balancer":
@@ -276,7 +276,7 @@ export function alertHref(subject: AlertSubject): string {
     case "vm":
       return `/vms/${enc(subject.name)}`;
     case "pool":
-      return `/storage-pools?q=${enc(subject.name)}`;
+      return `/storage-pools?pool=${enc(subject.name)}`;
     case "backup_job":
       return "/backup-jobs";
     case "task":

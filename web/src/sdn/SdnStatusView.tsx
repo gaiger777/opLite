@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,8 +11,11 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { InfoButton } from "@/components/InfoButton";
+import { Section } from "@/components/Section";
+import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
   Table,
@@ -22,7 +26,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
-import { formatTime } from "@/lib/format";
 import {
   callWarned,
   MAX_CENTRALS,
@@ -33,14 +36,14 @@ import {
   sdnWarnings,
   useVoters,
 } from "@/sdn/sdn";
-import { ChassisChip, RoleChip } from "@/sdn/chips";
+import { ChassisChip, PHONE_HIDDEN, PHONE_NAME, RoleChip } from "@/sdn/chips";
 import { LockdownCard } from "@/sdn/LockdownCard";
 import { SdnAlertsCard } from "@/sdn/SdnAlertsCard";
 import { trackTask } from "@/tasks/tasks";
 
 /** 설정된 SDN(OVN)의 상태: 경고 띠, 요약·동기화, 중앙 표, chassis 표. `admin`이면 고치는 단추를 보인다. */
 export function SdnStatusView({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const nodes = useList("node");
   const tasks = useList("task");
@@ -93,47 +96,50 @@ export function SdnStatusView({ sdn, admin }: { sdn: SdnView; admin: boolean }) 
           </ul>
         </div>
       )}
-      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">{t("sdn.phase")}</dt>
-        <dd>
+      {/* 맨 위 상태 타일 한 줄(계획 85 진단 §3.5): 상태 · OVN 판 · 마지막 동기화 · 접근 잠금 */}
+      <div data-sdn-tiles className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StateTile title={t("sdn.phase")}>
           <StatusChip
             tone={sdn.phase === "ready" ? "success" : "info"}
             busy={sdn.phase !== "ready"}
           >
             {t(`sdn.phases.${sdn.phase ?? "bootstrapping"}`)}
           </StatusChip>
-        </dd>
-        {sdn.release && (
-          <>
-            <dt className="text-muted-foreground">{t("sdn.release")}</dt>
-            <dd>{sdn.release}</dd>
-          </>
-        )}
-        <dt className="text-muted-foreground">{t("sdn.sync.title")}</dt>
-        <dd>
-          {!sync ? (
-            t("sdn.sync.never")
-          ) : (
-            <span className="flex flex-col">
-              <span>
-                {t("sdn.sync.at", { at: formatTime(new Date(sync.at * 1000), i18n.language) })}
-              </span>
-              <span className="text-muted-foreground">
-                {sync.hv_cfg >= sync.nb_cfg
-                  ? t("sdn.sync.caughtUp")
-                  : t("sdn.sync.behind", { hv: sync.hv_cfg, nb: sync.nb_cfg })}
-              </span>
-              {sync.error && <span className="text-destructive">{sync.error}</span>}
+          {sdn.tasks.length > 0 && (
+            <span className="text-xs text-muted-foreground">
+              {t("sdn.running", { count: sdn.tasks.length })}
             </span>
           )}
-        </dd>
-        {sdn.tasks.length > 0 && (
-          <>
-            <dt className="text-muted-foreground">{t("sdn.tasks")}</dt>
-            <dd>{t("sdn.running", { count: sdn.tasks.length })}</dd>
-          </>
-        )}
-      </dl>
+        </StateTile>
+        <StateTile title={t("sdn.release")}>
+          <span className="text-sm font-medium">{sdn.release ?? "—"}</span>
+        </StateTile>
+        <StateTile title={t("sdn.sync.title")}>
+          {!sync ? (
+            <span className="text-sm">{t("sdn.sync.never")}</span>
+          ) : (
+            <>
+              <Stamp time={new Date(sync.at * 1000)} className="text-sm font-medium" />
+              <span
+                className={cn(
+                  "text-xs",
+                  sync.hv_cfg >= sync.nb_cfg ? "text-muted-foreground" : "text-warning-fg",
+                )}
+              >
+                {sync.hv_cfg >= sync.nb_cfg
+                  ? t("sdn.sync.caughtUpShort")
+                  : t("sdn.sync.behind", { hv: sync.hv_cfg, nb: sync.nb_cfg })}
+              </span>
+              {sync.error && <span className="text-xs text-destructive">{sync.error}</span>}
+            </>
+          )}
+        </StateTile>
+        <StateTile title={t("sdn.lockdown.title")}>
+          <StatusChip tone={sdn.lockdown?.enabled ? "success" : "neutral"}>
+            {t(sdn.lockdown?.enabled ? "sdn.lockdown.on" : "sdn.lockdown.off")}
+          </StatusChip>
+        </StateTile>
+      </div>
       {sdn.last_error && (
         <p role="alert" className="text-sm text-destructive">
           {t("sdn.lastError", { error: sdn.last_error })}
@@ -200,24 +206,33 @@ export function SdnStatusView({ sdn, admin }: { sdn: SdnView; admin: boolean }) 
       )}
       <StraysBand sdn={sdn} admin={admin} />
       <CentralsTable sdn={sdn} admin={admin} />
-      <section aria-labelledby="sdn-chassis" className="flex flex-col gap-2">
-        <div className="flex items-center gap-1">
-          <h2 id="sdn-chassis" className="font-medium">
-            {t("sdn.chassis.title")}
-          </h2>
+      <Section
+        title={t("sdn.chassis.title")}
+        description={t("help.sdn.chassis")}
+        actions={
           <InfoButton
             topic="sdn.chassis"
             label={t("sdn.chassis.title")}
             line={t("help.sdn.chassis")}
           />
-        </div>
-        <p className="text-xs text-muted-foreground">{t("help.sdn.chassis")}</p>
+        }
+      >
         <ChassisTable sdn={sdn} admin={admin} />
-      </section>
+      </Section>
       {/* 계획 67: OVN 접근 잠금(§10.5)과 "SDN 경보 켜기"(§11) */}
       {(sdn.phase === "ready" || sdn.lockdown) && <LockdownCard sdn={sdn} admin={admin} />}
       <SdnAlertsCard />
     </div>
+  );
+}
+
+/** 맨 위 상태 타일 하나: 이름(작게) + 값 */
+function StateTile({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <Card role="group" aria-label={title} className="min-w-0 gap-1 px-3.5 py-3">
+      <span className="text-xs text-muted-foreground">{title}</span>
+      <div className="flex min-w-0 flex-col items-start gap-0.5">{children}</div>
+    </Card>
   );
 }
 
@@ -231,39 +246,38 @@ function CentralsTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
   const write = admin && ready;
 
   return (
-    <section aria-labelledby="sdn-centrals" className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
-          <h2 id="sdn-centrals" className="font-medium">
-            {t("sdn.centrals.title")}
-          </h2>
+    <Section
+      title={t("sdn.centrals.title")}
+      description={t("sdn.centrals.hint")}
+      actions={
+        <>
           <InfoButton
             topic="sdn.centrals"
             label={t("sdn.centrals.title")}
             line={t("sdn.centrals.hint")}
           />
-        </div>
-        {write && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy || sdn.centrals.length >= MAX_CENTRALS}
-            onClick={() => setAdding(true)}
-          >
-            <Plus />
-            {t("sdn.centrals.add")}
-          </Button>
-        )}
-      </div>
-      <p className="text-xs text-muted-foreground">{t("sdn.centrals.hint")}</p>
-      <Table aria-labelledby="sdn-centrals">
+          {write && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy || sdn.centrals.length >= MAX_CENTRALS}
+              onClick={() => setAdding(true)}
+            >
+              <Plus />
+              {t("sdn.centrals.add")}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <Table aria-label={t("sdn.centrals.title")}>
         <TableHeader>
           <TableRow>
             <TableHead>{t("common.node")}</TableHead>
-            <TableHead>{t("sdn.centrals.address")}</TableHead>
+            <TableHead className={PHONE_HIDDEN}>{t("sdn.centrals.address")}</TableHead>
             <TableHead>{t("sdn.centrals.nb")}</TableHead>
-            <TableHead>{t("sdn.centrals.sb")}</TableHead>
-            <TableHead>{t("sdn.centrals.northd")}</TableHead>
+            <TableHead className={PHONE_HIDDEN}>{t("sdn.centrals.sb")}</TableHead>
+            <TableHead className={PHONE_HIDDEN}>{t("sdn.centrals.northd")}</TableHead>
             {write && (
               <TableHead>
                 <span className="sr-only">{t("vms.actions")}</span>
@@ -281,15 +295,15 @@ function CentralsTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
           )}
           {sdn.centrals.map((c) => (
             <TableRow key={c.node}>
-              <TableCell className="font-medium">{c.name}</TableCell>
-              <TableCell className="font-mono text-xs">{c.address}</TableCell>
+              <TableCell className={cn("font-medium", PHONE_NAME)}>{c.name}</TableCell>
+              <TableCell className={cn("font-mono text-xs", PHONE_HIDDEN)}>{c.address}</TableCell>
               <TableCell>
                 <RoleChip role={c.health?.nb} />
               </TableCell>
-              <TableCell>
+              <TableCell className={PHONE_HIDDEN}>
                 <RoleChip role={c.health?.sb} />
               </TableCell>
-              <TableCell>
+              <TableCell className={PHONE_HIDDEN}>
                 {c.health
                   ? t(c.health.northd_active ? "sdn.centrals.active" : "sdn.centrals.standby")
                   : "—"}
@@ -331,7 +345,7 @@ function CentralsTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
           await queryClient.invalidateQueries({ queryKey: SDN_KEY });
         }}
       />
-    </section>
+    </Section>
   );
 }
 
@@ -539,8 +553,8 @@ export function ChassisTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
           <TableRow>
             <TableHead>{t("common.node")}</TableHead>
             <TableHead>{t("common.state")}</TableHead>
-            <TableHead>{t("sdn.chassis.encap")}</TableHead>
-            <TableHead>{t("sdn.chassis.versions")}</TableHead>
+            <TableHead className={PHONE_HIDDEN}>{t("sdn.chassis.encap")}</TableHead>
+            <TableHead className={PHONE_HIDDEN}>{t("sdn.chassis.versions")}</TableHead>
             {write && (
               <TableHead>
                 <span className="sr-only">{t("vms.actions")}</span>
@@ -553,7 +567,7 @@ export function ChassisTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
             const blocked = node(c.node) ? nodeBlocker(node(c.node)!, false) : null;
             return (
               <TableRow key={c.node}>
-                <TableCell className="font-medium">{c.name}</TableCell>
+                <TableCell className={cn("font-medium", PHONE_NAME)}>{c.name}</TableCell>
                 <TableCell>
                   <span className="flex flex-col gap-0.5">
                     <ChassisChip sdn={c.sdn} />
@@ -563,8 +577,10 @@ export function ChassisTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
                     {blocked && <span className="text-xs text-muted-foreground">{t(blocked)}</span>}
                   </span>
                 </TableCell>
-                <TableCell className="font-mono text-xs">{c.sdn?.encap_ip ?? "—"}</TableCell>
-                <TableCell className="text-xs">
+                <TableCell className={cn("font-mono text-xs", PHONE_HIDDEN)}>
+                  {c.sdn?.encap_ip ?? "—"}
+                </TableCell>
+                <TableCell className={cn("text-xs", PHONE_HIDDEN)}>
                   {c.sdn?.ovn_version || c.sdn?.ovs_version
                     ? t("sdn.chassis.versionText", {
                         ovn: c.sdn?.ovn_version ?? "—",

@@ -356,7 +356,7 @@ orbivisorctl sdn status
 orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(409 sdn_last_central). 꺼진 노드는 다른 중앙이 내쫓는다
 ```
 
-웹은 **인프라 › 네트워크 › SDN** 보기의 "SDN 설정 시작" 마법사다(① 중앙 노드 — 투표 멤버 셋을 미리 고름 ② 설치 진행과
+웹은 **인프라 › 네트워크 › SDN 상태** 보기의 "SDN 설정 시작" 마법사다(① 중앙 노드 — 투표 멤버 셋을 미리 고름 ② 설치 진행과
 나머지 중앙의 합류 ③ chassis — 노드마다·"모든 노드에 설치"). 자세한 것은 [웹 화면 둘러보기](web-ui.md#sdn-화면). API는
 `GET/POST /api/v1/sdn`(`{"node": "n1", "address": "10.1.0.11"}`), `POST /api/v1/sdn/centrals`(`{"node": "n2"}`),
 `DELETE /api/v1/sdn/centrals/{node}`, `POST /api/v1/sdn/chassis`(`{"nodes": [...]}` 또는 `{"all": true}`, 노드마다 Task 목록)이다.
@@ -434,7 +434,8 @@ orbivisorctl network subnet remove tenant-b fd00:20::/64             # 그 주�
 `--subnet`은 `CIDR[,gateway=IP][,dhcp=on|off][,dns=IP+IP][,pool=A-B+C-D][,floating=A-B+C-D]
 [,ipv6-mode=slaac|dhcpv6-stateful|dhcpv6-stateless][,description=TEXT]`이다(`floating`은 [공급자 네트워크](#외부공급자-네트워크와-노드-physnet),
 `ipv6-mode`는 [IPv6](#ipv6-slaacdhcpv6ra)). 웹은 네트워크 만들기의
-종류 "SDN(OVN)"과 서브넷 표, 목록에서 이름을 누르면 여는 서랍(서브넷 편집과 IP 표)이다. API는 `POST /api/v1/networks`의
+종류 "SDN(OVN)"과 서브넷 표, 목록에서 이름(또는 "열기")을 누르면 여는 상세 서랍 `?network=<이름>`(개요 탭의 라우터·서브넷 편집, 연결된 VM 탭의 IP 표,
+권한 탭)이다. API는 `POST /api/v1/networks`의
 `{"spec": {"sdn": {}, "mtu": 1442, "subnets": [{"cidr": "10.10.0.0/24", "dns_servers": ["10.0.0.53"]}]}}`,
 `PATCH /api/v1/networks/{name}`(`{"subnets": [...]}` — 목록 전체, `If-Match`), `GET /api/v1/networks/{name}/ips`(`?live=false`면
 OVN 포트 상태를 읽지 않음)다.

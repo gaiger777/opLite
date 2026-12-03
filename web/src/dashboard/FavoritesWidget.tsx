@@ -9,7 +9,7 @@ import { alive, useRefs, type ResourceRef } from "@/lib/recent";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 import { VmPowerButton } from "@/vms/VmPowerButton";
 
-/** 즐겨찾기의 상세 주소. 풀은 상세 화면이 없어 목록 검색이다. */
+/** 즐겨찾기의 상세 주소. 풀은 목록의 상세 서랍(`?pool=`)이다. */
 function hrefOf(ref: ResourceRef): string {
   const name = encodeURIComponent(ref.name);
   switch (ref.kind) {
@@ -18,7 +18,7 @@ function hrefOf(ref: ResourceRef): string {
     case "node":
       return `/nodes/${name}`;
     default:
-      return `/storage-pools?q=${name}`;
+      return `/storage-pools?pool=${name}`;
   }
 }
 

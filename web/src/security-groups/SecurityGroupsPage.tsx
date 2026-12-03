@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
@@ -13,17 +13,13 @@ import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
+import { ConfigRowActions } from "@/components/ConfigRowActions";
+import { useOpener } from "@/components/RowActions";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+
 import { groupNics } from "@/routing/routing";
 import { MAX_DESCRIPTION } from "@/security-groups/rules";
 import { validName } from "@/vms/form";
@@ -37,12 +33,100 @@ export function groupUsers(group: SecurityGroup, vms: Vm[]): number {
 export function SecurityGroupsPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
+  const navigate = useNavigate();
   const groups = useList("security-group");
   const vms = useList("vm");
   const networks = useList("network");
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<SecurityGroup | null>(null);
   const write = perms.can("write", "security-group");
+  const state = useTableState("security-groups");
+  const opener = useOpener();
+  const href = (group: SecurityGroup) => `/security-groups/${encodeURIComponent(group.name)}`;
+  // VM 목록을 다 읽기 전에는 모른다.
+  const usersOf = (group: SecurityGroup) =>
+    vms.isSuccess ? groupUsers(group, vms.data) : undefined;
+
+  const columns: Column<SecurityGroup>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (group) => group.name,
+      className: "font-medium",
+      cell: (group) => (
+        <Link to={href(group)} className="underline-offset-4 hover:underline">
+          {group.name}
+        </Link>
+      ),
+    },
+    {
+      id: "rules",
+      header: t("securityGroups.rules"),
+      numeric: true,
+      value: (group) => group.spec.rules?.length ?? 0,
+      cell: (group) => group.spec.rules?.length ?? 0,
+    },
+    {
+      id: "description",
+      header: t("securityGroups.description"),
+      priority: 2,
+      className: "max-w-xs truncate",
+      cell: (group) => group.spec.description ?? "—",
+    },
+    {
+      id: "vms",
+      header: t("securityGroups.vms"),
+      numeric: true,
+      value: (group) => usersOf(group) ?? -1,
+      cell: (group) => usersOf(group) ?? "—",
+    },
+    {
+      id: "nics",
+      header: t("securityGroups.nics"),
+      priority: 3,
+      cell: (group) => {
+        // 단순 NIC(nftables)와 SDN NIC(OVN ACL, 계획 66). 서버 `status.nics`는 목록 응답에만 있어 화면이 센다.
+        const nics =
+          vms.isSuccess && networks.isSuccess
+            ? groupNics(group, vms.data, networks.data)
+            : undefined;
+        return nics ? t("securityGroups.nicCounts", nics) : "—";
+      },
+    },
+    {
+      id: "menu",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (group) => {
+        const used = usersOf(group);
+        return (
+          <ConfigRowActions
+            target={{ kind: "security-group", id: group.id, name: group.name }}
+            primary={{
+              id: "open",
+              label: t("table.open"),
+              onSelect: () => void navigate(href(group)),
+            }}
+            items={[
+              write && {
+                id: "delete",
+                label: t("common.delete"),
+                destructive: true,
+                // VM NIC가 쓰는 그룹은 서버가 지우지 않는다.
+                reason:
+                  used === undefined
+                    ? t("securityGroups.usersUnknown")
+                    : used > 0
+                      ? t("securityGroups.inUse")
+                      : null,
+                onSelect: (el) => opener.from(el, () => setDeleting(group)),
+              },
+            ]}
+          />
+        );
+      },
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -60,100 +144,42 @@ export function SecurityGroupsPage() {
           )
         }
       />
-      {groups.isSuccess && groups.data.length === 0 ? (
-        <EmptyState
-          title={t("securityGroups.empty")}
-          description={t("help.securityGroups.empty")}
-          diagram="securityGroup"
-          help="securityGroups.page"
-          action={
-            write && (
-              <Button onClick={() => setCreating(true)}>
-                <Plus />
-                {t("securityGroups.createTitle")}
-              </Button>
-            )
-          }
-        />
-      ) : (
-        <Table aria-labelledby="security-groups-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("securityGroups.rules")}</TableHead>
-              <TableHead>{t("securityGroups.description")}</TableHead>
-              <TableHead>{t("securityGroups.vms")}</TableHead>
-              <TableHead>{t("securityGroups.nics")}</TableHead>
-              {write && (
-                <TableHead>
-                  <span className="sr-only">{t("vms.actions")}</span>
-                </TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(groups.data ?? []).length === 0 && (
-              <TableMessage
-                colSpan={write ? 6 : 5}
-                query={groups}
-                empty={t("securityGroups.empty")}
-              />
-            )}
-            {(groups.data ?? []).map((group) => {
-              // VM 목록을 다 읽기 전에는 모른다.
-              const used = vms.isSuccess ? groupUsers(group, vms.data) : undefined;
-              // 단순 NIC(nftables)와 SDN NIC(OVN ACL, 계획 66). 서버 `status.nics`는 목록 응답에만 있어 화면이 센다.
-              const nics =
-                vms.isSuccess && networks.isSuccess
-                  ? groupNics(group, vms.data, networks.data)
-                  : undefined;
-              return (
-                <TableRow key={group.id}>
-                  <TableCell>
-                    <Link
-                      to={`/security-groups/${encodeURIComponent(group.name)}`}
-                      className="font-medium underline-offset-4 hover:underline"
-                    >
-                      {group.name}
-                    </Link>
-                  </TableCell>
-                  <TableCell>{group.spec.rules?.length ?? 0}</TableCell>
-                  <TableCell className="max-w-xs truncate">
-                    {group.spec.description ?? "—"}
-                  </TableCell>
-                  <TableCell>
-                    {used ?? "—"}
-                    {write && used !== undefined && used > 0 && (
-                      <div className="text-xs text-muted-foreground">
-                        {t("securityGroups.inUse")}
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell>{nics ? t("securityGroups.nicCounts", nics) : "—"}</TableCell>
-                  {write && (
-                    <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("common.deleteNamed", { name: group.name })}
-                        // VM NIC가 쓰는 그룹은 서버가 지우지 않는다.
-                        disabled={used !== 0}
-                        onClick={() => setDeleting(group)}
-                      >
-                        <Trash2 />
-                      </Button>
-                    </TableCell>
-                  )}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="security-groups"
+        labelledBy="security-groups-title"
+        rows={groups.data ?? []}
+        columns={columns}
+        rowId={(group) => group.id}
+        rowName={(group) => group.name}
+        rowHref={href}
+        query={groups}
+        state={state}
+        search={(group) => `${group.name} ${group.spec.description ?? ""}`}
+        pageSize="fit"
+        keys
+        empty={t("securityGroups.empty")}
+        emptyState={
+          <EmptyState
+            title={t("securityGroups.empty")}
+            description={t("help.securityGroups.empty")}
+            diagram="securityGroup"
+            help="securityGroups.page"
+            action={
+              write && (
+                <Button onClick={() => setCreating(true)}>
+                  <Plus />
+                  {t("securityGroups.createTitle")}
+                </Button>
+              )
+            }
+          />
+        }
+      />
       {creating && <CreateGroupDialog onClose={() => setCreating(false)} />}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
+        returnFocus={opener.ref}
         title={t("securityGroups.deleteTitle", { name: deleting?.name })}
         description={t("securityGroups.deleteDescription")}
         confirmLabel={t("common.delete")}

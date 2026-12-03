@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 /** 상태의 뜻. 색은 `index.css`의 상태 토큰(`--{tone}`·`-soft`·`-fg`)으로만 쓴다. */
 export type StatusTone = "success" | "warning" | "danger" | "info" | "neutral";
@@ -82,6 +82,27 @@ export function StatusChip({
         />
       )}
       {children}
+    </span>
+  );
+}
+
+/**
+ * 상태 칩의 고정 자리(작업 목록의 `TaskStateSlot`과 같은 수): 자리의 폭은 `labels` 가운데 가장 긴 글의 칩 폭이다 — 글들을
+ * 보이지 않게 겹쳐 두어 언어·글꼴과 상관없이 맞는다. 상태가 바뀌어도 열이 넓어지거나 옆 칸이 밀리지 않는다.
+ */
+export function ChipSlot({ labels, children }: { labels: readonly string[]; children: ReactNode }) {
+  return (
+    <span data-state-slot className="inline-grid shrink-0 justify-items-start">
+      {/* 보이는 칩이 먼저 — 칸의 글 기준선이 칩의 것이 되게(보이지 않는 높이 0 자리가 먼저면 칩이 아래로 처진다) */}
+      <span className="col-start-1 row-start-1">{children}</span>
+      {labels.map((label) => (
+        <span
+          key={label}
+          aria-hidden
+          data-label={label}
+          className="invisible col-start-1 row-start-1 inline-flex h-0 min-w-max gap-1.5 overflow-hidden px-2 text-xs font-medium whitespace-nowrap before:size-1.5 before:shrink-0 after:content-[attr(data-label)]"
+        />
+      ))}
     </span>
   );
 }

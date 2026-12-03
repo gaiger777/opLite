@@ -1,17 +1,14 @@
-import { Lock, Plus, Trash2 } from "lucide-react";
+import { Lock, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, ApiError, call } from "@/api/client";
+import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { StoragePool } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
-import { PolicyConfirmDialog } from "@/backups/BackupGuard";
-import { MAX_LOCK_DAYS, policyDaysError } from "@/backups/locks";
 import { usePermissions } from "@/auth/usePermissions";
 import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
-import { PermissionsButton, PermissionsSheet } from "@/permissions/PermissionsSheet";
 import { isManagedPool, useCeph } from "@/ceph/ceph";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
@@ -23,36 +20,49 @@ import { ListPending } from "@/components/ListPending";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { PinButton } from "@/components/PinButton";
+import { RowActions, useOpener } from "@/components/RowActions";
+import { StatusChip } from "@/components/StatusChip";
+import { UsageBar } from "@/components/UsageBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Switch } from "@/components/ui/switch";
-import { codeMessage, errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
-import { formatBytes } from "@/lib/format";
+import { useDrawerParam } from "@/lib/drawerParam";
+import { pairText } from "@/physical/disks";
 import {
   cephNameError,
   cephUserError,
+  fullestCapacity,
   iscsiPortalError,
   iscsiTargetError,
-  isShared,
   lvmNameError,
   nfsExportError,
   nfsOptionsError,
   nfsServerError,
   poolCapacity,
+  poolHealth,
   poolLocation,
   poolNodes,
   rbdConfError,
   zfsDatasetError,
 } from "@/storage/pools";
-import { PoolStatus } from "@/storage/PoolStatus";
-import { BackupsShared } from "@/physical/BackupsShared";
+import { PoolHealthChip } from "@/storage/PoolHealthChip";
+import {
+  BackupsSharedIcon,
+  POOL_PARAM,
+  type PoolTab,
+  PoolSheet,
+  scopeText,
+} from "@/storage/PoolSheet";
 import { validName } from "@/vms/form";
 
+/**
+ * 스토리지 풀 목록(계획 85 틀 T1, 진단 §3.5): 이름 · 상태 · 종류 · 범위 · 사용(가장 찬 노드 — 노드마다는 펼침과 서랍) · 볼륨 수 ·
+ * 쓰임 칩 · [열기] ⋯. 공유·백업 스위치와 잠금 정책·권한은 상세 서랍(`?pool=<이름>`)의 설정·권한 탭에 있다.
+ */
 export function PoolsPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
@@ -63,25 +73,20 @@ export function PoolsPage() {
   const ceph = useCeph();
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<StoragePool | null>(null);
+  const drawer = useDrawerParam(POOL_PARAM);
+  const openedPool = pools.data?.find((p) => p.name === drawer.value);
+  const opener = useOpener();
   // 백업 풀이 VM 디스크 풀(백업 풀이 아닌 풀)과 같은 디스크에 있다 — 백업 풀의 줄에만 조용히 말한다
   const backupsMixed = (pool: StoragePool, others: string[]) =>
     pool.spec.backups === true &&
     others.some((name) => pools.data?.find((p) => p.name === name)?.spec.backups !== true);
-  // 공유 여부를 바꿀 디렉터리 풀과 바꿀 값. 닫히는 동안에도 남겨 두어 대화상자의 글이 바뀌지 않게 한다.
-  const [sharing, setSharing] = useState<{ pool: StoragePool; shared: boolean } | null>(null);
-  const [sharingOpen, setSharingOpen] = useState(false);
-  // 계획 62: 풀마다 폴더가 다르다. 어딘가에 만들 수 있으면 만들기를, 행마다 그 풀의 권한으로 단추를 보인다.
-  const write = perms.anywhere("storage.config");
   // 풀 만들기는 노드 자원(경로·VG·데이터셋·Ceph·NFS)을 쓰므로 루트 `cluster.admin`만(설계 §18 리뷰 1). 폴더의
-  // `storage.config`는 그 폴더 풀의 바꾸기·지우기만 덮는다.
+  // `storage.config`는 그 폴더 풀의 바꾸기·지우기만 덮는다(계획 62 — 풀마다 폴더가 다르다).
   const create = perms.has("cluster.admin");
   const writes = (pool: StoragePool) =>
     perms.has("storage.config", objectTarget("storage-pool", pool));
   const delegates = (pool: StoragePool) =>
     perms.has("permission.modify", objectTarget("storage-pool", pool));
-  const [sharingPerms, setSharingPerms] = useState<StoragePool | null>(null);
-  // 백업 잠금 정책을 바꿀 백업 풀(계획 78)
-  const [locking, setLocking] = useState<StoragePool | null>(null);
   useCreateParam(() => setCreating(true), create);
   const state = useTableState("pools");
 
@@ -91,26 +96,8 @@ export function PoolsPage() {
     volumes.isSuccess ? volumes.data.filter((v) => v.spec.pool === pool.name).length : undefined;
   const backupCount = (pool: StoragePool) =>
     backups.isSuccess ? backups.data.filter((b) => b.spec.pool === pool.name).length : undefined;
-
-  // 백업 표시는 확인 없이 바꾼다. 백업이 남은 풀은 끌 수 없다(서버가 409).
-  async function setBackups(pool: StoragePool, on: boolean) {
-    try {
-      await call(
-        api.PATCH("/storage-pools/{key}", {
-          params: { path: { key: pool.id } },
-          body: { backups: on },
-        }),
-      );
-      toast.success(t(on ? "pools.backupsOn" : "pools.backupsOff", { name: pool.name }));
-    } catch (err) {
-      // pool_in_use는 지우기와 뜻이 달라 이 동작의 문구로 보인다.
-      toast.error(
-        err instanceof ApiError
-          ? codeMessage(t, err.code, err.message, "pools.backupsErrors")
-          : errorMessage(t, err),
-      );
-    }
-  }
+  const open = (pool: StoragePool, el: HTMLElement, tab?: PoolTab) =>
+    opener.from(el, () => drawer.open(pool.name, tab));
 
   const columns: Column<StoragePool>[] = [
     {
@@ -119,9 +106,15 @@ export function PoolsPage() {
       value: (pool) => pool.name,
       className: "font-medium",
       cell: (pool) => (
-        <span className="inline-flex items-center gap-1">
-          {pool.name}
-          {/* 즐겨찾기(설계 §5.7). 풀은 상세 화면이 없어 행에 둔다. */}
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            title={pool.name}
+            className="max-w-48 truncate rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={(e) => open(pool, e.currentTarget)}
+          >
+            {pool.name}
+          </button>
           <PinButton
             resource={{ kind: "storage-pool", id: pool.id, name: pool.name }}
             shortcut={false}
@@ -130,197 +123,192 @@ export function PoolsPage() {
       ),
     },
     {
+      id: "state",
+      header: t("common.state"),
+      value: (pool) => poolHealth(poolNodes(pool, nodeList)).health,
+      cell: (pool) =>
+        nodes.isSuccess ? <PoolHealthChip {...poolHealth(poolNodes(pool, nodeList))} /> : "—",
+    },
+    {
       id: "kind",
       header: t("pools.kind"),
+      priority: 2,
       value: (pool) => pool.spec.backend.kind,
-      cell: (pool) => t(`pools.kinds.${pool.spec.backend.kind}`),
+      cell: (pool) => (
+        <span className="inline-flex items-center gap-2">
+          {t(`pools.kinds.${pool.spec.backend.kind}`)}
+          {/* Orbivisor가 세운 Ceph의 풀(Ceph 화면에서 만듦) */}
+          {isManagedPool(pool, ceph.data) && (
+            <Badge variant="outline">{t("pools.managedCeph")}</Badge>
+          )}
+        </span>
+      ),
+    },
+    {
+      id: "scope",
+      header: t("pools.scope.title"),
+      priority: 3,
+      cell: (pool) => scopeText(t, pool, poolNodes(pool, nodeList).length),
     },
     {
       id: "location",
       header: t("pools.location"),
       className: "font-mono text-xs",
-      priority: 2,
-      cell: (pool) => (
-        <>
-          {poolLocation(pool)}
-          {/* Orbivisor가 세운 Ceph의 풀(Ceph 화면에서 만듦) */}
-          {isManagedPool(pool, ceph.data) && (
-            <Badge variant="outline" className="ml-2 font-sans">
-              {t("pools.managedCeph")}
-            </Badge>
-          )}
-        </>
-      ),
+      priority: 5,
+      cell: (pool) => poolLocation(pool),
     },
     {
-      id: "sharing",
-      header: t("pools.sharing"),
-      priority: 3,
-      // 디렉터리 풀만 바꿀 수 있다. 다른 풀은 종류가 정한다(NFS·RBD·공유 LVM은 늘 공유). 공유 여부는 노드의
-      // 저장소를 묶는 일이라 루트 `cluster.admin`이다(계획 62 리뷰 2, 서버도 같다).
-      cell: (pool) =>
-        create && pool.spec.backend.kind === "dir" ? (
-          <Switch
-            aria-label={t("pools.sharedNamed", { name: pool.name })}
-            checked={isShared(pool)}
-            onCheckedChange={(shared) => {
-              setSharing({ pool, shared });
-              setSharingOpen(true);
-            }}
-          />
-        ) : isShared(pool) ? (
-          t("pools.sharedState")
-        ) : (
-          t("pools.localState")
-        ),
-    },
-    {
-      id: "backups",
-      header: t("pools.backups"),
-      priority: 3,
+      id: "usage",
+      header: t("pools.usage"),
+      value: (pool) => {
+        const c = fullestCapacity(poolCapacity(pool, nodeList));
+        return c && c.total > 0 ? (c.total - c.free) / c.total : -1;
+      },
       cell: (pool) => {
-        const held = backupCount(pool);
-        // 디렉터리·NFS 풀만 백업을 담는다.
-        const backupKind = pool.spec.backend.kind === "dir" || pool.spec.backend.kind === "nfs";
+        const caps = poolCapacity(pool, nodeList);
+        const c = fullestCapacity(caps);
+        if (!c) {
+          return "—";
+        }
+        const used = c.total - c.free;
+        // 같은 디스크(파일시스템)를 나눠 쓰는 풀의 사용은 디스크 전체의 사용이다 — 풀끼리 더하지 않는다
+        const sameDisk = caps.some((x) => x.sharedWith.length > 0);
         return (
-          <>
-            {writes(pool) && backupKind ? (
-              <Switch
-                aria-label={t("pools.backupsNamed", { name: pool.name })}
-                checked={pool.spec.backups === true}
-                onCheckedChange={(on) => void setBackups(pool, on)}
-              />
-            ) : pool.spec.backups ? (
-              t("pools.backupsState")
-            ) : (
-              "—"
+          // 노드마다 다르면 가장 찬 노드의 값(이름은 풍선 — 노드마다는 펼침·서랍)
+          <span
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5"
+            title={caps.length > 1 ? t("pools.fullestNode", { node: c.node }) : undefined}
+          >
+            <UsageBar
+              label={pool.name}
+              value={used}
+              total={c.total}
+              text={pairText(used, c.total)}
+              className="w-64 max-w-full"
+            />
+            {sameDisk && (
+              <span
+                data-disk-wide
+                title={t("pools.diskWideHint", {
+                  pools: caps.find((x) => x.sharedWith.length > 0)!.sharedWith.join("·"),
+                })}
+                className="text-xs whitespace-nowrap text-muted-foreground"
+              >
+                {t("pools.diskWide")}
+              </span>
             )}
-            {writes(pool) && held !== undefined && held > 0 && (
-              <div className="text-xs text-muted-foreground">
-                {t("pools.holdsBackups", { count: held })}
-              </div>
+            {caps.some((x) => x.sharedWith.length > 0 && backupsMixed(pool, x.sharedWith)) && (
+              <BackupsSharedIcon />
             )}
-            {/* 백업 잠금 정책(계획 78): 이 풀의 백업은 만든 뒤 이 날 수 동안 누구도 지우지 못한다. */}
-            {pool.spec.backups && (
-              <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                {pool.spec.backup_lock_days ? (
-                  <span className="inline-flex items-center gap-1">
-                    <Lock aria-hidden className="size-3" />
-                    {t("pools.lockDays", { count: pool.spec.backup_lock_days })}
-                  </span>
-                ) : (
-                  t("pools.lockOff")
-                )}
-                {/* 정책은 그 풀의 백업을 모두 잠가 되돌릴 수 없다 — 손 잠금처럼 루트 `backup.lock`도 든다(서버도 같다). */}
-                {writes(pool) && perms.has("backup.lock") && (
-                  <Button
-                    variant="link"
-                    size="sm"
-                    className="h-auto p-0 text-xs"
-                    aria-label={t("pools.lockEditNamed", { name: pool.name })}
-                    onClick={() => setLocking(pool)}
-                  >
-                    {t("pools.lockEdit")}
-                  </Button>
-                )}
-              </div>
-            )}
-          </>
+          </span>
         );
       },
     },
     {
-      id: "nodes",
-      header: t("pools.nodes"),
-      cell: (pool) => (
-        <>
-          {/* 노드를 정하지 않은 풀은 모든 노드에서 쓴다. */}
-          {(pool.spec.nodes ?? []).length === 0 && (
-            <div className="text-xs text-muted-foreground">{t("pools.allNodes")}</div>
-          )}
-          {poolNodes(pool, nodeList).map((n) => (
-            <PoolStatus key={n.id} name={n.name} state={n.state} offline={n.offline} />
-          ))}
-        </>
-      ),
-    },
-    {
-      id: "free",
-      header: t("pools.free"),
+      // 노드마다의 사용(펼침에만) — 로컬 풀은 노드마다 다르다
+      id: "perNode",
+      header: t("pools.perNode"),
+      priority: 4,
       cell: (pool) => {
-        const capacity = poolCapacity(pool, nodeList);
-        // 공유 풀은 값 하나, 로컬 풀은 준비된 노드마다(노드가 둘 이상이면 이름을 붙인다).
-        return capacity.length === 0
-          ? "—"
-          : capacity.map((c) => (
-              <div key={c.node ?? ""}>
-                {capacity.length > 1 && `${c.node}: `}
-                {`${formatBytes(c.free)} / ${formatBytes(c.total)}`}
-                {/* 풀 자체의 자료와, 같은 디스크(파일시스템)를 나눠 쓰는 다른 풀 — 남은 공간은 그 풀들과 함께 쓴다 */}
-                {(c.data !== undefined || c.sharedWith.length > 0) && (
-                  <div data-pool-disk className="text-xs text-muted-foreground">
-                    {[
-                      c.data !== undefined && t("disk.poolData", { size: formatBytes(c.data) }),
-                      c.sharedWith.length > 0 &&
-                        t("disk.sameDisk", { pools: c.sharedWith.join("·") }),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </div>
+        const caps = poolCapacity(pool, nodeList);
+        return caps.length === 0 ? (
+          "—"
+        ) : (
+          <ul className="flex flex-col gap-0.5">
+            {caps.map((c) => (
+              <li key={c.node ?? ""} className="tabular-nums">
+                {c.node && `${c.node}: `}
+                {pairText(c.total - c.free, c.total)}
+                {c.sharedWith.length > 0 && (
+                  <span className="text-xs text-muted-foreground">
+                    {" · "}
+                    {t("disk.sameDisk", { pools: c.sharedWith.join("·") })}
+                  </span>
                 )}
-                {c.sharedWith.length > 0 && backupsMixed(pool, c.sharedWith) && <BackupsShared />}
-              </div>
-            ));
+              </li>
+            ))}
+          </ul>
+        );
       },
     },
     {
       id: "volumes",
       header: t("pools.volumes"),
+      numeric: true,
+      priority: 3,
       value: (pool) => volumeCount(pool) ?? -1,
-      priority: 2,
+      cell: (pool) => volumeCount(pool) ?? "—",
+    },
+    {
+      id: "uses",
+      header: t("pools.uses"),
+      priority: 3.5,
       cell: (pool) => {
         const used = volumeCount(pool);
         return (
-          <>
-            {used ?? "—"}
-            {writes(pool) && used !== undefined && used > 0 && (
-              <div className="text-xs text-muted-foreground">{t("pools.inUse")}</div>
+          <span className="inline-flex items-center gap-1">
+            {(!pool.spec.backups || (used !== undefined && used > 0)) && (
+              <StatusChip tone="neutral">{t("pools.useVmDisks")}</StatusChip>
             )}
-          </>
+            {pool.spec.backups && (
+              <StatusChip tone="info" icon={pool.spec.backup_lock_days ? Lock : undefined}>
+                {pool.spec.backup_lock_days
+                  ? t("pools.useBackupsLocked", { count: pool.spec.backup_lock_days })
+                  : t("pools.useBackups")}
+              </StatusChip>
+            )}
+          </span>
         );
       },
     },
-  ];
-  if (write || perms.anywhere("permission.modify")) {
-    columns.push({
+    {
       id: "menu",
       header: t("vms.actions"),
       actions: true,
       cell: (pool) => {
         const used = volumeCount(pool);
         const held = backupCount(pool);
+        // 볼륨이나 백업이 남은 풀은 서버가 지우지 않는다 — 까닭을 메뉴에서 말한다.
+        const deleteReason =
+          used === undefined || held === undefined
+            ? t("pools.reason.unknown")
+            : used > 0
+              ? t("pools.inUse")
+              : held > 0
+                ? t("pools.reason.backups")
+                : null;
         return (
-          <>
-            {delegates(pool) && (
-              <PermissionsButton name={pool.name} onClick={() => setSharingPerms(pool)} />
-            )}
-            {writes(pool) && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("common.deleteNamed", { name: pool.name })}
-                // 볼륨이나 백업이 남은 풀은 서버가 지우지 않는다.
-                disabled={used !== 0 || held !== 0}
-                onClick={() => setDeleting(pool)}
-              >
-                <Trash2 />
-              </Button>
-            )}
-          </>
+          <RowActions
+            name={pool.name}
+            primary={{
+              id: "open",
+              label: t("table.open"),
+              onSelect: (el) => open(pool, el),
+            }}
+            items={[
+              {
+                id: "settings",
+                label: t("pools.tab.settings"),
+                onSelect: (el) => open(pool, el, "settings"),
+              },
+              delegates(pool) && {
+                id: "permissions",
+                label: t("nav.permissions"),
+                onSelect: (el) => open(pool, el, "permissions"),
+              },
+              writes(pool) && {
+                id: "delete",
+                label: t("common.delete"),
+                destructive: true,
+                reason: deleteReason,
+                onSelect: (el) => opener.from(el, () => setDeleting(pool)),
+              },
+            ]}
+          />
         );
       },
-    });
-  }
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -368,50 +356,25 @@ export function PoolsPage() {
         labelledBy="pools-title"
         state={state}
         search={(pool) => `${pool.name} ${poolLocation(pool)}`}
+        pageSize="fit"
         keys
       />
       {creating && <CreatePoolDialog onClose={() => setCreating(false)} />}
-      {locking && <PoolLockDialog pool={locking} onClose={() => setLocking(null)} />}
-      {sharingPerms && (
-        <PermissionsSheet
-          target={objectTarget("storage-pool", sharingPerms)}
-          label={sharingPerms.name}
-          onClose={() => setSharingPerms(null)}
+      {openedPool && (
+        <PoolSheet
+          pool={openedPool}
+          tab={drawer.tab}
+          onTab={drawer.setTab}
+          onClose={() => {
+            drawer.close();
+            opener.back();
+          }}
         />
       )}
       <ConfirmDialog
-        open={sharingOpen}
-        onOpenChange={setSharingOpen}
-        title={t(sharing?.shared ? "pools.makeSharedTitle" : "pools.makeLocalTitle", {
-          name: sharing?.pool.name,
-        })}
-        description={
-          sharing?.shared
-            ? t("pools.makeSharedDescription", { path: sharing ? poolLocation(sharing.pool) : "" })
-            : t("pools.makeLocalDescription")
-        }
-        confirmLabel={t(sharing?.shared ? "pools.makeShared" : "pools.makeLocal")}
-        onConfirm={async () => {
-          const { pool, shared } = sharing!;
-          try {
-            await call(
-              api.PATCH("/storage-pools/{key}", {
-                params: { path: { key: pool.id } },
-                body: { shared },
-              }),
-            );
-          } catch (err) {
-            // pool_in_use는 지우기와 뜻이 달라 이 동작의 문구로 보인다.
-            throw err instanceof ApiError
-              ? new Error(codeMessage(t, err.code, err.message, "pools.sharingErrors"))
-              : err;
-          }
-          toast.success(t(shared ? "pools.madeShared" : "pools.madeLocal", { name: pool.name }));
-        }}
-      />
-      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
+        returnFocus={opener.ref}
         title={t("pools.deleteTitle", { name: deleting?.name })}
         description={t("pools.deleteDescription")}
         confirmLabel={t("common.delete")}
@@ -430,82 +393,6 @@ export function PoolsPage() {
         }}
       />
     </div>
-  );
-}
-
-/**
- * 백업 풀의 잠금 정책 날 수(계획 78 `backup_lock_days`): 비면 끔. 정책은 늘리기·켜기만 되므로(서버 409
- * `lock_policy_decrease`) 지금 값보다 작게 고르지 못하고 줄일 수 없다는 경고를 보인다. 켜면 이미 있는 백업도 곧바로 잠기므로
- * 저장 전에 몇 개가 언제까지 잠기는지 보이고 풀 이름을 치게 한다(리뷰 1 웹 중요 1).
- */
-function PoolLockDialog({ pool, onClose }: { pool: StoragePool; onClose(): void }) {
-  const { t } = useTranslation();
-  const current = pool.spec.backup_lock_days;
-  const [days, setDays] = useState(current ? String(current) : "");
-  const [confirming, setConfirming] = useState(false);
-  const error = policyDaysError(days, current);
-  const unchanged = days.trim() === (current ? String(current) : "");
-
-  async function submit() {
-    if (!error) {
-      setConfirming(true);
-    }
-    return false;
-  }
-
-  return (
-    <FormDialog
-      title={t("pools.lockTitle", { name: pool.name })}
-      description={t("pools.lockDescription")}
-      submitLabel={t("common.save")}
-      submitDisabled={unchanged || error !== null}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      <Field
-        id="pool-lock-days"
-        label={t("pools.lockLabel")}
-        error={error ?? undefined}
-        errorValues={current ? { days: String(current) } : undefined}
-        help={t(current ? "help.pools.lockSet" : "help.pools.lock", { days: current })}
-        info="backupStores.immutable"
-      >
-        {(a11y) => (
-          <Input
-            id="pool-lock-days"
-            type="number"
-            inputMode="numeric"
-            min={current ?? 1}
-            max={MAX_LOCK_DAYS}
-            placeholder={t("backupStores.immutablePlaceholder")}
-            value={days}
-            onChange={(e) => setDays(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      <p className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg">
-        {t("backups.policy.warning")}
-      </p>
-      {confirming && (
-        <PolicyConfirmDialog
-          open
-          target={{ kind: "pool", name: pool.name }}
-          days={Number(days.trim())}
-          onOpenChange={setConfirming}
-          onConfirm={async () => {
-            await call(
-              api.PATCH("/storage-pools/{key}", {
-                params: { path: { key: pool.id } },
-                body: { backup_lock_days: Number(days.trim()) },
-              }),
-            );
-            toast.success(t("pools.lockSaved", { name: pool.name, count: Number(days.trim()) }));
-            onClose();
-          }}
-        />
-      )}
-    </FormDialog>
   );
 }
 

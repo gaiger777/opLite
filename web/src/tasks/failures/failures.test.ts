@@ -108,7 +108,7 @@ it("fills the dictionary with the failure values", async () => {
 
 it("links to the pages the failure values name", () => {
   expect(failureLinks({ code: "pool_full", params: { pool: "local", node: "svc02" } })).toEqual([
-    { kind: "storage-pool", name: "local", href: "/storage-pools?q=local" },
+    { kind: "storage-pool", name: "local", href: "/storage-pools?pool=local" },
     { kind: "node", name: "svc02", href: "/nodes/svc02" },
   ]);
   // 노드 이름을 몰라 id만 있으면 링크하지 않는다. 코드마다 고칠 곳은 덧붙인다.
