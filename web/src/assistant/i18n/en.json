@@ -58,7 +58,47 @@
     },
     "evidence": {
       "title": "Evidence",
-      "chip": "Evidence {{id}}: {{label}}"
+      "chip": "Evidence {{id}}: {{label}}",
+      "label": {
+        "overview": "Cluster overview",
+        "inventory_search": "Inventory search",
+        "object": "{{kind}} {{name}}",
+        "metrics": "{{kind}} {{name}} metrics",
+        "top_vms": "VMs by {{sort}} now",
+        "alerts": "Active alerts",
+        "alert_history": "Alert history",
+        "task": "Task {{id}}",
+        "tasks": "Tasks",
+        "audit": "Audit log",
+        "forecast": "Capacity forecast",
+        "ha_readiness": "HA readiness (N+1)",
+        "simulation": "Simulation",
+        "placement": "Placement recommendations",
+        "physical_topology": "Physical topology",
+        "network_topology": "Network topology",
+        "numa": "NUMA topology of node {{node}}",
+        "hardware": "Hardware health of node {{node}}",
+        "change": "Change {{revision}} of {{kind}} {{name}}",
+        "history": "History of {{kind}} {{name}}",
+        "config_history": "Configuration history",
+        "backups": "Backups",
+        "backup_jobs": "Backup jobs",
+        "dr_plans": "DR plans",
+        "dr_report": "DR report of plan {{plan}}"
+      },
+      "kind": {
+        "vm": "VM",
+        "node": "Node",
+        "storagepool": "Storage pool",
+        "network": "Network",
+        "hagroup": "HA group"
+      },
+      "sort": {
+        "cpu": "CPU",
+        "memory": "memory",
+        "diskio": "disk I/O",
+        "network": "network"
+      }
     },
     "notice": {
       "no_evidence": "No evidence — this answer cites no evidence. Check the facts yourself.",

@@ -1297,6 +1297,15 @@ async fn pseudonyms_round_trip_through_tools() {
     assert!(!out.content.contains("web-alpha"), "{}", out.content);
     let evidence = out.evidence.unwrap();
     assert_eq!(evidence.label, "VM web-alpha");
+    // 화면·CLI가 제 언어로 짓는 이름의 종류와 값(진짜 이름)
+    assert_eq!(evidence.code.as_deref(), Some("object"));
+    assert_eq!(
+        evidence.params,
+        std::collections::BTreeMap::from([
+            ("kind".to_string(), "vm".to_string()),
+            ("name".to_string(), "web-alpha".to_string()),
+        ])
+    );
     assert_eq!(evidence.href, "/vms/web-alpha");
     assert_eq!(evidence.api, "GET /vms/web-alpha");
     // 사용자에게 보낼 답은 다시 진짜 이름

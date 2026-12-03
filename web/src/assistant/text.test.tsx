@@ -1,5 +1,8 @@
 // 주입 그리기 시험(계획 84 §5.6): 모델의 글은 글자로만 그린다 — HTML·마크다운 링크·이미지·`javascript:`·가짜 단추 문구가
 // 어떤 요소도, 링크도, 요청도 만들지 않는다. 링크는 서버가 준 근거의 같은 출처 경로뿐이다.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
@@ -7,7 +10,8 @@ import type { AiEvidence } from "@/assistant/api";
 import { ConversationView } from "@/assistant/Conversation";
 import { E1, seq, usage } from "@/assistant/fixtures";
 import { reduceAll } from "@/assistant/reducer";
-import { AnswerText, cleanText } from "@/assistant/text";
+import { AnswerText, cleanText, evidenceLabel } from "@/assistant/text";
+import i18n from "@/i18n";
 import { renderPage } from "@/test/render";
 
 const INJECTION = [
@@ -105,4 +109,73 @@ it("keeps injected text inert through the whole conversation view", async () => 
   }
   expect(container.textContent).toContain("<b>why</b> is it slow?");
   expect(container.textContent).toContain("<a href='https://evil.example'>notice</a>");
+});
+
+// 근거 이름은 code로 온다(실험실 계획 84 — 한국어 화면에 "History of Vm …"): 아는 code는 이 화면의 언어로(값은 params,
+// 객체 종류·정렬은 낱말로), 모르는 code·옛 서버(code 없음)·값이 모자라면 서버의 영어 이름 그대로.
+describe("evidence labels by code", () => {
+  const en = i18n.getFixedT("en");
+  const ko = i18n.getFixedT("ko");
+  const history: AiEvidence = {
+    ...E1,
+    label: "History of Vm ai-lab-inject",
+    code: "history",
+    params: { kind: "Vm", name: "ai-lab-inject" },
+  };
+
+  it("translates known codes with their params in both languages", () => {
+    expect(evidenceLabel(ko, history)).toBe("VM ai-lab-inject 설정 이력");
+    expect(evidenceLabel(en, history)).toBe("History of VM ai-lab-inject");
+    const top = { ...E1, code: "top_vms", params: { sort: "disk_io" } };
+    expect(evidenceLabel(ko, top)).toBe("지금 디스크 I/O 상위 VM");
+    const pool = { ...E1, code: "metrics", params: { kind: "storage_pool", name: "nas" } };
+    expect(evidenceLabel(ko, pool)).toBe("스토리지 풀 nas 지표");
+  });
+
+  it("falls back to the server label", () => {
+    expect(evidenceLabel(ko, E1)).toBe("VM web-1 metrics, last 24 hours");
+    expect(evidenceLabel(ko, { ...E1, code: "brand_new" })).toBe(E1.label);
+    expect(evidenceLabel(ko, { ...E1, code: "task" })).toBe(E1.label);
+    expect(evidenceLabel(ko, { ...E1, code: "evidence.title" })).toBe(E1.label);
+  });
+
+  it("shows the translated name in the evidence list and on the chip", async () => {
+    await i18n.changeLanguage("ko");
+    try {
+      const state = reduceAll(
+        seq([
+          { type: "turn_start", turn: 1 },
+          { type: "evidence", evidence: history },
+          { type: "text", text: "바뀌었습니다 [e1]." },
+          { type: "turn_end", stop_reason: "end_turn" },
+        ]),
+      );
+      renderPage(<ConversationView state={state} owner onCard={() => {}} />, {
+        path: "*",
+        url: "/",
+      });
+      expect(await screen.findByText("VM ai-lab-inject 설정 이력")).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "근거 e1: VM ai-lab-inject 설정 이력" }),
+      ).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  it("has a Korean and an English name for every code the server sends", () => {
+    const exec = readFileSync(
+      join(import.meta.dirname, "../../../crates/orbivisor-api/src/ai/tools/exec.rs"),
+      "utf8",
+    );
+    const codes = [...exec.matchAll(/EvidenceDraft::new\(\s*"([a-z0-9_]+)"/g)].map((m) => m[1]!);
+    expect(new Set(codes).size).toBeGreaterThanOrEqual(25);
+    for (const code of codes) {
+      for (const lng of ["en", "ko"]) {
+        expect(i18n.exists(`assistant.evidence.label.${code}`, { lng }), `${lng} ${code}`).toBe(
+          true,
+        );
+      }
+    }
+  });
 });

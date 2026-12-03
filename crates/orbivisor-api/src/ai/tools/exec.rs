@@ -118,9 +118,13 @@ pub(super) async fn run(api: &Api<'_>, call: ToolCall, now: u64) -> Outcome {
             done(
                 project_tree(&v),
                 EvidenceDraft::new(
+                    "hardware",
                     format!("Hardware health of node {}", input.node),
-                    EvidenceTarget::Hardware { node: input.node },
-                ),
+                    EvidenceTarget::Hardware {
+                        node: input.node.clone(),
+                    },
+                )
+                .param("node", input.node),
             )
         }
         ToolCall::ConfigHistory(input) => config_history(api, input, now).await,
@@ -145,7 +149,7 @@ async fn cluster_overview(api: &Api<'_>) -> Outcome {
     ])?;
     done(
         data,
-        EvidenceDraft::new("Cluster overview", EvidenceTarget::Overview),
+        EvidenceDraft::new("overview", "Cluster overview", EvidenceTarget::Overview),
     )
 }
 
@@ -218,7 +222,11 @@ async fn find_objects(api: &Api<'_>, input: FindObjectsInput) -> Outcome {
     }
     done(
         data,
-        EvidenceDraft::new("Inventory search", EvidenceTarget::Inventory),
+        EvidenceDraft::new(
+            "inventory_search",
+            "Inventory search",
+            EvidenceTarget::Inventory,
+        ),
     )
 }
 
@@ -247,9 +255,15 @@ async fn get_object(api: &Api<'_>, input: GetObjectInput) -> Outcome {
     done(
         data,
         EvidenceDraft::new(
+            "object",
             format!("{label} {name}"),
-            EvidenceTarget::Object { kind, name },
+            EvidenceTarget::Object {
+                kind,
+                name: name.clone(),
+            },
         )
+        .param("kind", kind)
+        .param("name", name)
         .object(v["id"].as_str()),
     )
 }
@@ -285,12 +299,15 @@ async fn metrics(api: &Api<'_>, input: MetricsInput, now: u64) -> Outcome {
     done(
         project_history(&v, &input.fields),
         EvidenceDraft::new(
+            "metrics",
             format!("{label} {name} metrics"),
             EvidenceTarget::Metrics {
                 kind,
                 name: name.to_string(),
             },
         )
+        .param("kind", kind)
+        .param("name", name)
         .range(from, until),
     )
 }
@@ -316,7 +333,12 @@ async fn top_vms(api: &Api<'_>, input: MetricsInput) -> Outcome {
     let v = body(api.get("/metrics/vms", &[], &q).await)?;
     done(
         project_top(&v, node.as_deref(), max),
-        EvidenceDraft::new(format!("VMs by {sort} now"), EvidenceTarget::TopVms),
+        EvidenceDraft::new(
+            "top_vms",
+            format!("VMs by {sort} now"),
+            EvidenceTarget::TopVms,
+        )
+        .param("sort", sort),
     )
 }
 
@@ -334,7 +356,11 @@ async fn alerts(api: &Api<'_>, input: AlertsInput, now: u64) -> Outcome {
         let v = body(api.get("/alerts", &[], &[]).await)?;
         return done(
             project_alerts(&v, max),
-            EvidenceDraft::new("Active alerts", EvidenceTarget::Alerts { history: false }),
+            EvidenceDraft::new(
+                "alerts",
+                "Active alerts",
+                EvidenceTarget::Alerts { history: false },
+            ),
         );
     }
     let (from, until) = window(&w, Some(Range::Day), now)?;
@@ -346,8 +372,12 @@ async fn alerts(api: &Api<'_>, input: AlertsInput, now: u64) -> Outcome {
     let v = body(api.get("/alerts/history", &[], &q).await)?;
     done(
         project_alert_history(&v, max),
-        EvidenceDraft::new("Alert history", EvidenceTarget::Alerts { history: true })
-            .range(from, until),
+        EvidenceDraft::new(
+            "alert_history",
+            "Alert history",
+            EvidenceTarget::Alerts { history: true },
+        )
+        .range(from, until),
     )
 }
 
@@ -358,9 +388,11 @@ async fn tasks(api: &Api<'_>, input: TasksInput) -> Outcome {
         return done(
             project_task(&v),
             EvidenceDraft::new(
+                "task",
                 format!("Task {id}"),
                 EvidenceTarget::Task { id: id.clone() },
             )
+            .param("id", &id)
             .object(Some(&id)),
         );
     }
@@ -373,7 +405,7 @@ async fn tasks(api: &Api<'_>, input: TasksInput) -> Outcome {
             input.target.as_deref(),
             limit(input.limit, 20, 50),
         ),
-        EvidenceDraft::new("Tasks", EvidenceTarget::Tasks),
+        EvidenceDraft::new("tasks", "Tasks", EvidenceTarget::Tasks),
     )
 }
 
@@ -397,6 +429,7 @@ async fn audit_search(api: &Api<'_>, input: AuditSearchInput, now: u64) -> Outco
     done(
         project_audit(&v, max),
         EvidenceDraft::new(
+            "audit",
             "Audit log",
             EvidenceTarget::Audit {
                 user: input.user,
@@ -415,6 +448,7 @@ async fn capacity(api: &Api<'_>, input: CapacityInput) -> Outcome {
             done(
                 project_forecast(&v),
                 EvidenceDraft::new(
+                    "forecast",
                     "Capacity forecast",
                     EvidenceTarget::Capacity { tab: "forecast" },
                 ),
@@ -424,7 +458,11 @@ async fn capacity(api: &Api<'_>, input: CapacityInput) -> Outcome {
             let v = body(api.get("/ha/readiness", &[], &[]).await)?;
             done(
                 project_readiness(&v),
-                EvidenceDraft::new("HA readiness (N+1)", EvidenceTarget::Capacity { tab: "ha" }),
+                EvidenceDraft::new(
+                    "ha_readiness",
+                    "HA readiness (N+1)",
+                    EvidenceTarget::Capacity { tab: "ha" },
+                ),
             )
         }
         CapacityView::Simulate => {
@@ -442,7 +480,11 @@ async fn capacity(api: &Api<'_>, input: CapacityInput) -> Outcome {
             let v = body(api.post("/simulate", &[], request).await)?;
             done(
                 project_simulation(&v),
-                EvidenceDraft::new("Simulation", EvidenceTarget::Capacity { tab: "simulate" }),
+                EvidenceDraft::new(
+                    "simulation",
+                    "Simulation",
+                    EvidenceTarget::Capacity { tab: "simulate" },
+                ),
             )
         }
         CapacityView::Recommendations => {
@@ -450,6 +492,7 @@ async fn capacity(api: &Api<'_>, input: CapacityInput) -> Outcome {
             done(
                 project_recommendations(&v),
                 EvidenceDraft::new(
+                    "placement",
                     "Placement recommendations",
                     EvidenceTarget::PlacementRecommendations,
                 ),
@@ -464,14 +507,22 @@ async fn topology(api: &Api<'_>, input: TopologyInput) -> Outcome {
             let v = body(api.get("/topology/physical", &[], &[]).await)?;
             done(
                 project_tree(&v),
-                EvidenceDraft::new("Physical topology", EvidenceTarget::PhysicalTopology),
+                EvidenceDraft::new(
+                    "physical_topology",
+                    "Physical topology",
+                    EvidenceTarget::PhysicalTopology,
+                ),
             )
         }
         TopologyView::Network => {
             let v = body(api.get("/network-topology", &[], &[]).await)?;
             done(
                 project_tree(&v),
-                EvidenceDraft::new("Network topology", EvidenceTarget::NetworkTopology),
+                EvidenceDraft::new(
+                    "network_topology",
+                    "Network topology",
+                    EvidenceTarget::NetworkTopology,
+                ),
             )
         }
         TopologyView::Node => {
@@ -485,9 +536,11 @@ async fn topology(api: &Api<'_>, input: TopologyInput) -> Outcome {
             done(
                 project_tree(&v),
                 EvidenceDraft::new(
+                    "numa",
                     format!("NUMA topology of node {node}"),
-                    EvidenceTarget::NodeTopology { node },
-                ),
+                    EvidenceTarget::NodeTopology { node: node.clone() },
+                )
+                .param("node", node),
             )
         }
     }
@@ -512,7 +565,14 @@ async fn config_history(api: &Api<'_>, input: ConfigHistoryInput, now: u64) -> O
             )?;
             done(
                 project_history_detail(&v),
-                EvidenceDraft::new(format!("Change {revision} of {kind} {name}"), target),
+                EvidenceDraft::new(
+                    "change",
+                    format!("Change {revision} of {kind} {name}"),
+                    target,
+                )
+                .param("revision", &revision)
+                .param("kind", kind)
+                .param("name", name),
             )
         }
         (_, _, Some(_)) => Err(Failure::input("revision needs kind and name")),
@@ -528,7 +588,9 @@ async fn config_history(api: &Api<'_>, input: ConfigHistoryInput, now: u64) -> O
             )?;
             done(
                 project_history_list(&v, max),
-                EvidenceDraft::new(format!("History of {kind} {name}"), target),
+                EvidenceDraft::new("history", format!("History of {kind} {name}"), target)
+                    .param("kind", kind)
+                    .param("name", name),
             )
         }
         (kind, None, None) => {
@@ -548,7 +610,8 @@ async fn config_history(api: &Api<'_>, input: ConfigHistoryInput, now: u64) -> O
             let v = body(api.get("/history", &[], &q).await)?;
             done(
                 project_history_list(&v, max),
-                EvidenceDraft::new("Configuration history", target).range(from, until),
+                EvidenceDraft::new("config_history", "Configuration history", target)
+                    .range(from, until),
             )
         }
     }
@@ -561,21 +624,21 @@ async fn data_protection(api: &Api<'_>, input: DataProtectionInput) -> Outcome {
             let v = body(api.get("/backups", &[], &q).await)?;
             done(
                 project_backups(&v),
-                EvidenceDraft::new("Backups", EvidenceTarget::Backups),
+                EvidenceDraft::new("backups", "Backups", EvidenceTarget::Backups),
             )
         }
         ProtectionView::BackupJobs => {
             let v = body(api.get("/backup-jobs", &[], &[]).await)?;
             done(
                 project_resources("backup-job", &v, 30),
-                EvidenceDraft::new("Backup jobs", EvidenceTarget::BackupJobs),
+                EvidenceDraft::new("backup_jobs", "Backup jobs", EvidenceTarget::BackupJobs),
             )
         }
         ProtectionView::DrPlans => {
             let v = body(api.get("/dr-plans", &[], &[]).await)?;
             done(
                 project_resources("dr-plan", &v, 30),
-                EvidenceDraft::new("DR plans", EvidenceTarget::DrPlans),
+                EvidenceDraft::new("dr_plans", "DR plans", EvidenceTarget::DrPlans),
             )
         }
         ProtectionView::DrReport => {
@@ -589,9 +652,11 @@ async fn data_protection(api: &Api<'_>, input: DataProtectionInput) -> Outcome {
             done(
                 project_dr_report(&v),
                 EvidenceDraft::new(
+                    "dr_report",
                     format!("DR report of plan {plan}"),
-                    EvidenceTarget::DrPlan { name: plan },
-                ),
+                    EvidenceTarget::DrPlan { name: plan.clone() },
+                )
+                .param("plan", plan),
             )
         }
     }

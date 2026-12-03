@@ -6679,15 +6679,22 @@ export interface components {
         AiEvidence: {
             /** @description 부른 API(메서드·경로·질의) */
             api: string;
+            /** @description 화면·CLI가 번역할 이름의 종류(`metrics`·`history`·`object` …). 옛 노드의 근거에는 없다. */
+            code?: string;
             /** Format: int64 */
             from?: number;
             /** @description 근거 화면의 웹 경로(같은 출처 상대 경로) */
             href: string;
             /** @description `e1`, `e2`, … */
             id: string;
+            /** @description 영어 이름(API·CLI 사용자, 모르는 `code`를 만난 화면이 그대로 보인다) */
             label: string;
             /** @description 관련 객체 id */
             objects?: string[];
+            /** @description 이름에 넣을 값(`kind`·`name`·`node`·`id`·`revision`·`sort`·`plan`) */
+            params?: {
+                [key: string]: string;
+            };
             tool: string;
             /** Format: int64 */
             until?: number;

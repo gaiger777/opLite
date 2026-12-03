@@ -2,6 +2,7 @@
 //! 같은 출처 상대 경로). 링크는 서버가 이 규칙으로만 만든다(모델 글에서 링크를 만들지 않는다, §5.6). 실패한 도구는 근거를
 //! 만들지 않는다(볼 수 없는 객체의 이름이 근거 줄에 남지 않게).
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use orbivisor_types::ai::AiEvidence;
@@ -64,6 +65,9 @@ pub enum EvidenceTarget {
 /// 도구가 만든 근거의 내용(id는 성공이 정해진 뒤 [`EvidenceIds::assign`]이 붙인다)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvidenceDraft {
+    /// 이름의 종류([`AiEvidence::code`]) — 화면·CLI가 이것과 `params`로 제 언어의 이름을 짓는다.
+    pub code: &'static str,
+    pub params: BTreeMap<String, String>,
     pub label: String,
     pub target: EvidenceTarget,
     /// 범위(유닉스 밀리초)
@@ -74,14 +78,22 @@ pub struct EvidenceDraft {
 }
 
 impl EvidenceDraft {
-    pub fn new(label: impl Into<String>, target: EvidenceTarget) -> Self {
+    pub fn new(code: &'static str, label: impl Into<String>, target: EvidenceTarget) -> Self {
         Self {
+            code,
+            params: BTreeMap::new(),
             label: label.into(),
             target,
             from: None,
             until: None,
             objects: Vec::new(),
         }
+    }
+
+    /// 이름에 넣을 값 하나
+    pub fn param(mut self, key: &str, value: impl Into<String>) -> Self {
+        self.params.insert(key.into(), value.into());
+        self
     }
 
     pub fn range(mut self, from: Option<u64>, until: Option<u64>) -> Self {
@@ -215,6 +227,8 @@ impl EvidenceIds {
             id: format!("e{n}"),
             tool: tool.to_string(),
             label: draft.label,
+            code: Some(draft.code.into()),
+            params: draft.params,
             api,
             href: href(&draft.target, draft.from, draft.until),
             from: draft.from,
@@ -444,12 +458,15 @@ mod tests {
     fn ids_count_up_per_conversation() {
         let ids = EvidenceIds::default();
         let draft = EvidenceDraft::new(
+            "metrics",
             "VM vm-3 metrics",
             Metrics {
                 kind: "vm",
                 name: "vm-3".into(),
             },
         )
+        .param("kind", "vm")
+        .param("name", "vm-3")
         .range(Some(10), Some(20))
         .object(Some("id-1"));
         let e1 = ids.assign(
@@ -462,6 +479,11 @@ mod tests {
         assert_eq!(e1.href, "/vms/vm-3?tab=metrics&from=10&until=20");
         assert_eq!((e1.from, e1.until), (Some(10), Some(20)));
         assert_eq!(e1.objects, ["id-1"]);
+        assert_eq!(e1.code.as_deref(), Some("metrics"));
+        assert_eq!(
+            e1.params,
+            BTreeMap::from([("kind".into(), "vm".into()), ("name".into(), "vm-3".into())])
+        );
         assert_eq!(ids.assign("metrics", String::new(), draft.clone()).id, "e2");
         assert_eq!(
             EvidenceIds::resume(7)
