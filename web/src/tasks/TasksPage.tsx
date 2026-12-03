@@ -451,12 +451,12 @@ export function TasksPage() {
   useFailureStrings(shown.some((task) => task.status.failure));
 
   const nameOf = (task: Task) => labels.get(task.id) ?? { label: task.spec.op.kind, target: "" };
-  const stateCell = (row: TaskRow) => {
-    if (row.tasks.length > 1) {
-      return <StatusChip tone="success">{t("tasks.state.succeeded")}</StatusChip>;
-    }
-    return <TaskStateBadge task={row.tasks[0]!} />;
-  };
+  // 상태 칩은 가장 긴 상태 글 폭의 고정 자리(리뷰 2 — "진행 중" 줄이 처음 들어올 때 상태·작업 열이 넓어지지 않게). 묶음은 늘 성공이다.
+  const stateCell = (row: TaskRow) => (
+    <span className="flex items-center">
+      <TaskStateSlot task={row.tasks[0]!} />
+    </span>
+  );
   const groupLabel = (row: TaskRow) => {
     const kind = row.tasks[0]!.spec.op.kind;
     return t("tasks.group.label", {
@@ -480,7 +480,7 @@ export function TasksPage() {
             to: formatStamp(uuidTime(first.id)),
           })}
           onClick={() => toggle(row.id)}
-          className="inline-flex max-w-[44vw] min-w-0 items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:max-w-full"
+          className="inline-flex max-w-[40vw] min-w-0 items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:max-w-full"
         >
           <ChevronRight
             aria-hidden
@@ -505,7 +505,7 @@ export function TasksPage() {
     return (
       <div
         className={cn(
-          "flex max-w-[44vw] min-w-0 items-baseline gap-2 max-md:max-w-full",
+          "flex max-w-[40vw] min-w-0 items-baseline gap-2 max-md:max-w-full",
           row.child && "border-l-2 pl-4",
         )}
       >
@@ -549,12 +549,17 @@ export function TasksPage() {
   const tookCell = (row: TaskRow) => {
     const took = row.tasks.map(taskDuration).filter((ms) => ms !== undefined);
     if (took.length === 0) {
-      return <span className="text-muted-foreground">—</span>;
+      return <span className="inline-block min-w-[4.5rem] text-muted-foreground">—</span>;
     }
     const avg = took.reduce((a, b) => a + b, 0) / took.length;
-    return row.tasks.length > 1
-      ? t("tasks.group.avg", { time: formatElapsed(avg, t) })
-      : formatElapsed(avg, t);
+    // 자리를 미리 잡는다("—" → "평균 1초"로 바뀌어도 열이 넓어지지 않게)
+    return (
+      <span className="inline-block min-w-[4.5rem]">
+        {row.tasks.length > 1
+          ? t("tasks.group.avg", { time: formatElapsed(avg, t) })
+          : formatElapsed(avg, t)}
+      </span>
+    );
   };
   const timeCell = (row: TaskRow) => <Stamp time={uuidTime(row.tasks[0]!.id)} />;
   const operation: Column<TaskRow> = {
