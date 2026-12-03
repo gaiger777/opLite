@@ -98,7 +98,22 @@ it("takes capacity and allocation from /capacity like the node cards, and the al
   // 오프라인은 `/capacity`가 말한다
   expect(hostsOf(NODES, [{ ...cap, online: false }], undefined)[0]!.facts.online).toBe(false);
   // 계획 86 한도가 있으면 분모가 할당 가능
-  const limited = { ...cap, limits: { vcpus_allocatable: 16, memory_allocatable_mib: 11370 } };
+  const limited = {
+    ...cap,
+    limits: {
+      cpu_pct: 400,
+      memory_pct: 150,
+      source: "cluster",
+      shared_threads: 4,
+      normal_memory_mib: 7580,
+      vcpus_allocatable: 16,
+      vcpus_committed: 1,
+      memory_allocatable_mib: 11370,
+      memory_committed_mib: 512,
+      over_cpu: false,
+      over_memory: false,
+    },
+  } as unknown as typeof cap;
   const facts = hostsOf(NODES, [limited], undefined)[0]!.facts;
   expect([facts.threads, facts.cpuOf, facts.memoryMib, facts.memOf]).toEqual([4, 16, 7580, 11370]);
 });
