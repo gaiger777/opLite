@@ -57,4 +57,18 @@
 - vCPU 한도는 "켜기로 된 VM" 기준이라 꺼진 VM을 많이 만들어 둘 수 있다(켤 때 막힘 — 화면이 "모두 켜면 넘음"으로 알림).
 
 ## 실행 후 기록
-- (구현 뒤 채움)
+- **86-1** (`feat/plan86-overcommit`): `orbivisor-types/src/overcommit.rs`(상수·`OvercommitSettings`·`allocatable`·`shared_vcpus`·
+  `validate`), `SettingsSpec.overcommit`, 기능 `overcommit`(FEATURES 끝 — `ai-assistant` 뒤), `PATCH /settings`의 `overcommit`·
+  `acknowledge_memory_risk`(400 `invalid_overcommit`, 409 `memory_risk_unacknowledged`·`cluster_upgrading`, 감사 설명), 노드 지우기가
+  덮어쓰기를 지움, 선언형 칸, CLI `settings set overcommit.cpu|memory|overcommit=on|off --acknowledge-memory-risk`·
+  `node overcommit`, OpenAPI·`schema.d.ts`, `data-format.txt` 같은 번호 1. 설계 §11 세 물음은 추천안 채택(설계 §11.1).
+- **86-2**: `Inventory.limits`·`Inventory::room`·`room_check`·`RoomNeed`·`RoomRefusal`(409 `overcommit_cpu`·`overcommit_memory`),
+  `placement::small_free`·`committed`(표 `Assign::indexed`에 차지한 노드별 공유 vCPU·보통 메모리 합), `fits`에 한도(설정 있을 때만).
+  막는 곳: 만들기·켜기(`fits`), 고정 노드 켜기(`room_starts` — 다른 노드로, 없으면 409 `overcommit_*`), 마이그레이션(`room_receives`
+  → 409), vCPU(새)·메모리 핫플러그(409), 비우기(`overcommit_hint` 까닭), 균형 조정(`target_ok`·슬롯·규칙 바로잡기), 되돌아가기
+  (`free_memory_mib` → `room`), 권고 적용(`placement_api`), HA 예약(`ha_room` 할당 가능 기준), 점수·배치 판(보통 메모리 분모),
+  복제·복원·템플릿 켜기·DR(`fits` 그대로), `/vm-checks` 경고 `overcommit`(VMware 이전은 경고로 남음). 동치 시험
+  `overcommit_equivalence.rs`: 고정 씨앗 무작위 Inventory 200개 × 결정 22,595줄의 FNV 요약이 계획 86 전 코드의 값과 같음.
+  HA 복구는 86-3까지 보통 한도(설계 §11.1-3).
+- 남은 것: 86-3(`Admission::Failover`·시뮬레이션·`/overcommit/preview`·`/capacity` `limits`·예측·경보·새 클러스터 기본값), 86-4·86-5 웹,
+  86-6 마무리.

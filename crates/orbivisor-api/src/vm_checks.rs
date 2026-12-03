@@ -420,7 +420,12 @@ pub(crate) async fn check_planned(
             };
             let node = name(vm.spec.node)?;
             let start_node = if off && sees {
-                name(start_node(state, &vm, &scoring.scorer(), &planned)?)?
+                let (picked, hint) = start_node(state, &vm, &scoring.scorer(), &planned)?;
+                // 계획 86: 켜면 놓을 노드가 오버커밋 한도 때문에만 없으면 경고(만들기는 받는다 — 켤 때 막힌다)
+                if let Some(hint) = hint {
+                    found.push("placement", VmCheckLevel::Warn, "overcommit", hint);
+                }
+                name(picked)?
             } else {
                 None
             };
@@ -440,19 +445,23 @@ pub(crate) async fn check_planned(
 }
 
 /// 꺼진 채 노드 없이 만들 VM을 지금 켜면 스케줄러가 고를 노드(예상). 놓을 노드가 없으면 없다 — 만들기는 받으므로 문제로
-/// 적지 않는다(켤 때 그 까닭이 나온다).
+/// 적지 않는다(켤 때 그 까닭이 나온다). 다만 오버커밋 한도 때문에만 없으면 그 까닭(계획 86 — 경고 `overcommit`)을 함께
+/// 돌려준다.
 fn start_node(
     state: &AppState,
     vm: &Vm,
     scorer: &score::Scorer,
     planned: &Planned,
-) -> Result<Option<Uuid>, ApiError> {
+) -> Result<(Option<Uuid>, Option<String>), ApiError> {
     let mut inv = crate::scheduler::Inventory::load(&state.cluster)?;
     inv.volumes.extend(planned.volumes.iter().cloned());
     inv.rules.extend(planned.rules.iter().cloned());
     let mut on = vm.clone();
     on.spec.power = PowerState::Running;
-    Ok(crate::scheduler::schedule_with(&on, &inv, scorer).ok())
+    match crate::scheduler::schedule_with(&on, &inv, scorer) {
+        Ok(node) => Ok((Some(node), None)),
+        Err(_) => Ok((None, crate::scheduler::overcommit_hint(&on, &inv, None))),
+    }
 }
 
 #[cfg(test)]

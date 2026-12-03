@@ -14,6 +14,7 @@ use orbivisor_types::numa::{
     self, Demand, HostFree, HostLimits, HostPlacement, HostSets, HostUsage, HostView, NodeTopology,
     NumaRefusal, ResolvedNuma,
 };
+use orbivisor_types::overcommit::{self, Allocatable, OvercommitSettings};
 use orbivisor_types::placement::{HaGroup, HaGroupSpec, PlacementRule, PlacementRuleSpec};
 use orbivisor_types::replication::{ReplicaVolume, replica_ready};
 use orbivisor_types::runtime::ImageFormat;
@@ -60,6 +61,9 @@ pub struct Inventory {
     pub cpu_baselines: BTreeMap<Arch, Baseline>,
     /// 클러스터 숨김 목록(설정 `cpu.mask`)
     pub cpu_mask: Vec<String>,
+    /// 오버커밋 한도(설정 `overcommit`, 계획 86). 없으면 한도 없는 옛 동작이다 — [`Inventory::room`]이 지금 셈 그대로를
+    /// 돌려주고 노드 조건이 한도를 보지 않는다.
+    pub limits: Option<OvercommitSettings>,
 }
 
 /// 풀어 둔 CPU 카탈로그(이름 = 내용의 해시라 한 번 풀면 바뀌지 않는다). `Inventory::load`는 VM API·HA·균형 조정·건강
@@ -145,6 +149,10 @@ impl Inventory {
             groups: cluster.list::<HaGroupSpec>()?.1,
             ..Self::default()
         };
+        let settings = cluster
+            .get_by_name::<SettingsSpec>(SETTINGS_NAME)?
+            .map(|s| s.spec);
+        inv.limits = settings.as_ref().and_then(|s| s.overcommit.clone());
         // 업그레이드 중에는 작업자도 CPU를 보지 않는다(카탈로그·기준도 아직 없다).
         if all_have(&inv.nodes, CPU_MODELS) {
             inv.cpu_catalogs = node_catalogs(cluster, &inv.nodes)?;
@@ -155,9 +163,8 @@ impl Inventory {
                 .next()
                 .map(|c| c.status.cpu_baselines)
                 .unwrap_or_default();
-            inv.cpu_mask = cluster
-                .get_by_name::<SettingsSpec>(SETTINGS_NAME)?
-                .and_then(|s| s.spec.cpu)
+            inv.cpu_mask = settings
+                .and_then(|s| s.cpu)
                 .map(|c| c.mask)
                 .unwrap_or_default();
         }
@@ -304,16 +311,77 @@ impl Inventory {
     }
 
     /// 실행하기로 된 다른 VM에 배정되지 않은 보통 메모리. hugepages 풀은 노드 메모리에서 빼고 hugepages VM의 메모리는
-    /// 풀에서 센다(계획 64 §7 — [`small_memory_mib`]·[`vm_small_mib`]).
+    /// 풀에서 센다(계획 64 §7 — [`small_memory_mib`]·[`vm_small_mib`]). 오버커밋 한도가 있으면 할당 가능 메모리에서
+    /// 뺀다([`Inventory::room`]).
     pub fn free_memory_mib(&self, node: &Node, vm: Uuid) -> i64 {
-        let used: i64 = self
-            .vms
-            .iter()
-            .filter(|v| v.id != vm && v.spec.node == Some(node.id))
-            .filter(|v| v.spec.power == PowerState::Running)
-            .map(|v| i64::from(vm_small_mib(v)))
-            .sum();
-        small_memory_mib(node) as i64 - used
+        self.room(node, &[vm], &Assign::default()).memory_mib
+    }
+
+    /// 노드 `node`에 남은 자리(계획 86 — "들어가나·얼마 남았나"의 하나의 셈): `skip`은 세지 않을 VM, 자리는 `assign`을 따른다.
+    /// 한도가 없으면 지금 셈 그대로다 — 메모리 = 보통 메모리 − 실행하기로 된 VM(`spec.node`)의 [`vm_small_mib`], vCPU는
+    /// 끝없음. 한도가 있으면 할당 가능([`overcommit::allocatable`]) − 자리 잡은 VM(마이그레이션 중이면 원본·대상 둘 다 —
+    /// [`placement::occupied`])의 몫([`overcommit::vm_shared_vcpus`]·[`vm_small_mib`])이다. 넘친 노드(비율을 낮춘 뒤)는 음수다.
+    pub fn room(&self, node: &Node, skip: &[Uuid], assign: &Assign) -> Room {
+        match &self.limits {
+            None => Room {
+                vcpus: i64::MAX,
+                memory_mib: placement::small_free(node, self, assign, skip),
+                allocatable: None,
+            },
+            Some(limits) => {
+                let a = overcommit::allocatable(node, limits);
+                let (vcpus, memory) = placement::committed(node, self, assign, skip);
+                Room {
+                    vcpus: i64::from(a.vcpus) - vcpus as i64,
+                    memory_mib: a.memory_mib as i64 - memory as i64,
+                    allocatable: Some(a),
+                }
+            }
+        }
+    }
+
+    /// 한도가 있을 때 `need`가 노드 `node`의 남은 자리([`Inventory::room`])에 드는지. 한도가 없으면 늘 든다. 정확히 한도와
+    /// 같으면 든다.
+    pub fn room_check(
+        &self,
+        node: &Node,
+        need: RoomNeed,
+        skip: &[Uuid],
+        assign: &Assign,
+    ) -> Result<(), RoomRefusal> {
+        if self.limits.is_none() {
+            return Ok(());
+        }
+        let room = self.room(node, skip, assign);
+        let Some(a) = room.allocatable else {
+            return Ok(());
+        };
+        let refusal = |resource, left: i64, total: u64| RoomRefusal {
+            node: node.name.clone(),
+            resource,
+            left,
+            allocatable: total,
+            used: (total as i64 - left).max(0) as u64,
+            base: match resource {
+                Resource::Cpu => u64::from(a.shared_threads),
+                Resource::Memory => a.normal_memory_mib,
+            },
+            pct: match resource {
+                Resource::Cpu => a.cpu_pct,
+                Resource::Memory => a.memory_pct,
+            },
+            need: match resource {
+                Resource::Cpu => u64::from(need.vcpus),
+                Resource::Memory => u64::from(need.memory_mib),
+            },
+        };
+        if need.vcpus > 0 && room.vcpus < i64::from(need.vcpus) {
+            return Err(refusal(Resource::Cpu, room.vcpus, u64::from(a.vcpus)));
+        }
+        if need.memory_mib > 0 && room.memory_mib < i64::from(need.memory_mib) {
+            return Err(refusal(Resource::Memory, room.memory_mib, a.memory_mib));
+        }
+        Ok(())
     }
 
     /// 노드 `node`의 장부(계획 64 §9의 둘째 층, 어림): 그 노드에 자리 잡은 VM(`skip` 빼고, [`Assign`]을 따름 — 그
@@ -492,13 +560,164 @@ enum VmShape<'a> {
 
 /// 노드의 보통 메모리: 노드 메모리에서 hugepages 풀을 뺀 것(계획 64 §7). 토폴로지가 없으면 노드 메모리 그대로다.
 pub fn small_memory_mib(node: &Node) -> u64 {
-    let pools: u64 = node.status.topology.as_ref().map_or(0, |t| {
-        t.nodes
-            .iter()
-            .map(|n| n.memory_mib.saturating_sub(n.small_memory_mib()))
-            .sum()
-    });
-    node.status.memory_mib.saturating_sub(pools)
+    overcommit::normal_memory_mib(node)
+}
+
+/// [`Inventory::room`]: 노드에 남은 vCPU·보통 메모리(MiB)와, 한도가 있으면 그 할당 가능 몫
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Room {
+    /// 남은 공유 vCPU(한도가 없으면 `i64::MAX`)
+    pub vcpus: i64,
+    pub memory_mib: i64,
+    pub allocatable: Option<Allocatable>,
+}
+
+/// VM 하나가 오버커밋 한도에서 쓰는 몫: 공유 vCPU(전용이면 0)와 보통 메모리(hugepages면 0)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RoomNeed {
+    pub vcpus: u32,
+    pub memory_mib: u32,
+}
+
+impl RoomNeed {
+    /// 저장된 VM의 몫(도는 VM은 도는 크기까지 — [`overcommit::vm_shared_vcpus`]·[`vm_small_mib`])
+    pub fn of(vm: &Vm) -> Self {
+        Self {
+            vcpus: overcommit::vm_shared_vcpus(vm),
+            memory_mib: vm_small_mib(vm),
+        }
+    }
+
+    /// 노드 조건이 보는 몫: 새로 켜면 스펙, 도는 VM을 옮기면 스펙과 도는 하드웨어 가운데 큰 것
+    fn fits(spec: &VmSpec, cpu: VmCpu<'_>) -> Self {
+        let hw = match cpu {
+            VmCpu::Start => None,
+            VmCpu::Running(hw, _) => Some(hw),
+        };
+        let hugepages = match hw {
+            Some(hw) => hw.numa.as_ref().is_some_and(|n| n.page.is_some()),
+            None => spec.hugepages.is_some(),
+        };
+        Self {
+            vcpus: overcommit::shared_vcpus(spec, hw),
+            memory_mib: if hugepages {
+                0
+            } else {
+                hw.map_or(spec.memory_mib, |hw| spec.memory_mib.max(hw.memory_now()))
+            },
+        }
+    }
+}
+
+/// 한도의 자원
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resource {
+    Cpu,
+    Memory,
+}
+
+/// 오버커밋 한도 때문에 들지 않음(409 `overcommit_cpu`·`overcommit_memory`, 노드 조건의 까닭)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomRefusal {
+    pub node: String,
+    pub resource: Resource,
+    /// 남은 몫(넘친 노드는 음수)
+    pub left: i64,
+    pub allocatable: u64,
+    pub used: u64,
+    /// 공유 스레드 수나 보통 메모리(MiB)
+    pub base: u64,
+    pub pct: u16,
+    pub need: u64,
+}
+
+impl RoomRefusal {
+    pub fn code(&self) -> &'static str {
+        match self.resource {
+            Resource::Cpu => "overcommit_cpu",
+            Resource::Memory => "overcommit_memory",
+        }
+    }
+}
+
+impl std::fmt::Display for RoomRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ratio = overcommit::ratio_text(self.pct);
+        let ratio = ratio.trim_start_matches('×');
+        let left = self.left.max(0);
+        match self.resource {
+            Resource::Cpu => write!(
+                f,
+                "node {:?} has {left} of {} allocatable vCPUs left ({} used; {} shared threads × {ratio}); the VM needs {} vCPUs",
+                self.node, self.allocatable, self.used, self.base, self.need
+            ),
+            Resource::Memory => write!(
+                f,
+                "node {:?} has {left} of {} MiB allocatable memory left ({} MiB used; {} MiB normal memory × {ratio}); the VM needs {} MiB",
+                self.node, self.allocatable, self.used, self.base, self.need
+            ),
+        }
+    }
+}
+
+/// 꺼진 VM을 노드에서 새로 켤 때 오버커밋 한도에 드는지(한도가 없으면 늘 든다)
+pub fn room_starts(vm: &Vm, inv: &Inventory, node: &Node) -> Result<(), RoomRefusal> {
+    let need = RoomNeed::fits(&vm.spec, VmCpu::Start);
+    inv.room_check(node, need, &[vm.id], &Assign::default())
+}
+
+/// 도는 VM을 노드로 옮길 때 오버커밋 한도에 드는지(한도가 없으면 늘 든다)
+pub fn room_receives(vm: &Vm, inv: &Inventory, node: &Node) -> Result<(), RoomRefusal> {
+    let need = RoomNeed::fits(&vm.spec, VmCpu::of(vm));
+    inv.room_check(node, need, &[vm.id], &Assign::default())
+}
+
+/// 한도가 있고, 이 VM을 받을 노드가 한도만 아니면 있을 때의 사람 말 까닭(가장 여유 있는 노드): `/vm-checks` 경고와 비우기의
+/// 까닭. 도는 VM이면 옮기기(노드 `from` 빼고), 아니면 켜기로 본다. 한도 말고도 막는 것이 있으면 None이다(다른 까닭).
+pub fn overcommit_hint(vm: &Vm, inv: &Inventory, from: Option<Uuid>) -> Option<String> {
+    inv.limits.as_ref()?;
+    let unlimited = Inventory {
+        limits: None,
+        ..inv.clone()
+    };
+    let running = from.is_some();
+    let fits_without = |n: &Node| {
+        Some(n.id) != from
+            && if running {
+                migration_fits(vm, &unlimited, n, &[]).is_ok()
+            } else {
+                vm_fits(vm, &unlimited, n, &Assign::default()).is_ok()
+            }
+    };
+    let need = if running {
+        RoomNeed::fits(&vm.spec, VmCpu::of(vm))
+    } else {
+        RoomNeed::fits(&vm.spec, VmCpu::Start)
+    };
+    let (node, room) = inv
+        .nodes
+        .iter()
+        .filter(|n| fits_without(n))
+        .map(|n| (n, inv.room(n, &[vm.id], &Assign::default())))
+        .max_by_key(|(n, r)| {
+            (
+                r.vcpus.min(i64::from(u32::MAX)),
+                r.memory_mib,
+                std::cmp::Reverse(n.id),
+            )
+        })?;
+    let a = room.allocatable?;
+    Some(format!(
+        "no node has room for VM {:?} within the overcommit limits (it needs {} vCPUs and {} MiB); most room: node {:?} with {} of {} vCPUs and {} of {} MiB left",
+        vm.name,
+        need.vcpus,
+        need.memory_mib,
+        node.name,
+        room.vcpus.max(0),
+        a.vcpus,
+        room.memory_mib.max(0),
+        a.memory_mib
+    ))
 }
 
 /// VM이 쓰는 보통 메모리: hugepages VM(도는 VM은 기록, 아니면 스펙)은 풀에서 쓰므로 0, 아니면
@@ -967,7 +1186,13 @@ fn fits(
     // 계획 63: CPU 모델·플래그(작업자의 켤 때 확인과 같은 규칙)
     inv.cpu_fits(spec, node, cpu)?;
     // 계획 64: 전용 CPU·hugepages·NUMA 모양(노드 할당기와 같은 맞춤)
-    inv.numa_fits(skip, spec, node, cpu, assign)
+    inv.numa_fits(skip, spec, node, cpu, assign)?;
+    // 계획 86: 오버커밋 한도(설정이 있을 때만 — 없으면 옛 동작). 이 단계는 보통 켜기·옮기기의 한도다.
+    if inv.limits.is_some() {
+        inv.room_check(node, RoomNeed::fits(spec, cpu), &[skip], assign)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// HA 용량 예약을 넘는다: 예약을 뺀 메모리에 이 VM이 들어가지 않는다(MiB).
@@ -1001,7 +1226,11 @@ pub fn ha_capacity(inv: &Inventory, settings: &SettingsSpec, vm: &Vm) -> Result<
         return Ok(());
     }
     let (capacity_mib, reserve_mib, used_mib) = ha_room(inv, reserve, vm.id);
-    let need_mib = u64::from(vm.spec.memory_mib);
+    // 오버커밋 한도가 있으면 보통 메모리끼리 견준다(hugepages VM은 풀에서 쓴다 — 계획 86).
+    let need_mib = match inv.limits {
+        Some(_) => u64::from(vm_small_mib(vm)),
+        None => u64::from(vm.spec.memory_mib),
+    };
     if used_mib + need_mib <= capacity_mib.saturating_sub(reserve_mib) {
         return Ok(());
     }
@@ -1024,8 +1253,14 @@ pub fn reserve_check(inv: &Inventory, reserve: HaReserve) -> ReserveCheck {
     }
 }
 
-/// [`ha_capacity`]의 셈: 대상 노드의 메모리 합, 예약 몫, `skip` 말고 쓰는 메모리(MiB)
+/// [`ha_capacity`]의 셈: 대상 노드의 메모리 합, 예약 몫, `skip` 말고 쓰는 메모리(MiB). 오버커밋 한도가 있으면(계획 86)
+/// 노드 메모리 대신 할당 가능 메모리(보통 메모리 × 비율)를, 할당 대신 보통 메모리 몫([`vm_small_mib`])을 센다 — 두
+/// 분모(hugepages 포함·보통 메모리)가 섞이지 않게. 없으면 지금 셈 그대로다.
 fn ha_room(inv: &Inventory, reserve: HaReserve, skip: Uuid) -> (u64, u64, u64) {
+    let memory = |n: &Node| match &inv.limits {
+        Some(l) => overcommit::allocatable(n, l).memory_mib,
+        None => n.status.memory_mib,
+    };
     let targets: Vec<&Node> = inv
         .nodes
         .iter()
@@ -1033,10 +1268,10 @@ fn ha_room(inv: &Inventory, reserve: HaReserve, skip: Uuid) -> (u64, u64, u64) {
             ha_capable(n) && n.status.online && !n.spec.maintenance && n.status.shutdown.is_none()
         })
         .collect();
-    let capacity_mib: u64 = targets.iter().map(|n| n.status.memory_mib).sum();
+    let capacity_mib: u64 = targets.iter().map(|n| memory(n)).sum();
     let reserve_mib = match reserve {
         HaReserve::Nodes(count) => {
-            let mut sizes: Vec<u64> = targets.iter().map(|n| n.status.memory_mib).collect();
+            let mut sizes: Vec<u64> = targets.iter().map(|n| memory(n)).collect();
             sizes.sort_unstable_by(|a, b| b.cmp(a));
             sizes.into_iter().take(usize::from(count)).sum()
         }
@@ -1067,7 +1302,10 @@ fn ha_room(inv: &Inventory, reserve: HaReserve, skip: Uuid) -> (u64, u64, u64) {
                 .node
                 .is_some_and(|id| targets.iter().any(|n| n.id == id) || (started(v) && leaving(id)))
         })
-        .map(|v| u64::from(hotplug::allocated_memory_mib(v)))
+        .map(|v| match inv.limits {
+            Some(_) => u64::from(vm_small_mib(v)),
+            None => u64::from(hotplug::allocated_memory_mib(v)),
+        })
         .sum();
     (capacity_mib, reserve_mib, used_mib)
 }
@@ -3246,5 +3484,276 @@ mod tests {
             };
             assert_eq!(node_fits(&want, &inv, &n1).is_ok(), fits, "{caps:?}");
         }
+    }
+
+    // -------------------------------------------------------------------------------------------------------------
+    // 계획 86: 오버커밋 한도(하나의 셈 — `Inventory::room`)
+    // -------------------------------------------------------------------------------------------------------------
+
+    fn limits(cpu_pct: u16, memory_pct: u16) -> Option<OvercommitSettings> {
+        Some(OvercommitSettings {
+            cpu_pct,
+            memory_pct,
+            ..Default::default()
+        })
+    }
+
+    /// `cores` vCPU·`memory_mib`의 VM(노드에서 켜기로 됨)
+    fn sized(name: &str, cores: u16, memory_mib: u32, node: &Node) -> Vm {
+        let mut s = spec(memory_mib, Some(node.id), PowerState::Running);
+        s.cpu.cores = cores;
+        Resource::new(name, s)
+    }
+
+    /// 새로 켤 VM(노드 없음)
+    fn wanted(cores: u16, memory_mib: u32) -> Vm {
+        let mut s = spec(memory_mib, None, PowerState::Stopped);
+        s.cpu.cores = cores;
+        Resource::new("new", s)
+    }
+
+    /// 한도가 없으면 vCPU는 끝없고 메모리는 지금 셈, 있으면 할당 가능 − 켜기로 된 VM의 몫(꺼진 VM은 세지 않음)
+    #[test]
+    fn room_is_the_old_free_memory_without_limits_and_allocatable_minus_committed_with_them() {
+        let n = node(8192);
+        let mut off = sized("off", 4, 4096, &n);
+        off.spec.power = PowerState::Stopped;
+        let mut inv = Inventory {
+            nodes: vec![n.clone()],
+            vms: vec![sized("a", 3, 1024, &n), off],
+            ..Inventory::default()
+        };
+        let none = Assign::default();
+        let room = inv.room(&n, &[], &none);
+        assert_eq!(
+            (room.vcpus, room.memory_mib, room.allocatable),
+            (i64::MAX, 7168, None)
+        );
+        assert_eq!(inv.free_memory_mib(&n, Uuid::nil()), 7168);
+        inv.limits = limits(400, 100);
+        let room = inv.room(&n, &[], &none);
+        // 4 스레드 × 4 = 16 vCPU − 3, 8192 × 1.0 − 1024
+        assert_eq!((room.vcpus, room.memory_mib), (13, 7168));
+        assert_eq!(room.allocatable.unwrap().vcpus, 16);
+        inv.limits = limits(125, 50);
+        let room = inv.room(&n, &[], &none);
+        // floor(4 × 1.25) = 5 − 3, 4096 − 1024
+        assert_eq!((room.vcpus, room.memory_mib), (2, 3072));
+        // 같은 답: 표가 있는 덮어쓰기
+        assert_eq!(inv.room(&n, &[], &Assign::indexed(&inv)), room);
+    }
+
+    /// 경계: 한도와 같으면 들고, 하나 넘으면 노드 조건이 그 노드를 뺀다(까닭 글). 메모리도 같다.
+    #[test]
+    fn fits_refuses_nodes_over_the_vcpu_or_memory_limit_at_the_boundary() {
+        let n = node(8192);
+        let inv = Inventory {
+            nodes: vec![n.clone()],
+            vms: vec![sized("a", 2, 4096, &n)],
+            limits: limits(100, 100),
+            ..Inventory::default()
+        };
+        let none = Assign::default();
+        assert_eq!(vm_fits(&wanted(2, 4096), &inv, &n, &none), Ok(()));
+        let err = vm_fits(&wanted(3, 512), &inv, &n, &none).unwrap_err();
+        assert_eq!(
+            err,
+            r#"node "n" has 2 of 4 allocatable vCPUs left (2 used; 4 shared threads × 1.0); the VM needs 3 vCPUs"#
+        );
+        let err = vm_fits(&wanted(1, 4097), &inv, &n, &none).unwrap_err();
+        assert_eq!(
+            err,
+            r#"node "n" has 4096 of 8192 MiB allocatable memory left (4096 MiB used; 8192 MiB normal memory × 1.0); the VM needs 4097 MiB"#
+        );
+        let refusal = room_starts(&wanted(3, 512), &inv, &n).unwrap_err();
+        assert_eq!(refusal.code(), "overcommit_cpu");
+        assert_eq!(
+            room_starts(&wanted(1, 9000), &inv, &n).unwrap_err().code(),
+            "overcommit_memory"
+        );
+        // 스케줄러도 그 노드를 고르지 않는다.
+        assert_eq!(schedule(&wanted(3, 512), &inv), Err(NoNode));
+        // 한도가 없으면 넘쳐도 놓는다(옛 동작).
+        let old = Inventory {
+            limits: None,
+            ..inv.clone()
+        };
+        assert_eq!(schedule(&wanted(30, 50_000), &old), Ok(n.id));
+    }
+
+    /// 전용 CPU의 VM과 hugepages VM은 공유 vCPU·보통 메모리 몫에 들지 않고, 할당 가능도 전용 CPU·풀을 뺀 것이다.
+    #[test]
+    fn dedicated_cpus_and_hugepages_are_never_overcommitted() {
+        // CPU 0-7, 전용 0-3 → 공유 4; 2M 풀 512 = 1 GiB → 보통 15 GiB
+        let mut n = numa_node("n1", "0-3");
+        n.status.cpus = 8;
+        let mut inv = Inventory {
+            nodes: vec![n.clone()],
+            limits: limits(100, 100),
+            ..Inventory::default()
+        };
+        let mut dedicated = Resource::new("d", dedicated_spec(2, Some(n.id), PowerState::Running));
+        started_on(&mut dedicated, &n, &inv);
+        let mut hp = spec(512, Some(n.id), PowerState::Running);
+        hp.hugepages = Some(numa::PageSize::Size2M);
+        inv.vms = vec![dedicated, Resource::new("hp", hp)];
+        let room = inv.room(&n, &[], &Assign::default());
+        assert_eq!(room.allocatable.unwrap().vcpus, 4);
+        assert_eq!(room.allocatable.unwrap().memory_mib, 16384 - 1024);
+        // 전용 VM의 vCPU와 hugepages VM의 메모리는 빠진다: 공유 vCPU는 hugepages VM의 1, 보통 메모리는 전용 VM의 512
+        assert_eq!((room.vcpus, room.memory_mib), (3, 16384 - 1024 - 512));
+        // 공유 3 vCPU는 들고, 넷은 안 든다(전용 CPU가 비어 있어도).
+        assert_eq!(
+            vm_fits(&wanted(3, 512), &inv, &n, &Assign::default()),
+            Ok(())
+        );
+        assert!(vm_fits(&wanted(4, 512), &inv, &n, &Assign::default()).is_err());
+        // 전용 VM은 비율과 무관하게 NUMA 맞춤만 본다.
+        let more = Resource::new("d2", dedicated_spec(2, None, PowerState::Stopped));
+        assert_eq!(vm_fits(&more, &inv, &n, &Assign::default()), Ok(()));
+    }
+
+    /// 마이그레이션 중인 VM은 원본과 대상 둘 다에서 센다(한도의 셈만 — 한도 없는 지금 셈은 원본만).
+    #[test]
+    fn a_migrating_vm_counts_on_both_nodes() {
+        let (a, b) = (node(8192), node(8192));
+        let mut moving = sized("m", 2, 2048, &a);
+        moving.status.migration = Some(orbivisor_types::vm::MigrationStatus {
+            node: b.id,
+            task: Uuid::nil(),
+            disks: Vec::new(),
+        });
+        let mut inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![moving],
+            limits: limits(100, 100),
+            ..Inventory::default()
+        };
+        for indexed in [false, true] {
+            let assign = if indexed {
+                Assign::indexed(&inv)
+            } else {
+                Assign::default()
+            };
+            for n in [&a, &b] {
+                let room = inv.room(n, &[], &assign);
+                assert_eq!((room.vcpus, room.memory_mib), (2, 6144), "{indexed}");
+            }
+            // 덮어쓰기가 원본에만 두면 대상은 빈다.
+            let mut here = assign.clone();
+            here.place(inv.vms[0].id, a.id);
+            assert_eq!(inv.room(&b, &[], &here).vcpus, 4);
+            assert_eq!(inv.room(&a, &[], &here).vcpus, 2);
+            // skip
+            assert_eq!(inv.room(&b, &[inv.vms[0].id], &assign).vcpus, 4);
+        }
+        inv.limits = None;
+        assert_eq!(inv.room(&b, &[], &Assign::default()).memory_mib, 8192);
+        assert_eq!(inv.room(&a, &[], &Assign::default()).memory_mib, 6144);
+    }
+
+    /// 노드 덮어쓰기는 그 노드의 한도만 바꾼다.
+    #[test]
+    fn node_overrides_change_only_their_node() {
+        let (a, b) = (node(8192), node(8192));
+        let mut l = limits(100, 100).unwrap();
+        l.nodes.insert(
+            b.id,
+            orbivisor_types::overcommit::NodeOvercommit {
+                cpu_pct: Some(400),
+                memory_pct: None,
+            },
+        );
+        let inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            limits: Some(l),
+            ..Inventory::default()
+        };
+        let none = Assign::default();
+        assert!(vm_fits(&wanted(8, 512), &inv, &a, &none).is_err());
+        assert_eq!(vm_fits(&wanted(8, 512), &inv, &b, &none), Ok(()));
+        assert_eq!(schedule(&wanted(8, 512), &inv), Ok(b.id));
+    }
+
+    /// 도는 VM을 옮길 때는 도는 크기(핫플러그로 늘린 메모리)까지 센다.
+    #[test]
+    fn migrations_need_room_for_the_running_size() {
+        let (a, b) = (node(8192), node(8192));
+        let mut vm = sized("m", 1, 1024, &a);
+        let mut hw = RunningHardware::legacy(&vm.spec);
+        hw.memory_mib = 6144;
+        vm.status.hardware = Some(hw);
+        vm.status.node = Some(a.id);
+        let inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![vm.clone(), sized("x", 1, 4096, &b)],
+            limits: limits(100, 100),
+            ..Inventory::default()
+        };
+        let err = room_receives(&vm, &inv, &b).unwrap_err();
+        assert_eq!(
+            (err.code(), err.need, err.left),
+            ("overcommit_memory", 6144, 4096)
+        );
+        assert!(migration_fits(&vm, &inv, &b, &[]).is_err());
+    }
+
+    /// HA 용량 예약은 한도가 있으면 할당 가능 메모리(보통 메모리 × 비율)와 보통 메모리 몫으로 센다.
+    #[test]
+    fn ha_reserve_counts_allocatable_memory_under_limits() {
+        let (a, b) = (ha_node(8192), ha_node(8192));
+        let mut inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![placed(4096, &a, true)],
+            ..Inventory::default()
+        };
+        let settings = reserve(Some(HaReserve::Nodes(1)));
+        let mut vm = placed(4096, &b, true);
+        vm.spec.power = PowerState::Stopped;
+        assert!(ha_capacity(&inv, &settings, &vm).is_ok());
+        // ×0.5: 용량 8192, 예약 4096, 쓰는 4096 → 들지 않음
+        inv.limits = limits(400, 50);
+        let err = ha_capacity(&inv, &settings, &vm).unwrap_err();
+        assert_eq!(
+            (
+                err.capacity_mib,
+                err.reserve_mib,
+                err.used_mib,
+                err.need_mib
+            ),
+            (8192, 4096, 4096, 4096)
+        );
+        let check = reserve_check(&inv, HaReserve::Nodes(1));
+        assert_eq!(
+            (check.capacity_mib, check.used_mib, check.ok),
+            (8192, 4096, true)
+        );
+    }
+
+    /// 한도만 막을 때 가장 여유 있는 노드를 알린다. 다른 까닭(아키텍처)으로 막히면 알리지 않는다.
+    #[test]
+    fn overcommit_hints_name_the_node_with_most_room() {
+        let (mut a, mut b) = (node(8192), node(8192));
+        a.name = "a".into();
+        b.name = "b".into();
+        let inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![sized("x", 3, 1024, &a), sized("y", 2, 1024, &b)],
+            limits: limits(100, 100),
+            ..Inventory::default()
+        };
+        let hint = overcommit_hint(&wanted(4, 512), &inv, None).unwrap();
+        assert_eq!(
+            hint,
+            r#"no node has room for VM "new" within the overcommit limits (it needs 4 vCPUs and 512 MiB); most room: node "b" with 2 of 4 vCPUs and 7168 of 8192 MiB left"#
+        );
+        let mut x86 = wanted(4, 512);
+        x86.spec.machine = MachineType::Q35;
+        assert_eq!(overcommit_hint(&x86, &inv, None), None);
+        let old = Inventory {
+            limits: None,
+            ..inv.clone()
+        };
+        assert_eq!(overcommit_hint(&wanted(4, 512), &old, None), None);
     }
 }

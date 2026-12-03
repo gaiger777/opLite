@@ -4,11 +4,13 @@
 
 mod common;
 
-use common::{Client, Env};
+use std::sync::Arc;
+
+use common::{Client, Env, FakeStorage, vm_request};
 use orbivisor_types::node::{FEATURES, Node, NodeSpec, NodeStatus, OVERCOMMIT};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
-use orbivisor_types::vm::Arch;
+use orbivisor_types::vm::{Arch, VmSpec};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -48,6 +50,13 @@ async fn add_node(env: &Env, name: &str, edit: impl FnOnce(&mut Node)) -> Uuid {
     edit(&mut node);
     env.cluster.create(&node).await.unwrap();
     node.id
+}
+
+/// 이 노드에서 볼륨 Task를 받는 실행기를 `FakeStorage`로 바꾼다.
+async fn fake_storage(env: &mut Env) {
+    env.stop_runner().await;
+    env.start_runner_with(Arc::new(FakeStorage::default()))
+        .await;
 }
 
 fn stored(env: &Env) -> SettingsSpec {
@@ -314,4 +323,312 @@ async fn overcommit_waits_for_every_node_to_know_it() {
     // 다른 칸은 그대로 받는다.
     let (status, got) = set(&admin, json!({ "voters": 3 })).await;
     assert_eq!(status, StatusCode::OK, "{got}");
+}
+
+// -------------------------------------------------------------------------------------------------------------
+// 86-2: 한도를 지키는 곳
+// -------------------------------------------------------------------------------------------------------------
+
+/// `cores` vCPU·`memory_mib`의 VM 만들기 요청(켜짐/꺼짐, 노드)
+fn vm(name: &str, cores: u32, memory_mib: u32, running: bool, node: Option<Uuid>) -> Value {
+    let mut req = vm_request(name);
+    req["spec"]["cpu"]["cores"] = json!(cores);
+    req["spec"]["memory_mib"] = json!(memory_mib);
+    if running {
+        req["spec"]["power"] = json!("running");
+    }
+    if let Some(node) = node {
+        req["spec"]["node"] = json!(node);
+    }
+    req
+}
+
+/// 두 노드(이 노드와 `node2`, 4 스레드·8 GiB씩)에 CPU ×1.0·메모리 ×1.0 한도: 할당 가능 4 vCPU·8192 MiB씩
+async fn two_nodes_at_one(env: &mut Env) -> (Client, Uuid) {
+    fake_storage(env).await;
+    let admin = env.admin().await;
+    let node2 = add_node(env, "node2", |_| {}).await;
+    let (status, got) = set(
+        &admin,
+        json!({ "overcommit": { "cpu_pct": 100, "memory_pct": 100 } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    (admin, node2)
+}
+
+fn node_of(env: &Env, vm: &str) -> Option<Uuid> {
+    env.cluster
+        .get_by_name::<VmSpec>(vm)
+        .unwrap()
+        .unwrap()
+        .spec
+        .node
+}
+
+/// 만들기(켜진 채)와 켜기: 한도가 남은 노드로 가고, 어디에도 없으면 409 `no_node`에 노드마다 한도 글.
+#[tokio::test]
+async fn creates_and_starts_go_where_the_limit_leaves_room() {
+    let mut env = Env::start().await;
+    let (admin, node2) = two_nodes_at_one(&mut env).await;
+    let (status, body) = admin.post("/vms", vm("a", 4, 512, true, None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let first = node_of(&env, "a").unwrap();
+    let (status, body) = admin.post("/vms", vm("b", 4, 512, true, None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let second = node_of(&env, "b").unwrap();
+    assert_ne!(first, second);
+    assert!([env.node, node2].contains(&second));
+
+    // 셋째는 어디에도 들지 않는다.
+    let got = admin.post("/vms", vm("c", 1, 512, true, None)).await;
+    assert_error(&got, StatusCode::CONFLICT, "no_node");
+    let msg = got.1["message"].as_str().unwrap();
+    assert!(
+        msg.contains(
+            r#"node "node2" has 0 of 4 allocatable vCPUs left (4 used; 4 shared threads × 1.0); the VM needs 1 vCPUs"#
+        ),
+        "{msg}"
+    );
+    assert!(got.1["details"]["nodes"]["node2"].is_string(), "{}", got.1);
+
+    // 꺼진 채 만들기는 받고, 켜기가 막힌다.
+    let (status, body) = admin.post("/vms", vm("d", 1, 512, false, None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let got = admin.post("/vms/d/actions/start", json!({})).await;
+    assert_error(&got, StatusCode::CONFLICT, "no_node");
+
+    // 메모리도: CPU를 넉넉히 두고 메모리만 꽉 차게
+    let (status, got) = set(&admin, json!({ "overcommit": { "cpu_pct": 1600 } })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let got = admin.post("/vms", vm("big", 1, 8000, true, None)).await;
+    assert_error(&got, StatusCode::CONFLICT, "no_node");
+    assert!(
+        got.1["message"]
+            .as_str()
+            .unwrap()
+            .contains("allocatable memory left"),
+        "{}",
+        got.1
+    );
+    let (status, body) = admin.post("/vms", vm("fits", 1, 7680, true, None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // 한도를 끄면 옛 동작(넘쳐도 놓음)
+    let (status, got) = set(&admin, json!({ "overcommit": null })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let (status, body) = admin.post("/vms", vm("e", 4, 8000, true, None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+/// 노드를 고정한 꺼진 VM: 고정 노드에 자리가 없으면 다른 노드로 켜고, 아무 데도 없으면 409 `overcommit_cpu`.
+#[tokio::test]
+async fn pinned_starts_move_or_refuse_with_the_overcommit_code() {
+    let mut env = Env::start().await;
+    let (admin, node2) = two_nodes_at_one(&mut env).await;
+    let (status, body) = admin
+        .post("/vms", vm("full", 4, 512, true, Some(env.node)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin
+        .post("/vms", vm("pinned", 2, 512, false, Some(env.node)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, task) = admin.post("/vms/pinned/actions/start", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(node_of(&env, "pinned"), Some(node2));
+    // 이제 둘 다 찼다(node2: 2 + 2).
+    let (status, body) = admin
+        .post("/vms", vm("other", 2, 512, true, Some(node2)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin
+        .post("/vms", vm("late", 1, 512, false, Some(env.node)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let got = admin.post("/vms/late/actions/start", json!({})).await;
+    assert_error(&got, StatusCode::CONFLICT, "overcommit_cpu");
+    assert!(
+        got.1["message"]
+            .as_str()
+            .unwrap()
+            .contains("allocatable vCPUs left"),
+        "{}",
+        got.1
+    );
+}
+
+/// 라이브 마이그레이션: 대상의 한도를 넘으면 409 `overcommit_cpu`·`overcommit_memory`(사람 말 까닭).
+#[tokio::test]
+async fn migrations_into_a_full_node_are_refused() {
+    let mut env = Env::start().await;
+    let (admin, node2) = two_nodes_at_one(&mut env).await;
+    let (status, body) = admin
+        .post("/vms", vm("web", 2, 1024, false, Some(env.node)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (status, body) = admin
+        .post("/vms", vm("there", 3, 1024, true, Some(node2)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let got = admin
+        .post("/vms/web/migrate", json!({ "node": "node2" }))
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "overcommit_cpu");
+    assert!(
+        got.1["message"]
+            .as_str()
+            .unwrap()
+            .contains(r#"node "node2" has 1 of 4 allocatable vCPUs left (3 used; 4 shared threads × 1.0); the VM needs 2 vCPUs"#),
+        "{}",
+        got.1
+    );
+    // 메모리: CPU를 넉넉히, node2의 메모리를 거의 채운다.
+    let (status, got) = set(&admin, json!({ "overcommit": { "cpu_pct": 1600 } })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let (status, body) = admin
+        .post("/vms", vm("hog", 1, 7168, true, Some(node2)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let got = admin
+        .post("/vms/web/migrate", json!({ "node": "node2" }))
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "overcommit_memory");
+    assert!(
+        got.1["message"]
+            .as_str()
+            .unwrap()
+            .contains("allocatable memory left"),
+        "{}",
+        got.1
+    );
+}
+
+/// `/vm-checks`: 꺼진 채 만들 VM이 지금 어느 노드에도 한도 안에 들지 않으면 경고 `overcommit`(가장 여유 있는 노드)
+#[tokio::test]
+async fn vm_checks_warn_when_no_node_has_room_within_the_limits() {
+    let mut env = Env::start().await;
+    let (admin, _node2) = two_nodes_at_one(&mut env).await;
+    let (status, check) = admin
+        .post(
+            "/vm-checks",
+            json!({ "name": "new", "spec": vm("new", 8, 512, false, None)["spec"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{check}");
+    assert_eq!(check["ok"], true, "{check}");
+    let warn = check["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["code"] == "overcommit")
+        .unwrap_or_else(|| panic!("{check}"));
+    assert_eq!(warn["level"], "warn");
+    assert_eq!(warn["at"], "placement");
+    assert!(
+        warn["message"]
+            .as_str()
+            .unwrap()
+            .contains("most room: node"),
+        "{warn}"
+    );
+    // 들면 경고가 없다.
+    let (_, check) = admin
+        .post(
+            "/vm-checks",
+            json!({ "name": "new", "spec": vm("new", 2, 512, false, None)["spec"] }),
+        )
+        .await;
+    assert!(!check.to_string().contains("\"overcommit\""), "{check}");
+    assert!(check["start_node"].is_string(), "{check}");
+}
+
+/// 실행 중 vCPU·메모리 늘리기(핫플러그): 도는 노드의 한도를 넘으면 409 `overcommit_cpu`·`overcommit_memory`, 들면 받는다.
+#[tokio::test]
+async fn hotplug_growth_stays_within_the_limits() {
+    let mut env = Env::start().await;
+    let (admin, _node2) = two_nodes_at_one(&mut env).await;
+    let mut node = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    node.status.hotplug = Some(orbivisor_types::node::NodeHotplug {
+        cpu: true,
+        memory: true,
+        memory_prealloc: true,
+    });
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &node.status)
+        .await
+        .unwrap();
+    let mut req = vm("web", 2, 1024, false, Some(env.node));
+    req["spec"]["cpu"]["max_vcpus"] = json!(8);
+    req["spec"]["max_memory_mib"] = json!(8192);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (status, body) = admin
+        .post("/vms", vm("other", 1, 5120, true, Some(env.node)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let put = |cores: u32, memory: u32| {
+        let admin = &admin;
+        async move {
+            let (_, current) = admin.get("/vms/web").await;
+            let mut spec = current["spec"].clone();
+            spec["cpu"]["cores"] = json!(cores);
+            spec["memory_mib"] = json!(memory);
+            admin
+                .put(
+                    "/vms/web",
+                    json!({ "spec": spec }),
+                    current["revision"].as_u64(),
+                )
+                .await
+        }
+    };
+    // 4 스레드 × 1.0 = 4 vCPU: other 1 + web 4 = 5
+    let got = put(4, 1024).await;
+    assert_error(&got, StatusCode::CONFLICT, "overcommit_cpu");
+    // 8192 × 1.0: other 5120 + web 4096 = 9216
+    let got = put(2, 4096).await;
+    assert_error(&got, StatusCode::CONFLICT, "overcommit_memory");
+    assert!(
+        got.1["message"]
+            .as_str()
+            .unwrap()
+            .contains("the VM needs 4096 MiB"),
+        "{}",
+        got.1
+    );
+    // 들면 받는다.
+    let (status, body) = put(3, 3072).await;
+    assert!(status.is_success(), "{body}");
+}
+
+/// 비우기: 받을 노드가 한도에만 막히면 그 VM은 남고 까닭(가장 여유 있는 노드)이 Task에 남는다.
+#[tokio::test]
+async fn drains_leave_vms_that_no_node_has_room_for() {
+    let mut env = Env::start().await;
+    let (admin, node2) = two_nodes_at_one(&mut env).await;
+    let (status, body) = admin
+        .post("/vms", vm("web", 2, 512, false, Some(env.node)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let task = admin.act("web", "start").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (status, body) = admin
+        .post("/vms", vm("there", 3, 512, true, Some(node2)))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, task) = admin.post("/nodes/node1/drain", Value::Null).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let task = admin.wait_task(&task).await;
+    assert_eq!(task["status"]["state"], "failed", "{task}");
+    assert_eq!(
+        task["status"]["error"],
+        r#"1 VM(s) were not moved: web (no node has room for VM "web" within the overcommit limits (it needs 2 vCPUs and 512 MiB); most room: node "node2" with 1 of 4 vCPUs and 7680 of 8192 MiB left)"#
+    );
+    assert_eq!(node_of(&env, "web"), Some(env.node));
 }

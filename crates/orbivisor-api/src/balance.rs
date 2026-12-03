@@ -25,7 +25,7 @@ use crate::ha::{RELOCATE_WINDOW, ready};
 use crate::ha_health::Health;
 use crate::placement::{self, Assign};
 use crate::scheduler::{
-    Inventory, disk_moves, replica_migration_fits, replica_migration_fits_with,
+    Inventory, disk_moves, replica_migration_fits, replica_migration_fits_with, vm_small_mib,
 };
 use crate::score::{LOAD_STALE, Loads, NodeUse, Scorer, node_use, vm_cpu_share};
 
@@ -251,8 +251,8 @@ impl<'a> Model<'a> {
                 node: i,
                 cpu: used.cpu,
                 actual: loads.nodes[&node.id].mem_used_mib.map(|m| m as f64),
-                allocated: placement::allocated_mib(node, inv, &assign, &[]) as f64,
-                total: node.status.memory_mib as f64,
+                allocated: allocated_memory(node, inv, &assign) as f64,
+                total: memory_total(node, inv) as f64,
                 settled: live.get(&node.id).copied().unwrap_or(false),
                 migrated: migrated.contains(&node.id),
             });
@@ -475,7 +475,7 @@ pub fn target_ok(
     if from.status.hypervisor == HVF || to.status.hypervisor == HVF {
         return Err("macOS (HVF) node");
     }
-    if free_mib < i64::from(hotplug::allocated_memory_mib(vm)) {
+    if free_mib < i64::from(memory_of(inv, vm)) {
         return Err("not enough unassigned memory");
     }
     if replica_migration_fits_with(vm, inv, to, assign).is_err() {
@@ -687,12 +687,22 @@ fn fix_rules(
             .into_iter()
             .filter_map(|c| inv.nodes.iter().find(|n| n.id == c.node))
             .find(|to| {
-                let free = to.status.memory_mib as i64
-                    - placement::allocated_mib(to, inv, &work.assign, &[vm.id]) as i64;
+                // 한도가 있으면 할당 가능 기준의 남은 자리와 보통 메모리 몫(계획 86), 없으면 지금 셈
+                let (free, need) = match inv.limits {
+                    Some(_) => (
+                        inv.room(to, &[vm.id], &work.assign).memory_mib,
+                        vm_small_mib(vm),
+                    ),
+                    None => (
+                        to.status.memory_mib as i64
+                            - placement::allocated_mib(to, inv, &work.assign, &[vm.id]) as i64,
+                        vm.spec.memory_mib,
+                    ),
+                };
                 to.id != from.id
                     && to.status.hypervisor != HVF
                     && model.live.contains_key(&to.id)
-                    && free >= i64::from(vm.spec.memory_mib)
+                    && free >= i64::from(need)
                     && !model.health.blocks(vm, to, inv)
             });
         let Some(to) = to else {
@@ -712,6 +722,33 @@ fn fix_rules(
     }
 }
 
+/// 슬롯의 할당 메모리: 오버커밋 한도가 있으면(계획 86) 보통 메모리 몫([`vm_small_mib`]), 없으면 지금 셈
+/// ([`placement::allocated_mib`] — hugepages VM 포함)
+fn allocated_memory(node: &Node, inv: &Inventory, assign: &Assign) -> u64 {
+    match inv.limits {
+        Some(_) => (crate::scheduler::small_memory_mib(node) as i64
+            - placement::small_free(node, inv, assign, &[]))
+        .max(0) as u64,
+        None => placement::allocated_mib(node, inv, assign, &[]),
+    }
+}
+
+/// 슬롯의 메모리 분모: 오버커밋 한도가 있으면 보통 메모리(사용률은 물리 기준 — 계획 86), 없으면 노드 메모리 전체
+fn memory_total(node: &Node, inv: &Inventory) -> u64 {
+    match inv.limits {
+        Some(_) => crate::scheduler::small_memory_mib(node),
+        None => node.status.memory_mib,
+    }
+}
+
+/// 옮기는 VM의 메모리 몫: 한도가 있으면 보통 메모리 몫, 없으면 [`hotplug::allocated_memory_mib`]
+fn memory_of(inv: &Inventory, vm: &Vm) -> u32 {
+    match inv.limits {
+        Some(_) => vm_small_mib(vm),
+        None => hotplug::allocated_memory_mib(vm),
+    }
+}
+
 fn cost_mib(model: &Model, vm: &Vm) -> u64 {
     (model.rss(vm) as u64).max(u64::from(vm.spec.memory_mib))
 }
@@ -719,7 +756,7 @@ fn cost_mib(model: &Model, vm: &Vm) -> u64 {
 /// 계획한 옮기기를 반영한다(대상 노드가 아닌 원본·대상은 사용률이 없다).
 fn apply(model: &Model, work: &mut Work, vm_index: usize, from: &Node, to: &Node) {
     let vm = &model.inv.vms[vm_index];
-    let (rss, mem) = (model.rss(vm), f64::from(hotplug::allocated_memory_mib(vm)));
+    let (rss, mem) = (model.rss(vm), f64::from(memory_of(model.inv, vm)));
     if let Some(&s) = model.index.get(&from.id) {
         work.slots[s] = work.slots[s].with(model.share(vm, from), rss, mem, -1.0);
     }
@@ -783,7 +820,7 @@ fn best_move(
             .filter(|i| !work.done.contains(i) && inv.vms[**i].spec.node == Some(from.id));
         for &i in vms {
             let vm = &inv.vms[i];
-            let (rss, mem) = (model.rss(vm), f64::from(hotplug::allocated_memory_mib(vm)));
+            let (rss, mem) = (model.rss(vm), f64::from(memory_of(inv, vm)));
             let cost_mib = cost_mib(model, vm);
             let left = work.slots[s].with(model.share(vm, from), rss, mem, -1.0);
             for &t in targets.iter().filter(|t| **t != s) {
@@ -816,7 +853,11 @@ fn best_move(
                 {
                     continue;
                 }
-                let free = (work.slots[t].total - work.slots[t].allocated) as i64;
+                // 한도가 있으면 남은 자리는 할당 가능 기준이다(계획 86 — [`Inventory::room`]).
+                let free = match inv.limits {
+                    Some(_) => inv.room(to, &[vm.id], &work.assign).memory_mib,
+                    None => (work.slots[t].total - work.slots[t].allocated) as i64,
+                };
                 if target_ok(vm, from, to, inv, &work.assign, model.health, free).is_ok() {
                     best = Some(found);
                 }
@@ -1256,6 +1297,42 @@ mod tests {
         assert!(close(p.moves[0].gain, 0.15 - 0.08125));
         // 문턱 아래로 내려갔으므로 둘째 VM은 옮기지 않는다(옮기면 더 나빠지기도 한다).
         assert!(p.after.total * 100.0 <= 10.0);
+    }
+
+    /// 계획 86: 오버커밋 한도가 있으면 할당 가능 vCPU가 모자란 노드로는 옮기지 않는다(같은 모양의 클러스터에서 한도가 없으면
+    /// 옮긴다 — 위 시험).
+    #[test]
+    fn balancing_never_moves_a_vm_past_the_overcommit_limit() {
+        let (a, b) = (node("a", 4, 8192), node("b", 4, 8192));
+        let (a1, a2) = (vm("a1", 1, 1024, &a), vm("a2", 1, 1024, &a));
+        // b는 공유 4 스레드 × 1.0 = 4 vCPU를 이미 다 썼다(부하는 낮다).
+        let full = vm("b1", 4, 512, &b);
+        let mut inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![a2.clone(), a1.clone(), full.clone()],
+            ..Default::default()
+        };
+        let loads = loads(vec![
+            (
+                &a,
+                load(0.8, Some(2048), &[(&a1, 800, 512), (&a2, 800, 512)]),
+            ),
+            (&b, load(0.2, Some(2048), &[(&full, 10, 256)])),
+        ]);
+        let to_b = |p: &Plan| p.moves.iter().filter(|m| m.to == b.id).count();
+        let moved = plan_of(&inv, &loads, &settings(10), 5);
+        assert_eq!(to_b(&moved), 1, "{moved:?}");
+        inv.limits = Some(orbivisor_types::overcommit::OvercommitSettings {
+            cpu_pct: 100,
+            memory_pct: 100,
+            ..Default::default()
+        });
+        let p = plan_of(&inv, &loads, &settings(10), 5);
+        assert!(p.moves.is_empty(), "{p:?}");
+        // ×2.0이면 자리가 생겨 다시 옮긴다.
+        inv.limits.as_mut().unwrap().cpu_pct = 200;
+        let p = plan_of(&inv, &loads, &settings(10), 5);
+        assert_eq!(to_b(&p), 1, "{p:?}");
     }
 
     #[test]

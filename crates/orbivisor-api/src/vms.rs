@@ -48,7 +48,8 @@ use crate::resources::{
 use crate::revision::{TASK, WARNING};
 use crate::scheduler::{
     HaCapacity, Inventory, ScheduleError, cpu_receives, cpu_starts, disk_moves, ha_capacity,
-    host_cpu_warning, migration_fits, migration_moves, numa_receives, numa_starts, schedule_with,
+    host_cpu_warning, migration_fits, migration_moves, numa_receives, numa_starts, room_receives,
+    room_starts, schedule_with,
 };
 use crate::score::{self, Scorer};
 use crate::snapshots::{
@@ -2518,13 +2519,18 @@ fn start_spec(
                 })?;
                 spec.node = Some(other);
             } else if let Err(why) = starts_on(&me, &inv, &node, full)
+                .map_err(|why| ApiError::conflict("no_capacity", cpu_reason(state, principal, why)))
+                .and_then(|()| {
+                    // 계획 86: 오버커밋 한도(설정이 있을 때만)
+                    room_starts(&me, &inv, &node).map_err(|r| {
+                        ApiError::conflict(r.code(), cpu_reason(state, principal, r.to_string()))
+                    })
+                })
                 && stopped_now(state, id)?
             {
                 // 계획 63: 고정된 노드가 VM의 CPU를 켤 수 없으면(작업자가 켜지 않는다) 켤 수 있는 노드로.
-                // 계획 64: 전용 CPU·hugepages·NUMA 모양이 맞지 않아도 같다.
-                let other = schedule_with(&me, &inv, scorer).map_err(|_| {
-                    ApiError::conflict("no_capacity", cpu_reason(state, principal, why))
-                })?;
+                // 계획 64: 전용 CPU·hugepages·NUMA 모양이 맞지 않아도 같다. 계획 86: 한도에 자리가 없어도 같다.
+                let other = schedule_with(&me, &inv, scorer).map_err(|_| why)?;
                 spec.node = Some(other);
             }
         }
@@ -2599,6 +2605,8 @@ fn check_hotplug_room(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
 
 /// 핫플러그 계획 `plan`이 메모리를 바로 늘리면 VM이 도는 노드 `node`에 늘리는 만큼 미할당 메모리가 있어야 한다(409
 /// `no_capacity`).
+/// 오버커밋 한도가 있으면(계획 86) 메모리·공유 vCPU를 바로 늘릴 때 그 노드의 할당 가능 몫 안이어야 한다(409
+/// `overcommit_memory`·`overcommit_cpu`).
 fn check_hotplug_memory(
     inv: &Inventory,
     vm: &Vm,
@@ -2610,13 +2618,39 @@ fn check_hotplug_memory(
         hotplug::Step::SetMemory { plugged_mib } => Some(*plugged_mib),
         _ => None,
     });
+    // 계획 86: vCPU를 바로 늘리면 오버커밋 한도(설정이 있을 때만, 공유 vCPU만)
+    let vcpus = plan.steps.iter().find_map(|s| match s {
+        hotplug::Step::SetVcpus(n) => Some(u32::from(*n)),
+        _ => None,
+    });
+    if let (Some(want), Some(node), Some(_)) = (vcpus, node, &inv.limits)
+        && want > hw.vcpus()
+        && hw.cpu.policy != orbivisor_types::numa::CpuPolicy::Dedicated
+    {
+        let need = crate::scheduler::RoomNeed {
+            vcpus: want,
+            memory_mib: 0,
+        };
+        inv.room_check(node, need, &[vm.id], &Assign::default())
+            .map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;
+    }
     if let (Some(plugged), Some(node)) = (plugged, node) {
         // 다른 VM에 배정되지 않은 메모리에서 이 VM이 지금 도는 만큼을 뺀 것이 늘릴 수 있는 양이다(스펙은 이미 새 값일
         // 수 있다 — 다시 적용).
         let now = hw.memory_now();
         let want = hw.memory_mib + plugged;
+        // 계획 86: 한도가 있으면 할당 가능 메모리에서(hugepages VM은 풀에서 쓰므로 아래 NUMA 맞춤만)
+        let hugepages = hw.numa.as_ref().is_some_and(|n| n.page.is_some());
+        if inv.limits.is_some() && want > now && !hugepages {
+            let need = crate::scheduler::RoomNeed {
+                vcpus: 0,
+                memory_mib: want,
+            };
+            inv.room_check(node, need, &[vm.id], &Assign::default())
+                .map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;
+        }
         let free = inv.free_memory_mib(node, vm.id) - i64::from(now);
-        if want > now && free < i64::from(want - now) {
+        if inv.limits.is_none() && want > now && free < i64::from(want - now) {
             return Err(ApiError::conflict(
                 "no_capacity",
                 format!(
@@ -2709,7 +2743,8 @@ pub(crate) enum RuleCheck {
 /// 않았거나 스펙의 디스크·NIC가 도는 장치와 다르면 409 `vm_busy`다. 대상 노드가 위트니스이거나 오프라인이거나
 /// 유지보수 중이거나 호스트 종료 중이면 409 `node_unavailable`, HA VM인데 대상이 HA 가능 노드가 아니면 409 `ha_unsupported`,
 /// 스케줄러가 고를 수 없는 노드(풀, 대상 풀, 네트워크, 남은 메모리, VM이 켤 때 기록한 CPU 모델·플래그를 켤 수 없음)면
-/// 409 `no_capacity`다. 대상이 VM이 켤 때 기록한 NUMA 모양(전용 CPU·hugepages)을 받을 수 없으면 409
+/// 409 `no_capacity`다. 오버커밋 한도가 있고 대상의 할당 가능 vCPU·메모리가 모자라면 409 `overcommit_cpu`·`overcommit_memory`다
+/// (계획 86). 대상이 VM이 켤 때 기록한 NUMA 모양(전용 CPU·hugepages)을 받을 수 없으면 409
 /// `migration_unsupported`(까닭)다. 라이브 마이그레이션을 막는 CPU 플래그(`+invtsc`)로 도는 VM은 409 `migration_unsupported`다. `host`·`max` VM을 원본에 있던 CPU 플래그가 없는 노드로 옮기면 막지 않고 감사 detail에
 /// `cpu-warning: target node "n3" lacks …`를 남긴다. 대상 노드가 hard
 /// 배치 규칙을 어기면(자리 잡은 hard affinity 상대가 있는 VM 하나만 옮기기 포함) 409 `placement_rule`
@@ -3130,6 +3165,8 @@ async fn check_migration(
     // 계획 64: 대상이 켤 때 기록한 NUMA 모양(전용 CPU·hugepages·호스트 노드)을 받을 수 없으면 옮길 수 없다.
     numa_receives(&vm, &inv, &target)
         .map_err(|e| ApiError::conflict("migration_unsupported", e))?;
+    // 계획 86: 대상의 오버커밋 한도(설정이 있을 때만 — 노드 조건도 보지만 409 코드를 한도의 것으로)
+    room_receives(&vm, &inv, &target).map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;
     // CPU는 켤 때 기록한 것으로 본다(받는 쪽은 그대로 켠다).
     migration_fits(&vm, &inv, &target, &moves).map_err(|e| ApiError::conflict("no_capacity", e))?;
     // hugepages VM은 풀에서 쓴다(계획 64 §7 — 페이지는 위 NUMA 맞춤이 본다).

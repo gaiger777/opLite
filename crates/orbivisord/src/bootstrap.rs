@@ -1001,7 +1001,8 @@ pub(crate) mod tests {
                 "folder-workspaces",
                 "rule-builder",
                 "hardware-health",
-                "ai-assistant"
+                "ai-assistant",
+                "overcommit"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1072,7 +1073,8 @@ pub(crate) mod tests {
                 "folder-workspaces",
                 "rule-builder",
                 "hardware-health",
-                "ai-assistant"
+                "ai-assistant",
+                "overcommit"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1162,7 +1164,8 @@ pub(crate) mod tests {
                 "folder-workspaces",
                 "rule-builder",
                 "hardware-health",
-                "ai-assistant"
+                "ai-assistant",
+                "overcommit"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1432,6 +1435,7 @@ pub(crate) mod tests {
                     "rule-builder",
                     "hardware-health",
                     "ai-assistant",
+                    "overcommit",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()
