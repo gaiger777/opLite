@@ -254,8 +254,8 @@ pub struct TaskRunnerConfig {
     /// URL에서 받기(`volume-download`)가 루프백·링크 로컬·사설망 주소에서도 받는지(opld `[download] allow_private`,
     /// 기본 false — 노드 안쪽이나 클라우드 메타데이터에 닿지 않게)
     pub download_allow_private: bool,
-    /// 지운 VM의 상태 디렉터리(`{state_dir}/vm/{id}`)는 마지막으로 바뀐 지 이만큼 지나야 지운다(계획 59 §10, 기본
-    /// 1시간). 정리는 `tag_sweep`마다 돈다.
+    /// VM을 지울 때 놓친 상태 디렉터리(`{state_dir}/vm/{id}`)는 마지막으로 바뀐 지 이만큼 지나야 지운다(계획 59 §10, 기본
+    /// 1시간). 정리는 `tag_sweep`마다 돈다. 이 노드가 지우기를 본 VM의 디렉터리는 기다리지 않고 바로 지운다.
     pub state_dir_min_age: Duration,
     /// 이 노드의 CPU 다시 읽기(계획 63). 없으면 `node-cpu-probe` Task는 실패한다.
     pub cpu: Option<Arc<dyn crate::cpu::CpuRefresher>>,
@@ -474,12 +474,25 @@ async fn run(ctx: Arc<Ctx>, mut shutdown: oneshot::Receiver<()>, unmounted: Vec<
                         else {
                             continue;
                         };
-                        if task.spec.node == ctx.config.node
+                        // 지운 VM의 상태 디렉터리를 그 id가 대상인 Task 때문에 두었으면(라이브 복원 버리기·전환) 끝난 뒤에 지운다.
+                        if task.status.state.is_finished() {
+                            let (ctx, target) = (ctx.clone(), task.spec.target);
+                            tokio::spawn(async move {
+                                firmware::remove_deleted_state_dir(&ctx, target).await;
+                            });
+                        } else if task.spec.node == ctx.config.node
                             && task.status.state == TaskState::Pending
                             && !started.contains(&task.id)
                         {
                             start(&ctx, &mut started, &mut running, &mut by_target, task, false);
                         }
+                    }
+                    // 지운 VM의 상태 디렉터리는 바로 지운다(놓친 것은 `sweep_state_dirs`가 뒤에 지운다).
+                    Ok(WatchEvent::Deleted { kind: Kind::Vm, resource, .. }) => {
+                        let ctx = ctx.clone();
+                        tokio::spawn(async move {
+                            firmware::remove_deleted_state_dir(&ctx, resource.id).await;
+                        });
                     }
                     Ok(WatchEvent::Reset { .. }) | Err(_) => continue 'sync,
                     Ok(_) => {}

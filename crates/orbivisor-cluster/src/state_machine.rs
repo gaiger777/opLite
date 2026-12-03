@@ -714,10 +714,25 @@ impl RaftSnapshotBuilder<TypeConfig> for StateMachine {
             .run(move |db| Self::save_snapshot(db, &meta, &data).map(|()| (meta, data)))
             .await
             .map_err(|e| StorageIOError::write_snapshot(None, &e))?;
+        let _ = tokio::task::spawn_blocking(release_freed_memory).await;
         Ok(Snapshot {
             meta,
             snapshot: Box::new(Cursor::new(data)),
         })
+    }
+}
+
+/// 풀어 준 메모리를 운영체제에 돌려준다(glibc `malloc_trim` — 그 밖의 할당자에서는 아무 일도 없다).
+///
+/// 스냅샷을 만들면 본문의 세 배쯤(리소스·이력 줄의 사본과 JSON)을 잠깐 쓴다. 그 일은 `spawn_blocking` 스레드에서 돌고 glibc는
+/// 스레드마다 다른 arena를 주며, 풀린 arena의 메모리는 꼭대기가 아니면 돌려주지 않는다. 그래서 스냅샷이 클수록, 만든 스레드가
+/// 여럿일수록 RSS가 남았다(12시간 soak: 스냅샷 95 MiB에 RSS 124 → 787 MiB. 같은 파일로 스냅샷을 아홉 번 만들면 126 → 1254 MiB,
+/// 만든 뒤마다 이것을 부르면 110 MiB 안팎 — docs/reliability.md).
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim`은 인자가 수 하나이고 할당자 자신의 잠금으로 다른 스레드의 할당과 함께 돌 수 있다.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 
@@ -783,6 +798,7 @@ impl RaftStateMachine<TypeConfig> for StateMachine {
             })
             .await
             .map_err(|e| StorageIOError::read_snapshot(Some(meta.signature()), &e))?;
+        let _ = tokio::task::spawn_blocking(release_freed_memory).await;
         Ok(())
     }
 
