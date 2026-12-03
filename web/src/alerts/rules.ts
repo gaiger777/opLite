@@ -11,6 +11,7 @@ type Op = Schemas["AlertOp"];
 export type LinkRole = Schemas["LinkRole"];
 export type HaAlertLevel = Schemas["HaAlertLevel"];
 export type RunwayResource = Schemas["RunwayResource"];
+export type OvercommitResource = Schemas["OvercommitResource"];
 
 export const CONDITION_KINDS: readonly ConditionKind[] = [
   "node_metric",
@@ -49,7 +50,11 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   // 용량(계획 81 §3.7) — 리더가 HA 대비 판정과 용량 예측으로 평가한다.
   "ha_capacity_insufficient",
   "capacity_runway",
+  // 오버커밋(계획 86) — 리더가 노드의 켜기로 된 VM 몫을 설정 비율과 견준다. 트리에 넣지 않는다.
+  "overcommit_exceeded",
 ];
+/** `overcommit_exceeded`가 보는 자원(기본 둘 다) */
+export const OVERCOMMIT_RESOURCES: readonly OvercommitResource[] = ["any", "cpu", "memory"];
 export const HA_ALERT_LEVELS: readonly HaAlertLevel[] = ["insufficient", "degraded"];
 /** `capacity_runway`가 볼 수 있는 자원(비면 서버가 실제 셋 cpu·memory·pool_used를 본다) */
 export const RUNWAY_RESOURCES: readonly RunwayResource[] = [
@@ -128,9 +133,16 @@ export function isBackupStore(kind: ConditionKind): boolean {
   );
 }
 
-/** 용량 조건(서버 `AlertCondition::is_capacity`, 계획 81) */
+/**
+ * 용량 조건(서버 `AlertCondition::is_capacity`, 계획 81)과 오버커밋 넘침(`is_overcommit`, 계획 86): 폼의 "용량" 묶음에 들고 트리에
+ * 넣지 못한다.
+ */
 export function isCapacity(kind: ConditionKind): boolean {
-  return kind === "ha_capacity_insufficient" || kind === "capacity_runway";
+  return (
+    kind === "ha_capacity_insufficient" ||
+    kind === "capacity_runway" ||
+    kind === "overcommit_exceeded"
+  );
 }
 
 /** 링크 조건(서버 `AlertCondition::is_link`) */
@@ -238,6 +250,8 @@ export interface RuleForm {
   /** `capacity_runway`의 날 수(글)와 자원(비면 실제 셋) */
   runwayDays: string;
   runwayResources: RunwayResource[];
+  /** `overcommit_exceeded`의 자원 */
+  ocResource: OvercommitResource;
   /** 폼이 고치지 않는 조건(인증서 조건 — `CONDITION_KINDS` 밖)의 받은 값. 고치면 그대로 돌려보낸다(문턱값을 지키려고). */
   rawCondition?: AlertCondition;
 }
@@ -266,6 +280,7 @@ export function emptyRuleForm(): RuleForm {
     haLevel: "insufficient",
     runwayDays: "30",
     runwayResources: [],
+    ocResource: "any",
   };
 }
 
@@ -288,6 +303,7 @@ export function conditionFields(c: AlertCondition): Partial<RuleForm> {
       runwayDays: String(c.days ?? 30),
       runwayResources: [...(c.resources ?? [])],
     }),
+    ...(c.kind === "overcommit_exceeded" && { ocResource: c.resource ?? "any" }),
     ...(!CONDITION_KINDS.includes(c.kind) && { rawCondition: c }),
   };
 }
@@ -421,6 +437,8 @@ export function conditionOf(form: RuleForm): AlertCondition {
     }
     case "ha_capacity_insufficient":
       return { kind: form.kind, level: form.haLevel };
+    case "overcommit_exceeded":
+      return { kind: form.kind, resource: form.ocResource };
     case "capacity_runway":
       return {
         kind: form.kind,

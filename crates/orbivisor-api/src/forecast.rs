@@ -21,12 +21,13 @@ use orbivisor_types::forecast::{
     self, ClusterForecast, DAY_MS, DEFAULT_VCPU_RATIO, DEFAULT_WINDOW, DEMAND_ALLOC_COVERED,
     DEMAND_BUSY_CORES, DEMAND_COVERED, DEMAND_MEM_ALLOC, DEMAND_MEM_RSS, DEMAND_VCPUS_ALLOC,
     DayKind, ForecastPartial, ForecastResponse, HORIZON_CAP_DAYS, Hour6Cell, MAX_VCPU_RATIO,
-    NodeForecast, PoolForecast, Trend, TrendUnit, WINDOWS,
+    NodeForecast, PoolForecast, RatioSource, Trend, TrendUnit, WINDOWS,
 };
 use orbivisor_types::metrics::{
     Cf, HistoryQuery, HistoryReply, HistoryScope, MAX_HISTORY_POINTS, Tier,
 };
 use orbivisor_types::node::{CAPACITY_FORECAST, Node, NodeSpec};
+use orbivisor_types::overcommit::{self, OvercommitSettings};
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec, is_shared};
 use orbivisor_types::vm::VmSpec;
 use serde::Deserialize;
@@ -48,7 +49,8 @@ pub(crate) const FORECAST_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 pub struct ForecastParams {
     /// 직선을 맞추는 창(일): 14, 28, 56, 91. 기본 28.
     pub window: Option<u32>,
-    /// 할당 vCPU 기준 = 공유 스레드 × 이 비율(0보다 크고 64 이하, 기본 4)
+    /// "만약" 할당 vCPU 기준 = 공유 스레드 × 이 비율(0보다 크고 64 이하). 없으면 설정 `overcommit`의 비율(노드마다 실효
+    /// CPU·메모리 비율, 계획 86), 설정이 없으면 4.
     pub vcpu_ratio: Option<f64>,
 }
 
@@ -121,14 +123,15 @@ pub async fn get_forecast(
             "window {window} is not one of 14, 28, 56, 91"
         )));
     }
-    let ratio = params.vcpu_ratio.unwrap_or(DEFAULT_VCPU_RATIO);
-    if !(ratio.is_finite() && ratio > 0.0 && ratio <= MAX_VCPU_RATIO) {
+    if let Some(ratio) = params.vcpu_ratio
+        && !(ratio.is_finite() && ratio > 0.0 && ratio <= MAX_VCPU_RATIO)
+    {
         return Err(ApiError::bad_request(format!(
             "vcpu_ratio {ratio} is out of range: use a number above 0 and at most {MAX_VCPU_RATIO}"
         )));
     }
     require_forecast(&state.cluster)?;
-    let response = cached(&state, window, ratio).await?;
+    let response = effective(&state, window, params.vcpu_ratio).await?;
     let mut response = response.as_ref().clone();
     // 풀은 볼 수 있는 것만(캐시는 모든 주체가 함께 쓴다, 계획 62)
     let pools = state.cluster.list::<StoragePoolSpec>()?.1;
@@ -176,6 +179,80 @@ pub(crate) async fn cached(
         })
         .await?;
     Ok(with_ratio(response, ratio))
+}
+
+/// 할당 기준 비율을 정한 예측(계획 86): 질의 `query`가 있으면 그 비율("만약", `ratio_source: query`), 없으면 설정
+/// `overcommit`의 노드마다 실효 비율(`settings` — [`with_limits`]), 설정이 없으면 옛 기본 4.0(`default`). `GET /forecast`와
+/// 경보 `capacity_runway`가 쓴다.
+pub(crate) async fn effective(
+    state: &AppState,
+    window: u32,
+    query: Option<f64>,
+) -> Result<Arc<ForecastResponse>, ApiError> {
+    let tagged = |r: Arc<ForecastResponse>, source| {
+        let mut r = r.as_ref().clone();
+        r.ratio_source = Some(source);
+        Arc::new(r)
+    };
+    if let Some(ratio) = query {
+        return Ok(tagged(
+            cached(state, window, ratio).await?,
+            RatioSource::Query,
+        ));
+    }
+    let limits = crate::settings::current(&state.cluster)?.spec.overcommit;
+    match limits {
+        None => Ok(tagged(
+            cached(state, window, DEFAULT_VCPU_RATIO).await?,
+            RatioSource::Default,
+        )),
+        Some(limits) => {
+            let base = cached(state, window, 1.0).await?;
+            let nodes = state.cluster.list::<NodeSpec>()?.1;
+            Ok(Arc::new(with_limits(&base, &limits, &nodes)))
+        }
+    }
+}
+
+/// 비율 1로 센 예측을 설정 `limits`의 노드마다 실효 비율로 맞춘다(계획 86): 노드의 할당 vCPU 기준 = 공유 스레드 × CPU
+/// 비율, 할당 메모리 기준 = 보통 메모리 × 메모리 비율. 클러스터 기준은 온라인 노드(위트니스 빼고)의 그 합이다. 실제
+/// 사용(CPU·메모리) 기준은 물리 그대로다(사용률은 늘 물리 기준).
+fn with_limits(
+    base: &ForecastResponse,
+    limits: &OvercommitSettings,
+    nodes: &[Node],
+) -> ForecastResponse {
+    let refit = |t: &Trend, capacity: f64| {
+        forecast::fit(
+            &t.daily,
+            capacity,
+            t.unit,
+            base.generated_at,
+            base.window_days,
+            HORIZON_CAP_DAYS,
+        )
+    };
+    let pct = |p: u16| f64::from(p) / 100.0;
+    let mut r = base.clone();
+    r.vcpu_ratio = pct(limits.cpu_pct);
+    r.memory_ratio = Some(pct(limits.memory_pct));
+    r.ratio_source = Some(RatioSource::Settings);
+    for row in &mut r.nodes {
+        let (cpu, memory, _) = limits.effective(row.id);
+        row.vcpus_alloc = refit(&row.vcpus_alloc, row.vcpus_alloc.capacity * pct(cpu));
+        row.memory_alloc = refit(&row.memory_alloc, row.memory_alloc.capacity * pct(memory));
+    }
+    let (mut vcpus, mut memory) = (0.0, 0.0);
+    for n in nodes.iter().filter(|n| !n.spec.witness && n.status.online) {
+        let (cpu, mem, _) = limits.effective(n.id);
+        vcpus += f64::from(overcommit::shared_threads(n)) * pct(cpu);
+        memory += overcommit::normal_memory_mib(n) as f64 * pct(mem);
+    }
+    r.cluster.vcpus_alloc = refit(&base.cluster.vcpus_alloc, vcpus);
+    r.cluster.memory_alloc = refit(&base.cluster.memory_alloc, memory);
+    forecast::lower_if_partial(&mut r.cluster.vcpus_alloc, &r.partial);
+    forecast::lower_if_partial(&mut r.cluster.memory_alloc, &r.partial);
+    r
 }
 
 /// 비율 1로 센 예측을 `ratio`의 할당 vCPU 기준(공유 스레드 × 비율)으로 다시 맞춘다. 다른 추세는 비율과 상관없다. 같은
@@ -351,6 +428,8 @@ async fn compute(
         generated_at: now,
         window_days: window,
         vcpu_ratio: ratio,
+        ratio_source: None,
+        memory_ratio: None,
         revision,
         cluster: cluster_trends,
         nodes: node_rows,
@@ -739,6 +818,7 @@ mod tests {
             numa: vec![],
             storage: vec![],
             disks: vec![],
+            limits: None,
         };
         let mut reply = demand(28, |_| 0.0, -28, None);
         let flat = |v: f32| {
@@ -824,6 +904,8 @@ mod tests {
             generated_at: NOW,
             window_days: 28,
             vcpu_ratio: 4.0,
+            ratio_source: None,
+            memory_ratio: None,
             revision: 1,
             cluster: ClusterForecast {
                 cpu: t.clone(),

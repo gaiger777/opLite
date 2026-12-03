@@ -196,7 +196,11 @@ function MemorySection({ cap, vms, history }: { cap: NodeCapacity; vms: Vm[]; hi
     .slice(0, 5);
   return (
     <Section title={t("physical.memory.title")}>
-      <MeterFacts hideLabel label={t("physical.table.memory")} parts={memoryMeter(t, row.memory)} />
+      <MeterFacts
+        hideLabel
+        label={t("physical.table.memory")}
+        parts={memoryMeter(t, row.memory, row.limits)}
+      />
       {installed && (
         <p className="text-xs text-muted-foreground tabular-nums">
           {memoryInstalledText(t, installed)}

@@ -48,6 +48,11 @@ pub struct Capacity {
     pub shared_pools: Vec<SharedPoolCapacity>,
     /// 온라인 노드의 합과 공유 풀
     pub totals: CapacityTotals,
+    /// 오버커밋 한도를 권한다(계획 86 §4.4): 모든 노드가 기능 `overcommit`을 아는데 설정 `overcommit`이 없다(업그레이드한
+    /// 클러스터 — 한도 없는 옛 동작). 옛 노드의 답에는 없다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub overcommit_suggested: bool,
 }
 
 /// 노드 하나의 용량
@@ -71,6 +76,11 @@ pub struct NodeCapacity {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub disks: Vec<DiskCapacity>,
+    /// 오버커밋 한도(계획 86): 할당 가능(물리 × 비율)·켜기로 된 VM의 몫(스케줄러와 같은 셈)·만든 모든 VM의 몫·넘침. 설정
+    /// `overcommit`이 없으면(한도 없음) 없고, 옛 노드의 답에도 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub limits: Option<crate::overcommit::NodeLimits>,
 }
 
 /// CPU
@@ -280,6 +290,10 @@ pub struct CapacityTotals {
     pub memory: MemoryCapacity,
     /// 온라인 노드의 로컬 풀과 공유 풀의 합
     pub storage: StorageTotals,
+    /// 온라인 노드 한도의 합(계획 86 — 한도가 없으면 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub limits: Option<crate::overcommit::LimitTotals>,
 }
 
 /// 스토리지 합. `total_bytes`·`used_bytes`는 풀마다의 값의 합이라(옛 뜻 그대로) 한 디스크에 풀이 여럿이면 그만큼 겹쳐 센다 —
@@ -494,6 +508,7 @@ fn node_capacity(
         numa,
         storage,
         disks,
+        limits: None,
     }
 }
 
@@ -731,6 +746,7 @@ fn totals(nodes: &[NodeCapacity], shared: &[SharedPoolCapacity]) -> CapacityTota
         cpu,
         memory,
         storage,
+        limits: None,
     }
 }
 

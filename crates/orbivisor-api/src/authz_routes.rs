@@ -136,6 +136,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 운영자 대시보드(계획 75): 모든 노드의 포트·용량을 보이므로 루트 `cluster.read`
     ("GET", "/topology/physical", Root(ClusterRead)),
     ("GET", "/capacity", Root(ClusterRead)),
+    ("POST", "/overcommit/preview", Root(ClusterRead)),
     // 용량 예측(계획 81): 모든 노드의 용량·기록을 보이므로 루트 `cluster.read`
     ("GET", "/forecast", Root(ClusterRead)),
     ("POST", "/nodes/{key}/upgrade", Root(ClusterAdmin)),

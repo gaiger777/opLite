@@ -1,6 +1,7 @@
 //! 클러스터 설정 `GET/PATCH /api/v1/settings`. 리소스가 없으면 기본값으로 보고 처음 PATCH가 만든다.
 //! 구독 키 문자열은 API로 내보내지 않는다([`public`]).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -9,8 +10,9 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::history::HistorySettings;
 use orbivisor_types::node::{
-    CPU_MODELS, FAST_HA, HA_PLACEMENT, METRICS_HISTORY, PLACEMENT, TWO_FACTOR,
+    CPU_MODELS, FAST_HA, HA_PLACEMENT, METRICS_HISTORY, Node, NodeSpec, PLACEMENT, TWO_FACTOR,
 };
+use orbivisor_types::overcommit::{MemoryRiskAck, OvercommitError, OvercommitSettings};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use orbivisor_types::settings::{
     Channel, DEFAULT_DR_PARALLEL, DEFAULT_HA_START_CONCURRENCY, HaReserve, MAX_DR_PARALLEL,
@@ -119,6 +121,170 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default, minimum = 1, maximum = 32)]
     pub dr_max_parallel: Option<u8>,
+    /// 오버커밋률(계획 86): `null`이면 한도 없는 옛 동작으로 되돌린다. 객체면 준 칸만 바꾼다(아직 없으면 추천값 ×4.0·×1.0에
+    /// 얹는다) — `cpu_pct`(100~1600), `memory_pct`(50~150), `nodes`(노드 id → 덮어쓰기, `null`이면 그 노드의 덮어쓰기를
+    /// 지움, 덮어쓰기의 칸이 `null`이면 그 칸을 지움). 범위 밖은 400 `invalid_overcommit`, 없는 노드·위트니스는 400.
+    /// 메모리 비율이 어디서든 100을 넘으면 `acknowledge_memory_risk`가 있거나 이미 그만큼 확인했어야 한다(아니면 409
+    /// `memory_risk_unacknowledged`). 모든 노드가 `overcommit`을 알아야 한다.
+    #[serde(default, deserialize_with = "crate::backup_jobs::present")]
+    #[schema(value_type = Option<OvercommitPatch>, nullable, default)]
+    pub overcommit: Option<Option<OvercommitPatch>>,
+    /// 메모리 비율 ×1.0 초과의 위험(메모리를 되찾는 장치가 없어 실제로 넘치면 VM이 강제 종료될 수 있음)을 안다고
+    /// 확인한다. 서버가 누가·언제·몇 %를 `overcommit.memory_ack`에 적고 감사에 남긴다.
+    #[serde(default)]
+    #[schema(default)]
+    pub acknowledge_memory_risk: bool,
+}
+
+/// 오버커밋률에서 바꿀 값(계획 86)
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OvercommitPatch {
+    #[serde(default)]
+    #[schema(nullable = false, minimum = 100, maximum = 1600)]
+    pub cpu_pct: Option<u16>,
+    #[serde(default)]
+    #[schema(nullable = false, minimum = 50, maximum = 150)]
+    pub memory_pct: Option<u16>,
+    /// 노드 id → 덮어쓰기. 준 노드만 바꾼다. `null`이나 두 칸 모두 `null`인 덮어쓰기는 그 노드의 덮어쓰기를 지운다.
+    #[serde(default)]
+    #[schema(value_type = BTreeMap<String, NodeOvercommitPatch>, nullable = false, default)]
+    pub nodes: BTreeMap<Uuid, Option<NodeOvercommitPatch>>,
+}
+
+/// 노드 하나의 덮어쓰기에서 바꿀 값. `null`인 칸은 지운다(클러스터 값을 따름), 없는 칸은 그대로.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NodeOvercommitPatch {
+    #[serde(default, deserialize_with = "crate::backup_jobs::present")]
+    #[schema(value_type = Option<u16>, nullable, default, minimum = 100, maximum = 1600)]
+    pub cpu_pct: Option<Option<u16>>,
+    #[serde(default, deserialize_with = "crate::backup_jobs::present")]
+    #[schema(value_type = Option<u16>, nullable, default, minimum = 50, maximum = 150)]
+    pub memory_pct: Option<Option<u16>>,
+}
+
+impl OvercommitPatch {
+    /// 준 값만 `current`(없으면 추천값)에 합친다. 덮어쓰기가 모두 비면 그 노드 항목을 지운다.
+    fn apply(&self, current: Option<&OvercommitSettings>) -> OvercommitSettings {
+        let mut next = current.cloned().unwrap_or_default();
+        if let Some(p) = self.cpu_pct {
+            next.cpu_pct = p;
+        }
+        if let Some(p) = self.memory_pct {
+            next.memory_pct = p;
+        }
+        for (id, patch) in &self.nodes {
+            let Some(patch) = patch else {
+                next.nodes.remove(id);
+                continue;
+            };
+            let entry = next.nodes.entry(*id).or_default();
+            if let Some(p) = patch.cpu_pct {
+                entry.cpu_pct = p;
+            }
+            if let Some(p) = patch.memory_pct {
+                entry.memory_pct = p;
+            }
+            if entry.is_empty() {
+                next.nodes.remove(id);
+            }
+        }
+        next
+    }
+}
+
+/// 오버커밋 설정 `next`의 메모리 위험 확인을 정한다(설계 §4.3): 모든 메모리 %가 100 이하이면 지우고, 요청이 확인했으면
+/// 새로 적고(`by`·지금·가장 큰 %), 이미 있는 확인이 그만큼을 덮으면 그대로 두며, 아니면 409 `memory_risk_unacknowledged`.
+/// 새로 적었으면 true다. 이미 있는 확인이 덮으면 확인을 다시 보내도 새로 적지 않는다(리뷰 M9 — 메모리를 올리지 않은
+/// 바꿈이 누가·언제를 덮어쓰지 않게).
+fn settle_memory_ack(
+    next: &mut OvercommitSettings,
+    previous: Option<&OvercommitSettings>,
+    acknowledged: bool,
+    by: &str,
+) -> Result<bool, ApiError> {
+    let max = next.max_memory_pct();
+    if max <= 100 {
+        next.memory_ack = None;
+        return Ok(false);
+    }
+    if let Some(ack) = previous
+        .and_then(|p| p.memory_ack.clone())
+        .filter(|a| a.max_pct >= max)
+    {
+        next.memory_ack = Some(ack);
+        return Ok(false);
+    }
+    if acknowledged {
+        next.memory_ack = Some(MemoryRiskAck {
+            by: by.to_string(),
+            at: crate::auth::unix_now(),
+            max_pct: max,
+        });
+        return Ok(true);
+    }
+    Err(ApiError::conflict(
+        "memory_risk_unacknowledged",
+        format!(
+            "a memory ratio of {} needs acknowledge_memory_risk: this build cannot reclaim memory (no balloon or KSM), so if VMs really use more than the node has, the kernel kills VMs",
+            orbivisor_types::overcommit::ratio_text(max)
+        ),
+    ))
+}
+
+/// 오버커밋 설정을 검증한다(400 `invalid_overcommit`).
+pub(crate) fn check_overcommit(next: &OvercommitSettings, nodes: &[Node]) -> Result<(), ApiError> {
+    next.validate(nodes).map_err(|e| match e {
+        OvercommitError::Range(m) => {
+            ApiError::new(StatusCode::BAD_REQUEST, "invalid_overcommit", m)
+        }
+        OvercommitError::Node(m) => ApiError::bad_request(m),
+    })
+}
+
+/// 감사 설명: `overcommit cpu ×4.0 memory ×1.0 nodes=1` 또는 `overcommit off`
+fn overcommit_note(next: Option<&OvercommitSettings>) -> String {
+    use orbivisor_types::overcommit::ratio_text;
+    match next {
+        None => "settings overcommit off".to_string(),
+        Some(s) => format!(
+            "settings overcommit cpu {} memory {} nodes={}",
+            ratio_text(s.cpu_pct),
+            ratio_text(s.memory_pct),
+            s.nodes.len()
+        ),
+    }
+}
+
+/// 지운 노드의 덮어쓰기를 걷어 낸다(`nodes`에 없는 id).
+fn drop_gone_nodes(spec: &mut SettingsSpec, nodes: &[Node]) {
+    if let Some(o) = spec.overcommit.as_mut() {
+        drop_gone_overrides(o, nodes);
+    }
+}
+
+/// 지운 노드(`nodes`에 없는 id)의 덮어쓰기를 뺀다 — 미리 보기가 지금 설정에 남은 낡은 항목으로 400을 내지 않게(리뷰 M3).
+pub(crate) fn drop_gone_overrides(o: &mut OvercommitSettings, nodes: &[Node]) {
+    o.nodes.retain(|id, _| nodes.iter().any(|n| n.id == *id));
+}
+
+/// 노드를 지우면 그 노드의 오버커밋 덮어쓰기를 지운다(`DELETE /nodes/{key}`). 없으면 쓰지 않는다.
+pub(crate) async fn forget_overcommit_node(cluster: &Cluster, node: Uuid) -> Result<(), ApiError> {
+    let has = current(cluster)?
+        .spec
+        .overcommit
+        .is_some_and(|o| o.nodes.contains_key(&node));
+    if has {
+        write(cluster, None, |spec| {
+            if let Some(o) = spec.overcommit.as_mut() {
+                o.nodes.remove(&node);
+            }
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 /// 설정 이력 보존 한도에서 바꿀 값
@@ -485,11 +651,21 @@ pub async fn patch_settings(
         && req.acme.is_none()
         && req.history.is_none()
         && req.dr_max_parallel.is_none()
+        && req.overcommit.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history or dr_max_parallel",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel or overcommit",
         ));
     }
+    // 옛 노드는 설정 `overcommit`을 풀지 못한다(계획 86, 검증보다 먼저). 검증·확인은 쓰기 안에서 지금 설정에 합쳐 한다.
+    if req.overcommit.is_some() || req.acknowledge_memory_risk {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::OVERCOMMIT)?;
+    }
+    let overcommit_nodes = match &req.overcommit {
+        Some(_) => state.cluster.list::<NodeSpec>()?.1,
+        None => Vec::new(),
+    };
+    let overcommit_notes = std::sync::Mutex::new(Vec::new());
     // 옛 노드는 설정 `dr_max_parallel`을 풀지 못한다(계획 76, 검증보다 먼저).
     if let Some(n) = req.dr_max_parallel {
         crate::cluster::require_feature(&state.cluster, orbivisor_types::node::DR_PLANS)?;
@@ -678,9 +854,54 @@ pub async fn patch_settings(
         if let Some(n) = req.dr_max_parallel {
             spec.dr_max_parallel = (n != DEFAULT_DR_PARALLEL).then_some(n);
         }
+        // `null`은 옛 동작(한도 없음). 지운 노드의 덮어쓰기는 걷어 낸 뒤 합치고 검증한다.
+        if let Some(patch) = &req.overcommit {
+            drop_gone_nodes(spec, &overcommit_nodes);
+            let previous = spec.overcommit.clone();
+            let mut notes = Vec::new();
+            spec.overcommit = match patch {
+                None => None,
+                // 한도가 꺼진 채 노드 덮어쓰기만 주면 클러스터 전체에 추천값이 몰래 켜진다: 먼저 켜게 한다.
+                Some(patch)
+                    if previous.is_none()
+                        && patch.cpu_pct.is_none()
+                        && patch.memory_pct.is_none()
+                        && !patch.nodes.is_empty() =>
+                {
+                    return Err(ApiError::bad_request(
+                        "the overcommit limits are off; turn them on first (overcommit {} for the recommended ×4.0 / ×1.0, or give cpu_pct and memory_pct)",
+                    ));
+                }
+                Some(patch) => {
+                    let mut next = patch.apply(previous.as_ref());
+                    check_overcommit(&next, &overcommit_nodes)?;
+                    if settle_memory_ack(
+                        &mut next,
+                        previous.as_ref(),
+                        req.acknowledge_memory_risk,
+                        &principal.name,
+                    )? {
+                        notes.push(format!(
+                            "memory overcommit {} acknowledged by {}",
+                            orbivisor_types::overcommit::ratio_text(next.max_memory_pct()),
+                            principal.name
+                        ));
+                    }
+                    Some(next)
+                }
+            };
+            if spec.overcommit != previous {
+                notes.insert(0, overcommit_note(spec.overcommit.as_ref()));
+            }
+            *overcommit_notes.lock().unwrap() = notes;
+        }
         Ok(())
     })
     .await?;
+    let overcommit_notes = overcommit_notes.into_inner().unwrap();
+    if !overcommit_notes.is_empty() {
+        audit.detail(overcommit_notes.join("; "));
+    }
     let cpu_notes = cpu_notes.into_inner().unwrap();
     if !cpu_notes.is_empty() {
         audit.detail(format!("settings {}", cpu_notes.join(" ")));

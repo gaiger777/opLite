@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { ApiError } from "@/api/client";
 import type { Node } from "@/api/types";
 import { useHaReadiness, useStepPreview } from "@/capacity/api";
-import { HiddenVms, SimError } from "@/capacity/parts";
+import { HiddenVms, SimError, StrandedReason } from "@/capacity/parts";
 import { LEVEL_TONE, strandedCount } from "@/capacity/ReadinessChip";
 import { StatusChip } from "@/components/StatusChip";
 
@@ -73,7 +73,10 @@ export function NodeFailurePanel({ node }: { node: Node }) {
               {stranded.map((s) => (
                 <li key={s.vm}>
                   <span className="font-medium">{s.vm_name}</span>
-                  <span className="text-muted-foreground"> — {s.reason}</span>
+                  <span className="text-muted-foreground">
+                    {" — "}
+                    <StrandedReason reason={s.reason} />
+                  </span>
                 </li>
               ))}
             </ul>

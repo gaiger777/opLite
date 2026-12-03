@@ -118,6 +118,8 @@ pub(crate) struct Step {
     pub labels_changed: bool,
     /// 만들기가 되살릴 옛 id(지운 것 살리기)
     pub reuse_id: Option<Uuid>,
+    /// 감사 줄에 함께 적을 말([`super::kinds::Adapter::audit_note`] — 메모리 위험 확인)
+    pub note: Option<String>,
 }
 
 /// 저장한 계획(받은 노드 메모리에 30분 — §8.3)
@@ -657,6 +659,7 @@ fn delete_step(
         spec_changed: false,
         labels_changed: false,
         reuse_id: None,
+        note: None,
     };
     (step, view)
 }
@@ -743,6 +746,7 @@ async fn plan_doc(
         spec_changed: false,
         labels_changed: false,
         reuse_id: None,
+        note: None,
     };
     let mut view = StepView {
         n,
@@ -869,18 +873,18 @@ async fn plan_doc(
                 problems.push(forbidden(kind, &name));
                 return Ok(blocked(view, step, problems));
             }
-            problems.extend(
-                a.precheck(Check {
-                    state,
-                    principal,
-                    name: &name,
-                    labels: &step.labels,
-                    desired: &store,
-                    live: None,
-                    planned,
-                })
-                .await?,
-            );
+            let check = Check {
+                state,
+                principal,
+                name: &name,
+                labels: &step.labels,
+                desired: &store,
+                live: None,
+                planned,
+                annotations: &doc.metadata.annotations,
+            };
+            step.note = a.audit_note(&check);
+            problems.extend(a.precheck(check).await?);
             let mut changes = diff(&json!({}), &normalized);
             mask(kind, &mut changes);
             view.diff = changes;
@@ -976,18 +980,18 @@ async fn plan_doc(
                 }
             }
             if problems.is_empty() && step.spec_changed {
-                problems.extend(
-                    a.precheck(Check {
-                        state,
-                        principal,
-                        name: &name,
-                        labels: &step.labels,
-                        desired: &desired,
-                        live: Some(live),
-                        planned,
-                    })
-                    .await?,
-                );
+                let check = Check {
+                    state,
+                    principal,
+                    name: &name,
+                    labels: &step.labels,
+                    desired: &desired,
+                    live: Some(live),
+                    planned,
+                    annotations: &doc.metadata.annotations,
+                };
+                step.note = a.audit_note(&check);
+                problems.extend(a.precheck(check).await?);
             }
             if kind == ManifestKind::Vm {
                 view.restart = super::kinds::vm_needs_restart(&state.cluster, live.id, &desired);

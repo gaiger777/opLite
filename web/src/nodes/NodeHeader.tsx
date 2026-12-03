@@ -9,9 +9,12 @@ import { ReasonButton, ReasonList } from "@/components/Reason";
 import { ResourceHeader } from "@/components/ResourceHeader";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { LimitValue } from "@/dashboard/MeterFacts";
+import { cpuLimitSub, memoryLimitSub } from "@/dashboard/texts";
 import { formatCapacity } from "@/lib/format";
 import { isFrozen, useNodeActions } from "@/nodes/NodeActions";
 import { usePermissions } from "@/auth/usePermissions";
+import { useCapacity } from "@/physical/api";
 import { NodeSdnCell } from "@/sdn/chips";
 import { strayNodes, useSdn } from "@/sdn/sdn";
 
@@ -32,6 +35,9 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
   const witness = node.spec.witness;
   const drain = actions.write && !witness ? actions.drainReason(node) : null;
   const askAi = useAssistantAllowed();
+  // 오버커밋 한도(계획 86): 켜기로 된 VM ÷ 할당 가능(물리 × 배율). 한도가 없거나 루트 읽기가 없으면 없다.
+  const capacity = useCapacity(usePermissions().has("cluster.read") && !witness);
+  const limits = capacity.data?.nodes.find((n) => n.id === node.id)?.limits;
   const menu = actions.write || node.status.updates || !witness || askAi;
   return (
     <>
@@ -97,6 +103,47 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
           },
           { label: t("nodes.cpus"), value: node.status.cpus },
           { label: t("nodes.memory"), value: formatCapacity(node.status.memory_mib) },
+          ...(limits
+            ? [
+                {
+                  label: t("nodes.ocCpu"),
+                  value: (
+                    <span
+                      data-node-limit="cpu"
+                      className="flex flex-wrap items-baseline gap-x-1.5 whitespace-normal"
+                    >
+                      <LimitValue
+                        text={t("home.cpuAllocShort", {
+                          vcpus: limits.vcpus_committed,
+                          threads: limits.vcpus_allocatable,
+                        })}
+                        value={limits.vcpus_committed}
+                        total={limits.vcpus_allocatable}
+                        over={limits.over_cpu}
+                        sub={cpuLimitSub(t, limits)}
+                      />
+                    </span>
+                  ),
+                },
+                {
+                  label: t("nodes.ocMemory"),
+                  value: (
+                    <span
+                      data-node-limit="memory"
+                      className="flex flex-wrap items-baseline gap-x-1.5 whitespace-normal"
+                    >
+                      <LimitValue
+                        text={`${formatCapacity(limits.memory_committed_mib)} / ${formatCapacity(limits.memory_allocatable_mib)}`}
+                        value={limits.memory_committed_mib}
+                        total={limits.memory_allocatable_mib}
+                        over={limits.over_memory}
+                        sub={memoryLimitSub(t, limits)}
+                      />
+                    </span>
+                  ),
+                },
+              ]
+            : []),
           { label: t("nodes.vms"), value: vms ?? "—" },
           // SDN(OVN) chassis·중앙 역할(계획 65). SDN을 세우지 않았으면 없다.
           ...(node.status.sdn

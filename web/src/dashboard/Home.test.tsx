@@ -8,6 +8,7 @@ import { NODE_LIVE_KEY } from "@/dashboard/usage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE, vm } from "@/test/fixtures";
+import { limits } from "@/test/overcommit";
 import { CAP_A, CAP_B, CAPACITY, LAB, SVC01, SVC02 } from "@/test/physical";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -695,5 +696,49 @@ it("counts pools on one disk once and splits disk use on the home cards, node ca
   await waitFor(() => expect(disk).toHaveTextContent("1.2 GiB/ 2.1 GiB (57 %)· I/O"));
   expect(disk).toHaveTextContent("Disk 6 GiB / 38.6 GiB (1 disk(s), 3 pools share)");
   expect(within(disk).getByRole("img", { name: /^Backups are on the same disk/ })).toBeVisible();
+  await expectNoAxeViolations(container);
+});
+
+// 계획 86-5: 오버커밋 한도가 있으면 노드 카드의 할당 = 켜기로 된 VM ÷ 할당 가능(물리 × 배율), 넘으면 "초과" 꼬리표와 문제 칩
+it("shows the allocatable limit on node cards, this node's ratio and an over tag", async () => {
+  home({
+    capacity: {
+      ...CAPACITY,
+      nodes: [
+        { ...CAP_A, limits: limits({ vcpus_defined: 40 }) },
+        {
+          ...CAP_B,
+          storage: [],
+          memory: { ...CAP_B.memory, overcommit: 0.5 },
+          limits: limits({
+            source: "node",
+            cpu_pct: 800,
+            vcpus_allocatable: 64,
+            vcpus_committed: 70,
+            over_cpu: true,
+          }),
+        },
+      ],
+    },
+  });
+  const { container } = renderPage(<DashboardPage />);
+  const a = await screen.findByRole("group", { name: "node-a" });
+  const facts = (card: HTMLElement, r: string) =>
+    card.querySelector<HTMLElement>(`[data-resource-line="${r}"] [data-facts]`)!;
+  // ×2.5 넘는 옛 "할당"(있는 모든 VM ÷ 스레드)이 아니라 한도 줄, 만든 VM 전체가 넘으면 한 줄 더
+  expect(facts(a, "cpu")).toHaveTextContent(
+    "Allocated3 / 32 vCPU8 physical × 4· all VMs 40 vCPU — over if all start",
+  );
+  expect(facts(a, "mem")).toHaveTextContent("Allocated4 GiB / 16 GiB16 GiB physical × 1");
+  expect(facts(a, "cpu").querySelector("[data-over]")).toBeNull();
+  const b = screen.getByRole("group", { name: "node-b" });
+  expect(facts(b, "cpu")).toHaveTextContent("Allocated70 / 64 vCPUOver");
+  expect(facts(b, "cpu")).toHaveTextContent("8 physical · this node ×8");
+  expect(facts(b, "cpu").querySelector("[data-over]")).toHaveAttribute(
+    "title",
+    expect.stringMatching(/only new starts are blocked/),
+  );
+  // 문제 칩도 서버의 넘침을 따른다(메모리 ×1.5였던 옛 판정이 아니라)
+  expect(within(b).getByText("Attention")).toBeInTheDocument();
   await expectNoAxeViolations(container);
 });

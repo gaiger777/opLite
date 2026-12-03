@@ -842,6 +842,27 @@ pub struct HistoryRestoreRequest {
     /// Terraform이 관리하는 객체도 되돌린다
     #[serde(default)]
     pub force_conflicts: bool,
+    /// 설정을 되돌려 메모리 오버커밋이 지금 확인한 %보다 오르면 그 위험을 안다(계획 86 리뷰 I5 — 없으면 그 단계가 막힘)
+    #[serde(default)]
+    pub acknowledge_memory_risk: bool,
+}
+
+/// 되돌릴 설정 문서에 메모리 위험 확인을 단다(요청이 확인했을 때 — 리뷰 I5).
+fn acknowledge(doc: &mut Manifest, acknowledged: bool) {
+    if acknowledged && doc.kind == ManifestKind::Settings {
+        doc.metadata.annotations.insert(
+            orbivisor_types::manifest::ACK_MEMORY_RISK_ANNOTATION.into(),
+            "true".into(),
+        );
+    }
+}
+
+/// 감사 설명 뒤에 단계의 말(메모리 위험 확인 — 리뷰 I5)을 붙인다.
+pub(crate) fn with_notes(mut detail: String, steps: &[plan::Step]) -> String {
+    for note in steps.iter().filter_map(|s| s.note.as_ref()) {
+        detail.push_str(&format!("; {note}"));
+    }
+    detail
 }
 
 /// 되돌릴 매니페스트를 만들 때의 문제
@@ -1042,6 +1063,7 @@ fn push_blocked(
         spec_changed: false,
         labels_changed: false,
         reuse_id: None,
+        note: None,
     });
     plan.view.summary = summarize(&plan.view.steps);
 }
@@ -1150,13 +1172,14 @@ pub async fn restore_one(
     } else {
         None
     };
-    let (doc, warnings) = match restore_doc(&world, mk, &rec, live.as_ref(), name.as_deref()) {
+    let (mut doc, warnings) = match restore_doc(&world, mk, &rec, live.as_ref(), name.as_deref()) {
         Ok(d) => d,
         Err(Unrestorable::Blocked(p)) => {
             blocked = Some(p);
             (Manifest::new(mk, rec.name.clone(), Value::Null), Vec::new())
         }
     };
+    acknowledge(&mut doc, req.acknowledge_memory_risk);
     let doc_key =
         crate::declarative::kinds::key_of_doc(&doc).unwrap_or_else(|_| doc.metadata.name.clone());
     let a = adapter(mk).ok_or_else(|| ApiError::internal("no adapter"))?;
@@ -1194,11 +1217,14 @@ pub async fn restore_one(
         }
     };
     warn(&mut made, mk, &doc.metadata.name, warnings);
-    let detail = format!(
-        "history restore {} {} -> r{}",
-        mk.kind().as_str(),
-        doc.metadata.name,
-        rec.revision
+    let detail = with_notes(
+        format!(
+            "history restore {} {} -> r{}",
+            mk.kind().as_str(),
+            doc.metadata.name,
+            rec.revision
+        ),
+        &made.steps,
     );
     finish(&state, made, req.dry_run, &audit, detail).await
 }
@@ -1255,6 +1281,9 @@ pub struct PointRestoreRequest {
     pub reason: Option<String>,
     #[serde(default)]
     pub force_conflicts: bool,
+    /// 설정을 되돌려 메모리 오버커밋이 지금 확인한 %보다 오르면 그 위험을 안다(계획 86 리뷰 I5)
+    #[serde(default)]
+    pub acknowledge_memory_risk: bool,
 }
 
 /// 시점 판단(줄이 그 시점 앞인지)
@@ -1498,7 +1527,8 @@ pub async fn restore_point(
                     }
                 }
                 match restore_doc(&world, mk, r, live.as_ref(), None) {
-                    Ok((doc, w)) => {
+                    Ok((mut doc, w)) => {
+                        acknowledge(&mut doc, req.acknowledge_memory_risk);
                         if live.is_none() && adapter(mk).is_some_and(|a| a.keeps_id_on_restore()) {
                             let key = crate::declarative::kinds::key_of_doc(&doc)
                                 .unwrap_or_else(|_| doc.metadata.name.clone());
@@ -1537,7 +1567,10 @@ pub async fn restore_point(
         .clone()
         .or_else(|| scope.apply_set.as_ref().map(|s| format!("set {s}")))
         .unwrap_or_else(|| "selected objects".into());
-    let detail = format!("history restore {scope_desc} at {at_desc} ({count} objects)");
+    let detail = with_notes(
+        format!("history restore {scope_desc} at {at_desc} ({count} objects)"),
+        &made.steps,
+    );
     finish(&state, made, req.dry_run, &audit, detail).await
 }
 

@@ -248,7 +248,8 @@
       "POST /ai/proposals/{id}/reject": "Reject an AI assistant proposal",
       "PUT /ai/settings": "Change the AI assistant settings",
       "DELETE /ai/settings": "Delete the AI assistant settings (including the key)",
-      "POST /ai/settings/test": "Test the AI assistant connection"
+      "POST /ai/settings/test": "Test the AI assistant connection",
+      "POST /overcommit/preview": "Preview overcommit ratios"
     },
     "vmAction": {
       "start": "Start",
@@ -296,6 +297,9 @@
         "proposal": {
           "create": "AI assistant proposed a change"
         }
+      },
+      "settings": {
+        "update": "Cluster settings changed ({{key}})"
       }
     },
     "ui": {

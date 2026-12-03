@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use orbivisor_types::hotplug;
 use orbivisor_types::node::Node;
+use orbivisor_types::overcommit::vm_shared_vcpus;
 use orbivisor_types::placement::{HaGroup, PlacementRule, RuleKind};
 use orbivisor_types::vm::{PowerState, Vm};
 use uuid::Uuid;
@@ -40,6 +41,10 @@ struct Sums {
     allocated: BTreeMap<Uuid, u64>,
     /// [`vm_small_mib`]의 합
     small: BTreeMap<Uuid, u64>,
+    /// 오버커밋 한도의 셈(계획 86): 차지한 노드마다([`occupied`] — 마이그레이션 중이면 원본·대상 둘 다) 공유 vCPU와
+    /// [`vm_small_mib`]의 합
+    occupied_vcpus: BTreeMap<Uuid, u64>,
+    occupied_small: BTreeMap<Uuid, u64>,
     index: BTreeMap<Uuid, usize>,
 }
 
@@ -53,6 +58,10 @@ impl Assign {
                 *sums.allocated.entry(node).or_default() +=
                     u64::from(hotplug::allocated_memory_mib(v));
                 *sums.small.entry(node).or_default() += u64::from(vm_small_mib(v));
+            }
+            for node in occupied(v, &Assign::default()) {
+                *sums.occupied_vcpus.entry(node).or_default() += u64::from(vm_shared_vcpus(v));
+                *sums.occupied_small.entry(node).or_default() += u64::from(vm_small_mib(v));
             }
         }
         Self(BTreeMap::new(), Some(Arc::new(sums)))
@@ -81,18 +90,27 @@ impl Assign {
         )
     }
 
-    /// 표가 있으면 노드 `node`에 자리 잡은 VM(`skip` 빼고, 덮어쓰기를 따름)의 합: `f`는 VM 하나의 몫, `base`는 표의 합
+    /// 표가 있으면 노드 `node`에 자리 잡은 VM(`skip` 빼고, 덮어쓰기를 따름)의 합: `f`는 VM 하나의 몫, `base`는 표의 합.
+    /// `both`면 마이그레이션 중인 VM을 대상에도 센다([`occupied`] — 오버커밋 한도의 셈).
     fn sum_on(
         &self,
         inv: &Inventory,
         node: &Node,
         skip: &[Uuid],
+        both: bool,
         f: impl Fn(&Vm) -> u64,
         base: impl Fn(&Sums) -> u64,
     ) -> Option<u64> {
         let sums = self.1.as_ref()?;
         let mut total = base(sums);
-        let here = |v: &Vm| v.spec.node == Some(node.id) && v.spec.power == PowerState::Running;
+        let none = Assign::default();
+        let here = |v: &Vm| {
+            if both {
+                occupied(v, &none).contains(&node.id)
+            } else {
+                v.spec.node == Some(node.id) && v.spec.power == PowerState::Running
+            }
+        };
         for (id, placed) in &self.0 {
             let Some(&i) = sums.index.get(id) else {
                 continue;
@@ -110,7 +128,11 @@ impl Assign {
         skipped.dedup();
         for id in skipped {
             if let Some(&i) = sums.index.get(id)
-                && placed_on(&inv.vms[i], node, self)
+                && (if both {
+                    occupied(&inv.vms[i], self).contains(&node.id)
+                } else {
+                    placed_on(&inv.vms[i], node, self)
+                })
             {
                 total -= f(&inv.vms[i]);
             }
@@ -349,12 +371,19 @@ fn group<'a>(vm: &Vm, inv: &'a Inventory) -> Option<&'a HaGroup> {
     inv.groups.iter().find(|g| &g.name == name)
 }
 
-/// [`Inventory::free_memory_mib`]과 같되 [`Assign`]의 자리를 따른다(보통 메모리 — hugepages 풀과 hugepages VM은 빼고).
+/// [`Inventory::free_memory_mib`]과 같되 [`Assign`]의 자리를 따른다(보통 메모리 — hugepages 풀과 hugepages VM은 빼고,
+/// 오버커밋 한도가 있으면 할당 가능 메모리 기준 — [`Inventory::room`]).
 fn free_mib(vm: &Vm, node: &Node, inv: &Inventory, assign: &Assign) -> i64 {
+    inv.room(node, &[vm.id], assign).memory_mib
+}
+
+/// 한도 없는 남은 보통 메모리: 보통 메모리 − 실행하기로 된 VM(`skip` 빼고, [`Assign`]을 따름)의 [`vm_small_mib`]
+pub(crate) fn small_free(node: &Node, inv: &Inventory, assign: &Assign, skip: &[Uuid]) -> i64 {
     let indexed = assign.sum_on(
         inv,
         node,
-        &[vm.id],
+        skip,
+        false,
         |v| u64::from(vm_small_mib(v)),
         |s| s.small.get(&node.id).copied().unwrap_or_default(),
     );
@@ -364,10 +393,48 @@ fn free_mib(vm: &Vm, node: &Node, inv: &Inventory, assign: &Assign) -> i64 {
     let used: u64 = inv
         .vms
         .iter()
-        .filter(|v| v.id != vm.id && placed_on(v, node, assign))
+        .filter(|v| !skip.contains(&v.id) && placed_on(v, node, assign))
         .map(|v| u64::from(vm_small_mib(v)))
         .sum();
     small_memory_mib(node) as i64 - used as i64
+}
+
+/// 오버커밋 한도의 쓴 몫(계획 86): 노드를 차지한 VM(`skip` 빼고, [`occupied`] — [`Assign`]을 따르고 마이그레이션 중이면
+/// 원본·대상 둘 다)의 공유 vCPU 합과 [`vm_small_mib`] 합
+pub(crate) fn committed(
+    node: &Node,
+    inv: &Inventory,
+    assign: &Assign,
+    skip: &[Uuid],
+) -> (u64, u64) {
+    let vcpus = assign.sum_on(
+        inv,
+        node,
+        skip,
+        true,
+        |v| u64::from(vm_shared_vcpus(v)),
+        |s| s.occupied_vcpus.get(&node.id).copied().unwrap_or_default(),
+    );
+    let small = assign.sum_on(
+        inv,
+        node,
+        skip,
+        true,
+        |v| u64::from(vm_small_mib(v)),
+        |s| s.occupied_small.get(&node.id).copied().unwrap_or_default(),
+    );
+    if let (Some(vcpus), Some(small)) = (vcpus, small) {
+        return (vcpus, small);
+    }
+    inv.vms
+        .iter()
+        .filter(|v| !skip.contains(&v.id) && occupied(v, assign).contains(&node.id))
+        .fold((0, 0), |(c, m), v| {
+            (
+                c + u64::from(vm_shared_vcpus(v)),
+                m + u64::from(vm_small_mib(v)),
+            )
+        })
 }
 
 /// 이 VM이 이 노드에서 실행하기로 됐다([`Assign`]의 자리를 따름).
@@ -384,6 +451,7 @@ pub fn allocated_mib(node: &Node, inv: &Inventory, assign: &Assign, skip: &[Uuid
         inv,
         node,
         skip,
+        false,
         |v| u64::from(hotplug::allocated_memory_mib(v)),
         |s| s.allocated.get(&node.id).copied().unwrap_or_default(),
     );

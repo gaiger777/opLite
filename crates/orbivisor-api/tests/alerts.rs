@@ -3148,7 +3148,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     let all = orbivisor_types::alert::default_safety_rules();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
@@ -3160,6 +3160,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-hw-memory-errors",
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
+            "default-overcommit-exceeded",
         ]
     );
     // 하나를 지우고 새 리더(새 엔진)가 와도 다시 생기지 않는다.
@@ -3169,7 +3170,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 5);
+    assert_eq!(names(&rig.env).len(), 6);
     engine.shutdown().await;
 }
 
@@ -3211,6 +3212,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-hw-memory-errors",
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
+            "default-overcommit-exceeded",
         ]
     );
     let mark = rig
@@ -3255,7 +3257,8 @@ async fn hardware_defaults_wait_for_every_node() {
             .filter(|r| r.spec.condition.is_hardware())
             .count()
     };
-    assert_eq!(default_rules(&rig.env).len(), 15);
+    // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`은 안다 — 계획 86 규칙 하나는 깔린다).
+    assert_eq!(default_rules(&rig.env).len(), 16);
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3284,10 +3287,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 19
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 20
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 19);
+    assert_eq!(default_rules(&rig.env).len(), 20);
     engine.shutdown().await;
 }
 
@@ -3397,6 +3400,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-node-joined",
             "default-node-link-down",
             "default-node-offline",
+            "default-overcommit-exceeded",
             "default-sdn-quorum-lost",
         ]
     );
@@ -3422,7 +3426,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 17);
+    assert_eq!(default_rules(&rig.env).len(), 18);
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4068,8 +4072,8 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
         capacity_marked(&rig.env)
     })
     .await;
-    // 용량 둘과 하드웨어 넷(계획 82)
-    assert_eq!(default_rules(&rig.env).len(), 19);
+    // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86)
+    assert_eq!(default_rules(&rig.env).len(), 20);
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4092,7 +4096,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 18);
+    assert_eq!(default_rules(&rig.env).len(), 19);
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -4303,5 +4307,73 @@ async fn capacity_runway_fires_for_a_pool_filling_within_the_days() {
         .map(|x| (x["rule_name"].clone(), x["subject"]["kind"].clone()))
         .collect();
     assert_eq!(firing, [(json!("runway-30"), json!("pool"))], "{a}");
+    engine.shutdown().await;
+}
+
+/// 계획 86: `overcommit_exceeded` — 노드의 켜기로 된 VM 몫이 설정 비율의 할당 가능을 넘으면(비율을 낮춘 뒤) 그 노드에
+/// 울리고, 비율을 올리거나 한도를 끄면 풀린다. 한도가 없으면 울리지 않는다. 트리에는 넣지 못한다.
+#[tokio::test]
+async fn overcommit_alerts_fire_per_node_and_resolve() {
+    use orbivisor_types::vm::VmSpec;
+
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    let admin = rig.env.admin().await;
+    let (status, body) = admin
+        .post(
+            "/alert-rules",
+            json!({"name": "tree", "spec": {"condition": {"kind": "any", "of": [
+                {"kind": "node_offline"}, {"kind": "overcommit_exceeded"}]},
+                "severity": "warning", "targets": ["ops"]}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    rig.rule(
+        "oc",
+        json!({"condition": {"kind": "overcommit_exceeded", "resource": "memory"},
+               "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    // 어느 노드에도 들지 않는 메모리로 켜기로 된 VM(저장소에만 — 한도는 켜기를 막지만 이미 도는 VM이다)
+    let vm: orbivisor_types::vm::Vm = Resource::new(
+        "huge",
+        serde_json::from_value::<VmSpec>(json!({
+            "cpu": { "cores": 1 }, "memory_mib": 4_000_000, "machine": "virt",
+            "power": "running", "node": rig.env.node,
+        }))
+        .unwrap(),
+    );
+    rig.env.cluster.create(&vm).await.unwrap();
+    let engine = rig.engine();
+    settle().await;
+    assert!(rig.hook.hits().is_empty());
+
+    let (status, body) = admin
+        .patch("/settings", json!({"overcommit": {"cpu_pct": 1600}}), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let hits = rig.hook.wait(1).await;
+    let v = hits[0].json();
+    assert_eq!(v["state"], "firing", "{v}");
+    assert_eq!(v["rule"], "oc");
+    assert_eq!(v["subject"]["kind"], "node");
+    assert_eq!(v["subject"]["id"], rig.env.node.to_string());
+    assert!(
+        v["detail"]
+            .as_str()
+            .unwrap()
+            .contains("is over its overcommit limit: 4000000 of"),
+        "{v}"
+    );
+
+    let (status, body) = admin
+        .patch("/settings", json!({"overcommit": null}), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    settle().await;
+    rig.clock.advance(RESOLVE_AFTER_MS + 1000);
+    let hits = rig.hook.wait(2).await;
+    assert_eq!(hits[1].json()["state"], "resolved", "{:?}", hits[1].json());
+    rig.wait_alerts(|a| state_of(a).is_empty()).await;
     engine.shutdown().await;
 }
