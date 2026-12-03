@@ -175,7 +175,10 @@ describe("overview", () => {
     );
     // 하드웨어 요약
     const hw = screen.getByRole("region", { name: "Hardware" });
-    expect(hw).toHaveTextContent("Disksweb-root · 16 GiB · local · virtio-blk");
+    // 디스크: 실제 사용(볼륨 상태) / 할당
+    expect(hw).toHaveTextContent(
+      "Disksweb-root · 1 GiB used of 16 GiB allocated · local · virtio-blk",
+    );
     expect(hw).toHaveTextContent("Network interfaceslan · 52:54:00:00:00:01");
     expect(hw).toHaveTextContent("Firmware & bootUEFI · boots disk0");
     // 설정 표와 접어 둔 고급 값

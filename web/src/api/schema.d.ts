@@ -9797,6 +9797,40 @@ export interface components {
         Direction: "in" | "out";
         /** @enum {string} */
         DiskBus: "virtio-blk" | "sata";
+        /** @description 노드 로컬 풀이 놓인 디스크(파일시스템·장치) 하나. 그 위의 풀을 모아 한 번 센다. */
+        DiskCapacity: {
+            /**
+             * @description 백업 풀이 VM 디스크 풀(백업 풀이 아니거나 볼륨이 있는 풀)과 이 디스크를 같이 쓴다 — 디스크가 고장 나면 VM 디스크와
+             *     그 백업을 함께 잃는다.
+             */
+            backups_shared?: boolean;
+            /** @description 노드가 알린 장치(`dev:64768`·`lvm-thin:vg/tp`·`zfs:tank/vm`). 장치를 알리지 않은 풀은 `pool:{풀 이름}`(풀마다 따로). */
+            device: string;
+            /** @description 그 위의 풀(이름 순) */
+            pools: string[];
+            /**
+             * Format: int64
+             * @description 그 풀들에 있는 이 노드 볼륨의 `size_bytes` 합
+             */
+            provisioned_bytes: number;
+            /**
+             * Format: int64
+             * @description 디스크 전체(그 풀들이 알린 값 가운데 큰 것 — 같은 파일시스템이라 같다)
+             */
+            total_bytes: number;
+            /**
+             * Format: int64
+             * @description 디스크 전체의 사용(운영체제·이미지·백업 등 모두)
+             */
+            used_bytes: number;
+            /** Format: int32 */
+            volumes: number;
+            /**
+             * Format: int64
+             * @description 그 가운데 VM 디스크(볼륨)의 실제 사용(`status.allocated_bytes` 합 — 모르는 볼륨은 0). `used − 이것`이 그 밖의 자료다.
+             */
+            volumes_used_bytes: number;
+        };
         /**
          * @description 마이그레이션이 복사하는 디스크 하나: 볼륨 `volume`을 대상 노드의 풀 `pool`에 `format`으로 만든다.
          *     원본 풀·형식은 볼륨 기록에 그대로 있다(확정 전에는 바꾸지 않는다).
@@ -14638,7 +14672,13 @@ export interface components {
                 status: {
                     /**
                      * Format: int64
-                     * @description 실제로 디스크에 할당된 크기
+                     * @description `allocated_bytes`를 잰 시각(유닉스 ms). 이 칸 전에 준비된 볼륨은 첫 다시 재기 전까지 없다. 옛 노드는 이 칸을 버린다.
+                     */
+                    allocated_at?: number;
+                    /**
+                     * Format: int64
+                     * @description 실제로 디스크에 할당된 크기. 준비될 때 적고, 그 뒤 볼륨을 가진 노드가 5분마다(흔들어) 다시 재어 64 MiB·1 % 넘게
+                     *     바뀌었거나 한 시간이 지났으면 다시 쓴다([`usage_owner`]).
                      * @default null
                      */
                     allocated_bytes: number | null;
@@ -15702,6 +15742,8 @@ export interface components {
         /** @description 노드 하나의 용량 */
         NodeCapacity: {
             cpu: components["schemas"]["CpuCapacity"];
+            /** @description 이 노드의 로컬 풀이 놓인 디스크(장치 순, 준비된 풀만). 이 칸 전의 서버에는 없다. */
+            disks?: components["schemas"]["DiskCapacity"][];
             /** Format: uuid */
             id: string;
             memory: components["schemas"]["MemoryCapacity"];
@@ -15710,7 +15752,10 @@ export interface components {
             /** @description 호스트 NUMA 노드마다(id 순). 토폴로지를 모르면(옛 노드·macOS) 빈다. */
             numa?: components["schemas"]["NumaCapacity"][];
             online: boolean;
-            /** @description 이 노드의 로컬 풀(이름 순) */
+            /**
+             * @description 이 노드의 로컬 풀(이름 순). 풀마다의 전체·사용은 그 풀이 놓인 파일시스템의 값이라 풀 여럿이 한 디스크에 있으면
+             *     더하면 안 된다 — 디스크 단위는 `disks`.
+             */
             storage: components["schemas"]["PoolCapacity"][];
         };
         NodeCounts: {
@@ -17114,6 +17159,15 @@ export interface components {
         };
         /** @description 노드 로컬 풀 하나 */
         PoolCapacity: {
+            /** @description 백업 풀(`spec.backups`) */
+            backups?: boolean;
+            /**
+             * Format: int64
+             * @description 풀 자체가 쓴 바이트(`PoolState.data_bytes` — dir 풀은 풀 디렉터리 아래 파일). 모르면 없다.
+             */
+            data_bytes?: number;
+            /** @description 노드가 알린 장치(`PoolState.device`). 같은 값의 풀은 디스크 하나를 나눠 쓴다. 모르면 없다. */
+            device?: string;
             pool: string;
             /**
              * Format: int64
@@ -17122,15 +17176,23 @@ export interface components {
             provisioned_bytes: number;
             /** @description 이 노드에서 쓸 수 있다. */
             ready: boolean;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description 풀이 놓인 파일시스템(장치)의 전체 — 같은 디스크의 다른 풀과 같은 값이다(`device`).
+             */
             total_bytes: number;
             /**
              * Format: int64
-             * @description `total − available`
+             * @description `total − available`: 그 파일시스템 전체의 사용(운영체제·다른 풀의 자료도 든다). 풀 자체는 `data_bytes`.
              */
             used_bytes: number;
             /** Format: int32 */
             volumes: number;
+            /**
+             * Format: int64
+             * @description 이 노드에 있는 그 풀 볼륨의 실제 사용(`status.allocated_bytes` 합 — 모르는 볼륨은 0). 이 칸 전의 서버에는 없다.
+             */
+            volumes_used_bytes?: number;
         };
         /** @description `GET /forecast`의 풀 하나(그 풀이 `ready`인 노드 하나의 기록) */
         PoolForecast: {
@@ -17197,6 +17259,18 @@ export interface components {
              * @default 0
              */
             available_bytes: number;
+            /**
+             * Format: int64
+             * @description 풀 자체가 쓴 바이트: dir 풀은 풀 디렉터리 아래 파일의 할당 블록 합(5분마다 잰다 — 64 MiB·1 % 넘게 바뀌어야 다시
+             *     쓴다), LVM-thin·ZFS는 `total − available`. 아직 재지 않았거나 이 칸 전의 노드면 없다.
+             */
+            data_bytes?: number;
+            /**
+             * @description 풀이 놓인 파일시스템·장치(노드 안에서만 뜻이 있다): dir 풀은 풀 경로의 `st_dev`(`dev:64768`), LVM-thin은
+             *     `lvm-thin:{vg}/{thinpool}`, ZFS는 `zfs:{dataset}`. 같은 값의 로컬 풀은 디스크 하나를 나눠 쓴다(`GET /capacity`가 한
+             *     번만 센다). 준비되지 않았거나 이 칸 전의 노드면 없다.
+             */
+            device?: string;
             /**
              * @description 준비되지 않은 이유(예: 마운트 실패 메시지)
              * @default null
@@ -20328,7 +20402,13 @@ export interface components {
             status: {
                 /**
                  * Format: int64
-                 * @description 실제로 디스크에 할당된 크기
+                 * @description `allocated_bytes`를 잰 시각(유닉스 ms). 이 칸 전에 준비된 볼륨은 첫 다시 재기 전까지 없다. 옛 노드는 이 칸을 버린다.
+                 */
+                allocated_at?: number;
+                /**
+                 * Format: int64
+                 * @description 실제로 디스크에 할당된 크기. 준비될 때 적고, 그 뒤 볼륨을 가진 노드가 5분마다(흔들어) 다시 재어 64 MiB·1 % 넘게
+                 *     바뀌었거나 한 시간이 지났으면 다시 쓴다([`usage_owner`]).
                  * @default null
                  */
                 allocated_bytes: number | null;
@@ -21094,6 +21174,11 @@ export interface components {
             used_bytes: number;
             /** Format: int32 */
             volumes: number;
+            /**
+             * Format: int64
+             * @description 그 풀 볼륨의 실제 사용(`status.allocated_bytes` 합 — 모르는 볼륨은 0). 이 칸 전의 서버에는 없다.
+             */
+            volumes_used_bytes?: number;
         };
         /**
          * @description 호스트 종료 때 노드가 한 일
@@ -21710,8 +21795,26 @@ export interface components {
              */
             total_bytes: number | null;
         };
-        /** @description 스토리지 합 */
+        /**
+         * @description 스토리지 합. `total_bytes`·`used_bytes`는 풀마다의 값의 합이라(옛 뜻 그대로) 한 디스크에 풀이 여럿이면 그만큼 겹쳐 센다 —
+         *     디스크 단위의 합은 `disk_total_bytes`·`disk_used_bytes`다.
+         */
         StorageTotals: {
+            /**
+             * Format: int64
+             * @description 디스크마다 한 번 센 전체: 온라인 노드의 디스크(`NodeCapacity.disks`)와 공유 풀. 이 칸 전의 서버에는 없다.
+             */
+            disk_total_bytes?: number;
+            /**
+             * Format: int64
+             * @description 디스크마다 한 번 센 사용
+             */
+            disk_used_bytes?: number;
+            /**
+             * Format: int32
+             * @description 센 디스크 수(온라인 노드의 디스크 + 공유 풀)
+             */
+            disks?: number;
             /** Format: int64 */
             provisioned_bytes: number;
             /** Format: int64 */
@@ -21720,6 +21823,11 @@ export interface components {
             used_bytes: number;
             /** Format: int32 */
             volumes: number;
+            /**
+             * Format: int64
+             * @description 그 디스크의 볼륨의 실제 사용 합(`status.allocated_bytes`)
+             */
+            volumes_used_bytes?: number;
         };
         /** @description 저장소가 사는 곳. JSON은 `{"pool": "bk"}` 또는 `{"s3": {...}}`이다. */
         StoreBackend: {
@@ -24620,7 +24728,13 @@ export interface components {
         VolumeStatus: {
             /**
              * Format: int64
-             * @description 실제로 디스크에 할당된 크기
+             * @description `allocated_bytes`를 잰 시각(유닉스 ms). 이 칸 전에 준비된 볼륨은 첫 다시 재기 전까지 없다. 옛 노드는 이 칸을 버린다.
+             */
+            allocated_at?: number;
+            /**
+             * Format: int64
+             * @description 실제로 디스크에 할당된 크기. 준비될 때 적고, 그 뒤 볼륨을 가진 노드가 5분마다(흔들어) 다시 재어 64 MiB·1 % 넘게
+             *     바뀌었거나 한 시간이 지났으면 다시 쓴다([`usage_owner`]).
              * @default null
              */
             allocated_bytes: number | null;

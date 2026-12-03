@@ -5,7 +5,7 @@
 // 폭은 사용 열(막대)이 나눈다. VM 수·값으로 흔들리지 않는다. 자료는 `GET /metrics/vms`(80-4)이고 접속한 노드가 기능을 알리지
 // 않으면(업그레이드 중) 지난 상위 VM 표(클러스터 지표의 범위 평균)로 대신한다. 휴대폰은 카드.
 import { cn } from "cn";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, TriangleAlert } from "lucide-react";
 import { Fragment, type ReactNode, useId, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -60,6 +60,13 @@ import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatCapacity, formatMib, formatStamp } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { type NodeCapacity, useCapacity } from "@/physical/api";
+import {
+  diskTotalText,
+  type DiskSummary,
+  nodeDisks,
+  type VmDisks,
+  vmDisks,
+} from "@/physical/disks";
 import { ipFacts, osOf, startedOf, useGuestInfos } from "@/vms/facts";
 import { IpText } from "@/vms/IpText";
 import { vcpus } from "@/vms/VmListPage";
@@ -191,6 +198,7 @@ function UsageCell({
   now,
   range,
   peaks,
+  disk,
   stacked = false,
 }: {
   vm: VmUsage;
@@ -199,9 +207,13 @@ function UsageCell({
   now: Now;
   range: HomeRange;
   peaks: Peaks;
+  /** VM 디스크의 실제 사용·할당(볼륨 상태) — 디스크 칸이 I/O 앞에 말한다 */
+  disk?: VmDisks;
   stacked?: boolean;
 }) {
   const { t } = useTranslation();
+  // 디스크 칸: 실제 사용 / 할당(%) · I/O — 막대는 사용 ÷ 할당. 볼륨 사용을 모르면 I/O만(옛 칸)
+  const used = item === "io" && disk && disk.known && disk.provisioned > 0 ? disk : undefined;
   const text = itemText(t, item, now);
   const name = t(ITEM_NAME[item]);
   const value = now[item];
@@ -211,13 +223,16 @@ function UsageCell({
       : item === "mem"
         ? vm.alloc.memory_mib
         : Math.max(peaks[item as "io" | "net"], 1);
-  const alloc =
-    item === "cpu"
+  const alloc = used
+    ? `/ ${formatBytes(used.provisioned)} (${percentText(used.used, used.provisioned)}) · ${t("disk.io", { rate: text })}`
+    : item === "cpu"
       ? t("home.ofVcpus", { count: vm.alloc.vcpus })
       : item === "mem"
         ? `/ ${formatMib(vm.alloc.memory_mib)} · ${percentText(value ?? 0, vm.alloc.memory_mib)}`
         : null;
-  const row = { name, value: value ?? 0, total };
+  const row = used
+    ? { name: t("disk.vmUsed"), value: used.used, total: used.provisioned }
+    : { name, value: value ?? 0, total };
   const level = item === "cpu" || item === "mem" ? meterLevel(row) : "ok";
   const values = trend?.[item] ?? [];
   const format = item === "cpu" ? pctText : item === "mem" ? memText : rateText;
@@ -237,34 +252,45 @@ function UsageCell({
       })}
     />
   );
-  const shown =
-    item === "net" ? (
-      <NetText rx={now.rx} tx={now.tx} className="whitespace-nowrap" />
-    ) : (
-      <span className="font-medium">{text}</span>
-    );
-  const bar =
-    value === null ? (
-      <div className="h-1.5" />
-    ) : item === "io" || item === "net" ? (
-      // 정한 전체가 없는 값: 보이는 VM 가운데 가장 큰 값 대비 — 수준 색 없이 그 자원 색
+  const shown = used ? (
+    <span
+      className="font-medium"
+      title={
+        used.measuredAt === undefined
+          ? undefined
+          : t("disk.measuredAt", { time: formatStamp(new Date(used.measuredAt)) })
+      }
+    >
+      {formatBytes(used.used)}
+    </span>
+  ) : item === "net" ? (
+    <NetText rx={now.rx} tx={now.tx} className="whitespace-nowrap" />
+  ) : (
+    <span className="font-medium">{text}</span>
+  );
+  const bar = used ? (
+    <Bar row={row} level={meterLevel(row)} size="sm" />
+  ) : value === null ? (
+    <div className="h-1.5" />
+  ) : item === "io" || item === "net" ? (
+    // 정한 전체가 없는 값: 보이는 VM 가운데 가장 큰 값 대비 — 수준 색 없이 그 자원 색
+    <div
+      aria-hidden
+      title={t("home.relBar")}
+      className="h-1.5 w-full overflow-hidden rounded-full"
+      style={{ background: `color-mix(in oklab, var(--chart-${item}) 16%, transparent)` }}
+    >
       <div
-        aria-hidden
-        title={t("home.relBar")}
-        className="h-1.5 w-full overflow-hidden rounded-full"
-        style={{ background: `color-mix(in oklab, var(--chart-${item}) 16%, transparent)` }}
-      >
-        <div
-          className="h-full rounded-full"
-          style={{
-            width: `${Math.min(100, (value / total) * 100)}%`,
-            background: `var(--chart-${item})`,
-          }}
-        />
-      </div>
-    ) : (
-      <Bar row={row} level={level} size="sm" />
-    );
+        className="h-full rounded-full"
+        style={{
+          width: `${Math.min(100, (value / total) * 100)}%`,
+          background: `var(--chart-${item})`,
+        }}
+      />
+    </div>
+  ) : (
+    <Bar row={row} level={level} size="sm" />
+  );
   if (stacked) {
     return (
       <div className="flex min-w-0 flex-col gap-1">
@@ -282,7 +308,12 @@ function UsageCell({
     <div className="flex min-w-0 items-center gap-1.5">
       {chart}
       <div data-value className="@container flex min-w-0 flex-1 flex-col gap-1">
-        <span className="flex min-w-0 items-baseline gap-1 text-[13px] leading-4 tabular-nums">
+        <span
+          className={cn(
+            "flex min-w-0 items-baseline gap-1 text-[13px] leading-4 tabular-nums",
+            used && "flex-wrap gap-y-0",
+          )}
+        >
           {item === "net" ? (
             // 좁은 칸은 받기 + 보내기의 합(받기·보내기는 넓은 칸과 읽어 주기·차트 이름에)
             <>
@@ -298,10 +329,21 @@ function UsageCell({
           ) : (
             shown
           )}
-          {alloc && (
+          {alloc && !used && (
             <span className="hidden truncate text-xs text-muted-foreground @min-[8.5rem]:inline">
               {alloc}
             </span>
+          )}
+          {/* 디스크 칸: "/ 할당 (%)"와 "· I/O"는 접지 않고 다음 줄로(잘리지 않게) */}
+          {used && (
+            <>
+              <span className="text-xs text-muted-foreground">
+                / {formatBytes(used.provisioned)} ({percentText(used.used, used.provisioned)})
+              </span>
+              <span className="text-xs text-muted-foreground">
+                · {t("disk.io", { rate: text })}
+              </span>
+            </>
           )}
         </span>
         {bar}
@@ -342,6 +384,8 @@ interface RowProps {
   range: HomeRange;
   peaks: Peaks;
   guest: ReturnType<typeof useGuestInfos>;
+  /** VM 디스크의 실제 사용·할당(볼륨을 읽을 수 없으면 없다) */
+  disk?: VmDisks;
 }
 
 /** 이름 칸 둘째 줄: (노드 ·) 주소 또는 그 까닭 */
@@ -359,7 +403,7 @@ function SubLine({ full, node, guest }: Pick<RowProps, "full" | "node" | "guest"
   );
 }
 
-function VmRow({ vm, full, node, range, peaks, guest }: RowProps) {
+function VmRow({ vm, full, node, range, peaks, guest, disk }: RowProps) {
   const { t } = useTranslation();
   const started = full ? startedOf(full) : null;
   const trend = useTrend(vm, range);
@@ -407,7 +451,15 @@ function VmRow({ vm, full, node, range, peaks, guest }: RowProps) {
       {running ? (
         ITEMS.map((item) => (
           <TableCell key={item} className="px-2 py-1.5">
-            <UsageCell vm={vm} item={item} trend={trend} now={now} range={range} peaks={peaks} />
+            <UsageCell
+              vm={vm}
+              item={item}
+              trend={trend}
+              now={now}
+              range={range}
+              peaks={peaks}
+              disk={disk}
+            />
           </TableCell>
         ))
       ) : (
@@ -424,7 +476,7 @@ function VmRow({ vm, full, node, range, peaks, guest }: RowProps) {
   );
 }
 
-function VmCard({ vm, full, node, range, peaks, guest }: RowProps) {
+function VmCard({ vm, full, node, range, peaks, guest, disk }: RowProps) {
   const { t } = useTranslation();
   const started = full ? startedOf(full) : null;
   const trend = useTrend(vm, range);
@@ -464,6 +516,7 @@ function VmCard({ vm, full, node, range, peaks, guest }: RowProps) {
               now={now}
               range={range}
               peaks={peaks}
+              disk={disk}
               stacked
             />
           ))}
@@ -500,6 +553,8 @@ export interface HostFacts {
   memOf: number;
   /** 셀 수 없으면(옛 서버 + 모든 VM을 볼 수 없음) 없다 — 화면은 "—" */
   alloc?: { vcpus: number; memMib: number; vcpusOn: number; memOnMib: number };
+  /** 노드의 디스크(디스크마다 한 번 — `/capacity`가 없으면 없다) */
+  disk?: DiskSummary;
 }
 
 export interface Host {
@@ -552,6 +607,7 @@ export function hostsOf(
           cpuOf: limits?.vcpus_allocatable ?? threads,
           memOf: limits?.memory_allocatable_mib ?? memoryMib,
           alloc,
+          disk: cap ? nodeDisks(cap) : undefined,
         },
       };
     })
@@ -762,15 +818,10 @@ function NodeRow({ g, range, live }: { g: NodeGroup; range: HomeRange; live: Nod
         </div>
       );
     }
+    if (item === "io") return <HostDisk host={host} io={now.io} />;
     return (
       <span className="@container block truncate text-xs font-medium tabular-nums">
-        {item === "io" ? (
-          now.io === null ? (
-            "—"
-          ) : (
-            rateText(now.io)
-          )
-        ) : now.rx === null && now.tx === null ? (
+        {now.rx === null && now.tx === null ? (
           "—"
         ) : (
           // 좁은 칸은 받기 + 보내기의 합(VM 줄과 같다)
@@ -817,6 +868,55 @@ function NodeRow({ g, range, live }: { g: NodeGroup; range: HomeRange; live: Nod
         </TableCell>
       ))}
     </TableRow>
+  );
+}
+
+/**
+ * 노드 머리 줄의 디스크 칸: 그 노드 VM 디스크(볼륨)의 실제 사용 합 / 할당 합(막대) · I/O, 아래 줄은 노드의 디스크(디스크마다
+ * 한 번 — 한 파일시스템의 풀 여럿은 하나로)의 사용 / 전체. `/capacity`의 새 칸이 없으면 I/O만(옛 칸).
+ */
+function HostDisk({ host, io }: { host: HostFacts; io: number | null }) {
+  const { t } = useTranslation();
+  const d = host.disk;
+  const ioText = io === null ? "—" : rateText(io);
+  if (!d || d.vmUsed === undefined) {
+    return <span className="block truncate text-xs font-medium tabular-nums">{ioText}</span>;
+  }
+  const row = { name: t("disk.vmUsed"), value: d.vmUsed, total: Math.max(d.provisioned, 1) };
+  return (
+    <div data-host-disk className="@container flex min-w-0 flex-col gap-1">
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-[13px] leading-4 tabular-nums">
+        {d.provisioned > 0 ? (
+          <>
+            <span className="font-medium">{formatBytes(d.vmUsed)}</span>
+            <span className="text-xs text-muted-foreground">
+              / {formatBytes(d.provisioned)} ({percentText(d.vmUsed, d.provisioned)})
+            </span>
+          </>
+        ) : (
+          <span className="text-xs text-muted-foreground">{t("disk.noVmDisks")}</span>
+        )}
+        <span className="text-xs text-muted-foreground">· {t("disk.io", { rate: ioText })}</span>
+      </span>
+      {d.provisioned > 0 ? (
+        <Bar row={row} level={meterLevel(row)} size="sm" />
+      ) : (
+        <div className="h-1.5" />
+      )}
+      <span
+        className="text-xs break-keep text-muted-foreground tabular-nums"
+        title={d.backupsShared ? t("disk.backupsShared") : undefined}
+      >
+        {t("disk.nodeLine", { used: formatBytes(d.used), total: diskTotalText(t, d) })}
+        {d.backupsShared && (
+          <TriangleAlert
+            role="img"
+            aria-label={t("disk.backupsShared")}
+            className="ml-1 inline size-3 align-[-2px] text-warning"
+          />
+        )}
+      </span>
+    </div>
   );
 }
 
@@ -914,6 +1014,7 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
   const vmList = useList("vm");
   const titleId = useId();
   const legacy = useLegacyRows(support === "no");
+  const volumes = useList("volume");
   const names = new Map((nodes.data ?? []).map((n) => [n.id, n.name]));
   const nodeName = (id: string) => names.get(id) ?? id.slice(-8);
   const data = support === "no" ? legacy : usage.data;
@@ -1083,13 +1184,22 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
         {t("home.nodeMore", { count: more(g), node: g.name })}
       </Link>
     );
-  const rowProps = (vm: VmUsage) => ({
-    vm,
-    full: byId.get(vm.vm),
-    range,
-    peaks,
-    guest,
-  });
+  const rowProps = (vm: VmUsage) => {
+    const full = byId.get(vm.vm);
+    return {
+      vm,
+      full,
+      range,
+      peaks,
+      guest,
+      disk: full
+        ? vmDisks(
+            (full.spec.disks ?? []).map((d) => d.volume),
+            volumes.data,
+          )
+        : undefined,
+    };
+  };
 
   let body: ReactNode;
   if (!data) {
@@ -1140,7 +1250,8 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
             <TableHead>{t("home.groupAlloc")}</TableHead>
             {ITEMS.map((item) => (
               <TableHead key={item} className="px-2">
-                {t("home.useCol", { name: t(ITEM_NAME[item]) })}
+                {/* 디스크 칸은 실제 사용 / 할당 · I/O */}
+                {t("home.useCol", { name: t(item === "io" ? "home.disk" : ITEM_NAME[item]) })}
               </TableHead>
             ))}
           </TableRow>

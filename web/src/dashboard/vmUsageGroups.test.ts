@@ -94,6 +94,16 @@ it("takes capacity and allocation from /capacity like the node cards, and the al
     cpuOf: 4,
     memOf: 7580,
     alloc: { vcpus: 2, memMib: 768, vcpusOn: 1, memOnMib: 512 },
+    // 노드의 디스크(옛 서버 모양 — 디스크 칸이 없으면 풀 합, VM 디스크 사용은 모름)
+    disk: {
+      total: 0,
+      used: 0,
+      provisioned: 0,
+      disks: undefined,
+      pools: 0,
+      vmUsed: undefined,
+      backupsShared: false,
+    },
   });
   // 오프라인은 `/capacity`가 말한다
   expect(hostsOf(NODES, [{ ...cap, online: false }], undefined)[0]!.facts.online).toBe(false);

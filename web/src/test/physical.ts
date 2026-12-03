@@ -293,3 +293,72 @@ export const CAPACITY: Capacity = {
     },
   },
 };
+
+/** 실험실 svc01: 루트 파일시스템(38.6 GiB) 하나에 풀 셋 — 서버가 디스크 하나로 묶었다 */
+export const SVC01: NodeCapacity = {
+  ...CAP_A,
+  id: "s1",
+  node: "svc01",
+  storage: ["bk", "lk78", "local"].map((pool) => ({
+    pool,
+    ready: true,
+    total_bytes: 38.6 * GIB,
+    used_bytes: 6 * GIB,
+    provisioned_bytes: pool === "local" ? 2.1 * GIB : 0,
+    volumes: pool === "local" ? 3 : 0,
+    device: "dev:64768",
+    volumes_used_bytes: pool === "local" ? 1.2 * GIB : 0,
+    backups: pool === "bk" ? true : undefined,
+  })),
+  disks: [
+    {
+      device: "dev:64768",
+      pools: ["bk", "lk78", "local"],
+      total_bytes: 38.6 * GIB,
+      used_bytes: 6 * GIB,
+      provisioned_bytes: 2.1 * GIB,
+      volumes: 3,
+      volumes_used_bytes: 1.2 * GIB,
+      backups_shared: true,
+    },
+  ],
+};
+
+/** 실험실 svc02: 같은 모양의 디스크 하나에 풀 둘(VM 디스크 없음) */
+export const SVC02: NodeCapacity = {
+  ...SVC01,
+  id: "s2",
+  node: "svc02",
+  storage: SVC01.storage
+    .filter((p) => p.pool !== "lk78")
+    .map((p) => ({ ...p, provisioned_bytes: 0, volumes: 0, volumes_used_bytes: 0 })),
+  disks: [
+    {
+      ...SVC01.disks![0]!,
+      pools: ["bk", "local"],
+      provisioned_bytes: 0,
+      volumes: 0,
+      volumes_used_bytes: 0,
+    },
+  ],
+};
+
+/** 실험실 둘(디스크 칸이 있는 새 서버): 풀 다섯이 디스크 둘에 */
+export const LAB: Capacity = {
+  nodes: [SVC01, SVC02],
+  shared_pools: [],
+  totals: {
+    ...CAPACITY.totals,
+    nodes: 2,
+    storage: {
+      total_bytes: 5 * 38.6 * GIB,
+      used_bytes: 30 * GIB,
+      provisioned_bytes: 2.1 * GIB,
+      volumes: 3,
+      disk_total_bytes: 2 * 38.6 * GIB,
+      disk_used_bytes: 12 * GIB,
+      disks: 2,
+      volumes_used_bytes: 1.2 * GIB,
+    },
+  },
+};

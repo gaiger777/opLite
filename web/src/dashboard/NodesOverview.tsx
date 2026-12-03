@@ -61,7 +61,9 @@ import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatCapacity } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { type Capacity, useCapacity, usePhysicalTopology } from "@/physical/api";
+import { BackupsShared } from "@/physical/BackupsShared";
 import { type CapacityRow, capacityRows } from "@/physical/capacity";
+import { diskTotalText, otherUsed } from "@/physical/disks";
 import { faultList } from "@/physical/chain";
 
 /** 이만큼 노드가 있으면 기본 보기가 표다(설계 §3). */
@@ -211,28 +213,45 @@ function useNodeFacts(row: CapacityRow, capacity: Capacity | undefined, vms: Vm[
         )}
       </Kv>
     ),
-    // 스토리지: 전체 · 할당(만든 디스크 크기 합) · 사용(풀이 실제 쓴 양) — 세 숫자. 로컬 풀이 없으면 그렇다고
+    // 스토리지(디스크마다 한 번 — 한 파일시스템의 풀 여럿은 하나로): 전체(디스크·풀 수) · 할당(만든 디스크 크기 합) · 사용을
+    // VM 디스크 실제 사용과 그 외(운영체제·이미지·백업)로. 옛 서버면 사용 하나. 로컬 풀이 없으면 그렇다고
     storage:
       st.total <= 0 && !st.allocated ? (
         <span>{t("physical.bar.noStorage")}</span>
       ) : (
-        <span
-          className="flex min-w-0 flex-wrap justify-end gap-x-2"
-          title={
-            st.allocated
-              ? t("home.usedOfAllocLine", { pct: fillText(t, st.used ?? 0, st.allocated) })
-              : undefined
-          }
-        >
-          <Kv k={t("home.capacityTotal")}>{formatBytes(st.total)}</Kv>
-          <Kv k={t("meter.allocated")}>
-            <AllocValue
-              text={formatBytes(st.allocated ?? 0)}
-              value={st.allocated ?? 0}
-              total={st.total}
-            />
-          </Kv>
-          <Kv k={t("meter.used")}>{st.used === undefined ? "—" : formatBytes(st.used)}</Kv>
+        <span className="flex min-w-0 flex-col items-end gap-0.5">
+          <span
+            className="flex min-w-0 flex-wrap justify-end gap-x-2"
+            title={
+              st.allocated
+                ? t("home.usedOfAllocLine", {
+                    pct: fillText(t, row.disk.vmUsed ?? st.used ?? 0, st.allocated),
+                  })
+                : undefined
+            }
+          >
+            <Kv k={t("home.capacityTotal")}>{diskTotalText(t, row.disk)}</Kv>
+            <Kv k={t("meter.allocated")}>
+              <AllocValue
+                text={formatBytes(st.allocated ?? 0)}
+                value={st.allocated ?? 0}
+                total={st.total}
+              />
+            </Kv>
+            {row.disk.vmUsed === undefined ? (
+              <Kv k={t("meter.used")}>{st.used === undefined ? "—" : formatBytes(st.used)}</Kv>
+            ) : (
+              <>
+                <span title={t("disk.vmUsed")}>
+                  <Kv k={t("disk.vmShort")}>{formatBytes(row.disk.vmUsed)}</Kv>
+                </span>
+                <span title={t("disk.otherUsed")}>
+                  <Kv k={t("disk.otherShort")}>{formatBytes(otherUsed(row.disk) ?? 0)}</Kv>
+                </span>
+              </>
+            )}
+          </span>
+          {row.disk.backupsShared && <BackupsShared className="text-right" />}
         </span>
       ),
   };

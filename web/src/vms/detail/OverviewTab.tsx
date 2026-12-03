@@ -283,7 +283,15 @@ function HardwareSummary({ vm }: { vm: Vm }) {
               <span key={disk.volume} className="block">
                 <span className="font-medium">{disk.volume}</span>
                 <span className="text-muted-foreground">
-                  {volume && ` · ${formatBytes(volume.spec.size_bytes)} · ${volume.spec.pool}`}
+                  {volume &&
+                    ` · ${
+                      volume.status.allocated_bytes != null
+                        ? `${t("disk.useOf", {
+                            used: formatBytes(volume.status.allocated_bytes),
+                            size: formatBytes(volume.spec.size_bytes),
+                          })}`
+                        : formatBytes(volume.spec.size_bytes)
+                    } · ${volume.spec.pool}`}
                   {` · ${disk.bus}`}
                 </span>
               </span>

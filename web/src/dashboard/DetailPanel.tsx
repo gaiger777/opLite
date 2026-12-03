@@ -23,6 +23,7 @@ import { useNodeTopology } from "@/numa/numa";
 import type { Capacity, NetRail, PhysicalTopology } from "@/physical/api";
 import { capacityRow } from "@/physical/capacity";
 import { faultList } from "@/physical/chain";
+import { clusterDisks } from "@/physical/disks";
 import { ForgetPort } from "@/physical/ForgetPort";
 import { vmPath } from "@/physical/vmPath";
 import { VmPeek } from "@/vms/VmPeek";
@@ -68,11 +69,9 @@ function ClusterSummary({
     memory: totals.memory,
     storage: [],
   });
-  const storage = {
-    total: totals.storage.total_bytes,
-    allocated: totals.storage.provisioned_bytes,
-    used: totals.storage.used_bytes,
-  };
+  // 디스크마다 한 번 센 합(옛 서버면 풀마다의 합)
+  const disk = clusterDisks(capacity);
+  const storage = { total: disk.total, allocated: disk.provisioned, used: disk.used };
   const faults = faultList(physical?.nodes ?? [], maintenance);
   const rails = physical?.networks ?? [];
   const railName = new Map(rails.map((r) => [r.id, r.name]));

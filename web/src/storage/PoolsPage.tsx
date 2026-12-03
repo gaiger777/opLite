@@ -50,6 +50,7 @@ import {
   zfsDatasetError,
 } from "@/storage/pools";
 import { PoolStatus } from "@/storage/PoolStatus";
+import { BackupsShared } from "@/physical/BackupsShared";
 import { validName } from "@/vms/form";
 
 export function PoolsPage() {
@@ -62,6 +63,10 @@ export function PoolsPage() {
   const ceph = useCeph();
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<StoragePool | null>(null);
+  // 백업 풀이 VM 디스크 풀(백업 풀이 아닌 풀)과 같은 디스크에 있다 — 백업 풀의 줄에만 조용히 말한다
+  const backupsMixed = (pool: StoragePool, others: string[]) =>
+    pool.spec.backups === true &&
+    others.some((name) => pools.data?.find((p) => p.name === name)?.spec.backups !== true);
   // 공유 여부를 바꿀 디렉터리 풀과 바꿀 값. 닫히는 동안에도 남겨 두어 대화상자의 글이 바뀌지 않게 한다.
   const [sharing, setSharing] = useState<{ pool: StoragePool; shared: boolean } | null>(null);
   const [sharingOpen, setSharingOpen] = useState(false);
@@ -251,6 +256,19 @@ export function PoolsPage() {
               <div key={c.node ?? ""}>
                 {capacity.length > 1 && `${c.node}: `}
                 {`${formatBytes(c.free)} / ${formatBytes(c.total)}`}
+                {/* 풀 자체의 자료와, 같은 디스크(파일시스템)를 나눠 쓰는 다른 풀 — 남은 공간은 그 풀들과 함께 쓴다 */}
+                {(c.data !== undefined || c.sharedWith.length > 0) && (
+                  <div data-pool-disk className="text-xs text-muted-foreground">
+                    {[
+                      c.data !== undefined && t("disk.poolData", { size: formatBytes(c.data) }),
+                      c.sharedWith.length > 0 &&
+                        t("disk.sameDisk", { pools: c.sharedWith.join("·") }),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                )}
+                {c.sharedWith.length > 0 && backupsMixed(pool, c.sharedWith) && <BackupsShared />}
               </div>
             ));
       },
