@@ -317,6 +317,11 @@ export const appRoutes: RouteObject[] = [
                       "NotificationTargetsPage",
                     ),
                   },
+                  // AI 도우미 설정(계획 84): 도우미 조각과 함께 받는다
+                  {
+                    path: "settings/ai",
+                    lazy: () => import("@/assistant/load").then((m) => m.loadSettingsPage()),
+                  },
                   {
                     path: "settings/security",
                     lazy: page(() => import("@/accounts/TwoFactorPages"), "SecurityPage"),

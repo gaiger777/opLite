@@ -78,6 +78,7 @@ it("has a single-key shortcut for no power or delete action", () => {
     "rail",
     "favorite",
     "center",
+    "assistant",
     "list.next",
     "list.prev",
     "list.select",

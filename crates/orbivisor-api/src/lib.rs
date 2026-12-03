@@ -4,6 +4,7 @@
 //! 각 노드의 reconciler이고, Task의 진행은 대상 노드의 [`TaskRunner`]가 기록한다.
 
 pub mod acme;
+pub mod ai;
 pub mod alerts;
 mod api_cert;
 pub mod audit;
@@ -179,7 +180,12 @@ use crate::resources as r;
     modifiers(&Security, &ManifestSchemas),
     security(("token" = []), ("session" = [])),
     // 오류 본문 `details`에만 나오는 모양(계획 76 리뷰 2 — 웹이 타입으로 쓴다)
-    components(schemas(dr::PreflightProblem)),
+    // 미리 보기(`dry_run`) 답의 타입: 같은 끝점의 202(Task)와 한 응답 타입으로 묶이지 않게 스키마로만 싣는다.
+    components(schemas(
+        dr::PreflightProblem,
+        vms::VmActionPreview,
+        vms::VmMigratePreview
+    )),
 )]
 struct ApiDoc;
 
@@ -272,6 +278,30 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             node_hardware::delete_hardware_settings
         ))
         .routes(routes!(node_hardware::test_hardware_settings))
+        // AI 운영 도우미(계획 84)
+        .routes(routes!(
+            ai::api::get_ai_settings,
+            ai::api::put_ai_settings,
+            ai::api::delete_ai_settings
+        ))
+        .routes(routes!(ai::api::test_ai_settings))
+        .routes(routes!(ai::api::get_ai_disclosure))
+        .routes(routes!(
+            ai::api::list_conversations,
+            ai::api::create_conversation
+        ))
+        .routes(routes!(
+            ai::api::get_conversation,
+            ai::api::delete_conversation
+        ))
+        .routes(routes!(ai::api::get_conversation_sent))
+        .routes(routes!(ai::api::post_message))
+        .routes(routes!(ai::api::stream_conversation))
+        .routes(routes!(ai::api::cancel_conversation))
+        .routes(routes!(ai::api::get_proposal))
+        .routes(routes!(ai::api::approve_proposal))
+        .routes(routes!(ai::api::reject_proposal))
+        .routes(routes!(ai::api::get_ai_usage))
         .routes(routes!(metrics::get_node_metrics))
         .routes(routes!(metrics::list_node_metrics))
         .routes(routes!(metrics::list_vm_metrics))
@@ -696,11 +726,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         // 두 이름의 세션 쿠키 값이 다르면 고른 쪽으로 새 이름을 맞춘다(계획 74 리뷰 2, 다음 판에서 뺌).
         .layer(axum::middleware::from_fn(auth::resync_session_cookie));
     // 믿는 프록시의 헤더와 허용 출처(CORS)는 라우트를 찾기 전에 본다(preflight는 라우트가 없다).
-    Router::new()
+    let router = Router::new()
         .nest("/api/v1", api)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             proxy::layer,
         ))
-        .with_state(state)
+        .with_state(state.clone());
+    // 도우미의 도구가 이 라우터를 그 사용자의 주체로 부른다(계획 84 §5.2 — 경로표·처리기 검사가 REST와 한 길).
+    state.ai.attach(&state, router.clone());
+    router
 }

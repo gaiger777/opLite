@@ -280,6 +280,13 @@ export const GROUPS: NavGroup[] = [
         pages: [
           { to: "/settings", key: "nav.item.general", kind: "settings" },
           { to: "/settings/notifications", key: "nav.notificationTargets", admin: true },
+          // AI 도우미(계획 84): 키·공급자·도구 묶음·가리기·한도 — admin만
+          {
+            to: "/settings/ai",
+            key: "nav.aiAssistant",
+            admin: true,
+            keywords: "nav.aiAssistantKeywords",
+          },
           { to: "/settings/security", key: "nav.security", admin: true },
           {
             to: "/settings/certificates",

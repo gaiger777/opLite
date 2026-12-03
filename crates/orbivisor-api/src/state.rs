@@ -116,6 +116,9 @@ pub struct AppState {
     pub(crate) simulations: Arc<tokio::sync::Semaphore>,
     /// 이 노드의 조각 업로드(계획 77-8 — 쓰는 중인 업로드와 버려진 업로드 정리)
     pub(crate) uploads: crate::uploads::Uploads,
+    /// AI 운영 도우미(계획 84 — 도구가 부를 라우터, 이 노드가 집인 대화·사용량 파일 `{data_dir}/ai`). 기본 자리는 올린
+    /// 이미지 디렉터리 옆의 `ai`(opld의 `{data_dir}/uploads` → `{data_dir}/ai`)다. 노드 사이 서버와 같은 것을 써야 한다.
+    pub ai: Arc<crate::ai::service::AiService>,
 }
 
 impl AppState {
@@ -125,6 +128,9 @@ impl AppState {
         hv: Arc<dyn Hypervisor>,
         upload_dir: PathBuf,
     ) -> Self {
+        let ai = Arc::new(crate::ai::service::AiService::new(
+            upload_dir.with_file_name("ai"),
+        ));
         Self {
             authz: Arc::new(crate::authz::Authz::new(cluster.clone())),
             inventory: Arc::new(crate::inventory::Inventory::new(cluster.clone())),
@@ -173,6 +179,7 @@ impl AppState {
                 crate::simulate_api::CONCURRENCY,
             )),
             uploads: Default::default(),
+            ai,
         }
     }
 }

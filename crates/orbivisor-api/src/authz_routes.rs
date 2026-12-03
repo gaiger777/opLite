@@ -161,6 +161,31 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/nodes/{key}/hardware-settings/test",
         Root(ClusterAdmin),
     ),
+    // AI 운영 도우미(계획 84): 설정은 API 키가 있어 admin, 공개는 `assistant.use`
+    ("GET", "/ai/settings", Root(ClusterAdmin)),
+    ("PUT", "/ai/settings", Root(ClusterAdmin)),
+    ("DELETE", "/ai/settings", Root(ClusterAdmin)),
+    ("POST", "/ai/settings/test", Root(ClusterAdmin)),
+    ("GET", "/ai/disclosure", Root(AssistantUse)),
+    // 대화: `assistant.use` + 처리기가 주인을 맞춘다(남의 대화는 404, admin은 메타만)
+    ("GET", "/ai/conversations", Root(AssistantUse)),
+    ("POST", "/ai/conversations", Root(AssistantUse)),
+    ("GET", "/ai/conversations/{id}", Root(AssistantUse)),
+    ("DELETE", "/ai/conversations/{id}", Root(AssistantUse)),
+    ("GET", "/ai/conversations/{id}/sent", Root(AssistantUse)),
+    (
+        "POST",
+        "/ai/conversations/{id}/messages",
+        Root(AssistantUse),
+    ),
+    ("GET", "/ai/conversations/{id}/stream", Root(AssistantUse)),
+    ("POST", "/ai/conversations/{id}/cancel", Root(AssistantUse)),
+    // 제안(계획 84 §6.4): 그 대화의 주인만(처리기 — 남의 제안은 404). 승인은 저장된 요청을 승인한 사람의 주체로 보통
+    // API에 보내므로 그 끝점의 규칙이 다시 적용된다.
+    ("GET", "/ai/proposals/{id}", Root(AssistantUse)),
+    ("POST", "/ai/proposals/{id}/approve", Root(AssistantUse)),
+    ("POST", "/ai/proposals/{id}/reject", Root(AssistantUse)),
+    ("GET", "/ai/usage", Root(AssistantUse)),
     // 지표: 노드·클러스터는 루트 읽기, VM·풀은 그 객체
     ("GET", "/nodes/{key}/metrics", Root(ClusterRead)),
     ("GET", "/metrics/nodes", Root(ClusterRead)),

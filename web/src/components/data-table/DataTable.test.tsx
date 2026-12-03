@@ -846,3 +846,63 @@ describe("live rows (calm table)", () => {
     expect(clear).toHaveBeenCalledWith(wake!.value);
   });
 });
+
+// VM 목록 2차: 펼침 없는 표와 기본 정렬
+function Plain({
+  expand,
+  defaultSort,
+}: {
+  expand?: boolean;
+  defaultSort?: { id: string; desc: boolean };
+}) {
+  const state = useTableState("plain");
+  return (
+    <DataTable
+      id="plain"
+      label="Plain"
+      rows={ROWS}
+      columns={[...COLUMNS, { id: "secret", header: "Secret", cell: (r) => r.kind, priority: 4 }]}
+      rowId={(r) => r.id}
+      rowName={(r) => r.name}
+      empty="Nothing."
+      state={state}
+      expand={expand}
+      defaultSort={defaultSort}
+    />
+  );
+}
+
+it("leaves out the row expander and never-shown columns when expand is off", async () => {
+  const user = userEvent.setup();
+  const { container } = renderPage(<Plain expand={false} />);
+  const table = await screen.findByRole("table", { name: "Plain" });
+  expect(within(table).queryByRole("button", { name: /^Show details for/ })).toBeNull();
+  expect(container.querySelector("[data-detail-row]")).toBeNull();
+  // 접히는 열(2·3순위)은 열 메뉴에 있고, 어디에도 보이지 않는 4순위 열은 없다
+  await user.click(screen.getByRole("button", { name: "Columns" }));
+  expect(screen.getByRole("checkbox", { name: "Size" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Kind" })).toBeChecked();
+  expect(screen.queryByRole("checkbox", { name: /Secret/ })).toBeNull();
+});
+
+it("sorts by the default sort until the user picks one, and returns to it when cleared", async () => {
+  const user = userEvent.setup();
+  renderPage(<Plain defaultSort={{ id: "size", desc: true }} />);
+  const table = await screen.findByRole("table", { name: "Plain" });
+  const names = () =>
+    within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((r) => within(r).getAllByRole("cell")[0]!.textContent);
+  expect(names()).toEqual(["gamma", "alpha", "delta", "beta"]);
+  const size = within(table).getByRole("columnheader", { name: /Size/ });
+  expect(size).toHaveAttribute("aria-sort", "descending");
+  // 큰 값부터 → 작은 값부터 → 지움(기본으로)
+  await user.click(within(size).getByRole("button"));
+  expect(names()).toEqual(["beta", "delta", "alpha", "gamma"]);
+  await user.click(within(size).getByRole("button"));
+  expect(names()).toEqual(["gamma", "alpha", "delta", "beta"]);
+  expect(JSON.parse(localStorage.getItem(`opl.${ADMIN.user}.cols.plain`)!).sort).toBe("");
+  await user.click(within(table).getByRole("button", { name: /Name/ }));
+  expect(names()).toEqual(["alpha", "beta", "delta", "gamma"]);
+});

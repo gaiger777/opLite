@@ -249,7 +249,7 @@ fn names(v: &Value) -> String {
     }
 }
 
-fn print_step(out: &mut dyn Write, n: usize, s: &Value) -> anyhow::Result<()> {
+pub(crate) fn print_step(out: &mut dyn Write, n: usize, s: &Value) -> anyhow::Result<()> {
     if let Some(a) = s.get("add_nodes") {
         writeln!(
             out,
@@ -424,7 +424,7 @@ fn nodes_table(out: &mut dyn Write, readiness: &Value) -> anyhow::Result<()> {
 }
 
 /// 끝의 N+1 줄
-fn readiness_line(out: &mut dyn Write, r: &Value) -> anyhow::Result<()> {
+pub(crate) fn readiness_line(out: &mut dyn Write, r: &Value) -> anyhow::Result<()> {
     let level = cell(&r["level"]);
     let mut line = format!("N+1: {level} (spare {} MiB", cell(&r["spare_mib"]));
     if let Some(w) = r["worst"].as_str() {

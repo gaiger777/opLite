@@ -16,7 +16,7 @@ use orbivisor_types::authz::{
 use orbivisor_types::authz_eval::{AuthzTarget, chain_of, groups_of, reaches};
 use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::network::NetworkSpec;
-use orbivisor_types::node::{BACKUP_LOCKS, FILE_RESTORE, FOLDERS, VM_EXPORT};
+use orbivisor_types::node::{AI_ASSISTANT, BACKUP_LOCKS, FILE_RESTORE, FOLDERS, VM_EXPORT};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::storage::StoragePoolSpec;
 use orbivisor_types::vm::VmSpec;
@@ -50,6 +50,7 @@ fn bad(e: impl std::fmt::Display) -> ApiError {
 /// 역할·토큰 범위의 권한 이름에 기능이 드는 권한이 있으면 그 기능을 검증보다 먼저 본다(409 `cluster_upgrading`):
 /// `backup.file_restore`(계획 69)는 옛 노드가 이름을 버려 권한 판단이 노드마다 달라지므로 모든 노드가 `file-restore`를
 /// 알 때만. `vm.export`(계획 72)도 같은 까닭으로 모든 노드가 `vm-export`를, `backup.lock`(계획 78)은 `backup-locks`를 알 때만.
+/// `assistant.use`(계획 84)는 `ai-assistant`를 알 때만.
 pub(crate) fn check_privilege_features(
     cluster: &Cluster,
     privileges: &[String],
@@ -58,6 +59,7 @@ pub(crate) fn check_privilege_features(
         (Privilege::BackupFileRestore, FILE_RESTORE),
         (Privilege::VmExport, VM_EXPORT),
         (Privilege::BackupLock, BACKUP_LOCKS),
+        (Privilege::AssistantUse, AI_ASSISTANT),
     ] {
         if privileges.iter().any(|p| p == privilege.as_str()) {
             require_feature(cluster, feature)?;

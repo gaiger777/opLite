@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { alertPhase, subjectText, type AlertView } from "@/alerts/alerts";
 import { severityTone, type Severity } from "@/alerts/severity";
 import { StatusChip } from "@/components/StatusChip";
+import { AskAiButton } from "@/layout/assistantEntry";
 import { formatStamp, formatTime } from "@/lib/format";
 import { useFailureStrings } from "@/tasks/failures/strings";
 
@@ -73,7 +74,7 @@ export function AlertList({
                   : t("alerts.value", { value: num(alert.value) })}
               </span>
             )}
-            {/* 짧은 목록(홈·종 서랍)은 짧고 정확한 시각(`12-02 20:41:07` — 올리면 해·시간대까지), 경보 화면은 온 시각 */}
+            {/* 짧은 목록(홈·종 서랍)은 짧고 정확한 시각(`2026-12-02 20:41:07` — 올리면 시간대까지), 경보 화면은 온 시각 */}
             <span
               className="ml-auto text-xs text-muted-foreground tabular-nums"
               title={compact ? formatTime(new Date(alert.since), i18n.language) : undefined}
@@ -84,6 +85,13 @@ export function AlertList({
                   : formatTime(new Date(alert.since), i18n.language),
               })}
             </span>
+            {/* 이 경보를 맥락으로 AI 도우미를 연다(계획 84) — 짧은 목록(홈·종)에는 두지 않는다 */}
+            {!compact && (
+              <AskAiButton
+                context={{ kind: "alert", name: alert.rule_name }}
+                label={t("assistantEntry.askAbout", { name: alert.rule_name })}
+              />
+            )}
             {/* 조건 트리(계획 82)의 맞은 조건 */}
             {!compact && (alert.matched ?? []).length > 0 && (
               <p className="basis-full text-xs break-words text-muted-foreground">

@@ -68,6 +68,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 rustls-pki-types = "1.15.1"
 hyper = { version = "1.12.0", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
 http-body-util = "0.1.5"
 native-tls = "0.2.18"
 ring = "0.17.14"

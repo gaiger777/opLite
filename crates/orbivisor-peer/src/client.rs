@@ -725,6 +725,74 @@ impl Peers {
         }
     }
 
+    /// 노드 `node`(첫 링크 `addr`)의 AI 도우미에 `req`를 보낸다(계획 84 §4.4). 그 노드가 이 RPC를 모르면 409
+    /// `cluster_upgrading`, 닿지 못하면 503 `node_unreachable`의 [`AiFault`]다.
+    pub async fn ai_call(
+        &self,
+        node: NodeId,
+        addr: &str,
+        req: crate::ai::AiCallRequest,
+        timeout: Duration,
+    ) -> crate::ai::AiReply {
+        use crate::ai::AiFault;
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(req.clone());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.ai_call(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => reply.into_inner(),
+            Err(s) if s.code() == Code::Unimplemented => Err(AiFault::unsupported()),
+            Err(s) => Err(AiFault::unreachable(s.message())),
+        }
+    }
+
+    /// 노드 `node`(첫 링크 `addr`)의 대화 이벤트 흐름을 연다. 열림(또는 거절)은 `open_timeout` 안에 와야 하고, 그 뒤로는
+    /// 시간 제한이 없다(받는 쪽이 흐름을 버리면 취소된다). 흐름이 끊기면 그냥 끝난다(받는 쪽이 다시 잇는다).
+    pub async fn ai_stream(
+        &self,
+        node: NodeId,
+        addr: &str,
+        req: crate::ai::AiStreamRequest,
+        open_timeout: Duration,
+    ) -> Result<crate::ai::AiEventStream, crate::ai::AiFault> {
+        use crate::ai::{AiFault, AiStreamFrame};
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(req.clone());
+                addressed(&mut req, Some(node));
+                async move { within(open_timeout, client.ai_stream(req)).await }
+            })
+            .await;
+        let mut frames = match reply {
+            Ok(reply) => reply.into_inner(),
+            Err(s) if s.code() == Code::Unimplemented => return Err(AiFault::unsupported()),
+            Err(s) => return Err(AiFault::unreachable(s.message())),
+        };
+        match tokio::time::timeout(open_timeout, frames.next()).await {
+            Ok(Some(Ok(AiStreamFrame::Open))) => {}
+            Ok(Some(Ok(AiStreamFrame::Fault(fault)))) => return Err(fault),
+            Ok(Some(Ok(AiStreamFrame::Event(_)))) => {
+                return Err(AiFault::unreachable("the stream did not open"));
+            }
+            Ok(Some(Err(s))) => return Err(AiFault::unreachable(s.message())),
+            Ok(None) => return Err(AiFault::unreachable("the stream ended")),
+            Err(_) => return Err(AiFault::unreachable("timed out")),
+        }
+        Ok(frames
+            .take_while(|frame| std::future::ready(frame.is_ok()))
+            .filter_map(|frame| {
+                std::future::ready(match frame {
+                    Ok(AiStreamFrame::Event(event)) => Some(*event),
+                    _ => None,
+                })
+            })
+            .boxed())
+    }
+
     /// 노드 `node`(첫 링크 `addr`)의 파일 복원 세션에 `req`를 보낸다(계획 69 §10.4). 그 노드가 이 RPC를 모르면 409
     /// `cluster_upgrading`, 닿지 못하면 503 `node_unreachable`의 [`FileRestoreFault`]다.
     pub async fn file_restore_call(

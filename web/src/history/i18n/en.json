@@ -23,6 +23,7 @@
       "api": "API",
       "apply": "YAML apply",
       "terraform": "Terraform",
+      "assistant": "AI assistant",
       "task": "Automatic task",
       "system": "System (automatic)"
     },
@@ -202,6 +203,7 @@
       "api": "A script or another program changed it through the API",
       "apply": "Changed by applying YAML files with orbivisorctl apply",
       "terraform": "Terraform changed it",
+      "assistant": "A person approved a change the AI assistant proposed",
       "task": "A running task (migration and so on) changed it",
       "system": "The cluster changed it by itself (no one asked)"
     },

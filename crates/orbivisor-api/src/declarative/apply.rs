@@ -77,8 +77,9 @@ pub(crate) async fn run(
     })?;
     let mut meta = plan.meta.clone();
     meta.actor.task = Some(task.id);
-    // 되돌리기는 요청한 곳의 출처(웹·CLI)를 그대로 둔다 — 이력 줄이 `restored_from`으로 되돌리기임을 보인다.
-    if meta.restored_from.is_none() {
+    // 되돌리기는 요청한 곳의 출처(웹·CLI)를 그대로 둔다 — 이력 줄이 `restored_from`으로 되돌리기임을 보인다. 사람이 승인한
+    // 도우미 제안(계획 84)도 출처 `assistant`를 그대로 둔다.
+    if meta.restored_from.is_none() && meta.source != ChangeSource::Assistant {
         meta.source = match plan.manager {
             Some(Manager::Terraform) => ChangeSource::Terraform,
             None => ChangeSource::Apply,

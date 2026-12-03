@@ -62,7 +62,7 @@ use uuid::Uuid;
 use crate::auth::Principal;
 use crate::backups::{RestoreRequest, now, start_restore};
 use crate::cluster::missing_feature;
-use crate::error::{ApiError, Query};
+use crate::error::ApiError;
 use crate::remote_client::{RemoteClient, RemoteError};
 use crate::state::AppState;
 use crate::vms::{ActionQuery, StopMode, is_stopped};
@@ -803,15 +803,23 @@ async fn power(
     action: &str,
     mode: StopMode,
 ) -> Result<DrResult, String> {
-    let (_, crate::error::Json(task)) = crate::vms::vm_action(
-        State(state.clone()),
+    let query = ActionQuery {
+        mode,
+        dry_run: false,
+    };
+    let done = crate::vms::act_on_vm(
+        state,
         engine(),
-        Path((vm.id.to_string(), action.to_string())),
-        Query(ActionQuery { mode }),
+        vm.id.to_string(),
+        action.to_string(),
+        query,
     )
     .await
     .map_err(api_error)?;
-    Ok(DrResult::Task(task.id))
+    match done {
+        crate::vms::ActionDone::Task(task) => Ok(DrResult::Task(task.id)),
+        crate::vms::ActionDone::Preview(_) => Err("unexpected dry run".into()),
+    }
 }
 
 /// 뒷정리: 시험 VM을 끄고(켜져 있으면 끄는 Task) 지운 뒤 그 디스크를 지운다. `id`(시험 실행이 만든 VM)를 알면 그 VM만

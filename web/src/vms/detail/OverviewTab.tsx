@@ -528,7 +528,7 @@ function ConsoleCard({ vm }: { vm: Vm }) {
   );
 }
 
-/** 이 VM의 최근 작업 몇 줄(상태 · 무엇 · 시작한 시각 `12-02 20:41:07`) — 줄을 누르면 작업 서랍, 모두는 기록 탭 */
+/** 이 VM의 최근 작업 몇 줄(상태 · 무엇 · 시작한 시각 `2026-12-02 20:41:07`) — 줄을 누르면 작업 서랍, 모두는 기록 탭 */
 function RecentTasks({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const tasks = useList("task");
@@ -646,7 +646,7 @@ function Protection({ vm }: { vm: Vm }) {
           {last != null && (
             <span className="text-muted-foreground">
               {" · "}
-              {t("vms.overview.lastBackup")} <Stamp fit time={new Date(last * 1000)} />
+              {t("vms.overview.lastBackup")} <Stamp time={new Date(last * 1000)} />
             </span>
           )}
         </Row>

@@ -120,6 +120,9 @@ privileges! {
     /// 백업 손 잠금 걸기·늘리기(계획 78 §3.3, 루트만 — 폴더로 물려받지 않는다). 잠금은 누구도 풀거나 앞당기지 못하므로
     /// operator에 넣지 않는다(내장 admin만).
     BackupLock = "backup.lock",
+    /// AI 운영 도우미 쓰기(계획 84, 루트만): 질문·대화·제안. 도구는 그 사람의 읽기 권한만큼만 본다. 비용이 드는 일이라
+    /// viewer에는 없다(admin·operator 내장, 그 밖에는 grant로).
+    AssistantUse = "assistant.use",
 }
 
 impl Privilege {
@@ -282,6 +285,7 @@ pub fn builtin_privileges(role: Role) -> PrivSet {
                     BackupJob,
                     StorageAllocate,
                     NetworkAssign,
+                    AssistantUse,
                 ]
                 .into_iter()
                 .collect()
@@ -303,6 +307,7 @@ pub fn is_account_kind(kind: Kind) -> bool {
             | Kind::Session
             | Kind::NodeFence
             | Kind::NodeHardware
+            | Kind::AiAssistant
             | Kind::NotificationTarget
             | Kind::Grant
             | Kind::Group
@@ -641,14 +646,17 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 29);
+        assert_eq!(Privilege::ALL.len(), 30);
         // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
         assert_eq!(Privilege::ALL[27], Privilege::VmExport);
         assert_eq!(Privilege::VmExport.as_str(), "vm.export");
-        assert_eq!(Privilege::ALL.last(), Some(&Privilege::BackupLock));
+        assert_eq!(Privilege::ALL[28], Privilege::BackupLock);
         assert_eq!(Privilege::BackupLock.as_str(), "backup.lock");
+        // 계획 84
+        assert_eq!(Privilege::ALL.last(), Some(&Privilege::AssistantUse));
+        assert_eq!(Privilege::AssistantUse.as_str(), "assistant.use");
         assert!(Privilege::ALL.len() <= 64);
         for (i, p) in Privilege::ALL.iter().enumerate() {
             assert_eq!(*p as usize, i);
@@ -769,6 +777,10 @@ mod tests {
             viewer.names(),
             vec!["system.read", "alert.read", "cluster.read"]
         );
+        // 계획 84: `assistant.use`는 admin·operator에 있고 viewer에는 없다(비용 — grant로 준다).
+        assert!(admin.contains(Privilege::AssistantUse));
+        assert!(op.contains(Privilege::AssistantUse));
+        assert!(!viewer.contains(Privilege::AssistantUse));
     }
 
     /// 지금 `RoleAuthorizer::check`(orbivisor-api, 계획 61 끝)의 규칙을 여기 그대로 옮긴 것. orbivisor-api도 진짜 구현과
@@ -783,6 +795,7 @@ mod tests {
                 | Kind::Session
                 | Kind::NodeFence
                 | Kind::NodeHardware
+                | Kind::AiAssistant
                 | Kind::NotificationTarget
                 | Kind::Grant
                 | Kind::Group

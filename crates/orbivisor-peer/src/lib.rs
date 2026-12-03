@@ -6,6 +6,7 @@
 //! 받기, 로컬 디스크 복제 받기, UEFI 변수·TPM 상태 파일 보내기와 펌웨어 사본 받기, 게스트 에이전트, 감사 로그 읽기, 경보·알림 기록 읽기, 지표와 지표 기록 읽기·VM 기록 밀어 넘기기, 펜싱 방법으로 전원 읽기, 리더의 최적 배치 상태 읽기,
 //! Ceph를 세울 노드의 디스크 목록과 Ceph 상태 읽기, 노드 토폴로지·하드웨어의 지금 값 읽기, VM 내보내기 파일 내려받기다.
 
+pub mod ai;
 pub mod alerts;
 pub mod audit;
 pub mod ceph;
@@ -31,6 +32,10 @@ pub mod topology;
 pub mod vm_export;
 mod wire;
 
+pub use ai::{
+    AiAnswer, AiAsker, AiCallRequest, AiEventStream, AiFault, AiOp, AiProposalAct, AiRecord,
+    AiReply, AiSource, AiStreamFrame, AiStreamRequest,
+};
 pub use alerts::AlertsSource;
 pub use audit::{AuditReply, AuditSource};
 pub use ceph::{CephSource, CephStatusReply, CephStatusRequest, NodeDisksReply, NodeDisksRequest};

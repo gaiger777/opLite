@@ -165,6 +165,7 @@ orbivisorctl network create lan-a --bridge br0 --folder /teamA     # 네트워�
 | `alert.read` · `alert.manage` | 경보 보기 · 경보 규칙 쓰기(루트) |
 | `cluster.read` | 노드·클러스터·설정·HA·배치·Ceph·원격 읽기, 노드·클러스터 지표, Prometheus |
 | `cluster.admin` | 계정·영역·남의 토큰·알림 대상·감사 로그·설정·노드·HA·배치·Ceph·원격 쓰기, 사용자 정의 역할·그룹·루트 grant |
+| `assistant.use` | [AI 운영 도우미](assistant.md)에 묻기·대화·제안 승인·사용량 보기(루트 — 계획 84, 내장 `viewer`에 없음). 도우미가 읽는 범위는 그 사람의 읽기 권한 그대로이고, 제안의 적용은 승인한 사람의 권한으로 보통 API를 탄다. 도우미 설정은 `cluster.admin` |
 
 `orbivisorctl role privileges`가 이름 목록을 보인다.
 
@@ -173,8 +174,8 @@ orbivisorctl network create lan-a --bridge br0 --folder /teamA     # 네트워�
 | 내장 역할 | 권한 |
 |---|---|
 | `admin` | 전부 |
-| `operator` | `system.read`·`cluster.read`·`alert.read`, `vm.*` 8개(`vm.dedicated` 빼고), `backup.*` 4개(`backup.file_restore` 빼고), `storage.allocate`, `network.assign`(`vm.export` 없음) |
-| `viewer` | `system.read`·`cluster.read`·`alert.read` |
+| `operator` | `system.read`·`cluster.read`·`alert.read`, `vm.*` 8개(`vm.dedicated` 빼고), `backup.*` 4개(`backup.file_restore` 빼고), `storage.allocate`, `network.assign`, `assistant.use`(`vm.export` 없음) |
+| `viewer` | `system.read`·`cluster.read`·`alert.read`(`assistant.use` 없음 — 도우미는 토큰 비용이 들어 따로 준다) |
 
 내장 역할은 예전 역할과 뜻이 같다. 사용자의 전역 역할(`user create --role`)은 "루트에 그 내장 역할 grant"로 읽으므로 grant가
 하나도 없는 클러스터는 예전과 똑같이 동작한다. 새 전역 역할 **`none`**은 권한이 없다 — 폴더 grant로만 일하는 사용자에게 준다.

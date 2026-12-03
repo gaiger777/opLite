@@ -771,6 +771,7 @@ it("lists only real screens in the table of contents", async () => {
   expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
     ["General", "/settings"],
     ["Notification targets", "/settings/notifications"],
+    ["AI assistant", "/settings/ai"],
     ["Sign-in & two-factor", "/settings/security"],
     ["Certificates", "/settings/certificates"],
   ]);

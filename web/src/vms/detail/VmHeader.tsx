@@ -22,6 +22,7 @@ import {
 import { TerraformChip, useConfigMenu } from "@/declarative/ConfigMenu";
 import { exportReason } from "@/exports/exports";
 import { folderPath, folderTree } from "@/folders/folders";
+import { AskAiMenuItem } from "@/layout/assistantEntry";
 import { formatMib } from "@/lib/format";
 import { describeProgress } from "@/tasks/tasks";
 import { isTemplate } from "@/templates/templates";
@@ -152,6 +153,8 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
       )}
       {config.items}
       <DropdownMenuItem onSelect={onRaw}>{t("vms.raw.open")}</DropdownMenuItem>
+      {/* 이 VM을 맥락으로 AI 도우미를 연다(계획 84) — `assistant.use`가 없으면 없다 */}
+      <AskAiMenuItem context={{ kind: "vm", name: vm.name }} />
       {can("vm.delete") && (
         <>
           <DropdownMenuSeparator />

@@ -91,18 +91,12 @@ it("builds the relative-time formatter once per language", () => {
   spy.mockRestore();
 });
 
-it("writes an exact compact timestamp, with the year only when it is not this year", () => {
-  const now = new Date(2026, 11, 3, 9, 0, 0);
-  // 브라우저 시간대의 값 그대로, 24시간, 자릿수는 늘 같다
-  expect(formatStamp(new Date(2026, 11, 2, 20, 41, 7), now)).toBe("12-02 20:41:07");
-  expect(formatStamp(new Date(2026, 0, 5, 3, 4, 5), now)).toBe("01-05 03:04:05");
-  expect(formatStamp(new Date(2025, 11, 31, 23, 59, 59), now)).toBe("2025-12-31 23:59:59");
+it("writes an exact timestamp that always carries the year", () => {
+  // 브라우저 시간대의 값 그대로, 24시간, 자릿수는 늘 같다 — 올해 것도 해를 붙인다(2026-12-03 사용자)
+  expect(formatStamp(new Date(2026, 11, 2, 20, 41, 7))).toBe("2026-12-02 20:41:07");
+  expect(formatStamp(new Date(2026, 0, 5, 3, 4, 5))).toBe("2026-01-05 03:04:05");
+  expect(formatStamp(new Date(2025, 11, 31, 23, 59, 59))).toBe("2025-12-31 23:59:59");
+  expect(formatStamp(new Date(Number.NaN))).toBe("—");
   // 상대 낱말은 쓰지 않는다 — 방금 것도 시각으로
-  expect(formatStamp(new Date(2026, 11, 3, 8, 59, 58), now)).toBe("12-03 08:59:58");
-  expect(formatStamp(new Date(Number.NaN), now)).toBe("—");
-  // 시간이 흘러도 같은 글이다(상대 시각처럼 바뀌지 않는다)
-  const at = new Date(2026, 11, 2, 20, 41, 7);
-  expect(formatStamp(at, new Date(2026, 11, 30))).toBe("12-02 20:41:07");
-  expect(formatStamp(at, new Date(2027, 0, 1))).toBe("2026-12-02 20:41:07");
-  expect(formatStamp(at, now)).not.toMatch(/ago|전|방금|just/);
+  expect(formatStamp(new Date())).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
 });

@@ -202,3 +202,63 @@ describe("shortcuts", () => {
     expect(box).toHaveValue("f");
   });
 });
+
+// AI 도우미 입구(계획 84): 머리줄의 중립 아이콘 단추("+" 옆), ⌘J, 그리고 `assistant.use`가 없으면 아무것도 없다.
+describe("assistant", () => {
+  const disclosure = () =>
+    server.use(
+      http.get(apiUrl("/ai/disclosure"), () =>
+        HttpResponse.json({ code: "ai_disabled", message: "off" }, { status: 404 }),
+      ),
+      http.get(apiUrl("/ai/conversations"), () => HttpResponse.json({ conversations: [] })),
+    );
+
+  it("opens the drawer from a neutral header button next to the create menu", async () => {
+    disclosure();
+    const user = userEvent.setup();
+    shell();
+    const button = await screen.findByRole("button", { name: "AI assistant" });
+    expect(button).toHaveAttribute("data-variant", "outline");
+    expect(button).toHaveAttribute("aria-keyshortcuts", "Meta+J Control+J");
+    expect(button).toHaveTextContent("");
+    // "+" 바로 다음이다
+    expect(screen.getByRole("button", { name: "Create new" }).nextElementSibling).toBe(button);
+    // 누르기 전에는 도우미에 아무것도 묻지 않는다(늦게 받는 조각)
+    expect(screen.queryByRole("dialog", { name: "AI assistant" })).not.toBeInTheDocument();
+    await user.click(button);
+    const drawer = await screen.findByRole("dialog", { name: "AI assistant" });
+    expect(await within(drawer).findByText("The AI assistant is turned off")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "AI assistant" })).not.toBeInTheDocument(),
+    );
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it("toggles with ⌘J or Ctrl+J, also while typing, but not over another dialog", async () => {
+    disclosure();
+    const user = userEvent.setup();
+    shell();
+    await screen.findByRole("button", { name: "AI assistant" });
+    await user.keyboard("{Control>}j{/Control}");
+    expect(await screen.findByRole("dialog", { name: "AI assistant" })).toBeInTheDocument();
+    await user.keyboard("{Meta>}j{/Meta}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "AI assistant" })).not.toBeInTheDocument(),
+    );
+    // 다른 대화상자(단축키 도움말)가 열려 있으면 받지 않는다
+    await user.keyboard("?");
+    await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    await user.keyboard("{Meta>}j{/Meta}");
+    expect(screen.queryByRole("dialog", { name: "AI assistant" })).not.toBeInTheDocument();
+  });
+
+  it("gives a user without assistant.use no button and no shortcut", async () => {
+    const user = userEvent.setup();
+    shell("/", VIEWER);
+    await screen.findByRole("button", { name: "Account (viewer)" });
+    expect(screen.queryByRole("button", { name: "AI assistant" })).not.toBeInTheDocument();
+    await user.keyboard("{Meta>}j{/Meta}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});

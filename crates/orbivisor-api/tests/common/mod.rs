@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod acme;
+pub mod anthropic;
 pub mod authenticator;
 pub mod collector;
 pub mod esxi;
@@ -565,6 +566,15 @@ impl Client {
 
     pub async fn delete(&self, path: &str) -> (StatusCode, Value) {
         self.send(self.req(reqwest::Method::DELETE, path)).await
+    }
+
+    /// `If-Match`를 단 DELETE
+    pub async fn delete_if(&self, path: &str, revision: u64) -> (StatusCode, Value) {
+        self.send(
+            self.req(reqwest::Method::DELETE, path)
+                .header("if-match", revision.to_string()),
+        )
+        .await
     }
 
     pub async fn upload(&self, path: &str, body: Vec<u8>) -> (StatusCode, Value) {

@@ -1000,7 +1000,8 @@ pub(crate) mod tests {
                 "capacity-forecast",
                 "folder-workspaces",
                 "rule-builder",
-                "hardware-health"
+                "hardware-health",
+                "ai-assistant"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1070,7 +1071,8 @@ pub(crate) mod tests {
                 "capacity-forecast",
                 "folder-workspaces",
                 "rule-builder",
-                "hardware-health"
+                "hardware-health",
+                "ai-assistant"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1159,7 +1161,8 @@ pub(crate) mod tests {
                 "capacity-forecast",
                 "folder-workspaces",
                 "rule-builder",
-                "hardware-health"
+                "hardware-health",
+                "ai-assistant"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1428,6 +1431,7 @@ pub(crate) mod tests {
                     "folder-workspaces",
                     "rule-builder",
                     "hardware-health",
+                    "ai-assistant",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

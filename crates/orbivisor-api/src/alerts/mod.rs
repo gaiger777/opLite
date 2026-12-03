@@ -7,7 +7,7 @@
 //!   보낸 기록을 시각 순으로 합친다.
 
 mod book;
-mod engine;
+pub(crate) mod engine;
 pub(crate) mod power;
 pub mod preview;
 mod send;

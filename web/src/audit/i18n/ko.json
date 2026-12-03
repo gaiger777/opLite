@@ -239,7 +239,16 @@
       "POST /volumes/import/check": "올릴 볼륨 확인",
       "DELETE /volumes/{key}": "볼륨 {{key}} 지우기",
       "POST /volumes/{key}/flatten": "볼륨 {{key}} 원본에서 떼기(flatten)",
-      "POST /volumes/{key}/resize": "볼륨 {{key}} 크기 늘리기"
+      "POST /volumes/{key}/resize": "볼륨 {{key}} 크기 늘리기",
+      "POST /ai/conversations": "AI 도우미에게 묻기(새 대화)",
+      "DELETE /ai/conversations/{id}": "AI 도우미 대화 지우기",
+      "POST /ai/conversations/{id}/cancel": "AI 도우미 답 멈추기",
+      "POST /ai/conversations/{id}/messages": "AI 도우미에게 이어 묻기",
+      "POST /ai/proposals/{id}/approve": "AI 도우미의 제안 승인",
+      "POST /ai/proposals/{id}/reject": "AI 도우미의 제안 거절",
+      "PUT /ai/settings": "AI 도우미 설정 바꾸기",
+      "DELETE /ai/settings": "AI 도우미 설정 지우기(키 포함)",
+      "POST /ai/settings/test": "AI 도우미 연결 시험"
     },
     "vmAction": {
       "start": "켜기",
@@ -278,6 +287,15 @@
         "rollback": "VMware VM {{key}} 전환 되돌림(롤백)",
         "revert": "VMware VM {{key}} 되돌리기",
         "source-power-on": "VMware VM {{key}}의 원본 VM 다시 켬"
+      },
+      "ai": {
+        "message": "AI 도우미 질문",
+        "tool": "AI 도우미가 자료 읽음",
+        "refusal": "AI 도우미: 모델이 요청을 처리하지 않음",
+        "provider_error": "AI 도우미: 공급자 오류",
+        "proposal": {
+          "create": "AI 도우미가 변경을 제안함"
+        }
       }
     },
     "ui": {
