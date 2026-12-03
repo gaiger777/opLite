@@ -633,3 +633,40 @@ it("holds every row while the table is read during a start/force-stop churn", as
     vi.useRealTimers();
   }
 });
+
+// 리뷰 3: 상태 열의 폭은 어느 상태가 보이든 같다 — 칸마다 네 상태 글을 모두 겹친 같은 자리이고, 그 자리는 표가 열을 가장
+// 좁게 잡아도(`w-px`) 줄지 않는다(`min-w-max` — 넘침을 숨긴 격자 칸의 최소 폭 0을 막는다). 실제 폭은 브라우저에서 쟀다.
+it("draws the same fixed-width state slot for running, failed and succeeded rows", async () => {
+  mockLists({
+    vm: [{ id: VM, name: "web" }],
+    task: [
+      taskAt(NOW, 1, "vm-start", { state: "running" }),
+      taskAt(NOW - 1000, 2, "vm-force-stop", { state: "failed" }),
+      taskAt(NOW - 2000, 3, "vm-backup"),
+    ],
+  });
+  renderPage(<TasksPage />);
+  await screen.findByText("Running");
+  const slots = screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => within(row).getAllByRole("cell")[0]!.querySelector("[data-state-slot]")!);
+  expect(slots.map((slot) => slot.textContent)).toEqual(["Running", "Failed", "Succeeded"]);
+  const reserve = (slot: Element) =>
+    [...slot.querySelectorAll("[data-label]")].map((el) => [
+      el.getAttribute("data-label"),
+      el.className,
+    ]);
+  for (const slot of slots) {
+    expect(reserve(slot)).toEqual(reserve(slots[0]!));
+    expect(reserve(slot).map(([label]) => label)).toEqual([
+      "Pending",
+      "Running",
+      "Succeeded",
+      "Failed",
+    ]);
+    for (const [, className] of reserve(slot)) {
+      expect(className).toContain("min-w-max");
+    }
+  }
+});
