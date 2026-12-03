@@ -1,18 +1,32 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
+import { useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
 import { PeekFacts } from "@/components/data-table/PeekFacts";
 import { ACTION_ICONS } from "@/components/icons";
 import { PinButton } from "@/components/PinButton";
+import { Stamp } from "@/components/Stamp";
 import { Button } from "@/components/ui/button";
 import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { formatMib } from "@/lib/format";
+import { formatBytes, formatMib } from "@/lib/format";
 import { availability, useVmActions } from "@/vms/actions";
-import { useVmAddresses } from "@/vms/addresses";
+import {
+  createdOf,
+  disksOf,
+  ipFacts,
+  type IpFacts,
+  networksOf,
+  osOf,
+  tagsOf,
+  useGuestInfos,
+} from "@/vms/facts";
+import { folderPath, folderTree } from "@/folders/folders";
+import { haEnabled } from "@/vms/ha";
+import { IpText } from "@/vms/IpText";
 import { useVmActionHost } from "@/vms/actionHost";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
@@ -25,7 +39,21 @@ export function VmPeek({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null):
   const vmTasks = useTaskIndex().get(vm.id) ?? [];
   const operate = can("vm.power");
   const href = `/vms/${encodeURIComponent(vm.name)}`;
-  const ips = useVmAddresses()(vm);
+  // 목록에서 접힌 열(주소·네트워크·디스크·OS·HA·만든 시각)도 여기서 본다(VM 목록 2차 — 줄 펼침을 없앴다)
+  const guest = useGuestInfos([vm])(vm);
+  const volumes = useList("volume");
+  const sizes = useMemo(
+    () => (volumes.data ? new Map(volumes.data.map((v) => [v.name, v.spec.size_bytes])) : null),
+    [volumes.data],
+  );
+  const disks = disksOf(vm, sizes);
+  const folders = useList("folder");
+  const folder = useMemo(
+    () => (vm.spec.folder ? folderPath(folderTree(folders.data, "vm"), vm.spec.folder) : null),
+    [folders.data, vm.spec.folder],
+  );
+  const tags = tagsOf(vm);
+  const os = osOf(vm, guest);
   const ok = (action: "start" | "stop" | "console") => availability(vm, action, vmTasks).ok;
   const Start = ACTION_ICONS.start;
   const Stop = ACTION_ICONS.stop;
@@ -48,9 +76,20 @@ export function VmPeek({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null):
           [t("common.node"), nodeName(vm.spec.node ?? vm.status.node)],
           [t("vms.vcpus"), (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores],
           [t("vms.memory"), formatMib(vm.spec.memory_mib)],
-          ...(ips.length > 0
-            ? [[t("table.addresses"), ips.join(", ")] as [string, ReactNode]]
-            : []),
+          [
+            t("vms.disks"),
+            t("vms.disksLine", {
+              count: disks.count,
+              size: disks.bytes === null ? "—" : formatBytes(disks.bytes),
+            }),
+          ],
+          [t("vms.ip.header"), <IpList key="ip" facts={ipFacts(vm, guest)} />],
+          [t("vms.network"), networksOf(vm).join(", ") || "—"],
+          ...(os ? [[t("vms.os"), os] as [string, ReactNode]] : []),
+          ...(folder ? [[t("folders.folder"), folder] as [string, ReactNode]] : []),
+          ...(tags.length > 0 ? [[t("vms.tags"), tags.join(", ")] as [string, ReactNode]] : []),
+          [t("vms.ha"), haEnabled(vm.spec) ? t("vms.on") : t("vms.haOff")],
+          [t("vms.created"), <Stamp key="created" time={createdOf(vm)} />],
         ]}
       />
       <div className="flex flex-wrap gap-2 p-4">
@@ -79,5 +118,14 @@ export function VmPeek({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null):
         </Button>
       </div>
     </>
+  );
+}
+
+/** 서랍에서는 주소를 모두 늘어놓는다(모르면 까닭과 풀이) */
+function IpList({ facts }: { facts: IpFacts }) {
+  return facts.addresses.length > 0 ? (
+    <span className="font-mono text-xs">{facts.addresses.join(", ")}</span>
+  ) : (
+    <IpText facts={facts} />
   );
 }

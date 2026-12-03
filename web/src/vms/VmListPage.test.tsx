@@ -44,6 +44,11 @@ function rowOf(name: string) {
   return screen.getByRole("link", { name }).closest("tr")!;
 }
 
+/** 도구 줄의 "실시간 사용량" 스위치를 켠다(기본 꺼짐) */
+async function liveUsageOn() {
+  await userEvent.click(await screen.findByRole("switch", { name: "Live usage" }));
+}
+
 it("lists, searches and sorts VMs", async () => {
   mockLists({ vm: [web, db, ...pad], node: [NODE] });
   renderPage(<VmListPage />);
@@ -57,7 +62,7 @@ it("lists, searches and sorts VMs", async () => {
   const names = screen.getAllByRole("link").map((a) => a.textContent);
   expect(names.filter((n) => n === "db" || n === "web")).toEqual(["db", "web"]);
 
-  await userEvent.type(screen.getByLabelText("Search by name"), "we");
+  await userEvent.type(screen.getByLabelText("Search by name or IP"), "we");
   expect(screen.queryByRole("link", { name: "db" })).not.toBeInTheDocument();
 });
 
@@ -415,14 +420,14 @@ it("acts only on selected VMs that the search still shows", async () => {
   renderPage(<VmListPage />);
   await screen.findByRole("link", { name: "db" });
   await userEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
-  await userEvent.type(screen.getByLabelText("Search by name"), "d");
+  await userEvent.type(screen.getByLabelText("Search by name or IP"), "d");
   // 가려진 행은 고르기에서 빠진다.
   expect(screen.getByText("1 selected")).toBeInTheDocument();
   const dialog = await openBulk("Start");
   await confirmBulk(dialog, "Start");
   await waitFor(() => expect(started).toEqual([db.id]));
   await userEvent.click(within(dialog).getByRole("button", { name: "Done" }));
-  await userEvent.clear(screen.getByLabelText("Search by name"));
+  await userEvent.clear(screen.getByLabelText("Search by name or IP"));
   expect(screen.getByRole("checkbox", { name: "Select app" })).not.toBeChecked();
 });
 
@@ -471,7 +476,7 @@ it("shows why a VM pinned to a node in maintenance did not start", async () => {
   renderPage(<VmListPage />);
   await screen.findByRole("link", { name: "db" });
   await userEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
-  await userEvent.type(screen.getByLabelText("Search by name"), "d");
+  await userEvent.type(screen.getByLabelText("Search by name or IP"), "d");
   const dialog = await openBulk("Start");
   await confirmBulk(dialog, "Start");
   expect(
@@ -484,8 +489,10 @@ it("marks HA VMs", async () => {
   mockLists({ vm: [web, ha], node: [NODE] });
   renderPage(<VmListPage />);
   await screen.findByRole("link", { name: "app" });
-  expect(within(rowOf("app")).getByText("HA")).toBeInTheDocument();
-  expect(within(rowOf("web")).queryByText("HA")).not.toBeInTheDocument();
+  // HA 열: 켠 VM은 "On", 아닌 VM은 "—"(읽어 주기는 "Off")
+  expect(within(rowOf("app")).getByText("On")).toBeInTheDocument();
+  expect(within(rowOf("web")).queryByText("On")).not.toBeInTheDocument();
+  expect(within(rowOf("web")).getByText("Off")).toHaveClass("sr-only");
 });
 
 it("has no accessibility violations", async () => {
@@ -707,7 +714,7 @@ it("splits a long list into pages of 50 and shows each VM's address (plan 77-6)"
   expect(within(table).getAllByRole("row")).toHaveLength(52);
   expect(screen.getByRole("navigation", { name: "Pages" })).toHaveTextContent("1–50 of 131");
   expect(within(rowOf("vm-000")).getByText("10.0.0.5")).toBeInTheDocument();
-  expect(screen.getByRole("columnheader", { name: /Addresses/ })).toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: /IP address/ })).toBeInTheDocument();
   // 머리줄의 "만들기 ▾"와 겹치지 않게 이 화면의 단추는 "VM 만들기"
   expect(screen.getByRole("link", { name: "Create VM" })).toHaveAttribute("href", "/vms/-new");
   await userEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -719,7 +726,7 @@ it("splits a long list into pages of 50 and shows each VM's address (plan 77-6)"
   const pages = screen.getByRole("navigation", { name: "Pages" });
   await userEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(pages).toHaveTextContent("101–131 of 131");
-  await userEvent.type(screen.getByLabelText("Search by name"), "vm-");
+  await userEvent.type(screen.getByLabelText("Search by name or IP"), "vm-");
   expect(pages).toHaveTextContent("1–50 of 131");
   await userEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(pages).toHaveTextContent("51–100 of 131");
@@ -839,6 +846,11 @@ it("splits allocated and live used columns and asks only for the running VMs sho
   );
   const { container } = renderPage(<VmListPage />);
   await screen.findByRole("link", { name: "big" });
+  // 사용 열은 스위치를 켜야 있다(켜기 전에는 묻지도 않는다)
+  expect(screen.queryByRole("columnheader", { name: "Used · live" })).not.toBeInTheDocument();
+  expect(asked).toEqual([]);
+  await liveUsageOn();
+  expect(await screen.findByRole("columnheader", { name: "Used · live" })).toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: "Allocated · fixed" })).toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: "Used · live" })).toBeInTheDocument();
   expect(rowOf("big")).toHaveTextContent("16 GiB");
@@ -847,8 +859,8 @@ it("splits allocated and live used columns and asks only for the running VMs sho
       name: "CPU use of big, last 5 minutes, now 90 %",
     }),
   ).toBeInTheDocument();
-  // 네트워크 열: 받기↓·보내기↑(홈 VM 위젯과 같은 글)
-  expect(screen.getByRole("columnheader", { name: /Network/ })).toBeInTheDocument();
+  // 네트워크 사용 열: 받기↓·보내기↑(홈 VM 위젯과 같은 글). 정적인 네트워크 열은 사용 열을 켜면 접힌다(DOM에는 있다).
+  expect(screen.getAllByRole("columnheader", { name: /^Network/ })).toHaveLength(2);
   expect(
     within(rowOf("big")).getByRole("img", {
       name: "Network of big, last 5 minutes, now Received 3 KiB/s · sent 1 KiB/s",
@@ -873,6 +885,7 @@ it("asks for a VM's live use as soon as it starts on the shown page (review C3)"
   );
   const { queryClient } = renderPage(<VmListPage />);
   await screen.findByRole("link", { name: "db" });
+  await liveUsageOn();
   await waitFor(() => expect(asked).toContain(web.id));
   expect(asked.join(",")).not.toContain(db.id);
   // watch가 db를 켰다고 알린다(쪽의 행은 그대로) → 다음 질의에 db가 든다.
@@ -931,6 +944,7 @@ it("shows allocation and live charts on phone cards (plan 80-6)", async () => {
     );
     renderPage(<VmListPage />);
     const list = await screen.findByRole("list", { name: "Virtual machines" });
+    await liveUsageOn();
     const card = (await within(list).findByRole("link", { name: "web" })).closest("li")!;
     expect(card).toHaveTextContent("Allocated 2 vCPU · 2 GiB · 0 B");
     expect(
@@ -1007,63 +1021,6 @@ describe("row actions and columns (plan 85-2)", () => {
     expect(screen.queryByRole("link", { name: "Console web" })).not.toBeInTheDocument();
   });
 
-  it("folds the address column away while no VM has an address", async () => {
-    const addressed = vm("api", "running", {
-      spec: {
-        ...vm("api", "running").spec,
-        nics: [{ network: "blue", model: "virtio", mac: null }],
-        cloud_init: {
-          networks: [{ ipv4: { mode: "static", address: "10.0.0.9/24", gateway: "10.0.0.1" } }],
-        },
-      },
-    });
-    mockLists({ vm: [web, db], node: [NODE] });
-    const { unmount } = renderPage(<VmListPage />);
-    await screen.findByRole("link", { name: "web" });
-    const header = () =>
-      screen
-        .getAllByRole("columnheader", { hidden: true })
-        .find((th) => th.textContent === "Addresses");
-    // 주소가 하나도 없으면 열로는 보이지 않는다(펼친 줄에만).
-    expect(header()?.className).toMatch(/(^| )hidden( |$)/);
-    unmount();
-    mockLists({ vm: [web, db, addressed], node: [NODE] });
-    renderPage(<VmListPage />);
-    await screen.findByRole("link", { name: "api" });
-    expect(header()?.className).not.toMatch(/(^| )hidden( |$)/);
-    expect(rowOf("api")).toHaveTextContent("10.0.0.9");
-  });
-
-  it("keeps the address column once an address was seen, so a reboot does not fold it (I-5)", async () => {
-    const api = vm("api", "running", {
-      spec: {
-        ...vm("api", "running").spec,
-        nics: [{ network: "blue", model: "virtio", mac: null, ips: ["10.7.0.5"] }],
-      },
-    });
-    mockLists({ vm: [web, db, api], node: [NODE] });
-    const { queryClient } = renderPage(<VmListPage />);
-    await screen.findByRole("link", { name: "api" });
-    const header = () =>
-      screen
-        .getAllByRole("columnheader", { hidden: true })
-        .find((th) => th.textContent === "Addresses")!;
-    expect(header().className).not.toMatch(/(^| )hidden( |$)/);
-    expect(rowOf("api")).toHaveTextContent("10.7.0.5");
-    // 주소를 아는 하나뿐인 VM의 주소가 사라졌다 돌아온다 — 열은 그대로 있다(칸만 "—").
-    const gone = {
-      ...api,
-      revision: 5,
-      spec: { ...api.spec, nics: [{ ...api.spec.nics![0]!, ips: [] }] },
-    };
-    act(() => putResource(queryClient, "vm", gone));
-    await waitFor(() => expect(rowOf("api")).not.toHaveTextContent("10.7.0.5"));
-    expect(header().className).not.toMatch(/(^| )hidden( |$)/);
-    act(() => putResource(queryClient, "vm", { ...api, revision: 6 }));
-    await waitFor(() => expect(rowOf("api")).toHaveTextContent("10.7.0.5"));
-    expect(header().className).not.toMatch(/(^| )hidden( |$)/);
-  });
-
   it("asks before stopping or rebooting from the row menu and opens the console in a new tab", async () => {
     mockLists({ vm: [web, db], node: [NODE] });
     const actions: string[] = [];
@@ -1095,5 +1052,212 @@ describe("row actions and columns (plan 85-2)", () => {
     await user.click(screen.getByRole("menuitem", { name: "Console" }));
     expect(opened).toHaveBeenCalledWith("/vms/web/console", "_blank", "noopener");
     opened.mockRestore();
+  });
+});
+
+// VM 목록 2차(2026-12-03 사용자): 주소는 늘 열(모르면 까닭), 새 VM부터, 실시간 사용량 스위치, 줄 펼침 없음
+describe("VM list v2", () => {
+  const nic = (network = "blue") => [{ network, model: "virtio" as const, mac: null }];
+  const agent = { freeze_fs: true };
+  /** `name` VM: 돎 여부, NIC, 게스트 에이전트 채널, 만든 시각(일) */
+  const make = (
+    name: string,
+    phase: "running" | "stopped",
+    { nics = nic(), withAgent = false, day = 1 } = {},
+  ) => {
+    const base = vm(name, phase);
+    const ms = Date.UTC(2026, 10, day, 9, 0, 0);
+    const hex = ms.toString(16).padStart(12, "0");
+    return {
+      ...base,
+      id: `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-${name.padStart(12, "0").slice(-12)}`,
+      spec: { ...base.spec, nics, ...(withAgent && { guest_agent: agent }) },
+    };
+  };
+
+  it("says why an address is unknown instead of a dash, explains how to get one, and finds VMs by IP", async () => {
+    const vms = [
+      make("nonic", "running", { nics: [], day: 1 }),
+      make("off", "stopped", { day: 2 }),
+      make("noagent", "running", { day: 3 }),
+      make("silent", "running", { withAgent: true, day: 4 }),
+      make("loopback", "running", { withAgent: true, day: 5 }),
+      make("addressed", "running", { withAgent: true, day: 6 }),
+      ...pad,
+    ];
+    mockLists({ vm: vms, node: [NODE] });
+    const guestAsked: string[] = [];
+    server.use(
+      http.get(apiUrl("/vms/:key/guest"), ({ params }) => {
+        const name = vms.find((v) => v.id === params.key)!.name;
+        guestAsked.push(name);
+        const iface = (ips: string[]) => ({
+          name: "eth0",
+          addresses: ips.map((ip) => ({ ip, prefix: 24 })),
+        });
+        if (name === "silent") return HttpResponse.json({ state: "no_agent" });
+        return HttpResponse.json({
+          state: "answered",
+          info: {
+            collected_at: 1,
+            os: { name: "Alpine Linux", version: "3.24" },
+            interfaces:
+              name === "addressed"
+                ? [iface(["127.0.0.1"]), iface(["10.1.0.5", "10.1.0.6"])]
+                : [iface(["127.0.0.1"])],
+          },
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    const { container } = renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "addressed" });
+    const head = screen.getByRole("columnheader", { name: /IP address/ });
+    const col = [...head.parentElement!.children].indexOf(head);
+    const ip = (name: string) => rowOf(name).children[col] as HTMLElement;
+    await waitFor(() => expect(ip("addressed")).toHaveTextContent("10.1.0.5+1"));
+    expect(ip("nonic")).toHaveTextContent(/^No NIC$/);
+    expect(ip("off")).toHaveTextContent(/^VM off$/);
+    expect(ip("noagent")).toHaveTextContent(/^Agent off$/);
+    expect(ip("silent")).toHaveTextContent(/^Agent silent$/);
+    expect(ip("loopback")).toHaveTextContent(/^No address$/);
+    // 게스트 정보는 돌고 에이전트 채널이 있는 VM만 묻는다(노드 캐시 — 게스트에 새로 묻지 않는다)
+    expect(guestAsked.sort()).toEqual(["addressed", "loopback", "silent"]);
+    // OS 열(에이전트가 답한 VM)
+    expect(rowOf("addressed")).toHaveTextContent("Alpine Linux 3.24");
+    // 까닭에 포커스하면 주소를 얻는 길을 풀이한다
+    await user.hover(within(ip("noagent")).getByText("Agent off"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/qemu-guest-agent/);
+    // 찾기는 주소도 본다
+    await user.type(screen.getByLabelText("Search by name or IP"), "10.1.0.6");
+    await waitFor(() => expect(screen.queryByRole("link", { name: "off" })).toBeNull());
+    expect(screen.getByRole("link", { name: "addressed" })).toBeInTheDocument();
+    await expectNoAxeViolations(container, { disable: ["region"] });
+  });
+
+  it("lists the newest VM first, returns to that order when the sort is cleared and remembers a chosen sort", async () => {
+    const old = make("old", "stopped", { day: 1 });
+    const mid = make("mid", "stopped", { day: 10 });
+    const fresh = make("fresh", "stopped", { day: 20 });
+    mockLists({ vm: [mid, old, fresh], node: [NODE] });
+    const user = userEvent.setup();
+    const { unmount } = renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "old" });
+    const order = () =>
+      screen
+        .getAllByRole("link")
+        .map((a) => a.textContent)
+        .filter((n) => ["old", "mid", "fresh"].includes(n ?? ""));
+    expect(order()).toEqual(["fresh", "mid", "old"]);
+    const created = screen.getByRole("columnheader", { name: /Created/ });
+    expect(created).toHaveAttribute("aria-sort", "descending");
+    // 만든 시각은 해까지(이 브라우저의 시간대)
+    expect(within(rowOf("old")).getByText(/^2026-11-01 \d{2}:00:00$/)).toBeInTheDocument();
+    // 오름 → 지움(기본 차례로)
+    await user.click(within(created).getByRole("button"));
+    expect(order()).toEqual(["old", "mid", "fresh"]);
+    await user.click(within(created).getByRole("button"));
+    expect(order()).toEqual(["fresh", "mid", "old"]);
+    expect(created).toHaveAttribute("aria-sort", "descending");
+    // 사용자가 고른 정렬은 기억한다
+    await user.click(
+      within(screen.getByRole("columnheader", { name: /Name/ })).getByRole("button"),
+    );
+    expect(order()).toEqual(["fresh", "mid", "old"]);
+    unmount();
+    renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "old" });
+    expect(screen.getByRole("columnheader", { name: /Name/ })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+    expect(order()).toEqual(["fresh", "mid", "old"].sort());
+  });
+
+  it("keeps live usage off until the switch is turned on and remembers it per user", async () => {
+    mockLists({ vm: [web, db], node: [LIVE_NODE] });
+    const asked: string[] = [];
+    server.use(
+      http.get(apiUrl("/metrics/vms"), ({ request }) => {
+        asked.push(new URL(request.url).search);
+        return HttpResponse.json({
+          vms: [usageOf(web, 40)],
+          total: 1,
+          unreachable: [],
+          unsupported: [],
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    const { unmount } = renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "web" });
+    const sw = screen.getByRole("switch", { name: "Live usage" });
+    expect(sw).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("columnheader", { name: /CPU use/ })).toBeNull();
+    expect(asked).toEqual([]);
+    await user.click(sw);
+    expect(await screen.findByRole("columnheader", { name: /CPU use/ })).toBeInTheDocument();
+    expect(window.localStorage.getItem(`opl.${ADMIN.user}.vms.liveUsage`)).toBe("1");
+    // 사용 열로 정렬한 뒤 끄면 그 정렬도 지운다(만든 시각 차례로)
+    await user.click(
+      within(screen.getByRole("columnheader", { name: /CPU use/ })).getByRole("button"),
+    );
+    unmount();
+    renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "web" });
+    const again = screen.getByRole("switch", { name: "Live usage" });
+    expect(again).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("columnheader", { name: /CPU use/ })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
+    await user.click(again);
+    expect(screen.queryByRole("columnheader", { name: /CPU use/ })).toBeNull();
+    expect(window.localStorage.getItem(`opl.${ADMIN.user}.vms.liveUsage`)).toBe("0");
+    expect(screen.getByRole("columnheader", { name: /Created/ })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
+    expect(JSON.parse(window.localStorage.getItem(`opl.${ADMIN.user}.cols.vms`)!).sort).toBe("");
+  });
+
+  it("has no row expander — folded columns live in the preview drawer and the column menu", async () => {
+    const api = make("api", "running", { nics: nic("blue"), day: 3 });
+    mockLists({ vm: [api, db], node: [NODE], volume: [] });
+    const user = userEvent.setup();
+    const { container } = renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "api" });
+    expect(screen.queryByRole("button", { name: /^Show details for/ })).toBeNull();
+    expect(container.querySelector("[data-detail-row]")).toBeNull();
+    // 열 메뉴에서 정적인 열을 고른다(사용 열이 꺼져 있으면 네트워크·디스크·HA·만든 시각도)
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    for (const name of ["IP address", "Network", "Disks", "HA", "Created"]) {
+      expect(screen.getByRole("checkbox", { name })).toBeChecked();
+    }
+    await user.keyboard("{Escape}");
+    // 미리 보기 서랍에 접힌 열의 값이 다 있다
+    await user.click(screen.getByRole("button", { name: "Preview api" }));
+    const drawer = await screen.findByRole("dialog");
+    for (const label of ["IP address", "Network", "Disks", "HA", "Created"]) {
+      expect(within(drawer).getByText(label)).toBeInTheDocument();
+    }
+    expect(within(drawer).getByText("blue")).toBeInTheDocument();
+    expect(within(drawer).getByText("Agent off")).toBeInTheDocument();
+  });
+
+  it("filters by network with a chip", async () => {
+    const a = make("alpha", "stopped", { nics: nic("blue") });
+    const b = make("beta", "stopped", { nics: nic("green") });
+    mockLists({ vm: [a, b], node: [NODE] });
+    const user = userEvent.setup();
+    renderPage(<VmListPage />);
+    await screen.findByRole("link", { name: "beta" });
+    await user.click(screen.getByRole("button", { name: "Filter by Network" }));
+    await user.click(
+      within(screen.getByRole("list", { name: "Network" })).getByRole("button", { name: "green" }),
+    );
+    expect(screen.getByRole("button", { name: "Network: green" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "alpha" })).toBeNull();
+    expect(screen.getByRole("link", { name: "beta" })).toBeInTheDocument();
   });
 });

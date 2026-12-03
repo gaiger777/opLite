@@ -1,5 +1,5 @@
 import { Copy, Monitor, Plus } from "lucide-react";
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -9,9 +9,19 @@ import { usePrincipal } from "@/auth/AuthProvider";
 import type { Vm } from "@/api/types";
 import { objectTarget, type Privilege } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
-import { type Column, DataTable, type Filter, useIsPhone } from "@/components/data-table/DataTable";
-import { useTableState } from "@/components/data-table/state";
+import {
+  type Column,
+  DataTable,
+  type Filter,
+  type Priority,
+  useIsPhone,
+} from "@/components/data-table/DataTable";
+import { type Sort, useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
+import { Stamp } from "@/components/Stamp";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { PageHeader } from "@/components/PageHeader";
 import { ViewToggle } from "@/layout/PageTabs";
 import { Badge } from "@/components/ui/badge";
@@ -22,12 +32,24 @@ import { useVmUsageSupport, type VmUsage } from "@/dashboard/usage";
 import { folderPath, folderTree, membersOf } from "@/folders/folders";
 import { MoveButton } from "@/folders/MoveButton";
 import { formatBytes, formatMib } from "@/lib/format";
+import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { useRefs } from "@/lib/recent";
 import { isTemplate } from "@/templates/templates";
-import { useVmAddresses } from "@/vms/addresses";
+import {
+  createdOf,
+  disksOf,
+  ipFacts,
+  type IpFacts,
+  networksOf,
+  osOf,
+  tagsOf,
+  useGuestInfos,
+} from "@/vms/facts";
+import { agentChannel } from "@/vms/guest";
 import { type BulkAction, BULK_ACTIONS, BULK_PRIVILEGE, bulkReason, snapshotVms } from "@/vms/bulk";
 import { haEnabled } from "@/vms/ha";
 import { USAGE_SORT, useListUsage, useUsageRank } from "@/vms/listUsage";
+import { IpText } from "@/vms/IpText";
 import { UsageCell } from "@/vms/UsageCell";
 import { VmBulkDialog } from "@/vms/VmBulkDialog";
 import { VmMenu } from "@/vms/VmMenu";
@@ -53,7 +75,11 @@ const PHASES = ["running", "stopped", "failed", "starting", "stopping", "migrati
 /** 한 쪽에 보일 VM 수(계획 77-6 — 131행을 한 쪽 5600px로 그리던 것) */
 const PAGE_SIZE = 50;
 /** 주소 쿼리의 거름 키 */
-const KEYS = ["phase", "node", "template", "folder", "cpu", "pin"];
+const KEYS = ["phase", "node", "network", "template", "folder", "cpu", "pin"];
+/** 정렬을 고르지 않았을 때: 새로 만든 VM부터 */
+const DEFAULT_SORT: Sort = { id: "created", desc: true };
+/** "실시간 사용량" 스위치(사용자별) */
+const USAGE_PREF = "vms.liveUsage";
 
 export function VmListPage() {
   const { t } = useTranslation();
@@ -74,7 +100,8 @@ export function VmListPage() {
   const allowed = (vm: Vm, privilege: Privilege) => perms.has(privilege, objectTarget("vm", vm));
   const create = perms.anywhere("vm.create");
   const phone = useIsPhone();
-  const { pins } = useRefs(usePrincipal().user);
+  const { user } = usePrincipal();
+  const { pins } = useRefs(user);
   const pinned = useMemo(
     () => new Set(pins.filter((p) => p.kind === "vm").map((p) => p.id)),
     [pins],
@@ -84,44 +111,52 @@ export function VmListPage() {
     () => new Map((volumes.data ?? []).map((v) => [v.name, v.spec.size_bytes])),
     [volumes.data],
   );
-  // 디스크 할당 = 디스크 볼륨 크기의 합(서버 `VmAlloc.disk_bytes`와 같다). 볼륨을 읽을 수 없으면 모른다.
-  const diskBytes = (vm: Vm): number | null =>
-    volumes.data
-      ? (vm.spec.disks ?? []).reduce((sum, d) => sum + (volumeSize.get(d.volume) ?? 0), 0)
-      : null;
 
-  // 사용(실시간): 접속한 노드가 VM 사용 목록을 알면 지금 쪽의 도는 VM만 묻는다(계획 80-6).
+  // 사용(실시간): 접속한 노드가 VM 사용 목록을 알면 지금 쪽의 도는 VM만 묻는다(계획 80-6). 사용 열은 도구 줄의 "실시간
+  // 사용량" 스위치로 켠다(VM 목록 2차 — 기본 꺼짐, 사용자별로 기억). 홈의 "모두 보기"처럼 사용 열로 정렬해 열면 켜진다.
   const live = useVmUsageSupport(perms.has("cluster.read")) === "yes";
+  const [usagePref, setUsagePref] = useState(() => readUserPref(user, USAGE_PREF) === "1");
+  const usageSorted = state.sort !== null && USAGE_SORT[state.sort.id] !== undefined;
+  const usageOn = live && (usagePref || usageSorted);
+  const setUsageOn = (on: boolean) => {
+    setUsagePref(on);
+    writeUserPref(user, USAGE_PREF, on ? "1" : "0");
+    // 끄면 사용 열의 정렬도 지운다(없는 열로 정렬된 채 남지 않게 — 만든 시각 차례로 돌아간다)
+    if (!on && usageSorted) state.setSort(null);
+  };
   // 쪽의 VM id만 받아 두고, 그중 지금 도는 VM은 그릴 때 실시간 목록으로 고른다 — 쪽에서 VM을 켜면 다음 폴링부터 그 VM도
   // 묻는다(쪽의 id가 같으면 표가 `onPageRows`를 다시 부르지 않는다, 리뷰 C3).
   const [pageIds, setPageIds] = useState<string[]>([]);
   const onPageRows = useCallback((rows: readonly Vm[]) => setPageIds(rows.map((vm) => vm.id)), []);
-  const pageVms = useMemo(() => {
-    const running = new Set(
-      (vms.data ?? []).filter((vm) => vm.status.phase === "running").map((vm) => vm.id),
-    );
-    return pageIds.filter((id) => running.has(id));
+  const pageRows = useMemo(() => {
+    const byId = new Map((vms.data ?? []).map((vm) => [vm.id, vm]));
+    return pageIds.flatMap((id) => byId.get(id) ?? []);
   }, [pageIds, vms.data]);
-  const usage = useListUsage(pageVms, live);
+  const pageVms = useMemo(
+    () => pageRows.filter((vm) => vm.status.phase === "running").map((vm) => vm.id),
+    [pageRows],
+  );
+  const usage = useListUsage(pageVms, usageOn);
   const usageOf = (vm: Vm): VmUsage | undefined => usage.data?.get(vm.id);
   const rankSort = state.sort ? USAGE_SORT[state.sort.id] : undefined;
-  const rank = useUsageRank(rankSort, live);
+  const rank = useUsageRank(rankSort, usageOn);
   const rankOf = (vm: Vm) => rank.data?.get(vm.id) ?? 0;
 
-  // 주소(머리·미리 보기와 같은 셈): cloud-init 고정 주소·SDN 주소·이미 읽은 게스트 주소
-  const addresses = useVmAddresses();
-  // 주소 열은 주소를 아는 VM이 하나라도 있었으면 이 화면을 떠날 때까지 열로 둔다 — 하나뿐인 그 VM이 재부팅하는 동안 열이
-  // 접혔다 펴지며 표가 다시 재어져 움직이지 않게(리뷰 1 I-5). 처음부터 없으면 접어 둔다(줄을 펼치면 보인다).
-  const anyAddress = (vms.data ?? []).some((vm) => addresses(vm).length > 0);
-  const [hadAddress, setHadAddress] = useState(false);
-  if (anyAddress && !hadAddress) {
-    setHadAddress(true);
-  }
+  // 주소·OS: 지금 쪽의 도는(에이전트 채널이 있는) VM의 게스트 정보를 노드 캐시에서 읽는다. 그 밖은 이미 읽어 둔 것.
+  const guestOf = useGuestInfos(pageRows);
+  const ipOf = (vm: Vm) => ipFacts(vm, guestOf(vm));
+  // OS 열은 에이전트 채널이 있는 VM이 하나라도 있을 때만(스펙으로 정한다 — 답이 올 때 열이 생겨 표가 움직이지 않게)
+  const anyAgent = (vms.data ?? []).some(agentChannel);
+  const anyTags = (vms.data ?? []).some((vm) => tagsOf(vm).length > 0);
+  // 열의 폭 단계: 사용 열을 켜면 정적인 열이 일찍 접혀 사용 열에 자리를 내준다(1440에서 표 안 가로 스크롤 없이)
+  const pri = (off: Priority, on: Priority): Priority => (usageOn ? on : off);
 
   const nodeName = useMemo(() => {
     const names = new Map(nodes.data?.map((n) => [n.id, n.name]));
     return (id: string | null | undefined) => (id ? (names.get(id) ?? id.slice(-8)) : "—");
   }, [nodes.data]);
+  // 디스크 크기 = 디스크 볼륨 크기의 합(서버 `VmAlloc.disk_bytes`와 같다). 볼륨을 읽을 수 없으면 모른다.
+  const sizes = volumes.data ? volumeSize : null;
 
   const columns: Column<Vm>[] = [
     {
@@ -132,15 +167,11 @@ export function VmListPage() {
         <>
           <Link
             to={`/vms/${encodeURIComponent(vm.name)}`}
-            className="font-medium underline-offset-4 hover:underline"
+            title={vm.name}
+            className="inline-block max-w-44 truncate align-bottom font-medium underline-offset-4 hover:underline"
           >
             {vm.name}
           </Link>
-          {haEnabled(vm.spec) && (
-            <Badge variant="outline" className="ml-2">
-              {t("vms.ha")}
-            </Badge>
-          )}
           {isTemplate(vm) && (
             <Badge variant="secondary" className="ml-2">
               {t("vms.template")}
@@ -160,49 +191,33 @@ export function VmListPage() {
       value: (vm) => vm.status.phase,
       cell: (vm) => <VmPhaseBadge vm={vm} />,
     },
-    // 계획 62: 폴더가 하나라도 보이면 폴더 열을 둔다. 이름 뒤에 둔다(휴대폰 카드 제목은 첫 열이다).
-    ...(tree.folders.length > 0
-      ? [
-          {
-            id: "folder",
-            header: t("folders.folder"),
-            value: (vm: Vm) => folderPath(tree, vm.spec.folder),
-            cell: (vm: Vm) => folderPath(tree, vm.spec.folder),
-            priority: 2 as const,
-          },
-        ]
-      : []),
     {
       id: "node",
       header: t("common.node"),
       value: (vm) => nodeName(vm.spec.node ?? vm.status.node),
       cell: (vm) => nodeName(vm.spec.node ?? vm.status.node),
+      priority: pri(2, 3),
     },
-    // 운영자가 먼저 찾는 주소(진단 §2.2): cloud-init 고정 주소와 이미 읽은 게스트 정보(새로 묻지 않는다)
+    // 운영자가 먼저 찾는 주소(진단 §2.2): 늘 열이다. 모르면 "—" 대신 까닭(올리면 주소를 보이게 하는 길).
     {
       id: "ip",
-      header: t("vms.addresses"),
-      value: (vm) => addresses(vm)[0] ?? "",
-      cell: (vm) => {
-        const list = addresses(vm);
-        return list.length > 0 ? (
-          <span className="font-mono text-xs" title={list.join(", ")}>
-            {list[0]}
-            {list.length > 1 && ` +${list.length - 1}`}
-          </span>
-        ) : (
-          <span className="text-muted-foreground">—</span>
-        );
-      },
-      // 주소를 아는 VM이 하나도 없으면(게스트 에이전트·고정 주소 없음) 빈 열을 접는다 — 줄을 펼치면 보인다(계획 85-2).
-      priority: hadAddress ? 2 : 4,
+      header: t("vms.ip.header"),
+      value: (vm) => ipOf(vm).addresses[0] ?? "",
+      cell: (vm) => <IpText facts={ipOf(vm)} />,
+    },
+    {
+      id: "network",
+      header: t("vms.network"),
+      value: (vm) => networksOf(vm).join(","),
+      cell: (vm) => <ListText items={networksOf(vm)} />,
+      priority: pri(3.5, 4),
     },
     {
       id: "cpu",
       header: t("vms.vcpus"),
       value: vcpus,
       cell: vcpus,
-      priority: 2,
+      priority: pri(3, 3.5),
       group: "alloc",
       numeric: true,
     },
@@ -211,33 +226,98 @@ export function VmListPage() {
       header: t("vms.memory"),
       value: (vm) => vm.spec.memory_mib,
       cell: (vm) => formatMib(vm.spec.memory_mib),
-      priority: 2,
+      priority: pri(3, 3.5),
       group: "alloc",
       numeric: true,
     },
     {
       id: "disk",
-      header: t("vms.disk"),
-      value: (vm) => diskBytes(vm) ?? -1,
-      cell: (vm) => {
-        const bytes = diskBytes(vm);
-        return bytes === null ? "—" : formatBytes(bytes);
-      },
-      priority: 3,
+      header: t("vms.disks"),
+      value: (vm) => disksOf(vm, sizes).bytes ?? -1,
+      cell: (vm) => <DisksText disks={disksOf(vm, sizes)} />,
+      priority: pri(3.5, 4),
       group: "alloc",
       numeric: true,
     },
-    ...(live
+    ...(anyAgent
+      ? [
+          {
+            id: "os",
+            header: t("vms.os"),
+            value: (vm: Vm) => osOf(vm, guestOf(vm)) ?? "",
+            cell: (vm: Vm) => {
+              const os = osOf(vm, guestOf(vm));
+              return os ? (
+                <span className="block max-w-40 truncate" title={os}>
+                  {os}
+                </span>
+              ) : (
+                <span className="text-muted-foreground" title={t("vms.osUnknown")}>
+                  —
+                </span>
+              );
+            },
+            priority: pri(5, 4),
+          } satisfies Column<Vm>,
+        ]
+      : []),
+    // 계획 62: 폴더가 하나라도 보이면 폴더 열을 둔다.
+    ...(tree.folders.length > 0
+      ? [
+          {
+            id: "folder",
+            header: t("folders.folder"),
+            value: (vm: Vm) => folderPath(tree, vm.spec.folder),
+            cell: (vm: Vm) => folderPath(tree, vm.spec.folder),
+            priority: pri(3.5, 4),
+          } satisfies Column<Vm>,
+        ]
+      : []),
+    ...(anyTags
+      ? [
+          {
+            id: "tags",
+            header: t("vms.tags"),
+            value: (vm: Vm) => tagsOf(vm).join(","),
+            cell: (vm: Vm) => <ListText items={tagsOf(vm)} chip />,
+            priority: pri(5, 4),
+          } satisfies Column<Vm>,
+        ]
+      : []),
+    {
+      id: "ha",
+      header: t("vms.ha"),
+      value: (vm) => (haEnabled(vm.spec) ? 1 : 0),
+      cell: (vm) =>
+        haEnabled(vm.spec) ? (
+          <Badge variant="outline">{t("vms.on")}</Badge>
+        ) : (
+          <span className="text-muted-foreground">
+            <span aria-hidden>—</span>
+            <span className="sr-only">{t("vms.haOff")}</span>
+          </span>
+        ),
+      priority: pri(5, 4),
+    },
+    ...(usageOn
       ? (["cpu", "mem", "io", "net"] as const).map((resource): Column<Vm> => ({
           id: `use_${resource}`,
           header: t(`vms.use.${resource}`),
           value: rankOf,
           cell: (vm) => <UsageCell vm={vm} usage={usageOf(vm)} resource={resource} />,
-          // 디스크 I/O·네트워크는 1600px부터 열로(진단 §3.1)(그 아래에서는 줄을 펼치면 보인다 — 1440에서 표 안 가로 스크롤이 없게, 계획 85-2)
-          priority: resource === "io" || resource === "net" ? 3.5 : 2,
+          // CPU·메모리는 1024px부터, 디스크 I/O·네트워크는 1920px부터 열로(1440에서 표 안 가로 스크롤 없이)
+          priority: resource === "io" || resource === "net" ? 5 : 2,
           group: "use",
         }))
       : []),
+    {
+      id: "created",
+      header: t("vms.created"),
+      value: (vm) => createdOf(vm).getTime(),
+      cell: (vm) => <Stamp time={createdOf(vm)} className="text-muted-foreground" />,
+      numeric: true,
+      priority: pri(2, 3.25),
+    },
     {
       id: "menu",
       header: t("vms.actions"),
@@ -270,6 +350,15 @@ export function VmListPage() {
       label: t("common.node"),
       options: (nodes.data ?? []).map((n) => ({ value: n.id, label: n.name })),
       test: (vm, value) => (vm.spec.node ?? vm.status.node) === value,
+    },
+    // 네트워크(VM 목록 2차): VM이 붙은 네트워크만 고른다
+    {
+      id: "network",
+      label: t("vms.network"),
+      options: [...new Set((vms.data ?? []).flatMap(networksOf))]
+        .sort()
+        .map((name) => ({ value: name, label: name })),
+      test: (vm, value) => networksOf(vm).includes(value),
     },
     {
       id: "folder",
@@ -360,7 +449,7 @@ export function VmListPage() {
         nav="/vms"
         help="vms"
         intro={t("help.vms.intro")}
-        description={live ? t("vms.liveNote") : undefined}
+        description={usageOn ? t("vms.liveNote") : undefined}
         actions={
           <>
             <ViewToggle />
@@ -413,18 +502,21 @@ export function VmListPage() {
         }
         labelledBy="vms-title"
         state={state}
-        search={(vm) => vm.name}
+        search={(vm) => [vm.name, ...ipOf(vm).addresses].join(" ")}
         searchLabel={t("vms.search")}
         filters={filters}
         views={views}
         bulk={actions.length > 0 || mover ? bulkBar : undefined}
         rowHref={(vm) => `/vms/${encodeURIComponent(vm.name)}`}
         peek={(vm) => <VmPeek vm={vm} nodeName={nodeName} />}
+        expand={false}
+        defaultSort={DEFAULT_SORT}
+        toolbarEnd={live && <UsageSwitch on={usageOn} onChange={setUsageOn} />}
         keys
         pageSize={PAGE_SIZE}
         groups={[
           { id: "alloc", label: t("vms.group.alloc"), tone: "alloc" },
-          ...(live ? [{ id: "use", label: t("vms.group.use"), tone: "use" as const }] : []),
+          ...(usageOn ? [{ id: "use", label: t("vms.group.use"), tone: "use" as const }] : []),
         ]}
         viewTabs
         chips
@@ -435,10 +527,10 @@ export function VmListPage() {
           <VmCard
             vm={vm}
             node={nodeName(vm.spec.node ?? vm.status.node)}
-            address={addresses(vm)[0]}
-            disk={diskBytes(vm)}
-            usage={live ? usageOf(vm) : undefined}
-            live={live}
+            ip={ipOf(vm)}
+            disk={disksOf(vm, sizes).bytes}
+            usage={usageOn ? usageOf(vm) : undefined}
+            live={usageOn}
           />
         )}
       />
@@ -503,14 +595,14 @@ function ConsoleLink({ vm, allowed }: { vm: Vm; allowed: boolean }) {
 function VmCard({
   vm,
   node,
-  address,
+  ip,
   disk,
   usage,
   live,
 }: {
   vm: Vm;
   node: string;
-  address?: string;
+  ip: IpFacts;
   disk: number | null;
   usage?: VmUsage;
   live: boolean;
@@ -521,14 +613,20 @@ function VmCard({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <VmPhaseBadge vm={vm} />
         <span>{node}</span>
-        {address && <span className="font-mono">{address}</span>}
+        <IpText facts={ip} />
       </div>
-      <p className="text-xs text-muted-foreground tabular-nums">
-        {t("vms.allocLine", {
-          vcpus: vcpus(vm),
-          memory: formatMib(vm.spec.memory_mib),
-          disk: disk === null ? "—" : formatBytes(disk),
-        })}
+      <p className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground tabular-nums">
+        <span>
+          {t("vms.allocLine", {
+            vcpus: vcpus(vm),
+            memory: formatMib(vm.spec.memory_mib),
+            disk: disk === null ? "—" : formatBytes(disk),
+          })}
+        </span>
+        <span>
+          <span className="sr-only">{t("vms.created")} </span>
+          <Stamp time={createdOf(vm)} />
+        </span>
       </p>
       {live && vm.status.phase === "running" && (
         <div className="grid grid-cols-2 gap-3">
@@ -538,5 +636,73 @@ function VmCard({
         </div>
       )}
     </div>
+  );
+}
+
+/** 도구 줄의 "실시간 사용량" 스위치: 켜면 사용 열(CPU·메모리·디스크 I/O·네트워크)이 생기고 5초마다 묻는다. */
+function UsageSwitch({ on, onChange }: { on: boolean; onChange(on: boolean): void }) {
+  const { t } = useTranslation();
+  const id = useId();
+  return (
+    <div className="flex h-8 items-center gap-2 rounded-md border px-2.5">
+      <Switch id={id} checked={on} onCheckedChange={onChange} />
+      <Label htmlFor={id} className="text-[13px] font-normal whitespace-nowrap">
+        {t("vms.liveUsage")}
+      </Label>
+    </div>
+  );
+}
+
+/** 이름 여럿(네트워크·레이블): 첫 것과 "+n", 올리거나 포커스하면 모두. 없으면 "—" */
+function ListText({ items, chip = false }: { items: readonly string[]; chip?: boolean }) {
+  const { t } = useTranslation();
+  const [first, ...rest] = items;
+  if (first === undefined) {
+    return <span className="text-muted-foreground">—</span>;
+  }
+  const text = (
+    <span className="inline-flex max-w-full items-center gap-1 whitespace-nowrap">
+      {chip ? (
+        <Badge variant="secondary" className="max-w-40 truncate font-normal">
+          {first}
+        </Badge>
+      ) : (
+        <span className="max-w-40 truncate">{first}</span>
+      )}
+      {rest.length > 0 && <span className="text-xs text-muted-foreground">+{rest.length}</span>}
+    </span>
+  );
+  if (rest.length === 0) return text;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          tabIndex={0}
+          aria-label={t("vms.listAll", { list: items.join(", ") })}
+          className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {text}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="flex-col items-start">
+        {items.map((item) => (
+          <span key={item}>{item}</span>
+        ))}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** 디스크 수 · 크기 합("2 · 40 GiB"). 디스크가 없으면 "없음" */
+function DisksText({ disks }: { disks: { count: number; bytes: number | null } }) {
+  const { t } = useTranslation();
+  if (disks.count === 0) {
+    return <span className="text-muted-foreground">{t("vms.disksNone")}</span>;
+  }
+  return (
+    <span className="whitespace-nowrap">
+      <span className="text-muted-foreground">{t("vms.diskCount", { count: disks.count })} · </span>
+      {disks.bytes === null ? "—" : formatBytes(disks.bytes)}
+    </span>
   );
 }

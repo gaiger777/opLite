@@ -672,7 +672,7 @@
     "memory": "Memory",
     "actions": "Actions",
     "actionsFor": "Actions for {{name}}",
-    "search": "Search by name",
+    "search": "Search by name or IP",
     "empty": "No virtual machines.",
     "deleted": "Deleted {{name}}.",
     "forceStopTitle": "Force stop {{name}}?",
@@ -1104,6 +1104,38 @@
     "history": {
       "tasks": "Tasks",
       "config": "Configuration history…"
+    },
+    "liveUsage": "Live usage",
+    "os": "Guest OS",
+    "osUnknown": "The OS shows only for VMs whose guest agent answered.",
+    "tags": "Labels",
+    "listAll": "All: {{list}}",
+    "disksNone": "None",
+    "diskCount_one": "{{count}} disk",
+    "diskCount_other": "{{count}} disks",
+    "disksLine_one": "{{count}} disk · {{size}}",
+    "disksLine_other": "{{count}} disks · {{size}}",
+    "ip": {
+      "header": "IP address",
+      "all": "All addresses: {{list}}",
+      "reason": {
+        "noNic": "No NIC",
+        "stopped": "VM off",
+        "noAgent": "Agent off",
+        "silent": "Agent silent",
+        "none": "No address",
+        "reading": "Reading…",
+        "unknown": "Unknown"
+      },
+      "tip": {
+        "noNic": "This VM has no network card. Add a NIC under Edit › Network.",
+        "stopped": "Addresses show while the VM runs and its guest agent reports them. To see one while it is off, set a static IP under Edit › cloud-init.",
+        "noAgent": "The guest agent is off. Turn it on under Edit › Guest agent, install qemu-guest-agent in the guest and restart the VM to see its addresses. Or set a static IP with cloud-init.",
+        "silent": "The agent channel is there but qemu-guest-agent inside the guest does not answer. Install it and start the service (for example apk add qemu-guest-agent or apt install qemu-guest-agent).",
+        "none": "The guest agent answered but reports no address other than loopback. Check DHCP or the network settings in the guest, or set a static IP with cloud-init.",
+        "reading": "Reading the addresses the guest agent reported from the node.",
+        "unknown": "The node running this VM did not answer, or it is an older node that does not know guest info."
+      }
     }
   },
   "snapshots": {
@@ -6636,7 +6668,7 @@
     "allocHelpLine": "Allocated is what every existing VM was given — a stopped VM still holds its allocation until it is deleted (templates excluded).",
     "running": "Running",
     "vcpuCount_one": "{{count}} vCPU",
-    "vcpuCount_other": "{{count}} vCPU",
+    "vcpuCount_other": "{{count}} vCPUs",
     "capacityTotal": "Capacity",
     "storageHelp": "Storage",
     "storageHelpLine": "Capacity · allocated (the sizes of all created disks) · used (what the pools actually hold)",
@@ -6656,7 +6688,28 @@
     "stalled": "not updating",
     "allocPartial": "Cannot be counted from the VMs you can see (shown once every node is upgraded).",
     "allocExcluded_one": "Not counting {{count}} VM on offline nodes · {{vcpus}} vCPU · {{memory}}",
-    "allocExcluded_other": "Not counting {{count}} VMs on offline nodes · {{vcpus}} vCPU · {{memory}}"
+    "allocExcluded_other": "Not counting {{count}} VMs on offline nodes · {{vcpus}} vCPU · {{memory}}",
+    "vmView": "VM view",
+    "vmViewOf": {
+      "all": "All",
+      "nodes": "By node"
+    },
+    "vmCounts": "Running {{running}} · Stopped {{stopped}} · Failed {{failed}}",
+    "vmLeader": "Most {{metric}}:",
+    "vmCol": "VM",
+    "allocShort": "{{vcpus}} vCPU · {{memory}}",
+    "diskAlloc": "Disk {{size}}",
+    "ofVcpus_one": "/ {{count}} vCPU",
+    "ofVcpus_other": "/ {{count}} vCPUs",
+    "relBar": "Relative to the busiest VM shown",
+    "noNode": "No node",
+    "nodeCounts": "Running {{running}} · Stopped {{stopped}} · Failed {{failed}}",
+    "nodeTotal": "{{node}} total",
+    "runningAlloc": "Running VMs total",
+    "nodeMore_one": "{{count}} more VM on {{node}} — see the list",
+    "nodeMore_other": "{{count}} more VMs on {{node}} — see the list",
+    "vmUsageSubNodes": "By node · {{sort}} · top {{count}} per node",
+    "nodeCountsOk": "Running {{running}} · Stopped {{stopped}}"
   },
   "hardware": {
     "health": {

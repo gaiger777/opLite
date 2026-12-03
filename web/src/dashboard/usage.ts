@@ -477,13 +477,15 @@ export const vmUsageKey = (sort: VmSort, limit: number) => ["home", "vm-usage", 
 
 /**
  * VM 사용 목록. 1분마다(또는 처음) `sort`·`limit`로 순위를 매기고, 그 사이 5초마다는 같은 VM들의 새 점만(`vms`·`since`) 물어
- * 이어 붙인다. 순위가 바뀌어도 이미 받은 VM의 점은 잇는다.
+ * 이어 붙인다. 순위가 바뀌어도 이미 받은 VM의 점은 잇는다. `windowMs`를 주면 순위를 매길 때도 점을 그만큼만(처음) 또는
+ * 지난번 뒤로만 받는다 — VM 100개를 노드별로 묶는 홈 보기가 1분마다 VM마다 점 120개(수 MB)를 다시 받지 않게.
  */
 export async function fetchVmUsage(
   sort: VmSort,
   limit: number,
   prev: VmUsageData | undefined,
   now = Date.now(),
+  windowMs?: number,
 ): Promise<VmUsageData> {
   const old = new Map((prev?.vms ?? []).map((v) => [v.vm, v.samples]));
   const merge = (v: VmUsage): VmUsage => ({
@@ -491,7 +493,16 @@ export async function fetchVmUsage(
     samples: mergeSamples(old.get(v.vm) ?? [], v.samples),
   });
   if (!prev || prev.vms.length === 0 || now - prev.rankedAt >= RERANK_MS) {
-    const res = await call(api.GET("/metrics/vms", { params: { query: { sort, limit } } }));
+    const after =
+      windowMs === undefined
+        ? undefined
+        : (minLast((prev?.vms ?? []).filter((v) => v.usage === "ok").map((v) => v.samples)) ??
+          now - windowMs);
+    const res = await call(
+      api.GET("/metrics/vms", {
+        params: { query: { sort, limit, ...(after === undefined ? {} : { since: after }) } },
+      }),
+    );
     return { ...res, vms: res.vms.map(merge), rankedAt: now };
   }
   // 지난 답에서 읽힌(`ok`) VM만으로 정한다 — 꺼진·닿지 않는 VM의 옛 점에 묶이지 않게(리뷰 C1)
@@ -516,12 +527,13 @@ export async function fetchVmUsage(
   return { ...res, total: prev.total, vms, rankedAt: prev.rankedAt };
 }
 
-export function useVmUsage(sort: VmSort, limit: number, enabled = true) {
+export function useVmUsage(sort: VmSort, limit: number, enabled = true, windowMs?: number) {
   const qc = useQueryClient();
   const key = vmUsageKey(sort, limit);
   return useQuery({
     queryKey: key,
-    queryFn: () => fetchVmUsage(sort, limit, qc.getQueryData<VmUsageData>(key)),
+    queryFn: () =>
+      fetchVmUsage(sort, limit, qc.getQueryData<VmUsageData>(key), Date.now(), windowMs),
     refetchInterval: LIVE_MS,
     refetchIntervalInBackground: false,
     enabled,

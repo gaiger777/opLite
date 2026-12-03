@@ -588,9 +588,8 @@ it("shows recent tasks in fixed slots with exact timestamps, never relative word
   const list = await screen.findByRole("list", { name: "Recent tasks" });
   const start = (await within(list).findByRole("link", { name: "Start web" })).closest("li")!;
   const time = start.querySelector("time")!;
-  // 해가 같으면 "MM-DD HH:mm:ss", 숫자 폭이 같다. 올리면 온 날짜
-  const year = new Date().getFullYear() === 2026 ? "" : "2026-";
-  expect(time).toHaveTextContent(`${year}12-02 20:41:07`);
+  // 해는 늘 "YYYY-MM-DD HH:mm:ss", 숫자 폭이 같다. 올리면 온 날짜
+  expect(time).toHaveTextContent(/^2026-12-02 20:41:07$/);
   expect(time.className).toContain("tabular-nums");
   expect(time.title).not.toBe("");
   expect(list).not.toHaveTextContent(/just now|ago/);
@@ -615,7 +614,7 @@ it("shows recent tasks in fixed slots with exact timestamps, never relative word
   });
   await waitFor(() => expect(slot).toHaveTextContent(/^Succeeded$/));
   expect(shape(stop)).toEqual(before);
-  expect(stop.querySelector("time")).toHaveTextContent(`${year}12-02 20:41:12`);
+  expect(stop.querySelector("time")).toHaveTextContent(/^2026-12-02 20:41:12$/);
 });
 
 it("warns when a cluster with every voter online cannot lose one, but not for a single node", async () => {

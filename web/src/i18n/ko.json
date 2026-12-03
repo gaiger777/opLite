@@ -672,7 +672,7 @@
     "memory": "메모리",
     "actions": "동작",
     "actionsFor": "{{name}} 동작",
-    "search": "이름 검색",
+    "search": "이름·IP 검색",
     "empty": "가상 머신이 없습니다.",
     "deleted": "{{name}}을(를) 삭제했습니다.",
     "forceStopTitle": "{{name}}을(를) 강제 정지할까요?",
@@ -1104,6 +1104,38 @@
     "history": {
       "tasks": "작업",
       "config": "설정 변경 기록…"
+    },
+    "liveUsage": "실시간 사용량",
+    "os": "게스트 OS",
+    "osUnknown": "게스트 에이전트가 답한 VM만 OS가 보입니다.",
+    "tags": "레이블",
+    "listAll": "모두: {{list}}",
+    "disksNone": "없음",
+    "diskCount_one": "{{count}}개",
+    "diskCount_other": "{{count}}개",
+    "disksLine_one": "{{count}}개 · {{size}}",
+    "disksLine_other": "{{count}}개 · {{size}}",
+    "ip": {
+      "header": "IP 주소",
+      "all": "주소 모두: {{list}}",
+      "reason": {
+        "noNic": "NIC 없음",
+        "stopped": "꺼져 있음",
+        "noAgent": "에이전트 꺼짐",
+        "silent": "에이전트 응답 없음",
+        "none": "주소 없음",
+        "reading": "읽는 중…",
+        "unknown": "읽을 수 없음"
+      },
+      "tip": {
+        "noNic": "이 VM에는 네트워크 카드가 없습니다. 편집 › 네트워크에서 NIC를 더하세요.",
+        "stopped": "주소는 VM이 켜져 있고 게스트 에이전트가 알려 줄 때 보입니다. 꺼져 있어도 보이게 하려면 편집 › cloud-init에서 고정 IP를 두세요.",
+        "noAgent": "게스트 에이전트가 꺼져 있습니다. 편집 › 게스트 에이전트를 켜고 게스트에 qemu-guest-agent를 설치한 뒤 VM을 다시 켜면 주소가 보입니다. 또는 cloud-init으로 고정 IP를 두세요.",
+        "silent": "에이전트 채널은 있지만 게스트 안의 qemu-guest-agent가 답하지 않습니다. 게스트에 설치하고 서비스를 켜세요(예: apk add qemu-guest-agent, apt install qemu-guest-agent).",
+        "none": "게스트 에이전트가 답했지만 루프백 말고는 주소가 없습니다. 게스트의 DHCP·네트워크 설정을 보거나 cloud-init으로 고정 IP를 두세요.",
+        "reading": "게스트 에이전트가 알린 주소를 노드에서 읽는 중입니다.",
+        "unknown": "VM이 도는 노드에 닿지 못했거나 게스트 정보를 모르는 옛 노드입니다."
+      }
     }
   },
   "snapshots": {
@@ -6656,7 +6688,28 @@
     "stalled": "갱신 멈춤",
     "allocPartial": "볼 수 있는 VM이 일부라 셀 수 없습니다(모든 노드를 업그레이드하면 보입니다).",
     "allocExcluded_one": "오프라인 노드의 VM {{count}}개 · {{vcpus}} vCPU · {{memory}} 제외",
-    "allocExcluded_other": "오프라인 노드의 VM {{count}}개 · {{vcpus}} vCPU · {{memory}} 제외"
+    "allocExcluded_other": "오프라인 노드의 VM {{count}}개 · {{vcpus}} vCPU · {{memory}} 제외",
+    "vmView": "VM 보기",
+    "vmViewOf": {
+      "all": "전체",
+      "nodes": "노드별"
+    },
+    "vmCounts": "실행 {{running}} · 정지 {{stopped}} · 실패 {{failed}}",
+    "vmLeader": "{{metric}} 가장 많이:",
+    "vmCol": "VM",
+    "allocShort": "{{vcpus}} vCPU · {{memory}}",
+    "diskAlloc": "디스크 {{size}}",
+    "ofVcpus_one": "/ {{count}} vCPU",
+    "ofVcpus_other": "/ {{count}} vCPU",
+    "relBar": "보이는 VM 가운데 가장 많은 값 대비",
+    "noNode": "노드 없음",
+    "nodeCounts": "실행 {{running}} · 정지 {{stopped}} · 실패 {{failed}}",
+    "nodeTotal": "{{node}} 합계",
+    "runningAlloc": "실행 중 VM 합계",
+    "nodeMore_one": "{{node}}의 VM {{count}}개 더 — 목록에서 보기",
+    "nodeMore_other": "{{node}}의 VM {{count}}개 더 — 목록에서 보기",
+    "vmUsageSubNodes": "노드별 · {{sort}} · 노드마다 상위 {{count}}",
+    "nodeCountsOk": "실행 {{running}} · 정지 {{stopped}}"
   },
   "hardware": {
     "health": {

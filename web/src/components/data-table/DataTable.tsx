@@ -26,7 +26,13 @@ import { useCalmRows, useStableColumns } from "@/components/data-table/calm";
 import { FilterChips } from "@/components/data-table/FilterChips";
 import { PendingRows } from "@/components/data-table/PendingRows";
 import { ColumnMenu, ViewMenu } from "@/components/data-table/Toolbar";
-import { readCols, type TableState, type View, writeCols } from "@/components/data-table/state";
+import {
+  readCols,
+  type Sort,
+  type TableState,
+  type View,
+  writeCols,
+} from "@/components/data-table/state";
 import { ViewTabs } from "@/components/data-table/ViewTabs";
 import { ACTION_ICONS } from "@/components/icons";
 import { Pager, usePage } from "@/components/Pager";
@@ -51,7 +57,7 @@ import { isTyping, letterKey } from "@/lib/shortcuts";
 
 /** 표의 열 하나 */
 /** 열이 보이는 폭의 단계(`Column.priority`) */
-export type Priority = 1 | 2 | 3 | 3.5 | 4;
+export type Priority = 1 | 2 | 3 | 3.25 | 3.5 | 4 | 5;
 
 export interface Column<T> {
   id: string;
@@ -63,9 +69,10 @@ export interface Column<T> {
   /** 칸의 클래스(행에 따라 다르면 함수) */
   className?: string | ((row: T) => string | undefined);
   /**
-   * 1(늘), 2(1024px 미만에서 숨김), 3(1280px 미만에서 숨김), 3.5(1600px 미만에서 숨김 — 넓은 화면에서만 자리가 나는 열, 계획
-   * 85-2: VM 목록의 디스크 I/O·네트워크), 4(열로는 안 보이고 펼침 행에만). 숨은 열은 행의 펼침 단추(▸)로
-   * 행 아래에 보인다(계획 77-6 — 넓은 화면에서도 가로 스크롤 없이). 휴대폰 카드는 1만 보이고 나머지는 "자세히"로 편다.
+   * 1(늘), 2(1024px 미만에서 숨김), 3(1280px 미만에서 숨김), 3.25(1440px 미만에서 숨김), 3.5(1600px 미만에서 숨김 — 넓은 화면에서만 자리가 나는 열, 계획
+   * 85-2: VM 목록의 디스크 I/O·네트워크), 5(1920px 미만에서 숨김 — 아주 넓은 화면에서만), 4(열로는 안 보이고 펼침 행에만).
+   * 숨은 열은 행의 펼침 단추(▸)로 행 아래에 보인다(계획 77-6 — 넓은 화면에서도 가로 스크롤 없이, 펼침을 끈 표 `expand={false}`는
+   * 접기만 한다). 휴대폰 카드는 1만 보이고 나머지는 "자세히"로 편다.
    */
   priority?: Priority;
   /** 행 동작(머리 글은 화면 읽기에만, 카드에서는 오른쪽 위). 숨기거나 정렬하지 않는다. */
@@ -97,16 +104,20 @@ const PRIORITY_CLASS: Record<Priority, string> = {
   1: "",
   2: "max-lg:hidden",
   3: "max-xl:hidden",
+  3.25: "max-[1440px]:hidden",
   3.5: "max-[1600px]:hidden",
   4: "hidden",
+  5: "max-[1920px]:hidden",
 };
 /** 펼침 행 안에서 그 열이 보일 폭(표에 열로 보이는 폭에서는 감춘다) */
 const DETAIL_CLASS: Record<Priority, string> = {
   1: "hidden",
   2: "lg:hidden",
   3: "xl:hidden",
+  3.25: "min-[1440px]:hidden",
   3.5: "min-[1600px]:hidden",
   4: "",
+  5: "min-[1920px]:hidden",
 };
 const PHONE = "(max-width: 767px)";
 /** 찾기 칸은 줄이 이보다 많을 때만 보인다(계획 85 틀 T1 규칙 5 — 줄 몇 개인 목록에 빈 도구 줄을 두지 않는다). */
@@ -205,6 +216,8 @@ interface Props<T> {
   rowProps?(row: T, selected: readonly T[]): HTMLAttributes<HTMLTableRowElement> & { id?: string };
   /** 도구 줄 끝에 더할 것 */
   toolbar?: ReactNode;
+  /** 도구 줄 오른쪽 묶음(열·밀도 앞)에 더할 것 — 표의 보기를 바꾸는 스위치 */
+  toolbarEnd?: ReactNode;
   /**
    * 주면 이만큼씩 페이지를 나눈다(계획 77-6 — 긴 목록을 한 쪽에 다 그리지 않게). 단축키·고르기는 지금 페이지 안에서다.
    * `"fit"`은 창 높이에 맞는 줄 수다(계획 85 — 스크롤 최소). 쪽이 둘 이상이면 넘기기가 표 위(작게)와 아래에 보인다.
@@ -238,6 +251,13 @@ interface Props<T> {
   phoneCard?(row: T): ReactNode;
   /** 열 `value`가 행 밖의 자료(실시간 순위 따위)를 읽으면 그 자료 — 바뀌면 다시 정렬한다. */
   sortVersion?: unknown;
+  /**
+   * 거짓이면 줄 펼침(▾ 단추와 숨은 열을 보이는 아래 줄)을 두지 않는다 — 좁은 폭에서 접힌 열은 접힌 채다(상세는 이름 링크·미리
+   * 보기 서랍). 휴대폰 카드의 "자세히"도 없다.
+   */
+  expand?: boolean;
+  /** 사용자가 정렬을 고르지 않았을 때(지운 뒤 포함)의 정렬. 머리의 화살표도 이 정렬을 보인다. */
+  defaultSort?: Sort;
 }
 
 /**
@@ -310,8 +330,14 @@ export function DataTable<T>(props: Props<T>) {
     accessorFn: c.value,
     enableSorting: state !== undefined && c.value !== undefined,
   }));
-  const sorting: SortingState =
-    state?.sort && allColumns.some((c) => c.id === state.sort?.id && c.value) ? [state.sort] : [];
+  const sortable = (sort: Sort | null | undefined): sort is Sort =>
+    !!sort && allColumns.some((c) => c.id === sort.id && c.value);
+  const userSort = state?.sort;
+  const sorting: SortingState = sortable(userSort)
+    ? [userSort]
+    : state && sortable(props.defaultSort)
+      ? [props.defaultSort]
+      : [];
   const table = useReactTable({
     data: filtered as T[],
     columns: defs,
@@ -513,8 +539,11 @@ export function DataTable<T>(props: Props<T>) {
   );
   // 이 폭에서 열로 안 보이는 것(펼침 행에 보일 것). 가장 늦게 숨는 열이 펼침 단추를 보일 폭을 정한다.
   const detailCols = visible.filter((c) => !c.actions && (c.priority ?? 1) > 1);
-  const deepest = Math.max(1, ...detailCols.map((c) => c.priority ?? 1)) as Priority;
-  const expandable = detailCols.length > 0;
+  // 4(늘 숨김)가 가장 깊다 — 5(1920px)보다도
+  const deepest: Priority = detailCols.some((c) => c.priority === 4)
+    ? 4
+    : (Math.max(1, ...detailCols.map((c) => c.priority ?? 1)) as Priority);
+  const expandable = props.expand !== false && detailCols.length > 0;
   const expandClass = DETAIL_CLASS[deepest];
   const toggleExpanded = (row: T) =>
     setExpanded((prev) => {
@@ -596,8 +625,13 @@ export function DataTable<T>(props: Props<T>) {
       paged.page,
     ]),
   );
+  // 펼침이 없는 표에서 4순위 열은 어디에도 보이지 않으므로 열 메뉴에도 두지 않는다
   const hideable =
-    props.columnMenu === false ? [] : props.columns.filter((c, i) => i > 0 && !c.actions);
+    props.columnMenu === false
+      ? []
+      : props.columns.filter(
+          (c, i) => i > 0 && !c.actions && !(props.expand === false && c.priority === 4),
+        );
   const rowState = (row: T, index: number) => ({
     "data-state": selected.has(rowId(row)) ? "selected" : undefined,
     "data-active": index === current ? "" : undefined,
@@ -625,6 +659,7 @@ export function DataTable<T>(props: Props<T>) {
   const toolbar = (searchable ||
     filters.length > 0 ||
     props.toolbar ||
+    props.toolbarEnd ||
     (state && props.views) ||
     paging ||
     hideable.length > 0) && (
@@ -667,6 +702,7 @@ export function DataTable<T>(props: Props<T>) {
           ))}
       {props.toolbar}
       <div className="ml-auto flex items-center gap-2">
+        {props.toolbarEnd}
         {paging && (
           <Pager
             compact

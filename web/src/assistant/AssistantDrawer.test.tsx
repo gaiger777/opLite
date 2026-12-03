@@ -619,8 +619,8 @@ describe("conversation list", () => {
     await user.click(await screen.findByRole("button", { name: "Conversations" }));
     const rows = within(await screen.findByRole("list", { name: "Conversations" }));
     expect(rows.getAllByRole("listitem")).toHaveLength(2);
-    // 정확한 시각(짧게 — 월-일 시:분:초), 전체 날짜는 풍선에. 상대 시각("3분 전")은 쓰지 않는다
-    const times = rows.getAllByText(/^\d\d-\d\d \d\d:\d\d:\d\d$/);
+    // 정확한 시각(해까지 — 연-월-일 시:분:초), 시간대는 풍선에. 상대 시각("3분 전")은 쓰지 않는다
+    const times = rows.getAllByText(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
     expect(times).toHaveLength(2);
     expect(times[0]).toHaveTextContent(formatStamp(new Date(list[0]!.updated)));
     // 공용 `Stamp`: 글은 `<time>` 안에 있고 긴 날짜는 그 `title`에
