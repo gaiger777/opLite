@@ -110,6 +110,7 @@ pub mod vmware;
 pub mod vmware_migrations;
 mod vmware_scheduler;
 pub mod vmware_sources;
+pub mod volume_usage;
 mod volumes;
 mod watch;
 pub mod webauthn;

@@ -738,6 +738,7 @@ mod tests {
             },
             numa: vec![],
             storage: vec![],
+            disks: vec![],
         };
         let mut reply = demand(28, |_| 0.0, -28, None);
         let flat = |v: f32| {

@@ -915,6 +915,7 @@ mod tests {
             },
             numa: vec![],
             storage: vec![],
+            disks: vec![],
         }
     }
 

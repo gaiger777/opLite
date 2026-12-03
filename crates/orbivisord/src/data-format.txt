@@ -54,3 +54,5 @@
 1 8ff440b1d7299b5054d14dc0f95848a3acc958266c4fb7455b41316a6e885e58
 # VM status의 켠 시각·마지막 게스트 OS(started_at·guest_os — 선택 칸, 앞 판은 모르는 칸을 버린다) — 같은 번호
 1 04c77600309fd02a54f9ecea5f55a5a5fff903c91681bb757d7efa8af0ec66bd
+# 디스크 사용 정확히: 풀 상태의 장치·풀 자료(PoolState.device·data_bytes), 볼륨의 잰 시각(VolumeStatus.allocated_at), 용량 응답의 디스크 칸 — 모두 선택 칸, 앞 판은 모르는 칸을 버린다 — 같은 번호
+1 9d88202f3bc96c2f63ae2d982a638d160351b3a865bdf3eab3dd73c429f7c144

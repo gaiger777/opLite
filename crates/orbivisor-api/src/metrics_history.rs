@@ -726,6 +726,7 @@ mod tests {
                             error: None,
                             total_bytes: *total,
                             available_bytes: *avail,
+                            ..Default::default()
                         },
                     )
                 })

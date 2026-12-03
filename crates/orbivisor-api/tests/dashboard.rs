@@ -265,7 +265,7 @@ async fn capacity_counts_vcpus_memory_and_thin_provisioning() {
     assert_eq!(
         n["storage"],
         json!([{ "pool": "local", "ready": true, "total_bytes": 100u64 << 30, "used_bytes": 90u64 << 30,
-                 "provisioned_bytes": 30u64 << 30, "volumes": 2 }]),
+                 "provisioned_bytes": 30u64 << 30, "volumes": 2, "volumes_used_bytes": 0 }]),
         "{n}"
     );
     // 이 노드(node1)는 VM이 없다.

@@ -46,6 +46,7 @@ mod soak;
 mod starve;
 mod store_watch;
 mod topology;
+mod volume_usage;
 mod web;
 
 use std::fs::File;

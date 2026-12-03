@@ -1716,6 +1716,7 @@ async fn mark_ready(ctx: &Ctx, volume: &Volume, pool: &StoragePool) {
     let status = VolumeStatus {
         phase: VolumePhase::Ready,
         allocated_bytes: info.map(|i| i.allocated_bytes),
+        allocated_at: info.map(|_| orbivisor_types::task::now_ms()),
         ..volume.status.clone()
     };
     while let Err(e) = ctx
