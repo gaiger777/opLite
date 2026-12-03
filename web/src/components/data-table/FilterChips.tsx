@@ -12,14 +12,20 @@ export interface ChipFilter {
   id: string;
   label: string;
   options: { value: string; label: string }[];
+  /**
+   * 값이 없을 때 쓰는 값(기간의 기본 "지난 24시간"처럼 늘 켜진 거름). 칩은 그 값으로 보이고 지우기 ×가 없으며, 그 값을 고르면
+   * 주소에서 지운다.
+   */
+  fallback?: string;
 }
 
 function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const value = state.get(filter.id);
+  const value = state.get(filter.id) || (filter.fallback ?? "");
   const chosen = filter.options.find((o) => o.value === value);
   const on = value !== "";
+  const choose = (next: string) => state.set(filter.id, next === filter.fallback ? "" : next);
   return (
     <span
       className={cn(
@@ -49,7 +55,7 @@ function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
                   type="button"
                   aria-pressed={o.value === value}
                   onClick={() => {
-                    state.set(filter.id, o.value === value ? "" : o.value);
+                    choose(o.value === value ? "" : o.value);
                     setOpen(false);
                   }}
                   className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted"
@@ -65,7 +71,7 @@ function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
           </ul>
         </PopoverContent>
       </Popover>
-      {on && (
+      {on && value !== filter.fallback && (
         <button
           type="button"
           aria-label={t("table.clearFilter", { name: filter.label })}

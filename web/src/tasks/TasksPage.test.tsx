@@ -1,12 +1,15 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { TasksPage } from "@/tasks/TasksPage";
-import { mockLists, renderPage } from "@/test/render";
+import type { Task } from "@/api/types";
+import { fitRows } from "@/components/data-table/DataTable";
+import { TASK_FIT, TasksPage } from "@/tasks/TasksPage";
+import { expectNoAxeViolations } from "@/test/axe";
+import { ADMIN, mockLists, renderPage } from "@/test/render";
 
 const VM = "019a0f3c-0000-7000-8000-000000000001";
 
-it("lists tasks newest first and filters failures", async () => {
+it("lists tasks newest first with the state first and filters failures by a status chip", async () => {
   mockLists({
     vm: [{ id: VM, name: "web" }],
     node: [{ id: "n1", name: "node-a" }],
@@ -29,6 +32,9 @@ it("lists tasks newest first and filters failures", async () => {
   expect(stop).toHaveAttribute("href", "/?task=019a0f3c-9a10-7000-8000-000000000002");
   const rows = await screen.findAllByRole("row");
   expect(within(rows[1]!).getByRole("link")).toBe(stop);
+  // 상태가 맨 앞 열(실패를 찾으려고 오른쪽 끝을 훑지 않게)
+  expect(within(rows[0]!).getAllByRole("columnheader")[0]).toHaveTextContent("State");
+  expect(within(rows[2]!).getAllByRole("cell")[0]).toHaveTextContent("Failed");
   expect(rows[2]).toHaveTextContent("Start web");
   expect(rows[2]).toHaveTextContent("node-a");
   expect(rows[2]).toHaveTextContent("no firmware");
@@ -37,12 +43,19 @@ it("lists tasks newest first and filters failures", async () => {
   expect(rows[2]!.querySelector("time")).toHaveAttribute("datetime", "2025-10-23T04:03:37.104Z");
 
   const { router } = rendered;
-  await userEvent.click(screen.getByLabelText("Failed only"));
+  const statuses = screen.getByRole("list", { name: "Filter by status" });
+  // 상태 칩은 수를 보인다(실패가 있으면 강조)
+  expect(
+    within(statuses)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["All2", "In progress0", "Failed1", "Mine"]);
+  await userEvent.click(within(statuses).getByRole("button", { name: /^Failed/ }));
   expect(screen.getAllByRole("row")).toHaveLength(2);
   expect(screen.queryByText("Stop web")).not.toBeInTheDocument();
-  // 거르기는 주소에 남는다(홈의 "실패한 작업" 칸이 `/tasks?failed=1`로 온다).
-  expect(router.state.location.search).toBe("?failed=1");
-  await userEvent.click(screen.getByLabelText("Failed only"));
+  // 거르기는 주소에 남는다(홈의 "실패한 작업" 칸이 `/tasks?status=failed`로 온다).
+  expect(router.state.location.search).toBe("?status=failed");
+  await userEvent.click(within(statuses).getByRole("button", { name: /^All/ }));
   expect(router.state.location.search).toBe("");
 });
 
@@ -61,10 +74,12 @@ it("opens with failures only from the address (plan 77-6)", async () => {
       },
     ],
   });
-  renderPage(<TasksPage />, { path: "/tasks", url: "/tasks?failed=1" });
-  expect(await screen.findByLabelText("Failed only")).toBeChecked();
+  const { router } = renderPage(<TasksPage />, { path: "/tasks", url: "/tasks?failed=1" });
   await screen.findAllByText(/Start 0+1/);
+  expect(screen.getByRole("button", { name: /^Failed/ })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getAllByRole("row")).toHaveLength(2);
+  // 예전 주소는 새 상태 칩의 주소로 바뀐다
+  await waitFor(() => expect(router.state.location.search).toBe("?status=failed"));
 });
 
 it("names deleted targets by the end of their id and says when no task failed", async () => {
@@ -83,7 +98,10 @@ it("names deleted targets by the end of their id and says when no task failed", 
   });
   renderPage(<TasksPage />);
   expect(await screen.findByText("Delete volume 0000beef")).toBeInTheDocument();
-  await userEvent.click(screen.getByLabelText("Failed only"));
+  // 실패가 없으면 칩이 초록 "실패 없음"이다 — 빈 표를 열어 보지 않아도 된다
+  const none = screen.getByRole("button", { name: "No failures" });
+  expect(none).toHaveClass("text-success-fg");
+  await userEvent.click(none);
   expect(screen.getByText("No failed tasks.")).toBeInTheDocument();
 });
 
@@ -219,24 +237,29 @@ function many(n: number, state: "failed" | "succeeded" = "succeeded") {
   }));
 }
 
-it("shows tasks fifty at a time", async () => {
+/** 창 높이에 맞춘 한 쪽의 줄 수(jsdom의 창) */
+const perPage = () => fitRows(window.innerHeight, "comfortable", TASK_FIT);
+
+it("shows as many tasks as fit the window, with paging above and below", async () => {
   mockLists({ vm: [{ id: VM, name: "web" }], task: many(51) });
-  renderPage(<TasksPage />);
-  expect(await screen.findByText("1–50 of 51")).toBeInTheDocument();
-  // 머리 줄 + 50줄
-  expect(screen.getAllByRole("row")).toHaveLength(51);
+  // 묶기를 끄면 낱줄(같은 때의 같은 작업 51개는 묶으면 한 줄이다)
+  renderPage(<TasksPage />, { url: "/?group=0" });
+  const n = perPage();
+  expect(await screen.findAllByText(`1–${n} of 51`)).toHaveLength(2);
+  // 머리 줄 + 한 쪽
+  expect(screen.getAllByRole("row")).toHaveLength(n + 1);
   await userEvent.click(screen.getByRole("button", { name: "Next" }));
-  expect(screen.getByText("51–51 of 51")).toBeInTheDocument();
-  expect(screen.getAllByRole("row")).toHaveLength(2);
+  expect(screen.getAllByText(`${n + 1}–${2 * n} of 51`)).toHaveLength(2);
 });
 
 it("goes back to the first page when the filter changes", async () => {
   mockLists({ vm: [{ id: VM, name: "web" }], task: many(120, "failed") });
   renderPage(<TasksPage />);
+  const n = perPage();
   await userEvent.click(await screen.findByRole("button", { name: "Next" }));
-  expect(screen.getByText("51–100 of 120")).toBeInTheDocument();
-  await userEvent.click(screen.getByLabelText("Failed only"));
-  expect(screen.getByText("1–50 of 120")).toBeInTheDocument();
+  expect(screen.getAllByText(`${n + 1}–${2 * n} of 120`)).toHaveLength(2);
+  await userEvent.type(screen.getByRole("searchbox", { name: "Find by target or task" }), "web");
+  expect(screen.getAllByText(`1–${n} of 120`)).toHaveLength(2);
 });
 
 it("shows the progress of running tasks", async () => {
@@ -346,4 +369,151 @@ it("explains an empty task list", async () => {
   ).closest<HTMLElement>("[data-slot=empty-state]")!;
   expect(empty).toHaveTextContent("No tasks.");
   expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
+});
+
+/** 시각 `ms`에 만든 작업(id가 UUIDv7) */
+function taskAt(
+  ms: number,
+  n: number,
+  kind: "vm-start" | "vm-force-stop" | "vm-backup",
+  extra: { state?: "failed" | "succeeded" | "running"; by?: string; node?: string } = {},
+) {
+  const h = ms.toString(16).padStart(12, "0");
+  return {
+    id: `${h.slice(0, 8)}-${h.slice(8, 12)}-7000-8000-${String(n).padStart(12, "0")}`,
+    labels: (extra.by ? { "requested-by": extra.by, "requested-by-name": extra.by } : {}) as Record<
+      string,
+      string
+    >,
+    spec: { op: { kind } as Task["spec"]["op"], target: VM, node: extra.node ?? "n1" },
+    status: {
+      state: extra.state ?? "succeeded",
+      error: extra.state === "failed" ? "boom" : null,
+      started_at: ms,
+      finished_at: extra.state === "running" ? undefined : ms + 2000,
+    },
+  };
+}
+
+const NOW = Date.UTC(2026, 11, 3, 2, 0, 0);
+
+it("folds the same task by the same requester within a minute into one row that opens into its tasks", async () => {
+  const user = userEvent.setup();
+  mockLists({
+    vm: [{ id: VM, name: "web" }],
+    node: [{ id: "n1", name: "node-a" }],
+    task: [
+      taskAt(NOW, 1, "vm-start"),
+      taskAt(NOW - 1000, 2, "vm-force-stop"),
+      taskAt(NOW - 2000, 3, "vm-start"),
+      taskAt(NOW - 3000, 4, "vm-force-stop", { state: "failed" }),
+      taskAt(NOW - 4000, 5, "vm-start"),
+      taskAt(NOW - 5000, 6, "vm-force-stop"),
+    ],
+  });
+  const { router, container } = renderPage(<TasksPage />);
+  const group = await screen.findByRole("button", { name: "Show each task: Start VM ×3" });
+  const rows = screen.getAllByRole("row");
+  // 머리 + 시작 ×3 + 강제 정지 ×2 + 실패(묶지 않음)
+  expect(rows).toHaveLength(4);
+  expect(rows[1]).toHaveTextContent("Start VM ×3");
+  expect(rows[1]).toHaveTextContent("Succeeded");
+  expect(rows[1]).toHaveTextContent("avg 2 s");
+  expect(rows[2]).toHaveTextContent("Force stop VM ×2");
+  expect(rows[3]).toHaveTextContent("Force stop web");
+  expect(rows[3]).toHaveTextContent("boom");
+  await expectNoAxeViolations(container);
+
+  await user.click(group);
+  expect(screen.getByRole("button", { name: "Hide each task: Start VM ×3" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  expect(screen.getAllByRole("row")).toHaveLength(7);
+  expect(screen.getAllByRole("link", { name: "Start web" })).toHaveLength(3);
+
+  await user.click(screen.getByLabelText("Group repeated tasks"));
+  expect(router.state.location.search).toBe("?group=0");
+  expect(screen.getAllByRole("row")).toHaveLength(7);
+  expect(screen.queryByRole("button", { name: /Start VM ×3/ })).not.toBeInTheDocument();
+});
+
+it("puts every filter in the address and filters at once without an Apply button", async () => {
+  const user = userEvent.setup();
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW + 60_000 });
+  try {
+    mockLists({
+      vm: [{ id: VM, name: "web" }],
+      node: [
+        { id: "n1", name: "node-a" },
+        { id: "n2", name: "node-b" },
+      ],
+      task: [
+        taskAt(NOW, 1, "vm-start", { by: ADMIN.user }),
+        taskAt(NOW - 120_000, 2, "vm-backup", { by: "kim", node: "n2", state: "running" }),
+        taskAt(NOW - 2 * 86_400_000, 3, "vm-backup", { node: "n2" }),
+      ],
+    });
+    const { router } = renderPage(<TasksPage />);
+    const bar = await screen.findByRole("search", { name: "Filter tasks" });
+    await screen.findByRole("link", { name: "Start web" });
+    expect(within(bar).queryByRole("button", { name: /apply/i })).not.toBeInTheDocument();
+    const statuses = within(bar).getByRole("list", { name: "Filter by status" });
+    expect(
+      within(statuses)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["All3", "In progress1", "No failures", "Mine"]);
+
+    await user.click(within(statuses).getByRole("button", { name: "Mine" }));
+    expect(router.state.location.search).toBe("?status=mine");
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+    await user.click(within(statuses).getByRole("button", { name: /^All/ }));
+
+    await user.click(within(bar).getByRole("button", { name: "Filter by Kind" }));
+    await user.click(await screen.findByRole("button", { name: "Back up" }));
+    await user.click(within(bar).getByRole("button", { name: "Filter by Node" }));
+    await user.click(await screen.findByRole("button", { name: "node-b" }));
+    await user.click(within(bar).getByRole("button", { name: "Filter by Requested by" }));
+    await user.click(await screen.findByRole("button", { name: "kim" }));
+    await user.click(within(bar).getByRole("button", { name: "Filter by Period" }));
+    await user.click(await screen.findByRole("button", { name: "Last 24 hours" }));
+    await user.type(within(bar).getByRole("searchbox", { name: "Find by target or task" }), "web");
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      kind: "vm-backup",
+      node: "n2",
+      requester: "kim",
+      period: "24h",
+      q: "web",
+    });
+    // 켠 조건은 칩으로 보인다
+    expect(within(bar).getByRole("button", { name: "Kind: Back up" })).toBeVisible();
+    const rows = screen.getAllByRole("row");
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toHaveTextContent("Back up web");
+    expect(rows[1]).toHaveTextContent("kim");
+    // 사람이 시키지 않은 작업은 "자동"
+    await user.click(within(bar).getByRole("button", { name: "Clear filter Requested by" }));
+    await user.click(within(bar).getByRole("button", { name: "Clear filter Period" }));
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("draws only one window of rows for a long soak log", async () => {
+  const tasks = Array.from({ length: 1300 }, (_, i) =>
+    taskAt(
+      NOW - i * 1000,
+      i + 1,
+      i % 2 ? "vm-force-stop" : "vm-start",
+      i % 97 === 0 ? { state: "failed" } : {},
+    ),
+  );
+  mockLists({ vm: [{ id: VM, name: "web" }], task: tasks });
+  renderPage(<TasksPage />);
+  await screen.findAllByText(/^Start VM ×/);
+  // 묶으면 실패 14줄 + 그 사이의 묶음들뿐이고, 한 쪽은 창 높이만큼이다
+  expect(screen.getAllByRole("row").length).toBeLessThanOrEqual(perPage() + 1);
+  expect(screen.getByRole("button", { name: /^Failed/ })).toHaveTextContent("14");
 });

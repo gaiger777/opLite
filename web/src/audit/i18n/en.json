@@ -338,8 +338,6 @@
       "raw": "Raw request",
       "rawJson": "Whole entry (JSON)",
       "copyRaw": "Copy the raw request",
-      "actionPlaceholder": "e.g. /vms/web-01, login",
-      "actionHint": "Matches part of the address (e.g. /vms/web-01 — everything done to that VM).",
       "preview": "Preview (nothing changed)",
       "started": "Started",
       "startedHint": "Work started — its result is kept on the task.",
@@ -347,7 +345,12 @@
       "taskOpen": "View task",
       "taskState": "Task {{state}}",
       "failedRedirect": "Failed (sent back to the sign-in page)",
-      "target": "Target"
+      "target": "Target",
+      "filters": "Filter the audit log",
+      "all": "All",
+      "failedOnly": "Failed",
+      "search": "Find by part of the address",
+      "searchPlaceholder": "Find: address (/vms/…)"
     }
   }
 }

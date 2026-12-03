@@ -300,7 +300,7 @@ export function useClusterHealth(clusterRead: boolean): {
     ).length;
     const failedText = failedTasks > 0 ? [t("home.failedTasks", { count: failedTasks })] : [];
     const failedLink = failedTasks > 0 && (
-      <Link to="/tasks?failed=1" className={cn(SMALL_LINK, "text-warning-fg")}>
+      <Link to="/tasks?status=failed" className={cn(SMALL_LINK, "text-warning-fg")}>
         {failedText[0]}
       </Link>
     );

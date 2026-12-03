@@ -881,7 +881,7 @@ it("counts failed tasks of the last 24 hours in the alerts summary and keeps rec
   const alerts = within(health).getByRole("group", { name: "Alerts firing" });
   expect(await within(alerts).findByRole("link", { name: "1 failed task" })).toHaveAttribute(
     "href",
-    "/tasks?failed=1",
+    "/tasks?status=failed",
   );
   expect(screen.getByRole("region", { name: "Recent tasks" })).toBeInTheDocument();
   await screen.findByRole("table", { name: "Allocation and use by node" });

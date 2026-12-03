@@ -338,8 +338,6 @@
       "raw": "요청 원문",
       "rawJson": "항목 전체(JSON)",
       "copyRaw": "요청 원문 복사",
-      "actionPlaceholder": "예: /vms/web-01, login",
-      "actionHint": "주소의 일부로 거릅니다(예: /vms/web-01 — 그 VM의 모든 동작).",
       "preview": "미리 보기(바꾼 것 없음)",
       "started": "시작함",
       "startedHint": "작업을 시작했습니다 — 일의 결과는 작업에 남습니다.",
@@ -347,7 +345,12 @@
       "taskOpen": "작업 보기",
       "taskState": "작업 {{state}}",
       "failedRedirect": "실패(로그인 화면으로 돌려보냄)",
-      "target": "대상"
+      "target": "대상",
+      "filters": "감사 로그 거르기",
+      "all": "모두",
+      "failedOnly": "실패",
+      "search": "주소의 일부로 찾기",
+      "searchPlaceholder": "찾기: 주소 일부(/vms/…)"
     }
   }
 }

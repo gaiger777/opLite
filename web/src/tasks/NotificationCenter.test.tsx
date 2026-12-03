@@ -266,6 +266,74 @@ it("never shows a finished task as running while the drawer holds its row", asyn
   }
 });
 
+// 계획 85-3: 진행 중 → 실패(24시간) → 최근(같은 작업은 묶어 5줄) — 성공 줄 여럿이 실패보다 먼저 나오지 않는다
+it("orders the drawer running, failed in the last day, then recent tasks grouped into five rows", async () => {
+  const now = Date.UTC(2026, 11, 3, 2, 0, 0);
+  const atMs = (ms: number, n: number, op: object, status: Partial<Task["status"]>): Task => {
+    const h = ms.toString(16).padStart(12, "0");
+    return {
+      ...t(n, op, web.id, status),
+      id: `${h.slice(0, 8)}-${h.slice(8, 12)}-7000-8000-${String(n).padStart(12, "0")}`,
+    };
+  };
+  const soak = Array.from({ length: 30 }, (_, i) =>
+    atMs(
+      now - 60_000 - i * 1000,
+      100 + i,
+      { kind: i % 2 ? "vm-force-stop" : "vm-start" },
+      {
+        state: "succeeded",
+      },
+    ),
+  );
+  mockLists({
+    vm: [web, db],
+    node: [NODE],
+    task: [
+      atMs(now - 1000, 1, { kind: "vm-migrate", node: "n2" }, { state: "running" }),
+      atMs(now - 2000, 2, { kind: "vm-start" }, { state: "failed", error: "no firmware" }),
+      atMs(now - 2 * 86_400_000, 3, { kind: "vm-stop" }, { state: "failed", error: "old" }),
+      ...soak,
+      ...Array.from({ length: 6 }, (_, i) =>
+        atMs(now - 3_600_000 * (i + 2), 200 + i, { kind: "vm-reboot" }, { state: "succeeded" }),
+      ),
+    ],
+  });
+  vi.useFakeTimers({ toFake: ["Date"], now });
+  try {
+    shell();
+    await userEvent.click(await screen.findByRole("button", { name: /^Tasks and alerts/ }));
+    const center = await screen.findByRole("dialog", { name: "Tasks and alerts" });
+    await within(center).findByRole("list", { name: "Recent tasks" });
+    const lists = await within(center).findAllByRole("list");
+    const names = lists.map((list) => list.getAttribute("aria-labelledby"));
+    expect(names.indexOf("center-running")).toBeLessThan(names.indexOf("center-failed"));
+    expect(names.indexOf("center-failed")).toBeLessThan(names.indexOf("center-recent"));
+    const failed = within(center).getByRole("list", { name: "Failed (24 h, 1)" });
+    expect(within(failed).getAllByRole("listitem")).toHaveLength(1);
+    expect(failed).toHaveTextContent("Start web");
+    expect(within(center).getByRole("link", { name: "View all failed tasks" })).toHaveAttribute(
+      "href",
+      "/tasks?status=failed",
+    );
+    const recent = within(center).getByRole("list", { name: "Recent tasks" });
+    const items = within(recent).getAllByRole("listitem");
+    // 반복 시험 30줄은 두 줄로 — 시작 ×15, 강제 정지 ×15 — 그다음 재시작이 낱줄(1시간 넘게 떨어져 묶이지 않음)
+    expect(items.map((li) => li.textContent)).toEqual([
+      expect.stringContaining("Start VM ×15 · web"),
+      expect.stringContaining("Force stop VM ×15 · web"),
+      expect.stringContaining("Reboot web"),
+      expect.stringContaining("Reboot web"),
+      expect.stringContaining("Reboot web"),
+    ]);
+    expect(within(items[0]!).getByRole("link")).toHaveAttribute("href", "/tasks?kind=vm-start");
+    // 24시간이 지난 실패는 "최근"에 남지 않고 실패 칸에도 없다 — 5줄 밖
+    expect(recent).not.toHaveTextContent("old");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 // 대시보드 2차(사용자: "종이 계속 1로 깜빡이고 숫자가 올라가지 않는다. 없애려면 '모두 읽음'을"): 숫자 = 읽지 않은 눈여겨볼 일
 describe("bell unread count", () => {
   const me = ADMIN.user;

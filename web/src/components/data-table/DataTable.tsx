@@ -81,6 +81,8 @@ export interface Column<T> {
   group?: string;
   /** 숫자 열: 머리·칸 오른쪽 맞춤, 고정폭 숫자 */
   numeric?: boolean;
+  /** 펼친 줄에서 한 줄을 다 쓴다(변경 기록의 전·후 표처럼 넓은 내용) */
+  wide?: boolean;
 }
 
 /** 열 머리 위 묶음 띠. `tone`은 밑줄 색(할당 = 중립 회색, 사용 = CPU 남색) */
@@ -572,7 +574,11 @@ export function DataTable<T>(props: Props<T>) {
       {detailCols.map((c) => (
         <div
           key={c.id}
-          className={cn("flex min-w-0 flex-col", !phoneCard && DETAIL_CLASS[c.priority ?? 1])}
+          className={cn(
+            "flex min-w-0 flex-col",
+            !phoneCard && DETAIL_CLASS[c.priority ?? 1],
+            c.wide && "col-span-full",
+          )}
         >
           <dt className="text-xs text-muted-foreground">{c.header}</dt>
           <dd className="min-w-0 break-words whitespace-normal">{c.cell(row)}</dd>
