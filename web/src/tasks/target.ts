@@ -50,7 +50,7 @@ export function kindHref(kind: string, id: string, name: string): string | undef
     case "vm-import":
       return `/imports/${enc(name)}`;
     case "backup-store":
-      return `/backup-stores?open=${enc(id)}`;
+      return `/backup-stores?store=${enc(name)}`;
     case "backup-job":
       return "/backup-jobs";
     case "apply-set":
@@ -290,7 +290,7 @@ export function alertHref(subject: AlertSubject): string {
     case "backup":
       return `/backups?q=${enc(subject.name)}&open=${enc(subject.id)}`;
     case "backup_store":
-      return `/backup-stores?open=${enc(subject.id)}`;
+      return `/backup-stores?store=${enc(subject.name)}`;
     // 인증서·적용 묶음(계획 73): 관리 › 보안·인증서 › 인증서, 기록 › 코드로 관리(YAML)의 그 묶음
     case "certificate":
       return "/settings/certificates";

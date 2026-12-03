@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -472,22 +472,24 @@ it("finds, filters and sorts rules in the shared list and keeps the tab in the a
     url: "/alerts?tab=rules",
   });
   const table = await screen.findByRole("table", { name: "Rules" });
-  expect(within(table).getAllByRole("row")).toHaveLength(10);
+  // 머리 + 묶음 머리 둘(노드 8 · 스토리지·백업 1) + 노드 규칙 여덟 — 켜진 규칙이 없는 묶음(스토리지)은 처음에 접혀 있다
+  await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(11));
   expect(
     within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent),
-  ).toEqual([
-    "Name",
-    "State",
-    "Condition",
-    "Severity",
-    "Notification targets",
-    "Actions",
-    "Details",
-  ]);
-  // 행마다 이름 있는 주 동작 하나와 ⋯
+  ).toEqual(["Rule", "State", "Severity", "Notification targets", "Actions", "Details"]);
+  expect(
+    within(table)
+      .getAllByRole("button", { expanded: true })
+      .filter((b) => b.hasAttribute("data-group-toggle"))
+      .map((b) => b.textContent),
+  ).toEqual(["Nodes · 5 of 8 on"]);
+  await user.click(within(table).getByRole("button", { name: "Storage and backups · 0 of 1 on" }));
+  expect(within(table).getAllByRole("row")).toHaveLength(12);
+  // 첫 열은 조건의 사람 말, 규칙 이름(id)은 아래 작은 글자
   const row = within(table).getByText("pool-full").closest("tr")!;
+  expect(row).toHaveTextContent("Pool usage > 85 %");
   expect(within(row).getByRole("button", { name: "Edit pool-full" })).toHaveTextContent("Edit");
   expect(within(row).getByRole("button", { name: "Actions for pool-full" })).toBeInTheDocument();
   expect(row).toHaveTextContent("On screen only");
@@ -498,20 +500,29 @@ it("finds, filters and sorts rules in the shared list and keeps the tab in the a
     screen.getByRole("textbox", { name: "Find by name, condition or target" }),
     "pool",
   );
-  expect(within(table).getAllByRole("row")).toHaveLength(2);
+  expect(within(table).getAllByRole("row")).toHaveLength(3);
   expect(router.state.location.search).toBe("?tab=rules&q=pool");
   await user.clear(screen.getByRole("textbox", { name: "Find by name, condition or target" }));
 
-  // 거르기 칩: 꺼진 규칙만
+  // 거르기 칩: 꺼진 규칙만(노드 3 · 스토리지 1)
   await user.click(screen.getByRole("button", { name: "Filter by State" }));
   await user.click(await screen.findByRole("button", { name: "Off" }));
-  expect(within(table).getAllByRole("row")).toHaveLength(5);
+  expect(within(table).getAllByRole("row")).toHaveLength(7);
   expect(router.state.location.search).toBe("?tab=rules&enabled=off");
   expect(within(table).getByText("pool-full")).toBeInTheDocument();
 
+  // 묶음 접기: 머리 줄은 남고 그 묶음의 줄만 감춘다
+  await user.click(within(table).getByRole("button", { name: /^Nodes/ }));
+  expect(within(table).getByRole("button", { name: /^Nodes/ })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(within(table).getAllByRole("row")).toHaveLength(4);
+  await user.click(within(table).getByRole("button", { name: /^Nodes/ }));
+
   // 탭을 바꾸면 이 표의 찾기·정렬·거름은 주소에서 지운다(다른 탭의 표에 따라가지 않게)
-  await user.click(screen.getByRole("button", { name: /^Name/ }));
-  expect(router.state.location.search).toBe("?tab=rules&enabled=off&sort=name");
+  await user.click(screen.getByRole("button", { name: /^Rule/ }));
+  expect(router.state.location.search).toBe("?tab=rules&enabled=off&sort=rule");
   server.use(
     http.get(apiUrl("/alerts"), () =>
       HttpResponse.json({ alerts: [], unreachable: [], unsupported: [] }),
@@ -523,7 +534,7 @@ it("finds, filters and sorts rules in the shared list and keeps the tab in the a
   expect(router.state.location.search).toBe("?tab=rules");
   expect(
     within(await screen.findByRole("table", { name: "Rules" })).getAllByRole("row"),
-  ).toHaveLength(10);
+  ).toHaveLength(11);
   vi.unstubAllGlobals();
 });
 
@@ -566,4 +577,59 @@ it("leaves the repeat interval empty with the default as a placeholder for rules
   const repeat = within(dialog).getByLabelText("Repeat every (seconds)");
   expect(repeat).toHaveValue("");
   expect(repeat).toHaveAttribute("placeholder", "14400");
+});
+
+it("turns a rule off from its row switch with the whole rule and undoes it", async () => {
+  const user = userEvent.setup();
+  const sent: { ifMatch: string | null; body: unknown }[] = [];
+  server.use(
+    rules([RULE]),
+    http.put(apiUrl("/alert-rules/r1"), async ({ request }) => {
+      const body = (await request.json()) as { spec: AlertRule["spec"] };
+      sent.push({ ifMatch: request.headers.get("If-Match"), body });
+      return HttpResponse.json({ ...RULE, revision: 8 + sent.length - 1, spec: body.spec });
+    }),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await screen.findByText("cpu-hot");
+  await user.click(await screen.findByRole("switch", { name: "Turn on Node CPU % > 90" }));
+  expect(await screen.findByText('Turned off the rule "Node CPU % > 90".')).toBeInTheDocument();
+  // 읽은 revision으로 규칙을 통째로 — 바뀐 것은 enabled뿐
+  expect(sent).toEqual([
+    { ifMatch: "7", body: { labels: {}, spec: { ...RULE.spec, enabled: false } } },
+  ]);
+  // 되돌리기는 서버가 준 새 revision으로
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]).toEqual({
+    ifMatch: "8",
+    body: { labels: {}, spec: { ...RULE.spec, enabled: true } },
+  });
+});
+
+it("says how many rules are on when nothing is firing", async () => {
+  server.use(
+    http.get(apiUrl("/alerts"), () =>
+      HttpResponse.json({ alerts: [], unreachable: [], unsupported: [] }),
+    ),
+    rules([
+      { ...RULE, spec: { ...RULE.spec, enabled: false } },
+      { ...RULE, id: "r2", name: "b", spec: { ...RULE.spec, enabled: false } },
+    ]),
+  );
+  const { unmount } = renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts" });
+  // 조용한 까닭이 "아무것도 안 지켜봄"이다
+  expect(
+    await screen.findByText("0 of 2 rules on — nothing is being watched."),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "View rules" })).toHaveAttribute(
+    "href",
+    "/alerts?tab=rules&enabled=off",
+  );
+  unmount();
+  server.use(
+    rules([RULE, { ...RULE, id: "r2", name: "b", spec: { ...RULE.spec, enabled: false } }]),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts" });
+  expect(await screen.findByText("1 of 2 rules on")).toBeInTheDocument();
 });

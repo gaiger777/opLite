@@ -2,7 +2,8 @@ import { useTranslation } from "react-i18next";
 
 import { type BackupStore, gcPurpose } from "@/backupStores/stores";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
-import { formatBytes, formatZoned } from "@/lib/format";
+import { Stamp } from "@/components/Stamp";
+import { formatBytes } from "@/lib/format";
 
 const PHASE_TONE: Record<BackupStore["status"]["phase"], StatusTone> = {
   initializing: "info",
@@ -30,7 +31,7 @@ export function StorePhase({ store }: { store: BackupStore }) {
 
 /** 마지막 검증: 확인됨·깨짐(청크 수)·안 함 */
 export function LastVerify({ store }: { store: BackupStore }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const last = store.status.last_verify;
   if (!last) {
     return <span className="text-muted-foreground">{t("backupStores.never")}</span>;
@@ -41,21 +42,19 @@ export function LastVerify({ store }: { store: BackupStore }) {
       <StatusChip tone={failed ? "danger" : "success"}>
         {failed ? t("backupStores.verifyFailed", { count: last.bad }) : t("backupStores.verifyOk")}
       </StatusChip>
-      <span className="text-xs text-muted-foreground">
-        {zoned(last.finished_at, i18n.language)}
-      </span>
+      <span className="text-xs text-muted-foreground">{stamp(last.finished_at)}</span>
     </span>
   );
 }
 
-/** 저장소 시각은 이 브라우저의 시간대와 그 이름으로(저장소 서랍의 시각을 하나로 — 리뷰 1 웹 작음 1) */
-function zoned(seconds: number, language: string): string {
-  return formatZoned(new Date(seconds * 1000), language);
+/** 마지막 GC·검증 시각: 제품의 한 시각 칸(`Stamp` — 이 브라우저의 시간대, 해까지, 풍선에 긴 날짜) */
+function stamp(seconds: number) {
+  return <Stamp time={new Date(seconds * 1000)} />;
 }
 
 /** 마지막 GC(진행 중이면 단계). 시점 되돌리기도 같은 잠금을 빌려 쓰므로 그때는 "되돌리는 중"이다. */
 export function LastGc({ store }: { store: BackupStore }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const running = store.status.gc;
   if (running) {
     return (
@@ -72,7 +71,7 @@ export function LastGc({ store }: { store: BackupStore }) {
   }
   return (
     <span className="flex flex-col items-start gap-0.5">
-      <span>{zoned(last.finished_at, i18n.language)}</span>
+      <span>{stamp(last.finished_at)}</span>
       {last.error ? (
         <span className="max-w-xs text-xs whitespace-normal break-words text-destructive">
           {last.error}

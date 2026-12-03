@@ -7,33 +7,39 @@ import { api, call } from "@/api/client";
 import { SETTINGS_KEY, SUBSCRIPTION_KEY, useSubscription } from "@/api/live";
 import type { SubscriptionInfo, SubscriptionState } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { Field } from "@/components/Field";
 import { ListPending } from "@/components/ListPending";
-import { Badge } from "@/components/ui/badge";
+import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/lib/format";
+import { useSaveUnit, useSettingsBusy } from "@/settings/draft";
+import { SettingRow, SettingsCard } from "@/settings/parts";
 import { settingsError, withSettingsError } from "@/settings/save";
 
-const BADGE: Record<SubscriptionState, "default" | "destructive" | "outline"> = {
-  active: "default",
-  expired: "destructive",
-  over_limit: "destructive",
-  none: "outline",
-  invalid: "outline",
+const TONE: Record<SubscriptionState, StatusTone> = {
+  active: "success",
+  expired: "danger",
+  over_limit: "danger",
+  none: "neutral",
+  invalid: "warning",
 };
 
-/** 구독 상태 카드. admin은 키를 넣고 지운다. 키 문자열은 서버가 돌려주지 않는다. */
+/**
+ * 구독 카드(계획 85-7 — 설정 틀의 줄 + 저장 막대): 상태·고객·등급·노드·만료일 줄, admin은 "구독 키" 줄의 "바꾸기"로 키를 넣고
+ * 저장 막대로 보낸다(`PUT /subscription` — 클러스터 설정이 아닌 제 리소스). 키를 지우기는 확인 뒤 바로. 키 문자열은 서버가 돌려주지
+ * 않는다.
+ */
 export function SubscriptionSection({ write }: { write: boolean }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const subscription = useSubscription();
+  const busy = useSettingsBusy();
   const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
-  // 대화상자를 닫으면 포커스를 돌려줄 곳: 지우기 버튼, 지워서 버튼이 사라지면 이 부분의 제목
+  // 대화상자를 닫으면 포커스를 돌려줄 곳: 지우기 버튼, 지워서 버튼이 사라지면 카드 제목
   const returnFocus = useRef<HTMLElement | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const title = t("settings.subscription.title");
 
   const info = subscription.data;
   const store = (updated: SubscriptionInfo) => {
@@ -42,109 +48,140 @@ export function SubscriptionSection({ write }: { write: boolean }) {
     void queryClient.invalidateQueries({ queryKey: SETTINGS_KEY });
   };
 
-  async function apply(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      store(await call(api.PUT("/subscription", { body: { key: key.trim() } })));
+  useSaveUnit({
+    id: "subscription",
+    order: 1,
+    title,
+    own: true,
+    changes: key.trim() !== "" ? [t("settings.subscription.key")] : [],
+    async save() {
+      setError(null);
+      try {
+        store(await call(api.PUT("/subscription", { body: { key: key.trim() } })));
+        setKey("");
+        setOpen(false);
+      } catch (err) {
+        setError(settingsError(t, err));
+        throw err;
+      }
+    },
+    discard() {
       setKey("");
-      toast.success(t("settings.subscription.applied"));
-    } catch (err) {
-      setError(settingsError(t, err));
-    } finally {
-      setBusy(false);
-    }
-  }
+      setError(null);
+    },
+  });
 
   return (
-    <section aria-labelledby="settings-subscription" className="flex flex-col gap-4">
-      <h2 id="settings-subscription" ref={heading} tabIndex={-1} className="font-medium">
-        {t("settings.subscription.title")}
-      </h2>
-      {!info ? (
-        <ListPending error={subscription.error} />
-      ) : (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-          <dt className="text-muted-foreground">{t("common.state")}</dt>
-          <dd className="flex items-center gap-1">
-            <Badge variant={BADGE[info.state]}>
-              {t(`settings.subscription.states.${info.state}`)}
-            </Badge>
-            {info.development && (
-              <Badge variant="outline">{t("settings.subscription.development")}</Badge>
-            )}
-          </dd>
-          {info.customer && (
-            <>
-              <dt className="text-muted-foreground">{t("settings.subscription.customer")}</dt>
-              <dd>{info.customer}</dd>
-            </>
-          )}
-          {info.level && (
-            <>
-              <dt className="text-muted-foreground">{t("settings.subscription.level")}</dt>
-              <dd>{t(`settings.subscription.levels.${info.level}`)}</dd>
-            </>
-          )}
-          <dt className="text-muted-foreground">{t("settings.subscription.nodes")}</dt>
-          <dd>
-            {info.nodes === undefined ? info.used_nodes : `${info.used_nodes} / ${info.nodes}`}
-          </dd>
-          {info.expires_at !== undefined && (
-            <>
-              <dt className="text-muted-foreground">{t("settings.subscription.expires")}</dt>
-              <dd>{formatDate(new Date(info.expires_at * 1000), i18n.language)}</dd>
-            </>
-          )}
-        </dl>
-      )}
-      {write && (
-        <form noValidate onSubmit={(e) => void apply(e)} className="flex flex-col gap-4">
-          {error && (
+    <>
+      <SettingsCard
+        id="subscription"
+        title={title}
+        sub={t("settingsUi.allNodes")}
+        alert={
+          error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
-          )}
-          <Field
-            id="settings-subscription-key"
-            label={t("settings.subscription.key")}
-            help={t("settings.subscription.keyHint")}
-          >
-            {(a11y) => (
-              <textarea
-                id="settings-subscription-key"
-                rows={3}
-                spellCheck={false}
-                autoComplete="off"
-                value={key}
-                disabled={busy}
-                onChange={(e) => setKey(e.target.value)}
-                className="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 font-mono text-xs break-all outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30"
-                {...a11y}
+          )
+        }
+      >
+        {!info ? (
+          <div className="px-4 py-3.5 sm:px-[18px]">
+            <ListPending error={subscription.error} />
+          </div>
+        ) : (
+          <>
+            <SettingRow
+              id="subscription-state"
+              name={t("common.state")}
+              value={
+                <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                  <StatusChip tone={TONE[info.state]}>
+                    {t(`settings.subscription.states.${info.state}`)}
+                  </StatusChip>
+                  {info.development && (
+                    <StatusChip tone="neutral">{t("settings.subscription.development")}</StatusChip>
+                  )}
+                </span>
+              }
+            />
+            {info.customer && (
+              <SettingRow
+                id="subscription-customer"
+                name={t("settings.subscription.customer")}
+                value={info.customer}
               />
             )}
-          </Field>
-          <div className="flex gap-2">
-            <Button type="submit" disabled={busy || key.trim() === ""}>
-              {t("settings.subscription.apply")}
-            </Button>
-            {info && info.state !== "none" && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={(e) => {
-                  returnFocus.current = e.currentTarget;
-                  setRemoving(true);
-                }}
-              >
-                {t("settings.subscription.remove")}
-              </Button>
+            {info.level && (
+              <SettingRow
+                id="subscription-level"
+                name={t("settings.subscription.level")}
+                value={t(`settings.subscription.levels.${info.level}`)}
+              />
             )}
-          </div>
-        </form>
-      )}
+            <SettingRow
+              id="subscription-nodes"
+              name={t("settings.subscription.nodes")}
+              description={t("settingsUi.subscription.nodesShort")}
+              value={
+                info.nodes === undefined ? info.used_nodes : `${info.used_nodes} / ${info.nodes}`
+              }
+            />
+            {info.expires_at !== undefined && (
+              <SettingRow
+                id="subscription-expires"
+                name={t("settings.subscription.expires")}
+                value={formatDate(new Date(info.expires_at * 1000), i18n.language)}
+              />
+            )}
+          </>
+        )}
+        {write && (
+          <SettingRow
+            id="subscription-key"
+            name={t("settings.subscription.key")}
+            description={t("settingsUi.subscription.keyShort")}
+            canChange
+            open={open}
+            onOpenChange={setOpen}
+            control={
+              info &&
+              info.state !== "none" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={(e) => {
+                    returnFocus.current = e.currentTarget;
+                    setRemoving(true);
+                  }}
+                >
+                  {t("settings.subscription.remove")}
+                </Button>
+              )
+            }
+          >
+            <label htmlFor="settings-subscription-key" className="sr-only">
+              {t("settings.subscription.key")}
+            </label>
+            <textarea
+              id="settings-subscription-key"
+              rows={3}
+              spellCheck={false}
+              autoComplete="off"
+              value={key}
+              disabled={busy}
+              aria-describedby="settings-subscription-key-hint"
+              onChange={(e) => setKey(e.target.value)}
+              className="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 font-mono text-xs break-all outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30"
+            />
+            <p id="settings-subscription-key-hint" className="text-xs text-muted-foreground">
+              {t("settings.subscription.keyHint")}
+            </p>
+          </SettingRow>
+        )}
+      </SettingsCard>
       <ConfirmDialog
         open={removing}
         onOpenChange={setRemoving}
@@ -155,11 +192,16 @@ export function SubscriptionSection({ write }: { write: boolean }) {
         onConfirm={() =>
           withSettingsError(t, async () => {
             store(await call(api.DELETE("/subscription")));
-            returnFocus.current = heading.current;
+            // 지우기 단추가 사라진다 — 카드 제목으로
+            const heading = document.getElementById("card-subscription-title");
+            if (heading) {
+              heading.tabIndex = -1;
+              returnFocus.current = heading;
+            }
             toast.success(t("settings.subscription.removed"));
           })
         }
       />
-    </section>
+    </>
   );
 }

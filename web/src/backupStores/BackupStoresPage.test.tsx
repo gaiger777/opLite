@@ -82,7 +82,7 @@ it("lists stores with backend, encryption, usage, GC and verify state", async ()
   stores([LOCAL, DR]);
   const { container } = renderPage(<BackupStoresPage />);
   const table = await screen.findByRole("table", { name: "Backup stores" });
-  const local = within(table).getByRole("button", { name: "Open local" }).closest("tr")!;
+  const local = (await within(table).findByRole("button", { name: "Open local" })).closest("tr")!;
   expect(local).toHaveTextContent("Backup pool");
   expect(local).toHaveTextContent("Not encrypted");
   expect(local).toHaveTextContent("12");
@@ -101,6 +101,29 @@ it("lists stores with backend, encryption, usage, GC and verify state", async ()
   expect(dr).toHaveTextContent("Failed");
   expect(dr).toHaveTextContent("store.json is unreadable");
   await expectNoAxeViolations(container);
+});
+
+it("opens a store's drawer from its address and from the old ?open= links", async () => {
+  mockLists({ node: [NODE], "storage-pool": [pool("bk", { backups: true })] });
+  stores([LOCAL, DR]);
+  const { unmount } = renderPage(<BackupStoresPage />, { url: "/?store=s3-dr" });
+  expect(await screen.findByRole("dialog", { name: "Backup store s3-dr" })).toBeVisible();
+  unmount();
+  // 작업·경보의 옛 링크(id)는 이름 주소로 바뀐다
+  renderPage(<BackupStoresPage />, { url: `/?open=${DR.id}` });
+  expect(await screen.findByRole("dialog", { name: "Backup store s3-dr" })).toBeVisible();
+});
+
+it("says so and closes the address of a store that does not exist", async () => {
+  mockLists({ node: [NODE], "storage-pool": [pool("bk", { backups: true })] });
+  stores([LOCAL]);
+  renderPage(<BackupStoresPage />, { url: "/?store=gone" });
+  expect(
+    await screen.findByText(
+      "Backup store gone does not exist. It was deleted or the address is wrong.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("creates an encrypted store and does not close until the recovery key is stored", async () => {

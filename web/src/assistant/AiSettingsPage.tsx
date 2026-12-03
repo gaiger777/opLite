@@ -772,7 +772,7 @@ export function AiSettingsPage() {
     settings.error instanceof ApiError && settings.error.code === "cluster_upgrading";
   return (
     <SettingsDraftProvider>
-      <div className="flex max-w-[760px] flex-col gap-3.5">
+      <div className="flex flex-col gap-3.5">
         <PageHeader nav="/settings/ai" description={t("assistant.settings.description")} />
         {!admin ? (
           <p className="text-sm text-muted-foreground">{t("settings.adminOnly")}</p>

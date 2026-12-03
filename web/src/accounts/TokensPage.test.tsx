@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 
 import { TokensPage } from "@/accounts/TokensPage";
 import { ADMIN, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 const KIM = "00000000-0000-0000-0000-00000000000b";
@@ -125,7 +126,7 @@ it("deletes a token after confirming", async () => {
     }),
   );
   renderPage(<TokensPage />);
-  await user.click(await screen.findByRole("button", { name: "Delete cli" }));
+  await user.click((await rowMenuItem("cli", "Delete"))!);
   await user.click(
     within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }),
   );

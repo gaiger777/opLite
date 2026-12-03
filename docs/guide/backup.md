@@ -224,8 +224,10 @@ orbivisorctl backup-job delete nightly         # 작업만 지운다. 만든 백
   `cluster_upgrading`), `--replicate`와 함께 두면 증분 백업도 체인 순서로 원격에 보낸다(아래 "원격 복제(DR)").
   `backup-job list`의 `SCHEDULE` 칸에는 `, full every N`, 웹 작업 표의 일정 칸에는 "증분, 증분 n개마다 전체"가 보인다.
 - **작업을 지워도 백업은 남는다.** 그 백업은 더는 보존 규칙으로 지워지지 않으니 `orbivisorctl backup delete`로 지운다.
-- 웹은 보호 › 백업 › 백업 일정 탭(만들기·편집·지우기·지금 실행, 다음·마지막 실행 시각은 UTC로 표시)에서
-  한다. API는 `GET`·`POST /api/v1/backup-jobs`, `GET`·`PATCH`·`DELETE /api/v1/backup-jobs/{name}`,
+- 웹은 보호 › 백업 › 백업 일정 탭(만들기·편집·지우기·지금 실행, 줄의 켬/끔 스위치와 되돌리기 알림)에서 한다. 웹의 시각은
+  **이 브라우저의 시간대**로 넣고 보인다 — 서울에서 넣은 월 03:00은 서버에 일 18:00 UTC로 저장되고(입력 칸 아래에 UTC 값을 보인다),
+  일정 칸의 풍선은 UTC, 다음 실행은 정확한 시각(해까지, 풍선에 "4시간 후"와 UTC)이다. 백업 목록의 머리 **"지금 백업"**은 VM을 고르고
+  바로 백업한다(VM 상세의 백업 탭과 같은 대화상자 — 시작·정지·라이브 복원 중인 VM은 흐리게). API는 `GET`·`POST /api/v1/backup-jobs`, `GET`·`PATCH`·`DELETE /api/v1/backup-jobs/{name}`,
   `POST /api/v1/backup-jobs/{name}/run`이고, 읽기는 모든 사용자, 쓰기는 operator 이상이다. 스케줄러의 확인 간격은
   `[backup] tick_secs`(기본 60초)다.
 

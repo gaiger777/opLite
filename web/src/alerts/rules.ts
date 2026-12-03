@@ -1,7 +1,7 @@
 import type { AlertCondition, AlertRule, AlertRuleSpec } from "@/alerts/alerts";
 import type { Severity } from "@/alerts/severity";
 import type { components } from "@/api/schema";
-import { fromTerm, isGroup, leaves, treeShape, type Leaf } from "@/rules/tree";
+import { fromTerm, isGroup, isHwKind, leaves, treeShape, type Leaf } from "@/rules/tree";
 
 type Schemas = components["schemas"];
 export type ConditionKind = AlertCondition["kind"];
@@ -512,4 +512,36 @@ export function ruleSpecOf(
     ...(nodes.length > 0 && { nodes }),
     ...(vms.length > 0 && { vms }),
   };
+}
+
+/** 규칙 표의 묶음(계획 85-7 — 무엇을 지켜보는가). 차례가 표의 차례다. */
+export const RULE_GROUPS = [
+  "node",
+  "vm",
+  "storage",
+  "ha",
+  "dr",
+  "sdn",
+  "hardware",
+  "other",
+] as const;
+export type RuleGroup = (typeof RULE_GROUPS)[number];
+
+/** 조건 하나의 묶음. 조건 트리는 첫 잎의 것이다. */
+export function conditionGroup(c: AlertCondition): RuleGroup {
+  if (c.kind === "all" || c.kind === "any" || c.kind === "not") {
+    const first = c.of[0];
+    return first ? conditionGroup(first) : "other";
+  }
+  const kind = c.kind;
+  if (isHwKind(kind)) return "hardware";
+  if (isSdn(kind)) return "sdn";
+  if (isDr(kind)) return "dr";
+  if (isCapacity(kind) || kind === "ha_recovery" || kind === "ha_check_observed") return "ha";
+  if (isBackupStore(kind) || kind === "backup_job_failed" || kind === "pool_usage") {
+    return "storage";
+  }
+  if (kind === "vm_metric" || kind === "vm_failed") return "vm";
+  if (kind.startsWith("node_") || isLink(kind)) return "node";
+  return "other";
 }

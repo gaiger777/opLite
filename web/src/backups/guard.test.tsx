@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import type { Backup } from "@/api/types";
 import { BackupsPage } from "@/backups/BackupsPage";
 import { DAY } from "@/backups/locks";
-import { RansomwareHelpButton } from "@/backups/RansomwareHelp";
+import { RansomwareHelpMenu } from "@/backups/RansomwareHelp";
 import { closeHelp } from "@/help/help";
 import { HelpPanel } from "@/help/HelpPanel";
 import { resetTasks } from "@/tasks/tasks";
@@ -251,11 +251,13 @@ it("opens the ransomware help with the three threats and a diagram", async () =>
   const user = userEvent.setup();
   render(
     <>
-      <RansomwareHelpButton />
+      <RansomwareHelpMenu />
       <HelpPanel />
     </>,
   );
-  await user.click(screen.getByRole("button", { name: "Ransomware protection" }));
+  // 머리의 ⋯ 메뉴 안(주 동작 자리는 "지금 백업" — 계획 85-7)
+  await user.click(screen.getByRole("button", { name: "More" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Ransomware protection" }));
   const panel = await screen.findByRole("dialog", { name: "Ransomware protection" });
   // 도움말 문구는 늦게 받는다.
   expect(await within(panel).findByText(/A stolen administrator account/)).toBeVisible();

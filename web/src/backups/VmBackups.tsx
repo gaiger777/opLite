@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
+import { objectTarget } from "@/auth/permissions";
 import { usePermissions, useVmCan } from "@/auth/usePermissions";
 import { backupPools, newestFirst } from "@/backups/backups";
 import { BackupTable } from "@/backups/BackupTable";
@@ -106,13 +107,20 @@ export function VmBackups({ vm }: { vm: Vm }) {
   );
 }
 
+/**
+ * 지금 백업하기. `vm`이 없으면(백업 목록의 "지금 백업" — 계획 85-7) 맨 위에서 VM을 고른다: 고를 수 있는 것은 `choices`
+ * 가운데 이 사람이 백업할 수 있는 VM이고, 시작·정지·라이브 복원 중인 VM은 흐리게 까닭과 함께 둔다(서버가 받지 않는다).
+ */
 export function CreateBackupDialog({
-  vm,
+  vm: fixed,
+  choices,
   taken,
   returnFocus,
   onClose,
 }: {
-  vm: Vm;
+  vm?: Vm;
+  /** VM을 고르게 할 때의 VM 목록 */
+  choices?: readonly Vm[];
   /** 클러스터의 백업 이름(이름은 VM마다가 아니라 클러스터에서 고유하다) */
   taken: string[];
   returnFocus: RefObject<HTMLElement | null>;
@@ -120,6 +128,10 @@ export function CreateBackupDialog({
 }) {
   const { t } = useTranslation();
   const perms = usePermissions();
+  const blocked = (v: Vm) => isBusy(v) || !!v.status.live_restore;
+  const pickable = (choices ?? []).filter((v) => perms.has("backup.create", objectTarget("vm", v)));
+  const [picked, setPicked] = useState(() => pickable.find((v) => !blocked(v))?.id ?? "");
+  const vm = fixed ?? pickable.find((v) => v.id === picked);
   const pools = backupPools(useList("storage-pool").data ?? []);
   // 백업을 받을 수 있는 저장소(계획 68 — 준비됐고 읽기 전용이 아님). 없으면 대상 고르기는 지금처럼 백업 풀만이다.
   const stores: BackupStore[] = (useBackupStores(perms.reads("backup-store")).data ?? []).filter(
@@ -145,7 +157,7 @@ export function CreateBackupDialog({
       found.name = "backups.errors.exists";
     }
     setErrors(found);
-    if (Object.keys(found).length > 0) {
+    if (Object.keys(found).length > 0 || !vm) {
       return false;
     }
     const task = await call(
@@ -164,66 +176,84 @@ export function CreateBackupDialog({
 
   return (
     <FormDialog
-      title={t("backups.createTitle", { name: vm.name })}
-      description={t(isStopped(vm) ? "backups.createDescription" : "backups.runningDescription")}
+      title={fixed ? t("backups.createTitle", { name: fixed.name }) : t("backups.nowTitle")}
+      description={t(
+        !vm || isStopped(vm) ? "backups.createDescription" : "backups.runningDescription",
+      )}
       submitLabel={t("backups.create")}
-      submitDisabled={target === ""}
+      submitDisabled={target === "" || !vm}
       returnFocus={returnFocus}
       onClose={onClose}
       onSubmit={submit}
     >
-      {target === "" ? (
-        <p className="text-sm text-muted-foreground">{t("backups.noPools")}</p>
-      ) : stores.length === 0 ? (
-        <Field id="backup-pool" label={t("backups.pool")} help={t("help.backups.pool")}>
+      {!fixed && (
+        <Field
+          id="backup-vm"
+          label={t("backups.vm")}
+          help={t(pickable.length === 0 ? "backups.noVms" : "backups.vmHint")}
+        >
           {(a11y) => (
             <NativeSelect
-              id="backup-pool"
+              id="backup-vm"
               className="w-full"
-              value={target}
-              onChange={(e) => setChosen(e.target.value)}
+              value={picked}
+              disabled={pickable.length === 0}
+              onChange={(e) => setPicked(e.target.value)}
               {...a11y}
             >
-              {pools.map((p) => (
-                <NativeSelectOption key={p.id} value={`pool:${p.name}`}>
-                  {p.name}
+              {pickable.map((v) => (
+                <NativeSelectOption key={v.id} value={v.id} disabled={blocked(v)}>
+                  {blocked(v) ? t("backups.vmBusy", { name: v.name }) : v.name}
                 </NativeSelectOption>
               ))}
             </NativeSelect>
           )}
         </Field>
+      )}
+      {target === "" ? (
+        <p className="text-sm text-muted-foreground">{t("backups.noPools")}</p>
       ) : (
-        // 백업 풀 | 저장소(계획 68 §14 웹)
+        // 백업 풀만 있으면 "백업 풀", 저장소도 있으면 백업 풀 | 저장소(계획 68 §14 웹) — 칸 하나
         <Field
-          id="backup-target"
-          label={t("backups.target")}
-          help={t("backups.targetHint")}
-          info="backups.target"
+          id={stores.length === 0 ? "backup-pool" : "backup-target"}
+          label={t(stores.length === 0 ? "backups.pool" : "backups.target")}
+          help={t(stores.length === 0 ? "help.backups.pool" : "backups.targetHint")}
+          info={stores.length === 0 ? undefined : "backups.target"}
         >
           {(a11y) => (
             <NativeSelect
-              id="backup-target"
+              id={stores.length === 0 ? "backup-pool" : "backup-target"}
               className="w-full"
               value={target}
               onChange={(e) => setChosen(e.target.value)}
               {...a11y}
             >
-              {pools.length > 0 && (
-                <optgroup label={t("backups.poolsGroup")}>
-                  {pools.map((p) => (
+              {stores.length === 0
+                ? pools.map((p) => (
                     <NativeSelectOption key={p.id} value={`pool:${p.name}`}>
                       {p.name}
                     </NativeSelectOption>
-                  ))}
-                </optgroup>
-              )}
-              <optgroup label={t("backups.storesGroup")}>
-                {stores.map((s) => (
-                  <NativeSelectOption key={s.id} value={`store:${s.name}`}>
-                    {s.spec.encryption ? t("backups.encryptedStore", { name: s.name }) : s.name}
-                  </NativeSelectOption>
-                ))}
-              </optgroup>
+                  ))
+                : [
+                    pools.length > 0 && (
+                      <optgroup key="pools" label={t("backups.poolsGroup")}>
+                        {pools.map((p) => (
+                          <NativeSelectOption key={p.id} value={`pool:${p.name}`}>
+                            {p.name}
+                          </NativeSelectOption>
+                        ))}
+                      </optgroup>
+                    ),
+                    <optgroup key="stores" label={t("backups.storesGroup")}>
+                      {stores.map((s) => (
+                        <NativeSelectOption key={s.id} value={`store:${s.name}`}>
+                          {s.spec.encryption
+                            ? t("backups.encryptedStore", { name: s.name })
+                            : s.name}
+                        </NativeSelectOption>
+                      ))}
+                    </optgroup>,
+                  ]}
             </NativeSelect>
           )}
         </Field>

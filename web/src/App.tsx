@@ -327,6 +327,11 @@ export const appRoutes: RouteObject[] = [
                   },
                   // ACME 인증서(계획 73): 보안 탭의 보기
                   { path: "settings/certificates", lazy: declarativePage("CertificatesPage") },
+                  // 구독(계획 85-7 — 설정 목차의 한 항목)
+                  {
+                    path: "settings/subscription",
+                    lazy: page(() => import("@/settings/SubscriptionPage"), "SubscriptionPage"),
+                  },
                 ],
               },
               {
@@ -356,10 +361,6 @@ export const appRoutes: RouteObject[] = [
               {
                 path: "settings/tokens",
                 lazy: page(() => import("@/accounts/TokensPage"), "TokensPage"),
-              },
-              {
-                path: "settings/subscription",
-                lazy: page(() => import("@/settings/SubscriptionPage"), "SubscriptionPage"),
               },
               ...LEGACY_REDIRECTS.map((redirect) => ({
                 path: redirect.from.slice(1),

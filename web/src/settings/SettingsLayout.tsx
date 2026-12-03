@@ -1,9 +1,13 @@
 import { cn } from "cn";
-import { BadgeCheck, Bell, Lock, SlidersHorizontal, Sparkles } from "lucide-react";
+import { BadgeCheck, Bell, KeyRound, Lock, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation } from "react-router";
 
 import { usePermissions } from "@/auth/usePermissions";
+import { Button } from "@/components/ui/button";
+import { closeHelp, dockHelp, useHelpTopic } from "@/help/help";
+import { HelpBody } from "@/help/HelpPanel";
 import { GROUPS, pageVisible } from "@/layout/nav";
 
 /** 목차 한 칸: 설정 화면 하나(제 주소가 있는 것만 — 한 화면 안의 구획은 목차에 두지 않는다) */
@@ -19,7 +23,14 @@ interface TocEntry {
  * `/settings#card-updates` 등은 그대로 그 카드로 간다(`SettingsPage`).
  */
 const TOC: { key: string; entries: TocEntry[] }[] = [
-  { key: "cluster", entries: [{ key: "general", icon: SlidersHorizontal, to: "/settings" }] },
+  {
+    key: "cluster",
+    entries: [
+      { key: "general", icon: SlidersHorizontal, to: "/settings" },
+      // 구독(계획 85-7 — 설정 목차의 한 항목, 사이드바 "구독"도 이 주소)
+      { key: "subscription", icon: KeyRound, to: "/settings/subscription" },
+    ],
+  },
   {
     key: "connect",
     entries: [
@@ -38,9 +49,24 @@ const TOC: { key: string; entries: TocEntry[] }[] = [
 
 const SETTINGS_PAGES = GROUPS.flatMap((g) => g.items).find((i) => i.id === "settings")!.pages;
 
+const WIDE = "(min-width: 1920px)";
+
+/** 1920px 넘는 창인지(설정 틀의 오른쪽 도움말 칸) */
+function useWide(): boolean {
+  const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches);
+  useEffect(() => {
+    const media = window.matchMedia(WIDE);
+    const change = () => setWide(media.matches);
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
+  return wide;
+}
+
 /**
- * 설정 화면들(일반 `/settings`·알림 받을 곳·보안·인증서)의 틀(계획 80-8 — 설계 §6): 왼쪽 목차가 화면 안 탭을 대신한다.
- * 화면마다 한 칸이다. 휴대폰에서는 위의 가로 칩 줄이다.
+ * 설정 화면들(일반 `/settings`·구독·알림 받을 곳·AI·보안·인증서)의 틀(계획 80-8 — 설계 §6, 계획 85-7): 왼쪽 목차가 화면 안 탭을
+ * 대신한다(화면마다 한 칸 — 휴대폰에서는 위의 가로 칩 줄). 본문은 760px, 1920px 넘는 창에서는 880px에 오른쪽 도움말 칸(고른 줄의
+ * 설명, ⓘ가 연 도움말 — 떠 있는 패널 대신 그 자리에).
  */
 export function SettingsLayout() {
   const { t } = useTranslation();
@@ -58,8 +84,10 @@ export function SettingsLayout() {
     "flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-[13.5px] whitespace-nowrap text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
     "aria-[current]:bg-muted aria-[current]:font-medium aria-[current]:text-foreground",
   );
+  const wide = useWide();
+  const [body, setBody] = useState<HTMLElement | null>(null);
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-7">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-7 min-[120rem]:grid-cols-[200px_880px_minmax(0,1fr)]">
       <nav aria-label={t("settings.toc")} className="min-w-0 self-start lg:sticky lg:top-4">
         <ul className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:px-0">
           {groups.map((group, index) => (
@@ -100,9 +128,101 @@ export function SettingsLayout() {
           ))}
         </ul>
       </nav>
-      <div className="min-w-0">
+      <div
+        ref={setBody}
+        data-settings-body
+        className="min-w-0 max-w-[760px] min-[120rem]:max-w-none"
+      >
         <Outlet />
       </div>
+      {wide && <HelpColumn body={body} />}
     </div>
+  );
+}
+
+/** 고른 설정 줄(포커스·누름이 들어간 줄)의 이름과 설명, 그 화면 */
+interface PickedRow {
+  path: string;
+  name: string;
+  description: string;
+}
+
+/**
+ * 1920 설정 틀의 오른쪽 도움말 칸: ⓘ가 연 도움말(떠 있는 패널 대신 여기 — 대화상자 안에서 연 것은 그대로 뜬다), 없으면 고른 줄의
+ * 이름·설명, 그것도 없으면 쓰는 법 한 줄. 화면에 있는 동안 도움말을 이 칸에 붙이고, 떠나면 연 도움말을 닫는다.
+ */
+function HelpColumn({ body }: { body: HTMLElement | null }) {
+  const { t } = useTranslation();
+  const topic = useHelpTopic();
+  const { pathname } = useLocation();
+  const [chosen, setPicked] = useState<PickedRow | null>(null);
+  // 다른 설정 화면으로 가면 고른 줄을 잊는다
+  const picked = chosen?.path === pathname ? chosen : null;
+  const where = useRef(pathname);
+  useEffect(() => {
+    where.current = pathname;
+  });
+  useEffect(() => {
+    const undock = dockHelp();
+    return () => {
+      undock();
+      closeHelp();
+    };
+  }, []);
+  useEffect(() => {
+    if (!body) {
+      return;
+    }
+    const pick = (e: Event) => {
+      const row = e.target instanceof Element ? e.target.closest("[data-setting]") : null;
+      if (!row) {
+        return;
+      }
+      setPicked({
+        path: where.current,
+        name: row.querySelector("[data-setting-name]")?.textContent ?? "",
+        description: row.querySelector("[data-setting-description]")?.textContent ?? "",
+      });
+    };
+    body.addEventListener("focusin", pick);
+    body.addEventListener("click", pick);
+    return () => {
+      body.removeEventListener("focusin", pick);
+      body.removeEventListener("click", pick);
+    };
+  }, [body]);
+  const docked = topic !== null && topic.floating !== true;
+  return (
+    <aside
+      aria-label={t("settingsUi.help.label")}
+      data-settings-help
+      className="sticky top-4 flex max-h-[calc(100svh-6rem)] min-w-0 flex-col self-start overflow-y-auto rounded-xl bg-card text-sm shadow-sm ring-1 ring-border"
+    >
+      <div className="flex min-h-12 items-center gap-2 border-b px-4 py-2.5">
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
+          {docked ? topic.label : (picked?.name ?? t("settingsUi.help.title"))}
+        </h2>
+        {docked && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("settingsUi.help.close")}
+            onClick={closeHelp}
+          >
+            <X />
+          </Button>
+        )}
+      </div>
+      {docked ? (
+        <Suspense fallback={<p className="p-4 text-muted-foreground">{t("common.loading")}</p>}>
+          <HelpBody topic={topic} />
+        </Suspense>
+      ) : (
+        <p className="px-4 py-3 text-[13px] text-muted-foreground">
+          {picked?.description || t("settingsUi.help.empty")}
+        </p>
+      )}
+    </aside>
   );
 }

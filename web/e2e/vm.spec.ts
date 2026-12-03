@@ -678,7 +678,14 @@ test("create a local backup store and see it in the list", async ({ page }) => {
   // 로컬 저장소 준비(디렉터리 65,536개)는 macOS에서 십몇 초 걸린다.
   await expect(row).toContainText("Ready", { timeout: 120_000 });
 
-  await page.getByRole("button", { name: "Delete e2e-st" }).click();
+  // 계획 85-7: 행 동작은 주 "열기"(상세 서랍 `?store=`) + ⋯(지우기)
+  await page.getByRole("button", { name: "Open e2e-st" }).click();
+  await expect(page).toHaveURL(/\/backup-stores\?store=e2e-st$/);
+  await expect(page.getByRole("dialog", { name: "Backup store e2e-st" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/backup-stores$/);
+  await page.getByRole("button", { name: "Actions for e2e-st" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   let confirm = page.getByRole("alertdialog");
   await confirm.getByLabel("Type e2e-st to confirm").fill("e2e-st");
   await confirm.getByRole("button", { name: "Delete" }).click();

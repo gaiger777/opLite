@@ -16,7 +16,6 @@
     "renewAt": "{{date}} 갱신",
     "failures_one": "실패 {{count}}번",
     "failures_other": "실패 {{count}}번",
-    "renewNamed": "{{name}} 지금 갱신",
     "deleteTitle": "{{name}}을(를) 지울까요?",
     "deleteHint": {
       "account": "계정을 클러스터에서 지웁니다. 이 계정을 쓰는 인증서를 먼저 지워야 합니다.",
@@ -151,6 +150,7 @@
       "profile": "CA가 주는 인증서 종류입니다(예: Let's Encrypt의 shortlived — 짧은 수명). 보통 'CA 기본'을 둡니다.",
       "hmac": "CA에서 받은 EAB HMAC 키입니다. 저장한 뒤 다시 보이지 않습니다."
     },
-    "pageHint": "ACME CA(Let's Encrypt·ZeroSSL·사내 step-ca)에서 API·웹 리스너의 공개 인증서를 받습니다. 리더가 주문하고 갱신하며, 노드는 다시 시작하지 않고 바꿔 끼웁니다."
+    "pageHint": "ACME CA(Let's Encrypt·ZeroSSL·사내 step-ca)에서 API·웹 리스너의 공개 인증서를 받습니다. 리더가 주문하고 갱신하며, 노드는 다시 시작하지 않고 바꿔 끼웁니다.",
+    "renewNow": "지금 갱신"
   }
 }

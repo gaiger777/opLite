@@ -284,3 +284,18 @@ it("explains an empty user list and offers to create a user", async () => {
   await userEvent.click(within(empty).getByRole("button", { name: "Create a user" }));
   expect(await screen.findByRole("dialog", { name: "Create a user" })).toBeInTheDocument();
 });
+
+it("opens the permissions given to a user from the row's main action", async () => {
+  users([ME, { ...KIM, two_factor: true }]);
+  const user = userEvent.setup();
+  const { router } = renderPage(<UsersPage />, { path: "/settings/users" });
+  const row = (await screen.findByText("kim")).closest("tr")!;
+  // 2단계 인증은 칩으로
+  expect(row).toHaveTextContent("On");
+  await user.click(within(row).getByRole("button", { name: "View permissions kim" }));
+  await waitFor(() =>
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(
+      "/settings/permissions?q=kim",
+    ),
+  );
+});

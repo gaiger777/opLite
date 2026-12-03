@@ -16,7 +16,6 @@
     "renewAt": "renews {{date}}",
     "failures_one": "{{count}} failure",
     "failures_other": "{{count}} failures",
-    "renewNamed": "Renew {{name}} now",
     "deleteTitle": "Delete {{name}}?",
     "deleteHint": {
       "account": "The account is removed from the cluster. Certificates that use it must be deleted first.",
@@ -151,6 +150,7 @@
       "profile": "The kind of certificate the CA offers (for example Let's Encrypt's shortlived). Usually keep the CA default.",
       "hmac": "The EAB HMAC key from the CA. It is not shown again after saving."
     },
-    "pageHint": "Public certificates for the API and web listener from an ACME CA (Let's Encrypt, ZeroSSL, your own step-ca). The leader orders and renews them; nodes swap them in without a restart."
+    "pageHint": "Public certificates for the API and web listener from an ACME CA (Let's Encrypt, ZeroSSL, your own step-ca). The leader orders and renews them; nodes swap them in without a restart.",
+    "renewNow": "Renew now"
   }
 }

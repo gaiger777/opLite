@@ -9,7 +9,8 @@
       "notifications": "Notification targets",
       "login": "Sign-in & two-factor",
       "certificates": "Certificates",
-      "ai": "AI assistant"
+      "ai": "AI assistant",
+      "subscription": "Subscription"
     },
     "change": "Change",
     "close": "Close",
@@ -169,6 +170,24 @@
         "nowOver": "Saving puts it over at once ({{what}}) — running VMs stay, only new starts are blocked.",
         "unchanged": "Nothing changed."
       }
+    },
+    "help": {
+      "label": "Settings help",
+      "title": "Help",
+      "close": "Close help",
+      "empty": "Choose a setting to see what it does here. ⓘ opens detailed help in this place."
+    },
+    "subscription": {
+      "nodesShort": "Nodes in this cluster / nodes the subscription allows",
+      "keyShort": "The key you received after purchase (starts with opl1.). It is not shown again."
+    },
+    "security": {
+      "title": "Two-step sign-in",
+      "none": "None",
+      "rolesShort": "Users with these roles must set up two-step sign-in at their next sign-in.",
+      "realmsShort": "The same for users of these sign-in realms. OIDC leaves it to the identity provider.",
+      "rpShort": "The domain passkeys are bound to. Usually left empty.",
+      "rpAuto": "Host name in the address bar"
     }
   }
 }

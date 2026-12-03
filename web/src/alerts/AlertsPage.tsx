@@ -1,7 +1,8 @@
+import { cn } from "cn";
 import { BellOff, Send } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { AlertList } from "@/alerts/AlertList";
 import { AlertRulesTab, RULE_FILTER_KEYS } from "@/alerts/AlertRulesTab";
@@ -9,6 +10,7 @@ import {
   HISTORY_PERIODS,
   type NotificationRecord,
   useAlertHistory,
+  useAlertRules,
   useAlerts,
 } from "@/alerts/alerts";
 import { usePermissions } from "@/auth/usePermissions";
@@ -20,6 +22,7 @@ import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { alertHref } from "@/tasks/target";
 
@@ -75,7 +78,8 @@ export function AlertsPage() {
               )
         }
       >
-        <TabsList>
+        {/* 주소가 바뀌는 화면 탭 — 다른 화면의 밑줄 탭과 같은 모양(계획 85-7) */}
+        <TabsList variant="line" className="mb-1">
           {tabs.map((id) => (
             <TabsTrigger key={id} value={id}>
               {t(`alerts.tab.${id}`)}
@@ -83,7 +87,7 @@ export function AlertsPage() {
           ))}
         </TabsList>
         <TabsContent value="active">
-          <ActiveAlerts />
+          <ActiveAlerts rulesTab={tabs.includes("rules")} />
         </TabsContent>
         <TabsContent value="rules">
           {tab === "rules" && (
@@ -124,20 +128,59 @@ export function MissingNodes({
   );
 }
 
-function ActiveAlerts() {
+/**
+ * 활성 경보. 비었으면 조용한 까닭이 "문제없음"인지 "아무것도 안 지켜봄"인지 보이게 켜진 규칙 수를 함께 말한다(계획 85-7 —
+ * "규칙 20개 중 0개 켜짐"). 규칙을 읽을 수 있으면(`rulesTab`) 규칙 탭으로 가는 단추도 둔다.
+ */
+function ActiveAlerts({ rulesTab }: { rulesTab: boolean }) {
   const { t } = useTranslation();
   const alerts = useAlerts();
+  const rules = useAlertRules(rulesTab);
   if (!alerts.data) {
     return <ListPending error={alerts.error} />;
   }
+  const total = rules.data?.length ?? 0;
+  const on = rules.data?.filter((r) => r.spec.enabled).length ?? 0;
+  const watching =
+    rules.data === undefined
+      ? null
+      : total === 0
+        ? t("alerts.noRules")
+        : on === 0
+          ? t("alerts.watchingNone", { total })
+          : t("alerts.watching", { total, on });
   return (
     <div className="flex flex-col gap-2">
       {alerts.data.alerts.length === 0 ? (
         <EmptyState
           icon={BellOff}
           title={t("alerts.none")}
-          description={t("help.alerts.empty")}
+          description={
+            <>
+              {t("help.alerts.empty")}
+              {watching && (
+                <span
+                  data-watching=""
+                  className={cn("mt-1 block font-medium", on === 0 && "text-warning-fg")}
+                >
+                  {watching}
+                </span>
+              )}
+            </>
+          }
           help="alerts.page"
+          action={
+            rulesTab &&
+            rules.data !== undefined && (
+              <Button variant={on === 0 ? "default" : "outline"} asChild>
+                <Link
+                  to={on === 0 && total > 0 ? "/alerts?tab=rules&enabled=off" : "/alerts?tab=rules"}
+                >
+                  {t("alerts.openRules")}
+                </Link>
+              </Button>
+            )
+          }
         />
       ) : (
         <AlertList

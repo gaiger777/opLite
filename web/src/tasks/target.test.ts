@@ -72,7 +72,8 @@ it("links alert subjects", () => {
   expect(alertHref({ ...s, kind: "router" })).toBe("/routers?open=x");
   expect(alertHref({ ...s, kind: "load_balancer" })).toBe("/load-balancers?open=x");
   expect(alertHref({ ...s, kind: "backup" })).toBe("/backups?q=a%20b&open=x");
-  expect(alertHref({ ...s, kind: "backup_store" })).toBe("/backup-stores?open=x");
+  // 계획 85-7: 백업 저장소는 목록의 서랍(`?store=<이름>`)
+  expect(alertHref({ ...s, kind: "backup_store" })).toBe("/backup-stores?store=a%20b");
   // 계획 73: 인증서는 설정 › 보안 › 인증서, 적용 묶음은 그 묶음의 상세
   expect(alertHref({ ...s, kind: "certificate" })).toBe("/settings/certificates");
   expect(alertHref({ ...s, kind: "apply_set" })).toBe("/apply-sets/a%20b");
@@ -106,7 +107,7 @@ it("names targets from lists already read and from the server's name labels (pla
   };
   expect(taskTarget(op("backup-store-gc", store), named)).toEqual({
     name: "lab-store",
-    href: `/backup-stores?open=${store}`,
+    href: "/backup-stores?store=lab-store",
   });
   // 적용 Task는 그 묶음의 상세로 간다(목록이 아니라).
   expect(taskTarget(op("apply", set, { plan: "p", set }), named)).toEqual({
@@ -122,7 +123,7 @@ it("names targets from lists already read and from the server's name labels (pla
   expect(taskTarget(labelled("vm-migrate", "web-01", "vm"), lookup)).toEqual({ name: "web-01" });
   expect(taskTarget(labelled("backup-store-gc", "lab-store", "backup-store"), lookup)).toEqual({
     name: "lab-store",
-    href: `/backup-stores?open=${gone}`,
+    href: "/backup-stores?store=lab-store",
   });
   expect(taskTarget(labelled("apply", "p73", "apply-set"), lookup).href).toBe("/apply-sets/p73");
 });

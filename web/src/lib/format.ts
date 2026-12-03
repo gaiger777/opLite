@@ -48,6 +48,26 @@ export function formatRelative(date: Date, now: number, language: string): strin
   return fmt.format(-Math.floor(days / 365), "year");
 }
 
+/**
+ * 앞날·지난 시각을 지금에서 잰 말("4시간 후", "in 3 min", "2일 전"). 절대 시각(`Stamp`)의 풍선에 둔다 — 다음 실행처럼 앞날의
+ * 시각에 쓴다(`formatRelative`는 지난 시각만). 단위는 `formatRelative`와 같다.
+ */
+export function formatFromNow(date: Date, now: number, language: string): string {
+  const diff = date.getTime() - now;
+  if (diff <= 0) {
+    return formatRelative(date, now, language);
+  }
+  const fmt = new Intl.RelativeTimeFormat(language, { numeric: "always", style: "short" });
+  const secs = Math.round(diff / 1000);
+  if (secs < 60) return fmt.format(secs, "second");
+  if (secs < 3600) return fmt.format(Math.floor(secs / 60), "minute");
+  if (secs < 86400) return fmt.format(Math.floor(secs / 3600), "hour");
+  const days = Math.floor(secs / 86400);
+  if (days < 30) return fmt.format(days, "day");
+  if (days < 365) return fmt.format(Math.floor(days / 30), "month");
+  return fmt.format(Math.floor(days / 365), "year");
+}
+
 /** 이 브라우저의 시간대 이름(`GMT+9`, `UTC` …). 시각 옆에 붙여 어느 시간대인지 보인다. */
 export function zoneName(date: Date, language: string): string {
   const part = new Intl.DateTimeFormat(language, { timeZoneName: "short" })

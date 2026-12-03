@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Plus, Trash2 } from "lucide-react";
+import { KeyRound, Plus } from "lucide-react";
 import { useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -16,7 +16,10 @@ import { Field } from "@/components/Field";
 import { focusBack } from "@/components/focusBack";
 import { FormDialog } from "@/components/FormDialog";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
+import { RowActions } from "@/components/RowActions";
+import { Stamp } from "@/components/Stamp";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -27,15 +30,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { formatTime, uuidTime } from "@/lib/format";
+import { uuidTime } from "@/lib/format";
 import { validName } from "@/vms/form";
 
 type Token = components["schemas"]["TokenView"];
@@ -46,7 +41,7 @@ type CreatedToken = components["schemas"]["CreatedToken"];
  * 보고 지울 수 있다. 감시할 수 없으므로 화면을 열 때와 바꾼 뒤에 다시 읽는다.
  */
 export function TokensPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const me = usePrincipal();
   const perms = usePermissions();
   const queryClient = useQueryClient();
@@ -64,9 +59,55 @@ export function TokensPage() {
   // 만들기·비밀값 대화상자를 닫으면 "만들기" 버튼으로 돌아간다.
   const opener = useRef<HTMLButtonElement>(null);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["tokens"] });
+  const state = useTableState("tokens");
   const userName = useMemo(() => new Map(users.data?.map((u) => [u.id, u.name])), [users.data]);
   const owner = (token: Token) =>
     token.user === me.user ? me.name : (userName.get(token.user) ?? token.user.slice(-8));
+
+  const columns: Column<Token>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (token) => token.name,
+      className: "font-medium",
+      cell: (token) => token.name,
+    },
+    ...(admin
+      ? [
+          {
+            id: "owner",
+            header: t("tokens.owner"),
+            value: (token: Token) => owner(token),
+            cell: (token: Token) => owner(token),
+          } satisfies Column<Token>,
+        ]
+      : []),
+    {
+      id: "created",
+      header: t("tokens.created"),
+      // 만든 시각은 id(UUIDv7)에 있다 — 정확한 시각(해까지)
+      value: (token) => uuidTime(token.id).getTime(),
+      cell: (token) => <Stamp time={uuidTime(token.id)} />,
+    },
+    {
+      id: "actions",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (token) => (
+        <RowActions
+          name={token.name}
+          items={[
+            {
+              id: "delete",
+              label: t("common.delete"),
+              destructive: true,
+              onSelect: () => setDeleting(token),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -82,60 +123,34 @@ export function TokensPage() {
           </Button>
         }
       />
-      {tokens.isSuccess && tokens.data.length === 0 ? (
-        <EmptyState
-          icon={KeyRound}
-          title={t("tokens.empty")}
-          description={t("help.tokens.empty")}
-          help="tokens.page"
-          action={
-            <Button onClick={() => setCreating(true)}>
-              <Plus />
-              {t("tokens.createTitle")}
-            </Button>
-          }
-        />
-      ) : (
-        <Table aria-labelledby="tokens-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              {admin && <TableHead>{t("tokens.owner")}</TableHead>}
-              <TableHead>{t("tokens.created")}</TableHead>
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(tokens.data ?? []).length === 0 && (
-              <TableMessage colSpan={admin ? 4 : 3} query={tokens} empty={t("tokens.empty")} />
-            )}
-            {(tokens.data ?? []).map((token) => {
-              const time = uuidTime(token.id);
-              return (
-                <TableRow key={token.id}>
-                  <TableCell className="font-medium">{token.name}</TableCell>
-                  {admin && <TableCell>{owner(token)}</TableCell>}
-                  <TableCell className="whitespace-nowrap">
-                    <time dateTime={time.toISOString()}>{formatTime(time, i18n.language)}</time>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("common.deleteNamed", { name: token.name })}
-                      onClick={() => setDeleting(token)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="tokens"
+        labelledBy="tokens-title"
+        rows={tokens.data ?? []}
+        columns={columns}
+        rowId={(token) => token.id}
+        rowName={(token) => token.name}
+        query={tokens}
+        state={state}
+        search={(token) => `${token.name} ${admin ? owner(token) : ""}`}
+        pageSize="fit"
+        defaultSort={{ id: "created", desc: true }}
+        empty={t("tokens.empty")}
+        emptyState={
+          <EmptyState
+            icon={KeyRound}
+            title={t("tokens.empty")}
+            description={t("help.tokens.empty")}
+            help="tokens.page"
+            action={
+              <Button onClick={() => setCreating(true)}>
+                <Plus />
+                {t("tokens.createTitle")}
+              </Button>
+            }
+          />
+        }
+      />
       {creating && (
         <CreateTokenDialog
           returnFocus={opener}

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Mail, Pencil, Plus, Send, Trash2, X } from "lucide-react";
+import { Mail, Plus, X } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -23,23 +23,18 @@ import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { CreateSheet } from "@/components/CreateSheet";
 import { PageHeader } from "@/components/PageHeader";
+import { ListPending } from "@/components/ListPending";
+import { RowActions } from "@/components/RowActions";
 import { StatusChip } from "@/components/StatusChip";
-import { TableMessage } from "@/components/TableMessage";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
+import { SettingsDraftProvider } from "@/settings/draft";
+import { SettingRow, SettingsCard } from "@/settings/parts";
 
 /**
  * 알림 대상(SMTP·webhook): 목록, 만들기·고치기·지우기, 시험 보내기. 비밀이 있어 admin만 다루고 watch로 받지 않는다.
@@ -95,146 +90,124 @@ export function NotificationTargetsPage() {
   }
 
   const list = targets.data ?? [];
+  const create = (
+    <Button
+      disabled={!targets.isSuccess}
+      onClick={(e) => {
+        opener.current = e.currentTarget;
+        setDialog({ target: null });
+      }}
+    >
+      <Plus />
+      {t("alerts.targets.createTitle")}
+    </Button>
+  );
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        id="targets-title"
-        nav="/settings/notifications"
-        help="notificationTargets"
-        intro={t("help.notificationTargets.intro")}
-        actions={
-          <Button
-            disabled={!targets.isSuccess}
-            onClick={(e) => {
-              opener.current = e.currentTarget;
-              setDialog({ target: null });
-            }}
-          >
-            <Plus />
-            {t("alerts.targets.createTitle")}
-          </Button>
-        }
-      />
-      {targets.isSuccess && list.length === 0 ? (
-        <EmptyState
-          icon={Mail}
-          title={t("alerts.targets.empty")}
-          description={t("help.notificationTargets.empty")}
-          help="notificationTargets.page"
-          action={
-            <Button
-              onClick={(e) => {
-                opener.current = e.currentTarget;
-                setDialog({ target: null });
-              }}
-            >
-              <Plus />
-              {t("alerts.targets.createTitle")}
-            </Button>
-          }
+    // 설정 틀(계획 85-7): 카드 안 줄 — 이름 · 종류와 보내는 곳 · 상태 · 주 동작 "시험 보내기" + ⋯
+    <SettingsDraftProvider>
+      <div className="flex flex-col gap-3.5">
+        <PageHeader
+          id="targets-title"
+          nav="/settings/notifications"
+          help="notificationTargets"
+          intro={t("help.notificationTargets.intro")}
+          actions={!(targets.isSuccess && list.length === 0) && create}
         />
-      ) : (
-        <Table aria-labelledby="targets-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("alerts.targets.kind")}</TableHead>
-              <TableHead>{t("alerts.targets.destination")}</TableHead>
-              <TableHead>{t("common.state")}</TableHead>
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.length === 0 && (
-              <TableMessage colSpan={5} query={targets} empty={t("alerts.targets.empty")} />
+        {targets.isSuccess && list.length === 0 ? (
+          <EmptyState
+            icon={Mail}
+            title={t("alerts.targets.empty")}
+            description={t("help.notificationTargets.empty")}
+            help="notificationTargets.page"
+            action={create}
+          />
+        ) : (
+          <SettingsCard id="targets" title={t("nav.notificationTargets")}>
+            {!targets.isSuccess ? (
+              <div className="px-4 py-3.5 sm:px-[18px]">
+                <ListPending error={targets.error} />
+              </div>
+            ) : (
+              list.map((target) => (
+                <SettingRow
+                  key={target.id}
+                  id={`target-${target.id}`}
+                  name={target.name}
+                  description={`${
+                    target.target.kind === "smtp"
+                      ? t("alerts.targets.kinds.smtp")
+                      : t(`alerts.targets.formats.${target.target.format}`)
+                  } · ${destinationText(target)}`}
+                  value={
+                    <StatusChip tone={target.enabled ? "success" : "neutral"}>
+                      {t(target.enabled ? "alerts.targets.on" : "alerts.targets.off")}
+                    </StatusChip>
+                  }
+                  control={
+                    <RowActions
+                      name={target.name}
+                      primary={{
+                        id: "test",
+                        label: t("alerts.targets.test"),
+                        reason: testing === target.id ? t("alerts.targets.testing") : null,
+                        onSelect: () => void test(target),
+                      }}
+                      items={[
+                        {
+                          id: "edit",
+                          label: t("table.edit"),
+                          onSelect: (el) => {
+                            opener.current = el;
+                            setDialog({ target });
+                          },
+                        },
+                        {
+                          id: "delete",
+                          label: t("common.delete"),
+                          destructive: true,
+                          onSelect: (el) => {
+                            opener.current = el;
+                            setDeleting(target);
+                            setDeleteOpen(true);
+                          },
+                        },
+                      ]}
+                    />
+                  }
+                />
+              ))
             )}
-            {list.map((target) => (
-              <TableRow key={target.id}>
-                <TableCell className="font-medium">{target.name}</TableCell>
-                <TableCell>
-                  {target.target.kind === "smtp"
-                    ? t("alerts.targets.kinds.smtp")
-                    : t(`alerts.targets.formats.${target.target.format}`)}
-                </TableCell>
-                <TableCell className="font-mono text-xs break-all">
-                  {destinationText(target)}
-                </TableCell>
-                <TableCell>
-                  <StatusChip tone={target.enabled ? "success" : "neutral"}>
-                    {t(target.enabled ? "alerts.targets.on" : "alerts.targets.off")}
-                  </StatusChip>
-                </TableCell>
-                <TableCell className="text-right whitespace-nowrap">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={testing === target.id}
-                    aria-label={t("alerts.targets.testNamed", { name: target.name })}
-                    onClick={() => void test(target)}
-                  >
-                    <Send />
-                    {t("alerts.targets.test")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="ml-2"
-                    aria-label={t("alerts.targets.editNamed", { name: target.name })}
-                    onClick={(e) => {
-                      opener.current = e.currentTarget;
-                      setDialog({ target });
-                    }}
-                  >
-                    <Pencil />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("common.deleteNamed", { name: target.name })}
-                    onClick={(e) => {
-                      opener.current = e.currentTarget;
-                      setDeleting(target);
-                      setDeleteOpen(true);
-                    }}
-                  >
-                    <Trash2 />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      {dialog && (
-        <TargetDialog
-          target={dialog.target}
-          taken={list.map((x) => x.name)}
+          </SettingsCard>
+        )}
+        {dialog && (
+          <TargetDialog
+            target={dialog.target}
+            taken={list.map((x) => x.name)}
+            returnFocus={opener}
+            onClose={() => setDialog(null)}
+            onDone={changed}
+          />
+        )}
+        <ConfirmDialog
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
           returnFocus={opener}
-          onClose={() => setDialog(null)}
-          onDone={changed}
+          title={t("alerts.targets.deleteTitle", { name: deleting?.name })}
+          description={t("alerts.targets.deleteDescription")}
+          confirmLabel={t("common.delete")}
+          onConfirm={async () => {
+            const target = deleting!;
+            await call(
+              api.DELETE("/notification-targets/{key}", {
+                params: { path: { key: target.id }, header: { "If-Match": target.revision } },
+              }),
+            );
+            toast.success(t("alerts.targets.deleted", { name: target.name }));
+            await changed();
+          }}
         />
-      )}
-      <ConfirmDialog
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        returnFocus={opener}
-        title={t("alerts.targets.deleteTitle", { name: deleting?.name })}
-        description={t("alerts.targets.deleteDescription")}
-        confirmLabel={t("common.delete")}
-        onConfirm={async () => {
-          const target = deleting!;
-          await call(
-            api.DELETE("/notification-targets/{key}", {
-              params: { path: { key: target.id }, header: { "If-Match": target.revision } },
-            }),
-          );
-          toast.success(t("alerts.targets.deleted", { name: target.name }));
-          await changed();
-        }}
-      />
-    </div>
+      </div>
+    </SettingsDraftProvider>
   );
 }
 

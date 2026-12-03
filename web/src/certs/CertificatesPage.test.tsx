@@ -59,18 +59,23 @@ it("computes expiry, HTTP-01 coverage and name lists", () => {
 it("lists certificates with expiry and failure chips, accounts and DNS providers, and passes axe", async () => {
   mockCerts();
   const { container } = renderPage(<CertificatesPage />, { path: "/settings/certificates" });
-  const table = await screen.findByRole("table", { name: "Certificates" });
-  const api = within(table).getByRole("row", { name: /^api/ });
+  // 설정 틀: 카드 안 줄(계획 85-7)
+  const table = await screen.findByRole("region", { name: "Certificates" });
+  const row = (card: HTMLElement, name: string) =>
+    within(card)
+      .getByText(name, { selector: "[data-setting-name]" })
+      .closest<HTMLElement>("[data-setting]")!;
+  const api = await waitFor(() => row(table, "api"));
   expect(api).toHaveTextContent("45 days left");
   expect(api).toHaveTextContent("Shared");
   expect(api).toHaveTextContent("DNS-01 (cf)");
-  const old = within(table).getByRole("row", { name: /^old/ });
+  const old = row(table, "old");
   expect(old).toHaveTextContent("3 days left");
   expect(old).toHaveTextContent("2 failures");
   expect(old).toHaveTextContent("rate limited");
-  const accounts = screen.getByRole("table", { name: "ACME accounts" });
-  expect(within(accounts).getByRole("row", { name: /le/ })).toHaveTextContent("Registered");
-  expect(screen.getByRole("table", { name: "DNS providers" })).toHaveTextContent("Cloudflare");
+  const accounts = screen.getByRole("region", { name: "ACME accounts" });
+  expect(row(accounts, "le")).toHaveTextContent("Registered");
+  expect(screen.getByRole("region", { name: "DNS providers" })).toHaveTextContent("Cloudflare");
   // 노드 HTTPS 인증서를 서명하는 클러스터 CA(계획 85-4 — 옛 클러스터 화면에서 옮김): 지문·복사·내려받기
   const ca = screen.getByRole("region", { name: "Certificate authority" });
   expect(await within(ca).findByText("sha256:00ff")).toBeInTheDocument();
@@ -95,15 +100,16 @@ it("renews a certificate now", async () => {
     }),
   );
   renderPage(<CertificatesPage />, { path: "/settings/certificates" });
-  await user.click(await screen.findByRole("button", { name: "Renew api now" }));
+  await user.click(await screen.findByRole("button", { name: "Renew now api" }));
   await waitFor(() => expect(renewed).toBe(API.id));
 });
 
 it("shows no write buttons to users without cluster.admin", async () => {
   mockCerts();
   renderPage(<CertificatesPage />, { path: "/settings/certificates", as: OPERATOR });
-  await screen.findByRole("table", { name: "Certificates" });
+  await screen.findByText("api");
   expect(screen.queryByRole("button", { name: /^Renew/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Delete/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add certificate" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add account" })).not.toBeInTheDocument();

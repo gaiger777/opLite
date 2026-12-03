@@ -1560,13 +1560,17 @@
       "impact_other": "{{count}} existing backups are locked right away; the last one until {{date}}.",
       "noImpact_one": "No existing backup is locked right away. New backups are locked for {{count}} day after they are made.",
       "noImpact_other": "No existing backup is locked right away. New backups are locked for {{count}} days after they are made."
-    }
+    },
+    "nowTitle": "Back up a VM now",
+    "vmHint": "The VM to back up. A VM that is starting, stopping or live-restoring can be chosen when it finishes.",
+    "noVms": "There is no VM you can back up.",
+    "vmBusy": "{{name}} — not now",
+    "moreActions": "More"
   },
   "backupJobs": {
     "pageHint": "Back up the chosen VMs at a set time and delete this schedule's backups the retention rules do not keep. Times are in UTC. The cluster leader runs the schedules, at most 2 backups per node at a time.",
     "empty": "No backup schedules.",
     "vms": "VMs",
-    "schedule": "Schedule (UTC)",
     "keep": "Keep",
     "nextRun": "Next run",
     "lastRun": "Last run",
@@ -1614,8 +1618,7 @@
     "namesHint": "Separate names with commas.",
     "labels": "Labels",
     "labelsHint": "KEY=VALUE pairs separated by commas (such as tier=prod). Only VMs with all of them are backed up.",
-    "at": "Time (UTC)",
-    "atHint": "HH:MM in UTC, such as 03:00. Pick a quiet time.",
+    "atHint": "HH:MM in this browser's time zone, such as 03:00. Pick a quiet time.",
     "days": "Days",
     "daysHint": "Leave every day unchecked to run every day.",
     "retention": "Retention",
@@ -1660,7 +1663,15 @@
     "copyKeepHint": "Retention of the copies in the copy store. Leave all empty to use the job's retention.",
     "section": {
       "keep": "Retention and copies"
-    }
+    },
+    "atIn": "Time ({{zone}})",
+    "atUtc": "Saved on the server as {{days}} {{at}} UTC. Pick a quiet time.",
+    "scheduleIn": "Schedule ({{zone}})",
+    "switchNamed": "Turn on {{name}}",
+    "switchedOn": "Turned on backup schedule {{name}}.",
+    "switchedOff": "Turned off backup schedule {{name}}.",
+    "runningReason": "It is running now.",
+    "disabledReason": "The schedule is off. Turn it on first."
   },
   "imports": {
     "uploadTitle": "Upload an OVA",
@@ -2522,7 +2533,9 @@
     "reset2fa": "Reset two-step verification",
     "reset2faTitle": "Reset two-step verification of {{name}}?",
     "reset2faDescription": "Their authenticator app, passkeys and recovery codes are removed and their sessions end. API tokens stay. If a policy requires two-step verification, they set it up again at the next sign-in.",
-    "reset2faDone": "Two-step verification of {{name}} was reset."
+    "reset2faDone": "Two-step verification of {{name}} was reset.",
+    "viewGrants": "View permissions",
+    "twoFactorOff": "Not set up"
   },
   "realms": {
     "adminOnly": "Only administrators can manage realms.",
@@ -2680,7 +2693,8 @@
       "waiting": "Waiting for the new node to join…"
     },
     "caCheck": "How to check the fingerprint",
-    "caCheckNote": "Browsers show the SHA-256 fingerprint in uppercase hex, in pairs separated by colons or spaces. Compare it with the hex after sha256: below (letter case does not matter)."
+    "caCheckNote": "Browsers show the SHA-256 fingerprint in uppercase hex, in pairs separated by colons or spaces. Compare it with the hex after sha256: above (letter case does not matter).",
+    "caFingerprint": "CA fingerprint"
   },
   "remotes": {
     "needsRead": "{{label}}: choosing a remote cluster needs permission to read the cluster (cluster.read on the root).",
@@ -3454,7 +3468,11 @@
     "saved": "Placement settings saved.",
     "errors": {
       "threshold": "A whole number from 1 to 50."
-    }
+    },
+    "thresholdShort": "threshold {{n}}%",
+    "imbalanceParts": "CPU {{cpu}} · memory {{mem}}",
+    "settingsDescription": "When and how the balancer moves VMs. Applies to every node.",
+    "settingsButton": "Settings"
   },
   "ceph": {
     "none": "No Ceph cluster is set up. An administrator can set one up here.",
@@ -4060,7 +4078,22 @@
       },
       "notify": "Notify",
       "ruleSection": "Rule",
-      "durationScope": "Duration and scope"
+      "durationScope": "Duration and scope",
+      "rule": "Rule",
+      "switchNamed": "Turn on {{name}}",
+      "switchedOn": "Turned on the rule \"{{name}}\".",
+      "switchedOff": "Turned off the rule \"{{name}}\".",
+      "groupLabel": "{{group}} · {{on}} of {{total}} on",
+      "group": {
+        "node": "Nodes",
+        "vm": "VMs",
+        "storage": "Storage and backups",
+        "ha": "High availability and capacity",
+        "dr": "Disaster recovery (DR)",
+        "sdn": "SDN",
+        "hardware": "Hardware",
+        "other": "Tasks and other"
+      }
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",
@@ -4138,13 +4171,18 @@
         "header": "Enter a name and value for each new header.",
         "headersAgain": "The URL or CA changed. Enter the header values again or remove them."
       },
-      "empty": "No notification targets."
+      "empty": "No notification targets.",
+      "testing": "Sending…"
     },
     "sdnGroup": "SDN (OVN)",
     "backupGroup": "Backup stores",
     "drGroup": "DR",
     "matched": "Matched: {{list}}",
-    "capacityGroup": "Capacity"
+    "capacityGroup": "Capacity",
+    "watching": "{{on}} of {{total}} rules on",
+    "watchingNone": "0 of {{total}} rules on — nothing is being watched.",
+    "noRules": "There are no alert rules, so nothing is being watched.",
+    "openRules": "View rules"
   },
   "empty": {
     "docs": "Read the guide"
@@ -4299,7 +4337,8 @@
     "removed": "Removed",
     "sortSoon": "Re-sorting soon",
     "pendingRowsPaged_one": "Show {{count}} new row (may be on another page)",
-    "pendingRowsPaged_other": "Show {{count}} new rows (some on other pages)"
+    "pendingRowsPaged_other": "Show {{count}} new rows (some on other pages)",
+    "edit": "Edit"
   },
   "impact": {
     "vmsAssigned": "VMs assigned to it: {{count}}",
@@ -6047,7 +6086,8 @@
       "schedule": "Cleanup and verification",
       "lock": "Backup lock"
     },
-    "s3Advanced": "More: region, prefix, path style, CA"
+    "s3Advanced": "More: region, prefix, path style, CA",
+    "notFound": "Backup store {{name}} does not exist. It was deleted or the address is wrong."
   },
   "liveRestore": {
     "switch": "Live restore (start right away)",
@@ -6267,7 +6307,7 @@
       "remoteStore": "The backup store on the remote cluster that holds the copy. Only pieces it does not have are sent."
     },
     "backupJobs": {
-      "intro": "Backs up the chosen VMs automatically on the chosen days and time, and deletes this schedule's backups that the retention rules (last n, daily, weekly, monthly) do not keep. Times are UTC; each node runs at most 2 backups at once.",
+      "intro": "Backs up the chosen VMs automatically on the chosen days and time, and deletes this schedule's backups that the retention rules (last n, daily, weekly, monthly) do not keep. Times are entered and shown in this browser's time zone (the server stores UTC); each node runs at most 2 backups at once.",
       "empty": "Create a backup schedule to back up VMs automatically at a set time, such as every night, and delete old ones.",
       "name": "The name of this schedule in lists, such as nightly-prod. It cannot be changed later.",
       "target": "Which VMs this schedule backs up. Choosing by label also picks up VMs that get the same label later."

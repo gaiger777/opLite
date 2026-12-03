@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { RemotesManagePage } from "@/remotes/RemotesManagePage";
 import { remote } from "@/test/fixtures";
 import { renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 const TOKEN = "opl_0192f0c15d2e70008000000000000000_secret";
@@ -132,7 +133,7 @@ it("edits a remote, keeping the token unless the URL or CA changes", async () =>
     ),
   );
   renderPage(<RemotesManagePage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Edit dr" }));
+  await userEvent.click((await rowMenuItem("dr", "Edit"))!);
   let dialog = await screen.findByRole("dialog", { name: "Edit remote cluster dr" });
   expect(within(dialog).queryByLabelText("Name")).not.toBeInTheDocument();
   expect(within(dialog).getByLabelText("URL")).toHaveValue(dr.url);
@@ -144,7 +145,7 @@ it("edits a remote, keeping the token unless the URL or CA changes", async () =>
   expect(await screen.findByText("Saved remote cluster dr.")).toBeInTheDocument();
   expect(bodies).toEqual([{ url: dr.url, ca_fingerprint: dr.ca_fingerprint }]);
 
-  await userEvent.click(screen.getByRole("button", { name: "Edit dr" }));
+  await userEvent.click((await rowMenuItem("dr", "Edit"))!);
   dialog = await screen.findByRole("dialog", { name: "Edit remote cluster dr" });
   await userEvent.clear(within(dialog).getByLabelText("URL"));
   await userEvent.type(within(dialog).getByLabelText("URL"), "https://dr2.example");
@@ -177,7 +178,7 @@ it("deletes a remote", async () => {
     }),
   );
   renderPage(<RemotesManagePage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Delete dr" }));
+  await userEvent.click((await rowMenuItem("dr", "Delete"))!);
   const dialog = await screen.findByRole("alertdialog", { name: "Delete remote cluster dr?" });
   await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(await screen.findByText("Deleted remote cluster dr.")).toBeInTheDocument();

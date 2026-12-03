@@ -3,11 +3,11 @@ import { useTranslation } from "react-i18next";
 
 import { useIsPhone } from "@/components/data-table/DataTable";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { closeHelp, takeHelpOpener, useHelpTopic } from "@/help/help";
+import { closeHelp, takeHelpOpener, useHelpDocked, useHelpTopic } from "@/help/help";
 import { loadHelpStrings } from "@/help/strings";
 
 // 패널 본문과 그 문구는 처음 열 때 받는다.
-const HelpBody = lazy(async () => {
+export const HelpBody = lazy(async () => {
   const [module] = await Promise.all([import("@/help/HelpBody"), loadHelpStrings()]);
   return module;
 });
@@ -20,9 +20,12 @@ const HelpBody = lazy(async () => {
 export function HelpPanel() {
   const { t } = useTranslation();
   const topic = useHelpTopic();
+  const docked = useHelpDocked();
   const phone = useIsPhone();
+  // 붙은 도움말 칸(설정 틀 1920)이 있으면 그 칸이 보인다 — 대화상자 안에서 연 것만 떠서 보인다
+  const shown = topic !== null && (!docked || topic.floating === true);
   return (
-    <Sheet open={topic !== null} onOpenChange={(open) => !open && closeHelp()}>
+    <Sheet open={shown} onOpenChange={(open) => !open && closeHelp()}>
       <SheetContent
         side={phone ? "bottom" : "right"}
         data-help-panel
@@ -46,7 +49,7 @@ export function HelpPanel() {
         <SheetTitle className="border-b px-4 py-3 pr-12 text-base">
           {topic?.label ?? t("help.title")}
         </SheetTitle>
-        {topic && (
+        {topic && shown && (
           <Suspense fallback={<p className="p-4 text-muted-foreground">{t("common.loading")}</p>}>
             <HelpBody topic={topic} />
           </Suspense>

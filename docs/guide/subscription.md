@@ -31,7 +31,8 @@ orbivisorctl settings set updates.channel=enterprise  # admin. 구독이 active�
   not match this build`, `the subscription key expired on 2026-01-01`). 키 문자열은 클러스터 설정
   (`Settings.spec.subscription`)에 저장하지만 API(`GET`·`PATCH /api/v1/settings`, watch)로는 내보내지 않는다. 감사
   로그(`detail` `id=<키 id>`, "감사 로그")와 orbivisord 로그에는 키 id만 남는다.
-- **웹.** 관리 › 구독 화면이 상태·고객·수준·노드(사용/한도)·만료일을 보이고, admin은 키를 붙여 넣거나 지운다.
+- **웹.** 관리 › 설정 › 구독(`/settings/subscription` — 설정 목차의 한 항목, 사이드바 "구독"도 이 주소) 화면이 상태·고객·수준·노드(사용/한도)·만료일
+  줄을 보이고, admin은 "구독 키" 줄의 "바꾸기"로 키를 붙여 넣어 아래 저장 막대로 넣거나 "키 지우기"로 지운다.
   상태가 `active`가 아니거나 만료 30일 전부터 홈 제목 아래에 안내가 보인다(`expired`·`over_limit`는 경고 색,
   그 밖은 정보 색). "7일 동안 숨기기"를 누르면 그 브라우저에서 그 안내만 7일 동안 숨긴다(예: "구독 없음"을 닫은 뒤
   구독이 만료되면 만료 안내는 보인다). 웹은 설정이 바뀌거나, 노드가 합류하거나 떠나거나, 다시 연결할 때와 한

@@ -14,7 +14,7 @@ import {
   type AlertRule,
 } from "@/alerts/alerts";
 import { isTree, type RulePrefill, RuleSheet } from "@/alerts/RuleForm";
-import { isDefaultRule } from "@/alerts/rules";
+import { conditionGroup, isDefaultRule, RULE_GROUPS } from "@/alerts/rules";
 import { SEVERITIES } from "@/alerts/severity";
 import { api, call } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
@@ -24,10 +24,13 @@ import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { FormDialog } from "@/components/FormDialog";
 import { RowActions, useOpener } from "@/components/RowActions";
-import { StatusChip } from "@/components/StatusChip";
+import { RowSwitch } from "@/components/RowSwitch";
+import { ChipSlot, StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { errorMessage } from "@/i18n/errors";
+import { undoToast } from "@/lib/undo";
 import { hwConditionText, kindName, metricName } from "@/rules/describe";
 import { printRule } from "@/rules/expr";
 import { loadRuleStrings } from "@/rules/strings";
@@ -93,7 +96,6 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
 
 /** 규칙 표가 주소에 두는 거름 키(탭을 바꾸면 `AlertsPage`가 `q`·`sort`와 함께 지운다) */
 export const RULE_FILTER_KEYS = ["enabled", "severity"] as const;
-const FIT = { rowHeight: 58, chrome: 420 };
 
 /** 경보 규칙 표. 누구나 읽고 admin만 바꾼다. 규칙은 watch로 받지 않으므로 바꾼 뒤 다시 읽는다. */
 export function AlertRulesTab({
@@ -126,6 +128,7 @@ export function AlertRulesTab({
     }
   }, [prefill, admin, rules.isSuccess]);
   const [deleting, setDeleting] = useState<AlertRule | null>(null);
+  const [switching, setSwitching] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const opener = useOpener();
   const changed = () => queryClient.invalidateQueries({ queryKey: ["alert-rules"] });
@@ -149,58 +152,94 @@ export function AlertRulesTab({
       {t("alerts.rules.create")}
     </Button>
   );
+  // 켬/끔(계획 85-7 — 연필 → 대화상자 → 저장 대신 줄의 스위치). 규칙은 통째로 바꾸므로(PUT, 읽은 revision으로) 스펙은 그대로
+  // 두고 `enabled`만 바꾼다. 되돌리기는 서버가 돌려준 새 revision으로 한 번 더.
+  async function setEnabled(rule: AlertRule, enabled: boolean, undo = false) {
+    setSwitching(rule.id);
+    try {
+      const saved = await call(
+        api.PUT("/alert-rules/{key}", {
+          params: { path: { key: rule.id }, header: { "If-Match": rule.revision } },
+          body: { labels: rule.labels, spec: { ...rule.spec, enabled } },
+        }),
+      );
+      await changed();
+      if (undo) {
+        toast.success(t("common.undone"));
+      } else {
+        undoToast(
+          t,
+          t(enabled ? "alerts.rules.switchedOn" : "alerts.rules.switchedOff", {
+            name: ruleTitle(rule),
+          }),
+          () => setEnabled(saved as AlertRule, !enabled, true),
+        );
+      }
+    } catch (err) {
+      toast.error(errorMessage(t, err));
+    } finally {
+      setSwitching(null);
+    }
+  }
+  // 줄의 이름: 조건의 사람 말("노드 CPU > 90"), 조건 트리는 규칙 이름(식은 아래 작은 글자)
+  const ruleTitle = (rule: AlertRule) =>
+    isTree(rule.spec.condition) ? rule.name : conditionText(t, rule.spec.condition);
+  const stateLabels = [t("alerts.rules.on"), t("alerts.rules.off")];
   const columns: Column<AlertRule>[] = [
     {
-      id: "name",
-      header: t("common.name"),
-      value: (rule) => rule.name,
-      className: "font-medium",
-      cell: (rule) => (
-        <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="[overflow-wrap:anywhere] whitespace-normal">{rule.name}</span>
-          {isDefaultRule(rule) && (
-            <StatusChip tone="neutral">{t("alerts.rules.default")}</StatusChip>
-          )}
-        </span>
-      ),
+      id: "rule",
+      header: t("alerts.rules.rule"),
+      value: (rule) => ruleTitle(rule),
+      className: "min-w-56 whitespace-normal",
+      cell: (rule) => {
+        const tree = isTree(rule.spec.condition);
+        return (
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-medium [overflow-wrap:anywhere]">{ruleTitle(rule)}</span>
+              {isDefaultRule(rule) && (
+                <StatusChip tone="neutral">{t("alerts.rules.default")}</StatusChip>
+              )}
+            </span>
+            <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              {tree ? (
+                // 조건 트리는 CLI와 같은 식 한 줄(서버 `status.expression`, 옛 서버면 웹 출력기)
+                <span className="font-mono">{conditionOfRule(rule)}</span>
+              ) : (
+                <>
+                  <span className="font-mono">{rule.name}</span>
+                  {rule.spec.for_secs > 0 &&
+                    ` · ${t("alerts.rules.forText", { secs: rule.spec.for_secs })}`}
+                </>
+              )}
+              {(rule.status.evaluator === "node" || rule.status.evaluator === "leader") &&
+                ` · ${t(`alerts.rules.evaluator.${rule.status.evaluator}`)}`}
+            </span>
+          </span>
+        );
+      },
     },
     {
       id: "state",
       header: t("common.state"),
       value: (rule) => (rule.spec.enabled ? 0 : 1),
-      cell: (rule) => (
-        <StatusChip tone={rule.spec.enabled ? "success" : "neutral"}>
-          {t(rule.spec.enabled ? "alerts.rules.on" : "alerts.rules.off")}
-        </StatusChip>
-      ),
-    },
-    {
-      id: "condition",
-      header: t("alerts.rules.condition"),
-      // 이름이 영문 id라 조건이 뜻을 말한다 — 휴대폰 카드에도 늘 보인다
-      className: "max-w-md min-w-48 whitespace-normal",
-      cell: (rule) => (
-        <>
-          {isTree(rule.spec.condition) ? (
-            // 조건 트리는 CLI와 같은 식 한 줄(서버 `status.expression`, 옛 서버면 웹 출력기)
-            <span className="font-mono text-xs [overflow-wrap:anywhere]">
-              {conditionOfRule(rule)}
-            </span>
-          ) : (
-            conditionOfRule(rule)
-          )}
-          {!isTree(rule.spec.condition) && rule.spec.for_secs > 0 && (
-            <span className="block text-xs text-muted-foreground">
-              {t("alerts.rules.forText", { secs: rule.spec.for_secs })}
-            </span>
-          )}
-          {(rule.status.evaluator === "node" || rule.status.evaluator === "leader") && (
-            <StatusChip tone="neutral" className="mt-1">
-              {t(`alerts.rules.evaluator.${rule.status.evaluator}`)}
+      cell: (rule) =>
+        admin ? (
+          <RowSwitch
+            checked={rule.spec.enabled}
+            label={t("alerts.rules.switchNamed", { name: ruleTitle(rule) })}
+            on={t("alerts.rules.on")}
+            off={t("alerts.rules.off")}
+            busy={switching === rule.id}
+            onChange={(next) => void setEnabled(rule, next)}
+          />
+        ) : (
+          <ChipSlot labels={stateLabels}>
+            <StatusChip tone={rule.spec.enabled ? "success" : "neutral"}>
+              {t(rule.spec.enabled ? "alerts.rules.on" : "alerts.rules.off")}
             </StatusChip>
-          )}
-        </>
-      ),
+          </ChipSlot>
+        ),
     },
     {
       id: "severity",
@@ -307,9 +346,19 @@ export function AlertRulesTab({
           },
         ]}
         chips
-        pageSize="fit"
-        // 조건 칸이 두세 줄이고(기본 규칙) 표 위에 탭·동작 줄이 더 있다
-        fit={FIT}
+        // 무엇을 지켜보는가로 묶는다(노드·VM·스토리지·백업 …) — 묶음 머리를 눌러 접는다
+        rowGroups={{
+          of: (rule) => conditionGroup(rule.spec.condition),
+          order: RULE_GROUPS,
+          label: (key, rows) =>
+            t("alerts.rules.groupLabel", {
+              group: t(`alerts.rules.group.${key}`),
+              total: rows.length,
+              on: rows.filter((r) => r.spec.enabled).length,
+            }),
+          // 처음에는 켜진 규칙이 있는 묶음만 편다(20줄이 한 화면을 넘지 않게 — 묶음 머리가 수를 말한다)
+          collapsed: (_key, rows) => rows.length > 0 && rows.every((r) => !r.spec.enabled),
+        }}
         empty={t("alerts.rules.empty")}
         emptyState={
           <EmptyState

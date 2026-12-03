@@ -1,15 +1,16 @@
-import { Pencil, Play, Plus, Trash2 } from "lucide-react";
-import { type RefObject, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
+import { type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { RowConfigMenu } from "@/declarative/ConfigMenu";
 import { api, call } from "@/api/client";
-import { useList } from "@/api/live";
+import { listKey, useList } from "@/api/live";
 import type { BackupJob } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { backupPools } from "@/backups/backups";
 import {
+  browserOffset,
   checkForm,
   emptyForm,
   formatUtc,
@@ -17,51 +18,66 @@ import {
   type JobForm,
   KEEP_UNITS,
   keepParts,
+  offsetName,
   patchOf,
+  shiftSchedule,
   specOf,
   WEEKDAYS,
 } from "@/backups/jobs";
 import { RemoteTargetFields } from "@/backups/RemoteTargetFields";
 import { useBackupStores } from "@/backupStores/stores";
+import { ConfigRowActions } from "@/components/ConfigRowActions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { CreateSheet, FormSection } from "@/components/CreateSheet";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { InfoButton } from "@/components/InfoButton";
-import { CreateSheet, FormSection } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
-import { Badge } from "@/components/ui/badge";
+import { useOpener } from "@/components/RowActions";
+import { RowSwitch } from "@/components/RowSwitch";
+import { Stamp } from "@/components/Stamp";
+import { ChipSlot, StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
+import { formatFromNow } from "@/lib/format";
+import { undoToast } from "@/lib/undo";
+import { useNow } from "@/lib/useNow";
 
-/** 백업 작업: 목록과 만들기·바꾸기·지우기·지금 실행. 시각은 모두 UTC다(작업 일정이 UTC다). */
+/** 줄의 어림 높이(대상·마지막 실행이 두 줄)와 표 밖 */
+const FIT = { rowHeight: 52 };
+
+/**
+ * 백업 일정(계획 85-7 — 틀 T1): 목록(켬/끔 스위치 · 대상 · 일정 · 다음 실행 · 마지막 실행, 주 동작 "지금 실행" + ⋯)과
+ * 만들기·바꾸기 서랍. 서버의 일정은 UTC이고 화면은 모두 이 브라우저의 시간대다(입력도 — 저장할 때 UTC로 옮긴다).
+ */
 export function BackupJobsPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const perms = usePermissions();
+  const queryClient = useQueryClient();
   const jobs = useList("backup-job");
   const pools = useList("storage-pool");
   // 만들기는 `null`, 바꾸기는 그 작업
   const [editing, setEditing] = useState<BackupJob | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<BackupJob | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const opener = useRef<HTMLElement | null>(null);
+  const [switching, setSwitching] = useState<string | null>(null);
+  const opener = useOpener();
   const write = perms.can("write", "backup-job");
   useCreateParam(() => setEditing(null), write, pools.isSuccess && jobs.isSuccess);
   const list = [...(jobs.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const state = useTableState("backup-jobs");
+  const now = useNow(60_000);
+  const offset = browserOffset();
+  const zone = offsetName(offset);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: listKey("backup-job") });
 
   async function run(job: BackupJob) {
     try {
@@ -71,6 +87,299 @@ export function BackupJobsPage() {
       toast.error(errorMessage(t, err));
     }
   }
+
+  // 켬/끔은 그 필드만 보낸다(바꾸기 서랍의 PATCH와 같은 꼴). 되돌리기는 거꾸로 한 번 더.
+  async function setEnabled(job: BackupJob, enabled: boolean, undo = false) {
+    setSwitching(job.id);
+    try {
+      await call(
+        api.PATCH("/backup-jobs/{key}", {
+          params: { path: { key: job.id } },
+          body: { enabled },
+        }),
+      );
+      await refresh();
+      if (undo) {
+        toast.success(t("common.undone"));
+      } else {
+        undoToast(
+          t,
+          t(enabled ? "backupJobs.switchedOn" : "backupJobs.switchedOff", { name: job.name }),
+          () => setEnabled(job, !enabled, true),
+        );
+      }
+    } catch (err) {
+      toast.error(errorMessage(t, err));
+    } finally {
+      setSwitching(null);
+    }
+  }
+
+  const scheduleText = (job: BackupJob) => {
+    const local = shiftSchedule(job.spec.schedule.at, job.spec.schedule.days ?? [], offset);
+    const days =
+      local.days.length === 0
+        ? t("backupJobs.everyDay")
+        : local.days.map((d) => t(`backupJobs.day.${d}`)).join(", ");
+    return `${days} ${local.at}`;
+  };
+  const anyReplicate = list.some((job) => job.spec.replicate);
+  const stateLabels = [
+    t("backupJobs.state.running"),
+    t("backupJobs.state.enabled"),
+    t("backupJobs.state.disabled"),
+  ];
+
+  const columns: Column<BackupJob>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (job) => job.name,
+      className: "font-medium",
+      cell: (job) =>
+        write ? (
+          <button
+            type="button"
+            className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={t("backupJobs.editNamed", { name: job.name })}
+            onClick={(e) => opener.from(e.currentTarget, () => setEditing(job))}
+          >
+            {job.name}
+          </button>
+        ) : (
+          job.name
+        ),
+    },
+    {
+      id: "state",
+      header: t("common.state"),
+      value: (job) => (job.status.run ? 0 : job.spec.enabled ? 1 : 2),
+      cell: (job) => {
+        const running = job.status.run;
+        if (running) {
+          return (
+            <span className="flex flex-col items-start gap-0.5">
+              <ChipSlot labels={stateLabels}>
+                <StatusChip tone="info">{t("backupJobs.state.running")}</StatusChip>
+              </ChipSlot>
+              <span className="text-xs text-muted-foreground">
+                {t("backupJobs.waiting", { count: running.queue?.length ?? 0 })}
+              </span>
+            </span>
+          );
+        }
+        return write ? (
+          <RowSwitch
+            checked={job.spec.enabled}
+            label={t("backupJobs.switchNamed", { name: job.name })}
+            on={t("backupJobs.state.enabled")}
+            off={t("backupJobs.state.disabled")}
+            busy={switching === job.id}
+            onChange={(next) => void setEnabled(job, next)}
+          />
+        ) : (
+          <ChipSlot labels={stateLabels}>
+            <StatusChip tone={job.spec.enabled ? "success" : "neutral"}>
+              {t(job.spec.enabled ? "backupJobs.state.enabled" : "backupJobs.state.disabled")}
+            </StatusChip>
+          </ChipSlot>
+        );
+      },
+    },
+    {
+      id: "vms",
+      header: t("backupJobs.vms"),
+      className: "max-w-64 whitespace-normal [overflow-wrap:anywhere]",
+      cell: (job) => {
+        const vms = job.spec.vms;
+        return "all" in vms ? (
+          t("backupJobs.targets.all")
+        ) : "names" in vms ? (
+          vms.names.join(", ")
+        ) : (
+          <span className="font-mono text-xs">
+            {Object.entries(vms.labels)
+              .map(([k, v]) => `${k}=${v}`)
+              .join(", ")}
+          </span>
+        );
+      },
+    },
+    {
+      id: "target",
+      header: t("backups.target"),
+      priority: 2,
+      value: (job) => job.spec.store ?? job.spec.pool ?? "",
+      cell: (job) =>
+        job.spec.store ? (
+          <span className="flex flex-col">
+            <span>{job.spec.store}</span>
+            <span className="text-xs text-muted-foreground">
+              {/* 다른 저장소로 보내는 복사본(계획 68 §12.5) */}
+              {job.spec.copy_to
+                ? t("backupJobs.copiesTo", { store: job.spec.copy_to.store })
+                : t("backups.storeTarget")}
+            </span>
+          </span>
+        ) : (
+          job.spec.pool
+        ),
+    },
+    {
+      id: "schedule",
+      header: t("backupJobs.scheduleIn", { zone }),
+      cell: (job) => {
+        const fullEvery = job.spec.full_every ?? 0;
+        return (
+          <span className="flex flex-col" title={formatUtc0(job)}>
+            <span className="tabular-nums">{scheduleText(job)}</span>
+            {fullEvery > 0 && (
+              <span className="text-xs text-muted-foreground">
+                {t("backupJobs.fullEveryShort", { count: fullEvery })}
+              </span>
+            )}
+          </span>
+        );
+      },
+    },
+    {
+      id: "keep",
+      header: t("backupJobs.keep"),
+      priority: 3,
+      cell: (job) => {
+        const keep = keepParts(job.spec.keep);
+        return keep.length === 0
+          ? t("backupJobs.keepAll")
+          : keep.map(([unit, n]) => t(`backupJobs.keepUnit.${unit}`, { n })).join(", ");
+      },
+    },
+    ...(anyReplicate
+      ? [
+          {
+            id: "replicate",
+            header: t("backupJobs.replicate"),
+            priority: 3.5,
+            cell: (job: BackupJob) =>
+              job.spec.replicate
+                ? `${job.spec.replicate.remote} / ${job.spec.replicate.pool}`
+                : "—",
+          } satisfies Column<BackupJob>,
+        ]
+      : []),
+    {
+      id: "next",
+      header: t("backupJobs.nextRun"),
+      value: (job) => (job.spec.enabled && job.status.next_run !== null ? job.status.next_run : 0),
+      cell: (job) =>
+        job.spec.enabled && job.status.next_run !== null ? (
+          <Stamp
+            time={new Date(job.status.next_run * 1000)}
+            hint={`${formatFromNow(new Date(job.status.next_run * 1000), now, i18n.language)} · ${formatUtc(job.status.next_run)}`}
+          />
+        ) : (
+          "—"
+        ),
+    },
+    {
+      id: "last",
+      header: t("backupJobs.lastRun"),
+      priority: 2,
+      className: "whitespace-normal",
+      cell: (job) => {
+        const { last_run: last, errors } = job.status;
+        return (
+          <span className="flex flex-col">
+            {last ? (
+              <>
+                <Stamp time={new Date(last.finished_at * 1000)} />
+                <span
+                  className={
+                    last.failed > 0 ? "text-xs text-danger-fg" : "text-xs text-muted-foreground"
+                  }
+                >
+                  {t("backupJobs.result", { ok: last.ok, failed: last.failed })}
+                </span>
+              </>
+            ) : (
+              "—"
+            )}
+            {/* 마지막(또는 진행 중인) 실행에서 백업하지 못한 VM */}
+            {errors.length > 0 && (
+              <ul className="max-w-xs text-xs break-words text-destructive">
+                {errors.map((e) => (
+                  <li key={e.vm}>
+                    {e.vm}: {e.error}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </span>
+        );
+      },
+    },
+    ...(write
+      ? [
+          {
+            id: "actions",
+            header: t("vms.actions"),
+            actions: true,
+            cell: (job: BackupJob) => (
+              <ConfigRowActions
+                target={{ kind: "backup-job", id: job.id, name: job.name }}
+                primary={{
+                  id: "run",
+                  label: t("backupJobs.runNow"),
+                  // 서버는 진행 중이거나 꺼 둔 작업을 거절한다.
+                  reason: job.status.run
+                    ? t("backupJobs.runningReason")
+                    : !job.spec.enabled
+                      ? t("backupJobs.disabledReason")
+                      : null,
+                  onSelect: () => void run(job),
+                }}
+                items={[
+                  {
+                    id: "edit",
+                    label: t("table.edit"),
+                    onSelect: (el) => opener.from(el, () => setEditing(job)),
+                  },
+                  {
+                    id: "delete",
+                    label: t("common.delete"),
+                    destructive: true,
+                    onSelect: (el) =>
+                      opener.from(el, () => {
+                        setDeleting(job);
+                        setDeleteOpen(true);
+                      }),
+                  },
+                ]}
+              />
+            ),
+          } satisfies Column<BackupJob>,
+        ]
+      : []),
+  ];
+
+  // 일정을 UTC로(풍선 — 서버·CLI가 보이는 값)
+  function formatUtc0(job: BackupJob) {
+    const days = job.spec.schedule.days ?? [];
+    const text =
+      days.length === 0
+        ? t("backupJobs.everyDay")
+        : days.map((d) => t(`backupJobs.day.${d}`)).join(", ");
+    return `${text} ${job.spec.schedule.at} UTC`;
+  }
+
+  const create = (
+    <Button
+      disabled={!pools.isSuccess || !jobs.isSuccess}
+      onClick={(e) => opener.from(e.currentTarget, () => setEditing(null))}
+    >
+      <Plus />
+      {t("backupJobs.createTitle")}
+    </Button>
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -84,218 +393,46 @@ export function BackupJobsPage() {
             <div className="flex flex-wrap items-center gap-2 text-sm">
               {/* 풀 목록을 읽어야 백업 풀을 고른다. */}
               {!pools.isSuccess && <ListPending error={pools.error} />}
-              <Button
-                disabled={!pools.isSuccess || !jobs.isSuccess}
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setEditing(null);
-                }}
-              >
-                <Plus />
-                {t("backupJobs.createTitle")}
-              </Button>
+              {create}
             </div>
           )
         }
       />
-      {jobs.isSuccess && list.length === 0 ? (
-        <EmptyState
-          title={t("backupJobs.empty")}
-          description={t("help.backupJobs.empty")}
-          diagram="backupChain"
-          help="backupJobs.page"
-          action={
-            write && (
-              <Button
-                disabled={!pools.isSuccess}
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setEditing(null);
-                }}
-              >
-                <Plus />
-                {t("backupJobs.createTitle")}
-              </Button>
-            )
-          }
-        />
-      ) : (
-        <Table aria-labelledby="backup-jobs-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("backupJobs.vms")}</TableHead>
-              <TableHead>{t("backups.target")}</TableHead>
-              <TableHead>{t("backupJobs.schedule")}</TableHead>
-              <TableHead>{t("backupJobs.keep")}</TableHead>
-              <TableHead>{t("backupJobs.replicate")}</TableHead>
-              <TableHead>{t("common.state")}</TableHead>
-              <TableHead>{t("backupJobs.nextRun")}</TableHead>
-              <TableHead>{t("backupJobs.lastRun")}</TableHead>
-              {write && (
-                <TableHead>
-                  <span className="sr-only">{t("vms.actions")}</span>
-                </TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.length === 0 && (
-              <TableMessage colSpan={write ? 10 : 9} query={jobs} empty={t("backupJobs.empty")} />
-            )}
-            {list.map((job) => {
-              const { vms, schedule, enabled, replicate, full_every: fullEvery = 0 } = job.spec;
-              const { run: running, last_run: last, next_run: next, errors } = job.status;
-              const days = schedule.days ?? [];
-              const keep = keepParts(job.spec.keep);
-              return (
-                <TableRow key={job.id}>
-                  <TableCell className="font-medium">{job.name}</TableCell>
-                  <TableCell>
-                    {"all" in vms ? (
-                      t("backupJobs.targets.all")
-                    ) : "names" in vms ? (
-                      vms.names.join(", ")
-                    ) : (
-                      <span className="font-mono text-xs">
-                        {Object.entries(vms.labels)
-                          .map(([k, v]) => `${k}=${v}`)
-                          .join(", ")}
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {job.spec.store ? (
-                      <span className="flex flex-col">
-                        <span>{job.spec.store}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {t("backups.storeTarget")}
-                        </span>
-                        {/* 다른 저장소로 보내는 복사본(계획 68 §12.5) */}
-                        {job.spec.copy_to && (
-                          <span className="text-xs text-muted-foreground">
-                            {t("backupJobs.copiesTo", { store: job.spec.copy_to.store })}
-                          </span>
-                        )}
-                      </span>
-                    ) : (
-                      job.spec.pool
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {days.length === 0
-                      ? t("backupJobs.everyDay")
-                      : days.map((d) => t(`backupJobs.day.${d}`)).join(", ")}{" "}
-                    {schedule.at}
-                    {fullEvery > 0 && (
-                      <div className="text-xs text-muted-foreground">
-                        {t("backupJobs.fullEveryShort", { count: fullEvery })}
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {keep.length === 0
-                      ? t("backupJobs.keepAll")
-                      : keep.map(([unit, n]) => t(`backupJobs.keepUnit.${unit}`, { n })).join(", ")}
-                  </TableCell>
-                  <TableCell>
-                    {replicate ? `${replicate.remote} / ${replicate.pool}` : "—"}
-                  </TableCell>
-                  <TableCell>
-                    {running ? (
-                      <>
-                        <Badge>{t("backupJobs.state.running")}</Badge>
-                        <div className="text-xs text-muted-foreground">
-                          {t("backupJobs.waiting", { count: running.queue?.length ?? 0 })}
-                        </div>
-                      </>
-                    ) : (
-                      <Badge variant={enabled ? "secondary" : "outline"}>
-                        {t(enabled ? "backupJobs.state.enabled" : "backupJobs.state.disabled")}
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell>{enabled && next !== null ? formatUtc(next) : "—"}</TableCell>
-                  <TableCell>
-                    {last ? (
-                      <>
-                        {formatUtc(last.finished_at)}
-                        <div className="text-xs text-muted-foreground">
-                          {t("backupJobs.result", { ok: last.ok, failed: last.failed })}
-                        </div>
-                      </>
-                    ) : (
-                      "—"
-                    )}
-                    {/* 마지막(또는 진행 중인) 실행에서 백업하지 못한 VM */}
-                    {errors.length > 0 && (
-                      <ul className="max-w-xs text-xs whitespace-normal break-words text-destructive">
-                        {errors.map((e) => (
-                          <li key={e.vm}>
-                            {e.vm}: {e.error}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </TableCell>
-                  {write && (
-                    <TableCell className="text-right whitespace-nowrap">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={t("backupJobs.runNamed", { name: job.name })}
-                        // 서버는 진행 중이거나 꺼 둔 작업을 거절한다.
-                        disabled={running !== null || !enabled}
-                        onClick={() => void run(job)}
-                      >
-                        <Play />
-                        {t("backupJobs.runNow")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="ml-2"
-                        aria-label={t("backupJobs.editNamed", { name: job.name })}
-                        onClick={(e) => {
-                          opener.current = e.currentTarget;
-                          setEditing(job);
-                        }}
-                      >
-                        <Pencil />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("backupJobs.deleteNamed", { name: job.name })}
-                        onClick={(e) => {
-                          opener.current = e.currentTarget;
-                          setDeleting(job);
-                          setDeleteOpen(true);
-                        }}
-                      >
-                        <Trash2 />
-                      </Button>
-                      <RowConfigMenu target={{ kind: "backup-job", id: job.id, name: job.name }} />
-                    </TableCell>
-                  )}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="backup-jobs"
+        labelledBy="backup-jobs-title"
+        rows={list}
+        columns={columns}
+        rowId={(job) => job.id}
+        rowName={(job) => job.name}
+        query={jobs}
+        state={state}
+        search={(job) => `${job.name} ${job.spec.store ?? job.spec.pool ?? ""}`}
+        pageSize="fit"
+        fit={FIT}
+        empty={t("backupJobs.empty")}
+        emptyState={
+          <EmptyState
+            title={t("backupJobs.empty")}
+            description={t("help.backupJobs.empty")}
+            diagram="backupChain"
+            help="backupJobs.page"
+            action={write && create}
+          />
+        }
+      />
       {editing !== undefined && (
         <JobDialog
           job={editing}
           taken={(jobs.data ?? []).map((j) => j.name)}
-          returnFocus={opener}
+          returnFocus={opener.ref}
           onClose={() => setEditing(undefined)}
         />
       )}
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        returnFocus={opener}
+        returnFocus={opener.ref}
         title={t("backupJobs.deleteTitle", { name: deleting?.name })}
         description={t("backupJobs.deleteDescription")}
         confirmLabel={t("common.delete")}
@@ -324,6 +461,9 @@ function JobDialog({
 }) {
   const { t } = useTranslation();
   const perms = usePermissions();
+  // 시각·요일은 이 브라우저의 시간대로 넣고 UTC로 보낸다(서랍을 연 때의 시간대 하나로 — 고치는 사이 바뀌지 않게)
+  const [offset] = useState(browserOffset);
+  const zone = offsetName(offset);
   const pools = backupPools(useList("storage-pool").data ?? []).map((p) => p.name);
   // 백업을 받을 수 있는 저장소(계획 68). 작업의 저장소는 이제 받을 수 없어도 고른 값으로 보인다.
   const storeList = useBackupStores(perms.reads("backup-store")).data ?? [];
@@ -344,7 +484,7 @@ function JobDialog({
   const jobCopy = job?.spec.copy_to?.store;
   const copyStores = jobCopy && !stores.includes(jobCopy) ? [...stores, jobCopy] : stores;
   const [picked, setForm] = useState<JobForm>(() =>
-    job ? formOf(job) : emptyForm(pools[0] ?? "", stores[0] ?? ""),
+    job ? formOf(job, offset) : emptyForm(pools[0] ?? "", stores[0] ?? ""),
   );
   // 새 작업에서 아직 대상을 고르지 않았으면 지금 목록의 첫 대상(풀·저장소 목록이 대화상자를 연 뒤에 와도). 폼을 처음
   // 바꿀 때 보이던 대상으로 굳힌다 — 그 뒤 바뀐 목록이 대상을 바꾸지 않는다(리뷰 2 N3).
@@ -369,7 +509,13 @@ function JobDialog({
     form.targetKind === "store" && targetStore
       ? (targetStore.spec.encryption?.fingerprint ?? null)
       : undefined;
-  const unchanged = job !== null && Object.keys(patchOf(job, specOf(form))).length === 0;
+  const unchanged = job !== null && Object.keys(patchOf(job, specOf(form, offset))).length === 0;
+  // 넣은 시각이 UTC로 무엇인지(서버·CLI가 보이는 값)
+  const utc = shiftSchedule(form.at, form.days, -offset);
+  const utcDays =
+    utc.days.length === 0
+      ? t("backupJobs.everyDay")
+      : utc.days.map((d) => t(`backupJobs.day.${d}`)).join(", ");
 
   async function submit() {
     const found = checkForm(form, job ? null : taken);
@@ -381,12 +527,14 @@ function JobDialog({
       await call(
         api.PATCH("/backup-jobs/{key}", {
           params: { path: { key: job.id } },
-          body: patchOf(job, specOf(form)),
+          body: patchOf(job, specOf(form, offset)),
         }),
       );
       toast.success(t("backupJobs.saved", { name: job.name }));
     } else {
-      await call(api.POST("/backup-jobs", { body: { name: form.name, spec: specOf(form) } }));
+      await call(
+        api.POST("/backup-jobs", { body: { name: form.name, spec: specOf(form, offset) } }),
+      );
       toast.success(t("backupJobs.created", { name: form.name }));
     }
   }
@@ -549,9 +697,13 @@ function JobDialog({
         )}
         <Field
           id="job-at"
-          label={t("backupJobs.at")}
+          label={t("backupJobs.atIn", { zone })}
           error={errors.at}
-          help={t("backupJobs.atHint")}
+          help={
+            offset !== 0 && /^([01]\d|2[0-3]):[0-5]\d$/.test(form.at)
+              ? t("backupJobs.atUtc", { days: utcDays, at: utc.at })
+              : t("backupJobs.atHint")
+          }
         >
           {(a11y) => (
             <Input

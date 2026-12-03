@@ -127,10 +127,14 @@ export function SettingRow({
       className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3.5 transition-shadow data-found:ring-2 data-found:ring-brand data-found:ring-inset sm:px-[18px]"
     >
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span id={nameId} className="text-[13.5px] font-medium">
+        <span id={nameId} data-setting-name="" className="text-[13.5px] font-medium">
           {name}
         </span>
-        {description && <span className="text-[12.5px] text-muted-foreground">{description}</span>}
+        {description && (
+          <span data-setting-description="" className="text-[12.5px] text-muted-foreground">
+            {description}
+          </span>
+        )}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2 text-[13px]">
         {value !== undefined && (

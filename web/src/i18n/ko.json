@@ -1560,13 +1560,17 @@
       "impact_other": "지금 백업 {{count}}개가 곧바로 잠기고, 가장 늦은 것은 {{date}}까지 잠깁니다.",
       "noImpact_one": "지금 곧바로 잠길 백업은 없습니다. 앞으로 만드는 백업은 만든 뒤 {{count}}일 동안 잠깁니다.",
       "noImpact_other": "지금 곧바로 잠길 백업은 없습니다. 앞으로 만드는 백업은 만든 뒤 {{count}}일 동안 잠깁니다."
-    }
+    },
+    "nowTitle": "VM 지금 백업",
+    "vmHint": "백업할 VM입니다. 시작·정지·라이브 복원 중인 VM은 끝난 뒤에 고를 수 있습니다.",
+    "noVms": "백업할 수 있는 VM이 없습니다.",
+    "vmBusy": "{{name}} — 지금은 안 됨",
+    "moreActions": "더 보기"
   },
   "backupJobs": {
     "pageHint": "정한 시각에 고른 VM들을 백업하고 이 일정이 만든 백업 가운데 보존 규칙에 들지 않는 것을 지웁니다. 시각은 UTC입니다. 클러스터 리더가 일정을 실행하며 노드마다 백업은 동시에 2개까지입니다.",
     "empty": "백업 일정이 없습니다.",
     "vms": "VM",
-    "schedule": "일정(UTC)",
     "keep": "보존",
     "nextRun": "다음 실행",
     "lastRun": "마지막 실행",
@@ -1614,8 +1618,7 @@
     "namesHint": "쉼표로 나눠 적습니다.",
     "labels": "레이블",
     "labelsHint": "KEY=VALUE를 쉼표로 나눠 적습니다(예: tier=prod). 적은 레이블을 모두 단 VM만 백업합니다.",
-    "at": "시각(UTC)",
-    "atHint": "UTC 기준 HH:MM입니다(한국 시각 - 9시간). 예: 03:00 = 한국 낮 12시. 사용이 적은 시각을 고르세요.",
+    "atHint": "이 브라우저의 시간대로 HH:MM입니다. 예: 03:00. 사용이 적은 시각을 고르세요.",
     "days": "요일",
     "daysHint": "아무 요일도 고르지 않으면 매일 실행합니다.",
     "retention": "보존 규칙",
@@ -1660,7 +1663,15 @@
     "copyKeepHint": "복사 저장소 안 사본의 보존입니다. 모두 비우면 작업의 보존을 씁니다.",
     "section": {
       "keep": "보관·복사"
-    }
+    },
+    "atIn": "시각({{zone}})",
+    "atUtc": "서버에는 UTC {{days}} {{at}}로 저장합니다. 사용이 적은 시각을 고르세요.",
+    "scheduleIn": "일정({{zone}})",
+    "switchNamed": "{{name}} 켜기",
+    "switchedOn": "백업 일정 {{name}}을(를) 켰습니다.",
+    "switchedOff": "백업 일정 {{name}}을(를) 껐습니다.",
+    "runningReason": "지금 실행 중입니다.",
+    "disabledReason": "꺼 둔 일정입니다. 먼저 켜세요."
   },
   "imports": {
     "uploadTitle": "OVA 올리기",
@@ -2522,7 +2533,9 @@
     "reset2fa": "2단계 인증 초기화",
     "reset2faTitle": "{{name}}의 2단계 인증을 초기화할까요?",
     "reset2faDescription": "인증 앱·패스키·복구 코드를 지우고 세션을 끝냅니다. API 토큰은 남습니다. 정책이 2단계 인증을 요구하면 다음 로그인 때 다시 설정합니다.",
-    "reset2faDone": "{{name}}의 2단계 인증을 초기화했습니다."
+    "reset2faDone": "{{name}}의 2단계 인증을 초기화했습니다.",
+    "viewGrants": "권한 보기",
+    "twoFactorOff": "안 씀"
   },
   "realms": {
     "adminOnly": "인증 영역은 관리자만 관리할 수 있습니다.",
@@ -2680,7 +2693,8 @@
       "waiting": "새 노드가 합류하기를 기다리는 중…"
     },
     "caCheck": "지문이 같은지 확인하는 법",
-    "caCheckNote": "브라우저는 SHA-256 지문을 두 자리씩 콜론이나 공백으로 나눈 대문자 16진수로 보여 줍니다. 아래 sha256: 뒤의 16진수와 비교하세요(대소문자는 상관없습니다)."
+    "caCheckNote": "브라우저는 SHA-256 지문을 두 자리씩 콜론이나 공백으로 나눈 대문자 16진수로 보여 줍니다. 위 sha256: 뒤의 16진수와 비교하세요(대소문자는 상관없습니다).",
+    "caFingerprint": "CA 지문"
   },
   "remotes": {
     "needsRead": "{{label}}: 원격 클러스터를 고르려면 클러스터를 읽을 권한(루트의 cluster.read)이 있어야 합니다.",
@@ -3454,7 +3468,11 @@
     "saved": "배치 설정을 저장했습니다.",
     "errors": {
       "threshold": "1~50의 정수."
-    }
+    },
+    "thresholdShort": "기준 {{n}}%",
+    "imbalanceParts": "CPU {{cpu}} · 메모리 {{mem}}",
+    "settingsDescription": "균형 조정기가 언제·어떻게 VM을 옮길지 정합니다. 모든 노드에 적용됩니다.",
+    "settingsButton": "설정"
   },
   "ceph": {
     "none": "구성된 Ceph 클러스터가 없습니다. 관리자가 여기서 구성할 수 있습니다.",
@@ -4060,7 +4078,22 @@
       },
       "notify": "알림",
       "ruleSection": "규칙",
-      "durationScope": "기간·범위"
+      "durationScope": "기간·범위",
+      "rule": "규칙",
+      "switchNamed": "{{name}} 켜기",
+      "switchedOn": "규칙 \"{{name}}\"을(를) 켰습니다.",
+      "switchedOff": "규칙 \"{{name}}\"을(를) 껐습니다.",
+      "groupLabel": "{{group}} · {{total}}개 중 {{on}}개 켜짐",
+      "group": {
+        "node": "노드",
+        "vm": "VM",
+        "storage": "스토리지·백업",
+        "ha": "고가용성·용량",
+        "dr": "재해 복구(DR)",
+        "sdn": "SDN",
+        "hardware": "하드웨어",
+        "other": "작업·기타"
+      }
     },
     "targets": {
       "adminOnly": "알림 받을 곳은 관리자만 다룹니다.",
@@ -4138,13 +4171,18 @@
         "header": "새 헤더마다 이름과 값을 넣으세요.",
         "headersAgain": "URL이나 CA가 바뀌었습니다. 헤더 값을 다시 넣거나 빼세요."
       },
-      "empty": "알림 받을 곳이 없습니다."
+      "empty": "알림 받을 곳이 없습니다.",
+      "testing": "보내는 중입니다…"
     },
     "sdnGroup": "SDN(OVN)",
     "backupGroup": "백업 저장소",
     "drGroup": "DR",
     "matched": "맞은 조건: {{list}}",
-    "capacityGroup": "용량"
+    "capacityGroup": "용량",
+    "watching": "규칙 {{total}}개 중 {{on}}개 켜짐",
+    "watchingNone": "규칙 {{total}}개 중 0개 켜짐 — 지금은 아무것도 지켜보지 않습니다.",
+    "noRules": "경보 규칙이 없어 아무것도 지켜보지 않습니다.",
+    "openRules": "규칙 보기"
   },
   "empty": {
     "docs": "안내서 읽기"
@@ -4299,7 +4337,8 @@
     "removed": "삭제됨",
     "sortSoon": "곧 다시 정렬",
     "pendingRowsPaged_one": "새 줄 {{count}}개 보기(다른 쪽 포함)",
-    "pendingRowsPaged_other": "새 줄 {{count}}개 보기(다른 쪽 포함)"
+    "pendingRowsPaged_other": "새 줄 {{count}}개 보기(다른 쪽 포함)",
+    "edit": "고치기"
   },
   "impact": {
     "vmsAssigned": "배정된 VM: {{count}}개",
@@ -6047,7 +6086,8 @@
       "schedule": "정리·검증 일정",
       "lock": "백업 잠금"
     },
-    "s3Advanced": "더 보기: 리전·접두사·경로 방식·CA"
+    "s3Advanced": "더 보기: 리전·접두사·경로 방식·CA",
+    "notFound": "백업 저장소 {{name}}이(가) 없습니다. 지워졌거나 주소가 틀렸습니다."
   },
   "liveRestore": {
     "switch": "라이브 복원(바로 켬)",
@@ -6267,7 +6307,7 @@
       "remoteStore": "원격 클러스터에서 사본을 둘 백업 저장소입니다. 그 저장소에 없는 조각만 보냅니다."
     },
     "backupJobs": {
-      "intro": "정한 요일·시각에 고른 VM을 자동으로 백업하고, 이 일정이 만든 백업 가운데 보존 규칙(최근 n개·일별·주별·월별)에 들지 않는 것을 지웁니다. 시각은 UTC이고, 노드마다 백업은 동시에 2개까지 돕니다.",
+      "intro": "정한 요일·시각에 고른 VM을 자동으로 백업하고, 이 일정이 만든 백업 가운데 보존 규칙(최근 n개·일별·주별·월별)에 들지 않는 것을 지웁니다. 시각은 이 브라우저의 시간대로 넣고 보이며(서버는 UTC로 저장합니다), 노드마다 백업은 동시에 2개까지 돕니다.",
       "empty": "백업 일정을 하나 만들면 매일 밤처럼 정한 시각에 VM을 자동으로 백업하고 오래된 것은 지웁니다.",
       "name": "목록에서 이 일정을 부를 이름입니다. 예: nightly-prod. 만든 뒤에는 바꿀 수 없습니다.",
       "target": "이 일정이 백업할 VM입니다. 레이블로 고르면 나중에 같은 레이블을 단 VM도 자동으로 들어갑니다."
