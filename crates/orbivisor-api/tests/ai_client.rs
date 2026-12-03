@@ -650,7 +650,11 @@ async fn retries_happen_before_any_content_and_honour_retry_after() {
         "{:?}",
         started.elapsed()
     );
-    assert_eq!(deltas, vec![ModelDelta::Text("ok".into())]);
+    // 다시 부르기 전에 알린다(받는 쪽이 앞 시도의 사용량을 따로 셈한다 — 리뷰 2).
+    assert_eq!(
+        deltas,
+        vec![ModelDelta::Retry, ModelDelta::Text("ok".into())]
+    );
     assert_eq!(fake.requests().len(), 2);
 
     // `retry-after`가 없는 429·529·500은 지수 물러남

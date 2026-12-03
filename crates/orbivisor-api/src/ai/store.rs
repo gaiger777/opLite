@@ -9,6 +9,7 @@
 //!   되풀이된다. API 키는 요청 머리에만 있어 어느 줄에도 없다.
 //! - `{dir}/usage/{YYYY-MM-DD}.json`: 그날(UTC) 이 노드가 쓴 토큰의 사용자별 합.
 
+use crate::ai::Locked;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
@@ -261,14 +262,48 @@ pub fn list(dir: &Path, user: Option<Uuid>) -> Vec<(PathBuf, Uuid, Uuid)> {
 }
 
 /// 파일의 줄들(하나씩 읽는다 — 파일 전체를 메모리에 올리지 않는다). 끝의 덜 쓰인 줄(데몬이 쓰다 내려감)과 모르는
-/// 판의 줄은 건너뛴다.
-fn lines(path: &Path) -> io::Result<impl Iterator<Item = Line>> {
-    let reader = BufReader::new(File::open(path)?);
-    Ok(reader
-        .lines()
-        .map_while(Result::ok)
-        .filter_map(|raw| serde_json::from_str::<Line>(&raw).ok())
-        .filter(|line| line.v == VERSION))
+/// 판의 줄은 건너뛴다. 풀지 못한 줄이 있었으면 다 읽고 나서(버려질 때) 그 수를 경고로 남긴다 — 줄이 조용히 빠지면 대화의
+/// 일부(제안·가명 표)가 없는 채로 보인다(리뷰 2).
+fn lines(path: &Path) -> io::Result<Lines> {
+    Ok(Lines {
+        raw: BufReader::new(File::open(path)?).lines(),
+        path: path.to_path_buf(),
+        unreadable: 0,
+    })
+}
+
+struct Lines {
+    raw: io::Lines<BufReader<File>>,
+    path: PathBuf,
+    /// JSON으로(이 판의 줄로) 풀지 못한 줄 수
+    unreadable: usize,
+}
+
+impl Iterator for Lines {
+    type Item = Line;
+
+    fn next(&mut self) -> Option<Line> {
+        loop {
+            let raw = self.raw.next()?.ok()?;
+            match serde_json::from_str::<Line>(&raw) {
+                Ok(line) if line.v == VERSION => return Some(line),
+                Ok(_) => {}
+                Err(_) => self.unreadable += 1,
+            }
+        }
+    }
+}
+
+impl Drop for Lines {
+    fn drop(&mut self) {
+        if self.unreadable > 0 {
+            tracing::warn!(
+                file = %self.path.display(),
+                lines = self.unreadable,
+                "skipped conversation lines that could not be parsed"
+            );
+        }
+    }
 }
 
 /// 목록에 쓰는 대화 요약([`summarize`]) — 대화를 메모리에 올리지 않고 파일을 한 번 훑어 만든다.
@@ -519,7 +554,7 @@ impl UsageBook {
         if !is_day(day) {
             return BTreeMap::new();
         }
-        let mut today = self.today.lock().unwrap();
+        let mut today = self.today.locked();
         if today.0 != day {
             if day != day_of(now_ms()) {
                 return self.read_file(day);
@@ -532,7 +567,7 @@ impl UsageBook {
     /// 모델 호출 하나가 쓴 토큰을 더하고 파일을 고쳐 쓴다(임시 파일 → 이름 바꾸기).
     pub fn add(&self, user: Uuid, tokens: u64) {
         let day = day_of(now_ms());
-        let mut today = self.today.lock().unwrap();
+        let mut today = self.today.locked();
         if today.0 != day {
             *today = (day.clone(), self.read_file(&day));
         }
@@ -818,5 +853,27 @@ mod tests {
         let removed = sweep(ai, Duration::from_secs(86_400), &users, &keep, later);
         assert_eq!(removed, vec![ids[1]]);
         assert!(find(ai, ids[0]).is_some());
+    }
+
+    /// 풀지 못한 줄은 건너뛰되 센다(버려질 때 경고로 남는다). 모르는 판의 줄은 세지 않는다.
+    #[test]
+    fn unreadable_lines_are_skipped_and_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.jsonl");
+        let (id, owner) = (Uuid::new_v4(), Uuid::new_v4());
+        let good = |seq| serde_json::to_string(&line(seq, meta(id, owner))).unwrap();
+        let mut newer = serde_json::to_value(line(3, meta(id, owner))).unwrap();
+        newer["v"] = json!(VERSION + 1);
+        let text = format!(
+            "{}\nnot json at all\n{newer}\n{{\"v\":1,\"seq\":4,\"time\":1,\"type\":\"nonsense\"}}\n{}\n{{\"v\":1,\"se",
+            good(1),
+            good(5)
+        );
+        std::fs::write(&path, text).unwrap();
+        let mut read = lines(&path).unwrap();
+        let seqs: Vec<u64> = read.by_ref().map(|l| l.seq).collect();
+        assert_eq!(seqs, [1, 5]);
+        // 글 한 줄, 모르는 종류의 줄, 덜 쓰인 끝 줄 — 모르는 판의 줄(셋째)은 아니다.
+        assert_eq!(read.unreadable, 3);
     }
 }

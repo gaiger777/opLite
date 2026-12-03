@@ -247,6 +247,7 @@
       "POST /ai/proposals/{id}/approve": "AI 도우미의 제안 승인",
       "POST /ai/proposals/{id}/reject": "AI 도우미의 제안 거절",
       "PUT /ai/settings": "AI 도우미 설정 바꾸기",
+      "DELETE /ai/settings": "AI 도우미 설정 지우기(키 포함)",
       "POST /ai/settings/test": "AI 도우미 연결 시험"
     },
     "vmAction": {

@@ -398,6 +398,9 @@ pub enum ModelDelta {
     Usage(AiUsage),
     /// 흐름 도중 오류로 다시 부른다 — 이 호출에서 지금까지 받은 조각을 버린다.
     Reset,
+    /// 답 글을 받기 전에 실패해 다시 부른다(버릴 조각은 없다). 앞 시도가 `Usage`를 알렸으면 그것은 그 시도의 것이고,
+    /// 새 시도의 `Usage`는 0부터 다시 온다 — 받는 쪽이 두 시도를 따로 셈한다(리뷰 2).
+    Retry,
 }
 
 // ---- 오류 ----
@@ -1107,6 +1110,7 @@ impl ModelClient for AnthropicClient {
                 return Err(error);
             }
             early += 1;
+            sink(ModelDelta::Retry);
             tokio::time::sleep(wait).await;
         }
     }

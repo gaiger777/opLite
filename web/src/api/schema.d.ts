@@ -352,7 +352,13 @@ export interface paths {
          */
         put: operations["put_ai_settings"];
         post?: never;
-        delete?: never;
+        /**
+         * AI 도우미 설정을 지운다(API 키 포함) — 한 번도 저장하지 않은 상태로 돌아간다(꺼짐, `GET`은 기본값). 키를 클러스터에서
+         *     없애는 길이고(키만 지우는 PUT은 없다), 노드를 앞 판으로 내리기 전에 하는 일이다. `If-Match`를 지킨다(412). 이 노드에서
+         *     도는 질문은 멈추고, 다른 노드의 질문은 다음 모델 호출에서 끝난다. 대화 파일은 그대로다(주인이 지우거나 보존 기간 뒤에
+         *     지워진다). 둔 적이 없어도 204다.
+         */
+        delete: operations["delete_ai_settings"];
         options?: never;
         head?: never;
         patch?: never;
@@ -25626,6 +25632,33 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AiSettingsView"];
                 };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_ai_settings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             "4XX": {
                 headers: {

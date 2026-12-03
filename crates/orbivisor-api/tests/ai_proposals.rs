@@ -1630,3 +1630,58 @@ async fn a_scoped_token_cannot_borrow_proposals_and_applies_with_its_own_scope()
         "not_found",
     );
 }
+
+/// 리뷰 2: 이미 `cloud_init.ssh_keys`가 있는 VM의 메모리만 바꾸는 제안(문서에 `cloud_init`이 없다)은 카드가 된다 — 건드릴
+/// 수 없는 칸이 VM에 **있다는 것**만으로 다른 칸의 제안이 막히지 않는다. 카드·모델이 본 것 어디에도 키가 없고, 승인하면
+/// 메모리만 바뀌고 키는 그대로다.
+#[tokio::test]
+async fn a_vm_that_has_ssh_keys_can_still_get_other_fields_proposed() {
+    let (env, admin, fake) = start().await;
+    let mut request = vm_request("keyed");
+    request["spec"]["cloud_init"] =
+        json!({ "ssh_keys": ["ssh-ed25519 AAAAC3NzaKEYED ops@corp"], "hostname": "keyed" });
+    let (status, vm) = admin.post("/vms", request).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    let mut conversation = None;
+    let doc = manifest_doc("Vm", "keyed", json!({ "memory_mib": 512 }));
+    let events = propose(
+        &admin,
+        &fake,
+        &mut conversation,
+        &[json!({ "kind": "apply", "manifest": doc.to_string() })],
+    )
+    .await;
+    let made = cards(&events);
+    assert_eq!(made.len(), 1, "{:#?}", tool_results(&fake));
+    let card = &made[0];
+    assert_eq!(card["blocked"], false, "{card}");
+    assert!(
+        card["preview"]["steps"].to_string().contains("memory_mib"),
+        "{card}"
+    );
+    let id = conversation.clone().unwrap();
+    let (_, sent) = admin.get(&format!("/ai/conversations/{id}/sent")).await;
+    for text in [card.to_string(), sent.to_string()] {
+        assert!(!text.contains("AAAAC3NzaKEYED"), "{text}");
+    }
+    let (status, done) = approve(&admin, card["id"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["state"], "applied", "{done}");
+    let start = std::time::Instant::now();
+    loop {
+        let (_, vm) = admin.get("/vms/keyed").await;
+        if vm["spec"]["memory_mib"] == 512 {
+            assert_eq!(
+                vm["spec"]["cloud_init"]["ssh_keys"][0], "ssh-ed25519 AAAAC3NzaKEYED ops@corp",
+                "{vm}"
+            );
+            break;
+        }
+        assert!(
+            start.elapsed() < common::WAIT,
+            "memory did not change: {vm}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    drop(env);
+}

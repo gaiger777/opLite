@@ -7,6 +7,7 @@
 //! - 요청에는 `Principal` 확장(네트워크에서는 넣을 수 없다) + [`AiCallTag`] + `Orbivisor-Client: assistant`가 실린다.
 //! - 결과는 믿지 않는 글이다: 투영하고, 자유 글을 따로 꺼내고, 가리고, 크기를 자른 뒤에만 모델에게 간다.
 
+use crate::ai::Locked;
 use std::net::IpAddr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -331,6 +332,9 @@ impl Reply {
 pub struct Failure {
     pub status: AiToolStatus,
     pub message: String,
+    /// REST가 답한 오류면 (서버가 정한 앞머리 — 상태·코드, REST가 쓴 설명). 설명에는 객체 이름·남이 쓴 글이 들 수 있어
+    /// 모델에게는 `untrusted_text`로 따로 간다(리뷰 2). `message`는 둘을 이은 글이다(사람에게 보이는 오류).
+    pub rest: Option<(String, String)>,
     /// 주체가 더는 유효하지 않다 — 차례를 끝낸다.
     pub end_turn: bool,
 }
@@ -340,6 +344,7 @@ impl Failure {
         Self {
             status: AiToolStatus::Error,
             message: message.into(),
+            rest: None,
             end_turn: false,
         }
     }
@@ -349,30 +354,54 @@ impl Failure {
     pub fn of(reply: &Reply) -> Self {
         let code = reply.body["code"].as_str().unwrap_or("error");
         let said = reply.body["message"].as_str().unwrap_or_default();
-        let (status, message) = match reply.status {
+        let (status, head, said) = match reply.status {
             StatusCode::NOT_FOUND => (
                 AiToolStatus::NotFound,
                 "not found, or the user may not see it".to_string(),
+                "",
             ),
             StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => (
                 AiToolStatus::Forbidden,
                 if said.is_empty() || said == "permission denied" {
                     "permission denied: the user may not read this".to_string()
                 } else {
-                    format!("permission denied: {said}")
+                    "permission denied".to_string()
+                },
+                if said == "permission denied" {
+                    ""
+                } else {
+                    said
                 },
             ),
             other => (
                 AiToolStatus::Error,
-                format!("{} {code}: {said}", other.as_u16()),
+                format!("{} {}", other.as_u16(), safe_code(code)),
+                said,
             ),
+        };
+        let said = crate::ai::redact::truncate_chars(said, MAX_ERROR_CHARS);
+        let message = if said.is_empty() {
+            head.clone()
+        } else {
+            format!("{head}: {said}")
         };
         Self {
             status,
             message: crate::ai::redact::truncate_chars(&message, MAX_ERROR_CHARS),
+            rest: Some((head, said)),
             end_turn: reply.status == StatusCode::UNAUTHORIZED,
         }
     }
+}
+
+/// 오류 코드는 `snake_case` 이름일 때만 그대로 쓴다(그 밖은 `error`).
+fn safe_code(code: &str) -> &str {
+    let ok = !code.is_empty()
+        && code.len() <= 64
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if ok { code } else { "error" }
 }
 
 /// 경로 템플릿의 `{…}` 자리에 `params`를 차례로 넣는다(조각 하나에 갇히게 퍼센트 인코딩). 질의는 `forced_query` 먼저.
@@ -460,7 +489,7 @@ impl<'a> Api<'a> {
 
     /// 부른 길들(`GET /vms/web/metrics/history?…; GET …`)
     pub(crate) fn called(&self) -> String {
-        self.called.lock().unwrap().join("; ")
+        self.called.locked().join("; ")
     }
 
     async fn send(
@@ -506,7 +535,7 @@ impl<'a> Api<'a> {
             Ok(request) => request,
             Err(_) => return refused("invalid name"),
         };
-        self.called.lock().unwrap().push(format!(
+        self.called.locked().push(format!(
             "{} {}",
             route.method,
             uri.strip_prefix("/api/v1").unwrap_or(&uri)
@@ -573,12 +602,19 @@ fn failed(run: &ToolRun<'_>, failure: Failure, api: String) -> ToolOutcome {
         AiToolStatus::Forbidden => "forbidden",
         _ => "error",
     };
-    let mut body = serde_json::json!({ "error": code, "message": failure.message });
     let rules = &run.settings.redaction;
-    run.pseudonyms
-        .lock()
-        .unwrap()
-        .redact_value(rules, &mut body);
+    // REST가 쓴 설명은 서버가 정한 글(`message`)과 따로 둔다 — 객체 이름·남이 쓴 글이 들 수 있다.
+    let mut body = match failure.rest {
+        Some((head, said)) => {
+            let mut body = serde_json::json!({ "error": code, "message": head });
+            if !said.is_empty() && rules.free_text != orbivisor_types::ai::AiFreeText::Drop {
+                body["untrusted_text"] = serde_json::json!([said]);
+            }
+            body
+        }
+        None => serde_json::json!({ "error": code, "message": failure.message }),
+    };
+    run.pseudonyms.locked().redact_value(rules, &mut body);
     let content = body.to_string();
     let bytes = content.len() as u64;
     run.turn_bytes.fetch_add(bytes, Ordering::SeqCst);
@@ -620,11 +656,7 @@ pub async fn run_tool(
         return failed(run, Failure::input("unknown tool"), String::new());
     }
     // 잠금은 이 줄에서 푼다(`failed`가 다시 잠근다).
-    let restored = run
-        .pseudonyms
-        .lock()
-        .unwrap()
-        .restore_value(rules, &mut input);
+    let restored = run.pseudonyms.locked().restore_value(rules, &mut input);
     if let Err(e) = restored {
         return failed(run, Failure::input(e), String::new());
     }
@@ -649,6 +681,7 @@ pub async fn run_tool(
                     } else {
                         "the cluster state cannot be read right now".into()
                     },
+                    rest: None,
                     end_turn: ended,
                 },
                 String::new(),
@@ -687,12 +720,14 @@ pub async fn run_tool(
     let called = api.called();
     let evidence = run.evidence.assign(name, called.clone(), done.evidence);
     let mut data = done.data;
+    // 이름 칸은 자유 글을 꺼내기 전에 배운다(꺼낸 뒤에는 그 칸이 자리 표시다 — 리뷰 2 I5).
+    run.pseudonyms.locked().learn_value(rules, &data);
     let mut texts: Vec<Value> = split_free_text(rules.free_text, &mut data)
         .into_iter()
         .map(Value::String)
         .collect();
     {
-        let mut table = run.pseudonyms.lock().unwrap();
+        let mut table = run.pseudonyms.locked();
         table.redact_value(rules, &mut data);
         texts.iter_mut().for_each(|t| table.redact_value(rules, t));
     }
@@ -766,10 +801,7 @@ async fn propose_change(
     );
     let mut body = proposal::tool_result(&view);
     let rules = &run.settings.redaction;
-    run.pseudonyms
-        .lock()
-        .unwrap()
-        .redact_value(rules, &mut body);
+    run.pseudonyms.locked().redact_value(rules, &mut body);
     let content = body.to_string();
     let bytes = content.len() as u64;
     run.turn_bytes.fetch_add(bytes, Ordering::SeqCst);
@@ -830,7 +862,7 @@ pub async fn learn_visible_names(
     if nodes.ok() {
         seen.extend(project::project_node_hits(&nodes.body, None));
     }
-    let mut table = pseudonyms.lock().unwrap();
+    let mut table = pseudonyms.locked();
     table.redact_value(rules, &mut Value::Array(seen));
     for reply in named.iter().filter(|r| r.ok()) {
         let items = reply

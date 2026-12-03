@@ -662,6 +662,7 @@ mod tests {
             Err(Failure {
                 status: AiToolStatus::Forbidden,
                 message: "permission denied".into(),
+                rest: None,
                 end_turn: false,
             })
         };

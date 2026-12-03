@@ -99,7 +99,8 @@
       "proposal_resolved": "This proposal is already finished.",
       "proposal_busy": "Another approval of this proposal is in progress. Try again in a moment.",
       "proposal_blocked": "A blocked proposal cannot be approved.",
-      "proposal_preview_failed": "The preview could not be rebuilt. Nothing was changed."
+      "proposal_preview_failed": "The preview could not be rebuilt. Nothing was changed.",
+      "startNew": "Start a new conversation"
     },
     "stream": {
       "reconnecting": "Connection lost — reconnecting…",
@@ -415,6 +416,14 @@
         "partial": "Partial",
         "unreachable": "Usage could not be read from some nodes, so the totals may be low: {{nodes}}",
         "off": "Today's usage appears here once the assistant is on."
+      },
+      "remove": {
+        "open": "Delete settings (including the key)…",
+        "title": "Delete the AI assistant settings?",
+        "body": "Removes the stored API key and every assistant setting from the cluster, as if it had never been set up. Questions in progress stop. Conversations stay until their owners delete them or retention removes them. This cannot be undone.",
+        "confirm": "Delete settings",
+        "help": "Removes the API key and all assistant settings from the cluster. Do this when you stop using the assistant, or before downgrading nodes.",
+        "name": "Delete settings"
       }
     },
     "warning": {

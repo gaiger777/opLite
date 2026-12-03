@@ -17,6 +17,8 @@ import {
   TOOL_GROUPS,
 } from "@/assistant/api";
 import { explainError } from "@/assistant/errors";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useOpener } from "@/components/RowActions";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { ListPending } from "@/components/ListPending";
@@ -69,6 +71,8 @@ function Form({ view }: { view: AiSettings }) {
   const [test, setTest] = useState<AiSettingsTest | null>(null);
   const [testing, setTesting] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const opener = useOpener();
   const spec: Draft = { ...saved, ...edits };
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setEdits((old) => ({ ...old, [key]: value }));
@@ -144,6 +148,30 @@ function Form({ view }: { view: AiSettings }) {
       setError(null);
     },
   });
+
+  // 설정 지우기(키 포함): 한 번도 저장하지 않은 상태로 되돌린다(서버 `DELETE /ai/settings`)
+  async function remove() {
+    setError(null);
+    try {
+      await call(
+        api.DELETE("/ai/settings", {
+          ...(view.revision !== undefined && {
+            params: { header: { "If-Match": view.revision } },
+          }),
+        }),
+      );
+      setEdits({});
+      setApiKey("");
+      setOpen(null);
+      setTest(null);
+      await queryClient.invalidateQueries({ queryKey: AI_SETTINGS_KEY });
+      void queryClient.invalidateQueries({ queryKey: DISCLOSURE_KEY });
+      void queryClient.invalidateQueries({ queryKey: AI_USAGE_KEY });
+    } catch (err) {
+      setError(explainError(t, err));
+      throw err;
+    }
+  }
 
   async function runTest() {
     setTesting(true);
@@ -309,7 +337,10 @@ function Form({ view }: { view: AiSettings }) {
               <Input
                 id="ai-api-key-input"
                 type="password"
-                autoComplete="off"
+                // 비밀번호 관리자가 로그인 비밀번호로 채우거나 이 키를 저장하겠다고 묻지 않게(리뷰 2)
+                autoComplete="new-password"
+                data-1p-ignore
+                data-lpignore="true"
                 spellCheck={false}
                 value={apiKey}
                 disabled={disabled}
@@ -593,7 +624,36 @@ function Form({ view }: { view: AiSettings }) {
             />
           </Field>
         </SettingRow>
+        {/* 저장된 설정이 있을 때만: 키를 클러스터에서 없애는 길(키만 지우는 저장은 없다) */}
+        {view.revision !== undefined && (
+          <SettingRow
+            id="ai-remove"
+            name={t("assistant.settings.remove.name")}
+            description={t("assistant.settings.remove.help")}
+            control={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="text-destructive"
+                disabled={disabled}
+                onClick={(e) => opener.from(e.currentTarget, () => setRemoving(true))}
+              >
+                {t("assistant.settings.remove.open")}
+              </Button>
+            }
+          />
+        )}
       </SettingsCard>
+      <ConfirmDialog
+        open={removing}
+        onOpenChange={setRemoving}
+        title={t("assistant.settings.remove.title")}
+        description={t("assistant.settings.remove.body")}
+        confirmLabel={t("assistant.settings.remove.confirm")}
+        returnFocus={opener.ref}
+        onConfirm={remove}
+      />
     </>
   );
 }

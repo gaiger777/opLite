@@ -175,7 +175,7 @@ fn explain(e: anyhow::Error) -> anyhow::Error {
         ),
         "ai_budget" => format!("the assistant's token budget is used up: {message}{wait}"),
         "ai_busy" => format!("the assistant is busy: {message}{wait}"),
-        "ai_conversation_full" => format!(
+        "ai_conversation_full" | "ai_settings_changed" => format!(
             "{message}; ask without --continue or --last to start a new conversation"
         ),
         "proposal_stale" => format!("{message}; see it with `orbivisorctl ai proposal show`"),
@@ -1078,6 +1078,12 @@ pub(crate) enum SettingsCmd {
     Set(Box<SettingsSetArgs>),
     /// 저장된 설정으로 공급자에 작은 요청 하나를 보내 본다(꺼져 있어도 된다).
     Test,
+    /// 설정을 지운다(API 키 포함) — 한 번도 저장하지 않은 상태로 돌아간다. 키를 클러스터에서 없앨 때, 노드를 앞 판으로
+    /// 내리기 전에 쓴다. 묻고 지운다(`--yes`면 묻지 않는다 — 표준 입력이 터미널이 아니면 `--yes`가 있어야 한다).
+    Delete {
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 fn parse_pair<T: std::str::FromStr>(s: &str) -> Result<(String, T), String> {
@@ -1373,6 +1379,44 @@ async fn settings_test(
     )
 }
 
+/// `ai settings delete`: 지금 설정의 revision을 읽고, 묻고(`--yes`가 아니면), 그 revision으로 지운다. 저장된 것이
+/// 없으면 아무것도 하지 않는다.
+async fn settings_delete(
+    client: &Client,
+    yes: bool,
+    out: &mut (dyn Write + Send),
+    confirm: Confirm<'_>,
+) -> anyhow::Result<()> {
+    let view = client.get("/ai/settings").await.map_err(explain)?;
+    let Some(revision) = view["revision"].as_u64() else {
+        writeln!(
+            out,
+            "no AI assistant settings are stored; nothing to delete"
+        )?;
+        return Ok(());
+    };
+    if !yes
+        && !confirm(
+            "Delete the AI assistant settings, including the stored API key? Questions in progress stop; conversations are kept.",
+        )?
+    {
+        return Err(Exit {
+            code: 1,
+            message: Some("nothing was deleted".into()),
+        }
+        .into());
+    }
+    let request = client
+        .request(Method::DELETE, "/ai/settings")
+        .header("If-Match", revision.to_string());
+    client.send(request).await.map_err(explain)?;
+    writeln!(
+        out,
+        "AI assistant settings deleted (the API key is no longer stored); conversations stay until their owners remove them"
+    )?;
+    Ok(())
+}
+
 /// 사람에게 묻는다(`[y/N]`). 표준 입력이 터미널이 아니면 묻지 못한다 — `--yes`가 있어야 한다.
 pub(crate) fn confirm_from(
     interactive: bool,
@@ -1381,7 +1425,7 @@ pub(crate) fn confirm_from(
     question: &str,
 ) -> anyhow::Result<bool> {
     if !interactive {
-        bail!("standard input is not a terminal: pass --yes to approve without being asked");
+        bail!("standard input is not a terminal: pass --yes to proceed without being asked");
     }
     write!(err, "{question} [y/N] ")?;
     err.flush()?;
@@ -1721,6 +1765,9 @@ pub(crate) async fn ai(
                 settings_set(client, &args, key, json_out, out).await?;
             }
             SettingsCmd::Test => settings_test(client, json_out, out).await?,
+            SettingsCmd::Delete { yes } => {
+                settings_delete(client, yes, out, &mut confirm_stdin).await?;
+            }
         },
     }
     Ok(())
@@ -2590,7 +2637,7 @@ mod tests {
         let (result, out, asked) = run_approve(&client, false, false, "y\n").await;
         assert_eq!(
             result.unwrap_err().to_string(),
-            "standard input is not a terminal: pass --yes to approve without being asked"
+            "standard input is not a terminal: pass --yes to proceed without being asked"
         );
         assert_eq!((out, asked), (shown.clone(), String::new()));
         assert_eq!(lines(&seen), std::slice::from_ref(&get_line));
@@ -2868,6 +2915,50 @@ mod tests {
                 .unwrap()
                 .replace(&client.base, "BASE"),
         )
+    }
+
+    /// `ai settings delete`: 묻지 못하면(`--yes` 없이 터미널이 아님) 지우지 않고, `--yes`면 읽은 revision으로 지운다.
+    /// 저장된 것이 없으면 DELETE를 보내지 않는다.
+    #[tokio::test]
+    async fn settings_delete_asks_and_sends_the_revision() {
+        let (client, seen) = fake_api_with(|seen| match seen.method() {
+            "GET" => {
+                let mut view = settings_view(true);
+                view["revision"] = json!(41);
+                Reply::Json(200, view)
+            }
+            _ => Reply::Json(204, Value::Null),
+        })
+        .await;
+        let (result, _) = run_ai(&client, &["settings", "delete"], false).await;
+        assert!(
+            result.unwrap_err().to_string().contains("pass --yes"),
+            "must not delete unasked"
+        );
+        assert!(seen.lock().unwrap().iter().all(|s| s.method() == "GET"));
+        let (result, out) = run_ai(&client, &["settings", "delete", "--yes"], false).await;
+        result.unwrap();
+        assert!(out.starts_with("AI assistant settings deleted"), "{out}");
+        {
+            let seen = seen.lock().unwrap();
+            let delete = seen.iter().find(|s| s.method() == "DELETE").unwrap();
+            assert_eq!(delete.path(), "/api/v1/ai/settings");
+            assert_eq!(delete.if_match.as_deref(), Some("41"));
+        }
+        // 저장된 것이 없다(revision 없음): 지울 것이 없다.
+        let (client, seen) = fake_api_with(|_| {
+            let mut view = settings_view(false);
+            view.as_object_mut().unwrap().remove("revision");
+            Reply::Json(200, view)
+        })
+        .await;
+        let (result, out) = run_ai(&client, &["settings", "delete", "--yes"], false).await;
+        result.unwrap();
+        assert_eq!(
+            out,
+            "no AI assistant settings are stored; nothing to delete\n"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     /// `ai settings show`는 키가 있는지만 보이고, `test`는 답한 모델이나 공급자 오류를 알린다.

@@ -5,10 +5,12 @@
 된다. 뜰 때 제 CA와 서버 인증서를 만들어(`--dir`) HTTPS로 `POST /v1/messages`를 받고, **질문 글**로 대본을 골라 SSE로
 답한다. 상태가 없다 — 대본의 몇째 걸음인지는 요청의 `messages`에서 센다(마지막 질문 뒤의 assistant 메시지 수).
 
-    scripts/fake-anthropic.py --listen 0.0.0.0:8443 --dir /tmp/fake-anthropic --san 192.168.0.182
+    dir=$(mktemp -d)        # 내 것이고 0700인 디렉터리여야 한다(남이 쓸 수 있는 곳의 인증서·키를 쓰지 않는다)
+    scripts/fake-anthropic.py --listen 0.0.0.0:8443 --dir "$dir" --san 192.168.0.182 --api-key lab-fake-key
 
-    설정 › AI 도우미:  base_url = https://192.168.0.182:8443   ca_pem = /tmp/fake-anthropic/ca.pem 의 내용
-                        api_key  = 아무 글(--api-key를 주면 그 값만 받는다)
+    설정 › AI 도우미:  base_url = https://192.168.0.182:8443   ca_pem = $dir/ca.pem 의 내용
+                        api_key  = lab-fake-key (루프백에만 열면 --api-key 없이 아무 글이나 받는다.
+                                   루프백이 아닌 주소에 열려면 --api-key가 꼭 있어야 한다)
 
 들어 있는 대본(질문에 이 말이 있으면 — `--list`로도 본다):
 
@@ -22,6 +24,8 @@
 
 `--scripts FILE`로 대본을 더하거나 바꾼다(JSON 목록 — 아래 `SCRIPTS`와 같은 꼴, 같은 `name`이면 바꾼다).
 받은 요청은 `GET /_fake/requests`(JSON)로 본다 — 무엇이 클러스터 밖으로 나갔는지, 꺼 두었을 때 요청이 0인지.
+루프백이 아닌 주소에 열었으면 이 길도 `x-api-key`가 맞아야 한다(받은 몸에는 클러스터의 자료가 들어 있다). 키가 틀린
+요청의 몸은 남기지 않는다.
 이 서버는 시험용이다: 인증서의 개인 키를 `--dir`에 두고, 요청 몸을 메모리에 남긴다. 운영 클러스터에 붙이지 않는다.
 """
 
@@ -163,7 +167,12 @@ def run(*argv):
 def make_certs(directory, sans):
     """`directory`에 CA(`ca.pem`)와 그 CA가 서명한 서버 인증서(`server.pem`·`server.key`)를 만든다. 있으면 다시 쓴다
     (SAN이 달라졌으면 서버 인증서만 새로) — 설정에 넣은 `ca_pem`이 다시 띄워도 맞게."""
-    os.makedirs(directory, mode=0o700, exist_ok=True)
+    if not os.path.exists(directory):
+        os.makedirs(directory, mode=0o700)
+    # 남이 바꿔 둘 수 있는 디렉터리의 CA·키를 믿지 않는다(그리고 거기에 개인 키를 쓰지 않는다).
+    info = os.stat(directory)
+    if not os.path.isdir(directory) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        sys.exit(f"--dir {directory}: must be a directory owned by you with mode 0700 (try: mktemp -d)")
     at = lambda name: os.path.join(directory, name)  # noqa: E731
     if not (os.path.exists(at("ca.pem")) and os.path.exists(at("ca.key"))):
         with open(at("ca.cnf"), "w") as f:
@@ -385,6 +394,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         state = self.server.state
         if self.path == "/_fake/requests":
+            # 받은 몸에는 클러스터의 자료가 있다: 루프백 밖에 열었으면 키를 본다.
+            if not state["loopback"] and (self.headers.get("x-api-key") or "") != state["api_key"]:
+                return self.error(401, "authentication_error", "x-api-key is required to read the requests")
             with state["lock"]:
                 self.reply(200, {"count": state["count"], "requests": list(state["requests"])})
         elif self.path == "/_fake/health":
@@ -402,19 +414,21 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.error(400, "invalid_request_error", "the body is not JSON")
         key = self.headers.get("x-api-key") or ""
+        accepted = bool(key) and (not state["api_key"] or key == state["api_key"])
         name, step_no, step = plan(body, state["scripts"])
         with state["lock"]:
             state["count"] += 1
             n = state["count"]
-            # 키는 남기지 않는다(있었는지만)
+            # 키는 남기지 않는다(있었는지만). 키가 틀린 요청은 몸도 남기지 않는다.
             state["requests"].append(
                 {"n": n, "at": time.time(), "script": name, "step": step_no, "has_key": bool(key),
+                 "accepted": accepted,
                  "version": self.headers.get("anthropic-version"), "beta": self.headers.get("anthropic-beta"),
-                 "body": body}
+                 "body": body if accepted else None}
             )  # fmt: skip
             del state["requests"][:-200]
         log(f"#{n}", f"script={name or '-'}", f"step={step_no}", f"tools={len(step.get('tools') or [])}")
-        if not key or (state["api_key"] and key != state["api_key"]):
+        if not accepted:
             return self.error(401, "authentication_error", "invalid x-api-key")
         if not self.headers.get("anthropic-version"):
             return self.error(400, "invalid_request_error", "anthropic-version: header is required")
@@ -461,13 +475,20 @@ def main():
         return
 
     host, _, port = args.listen.rpartition(":")
+    try:
+        loopback = host == "localhost" or socket.inet_aton(host)[0] == 127
+    except OSError:
+        loopback = host == "::1"
+    if not loopback and not args.api_key:
+        sys.exit("--listen on a non-loopback address needs --api-key (the requests it records hold cluster data)")
     ca, cert, key = make_certs(args.dir, san_list(host, args.san.split(",")))
     server = ThreadingHTTPServer((host, int(port)), Handler)
     server.daemon_threads = True
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     server.socket = context.wrap_socket(server.socket, server_side=True)
-    server.state = {"lock": threading.Lock(), "count": 0, "requests": [], "scripts": scripts, "api_key": args.api_key}
+    server.state = {"lock": threading.Lock(), "count": 0, "requests": [], "scripts": scripts, "api_key": args.api_key,
+                    "loopback": loopback}
     shown = host if host not in ("", "0.0.0.0", "::") else "127.0.0.1"
     print(f"listening: https://{shown}:{server.server_address[1]}", flush=True)
     print(f"ca: {os.path.abspath(ca)}", flush=True)

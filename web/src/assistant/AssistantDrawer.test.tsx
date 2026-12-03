@@ -426,6 +426,62 @@ describe("asking", () => {
     );
   });
 
+  // 리뷰 2 I2: 설정이 바뀐 대화에 이어 물으면 409 — 번역된 까닭과 "새 대화 시작"(같은 질문을 새 대화의 입력 칸에)
+  it("offers a new conversation when the settings changed under this one", async () => {
+    const user = userEvent.setup();
+    const asked: unknown[] = [];
+    server.use(
+      http.get(apiUrl("/ai/conversations"), () => HttpResponse.json({ conversations: [meta()] })),
+      http.get(apiUrl("/ai/conversations/:id"), () => view(TYPICAL)),
+      http.get(apiUrl("/ai/conversations/:id/stream"), () => sse([])),
+      http.post(apiUrl("/ai/conversations/:id/messages"), () =>
+        HttpResponse.json(
+          { code: "ai_settings_changed", message: "the assistant's settings changed" },
+          { status: 409 },
+        ),
+      ),
+      http.post(apiUrl("/ai/conversations"), async ({ request }) => {
+        asked.push(await request.json());
+        return HttpResponse.json({ id: CONV, turn: 1 }, { status: 202 });
+      }),
+    );
+    open();
+    await user.click(await screen.findByRole("button", { name: "Conversations" }));
+    await user.click(await screen.findByRole("button", { name: /^why is web-1 slow\?/ }));
+    await screen.findByText(/CPU was at 97%/);
+    await user.type(screen.getByRole("textbox", { name: "Question" }), "and now?{Enter}");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "The assistant's settings changed. Ask again in a new conversation.",
+    );
+    await user.click(within(alert).getByRole("button", { name: "Start a new conversation" }));
+    // 새 대화(옛 답은 사라진다)에 같은 질문이 채워져 있고, 보내면 새 대화가 만들어진다
+    expect(screen.queryByText(/CPU was at 97%/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    const input = screen.getByRole("textbox", { name: "Question" });
+    expect(input).toHaveValue("and now?");
+    await user.type(input, "{Enter}");
+    await waitFor(() => expect(asked).toEqual([{ question: "and now?" }]));
+  });
+
+  // 리뷰 2: 공개를 확인하기 전에는(입력 칸이 꺼져 있다) 어떤 길로도 보내지 않는다
+  it("sends nothing before the disclosure is acknowledged", async () => {
+    let posts = 0;
+    server.use(
+      http.post(apiUrl("/ai/conversations"), () => {
+        posts += 1;
+        return HttpResponse.json({ id: CONV, turn: 1 }, { status: 202 });
+      }),
+    );
+    openAssistant({ question: "why is web-1 slow?" });
+    renderPage(<AssistantDrawer />, { path: "*", url: "/", as: ADMIN });
+    await screen.findByRole("dialog", { name: "What leaves the cluster" });
+    const form = document.querySelector("form")!;
+    form.requestSubmit();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(posts).toBe(0);
+  });
+
   it("stops and says why when the stream is refused on reconnect", async () => {
     const user = userEvent.setup();
     let calls = 0;

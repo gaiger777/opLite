@@ -95,7 +95,10 @@ it("never shows the stored key and sends a key only when one is typed", async ()
   // 쓰기 전용: 저장된 값으로 채워지지 않고 가려진 칸이다
   expect(key).toHaveValue("");
   expect(key).toHaveAttribute("type", "password");
-  expect(key).toHaveAttribute("autocomplete", "off");
+  // 비밀번호 관리자가 채우거나 저장하겠다고 묻지 않게
+  expect(key).toHaveAttribute("autocomplete", "new-password");
+  expect(key).toHaveAttribute("data-1p-ignore");
+  expect(key).toHaveAttribute("data-lpignore", "true");
   // 켜기만 바꿔 저장하면 키를 보내지 않는다(서버가 저장된 키를 둔다)
   await user.click(screen.getByRole("switch", { name: "Turn on the AI assistant" }));
   await user.click(save());
@@ -281,4 +284,37 @@ it("has no axe violations", async () => {
   await screen.findByRole("table", { name: "Today's usage" });
   await user.click(screen.getByRole("button", { name: "Change API key" }));
   await expectNoAxeViolations(container, { disable: ["region"] });
+});
+
+// 리뷰 2 I3: 설정 지우기(키 포함) — 저장된 설정이 있을 때만 보이고, 확인을 받고, 본 revision으로 DELETE한다.
+it("deletes the stored settings, key included, after a confirmation", async () => {
+  const user = userEvent.setup();
+  show();
+  let current: AiSettings | null = SETTINGS;
+  const deletes: (string | null)[] = [];
+  server.use(
+    http.get(apiUrl("/ai/settings"), () =>
+      HttpResponse.json(
+        current ?? { ...SETTINGS, enabled: false, has_api_key: false, revision: undefined },
+      ),
+    ),
+    http.delete(apiUrl("/ai/settings"), ({ request }) => {
+      deletes.push(request.headers.get("if-match"));
+      current = null;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Delete settings (including the key)…" }),
+  );
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Delete the AI assistant settings?",
+  });
+  expect(dialog).toHaveTextContent("Removes the stored API key and every assistant setting");
+  expect(deletes).toEqual([]);
+  await user.click(within(dialog).getByRole("button", { name: "Delete settings" }));
+  await waitFor(() => expect(deletes).toEqual(["7"]));
+  // 둔 적 없는 상태: 키 없음, 지우기 줄도 사라진다
+  await waitFor(() => expect(row("ai-api_key")).toHaveTextContent("None"));
+  expect(screen.queryByRole("button", { name: "Delete settings (including the key)…" })).toBeNull();
 });

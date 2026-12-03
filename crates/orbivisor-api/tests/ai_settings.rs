@@ -177,6 +177,78 @@ async fn the_api_key_is_write_only() {
     assert!(!audit.to_string().contains("s3cret"), "{audit}");
 }
 
+/// 설정 지우기(리뷰 2 I3): `DELETE /ai/settings`는 싱글턴을 지워 "둔 적 없음"으로 되돌린다 — 키가 클러스터에서 사라진다.
+/// admin만, `If-Match`를 지키고, 감사에 남고, 지운 뒤 이력·watch·응답 어디에도 키가 없다. 다시 저장하면 새로 만든다.
+#[tokio::test]
+async fn deleting_the_settings_removes_the_key_from_the_cluster() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let olga = env.user("olga", "operator").await;
+    // 둔 적이 없어도 된다(같은 끝 상태).
+    let (status, _) = admin.delete("/ai/settings").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, view) = admin
+        .put(
+            "/ai/settings",
+            json!({ "enabled": true, "api_key": KEY }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let revision = view["revision"].as_u64().unwrap();
+    let id = env
+        .cluster
+        .get_by_name::<AiAssistantSpec>(AI_ASSISTANT_NAME)
+        .unwrap()
+        .unwrap()
+        .id;
+    let since = admin.get("/vms").await.1["revision"].as_u64().unwrap();
+    let mut ws = connect(&admin, &format!("/watch?kinds=ai-assistant&since={since}")).await;
+
+    // admin만, 낡은 If-Match는 412 — 아무것도 지워지지 않는다.
+    let (status, _) = olga.delete("/ai/settings").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let stale = admin.delete_if("/ai/settings", revision + 100).await;
+    assert_eq!(stale.0, StatusCode::PRECONDITION_FAILED, "{}", stale.1);
+    assert_eq!(stored(&env).unwrap().api_key.as_deref(), Some(KEY));
+
+    let done = admin.delete_if("/ai/settings", revision).await;
+    assert_eq!(done.0, StatusCode::NO_CONTENT, "{}", done.1);
+    // 둔 적 없는 상태와 같다: 리소스가 없고, 보기는 기본값(꺼짐·키 없음·revision 없음)이다.
+    assert!(stored(&env).is_none());
+    let (status, view) = admin.get("/ai/settings").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["enabled"], false);
+    assert_eq!(view["has_api_key"], false);
+    assert!(view.get("revision").is_none(), "{view}");
+    let (status, body) = olga.get("/ai/disclosure").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "ai_disabled");
+    // watch의 지우기 이벤트·이력·감사에 키가 없다.
+    let event = next_text(&mut ws).await;
+    assert!(event.contains("ai-assistant"), "{event}");
+    assert!(
+        !event.contains("s3cret") && !event.contains("api_key"),
+        "{event}"
+    );
+    let rows = env.cluster.history_of(Kind::AiAssistant, id).unwrap();
+    assert!(rows.len() >= 2, "{rows:?}");
+    assert!(!format!("{rows:?}").contains("s3cret"), "{rows:?}");
+    let (_, history) = admin.get("/history?kind=ai-assistant").await;
+    assert!(!history.to_string().contains("s3cret"), "{history}");
+    let (_, audit) = admin.get("/audit?limit=100").await;
+    let audit = audit.to_string();
+    assert!(audit.contains("ai.settings.delete"), "{audit}");
+    assert!(!audit.contains("s3cret"), "{audit}");
+    // 다시 저장하면 새로 만든다 — 옛 키는 따라오지 않는다.
+    let (status, view) = admin
+        .put("/ai/settings", json!({ "enabled": true }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["has_api_key"], false, "{view}");
+    assert!(stored(&env).unwrap().api_key.is_none());
+}
+
 /// 키 빼돌리기 막기: 저장된 키가 있을 때 공급자 주소(`base_url`)나 `ca_pem`을 바꾸는 PUT은 같은 요청에 `api_key`가
 /// 있어야 한다 — 없으면 400이고 아무것도 바뀌지 않는다. 주소·CA가 그대로면 키 없이 다른 칸을 바꿀 수 있다.
 #[tokio::test]

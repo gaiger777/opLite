@@ -815,38 +815,46 @@ struct FakeAnthropic {
 
 impl FakeAnthropic {
     async fn start(dir: &Path) -> Self {
-        let port = common::free_port();
+        use std::io::BufRead;
+        use std::os::unix::fs::DirBuilderExt;
+        // 스크립트는 제 것이고 0700인 디렉터리만 받는다.
+        std::fs::DirBuilder::new().mode(0o700).create(dir).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fake-anthropic.py");
-        let child = Command::new("python3")
+        // 포트는 스크립트가 고른다(`:0`) — 미리 고른 빈 포트를 그사이 다른 프로세스가 가져가지 않는다.
+        let mut child = Command::new("python3")
             .arg(&script)
-            .args(["--listen", &format!("127.0.0.1:{port}"), "--dir"])
+            .args(["--listen", "127.0.0.1:0", "--dir"])
             .arg(dir)
             .args(["--api-key", AI_KEY])
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::fs::File::create(dir.with_extension("log")).unwrap())
             .spawn()
             .expect("run python3 (the fake Anthropic server)");
-        let mut fake = FakeAnthropic {
-            child,
-            url: format!("https://127.0.0.1:{port}"),
-            ca_pem: String::new(),
-        };
-        // 인증서를 만들고(openssl) 듣기 시작할 때까지
-        for _ in 0..150 {
-            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
-                && let Ok(pem) = std::fs::read_to_string(dir.join("ca.pem"))
-            {
-                fake.ca_pem = pem;
-                return fake;
-            }
-            assert!(
-                fake.child.try_wait().unwrap().is_none(),
-                "the fake Anthropic server exited:\n{}",
+        // 인증서를 만들고(openssl) 듣기 시작하면 주소를 한 줄 적는다.
+        let stdout = child.stdout.take().unwrap();
+        let url = tokio::task::spawn_blocking(move || {
+            std::io::BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+                .find_map(|line| line.strip_prefix("listening: ").map(str::to_string))
+        });
+        let url = tokio::time::timeout(Duration::from_secs(60), url)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten();
+        let Some(url) = url else {
+            let _ = child.kill();
+            panic!(
+                "the fake Anthropic server did not start:\n{}",
                 std::fs::read_to_string(dir.with_extension("log")).unwrap_or_default()
             );
-            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        FakeAnthropic {
+            child,
+            url,
+            ca_pem: std::fs::read_to_string(dir.join("ca.pem")).unwrap(),
         }
-        panic!("the fake Anthropic server did not start");
     }
 
     /// 지금까지 받은 요청(`GET /_fake/requests`)

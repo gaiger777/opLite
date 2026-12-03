@@ -1735,3 +1735,194 @@ async fn open_streams_are_capped_and_reauthorised() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+/// 한 번 패닉하는 모델 클라이언트(리뷰 2 I1)
+struct PanicsOnce(std::sync::atomic::AtomicBool);
+
+#[async_trait::async_trait]
+impl orbivisor_api::ai::client::ModelClient for PanicsOnce {
+    async fn call(
+        &self,
+        _request: &orbivisor_api::ai::client::ModelRequest,
+        _sink: &mut (dyn FnMut(orbivisor_api::ai::client::ModelDelta) + Send),
+    ) -> Result<orbivisor_api::ai::client::ModelResponse, orbivisor_api::ai::client::ModelError>
+    {
+        assert!(
+            self.0.swap(true, std::sync::atomic::Ordering::SeqCst),
+            "the model client blew up (on purpose)"
+        );
+        unreachable!("the second call goes to the real client")
+    }
+}
+
+/// 차례 도중의 패닉은 그 차례만 끝낸다(리뷰 2 I1): 화면에는 `error internal`과 `turn_end`, 감사에는 끝 줄(`stop=error`)이
+/// 남고, **같은 대화**에 다시 물으면 된다 — 패닉이 대화나 서비스의 잠금을 못 쓰게 만들지 않는다.
+#[tokio::test]
+async fn a_panic_inside_a_turn_ends_only_that_turn() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeAnthropic::start().await;
+    configure(&admin, &fake, json!({})).await;
+    env.state
+        .ai
+        .set_model_client(Some(std::sync::Arc::new(PanicsOnce(Default::default()))));
+    let id = ask(&admin, "첫 질문").await;
+    let view = finished(&admin, &id).await;
+    let turn = last_turn(&view);
+    let errors = of_type(&turn, "error");
+    assert_eq!(errors.len(), 1, "{turn:?}");
+    assert_eq!(errors[0]["code"], "internal", "{turn:?}");
+    assert_eq!(turn.last().unwrap()["type"], "turn_end", "{turn:?}");
+    assert_eq!(stop_reason(&view), "error");
+    assert!(fake.requests().is_empty());
+    // 감사: 시작 줄과 끝 줄 둘 다
+    let lines = audit_lines(&env, "ai.message", 2).await;
+    let details: Vec<&str> = lines.iter().filter_map(|l| l.detail.as_deref()).collect();
+    assert!(details.iter().any(|d| d.ends_with("start")), "{details:?}");
+    assert!(
+        details.iter().any(|d| d.contains("stop=error")),
+        "{details:?}"
+    );
+    // 같은 대화에 다시 묻는다(진짜 클라이언트로) — 목록·흐름·지우기도 된다.
+    env.state.ai.set_model_client(None);
+    fake.push(Message::text("이번에는 됩니다."));
+    assert_eq!(follow_up(&admin, &id, "다시 물어요").await, 2);
+    let view = finished(&admin, &id).await;
+    assert_eq!(answer(&view), "이번에는 됩니다.");
+    // 끊긴 차례의 메시지는 API 기록에서 잘렸다: 공급자가 받은 것은 둘째 질문 하나다.
+    assert_eq!(messages(&fake, 0).len(), 1, "{:?}", messages(&fake, 0));
+    let (status, list) = admin.get("/ai/conversations").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["conversations"].as_array().unwrap().len(), 1);
+    let (status, _) = admin.delete(&format!("/ai/conversations/{id}")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// 설정이 바뀌면 옛 대화에는 더 묻지 못한다(리뷰 2 I2): 관리자가 도구 묶음·가리기를 바꾼 뒤에도 옛 대화가 옛 설정으로
+/// 계속 가지 않게 409 `ai_settings_changed`. 한도만 바꾼 것은 이어 물을 수 있고, 새 대화는 새 설정으로 간다.
+#[tokio::test]
+async fn changed_settings_close_old_conversations_to_new_questions() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeAnthropic::start().await;
+    configure(&admin, &fake, json!({})).await;
+    fake.push(Message::text("one"));
+    let id = ask(&admin, "first").await;
+    finished(&admin, &id).await;
+    // 한도만 바뀜: 이어 묻는다.
+    configure(&admin, &fake, json!({ "limits": { "max_calls": 5 } })).await;
+    fake.push(Message::text("two"));
+    follow_up(&admin, &id, "second").await;
+    finished(&admin, &id).await;
+    // 도구 묶음이 바뀜: 옛 대화는 409, 읽기는 된다.
+    configure(&admin, &fake, json!({ "tools": ["inventory"] })).await;
+    let got = admin
+        .post(
+            &format!("/ai/conversations/{id}/messages"),
+            json!({ "text": "third" }),
+        )
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "ai_settings_changed");
+    let (status, view) = admin.get(&format!("/ai/conversations/{id}")).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(fake.requests().len(), 2);
+    // 새 대화는 새 설정(도구 묶음 하나)으로 간다.
+    fake.push(Message::text("three"));
+    let fresh = ask(&admin, "third").await;
+    finished(&admin, &fresh).await;
+    let tools: Vec<String> = fake.requests()[2].body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(tools, ["cluster_overview", "find_objects", "get_object"]);
+}
+
+/// 한국어 질문(리뷰 2): 조사가 붙은 사용자 이름·주소·이메일도 가명으로 나가고, 같은 이메일은 조사가 달라도 한 가명이며,
+/// 답에서는 조사가 붙은 가명이 진짜 값으로 돌아온다.
+#[tokio::test]
+async fn a_korean_question_is_redacted_and_restored_with_particles() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeAnthropic::start().await;
+    configure(
+        &admin,
+        &fake,
+        json!({ "redaction": { "ip": true, "mac": true, "users": true } }),
+    )
+    .await;
+    let erin = env.user("erin-ops", "operator").await;
+    fake.push(Message::text(
+        "IP_1은 USER_1의 것입니다. USER_2에게 알렸습니다(MAC_1).",
+    ));
+    let id = ask(
+        &erin,
+        "erin-ops가 10.20.30.40의 주인인가요? 52:54:00:aa:bb:cc도요. admin@example.com으로 알려 줘, admin@example.com이 맞나요?",
+    )
+    .await;
+    let view = finished(&erin, &id).await;
+    assert_eq!(stop_reason(&view), "end_turn", "{view}");
+    for r in fake.requests() {
+        let raw = String::from_utf8_lossy(&r.raw).to_string();
+        for secret in [
+            "10.20.30.40",
+            "52:54:00:aa:bb:cc",
+            "erin-ops",
+            "admin@example.com",
+        ] {
+            assert!(!raw.contains(secret), "{secret} went out: {raw}");
+        }
+    }
+    let question = messages(&fake, 0)[0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        question.ends_with(
+            "USER_1가 IP_1의 주인인가요? MAC_1도요. USER_2으로 알려 줘, USER_2이 맞나요?"
+        ),
+        "{question}"
+    );
+    assert_eq!(
+        answer(&view),
+        "10.20.30.40은 erin-ops의 것입니다. admin@example.com에게 알렸습니다(52:54:00:aa:bb:cc)."
+    );
+}
+
+/// 리뷰 2: 공급자(게이트웨이)가 사용량을 알리지 않아도 예산이 센다 — 보낸 몸과 받은 글의 크기로 어림한다. 답 글 전에
+/// 실패해 다시 부른 호출은 두 시도의 입력을 모두 센다(앞 시도의 `message_start`가 알린 입력을 잃지 않는다).
+#[tokio::test]
+async fn usage_is_estimated_when_unreported_and_early_retries_are_charged() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let fake = FakeAnthropic::start().await;
+    configure(&admin, &fake, json!({})).await;
+    env.state
+        .ai
+        .set_client_config(orbivisor_api::ai::client::ClientConfig {
+            backoff: Duration::from_millis(1),
+            ..Default::default()
+        });
+    // 사용량이 모두 0인 답
+    let mut silent = Message::text("an answer from a gateway that reports no usage");
+    silent.usage = json!({ "input_tokens": 0, "cache_creation_input_tokens": 0,
+                           "cache_read_input_tokens": 0, "output_tokens": 0 });
+    silent.output_tokens = 0;
+    fake.push(silent);
+    let id = ask(&admin, "one").await;
+    assert_eq!(stop_reason(&finished(&admin, &id).await), "end_turn");
+    let sent = fake.requests()[0].raw.len() as u64;
+    let estimated = used(&admin).await;
+    assert!(
+        estimated >= sent / 3 && estimated <= sent / 3 + 40,
+        "{estimated} for a {sent}-byte request"
+    );
+    // 답 글 전의 오류(`message_start`가 입력 100 + 출력 1을 알렸다) → 다시 불러 끝난다(입력 100 + 출력 20): 221을 센다.
+    fake.push(Message::text("never shown").then_error(0, "overloaded_error"));
+    fake.push(Message::text("fine"));
+    let id = ask(&admin, "two").await;
+    let view = finished(&admin, &id).await;
+    assert_eq!(answer(&view), "fine");
+    assert_eq!(used(&admin).await, estimated + 221);
+}

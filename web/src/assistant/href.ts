@@ -25,6 +25,16 @@ export function safeHref(href: unknown): string | null {
   if (url.origin !== window.location.origin || url.username || url.password) {
     return null;
   }
+  // 풀고 난 경로가 `//host`가 되는 것(`/.//evil.example/x`·`/a/..//evil.example`·`/%2e//evil.example`)과 역슬래시·
+  // 인코딩한 구분자(`%5c`·`%2f`)가 든 것은 버린다(리뷰 2 I6): 라우터에 넘긴 경로가 프로토콜 상대 주소로 읽혀 바깥으로
+  // 나갈 수 있다. 근거 경로의 조각(이름·id)에는 그런 글자가 없다.
+  if (
+    url.pathname.includes("//") ||
+    url.pathname.includes("\\") ||
+    /%(5c|2f)/i.test(url.pathname)
+  ) {
+    return null;
+  }
   // 화면 경로만: API·내려받기 주소로는 보내지 않는다
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
     return null;

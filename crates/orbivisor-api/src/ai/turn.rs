@@ -10,6 +10,7 @@
 //! - 공급자에게 가는 글(질문·맥락·도구 결과)은 기록에 들어가기 **전에** 가리고, 사용자에게 가는 글(답·진행 요약)은 가명을
 //!   풀어 보낸다. 답의 인용 `[e7]`은 흐름에서 검사해 없는 근거 id를 지운다([`Citations`]).
 
+use crate::ai::Locked;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -68,6 +69,12 @@ struct Meter {
     /// 이 시도에서 받은 글(답·생각) 바이트 — 출력 수를 아직 모를 때의 어림
     out_bytes: u64,
     settled: bool,
+    /// 보낸 요청 몸의 바이트(공급자가 사용량을 알려 주지 않을 때의 입력 어림)
+    request_bytes: u64,
+    /// 이 호출에서 받은 글 바이트 모두(시도를 넘어)
+    received: u64,
+    /// 공급자가 이 호출의 사용량을 한 번이라도 알렸다.
+    reported: bool,
 }
 
 impl Meter {
@@ -78,8 +85,24 @@ impl Meter {
         }
     }
 
+    fn on_text(&mut self, bytes: usize) {
+        self.out_bytes += bytes as u64;
+        self.received += bytes as u64;
+    }
+
+    /// 공급자가 사용량을 알리지 않은 호출(게이트웨이가 `usage`를 빼거나 0으로 줌 — 리뷰 2): 그대로 두면 예산이 세지
+    /// 않는다. 보낸 몸과 받은 글의 크기로 어림해 더한다. 아무것도 받지 못한 호출(연결 실패)은 세지 않는다.
+    fn unreported(&mut self) {
+        if !self.reported && self.received > 0 {
+            let tokens = (self.request_bytes + self.received).div_ceil(BYTES_PER_TOKEN);
+            self.charge(tokens);
+        }
+    }
+
     fn on_usage(&mut self, usage: &AiUsage) {
         let counted = usage.counted();
+        // `message_start`의 출력 1은 알림으로 치지 않는다.
+        self.reported |= counted > 1;
         if counted > self.attempt {
             self.charge(counted - self.attempt);
             self.attempt = counted;
@@ -97,14 +120,27 @@ impl Meter {
 
     /// 이 시도는 버려졌고 새 시도가 시작한다.
     fn reset(&mut self) {
-        self.estimate();
+        self.close_attempt();
         self.attempt = 0;
+        self.received = 0;
+        self.reported = false;
+    }
+
+    /// 끝까지 가지 못한 시도를 셈한다: 사용량을 받았으면 출력만 어림, 못 받았으면 통째로 어림.
+    fn close_attempt(&mut self) {
+        if self.reported {
+            self.estimate();
+        } else {
+            self.out_bytes = 0;
+            self.unreported();
+        }
     }
 
     /// 호출이 끝났다: 조립한 응답의 사용량(대체 모델 시도까지 합친 것)에 모자란 만큼을 더한다.
     fn settle(&mut self, usage: &AiUsage) {
-        self.out_bytes = 0;
         self.on_usage(usage);
+        self.out_bytes = 0;
+        self.unreported();
         self.settled = true;
     }
 }
@@ -112,7 +148,7 @@ impl Meter {
 impl Drop for Meter {
     fn drop(&mut self) {
         if !self.settled {
-            self.estimate();
+            self.close_attempt();
         }
     }
 }
@@ -239,9 +275,7 @@ impl CallStream<'_> {
         let checked = self
             .citations
             .push(chunk, &|id| conversation.knows_evidence(id));
-        let shown = self
-            .text
-            .push(&conversation.pseudonyms.lock().unwrap(), &checked);
+        let shown = self.text.push(&conversation.pseudonyms.locked(), &checked);
         if !shown.is_empty() {
             self.emit(AiEvent::Text { text: shown });
         }
@@ -250,14 +284,14 @@ impl CallStream<'_> {
     fn on(&mut self, delta: ModelDelta) {
         match delta {
             ModelDelta::Text(chunk) => {
-                self.meter.out_bytes += chunk.len() as u64;
+                self.meter.on_text(chunk.len());
                 self.text(&chunk);
             }
             ModelDelta::Thinking(chunk) => {
-                self.meter.out_bytes += chunk.len() as u64;
+                self.meter.on_text(chunk.len());
                 let shown = self
                     .progress
-                    .push(&self.conversation.pseudonyms.lock().unwrap(), &chunk);
+                    .push(&self.conversation.pseudonyms.locked(), &chunk);
                 if !shown.is_empty() {
                     self.emit(AiEvent::Progress { text: shown });
                 }
@@ -270,6 +304,8 @@ impl CallStream<'_> {
                 });
             }
             ModelDelta::Usage(usage) => self.meter.on_usage(&usage),
+            // 답 글 전의 다시 부르기: 앞 시도가 알린 입력은 그 시도의 것이다 — 새 시도를 0부터 센다.
+            ModelDelta::Retry => self.meter.reset(),
             ModelDelta::Reset => {
                 self.meter.reset();
                 self.reset("the connection to the provider dropped; starting over")
@@ -293,7 +329,7 @@ impl CallStream<'_> {
     fn finish(&mut self) {
         let rest = self.citations.finish();
         let conversation = self.conversation;
-        let table = conversation.pseudonyms.lock().unwrap().clone();
+        let table = conversation.pseudonyms.locked().clone();
         let mut shown = self.text.push(&table, &rest);
         shown.push_str(&self.text.finish(&table));
         if !shown.is_empty() {
@@ -509,7 +545,7 @@ impl Turn<'_> {
         for call in calls {
             let summary = match &call.input {
                 Ok(input) => {
-                    let table = self.conversation.pseudonyms.lock().unwrap();
+                    let table = self.conversation.pseudonyms.locked();
                     excerpt(&table, input)
                 }
                 Err(_) => "invalid input".to_string(),
@@ -552,7 +588,7 @@ impl Turn<'_> {
             });
             let args = match &call.input {
                 Ok(args) => {
-                    let table = self.conversation.pseudonyms.lock().unwrap();
+                    let table = self.conversation.pseudonyms.locked();
                     excerpt(&table, args)
                 }
                 Err(_) => "invalid".to_string(),
@@ -632,7 +668,7 @@ pub async fn run(
         &input.question,
     );
     let text = {
-        let mut table = conversation.pseudonyms.lock().unwrap();
+        let mut table = conversation.pseudonyms.locked();
         table.learn_user(rules, &input.principal.name);
         table.redact_text(rules, &text)
     };
@@ -652,12 +688,21 @@ pub async fn run(
             messages: conversation.history(),
             ..ModelRequest::new(settings)
         };
+        let request_bytes;
         match request_body(&request) {
-            Ok(body) => conversation.record_sent(n, &body),
+            Ok(body) => {
+                request_bytes = body.to_string().len() as u64;
+                conversation.record_sent(n, &body);
+            }
             Err(e) => {
                 tracing::error!(conversation = %conversation.id, error = %e, "cannot build the model request");
                 return turn.fail("internal", "the request could not be built", "error");
             }
+        }
+        // 모델 호출마다 도우미가 아직 켜져 있는지 본다: 관리자가 끄거나 설정을 지우면(리뷰 2 I3) 어느 노드에서 돌던
+        // 차례든 다음 호출 전에 끝난다(받아 둔 키로 계속 부르지 않는다).
+        if crate::ai::service::enabled_spec(state).is_err() {
+            return turn.fail("ai_disabled", "the assistant was turned off", "error");
         }
         // 모델 호출마다 예산을 다시 본다(차례 하나가 호출 여럿으로 한도를 넘기지 않게 — §4.5).
         if let Err(e) = state
@@ -682,6 +727,9 @@ pub async fn run(
                 attempt: 0,
                 out_bytes: 0,
                 settled: false,
+                request_bytes,
+                received: 0,
+                reported: false,
             },
         };
         let result = client.call(&request, &mut |delta| stream.on(delta)).await;
@@ -932,5 +980,70 @@ mod tests {
         assert_eq!(tool_result("t1", "x", true)["is_error"], true);
         let no = refused("nope");
         assert!(no.is_error && !no.end_turn && no.content.contains("nope"));
+    }
+
+    /// 성질 시험(리뷰 2의 퍼즈 고리 — 씨앗 고정): 아무 글이나 어떻게 쪼개 받든 통째로 받은 것과 같은 글·같은 수가 나온다.
+    #[test]
+    fn random_text_is_checked_the_same_however_it_is_chunked() {
+        const PIECES: &[&str] = &[
+            "왜 ",
+            "한글",
+            "👩‍👩‍👧‍👦",
+            "\n",
+            " ",
+            "  ",
+            "[e1]",
+            "[e12]",
+            "[e",
+            "[e1",
+            "[x]",
+            "e1]",
+            "[",
+            "]",
+            "[[e1]]",
+            "[e1][e2]",
+            " [e9].",
+            "[e99999999999]",
+            "[e1 ]",
+            "[E1]",
+            "text",
+            "é",
+            "\u{200d}",
+            ".",
+            ",",
+        ];
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut below = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let known = |id: &str| id == "e1" || id == "e12";
+        for round in 0..20_000 {
+            let text: String = (0..below(12))
+                .map(|_| PIECES[below(PIECES.len())])
+                .collect();
+            let mut whole = Citations::default();
+            let mut want = whole.push(&text, &known);
+            want.push_str(&whole.finish());
+            let mut chunked = Citations::default();
+            let mut got = String::new();
+            let mut piece = String::new();
+            for c in text.chars() {
+                piece.push(c);
+                if below(3) == 0 {
+                    got.push_str(&chunked.push(&std::mem::take(&mut piece), &known));
+                }
+            }
+            got.push_str(&chunked.push(&piece, &known));
+            got.push_str(&chunked.finish());
+            assert_eq!(got, want, "#{round} {text:?}");
+            assert_eq!(
+                (chunked.kept, chunked.removed),
+                (whole.kept, whole.removed),
+                "#{round} {text:?}"
+            );
+        }
     }
 }

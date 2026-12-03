@@ -19,6 +19,12 @@ it.each([
   "/vms/web 1",
   "/vms/\tweb",
   "/vms\n//evil.example",
+  // 풀면 `//host`가 되는 경로(리뷰 2 I6)
+  "/.//evil.example/x",
+  "/a/..//evil.example",
+  "/%2e//evil.example",
+  "/vms//evil.example",
+  "/%5cevil.example",
   "vms/web-1",
   "data:text/html,<script>1</script>",
   "/api/v1/vms",

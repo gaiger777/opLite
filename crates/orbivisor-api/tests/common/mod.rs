@@ -568,6 +568,15 @@ impl Client {
         self.send(self.req(reqwest::Method::DELETE, path)).await
     }
 
+    /// `If-Match`를 단 DELETE
+    pub async fn delete_if(&self, path: &str, revision: u64) -> (StatusCode, Value) {
+        self.send(
+            self.req(reqwest::Method::DELETE, path)
+                .header("if-match", revision.to_string()),
+        )
+        .await
+    }
+
     pub async fn upload(&self, path: &str, body: Vec<u8>) -> (StatusCode, Value) {
         self.send(self.req(reqwest::Method::POST, path).body(body))
             .await

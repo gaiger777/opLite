@@ -209,10 +209,14 @@ export function AssistantDrawer() {
   // 승인·거절·보낸 자료 보기는 대화의 주인만
   const owner = conversation !== null && chat.owner === me.name;
   const busy = sending || state.running;
+  const usable = gate === "ready" && acknowledged;
+  // 설정이 바뀌어 이 대화에는 더 묻지 못한다(409) — 같은 질문으로 새 대화를 시작하게 한다
+  const settingsChanged = askError instanceof ApiError && askError.code === "ai_settings_changed";
 
   async function send(text: string, about: AssistantContext | null) {
     const question = text.trim();
-    if (!question || sending || state.running) {
+    // 공개를 확인하기 전·꺼진 상태에서는 보내지 않는다(입력 칸이 꺼져 있어도 — 팔레트가 채운 질문을 Enter로 보내지 않게)
+    if (!usable || !question || sending || state.running) {
       return;
     }
     setSending(true);
@@ -294,7 +298,6 @@ export function AssistantDrawer() {
       {t("assistant.state.openSettings")}
     </Link>
   );
-  const usable = gate === "ready" && acknowledged;
   const streamGone =
     chat.error instanceof ApiError && (chat.error.status === 403 || chat.error.status === 404);
 
@@ -480,6 +483,23 @@ export function AssistantDrawer() {
             {askError !== null && !notConfigured && (
               <p role="alert" className="text-[13px] text-destructive">
                 {explainError(t, askError)}
+                {settingsChanged && (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto px-1.5 py-0 align-baseline"
+                    onClick={() => {
+                      const question = draft;
+                      const about = context;
+                      newChat();
+                      setDraft(question);
+                      setContext(about);
+                    }}
+                  >
+                    {t("assistant.errors.startNew")}
+                  </Button>
+                )}
               </p>
             )}
             {context && (

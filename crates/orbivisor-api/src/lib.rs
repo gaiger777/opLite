@@ -279,7 +279,11 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         ))
         .routes(routes!(node_hardware::test_hardware_settings))
         // AI 운영 도우미(계획 84)
-        .routes(routes!(ai::api::get_ai_settings, ai::api::put_ai_settings))
+        .routes(routes!(
+            ai::api::get_ai_settings,
+            ai::api::put_ai_settings,
+            ai::api::delete_ai_settings
+        ))
         .routes(routes!(ai::api::test_ai_settings))
         .routes(routes!(ai::api::get_ai_disclosure))
         .routes(routes!(

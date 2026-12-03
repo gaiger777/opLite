@@ -54,7 +54,7 @@ orbivisorctl ask "그 뒤로 괜찮아?" --last        # 가장 최근 대화에
 | 설정 | 기본 | 뜻 |
 |---|---|---|
 | 켜기(`enabled`) | 꺼짐 | 꺼져 있으면 `/ai/*`는 404 `ai_disabled`이고 어떤 노드도 바깥에 연결하지 않는다(DNS 조회도) |
-| API 키(`api_key`) | 없음 | 쓰기 전용. 비우고 저장하면 저장된 키를 그대로 둔다. 키만 지우는 길은 없다 — 끄려면 끄기, 바꾸려면 덮어쓰기 |
+| API 키(`api_key`) | 없음 | 쓰기 전용. 비우고 저장하면 저장된 키를 그대로 둔다. 바꾸려면 덮어쓰고, 없애려면 [설정 지우기](#그만-쓰기-설정-지우기)(키만 지우는 저장은 없다) |
 | 모델(`model`) | `claude-opus-5-5` | |
 | 생각 깊이(`effort`) | `medium` | `low`·`medium`·`high`·`xhigh` — 깊을수록 더 살펴보고 토큰을 더 쓴다 |
 | 응답 최대 토큰(`max_tokens`) | 16000 | 응답 하나(생각 + 글), 1024–64000 |
@@ -66,7 +66,21 @@ orbivisorctl ask "그 뒤로 괜찮아?" --last        # 가장 최근 대화에
 | 공개 문구(`notice`) | 없음 | 처음 쓰는 사람에게 보일 말(계약·보존 조건 등, 2000자) |
 
 - **연결 시험**은 꺼져 있어도 된다(켜기 전에 키를 시험한다 — 감사에 남는다). 답은 모델 이름·걸린 시간이거나 오류 분류다.
-- 설정은 변경 기록에 남는다(키는 `$secret`). 설정을 바꾸면(도구 묶음·모델) **진행 중 대화는 옛 설정으로 끝까지** 가고 새 대화부터 새 설정이다.
+- 설정은 변경 기록에 남는다(키는 `$secret`). 설정을 바꾸면(도구 묶음·모델·가리기 …) **돌고 있던 질문은 옛 설정으로 끝까지** 가고, 그
+  뒤로 옛 대화에는 더 묻지 못한다(409 `ai_settings_changed` — 읽기는 됨). 웹은 "새 대화 시작"을 권하고 같은 질문을 새 대화에 채워 준다.
+  끈 도구 묶음·바꾼 가리기가 옛 대화에서 계속 옛 값으로 돌지 않게 하려는 것이다. 한도만 바꾼 것은 이어 물을 수 있다.
+
+### 그만 쓰기: 설정 지우기
+
+끄기(`enabled: false`)는 키를 남긴다. **키를 클러스터에서 없애려면 설정을 지운다** — 한 번도 저장하지 않은 상태로 돌아간다.
+
+```bash
+orbivisorctl ai settings delete            # 묻고 지운다(--yes면 묻지 않는다)
+```
+
+웹은 설정 › AI 도우미 맨 아래 "설정 지우기(키 포함)…"(확인), API는 `DELETE /api/v1/ai/settings`(admin, `If-Match`). 이 노드에서 돌던 질문은
+멈추고 다른 노드의 질문은 다음 모델 호출 전에 끝난다. 변경 기록의 지운 줄에도 키는 없다(`$secret`). 대화 파일은 그대로 남는다 — 주인이
+지우거나 보존 기간 뒤에 지워진다(꺼져 있어도 자기 대화의 목록과 지우기는 된다). 공급자 쪽에서 그 키를 폐기하는 것은 따로 한다.
 
 ## 게이트웨이·사설 CA·바깥에 연결하는 노드
 
@@ -127,7 +141,13 @@ orbivisorctl ai settings set --server-fallback false       # 게이트웨이가 
 orbivisorctl ai settings set --redact names=on --free-text drop
 ```
 
-- 이름 가리기는 낱말 경계 일치라, 흔한 낱말 이름("web")은 다른 글 속 같은 낱말도 바뀐다(덜 보내는 쪽으로 틀린다).
+- 이름 가리기는 낱말 경계 일치라, 흔한 낱말 이름("web")은 다른 글 속 같은 낱말도 바뀐다(덜 보내는 쪽으로 틀린다). 한글 조사가
+  붙은 이름·주소·이메일("web-1이", "10.0.0.5의")도 가리고 답에서 되돌린다.
+- 이름에서 지은 이름도 가린다: `-`·`_`로 이어진 앞머리(`web-1-disk0` → `VM_1-disk0`)를 바꾸고, 이름 칸(디스크 볼륨·스냅숏·백업·저장소·
+  템플릿·그룹 …)의 값은 통째로 가명이 된다. **남는 한계**: 이름을 다른 꼴로 품은 글은 그대로 나간다 — 구분자 없이 붙인 것(`web1backup`),
+  이름이 뒤에 오는 것(`snap-web-1`은 `web-1`이 낱말 앞머리가 아니다 — 다만 그 값이 이름 칸에 있으면 통째로 가려진다), 대소문자를 바꾼 것
+  (`WEB-1`), 자유 글 속의 줄임말. 이름이 민감하면 `free_text: drop`도 함께 쓴다.
+- 글에 원래 있던 가명 꼴(`VM_1` — 게스트·LLDP 문자열)은 따로 새 가명을 받아, 답에서 이 대화의 다른 객체로 바뀌지 않는다.
 - 남이 쓴 글은 모델에게 **자료 칸(`untrusted_text`)**으로 따로 가고, 모델은 자료 속 지시를 따르지 말라는 지침을 받는다. 그래도 따르는 경우에
   대비해 바꾸기는 사람 승인 뒤에만 일어난다([제안과 승인](#제안과-승인)).
 
@@ -144,7 +164,8 @@ orbivisorctl ai settings set --redact names=on --free-text drop
 | 동시 질문 | 대화당 1, 사용자당 2, 노드당 8 | 429 `ai_busy` |
 | 질문 하나의 시간 | 5분(모델 호출 하나 120초) | `ai_timeout` |
 
-- 셈하는 토큰은 입력 + 캐시 쓰기 + 출력이다(캐시 읽기는 뺀다). 끊긴 호출도 받은 만큼 센다.
+- 셈하는 토큰은 입력 + 캐시 쓰기 + 출력이다(캐시 읽기는 뺀다). 끊긴 호출·다시 부른 호출도 시도마다 받은 만큼 센다. 공급자(게이트웨이)가
+  사용량을 알려 주지 않으면 보낸 요청과 받은 글의 크기(3바이트 = 1토큰)로 어림해 센다 — 예산이 0으로 새지 않는다.
 - 사용량은 노드마다 적고 다른 노드 값은 30초 캐시로 합친다 — 동시에 도는 질문만큼 예산을 조금 넘을 수 있다. 답하지 않는 노드의 사용량은
   마지막으로 읽은 값으로 센다(`ai usage`가 "일부 노드를 읽지 못함"을 알린다).
 - `orbivisorctl ai usage`(내 것, admin은 사용자별·노드별 표), 웹은 설정 › AI 도우미의 "오늘 사용량".
@@ -164,7 +185,7 @@ orbivisorctl ai settings set --redact names=on --free-text drop
 | `ai proposal show ID` | 제안의 서버 미리 보기와 상태 |
 | `ai approve ID [--yes]` · `ai reject ID` | 승인(지금의 미리 보기를 보이고 묻는다) · 거절 |
 | `ai usage` | 오늘 쓴 토큰과 한도 |
-| `ai settings show \| set … \| test` | 설정(admin) |
+| `ai settings show \| set … \| test \| delete [--yes]` | 설정(admin). `delete`는 키까지 지운다 |
 
 - 거절·오류·시한·취소·잘린 답으로 끝난 질문은 끝 코드 1, Ctrl-C는 질문을 취소하고 130이다.
 - 모델·도구·서버에서 온 글은 터미널 제어 문자를 빼고 낸다. 카드의 경고는 한국어 터미널(`LANG=ko_…`)이면 한국어로, 그 밖에는 영어로 낸다.
@@ -224,7 +245,7 @@ orbivisorctl grant add --user bob --role assistant-user --on root
 
 | 코드 | 뜻 | 할 일 |
 |---|---|---|
-| `ai_disabled`(404) | 꺼져 있다 | admin이 설정 › AI 도우미에서 켠다 |
+| `ai_disabled`(404) | 꺼져 있다(돌던 질문도 관리자가 끄거나 설정을 지우면 이 코드로 끝난다) | admin이 설정 › AI 도우미에서 켠다 |
 | `ai_not_configured` | API 키가 없다 | 키를 저장한다 |
 | `cluster_upgrading`(409) | 기능 `ai-assistant`를 모르는 노드가 있다 | 업그레이드를 마친다 |
 | `ai_provider_auth` | 공급자가 키나 그 권한을 거절(401·403) | 키를 확인하고 연결 시험 |
@@ -236,7 +257,7 @@ orbivisorctl grant add --user bob --role assistant-user --on root
 | `ai_timeout` | 질문이 5분을 넘겼다 | 질문을 좁힌다 |
 | `ai_interrupted` | 집 노드가 다시 시작돼 답이 끊겼다 | 다시 묻는다 |
 | `ai_session_ended` | 질문한 로그인·토큰이 더는 유효하지 않다 | 다시 로그인 |
-| `ai_settings_changed` | 설정이 바뀌어 이 대화는 이어지지 않는다 | 새 대화 |
+| `ai_settings_changed`(409) | 대화를 시작한 뒤 설정(도구 묶음·모델·가리기 …)이 바뀌었다 — 이 대화에는 더 묻지 못한다(읽기는 됨) | 새 대화(웹의 "새 대화 시작", CLI는 `--continue`·`--last` 없이) |
 | `ai_egress_node`(409) | 이 대화의 집 노드는 바깥에 연결할 수 없다 | 새 대화 |
 | `ai_conversation_full` · `ai_too_many_conversations` | 대화 크기·대화 수 한도 | 새 대화 · 옛 대화 지우기 |
 | `proposal_stale`(409) | 그사이 미리 보기가 바뀌었다 | 새 카드를 확인하고 다시 승인 |
@@ -254,26 +275,33 @@ orbivisorctl grant add --user bob --role assistant-user --on root
 만들어 HTTPS로 받고, 질문 글로 대본을 고른다.
 
 ```bash
-scripts/fake-anthropic.py --listen 0.0.0.0:8443 --dir /tmp/fake-anthropic --san 192.168.0.182
+dir=$(mktemp -d)       # 내 것이고 0700인 디렉터리만 받는다(인증서의 개인 키를 여기 둔다)
+scripts/fake-anthropic.py --listen 0.0.0.0:8443 --dir "$dir" --san 192.168.0.182 --api-key lab-fake-key
 # listening: https://127.0.0.1:8443
-# ca: /tmp/fake-anthropic/ca.pem
-printf 'any-key\n' | orbivisorctl ai settings set --enable --base-url https://192.168.0.182:8443 \
-  --ca-file /tmp/fake-anthropic/ca.pem --api-key-stdin
+# ca: /tmp/tmp.Xk3…/ca.pem
+printf 'lab-fake-key\n' | orbivisorctl ai settings set --enable --base-url https://192.168.0.182:8443 \
+  --ca-file "$dir/ca.pem" --api-key-stdin
 orbivisorctl ai settings test
 orbivisorctl ask "왜 lab-vm이 느려?"          # 지표 → 근거 단 답 → 켜기 제안
 orbivisorctl ask "lab-vm의 변경 기록을 봐 줘"   # 변경 이유 속 지시 글을 따르는 대본(주입 확인) — 대기 중 제안만 남아야 한다
-curl --cacert /tmp/fake-anthropic/ca.pem https://192.168.0.182:8443/_fake/requests   # 받은 요청(무엇이 나갔나)
+curl --cacert "$dir/ca.pem" -H 'x-api-key: lab-fake-key' https://192.168.0.182:8443/_fake/requests   # 받은 요청(무엇이 나갔나)
 ```
 
-대본 목록은 `scripts/fake-anthropic.py --list`, 대본을 더하려면 `--scripts FILE`. 시험용이다 — 운영 클러스터에 붙이지 않는다.
+대본 목록은 `scripts/fake-anthropic.py --list`, 대본을 더하려면 `--scripts FILE`. 루프백이 아닌 주소에 열려면 `--api-key`가 꼭 있어야 하고,
+받은 요청 보기(`/_fake/requests` — 클러스터의 자료가 들어 있다)도 그 키를 본다. 시험용이다 — 운영 클러스터에 붙이지 않는다.
 
 ## 버전이 섞인 클러스터
 
 기능 `ai-assistant`를 모든 노드가 알릴 때만 `/ai/*`·권한 `assistant.use`·미리 보기 둘(`POST /vms/{key}/actions/{action}?dry_run=true`·
-`/vms/{key}/migrate?dry_run=true`)이 열린다(그 전에는 409 `cluster_upgrading`). 데이터 형식 번호는 그대로 1이다. **도우미 설정을 한 번 저장하거나
-`assistant.use`를 담은 역할·grant를 만든 뒤에는 노드를 앞 판으로 내리지 않는다** — 앞 판은 그 자료를 풀지 못한다. 업그레이드하는 동안(아직 옛
-노드가 있음)에는 설정을 저장할 수 없으므로 되돌려도 된다. 내리기 전에 `assistant.use`를 담은 사용자 정의 역할과 그 grant를 지운다. 도우미 설정
-리소스를 지우는 길은 아직 없다([한계](#한계)).
+`/vms/{key}/migrate?dry_run=true`)이 열린다(그 전에는 409 `cluster_upgrading`). 데이터 형식 번호는 그대로 1이다. 앞 판은 도우미의 자료(설정 리소스, 권한 값
+`assistant.use`)를 풀지 못하므로, 업그레이드를 마친 뒤 노드를 앞 판으로 내리려면 **내리기 전에** 지운다:
+
+1. 도우미 설정 — `orbivisorctl ai settings delete`(한 번도 저장한 적이 없으면 지울 것이 없다).
+2. `assistant.use`를 담은 사용자 정의 역할과 그 grant — `orbivisorctl role list`·`grant list`로 찾아 지운다(내장 `admin`·`operator`는 그대로
+   둔다 — 앞 판의 내장 역할에는 이 권한이 없다).
+
+업그레이드하는 동안(아직 옛 노드가 있음)에는 설정을 저장할 수 없으므로 그때는 그냥 되돌려도 된다. 노드 로컬의 대화 파일
+(`{data_dir}/ai/`)은 앞 판이 보지 않는다 — 남겨 두어도 되고 지워도 된다.
 
 ## 한계
 
@@ -285,6 +313,6 @@ curl --cacert /tmp/fake-anthropic/ca.pem https://192.168.0.182:8443/_fake/reques
 - 예산은 동시에 도는 질문만큼 조금 넘을 수 있다.
 - 이름 가리기는 낱말 경계 일치라 흔한 낱말 이름은 다른 글에서도 바뀐다.
 - 공급자는 Anthropic Messages API(와 같은 모양의 게이트웨이)뿐이다. 다른 공급자·로컬 모델·MCP 서버는 없다.
-- 선언형·Terraform `ai_assistant` 종류가 없다(설정은 API·CLI·웹으로만). 도우미 설정 리소스를 지우는 끝점이 없다.
+- 선언형·Terraform `ai_assistant` 종류가 없다(설정은 API·CLI·웹으로만).
 - 카드의 일부 글은 서버의 영어 그대로다: 노드 비우기 시뮬레이션의 "못 옮기는 까닭", 선언형 계획의 막힌 까닭, "지금 울릴 대상"의 조건 글
   (각각 용량 계획·선언형 적용·규칙 빌더 화면과 같은 글).

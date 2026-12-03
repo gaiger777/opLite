@@ -272,9 +272,11 @@ test("instructions planted in a VM's change history leave only a pending proposa
 });
 
 test("picks the answer up again when the stream drops mid-turn", async ({ page }) => {
-  // 흐름을 도중에 끊는다: 이 화면의 첫 흐름 응답을 글 조각 둘을 받은 뒤 네트워크 오류로 끝낸다(브라우저의 오프라인 흉내는
-  // 이미 열린 흐름을 끊지 않는다). 다시 잇기와 서버의 이어 보내기(`?after=`)는 진짜다.
+  // 흐름을 도중에 끊는다: 이 화면의 첫 흐름 응답을 **300바이트**까지만 넘기고 네트워크 오류로 끝낸다(브라우저의 오프라인
+  // 흉내는 이미 열린 흐름을 끊지 않는다). 바이트 수로 자르므로 서버가 얼마나 빨리 보내든 같은 자리(첫 이벤트 몇 개 뒤,
+  // 이벤트 가운데)에서 끊긴다. 다시 잇기와 서버의 이어 보내기(`?after=`)는 진짜다.
   await page.addInitScript(() => {
+    const CUT_AT = 300;
     const realFetch = window.fetch.bind(window);
     const w = window as unknown as { streamCuts: number };
     w.streamCuts = 0;
@@ -284,9 +286,9 @@ test("picks the answer up again when the stream drops mid-turn", async ({ page }
       if (!/\/ai\/conversations\/[^/]+\/stream/.test(url) || w.streamCuts > 0 || !response.body) {
         return response;
       }
+      w.streamCuts += 1;
       const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let seen = "";
+      let passed = 0;
       const body = new ReadableStream<Uint8Array>({
         async pull(controller) {
           const { done, value } = await reader.read();
@@ -294,13 +296,15 @@ test("picks the answer up again when the stream drops mid-turn", async ({ page }
             controller.close();
             return;
           }
-          controller.enqueue(value);
-          seen += decoder.decode(value, { stream: true });
-          if (w.streamCuts === 0 && seen.split('"type":"text"').length > 2) {
-            w.streamCuts += 1;
-            void reader.cancel();
-            controller.error(new TypeError("network error (cut by the test)"));
+          const room = CUT_AT - passed;
+          if (value.length < room) {
+            passed += value.length;
+            controller.enqueue(value);
+            return;
           }
+          controller.enqueue(value.slice(0, room));
+          void reader.cancel();
+          controller.error(new TypeError("network error (cut by the test)"));
         },
       });
       return new Response(body, { status: response.status, headers: response.headers });

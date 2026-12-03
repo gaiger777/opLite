@@ -247,6 +247,7 @@
       "POST /ai/proposals/{id}/approve": "Approve an AI assistant proposal",
       "POST /ai/proposals/{id}/reject": "Reject an AI assistant proposal",
       "PUT /ai/settings": "Change the AI assistant settings",
+      "DELETE /ai/settings": "Delete the AI assistant settings (including the key)",
       "POST /ai/settings/test": "Test the AI assistant connection"
     },
     "vmAction": {

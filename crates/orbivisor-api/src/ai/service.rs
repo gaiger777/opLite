@@ -4,6 +4,7 @@
 //! 라우터와 상태는 [`crate::router`]가 끝에 넣는다(라우터는 상태를 만든 뒤에 생긴다). 다른 노드가 묻는 일
 //! (`AiCall`·`AiStream`)과 이 노드의 REST 처리기는 같은 [`AiService::local_call`]을 탄다.
 
+use crate::ai::Locked;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -32,7 +33,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
 
-use super::client::{AnthropicClient, ClientConfig};
+use super::client::{AnthropicClient, ClientConfig, ModelClient};
 use super::evidence::EvidenceIds;
 use super::proposal::{
     CLAIM_TTL, Draft, MAX_PENDING, PROPOSAL_TTL, ProposalSink, StoredProposal, conversation_of,
@@ -241,7 +242,7 @@ impl Conversation {
 
     /// 차례가 도는 동안 파일 손잡이를 쥐고 있게 한다(끝나면 놓는다).
     fn hold_file(&self, hold: bool) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         inner.hold = hold;
         if !hold {
             inner.file = None;
@@ -256,7 +257,7 @@ impl Conversation {
 
     /// 내려도 되나: 듣는 흐름도, 잡힌 제안도, 쥔 파일 손잡이도 없다.
     fn idle(&self) -> bool {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.locked();
         self.tx.receiver_count() == 0 && inner.claims.is_empty() && !inner.hold
     }
 
@@ -267,7 +268,7 @@ impl Conversation {
 
     /// 화면 이벤트 하나: 파일에 적고 구독자에게 보낸다. `seq`를 돌려준다.
     pub fn emit(&self, turn: u32, event: AiEvent) -> u64 {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         self.emit_locked(&mut inner, turn, event)
     }
 
@@ -350,7 +351,7 @@ impl Conversation {
         ttl: Duration,
     ) -> Result<AiProposalView, String> {
         let now = store::now_ms();
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         self.expire_proposals(&mut inner, now);
         if Self::pending_proposals(&inner) >= MAX_PENDING {
             return Err(format!(
@@ -407,7 +408,7 @@ impl Conversation {
         ttl: Duration,
     ) -> Result<AiAnswer, ApiError> {
         let now = store::now_ms();
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         inner.used = Instant::now();
         self.expire_proposals(&mut inner, now);
         let found = inner
@@ -531,7 +532,7 @@ impl Conversation {
     /// 끝난 제안의 결과를 모델에게 한 번씩 알릴 글(다음 차례의 맥락 — §6.4)
     pub fn take_proposal_notes(&self) -> Vec<String> {
         let now = store::now_ms();
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         self.expire_proposals(&mut inner, now);
         let mut notes = Vec::new();
         let mut told = Vec::new();
@@ -550,19 +551,19 @@ impl Conversation {
 
     /// 다음 차례 번호를 잡는다(차례가 도는 동안 파일 손잡이를 쥔다 — 끝나면 [`Slot`]이 놓는다).
     pub fn next_turn(&self) -> u32 {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         inner.hold = true;
         inner.turn += 1;
         inner.turn
     }
 
     pub fn turn(&self) -> u32 {
-        self.inner.lock().unwrap().turn
+        self.inner.locked().turn
     }
 
     /// API 기록에 메시지 하나를 붙인다.
     pub fn push_message(&self, turn: u32, message: Value) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         self.write(
             &mut inner,
             Record::ApiMessage {
@@ -575,7 +576,7 @@ impl Conversation {
 
     /// API 기록의 끝을 자른다(앞 `keep`개만 — 앞부분은 그대로라 다음 질문이 깨끗한 user 메시지로 이어진다).
     pub fn cut(&self, turn: u32, keep: usize) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         if inner.history.len() > keep {
             self.write(&mut inner, Record::Cut { turn, keep });
             inner.history.truncate(keep);
@@ -583,11 +584,11 @@ impl Conversation {
     }
 
     pub fn history(&self) -> Vec<Value> {
-        self.inner.lock().unwrap().history.clone()
+        self.inner.locked().history.clone()
     }
 
     pub fn history_len(&self) -> usize {
-        self.inner.lock().unwrap().history.len()
+        self.inner.locked().history.len()
     }
 
     /// 공급자에 보낼 요청 몸을 적는다(`messages`는 API 기록에 이미 있으니 수만, 머리는 앞 요청과 다를 때만).
@@ -598,7 +599,7 @@ impl Conversation {
             .and_then(|o| o.remove("messages"))
             .and_then(|m| m.as_array().map(Vec::len))
             .unwrap_or(0);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         let changed = inner.last_head.as_ref() != Some(&head);
         self.write(
             &mut inner,
@@ -615,8 +616,8 @@ impl Conversation {
 
     /// 가명 표가 자랐으면 파일에 적는다.
     pub fn save_pseudonyms(&self) {
-        let table = self.pseudonyms.lock().unwrap().clone();
-        let mut inner = self.inner.lock().unwrap();
+        let table = self.pseudonyms.locked().clone();
+        let mut inner = self.inner.locked();
         if table.len() != inner.saved_pseudonyms {
             inner.saved_pseudonyms = table.len();
             self.write(&mut inner, Record::Pseudonyms { table });
@@ -624,12 +625,12 @@ impl Conversation {
     }
 
     pub fn knows_evidence(&self, id: &str) -> bool {
-        self.inner.lock().unwrap().known_evidence.contains(id)
+        self.inner.locked().known_evidence.contains(id)
     }
 
     /// 마지막 모델 호출의 입력 크기(입력 + 캐시 읽기·쓰기) — 대화 크기 한도(§4.3 4)
     pub fn context_tokens(&self) -> u64 {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.locked();
         inner
             .events
             .iter()
@@ -646,7 +647,7 @@ impl Conversation {
     }
 
     pub fn meta(&self, home_node: &str) -> AiConversationMeta {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.locked();
         let mut meta = AiConversationMeta {
             id: self.id,
             title: self.title.clone(),
@@ -687,7 +688,7 @@ impl Conversation {
 
     /// `after`보다 뒤의 기록과, 그 뒤로 오는 이벤트의 구독(같은 자물쇠 안에서 — 사이에 빠지는 이벤트가 없다)
     fn subscribe(&self, after: u64) -> (Vec<AiSeqEvent>, broadcast::Receiver<AiSeqEvent>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         inner.used = Instant::now();
         let replay = inner
             .events
@@ -699,7 +700,7 @@ impl Conversation {
     }
 
     fn events(&self) -> (Vec<AiSeqEvent>, u64) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         inner.used = Instant::now();
         (inner.events.clone(), inner.seq)
     }
@@ -734,7 +735,7 @@ pub struct ConversationProposals<'a> {
 impl ProposalSink for ConversationProposals<'_> {
     fn room(&self) -> bool {
         let now = store::now_ms();
-        let mut inner = self.conversation.inner.lock().unwrap();
+        let mut inner = self.conversation.inner.locked();
         self.conversation.expire_proposals(&mut inner, now);
         Conversation::pending_proposals(&inner) < MAX_PENDING
     }
@@ -759,7 +760,7 @@ pub(crate) struct StreamSlot {
 
 impl Drop for StreamSlot {
     fn drop(&mut self) {
-        let mut streams = self.service.streams.lock().unwrap();
+        let mut streams = self.service.streams.locked();
         if let Some(n) = streams.get_mut(&self.user) {
             *n -= 1;
             if *n == 0 {
@@ -785,17 +786,12 @@ struct Slot {
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.service
-            .running
-            .lock()
-            .unwrap()
-            .remove(&self.conversation);
+        self.service.running.locked().remove(&self.conversation);
         // 차례가 끝났다: 파일 손잡이를 놓는다.
         let found = self
             .service
             .conversations
-            .lock()
-            .unwrap()
+            .locked()
             .get(&self.conversation)
             .cloned();
         if let Some(found) = found {
@@ -826,6 +822,8 @@ pub struct AiService {
     /// 사용자마다 이 노드에 열린 흐름 수
     streams: Mutex<HashMap<Uuid, usize>>,
     client_config: Mutex<ClientConfig>,
+    /// 시험이 끼우는 모델 클라이언트(없으면 설정으로 만든 Anthropic 클라이언트)
+    model_client: Mutex<Option<Arc<dyn ModelClient>>>,
     /// 제안이 사는 시간(시험이 줄인다)
     proposal_ttl: Mutex<Duration>,
 }
@@ -966,44 +964,57 @@ impl AiService {
             created: Mutex::default(),
             streams: Mutex::default(),
             client_config: Mutex::new(ClientConfig::default()),
+            model_client: Mutex::new(None),
             proposal_ttl: Mutex::new(PROPOSAL_TTL),
         }
     }
 
     /// 제안이 사는 시간(기본 15분 — 시험이 만료를 건너뛴다)
     pub fn set_proposal_ttl(&self, ttl: Duration) {
-        *self.proposal_ttl.lock().unwrap() = ttl;
+        *self.proposal_ttl.locked() = ttl;
     }
 
     pub(crate) fn proposal_ttl(&self) -> Duration {
-        *self.proposal_ttl.lock().unwrap()
+        *self.proposal_ttl.locked()
     }
 
     /// 이 노드의 API 라우터와 상태(처음 것만 — 같은 상태로 라우터를 다시 만들어도 같은 길이다).
     pub(crate) fn attach(&self, state: &Arc<AppState>, router: Router) {
-        self.router.lock().unwrap().get_or_insert(router);
+        self.router.locked().get_or_insert(router);
         let _ = self.state.set(Arc::downgrade(state));
     }
 
     pub(crate) fn router(&self) -> Option<Router> {
-        self.router.lock().unwrap().clone()
+        self.router.locked().clone()
+    }
+
+    /// 이 노드에서 도는 차례를 모두 멈춘다(설정을 지웠다).
+    pub(crate) fn cancel_all(&self) {
+        for turn in self.running.locked().values() {
+            turn.cancel.notify_one();
+        }
     }
 
     /// 노드가 내려간다: 도는 차례를 멈추고 라우터를 놓는다(라우터 ↔ 상태의 고리를 끊어 상태가 내려가게).
     pub fn detach(&self) {
-        for turn in self.running.lock().unwrap().values() {
+        for turn in self.running.locked().values() {
             turn.cancel.notify_one();
         }
-        self.router.lock().unwrap().take();
+        self.router.locked().take();
     }
 
     /// 모델 클라이언트의 시한·재시도(시험이 물러남을 줄인다)
+    /// 차례가 부를 모델 클라이언트를 바꾼다(시험 — `None`이면 설정의 공급자).
+    pub fn set_model_client(&self, client: Option<Arc<dyn ModelClient>>) {
+        *self.model_client.locked() = client;
+    }
+
     pub fn set_client_config(&self, config: ClientConfig) {
-        *self.client_config.lock().unwrap() = config;
+        *self.client_config.locked() = config;
     }
 
     pub(crate) fn client_config(&self) -> ClientConfig {
-        self.client_config.lock().unwrap().clone()
+        self.client_config.locked().clone()
     }
 
     // ---- 대화 찾기 ----
@@ -1011,8 +1022,8 @@ impl AiService {
     /// 이 노드의 대화(메모리에 없으면 파일에서 읽는다 — 파일 읽기는 막히는 스레드에서). 메모리에는 [`MAX_LOADED`]개까지
     /// 두고, 파일 손잡이는 열어 두지 않는다(쓸 때 연다).
     async fn local(&self, id: Uuid) -> Result<Option<Arc<Conversation>>, ApiError> {
-        if let Some(found) = self.conversations.lock().unwrap().get(&id) {
-            found.inner.lock().unwrap().used = Instant::now();
+        if let Some(found) = self.conversations.locked().get(&id) {
+            found.inner.locked().used = Instant::now();
             return Ok(Some(found.clone()));
         }
         let dir = self.dir.clone();
@@ -1028,7 +1039,7 @@ impl AiService {
         let Some((path, loaded)) = read else {
             return Ok(None);
         };
-        let mut conversations = self.conversations.lock().unwrap();
+        let mut conversations = self.conversations.locked();
         // 그사이 다른 요청이 읽어 넣었으면 그것을 쓴다(구독이 하나여야 한다).
         let found = conversations
             .entry(id)
@@ -1042,15 +1053,15 @@ impl AiService {
     /// 메모리의 대화가 [`MAX_LOADED`]개를 넘으면 오래 쓰지 않은 것부터 내린다. 도는 차례·열린 흐름·잡힌 제안이 있는
     /// 대화와 `keep`은 둔다.
     fn trim(&self, keep: Uuid) {
-        let running: HashSet<Uuid> = self.running.lock().unwrap().keys().copied().collect();
-        let mut conversations = self.conversations.lock().unwrap();
+        let running: HashSet<Uuid> = self.running.locked().keys().copied().collect();
+        let mut conversations = self.conversations.locked();
         if conversations.len() <= MAX_LOADED {
             return;
         }
         let mut idle: Vec<(Instant, Uuid)> = conversations
             .iter()
             .filter(|(id, c)| **id != keep && !running.contains(id) && c.idle())
-            .map(|(id, c)| (c.inner.lock().unwrap().used, *id))
+            .map(|(id, c)| (c.inner.locked().used, *id))
             .collect();
         idle.sort();
         let over = conversations.len() - MAX_LOADED;
@@ -1061,21 +1072,20 @@ impl AiService {
 
     /// 메모리에 올라 있는 대화 수(시험이 상한을 본다)
     pub fn loaded(&self) -> usize {
-        self.conversations.lock().unwrap().len()
+        self.conversations.locked().len()
     }
 
     /// 열어 둔 대화 파일 손잡이 수(시험이 상한을 본다)
     pub fn open_files(&self) -> usize {
         self.conversations
-            .lock()
-            .unwrap()
+            .locked()
             .values()
-            .filter(|c| c.inner.lock().unwrap().file.is_some())
+            .filter(|c| c.inner.locked().file.is_some())
             .count()
     }
 
     fn local_path(&self, id: Uuid) -> Option<PathBuf> {
-        if let Some(found) = self.conversations.lock().unwrap().get(&id) {
+        if let Some(found) = self.conversations.locked().get(&id) {
             return Some(found.path.clone());
         }
         store::find(&self.dir, id).map(|(path, _)| path)
@@ -1095,7 +1105,7 @@ impl AiService {
             return Ok(Home::Local);
         }
         let peers = peer_nodes(state);
-        let cached = self.homes.lock().unwrap().get(&id).copied();
+        let cached = self.homes.locked().get(&id).copied();
         if let Some(node) = cached
             && let Some((node, addr, _)) = peers.iter().find(|p| p.0.0 == node)
         {
@@ -1120,7 +1130,7 @@ impl AiService {
         for (node, addr, reply) in crate::fan_out::gather(asks.collect()).await {
             match reply {
                 Ok(AiAnswer::Located { .. }) => {
-                    self.homes.lock().unwrap().insert(id, node.0);
+                    self.homes.locked().insert(id, node.0);
                     return Ok(Home::Remote(node, addr));
                 }
                 // 도우미를 모르는 노드에는 대화가 없다.
@@ -1151,7 +1161,7 @@ impl AiService {
             Home::Remote(node, addr) => {
                 let reply = peer_call(state, node, &addr, op).await;
                 if reply.as_ref().is_err_and(|f| f.status == 404) {
-                    self.homes.lock().unwrap().remove(&id);
+                    self.homes.locked().remove(&id);
                 }
                 reply.map_err(from_fault)
             }
@@ -1217,7 +1227,7 @@ impl AiService {
                 let (events, last_seq) = if full {
                     found.events()
                 } else {
-                    (Vec::new(), found.inner.lock().unwrap().seq)
+                    (Vec::new(), found.inner.locked().seq)
                 };
                 let mut meta = found.meta(&node_name(state));
                 if !full {
@@ -1226,7 +1236,7 @@ impl AiService {
                 }
                 Ok(AiAnswer::Conversation(Box::new(AiConversationView {
                     meta,
-                    running: self.running.lock().unwrap().contains_key(&conversation),
+                    running: self.running.locked().contains_key(&conversation),
                     meta_only: !full,
                     events,
                     last_seq,
@@ -1242,11 +1252,11 @@ impl AiService {
                     .await?
                     .filter(|c| c.allows(user, token))
                     .ok_or_else(not_found)?;
-                if let Some(running) = self.running.lock().unwrap().get(&conversation) {
+                if let Some(running) = self.running.locked().get(&conversation) {
                     running.cancel.notify_one();
                 }
-                self.conversations.lock().unwrap().remove(&conversation);
-                self.summaries.lock().unwrap().remove(&found.path);
+                self.conversations.locked().remove(&conversation);
+                self.summaries.locked().remove(&found.path);
                 let path = found.path.clone();
                 tokio::task::spawn_blocking(move || std::fs::remove_file(path))
                     .await
@@ -1297,7 +1307,7 @@ impl AiService {
                     .await?
                     .filter(|c| c.allows(user, token))
                     .ok_or_else(not_found)?;
-                let running = self.running.lock().unwrap();
+                let running = self.running.locked();
                 let cancelled = match running.get(&conversation) {
                     Some(turn) => {
                         turn.cancel.notify_one();
@@ -1400,13 +1410,13 @@ impl AiService {
     fn summary(&self, path: &Path) -> Option<store::Summary> {
         let meta = std::fs::metadata(path).ok()?;
         let stamp = (meta.modified().ok()?, meta.len());
-        if let Some((at, len, summary)) = self.summaries.lock().unwrap().get(path)
+        if let Some((at, len, summary)) = self.summaries.locked().get(path)
             && (*at, *len) == stamp
         {
             return Some(summary.clone());
         }
         let summary = store::summarize(path).ok()?;
-        let mut cache = self.summaries.lock().unwrap();
+        let mut cache = self.summaries.locked();
         if cache.len() >= MAX_SUMMARIES {
             cache.clear();
         }
@@ -1416,7 +1426,7 @@ impl AiService {
 
     /// 이 사용자의 흐름 자리를 하나 잡는다(사용자당 [`MAX_STREAMS_PER_USER`] — 넘으면 429 `ai_busy`).
     pub(crate) fn stream_slot(self: &Arc<Self>, user: Uuid) -> Result<StreamSlot, ApiError> {
-        let mut streams = self.streams.lock().unwrap();
+        let mut streams = self.streams.locked();
         let n = streams.entry(user).or_default();
         if *n >= MAX_STREAMS_PER_USER {
             return Err(busy("you have too many assistant streams open; close one"));
@@ -1432,7 +1442,7 @@ impl AiService {
 
     /// 다른 노드들이 오늘 쓴 토큰의 합(30초 캐시). 답하지 않은 노드는 빠진다.
     async fn peer_usage(&self, state: &AppState, day: &str) -> BTreeMap<Uuid, u64> {
-        if let Some((at, cached_day, sums)) = &*self.peer_usage.lock().unwrap()
+        if let Some((at, cached_day, sums)) = &*self.peer_usage.locked()
             && cached_day == day
             && at.elapsed() < PEER_USAGE_TTL
         {
@@ -1445,7 +1455,7 @@ impl AiService {
                 *sums.entry(*user).or_default() += tokens;
             }
         }
-        *self.peer_usage.lock().unwrap() = Some((Instant::now(), day.to_string(), sums.clone()));
+        *self.peer_usage.locked() = Some((Instant::now(), day.to_string(), sums.clone()));
         sums
     }
 
@@ -1471,7 +1481,7 @@ impl AiService {
             (name.clone(), peer_call(state, *node, addr, op).await)
         });
         let replies = crate::fan_out::gather(asks.collect()).await;
-        let mut last = self.last_peer_usage.lock().unwrap();
+        let mut last = self.last_peer_usage.locked();
         last.retain(|_, (known_day, _)| known_day == day);
         for (name, reply) in replies {
             match reply {
@@ -1572,6 +1582,16 @@ impl AiService {
                 "no API key is stored; an administrator must set it in Settings",
             ));
         }
+        // 설정(도구 묶음·모델·가리기 …)이 바뀌었으면 옛 대화에는 더 묻지 못한다(리뷰 2 I2): 대화는 시작할 때의 설정으로
+        // 가므로, 이어 물으면 관리자가 끈 도구·가리기가 그 대화에서는 계속 옛 값으로 돈다. 도는 차례는 끝까지 간다.
+        if let Some(found) = &existing
+            && found.fingerprint != fingerprint(&spec)
+        {
+            return Err(ApiError::conflict(
+                "ai_settings_changed",
+                "the assistant's settings changed since this conversation started; start a new conversation",
+            ));
+        }
         if let Some(found) = &existing
             && found.context_tokens() >= u64::from(spec.limits.max_context_tokens)
         {
@@ -1585,14 +1605,19 @@ impl AiService {
         if existing.is_none() {
             self.may_create(caller.user(), &spec.limits).await?;
         }
-        let client = AnthropicClient::from_spec(&spec, self.client_config())
-            .map_err(|e| ApiError::conflict("ai_not_configured", e.message))?;
+        let client: Arc<dyn ModelClient> = match self.model_client.locked().clone() {
+            Some(client) => client,
+            None => Arc::new(
+                AnthropicClient::from_spec(&spec, self.client_config())
+                    .map_err(|e| ApiError::conflict("ai_not_configured", e.message))?,
+            ),
+        };
 
         // 자리 잡기: 대화당 하나, 사용자당 둘, 노드당 여덟
         let id = existing.as_ref().map_or_else(Uuid::now_v7, |c| c.id);
         let cancel = Arc::new(Notify::new());
         {
-            let mut running = self.running.lock().unwrap();
+            let mut running = self.running.locked();
             if running.contains_key(&id) {
                 return Err(busy("this conversation is still answering; wait or cancel"));
             }
@@ -1662,8 +1687,9 @@ impl AiService {
                 input.caller.by_token(),
                 input.charged.clone(),
             );
-            let run = std::panic::AssertUnwindSafe(turn::run(&state, &found, &client, input))
-                .catch_unwind();
+            let run =
+                std::panic::AssertUnwindSafe(turn::run(&state, &found, client.as_ref(), input))
+                    .catch_unwind();
             // 끝까지 가지 못한 차례(취소·시한·패닉): 이 차례가 붙인 메시지를 API 기록에서 잘라 내고 닫는다.
             let stopped = tokio::select! {
                 done = tokio::time::timeout(TURN_TIMEOUT, run) => match done {
@@ -1777,10 +1803,7 @@ impl AiService {
             proposals: BTreeMap::new(),
         };
         let conversation = Conversation::from_loaded(path, Some(file), loaded);
-        self.conversations
-            .lock()
-            .unwrap()
-            .insert(id, conversation.clone());
+        self.conversations.locked().insert(id, conversation.clone());
         self.trim(id);
         Ok(conversation)
     }
@@ -1802,7 +1825,7 @@ impl AiService {
             ));
         }
         let now = Instant::now();
-        let mut created = self.created.lock().unwrap();
+        let mut created = self.created.locked();
         created.retain(|_, times| {
             times.retain(|at| now.duration_since(*at) < CREATE_WINDOW);
             !times.is_empty()
@@ -1868,10 +1891,10 @@ impl AiService {
             return;
         };
         let users: HashSet<Uuid> = users.into_iter().map(|u| u.id).collect();
-        let keep: HashSet<Uuid> = self.running.lock().unwrap().keys().copied().collect();
+        let keep: HashSet<Uuid> = self.running.locked().keys().copied().collect();
         let retention = Duration::from_secs(u64::from(spec.retention_days) * 86_400);
         let removed = store::sweep(&self.dir, retention, &users, &keep, now);
-        let mut conversations = self.conversations.lock().unwrap();
+        let mut conversations = self.conversations.locked();
         for id in &removed {
             conversations.remove(id);
         }
@@ -1885,9 +1908,9 @@ impl AiService {
     /// `idle`보다 오래 쓰지 않은 대화를 메모리에서 내린다(파일은 그대로 — 다음에 읽을 때 다시 올린다). 도는 차례가 있는
     /// 대화는 둔다.
     pub fn evict(&self, idle: Duration) {
-        let running: HashSet<Uuid> = self.running.lock().unwrap().keys().copied().collect();
-        self.conversations.lock().unwrap().retain(|id, c| {
-            running.contains(id) || !c.idle() || c.inner.lock().unwrap().used.elapsed() < idle
+        let running: HashSet<Uuid> = self.running.locked().keys().copied().collect();
+        self.conversations.locked().retain(|id, c| {
+            running.contains(id) || !c.idle() || c.inner.locked().used.elapsed() < idle
         });
     }
 }
