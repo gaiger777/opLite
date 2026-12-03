@@ -74,6 +74,19 @@ pub enum Command {
         meta: ChangeMeta,
         command: Box<Command>,
     },
+    /// 노드 계량기가 닫은 시간 칸들(계획 87-3, 설계 §4.1·§5.5): 상태 머신은 `objects`에 두지 않고 곁 장부의 시간 칸 표에
+    /// 칸 열쇠 `(vm, hour, node, instance)`로 덮어쓴다(낮은 `rev`는 무시). `at_ms`는 리더가 제안 직전에 찍고(노드는 0을
+    /// 보낸다), 노드가 보낸 `sent_at_ms`와 60초 넘게 다르면 칸에 `clock_skew`를 단다. 옛 노드는 이 명령을 풀지 못하므로
+    /// 기능 `metering`이 모든 노드에 있을 때만 낸다(`Cluster::meter`).
+    Meter {
+        node: Uuid,
+        /// UTC 시간 번호(닫은 시간 — 정보용, 칸마다 자기 시간이 있다)
+        hour: u64,
+        sent_at_ms: u64,
+        #[serde(default)]
+        at_ms: u64,
+        slots: Vec<orbivisor_types::metering::UsageSlot>,
+    },
 }
 
 impl Command {
@@ -85,14 +98,15 @@ impl Command {
         }
     }
 
-    /// 명령이 다루는 종류
-    pub fn kind(&self) -> Kind {
+    /// 명령이 다루는 종류. 리소스를 다루지 않는 명령(`Meter`)은 없다.
+    pub fn kind(&self) -> Option<Kind> {
         match self.inner() {
             Command::Create { kind, .. }
             | Command::UpdateSpec { kind, .. }
             | Command::UpdateStatus { kind, .. }
             | Command::UpdateStatusIf { kind, .. }
-            | Command::Delete { kind, .. } => *kind,
+            | Command::Delete { kind, .. } => Some(*kind),
+            Command::Meter { .. } => None,
             Command::Attributed { .. } => unreachable!("inner() unwraps attributed commands"),
         }
     }
@@ -726,7 +740,7 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<Command>(value).unwrap(), cmd);
         assert_eq!(cmd.inner(), &inner);
-        assert_eq!(cmd.kind(), Kind::Vm);
+        assert_eq!(cmd.kind(), Some(Kind::Vm));
         assert!(cmd.changes_spec());
         let status = Command::UpdateStatus {
             kind: Kind::Task,
@@ -734,7 +748,27 @@ mod tests {
             status: json!(null),
         };
         assert!(!status.changes_spec());
-        assert_eq!(status.kind(), Kind::Task);
+        assert_eq!(status.kind(), Some(Kind::Task));
+    }
+
+    /// 계획 87-3: 사용 칸 명령은 새 태그 `meter`이고 리소스 종류가 없다. 리더 시각 `at_ms`가 없으면 0이다.
+    #[test]
+    fn meter_storage_format() {
+        let node = Uuid::from_u128(2);
+        let value = json!({"op": "meter", "node": node.to_string(), "hour": 5, "sent_at_ms": 9, "slots": []});
+        let cmd: Command = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            cmd,
+            Command::Meter {
+                node,
+                hour: 5,
+                sent_at_ms: 9,
+                at_ms: 0,
+                slots: Vec::new()
+            }
+        );
+        assert_eq!(cmd.kind(), None);
+        assert!(!cmd.changes_spec());
     }
 
     #[test]

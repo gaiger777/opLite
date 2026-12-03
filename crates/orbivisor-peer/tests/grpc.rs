@@ -2350,6 +2350,77 @@ async fn the_live_hardware_is_read_from_another_node() {
     assert_eq!(none, None);
 }
 
+/// 정해 둔 칸 가운데 물은 VM의 것만 돌려주는 계량기(계획 87-3)
+struct FakeOpenUsage(Vec<orbivisor_types::metering::UsageSlot>);
+
+impl orbivisor_peer::OpenUsageSource for FakeOpenUsage {
+    fn open_usage(&self, vms: &[uuid::Uuid]) -> Vec<orbivisor_types::metering::UsageSlot> {
+        self.0
+            .iter()
+            .filter(|s| vms.is_empty() || vms.contains(&s.vm))
+            .cloned()
+            .collect()
+    }
+}
+
+/// `ReadOpenUsage`(계획 87-3): 다른 노드 계량기의 열린 칸을 VM으로 골라 읽고, 계량기가 없는 노드(옛 노드)는 None이다.
+#[tokio::test]
+async fn open_usage_is_read_from_another_node() {
+    use orbivisor_peer::OpenUsageRequest;
+    use orbivisor_types::metering::UsageSlot;
+    let (ca, root, nodes) = start(1).await;
+    let slot = |vm: u128, packets: u64| UsageSlot {
+        vm: uuid::Uuid::from_u128(vm),
+        hour: 491_525,
+        node: uuid::Uuid::from_u128(9),
+        instance: 1,
+        net_rx_packets: packets,
+        ..UsageSlot::default()
+    };
+    let source = Arc::new(FakeOpenUsage(vec![slot(1, 10), slot(2, 20)]));
+    let target = Node::start_serving(&ca, &root, move |s| s.with_open_usage(source)).await;
+    nodes[0]
+        .cluster
+        .request(LeaderRequest::AddLearner {
+            id: target.id(),
+            addr: target.addr.clone(),
+            addrs: vec![],
+        })
+        .await
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !target.cluster.members().contains(nodes[0].id()) {
+        assert!(
+            Instant::now() < deadline,
+            "membership never reached the target"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let one = OpenUsageRequest {
+        vms: vec![uuid::Uuid::from_u128(2)],
+    };
+    let got = nodes[0]
+        .peers
+        .read_open_usage(target.id(), &target.addr, one.clone(), WAIT)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.slots, [slot(2, 20)]);
+    let all = nodes[0]
+        .peers
+        .read_open_usage(target.id(), &target.addr, OpenUsageRequest::default(), WAIT)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(all.slots.len(), 2);
+    let none = target
+        .peers
+        .read_open_usage(nodes[0].id(), &nodes[0].addr, one, WAIT)
+        .await
+        .unwrap();
+    assert_eq!(none, None);
+}
+
 /// 리더가 클러스터 정보의 관찰 노드 목록(`ClusterStatus.observers`)을 `observers`(id, 클러스터 주소)로 바꾼다(없으면
 /// 정보를 만든다).
 async fn set_observers(leader: &Node, observers: &[(NodeId, String)]) {

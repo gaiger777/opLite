@@ -33,6 +33,7 @@ mod host;
 mod join;
 mod layout;
 mod member;
+mod metering;
 mod metrics;
 mod notify;
 mod overlay;

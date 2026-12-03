@@ -763,7 +763,7 @@ impl Cluster {
         }
         if matches!(command, Command::Attributed { .. })
             || !command.changes_spec()
-            || !command.kind().history_tracked()
+            || !command.kind().is_some_and(Kind::history_tracked)
             || !all_nodes_have(self.store.db(), orbivisor_types::node::CONFIG_HISTORY)?
         {
             return Ok(command);
@@ -836,6 +836,15 @@ impl Cluster {
         Ok(self.ledger()?.subjects()?)
     }
 
+    /// VM 하나의 UTC 날 하나의 시간 칸들(칸 열쇠 차례)
+    pub fn metering_usage(
+        &self,
+        vm: Uuid,
+        day: u32,
+    ) -> Result<Vec<crate::metering::StoredSlot>, ClusterError> {
+        Ok(self.ledger()?.usage_of(vm, day)?)
+    }
+
     /// 곁 장부 내용의 요약(FNV) — 구성원끼리 견준다.
     pub fn metering_digest(&self) -> Result<u64, ClusterError> {
         Ok(self.ledger()?.digest()?)
@@ -889,6 +898,28 @@ impl Cluster {
                 None => Ok(Default::default()),
             })
             .await?)
+    }
+
+    /// 이 노드가 닫은 시간 칸들을 Raft에 낸다(`Command::Meter`, 계획 87-3 — 칸은 [`orbivisor_types::metering::MAX_METER_SLOTS`]
+    /// 개 이하로 나눠 부른다). 옛 노드는 이 명령을 풀지 못하므로 기능 `metering`이 모든 노드에 있을 때만 내고, 아니면
+    /// `None`(부른 쪽이 대기열에 두고 다시 낸다). 리더가 `at_ms`를 찍는다.
+    pub async fn meter(
+        &self,
+        hour: u64,
+        sent_at_ms: u64,
+        slots: Vec<orbivisor_types::metering::UsageSlot>,
+    ) -> Result<Option<u64>, ClusterError> {
+        if !self.node.metering.check(self.store.db())? {
+            return Ok(None);
+        }
+        let command = Command::Meter {
+            node: self.id().0,
+            hour,
+            sent_at_ms,
+            at_ms: 0,
+            slots,
+        };
+        Ok(Some(self.request(LeaderRequest::Write { command }).await?))
     }
 
     /// 마지막으로 보존 정리를 끝낸 UTC 날

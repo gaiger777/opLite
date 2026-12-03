@@ -292,6 +292,8 @@ pub struct TaskRunnerConfig {
     pub vmware_shutdown_limit: Option<Duration>,
     /// VMware 따뜻한 이전의 델타 주기(시험이 줄인다 — 없으면 계획의 `sync.interval_min`, 5분 이상)
     pub vmware_sync_every: Option<Duration>,
+    /// 이 노드의 계량기(계획 87-3): 마이그레이션 원본 QEMU를 끄기 직전에 마지막으로 읽는다. 없으면 부르지 않는다.
+    pub final_read: Option<Arc<dyn orbivisor_driver::FinalRead>>,
 }
 
 impl TaskRunnerConfig {
@@ -340,6 +342,7 @@ impl TaskRunnerConfig {
             vmware_start_timeout: vmware::START_TIMEOUT,
             vmware_shutdown_limit: None,
             vmware_sync_every: None,
+            final_read: None,
         }
     }
 }

@@ -137,7 +137,8 @@ impl StateMachine {
                     }) => {
                         let command = *command;
                         let kind = command.kind();
-                        let tracked = command.changes_spec() && kind.history_tracked();
+                        let tracked =
+                            command.changes_spec() && kind.is_some_and(Kind::history_tracked);
                         let pre = match &mut meter {
                             Some(m) => m.before(&objects, &names, &command)?,
                             None => None,
@@ -161,7 +162,7 @@ impl StateMachine {
                             };
                             recorder.record(&mut tables, &change, index, event, prev.as_ref())?;
                         }
-                        if kind == Kind::Settings {
+                        if kind == Some(Kind::Settings) {
                             recorder.settings_changed();
                         }
                         if let Some(m) = &mut meter {
@@ -172,8 +173,20 @@ impl StateMachine {
                             index
                         })
                     }
+                    // 사용 칸(계획 87-3): 곁 장부에만 넣는다(`objects`는 그대로).
+                    EntryPayload::Normal(Command::Meter {
+                        at_ms,
+                        sent_at_ms,
+                        slots,
+                        ..
+                    }) => {
+                        if let Some(m) = &mut meter {
+                            m.meter(at_ms, sent_at_ms, slots, index)?;
+                        }
+                        Ok(index)
+                    }
                     EntryPayload::Normal(cmd) => {
-                        let settings = cmd.kind() == Kind::Settings;
+                        let settings = cmd.kind() == Some(Kind::Settings);
                         let pre = match &mut meter {
                             Some(m) => m.before(&objects, &names, &cmd)?,
                             None => None,
@@ -632,6 +645,13 @@ fn apply_command_keeping(
         // 겹쳐 싼 명령은 안의 것을 적용한다(이력은 바깥 `apply_entries`가 남긴다).
         Command::Attributed { command, .. } => {
             return apply_command_keeping(objects, names, *command, index, keep);
+        }
+        // 사용 칸은 `apply_entries`가 곁 장부에 넣는다. 출처로 싼 `Meter`는 만들지 않는다 — 와도 리소스를 바꾸지 않는다.
+        Command::Meter { node, .. } => {
+            return Ok(Err(Rejection::NotFound {
+                kind: Kind::Node,
+                id: node,
+            }));
         }
         Command::Delete {
             kind,

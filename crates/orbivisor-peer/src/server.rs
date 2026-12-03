@@ -44,7 +44,10 @@ use crate::guest::{
 };
 use crate::hardware::{BmcTestRequest, HardwareRequest, HardwareSource};
 use crate::history::{HistoryReadReply, HistoryRequest, MAX_HISTORY_READ, fit_reply};
-use crate::metering::{MAX_METERING_PAGE_BYTES, MeteringRangeRequest};
+use crate::metering::{
+    MAX_METERING_PAGE_BYTES, MeteringRangeRequest, OpenUsageReply, OpenUsageRequest,
+    OpenUsageSource,
+};
 use crate::metrics::{
     MAX_HISTORY_BYTES, MetricsReply, MetricsSource, PushMetricsHistoryReply,
     PushMetricsHistoryRequest,
@@ -100,6 +103,8 @@ pub struct PeerService {
     ai: Option<Arc<dyn crate::ai::AiSource>>,
     /// 이 노드의 VM 내보내기 파일(계획 72). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     exports: Option<Arc<dyn ExportSource>>,
+    /// 이 노드 계량기의 열린 칸(계획 87-3). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
+    open_usage: Option<Arc<dyn OpenUsageSource>>,
     /// Raft·리스가 아닌 처리(마이그레이션 받기, 콘솔 중계, UEFI 변수·감사 로그·지표 읽기)를 돌릴
     /// 실행기. 없으면 서버의 실행기에서 돈다.
     work: Option<Handle>,
@@ -127,6 +132,7 @@ impl PeerService {
             file_restore: None,
             ai: None,
             exports: None,
+            open_usage: None,
             work: None,
         }
     }
@@ -197,6 +203,12 @@ impl PeerService {
     /// 이 노드의 경보와 보낸 기록(계획 60 `ReadAlerts`)을 `source`로 읽어 준다. 없으면 `unimplemented`로 거부한다.
     pub fn with_alerts(mut self, source: Arc<dyn AlertsSource>) -> Self {
         self.alerts = Some(source);
+        self
+    }
+
+    /// 이 노드 계량기의 열린 칸(계획 87-3 `ReadOpenUsage`)을 `source`로 읽는다. 없으면 `unimplemented`로 거부한다.
+    pub fn with_open_usage(mut self, source: Arc<dyn OpenUsageSource>) -> Self {
+        self.open_usage = Some(source);
         self
     }
 
@@ -705,6 +717,21 @@ impl Peer for PeerService {
             .await?
             .map_err(|e| Status::internal(e.to_string()))?;
         Ok(Response::new(page))
+    }
+
+    async fn read_open_usage(
+        &self,
+        req: Request<OpenUsageRequest>,
+    ) -> Result<Response<OpenUsageReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .open_usage
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not meter usage"))?;
+        let vms = req.into_inner().vms;
+        Ok(Response::new(OpenUsageReply {
+            slots: source.open_usage(&vms),
+        }))
     }
 
     type UefiVarsStream = ReceiverStream<Result<UefiVarsChunk, Status>>;

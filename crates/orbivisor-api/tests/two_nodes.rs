@@ -110,6 +110,22 @@ struct Node {
     file_sessions: Arc<orbivisor_api::FileRestoreSessions>,
     /// 이 노드의 AI 도우미(계획 84 — API와 노드 간 서버가 함께 쓴다)
     ai: Arc<orbivisor_api::ai::service::AiService>,
+    /// Task 실행기가 부른 계량기의 마지막 읽기(계획 87-3)
+    meter: Arc<MeterReads>,
+}
+
+/// 계량기의 마지막 읽기를 부른 VM과 그때의 QEMU 상태(계획 87-3)
+struct MeterReads {
+    hv: Arc<MockHypervisor>,
+    seen: std::sync::Mutex<Vec<(Uuid, Option<RuntimeStatus>)>>,
+}
+
+#[async_trait::async_trait]
+impl orbivisor_driver::FinalRead for MeterReads {
+    async fn final_read(&self, id: Uuid) {
+        let status = self.hv.inspect(id).await.ok().flatten().map(|s| s.status);
+        self.seen.lock().unwrap().push((id, status));
+    }
 }
 
 impl Node {
@@ -167,11 +183,15 @@ impl Node {
             guest: Arc::new(NodeGuest {
                 hostname: format!("{name}-guest"),
                 passwords: Default::default(),
-                hv,
+                hv: hv.clone(),
             }),
             ai: Arc::new(orbivisor_api::ai::service::AiService::new(
                 root.path().join(format!("{id}-ai")),
             )),
+            meter: Arc::new(MeterReads {
+                hv: hv.clone(),
+                seen: Default::default(),
+            }),
             file_sessions: {
                 let dir = root.path().join(format!("{id}-fr"));
                 let state = common::file_restore::node_state(
@@ -315,6 +335,7 @@ impl Node {
         config.firmware = Some(firmware);
         // opld처럼 노드 비우기 Task가 API 상태를 쓴다.
         config.api = Some(state.clone());
+        config.final_read = Some(self.meter.clone());
         self.reconciler = Some(reconciler);
         self.runner_config = Some(config);
         self.start_runner().await;
@@ -977,6 +998,11 @@ async fn running_vm_migrates_to_the_other_node() {
     assert_eq!(vm_now.status.firmware_node, Some(b.id));
     assert!(vm_now.status.firmware_copies.is_empty());
     assert_eq!(runtime_status(&a, vm.id).await, None);
+    // 계획 87-3: 원본은 멈춘(`postmigrate`) QEMU를 끄기 직전에 계량기를 마지막으로 읽었다.
+    let reads = a.meter.seen.lock().unwrap().clone();
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(reads[0].0, vm.id);
+    assert!(reads[0].1.is_some(), "{reads:?}");
     b_reconciler.end_migration(vm.id);
     // B의 reconciler가 받은 QEMU를 넘겨받아 이어서 실행한다(새로 띄우지 않는다).
     wait_vm(&b, vm.id, "running on B", |v| {

@@ -157,8 +157,11 @@ pub(crate) async fn execute(
             }
             // 출처를 단 쓰기의 시각은 리더가 제안 직전에 찍는다(따르미가 보낸 값은 쓰지 않는다) — 상태 머신의 보존
             // 한도가 노드 시계가 아니라 이 값을 본다(계획 73 §7.3).
-            if let Command::Attributed { meta, .. } = &mut command {
-                meta.at_ms = now_ms();
+            match &mut command {
+                Command::Attributed { meta, .. } => meta.at_ms = now_ms(),
+                // 사용 칸(계획 87-3)도 리더 시각을 받는다 — 상태 머신이 노드 시각과 견주어 시계 차를 표시한다.
+                Command::Meter { at_ms, .. } => *at_ms = now_ms(),
+                _ => {}
             }
             let resp = tokio::time::timeout(timeout, raft.client_write(command))
                 .await

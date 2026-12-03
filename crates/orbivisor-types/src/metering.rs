@@ -25,6 +25,8 @@ pub const RETENTION_YEARS: std::ops::RangeInclusive<u32> = 1..=10;
 
 pub const MS_PER_HOUR: u64 = 3_600_000;
 pub const MS_PER_DAY: u64 = 86_400_000;
+/// `Command::Meter` 하나에 싣는 시간 칸 수 상한(설계 §4.1 — 노드 하나·시간 하나에 엔트리 하나, VM 256개마다 나눔)
+pub const MAX_METER_SLOTS: usize = 256;
 /// 보존의 "해"(윤년 평균, 365.25일)
 pub const MS_PER_YEAR: u64 = 31_557_600_000;
 

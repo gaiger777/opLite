@@ -170,6 +170,12 @@ fn main() {
             "crate::metering::MeteringRangeRequest",
             "orbivisor_cluster::metering::MeteringPage",
         ))
+        .method(json(
+            "read_open_usage",
+            "ReadOpenUsage",
+            "crate::metering::OpenUsageRequest",
+            "crate::metering::OpenUsageReply",
+        ))
         .method(
             Method::builder()
                 .name("uefi_vars")

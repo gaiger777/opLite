@@ -56,7 +56,10 @@ pub use guest::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,
 };
 pub use hardware::{BmcTestRequest, HardwareRequest, HardwareSource};
-pub use metering::{MAX_METERING_PAGE_BYTES, MeteringRangeRequest};
+pub use metering::{
+    MAX_METERING_PAGE_BYTES, MeteringRangeRequest, OpenUsageReply, OpenUsageRequest,
+    OpenUsageSource,
+};
 pub use metrics::{
     HistoryError, MAX_HISTORY_BYTES, MetricsReply, MetricsSource, PushMetricsHistoryReply,
     PushMetricsHistoryRequest,

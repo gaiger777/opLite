@@ -11,7 +11,9 @@ use openraft::SnapshotPolicy;
 use orbivisor_cluster::ChangeContext;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_types::history::{Actor, ChangeMeta, ChangeSource};
-use orbivisor_types::metering::{EventKind, MeteringSettings, Shape, SubjectKind};
+use orbivisor_types::metering::{
+    EventKind, MS_PER_HOUR, MeteringSettings, Quality, Shape, SubjectKind, UsageSlot, utc_day,
+};
 use orbivisor_types::node::{FEATURES, METERING, Node, NodeSpec, NodeStatus};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
@@ -255,4 +257,80 @@ async fn a_member_that_caught_up_by_snapshot_fills_its_gap_from_a_peer() {
         tc.get(n4).metering_state().unwrap().active,
         tc.get(leader).metering_state().unwrap().active
     );
+}
+
+/// 계획 87-3: 노드가 낸 `Meter`는 리더 시각을 받아 구성원 셋의 곁 장부에 같게 들어가고, 노드 시계가 10분 늦으면 칸에
+/// `clock_skew`가 붙는다. 따르미가 내도 리더로 간다.
+#[tokio::test]
+async fn meter_is_leader_stamped_and_lands_on_every_member() {
+    let tc = TestCluster::start_forwarding(3).await;
+    let leader = tc.leader().await;
+    advertise(&tc, leader, FEATURES).await;
+    turn_on(&tc, leader).await;
+    let follower = *tc.nodes.keys().find(|id| **id != leader).unwrap();
+    let c = tc.get(follower);
+    let vm = uuid::Uuid::from_u128(4242);
+    let hour = now_ms() / MS_PER_HOUR - 1;
+    let slot = |n: u64| UsageSlot {
+        vm,
+        hour,
+        node: follower.0,
+        instance: 1,
+        net_rx_packets: n,
+        measured_ms: MS_PER_HOUR,
+        ..UsageSlot::default()
+    };
+    let on_time = c
+        .meter(hour, now_ms(), vec![slot(42)])
+        .await
+        .unwrap()
+        .unwrap();
+    let skewed = c
+        .meter(
+            hour,
+            now_ms() - 10 * 60_000,
+            vec![UsageSlot { rev: 1, ..slot(43) }],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(skewed > on_time);
+    for id in tc.nodes.keys() {
+        tc.wait_applied(*id, skewed).await;
+    }
+    let day = utc_day(hour * MS_PER_HOUR);
+    for n in tc.nodes.values() {
+        let got = n.metering_usage(vm, day).unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].raft_index, skewed);
+        assert_eq!(got[0].slot.net_rx_packets, 43);
+        assert!(got[0].slot.quality.has(Quality::CLOCK_SKEW));
+    }
+    let digests: BTreeSet<u64> = tc
+        .nodes
+        .values()
+        .map(|n| n.metering_digest().unwrap())
+        .collect();
+    assert_eq!(digests.len(), 1, "{digests:?}");
+}
+
+/// 기능 `metering`을 모르는 노드가 있으면 `Meter`를 내지 않는다(옛 노드는 못 푼다) — 부른 쪽이 대기열에 둔다.
+#[tokio::test]
+async fn meter_waits_until_every_node_has_the_feature() {
+    let tc = TestCluster::start(1).await;
+    let leader = tc.leader().await;
+    let old: Vec<&str> = FEATURES
+        .iter()
+        .copied()
+        .filter(|f| *f != METERING)
+        .collect();
+    advertise(&tc, leader, &old).await;
+    let c = tc.get(leader);
+    let slot = UsageSlot {
+        vm: uuid::Uuid::from_u128(1),
+        hour: 1,
+        node: leader.0,
+        ..UsageSlot::default()
+    };
+    assert_eq!(c.meter(1, now_ms(), vec![slot]).await.unwrap(), None);
 }

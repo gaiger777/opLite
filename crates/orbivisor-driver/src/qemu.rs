@@ -1753,19 +1753,42 @@ impl Hypervisor for QemuHypervisor {
     }
 
     async fn disk_stats(&self, id: Uuid) -> Result<DiskCounters, DriverError> {
-        let handle = self.running_handle(id)?;
-        let r = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.query_blockstats()).await;
-        let stats = flatten(r, "QMP query-blockstats")?;
-        // 디스크는 장치 id `disk{i}-dev`로 고른다. 맨 위 노드는 블록 작업 중 필터 노드로 바뀐다.
-        Ok(stats
-            .iter()
-            .filter(|s| s.qdev.as_deref().and_then(disk_device_index).is_some())
-            .fold(DiskCounters::default(), |sum, s| DiskCounters {
+        Ok(self.disk_stats_by_device(id).await?.iter().fold(
+            DiskCounters::default(),
+            |sum, (_, s)| DiskCounters {
                 rd_bytes: sum.rd_bytes + s.rd_bytes,
                 wr_bytes: sum.wr_bytes + s.wr_bytes,
                 rd_operations: sum.rd_operations + s.rd_operations,
                 wr_operations: sum.wr_operations + s.wr_operations,
-            }))
+            },
+        ))
+    }
+
+    async fn disk_stats_by_device(
+        &self,
+        id: Uuid,
+    ) -> Result<Vec<(String, DiskCounters)>, DriverError> {
+        let handle = self.running_handle(id)?;
+        let r = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.query_blockstats()).await;
+        let stats = flatten(r, "QMP query-blockstats")?;
+        // 디스크는 장치 id `disk{i}-dev`로 고른다. 맨 위 노드는 블록 작업 중 필터 노드로 바뀐다.
+        let mut out: Vec<(String, DiskCounters)> = stats
+            .iter()
+            .filter_map(|s| {
+                let i = s.qdev.as_deref().and_then(disk_device_index)?;
+                Some((
+                    format!("disk{i}"),
+                    DiskCounters {
+                        rd_bytes: s.rd_bytes,
+                        wr_bytes: s.wr_bytes,
+                        rd_operations: s.rd_operations,
+                        wr_operations: s.wr_operations,
+                    },
+                ))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(out)
     }
 
     async fn guest_ping(&self, id: Uuid) -> Result<bool, DriverError> {
@@ -7464,6 +7487,18 @@ time.sleep(60)
             }
         );
         assert_eq!(sent(&fake, &["query-blockstats"]).len(), 1);
+        // 장치별(계획 87-3 계량기): 이름은 `disk{i}`, 합은 위와 같다.
+        let by_device = hv.disk_stats_by_device(id).await.unwrap();
+        assert!(by_device.iter().all(|(name, _)| name.starts_with("disk")));
+        let sum = by_device.iter().fold((0, 0, 0, 0), |a, (_, d)| {
+            (
+                a.0 + d.rd_bytes,
+                a.1 + d.wr_bytes,
+                a.2 + d.rd_operations,
+                a.3 + d.wr_operations,
+            )
+        });
+        assert_eq!(sum, (4196, 1224, 4, 6));
         assert!(matches!(
             hv.disk_stats(Uuid::now_v7()).await,
             Err(DriverError::NotRunning(_))

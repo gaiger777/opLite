@@ -93,6 +93,7 @@ pub fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         firewall: None,
         replica_dir: "/nonexistent/opl-replicas".into(),
         host_alloc: Arc::new(orbivisor_reconciler::HostAllocator::new(node, None)),
+        final_read: None,
     }
 }
 

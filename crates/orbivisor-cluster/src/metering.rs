@@ -47,6 +47,9 @@ const SUBJECTS: TableDefinition<(u8, u128), &[u8]> = TableDefinition::new("subje
 /// 시간 칸: (UTC 날, VM) → 그 날의 칸들(varint + lz4). 날이 앞이라 쓰기가 뒤에 붙어(B-트리 잎이 꽉 참) 보존도 날 범위
 /// 하나로 지운다. VM 하나의 한 해는 날마다 한 번 찾는다(365번).
 const USAGE_DAY: TableDefinition<(u32, u128), &[u8]> = TableDefinition::new("usage_day");
+/// 시간 칸의 index 차례(메우기 — 계획 87-3): (그 칸들을 쓴 Raft index, UTC 날) → (). 메우기가 구간의 엔트리가 쓴 날만
+/// 훑는다(날 줄 전체를 훑지 않는다). 보존이 날 줄을 접을 때 함께 지운다.
+const USAGE_SEQ: TableDefinition<(u64, u32), ()> = TableDefinition::new("usage_seq");
 /// 날 합(보존 기간이 지난 시간 칸을 접은 것): (UTC 날, VM) → `UsageTotals` varint 묶음
 const USAGE_DAILY: TableDefinition<(u32, u128), &[u8]> = TableDefinition::new("usage_daily");
 /// 메타: 판·인스턴스·빈 구간·켜진 구간·마지막 보존 정리
@@ -60,6 +63,9 @@ const KEY_PRUNED_DAY: &str = "pruned_day";
 
 /// `cluster.redb` 메타 표의 책갈피 키
 pub(crate) const KEY_BOOKMARK: &str = "metering_bookmark";
+
+/// 노드 시계가 리더 시계와 이보다 더 다르면 그 `Meter`의 칸에 `clock_skew`를 단다(설계 §5.1)
+pub const CLOCK_SKEW_MS: u64 = 60_000;
 
 /// 보존 정리 한 번(거래 하나)이 지우거나 접는 줄 수 상한 — 저장소 스레드를 오래 잡지 않는다
 pub const PRUNE_BUDGET: usize = 2_000;
@@ -182,6 +188,7 @@ impl Ledger {
             txn.open_table(EVENT_SEQ)?;
             txn.open_table(SUBJECTS)?;
             txn.open_table(USAGE_DAY)?;
+            txn.open_table(USAGE_SEQ)?;
             txn.open_table(USAGE_DAILY)?;
             let mut meta = txn.open_table(META)?;
             match get_json::<u32>(&meta, KEY_VERSION)? {
@@ -301,8 +308,7 @@ impl Ledger {
         Ok(h.0)
     }
 
-    /// 시간 칸을 넣는다(칸 열쇠 (VM, 시간, 노드, 인스턴스)로 덮어쓰고 낮은 `rev`는 무시 — 87-3의 `Meter` 명령이 쓴다).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// 시간 칸을 넣는다(칸 열쇠 (VM, 시간, 노드, 인스턴스)로 덮어쓰고 낮은 `rev`는 무시 — `Meter` 명령이 쓴다).
     pub(crate) fn put_usage(
         txn: &WriteTransaction,
         raft_index: u64,
@@ -318,8 +324,10 @@ impl Ledger {
                 });
         }
         let mut table = txn.open_table(USAGE_DAY)?;
+        let mut seq = txn.open_table(USAGE_SEQ)?;
         for ((vm, day), incoming) in days {
             merge_day(&mut table, vm, day, incoming)?;
+            seq.insert((raft_index, day), ())?;
         }
         Ok(())
     }
@@ -383,29 +391,38 @@ impl Ledger {
                 }
             }
         }
-        // 시간 칸: 그 구간의 엔트리가 쓴 칸이 든 날 줄 전부(받는 쪽은 칸 열쇠로 합친다 — 더 받아도 같다)
+        // 시간 칸: 그 구간의 엔트리가 쓴 날(`usage_seq`)의 줄 가운데 그 구간의 칸이 든 것(받는 쪽은 칸 열쇠로 합친다 — 더
+        // 받아도 같다)
         let usage = txn.open_table(USAGE_DAY)?;
-        let range = match usage_from {
-            Some(k) => usage.range(k..)?,
-            None => usage.range((0u32, 0u128)..)?,
-        };
-        for (n, item) in range.enumerate() {
-            let (k, v) = item?;
-            if n == 0 && usage_from.is_some() {
-                continue;
-            }
-            let (day, vm) = k.value();
-            let slots = decode_slots(v.value())?;
-            if slots.iter().any(|s| (from..=to).contains(&s.raft_index)) {
-                used += v.value().len() * 8;
-                page.usage.push((Uuid::from_u128(vm), day, slots));
-            }
-            if used >= budget {
-                page.next = Some(MeteringCursor::Usage {
-                    vm: Uuid::from_u128(vm),
-                    day,
-                });
-                return Ok(page);
+        let mut days = BTreeSet::new();
+        for item in txn
+            .open_table(USAGE_SEQ)?
+            .range((from, 0u32)..=(to, u32::MAX))?
+        {
+            days.insert(item?.0.value().1);
+        }
+        for day in days {
+            use std::ops::Bound;
+            let start = match usage_from {
+                Some((d, _)) if d > day => continue,
+                Some((d, vm)) if d == day => Bound::Excluded((day, vm)),
+                _ => Bound::Included((day, 0u128)),
+            };
+            for item in usage.range((start, Bound::Included((day, u128::MAX))))? {
+                let (k, v) = item?;
+                let (day, vm) = k.value();
+                let slots = decode_slots(v.value())?;
+                if slots.iter().any(|s| (from..=to).contains(&s.raft_index)) {
+                    used += v.value().len() * 8;
+                    page.usage.push((Uuid::from_u128(vm), day, slots));
+                }
+                if used >= budget {
+                    page.next = Some(MeteringCursor::Usage {
+                        vm: Uuid::from_u128(vm),
+                        day,
+                    });
+                    return Ok(page);
+                }
             }
         }
         Ok(page)
@@ -430,7 +447,11 @@ impl Ledger {
                 refresh_subject(&events, &mut subjects, kind, subject)?;
             }
             let mut usage = txn.open_table(USAGE_DAY)?;
+            let mut usage_seq = txn.open_table(USAGE_SEQ)?;
             for (vm, day, slots) in &page.usage {
+                for s in slots {
+                    usage_seq.insert((s.raft_index, *day), ())?;
+                }
                 merge_day(&mut usage, *vm, *day, slots.clone())?;
             }
             if !page.active.is_empty() {
@@ -503,6 +524,18 @@ impl Ledger {
                 }
                 daily.insert(key, encode_totals(&total).as_slice())?;
                 report.folded_days += 1;
+            }
+            // 접은 날의 index 차례 줄(날 줄보다 훨씬 적다 — 노드마다 시간당 하나)
+            let mut usage_seq = txn.open_table(USAGE_SEQ)?;
+            let mut old = Vec::new();
+            for item in usage_seq.iter()? {
+                let key = item?.0.value();
+                if key.1 < fold_before {
+                    old.push(key);
+                }
+            }
+            for key in old {
+                usage_seq.remove(key)?;
             }
             // 2. 날 합 보존
             let old: Vec<(u32, u128)> = daily
@@ -981,7 +1014,9 @@ impl<'l> Batch<'l> {
         names: &Names,
         command: &Command,
     ) -> Result<Option<Pre>, StoreError> {
-        let kind = command.kind();
+        let Some(kind) = command.kind() else {
+            return Ok(None);
+        };
         if kind == Kind::Settings {
             return Ok(Some(Pre::Settings {
                 was: self.enabled(objects, names)?,
@@ -1012,6 +1047,7 @@ impl<'l> Batch<'l> {
             | Command::UpdateStatus { id, .. }
             | Command::UpdateStatusIf { id, .. }
             | Command::Delete { id, .. } => *id,
+            Command::Meter { .. } => return Ok(None),
             Command::Attributed { .. } => unreachable!("inner() unwraps attributed commands"),
         };
         let Some(bytes) = objects.get((kind.as_str(), id.as_u128()))? else {
@@ -1239,6 +1275,27 @@ impl<'l> Batch<'l> {
             .insert((index, key.0, key.1), at)?;
         refresh_subject(&events, &mut txn.open_table(SUBJECTS)?, key.0, key.1)?;
         Ok(())
+    }
+
+    /// 사용 칸 명령(`Command::Meter`, 계획 87-3): 곁 장부 거래로 칸을 넣는다(칸 열쇠로 덮어씀·높은 `rev`가 이김). 리더가
+    /// 찍은 시각과 노드가 보낸 시각이 [`CLOCK_SKEW_MS`]보다 더 다르면 칸마다 `clock_skew`를 단다(노드 시계로 정시를 잘랐다).
+    pub(crate) fn meter(
+        &mut self,
+        at_ms: u64,
+        sent_at_ms: u64,
+        mut slots: Vec<UsageSlot>,
+        index: u64,
+    ) -> Result<(), StoreError> {
+        self.bookmark.clock_ms = self.bookmark.clock_ms.max(at_ms);
+        if slots.is_empty() {
+            return Ok(());
+        }
+        if at_ms != 0 && at_ms.abs_diff(sent_at_ms) > CLOCK_SKEW_MS {
+            for s in &mut slots {
+                s.quality = s.quality.with(Quality::CLOCK_SKEW);
+            }
+        }
+        Ledger::put_usage(self.txn()?, index, &slots)
     }
 
     /// 묶음 끝: 책갈피를 `cluster.redb` 메타에 쓰고(부른 쪽이 그 거래를 커밋한다), 곁 장부 거래가 있으면 먼저 커밋한다

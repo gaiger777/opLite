@@ -661,6 +661,131 @@ fn usage_slots_merge_by_key_and_rev() {
     assert_eq!(fold_day(slots.iter().map(|s| &s.slot)).net_rx_packets, 357);
 }
 
+fn meter(node: u128, at_ms: u64, sent_at_ms: u64, slots: Vec<UsageSlot>) -> Command {
+    Command::Meter {
+        node: Uuid::from_u128(node),
+        hour: slots.first().map_or(0, |s| s.hour),
+        sent_at_ms,
+        at_ms,
+        slots,
+    }
+}
+
+/// 계획 87-3: `Meter`는 곁 장부의 시간 칸에만 들어간다 — 같은 명령 두 번은 한 번, 늦은 `rev`가 이기고 낮은 `rev` 재전송은
+/// 무시, 노드 시계가 리더와 60초 넘게 다르면 `clock_skew`(60초 딱은 아님). 메우기는 그 index가 쓴 칸만 낸다.
+#[test]
+fn meter_commands_land_once_and_late_revisions_win() {
+    let mut f = Fixture::new();
+    let h = T0 / MS_PER_HOUR;
+    let at = (h + 1) * MS_PER_HOUR + 120_000;
+    let first = meter(5, at, at, vec![slot(1, h, 5, 0, 100), slot(2, h, 5, 0, 10)]);
+    let results = f.apply(vec![
+        first.clone(),
+        first,
+        meter(5, at + 1_000, at + 1_000, vec![slot(1, h, 5, 1, 150)]),
+        meter(5, at + 2_000, at + 2_000, vec![slot(1, h, 5, 0, 100)]),
+        meter(6, at, at - 60_001, vec![slot(3, h, 6, 0, 5)]),
+        meter(6, at, at + 60_000, vec![slot(4, h, 6, 0, 5)]),
+        meter(6, at, at, Vec::new()),
+    ]);
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    let day = utc_day(T0);
+    let of = |vm: u128| f.ledger.usage_of(Uuid::from_u128(vm), day).unwrap();
+    let one = of(1);
+    assert_eq!(one.len(), 1);
+    assert_eq!(
+        (
+            one[0].slot.rev,
+            one[0].slot.net_rx_packets,
+            one[0].raft_index
+        ),
+        (1, 150, 3)
+    );
+    assert_eq!(
+        of(2)
+            .iter()
+            .map(|s| (s.slot.net_rx_packets, s.raft_index))
+            .collect::<Vec<_>>(),
+        [(10, 2)]
+    );
+    assert!(of(3)[0].slot.quality.has(Quality::CLOCK_SKEW));
+    assert!(!of(4)[0].slot.quality.has(Quality::CLOCK_SKEW));
+    // `Meter`는 리소스를 만들지 않는다(사건도 없다).
+    assert!(f.ledger.subjects().unwrap().is_empty());
+    // 메우기: index 3이 쓴 칸은 VM 1의 날 줄뿐
+    let page = f.ledger.export_range(3, 3, None, usize::MAX).unwrap();
+    let vms: Vec<Uuid> = page.usage.iter().map(|u| u.0).collect();
+    assert_eq!(vms, [Uuid::from_u128(1)]);
+    // 곁 장부 커밋 뒤 `cluster.redb` 커밋 전에 죽은 것처럼 다시 적용해도 같다.
+    let digest = f.ledger.digest().unwrap();
+    let mut again = f.reopened();
+    again.apply(vec![
+        meter(5, at, at, vec![slot(1, h, 5, 0, 100), slot(2, h, 5, 0, 10)]),
+        meter(5, at, at, vec![slot(1, h, 5, 0, 100), slot(2, h, 5, 0, 10)]),
+        meter(5, at + 1_000, at + 1_000, vec![slot(1, h, 5, 1, 150)]),
+        meter(5, at + 2_000, at + 2_000, vec![slot(1, h, 5, 0, 100)]),
+        meter(6, at, at - 60_001, vec![slot(3, h, 6, 0, 5)]),
+        meter(6, at, at + 60_000, vec![slot(4, h, 6, 0, 5)]),
+        meter(6, at, at, Vec::new()),
+    ]);
+    assert_eq!(f.ledger.digest().unwrap(), digest);
+}
+
+/// 메우기는 index 구간이 쓴 날(`usage_seq`)만 훑는다: 다른 날의 줄은 내지 않고, 작은 예산으로 쪽을 나눠도 같은 줄을 낸다.
+/// 보존이 날 줄을 접으면 그 날의 차례 줄도 지운다.
+#[test]
+fn refill_scans_only_the_days_the_range_wrote() {
+    let l = Ledger::open_in_memory().unwrap();
+    let h0 = T0 / MS_PER_HOUR;
+    // 날마다(30일) VM 50개의 칸을 엔트리 하나로
+    for d in 0..30u64 {
+        let slots: Vec<UsageSlot> = (0..50)
+            .map(|vm| slot(vm + 1, h0 + d * 24 + 3, 5, 0, d + 1))
+            .collect();
+        put(&l, 100 + d, &slots);
+    }
+    // 늦은 몫: index 200이 3일째 칸 하나를 고침
+    put(&l, 200, &[slot(7, h0 + 2 * 24 + 3, 5, 1, 999)]);
+    let all = |from, to, budget| {
+        let mut out = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = l.export_range(from, to, cursor, budget).unwrap();
+            out.extend(page.usage.iter().map(|(vm, day, _)| (*day, vm.as_u128())));
+            match page.next {
+                Some(c) => cursor = Some(c),
+                None => return out,
+            }
+        }
+    };
+    let day0 = utc_day(T0);
+    let one = all(105, 105, usize::MAX);
+    assert_eq!(one.len(), 50);
+    assert!(one.iter().all(|(d, _)| *d == day0 + 5));
+    assert_eq!(all(200, 200, usize::MAX), [(day0 + 2, 7)]);
+    // 쪽 나눔(작은 예산)도 같은 줄 — VM 7의 3일째 칸은 index 200이 덮어써 이 구간에서 빠진다.
+    let paged = all(100, 129, 1);
+    assert_eq!(paged.len(), 30 * 50 - 1);
+    assert_eq!(paged, all(100, 129, usize::MAX));
+    // 보존: 모든 날을 접으면 차례 줄도 없다.
+    let settings = MeteringSettings {
+        hourly_retention_days: 31,
+        ..MeteringSettings::default()
+    };
+    let later = T0 + 100 * MS_PER_DAY;
+    while l.prune(later, settings).unwrap().more {}
+    assert!(all(0, u64::MAX, usize::MAX).is_empty());
+    let txn = l.db.begin_read().unwrap();
+    assert!(
+        txn.open_table(USAGE_SEQ)
+            .unwrap()
+            .iter()
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
 #[test]
 fn slot_rows_round_trip() {
     let slots: Vec<StoredSlot> = (0..24)
@@ -780,7 +905,7 @@ fn retention_folds_hours_and_keeps_the_last_event_before_the_cutoff() {
     );
 }
 
-/// 크기(설계 §4.3, 리뷰의 "실험실 12시간 결과" 교훈): 보존보다 긴 자료를 넣고 접기를 12바퀴 하면 파일이 정상 상태에 머문다(±10%).
+/// 크기(설계 §4.3, 리뷰의 "실험실 12시간 결과" 교훈): 보존보다 긴 자료를 넣고 접기를 16바퀴 하면 파일이 정상 상태에 머문다(±10%).
 /// 줄 크기도 잰다(시간 칸 날 줄·사건).
 #[test]
 fn the_ledger_file_stays_bounded_under_insert_and_prune() {
@@ -797,7 +922,7 @@ fn the_ledger_file_stays_bounded_under_insert_and_prune() {
     let day0 = T0 / MS_PER_DAY;
     let mut index = 0;
     let mut sizes = Vec::new();
-    for round in 0..12u64 {
+    for round in 0..16u64 {
         // 한 "해"는 60일(시험 시간) — 날마다 VM마다 24칸
         for d in 0..60u64 {
             let day = day0 + round * 60 + d;
@@ -864,7 +989,9 @@ fn the_ledger_file_stays_bounded_under_insert_and_prune() {
         v.iter().sum::<usize>() / v.len().max(1)
     };
     println!("metering ledger file per round: {sizes:?}; usage day row {row} B; event {event} B");
-    let steady = &sizes[7..];
+    // redb가 파일을 한 번 계단으로 늘린 뒤(시간 칸 index 표 `usage_seq`를 더한 87-3부터 8바퀴째) 같은 크기에 머문다 —
+    // 30바퀴까지 재어도 8바퀴째부터 같았다.
+    let steady = &sizes[9..];
     let (min, max) = (steady.iter().min().unwrap(), steady.iter().max().unwrap());
     assert!(
         (*max as f64) <= (*min as f64) * 1.1,

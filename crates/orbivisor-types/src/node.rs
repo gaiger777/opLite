@@ -584,9 +584,9 @@ pub const HARDWARE_HEALTH: &str = "hardware-health";
 pub const AI_ASSISTANT: &str = "ai-assistant";
 
 /// VM 사용량 계량(계획 87 §8.1): 설정 `metering`, 상태 머신의 할당 사건과 곁 장부(`metering.redb`), VM·볼륨 status 쓰기를
-/// 리더 시각으로 싸기(`Command::Attributed`), 노드 사이 RPC `ReadMeteringRange`. 옛 노드는 설정의 새 칸과 싼 status 쓰기를
-/// 풀지 못하므로 모든 노드가 알릴 때만 리더가 계량을 켜고(한 번) status 쓰기를 싼다(켠 뒤 옛 판으로 되돌리기는 지원하지
-/// 않음).
+/// 리더 시각으로 싸기(`Command::Attributed`), 노드 사이 RPC `ReadMeteringRange`, 노드 계량기의 사용 칸 명령 `Command::Meter`와
+/// 열린 칸 RPC `ReadOpenUsage`(87-3). 옛 노드는 설정의 새 칸·싼 status 쓰기·`Meter`를 풀지 못하므로 모든 노드가 알릴 때만
+/// 리더가 계량을 켜고(한 번) status 쓰기를 싸며 노드가 `Meter`를 낸다(켠 뒤 옛 판으로 되돌리기는 지원하지 않음).
 pub const METERING: &str = "metering";
 /// 오버커밋률(계획 86): 설정 `overcommit`(CPU·메모리 비율, 노드별 덮어쓰기, 메모리 위험 확인)과 그 한도를 지키는 배치.
 /// 옛 노드는 설정의 새 칸을 풀지 못하므로(`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).

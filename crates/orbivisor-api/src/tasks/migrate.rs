@@ -1251,6 +1251,10 @@ async fn apply_moves(ctx: &Ctx, id: Uuid, deadline: Instant) -> bool {
 /// 디스크를 끈다(복사한 디스크는 `copies`, 원본 기록 파일의 풀로). 다른 상태의 QEMU는 끄지 않고, QEMU가
 /// 남아 있으면 디스크도 그대로 둔다. QEMU가 없으면 참이다.
 async fn stop_source(ctx: &Ctx, vm: &Vm, copies: &[RecordedVolume]) -> bool {
+    // 계량(계획 87-3): 넘긴 뒤 원본 QEMU가 쓴 마지막 몇 초를 끄기 전에 읽는다.
+    if let Some(meter) = &ctx.config.final_read {
+        meter.final_read(vm.id).await;
+    }
     let stopped = match ctx.hv.stop_migrated(vm.id).await {
         Ok(true) => true,
         Ok(false) => matches!(ctx.hv.inspect(vm.id).await, Ok(None)),
