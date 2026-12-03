@@ -61,6 +61,8 @@ mod node_hardware;
 mod numa;
 pub mod oidc;
 mod oidc_login;
+#[cfg(test)]
+mod overcommit_equivalence;
 pub mod ovn_sync;
 mod permissions;
 pub mod placement;

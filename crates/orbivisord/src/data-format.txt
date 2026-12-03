@@ -50,3 +50,5 @@
 1 c8a8c6267a4ffa74ef560ef98139638e868def0026cb5fab9e1bd0074f1aad5a
 # 계획 84-8과 대시보드 2차를 합침(main 합치기): 제안·미리 보기의 경고가 AiWarning{code,params,message}(API 보기 타입 — 저장 자료형 아님; peer AiProposalAct::Stale.warnings도 같은 타입이나 계획 84는 아직 나가지 않은 판), 용량 응답의 "만든 것" 칸 — 같은 번호
 1 34cdc66e572542563104ed6413b96d96b694c1e10c1459d9c17550dde04519b3
+# 계획 86-1: 설정 overcommit(cpu_pct·memory_pct·memory_ack·nodes — 선택 칸, 없으면 쓰지 않아 옛 모양 그대로; 기능 상수 overcommit 뒤에만 쓰이므로 섞인 판에서 옛 노드가 읽지 않음) — 같은 번호
+1 b6aefd94d8bdfa064d732ccb182b590ea68b3d3d40df1fa5825fde9b7a992391

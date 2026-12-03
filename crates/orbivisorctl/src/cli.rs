@@ -540,6 +540,25 @@ enum NodeCmd {
         #[command(flatten)]
         stats: StatsArgs,
     },
+    /// 노드의 오버커밋 배수(계획 86): 주지 않으면 실효 배수와 그 출처(이 노드·클러스터)를 보이고, `--cpu`·`--memory`는 이
+    /// 노드만 덮어쓰며, `--reset`은 덮어쓰기를 지워 클러스터 값을 따르게 한다(admin). 클러스터 한도가 꺼져 있으면 먼저
+    /// `settings set overcommit=on`.
+    #[command(group(ArgGroup::new("ratio").multiple(true).args(["cpu", "memory"]).conflicts_with("reset")))]
+    Overcommit {
+        node: String,
+        /// 공유 CPU 스레드 하나에 내줄 vCPU 배수(1.0~16.0)
+        #[arg(long)]
+        cpu: Option<String>,
+        /// 보통 메모리 대비 배수(0.5~1.5). 1.0을 넘으면 `--acknowledge-memory-risk`
+        #[arg(long)]
+        memory: Option<String>,
+        /// 이 노드의 덮어쓰기를 지운다.
+        #[arg(long)]
+        reset: bool,
+        /// 메모리 배수 1.0 초과의 위험을 안다고 확인한다.
+        #[arg(long)]
+        acknowledge_memory_risk: bool,
+    },
     /// 얼린 노드(호스트 종료 정책 `freeze`로 HA VM을 끄고 꺼진 노드)의 표시를 지워 리더가 그 HA VM을 다른 노드로
     /// 옮기게 한다. 돌아오지 않는 노드에 쓴다(오프라인일 때만).
     Unfreeze {
@@ -1029,6 +1048,86 @@ async fn node_unfreeze(
     writeln!(
         out,
         "node {node}: shutdown mark cleared; HA moves its VMs to other nodes"
+    )?;
+    Ok(())
+}
+
+/// `node overcommit`의 바꿀 값
+struct NodeOvercommitChange {
+    cpu: Option<String>,
+    memory: Option<String>,
+    reset: bool,
+    acknowledge_memory_risk: bool,
+}
+
+/// 백분율을 "×4.0"·"×1.25"처럼
+fn ratio_text(pct: u64) -> String {
+    let (whole, frac) = (pct / 100, pct % 100);
+    if frac.is_multiple_of(10) {
+        format!("×{whole}.{}", frac / 10)
+    } else {
+        format!("×{whole}.{frac:02}")
+    }
+}
+
+/// 설정 `overcommit`에서 노드 `id`의 실효 배수 한 줄: `CPU ×8.0 (this node), memory ×1.0 (cluster)`
+fn node_overcommit_line(overcommit: &Value, id: &str) -> String {
+    if !overcommit.is_object() {
+        return "no overcommit limits (the cluster setting is off; `settings set overcommit=on`)"
+            .to_string();
+    }
+    let own = &overcommit["nodes"][id];
+    let part = |field: &str| match own[field].as_u64() {
+        Some(p) => format!("{} (this node)", ratio_text(p)),
+        None => format!(
+            "{} (cluster)",
+            ratio_text(overcommit[field].as_u64().unwrap_or(0))
+        ),
+    };
+    format!("CPU {}, memory {}", part("cpu_pct"), part("memory_pct"))
+}
+
+/// `node overcommit`: 노드의 오버커밋 배수를 보이거나 이 노드만 덮어쓴다(설정 `overcommit.nodes.{id}` 병합).
+async fn node_overcommit(
+    client: &Client,
+    node: &str,
+    change: &NodeOvercommitChange,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let found = client.get(&format!("/nodes/{}", seg(node))).await?;
+    let id = found["id"].as_str().context("node without id")?.to_string();
+    let name = found["name"].as_str().unwrap_or(node).to_string();
+    let settings = if change.cpu.is_none() && change.memory.is_none() && !change.reset {
+        client.get("/settings").await?
+    } else {
+        let entry = if change.reset {
+            Value::Null
+        } else {
+            let mut e = json!({});
+            if let Some(v) = &change.cpu {
+                e["cpu_pct"] = json!(overcommit_pct("--cpu", v)?);
+            }
+            if let Some(v) = &change.memory {
+                e["memory_pct"] = json!(overcommit_pct("--memory", v)?);
+            }
+            e
+        };
+        let mut body = json!({ "overcommit": { "nodes": { id.clone(): entry } } });
+        if change.acknowledge_memory_risk {
+            body["acknowledge_memory_risk"] = json!(true);
+        }
+        client.patch("/settings", &body).await?
+    };
+    let overcommit = &settings["spec"]["overcommit"];
+    if json_out {
+        print_json(out, overcommit)?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "node {name}: {}",
+        node_overcommit_line(overcommit, &id)
     )?;
     Ok(())
 }
@@ -4247,13 +4346,18 @@ enum SettingsCmd {
     /// `dr_max_parallel`(DR 실행 하나의 동시 복원·시작 수 1~32, 기본 4 — 새 실행부터),
     /// `cpu.baseline`(클러스터 CPU 기준 off|auto), `cpu.pinned`(아키텍처마다 고정 기준 `x86_64:Haswell-v4,-hle`, `;`로 여럿,
     /// 비우면 없음), `cpu.auto_flags`(true|false), `cpu.mask`(모든 VM에서 숨길 플래그, 쉼표로 여럿, 비우면 없음 — 다음 전원
-    /// 껐다 켜기부터), `cpu.force=true`(고정 기준을 켤 수 없는 노드가 있어도)
+    /// 껐다 켜기부터), `cpu.force=true`(고정 기준을 켤 수 없는 노드가 있어도), `overcommit.cpu`(공유 CPU 스레드 하나에
+    /// 내줄 vCPU 배수 1.0~16.0), `overcommit.memory`(보통 메모리 대비 배수 0.5~1.5 — 1.0을 넘으면
+    /// `--acknowledge-memory-risk`), `overcommit=on`(한도를 켬 — 처음이면 추천값 ×4.0·×1.0), `overcommit=off`(한도 없는 옛 동작)
     Set {
         /// 예: `updates.channel=testing`, `web_origins=https://portal.example.com`,
         /// `api_names=orbivisor.example.com,192.168.0.200`, `voters=3`, `shutdown_policy=migrate`,
-        /// `ha_reserve=nodes:1`, `ha_start_concurrency=8`, `dr_max_parallel=8`
+        /// `ha_reserve=nodes:1`, `ha_start_concurrency=8`, `dr_max_parallel=8`, `overcommit.cpu=4`
         #[arg(required = true, value_name = "KEY=VALUE")]
         values: Vec<String>,
+        /// 메모리 배수 1.0 초과의 위험(메모리를 되찾는 장치가 없어 실제로 넘치면 VM이 강제 종료될 수 있음)을 안다고 확인한다.
+        #[arg(long)]
+        acknowledge_memory_risk: bool,
     },
 }
 
@@ -4276,7 +4380,24 @@ const SETTING_KEYS: &[&str] = &[
     "cpu.auto_flags",
     "cpu.mask",
     "cpu.force",
+    "overcommit",
+    "overcommit.cpu",
+    "overcommit.memory",
 ];
+
+/// 오버커밋 배수(`4`, `4.0`, `1.25`, `x4`, `×1.5`)를 백분율 정수로. 범위는 API가 본다.
+fn overcommit_pct(key: &str, v: &str) -> anyhow::Result<u16> {
+    let t = v
+        .trim()
+        .trim_start_matches(['x', 'X', '×'])
+        .trim_end_matches(['x', 'X']);
+    let ratio: f64 = t
+        .parse()
+        .ok()
+        .filter(|r: &f64| r.is_finite() && *r > 0.0 && *r <= 100.0)
+        .ok_or_else(|| anyhow::anyhow!("{key} must be a ratio such as 4 or 1.25 (got {v:?})"))?;
+    Ok((ratio * 100.0).round() as u16)
+}
 
 /// `cpu.pinned` 값: `x86_64:Haswell-v4,-hle;aarch64:neoverse-n1`(빈 값은 없음)
 fn cpu_pinned_value(v: &str) -> anyhow::Result<Value> {
@@ -4395,6 +4516,23 @@ fn settings_set_body(values: &[String], current_two_factor: &Value) -> anyhow::R
                     .map_err(|_| anyhow::anyhow!("{key} must be true or false (got {v:?})"))?;
                 body["cpu"][&key["cpu.".len()..]] = json!(on);
             }
+            "overcommit" => match v.trim() {
+                "off" => body["overcommit"] = Value::Null,
+                "on" if !body["overcommit"].is_object() => body["overcommit"] = json!({}),
+                "on" => {}
+                _ => bail!("overcommit must be on or off (got {v:?})"),
+            },
+            "overcommit.cpu" | "overcommit.memory" => {
+                if body.get("overcommit").is_some_and(Value::is_null) {
+                    bail!("overcommit=off cannot be combined with {key}");
+                }
+                let field = if key == "overcommit.cpu" {
+                    "cpu_pct"
+                } else {
+                    "memory_pct"
+                };
+                body["overcommit"][field] = json!(overcommit_pct(key, v)?);
+            }
             _ => bail!("unknown setting {key}; known: {}", SETTING_KEYS.join(", ")),
         }
     }
@@ -4437,15 +4575,20 @@ async fn settings(
                 }
             }
         }
-        SettingsCmd::Set { values } => {
+        SettingsCmd::Set {
+            values,
+            acknowledge_memory_risk,
+        } => {
             let current = if values.iter().any(|v| v.starts_with("two_factor.")) {
                 client.get("/settings").await?["spec"]["two_factor"].clone()
             } else {
                 Value::Null
             };
-            let written = client
-                .patch("/settings", &settings_set_body(&values, &current)?)
-                .await?;
+            let mut body = settings_set_body(&values, &current)?;
+            if acknowledge_memory_risk {
+                body["acknowledge_memory_risk"] = json!(true);
+            }
+            let written = client.patch("/settings", &body).await?;
             writeln!(out, "settings updated")?;
             // 설정 `cpu`(계획 63): 실행 중 VM은 다음 전원 껐다 켜기까지 그대로다.
             if let Some(n) = written["affected_running_vms"].as_u64().filter(|n| *n > 0) {
@@ -7051,6 +7194,21 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 node_stats(&client, stats.watch, json_out, out, &mut std::io::stderr()).await?
             }
             NodeCmd::Unfreeze { node } => node_unfreeze(&client, &node, out).await?,
+            NodeCmd::Overcommit {
+                node,
+                cpu,
+                memory,
+                reset,
+                acknowledge_memory_risk,
+            } => {
+                let change = NodeOvercommitChange {
+                    cpu,
+                    memory,
+                    reset,
+                    acknowledge_memory_risk,
+                };
+                node_overcommit(&client, &node, &change, json_out, out).await?
+            }
             NodeCmd::ForgetPorts { node, ports } => {
                 node_forget_ports(&client, &node, &ports, out).await?
             }
@@ -17839,6 +17997,171 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         assert!(c.pinned);
     }
 
+    /// 계획 86: `overcommit.cpu`·`overcommit.memory`는 배수를 백분율 정수로, `overcommit=on|off`는 켬(`{}`)·끔(`null`)
+    #[test]
+    fn settings_set_body_maps_overcommit_ratios() {
+        let body = |v: &[&str]| {
+            settings_set_body(
+                &v.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                &Value::Null,
+            )
+        };
+        assert_eq!(
+            body(&["overcommit.cpu=4", "overcommit.memory=1.0"]).unwrap(),
+            json!({ "overcommit": { "cpu_pct": 400, "memory_pct": 100 } })
+        );
+        assert_eq!(
+            body(&["overcommit.cpu=x1.25", "overcommit.memory=0.9"]).unwrap(),
+            json!({ "overcommit": { "cpu_pct": 125, "memory_pct": 90 } })
+        );
+        assert_eq!(
+            body(&["overcommit.cpu=×16"]).unwrap(),
+            json!({ "overcommit": { "cpu_pct": 1600 } })
+        );
+        assert_eq!(
+            body(&["overcommit=off"]).unwrap(),
+            json!({ "overcommit": null })
+        );
+        assert_eq!(
+            body(&["overcommit=on"]).unwrap(),
+            json!({ "overcommit": {} })
+        );
+        assert_eq!(
+            body(&["overcommit.cpu=8", "overcommit=on"]).unwrap(),
+            json!({ "overcommit": { "cpu_pct": 800 } })
+        );
+        assert!(body(&["overcommit=maybe"]).is_err());
+        assert!(body(&["overcommit.cpu=four"]).is_err());
+        assert!(body(&["overcommit.cpu=-1"]).is_err());
+        assert!(body(&["overcommit=off", "overcommit.cpu=4"]).is_err());
+    }
+
+    /// `settings set --acknowledge-memory-risk`는 본문에 확인을 더한다.
+    #[tokio::test]
+    async fn settings_set_sends_the_memory_risk_acknowledgement() {
+        let (client, seen) = crate::fake_api::fake_api(|_, _| (200, json!({ "spec": {} }))).await;
+        let Cmd::Settings { cmd } = Cli::try_parse_from([
+            "oplctl",
+            "settings",
+            "set",
+            "overcommit.memory=1.3",
+            "--acknowledge-memory-risk",
+        ])
+        .unwrap()
+        .cmd
+        else {
+            unreachable!()
+        };
+        let mut out = Vec::new();
+        settings(&client, cmd, false, &mut out).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].line, "PATCH /api/v1/settings HTTP/1.1");
+        assert_eq!(
+            seen[0].body,
+            json!({ "overcommit": { "memory_pct": 130 }, "acknowledge_memory_risk": true })
+        );
+    }
+
+    /// `node overcommit`: 값 없이는 실효 배수와 출처, `--cpu`·`--memory`는 이 노드만 덮어쓰고 `--reset`은 지운다(노드 id로).
+    #[tokio::test]
+    async fn node_overcommit_shows_and_overrides_one_node() {
+        let settings = json!({ "spec": { "overcommit": { "cpu_pct": 400, "memory_pct": 100,
+            "nodes": { "11111111-1111-1111-1111-111111111111": { "cpu_pct": 800 } } } } });
+        let reply = settings.clone();
+        let (client, seen) = crate::fake_api::fake_api(move |_, path| {
+            if path.starts_with("/api/v1/nodes/") {
+                (
+                    200,
+                    json!({ "id": "11111111-1111-1111-1111-111111111111", "name": "n1" }),
+                )
+            } else {
+                (200, reply.clone())
+            }
+        })
+        .await;
+        let run = |args: &[&str]| {
+            let mut all = vec!["oplctl", "node", "overcommit"];
+            all.extend_from_slice(args);
+            let Cmd::Node {
+                cmd:
+                    NodeCmd::Overcommit {
+                        node,
+                        cpu,
+                        memory,
+                        reset,
+                        acknowledge_memory_risk,
+                    },
+            } = Cli::try_parse_from(all).unwrap().cmd
+            else {
+                unreachable!()
+            };
+            (
+                node,
+                NodeOvercommitChange {
+                    cpu,
+                    memory,
+                    reset,
+                    acknowledge_memory_risk,
+                },
+            )
+        };
+        let mut out = Vec::new();
+        let (node, change) = run(&["n1"]);
+        node_overcommit(&client, &node, &change, false, &mut out)
+            .await
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "node n1: CPU ×8.0 (this node), memory ×1.0 (cluster)\n"
+        );
+        let (node, change) = run(&[
+            "n1",
+            "--cpu",
+            "8",
+            "--memory",
+            "1.2",
+            "--acknowledge-memory-risk",
+        ]);
+        node_overcommit(&client, &node, &change, false, &mut Vec::new())
+            .await
+            .unwrap();
+        let (node, change) = run(&["n1", "--reset"]);
+        node_overcommit(&client, &node, &change, false, &mut Vec::new())
+            .await
+            .unwrap();
+        let seen = seen.lock().unwrap();
+        let patches: Vec<&Value> = seen
+            .iter()
+            .filter(|s| s.method() == "PATCH")
+            .map(|s| &s.body)
+            .collect();
+        assert_eq!(
+            patches,
+            [
+                &json!({ "overcommit": { "nodes": { "11111111-1111-1111-1111-111111111111":
+                    { "cpu_pct": 800, "memory_pct": 120 } } }, "acknowledge_memory_risk": true }),
+                &json!({ "overcommit": { "nodes": { "11111111-1111-1111-1111-111111111111": null } } }),
+            ]
+        );
+        // `--reset`과 값은 함께 줄 수 없다.
+        assert!(
+            Cli::try_parse_from([
+                "oplctl",
+                "node",
+                "overcommit",
+                "n1",
+                "--reset",
+                "--cpu",
+                "2"
+            ])
+            .is_err()
+        );
+        assert_eq!(
+            node_overcommit_line(&Value::Null, "x"),
+            "no overcommit limits (the cluster setting is off; `settings set overcommit=on`)"
+        );
+    }
+
     /// `settings set`은 KEY=VALUE를 PATCH 본문으로 바꾼다. 모르는 키와 `=` 없는 인자는 거절한다.
     #[test]
     fn settings_set_body_maps_known_keys() {
@@ -17919,7 +18242,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         let err = settings_set_body(&["updates.mirror=x".into()], &Value::Null).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "unknown setting updates.mirror; known: updates.channel, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, dr_max_parallel, two_factor, two_factor.roles, two_factor.realms, two_factor.rp_id, cpu.baseline, cpu.pinned, cpu.auto_flags, cpu.mask, cpu.force"
+            "unknown setting updates.mirror; known: updates.channel, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, dr_max_parallel, two_factor, two_factor.roles, two_factor.realms, two_factor.rp_id, cpu.baseline, cpu.pinned, cpu.auto_flags, cpu.mask, cpu.force, overcommit, overcommit.cpu, overcommit.memory"
         );
         let err = settings_set_body(&["updates.channel".into()], &Value::Null).unwrap_err();
         assert_eq!(

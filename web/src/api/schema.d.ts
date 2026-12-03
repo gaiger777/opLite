@@ -15312,6 +15312,21 @@ export interface components {
          * @enum {string}
          */
         MemoryPolicy: "strict" | "preferred";
+        /** @description 메모리 ×1.0 초과의 위험 확인(설계 §4.3) */
+        MemoryRiskAck: {
+            /**
+             * Format: int64
+             * @description 확인한 때(유닉스 초)
+             */
+            at: number;
+            /** @description 확인한 주체 이름 */
+            by: string;
+            /**
+             * Format: int32
+             * @description 확인한 가장 큰 메모리 비율(%). 이보다 더 올리면 다시 확인해야 한다.
+             */
+            max_pct: number;
+        };
         MgrReport: {
             active?: string;
             /** @default false */
@@ -16007,6 +16022,20 @@ export interface components {
             /** @description 지표를 모르는 옛 노드의 이름(정렬) */
             unsupported: string[];
         };
+        /** @description 노드 하나의 덮어쓰기. 없는 칸은 클러스터 값이다. */
+        NodeOvercommit: {
+            /** Format: int32 */
+            cpu_pct?: number;
+            /** Format: int32 */
+            memory_pct?: number;
+        };
+        /** @description 노드 하나의 덮어쓰기에서 바꿀 값. `null`인 칸은 지운다(클러스터 값을 따름), 없는 칸은 그대로. */
+        NodeOvercommitPatch: {
+            /** Format: int32 */
+            cpu_pct?: number | null;
+            /** Format: int32 */
+            memory_pct?: number | null;
+        };
         /** @description 노드 하나의 물리 네트워크 */
         NodePhysical: {
             /** @description Linux 브리지(이름 순, opld가 만든 장치 뺌) */
@@ -16688,6 +16717,36 @@ export interface components {
             file_name: string;
             /** Format: int64 */
             size_bytes: number;
+        };
+        /** @description 오버커밋률에서 바꿀 값(계획 86) */
+        OvercommitPatch: {
+            /** Format: int32 */
+            cpu_pct?: number;
+            /** Format: int32 */
+            memory_pct?: number;
+            /** @description 노드 id → 덮어쓰기. 준 노드만 바꾼다. `null`이나 두 칸 모두 `null`인 덮어쓰기는 그 노드의 덮어쓰기를 지운다. */
+            nodes?: {
+                [key: string]: components["schemas"]["NodeOvercommitPatch"];
+            };
+        };
+        /** @description 클러스터 오버커밋 설정(설계 §4.1) */
+        OvercommitSettings: {
+            /**
+             * Format: int32
+             * @description 공유 CPU 스레드 하나에 내주는 vCPU(%, 100~1600)
+             */
+            cpu_pct: number;
+            /** @description 메모리 비율이 어디서든 100을 넘으면 있다: 누가·언제·몇 %까지 위험을 안다고 확인했는지(서버가 적는다) */
+            memory_ack?: components["schemas"]["MemoryRiskAck"];
+            /**
+             * Format: int32
+             * @description 보통 메모리(hugepages 풀 뺀 것) 대비 내주는 메모리(%, 50~150)
+             */
+            memory_pct: number;
+            /** @description 노드별 덮어쓰기(노드 id → 값). 지운 노드의 항목은 읽을 때 무시하고 다음 설정 쓰기·노드 지우기가 걷어 낸다. */
+            nodes?: {
+                [key: string]: components["schemas"]["NodeOvercommit"];
+            };
         };
         /**
          * @description 노드 OVN TLS가 무엇을 믿고 무엇을 내미는지(`NodeSdn.ovn_tls`). 클러스터 CA로 돌던 OVN을 OVN 전용 CA로 끊김 없이 옮기는
@@ -19607,6 +19666,11 @@ export interface components {
                  */
                 image_catalog?: components["schemas"]["CatalogImage"][];
                 /**
+                 * @description 오버커밋률(계획 86): CPU·메모리 비율과 노드별 덮어쓰기. 없으면 한도가 없는 옛 동작이고 쓰지 않는다(기능
+                 *     `overcommit`).
+                 */
+                overcommit?: components["schemas"]["OvercommitSettings"];
+                /**
                  * @description 최적 배치(계획 53): 점수 정책과 균형 조정기. 없으면 기본값(`balance`, `recommend`, 15%)이고 쓰지 않아 옛
                  *     노드도 설정을 계속 푼다.
                  */
@@ -20879,6 +20943,11 @@ export interface components {
         /** @description 설정에서 바꿀 값. 주어진 필드만 바꾼다. */
         SettingsPatch: {
             /**
+             * @description 메모리 비율 ×1.0 초과의 위험(메모리를 되찾는 장치가 없어 실제로 넘치면 VM이 강제 종료될 수 있음)을 안다고
+             *     확인한다. 서버가 누가·언제·몇 %를 `overcommit.memory_ack`에 적고 감사에 남긴다.
+             */
+            acknowledge_memory_risk?: boolean;
+            /**
              * @description ACME(계획 73 §11.3): 포트 80 리스너의 https 리다이렉트·갱신 시각 흩뜨리기. 준 칸만 바꾼다. 모든 노드가 `acme`를
              *     알아야 한다.
              */
@@ -20911,6 +20980,7 @@ export interface components {
              *     모든 노드가 `config-history`를 알아야 한다.
              */
             history?: components["schemas"]["HistorySettingsPatch"];
+            overcommit?: components["schemas"]["OvercommitPatch"] | null;
             /** @description 최적 배치: 점수 정책, 균형 조정기의 동작, 불균형 문턱. 준 값만 바꾼다. */
             placement?: components["schemas"]["PlacementPatch"];
             /** @description Prometheus 끝점(`GET /api/v1/metrics`). 모든 노드가 `metrics-history`를 알아야 한다. */
@@ -20996,6 +21066,11 @@ export interface components {
              *     설정을 계속 푼다.
              */
             image_catalog?: components["schemas"]["CatalogImage"][];
+            /**
+             * @description 오버커밋률(계획 86): CPU·메모리 비율과 노드별 덮어쓰기. 없으면 한도가 없는 옛 동작이고 쓰지 않는다(기능
+             *     `overcommit`).
+             */
+            overcommit?: components["schemas"]["OvercommitSettings"];
             /**
              * @description 최적 배치(계획 53): 점수 정책과 균형 조정기. 없으면 기본값(`balance`, `recommend`, 15%)이고 쓰지 않아 옛
              *     노드도 설정을 계속 푼다.

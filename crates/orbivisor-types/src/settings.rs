@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::cpu::CpuSettings;
 use crate::history::HistorySettings;
 use crate::image_catalog::CatalogImage;
+use crate::overcommit::OvercommitSettings;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::two_factor::TwoFactorPolicy;
 
@@ -105,6 +106,11 @@ pub struct SettingsSpec {
         schema(nullable = false, default, minimum = 1, maximum = 32)
     )]
     pub dr_max_parallel: Option<u8>,
+    /// 오버커밋률(계획 86): CPU·메모리 비율과 노드별 덮어쓰기. 없으면 한도가 없는 옛 동작이고 쓰지 않는다(기능
+    /// `overcommit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub overcommit: Option<OvercommitSettings>,
 }
 
 /// ACME 동작 설정(계획 73 §11.3)
@@ -529,6 +535,7 @@ mod tests {
             history: None,
             acme: None,
             dr_max_parallel: None,
+            overcommit: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

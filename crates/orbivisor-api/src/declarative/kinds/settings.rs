@@ -43,6 +43,7 @@ const PATCHABLE: &[&str] = &[
     "history",
     "acme",
     "dr_max_parallel",
+    "overcommit",
 ];
 
 pub(crate) struct SettingsAdapter;
@@ -83,6 +84,23 @@ fn patch_body(spec: &SettingsSpec, fields: &[String]) -> Value {
                 let a = spec.acme();
                 json!({ "http_redirect": a.http_redirect, "renew_jitter": a.renew_jitter })
             }
+            // 덮어쓰기는 칸마다 다 적는다(없는 칸은 `null` — 지움). 매니페스트에서 빠진 노드는 [`write`]가 `null`로 더한다.
+            "overcommit" => match &spec.overcommit {
+                None => Value::Null,
+                Some(o) => {
+                    let nodes: Map<String, Value> = o
+                        .nodes
+                        .iter()
+                        .map(|(id, n)| {
+                            (
+                                id.to_string(),
+                                json!({ "cpu_pct": n.cpu_pct, "memory_pct": n.memory_pct }),
+                            )
+                        })
+                        .collect();
+                    json!({ "cpu_pct": o.cpu_pct, "memory_pct": o.memory_pct, "nodes": nodes })
+                }
+            },
             _ => continue,
         };
         out.insert(f.clone(), v);
@@ -99,7 +117,23 @@ async fn write(
     fields: &[String],
 ) -> Result<(), ApiError> {
     let spec: SettingsSpec = typed(spec).map_err(bad)?;
-    let patch: SettingsPatch = typed(&patch_body(&spec, fields)).map_err(bad)?;
+    let mut body = patch_body(&spec, fields);
+    if let Some(Value::Object(want)) = body.get_mut("overcommit") {
+        // 매니페스트에서 빠진 노드의 덮어쓰기는 지운다(PATCH의 `nodes`는 준 노드만 바꾼다).
+        let live = crate::settings::current(&state.cluster)?.spec.overcommit;
+        if let Some(Value::Object(nodes)) = want.get_mut("nodes") {
+            for id in live.iter().flat_map(|o| o.nodes.keys()) {
+                nodes.entry(id.to_string()).or_insert(Value::Null);
+            }
+        }
+        // 매니페스트가 지금 것과 다른 `memory_ack`을 적었으면 적용하는 주체가 위험을 확인한 것이다(설계 §6). 지금 확인이
+        // 그 %를 덮으면 [`SettingsAdapter::keep_server_fields`]가 지금 것을 넣어 둔다.
+        let declared = spec.overcommit.as_ref().and_then(|o| o.memory_ack.as_ref());
+        if declared.is_some() && declared != live.as_ref().and_then(|o| o.memory_ack.as_ref()) {
+            body["acknowledge_memory_risk"] = json!(true);
+        }
+    }
+    let patch: SettingsPatch = typed(&body).map_err(bad)?;
     let mut headers = axum::http::HeaderMap::new();
     if let Some(r) = revision {
         headers = super::if_match(r);
@@ -160,6 +194,21 @@ impl Adapter for SettingsAdapter {
                 && let Some(v) = live.get(*f)
             {
                 obj.insert((*f).into(), v.clone());
+            }
+        }
+        // 메모리 위험 확인(`overcommit.memory_ack`)은 서버가 적는다: 지금 확인이 원하는 메모리 %를 덮으면 지금 것 그대로다
+        // (매니페스트에 적지 않아도 어긋남이 아니다).
+        let ack = live.pointer("/overcommit/memory_ack");
+        if let (Some(ack), Some(Value::Object(want))) = (ack, obj.get_mut("overcommit")) {
+            let pct = |v: Option<&Value>| v.and_then(Value::as_u64).unwrap_or(0);
+            let mut max = pct(want.get("memory_pct"));
+            if let Some(Value::Object(nodes)) = want.get("nodes") {
+                for n in nodes.values() {
+                    max = max.max(pct(n.get("memory_pct")));
+                }
+            }
+            if max > 100 && pct(ack.get("max_pct")) >= max {
+                want.insert("memory_ack".into(), ack.clone());
             }
         }
     }
@@ -324,5 +373,26 @@ mod tests {
             })
         );
         let _: SettingsPatch = typed(&body).unwrap();
+    }
+
+    /// 오버커밋은 칸을 다 적고(덮어쓰기의 없는 칸은 null), 없으면 null(옛 동작)
+    #[test]
+    fn overcommit_bodies_spell_out_ratios_and_overrides() {
+        let id = Uuid::from_u128(7);
+        let spec: SettingsSpec = serde_json::from_value(json!({ "overcommit": {
+            "cpu_pct": 800, "memory_pct": 100, "nodes": { id.to_string(): { "cpu_pct": 400 } } } }))
+        .unwrap();
+        let fields = vec!["overcommit".to_string()];
+        let body = patch_body(&spec, &fields);
+        assert_eq!(
+            body,
+            json!({ "overcommit": { "cpu_pct": 800, "memory_pct": 100,
+                "nodes": { id.to_string(): { "cpu_pct": 400, "memory_pct": null } } } })
+        );
+        let _: SettingsPatch = typed(&body).unwrap();
+        let off = patch_body(&SettingsSpec::default(), &fields);
+        assert_eq!(off, json!({ "overcommit": null }));
+        let patch: SettingsPatch = typed(&off).unwrap();
+        assert!(matches!(patch.overcommit, Some(None)));
     }
 }
