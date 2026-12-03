@@ -24,6 +24,7 @@ import {
   filtersOf,
   integer,
   HA_ALERT_LEVELS,
+  OVERCOMMIT_RESOURCES,
   isBackupStore,
   isCapacity,
   isDefaultRule,
@@ -156,6 +157,12 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
         c.level === "degraded"
           ? "alerts.condition.ha_capacity_degraded"
           : "alerts.condition.ha_capacity_insufficient",
+      );
+    case "overcommit_exceeded":
+      return t(
+        !c.resource || c.resource === "any"
+          ? "alerts.condition.overcommit_exceeded"
+          : `alerts.condition.overcommit_exceeded_${c.resource}`,
       );
     case "capacity_runway": {
       const text = t("alerts.condition.capacity_runway", { days: c.days ?? 30 });
@@ -1092,6 +1099,29 @@ function RuleDialog({
                 {HA_ALERT_LEVELS.map((l) => (
                   <NativeSelectOption key={l} value={l}>
                     {t(`alerts.rules.haLevels.${l}`)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            )}
+          </Field>
+        )}
+        {form.kind === "overcommit_exceeded" && (
+          <Field
+            id="rule-oc-resource"
+            label={t("alerts.rules.ocResource")}
+            help={t("alerts.rules.ocResourceHint")}
+          >
+            {(a11y) => (
+              <NativeSelect
+                id="rule-oc-resource"
+                className="w-full"
+                value={form.ocResource}
+                onChange={(e) => change({ ocResource: e.target.value as RuleForm["ocResource"] })}
+                {...a11y}
+              >
+                {OVERCOMMIT_RESOURCES.map((r) => (
+                  <NativeSelectOption key={r} value={r}>
+                    {t(`alerts.rules.ocResources.${r}`)}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>

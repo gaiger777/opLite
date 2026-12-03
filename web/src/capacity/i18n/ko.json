@@ -174,7 +174,10 @@
       "drainTitle": "{{node}} 노드를 비우면 옮겨 갈 곳",
       "nothingToMove": "옮길 켜진 VM이 없습니다.",
       "blocked_one": "옮기지 못해 남는 VM {{count}}개",
-      "blocked_other": "옮기지 못해 남는 VM {{count}}개"
+      "blocked_other": "옮기지 못해 남는 VM {{count}}개",
+      "limits": "한도(설정 배율): vCPU {{vcpus}} / {{vcpuLimit}} · 메모리 {{memory}} / {{memoryLimit}}",
+      "overLimit": "비상 복구로 한도를 넘김",
+      "failoverShortfall": "비상 복구 한도(CPU ×16, 메모리는 설정과 ×1.0 중 큰 것)에도 자리가 없음"
     },
     "sim": {
       "intro": "단계를 차례로 쌓아 \"이렇게 하면?\"을 물어 봅니다. 예: 노드를 하나 더한 뒤 VM 20개를 더하고 svc02가 죽으면? 돌려 봐도 클러스터는 바뀌지 않습니다.",
@@ -248,6 +251,14 @@
       "moves_one": "{{count}}개 옮김: {{list}}",
       "moves_other": "{{count}}개 옮김: {{list}}",
       "list": "옮기는 VM: {{list}}"
+    },
+    "ratio": {
+      "settings": "할당 vCPU 기준: 설정값 ×{{ratio}}(오버커밋 배율 — 덮어쓴 노드는 그 노드 값)",
+      "default": "할당 vCPU 기준: 기본 ×{{ratio}}(오버커밋 한도가 꺼져 있음)",
+      "query": "할당 vCPU 기준: 만약 ×{{ratio}}이면(설정은 그대로)",
+      "memory": "메모리 ×{{ratio}}",
+      "whatIf": "바꿔 보기",
+      "own": "설정값"
     }
   }
 }

@@ -98,8 +98,14 @@ export function blockLabel(t: T, b: Block, s: BuilderState): string {
   return slotLabel(t, `${b.list}.${b.index}`, s);
 }
 
-/** 문제 글: 서버 문제는 서버의 설명, 브라우저 문제는 번역 키 */
+/** 서버 문제 가운데 쉬운 말을 앞세우는 code(계획 86 오버커밋 — 서버의 영어 설명은 "자세히"로 남긴다) */
+const EXPLAINED = new Set(["overcommit", "overcommit_cpu", "overcommit_memory"]);
+
+/** 문제 글: 서버 문제는 서버의 설명(오버커밋은 번역 + 자세히), 브라우저 문제는 번역 키 */
 export function problemText(t: T, p: Problem): string {
+  if (p.source === "server" && p.message && EXPLAINED.has(p.key)) {
+    return t("errors.withDetail", { text: t(`errors.${p.key}`), detail: p.message });
+  }
   return p.message ?? t(p.key, p.values);
 }
 

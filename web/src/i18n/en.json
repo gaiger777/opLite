@@ -199,7 +199,12 @@
     "store_not_s3": "Only S3 stores can be recovered to a point in time. Only a versioned S3 bucket keeps old versions.",
     "store_not_versioned": "Bucket versioning is not on, so there are no old versions to go back to. Turn on versioning in the bucket and run the store's connection check again.",
     "backup_not_suspicious": "This backup is not marked suspicious.",
-    "store_duplicate": "This same store (same id in store.json) is already attached under another name: {{message}}"
+    "store_duplicate": "This same store (same id in store.json) is already attached under another name: {{message}}",
+    "overcommit_cpu": "Not enough allocatable vCPUs (overcommit limit). Pick another node, stop a VM, or raise the CPU ratio in Settings.",
+    "overcommit_memory": "Not enough allocatable memory (overcommit limit). Pick another node, stop a VM, or raise the memory ratio in Settings.",
+    "memory_risk_unacknowledged": "A memory ratio above ×1.0 needs the risk acknowledged (memory cannot be reclaimed, so VMs may be killed).",
+    "invalid_overcommit": "The overcommit ratio is out of range (CPU ×1.0–×16.0, memory ×0.5–×1.5).",
+    "overcommit": "No node has room to start this VM within the overcommit limits right now. You can create it, but starting it is blocked."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -2252,7 +2257,9 @@
     "overcommit": {
       "menu": "Node ratios",
       "off": "Turn on the overcommit limit in Settings › General first."
-    }
+    },
+    "ocCpu": "CPU allocated",
+    "ocMemory": "Memory allocated"
   },
   "accounts": {
     "currentPassword": "Current password",
@@ -3677,7 +3684,10 @@
       "hw_bmc_unreachable": "BMC unreachable",
       "hw_sensor": "Other sensors",
       "hw_event": "Hardware event",
-      "node_power_off": "Node powered off"
+      "node_power_off": "Node powered off",
+      "overcommit_exceeded": "Over the overcommit limit (vCPU or memory)",
+      "overcommit_exceeded_cpu": "Over the overcommit limit (vCPU)",
+      "overcommit_exceeded_memory": "Over the overcommit limit (memory)"
     },
     "metric": {
       "cpu": "CPU %",
@@ -3732,7 +3742,8 @@
       "hw_bmc_unreachable": "BMC unreachable",
       "hw_sensor": "Other sensors",
       "hw_event": "Hardware event",
-      "node_power_off": "Node powered off"
+      "node_power_off": "Node powered off",
+      "overcommit_exceeded": "Over the overcommit limit"
     },
     "rules": {
       "create": "Create rule",
@@ -3826,7 +3837,14 @@
         "pool_provisioned": "Disk allocated"
       },
       "edit": "Edit",
-      "search": "Find by name, condition or target"
+      "search": "Find by name, condition or target",
+      "ocResource": "Resource",
+      "ocResourceHint": "Fires when the VMs set to run on a node take more vCPUs or memory than it may allocate (physical × overcommit ratio) — after lowering the ratio or an HA failover. Running VMs stay; only new starts are blocked.",
+      "ocResources": {
+        "any": "vCPU or memory",
+        "cpu": "vCPU only",
+        "memory": "Memory only"
+      }
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",
@@ -6717,7 +6735,21 @@
     "oc": {
       "nudge": "The overcommit limit is off (no limit) — see in Settings what the recommended values (CPU ×4, memory ×1) would change.",
       "nudgeOpen": "Preview in Settings",
-      "nudgeDismiss": "Dismiss"
+      "nudgeDismiss": "Dismiss",
+      "physCpu": "{{threads}} physical × {{ratio}}",
+      "nodeCpu": "{{threads}} physical · this node ×{{ratio}}",
+      "physThreads": "{{threads}} physical threads",
+      "physMemory": "{{memory}} physical × {{ratio}}",
+      "nodeMemory": "{{memory}} physical · this node ×{{ratio}}",
+      "physMemoryOnly": "{{memory}} physical",
+      "over": "Over",
+      "overNodes": "{{count}} over",
+      "overHint": "The VMs set to run take more than may be allocated (physical × ratio) — running VMs stay, only new starts are blocked.",
+      "defined": "All VMs",
+      "vcpus": "{{count}} vCPU",
+      "allOn": "over if all start",
+      "definedOver": "all VMs {{value}} — over if all start",
+      "allocHelpLine": "Allocated is what the VMs set to run take ÷ what may be allocated (physical × overcommit ratio). Including stopped VMs it is \"All VMs\"."
     }
   },
   "hardware": {

@@ -592,6 +592,7 @@ export const LEAF_KINDS: readonly LeafKind[] = [
   "ha_check_observed",
   "ha_capacity_insufficient",
   "capacity_runway",
+  "overcommit_exceeded",
 ];
 
 /** `except` 블록을 뺀 나머지 잎들이 정한 대상과 평가 자리 */

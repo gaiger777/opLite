@@ -5,6 +5,7 @@ import { vmPath } from "@/physical/vmPath";
 import type { NodeTopologyInfo } from "@/numa/numa";
 import type { NodePhysical } from "@/physical/api";
 import { vm, volume } from "@/test/fixtures";
+import { limits } from "@/test/overcommit";
 import {
   CAP_A,
   CAP_B,
@@ -309,6 +310,32 @@ describe("capacity table", () => {
     expect(capacityRow(CAP_B).problems).toEqual(["overcommit", "pool"]);
     expect(capacityRow(CAP_C).problems).toEqual([]);
     expect(capacityRow({ ...CAP_C, online: false }).problems).toEqual(["offline"]);
+  });
+
+  // 계획 86: 한도가 있으면 "문제만"의 오버커밋은 서버의 넘침(설정 비율 기준)이다 — 옛 주의 선(×4·메모리 ×1)을 보지 않는다
+  it("takes the overcommit problem from the server's limits when there are limits", () => {
+    const over = capacityRow({ ...CAP_C, limits: limits({ over_memory: true }) });
+    expect(over.problems).toEqual(["overcommit"]);
+    expect(over.limits?.over_memory).toBe(true);
+    // ×4.5는 옛 선을 넘지만 설정 비율 안이면 문제가 아니다
+    const fine = capacityRow({
+      ...CAP_C,
+      cpu: { ...CAP_C.cpu, overcommit: 4.5 },
+      limits: limits({ cpu_pct: 800 }),
+    });
+    expect(fine.problems).toEqual([]);
+    // 한도가 없으면(옛 서버·설정 없음) 지금 그대로
+    expect(capacityRow({ ...CAP_C, cpu: { ...CAP_C.cpu, overcommit: 4.5 } }).problems).toEqual([
+      "overcommit",
+    ]);
+    expect(capacityRow(CAP_C).limits).toBeUndefined();
+    expect(
+      capacityRows(
+        [CAP_C, { ...CAP_B, id: "n9", node: "node-z", limits: limits({ over_cpu: true }) }],
+        [],
+        { problemsOnly: true },
+      ).map((r) => [r.node, r.problems]),
+    ).toEqual([["node-z", ["overcommit", "pool"]]]);
   });
 
   it("sorts and filters to the nodes with problems", () => {

@@ -8,6 +8,7 @@ import dndEn from "@/dnd/i18n/en.json";
 import dndKo from "@/dnd/i18n/ko.json";
 import en from "@/i18n/en.json";
 import { errorMessage, FIXED_MESSAGE } from "@/i18n/errors";
+import { problemText } from "@/vmBuilder/labels";
 import i18n from "@/i18n";
 import ko from "@/i18n/ko.json";
 import settingsEn from "@/settings/i18n/en.json";
@@ -435,4 +436,47 @@ it("calls no screen element a picture or a map in Korean (plan 80 terms)", () =>
     ([key, text]) => !/Keywords$/.test(key) && /그림|그려|그리지|그립니다|(?<!이미)지도/.test(text),
   );
   expect(old).toEqual([]);
+});
+
+// 계획 86-5: 오버커밋 오류는 쉬운 말 + 서버의 까닭(어느 노드에 몇 남았나)을 "자세히"로 — VM 만들기·켜기·옮기기 토스트와 설정
+it("translates the overcommit error codes in both languages with the server's reason", () => {
+  const cpu = new ApiError(
+    409,
+    "overcommit_cpu",
+    'node "svc01" has 2 of 32 allocatable vCPUs left (30 used; 8 shared threads × 4.0); the VM needs 4 vCPUs',
+  );
+  expect(errorMessage(i18n.getFixedT("ko"), cpu)).toBe(
+    `할당 가능한 vCPU가 모자랍니다(오버커밋 한도). 다른 노드를 고르거나, VM을 끄거나, 설정에서 CPU 배율을 올리세요. 자세히: ${cpu.message}`,
+  );
+  expect(errorMessage(i18n.getFixedT("en"), cpu)).toMatch(
+    /^Not enough allocatable vCPUs \(overcommit limit\)\. .* Details: node "svc01" has 2 of 32/,
+  );
+  for (const code of [
+    "overcommit_cpu",
+    "overcommit_memory",
+    "memory_risk_unacknowledged",
+    "invalid_overcommit",
+    "overcommit",
+  ]) {
+    expect(i18n.getFixedT("en")(`errors.${code}`)).not.toBe(`errors.${code}`);
+    expect(i18n.getFixedT("ko")(`errors.${code}`)).not.toBe(`errors.${code}`);
+  }
+});
+
+// `/vm-checks`의 경고 `overcommit`(만들 수는 있지만 켜기가 막힘)도 쉬운 말 + 서버 글
+it("explains the overcommit warning of the server check", () => {
+  const p = {
+    at: "placement",
+    key: "overcommit",
+    message: 'no node has room for VM "web" within the overcommit limits',
+    level: "warn" as const,
+    source: "server" as const,
+  };
+  expect(problemText(i18n.getFixedT("ko"), p)).toBe(
+    `지금은 오버커밋 한도 안에 이 VM을 켤 자리가 있는 노드가 없습니다. 만들 수는 있지만 켜기는 막힙니다. 자세히: ${p.message}`,
+  );
+  // 다른 서버 문제는 서버의 설명 그대로
+  expect(problemText(i18n.getFixedT("ko"), { ...p, key: "pool_space", message: "tight" })).toBe(
+    "tight",
+  );
 });

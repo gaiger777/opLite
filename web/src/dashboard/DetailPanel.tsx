@@ -108,7 +108,10 @@ function ClusterSummary({
           />
         </div>
         <div className="flex min-w-0 flex-col gap-2">
-          <MeterFacts label={t("physical.table.memory")} parts={memoryMeter(t, row.memory)} />
+          <MeterFacts
+            label={t("physical.table.memory")}
+            parts={memoryMeter(t, row.memory, row.limits)}
+          />
           <MetricChart
             spec={MEMORY_CHART}
             title={t("physical.summary.memoryUse")}
