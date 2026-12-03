@@ -1563,9 +1563,13 @@
     },
     "nowTitle": "Back up a VM now",
     "vmHint": "The VM to back up. A VM that is starting, stopping or live-restoring can be chosen when it finishes.",
-    "noVms": "There is no VM you can back up.",
+    "noVms": "There is no VM you can back up now: none you may back up, or no VMs at all.",
     "vmBusy": "{{name}} — not now",
-    "moreActions": "More"
+    "moreActions": "More",
+    "chooseVm": "Choose a VM",
+    "vmBecameBusy": "{{name}} is now starting, stopping or live-restoring, so it was unselected. Choose another VM or choose it when it finishes.",
+    "cannotNoVm": "Choose a VM to back up.",
+    "cannotBusy": "The chosen VM is busy, so it cannot be backed up now."
   },
   "backupJobs": {
     "pageHint": "Back up the chosen VMs at a set time and delete this schedule's backups the retention rules do not keep. Times are in UTC. The cluster leader runs the schedules, at most 2 backups per node at a time.",
@@ -1671,7 +1675,9 @@
     "switchedOn": "Turned on backup schedule {{name}}.",
     "switchedOff": "Turned off backup schedule {{name}}.",
     "runningReason": "It is running now.",
-    "disabledReason": "The schedule is off. Turn it on first."
+    "disabledReason": "The schedule is off. Turn it on first.",
+    "switchRunning": "It is running now ({{waiting}}). Turn it on or off when it finishes.",
+    "dstNote": "The local time shifts with daylight saving time (the server stores UTC)."
   },
   "imports": {
     "uploadTitle": "Upload an OVA",
@@ -4093,7 +4099,9 @@
         "sdn": "SDN",
         "hardware": "Hardware",
         "other": "Tasks and other"
-      }
+      },
+      "switchStale": "It was changed elsewhere, so the list was read again — turn it on or off again.",
+      "switchMissingTarget": "This rule's notification target {{target}} no longer exists, so it cannot be saved — edit the rule."
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",

@@ -89,7 +89,13 @@ it("lists jobs with their schedule, retention and runs in the browser time zone"
   expect(hourly("VMs")).toHaveTextContent("web, db");
   expect(hourly(SCHEDULE)).toHaveTextContent("Every day 03:00");
   expect(hourly("Keep")).toHaveTextContent("All backups");
-  expect(hourly("State")).toHaveTextContent("Running2 VMs waiting");
+  // 도는 동안 스위치는 그 자리에 막힌 채 남고(열 폭이 같다) 까닭을 말한다
+  expect(hourly("State")).toHaveTextContent("Running");
+  const runningSwitch = screen.getByRole("switch", { name: "Turn on hourly" });
+  expect(runningSwitch).toBeDisabled();
+  expect(runningSwitch).toHaveAccessibleDescription(
+    "It is running now (2 VMs waiting). Turn it on or off when it finishes.",
+  );
   expect(hourly("Last run")).toHaveTextContent("—");
   // 진행 중이거나 꺼 둔 작업은 지금 실행할 수 없다(막힌 주 동작 + 까닭).
   expect(screen.getByRole("button", { name: "Run now hourly" })).toHaveAttribute(
@@ -388,6 +394,37 @@ it("turns a job off from its row switch and undoes it from the toast", async () 
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(await screen.findByText("Undone.")).toBeInTheDocument();
   expect(bodies).toEqual([{ enabled: false }, { enabled: true }]);
+});
+
+it("keeps each row busy on its own when two switches are flipped one after another", async () => {
+  const weekly = backupJob("weekly", 3);
+  mockLists({ "backup-job": [nightly, weekly] });
+  const gates = new Map<string, () => void>();
+  server.use(
+    http.patch(apiUrl("/backup-jobs/:key"), async ({ params }) => {
+      await new Promise<void>((done) => gates.set(String(params.key), done));
+      return HttpResponse.json(nightly);
+    }),
+  );
+  renderPage(<BackupJobsPage />);
+  await userEvent.click(await screen.findByRole("switch", { name: "Turn on nightly" }));
+  await userEvent.click(screen.getByRole("switch", { name: "Turn on weekly" }));
+  await waitFor(() => expect(gates.size).toBe(2));
+  // 앞의 것이 끝나도 뒤의 것은 아직 보내는 중이다
+  gates.get(nightly.id)!();
+  await waitFor(() =>
+    expect(screen.getByRole("switch", { name: "Turn on nightly" })).not.toHaveAttribute(
+      "aria-busy",
+    ),
+  );
+  expect(screen.getByRole("switch", { name: "Turn on weekly" })).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+  gates.get(weekly.id)!();
+  await waitFor(() =>
+    expect(screen.getByRole("switch", { name: "Turn on weekly" })).not.toHaveAttribute("aria-busy"),
+  );
 });
 
 it("takes the time in the browser time zone and sends UTC (03:00 KST is 18:00 UTC the day before)", async () => {

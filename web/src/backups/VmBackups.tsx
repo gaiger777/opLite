@@ -131,7 +131,11 @@ export function CreateBackupDialog({
   const blocked = (v: Vm) => isBusy(v) || !!v.status.live_restore;
   const pickable = (choices ?? []).filter((v) => perms.has("backup.create", objectTarget("vm", v)));
   const [picked, setPicked] = useState(() => pickable.find((v) => !blocked(v))?.id ?? "");
-  const vm = fixed ?? pickable.find((v) => v.id === picked);
+  // 고른 VM이 그사이 바빠졌으면(시작·정지·라이브 복원) 고르지 않은 것으로 돌리고 까닭을 말한다
+  const candidate = fixed ?? pickable.find((v) => v.id === picked);
+  const becameBusy =
+    !fixed && candidate !== undefined && blocked(candidate) ? candidate : undefined;
+  const vm = becameBusy ? undefined : candidate;
   const pools = backupPools(useList("storage-pool").data ?? []);
   // 백업을 받을 수 있는 저장소(계획 68 — 준비됐고 읽기 전용이 아님). 없으면 대상 고르기는 지금처럼 백업 풀만이다.
   const stores: BackupStore[] = (useBackupStores(perms.reads("backup-store")).data ?? []).filter(
@@ -186,21 +190,32 @@ export function CreateBackupDialog({
       onClose={onClose}
       onSubmit={submit}
     >
-      {!fixed && (
+      {!fixed && pickable.length === 0 && (
+        // 고를 VM이 없으면 빈 고르기 칸 대신 그 까닭
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("backups.noVms")}
+        </p>
+      )}
+      {!fixed && pickable.length > 0 && (
         <Field
           id="backup-vm"
           label={t("backups.vm")}
-          help={t(pickable.length === 0 ? "backups.noVms" : "backups.vmHint")}
+          help={t("backups.vmHint")}
+          error={becameBusy ? "backups.vmBecameBusy" : undefined}
+          errorValues={becameBusy ? { name: becameBusy.name } : undefined}
         >
           {(a11y) => (
             <NativeSelect
               id="backup-vm"
               className="w-full"
-              value={picked}
-              disabled={pickable.length === 0}
+              value={vm ? picked : ""}
               onChange={(e) => setPicked(e.target.value)}
               {...a11y}
             >
+              {/* 고르지 않음(백업할 수 있는 VM이 없을 때 첫 VM처럼 보이는 가짜 고름 대신) */}
+              <NativeSelectOption value="" disabled>
+                {t("backups.chooseVm")}
+              </NativeSelectOption>
               {pickable.map((v) => (
                 <NativeSelectOption key={v.id} value={v.id} disabled={blocked(v)}>
                   {blocked(v) ? t("backups.vmBusy", { name: v.name }) : v.name}
@@ -289,6 +304,12 @@ export function CreateBackupDialog({
           {t(kind === "store" ? "backups.incrementalStoreHint" : "backups.incrementalHint")}
         </p>
       </div>
+      {/* 백업 단추가 막힌 까닭(백업할 곳이 없는 것은 위에서 말한다) */}
+      {target !== "" && !vm && pickable.length > 0 && (
+        <p role="status" data-submit-reason="" className="text-sm text-muted-foreground">
+          {t(becameBusy ? "backups.cannotBusy" : "backups.cannotNoVm")}
+        </p>
+      )}
     </FormDialog>
   );
 }

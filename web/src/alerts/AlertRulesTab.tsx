@@ -16,7 +16,7 @@ import {
 import { isTree, type RulePrefill, RuleSheet } from "@/alerts/RuleForm";
 import { conditionGroup, isDefaultRule, RULE_GROUPS } from "@/alerts/rules";
 import { SEVERITIES } from "@/alerts/severity";
-import { api, call } from "@/api/client";
+import { api, ApiError, call } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
@@ -94,6 +94,14 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
   }
 }
 
+/** 서버 규칙 검사의 "없는 알림 받을 곳" 400(`notification target "x" not found`)이면 그 이름 */
+export function missingTarget(err: unknown): string | null {
+  if (!(err instanceof ApiError) || err.status !== 400) {
+    return null;
+  }
+  return /notification target "([^"]+)" not found/.exec(err.message)?.[1] ?? null;
+}
+
 /** 규칙 표가 주소에 두는 거름 키(탭을 바꾸면 `AlertsPage`가 `q`·`sort`와 함께 지운다) */
 export const RULE_FILTER_KEYS = ["enabled", "severity"] as const;
 
@@ -128,7 +136,18 @@ export function AlertRulesTab({
     }
   }, [prefill, admin, rules.isSuccess]);
   const [deleting, setDeleting] = useState<AlertRule | null>(null);
-  const [switching, setSwitching] = useState<string | null>(null);
+  // 켬/끔을 보내는 중인 규칙들(줄마다 따로 — 둘을 잇따라 바꿔도 앞의 것이 끝났다고 뒤의 것이 풀리지 않게)
+  const [switching, setSwitching] = useState<ReadonlySet<string>>(() => new Set());
+  const busy = (id: string, on: boolean) =>
+    setSwitching((prev) => {
+      const next = new Set(prev);
+      if (on) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const opener = useOpener();
   const changed = () => queryClient.invalidateQueries({ queryKey: ["alert-rules"] });
@@ -155,7 +174,7 @@ export function AlertRulesTab({
   // 켬/끔(계획 85-7 — 연필 → 대화상자 → 저장 대신 줄의 스위치). 규칙은 통째로 바꾸므로(PUT, 읽은 revision으로) 스펙은 그대로
   // 두고 `enabled`만 바꾼다. 되돌리기는 서버가 돌려준 새 revision으로 한 번 더.
   async function setEnabled(rule: AlertRule, enabled: boolean, undo = false) {
-    setSwitching(rule.id);
+    busy(rule.id, true);
     try {
       const saved = await call(
         api.PUT("/alert-rules/{key}", {
@@ -176,10 +195,40 @@ export function AlertRulesTab({
         );
       }
     } catch (err) {
-      toast.error(errorMessage(t, err));
+      // 규칙 목록은 watch가 아니다 — 실패하면 늘 다시 읽는다(옛 revision으로 다음 켜기·끄기가 또 실패하지 않게)
+      await changed();
+      toast.error(switchError(err), switchErrorAction(err, rule));
     } finally {
-      setSwitching(null);
+      busy(rule.id, false);
     }
+  }
+  // 스위치 실패의 쉬운 말: 다른 곳에서 먼저 바뀜(412·409), 없는 알림 받을 곳(서버 검사 — 400), 올리는 중(409 cluster_upgrading)
+  function switchError(err: unknown): string {
+    if (err instanceof ApiError) {
+      if (
+        err.code === "revision_mismatch" ||
+        (err.status === 409 && err.code !== "cluster_upgrading")
+      ) {
+        return t("alerts.rules.switchStale");
+      }
+      const target = missingTarget(err);
+      if (target !== null) {
+        return t("alerts.rules.switchMissingTarget", { target });
+      }
+    }
+    return errorMessage(t, err);
+  }
+  // 없는 알림 받을 곳이면 그 규칙을 고칠 서랍을 여는 단추
+  function switchErrorAction(err: unknown, rule: AlertRule) {
+    if (missingTarget(err) === null) {
+      return undefined;
+    }
+    return {
+      action: {
+        label: t("alerts.rules.edit"),
+        onClick: () => setDialog({ rule: list.find((r) => r.id === rule.id) ?? rule }),
+      },
+    };
   }
   // 줄의 이름: 조건의 사람 말("노드 CPU > 90"), 조건 트리는 규칙 이름(식은 아래 작은 글자)
   const ruleTitle = (rule: AlertRule) =>
@@ -230,7 +279,7 @@ export function AlertRulesTab({
             label={t("alerts.rules.switchNamed", { name: ruleTitle(rule) })}
             on={t("alerts.rules.on")}
             off={t("alerts.rules.off")}
-            busy={switching === rule.id}
+            busy={switching.has(rule.id)}
             onChange={(next) => void setEnabled(rule, next)}
           />
         ) : (

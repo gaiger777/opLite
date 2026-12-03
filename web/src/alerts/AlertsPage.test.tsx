@@ -633,3 +633,93 @@ it("says how many rules are on when nothing is firing", async () => {
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts" });
   expect(await screen.findByText("1 of 2 rules on")).toBeInTheDocument();
 });
+
+it("reads the rules again when a switch hits a newer revision and says to flip it again", async () => {
+  const user = userEvent.setup();
+  let reads = 0;
+  server.use(
+    http.get(apiUrl("/alert-rules"), () => {
+      reads += 1;
+      // 두 번째 읽기부터는 다른 곳에서 바뀐 새 revision
+      return HttpResponse.json({
+        revision: 1,
+        items: [reads === 1 ? RULE : { ...RULE, revision: 9 }],
+      });
+    }),
+  );
+  const sent: (string | null)[] = [];
+  server.use(
+    http.put(apiUrl("/alert-rules/r1"), ({ request }) => {
+      sent.push(request.headers.get("If-Match"));
+      return sent.length === 1
+        ? HttpResponse.json(
+            { code: "revision_mismatch", message: "revision 7 is not current" },
+            { status: 412 },
+          )
+        : HttpResponse.json({ ...RULE, revision: 10, spec: { ...RULE.spec, enabled: false } });
+    }),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await user.click(await screen.findByRole("switch", { name: "Turn on Node CPU % > 90" }));
+  expect(
+    await screen.findByText(
+      "It was changed elsewhere, so the list was read again — turn it on or off again.",
+    ),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(reads).toBe(2));
+  // 다시 누르면 새로 읽은 revision으로 보낸다
+  await user.click(screen.getByRole("switch", { name: "Turn on Node CPU % > 90" }));
+  await waitFor(() => expect(sent).toEqual(["7", "9"]));
+});
+
+it("names a deleted notification target that keeps a rule from switching and offers to edit it", async () => {
+  const user = userEvent.setup();
+  server.use(
+    rules([RULE]),
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.put(apiUrl("/alert-rules/r1"), () =>
+      HttpResponse.json(
+        { code: "invalid_request", message: 'notification target "ops-mail" not found' },
+        { status: 400 },
+      ),
+    ),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await user.click(await screen.findByRole("switch", { name: "Turn on Node CPU % > 90" }));
+  expect(
+    await screen.findByText(
+      "This rule's notification target ops-mail no longer exists, so it cannot be saved — edit the rule.",
+    ),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(await screen.findByRole("dialog", { name: /cpu-hot/ })).toBeVisible();
+});
+
+it("keeps each rule busy on its own when two switches are flipped one after another", async () => {
+  const user = userEvent.setup();
+  const other: AlertRule = {
+    ...RULE,
+    id: "r2",
+    name: "pool-full",
+    spec: { ...RULE.spec, condition: { kind: "pool_usage", percent: 85 } },
+  };
+  const gates = new Map<string, () => void>();
+  server.use(
+    rules([RULE, other]),
+    http.put(apiUrl("/alert-rules/:key"), async ({ params }) => {
+      await new Promise<void>((done) => gates.set(String(params.key), done));
+      return HttpResponse.json({ ...RULE, id: String(params.key), revision: 8 });
+    }),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  const cpu = () => screen.getByRole("switch", { name: "Turn on Node CPU % > 90" });
+  const pool = () => screen.getByRole("switch", { name: "Turn on Pool usage > 85 %" });
+  await user.click(await screen.findByRole("switch", { name: "Turn on Node CPU % > 90" }));
+  await user.click(pool());
+  await waitFor(() => expect(gates.size).toBe(2));
+  gates.get("r1")!();
+  await waitFor(() => expect(cpu()).not.toHaveAttribute("aria-busy"));
+  expect(pool()).toHaveAttribute("aria-busy", "true");
+  gates.get("r2")!();
+  await waitFor(() => expect(pool()).not.toHaveAttribute("aria-busy"));
+});

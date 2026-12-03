@@ -36,6 +36,14 @@ export function offsetName(minutes: number): string {
   return `UTC${minutes > 0 ? "+" : "-"}${Math.floor(abs / 60)}${mins ? `:${String(mins).padStart(2, "0")}` : ""}`;
 }
 
+/**
+ * 이 브라우저의 시간대가 서머타임으로 앞뒤 시각을 바꾸는지(1월과 7월의 차이). 그러면 같은 UTC 일정이 철마다 다른 현지 시각이다 —
+ * 일정 칸·입력은 오늘의 차이(`browserOffset`)로 옮기므로 그 사실을 함께 말한다.
+ */
+export function observesDst(year = new Date().getFullYear()): boolean {
+  return new Date(year, 0, 1).getTimezoneOffset() !== new Date(year, 6, 1).getTimezoneOffset();
+}
+
 const DAY_MIN = 24 * 60;
 
 /**

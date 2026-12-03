@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -602,7 +602,7 @@ it("backs up a chosen VM now from the list header and leaves busy VMs for later"
     within(choose)
       .getAllByRole("option")
       .map((o) => o.textContent),
-  ).toEqual(["api — not now", "old", "web"]);
+  ).toEqual(["Choose a VM", "api — not now", "old", "web"]);
   expect(within(choose).getByRole("option", { name: "api — not now" })).toBeDisabled();
   expect(choose).toHaveValue(gone.id);
   await user.selectOptions(choose, web.id);
@@ -620,4 +620,58 @@ it("keeps ransomware help in the header menu", async () => {
   expect(screen.queryByRole("button", { name: "Back up now" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "More" }));
   expect(await screen.findByRole("menuitem", { name: "Ransomware protection" })).toBeVisible();
+});
+
+it("explains when no VM can be backed up and never shows a made-up choice", async () => {
+  const starting = vm("api", "starting");
+  mockLists({ vm: [starting], backup: [], "storage-pool": [pool("bk", { backups: true })] });
+  const user = userEvent.setup();
+  renderPage(<BackupsPage />);
+  const button = await screen.findByRole("button", { name: "Back up now" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.click(button);
+  const dialog = await screen.findByRole("dialog", { name: "Back up a VM now" });
+  // 바쁜 VM만 있으면 고르지 않은 채 — 막힌 백업 단추의 까닭을 말한다
+  expect(within(dialog).getByLabelText("VM")).toHaveValue("");
+  expect(within(dialog).getByRole("button", { name: "Back up now" })).toBeDisabled();
+  expect(within(dialog).getByText("Choose a VM to back up.")).toBeVisible();
+});
+
+it("unselects a chosen VM that became busy and says why", async () => {
+  mockLists({ vm: [web], backup: [], "storage-pool": [pool("bk", { backups: true })] });
+  const user = userEvent.setup();
+  const { queryClient } = renderPage(<BackupsPage />);
+  const button = await screen.findByRole("button", { name: "Back up now" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.click(button);
+  const dialog = await screen.findByRole("dialog", { name: "Back up a VM now" });
+  expect(within(dialog).getByLabelText("VM")).toHaveValue(web.id);
+  // 그사이 web이 멈추기 시작했다(watch)
+  act(() =>
+    queryClient.setQueryData(["list", "vm"], (old: { items: unknown[] } | undefined) => ({
+      ...old,
+      items: [{ ...web, status: { ...web.status, phase: "stopping" } }],
+    })),
+  );
+  await waitFor(() => expect(within(dialog).getByLabelText("VM")).toHaveValue(""));
+  expect(within(dialog).getByText(/web is now starting, stopping or live-restoring/)).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Back up now" })).toBeDisabled();
+  expect(
+    within(dialog).getByText("The chosen VM is busy, so it cannot be backed up now."),
+  ).toBeVisible();
+});
+
+it("explains an empty picker when there is no VM to back up", async () => {
+  mockLists({ vm: [], backup: [], "storage-pool": [pool("bk", { backups: true })] });
+  const user = userEvent.setup();
+  renderPage(<BackupsPage />);
+  const button = await screen.findByRole("button", { name: "Back up now" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.click(button);
+  const dialog = await screen.findByRole("dialog", { name: "Back up a VM now" });
+  expect(within(dialog).queryByLabelText("VM")).toBeNull();
+  expect(within(dialog).getByRole("status")).toHaveTextContent(
+    /There is no VM you can back up now/,
+  );
+  expect(within(dialog).getByRole("button", { name: "Back up now" })).toBeDisabled();
 });

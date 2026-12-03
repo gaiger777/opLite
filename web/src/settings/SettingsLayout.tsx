@@ -49,7 +49,8 @@ const TOC: { key: string; entries: TocEntry[] }[] = [
 
 const SETTINGS_PAGES = GROUPS.flatMap((g) => g.items).find((i) => i.id === "settings")!.pages;
 
-const WIDE = "(min-width: 1920px)";
+// 격자(`min-[120rem]:`)와 같은 단위 — px로 따로 재면 글꼴 크기를 바꾼 브라우저에서 칸과 격자가 어긋난다
+const WIDE = "(min-width: 120rem)";
 
 /** 1920px 넘는 창인지(설정 틀의 오른쪽 도움말 칸) */
 function useWide(): boolean {

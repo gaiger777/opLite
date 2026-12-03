@@ -1563,9 +1563,13 @@
     },
     "nowTitle": "VM 지금 백업",
     "vmHint": "백업할 VM입니다. 시작·정지·라이브 복원 중인 VM은 끝난 뒤에 고를 수 있습니다.",
-    "noVms": "백업할 수 있는 VM이 없습니다.",
+    "noVms": "지금 백업할 수 있는 VM이 없습니다. 이 사람에게 백업 권한이 있는 VM이 없거나 VM이 하나도 없습니다.",
     "vmBusy": "{{name}} — 지금은 안 됨",
-    "moreActions": "더 보기"
+    "moreActions": "더 보기",
+    "chooseVm": "VM을 고르세요",
+    "vmBecameBusy": "{{name}}이(가) 지금 시작·정지·라이브 복원 중이라 고른 것을 풀었습니다. 다른 VM을 고르거나 끝난 뒤에 고르세요.",
+    "cannotNoVm": "백업할 VM을 고르면 백업할 수 있습니다.",
+    "cannotBusy": "고른 VM이 바빠 지금은 백업할 수 없습니다."
   },
   "backupJobs": {
     "pageHint": "정한 시각에 고른 VM들을 백업하고 이 일정이 만든 백업 가운데 보존 규칙에 들지 않는 것을 지웁니다. 시각은 UTC입니다. 클러스터 리더가 일정을 실행하며 노드마다 백업은 동시에 2개까지입니다.",
@@ -1671,7 +1675,9 @@
     "switchedOn": "백업 일정 {{name}}을(를) 켰습니다.",
     "switchedOff": "백업 일정 {{name}}을(를) 껐습니다.",
     "runningReason": "지금 실행 중입니다.",
-    "disabledReason": "꺼 둔 일정입니다. 먼저 켜세요."
+    "disabledReason": "꺼 둔 일정입니다. 먼저 켜세요.",
+    "switchRunning": "지금 실행 중입니다({{waiting}}). 끝난 뒤에 켜고 끌 수 있습니다.",
+    "dstNote": "현지 시각은 서머타임에 따라 바뀝니다(서버는 UTC로 저장)."
   },
   "imports": {
     "uploadTitle": "OVA 올리기",
@@ -4093,7 +4099,9 @@
         "sdn": "SDN",
         "hardware": "하드웨어",
         "other": "작업·기타"
-      }
+      },
+      "switchStale": "다른 곳에서 바뀌어 새로 읽었습니다 — 다시 켜거나 끄세요.",
+      "switchMissingTarget": "이 규칙의 알림 받을 곳 {{target}}이(가) 없어 저장할 수 없습니다 — 규칙을 고치세요."
     },
     "targets": {
       "adminOnly": "알림 받을 곳은 관리자만 다룹니다.",

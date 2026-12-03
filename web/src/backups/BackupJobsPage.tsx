@@ -18,6 +18,7 @@ import {
   type JobForm,
   KEEP_UNITS,
   keepParts,
+  observesDst,
   offsetName,
   patchOf,
   shiftSchedule,
@@ -68,7 +69,18 @@ export function BackupJobsPage() {
   const [editing, setEditing] = useState<BackupJob | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<BackupJob | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [switching, setSwitching] = useState<string | null>(null);
+  // 켬/끔을 보내는 중인 일정들(줄마다 따로)
+  const [switching, setSwitching] = useState<ReadonlySet<string>>(() => new Set());
+  const busy = (id: string, on: boolean) =>
+    setSwitching((prev) => {
+      const next = new Set(prev);
+      if (on) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
   const opener = useOpener();
   const write = perms.can("write", "backup-job");
   useCreateParam(() => setEditing(null), write, pools.isSuccess && jobs.isSuccess);
@@ -77,6 +89,7 @@ export function BackupJobsPage() {
   const now = useNow(60_000);
   const offset = browserOffset();
   const zone = offsetName(offset);
+  const dst = observesDst();
   const refresh = () => queryClient.invalidateQueries({ queryKey: listKey("backup-job") });
 
   async function run(job: BackupJob) {
@@ -90,7 +103,7 @@ export function BackupJobsPage() {
 
   // 켬/끔은 그 필드만 보낸다(바꾸기 서랍의 PATCH와 같은 꼴). 되돌리기는 거꾸로 한 번 더.
   async function setEnabled(job: BackupJob, enabled: boolean, undo = false) {
-    setSwitching(job.id);
+    busy(job.id, true);
     try {
       await call(
         api.PATCH("/backup-jobs/{key}", {
@@ -109,9 +122,10 @@ export function BackupJobsPage() {
         );
       }
     } catch (err) {
+      await refresh();
       toast.error(errorMessage(t, err));
     } finally {
-      setSwitching(null);
+      busy(job.id, false);
     }
   }
 
@@ -154,35 +168,38 @@ export function BackupJobsPage() {
       id: "state",
       header: t("common.state"),
       value: (job) => (job.status.run ? 0 : job.spec.enabled ? 1 : 2),
+      // 스위치와 "실행 중"이 한 자리를 나눠 쓴다(도는 동안 스위치는 막히고 까닭을 말한다) — 열 폭이 흔들리지 않게
       cell: (job) => {
         const running = job.status.run;
-        if (running) {
-          return (
-            <span className="flex flex-col items-start gap-0.5">
-              <ChipSlot labels={stateLabels}>
-                <StatusChip tone="info">{t("backupJobs.state.running")}</StatusChip>
-              </ChipSlot>
-              <span className="text-xs text-muted-foreground">
-                {t("backupJobs.waiting", { count: running.queue?.length ?? 0 })}
-              </span>
-            </span>
-          );
-        }
+        const waiting = running
+          ? t("backupJobs.waiting", { count: running.queue?.length ?? 0 })
+          : null;
         return write ? (
           <RowSwitch
             checked={job.spec.enabled}
             label={t("backupJobs.switchNamed", { name: job.name })}
             on={t("backupJobs.state.enabled")}
             off={t("backupJobs.state.disabled")}
-            busy={switching === job.id}
+            status={running ? t("backupJobs.state.running") : undefined}
+            reserve={[t("backupJobs.state.running")]}
+            reason={waiting && t("backupJobs.switchRunning", { waiting })}
+            busy={switching.has(job.id)}
             onChange={(next) => void setEnabled(job, next)}
           />
         ) : (
-          <ChipSlot labels={stateLabels}>
-            <StatusChip tone={job.spec.enabled ? "success" : "neutral"}>
-              {t(job.spec.enabled ? "backupJobs.state.enabled" : "backupJobs.state.disabled")}
-            </StatusChip>
-          </ChipSlot>
+          <span title={waiting ?? undefined}>
+            <ChipSlot labels={stateLabels}>
+              <StatusChip tone={running ? "info" : job.spec.enabled ? "success" : "neutral"}>
+                {t(
+                  running
+                    ? "backupJobs.state.running"
+                    : job.spec.enabled
+                      ? "backupJobs.state.enabled"
+                      : "backupJobs.state.disabled",
+                )}
+              </StatusChip>
+            </ChipSlot>
+          </span>
         );
       },
     },
@@ -368,7 +385,8 @@ export function BackupJobsPage() {
       days.length === 0
         ? t("backupJobs.everyDay")
         : days.map((d) => t(`backupJobs.day.${d}`)).join(", ");
-    return `${text} ${job.spec.schedule.at} UTC`;
+    const utc = `${text} ${job.spec.schedule.at} UTC`;
+    return dst ? `${utc} · ${t("backupJobs.dstNote")}` : utc;
   }
 
   const create = (
@@ -701,7 +719,7 @@ function JobDialog({
           error={errors.at}
           help={
             offset !== 0 && /^([01]\d|2[0-3]):[0-5]\d$/.test(form.at)
-              ? t("backupJobs.atUtc", { days: utcDays, at: utc.at })
+              ? `${t("backupJobs.atUtc", { days: utcDays, at: utc.at })}${observesDst() ? ` ${t("backupJobs.dstNote")}` : ""}`
               : t("backupJobs.atHint")
           }
         >

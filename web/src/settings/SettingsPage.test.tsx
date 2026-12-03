@@ -810,7 +810,7 @@ it("shows the chosen row and the help in a column beside the settings on very wi
   const original = window.matchMedia;
   window.matchMedia = ((query: string) => ({
     ...original(query),
-    matches: query === "(min-width: 1920px)",
+    matches: query === "(min-width: 120rem)",
   })) as typeof window.matchMedia;
   try {
     const user = userEvent.setup();
