@@ -817,6 +817,7 @@ mod tests {
             },
             numa: vec![],
             storage: vec![],
+            disks: vec![],
             limits: None,
         };
         let mut reply = demand(28, |_| 0.0, -28, None);

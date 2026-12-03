@@ -1302,6 +1302,22 @@ orbivisorctl -o json capacity    # 응답 그대로(NUMA 노드별·hugepages·�
   위트니스는 빼고 오프라인 노드는 넣는다(`totals`는 온라인 노드의 합). 부하 요약이 없으면 `use_pct`·`used_mib`가 빈다. 메모리 `overcommit`은
   보통 메모리의 비다: hugepages 아닌 VM의 할당(`allocated_mib − allocated_hugepages_mib`) ÷ (노드 메모리 − hugepages로 떼어 둔 것) — 보통 VM은
   그 풀을 쓰지 못한다.
+- **디스크 단위(같은 파일시스템의 풀은 한 번).** 풀마다의 `total_bytes`·`used_bytes`는 그 풀이 놓인 파일시스템의 값이다 — 한 노드의 dir 풀
+  여럿이 루트 파일시스템에 있으면 같은 디스크를 여러 번 센 것이다(옛 뜻 그대로 둔다, `totals.storage.total_bytes`·`used_bytes`도 그 합). 노드는
+  풀마다 장치(`NodeStatus.pools[].device` — dir 풀은 경로의 `st_dev` `dev:64768`, LVM-thin은 `lvm-thin:{vg}/{thinpool}`, ZFS는
+  `zfs:{dataset}`)와 풀 자체의 자료(`data_bytes` — dir 풀은 5분마다 풀 디렉터리 아래 할당 블록 합, 같은 장치 안만·다른 풀 경로는 빼고, 64 MiB·
+  1 % 넘게 바뀌어야 다시 씀. LVM-thin·ZFS는 사용)를 알린다. 응답의 새 선택 칸: 풀마다 `device?`·`data_bytes?`·`volumes_used_bytes?`(그 풀
+  볼륨의 실제 사용 `status.allocated_bytes` 합)·`backups?`, 노드마다 `disks?: [{device, pools, total_bytes, used_bytes, provisioned_bytes,
+  volumes, volumes_used_bytes, backups_shared?}]`(준비된 풀만, 장치를 모르는 풀 — 옛 노드 — 은 `pool:{이름}`으로 풀 하나가 디스크 하나),
+  공유 풀마다 `volumes_used_bytes?`, `totals.storage`에 `disk_total_bytes?`·`disk_used_bytes?`·`disks?`·`volumes_used_bytes?`(온라인 노드의 디스크 +
+  공유 풀 하나씩 — 공유 풀은 전과 같이 한 번). `backups_shared`는 백업 풀이 VM 디스크 풀(백업 풀이 아니거나 볼륨이 있는 풀)과 한 디스크에 있을
+  때다. Btrfs 하위 볼륨처럼 같은 공간을 나누지만 `st_dev`가 다른 경우와, 풀 경로가 다른 풀 경로 안에 있는 경우의 자료는 따로 센다.
+- **볼륨의 실제 사용(`Volume.status.allocated_bytes`)은 노드가 다시 잰다.** 준비될 때 적고(`allocated_at` — 잰 시각, 유닉스 ms), 그 뒤 노드마다
+  5분(±20 % 흔듦, 켠 뒤 처음은 그 절반)마다 이 노드가 잴 볼륨 — 로컬 풀은 볼륨이 있는 노드(`status.node`), 공유 풀은 한 노드: 그 볼륨을 쓰는 VM이
+  떠 있는 노드, 아니면 만든 노드(온라인이고 풀이 준비됐으면), 아니면 풀이 준비된 온라인 노드 가운데 id가 가장 작은 것 — 을 백엔드로 잰다
+  (qcow2·raw 파일은 `qemu-img info -U`의 actual-size = 할당 블록, LVM-thin은 data_percent × 크기, RBD는 `rbd du`, ZFS zvol은 `used`, 볼륨마다
+  60초 한도). 64 MiB와 앞 값의 1 % 가운데 큰 것보다 많이 바뀌었거나 한 시간이 지났을 때만 쓴다(볼륨마다 한 시간에 한 번 남짓의 status 쓰기 —
+  설정 이력 줄이 아니다). 옛 노드는 `allocated_at`을 모른다(그 노드가 status를 쓰면 빠지고 다음 다시 재기에 돌아온다).
 - 입력(상태 머신 리비전과 노드 부하)이 같으면 API 노드가 이전 결과를 그대로 준다. 온라인 노드가 모두 기능 `operator-dashboard`를 알아야
   한다(아니면 **409** `cluster_upgrading` — 웹은 지난 홈). 꺼진 옛 노드는 막지 않는다.
 

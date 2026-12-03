@@ -1719,6 +1719,7 @@ async fn failed_disk_copies_are_deleted_on_the_target() {
                         error: None,
                         total_bytes: 1 << 40,
                         available_bytes,
+                        ..Default::default()
                     },
                 ),
                 None => node.status.pools.remove("local"),

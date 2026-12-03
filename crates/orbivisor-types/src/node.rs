@@ -808,6 +808,17 @@ pub struct PoolState {
     pub error: Option<String>,
     pub total_bytes: u64,
     pub available_bytes: u64,
+    /// 풀이 놓인 파일시스템·장치(노드 안에서만 뜻이 있다): dir 풀은 풀 경로의 `st_dev`(`dev:64768`), LVM-thin은
+    /// `lvm-thin:{vg}/{thinpool}`, ZFS는 `zfs:{dataset}`. 같은 값의 로컬 풀은 디스크 하나를 나눠 쓴다(`GET /capacity`가 한
+    /// 번만 센다). 준비되지 않았거나 이 칸 전의 노드면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub device: Option<String>,
+    /// 풀 자체가 쓴 바이트: dir 풀은 풀 디렉터리 아래 파일의 할당 블록 합(5분마다 잰다 — 64 MiB·1 % 넘게 바뀌어야 다시
+    /// 쓴다), LVM-thin·ZFS는 `total − available`. 아직 재지 않았거나 이 칸 전의 노드면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub data_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1433,6 +1444,7 @@ mod tests {
                 error: Some("mount.nfs: access denied".into()),
                 total_bytes: 0,
                 available_bytes: 0,
+                ..Default::default()
             },
         );
         status.pools.insert(
@@ -1443,6 +1455,7 @@ mod tests {
                 error: None,
                 total_bytes: 100 << 30,
                 available_bytes: 40 << 30,
+                ..Default::default()
             },
         );
         let json = serde_json::to_value(&status).unwrap();

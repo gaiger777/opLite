@@ -4,6 +4,10 @@
 //! `ceph df`로 Ceph 풀을(그 전에 QEMU의 rbd 블록 드라이버를) 확인한다. 공유 LVM 풀은 iSCSI에
 //! 로그인하고(있으면) VG 잠금을 시작한 뒤 `vgs`로 공유 VG를 확인한다.
 //! opld가 내려가도 마운트는 그대로 둔다.
+//!
+//! 풀이 놓인 파일시스템·장치(`PoolState.device` — dir 풀은 경로의 `st_dev`, LVM-thin은 VG/thin pool, ZFS는 데이터셋)와
+//! 풀 자체의 자료 크기(`data_bytes` — dir 풀은 5분마다 풀 디렉터리 아래를 따로 재고, LVM-thin·ZFS는 사용)도 적는다.
+//! `GET /capacity`가 같은 디스크의 풀을 한 번만 센다.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
@@ -20,7 +24,7 @@ use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
 use orbivisor_types::node::{NodeSpec, NodeStatus, PoolState};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::storage::{
-    IscsiTarget, PoolBackend, StoragePool, StoragePoolSpec, VolumeSpec,
+    IscsiTarget, PoolBackend, StoragePool, StoragePoolSpec, USAGE_MIN_CHANGE, VolumeSpec, is_shared,
 };
 use orbivisor_types::vm::{VmPhase, VmSpec};
 use tokio::sync::{Notify, oneshot};
@@ -58,6 +62,16 @@ const MOUNT_BACKOFF_INITIAL: Duration = Duration::from_secs(15);
 const MOUNT_BACKOFF_MAX: Duration = Duration::from_secs(300);
 /// 용량이 앞서 적은 값과 이만큼 바뀌어야 노드 상태를 다시 쓴다.
 const GIB: u64 = 1 << 30;
+/// dir 풀 디렉터리 아래 자료 크기를 다시 재는 간격(디렉터리를 다 도는 일이라 풀 확인보다 드물게)
+pub const DATA_EVERY: Duration = Duration::from_secs(300);
+
+/// 풀 디렉터리 확인의 결과: 그 파일시스템의 용량과 장치
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirSpace {
+    pub capacity: Capacity,
+    /// 그 디렉터리가 놓인 장치(`dev:{st_dev}`). 모르면 없다.
+    pub device: Option<String>,
+}
 
 /// 마운트와 풀 디렉터리 확인. 테스트는 가짜로 바꾼다.
 #[async_trait]
@@ -68,8 +82,11 @@ pub trait MountOps: Send + Sync + 'static {
     async fn mount(&self, args: &[OsString]) -> Result<(), String>;
     /// `umount <dir>`. 실패하면 stderr.
     async fn umount(&self, dir: &Path) -> Result<(), String>;
-    /// `dir`에 `probe` 파일을 만들고 지운 뒤 용량을 읽는다. 블로킹이고, 멈춘 NFS에서는 끝나지 않을 수 있다.
-    fn check(&self, dir: &Path, probe: &str) -> std::io::Result<Capacity>;
+    /// `dir`에 `probe` 파일을 만들고 지운 뒤 용량과 장치를 읽는다. 블로킹이고, 멈춘 NFS에서는 끝나지 않을 수 있다.
+    fn check(&self, dir: &Path, probe: &str) -> std::io::Result<DirSpace>;
+    /// `dir` 아래 파일이 디스크에 차지한 바이트(할당 블록 합, `du`처럼). 같은 장치 안만 돌고 심볼릭 링크를 따르지 않으며
+    /// `skip`(같은 파일시스템의 다른 풀)은 세지 않는다. 블로킹이다.
+    fn du(&self, dir: &Path, skip: &[PathBuf]) -> std::io::Result<u64>;
     /// `lvs`로 읽은 VG `vg`의 LV `thinpool`. 실패하면 stderr.
     async fn lvm_pool(&self, vg: &str, thinpool: &str) -> Result<LvInfo, String>;
     /// `zfs get`으로 읽은 데이터셋 `dataset`. 실패하면 stderr.
@@ -113,15 +130,23 @@ impl MountOps for SystemMount {
         run("umount", &[dir.as_os_str().to_owned()]).await
     }
 
-    fn check(&self, dir: &Path, probe: &str) -> std::io::Result<Capacity> {
+    fn check(&self, dir: &Path, probe: &str) -> std::io::Result<DirSpace> {
         let file = dir.join(probe);
         std::fs::write(&file, b"opl")?;
         std::fs::remove_file(&file)?;
         let st = rustix::fs::statvfs(dir)?;
-        Ok(Capacity {
-            total_bytes: st.f_blocks * st.f_frsize,
-            available_bytes: st.f_bavail * st.f_frsize,
+        let dev = std::os::unix::fs::MetadataExt::dev(&std::fs::metadata(dir)?);
+        Ok(DirSpace {
+            capacity: Capacity {
+                total_bytes: st.f_blocks * st.f_frsize,
+                available_bytes: st.f_bavail * st.f_frsize,
+            },
+            device: Some(format!("dev:{dev}")),
         })
+    }
+
+    fn du(&self, dir: &Path, skip: &[PathBuf]) -> std::io::Result<u64> {
+        du(dir, skip)
     }
 
     async fn lvm_pool(&self, vg: &str, thinpool: &str) -> Result<LvInfo, String> {
@@ -327,6 +352,39 @@ async fn ceph(
     Ok(out.stdout)
 }
 
+/// `dir` 아래(그 자신 포함) 할당 블록의 합. 장치가 다른 것(마운트)·`skip`·심볼릭 링크는 들어가지 않고, 도는 사이
+/// 지워진 것·읽지 못하는 것은 넘어간다. 같은 파일을 가리키는 하드 링크는 한 번만 센다.
+pub fn du(dir: &Path, skip: &[PathBuf]) -> std::io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let root = std::fs::symlink_metadata(dir)?;
+    let dev = root.dev();
+    let mut seen = HashSet::new();
+    let mut total = root.blocks() * 512;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.dev() != dev || skip.iter().any(|s| s == &path) {
+                continue;
+            }
+            if meta.nlink() > 1 && !meta.is_dir() && !seen.insert(meta.ino()) {
+                continue;
+            }
+            total += meta.blocks() * 512;
+            if meta.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    Ok(total)
+}
+
 /// 명령을 실행한다. 시간 제한으로 버려지면 프로세스를 죽인다.
 async fn run(program: &str, args: &[OsString]) -> Result<(), String> {
     let out = tokio::process::Command::new(program)
@@ -489,7 +547,11 @@ struct Pools {
     mount_timeout: Duration,
     check_timeout: Duration,
     /// 시간 안에 끝나지 않은 확인 작업(풀 id별). 끝날 때까지 그 풀은 건너뛴다.
-    stuck: HashMap<Uuid, JoinHandle<std::io::Result<Capacity>>>,
+    stuck: HashMap<Uuid, JoinHandle<std::io::Result<DirSpace>>>,
+    /// dir 풀의 자료 크기 재기(풀 id별)
+    data: HashMap<Uuid, DataUsage>,
+    /// 자료 크기를 다시 재는 간격([`DATA_EVERY`])
+    data_every: Duration,
     /// 시간 안에 끝나지 않은 공유 LVM 풀 확인(풀 id별). 끝날 때까지 새로 시작하지 않는다.
     lvm_shared_checks: HashMap<Uuid, JoinHandle<PoolState>>,
     /// 진행 중인 마운트(풀 id)와 언마운트(마운트 지점). 풀마다 따로 돌고, 끝나기 전에는 같은 풀의
@@ -506,6 +568,14 @@ struct Pools {
     umount_errors: HashMap<PathBuf, String>,
     /// 지표 기록에 넘길 풀 용량(1 GiB 거르기 전 값)
     levels: Option<Arc<PoolLevels>>,
+}
+
+/// dir 풀 하나의 자료 크기 재기
+#[derive(Default)]
+struct DataUsage {
+    /// 마지막으로 재기를 마친 시각과 그 값(실패했으면 앞 값)
+    measured: Option<(Instant, Option<u64>)>,
+    running: Option<JoinHandle<std::io::Result<u64>>>,
 }
 
 /// 끝난 마운트·언마운트 작업
@@ -563,6 +633,8 @@ impl Pools {
             mount_timeout: MOUNT_TIMEOUT,
             check_timeout: CHECK_TIMEOUT,
             stuck: HashMap::new(),
+            data: HashMap::new(),
+            data_every: DATA_EVERY,
             lvm_shared_checks: HashMap::new(),
             mounting: HashSet::new(),
             unmounting: HashSet::new(),
@@ -664,6 +736,7 @@ impl Pools {
             };
             states.insert(pool.name.clone(), state);
         }
+        self.measure_data(&usable, &mut states).await;
         if self.nfs_supported {
             self.unmount_unused(&pools, &usable, &mounted)?;
         }
@@ -796,6 +869,65 @@ impl Pools {
         Step::State(not_ready(pool.id, MOUNT_IN_PROGRESS.into()))
     }
 
+    /// 준비된 로컬 dir 풀마다 풀 디렉터리 아래 자료 크기를 [`DATA_EVERY`]마다 따로(blocking 작업) 잰다. 끝난 재기를 거두고
+    /// 마지막 값을 상태(`data_bytes`)에 넣는다 — 재는 동안은 앞 값이다. 끝나면 `done`으로 알려 곧바로 적게 한다.
+    async fn measure_data(
+        &mut self,
+        usable: &[&StoragePool],
+        states: &mut BTreeMap<String, PoolState>,
+    ) {
+        self.data.retain(|id, _| usable.iter().any(|p| p.id == *id));
+        let dirs: Vec<PathBuf> = usable
+            .iter()
+            .filter_map(|p| match &p.spec.backend {
+                PoolBackend::Dir { path } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        for pool in usable {
+            let PoolBackend::Dir { path } = &pool.spec.backend else {
+                continue;
+            };
+            // 공유 dir 풀은 클러스터에서 한 번 센다 — 노드마다 재지 않는다.
+            if is_shared(pool) {
+                continue;
+            }
+            let Some(state) = states.get_mut(&pool.name).filter(|s| s.ready) else {
+                continue;
+            };
+            let entry = self.data.entry(pool.id).or_default();
+            if entry.running.as_ref().is_some_and(JoinHandle::is_finished) {
+                let task = entry.running.take().expect("checked above");
+                let bytes = match task.await {
+                    Ok(Ok(bytes)) => Some(bytes),
+                    Ok(Err(e)) => {
+                        tracing::debug!(pool = %pool.name, error = %e, "cannot measure pool data");
+                        None
+                    }
+                    Err(e) => {
+                        tracing::debug!(pool = %pool.name, error = %e, "pool data task failed");
+                        None
+                    }
+                };
+                let previous = entry.measured.and_then(|(_, b)| b);
+                entry.measured = Some((Instant::now(), bytes.or(previous)));
+            }
+            let due = entry
+                .measured
+                .is_none_or(|(at, _)| at.elapsed() >= self.data_every);
+            if entry.running.is_none() && due {
+                let skip: Vec<PathBuf> = dirs.iter().filter(|d| *d != path).cloned().collect();
+                let (ops, dir, done) = (self.ops.clone(), path.clone(), self.done.clone());
+                entry.running = Some(tokio::task::spawn_blocking(move || {
+                    let r = ops.du(&dir, &skip);
+                    done.notify_one();
+                    r
+                }));
+            }
+            state.data_bytes = entry.measured.and_then(|(_, b)| b);
+        }
+    }
+
     /// `lvs`로 thin pool을 확인하는 작업을 시작한다. 시간 제한이 지나면 `lvs`를 죽인다.
     fn spawn_lvm_check(&self, id: Uuid, vg: String, thinpool: String) -> JoinHandle<PoolState> {
         let (ops, timeout) = (self.ops.clone(), self.check_timeout);
@@ -807,6 +939,8 @@ impl Pools {
                     error: None,
                     total_bytes: lv.size_bytes,
                     available_bytes: lv.size_bytes - lv.used_bytes(),
+                    device: Some(format!("lvm-thin:{vg}/{thinpool}")),
+                    data_bytes: Some(lv.used_bytes()),
                 },
                 Ok(Ok(_)) => not_ready(id, format!("{vg}/{thinpool} is not a thin pool")),
                 Ok(Err(e)) => not_ready(id, e),
@@ -827,6 +961,8 @@ impl Pools {
                     error: None,
                     total_bytes: ds.space.available_bytes.saturating_add(ds.space.used_bytes),
                     available_bytes: ds.space.available_bytes,
+                    device: Some(format!("zfs:{dataset}")),
+                    data_bytes: Some(ds.space.used_bytes),
                 },
                 Ok(Ok(_)) => not_ready(
                     id,
@@ -867,6 +1003,7 @@ impl Pools {
                     error: None,
                     total_bytes: space.available_bytes.saturating_add(space.stored_bytes),
                     available_bytes: space.available_bytes,
+                    ..Default::default()
                 },
                 Ok(Err(e)) => not_ready(id, e),
                 Err(_) => not_ready(id, RBD_TIMED_OUT.into()),
@@ -904,6 +1041,7 @@ impl Pools {
                     error: None,
                     total_bytes: info.size_bytes,
                     available_bytes: info.free_bytes,
+                    ..Default::default()
                 },
                 Ok(Ok(_)) => not_ready(
                     id,
@@ -969,12 +1107,14 @@ impl Pools {
         }
         for (pool, dir, not_responding, mut task) in running {
             let state = match tokio::time::timeout_at(deadline, &mut task).await {
-                Ok(Ok(Ok(capacity))) => PoolState {
+                Ok(Ok(Ok(space))) => PoolState {
                     pool_id: pool.id,
                     ready: true,
                     error: None,
-                    total_bytes: capacity.total_bytes,
-                    available_bytes: capacity.available_bytes,
+                    total_bytes: space.capacity.total_bytes,
+                    available_bytes: space.capacity.available_bytes,
+                    device: space.device,
+                    data_bytes: None,
                 },
                 Ok(Ok(Err(e))) => not_ready(pool.id, format!("{}: {e}", dir.display())),
                 Ok(Err(e)) => not_ready(pool.id, format!("{}: {e}", dir.display())),
@@ -1103,7 +1243,8 @@ impl Pools {
 }
 
 /// 앞서 적은 상태와 용량만 1 GiB 넘게 바뀌지 않았으면 앞 용량을 둔다. 쓰기·지우기로 조금씩 바뀌는
-/// 용량 때문에 tick마다 노드 상태를 다시 쓰지 않게 한다.
+/// 용량 때문에 tick마다 노드 상태를 다시 쓰지 않게 한다. 풀 자료 크기(`data_bytes`)는 64 MiB·1 % 가운데 큰 것보다 적게
+/// 바뀌었으면 앞 값을 두고, 아직 재지 않았으면(다시 켠 뒤) 앞 값을 이어 쓴다.
 fn keep_capacity(
     old: &BTreeMap<String, PoolState>,
     mut new: BTreeMap<String, PoolState>,
@@ -1118,6 +1259,19 @@ fn keep_capacity(
         {
             state.total_bytes = prev.total_bytes;
             state.available_bytes = prev.available_bytes;
+        }
+        if let Some(prev) = old.get(name)
+            && prev.pool_id == state.pool_id
+            && state.ready
+            && let Some(before) = prev.data_bytes
+        {
+            match state.data_bytes {
+                None => state.data_bytes = Some(before),
+                Some(now) if before.abs_diff(now) <= USAGE_MIN_CHANGE.max(before / 100) => {
+                    state.data_bytes = Some(before);
+                }
+                Some(_) => {}
+            }
         }
     }
     new
@@ -1136,8 +1290,7 @@ fn not_ready(pool: Uuid, error: String) -> PoolState {
         pool_id: pool,
         ready: false,
         error: Some(error),
-        total_bytes: 0,
-        available_bytes: 0,
+        ..Default::default()
     }
 }
 
@@ -1198,6 +1351,12 @@ mod tests {
         checks: Mutex<usize>,
         /// 용량에 더하는 바이트(쓰기·지우기로 조금씩 바뀌는 용량)
         extra: AtomicU64,
+        /// 확인이 알리는 장치
+        device: Mutex<Option<String>>,
+        /// `du`가 돌려주는 바이트(없으면 실패)
+        data: Mutex<Option<u64>>,
+        /// `du` 호출(디렉터리, 건너뛴 것)
+        du_calls: Mutex<Vec<(PathBuf, Vec<PathBuf>)>>,
         /// VG별 LV
         lvs: Mutex<BTreeMap<String, Vec<LvInfo>>>,
         /// 참이면 `lvs`가 풀릴 때까지 멈춘다.
@@ -1364,7 +1523,7 @@ mod tests {
                 .ok_or_else(|| format!("Volume group \"{vg}\" not found"))
         }
 
-        fn check(&self, dir: &Path, probe: &str) -> std::io::Result<Capacity> {
+        fn check(&self, dir: &Path, probe: &str) -> std::io::Result<DirSpace> {
             *self.checks.lock().unwrap() += 1;
             while self.hang.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(10));
@@ -1374,10 +1533,22 @@ mod tests {
                 return Err(std::io::ErrorKind::NotFound.into());
             }
             let extra = self.extra.load(Ordering::SeqCst);
-            Ok(Capacity {
-                total_bytes: 100 * GIB + extra,
-                available_bytes: 40 * GIB + extra,
+            Ok(DirSpace {
+                capacity: Capacity {
+                    total_bytes: 100 * GIB + extra,
+                    available_bytes: 40 * GIB + extra,
+                },
+                device: self.device.lock().unwrap().clone(),
             })
+        }
+
+        /// `data`가 없으면 잴 수 없다(기존 시험의 상태에 `data_bytes`가 없게).
+        fn du(&self, dir: &Path, skip: &[PathBuf]) -> std::io::Result<u64> {
+            self.du_calls
+                .lock()
+                .unwrap()
+                .push((dir.to_path_buf(), skip.to_vec()));
+            (*self.data.lock().unwrap()).ok_or_else(|| std::io::Error::other("no data"))
         }
     }
 
@@ -1485,7 +1656,137 @@ mod tests {
             error: None,
             total_bytes: 100 * GIB,
             available_bytes: 40 * GIB,
+            ..Default::default()
         }
+    }
+
+    /// dir 풀은 그 경로의 장치를 적고, 자료 크기는 따로 잰 뒤(재기가 끝나면 알림) 적는다. 다른 dir 풀 경로는 건너뛰라고
+    /// 넘긴다. 64 MiB·1 % 넘게 바뀌어야 다시 쓰고, 다시 재는 사이(다시 켠 뒤 등)는 앞 값을 이어 쓴다.
+    #[tokio::test]
+    async fn dir_pools_record_their_device_and_data() {
+        let mut s = setup().await;
+        *s.fake.device.lock().unwrap() = Some("dev:42".into());
+        *s.fake.data.lock().unwrap() = Some(3 * GIB);
+        let other = s.local.with_file_name("bk");
+        std::fs::create_dir_all(&other).unwrap();
+        s.pool(
+            "local",
+            PoolBackend::Dir {
+                path: s.local.clone(),
+            },
+            vec![],
+        )
+        .await;
+        s.pool(
+            "bk",
+            PoolBackend::Dir {
+                path: other.clone(),
+            },
+            vec![],
+        )
+        .await;
+        // 첫 새로 고침은 재기를 시작만 한다.
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["local"].device.as_deref(), Some("dev:42"));
+        assert_eq!(s.states()["local"].data_bytes, None);
+        tokio::time::timeout(Duration::from_secs(10), s.pools.done.notified())
+            .await
+            .unwrap();
+        while s
+            .pools
+            .data
+            .values()
+            .any(|d| d.running.as_ref().is_some_and(|t| !t.is_finished()))
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["local"].data_bytes, Some(3 * GIB));
+        assert_eq!(s.states()["bk"].data_bytes, Some(3 * GIB));
+        let calls = s.fake.du_calls.lock().unwrap().clone();
+        let local_call = calls.iter().find(|(d, _)| d == &s.local).unwrap();
+        assert_eq!(local_call.1, std::slice::from_ref(&other));
+
+        // 작게 바뀌면(64 MiB 안) 다시 쓰지 않는다
+        s.pools.data_every = Duration::ZERO;
+        *s.fake.data.lock().unwrap() = Some(3 * GIB + 60 * (1 << 20));
+        let revision = s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap().revision;
+        s.pools.tick().await.unwrap();
+        for _ in 0..200 {
+            if s.pools
+                .data
+                .values()
+                .all(|d| d.running.as_ref().is_some_and(JoinHandle::is_finished))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["local"].data_bytes, Some(3 * GIB));
+        assert_eq!(
+            s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap().revision,
+            revision
+        );
+
+        // 다시 켜면(재기 전) 앞 값을 이어 쓴다
+        let fresh = Pools::new(s.cluster.clone(), s.root.clone(), s.fake.clone());
+        s.pools = fresh;
+        *s.fake.data.lock().unwrap() = None;
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["local"].data_bytes, Some(3 * GIB));
+    }
+
+    #[test]
+    fn data_bytes_change_needs_the_threshold() {
+        let id = Uuid::now_v7();
+        let state = |data: Option<u64>| PoolState {
+            pool_id: id,
+            ready: true,
+            total_bytes: 100 * GIB,
+            available_bytes: 40 * GIB,
+            device: Some("dev:1".into()),
+            data_bytes: data,
+            ..Default::default()
+        };
+        let old = BTreeMap::from([("p".to_string(), state(Some(10 * GIB)))]);
+        let kept = |data| keep_capacity(&old, BTreeMap::from([("p".to_string(), state(data))]));
+        // 1 %(102 MiB)가 64 MiB보다 크다
+        assert_eq!(
+            kept(Some(10 * GIB + 100 * (1 << 20)))["p"].data_bytes,
+            Some(10 * GIB)
+        );
+        assert_eq!(
+            kept(Some(10 * GIB + 110 * (1 << 20)))["p"].data_bytes,
+            Some(10 * GIB + 110 * (1 << 20))
+        );
+        assert_eq!(kept(None)["p"].data_bytes, Some(10 * GIB));
+        // 준비되지 않으면 잇지 않는다
+        let mut down = state(None);
+        down.ready = false;
+        let after = keep_capacity(&old, BTreeMap::from([("p".to_string(), down)]));
+        assert_eq!(after["p"].data_bytes, None);
+    }
+
+    /// `du`: 할당 블록을 세고, 건너뛸 경로와 심볼릭 링크 너머는 세지 않는다.
+    #[test]
+    fn du_counts_allocated_blocks_and_skips_other_pools() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("pool");
+        let nested = root.join("bk");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("sub/a"), vec![1u8; 1 << 20]).unwrap();
+        std::fs::write(nested.join("b"), vec![1u8; 4 << 20]).unwrap();
+        // 성긴 파일: 크기는 크지만 할당은 작다
+        let sparse = std::fs::File::create(root.join("sparse")).unwrap();
+        sparse.set_len(1 << 30).unwrap();
+        std::os::unix::fs::symlink(&nested, root.join("link")).unwrap();
+        let all = du(&root, &[]).unwrap();
+        let without = du(&root, std::slice::from_ref(&nested)).unwrap();
+        assert!(all >= 5 << 20, "{all}");
+        assert!(all < 64 << 20, "{all}");
+        assert!((1 << 20..4 << 20).contains(&without), "{without}");
     }
 
     #[tokio::test]
@@ -1598,7 +1899,15 @@ mod tests {
 
         s.pools.settle().await;
         let states = s.states();
-        assert_eq!(states["tp"], ready(&tp));
+        // 장치는 VG/thin pool, 풀 자료는 thin pool의 사용
+        assert_eq!(
+            states["tp"],
+            PoolState {
+                device: Some("lvm-thin:vg0/tp".into()),
+                data_bytes: Some(60 * GIB),
+                ..ready(&tp)
+            }
+        );
         assert_eq!(
             states["plain"],
             not_ready(plain.id, "vg0/data is not a thin pool".into())
@@ -1688,13 +1997,23 @@ mod tests {
 
         s.pools.settle().await;
         let states = s.states();
-        assert_eq!(states["z"], ready(&z));
+        // 장치는 데이터셋, 풀 자료는 그 `used`
+        assert_eq!(
+            states["z"],
+            PoolState {
+                device: Some("zfs:tank/opl".into()),
+                data_bytes: Some(60 * GIB),
+                ..ready(&z)
+            }
+        );
         // 합이 넘치면 가장 큰 값이다.
         assert_eq!(
             states["huge"],
             PoolState {
                 total_bytes: u64::MAX,
                 available_bytes: u64::MAX,
+                device: Some("zfs:tank/huge".into()),
+                data_bytes: Some(GIB),
                 ..ready(&huge)
             }
         );

@@ -58,7 +58,11 @@
 1 8ff440b1d7299b5054d14dc0f95848a3acc958266c4fb7455b41316a6e885e58
 # VM status의 켠 시각·마지막 게스트 OS(started_at·guest_os — 선택 칸, 앞 판은 모르는 칸을 버린다) — 같은 번호
 1 04c77600309fd02a54f9ecea5f55a5a5fff903c91681bb757d7efa8af0ec66bd
+# 디스크 사용 정확히: 풀 상태의 장치·풀 자료(PoolState.device·data_bytes), 볼륨의 잰 시각(VolumeStatus.allocated_at), 용량 응답의 디스크 칸 — 모두 선택 칸, 앞 판은 모르는 칸을 버린다 — 같은 번호
+1 9d88202f3bc96c2f63ae2d982a638d160351b3a865bdf3eab3dd73c429f7c144
 # 계획 86 오버커밋과 main(VM status의 started_at·guest_os, AI 근거 code·params)을 합침 — 양쪽 모두 선택 칸이라 같은 번호
 1 ff0245e47b64213125a17d422a69c3f711ca46e90c805dc358d5659be99b2bac
 # 계획 86 리뷰: 설정 status 표지 overcommit_defaults_checked → created_with_overcommit_defaults(새 클러스터를 만들 때 기본값과 한 번에 씀 — 선택 칸, 계획 86은 아직 나가지 않은 판이라 옛 칸을 읽을 판이 없음) — 같은 번호
 1 868718f75be41a14f3ea25dbd85af3ed75a5e66e54950091e5be4702c6cddfb0
+# 디스크 사용 정확히와 계획 86 오버커밋을 합침(NodeCapacity의 disks·limits 둘 다 선택 칸) — 같은 번호
+1 92cc2b72fb111103cef53774a5c0770f1c2f95d6c12cf5eb0c09a57d064af99d

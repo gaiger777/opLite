@@ -2,6 +2,7 @@
 // `GET /capacity`와 `GET /topology/physical`(장애 포트)을 받는다. 그리기와 떨어진 순수 함수다.
 import type { NodeLimits } from "@/overcommit/model";
 import type { NodeCapacity, NodePhysical } from "@/physical/api";
+import { type DiskSummary, nodeDisks } from "@/physical/disks";
 
 /** 이만큼(%) 넘게 쓰면 문제다(설계 §4.1 "사용 > 90%") */
 export const HOT_PERCENT = 90;
@@ -42,8 +43,10 @@ export interface CapacityRow {
   /** MiB */
   memory: Measure;
   memoryOvercommit?: number;
-  /** 로컬 풀 합(바이트): 할당 = 프로비전 */
+  /** 로컬 풀이 놓인 디스크의 합(바이트, 디스크마다 한 번 — 옛 서버면 풀마다의 합): 할당 = 프로비전 */
   storage: Measure;
+  /** 디스크 수·풀 수·VM 디스크 실제 사용·백업 같은 디스크 */
+  disk: DiskSummary;
   poolErrors: number;
   faults: number;
   /** 도는 VM이 NIC를 붙였는데 이 노드에 없는 네트워크 수 */
@@ -82,11 +85,8 @@ export function capacityRow(
     used: n.memory.used_mib,
     defined: n.memory.defined_mib,
   };
-  const storage: Measure = {
-    total: n.storage.reduce((s, p) => s + p.total_bytes, 0),
-    allocated: n.storage.reduce((s, p) => s + p.provisioned_bytes, 0),
-    used: n.storage.reduce((s, p) => s + p.used_bytes, 0),
-  };
+  const disk = nodeDisks(n);
+  const storage: Measure = { total: disk.total, allocated: disk.provisioned, used: disk.used };
   const poolErrors = n.storage.filter((p) => !p.ready).length;
   // 본딩 구성 포트의 장애는 본딩 하나로 센다(배지·경보와 같은 수). 오프라인 노드의 마지막으로 본 장애는 세지 않는다
   // (`offline`이 이미 있다 — 리뷰 2).
@@ -126,6 +126,7 @@ export function capacityRow(
     memory,
     memoryOvercommit: n.memory.overcommit,
     storage,
+    disk,
     poolErrors,
     faults,
     unreachable,

@@ -19,6 +19,7 @@ import {
   RESOURCE_COLOR,
   type Resource,
   rangeText,
+  type Scope,
   scopeOf,
   slopeText,
   statusKey,
@@ -45,7 +46,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatTime } from "@/lib/format";
+import { formatBytes, formatTime } from "@/lib/format";
+import { useCapacity } from "@/physical/api";
+import { BackupsShared } from "@/physical/BackupsShared";
+import { clusterDisks, diskTotalText, nodeDisks, otherUsed } from "@/physical/disks";
 
 const CHART_HEIGHT = 180;
 
@@ -167,6 +171,45 @@ function TrendTable({
         ))}
       </TableBody>
     </Table>
+  );
+}
+
+/**
+ * 지금 스토리지(디스크마다 한 번 — `/capacity`): 클러스터·노드 범위는 전체(디스크·풀 수)와 사용을 VM 디스크·그 외로 나눠 한 줄,
+ * 풀 범위는 그 풀이 다른 풀과 한 디스크를 나눠 쓰면 그 풀의 "사용"이 디스크 전체의 사용임을 말한다. 용량을 읽지 못하면 없다.
+ */
+function DiskNote({ scope }: { scope: Scope }) {
+  const { t } = useTranslation();
+  const capacity = useCapacity();
+  const c = capacity.data;
+  if (!c) return null;
+  if (scope.kind === "pool") {
+    const node = c.nodes.find((n) => n.node === scope.pool.node);
+    const disk = node?.disks?.find((d) => d.pools.includes(scope.pool.pool));
+    if (scope.pool.shared || !disk || disk.pools.length < 2) return null;
+    return (
+      <p data-disk-note className="text-xs text-muted-foreground">
+        {t("disk.forecastPoolShared", {
+          pools: disk.pools.filter((p) => p !== scope.pool.pool).join("·"),
+          total: formatBytes(disk.total_bytes),
+        })}
+      </p>
+    );
+  }
+  const node = scope.kind === "node" ? c.nodes.find((n) => n.id === scope.node.id) : undefined;
+  if (scope.kind === "node" && !node) return null;
+  const s = node ? nodeDisks(node) : clusterDisks(c);
+  const other = otherUsed(s);
+  return (
+    <div data-disk-note className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+      <p className="tabular-nums">
+        {t("disk.planLine", { total: diskTotalText(t, s), used: formatBytes(s.used) })}
+        {s.vmUsed !== undefined &&
+          other !== undefined &&
+          ` (${t("disk.vmUsed")} ${formatBytes(s.vmUsed)} · ${t("disk.otherUsed")} ${formatBytes(other)})`}
+      </p>
+      {s.backupsShared && <BackupsShared />}
+    </div>
   );
 }
 
@@ -342,6 +385,7 @@ export function ForecastTab() {
         )}
       </div>
       <p className="text-sm text-muted-foreground">{t(`capacityPlan.scopeHint.${scope.kind}`)}</p>
+      <DiskNote scope={scope} />
       <RatioLine forecast={f} asked={ratio} onAsk={(r) => set("ratio", r)} />
       <Partial forecast={f} />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

@@ -57,6 +57,8 @@ import { useNow } from "@/lib/useNow";
 import { shortRatio } from "@/dashboard/texts";
 import { useCapacity } from "@/physical/api";
 import { LEGACY_CPU_WARN_RATIO } from "@/physical/capacity";
+import { BackupsShared } from "@/physical/BackupsShared";
+import { clusterDisks, diskTotalText, otherUsed } from "@/physical/disks";
 import { vcpus } from "@/vms/VmListPage";
 
 /** CPU 할당 옆 ⓘ: 노드 용량도 vCPU로 말한다 — 논리 CPU(스레드) 수 = 1:1 기준 vCPU 용량(사용자 피드백) */
@@ -249,6 +251,7 @@ function ResourceCard({
   unit,
   meter,
   facts,
+  note,
   caption,
   hour,
   onOpen,
@@ -264,6 +267,8 @@ function ResourceCard({
   meter?: MeterRow;
   /** 숫자 사실들(`Fact`) */
   facts: React.ReactNode;
+  /** 사실 아래 조용한 한 줄(주의) */
+  note?: React.ReactNode;
   /** 차트가 그리는 것("사용률"·"디스크 I/O") */
   caption: string;
   /** 1시간 차트의 선(노드 5초 지표를 모은 것). 아직 없으면 `undefined` */
@@ -361,6 +366,7 @@ function ResourceCard({
       </div>
       {/* 사실마다 제 폭(값이 잘리지 않게), 모자라면 다음 줄로. 휴대폰의 좁은 카드는 한 줄에 하나 */}
       <dl className="flex flex-wrap gap-x-6 gap-y-1.5 max-md:flex-col max-md:gap-y-1">{facts}</dl>
+      {note}
       {/* 차트 구획은 카드 바닥에 붙는다 — 숫자 줄 수가 달라도(스토리지는 넷) 네 카드의 차트가 나란하다 */}
       <div className="mt-auto flex min-w-0 flex-col gap-1 border-t border-border/60 pt-2 max-md:hidden">
         <div className="flex min-w-0 items-center justify-between gap-2">
@@ -517,7 +523,9 @@ export function ResourcesWidget() {
   const overLabel = (count: number) =>
     count > 0 && limited.length > 1 ? t("home.oc.overNodes", { count }) : undefined;
   const memUsed = totals?.memory.used_mib;
-  const storage = totals?.storage;
+  // 디스크마다 한 번 센 스토리지(옛 서버면 풀마다의 합)
+  const storage = capacity.data ? clusterDisks(capacity.data) : undefined;
+  const other = storage && otherUsed(storage);
   const mib = (v: number) => formatValue(v, "mib");
 
   // 네트워크 지금 값: 지난 답에 있던 노드의 가장 새 5초 점의 합
@@ -755,42 +763,62 @@ export function ResourcesWidget() {
               className="-my-1"
             />
           }
-          value={storage ? usedPct(storage.used_bytes, storage.total_bytes) : "—"}
+          value={storage ? usedPct(storage.used, storage.total) : "—"}
           unit={used}
-          meter={
-            storage
-              ? { name: used, value: storage.used_bytes, total: storage.total_bytes }
-              : undefined
-          }
+          meter={storage ? { name: used, value: storage.used, total: storage.total } : undefined}
           caption={t("home.diskIo")}
           facts={
             <>
               <Fact name={t("home.capacityTotal")}>
-                {storage ? formatBytes(storage.total_bytes) : "—"}
+                {storage ? diskTotalText(t, storage) : "—"}
               </Fact>
               <Fact name={t("meter.allocated")} title={t("home.storageAllocHint")}>
                 {storage ? (
                   <AllocValue
-                    text={formatBytes(storage.provisioned_bytes)}
-                    value={storage.provisioned_bytes}
-                    total={storage.total_bytes}
+                    text={formatBytes(storage.provisioned)}
+                    value={storage.provisioned}
+                    total={storage.total}
                   />
                 ) : (
                   "—"
                 )}
               </Fact>
-              <Fact name={t("meter.used")}>{storage ? formatBytes(storage.used_bytes) : "—"}</Fact>
-              <Fact
-                name={t("home.usedOfAlloc")}
-                // 만든 디스크가 없으면 비율도 설명도 없다
-                title={
-                  storage && storage.provisioned_bytes > 0 ? t("home.usedOfAllocHint") : undefined
-                }
-              >
-                {storage ? fillText(t, storage.used_bytes, storage.provisioned_bytes) : "—"}
-              </Fact>
+              {storage?.vmUsed !== undefined && other !== undefined ? (
+                // 사용을 나눈다: VM 디스크(볼륨)의 실제 사용과 그 밖(운영체제·이미지·백업)
+                <>
+                  <Fact
+                    name={t("disk.vmUsed")}
+                    title={
+                      storage.provisioned > 0
+                        ? t("disk.vmUsedHint", {
+                            pct: fillText(t, storage.vmUsed, storage.provisioned),
+                          })
+                        : undefined
+                    }
+                  >
+                    {formatBytes(storage.vmUsed)}
+                  </Fact>
+                  <Fact name={t("disk.otherUsed")} title={t("disk.otherUsedHint")}>
+                    {formatBytes(other)}
+                  </Fact>
+                </>
+              ) : (
+                <>
+                  <Fact name={t("meter.used")}>{storage ? formatBytes(storage.used) : "—"}</Fact>
+                  <Fact
+                    name={t("home.usedOfAlloc")}
+                    // 만든 디스크가 없으면 비율도 설명도 없다
+                    title={
+                      storage && storage.provisioned > 0 ? t("home.usedOfAllocHint") : undefined
+                    }
+                  >
+                    {storage ? fillText(t, storage.used, storage.provisioned) : "—"}
+                  </Fact>
+                </>
+              )}
             </>
           }
+          note={storage?.backupsShared ? <BackupsShared /> : undefined}
         />
         <ResourceCard
           {...card("network")}

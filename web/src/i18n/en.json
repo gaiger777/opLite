@@ -6797,5 +6797,26 @@
     "open": "AI assistant",
     "ask": "Ask AI",
     "askAbout": "Ask AI about {{name}}"
+  },
+  "disk": {
+    "totalShared": "{{total}} ({{disks}} disk(s), {{pools}} pools share)",
+    "vmUsed": "VM disks actual use",
+    "vmUsedHint": "Space the VM disks (volumes) actually take — {{pct}} of allocated",
+    "vmShort": "VM disks",
+    "otherUsed": "Other (OS, images, backups)",
+    "otherShort": "Other",
+    "otherUsedHint": "Disk use that is not VM disks: the OS, images and ISOs, backups and so on",
+    "backupsShared": "Backups are on the same disk as VM disks — a disk failure loses both",
+    "io": "I/O {{rate}}",
+    "measuredAt": "measured {{time}}",
+    "useOf": "{{used}} used of {{size}} allocated",
+    "actualCol": "Actual use",
+    "nodeDisk": "Pools {{pools}} share one disk — {{used}} / {{total}} used (VM disks {{vm}})",
+    "poolData": "pool data {{size}}",
+    "sameDisk": "same disk: {{pools}}",
+    "nodeLine": "Disk {{used}} / {{total}}",
+    "forecastPoolShared": "This pool's use is the whole disk's use ({{total}}) — it includes the pools {{pools}} on the same disk and the OS.",
+    "noVmDisks": "No VM disks",
+    "planLine": "Storage now: total {{total}} · used {{used}}"
   }
 }

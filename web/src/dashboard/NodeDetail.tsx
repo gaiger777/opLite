@@ -14,7 +14,7 @@ import { memoryBreakdown, memoryInstalledText } from "@/dashboard/MemoryInstalle
 import type { MapSelection } from "@/dashboard/selection";
 import { MeterFacts } from "@/dashboard/MeterFacts";
 import { cpuMeter, memoryMeter, storageMeter } from "@/dashboard/texts";
-import { formatCapacity, formatMib } from "@/lib/format";
+import { formatBytes, formatCapacity, formatMib } from "@/lib/format";
 import { parseCpuList, useNodeTopology } from "@/numa/numa";
 import {
   type Capacity,
@@ -23,6 +23,7 @@ import {
   type NodePhysical,
   useNodeSample,
 } from "@/physical/api";
+import { BackupsShared } from "@/physical/BackupsShared";
 import { capacityRow } from "@/physical/capacity";
 import { buildChain } from "@/physical/chain";
 import { knownSpeeds } from "@/physical/portHealth";
@@ -315,7 +316,29 @@ function StorageSection({ cap, shared }: { cap: NodeCapacity; shared: Capacity["
       {cap.storage.length === 0 && shared.length === 0 && (
         <p className="text-sm text-muted-foreground">{t("physical.storage.none")}</p>
       )}
-      <PoolBars pools={cap.storage} />
+      {/* 한 디스크(파일시스템)를 나눠 쓰는 풀: 풀마다의 막대는 같은 디스크의 값이라 디스크로 한 번 말한다 */}
+      {(cap.disks ?? [])
+        .filter((d) => d.pools.length > 1)
+        .map((d) => (
+          <p key={d.device} data-disk={d.device} className="text-xs text-muted-foreground">
+            {t("disk.nodeDisk", {
+              pools: d.pools.join("·"),
+              used: formatBytes(d.used_bytes),
+              total: formatBytes(d.total_bytes),
+              vm: formatBytes(d.volumes_used_bytes),
+            })}
+          </p>
+        ))}
+      {(cap.disks ?? []).some((d) => d.backups_shared) && <BackupsShared />}
+      <PoolBars
+        pools={cap.storage.map((p) => ({
+          ...p,
+          note:
+            p.data_bytes === undefined
+              ? undefined
+              : t("disk.poolData", { size: formatBytes(p.data_bytes) }),
+        }))}
+      />
       {shared.length > 0 && (
         <>
           <span className="text-xs text-muted-foreground">{t("physical.storage.shared")}</span>

@@ -71,6 +71,7 @@ use crate::sdn::{SdnAgent, SdnReport};
 use crate::shutdown;
 use crate::store_watch::StoreWatch;
 use crate::topology::TopologyWatch;
+use crate::volume_usage::VolumeUsage;
 
 /// 데이터 디렉터리 아래 클러스터 저장소(Raft 로그와 상태)를 두는 디렉터리
 pub const CLUSTER_DIR: &str = "cluster";
@@ -237,6 +238,8 @@ struct Services {
     pools: PoolMounter,
     /// 이 노드가 백업 저장소에 닿는지 노드 상태에 쓴다(계획 68).
     stores: StoreWatch,
+    /// 이 노드가 잴 볼륨의 실제 사용을 다시 재어 볼륨 상태에 쓴다.
+    volume_usage: VolumeUsage,
     /// 이 노드와 그 VM의 사용량 지표를 잰다.
     metrics: MetricsSampler,
     /// 이 노드의 하드웨어를 읽어 노드 상태에 요약을 쓴다(계획 82, Linux가 아니면 없다).
@@ -315,6 +318,7 @@ impl Services {
         self.vip_manager.shutdown().await;
         self.pools.shutdown().await;
         self.stores.shutdown().await;
+        self.volume_usage.shutdown().await;
         self.metrics.shutdown().await;
         if let Some(hardware) = self.hardware {
             hardware.shutdown().await;
@@ -971,6 +975,9 @@ impl Member {
                 crate::store_watch::CHECK_EVERY,
             )
         });
+        let volume_usage = on(&rt.work, || {
+            VolumeUsage::spawn(cluster.clone(), storage.clone(), node)
+        });
         // 지표는 메모리 1시간과 노드 로컬 기록 파일에 둔다(Raft에 쓰지 않는다).
         let metrics = on(&rt.work, || {
             MetricsSampler::spawn(
@@ -1282,6 +1289,7 @@ impl Member {
                 vip,
                 pools,
                 stores,
+                volume_usage,
                 metrics,
                 hardware,
                 history,

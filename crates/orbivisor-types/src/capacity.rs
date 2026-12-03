@@ -8,6 +8,11 @@
 //! 노드의 용량)와 같은 범위라 노드마다의 수를 더하면 합이 된다. 오프라인 노드의 VM은 그 노드의 칸에만 있다. **자리 잡은 것**(`vcpus_allocated`·`allocated_mib`)은
 //! QEMU가 떠 있는 VM만이고 오버커밋·HA·배치·예측 셈이 쓴다(뜻이 바뀌지 않았다). 디스크 할당(`provisioned_bytes`)은
 //! 처음부터 모든 볼륨의 크기 합이다.
+//!
+//! 디스크(파일시스템·장치) 단위의 수(`NodeCapacity.disks`, `StorageTotals.disk_*`): 한 노드의 로컬 풀 여럿이 같은
+//! 파일시스템에 있으면(예: 루트 파일시스템의 dir 풀 셋) 풀마다의 `total_bytes`·`used_bytes`는 같은 디스크를 여러 번 센
+//! 것이다. 노드가 알린 장치(`PoolState.device`)로 묶어 디스크마다 한 번 센다. 장치를 알리지 않은 풀(옛 노드)은 풀 하나가
+//! 디스크 하나다(옛 수와 같다). 공유 풀은 전처럼 클러스터에서 한 번 센다(공유 풀 하나가 디스크 하나).
 
 use std::collections::BTreeMap;
 
@@ -64,8 +69,13 @@ pub struct NodeCapacity {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub numa: Vec<NumaCapacity>,
-    /// 이 노드의 로컬 풀(이름 순)
+    /// 이 노드의 로컬 풀(이름 순). 풀마다의 전체·사용은 그 풀이 놓인 파일시스템의 값이라 풀 여럿이 한 디스크에 있으면
+    /// 더하면 안 된다 — 디스크 단위는 `disks`.
     pub storage: Vec<PoolCapacity>,
+    /// 이 노드의 로컬 풀이 놓인 디스크(장치 순, 준비된 풀만). 이 칸 전의 서버에는 없다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub disks: Vec<DiskCapacity>,
     /// 오버커밋 한도(계획 86): 할당 가능(물리 × 비율)·켜기로 된 VM의 몫(스케줄러와 같은 셈)·만든 모든 VM의 몫·넘침. 설정
     /// `overcommit`이 없으면(한도 없음) 없고, 옛 노드의 답에도 없다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,12 +205,57 @@ pub struct PoolCapacity {
     pub pool: String,
     /// 이 노드에서 쓸 수 있다.
     pub ready: bool,
+    /// 풀이 놓인 파일시스템(장치)의 전체 — 같은 디스크의 다른 풀과 같은 값이다(`device`).
     pub total_bytes: u64,
-    /// `total − available`
+    /// `total − available`: 그 파일시스템 전체의 사용(운영체제·다른 풀의 자료도 든다). 풀 자체는 `data_bytes`.
     pub used_bytes: u64,
     /// 이 노드에 있는 그 풀 볼륨의 `size_bytes` 합(씬 할당)
     pub provisioned_bytes: u64,
     pub volumes: u32,
+    /// 노드가 알린 장치(`PoolState.device`). 같은 값의 풀은 디스크 하나를 나눠 쓴다. 모르면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub device: Option<String>,
+    /// 풀 자체가 쓴 바이트(`PoolState.data_bytes` — dir 풀은 풀 디렉터리 아래 파일). 모르면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub data_bytes: Option<u64>,
+    /// 이 노드에 있는 그 풀 볼륨의 실제 사용(`status.allocated_bytes` 합 — 모르는 볼륨은 0). 이 칸 전의 서버에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub volumes_used_bytes: Option<u64>,
+    /// 백업 풀(`spec.backups`)
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub backups: bool,
+}
+
+/// 노드 로컬 풀이 놓인 디스크(파일시스템·장치) 하나. 그 위의 풀을 모아 한 번 센다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DiskCapacity {
+    /// 노드가 알린 장치(`dev:64768`·`lvm-thin:vg/tp`·`zfs:tank/vm`). 장치를 알리지 않은 풀은 `pool:{풀 이름}`(풀마다 따로).
+    pub device: String,
+    /// 그 위의 풀(이름 순)
+    pub pools: Vec<String>,
+    /// 디스크 전체(그 풀들이 알린 값 가운데 큰 것 — 같은 파일시스템이라 같다)
+    pub total_bytes: u64,
+    /// 디스크 전체의 사용(운영체제·이미지·백업 등 모두)
+    pub used_bytes: u64,
+    /// 그 풀들에 있는 이 노드 볼륨의 `size_bytes` 합
+    pub provisioned_bytes: u64,
+    pub volumes: u32,
+    /// 그 가운데 VM 디스크(볼륨)의 실제 사용(`status.allocated_bytes` 합 — 모르는 볼륨은 0). `used − 이것`이 그 밖의 자료다.
+    pub volumes_used_bytes: u64,
+    /// 백업 풀이 VM 디스크 풀(백업 풀이 아니거나 볼륨이 있는 풀)과 이 디스크를 같이 쓴다 — 디스크가 고장 나면 VM 디스크와
+    /// 그 백업을 함께 잃는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub backups_shared: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// 공유 풀 하나
@@ -214,6 +269,10 @@ pub struct SharedPoolCapacity {
     /// 그 풀 볼륨의 `size_bytes` 합
     pub provisioned_bytes: u64,
     pub volumes: u32,
+    /// 그 풀 볼륨의 실제 사용(`status.allocated_bytes` 합 — 모르는 볼륨은 0). 이 칸 전의 서버에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub volumes_used_bytes: Option<u64>,
     /// 이 풀을 쓸 수 있는 노드 수
     pub nodes_ready: u32,
     /// 이 풀을 허용하는 노드 수(위트니스 빼고)
@@ -237,7 +296,8 @@ pub struct CapacityTotals {
     pub limits: Option<crate::overcommit::LimitTotals>,
 }
 
-/// 스토리지 합
+/// 스토리지 합. `total_bytes`·`used_bytes`는 풀마다의 값의 합이라(옛 뜻 그대로) 한 디스크에 풀이 여럿이면 그만큼 겹쳐 센다 —
+/// 디스크 단위의 합은 `disk_total_bytes`·`disk_used_bytes`다.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct StorageTotals {
@@ -245,6 +305,22 @@ pub struct StorageTotals {
     pub used_bytes: u64,
     pub provisioned_bytes: u64,
     pub volumes: u32,
+    /// 디스크마다 한 번 센 전체: 온라인 노드의 디스크(`NodeCapacity.disks`)와 공유 풀. 이 칸 전의 서버에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub disk_total_bytes: Option<u64>,
+    /// 디스크마다 한 번 센 사용
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub disk_used_bytes: Option<u64>,
+    /// 센 디스크 수(온라인 노드의 디스크 + 공유 풀)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub disks: Option<u32>,
+    /// 그 디스크의 볼륨의 실제 사용 합(`status.allocated_bytes`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub volumes_used_bytes: Option<u64>,
 }
 
 fn ratio(a: u64, b: u64) -> Option<f64> {
@@ -397,7 +473,7 @@ fn node_capacity(
         _ => Vec::new(),
     };
 
-    let storage = pools
+    let storage: Vec<PoolCapacity> = pools
         .iter()
         .filter(|p| !is_shared(p) && pool_listed_on(p, node.id))
         .map(|p| {
@@ -414,9 +490,14 @@ fn node_capacity(
                 used_bytes: total.saturating_sub(available),
                 provisioned_bytes: vols.iter().map(|v| v.spec.size_bytes).sum(),
                 volumes: vols.len() as u32,
+                device: state.and_then(|s| s.device.clone()),
+                data_bytes: state.and_then(|s| s.data_bytes),
+                volumes_used_bytes: Some(used_of(&vols)),
+                backups: p.spec.backups,
             }
         })
         .collect();
+    let disks = disks_of(&storage);
 
     NodeCapacity {
         id: node.id,
@@ -426,8 +507,55 @@ fn node_capacity(
         memory,
         numa,
         storage,
+        disks,
         limits: None,
     }
+}
+
+/// 볼륨의 실제 사용 합(모르는 볼륨은 0)
+fn used_of(vols: &[&Volume]) -> u64 {
+    vols.iter().filter_map(|v| v.status.allocated_bytes).sum()
+}
+
+/// 노드의 로컬 풀을 디스크로 묶는다: 준비되고 전체를 아는 풀만, 장치가 같으면 한 디스크(장치를 모르면 풀 하나가 디스크 하나).
+/// 디스크의 전체·사용은 그 풀들이 알린 값 가운데 큰 것이다(같은 파일시스템이라 같다 — 노드가 1 GiB 넘게 바뀔 때만 다시 쓰므로
+/// 풀마다 조금 다를 수 있다).
+pub fn disks_of(storage: &[PoolCapacity]) -> Vec<DiskCapacity> {
+    let mut disks: BTreeMap<String, DiskCapacity> = BTreeMap::new();
+    for p in storage.iter().filter(|p| p.ready && p.total_bytes > 0) {
+        let device = p
+            .device
+            .clone()
+            .unwrap_or_else(|| format!("pool:{}", p.pool));
+        let d = disks.entry(device.clone()).or_insert_with(|| DiskCapacity {
+            device,
+            pools: Vec::new(),
+            total_bytes: 0,
+            used_bytes: 0,
+            provisioned_bytes: 0,
+            volumes: 0,
+            volumes_used_bytes: 0,
+            backups_shared: false,
+        });
+        d.pools.push(p.pool.clone());
+        d.total_bytes = d.total_bytes.max(p.total_bytes);
+        d.used_bytes = d.used_bytes.max(p.used_bytes).min(d.total_bytes);
+        d.provisioned_bytes += p.provisioned_bytes;
+        d.volumes += p.volumes;
+        d.volumes_used_bytes += p.volumes_used_bytes.unwrap_or(0);
+    }
+    let mut out: Vec<DiskCapacity> = disks.into_values().collect();
+    for d in &mut out {
+        d.pools.sort();
+        let on: Vec<&PoolCapacity> = storage
+            .iter()
+            .filter(|p| d.pools.contains(&p.pool))
+            .collect();
+        // VM 디스크 풀: 백업 풀이 아니거나 볼륨이 있는 풀(백업 풀에 VM 디스크를 둔 것도 같다)
+        d.backups_shared =
+            on.iter().any(|p| p.backups) && on.iter().any(|p| !p.backups || p.volumes > 0);
+    }
+    out
 }
 
 /// 클러스터 용량(설계 §3.3). `loads`는 `GET /placement`의 노드 부하(없는 노드는 사용률·사용 메모리가 빈다).
@@ -480,6 +608,7 @@ pub fn build(
                 used_bytes: total.saturating_sub(available),
                 provisioned_bytes: vols.iter().map(|v| v.spec.size_bytes).sum(),
                 volumes: vols.len() as u32,
+                volumes_used_bytes: Some(used_of(&vols)),
                 nodes_ready: listed.iter().filter(|n| pool_usable_on(p, n)).count() as u32,
                 nodes: listed.len() as u32,
             }
@@ -593,6 +722,25 @@ fn totals(nodes: &[NodeCapacity], shared: &[SharedPoolCapacity]) -> CapacityTota
         storage.provisioned_bytes += p.provisioned_bytes;
         storage.volumes += p.volumes;
     }
+    // 디스크마다 한 번: 온라인 노드의 디스크와 공유 풀(공유 풀 하나가 디스크 하나 — 전과 같이 한 번)
+    let disks = online.iter().flat_map(|n| &n.disks);
+    let (mut total, mut used, mut count, mut vol_used) = (0, 0, 0, 0);
+    for d in disks {
+        total += d.total_bytes;
+        used += d.used_bytes;
+        count += 1;
+        vol_used += d.volumes_used_bytes;
+    }
+    for p in shared.iter().filter(|p| p.total_bytes > 0) {
+        total += p.total_bytes;
+        used += p.used_bytes;
+        count += 1;
+        vol_used += p.volumes_used_bytes.unwrap_or(0);
+    }
+    storage.disk_total_bytes = Some(total);
+    storage.disk_used_bytes = Some(used);
+    storage.disks = Some(count);
+    storage.volumes_used_bytes = Some(vol_used);
     CapacityTotals {
         nodes: online.len() as u32,
         cpu,
@@ -1010,6 +1158,7 @@ mod tests {
             error: None,
             total_bytes: total,
             available_bytes: available,
+            ..Default::default()
         };
         a.status
             .pools
@@ -1041,6 +1190,10 @@ mod tests {
                 used_bytes: 60 * GIB,
                 provisioned_bytes: 150 * GIB,
                 volumes: 3,
+                device: None,
+                data_bytes: None,
+                volumes_used_bytes: Some(0),
+                backups: false,
             }]
         );
         assert_eq!(cap.nodes[1].storage[0].provisioned_bytes, 10 * GIB);
@@ -1052,6 +1205,7 @@ mod tests {
                 used_bytes: 100 * GIB,
                 provisioned_bytes: 500 * GIB,
                 volumes: 2,
+                volumes_used_bytes: Some(0),
                 nodes_ready: 1,
                 nodes: 2,
             }]
@@ -1063,8 +1217,237 @@ mod tests {
                 used_bytes: 160 * GIB,
                 provisioned_bytes: 660 * GIB,
                 volumes: 6,
+                // 장치를 알리지 않은 풀은 풀 하나가 디스크 하나 — 옛 합과 같다
+                disk_total_bytes: Some(1150 * GIB),
+                disk_used_bytes: Some(160 * GIB),
+                disks: Some(3),
+                volumes_used_bytes: Some(0),
             }
         );
+    }
+
+    fn dir_state(
+        p: &StoragePool,
+        device: Option<&str>,
+        total: u64,
+        available: u64,
+        data: Option<u64>,
+    ) -> PoolState {
+        PoolState {
+            pool_id: p.id,
+            ready: true,
+            error: None,
+            total_bytes: total,
+            available_bytes: available,
+            device: device.map(str::to_string),
+            data_bytes: data,
+        }
+    }
+
+    fn used_volume(pool: &str, size: u64, used: Option<u64>, on: &Node) -> Volume {
+        let mut v = volume(pool, size, Some(on));
+        v.status.allocated_bytes = used;
+        v
+    }
+
+    /// 실험실 svc01: 루트 파일시스템(38.6 GiB) 하나에 dir 풀 셋(`local`·`bk` 백업·`lk78`). 풀마다의 값은 그대로(옛 뜻)이고
+    /// 디스크는 하나로 한 번 센다. VM 디스크의 실제 사용은 볼륨의 `allocated_bytes` 합(모르는 볼륨은 0)이다.
+    #[test]
+    fn pools_on_one_filesystem_are_one_disk() {
+        let mut a = node("a", 4, 4096, true);
+        let local = pool(
+            "local",
+            json!({ "kind": "dir", "path": "/var/lib/opl/pool" }),
+        );
+        let mut bk = pool(
+            "bk",
+            json!({ "kind": "dir", "path": "/var/lib/opl/backup" }),
+        );
+        bk.spec.backups = true;
+        let lk = pool(
+            "lk78",
+            json!({ "kind": "dir", "path": "/var/lib/orbivisor/lk78" }),
+        );
+        let (total, avail) = (38 * GIB, 32 * GIB);
+        for (p, data) in [(&local, 2 * GIB), (&bk, GIB), (&lk, 0)] {
+            a.status.pools.insert(
+                p.name.clone(),
+                dir_state(p, Some("dev:64768"), total, avail, Some(data)),
+            );
+        }
+        let volumes = [
+            used_volume("local", 2 * GIB, Some(GIB), &a),
+            used_volume("local", GIB, Some(GIB / 2), &a),
+            used_volume("local", GIB, None, &a),
+        ];
+        let cap = build(
+            &[a],
+            &[],
+            &volumes,
+            &[local.clone(), bk.clone(), lk.clone()],
+            &[],
+        );
+        let n = &cap.nodes[0];
+        assert_eq!(
+            n.storage.iter().map(|p| p.total_bytes).sum::<u64>(),
+            3 * total
+        );
+        let local_cap = n.storage.iter().find(|p| p.pool == "local").unwrap();
+        assert_eq!(local_cap.device.as_deref(), Some("dev:64768"));
+        assert_eq!(local_cap.data_bytes, Some(2 * GIB));
+        assert_eq!(local_cap.volumes_used_bytes, Some(GIB + GIB / 2));
+        assert!(n.storage.iter().find(|p| p.pool == "bk").unwrap().backups);
+        assert_eq!(
+            n.disks,
+            [DiskCapacity {
+                device: "dev:64768".into(),
+                pools: vec!["bk".into(), "lk78".into(), "local".into()],
+                total_bytes: total,
+                used_bytes: total - avail,
+                provisioned_bytes: 4 * GIB,
+                volumes: 3,
+                volumes_used_bytes: GIB + GIB / 2,
+                backups_shared: true,
+            }]
+        );
+        let t = cap.totals.storage;
+        assert_eq!(
+            (t.total_bytes, t.used_bytes),
+            (3 * total, 3 * (total - avail))
+        );
+        assert_eq!(t.disk_total_bytes, Some(total));
+        assert_eq!(t.disk_used_bytes, Some(total - avail));
+        assert_eq!(t.disks, Some(1));
+        assert_eq!(t.volumes_used_bytes, Some(GIB + GIB / 2));
+        let json = serde_json::to_value(&n.disks[0]).unwrap();
+        assert_eq!(json["backups_shared"], true, "{json}");
+    }
+
+    /// 장치가 다르면 디스크도 따로다. 백업 풀이 제 디스크에 혼자 있으면 경고가 없다. 준비되지 않은 풀은 디스크에 들지 않는다.
+    #[test]
+    fn pools_on_different_filesystems_are_separate_disks() {
+        let mut a = node("a", 4, 4096, true);
+        let local = pool("local", json!({ "kind": "dir", "path": "/srv/vm" }));
+        let mut bk = pool("bk", json!({ "kind": "dir", "path": "/backup" }));
+        bk.spec.backups = true;
+        let gone = pool("gone", json!({ "kind": "dir", "path": "/mnt/x" }));
+        a.status.pools.insert(
+            "local".into(),
+            dir_state(&local, Some("dev:1"), 100 * GIB, 60 * GIB, None),
+        );
+        a.status.pools.insert(
+            "bk".into(),
+            dir_state(&bk, Some("dev:2"), 500 * GIB, 400 * GIB, None),
+        );
+        let mut down = dir_state(&gone, Some("dev:1"), 0, 0, None);
+        down.ready = false;
+        a.status.pools.insert("gone".into(), down);
+        let cap = build(&[a], &[], &[], &[local, bk, gone], &[]);
+        let disks = &cap.nodes[0].disks;
+        assert_eq!(
+            disks
+                .iter()
+                .map(|d| (d.device.as_str(), d.pools.clone(), d.backups_shared))
+                .collect::<Vec<_>>(),
+            [
+                ("dev:1", vec!["local".to_string()], false),
+                ("dev:2", vec!["bk".to_string()], false),
+            ]
+        );
+        assert_eq!(cap.totals.storage.disk_total_bytes, Some(600 * GIB));
+        assert_eq!(cap.totals.storage.disk_used_bytes, Some(140 * GIB));
+        assert_eq!(cap.totals.storage.disks, Some(2));
+    }
+
+    /// 공유 풀은 노드의 디스크에 들지 않고 클러스터 합에서 한 번 센다(노드 둘이 알려도). 오프라인 노드의 디스크는 합에서 뺀다.
+    #[test]
+    fn a_shared_pool_is_one_disk_in_the_cluster() {
+        let mut a = node("a", 4, 4096, true);
+        let mut b = node("b", 4, 4096, true);
+        let mut c = node("c", 4, 4096, false);
+        let nas = pool(
+            "nas",
+            json!({ "kind": "nfs", "server": "n", "export": "/x" }),
+        );
+        let local = pool("local", json!({ "kind": "dir", "path": "/srv/vm" }));
+        for n in [&mut a, &mut b] {
+            n.status.pools.insert(
+                "nas".into(),
+                dir_state(&nas, Some("dev:40"), 1000 * GIB, 900 * GIB, None),
+            );
+            n.status.pools.insert(
+                "local".into(),
+                dir_state(&local, Some("dev:1"), 10 * GIB, 5 * GIB, None),
+            );
+        }
+        c.status.pools.insert(
+            "local".into(),
+            dir_state(&local, Some("dev:1"), 10 * GIB, 5 * GIB, None),
+        );
+        let volumes = [used_volume("nas", 100 * GIB, Some(30 * GIB), &a)];
+        let cap = build(&[a, b, c], &[], &volumes, &[nas, local], &[]);
+        for n in &cap.nodes {
+            assert_eq!(n.disks.len(), 1, "{n:?}");
+            assert_eq!(n.disks[0].pools, ["local"]);
+        }
+        assert_eq!(cap.shared_pools[0].volumes_used_bytes, Some(30 * GIB));
+        let t = cap.totals.storage;
+        // a·b의 로컬 디스크 둘 + 공유 풀 하나(c는 오프라인)
+        assert_eq!(t.disks, Some(3));
+        assert_eq!(t.disk_total_bytes, Some(1020 * GIB));
+        assert_eq!(t.disk_used_bytes, Some(110 * GIB));
+        assert_eq!(t.volumes_used_bytes, Some(30 * GIB));
+    }
+
+    /// 백엔드가 섞이면: LVM-thin·ZFS는 그 thin pool·데이터셋이 디스크이고, 장치를 알리지 않은 풀(옛 노드)은 풀 하나가 디스크
+    /// 하나(`pool:{이름}`)다. 같은 thin pool의 풀 둘은 한 디스크다.
+    #[test]
+    fn mixed_backends_group_by_their_backing_device() {
+        let mut a = node("a", 4, 4096, true);
+        let thin1 = pool(
+            "thin1",
+            json!({ "kind": "lvm-thin", "vg": "vg", "thinpool": "tp" }),
+        );
+        let thin2 = pool(
+            "thin2",
+            json!({ "kind": "lvm-thin", "vg": "vg", "thinpool": "tp" }),
+        );
+        let zfs = pool("z", json!({ "kind": "zfs", "dataset": "tank/vm" }));
+        let old = pool("old", json!({ "kind": "dir", "path": "/old" }));
+        let dir = pool("dir", json!({ "kind": "dir", "path": "/srv" }));
+        let states = [
+            (&thin1, Some("lvm-thin:vg/tp"), 200 * GIB, 150 * GIB),
+            (&thin2, Some("lvm-thin:vg/tp"), 200 * GIB, 150 * GIB),
+            (&zfs, Some("zfs:tank/vm"), 300 * GIB, 100 * GIB),
+            (&old, None, 50 * GIB, 40 * GIB),
+            (&dir, Some("dev:7"), 50 * GIB, 40 * GIB),
+        ];
+        for (p, dev, total, avail) in states {
+            a.status
+                .pools
+                .insert(p.name.clone(), dir_state(p, dev, total, avail, None));
+        }
+        let cap = build(&[a], &[], &[], &[thin1, thin2, zfs, old, dir], &[]);
+        let disks: Vec<(&str, usize)> = cap.nodes[0]
+            .disks
+            .iter()
+            .map(|d| (d.device.as_str(), d.pools.len()))
+            .collect();
+        assert_eq!(
+            disks,
+            [
+                ("dev:7", 1),
+                ("lvm-thin:vg/tp", 2),
+                ("pool:old", 1),
+                ("zfs:tank/vm", 1)
+            ]
+        );
+        assert_eq!(
+            cap.totals.storage.disk_total_bytes,
+            Some(600 * GIB),
+            "thin pool once"
+        );
+        assert_eq!(cap.totals.storage.disk_used_bytes, Some(270 * GIB));
     }
 
     /// 공유 풀 상태가 있으면 그것을 쓴다(노드 보고보다 먼저).

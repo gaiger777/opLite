@@ -380,6 +380,61 @@ pub fn pool_usable_on(pool: &StoragePool, node: &Node) -> bool {
         }
 }
 
+/// 볼륨의 실제 사용을 다시 재기의 문턱: 64 MiB와 앞 값의 1 % 가운데 큰 것보다 많이 바뀌어야 다시 쓴다.
+pub const USAGE_MIN_CHANGE: u64 = 64 << 20;
+/// 바뀌지 않았어도 이만큼(ms) 지나면 다시 쓴다(잰 시각을 새로 — 화면의 "측정 시각"이 낡지 않게).
+pub const USAGE_REWRITE_MS: u64 = 60 * 60 * 1000;
+
+/// 다시 잰 실제 사용(`new`)을 볼륨 상태에 쓸지: 앞 값이 없거나, 문턱([`USAGE_MIN_CHANGE`]·1 %)보다 많이 바뀌었거나, 앞서 잰
+/// 시각을 모르거나 [`USAGE_REWRITE_MS`]가 지났으면. Raft 쓰기를 적게 둔다(볼륨마다 한 시간에 한 번 남짓).
+pub fn usage_needs_write(status: &VolumeStatus, new: u64, now_ms: u64) -> bool {
+    let Some(old) = status.allocated_bytes else {
+        return true;
+    };
+    old.abs_diff(new) > USAGE_MIN_CHANGE.max(old / 100)
+        || status
+            .allocated_at
+            .is_none_or(|at| now_ms.saturating_sub(at) >= USAGE_REWRITE_MS)
+}
+
+/// 볼륨의 실제 사용을 다시 잴 노드(한 노드만 잰다): 로컬 풀은 볼륨이 있는 노드(`status.node`). 공유 풀은 그 볼륨을 디스크로
+/// 쓰는 VM이 떠 있는 노드(그 노드에서 풀이 준비됐으면), 아니면 볼륨을 만든 노드(온라인이고 풀이 준비됐으면), 아니면 풀이
+/// 준비된 온라인 노드 가운데 id가 가장 작은 것. 준비되지 않은 볼륨·쓸 노드가 없으면 없다.
+pub fn usage_owner(
+    volume: &Volume,
+    pool: &StoragePool,
+    nodes: &[Node],
+    vms: &[crate::vm::Vm],
+) -> Option<Uuid> {
+    if volume.status.phase != VolumePhase::Ready || volume.spec.pool != pool.name {
+        return None;
+    }
+    if !is_shared(pool) {
+        return volume.status.node;
+    }
+    let usable = |id: Uuid| {
+        nodes
+            .iter()
+            .find(|n| n.id == id)
+            .filter(|n| n.status.online && pool_usable_on(pool, n))
+            .map(|n| n.id)
+    };
+    let running = vms
+        .iter()
+        .filter(|vm| vm.spec.disks.iter().any(|d| d.volume == volume.name))
+        .find_map(crate::capacity::placed_on)
+        .and_then(usable);
+    running
+        .or_else(|| volume.status.node.and_then(usable))
+        .or_else(|| {
+            nodes
+                .iter()
+                .filter(|n| n.status.online && pool_usable_on(pool, n))
+                .map(|n| n.id)
+                .min()
+        })
+}
+
 /// 노드에서 풀이 준비되지 않은 이유. 노드가 알린 오류이고, 상태를 아직 알리지 않았으면 그렇게 적는다.
 pub fn pool_error_on(pool: &StoragePool, node: &Node) -> String {
     if node.spec.witness {
@@ -562,8 +617,13 @@ pub enum SourceFormat {
 #[serde(default)]
 pub struct VolumeStatus {
     pub phase: VolumePhase,
-    /// 실제로 디스크에 할당된 크기
+    /// 실제로 디스크에 할당된 크기. 준비될 때 적고, 그 뒤 볼륨을 가진 노드가 5분마다(흔들어) 다시 재어 64 MiB·1 % 넘게
+    /// 바뀌었거나 한 시간이 지났으면 다시 쓴다([`usage_owner`]).
     pub allocated_bytes: Option<u64>,
+    /// `allocated_bytes`를 잰 시각(유닉스 ms). 이 칸 전에 준비된 볼륨은 첫 다시 재기 전까지 없다. 옛 노드는 이 칸을 버린다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub allocated_at: Option<u64>,
     pub attached_to: Option<Uuid>,
     /// 볼륨을 만든 Task를 실행하는 노드. 그 노드만 시작할 때 남은 고아 볼륨을 정리한다.
     pub node: Option<Uuid>,
@@ -588,6 +648,172 @@ pub enum VolumePhase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn usage_status(old: Option<u64>, at: Option<u64>) -> VolumeStatus {
+        VolumeStatus {
+            phase: VolumePhase::Ready,
+            allocated_bytes: old,
+            allocated_at: at,
+            ..Default::default()
+        }
+    }
+
+    /// 다시 잰 실제 사용은 64 MiB·1 % 가운데 큰 것보다 많이 바뀌었거나 한 시간이 지났을 때만 쓴다.
+    #[test]
+    fn usage_is_written_only_on_a_real_change_or_hourly() {
+        const MIB: u64 = 1 << 20;
+        const GIB: u64 = 1 << 30;
+        let now = 10 * USAGE_REWRITE_MS;
+        let fresh = Some(now - 60_000);
+        // 처음 재면 쓴다
+        assert!(usage_needs_write(&usage_status(None, None), 0, now));
+        // 작은 볼륨: 64 MiB가 문턱
+        assert!(!usage_needs_write(
+            &usage_status(Some(100 * MIB), fresh),
+            160 * MIB,
+            now
+        ));
+        assert!(usage_needs_write(
+            &usage_status(Some(100 * MIB), fresh),
+            165 * MIB,
+            now
+        ));
+        assert!(usage_needs_write(
+            &usage_status(Some(100 * MIB), fresh),
+            35 * MIB,
+            now
+        ));
+        // 큰 볼륨: 1 %가 문턱(100 GiB → 1 GiB)
+        assert!(!usage_needs_write(
+            &usage_status(Some(100 * GIB), fresh),
+            100 * GIB + 900 * MIB,
+            now
+        ));
+        assert!(usage_needs_write(
+            &usage_status(Some(100 * GIB), fresh),
+            102 * GIB,
+            now
+        ));
+        // 같아도 한 시간이 지났거나 잰 시각을 모르면(이 칸 전의 볼륨) 쓴다
+        assert!(!usage_needs_write(
+            &usage_status(Some(GIB), Some(now - USAGE_REWRITE_MS + 1)),
+            GIB,
+            now
+        ));
+        assert!(usage_needs_write(
+            &usage_status(Some(GIB), Some(now - USAGE_REWRITE_MS)),
+            GIB,
+            now
+        ));
+        assert!(usage_needs_write(&usage_status(Some(GIB), None), GIB, now));
+        // 잰 시각은 앞 칸이 없으면 쓰지 않는다(옛 JSON 그대로)
+        let json = serde_json::to_value(usage_status(Some(1), None)).unwrap();
+        assert!(json.get("allocated_at").is_none(), "{json}");
+    }
+
+    /// 다시 잴 노드: 로컬 풀은 볼륨이 있는 노드, 공유 풀은 한 노드 — 쓰는 VM이 떠 있는 노드, 아니면 만든 노드(온라인이고 풀이
+    /// 준비됐으면), 아니면 풀이 준비된 온라인 노드 가운데 id가 가장 작은 것. 준비되지 않은 볼륨은 아무도 재지 않는다.
+    #[test]
+    fn usage_owner_is_one_node() {
+        use crate::node::NodeSpec;
+        use crate::vm::{Vm, VmPhase, VmSpec};
+        let node = |n: u128, online: bool| {
+            let mut node: Node = Resource::new(
+                format!("n{n}"),
+                NodeSpec {
+                    address: "a".into(),
+                    maintenance: false,
+                    witness: false,
+                    roles: None,
+                    host_resources: None,
+                    sdn: None,
+                },
+            );
+            node.id = Uuid::from_u128(n);
+            node.status.online = online;
+            node
+        };
+        let pool = |name: &str, backend: serde_json::Value| -> StoragePool {
+            Resource::new(
+                name,
+                serde_json::from_value(serde_json::json!({ "backend": backend })).unwrap(),
+            )
+        };
+        let local = pool(
+            "local",
+            serde_json::json!({ "kind": "dir", "path": "/srv" }),
+        );
+        let nas = pool(
+            "nas",
+            serde_json::json!({ "kind": "nfs", "server": "s", "export": "/x" }),
+        );
+        let mut nodes = vec![node(1, true), node(2, true), node(3, true)];
+        for n in &mut nodes {
+            n.status.pools.insert(
+                "nas".into(),
+                PoolState {
+                    pool_id: nas.id,
+                    ready: true,
+                    ..Default::default()
+                },
+            );
+        }
+        let volume = |pool: &str, on: u128| {
+            let spec: VolumeSpec = serde_json::from_value(
+                serde_json::json!({ "pool": pool, "size_bytes": 1, "format": "qcow2" }),
+            )
+            .unwrap();
+            let mut v: Volume = Resource::new("disk", spec);
+            v.status.phase = VolumePhase::Ready;
+            v.status.node = Some(Uuid::from_u128(on));
+            v
+        };
+        let vm_on = |on: u128, phase: VmPhase| {
+            let spec: VmSpec = serde_json::from_value(serde_json::json!({
+                "cpu": { "cores": 1 }, "memory_mib": 64, "machine": "q35",
+                "disks": [{ "volume": "disk", "bus": "virtio-blk" }]
+            }))
+            .unwrap();
+            let mut vm: Vm = Resource::new("vm", spec);
+            vm.status.node = Some(Uuid::from_u128(on));
+            vm.status.phase = phase;
+            vm
+        };
+        let id = Uuid::from_u128;
+        // 로컬 풀: 볼륨이 있는 노드(오프라인이어도 — 다른 노드는 그 파일을 보지 못한다)
+        assert_eq!(
+            usage_owner(&volume("local", 2), &local, &nodes, &[]),
+            Some(id(2))
+        );
+        // 공유 풀: 도는 VM의 노드가 먼저
+        let running = [vm_on(3, VmPhase::Running)];
+        assert_eq!(
+            usage_owner(&volume("nas", 2), &nas, &nodes, &running),
+            Some(id(3))
+        );
+        // 꺼진 VM은 자리가 아니다 → 만든 노드
+        let stopped = [vm_on(3, VmPhase::Stopped)];
+        assert_eq!(
+            usage_owner(&volume("nas", 2), &nas, &nodes, &stopped),
+            Some(id(2))
+        );
+        // 만든 노드가 오프라인이면 준비된 온라인 노드 가운데 가장 작은 id
+        nodes[1].status.online = false;
+        assert_eq!(
+            usage_owner(&volume("nas", 2), &nas, &nodes, &stopped),
+            Some(id(1))
+        );
+        nodes[0].status.pools.get_mut("nas").unwrap().ready = false;
+        assert_eq!(
+            usage_owner(&volume("nas", 2), &nas, &nodes, &[]),
+            Some(id(3))
+        );
+        // 준비되지 않은 볼륨·다른 풀의 볼륨은 재지 않는다
+        let mut pending = volume("local", 2);
+        pending.status.phase = VolumePhase::Pending;
+        assert_eq!(usage_owner(&pending, &local, &nodes, &[]), None);
+        assert_eq!(usage_owner(&volume("nas", 2), &local, &nodes, &[]), None);
+    }
 
     /// 계획 62: 폴더가 없으면 옛 풀 JSON 그대로, 있으면 왕복한다.
     #[test]

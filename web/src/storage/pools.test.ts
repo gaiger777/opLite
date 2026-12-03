@@ -317,15 +317,15 @@ it("takes the capacity from online nodes where the pool is ready", () => {
   const c = withPool("n3", "node-c", { available_bytes: 20 * GIB });
   const down = withPool("n4", "node-d", { available_bytes: 30 * GIB }, false);
   // 공유 풀은 첫 준비된 온라인 노드의 값 하나다.
-  expect(poolCapacity(nfs("nas"), [down, a, b, c])).toEqual([
+  expect(poolCapacity(nfs("nas"), [down, a, b, c])).toMatchObject([
     { node: null, free: 10 * GIB, total: 128 * GIB },
   ]);
   // 로컬 풀은 준비된 노드마다 값이 다르다.
-  expect(poolCapacity(pool("local"), [a, b, c, down])).toEqual([
+  expect(poolCapacity(pool("local"), [a, b, c, down])).toMatchObject([
     { node: "node-b", free: 10 * GIB, total: 128 * GIB },
     { node: "node-c", free: 20 * GIB, total: 128 * GIB },
   ]);
-  expect(poolCapacity(pool("local"), [a])).toEqual([]);
+  expect(poolCapacity(pool("local"), [a])).toMatchObject([]);
   // RBD 풀은 `shared`가 없어도 늘 공유다(서버의 `is_shared`).
   const ceph = (id: string, name: string) => ({
     ...NODE,
@@ -333,7 +333,7 @@ it("takes the capacity from online nodes where the pool is ready", () => {
     name,
     status: { ...NODE.status, pools: { ceph: poolState("ceph", { available_bytes: GIB }) } },
   });
-  expect(poolCapacity(rbd(), [ceph("n1", "node-a"), ceph("n2", "node-b")])).toEqual([
+  expect(poolCapacity(rbd(), [ceph("n1", "node-a"), ceph("n2", "node-b")])).toMatchObject([
     { node: null, free: GIB, total: 128 * GIB },
   ]);
   // 공유 LVM 풀도 그렇다.
@@ -343,9 +343,35 @@ it("takes the capacity from online nodes where the pool is ready", () => {
     name,
     status: { ...NODE.status, pools: { san: poolState("san", { available_bytes: GIB }) } },
   });
-  expect(poolCapacity(lvmShared(), [san("n1", "node-a"), san("n2", "node-b")])).toEqual([
+  expect(poolCapacity(lvmShared(), [san("n1", "node-a"), san("n2", "node-b")])).toMatchObject([
     { node: null, free: GIB, total: 128 * GIB },
   ]);
+});
+
+// 디스크 사용 정확히: 같은 장치의 다른 준비된 풀은 같은 디스크를 나눠 쓴다(남은 공간도 함께). 풀 자체의 자료는 노드가 알린 값.
+it("names the other pools on the same disk and the pool's own data", () => {
+  const n = {
+    ...NODE,
+    status: {
+      ...NODE.status,
+      pools: {
+        local: poolState("local", { device: "dev:64768", data_bytes: 2 * GIB }),
+        bk: poolState("bk", { device: "dev:64768" }),
+        lk78: poolState("lk78", { device: "dev:64768" }),
+        other: poolState("other", { device: "dev:2049" }),
+        down: poolState("down", { device: "dev:64768", ready: false }),
+      },
+    },
+  };
+  expect(poolCapacity(pool("local"), [n])).toMatchObject([
+    { node: "node-a", data: 2 * GIB, sharedWith: ["bk", "lk78"] },
+  ]);
+  // 장치를 모르면(옛 노드) 나눠 쓰는 풀을 말하지 않는다
+  const old = {
+    ...n,
+    status: { ...n.status, pools: { local: poolState("local"), bk: poolState("bk") } },
+  };
+  expect(poolCapacity(pool("local"), [old])).toMatchObject([{ sharedWith: [], data: undefined }]);
 });
 
 it("offers the pools a node can use, like the server's pool_usable_on", () => {
