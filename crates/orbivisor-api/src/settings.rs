@@ -8,6 +8,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::history::HistorySettings;
+use orbivisor_types::metering::MeteringSettings;
 use orbivisor_types::node::{
     CPU_MODELS, FAST_HA, HA_PLACEMENT, METRICS_HISTORY, PLACEMENT, TWO_FACTOR,
 };
@@ -119,6 +120,42 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default, minimum = 1, maximum = 32)]
     pub dr_max_parallel: Option<u8>,
+    /// VM 사용량 계량(계획 87): 켜기·끄기와 보존(시간 칸 31~1100일, 날 합·사건 1~10년). 준 칸만 바꾼다. 끄면 그동안의
+    /// 사용은 장부에 없다. 모든 노드가 `metering`을 알아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub metering: Option<MeteringSettingsPatch>,
+}
+
+/// 계량 설정에서 바꿀 값
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeteringSettingsPatch {
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    #[schema(nullable = false, minimum = 31, maximum = 1100)]
+    pub hourly_retention_days: Option<u32>,
+    #[serde(default)]
+    #[schema(nullable = false, minimum = 1, maximum = 10)]
+    pub retention_years: Option<u32>,
+}
+
+impl MeteringSettingsPatch {
+    /// 준 값만 `current`에 합친다.
+    fn apply(&self, mut current: MeteringSettings) -> MeteringSettings {
+        if let Some(v) = self.enabled {
+            current.enabled = v;
+        }
+        if let Some(n) = self.hourly_retention_days {
+            current.hourly_retention_days = n;
+        }
+        if let Some(n) = self.retention_years {
+            current.retention_years = n;
+        }
+        current
+    }
 }
 
 /// 설정 이력 보존 한도에서 바꿀 값
@@ -485,10 +522,20 @@ pub async fn patch_settings(
         && req.acme.is_none()
         && req.history.is_none()
         && req.dr_max_parallel.is_none()
+        && req.metering.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history or dr_max_parallel",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel or metering",
         ));
+    }
+    // 옛 노드는 설정 `metering`을 풀지 못한다(계획 87, 검증보다 먼저).
+    if let Some(patch) = req.metering {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::METERING)?;
+        if !patch.apply(MeteringSettings::default()).valid() {
+            return Err(ApiError::bad_request(
+                "metering: hourly_retention_days must be 31-1100 and retention_years 1-10",
+            ));
+        }
     }
     // 옛 노드는 설정 `dr_max_parallel`을 풀지 못한다(계획 76, 검증보다 먼저).
     if let Some(n) = req.dr_max_parallel {
@@ -678,6 +725,10 @@ pub async fn patch_settings(
         if let Some(n) = req.dr_max_parallel {
             spec.dr_max_parallel = (n != DEFAULT_DR_PARALLEL).then_some(n);
         }
+        // 켠 적이 있다는 표시이므로 기본값이어도 쓴다(없으면 리더가 켠다 — 설계 §8.2).
+        if let Some(patch) = req.metering {
+            spec.metering = Some(patch.apply(spec.metering().unwrap_or_default()));
+        }
         Ok(())
     })
     .await?;
@@ -686,6 +737,14 @@ pub async fn patch_settings(
         audit.detail(format!("settings {}", cpu_notes.join(" ")));
     }
     let affected_running_vms = affected.into_inner().unwrap();
+    if let Some(m) = req.metering.and(written.spec.metering()) {
+        audit.detail(format!(
+            "settings metering {} hourly={}d keep={}y",
+            if m.enabled { "on" } else { "off" },
+            m.hourly_retention_days,
+            m.retention_years
+        ));
+    }
     if let Some(enabled) = req.prometheus.and_then(|p| p.enabled) {
         audit.detail(format!(
             "settings prometheus {}",

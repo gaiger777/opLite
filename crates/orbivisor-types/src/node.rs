@@ -516,6 +516,7 @@ pub const FEATURES: &[&str] = &[
     RULE_BUILDER,
     HARDWARE_HEALTH,
     AI_ASSISTANT,
+    METERING,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -580,6 +581,12 @@ pub const HARDWARE_HEALTH: &str = "hardware-health";
 /// `dry_run`, 노드 사이 RPC `AiCall`·`AiStream`. 옛 노드는 새 종류·권한·출처를 풀지 못하므로 끝점은 모든 노드가 알릴 때만
 /// 받는다(409 `cluster_upgrading`).
 pub const AI_ASSISTANT: &str = "ai-assistant";
+
+/// VM 사용량 계량(계획 87 §8.1): 설정 `metering`, 상태 머신의 할당 사건과 곁 장부(`metering.redb`), VM·볼륨 status 쓰기를
+/// 리더 시각으로 싸기(`Command::Attributed`), 노드 사이 RPC `ReadMeteringRange`. 옛 노드는 설정의 새 칸과 싼 status 쓰기를
+/// 풀지 못하므로 모든 노드가 알릴 때만 리더가 계량을 켜고(한 번) status 쓰기를 싼다(켠 뒤 옛 판으로 되돌리기는 지원하지
+/// 않음).
+pub const METERING: &str = "metering";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1281,7 +1288,8 @@ mod tests {
                 "folder-workspaces",
                 "rule-builder",
                 "hardware-health",
-                "ai-assistant"
+                "ai-assistant",
+                "metering"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1500,7 +1508,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&AI_ASSISTANT));
+        assert_eq!(FEATURES.last(), Some(&METERING));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

@@ -15331,6 +15331,34 @@ export interface components {
          * @enum {string}
          */
         MemoryPolicy: "strict" | "preferred";
+        /** @description 계량 설정(`SettingsSpec.metering`). 리더가 모든 노드가 기능 `metering`을 알 때 한 번 `enabled: true`로 쓴다(설계 §8.2). */
+        MeteringSettings: {
+            /**
+             * @description 켜져 있으면 상태 머신이 할당 사건을, 노드가 사용 칸을 낸다. 끄면 그동안은 빈 구간이다.
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description 시간 칸을 남기는 날 수(31~1100). 지나면 날 합으로 접는다.
+             * @default 400
+             */
+            hourly_retention_days: number;
+            /**
+             * Format: int32
+             * @description 날 합과 바뀜 사건을 남기는 해 수(1~10)
+             * @default 5
+             */
+            retention_years: number;
+        };
+        /** @description 계량 설정에서 바꿀 값 */
+        MeteringSettingsPatch: {
+            enabled?: boolean;
+            /** Format: int32 */
+            hourly_retention_days?: number;
+            /** Format: int32 */
+            retention_years?: number;
+        };
         MgrReport: {
             active?: string;
             /** @default false */
@@ -19626,6 +19654,11 @@ export interface components {
                  */
                 image_catalog?: components["schemas"]["CatalogImage"][];
                 /**
+                 * @description VM 사용량 계량(계획 87): 켜짐·보존. 없으면 아직 켜지 않은 것이다 — 리더가 모든 노드가 기능 `metering`을 알 때 한 번
+                 *     켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
+                 */
+                metering?: components["schemas"]["MeteringSettings"];
+                /**
                  * @description 최적 배치(계획 53): 점수 정책과 균형 조정기. 없으면 기본값(`balance`, `recommend`, 15%)이고 쓰지 않아 옛
                  *     노드도 설정을 계속 푼다.
                  */
@@ -20942,6 +20975,11 @@ export interface components {
              *     모든 노드가 `config-history`를 알아야 한다.
              */
             history?: components["schemas"]["HistorySettingsPatch"];
+            /**
+             * @description VM 사용량 계량(계획 87): 켜기·끄기와 보존(시간 칸 31~1100일, 날 합·사건 1~10년). 준 칸만 바꾼다. 끄면 그동안의
+             *     사용은 장부에 없다. 모든 노드가 `metering`을 알아야 한다.
+             */
+            metering?: components["schemas"]["MeteringSettingsPatch"];
             /** @description 최적 배치: 점수 정책, 균형 조정기의 동작, 불균형 문턱. 준 값만 바꾼다. */
             placement?: components["schemas"]["PlacementPatch"];
             /** @description Prometheus 끝점(`GET /api/v1/metrics`). 모든 노드가 `metrics-history`를 알아야 한다. */
@@ -21027,6 +21065,11 @@ export interface components {
              *     설정을 계속 푼다.
              */
             image_catalog?: components["schemas"]["CatalogImage"][];
+            /**
+             * @description VM 사용량 계량(계획 87): 켜짐·보존. 없으면 아직 켜지 않은 것이다 — 리더가 모든 노드가 기능 `metering`을 알 때 한 번
+             *     켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
+             */
+            metering?: components["schemas"]["MeteringSettings"];
             /**
              * @description 최적 배치(계획 53): 점수 정책과 균형 조정기. 없으면 기본값(`balance`, `recommend`, 15%)이고 쓰지 않아 옛
              *     노드도 설정을 계속 푼다.

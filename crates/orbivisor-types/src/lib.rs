@@ -39,6 +39,7 @@ pub mod layout;
 pub mod legacy;
 pub mod load_balancer;
 pub mod manifest;
+pub mod metering;
 pub mod metrics;
 pub mod metrics_math;
 pub mod network;

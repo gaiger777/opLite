@@ -1,6 +1,7 @@
 //! 클러스터 설정(`Settings` — 하나뿐, 이름 `cluster`): `PATCH /settings`가 받는 칸만 다룬다. 구독 키와 이미지 카탈로그는
 //! 제 API로 바꾸는 칸이라 매니페스트에 없다(지금 값 그대로 — 선언하면 막힘). 처음 적용은 PATCH가 설정을 만들고,
-//! 지우기는 없다(가지치기도 건너뛴다). 투표 멤버 상한(`voters`)은 PATCH가 지우지 못하므로 선언하지 않으면 지금 값이다.
+//! 지우기는 없다(가지치기도 건너뛴다). 투표 멤버 상한(`voters`)과 계량(`metering` — 리더가 켠다, 계획 87)은 PATCH가 지우지
+//! 못하므로 선언하지 않으면 지금 값이다.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -43,6 +44,7 @@ const PATCHABLE: &[&str] = &[
     "history",
     "acme",
     "dr_max_parallel",
+    "metering",
 ];
 
 pub(crate) struct SettingsAdapter;
@@ -78,6 +80,11 @@ fn patch_body(spec: &SettingsSpec, fields: &[String]) -> Value {
                 let h = spec.history();
                 json!({ "max_per_resource": h.max_per_resource, "max_age_days": h.max_age_days,
                         "max_total_mib": h.max_total_mib })
+            }
+            "metering" => {
+                let m = spec.metering().unwrap_or_default();
+                json!({ "enabled": m.enabled, "hourly_retention_days": m.hourly_retention_days,
+                        "retention_years": m.retention_years })
             }
             "acme" => {
                 let a = spec.acme();
@@ -144,7 +151,7 @@ impl Adapter for SettingsAdapter {
         roundtrip::<SettingsSpec>(store)
     }
 
-    /// 선언하지 않은 구독 키·카탈로그·투표 멤버 상한은 지금 값
+    /// 선언하지 않은 구독 키·카탈로그·투표 멤버 상한·계량은 지금 값
     fn keep_server_fields(
         &self,
         _state: &AppState,
@@ -155,7 +162,7 @@ impl Adapter for SettingsAdapter {
         let Some(obj) = desired.as_object_mut() else {
             return;
         };
-        for f in SERVER.iter().chain(&["voters"]) {
+        for f in SERVER.iter().chain(&["voters", "metering"]) {
             if declared.get(*f).is_none_or(Value::is_null)
                 && let Some(v) = live.get(*f)
             {
