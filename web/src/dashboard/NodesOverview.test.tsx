@@ -187,29 +187,20 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
     within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent),
-  ).toEqual(["Node", "VM", "CPU", "Memory", "Disk", "Network"]);
+  ).toEqual(["Node", "VM", "CPU", "Memory", "Disk I/O", "Network"]);
   const a = within(table).getByRole("row", { name: /node-a/ });
-  // 할당 막대는 정상이면 회색(--alloc). 공유 vCPU ×2는 넘쳐도 정상(×4까지) — 빗금과 짧은 "×2.0"
-  const cpu = within(a).getByRole("meter", { name: "CPU of node-a Allocated" });
-  expect(cpu).toHaveAttribute("aria-valuetext", "Allocated 200 %, 14 / 7 vCPU, ×2.0 overcommitted");
-  expect(cpu).toHaveAttribute("data-level", "ok");
-  expect(cpu.querySelector("[data-part=over]")).not.toBeNull();
-  expect(within(cpu).getByText("×2.0")).toBeInTheDocument();
-  // 사용은 막대가 아니라 스파크라인
-  expect(within(a).queryByRole("meter", { name: "CPU of node-a Used" })).toBeNull();
+  // 할당은 숫자다(대시보드 2차 — 고정 값은 막대로 그리지 않는다): 그 노드에 속한 모든 VM ÷ 노드 용량. 옛 서버(새 칸 없음)면
+  // VM 목록으로 센다
+  expect(within(a).queryByRole("meter")).toBeNull();
+  expect(within(a).getAllByRole("cell")[2]).toHaveTextContent(/Allocated\d+ \/ 16 vCPU/);
+  expect(within(a).getAllByRole("cell")[3]).toHaveTextContent(/Allocated[\d.]+ [MG]iB \/ 64 GiB/);
+  // 사용은 스파크라인(작은 줄 안 차트 — 눈금 글 없이, 올리면 그 시각·값)
   expect(within(a).getAllByRole("img", { name: /over the last hour/ })).toHaveLength(4);
-  expect(
-    within(a)
-      .getByRole("meter", { name: "Memory of node-a Allocated" })
-      .querySelector("[data-part=over]"),
-  ).toBeNull();
-  // 디스크 할당이 전체를 넘으면 위험(색·글)
-  const provisioned = within(a).getByRole("meter", { name: "Storage of node-a Allocated" });
-  expect(provisioned).toHaveAttribute(
-    "aria-valuetext",
-    "Allocated 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
+  expect(a.querySelector("[data-spark-axis]")).toBeNull();
+  // 디스크 할당이 전체를 넘으면 위험(색·글) — 세 숫자: 전체 용량·할당·사용
+  expect(within(a).getAllByRole("cell")[4]).toHaveTextContent(
+    "Capacity100 GiBAllocated150 GiB×1.5Used95 GiB",
   );
-  expect(provisioned).toHaveAttribute("data-level", "danger");
   // 공유 vCPU ×2는 문제가 아니다(×4 넘음부터) — 이름 칸 아래 문제 칩에 오버커밋이 없다.
   const problems = within(a).getAllByRole("cell")[0]!;
   expect(problems).not.toHaveTextContent("overcommitted");
@@ -234,16 +225,16 @@ it("opens cluster info in a popup with allocation, use charts and storage (home 
   // 초점이 팝업 안으로 옮긴다.
   expect(panel).toContainElement(document.activeElement as HTMLElement);
   expect(within(panel).getByRole("heading", { name: "Cluster" })).toBeInTheDocument();
-  // CPU·메모리: 첫 줄 할당(쉬운 말), 그 아래 사용 기록 차트
-  // CPU·메모리: 할당·사용을 줄마다 큰 백분율로
-  expect(within(panel).getByRole("meter", { name: "CPU Allocated" })).toHaveAttribute(
-    "aria-valuetext",
-    expect.stringMatching(/^Allocated \d+ %, \d+ shared \/ \d+ vCPU/),
-  );
-  expect(within(panel).getByRole("meter", { name: "Memory Allocated" })).toHaveAttribute(
-    "aria-valuetext",
-    "Allocated 63 %, 60 GiB / 96 GiB",
-  );
+  // CPU·메모리: 고정 값은 숫자(리뷰 1 — 홈의 카드와 같은 규칙·같은 뜻), 막대는 지금 쓰는 양만. 켜져 있는 VM의 몫은 "실행 중"
+  // 이다(옛 서버라 있는 모든 VM의 "할당"은 모른다 — 다른 수를 "할당"이라 부르지 않는다)
+  const facts = (name: string) =>
+    [...panel.querySelectorAll<HTMLElement>(`dl[aria-label="${name}"] [data-fact]`)].map(
+      (f) => f.textContent,
+    );
+  expect(facts("CPU")).toEqual([expect.stringMatching(/^Running\d+ shared \/ \d+ vCPU/)]);
+  expect(facts("Memory")).toEqual(["Running60 GiB / 96 GiB"]);
+  expect(within(panel).queryByRole("meter", { name: "CPU Allocated" })).toBeNull();
+  expect(within(panel).queryByRole("meter", { name: "Memory Allocated" })).toBeNull();
   expect(within(panel).getByRole("meter", { name: "Memory Used" })).toHaveAttribute(
     "aria-valuetext",
     "Used 38 %, 36 GiB / 96 GiB",
@@ -251,8 +242,9 @@ it("opens cluster info in a popup with allocation, use charts and storage (home 
   expect(within(panel).getByRole("region", { name: "CPU use" })).toBeInTheDocument();
   expect(within(panel).getByRole("region", { name: "Memory use" })).toBeInTheDocument();
   expect(within(panel).getByRole("radiogroup", { name: "Time range" })).toBeInTheDocument();
-  // 스토리지도 할당·사용 두 줄. 막대 옆에 이름이 있어 범례가 따로 없다.
-  expect(within(panel).getByRole("meter", { name: "Storage Allocated" })).toBeInTheDocument();
+  // 스토리지: 전체 용량·할당은 숫자(넘쳐도 중립 배수), 사용만 막대
+  expect(facts("Storage")).toEqual(["Capacity1.1 TiB", "Allocated450 GiB"]);
+  expect(within(panel).queryByRole("meter", { name: "Storage Allocated" })).toBeNull();
   expect(within(panel).getByRole("meter", { name: "Storage Used" })).toBeInTheDocument();
   expect(within(panel).queryByRole("list", { name: "How to read the bars" })).toBeNull();
   expect(await within(panel).findByRole("button", { name: "bond0 on node-a" })).toBeInTheDocument();
@@ -495,10 +487,13 @@ it("opens a node in four sections with the thread grid and the network chain", a
 
   // 스토리지: 씬 비율, 공유 풀
   const storage = within(panel).getByRole("group", { name: "Storage" });
-  expect(within(storage).getByRole("meter", { name: "Pool fast Allocated" })).toHaveAttribute(
-    "aria-valuetext",
-    "Allocated 150 %, 150 GiB / 100 GiB, ×1.5 overcommitted, Critical",
-  );
+  // 풀: 할당(만든 디스크 크기의 합)은 숫자와 중립 배수 — 넘쳐도 위험 색·세모가 없다. 막대는 사용
+  const fast = storage.querySelector<HTMLElement>('dl[aria-label="Pool fast"]')!;
+  expect(fast).toHaveTextContent("Capacity100 GiBAllocated150 GiB×1.5");
+  expect(fast.querySelector('[data-ratio="neutral"]')).toHaveTextContent("×1.5");
+  expect(fast.querySelector("svg")).toBeNull();
+  expect(within(storage).queryByRole("meter", { name: "Pool fast Allocated" })).toBeNull();
+  expect(within(storage).getByRole("meter", { name: "Pool fast Used" })).toBeInTheDocument();
   expect(within(storage).getByText(/thin ×1\.50$/)).toBeInTheDocument();
   expect(within(storage).getByText("2/3 nodes")).toBeInTheDocument();
 
@@ -672,9 +667,9 @@ it("stacks the summary and the nodes overview cards on a phone and opens details
     expect(more).toHaveAttribute("aria-expanded", "false");
     expect(within(card).queryByRole("meter")).toBeNull();
     await user.click(more);
-    expect(
-      within(card).getByRole("meter", { name: "CPU of node-b Allocated" }),
-    ).toBeInTheDocument();
+    expect(card.querySelector('[data-resource-line="cpu"] [data-facts]')).toHaveTextContent(
+      /Allocated\d+ \/ 8 vCPU/,
+    );
     expect(screen.queryByRole("complementary", { name: "Details" })).not.toBeInTheDocument();
     await user.click(within(card).getByRole("button", { name: "node-b" }));
     const sheet = await screen.findByRole("dialog", { name: "Details" });

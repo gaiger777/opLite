@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { LayoutDashboard, MoreHorizontal } from "lucide-react";
-import { lazy, Suspense, useId, useState } from "react";
+import { lazy, Suspense, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 
@@ -8,7 +8,7 @@ import type { Task } from "@/api/types";
 import { useList } from "@/api/live";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
-import { RangePicker } from "@/charts/RangePicker";
+import { useCalmRows } from "@/components/data-table/calm";
 import { useIsPhone } from "@/components/data-table/DataTable";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -32,14 +32,16 @@ import {
   writeLayout,
 } from "@/dashboard/layout";
 import { NodeStripWidget } from "@/dashboard/NodeStripWidget";
+import { RESOURCE_ROW_HOLD } from "@/dashboard/resourceRow";
 import { PoolUsageWidget } from "@/dashboard/PoolUsageWidget";
-import { homeRangeOf, type HomeRange } from "@/dashboard/usage";
 import { WidgetCard } from "@/dashboard/WidgetCard";
+import { uuidTime } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { isUpgrading, useCapacity } from "@/physical/api";
 import { GUIDE_KEY, SETUP_ICONS, useSetupSteps } from "@/settings/SetupGuide";
 import { SubscriptionBanner } from "@/settings/SubscriptionBanner";
 import { newestFirst, TaskTable } from "@/tasks/TasksPage";
+import { RUNNING_SHOW_MS } from "@/tasks/unread";
 
 // 노드별 현황·VM별 사용량·화면 구성 서랍은 늦게 읽는 조각이다(첫 화면 묶음 예산). 운영자 대시보드 문구도 함께 받는다.
 const loadWidgets = () =>
@@ -81,14 +83,16 @@ const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set([
   "capacity",
 ]);
 
-/** 홈 카드의 작업 차례: 진행 중 → 실패 → 나머지, 그 안에서 최근 것부터(설계 §3 — 실패·진행 먼저) */
-export function recentTasks(tasks: readonly Task[], count: number): Task[] {
-  const rank = (task: Task) =>
-    task.status.state === "running" || task.status.state === "pending"
-      ? 0
-      : task.status.state === "failed"
-        ? 1
-        : 2;
+/**
+ * 홈 카드의 작업 차례: 오래 도는 것 → 실패 → 나머지, 그 안에서 최근 것부터(설계 §3 — 실패·진행 먼저). 금방 끝나는 작업(시작한
+ * 지 `RUNNING_SHOW_MS` 안)은 "진행 중"으로 맨 위에 올리지 않는다 — 1초 만에 끝날 작업이 맨 위에 끼었다 빠지며 목록을 흔들었다
+ * (대시보드 2차).
+ */
+export function recentTasks(tasks: readonly Task[], count: number, now = Date.now()): Task[] {
+  const long = (task: Task) =>
+    (task.status.state === "running" || task.status.state === "pending") &&
+    now - (task.status.started_at ?? uuidTime(task.id).getTime()) >= RUNNING_SHOW_MS;
+  const rank = (task: Task) => (long(task) ? 0 : task.status.state === "failed" ? 1 : 2);
   return newestFirst([...tasks])
     .map((task, i) => ({ task, i }))
     .sort((a, b) => rank(a.task) - rank(b.task) || a.i - b.i)
@@ -99,11 +103,26 @@ export function recentTasks(tasks: readonly Task[], count: number): Task[] {
 /** 홈 오른쪽 기둥의 최근 작업 수(기둥이 왼쪽 열보다 길게 늘어지지 않게) */
 const RECENT_TASKS = 4;
 
-/** 최근 Task 몇 개(작업 표와 같은 칩·깊은 링크, 짧은 목록) */
+/**
+ * 최근 Task 몇 개(짧은 목록 — 줄마다 같은 모양: 이름 한 줄, 고정 자리의 상태 칩, 정확한 시각). 작업이 1초마다 드나들어도 줄이
+ * 떨리지 않게 차분한 줄(`data-table/calm.ts`)로 그린다 — 줄의 드나듦은 5초에 한 번, 줄 자체는 늘 새 자료(상태)로.
+ */
 function RecentTasksWidget() {
   const { t } = useTranslation();
   const tasks = useList("task");
   const id = useId();
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const byId = useMemo(() => new Map((tasks.data ?? []).map((x) => [x.id, x])), [tasks.data]);
+  const calm = useCalmRows(
+    recentTasks(tasks.data ?? [], RECENT_TASKS),
+    (task) => task.id,
+    "",
+    box,
+    {
+      root: box,
+      resolve: (taskId) => byId.get(taskId),
+    },
+  );
   return (
     <WidgetCard
       title={t("dashboard.recentTasks")}
@@ -114,7 +133,9 @@ function RecentTasksWidget() {
         </Link>
       }
     >
-      <TaskTable tasks={recentTasks(tasks.data ?? [], RECENT_TASKS)} labelledBy={id} compact />
+      <div ref={setBox}>
+        <TaskTable tasks={calm.rows.slice(0, RECENT_TASKS)} labelledBy={id} compact />
+      </div>
     </WidgetCard>
   );
 }
@@ -205,20 +226,6 @@ function Notices() {
   );
 }
 
-/** 홈 기간(사용자별로 기억). 옛 값(6h·24h 등)은 가까운 새 값으로 읽는다. */
-function useHomeRange(user: string): [HomeRange, (r: HomeRange) => void] {
-  const [range, setRange] = useState<HomeRange>(() =>
-    homeRangeOf(readUserPref(user, "home.range")),
-  );
-  return [
-    range,
-    (r) => {
-      setRange(r);
-      writeUserPref(user, "home.range", r);
-    },
-  ];
-}
-
 /**
  * 홈 = 클러스터 대시보드(계획 80-5 설계 §3을 운영 화면으로 다시 짬): 머리는 클러스터 이름과 전체 상태 알약(정상·주의·위험)·
  * 리더·버전·노드·VM 수 한 줄, 기간 고르기·"화면 구성". 그 아래 위젯을 사용자가 고른 순서로 — 상태 띠(쿼럼·노드·VM·경보·장애
@@ -252,7 +259,6 @@ function Dashboard() {
     setLayoutState(next);
     writeLayout(user, next);
   };
-  const [range, setRange] = useHomeRange(user);
   const [params, setParams] = useSearchParams();
   const editing = params.has("edit");
   const mapOpen = params.has("map");
@@ -286,7 +292,7 @@ function Dashboard() {
       case "health":
         return <HealthStrip tiles={health.tiles} versions={health.versions} />;
       case "resources":
-        return <ResourcesWidget range={range} />;
+        return <ResourcesWidget />;
       case "nodes":
         if (clusterRead && capacity.isPending) return loading;
         return legacy ? (
@@ -294,14 +300,14 @@ function Dashboard() {
             <p className="text-sm text-muted-foreground">{t("dashboard.boardAfterUpgrade")}</p>
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               <CapacityWidget />
-              <NodeStripWidget range={range} />
+              <NodeStripWidget />
             </div>
           </div>
         ) : (
-          <NodesOverview phone={phone} range={range} />
+          <NodesOverview phone={phone} />
         );
       case "vmUsage":
-        return <VmUsageWidget phone={phone} range={range} clusterRead={clusterRead} />;
+        return <VmUsageWidget phone={phone} clusterRead={clusterRead} />;
       case "alerts":
         // 링크 경보 권유는 경보 위젯 아래 한 줄(리뷰 1 중요 2 — 화면 구성으로 경보와 함께 끈다)
         return (
@@ -313,9 +319,9 @@ function Dashboard() {
       case "tasks":
         return <RecentTasksWidget />;
       case "pools":
-        return <PoolUsageWidget range={range} />;
+        return <PoolUsageWidget />;
       case "clusterCharts":
-        return <ClusterChartsWidget range={range} />;
+        return <ClusterChartsWidget />;
       case "favorites":
         return <FavoritesWidget editing={editing} />;
       case "capacity":
@@ -334,11 +340,12 @@ function Dashboard() {
     >
       <Suspense
         fallback={
-          // 자원 줄은 받는 동안 제 높이의 빈 칸(아래 위젯이 밀리지 않게): 휴대폰 2×2 작은 카드, 좁은 화면 2×2, 넓은 화면 한 줄
+          // 자원 줄은 받는 동안 제 높이의 빈 칸(아래 위젯이 밀리지 않게) — 카드의 최소 높이와 같은 상수에서 나온다
           id === "resources" ? (
             <div
               aria-hidden
-              className="h-[15.5rem] animate-pulse rounded-xl bg-muted/60 md:h-[28.25rem] xl:h-[13.75rem]"
+              data-resources-hold
+              className={cn("animate-pulse rounded-xl bg-muted/60", RESOURCE_ROW_HOLD)}
             />
           ) : (
             loading
@@ -423,7 +430,6 @@ function Dashboard() {
         description={summary || undefined}
         actions={
           <>
-            <RangePicker value={range} onChange={setRange} />
             <Button
               variant="outline"
               size="sm"

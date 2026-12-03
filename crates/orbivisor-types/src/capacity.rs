@@ -1,6 +1,13 @@
 //! 노드별 용량(계획 75 설계 §3.3): CPU(스레드·예약·전용·vCPU 할당·오버커밋·사용률), 메모리(할당·사용·hugepages),
 //! NUMA 노드별, 스토리지 풀(총·사용·프로비전). `GET /capacity`가 쓰고, 웹의 홈 용량 위젯(`CapacityWidget`의 `usage`·
 //! `clusterCapacity`)과 같은 규칙이다: VM은 QEMU가 떠 있는 단계(시작·실행·정지 중·옮기는 중)에서 `status.node`에 센다.
+//!
+//! 수가 둘이다(대시보드 2차 — "꺼져 있어도 지우기 전에는 할당된 것"). **만든 것**(`vcpus_defined`·`defined_mib`)은
+//! 전원 상태와 상관없이 있는 모든 VM의 합이고 화면의 "할당"이다. 템플릿(`spec.template`)은 켜지 않는 VM이라 세지
+//! 않는다(그 디스크는 스토리지 할당에 든다). 합(`totals`)은 온라인 노드의 VM과 아직 노드가 없는 VM이다 — 분모(온라인
+//! 노드의 용량)와 같은 범위라 노드마다의 수를 더하면 합이 된다. 오프라인 노드의 VM은 그 노드의 칸에만 있다. **자리 잡은 것**(`vcpus_allocated`·`allocated_mib`)은
+//! QEMU가 떠 있는 VM만이고 오버커밋·HA·배치·예측 셈이 쓴다(뜻이 바뀌지 않았다). 디스크 할당(`provisioned_bytes`)은
+//! 처음부터 모든 볼륨의 크기 합이다.
 
 use std::collections::BTreeMap;
 
@@ -70,6 +77,12 @@ pub struct CpuCapacity {
     pub dedicated_used: u32,
     /// 자리 잡은 VM의 vCPU 합(시작·실행·정지 중·옮기는 중)
     pub vcpus_allocated: u32,
+    /// 이 노드에 속한(`status.node`) 모든 VM의 vCPU 합 — 꺼진·실패한 VM도 센다(화면의 "할당"), 템플릿은 뺀다.
+    /// 합(`totals`)은 온라인 노드의 VM + 아직 노드가 없는 VM이다(오프라인 노드의 VM은 뺀다 — 분모가 온라인 노드의
+    /// 용량이다). 이 칸을 모르는 옛 노드의 답에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub vcpus_defined: Option<u32>,
     /// 그 가운데 실행 중인 VM
     pub vcpus_running: u32,
     /// 그 가운데 공유 정책 VM(공유 스레드 위에서 돎)
@@ -94,6 +107,11 @@ pub struct MemoryCapacity {
     pub reserved_mib: u64,
     /// 자리 잡은 VM에 할당한 메모리(`memory_mib` 합, hugepages VM 포함)
     pub allocated_mib: u64,
+    /// 이 노드에 속한(`status.node`) 모든 VM의 메모리 합 — 꺼진·실패한 VM도 센다(화면의 "할당"), 템플릿은 뺀다.
+    /// 합(`totals`)은 `vcpus_defined`와 같은 범위다. 이 칸을 모르는 옛 노드의 답에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub defined_mib: Option<u64>,
     /// 그 가운데 hugepages 풀에서 받는 VM의 몫(계획 75 리뷰 1)
     #[serde(default, skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "openapi", schema(default))]
@@ -267,6 +285,7 @@ fn recorded_usage(vms: &[&Vm], node: Uuid) -> (HostUsage, Vec<u16>) {
 fn node_capacity(
     node: &Node,
     here: &[&Vm],
+    owned: &[&Vm],
     volumes: &[Volume],
     pools: &[&StoragePool],
     load: Option<&NodeLoadView>,
@@ -301,6 +320,7 @@ fn node_capacity(
         dedicated_total: dedicated.len() as u32,
         dedicated_used: usage.dedicated.intersection(&dedicated).len() as u32,
         vcpus_allocated: vcpus(&|_| true),
+        vcpus_defined: Some(owned.iter().map(|v| v.spec.cpu.vcpus()).sum()),
         vcpus_running: vcpus(&|v| v.status.phase == VmPhase::Running),
         vcpus_shared,
         overcommit: ratio(u64::from(vcpus_shared), shared_threads),
@@ -326,6 +346,7 @@ fn node_capacity(
         total_mib: node.status.memory_mib,
         reserved_mib,
         allocated_mib,
+        defined_mib: Some(owned.iter().map(|v| u64::from(v.spec.memory_mib)).sum()),
         allocated_hugepages_mib,
         used_mib: load.and_then(|l| l.mem_used_mib),
         hugepages: hugepages(total_pages, |k| used_pages.get(&k).copied().unwrap_or(0)),
@@ -413,9 +434,14 @@ pub fn build(
             .iter()
             .filter(|v| placed_on(v) == Some(node.id))
             .collect();
+        // 꺼진·실패한 VM도 마지막으로 돈 노드(`status.node`)에 속한다. 템플릿은 켜지 않으므로 뺀다.
+        let owned: Vec<&Vm> = vms
+            .iter()
+            .filter(|v| !v.spec.template && v.status.node == Some(node.id))
+            .collect();
         let load = loads.iter().find(|l| l.node == node.id);
         out.nodes
-            .push(node_capacity(node, &here, volumes, &pools, load));
+            .push(node_capacity(node, &here, &owned, volumes, &pools, load));
     }
 
     out.shared_pools = pools
@@ -446,6 +472,26 @@ pub fn build(
         .collect();
 
     out.totals = totals(&out.nodes, &out.shared_pools);
+    // "할당"의 합: 온라인 노드의 VM + 아직 노드가 없는 VM(한 번도 켜지 않았거나 그 노드가 클러스터에 없다). 오프라인
+    // 노드의 VM은 뺀다 — 분모가 온라인 노드의 용량이라, 넣으면 노드마다의 수를 더한 것과 합이 어긋난다.
+    let counted = |v: &&Vm| {
+        !v.spec.template
+            && match v.status.node {
+                Some(id) => hosts
+                    .iter()
+                    .find(|n| n.id == id)
+                    .is_none_or(|n| n.status.online),
+                None => true,
+            }
+    };
+    out.totals.cpu.vcpus_defined =
+        Some(vms.iter().filter(counted).map(|v| v.spec.cpu.vcpus()).sum());
+    out.totals.memory.defined_mib = Some(
+        vms.iter()
+            .filter(counted)
+            .map(|v| u64::from(v.spec.memory_mib))
+            .sum(),
+    );
     out
 }
 
@@ -459,6 +505,8 @@ fn totals(nodes: &[NodeCapacity], shared: &[SharedPoolCapacity]) -> CapacityTota
         dedicated_total: sum(&|n| n.cpu.dedicated_total),
         dedicated_used: sum(&|n| n.cpu.dedicated_used),
         vcpus_allocated: sum(&|n| n.cpu.vcpus_allocated),
+        // `build`가 모든 VM의 합으로 채운다
+        vcpus_defined: None,
         vcpus_running: sum(&|n| n.cpu.vcpus_running),
         vcpus_shared: sum(&|n| n.cpu.vcpus_shared),
         overcommit: None,
@@ -498,6 +546,7 @@ fn totals(nodes: &[NodeCapacity], shared: &[SharedPoolCapacity]) -> CapacityTota
         total_mib,
         reserved_mib,
         allocated_mib,
+        defined_mib: None,
         allocated_hugepages_mib,
         used_mib: (!used.is_empty()).then(|| used.iter().sum()),
         hugepages: pages
@@ -662,6 +711,8 @@ mod tests {
                 dedicated_total: 0,
                 dedicated_used: 0,
                 vcpus_allocated: 2 + 4 + 2,
+                // 만든 것: 꺼진·실패한 VM도(run + stopping + starting + stopped + failed)
+                vcpus_defined: Some(2 + 4 + 2 + 2 + 2),
                 vcpus_running: 2,
                 vcpus_shared: 8,
                 overcommit: Some(1.0),
@@ -687,6 +738,120 @@ mod tests {
         // 사용률은 아는 노드만 스레드로 가중
         assert_eq!(t.cpu.use_pct, Some(25.0));
         assert_eq!(t.memory.used_mib, Some(6000));
+    }
+
+    /// 대시보드 2차: "할당"은 전원 상태와 상관없이 있는 모든 VM이다. 꺼진 VM 둘과 도는 VM 하나(각 1 vCPU)면 할당은 3이고,
+    /// 자리 잡은 수(오버커밋·HA·배치가 쓰는 `vcpus_allocated`·`allocated_mib`)는 그대로 1이다. 노드에는 `status.node`로
+    /// 속하고, 합은 노드가 없는 VM·오프라인 노드의 VM도 센다.
+    #[test]
+    fn defined_counts_every_vm_whatever_its_power_state() {
+        let a = node("a", 4, 8192, true);
+        let b = node("b", 4, 8192, true);
+        let off = node("off", 4, 8192, false);
+        let one = json!({ "cores": 1 });
+        let vms = [
+            vm("run", one.clone(), 512, Some(&a), VmPhase::Running),
+            vm("stopped", one.clone(), 256, Some(&a), VmPhase::Stopped),
+            vm("stopped-b", one.clone(), 256, Some(&b), VmPhase::Stopped),
+            vm(
+                "failed",
+                json!({ "cores": 2 }),
+                1024,
+                Some(&b),
+                VmPhase::Failed,
+            ),
+            vm("never-started", one.clone(), 2048, None, VmPhase::Stopped),
+            vm(
+                "on-offline",
+                one.clone(),
+                4096,
+                Some(&off),
+                VmPhase::Stopped,
+            ),
+        ];
+        let cap = build(&[a, b, off], &vms, &[], &[], &[]);
+        let by = |name: &str| cap.nodes.iter().find(|n| n.node == name).unwrap();
+        assert_eq!(
+            (by("a").cpu.vcpus_defined, by("a").memory.defined_mib),
+            (Some(2), Some(768))
+        );
+        assert_eq!(
+            (by("b").cpu.vcpus_defined, by("b").memory.defined_mib),
+            (Some(3), Some(1280))
+        );
+        assert_eq!(by("off").cpu.vcpus_defined, Some(1));
+        // 자리 잡은 수는 뜻이 그대로다(QEMU가 떠 있는 VM만)
+        assert_eq!(
+            (by("a").cpu.vcpus_allocated, by("a").memory.allocated_mib),
+            (1, 512)
+        );
+        assert_eq!(by("b").cpu.vcpus_allocated, 0);
+        assert_eq!(by("a").cpu.overcommit, Some(0.25));
+        // 합: 온라인 노드의 VM + 노드 없는 VM. 오프라인 노드의 VM은 뺀다(분모가 온라인 노드의 용량) — 온라인 노드마다의
+        // 수(2 + 3)에 노드 없는 VM(1)을 더하면 합이다. 자리 잡은 수는 온라인 노드 합 그대로
+        let t = &cap.totals;
+        assert_eq!(
+            (t.cpu.vcpus_defined, t.memory.defined_mib),
+            (Some(2 + 3 + 1), Some(768 + 1280 + 2048))
+        );
+        assert_eq!((t.cpu.vcpus_allocated, t.memory.allocated_mib), (1, 512));
+        assert_eq!(t.cpu.overcommit, Some(1.0 / 8.0));
+    }
+
+    /// 템플릿은 켜지 않는 VM이라 vCPU·메모리 할당에 세지 않는다(노드에도 합에도). 그 디스크는 스토리지 할당에 든다.
+    #[test]
+    fn templates_are_not_allocated_cpu_or_memory() {
+        let a = node("a", 4, 8192, true);
+        let one = json!({ "cores": 1 });
+        let mut tpl = vm(
+            "golden",
+            json!({ "cores": 8 }),
+            16384,
+            Some(&a),
+            VmPhase::Stopped,
+        );
+        tpl.spec.template = true;
+        let mut loose = vm(
+            "golden-2",
+            json!({ "cores": 8 }),
+            16384,
+            None,
+            VmPhase::Stopped,
+        );
+        loose.spec.template = true;
+        let vms = [
+            vm("web", one.clone(), 512, Some(&a), VmPhase::Stopped),
+            tpl,
+            loose,
+        ];
+        let cap = build(std::slice::from_ref(&a), &vms, &[], &[], &[]);
+        assert_eq!(cap.nodes[0].cpu.vcpus_defined, Some(1));
+        assert_eq!(cap.nodes[0].memory.defined_mib, Some(512));
+        assert_eq!(cap.totals.cpu.vcpus_defined, Some(1));
+        assert_eq!(cap.totals.memory.defined_mib, Some(512));
+    }
+
+    /// 섞인 판: 옛 노드의 답(새 칸 없음)을 읽을 수 있고, 모르는 값은 다시 쓸 때도 싣지 않는다.
+    #[test]
+    fn old_capacity_without_defined_fields_still_parses() {
+        let old = json!({
+            "threads": 8, "reserved": 0, "dedicated_total": 0, "dedicated_used": 0,
+            "vcpus_allocated": 1, "vcpus_running": 1, "vcpus_shared": 1
+        });
+        let cpu: CpuCapacity = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(cpu.vcpus_defined, None);
+        assert_eq!(serde_json::to_value(&cpu).unwrap(), old);
+        let mem: MemoryCapacity = serde_json::from_value(
+            json!({ "total_mib": 1024, "reserved_mib": 0, "allocated_mib": 512 }),
+        )
+        .unwrap();
+        assert_eq!(mem.defined_mib, None);
+        assert!(
+            serde_json::to_value(&mem)
+                .unwrap()
+                .get("defined_mib")
+                .is_none()
+        );
     }
 
     /// 예약·전용 CPU와 hugepages: 오버커밋은 공유 vCPU ÷ 공유 스레드, 전용·페이지 사용은 도는 VM의 기록, NUMA 노드마다

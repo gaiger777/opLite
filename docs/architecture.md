@@ -1714,8 +1714,8 @@ graph LR
   underlay 주인을 모르는 노드는 `unknown`이다. 옛 노드(`legacy`)는 VLAN 아래 장치를 이름 규칙(`eno1.100`)으로 짐작한다. 경보가 쓰는
   `link_faults(node, role, glob)`·`bond_faults(node)`·`describe`도 여기다.
 - **`capacity::build`**(`crates/orbivisor-types/src/capacity.rs`, 순수): 노드마다 CPU(스레드·예약·전용·도는 전용 VM이 잡은 것, 자리 잡은
-  VM의 vCPU 합·실행 중·공유 정책, `overcommit` = 공유 vCPU ÷ (스레드 − 예약 − 전용), `use_pct` = 배치 부하 요약 — 노드 전체), 메모리(전체·
-  hugepages로 떼어 둔 것·할당·그 가운데 hugepages VM 몫·사용·크기별 hugepages·`overcommit` = hugepages 아닌 VM의 할당 ÷ (전체 − 떼어 둔 것)), NUMA 노드별(토폴로지가 있으면), 로컬 풀(`provisioned_bytes` = 볼륨 `size_bytes` 합,
+  VM의 vCPU 합·만든 모든 VM의 합(`vcpus_defined` — 꺼진 VM 포함, 웹의 "할당")·실행 중·공유 정책, `overcommit` = 공유 vCPU ÷ (스레드 − 예약 − 전용), `use_pct` = 배치 부하 요약 — 노드 전체), 메모리(전체·
+  hugepages로 떼어 둔 것·할당·만든 모든 VM의 합(`defined_mib`)·그 가운데 hugepages VM 몫·사용·크기별 hugepages·`overcommit` = hugepages 아닌 VM의 할당 ÷ (전체 − 떼어 둔 것)), NUMA 노드별(토폴로지가 있으면), 로컬 풀(`provisioned_bytes` = 볼륨 `size_bytes` 합,
   `used_bytes` = 전체 − 남은 양), 공유 풀과 온라인 노드 합. 지난 홈의 `CapacityWidget` 계산과 같은 값인지 시험한다.
 - **끝점 둘**(`crates/orbivisor-api/src/dashboard.rs`): `GET /topology/physical`·`GET /capacity`, 경로표의 루트 `cluster.read`, 온라인
   노드가 모두 기능 `operator-dashboard`를 알아야 한다(`require_dashboard` — §14의 게이트와 같은 409이되 꺼진 옛 노드는 막지 않고 `legacy`로

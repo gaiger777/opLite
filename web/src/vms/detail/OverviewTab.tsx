@@ -646,7 +646,7 @@ function Protection({ vm }: { vm: Vm }) {
           {last != null && (
             <span className="text-muted-foreground">
               {" · "}
-              {t("vms.overview.lastBackup")} <Stamp time={new Date(last * 1000)} />
+              {t("vms.overview.lastBackup")} <Stamp fit time={new Date(last * 1000)} />
             </span>
           )}
         </Row>

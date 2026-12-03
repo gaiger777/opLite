@@ -2,6 +2,7 @@
 // 기록(`/nodes/{key}/metrics/history`)이다. VM은 사용 목록(`GET /metrics/vms`, 80-4)의 최근 10분 점을 쌓고 긴 기간은 VM
 // 기록이다. 보이지 않는 탭에서는 react-query가 폴링을 멈춘다(`refetchIntervalInBackground: false`).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
@@ -9,6 +10,7 @@ import { usePrincipal } from "@/auth/AuthProvider";
 import type { components } from "@/api/schema";
 import { formatValue } from "@/charts/format";
 import { RANGES, type HistoryReply, type Range } from "@/charts/metrics";
+import { readUserPref, writeUserPref } from "@/lib/prefs";
 
 export type NodeSample = components["schemas"]["NodeSample"];
 export type VmSample = components["schemas"]["VmSample"];
@@ -17,8 +19,9 @@ export type VmUsageResponse = components["schemas"]["VmUsageResponse"];
 export type VmSort = "cpu" | "memory" | "disk_io" | "network";
 
 /**
- * 홈 기간 — 클러스터 부하 차트와 같은 다섯(1시간·1일·1주·1개월·1년). 홈 머리의 고르기 하나가 노드별 현황·VM별 사용량·클러스터
- * 부하를 함께 정한다(사용자 피드백 — 고르기가 둘이면 헷갈린다).
+ * 홈 기간 — 다섯(1시간·1일·1주·1개월·1년). 차트마다 제 기간을 고른다(대시보드 2차 — 사용자: "각 차트별로"): 자원 카드 넷(CPU·
+ * 메모리·스토리지·네트워크), 노드별 현황, VM별 사용량, 스토리지 풀, 클러스터 부하. 홈 머리의 고르기 하나는 없앴다 — 두 층이면
+ * 어느 것이 이기는지 헷갈린다.
  */
 export const HOME_RANGES = RANGES;
 export type HomeRange = Range;
@@ -40,6 +43,55 @@ export function homeRangeOf(saved: string | null | undefined): HomeRange {
   if (!saved) return "hour";
   return HOME_RANGES.find((r) => r === saved) ?? OLD_RANGES[saved] ?? "hour";
 }
+
+/** 제 기간을 가진 홈 차트(사용자별로 `home.range.<id>`에 기억한다) */
+export const HOME_CHARTS = [
+  "cpu",
+  "memory",
+  "disk",
+  "network",
+  "nodes",
+  "vms",
+  "clusterCharts",
+] as const;
+export type HomeChart = (typeof HOME_CHARTS)[number];
+
+const rangeKey = (chart: HomeChart) => `home.range.${chart}`;
+
+/**
+ * 차트 하나의 저장된 기간. 차트별 값이 없으면 옛 홈 머리의 기간(`home.range` — 1차 대시보드까지 하나였다)을 따른다: 그때 고른
+ * 기간이 모든 차트의 처음 값이 된다.
+ */
+export function readChartRange(user: string, chart: HomeChart): HomeRange {
+  return homeRangeOf(readUserPref(user, rangeKey(chart)) ?? readUserPref(user, "home.range"));
+}
+
+const rangeListeners = new Set<() => void>();
+const subscribeRange = (listener: () => void) => {
+  rangeListeners.add(listener);
+  return () => {
+    rangeListeners.delete(listener);
+  };
+};
+
+/**
+ * 차트 하나의 기간(사용자별로 기억 — 다시 열어도 그대로). 같은 차트를 그리는 곳(자원 카드와 그 큰 차트 대화상자)이 같은 값을
+ * 본다 — 한쪽에서 바꾸면 다른 쪽도 곧바로 바뀐다(저장값이 곧 상태다).
+ */
+export function useChartRange(chart: HomeChart): [HomeRange, (r: HomeRange) => void] {
+  const { user } = usePrincipal();
+  const range = useSyncExternalStore(subscribeRange, () => readChartRange(user, chart));
+  return [
+    range,
+    (r) => {
+      writeUserPref(user, rangeKey(chart), r);
+      for (const listener of rangeListeners) listener();
+    },
+  ];
+}
+
+/** 그 기간의 차트가 새 점을 받는 간격(초) — 카드가 "5초마다"·"1분마다"로 말한다 */
+export const refreshSecs = (range: HomeRange) => (range === "hour" ? LIVE_MS : HISTORY_MS) / 1000;
 
 /** 좁은 칸의 값 글: CPU %, 속도·메모리는 10 넘으면 소수 없이("44 MiB/s"). 홈 VM 위젯과 VM 목록(첫 묶음)이 함께 쓴다(리뷰 C6). */
 export const pctText = (v: number) => `${Math.round(v)} %`;
@@ -166,6 +218,172 @@ export function historyTrend(reply: HistoryReply, kind: "node" | "vm"): Trend {
   };
 }
 
+/** 클러스터의 5초 점(자원 카드의 1시간 차트). 시각은 5초 눈금에 맞춘 것 */
+export interface ClusterLive {
+  t: number[];
+  /** 스레드 수로 가중한 사용률 % */
+  cpu: (number | null)[];
+  /** MiB */
+  memUsed: (number | null)[];
+  memTotal: (number | null)[];
+  /** 바이트/초: 디스크 읽기·쓰기와 그 합, 네트워크 받기·보내기와 그 합 */
+  read: (number | null)[];
+  write: (number | null)[];
+  io: (number | null)[];
+  rx: (number | null)[];
+  tx: (number | null)[];
+  net: (number | null)[];
+  /**
+   * 답은 하지만 새 점이 뒤처진 노드(멈춘 수집·느린 시계·빈 답) — 선의 끝을 이 노드에 맞춰 기다리지 않는다. 카드가 "넣지 못한
+   * 노드" 줄에 적는다.
+   */
+  lagging: string[];
+}
+
+const LIVE_FIELDS = [
+  "cpu",
+  "memUsed",
+  "memTotal",
+  "read",
+  "write",
+  "io",
+  "rx",
+  "tx",
+  "net",
+] as const;
+
+export const emptyLive = (): ClusterLive => ({
+  t: [],
+  cpu: [],
+  memUsed: [],
+  memTotal: [],
+  read: [],
+  write: [],
+  io: [],
+  rx: [],
+  tx: [],
+  net: [],
+  lagging: [],
+});
+
+/** 가장 새 점에서 이만큼(눈금 수 — 15초) 넘게 뒤처진 노드는 기다리지 않는다 */
+export const LIVE_LAG_SLOTS = 3;
+
+/**
+ * 노드의 5초 점을 클러스터 한 줄로 모은다(대시보드 2차 — "실시간인데 차트가 느리다": 클러스터 모으기 `/metrics/cluster`의 1시간은
+ * 35초 칸이라 선이 35초에 한 번만 나아갔다). 노드마다 재는 때가 몇 초씩 어긋나므로 5초 눈금(`stepMs`)에 맞춰 더한다:
+ * - 눈금 하나에 그 노드의 점이 없으면 바로 앞 눈금의 점을 쓴다(5.003초 간격이 눈금 하나를 건너뛸 때).
+ * - 끝: 답하는 노드 가운데 가장 새 눈금에서 `LIVE_LAG_SLOTS` 안에 있는 노드들이 **모두 다다른** 눈금까지 — 한 노드만 먼저 온 새
+ *   점으로 합이 푹 꺼졌다 올라오지 않게. 그보다 뒤처진 노드(수집이 멈춤·시계가 느림·빈 답)는 기다리지 않고 `lagging`에 적는다 —
+ *   노드 하나가 클러스터 선 전체를 얼리지 않는다.
+ * - 처음: 끝에서 `windowMs` 앞까지만. 답하지 않게 된 노드의 옛 점이 창 밖이면 버린다(그 옛 시각에서 시작해 몇 천 눈금을 돌고
+ *   평균·최대에 그 노드만의 값이 섞이던 것 — 리뷰 1).
+ * - CPU는 노드 스레드 수(`cpus`)로 가중한 %, 나머지는 합. 그 눈금에 점이 하나도 없으면 모름(`null`).
+ */
+export function clusterLive(
+  series: Readonly<Record<string, readonly NodeSample[]>>,
+  answered: readonly string[],
+  cpus: Readonly<Record<string, number>>,
+  stepMs = LIVE_MS,
+  windowMs = HOUR,
+): ClusterLive {
+  const slot = (t: number) => Math.round(t / stepMs);
+  const out = emptyLive();
+  const all = Object.entries(series)
+    .filter(([, samples]) => samples.length > 0)
+    .map(([id, samples]) => {
+      const map = new Map<number, NodeSample>();
+      for (const s of samples) map.set(slot(s.t), s);
+      return { id, map, first: slot(samples[0]!.t), last: slot(samples.at(-1)!.t) };
+    });
+  // 답했지만 점이 하나도 없는 노드도 뒤처진 것이다
+  out.lagging = answered.filter((id) => !all.some((n) => n.id === id));
+  if (all.length === 0) return out;
+  const live = all.filter((n) => answered.includes(n.id));
+  const pool = live.length > 0 ? live : all;
+  const newest = Math.max(...pool.map((n) => n.last));
+  const fresh = pool.filter((n) => n.last >= newest - LIVE_LAG_SLOTS);
+  out.lagging.push(...live.filter((n) => !fresh.includes(n)).map((n) => n.id));
+  const end = Math.min(...fresh.map((n) => n.last));
+  const from = end - Math.round(windowMs / stepMs);
+  // 창 안에 점이 있는 노드만(끝 뒤로 앞서 나간 점은 쓰지 않는다)
+  const nodes = all.filter((n) => n.last > from && n.first <= end);
+  const first = Math.max(from + 1, Math.min(...nodes.map((n) => n.first)));
+  for (let at = first; at <= end; at += 1) {
+    const here = nodes.flatMap((n) => {
+      const s = n.map.get(at) ?? n.map.get(at - 1);
+      return s ? [{ s, weight: cpus[n.id] ?? 1 }] : [];
+    });
+    const total = (pick: (s: NodeSample) => number | null | undefined) =>
+      here.some((h) => pick(h.s) != null) ? here.reduce((a, h) => a + (pick(h.s) ?? 0), 0) : null;
+    const known = here.filter((h) => h.s.cpu != null);
+    const weight = known.reduce((a, h) => a + h.weight, 0);
+    out.t.push(at * stepMs);
+    out.cpu.push(weight > 0 ? known.reduce((a, h) => a + h.s.cpu! * h.weight, 0) / weight : null);
+    out.memUsed.push(total((s) => s.mem_used_mib));
+    out.memTotal.push(total((s) => s.mem_total_mib));
+    out.read.push(total((s) => s.disk_read_bps));
+    out.write.push(total((s) => s.disk_write_bps));
+    out.io.push(total((s) => sum(s.disk_read_bps, s.disk_write_bps)));
+    out.rx.push(total((s) => s.net_rx_bps));
+    out.tx.push(total((s) => s.net_tx_bps));
+    out.net.push(total((s) => sum(s.net_rx_bps, s.net_tx_bps)));
+  }
+  return out;
+}
+
+/** 1시간 차트의 한 점이 담는 5초 점의 수(15초 평균) */
+export const LIVE_SMOOTH = 3;
+
+/**
+ * 5초 점을 `every`개씩 묶어 평균한다(15초) — 5초 점 그대로는 디스크·네트워크 선이 톱니가 된다. 묶음의 경계는 시각에 맞춰(눈금
+ * 번호 ÷ `every`) 지난 점은 다시 바뀌지 않고, **아직 차는 끝 묶음**만 새 5초 점마다 값과 시각(그 묶음의 마지막 점)이 바뀐다 —
+ * 그래서 선의 끝이 5초마다 움직인다.
+ */
+export function smoothLive(live: ClusterLive, every = LIVE_SMOOTH, stepMs = LIVE_MS): ClusterLive {
+  const out = { ...emptyLive(), lagging: live.lagging };
+  let from = 0;
+  while (from < live.t.length) {
+    const bucket = Math.floor(Math.round(live.t[from]! / stepMs) / every);
+    let to = from;
+    while (to < live.t.length && Math.floor(Math.round(live.t[to]! / stepMs) / every) === bucket) {
+      to += 1;
+    }
+    out.t.push(live.t[to - 1]!);
+    for (const f of LIVE_FIELDS) {
+      const known = live[f].slice(from, to).filter((v): v is number => v !== null);
+      out[f].push(known.length > 0 ? known.reduce((a, b) => a + b, 0) / known.length : null);
+    }
+    from = to;
+  }
+  return out;
+}
+
+/**
+ * 모은 실시간 선을 기록 응답의 꼴(`start`·`step_ms`·열)로 — 큰 차트 대화상자가 카드와 **같은 자료**를 그린다(1시간: 15초 묶음,
+ * 끝 묶음은 차는 중). 열 이름은 클러스터 모으기와 같다.
+ */
+export function liveSeries(
+  live: ClusterLive,
+  stepMs = LIVE_MS * LIVE_SMOOTH,
+): { start: number; step_ms: number; columns: Record<string, { avg: (number | null)[] }> } {
+  const start = live.t.length > 0 ? Math.floor(live.t[0]! / stepMs) * stepMs : 0;
+  const col = (avg: (number | null)[]) => ({ avg });
+  return {
+    start,
+    step_ms: stepMs,
+    columns: {
+      cpu: col(live.cpu),
+      mem_used: col(live.memUsed),
+      mem_total: col(live.memTotal),
+      disk_read: col(live.read),
+      disk_write: col(live.write),
+      net_rx: col(live.rx),
+      net_tx: col(live.tx),
+    },
+  };
+}
+
 /** 노드 id → 최근 1시간의 5초 점, 지난 답에 있던 노드 */
 export interface NodeLive {
   series: Record<string, NodeSample[]>;
@@ -185,6 +403,13 @@ export async function fetchNodeLive(prev: NodeLive | undefined): Promise<NodeLiv
   const series: NodeLive["series"] = { ...prev?.series };
   for (const s of res.nodes) {
     series[s.node] = mergeSamples(prev?.series[s.node] ?? [], s.samples);
+  }
+  // 답하지 않게 된 노드의 점은 창(1시간)을 벗어나면 버린다 — 영영 쌓아 두지 않는다(리뷰 1)
+  const newest = Math.max(...res.nodes.map((s) => series[s.node]?.at(-1)?.t ?? -Infinity));
+  for (const [id, samples] of Object.entries(series)) {
+    if (Number.isFinite(newest) && (samples.at(-1)?.t ?? -Infinity) <= newest - HOUR) {
+      delete series[id];
+    }
   }
   return { series, answered: res.nodes.map((s) => s.node) };
 }

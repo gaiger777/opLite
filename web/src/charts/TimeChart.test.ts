@@ -5,6 +5,7 @@ import { formatValue } from "@/charts/format";
 // 설정(`test/setup.ts`)은 차트를 가짜로 바꾸므로 진짜 모듈에서 풍선 플러그인만 꺼낸다.
 const {
   tooltipPlugin,
+  compactTimeAxis,
   timeAxisValues,
   yRange,
   yAxisSize,
@@ -203,3 +204,68 @@ function parse(label: string, unit: "percent" | "mib" | "bytesRate" | "opsRate" 
   const bytes = n * 1024 ** power;
   return unit === "mib" ? bytes / 1024 ** 2 : bytes;
 }
+
+// 대시보드 2차(사용자: "가로 세로축에 대한 정보도 필요"): 카드 안 작은 차트의 축
+describe("compact card chart axes", () => {
+  const secs = (...d: [number, number, number, number?, number?]) =>
+    new Date(d[0], d[1], d[2], d[3] ?? 0, d[4] ?? 0).getTime() / 1000;
+
+  it("labels the x axis with clock times for 1h and 1d and dates for longer ranges", () => {
+    const u = undefined;
+    // 1시간·1일: 시각(24시간). 날이 바뀐 눈금은 날짜 — 어느 날인지 알게
+    expect(
+      compactTimeAxis("hour")(u, [secs(2026, 11, 2, 20, 15), secs(2026, 11, 2, 20, 30)]),
+    ).toEqual(["20:15", "20:30"]);
+    expect(
+      compactTimeAxis("day")(u, [
+        secs(2026, 11, 2, 12),
+        secs(2026, 11, 2, 18),
+        secs(2026, 11, 3, 0),
+        secs(2026, 11, 3, 6),
+      ]),
+    ).toEqual(["12:00", "18:00", "12-03", "06:00"]);
+    // 1주·1개월: 날짜
+    for (const range of ["week", "month"] as const) {
+      expect(compactTimeAxis(range)(u, [secs(2026, 10, 26), secs(2026, 11, 2)])).toEqual([
+        "11-26",
+        "12-02",
+      ]);
+    }
+    // 1년: 해와 달
+    expect(compactTimeAxis("year")(u, [secs(2026, 2, 1), secs(2026, 5, 1)])).toEqual([
+      "2026-03",
+      "2026-06",
+    ]);
+  });
+
+  it("labels the y axis with the unit, from zero to the top, in at most four ticks", () => {
+    // 0~100 %: 0·50·100
+    expect(ySplits("percent", 100, true).map((v) => formatValue(v, "percent"))).toEqual([
+      "0 %",
+      "50 %",
+      "100 %",
+    ]);
+    for (const [unit, top] of [
+      ["mib", 15192],
+      ["bytesRate", 140_000_000],
+      ["bytesRate", 1_700_000],
+      ["percent", 180],
+    ] as const) {
+      const splits = ySplits(unit, top, true);
+      const labels = splits.map((v) => formatValue(v, unit));
+      expect(splits[0]).toBe(0);
+      expect(splits.length).toBeGreaterThanOrEqual(2);
+      expect(splits.length).toBeLessThanOrEqual(4);
+      // 눈금 글이 서로 다르고 단위가 붙는다
+      expect(new Set(labels).size).toBe(labels.length);
+      expect(labels.at(-1)).toMatch(/ (%|[KMGT]iB(\/s)?)$/);
+    }
+  });
+
+  it("keeps the memory axis at the total so the line reads as used of total", () => {
+    // 꼭대기(전체 메모리)를 주면 값이 낮아도 0~전체, 값이 넘으면 값에 맞춘다
+    expect(yRange("mib", 3000, 15192)).toEqual([0, 15192]);
+    expect(yRange("mib", 20000, 15192)[1]).toBeGreaterThan(20000);
+    expect(yRange("percent", 9, 50)).toEqual([0, 100]);
+  });
+});

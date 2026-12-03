@@ -1,14 +1,17 @@
+import { Check } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { AlertList } from "@/alerts/AlertList";
-import { useAlerts } from "@/alerts/alerts";
+import { AlertList, SeverityBadge } from "@/alerts/AlertList";
+import { subjectText, useAlerts } from "@/alerts/alerts";
 import { SEVERITIES } from "@/alerts/severity";
 import { useList } from "@/api/live";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import type { Task } from "@/api/types";
 import { ACTION_ICONS } from "@/components/icons";
+import { Stamp } from "@/components/Stamp";
+import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/i18n/errors";
 import {
@@ -19,7 +22,7 @@ import {
 } from "@/storage/chunked";
 import { useCalmRows } from "@/components/data-table/calm";
 import { UploadProgress } from "@/storage/UploadProgress";
-import { formatTime, uuidTime } from "@/lib/format";
+import { uuidTime } from "@/lib/format";
 import { isActive, isRinging, setCenterOpen } from "@/tasks/center";
 import { failureTitle } from "@/tasks/failures/failure";
 import { useFailureStrings } from "@/tasks/failures/strings";
@@ -27,12 +30,17 @@ import { TaskErrorText } from "@/tasks/TaskErrorText";
 import { useTaskHref } from "@/tasks/taskLink";
 import { alertHref } from "@/tasks/target";
 import { describeProgress, describeTask, trackTask } from "@/tasks/tasks";
-import { newestFirst, TaskStateBadge, useTaskTarget } from "@/tasks/TasksPage";
+import { newestFirst, TaskStateSlot, useTaskTarget } from "@/tasks/TasksPage";
+import { type Notice, useNotices } from "@/tasks/unread";
 import { retryLabel } from "@/tasks/retry";
 import { useRetry } from "@/tasks/useRetry";
 
 /** 최근(끝난) Task를 몇 개 보일지 */
 export const RECENT_LIMIT = 10;
+/** 알림(눈여겨볼 일)을 몇 개 보일지 — 읽지 않은 것은 모두, 읽은 것은 이 수를 채울 때까지 */
+export const NOTICE_LIMIT = 12;
+
+const NO_ALERTS: never[] = [];
 
 /** 진행률(바이트를 아는 단계만, 0–100) */
 function percent(task: Task): number | null {
@@ -46,8 +54,10 @@ function percent(task: Task): number | null {
 }
 
 /**
- * 작업·알림 센터의 본문(설계 §5.4): 도는 Task(진행률), 최근에 끝난 Task(실패는 다시 하기), 활성 경보. 데이터는 이미
- * 받는 `useList("task")`와 `useAlerts()`다. 서랍이 열려 있을 때만 그린다.
+ * 작업·알림 센터의 본문(설계 §5.4): 맨 위에 **알림**(종의 숫자가 세는 눈여겨볼 일 — 실패한 작업·울리는 경보·내가 시킨 오래
+ * 걸린 작업의 끝; 읽지 않은 것에 점, 줄마다 "읽음", 머리에 "모두 읽음" — 대시보드 2차), 그 아래 도는 Task(진행률), 최근에 끝난
+ * Task(실패는 다시 하기), 활성 경보. 줄의 꼴은 고정이다: 고정 폭 자리의 상태 칩, 이름, 오른쪽 고정 열의 정확한 시각. 데이터는
+ * 이미 받는 `useList("task")`와 `useAlerts()`다. 서랍이 열려 있을 때만 그린다.
  */
 export function NotificationCenter() {
   const { t } = useTranslation();
@@ -58,7 +68,21 @@ export function NotificationCenter() {
   // 조각 업로드(계획 77-8): 올리는 것과 끝난 것(닫을 때까지)
   const uploads = useUploads();
   const nodes = useList("node");
-  const serving = useOptionalPrincipal()?.node?.id;
+  const principal = useOptionalPrincipal();
+  const serving = principal?.node?.id;
+  const notices = useNotices(
+    tasks.data ?? NO_ALERTS,
+    alerts.data?.alerts ?? NO_ALERTS,
+    principal?.user ?? "",
+    tasks.isSuccess,
+  );
+  // 읽지 않은 것은 모두, 읽은 것은 남는 자리만큼(새것부터)
+  const shownNotices = [
+    ...notices.unread,
+    ...notices.all
+      .filter((n) => !notices.isUnread(n))
+      .slice(0, Math.max(0, NOTICE_LIMIT - notices.unread.length)),
+  ].sort((a, b) => b.at - a.at);
   const chunked = chunkedSupported(nodes.data, serving);
   // 탭을 닫았다 왔으면 서버에 남은 내 업로드를 "같은 파일 골라 이어 올리기"로 보인다.
   useEffect(() => {
@@ -121,6 +145,30 @@ export function NotificationCenter() {
           </ul>
         </Section>
       )}
+      <Section
+        id="center-notices"
+        title={t("center.notices", { n: notices.unread.length })}
+        aside={
+          <button
+            type="button"
+            disabled={notices.unread.length === 0}
+            onClick={notices.markAllRead}
+            className="rounded text-xs font-medium text-brand underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground disabled:no-underline"
+          >
+            {t("center.markAllRead")}
+          </button>
+        }
+      >
+        {shownNotices.length === 0 ? (
+          <Empty>{t("center.noNotices")}</Empty>
+        ) : (
+          <NoticeItems
+            notices={shownNotices}
+            isUnread={notices.isUnread}
+            onRead={notices.markRead}
+          />
+        )}
+      </Section>
       <Section
         id="center-running"
         title={t("center.running", { n: runningCount })}
@@ -200,9 +248,83 @@ function Empty({ children }: { children: React.ReactNode }) {
   return <p className="text-sm text-muted-foreground">{children}</p>;
 }
 
+/**
+ * 알림 목록(종의 숫자가 세는 것): 읽지 않은 것은 앞에 점과 굵은 글. 줄을 누르면(그 작업의 상세 서랍·경보 대상 화면) 읽은 것이
+ * 되고, 가지 않고 읽음만 표시하려면 줄 끝의 ✓. 자리는 고정이다 — 점 자리 · 종류 칩 · 글 · 시각 · ✓ 자리.
+ */
+function NoticeItems({
+  notices,
+  isUnread,
+  onRead,
+}: {
+  notices: Notice[];
+  isUnread(notice: Notice): boolean;
+  onRead(notice: Notice): void;
+}) {
+  const { t } = useTranslation();
+  const target = useTaskTarget();
+  const taskHref = useTaskHref();
+  const nodes = useList("node");
+  const nodeName = (id: string) => nodes.data?.find((n) => n.id === id)?.name;
+  return (
+    <ul aria-labelledby="center-notices" className="flex flex-col divide-y">
+      {notices.map((notice) => {
+        const unread = isUnread(notice);
+        const label = notice.task
+          ? describeTask(notice.task, t, target(notice.task).name, nodeName)
+          : `${notice.alert!.rule_name} · ${subjectText(notice.alert!.subject)}`;
+        const to = notice.task ? taskHref(notice.task.id) : alertHref(notice.alert!.subject);
+        return (
+          <li
+            key={notice.id}
+            data-notice={notice.kind}
+            data-unread={unread ? "" : undefined}
+            className="grid grid-cols-[0.5rem_auto_minmax(0,1fr)_auto_1.5rem] items-center gap-x-2 py-2"
+          >
+            <span aria-hidden className={unread ? "size-2 rounded-full bg-brand" : "size-2"} />
+            {notice.kind === "alert" ? (
+              <SeverityBadge severity={notice.alert!.severity} />
+            ) : (
+              <StatusChip tone={notice.kind === "task-failed" ? "danger" : "success"}>
+                {t(notice.kind === "task-failed" ? "tasks.state.failed" : "center.finished")}
+              </StatusChip>
+            )}
+            <Link
+              to={to}
+              title={label}
+              onClick={() => onRead(notice)}
+              className={
+                "min-w-0 truncate text-sm underline-offset-4 hover:underline " +
+                (unread ? "font-semibold" : "text-muted-foreground")
+              }
+            >
+              {unread && <span className="sr-only">{t("center.unreadMark")} </span>}
+              {label}
+            </Link>
+            <Stamp time={new Date(notice.at)} className="text-xs text-muted-foreground" />
+            {unread ? (
+              <button
+                type="button"
+                aria-label={t("center.markReadNamed", { label })}
+                title={t("center.markRead")}
+                onClick={() => onRead(notice)}
+                className="flex size-6 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Check aria-hidden className="size-3.5" />
+              </button>
+            ) : (
+              <span />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** Task 목록: 상태 칩, 상세 서랍을 여는 설명, 진행률, 시각과 오류(2줄 + 펼침), 실패한 전원·백업 작업의 다시 하기 */
 function TaskItems({ tasks, labelledBy }: { tasks: Task[]; labelledBy: string }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const target = useTaskTarget();
   const taskHref = useTaskHref();
   const nodes = useList("node");
@@ -222,8 +344,9 @@ function TaskItems({ tasks, labelledBy }: { tasks: Task[]; labelledBy: string })
         const time = uuidTime(task.id);
         return (
           <li key={task.id} className="flex flex-col gap-1 py-2">
-            <div className="flex items-start gap-2">
-              <TaskStateBadge task={task} />
+            {/* 고정 꼴: 상태 칩 자리(가장 긴 상태 글의 폭) · 이름 · 정확한 시각(고정 열) — 상태가 바뀌어도 밀리지 않는다 */}
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2">
+              <TaskStateSlot task={task} />
               {/* 누르면 그 Task의 상세 서랍(계획 77). 이름은 자르지 않고 줄바꿈한다. */}
               <Link
                 to={taskHref(task.id)}
@@ -231,12 +354,7 @@ function TaskItems({ tasks, labelledBy }: { tasks: Task[]; labelledBy: string })
               >
                 {label}
               </Link>
-              <time
-                dateTime={time.toISOString()}
-                className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums"
-              >
-                {formatTime(time, i18n.language)}
-              </time>
+              <Stamp time={time} className="pt-0.5 text-xs text-muted-foreground" />
             </div>
             {pct !== null && (
               <div

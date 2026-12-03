@@ -50,7 +50,7 @@ it("names nodes, tiles and arrows for screen readers in English", () => {
   const scene = layoutCluster(model);
   const labels = mapLabels(i18n.getFixedT("en"), model, scene);
   expect(labels.get(`node:${n3.id}`)).toBe(
-    "Node n3, group rack-a, online, draining 1/2, CPU 72%, memory 64%, memory allocated 112%, " +
+    "Node n3, group rack-a, online, draining 1/2, CPU 72%, memory 64%, running VMs' memory 112%, " +
       "3 VMs (1 running, 1 changing, 1 failed), 2 you can't see, 2 alerts",
   );
   expect(labels.get(`node:${n5.id}`)).toBe(
@@ -77,7 +77,7 @@ it("names the same things in Korean", () => {
   const scene = layoutCluster(model);
   const labels = mapLabels(i18n.getFixedT("ko"), model, scene);
   expect(labels.get(`node:${n3.id}`)).toBe(
-    "노드 n3, 판 rack-a, 온라인, 비우는 중 1/2, CPU 72%, 메모리 64%, 메모리 할당 112%, " +
+    "노드 n3, 판 rack-a, 온라인, 비우는 중 1/2, CPU 72%, 메모리 64%, 실행 중 VM 메모리 112%, " +
       "VM 3개(켜짐 1, 바뀌는 중 1, 실패 1), 볼 수 없음 2, 경보 2",
   );
   expect(labels.get(`vm:${vmId(1)}`)).toBe(

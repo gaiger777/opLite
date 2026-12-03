@@ -13,7 +13,7 @@
       "leader": "리더",
       "load": "CPU {{cpu}}%, 메모리 {{mem}}%",
       "loadUnknown": "부하 모름",
-      "overcommit": "메모리 할당 {{pct}}%",
+      "overcommit": "실행 중 VM 메모리 {{pct}}%",
       "noVms": "VM 없음",
       "vms_one": "VM {{count}}개({{detail}})",
       "vms_other": "VM {{count}}개({{detail}})",
@@ -144,7 +144,7 @@
       "cpu": "CPU",
       "memory": "메모리",
       "size": "CPU {{cpus}}개 · {{memory}}",
-      "allocated": "할당 {{pct}}%",
+      "allocated": "실행 중 메모리 {{pct}}%",
       "vms": "VM {{total}}개 중 켜짐 {{running}}",
       "templates_one": "템플릿 {{count}}개",
       "templates_other": "템플릿 {{count}}개",
@@ -172,7 +172,7 @@
       "applyTitle": "{{vm}}을(를) 옮길까요?",
       "applyDescription": "{{vm}}을(를) {{from}}에서 {{to}}(으)로 라이브 마이그레이션합니다(최적 배치 화면의 적용과 같음)."
     },
-    "tagAlloc": "할당 {{pct}}%",
+    "tagAlloc": "실행 중 메모리 {{pct}}%",
     "tagFence": "강제 차단 장치 확인 실패",
     "drag": {
       "here": "VM이 이미 여기 있습니다",

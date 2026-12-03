@@ -46,6 +46,33 @@ export function TaskStateBadge({ task }: { task: Task }) {
   );
 }
 
+const STATES: Task["status"]["state"][] = ["pending", "running", "succeeded", "failed"];
+
+/**
+ * 상태 칩의 고정 자리(대시보드 2차 — 사용자: "성공 ↔ 진행 중으로 바뀌면 옆 글이 밀려 어지럽다"): 자리의 폭은 가장 긴 상태 글
+ * ("진행 중"·"Succeeded")의 폭이다 — 네 글을 같은 칸에 보이지 않게 겹쳐 두어 언어·글꼴과 상관없이 맞는다. 상태가 바뀌어도 옆의
+ * 시각·이름은 움직이지 않는다.
+ */
+export function TaskStateSlot({ task }: { task: Task }) {
+  const { t } = useTranslation();
+  return (
+    <span data-state-slot className="inline-grid shrink-0 justify-items-start">
+      {STATES.map((state) => (
+        <span
+          key={state}
+          aria-hidden
+          // 글은 CSS로만 그린다(`attr`) — 자리 폭만 만들고 줄의 글(`textContent`)·읽어 주기에는 들지 않는다
+          data-label={t(`tasks.state.${state}`)}
+          className="invisible col-start-1 row-start-1 inline-flex h-0 gap-1.5 overflow-hidden px-2 text-xs font-medium whitespace-nowrap before:size-1.5 before:shrink-0 after:content-[attr(data-label)]"
+        />
+      ))}
+      <span className="col-start-1 row-start-1">
+        <TaskStateBadge task={task} />
+      </span>
+    </span>
+  );
+}
+
 /**
  * 대상 이름을 찾을 그 밖의 목록(계획 77): 이미 받은 것만 쓴다(이 때문에 새로 읽지 않는다 — 없으면 서버가 단 이름 레이블).
  * 감시 목록(`listKey`)과 화면이 읽는 보기 목록 모두 `{ items }`다.
@@ -145,8 +172,9 @@ export function TaskTable({
   /** 화면의 주 목록이면 목록 단축키를 받는다. */
   keys?: boolean;
   /**
-   * 좁은 카드(홈 위젯): 표 대신 짧은 목록 — 작업 이름 한 줄(길면 두 줄까지), 그 아래 상태 칩·"3분 전"(올리면 시각 — 긴
-   * 시각과 한 줄이라 이름이 몇 글자로 줄었다), 오류는 그 아래 한 줄(계획 80-9). 노드·요청자·오류 전문은 상세 서랍에.
+   * 좁은 카드(홈 위젯): 표 대신 짧은 목록 — 줄마다 모양이 같다(대시보드 2차): 첫 줄은 작업 이름 한 줄(길면 말줄임, 올리면
+   * 전체), 둘째 줄은 고정 폭 자리의 상태 칩 · 오류 한 줄(있으면) · 오른쪽 고정 열의 정확한 시각. 상태가 바뀌어도 아무것도
+   * 밀리지 않는다. 노드·요청자·오류 전문은 상세 서랍에.
    */
   compact?: boolean;
 }) {
@@ -159,7 +187,8 @@ export function TaskTable({
   // 실패 원인 사전(계획 77-2): 원인 코드가 있는 실패가 보일 때만 받는다.
   useFailureStrings(tasks.some((task) => task.status.failure));
   // 시각은 정확한 값으로(`12-02 20:41:07` — 상대 낱말을 쓰지 않는다), 자릿수가 같아 열 폭이 흔들리지 않는다.
-  const timeOf = (task: Task) => <Stamp time={uuidTime(task.id)} />;
+  // 표의 시각 열은 폭이 정해져 있다(자리를 따로 잡지 않는다)
+  const timeOf = (task: Task) => <Stamp fit time={uuidTime(task.id)} />;
   const all: Column<Task>[] = [
     {
       id: "time",
@@ -241,21 +270,22 @@ export function TaskTable({
           const label = describeTask(task, t, target(task).name, (id) => nodeById.get(id)?.name);
           const error = task.status.error;
           return (
-            <li key={task.id} className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
-              {/* 이름이 줄 전체를 쓴다(상태 칩·시각과 한 줄이면 좁은 기둥에서 이름이 몇 글자로 줄었다) */}
+            <li
+              key={task.id}
+              data-task-row
+              className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2 first:pt-0 last:pb-0"
+            >
+              {/* 이름이 줄 전체를 쓴다(상태 칩·시각과 한 줄이면 좁은 기둥에서 이름이 몇 글자로 줄었다) — 늘 한 줄 */}
               <Link
                 to={taskHref(task.id)}
                 title={label}
-                className="line-clamp-2 text-sm font-medium break-words underline-offset-4 hover:underline"
+                className="col-span-3 truncate text-sm font-medium underline-offset-4 hover:underline"
               >
                 {label}
               </Link>
-              <div className="flex min-w-0 items-center gap-2">
-                <TaskStateBadge task={task} />
-                <span className="text-xs text-muted-foreground tabular-nums">{timeOf(task)}</span>
-              </div>
-              {error && (
-                <p
+              <TaskStateSlot task={task} />
+              {error ? (
+                <span
                   title={error}
                   className={cn(
                     "truncate text-xs",
@@ -263,8 +293,11 @@ export function TaskTable({
                   )}
                 >
                   {failureTitle(task, t) ?? error}
-                </p>
+                </span>
+              ) : (
+                <span />
               )}
+              <Stamp time={uuidTime(task.id)} className="text-xs text-muted-foreground" />
             </li>
           );
         })}

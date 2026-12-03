@@ -100,4 +100,9 @@ it("writes an exact compact timestamp, with the year only when it is not this ye
   // 상대 낱말은 쓰지 않는다 — 방금 것도 시각으로
   expect(formatStamp(new Date(2026, 11, 3, 8, 59, 58), now)).toBe("12-03 08:59:58");
   expect(formatStamp(new Date(Number.NaN), now)).toBe("—");
+  // 시간이 흘러도 같은 글이다(상대 시각처럼 바뀌지 않는다)
+  const at = new Date(2026, 11, 2, 20, 41, 7);
+  expect(formatStamp(at, new Date(2026, 11, 30))).toBe("12-02 20:41:07");
+  expect(formatStamp(at, new Date(2027, 0, 1))).toBe("2026-12-02 20:41:07");
+  expect(formatStamp(at, now)).not.toMatch(/ago|전|방금|just/);
 });

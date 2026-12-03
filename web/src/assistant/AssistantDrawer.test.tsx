@@ -567,8 +567,10 @@ describe("conversation list", () => {
     const times = rows.getAllByText(/^\d\d-\d\d \d\d:\d\d:\d\d$/);
     expect(times).toHaveLength(2);
     expect(times[0]).toHaveTextContent(formatStamp(new Date(list[0]!.updated)));
-    expect(times[0]).toHaveAttribute("title", expect.stringMatching(/20\d\d/));
-    expect(times[0]).toHaveClass("tabular-nums");
+    // 공용 `Stamp`: 글은 `<time>` 안에 있고 긴 날짜는 그 `title`에
+    const cell = times[0]!.closest("time")!;
+    expect(cell).toHaveAttribute("title", expect.stringMatching(/20\d\d/));
+    expect(cell).toHaveClass("tabular-nums");
     expect(rows.queryByText(/ago/)).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent(
       "Some nodes did not answer, so their conversations are missing: svc02",

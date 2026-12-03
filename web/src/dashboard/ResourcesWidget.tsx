@@ -1,23 +1,28 @@
-// 자원 줄(클러스터 대시보드): CPU·메모리·스토리지·네트워크 네 카드 — 카드마다 지금 값(크게), 할당·사용 한 줄과 막대, 홈 머리에서
-// 고른 기간의 작은 추세(올리면 그 시각·값)와 "평균 · 최대" 한 줄. 요약 숫자의 CPU·메모리 칸과 큰 "클러스터 부하" 차트 넷을 한
-// 줄로 줄였다 — 카드 제목을 누르면 그 지표의 큰 차트(평균·최대·최소 표, "표로 보기")가 대화상자로 열린다. 지금 값·할당은
-// `/capacity`의 합(섞인 판 409면 노드·VM 목록으로 셈한 할당만), 추세는 클러스터 모으기(`/metrics/cluster`), 네트워크 지금 값은
-// 노드 5초 지표의 합이다.
+// 자원 줄(클러스터 대시보드 2차): CPU·메모리·스토리지·네트워크 네 카드. 카드의 짜임은 모두 같다 —
+//   제목(누르면 큰 차트) · 지금 값(크게) · 사용 막대(실시간 값만 막대다) · 숫자 사실들(할당·실행 중·전체 — 고정 값은 숫자로) ·
+//   축이 있는 추세 차트(제 기간 고르기, 세로축 단위·가로축 시각, 올리면 정확한 시각·값) · "평균 · 최대"와 갱신 간격.
+// 할당은 **있는 모든 VM**의 합이다(꺼져 있어도 지우기 전에는 할당된 것 — `/capacity`의 `vcpus_defined`·`defined_mib`, 옛 노드면
+// VM 목록으로 센다). "실행 중"은 QEMU가 떠 있는 VM만이다. 1시간 차트는 노드의 5초 지표를 모아 그린다(`clusterLive` — 새 점마다
+// 창이 5초씩 밀린다), 더 긴 기간은 클러스터 모으기(`/metrics/cluster`)다. 네트워크 지금 값은 노드 5초 지표의 합이다.
+import { cn } from "cn";
 import { Maximize2 } from "lucide-react";
-import { useId, useState } from "react";
+import { Suspense, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useList } from "@/api/live";
-import { formatValue } from "@/charts/format";
+import { usePermissions } from "@/auth/usePermissions";
+import type { Node, Vm } from "@/api/types";
+import { formatValue, type Unit } from "@/charts/format";
+import { TimeChart } from "@/charts/lazyTimeChart";
 import { MetricChart } from "@/charts/MetricChart";
 import {
   type ChartSpec,
-  fieldStats,
+  type ClusterHistory,
   NODE_CHARTS,
   pointTimes,
-  type Range,
   useClusterHistory,
 } from "@/charts/metrics";
+import type { ChartLine } from "@/charts/TimeChart";
 import { focusBack } from "@/components/focusBack";
 import { InfoButton } from "@/components/InfoButton";
 import { Card } from "@/components/ui/card";
@@ -28,15 +33,29 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { UsageMeter } from "@/components/UsageMeter";
-import { clusterCapacity } from "@/dashboard/CapacityWidget";
-import { NetText } from "@/dashboard/NetText";
-import { type Resource, Sparkline } from "@/dashboard/Sparkline";
-import { lastValue, memText, rateText, useNodeLive } from "@/dashboard/usage";
+import { Bar, meterLevel, type MeterRow, Tag, valueText } from "@/components/UsageMeter";
+import { ChartRange, RefreshNote } from "@/dashboard/ChartRange";
+import { AllocValue } from "@/dashboard/MeterFacts";
+import { RESOURCE_CARD_MIN } from "@/dashboard/resourceRow";
+import {
+  type ClusterLive,
+  clusterLive,
+  type HomeChart,
+  lastValue,
+  liveSeries,
+  memText,
+  rateText,
+  refreshSecs,
+  smoothLive,
+  useChartRange,
+  useNodeLive,
+} from "@/dashboard/usage";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
+import { useNow } from "@/lib/useNow";
 import { useCapacity } from "@/physical/api";
 import { CPU_OVERCOMMIT_LIMIT } from "@/physical/capacity";
+import { vcpus } from "@/vms/VmListPage";
 
 /** CPU 할당 옆 ⓘ: 노드 용량도 vCPU로 말한다 — 논리 CPU(스레드) 수 = 1:1 기준 vCPU 용량(사용자 피드백) */
 export function VcpuHelp({ className }: { className?: string }) {
@@ -46,6 +65,19 @@ export function VcpuHelp({ className }: { className?: string }) {
       topic="nodes.vcpu"
       label={t("home.vcpuHelp")}
       line={t("home.vcpuHelpLine")}
+      className={className}
+    />
+  );
+}
+
+/** "할당"이 무엇인지(있는 모든 VM — 꺼져 있어도) 말하는 ⓘ. 자원 카드·노드별 현황·VM별 사용량이 함께 쓴다. */
+export function AllocHelp({ className }: { className?: string }) {
+  const { t } = useTranslation();
+  return (
+    <InfoButton
+      topic="home.alloc"
+      label={t("home.allocHelp")}
+      line={t("home.allocHelpLine")}
       className={className}
     />
   );
@@ -65,6 +97,47 @@ export function usedPct(value: number, total: number): string {
   return `${Math.round(p)} %`;
 }
 
+/**
+ * 있는 모든 VM의 할당(꺼진·실패한 VM 포함, 템플릿은 빼고 — 켜지 않는 VM이다) — `/capacity`가 새 칸(`vcpus_defined`·
+ * `defined_mib`)을 모르는 옛 노드의 답이거나 섞인 판(409)일 때 웹이 VM 목록으로 서버와 같은 값을 센다. `node`를 주면 그 노드에
+ * 속한(`status.node`) VM만.
+ */
+export function definedOf(
+  vms: readonly Vm[],
+  node?: string,
+): { vms: number; vcpus: number; memoryMib: number } {
+  const mine = vms.filter(
+    (vm) => !vm.spec.template && (node === undefined || vm.status.node === node),
+  );
+  return {
+    vms: mine.length,
+    vcpus: mine.reduce((sum, vm) => sum + vcpus(vm), 0),
+    memoryMib: mine.reduce((sum, vm) => sum + vm.spec.memory_mib, 0),
+  };
+}
+
+/**
+ * 합의 할당과 빠진 몫(서버 `capacity::build`와 같은 셈): 합은 **온라인 노드의 VM + 아직 노드가 없는 VM**이다 — 분모가 온라인
+ * 노드의 용량이라, 노드 카드의 수를 더하면 합이 된다. 오프라인 노드(위트니스 빼고)의 VM은 `offline`에 따로 센다(카드 아래
+ * "오프라인 노드의 VM n개 … 제외" 한 줄).
+ */
+export function clusterDefined(vms: readonly Vm[], nodes: readonly Node[]) {
+  const offline = new Set(
+    nodes.filter((n) => !n.spec.witness && !n.status.online).map((n) => n.id),
+  );
+  const out = (vm: Vm) => vm.status.node != null && offline.has(vm.status.node);
+  return {
+    total: definedOf(vms.filter((vm) => !out(vm))),
+    offline: definedOf(vms.filter(out)),
+  };
+}
+
+/** 1시간 실시간 선이 살아 있는지: 끝 점이 마지막으로 나아간 지(이 브라우저 시계) 이만큼 안이어야 "5초마다 갱신"이라 말한다 */
+export const LIVE_STALE_MS = 20_000;
+export function isLiveFresh(advancedAt: number | undefined, now: number, failed: boolean): boolean {
+  return !failed && advancedAt !== undefined && now - advancedAt < LIVE_STALE_MS;
+}
+
 /** 두 열의 합(둘 다 모르는 점은 모름) */
 function added(a: Values = [], b: Values = []): Values {
   return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => {
@@ -75,62 +148,142 @@ function added(a: Values = [], b: Values = []): Values {
 }
 
 /** 아는 값의 평균·최대(없으면 `null`) */
-function avgMax(values: Values): { avg: number | null; max: number | null } {
+export function avgMax(values: Values): { avg: number | null; max: number | null } {
   const known = values.filter((v): v is number => v !== null);
   if (known.length === 0) return { avg: null, max: null };
   return { avg: known.reduce((a, b) => a + b, 0) / known.length, max: Math.max(...known) };
 }
 
-/** 카드의 추세: 값·그 눈금 끝·값 글·평균·최대 */
-interface Trend {
-  resource: Resource;
+/** 카드가 그리는 선 하나(그 카드의 자원 색) */
+interface CardTrend {
+  times: number[];
   values: Values;
-  max?: number;
-  format: (v: number) => string;
-  avg: number | null;
-  peak: number | null;
-  /** "평균 · 최대" 줄 앞의 이름(큰 값과 다른 것을 그릴 때 — 스토리지 카드의 디스크 I/O) */
-  name?: string;
+  /** 가로축 창(1시간 실시간: 끝 점에서 1시간 앞까지 — 새 점마다 5초씩 밀린다) */
+  window?: [number, number];
+  /** 세로축 꼭대기(메모리의 전체 메모리) */
+  top?: number;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** 카드마다: 차트의 단위·선 색(`--chart-1..4` = CPU 파랑·메모리 청록·디스크 주황·네트워크 자홍)·값 글 */
+const CARD: Record<ChartSpec["id"], { unit: Unit; color: number; format: (v: number) => string }> =
+  {
+    cpu: { unit: "percent", color: 0, format: (v) => formatValue(v, "percent") },
+    memory: { unit: "mib", color: 1, format: memText },
+    disk: { unit: "bytesRate", color: 2, format: rateText },
+    network: { unit: "bytesRate", color: 3, format: rateText },
+  };
+
+/** 차트 높이(가로축 눈금 글 포함) */
+export const CARD_CHART_HEIGHT = 128;
+
+/** 모으기 응답 → 카드의 선(CPU %, 메모리 사용 MiB, 디스크 읽기 + 쓰기, 네트워크 받기 + 보내기) */
+export function historyTrend(id: ChartSpec["id"], data: ClusterHistory): CardTrend {
+  const col = (field: string): Values => data.columns[field]?.avg ?? [];
+  const spec = SPEC[id];
+  const times = pointTimes(data, spec.fields);
+  switch (id) {
+    case "cpu":
+      return { times, values: col("cpu") };
+    case "memory":
+      return { times, values: col("mem_used"), top: lastValue(col("mem_total")) ?? undefined };
+    case "disk":
+      return { times, values: added(col("disk_read"), col("disk_write")) };
+    case "network":
+      return { times, values: added(col("net_rx"), col("net_tx")) };
+  }
+}
+
+/** 숫자 사실 하나: 작은 이름 위, 값 아래(휴대폰의 좁은 카드는 한 줄 — 이름 왼쪽·값 오른쪽) */
+function Fact({
+  name,
+  children,
+  title,
+}: {
+  name: string;
+  children: React.ReactNode;
+  title?: string;
+}) {
+  return (
+    <div
+      data-fact={name}
+      title={title}
+      className="flex min-w-0 flex-col gap-0.5 max-md:flex-row max-md:items-baseline max-md:justify-between max-md:gap-2"
+    >
+      <dt className="truncate text-[11px] leading-4 text-muted-foreground">{name}</dt>
+      <dd className="flex min-w-0 items-baseline gap-1 text-[13px] leading-4 font-medium whitespace-nowrap tabular-nums">
+        {children}
+      </dd>
+    </div>
+  );
 }
 
 function ResourceCard({
-  spec,
+  id,
   title,
   help,
   value,
   unit,
-  children,
-  trend,
-  times,
-  range,
-  query,
+  meter,
+  facts,
+  caption,
+  hour,
   onOpen,
 }: {
-  spec: ChartSpec;
+  id: ChartSpec["id"];
   title: string;
   help?: React.ReactNode;
   /** 지금 값(크게). 모르면 "—" */
   value: string;
-  /** 값 옆 작은 글("사용 · 1.7 GiB / 14.8 GiB") */
+  /** 값 옆 작은 글("사용") */
   unit?: string;
-  /** 할당 막대·받기/보내기 줄 */
-  children?: React.ReactNode;
-  trend: Trend | undefined;
-  times: number[];
-  range: Range;
-  query: { isError: boolean; error: unknown };
+  /** 사용 막대(실시간 값 ÷ 전체). 전체가 없는 자원(네트워크)은 없다 */
+  meter?: MeterRow;
+  /** 숫자 사실들(`Fact`) */
+  facts: React.ReactNode;
+  /** 차트가 그리는 것("사용률"·"디스크 I/O") */
+  caption: string;
+  /** 1시간 차트의 선(노드 5초 지표를 모은 것). 아직 없으면 `undefined` */
+  hour: {
+    trend: CardTrend | undefined;
+    query: { isError: boolean; error: unknown };
+    /** 새 점이 오고 있다(아니면 "5초마다 갱신"이라 말하지 않는다) */
+    fresh: boolean;
+  };
   onOpen(from: HTMLButtonElement): void;
 }) {
   const { t } = useTranslation();
-  const id = useId();
-  const fmt = (v: number | null) => (v === null ? "—" : trend!.format(v));
+  const titleId = useId();
+  const [range, setRange] = useChartRange(id as HomeChart);
+  // 1시간이 아니면 그 기간의 클러스터 모으기(같은 기간을 고른 카드끼리 한 질의를 나눈다)
+  const history = useClusterHistory(range, range !== "hour");
+  const { unit: chartUnit, color, format } = CARD[id];
+  const past = useMemo(
+    // 1시간은 실시간 점을 쓴다(같은 캐시에 다른 위젯이 받아 둔 1시간 모으기가 있어도 읽지 않는다)
+    () => (range !== "hour" && history.data ? historyTrend(id, history.data) : undefined),
+    [id, range, history.data],
+  );
+  const trend = range === "hour" ? hour.trend : past;
+  const query = range === "hour" ? hour.query : history;
+  const stats = trend ? avgMax(trend.values) : undefined;
+  const fmt = (v: number | null | undefined) => (v == null ? "—" : format(v));
+  const lines = useMemo<ChartLine[]>(
+    () => [{ label: caption, color, values: trend?.values ?? [], fill: true }],
+    [caption, color, trend?.values],
+  );
+  const level = meter ? meterLevel(meter) : "ok";
   return (
     <Card
       role="group"
-      aria-labelledby={id}
-      data-resource-card={spec.id}
-      // 휴대폰은 두 칸의 작은 카드: 지금 값과 할당만(추세는 큰 차트로 — 홈 길이)
-      className="min-w-0 gap-2 px-4 py-3.5 max-md:gap-1.5 max-md:px-3 max-md:py-3"
+      aria-labelledby={titleId}
+      data-resource-card={id}
+      // 휴대폰은 두 칸의 작은 카드: 지금 값·막대·숫자만(추세는 큰 차트로 — 홈 길이)
+      // 최소 높이는 조각을 받는 동안의 빈 칸과 같은 상수다(`resourceRow.ts` — 도착할 때 아래가 밀리지 않게)
+      className={cn(
+        "min-w-0 gap-2.5 px-4 py-3.5 max-md:gap-2 max-md:px-3 max-md:py-3",
+        RESOURCE_CARD_MIN,
+      )}
     >
       <span className="flex items-center gap-1">
         {/* 제목이 큰 차트를 여는 단추다 */}
@@ -139,9 +292,9 @@ function ResourceCard({
           aria-haspopup="dialog"
           title={t("home.res.open", { name: title })}
           onClick={(e) => onOpen(e.currentTarget)}
-          className="group/open -mx-1 flex items-center gap-1 rounded px-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="group/open -mx-1 flex items-center gap-1 rounded px-1 text-[13px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span id={id}>{title}</span>
+          <span id={titleId}>{title}</span>
           <span className="sr-only">, {t("home.res.openHint")}</span>
           <Maximize2
             aria-hidden
@@ -150,54 +303,102 @@ function ResourceCard({
         </button>
         {help}
       </span>
-      <div className="flex min-w-0 items-baseline gap-1.5 max-md:flex-col max-md:gap-1">
-        <span className="text-[26px] leading-none font-[650] whitespace-nowrap tabular-nums max-md:text-[22px]">
-          {value}
-        </span>
-        {unit && (
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="flex min-w-0 items-baseline gap-1.5">
           <span
-            className="truncate text-xs text-muted-foreground tabular-nums max-md:max-w-full"
-            title={unit}
+            data-primary
+            className="text-[28px] leading-none font-[650] tracking-tight whitespace-nowrap tabular-nums max-md:text-[22px]"
           >
-            {unit}
+            {value}
           </span>
+          {unit && <span className="truncate text-xs text-muted-foreground">{unit}</span>}
+        </div>
+        {/* 막대는 지금 쓰는 양만(실시간). 막대가 없는 카드도 같은 높이를 둔다 — 네 카드의 숫자 줄이 나란하게 */}
+        {meter ? (
+          <div
+            role="meter"
+            aria-label={`${title} ${meter.name}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={
+              meter.total > 0 ? Math.min(100, Math.round((meter.value / meter.total) * 100)) : 0
+            }
+            aria-valuetext={valueText(t, meter, level)}
+            data-level={level}
+            data-usage-bar
+            className="flex items-center gap-2"
+          >
+            <div className="min-w-0 flex-1">
+              <Bar row={meter} level={level} size="sm" />
+            </div>
+            <Tag row={{ ...meter, overText: "" }} level={level} />
+          </div>
+        ) : (
+          <div aria-hidden className="h-1.5" />
         )}
       </div>
-      <div className="flex min-w-0 flex-col justify-end text-xs text-muted-foreground md:min-h-9">
-        {children}
-      </div>
-      {trend ? (
-        <>
-          <Sparkline
-            values={trend.values}
-            times={times}
-            resource={trend.resource}
-            max={trend.max}
-            format={trend.format}
-            className="h-16 max-md:hidden"
-            label={t("home.spark", {
-              name: trend.name ?? title,
+      {/* 사실마다 제 폭(값이 잘리지 않게), 모자라면 다음 줄로. 휴대폰의 좁은 카드는 한 줄에 하나 */}
+      <dl className="flex flex-wrap gap-x-6 gap-y-1.5 max-md:flex-col max-md:gap-y-1">{facts}</dl>
+      {/* 차트 구획은 카드 바닥에 붙는다 — 숫자 줄 수가 달라도(스토리지는 넷) 네 카드의 차트가 나란하다 */}
+      <div className="mt-auto flex min-w-0 flex-col gap-1 border-t border-border/60 pt-2 max-md:hidden">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <span className="truncate text-[11px] text-muted-foreground">
+            {t("home.res.chartOf", { name: caption, unit: t(`home.unitOf.${chartUnit}`) })}
+          </span>
+          <ChartRange name={title} value={range} onChange={setRange} />
+        </div>
+        {trend ? (
+          <div
+            role="img"
+            data-card-chart={range}
+            aria-label={t("home.spark", {
+              name: caption,
               range: t(`home.range.${range}`),
               value: fmt(lastValue(trend.values)),
             })}
-          />
-          <p className="truncate text-xs text-muted-foreground tabular-nums max-md:hidden">
-            {trend.name && `${trend.name} · `}
-            {t("home.res.avgMax", { avg: fmt(trend.avg), max: fmt(trend.peak) })}
+            style={{ height: CARD_CHART_HEIGHT }}
+          >
+            <Suspense fallback={<ChartHold />}>
+              <TimeChart
+                times={trend.times}
+                lines={lines}
+                unit={chartUnit}
+                height={CARD_CHART_HEIGHT}
+                compact={range}
+                window={trend.window}
+                top={trend.top}
+              />
+            </Suspense>
+          </div>
+        ) : query.isError ? (
+          <p
+            className="flex items-center text-xs text-muted-foreground"
+            style={{ height: CARD_CHART_HEIGHT }}
+          >
+            {errorMessage(t, query.error)}
           </p>
-        </>
-      ) : query.isError ? (
-        <p className="flex h-[5.5rem] items-center text-xs text-muted-foreground max-md:hidden">
-          {errorMessage(t, query.error)}
+        ) : (
+          <ChartHold />
+        )}
+        <p className="flex min-w-0 items-center justify-between gap-2 text-[11px] tabular-nums">
+          <span className="truncate text-muted-foreground">
+            {t("home.res.avgMax", { avg: fmt(stats?.avg), max: fmt(stats?.max) })}
+          </span>
+          <RefreshNote secs={refreshSecs(range)} stalled={range === "hour" && !hour.fresh} />
         </p>
-      ) : (
-        // 차트 + "평균 · 최대" 줄만큼(기간을 바꿀 때 카드 높이가 흔들리지 않게)
-        <div
-          aria-hidden
-          className="h-[5.5rem] animate-pulse rounded-[3px] bg-muted/60 max-md:hidden"
-        />
-      )}
+      </div>
     </Card>
+  );
+}
+
+/** 차트 높이만 한 자리(읽는 동안·기간을 바꾸는 동안 — 카드 높이가 흔들리지 않게) */
+function ChartHold() {
+  return (
+    <div
+      aria-hidden
+      className="animate-pulse rounded-[3px] bg-muted/60"
+      style={{ height: CARD_CHART_HEIGHT }}
+    />
   );
 }
 
@@ -206,30 +407,79 @@ const SPEC = Object.fromEntries(NODE_CHARTS.map((s) => [s.id, s])) as Record<
   ChartSpec
 >;
 
-export function ResourcesWidget({ range }: { range: Range }) {
+/**
+ * 큰 차트 대화상자: 그 카드와 **같은 기간·같은 자료**다 — 기간은 한 값(`useChartRange`)이라 어느 쪽에서 바꿔도 함께 바뀌고,
+ * 1시간이면 카드가 그리는 실시간 선(`live` — 노드 5초 지표를 모은 15초 묶음)을, 더 긴 기간이면 같은 클러스터 모으기를 그린다.
+ */
+function BigChart({
+  id,
+  live,
+  liveQuery,
+}: {
+  id: ChartSpec["id"];
+  live: ClusterLive | undefined;
+  liveQuery: { isError: boolean; error: unknown };
+}) {
+  const { t } = useTranslation();
+  const [range, setRange] = useChartRange(id as HomeChart);
+  const history = useClusterHistory(range, range !== "hour");
+  const hourly = useMemo(() => (live && live.t.length > 0 ? liveSeries(live) : undefined), [live]);
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{t("home.res.chartTitle", { name: t(`metrics.chart.${id}`) })}</DialogTitle>
+        {/* CPU는 코어 수로 가중한 %, 나머지는 노드 합이다(AVG만) */}
+        <DialogDescription>
+          {t("home.res.chartNote", { range: t(`home.range.${range}`) })}
+        </DialogDescription>
+      </DialogHeader>
+      <ChartRange name={t(`metrics.chart.${id}`)} value={range} onChange={setRange} />
+      <MetricChart
+        spec={SPEC[id]}
+        series={range === "hour" ? hourly : history.data}
+        range={range}
+        query={range === "hour" ? liveQuery : history}
+        // 큰 차트는 창 높이를 따라 커진다(계획 85 — 큰 화면에서 작은 팝업이던 것)
+        height={Math.round(Math.min(640, Math.max(220, window.innerHeight * 0.5)))}
+      />
+    </>
+  );
+}
+
+export function ResourcesWidget() {
   const { t } = useTranslation();
   const capacity = useCapacity();
   const nodes = useList("node");
   const vms = useList("vm");
-  const history = useClusterHistory(range);
   const live = useNodeLive();
   const [open, setOpen] = useState<ChartSpec["id"] | null>(null);
   // 큰 차트를 닫으면 연 카드 제목으로 포커스를 돌린다
   const [opener, setOpener] = useState<HTMLButtonElement | null>(null);
 
   const totals = capacity.data?.totals;
-  // 섞인 판(409)·읽기 전: 노드·VM 목록으로 셈한 할당
-  const legacy = nodes.data && vms.data ? clusterCapacity(nodes.data, vms.data) : undefined;
-  const cpuAlloc = totals
-    ? { value: totals.cpu.vcpus_allocated, total: totals.cpu.threads }
-    : legacy && { value: legacy.vcpus, total: legacy.cpus };
-  const memAlloc = totals
-    ? { value: totals.memory.allocated_mib, total: totals.memory.total_mib }
-    : legacy && { value: legacy.usedMib, total: legacy.memoryMib };
+  // 온라인 노드(위트니스 빼고)의 용량 — 섞인 판(409)·읽기 전에는 노드 목록으로
+  const hosts = (nodes.data ?? []).filter((n) => n.status.online && !n.spec.witness);
+  const threads =
+    totals?.cpu.threads ?? (nodes.data ? hosts.reduce((s, n) => s + n.status.cpus, 0) : undefined);
+  const memTotal =
+    totals?.memory.total_mib ??
+    (nodes.data ? hosts.reduce((s, n) => s + n.status.memory_mib, 0) : undefined);
+  // 할당 = 있는 모든 VM(꺼진 것도, 템플릿 빼고). 서버가 새 칸을 주면 그 값, 아니면(옛 노드·409) VM 목록으로 센다 — 다만 이
+  // 사용자가 모든 VM을 볼 수 없으면(폴더로 걸러진 목록) 목록으로 센 값은 모자라므로 보이지 않는다("—").
+  const perms = usePermissions();
+  const allVms = perms.has("system.read", { type: "object", kind: "vm" });
+  const counted = vms.data && nodes.data ? clusterDefined(vms.data, nodes.data) : undefined;
+  const listed = allVms ? counted?.total : undefined;
+  const cpuAlloc = totals?.cpu.vcpus_defined ?? listed?.vcpus;
+  const memAlloc = totals?.memory.defined_mib ?? listed?.memoryMib;
+  const partial =
+    !allVms && totals?.cpu.vcpus_defined === undefined && !!vms.data
+      ? t("home.allocPartial")
+      : undefined;
+  // 합에서 뺀 오프라인 노드의 VM(분모가 온라인 노드의 용량이다) — 조용한 한 줄
+  const excluded = allVms && counted && counted.offline.vms > 0 ? counted.offline : undefined;
   const memUsed = totals?.memory.used_mib;
   const storage = totals?.storage;
-  const of = (format: (n: number) => string, value: number, total: number) =>
-    `${format(value)} / ${format(total)}`;
   const mib = (v: number) => formatValue(v, "mib");
 
   // 네트워크 지금 값: 지난 답에 있던 노드의 가장 새 5초 점의 합
@@ -239,190 +489,259 @@ export function ResourcesWidget({ range }: { range: Range }) {
   const rx = sumOf((s) => s.net_rx_bps);
   const tx = sumOf((s) => s.net_tx_bps);
 
-  const data = history.data;
-  const col = (field: string): Values => data?.columns[field]?.avg ?? [];
-  const stat = (field: string) => (data ? fieldStats(data, field) : { avg: null, max: null });
-  const io = added(col("disk_read"), col("disk_write"));
-  const net = added(col("net_rx"), col("net_tx"));
-  const trends: Record<ChartSpec["id"], Trend> | undefined = data && {
-    cpu: {
-      resource: "cpu",
-      values: col("cpu"),
-      max: 100,
-      format: (v) => formatValue(v, "percent"),
-      avg: stat("cpu").avg ?? null,
-      peak: stat("cpu").max ?? null,
-    },
-    memory: {
-      resource: "mem",
-      values: col("mem_used"),
-      max: lastValue(col("mem_total")) ?? undefined,
-      format: memText,
-      avg: stat("mem_used").avg ?? null,
-      peak: stat("mem_used").max ?? null,
-    },
-    disk: {
-      resource: "io",
-      values: io,
-      format: rateText,
-      avg: avgMax(io).avg,
-      peak: avgMax(io).max,
-      name: t("home.diskIo"),
-    },
-    network: {
-      resource: "net",
-      values: net,
-      format: rateText,
-      avg: avgMax(net).avg,
-      peak: avgMax(net).max,
-    },
+  // 1시간 차트: 노드 5초 지표를 클러스터 한 줄로(새 답마다 한 번 모은다)
+  const cpus = useMemo(
+    () => Object.fromEntries((nodes.data ?? []).map((n) => [n.id, n.status.cpus])),
+    [nodes.data],
+  );
+  const hourly = useMemo(
+    // 15초 평균(끝 점은 차는 중 — 5초 점마다 바뀐다)
+    () => live.data && smoothLive(clusterLive(live.data.series, live.data.answered, cpus)),
+    [live.data, cpus],
+  );
+  // 선이 실제로 나아가고 있는지: 끝 점의 시각이 바뀐 때를 적어 두고, 한동안 그대로면 "갱신 멈춤"
+  const now = useNow(5_000);
+  const end = hourly?.t.at(-1);
+  const [advanced, setAdvanced] = useState<{ end?: number; at?: number }>({});
+  if (end !== advanced.end) {
+    setAdvanced({ end, at: end === undefined ? undefined : now });
+  }
+  const fresh = isLiveFresh(advanced.at, now, live.isError);
+  const hour = (id: ChartSpec["id"]) => {
+    if (!hourly || hourly.t.length === 0) return { trend: undefined, query: live, fresh };
+    const window: [number, number] = [hourly.t.at(-1)! - HOUR_MS, hourly.t.at(-1)!];
+    const values = {
+      cpu: hourly.cpu,
+      memory: hourly.memUsed,
+      disk: hourly.io,
+      network: hourly.net,
+    };
+    return {
+      trend: {
+        times: hourly.t,
+        values: values[id],
+        window,
+        top: id === "memory" ? (lastValue(hourly.memTotal) ?? undefined) : undefined,
+      },
+      query: live,
+      fresh,
+    };
   };
   const card = (id: ChartSpec["id"]) => ({
-    spec: SPEC[id],
-    trend: trends?.[id],
-    times: data ? pointTimes(data, SPEC[id].fields) : [],
-    range,
-    query: history,
+    id,
+    hour: hour(id),
     onOpen: (from: HTMLButtonElement) => {
       setOpener(from);
       setOpen(id);
     },
   });
-  const left = [
-    ...(data?.unreachable ?? []).map((n) => t("metrics.nodeUnreachable", { node: n })),
-    ...(data?.unsupported ?? []).map((n) => t("metrics.nodeUnsupported", { node: n })),
-    ...(data?.skewed ?? []).map((n) => t("metrics.nodeSkewed", { node: n })),
-    // 네트워크 지금 값(5초 지표의 합)에 들지 못한 온라인 노드
-    ...(live.data && nodes.data
-      ? nodes.data
-          .filter((n) => n.status.online && !n.spec.witness && !live.data.answered.includes(n.id))
-          .map((n) => t("home.res.noLive", { node: n.name }))
-      : []),
-  ];
+  // 실시간 값(네트워크 지금 값·1시간 차트)에 들지 못한 온라인 노드: 답하지 않은 노드와, 답은 하지만 새 점이 뒤처진 노드
+  const nameOf = (id: string) => nodes.data?.find((n) => n.id === id)?.name ?? id.slice(-8);
+  const left =
+    live.data && nodes.data
+      ? [
+          ...hosts
+            .filter((n) => !live.data.answered.includes(n.id))
+            .map((n) => t("home.res.noLive", { node: n.name })),
+          ...(hourly?.lagging ?? []).map((id) => t("home.res.lagging", { node: nameOf(id) })),
+        ]
+      : [];
+  const used = t("home.used");
   return (
     <section aria-label={t("home.widget.resources")} className="flex flex-col gap-2">
       <div className="grid grid-cols-2 gap-2 md:gap-3 xl:grid-cols-4">
         <ResourceCard
           {...card("cpu")}
           title={t("home.cpu")}
-          help={<VcpuHelp className="-my-1" />}
+          help={<AllocHelp className="-my-1" />}
           value={totals?.cpu.use_pct !== undefined ? usedPct(totals.cpu.use_pct, 100) : "—"}
-          unit={t("home.used")}
-        >
-          {cpuAlloc && (
-            <UsageMeter
-              size="stack"
-              hideLabel
-              label={t("home.cpu")}
-              rows={[
-                {
-                  name: t("meter.allocated"),
-                  value: cpuAlloc.value,
-                  total: cpuAlloc.total,
-                  // 짧게("1026 / 624 vCPU" + "×1.6") — 큰 수에서 잘리지 않게(리뷰 1 중요 7)
-                  text: t("home.cpuAllocShort", {
-                    vcpus: cpuAlloc.value,
-                    threads: cpuAlloc.total,
-                  }),
-                  limit: CPU_OVERCOMMIT_LIMIT,
-                },
-              ]}
-            />
-          )}
-        </ResourceCard>
+          unit={used}
+          meter={
+            totals?.cpu.use_pct !== undefined
+              ? { name: used, value: totals.cpu.use_pct, total: 100 }
+              : undefined
+          }
+          caption={t("home.res.cpuChart")}
+          facts={
+            <>
+              <Fact name={t("meter.allocated")}>
+                {cpuAlloc !== undefined && threads !== undefined ? (
+                  // 있는 모든 VM ÷ 용량 — 넘쳐도 위험이 아니다(중립 "×2.6")
+                  <AllocValue
+                    text={t("home.cpuAllocShort", { vcpus: cpuAlloc, threads })}
+                    value={cpuAlloc}
+                    total={threads}
+                  />
+                ) : (
+                  <span title={partial}>—</span>
+                )}
+              </Fact>
+              <Fact name={t("home.running")}>
+                {totals ? (
+                  // 오버커밋 주의·위험은 켜져 있는 VM의 값에만: 공유 vCPU ÷ 공유 스레드(×4까지 정상)
+                  <AllocValue
+                    text={t("home.vcpuCount", { count: totals.cpu.vcpus_allocated })}
+                    value={totals.cpu.vcpus_shared}
+                    total={Math.max(
+                      0,
+                      totals.cpu.threads - totals.cpu.reserved - totals.cpu.dedicated_total,
+                    )}
+                    limit={CPU_OVERCOMMIT_LIMIT}
+                    risk
+                  />
+                ) : (
+                  "—"
+                )}
+              </Fact>
+            </>
+          }
+        />
         <ResourceCard
           {...card("memory")}
           title={t("home.memory")}
           value={memUsed !== undefined && totals ? usedPct(memUsed, totals.memory.total_mib) : "—"}
           unit={
             memUsed !== undefined && totals
-              ? `${t("home.used")} · ${of(mib, memUsed, totals.memory.total_mib)}`
-              : t("home.used")
+              ? `${used} · ${mib(memUsed)} / ${mib(totals.memory.total_mib)}`
+              : used
           }
-        >
-          {memAlloc && (
-            <UsageMeter
-              size="stack"
-              hideLabel
-              label={t("home.memory")}
-              rows={[
-                {
-                  name: t("meter.allocated"),
-                  value: memAlloc.value,
-                  total: memAlloc.total,
-                  text: of(mib, memAlloc.value, memAlloc.total),
-                },
-              ]}
-            />
-          )}
-        </ResourceCard>
+          meter={
+            memUsed !== undefined && totals
+              ? { name: used, value: memUsed, total: totals.memory.total_mib }
+              : undefined
+          }
+          caption={t("home.res.memChart")}
+          facts={
+            <>
+              <Fact name={t("meter.allocated")}>
+                {memAlloc !== undefined && memTotal !== undefined ? (
+                  <AllocValue
+                    text={`${mib(memAlloc)} / ${mib(memTotal)}`}
+                    value={memAlloc}
+                    total={memTotal}
+                  />
+                ) : (
+                  <span title={partial}>—</span>
+                )}
+              </Fact>
+              <Fact name={t("home.running")}>
+                {totals ? (
+                  <AllocValue
+                    text={mib(totals.memory.allocated_mib)}
+                    value={totals.memory.allocated_mib}
+                    total={totals.memory.total_mib}
+                    risk
+                  />
+                ) : (
+                  "—"
+                )}
+              </Fact>
+            </>
+          }
+        />
         <ResourceCard
           {...card("disk")}
           title={t("home.storage")}
-          value={storage ? usedPct(storage.used_bytes, storage.total_bytes) : "—"}
-          unit={
-            storage
-              ? `${t("home.used")} · ${of(formatBytes, storage.used_bytes, storage.total_bytes)}`
-              : t("home.used")
-          }
-        >
-          {storage && (
-            <UsageMeter
-              size="stack"
-              hideLabel
-              label={t("home.storage")}
-              rows={[
-                {
-                  // 디스크 할당(씬 — 볼륨 크기의 합)
-                  name: t("meter.provisioned"),
-                  value: storage.provisioned_bytes,
-                  total: storage.total_bytes,
-                  text: of(formatBytes, storage.provisioned_bytes, storage.total_bytes),
-                },
-              ]}
+          help={
+            <InfoButton
+              topic="home.storage"
+              label={t("home.storageHelp")}
+              line={t("home.storageHelpLine")}
+              className="-my-1"
             />
-          )}
-        </ResourceCard>
+          }
+          value={storage ? usedPct(storage.used_bytes, storage.total_bytes) : "—"}
+          unit={used}
+          meter={
+            storage
+              ? { name: used, value: storage.used_bytes, total: storage.total_bytes }
+              : undefined
+          }
+          caption={t("home.diskIo")}
+          facts={
+            <>
+              <Fact name={t("home.capacityTotal")}>
+                {storage ? formatBytes(storage.total_bytes) : "—"}
+              </Fact>
+              <Fact name={t("meter.allocated")} title={t("home.storageAllocHint")}>
+                {storage ? (
+                  <AllocValue
+                    text={formatBytes(storage.provisioned_bytes)}
+                    value={storage.provisioned_bytes}
+                    total={storage.total_bytes}
+                  />
+                ) : (
+                  "—"
+                )}
+              </Fact>
+              <Fact name={t("meter.used")}>{storage ? formatBytes(storage.used_bytes) : "—"}</Fact>
+              <Fact
+                name={t("home.usedOfAlloc")}
+                // 만든 디스크가 없으면 비율도 설명도 없다
+                title={
+                  storage && storage.provisioned_bytes > 0 ? t("home.usedOfAllocHint") : undefined
+                }
+              >
+                {storage ? fillText(t, storage.used_bytes, storage.provisioned_bytes) : "—"}
+              </Fact>
+            </>
+          }
+        />
         <ResourceCard
           {...card("network")}
           title={t("home.network")}
           value={rx === null && tx === null ? "—" : rateText((rx ?? 0) + (tx ?? 0))}
-        >
-          <NetText rx={rx} tx={tx} className="tabular-nums" />
-        </ResourceCard>
+          unit={t("home.netBoth")}
+          caption={t("home.res.netChart")}
+          facts={
+            <>
+              <Fact name={t("home.netRx")}>
+                <NetPart value={rx} />
+              </Fact>
+              <Fact name={t("home.netTx")}>
+                <NetPart value={tx} />
+              </Fact>
+            </>
+          }
+        />
       </div>
       {left.length > 0 && (
         <p className="text-xs text-muted-foreground">
           {t("metrics.leftOut", { nodes: left.join(", ") })}
         </p>
       )}
+      {excluded && (
+        <p data-alloc-excluded className="text-xs text-muted-foreground tabular-nums">
+          {t("home.allocExcluded", {
+            count: excluded.vms,
+            vcpus: excluded.vcpus,
+            memory: mib(excluded.memoryMib),
+          })}
+        </p>
+      )}
       <Dialog open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
-        <DialogContent
-          size="xl"
-
-          onCloseAutoFocus={(e) => focusBack(e, { current: opener })}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              {open && t("home.res.chartTitle", { name: t(`metrics.chart.${open}`) })}
-            </DialogTitle>
-            {/* CPU는 코어 수로 가중한 %, 나머지는 노드 합이다(AVG만) */}
-            <DialogDescription>
-              {t("home.res.chartNote", { range: t(`home.range.${range}`) })}
-            </DialogDescription>
-          </DialogHeader>
-          {open && (
-            <MetricChart
-              spec={SPEC[open]}
-              series={data}
-              range={range}
-              query={history}
-              // 큰 차트는 창 높이를 따라 커진다(계획 85 — 큰 화면에서 작은 팝업이던 것)
-              height={Math.round(Math.min(640, Math.max(220, window.innerHeight * 0.5)))}
-            />
-          )}
+        <DialogContent size="xl" onCloseAutoFocus={(e) => focusBack(e, { current: opener })}>
+          {open && <BigChart id={open} live={hourly} liveQuery={live} />}
         </DialogContent>
       </Dialog>
     </section>
   );
+}
+
+const NetPart = ({ value }: { value: number | null }) => (
+  <span>{value === null ? "—" : rateText(value)}</span>
+);
+
+/**
+ * "할당 대비 사용"(만든 디스크 크기 가운데 실제로 쓴 몫 — 씬 프로비저닝이 얼마나 찼는지). 사용은 풀이 실제로 쓴 양이라 디스크 말고
+ * 다른 자료(ISO·스냅샷·같은 파일시스템의 다른 파일)도 든다 — 할당보다 많이 썼으면 백분율(1500 % 같은)이 아니라 그렇다고 말한다.
+ */
+export function fillText(
+  t: (key: string, values?: Record<string, unknown>) => string,
+  used: number,
+  provisioned: number,
+): string {
+  if (provisioned <= 0) return "—";
+  if (used > provisioned) return t("home.usedOverAlloc");
+  return usedPct(used, provisioned);
 }

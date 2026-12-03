@@ -1,4 +1,5 @@
-// 계획 80-5 홈: 노드별 현황 카드(할당 고정 막대 + 사용 스파크라인), 표·맵 전환, VM별 사용량, 기간, 화면 구성 서랍.
+// 계획 80-5 홈(대시보드 2차에서 다시 짬): 노드별 현황 카드(할당은 숫자 + 눈금 있는 사용 차트), 표·맵 전환, VM별 사용량,
+// 차트마다의 기간, 화면 구성 서랍.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -100,40 +101,64 @@ function home({ nodes = [NODE_A, NODE_B], capacity = CAPACITY } = {}) {
 
 beforeEach(() => localStorage.clear());
 
-it("shows a card per node with fixed allocation bars and live sparklines (polled with since)", async () => {
-  const asked = home();
+it("shows a card per node with allocation as numbers and scaled live charts (polled with since)", async () => {
+  // 새 서버: 노드의 할당 = 그 노드에 속한 모든 VM(꺼진 것도)
+  const asked = home({
+    capacity: {
+      ...CAPACITY,
+      nodes: [
+        {
+          ...CAP_A,
+          cpu: { ...CAP_A.cpu, vcpus_defined: 40 },
+          memory: { ...CAP_A.memory, defined_mib: 49152 },
+        },
+        CAP_B,
+      ],
+    },
+  });
   const { container, queryClient } = renderPage(<DashboardPage />);
   const card = await screen.findByRole("group", { name: "node-a" });
-  // 할당 = 고정 막대·숫자(한 줄)
-  expect(within(card).getByRole("meter", { name: "CPU of node-a Allocated" })).toHaveAttribute(
-    "aria-valuetext",
-    "Allocated 200 %, 14 / 7 vCPU, ×2.0 overcommitted",
+  // 할당 = 숫자(고정 값은 막대로 그리지 않는다 — 대시보드 2차). 용량을 넘으면 몇 배인지
+  expect(within(card).queryByRole("meter")).toBeNull();
+  const line = (r: string) => card.querySelector<HTMLElement>(`[data-resource-line="${r}"]`)!;
+  expect(line("cpu").querySelector("[data-facts]")).toHaveTextContent("Allocated40 / 16 vCPU×2.5");
+  expect(line("mem").querySelector("[data-facts]")).toHaveTextContent("Allocated48 GiB / 64 GiB");
+  // 스토리지: 전체 용량 · 할당(만든 디스크 크기 합) · 사용(풀이 실제 쓴 양) — 세 숫자
+  expect(line("io").querySelector("[data-facts]")).toHaveTextContent(
+    "Capacity100 GiBAllocated150 GiB×1.5Used95 GiB",
   );
-  expect(within(card).getByText("×2.0")).toBeInTheDocument();
-  expect(within(card).getByRole("meter", { name: "Memory of node-a Allocated" })).toBeVisible();
-  // 디스크 할당 = 만든 볼륨 크기 합 / 로컬 풀 용량(사용자 요청으로 "프로비전" 대신 "할당")
-  expect(within(card).getByRole("meter", { name: "Storage of node-a Allocated" })).toBeVisible();
-  // 사용 = 실시간 스파크라인과 현재 값
+  expect(line("io").querySelector("[data-facts] [title]")).toHaveAttribute(
+    "title",
+    "Used of allocated: 63 %",
+  );
+  // 사용 = 실시간 차트와 현재 값, 세로 눈금(꼭대기 값·0)이 차트 왼쪽에 있다
   expect(
     await within(card).findByRole("img", { name: "CPU over the last hour, now 41 %" }),
   ).toBeInTheDocument();
+  expect(line("cpu").querySelector("[data-y-top]")).toHaveTextContent("100 %");
+  expect(line("cpu").querySelector("[data-y-zero]")).toHaveTextContent("0");
+  expect(line("net").querySelector("[data-y-top]")).toHaveTextContent(/KiB\/s$/);
   expect(
     within(card).getByRole("img", { name: "Memory over the last hour, now 63 %" }),
   ).toBeVisible();
-  // 네트워크: 받기 + 보내기 스파크라인, 할당 대신 받기·보내기 따로
+  // 가로 눈금(시각)은 카드 맨 아래 한 줄이 네 차트에 함께 쓰인다
+  expect(card.querySelectorAll("[data-time-axis]")).toHaveLength(1);
+  // 네트워크: 받기 + 보내기 차트, 할당 대신 받기·보내기 따로
   expect(
     within(card).getByRole("img", { name: "Network over the last hour, now 3 KiB/s" }),
   ).toBeVisible();
   expect(card).toHaveTextContent("Received 2 KiB/s");
   expect(card).toHaveTextContent("Sent 1 KiB/s");
-  // 노드 용량도 vCPU로 — ⓘ가 논리 CPU(스레드) = 1:1 vCPU 용량을 말한다
-  expect(screen.getAllByRole("button", { name: /vCPU capacity/ }).length).toBeGreaterThanOrEqual(2);
+  // "할당"이 무엇인지(있는 모든 VM — 꺼져 있어도) ⓘ가 말한다: 자원 카드·노드별 현황·VM별 사용량
+  expect(screen.getAllByRole("button", { name: "Help: Allocated" }).length).toBeGreaterThanOrEqual(
+    3,
+  );
   expect(within(card).getByText("Leader")).toBeInTheDocument();
   expect(within(card).getByText("1 VM")).toBeInTheDocument();
-  // 같은 범례가 색만이 아니라 글로도 할당·사용을 나눈다.
+  // 회색 할당 막대와 그 범례는 없다. 차트가 몇 초마다 새로 그려지는지 말한다
   const overview = screen.getByRole("region", { name: "Nodes overview" });
-  expect(overview).toHaveTextContent("Allocated (fixed)");
-  expect(overview).toHaveTextContent("Used (live)");
+  expect(overview).not.toHaveTextContent("Allocated (fixed)");
+  expect(overview).toHaveTextContent("updates every 5 s");
   // 다음 읽기는 마지막 시각부터(5초 폴링), 보이지 않는 탭에서는 멈춘다.
   await queryClient.refetchQueries({ queryKey: NODE_LIVE_KEY });
   await waitFor(() => expect(asked.nodes).toEqual(["", "?since=6000"]));
@@ -251,7 +276,7 @@ it("keeps the allocation columns while the connected node does not know the VM u
   // 안내는 카드 안의 작은 글, 할당 열은 VM 목록에서(리뷰 1 중요 4) — 사용 칸만 "노드 업그레이드 필요"
   const card = await screen.findByRole("region", { name: "VM usage" });
   expect(
-    within(card).getByText(/^Upgrade every node to see allocation and live use per VM/),
+    await within(card).findByText(/^Upgrade every node to see allocation and live use per VM/),
   ).toBeInTheDocument();
   const table = await within(card).findByRole("table", { name: "VM usage" });
   const db = within(table).getByRole("row", { name: /db/ });
@@ -261,45 +286,75 @@ it("keeps the allocation columns while the connected node does not know the VM u
   expect(asked.vms).toEqual([]);
 });
 
-it("reads node and VM history for longer periods", async () => {
+// 대시보드 2차(사용자: "1시간·1일·1주·1개월·1년을 각 차트별로"): 홈 머리의 고르기는 없고 차트마다 제 고르기가 있다
+it("gives each chart its own range and remembers it per chart and user", async () => {
   const asked = home();
   const user = userEvent.setup();
-  renderPage(<DashboardPage />);
+  const view = renderPage(<DashboardPage />);
   await screen.findByRole("group", { name: "node-a" });
-  // 홈 머리의 기간 고르기 하나(클러스터 부하와 같은 다섯) — 위젯 안에 따로 고르기가 없다
-  expect(screen.getAllByRole("radiogroup", { name: "Time range" })).toHaveLength(1);
-  await user.click(
-    within(screen.getByRole("radiogroup", { name: "Time range" })).getByRole("radio", {
-      name: "1 day",
-    }),
+  expect(screen.queryByRole("radiogroup", { name: "Time range" })).toBeNull();
+  // 자원 카드 넷 + 노드별 현황 + VM별 사용량
+  const groups = () => screen.getAllByRole("radiogroup", { name: / chart range$/ });
+  await waitFor(() =>
+    expect(groups().map((g) => g.getAttribute("aria-label"))).toEqual([
+      "CPU chart range",
+      "Memory chart range",
+      "Storage chart range",
+      "Network chart range",
+      "Nodes overview chart range",
+      "VM usage chart range",
+    ]),
   );
+  const pick = (name: string, range: string) =>
+    user.click(
+      within(screen.getByRole("radiogroup", { name: `${name} chart range` })).getByRole("radio", {
+        name: range,
+      }),
+    );
+  // 노드별 현황만 1일: 노드 기록만 읽는다 — VM 기록은 묻지 않는다
+  await pick("Nodes overview", "1d");
   await waitFor(() => expect(asked.history).toContain("node node-a ?range=day&points=120"));
-  await waitFor(() => expect(asked.history).toContain(`vm db ?range=day&points=120`));
   expect(
     await within(screen.getByRole("group", { name: "node-a" })).findByRole("img", {
       name: "CPU over the last day, now 20 %",
     }),
   ).toBeInTheDocument();
-  expect(localStorage.getItem(`opl.${ADMIN.user}.home.range`)).toBe("day");
-  await user.click(screen.getByRole("radio", { name: "1 week" }));
-  await waitFor(() => expect(asked.history).toContain("node node-a ?range=week&points=120"));
-  await user.click(screen.getByRole("radio", { name: "1 month" }));
-  await waitFor(() => expect(asked.history).toContain("node node-a ?range=month&points=120"));
-  await user.click(screen.getByRole("radio", { name: "1 year" }));
+  expect(asked.history.filter((h) => h.startsWith("vm "))).toEqual([]);
+  expect(screen.getByRole("region", { name: "Nodes overview" })).toHaveTextContent(
+    "updates every minute",
+  );
+  // VM별 사용량만 1년
+  await pick("VM usage", "1y");
   await waitFor(() => expect(asked.history).toContain(`vm db ?range=year&points=120`));
-  expect(
-    await within(screen.getByRole("group", { name: "node-a" })).findByRole("img", {
-      name: "CPU over the last year, now 20 %",
-    }),
-  ).toBeInTheDocument();
+  expect(asked.history).not.toContain("node node-a ?range=year&points=120");
+  await pick("Nodes overview", "1w");
+  await waitFor(() => expect(asked.history).toContain("node node-a ?range=week&points=120"));
+  await pick("Nodes overview", "1mo");
+  await waitFor(() => expect(asked.history).toContain("node node-a ?range=month&points=120"));
+  // 차트마다·사용자마다 기억한다
+  const saved = (chart: string) => localStorage.getItem(`opl.${ADMIN.user}.home.range.${chart}`);
+  expect([saved("nodes"), saved("vms"), saved("cpu")]).toEqual(["month", "year", null]);
+  // 다시 열어도 그대로
+  view.unmount();
+  renderPage(<DashboardPage />);
+  await screen.findByRole("group", { name: "node-a" });
+  const on = (name: string) =>
+    within(screen.getByRole("radiogroup", { name: `${name} chart range` }))
+      .getAllByRole("radio")
+      .find((r) => r.getAttribute("data-state") === "on")!.textContent;
+  expect([on("Nodes overview"), on("VM usage"), on("CPU")]).toEqual(["1mo", "1y", "1h"]);
 });
 
-it("reads a saved old home period as the nearest new one", async () => {
+it("starts every chart from the old page-level period, read as the nearest new one", async () => {
+  // 1차 대시보드까지는 홈 머리의 기간 하나였다(`home.range`) — 차트별 값이 없으면 그것을 따른다
   localStorage.setItem(`opl.${ADMIN.user}.home.range`, "30d");
   const asked = home();
   renderPage(<DashboardPage />);
   await waitFor(() => expect(asked.history).toContain("node node-a ?range=month&points=120"));
-  expect(screen.getByRole("radio", { name: "1 month" })).toHaveAttribute("data-state", "on");
+  const on = screen
+    .getAllByRole("radio", { name: "1mo" })
+    .filter((r) => r.getAttribute("data-state") === "on");
+  expect(on.length).toBeGreaterThanOrEqual(5);
 });
 
 it("customizes the home in a drawer: switches, order, presets and reset, saved per user", async () => {

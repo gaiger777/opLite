@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -175,13 +175,14 @@ it("shows how much CPU and memory running VMs take", async () => {
   renderPage(<DashboardPage />);
   const capacity = await screen.findByRole("region", { name: "Capacity" });
   const cpu = await within(capacity).findByRole("meter", {
-    name: "vCPUs given to running VMs Allocated",
+    // 도는 VM의 몫이다 — 홈의 "할당"(있는 모든 VM)과 다른 수라 "실행 중"(Running)이라 부른다
+    name: "vCPUs given to running VMs Running",
   });
   expect(cpu).toHaveAttribute("aria-valuenow", "25");
-  expect(cpu).toHaveAttribute("aria-valuetext", "Allocated 25 %, 2 of 8 cores");
+  expect(cpu).toHaveAttribute("aria-valuetext", "Running 25 %, 2 of 8 cores");
   expect(
-    within(capacity).getByRole("meter", { name: "Memory given to running VMs Allocated" }),
-  ).toHaveAttribute("aria-valuetext", "Allocated 13 %, 2 GiB / 16 GiB");
+    within(capacity).getByRole("meter", { name: "Memory given to running VMs Running" }),
+  ).toHaveAttribute("aria-valuetext", "Running 13 %, 2 GiB / 16 GiB");
   // 섞인 판이라 대시보드 대신 안내 한 줄
   expect(screen.getByText(/^Upgrade every node to see the operator dashboard/)).toBeInTheDocument();
   expect(screen.queryByRole("complementary", { name: "Details" })).not.toBeInTheDocument();
@@ -466,10 +467,11 @@ it("stacks the widgets in layout order on a phone while upgrading", async () => 
     // 섞인 판: 자원 줄의 사용률은 모르고("—") 할당은 노드·VM 목록으로 셈한다
     const cpu = await screen.findByRole("group", { name: "CPU" });
     expect(cpu).toHaveTextContent("—");
-    expect(await within(cpu).findByRole("meter", { name: "CPU Allocated" })).toHaveAttribute(
-      "aria-valuetext",
-      "Allocated 25 %, 2 / 8 vCPU",
+    await waitFor(() =>
+      expect(cpu.querySelector('[data-fact="Allocated"]')).toHaveTextContent("Allocated2 / 8 vCPU"),
     );
+    // 할당은 숫자다(막대 없음), 실행 중은 서버가 말해 줄 때까지 모른다
+    expect(within(cpu).queryByRole("meter")).toBeNull();
     // 휴대폰에서는 큰 차트를 그리지 않는다.
     expect(screen.queryByRole("region", { name: "Cluster load" })).not.toBeInTheDocument();
   } finally {

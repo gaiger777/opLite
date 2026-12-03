@@ -50,6 +50,7 @@ import {
   TILE_COLOR,
   TILE_STROKE,
   tagFill,
+  tagStroke,
   tagText,
   type TagTone,
   TRAY_COLOR,
@@ -329,7 +330,8 @@ const TAG_TONE: Record<Exclude<MarkTag, "alerts" | "fault">, TagTone> = {
   frozen: "info",
   maintenance: "warning",
   draining: "warning",
-  leader: "neutral",
+  // 리더는 꽉 찬 브랜드 색 알약 — 중립 회색은 밝은 테마의 바닥 판과 같은 색이라 보이지 않았다
+  leader: "brand",
   overcommit: "danger",
   gateway: "info",
   fence: "danger",
@@ -394,7 +396,9 @@ function Tags({ at, tags }: { at: Point; tags: { key: string; text: string; tone
               width={w}
               height={15}
               rx={7.5}
-              style={{ fill: tagFill(tag.tone) }}
+              data-tag-tone={tag.tone}
+              // 글 색 테두리: 옅은 바탕의 알약도 어느 바닥 위에서나 가장자리가 보인다
+              style={{ fill: tagFill(tag.tone), stroke: tagStroke(tag.tone), strokeWidth: 1 }}
             />
             <text
               x={round(left + w / 2)}

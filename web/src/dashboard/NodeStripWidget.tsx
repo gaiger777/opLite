@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { formatValue, type Range, useClusterHistory } from "@/charts/metrics";
+import { formatValue, useClusterHistory } from "@/charts/metrics";
 import { TableMessage } from "@/components/TableMessage";
 import {
   Table,
@@ -11,18 +11,25 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ChartRange } from "@/dashboard/ChartRange";
+import { useChartRange } from "@/dashboard/usage";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 
 /** 노드마다 범위 평균(CPU·메모리·디스크·네트워크). 20개 넘으면 평균 CPU 상위 20개다. */
-export function NodeStripWidget({ range }: { range: Range }) {
+export function NodeStripWidget() {
   const { t } = useTranslation();
+  // 노드별 현황과 같은 기억(섞인 판에서 그 자리를 대신하는 표다)
+  const [range, setRange] = useChartRange("nodes");
   const history = useClusterHistory(range);
   const rows = history.data?.nodes ?? [];
   // 둘 다 모르면 모른다(옛 응답에 칸이 없을 수도 있다).
   const sum = (avg: Record<string, number | null>, a: string, b: string) =>
     avg[a] == null && avg[b] == null ? null : (avg[a] ?? 0) + (avg[b] ?? 0);
   return (
-    <WidgetCard title={t("metrics.nodeLoad")}>
+    <WidgetCard
+      title={t("metrics.nodeLoad")}
+      action={<ChartRange name={t("metrics.nodeLoad")} value={range} onChange={setRange} />}
+    >
       <Table aria-label={t("metrics.nodeLoad")}>
         <TableHeader>
           <TableRow>

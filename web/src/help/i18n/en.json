@@ -1396,6 +1396,24 @@
         "diagram": "ransomware",
         "caution": "Nobody can shorten or lift a lock. If you make it too long, space does not come back. Locks in a backup pool (local disk) do not protect against root on the node. Detection only looks at backups in backup stores."
       }
+    },
+    "home": {
+      "alloc": {
+        "what": "Allocated is the vCPUs, memory and disk size a VM was given when it was created. A stopped VM still counts until it is deleted.",
+        "how": "\"Allocated 3 / 8 vCPU\" means all existing VMs together were given 3 vCPUs out of a capacity of 8. Above capacity a ratio such as \"×1.6\" is shown, which is not a problem in itself — it includes stopped VMs. \"Running\" is the part held by VMs that are powered on now, and overcommit warnings attach only to that figure. Used (%) is what is actually consumed.",
+        "caution": "Templates never run, so they are not counted in vCPU or memory allocation (their disks count in storage). The total covers VMs on online nodes and VMs not yet placed on a node — VMs on offline nodes are left out and noted under the cards. If every stopped VM is started, running grows to the allocated figure."
+      },
+      "storage": {
+        "what": "Capacity is the size of the storage pools, allocated is the sizes of all created disks added up, and used is what the pools actually hold.",
+        "how": "A disk takes real space only for what was written (thin provisioning). So allocated can exceed capacity (overcommit), and \"used of allocated\" tells how full the created disks are. The bar is used ÷ capacity — when that fills up, nothing more can be written.",
+        "caution": "Used is what the whole pool holds, so ISOs, snapshots, backups and other files on the same filesystem count too. When more is used than the disks add up to, it reads \"More than allocated\"."
+      },
+      "ha": {
+        "what": "The result of checking in advance whether the remaining nodes could take over and restart every HA-protected VM if one node suddenly failed.",
+        "how": "Every 10 seconds the leader pretends each node in turn has failed and places its HA VMs on the others with the same rules a real recovery uses. \"Memory to spare\" is what is left even in the worst case (the biggest node failing).",
+        "when": "\"Survives\" needs no action. \"Tight\" means everything can restart but a receiving node overcommits memory or a placement rule is broken; \"can't restart\" means adding a node or shrinking VM memory. Click through for the per-node result.",
+        "caution": "The technical term is N+1 (one node of spare capacity). Only HA-enabled VMs count — a VM without HA has to be started by hand after its node fails."
+      }
     }
   }
 }

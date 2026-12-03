@@ -62,8 +62,13 @@ export const UPLINK_COLOR: Record<Uplink | "unknown", string> = {
   unknown: "var(--muted-foreground)",
 };
 
-/** 꼬리표(알약) 뜻 → 상태 토큰(`--{tone}-soft` 바탕·`--{tone}-fg` 글 — 이미 4.5:1을 시험함) */
-export type TagTone = "danger" | "warning" | "info" | "success" | "neutral";
+/**
+ * 꼬리표(알약) 뜻 → 토큰. 상태 꼬리표는 `--{tone}-soft` 바탕·`--{tone}-fg` 글(4.5:1), **리더는 꽉 찬 브랜드 색**(`brand` — 바탕
+ * `--brand`·글 `--brand-foreground`)이다: 중립 회색 알약(`--muted`)은 밝은 테마에서 바닥 판(`SLAB_COLOR`)과 색이 같아 보이지
+ * 않았다(대시보드 2차 — 사용자). 옅은 바탕의 알약은 모두 글 색의 테두리(`tagStroke`)를 둘러 어느 바닥(판·받침·카드·블록 면) 위에서도
+ * 가장자리가 3:1 이상으로 보인다. 대비는 `colors.test.ts`가 두 테마에서 잰다.
+ */
+export type TagTone = "danger" | "warning" | "info" | "success" | "neutral" | "brand";
 
 export const SEVERITY_TONE: Record<Severity, TagTone> = {
   info: "info",
@@ -72,11 +77,18 @@ export const SEVERITY_TONE: Record<Severity, TagTone> = {
 };
 
 export function tagFill(tone: TagTone): string {
+  if (tone === "brand") return "var(--brand)";
   return tone === "neutral" ? "var(--muted)" : `var(--${tone}-soft)`;
 }
 
 export function tagText(tone: TagTone): string {
+  if (tone === "brand") return "var(--brand-foreground)";
   return tone === "neutral" ? "var(--muted-foreground)" : `var(--${tone}-fg)`;
+}
+
+/** 알약의 테두리: 옅은 바탕의 알약은 글 색, 꽉 찬 브랜드 알약은 제 색(테두리가 따로 필요 없다) */
+export function tagStroke(tone: TagTone): string {
+  return tone === "brand" ? "var(--brand)" : tagText(tone);
 }
 
 /** 마이그레이션·추천 화살표 */

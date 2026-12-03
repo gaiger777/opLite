@@ -19,6 +19,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ChartRange, RefreshNote } from "@/dashboard/ChartRange";
+import { AllocHelp } from "@/dashboard/ResourcesWidget";
 import { Sparkline } from "@/dashboard/Sparkline";
 import {
   type HomeRange,
@@ -26,7 +28,9 @@ import {
   memText,
   pctText,
   rateText,
+  refreshSecs,
   type Trend,
+  useChartRange,
   useVmTrendHistory,
   useVmUsage,
   useVmUsageSupport,
@@ -255,16 +259,9 @@ function useLegacyRows(enabled: boolean): VmUsageResponse | undefined {
   return { vms: rows, total: rows.length, unreachable: [], unsupported: [] };
 }
 
-export function VmUsageWidget({
-  phone,
-  range,
-  clusterRead,
-}: {
-  phone: boolean;
-  range: HomeRange;
-  clusterRead: boolean;
-}) {
+export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterRead: boolean }) {
   const { t } = useTranslation();
+  const [range, setRange] = useChartRange("vms");
   const support = useVmUsageSupport(clusterRead);
   const [sort, setSort] = useState<VmSort>("cpu");
   const usage = useVmUsage(sort, TOP_VMS, support === "yes");
@@ -411,14 +408,26 @@ export function VmUsageWidget({
       action={
         <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
           {support !== "no" && !phone && sortPicker}
+          {/* 작은 사용 차트의 기간(이 위젯만) */}
+          {support !== "no" && (
+            <ChartRange name={t("home.widget.vmUsage")} value={range} onChange={setRange} />
+          )}
           {all}
         </div>
       }
     >
-      <p className="-mt-2 text-xs text-muted-foreground">
-        {support === "no"
-          ? t("home.vmUsageUpgrading")
-          : t("home.vmUsageSub", { sort: t(`home.sortBy.${sort}`), count: TOP_VMS })}
+      <p className="-mt-2 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+        {support === "no" ? (
+          t("home.vmUsageUpgrading")
+        ) : (
+          <>
+            <span>{t("home.vmUsageSub", { sort: t(`home.sortBy.${sort}`), count: TOP_VMS })}</span>
+            <span aria-hidden>·</span>
+            <RefreshNote secs={refreshSecs(range)} />
+            {/* 할당 = 그 VM에 준 vCPU·메모리·디스크 크기(꺼져 있어도) */}
+            <AllocHelp />
+          </>
+        )}
       </p>
       {/* 휴대폰은 정렬 넷이 제목 옆에 들지 않아 제목이 꺾였다 — 본문 위 한 줄로 */}
       {support !== "no" && phone && <div className="min-w-0 overflow-x-auto">{sortPicker}</div>}

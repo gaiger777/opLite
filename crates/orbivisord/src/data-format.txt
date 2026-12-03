@@ -46,3 +46,7 @@
 1 5c4c5611314734ebd648f3bda0112e9f3eb8a89e14145f22937310cfc082dcb9
 # 계획 84 리뷰 1: AiAssistant 설정의 limits.max_conversations_per_user(기본 200 — 계획 84는 아직 나가지 않은 판이라 그 앞 판에는 이 종류가 없다), 제안 보기의 preview_hash·warnings, 대화 메타의 created_by(API 타입 — 대화 파일은 노드 로컬 v1, meta 줄의 token은 없으면 세션) — 같은 번호
 1 cf77382e9e4bcbc0a5aca737874b923f68ebe53f6dfc839b2086bb53bb7e0219
+# 대시보드 2차: 용량 응답에 "만든 것" 칸(vcpus_defined·defined_mib — 선택 칸, 없으면 옛 모양 그대로 — 같은 번호)
+1 c8a8c6267a4ffa74ef560ef98139638e868def0026cb5fab9e1bd0074f1aad5a
+# 계획 84-8과 대시보드 2차를 합침(main 합치기): 제안·미리 보기의 경고가 AiWarning{code,params,message}(API 보기 타입 — 저장 자료형 아님; peer AiProposalAct::Stale.warnings도 같은 타입이나 계획 84는 아직 나가지 않은 판), 용량 응답의 "만든 것" 칸 — 같은 번호
+1 34cdc66e572542563104ed6413b96d96b694c1e10c1459d9c17550dde04519b3

@@ -21,7 +21,8 @@ export function worstNode(readiness: HaReadiness): NodeFailureSummary | undefine
 }
 
 /**
- * N+1 판정 한 줄(쉬운 말): "N+1 충족", "N+1 부족 — svc02가 죽으면 3개 못 켬", "N+1 주의 — svc02가 죽으면 svc01 메모리 넘침".
+ * 노드 장애 대비 판정 한 줄(쉬운 말 — 대시보드 2차에서 "N+1"을 뺐다): "노드 1대가 멈춰도 버팀", "svc02가 멈추면 HA VM 3개를 못 켬",
+ * "svc02가 멈추면 svc01 메모리 넘침".
  */
 export function readinessText(
   t: (key: string, values?: Record<string, unknown>) => string,

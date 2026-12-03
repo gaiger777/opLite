@@ -40,7 +40,7 @@ export function NodeCard({ node, item }: { node: MapNode; item: NodeItem }) {
         {node.maintenance && <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>}
         {node.frozen && <StatusChip tone="info">{t("nodes.frozen")}</StatusChip>}
         {node.witness && <StatusChip tone="neutral">{t("dashboard.witness")}</StatusChip>}
-        {node.leader && <StatusChip tone="neutral">{t("clusterMap.label.leader")}</StatusChip>}
+        {node.leader && <StatusChip tone="info">{t("clusterMap.label.leader")}</StatusChip>}
       </div>
       {!node.witness && (
         <>

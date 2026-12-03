@@ -13,7 +13,7 @@
       "leader": "leader",
       "load": "CPU {{cpu}}%, memory {{mem}}%",
       "loadUnknown": "load unknown",
-      "overcommit": "memory allocated {{pct}}%",
+      "overcommit": "running VMs' memory {{pct}}%",
       "noVms": "no VMs",
       "vms_one": "{{count}} VM ({{detail}})",
       "vms_other": "{{count}} VMs ({{detail}})",
@@ -144,7 +144,7 @@
       "cpu": "CPU",
       "memory": "Memory",
       "size": "{{cpus}} CPUs · {{memory}}",
-      "allocated": "allocated {{pct}}%",
+      "allocated": "running memory {{pct}}%",
       "vms": "VMs {{running}} running of {{total}}",
       "templates_one": "{{count}} template",
       "templates_other": "{{count}} templates",
@@ -172,7 +172,7 @@
       "applyTitle": "Move {{vm}}?",
       "applyDescription": "Live-migrates {{vm}} from {{from}} to {{to}}, as Apply on the placement page does."
     },
-    "tagAlloc": "alloc {{pct}}%",
+    "tagAlloc": "running memory {{pct}}%",
     "tagFence": "fencing check failed",
     "drag": {
       "here": "the VM is already here",

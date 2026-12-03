@@ -1,5 +1,6 @@
 // 상태 띠(클러스터 대시보드): 운영자의 첫 물음 "클러스터가 괜찮은가"에 답하는 한 줄 타일 — 제어부(쿼럼), 노드, 가상 머신, 울리는
-// 경보, 장애 대비(N+1), 보호(백업). 타일마다 상태 아이콘(색 + 모양)·이름·큰 값·짧은 한두 줄이고 타일 전체가 그 화면으로 가는
+// 경보, 노드 장애 대비(쉬운 말 — "노드 1대가 멈춰도 버팀"; 전문 용어 N+1은 작은 꼬리표로만, ⓘ가 무엇을 재는지 두 문장으로 말한다 —
+// 대시보드 2차), 보호(백업). 타일마다 상태 아이콘(색 + 모양)·이름·큰 값·짧은 한두 줄이고 타일 전체가 그 화면으로 가는
 // 링크다(안의 칩·작은 링크는 따로 눌린다). 머리의 전체 상태 알약(`HealthPill`)은 타일 가운데 가장 나쁜 것이다. 제어부·노드·장애
 // 대비·보호는 클러스터 읽기가 있어야 보인다(폴더 사용자는 가상 머신·경보만). 노드들이 서로 다른 판을 돌리면 아래에 한 줄 경고
 // (계획 75 그대로). 이미 받는 목록과 `/cluster`·`/ha/readiness`·경보 규칙만 쓴다(새 끝점 없음).
@@ -14,14 +15,15 @@ import { useCluster, useList } from "@/api/live";
 import type { components } from "@/api/schema";
 import type { Node, Vm } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
-import { isUpgrading, useHaReadiness } from "@/capacity/api";
-import { strandedCount, worstNode } from "@/capacity/ReadinessChip";
+import { useHaReadiness } from "@/capacity/api";
+import { haVerdict } from "@/capacity/haVerdict";
+import { InfoButton } from "@/components/InfoButton";
 import { StatusChip } from "@/components/StatusChip";
 import { Card } from "@/components/ui/card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { hardwareOf, isHardwareBad } from "@/hardware/model";
 import { errorMessage } from "@/i18n/errors";
-import { formatCapacity, uuidTime } from "@/lib/format";
+import { uuidTime } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
 import { compareVersions } from "@/lib/version";
 import { isRinging } from "@/tasks/center";
@@ -46,6 +48,10 @@ export interface HealthTile {
   wait?: "loading" | "error";
   /** 받았지만 판정할 수 없다(판정 전·오래된 판정·다시 읽기 실패) — 전체 상태가 "정상"이라 말하지 못한다 */
   unknown?: boolean;
+  /** 이름 옆 ⓘ(무엇을 재는지 — 도움말 주제와 한 줄) */
+  help?: { topic: string; label: string; line: string };
+  /** 이름 줄 끝의 작은 꼬리표(전문 용어 — "N+1") */
+  tag?: string;
 }
 
 /** 노드들이 돌리는 서로 다른 버전(낮은 것부터). 버전을 모르는 노드(옛 노드)는 뺀다. */
@@ -347,51 +353,27 @@ export function useClusterHealth(clusterRead: boolean): {
     }
   }
 
-  // 장애 대비: 리더가 미리 골라 본 N+1 판정. 섞인 판(409)이면 타일을 두지 않는다(용량 여유 위젯이 업그레이드를 말한다).
-  if (clusterRead && !isUpgrading(readiness.error)) {
-    const tile = {
+  // 노드 장애 대비: 리더가 미리 골라 본 판정(`haVerdict` — 용량 여유 카드의 칩과 같은 읽기). 섞인 판(409)이면 타일을 두지
+  // 않는다(용량 여유 위젯이 업그레이드를 말한다).
+  const verdict = haVerdict(t, readiness);
+  if (clusterRead && verdict.kind !== "upgrading") {
+    tiles.push({
       id: "ha",
       label: t("home.health.ha"),
       to: "/capacity-planning?tab=ha",
-    } as const;
-    const ready = readiness.data?.readiness;
-    if (!readiness.data || readiness.isError) {
-      // 다시 읽기가 실패하면 옛 판정을 지금 것으로 보이지 않는다
-      tiles.push({ ...tile, ...waiting(readiness) });
-    } else if (!ready || readiness.data.stale) {
-      tiles.push({
-        ...tile,
-        tone: "neutral",
-        value: t("home.health.haUnknown"),
-        lines: [t(ready ? "home.health.haStale" : "home.health.haPending")],
-        unknown: true,
-      });
-    } else if (ready.nodes.length === 0) {
-      // HA를 받을 노드가 없다(펜싱 없음) — 판정할 것이 없다: 충족도 모름도 아닌 중립
-      tiles.push({
-        ...tile,
-        tone: "neutral",
-        value: t("home.health.haOff"),
-        lines: [t("home.health.haOffLine")],
-      });
-    } else {
-      const worst = worstNode(ready);
-      let line: string;
-      if (ready.level === "ok" || !worst) {
-        line = t("home.health.haSpare", { memory: formatCapacity(Math.max(0, ready.spare_mib)) });
-      } else if (ready.level === "insufficient") {
-        line = t("home.health.haStranded", { node: worst.name, count: strandedCount(worst) });
-      } else {
-        const over = (worst.overcommitted_nodes ?? []).length + (worst.oom_risk_nodes ?? []).length;
-        line = t(over > 0 ? "home.health.haMemory" : "home.health.haRules", { node: worst.name });
-      }
-      tiles.push({
-        ...tile,
-        tone: ready.level === "ok" ? "success" : ready.level === "degraded" ? "warning" : "danger",
-        value: t(`home.health.haLevel.${ready.level}`),
-        lines: [line],
-      });
-    }
+      help: {
+        topic: "home.ha",
+        label: t("home.health.ha"),
+        line: t("home.health.haHelpLine"),
+      },
+      tag: "N+1",
+      tone: verdict.tone,
+      value: verdict.value,
+      lines: verdict.line ? [verdict.line] : [],
+      wait: verdict.kind === "loading" || verdict.kind === "error" ? verdict.kind : undefined,
+      // 판정 전·오래된 판정만 "모름"이다(HA 꺼짐·지킬 VM 없음은 모름이 아니다 — 전체 상태를 막지 않는다)
+      unknown: verdict.kind === "unknown" || undefined,
+    });
   }
 
   // 보호: 백업 일정(백업 작업)과 지난 24시간의 백업 성공·실패. VM이 있는데 켜진 일정이 없으면 주의. 성공한 백업은 만든 시각
@@ -478,6 +460,17 @@ function Tile({ tile }: { tile: HealthTile }) {
         </span>
         {tile.tone !== "neutral" && tile.tone !== "success" && (
           <span className="sr-only">({t(`home.health.tone.${tile.tone}`)})</span>
+        )}
+        {/* ⓘ는 타일 링크 위에서 따로 눌린다 */}
+        {tile.help && <InfoButton {...tile.help} className="relative z-10 -my-1 -ml-1" />}
+        {tile.tag && (
+          <span
+            data-tile-tag
+            title={t("home.health.haTagTitle")}
+            className="ml-auto shrink-0 rounded border px-1 text-[10px] leading-4 text-muted-foreground"
+          >
+            {tile.tag}
+          </span>
         )}
       </span>
       {/* 타일 전체가 링크다(`after`가 카드를 덮는다) — 읽어 주기 이름은 이름 + 값 + 줄 */}
