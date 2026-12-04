@@ -181,10 +181,8 @@ export function VmsTable({
           </>
         }
         defaultSort={{ id: "name", desc: false }}
+        // 빈 표도 거르기 줄을 둔다 — 기간 안의 VM이 모두 지워졌으면 "지운 VM 포함"을 켜야 보인다(87-7 e2e).
         empty={t(filtering ? "usage.empty.noMatch" : "usage.empty.vms")}
-        emptyState={
-          filtering ? undefined : <EmptyState title={t("usage.empty.vms")} help="usage.page" />
-        }
         phoneCard={(r) => <PhoneAmounts amounts={r} basis={basis} />}
         footer={
           totals && rows.length > 0

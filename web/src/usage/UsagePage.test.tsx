@@ -376,3 +376,16 @@ it("lists unattached volumes with GiB-hours and a total summed before rounding",
   // 0.0006 + 0.0006 = 0.0012 → 0.001(합에서 한 번 반올림)
   expect(within(foot).getByText("0")).toHaveAttribute("title", "0.001");
 });
+
+it("keeps the filter row on an empty table so deleted VMs can be shown (87-7 e2e)", async () => {
+  const user = userEvent.setup();
+  const seen = serveVms((url) =>
+    vmList(url.searchParams.get("include")?.includes("deleted") ? [old] : []),
+  );
+  page();
+  const table = await screen.findByRole("table", { name: "By VM" });
+  expect(await within(table).findByText("No VM usage in this period.")).toBeInTheDocument();
+  await user.click(screen.getByRole("checkbox", { name: "Include deleted VMs" }));
+  expect(await within(table).findByText("old-vm")).toBeInTheDocument();
+  expect(seen.at(-1)!.searchParams.get("include")).toBe("deleted");
+});

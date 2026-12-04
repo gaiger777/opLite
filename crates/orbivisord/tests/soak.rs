@@ -1,10 +1,11 @@
 //! 장시간 측정 시험(계획 79 설계 §2): orbivisord 셋(가짜 하이퍼바이저 `[test] fake_hypervisor`, 가짜 qemu-img — QEMU 없음)에서
 //! 노드마다 일꾼 하나가 볼륨 만들기 → VM 만들고 켜기 → 스냅샷 → 백업 → 스냅샷 지우기 → 끄기 → 백업·VM·볼륨 지우기를 되풀이하고,
 //! 1분마다 노드별 RSS·열린 FD·스레드 수·실행기별 tokio 작업 수(`GET /v1/test/runtime`)·Raft 파일 크기·Raft 로그 창(`GET
-//! /v1/test/raft`의 마지막·지운 인덱스)·API 읽기 지연(p50·p99)과 읽기 실패 수를 CSV(환경 변수 `SOAK_REPORT`)에 적는다. 끝에
+//! /v1/test/raft`의 마지막·지운 인덱스)·계량 곁 장부(`metering.redb`, 계획 87) 크기·API 읽기 지연(p50·p99)과 읽기 실패 수를 CSV(환경 변수
+//! `SOAK_REPORT`)에 적는다. 끝에
 //! 데우기 뒤 표본의 최소제곱 기울기(RSS는 저장소 크기에 맞춘 천장도)로 새는 것이 없는지, 읽기 실패가 1%를
 //! 넘지 않는지, 지운 VM의 상태 디렉터리가 남지 않았는지 판정한다. 판정 전에 노드를 멈추고 Raft
-//! 파일을 표별 항목 수·바이트와 redb 할당으로 적는다(`soak nodeN store: …` — 파일이 무엇으로 자랐는지).
+//! 파일과 곁 장부를 표별 항목 수·바이트와 redb 할당으로 적는다(`soak nodeN store: …`·`soak nodeN ledger: …` — 파일이 무엇으로 자랐는지).
 //!
 //! 시간은 `SOAK_MINUTES`(기본 20분). 되풀이한 일은 모두 성공해야 한다.
 //! `SOAK_MINUTES=10 SOAK_REPORT=/tmp/soak.csv cargo test -p orbivisord --features soak-it --test soak -- --nocapture`
@@ -117,6 +118,11 @@ async fn three(config: &str) -> Vec<Daemon> {
     })
     .await;
     nodes
+}
+
+/// 계량 곁 장부(`cluster.redb` 옆)
+fn ledger_file(dir: &Path) -> PathBuf {
+    raft_file(dir).with_file_name(orbivisor_cluster::metering::METERING_FILE)
 }
 
 /// 데이터 디렉터리 안의 Raft 파일
@@ -293,6 +299,8 @@ struct Sample {
     threads: u64,
     tasks: BTreeMap<String, u64>,
     raft_bytes: u64,
+    /// 계량 곁 장부 파일 크기(계량을 켜기 전이면 0)
+    ledger_bytes: u64,
     /// Raft 로그의 마지막 인덱스와 지운(purge) 인덱스 — 그 차이가 저장소에 남은 로그 길이
     raft_last: u64,
     raft_purged: u64,
@@ -417,7 +425,7 @@ async fn three_nodes_do_not_leak_over_time() {
             let mut f = std::fs::File::create(path).unwrap();
             writeln!(
                 f,
-                "minute,node,rss_kib,fds,threads,tasks_core,tasks_api,tasks_work,raft_bytes,raft_log_last,raft_log_purged,raft_log_len,read_p50_ms,read_p99_ms,reads,read_failures,cycles"
+                "minute,node,rss_kib,fds,threads,tasks_core,tasks_api,tasks_work,raft_bytes,raft_log_last,raft_log_purged,raft_log_len,read_p50_ms,read_p99_ms,reads,read_failures,cycles,ledger_bytes"
             )
             .unwrap();
             f
@@ -445,6 +453,8 @@ async fn three_nodes_do_not_leak_over_time() {
                     threads,
                     tasks: tokio_tasks(d).await,
                     raft_bytes: std::fs::metadata(raft_file(&d.data_dir())).unwrap().len(),
+                    ledger_bytes: std::fs::metadata(ledger_file(&d.data_dir()))
+                        .map_or(0, |m| m.len()),
                     raft_last,
                     raft_purged,
                     p50_ms: percentile(&reads, 0.5),
@@ -453,7 +463,7 @@ async fn three_nodes_do_not_leak_over_time() {
                     read_failures: read_failures[i].swap(0, Ordering::SeqCst) as usize,
                 };
                 let line = format!(
-                    "{},{},{},{},{},{},{},{},{},{},{},{},{:.1},{:.1},{},{},{done}",
+                    "{},{},{},{},{},{},{},{},{},{},{},{},{:.1},{:.1},{},{},{done},{}",
                     s.minute,
                     s.node,
                     s.rss_kib,
@@ -469,7 +479,8 @@ async fn three_nodes_do_not_leak_over_time() {
                     s.p50_ms,
                     s.p99_ms,
                     s.reads,
-                    s.read_failures
+                    s.read_failures,
+                    s.ledger_bytes
                 );
                 eprintln!("soak {line}");
                 if let Some(f) = &mut csv {
@@ -583,6 +594,10 @@ async fn three_nodes_do_not_leak_over_time() {
         match orbivisor_cluster::store::describe_file(&path) {
             Ok(report) => eprintln!("soak {} store: {report}", d.name),
             Err(e) => eprintln!("soak {} store: {e}", d.name),
+        }
+        match orbivisor_cluster::store::describe_file(&ledger_file(&d.data_dir())) {
+            Ok(report) => eprintln!("soak {} ledger: {report}", d.name),
+            Err(e) => eprintln!("soak {} ledger: {e}", d.name),
         }
     }
     eprintln!(

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 실험실 장시간 측정(계획 79 §2 — CI `chaos-soak`의 soak와 짝). 실제 클러스터의 orbivisord에 orbivisorctl로 시험 VM 만들기·켜기·끄기·지우기를
 # 되풀이하고, 1분마다 노드별 orbivisord의 RSS·열린 FD·스레드 수·Raft 파일(cluster.redb) 크기와 그 1분 동안의 CLI 읽기 지연
-# (`orbivisorctl vm list` 왕복 — CLI 시작 시간이 늘 더해진다), VM 상태 디렉터리 수를 CSV로 남긴다. 끝에 기울기(최소제곱)와
+# (`orbivisorctl vm list` 왕복 — CLI 시작 시간이 늘 더해진다), VM 상태 디렉터리 수, 계량 곁 장부(`metering.redb`, 계획 87) 크기를 CSV로 남긴다. 끝에 기울기(최소제곱)와
 # RSS 천장, 남은 상태 디렉터리로 판정한다.
 #
 # 실험실을 바꾸는 것은 이름이 `soak-`로 시작하는 시험 VM(디스크 없음, 256 MiB)과 API 토큰 `soak-lab-…`을 만들고 지우는 것뿐이다.
@@ -106,17 +106,19 @@ for n in json.load(sys.stdin):
 fi
 echo "soak-lab: reading locally: $(tr -s ' \n' ' ' <<<"$local_nodes")" >&2
 
-# 노드에서 한 줄: "rss_kib fds threads raft_bytes vm_dirs". orbivisord가 없으면 "0 0 0 0 0". 노드의 셸이 풀어 쓴다.
+# 노드에서 한 줄: "rss_kib fds threads raft_bytes vm_dirs ledger_bytes". orbivisord가 없으면 "0 0 0 0 0 0". 노드의 셸이 풀어 쓴다.
+# 곁 장부는 cluster.redb 옆의 metering.redb다(계량을 켜기 전·옛 판이면 0).
 # shellcheck disable=SC2016
 probe='pid=$(systemctl show -p MainPID --value orbivisord 2>/dev/null || echo 0)
-if [ -z "$pid" ] || [ "$pid" = 0 ] || [ ! -r /proc/$pid/status ]; then echo "0 0 0 0 0"; exit 0; fi
+if [ -z "$pid" ] || [ "$pid" = 0 ] || [ ! -r /proc/$pid/status ]; then echo "0 0 0 0 0 0"; exit 0; fi
 rss=$(awk "/^VmRSS:/ {print \$2}" /proc/$pid/status)
 thr=$(awk "/^Threads:/ {print \$2}" /proc/$pid/status)
 fds=$(ls /proc/$pid/fd 2>/dev/null | wc -l)
 db=$(find /var/lib/orbivisor -name cluster.redb -print -quit 2>/dev/null)
 size=$( [ -n "$db" ] && stat -c %s "$db" || echo 0)
 dirs=$(ls "${db%/cluster/cluster.redb}/vm" 2>/dev/null | wc -l)
-echo "$rss $fds $thr $size $dirs"'
+ledger=$( [ -n "$db" ] && [ -f "${db%/cluster.redb}/metering.redb" ] && stat -c %s "${db%/cluster.redb}/metering.redb" || echo 0)
+echo "$rss $fds $thr $size $dirs $ledger"'
 
 is_local() {
   local n
@@ -184,7 +186,7 @@ pctl() { # 표준 입력의 수들의 백분위 $1(0~1)
 }
 
 : >"$work/read-failures"
-echo "minute,node,rss_kib,fds,threads,raft_bytes,cli_p50_ms,cli_p99_ms,reads,read_failures,cycles,failures,vm_dirs" >"$report"
+echo "minute,node,rss_kib,fds,threads,raft_bytes,cli_p50_ms,cli_p99_ms,reads,read_failures,cycles,failures,vm_dirs,ledger_bytes" >"$report"
 echo "soak-lab: $minutes min on $nodes, VMs $prefix-*, report $report" >&2
 worker &
 reader &
@@ -199,12 +201,12 @@ for minute in $(seq 1 "$minutes"); do
   ok=$(grep -c ok "$work/cycles" 2>/dev/null || true)
   bad=$(grep -c fail "$work/cycles" 2>/dev/null || true)
   for node in $nodes; do
-    read -r rss fds thr size dirs < <(on_node "$node" || echo "0 0 0 0 0")
+    read -r rss fds thr size dirs ledger < <(on_node "$node" || echo "0 0 0 0 0 0")
     if [ ! -e "$work/warned-$node" ] && { [ "$rss" = 0 ] || [ "$fds" = 0 ] || [ "$size" = 0 ]; }; then
       touch "$work/warned-$node"
       echo "soak-lab: warning: $node reported 0 (rss $rss, fds $fds, raft $size) — orbivisord down, ssh failed, or not run as root" >&2
     fi
-    line="$minute,$node,$rss,$fds,$thr,$size,$p50,$p99,$reads,${read_failed:-0},${ok:-0},${bad:-0},${dirs:-0}"
+    line="$minute,$node,$rss,$fds,$thr,$size,$p50,$p99,$reads,${read_failed:-0},${ok:-0},${bad:-0},${dirs:-0},${ledger:-0}"
     echo "$line" >>"$report"
     echo "soak $line" >&2
   done
@@ -222,7 +224,7 @@ for node in $nodes; do
       r = $3 / 1024; x = $1 / 60
       if (!seen++) first = r
       if (r > peak) peak = r
-      raft = $6 / 1048576; dirs = $13
+      raft = $6 / 1048576; dirs = $13; ledger = $14 / 1048576
       if ($1 > w) { k++; sx += x; sxx += x * x; sf += $4; sxf += x * $4; st += $5; sxt += x * $5 }
       if ($1 > w && $1 > total / 2) {
         h++; hx += x; hxx += x * x; hr += r; hxr += x * r
@@ -246,8 +248,8 @@ for node in $nodes; do
         if (fs > 1.0 || (judged && rs > limit)) bad = 1
         if (total >= 360 && raft > raft0) { printf ", raft file still grew in the second half (%.0f -> %.0f MiB)", raft0, raft; bad = 1 }
       }
-      printf ", peak %.0f MiB (first %.0f, ceiling %.0f = first + %d + raft file), raft file %.0f MiB (cap %d), %d VM state dirs for %d VMs\n", \
-        peak, first, ceiling, headroom, raft, cap, dirs, vms
+      printf ", peak %.0f MiB (first %.0f, ceiling %.0f = first + %d + raft file), raft file %.0f MiB (cap %d), metering ledger %.1f MiB, %d VM state dirs for %d VMs\n", \
+        peak, first, ceiling, headroom, raft, cap, ledger, dirs, vms
       exit bad
     }' "$report") || status=1
   echo "soak-lab $verdict" >&2

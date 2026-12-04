@@ -24,6 +24,9 @@
 //! 확인받고, 변경 기록 속 지시 글을 따르는 대본은 대기 중 제안만 남기며, 끊긴 흐름은 다시 이어 끝난다(`assistant.spec.ts`,
 //! QEMU로 `ai-web`을 켠다 — python3·openssl이 필요하다).
 //! 계획 85-8: 작업 화면에서 실패한 작업 찾기·풀 서랍·경보 규칙 줄 스위치 끄기(`screens.spec.ts`, QEMU를 켜지 않음).
+//! 계획 87-7: 두 노드에서 1 vCPU VM을 켜고 vCPU·메모리를 바꾸고(늘림·줄임) 볼륨을 늘리고 새 볼륨으로 바꾼 뒤 다른 노드로 옮기고
+//! 지운다 — 사용량 API의 구간·디스크·내보내기(같은 질의 같은 바이트)와 화면(VM 모니터 › 사용량의 계단·바뀐 곳 판, `/usage`의 지운 VM
+//! 줄·합계 줄·내보내기·서랍·붙지 않은 볼륨)을 본다(`usage.spec.ts`, QEMU TCG로 `meter`를 켠다).
 //! `pnpm -C web build && cargo test -p orbivisord --features web-it --test web`
 //! QEMU(`qemu-it`와 같다), pnpm, `pnpm -C web exec playwright install chromium`이 필요하다.
 #![cfg(feature = "web-it")]
@@ -1198,4 +1201,326 @@ async fn browser_asks_the_assistant_and_approves_its_proposal() {
     );
     drop(fake);
     d.stop();
+}
+
+/// 계획 87-7: 사용량 계량 e2e. 한 호스트의 노드 둘(마이그레이션 — HVF는 마이그레이션을 거절하므로 이 Mac에서는 TCG)에서 공유
+/// 풀 디스크 둘을 가진 1 vCPU VM `meter`를 켜고, vCPU 1 → 2와 메모리 256 → 512 → 384 MiB(aarch64는 다음 재시작 때 — 보류를
+/// 거쳐 다시 켜며 실효가 됨), 볼륨 `data` 16 → 32 MiB, `data`를 떼고 `data2`를 붙임, node1 → node2 마이그레이션, 강제 정지·지우기를
+/// CLI·API로 한다. 할당 구간은 리더 시각(벽시계)이라 "3일 뒤"는 몇 초 뒤다 — 날 단위 셈은 API 시험(`orbivisor-api/tests/usage.rs`)이 본다.
+/// 브라우저는 지우기 전(VM 모니터 › 사용량)과 뒤(`/usage`)에 한 번씩 돈다.
+#[tokio::test]
+async fn browser_shows_metered_usage() {
+    let _one = BROWSER.lock().await;
+    web_dir();
+    let started_ms = now_ms();
+    let hypervisor = if cfg!(target_os = "macos") {
+        "systemd_scope = false\naccel = \"tcg\""
+    } else {
+        "systemd_scope = false"
+    };
+    let daemon = |name: &str, ports: &str| {
+        Daemon::with_hypervisor(
+            name,
+            &format!(
+                "[reconciler]\nacpi_timeout_secs = 5\n[janitor]\ntick_secs = 1\n\
+                 [migration]\nports = \"{ports}\"\n[test]\nhotplug_timeout_secs = 5\n"
+            ),
+            hypervisor,
+        )
+    };
+    let mut d = [
+        daemon("node1", "60400-60409"),
+        daemon("node2", "60410-60419"),
+    ];
+    for d in &mut d {
+        d.start().await;
+    }
+    d[0].init("web-usage").await;
+    d[0].login().await;
+    let url = d[0].join_url.clone().unwrap();
+    d[1].join(&url).await.unwrap();
+    let (password, fp) = (
+        d[0].admin_password.clone().unwrap(),
+        d[0].ca_fingerprint.clone().unwrap(),
+    );
+    d[1].login_with(&password, &fp).await;
+    let c = client(&d[0]);
+    // 두 노드가 모두 기능 `metering`을 알면 리더가 계량을 켠다(정리 작업 tick 1초).
+    wait_for("metering on", Duration::from_secs(90), || async {
+        c.get("/usage/vms?period=1h")
+            .await
+            .is_ok_and(|v| v["started_ms"].as_u64().is_some())
+    })
+    .await;
+
+    let shared = tempfile::Builder::new()
+        .prefix("oplusage")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let path = shared.path().to_str().unwrap();
+    d[0].ctl(&["pool", "create", "shared", "--path", path, "--shared"])
+        .await
+        .unwrap();
+    for d in &d {
+        d.wait_pool_ready("shared").await;
+    }
+    for (name, size) in [("root", "64M"), ("data", "16M"), ("data2", "32M")] {
+        d[0].ctl(&["volume", "create", name, "--pool", "shared", "--size", size])
+            .await
+            .unwrap();
+    }
+    let restart = || async {
+        run(&d[0], &["vm", "stop", "meter", "--force"]).await;
+        run(&d[0], &["vm", "start", "meter"]).await;
+    };
+    let out = run(
+        &d[0],
+        &[
+            "vm", "create", "meter", "--cores", "1", "--memory", "256", "--disk", "root", "--disk",
+            "data", "--node", "node1", "--start",
+        ],
+    )
+    .await;
+    assert!(out.contains("vm meter: start done"), "{out}");
+    let vm = c.get("/vms/meter").await.unwrap();
+    let id = vm["id"].as_str().unwrap().to_string();
+
+    // vCPU 1 → 2: x86_64는 바로(핫플러그 상한이 없으면 보류), aarch64는 다음 재시작 때 — 보류를 지나 다시 켜면 실효가 된다.
+    run(&d[0], &["vm", "set", "meter", "--cores", "2"]).await;
+    restart().await;
+    // 메모리 늘림·줄임(상한 없이 켠 VM은 다음 재시작 때)
+    run(&d[0], &["vm", "set", "meter", "--memory", "512"]).await;
+    restart().await;
+    run(&d[0], &["vm", "set", "meter", "--memory", "384"]).await;
+    restart().await;
+    // 볼륨 늘림(도는 동안), 새 볼륨으로 바꿈(처음부터 붙은 디스크는 끈 채로만 뗀다)
+    run(&d[0], &["volume", "resize", "data", "--size", "32M"]).await;
+    run(&d[0], &["vm", "stop", "meter", "--force"]).await;
+    run(&d[0], &["vm", "disk", "remove", "meter", "data"]).await;
+    run(&d[0], &["vm", "disk", "add", "meter", "data2"]).await;
+    run(&d[0], &["vm", "start", "meter"]).await;
+    let vm = c.get("/vms/meter").await.unwrap();
+    assert_eq!(vm["spec"]["cpu"]["cores"], 2, "{vm}");
+    assert_eq!(vm["spec"]["memory_mib"], 384, "{vm}");
+    // 마이그레이션(node1 → node2)
+    let task = c
+        .post(
+            "/vms/meter/migrate",
+            &serde_json::json!({ "node": "node2" }),
+        )
+        .await
+        .unwrap();
+    c.wait_task(&task).await.unwrap();
+    let node2 = c.get("/nodes/node2").await.unwrap()["id"].clone();
+    wait_for(
+        "meter running on node2",
+        Duration::from_secs(60),
+        || async {
+            let vm = c.get("/vms/meter").await.unwrap();
+            vm["spec"]["node"] == node2 && vm["status"]["phase"] == "running"
+        },
+    )
+    .await;
+
+    let env = |stage: &str| {
+        vec![
+            ("ORBIVISOR_URL", d[0].server()),
+            ("ORBIVISOR_USER", "admin".into()),
+            ("ORBIVISOR_PASSWORD", password.clone()),
+            ("ORBIVISOR_VM", "meter".into()),
+            ("ORBIVISOR_STAGE", stage.into()),
+        ]
+    };
+    let failed = |out: &Output, d: &[Daemon; 2]| {
+        format!(
+            "playwright failed:\n{}\n{}\nnode1 log:\n{}\nnode2 log:\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+            d[0].log(),
+            d[1].log()
+        )
+    };
+    let out = playwright("e2e/usage.spec.ts", env("live")).await;
+    if !out.status.success() {
+        let _ = d[1].ctl(&["vm", "stop", "meter", "--force"]).await;
+        panic!("{}", failed(&out, &d));
+    }
+
+    d[1].ctl(&["vm", "stop", "meter", "--force"]).await.unwrap();
+    run(&d[0], &["vm", "delete", "meter"]).await;
+    let until_ms = now_ms() + 1;
+
+    // VM 하나: 지운 VM도 id로 — 할당 구간(실효·보류·노드·누가), 붙은 볼륨 크기 구간
+    let detail = c.get(&format!("/usage/vms/{id}?period=1h")).await.unwrap();
+    assert_eq!(detail["deleted"], true, "{detail}");
+    let segments = detail["segments"].as_array().unwrap();
+    let seen = |key: &str| -> Vec<u64> {
+        let mut values: Vec<u64> = Vec::new();
+        for s in segments {
+            let v = s[key].as_u64().unwrap();
+            if values.last() != Some(&v) {
+                values.push(v);
+            }
+        }
+        values
+    };
+    assert_eq!(seen("vcpus"), [1, 2], "{detail}");
+    assert_eq!(seen("memory_mib"), [256, 512, 384], "{detail}");
+    // 보류: 스펙은 바뀌었는데 도는 VM은 아직 앞 값(aarch64는 vCPU·메모리 모두, x86_64는 메모리)
+    assert!(
+        segments
+            .iter()
+            .any(|s| s["memory_mib"] == 256 && s["configured_memory_mib"] == 512),
+        "{detail}"
+    );
+    if cfg!(target_arch = "aarch64") {
+        assert!(
+            segments
+                .iter()
+                .any(|s| s["vcpus"] == 1 && s["configured_vcpus"] == 2),
+            "{detail}"
+        );
+    }
+    // 노드는 도는 구간에만 있다: node1에서 돌다가 마이그레이션(Task가 연 구간)부터 node2
+    let node1 = c.get("/nodes/node1").await.unwrap()["id"].clone();
+    let nodes: Vec<&Value> = segments
+        .iter()
+        .filter(|s| s["power"] == "running")
+        .map(|s| &s["node"])
+        .collect();
+    let first_on_2 = nodes.iter().position(|n| **n == node2).expect("on node2");
+    assert!(nodes[..first_on_2].iter().all(|n| **n == node1), "{detail}");
+    assert!(nodes[first_on_2..].iter().all(|n| **n == node2), "{detail}");
+    assert!(
+        segments.iter().any(|s| s["node"] == node2
+            && s["changed_by"]["source"] == "task"
+            && s["changed_by"]["actor"] == "admin"),
+        "{detail}"
+    );
+    // 사람이 바꾼 구간은 누가(시험 하네스는 oplctl 라이브러리라 출처가 `api`)
+    assert!(
+        segments
+            .iter()
+            .any(|s| s["configured_memory_mib"] == 512 && s["changed_by"]["actor"] == "admin"),
+        "{detail}"
+    );
+    // 마지막 구간은 지우기에서 끝난다.
+    let last = segments.last().unwrap();
+    assert!(last["until_ms"].as_u64().unwrap() < until_ms, "{detail}");
+    let disks = detail["disks"].as_array().unwrap();
+    let sizes = |name: &str| -> Vec<u64> {
+        let mut values: Vec<u64> = Vec::new();
+        for disk in disks.iter().filter(|x| x["name"] == name) {
+            let v = disk["size_bytes"].as_u64().unwrap();
+            if values.last() != Some(&v) {
+                values.push(v);
+            }
+        }
+        values
+    };
+    assert_eq!(sizes("root"), [64 << 20], "{detail}");
+    assert_eq!(sizes("data"), [16 << 20, 32 << 20], "{detail}");
+    assert_eq!(sizes("data2"), [32 << 20], "{detail}");
+    let data_until = disks
+        .iter()
+        .filter(|x| x["name"] == "data")
+        .map(|x| x["until_ms"].as_u64().unwrap())
+        .max()
+        .unwrap();
+    let data2_from = disks
+        .iter()
+        .filter(|x| x["name"] == "data2")
+        .map(|x| x["from_ms"].as_u64().unwrap())
+        .min()
+        .unwrap();
+    assert!(data2_from >= data_until, "data2 replaces data: {detail}");
+    let totals = &detail["totals"];
+    assert!(totals["running_hours"].as_f64().unwrap() > 0.0, "{detail}");
+    assert!(
+        totals["vcpu_hours_allocated"].as_f64().unwrap() > 0.0,
+        "{detail}"
+    );
+
+    // 목록: 지운 VM은 `include=deleted`일 때만, 떼어 둔 볼륨은 붙지 않은 볼륨에
+    let list = c.get("/usage/vms?period=1h").await.unwrap();
+    assert_eq!(list["rows"], serde_json::json!([]), "{list}");
+    let list = c.get("/usage/vms?period=1h&include=deleted").await.unwrap();
+    assert_eq!(list["rows"][0]["name"], "meter", "{list}");
+    assert_eq!(list["rows"][0]["deleted"], true, "{list}");
+    let volumes = c
+        .get("/usage/volumes?period=1h&attached=false")
+        .await
+        .unwrap();
+    let names: Vec<&str> = volumes["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"data"), "{volumes}");
+
+    // 내보내기: 같은 질의(고정 창)는 바이트까지 같다.
+    let query = format!(
+        "/usage/export?kind=vms&format=csv&from={started_ms}&until={until_ms}&include=deleted"
+    );
+    let export = || async {
+        let resp = c
+            .request(reqwest::Method::GET, &query)
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.status().is_success(), "{}", resp.status());
+        assert!(resp.headers().contains_key("orbivisor-metering-index"));
+        resp.text().await.unwrap()
+    };
+    let (a, b) = (export().await, export().await);
+    assert_eq!(a, b);
+    let mut lines = a.lines();
+    assert!(
+        lines.next().unwrap().starts_with(
+            "period_from,period_until,tz,vm,name,folder,folder_path,deleted,template,running_hours,"
+        ),
+        "{a}"
+    );
+    let row = lines.next().unwrap_or_else(|| panic!("{a}"));
+    assert!(row.contains(&format!(",{id},meter,")), "{a}");
+    assert!(row.contains(",true,false,"), "{a}");
+
+    let out = playwright("e2e/usage.spec.ts", env("deleted")).await;
+    assert!(out.status.success(), "{}", failed(&out, &d));
+
+    for name in ["root", "data", "data2"] {
+        run(&d[0], &["volume", "delete", name]).await;
+    }
+    d[0].ctl(&["pool", "delete", "shared"]).await.unwrap();
+    for d in &mut d {
+        d.stop();
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+/// `check`가 참이 될 때까지 `wait`만큼 기다린다.
+async fn wait_for<F, Fut>(what: &str, wait: Duration, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = std::time::Instant::now() + wait;
+    while !check().await {
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+/// oplctl 명령 하나 — 실패하면 시험 실패
+async fn run(d: &Daemon, args: &[&str]) -> String {
+    d.ctl(args)
+        .await
+        .unwrap_or_else(|e| panic!("oplctl {args:?}: {e}"))
 }

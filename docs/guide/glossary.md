@@ -63,6 +63,16 @@
 | 실시간 | Live | 5초 지표, 오른쪽 위 점 |
 | 노드별 현황 | Nodes overview | 대시보드 노드 카드 묶음 |
 | VM별 사용량 | VM usage | 대시보드 상위 N 표 |
+| 사용량 | Usage | 기간별 계량 합 화면(`/usage`, 가상 머신 묶음)과 VM 모니터 › 사용량 보기(계획 87) — [사용량](usage.md) |
+| 계량 | Metering | 할당 구간과 사용 카운터를 원장(곁 장부)에 쌓는 일. VM을 지워도 남음 |
+| 할당 구간 | Allocation segment | 같은 청구 모양(전원·vCPU·메모리·붙은 볼륨·폴더)이 이어진 동안. 바뀔 때마다 새 구간 — 누가·무엇으로 바꿨나와 함께 |
+| 실효 / 보류 | Effective / Pending | 지금 QEMU가 가진 값 / 설정만 바뀌어 다음 재시작 때 될 값(◇ "다음 재시작 때"). 장부는 실효로 셈 |
+| 기준 실행 / 할당 | Basis running / allocated | vCPU·메모리를 돌던 동안만 셈 / 있는 동안 셈. 디스크는 늘 붙어 있던 동안 |
+| vCPU·시간, GiB·시간 | vCPU-hours, GiB-hours | 값 × 시간의 합. GiB = 1024 MiB, 반올림은 마지막 한 번 |
+| 덮음 | Coverage | 측정이 덮은 시간 ÷ 돌던 시간. 99 % 아래면 ⚠ |
+| 품질 | Quality | 칸마다의 표시(`partial`·`counter_reset`·`estimated`·`late`·`clock_skew`·`no_tap`·`no_blockstats`·`before_start`) |
+| 확정 | Final | 기간 끝 + 7일이 지났고 모든 시간이 닫힘 — 숫자가 더 바뀌지 않음. 반대는 "지금 시간 포함 — 확정 아님" |
+| 붙지 않은 볼륨 | Unattached volumes | 어느 VM에도 붙지 않은 동안의 볼륨 GiB·시간(사용량 화면의 탭) |
 | 유지보수 | Maintenance | 노드 비운 상태 |
 
 ## 화면 꾸미기와 설정
