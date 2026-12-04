@@ -4826,6 +4826,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/usage/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 같은 질의를 CSV·JSON으로(설계 §7.3): 열·차례 고정, UTC ISO 시각 + 시간대 열, 고정 소수 셋째 자리, 원 정수 칸. 만든 시각과
+         *     장부 위치는 본문이 아니라 머리(`Orbivisor-Generated-At`·`Orbivisor-Metering-Index`)에 — 같은 질의·같은 장부면 본문이
+         *     바이트까지 같다. 감사 로그에 `usage.export`.
+         */
+        get: operations["usage_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["usage_folders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/vms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["usage_vms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/vms/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["usage_vm"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/volumes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["usage_volumes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users": {
         parameters: {
             query?: never;
@@ -8038,6 +8123,50 @@ export interface components {
          * @enum {string}
          */
         BaselineSource: "auto" | "pinned";
+        /** @description VM 하나의 청구 모양(설계 §3.1 (가)). 앞 값과 다를 때만 사건이 된다. */
+        BillingShape: {
+            /**
+             * Format: int32
+             * @description 다음 재시작 때 될 메모리(스펙) — 실효와 다를 때만
+             */
+            configured_memory_mib?: number;
+            /**
+             * Format: int32
+             * @description 다음 재시작 때 될 vCPU(스펙) — 실효와 다를 때만
+             */
+            configured_vcpus?: number;
+            cpu_policy?: components["schemas"]["CpuPolicy"];
+            /** @description 붙은 볼륨 id(디스크 순서). 크기는 볼륨 사건에서 맞춘다([`attach_join`]). */
+            disks?: string[];
+            /** Format: uuid */
+            folder?: string;
+            hugepages?: components["schemas"]["PageSize"];
+            /**
+             * Format: int32
+             * @description 실효 메모리(MiB): 돌면 `memory_now()`(virtio-mem 꽂은 것 포함), 꺼져 있으면 스펙
+             */
+            memory_mib: number;
+            name: string;
+            /**
+             * Format: int32
+             * @description NIC 수와 그중 tap이 있는 것(사용자 모드 `user` 제외)
+             */
+            nics: number;
+            /** Format: int32 */
+            nics_tap: number;
+            /**
+             * Format: uuid
+             * @description 돌던 노드(정보용 — 청구 기준이 아님)
+             */
+            node?: string;
+            power: components["schemas"]["MeterPower"];
+            template?: boolean;
+            /**
+             * Format: int32
+             * @description 실효 vCPU: 돌면 도는 QEMU의 값(핫플러그 포함), 꺼져 있으면 스펙
+             */
+            vcpus: number;
+        };
         /**
          * @description BMC 연결. `from_fence`는 이 노드 `NodeFence`의 첫 Redfish·IPMI 방법을 그대로 읽기에 쓴다(전원 권한이 있는 계정 —
          *     읽기 전용 계정을 따로 두기를 권한다).
@@ -8592,6 +8721,20 @@ export interface components {
          * @enum {string}
          */
         ChangeSource: "api" | "web" | "cli" | "apply" | "terraform" | "task" | "system" | "assistant";
+        /** @description 누가·무엇으로 바꿨나(출처를 단 쓰기의 `ChangeMeta`에서) */
+        ChangedBy: {
+            actor?: string;
+            /**
+             * Format: uuid
+             * @description 감사 줄 id
+             */
+            request?: string;
+            source: components["schemas"]["ChangeSource"];
+            /** Format: uuid */
+            task?: string;
+            /** Format: uuid */
+            user_id?: string;
+        };
         /**
          * @description 업데이트 채널. APT 소스 파일의 `Components`가 된다.
          * @enum {string}
@@ -15465,6 +15608,11 @@ export interface components {
              */
             max_pct: number;
         };
+        /**
+         * @description 청구에서 본 전원: QEMU가 도는지(일시 정지·마이그레이션 중 포함)
+         * @enum {string}
+         */
+        MeterPower: "running" | "stopped" | "deleted";
         /** @description 계량 설정(`SettingsSpec.metering`). 리더가 모든 노드가 기능 `metering`을 알 때 한 번 `enabled: true`로 쓴다(설계 §8.2). */
         MeteringSettings: {
             /**
@@ -17517,6 +17665,17 @@ export interface components {
             backup_lock_days?: number | null;
             backups?: boolean;
             shared?: boolean;
+        };
+        /** @description 볼륨이 든 풀(그때의 이름·종류) */
+        PoolRef: {
+            /** @description 백엔드 종류(`dir`·`nfs`·`lvm-thin`·`zfs`·`rbd`·`lvm-shared` — 저장소 등급) */
+            backend?: string;
+            /**
+             * Format: uuid
+             * @description 풀 id. 풀 기록이 없으면 없다.
+             */
+            id?: string;
+            name: string;
         };
         PoolReport: {
             /**
@@ -22100,6 +22259,11 @@ export interface components {
             nexthop: string;
         };
         /**
+         * @description 단계 막대의 단위
+         * @enum {string}
+         */
+        Step: "hour" | "day" | "week" | "month" | "year";
+        /**
          * @description 단계의 동작
          * @enum {string}
          */
@@ -23872,6 +24036,242 @@ export interface components {
              * @default 0
              */
             used_bytes: number;
+        };
+        /**
+         * @description 기간 합. 시간·GiB·초는 소수 셋째 자리로 반올림한 값(정수에서 한 번), 원 정수 칸(`*_ms`·`cpu_ns`)으로 다시 셀 수 있다.
+         *     128비트 정수 칸은 글이다(JavaScript 수의 정밀도 밖).
+         */
+        UsageAmounts: {
+            /**
+             * Format: double
+             * @description 덮은 비율(0~1, 소수 셋째 자리): 측정이 덮은 시간 ÷ 사용 창 안에서 돌던 시간
+             */
+            coverage: number;
+            /** Format: int64 */
+            cpu_ns: number;
+            /**
+             * Format: double
+             * @description QEMU 프로세스 CPU 초
+             */
+            cpu_seconds: number;
+            disk_byte_ms: string;
+            /**
+             * Format: double
+             * @description 붙은 볼륨 GiB·시간(전원 무관)
+             */
+            disk_gib_hours: number;
+            /** Format: int64 */
+            disk_read_bytes: number;
+            /** Format: int64 */
+            disk_read_ops: number;
+            /** Format: int64 */
+            disk_write_bytes: number;
+            /** Format: int64 */
+            disk_write_ops: number;
+            /** Format: int64 */
+            measured_ms: number;
+            /**
+             * Format: double
+             * @description 메모리 GiB·시간(할당, GiB = 1024 MiB)
+             */
+            memory_gib_hours_allocated: number;
+            /**
+             * Format: double
+             * @description 메모리 GiB·시간(실행)
+             */
+            memory_gib_hours_running: number;
+            memory_mib_ms_allocated: string;
+            memory_mib_ms_running: string;
+            /**
+             * Format: int64
+             * @description 게스트 기준 받은 바이트
+             */
+            net_rx_bytes: number;
+            /** Format: int64 */
+            net_rx_packets: number;
+            /** Format: int64 */
+            net_tx_bytes: number;
+            /** Format: int64 */
+            net_tx_packets: number;
+            /** Format: int64 */
+            present_ms: number;
+            /** @description 품질 표시(`partial`·`counter_reset`·`estimated`·`late`·`clock_skew`·`no_tap`·`no_blockstats`·`before_start`) */
+            quality: string[];
+            /**
+             * Format: double
+             * @description 돌던 시간
+             */
+            running_hours: number;
+            /** Format: int64 */
+            running_ms: number;
+            /**
+             * Format: double
+             * @description vCPU·시간(할당 — 있던 동안, 전원 무관)
+             */
+            vcpu_hours_allocated: number;
+            /**
+             * Format: double
+             * @description vCPU·시간(실행 — 돌던 동안)
+             */
+            vcpu_hours_running: number;
+            vcpu_ms_allocated: string;
+            vcpu_ms_running: string;
+        };
+        /** @description 단계 막대 하나 */
+        UsageBar: components["schemas"]["UsageAmounts"] & {
+            /** Format: int64 */
+            from_ms: number;
+            /** @description 그 조각이 시작한 지역 날짜·시각(`2026-12-03`, `2026-12`, `2026-12-03 14:00`) */
+            label: string;
+            /** Format: int64 */
+            until_ms: number;
+        };
+        /** @description 붙어 있던 볼륨의 크기 구간 */
+        UsageDisk: {
+            /** Format: int64 */
+            from_ms: number;
+            name: string;
+            pool: components["schemas"]["PoolRef"];
+            power: components["schemas"]["MeterPower"];
+            /** Format: int64 */
+            size_bytes: number;
+            /** Format: int64 */
+            until_ms: number;
+            /** Format: uuid */
+            volume: string;
+        };
+        /** @description `GET /usage/folders` */
+        UsageFolderList: components["schemas"]["UsagePeriod"] & {
+            rows: components["schemas"]["UsageFolderRow"][];
+        };
+        /** @description 폴더 한 줄(그 아래 폴더 포함) */
+        UsageFolderRow: components["schemas"]["UsageAmounts"] & {
+            /** @description 지운 폴더(그 몫은 그 아래로 셈하지 않고 루트에만 든다) */
+            deleted: boolean;
+            /**
+             * Format: uuid
+             * @description 없으면 루트
+             */
+            folder?: string;
+            /** @description 경로(지금 있는 폴더는 지금 경로, 지운 폴더는 그때 경로) */
+            path: string;
+            /** @description 이 폴더와 그 아래에 있던 VM 수 */
+            vms: number;
+        };
+        /** @description 모든 사용량 답의 머리 */
+        UsagePeriod: {
+            /** @description 확정: 끝 + 7일이 지났고 열린 칸이 없다(청구서에 쓸 기간) */
+            final: boolean;
+            /**
+             * Format: int64
+             * @description 할당 구간 창 [from, until)(유닉스 ms — 끝은 지금으로 묶임)
+             */
+            from_ms: number;
+            /**
+             * Format: int64
+             * @description 볼 수 없는 폴더에 있던 구간 수(그 몫은 빠졌다)
+             */
+            hidden_segments: number;
+            /** @description 경계가 모두 정시다(정시가 아닌 시간대 오프셋·접은 날 합이면 거짓 — 사용 칸은 시간·날 단위로 맞춰진다) */
+            hour_aligned: boolean;
+            /** @description 아직 닫지 않은 시간(노드의 열린 칸)을 더했다 — 확정 아님 */
+            open: boolean;
+            /**
+             * Format: int64
+             * @description 계량을 처음 켠 시각(없으면 아직 켜지 않음)
+             */
+            started_ms?: number;
+            tz: string;
+            /** Format: int64 */
+            until_ms: number;
+            /** @description 사용 칸(UTC 정시 칸)이 덮은 창 */
+            window: components["schemas"]["UsageWindow"];
+        };
+        /** @description 할당 구간 하나(VM 하나 질의) */
+        UsageSegment: components["schemas"]["BillingShape"] & {
+            /** @description 시각이 앞서 본 리더 시각이다(출처 없는 쓰기) */
+            approx_time?: boolean;
+            /** @description 이 구간을 연 바뀜의 출처(없으면 시스템) */
+            changed_by?: components["schemas"]["ChangedBy"];
+            /** @description 그때 폴더 경로 */
+            folder_path: string;
+            /** Format: int64 */
+            from_ms: number;
+            /** Format: int64 */
+            raft_index: number;
+            /** Format: int64 */
+            until_ms: number;
+        };
+        /** @description `GET /usage/vms/{key}` */
+        UsageVmDetail: components["schemas"]["UsagePeriod"] & {
+            bars: components["schemas"]["UsageBar"][];
+            deleted: boolean;
+            disks: components["schemas"]["UsageDisk"][];
+            name: string;
+            segments: components["schemas"]["UsageSegment"][];
+            step: components["schemas"]["Step"];
+            totals: components["schemas"]["UsageAmounts"];
+            /** Format: uuid */
+            vm: string;
+        };
+        /** @description `GET /usage/vms` */
+        UsageVmList: components["schemas"]["UsagePeriod"] & {
+            rows: components["schemas"]["UsageVmRow"][];
+            /** @description 거른 뒤 모든 줄 수(쪽과 무관) */
+            total_rows: number;
+            /** @description 거른 모든 줄의 합(쪽과 무관) */
+            totals: components["schemas"]["UsageAmounts"];
+        };
+        /** @description VM 한 줄 */
+        UsageVmRow: components["schemas"]["UsageAmounts"] & {
+            /** @description 지금은 지운 VM */
+            deleted: boolean;
+            /** Format: uuid */
+            folder?: string;
+            /** @description 그때 폴더 경로(루트면 `/`) */
+            folder_path: string;
+            /** @description 기간 안 마지막 이름 */
+            name: string;
+            template: boolean;
+            /** Format: uuid */
+            vm: string;
+        };
+        /** @description `GET /usage/volumes` */
+        UsageVolumeList: components["schemas"]["UsagePeriod"] & {
+            rows: components["schemas"]["UsageVolumeRow"][];
+        };
+        /** @description 볼륨 한 줄 */
+        UsageVolumeRow: {
+            byte_ms: string;
+            deleted: boolean;
+            /**
+             * Format: uuid
+             * @description 풀의 폴더(그때)
+             */
+            folder?: string;
+            /** Format: double */
+            gib_hours: number;
+            /**
+             * Format: int64
+             * @description 고른 동안(붙지 않은·붙은·전부)의 길이
+             */
+            ms: number;
+            name: string;
+            pool: components["schemas"]["PoolRef"];
+            /**
+             * Format: int64
+             * @description 기간 안 마지막 크기
+             */
+            size_bytes: number;
+            /** Format: uuid */
+            volume: string;
+        };
+        /** @description 사용 칸이 덮은 창 */
+        UsageWindow: {
+            /** Format: int64 */
+            from_ms: number;
+            /** Format: int64 */
+            until_ms: number;
         };
         UserView: {
             /** Format: uuid */
@@ -35632,6 +36032,335 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    usage_export: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 고정 기간: 롤링 `1h`·`1d`·`1w`·`1mo`·`1y`(지금 끝), 달력 `today`·`yesterday`·`this_week`·`prev_week`·`this_month`·
+                 *     `prev_month`·`this_year`·`prev_year`, 또는 `custom`(`from`·`until`). `from`이 없으면 기본 `this_month`
+                 */
+                period?: string;
+                /** @description 시작(유닉스 밀리초 또는 RFC 3339) */
+                from?: string;
+                /** @description 끝(유닉스 밀리초 또는 RFC 3339, 없으면 지금 — 지금 뒤면 지금) */
+                until?: string;
+                /** @description 달력 경계의 시간대(IANA 이름, 기본 `UTC`) */
+                tz?: string;
+                /** @description 이 폴더(VM 폴더 id)와 그 아래에 있던 구간만 */
+                folder?: string;
+                /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
+                q?: string;
+                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도) */
+                include?: string;
+                /**
+                 * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
+                 *     `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
+                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+                 */
+                sort?: string;
+                /** @description 쪽(1부터) */
+                page?: number;
+                /** @description 쪽마다 줄 수(1~1000, 기본 100) */
+                per_page?: number;
+                /** @description VM 하나의 단계 막대: `hour`·`day`·`week`·`month`·`year`(기본 — 기간 2일까지 시간, 62일까지 날, 2년까지 달, 그 위 해) */
+                step?: string;
+                /** @description 볼륨: `false`면 붙지 않은 동안만, `true`면 붙은 동안만, 없으면 전부 */
+                attached?: boolean;
+                /** @description 내보내기: `vms`·`vm`·`folders`·`volumes` */
+                kind?: string;
+                /** @description 내보내기: `csv`(기본)·`json` */
+                format?: string;
+                /** @description 내보내기 `kind=vm`의 VM(id 또는 이름) */
+                vm?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV (RFC 4180, UTF-8, LF) or JSON (`format=json`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    usage_folders: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 고정 기간: 롤링 `1h`·`1d`·`1w`·`1mo`·`1y`(지금 끝), 달력 `today`·`yesterday`·`this_week`·`prev_week`·`this_month`·
+                 *     `prev_month`·`this_year`·`prev_year`, 또는 `custom`(`from`·`until`). `from`이 없으면 기본 `this_month`
+                 */
+                period?: string;
+                /** @description 시작(유닉스 밀리초 또는 RFC 3339) */
+                from?: string;
+                /** @description 끝(유닉스 밀리초 또는 RFC 3339, 없으면 지금 — 지금 뒤면 지금) */
+                until?: string;
+                /** @description 달력 경계의 시간대(IANA 이름, 기본 `UTC`) */
+                tz?: string;
+                /** @description 이 폴더(VM 폴더 id)와 그 아래에 있던 구간만 */
+                folder?: string;
+                /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
+                q?: string;
+                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도) */
+                include?: string;
+                /**
+                 * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
+                 *     `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
+                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+                 */
+                sort?: string;
+                /** @description 쪽(1부터) */
+                page?: number;
+                /** @description 쪽마다 줄 수(1~1000, 기본 100) */
+                per_page?: number;
+                /** @description VM 하나의 단계 막대: `hour`·`day`·`week`·`month`·`year`(기본 — 기간 2일까지 시간, 62일까지 날, 2년까지 달, 그 위 해) */
+                step?: string;
+                /** @description 볼륨: `false`면 붙지 않은 동안만, `true`면 붙은 동안만, 없으면 전부 */
+                attached?: boolean;
+                /** @description 내보내기: `vms`·`vm`·`folders`·`volumes` */
+                kind?: string;
+                /** @description 내보내기: `csv`(기본)·`json` */
+                format?: string;
+                /** @description 내보내기 `kind=vm`의 VM(id 또는 이름) */
+                vm?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageFolderList"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    usage_vms: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 고정 기간: 롤링 `1h`·`1d`·`1w`·`1mo`·`1y`(지금 끝), 달력 `today`·`yesterday`·`this_week`·`prev_week`·`this_month`·
+                 *     `prev_month`·`this_year`·`prev_year`, 또는 `custom`(`from`·`until`). `from`이 없으면 기본 `this_month`
+                 */
+                period?: string;
+                /** @description 시작(유닉스 밀리초 또는 RFC 3339) */
+                from?: string;
+                /** @description 끝(유닉스 밀리초 또는 RFC 3339, 없으면 지금 — 지금 뒤면 지금) */
+                until?: string;
+                /** @description 달력 경계의 시간대(IANA 이름, 기본 `UTC`) */
+                tz?: string;
+                /** @description 이 폴더(VM 폴더 id)와 그 아래에 있던 구간만 */
+                folder?: string;
+                /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
+                q?: string;
+                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도) */
+                include?: string;
+                /**
+                 * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
+                 *     `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
+                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+                 */
+                sort?: string;
+                /** @description 쪽(1부터) */
+                page?: number;
+                /** @description 쪽마다 줄 수(1~1000, 기본 100) */
+                per_page?: number;
+                /** @description VM 하나의 단계 막대: `hour`·`day`·`week`·`month`·`year`(기본 — 기간 2일까지 시간, 62일까지 날, 2년까지 달, 그 위 해) */
+                step?: string;
+                /** @description 볼륨: `false`면 붙지 않은 동안만, `true`면 붙은 동안만, 없으면 전부 */
+                attached?: boolean;
+                /** @description 내보내기: `vms`·`vm`·`folders`·`volumes` */
+                kind?: string;
+                /** @description 내보내기: `csv`(기본)·`json` */
+                format?: string;
+                /** @description 내보내기 `kind=vm`의 VM(id 또는 이름) */
+                vm?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageVmList"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    usage_vm: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 고정 기간: 롤링 `1h`·`1d`·`1w`·`1mo`·`1y`(지금 끝), 달력 `today`·`yesterday`·`this_week`·`prev_week`·`this_month`·
+                 *     `prev_month`·`this_year`·`prev_year`, 또는 `custom`(`from`·`until`). `from`이 없으면 기본 `this_month`
+                 */
+                period?: string;
+                /** @description 시작(유닉스 밀리초 또는 RFC 3339) */
+                from?: string;
+                /** @description 끝(유닉스 밀리초 또는 RFC 3339, 없으면 지금 — 지금 뒤면 지금) */
+                until?: string;
+                /** @description 달력 경계의 시간대(IANA 이름, 기본 `UTC`) */
+                tz?: string;
+                /** @description 이 폴더(VM 폴더 id)와 그 아래에 있던 구간만 */
+                folder?: string;
+                /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
+                q?: string;
+                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도) */
+                include?: string;
+                /**
+                 * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
+                 *     `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
+                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+                 */
+                sort?: string;
+                /** @description 쪽(1부터) */
+                page?: number;
+                /** @description 쪽마다 줄 수(1~1000, 기본 100) */
+                per_page?: number;
+                /** @description VM 하나의 단계 막대: `hour`·`day`·`week`·`month`·`year`(기본 — 기간 2일까지 시간, 62일까지 날, 2년까지 달, 그 위 해) */
+                step?: string;
+                /** @description 볼륨: `false`면 붙지 않은 동안만, `true`면 붙은 동안만, 없으면 전부 */
+                attached?: boolean;
+                /** @description 내보내기: `vms`·`vm`·`folders`·`volumes` */
+                kind?: string;
+                /** @description 내보내기: `csv`(기본)·`json` */
+                format?: string;
+                /** @description 내보내기 `kind=vm`의 VM(id 또는 이름) */
+                vm?: string;
+            };
+            header?: never;
+            path: {
+                /** @description VM id (also of a deleted VM) or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageVmDetail"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    usage_volumes: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 고정 기간: 롤링 `1h`·`1d`·`1w`·`1mo`·`1y`(지금 끝), 달력 `today`·`yesterday`·`this_week`·`prev_week`·`this_month`·
+                 *     `prev_month`·`this_year`·`prev_year`, 또는 `custom`(`from`·`until`). `from`이 없으면 기본 `this_month`
+                 */
+                period?: string;
+                /** @description 시작(유닉스 밀리초 또는 RFC 3339) */
+                from?: string;
+                /** @description 끝(유닉스 밀리초 또는 RFC 3339, 없으면 지금 — 지금 뒤면 지금) */
+                until?: string;
+                /** @description 달력 경계의 시간대(IANA 이름, 기본 `UTC`) */
+                tz?: string;
+                /** @description 이 폴더(VM 폴더 id)와 그 아래에 있던 구간만 */
+                folder?: string;
+                /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
+                q?: string;
+                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도) */
+                include?: string;
+                /**
+                 * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
+                 *     `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
+                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+                 */
+                sort?: string;
+                /** @description 쪽(1부터) */
+                page?: number;
+                /** @description 쪽마다 줄 수(1~1000, 기본 100) */
+                per_page?: number;
+                /** @description VM 하나의 단계 막대: `hour`·`day`·`week`·`month`·`year`(기본 — 기간 2일까지 시간, 62일까지 날, 2년까지 달, 그 위 해) */
+                step?: string;
+                /** @description 볼륨: `false`면 붙지 않은 동안만, `true`면 붙은 동안만, 없으면 전부 */
+                attached?: boolean;
+                /** @description 내보내기: `vms`·`vm`·`folders`·`volumes` */
+                kind?: string;
+                /** @description 내보내기: `csv`(기본)·`json` */
+                format?: string;
+                /** @description 내보내기 `kind=vm`의 VM(id 또는 이름) */
+                vm?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageVolumeList"];
                 };
             };
             "4XX": {

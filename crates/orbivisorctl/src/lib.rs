@@ -30,6 +30,7 @@ mod sdn;
 mod simulate;
 mod template;
 mod two_factor;
+mod usage;
 mod vm_export;
 mod vmware;
 #[cfg(test)]

@@ -832,6 +832,7 @@ impl Member {
             state.trusted_proxies = config.api.trusted_proxies.clone();
             state.audit = audit;
             state.metrics = Some(metrics_source);
+            state.open_usage = Some(meter_collector.clone());
             state.alerts = Some(alert_book);
             state.guest = Some(guest.clone());
             state.file_restore = file_sessions.clone();

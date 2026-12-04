@@ -845,6 +845,21 @@ impl Cluster {
         Ok(self.ledger()?.usage_of(vm, day)?)
     }
 
+    /// 질의 읽기(계획 87-4): [`crate::metering::Ledger::read`]. 주체 요약에는 이 노드가 적용한 Raft index를 단다. 큰 범위는
+    /// 오래 걸리므로 부르는 쪽이 막히는 스레드에서 부른다.
+    pub fn metering_read(
+        &self,
+        req: &crate::metering::LedgerRead,
+        budget: usize,
+    ) -> Result<crate::metering::LedgerReply, ClusterError> {
+        let index = self.revision();
+        let mut reply = self.ledger()?.read(req, budget)?;
+        if let crate::metering::LedgerReply::Subjects { index: i, .. } = &mut reply {
+            *i = index;
+        }
+        Ok(reply)
+    }
+
     /// 곁 장부 내용의 요약(FNV) — 구성원끼리 견준다.
     pub fn metering_digest(&self) -> Result<u64, ClusterError> {
         Ok(self.ledger()?.digest()?)

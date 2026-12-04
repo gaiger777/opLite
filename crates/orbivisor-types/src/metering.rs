@@ -104,7 +104,7 @@ impl MeteringSettings {
 
 /// 청구에서 본 전원: QEMU가 도는지(일시 정지·마이그레이션 중 포함)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = MeterPower))]
 #[serde(rename_all = "snake_case")]
 pub enum Power {
     Running,

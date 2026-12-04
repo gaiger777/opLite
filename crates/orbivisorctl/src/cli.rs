@@ -66,6 +66,8 @@ enum Output {
     Json,
     /// HAProxy `server` 줄(`cluster api-endpoints`만)
     Haproxy,
+    /// CSV(`usage`만 — 서버 내보내기 그대로)
+    Csv,
 }
 
 #[derive(Subcommand)]
@@ -266,6 +268,9 @@ enum Cmd {
     },
     /// 설정 이력(계획 73): 누가·언제·어디서·왜 바꿨나(`history show`는 줄 하나의 비교)
     History(crate::history::HistoryArgs),
+    /// 사용량(계획 87): VM별 기간 합(vCPU·메모리·디스크 GiB·시간, CPU 초, 받은/보낸 바이트·패킷), `usage vm`·`usage folders`·
+    /// `usage volumes --unattached`, `-o csv`는 결정적 내보내기
+    Usage(crate::usage::UsageArgs),
     /// 설정 되돌리기(계획 73): 리소스 하나를 이력 줄로(지운 것은 같은 id로 살림), 또는 `--at`으로 여러 개를 한 시점으로
     Restore(crate::history::RestoreArgs),
     /// 적용 묶음의 드리프트(선언과 실제의 차이·누가 바꿨나) — 끝 코드 0 없음, 1 있음
@@ -7286,6 +7291,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
     {
         bail!("-o haproxy is only for `orbivisorctl cluster api-endpoints`");
     }
+    if cli.output == Output::Csv && !matches!(cli.cmd, Cmd::Usage(_)) {
+        bail!("-o csv is only for `orbivisorctl usage`");
+    }
     let (load_path, config_path) = match cli.config.clone() {
         Some(path) => (path.clone(), path),
         None => default_paths(),
@@ -7811,6 +7819,14 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Set { cmd } => Box::pin(crate::declarative::set(&client, cmd, json_out, out)).await?,
         Cmd::History(args) => {
             Box::pin(crate::history::history(&client, args, json_out, out)).await?
+        }
+        Cmd::Usage(args) => {
+            let output = match cli.output {
+                Output::Csv => crate::usage::UsageOut::Csv,
+                Output::Json => crate::usage::UsageOut::Json,
+                _ => crate::usage::UsageOut::Table,
+            };
+            Box::pin(crate::usage::usage(&client, args, output, out)).await?
         }
         Cmd::Restore(args) => {
             Box::pin(crate::history::restore(&client, args, json_out, out)).await?

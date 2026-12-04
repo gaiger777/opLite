@@ -3669,3 +3669,47 @@ async fn members_serve_their_configuration_history() {
         .unwrap();
     assert_eq!(timeline.first().map(|r| r.id), Some(v.id));
 }
+
+/// 계량 장부 질의 읽기(계획 87-4 — 관찰 노드·빈 구간이 있는 구성원의 API가 구성원에게 묻는다): 구성원은 자기 장부를 읽어
+/// 적용한 index와 함께 답한다.
+#[tokio::test]
+async fn members_serve_ledger_reads() {
+    use orbivisor_cluster::metering::{LedgerRead, LedgerReply};
+    let (_ca, _root, nodes) = start(2).await;
+    let reply = nodes[1]
+        .peers
+        .read_ledger(nodes[0].id(), &nodes[0].addr, LedgerRead::Subjects, WAIT)
+        .await
+        .unwrap()
+        .expect("the RPC is known");
+    match reply {
+        LedgerReply::Subjects { index, state, .. } => {
+            assert_eq!(index, nodes[0].cluster.revision());
+            assert!(state.gaps.is_empty(), "{state:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let usage = nodes[1]
+        .peers
+        .read_ledger(
+            nodes[0].id(),
+            &nodes[0].addr,
+            LedgerRead::Usage {
+                from_day: 0,
+                to_day: 1,
+                vms: vec![],
+                after: None,
+            },
+            WAIT,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        usage,
+        LedgerReply::Usage {
+            rows: vec![],
+            next: None
+        }
+    );
+}

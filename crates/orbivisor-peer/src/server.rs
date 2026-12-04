@@ -719,6 +719,35 @@ impl Peer for PeerService {
         Ok(Response::new(page))
     }
 
+    async fn read_ledger(
+        &self,
+        req: Request<orbivisor_cluster::metering::LedgerRead>,
+    ) -> Result<Response<orbivisor_cluster::metering::LedgerReply>, Status> {
+        self.authorize(&req)?;
+        if self.cluster.mode() == orbivisor_cluster::store::NodeMode::Observer {
+            return Err(Status::failed_precondition(
+                "an observer node has no metering ledger",
+            ));
+        }
+        // 빈 구간이 있는 장부로는 답하지 않는다(질의하는 노드가 다른 구성원에게 묻는다).
+        let state = self
+            .cluster
+            .metering_state()
+            .map_err(|e| Status::internal(e.to_string()))?;
+        if !state.gaps.is_empty() {
+            return Err(Status::failed_precondition(
+                "this member's metering ledger misses a range",
+            ));
+        }
+        let cluster = self.cluster.clone();
+        let r = req.into_inner();
+        let reply = self
+            .offload(async move { cluster.metering_read(&r, MAX_METERING_PAGE_BYTES) })
+            .await?
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(reply))
+    }
+
     async fn read_open_usage(
         &self,
         req: Request<OpenUsageRequest>,

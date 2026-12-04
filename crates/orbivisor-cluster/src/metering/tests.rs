@@ -801,6 +801,83 @@ fn slot_rows_round_trip() {
     assert!(decode_slots(b"junk").is_err());
 }
 
+/// 질의 읽기(계획 87-4): 날 범위·VM 거르기, 예산으로 끊은 쪽을 이어 읽으면 한 번에 읽은 것과 같고, 사건은 주체마다.
+#[test]
+fn query_reads_page_by_budget_and_filter_by_vm() {
+    let l = Ledger::open_in_memory().unwrap();
+    let day0 = utc_day(T0) as u64;
+    for vm in 1..=3u128 {
+        for d in 0..4u64 {
+            put(&l, 10 + d, &[slot(vm, (day0 + d) * 24 + 5, 7, 0, 100)]);
+        }
+    }
+    l.import(&MeteringPage {
+        events: vec![vm_event(1, 3, T0, EventKind::Created)],
+        ..MeteringPage::default()
+    })
+    .unwrap();
+    let usage = |vms: Vec<Uuid>, after, budget| match l
+        .read(
+            &LedgerRead::Usage {
+                from_day: day0 as u32 + 1,
+                to_day: day0 as u32 + 2,
+                vms,
+                after,
+            },
+            budget,
+        )
+        .unwrap()
+    {
+        LedgerReply::Usage { rows, next } => (rows, next),
+        other => panic!("{other:?}"),
+    };
+    let (all, next) = usage(vec![], None, usize::MAX);
+    assert_eq!(next, None);
+    assert_eq!(all.len(), 6, "two days × three VMs");
+    assert!(
+        all.iter()
+            .all(|(d, _, s)| s.len() == 1 && s[0].hour / 24 == *d as u64)
+    );
+    // 한 줄씩 끊어 읽기
+    let mut paged = Vec::new();
+    let mut after = None;
+    loop {
+        let (rows, next) = usage(vec![], after, 1);
+        paged.extend(rows);
+        match next {
+            Some(n) => after = Some(n),
+            None => break,
+        }
+    }
+    assert_eq!(paged, all);
+    let (two, _) = usage(vec![Uuid::from_u128(2)], None, usize::MAX);
+    assert_eq!(two.len(), 2);
+    assert!(two.iter().all(|(_, vm, _)| *vm == Uuid::from_u128(2)));
+    let (_, next) = usage(vec![Uuid::from_u128(2), Uuid::from_u128(3)], None, 1);
+    assert_eq!(next, Some((day0 as u32 + 1, Uuid::from_u128(2))));
+    match l
+        .read(
+            &LedgerRead::Events {
+                kind: SubjectKind::Vm,
+                ids: vec![Uuid::from_u128(1), Uuid::from_u128(2)],
+            },
+            usize::MAX,
+        )
+        .unwrap()
+    {
+        LedgerReply::Events { events } => {
+            assert_eq!(events.len(), 2);
+            assert_eq!(events[0].1.len(), 1);
+            assert!(events[1].1.is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+    match l.read(&LedgerRead::Subjects, usize::MAX).unwrap() {
+        LedgerReply::Subjects { subjects, .. } => assert_eq!(subjects.len(), 1),
+        other => panic!("{other:?}"),
+    }
+}
+
 fn vm_event(id: u128, index: u64, at: u64, kind: EventKind) -> MeterEvent {
     MeterEvent {
         subject: Uuid::from_u128(id),

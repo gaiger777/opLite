@@ -135,6 +135,57 @@ pub enum MeteringCursor {
     Usage { vm: Uuid, day: u32 },
 }
 
+/// 질의 읽기 하나(계획 87-4, [`Ledger::read`] — 노드 사이 RPC `ReadLedger`도 같은 모양)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "read", rename_all = "snake_case")]
+pub enum LedgerRead {
+    /// 주체 요약 전체와 빈 구간·켜진 구간
+    Subjects,
+    /// 주체들의 사건(Raft index 차례)
+    Events { kind: SubjectKind, ids: Vec<Uuid> },
+    /// UTC 날 `[from_day, to_day]`의 시간 칸(`vms`가 비면 모든 VM), `after` 다음부터
+    Usage {
+        from_day: u32,
+        to_day: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        vms: Vec<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<(u32, Uuid)>,
+    },
+    /// UTC 날 `[from_day, to_day]`의 날 합(보존이 접은 날)
+    Daily {
+        from_day: u32,
+        to_day: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        vms: Vec<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<(u32, Uuid)>,
+    },
+}
+
+/// 질의 읽기의 답
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "read", rename_all = "snake_case")]
+pub enum LedgerReply {
+    Subjects {
+        /// 답한 구성원이 적용한 Raft index(내보내기 머리 `Orbivisor-Metering-Index`)
+        index: u64,
+        state: LedgerState,
+        subjects: Vec<(SubjectKind, Uuid, SubjectInfo)>,
+    },
+    Events {
+        events: Vec<(Uuid, Vec<MeterEvent>)>,
+    },
+    Usage {
+        rows: Vec<(u32, Uuid, Vec<UsageSlot>)>,
+        next: Option<(u32, Uuid)>,
+    },
+    Daily {
+        rows: Vec<(u32, Uuid, UsageTotals)>,
+        next: Option<(u32, Uuid)>,
+    },
+}
+
 /// 곁 장부의 빈 구간·켜진 구간(진단·질의)
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerState {
@@ -616,6 +667,99 @@ impl Ledger {
         get_json(&txn.open_table(META)?, KEY_PRUNED_DAY)
     }
 
+    /// 질의 읽기(계획 87-4 — 설계 §7). 시간 칸·날 합은 답이 `budget` 바이트(JSON 견적)를 넘으면 줄 경계에서 끊고 `next`로
+    /// 이어 읽게 한다(노드 사이 RPC의 한 쪽). 사건은 고른 주체 전부(부르는 쪽이 주체를 나눠 묻는다).
+    pub fn read(&self, req: &LedgerRead, budget: usize) -> Result<LedgerReply, StoreError> {
+        let txn = self.db.begin_read()?;
+        match req {
+            LedgerRead::Subjects => {
+                let meta = txn.open_table(META)?;
+                let state = LedgerState {
+                    instance: self.instance,
+                    gaps: get_json(&meta, KEY_GAPS)?.unwrap_or_default(),
+                    active: get_json(&meta, KEY_ACTIVE)?.unwrap_or_default(),
+                };
+                let table = txn.open_table(SUBJECTS)?;
+                let mut subjects = Vec::new();
+                for item in table.iter()? {
+                    let (k, v) = item?;
+                    let (kind, id) = k.value();
+                    if let Some(kind) = SubjectKind::from_code(kind) {
+                        subjects.push((
+                            kind,
+                            Uuid::from_u128(id),
+                            serde_json::from_slice(v.value())?,
+                        ));
+                    }
+                }
+                Ok(LedgerReply::Subjects {
+                    index: 0,
+                    state,
+                    subjects,
+                })
+            }
+            LedgerRead::Events { kind, ids } => {
+                let table = txn.open_table(EVENTS)?;
+                let code = kind.code();
+                let mut events = Vec::with_capacity(ids.len());
+                for id in ids {
+                    let k = id.as_u128();
+                    let mut list = Vec::new();
+                    for item in table.range((code, k, 0)..=(code, k, u64::MAX))? {
+                        list.push(decode_event(item?.1.value().1)?);
+                    }
+                    events.push((*id, list));
+                }
+                Ok(LedgerReply::Events { events })
+            }
+            LedgerRead::Usage {
+                from_day,
+                to_day,
+                vms,
+                after,
+            } => {
+                let table = txn.open_table(USAGE_DAY)?;
+                let mut rows = Vec::new();
+                let next = scan_days(
+                    &table,
+                    (*from_day, *to_day),
+                    vms,
+                    *after,
+                    budget,
+                    |day, vm, bytes| {
+                        let slots: Vec<UsageSlot> =
+                            decode_slots(bytes)?.into_iter().map(|s| s.slot).collect();
+                        let size = slots.len() * SLOT_JSON_BYTES;
+                        rows.push((day, vm, slots));
+                        Ok(size)
+                    },
+                )?;
+                Ok(LedgerReply::Usage { rows, next })
+            }
+            LedgerRead::Daily {
+                from_day,
+                to_day,
+                vms,
+                after,
+            } => {
+                let table = txn.open_table(USAGE_DAILY)?;
+                let mut rows = Vec::new();
+                let next = scan_days(
+                    &table,
+                    (*from_day, *to_day),
+                    vms,
+                    *after,
+                    budget,
+                    |day, vm, bytes| {
+                        rows.push((day, vm, decode_totals(bytes)?));
+                        Ok(SLOT_JSON_BYTES)
+                    },
+                )?;
+                Ok(LedgerReply::Daily { rows, next })
+            }
+        }
+    }
+
     /// 파일 크기를 재는 시험용 쓰기(사건 하나)
     #[cfg(test)]
     fn write_events(&self, events: &[MeterEvent]) -> Result<(), StoreError> {
@@ -624,6 +768,61 @@ impl Ledger {
             ..MeteringPage::default()
         })
     }
+}
+
+/// 시간 칸 하나의 JSON 견적(바이트 예산 셈)
+const SLOT_JSON_BYTES: usize = 480;
+
+/// 날 범위 `[from, to]`의 줄을 (날, VM) 차례로 `after` 다음부터 훑는다. `vms`가 있으면 그 VM만(날마다 찾음). `take`가 줄의
+/// 견적 바이트를 돌려주고, 합이 `budget`을 넘으면 그 줄 뒤에서 멈춰 다음 자리를 돌려준다.
+fn scan_days(
+    table: &impl ReadableTable<(u32, u128), &'static [u8]>,
+    (from, to): (u32, u32),
+    vms: &[Uuid],
+    after: Option<(u32, Uuid)>,
+    budget: usize,
+    mut take: impl FnMut(u32, Uuid, &[u8]) -> Result<usize, StoreError>,
+) -> Result<Option<(u32, Uuid)>, StoreError> {
+    use std::ops::Bound;
+    if from > to {
+        return Ok(None);
+    }
+    let mut used = 0usize;
+    let start = match after {
+        Some((d, vm)) => Bound::Excluded((d, vm.as_u128())),
+        None => Bound::Included((from, 0u128)),
+    };
+    if vms.is_empty() {
+        for item in table.range((start, Bound::Included((to, u128::MAX))))? {
+            let (k, v) = item?;
+            let (day, vm) = k.value();
+            used += take(day, Uuid::from_u128(vm), v.value())?;
+            if used >= budget {
+                return Ok(Some((day, Uuid::from_u128(vm))));
+            }
+        }
+        return Ok(None);
+    }
+    let mut sorted: Vec<u128> = vms.iter().map(|v| v.as_u128()).collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let first = after.map_or(from, |(d, _)| d);
+    for day in first..=to {
+        for vm in &sorted {
+            if let Some((d, a)) = after
+                && (day, *vm) <= (d, a.as_u128())
+            {
+                continue;
+            }
+            if let Some(v) = table.get((day, *vm))? {
+                used += take(day, Uuid::from_u128(*vm), v.value())?;
+                if used >= budget {
+                    return Ok(Some((day, Uuid::from_u128(*vm))));
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// 날 줄 하나에 칸들을 합친다: 같은 칸 열쇠(시간, 노드, 인스턴스)면 `rev`가 같거나 높은 것이 이긴다.

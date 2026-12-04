@@ -2001,6 +2001,7 @@ dependencies = [
  "clap",
  "futures-util",
  "hex",
+ "jiff",
  "native-tls",
  "orbivisor-types",
  "rcgen",

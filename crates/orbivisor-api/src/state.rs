@@ -54,6 +54,8 @@ pub struct AppState {
     pub audit: Arc<AuditLog>,
     /// 이 노드의 지표(opld의 측정기 저장소). 없으면 지표 API가 이 노드를 `unsupported`로 보인다.
     pub metrics: Option<Arc<dyn MetricsSource>>,
+    /// 이 노드 계량기의 열린 칸(계획 87-3 `ReadOpenUsage`와 같은 것 — 87-4 질의의 "지금 시간"). 없으면 이 노드의 열린 칸은 빠진다.
+    pub open_usage: Option<Arc<dyn orbivisor_peer::OpenUsageSource>>,
     /// 이 노드의 경보 장부(계획 60, opld의 `{data_dir}/alerts`). 경보 엔진이 쓰고 API와 다른 노드(`ReadAlerts`)가 읽는다.
     /// 없으면(위트니스) 경보 API가 이 노드를 `unsupported`로 보인다.
     pub alerts: Option<crate::alerts::AlertBook>,
@@ -151,6 +153,7 @@ impl AppState {
             import_credentials: Arc::default(),
             audit: Arc::new(AuditLog::disabled()),
             metrics: None,
+            open_usage: None,
             alerts: None,
             guest: None,
             topology: None,
