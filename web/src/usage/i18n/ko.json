@@ -1,0 +1,117 @@
+{
+  "usage": {
+    "intro": "기간 동안 VM마다 무엇을 얼마나 가졌고 썼는지 봅니다: 실행 시간, vCPU·시간, 메모리·디스크 GiB·시간, 받은/보낸 패킷과 바이트. VM을 지운 뒤에도 남으며 청구·쇼백에 쓰도록 CSV로 낼 수 있습니다.",
+    "tabs": {
+      "vms": "VM별",
+      "folders": "폴더별",
+      "volumes": "붙지 않은 볼륨"
+    },
+    "period": {
+      "label": "기간",
+      "rolling": "지금까지",
+      "calendar": "달력",
+      "names": {
+        "1h": "지난 1시간",
+        "1d": "지난 1일",
+        "1w": "지난 1주",
+        "1mo": "지난 1달",
+        "1y": "지난 1년",
+        "today": "오늘",
+        "yesterday": "어제",
+        "this_week": "이번 주",
+        "prev_week": "지난주",
+        "this_month": "이번 달",
+        "prev_month": "지난달",
+        "this_year": "올해",
+        "prev_year": "작년",
+        "custom": "사용자 지정…"
+      },
+      "from": "시작",
+      "until": "끝",
+      "apply": "적용",
+      "badRange": "끝은 시작보다 뒤여야 합니다.",
+      "window": "{{from}} ~ {{until}} ({{tz}})",
+      "usageWindow": "사용 카운터(CPU·디스크·네트워크)는 정시 단위로 쌓여 {{from}} ~ {{until}}을 덮습니다."
+    },
+    "basis": {
+      "label": "기준",
+      "running": "실행",
+      "allocated": "할당",
+      "hint": "실행은 VM이 돌던 동안만 vCPU·메모리를 세고, 할당은 VM이 있던 동안 셉니다. 디스크는 늘 붙어 있던 동안 셉니다."
+    },
+    "col": {
+      "name": "이름",
+      "folder": "폴더",
+      "running": "실행 시간",
+      "vcpuHours": "vCPU·시간",
+      "memoryHours": "메모리 GiB·시간",
+      "diskHours": "디스크 GiB·시간",
+      "rxPackets": "받은 패킷",
+      "txPackets": "보낸 패킷",
+      "rxBytes": "받음",
+      "txBytes": "보냄",
+      "cpuSeconds": "CPU 초",
+      "diskRead": "디스크 읽기",
+      "diskWrite": "디스크 쓰기",
+      "coverage": "덮음",
+      "vms": "VM",
+      "pool": "풀",
+      "poolFolder": "풀 폴더",
+      "size": "크기",
+      "gibHours": "GiB·시간",
+      "hours": "붙지 않은 시간"
+    },
+    "deleted": "지움",
+    "template": "템플릿",
+    "deletedFolder": "지운 폴더",
+    "root": "/ (전체)",
+    "totals": "합계",
+    "totalsOf_one": "VM {{count}}개 합계",
+    "totalsOf_other": "VM {{count}}개 합계",
+    "open": "지금 시간 포함 — 확정 아님",
+    "final": "확정",
+    "finalHint": "기간이 끝나고 7일이 지났고 닫지 않은 시간이 없습니다 — 값이 더 바뀌지 않습니다.",
+    "hidden_one": "볼 수 없는 폴더에 있던 구간 {{count}}개는 빠졌습니다.",
+    "hidden_other": "볼 수 없는 폴더에 있던 구간 {{count}}개는 빠졌습니다.",
+    "more": "VM {{total}}개 가운데 처음 {{shown}}개를 보입니다. 모두 받으려면 내보내세요.",
+    "coverageLow": "돌던 시간의 {{value}}만 측정됨",
+    "coverageOf": "{{name}} 덮음 {{value}}",
+    "quality": {
+      "partial": "돌던 시간의 일부를 재지 못함(노드가 꺼졌거나 보내지 못함)",
+      "counter_reset": "카운터가 다시 시작해 다시 잡음(값은 맞음)",
+      "estimated": "재시작 뒤 되찾은 몫을 시간 비율로 나눔",
+      "late": "시간을 닫은 뒤 고쳐짐",
+      "clock_skew": "노드 시계가 리더와 60초 넘게 다름",
+      "no_tap": "tap이 없는 NIC(사용자 모드)는 잴 수 없음",
+      "no_blockstats": "디스크 카운터를 읽지 못함",
+      "before_start": "기간 일부가 계량 시작 전"
+    },
+    "filter": {
+      "search": "VM 찾기",
+      "folder": "폴더",
+      "deleted": "지운 VM 포함",
+      "templates": "템플릿 포함"
+    },
+    "export": {
+      "button": "내보내기",
+      "csv": "CSV",
+      "json": "JSON",
+      "label": "이 표 내보내기"
+    },
+    "empty": {
+      "unavailableTitle": "사용량 계량이 아직 시작되지 않았습니다",
+      "unavailable": "모든 노드를 올리면 계량이 시작됩니다.",
+      "notStartedTitle": "사용량 계량이 아직 시작되지 않았습니다",
+      "notStarted": "모든 노드가 이 판을 돌리면 곧 저절로 시작합니다(설정에서 끄지 않았다면). 시작 전의 사용량은 남지 않습니다.",
+      "vms": "이 기간에 VM 사용량이 없습니다.",
+      "folders": "이 기간에 폴더 사용량이 없습니다.",
+      "volumes": "이 기간에 붙지 않은 볼륨이 없습니다.",
+      "noMatch": "맞는 VM이 없습니다."
+    },
+    "startedAt": "계량은 {{time}}에 시작했습니다. 그 전의 사용량은 없습니다.",
+    "foldersHelp": "기간 중에 옮긴 VM은 폴더마다 나뉩니다. 줄마다 그 아래 폴더를 포함합니다.",
+    "expand": "{{name}} 펼치기",
+    "collapse": "{{name}} 접기",
+    "openVm": "{{name}} 사용량"
+  }
+}

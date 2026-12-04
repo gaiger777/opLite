@@ -17,6 +17,7 @@ import {
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type Badges, useNavBadges } from "@/layout/badges";
+import { useMenuGate } from "@/layout/menuGate";
 import {
   ADMIN_GROUP,
   type Gate,
@@ -162,7 +163,7 @@ function NavSection({
   onToggle?(): void;
 }) {
   const { t } = useTranslation();
-  const { gate } = useNavUser();
+  const gate = useMenuGate();
   const labelId = `nav-group-${group.id}`;
   const listId = `nav-list-${group.id}`;
   const label = "px-2 text-[11.5px] font-[550] text-muted-foreground";
@@ -262,7 +263,8 @@ function fadeMask({ top, bottom }: { top: boolean; bottom: boolean }): React.CSS
  */
 export function NavTree({ onNavigate }: { onNavigate?(): void }) {
   const { t } = useTranslation();
-  const { gate, user } = useNavUser();
+  const { user } = useNavUser();
+  const gate = useMenuGate();
   useEffect(() => dropLastTabs(user), [user]);
   const { pathname } = useLocation();
   const hit = navOf(pathname);
@@ -447,7 +449,7 @@ function RailItem({ item, gate, current }: { item: NavItem; gate: Gate; current:
 /** 접은 레일: 묶음 아이콘들(스크롤), 관리 항목 아이콘은 맨 아래 고정 */
 function RailNav() {
   const { t } = useTranslation();
-  const { gate } = useNavUser();
+  const gate = useMenuGate();
   const { pathname } = useLocation();
   const hit = navOf(pathname);
   const badges = useNavBadges();

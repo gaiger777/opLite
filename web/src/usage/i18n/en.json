@@ -1,0 +1,117 @@
+{
+  "usage": {
+    "intro": "How much each VM had and used over a period: running hours, vCPU-hours, memory and disk GiB-hours, and the packets and bytes it received and sent. Kept even after a VM is deleted — export it as CSV for billing or showback.",
+    "tabs": {
+      "vms": "By VM",
+      "folders": "By folder",
+      "volumes": "Unattached volumes"
+    },
+    "period": {
+      "label": "Period",
+      "rolling": "Up to now",
+      "calendar": "Calendar",
+      "names": {
+        "1h": "Last hour",
+        "1d": "Last 24 hours",
+        "1w": "Last 7 days",
+        "1mo": "Last 30 days",
+        "1y": "Last 365 days",
+        "today": "Today",
+        "yesterday": "Yesterday",
+        "this_week": "This week",
+        "prev_week": "Last week",
+        "this_month": "This month",
+        "prev_month": "Last month",
+        "this_year": "This year",
+        "prev_year": "Last year",
+        "custom": "Custom…"
+      },
+      "from": "From",
+      "until": "Until",
+      "apply": "Apply",
+      "badRange": "The end must be after the start.",
+      "window": "{{from}} ~ {{until}} ({{tz}})",
+      "usageWindow": "Counters (CPU, disk, network) are kept per whole hour and cover {{from}} ~ {{until}}."
+    },
+    "basis": {
+      "label": "Basis",
+      "running": "Running",
+      "allocated": "Allocated",
+      "hint": "Running counts vCPU and memory only while the VM ran; allocated counts them for as long as the VM existed. Disks always count while attached."
+    },
+    "col": {
+      "name": "Name",
+      "folder": "Folder",
+      "running": "Running hours",
+      "vcpuHours": "vCPU-hours",
+      "memoryHours": "Memory GiB-hours",
+      "diskHours": "Disk GiB-hours",
+      "rxPackets": "Packets received",
+      "txPackets": "Packets sent",
+      "rxBytes": "Received",
+      "txBytes": "Sent",
+      "cpuSeconds": "CPU seconds",
+      "diskRead": "Disk read",
+      "diskWrite": "Disk written",
+      "coverage": "Coverage",
+      "vms": "VMs",
+      "pool": "Pool",
+      "poolFolder": "Pool folder",
+      "size": "Size",
+      "gibHours": "GiB-hours",
+      "hours": "Unattached hours"
+    },
+    "deleted": "deleted",
+    "template": "template",
+    "deletedFolder": "deleted folder",
+    "root": "/ (all)",
+    "totals": "Total",
+    "totalsOf_one": "Total of {{count}} VM",
+    "totalsOf_other": "Total of {{count}} VMs",
+    "open": "Includes the current hour — not final",
+    "final": "Final",
+    "finalHint": "The period ended more than 7 days ago and every hour is closed — the numbers will not change.",
+    "hidden_one": "{{count}} segment in a folder you cannot see is left out.",
+    "hidden_other": "{{count}} segments in folders you cannot see are left out.",
+    "more": "Showing the first {{shown}} of {{total}} VMs. Export to get them all.",
+    "coverageLow": "Measured {{value}} of the running time",
+    "coverageOf": "Coverage {{value}} for {{name}}",
+    "quality": {
+      "partial": "Part of the running time was not measured (a node was down or did not report)",
+      "counter_reset": "A counter restarted and was picked up again (values are right)",
+      "estimated": "Recovered after a restart and split by time",
+      "late": "Corrected after the hour closed",
+      "clock_skew": "A node clock was more than 60 s off the leader",
+      "no_tap": "A NIC without a tap (user-mode) cannot be measured",
+      "no_blockstats": "Disk counters could not be read",
+      "before_start": "Part of the period is before metering started"
+    },
+    "filter": {
+      "search": "Find VMs",
+      "folder": "Folder",
+      "deleted": "Include deleted VMs",
+      "templates": "Include templates"
+    },
+    "export": {
+      "button": "Export",
+      "csv": "CSV",
+      "json": "JSON",
+      "label": "Export this table"
+    },
+    "empty": {
+      "unavailableTitle": "Usage metering has not started",
+      "unavailable": "Metering starts once every node is upgraded.",
+      "notStartedTitle": "Usage metering has not started yet",
+      "notStarted": "It starts on its own shortly after every node runs this version, unless it was turned off in Settings. Usage before it starts is not recorded.",
+      "vms": "No VM usage in this period.",
+      "folders": "No folder usage in this period.",
+      "volumes": "No unattached volumes in this period.",
+      "noMatch": "No VMs match."
+    },
+    "startedAt": "Metering started {{time}}. Usage before that is not recorded.",
+    "foldersHelp": "A VM that moved during the period is split between its folders. Each row includes the folders below it.",
+    "expand": "Expand {{name}}",
+    "collapse": "Collapse {{name}}",
+    "openVm": "Usage of {{name}}"
+  }
+}

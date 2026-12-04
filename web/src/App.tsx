@@ -136,6 +136,15 @@ export const appRoutes: RouteObject[] = [
                 path: "templates",
                 lazy: page(() => import("@/templates/TemplatesPage"), "TemplatesPage"),
               },
+              {
+                path: "usage",
+                // 사용량(계획 87-5): 화면과 문구를 열 때 받는다
+                lazy: async () => {
+                  const m = await import("@/usage/pages");
+                  await m.loadUsageStrings();
+                  return { Component: m.UsagePage };
+                },
+              },
               { path: "images", lazy: page(() => import("@/images/ImagesPage"), "ImagesPage") },
               {
                 path: "imports/:name",

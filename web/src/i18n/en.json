@@ -308,7 +308,8 @@
       "realms": "Sign-in methods (realms)",
       "tokens": "My API tokens",
       "account": "My two-step verification",
-      "folders": "Folders"
+      "folders": "Folders",
+      "usage": "Usage"
     },
     "pageTabs": "{{item}} pages",
     "listView": "Show as a list",
@@ -357,7 +358,8 @@
     "foldersKeywords": "folders, workspace, workspaces, VM folders, network folders, storage folders, inventory, permissions, access, quota",
     "badgeFolders": "{{n}} folders",
     "aiAssistant": "AI assistant",
-    "aiAssistantKeywords": "AI, assistant, Claude, LLM, chat"
+    "aiAssistantKeywords": "AI, assistant, Claude, LLM, chat",
+    "usageKeywords": "usage, metering, billing, chargeback, showback, vCPU-hours, GiB-hours, packets, CSV"
   },
   "header": {
     "language": "Language",

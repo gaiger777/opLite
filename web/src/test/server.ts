@@ -147,4 +147,14 @@ export const server = setupServer(
       expires_at: 4102444800,
     }),
   ),
+  // 사용량(계획 87): 기본은 계량이 없는 서버(옛 서버·섞인 판 — 404 `metering_unavailable`). VM 모니터 탭의 네트워크 차트 머리가 읽는다.
+  http.get(apiUrl("/usage/*"), () =>
+    HttpResponse.json(
+      {
+        code: "metering_unavailable",
+        message: "usage metering starts once every node runs a version that meters usage",
+      },
+      { status: 404 },
+    ),
+  ),
 );

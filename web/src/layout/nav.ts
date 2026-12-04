@@ -43,6 +43,11 @@ export interface NavItem {
   parent?: string;
   /** 화면 안 탭 대신 화면 왼쪽 목차가 화면들을 잇는다(설정 — 계획 80-8) */
   toc?: boolean;
+  /**
+   * 모든 노드가 이 기능을 알 때만 사이드바·팔레트에 보인다(옛 서버·섞인 판이면 끝점이 없다 — 사용량 `metering`, 계획 87-5).
+   * 주소로 바로 열면 화면은 열린다(빈 상태가 까닭을 알린다).
+   */
+  feature?: string;
 }
 
 export interface NavGroup {
@@ -129,6 +134,12 @@ export const GROUPS: NavGroup[] = [
         folder: { to: "/inventory?kind=vm", key: "nav.vmFolders" },
       },
       one("templates", "nav.templates", { to: "/templates" }),
+      // 사용량(계획 87-5 — 설계 §10.1): VM마다의 기간 합·CSV. 폴더 사용자도 자기 폴더 몫을 본다(서버가 그때 폴더의
+      // `system.read`로 거른다). 모든 노드가 계량을 알 때만 메뉴에 있다.
+      {
+        ...one("usage", "nav.item.usage", { to: "/usage", keywords: "nav.usageKeywords" }),
+        feature: "metering",
+      },
       {
         id: "media",
         key: "nav.menu.media",
@@ -390,8 +401,13 @@ export function isFullWidth(pathname: string) {
   return /^\/vms\/[^/]+\/console\/?$/.test(pathname);
 }
 
-/** 화면을 보일지 정하는 권한(`usePermissions()`) */
-export type Gate = Pick<Permissions, "has" | "reads" | "anywhere" | "foldersAllowing">;
+/**
+ * 화면을 보일지 정하는 권한(`usePermissions()`). `lacks`는 메뉴(사이드바·팔레트)만 묻는다: 그 기능을 모르는 노드가 있는지
+ * (`layout/menuGate.ts`) — 없으면 기능을 따지지 않는다.
+ */
+export type Gate = Pick<Permissions, "has" | "reads" | "anywhere" | "foldersAllowing"> & {
+  lacks?(feature: string): boolean;
+};
 
 export function pageVisible(page: NavPage, gate: Gate) {
   return (
@@ -417,7 +433,12 @@ export function itemHome(item: NavItem, gate: Gate) {
 
 /** 사이드바에 보일 항목(숨긴 항목 빼고) */
 export function visibleItems(group: NavGroup, gate: Gate) {
-  return group.items.filter((item) => !item.hidden && itemVisible(item, gate));
+  return group.items.filter(
+    (item) =>
+      !item.hidden &&
+      itemVisible(item, gate) &&
+      !(item.feature !== undefined && gate.lacks?.(item.feature)),
+  );
 }
 
 /** 사이드바에서 지금 항목으로 보일 항목인지(숨긴 항목의 화면이면 그 `parent`) */

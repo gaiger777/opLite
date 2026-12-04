@@ -54,13 +54,13 @@ it("has five task groups plus administration last, and the account group outside
     "admin",
     "account",
   ]);
-  // 1440×900에서 위 메뉴가 스크롤 없이 다 보이게 항목은 16개까지(리뷰 1 심각 1 — 기록은 개요의 항목, 내보내기는 이전의
-  // 탭, 계획 83의 폴더가 하나 더 — 1440×900 스크린샷으로 확인)
+  // 1440×900에서 위 메뉴가 스크롤 없이 다 보이게 항목은 17개까지(리뷰 1 심각 1 — 기록은 개요의 항목, 내보내기는 이전의
+  // 탭, 계획 83의 폴더·계획 87의 사용량이 하나씩 더 — 1440×900 스크린샷으로 확인)
   expect(
     GROUPS.filter((g) => g.id !== "admin" && !g.hidden)
       .flatMap((g) => g.items)
       .filter((i) => !i.hidden),
-  ).toHaveLength(16);
+  ).toHaveLength(17);
   // 관리 영역은 항목 4개(아래 고정 — 스크롤 없음, 계획 80 §1)
   expect(GROUPS.find((g) => g.id === "admin")!.items.map((i) => i.id)).toEqual([
     "settings",

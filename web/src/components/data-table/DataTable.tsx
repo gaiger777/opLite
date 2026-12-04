@@ -48,6 +48,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -270,6 +271,11 @@ interface Props<T> {
    * `order`, 묶음 안은 지금 정렬 그대로다. 쪽을 나누지 않는다(`pageSize`를 쓰지 않는다). 찾기·거름에 맞는 줄이 없는 묶음은 없다.
    */
   rowGroups?: RowGroups<T>;
+  /**
+   * 표 아래 합계 줄(`<tfoot>` — 사용량 화면의 합계, 계획 87-5): 첫 보이는 열에 `label`, 다른 열은 `cells[열 id]`(없으면 빈 칸). 찾기·
+   * 정렬·쪽과 상관없이 늘 같은 자리다. 휴대폰 카드에서는 목록 아래 `phone`을 그린다.
+   */
+  footer?: { label: ReactNode; cells: Partial<Record<string, ReactNode>>; phone?: ReactNode };
 }
 
 /** `DataTable`의 줄 묶음 */
@@ -1196,8 +1202,29 @@ export function DataTable<T>(props: Props<T>) {
               ),
             )}
           </TableBody>
+          {props.footer && !loading && (
+            <TableFooter data-slot="table-footer">
+              <TableRow className="hover:bg-transparent">
+                {selectable && <TableCell />}
+                {visible.map((c, i) => (
+                  <TableCell
+                    key={c.id}
+                    className={cn(
+                      "font-medium",
+                      PRIORITY_CLASS[c.priority ?? 1],
+                      c.numeric && "text-right tabular-nums",
+                    )}
+                  >
+                    {i === 0 ? props.footer!.label : props.footer!.cells[c.id]}
+                  </TableCell>
+                ))}
+                {expandable && <TableCell className={expandClass} />}
+              </TableRow>
+            </TableFooter>
+          )}
         </Table>
       )}
+      {phone && props.footer?.phone && !loading && props.footer.phone}
       {paging && (
         <Pager
           page={paged.page}
