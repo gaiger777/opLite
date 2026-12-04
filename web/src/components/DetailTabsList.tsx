@@ -41,8 +41,18 @@ export function DetailTabsList({
   const { t } = useTranslation();
   const phone = useIsPhone();
   const ref = useRef<HTMLDivElement>(null);
-  const key = tabs.map((tab) => `${tab.id}=${tab.label}`).join("\n");
-  // 탭마다 잰 폭(글이 바뀌면 다시 잰다 — 그동안은 모두 그린다)
+  // 웹 글꼴을 받기 전에 잰 폭은 틀리므로 받은 뒤 한 번 더 잰다
+  const [fonts, setFonts] = useState(() => !document.fonts || document.fonts.status === "loaded");
+  useEffect(() => {
+    if (fonts) return;
+    let live = true;
+    void document.fonts.ready.then(() => live && setFonts(true));
+    return () => {
+      live = false;
+    };
+  }, [fonts]);
+  const key = `${fonts}\n${tabs.map((tab) => `${tab.id}=${tab.label}`).join("\n")}`;
+  // 탭마다 잰 폭(글·글꼴이 바뀌면 다시 잰다 — 그동안은 모두 그린다)
   const [sizes, setSizes] = useState<{ key: string; widths: Record<string, number> } | null>(null);
   const [room, setRoom] = useState(Number.POSITIVE_INFINITY);
   const widths = sizes?.key === key ? sizes.widths : null;
