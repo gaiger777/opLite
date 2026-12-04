@@ -61,6 +61,7 @@ import { HardwareChip } from "@/hardware/HardwareChip";
 import { hardwareOf, isHardwareBad } from "@/hardware/model";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatCapacity } from "@/lib/format";
+import { useNarrow } from "@/dashboard/useNarrow";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { type Capacity, useCapacity, usePhysicalTopology } from "@/physical/api";
 import { BackupsShared } from "@/physical/BackupsShared";
@@ -572,7 +573,8 @@ function ResourceCell({
   const text = now === null ? "—" : format(now);
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <span className="flex min-w-0 items-center gap-1.5">
+      {/* 좁은 칸은 지금 값이 차트 아래 줄로(칸 밖으로 밀리지 않게) */}
+      <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5">
         <Sparkline
           values={values}
           times={times}
@@ -738,7 +740,8 @@ function NodeTable({
         <Table
           aria-label={t("physical.table.title")}
           // 칸 글은 줄을 바꾼다(표 바탕의 `whitespace-nowrap` — 고정 폭 칸에서 옆 칸으로 넘쳤다)
-          className="min-w-[48rem] table-fixed [&_td]:whitespace-normal"
+          // 최소 폭 없음 — 좁으면 칸 글이 접힌다(1040 아래에서 표 안 가로 스크롤이 생겼다)
+          className="table-fixed [&_td]:whitespace-normal"
         >
           {/* 열 폭 고정: 노드 이름 칸 · VM 수 · 자원 넷(같은 폭) */}
           <colgroup>
@@ -820,8 +823,10 @@ export function NodesOverview({ phone }: { phone: boolean }) {
     VIEWS.includes(saved as View) ? (saved as View) : undefined,
   );
   const count = capacity.data?.nodes.length ?? 0;
-  // 휴대폰은 표가 없다(가로로 미는 넓은 표 대신 접힌 카드)
-  const views = phone ? VIEWS.filter((v) => v !== "table") : VIEWS;
+  // 휴대폰과 표가 들지 않는 좁은 칸(40rem 아래 — 넓은 화면의 좁은 창)은 표가 없다(가로로 미는 넓은 표·칸 밖으로 밀린 값 대신 카드)
+  const holder = useRef<HTMLElement>(null);
+  const narrow = useNarrow(holder, 40, phone);
+  const views = phone || narrow ? VIEWS.filter((v) => v !== "table") : VIEWS;
   const wanted: View = chosen ?? (count >= TABLE_FROM ? "table" : "cards");
   const view: View = views.includes(wanted) ? wanted : "cards";
   // 유지보수 노드(경보는 조용하다 — 배지에 따로 적는다, 리뷰 2)
@@ -1015,7 +1020,7 @@ export function NodesOverview({ phone }: { phone: boolean }) {
   );
 
   return (
-    <section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-3">
+    <section ref={holder} aria-labelledby={titleId} className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h2 id={titleId} className="text-[15px] font-semibold">
           {t("home.widget.nodes")}

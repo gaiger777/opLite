@@ -6,7 +6,7 @@
 // 않으면(업그레이드 중) 지난 상위 VM 표(클러스터 지표의 범위 평균)로 대신한다. 휴대폰은 카드.
 import { cn } from "cn";
 import { ChevronRight, TriangleAlert } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Fragment, type ReactNode, useId, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -59,6 +59,7 @@ import {
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatCapacity, formatMib, formatStamp } from "@/lib/format";
+import { useNarrow } from "@/dashboard/useNarrow";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import type { NodeLimits } from "@/overcommit/model";
 import { type NodeCapacity, useCapacity } from "@/physical/api";
@@ -296,7 +297,8 @@ function UsageCell({
   if (stacked) {
     return (
       <div className="flex min-w-0 flex-col gap-1">
-        <div className="[&>div]:w-full">{chart}</div>
+        {/* 끝 점(지금 값)이 오른쪽 끝에서 반 넘게 나오므로 그만큼 비운다(카드 줄이 3px 옆으로 밀렸다) */}
+        <div className="pr-1 [&>div]:w-full">{chart}</div>
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-xs tabular-nums">
           <span className="text-muted-foreground">{name}</span>
           {shown}
@@ -1028,21 +1030,7 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
   const [chosenView, setView] = useView();
   // 표가 칸에 들지 않으면(넓은 화면의 좁은 창 — 표 최소 폭 46rem) 휴대폰처럼 카드로(카드 안 가로 스크롤 대신)
   const holder = useRef<HTMLDivElement>(null);
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const el = holder.current;
-    if (!el || phone) return;
-    const update = () =>
-      // 폭을 모르면(그리기 전·시험의 jsdom) 표 그대로
-      setNarrow(
-        el.clientWidth > 0 &&
-          el.clientWidth < 46 * parseFloat(getComputedStyle(document.documentElement).fontSize),
-      );
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [phone]);
+  const narrow = useNarrow(holder, 46, phone);
   // 업그레이드 중(옛 노드)에는 노드별로 묶을 자료가 없다 — 전체만
   const view: VmUsageView = support === "no" ? "all" : chosenView;
   const top = useVmUsage(sort, TOP_VMS, support === "yes" && view === "all");

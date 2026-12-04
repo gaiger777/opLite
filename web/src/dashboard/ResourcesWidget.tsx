@@ -228,7 +228,8 @@ function Fact({
       className="flex min-w-0 flex-col gap-0.5 max-md:flex-row max-md:items-baseline max-md:justify-between max-md:gap-2"
     >
       <dt className="truncate text-[11px] leading-4 text-muted-foreground">{name}</dt>
-      <dd className="flex min-w-0 items-baseline gap-1 text-[13px] leading-4 font-medium whitespace-nowrap tabular-nums">
+      {/* 휴대폰 한 줄에서는 값이 오른쪽에서 접힌다("77.1 GiB (디스크 2개, 풀 5개 공유)"가 카드 밖으로 나갔다) */}
+      <dd className="flex min-w-0 items-baseline gap-1 text-[13px] leading-4 font-medium whitespace-nowrap tabular-nums max-md:flex-wrap max-md:justify-end max-md:text-right max-md:whitespace-normal">
         {children}
       </dd>
       {sub && (
@@ -364,8 +365,11 @@ function ResourceCard({
           <div aria-hidden className="h-1.5" />
         )}
       </div>
-      {/* 사실마다 제 폭(값이 잘리지 않게), 모자라면 다음 줄로. 휴대폰의 좁은 카드는 한 줄에 하나 */}
-      <dl className="flex flex-wrap gap-x-6 gap-y-1.5 max-md:flex-col max-md:gap-y-1">{facts}</dl>
+      {/* 사실마다 제 폭(값이 잘리지 않게), 모자라면 다음 줄로. 휴대폰의 좁은 카드는 한 줄에 하나(접지 않는 세로 줄 — 접는 세로
+          줄은 사실이 글 폭만큼 넓어져 카드 밖으로 나갔다) */}
+      <dl className="flex flex-wrap gap-x-6 gap-y-1.5 max-md:flex-col max-md:flex-nowrap max-md:gap-y-1">
+        {facts}
+      </dl>
       {note}
       {/* 차트 구획은 카드 바닥에 붙는다 — 숫자 줄 수가 달라도(스토리지는 넷) 네 카드의 차트가 나란하다 */}
       <div className="mt-auto flex min-w-0 flex-col gap-1 border-t border-border/60 pt-2 max-md:hidden">
