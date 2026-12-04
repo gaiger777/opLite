@@ -316,6 +316,7 @@ export function MetricCharts({
   /** 차트마다 머리에 더할 줄(`MetricChart`의 `extra`) */
   extras?: Partial<Record<ChartSpec["id"], React.ReactNode>>;
 }) {
+  const hasExtra = Object.values(extras ?? {}).some(Boolean);
   return (
     <div
       className={cn("grid grid-cols-1 gap-6 lg:grid-cols-2", wide && "min-[112.5rem]:grid-cols-3")}
@@ -327,7 +328,8 @@ export function MetricCharts({
           series={series}
           range={range}
           query={query}
-          extra={extras?.[spec.id]}
+          // 한 차트에만 머리 줄이 더 있으면 다른 차트에 같은 높이의 빈 줄 — 나란한 차트의 그림이 같은 높이에서 시작한다
+          extra={extras?.[spec.id] ?? (hasExtra ? <p aria-hidden className="h-4" /> : undefined)}
         />
       ))}
     </div>

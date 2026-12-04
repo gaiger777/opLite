@@ -42,11 +42,11 @@ it("draws vCPU as stairs with the change marked: who, how and when (with the yea
   );
   expect(lane.querySelectorAll("[data-off]")).toHaveLength(1);
   const marker = screen.getByRole("button", {
-    name: "Changed 2026-11-03 00:00: vCPU 1 vCPU → 2 vCPU",
+    name: "Changed 2026-11-03 00:00: vCPU 1 → 2",
   });
   await user.click(marker);
-  const card = await screen.findByRole("dialog");
-  expect(card).toHaveTextContent("vCPU 1 vCPU → 2 vCPU");
+  const card = await screen.findByRole("dialog", { name: "vCPU 1 → 2" });
+  expect(card).toHaveTextContent("vCPU 1 → 2");
   expect(card).toHaveTextContent("When2026-11-03 00:00");
   expect(card).toHaveTextContent("Bykim");
   expect(card).toHaveTextContent("HowWeb UI");
@@ -109,7 +109,14 @@ it("has the CSV of this VM for the same period and a table view", async () => {
   await user.click(screen.getByText("Show as table"));
   const table = screen.getByRole("table", { name: "Allocation segments" });
   expect(within(table).getAllByRole("row")).toHaveLength(4);
-  expect(table).toHaveTextContent("kim (Web UI)");
+  // 누가 = kim, 무엇으로 = 웹 UI(한 칸에 둘을 다시 쓰지 않는다)
+  const changed = within(table).getAllByRole("row")[2]!;
+  expect(
+    within(changed)
+      .getAllByRole("cell")
+      .map((c) => c.textContent)
+      .slice(-2),
+  ).toEqual(["kim", "Web UI"]);
   expect(screen.getByRole("table", { name: "Usage per bar" })).toBeInTheDocument();
 });
 
@@ -179,4 +186,37 @@ it("opens a deleted VM's usage in a wide drawer from the usage table", async () 
   expect(within(drawer).getByText("A deleted VM — its usage stays in the ledger.")).toBeVisible();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(router.state.location.search).not.toContain("vm="));
+});
+
+it("keeps the usage toggle for a VM not in the ledger yet, and hides it on a server without the endpoint", async () => {
+  const user = userEvent.setup();
+  const web = vm("web", "running");
+  mockLists({ vm: [web], node: [NODE] });
+  server.use(
+    http.get(apiUrl("/vms/:key/metrics/history"), () =>
+      HttpResponse.json(history(["cpu", "mem_rss", "disk_read", "disk_write", "net_rx", "net_tx"])),
+    ),
+    // 계량하는 서버에서 막 만든 VM — 장부에 아직 없다
+    http.get(apiUrl("/usage/vms/:key"), () =>
+      HttpResponse.json({ code: "not_found", message: `vm ${web.id} not found` }, { status: 404 }),
+    ),
+  );
+  const first = renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=monitor" });
+  const panel = await screen.findByRole("tabpanel", { name: "Monitor" });
+  await user.click(await within(panel).findByRole("radio", { name: "Usage" }));
+  expect(await within(panel).findByText("No usage in this period.")).toBeInTheDocument();
+  first.unmount();
+  // 끝점이 없는 옛 서버(`/api/` 밖으로 떨어진 404)
+  server.use(
+    http.get(apiUrl("/usage/vms/:key"), ({ request }) =>
+      HttpResponse.json(
+        { code: "not_found", message: `no API at ${new URL(request.url).pathname}` },
+        { status: 404 },
+      ),
+    ),
+  );
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=monitor" });
+  const old = await screen.findByRole("tabpanel", { name: "Monitor" });
+  await within(old).findByRole("img", { name: /^Network, last 1 hour/ });
+  await waitFor(() => expect(within(old).queryByRole("radio", { name: "Usage" })).toBeNull());
 });

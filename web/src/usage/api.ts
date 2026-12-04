@@ -169,14 +169,26 @@ export function exportHref(
   return `/api/v1/usage/export?${params.toString()}`;
 }
 
-/** 계량이 없는 서버(끝점 없음·섞인 판 — 404)인지 */
+/**
+ * 계량이 없는 서버인지: 섞인 판(404 `metering_unavailable`)이거나 끝점이 없는 옛 서버(404 "no API at …"). 장부에 없는
+ * VM(404 `not_found` "vm … not found" — 막 만든 VM 등)은 아니다.
+ */
 export function isUnavailable(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 404;
+  return (
+    error instanceof ApiError &&
+    error.status === 404 &&
+    (error.code !== "not_found" || error.message.startsWith("no API at "))
+  );
 }
 
-/** 404는 다시 묻지 않는다(옛 서버) */
+/** 이 기간에 장부에 없는(또는 볼 수 없는) VM — 404 `not_found` */
+export function isMissing(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404 && !isUnavailable(error);
+}
+
+/** 404는 다시 묻지 않는다(옛 서버·장부에 없는 VM) */
 function retry(count: number, error: unknown) {
-  return !isUnavailable(error) && count < 2;
+  return !(error instanceof ApiError && error.status === 404) && count < 2;
 }
 
 export function vmsQuery(period: Period, filter: VmFilter, tz = browserZone()) {

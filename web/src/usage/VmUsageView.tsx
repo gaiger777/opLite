@@ -1,5 +1,5 @@
 import { ChevronRight, Download, Gauge } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -22,12 +22,12 @@ import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatMib } from "@/lib/format";
 import {
   exportHref,
+  isMissing,
   isUnavailable,
   type Period,
   periodQuery,
   type Step,
   type UsageBar,
-  type UsageSegment,
   type UsageVmDetail,
   useUsageVm,
 } from "@/usage/api";
@@ -64,25 +64,18 @@ function valueText(field: Field | "disk", value: number): string {
       : formatBytes(value);
 }
 
-/** 바뀐 곳의 출처 한 줄: "kim (웹)" — 사람이 없으면 출처만 */
-function whoText(t: (k: string) => string, segment: UsageSegment): string {
-  const by = segment.changed_by;
-  if (!by) {
-    return t("usage.vm.system");
-  }
-  const source = t(`usage.vm.sources.${by.source}`);
-  return by.actor ? `${by.actor} (${source})` : source;
-}
-
 /**
  * 바뀐 곳 표시(계단 위의 세로 줄): 누르면 언제·누가·무엇으로·작업·감사 줄(설계 §10.4). 풍선이 아니라 눌러 여는 판이다(링크·복사
  * 단추를 담는다).
  */
 function ChangeMarker({ change, left }: { change: Change; left: number }) {
   const { t } = useTranslation();
+  const id = useId();
   const field = t(`usage.vm.lane.${change.field}`);
-  const from = valueText(change.field, change.from);
-  const to = valueText(change.field, change.to);
+  // "vCPU 1 → 2"·"메모리 4 GiB → 8 GiB"(칸 이름이 이미 vCPU다)
+  const shown = (v: number) => (change.field === "vcpus" ? String(v) : valueText(change.field, v));
+  const from = shown(change.from);
+  const to = shown(change.to);
   const time = formatMinute(change.at);
   const by = change.segment.changed_by;
   return (
@@ -98,8 +91,10 @@ function ChangeMarker({ change, left }: { change: Change; left: number }) {
           <span aria-hidden className="h-full w-0.5 bg-foreground/70" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto max-w-80 text-sm">
-        <p className="font-medium">{t("usage.vm.change", { field, from, to })}</p>
+      <PopoverContent className="w-auto max-w-80 text-sm" aria-labelledby={`${id}-title`}>
+        <p id={`${id}-title`} className="font-medium">
+          {t("usage.vm.change", { field, from, to })}
+        </p>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
           <dt className="text-muted-foreground">{t("usage.vm.when")}</dt>
           <dd className="tabular-nums">{time}</dd>
@@ -194,7 +189,10 @@ function Lane({
     )
     .join("; ");
   return (
-    <div className="grid grid-cols-[minmax(5rem,9rem)_1fr] items-center gap-3" data-lane={label}>
+    <div
+      className="grid grid-cols-1 items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(5rem,9rem)_1fr]"
+      data-lane={label}
+    >
       <span className="truncate text-xs text-muted-foreground" title={label}>
         {label}
       </span>
@@ -284,8 +282,8 @@ function AllocationChart({ data }: { data: UsageVmDetail }) {
           color="var(--chart-io)"
         />
       ))}
-      <div className="grid grid-cols-[minmax(5rem,9rem)_1fr] gap-3 text-[11px] text-muted-foreground tabular-nums">
-        <span />
+      <div className="grid grid-cols-1 gap-3 text-[11px] text-muted-foreground tabular-nums sm:grid-cols-[minmax(5rem,9rem)_1fr]">
+        <span className="max-sm:hidden" />
         <span className="flex justify-between">
           <span>{formatMinute(from)}</span>
           <span>{formatMinute(until)}</span>
@@ -455,7 +453,7 @@ function TablesView({ data }: { data: UsageVmDetail }) {
                     {(s.disks ?? []).map((v) => names.get(v)?.name ?? v.slice(-8)).join(", ")}
                   </TableCell>
                   <TableCell>{s.changed_by?.actor ?? t("usage.vm.system")}</TableCell>
-                  <TableCell>{whoText(t, s)}</TableCell>
+                  <TableCell>{t(`usage.vm.sources.${s.changed_by?.source ?? "system"}`)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -533,6 +531,9 @@ export function VmUsageView({ vmKey, period }: { vmKey: string; period: Period }
         description={t("usage.empty.unavailable")}
       />
     );
+  }
+  if (isMissing(usage.error) && !data) {
+    return <EmptyState icon={Gauge} title={t("usage.vm.empty")} />;
   }
   if (!data) {
     return usage.isError ? (

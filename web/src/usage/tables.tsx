@@ -133,7 +133,7 @@ export function VmsTable({
     {
       id: "folder",
       header: t("usage.col.folder"),
-      priority: 3,
+      priority: 3.25,
       value: (r) => r.folder_path,
       cell: (r) => <span className="truncate">{r.folder_path}</span>,
     },
@@ -290,7 +290,7 @@ export function FoldersTable({
         const name = label(row);
         return (
           <span
-            className="inline-flex min-w-0 items-center gap-1"
+            className="flex min-w-0 items-center gap-1"
             style={{ paddingLeft: `${depthOf(row.path) * 16}px` }}
             title={row.path}
           >

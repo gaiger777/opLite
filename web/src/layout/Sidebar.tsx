@@ -293,7 +293,8 @@ export function NavTree({ onNavigate }: { onNavigate?(): void }) {
         data-fade-top={edges.top || undefined}
         data-fade-bottom={edges.bottom || undefined}
         style={fadeMask(edges)}
-        className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-width:thin]"
+        // 아래 여백은 포커스 고리(2px)만큼 — 1440×900에서 위 메뉴 17개가 스크롤 없이 든다(계획 87-5 사용량 항목)
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-1 [scrollbar-width:thin]"
       >
         {groups
           .filter((group) => group.id !== ADMIN_GROUP)

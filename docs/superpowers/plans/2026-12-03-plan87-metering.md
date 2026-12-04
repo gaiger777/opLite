@@ -181,3 +181,58 @@ API·CLI·CSV·화면(`/usage`, VM 상세 모니터 › 사용량, 네트워크 
 - 웹은 `web/src/api/schema.d.ts`의 `UsageVmList`·`UsageVmDetail`·`UsageFolderList`·`UsageVolumeList`를 쓴다. 128비트 원 정수 칸(`*_ms_*`·`disk_byte_ms`)은 글.
 - 옛 서버·섞인 판은 404 `metering_unavailable`(메뉴 숨김·빈 상태), 장부를 읽을 수 없으면 503 `metering_unavailable`.
 - 내보내기 주소는 화면 질의 그대로 `/usage/export?kind=…&format=csv|json`(같은 조건 이름).
+
+### 87-5가 둔 것 (2026-12-04)
+- **화면** `web/src/usage/UsagePage.tsx`(늦은 조각 `usage/pages.ts`, 글 묶음 `usage/i18n/{en,ko}.json`): 탭 VM별·폴더별·붙지 않은 볼륨(`?tab`),
+  기간 고르기 `UsagePeriodPicker`(롤링 5·달력 8 묶음 + 사용자 지정 `datetime-local` 둘 — 끝이 앞이면 알림, 기간은 주소 `period`/`from`/`until`, 시간대 = 이
+  브라우저), 고른 창 한 줄 `2026-12-01 00:00 ~ 2026-12-04 14:27 (Asia/Seoul)`(사용 칸 창이 다르면 풍선), 기준 전환 실행/할당(`?basis` — vCPU·메모리 열 머리에
+  "(실행)"), "지금 시간 포함 — 확정 아님"·"확정" 칩, 가려진 구간 알림, 계량 시작 시각, 내보내기 메뉴(지금 탭·질의 그대로 CSV·JSON `<a download>`).
+- **표**(`usage/tables.tsx`·`usage/columns.tsx`): VM별 — 찾기(300 ms)·폴더 칩·지운 VM/템플릿 체크를 서버 질의로(합계 줄이 거르기와 맞게), 이름 = VM 모니터 ›
+  사용량 링크(같은 기간의 롤링 범위), 지운 VM은 단추 → 넓은 서랍(87-6), 지움·템플릿 꼬리표, 숫자 열 우선순위(좁으면 메모리·디스크·바이트·CPU 초·디스크
+  읽기/쓰기 순으로 숨음 — 1280에서 덮음까지 보임), 큰 수 묶음(`12.4 M`·`3.2 GiB`) + 풍선 정확한 값, 덮음 < 99 % ⚠ + 품질 목록 풍선, 합계 줄("VM 11개 합계" —
+  `DataTable` 새 `footer`), 1,000줄 넘으면 알림. 폴더별 — 경로 트리(펼치기/접기, 지운 폴더 꼬리표, 루트 "/ (전체)"). 붙지 않은 볼륨 — 이름·풀·풀 폴더·크기·
+  GiB·시간·붙지 않은 시간 + 합계(원 정수 `byte_ms`를 BigInt로 더해 한 번 반올림).
+- **메뉴**: `layout/nav.ts` VM 묶음 템플릿 뒤 `usage`(`feature: "metering"`), `layout/menuGate.ts` — 노드 하나라도 기능 `metering`이 없으면 사이드바·팔레트에서
+  숨김(노드를 못 읽는 사용자는 보임 → 화면이 빈 상태로 답함). 아이콘 `ChartColumnBig`. 도움말 `helpInfo.usage`.
+- **빈 상태**: 404 `metering_unavailable`·끝점 없는 옛 서버 → "사용량 계량이 시작되지 않았습니다 — 모든 노드를 올리면 시작", `started_ms` 없음 → 시작 전 안내.
+
+### 87-6이 둔 것 (2026-12-04)
+- **VM 모니터 탭** `vms/VmMetrics.tsx`: 보기 전환 `[지표 | 사용량]`(`?view=usage`, 기록을 하나 더해 뒤로 가기가 앞 보기로, 탭 수 7 그대로). 범위 고르기는
+  두 보기가 나눔(1시간·1일·1주·1달·1년 → 롤링 기간). 계량 없는 서버면 전환이 없다. 지표 보기는 그동안 기록을 묻지 않는다(`useVmHistory(…, enabled)`).
+- **`usage/VmUsageView.tsx`**(늦은 조각 `usage/lazy.ts`): 할당 계단(vCPU·메모리·디스크 볼륨마다 — 순수 셈 `usage/model.ts`), 꺼진 구간 빗금, 바뀐 곳 세로 줄 단추 →
+  판(언제·누가·무엇으로·작업 링크 `/tasks?task=`·감사 줄 id 복사), 보류 ◇ "다음 재시작 때", 합계 한 줄, 네트워크 막대(시간·날·주·달 — 점이 1000을 넘는 단위는
+  끔, 패킷/바이트, 받음·보냄, 막대 풍선에 정확한 값·품질), CPU 초·디스크 읽기/쓰기 막대(접힘), 표로 보기(구간 표·막대 표), CSV(`kind=vm`, 같은 기간·단위).
+  휴대폰은 줄 이름이 계단 위로.
+- **지운 VM 서랍** `usage/VmUsageDrawer.tsx`(`/usage?vm=<id>`, 넓은 Sheet). **네트워크 차트 머리** `usage/NetworkTotals.tsx`: "이 기간 받음 3.8 M 패킷 · 1.3 GiB /
+  보냄 …"(장부 합계, 풍선 = 실제 창) — `MetricCharts`의 새 `extras`(나란한 차트는 같은 높이의 빈 줄로 그림 시작을 맞춤).
+
+### 87-5·87-6 리뷰 1
+- 장부에 아직 없는 VM(계량 서버의 404 `not_found` "vm … not found" — 막 만든 VM)을 옛 서버로 보아 사용량 전환이 사라지던 것 → `isUnavailable`은
+  `metering_unavailable`과 끝점 없는 옛 서버("no API at …")만, 그 밖의 404는 `isMissing` → "이 기간에 사용량이 없습니다".
+- 바뀐 곳 판(Popover)에 이름이 없던 것(axe `aria-dialog-name`) → 판 제목으로 `aria-labelledby`.
+- 구간 표의 "무엇으로" 칸이 "kim (웹)"으로 "누가"를 되풀이 → 출처만. 바뀐 곳 글 "vCPU 1 vCPU → 2 vCPU" → "vCPU 1 → 2".
+- 사이드바: 사용량 항목 아이콘이 없던 것 → `ChartColumnBig`. 1440×900에서 위 메뉴 17개가 3px 넘쳐 스크롤되던 것 → 스크롤 칸 아래 여백 8 → 4px.
+- 휴대폰(390) VM 사용량: 줄 이름 칸이 계단을 절반으로 줄이던 것 → 이름을 계단 위로. 폴더 트리 이름 칸이 펼침 단추와 줄바꿈되던 것 → `flex`.
+- VM별 표 1280: 숫자 열이 넘쳐 덮음이 잘리던 것 → 우선순위 조정(덮음·패킷이 남음).
+- ko/en 열쇠 같음(사용량·주 묶음·도움말), axe 0(`/usage` 세 탭·지운 VM 서랍·VM 사용량 + 바뀐 곳 판, 1440·390). 옛 서버 확인: `orbivisord/src/web.rs`가
+  `/api/*` 없는 길에 404 `not_found` "no API at …" → 메뉴(노드 기능)·화면(빈 상태)·VM 전환 모두 숨김.
+
+### 87-5·87-6 시험
+- vitest: `usage/UsagePage.test.tsx` 17(기간 → `from`·`until`·`tz`·연도 포함 글, 기준 전환 열 머리, 합계 줄, 덮음 주의, 지운 VM·폴더 칩·체크 → 질의, 내보내기
+  주소, 가려짐 알림, 옛 서버 메뉴 숨김·빈 상태, 폴더 트리, 붙지 않은 볼륨 합계, `calm`), `usage/VmUsageView.test.tsx` 9(계단·꺼짐·바뀐 곳 판, 보류, 패킷/바이트,
+  단계 고르기·점 한도, CSV·표로 보기, `?view=usage`·뒤로 가기·네트워크 기간 합, 옛 서버 없음, 장부에 없는 VM, 지운 VM 서랍), `usage/model.test.ts` 6,
+  `layout/nav.test.ts`(항목 17). 웹 전체 281 파일 3,601 통과, `typecheck`·`lint` 깨끗.
+- 스크린샷(vite + 흉내 API, ko, 시간대 Asia/Seoul): `~/ai-pjt/opLite-wt/shots-p87/` — `usage-vms-{1920,1440,1280,1024,390}`, `usage-vms-1280-dark`, `usage-folders-{1920,1280}`,
+  `usage-volumes-1920`, `usage-deleted-1920`, `vm-usage-{1920,390}`, `vm-usage-change-1920`, `vm-metrics-1920`. 가로 넘침 0.
+
+### 계획과 다른 점
+- 붙지 않은 볼륨 표에 "마지막에 붙었던 VM" 칸 없음(API에 없음).
+- 바뀐 곳의 "감사 줄 링크"는 감사 줄 id 복사 + 작업 링크(감사 화면에 요청 id 거르기가 없음).
+- 지운 VM 넓은 서랍은 87-6에서(같은 부품). 합계 줄은 `DataTable` tfoot. 메뉴 숨김은 끝점 404가 아니라 노드 기능(`metering`)으로(첫 화면에 질의를 더하지
+  않게 — 화면 자체는 404를 빈 상태로).
+- VM 사용량 보기의 기간은 지표의 롤링 범위 다섯과만 나눔(달력 기간·사용자 지정은 `/usage`에서). 열 묶음 띠(사용·할당·네트워크)는 두지 않음.
+
+### 87-7이 할 일(이 단계가 남긴 고리)
+- web-it e2e는 `/usage`의 표·합계 줄·내보내기 주소와 VM 모니터 `?view=usage`의 계단(`role=img` aria 글)·바뀐 곳 판으로 확인한다.
+- 스크린샷 1024·1280·1440·390 × ko/en × 라이트/다크 — 87-5·87-6 리뷰에서 본 폭은 위 목록. 흉내 API는 `~/ai-pjt/opLite-wt/shots-p87/tools/shots.mjs`.
+- 문서(`docs/guide/`)는 화면 이름 "사용량", 기준 "실행/할당", 덮음·품질 풍선, "지금 시간 포함 — 확정 아님"을 쓴다.
