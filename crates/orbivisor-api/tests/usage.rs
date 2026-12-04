@@ -715,8 +715,20 @@ async fn query_budget() {
         table < Duration::from_secs(slack),
         "the month table took {table:?}"
     );
-    // VM 하나 1년(날 단계): 칸은 한 달치뿐이지만 날마다 찾는다.
-    let one_year = range(start + 30 * D - 365 * D, start + 30 * D);
+    // VM 하나 1년(날 단계): VM 1에는 앞 335일의 칸도 넣어 1년 내내 칸이 있다(사건은 그 앞에 만듦 하나 더).
+    let year_from = start + 30 * D - 365 * D;
+    let mut p = page();
+    p.active[0].from_ms = year_from;
+    p.events
+        .push(ev(&vm(1, "vm-0000"), 1, year_from, EventKind::Created));
+    let slots = (0..335 * 24)
+        .map(|h| slot(Uuid::from_u128(1), year_from + h * H, 5))
+        .collect();
+    env.cluster
+        .metering_import(with_slots(p, slots))
+        .await
+        .unwrap();
+    let one_year = range(year_from, start + 30 * D);
     let took = Instant::now();
     let one = get_ok(
         &admin,
@@ -725,6 +737,8 @@ async fn query_budget() {
     .await;
     let year = took.elapsed();
     assert_eq!(one["bars"].as_array().unwrap().len(), 365);
+    assert_eq!(one["totals"]["net_rx_packets"], json!(5 * 365 * 24));
+    assert_eq!(one["totals"]["running_hours"], json!((365 * 24) as f64));
     println!("one VM × 1 year by day: {year:?}");
     assert!(
         year < Duration::from_millis(200 * slack),
