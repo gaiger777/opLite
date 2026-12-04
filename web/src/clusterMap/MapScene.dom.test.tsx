@@ -42,6 +42,7 @@ function draw(
   layers: MapLayer[] = ALL,
   onSummaryEnter: (key: string) => void = () => {},
   onOpen: (key: string) => void = () => {},
+  selected?: string,
 ) {
   const scene = layoutCluster(model, { rails: layers.includes("network") });
   const labels = mapLabels(i18n.t, model, scene);
@@ -62,6 +63,7 @@ function draw(
         lod.dense = dense;
       }}
       renderCard={(key) => labels.get(key)}
+      selected={selected}
     />,
   );
   const svg = screen.getByRole("group", { name: "Infrastructure map" });
@@ -135,6 +137,24 @@ it("draws 30 busy nodes × 150 VMs as counted bundles, then grids as you zoom in
   expect(within(svg).queryByText("▶75 ↻25 ✕25 ■25")).toBeNull();
   expect(count()).toBe(expected());
   expect(count()).toBeLessThan(lod.current === "detail" ? 2500 : 1500);
+});
+
+it("outlines the whole bundle when the selected VM sits in an aggregated node", () => {
+  // 홈의 자세히 판이 고른 VM: 그리지 않은 칸이 아니라 그 노드를 두른다
+  const scene = layoutCluster(toModel(bigCluster(30, 150, 3)));
+  const node = scene.nodes[0]!;
+  const vm = node.grid!.cells.find((c) => c.kind === "vm")!.key;
+  const outline = (selected: string) => {
+    const one = draw(toModel(bigCluster(30, 150, 3)), ["load"], undefined, undefined, selected);
+    for (let i = 0; i < 12 && one.lod.current === "summary"; i++) {
+      fireEvent.click(within(one.container).getByRole("button", { name: "Zoom in" }));
+    }
+    expect(one.lod.dense.agg.has(node.key)).toBe(true);
+    const d = one.svg.lastElementChild!.getAttribute("d");
+    one.unmount();
+    return d;
+  };
+  expect(outline(vm)).toBe(outline(node.key));
 });
 
 it("paints the block tops by memory allocated when the load layer is off", () => {

@@ -1396,7 +1396,8 @@ export function MapScene(props: MapSceneProps) {
     }
     const tile = scene.tiles.get(lit);
     if (tile) {
-      return tile.cell.box;
+      // 묶음 노드의 칸은 그리지 않으므로(홈이 고른 VM 등) 그 노드를 두른다
+      return dense.agg.has(tile.node.key) ? tile.node.box : tile.cell.box;
     }
     const port = scene.ports.get(lit);
     if (port) {

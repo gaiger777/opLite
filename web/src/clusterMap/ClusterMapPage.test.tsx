@@ -220,8 +220,15 @@ it("draws node blocks with their state and the VMs on them", async () => {
   expect(within(map).getByText("a · 2 nodes")).toBeInTheDocument();
   // 범례·조작 안내는 단추로 펼친다(늦게 받음)
   expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
-  expect(await openLegend()).toBeVisible();
+  const legend = await openLegend();
+  expect(legend).toBeVisible();
   expect(screen.getByText(/Arrows move between nodes/)).toBeVisible();
+  // 묶음(VM이 많은 노드)은 늘, 할당률 윗면은 부하 레이어를 끌 때만(화면 고도화 1 3일차)
+  expect(legend).toHaveTextContent("Bundle: a busy node zoomed out");
+  expect(legend).not.toHaveTextContent("top = memory allocated");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Load" }));
+  expect(screen.getByRole("list", { name: "Legend" })).toHaveTextContent("top = memory allocated");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Load" }));
   await expectNoAxeViolations(container, { disable: ["region"] });
 });
 
