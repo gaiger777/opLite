@@ -331,14 +331,14 @@ function ResourceCard({
         {help}
       </span>
       <div className="flex min-w-0 flex-col gap-1.5">
-        <div className="flex min-w-0 items-baseline gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
           <span
             data-primary
             className="text-[28px] leading-none font-[650] tracking-tight whitespace-nowrap tabular-nums max-md:text-[22px]"
           >
             {value}
           </span>
-          {unit && <span className="truncate text-xs text-muted-foreground">{unit}</span>}
+          {unit && <span className="text-xs text-muted-foreground">{unit}</span>}
         </div>
         {/* 막대는 지금 쓰는 양만(실시간). 막대가 없는 카드도 같은 높이를 둔다 — 네 카드의 숫자 줄이 나란하게 */}
         {meter ? (
@@ -370,7 +370,10 @@ function ResourceCard({
       {/* 차트 구획은 카드 바닥에 붙는다 — 숫자 줄 수가 달라도(스토리지는 넷) 네 카드의 차트가 나란하다 */}
       <div className="mt-auto flex min-w-0 flex-col gap-1 border-t border-border/60 pt-2 max-md:hidden">
         <div className="flex min-w-0 items-center justify-between gap-2">
-          <span className="truncate text-[11px] text-muted-foreground">
+          <span
+            className="truncate text-[11px] text-muted-foreground"
+            title={t("home.res.chartOf", { name: caption, unit: t(`home.unitOf.${chartUnit}`) })}
+          >
             {t("home.res.chartOf", { name: caption, unit: t(`home.unitOf.${chartUnit}`) })}
           </span>
           <ChartRange name={title} value={range} onChange={setRange} />
@@ -408,8 +411,8 @@ function ResourceCard({
         ) : (
           <ChartHold />
         )}
-        <p className="flex min-w-0 items-center justify-between gap-2 text-[11px] tabular-nums">
-          <span className="truncate text-muted-foreground">
+        <p className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 text-[11px] tabular-nums">
+          <span className="text-muted-foreground">
             {t("home.res.avgMax", { avg: fmt(stats?.avg), max: fmt(stats?.max) })}
           </span>
           <RefreshNote secs={refreshSecs(range)} stalled={range === "hour" && !hour.fresh} />

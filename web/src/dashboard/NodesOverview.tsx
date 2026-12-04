@@ -164,9 +164,9 @@ function ResourceLine({
 /** "이름 값" 한 쌍(고정 값 글): 이름은 옅게, 값은 또렷하게 */
 function Kv({ k, children }: { k: string; children: React.ReactNode }) {
   return (
-    <span className="flex min-w-0 items-baseline gap-1 whitespace-nowrap">
-      <span>{k}</span>
-      <span className="flex min-w-0 items-baseline gap-1 font-medium text-foreground">
+    <span className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-1">
+      <span className="whitespace-nowrap">{k}</span>
+      <span className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-1 font-medium text-foreground">
         {children}
       </span>
     </span>
@@ -389,13 +389,14 @@ function NodeCard({
         <button
           type="button"
           className="min-w-20 truncate text-left text-sm font-semibold underline-offset-4 hover:underline"
+          title={row.node}
           onClick={onOpen}
         >
           {row.node}
         </button>
         {leader && <StatusChip tone="info">{t("dashboard.leader")}</StatusChip>}
         {!compact && <HardwareChip hw={node && hardwareOf(node)} />}
-        <span className="ml-auto flex items-center gap-1.5">
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
           {count !== undefined && (
             <span className="text-xs text-muted-foreground tabular-nums">
               {t("home.vmCount", { count })}
@@ -586,7 +587,8 @@ function ResourceCell({
           {text}
         </span>
       </span>
-      <span className="flex min-w-0 items-center justify-end gap-1 truncate text-xs text-muted-foreground tabular-nums">
+      {/* 좁은 칸은 할당 글을 다음 줄로(한 줄로 밀면 옆 칸 위로 넘쳤다) */}
+      <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-1 text-right text-xs text-muted-foreground tabular-nums">
         {alloc}
       </span>
     </div>
@@ -629,11 +631,13 @@ function NodeRow({
   return (
     <TableRow aria-current={current ? "true" : undefined} className="aria-[current]:bg-muted/60">
       <TableCell className="py-2 whitespace-normal">
-        <span className="flex min-w-0 items-center gap-2">
+        {/* 칩이 많으면 다음 줄로(이름을 지우고 옆 칸으로 넘치지 않게) */}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span aria-hidden className={cn("size-2 shrink-0 rounded-full", DOT[tone])} />
           <button
             type="button"
-            className="truncate font-medium underline-offset-4 hover:underline"
+            className="max-w-[calc(100%-1rem)] truncate font-medium underline-offset-4 hover:underline"
+            title={row.node}
             onClick={onOpen}
           >
             {row.node}
@@ -699,7 +703,7 @@ function NodeRow({
           format={rateText}
           dim={dim}
           range={range}
-          alloc={<NetText rx={rx} tx={tx} className="truncate" />}
+          alloc={<NetText rx={rx} tx={tx} />}
         />
       </TableCell>
     </TableRow>
@@ -731,7 +735,11 @@ function NodeTable({
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="min-w-0 overflow-x-auto rounded-[10px] border bg-card">
-        <Table aria-label={t("physical.table.title")} className="min-w-[48rem] table-fixed">
+        <Table
+          aria-label={t("physical.table.title")}
+          // 칸 글은 줄을 바꾼다(표 바탕의 `whitespace-nowrap` — 고정 폭 칸에서 옆 칸으로 넘쳤다)
+          className="min-w-[48rem] table-fixed [&_td]:whitespace-normal"
+        >
           {/* 열 폭 고정: 노드 이름 칸 · VM 수 · 자원 넷(같은 폭) */}
           <colgroup>
             <col className="w-[11rem]" />

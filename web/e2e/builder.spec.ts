@@ -322,3 +322,62 @@ test("opens the change history, managed-as-code and certificates views at phone 
     ),
   ).toBe(true);
 });
+
+// 홈을 좁힐 때 글이 한 줄로 밀려 옆 칸·카드 밖으로 넘치던 것(사용자 신고 — 표 칸 바탕의 `whitespace-nowrap`). 위젯을 모두 켜고
+// 노드 표·VM 노드별 보기로 네 폭 사이의 폭에서도 본다: 문서 가로 넘침 0, 표 칸·카드 밖으로 삐져나온 글 0.
+test("keeps the home dashboard text inside its boxes while the window narrows", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.evaluate(async () => {
+    const who = (await (await fetch("/api/v1/auth/whoami")).json()) as { user: string };
+    // 위젯 모두(`dashboard/layout.ts` WIDGETS)
+    const order = [
+      "health",
+      "resources",
+      "nodes",
+      "vmUsage",
+      "alerts",
+      "tasks",
+      "pools",
+      "clusterCharts",
+      "favorites",
+      "capacity",
+    ];
+    localStorage.setItem(
+      `opl.${who.user}.home.layout`,
+      JSON.stringify({ order, hidden: [], v: 4 }),
+    );
+    localStorage.setItem(`opl.${who.user}.home.nodesView`, "table");
+    localStorage.setItem(`opl.${who.user}.home.vmUsageView`, "nodes");
+  });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: /( cluster|^Dashboard)$/ })).toBeVisible();
+  for (const width of [1920, 1440, 1180, 1024, 900, 760, 600, 480, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(400);
+    const bad = await page.evaluate(() => {
+      const out: string[] = [];
+      const d = document.documentElement;
+      if (d.scrollWidth > d.clientWidth)
+        out.push(`page scrolls sideways by ${d.scrollWidth - d.clientWidth}`);
+      const main = document.querySelector("main")!;
+      for (const box of main.querySelectorAll("td, [data-slot=card]")) {
+        const r = box.getBoundingClientRect();
+        if (!r.width) continue;
+        for (const el of box.querySelectorAll<HTMLElement>("*")) {
+          if (el.closest("svg, .sr-only")) continue;
+          const q = el.getBoundingClientRect();
+          if (q.width && (q.right > r.right + 1 || q.left < r.left - 1)) {
+            out.push(
+              `"${el.textContent?.trim().slice(0, 40)}" leaves its ${box.tagName.toLowerCase()}`,
+            );
+            break;
+          }
+        }
+      }
+      return out;
+    });
+    expect(bad, `home at ${width}px`).toEqual([]);
+  }
+});
