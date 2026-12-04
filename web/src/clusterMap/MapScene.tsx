@@ -325,7 +325,7 @@ function Text({
   );
 }
 
-const TAG_TONE: Record<Exclude<MarkTag, "alerts" | "fault">, TagTone> = {
+const TAG_TONE: Record<Exclude<MarkTag, "alerts" | "fault" | "hardware">, TagTone> = {
   offline: "danger",
   frozen: "info",
   maintenance: "warning",
@@ -335,6 +335,7 @@ const TAG_TONE: Record<Exclude<MarkTag, "alerts" | "fault">, TagTone> = {
   overcommit: "danger",
   gateway: "info",
   fence: "danger",
+  storage: "danger",
 };
 
 /** 판 하나: 면 셋(스토리지 레이어에 공유 풀이 있으면 앞 가장자리 띠). 이름 글은 글 층에 따로 — 노드·VM 타일이 가리지 않게. */
@@ -419,7 +420,7 @@ function Tags({ at, tags }: { at: Point; tags: { key: string; text: string; tone
 
 /**
  * 노드 블록의 그림(`memo` — 가리키기·초점·끌기에 다시 그리지 않는다). 원소 수는 `nodeElements`와 같다: 이름 글, 요약이면 면
- * 셋, 아니면 윗면 + 채움 면 둘(`IsoGauge` 꼴의 다각형 둘씩), 자세히면 부하 글, 꼬리표마다 알약·글, 줄무늬·과다 할당 띠,
+ * 셋(부하 레이어면 옆면 게이지 경로 하나 더), 아니면 윗면 + 채움 면 둘(`IsoGauge` 꼴의 다각형 둘씩), 자세히면 부하 글, 꼬리표마다 알약·글, 줄무늬·과다 할당 띠,
  * 레이어(받침·빗금·눈금·업링크 띠·펜싱 없음 둘레). 이름·부하 글·꼬리표는 여기가 아니라 글 층에 그린다(`nodeLabel` — 뒤에
  * 그리는 VM 타일·앞 줄 블록이 이름을 가리지 않게).
  */
@@ -542,6 +543,7 @@ const NodeShape = memo(function NodeShape({
               strokeWidth={strokeWidth}
             />
           ))}
+          {marks.gauges && <SummaryGauges box={b} mem={load?.mem ?? 0} cpu={load?.cpu ?? 0} />}
         </>
       ) : (
         <>
@@ -607,7 +609,11 @@ function nodeLabel(
           ? info?.net?.severity === "down"
             ? "danger"
             : "warning"
-          : TAG_TONE[tag],
+          : tag === "hardware"
+            ? info?.hardware?.overall === "critical"
+              ? "danger"
+              : "warning"
+            : TAG_TONE[tag],
   }));
   const l = info?.load ?? null;
   const load =
@@ -617,6 +623,23 @@ function nodeLabel(
         ? t("clusterMap.loadShort", { cpu: Math.round(l.cpu), mem: Math.round(l.mem) })
         : t("clusterMap.label.loadUnknown");
   return { x: face.x, textY, tagsY, tags, load };
+}
+
+/**
+ * 요약 단계의 옆면 게이지(화면 고도화 1): 왼쪽 메모리·오른쪽 CPU의 채움을 경로 하나로(노드당 원소 하나 — 100 노드 요약 예산
+ * 1500 안). 색은 둘 중 높은 쪽의 문턱 색(70·90%). 윗면의 상태 비율 막대와 면이 달라 겹치지 않는다.
+ */
+function SummaryGauges({ box, mem, cpu }: { box: Box; mem: number; cpu: number }) {
+  const pct = Math.max(mem, cpu);
+  return (
+    <path
+      d={facesPath([
+        gaugeFaces(box, "left", mem / 100).fill,
+        gaugeFaces(box, "right", cpu / 100).fill,
+      ])}
+      style={{ fill: shade(GAUGE_COLOR[pct >= 90 ? "hot" : pct >= 70 ? "warm" : "cool"], "left") }}
+    />
+  );
 }
 
 /** 옆면 하나를 채움(아래)과 나머지(위) 두 다각형으로 */
@@ -664,6 +687,10 @@ function tagLabel(t: Translate, tag: MarkTag, info: MapNode | undefined): string
       return t("clusterMap.tagFence");
     case "fault":
       return t("clusterMap.tagFault", { count: info?.net?.faults ?? 0 });
+    case "hardware":
+      return t("hardware.chip", { health: t(`hardware.health.${info?.hardware?.overall}`) });
+    case "storage":
+      return t("clusterMap.tagPool");
     default:
       return t(`clusterMap.label.${tag}`);
   }
@@ -1706,12 +1733,19 @@ export function MapScene(props: MapSceneProps) {
   );
 }
 
-/** "문제만" 거르기의 문제: 오프라인·유지보수·경보·부하 90% 이상·실패 VM */
+const PROBLEM_TAGS: ReadonlySet<NodeItem["tags"][number]> = new Set([
+  "offline",
+  "maintenance",
+  "alerts",
+  "hardware",
+  "fence",
+  "storage",
+]);
+
+/** "문제만" 거르기의 문제: 오프라인·유지보수·경보·하드웨어 이상·펜스 확인 실패·준비 안 된 풀·부하 90% 이상·실패 VM·링크 장애 */
 function problem(n: NodeItem): boolean {
   return (
-    n.tags.includes("offline") ||
-    n.tags.includes("maintenance") ||
-    n.tags.includes("alerts") ||
+    n.tags.some((tag) => PROBLEM_TAGS.has(tag)) ||
     n.heat === "hot" ||
     n.counts.failed > 0 ||
     (n.layers?.net?.faults ?? 0) > 0

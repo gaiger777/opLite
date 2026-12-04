@@ -336,6 +336,42 @@ it("tags node states", () => {
   expect(s.nodes.find((n) => n.name === "off")!.heat).toBe("unknown");
 });
 
+it("tags hardware faults, failed fencing checks and pools not ready whatever the layers", () => {
+  const hw = (overall: string) => ({ hardware: { overall, sources: [] } }) as object;
+  const pool = (ready: boolean) => ({
+    available_bytes: 0,
+    total_bytes: 10,
+    ready,
+    error: ready ? null : "mount failed",
+    pool_id: "",
+  });
+  const s = layoutCluster(
+    toModel({
+      nodes: [
+        mapNode(1, "ok", { status: { ...hw("ok"), pools: { local: pool(true) } } }),
+        mapNode(2, "hwWarn", { status: hw("warning") }),
+        mapNode(3, "hwCrit", { status: hw("critical") }),
+        mapNode(4, "unknownHw", { status: hw("unknown") }),
+        mapNode(5, "fence", {
+          status: { fence_check: { at: 1, by: "b", error: "ipmi: timeout" } },
+        }),
+        mapNode(6, "pool", { status: { pools: { local: pool(false) } } }),
+      ],
+      vms: [],
+    }),
+  );
+  const tags = Object.fromEntries(s.nodes.map((n) => [n.name, n.tags]));
+  expect(tags).toEqual({
+    ok: [],
+    hwWarn: ["hardware"],
+    hwCrit: ["hardware"],
+    // 모름(읽은 원천 없음)은 이상이 아니다 — 카드·화면 읽기 글과 같은 문턱(`isHardwareBad`)
+    unknownHw: [],
+    fence: ["fence"],
+    pool: ["storage"],
+  });
+});
+
 it("marks tiles on offline nodes as last known and counts states for summary bars", () => {
   const n = mapNode(1, "a", { status: { online: false } });
   const s = layoutCluster(

@@ -71,7 +71,9 @@
       "railDegraded": "{{count}} degraded",
       "railUnknown": "{{count}} unknown",
       "fold": "{{count}} stopped VMs on {{node}} (folded) — press to unfold",
-      "unfold": "{{count}} stopped VMs on {{node}} (unfolded) — press to fold"
+      "unfold": "{{count}} stopped VMs on {{node}} (unfolded) — press to fold",
+      "fenceFailed": "fencing check failed",
+      "poolsDown": "pools not ready: {{names}}"
     },
     "pictureLabel": "Infrastructure map",
     "listLabel": "Infrastructure map as a list",
@@ -138,7 +140,10 @@
       "wireDown": "Cut off from the rail (×)",
       "fault": "Link fault",
       "wireUnknown": "Unknown (offline node)",
-      "fold": "Stopped VMs folded (busy nodes — press to unfold)"
+      "fold": "Stopped VMs folded (busy nodes — press to unfold)",
+      "tagHardware": "tag: hardware fault (warning, critical)",
+      "tagFence": "tag: fencing check failed",
+      "tagPool": "tag: pool not ready"
     },
     "card": {
       "cpu": "CPU",
@@ -174,6 +179,7 @@
     },
     "tagAlloc": "running memory {{pct}}%",
     "tagFence": "fencing check failed",
+    "tagPool": "pool not ready",
     "drag": {
       "here": "the VM is already here",
       "hereTag": "here",

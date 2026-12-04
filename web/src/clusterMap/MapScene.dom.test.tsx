@@ -372,3 +372,33 @@ it("draws every name and tag above all blocks, tiles and ports so no picture cov
   expect(keyed[0]).toHaveAttribute("role", "button");
   expect(keyed[1]!.textContent).toContain("front");
 });
+
+it("tags hardware, fencing and pool faults in the text layer with every layer off, and counts them as problems", () => {
+  const nodes = [
+    mapNode(1, "hw", { status: { hardware: { overall: "critical", sources: [] } } as never }),
+    mapNode(2, "fence", { status: { fence_check: { at: 1, by: "b", error: "ipmi: timeout" } } }),
+    mapNode(3, "pool", {
+      status: {
+        ...layerStatus(),
+        pools: { local: { ...layerStatus().pools!.local!, ready: false } },
+      },
+    }),
+    mapNode(4, "fine", { status: layerStatus() }),
+  ];
+  const vms = nodes.map((n, i) => mapVm(i + 1, `vm-${i}`, n.id, "running"));
+  // 레이어를 모두 끔 — 부하조차
+  const { svg, count, expected } = draw(toModel({ nodes, vms }), []);
+  expect(count()).toBe(expected());
+  const texts = [...svg.querySelectorAll("text")].map((t) => t.textContent);
+  expect(texts).toEqual(
+    expect.arrayContaining(["Hardware Critical", "fencing check failed", "pool not ready"]),
+  );
+  for (const tag of ["Hardware Critical", "fencing check failed", "pool not ready"]) {
+    const text = [...svg.querySelectorAll("text")].find((t) => t.textContent === tag)!;
+    expect(text.closest('g[pointer-events="none"]'), tag).not.toBeNull();
+  }
+  // "문제만" 거르기가 흐리게 하지 않는 노드(`data-problem`): 장애 셋, 멀쩡한 노드는 아님
+  const problem = (n: (typeof nodes)[number]) =>
+    svg.querySelector(`g[role=button][data-key="node:${n.id}"]`)!.hasAttribute("data-problem");
+  expect(nodes.map(problem)).toEqual([true, true, true, false]);
+});

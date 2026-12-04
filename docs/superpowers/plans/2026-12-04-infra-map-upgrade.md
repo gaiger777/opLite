@@ -35,3 +35,29 @@
 (클래스 + 잰 값), "더 보기"는 탭 줄 밖 `flex-none`, 감싼 줄 `min-w-0 max-w-full`.
 
 코드 변경: 없음(시험만).
+
+## 2일차 — 상태·사용량·장애를 한눈에
+
+빈 곳(설계 §2): 하드웨어 이상은 카드·화면 읽기 글에만, 펜스 확인 실패·준비 안 된 풀은 레이어(HA·스토리지)를 켜야만 보였고,
+"문제만" 거르기가 이 셋을 빼먹었다. 요약 단계에는 CPU·메모리 게이지가 없었다.
+
+바꾼 것(`web/src/clusterMap`):
+- `layout.ts` `NodeTag`에 `hardware`(`isHardwareBad` — 주의·위험, 모름은 아님)·`fence`·`storage`(풀 준비 안 됨). 레이어와
+  상관없이 늘 단다. 레이어를 켜면 지금처럼 빗금·둘레가 더해진다(`paths.ts` `nodeMarks`는 HA 레이어의 `fence` 꼬리표를 뺌).
+- `MapScene.tsx`: 꼬리표 글·색(하드웨어 위험 = danger, 주의 = warning, 펜스·풀 = danger), 요약 단계 옆면 게이지
+  (`SummaryGauges` — 왼쪽 메모리·오른쪽 CPU 채움을 경로 하나로, 색은 높은 쪽의 70·90% 문턱; 부하 레이어, 오프라인 아님).
+  노드당 원소 +1(`nodeElements`), 100 노드 요약에서 +100.
+- "문제만"(`problem()`): 하드웨어·펜스·풀 꼬리표도 문제.
+- 카드(`MapCard`)에 "강제 차단 장치 확인 실패: 까닭", 화면 읽기 글(`labels.ts`)에 펜스 실패·준비 안 된 풀 이름.
+- 범례 세 줄, i18n ko/en 짝(`label.fenceFailed`·`label.poolsDown`·`legend.tag*`·`tagPool`).
+
+시험: `layout.test.ts`(꼬리표 — 하드웨어 모름은 꼬리표 없음), `paths.test.ts`(요약 게이지 셈, 레이어 꺼도 펜스·풀 꼬리표),
+`MapScene.dom.test.tsx`(레이어 모두 꺼도 꼬리표 셋이 글 층에, 원소 수 = `elementCount`, `data-problem`), `MapCard.test.tsx`,
+`labels.test.ts`(ko/en). `pnpm typecheck`·`lint` 통과, `vitest run` 278 파일 3560 시험 통과.
+
+찍기(`day2/`, 전 = `9c95d4b9` 빌드, 후 = 이 커밋; 가짜 `faults.json` = 12 노드 중 n1 하드웨어 위험·n5 주의·n4 펜스 실패·n7 풀
+준비 안 됨, 레이어는 기본 "부하"만):
+- `faults-before/after-1920·390`: 전에는 네 노드가 멀쩡한 노드와 같아 보임. 후에는 "하드웨어 위험"·"하드웨어 주의"·"강제 차단
+  장치 확인 실패"·"풀 준비 안 됨" 꼬리표.
+- "문제만": 가짜 자료는 노드마다 실패 VM이 있어 전·후 모두 흐려지는 노드가 없다 — 그림 대신 DOM 시험(`data-problem`)으로 본다.
+- `summary-30x150-*-1920`: 요약 단계 — 후에는 블록 옆면에 메모리·CPU 채움(높은 쪽 색).

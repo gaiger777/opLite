@@ -226,13 +226,13 @@ export const MAP_LAYERS: readonly MapLayer[] = [
   "recommendations",
 ];
 
-/** 노드 꼬리표(알약)의 열쇠: 상태 꼬리표와 레이어가 더하는 게이트웨이·펜스 확인 실패·링크 장애(계획 75) */
-export type MarkTag = NodeTag | "gateway" | "fence" | "fault";
+/** 노드 꼬리표(알약)의 열쇠: 상태 꼬리표(펜스 확인 실패 포함 — 늘)와 레이어가 더하는 게이트웨이·링크 장애(계획 75) */
+export type MarkTag = NodeTag | "gateway" | "fault";
 
 /**
  * 노드 하나에 그릴 덧표시(상태 꼬리표·레이어). 그리는 쪽(`MapScene`)과 원소 셈(`elementCount`)이 같은 것을 쓴다. 레이어마다
  * 노드당 많아야 서넛이다: 스토리지 = 받침(로컬 풀 조각들, 가장 나쁜 색) + 준비 안 됨 빗금 + 공유 풀 경고 눈금, 네트워크 =
- * 업링크 띠 + "GW" 꼬리표, HA = 펜싱 없음 점선 둘레 + 펜스 확인 실패 꼬리표.
+ * 업링크 띠 + "GW" 꼬리표, HA = 펜싱 없음 점선 둘레(펜스 확인 실패 꼬리표는 레이어와 상관없이 상태 꼬리표에).
  */
 export interface NodeMarks {
   tags: MarkTag[];
@@ -248,6 +248,8 @@ export interface NodeMarks {
   uplink: boolean;
   /** HA: 펜싱 없음 점선 둘레 */
   ring: boolean;
+  /** 요약 단계의 옆면 게이지(부하 레이어, 오프라인이 아님) — 타일·자세히는 늘 옆면이 게이지 */
+  gauges: boolean;
 }
 
 export function nodeMarks(
@@ -262,9 +264,6 @@ export function nodeMarks(
   const tags: MarkTag[] = [...node.tags];
   if (network && l.gateway) {
     tags.push("gateway");
-  }
-  if (ha && l.fenceError !== null) {
-    tags.push("fence");
   }
   if (network && node.kind === "node" && (l.net?.faults ?? 0) > 0) {
     tags.push("fault");
@@ -282,6 +281,7 @@ export function nodeMarks(
       l.uplink !== null &&
       !portRowShown(node, layers.has("network"), lod),
     ring: ha && l.fencing === false,
+    gauges: lod === "summary" && layers.has("load") && !node.tags.includes("offline"),
   };
 }
 
@@ -296,8 +296,8 @@ export function nodeElements(node: NodeItem, lod: Lod, marks: NodeMarks): number
     // 네모 기둥: 보이는 옆면 둘 + 윗면
     return n + 3;
   }
-  // 요약은 블록 면 셋, 타일·자세히는 윗면 + 채움 면 둘(다각형 둘씩)
-  n += lod === "summary" ? 3 : 5;
+  // 요약은 블록 면 셋(부하 레이어면 두 옆면 게이지를 경로 하나로 더 — 화면 고도화 1), 타일·자세히는 윗면 + 채움 면 둘(다각형 둘씩)
+  n += lod === "summary" ? 3 + (marks.gauges ? 1 : 0) : 5;
   if (lod === "detail") {
     n += 1; // 부하 글
   }

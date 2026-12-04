@@ -48,7 +48,16 @@ export function Legend({
       [hatch(NEUTRAL, "var(--muted-foreground)"), k("unknown")],
     );
   }
+  // 장애 꼬리표(알약)는 레이어와 상관없이 늘 단다
+  const pill = (tone: string): CSSProperties => ({
+    background: `var(--${tone}-soft)`,
+    borderColor: `var(--${tone})`,
+    borderRadius: 999,
+  });
   rows.push(
+    [pill("warning"), k("tagHardware")],
+    [pill("danger"), k("tagFence")],
+    [pill("danger"), k("tagPool")],
     [hatch("var(--warning)", "var(--foreground)"), t("dashboard.maintenance")],
     [
       { background: NEUTRAL, borderColor: "var(--danger)", borderWidth: 2 },

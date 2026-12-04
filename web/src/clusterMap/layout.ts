@@ -11,6 +11,7 @@
 import { type Box, boxBounds, iso, type Point, topCenter } from "@/components/iso/iso";
 import type { Lod } from "@/clusterMap/lod";
 import type { LinkTone, MapRail, RailTone } from "@/clusterMap/network";
+import { isHardwareBad } from "@/hardware/model";
 import {
   type ClusterModel,
   heatTone,
@@ -108,8 +109,21 @@ export type TileTone =
 
 export type BarTone = "running" | "busy" | "failed" | "stopped";
 
+/**
+ * 노드 꼬리표. 하드웨어 이상(주의·위험)·펜스 확인 실패·준비 안 된 풀은 레이어와 상관없이 늘 단다(화면 고도화 1 — 레이어를 꺼도
+ * 장애가 보이게. 레이어를 켜면 빗금·둘레 같은 자세한 모양이 더해진다).
+ */
 export type NodeTag =
-  "offline" | "maintenance" | "draining" | "frozen" | "leader" | "alerts" | "overcommit";
+  | "offline"
+  | "maintenance"
+  | "draining"
+  | "frozen"
+  | "leader"
+  | "alerts"
+  | "overcommit"
+  | "hardware"
+  | "fence"
+  | "storage";
 
 export interface TileCell {
   /**
@@ -728,6 +742,15 @@ function nodeTags(n: MapNode): NodeTag[] {
   }
   if (n.allocatedPct !== null && n.allocatedPct > 100) {
     tags.push("overcommit");
+  }
+  if (isHardwareBad(n.hardware)) {
+    tags.push("hardware");
+  }
+  if (n.fenceError !== null) {
+    tags.push("fence");
+  }
+  if (n.pools.some((p) => !p.ready)) {
+    tags.push("storage");
   }
   return tags;
 }

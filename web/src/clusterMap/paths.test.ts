@@ -133,8 +133,10 @@ it("counts the SVG elements a picture would make", () => {
   const F = FRAME_ELEMENTS;
   // 틀 + 판 4 + 노드(g + 글 층 g + 이름 + 윗면 + 채움 면 둘 × 다각형 둘 + 유지보수 꼬리표 × 2 + 줄무늬 띠) 11 + 경로 셋(옆면·그늘·윗면)
   expect(elementCount(scene, tiles, "tiles")).toBe(F + 4 + 11 + 3);
-  // 요약: g + 글 층 g + 이름 + 블록 면 셋 + 꼬리표 + 띠, 막대 면 셋
-  expect(elementCount(scene, scenePaths(scene, "summary"), "summary")).toBe(F + 4 + 9 + 3);
+  // 요약: g + 글 층 g + 이름 + 블록 면 셋 + 옆면 게이지 경로(부하 레이어) + 꼬리표 + 띠, 막대 면 셋
+  expect(elementCount(scene, scenePaths(scene, "summary"), "summary")).toBe(F + 4 + 10 + 3);
+  // 부하 레이어를 끄면 요약의 게이지 경로가 없다
+  expect(elementCount(scene, scenePaths(scene, "summary"), "summary", [])).toBe(F + 4 + 9 + 3);
   // 자세히: 부하 글 + 타일 이름 하나
   expect(elementCount(scene, tiles, "detail")).toBe(F + 4 + 12 + 3 + 1);
   // 레이어 자료가 없는 노드(풀·인터페이스·버전 없음)에는 레이어가 더하는 것이 없다
@@ -176,16 +178,21 @@ it("counts what each layer adds to a node", () => {
   const item = scene.nodes[0]!;
   const marks = nodeMarks(item, new Set(["storage", "network", "ha"]));
   expect(marks).toMatchObject({
-    tags: ["gateway", "fence"],
+    tags: ["fence", "storage", "gateway"],
     pedestal: true,
     poolBad: true,
     sharedTick: true,
     uplink: true,
     ring: true,
   });
-  expect(nodeMarks(item, new Set(["load"]))).toMatchObject({ tags: [], pedestal: false });
-  // g + 글 층 g + 이름 + 윗면·채움 5 + 꼬리표 둘 × 2 + 받침·빗금·눈금·띠·둘레
-  expect(nodeElements(item, "tiles", marks)).toBe(3 + 5 + 4 + 5);
+  // 펜스 확인 실패·준비 안 된 풀 꼬리표는 레이어를 꺼도 달린다(화면 고도화 1) — 자세한 모양(받침·빗금)만 레이어
+  expect(nodeMarks(item, new Set(["load"]))).toMatchObject({
+    tags: ["fence", "storage"],
+    pedestal: false,
+    poolBad: false,
+  });
+  // g + 글 층 g + 이름 + 윗면·채움 5 + 꼬리표 셋 × 2 + 받침·빗금·눈금·띠·둘레
+  expect(nodeElements(item, "tiles", marks)).toBe(3 + 5 + 6 + 5);
   // 공유 풀 띠는 판마다 둘
   expect(elementCount(scene, [], "tiles", ["storage"]) - elementCount(scene, [], "tiles")).toBe(
     2 + 3,
