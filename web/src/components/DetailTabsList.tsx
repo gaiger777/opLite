@@ -24,7 +24,8 @@ export interface DetailTab {
 /**
  * 상세 화면(VM·노드)의 탭 줄(계획 85 틀 T2). 넓은 화면은 탭 전부. 휴대폰은 탭 줄을 옆으로 밀지 않게 **앞의 탭 5개까지 + "더 보기"
  * 메뉴** — 폭에 다 들지 않으면 그보다 적게(탭 글 폭을 한 번 재어 둔다). 지금 탭이 메뉴 쪽이면 보이는 마지막 자리에 그 탭을 둔다
- * (어느 탭에 있는지 늘 보인다). `Tabs` 안에 둔다 — 메뉴에서 고르면 `onSelect`(탭 값을 바꾸는 쪽).
+ * (어느 탭에 있는지 늘 보인다). `Tabs` 안에 둔다 — 메뉴에서 고르면 `onSelect`(탭 값을 바꾸는 쪽). "더 보기"는 탭 줄(`tablist`) 밖
+ * 바로 옆에 둔다(`tablist` 안에는 탭만 — axe `aria-required-children`).
  */
 export function DetailTabsList({
   tabs,
@@ -100,15 +101,17 @@ export function DetailTabsList({
   const rest = tabs.filter((tab) => !shown.includes(tab));
 
   return (
-    <TabsList ref={ref}>
-      {shown.map((tab) => (
-        <TabsTrigger key={tab.id} value={tab.id} data-tab={tab.id} className={triggerClassName}>
-          {tab.label}
-        </TabsTrigger>
-      ))}
+    <div ref={ref} className="flex max-w-full min-w-0 items-center gap-1">
+      <TabsList>
+        {shown.map((tab) => (
+          <TabsTrigger key={tab.id} value={tab.id} data-tab={tab.id} className={triggerClassName}>
+            {tab.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
       {rest.length > 0 && (
         <DropdownMenu modal={false}>
-          <DropdownMenuTrigger className="inline-flex h-[calc(100%-1px)] flex-none items-center gap-1 rounded-md px-2 text-sm font-medium whitespace-nowrap text-foreground/60 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50">
+          <DropdownMenuTrigger className="inline-flex h-8 flex-none items-center gap-1 rounded-md px-2 text-sm font-medium whitespace-nowrap text-foreground/60 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50">
             {t("tabs.more")}
             <ChevronDown aria-hidden className="size-3.5" />
           </DropdownMenuTrigger>
@@ -121,6 +124,6 @@ export function DetailTabsList({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-    </TabsList>
+    </div>
   );
 }

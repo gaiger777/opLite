@@ -1,5 +1,5 @@
 import { MoreHorizontal } from "lucide-react";
-import { useRef, type RefObject } from "react";
+import { lazy, Suspense, useRef, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useHref } from "react-router";
 import { toast } from "sonner";
@@ -11,7 +11,6 @@ import type { Vm } from "@/api/types";
 import { usePermissions, useVmCan } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { trackTask } from "@/tasks/tasks";
-import { DeployDialog } from "@/templates/DeployDialog";
 import { convertReason, isTemplate, revertReason } from "@/templates/templates";
 import { ReasonMenuItem } from "@/components/Reason";
 import { Button } from "@/components/ui/button";
@@ -34,6 +33,11 @@ import { VmDeleteDialog } from "@/vms/VmDeleteDialog";
 import { useVmActionHost } from "@/vms/actionHost";
 import { VmMigrateDialog } from "@/vms/VmMigrateDialog";
 import { VmSnapshotDialog } from "@/vms/VmSnapshots";
+
+// 템플릿 배포 서랍은 열 때 받는다(VM 목록이 첫 화면 — `CreateSheet`는 늦게 받는 조각, 계획 85-8)
+const DeployDialog = lazy(() =>
+  import("@/templates/DeployDialog").then((m) => ({ default: m.DeployDialog })),
+);
 
 /** 목록 행의 동작 메뉴 */
 export function VmMenu({ vm }: { vm: Vm }) {
@@ -226,7 +230,9 @@ export function VmConfirm({
         <VmMigrateDialog vm={vm} initialNode={node} onClose={onClose} returnFocus={returnFocus} />
       )}
       {which === "deploy" && (
-        <DeployDialog template={vm} onClose={onClose} returnFocus={returnFocus} />
+        <Suspense fallback={null}>
+          <DeployDialog template={vm} onClose={onClose} returnFocus={returnFocus} />
+        </Suspense>
       )}
       <ConfirmDialog
         open={which === "template"}
