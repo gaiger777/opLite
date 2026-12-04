@@ -330,6 +330,60 @@ fn a_qemu_restart_opens_a_new_instance_slot() {
     assert!(s3.quality.has(Quality::COUNTER_RESET));
 }
 
+/// 리뷰 1: 한 번 `/proc`을 읽지 못해도(시작 틱·CPU 없음) 같은 pid면 같은 인스턴스로 이어 센다 — 그 구간의 디스크·tap 차이를
+/// 버리거나 새 인스턴스 칸을 열지 않는다. CPU는 다음 읽기에서 따라잡고, 못 읽은 구간은 `measured_ms`에 들지 않는다.
+/// 부팅 시각이 초 단위라 켠 시각이 마지막 읽기보다 1초 안쪽으로 앞서 보여도 새 QEMU는 처음부터 센다.
+#[test]
+fn a_failed_process_read_keeps_the_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = collector(dir.path());
+    let t = |s| T0 + s * SEC;
+    c.observe_tick(
+        vec![read(
+            Q1,
+            t(15),
+            2,
+            &[("disk0", 10)],
+            &[("tap0", tap(0, 10, 3))],
+        )],
+        &live(),
+    );
+    let mut failed = read(Q1, t(20), 0, &[("disk0", 12)], &[("tap0", tap(0, 15, 3))]);
+    failed.start_ticks = None;
+    failed.started_ms = None;
+    failed.cpu_ns = None;
+    c.observe_tick(vec![failed], &live());
+    c.observe_tick(
+        vec![read(
+            Q1,
+            t(25),
+            5,
+            &[("disk0", 13)],
+            &[("tap0", tap(0, 16, 3))],
+        )],
+        &live(),
+    );
+    let s = one(&c);
+    assert_eq!(s.instance, Q1.started_ms);
+    assert_eq!(s.cpu_ns, 5_000_000_000);
+    assert_eq!(s.disk_read_ops, 13);
+    assert_eq!(s.net_rx_packets, 16);
+    assert_eq!(s.measured_ms, 10 * SEC);
+    assert!(!s.quality.has(Quality::COUNTER_RESET));
+    // 다시 켠 QEMU의 켠 시각이 반올림으로 마지막 읽기(t(25))보다 0.5초 앞서 보인다.
+    let q2 = Qemu {
+        pid: 300,
+        started_ms: t(25) - 500,
+    };
+    c.observe_tick(vec![read(q2, t(30), 1, &[], &[])], &live());
+    let s2 = slots(&c)
+        .into_iter()
+        .find(|s| s.instance == q2.started_ms)
+        .unwrap();
+    assert_eq!(s2.cpu_ns, 1_000_000_000);
+    assert!(s2.quality.has(Quality::COUNTER_RESET));
+}
+
 /// 정시를 넘는 5초 구간은 시간 비율로 나뉘고(합 그대로), 어림 표시는 1분보다 긴 구간에만.
 #[test]
 fn an_interval_across_the_hour_is_split_by_time() {

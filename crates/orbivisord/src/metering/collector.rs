@@ -31,6 +31,8 @@ pub const CHECKPOINT_EVERY_MS: u64 = 60_000;
 pub const ESTIMATE_OVER_MS: u64 = 60_000;
 /// 닫은 칸을 늦은 몫(`rev + 1`)에 대비해 쥐는 시간 수. 이보다 오래된 닫은 시간에 온 몫은 버린다(`measured_ms`가 짧아진다).
 pub const SEALED_KEEP_HOURS: u64 = 6;
+/// 프로세스를 켠 벽시계 시각의 오차(부팅 시각이 초 단위) — 이만큼 앞서 켜진 것도 마지막으로 본 뒤에 켜진 것으로 본다
+pub const STARTED_SLACK_MS: u64 = 1_000;
 /// 체크포인트 파일
 pub const CHECKPOINT_FILE: &str = "open.json";
 /// 대기열 디렉터리
@@ -85,8 +87,10 @@ struct Base {
 }
 
 impl Base {
+    /// 같은 QEMU 프로세스인가. 이번에 `/proc`을 읽지 못했으면(시작 틱 없음) pid만 본다 — 한 번 읽기 실패로 새 인스턴스를
+    /// 열어 그 구간의 디스크·tap 차이를 버리지 않게.
     fn same_instance(&self, r: &Reading) -> bool {
-        self.pid == r.pid && self.start_ticks == r.start_ticks
+        self.pid == r.pid && (r.start_ticks.is_none() || self.start_ticks == r.start_ticks)
     }
 }
 
@@ -479,7 +483,7 @@ fn observe(st: &mut State, node: Uuid, r: Reading) {
     } else {
         // 새 인스턴스: 마지막으로 본 뒤에 켜졌으면 처음부터(그 앞 인스턴스가 있었으면 초기화), 아니면 기준만 잡는다.
         let seen_since = prev.map_or(st.watch_from_ms, |b| b.at_ms);
-        let fresh = r.started_ms.filter(|s| *s >= seen_since);
+        let fresh = r.started_ms.filter(|s| s + STARTED_SLACK_MS >= seen_since);
         let instance = r.started_ms.unwrap_or(r.at_ms);
         match fresh {
             Some(started) => {
@@ -584,7 +588,9 @@ fn observe(st: &mut State, node: Uuid, r: Reading) {
         r.vm,
         Base {
             pid: r.pid,
-            start_ticks: r.start_ticks,
+            start_ticks: r
+                .start_ticks
+                .or_else(|| base.as_ref().and_then(|b| b.start_ticks)),
             instance,
             at_ms: r.at_ms,
             cpu_ns: new_cpu,

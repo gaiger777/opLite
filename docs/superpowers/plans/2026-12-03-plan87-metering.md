@@ -80,7 +80,9 @@ API·CLI·CSV·화면(`/usage`, VM 상세 모니터 › 사용량, 네트워크 
 |---|---|---|
 | 합치기 | 65343c35 | main(`started_at`·`guest_os`, 홈 VM별 사용량 고침) |
 | 87-1 | a6c728f9 | 모델·순수 셈·설정·기능 상수·`PATCH /settings`·선언형·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
-| 87-2 | 이 기록의 커밋 | 곁 장부 `metering.redb`·적용 때 사건 파생·status 쓰기 싸기·활성화·메우기 RPC·보존 |
+| 87-2 | 032355a8 | 곁 장부 `metering.redb`·적용 때 사건 파생·status 쓰기 싸기·활성화·메우기 RPC·보존 |
+| 합치기 | 315da2cf | main(계획 86 오버커밋·디스크 사용) |
+| 87-3 | f606dc78 + 리뷰 1(이 기록의 커밋) | `Command::Meter`·노드 계량기·tap 패킷 탐침·장치별 디스크·마지막 읽기·체크포인트·대기열·`ReadOpenUsage`·메우기를 날 범위로 |
 
 주인 물음 8개는 답이 없어 권고안으로 진행했다(설계 §12 "결정(추천안 채택)"). 구현이 설계와 달라진 점·잰 크기·적용 비용은 설계 §13.
 
@@ -107,3 +109,35 @@ API·CLI·CSV·화면(`/usage`, VM 상세 모니터 › 사용량, 네트워크 
 - 끈 구간(`active`)으로 사건 구간을 자르는 것은 87-4 질의가 한다.
 - 실제 API·Task로 C1~C14를 모두 도는 쓰기 길 행렬은 이 단계에서 상태 머신 수준(모든 명령 모양)과 활성화 API까지만 했다 — 87-7 e2e에서 Task 길(핫플러그·복제·
   복원·VMware 가져오기·마이그레이션)을 돈다.
+
+### 87-3이 둔 것 (2026-12-04)
+- **명령**: `Command::Meter{node, hour, sent_at_ms, at_ms, slots}`(태그 `meter`, `kind()`는 `None` — 리소스를 다루지 않음). `Cluster::meter`가 기능
+  `metering`이 모든 노드에 있을 때만 내고(아니면 `None` → 대기열에 남음), 리더 `leader::execute`가 `at_ms`를 찍는다. 상태 머신은 `objects`를 건드리지 않고
+  `Batch::meter`로 곁 장부 `put_usage`(칸 열쇠 덮어쓰기·낮은 `rev` 무시), 명령 안의 `at_ms`·`sent_at_ms` 차 > 60초면 `clock_skew`(벽시계를 보지 않음).
+- **메우기 좁힘**: 새 표 `usage_seq (Raft index, 날) → ()`(`put_usage`·`import`가 씀, 보존이 접은 날과 함께 지움) — `export_range`가 그 구간이 쓴 날만 훑는다.
+  곁 장부 판은 1 그대로(87-2까지 시간 칸이 없었으므로 옛 줄의 차례 줄이 빠질 일이 없다).
+- **노드 계량기** `orbivisord/src/metering/{mod,collector}.rs`: 표본기 `measure_vm`이 같은 읽기(`read_vm`)로 tap별 `TapCounters{rx/tx 바이트·패킷, ifindex}`
+  (Linux `/proc/net/dev`를 한 번 읽어 100 ms 동안 다시 씀 + sysfs `ifindex`)·디스크 장치별(`Hypervisor::disk_stats_by_device`)·프로세스 시작 틱·켠 시각을 넘긴다
+  (차트 비율은 그대로). 출처별 기준(CPU (pid, 시작 틱), 디스크 (인스턴스, 장치), tap (이름, ifindex)), 초기화 = 지금 값 전부 + `counter_reset`, 게스트 기준
+  방향, UTC 정시 칸에 시간 비율로 나눔(합 그대로, 1분 넘는 구간은 `estimated`), `measured_ms`, H+1시간+2분 닫기 → `{data_dir}/metering/outbox/`(원자 쓰기,
+  커밋 뒤 지움, 256칸씩), 닫은 뒤 몫은 `rev+1`·`late`(6시간 쥠), 1분 체크포인트 `open.json`(노드 id·판 1 — 남의 것·깨진 것은 버림), 주기 일 10초.
+- **마지막 읽기** `orbivisor_driver::FinalRead`: reconciler 멈춤 길(ACPI 요청·강제·HA 펜싱·실패한 HA 검사·남은 마이그레이션 원본)과 마이그레이션 원본
+  `stop_source`가 QEMU를 끄기 직전에 부름(2초 제한, 실패해도 끄기를 막지 않음). 데몬 멈춤은 reconciler·Task 실행기 뒤에 마지막 체크포인트.
+- **열린 칸 RPC** `ReadOpenUsage{vms}` → 열린 칸 + 대기열(같은 열쇠는 높은 `rev`). 계량기가 없는 노드는 `unimplemented` → `None`.
+- **리뷰 1**: 한 번 `/proc`을 읽지 못한 읽기(시작 틱 없음)가 새 인스턴스를 열어 그 구간의 디스크·tap 차이를 버리던 것 → 같은 pid면 이어 셈. 켠 시각이 부팅
+  시각(초 단위) 반올림으로 마지막 읽기보다 조금 앞서 보이면 새 QEMU를 기준만 잡던 것 → 1초 여유.
+
+### 87-3 시험
+- 계량기 단위 15(가짜 읽기·시험 시계): tap ifindex 바뀜·값 줄어듦, NIC 핫플러그·사용자 모드 `no_tap`, 디스크 떼기·붙이기·`no_blockstats`, QEMU 재시작,
+  게스트 rx = 호스트 tx·패킷 합, 정시 나눔, 재시작 되찾기(같은 시간·정시 넘음·그 사이 다른 QEMU), 마지막 읽기 있음/없음의 `measured_ms`, 마이그레이션 중간
+  원본·대상 칸(겹침 0), 닫기·`rev+1`, 256칸 나눔, 대기열 재전송(리더 없음 → 다시, 재시작 뒤에도), 남의 체크포인트, `/proc` 읽기 실패. 표본기 → 계량기 1,
+  reconciler 마지막 읽기 1, 두 노드 마이그레이션의 마지막 읽기(api `two_nodes`), `Meter` 상태 머신(두 번·`rev`·시계 차·다시 적용 요약 같음·메우기 날 범위) 2 +
+  시험 클러스터 2(리더 시각·구성원 셋 같음·기능 없으면 안 냄), 피어 RPC 1.
+- 이 Mac: fmt·clippy(`--all-features -D warnings`) 깨끗, types 958·cluster 242·driver 557·reconciler 220·peer 74·orbivisord 413, api 2254(실패 0).
+- 표본기 tick 시간(`tick_time_with_the_meter`, 릴리스, VM 100개·가짜 `/proc`·`/sys`): 계량기 있음 +1.77 %(예산 5 %), `/proc/net/dev`를 tap마다가 아니라 한 번 읽어 tap
+  읽기 비용 절반.
+
+### 87-4가 할 일(이 단계가 남긴 고리)
+- 질의의 "지금 시간"은 `Peers::read_open_usage`로 노드마다 모은다(장부의 칸과 열쇠가 같으면 높은 `rev`).
+- 노드가 갑자기 죽은 동안의 몫·6시간보다 늦은 몫은 잃는다 — `coverage`로 드러낸다(87-4 셈).
+
