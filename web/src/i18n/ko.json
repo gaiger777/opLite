@@ -3819,7 +3819,14 @@
     "showTableOf": "{{title}} 표로 보기",
     "hideTableOf": "{{title}} 표 닫기",
     "avgShort": "평균",
-    "maxShort": "최대"
+    "maxShort": "최대",
+    "view": {
+      "label": "보기",
+      "metrics": "지표",
+      "usage": "사용량"
+    },
+    "periodTotals": "이 기간 받음 {{rxPackets}} 패킷 · {{rxBytes}} / 보냄 {{txPackets}} 패킷 · {{txBytes}}",
+    "periodWindow": "사용량 장부의 합, {{from}} ~ {{until}}(정시 단위)"
   },
   "alerts": {
     "active": "활성 경보",

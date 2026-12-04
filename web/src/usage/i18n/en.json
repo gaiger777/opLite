@@ -112,6 +112,92 @@
     "foldersHelp": "A VM that moved during the period is split between its folders. Each row includes the folders below it.",
     "expand": "Expand {{name}}",
     "collapse": "Collapse {{name}}",
-    "openVm": "Usage of {{name}}"
+    "openVm": "Usage of {{name}}",
+    "vm": {
+      "allocation": "Allocation",
+      "lane": {
+        "vcpus": "vCPU",
+        "memory": "Memory",
+        "disk": "Disk {{name}}"
+      },
+      "legend": {
+        "off": "Hatched: powered off",
+        "change": "Marker: changed — select it for who and how",
+        "pending": "◇ takes effect on next restart"
+      },
+      "laneOf": "{{lane}}: {{steps}}",
+      "stepText": "{{value}} from {{from}} to {{until}}",
+      "offText": "{{value}} (powered off) from {{from}} to {{until}}",
+      "change": "{{field}} {{from}} → {{to}}",
+      "changeOf": "Changed {{time}}: {{field}} {{from}} → {{to}}",
+      "by": "By",
+      "how": "How",
+      "when": "When",
+      "system": "System",
+      "approxTime": "The time is approximate (a change without a source).",
+      "task": "Task",
+      "openTask": "Open the task",
+      "auditEntry": "Audit entry",
+      "copyAudit": "Copy the audit entry id",
+      "sources": {
+        "web": "Web UI",
+        "cli": "CLI",
+        "api": "API",
+        "apply": "YAML apply",
+        "terraform": "Terraform",
+        "assistant": "AI assistant",
+        "task": "Automatic task",
+        "system": "System (automatic)"
+      },
+      "pending": "On next restart: {{value}}",
+      "pendingOf": "{{field}} on next restart: {{value}}",
+      "network": "Network",
+      "step": {
+        "label": "Bars",
+        "hour": "Hourly",
+        "day": "Daily",
+        "week": "Weekly",
+        "month": "Monthly",
+        "year": "Yearly"
+      },
+      "unit": {
+        "label": "Show",
+        "packets": "Packets",
+        "bytes": "Bytes"
+      },
+      "rx": "Received",
+      "tx": "Sent",
+      "netTotal": "Total received {{rxPackets}} packets ({{rxBytes}}) · sent {{txPackets}} packets ({{txBytes}})",
+      "barTitle": "{{label}} — received {{rx}} · sent {{tx}}",
+      "barQuality": "Quality: {{quality}}",
+      "barsOf": "{{title}}, {{count}} bars ({{step}})",
+      "cpuDisk": "CPU seconds · disk read/write",
+      "cpu": "CPU seconds",
+      "diskRw": "Disk read/write",
+      "read": "Read",
+      "write": "Written",
+      "table": {
+        "show": "Show as table",
+        "segments": "Allocation segments",
+        "steps": "Usage per bar",
+        "start": "Start",
+        "end": "End",
+        "power": "Power",
+        "disks": "Disks",
+        "who": "Who",
+        "source": "How",
+        "label": "Period"
+      },
+      "power": {
+        "running": "Running",
+        "stopped": "Powered off",
+        "deleted": "Deleted"
+      },
+      "csv": "CSV",
+      "csvLabel": "Download this VM's usage as CSV",
+      "drawerDescription": "A deleted VM — its usage stays in the ledger.",
+      "empty": "No usage in this period.",
+      "packets": "{{count}} packets"
+    }
   }
 }

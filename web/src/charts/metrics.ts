@@ -95,12 +95,13 @@ export function useNodeHistory(key: string, range: Range, enabled = true) {
 }
 
 /** VM 지표 기록(VM 주인 노드가 답한다) */
-export function useVmHistory(key: string, range: Range) {
+export function useVmHistory(key: string, range: Range, enabled = true) {
   return useQuery({
     queryKey: ["history", "vm", key, range],
     queryFn: () =>
       call(api.GET("/vms/{key}/metrics/history", { params: { path: { key }, query: { range } } })),
     refetchInterval: refetchMs(range),
+    enabled,
   });
 }
 

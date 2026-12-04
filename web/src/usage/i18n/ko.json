@@ -112,6 +112,92 @@
     "foldersHelp": "기간 중에 옮긴 VM은 폴더마다 나뉩니다. 줄마다 그 아래 폴더를 포함합니다.",
     "expand": "{{name}} 펼치기",
     "collapse": "{{name}} 접기",
-    "openVm": "{{name}} 사용량"
+    "openVm": "{{name}} 사용량",
+    "vm": {
+      "allocation": "할당",
+      "lane": {
+        "vcpus": "vCPU",
+        "memory": "메모리",
+        "disk": "디스크 {{name}}"
+      },
+      "legend": {
+        "off": "빗금: 꺼진 동안",
+        "change": "표시: 바뀐 곳 — 누르면 누가·무엇으로",
+        "pending": "◇ 다음 재시작 때 적용"
+      },
+      "laneOf": "{{lane}}: {{steps}}",
+      "stepText": "{{from}}부터 {{until}}까지 {{value}}",
+      "offText": "{{from}}부터 {{until}}까지 {{value}}(꺼짐)",
+      "change": "{{field}} {{from}} → {{to}}",
+      "changeOf": "{{time}} 바뀜: {{field}} {{from}} → {{to}}",
+      "by": "누가",
+      "how": "무엇으로",
+      "when": "언제",
+      "system": "시스템",
+      "approxTime": "시각은 어림입니다(출처 없는 바뀜).",
+      "task": "작업",
+      "openTask": "작업 열기",
+      "auditEntry": "감사 줄",
+      "copyAudit": "감사 줄 id 복사",
+      "sources": {
+        "web": "웹",
+        "cli": "CLI",
+        "api": "API",
+        "apply": "YAML 적용",
+        "terraform": "Terraform",
+        "assistant": "AI 도우미",
+        "task": "자동 작업",
+        "system": "시스템(자동)"
+      },
+      "pending": "다음 재시작 때: {{value}}",
+      "pendingOf": "다음 재시작 때 {{field}}: {{value}}",
+      "network": "네트워크",
+      "step": {
+        "label": "막대",
+        "hour": "시간별",
+        "day": "날별",
+        "week": "주별",
+        "month": "달별",
+        "year": "해별"
+      },
+      "unit": {
+        "label": "보기",
+        "packets": "패킷",
+        "bytes": "바이트"
+      },
+      "rx": "받음",
+      "tx": "보냄",
+      "netTotal": "합계 받음 {{rxPackets}} 패킷({{rxBytes}}) · 보냄 {{txPackets}} 패킷({{txBytes}})",
+      "barTitle": "{{label}} — 받음 {{rx}} · 보냄 {{tx}}",
+      "barQuality": "품질: {{quality}}",
+      "barsOf": "{{title}}, 막대 {{count}}개({{step}})",
+      "cpuDisk": "CPU 초 · 디스크 읽기/쓰기",
+      "cpu": "CPU 초",
+      "diskRw": "디스크 읽기/쓰기",
+      "read": "읽기",
+      "write": "쓰기",
+      "table": {
+        "show": "표로 보기",
+        "segments": "할당 구간",
+        "steps": "막대마다의 사용",
+        "start": "시작",
+        "end": "끝",
+        "power": "전원",
+        "disks": "디스크",
+        "who": "누가",
+        "source": "무엇으로",
+        "label": "기간"
+      },
+      "power": {
+        "running": "켜짐",
+        "stopped": "꺼짐",
+        "deleted": "지움"
+      },
+      "csv": "CSV",
+      "csvLabel": "이 VM 사용량을 CSV로 받기",
+      "drawerDescription": "지운 VM — 사용량은 장부에 남습니다.",
+      "empty": "이 기간에 사용량이 없습니다.",
+      "packets": "{{count}} 패킷"
+    }
   }
 }

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useDrawerParam } from "@/lib/drawerParam";
 import { useDebounced } from "@/lib/useDebounced";
 import {
   exportHref,
@@ -35,6 +36,7 @@ import type { Basis } from "@/usage/columns";
 import { formatMinute } from "@/usage/format";
 import { FoldersTable, VM_FILTER_KEYS, VmsTable, VolumesTable } from "@/usage/tables";
 import { PeriodWindow, UsagePeriodPicker } from "@/usage/UsagePeriodPicker";
+import { VmUsageDrawer } from "@/usage/VmUsageDrawer";
 
 const TABS = ["vms", "folders", "volumes"] as const;
 type Tab = (typeof TABS)[number];
@@ -124,6 +126,10 @@ export function UsagePage() {
   const volumes = useUsageVolumes(period, tab === "volumes");
   const active = tab === "vms" ? vms : tab === "folders" ? folders : volumes;
   const head: UsagePeriodHead | undefined = active.data;
+  // 지운 VM의 사용량 서랍(`?vm=<id>`)
+  const drawer = useDrawerParam("vm");
+  const drawerName =
+    vms.data?.rows.find((r) => r.vm === drawer.value)?.name ?? drawer.value?.slice(-8) ?? "";
   const update = (change: (p: URLSearchParams) => void) =>
     setParams(
       (p) => {
@@ -262,7 +268,14 @@ export function UsagePage() {
           </div>
           {head && <PeriodNotes head={head} />}
           <TabsContent value="vms">
-            <VmsTable data={vms.data} query={query} basis={basis} state={state} range={range} />
+            <VmsTable
+              data={vms.data}
+              query={query}
+              basis={basis}
+              state={state}
+              range={range}
+              onOpenDeleted={(row) => drawer.open(row.vm)}
+            />
           </TabsContent>
           <TabsContent value="folders">
             <FoldersTable data={folders.data} query={query} basis={basis} />
@@ -272,6 +285,9 @@ export function UsagePage() {
           </TabsContent>
         </div>
       </Tabs>
+      {drawer.value && (
+        <VmUsageDrawer vm={drawer.value} name={drawerName} period={period} onClose={drawer.close} />
+      )}
     </div>
   );
 }
