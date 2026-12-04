@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { layoutCluster, nodeTop } from "@/clusterMap/layout";
 import { mapLabels } from "@/clusterMap/labels";
-import type { Lod } from "@/clusterMap/lod";
+import { type DenseView, type Lod, NO_DENSE } from "@/clusterMap/lod";
 import { MapScene, pillWidth } from "@/clusterMap/MapScene";
 import { type ClusterModel, toModel } from "@/clusterMap/model";
 import { elementCount, type MapLayer, scenePaths } from "@/clusterMap/paths";
@@ -14,9 +14,11 @@ import i18n from "@/i18n";
 import {
   bigCluster,
   layerStatus,
+  load,
   mapNode,
   mapVm,
   physicalTopology,
+  placement,
   stubSvgMatrix,
 } from "@/test/clusterMap";
 
@@ -43,7 +45,7 @@ function draw(
 ) {
   const scene = layoutCluster(model, { rails: layers.includes("network") });
   const labels = mapLabels(i18n.t, model, scene);
-  const lod = { current: null as Lod | null };
+  const lod = { current: null as Lod | null, dense: NO_DENSE as DenseView };
   const view = render(
     <MapScene
       scene={scene}
@@ -55,15 +57,23 @@ function draw(
       onOpen={(o) => onOpen(o.key)}
       onDetail={() => {}}
       onSummaryEnter={onSummaryEnter}
-      onLod={(l) => {
+      onLod={(l, dense) => {
         lod.current = l;
+        lod.dense = dense;
       }}
       renderCard={(key) => labels.get(key)}
     />,
   );
   const svg = screen.getByRole("group", { name: "Infrastructure map" });
   const count = () => svg.querySelectorAll("*").length + 1;
-  const expected = () => elementCount(scene, scenePaths(scene, lod.current!), lod.current!, layers);
+  const expected = () =>
+    elementCount(
+      scene,
+      scenePaths(scene, lod.current!, lod.dense.agg),
+      lod.current!,
+      layers,
+      lod.dense,
+    );
   return { ...view, scene, svg, lod, count, expected };
 }
 
@@ -89,6 +99,71 @@ it("draws exactly the counted elements at the tile level after zooming in", () =
   expect(lod.current).toBe("tiles");
   expect(count()).toBe(expected());
   expect(count()).toBeLessThan(3000);
+});
+
+it("draws 30 busy nodes × 150 VMs as counted bundles, then grids as you zoom in", () => {
+  // 화면 고도화 1 3일차: 칸이 6px 밑인 촘촘한 격자 노드는 상태 막대 + 상태별 수 글(묶음), 더 확대하면 격자
+  const t0 = performance.now();
+  const { lod, count, expected, svg } = draw(toModel(bigCluster(30, 150, 3)), ["load"]);
+  // jsdom 첫 그리기(예산 300ms, CI 1500)
+  expect(performance.now() - t0).toBeLessThan(import.meta.env.CI ? 1500 : 300);
+  expect(count()).toBe(expected());
+  const zoomIn = screen.getByRole("button", { name: "Zoom in" });
+  for (let i = 0; i < 12 && lod.current === "summary"; i++) {
+    fireEvent.click(zoomIn);
+  }
+  expect(lod.current).toBe("tiles");
+  expect(lod.dense.agg.size).toBe(30);
+  expect(count()).toBe(expected());
+  expect(count()).toBeLessThan(800);
+  // 상태별 수(켜짐·바뀌는 중·실패·꺼짐)와 노드마다 "VM 150"
+  expect(within(svg).getAllByText("▶75 ↻25 ✕25 ■25")).toHaveLength(30);
+  expect(within(svg).getAllByText("VM 150")).toHaveLength(30);
+  // `]`로 칸에 들어가면 그 노드만 격자로 펼치고(키보드로 모든 VM에 닿음), `[`로 나오면 다시 묶음
+  const first = svg.querySelector<SVGGElement>("g[role=button][tabindex='0']")!;
+  act(() => first.focus());
+  fireEvent.keyDown(first, { key: "]" });
+  expect(lod.dense.agg.size).toBe(29);
+  expect(lod.dense.agg.has(first.dataset.key!)).toBe(false);
+  expect(count()).toBe(expected());
+  fireEvent.keyDown(first, { key: "[" });
+  expect(lod.dense.agg.size).toBe(30);
+  for (let i = 0; i < 12 && lod.dense.agg.size > 0; i++) {
+    fireEvent.click(zoomIn);
+  }
+  expect(lod.dense.agg.size).toBe(0);
+  expect(within(svg).queryByText("▶75 ↻25 ✕25 ■25")).toBeNull();
+  expect(count()).toBe(expected());
+  expect(count()).toBeLessThan(lod.current === "detail" ? 2500 : 1500);
+});
+
+it("paints the block tops by memory allocated when the load layer is off", () => {
+  const a = mapNode(1, "a");
+  const b = mapNode(2, "b");
+  const c = mapNode(3, "c");
+  const loads = [
+    load(a, { mem_allocated_mib: 15_000, mem_total_mib: 16_000 }),
+    load(b, { mem_allocated_mib: 4_000, mem_total_mib: 16_000 }),
+  ];
+  const model = toModel({ nodes: [a, b, c], vms: [], placement: placement(loads) });
+  const tops = (layers: MapLayer[]) => {
+    const { svg, unmount } = draw(model, layers);
+    const fills = [a, b, c].map(
+      (n) =>
+        svg.querySelector<SVGPolygonElement>(
+          `g[role=button][data-key="node:${n.id}"] polygon.cm-top`,
+        )!.style.fill,
+    );
+    unmount();
+    return fills;
+  };
+  // 94% → 위험 색, 25% → 조용함, 모름(c) → 중립
+  const off = tops([]);
+  expect(off[0]).toContain("var(--danger)");
+  expect(off[1]).toContain("var(--brand)");
+  expect(off[2]).not.toMatch(/danger|warning|brand/);
+  // 부하 레이어를 켜면 부하 색(할당률이 아님)
+  expect(tops(["load"])[0]).not.toContain("var(--danger)");
 });
 
 it("draws exactly the counted elements in the detailed view with every mark", () => {

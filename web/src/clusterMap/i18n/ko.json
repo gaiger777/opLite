@@ -110,6 +110,7 @@
     "slabName_one": "{{name}} · 노드 {{count}}개",
     "slabName_other": "{{name}} · 노드 {{count}}개",
     "shared": "공유: {{names}}",
+    "vmCount": "VM {{count}}개",
     "loadShort": "CPU {{cpu}}% · 메모리 {{mem}}%",
     "quick": {
       "label": "맵 읽는 법",
@@ -143,7 +144,9 @@
       "fold": "꺼진 VM 덩어리(VM이 많은 노드 — 눌러서 펼침)",
       "tagHardware": "꼬리표: 하드웨어 이상(주의·위험)",
       "tagFence": "꼬리표: 강제 차단 장치 확인 실패",
-      "tagPool": "꼬리표: 풀 준비 안 됨"
+      "tagPool": "꼬리표: 풀 준비 안 됨",
+      "aggregate": "묶음: VM이 많은 노드를 작게 보면 상태 막대와 수(▶ 켜짐 ↻ 바뀌는 중 ✕ 실패 ■ 꺼짐) — 확대하면 펼침",
+      "alloc": "부하 레이어를 끄면 윗면 = 메모리 할당률(70·90%)"
     },
     "card": {
       "cpu": "CPU",

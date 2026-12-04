@@ -351,7 +351,7 @@ it("switches to the list view and remembers the view, layers and grouping per us
   const { container, unmount } = renderPage(<ClusterMapPage />, { path: "/cluster/map" });
   await picture();
   await user.click(screen.getByRole("radio", { name: "List" }));
-  const list = screen.getByRole("region", { name: "Infrastructure map as a list" });
+  const list = await screen.findByRole("region", { name: "Infrastructure map as a list" });
   expect(within(list).getByRole("heading", { name: "a · 2 nodes" })).toBeVisible();
   expect(within(list).getByRole("button", { name: "web" })).toBeVisible();
   expect(within(list).getByRole("heading", { name: "Not placed" })).toBeVisible();
@@ -593,7 +593,7 @@ it("reaches arrows without a mouse: the node drawer and the list view list them 
 
   // 목록 보기: 같은 화살표가 단추, 누르면 같은 서랍
   await user.click(screen.getByRole("radio", { name: "List" }));
-  const list = screen.getByRole("region", { name: "Infrastructure map as a list" });
+  const list = await screen.findByRole("region", { name: "Infrastructure map as a list" });
   expect(
     within(list).getByRole("heading", { name: "Migrations and recommendations" }),
   ).toBeVisible();
@@ -664,7 +664,7 @@ it("does not list recommendations in the list view while their layer is off", as
   renderPage(<ClusterMapPage />, { path: "/cluster/map" });
   await picture();
   await user.click(screen.getByRole("radio", { name: "List" }));
-  const list = screen.getByRole("region", { name: "Infrastructure map as a list" });
+  const list = await screen.findByRole("region", { name: "Infrastructure map as a list" });
   expect(await within(list).findByRole("button", { name: "mig → n2 · 62%" })).toBeVisible();
   expect(within(list).queryByRole("button", { name: /^Recommended:/ })).toBeNull();
 });

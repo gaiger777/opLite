@@ -1,4 +1,4 @@
-// 지도의 범례(계획 70 §7): 타일 상태 색, 블록 윗면의 부하 문턱(70·90%), 모양(빗금·줄무늬·테두리)과 켠 레이어의 색.
+// 지도의 범례(계획 70 §7): 타일 상태 색, 블록 윗면의 부하 문턱(70·90% — 부하 레이어를 끄면 메모리 할당률), 모양(빗금·줄무늬·테두리)과 켠 레이어의 색.
 // 색만으로 알리지 않는다 — 모양마다 글이 붙는다.
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
@@ -39,6 +39,12 @@ export function Legend({
     [{ background: TILE_COLOR.migrating, borderColor: "var(--info)" }, t("vms.phase.migrating")],
     [{ borderColor: "var(--info)", borderStyle: "dashed" }, k("ghost")],
     [{ background: TILE_COLOR.fold }, k("fold")],
+    [
+      {
+        background: `linear-gradient(90deg, ${TILE_COLOR.running} 0 60%, ${TILE_COLOR.failed} 60%)`,
+      },
+      k("aggregate"),
+    ],
   ];
   if (layers.includes("load")) {
     rows.push(
@@ -47,6 +53,11 @@ export function Legend({
       [{ background: HEAT_COLOR.hot }, k("hot")],
       [hatch(NEUTRAL, "var(--muted-foreground)"), k("unknown")],
     );
+  } else {
+    rows.push([
+      { background: `linear-gradient(90deg, ${HEAT_COLOR.cool} 0 50%, ${HEAT_COLOR.warm} 50%)` },
+      k("alloc"),
+    ]);
   }
   // 장애 꼬리표(알약)는 레이어와 상관없이 늘 단다
   const pill = (tone: string): CSSProperties => ({

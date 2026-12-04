@@ -5,7 +5,7 @@
 // 면은 층마다 색과 상관없는 검은 반투명 경로 하나로 어둡게 한다(`shade()`의 오른쪽 면과 같은 72%). 위 층 타일이 덮는 윗면은
 // 그리지 않는다.
 import { boxesPath, boxFace, crossPath, type Face, facesPath } from "@/components/iso/iso";
-import type { Lod } from "@/clusterMap/lod";
+import { type DenseView, type Lod, NO_DENSE } from "@/clusterMap/lod";
 import {
   type BarTone,
   type MapScene,
@@ -188,10 +188,15 @@ function barPieces(band: number, nodes: readonly NodeItem[]): PathPiece[] {
 }
 
 /**
- * 장면 → 띠마다 그릴 것. 요약 단계는 노드마다 상태 막대(띠 · 상태 · 면마다 경로 하나), 타일·자세히 단계는 VM 타일. 단계가
- * 바뀔 때만 다시 셈한다(가리키기·끌기·확대는 그대로 쓴다).
+ * 장면 → 띠마다 그릴 것. 요약 단계는 노드마다 상태 막대(띠 · 상태 · 면마다 경로 하나), 타일·자세히 단계는 VM 타일 — `agg`
+ * (묶음으로 그리는 VM이 많은 노드, 화면 고도화 1 3일차)는 타일 대신 상태 막대. 단계·묶음이 바뀔 때만 다시 셈한다(가리키기·
+ * 끌기·확대는 그대로 쓴다).
  */
-export function scenePaths(scene: MapScene, lod: Lod): BandPaths[] {
+export function scenePaths(
+  scene: MapScene,
+  lod: Lod,
+  agg: ReadonlySet<string> = NO_DENSE.agg,
+): BandPaths[] {
   const out: BandPaths[] = [];
   let current: NodeItem[] = [];
   const flush = () => {
@@ -202,7 +207,19 @@ export function scenePaths(scene: MapScene, lod: Lod): BandPaths[] {
     out.push({
       band,
       nodes: current,
-      pieces: lod === "summary" ? barPieces(band, current) : tilePieces(band, current),
+      pieces:
+        lod === "summary"
+          ? barPieces(band, current)
+          : [
+              ...tilePieces(
+                band,
+                current.filter((n) => !agg.has(n.key)),
+              ),
+              ...barPieces(
+                band,
+                current.filter((n) => agg.has(n.key)),
+              ),
+            ],
     });
     current = [];
   };
@@ -285,8 +302,11 @@ export function nodeMarks(
   };
 }
 
-/** 노드 원소 하나가 만드는 SVG 원소 수(`MapScene`의 `NodeShape`와 같은 셈) */
-export function nodeElements(node: NodeItem, lod: Lod, marks: NodeMarks): number {
+/**
+ * 노드 원소 하나가 만드는 SVG 원소 수(`MapScene`의 `NodeShape`·글 층과 같은 셈). `agg`: 묶음으로 그리는 노드(상태별 수 글
+ * 하나 더).
+ */
+export function nodeElements(node: NodeItem, lod: Lod, marks: NodeMarks, agg = false): number {
   if (node.kind === "unplaced") {
     return 1;
   }
@@ -298,8 +318,10 @@ export function nodeElements(node: NodeItem, lod: Lod, marks: NodeMarks): number
   }
   // 요약은 블록 면 셋(부하 레이어면 두 옆면 게이지를 경로 하나로 더 — 화면 고도화 1), 타일·자세히는 윗면 + 채움 면 둘(다각형 둘씩)
   n += lod === "summary" ? 3 + (marks.gauges ? 1 : 0) : 5;
-  if (lod === "detail") {
-    n += 1; // 부하 글
+  // 타일·자세히는 둘째 줄 글("VM n", 자세히는 부하 글까지 — 화면 고도화 1 3일차)과 묶음의 상태별 수 글. 요약은 글이 읽히지
+  // 않을 만큼 작아 없다(100 노드 요약 예산 1500).
+  if (lod !== "summary") {
+    n += 1 + (agg ? 1 : 0);
   }
   for (const on of [
     marks.stripe,
@@ -321,20 +343,28 @@ export function nodeElements(node: NodeItem, lod: Lod, marks: NodeMarks): number
  */
 export const FRAME_ELEMENTS = 1 + 2 + 1 + 3 * 3 + 2 + 4 + 1;
 
-/** 촘촘한 격자에도 자세히 단계에서 이름을 적는 칸 수 한도(넘으면 가리키면 카드 — 글 원소 예산) */
-export const DENSE_NAMES = 200;
-
 /**
- * 칸에 글을 적는가: 윗면이 보이는 칸만(위 층이 덮으면 아니다) — 자세히는 모든 칸(이름 앞 8자·"+N"), 타일 단계는 "+N"·꺼진
- * VM 덩어리 칸만. 촘촘한 격자(VM이 많은 노드)는 칸이 `DENSE_NAMES` 이하일 때만 이름(칸 크기에 맞춘 작은 글 — 더 확대하면 읽힘).
+ * 칸에 글을 적는가: 윗면이 보이는 칸만(위 층이 덮으면 아니다), 묶음 노드는 칸이 없다 — 자세히는 모든 칸(이름 앞 8자·"+N"),
+ * 타일 단계는 "+N"·꺼진 VM 덩어리 칸만. 촘촘한 격자(VM이 많은 노드)는 칸이 화면에서 `DETAIL_PX` 이상이고 화면 안인 노드만
+ * 이름(`dense.named` — 칸 크기에 맞춘 작은 글).
  */
-export function cellText(node: NodeItem, cell: TileCell, lod: Lod): boolean {
+export function cellText(
+  node: NodeItem,
+  cell: TileCell,
+  lod: Lod,
+  dense: DenseView = NO_DENSE,
+): boolean {
   const grid = node.grid;
-  if (lod === "summary" || !grid || coveredTop(grid.cells, cell, grid.perLayer)) {
+  if (
+    lod === "summary" ||
+    !grid ||
+    dense.agg.has(node.key) ||
+    coveredTop(grid.cells, cell, grid.perLayer)
+  ) {
     return false;
   }
   return (
-    (lod === "detail" && (grid.size >= TILE || grid.cells.length <= DENSE_NAMES)) ||
+    (lod === "detail" && (grid.size >= TILE || dense.named.has(node.key))) ||
     cell.kind === "more" ||
     cell.kind === "hidden" ||
     cell.kind === "fold"
@@ -345,12 +375,14 @@ export function cellText(node: NodeItem, cell: TileCell, lod: Lod): boolean {
  * 그리면 생길 SVG 원소 수(그리기 없이 장면으로 셈 — §9.2 예산). 화면(`MapScene`)이 이 셈 그대로 그리고, DOM 시험이 그린
  * 원소 수와 맞춰 본다: 틀 `FRAME_ELEMENTS`, 판마다 면 셋 + 이름 글(스토리지 레이어에 공유 풀이 있으면 띠 + 글), 노드마다
  * `nodeElements`, 경로 조각마다 하나, 글이 있는 칸마다 하나(자세히 단계의 규칙 어김 삼각형 하나 더), 화살표마다 선 + 글.
+ * `dense`: 노드별 단계(묶음·이름 — `paths`는 같은 `dense.agg`로 셈한 것).
  */
 export function elementCount(
   scene: MapScene,
   paths: readonly BandPaths[],
   lod: Lod,
   layers: readonly MapLayer[] = ["load"],
+  dense: DenseView = NO_DENSE,
 ): number {
   const on = new Set(layers);
   let n = FRAME_ELEMENTS + scene.slabs.length * 4;
@@ -358,9 +390,9 @@ export function elementCount(
     n += scene.slabs.filter((s) => s.kind !== "unplaced").length * 2;
   }
   for (const node of scene.nodes) {
-    n += nodeElements(node, lod, nodeMarks(node, on, lod));
+    n += nodeElements(node, lod, nodeMarks(node, on, lod), dense.agg.has(node.key));
     for (const cell of node.grid?.cells ?? []) {
-      if (cellText(node, cell, lod)) {
+      if (cellText(node, cell, lod, dense)) {
         n += 1 + (lod === "detail" && cell.warn ? 1 : 0);
       }
     }

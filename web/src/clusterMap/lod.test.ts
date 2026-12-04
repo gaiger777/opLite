@@ -1,5 +1,15 @@
 import { layoutCluster, TILE } from "@/clusterMap/layout";
-import { type Lod, lodFor, tilePx, tilesInView } from "@/clusterMap/lod";
+import {
+  aggregated,
+  denseLevels,
+  denseLod,
+  denseView,
+  type Lod,
+  lodFor,
+  NO_DENSE,
+  tilePx,
+  tilesInView,
+} from "@/clusterMap/lod";
 import { toModel } from "@/clusterMap/model";
 import { mapNode, mapVm } from "@/test/clusterMap";
 import { boxBounds } from "@/components/iso/iso";
@@ -72,4 +82,49 @@ it("measures tile size on screen and counts tiles in view", () => {
   const nb = boxBounds(s.byKey.get(`node:${a.id}`)!.box);
   expect(tilesInView(s, { x: nb.minX, y: nb.minY, w: 1, h: 1 })).toBe(2);
   expect(tilesInView(s, { x: all.maxX + 100, y: 0, w: 10, h: 10 })).toBe(0);
+});
+
+it("picks a busy node's own level by its dense cell size on screen (aggregate · grid · names)", () => {
+  expect(denseLod(5.9)).toBe("aggregate");
+  expect(denseLod(6)).toBe("grid");
+  expect(denseLod(17.9)).toBe("grid");
+  expect(denseLod(18)).toBe("names");
+  // 이력: 묶음에서 격자로는 6 × 1.15를 넘어야, 이름에서 격자로는 18 × 0.85 밑이어야
+  expect(denseLod(6.5, "aggregate")).toBe("aggregate");
+  expect(denseLod(7, "aggregate")).toBe("grid");
+  expect(denseLod(5.2, "grid")).toBe("grid");
+  expect(denseLod(15.4, "names")).toBe("names");
+  expect(denseLod(15.2, "names")).toBe("grid");
+});
+
+it("aggregates busy nodes only, names them only in the detail level and in view", () => {
+  const a = mapNode(1, "a");
+  const b = mapNode(2, "b");
+  const c = mapNode(3, "c");
+  const vms = [
+    ...Array.from({ length: 150 }, (_, i) => mapVm(i, `a${i}`, a.id)),
+    ...Array.from({ length: 150 }, (_, i) => mapVm(200 + i, `b${i}`, b.id)),
+    mapVm(400, "c0", c.id),
+  ];
+  const s = layoutCluster(toModel({ nodes: [a, b, c], vms }));
+  const size = s.byKey.get(`node:${a.id}`)!.grid!.size;
+  expect(size).toBeLessThan(TILE);
+  // 촘촘한 격자 노드(a·b)만 — 보통 격자(c)는 단계가 없다
+  const small = denseLevels(s, (5 / size) * TILE);
+  expect([...small.keys()]).toEqual([`node:${a.id}`, `node:${b.id}`]);
+  expect([...aggregated(small)]).toEqual([`node:${a.id}`, `node:${b.id}`]);
+  const big = denseLevels(s, (20 / size) * TILE);
+  expect([...big.values()]).toEqual(["names", "names"]);
+  expect(aggregated(big).size).toBe(0);
+  // 이름은 자세히 단계에서 화면 안 노드만, 요약 단계는 노드별 단계가 없다
+  const nb = boxBounds(s.byKey.get(`node:${a.id}`)!.box);
+  const onA = { x: nb.minX, y: nb.minY, w: 1, h: 1 };
+  expect([...denseView(s, big, new Set(), "detail", onA).named]).toEqual([`node:${a.id}`]);
+  expect(denseView(s, big, new Set(), "tiles", onA).named.size).toBe(0);
+  expect(denseView(s, small, aggregated(small), "summary", onA)).toBe(NO_DENSE);
+  // 묶음 노드의 타일은 화면 안 타일 수에 들지 않는다
+  const all = s.bounds;
+  const view = { x: all.minX, y: all.minY, w: all.maxX - all.minX, h: all.maxY - all.minY };
+  expect(tilesInView(s, view, aggregated(small))).toBe(1);
+  expect(tilesInView(s, view)).toBe(s.tiles.size);
 });

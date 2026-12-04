@@ -2,6 +2,7 @@ import { boxesPath } from "@/components/iso/iso";
 import { layoutCluster, PER_LAYER } from "@/clusterMap/layout";
 import { toModel } from "@/clusterMap/model";
 import {
+  cellText,
   elementCount,
   FRAME_ELEMENTS,
   nodeElements,
@@ -131,17 +132,18 @@ it("counts the SVG elements a picture would make", () => {
   const scene = layoutCluster(toModel({ nodes: [n], vms: [mapVm(1, "x", n.id)] }));
   const tiles = scenePaths(scene, "tiles");
   const F = FRAME_ELEMENTS;
-  // 틀 + 판 4 + 노드(g + 글 층 g + 이름 + 윗면 + 채움 면 둘 × 다각형 둘 + 유지보수 꼬리표 × 2 + 줄무늬 띠) 11 + 경로 셋(옆면·그늘·윗면)
-  expect(elementCount(scene, tiles, "tiles")).toBe(F + 4 + 11 + 3);
-  // 요약: g + 글 층 g + 이름 + 블록 면 셋 + 옆면 게이지 경로(부하 레이어) + 꼬리표 + 띠, 막대 면 셋
+  // 틀 + 판 4 + 노드(g + 글 층 g + 이름 + "VM n" + 윗면 + 채움 면 둘 × 다각형 둘 + 유지보수 꼬리표 × 2 + 줄무늬 띠) 12 +
+  // 경로 셋(옆면·그늘·윗면)
+  expect(elementCount(scene, tiles, "tiles")).toBe(F + 4 + 12 + 3);
+  // 요약: g + 글 층 g + 이름 + 블록 면 셋 + 옆면 게이지 경로(부하 레이어) + 꼬리표 + 띠, 막대 면 셋("VM n" 없음)
   expect(elementCount(scene, scenePaths(scene, "summary"), "summary")).toBe(F + 4 + 10 + 3);
   // 부하 레이어를 끄면 요약의 게이지 경로가 없다
   expect(elementCount(scene, scenePaths(scene, "summary"), "summary", [])).toBe(F + 4 + 9 + 3);
-  // 자세히: 부하 글 + 타일 이름 하나
+  // 자세히: 둘째 줄은 "VM n · 부하"로 같은 글 하나 + 타일 이름 하나
   expect(elementCount(scene, tiles, "detail")).toBe(F + 4 + 12 + 3 + 1);
   // 레이어 자료가 없는 노드(풀·인터페이스·버전 없음)에는 레이어가 더하는 것이 없다
   expect(elementCount(scene, tiles, "tiles", ["load", "storage", "network", "ha"])).toBe(
-    F + 4 + 11 + 3,
+    F + 4 + 12 + 3,
   );
 });
 
@@ -191,10 +193,49 @@ it("counts what each layer adds to a node", () => {
     pedestal: false,
     poolBad: false,
   });
-  // g + 글 층 g + 이름 + 윗면·채움 5 + 꼬리표 셋 × 2 + 받침·빗금·눈금·띠·둘레
-  expect(nodeElements(item, "tiles", marks)).toBe(3 + 5 + 6 + 5);
+  // g + 글 층 g + 이름 + 윗면·채움 5 + 꼬리표 셋 × 2 + 받침·빗금·눈금·띠·둘레 + "VM n"
+  expect(nodeElements(item, "tiles", marks)).toBe(3 + 5 + 6 + 5 + 1);
   // 공유 풀 띠는 판마다 둘
   expect(elementCount(scene, [], "tiles", ["storage"]) - elementCount(scene, [], "tiles")).toBe(
     2 + 3,
   );
+});
+
+it("draws an aggregated busy node as its state bars with one count text, other nodes as tiles", () => {
+  const a = mapNode(1, "a");
+  const b = mapNode(2, "b");
+  const vms = [
+    ...Array.from({ length: 150 }, (_, i) =>
+      mapVm(i, `a${String(i).padStart(3, "0")}`, a.id, i % 10 === 0 ? "failed" : "running"),
+    ),
+    mapVm(200, "b0", b.id),
+  ];
+  const scene = layoutCluster(toModel({ nodes: [a, b], vms }));
+  const busy = scene.byKey.get(`node:${a.id}`)!;
+  const agg = new Set([busy.key]);
+  const pieces = scenePaths(scene, "tiles", agg).flatMap((band) => band.pieces);
+  // 묶음 노드는 막대(상태 둘 × 면 셋), 다른 노드는 타일
+  expect(pieces.filter((p) => p.kind === "bar").map((p) => [p.tone, p.face, p.parts])).toEqual([
+    ["running", "left", 1],
+    ["running", "right", 1],
+    ["running", "top", 1],
+    ["failed", "left", 1],
+    ["failed", "right", 1],
+    ["failed", "top", 1],
+  ]);
+  expect(pieces.filter((p) => p.kind === "tile").every((p) => p.parts <= 2)).toBe(true);
+  // 묶음 노드에는 칸 글이 없고(자세히·이름이어도) 상태별 수 글 하나
+  const dense = { agg, named: new Set([busy.key]) };
+  expect(busy.grid!.cells.some((c) => cellText(busy, c, "detail", dense))).toBe(false);
+  const marks = nodeMarks(busy, new Set(["load"]), "tiles");
+  expect(nodeElements(busy, "tiles", marks, true) - nodeElements(busy, "tiles", marks)).toBe(1);
+  // 격자 노드: 이름은 `named`일 때만(자세히), "+N"·꺼진 VM 띠 글은 그대로
+  const grid = { agg: new Set<string>(), named: new Set<string>() };
+  const vmCell = busy.grid!.cells.find((c) => c.kind === "vm")!;
+  expect(cellText(busy, vmCell, "detail", grid)).toBe(false);
+  expect(cellText(busy, vmCell, "detail", { ...grid, named: new Set([busy.key]) })).toBe(true);
+  // 셈: 경로 조각은 `scenePaths`가(묶음은 막대 조각), 노드별 단계는 묶음 노드마다 수 글 하나
+  const aggPaths = scenePaths(scene, "tiles", agg);
+  const count = elementCount(scene, aggPaths, "tiles", ["load"], { agg, named: new Set() });
+  expect(count - elementCount(scene, aggPaths, "tiles")).toBe(1);
 });

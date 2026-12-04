@@ -110,6 +110,7 @@
     "slabName_one": "{{name}} · {{count}} node",
     "slabName_other": "{{name}} · {{count}} nodes",
     "shared": "Shared: {{names}}",
+    "vmCount": "VM {{count}}",
     "loadShort": "CPU {{cpu}}% · mem {{mem}}%",
     "quick": {
       "label": "How to read the map",
@@ -143,7 +144,9 @@
       "fold": "Stopped VMs folded (busy nodes — press to unfold)",
       "tagHardware": "tag: hardware fault (warning, critical)",
       "tagFence": "tag: fencing check failed",
-      "tagPool": "tag: pool not ready"
+      "tagPool": "tag: pool not ready",
+      "aggregate": "Bundle: a busy node zoomed out shows a state bar with counts (▶ running ↻ busy ✕ failed ■ stopped) — zoom in to unfold",
+      "alloc": "Load layer off: top = memory allocated (70–90%)"
     },
     "card": {
       "cpu": "CPU",
