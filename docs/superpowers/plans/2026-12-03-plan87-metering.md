@@ -1,3 +1,4 @@
+<!-- 상태: 구현 완료(87-1~87-7, 가지 feat/plan87-metering) — 실험실 확인·GitHub 탐침·main CI는 main에 합친 뒤 -->
 # Orbivisor 계획 87: VM 사용량 계량(빌링 지표) — 할당 구간·실행 시간·CPU·디스크·네트워크 바이트와 패킷의 원장, 기간별 합, 사용량 화면 구현 계획
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task.
@@ -40,18 +41,18 @@ API·CLI·CSV·화면(`/usage`, VM 상세 모니터 › 사용량, 네트워크 
 - 계획 77·80 예산(479 KB)을 넘지 않는다. `/usage`와 VM 사용량 보기는 늦게 받는 조각, 네트워크 차트 머리는 문구만.
 
 ## 완료 기준 (계획 87)
-- [ ] 설계 §6.1 C1~C15 모든 쓰기 길이 정확히 한 번 사건이 되고(같은 값 쓰기 0), 사건에 실효·보류 값과 누가·무엇으로가 남음
-- [ ] VM을 지워도 사건·사용 칸이 남고, 시간 칸 400일·날 합과 사건 5년 보존(설정), 1,000 VM 정상 상태 구성원당 ≤ 0.5 GiB
-- [ ] Raft 스냅샷·`history` 크기가 계량 전과 같음(곁 장부는 스냅샷에 안 실림)
-- [ ] 카운터 초기화(QEMU 재시작·NIC/디스크 핫플러그)·마이그레이션 중간·데몬 재시작에서 합이 맞고, 노드 정지는 `coverage`로 드러남
-- [ ] 게스트 기준 받은/보낸 바이트·**패킷**이 VM에만, 실험실 패킷 합이 `iperf3`·`ping`과 1 % 안
-- [ ] 같은 `Meter` 다시 받음·늦은 `rev`·다시 적용에서 한 번만, 세 구성원 장부 요약 같음(스냅샷으로 따라잡은 구성원 포함)
-- [ ] 기간(롤링 1시간·1일·1주·1달·1년, 달력, 사용자 지정) × 시간대(DST·+05:30)별 합이 정확하고, 화면은 연도 포함 절대 시각
-- [ ] 폴더 사용자는 자기 폴더의 그때 구간만, 옮긴 VM은 폴더별로 나뉨
-- [ ] CSV·JSON 내보내기가 같은 질의에 바이트까지 같음
-- [ ] 섞인 판에서 아무것도 쓰지 않음, 모든 노드가 올라오면 자동 시작(`baseline`)
-- [ ] 폭 1024·1280·1440·390 × ko/en × 라이트/다크 가로 넘침 0, axe 0, 표 떨림 0
-- [ ] 이 Mac(fmt·clippy·Rust·웹·e2e)·svc01 일반 시험·GitHub 탐침, main CI, 첫 화면 묶음 예산
+- [x] 설계 §6.1 C1~C15 모든 쓰기 길이 정확히 한 번 사건이 되고(같은 값 쓰기 0), 사건에 실효·보류 값과 누가·무엇으로가 남음
+- [x] VM을 지워도 사건·사용 칸이 남고, 시간 칸 400일·날 합과 사건 5년 보존(설정), 1,000 VM 정상 상태 구성원당 ≤ 0.5 GiB
+- [x] Raft 스냅샷·`history` 크기가 계량 전과 같음(곁 장부는 스냅샷에 안 실림)
+- [x] 카운터 초기화(QEMU 재시작·NIC/디스크 핫플러그)·마이그레이션 중간·데몬 재시작에서 합이 맞고, 노드 정지는 `coverage`로 드러남
+- [ ] 게스트 기준 받은/보낸 바이트·**패킷**이 VM에만, 실험실 패킷 합이 `iperf3`·`ping`과 1 % 안 — 단위·e2e는 됨, 실험실은 main 합친 뒤 배포 때(아래 "실험실 확인")
+- [x] 같은 `Meter` 다시 받음·늦은 `rev`·다시 적용에서 한 번만, 세 구성원 장부 요약 같음(스냅샷으로 따라잡은 구성원 포함)
+- [x] 기간(롤링 1시간·1일·1주·1달·1년, 달력, 사용자 지정) × 시간대(DST·+05:30)별 합이 정확하고, 화면은 연도 포함 절대 시각
+- [x] 폴더 사용자는 자기 폴더의 그때 구간만, 옮긴 VM은 폴더별로 나뉨
+- [x] CSV·JSON 내보내기가 같은 질의에 바이트까지 같음
+- [x] 섞인 판에서 아무것도 쓰지 않음, 모든 노드가 올라오면 자동 시작(`baseline`)
+- [x] 폭 1024·1280·1440·390 × ko/en × 라이트/다크 가로 넘침 0, axe 0, 표 떨림 0
+- [ ] 이 Mac(fmt·clippy·Rust·웹·e2e)·svc01 일반 시험·GitHub 탐침, main CI, 첫 화면 묶음 예산 — 이 Mac·svc01은 됨, 탐침·main CI는 합친 뒤, 묶음은 87-7 리뷰 1 참고
 
 ## 알고 받아들인 제한
 - 노드가 갑자기 죽으면 그 노드의 열린 시간 칸(체크포인트 뒤 최대 1분 + 닫기 전 몫)은 잃는다 — 지어내지 않고 `coverage`로 보인다.
@@ -84,6 +85,8 @@ API·CLI·CSV·화면(`/usage`, VM 상세 모니터 › 사용량, 네트워크 
 | 합치기 | 315da2cf | main(계획 86 오버커밋·디스크 사용) |
 | 87-3 | f606dc78 + 5a504318(리뷰 1) | `Command::Meter`·노드 계량기·tap 패킷 탐침·장치별 디스크·마지막 읽기·체크포인트·대기열·`ReadOpenUsage`·메우기를 날 범위로 |
 | 87-4 | 9be0f3fc + a96daf6b(시험 채움) + 리뷰 1(이 기록의 커밋) | `/v1/usage/{vms, vms/{key}, folders, volumes, export}`·고정 기간·시간대·열린 칸·`final`·권한(그때 폴더)·결정적 CSV/JSON·피어 `ReadLedger`·CLI `usage` |
+| 87-5·87-6 | 411896cd·648d502f + 12c1b31e(리뷰 1) | 웹 `/usage`·VM 모니터 › 사용량·네트워크 차트 기간 합 |
+| 87-7 | 8b327e02 + 29c0fd80(리뷰 1) + 이 기록 | web-it e2e·스크린샷·사용량 안내·data-format 판단·soak 곁 장부 열, 계획 87 전체 리뷰 1 |
 
 주인 물음 8개는 답이 없어 권고안으로 진행했다(설계 §12 "결정(추천안 채택)"). 구현이 설계와 달라진 점·잰 크기·적용 비용은 설계 §13.
 
@@ -236,3 +239,63 @@ API·CLI·CSV·화면(`/usage`, VM 상세 모니터 › 사용량, 네트워크 
 - web-it e2e는 `/usage`의 표·합계 줄·내보내기 주소와 VM 모니터 `?view=usage`의 계단(`role=img` aria 글)·바뀐 곳 판으로 확인한다.
 - 스크린샷 1024·1280·1440·390 × ko/en × 라이트/다크 — 87-5·87-6 리뷰에서 본 폭은 위 목록. 흉내 API는 `~/ai-pjt/opLite-wt/shots-p87/tools/shots.mjs`.
 - 문서(`docs/guide/`)는 화면 이름 "사용량", 기준 "실행/할당", 덮음·품질 풍선, "지금 시간 포함 — 확정 아님"을 쓴다.
+
+### 87-7이 둔 것 (2026-12-05)
+- **web-it e2e** `browser_shows_metered_usage`(`crates/orbivisord/tests/web.rs` + `web/e2e/usage.spec.ts`): 한 호스트의 노드 둘(이 Mac은 TCG — HVF는
+  마이그레이션을 거절), 공유 디렉터리 풀, 디스크 둘(root·data)의 1 vCPU·256 MiB VM `meter`를 켬 → `vm set --cores 2`(aarch64는 보류 → 다시 켜 실효) →
+  메모리 512(보류 → 다시 켬) → 384(보류 → 다시 켬) → `data` 16 → 32 MiB 늘림(도는 동안) → 끈 채 `data`를 떼고 `data2`를 붙여 켬(처음부터 붙은 디스크는
+  도는 동안 뗄 수 없음) → node2로 라이브 마이그레이션 → 브라우저 1(VM 모니터 › 사용량: vCPU 계단 "1 vCPU … ; 2 vCPU …"·메모리 계단 256 → 512 → 384·바뀐 곳 판
+  "vCPU 1 → 2") → 강제 정지·지움 → API: 지운 VM의 구간(vCPU [1, 2], 메모리 [256, 512, 384], 보류 구간 `configured_*`, 도는 구간의 노드 node1 → node2 —
+  마이그레이션 구간은 출처 `task`·admin, 사람이 바꾼 구간은 admin), 디스크 크기 구간(root 64 MiB, data 16 → 32 MiB, data2 32 MiB가 data를 뗀 뒤부터),
+  목록은 `include=deleted`일 때만, 붙지 않은 볼륨에 data, 고정 창 CSV 내보내기 두 번 바이트 같음·머리 `Orbivisor-Metering-Index`·지운 VM 줄 →
+  브라우저 2(`/usage`: 체크 전 빈 표 → "지운 VM 포함" → 지운 꼬리표·"Total of 1 VM"·CSV 메뉴 주소 `include=deleted`로 받은 CSV에 그 줄·넓은 서랍의
+  계단·붙지 않은 볼륨 탭). 이 Mac 31초.
+- **e2e가 찾은 것**: 기간 안의 VM이 모두 지워졌으면 VM별 표가 빈 상태(`EmptyState`)로 바뀌며 거르기 줄째 사라져 "지운 VM 포함"을 켤 수 없었다 →
+  빈 표도 표 안의 빈 글로(거르기 줄 그대로), vitest 회귀 1.
+- **가짜 시계 대신 벽시계**: 할당 사건 시각은 리더가 찍으므로(설계 §5.1) 데몬 e2e에서 "3일 뒤"는 몇 초 뒤다. 날·달 셈(1 → 2 vCPU 3일째, 시간대 경계)은
+  API 시험(`orbivisor-api/tests/usage.rs` — 곁 장부에 넣은 사건)이 본다. 데몬에 시험용 시계 비틀기를 넣지 않았다(운영 코드에 시험 갈래가 생김).
+- **스크린샷** `~/ai-pjt/opLite-wt/shots-p87/final/`(vite + 흉내 API, 시간대 Asia/Seoul): `/usage` VM별·폴더별·붙지 않은 볼륨, VM 모니터 › 사용량 —
+  폭 1024·1280·1440·390 × ko/en × 라이트/다크 = 64장, 가로 넘침 모두 0, axe(wcag2a·wcag2aa·best-practice) 모두 0.
+- **문서**: [사용량](../../guide/usage.md)(무엇을 재나·청구 기준 셋·실효와 보류·덮음과 품질·확정·기간과 시간대·화면·CLI와 API·CSV 열 사전·OpenStack·VMware와
+  견줌·설정·보존·크기·한계), 용어집 "자원과 사용량"에 10줄, `docs/index.md`(진행 줄·설계·계획 링크), [신뢰성](../../reliability.md) 곁 장부 단락. README는 그대로.
+- **data-format.txt**: 87-1·87-2·87-4가 이미 지문 줄을 적었다(같은 번호 1). 87-7은 주석만 — `Meter`·싼 status 쓰기는 기능 게이트가 막고, history·스냅샷은
+  그대로, `metering.redb`·`open.json`은 자체 판 1(지문 그대로, `data_format` 시험 통과).
+- **soak**: `soak-it`의 1분 CSV에 `ledger_bytes` 열, 끝에 `soak nodeN ledger: …`(표별). `scripts/soak-lab.sh`도 `ledger_bytes` 열과 끝 줄 "metering ledger n MiB".
+  이 Mac 5분(139바퀴): 세 노드 모두 836 KiB(사건 834줄 326 KiB, 주체 278줄) — 표 크기·줄 수가 같다.
+
+### 87-7 리뷰 1 (계획 87 전체 — `git diff main...HEAD`)
+앞 리뷰가 없던 87-1·87-2(모델·곁 장부·적용)와 단계 사이 맞물림을 봤다.
+- **고침 — 사건 보존이 멈춤**: `Ledger::prune` 3단계가 기한 앞 사건을 index 차례로 "한도 × 4"(8,000)줄만 훑었다. 남기는 근거(오래 바뀌지 않은 살아 있는
+  VM의 마지막 사건)가 그만큼 앞에 쌓이면 그 뒤 지운 VM의 사건을 영영 지우지 못하고 `more`도 서지 않았다(5년 뒤 VM 8,000개 넘는 클러스터). 근거는
+  주체마다 많아야 하나이므로 "한도 + 주체 수"만큼 훑는다. 회귀 시험 `retention_is_not_stuck_behind_many_kept_events`(고치기 전 실패 확인).
+- **맞물림 확인(고칠 것 없음)**: 품질 이름 여덟(types `Quality::names` = API = 웹 `usage.quality.*` = 문서), 설정 범위(31~1100일·1~10년 = 검증 = 문서),
+  기간 이름(API `1mo`·`this_month` ↔ 웹 ↔ CLI `this-month`), CSV 열 차례(`AMOUNT_COLUMNS` = 문서 열 사전 = e2e 머리), 곁 장부 경로(`cluster.redb` 옆 =
+  soak·soak-lab), 상태 머신 적용 차례(곁 장부 먼저 → 책갈피와 `cluster.redb`), `attribute`의 기능 게이트.
+- **남김(계획 87 밖)**: `orbivisorctl`은 선언형 적용 말고는 `Orbivisor-Client` 머리를 보내지 않아 CLI로 바꾼 구간의 "무엇으로"가 "API"다(계획 73부터 설정 이력도
+  같음 — e2e에서 봄). CLI 클라이언트가 모든 쓰기에 `cli/<판>`을 실으면 되지만 감사·이력 시험 여럿의 기대가 바뀌므로 따로.
+- **첫 화면 묶음**: index.html의 module script + modulepreload(gzip -9) + 가장 큰 언어 조각으로 잰 값이 ko 506.0 KB·en 497.7 KB, 같은 방법으로 main은 504.3·496.1 KB
+  — 계획 87의 몫은 +1.7 KB(메뉴 항목·메뉴 문·모니터 보기 전환·네트워크 합 문구). 계획 76 끝 479 KB는 main이 이미 이 잼으로 넘는다(잰 방법이 계획 77과 다를 수 있음
+  — 따로 볼 것).
+
+### 87-7 시험
+- 이 Mac: fmt·clippy(`--workspace --all-targets --all-features -D warnings`) 깨끗. types·cluster·peer·orbivisorctl 1,682, orbivisord(bin) 391, api(lib·usage·settings·
+  two_nodes·janitor·openapi) 892 — 실패 0. 웹 `typecheck`·`lint` 깨끗, vitest 281 파일 3,602 통과. web-it 13 통과(219초, 새 `browser_shows_metered_usage` 포함). soak 5분 통과.
+- svc01 일반 시험(29c0fd80): fmt·clippy·test·test-api·starve·scale·storage-dir·storage-api·vmware·vmware-nbd·vmware-qemu·devserver·declarative-qemu 13단계 모두 ok, 5,588 통과·실패 0.
+
+### 실험실 확인: main 합친 뒤 배포 때
+이 가지는 실험실에 배포하지 않았다(실험실 노드·VM을 건드리지 않음). main에 합쳐 svc01·svc02에 배포한 뒤 차례로:
+1. **계량 시작**: `orbivisorctl settings get -o json | jq .spec.metering` → `enabled: true`, `orbivisorctl usage --period 1h`가 표를 낸다(404면 한 노드가 옛 판).
+2. **패킷 수(1 % 안)**: 브리지 NIC VM 둘(`m1` svc01, `m2` svc02, 같은 네트워크)을 만들고, 정시 직후 시작해 `m1`에서 `ping -c 10000 -i 0.01 <m2>`와
+   `iperf3 -c <m2> -t 300`(그리고 `-u -b 100M -t 300`), 게스트 안 `ip -s link`(또는 `/proc/net/dev`)의 rx/tx 패킷·바이트를 앞뒤로 적는다. 그 시간이 닫힌 뒤
+   (정시 + 2분 넘어) `orbivisorctl usage vm m1 --from <정시> --until <다음 정시> -o json`의 `net_{rx,tx}_{packets,bytes}`가 게스트 차이와 1 % 안인지 본다
+   (`m2`도). 안 닫힌 시간이면 `open: true`로 같은 값을 본다.
+3. **마이그레이션 중 트래픽**: `m1`에 `iperf3 -c <m2> -t 600`을 걸어 두고 `orbivisorctl vm migrate m1 svc02`, 끝난 뒤 그 시간의 `usage vm m1` 합 = 게스트 카운터
+   차이(1 % 안), 응답에 원본·대상 두 노드의 칸이 있고 품질에 `partial`이 없다(마지막 읽기).
+4. **노드 하나 끈 동안 덮음**: 도는 VM이 있는 svc02의 orbivisord를 `systemctl stop orbivisord`로 10분 멈췄다 켜고(VM은 그대로 돎), 그 시간의
+   `coverage`가 1 아래·품질 `partial` 또는 데몬 재시작 되찾기(`estimated`)로 보이는지, 다음 시간은 1인지 본다. 노드 전원을 끄는 경우(펜싱·HA)는 그 VM의
+   빈 몫이 `coverage`로만 드러나고 지어낸 값이 없는지.
+5. 세 구성원 장부 요약이 같은지(`metering_digest` — 질의 머리 `Orbivisor-Metering-Index`가 같은 때), `scripts/soak-lab.sh` 30분의 `ledger_bytes`.
+6. 끝나면 `m1`·`m2`와 볼륨을 지운다.
+
+GitHub 탐침(web-it `browser_shows_metered_usage` 포함)과 main CI는 통제자가 돌린다.
+
