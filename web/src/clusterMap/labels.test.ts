@@ -193,3 +193,24 @@ it("has the unknown rail text in both languages (review 2)", async () => {
   expect(en.clusterMap.label.railUnknown).toBe("{{count}} unknown");
   expect(ko.clusterMap.label.railUnknown).toBe("모름 {{count}}");
 });
+
+it("names hardware faults, failed fencing checks and pools not ready in both languages", async () => {
+  const sick = mapNode(1, "s1", {
+    status: {
+      hardware: { overall: "warning", sources: [] },
+      fence_check: { at: 1, by: "b", error: "ipmi: timeout" },
+      pools: {
+        local: { available_bytes: 0, total_bytes: 10, ready: false, error: "x", pool_id: "" },
+      },
+    } as never,
+  });
+  const model = toModel({ nodes: [sick], vms: [] });
+  const scene = layoutCluster(model);
+  expect(mapLabels(i18n.getFixedT("en"), model, scene).get(`node:${sick.id}`)).toBe(
+    "Node s1, online, load unknown, no VMs, Hardware Warning, fencing check failed, pools not ready: local",
+  );
+  await i18n.loadLanguages("ko");
+  expect(mapLabels(i18n.getFixedT("ko"), model, scene).get(`node:${sick.id}`)).toBe(
+    "노드 s1, 온라인, 부하 모름, VM 없음, 하드웨어 주의, 강제 차단 장치 확인 실패, 준비 안 된 풀 local",
+  );
+});

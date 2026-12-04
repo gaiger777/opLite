@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { layoutCluster, nodeTop } from "@/clusterMap/layout";
 import { mapLabels } from "@/clusterMap/labels";
-import type { Lod } from "@/clusterMap/lod";
+import { type DenseView, type Lod, NO_DENSE } from "@/clusterMap/lod";
 import { MapScene, pillWidth } from "@/clusterMap/MapScene";
 import { type ClusterModel, toModel } from "@/clusterMap/model";
 import { elementCount, type MapLayer, scenePaths } from "@/clusterMap/paths";
@@ -14,9 +14,11 @@ import i18n from "@/i18n";
 import {
   bigCluster,
   layerStatus,
+  load,
   mapNode,
   mapVm,
   physicalTopology,
+  placement,
   stubSvgMatrix,
 } from "@/test/clusterMap";
 
@@ -40,10 +42,11 @@ function draw(
   layers: MapLayer[] = ALL,
   onSummaryEnter: (key: string) => void = () => {},
   onOpen: (key: string) => void = () => {},
+  selected?: string,
 ) {
   const scene = layoutCluster(model, { rails: layers.includes("network") });
   const labels = mapLabels(i18n.t, model, scene);
-  const lod = { current: null as Lod | null };
+  const lod = { current: null as Lod | null, dense: NO_DENSE as DenseView };
   const view = render(
     <MapScene
       scene={scene}
@@ -55,15 +58,24 @@ function draw(
       onOpen={(o) => onOpen(o.key)}
       onDetail={() => {}}
       onSummaryEnter={onSummaryEnter}
-      onLod={(l) => {
+      onLod={(l, dense) => {
         lod.current = l;
+        lod.dense = dense;
       }}
       renderCard={(key) => labels.get(key)}
+      selected={selected}
     />,
   );
   const svg = screen.getByRole("group", { name: "Infrastructure map" });
   const count = () => svg.querySelectorAll("*").length + 1;
-  const expected = () => elementCount(scene, scenePaths(scene, lod.current!), lod.current!, layers);
+  const expected = () =>
+    elementCount(
+      scene,
+      scenePaths(scene, lod.current!, lod.dense.agg),
+      lod.current!,
+      layers,
+      lod.dense,
+    );
   return { ...view, scene, svg, lod, count, expected };
 }
 
@@ -89,6 +101,89 @@ it("draws exactly the counted elements at the tile level after zooming in", () =
   expect(lod.current).toBe("tiles");
   expect(count()).toBe(expected());
   expect(count()).toBeLessThan(3000);
+});
+
+it("draws 30 busy nodes × 150 VMs as counted bundles, then grids as you zoom in", () => {
+  // 화면 고도화 1 3일차: 칸이 6px 밑인 촘촘한 격자 노드는 상태 막대 + 상태별 수 글(묶음), 더 확대하면 격자
+  const t0 = performance.now();
+  const { lod, count, expected, svg } = draw(toModel(bigCluster(30, 150, 3)), ["load"]);
+  // jsdom 첫 그리기(예산 300ms, CI 1500)
+  expect(performance.now() - t0).toBeLessThan(import.meta.env.CI ? 1500 : 300);
+  expect(count()).toBe(expected());
+  const zoomIn = screen.getByRole("button", { name: "Zoom in" });
+  for (let i = 0; i < 12 && lod.current === "summary"; i++) {
+    fireEvent.click(zoomIn);
+  }
+  expect(lod.current).toBe("tiles");
+  expect(lod.dense.agg.size).toBe(30);
+  expect(count()).toBe(expected());
+  expect(count()).toBeLessThan(800);
+  // 상태별 수(켜짐·바뀌는 중·실패·꺼짐)와 노드마다 "VM 150"
+  expect(within(svg).getAllByText("▶75 ↻25 ✕25 ■25")).toHaveLength(30);
+  expect(within(svg).getAllByText("VM 150")).toHaveLength(30);
+  // `]`로 칸에 들어가면 그 노드만 격자로 펼치고(키보드로 모든 VM에 닿음), `[`로 나오면 다시 묶음
+  const first = svg.querySelector<SVGGElement>("g[role=button][tabindex='0']")!;
+  act(() => first.focus());
+  fireEvent.keyDown(first, { key: "]" });
+  expect(lod.dense.agg.size).toBe(29);
+  expect(lod.dense.agg.has(first.dataset.key!)).toBe(false);
+  expect(count()).toBe(expected());
+  fireEvent.keyDown(first, { key: "[" });
+  expect(lod.dense.agg.size).toBe(30);
+  for (let i = 0; i < 12 && lod.dense.agg.size > 0; i++) {
+    fireEvent.click(zoomIn);
+  }
+  expect(lod.dense.agg.size).toBe(0);
+  expect(within(svg).queryByText("▶75 ↻25 ✕25 ■25")).toBeNull();
+  expect(count()).toBe(expected());
+  expect(count()).toBeLessThan(lod.current === "detail" ? 2500 : 1500);
+});
+
+it("outlines the whole bundle when the selected VM sits in an aggregated node", () => {
+  // 홈의 자세히 판이 고른 VM: 그리지 않은 칸이 아니라 그 노드를 두른다
+  const scene = layoutCluster(toModel(bigCluster(30, 150, 3)));
+  const node = scene.nodes[0]!;
+  const vm = node.grid!.cells.find((c) => c.kind === "vm")!.key;
+  const outline = (selected: string) => {
+    const one = draw(toModel(bigCluster(30, 150, 3)), ["load"], undefined, undefined, selected);
+    for (let i = 0; i < 12 && one.lod.current === "summary"; i++) {
+      fireEvent.click(within(one.container).getByRole("button", { name: "Zoom in" }));
+    }
+    expect(one.lod.dense.agg.has(node.key)).toBe(true);
+    const d = one.svg.lastElementChild!.getAttribute("d");
+    one.unmount();
+    return d;
+  };
+  expect(outline(vm)).toBe(outline(node.key));
+});
+
+it("paints the block tops by memory allocated when the load layer is off", () => {
+  const a = mapNode(1, "a");
+  const b = mapNode(2, "b");
+  const c = mapNode(3, "c");
+  const loads = [
+    load(a, { mem_allocated_mib: 15_000, mem_total_mib: 16_000 }),
+    load(b, { mem_allocated_mib: 4_000, mem_total_mib: 16_000 }),
+  ];
+  const model = toModel({ nodes: [a, b, c], vms: [], placement: placement(loads) });
+  const tops = (layers: MapLayer[]) => {
+    const { svg, unmount } = draw(model, layers);
+    const fills = [a, b, c].map(
+      (n) =>
+        svg.querySelector<SVGPolygonElement>(
+          `g[role=button][data-key="node:${n.id}"] polygon.cm-top`,
+        )!.style.fill,
+    );
+    unmount();
+    return fills;
+  };
+  // 94% → 위험 색, 25% → 조용함, 모름(c) → 중립
+  const off = tops([]);
+  expect(off[0]).toContain("var(--danger)");
+  expect(off[1]).toContain("var(--brand)");
+  expect(off[2]).not.toMatch(/danger|warning|brand/);
+  // 부하 레이어를 켜면 부하 색(할당률이 아님)
+  expect(tops(["load"])[0]).not.toContain("var(--danger)");
 });
 
 it("draws exactly the counted elements in the detailed view with every mark", () => {
@@ -371,4 +466,34 @@ it("draws every name and tag above all blocks, tiles and ports so no picture cov
   expect(keyed).toHaveLength(2);
   expect(keyed[0]).toHaveAttribute("role", "button");
   expect(keyed[1]!.textContent).toContain("front");
+});
+
+it("tags hardware, fencing and pool faults in the text layer with every layer off, and counts them as problems", () => {
+  const nodes = [
+    mapNode(1, "hw", { status: { hardware: { overall: "critical", sources: [] } } as never }),
+    mapNode(2, "fence", { status: { fence_check: { at: 1, by: "b", error: "ipmi: timeout" } } }),
+    mapNode(3, "pool", {
+      status: {
+        ...layerStatus(),
+        pools: { local: { ...layerStatus().pools!.local!, ready: false } },
+      },
+    }),
+    mapNode(4, "fine", { status: layerStatus() }),
+  ];
+  const vms = nodes.map((n, i) => mapVm(i + 1, `vm-${i}`, n.id, "running"));
+  // 레이어를 모두 끔 — 부하조차
+  const { svg, count, expected } = draw(toModel({ nodes, vms }), []);
+  expect(count()).toBe(expected());
+  const texts = [...svg.querySelectorAll("text")].map((t) => t.textContent);
+  expect(texts).toEqual(
+    expect.arrayContaining(["Hardware Critical", "fencing check failed", "pool not ready"]),
+  );
+  for (const tag of ["Hardware Critical", "fencing check failed", "pool not ready"]) {
+    const text = [...svg.querySelectorAll("text")].find((t) => t.textContent === tag)!;
+    expect(text.closest('g[pointer-events="none"]'), tag).not.toBeNull();
+  }
+  // "문제만" 거르기가 흐리게 하지 않는 노드(`data-problem`): 장애 셋, 멀쩡한 노드는 아님
+  const problem = (n: (typeof nodes)[number]) =>
+    svg.querySelector(`g[role=button][data-key="node:${n.id}"]`)!.hasAttribute("data-problem");
+  expect(nodes.map(problem)).toEqual([true, true, true, false]);
 });

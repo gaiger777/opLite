@@ -69,6 +69,14 @@ function nodeText(t: Translate, item: NodeItem, n: MapNode, slab: SlabItem | und
   if (n.hardware && isHardwareBad(n.hardware)) {
     parts.push(t("hardware.chip", { health: t(`hardware.health.${n.hardware.overall}`) }));
   }
+  // 펜스 확인 실패·준비 안 된 풀 — 레이어와 상관없이 그리는 꼬리표와 같은 것(화면 고도화 1)
+  if (n.fenceError !== null) {
+    parts.push(t(`${L}.fenceFailed`));
+  }
+  const down = n.pools.filter((p) => !p.ready);
+  if (down.length > 0) {
+    parts.push(t(`${L}.poolsDown`, { names: down.map((p) => p.name).join(", ") }));
+  }
   if (n.alerts > 0) {
     parts.push(t(`${L}.alerts`, { count: n.alerts }));
   }

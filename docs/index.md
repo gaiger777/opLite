@@ -148,3 +148,4 @@
 - [계획 84: AI 운영 도우미](superpowers/plans/2026-12-02-plan84-ai-ops.md)
 - [계획 85: 전체 화면 최적 구성 — 틀 다섯·VM/노드 상세 개요·기록 화면·풀/네트워크 서랍](superpowers/plans/2026-12-02-plan85-screen-optimization.md)
 - [계획 86: 오버커밋률 설정](superpowers/plans/2026-12-03-plan86-overcommit.md)
+- [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

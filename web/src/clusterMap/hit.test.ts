@@ -77,3 +77,21 @@ it("hits the block, not the tiles, in the summary and nothing on the floor", () 
   expect(hitTest(scene, "tiles", iso(slab.x + slab.w - 5, slab.y + 5, slab.h))).toBeNull();
   expect(hitTest(scene, "tiles", { x: 1e6, y: 1e6 })).toBeNull();
 });
+
+it("hits an aggregated busy node's bars and cells as the node", () => {
+  const n = mapNode(1, "a");
+  const vms = Array.from({ length: 150 }, (_, i) => mapVm(i, `v${i}`, n.id));
+  const scene = layoutCluster(toModel({ nodes: [n], vms }));
+  const item = scene.nodes[0]!;
+  const cell = item.grid!.cells[0]!;
+  expect(hitTest(scene, "tiles", topCenter(cell.box))).toMatchObject({ kind: "tile" });
+  const net = { ports: false, rails: false, agg: new Set([item.key]) };
+  expect(hitTest(scene, "tiles", topCenter(cell.box), net)).toEqual({
+    kind: "node",
+    key: item.key,
+  });
+  expect(hitTest(scene, "detail", topCenter(item.bars[0]!.box), net)).toEqual({
+    kind: "node",
+    key: item.key,
+  });
+});

@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 
 import type { MapLink, MapScene, NodeItem, SlabItem } from "@/clusterMap/layout";
 import type { ClusterModel, MapNode, MapVm } from "@/clusterMap/model";
-import { readingOrder } from "@/clusterMap/keys";
 import { Button } from "@/components/ui/button";
 
 const L = "clusterMap.label";
@@ -42,9 +41,14 @@ export function MapList({
   labels,
   slabName,
   onOpen,
+  order,
 }: {
   model: ClusterModel;
   scene: MapScene;
+  /**
+   * 노드 읽는 차례(`keys.ts` `readingOrder` — 쪽이 셈해 준다: 이 조각은 고를 때 받으므로 지도와 나누는 모듈을 가져오지 않는다)
+   */
+  order: readonly NodeItem[];
   /** 그림에 그린 화살표(추천은 레이어를 켰을 때만) */
   links: readonly MapLink[];
   /** 열쇠 → 화면 읽기 이름(화살표 글) */
@@ -58,7 +62,6 @@ export function MapList({
   for (const vm of model.vms) {
     byNode.set(vm.node, [...(byNode.get(vm.node) ?? []), vm]);
   }
-  const order = readingOrder(scene);
 
   const vmItems = (vms: readonly MapVm[]) =>
     vms.length === 0 ? null : (

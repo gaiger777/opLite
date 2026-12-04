@@ -7,7 +7,7 @@ import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
 import { HEAT_COLOR, NEUTRAL, TILE_COLOR } from "@/clusterMap/colors";
 import { COALESCE_MS, type ClusterMapData, useClusterMapData } from "@/clusterMap/data";
-import type { Focus } from "@/clusterMap/keys";
+import { type Focus, readingOrder } from "@/clusterMap/keys";
 import { mapLabels, railName, speedText } from "@/clusterMap/labels";
 import {
   type GroupBy,
@@ -16,7 +16,6 @@ import {
   type MapScene as Scene,
   type SlabItem,
 } from "@/clusterMap/layout";
-import { MapList } from "@/clusterMap/MapList";
 import { MapScene, type MapOpen } from "@/clusterMap/MapScene";
 import type { DragLogic, SheetTarget } from "@/clusterMap/MapSheet";
 import { type ClusterModel, labelKeys, toModel } from "@/clusterMap/model";
@@ -56,6 +55,8 @@ export type { MapSelection } from "@/clusterMap/selection";
 const MapSheet = lazy(() => import("@/clusterMap/MapSheet").then((m) => ({ default: m.MapSheet })));
 // 범례는 펼칠 때 받는다(진단 §2.6 — 그림 밑 두 줄을 차지하지 않게, 지도 칸 예산)
 const Legend = lazy(() => import("@/clusterMap/Legend").then((m) => ({ default: m.Legend })));
+// "목록으로 보기"도 고를 때 받는다(화면 고도화 1 3일차 — 지도 칸 예산 24 KiB)
+const MapList = lazy(() => import("@/clusterMap/MapList").then((m) => ({ default: m.MapList })));
 
 /** 이만큼 넘으면 판 하나만 보기를 권한다(§9.2) */
 const BIG_NODES = 200;
@@ -830,17 +831,20 @@ function InfraMapBody({
               </div>
             </DndProvider>
           ) : (
-            <MapList
-              model={m}
-              scene={s}
-              links={links}
-              labels={labels}
-              slabName={slabName}
-              onOpen={(key, owner) => {
-                onOpen({ key, owner });
-                returnLink.current = links.find((l) => l.key === key) ?? null;
-              }}
-            />
+            <Suspense fallback={null}>
+              <MapList
+                model={m}
+                scene={s}
+                links={links}
+                labels={labels}
+                slabName={slabName}
+                order={readingOrder(s)}
+                onOpen={(key, owner) => {
+                  onOpen({ key, owner });
+                  returnLink.current = links.find((l) => l.key === key) ?? null;
+                }}
+              />
+            </Suspense>
           )
         }
       />
