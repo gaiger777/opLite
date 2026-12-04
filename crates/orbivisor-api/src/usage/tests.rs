@@ -332,6 +332,20 @@ async fn export_renders_fixed_columns_and_decimals() {
         csv,
         "name,hours,byte_ms,folder,deleted\n\"a,\"\"b\"\"\",12.345,184467440737095516150,,true\nc,0.005,0,/x,false\n"
     );
+    // 수식처럼 시작하는 글은 `'`를 앞에(CSV만 — JSON은 그대로)
+    let mut f = small_table();
+    f.rows[1][0] = Cell::Text("=HYPERLINK(\"x\")".into());
+    f.rows[1][3] = Cell::Text("-1+2".into());
+    let csv_f = export::render(&f, "vms", Format::Csv);
+    assert!(
+        csv_f.ends_with("\n\"'=HYPERLINK(\"\"x\"\")\",0.005,0,'-1+2,false\n"),
+        "{csv_f}"
+    );
+    let json_f = export::render(&f, "vms", Format::Json);
+    assert!(
+        json_f.contains("\"name\":\"=HYPERLINK(\\\"x\\\")\""),
+        "{json_f}"
+    );
     let json = export::render(&t, "vms", Format::Json);
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["period_from"], "2026-11-01T00:00:00Z");

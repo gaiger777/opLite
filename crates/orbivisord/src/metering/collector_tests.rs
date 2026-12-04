@@ -647,12 +647,16 @@ impl MeterSink for Sink {
         sent_at_ms: u64,
         slots: Vec<UsageSlot>,
     ) -> Result<bool, String> {
-        if self
-            .fail
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .is_ok()
-        {
-            return Err("no leader".into());
+        // `fetch_update`는 새 툴체인에서 deprecated이고 `try_update`는 옛 툴체인에 없다.
+        let mut cur = self.fail.load(Ordering::Relaxed);
+        while cur > 0 {
+            match self
+                .fail
+                .compare_exchange(cur, cur - 1, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => return Err("no leader".into()),
+                Err(now) => cur = now,
+            }
         }
         self.got.lock().unwrap().push((hour, sent_at_ms, slots));
         Ok(true)

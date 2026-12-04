@@ -70,3 +70,5 @@
 1 92cc2b72fb111103cef53774a5c0770f1c2f95d6c12cf5eb0c09a57d064af99d
 # 계획 87-1·87-2 계량과 main(계획 86 오버커밋·디스크 사용 정확히)을 합침 — 설정 metering·overcommit 모두 선택 칸 — 같은 번호
 1 19173737c6cd6e916fb7c1e4d7d5295daabaac120ace247b0e92e3461ee52ee1
+# 계획 87-4 사용량 질의: 응답 스키마 Usage*·계량 전원 스키마 이름 MeterPower(저장 자료형은 그대로 — API 답만) — 같은 번호
+1 4b0f430770b2b142fbb5ec189a765a451d6e4849787d753e949cfd82a9b2e84c

@@ -255,10 +255,18 @@ pub(crate) fn volumes(list: &UsageVolumeList) -> Table {
     t
 }
 
-/// CSV 칸(쉼표·따옴표·줄바꿈이 있으면 따옴표로 싸고 따옴표는 둘로)
+/// CSV 칸(쉼표·따옴표·줄바꿈이 있으면 따옴표로 싸고 따옴표는 둘로). 글이 수식처럼 시작하면(`=`·`+`·`-`·`@`·탭·CR) 앞에
+/// `'`를 붙여 스프레드시트가 수식으로 읽지 않게 한다(CSV 주입 — 이름 규칙이 막지만 장부의 옛 이름·바깥 이름도 실린다).
 fn csv_cell(c: &Cell, out: &mut String) {
     match c {
         Cell::Text(s) => {
+            let guarded;
+            let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+                guarded = format!("'{s}");
+                &guarded
+            } else {
+                s
+            };
             if s.contains([',', '"', '\n', '\r']) {
                 out.push('"');
                 out.push_str(&s.replace('"', "\"\""));

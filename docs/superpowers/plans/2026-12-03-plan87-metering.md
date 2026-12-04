@@ -82,7 +82,8 @@ API·CLI·CSV·화면(`/usage`, VM 상세 모니터 › 사용량, 네트워크 
 | 87-1 | a6c728f9 | 모델·순수 셈·설정·기능 상수·`PATCH /settings`·선언형·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
 | 87-2 | 032355a8 | 곁 장부 `metering.redb`·적용 때 사건 파생·status 쓰기 싸기·활성화·메우기 RPC·보존 |
 | 합치기 | 315da2cf | main(계획 86 오버커밋·디스크 사용) |
-| 87-3 | f606dc78 + 리뷰 1(이 기록의 커밋) | `Command::Meter`·노드 계량기·tap 패킷 탐침·장치별 디스크·마지막 읽기·체크포인트·대기열·`ReadOpenUsage`·메우기를 날 범위로 |
+| 87-3 | f606dc78 + 5a504318(리뷰 1) | `Command::Meter`·노드 계량기·tap 패킷 탐침·장치별 디스크·마지막 읽기·체크포인트·대기열·`ReadOpenUsage`·메우기를 날 범위로 |
+| 87-4 | 9be0f3fc + a96daf6b(시험 채움) + 리뷰 1(이 기록의 커밋) | `/v1/usage/{vms, vms/{key}, folders, volumes, export}`·고정 기간·시간대·열린 칸·`final`·권한(그때 폴더)·결정적 CSV/JSON·피어 `ReadLedger`·CLI `usage` |
 
 주인 물음 8개는 답이 없어 권고안으로 진행했다(설계 §12 "결정(추천안 채택)"). 구현이 설계와 달라진 점·잰 크기·적용 비용은 설계 §13.
 
@@ -141,3 +142,42 @@ API·CLI·CSV·화면(`/usage`, VM 상세 모니터 › 사용량, 네트워크 
 - 질의의 "지금 시간"은 `Peers::read_open_usage`로 노드마다 모은다(장부의 칸과 열쇠가 같으면 높은 `rev`).
 - 노드가 갑자기 죽은 동안의 몫·6시간보다 늦은 몫은 잃는다 — `coverage`로 드러낸다(87-4 셈).
 
+### 87-4가 둔 것 (2026-12-04)
+- **끝점** `orbivisor-api/src/usage.rs`(+ `usage/{calc,export,source}.rs`): `GET /usage/vms`(기간 합 줄 — `q`·`folder`(하위 포함)·
+  `include=deleted,templates`·`sort`·`page`/`per_page` ≤ 1000, `totals`·`total_rows`), `/usage/vms/{key}`(id 또는 이름 — 지운 VM도: 할당 구간·
+  `changed_by`·보류 값·디스크 크기 구간·단계 막대 `step`(점 ≤ 1000, 넘으면 400)·합계), `/usage/folders`(구간마다 그때 폴더, 지금 트리의 조상에 더함,
+  지운 폴더는 자기 줄과 루트에만), `/usage/volumes?attached=false|true`, `/usage/export?kind=vms|vm|folders|volumes&format=csv|json`.
+  모든 답의 머리: `from_ms`·`until_ms`·`tz`·`window`(사용 칸 창)·`hour_aligned`·`open`·`final`·`started_ms`·`hidden_segments`.
+- **셈**: 사건 → 구간(켜진 구간으로 자름) → 정수 적분, 시간 칸은 그 시간 시작 때의 구간에, 반올림은 원 정수에서 한 번(소수 셋째), 덮음 = 측정 ms ÷
+  사용 창 안에서 돌던 ms(< 99 %면 `partial`), 계량 시작 전 창이면 `before_start`. 지금 시간은 열린 칸(`fan_out`으로 노드마다 `ReadOpenUsage`, 위트니스·
+  꺼진 노드는 뺌)을 장부 칸과 열쇠로 합침(높은 `rev`). `final` = 열린 칸 없음 + 끝 + 7일.
+- **장부 고르기**: 빈 구간 없는 구성원이면 자기 곁 장부, 관찰 노드·빈 구간·장부 없음이면 피어 RPC `ReadLedger{Subjects|Events|Usage|Daily}`
+  (`Ledger::read` — 시간 칸·날 합은 바이트 예산으로 쪽 나눔)로 리더부터 빈틈 없는 구성원에게. 답한 구성원이 적용한 index가 내보내기 머리
+  `Orbivisor-Metering-Index`. 빈 구간 있는 구성원은 `ReadLedger`를 거절한다.
+- **권한**: 라우트는 `List`/`Handler`, 핸들러가 구간마다 그때 폴더의 `system.read`(지운 폴더는 루트, 볼륨은 풀). 볼 구간이 없는 VM 하나 질의는 404.
+- **기능 게이트**: 모든 노드가 `metering`을 알 때만 — 아니면 404 `metering_unavailable`(웹은 끝점 없음처럼). 장부를 읽을 수 없으면 503 같은 코드.
+- **CLI** `orbivisorctl usage [vm|folders|volumes --unattached]`(`-o table|csv|json`, `--period this-month` 등, 표 시각은 연도 포함·기본 이 컴퓨터
+  시간대, `-o csv`는 서버 내보내기를 그대로).
+- **리뷰 1**: CSV 칸이 수식처럼 시작하면(`=`·`+`·`-`·`@`·탭·CR) 앞에 `'`(CSV 주입 — 이름 규칙이 막지만 장부의 옛 이름·바깥 이름도 실린다, JSON은
+  그대로). 권한 표의 사용량 줄이 설정 이력 주석과 그 줄 사이에 끼어 있던 것을 옮김. svc01 새 툴체인(1.100)의 clippy가 87-3 계량기 시험의
+  `fetch_update`(deprecated)를 막던 것 → `compare_exchange`(옛 툴체인에 `try_update`가 없음 — `alerts.rs`와 같은 방법). 87-4의 새 응답 스키마(`Usage*`·`MeterPower`)가
+  `data-format.txt` 지문을 바꾼 것을 적지 않아 orbivisord `data_format` 시험이 실패하던 것 → 같은 번호 1로 적음(저장 자료형은 그대로). 셈(반올림 한 번·시간대·덮음)·권한(그때 폴더·지운 폴더 루트·
+  `hidden_segments`·볼 수 없는 VM 404)·내보내기 결정성(줄 차례 고정, 만든 시각은 머리만, 열린 칸은 열쇠 차례)·끝점 인증은 고칠 것 없음.
+
+### 87-4 시험
+- API(FakeStorage) 9: 1→2 vCPU 구간·합·메모리 늘림·줄임·날 막대, 볼륨 늘림·바꿈·뗌 GiB·시간과 붙지 않은 볼륨, 지운 VM, 폴더 옮김 나뉨·폴더 사용자 몫만·
+  `hidden_segments`·지운 폴더 루트만·남의 VM 404, 열린 칸·`open`·`final` 7일, 내보내기 두 번 바이트 같음·CSV 열 차례·소수·따옴표·JSON·감사,
+  Asia/Seoul 이번 달 경계·Asia/Kolkata `hour_aligned: false`·나쁜 시간대·점 1000 넘음 400, 섞인 판 404, 질의 예산. 단위 8(창·기간·자르기·시간 칸
+  구간·열린 칸 합치기·덮음·볼륨 조각·내보내기 글·CSV 주입). 장부 읽기 쪽 나눔 1(cluster), 피어 `ReadLedger` 1, CLI 표·CSV·VM 하나 스냅숏 3.
+- 두 노드(a96daf6b): 빈 구간 있는 learner의 질의가 리더 장부로 넘어감 + 두 노드 열린 칸 모으기 + 머리 index.
+- 질의 예산(릴리스, `query_budget`): VM 1,000개 한 달 표 59.5 ms(예산 1 s), VM 하나 1년 날 막대 3.0 ms(예산 200 ms).
+- 이 Mac: fmt·clippy(`--all-features -D warnings`) 깨끗, types 956·cluster 243·peer 75·orbivisorctl 407, api(lib·usage·two_nodes·openapi·settings) 883,
+  orbivisord 413, 실패 0. 웹 `typecheck` 깨끗(`schema.d.ts` 그대로).
+- svc01 일반 시험(리뷰 1 커밋): fmt·clippy·test·starve·scale·storage-dir·storage-api·vmware·vmware-nbd·vmware-qemu·devserver·declarative-qemu ok
+  (3,314 통과, 실패 0). test-api는 orbivisor-api lib 시험 컴파일이 메모리 부족(rustc SIGKILL, 87-3 실행 때와 같음)으로 멈춰 같은 소스로
+  `CARGO_BUILD_JOBS=2`로 다시 돌려 ok(2,272 통과, 실패 0).
+
+### 87-5가 할 일(이 단계가 남긴 고리)
+- 웹은 `web/src/api/schema.d.ts`의 `UsageVmList`·`UsageVmDetail`·`UsageFolderList`·`UsageVolumeList`를 쓴다. 128비트 원 정수 칸(`*_ms_*`·`disk_byte_ms`)은 글.
+- 옛 서버·섞인 판은 404 `metering_unavailable`(메뉴 숨김·빈 상태), 장부를 읽을 수 없으면 503 `metering_unavailable`.
+- 내보내기 주소는 화면 질의 그대로 `/usage/export?kind=…&format=csv|json`(같은 조건 이름).
