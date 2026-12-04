@@ -16,6 +16,7 @@ import {
   sdnView,
 } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 afterEach(() => {
@@ -90,7 +91,7 @@ it("shows the empty state and blocks creating before SDN is set up", async () =>
   expect(await screen.findByText("No routers")).toBeVisible();
   expect(
     await screen.findByText(
-      "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN.",
+      "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN status.",
     ),
   ).toBeVisible();
   expect(screen.getByRole("button", { name: "Create a router" })).toBeDisabled();
@@ -119,18 +120,16 @@ it("lists routers with the active gateway and opens the drawer", async () => {
   expect(within(row).queryByText("down — a standby takes over")).not.toBeInTheDocument();
   expect(asked).toEqual(["list ?live=false"]);
   expect(within(row).getByText("203.0.113.100, 2001:db8::5")).toBeVisible();
-  // 인터페이스가 남은 라우터는 지울 수 없다. 단추는 초점을 받고 까닭을 알린다(리뷰 2 웹 m5).
-  const del = within(row).getByRole("button", { name: "Delete r1" });
-  expect(del).toHaveAttribute("aria-disabled", "true");
-  expect(del).toHaveAccessibleDescription("Remove the interfaces first.");
   const r2 = screen.getByRole("button", { name: "Open router r2" }).closest("tr")!;
   expect(within(r2).getAllByText("None")[0]).toBeVisible();
-
+  // 인터페이스가 남은 라우터는 지울 수 없다 — ⋯ 메뉴 항목은 키보드로 닿고 까닭을 보인다(리뷰 2 웹 m5).
   const user = userEvent.setup();
+  const del = (await rowMenuItem("r1", "Delete"))!;
+  expect(del).toHaveAttribute("aria-disabled", "true");
+  expect(del).toHaveAccessibleDescription("Remove the interfaces first.");
   await user.click(del);
-  // 화면 읽기 프로그램용 설명 하나 + 누르면 뜨는 알림 하나
-  await waitFor(() => expect(screen.getAllByText("Remove the interfaces first.")).toHaveLength(2));
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Open router r1" }));
   const sheet = await screen.findByRole("dialog", { name: "Router r1" });
   const gateways = within(sheet).getByRole("table", { name: "Gateway nodes" });
@@ -259,7 +258,8 @@ it("hides changes from viewers", async () => {
   renderPage(<RoutersPage />, { as: VIEWER });
   await screen.findByRole("button", { name: "Open router r1" });
   expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Delete r1" })).not.toBeInTheDocument();
+  expect(await rowMenuItem("r1", "Delete")).toBeNull();
+  await userEvent.keyboard("{Escape}");
   await userEvent.click(screen.getByRole("button", { name: "Open router r1" }));
   const sheet = await screen.findByRole("dialog", { name: "Router r1" });
   expect(within(sheet).queryByLabelText("Add an interface")).not.toBeInTheDocument();

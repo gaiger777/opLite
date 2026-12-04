@@ -7,7 +7,7 @@ import type { components } from "@/api/schema";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { InfoButton } from "@/components/InfoButton";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -136,7 +136,7 @@ export function ImageDownloadDialog({ entry, onClose }: { entry: CatalogEntry; o
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       title={t("images.downloadTitle", { name: `${entry.title} (${entry.arch})` })}
       description={t("images.downloadDescription")}
       submitLabel={t("downloads.submit")}
@@ -356,6 +356,6 @@ export function ImageDownloadDialog({ entry, onClose }: { entry: CatalogEntry; o
           </>
         )}
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

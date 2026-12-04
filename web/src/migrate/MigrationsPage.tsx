@@ -5,23 +5,19 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { useList } from "@/api/live";
 import type { Vm, VmImport } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
+import { RowActions } from "@/components/RowActions";
+import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { sourceText } from "@/imports/imports";
 import { ImportedVm, ImportError, ImportPhaseBadge } from "@/imports/parts";
 import { useCreateParam } from "@/lib/createParam";
-import { formatTime, uuidTime } from "@/lib/format";
+import { uuidTime } from "@/lib/format";
 import { type RecoveryPlan, usePlanRuns, usePlans } from "@/dr/api";
 import { MIGRATED_FROM_LABEL, type SourceId, sourceOf } from "@/migrate/sources";
 import { type Migration, useMigrations, useSources } from "@/vmware/api";
@@ -96,7 +92,7 @@ function PlanMoveState({ plan }: { plan: RecoveryPlan }) {
  * 조각이다.
  */
 export function MigrationsPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const perms = usePermissions();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -108,6 +104,7 @@ export function MigrationsPage() {
   const vms = useList("vm");
   const plans = usePlans(perms.reads("recovery-plan"));
   const write = perms.has("vm.create");
+  const state = useTableState("migrations", ["source"]);
   useCreateParam(() => void navigate("/migrations/-new"), write);
   const sourceName = (id: string) => sources.data?.find((s) => s.id === id)?.name;
 
@@ -135,6 +132,120 @@ export function MigrationsPage() {
   ];
   const rows = all.filter((row) => shows(row.kind)).sort((a, b) => b.id.localeCompare(a.id));
   const total = all.length;
+
+  const href = (row: Row) =>
+    row.kind === "disk"
+      ? `/vms/${encodeURIComponent(row.name)}`
+      : row.kind === "orbivisor"
+        ? `/dr-plans/${encodeURIComponent(row.name)}`
+        : row.kind === "vmware"
+          ? `/vmware-migrations/${encodeURIComponent(row.name)}`
+          : `/imports/${encodeURIComponent(row.name)}`;
+  const columns: Column<Row>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (row) => row.name,
+      className: "font-medium",
+      cell: (row) => (
+        <Link to={href(row)} className="underline-offset-4 hover:underline">
+          {row.name}
+        </Link>
+      ),
+    },
+    {
+      id: "source",
+      header: t("migrations.list.source"),
+      cell: (row) =>
+        row.kind === "disk" ? (
+          <SourceCell
+            id="disk"
+            label={t("migrations.source.disk.name")}
+            detail={row.vm.spec.disks?.[0]?.volume}
+          />
+        ) : row.kind === "orbivisor" ? (
+          <SourceCell
+            id="orbivisor"
+            label={t("migrations.source.orbivisor.name")}
+            detail={row.plan.spec.source}
+          />
+        ) : row.kind === "vmware" ? (
+          <SourceCell
+            id="vmware"
+            label={t("migrations.source.vmware.name")}
+            detail={`${sourceName(row.migration.spec.source) ?? "—"} · ${t(`vmware.mode.${row.migration.spec.mode}`)}`}
+          />
+        ) : (
+          <SourceCell
+            id={"ova" in row.imp.spec.source ? "ova" : "esxi"}
+            label={t(`migrations.source.${"ova" in row.imp.spec.source ? "ova" : "esxi"}.name`)}
+            detail={sourceText(row.imp)}
+          />
+        ),
+    },
+    {
+      id: "vms",
+      header: t("migrations.list.vms"),
+      priority: 2,
+      cell: (row) =>
+        row.kind === "disk" ? (
+          <span className="tabular-nums">1</span>
+        ) : row.kind === "orbivisor" ? (
+          <span className="tabular-nums">
+            {row.plan.spec.groups.reduce((n, g) => n + g.vms.length, 0)}
+          </span>
+        ) : row.kind === "vmware" ? (
+          <span className="flex flex-col">
+            <span className="tabular-nums">
+              {Object.values(row.migration.status.counts ?? {}).reduce((a, b) => a + b, 0)}
+            </span>
+            <CountsText migration={row.migration} />
+          </span>
+        ) : (
+          <span className="flex flex-col">
+            <span>{row.imp.status.source_vm?.name ?? "—"}</span>
+            <span className="text-xs text-muted-foreground">
+              <ImportedVm imp={row.imp} />
+            </span>
+          </span>
+        ),
+    },
+    {
+      id: "state",
+      header: t("common.state"),
+      cell: (row) =>
+        row.kind === "disk" ? (
+          <VmPhaseBadge vm={row.vm} />
+        ) : row.kind === "orbivisor" ? (
+          <PlanMoveState plan={row.plan} />
+        ) : row.kind === "vmware" ? (
+          <MigrationPhaseChip phase={row.migration.status.phase} />
+        ) : (
+          <>
+            <ImportPhaseBadge phase={row.imp.status.phase} />
+            <ImportError imp={row.imp} />
+          </>
+        ),
+    },
+    {
+      id: "created",
+      header: t("migrations.list.created"),
+      priority: 2,
+      value: (row) => uuidTime(row.id).getTime(),
+      cell: (row) => <Stamp time={uuidTime(row.id)} />,
+    },
+    {
+      id: "actions",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (row) => (
+        <RowActions
+          name={row.name}
+          primary={{ id: "open", label: t("table.open"), onSelect: () => void navigate(href(row)) }}
+        />
+      ),
+    },
+  ];
 
   const newButton = write && (
     <Button asChild>
@@ -207,145 +318,19 @@ export function MigrationsPage() {
               </Button>
             ))}
           </div>
-          <div className="overflow-x-auto">
-            <Table aria-labelledby="migrations-title">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("common.name")}</TableHead>
-                  <TableHead>{t("migrations.list.source")}</TableHead>
-                  <TableHead>{t("migrations.list.vms")}</TableHead>
-                  <TableHead>{t("common.state")}</TableHead>
-                  <TableHead>{t("migrations.list.created")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-center text-muted-foreground">
-                      {t("migrations.list.noneHere")}
-                    </TableCell>
-                  </TableRow>
-                )}
-                {rows.map((row) =>
-                  row.kind === "disk" ? (
-                    <TableRow key={row.id}>
-                      <TableCell className="font-medium">
-                        <Link
-                          to={`/vms/${encodeURIComponent(row.name)}`}
-                          className="underline-offset-4 hover:underline"
-                        >
-                          {row.name}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <SourceCell
-                          id="disk"
-                          label={t("migrations.source.disk.name")}
-                          detail={row.vm.spec.disks?.[0]?.volume}
-                        />
-                      </TableCell>
-                      <TableCell className="tabular-nums">1</TableCell>
-                      <TableCell>
-                        <VmPhaseBadge vm={row.vm} />
-                      </TableCell>
-                      <TableCell>{formatTime(uuidTime(row.id), i18n.language)}</TableCell>
-                    </TableRow>
-                  ) : row.kind === "orbivisor" ? (
-                    <TableRow key={row.id}>
-                      <TableCell className="font-medium">
-                        <Link
-                          to={`/dr-plans/${encodeURIComponent(row.name)}`}
-                          className="underline-offset-4 hover:underline"
-                        >
-                          {row.name}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <SourceCell
-                          id="orbivisor"
-                          label={t("migrations.source.orbivisor.name")}
-                          detail={row.plan.spec.source}
-                        />
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        {row.plan.spec.groups.reduce((n, g) => n + g.vms.length, 0)}
-                      </TableCell>
-                      <TableCell>
-                        <PlanMoveState plan={row.plan} />
-                      </TableCell>
-                      <TableCell>{formatTime(uuidTime(row.id), i18n.language)}</TableCell>
-                    </TableRow>
-                  ) : row.kind === "vmware" ? (
-                    <TableRow key={row.id}>
-                      <TableCell className="font-medium">
-                        <Link
-                          to={`/vmware-migrations/${encodeURIComponent(row.name)}`}
-                          className="underline-offset-4 hover:underline"
-                        >
-                          {row.name}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <SourceCell
-                          id="vmware"
-                          label={t("migrations.source.vmware.name")}
-                          detail={`${sourceName(row.migration.spec.source) ?? "—"} · ${t(`vmware.mode.${row.migration.spec.mode}`)}`}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <span className="flex flex-col">
-                          <span className="tabular-nums">
-                            {Object.values(row.migration.status.counts ?? {}).reduce(
-                              (a, b) => a + b,
-                              0,
-                            )}
-                          </span>
-                          <CountsText migration={row.migration} />
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <MigrationPhaseChip phase={row.migration.status.phase} />
-                      </TableCell>
-                      <TableCell>{formatTime(uuidTime(row.id), i18n.language)}</TableCell>
-                    </TableRow>
-                  ) : (
-                    <TableRow key={row.id}>
-                      <TableCell className="font-medium">
-                        <Link
-                          to={`/imports/${encodeURIComponent(row.name)}`}
-                          className="underline-offset-4 hover:underline"
-                        >
-                          {row.name}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <SourceCell
-                          id={"ova" in row.imp.spec.source ? "ova" : "esxi"}
-                          label={t(
-                            `migrations.source.${"ova" in row.imp.spec.source ? "ova" : "esxi"}.name`,
-                          )}
-                          detail={sourceText(row.imp)}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <span className="flex flex-col">
-                          <span>{row.imp.status.source_vm?.name ?? "—"}</span>
-                          <span className="text-xs text-muted-foreground">
-                            <ImportedVm imp={row.imp} />
-                          </span>
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <ImportPhaseBadge phase={row.imp.status.phase} />
-                        <ImportError imp={row.imp} />
-                      </TableCell>
-                      <TableCell>{formatTime(uuidTime(row.id), i18n.language)}</TableCell>
-                    </TableRow>
-                  ),
-                )}
-              </TableBody>
-            </Table>
-          </div>
+          <DataTable
+            id="migrations"
+            labelledBy="migrations-title"
+            rows={rows}
+            columns={columns}
+            rowId={(row) => row.id}
+            rowName={(row) => row.name}
+            state={state}
+            search={(row) => row.name}
+            pageSize="fit"
+            fit={{ rowHeight: 52 }}
+            empty={t("migrations.list.noneHere")}
+          />
         </>
       )}
     </div>

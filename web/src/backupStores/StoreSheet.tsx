@@ -29,6 +29,7 @@ import {
 import { DaysField, ImmutableField, VerifyFields } from "@/backupStores/StoreWizard";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
+import { CreateSheet } from "@/components/CreateSheet";
 import { FormDialog } from "@/components/FormDialog";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -601,7 +602,7 @@ function SettingsDialog({ store, onClose }: { store: BackupStore; onClose(): voi
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       title={t("backupStores.settingsTitle", { name: store.name })}
       description={t("backupStores.settingsDescription")}
       submitLabel={t("common.save")}
@@ -712,6 +713,6 @@ function SettingsDialog({ store, onClose }: { store: BackupStore; onClose(): voi
           </Field>
         </>
       )}
-    </FormDialog>
+    </CreateSheet>
   );
 }

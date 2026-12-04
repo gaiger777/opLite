@@ -20,7 +20,12 @@ export function CapacityPlanningPage() {
   const tab = TABS.find((id) => id === params.get("tab")) ?? "forecast";
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader nav="/capacity-planning" description={t("capacityPlan.description")} />
+      {/* 머리는 다른 화면과 같은 차례(계획 85-4): 제목 · ⓘ(이 화면은?) · 접을 수 있는 소개 한 단락 → 화면 탭 → 이 화면의 탭 */}
+      <PageHeader
+        nav="/capacity-planning"
+        help="capacityPlan"
+        intro={t("capacityPlan.description")}
+      />
       <Tabs
         value={tab}
         onValueChange={(value) =>

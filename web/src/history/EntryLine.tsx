@@ -5,7 +5,7 @@ import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { actorName, type ChangeSource, type HistoryEntry } from "@/history/api";
 import { changeSummary, kindName } from "@/history/describe";
 
-const OP_TONE: Record<HistoryEntry["op"], StatusTone> = {
+export const OP_TONE: Record<HistoryEntry["op"], StatusTone> = {
   create: "success",
   update: "info",
   delete: "danger",

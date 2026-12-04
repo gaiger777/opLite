@@ -1,34 +1,29 @@
-import { Pencil, Plus, Trash2 } from "lucide-react";
-import { type RefObject, useRef, useState } from "react";
+import { Plus } from "lucide-react";
+import { type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { RowConfigMenu } from "@/declarative/ConfigMenu";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { PlacementRule, RuleKind } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
+import { ConfigRowActions } from "@/components/ConfigRowActions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
+import { useOpener } from "@/components/RowActions";
+import { StatusChip } from "@/components/StatusChip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   checkRuleForm,
   DEFAULT_WEIGHT,
@@ -52,9 +47,100 @@ export function PlacementRulesPage() {
   const [editing, setEditing] = useState<PlacementRule | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<PlacementRule | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useOpener();
+  const state = useTableState("placement-rules");
   const write = perms.can("write", "placement-rule");
   const list = [...(rules.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+
+  const columns: Column<PlacementRule>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (rule) => rule.name,
+      className: "font-medium",
+      cell: (rule) => rule.name,
+    },
+    {
+      id: "kind",
+      header: t("placementRules.kind"),
+      value: (rule) => rule.spec.kind,
+      cell: (rule) => t(`placementRules.kinds.${rule.spec.kind}`),
+    },
+    {
+      id: "vms",
+      header: t("placementRules.vms"),
+      cell: (rule) =>
+        rule.spec.vm_tag != null ? (
+          <span className="font-mono text-xs">{rule.spec.vm_tag}</span>
+        ) : (
+          (rule.spec.vms ?? []).join(", ")
+        ),
+    },
+    {
+      id: "nodes",
+      header: t("placementRules.nodes"),
+      cell: (rule) =>
+        rule.spec.node_tag != null ? (
+          <span className="font-mono text-xs">{rule.spec.node_tag}</span>
+        ) : (
+          (rule.spec.nodes ?? []).join(", ") || "—"
+        ),
+    },
+    {
+      id: "weight",
+      header: t("placementRules.weight"),
+      priority: 2,
+      cell: (rule) => (isHard(rule.spec.kind) ? "—" : (rule.spec.weight ?? DEFAULT_WEIGHT)),
+    },
+    {
+      id: "state",
+      header: t("common.state"),
+      value: (rule) => (rule.spec.enabled ? 1 : 0),
+      cell: (rule) => (
+        <div className="flex flex-wrap gap-1">
+          <StatusChip tone={rule.spec.enabled ? "success" : "neutral"}>
+            {t(
+              rule.spec.enabled ? "placementRules.state.enabled" : "placementRules.state.disabled",
+            )}
+          </StatusChip>
+          {rule.spec.ha_may_violate && (
+            <Badge variant="outline">{t("placementRules.haMayViolateShort")}</Badge>
+          )}
+        </div>
+      ),
+    },
+    ...(write
+      ? [
+          {
+            id: "actions",
+            header: t("vms.actions"),
+            actions: true,
+            cell: (rule: PlacementRule) => (
+              <ConfigRowActions
+                target={{ kind: "placement-rule", id: rule.id, name: rule.name }}
+                primary={{
+                  id: "edit",
+                  label: t("table.edit"),
+                  onSelect: (el) => opener.from(el, () => setEditing(rule)),
+                }}
+                items={[
+                  {
+                    id: "delete",
+                    label: t("common.delete"),
+                    destructive: true,
+                    onSelect: (el) =>
+                      opener.from(el, () => {
+                        setDeleting(rule);
+                        setDeleteOpen(true);
+                      }),
+                  },
+                ]}
+              />
+            ),
+          } satisfies Column<PlacementRule>,
+        ]
+      : []),
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -70,10 +156,7 @@ export function PlacementRulesPage() {
               {!nodes.isSuccess && <ListPending error={nodes.error} />}
               <Button
                 disabled={!nodes.isSuccess || !rules.isSuccess}
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setEditing(null);
-                }}
+                onClick={(e) => opener.from(e.currentTarget, () => setEditing(null))}
               >
                 <Plus />
                 {t("placementRules.createTitle")}
@@ -92,10 +175,7 @@ export function PlacementRulesPage() {
             write && (
               <Button
                 disabled={!nodes.isSuccess}
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setEditing(null);
-                }}
+                onClick={(e) => opener.from(e.currentTarget, () => setEditing(null))}
               >
                 <Plus />
                 {t("placementRules.createTitle")}
@@ -104,113 +184,34 @@ export function PlacementRulesPage() {
           }
         />
       ) : (
-        <Table aria-labelledby="placement-rules-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("placementRules.kind")}</TableHead>
-              <TableHead>{t("placementRules.vms")}</TableHead>
-              <TableHead>{t("placementRules.nodes")}</TableHead>
-              <TableHead>{t("placementRules.weight")}</TableHead>
-              <TableHead>{t("common.state")}</TableHead>
-              {write && (
-                <TableHead>
-                  <span className="sr-only">{t("vms.actions")}</span>
-                </TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.length === 0 && (
-              <TableMessage
-                colSpan={write ? 7 : 6}
-                query={rules}
-                empty={t("placementRules.empty")}
-              />
-            )}
-            {list.map((rule) => {
-              const s = rule.spec;
-              return (
-                <TableRow key={rule.id}>
-                  <TableCell className="font-medium">{rule.name}</TableCell>
-                  <TableCell>{t(`placementRules.kinds.${s.kind}`)}</TableCell>
-                  <TableCell>
-                    {s.vm_tag != null ? (
-                      <span className="font-mono text-xs">{s.vm_tag}</span>
-                    ) : (
-                      (s.vms ?? []).join(", ")
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {s.node_tag != null ? (
-                      <span className="font-mono text-xs">{s.node_tag}</span>
-                    ) : (
-                      (s.nodes ?? []).join(", ") || "—"
-                    )}
-                  </TableCell>
-                  <TableCell>{isHard(s.kind) ? "—" : (s.weight ?? DEFAULT_WEIGHT)}</TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap gap-1">
-                      <Badge variant={s.enabled ? "secondary" : "outline"}>
-                        {t(
-                          s.enabled
-                            ? "placementRules.state.enabled"
-                            : "placementRules.state.disabled",
-                        )}
-                      </Badge>
-                      {s.ha_may_violate && (
-                        <Badge variant="outline">{t("placementRules.haMayViolateShort")}</Badge>
-                      )}
-                    </div>
-                  </TableCell>
-                  {write && (
-                    <TableCell className="text-right whitespace-nowrap">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("placementRules.editNamed", { name: rule.name })}
-                        onClick={(e) => {
-                          opener.current = e.currentTarget;
-                          setEditing(rule);
-                        }}
-                      >
-                        <Pencil />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("placementRules.deleteNamed", { name: rule.name })}
-                        onClick={(e) => {
-                          opener.current = e.currentTarget;
-                          setDeleting(rule);
-                          setDeleteOpen(true);
-                        }}
-                      >
-                        <Trash2 />
-                      </Button>
-                      <RowConfigMenu
-                        target={{ kind: "placement-rule", id: rule.id, name: rule.name }}
-                      />
-                    </TableCell>
-                  )}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+        <DataTable
+          id="placement-rules"
+          labelledBy="placement-rules-title"
+          rows={list}
+          columns={columns}
+          rowId={(rule) => rule.id}
+          rowName={(rule) => rule.name}
+          query={rules}
+          state={state}
+          search={(rule) =>
+            `${rule.name} ${(rule.spec.vms ?? []).join(" ")} ${(rule.spec.nodes ?? []).join(" ")}`
+          }
+          pageSize="fit"
+          empty={t("placementRules.empty")}
+        />
       )}
       {editing !== undefined && (
         <RuleDialog
           rule={editing}
           taken={(rules.data ?? []).map((r) => r.name)}
-          returnFocus={opener}
+          returnFocus={opener.ref}
           onClose={() => setEditing(undefined)}
         />
       )}
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        returnFocus={opener}
+        returnFocus={opener.ref}
         title={t("placementRules.deleteTitle", { name: deleting?.name })}
         description={t("placementRules.deleteDescription")}
         confirmLabel={t("common.delete")}
@@ -275,8 +276,7 @@ function RuleDialog({
   }
 
   return (
-    <FormDialog
-      size="lg"
+    <CreateSheet
       title={
         rule ? t("placementRules.editTitle", { name: rule.name }) : t("placementRules.createTitle")
       }
@@ -480,6 +480,6 @@ function RuleDialog({
         />
         <Label htmlFor="rule-enabled">{t("placementRules.enabled")}</Label>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

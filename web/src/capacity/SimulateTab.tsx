@@ -17,11 +17,11 @@ import {
   stepsYaml,
 } from "@/capacity/model";
 import { FailureResult, HiddenVms, ReadinessBand, SimError } from "@/capacity/parts";
+import { InlineField } from "@/components/InlineField";
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
   Table,
@@ -41,13 +41,12 @@ function hostNames(nodes: readonly Node[] | undefined): string[] {
     .sort((a, b) => a.localeCompare(b));
 }
 
-/** 이름표 + 입력 한 칸(단계 안의 작은 칸) */
+/** 단계 안의 작은 칸 하나 — 이름은 칸 안(계획 85 규칙 "한 줄·이름은 칸 안") */
 function Cell({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
+    <InlineField id={id} label={label}>
       {children}
-    </div>
+    </InlineField>
   );
 }
 
@@ -94,10 +93,13 @@ function StepFields({
   switch (step.kind) {
     case "fail":
       return (
-        <div className="flex flex-col gap-3">
-          <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-sm font-medium">{t("capacityPlan.sim.failNodes")}</legend>
-            <div className="flex flex-wrap gap-x-5 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          {/* 이름은 줄 안 앞에(계획 85 — 이름표를 칸 위에 두지 않는다) */}
+          <fieldset className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+            <legend className="float-left mr-1 text-xs text-muted-foreground">
+              {t("capacityPlan.sim.failNodes")}
+            </legend>
+            <div className="contents">
               {names.map((n) => (
                 <label key={n} className="flex items-center gap-2 text-sm">
                   <Checkbox
@@ -120,7 +122,7 @@ function StepFields({
               id={id("tag")}
               value={step.tag}
               placeholder="zone=rack-a"
-              className="max-w-xs"
+              className="w-40"
               onChange={(e) => onChange({ ...step, tag: e.target.value })}
             />
           </Cell>
@@ -128,11 +130,12 @@ function StepFields({
       );
     case "add_vms":
       return (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="flex flex-wrap items-center gap-2">
           <Cell id={id("count")} label={t("capacityPlan.sim.count")}>
             <Input
               id={id("count")}
               inputMode="numeric"
+              className="w-16"
               value={step.count}
               onChange={(e) => onChange({ ...step, count: e.target.value })}
             />
@@ -141,6 +144,7 @@ function StepFields({
             <Input
               id={id("vcpus")}
               inputMode="numeric"
+              className="w-16"
               value={step.vcpus}
               onChange={(e) => onChange({ ...step, vcpus: e.target.value })}
             />
@@ -149,6 +153,7 @@ function StepFields({
             <Input
               id={id("mem")}
               inputMode="decimal"
+              className="w-16"
               value={step.memoryGib}
               onChange={(e) => onChange({ ...step, memoryGib: e.target.value })}
             />
@@ -186,6 +191,7 @@ function StepFields({
             <Input
               id={id("disk")}
               inputMode="decimal"
+              className="w-16"
               value={step.diskGib}
               disabled={!step.pool}
               onChange={(e) => onChange({ ...step, diskGib: e.target.value })}
@@ -195,7 +201,7 @@ function StepFields({
       );
     case "add_nodes":
       return (
-        <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+        <div className="flex flex-wrap items-center gap-2">
           <Cell id={id("like")} label={t("capacityPlan.sim.like")}>
             <NodeSelect
               id={id("like")}
@@ -208,6 +214,7 @@ function StepFields({
             <Input
               id={id("count")}
               inputMode="numeric"
+              className="w-16"
               value={step.count}
               onChange={(e) => onChange({ ...step, count: e.target.value })}
             />
@@ -216,7 +223,7 @@ function StepFields({
       );
     case "drain":
       return (
-        <div className="sm:max-w-xs">
+        <div className="flex flex-wrap items-center gap-2">
           <Cell id={id("node")} label={t("capacityPlan.sim.drainNode")}>
             <NodeSelect
               id={id("node")}

@@ -189,11 +189,12 @@ pub fn href(target: &EvidenceTarget, from: Option<u64>, until: Option<u64>) -> S
             &[("tab", Some(tab.to_string()))],
         ),
         PlacementRecommendations => "/placement".into(),
-        PhysicalTopology => "/cluster".into(),
+        // 물리 관계(`/topology/physical`)는 홈의 인프라 지도 서랍이 그린다(옛 `/cluster`는 노드 목록으로 넘어간다 — 웹 계획 85-4)
+        PhysicalTopology => "/?map=1".into(),
         NetworkTopology => "/networks/topology".into(),
         NodeTopology { node } => with_query(
             format!("/nodes/{}", encode(node)),
-            &[("tab", Some("cpu".into()))],
+            &[("tab", Some("numa".into()))],
         ),
         Hardware { node } => with_query(
             format!("/nodes/{}", encode(node)),
@@ -374,13 +375,13 @@ mod tests {
                 "/capacity-planning?tab=simulate",
             ),
             (PlacementRecommendations, None, None, "/placement"),
-            (PhysicalTopology, None, None, "/cluster"),
+            (PhysicalTopology, None, None, "/?map=1"),
             (NetworkTopology, None, None, "/networks/topology"),
             (
                 NodeTopology { node: s("svc01") },
                 None,
                 None,
-                "/nodes/svc01?tab=cpu",
+                "/nodes/svc01?tab=numa",
             ),
             (
                 Hardware { node: s("svc01") },

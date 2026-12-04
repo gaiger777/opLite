@@ -33,6 +33,105 @@
 
 85-2·85-3·85-4·85-5는 85-1 뒤 서로 기대지 않는다(파일이 겹치지 않음 — `layout/nav.ts`만 85-4·85-5가 함께 만지므로 85-4 먼저).
 
+### 85-6 기록 — 만들기 그릇
+- **B 옆 서랍**(`CreateSheet`, 단추 줄은 본문 밖에 붙음): 풀(구획 기본·연결 정보·노드, `xl`), 백업 일정(기본(시각·요일 포함)·보관·복사, `xl`), 백업 저장소(단계 셋 → 같은 서랍의 구획 셋 + 백업 잠금, `full`에서 세 칸 나란히 — 만든 뒤 복구 키도 같은 서랍. S3의 리전·접두사·경로 방식·CA는 "더 보기"로 접음 — 리뷰 1 뒤 S3 서랍 안 스크롤은 1920에서 0, 1440에서 17px(ko)·33px(en), 알고 받아들임. 바뀐 폼을 Esc·바깥·×로 닫으면 버릴지 묻는다), 백업 저장소 설정(고치기 = 만들기 그릇), 경보 규칙(`alerts/RuleForm.tsx`로 나눔, `/alerts/rules/-new` 그대로, 구획 규칙·알림, `xl` — 조건 빌더가 펴지면 `full` 두 칸: 왼쪽 조건, 오른쪽 기간·범위와 알림), HA 그룹(`lg`), HA 검사(`xl`), 배치 규칙(`lg`), 알림 받을 곳(`xl`). 폭은 `ui/sizes.ts` 단계만 쓴다.
+- **C 단계 화면**: DR 새 계획 — 기본 → VM·차례 → 네트워크 맞추기 → 확인(주소 `?step=`, 뒤로·앞으로 가기, 고친 초안을 두고 떠나면 묻기, 단계가 바뀌면 단계 제목에 포커스), 오른쪽 고정 요약, `migrate/WizardSteps`(단계 이름을 받게 넓힘)·`WizardActions` 재사용. 계획 탭 편집은 그대로(`PlanEditor`의 `only`로 구획 하나씩).
+- **OVA 올리기**는 `FilePicker`.
+- **규칙 시험**: `components/containers.test.ts`(B로 옮긴 폼은 `CreateSheet`, 대화상자는 칸 4개 이하 — 아래 "넘음"만 예외 목록, 옮긴 폼 안 고정 높이 스크롤 상자 0), `components/createSheets.test.tsx`(서랍·단추 줄 위치·구획·axe), web-it `ha-checks.spec.ts`(1440×900에서 서랍 본문 `scrollHeight − clientHeight ≤ 0`, 단추 줄이 본문 아래).
+- **A 대화상자 칸 수**(원본의 `Field`·체크·칸 부품 수 — 함께 보이지 않는 갈래 칸도 센다):
+
+| 대화상자(파일) | 제목 키 | 칸 | 판정 |
+|---|---|---|---|
+| `templates/DeployDialog.tsx` | `templates.deployTitle` | 12 | 넘음 → 85-8 |
+| `images/ImageDownloadDialog.tsx` | `images.downloadTitle` | 11 | 넘음 → 85-8 |
+| `realms/RealmsPage.tsx` | `realms.editTitle` | 10 | 넘음 → 85-8 |
+| `networks/NetworksPage.tsx` | `networks.createTitle` | 9 | 넘음 → 85-8 |
+| `lb/LoadBalancersPage.tsx` | `lb.editTitle` | 8 | 넘음 → 85-8 |
+| `certs/dialogs.tsx` | `certs.cert.title` | 8 | 넘음 → 85-8 |
+| `certs/dialogs.tsx` | `certs.account.title` | 7 | 넘음 → 85-8 |
+| `storage/UploadDialog.tsx` | `uploads.isoTitle` | 6 | 넘음 → 85-8 |
+| `isos/DownloadDialog.tsx` | `downloads.isoTitle` | 6 | 넘음 → 85-8 |
+| `routing/RoutersPage.tsx` | `router.createTitle` | 5 | 넘음 → 85-8 |
+| `permissions/PermissionsPanel.tsx` | `permissions.addTitle` | 5 | 넘음 → 85-8 |
+| `numa/NodeTopologySection.tsx` | `numa.resources.title` | 5 | 넘음 → 85-8 |
+| `exports/ExportDialog.tsx` | `vmExports.dialog.title` | 5 | 넘음 → 85-8 |
+| 10개: `AddImageDialog`(addTitle), `BackupTable`(restoreTitle), `CreateCephPoolDialog`(createTitle), `FloatingIpsPage`(createTitle), `NodeSdnSection`(editTitle), `RemotesManagePage`(editTitle), `VmBackups`(createTitle), `VmCloneDialog`(title), `VolumesPage`(createTitle), `dialogs`(title) | — | 4 | A 그대로 |
+| 8개: `BmcDialog`(title), `NodeOvercommitDialog`(title), `SettingsPermissionsPage`(editTitle), `SettingsPermissionsPage`(editTitle), `UsersPage`(createTitle), `VmGuest`(passwordTitle), `VmMigrateDialog`(title), `VmSnapshots`(createTitle) | — | 3 | A 그대로 |
+| 8개: `AddOsdDialog`(addTitle), `ChangePasswordDialog`(changePassword), `FolderDialogs`(createTitle), `RestoreToVmDialog`(toVmTitle), `SecurityGroupsPage`(createTitle), `StoreSheet`(escrowTitle), `TwoFactorPages`(proofHint), `dialogs`(title) | — | 2 | A 그대로 |
+| 26개: `AddMonDialog`(addTitle), `AddResourcesDialog`(title), `AlertRulesTab`(attach), `BackupTable`(convert), `BackupTable`(replicateNamed), `FolderActions`(convertTitle), `FolderActions`(moveFolderTitle), `FolderDialogs`(quotaTitle), `FolderDialogs`(quotaTitle), `FolderDialogs`(renameTitle), `InstallClientsDialog`(title), `JoinDialogs`(issueTitle), `LinkAlertsCard`(enable), `MoveDialog`(moveTitle), `NodeActions`(labelsTitle), `PermissionsPanel`(changeTitle), `PoolSheet`(lockTitle), `RestoreDialog`(recreateTitle), `SdnAlertsCard`(dialogTitle), `SdnStatusView`(addTitle), `SourceDialog`(editTitle), `TokensPage`(createTitle), `UsersPage`(passwordTitle), `UsersPage`(roleTitle), `VmPickerDialog`(title), `VolumesPage`(resizeTitle) | — | 1 | A 그대로 |
+| 6개: `EsxiImportDialog`(—), `FloatingIpsPage`(attachTitle), `GrantDialog`(title), `PointInTimeDialog`(title), `TelemetrySection`(previewTitle), `dialogs`(title) | — | 0 | A 그대로 |
+
+합계 71개 — A(칸 4 이하) 58개, 넘음 13개
+
+### 85-7 기록 — 보호·가용성·관리 화면
+- **백업**: 머리 주 단추 "지금 백업"(VM 고르기 + 대상·이름·증분 — `CreateBackupDialog`에 VM 칸, 시작·정지·라이브 복원 중인 VM은 흐리게), "랜섬웨어
+  대비"는 머리 ⋯ 메뉴. **백업 일정** T1: 켬/끔 줄 스위치(`PATCH {enabled}` + 되돌리기 알림), 주 동작 "지금 실행"(못 하면 까닭), 다음 실행은 정확한 시각
+  (해까지 — 사용자 결정: 늘 절대 시각, 풍선에 "4시간 후"와 UTC). 일정 칸·입력은 브라우저 시간대(`UTC+9` — 옮기는 값과 같은 이름), 서버에는 UTC
+  (`shiftSchedule` — 서울 월 03:00 = 일 18:00 UTC). **백업 저장소** T1 + 서랍 `?store=<이름>`(옛 `?open=<id>`도 그 주소로).
+- **최적 배치** T4: 상태 타일(모드·정책·노드 간 차이 / 기준·다음 실행) → 노드 부하(`UsageBar`, 메모리 사용·할당 묶음 띠) → 추천, 설정은 머리 "설정" 서랍.
+- **경보**: 밑줄 탭, 활성 빈 상태에 "규칙 n개 중 m개 켜짐"(0이면 "아무것도 지켜보지 않습니다" + "규칙 보기"), 규칙 표 첫 열은 조건의 사람 말·id는 아래,
+  묶음 여덟(노드 / VM / 스토리지·백업 / 고가용성·용량 / DR / SDN / 하드웨어 / 작업·기타 — `alerts/rules.ts` `RULE_GROUPS`, `DataTable rowGroups`, 처음엔 켜진 규칙이 있는 묶음만 펴고 찾는 동안은 모두 편다),
+  켬/끔 줄 스위치(규칙 API에 PATCH가 없어 읽은 revision으로 규칙 통째 PUT — `enabled`만 바뀜, 되돌리기는 새 revision으로).
+  리뷰 1: 실패하면 늘 목록을 다시 읽고(412·409 → "다른 곳에서 바뀌어 새로 읽었습니다 — 다시 켜거나 끄세요"), 지운 알림 받을 곳(400)은 그 이름과
+  "고치기" 단추, 올리는 중(409 `cluster_upgrading`)은 그 문구. 보내는 중인 줄은 줄마다 따로(일정 스위치도). 일정 스위치는 도는 동안에도
+  같은 자리에 막힌 채 "실행 중" + 까닭, 서머타임이 있는 시간대면 일정 풍선·시각 칸에 "현지 시각은 서머타임에 따라 바뀝니다". "지금 백업"은
+  고를 VM이 없거나 고른 VM이 바빠지면 고르지 않은 채 까닭을 말한다. 1920 칸의 미디어 질의는 격자와 같은 `120rem`.
+- **설정 틀**: 구독(목차 클러스터 묶음에 더함, 줄 + 저장 막대 — 키는 `own` 저장 단위), 로그인·2단계 인증(줄 + 저장 막대, 본문 그대로), 알림 받을
+  곳·인증서(카드 안 줄 — 바로 하는 동작뿐이라 저장 막대 없음). 1920은 본문 880px + 오른쪽 도움말 칸(고른 줄·ⓘ 도움말이 떠 있는 패널 대신 그 자리 —
+  대화상자 안의 ⓘ는 그대로 뜬다). 목차는 제 화면이 있는 것만(일반·구독 / 알림 받을 곳·AI / 로그인·2단계 인증·인증서), 오버커밋 카드(계획 86)는 그대로.
+- **T1**: 사용자(주 "권한 보기" → `/settings/permissions?q=`, 2단계 인증 칩)·그룹·권한·로그인 방식·토큰·원격 관리·DR 계획·이전·내보내기.
+- **시험**: `settings/save.test.tsx`(If-Match·절마다 PATCH 차례), 시간대 옮기기(`jobs.test.ts`·`BackupJobsPage.test.tsx` 03:00 KST ↔ 18:00 UTC),
+  일정·규칙 스위치와 되돌리기, 저장소 서랍 주소, 1920 도움말 칸, 경보 묶음·빈 상태.
+
+### 85-8 기록 — 마무리
+- **휴대폰 상세 탭**: `components/DetailTabsList.tsx`(VM 탭 7·노드 탭 8) — 휴대폰은 앞의 탭 5개까지 + "더 보기" 메뉴(탭 글 폭을 재어 폭에
+  다 들지 않으면 그보다 적게, 지금 탭이 메뉴 쪽이면 보이는 마지막 자리에). "더 보기" 단추는 `tablist` 밖 바로 옆(안에 두면 axe
+  `aria-required-children`). 넓은 화면은 탭 전부.
+- **휴대폰 표 "열"**: 카드에는 "열" 메뉴가 없다(카드 몸통을 그리므로 눌러도 거의 바뀌지 않았다) — 넓은 화면에서 숨긴 열의 값도 카드에 보인다.
+- **아래 탭 막대**: 다시 재니 끝까지 내리면 내용이 막대 위에서 끝난다(VM·작업·노드·풀·VM 상세·설정·VM 편집, 본문 아래 여백 `pb-24`).
+  앞서 "카드를 가림"으로 본 것은 전체 페이지 스크린샷에 떠 있는 막대가 문서 가운데 찍힌 것이라 바꾸지 않았다.
+- **칸 5개 넘는 대화상자 13개**: 12개를 B 옆 서랍(`CreateSheet`, 보내는 본문 그대로 — 그릇만)으로 — 템플릿 배포·이미지 받기·로그인 방식·
+  네트워크 만들기·부하 분산·인증서·ACME 계정(+ DNS 공급자)·디스크/ISO 올리기(올리는 중 진행도 같은 서랍)·ISO 받기·라우터·NUMA 자원·
+  내보내기. 권한 주기(`PermissionsPanel`)는 대화상자로 둔다: 풀·네트워크·저장소 서랍과 폴더·VM 권한 탭 안에서 열어 서랍 위에 서랍을
+  겹치게 되고, 함께 보이는 칸은 넷 이하다. `containers.test.ts` 예외 목록 13 → 1. 1440×900 서랍 본문 안 스크롤: 네트워크·라우터·
+  ISO 올리기·이미지 받기·ACME 계정 0, **로그인 방식(LDAP) 613px·부하 분산 287px** — 칸 10·8개에 긴 도움말 글(두 칸으로 나누려면 폼을
+  다시 짜야 해 알고 둠, S3 저장소처럼). 템플릿 배포 서랍은 VM ⋯ 메뉴에서 늦게 받는다(VM 목록이 첫 화면 — `CreateSheet`가 첫 화면 묶음에
+  들어갔던 것).
+- **남은 `<Table>` 직접 쓰기**: `components/tables.test.ts` — 목록 화면(HA 그룹·HA 검사·배치 규칙·원격 클러스터·원격 VM·VMware 원본 연결·
+  YAML 묶음)을 `DataTable`로(행 동작 `ConfigRowActions` — 주 "고치기" + ⋯ 변경 기록·YAML·지우기), 남은 것은 허용 목록(상세·탭·서랍·
+  대화상자 안의 작은 표, 차트 "표로 보기", 홈)뿐이고 새 목록 화면이 `<Table>`을 쓰면 시험이 막는다.
+- **인프라 맵 도구 띠** 한 줄(묶기·판·레이어·꺼진 VM 감추기·문제만 — 이름은 칸 안, `components/InlineField.tsx`로 용량 계획과 함께 씀).
+  홈의 "보기 설정" 서랍은 이름표 위 칸 그대로.
+- **스크린샷으로 찾아 고친 것**: 용량 계획 예측 표(휴대폰 표 안 가로 스크롤 — 하루 증가·주의·범위·R²는 휴대폰에서 빼고 칸 글 접음, 그 값은
+  위 카드에 있다), VM 모니터 탭 제목(h1 → 차트 h3, 읽어 주기용 h2 — axe `heading-order`), 홈 넘침 2(별도 커밋), **경보 규칙 기본값**(서버가
+  `enabled`·`send_resolved`·`for_secs` 기본값을 적지 않아 켜진 규칙이 모두 꺼짐으로 보였다 — 별도 커밋).
+- **e2e**: web-it `screens.spec.ts`(+ `browser_finds_a_failed_task_opens_a_pool_and_turns_off_a_rule`, QEMU 없음) — 실패 작업 찾기(작업 →
+  "실패 1" 칩, 원인 한 줄이 줄에)·풀 서랍(스토리지 → "local 열기", 디스크 탭·뒤로 가기·주소로 바로)·경보 규칙 줄 스위치 끄기(다시 읽어도
+  꺼짐, Rust가 꺼진 규칙 1개 확인). VM 디스크 더하기는 85-2의 `vm.spec.ts`. `builder.spec.ts` 휴대폰 변경 기록: 줄이 `DataTable` 카드라
+  "만듦" 칩이 있는 카드의 대상 단추("VM b1")로 찾음. 이 Mac에서 web-it 12개 모두 통과(`cargo test -p orbivisord --features web-it --test web`).
+- **스크린샷 전 경로**(`audit85` 경로 60개, 이 가지의 vite → 실험실 읽기 전용, GET 아닌 요청 막음): 1920·1440·1024·390 × ko/en 480장 +
+  다크 본보기 10장 = 490장. 문서 가로 넘침 0, axe 위반 0(첫 돌림 18 — VM 모니터 `heading-order` 8·용량 계획 표 2, 나머지 8은 새 이전 화면을 다 그리기 전에 잰 것), 표 안 가로 스크롤 0(첫 돌림 용량 계획 390 → 0).
+  남은 "옆으로 미는 것"은 표가 아니다 — 390의 화면 안 탭 줄(46장)·VM 편집 구획 탭·홈 건강 띠(홈 가지)·설정의 Prometheus 예시 `<pre>`.
+  "칸 밖 글" 검사에 VM 목록 고르기 칸(체크 상자의 누름 자리 3px)이 걸리나 글이 아니다. 다크 10장: 대비 위반 0(axe `color-contrast`).
+- **누르는 횟수 다시 셈**(진단 §5, 출발은 홈):
+
+| 일 | 진단의 "뒤" | 85-8 셈 | 근거 |
+|---|---|---|---|
+| VM 찾아 콘솔 열기 | 2 | 2 | 사이드바 가상 머신 → 줄의 "콘솔"(실험실 손 확인) |
+| 왜 실패했는지 보기 | 2 | 2 | e2e `screens.spec.ts`(작업 → "실패 n" 칩, 원인 한 줄이 줄에) |
+| VM에 디스크 더하기 | 4 | 4 | e2e `vm.spec.ts`(하드웨어 → + 디스크 → 볼륨 → 저장, VM에서 출발) |
+| 지금 백업 | 3 | 3 | VM 개요 보호 칸 "지금 백업" → 확인(실험실 손 확인 — 읽기 전용이라 확인 단추는 누르지 않음) |
+| 노드가 바쁜지 보기 | 1 | 1 | 노드 목록 CPU·메모리 사용 열(실험실) |
+| 풀을 누가 쓰나·얼마나 찼나 | 2 | 2 | e2e `screens.spec.ts`(스토리지 → 줄 "열기") |
+| 경보 규칙 끄기 | 3 | 3 | e2e `screens.spec.ts`(경보 → 규칙 → 줄 스위치) |
+| VM 만들기·마이그레이션·네트워크 추가·백업 복원·권한 주기·설정 하나 | 그대로 | 다시 세지 않음 | 85에서 바꾸지 않은 흐름 |
+
+- **첫 화면 묶음**(index.html의 module script + modulepreload, gzip -9): JS 397.0 KB(main `e5f3804e` 402.3 KB — 템플릿 배포를 늦게 받아
+  `CreateSheet`·`DeployDialog`·`CloudInitSection`이 빠짐). 언어 문구 조각 `i18n/ko.json`은 110.0 KB(main도 같음)라 합치면 507.0 KB(main
+  512.3 KB)로 계획 77·80 셈의 예산 479 KB를 이미 넘어 있다 — 85-8이 만든 것이 아니고 85-8은 5.3 KB 줄였다. 문구 조각 나누기는 다음 계획에서.
+- **남은 것**: svc01 일반 시험·GitHub 탐침·main CI·실험실 배포 뒤 화면 확인(이 단계에서 하지 않음 — 합친 뒤), 로그인 방식·부하 분산 서랍
+  안 스크롤(위), VM 편집 구획 탭은 휴대폰에서 옆으로 민다(상세 탭이 아니라 "더 보기"로 바꾸지 않음).
+
 ### 거르기 줄을 옮길 화면 (규칙 "한 줄·이름은 칸 안" — 진단 §4.7, 본보기: 네트워크 구성도 85-1)
 이름표가 칸 위에 있는 거르기 줄이 남은 화면. 그 화면을 맡은 단계에서 `DataTable` 도구 줄이나 `LogFilters`로 옮긴다.
 
@@ -42,7 +141,7 @@
 | 감사 로그 `/audit` (`audit/AuditPage.tsx`) | 이름표 위 칸 3개 + 적용 | 85-3 |
 | 경보 › 보낸 알림 (`alerts/AlertsPage.tsx`) | "기간" 이름표 + 고르는 칸 | 85-3 |
 | 용량 계획 예측·시뮬레이션 (`capacity/ForecastTab.tsx`·`SimulateTab.tsx`) | 이름표 위 고르는 칸 | 85-4 |
-| 인프라 지도 서랍 (`clusterMap/InfraMap.tsx`) | 이름표가 붙은 보기·거름 | 85-8(홈 배치는 건드리지 않음 — 도구 줄만) |
+| 인프라 지도 서랍 (`clusterMap/InfraMap.tsx`) | 이름표가 붙은 보기·거름 | 85-8(홈 배치는 건드리지 않음 — 도구 줄만) — 됨: 도구 띠 한 줄 `InlineField` |
 
 ## 단계마다 같은 완료 조건
 - 바꾼 화면을 **1920·1440·1024·390** × ko·en으로 찍어(가짜 API `web/src/test/*` 또는 실험실 읽기 전용 `audit85/crawl.mjs`): 문서 가로 넘침 0, 표 안 가로 스크롤 0(`inner` 측정), 글자 잘림·겹침 0, 진단의 "지금" 그림과 나란히 붙여 리뷰에 낸다.
@@ -53,18 +152,18 @@
 - 계획 77·80 예산(479 KB)을 넘지 않는다. 새 부품 가운데 `CreateSheet`·상세 서랍·`LogFilters`·`FilePicker`·VM 상세 탭 파일은 늦게 받는 조각. 첫 화면(홈·VM 목록)에 들어가는 것은 `RowActions`·`UsageBar`·`formatRelative`뿐(홈 가지가 이미 싣는 것).
 
 ## 완료 기준 (계획 85)
-- [ ] 목록 화면이 모두 `DataTable`(T1): 찾기·정렬·열·휴대폰 카드·"주 동작 1 + ⋯", 표 위아래 틀 없는 문장 0, 표 안 스위치는 경보 규칙·백업 일정 켬/끔뿐
+- [x] 목록 화면이 모두 `DataTable`(T1): 찾기·정렬·열·휴대폰 카드·"주 동작 1 + ⋯", 표 위아래 틀 없는 문장 0, 표 안 스위치는 경보 규칙·백업 일정 켬/끔뿐
 - [ ] VM 상세 개요가 1440×900 한 화면에 사용 4·하드웨어 요약·최근 작업·보호·콘솔 축소판을 보이고 탭은 7개, 요약 카드 반복 없음
-- [ ] VM에 디스크 더하기가 하드웨어 탭에서 4번 누름(e2e), 편집 화면 저장 단추가 늘 보임
+- [x] VM에 디스크 더하기가 하드웨어 탭에서 4번 누름(e2e), 편집 화면 저장 단추가 늘 보임
 - [ ] 작업 화면: 실패 수가 칩에 보이고 실패 줄에 원인 한 줄, 같은 작업 묶기, 가짜 1300줄에서 1440 문서 높이 ≤ 1100·390 ≤ 2000(지금 2312·8545)
 - [ ] 노드 목록에 CPU·메모리 사용 열, 노드 상세 개요, `/cluster`는 `/nodes`로 넘어감, CA 내려받기는 설정 › 인증서
 - [ ] 풀·네트워크·백업 저장소가 서랍 상세(주소로 바로 열림·뒤로 가기)를 갖고 풀의 공유·백업 스위치는 그 안에만
-- [ ] 만들기·고치기 그릇 안 스크롤 0(1440×900), 경보 규칙 만들기에서 "알림 받을 곳"이 단추 줄에 가리지 않음
+- [ ] 만들기·고치기 그릇 안 스크롤 0(1440×900) — 남음: 로그인 방식 613px·부하 분산 287px·S3 저장소 17~33px(85-6·85-8 기록), 경보 규칙 만들기에서 "알림 받을 곳"이 단추 줄에 가리지 않음
 - [ ] 차트 세로축 글자 잘림 0, 통계 표는 눌렀을 때만, 노드·VM 모니터가 1440×900 한 화면(차트 4)
 - [ ] 이름: 모든 화면에서 탭 = 제목 = 이동 경로 끝(시험), "알림 받을 곳" 한 낱말, 화면마다 파란 단추 하나
 - [ ] 시각: 목록 상대(올리면 절대)·상세와 감사 절대, 백업 일정은 브라우저 시간대로 입력
-- [ ] 폭 1920·1440·1024·390 × ko/en 가로 넘침 0·표 안 가로 스크롤 0·axe 0, 다크 본보기 10장 대비 통과
-- [ ] 진단 §5 표의 "뒤" 횟수가 e2e·손 확인으로 맞음
+- [x] 폭 1920·1440·1024·390 × ko/en 가로 넘침 0·표 안 가로 스크롤 0·axe 0, 다크 본보기 10장 대비 통과(85-8 기록)
+- [x] 진단 §5 표의 "뒤" 횟수가 e2e·손 확인으로 맞음(85-8 기록)
 - [ ] 이 Mac(웹 vitest·typecheck·lint·e2e)·svc01 일반 시험·GitHub 탐침, main CI, 첫 화면 묶음 예산
 - [ ] 실험실 배포 뒤 화면 확인(VM 개요 → 디스크 더하기 → 작업에서 그 작업 찾기 → 노드 목록 사용 → 풀 서랍)
 

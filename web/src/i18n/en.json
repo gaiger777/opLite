@@ -131,7 +131,7 @@
     "cpu_flag_restricted": "Only a cluster administrator can turn on these CPU flags: {{message}}",
     "invalid_cpu_flags": "Invalid CPU flags: {{message}}",
     "cpu_baseline_unsupported": "Some nodes cannot run the pinned CPU model: {{message}}",
-    "sdn_not_ready": "SDN (OVN) is not set up yet. Set it up under Infrastructure › Networking › SDN.",
+    "sdn_not_ready": "SDN (OVN) is not set up yet. Set it up under Infrastructure › Networking › SDN status.",
     "sdn_exists": "{{message}}",
     "sdn_limit": "SDN (OVN) can have at most 5 central nodes.",
     "sdn_last_central": "The last OVN central node cannot be removed.",
@@ -258,7 +258,7 @@
     "security": "Sign-in & two-factor",
     "account": "Two-step verification",
     "noAccess": "You do not have permission to view this page.",
-    "sdn": "SDN",
+    "sdn": "SDN status",
     "routers": "Routers",
     "floatingIps": "Floating IPs",
     "loadBalancers": "Load balancers",
@@ -297,12 +297,11 @@
       "isos": "ISO files",
       "volumes": "Disks (volumes)",
       "securityGroups": "Firewall (security groups)",
-      "cluster": "Cluster (members, CA)",
       "haGroups": "Automatic recovery (HA)",
       "haChecks": "HA failure checks",
       "backupJobs": "Backup schedules",
       "dr": "Disaster recovery (DR)",
-      "tasks": "Task history",
+      "tasks": "Tasks",
       "history": "Change history",
       "applySets": "Managed as code (YAML)",
       "general": "General & updates",
@@ -429,7 +428,6 @@
     "error": "Error",
     "empty": "No tasks.",
     "emptyFailed": "No failed tasks.",
-    "failedOnly": "Failed only",
     "done": "{{label}}: done",
     "doneWarning": "{{label}}: done with a warning. {{warning}}",
     "failed": "{{label}}: failed. {{error}}",
@@ -629,6 +627,107 @@
         "ceph": "Ceph",
         "sdn": "SDN"
       }
+    },
+    "kind": {
+      "vm-start": "Start VM",
+      "vm-stop": "Stop VM",
+      "vm-force-stop": "Force stop VM",
+      "vm-reboot": "Reboot VM",
+      "volume-create": "Create volume",
+      "volume-import": "Import volume",
+      "volume-delete": "Delete volume",
+      "snapshot-create": "Take snapshot",
+      "snapshot-revert": "Revert to snapshot",
+      "snapshot-delete": "Delete snapshot",
+      "volume-resize": "Resize volume",
+      "vm-clone": "Clone VM",
+      "vm-migrate": "Migrate",
+      "vm-ha-recover": "HA recovery",
+      "vm-backup": "Back up",
+      "backup-delete": "Delete backup",
+      "backup-restore": "Restore backup",
+      "backup-replicate": "Copy backup to remote",
+      "vm-import": "Import VM",
+      "vm-import-delete": "Delete import",
+      "node-update-check": "Check updates",
+      "node-upgrade": "Upgrade node",
+      "node-drain": "Drain node",
+      "node-power-off": "Power off node (fencing)",
+      "ha-check": "HA check action",
+      "bond-degraded": "Bond lost ports",
+      "vm-hotplug": "Change hardware",
+      "vm-replicate": "Replicate VM",
+      "ceph-init": "Set up Ceph",
+      "ceph-mon-add": "Add Ceph monitor",
+      "ceph-mgr-add": "Add Ceph manager",
+      "ceph-osd-add": "Add Ceph OSD",
+      "ceph-pool-create": "Create Ceph pool",
+      "ceph-client-install": "Install Ceph client",
+      "volume-download": "Download volume",
+      "vm-untemplate": "Convert back to VM",
+      "volume-flatten": "Flatten volume",
+      "vm-firmware-reset": "Reset firmware",
+      "cpu-baseline": "CPU baseline change",
+      "node-cpu-probe": "Re-read CPU models",
+      "sdn-init": "Set up SDN (OVN)",
+      "sdn-central-add": "Add OVN central",
+      "sdn-central-remove": "Remove OVN central",
+      "sdn-central-kick": "Kick OVN central",
+      "sdn-chassis-install": "Install OVN chassis",
+      "sdn-lockdown": "OVN access lockdown",
+      "network-migrate": "Network migration",
+      "backup-store-init": "Initialize backup store",
+      "backup-store-gc": "Garbage-collect backup store",
+      "backup-store-verify": "Verify backup store",
+      "backup-store-scan": "Scan backup store",
+      "backup-store-recover": "Recover backup store",
+      "backup-convert": "Move backup",
+      "backup-copy": "Copy backup",
+      "backup-live-restore": "Live restore",
+      "file-restore-session": "Browse backup files",
+      "file-restore-to-guest": "Restore files into VM",
+      "vmware-sync": "VMware sync",
+      "vmware-cutover": "VMware cutover",
+      "vmware-revert": "VMware revert",
+      "vmware-cleanup": "VMware cleanup",
+      "vm-export": "Export VM",
+      "vm-export-delete": "Delete export",
+      "apply": "YAML apply",
+      "apply-set": "YAML set apply",
+      "acme-order": "Order certificate",
+      "ha-check-observe": "HA check observed"
+    },
+    "took": "Took",
+    "filter": {
+      "label": "Filter tasks",
+      "all": "All",
+      "running": "In progress",
+      "failed": "Failed",
+      "noFailures": "No failures",
+      "mine": "Mine",
+      "search": "Find by target or task",
+      "searchPlaceholder": "Find: target, task",
+      "kind": "Kind",
+      "period": "Period",
+      "periods": {
+        "1h": "Last hour",
+        "24h": "Last 24 hours",
+        "7d": "Last 7 days"
+      },
+      "group": "Group repeated tasks",
+      "emptyMatch": "No tasks match."
+    },
+    "group": {
+      "label": "{{kind}} ×{{count}}",
+      "targets_one": "{{first}} and {{count}} more",
+      "targets_other": "{{first}} and {{count}} more",
+      "nodes_one": "{{count}} node",
+      "nodes_other": "{{count}} nodes",
+      "avg": "avg {{time}}",
+      "expand": "Show each task: {{label}}",
+      "collapse": "Hide each task: {{label}}",
+      "span": "From {{from}} to {{to}}",
+      "member": "One of {{label}}:"
     }
   },
   "pager": {
@@ -664,7 +763,6 @@
   "configMenu": {
     "history": "Change history…",
     "yaml": "Export as YAML",
-    "more": "More for {{name}}",
     "terraform": "Managed by Terraform"
   },
   "confirm": {
@@ -1461,13 +1559,21 @@
       "impact_other": "{{count}} existing backups are locked right away; the last one until {{date}}.",
       "noImpact_one": "No existing backup is locked right away. New backups are locked for {{count}} day after they are made.",
       "noImpact_other": "No existing backup is locked right away. New backups are locked for {{count}} days after they are made."
-    }
+    },
+    "nowTitle": "Back up a VM now",
+    "vmHint": "The VM to back up. A VM that is starting, stopping or live-restoring can be chosen when it finishes.",
+    "noVms": "There is no VM you can back up now: none you may back up, or no VMs at all.",
+    "vmBusy": "{{name}} — not now",
+    "moreActions": "More",
+    "chooseVm": "Choose a VM",
+    "vmBecameBusy": "{{name}} is now starting, stopping or live-restoring, so it was unselected. Choose another VM or choose it when it finishes.",
+    "cannotNoVm": "Choose a VM to back up.",
+    "cannotBusy": "The chosen VM is busy, so it cannot be backed up now."
   },
   "backupJobs": {
     "pageHint": "Back up the chosen VMs at a set time and delete this schedule's backups the retention rules do not keep. Times are in UTC. The cluster leader runs the schedules, at most 2 backups per node at a time.",
     "empty": "No backup schedules.",
     "vms": "VMs",
-    "schedule": "Schedule (UTC)",
     "keep": "Keep",
     "nextRun": "Next run",
     "lastRun": "Last run",
@@ -1515,8 +1621,7 @@
     "namesHint": "Separate names with commas.",
     "labels": "Labels",
     "labelsHint": "KEY=VALUE pairs separated by commas (such as tier=prod). Only VMs with all of them are backed up.",
-    "at": "Time (UTC)",
-    "atHint": "HH:MM in UTC, such as 03:00. Pick a quiet time.",
+    "atHint": "HH:MM in this browser's time zone, such as 03:00. Pick a quiet time.",
     "days": "Days",
     "daysHint": "Leave every day unchecked to run every day.",
     "retention": "Retention",
@@ -1558,7 +1663,20 @@
     "copyHint": "Each backup of this schedule is also copied there once it is ready, such as from a fast local store to S3.",
     "noCopy": "Do not copy",
     "copyKeepLabel": "{{unit}} (copies)",
-    "copyKeepHint": "Retention of the copies in the copy store. Leave all empty to use the job's retention."
+    "copyKeepHint": "Retention of the copies in the copy store. Leave all empty to use the job's retention.",
+    "section": {
+      "keep": "Retention and copies"
+    },
+    "atIn": "Time ({{zone}})",
+    "atUtc": "Saved on the server as {{days}} {{at}} UTC. Pick a quiet time.",
+    "scheduleIn": "Schedule ({{zone}})",
+    "switchNamed": "Turn on {{name}}",
+    "switchedOn": "Turned on backup schedule {{name}}.",
+    "switchedOff": "Turned off backup schedule {{name}}.",
+    "runningReason": "It is running now.",
+    "disabledReason": "The schedule is off. Turn it on first.",
+    "switchRunning": "It is running now ({{waiting}}). Turn it on or off when it finishes.",
+    "dstNote": "The local time shifts with daylight saving time (the server stores UTC)."
   },
   "imports": {
     "uploadTitle": "Upload an OVA",
@@ -1682,7 +1800,10 @@
     "name": "Use 1–63 lowercase letters, digits and -, not starting or ending with -.",
     "discardTitle": "Discard what you entered?",
     "discardDescription": "Closing now loses what you entered.",
-    "discard": "Discard"
+    "discard": "Discard",
+    "section": {
+      "basics": "Basics"
+    }
   },
   "volumes": {
     "pool": "Storage pool",
@@ -1700,7 +1821,6 @@
     "deleteTitle": "Delete volume {{name}}?",
     "deleteDescription": "The disk image and all data on it are deleted.",
     "resize": "Resize",
-    "resizeNamed": "Resize {{name}}",
     "resizeTitle": "Resize volume {{name}}",
     "resizeDescription": "Volumes can only grow. A running VM sees the new size right away; grow the partition and file system inside the guest yourself.",
     "currentSize": "Current size: {{size}}",
@@ -1719,12 +1839,12 @@
       "hasClones": "It is the base of linked clones. Delete or flatten them first.",
       "vmRunning": "Stop the VM using it first."
     },
-    "showIsos": "Show ISO images",
     "base": "Clone source (template)",
     "flatten": "Flatten",
-    "flattenNamed": "Flatten {{name}}",
     "flattenTitle": "Flatten volume {{name}}?",
-    "flattenDescription": "Copies the data of the base (template disk) to make an independent volume. The VM using it must be stopped, and it uses as much more pool space as the base."
+    "flattenDescription": "Copies the data of the base (template disk) to make an independent volume. The VM using it must be stopped, and it uses as much more pool space as the base.",
+    "isoFilter": "ISO images",
+    "isoInclude": "Show too"
   },
   "uploads": {
     "open": "Upload image",
@@ -1805,7 +1925,6 @@
   "pools": {
     "path": "Directory",
     "nodes": "Nodes",
-    "free": "Free / total",
     "volumes": "Volumes",
     "empty": "No storage pools.",
     "allNodes": "All nodes",
@@ -1814,7 +1933,6 @@
     "pathHint": "An absolute path on the nodes.",
     "shared": "Shared storage",
     "sharedHint": "Check when every node sees the same files at this path, such as an NFS share mounted outside Orbivisor.",
-    "sharing": "Sharing",
     "sharedState": "Shared",
     "localState": "Node-local",
     "sharedNamed": "Shared storage: {{name}}",
@@ -1916,7 +2034,62 @@
     "lockDescription": "Nobody (not even an administrator) can delete this backup pool's backups for the chosen number of days after they are made.",
     "lockLabel": "Backup lock days",
     "lockSaved_one": "Backups in {{name}} are locked for {{count}} day.",
-    "lockSaved_other": "Backups in {{name}} are locked for {{count}} days."
+    "lockSaved_other": "Backups in {{name}} are locked for {{count}} days.",
+    "scope": {
+      "title": "Scope",
+      "shared_one": "Shared · {{count}} node",
+      "shared_other": "Shared · {{count}} nodes",
+      "local_one": "Local · {{count}} node",
+      "local_other": "Local · {{count}} nodes"
+    },
+    "usage": "Usage",
+    "fullestNode": "fullest: {{node}}",
+    "diskWide": "whole disk",
+    "diskWideHint": "Shares its disk with {{pools}} — the usage is the whole disk's.",
+    "perNode": "Usage per node",
+    "uses": "Holds",
+    "useVmDisks": "VM disks",
+    "useBackups": "Backups",
+    "useBackupsLocked_one": "Backups · {{count}} d lock",
+    "useBackupsLocked_other": "Backups · {{count}} d lock",
+    "reason": {
+      "unknown": "Can't check this pool's volumes and backups yet, so it can't be deleted.",
+      "backups": "Delete its backups first."
+    },
+    "tab": {
+      "overview": "Overview",
+      "disks": "Disks",
+      "settings": "Settings",
+      "permissions": "Permissions"
+    },
+    "health": {
+      "ready": "Ready",
+      "partial": "Partly ready {{ready}}/{{total}}",
+      "notReady": "Not ready",
+      "offline": "Offline",
+      "unknown": "Unknown"
+    },
+    "usageOf": "pool {{name}} on {{node}}",
+    "overview": {
+      "nodes": "State and usage per node",
+      "device": "disk {{device}}",
+      "contents": "Contents"
+    },
+    "backupsNotStored": "not stored",
+    "lockTitleShort": "Lock policy",
+    "lockChange": "Change",
+    "disksOf": "Disks of {{name}}",
+    "noDisks": "This pool has no disks.",
+    "settings": {
+      "sharedDir": "Turn on when every node of the pool sees the same files at this path (such as an NFS share mounted outside Orbivisor). VMs on a shared pool start and migrate on any of its nodes.",
+      "alwaysShared": "Pools of this kind are always used by all their nodes.",
+      "alwaysLocal": "Pools of this kind are always separate on each node.",
+      "sharedAdminOnly": "Only cluster administrators change sharing.",
+      "noBackupKind": "Only directory and NFS pools hold backups.",
+      "backupsKeep": "It can't be turned off while backups remain."
+    },
+    "notFound": "Storage pool {{name}} was not found.",
+    "connection": "Connection details"
   },
   "networks": {
     "kind": "Type",
@@ -1967,7 +2140,21 @@
     "migrate": "Migrate to SDN",
     "inUseRouting": "A router or floating IP uses it. Detach that first.",
     "search": "Find by name, bridge or subnet",
-    "usersUnknown": "Can't check which VMs use this network, so it can't be deleted yet."
+    "usersUnknown": "Can't check which VMs use this network, so it can't be deleted yet.",
+    "tab": {
+      "overview": "Overview",
+      "vms": "Connected VMs",
+      "permissions": "Permissions"
+    },
+    "overview": {
+      "chassis": "Ready nodes (OVN)"
+    },
+    "vmsTable": {
+      "model": "Model"
+    },
+    "vmsOf": "VMs connected to {{name}}",
+    "noVms": "No VM is connected to this network.",
+    "notFound": "Network {{name}} was not found."
   },
   "securityGroups": {
     "rules": "Rules",
@@ -2016,7 +2203,8 @@
       "icmpv6Remote": "ICMPv6 rules take only IPv6 addresses."
     },
     "nics": "Interfaces",
-    "nicCounts": "{{simple}} simple · {{sdn}} SDN"
+    "nicCounts": "{{simple}} simple · {{sdn}} SDN",
+    "usersUnknown": "Can't check which VMs use this group yet, so it can't be deleted."
   },
   "nodes": {
     "address": "API address",
@@ -2030,7 +2218,6 @@
     "vms": "VMs",
     "thisNode": "(connected)",
     "thisNodeHint": "The node serving this screen — your browser is connected to this node's address.",
-    "maintenanceNote": "No new VMs are placed on a node in maintenance. VMs already running there keep running.",
     "startMaintenance": "Enter maintenance",
     "endMaintenance": "End maintenance",
     "maintenanceOn": "{{name}} is in maintenance.",
@@ -2057,7 +2244,6 @@
     "remove": "Remove from cluster",
     "removeTitle": "Remove {{name}} from the cluster?",
     "removeDescription": "Only for a node that is dead for good. It cannot rejoin with its current data, and VMs assigned to it stay assigned.",
-    "removeNote": "Only offline nodes can be removed here. To remove a live node, run orbivisorctl cluster leave on it.",
     "removed": "Removed {{name}} from the cluster.",
     "reason": {
       "thisNode": "You are connected through this node.",
@@ -2251,18 +2437,61 @@
     "sdnCentral": "{{name}} is an OVN central. Remove it from the SDN first; if it is offline, another central kicks it out of the OVN databases.",
     "sdnCentralRemove": "Remove it from the SDN",
     "tab": {
-      "metrics": "Metrics",
+      "overview": "Overview",
+      "monitor": "Monitor",
       "hardware": "Hardware",
-      "cpu": "CPU & NUMA",
+      "cpu": "CPU",
+      "numa": "NUMA",
       "network": "Network",
-      "vms": "VMs"
+      "vms": "VMs",
+      "history": "History"
     },
     "overcommit": {
       "menu": "Node ratios",
       "off": "Turn on the overcommit limit in Settings › General first."
     },
     "ocCpu": "CPU allocated",
-    "ocMemory": "Memory allocated"
+    "ocMemory": "Memory allocated",
+    "add": "Add a node",
+    "cpuUse": "CPU use",
+    "memoryUse": "Memory use",
+    "quorum": "{{name}} · {{up}} of {{total}} voters up",
+    "quorumHelp": "Cluster voting (quorum)",
+    "facts": {
+      "cpus_one": "{{count}} CPU",
+      "cpus_other": "{{count}} CPUs",
+      "vms_one": "{{count}} VM",
+      "vms_other": "{{count}} VMs"
+    },
+    "maintenance": {
+      "short": "Maintenance",
+      "end": "End maintenance",
+      "title": "Put {{name}} into maintenance?",
+      "description": "A node in maintenance takes no new VMs. Maintenance alone does not move any VM.",
+      "running_one": "{{count}} VM set to run here keeps running on this node.",
+      "running_other": "{{count}} VMs set to run here keep running on this node.",
+      "noNew": "New and starting VMs go to other nodes. A stopped VM pinned to this node cannot start until maintenance ends.",
+      "stay": "HA recovery and load balancing do not move VMs onto this node either.",
+      "drainHint": "To move the running VMs off as well, use \"Drain node…\" (it also turns maintenance on)."
+    },
+    "overview": {
+      "aside": "Node side panel",
+      "usage": "Current use",
+      "noMetrics": "No permission to see metrics",
+      "noSamples": "No metrics yet",
+      "sparkOf": "{{name}} of {{node}}, last 5 minutes, now {{value}}",
+      "allocation": "Allocation & disks",
+      "noCapacity": "Could not read the allocation.",
+      "diskPools": "Pools: {{pools}}",
+      "topVms": "Busiest VMs (CPU)",
+      "allVms": "All {{count}} VMs",
+      "noRunning": "No VMs running on this node.",
+      "toHardware": "Details",
+      "noHardware": "This node does not report hardware health.",
+      "noAllocation": "No permission to see the allocation (cluster read is needed)."
+    },
+    "joining_one": "{{count}} member joining (not registered as a node yet): {{names}}",
+    "joining_other": "{{count}} members joining (not registered as nodes yet): {{names}}"
   },
   "accounts": {
     "currentPassword": "Current password",
@@ -2309,7 +2538,9 @@
     "reset2fa": "Reset two-step verification",
     "reset2faTitle": "Reset two-step verification of {{name}}?",
     "reset2faDescription": "Their authenticator app, passkeys and recovery codes are removed and their sessions end. API tokens stay. If a policy requires two-step verification, they set it up again at the next sign-in.",
-    "reset2faDone": "Two-step verification of {{name}} was reset."
+    "reset2faDone": "Two-step verification of {{name}} was reset.",
+    "viewGrants": "View permissions",
+    "twoFactorOff": "Not set up"
   },
   "realms": {
     "adminOnly": "Only administrators can manage realms.",
@@ -2430,12 +2661,8 @@
     "title": "Cluster {{name}}",
     "ca": "Certificate authority",
     "caNote": "Every node's HTTPS certificate is signed by this CA. To stop the browser warning, download the CA and import it into your browser.",
-    "acmeHint": "To get or renew public certificates (ACME, Let's Encrypt) for the web UI, go to",
     "copyFingerprint": "Copy the CA fingerprint",
     "downloadCa": "Download the CA",
-    "members": "Members",
-    "membersNote": "The cluster runs only while a majority of voters is alive. With 2 nodes, losing 1 stops the cluster. Use 3 or more nodes, or add a vote-only node (witness — a small node that only votes).",
-    "refreshFailed": "Could not refresh the cluster. {{error}}",
     "role": "Role",
     "leader": "Leader",
     "voter": "Voter",
@@ -2471,7 +2698,8 @@
       "waiting": "Waiting for the new node to join…"
     },
     "caCheck": "How to check the fingerprint",
-    "caCheckNote": "Browsers show the SHA-256 fingerprint in uppercase hex, in pairs separated by colons or spaces. Compare it with the hex after sha256: below (letter case does not matter)."
+    "caCheckNote": "Browsers show the SHA-256 fingerprint in uppercase hex, in pairs separated by colons or spaces. Compare it with the hex after sha256: above (letter case does not matter).",
+    "caFingerprint": "CA fingerprint"
   },
   "remotes": {
     "needsRead": "{{label}}: choosing a remote cluster needs permission to read the cluster (cluster.read on the root).",
@@ -2487,7 +2715,7 @@
     "urlHint": "The address of one node of the remote cluster, such as https://10.0.0.5:8006. Then press 'Get CA'.",
     "getCa": "Get the CA",
     "fingerprint": "CA fingerprint",
-    "confirmFingerprint": "This matches the CA fingerprint on the Cluster page of the remote cluster.",
+    "confirmFingerprint": "This matches the CA fingerprint under Settings › Certificates of the remote cluster.",
     "token": "API token",
     "tokenHint": "Create it on the API tokens page of the remote cluster and paste it here. This cluster can do there only what that token's user may do.",
     "tokenSaved": "A token is saved. Leave this empty to keep it.",
@@ -2977,7 +3205,6 @@
     },
     "user": "User",
     "action": "Action",
-    "apply": "Apply",
     "time": "Time",
     "ip": "IP",
     "refreshFailed": "Could not read the audit log again. {{error}}",
@@ -2996,8 +3223,6 @@
     "nodePriority": "{{node}} ({{n}})",
     "restricted": "Restricted",
     "nofailback": "No failback",
-    "editNamed": "Edit HA group {{name}}",
-    "deleteNamed": "Delete HA group {{name}}",
     "deleteTitle": "Delete HA group {{name}}?",
     "deleteDescription": "VMs must not use the group. Placed VMs stay where they are.",
     "deleted": "HA group {{name}} deleted.",
@@ -3076,8 +3301,6 @@
       "restart_elsewhere": "Restart elsewhere",
       "fence": "Power off the node"
     },
-    "editNamed": "Edit HA check {{name}}",
-    "deleteNamed": "Delete HA check {{name}}",
     "deleteTitle": "Delete HA check {{name}}?",
     "deleteDescription": "Nodes stop running the check. VMs already moved stay where they are.",
     "deleted": "HA check {{name}} deleted.",
@@ -3122,8 +3345,6 @@
       "disabled": "Off"
     },
     "haMayViolateShort": "HA may break",
-    "editNamed": "Edit placement rule {{name}}",
-    "deleteNamed": "Delete placement rule {{name}}",
     "deleteTitle": "Delete placement rule {{name}}?",
     "deleteDescription": "VMs stay where they are.",
     "deleted": "Placement rule {{name}} deleted.",
@@ -3246,7 +3467,11 @@
     "saved": "Placement settings saved.",
     "errors": {
       "threshold": "A whole number from 1 to 50."
-    }
+    },
+    "thresholdShort": "threshold {{n}}%",
+    "imbalanceParts": "CPU {{cpu}} · memory {{mem}}",
+    "settingsDescription": "When and how the balancer moves VMs. Applies to every node.",
+    "settingsButton": "Settings"
   },
   "ceph": {
     "none": "No Ceph cluster is set up. An administrator can set one up here.",
@@ -3412,9 +3637,7 @@
     "disks": "Disks",
     "clones": "Linked clones",
     "deploy": "Deploy",
-    "deployNamed": "Deploy from {{name}}",
     "revert": "Convert to VM",
-    "revertNamed": "Convert {{name}} to a VM",
     "revertTitle": "Convert {{name}} back to a VM?",
     "revertDescription": "Releases the base snapshots and makes it an ordinary VM. Not possible while linked clones remain.",
     "deleteTitle": "Delete template {{name}}?",
@@ -3502,7 +3725,6 @@
     "volumes": "Downloaded volumes",
     "empty": "No catalog entries.",
     "queued": "Waiting to download",
-    "downloadNamed": "Download {{name}}",
     "removeTitle": "Remove catalog entry {{name}} ({{arch}})?",
     "removeDescription": "Removes it from the list only. Downloaded volumes and templates are kept.",
     "downloadTitle": "Download {{name}}",
@@ -3532,7 +3754,8 @@
       "sha256": "Use 64 hex digits.",
       "sha512": "Use 128 hex digits.",
       "aarch64Bios": "aarch64 images need UEFI."
-    }
+    },
+    "download": "Download"
   },
   "metrics": {
     "title": "Metrics",
@@ -3643,7 +3866,11 @@
       "sent": "Sent",
       "failed": "Failed",
       "empty": "No notifications were sent in this period.",
-      "truncated": "Only the newest notifications are shown."
+      "truncated": "Only the newest notifications are shown.",
+      "filters": "Filter sent notifications",
+      "all": "All",
+      "search": "Find by rule, subject or destination",
+      "searchPlaceholder": "Find: rule, subject, destination"
     },
     "condition": {
       "node_metric": "Node {{metric}} {{op}} {{value}}",
@@ -3847,7 +4074,27 @@
         "any": "vCPU or memory",
         "cpu": "vCPU only",
         "memory": "Memory only"
-      }
+      },
+      "notify": "Notify",
+      "ruleSection": "Rule",
+      "durationScope": "Duration and scope",
+      "rule": "Rule",
+      "switchNamed": "Turn on {{name}}",
+      "switchedOn": "Turned on the rule \"{{name}}\".",
+      "switchedOff": "Turned off the rule \"{{name}}\".",
+      "groupLabel": "{{group}} · {{on}} of {{total}} on",
+      "group": {
+        "node": "Nodes",
+        "vm": "VMs",
+        "storage": "Storage and backups",
+        "ha": "High availability and capacity",
+        "dr": "Disaster recovery (DR)",
+        "sdn": "SDN",
+        "hardware": "Hardware",
+        "other": "Tasks and other"
+      },
+      "switchStale": "It was changed elsewhere, so the list was read again — turn it on or off again.",
+      "switchMissingTarget": "This rule's notification target {{target}} no longer exists, so it cannot be saved — edit the rule."
     },
     "targets": {
       "adminOnly": "Only administrators can manage notification targets.",
@@ -3925,13 +4172,18 @@
         "header": "Enter a name and value for each new header.",
         "headersAgain": "The URL or CA changed. Enter the header values again or remove them."
       },
-      "empty": "No notification targets."
+      "empty": "No notification targets.",
+      "testing": "Sending…"
     },
     "sdnGroup": "SDN (OVN)",
     "backupGroup": "Backup stores",
     "drGroup": "DR",
     "matched": "Matched: {{list}}",
-    "capacityGroup": "Capacity"
+    "capacityGroup": "Capacity",
+    "watching": "{{on}} of {{total}} rules on",
+    "watchingNone": "0 of {{total}} rules on — nothing is being watched.",
+    "noRules": "There are no alert rules, so nothing is being watched.",
+    "openRules": "View rules"
   },
   "empty": {
     "docs": "Read the guide"
@@ -4086,7 +4338,8 @@
     "removed": "Removed",
     "sortSoon": "Re-sorting soon",
     "pendingRowsPaged_one": "Show {{count}} new row (may be on another page)",
-    "pendingRowsPaged_other": "Show {{count}} new rows (some on other pages)"
+    "pendingRowsPaged_other": "Show {{count}} new rows (some on other pages)",
+    "edit": "Edit"
   },
   "impact": {
     "vmsAssigned": "VMs assigned to it: {{count}}",
@@ -4129,7 +4382,10 @@
     "markRead": "Mark as read",
     "markReadNamed": "Mark as read: {{label}}",
     "unreadMark": "Unread:",
-    "finished": "Finished"
+    "finished": "Finished",
+    "failedRecent": "Failed (24 h, {{n}})",
+    "noFailed": "No task failed in the last 24 hours.",
+    "allFailed": "View all failed tasks"
   },
   "capacity": {
     "title": "Capacity",
@@ -4753,7 +5009,7 @@
     },
     "noChassis": "No node is ready for SDN",
     "kindNotReady": "SDN (OVN) — not set up",
-    "notReadyHint": "SDN networks need SDN (OVN) set up first, under Infrastructure › Networking › SDN.",
+    "notReadyHint": "SDN networks need SDN (OVN) set up first, under Infrastructure › Networking › SDN status.",
     "statusUnknown": "Cannot read the SDN state ({{error}}); the server checks it when you create the network.",
     "mtuHint": "Empty means 1442 (1500 minus 58 bytes of tunnel header); usually leave it. Raise it if the physical network takes large (jumbo) frames.",
     "wizard": {
@@ -4800,9 +5056,8 @@
     "sync": {
       "title": "Last sync",
       "never": "Not synced yet",
-      "at": "{{at}}",
-      "caughtUp": "Every node has applied the latest settings.",
-      "behind": "Nodes applied {{hv}} of {{nb}} (settings version)."
+      "behind": "Nodes applied {{hv}} of {{nb}} (settings version).",
+      "caughtUpShort": "All nodes caught up"
     },
     "tasks": "Tasks",
     "running_one": "{{count}} SDN task running",
@@ -4980,7 +5235,7 @@
     }
   },
   "router": {
-    "sdnNotReady": "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN.",
+    "sdnNotReady": "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN status.",
     "empty": {
       "title": "No routers",
       "description": "Create a router to join SDN private networks or let private VMs reach the internet."
@@ -5065,7 +5320,6 @@
     "deleteDescription": "The address goes back to the external network.",
     "deleteAttached": "It is attached to a VM: the way in from outside goes away and the address goes back to the external network.",
     "attach": "Attach",
-    "attachNamed": "Attach {{name}}",
     "attachTitle": "Attach {{name}}",
     "attachDescription": "Interfaces on SDN networks attached to a router that goes out to {{network}} can take it.",
     "attached": "Attached {{name}} to {{vm}}.",
@@ -5138,7 +5392,7 @@
     }
   },
   "lb": {
-    "sdnNotReady": "Load balancers need SDN set up first, under Infrastructure › Networking › SDN.",
+    "sdnNotReady": "Load balancers need SDN set up first, under Infrastructure › Networking › SDN status.",
     "empty": {
       "title": "No load balancers",
       "description": "To put several web servers behind one address, create a load balancer on an SDN network attached to a router."
@@ -5154,7 +5408,6 @@
     "deleteDescription": "Its VIP, external VIP and health check addresses go back to their networks. Open connections through the VIP stop.",
     "open": "Open load balancer {{name}}",
     "edit": "Edit",
-    "editNamed": "Edit {{name}}",
     "sheetTitle": "Load balancer {{name}}",
     "vip": "VIP",
     "externalVip": "External VIP",
@@ -5611,17 +5864,8 @@
     "deleted": "Backup store {{name}} deleted.",
     "createTitle": "Create a backup store",
     "createDescription": "Choose where the pieces go, whether they are encrypted, and when space cleanup and verification run.",
-    "steps": "Steps",
-    "step": {
-      "backend": "Backend",
-      "encryption": "Encryption",
-      "schedule": "Schedule",
-      "key": "Recovery key"
-    },
     "created": "Backup store {{name}} created. It is being initialized.",
     "done": "Done",
-    "back": "Back",
-    "next": "Next",
     "poolHint": "A directory or NFS pool that stores backups. The store lives in store/<id> inside the pool.",
     "endpoint": "Endpoint",
     "endpointHint": "An https:// URL, such as https://s3.eu-central-1.amazonaws.com or your MinIO address.",
@@ -5837,7 +6081,14 @@
       "owned_other": "{{count}} keys that belong to backups Orbivisor knows are not hidden.",
       "failed": "The recovery failed."
     },
-    "recovering": "Recovering to a point in time"
+    "recovering": "Recovering to a point in time",
+    "section": {
+      "backend": "Location",
+      "schedule": "Cleanup and verification",
+      "lock": "Backup lock"
+    },
+    "s3Advanced": "More: region, prefix, path style, CA",
+    "notFound": "Backup store {{name}} does not exist. It was deleted or the address is wrong."
   },
   "liveRestore": {
     "switch": "Live restore (start right away)",
@@ -6021,11 +6272,11 @@
       "lockSet": "Now {{days}} days. It can only grow — a smaller value or an empty field is not saved."
     },
     "cluster": {
-      "intro": "The nodes in this cluster and their roles. To add a server, issue a join token to get a join command, then run it on the new server.",
+      "intro": "The roles of the nodes in the cluster (leader, voters, witness) and how voting (quorum) works. Add a server with [Add a node] on the node list.",
       "ttl": "Run the join command on the new node within this time. Default 1 hour — shorter is safer when you join right away."
     },
     "nodes": {
-      "intro": "The servers (nodes) in the cluster. Open a row for its metrics, CPU and VMs; use the ⋯ menu for maintenance (move VMs off), labels and removal. To add a node, issue a join token on the Cluster page.",
+      "intro": "The servers (nodes) in the cluster. Open a row for its overview, metrics, hardware and VMs; use [Maintenance] and the ⋯ menu on a row to drain, label or remove it. Add a server with [Add a node].",
       "fence": {
         "address": "The address of the node's remote management card (BMC, iDRAC, iLO), such as 10.0.0.101 — the card's IP, not the node OS.",
         "port": "The IPMI port. Usually 623.",
@@ -6057,7 +6308,7 @@
       "remoteStore": "The backup store on the remote cluster that holds the copy. Only pieces it does not have are sent."
     },
     "backupJobs": {
-      "intro": "Backs up the chosen VMs automatically on the chosen days and time, and deletes this schedule's backups that the retention rules (last n, daily, weekly, monthly) do not keep. Times are UTC; each node runs at most 2 backups at once.",
+      "intro": "Backs up the chosen VMs automatically on the chosen days and time, and deletes this schedule's backups that the retention rules (last n, daily, weekly, monthly) do not keep. Times are entered and shown in this browser's time zone (the server stores UTC); each node runs at most 2 backups at once.",
       "empty": "Create a backup schedule to back up VMs automatically at a set time, such as every night, and delete old ones.",
       "name": "The name of this schedule in lists, such as nightly-prod. It cannot be changed later.",
       "target": "Which VMs this schedule backs up. Choosing by label also picks up VMs that get the same label later."
@@ -6732,6 +6983,7 @@
     "nodeRowName": "Node {{node}}",
     "nodeNoVms": "No VMs",
     "nodeCapacity": "Node capacity",
+    "nodeAllocatable": "Allocatable · {{sub}}",
     "nodeOn": "({{on}} running)",
     "vmNode": "Node",
     "allNodes": "All nodes",
@@ -6781,6 +7033,9 @@
     "speedDrop": "Speed dropped {{from}}→{{to}}",
     "speedDropTitle": "This port linked at a lower speed than the highest it had before."
   },
+  "tabs": {
+    "more": "More"
+  },
   "rowActions": {
     "named": "{{action}} {{name}}"
   },
@@ -6788,7 +7043,8 @@
     "drop": "Drop a file here, or",
     "choose": "Choose a file",
     "change": "Choose another file",
-    "rejected": "Only {{accept}} files can go here."
+    "rejected": "Only {{accept}} files can go here.",
+    "clear": "Remove {{name}}"
   },
   "logFilters": {
     "status": "Filter by status"
@@ -6818,5 +7074,8 @@
     "forecastPoolShared": "This pool's use is the whole disk's use ({{total}}) — it includes the pools {{pools}} on the same disk and the OS.",
     "noVmDisks": "No VM disks",
     "planLine": "Storage now: total {{total}} · used {{used}}"
+  },
+  "splitButton": {
+    "more": "Other ways besides {{action}}"
   }
 }

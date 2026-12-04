@@ -8,6 +8,7 @@ import { resetTasks } from "@/tasks/tasks";
 import { FakeXhr } from "@/test/fakeXhr";
 import { installVm, isoVolume, NODE, pool, poolState, task, volume } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 afterEach(() => {
@@ -47,9 +48,10 @@ it("lists ISO images with their pool, node and VMs", async () => {
   // 노드 로컬 풀의 ISO는 그 노드를 보인다.
   expect(alpine).toHaveTextContent("node-a");
   expect(within(alpine).getByRole("link", { name: "web" })).toHaveAttribute("href", "/vms/web");
-  expect(within(alpine).getByRole("button", { name: "Delete alpine" })).toHaveAccessibleDescription(
+  expect(await rowMenuItem("alpine", "Delete")).toHaveAccessibleDescription(
     "Eject it from the VMs first.",
   );
+  await userEvent.keyboard("{Escape}");
   const ubuntu = within(table).getByText("ubuntu").closest("tr")!;
   expect(await within(ubuntu).findByText("Downloading 50% (1.0/2.0 GiB)")).toBeInTheDocument();
   expect(within(ubuntu).getByRole("progressbar", { name: "Download of ubuntu" })).toHaveAttribute(
@@ -79,7 +81,9 @@ it("downloads an ISO into a directory or NFS pool", async () => {
   );
   renderPage(<IsosPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Download from URL" }));
+  // 주 단추는 "ISO 올리기", URL에서 받기는 붙은 화살표 메뉴에 있다
+  await user.click(await screen.findByRole("button", { name: "Other ways besides Upload ISO" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Download from URL" }));
   const dialog = await screen.findByRole("dialog", { name: "Download an ISO image" });
   // 블록 풀에는 ISO를 두지 않는다.
   const pools = within(within(dialog).getByLabelText("Storage pool")).getAllByRole("option");

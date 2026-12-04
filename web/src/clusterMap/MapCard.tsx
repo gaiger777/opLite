@@ -82,6 +82,11 @@ export function NodeCard({ node, item }: { node: MapNode; item: NodeItem }) {
         </>
       )}
       {!node.witness && <HardwareMini hw={node.hardware} />}
+      {node.fenceError !== null && (
+        <p className="font-medium text-danger-fg">
+          {t("clusterMap.label.fenceFailed")}: {node.fenceError}
+        </p>
+      )}
       {node.alerts > 0 && (
         <p className="font-medium text-danger-fg">
           {t("clusterMap.label.alerts", { count: node.alerts })}

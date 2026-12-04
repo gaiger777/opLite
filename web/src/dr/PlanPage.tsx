@@ -10,9 +10,10 @@ import {
   ShieldOff,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { api, ApiError, call } from "@/api/client";
@@ -21,6 +22,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { Section } from "@/components/Section";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import {
@@ -63,6 +65,7 @@ import { PlanEditor } from "@/dr/PlanEditor";
 import { UpgradeNotice } from "@/dr/PlansPage";
 import { cancelText, ReadinessCell, RpoBar, RunStateChip } from "@/dr/parts";
 import { formatTime } from "@/lib/format";
+import { WizardActions, WizardSteps } from "@/migrate/WizardSteps";
 import { useRemotes } from "@/remotes/remotes";
 
 const TABS = ["overview", "plan", "runs"] as const;
@@ -769,7 +772,25 @@ function OtherPlanLink({ plan }: { plan: string }) {
   );
 }
 
-/** 새 계획(`/dr-plans/-new`): 같은 편집으로 만든다(`POST /dr-plans`). */
+/** 새 계획의 단계(계획 85-6 틀 T3-C): 기본 → VM·차례 → 네트워크 맞추기 → 확인 */
+const NEW_STEPS = ["basics", "groups", "maps", "confirm"] as const;
+type NewStep = (typeof NEW_STEPS)[number];
+
+/** 검사 오류 칸(`validate`)이 어느 단계의 것인지 */
+function stepOfError(key: string): NewStep {
+  if (/^(g\d|groups$|vms$)/.test(key)) {
+    return "groups";
+  }
+  if (/^(net|sg|tnet)\d/.test(key)) {
+    return "maps";
+  }
+  return "basics";
+}
+
+/**
+ * 새 계획(`/dr-plans/-new`, 계획 85-6 — 단계 화면): 위 단계 줄 + 본문(같은 편집의 구획 하나) + 오른쪽 고정 요약 + 아래
+ * [뒤로][다음]. "다음"은 그 단계의 칸만 보고, 마지막 "확인"에서 만든다(`POST /dr-plans` — 보내는 본문은 계획 탭 편집과 같다).
+ */
 export function NewPlanPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -778,16 +799,84 @@ export function NewPlanPage() {
   const remotes = useRemotes();
   const nodes = useList("node");
   const old = oldNodes(nodes.data);
-  const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const [initial] = useState<Draft>(emptyDraft);
+  const [draft, setDraft] = useState<Draft>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<{ message: string; other?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const allowed = perms.can("write", "recovery-plan");
+  const stepName = (s: NewStep) => t(`dr.wizard.step.${s}`);
+  // 단계는 주소에(`?step=` — 뒤로·앞으로 가기가 단계 사이를 오간다). 앞 단계에 틀린 칸이 있으면 그 첫 단계를 보인다.
+  const [params, setParams] = useSearchParams();
+  const asked = Math.max(0, NEW_STEPS.indexOf(params.get("step") as NewStep));
+  const invalid = Object.keys(validate(draft, true)).map((key) =>
+    NEW_STEPS.indexOf(stepOfError(key)),
+  );
+  const at = Math.min(asked, ...invalid.filter((i) => i < asked));
+  const step = NEW_STEPS[at]!;
+  const go = (to: number) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (to === 0) {
+          next.delete("step");
+        } else {
+          next.set("step", NEW_STEPS[to]!);
+        }
+        return next;
+      },
+      { preventScrollReset: true },
+    );
+
+  // 단계가 바뀌면 포커스를 단계 제목으로(화면 읽기는 aria-live로 단계 이름을 듣는다). 처음 열 때는 옮기지 않는다.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shown = useRef(step);
+  useEffect(() => {
+    if (shown.current !== step) {
+      shown.current = step;
+      heading.current?.focus();
+    }
+  }, [step]);
+
+  // 고친 초안을 두고 떠나면(취소·사이드바·새로 고침) 묻는다 — 단계 사이(같은 주소의 `?step=`)는 묻지 않는다.
+  const created = useRef(false);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty &&
+      !busy &&
+      !created.current &&
+      !nextLocation.pathname.startsWith("/login") &&
+      currentLocation.pathname !== nextLocation.pathname,
+  );
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  /** 이 단계(들)의 칸을 본다. 틀린 칸이 있으면 그 단계로 가서 false. */
+  function check(upto: number): boolean {
+    const found = Object.fromEntries(
+      Object.entries(validate(draft, true)).filter(
+        ([key]) => NEW_STEPS.indexOf(stepOfError(key)) <= upto,
+      ),
+    );
+    setErrors(found);
+    const keys = Object.keys(found);
+    if (keys.length === 0) {
+      return true;
+    }
+    const first = Math.min(...keys.map((key) => NEW_STEPS.indexOf(stepOfError(key))));
+    if (first !== at) {
+      go(first);
+    }
+    return false;
+  }
 
   async function create() {
-    const found = validate(draft, true);
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
+    if (!check(NEW_STEPS.length - 1)) {
       return;
     }
     setBusy(true);
@@ -798,6 +887,7 @@ export function NewPlanPage() {
       );
       toast.success(t("dr.edit.created", { name: plan.name }));
       warnAlerts(t, plan.warnings);
+      created.current = true;
       await refreshDr(queryClient);
       void navigate(`/dr-plans/${encodeURIComponent(plan.name)}`);
     } catch (err) {
@@ -808,7 +898,7 @@ export function NewPlanPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       <PageHeader
         title={t("dr.plans.newTitle")}
         description={t("dr.plans.newDescription")}
@@ -821,35 +911,190 @@ export function NewPlanPage() {
         </p>
       ) : (
         <>
-          <PlanEditor
-            draft={draft}
-            onChange={setDraft}
-            isNew
-            readOnly={busy}
-            errors={errors}
-            remotes={remotes.data ?? []}
+          <WizardSteps
+            steps={NEW_STEPS}
+            current={at}
+            label={t("dr.wizard.steps")}
+            name={stepName}
           />
-          {failure && (
-            <p role="alert" className="flex flex-wrap gap-2 text-sm text-destructive">
-              <span>{failure.message}</span>
-              {failure.other && <OtherPlanLink plan={failure.other} />}
-            </p>
-          )}
-          {Object.keys(errors).length > 0 && (
-            <p role="alert" className="text-sm text-destructive">
-              {t("dr.edit.fix")}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <Button disabled={busy || old.length > 0} onClick={() => void create()}>
-              {t("common.create")}
-            </Button>
-            <Button variant="outline" asChild>
-              <Link to="/dr-plans">{t("common.cancel")}</Link>
-            </Button>
+          <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <form
+              noValidate
+              aria-labelledby="dr-new-step"
+              className="flex min-w-0 flex-col gap-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                // 이 폼의 제출만(안에서 연 대화상자 — VM 고르기 — 의 제출은 포털이어도 React 나무로 올라온다)
+                if (e.target !== e.currentTarget) {
+                  return;
+                }
+                if (step === "confirm") {
+                  void create();
+                } else if (check(at)) {
+                  setErrors({});
+                  go(at + 1);
+                }
+              }}
+            >
+              <h2
+                id="dr-new-step"
+                ref={heading}
+                tabIndex={-1}
+                aria-live="polite"
+                className="text-[13px] font-medium text-muted-foreground outline-none"
+              >
+                {t("dr.wizard.stepOf", {
+                  n: at + 1,
+                  total: NEW_STEPS.length,
+                  name: stepName(step),
+                })}
+              </h2>
+              {step === "confirm" ? (
+                <PlanConfirm draft={draft} />
+              ) : (
+                <PlanEditor
+                  draft={draft}
+                  onChange={setDraft}
+                  isNew
+                  readOnly={busy}
+                  errors={errors}
+                  remotes={remotes.data ?? []}
+                  only={step}
+                />
+              )}
+              {failure && (
+                <p role="alert" className="flex flex-wrap gap-2 text-sm text-destructive">
+                  <span>{failure.message}</span>
+                  {failure.other && <OtherPlanLink plan={failure.other} />}
+                </p>
+              )}
+              {Object.keys(errors).length > 0 && (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("dr.edit.fix")}
+                </p>
+              )}
+              <WizardActions>
+                <Button variant="outline" asChild>
+                  <Link to="/dr-plans">{t("common.cancel")}</Link>
+                </Button>
+                {at > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      setErrors({});
+                      go(at - 1);
+                    }}
+                  >
+                    {t("dr.wizard.back")}
+                  </Button>
+                )}
+                {step === "confirm" ? (
+                  <Button type="submit" disabled={busy || old.length > 0}>
+                    {t("common.create")}
+                  </Button>
+                ) : (
+                  <Button type="submit" disabled={busy}>
+                    {t("dr.wizard.next", { step: stepName(NEW_STEPS[at + 1]!) })}
+                    <ChevronRight />
+                  </Button>
+                )}
+              </WizardActions>
+            </form>
+            <PlanSummary draft={draft} />
           </div>
         </>
       )}
+      <ConfirmDialog
+        open={blocker.state === "blocked"}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === "blocked") blocker.reset();
+        }}
+        title={t("forms.discardTitle")}
+        description={t("forms.discardDescription")}
+        confirmLabel={t("forms.discard")}
+        onConfirm={async () => blocker.proceed?.()}
+      />
+    </div>
+  );
+}
+
+/** 맵 줄 가운데 찬 것(비운 줄은 보내지 않는다) */
+const filled = (pairs: Draft["networks"]) => pairs.filter((p) => p.from.trim() || p.to.trim());
+
+/** 새 계획 오른쪽 고정 요약: 지금까지 고른 것 */
+function PlanSummary({ draft }: { draft: Draft }) {
+  const { t } = useTranslation();
+  const vms = draft.groups.reduce((n, g) => n + g.vms.length, 0);
+  const maps =
+    filled(draft.networks).length +
+    filled(draft.securityGroups).length +
+    filled(draft.testNetworks).length;
+  const rows: [string, string][] = [
+    [t("common.name"), draft.name || "—"],
+    [t("dr.plan.source"), draft.source || "—"],
+    [t("dr.edit.pool"), draft.pool || "—"],
+    [t("dr.edit.rpo"), draft.rpoHours || "—"],
+    [t("dr.edit.groups"), t("dr.wizard.groupsCount", { groups: draft.groups.length, vms })],
+    [t("dr.wizard.maps"), String(maps)],
+  ];
+  return (
+    <aside
+      aria-labelledby="dr-new-summary"
+      className="flex h-fit flex-col gap-3 rounded-[10px] border bg-card p-5 shadow-[0_1px_2px_oklch(0_0_0/6%)] lg:sticky lg:top-4"
+    >
+      <h2 id="dr-new-summary" className="font-semibold">
+        {t("dr.wizard.summary")}
+      </h2>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="[overflow-wrap:anywhere]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </aside>
+  );
+}
+
+/** 확인 단계: 부팅 차례와 맞출 이름을 한눈에(고치려면 "뒤로") */
+function PlanConfirm({ draft }: { draft: Draft }) {
+  const { t } = useTranslation();
+  const maps: [string, Draft["networks"]][] = [
+    [t("dr.edit.networks"), filled(draft.networks)],
+    [t("dr.edit.securityGroups"), filled(draft.securityGroups)],
+    [t("dr.edit.testNetworks"), filled(draft.testNetworks)],
+  ];
+  return (
+    <div className="flex flex-col gap-5">
+      <Section title={t("dr.edit.groups")} description={t("dr.wizard.confirmHint")}>
+        <ol className="flex flex-col gap-2">
+          {draft.groups.map((g, i) => (
+            <li key={g.key} className="rounded-lg border p-3 text-sm">
+              <p className="font-medium">{t("dr.edit.groupLabel", { n: i + 1, name: g.name })}</p>
+              <p className="text-muted-foreground">
+                {t(`dr.wait.${g.wait}`)} · {g.vms.map((v) => v.vm).join(", ") || "—"}
+              </p>
+            </li>
+          ))}
+        </ol>
+      </Section>
+      <Section title={t("dr.wizard.maps")}>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
+          {maps.map(([label, pairs]) => (
+            <div key={label} className="contents">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="[overflow-wrap:anywhere]">
+                {pairs.length === 0
+                  ? t("dr.edit.noMappings")
+                  : pairs.map((p) => `${p.from} → ${p.to}`).join(", ")}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </Section>
     </div>
   );
 }

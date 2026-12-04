@@ -1,0 +1,81 @@
+// 목록 틀 규칙(계획 85 틀 T1, 85-8 완료 기준): 목록 화면은 모두 공용 표 `DataTable`(찾기·정렬·열·휴대폰 카드·"주 동작 1 + ⋯")이다.
+// `components/ui/table`의 `<Table>`을 바로 쓰는 곳은 아래 목록뿐 — 상세 화면·탭 안의 작은 표, 서랍·대화상자·마법사 안의 표, 차트의
+// "표로 보기", 홈 대시보드(다른 가지가 맡음). 원본을 훑어 지킨다: 새 목록 화면이 `<Table>`을 바로 쓰면 이 시험이 막는다.
+const sources = import.meta.glob<string>("/src/**/*.tsx", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+
+/** 파일 → `<Table>` 수. 갈래는 줄 끝 말. */
+const ALLOWED: Record<string, number> = {
+  // 상세 화면·탭 안의 표(T2 — 한 대상의 부분: 디스크·NIC·규칙·스냅샷 …)
+  "/src/vms/detail/HardwareTab.tsx": 3, // VM 하드웨어: 디스크·NIC·CD
+  "/src/vms/VmSnapshots.tsx": 1, // VM 스냅샷 탭
+  "/src/vms/VmGuest.tsx": 2, // VM 게스트 탭: NIC·파일 시스템
+  "/src/numa/VmPlacement.tsx": 1, // VM NUMA 고정
+  "/src/numa/NodeTopologySection.tsx": 3, // 노드 NUMA: 호스트 노드·VM·거리
+  "/src/nodes/NodeDetailPage.tsx": 1, // 노드 VM 탭
+  "/src/nodes/NodeSdnSection.tsx": 1, // 노드 네트워크 탭의 SDN
+  "/src/cpu/NodeCpuSection.tsx": 1, // 노드 CPU 탭
+  "/src/cpu/ClusterCpuSection.tsx": 1, // 설정 › CPU 기준선의 노드별 표
+  "/src/security-groups/SecurityGroupPage.tsx": 1, // 방화벽 그룹 상세의 규칙
+  "/src/dr/PlanPage.tsx": 2, // DR 계획 상세: 보호 상태·VM 차례
+  "/src/imports/ImportPage.tsx": 2, // 가져오기 상세: 디스크·NIC
+  "/src/declarative/ApplySetPage.tsx": 2, // YAML 묶음 상세: 비교·대상
+  "/src/vmware/MigrationPage.tsx": 1, // VMware 이전 하나의 VM(고르기는 화면이 가짐 — 실패한 것은 고른 채 남김)
+  "/src/ceph/CephStatusView.tsx": 3, // Ceph 상태: MON·OSD·풀
+  "/src/sdn/SdnStatusView.tsx": 2, // SDN 상태: 중앙·섀시
+  "/src/sdn/LockdownCard.tsx": 1, // SDN 잠금 카드
+  "/src/assistant/AiSettingsPage.tsx": 1, // 설정 › AI 도우미 사용량
+  "/src/capacity/ForecastTab.tsx": 1, // 용량 계획(T4) 예측
+  "/src/capacity/HaTab.tsx": 1, // 용량 계획(T4) HA 여유
+  "/src/capacity/SimulateTab.tsx": 1, // 용량 계획(T4) 비우기 결과
+  "/src/capacity/parts.tsx": 1, // 용량 계획(T4) 노드가 죽으면 옮길 VM
+  // 서랍 안의 표
+  "/src/backupStores/StoreSheet.tsx": 1, // 백업 저장소 서랍: 노드별 닿음
+  "/src/sdn/NetworkSheet.tsx": 2, // 네트워크 서랍: 서브넷·IP
+  "/src/lb/LoadBalancersPage.tsx": 1, // 부하 분산 서랍: 리스너 뒤 대상
+  "/src/routing/RoutersPage.tsx": 3, // 라우터 서랍: 인터페이스·경로·게이트웨이
+  "/src/vmware/VmDrawer.tsx": 1, // VMware 이전 VM 서랍: 디스크
+  "/src/history/ChangeTable.tsx": 1, // 변경 기록 서랍: 전·후 표
+  "/src/fileRestore/FileBrowser.tsx": 1, // 백업 파일 찾아보기
+  // 대화상자·마법사 안의 표
+  "/src/nodes/NodeUpdatesDialog.tsx": 1,
+  "/src/nodes/NodeInterfacesDialog.tsx": 2,
+  "/src/nodes/NodeFenceDialog.tsx": 1,
+  "/src/ceph/AddOsdDialog.tsx": 1,
+  "/src/realms/RealmsPage.tsx": 1, // 로그인 방식 시험 단계
+  "/src/imports/EsxiImportDialog.tsx": 1,
+  "/src/vms/VmBulkDialog.tsx": 1,
+  "/src/migration/MigrationWizard.tsx": 2,
+  "/src/vmware/MigrationWizard.tsx": 2,
+  "/src/vmware/PreflightTable.tsx": 1,
+  "/src/vmware/VmPicker.tsx": 1,
+  // 차트의 범례·"표로 보기"
+  "/src/charts/MetricChart.tsx": 2,
+  // 홈 대시보드(계획 85 범위 밖 — 다른 가지)
+  "/src/dashboard/NodeStripWidget.tsx": 1,
+  "/src/dashboard/NodesOverview.tsx": 1,
+  "/src/dashboard/VmUsageWidget.tsx": 1,
+  "/src/dashboard/ChainDiagram.tsx": 1,
+};
+
+it("uses DataTable for every list screen (direct <Table> only where listed)", () => {
+  const found: Record<string, number> = {};
+  for (const [file, text] of Object.entries(sources)) {
+    // 공용 표 자신과 그 바탕(`components/ui/table`)은 뺀다
+    if (
+      file.includes(".test.") ||
+      file.startsWith("/src/components/ui/") ||
+      file === "/src/components/data-table/DataTable.tsx"
+    ) {
+      continue;
+    }
+    const n = (text.match(/<Table[\s>]/g) ?? []).length;
+    if (n > 0) {
+      found[file] = n;
+    }
+  }
+  expect(found).toEqual(ALLOWED);
+});

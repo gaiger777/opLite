@@ -1,10 +1,11 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import type { NotificationTargetView } from "@/alerts/alerts";
 import { NotificationTargetsPage } from "@/alerts/NotificationTargetsPage";
 import { renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 const MAIL: NotificationTargetView = {
@@ -47,11 +48,13 @@ function list(items: NotificationTargetView[] = [MAIL, SLACK]) {
 it("lists targets without their secrets", async () => {
   server.use(list());
   renderPage(<NotificationTargetsPage />, at);
-  const table = await screen.findByRole("table", { name: "Notification targets" });
-  const mail = await within(table).findByRole("row", { name: /ops-mail/ });
-  expect(mail).toHaveTextContent("Email (SMTP)mail.example.com:587 → ops@example.comOn");
-  const chat = within(table).getByRole("row", { name: /chat/ });
-  expect(chat).toHaveTextContent("Slackhttps://hooks.slack.com/…Off");
+  // 설정 틀: 카드 안 줄(이름 · 종류와 보내는 곳 · 상태 — 계획 85-7)
+  const card = await screen.findByRole("region", { name: "Notification targets" });
+  const row = (name: string) =>
+    within(card).getByText(name, { selector: "[data-setting-name]" }).closest("[data-setting]");
+  const mail = await waitFor(() => row("ops-mail")!);
+  expect(mail).toHaveTextContent("ops-mailEmail (SMTP) · mail.example.com:587 → ops@example.comOn");
+  expect(row("chat")).toHaveTextContent("chatSlack · https://hooks.slack.com/…Off");
 });
 
 it("sends a test notification and says how it went", async () => {
@@ -67,11 +70,12 @@ it("sends a test notification and says how it went", async () => {
   );
   const user = userEvent.setup();
   renderPage(<NotificationTargetsPage />, at);
-  const test = await screen.findByRole("button", { name: "Send a test notification to ops-mail" });
-  await user.click(test);
+  const test = () => screen.findByRole("button", { name: "Test ops-mail" });
+  await user.click(await test());
   expect(await screen.findByText("Test notification sent to ops-mail.")).toBeInTheDocument();
   fail = true;
-  await user.click(test);
+  await waitFor(async () => expect(await test()).not.toHaveAttribute("aria-disabled"));
+  await user.click(await test());
   expect(
     await screen.findByText(
       "Test notification to ops-mail failed: mail.example.com:587: connection refused",
@@ -90,7 +94,7 @@ it("keeps saved secrets when editing", async () => {
   );
   const user = userEvent.setup();
   renderPage(<NotificationTargetsPage />, at);
-  await user.click(await screen.findByRole("button", { name: "Edit chat" }));
+  await user.click((await rowMenuItem("chat", "Edit"))!);
   const dialog = await screen.findByRole("dialog", { name: "Edit notification target chat" });
   // 줄인 URL과 저장된 헤더 이름으로 시작한다. 값은 비어 있고 저장된 값을 지킨다.
   expect(within(dialog).getByLabelText("URL")).toHaveValue("https://hooks.slack.com/…");
@@ -126,7 +130,7 @@ it("asks for the password again when the mail server changes", async () => {
   );
   const user = userEvent.setup();
   renderPage(<NotificationTargetsPage />, at);
-  await user.click(await screen.findByRole("button", { name: "Edit ops-mail" }));
+  await user.click((await rowMenuItem("ops-mail", "Edit"))!);
   const dialog = await screen.findByRole("dialog", { name: "Edit notification target ops-mail" });
   expect(within(dialog).getByLabelText("Password")).toHaveAccessibleDescription(
     "A value is saved. Leave empty to keep it.",
@@ -204,7 +208,7 @@ it("shows why a target in use cannot be deleted", async () => {
   );
   const user = userEvent.setup();
   renderPage(<NotificationTargetsPage />, at);
-  await user.click(await screen.findByRole("button", { name: "Delete ops-mail" }));
+  await user.click((await rowMenuItem("ops-mail", "Delete"))!);
   const confirm = await screen.findByRole("alertdialog");
   await user.click(within(confirm).getByRole("button", { name: "Delete" }));
   expect(

@@ -17,7 +17,7 @@ it("lists plans with their source, VMs, RPO bar, last test and running run", asy
   setup();
   const { container } = renderPage(<PlansPage />, { path: "/dr-plans" });
   const table = await screen.findByRole("table", { name: "Disaster recovery (DR)" });
-  const row = within(table).getByRole("row", { name: /web-tier/ });
+  const row = await within(table).findByRole("row", { name: /web-tier/ });
   expect(within(row).getByRole("link", { name: "web-tier" })).toHaveAttribute(
     "href",
     "/dr-plans/web-tier",

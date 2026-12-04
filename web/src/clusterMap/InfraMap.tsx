@@ -7,7 +7,7 @@ import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
 import { HEAT_COLOR, NEUTRAL, TILE_COLOR } from "@/clusterMap/colors";
 import { COALESCE_MS, type ClusterMapData, useClusterMapData } from "@/clusterMap/data";
-import type { Focus } from "@/clusterMap/keys";
+import { type Focus, readingOrder } from "@/clusterMap/keys";
 import { mapLabels, railName, speedText } from "@/clusterMap/labels";
 import {
   type GroupBy,
@@ -16,7 +16,6 @@ import {
   type MapScene as Scene,
   type SlabItem,
 } from "@/clusterMap/layout";
-import { MapList } from "@/clusterMap/MapList";
 import { MapScene, type MapOpen } from "@/clusterMap/MapScene";
 import type { DragLogic, SheetTarget } from "@/clusterMap/MapSheet";
 import { type ClusterModel, labelKeys, toModel } from "@/clusterMap/model";
@@ -35,6 +34,7 @@ import { useMapDrag } from "@/clusterMap/useMapDrag";
 import { useIsPhone } from "@/components/data-table/DataTable";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
+import { InlineField } from "@/components/InlineField";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -55,6 +55,8 @@ export type { MapSelection } from "@/clusterMap/selection";
 const MapSheet = lazy(() => import("@/clusterMap/MapSheet").then((m) => ({ default: m.MapSheet })));
 // 범례는 펼칠 때 받는다(진단 §2.6 — 그림 밑 두 줄을 차지하지 않게, 지도 칸 예산)
 const Legend = lazy(() => import("@/clusterMap/Legend").then((m) => ({ default: m.Legend })));
+// "목록으로 보기"도 고를 때 받는다(화면 고도화 1 3일차 — 지도 칸 예산 24 KiB)
+const MapList = lazy(() => import("@/clusterMap/MapList").then((m) => ({ default: m.MapList })));
 
 /** 이만큼 넘으면 판 하나만 보기를 권한다(§9.2) */
 const BIG_NODES = 200;
@@ -591,95 +593,120 @@ function InfraMapBody({
   };
 
   const groupKeys = full ? labelKeys(full.nodes).filter((k) => k !== "zone" && k !== "rack") : [];
-  const controls = (
-    <>
-      <Field id="cluster-map-group" label={t("clusterMap.group")}>
-        <NativeSelect
-          id="cluster-map-group"
-          value={groupText(group)}
-          onChange={(e) => setGroup(parseGroup(e.target.value))}
-        >
-          <NativeSelectOption value="zone">{t("clusterMap.groupZone")}</NativeSelectOption>
-          <NativeSelectOption value="rack">{t("clusterMap.groupRack")}</NativeSelectOption>
-          {groupKeys.map((k) => (
-            <NativeSelectOption key={k} value={`label:${k}`}>
-              {t("clusterMap.groupLabel", { key: k })}
-            </NativeSelectOption>
-          ))}
-          <NativeSelectOption value="none">{t("clusterMap.groupNone")}</NativeSelectOption>
-        </NativeSelect>
-      </Field>
-      {fullScene && fullScene.slabs.filter((s) => s.kind !== "unplaced").length > 1 && (
-        <Field id="cluster-map-slab" label={t("clusterMap.slab")}>
+  // 보기 설정: 도구 띠에서는 한 줄(이름은 칸 안 — 계획 85 규칙, 85-8), 휴대폰·홈의 "보기 설정" 서랍에서는 이름표 위 칸
+  const controls = (inline: boolean) => {
+    const Holder = inline ? InlineField : Field;
+    return (
+      <>
+        <Holder id="cluster-map-group" label={t("clusterMap.group")}>
           <NativeSelect
-            id="cluster-map-slab"
-            value={filter.slab}
-            onChange={(e) => setFilter({ ...filter, slab: e.target.value })}
+            id="cluster-map-group"
+            value={groupText(group)}
+            onChange={(e) => setGroup(parseGroup(e.target.value))}
           >
-            <NativeSelectOption value="">{t("clusterMap.allSlabs")}</NativeSelectOption>
-            {fullScene.slabs
-              .filter((s) => s.kind !== "unplaced")
-              .map((s) => (
-                <NativeSelectOption key={s.key} value={s.key}>
-                  {slabName(s)}
-                </NativeSelectOption>
-              ))}
+            <NativeSelectOption value="zone">{t("clusterMap.groupZone")}</NativeSelectOption>
+            <NativeSelectOption value="rack">{t("clusterMap.groupRack")}</NativeSelectOption>
+            {groupKeys.map((k) => (
+              <NativeSelectOption key={k} value={`label:${k}`}>
+                {t("clusterMap.groupLabel", { key: k })}
+              </NativeSelectOption>
+            ))}
+            <NativeSelectOption value="none">{t("clusterMap.groupNone")}</NativeSelectOption>
           </NativeSelect>
-        </Field>
-      )}
-      <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1.5 text-sm font-medium">{t("clusterMap.layersLabel")}</legend>
-        <div className="flex flex-wrap gap-x-4 gap-y-2">
-          {MAP_LAYERS.map((layer) => {
-            const id = `cluster-map-layer-${layer}`;
-            const blocked = layer === "recommendations" ? recsReason : null;
-            return (
-              <div key={layer} className="flex items-center gap-2">
-                <Checkbox
-                  id={id}
-                  checked={shown.includes(layer)}
-                  disabled={blocked !== null}
-                  aria-describedby={blocked ? `${id}-why` : undefined}
-                  onCheckedChange={(on) => {
-                    if (on !== true && layer === "network") setNetOff(focusParam);
-                    setLayers(
-                      on === true
-                        ? MAP_LAYERS.filter((l) => l === layer || layers.includes(l))
-                        : layers.filter((l) => l !== layer),
-                    );
-                  }}
-                />
-                <Label htmlFor={id}>{t(`clusterMap.layer.${layer}`)}</Label>
-                {blocked && (
-                  <span id={`${id}-why`} className="text-xs text-muted-foreground">
-                    {t(blocked)}
-                  </span>
-                )}
-              </div>
-            );
-          })}
+        </Holder>
+        {fullScene && fullScene.slabs.filter((s) => s.kind !== "unplaced").length > 1 && (
+          <Holder id="cluster-map-slab" label={t("clusterMap.slab")}>
+            <NativeSelect
+              id="cluster-map-slab"
+              value={filter.slab}
+              onChange={(e) => setFilter({ ...filter, slab: e.target.value })}
+            >
+              <NativeSelectOption value="">{t("clusterMap.allSlabs")}</NativeSelectOption>
+              {fullScene.slabs
+                .filter((s) => s.kind !== "unplaced")
+                .map((s) => (
+                  <NativeSelectOption key={s.key} value={s.key}>
+                    {slabName(s)}
+                  </NativeSelectOption>
+                ))}
+            </NativeSelect>
+          </Holder>
+        )}
+        <div
+          role="group"
+          aria-labelledby={`cluster-map-layers-${inline ? "bar" : "sheet"}`}
+          className={inline ? "flex items-center gap-x-3" : "flex flex-col gap-1.5"}
+        >
+          <span
+            id={`cluster-map-layers-${inline ? "bar" : "sheet"}`}
+            className={
+              inline
+                ? "text-xs whitespace-nowrap text-muted-foreground"
+                : "mb-1.5 text-sm font-medium"
+            }
+          >
+            {t("clusterMap.layersLabel")}
+          </span>
+          <div className={inline ? "flex items-center gap-x-3" : "flex flex-wrap gap-x-4 gap-y-2"}>
+            {MAP_LAYERS.map((layer) => {
+              const id = `cluster-map-layer-${layer}`;
+              const blocked = layer === "recommendations" ? recsReason : null;
+              return (
+                <div
+                  key={layer}
+                  title={inline && blocked ? t(blocked) : undefined}
+                  className="flex items-center gap-2 whitespace-nowrap"
+                >
+                  <Checkbox
+                    id={id}
+                    checked={shown.includes(layer)}
+                    disabled={blocked !== null}
+                    aria-describedby={blocked ? `${id}-why` : undefined}
+                    onCheckedChange={(on) => {
+                      if (on !== true && layer === "network") setNetOff(focusParam);
+                      setLayers(
+                        on === true
+                          ? MAP_LAYERS.filter((l) => l === layer || layers.includes(l))
+                          : layers.filter((l) => l !== layer),
+                      );
+                    }}
+                  />
+                  <Label htmlFor={id}>{t(`clusterMap.layer.${layer}`)}</Label>
+                  {blocked && (
+                    // 한 줄에서는 까닭을 풍선·읽어 주기로(줄을 늘리지 않게)
+                    <span
+                      id={`${id}-why`}
+                      className={inline ? "sr-only" : "text-xs text-muted-foreground"}
+                    >
+                      {t(blocked)}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
-      </fieldset>
-      <div className="flex flex-wrap gap-x-4 gap-y-2">
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="cluster-map-hide-stopped"
-            checked={filter.hideStopped}
-            onCheckedChange={(on) => setFilter({ ...filter, hideStopped: on === true })}
-          />
-          <Label htmlFor="cluster-map-hide-stopped">{t("clusterMap.hideStopped")}</Label>
+        <div className={inline ? "flex items-center gap-x-3" : "flex flex-wrap gap-x-4 gap-y-2"}>
+          <div className="flex items-center gap-2 whitespace-nowrap">
+            <Checkbox
+              id="cluster-map-hide-stopped"
+              checked={filter.hideStopped}
+              onCheckedChange={(on) => setFilter({ ...filter, hideStopped: on === true })}
+            />
+            <Label htmlFor="cluster-map-hide-stopped">{t("clusterMap.hideStopped")}</Label>
+          </div>
+          <div className="flex items-center gap-2 whitespace-nowrap">
+            <Checkbox
+              id="cluster-map-problems"
+              checked={filter.problems}
+              onCheckedChange={(on) => setFilter({ ...filter, problems: on === true })}
+            />
+            <Label htmlFor="cluster-map-problems">{t("clusterMap.problems")}</Label>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="cluster-map-problems"
-            checked={filter.problems}
-            onCheckedChange={(on) => setFilter({ ...filter, problems: on === true })}
-          />
-          <Label htmlFor="cluster-map-problems">{t("clusterMap.problems")}</Label>
-        </div>
-      </div>
-    </>
-  );
+      </>
+    );
+  };
 
   const folded = phone || home;
   const legacy = shown.includes("network") && full?.nodes.some((n) => n.net?.legacy);
@@ -694,7 +721,7 @@ function InfraMapBody({
           description={t("clusterMap.hint")}
         />
       )}
-      <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <ToggleGroup
           type="single"
           variant="outline"
@@ -716,7 +743,7 @@ function InfraMapBody({
             {t("clusterMap.settings")}
           </Button>
         ) : (
-          controls
+          controls(true)
         )}
       </div>
       {full && full.nodes.length > BIG_NODES && !filter.slab && (
@@ -804,17 +831,20 @@ function InfraMapBody({
               </div>
             </DndProvider>
           ) : (
-            <MapList
-              model={m}
-              scene={s}
-              links={links}
-              labels={labels}
-              slabName={slabName}
-              onOpen={(key, owner) => {
-                onOpen({ key, owner });
-                returnLink.current = links.find((l) => l.key === key) ?? null;
-              }}
-            />
+            <Suspense fallback={null}>
+              <MapList
+                model={m}
+                scene={s}
+                links={links}
+                labels={labels}
+                slabName={slabName}
+                order={readingOrder(s)}
+                onOpen={(key, owner) => {
+                  onOpen({ key, owner });
+                  returnLink.current = links.find((l) => l.key === key) ?? null;
+                }}
+              />
+            </Suspense>
           )
         }
       />
@@ -846,7 +876,7 @@ function InfraMapBody({
             <SheetHeader>
               <SheetTitle>{t("clusterMap.settings")}</SheetTitle>
             </SheetHeader>
-            <div className="flex flex-col gap-4 px-4 pb-6">{controls}</div>
+            <div className="flex flex-col gap-4 px-4 pb-6">{controls(false)}</div>
           </SheetContent>
         </Sheet>
       )}

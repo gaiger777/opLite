@@ -9,7 +9,8 @@
       "notifications": "알림 받을 곳",
       "login": "로그인·2단계 인증",
       "certificates": "인증서",
-      "ai": "AI 도우미"
+      "ai": "AI 도우미",
+      "subscription": "구독"
     },
     "change": "바꾸기",
     "close": "접기",
@@ -75,7 +76,8 @@
       "title": "CPU·호환성",
       "modeShort": "VM의 cluster CPU 모델을 어떻게 정할지 고릅니다. 노드 사이 실시간 이전의 호환성을 정합니다.",
       "maskShort": "취약점 때문에 모든 VM에서 숨길 CPU 플래그입니다.",
-      "none": "없음"
+      "none": "없음",
+      "details": "아키텍처별 기준·노드별 모델 보기"
     },
     "monitoring": {
       "title": "모니터링 연동",
@@ -168,6 +170,24 @@
         "nowOver": "저장하면 바로 초과({{what}}) — 지금 도는 VM은 그대로, 새 켜기만 막힙니다.",
         "unchanged": "바뀐 것이 없습니다."
       }
+    },
+    "help": {
+      "label": "설정 도움말",
+      "title": "도움말",
+      "close": "도움말 닫기",
+      "empty": "설정 줄을 고르면 그 설명이 여기에 보입니다. ⓘ를 누르면 자세한 도움말이 이 자리에 열립니다."
+    },
+    "subscription": {
+      "nodesShort": "이 클러스터의 노드 / 구독이 허락하는 노드",
+      "keyShort": "구매 뒤 받은 키(opl1.로 시작). 넣은 키는 다시 보이지 않습니다."
+    },
+    "security": {
+      "title": "2단계 인증",
+      "none": "없음",
+      "rolesShort": "이 역할의 사용자는 다음 로그인 때 2단계 인증을 설정해야 합니다.",
+      "realmsShort": "이 로그인 방식의 사용자도 같습니다. OIDC는 IdP가 맡습니다.",
+      "rpShort": "패스키가 묶이는 도메인입니다. 보통 비워 둡니다.",
+      "rpAuto": "접속 주소의 호스트 이름"
     }
   }
 }

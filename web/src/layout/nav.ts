@@ -156,8 +156,8 @@ export const GROUPS: NavGroup[] = [
         id: "hosts",
         key: "nav.menu.hosts",
         pages: [
+          // 클러스터 멤버(역할·펜싱 장치·클러스터 주소)·조인 토큰·과반 그림은 노드 목록에 있다(계획 85-4 — 옛 `/cluster`는 넘기기)
           { to: "/nodes", key: "nav.nodes", kind: "node" },
-          { to: "/cluster", key: "nav.item.cluster", kind: "node" },
           // 용량 계획(계획 81 — 예측·HA 대비·시뮬레이션): 사이드바 새 항목 없이 이 항목의 화면 탭(메뉴 높이 — 계획 80)
           {
             to: "/capacity-planning",
@@ -181,14 +181,15 @@ export const GROUPS: NavGroup[] = [
         id: "network",
         key: "nav.menu.network",
         pages: [
+          // 탭 차례(계획 85 진단 §3.5): 구성도는 자주 보므로 둘째, SDN 상태(설정·상태 화면)는 드물게 보므로 끝
           { to: "/networks", key: "nav.networks" },
+          // 2.5D 토폴로지(계획 67)
+          { to: "/networks/topology", key: "nav.topology", keywords: "nav.topologyKeywords" },
           { to: "/routers", key: "nav.routers" },
           { to: "/floating-ips", key: "nav.floatingIps", keywords: "nav.floatingIpsKeywords" },
           { to: "/load-balancers", key: "nav.loadBalancers" },
           // SDN(OVN) 설정·상태(계획 65)
           { to: "/sdn", key: "nav.sdn", kind: "sdn" },
-          // 2.5D 토폴로지(계획 67)
-          { to: "/networks/topology", key: "nav.topology", keywords: "nav.topologyKeywords" },
         ],
         folder: { to: "/inventory?kind=network", key: "nav.networkFolders" },
       },
@@ -355,6 +356,8 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/vmware-sources", to: "/migrations/sources" },
   // 큰 인프라 맵은 홈의 넓은 서랍이 되었다(`?map=1`, `?focus=`는 그대로 잇는다).
   { from: "/cluster/map", to: "/?map=1" },
+  // 클러스터 화면(멤버·CA)은 노드 목록(멤버 열·"노드 추가")과 설정 › 인증서(CA)로 나뉘었다(계획 85-4).
+  { from: "/cluster", to: "/nodes" },
   // 종류별 폴더 보기는 통합 폴더 화면이 되었다(계획 83). 상세 `/vm-folders/:id`는 `FolderRedirect`가 넘긴다.
   { from: "/vm-folders", to: "/inventory?kind=vm" },
   { from: "/network-folders", to: "/inventory?kind=network" },
@@ -501,7 +504,7 @@ export function pageTitleKey(hit: NavHit): string {
 }
 
 /**
- * 이동 경로 `묶음 › 항목 › 화면·리소스`. 화면 안 탭이 있는 항목은 탭 이름이 셋째 칸이다(`pageTitleKey`). 이웃한 칸의 이름이
+ * 이동 경로 `묶음 › 항목 › 화면 › 리소스`. 화면 안 탭이 있는 항목은 탭 이름이 셋째 칸이다(`pageTitleKey`). 이웃한 칸의 이름이
  * 같으면 한 번만 쓴다("가상 머신 › 가상 머신 › web" → "가상 머신 › web", "보호 › 백업 › 백업" → "보호 › 백업" — 계획 85 §3.12).
  * 리소스 이름은 목록 주소 뒤 첫 경로 조각이다(`label`이 주면 그것으로 바꾼다: 폴더 id → 폴더 이름).
  * `t`는 i18n 함수다.
@@ -538,9 +541,11 @@ export function crumbsOf(
   } catch {
     resource = rest;
   }
+  // 리소스 화면도 목록 화면의 경로 그대로 + 리소스(계획 85-4 리뷰 1 — "인프라 › 노드·클러스터 › 노드 › svc01". 목록은
+  // "… › 노드", 상세는 "인프라 › 노드 › svc01"로 항목 칸이 빠져 어긋났다)
   return [
     ...lead,
-    { label: here ?? itemLabel, to: hit.prefix },
+    ...(here ? [item, { label: here, to: hit.prefix }] : [{ label: itemLabel, to: hit.prefix }]),
     { label: label?.(hit.prefix, resource) ?? resource },
   ];
 }

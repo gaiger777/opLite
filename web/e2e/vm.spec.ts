@@ -232,7 +232,9 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(page.getByRole("button", { name: "Favorite local", exact: true })).toBeVisible();
 
   await openItem(page, "Storage", "Disks (volumes)");
-  await page.getByRole("button", { name: "Upload image" }).click();
+  // 주 단추는 "빈 볼륨 만들기", 올리기·URL에서 받기는 붙은 화살표 메뉴(계획 85-5)
+  await page.getByRole("button", { name: "Other ways besides Create an empty volume" }).click();
+  await page.getByRole("menuitem", { name: "Upload image" }).click();
   dialog = page.getByRole("dialog", { name: "Upload a disk image" });
   await dialog.getByLabel("Image file").setInputFiles(image);
   await expect(dialog.getByLabel("File format")).toHaveValue("raw");
@@ -523,14 +525,17 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
 
   // 볼륨과 풀을 지운다. 볼륨은 삭제 Task가 끝나야 목록에서 사라진다.
   await openItem(page, "Storage", "Disks (volumes)");
-  await page.getByRole("button", { name: "Delete root" }).click();
+  // 행 동작은 주 동작 "크기 늘리기" + ⋯ 메뉴(지우기는 맨 아래 — 계획 85-5)
+  await page.getByRole("button", { name: "Actions for root" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   confirm = page.getByRole("alertdialog");
   await confirm.getByLabel("Type root to confirm").fill("root");
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("cell", { name: "root", exact: true })).toHaveCount(0, {
     timeout: 60_000,
   });
-  await page.getByRole("button", { name: "Delete copy-root" }).click();
+  await page.getByRole("button", { name: "Actions for copy-root" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   confirm = page.getByRole("alertdialog");
   await confirm.getByLabel("Type copy-root to confirm").fill("copy-root");
   await confirm.getByRole("button", { name: "Delete" }).click();
@@ -539,16 +544,18 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   });
 
   await openItem(page, "Storage");
-  await page.getByRole("button", { name: "Delete local" }).click();
+  await page.getByRole("button", { name: "Actions for local" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No storage pools.")).toBeVisible();
 
-  // 계획 63: 노드 상세(CPU·NUMA 탭 — 계획 82-6에서 하드웨어 탭과 나뉨)의 CPU 모델(노드가 자기 QEMU에 물어 알린 것)과 설정 › 일반의 클러스터 CPU 기준
+  // 계획 63: 노드 상세(CPU 탭 — 계획 82-6에서 하드웨어 탭과, 85-4에서 NUMA 탭과 나뉨)의 CPU 모델(노드가 자기 QEMU에 물어 알린 것)과 설정 › 일반의 클러스터 CPU 기준
   await page.goto("/nodes/node1?tab=cpu");
   const cpu = page.getByRole("region", { name: "CPU models" });
   await expect(cpu.getByText("QEMU", { exact: true })).toBeVisible();
   await expect(cpu.getByRole("button", { name: "Re-read CPU models" })).toBeEnabled();
-  // 계획 64: 노드 상세의 NUMA 토폴로지(Linux 노드는 탐침 결과, macOS는 없다고 말한다)
+  // 계획 64: 노드 상세의 NUMA 토폴로지(Linux 노드는 탐침 결과, macOS는 없다고 말한다) — 계획 85-4부터 제 탭
+  await page.goto("/nodes/node1?tab=numa");
   const topology = page.getByRole("region", { name: "NUMA topology" });
   await expect(
     topology.getByText(/NUMA nodes ·|has not reported a NUMA topology/).first(),
@@ -569,7 +576,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
 // SDN(계획 65): 설정 전에는 네트워크 탭의 SDN 보기가 빈 상태이고, 네트워크 만들기의 SDN 종류는 막혀 있다.
 test("SDN is not set up: the empty state and the blocked SDN type", async ({ page }) => {
   await signIn(page);
-  await openItem(page, "Networking", "SDN");
+  await openItem(page, "Networking", "SDN status");
   await expect(page).toHaveURL(/\/sdn$/);
   await expect(page.getByText("SDN is not set up")).toBeVisible();
   await expect(page.getByRole("button", { name: "Start the SDN setup" })).toBeVisible();
@@ -588,7 +595,7 @@ test("routers and floating IPs before SDN is set up", async ({ page }) => {
   await expect(page.getByText("No routers")).toBeVisible();
   await expect(
     page.getByText(
-      "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN.",
+      "Routers and floating IPs need SDN set up first, under Infrastructure › Networking › SDN status.",
     ),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Create a router" })).toBeDisabled();
@@ -627,7 +634,7 @@ test("network topology and load balancers before SDN is set up", async ({ page }
   await expect(page.getByText("No load balancers")).toBeVisible();
   await expect(
     page.getByText(
-      "Load balancers need SDN set up first, under Infrastructure › Networking › SDN.",
+      "Load balancers need SDN set up first, under Infrastructure › Networking › SDN status.",
     ),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Create a load balancer" })).toBeDisabled();
@@ -660,8 +667,7 @@ test("create a local backup store and see it in the list", async ({ page }) => {
   const wizard = page.getByRole("dialog", { name: "Create a backup store" });
   await wizard.getByLabel("Name", { exact: true }).fill("e2e-st");
   await expect(wizard.getByLabel("Backup pool", { exact: true })).toHaveValue("e2e-bk");
-  await wizard.getByRole("button", { name: "Next" }).click();
-  await wizard.getByRole("button", { name: "Next" }).click();
+  // 계획 85-6: 단계 셋이 한 서랍의 구획 셋 — 곧바로 만든다
   await wizard.getByRole("button", { name: "Create" }).click();
   await expect(wizard).toBeHidden();
   const row = page
@@ -672,14 +678,22 @@ test("create a local backup store and see it in the list", async ({ page }) => {
   // 로컬 저장소 준비(디렉터리 65,536개)는 macOS에서 십몇 초 걸린다.
   await expect(row).toContainText("Ready", { timeout: 120_000 });
 
-  await page.getByRole("button", { name: "Delete e2e-st" }).click();
+  // 계획 85-7: 행 동작은 주 "열기"(상세 서랍 `?store=`) + ⋯(지우기)
+  await page.getByRole("button", { name: "Open e2e-st" }).click();
+  await expect(page).toHaveURL(/\/backup-stores\?store=e2e-st$/);
+  await expect(page.getByRole("dialog", { name: "Backup store e2e-st" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/backup-stores$/);
+  await page.getByRole("button", { name: "Actions for e2e-st" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   let confirm = page.getByRole("alertdialog");
   await confirm.getByLabel("Type e2e-st to confirm").fill("e2e-st");
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No backup stores")).toBeVisible();
 
   await openItem(page, "Storage");
-  await page.getByRole("button", { name: "Delete e2e-bk" }).click();
+  await page.getByRole("button", { name: "Actions for e2e-bk" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   confirm = page.getByRole("alertdialog");
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No storage pools.")).toBeVisible();

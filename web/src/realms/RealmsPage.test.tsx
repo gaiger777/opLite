@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 
 import { RealmsPage } from "@/realms/RealmsPage";
 import { ADMIN, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 const CORP = {
@@ -60,8 +61,9 @@ it("lists realms by name", async () => {
     ),
   ).toEqual([
     [],
-    ["corp", "Corp directory", "LDAP", "ldaps://ldap.corp.example", expect.any(String)],
-    ["lab", "—", "LDAP", "ldap://10.0.0.5:389", expect.any(String)],
+    // 끝의 둘: 행 동작(주 "Test" + ⋯), 좁은 폭에서 접은 열 펼침
+    ["corp", "Corp directory", "LDAP", "ldaps://ldap.corp.example", "Test", ""],
+    ["lab", "—", "LDAP", "ldap://10.0.0.5:389", "Test", ""],
   ]);
 });
 
@@ -184,7 +186,7 @@ it("keeps, replaces or clears the bind password when editing", async () => {
   renderPage(<RealmsPage />);
 
   async function edit() {
-    await user.click(await screen.findByRole("button", { name: "Edit corp" }));
+    await user.click((await rowMenuItem("corp", "Edit"))!);
     return screen.findByRole("dialog", { name: "Edit realm corp" });
   }
   async function save(dialog: HTMLElement) {
@@ -265,7 +267,7 @@ it("asks for the bind password again when the server changes", async () => {
     ["Bind DN", "cn=other,dc=corp,dc=example"],
     ["CA certificate (PEM)", "-----BEGIN CERT"],
   ] as const) {
-    await user.click(await screen.findByRole("button", { name: "Edit corp" }));
+    await user.click((await rowMenuItem("corp", "Edit"))!);
     const dialog = await screen.findByRole("dialog", { name: "Edit realm corp" });
     await user.clear(within(dialog).getByLabelText(label));
     await user.type(within(dialog).getByLabelText(label), value);
@@ -277,7 +279,7 @@ it("asks for the bind password again when the server changes", async () => {
   }
 
   // 바인드 DN만 비우면 비밀번호를 다시 넣을 것이 아니라 저장된 비밀번호 지우기를 골라야 한다.
-  await user.click(await screen.findByRole("button", { name: "Edit corp" }));
+  await user.click((await rowMenuItem("corp", "Edit"))!);
   const cleared = await screen.findByRole("dialog", { name: "Edit realm corp" });
   await user.clear(within(cleared).getByLabelText("Bind DN"));
   await user.click(within(cleared).getByRole("button", { name: "Save" }));
@@ -295,7 +297,7 @@ it("asks for the bind password again when the server changes", async () => {
   expect(sent[0]!.backend).not.toHaveProperty("bind_dn");
 
   // 새 비밀번호와 함께면 보낸다.
-  await user.click(await screen.findByRole("button", { name: "Edit corp" }));
+  await user.click((await rowMenuItem("corp", "Edit"))!);
   const dialog = await screen.findByRole("dialog", { name: "Edit realm corp" });
   await user.clear(within(dialog).getByLabelText("URL"));
   await user.type(within(dialog).getByLabelText("URL"), "ldaps://other.example");
@@ -308,7 +310,7 @@ it("asks for the bind password again when the server changes", async () => {
   });
 
   // 바인드 DN이 있는데 저장된 비밀번호가 없으면 넣어야 한다.
-  await user.click(await screen.findByRole("button", { name: "Edit lab" }));
+  await user.click((await rowMenuItem("lab", "Edit"))!);
   const lab = await screen.findByRole("dialog", { name: "Edit realm lab" });
   await user.click(within(lab).getByRole("button", { name: "Save" }));
   expect(
@@ -331,7 +333,7 @@ it("deletes a realm after confirming", async () => {
   );
   const user = userEvent.setup();
   renderPage(<RealmsPage />);
-  await user.click(await screen.findByRole("button", { name: "Delete lab" }));
+  await user.click((await rowMenuItem("lab", "Delete"))!);
   const confirm = await screen.findByRole("alertdialog");
   expect(confirm).toHaveTextContent("Delete realm lab?");
   await user.click(within(confirm).getByRole("button", { name: "Delete" }));
@@ -553,7 +555,7 @@ it("keeps, replaces or clears the client secret when editing", async () => {
   const user = userEvent.setup();
   renderPage(<RealmsPage />);
   async function edit() {
-    await user.click(await screen.findByRole("button", { name: "Edit okta" }));
+    await user.click((await rowMenuItem("okta", "Edit"))!);
     return screen.findByRole("dialog", { name: "Edit realm okta" });
   }
   async function save(dialog: HTMLElement) {
@@ -632,7 +634,7 @@ it("edits a public client without asking for a secret", async () => {
   );
   const user = userEvent.setup();
   renderPage(<RealmsPage />);
-  await user.click(await screen.findByRole("button", { name: "Edit okta" }));
+  await user.click((await rowMenuItem("okta", "Edit"))!);
   const dialog = await screen.findByRole("dialog", { name: "Edit realm okta" });
   expect(within(dialog).getByText("Leave empty for a public client (PKCE only).")).toBeVisible();
   expect(

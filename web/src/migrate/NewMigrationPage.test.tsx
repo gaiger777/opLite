@@ -158,6 +158,11 @@ it("uploads an OVA and matches the target inside the wizard", async () => {
   await user.click(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByRole("radio", { name: /OVA · OVF/ })).toBeChecked();
   await user.click(screen.getByRole("button", { name: /^Next: Upload file/ }));
+  // 고른 파일은 ×로 지울 수 있다(85-6 리뷰 1) — 지우면 다시 고르라고 한다
+  await user.upload(screen.getByLabelText("OVA file"), new File(["ova"], "Old.ova"));
+  await user.click(screen.getByRole("button", { name: "Remove Old.ova" }));
+  expect(screen.queryByText("Old.ova")).not.toBeInTheDocument();
+  expect(screen.getByText("Choose a file")).toBeVisible();
   await user.upload(screen.getByLabelText("OVA file"), new File(["ova"], "Web01.ova"));
   await user.click(screen.getByRole("button", { name: /^Start upload/ }));
   expect(screen.getByText("An import with this name already exists.")).toBeVisible();

@@ -1,0 +1,213 @@
+import { Check, Plus } from "lucide-react";
+import { useRef, useState, type RefObject } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api, call } from "@/api/client";
+import { useList } from "@/api/live";
+import type { components } from "@/api/schema";
+import { usePermissions } from "@/auth/usePermissions";
+import { CopyButton } from "@/components/CopyButton";
+import { Field } from "@/components/Field";
+import { focusBack } from "@/components/focusBack";
+import { FormDialog } from "@/components/FormDialog";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { formatStamp } from "@/lib/format";
+
+// 노드 추가(조인 토큰 → 새 노드에서 명령 → 합류 기다리기). 예전 클러스터 화면의 "조인 토큰 발급"이 노드 목록의 주 단추가
+// 되었다(계획 85-4).
+
+type JoinToken = components["schemas"]["CreatedJoinToken"];
+
+/** 조인 토큰의 유효 시간(초). 서버의 기본은 1시간, 최대는 7일이다. */
+const TTLS = [3600, 86400, 604800] as const;
+
+/** 새 노드에서 실행할 명령. URL에 `?`와 `&`가 있어 작은따옴표로 감싸고, 안의 `'`는 `'\''`로 바꾼다. */
+export function joinCommand(url: string): string {
+  return `orbivisorctl cluster join '${url.replaceAll("'", "'\\''")}'`;
+}
+
+/**
+ * 노드 목록 머리의 "노드 추가" 단추와 그 대화상자(발급 → 명령). 조인 토큰을 쓸 수 없으면 단추가 없다. 대화상자를 닫으면
+ * 단추로 포커스가 돌아간다.
+ */
+export function useAddNode() {
+  const { t } = useTranslation();
+  const perms = usePermissions();
+  const [issuing, setIssuing] = useState(false);
+  const [issued, setIssued] = useState<JoinToken | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const button = perms.can("write", "join-token") ? (
+    <Button ref={opener} onClick={() => setIssuing(true)}>
+      <Plus />
+      {t("nodes.add")}
+    </Button>
+  ) : null;
+  const dialogs = (
+    <>
+      {issuing && (
+        <IssueDialog
+          returnFocus={opener}
+          onClose={() => setIssuing(false)}
+          onIssued={(token) => setIssued(token)}
+        />
+      )}
+      {issued && (
+        <JoinTokenDialog token={issued} returnFocus={opener} onClose={() => setIssued(null)} />
+      )}
+    </>
+  );
+  return { button, dialogs };
+}
+
+function IssueDialog({
+  returnFocus,
+  onClose,
+  onIssued,
+}: {
+  returnFocus: RefObject<HTMLElement | null>;
+  onClose(): void;
+  onIssued(token: JoinToken): void;
+}) {
+  const { t } = useTranslation();
+  const [ttl, setTtl] = useState<number>(TTLS[0]);
+
+  async function submit() {
+    onIssued(await call(api.POST("/cluster/join-tokens", { body: { ttl_secs: ttl } })));
+  }
+
+  return (
+    <FormDialog
+      title={t("cluster.issueTitle")}
+      description={t("cluster.issueDescription")}
+      submitLabel={t("cluster.issue")}
+      returnFocus={returnFocus}
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <JoinSteps current="issue" />
+      <Field id="join-ttl" label={t("cluster.ttl")} help={t("help.cluster.ttl")}>
+        <NativeSelect
+          id="join-ttl"
+          className="w-full"
+          value={ttl}
+          onChange={(e) => setTtl(Number(e.target.value))}
+        >
+          {TTLS.map((secs) => (
+            <NativeSelectOption key={secs} value={secs}>
+              {t(`cluster.ttlOption.${secs}`)}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </Field>
+    </FormDialog>
+  );
+}
+
+/** 합류 마법사의 단계(설계 §5.6): 토큰 만들기 → 새 노드에서 명령 실행 → 노드가 나타나기 기다리기 */
+const JOIN_STEPS = ["issue", "run", "wait"] as const;
+type JoinStep = (typeof JOIN_STEPS)[number] | "done";
+
+function JoinSteps({ current }: { current: JoinStep }) {
+  const { t } = useTranslation();
+  const at = current === "done" ? JOIN_STEPS.length : JOIN_STEPS.indexOf(current);
+  return (
+    <ol aria-label={t("cluster.join.steps")} className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+      {JOIN_STEPS.map((step, i) => (
+        <li
+          key={step}
+          aria-current={i === at ? "step" : undefined}
+          className={i === at ? "font-medium" : "flex items-center gap-1 text-muted-foreground"}
+        >
+          {i < at && <Check aria-hidden className="size-3.5 text-success" />}
+          {`${i + 1}. ${t(`cluster.join.step.${step}`)}`}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/**
+ * 발급한 조인 URL과 합류 기다리기. 서버는 URL을 다시 보여 주지 않으므로 "완료"로만 닫는다. 열 때의 노드 목록에 없던
+ * 노드가 watch로 나타나면 클러스터에 노드가 들어왔다고 알린다(어느 토큰인지는 모른다).
+ */
+function JoinTokenDialog({
+  token,
+  returnFocus,
+  onClose,
+}: {
+  token: JoinToken;
+  returnFocus: RefObject<HTMLElement | null>;
+  onClose(): void;
+}) {
+  const { t } = useTranslation();
+  const command = joinCommand(token.url);
+  const nodes = useList("node");
+  // 열 때 이미 있던 노드. 목록을 아직 읽지 못했으면 읽은 때의 목록이다.
+  const [known, setKnown] = useState<Set<string> | null>(null);
+  const [copied, setCopied] = useState(false);
+  if (known === null && nodes.data) {
+    setKnown(new Set(nodes.data.map((n) => n.id)));
+  }
+  // 서버는 노드가 어느 토큰으로 합류했는지 알려 주지 않는다. 다른 토큰으로 들어온 노드일 수 있으므로 새로 나타난
+  // 노드를 모두 이름으로 알리고 이 토큰의 노드라고 하지 않는다.
+  const joined = known ? (nodes.data ?? []).filter((n) => !known.has(n.id)) : [];
+  const step: JoinStep = joined.length > 0 ? "done" : copied ? "wait" : "run";
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        showCloseButton={false}
+        onEscapeKeyDown={(e) => e.preventDefault()}
+        onInteractOutside={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => focusBack(e, returnFocus)}
+      >
+        <DialogHeader>
+          <DialogTitle>{t("cluster.issuedTitle")}</DialogTitle>
+          <DialogDescription>
+            {t("cluster.issuedDescription", {
+              time: formatStamp(new Date(token.expires_at * 1000)),
+            })}
+          </DialogDescription>
+        </DialogHeader>
+        <JoinSteps current={step} />
+        <div className="flex items-center gap-2" onClickCapture={() => setCopied(true)}>
+          <Input
+            readOnly
+            aria-label={t("cluster.command")}
+            className="font-mono text-xs"
+            value={command}
+            onFocus={(e) => e.target.select()}
+          />
+          <CopyButton text={command} label={t("cluster.copyCommand")} />
+        </div>
+        <p className="text-xs text-muted-foreground">{t("cluster.commandNote")}</p>
+        {/* 합류를 화면 읽기 프로그램에 알린다(머리줄 LiveBadge의 status와 겹치지 않게 role 없이). */}
+        <p aria-live="polite" className="text-sm">
+          {joined.length > 0 ? (
+            <span className="flex items-center gap-1 font-medium text-success-fg">
+              <Check aria-hidden className="size-4" />
+              {t("cluster.join.joined", {
+                names: joined.map((n) => n.name).join(", "),
+                count: joined.length,
+              })}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">{t("cluster.join.waiting")}</span>
+          )}
+        </p>
+        <DialogFooter>
+          <Button onClick={onClose}>{t("common.done")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

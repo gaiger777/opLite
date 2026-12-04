@@ -333,7 +333,6 @@ it("shows the state of each pool on the node", async () => {
 
 it("turns maintenance on and off with the revision it read", async () => {
   cluster();
-  mockLists({ node: [DOWN] });
   const sent: { ifMatch: string | null; body: unknown }[] = [];
   server.use(
     http.put(apiUrl("/nodes/n2"), async ({ request }) => {
@@ -342,13 +341,28 @@ it("turns maintenance on and off with the revision it read", async () => {
       return HttpResponse.json({ ...DOWN, revision: DOWN.revision + sent.length, spec: body.spec });
     }),
   );
+  mockLists({
+    node: [DOWN],
+    // 스케줄러가 놓은(고정하지 않은) VM도 지금 도는 노드로 센다(리뷰 1)
+    vm: [
+      vm("web", "running", {
+        spec: { ...vm("web", "running").spec, node: null },
+        status: { ...vm("web", "running").status, node: "n2" },
+      }),
+    ],
+  });
   renderPage(<NodesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Actions for node-b" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: "Enter maintenance" }));
+  // 줄의 주 동작 "유지보수"(계획 85-4)는 무엇이 바뀌는지 말하고 묻는다 — 유지보수만으로는 VM을 옮기지 않는다
+  await userEvent.click(await screen.findByRole("button", { name: "Maintenance node-b" }));
+  const confirm = await screen.findByRole("alertdialog", { name: "Put node-b into maintenance?" });
+  expect(confirm).toHaveTextContent("Maintenance alone does not move any VM.");
+  expect(confirm).toHaveTextContent("1 VM set to run here keeps running on this node.");
+  expect(confirm).toHaveTextContent(/Drain node…/);
+  expect(sent).toEqual([]);
+  await userEvent.click(within(confirm).getByRole("button", { name: "Enter maintenance" }));
   expect(await screen.findByText("node-b is in maintenance.")).toBeInTheDocument();
-  // 응답을 바로 목록에 반영하므로 watch 이벤트를 기다리지 않고 다시 바꿀 수 있다.
-  await userEvent.click(screen.getByRole("button", { name: "Actions for node-b" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: "End maintenance" }));
+  // 응답을 바로 목록에 반영하므로 watch 이벤트를 기다리지 않고 다시 바꿀 수 있다. 끝내기는 묻지 않는다(비우는 중이 아니면).
+  await userEvent.click(await screen.findByRole("button", { name: "End maintenance node-b" }));
   expect(await screen.findByText("node-b is out of maintenance.")).toBeInTheDocument();
   expect(sent).toEqual([
     { ifMatch: "7", body: { labels: {}, spec: { address: "10.0.0.1", maintenance: true } } },
@@ -365,8 +379,9 @@ it("says why maintenance could not change", async () => {
     ),
   );
   renderPage(<NodesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Actions for node-b" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name: "Enter maintenance" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Maintenance node-b" }));
+  const confirm = await screen.findByRole("alertdialog");
+  await userEvent.click(within(confirm).getByRole("button", { name: "Enter maintenance" }));
   expect(
     await screen.findByText(
       /^node-b: Someone else changed it first\. Reload and try again\. Details: /,
@@ -436,9 +451,13 @@ it("shows what is left to do by hand after removing a node", async () => {
 
 it("tells how to remove a live node", async () => {
   cluster();
-  mockLists({ node: [NODE] });
+  mockLists({ node: [{ ...NODE, id: "n9" }] });
   renderPage(<NodesPage />);
-  expect(await screen.findByText(/orbivisorctl cluster leave/)).toBeInTheDocument();
+  // 표 아래 문장 대신(계획 85-4) ⋯ 메뉴 "제거"의 못 하는 까닭으로
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for node-a" }));
+  const remove = await screen.findByRole("menuitem", { name: "Remove from cluster" });
+  expect(remove).toHaveAttribute("aria-disabled", "true");
+  expect(remove).toHaveAccessibleDescription(/orbivisorctl cluster leave/);
 });
 
 it("hides node changes from operators", async () => {
@@ -449,7 +468,7 @@ it("hides node changes from operators", async () => {
   expect(screen.queryByRole("button", { name: "Actions for node-a" })).not.toBeInTheDocument();
   // 바꿀 수 없는 사람에게는 유지보수·제거 안내도 보이지 않는다.
   expect(screen.queryByText(/orbivisorctl cluster leave/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/No new VMs are placed/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Maintenance node-a" })).not.toBeInTheDocument();
 });
 
 it("does not count VMs it could not read", async () => {
@@ -670,7 +689,7 @@ it("has no update menu for nodes that do not check for updates", async () => {
   mockLists({ node: [NODE] });
   renderPage(<NodesPage />);
   await userEvent.click(await screen.findByRole("button", { name: "Actions for node-a" }));
-  expect(await screen.findByRole("menuitem", { name: "Enter maintenance" })).toBeInTheDocument();
+  expect(await screen.findByRole("menuitem", { name: "Edit labels" })).toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "Updates…" })).not.toBeInTheDocument();
 });
 
@@ -689,6 +708,7 @@ it("drains a node after saying how many running VMs move", async () => {
   cluster();
   const other = vm("api", "running", {
     spec: { ...vm("api", "running").spec, node: "n2" },
+    status: { ...vm("api", "running").status, node: "n2" },
   });
   mockLists({
     node: [NODE, { ...DOWN, status: { ...DOWN.status, online: true } }],
@@ -759,7 +779,7 @@ it("drains only online nodes that run VMs and are not being drained", async () =
 
   // 위트니스는 VM을 돌리지 않는다.
   await userEvent.click(screen.getByRole("button", { name: "Actions for node-w" }));
-  expect(await screen.findByRole("menuitem", { name: "Enter maintenance" })).toBeInTheDocument();
+  expect(await screen.findByRole("menuitem", { name: "Edit labels" })).toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "Drain node…" })).not.toBeInTheDocument();
 });
 
@@ -826,7 +846,8 @@ it("asks before ending maintenance that stops a running drain", async () => {
       "true",
     ),
   );
-  await userEvent.click(screen.getByRole("menuitem", { name: "End maintenance" }));
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(screen.getByRole("button", { name: "End maintenance node-b" }));
   const confirm = await screen.findByRole("alertdialog", { name: "End maintenance of node-b?" });
   expect(confirm).toHaveTextContent("Ending maintenance stops the running drain.");
   expect(sent).toEqual([]);

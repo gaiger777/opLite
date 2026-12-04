@@ -161,22 +161,19 @@ function page(url = "/tasks") {
 
 beforeEach(() => {
   mockLists({ vm: [web, db, app], node: [NODE], backup: [bk], task: TASKS });
+  // 모든 작업이 한 쪽에 들게(작업 화면의 쪽은 창 높이에 맞춘다)
+  vi.stubGlobal("innerHeight", 2000);
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 it("opens one drawer with who, when, where and the whole error from the task list", async () => {
   const { router } = page();
-  // 목록의 오류는 잘리지 않고 2줄로 접혀 있다가 펼친다(마우스를 올릴 필요 없이).
+  // 목록의 오류는 이름 뒤 한 줄(계획 85-3 — 실패는 원인 한 줄, 넘치면 말줄임). 전문은 올리면(title) 보이고 서랍에 있다.
   const row = (await screen.findByRole("link", { name: "Back up web" })).closest("tr")!;
-  expect(row).toHaveTextContent(LONG);
-  // 단추 이름에 무엇의 오류인지 넣고(목록에 여럿이어도 구별된다), 펼치는 글을 가리킨다(리뷰 S6).
-  const more = within(row).getByRole("button", { name: "Show all: Back up web" });
-  expect(more).toHaveAttribute("aria-expanded", "false");
-  expect(document.getElementById(more.getAttribute("aria-controls")!)).toHaveTextContent(LONG);
-  await userEvent.click(more);
-  expect(within(row).getByRole("button", { name: "Show less: Back up web" })).toHaveAttribute(
-    "aria-expanded",
-    "true",
-  );
+  const note = within(row).getByTitle(LONG);
+  expect(note).toHaveTextContent(LONG);
+  expect(note).toHaveClass("truncate");
   expect(row).toHaveTextContent("admin");
 
   await userEvent.click(within(row).getByRole("link", { name: "Back up web" }));
@@ -319,7 +316,7 @@ it("explains a coded failure: what, why, what to do, related pages and the raw t
   // 원인 값의 화면
   expect(within(explain).getByRole("link", { name: "storage pool local" })).toHaveAttribute(
     "href",
-    "/storage-pools?q=local",
+    "/storage-pools?pool=local",
   );
   expect(within(explain).getByRole("link", { name: "node svc02" })).toHaveAttribute(
     "href",
@@ -352,12 +349,11 @@ it("offers a retry after fixing when the cause must be fixed first, and lists th
   expect(within(again).getByRole("button", { name: "Retry" })).toBeEnabled();
   expect(again).toHaveTextContent("This may have been a passing problem — try again now.");
   transient.unmount();
-  // 목록: 사전의 제목 한 줄 + 원문
   page();
   const rows = (await screen.findAllByRole("link", { name: "Start web" })).map((link) =>
     link.closest("tr")!,
   );
-  const row = rows.find((r) => r.textContent?.includes(NOT_ENOUGH))!;
+  // 목록: 사전의 제목 한 줄(원문은 올리면 — 서랍에 전문)
+  const row = rows.find((r) => within(r).queryByTitle(NOT_ENOUGH))!;
   expect(row).toHaveTextContent("Storage pool local on node svc02 is too full.");
-  expect(row).toHaveTextContent(NOT_ENOUGH);
 });

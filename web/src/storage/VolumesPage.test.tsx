@@ -9,6 +9,7 @@ import { VolumesPage } from "@/storage/VolumesPage";
 import { resetTasks } from "@/tasks/tasks";
 import { installVm, isoVolume, NODE, pool, poolState, task, vm, volume } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 afterEach(resetTasks);
@@ -37,19 +38,18 @@ it("lists volumes with their size, state and VM", async () => {
   expect(root).toHaveTextContent("1 GiB");
   expect(root).toHaveTextContent("Ready");
   expect(within(root).getByRole("link", { name: "web" })).toHaveAttribute("href", "/vms/web");
-  expect(within(root).getByRole("button", { name: "Delete root" })).toHaveAccessibleDescription(
+  expect(await rowMenuItem("root", "Delete")).toHaveAccessibleDescription(
     "Remove it from the VM first.",
   );
+  await userEvent.keyboard("{Escape}");
   const img = within(table).getByText("img").closest("tr")!;
   expect(img).toHaveTextContent("Creating");
   const sizeColumn = within(table)
     .getAllByRole("columnheader")
     .findIndex((h) => h.textContent === "Size");
   expect(within(img).getAllByRole("cell")[sizeColumn]).toHaveTextContent("—");
-  expect(within(img).getByRole("button", { name: "Delete img" })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  expect(await rowMenuItem("img", "Delete")).toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{Escape}");
   expect(within(img).getByRole("button", { name: "Resize img" })).toHaveAttribute(
     "aria-disabled",
     "true",
@@ -57,12 +57,9 @@ it("lists volumes with their size, state and VM", async () => {
   expect(within(img).getByRole("button", { name: "Resize img" })).toHaveAccessibleDescription(
     "Available once ready.",
   );
-  // 두 버튼이 같은 이유면 한 번만 보인다.
-  expect(within(img).getAllByText("Available once ready.")).toHaveLength(1);
   expect(within(root).getByRole("button", { name: "Resize root" })).not.toHaveAttribute(
     "aria-disabled",
   );
-  expect(root).not.toHaveTextContent("Available once ready.");
 });
 
 it("creates an empty volume and follows its task", async () => {
@@ -173,7 +170,7 @@ it("does not offer a delete without the VMs", async () => {
   );
   renderPage(<VolumesPage />);
   const data = (await screen.findByText("data")).closest("tr")!;
-  expect(within(data).getByRole("button", { name: "Delete data" })).toHaveAccessibleDescription(
+  expect(await rowMenuItem("data", "Delete")).toHaveAccessibleDescription(
     "Cannot tell which VMs use it.",
   );
   expect(data).toHaveTextContent("0000abcd");
@@ -188,7 +185,8 @@ it("keeps the confirmation open when a VM uses the volume", async () => {
     ),
   );
   renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Delete data" }));
+  await screen.findByText("data");
+  await userEvent.click((await rowMenuItem("data", "Delete"))!);
   const dialog = await screen.findByRole("alertdialog");
   await userEvent.type(within(dialog).getByLabelText("Type data to confirm"), "data");
   await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -207,7 +205,8 @@ it("deletes a volume after typing its name", async () => {
     ),
   );
   renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Delete data" }));
+  await screen.findByText("data");
+  await userEvent.click((await rowMenuItem("data", "Delete"))!);
   const dialog = await screen.findByRole("alertdialog");
   await userEvent.type(within(dialog).getByLabelText("Type data to confirm"), "data");
   await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -310,17 +309,16 @@ it("leaves ISO images out unless asked", async () => {
   await within(table).findByText("root");
   expect(within(table).queryByText("alpine")).not.toBeInTheDocument();
   const user = userEvent.setup();
-  const chip = screen.getByRole("button", { name: "Show ISO images" });
-  expect(chip).toHaveAttribute("aria-pressed", "false");
-  await user.click(chip);
-  expect(chip).toHaveAttribute("aria-pressed", "true");
+  // "ISO 이미지" 거르기 칩으로 함께 본다(주소 `?iso=1`)
+  await user.click(screen.getByRole("button", { name: "Filter by ISO images" }));
+  await user.click(await screen.findByRole("button", { name: "Show too" }));
   const alpine = within(table).getByText("alpine").closest("tr")!;
   expect(alpine).toHaveTextContent("ISO");
   // CD-ROM에 넣은 VM이 쓰는 VM이다. ISO는 크기를 바꾸지 않는다.
   expect(within(alpine).getByRole("link", { name: "web" })).toBeInTheDocument();
-  expect(within(alpine).getByRole("button", { name: "Resize alpine" })).toHaveAccessibleDescription(
-    "ISO images cannot be resized.",
-  );
+  expect(
+    await within(alpine).findByRole("button", { name: "Resize alpine" }),
+  ).toHaveAccessibleDescription("ISO images cannot be resized.");
 });
 
 it("downloads a disk image from a URL", async () => {
@@ -334,7 +332,11 @@ it("downloads a disk image from a URL", async () => {
   );
   renderPage(<VolumesPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Download from URL" }));
+  // 머리의 주 단추는 "빈 볼륨 만들기", 받기·올리기는 붙은 화살표 메뉴에 있다
+  await user.click(
+    await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name: "Download from URL" }));
   const dialog = await screen.findByRole("dialog", { name: "Download a disk image" });
   await user.type(
     within(dialog).getByLabelText("URL"),
@@ -394,17 +396,14 @@ it("shows linked clones' bases and flattens a stopped VM's disk", async () => {
   expect(
     within(tmplRow).getByRole("button", { name: "Resize tmpl-root" }),
   ).toHaveAccessibleDescription("It is a disk of a template.");
-  expect(
-    within(tmplRow).queryByRole("button", { name: "Flatten tmpl-root" }),
-  ).not.toBeInTheDocument();
+  expect(await rowMenuItem("tmpl-root", "Flatten")).toBeNull();
   const web2 = within(table).getByText("web-2-root").closest("tr")!;
   expect(within(web2).getAllByRole("cell")[baseColumn]).toHaveTextContent("tmpl-root");
-  expect(
-    within(web2).getByRole("button", { name: "Flatten web-2-root" }),
-  ).toHaveAccessibleDescription("Stop the VM using it first.");
-  const web1 = within(table).getByText("web-1-root").closest("tr")!;
+  expect(await rowMenuItem("web-2-root", "Flatten")).toHaveAccessibleDescription(
+    "Stop the VM using it first.",
+  );
   const user = userEvent.setup();
-  await user.click(within(web1).getByRole("button", { name: "Flatten web-1-root" }));
+  await user.click((await rowMenuItem("web-1-root", "Flatten"))!);
   const dialog = await screen.findByRole("alertdialog", { name: "Flatten volume web-1-root?" });
   await user.click(within(dialog).getByRole("button", { name: "Flatten" }));
   await waitFor(() => expect(flattened).toBe(true));
@@ -425,6 +424,6 @@ it("explains an empty volume list with a create button and more help", async () 
 it("keeps the table when only ISO images are hidden", async () => {
   mockLists({ node: [NODE], volume: [isoVolume("alpine.iso", "local")] });
   renderPage(<VolumesPage />);
-  expect(await screen.findByRole("button", { name: "Show ISO images" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Filter by ISO images" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
 });

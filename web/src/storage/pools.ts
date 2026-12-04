@@ -302,7 +302,14 @@ export function poolNodes(
 export function poolCapacity(
   pool: StoragePool,
   nodes: Node[],
-): { node: string | null; free: number; total: number; data?: number; sharedWith: string[] }[] {
+): {
+  node: string | null;
+  free: number;
+  total: number;
+  data?: number;
+  device?: string;
+  sharedWith: string[];
+}[] {
   const ready = poolNodes(pool, nodes).flatMap(({ id, name, state, offline }) => {
     if (offline || !state?.ready) return [];
     const device = state.device;
@@ -319,9 +326,53 @@ export function poolCapacity(
         free: state.available_bytes,
         total: state.total_bytes,
         data: state.data_bytes,
+        device,
         sharedWith,
       },
     ];
   });
   return isShared(pool) ? ready.slice(0, 1).map((c) => ({ ...c, node: null })) : ready;
+}
+
+/** 풀 줄의 상태(노드마다의 상태를 하나로): 모두 준비됨 · 일부 · 준비 안 됨 · 모두 꺼짐 · 알린 상태 없음 */
+export type PoolHealth = "ready" | "partial" | "notReady" | "offline" | "unknown";
+export const POOL_HEALTHS: readonly PoolHealth[] = [
+  "ready",
+  "partial",
+  "notReady",
+  "offline",
+  "unknown",
+];
+
+export function poolHealth(nodes: ReturnType<typeof poolNodes>): {
+  health: PoolHealth;
+  ready: number;
+  total: number;
+} {
+  const total = nodes.length;
+  const ready = nodes.filter((n) => !n.offline && n.state?.ready).length;
+  const health: PoolHealth =
+    total === 0
+      ? "unknown"
+      : ready === total
+        ? "ready"
+        : ready > 0
+          ? "partial"
+          : nodes.some((n) => !n.offline && n.state && !n.state.ready)
+            ? "notReady"
+            : nodes.every((n) => n.offline)
+              ? "offline"
+              : "unknown";
+  return { health, ready, total };
+}
+
+/** `poolCapacity`의 값 가운데 가장 찬 것(사용 비율) — 노드마다 다른 로컬 풀의 목록 칸 */
+export function fullestCapacity<C extends { free: number; total: number }>(
+  caps: readonly C[],
+): C | undefined {
+  const ratio = (c: C) => (c.total > 0 ? (c.total - c.free) / c.total : -1);
+  return caps.reduce<C | undefined>(
+    (a, c) => (a === undefined || ratio(c) > ratio(a) ? c : a),
+    undefined,
+  );
 }

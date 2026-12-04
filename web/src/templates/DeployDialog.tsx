@@ -7,7 +7,7 @@ import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -227,7 +227,7 @@ export function DeployDialog({
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       size="lg"
       title={t("templates.deployTitle", { name: template.name })}
       description={t("templates.deployDescription")}
@@ -545,6 +545,6 @@ export function DeployDialog({
           <Label htmlFor="deploy-start">{t("templates.start")}</Label>
         </div>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

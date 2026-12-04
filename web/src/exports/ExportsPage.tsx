@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Download, PackageOpen, Trash2 } from "lucide-react";
+import { PackageOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
@@ -10,19 +10,14 @@ import { useList } from "@/api/live";
 import { objectTarget, ROOT } from "@/auth/permissions";
 import { usePermissions, usePermissionsReady } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
-import { ListPending } from "@/components/ListPending";
+import { RowActions } from "@/components/RowActions";
+import { Stamp } from "@/components/Stamp";
 import { PageHeader } from "@/components/PageHeader";
-import { StatusChip } from "@/components/StatusChip";
+import { ChipSlot, StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { ExportDialog } from "@/exports/ExportDialog";
 import {
   downloadExport,
@@ -32,7 +27,7 @@ import {
   type VmExport,
 } from "@/exports/exports";
 import { codeMessage, errorMessage } from "@/i18n/errors";
-import { formatBytes, formatTime, uuidTime } from "@/lib/format";
+import { formatBytes, uuidTime } from "@/lib/format";
 import { trackTask } from "@/tasks/tasks";
 
 const TONE = {
@@ -47,7 +42,7 @@ const TONE = {
  * 내보내기는 VM 상세 ⋯ 메뉴에서 시작한다. 권한은 내보낸 VM의 `vm.export`(VM을 지웠으면 루트)다. 늦게 읽는 조각이다.
  */
 export function ExportsPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const perms = usePermissions();
   const permsReady = usePermissionsReady();
   const queryClient = useQueryClient();
@@ -88,6 +83,7 @@ export function ExportsPage() {
     }
   }, [refused, t, setParams]);
   const items = [...(exports.data ?? [])].sort((a, b) => b.id.localeCompare(a.id));
+  const state = useTableState("vm-exports", ["export"]);
   const vmOf = (exp: VmExport) => vms.data?.find((v) => v.id === exp.spec.vm);
   const allowed = (exp: VmExport) => {
     const vm = vmOf(exp);
@@ -107,6 +103,121 @@ export function ExportsPage() {
     }
   }
 
+  const phases = Object.keys(TONE).map((p) => t(`vmExports.phase.${p}`));
+  const columns: Column<VmExport>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (exp) => exp.name,
+      className: "font-medium",
+      cell: (exp) => exp.name,
+    },
+    {
+      id: "state",
+      header: t("common.state"),
+      value: (exp) => exp.status.phase,
+      cell: (exp) => (
+        <span className="flex flex-col items-start gap-0.5">
+          <ChipSlot labels={phases}>
+            <StatusChip tone={TONE[exp.status.phase]} busy={exp.status.phase === "writing"}>
+              {t(`vmExports.phase.${exp.status.phase}`)}
+            </StatusChip>
+          </ChipSlot>
+          {exp.status.error && (
+            <span className="max-w-xs text-xs whitespace-normal break-words text-destructive">
+              {exp.status.error}
+            </span>
+          )}
+          {(exp.status.warnings?.length ?? 0) > 0 && (
+            <details className="text-xs">
+              <summary className="cursor-pointer text-muted-foreground">
+                {t("vmExports.warnings", { count: exp.status.warnings!.length })}
+              </summary>
+              <ul className="list-disc pl-5">
+                {exp.status.warnings!.map((w) => (
+                  <li key={w} className="break-words whitespace-normal">
+                    {w}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </span>
+      ),
+    },
+    {
+      id: "vm",
+      header: t("vmExports.vm"),
+      value: (exp) => vmOf(exp)?.name ?? "",
+      cell: (exp) => {
+        const vm = vmOf(exp);
+        return vm ? (
+          <Link
+            to={`/vms/${encodeURIComponent(vm.name)}`}
+            className="underline-offset-4 hover:underline"
+          >
+            {vm.name}
+          </Link>
+        ) : (
+          <span className="text-muted-foreground">{t("vmExports.vmGone")}</span>
+        );
+      },
+    },
+    {
+      id: "pool",
+      header: t("vmExports.pool"),
+      priority: 2,
+      value: (exp) => exp.spec.pool,
+      cell: (exp) => exp.spec.pool,
+    },
+    {
+      id: "size",
+      header: t("vmExports.size"),
+      numeric: true,
+      value: (exp) => exp.status.ova_bytes ?? -1,
+      cell: (exp) => (exp.status.phase === "ready" ? formatBytes(exp.status.ova_bytes ?? 0) : "—"),
+    },
+    {
+      id: "created",
+      header: t("vmExports.created"),
+      priority: 2,
+      value: (exp) => uuidTime(exp.id).getTime(),
+      cell: (exp) => <Stamp time={uuidTime(exp.id)} />,
+    },
+    {
+      id: "actions",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (exp) => {
+        const can = allowed(exp);
+        const phase = exp.status.phase;
+        return (
+          <RowActions
+            name={exp.name}
+            primary={
+              can &&
+              phase === "ready" && {
+                id: "download",
+                label: t("vmExports.download"),
+                onSelect: () => void download(exp),
+              }
+            }
+            // 쓰는 동안 지우면 서버가 409 `export_busy` — 내려받기처럼 끝난 것만
+            items={[
+              can && {
+                id: "delete",
+                label: t("common.delete"),
+                destructive: true,
+                reason: phase === "ready" || phase === "failed" ? null : t("vmExports.busyReason"),
+                onSelect: () => setDeleting(exp),
+              },
+            ]}
+          />
+        );
+      },
+    },
+  ];
+
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
@@ -115,115 +226,32 @@ export function ExportsPage() {
         help="vmExports"
         intro={t("vmExports.help.intro")}
       />
-      {exports.data === undefined ? (
-        <ListPending error={exports.error} />
-      ) : items.length === 0 ? (
-        <EmptyState
-          icon={PackageOpen}
-          title={t("vmExports.empty")}
-          description={t("vmExports.help.emptyHint")}
-          help="vmExports.page"
-          action={
-            <Button variant="outline" asChild>
-              <Link to="/vms">{t("vmExports.help.openVms")}</Link>
-            </Button>
-          }
-        />
-      ) : (
-        <div className="overflow-x-auto">
-          <Table aria-labelledby="vm-exports-title">
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("common.name")}</TableHead>
-                <TableHead>{t("vmExports.vm")}</TableHead>
-                <TableHead>{t("vmExports.pool")}</TableHead>
-                <TableHead>{t("vmExports.size")}</TableHead>
-                <TableHead>{t("common.state")}</TableHead>
-                <TableHead>{t("vmExports.created")}</TableHead>
-                <TableHead>
-                  <span className="sr-only">{t("vms.actions")}</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((exp) => {
-                const vm = vmOf(exp);
-                const phase = exp.status.phase;
-                const can = allowed(exp);
-                return (
-                  <TableRow key={exp.id}>
-                    <TableCell className="font-medium">{exp.name}</TableCell>
-                    <TableCell>
-                      {vm ? (
-                        <Link
-                          to={`/vms/${encodeURIComponent(vm.name)}`}
-                          className="underline-offset-4 hover:underline"
-                        >
-                          {vm.name}
-                        </Link>
-                      ) : (
-                        <span className="text-muted-foreground">{t("vmExports.vmGone")}</span>
-                      )}
-                    </TableCell>
-                    <TableCell>{exp.spec.pool}</TableCell>
-                    <TableCell>
-                      {phase === "ready" ? formatBytes(exp.status.ova_bytes ?? 0) : "—"}
-                    </TableCell>
-                    <TableCell>
-                      <StatusChip tone={TONE[phase]} busy={phase === "writing"}>
-                        {t(`vmExports.phase.${phase}`)}
-                      </StatusChip>
-                      {exp.status.error && (
-                        <div className="max-w-xs text-xs whitespace-normal break-words text-destructive">
-                          {exp.status.error}
-                        </div>
-                      )}
-                      {(exp.status.warnings?.length ?? 0) > 0 && (
-                        <details className="text-xs">
-                          <summary className="cursor-pointer text-muted-foreground">
-                            {t("vmExports.warnings", { count: exp.status.warnings!.length })}
-                          </summary>
-                          <ul className="list-disc pl-5">
-                            {exp.status.warnings!.map((w) => (
-                              <li key={w} className="break-words whitespace-normal">
-                                {w}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      )}
-                    </TableCell>
-                    <TableCell>{formatTime(uuidTime(exp.id), i18n.language)}</TableCell>
-                    <TableCell className="text-right whitespace-nowrap">
-                      {can && phase === "ready" && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("vmExports.downloadNamed", { name: exp.name })}
-                          onClick={() => void download(exp)}
-                        >
-                          <Download />
-                        </Button>
-                      )}
-                      {/* 쓰는 동안 지우면 서버가 409 `export_busy` — 내려받기처럼 끝난 것만 */}
-                      {can && (phase === "ready" || phase === "failed") && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("common.deleteNamed", { name: exp.name })}
-                          onClick={() => setDeleting(exp)}
-                        >
-                          <Trash2 />
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+      <DataTable
+        id="vm-exports"
+        labelledBy="vm-exports-title"
+        rows={items}
+        columns={columns}
+        rowId={(exp) => exp.id}
+        rowName={(exp) => exp.name}
+        query={exports}
+        state={state}
+        search={(exp) => `${exp.name} ${vmOf(exp)?.name ?? ""}`}
+        pageSize="fit"
+        empty={t("vmExports.empty")}
+        emptyState={
+          <EmptyState
+            icon={PackageOpen}
+            title={t("vmExports.empty")}
+            description={t("vmExports.help.emptyHint")}
+            help="vmExports.page"
+            action={
+              <Button variant="outline" asChild>
+                <Link to="/vms">{t("vmExports.help.openVms")}</Link>
+              </Button>
+            }
+          />
+        }
+      />
       {exportVm && <ExportDialog vm={exportVm} onClose={closeExport} />}
       <ConfirmDialog
         open={deleting !== null}

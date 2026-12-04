@@ -1,34 +1,28 @@
-import { Pencil, Plus, Trash2 } from "lucide-react";
-import { type RefObject, useRef, useState } from "react";
+import { Plus } from "lucide-react";
+import { type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { RowConfigMenu } from "@/declarative/ConfigMenu";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { HaGroup } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
+import { ConfigRowActions } from "@/components/ConfigRowActions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { InfoButton } from "@/components/InfoButton";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
+import { useOpener } from "@/components/RowActions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   byPriority,
   checkGroupForm,
@@ -51,9 +45,76 @@ export function HaGroupsPage() {
   const [editing, setEditing] = useState<HaGroup | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<HaGroup | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useOpener();
+  const state = useTableState("ha-groups");
   const write = perms.can("write", "ha-group");
   const list = [...(groups.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+
+  const columns: Column<HaGroup>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (group) => group.name,
+      className: "font-medium",
+      cell: (group) => group.name,
+    },
+    {
+      id: "nodes",
+      header: t("haGroups.nodes"),
+      cell: (group) =>
+        byPriority(group.spec.nodes)
+          .map((n) => t("haGroups.nodePriority", { node: n.node, n: n.priority ?? 0 }))
+          .join(", "),
+    },
+    {
+      id: "options",
+      header: t("haGroups.options"),
+      cell: (group) => (
+        <div className="flex flex-wrap gap-1">
+          {group.spec.restricted && <Badge variant="outline">{t("haGroups.restricted")}</Badge>}
+          {group.spec.nofailback && <Badge variant="outline">{t("haGroups.nofailback")}</Badge>}
+          {!group.spec.restricted && !group.spec.nofailback && "—"}
+        </div>
+      ),
+    },
+    {
+      id: "vms",
+      header: t("haGroups.vms"),
+      // VM 목록을 다 읽기 전에는 모른다.
+      cell: (group) => (vms.isSuccess ? groupVms(group, vms.data ?? []).join(", ") || "—" : "—"),
+    },
+    ...(write
+      ? [
+          {
+            id: "actions",
+            header: t("vms.actions"),
+            actions: true,
+            cell: (group: HaGroup) => (
+              <ConfigRowActions
+                target={{ kind: "ha-group", id: group.id, name: group.name }}
+                primary={{
+                  id: "edit",
+                  label: t("table.edit"),
+                  onSelect: (el) => opener.from(el, () => setEditing(group)),
+                }}
+                items={[
+                  {
+                    id: "delete",
+                    label: t("common.delete"),
+                    destructive: true,
+                    onSelect: (el) =>
+                      opener.from(el, () => {
+                        setDeleting(group);
+                        setDeleteOpen(true);
+                      }),
+                  },
+                ]}
+              />
+            ),
+          } satisfies Column<HaGroup>,
+        ]
+      : []),
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -69,10 +130,7 @@ export function HaGroupsPage() {
               {!nodes.isSuccess && <ListPending error={nodes.error} />}
               <Button
                 disabled={!nodes.isSuccess || !groups.isSuccess}
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setEditing(null);
-                }}
+                onClick={(e) => opener.from(e.currentTarget, () => setEditing(null))}
               >
                 <Plus />
                 {t("haGroups.createTitle")}
@@ -91,10 +149,7 @@ export function HaGroupsPage() {
             write && (
               <Button
                 disabled={!nodes.isSuccess}
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setEditing(null);
-                }}
+                onClick={(e) => opener.from(e.currentTarget, () => setEditing(null))}
               >
                 <Plus />
                 {t("haGroups.createTitle")}
@@ -103,95 +158,32 @@ export function HaGroupsPage() {
           }
         />
       ) : (
-        <Table aria-labelledby="ha-groups-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("haGroups.nodes")}</TableHead>
-              <TableHead>{t("haGroups.options")}</TableHead>
-              <TableHead>{t("haGroups.vms")}</TableHead>
-              {write && (
-                <TableHead>
-                  <span className="sr-only">{t("vms.actions")}</span>
-                </TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.length === 0 && (
-              <TableMessage colSpan={write ? 5 : 4} query={groups} empty={t("haGroups.empty")} />
-            )}
-            {list.map((group) => {
-              const users = groupVms(group, vms.data ?? []);
-              return (
-                <TableRow key={group.id}>
-                  <TableCell className="font-medium">{group.name}</TableCell>
-                  <TableCell>
-                    {byPriority(group.spec.nodes)
-                      .map((n) => t("haGroups.nodePriority", { node: n.node, n: n.priority ?? 0 }))
-                      .join(", ")}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap gap-1">
-                      {group.spec.restricted && (
-                        <Badge variant="outline">{t("haGroups.restricted")}</Badge>
-                      )}
-                      {group.spec.nofailback && (
-                        <Badge variant="outline">{t("haGroups.nofailback")}</Badge>
-                      )}
-                      {!group.spec.restricted && !group.spec.nofailback && "—"}
-                    </div>
-                  </TableCell>
-                  {/* VM 목록을 다 읽기 전에는 모른다. */}
-                  <TableCell>{vms.isSuccess ? users.join(", ") || "—" : "—"}</TableCell>
-                  {write && (
-                    <TableCell className="text-right whitespace-nowrap">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("haGroups.editNamed", { name: group.name })}
-                        onClick={(e) => {
-                          opener.current = e.currentTarget;
-                          setEditing(group);
-                        }}
-                      >
-                        <Pencil />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("haGroups.deleteNamed", { name: group.name })}
-                        onClick={(e) => {
-                          opener.current = e.currentTarget;
-                          setDeleting(group);
-                          setDeleteOpen(true);
-                        }}
-                      >
-                        <Trash2 />
-                      </Button>
-                      <RowConfigMenu
-                        target={{ kind: "ha-group", id: group.id, name: group.name }}
-                      />
-                    </TableCell>
-                  )}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+        <DataTable
+          id="ha-groups"
+          labelledBy="ha-groups-title"
+          rows={list}
+          columns={columns}
+          rowId={(group) => group.id}
+          rowName={(group) => group.name}
+          query={groups}
+          state={state}
+          search={(group) => `${group.name} ${group.spec.nodes.map((n) => n.node).join(" ")}`}
+          pageSize="fit"
+          empty={t("haGroups.empty")}
+        />
       )}
       {editing !== undefined && (
         <GroupDialog
           group={editing}
           taken={(groups.data ?? []).map((g) => g.name)}
-          returnFocus={opener}
+          returnFocus={opener.ref}
           onClose={() => setEditing(undefined)}
         />
       )}
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        returnFocus={opener}
+        returnFocus={opener.ref}
         title={t("haGroups.deleteTitle", { name: deleting?.name })}
         description={t("haGroups.deleteDescription")}
         confirmLabel={t("common.delete")}
@@ -265,8 +257,7 @@ function GroupDialog({
   }
 
   return (
-    <FormDialog
-      size="lg"
+    <CreateSheet
       title={group ? t("haGroups.editTitle", { name: group.name }) : t("haGroups.createTitle")}
       description={t("haGroups.dialogDescription")}
       submitLabel={group ? t("common.save") : t("common.create")}
@@ -355,6 +346,6 @@ function GroupDialog({
         </div>
         <p className="text-xs text-muted-foreground">{t("haGroups.nofailbackHint")}</p>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

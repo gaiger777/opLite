@@ -55,8 +55,8 @@ orbivisorctl iso delete alpine
   (되돌리기가 그 매체로 켠다). 백업은 막지 않는다(복원이 드라이브를 비운다). 확인한 뒤 다른 노드에서 그 ISO를 넣었거나 그
   매체가 든 스냅샷을 찍었으면 지우기 Task가 다시 보고 같은 문구로 실패한다. 지우기 Task가 끝나지 않은 ISO는 CD에 넣지 못한다
   (**409** `volume_in_use` `ISO "alpine" is being deleted (task …)`).
-- 웹: 가상 머신 › 이미지·ISO › ISO 파일 화면(풀별 표, 올리기·URL에서 받기·지우기, 넣은 VM). 볼륨 화면은 ISO를 빼고 보이며 "ISO 이미지도 보기"로
-  함께 본다.
+- 웹: 가상 머신 › 이미지·ISO › ISO 파일 화면(풀별 표, 올리기·URL에서 받기·지우기, 넣은 VM). 볼륨 화면은 ISO를 빼고 보이며 거르기 칩
+  "ISO 이미지: 함께 보기"(`?iso=1`)로 함께 본다.
 
 **CD/DVD 드라이브.** VM마다 4개까지(`spec.cdroms`, 드라이브 번호 = 순번 `cdrom0`…). 빈 드라이브도 된다.
 

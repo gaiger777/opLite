@@ -311,10 +311,10 @@ it("says where the forecast ratio comes from and asks a what-if ratio", async ()
   const line = await screen.findByText(/Allocated vCPU basis: setting ×4\.0/);
   expect(line.closest("[data-ratio-source]")).toHaveTextContent("memory ×1.0");
   await expectNoAxeViolations(container);
-  await user.selectOptions(screen.getByRole("combobox", { name: "Try another" }), "8");
+  await user.selectOptions(screen.getByRole("combobox", { name: "vCPU ratio" }), "8");
   expect(await screen.findByText(/what if ×8\.0 \(the setting stays\)/)).toBeVisible();
   expect(asked.forecast.at(-1)).toBe("?window=28&vcpu_ratio=8");
-  await user.selectOptions(screen.getByRole("combobox", { name: "Try another" }), "");
+  await user.selectOptions(screen.getByRole("combobox", { name: "vCPU ratio" }), "");
   expect(await screen.findByText(/setting ×4\.0/)).toBeVisible();
 });
 
@@ -322,7 +322,7 @@ it("leaves out the ratio line for an old server", async () => {
   setup();
   renderPage(<CapacityPlanningPage />, { path: "/capacity-planning" });
   await screen.findByRole("region", { name: "Memory used" });
-  expect(screen.queryByRole("combobox", { name: "Try another" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "vCPU ratio" })).not.toBeInTheDocument();
 });
 
 // 계획 86-5: 시뮬레이션·HA 대비의 받는 노드에 설정 비율의 한도, 비상 천장에도 들지 않은 VM은 쉬운 까닭

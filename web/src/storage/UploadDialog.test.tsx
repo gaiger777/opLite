@@ -17,6 +17,14 @@ afterEach(() => {
 
 const nas = pool("nas", { backend: { kind: "nfs", server: "nas.lan", export: "/srv/vm" } });
 
+/** 디스크 화면 머리: 주 단추는 "빈 볼륨 만들기", 올리기는 붙은 화살표 메뉴에 있다(계획 85-5) */
+async function openUpload() {
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
+  );
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Upload image" }));
+}
+
 it("uploads a chosen file into a new volume", async () => {
   // 접속한 노드(n1)에서 쓸 수 없는 풀(다른 노드의 풀, 준비되지 않은 NFS 풀)은 고를 수 없다.
   const here = {
@@ -40,7 +48,7 @@ it("uploads a chosen file into a new volume", async () => {
     http.post(apiUrl("/volumes/import/check"), () => new HttpResponse(null, { status: 204 })),
   );
   renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Upload image" }));
+  await openUpload();
   const dialog = await screen.findByRole("dialog", { name: "Upload a disk image" });
   expect(await within(dialog).findByText(/connected to \(node-a\)/)).toBeInTheDocument();
   await userEvent.click(within(dialog).getByRole("button", { name: "Upload" }));
@@ -85,7 +93,7 @@ it("imports into LVM-thin pools as raw", async () => {
     http.post(apiUrl("/volumes/import/check"), () => new HttpResponse(null, { status: 204 })),
   );
   renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Upload image" }));
+  await openUpload();
   const dialog = await screen.findByRole("dialog", { name: "Upload a disk image" });
   await userEvent.upload(within(dialog).getByLabelText("Image file"), new File(["disk"], "a.vmdk"));
   await userEvent.selectOptions(await within(dialog).findByLabelText("Storage pool"), "fast");
@@ -106,7 +114,7 @@ it("says when it cannot tell the node it is connected to", async () => {
   mockLists({ "storage-pool": [pool("local")], node: [NODE] });
   // whoami가 노드를 알리지 않았다(노드를 읽지 못한다).
   renderPage(<VolumesPage />, { as: { user: ADMIN.user, name: ADMIN.name, role: ADMIN.role } });
-  await userEvent.click(await screen.findByRole("button", { name: "Upload image" }));
+  await openUpload();
   const dialog = await screen.findByRole("dialog", { name: "Upload a disk image" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
     "Cannot tell which node you are connected to.",
@@ -130,7 +138,7 @@ it("offers every visible pool to a folder user who cannot read nodes", async () 
     ),
   );
   renderPage(<VolumesPage />, { as: { ...ADMIN, role: "none" } });
-  await userEvent.click(await screen.findByRole("button", { name: "Upload image" }));
+  await openUpload();
   const dialog = await screen.findByRole("dialog", { name: "Upload a disk image" });
   expect(await within(dialog).findByText(/connected to \(node-a\)/)).toBeInTheDocument();
   const select = within(dialog).getByLabelText("Storage pool");
@@ -160,7 +168,7 @@ it("says when the pools cannot be read instead of saying there are none", async 
     ),
   );
   renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Upload image" }));
+  await openUpload();
   const dialog = await screen.findByRole("dialog", { name: "Upload a disk image" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
     "You do not have permission to do this.",

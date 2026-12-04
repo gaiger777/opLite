@@ -1,10 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, X } from "lucide-react";
-import { useId, useState } from "react";
+import { Plus, X } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { RowConfigMenu } from "@/declarative/ConfigMenu";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Network } from "@/api/types";
@@ -13,9 +12,12 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { InfoButton } from "@/components/InfoButton";
-import { ListPending } from "@/components/ListPending";
+import { ConfigRowActions } from "@/components/ConfigRowActions";
+import { useOpener } from "@/components/RowActions";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -36,7 +38,7 @@ import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import { useOpenParam } from "@/lib/createParam";
 import { errorMessage } from "@/i18n/errors";
-import { PermissionsButton, PermissionsSheet } from "@/permissions/PermissionsSheet";
+import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import {
   isOverlay,
   isProvider,
@@ -58,6 +60,9 @@ import { validName } from "@/vms/form";
 
 /** 서버의 `MAX_DESCRIPTION` */
 const MAX_DESCRIPTION = 200;
+
+/** 외부 칸(네트워크 + 주소)·게이트웨이 칸(이름 + 안내)이 두 줄이다 */
+const FIT = { rowHeight: 52 };
 
 /** SDN이 세워졌는지(읽을 수 없는 사용자에게는 막지 않고 서버에 맡긴다) */
 function useSdnBlocked() {
@@ -87,6 +92,8 @@ export function RoutersPage() {
   const writes = (r: Router) => perms.has("network.config", objectTarget("router", r));
   const delegates = (r: Router) => perms.has("permission.modify", objectTarget("router", r));
   const items = routers.data ?? [];
+  const state = useTableState("routers");
+  const opener = useOpener();
   // 지금 게이트웨이(NB)는 연 서랍의 라우터 하나만 읽는다(리뷰 1 웹 I1). 읽기 전에는 목록의 것을 보인다.
   const live = useRouter(opened);
   const openedRouter = live.data ?? items.find((r) => r.id === opened);
@@ -99,6 +106,96 @@ export function RoutersPage() {
       : live.data.live_error
         ? "unknown"
         : "read";
+
+  const columns: Column<Router>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (r) => r.name,
+      className: "font-medium",
+      cell: (r) => (
+        <button
+          type="button"
+          className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={t("router.open", { name: r.name })}
+          onClick={(e) => opener.from(e.currentTarget, () => setOpened(r.id))}
+        >
+          {r.name}
+        </button>
+      ),
+    },
+    {
+      id: "folder",
+      header: t("folders.folder"),
+      priority: 3,
+      cell: (r) => (r.spec.folder ? folderPath(r.spec.folder) : "/"),
+    },
+    {
+      id: "external",
+      header: t("router.external"),
+      cell: (r) =>
+        r.spec.external ? (
+          <span className="flex flex-col">
+            <span>{r.spec.external.network}</span>
+            <span className="font-mono text-xs text-muted-foreground">
+              {(r.spec.external.ips ?? []).join(", ")}
+            </span>
+          </span>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      id: "interfaces",
+      header: t("router.interfaces"),
+      numeric: true,
+      value: (r) => r.spec.interfaces?.length ?? 0,
+      cell: (r) => r.spec.interfaces?.length ?? 0,
+    },
+    {
+      id: "snat",
+      header: t("router.snat"),
+      priority: 2,
+      cell: (r) =>
+        r.spec.external ? t(r.spec.external.snat === false ? "router.off" : "router.on") : "—",
+    },
+    {
+      id: "gateway",
+      header: t("router.preferredGateway"),
+      priority: 2,
+      cell: (r) => <GatewayCell router={r} />,
+    },
+    {
+      id: "menu",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (r) => (
+        <ConfigRowActions
+          target={{ kind: "router", id: r.id, name: r.name }}
+          primary={{
+            id: "open",
+            label: t("table.open"),
+            onSelect: (el) => opener.from(el, () => setOpened(r.id)),
+          }}
+          items={[
+            delegates(r) && {
+              id: "permissions",
+              label: t("nav.permissions"),
+              onSelect: (el) => opener.from(el, () => setSharing(r)),
+            },
+            writes(r) && {
+              id: "delete",
+              label: t("common.delete"),
+              destructive: true,
+              // 인터페이스가 남은 라우터는 서버가 지우지 않는다(409 `router_in_use`)
+              reason: (r.spec.interfaces?.length ?? 0) > 0 ? t("router.removeFirst") : null,
+              onSelect: (el) => opener.from(el, () => setDeleting(r)),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -122,87 +219,36 @@ export function RoutersPage() {
           {t("router.sdnNotReady")}
         </p>
       )}
-      {routers.data === undefined ? (
-        <ListPending error={routers.error} />
-      ) : items.length === 0 ? (
-        <EmptyState
-          diagram="sdn"
-          help="routers.page"
-          title={t("router.empty.title")}
-          description={t("router.empty.description")}
-          action={
-            write && (
-              <Button disabled={blocked} onClick={() => setCreating(true)}>
-                <Plus />
-                {t("router.create")}
-              </Button>
-            )
-          }
-        />
-      ) : (
-        <Table aria-labelledby="routers-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("folders.folder")}</TableHead>
-              <TableHead>{t("router.external")}</TableHead>
-              <TableHead>{t("router.interfaces")}</TableHead>
-              <TableHead>{t("router.snat")}</TableHead>
-              <TableHead>{t("router.preferredGateway")}</TableHead>
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((r) => (
-              <TableRow key={r.id}>
-                <TableCell className="font-medium">
-                  <button
-                    type="button"
-                    className="underline-offset-4 hover:underline"
-                    aria-label={t("router.open", { name: r.name })}
-                    onClick={() => setOpened(r.id)}
-                  >
-                    {r.name}
-                  </button>
-                </TableCell>
-                <TableCell className="text-sm">
-                  {r.spec.folder ? folderPath(r.spec.folder) : "/"}
-                </TableCell>
-                <TableCell>
-                  {r.spec.external ? (
-                    <span className="flex flex-col">
-                      <span>{r.spec.external.network}</span>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {(r.spec.external.ips ?? []).join(", ")}
-                      </span>
-                    </span>
-                  ) : (
-                    "—"
-                  )}
-                </TableCell>
-                <TableCell>{r.spec.interfaces?.length ?? 0}</TableCell>
-                <TableCell>
-                  {r.spec.external
-                    ? t(r.spec.external.snat === false ? "router.off" : "router.on")
-                    : "—"}
-                </TableCell>
-                <TableCell>
-                  <GatewayCell router={r} />
-                </TableCell>
-                <TableCell className="text-right whitespace-nowrap">
-                  {delegates(r) && (
-                    <PermissionsButton name={r.name} onClick={() => setSharing(r)} />
-                  )}
-                  {writes(r) && <DeleteRouterButton router={r} onDelete={() => setDeleting(r)} />}
-                  <RowConfigMenu target={{ kind: "router", id: r.id, name: r.name }} />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="routers"
+        labelledBy="routers-title"
+        rows={items}
+        columns={columns}
+        rowId={(r) => r.id}
+        rowName={(r) => r.name}
+        query={routers}
+        state={state}
+        search={(r) => `${r.name} ${r.spec.external?.network ?? ""}`}
+        pageSize="fit"
+        fit={FIT}
+        empty={t("router.empty.title")}
+        emptyState={
+          <EmptyState
+            diagram="sdn"
+            help="routers.page"
+            title={t("router.empty.title")}
+            description={t("router.empty.description")}
+            action={
+              write && (
+                <Button disabled={blocked} onClick={() => setCreating(true)}>
+                  <Plus />
+                  {t("router.create")}
+                </Button>
+              )
+            }
+          />
+        }
+      />
       {creating && <CreateRouterDialog onClose={() => setCreating(false)} />}
       {openedRouter && (
         <RouterSheet
@@ -210,19 +256,26 @@ export function RoutersPage() {
           live={liveState}
           liveFailure={live.error ? errorMessage(t, live.error) : null}
           writes={writes(openedRouter)}
-          onClose={() => setOpened(null)}
+          onClose={() => {
+            setOpened(null);
+            opener.back();
+          }}
         />
       )}
       {sharing && (
         <PermissionsSheet
           target={objectTarget("router", sharing)}
           label={sharing.name}
-          onClose={() => setSharing(null)}
+          onClose={() => {
+            setSharing(null);
+            opener.back();
+          }}
         />
       )}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
+        returnFocus={opener.ref}
         title={t("router.deleteTitle", { name: deleting?.name })}
         description={t("router.deleteDescription")}
         confirmLabel={t("common.delete")}
@@ -271,38 +324,6 @@ export function GatewayCell({ router }: { router: Router }) {
     );
   }
   return <span className="text-muted-foreground">—</span>;
-}
-
-/**
- * 라우터 지우기 단추. 인터페이스가 남은 라우터는 서버가 지우지 않으므로(409 `router_in_use`) 막지만, 키보드·터치에서도
- * 까닭을 알 수 있게 단추는 초점을 받고(`aria-disabled`) 누르면 까닭을 알리며 화면 읽기 프로그램에는 설명으로 잇는다
- * (리뷰 2 웹 m5).
- */
-function DeleteRouterButton({ router, onDelete }: { router: Router; onDelete(): void }) {
-  const { t } = useTranslation();
-  const reasonId = useId();
-  const blocked = (router.spec.interfaces?.length ?? 0) > 0;
-  return (
-    <>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={t("common.deleteNamed", { name: router.name })}
-        aria-disabled={blocked || undefined}
-        aria-describedby={blocked ? reasonId : undefined}
-        title={blocked ? t("router.removeFirst") : undefined}
-        className={blocked ? "opacity-50" : undefined}
-        onClick={() => (blocked ? toast.info(t("router.removeFirst")) : onDelete())}
-      >
-        <Trash2 />
-      </Button>
-      {blocked && (
-        <span id={reasonId} className="sr-only">
-          {t("router.removeFirst")}
-        </span>
-      )}
-    </>
-  );
 }
 
 /**
@@ -375,7 +396,7 @@ function CreateRouterDialog({ onClose }: { onClose(): void }) {
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       title={t("router.createTitle")}
       description={t("router.createDescription")}
       submitLabel={t("common.create")}
@@ -454,7 +475,7 @@ function CreateRouterDialog({ onClose }: { onClose(): void }) {
           </p>
         )}
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }
 

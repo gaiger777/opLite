@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import type { TFunction } from "i18next";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
@@ -16,22 +15,11 @@ import { CENTER_BUTTON, setTaskOpener, TASK_PARAM } from "@/tasks/center";
 import { failureText } from "@/tasks/failures/failure";
 import { FailureExplain } from "@/tasks/failures/FailureExplain";
 import { useFailureStrings } from "@/tasks/failures/strings";
+import { formatElapsed } from "@/tasks/group";
 import { requesterName } from "@/tasks/taskLink";
 import { relatedLinks, taskTarget, TASK_LABELS } from "@/tasks/target";
 import { bytePercent, describeDetail, describeProgress, describeTask } from "@/tasks/tasks";
 import { TaskStateBadge, useTargetLookup } from "@/tasks/TasksPage";
-
-/** 밀리초를 "12초"·"3분 5초"·"2시간 3분"으로 */
-export function formatElapsed(ms: number, t: TFunction): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) {
-    return t("tasks.drawer.secs", { s });
-  }
-  if (s < 3600) {
-    return t("tasks.drawer.mins", { m: Math.floor(s / 60), s: s % 60 });
-  }
-  return t("tasks.drawer.hours", { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) });
-}
 
 /**
  * 서버가 이름 레이블을 달기 전(옛 Task)의 대상·요청자 이름을 찾으려고, 서랍을 열 때만 그 목록을 읽는다(읽을 수 있을 때).

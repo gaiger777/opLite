@@ -15,10 +15,59 @@ type KeepUnit = (typeof KEEP_UNITS)[number];
 /** 서버의 u32 상한 */
 const U32_MAX = 4_294_967_295;
 
-/** 유닉스 초를 `2026-11-04 03:00 UTC`처럼. 작업 일정이 UTC라 화면도 UTC로 보인다. */
+/** 유닉스 초를 `2026-11-04 03:00 UTC`처럼(서버의 일정은 UTC다 — 화면은 브라우저 시간대로 보이고 이것은 풍선에 둔다) */
 export function formatUtc(seconds: number): string {
   const iso = new Date(seconds * 1000).toISOString();
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}
+
+/** 이 브라우저의 시간대가 UTC보다 앞선 분(서울 +540, 뉴욕 겨울 −300). 일정의 시각을 바꿀 때 쓴다. */
+export function browserOffset(): number {
+  return -new Date().getTimezoneOffset();
+}
+
+/** 시간대를 UTC에서 떨어진 만큼으로: `UTC`, `UTC+9`, `UTC+5:30`, `UTC-5`(일정 칸·입력 칸 이름 — 옮기는 값과 같은 것을 보인다) */
+export function offsetName(minutes: number): string {
+  if (minutes === 0) {
+    return "UTC";
+  }
+  const abs = Math.abs(minutes);
+  const mins = abs % 60;
+  return `UTC${minutes > 0 ? "+" : "-"}${Math.floor(abs / 60)}${mins ? `:${String(mins).padStart(2, "0")}` : ""}`;
+}
+
+/**
+ * 이 브라우저의 시간대가 서머타임으로 앞뒤 시각을 바꾸는지(1월과 7월의 차이). 그러면 같은 UTC 일정이 철마다 다른 현지 시각이다 —
+ * 일정 칸·입력은 오늘의 차이(`browserOffset`)로 옮기므로 그 사실을 함께 말한다.
+ */
+export function observesDst(year = new Date().getFullYear()): boolean {
+  return new Date(year, 0, 1).getTimezoneOffset() !== new Date(year, 6, 1).getTimezoneOffset();
+}
+
+const DAY_MIN = 24 * 60;
+
+/**
+ * 일정(`HH:MM` + 요일)을 `minutes`만큼 옮긴다(계획 85-7 — 사람은 브라우저 시간대로 넣고 서버는 UTC로 둔다). 날을 넘으면 요일도
+ * 하루 옮긴다(서울 월 03:00 = UTC 일 18:00). 요일이 비면(매일) 그대로 빈다. `HH:MM`이 아니면 그대로 둔다(폼 검사가 막는다).
+ */
+export function shiftSchedule(
+  at: string,
+  days: readonly Weekday[],
+  minutes: number,
+): { at: string; days: Weekday[] } {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(at);
+  if (!m || minutes === 0) {
+    return { at, days: [...days] };
+  }
+  const total = Number(m[1]) * 60 + Number(m[2]) + minutes;
+  const shift = Math.floor(total / DAY_MIN);
+  const left = ((total % DAY_MIN) + DAY_MIN) % DAY_MIN;
+  const two = (n: number) => String(n).padStart(2, "0");
+  const moved = days.map((d) => WEEKDAYS[(((WEEKDAYS.indexOf(d) + shift) % 7) + 7) % 7]!);
+  return {
+    at: `${two(Math.floor(left / 60))}:${two(left % 60)}`,
+    days: WEEKDAYS.filter((d) => moved.includes(d)),
+  };
 }
 
 /** 쉼표로 나눈 `KEY=VALUE`. 하나라도 잘못되면 null. 값에는 `=`가 있어도 된다. */
@@ -99,8 +148,10 @@ export function emptyForm(pool: string, store = ""): JobForm {
   };
 }
 
-export function formOf(job: BackupJob): JobForm {
+/** 작업의 폼. `offset`(분 — `browserOffset`)이 있으면 UTC 일정을 그 시간대로 옮겨 보인다. */
+export function formOf(job: BackupJob, offset = 0): JobForm {
   const vms = job.spec.vms;
+  const local = shiftSchedule(job.spec.schedule.at, job.spec.schedule.days ?? [], offset);
   const keep = job.spec.keep;
   const copyKeep = job.spec.copy_to?.keep;
   return {
@@ -123,8 +174,8 @@ export function formOf(job: BackupJob): JobForm {
             .map(([k, v]) => `${k}=${v}`)
             .join(", ")
         : "",
-    at: job.spec.schedule.at,
-    days: job.spec.schedule.days ?? [],
+    at: local.at,
+    days: local.days,
     keep: {
       last: String(keep?.last ?? 0),
       daily: String(keep?.daily ?? 0),
@@ -199,8 +250,9 @@ export function checkForm(form: JobForm, taken: string[] | null): Record<string,
   return found;
 }
 
-/** 검사한 폼의 스펙. 빈 보존 칸은 0이다. */
-export function specOf(form: JobForm): Spec {
+/** 검사한 폼의 스펙. 빈 보존 칸은 0이다. `offset`(분)이 있으면 폼의 시각은 그 시간대이고 UTC로 옮겨 보낸다. */
+export function specOf(form: JobForm, offset = 0): Spec {
+  const utc = shiftSchedule(form.at, form.days, -offset);
   const vms: Spec["vms"] =
     form.target === "all"
       ? { all: true }
@@ -226,7 +278,7 @@ export function specOf(form: JobForm): Spec {
       form.copyStore !== "" && {
         copy_to: { store: form.copyStore, ...(copyKeep && { keep: copyKeep }) },
       }),
-    schedule: { at: form.at, days: WEEKDAYS.filter((d) => form.days.includes(d)) },
+    schedule: { at: utc.at, days: WEEKDAYS.filter((d) => utc.days.includes(d)) },
     keep: {
       last: count("last"),
       daily: count("daily"),

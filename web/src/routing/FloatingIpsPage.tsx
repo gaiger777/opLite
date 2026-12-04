@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link2, Plus, Trash2, Unlink } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -14,23 +14,18 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
-import { ListPending } from "@/components/ListPending";
+import { ConfigRowActions } from "@/components/ConfigRowActions";
+import { useOpener } from "@/components/RowActions";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
 import { useFolderPaths } from "@/folders/useFolderPaths";
-import { PermissionsButton, PermissionsSheet } from "@/permissions/PermissionsSheet";
+import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import {
   type FipState,
   type FloatingIp,
@@ -98,6 +93,8 @@ export function FloatingIpsPage() {
   const delegates = (f: FloatingIp) =>
     perms.has("permission.modify", objectTarget("floating-ip", f));
   const items = fips.data ?? [];
+  const state = useTableState("floating-ips");
+  const opener = useOpener();
 
   const createButton = write && (
     <Button disabled={blocked} onClick={() => setCreating(true)}>
@@ -105,6 +102,78 @@ export function FloatingIpsPage() {
       {t("fip.create")}
     </Button>
   );
+
+  const columns: Column<FloatingIp>[] = [
+    {
+      id: "address",
+      header: t("fip.address"),
+      value: (f) => f.spec.address ?? "",
+      cell: (f) => (
+        <span className="flex flex-col">
+          <span className="font-mono">{f.spec.address ?? "—"}</span>
+          {f.name !== f.spec.address?.replaceAll(".", "-") && (
+            <span className="text-xs text-muted-foreground">{f.name}</span>
+          )}
+        </span>
+      ),
+    },
+    {
+      id: "network",
+      header: t("vms.network"),
+      value: (f) => f.spec.network,
+      cell: (f) => f.spec.network,
+    },
+    { id: "target", header: t("fip.target"), cell: (f) => <TargetCell fip={f} /> },
+    {
+      id: "state",
+      header: t("common.state"),
+      value: (f) => f.state.kind,
+      cell: (f) => <FipStateChip state={f.state} />,
+    },
+    {
+      id: "folder",
+      header: t("folders.folder"),
+      priority: 3,
+      cell: (f) => (f.spec.folder ? folderPath(f.spec.folder) : "/"),
+    },
+    {
+      id: "menu",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (f) => (
+        <ConfigRowActions
+          target={{ kind: "floating-ip", id: f.id, name: f.name }}
+          primary={
+            writes(f) &&
+            (f.spec.target
+              ? {
+                  id: "detach",
+                  label: t("fip.detach"),
+                  onSelect: (el) => opener.from(el, () => setDetaching(f)),
+                }
+              : {
+                  id: "attach",
+                  label: t("fip.attach"),
+                  onSelect: (el) => opener.from(el, () => setAttaching(f)),
+                })
+          }
+          items={[
+            delegates(f) && {
+              id: "permissions",
+              label: t("nav.permissions"),
+              onSelect: (el) => opener.from(el, () => setSharing(f)),
+            },
+            writes(f) && {
+              id: "delete",
+              label: t("common.delete"),
+              destructive: true,
+              onSelect: (el) => opener.from(el, () => setDeleting(f)),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -120,103 +189,52 @@ export function FloatingIpsPage() {
           {t("router.sdnNotReady")}
         </p>
       )}
-      {fips.data === undefined ? (
-        <ListPending error={fips.error} />
-      ) : items.length === 0 ? (
-        <EmptyState
-          diagram="sdn"
-          help="fip.page"
-          title={t("fip.empty.title")}
-          description={t("fip.empty.description")}
-          action={createButton}
-        />
-      ) : (
-        <Table aria-labelledby="fips-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("fip.address")}</TableHead>
-              <TableHead>{t("vms.network")}</TableHead>
-              <TableHead>{t("fip.target")}</TableHead>
-              <TableHead>{t("common.state")}</TableHead>
-              <TableHead>{t("folders.folder")}</TableHead>
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((f) => (
-              <TableRow key={f.id}>
-                <TableCell>
-                  <span className="flex flex-col">
-                    <span className="font-mono">{f.spec.address ?? "—"}</span>
-                    {f.name !== f.spec.address?.replaceAll(".", "-") && (
-                      <span className="text-xs text-muted-foreground">{f.name}</span>
-                    )}
-                  </span>
-                </TableCell>
-                <TableCell>{f.spec.network}</TableCell>
-                <TableCell>
-                  <TargetCell fip={f} />
-                </TableCell>
-                <TableCell>
-                  <FipStateChip state={f.state} />
-                </TableCell>
-                <TableCell className="text-sm">
-                  {f.spec.folder ? folderPath(f.spec.folder) : "/"}
-                </TableCell>
-                <TableCell className="text-right whitespace-nowrap">
-                  {writes(f) &&
-                    (f.spec.target ? (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("fip.detachNamed", { name: f.name })}
-                        onClick={() => setDetaching(f)}
-                      >
-                        <Unlink />
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("fip.attachNamed", { name: f.name })}
-                        onClick={() => setAttaching(f)}
-                      >
-                        <Link2 />
-                      </Button>
-                    ))}
-                  {delegates(f) && (
-                    <PermissionsButton name={f.name} onClick={() => setSharing(f)} />
-                  )}
-                  {writes(f) && (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("common.deleteNamed", { name: f.name })}
-                      onClick={() => setDeleting(f)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="floating-ips"
+        labelledBy="fips-title"
+        rows={items}
+        columns={columns}
+        rowId={(f) => f.id}
+        rowName={(f) => f.name}
+        query={fips}
+        state={state}
+        search={(f) => `${f.spec.address ?? ""} ${f.name} ${f.spec.network} ${f.vm_name ?? ""}`}
+        pageSize="fit"
+        empty={t("fip.empty.title")}
+        emptyState={
+          <EmptyState
+            diagram="sdn"
+            help="fip.page"
+            title={t("fip.empty.title")}
+            description={t("fip.empty.description")}
+            action={createButton}
+          />
+        }
+      />
       {creating && <CreateFipDialog onClose={() => setCreating(false)} />}
-      {attaching && <AttachDialog fip={attaching} onClose={() => setAttaching(null)} />}
+      {attaching && (
+        <AttachDialog
+          fip={attaching}
+          onClose={() => {
+            setAttaching(null);
+            opener.back();
+          }}
+        />
+      )}
       {sharing && (
         <PermissionsSheet
           target={objectTarget("floating-ip", sharing)}
           label={sharing.name}
-          onClose={() => setSharing(null)}
+          onClose={() => {
+            setSharing(null);
+            opener.back();
+          }}
         />
       )}
       <ConfirmDialog
         open={detaching !== null}
         onOpenChange={(open) => !open && setDetaching(null)}
+        returnFocus={opener.ref}
         title={t("fip.detachTitle", { name: detaching?.name })}
         description={t("fip.detachDescription")}
         confirmLabel={t("fip.detach")}
@@ -235,6 +253,7 @@ export function FloatingIpsPage() {
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
+        returnFocus={opener.ref}
         title={t("fip.deleteTitle", { name: deleting?.name })}
         description={t(deleting?.spec.target ? "fip.deleteAttached" : "fip.deleteDescription")}
         confirmLabel={t("common.delete")}

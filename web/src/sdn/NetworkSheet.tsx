@@ -122,7 +122,7 @@ export function NetworkSheet({
  * `network.config`면 라우터를 읽을 수 없어도 뗀다(권한을 거둔 다른 폴더의 라우터가 기본 경로를 쥐고 있을 때). 유동 IP·부하
  * 분산기 VIP가 그 길을 쓰면 서버가 409 `fip_in_use`·`lb_in_use`다.
  */
-function RouterSection({ network, writes }: { network: Network; writes: boolean }) {
+export function RouterSection({ network, writes }: { network: Network; writes: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const routed = useRouted();
@@ -175,7 +175,7 @@ export function addsSubnets(saved: readonly SubnetRow[], rows: readonly SubnetRo
   return rows.some((r) => r.cidr.trim() !== "" && !known.has(r.cidr.trim()));
 }
 
-function SubnetsSection({ network, writes }: { network: Network; writes: boolean }) {
+export function SubnetsSection({ network, writes }: { network: Network; writes: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   // 고치기 시작한 리비전(If-Match). 그 사이 다른 사람이 바꿨으면 412 revision_mismatch다.
@@ -344,7 +344,7 @@ function SubnetsSection({ network, writes }: { network: Network; writes: boolean
   );
 }
 
-function IpsSection({ network }: { network: Network }) {
+export function IpsSection({ network }: { network: Network }) {
   // 서브넷이 있는 네트워크의 주소 없는 NIC는 포트가 꺼져 있다(리뷰 2 웹 I-1).
   const subnets = (network.spec.subnets ?? []).length > 0;
   const { t } = useTranslation();

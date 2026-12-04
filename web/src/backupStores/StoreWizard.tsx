@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -19,9 +19,10 @@ import {
   refreshStores,
   type StoreForm,
   type VerifyMode,
-  WIZARD_STEPS,
   type WizardStep,
 } from "@/backupStores/stores";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { FormSection } from "@/components/CreateSheet";
 import { Field } from "@/components/Field";
 import { InfoButton } from "@/components/InfoButton";
 import { Button } from "@/components/ui/button";
@@ -225,17 +226,20 @@ export function VerifyFields({
 }
 
 /**
- * 저장소 만들기 마법사(설계 §14 웹): ① 백엔드(백업 풀 / S3 끝점·버킷·자격 증명·CA, 읽기 전용 붙이기) ② 암호화(끔·새 키·
- * 가져오기 — 복구 키 또는 escrow 암호 문구) ③ 일정(GC·검증) → 만들기 ④ 새 키면 복구 키 화면 — 인쇄·복사, "저장했습니다"를
- * 확인하기 전에는 닫히지 않는다. 연결은 만든 뒤 초기화 Task와 서랍의 "연결 확인"이 본다(만들기 전에 확인할 API는 없다 —
- * 서버가 닿으면 만들기가 미리 확인해 400·409로 돌려준다).
+ * 저장소 만들기(설계 §14 웹, 계획 85-6 — 단계 셋을 옆 서랍의 구획 셋으로): ① 저장 위치(백업 풀 / S3 끝점·버킷·자격 증명·CA,
+ * 읽기 전용 붙이기) ② 암호화(끔·새 키·가져오기 — 복구 키 또는 escrow 암호 문구) ③ 정리·검증 일정 → 만들기 → 새 키면 같은 서랍에
+ * 복구 키 — 인쇄·복사, "저장했습니다"를 확인하기 전에는 닫히지 않는다. 단추 줄은 서랍 아래에 붙어 칸을 덮지 않는다. 연결은 만든
+ * 뒤 초기화 Task와 서랍의 "연결 확인"이 본다(만들기 전에 확인할 API는 없다 — 서버가 닿으면 만들기가 미리 확인해 400·409로
+ * 돌려준다).
  */
 export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): void }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const pools = backupPools(useList("storage-pool").data ?? []);
-  const [form, setForm] = useState<StoreForm>(() => emptyStoreForm(pools[0]?.name ?? ""));
-  const [step, setStep] = useState<WizardStep>("backend");
+  const [initial] = useState<StoreForm>(() => emptyStoreForm(pools[0]?.name ?? ""));
+  const [form, setForm] = useState<StoreForm>(initial);
+  // 바뀐 폼을 Esc·바깥 누름·×로 닫으면 버릴지 묻는다(`CreateSheet`와 같다 — "취소" 단추는 묻지 않는다)
+  const [asking, setAsking] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -248,27 +252,31 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
   const [nag, setNag] = useState(false);
   // 불변 정책을 켜고 만들면 저장소 이름을 치는 확인을 한 번 더(되돌릴 수 없다 — 리뷰 1 웹 중요 1)
   const [confirmPolicy, setConfirmPolicy] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const lockPolicy = usePermissions().has("backup.lock");
   const change = (part: Partial<StoreForm>) => setForm((f) => ({ ...f, ...part }));
   // 고르지 않았으면 첫 백업 풀(목록이 늦게 와도)
   const chosen = { ...form, pool: form.pool || pools[0]?.name || "" };
-  const steps = WIZARD_STEPS.filter(
-    (s) => s !== "key" || created || chosen.encryption === "generate",
-  );
-  const at = steps.indexOf(step);
-
-  function next() {
-    const found = checkStoreStep(chosen, step, taken);
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return;
-    }
-    setStep(steps[at + 1]!);
-  }
 
   function create() {
-    const found = checkStoreStep(chosen, "schedule", taken);
+    const found = Object.assign(
+      {},
+      ...SECTIONS.map((step) => checkStoreStep(chosen, step, taken)),
+    ) as Record<string, string>;
     setErrors(found);
     if (Object.keys(found).length > 0) {
+      // 오류가 그려진 뒤 첫 틀린 칸으로(구획이 여럿이라 화면 밖에 있을 수 있다). 고를 칸이 없는 오류(백업 풀 없음)는 그 글로
+      // 스크롤만 한다.
+      setTimeout(() => {
+        const field = formRef.current?.querySelector<HTMLElement>(
+          'input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"]',
+        );
+        if (field) {
+          field.focus();
+        } else {
+          formRef.current?.querySelector('[role="alert"]')?.scrollIntoView?.({ block: "nearest" });
+        }
+      });
       return;
     }
     if (!chosen.readOnly && chosen.immutableDays.trim() !== "") {
@@ -297,7 +305,6 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
         fingerprint: result.store.spec.encryption?.fingerprint,
         key: result.recovery_key,
       });
-      setStep("key");
     } else {
       toast.success(t("backupStores.created", { name: chosen.name }));
       onClose();
@@ -306,6 +313,7 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
     void refreshStores(queryClient);
   }
 
+  /** "취소" 단추: 묻지 않고 닫는다 */
   function close() {
     // 복구 키는 이때 한 번만 보인다(설계 §9.4) — 저장했다고 확인하기 전에는 닫지 않는다.
     if (created && !saved) {
@@ -317,86 +325,136 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
     }
   }
 
+  /** Esc·바깥 누름·×: 복구 키 잠금이 먼저, 그다음 바뀐 폼이면 버릴지 묻는다 */
+  function requestClose() {
+    if (created && !saved) {
+      setNag(true);
+      return;
+    }
+    if (busy) {
+      return;
+    }
+    if (!created && JSON.stringify(form) !== JSON.stringify(initial)) {
+      setAsking(true);
+      return;
+    }
+    onClose();
+  }
+
   return (
-    <Sheet open onOpenChange={(open) => !open && close()}>
-      <SheetContent size="lg" className="overflow-y-auto">
-        <SheetTitle className="px-4 pt-4 text-lg">{t("backupStores.createTitle")}</SheetTitle>
-        <SheetDescription className="px-4 text-sm text-muted-foreground">
-          {t("backupStores.createDescription")}
-        </SheetDescription>
-        <ol
-          className="flex flex-wrap gap-x-4 gap-y-1 px-4 pt-2 text-sm"
-          aria-label={t("backupStores.steps")}
-        >
-          {steps.map((s, i) => (
-            <li
-              key={s}
-              aria-current={step === s ? "step" : undefined}
-              className={step === s ? "font-medium text-foreground" : "text-muted-foreground"}
-            >
-              {i + 1}. {t(`backupStores.step.${s}`)}
-            </li>
-          ))}
-        </ol>
+    <Sheet open onOpenChange={(open) => !open && requestClose()}>
+      <SheetContent data-slot="create-sheet" size={created ? "lg" : "full"} className="gap-0">
         <form
+          ref={formRef}
           noValidate
-          className="flex flex-col gap-4 p-4"
+          className="flex min-h-0 flex-1 flex-col"
           onSubmit={(e) => {
             e.preventDefault();
-            if (step === "schedule") {
+            if (!created) {
               create();
-            } else if (step !== "key") {
-              next();
             }
           }}
         >
+          <div className="flex shrink-0 flex-col gap-1 border-b px-5 py-4 pr-12">
+            <SheetTitle className="text-base font-semibold">
+              {t("backupStores.createTitle")}
+            </SheetTitle>
+            <SheetDescription className="text-[13px]">
+              {t("backupStores.createDescription")}
+            </SheetDescription>
+          </div>
+          <div
+            data-slot="create-sheet-body"
+            className="@container min-h-0 flex-1 overflow-y-auto px-5 py-4"
+          >
+            {created ? (
+              <div className="flex flex-col gap-4">
+                <RecoveryKeyView
+                  store={created.name}
+                  fingerprint={created.fingerprint}
+                  recoveryKey={created.key}
+                  saved={saved}
+                  onSavedChange={(on) => {
+                    setSaved(on);
+                    setNag(false);
+                  }}
+                />
+                {nag && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {t("backupStores.key.confirmFirst")}
+                  </p>
+                )}
+              </div>
+            ) : (
+              // 넓은 서랍에 구획 셋을 나란히(예전 단계 셋) — 각 칸은 제 폭을 보고 칸을 한 줄로 둔다
+              <fieldset
+                disabled={busy}
+                className="grid min-w-0 gap-6 @[70rem]:grid-cols-3 @[70rem]:items-start [&>*]:flex [&>*]:min-w-0 [&>*]:flex-col [&>*]:gap-6 [&>*]:@container"
+              >
+                <div>
+                  <FormSection title={t("backupStores.section.backend")}>
+                    <BackendStep
+                      form={chosen}
+                      pools={pools.map((p) => p.name)}
+                      errors={errors}
+                      onChange={change}
+                    />
+                  </FormSection>
+                </div>
+                <div>
+                  <FormSection
+                    title={t("backupStores.encryption")}
+                    actions={
+                      <InfoButton
+                        topic="backupStores.encryption"
+                        label={t("backupStores.encryption")}
+                      />
+                    }
+                  >
+                    <EncryptionStep form={chosen} errors={errors} onChange={change} />
+                  </FormSection>
+                  {/* 읽기 전용으로 붙인 저장소는 백업을 지우지 않는다 — 정책은 주인 클러스터가 정한다. 정책은 루트 `backup.lock`이다. */}
+                  {!chosen.readOnly && lockPolicy && (
+                    <FormSection title={t("backupStores.section.lock")}>
+                      <ImmutableField
+                        id="store-immutable"
+                        value={chosen.immutableDays}
+                        error={errors.immutableDays}
+                        onChange={(immutableDays) => change({ immutableDays })}
+                      />
+                    </FormSection>
+                  )}
+                </div>
+                <div>
+                  <FormSection
+                    title={t("backupStores.section.schedule")}
+                    description={t("backupStores.scheduleHint")}
+                  >
+                    <ScheduleStep form={chosen} errors={errors} onChange={change} />
+                  </FormSection>
+                </div>
+              </fieldset>
+            )}
+          </div>
+          {/* 보내기 오류는 스크롤 밖에(본문을 내려 둔 채 만들어도 보인다) */}
           {error && (
-            <p role="alert" className="text-sm text-destructive">
+            <p
+              role="alert"
+              className="shrink-0 border-t bg-danger-soft px-5 py-2 text-sm text-danger-fg"
+            >
               {error}
             </p>
           )}
-          <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
-            {step === "backend" && (
-              <BackendStep
-                form={chosen}
-                pools={pools.map((p) => p.name)}
-                errors={errors}
-                onChange={change}
-              />
-            )}
-            {step === "encryption" && (
-              <EncryptionStep form={chosen} errors={errors} onChange={change} />
-            )}
-            {step === "schedule" && (
-              <ScheduleStep form={chosen} errors={errors} onChange={change} />
-            )}
-          </fieldset>
-          {step === "key" && created && (
-            <>
-              <RecoveryKeyView
-                store={created.name}
-                fingerprint={created.fingerprint}
-                recoveryKey={created.key}
-                saved={saved}
-                onSavedChange={(on) => {
-                  setSaved(on);
-                  setNag(false);
-                }}
-              />
-              {nag && (
-                <p role="alert" className="text-sm text-destructive">
-                  {t("backupStores.key.confirmFirst")}
-                </p>
-              )}
-            </>
-          )}
-          <div className="flex flex-wrap justify-end gap-2">
-            {step === "key" ? (
+          <div
+            data-slot="create-sheet-footer"
+            className="flex shrink-0 items-center justify-end gap-2 border-t bg-popover px-5 py-3"
+          >
+            {created ? (
               <Button
                 type="button"
                 disabled={!saved}
                 onClick={() => {
-                  toast.success(t("backupStores.created", { name: created!.name }));
+                  toast.success(t("backupStores.created", { name: created.name }));
                   onClose();
                 }}
               >
@@ -407,23 +465,21 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
                 <Button type="button" variant="outline" disabled={busy} onClick={close}>
                   {t("common.cancel")}
                 </Button>
-                {at > 0 && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => setStep(steps[at - 1]!)}
-                  >
-                    {t("backupStores.back")}
-                  </Button>
-                )}
                 <Button type="submit" disabled={busy}>
-                  {step === "schedule" ? t("common.create") : t("backupStores.next")}
+                  {t("common.create")}
                 </Button>
               </>
             )}
           </div>
         </form>
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          title={t("forms.discardTitle")}
+          description={t("forms.discardDescription")}
+          confirmLabel={t("forms.discard")}
+          onConfirm={async () => onClose()}
+        />
         {confirmPolicy && (
           <PolicyConfirmDialog
             open
@@ -440,6 +496,9 @@ export function StoreWizard({ taken, onClose }: { taken: string[]; onClose(): vo
   );
 }
 
+/** 서랍의 구획 셋(만들기 전에 모두 본다) */
+const SECTIONS = ["backend", "encryption", "schedule"] as const satisfies readonly WizardStep[];
+
 interface StepProps {
   form: StoreForm;
   errors: Record<string, string>;
@@ -449,6 +508,8 @@ interface StepProps {
 /** ① 이름과 백엔드 */
 function BackendStep({ form, pools, errors, onChange }: StepProps & { pools: string[] }) {
   const { t } = useTranslation();
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedError = ["region", "prefix", "caPem"].some((key) => errors[key]);
   const text = (
     id: string,
     key: keyof StoreForm,
@@ -534,23 +595,9 @@ function BackendStep({ form, pools, errors, onChange }: StepProps & { pools: str
             placeholder: "https://s3.example.com",
             hint: t("backupStores.endpointHint"),
           })}
-          {text("store-region", "region", t("backupStores.region"), {
-            hint: t("help.backupStores.region"),
-          })}
           {text("store-bucket", "bucket", t("backupStores.bucket"), {
             hint: t("help.backupStores.bucket"),
           })}
-          {text("store-prefix", "prefix", t("backupStores.prefix"), {
-            hint: t("backupStores.prefixHint"),
-          })}
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="store-path-style"
-              checked={form.pathStyle}
-              onCheckedChange={(on) => onChange({ pathStyle: on === true })}
-            />
-            <Label htmlFor="store-path-style">{t("backupStores.pathStyle")}</Label>
-          </div>
           {text("store-access-key", "accessKeyId", t("backupStores.accessKeyId"), {
             hint: t("help.backupStores.accessKeyId"),
           })}
@@ -558,25 +605,51 @@ function BackendStep({ form, pools, errors, onChange }: StepProps & { pools: str
             type: "password",
             hint: t("backupStores.secretHint"),
           })}
-          <Field
-            id="store-ca"
-            label={t("backupStores.caPem")}
-            error={errors.caPem}
-            help={t("backupStores.caHint")}
+          {/* 자주 바꾸지 않는 S3 칸(리전·접두사·경로 방식·CA)은 접어 둔다 — 틀린 칸이 있으면 펴진다(85-6 리뷰 1) */}
+          <details
+            open={advancedOpen || advancedError}
+            onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
+            className="rounded-md border px-3 py-1.5"
           >
-            {(a11y) => (
-              <textarea
+            <summary className="cursor-pointer text-sm font-medium">
+              {t("backupStores.s3Advanced")}
+            </summary>
+            <div className="mt-3 flex flex-col gap-4">
+              {text("store-region", "region", t("backupStores.region"), {
+                hint: t("help.backupStores.region"),
+              })}
+              {text("store-prefix", "prefix", t("backupStores.prefix"), {
+                hint: t("backupStores.prefixHint"),
+              })}
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="store-path-style"
+                  checked={form.pathStyle}
+                  onCheckedChange={(on) => onChange({ pathStyle: on === true })}
+                />
+                <Label htmlFor="store-path-style">{t("backupStores.pathStyle")}</Label>
+              </div>
+              <Field
                 id="store-ca"
-                rows={3}
-                spellCheck={false}
-                autoComplete="off"
-                value={form.caPem}
-                onChange={(e) => onChange({ caPem: e.target.value })}
-                className={TEXTAREA}
-                {...a11y}
-              />
-            )}
-          </Field>
+                label={t("backupStores.caPem")}
+                error={errors.caPem}
+                help={t("backupStores.caHint")}
+              >
+                {(a11y) => (
+                  <textarea
+                    id="store-ca"
+                    rows={3}
+                    spellCheck={false}
+                    autoComplete="off"
+                    value={form.caPem}
+                    onChange={(e) => onChange({ caPem: e.target.value })}
+                    className={TEXTAREA}
+                    {...a11y}
+                  />
+                )}
+              </Field>
+            </div>
+          </details>
         </>
       )}
       <div className="flex flex-col gap-1.5">
@@ -619,10 +692,8 @@ function EncryptionStep({ form, errors, onChange }: StepProps) {
   return (
     <>
       <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1.5 flex items-center gap-1 text-sm font-medium">
-          {t("backupStores.encryption")}
-          <InfoButton topic="backupStores.encryption" label={t("backupStores.encryption")} />
-        </legend>
+        {/* 구획 제목(ⓘ 포함)이 이름을 보인다 — 묶음 이름은 읽어 주기에만 */}
+        <legend className="sr-only">{t("backupStores.encryption")}</legend>
         {choices.map((choice) => (
           <label key={choice} className="flex items-start gap-2 text-sm">
             <input
@@ -708,10 +779,8 @@ function EncryptionStep({ form, errors, onChange }: StepProps) {
 /** ③ GC·검증 일정(UTC) */
 function ScheduleStep({ form, errors, onChange }: StepProps) {
   const { t } = useTranslation();
-  const policy = usePermissions().has("backup.lock");
   return (
     <>
-      <p className="text-sm text-muted-foreground">{t("backupStores.scheduleHint")}</p>
       <Field
         id="store-gc-at"
         label={t("backupStores.gcAt")}
@@ -736,15 +805,6 @@ function ScheduleStep({ form, errors, onChange }: StepProps) {
         onChange={(gcDays) => onChange({ gcDays })}
       />
       <VerifyFields id="store-verify" form={form} errors={errors} onChange={onChange} />
-      {/* 읽기 전용으로 붙인 저장소는 백업을 지우지 않는다 — 정책은 주인 클러스터가 정한다. 정책은 루트 `backup.lock`이다. */}
-      {!form.readOnly && policy && (
-        <ImmutableField
-          id="store-immutable"
-          value={form.immutableDays}
-          error={errors.immutableDays}
-          onChange={(immutableDays) => onChange({ immutableDays })}
-        />
-      )}
     </>
   );
 }

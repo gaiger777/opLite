@@ -13,10 +13,14 @@ export type Hit =
   /** 판 앞쪽 레일 */
   | { kind: "rail"; key: string };
 
-/** 적중 셈의 네트워크 층: 포트 줄을 그리는가(네트워크 레이어 + 요약 아님), 레일을 그리는가 */
+/**
+ * 적중 셈의 네트워크 층: 포트 줄을 그리는가(네트워크 레이어 + 요약 아님), 레일을 그리는가. `agg`: 묶음으로 그리는 노드(타일
+ * 대신 상태 막대 — 누르면 노드, 화면 고도화 1 3일차).
+ */
 export interface HitNet {
   ports: boolean;
   rails: boolean;
+  agg?: ReadonlySet<string>;
 }
 
 /**
@@ -48,8 +52,9 @@ function hitTile(cells: readonly TileCell[], p: Point): TileCell | null {
   return best;
 }
 
-function hitNode(node: NodeItem, lod: Lod, p: Point, ports: boolean): Hit | null {
-  if (lod !== "summary" && node.grid) {
+function hitNode(node: NodeItem, lod: Lod, p: Point, ports: boolean, agg: boolean): Hit | null {
+  const bars = lod === "summary" || agg;
+  if (!bars && node.grid) {
     const cell = hitTile(node.grid.cells, p);
     if (cell) {
       return { kind: "tile", key: cell.key, node: node.key };
@@ -62,7 +67,7 @@ function hitNode(node: NodeItem, lod: Lod, p: Point, ports: boolean): Hit | null
       return { kind: "port", key: port.key, node: node.key };
     }
   }
-  if (lod === "summary" && node.bars.some((bar) => hitsBox(p, bar.box))) {
+  if (bars && node.bars.some((bar) => hitsBox(p, bar.box))) {
     return { kind: "node", key: node.key };
   }
   return hitsBox(p, node.box) ? { kind: "node", key: node.key } : null;
@@ -79,7 +84,8 @@ export function hitTest(
   net: HitNet = { ports: false, rails: false },
 ): Hit | null {
   for (let i = scene.nodes.length - 1; i >= 0; i--) {
-    const hit = hitNode(scene.nodes[i]!, lod, p, net.ports);
+    const node = scene.nodes[i]!;
+    const hit = hitNode(node, lod, p, net.ports, net.agg?.has(node.key) ?? false);
     if (hit) {
       return hit;
     }

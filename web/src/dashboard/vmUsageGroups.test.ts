@@ -126,6 +126,7 @@ it("takes capacity and allocation from /capacity like the node cards, and the al
   } as unknown as typeof cap;
   const facts = hostsOf(NODES, [limited], undefined)[0]!.facts;
   expect([facts.threads, facts.cpuOf, facts.memoryMib, facts.memOf]).toEqual([4, 16, 7580, 11370]);
+  expect(facts.limits?.cpu_pct).toBe(400);
 });
 
 it("groups VMs under every node — nodes without VMs too — with counts from the VM list, templates left out", () => {

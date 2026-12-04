@@ -65,7 +65,16 @@ it("saves the two-step policy for roles and realms", async () => {
   );
   const user = userEvent.setup();
   renderPage(<SecurityPage />, { as: ADMIN });
+  // 설정 틀: 줄의 "바꾸기"로 펴고 아래 저장 막대로 저장한다(계획 85-7)
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Change Require for users with these global roles",
+    }),
+  );
   await user.click(await screen.findByRole("checkbox", { name: "Administrator" }));
+  await user.click(
+    screen.getByRole("button", { name: "Change Require for users in these sign-in realms" }),
+  );
   // OIDC 영역은 고를 수 없다.
   expect(await screen.findByRole("checkbox", { name: "corp" })).toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "sso" })).not.toBeInTheDocument();
@@ -99,6 +108,11 @@ it("shows a deleted realm left in the policy so it can be cleared", async () => 
   );
   const user = userEvent.setup();
   renderPage(<SecurityPage />, { as: ADMIN });
+  // 지금 값은 줄에 보인다
+  expect(await screen.findByText("corp, old (deleted)")).toBeInTheDocument();
+  await user.click(
+    screen.getByRole("button", { name: "Change Require for users in these sign-in realms" }),
+  );
   const old = await screen.findByRole("checkbox", { name: "old (deleted)" });
   expect(old).toBeChecked();
   await user.click(old);
@@ -187,6 +201,11 @@ it("keeps unsaved policy edits when another setting changes", async () => {
   );
   const user = userEvent.setup();
   const { queryClient } = renderPage(<SecurityPage />, { as: ADMIN });
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Change Require for users with these global roles",
+    }),
+  );
   const admin = await screen.findByRole("checkbox", { name: "Administrator" });
   await user.click(admin);
   expect(admin).toBeChecked();
@@ -201,4 +220,8 @@ it("keeps unsaved policy edits when another setting changes", async () => {
     }),
   );
   expect(screen.getByRole("checkbox", { name: "Administrator" })).toBeChecked();
+  // 저장 막대가 바뀐 줄을 말한다
+  expect(screen.getByRole("region", { name: "Save bar" })).toHaveTextContent(
+    "Require for users with these global roles",
+  );
 });

@@ -6,20 +6,32 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { TableState } from "@/components/data-table/state";
+import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 export interface ChipFilter {
   id: string;
   label: string;
   options: { value: string; label: string }[];
+  /**
+   * 값이 없을 때 쓰는 값(기간의 기본 "지난 24시간"처럼 늘 켜진 거름). 칩은 그 값으로 보이고 지우기 ×가 없으며, 그 값을 고르면
+   * 주소에서 지운다.
+   */
+  fallback?: string;
+  /**
+   * 주면 값 목록 위에 직접 쳐 넣는 칸이 있다(이 글이 칸의 이름·자리 글) — 목록이 읽은 줄에서 모은 값뿐이라 빠진 값(더 오래된
+   * 줄의 사용자)도 고를 수 있게. Enter로 정한다.
+   */
+  custom?: string;
 }
 
 function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const value = state.get(filter.id);
+  const value = state.get(filter.id) || (filter.fallback ?? "");
   const chosen = filter.options.find((o) => o.value === value);
   const on = value !== "";
+  const choose = (next: string) => state.set(filter.id, next === filter.fallback ? "" : next);
   return (
     <span
       className={cn(
@@ -42,6 +54,25 @@ function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="flex w-max max-w-72 min-w-44 flex-col gap-0.5 p-1">
+          {filter.custom && (
+            <form
+              className="p-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const typed = new FormData(e.currentTarget).get("value");
+                choose(typeof typed === "string" ? typed.trim() : "");
+                setOpen(false);
+              }}
+            >
+              <Input
+                name="value"
+                aria-label={filter.custom}
+                placeholder={filter.custom}
+                defaultValue={chosen ? "" : value}
+                className="h-8"
+              />
+            </form>
+          )}
           <ul aria-label={filter.label} className="flex max-h-72 flex-col overflow-y-auto">
             {filter.options.map((o) => (
               <li key={o.value}>
@@ -49,7 +80,7 @@ function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
                   type="button"
                   aria-pressed={o.value === value}
                   onClick={() => {
-                    state.set(filter.id, o.value === value ? "" : o.value);
+                    choose(o.value === value ? "" : o.value);
                     setOpen(false);
                   }}
                   className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted"
@@ -65,7 +96,7 @@ function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
           </ul>
         </PopoverContent>
       </Popover>
-      {on && (
+      {on && value !== filter.fallback && (
         <button
           type="button"
           aria-label={t("table.clearFilter", { name: filter.label })}
@@ -101,7 +132,7 @@ export function FilterChips({ filters, state }: { filters: ChipFilter[]; state: 
   return (
     <>
       {filters.map((f) =>
-        f.options.length > 0 ? (
+        f.options.length > 0 || f.custom ? (
           <Chip key={f.id} filter={f} state={state} />
         ) : (
           state.get(f.id) !== "" && <OnlyChip key={f.id} filter={f} state={state} />

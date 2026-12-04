@@ -29,6 +29,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDate } from "@/lib/format";
+import { SaveBar, SettingsDraftProvider, useSaveUnit, useSettingsBusy } from "@/settings/draft";
+import { SettingRow, SettingsCard } from "@/settings/parts";
 import { patchSettings, settingsError } from "@/settings/save";
 
 const TWO_FACTOR_KEY = ["2fa"] as const;
@@ -308,39 +310,47 @@ export function SecurityPage() {
       </div>
     );
   }
-  if (!settings.data) {
-    return <ListPending error={settings.error} />;
-  }
-  // 저장된 정책이 바뀌면(watch) 폼을 새로 연다. 다른 설정(원격 측정·HA …)이 바뀐 것으로는 고치던 값을 버리지 않는다.
   return (
-    <PolicyForm
-      key={JSON.stringify(settings.data.spec.two_factor ?? null)}
-      revision={settings.data.revision}
-      policy={settings.data.spec.two_factor ?? null}
-    />
+    <SettingsDraftProvider>
+      <div className="flex flex-col gap-3.5">
+        <PageHeader nav="/settings/security" help="security" intro={t("help.security.intro")} />
+        {!settings.data ? (
+          <ListPending error={settings.error} />
+        ) : (
+          // 저장된 정책이 바뀌면(watch) 줄을 새로 연다. 다른 설정(원격 측정·HA …)이 바뀐 것으로는 고치던 값을 버리지 않는다.
+          <PolicyCard
+            key={JSON.stringify(settings.data.spec.two_factor ?? null)}
+            policy={settings.data.spec.two_factor ?? null}
+          />
+        )}
+        <SaveBar />
+      </div>
+    </SettingsDraftProvider>
   );
 }
 
-function PolicyForm({
-  revision,
-  policy,
-}: {
-  revision: number;
-  policy: { roles?: Role[]; realms?: string[]; rp_id?: string } | null;
-}) {
+type Policy = { roles?: Role[]; realms?: string[]; rp_id?: string } | null;
+
+/**
+ * 2단계 인증 정책 카드(계획 85-7 — 설정 틀의 줄 + 저장 막대): 역할 · 로그인 방식 · 패스키 도메인 줄, "바꾸기"로 펴고 저장 막대가
+ * 저장한다. 보내는 본문은 전과 같다(`two_factor` 통째 — 역할은 정한 차례, 영역은 고른 차례).
+ */
+function PolicyCard({ policy }: { policy: Policy }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const busy = useSettingsBusy();
   const realms = useQuery({
     queryKey: ["realms"],
     queryFn: () => call(api.GET("/realms")),
     select: (list) => list.items,
   });
-  const [roles, setRoles] = useState<ReadonlySet<string>>(() => new Set(policy?.roles ?? []));
-  const [realmSet, setRealmSet] = useState<ReadonlySet<string>>(
-    () => new Set(policy?.realms ?? []),
-  );
-  const [rpId, setRpId] = useState(policy?.rp_id ?? "");
-  const [busy, setBusy] = useState(false);
+  const savedRoles = policy?.roles ?? [];
+  const savedRealms = policy?.realms ?? [];
+  const savedRp = policy?.rp_id ?? "";
+  const [roles, setRoles] = useState<ReadonlySet<string>>(() => new Set(savedRoles));
+  const [realmSet, setRealmSet] = useState<ReadonlySet<string>>(() => new Set(savedRealms));
+  const [rpId, setRpId] = useState(savedRp);
+  const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // OIDC 영역은 IdP가 MFA를 맡는다(서버도 400).
   const known = [
@@ -349,8 +359,14 @@ function PolicyForm({
   ];
   // 정책에 남은 지운 영역도 보인다: 서버가 모르는 영역을 400으로 막으니 여기서 끌 수 있어야 한다(리뷰 2).
   const existing = new Set(["local", ...(realms.data ?? []).map((r) => r.name)]);
-  const gone = realms.isSuccess ? (policy?.realms ?? []).filter((r) => !existing.has(r)) : [];
+  const gone = realms.isSuccess ? savedRealms.filter((r) => !existing.has(r)) : [];
   const realmNames = [...known, ...gone];
+  const realmLabel = (realm: string) =>
+    realm === "local"
+      ? t("login.localRealm")
+      : gone.includes(realm)
+        ? t("common.deletedName", { name: realm })
+        : realm;
   const flip = (set: ReadonlySet<string>, value: string, on: boolean) => {
     const next = new Set(set);
     if (on) {
@@ -360,84 +376,135 @@ function PolicyForm({
     }
     return next;
   };
+  const sameSet = (a: ReadonlySet<string>, b: readonly string[]) =>
+    a.size === b.length && b.every((x) => a.has(x));
+  const title = t("settingsUi.security.title");
+  const changes = [
+    !sameSet(roles, savedRoles) && t("twoFactor.policyRoles"),
+    !sameSet(realmSet, savedRealms) && t("twoFactor.policyRealms"),
+    rpId.trim() !== savedRp && t("twoFactor.rpId"),
+  ].filter((c): c is string => !!c);
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await patchSettings(queryClient, revision, {
-        two_factor: {
-          roles: POLICY_ROLES.filter((r) => roles.has(r)),
-          realms: [...realmSet],
-          ...(rpId.trim() && { rp_id: rpId.trim() }),
-        },
-      });
-      toast.success(t("settings.saved"));
-    } catch (err) {
-      setError(settingsError(t, err));
-    } finally {
-      setBusy(false);
-    }
-  }
+  useSaveUnit({
+    id: "two-factor",
+    order: 1,
+    title,
+    changes,
+    async save(latest) {
+      setError(null);
+      try {
+        await patchSettings(queryClient, latest.revision, {
+          two_factor: {
+            roles: POLICY_ROLES.filter((r) => roles.has(r)),
+            realms: [...realmSet],
+            ...(rpId.trim() && { rp_id: rpId.trim() }),
+          },
+        });
+        setOpen(null);
+      } catch (err) {
+        setError(settingsError(t, err));
+        throw err;
+      }
+    },
+    discard() {
+      setRoles(new Set(savedRoles));
+      setRealmSet(new Set(savedRealms));
+      setRpId(savedRp);
+      setError(null);
+    },
+  });
 
+  const none = t("settingsUi.security.none");
+  const toggle = (id: string) => (next: boolean) => setOpen(next ? id : null);
   return (
-    <form onSubmit={(e) => void save(e)} className="flex flex-col gap-4">
-      <PageHeader nav="/settings/security" help="security" intro={t("help.security.intro")} />
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-sm font-medium">{t("twoFactor.policyRoles")}</legend>
-        {POLICY_ROLES.map((role) => (
-          <div key={role} className="flex items-center gap-2">
-            <Checkbox
-              id={`policy-role-${role}`}
-              checked={roles.has(role)}
-              onCheckedChange={(v) => setRoles(flip(roles, role, v === true))}
+    <SettingsCard
+      id="two-factor"
+      title={title}
+      sub={t("settingsUi.allNodes")}
+      alert={
+        error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )
+      }
+    >
+      <SettingRow
+        id="policy-roles"
+        name={t("twoFactor.policyRoles")}
+        description={t("settingsUi.security.rolesShort")}
+        value={
+          POLICY_ROLES.filter((r) => roles.has(r))
+            .map((r) => t(`roles.${r}`))
+            .join(", ") || none
+        }
+        badge={roles.size === 0 ? "default" : undefined}
+        canChange
+        open={open === "roles"}
+        onOpenChange={toggle("roles")}
+      >
+        <fieldset disabled={busy} className="flex flex-wrap gap-x-5 gap-y-2">
+          <legend className="sr-only">{t("twoFactor.policyRoles")}</legend>
+          {POLICY_ROLES.map((role) => (
+            <div key={role} className="flex items-center gap-2">
+              <Checkbox
+                id={`policy-role-${role}`}
+                checked={roles.has(role)}
+                onCheckedChange={(v) => setRoles(flip(roles, role, v === true))}
+              />
+              <Label htmlFor={`policy-role-${role}`}>{t(`roles.${role}`)}</Label>
+            </div>
+          ))}
+        </fieldset>
+      </SettingRow>
+      <SettingRow
+        id="policy-realms"
+        name={t("twoFactor.policyRealms")}
+        description={t("settingsUi.security.realmsShort")}
+        value={[...realmSet].map(realmLabel).join(", ") || none}
+        badge={realmSet.size === 0 ? "default" : undefined}
+        canChange
+        open={open === "realms"}
+        onOpenChange={toggle("realms")}
+      >
+        <fieldset disabled={busy} className="flex flex-wrap gap-x-5 gap-y-2">
+          <legend className="sr-only">{t("twoFactor.policyRealms")}</legend>
+          {realmNames.map((realm) => (
+            <div key={realm} className="flex items-center gap-2">
+              <Checkbox
+                id={`policy-realm-${realm}`}
+                checked={realmSet.has(realm)}
+                onCheckedChange={(v) => setRealmSet(flip(realmSet, realm, v === true))}
+              />
+              <Label htmlFor={`policy-realm-${realm}`}>{realmLabel(realm)}</Label>
+            </div>
+          ))}
+        </fieldset>
+      </SettingRow>
+      <SettingRow
+        id="policy-rp"
+        name={t("twoFactor.rpId")}
+        description={t("settingsUi.security.rpShort")}
+        value={rpId.trim() || t("settingsUi.security.rpAuto")}
+        badge={rpId.trim() === "" ? "default" : undefined}
+        canChange
+        open={open === "rp"}
+        onOpenChange={toggle("rp")}
+      >
+        <Field id="policy-rp" label={t("twoFactor.rpId")} help={t("twoFactor.rpIdHint")}>
+          {(a11y) => (
+            <Input
+              id="policy-rp"
+              className="w-72 max-w-full"
+              placeholder="opl.example.com"
+              value={rpId}
+              disabled={busy}
+              onChange={(e) => setRpId(e.target.value)}
+              {...a11y}
             />
-            <Label htmlFor={`policy-role-${role}`}>{t(`roles.${role}`)}</Label>
-          </div>
-        ))}
-      </fieldset>
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-sm font-medium">{t("twoFactor.policyRealms")}</legend>
-        {realmNames.map((realm) => (
-          <div key={realm} className="flex items-center gap-2">
-            <Checkbox
-              id={`policy-realm-${realm}`}
-              checked={realmSet.has(realm)}
-              onCheckedChange={(v) => setRealmSet(flip(realmSet, realm, v === true))}
-            />
-            <Label htmlFor={`policy-realm-${realm}`}>
-              {realm === "local"
-                ? t("login.localRealm")
-                : gone.includes(realm)
-                  ? t("common.deletedName", { name: realm })
-                  : realm}
-            </Label>
-          </div>
-        ))}
-      </fieldset>
-      <Field id="policy-rp" label={t("twoFactor.rpId")} help={t("twoFactor.rpIdHint")}>
-        {(a11y) => (
-          <Input
-            id="policy-rp"
-            className="w-72"
-            placeholder="opl.example.com"
-            value={rpId}
-            onChange={(e) => setRpId(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      <div>
-        <Button type="submit" disabled={busy}>
-          {t("common.save")}
-        </Button>
-      </div>
-    </form>
+          )}
+        </Field>
+      </SettingRow>
+    </SettingsCard>
   );
 }

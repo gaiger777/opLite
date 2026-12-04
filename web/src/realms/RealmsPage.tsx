@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, FlaskConical, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Building2, Plus, X } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -12,10 +12,12 @@ import { CopyButton } from "@/components/CopyButton";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { focusBack } from "@/components/focusBack";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { InfoButton } from "@/components/InfoButton";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
+import { RowActions } from "@/components/RowActions";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -74,6 +76,7 @@ export function RealmsPage() {
   const opener = useRef<HTMLElement | null>(null);
   const close = () => setDialog(null);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["realms"] });
+  const state = useTableState("realms");
 
   // 메뉴에 없지만 주소로 직접 들어올 수 있다. 관리자가 아니면 읽지 않고 안내한다.
   if (!admin) {
@@ -86,6 +89,75 @@ export function RealmsPage() {
   }
 
   const list = realms.data ?? [];
+  const columns: Column<RealmView>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (realm) => realm.name,
+      className: "font-medium",
+      cell: (realm) => realm.name,
+    },
+    {
+      id: "display",
+      header: t("realms.display"),
+      value: (realm) => realm.display ?? "",
+      cell: (realm) => realm.display ?? "—",
+    },
+    {
+      id: "kind",
+      header: t("realms.kind"),
+      value: (realm) => realm.backend.kind,
+      cell: (realm) => t(`realms.kinds.${realm.backend.kind}`),
+    },
+    {
+      id: "url",
+      header: t("realms.url"),
+      priority: 2,
+      className: "max-w-80 truncate font-mono text-xs",
+      cell: (realm) => {
+        const url = realm.backend.kind === "ldap" ? realm.backend.url : realm.backend.issuer;
+        return <span title={url}>{url}</span>;
+      },
+    },
+    {
+      id: "actions",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (realm) => (
+        <RowActions
+          name={realm.name}
+          primary={{
+            id: "test",
+            label: t("realms.test"),
+            onSelect: (el) => {
+              opener.current = el;
+              setDialog({ kind: "test", realm });
+            },
+          }}
+          items={[
+            {
+              id: "edit",
+              label: t("table.edit"),
+              onSelect: (el) => {
+                opener.current = el;
+                setDialog({ kind: "edit", realm });
+              },
+            },
+            {
+              id: "delete",
+              label: t("common.delete"),
+              destructive: true,
+              onSelect: (el) => {
+                opener.current = el;
+                setDeleting(realm);
+                setDeleteOpen(true);
+              },
+            },
+          ]}
+        />
+      ),
+    },
+  ];
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
@@ -106,92 +178,38 @@ export function RealmsPage() {
           </Button>
         }
       />
-      {realms.isSuccess && list.length === 0 ? (
-        <EmptyState
-          icon={Building2}
-          title={t("realms.empty")}
-          description={t("help.realms.empty")}
-          help="realms.page"
-          action={
-            <Button
-              onClick={(e) => {
-                opener.current = e.currentTarget;
-                setDialog({ kind: "create" });
-              }}
-            >
-              <Plus />
-              {t("help.realms.create")}
-            </Button>
-          }
-        />
-      ) : (
-        <Table aria-labelledby="realms-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("realms.display")}</TableHead>
-              <TableHead>{t("realms.kind")}</TableHead>
-              <TableHead>{t("realms.url")}</TableHead>
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.length === 0 && (
-              <TableMessage colSpan={5} query={realms} empty={t("realms.empty")} />
-            )}
-            {list.map((realm) => (
-              <TableRow key={realm.id}>
-                <TableCell className="font-medium">{realm.name}</TableCell>
-                <TableCell>{realm.display ?? "—"}</TableCell>
-                <TableCell>{t(`realms.kinds.${realm.backend.kind}`)}</TableCell>
-                <TableCell className="font-mono text-xs">
-                  {realm.backend.kind === "ldap" ? realm.backend.url : realm.backend.issuer}
-                </TableCell>
-                <TableCell className="text-right whitespace-nowrap">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-label={t("realms.testNamed", { name: realm.name })}
-                    onClick={(e) => {
-                      opener.current = e.currentTarget;
-                      setDialog({ kind: "test", realm });
-                    }}
-                  >
-                    <FlaskConical />
-                    {t("realms.test")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="ml-2"
-                    aria-label={t("realms.editNamed", { name: realm.name })}
-                    onClick={(e) => {
-                      opener.current = e.currentTarget;
-                      setDialog({ kind: "edit", realm });
-                    }}
-                  >
-                    <Pencil />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("common.deleteNamed", { name: realm.name })}
-                    onClick={(e) => {
-                      opener.current = e.currentTarget;
-                      setDeleting(realm);
-                      setDeleteOpen(true);
-                    }}
-                  >
-                    <Trash2 />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="realms"
+        labelledBy="realms-title"
+        rows={list}
+        columns={columns}
+        rowId={(realm) => realm.id}
+        rowName={(realm) => realm.name}
+        query={realms}
+        state={state}
+        search={(realm) => `${realm.name} ${realm.display ?? ""}`}
+        pageSize="fit"
+        empty={t("realms.empty")}
+        emptyState={
+          <EmptyState
+            icon={Building2}
+            title={t("realms.empty")}
+            description={t("help.realms.empty")}
+            help="realms.page"
+            action={
+              <Button
+                onClick={(e) => {
+                  opener.current = e.currentTarget;
+                  setDialog({ kind: "create" });
+                }}
+              >
+                <Plus />
+                {t("help.realms.create")}
+              </Button>
+            }
+          />
+        }
+      />
       {(dialog?.kind === "create" || dialog?.kind === "edit") && (
         <RealmDialog
           realm={dialog.kind === "edit" ? dialog.realm : null}
@@ -297,7 +315,7 @@ function RealmDialog({
   );
 
   return (
-    <FormDialog
+    <CreateSheet
       size="lg"
       title={
         realm
@@ -599,7 +617,7 @@ function RealmDialog({
           )}
         </Field>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }
 

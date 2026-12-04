@@ -26,10 +26,11 @@ import { formatTime } from "@/lib/format";
 type BaselineInfo = components["schemas"]["CpuBaselineInfo"];
 
 /**
- * 클러스터 보기의 "CPU 기준"(설계 §13): 모드·숨김 목록, 아키텍처마다 기준 모델·플래그·제한한 노드·경고·`cluster` VM 수,
- * 그리고 모델 × 노드 표. 루트 `cluster.read`가 있어야 보인다. 바꾸기는 설정 › 일반이다.
+ * "CPU 기준"(설계 §13): 모드·숨김 목록, 아키텍처마다 기준 모델·플래그·제한한 노드·경고·`cluster` VM 수, 그리고 모델 × 노드 표.
+ * 루트 `cluster.read`가 있어야 보인다. 설정 › 일반의 "CPU·호환성" 카드가 펼침 안에 둔다(`embedded` — 제목과 모드·숨김 줄은 카드가
+ * 이미 보인다. 계획 85-4에서 옛 클러스터 화면으로부터 옮김).
  */
-export function ClusterCpuSection() {
+export function ClusterCpuSection({ embedded = false }: { embedded?: boolean }) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const readable = perms.has("cluster.read");
@@ -39,22 +40,30 @@ export function ClusterCpuSection() {
   }
   const data = baseline.data;
   return (
-    <section aria-labelledby="cluster-cpu" className="flex flex-col gap-3">
-      <h2 id="cluster-cpu" className="font-medium">
-        {t("cpu.cluster.title")}
-      </h2>
+    <section
+      aria-labelledby={embedded ? undefined : "cluster-cpu"}
+      aria-label={embedded ? t("cpu.cluster.title") : undefined}
+      className="flex flex-col gap-3"
+    >
+      {!embedded && (
+        <h2 id="cluster-cpu" className="font-medium">
+          {t("cpu.cluster.title")}
+        </h2>
+      )}
       {!data ? (
         <ListPending error={baseline.error} />
       ) : (
         <>
-          <p className="text-sm">
-            {t("cpu.cluster.mode", { mode: t(`cpu.mode.${data.mode}`) })}
-            {(data.mask ?? []).length > 0 && (
-              <span className="block text-muted-foreground">
-                {t("cpu.cluster.mask", { flags: (data.mask ?? []).join(", ") })}
-              </span>
-            )}
-          </p>
+          {!embedded && (
+            <p className="text-sm">
+              {t("cpu.cluster.mode", { mode: t(`cpu.mode.${data.mode}`) })}
+              {(data.mask ?? []).length > 0 && (
+                <span className="block text-muted-foreground">
+                  {t("cpu.cluster.mask", { flags: (data.mask ?? []).join(", ") })}
+                </span>
+              )}
+            </p>
+          )}
           {data.arches.map((a) => (
             <ArchBaseline key={a.arch} info={a} />
           ))}

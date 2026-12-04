@@ -16,6 +16,11 @@ import { apiUrl, server } from "@/test/server";
 import { VmDetailPage } from "@/vms/VmDetailPage";
 import { rowAction, rowActionOrNull } from "@/test/rowMenu";
 
+// 일정 시각은 이 브라우저의 시간대로 넣는다 — 시험은 UTC 브라우저로
+beforeEach(() => {
+  vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(0);
+});
+
 afterEach(resetTasks);
 
 const web = vm("web", "running");

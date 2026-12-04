@@ -1,7 +1,7 @@
 // 공통 표의 상태(설계 §5.3): 검색·정렬·거름은 URL 쿼리에(링크로 나눌 수 있게), 저장 보기는 `{user}.views.{table}`,
 // 숨긴 열과 마지막 정렬은 `{user}.cols.{table}`에 둔다(브라우저 저장, 실패는 무시, 사용자별).
-import { useCallback, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useSearchParams } from "react-router";
 
 import { usePrincipal } from "@/auth/AuthProvider";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
@@ -129,6 +129,13 @@ export interface TableState {
 export function useTableState(table: string, keys: readonly string[] = [], url = true): TableState {
   const { user } = usePrincipal();
   const [params, setParams] = useSearchParams();
+  // 주소를 바꿔 쓸 때 기록의 상태(상세 서랍을 줄에서 열었다는 표시 — `useDrawerParam`)를 이어 준다 — 잃으면 서랍 닫기가 "뒤로"
+  // 대신 바꿔 쓰기가 되어 기록에 같은 주소가 하나 더 남는다(계획 85-5 리뷰 1)
+  const location = useLocation();
+  const historyState = useRef<unknown>(location.state);
+  useLayoutEffect(() => {
+    historyState.current = location.state;
+  });
   const [local, setLocal] = useState(() => new URLSearchParams());
   const source = url ? params : local;
   const all = useMemo(() => ["q", "sort", ...keys], [keys]);
@@ -142,7 +149,7 @@ export function useTableState(table: string, keys: readonly string[] = [], url =
             change(next);
             return next;
           },
-          { replace: true },
+          { replace: true, state: historyState.current },
         );
       } else {
         setLocal((prev) => {

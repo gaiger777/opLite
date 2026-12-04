@@ -10,6 +10,8 @@ export interface HelpTopic {
   topic: string;
   label: string;
   line?: string;
+  /** 대화상자·서랍 안에서 열었다(그 위에 떠야 한다 — 칸에 붙인 도움말 자리에 두지 않는다) */
+  floating?: boolean;
 }
 
 let current: HelpTopic | null = null;
@@ -25,11 +27,39 @@ function emit() {
 
 /** 도움말 패널을 연다(이미 열려 있으면 주제만 바꾼다). */
 export function openHelp(topic: HelpTopic) {
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   if (current === null) {
-    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    opener = active;
   }
-  current = topic;
+  current = {
+    ...topic,
+    floating:
+      active?.closest("[role=dialog], [role=alertdialog]") != null &&
+      !active.closest("[data-help-panel]"),
+  };
   emit();
+}
+
+/** 화면에 붙은 도움말 칸(설정 틀의 1920 오른쪽 칸 — 계획 85-7)이 몇 개 있는지. 있으면 떠 있는 패널 대신 그 칸에 보인다. */
+let docks = 0;
+
+/** 붙은 도움말 칸이 있는 동안 부른다(돌려준 함수로 뗀다). */
+export function dockHelp(): () => void {
+  docks += 1;
+  emit();
+  return () => {
+    docks -= 1;
+    emit();
+  };
+}
+
+/** 도움말이 붙은 칸에 보이는지(떠 있는 패널을 열지 않는다) */
+export function useHelpDocked(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => docks > 0,
+    () => false,
+  );
 }
 
 /** 도움말 패널을 닫는다. */

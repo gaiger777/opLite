@@ -81,6 +81,8 @@ export interface Column<T> {
   group?: string;
   /** 숫자 열: 머리·칸 오른쪽 맞춤, 고정폭 숫자 */
   numeric?: boolean;
+  /** 펼친 줄에서 한 줄을 다 쓴다(변경 기록의 전·후 표처럼 넓은 내용) */
+  wide?: boolean;
 }
 
 /** 열 머리 위 묶음 띠. `tone`은 밑줄 색(할당 = 중립 회색, 사용 = CPU 남색) */
@@ -231,6 +233,11 @@ interface Props<T> {
   /** `pageSize="fit"`의 어림값(여러 줄 칸이 있는 표의 줄 높이 …) */
   fit?: FitHint;
   /**
+   * 바깥에서 차분하게 만든 줄(`live={false}`) 가운데 자료에서 사라졌지만 잠깐 남긴 줄의 id — 흐리게, 누를 수 없게(inert) 그리고
+   * 고르기·단축키에서 뺀다(표 스스로 차분하게 만들 때의 남긴 줄과 같게).
+   */
+  departed?: ReadonlySet<string>;
+  /**
    * 늘 맨 위에 있는 줄(네트워크 목록의 내장 NAT `user`처럼 리소스가 아닌 고정 줄). 찾기·거름·정렬·쪽 나누기·고르기·단축키·
    * `onPageRows`·찾기 칸 기준 줄 수에 들지 않는다 — 어느 쪽에서나, 무엇을 찾든 그 자리에 있다.
    */
@@ -258,6 +265,21 @@ interface Props<T> {
   expand?: boolean;
   /** 사용자가 정렬을 고르지 않았을 때(지운 뒤 포함)의 정렬. 머리의 화살표도 이 정렬을 보인다. */
   defaultSort?: Sort;
+  /**
+   * 줄 묶음(계획 85-7 — 경보 규칙의 노드·VM·백업 …): 묶음마다 머리 줄(이름·수 — 누르면 접고 편다)과 그 아래 줄. 묶음 차례는
+   * `order`, 묶음 안은 지금 정렬 그대로다. 쪽을 나누지 않는다(`pageSize`를 쓰지 않는다). 찾기·거름에 맞는 줄이 없는 묶음은 없다.
+   */
+  rowGroups?: RowGroups<T>;
+}
+
+/** `DataTable`의 줄 묶음 */
+export interface RowGroups<T> {
+  of(row: T): string;
+  order: readonly string[];
+  /** 묶음 머리 글(보이는 줄 — 찾기·거름 뒤 — 과 함께) */
+  label(key: string, rows: readonly T[]): ReactNode;
+  /** 처음(줄을 처음 받았을 때) 접어 둘 묶음인지. 사용자가 한 번 접거나 펴면 그 뒤로는 사용자의 것이다. */
+  collapsed?(key: string, rows: readonly T[]): boolean;
 }
 
 /**
@@ -376,23 +398,68 @@ export function DataTable<T>(props: Props<T>) {
     { root, off: props.live === false },
   );
   // 그릴 줄(자료에서 사라졌지만 잠깐 남긴 줄 포함)과 살아 있는 줄. 고르기·단축키·일괄 동작·`onPageRows`는 살아 있는 줄만 본다.
-  const sortedRows = calm.rows;
-  const isLive = (row: T) => !calm.departed.has(rowId(row));
-  const liveSorted = calm.departed.size > 0 ? sortedRows.filter(isLive) : sortedRows;
+  // 묶음이 있으면 묶음 차례로(묶음 안은 정렬 그대로 — 안정 정렬), 접은 묶음의 줄은 그리지 않는다
+  const groupOf = props.rowGroups?.of;
+  const groupOrder = props.rowGroups?.order ?? [];
+  const groupIndex = (row: T) => {
+    const at = groupOf ? groupOrder.indexOf(groupOf(row)) : 0;
+    return at < 0 ? groupOrder.length : at;
+  };
+  // 접은 묶음: 사용자가 바꾸기 전에는 `rowGroups.collapsed`가 정한 처음 모양(줄을 처음 받은 때의 것). 찾거나 거르는 동안은 모두 편다
+  // (맞는 줄이 접힌 묶음에 숨지 않게).
+  const [userCollapsed, setCollapsed] = useState<ReadonlySet<string> | null>(null);
+  const [firstCollapsed, setFirstCollapsed] = useState<ReadonlySet<string> | null>(null);
+  const initially = props.rowGroups?.collapsed;
+  if (groupOf && initially && firstCollapsed === null && props.rows.length > 0) {
+    const keys = new Set(props.rows.map(groupOf));
+    setFirstCollapsed(
+      new Set(
+        [...keys].filter((key) =>
+          initially(
+            key,
+            props.rows.filter((row) => groupOf(row) === key),
+          ),
+        ),
+      ),
+    );
+  }
+  // 찾는 동안의 접기는 따로 둔다(그 찾기가 바뀌면 모두 편 채로 다시 시작)
+  const searching = q !== "" || filterValues.some((v) => v !== "");
+  const searchKey = JSON.stringify([q, filterValues]);
+  const [searchCollapsed, setSearchCollapsed] = useState<{
+    key: string;
+    set: ReadonlySet<string>;
+  } | null>(null);
+  const collapsed: ReadonlySet<string> = searching
+    ? searchCollapsed?.key === searchKey
+      ? searchCollapsed.set
+      : new Set()
+    : (userCollapsed ?? firstCollapsed ?? new Set());
+  const sortedRows = groupOf
+    ? calm.rows
+        .map((row, i) => ({ row, i, g: groupIndex(row) }))
+        .sort((a, b) => a.g - b.g || a.i - b.i)
+        .map((e) => e.row)
+    : calm.rows;
+  const openRows = groupOf ? sortedRows.filter((row) => !collapsed.has(groupOf(row))) : sortedRows;
+  const departedIds = props.departed ?? calm.departed;
+  const isLive = (row: T) => !departedIds.has(rowId(row));
+  const liveSorted = departedIds.size > 0 ? sortedRows.filter(isLive) : sortedRows;
   // 고정 줄은 한 쪽의 줄 수에서 뺀다(창 높이에 맞춘 쪽이 고정 줄만큼 넘치지 않게)
   const fit = Math.max(
     FIT_MIN_ROWS,
     useFitRows(props.pageSize === "fit", props.fit) - (props.pinned?.length ?? 0),
   );
-  const pageSize = props.pageSize === "fit" ? fit : props.pageSize;
+  const pageSize = props.rowGroups ? undefined : props.pageSize === "fit" ? fit : props.pageSize;
   const paged = usePage(
-    sortedRows,
-    pageSize ?? Math.max(sortedRows.length, 1),
+    openRows,
+    pageSize ?? Math.max(openRows.length, 1),
     JSON.stringify([q, filterValues, sorting]),
   );
   const pageRows = paged.pageItems;
-  const rows = calm.departed.size > 0 ? pageRows.filter(isLive) : pageRows;
-  const visible = allColumns.filter((c) => !hidden.includes(c.id));
+  const rows = departedIds.size > 0 ? pageRows.filter(isLive) : pageRows;
+  // 휴대폰 카드는 "열" 메뉴가 없으므로 넓은 화면에서 숨긴 열도 카드에는 보인다(숨긴 채 되살릴 길이 없지 않게)
+  const visible = phone ? allColumns : allColumns.filter((c) => !hidden.includes(c.id));
   // 보이는 쪽의 행이 바뀌면 알린다(같은 행이면 다시 부르지 않는다).
   const pageKey = rows.map(rowId).join("\n");
   const onPageRows = useRef(props.onPageRows);
@@ -572,7 +639,11 @@ export function DataTable<T>(props: Props<T>) {
       {detailCols.map((c) => (
         <div
           key={c.id}
-          className={cn("flex min-w-0 flex-col", !phoneCard && DETAIL_CLASS[c.priority ?? 1])}
+          className={cn(
+            "flex min-w-0 flex-col",
+            !phoneCard && DETAIL_CLASS[c.priority ?? 1],
+            c.wide && "col-span-full",
+          )}
         >
           <dt className="text-xs text-muted-foreground">{c.header}</dt>
           <dd className="min-w-0 break-words whitespace-normal">{c.cell(row)}</dd>
@@ -585,7 +656,7 @@ export function DataTable<T>(props: Props<T>) {
   const shown = [
     ...(props.pinned ?? []).map((row, index) => ({ row, index, pinned: true, departed: false })),
     ...pageRows.map((row) => {
-      const departed = calm.departed.has(rowId(row));
+      const departed = departedIds.has(rowId(row));
       return { row, index: departed ? -1 : liveIndex++, pinned: false, departed };
     }),
   ];
@@ -625,9 +696,10 @@ export function DataTable<T>(props: Props<T>) {
       paged.page,
     ]),
   );
-  // 펼침이 없는 표에서 4순위 열은 어디에도 보이지 않으므로 열 메뉴에도 두지 않는다
+  // 펼침이 없는 표에서 4순위 열은 어디에도 보이지 않으므로 열 메뉴에도 두지 않는다. 휴대폰 카드는 열이 아니라 카드 몸통을
+  // 그리므로 "열" 메뉴가 없다(계획 85-8 — 눌러도 카드가 거의 바뀌지 않았다)
   const hideable =
-    props.columnMenu === false
+    props.columnMenu === false || phone
       ? []
       : props.columns.filter(
           (c, i) => i > 0 && !c.actions && !(props.expand === false && c.priority === 4),
@@ -871,6 +943,58 @@ export function DataTable<T>(props: Props<T>) {
     );
   };
 
+  // 묶음 머리(이름·수, 누르면 접고 편다)와 그 묶음의 줄 — 묶음이 없으면 줄만
+  const groupKeys = groupOf
+    ? [...new Set(sortedRows.map(groupOf))].sort(
+        (a, b) =>
+          (groupOrder.indexOf(a) + 1 || groupOrder.length + 1) -
+          (groupOrder.indexOf(b) + 1 || groupOrder.length + 1),
+      )
+    : [];
+  const toggleGroup = (key: string) => {
+    const next = new Set(collapsed);
+    if (!next.delete(key)) {
+      next.add(key);
+    }
+    if (searching) {
+      setSearchCollapsed({ key: searchKey, set: next });
+    } else {
+      setCollapsed(next);
+    }
+  };
+  const groupButton = (key: string) => {
+    const closed = collapsed.has(key);
+    return (
+      <button
+        type="button"
+        aria-expanded={!closed}
+        data-group-toggle={key}
+        onClick={() => toggleGroup(key)}
+        className="inline-flex min-h-7 items-center gap-1.5 rounded-sm text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <ChevronDown
+          aria-hidden
+          className={cn("size-4 shrink-0 transition-transform", closed && "-rotate-90")}
+        />
+        {props.rowGroups!.label(
+          key,
+          sortedRows.filter((row) => groupOf!(row) === key),
+        )}
+      </button>
+    );
+  };
+  const grouped = <E,>(
+    entries: (typeof shown)[number][],
+    draw: (entry: (typeof shown)[number]) => E,
+    head: (key: string) => E,
+  ): E[] =>
+    groupOf
+      ? groupKeys.flatMap((key) => [
+          head(key),
+          ...entries.filter((e) => groupOf(e.row) === key).map(draw),
+        ])
+      : entries.map(draw);
+
   return (
     <div ref={setRoot} className="flex min-w-0 flex-col gap-2">
       <PendingRows
@@ -915,12 +1039,22 @@ export function DataTable<T>(props: Props<T>) {
           className="flex flex-col gap-2 outline-none"
         >
           {!loading && shown.filter((e) => e.pinned).map(phoneCard)}
-          {(loading || rows.length === 0) && (
+          {(loading ||
+            (rows.length === 0 && sortedRows.length === 0) ||
+            (rows.length === 0 && !groupOf)) && (
             <li className="text-center text-sm text-muted-foreground">
               {tableMessage(t, props.query ?? NO_QUERY, empty)}
             </li>
           )}
-          {shown.filter((e) => !e.pinned).map(phoneCard)}
+          {grouped(
+            shown.filter((e) => !e.pinned),
+            phoneCard,
+            (key) => (
+              <li key={`group-${key}`} data-group-row="" className="pt-2">
+                {groupButton(key)}
+              </li>
+            ),
+          )}
         </ul>
       ) : (
         // 숫자는 모두 고정폭(값이 바뀌어도 글 폭이 같다), 열 폭은 `useStableColumns`가 고정한다
@@ -1040,11 +1174,27 @@ export function DataTable<T>(props: Props<T>) {
                 ))}
               </>
             ) : (
-              rows.length === 0 && (
+              rows.length === 0 &&
+              // 묶음을 모두 접어 빈 것은 "없음"이 아니다
+              (!groupOf || sortedRows.length === 0) && (
                 <TableMessage colSpan={colSpan} query={props.query ?? NO_QUERY} empty={empty} />
               )
             )}
-            {shown.filter((e) => !e.pinned).map(tableRow)}
+            {grouped(
+              shown.filter((e) => !e.pinned),
+              tableRow,
+              (key) => (
+                <TableRow
+                  key={`group-${key}`}
+                  data-group-row=""
+                  className="bg-surface-1 hover:bg-surface-1"
+                >
+                  <TableCell colSpan={colSpan} className="py-1">
+                    {groupButton(key)}
+                  </TableCell>
+                </TableRow>
+              ),
+            )}
           </TableBody>
         </Table>
       )}

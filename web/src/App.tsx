@@ -285,7 +285,6 @@ export const appRoutes: RouteObject[] = [
               { path: "history", lazy: declarativePage("HistoryPage") },
               { path: "apply-sets", lazy: declarativePage("ApplySetsPage") },
               { path: "apply-sets/:name", lazy: declarativePage("ApplySetPage") },
-              { path: "cluster", lazy: page(() => import("@/cluster/ClusterPage"), "ClusterPage") },
               { path: "remotes", lazy: page(() => import("@/remotes/RemotesPage"), "RemotesPage") },
               // 원격 클러스터 주소·토큰 관리(예전 설정 › 원격 클러스터, admin): 백업·복구 › 원격 클러스터·복제의 화면 안 탭
               {
@@ -328,6 +327,11 @@ export const appRoutes: RouteObject[] = [
                   },
                   // ACME 인증서(계획 73): 보안 탭의 보기
                   { path: "settings/certificates", lazy: declarativePage("CertificatesPage") },
+                  // 구독(계획 85-7 — 설정 목차의 한 항목)
+                  {
+                    path: "settings/subscription",
+                    lazy: page(() => import("@/settings/SubscriptionPage"), "SubscriptionPage"),
+                  },
                 ],
               },
               {
@@ -357,10 +361,6 @@ export const appRoutes: RouteObject[] = [
               {
                 path: "settings/tokens",
                 lazy: page(() => import("@/accounts/TokensPage"), "TokensPage"),
-              },
-              {
-                path: "settings/subscription",
-                lazy: page(() => import("@/settings/SubscriptionPage"), "SubscriptionPage"),
               },
               ...LEGACY_REDIRECTS.map((redirect) => ({
                 path: redirect.from.slice(1),

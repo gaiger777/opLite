@@ -232,7 +232,7 @@ it("deploys a template with an address only for one VM", async () => {
   );
   renderPage(<TemplatesPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Deploy from tmpl" }));
+  await user.click(await screen.findByRole("button", { name: "Deploy tmpl" }));
   const dialog = await screen.findByRole("dialog", { name: "Deploy from tmpl" });
   const ips = await within(dialog).findByLabelText("Interface 1 IP addresses");
   await user.type(ips, "10.10.0.9");

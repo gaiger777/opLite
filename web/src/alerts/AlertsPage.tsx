@@ -1,33 +1,36 @@
+import { cn } from "cn";
 import { BellOff, Send } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { AlertList } from "@/alerts/AlertList";
 import { AlertRulesTab, RULE_FILTER_KEYS } from "@/alerts/AlertRulesTab";
-import { HISTORY_PERIODS, useAlertHistory, useAlerts, type HistoryPeriod } from "@/alerts/alerts";
+import {
+  HISTORY_PERIODS,
+  type NotificationRecord,
+  useAlertHistory,
+  useAlertRules,
+  useAlerts,
+} from "@/alerts/alerts";
 import { usePermissions } from "@/auth/usePermissions";
+import { type Column, DataTable, useIsPhone } from "@/components/data-table/DataTable";
+import { LogFilters } from "@/components/data-table/LogFilters";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
-import { TableMessage } from "@/components/TableMessage";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatTime } from "@/lib/format";
 import { alertHref } from "@/tasks/target";
 
+/** 보낸 알림 표가 주소에 두는 거름 키 */
+const HISTORY_FILTER_KEYS = ["status", "state", "node", "target", "period"] as const;
 const TABS = ["active", "rules", "history"] as const;
 /** 탭 안의 표가 주소에 두는 키(`useTableState`) */
-const TABLE_KEYS = ["q", "sort", ...RULE_FILTER_KEYS];
+const TABLE_KEYS = ["q", "sort", ...RULE_FILTER_KEYS, ...HISTORY_FILTER_KEYS];
 
 /**
  * 경보: 활성 경보, 규칙, 보낸 알림 기록(`?tab=active|rules|history`). `/alerts/rules/-new?when=<식>&nodes=…&name=…`
@@ -75,7 +78,8 @@ export function AlertsPage() {
               )
         }
       >
-        <TabsList>
+        {/* 주소가 바뀌는 화면 탭 — 다른 화면의 밑줄 탭과 같은 모양(계획 85-7) */}
+        <TabsList variant="line" className="mb-1">
           {tabs.map((id) => (
             <TabsTrigger key={id} value={id}>
               {t(`alerts.tab.${id}`)}
@@ -83,7 +87,7 @@ export function AlertsPage() {
           ))}
         </TabsList>
         <TabsContent value="active">
-          <ActiveAlerts />
+          <ActiveAlerts rulesTab={tabs.includes("rules")} />
         </TabsContent>
         <TabsContent value="rules">
           {tab === "rules" && (
@@ -124,20 +128,59 @@ export function MissingNodes({
   );
 }
 
-function ActiveAlerts() {
+/**
+ * 활성 경보. 비었으면 조용한 까닭이 "문제없음"인지 "아무것도 안 지켜봄"인지 보이게 켜진 규칙 수를 함께 말한다(계획 85-7 —
+ * "규칙 20개 중 0개 켜짐"). 규칙을 읽을 수 있으면(`rulesTab`) 규칙 탭으로 가는 단추도 둔다.
+ */
+function ActiveAlerts({ rulesTab }: { rulesTab: boolean }) {
   const { t } = useTranslation();
   const alerts = useAlerts();
+  const rules = useAlertRules(rulesTab);
   if (!alerts.data) {
     return <ListPending error={alerts.error} />;
   }
+  const total = rules.data?.length ?? 0;
+  const on = rules.data?.filter((r) => r.spec.enabled).length ?? 0;
+  const watching =
+    rules.data === undefined
+      ? null
+      : total === 0
+        ? t("alerts.noRules")
+        : on === 0
+          ? t("alerts.watchingNone", { total })
+          : t("alerts.watching", { total, on });
   return (
     <div className="flex flex-col gap-2">
       {alerts.data.alerts.length === 0 ? (
         <EmptyState
           icon={BellOff}
           title={t("alerts.none")}
-          description={t("help.alerts.empty")}
+          description={
+            <>
+              {t("help.alerts.empty")}
+              {watching && (
+                <span
+                  data-watching=""
+                  className={cn("mt-1 block font-medium", on === 0 && "text-warning-fg")}
+                >
+                  {watching}
+                </span>
+              )}
+            </>
+          }
           help="alerts.page"
+          action={
+            rulesTab &&
+            rules.data !== undefined && (
+              <Button variant={on === 0 ? "default" : "outline"} asChild>
+                <Link
+                  to={on === 0 && total > 0 ? "/alerts?tab=rules&enabled=off" : "/alerts?tab=rules"}
+                >
+                  {t("alerts.openRules")}
+                </Link>
+              </Button>
+            )
+          }
         />
       ) : (
         <AlertList
@@ -151,29 +194,146 @@ function ActiveAlerts() {
   );
 }
 
+const NOTIFICATION_STATES: NotificationRecord["state"][] = ["firing", "resolved", "event", "test"];
+/** 줄의 어림 높이(실패 줄은 오류 한 줄이 더 있다)와 표 밖(머리·탭·거르기) */
+const HISTORY_FIT = { rowHeight: 44, chrome: 460 };
+
+/**
+ * 경보 › 보낸 알림(계획 85-3 — 틀 T5): 다른 기록 화면과 같은 거르기 막대(상태 칩 모두·보냄·실패 n, 찾기, 종류·노드·알림
+ * 받을 곳·기간 칩 — "적용" 없이 바로, 주소에 남는다). 결과가 맨 앞이고 시각은 정확하게(해·초까지). 1분마다 다시 읽어도 표가
+ * 흔들리지 않는다(`DataTable`의 차분한 줄·고정 열 폭).
+ */
 function NotificationHistory() {
-  const { t, i18n } = useTranslation();
-  const [period, setPeriod] = useState<HistoryPeriod>("day");
+  const { t } = useTranslation();
+  const phone = useIsPhone();
+  const state = useTableState("alert-history", HISTORY_FILTER_KEYS);
+  const period = HISTORY_PERIODS.find((p) => p === state.get("period")) ?? "day";
   const history = useAlertHistory(period);
-  const records = history.data?.records ?? [];
+  const records = useMemo(() => history.data?.records ?? [], [history.data]);
+  const status = state.get("status");
+  const q = state.q.trim().toLowerCase();
+  // 상태를 뺀 거름(상태 칩의 수는 이것으로 센다)
+  const base = records.filter(
+    (r) =>
+      (!state.get("state") || r.state === state.get("state")) &&
+      (!state.get("node") || r.node === state.get("node")) &&
+      (!state.get("target") || r.target === state.get("target")) &&
+      (q === "" ||
+        [r.rule, r.subject, r.target, r.error].some((v) => v?.toLowerCase().includes(q))),
+  );
+  const failed = base.filter((r) => !r.ok).length;
+  // 줄 id: 같은 때·노드·대상·규칙의 기록이 둘 있을 수 있어 차례 번호를 붙인다 — 오래된 쪽부터 세어 새 기록이 위에 와도 바뀌지
+  // 않는다
+  const ids = useMemo(() => {
+    const out = new Map<NotificationRecord, string>();
+    const seen = new Map<string, number>();
+    for (const r of [...records].reverse()) {
+      const base = `${r.at}/${r.node}/${r.target ?? ""}/${r.rule ?? ""}/${r.subject ?? ""}/${r.state}`;
+      const n = seen.get(base) ?? 0;
+      seen.set(base, n + 1);
+      out.set(r, n === 0 ? base : `${base}#${n}`);
+    }
+    return out;
+  }, [records]);
+  const shown =
+    status === "sent"
+      ? base.filter((r) => r.ok)
+      : status === "failed"
+        ? base.filter((r) => !r.ok)
+        : base;
+  const values = (pick: (r: NotificationRecord) => string | undefined, current: string) =>
+    [...new Set([...records.map(pick), current].filter((v): v is string => !!v))]
+      .sort()
+      .map((v) => ({ value: v, label: v }));
+  const result: Column<NotificationRecord> = {
+    id: "result",
+    header: t("alerts.history.result"),
+    cell: (r) =>
+      r.ok ? (
+        <StatusChip tone="success">{t("alerts.history.sent")}</StatusChip>
+      ) : (
+        <>
+          <StatusChip tone="danger">{t("alerts.history.failed")}</StatusChip>
+          {r.error && (
+            <span className="block text-xs break-words whitespace-normal text-muted-foreground">
+              {r.error}
+            </span>
+          )}
+        </>
+      ),
+  };
+  const rule: Column<NotificationRecord> = {
+    id: "rule",
+    header: t("alerts.history.rule"),
+    className: "whitespace-normal",
+    cell: (r) => r.rule ?? "—",
+  };
+  const columns: Column<NotificationRecord>[] = [
+    // 휴대폰 카드는 규칙이 첫 줄, 결과·시각이 둘째 줄이다
+    ...(phone ? [rule, result] : [result, rule]),
+    {
+      id: "state",
+      header: t("alerts.history.state"),
+      className: "whitespace-nowrap",
+      cell: (r) => t(`alerts.history.states.${r.state}`),
+    },
+    {
+      id: "subject",
+      header: t("alerts.history.subject"),
+      className: "font-mono text-xs break-all whitespace-normal",
+      cell: (r) => r.subject ?? "—",
+    },
+    { id: "target", header: t("alerts.history.target"), priority: 2, cell: (r) => r.target ?? "—" },
+    { id: "node", header: t("common.node"), priority: 2, cell: (r) => r.node },
+    {
+      id: "at",
+      header: t("alerts.history.at"),
+      className: "w-[8.5rem] whitespace-nowrap",
+      cell: (r) => <Stamp time={new Date(r.at)} />,
+    },
+  ];
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <label htmlFor="alert-history-period" className="text-sm">
-          {t("alerts.history.period")}
-        </label>
-        <NativeSelect
-          id="alert-history-period"
-          value={period}
-          onChange={(e) => setPeriod(e.target.value as HistoryPeriod)}
-        >
-          {HISTORY_PERIODS.map((p) => (
-            <NativeSelectOption key={p} value={p}>
-              {t(`alerts.history.periods.${p}`)}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
+      <LogFilters
+        label={t("alerts.history.filters")}
+        state={state}
+        statuses={[
+          { value: "", label: t("alerts.history.all"), count: base.length },
+          { value: "sent", label: t("alerts.history.sent"), count: base.length - failed },
+          { value: "failed", label: t("alerts.history.failed"), count: failed, tone: "danger" },
+        ]}
+        searchLabel={t("alerts.history.search")}
+        searchPlaceholder={t("alerts.history.searchPlaceholder")}
+        filters={[
+          {
+            id: "state",
+            label: t("alerts.history.state"),
+            options: NOTIFICATION_STATES.map((s) => ({
+              value: s,
+              label: t(`alerts.history.states.${s}`),
+            })),
+          },
+          {
+            id: "node",
+            label: t("common.node"),
+            options: values((r) => r.node, state.get("node")),
+          },
+          {
+            id: "target",
+            label: t("alerts.history.target"),
+            options: values((r) => r.target, state.get("target")),
+          },
+          {
+            id: "period",
+            label: t("alerts.history.period"),
+            fallback: "day",
+            options: HISTORY_PERIODS.map((p) => ({
+              value: p,
+              label: t(`alerts.history.periods.${p}`),
+            })),
+          },
+        ]}
+      />
       {history.isSuccess && records.length === 0 ? (
         <EmptyState
           icon={Send}
@@ -182,48 +342,24 @@ function NotificationHistory() {
           help="alerts.page"
         />
       ) : (
-        <Table aria-label={t("alerts.tab.history")}>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("alerts.history.at")}</TableHead>
-              <TableHead>{t("alerts.history.state")}</TableHead>
-              <TableHead>{t("alerts.history.rule")}</TableHead>
-              <TableHead>{t("alerts.history.subject")}</TableHead>
-              <TableHead>{t("alerts.history.target")}</TableHead>
-              <TableHead>{t("common.node")}</TableHead>
-              <TableHead>{t("alerts.history.result")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {records.length === 0 && (
-              <TableMessage colSpan={7} query={history} empty={t("alerts.history.empty")} />
-            )}
-            {records.map((r, i) => (
-              <TableRow key={`${r.at}/${r.node}/${r.target}/${i}`}>
-                <TableCell className="whitespace-nowrap">
-                  {formatTime(new Date(r.at), i18n.language)}
-                </TableCell>
-                <TableCell>{t(`alerts.history.states.${r.state}`)}</TableCell>
-                <TableCell>{r.rule ?? "—"}</TableCell>
-                <TableCell className="font-mono text-xs">{r.subject ?? "—"}</TableCell>
-                <TableCell>{r.target ?? "—"}</TableCell>
-                <TableCell>{r.node}</TableCell>
-                <TableCell>
-                  {r.ok ? (
-                    <StatusChip tone="success">{t("alerts.history.sent")}</StatusChip>
-                  ) : (
-                    <>
-                      <StatusChip tone="danger">{t("alerts.history.failed")}</StatusChip>
-                      {r.error && (
-                        <span className="block text-xs text-muted-foreground">{r.error}</span>
-                      )}
-                    </>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <DataTable
+          id="alert-history"
+          rows={shown}
+          columns={columns}
+          rowId={(r) => ids.get(r)!}
+          rowName={(r) => r.rule ?? r.target ?? r.node}
+          query={history}
+          label={t("alerts.tab.history")}
+          empty={records.length > 0 ? t("table.noMatch") : t("alerts.history.empty")}
+          pageSize="fit"
+          fit={HISTORY_FIT}
+          phoneCard={(r) => (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              {result.cell(r)}
+              <Stamp time={new Date(r.at)} className="text-muted-foreground" />
+            </div>
+          )}
+        />
       )}
       {history.data?.truncated && (
         <p className="text-sm text-muted-foreground">{t("alerts.history.truncated")}</p>

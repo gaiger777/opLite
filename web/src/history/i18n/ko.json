@@ -2,7 +2,6 @@
   "history": {
     "pageHint": "설정 리소스의 모든 바뀜: 누가, 언제, 어디서(웹·CLI·적용·Terraform·Task), 왜 바꿨는지. 줄을 열어 비교하고 되돌린다.",
     "refresh": "새로고침",
-    "apply": "적용",
     "kind": "종류",
     "source": "출처",
     "period": "기간",
@@ -217,6 +216,15 @@
     "changeSecret": "{{field}} 바뀜(값은 기록하지 않음)",
     "fieldIn": "{{parent}} {{field}}",
     "restoreHint": "이 줄이 기록된 때의 설정으로 되돌립니다. 누르면 먼저 무엇이 바뀌는지 보여 주고, 확인해야 적용합니다. 비밀번호 같은 비밀·이름·전원 상태는 그대로 둡니다.",
-    "recreateHint": "지운 리소스를 같은 id로 다시 만듭니다. 누르면 먼저 계획을 보여 줍니다. 디스크·백업 같은 데이터는 되돌리지 않습니다."
+    "recreateHint": "지운 리소스를 같은 id로 다시 만듭니다. 누르면 먼저 계획을 보여 줍니다. 디스크·백업 같은 데이터는 되돌리지 않습니다.",
+    "filters": "변경 기록 거르기",
+    "search": "이름·사용자·바뀐 칸으로 찾기",
+    "searchPlaceholder": "찾기: 이름·사용자·바뀐 칸",
+    "target": "대상",
+    "change": "바뀜",
+    "changes": "바뀐 칸",
+    "details": "전·후",
+    "openEntry": "자세히·되돌리기…",
+    "userCustom": "사용자 이름 입력"
   }
 }

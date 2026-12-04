@@ -4,7 +4,12 @@
 // 지도 칸(`InfraMap` 조각) 크기 예산은 gzip 24 KiB(24,576바이트, 계획 75 §4.2)이고 `vite build` 출력으로 잰다(이 시험 밖).
 // 2026-11-27 화면 버그 고침(글 층)에서 25 KiB로 올렸던 것을 계획 77-8에서 되돌렸다: 범례·조작 안내(펼칠 때)와 가리키기
 // 카드(그림을 그린 뒤)를 늦게 받는 조각으로 옮겨 24.19 kB.
+// 화면 고도화 1 3일차(2026-12-04, 이 Mac): 30 노드 × 150 VM(4500 VM, 노드마다 촘촘한 격자) 배치 + 경로 13~14ms, 원소는
+// 묶음 548 · 격자 512 · 자세히(화면 안 노드 셋에 이름) 887. 브라우저(Chromium, 1920 × 1080)에서 2초 끌기 동안 프레임 간격은
+// 진행 문서(docs/superpowers/plans/2026-12-04-infra-map-upgrade.md 3일차)에.
+import { boxBounds } from "@/components/iso/iso";
 import { layoutCluster } from "@/clusterMap/layout";
+import { aggregated, denseLevels, denseView } from "@/clusterMap/lod";
 import { toModel } from "@/clusterMap/model";
 import { netPaths } from "@/clusterMap/netPaths";
 import { elementCount, scenePaths } from "@/clusterMap/paths";
@@ -152,4 +157,41 @@ it("lays out 2 nodes × 1000 VMs (one dense grid each, nothing past +N) within t
   expect(elementCount(scene, tiles, "detail")).toBeLessThan(200);
   const openTiles = scenePaths(open, "tiles");
   expect(elementCount(open, openTiles, "detail")).toBeLessThan(200);
+});
+
+it("lays out 30 nodes × 150 VMs and keeps each per-node level within its element budget", () => {
+  // 화면 고도화 1 3일차: VM이 많은 노드의 묶음(칸 < 6px) · 격자 · 이름(칸 ≥ 18px, 화면 안 노드만)
+  const input = bigCluster(30, 150, 3);
+  build(input);
+  let best = Infinity;
+  for (let i = 0; i < 5; i++) {
+    const t0 = performance.now();
+    build(input);
+    best = Math.min(best, performance.now() - t0);
+  }
+  expect(best).toBeLessThan(BUDGET_MS);
+  const { scene, tiles } = build(input);
+  // 기본 타일 10px(칸 약 3.5px) — 30 노드 모두 묶음
+  const agg = aggregated(denseLevels(scene, 10));
+  expect(agg.size).toBe(30);
+  const aggregate = elementCount(scene, scenePaths(scene, "tiles", agg), "tiles", ["load"], {
+    agg,
+    named: new Set(),
+  });
+  const grid = elementCount(scene, tiles, "tiles");
+  // 자세히: 칸이 18px 넘게 확대하면 화면에는 노드 하나 남짓 — 그 노드만 이름
+  const levels = denseLevels(scene, 60);
+  const b = boxBounds(scene.nodes[0]!.box);
+  const dense = denseView(scene, levels, aggregated(levels), "detail", {
+    x: b.minX,
+    y: b.minY,
+    w: b.maxX - b.minX,
+    h: b.maxY - b.minY,
+  });
+  expect(dense.named.size).toBeGreaterThan(0);
+  const detail = elementCount(scene, tiles, "detail", ["load"], dense);
+  expect(aggregate).toBeLessThan(800);
+  expect(grid).toBeLessThan(1500);
+  expect(detail).toBeLessThan(2500);
+  expect(elementCount(scene, scenePaths(scene, "summary"), "summary")).toBeLessThan(800);
 });

@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
+import { ClusterCpuSection } from "@/cpu/ClusterCpuSection";
 import { CPU_KEY, describeBaseline, useCpuBaseline } from "@/cpu/cpu";
 import { CpuFlagsInput } from "@/cpu/CpuFlagsInput";
 import { CpuModelPicker } from "@/cpu/CpuModelPicker";
@@ -409,6 +410,17 @@ export function CpuSettingsSection({ write, order = 0 }: { write: boolean; order
           onChange={(mask) => change({ mask })}
         />
       </SettingRow>
+      {/* 아키텍처마다 지금 기준·노드별 모델 표(계획 85-4 — 옛 클러스터 화면의 "CPU 기준"). 바꾸는 칸이 아니라 펼침 안에 둔다. */}
+      {perms.has("cluster.read") && (
+        <details className="px-4 py-3 sm:px-[18px]">
+          <summary className="w-fit cursor-pointer rounded text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            {t("settingsUi.cpu.details")}
+          </summary>
+          <div className="pt-3">
+            <ClusterCpuSection embedded />
+          </div>
+        </details>
+      )}
     </SettingsCard>
   );
 }

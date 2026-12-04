@@ -338,6 +338,15 @@ it("shows centrals, roles, sync and chassis, and removes a central", async () =>
   mockLists({ node: nodes });
   const { container } = renderPage(<SdnPage />);
   const centrals = await screen.findByRole("table", { name: "Central nodes" });
+  // 맨 위 상태 타일 한 줄(계획 85-5): 상태 · OVN 판 · 마지막 동기화(해까지 정확한 시각) · 접근 잠금
+  const tile = (name: string) => screen.getByRole("group", { name });
+  expect(tile("State")).toHaveTextContent("Ready");
+  expect(tile("OVN version")).toHaveTextContent("24.03.8");
+  expect(within(tile("Last sync")).getByRole("time")).toHaveTextContent(
+    /^2026-\d\d-\d\d \d\d:\d\d:\d\d$/,
+  );
+  expect(tile("Last sync")).toHaveTextContent("Nodes applied 8 of 9");
+  expect(tile("OVN access lockdown")).toHaveTextContent("Off");
   const rowA = within(centrals).getByText("node-a").closest("tr")!;
   expect(rowA).toHaveTextContent("10.0.0.1");
   expect(rowA).toHaveTextContent("leader");

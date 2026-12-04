@@ -4,8 +4,10 @@ import {
   formatUtc,
   formOf,
   keepParts,
+  offsetName,
   parseLabels,
   patchOf,
+  shiftSchedule,
   specOf,
 } from "@/backups/jobs";
 import { backupJob } from "@/test/fixtures";
@@ -13,6 +15,50 @@ import { backupJob } from "@/test/fixtures";
 it("shows times in UTC", () => {
   expect(formatUtc(1_793_761_200)).toBe("2026-11-04 03:00 UTC");
   expect(formatUtc(0)).toBe("1970-01-01 00:00 UTC");
+});
+
+it("moves a schedule between the browser time zone and UTC (03:00 KST is 18:00 UTC the day before)", () => {
+  const KST = 9 * 60;
+  expect(shiftSchedule("03:00", ["mon", "thu"], -KST)).toEqual({
+    at: "18:00",
+    days: ["wed", "sun"],
+  });
+  expect(shiftSchedule("18:00", ["wed", "sun"], KST)).toEqual({
+    at: "03:00",
+    days: ["mon", "thu"],
+  });
+  // 매일은 매일, 날을 넘지 않으면 요일 그대로, 일요일 뒤는 월요일
+  expect(shiftSchedule("12:30", [], -KST)).toEqual({ at: "03:30", days: [] });
+  expect(shiftSchedule("12:30", ["sun"], -KST)).toEqual({ at: "03:30", days: ["sun"] });
+  expect(shiftSchedule("23:00", ["sun"], 120)).toEqual({ at: "01:00", days: ["mon"] });
+  // 뉴욕(−5시간)·인도(+5:30)
+  expect(shiftSchedule("22:00", ["fri"], 300)).toEqual({ at: "03:00", days: ["sat"] });
+  expect(shiftSchedule("01:15", ["mon"], -330)).toEqual({ at: "19:45", days: ["sun"] });
+  // 잘못 적은 시각은 그대로(폼 검사가 막는다)
+  expect(shiftSchedule("3:00", ["mon"], -KST)).toEqual({ at: "3:00", days: ["mon"] });
+});
+
+it("names a time zone by its offset", () => {
+  expect([0, 540, 330, -300, -570].map(offsetName)).toEqual([
+    "UTC",
+    "UTC+9",
+    "UTC+5:30",
+    "UTC-5",
+    "UTC-9:30",
+  ]);
+});
+
+it("shows the form in the browser time zone and saves the schedule in UTC", () => {
+  const KST = 9 * 60;
+  const job = backupJob("nightly", 1, { spec: { schedule: { at: "18:00", days: ["sun"] } } });
+  const form = formOf(job, KST);
+  expect(form.at).toBe("03:00");
+  expect(form.days).toEqual(["mon"]);
+  // 바꾸지 않으면 보낼 것이 없다(UTC로 되돌아간다)
+  expect(patchOf(job, specOf(form, KST))).toEqual({});
+  expect(patchOf(job, specOf({ ...form, at: "04:00" }, KST))).toEqual({
+    schedule: { at: "19:00", days: ["sun"] },
+  });
 });
 
 it("reads labels as comma-separated KEY=VALUE pairs", () => {

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
+import { Plus, Server } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -7,21 +7,16 @@ import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
+import { RowActions } from "@/components/RowActions";
+import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { useCreateParam } from "@/lib/createParam";
-import { formatTime } from "@/lib/format";
 import { shortFingerprint } from "@/backupStores/stores";
 import {
   localized,
@@ -61,7 +56,7 @@ function SourceState({ source }: { source: VmwareSource }) {
  * 다시 확인·지우기. 바꾸기는 루트 `cluster.admin`이다. 늦게 읽는 조각이다.
  */
 export function SourcesPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const perms = usePermissions();
   const queryClient = useQueryClient();
   const sources = useSources(perms.reads("vmware-source"));
@@ -70,6 +65,7 @@ export function SourcesPage() {
   const [editing, setEditing] = useState<VmwareSource | null>(null);
   const [deleting, setDeleting] = useState<VmwareSource | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
+  const state = useTableState("vmware-sources");
   useCreateParam(() => setAdding(true), admin, sources.isSuccess);
   const items = [...(sources.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
 
@@ -93,6 +89,99 @@ export function SourcesPage() {
       await refreshVmware(queryClient);
     }
   }
+
+  const columns: Column<VmwareSource>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (source) => source.name,
+      className: "font-medium",
+      cell: (source) => source.name,
+    },
+    {
+      id: "address",
+      header: t("vmware.source.address"),
+      className: "font-mono text-xs",
+      cell: (source) =>
+        source.spec.port === 443 ? source.spec.host : `${source.spec.host}:${source.spec.port}`,
+    },
+    { id: "user", header: t("vmware.source.user"), cell: (source) => source.spec.user },
+    {
+      id: "product",
+      header: t("vmware.source.product"),
+      cell: (source) =>
+        source.status.kind
+          ? `${t(`vmware.source.kind.${source.status.kind}`)} ${source.status.version ?? ""}`.trim()
+          : "—",
+    },
+    {
+      id: "transport",
+      header: t("vmware.source.transport"),
+      priority: 2,
+      cell: (source) =>
+        t(
+          typeof source.spec.transport === "object"
+            ? "vmware.source.transportVddk"
+            : "vmware.source.transportFolder",
+        ),
+    },
+    {
+      id: "fingerprint",
+      header: t("vmware.source.fingerprintShort"),
+      priority: 3,
+      cell: (source) => (
+        <span className="font-mono text-xs text-muted-foreground" title={source.spec.fingerprint}>
+          {shortFingerprint(source.spec.fingerprint)}
+        </span>
+      ),
+    },
+    {
+      id: "checkedAt",
+      header: t("vmware.source.checkedAt"),
+      priority: 2,
+      value: (source) => source.status.checked_at ?? 0,
+      cell: (source) =>
+        source.status.checked_at ? <Stamp time={new Date(source.status.checked_at * 1000)} /> : "—",
+    },
+    {
+      id: "state",
+      header: t("common.state"),
+      cell: (source) => <SourceState source={source} />,
+    },
+    ...(admin
+      ? [
+          {
+            id: "actions",
+            header: t("vms.actions"),
+            actions: true,
+            cell: (source: VmwareSource) => (
+              <RowActions
+                name={source.name}
+                primary={{
+                  id: "edit",
+                  label: t("table.edit"),
+                  onSelect: () => setEditing(source),
+                }}
+                items={[
+                  {
+                    id: "check",
+                    label: t("vmware.wizard.recheck"),
+                    reason: checking === source.id ? t("common.loading") : null,
+                    onSelect: () => void check(source),
+                  },
+                  {
+                    id: "delete",
+                    label: t("common.delete"),
+                    destructive: true,
+                    onSelect: () => setDeleting(source),
+                  },
+                ]}
+              />
+            ),
+          } satisfies Column<VmwareSource>,
+        ]
+      : []),
+  ];
 
   const addButton = admin && (
     <Button onClick={() => setAdding(true)}>
@@ -121,97 +210,18 @@ export function SourcesPage() {
           action={addButton}
         />
       ) : (
-        <div className="overflow-x-auto">
-          <Table aria-labelledby="vmware-sources-title">
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("common.name")}</TableHead>
-                <TableHead>{t("vmware.source.address")}</TableHead>
-                <TableHead>{t("vmware.source.user")}</TableHead>
-                <TableHead>{t("vmware.source.product")}</TableHead>
-                <TableHead>{t("vmware.source.transport")}</TableHead>
-                <TableHead>{t("vmware.source.fingerprintShort")}</TableHead>
-                <TableHead>{t("vmware.source.checkedAt")}</TableHead>
-                <TableHead>{t("common.state")}</TableHead>
-                {admin && (
-                  <TableHead>
-                    <span className="sr-only">{t("vms.actions")}</span>
-                  </TableHead>
-                )}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((source) => {
-                const status = source.status;
-                const vddk = typeof source.spec.transport === "object";
-                return (
-                  <TableRow key={source.id}>
-                    <TableCell className="font-medium">{source.name}</TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {source.spec.port === 443
-                        ? source.spec.host
-                        : `${source.spec.host}:${source.spec.port}`}
-                    </TableCell>
-                    <TableCell>{source.spec.user}</TableCell>
-                    <TableCell>
-                      {status.kind
-                        ? `${t(`vmware.source.kind.${status.kind}`)} ${status.version ?? ""}`.trim()
-                        : "—"}
-                    </TableCell>
-                    <TableCell>
-                      {t(vddk ? "vmware.source.transportVddk" : "vmware.source.transportFolder")}
-                    </TableCell>
-                    <TableCell>
-                      <span
-                        className="font-mono text-xs text-muted-foreground"
-                        title={source.spec.fingerprint}
-                      >
-                        {shortFingerprint(source.spec.fingerprint)}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      {status.checked_at
-                        ? formatTime(new Date(status.checked_at * 1000), i18n.language)
-                        : "—"}
-                    </TableCell>
-                    <TableCell>
-                      <SourceState source={source} />
-                    </TableCell>
-                    {admin && (
-                      <TableCell className="text-right whitespace-nowrap">
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          disabled={checking === source.id}
-                          aria-label={t("vmware.source.checkNamed", { name: source.name })}
-                          onClick={() => void check(source)}
-                        >
-                          <RefreshCw />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("vmware.source.editNamed", { name: source.name })}
-                          onClick={() => setEditing(source)}
-                        >
-                          <Pencil />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("common.deleteNamed", { name: source.name })}
-                          onClick={() => setDeleting(source)}
-                        >
-                          <Trash2 />
-                        </Button>
-                      </TableCell>
-                    )}
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+        <DataTable
+          id="vmware-sources"
+          labelledBy="vmware-sources-title"
+          rows={items}
+          columns={columns}
+          rowId={(source) => source.id}
+          rowName={(source) => source.name}
+          state={state}
+          search={(source) => `${source.name} ${source.spec.host} ${source.spec.user}`}
+          pageSize="fit"
+          empty={t("vmware.sources.empty")}
+        />
       )}
       {adding && <SourceDialog taken={items.map((s) => s.name)} onClose={() => setAdding(false)} />}
       {editing && (

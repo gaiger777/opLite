@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontal, Plus, UserRound } from "lucide-react";
+import { Plus, UserRound } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { passwordErrors } from "@/accounts/password";
@@ -15,25 +16,13 @@ import { EmptyState } from "@/components/EmptyState";
 import { Field, type FieldA11y } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { PageHeader } from "@/components/PageHeader";
-import { ReasonMenuItem } from "@/components/Reason";
-import { TableMessage } from "@/components/TableMessage";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
+import { RowActions } from "@/components/RowActions";
+import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { validName } from "@/vms/form";
 
 type User = components["schemas"]["UserView"];
@@ -68,10 +57,9 @@ export function UsersPage() {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const close = () => setDialog(null);
   // 메뉴에서 연 대화상자를 닫으면 메뉴 항목이 사라지므로, 메뉴를 연 버튼으로 포커스를 돌린다.
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  const rememberTrigger = (e: React.SyntheticEvent<HTMLButtonElement>) => {
-    trigger.current = e.currentTarget;
-  };
+  const trigger = useRef<HTMLElement | null>(null);
+  const navigate = useNavigate();
+  const state = useTableState("users");
   const changed = () => queryClient.invalidateQueries({ queryKey: ["users"] });
 
   // 메뉴에 없지만 주소로 직접 들어올 수 있다. 관리자가 아니면 읽지 않고 안내한다.
@@ -83,6 +71,110 @@ export function UsersPage() {
       </div>
     );
   }
+
+  // 자기 비밀번호는 현재 비밀번호가 필요하므로 계정 메뉴에서 바꾼다. 자기 자신은 지울 수 없다.
+  // 자기 역할도 바꾸지 않는다(낮추면 이 화면의 권한이 옛 역할로 남는다).
+  const columns: Column<User>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (user) => user.name,
+      className: "font-medium",
+      cell: (user) => (
+        <>
+          {user.name}
+          {user.id === me.user && (
+            <span className="ml-2 text-xs font-normal text-muted-foreground">{t("users.you")}</span>
+          )}
+        </>
+      ),
+    },
+    {
+      id: "role",
+      header: t("users.role"),
+      value: (user) => ROLES.indexOf(user.role),
+      cell: (user) => t(`roles.${user.role}`),
+    },
+    {
+      id: "realm",
+      header: t("users.realm"),
+      value: (user) => user.realm ?? "local",
+      cell: (user) => user.realm ?? "local",
+    },
+    {
+      id: "twoFactor",
+      header: t("users.twoFactor"),
+      value: (user) => (user.two_factor ? 0 : 1),
+      cell: (user) =>
+        user.two_factor ? (
+          <StatusChip tone="success">{t("users.twoFactorOn")}</StatusChip>
+        ) : (
+          <StatusChip tone="neutral">{t("users.twoFactorOff")}</StatusChip>
+        ),
+    },
+    {
+      id: "actions",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (user) => {
+        const self = user.id === me.user;
+        const why = (key: string) => (self ? t(key) : null);
+        return (
+          <RowActions
+            name={user.name}
+            // 주 동작: 이 사용자에게 건 권한(설정 › 권한을 이 이름으로 찾은 것)
+            primary={{
+              id: "grants",
+              label: t("users.viewGrants"),
+              onSelect: () =>
+                void navigate(`/settings/permissions?q=${encodeURIComponent(user.name)}`),
+            }}
+            items={[
+              {
+                id: "role",
+                label: t("users.changeRole"),
+                reason: why("users.reason.selfRole"),
+                onSelect: (el) => {
+                  trigger.current = el;
+                  setDialog({ kind: "role", user });
+                },
+              },
+              // 외부 사용자의 비밀번호는 영역의 디렉터리가 맡는다.
+              !user.realm && {
+                id: "password",
+                label: t("users.resetPassword"),
+                reason: why("users.reason.selfPassword"),
+                onSelect: (el) => {
+                  trigger.current = el;
+                  setDialog({ kind: "password", user });
+                },
+              },
+              // 자기 2FA는 설정 › 2단계 인증에서 바꾼다(서버도 409 cannot_reset_self).
+              user.two_factor &&
+                !self && {
+                  id: "reset2fa",
+                  label: t("users.reset2fa"),
+                  onSelect: (el) => {
+                    trigger.current = el;
+                    setDialog({ kind: "reset2fa", user });
+                  },
+                },
+              {
+                id: "delete",
+                label: t("common.delete"),
+                destructive: true,
+                reason: why("users.reason.selfDelete"),
+                onSelect: (el) => {
+                  trigger.current = el;
+                  setDialog({ kind: "delete", user });
+                },
+              },
+            ]}
+          />
+        );
+      },
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -98,106 +190,33 @@ export function UsersPage() {
           </Button>
         }
       />
-      {users.isSuccess && users.data.length === 0 ? (
-        <EmptyState
-          icon={UserRound}
-          title={t("users.empty")}
-          description={t("help.users.empty")}
-          help="users.page"
-          action={
-            <Button onClick={() => setDialog({ kind: "create" })}>
-              <Plus />
-              {t("users.createTitle")}
-            </Button>
-          }
-        />
-      ) : (
-        <Table aria-labelledby="users-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("users.role")}</TableHead>
-              <TableHead>{t("users.realm")}</TableHead>
-              <TableHead>{t("users.twoFactor")}</TableHead>
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(users.data ?? []).length === 0 && (
-              <TableMessage colSpan={5} query={users} empty={t("users.empty")} />
-            )}
-            {(users.data ?? []).map((user) => {
-              // 자기 비밀번호는 현재 비밀번호가 필요하므로 계정 메뉴에서 바꾼다. 자기 자신은 지울 수 없다.
-              // 자기 역할도 바꾸지 않는다(낮추면 이 화면의 권한이 옛 역할로 남는다).
-              const self = user.id === me.user;
-              return (
-                <TableRow key={user.id}>
-                  <TableCell className="font-medium">
-                    {user.name}
-                    {self && (
-                      <span className="ml-2 text-xs text-muted-foreground">{t("users.you")}</span>
-                    )}
-                  </TableCell>
-                  <TableCell>{t(`roles.${user.role}`)}</TableCell>
-                  <TableCell>{user.realm ?? "local"}</TableCell>
-                  <TableCell>{user.two_factor ? t("users.twoFactorOn") : "—"}</TableCell>
-                  <TableCell className="text-right">
-                    <DropdownMenu modal={false}>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("vms.actionsFor", { name: user.name })}
-                          onPointerDown={rememberTrigger}
-                          onKeyDown={rememberTrigger}
-                        >
-                          <MoreHorizontal />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <ReasonMenuItem
-                          reason={self ? "users.reason.selfRole" : null}
-                          onSelect={() => setDialog({ kind: "role", user })}
-                        >
-                          {t("users.changeRole")}
-                        </ReasonMenuItem>
-                        {/* 외부 사용자의 비밀번호는 영역의 디렉터리가 맡는다. */}
-                        {!user.realm && (
-                          <ReasonMenuItem
-                            reason={self ? "users.reason.selfPassword" : null}
-                            onSelect={() => setDialog({ kind: "password", user })}
-                          >
-                            {t("users.resetPassword")}
-                          </ReasonMenuItem>
-                        )}
-                        {/* 자기 2FA는 설정 › 2단계 인증에서 바꾼다(서버도 409 cannot_reset_self). */}
-                        {user.two_factor && !self && (
-                          <ReasonMenuItem
-                            reason={null}
-                            onSelect={() => setDialog({ kind: "reset2fa", user })}
-                          >
-                            {t("users.reset2fa")}
-                          </ReasonMenuItem>
-                        )}
-                        <DropdownMenuSeparator />
-                        <ReasonMenuItem
-                          variant="destructive"
-                          reason={self ? "users.reason.selfDelete" : null}
-                          onSelect={() => setDialog({ kind: "delete", user })}
-                        >
-                          {t("common.delete")}
-                        </ReasonMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="users"
+        labelledBy="users-title"
+        rows={users.data ?? []}
+        columns={columns}
+        rowId={(user) => user.id}
+        rowName={(user) => user.name}
+        query={users}
+        state={state}
+        search={(user) => `${user.name} ${user.realm ?? "local"}`}
+        pageSize="fit"
+        empty={t("users.empty")}
+        emptyState={
+          <EmptyState
+            icon={UserRound}
+            title={t("users.empty")}
+            description={t("help.users.empty")}
+            help="users.page"
+            action={
+              <Button onClick={() => setDialog({ kind: "create" })}>
+                <Plus />
+                {t("users.createTitle")}
+              </Button>
+            }
+          />
+        }
+      />
       <p className="text-sm text-muted-foreground">{t("users.selfNote")}</p>
       {dialog?.kind === "create" && <CreateUserDialog onClose={close} onDone={changed} />}
       {dialog?.kind === "role" && (

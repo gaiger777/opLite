@@ -223,8 +223,6 @@ it("asks for immutable days when creating a store and never lets a policy shrink
   await user.click(await screen.findByRole("button", { name: "Create a backup store" }));
   const wizard = await screen.findByRole("dialog", { name: "Create a backup store" });
   await user.type(within(wizard).getByLabelText("Name"), "st");
-  await user.click(within(wizard).getByRole("button", { name: "Next" }));
-  await user.click(within(wizard).getByRole("button", { name: "Next" }));
   const days = within(wizard).getByLabelText("Immutable for (backup lock)");
   expect(within(wizard).getByText(/Lock policies can only grow/)).toBeVisible();
   await user.type(days, "30");

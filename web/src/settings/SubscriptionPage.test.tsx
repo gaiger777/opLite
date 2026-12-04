@@ -75,14 +75,18 @@ it("applies and removes a subscription key", async () => {
   expect(await within(section).findByText("No subscription")).toBeInTheDocument();
   // 지울 키가 없다.
   expect(within(section).queryByRole("button", { name: "Remove key" })).not.toBeInTheDocument();
-  const apply = within(section).getByRole("button", { name: "Apply key" });
-  expect(apply).toBeDisabled();
+  // 설정 틀: "구독 키" 줄의 바꾸기 → 키 → 아래 저장 막대(계획 85-7)
+  expect(screen.queryByRole("region", { name: "Save bar" })).toBeNull();
+  await userEvent.click(within(section).getByRole("button", { name: "Change Subscription key" }));
   await userEvent.type(within(section).getByLabelText("Subscription key"), "  opl1.abc.def\n");
-  await userEvent.click(apply);
-  expect(await screen.findByText("Subscription key applied.")).toBeInTheDocument();
+  const bar = screen.getByRole("region", { name: "Save bar" });
+  expect(bar).toHaveTextContent("Subscription key");
+  await userEvent.click(within(bar).getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
   expect(sent).toEqual([{ method: "PUT", body: { key: "opl1.abc.def" } }]);
   expect(within(section).getByText("Active")).toBeInTheDocument();
-  expect(within(section).getByLabelText("Subscription key")).toHaveValue("");
+  // 저장하면 줄을 닫는다(키는 다시 보이지 않는다)
+  expect(within(section).queryByLabelText("Subscription key")).toBeNull();
 
   await userEvent.click(within(section).getByRole("button", { name: "Remove key" }));
   const dialog = await screen.findByRole("alertdialog");
@@ -113,8 +117,9 @@ it("says why a subscription key was rejected", async () => {
   );
   renderPage(<SubscriptionPage />);
   const section = await screen.findByRole("region", { name: "Subscription" });
+  await userEvent.click(within(section).getByRole("button", { name: "Change Subscription key" }));
   await userEvent.type(within(section).getByLabelText("Subscription key"), "opl1.x.y");
-  await userEvent.click(within(section).getByRole("button", { name: "Apply key" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await within(section).findByRole("alert")).toHaveTextContent(
     "The subscription key is not valid: the subscription key signature does not match this build",
   );
@@ -133,8 +138,9 @@ it("marks the settings stale after the subscription key changes", async () => {
   const section = await screen.findByRole("region", { name: "Subscription" });
   await within(section).findByText("No subscription");
   expect(stale()).toBe(false);
+  await userEvent.click(within(section).getByRole("button", { name: "Change Subscription key" }));
   await userEvent.type(within(section).getByLabelText("Subscription key"), "opl1.a.b");
-  await userEvent.click(within(section).getByRole("button", { name: "Apply key" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await vi.waitFor(() => expect(stale()).toBe(true));
 
   queryClient.setQueryData(SETTINGS_KEY, DEFAULT);

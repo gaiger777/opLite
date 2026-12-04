@@ -6,17 +6,16 @@ import { toast } from "sonner";
 import { useConfigMenu } from "@/declarative/ConfigMenu";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
-import type { Network, Node } from "@/api/types";
+import type { Network } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
-import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { PageHeader } from "@/components/PageHeader";
 import { type RowAction, RowActions, useOpener } from "@/components/RowActions";
 import { ViewToggle } from "@/layout/PageTabs";
@@ -28,18 +27,13 @@ import { useCreateParam } from "@/lib/createParam";
 import { migrationOf, progress, useMigrations } from "@/migration/migration";
 import { MigrationWizard } from "@/migration/MigrationWizard";
 import { StatusChip } from "@/components/StatusChip";
-import {
-  addressCount,
-  hasUsageBar,
-  NetworkSheet,
-  SubnetUsageBar,
-  useNetworkIps,
-} from "@/sdn/NetworkSheet";
+import { addressCount, hasUsageBar, SubnetUsageBar, useNetworkIps } from "@/sdn/NetworkSheet";
+import { NETWORK_PARAM, type NetworkTab, NetworkSheet } from "@/networks/NetworkSheet";
+import { useDrawerParam, useDrawerTarget } from "@/lib/drawerParam";
 import {
   DEFAULT_PROVIDER_MTU,
   isProvider,
   knownPhysnets,
-  physnetNodes,
   providerLabel,
   routingUsers,
   serverText,
@@ -53,79 +47,19 @@ import { callWarned, DEFAULT_SDN_MTU, sdnReady, useSdn } from "@/sdn/sdn";
 import { SubnetsEditor } from "@/sdn/SubnetsEditor";
 import { subnetErrors, type SubnetRow, toSubnet } from "@/sdn/subnets";
 import { validName } from "@/vms/form";
+import {
+  bridgeName,
+  bridgeNodes,
+  DEFAULT_VXLAN_MTU,
+  type Kind,
+  kindOf,
+  managedName,
+  mtuOf,
+  USER_NETWORK,
+  validBridge,
+} from "@/networks/networks";
 
-/** QEMU user 모드 NAT. 서버가 이 이름을 예약해 둔다. */
-const USER_NETWORK = "user";
-
-/** 서버의 `DEFAULT_VXLAN_MTU`: underlay 1500에서 VXLAN 머리 50바이트를 뺀 값 */
-const DEFAULT_VXLAN_MTU = 1450;
-
-/**
- * 서버의 `is_managed_ifname`: opld가 VXLAN 네트워크(`oplv<vni>`·`oplx<vni>`)와 physnet 연결(`oplp<h8>[obx]`)에 쓰는
- * 이름 모양이라 브리지로 쓸 수 없다.
- */
-export function managedName(name: string): boolean {
-  return /^opl[vx][0-9]+$/.test(name) || /^oplp[0-9a-f]{8}[obx]$/.test(name);
-}
-
-/** 서버의 `valid_ifname`(1–15바이트의 보이는 ASCII, `/`·`:` 없음, `.`·`..`가 아님)이고 관리 이름이 아님 */
-export function validBridge(name: string): boolean {
-  return (
-    /^[\x21-\x7e]{1,15}$/.test(name) &&
-    !/[/:]/.test(name) &&
-    name !== "." &&
-    name !== ".." &&
-    !managedName(name)
-  );
-}
-
-/** OVN 통합 브리지(서버의 `OVN_BRIDGE`) */
-const OVN_BRIDGE = "br-int";
-
-/** VM NIC가 붙는 브리지: `bridge`, opld가 만드는 `oplv<vni>`, SDN이면 `br-int`(서버의 `bridge_name`) */
-export function bridgeName(spec: Network["spec"]): string {
-  return spec.sdn ? OVN_BRIDGE : spec.vxlan ? `oplv${spec.vxlan.vni}` : (spec.bridge ?? "");
-}
-
-/** `provider`는 공급자(외부) SDN 네트워크(계획 66) */
-type Kind = "bridge" | "vxlan" | "sdn" | "provider";
-
-function kindOf(spec: Network["spec"]): Kind {
-  return spec.sdn?.provider ? "provider" : spec.sdn ? "sdn" : spec.vxlan ? "vxlan" : "bridge";
-}
-
-/** 목록의 MTU 칸: 정하지 않았으면 종류마다 서버의 기본 */
-function mtuOf(spec: Network["spec"]): number | string {
-  if (spec.sdn) {
-    return spec.mtu ?? (spec.sdn.provider ? DEFAULT_PROVIDER_MTU : DEFAULT_SDN_MTU);
-  }
-  return spec.vxlan ? (spec.mtu ?? DEFAULT_VXLAN_MTU) : "—";
-}
-
-/**
- * 그 브리지가 있는 노드와, VLAN을 쓰는데 VLAN 필터링이 꺼진 노드. SDN 네트워크는 준비된 OVN chassis다(`br-int`는 OVS
- * 브리지라 노드의 브리지 목록에 없다 — 서버 스케줄러의 `has_sdn`). 공급자 네트워크는 그 physnet이 준비된 chassis다
- * (스케줄러 `missing_physnet`).
- */
-export function bridgeNodes(network: Network, nodes: Node[]) {
-  const physnet = network.spec.sdn?.provider?.physnet;
-  if (physnet !== undefined) {
-    return {
-      having: physnetNodes(nodes, physnet).filter((n) => n.status.sdn?.chassis === "ready"),
-      noVlan: [],
-    };
-  }
-  if (isSdnNetwork(network)) {
-    return { having: nodes.filter((n) => n.status.sdn?.chassis === "ready"), noVlan: [] };
-  }
-  const bridge = bridgeName(network.spec);
-  const having = nodes.filter((n) => n.status.bridges.some((b) => b.name === bridge));
-  const noVlan =
-    network.spec.vlan == null
-      ? []
-      : having.filter((n) => !n.status.bridges.find((b) => b.name === bridge)?.vlan_filtering);
-  return { having, noVlan };
-}
+export { bridgeName, bridgeNodes, managedName, validBridge };
 
 /** 목록의 고정 첫 줄: 늘 있는 내장 NAT(`user`). 리소스가 아니라 동작이 없다. */
 const BUILTIN = { id: "builtin-user", name: USER_NETWORK, builtin: true } as const;
@@ -155,10 +89,8 @@ export function NetworksPage() {
     (!isProvider(network) || bridges);
   const delegates = (network: Network) =>
     perms.has("permission.modify", objectTarget("network", network));
-  const [sharingPerms, setSharingPerms] = useState<Network | null>(null);
-  // SDN 네트워크의 서랍(서브넷·주소). 목록이 바뀌면 새 것을 보인다.
-  const [opened, setOpened] = useState<string | null>(null);
-  const openedNetwork = networks.data?.find((n) => n.id === opened);
+  // 상세 서랍(`?network=<이름>` — 개요·연결된 VM·권한). 목록이 바뀌면 새 것을 보인다.
+  const drawer = useDrawerParam(NETWORK_PARAM);
   useCreateParam(() => setCreating(true), write || bridges);
   // VM 목록을 다 읽기 전에는 모른다(undefined).
   const users = (network: Network) =>
@@ -202,6 +134,14 @@ export function NetworksPage() {
   // 메뉴·주 동작이 연 대화상자·서랍이 닫히면 포커스를 그 단추로 돌린다(메뉴 항목은 닫히면 사라진다).
   const opener = useOpener();
   const { from } = opener;
+  const openedNetwork = useDrawerTarget(drawer, networks.data, {
+    back: opener.back,
+    opener: opener.ref,
+    fallback: "networks-title",
+    missing: (name) => t("networks.notFound", { name }),
+  });
+  const open = (network: Network, el: HTMLElement, tab?: NetworkTab) =>
+    from(el, () => drawer.open(network.name, tab));
   const vlanText = (network: Network) =>
     isProvider(network)
       ? providerLabel(network)
@@ -219,13 +159,11 @@ export function NetworksPage() {
             ? t("networks.inUseRouting")
             : null;
     return {
-      primary: isSdnNetwork(network)
-        ? {
-            id: "open",
-            label: t("table.open"),
-            onSelect: (el) => from(el, () => setOpened(network.id)),
-          }
-        : undefined,
+      primary: {
+        id: "open",
+        label: t("table.open"),
+        onSelect: (el) => open(network, el),
+      },
       items: [
         writes(network) &&
           canMigrate &&
@@ -238,7 +176,7 @@ export function NetworksPage() {
         delegates(network) && {
           id: "permissions",
           label: t("nav.permissions"),
-          onSelect: (el) => from(el, () => setSharingPerms(network)),
+          onSelect: (el) => open(network, el, "permissions"),
         },
         writes(network) && {
           id: "delete",
@@ -264,17 +202,13 @@ export function NetworksPage() {
           </span>
         ) : (
           <>
-            {isSdnNetwork(row) ? (
-              <button
-                type="button"
-                className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={(e) => from(e.currentTarget, () => setOpened(row.id))}
-              >
-                {row.name}
-              </button>
-            ) : (
-              row.name
-            )}
+            <button
+              type="button"
+              className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={(e) => open(row, e.currentTarget)}
+            >
+              {row.name}
+            </button>
             <MigrationChip
               migration={migrationOf(migrations.data, row.name)}
               onOpen={(el) => from(el, () => setMigrating(row.id))}
@@ -305,19 +239,19 @@ export function NetworksPage() {
     {
       id: "vlan",
       header: t("networks.vlanVni"),
-      priority: 3,
+      priority: 3.5,
       cell: (row) => (isBuiltin(row) ? "—" : vlanText(row)),
     },
     {
       id: "mtu",
       header: t("networks.mtu"),
-      priority: 3,
+      priority: 3.25,
       cell: (row) => (isBuiltin(row) ? "—" : mtuOf(row.spec)),
     },
     {
       id: "subnets",
       header: t("sdn.subnets.title"),
-      priority: 2,
+      priority: 3,
       className: "whitespace-normal",
       cell: (row) => (!isBuiltin(row) && isSdnNetwork(row) ? <SubnetsCell network={row} /> : "—"),
     },
@@ -331,7 +265,8 @@ export function NetworksPage() {
         }
         const { having, noVlan } = bridgeNodes(row, nodes.data ?? []);
         return (
-          <>
+          // 노드가 많아도 열이 표를 밀어내지 않게 줄을 바꾼다(전체는 서랍 개요에)
+          <span className="block max-w-56">
             {!nodes.isSuccess ? (
               "—"
             ) : having.length === 0 ? (
@@ -348,7 +283,7 @@ export function NetworksPage() {
                 {t("networks.noVlanFiltering", { nodes: noVlan.map((n) => n.name).join(", ") })}
               </div>
             )}
-          </>
+          </span>
         );
       },
     },
@@ -456,20 +391,9 @@ export function NetworksPage() {
         <NetworkSheet
           network={openedNetwork}
           writes={writes(openedNetwork)}
-          onClose={() => {
-            setOpened(null);
-            opener.back();
-          }}
-        />
-      )}
-      {sharingPerms && (
-        <PermissionsSheet
-          target={objectTarget("network", sharingPerms)}
-          label={sharingPerms.name}
-          onClose={() => {
-            setSharingPerms(null);
-            opener.back();
-          }}
+          tab={drawer.tab}
+          onTab={drawer.setTab}
+          onClose={drawer.close}
         />
       )}
       <ConfirmDialog
@@ -490,7 +414,7 @@ export function NetworksPage() {
   );
 }
 
-/** 행 동작: 주 동작 "열기"(SDN 네트워크의 서랍) + ⋯(옮기기·권한·변경 기록·YAML·삭제) */
+/** 행 동작: 주 동작 "열기"(상세 서랍) + ⋯(옮기기·권한·변경 기록·YAML·삭제) */
 function NetworkRowActions({
   network,
   primary,
@@ -670,7 +594,7 @@ function CreateNetworkDialog({ bridges, onClose }: { bridges: boolean; onClose()
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       size="lg"
       title={t("networks.createTitle")}
       description={t("networks.createDescription")}
@@ -888,6 +812,6 @@ function CreateNetworkDialog({ bridges, onClose }: { bridges: boolean; onClose()
           )}
         </>
       )}
-    </FormDialog>
+    </CreateSheet>
   );
 }

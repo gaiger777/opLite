@@ -1,9 +1,10 @@
 import { cn } from "cn";
-import { FileUp } from "lucide-react";
+import { FileUp, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { FieldA11y } from "@/components/Field";
+import { Button } from "@/components/ui/button";
 import { formatBytes } from "@/lib/format";
 
 /**
@@ -17,6 +18,7 @@ export function FilePicker({
   onChange,
   accept,
   disabled,
+  clearable = false,
   className,
   ...a11y
 }: {
@@ -26,6 +28,8 @@ export function FilePicker({
   /** 받을 확장자(`.iso`, `.ova,.ovf`)나 MIME 무늬(`image/*`) — 고른 파일도 끌어 놓은 파일도 이것으로 거른다 */
   accept?: string;
   disabled?: boolean;
+  /** 고른 파일을 지우는 × 단추를 보인다(고르지 않은 채로 되돌릴 수 있는 폼 — OVA 올리기) */
+  clearable?: boolean;
   className?: string;
 } & FieldA11y) {
   const { t } = useTranslation();
@@ -111,9 +115,27 @@ export function FilePicker({
       />
       <FileUp aria-hidden className="size-5" />
       {file ? (
-        <span className="max-w-full text-foreground">
-          <span className="font-medium break-all">{file.name}</span>
-          <span className="text-muted-foreground tabular-nums"> · {formatBytes(file.size)}</span>
+        <span className="flex max-w-full items-center gap-1 text-foreground">
+          <span>
+            <span className="font-medium break-all">{file.name}</span>
+            <span className="text-muted-foreground tabular-nums"> · {formatBytes(file.size)}</span>
+          </span>
+          {clearable && !disabled && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("filePicker.clear", { name: file.name })}
+              onClick={(e) => {
+                // 칸을 누른 것으로 치지 않는다(파일 고르기 창을 열지 않는다)
+                e.stopPropagation();
+                setRejected(false);
+                onChange(null);
+              }}
+            >
+              <X />
+            </Button>
+          )}
         </span>
       ) : (
         <span>{t("filePicker.drop")}</span>

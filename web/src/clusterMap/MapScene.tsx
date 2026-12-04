@@ -68,7 +68,17 @@ import {
   TILE,
   type TileCell,
 } from "@/clusterMap/layout";
-import { type Lod, lodFor, tilePx, tilesInView } from "@/clusterMap/lod";
+import {
+  aggregated,
+  type DenseLod,
+  type DenseView,
+  denseLevels,
+  denseView,
+  type Lod,
+  lodFor,
+  tilePx,
+  tilesInView,
+} from "@/clusterMap/lod";
 import type { MapNode } from "@/clusterMap/model";
 import {
   cellText,
@@ -325,7 +335,7 @@ function Text({
   );
 }
 
-const TAG_TONE: Record<Exclude<MarkTag, "alerts" | "fault">, TagTone> = {
+const TAG_TONE: Record<Exclude<MarkTag, "alerts" | "fault" | "hardware">, TagTone> = {
   offline: "danger",
   frozen: "info",
   maintenance: "warning",
@@ -335,6 +345,7 @@ const TAG_TONE: Record<Exclude<MarkTag, "alerts" | "fault">, TagTone> = {
   overcommit: "danger",
   gateway: "info",
   fence: "danger",
+  storage: "danger",
 };
 
 /** 판 하나: 면 셋(스토리지 레이어에 공유 풀이 있으면 앞 가장자리 띠). 이름 글은 글 층에 따로 — 노드·VM 타일이 가리지 않게. */
@@ -419,7 +430,7 @@ function Tags({ at, tags }: { at: Point; tags: { key: string; text: string; tone
 
 /**
  * 노드 블록의 그림(`memo` — 가리키기·초점·끌기에 다시 그리지 않는다). 원소 수는 `nodeElements`와 같다: 이름 글, 요약이면 면
- * 셋, 아니면 윗면 + 채움 면 둘(`IsoGauge` 꼴의 다각형 둘씩), 자세히면 부하 글, 꼬리표마다 알약·글, 줄무늬·과다 할당 띠,
+ * 셋(부하 레이어면 옆면 게이지 경로 하나 더), 아니면 윗면 + 채움 면 둘(`IsoGauge` 꼴의 다각형 둘씩), 자세히면 부하 글, 꼬리표마다 알약·글, 줄무늬·과다 할당 띠,
  * 레이어(받침·빗금·눈금·업링크 띠·펜싱 없음 둘레). 이름·부하 글·꼬리표는 여기가 아니라 글 층에 그린다(`nodeLabel` — 뒤에
  * 그리는 VM 타일·앞 줄 블록이 이름을 가리지 않게).
  */
@@ -448,9 +459,13 @@ const NodeShape = memo(function NodeShape({
   const loadOn = layers.has("load");
   const heat = loadOn && !offline ? item.heat : null;
   const base = offline ? FADED : NEUTRAL;
+  // 부하 레이어를 끄면 윗면은 메모리 할당률(같은 70·90% 문턱 — 화면 고도화 1 3일차), 모르면 중립
+  const alloc = !loadOn && !offline ? (info?.allocatedPct ?? null) : null;
   const topFill =
     heat === null
-      ? shade(base, "top")
+      ? alloc === null
+        ? shade(base, "top")
+        : shade(HEAT_COLOR[alloc >= 90 ? "hot" : alloc >= 70 ? "warm" : "cool"], "top")
       : heat === "unknown"
         ? `url(#${defs}-unknown)`
         : shade(HEAT_COLOR[heat], "top");
@@ -542,6 +557,7 @@ const NodeShape = memo(function NodeShape({
               strokeWidth={strokeWidth}
             />
           ))}
+          {marks.gauges && <SummaryGauges box={b} mem={load?.mem ?? 0} cpu={load?.cpu ?? 0} />}
         </>
       ) : (
         <>
@@ -582,8 +598,9 @@ const NodeShape = memo(function NodeShape({
 });
 
 /**
- * 노드 글의 자리와 내용: 이름·부하 글·꼬리표는 블록의 왼쪽(앞) 면 위에 — 블록 아래 바닥에 두면 앞 줄 블록의 이름과
- * 헷갈린다. 증인은 기둥 아래. 부하 글은 자세히 단계에만(`null`이면 없음).
+ * 노드 글의 자리와 내용: 이름·둘째 줄·꼬리표는 블록의 왼쪽(앞) 면 위에 — 블록 아래 바닥에 두면 앞 줄 블록의 이름과
+ * 헷갈린다. 증인은 기둥 아래. 둘째 줄은 타일·자세히 단계의 VM 수("VM n" — 화면 고도화 1 3일차)와 자세히면 부하 글(요약·
+ * 증인은 `null`).
  */
 function nodeLabel(
   item: NodeItem,
@@ -596,7 +613,8 @@ function nodeLabel(
   const witness = item.kind === "witness";
   const face = witness ? iso(b.x + b.w, b.y + b.d, b.z) : iso(b.x + b.w / 2, b.y + b.d, b.z + b.h);
   const textY = face.y + (witness ? 16 : 13);
-  const tagsY = textY + (lod === "detail" ? 16 : 4);
+  const second = !witness && lod !== "summary";
+  const tagsY = textY + (second ? 16 : 4);
   const tags = nodeMarks(item, layers, lod).tags.map((tag) => ({
     key: tag,
     text: tagLabel(t, tag, info),
@@ -607,16 +625,42 @@ function nodeLabel(
           ? info?.net?.severity === "down"
             ? "danger"
             : "warning"
-          : TAG_TONE[tag],
+          : tag === "hardware"
+            ? info?.hardware?.overall === "critical"
+              ? "danger"
+              : "warning"
+            : TAG_TONE[tag],
   }));
   const l = info?.load ?? null;
-  const load =
-    witness || lod !== "detail"
-      ? null
-      : l
-        ? t("clusterMap.loadShort", { cpu: Math.round(l.cpu), mem: Math.round(l.mem) })
-        : t("clusterMap.label.loadUnknown");
+  const c = item.counts;
+  const vms = t("clusterMap.vmCount", { count: c.running + c.busy + c.failed + c.stopped });
+  const load = !second
+    ? null
+    : lod !== "detail"
+      ? vms
+      : `${vms} · ${
+          l
+            ? t("clusterMap.loadShort", { cpu: Math.round(l.cpu), mem: Math.round(l.mem) })
+            : t("clusterMap.label.loadUnknown")
+        }`;
   return { x: face.x, textY, tagsY, tags, load };
+}
+
+/**
+ * 요약 단계의 옆면 게이지(화면 고도화 1): 왼쪽 메모리·오른쪽 CPU의 채움을 경로 하나로(노드당 원소 하나 — 100 노드 요약 예산
+ * 1500 안). 색은 둘 중 높은 쪽의 문턱 색(70·90%). 윗면의 상태 비율 막대와 면이 달라 겹치지 않는다.
+ */
+function SummaryGauges({ box, mem, cpu }: { box: Box; mem: number; cpu: number }) {
+  const pct = Math.max(mem, cpu);
+  return (
+    <path
+      d={facesPath([
+        gaugeFaces(box, "left", mem / 100).fill,
+        gaugeFaces(box, "right", cpu / 100).fill,
+      ])}
+      style={{ fill: shade(GAUGE_COLOR[pct >= 90 ? "hot" : pct >= 70 ? "warm" : "cool"], "left") }}
+    />
+  );
 }
 
 /** 옆면 하나를 채움(아래)과 나머지(위) 두 다각형으로 */
@@ -664,6 +708,10 @@ function tagLabel(t: Translate, tag: MarkTag, info: MapNode | undefined): string
       return t("clusterMap.tagFence");
     case "fault":
       return t("clusterMap.tagFault", { count: info?.net?.faults ?? 0 });
+    case "hardware":
+      return t("hardware.chip", { health: t(`hardware.health.${info?.hardware?.overall}`) });
+    case "storage":
+      return t("clusterMap.tagPool");
     default:
       return t(`clusterMap.label.${tag}`);
   }
@@ -737,23 +785,48 @@ const Piece = memo(function Piece({
   }
 });
 
-/** 칸 위 글(자세히: 이름 앞 8자, "+N")과 규칙 어김 삼각형 */
+/** 묶음의 상태별 수 글(상태 막대 차례 — 켜짐·바뀌는 중·실패·꺼짐) */
+const BAR_MARK = { running: "▶", busy: "↻", failed: "✕", stopped: "■" } as const;
+
+/** 칸 위 글(자세히: 이름 앞 8자, "+N")과 규칙 어김 삼각형, 묶음 노드는 윗면 앞쪽에 상태별 수 글 하나 */
 function CellMarks({
   node,
   lod,
+  dense,
   vmNames,
   t,
 }: {
   node: NodeItem;
   lod: Lod;
+  dense: DenseView;
   vmNames: ReadonlyMap<string, string>;
   t: Translate;
 }) {
+  if (dense.agg.has(node.key)) {
+    const b = node.box;
+    const at = iso(b.x + b.w / 2, b.y + b.d - 10, b.z + b.h);
+    return (
+      <text
+        x={round(at.x)}
+        y={round(at.y + 3)}
+        textAnchor="middle"
+        fontSize={9}
+        fontWeight={600}
+        style={{ fill: "var(--foreground)" }}
+        stroke="var(--background)"
+        strokeWidth={2}
+        paintOrder="stroke"
+        aria-hidden
+      >
+        {node.bars.map((bar) => `${BAR_MARK[bar.tone]}${bar.count}`).join(" ")}
+      </text>
+    );
+  }
   const cells = node.grid?.cells ?? [];
   return (
     <>
       {cells.map((cell) =>
-        cellText(node, cell, lod) ? (
+        cellText(node, cell, lod, dense) ? (
           <CellText
             key={cell.key}
             cell={cell}
@@ -869,7 +942,8 @@ export interface MapSceneProps {
   /** 요약 단계에서 `]`: 그 노드의 VM 목록 */
   onSummaryEnter(nodeKey: string, owner: Element | null): void;
   onFocusChange?(focus: Focus | null): void;
-  onLod?(lod: Lod): void;
+  /** 단계와 노드별 단계(묶음·이름 — 화면 고도화 1 3일차)가 바뀜 */
+  onLod?(lod: Lod, dense: DenseView): void;
   /** 가리킨·초점 원소의 카드 몸통 */
   renderCard(key: string): ReactNode;
   /** 끌어 옮기기(계획 71 §10) — 쪽이 그림을 `DndProvider` 안에 두고 준다. 없으면 끌기가 없다. */
@@ -917,21 +991,36 @@ export function MapScene(props: MapSceneProps) {
   const viewport = useIsoViewport(fit, { wheelZoom: !props.panY });
   const { view, attach, handlers, zoomIn, zoomOut, reset, reveal, pan } = viewport;
 
-  // 자세히 보기 단계(문턱 둘레 이력 — 지난 단계를 기억)
+  const [focus, setFocus] = useState<Focus | null>(null);
+  // 자세히 보기 단계(문턱 둘레 이력 — 지난 단계를 기억). VM이 많은 노드는 촘촘한 격자 칸의 화면 크기로 노드마다 묶음·격자·
+  // 이름(화면 고도화 1 3일차) — 묶음 노드의 타일은 그리지 않으므로 단계 고르기의 타일 수에서 뺀다. 초점이 칸에 든 노드는
+  // 묶지 않는다(`]`·`?focus=vm:`로 들어가면 그 노드만 격자로 펼침 — 키보드로 모든 VM에 닿음).
+  const screenTile = tilePx(view, size);
+  const [prevDense, setPrevDense] = useState<{ key: string; levels: Map<string, DenseLod> }>();
+  const denseNow = denseLevels(scene, screenTile, prevDense?.levels);
+  const levelsKey = [...denseNow].join(";");
+  if (levelsKey !== prevDense?.key) {
+    setPrevDense({ key: levelsKey, levels: denseNow });
+  }
+  const entered = focus?.kind === "tile" ? focus.node : null;
+  const aggKey = [...aggregated(denseNow)].filter((k) => k !== entered).join(",");
+  const agg = useMemo(() => new Set(aggKey ? aggKey.split(",") : []), [aggKey]);
+  const shown = tilesInView(scene, view, agg);
   const [prevLod, setPrevLod] = useState<Lod | null>(null);
-  const lod = lodFor(
-    { tilePx: tilePx(view, size), vms: scene.tiles.size, inView: tilesInView(scene, view) },
-    prevLod ?? undefined,
-  );
+  const lod = lodFor({ tilePx: screenTile, vms: shown, inView: shown }, prevLod ?? undefined);
   if (lod !== prevLod) {
     setPrevLod(lod);
   }
-  const paths = useMemo(() => scenePaths(scene, lod), [scene, lod]);
+  const nowDense = denseView(scene, denseNow, agg, lod, view);
+  const namedKey = [...nowDense.named].join(",");
+  // 묶음·이름이 바뀔 때만 새 값(경로·칸 글을 확대·이동마다 다시 셈하지 않게)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const dense = useMemo(() => nowDense, [lod, agg, namedKey]);
+  const paths = useMemo(() => scenePaths(scene, lod, dense.agg), [scene, lod, dense.agg]);
   const layersKey = layers.join(",");
   const haLayer = layers.includes("ha");
   const showRecs = layers.includes("recommendations");
 
-  const [focus, setFocus] = useState<Focus | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [announce, setAnnounce] = useState("");
@@ -951,19 +1040,19 @@ export function MapScene(props: MapSceneProps) {
       ? focus.key
       : focusNode;
   const netOn = layers.includes("network");
-  const hitNet = { ports: netOn, rails: netOn };
+  const hitNet = { ports: netOn, rails: netOn, agg: dense.agg };
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const press = useRef<{ x: number; y: number } | null>(null);
   const latest = useRef(props);
   // 포인터 사건·프레임 사이에 읽는 지금 값(끌기의 칸 찾기·가장자리 보기 옮기기)
-  const now = useRef({ lod, view, pan, reduced });
+  const now = useRef({ lod, dense, view, pan, reduced });
   useLayoutEffect(() => {
     latest.current = props;
-    now.current = { lod, view, pan, reduced };
+    now.current = { lod, dense, view, pan, reduced };
   });
   const { onLod, onFocusChange } = props;
-  useEffect(() => onLod?.(lod), [onLod, lod]);
+  useEffect(() => onLod?.(lod, dense), [onLod, lod, dense]);
   useEffect(() => onFocusChange?.(focus), [onFocusChange, focus]);
 
   const nodeEl = (key: string): SVGGElement | null =>
@@ -1060,7 +1149,13 @@ export function MapScene(props: MapSceneProps) {
   const findNode = useCallback((p: DndPoint): string | null => {
     const svg = svgRef.current;
     const at = svg ? toScene(svg, p.x, p.y) : null;
-    const hit = at ? hitTest(latest.current.scene, now.current.lod, at) : null;
+    const hit = at
+      ? hitTest(latest.current.scene, now.current.lod, at, {
+          ports: false,
+          rails: false,
+          agg: now.current.dense.agg,
+        })
+      : null;
     const key = hit
       ? hit.kind === "node"
         ? hit.key
@@ -1131,7 +1226,7 @@ export function MapScene(props: MapSceneProps) {
   const tileAt = (e: React.PointerEvent): { key: string; node: string } | null => {
     const svg = svgRef.current;
     const p = svg ? toScene(svg, e.clientX, e.clientY) : null;
-    const hit = p ? hitTest(scene, lod, p) : null;
+    const hit = p ? hitTest(scene, lod, p, { ports: false, rails: false, agg: dense.agg }) : null;
     return hit?.kind === "tile" ? hit : null;
   };
   /** 들기 시작: 원래 노드를 기억하고(꼬리표·Esc로 돌아올 곳), 취소하면 틀이 초점을 그 노드로 돌린다. */
@@ -1301,7 +1396,8 @@ export function MapScene(props: MapSceneProps) {
     }
     const tile = scene.tiles.get(lit);
     if (tile) {
-      return tile.cell.box;
+      // 묶음 노드의 칸은 그리지 않으므로(홈이 고른 VM 등) 그 노드를 두른다
+      return dense.agg.has(tile.node.key) ? tile.node.box : tile.cell.box;
     }
     const port = scene.ports.get(lit);
     if (port) {
@@ -1408,12 +1504,19 @@ export function MapScene(props: MapSceneProps) {
             ))}
             {lod !== "summary" &&
               band.nodes.map((n) => (
-                <CellMarks key={`t:${n.key}`} node={n} lod={lod} vmNames={props.vmNames} t={t} />
+                <CellMarks
+                  key={`t:${n.key}`}
+                  node={n}
+                  lod={lod}
+                  dense={dense}
+                  vmNames={props.vmNames}
+                  t={t}
+                />
               ))}
           </>,
         ]),
       ),
-    [paths, defs, haLayer, lod, props.vmNames, t],
+    [paths, defs, haLayer, lod, dense, props.vmNames, t],
   );
   const railName = props.railName;
   // 밝힌 레일·포트의 선(원소 하나 — 가리키기마다 블록·경로를 다시 그리지 않음)
@@ -1706,12 +1809,19 @@ export function MapScene(props: MapSceneProps) {
   );
 }
 
-/** "문제만" 거르기의 문제: 오프라인·유지보수·경보·부하 90% 이상·실패 VM */
+const PROBLEM_TAGS: ReadonlySet<NodeItem["tags"][number]> = new Set([
+  "offline",
+  "maintenance",
+  "alerts",
+  "hardware",
+  "fence",
+  "storage",
+]);
+
+/** "문제만" 거르기의 문제: 오프라인·유지보수·경보·하드웨어 이상·펜스 확인 실패·준비 안 된 풀·부하 90% 이상·실패 VM·링크 장애 */
 function problem(n: NodeItem): boolean {
   return (
-    n.tags.includes("offline") ||
-    n.tags.includes("maintenance") ||
-    n.tags.includes("alerts") ||
+    n.tags.some((tag) => PROBLEM_TAGS.has(tag)) ||
     n.heat === "hot" ||
     n.counts.failed > 0 ||
     (n.layers?.net?.faults ?? 0) > 0

@@ -33,15 +33,19 @@ beforeEach(() =>
 
 const onB = vm("web", "stopped", { spec: { ...vm("web", "stopped").spec, node: "n2" } });
 
-it("shows the node header with state, summary cards and main actions", async () => {
+it("shows the node header with state, a facts line and main actions", async () => {
   mockLists({ node: [DOWN], vm: [onB] });
   const { container } = renderPage(<NodeDetailPage />, at);
   expect(await screen.findByRole("heading", { level: 1, name: "node-b" })).toBeInTheDocument();
-  expect(screen.getByText("Offline")).toHaveAttribute("data-slot", "status-chip");
-  const cards = screen.getByText("API address").closest("dl")!;
-  expect(within(cards).getByText("10.0.0.1")).toBeInTheDocument();
-  expect(within(cards).getByText("16 GiB")).toBeInTheDocument();
-  await waitFor(() => expect(cards).toHaveTextContent("VMs1"));
+  const title = screen.getByRole("heading", { level: 1 }).parentElement!;
+  expect(within(title).getByText("Offline")).toHaveAttribute("data-slot", "status-chip");
+  // 요약 카드 대신 사실 한 줄(계획 85-4): 주소 · CPU · 메모리 · VM 수
+  const facts = screen.getByText("API address").closest("dl")!;
+  expect(facts).toHaveAttribute("data-slot", "facts-line");
+  expect(within(facts).getByText("10.0.0.1")).toBeInTheDocument();
+  expect(within(facts).getByText("8 CPUs")).toBeInTheDocument();
+  expect(within(facts).getByText("16 GiB")).toBeInTheDocument();
+  await waitFor(() => expect(within(facts).getByText("1 VM")).toBeInTheDocument());
   expect(screen.getByRole("button", { name: "Enter maintenance" })).toBeInTheDocument();
   // 꺼진 노드는 비우지 못한다(이유와 함께 막힘).
   expect(screen.getByRole("button", { name: "Drain node…" })).toHaveAttribute(
@@ -63,9 +67,13 @@ it("shows maintenance before the server answers and rolls back on failure", asyn
   );
   renderPage(<NodeDetailPage />, at);
   await userEvent.click(await screen.findByRole("button", { name: "Enter maintenance" }));
+  // 켜기는 먼저 묻는다(계획 85-4)
+  const confirm = await screen.findByRole("alertdialog", { name: "Put node-b into maintenance?" });
+  await userEvent.click(within(confirm).getByRole("button", { name: "Enter maintenance" }));
   // 낙관적: 응답 전에 칩과 단추가 바뀐다.
+  // (확인 대화상자가 응답을 기다리는 동안 뒤 화면은 가려져 있다 — hidden)
   expect(await screen.findByText("Maintenance")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "End maintenance" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "End maintenance", hidden: true })).toBeInTheDocument();
   answer();
   expect(
     await screen.findByText("node-b: Someone else changed it first. Reload and try again."),
@@ -163,8 +171,9 @@ it("asks the AI assistant about the node from the header menu", async () => {
   expect(screen.queryByRole("menuitem", { name: "Ask AI" })).not.toBeInTheDocument();
 });
 
-// 계획 86-5: 오버커밋 한도가 있으면 요약에 "CPU 할당 70 / 64 vCPU 초과 · 물리 8 · 이 노드 8배"
-it("shows the allocation against this node's limit in the summary", async () => {
+// 계획 86-5: 오버커밋 한도가 있으면 할당은 할당 가능(물리 × 배율)에 대어 "CPU 할당 70 / 64 vCPU 초과 · 물리 8 · 이 노드 8배" —
+// 계획 85-4부터 머리 요약 카드가 아니라 개요 탭의 할당 막대
+it("shows the allocation against this node's limit on the overview", async () => {
   mockLists({ node: [{ ...DOWN, status: { ...DOWN.status, online: true } }], vm: [] });
   server.use(
     http.get(apiUrl("/capacity"), () =>
@@ -186,21 +195,32 @@ it("shows the allocation against this node's limit in the summary", async () => 
     ),
   );
   const { container } = renderPage(<NodeDetailPage />, at);
-  const cards = (await screen.findByText("API address")).closest("dl")!;
-  const cpu = await within(cards).findByText("CPU allocated");
-  expect(cpu.nextElementSibling).toHaveTextContent("70 / 64 vCPUOver");
-  expect(cpu.nextElementSibling).toHaveTextContent("8 physical · this node ×8");
-  const memory = within(cards).getByText("Memory allocated");
-  expect(memory.nextElementSibling).toHaveTextContent(
-    "4 GiB / 16 GiB16 GiB physical · this node ×1",
+  const alloc = await screen.findByRole("region", { name: "Allocation & disks" });
+  const cpu = (await within(alloc).findByText("CPU allocated")).parentElement!;
+  expect(within(cpu).getByRole("meter", { name: /CPU allocated/ })).toHaveTextContent(
+    "70 / 64 vCPU",
   );
+  expect(cpu).toHaveTextContent("Over");
+  expect(cpu).toHaveTextContent("8 physical · this node ×8");
+  const memory = within(alloc).getByText("Memory allocated").parentElement!;
+  expect(memory).toHaveTextContent("4 GiB / 16 GiB");
+  expect(memory).toHaveTextContent("16 GiB physical · this node ×1");
+  // 머리의 사실 줄에는 할당이 없다
+  expect(screen.getByText("API address").closest("dl")).not.toHaveTextContent("allocated");
   await expectNoAxeViolations(container, { disable: ["region"] });
 });
 
-it("keeps the summary as before without limits", async () => {
-  mockLists({ node: [DOWN], vm: [] });
+it("measures allocation against the physical size without limits", async () => {
+  mockLists({ node: [{ ...DOWN, status: { ...DOWN.status, online: true } }], vm: [] });
+  const defined = { ...CAP_B, cpu: { ...CAP_B.cpu, vcpus_defined: 6 } };
+  server.use(
+    http.get(apiUrl("/capacity"), () => HttpResponse.json({ ...CAPACITY, nodes: [defined] })),
+  );
   renderPage(<NodeDetailPage />, at);
-  const cards = (await screen.findByText("API address")).closest("dl")!;
-  await waitFor(() => expect(cards).toHaveTextContent("VMs0"));
-  expect(within(cards).queryByText("CPU allocated")).not.toBeInTheDocument();
+  const alloc = await screen.findByRole("region", { name: "Allocation & disks" });
+  const cpu = (await within(alloc).findByText("CPU allocated")).parentElement!;
+  // 만든 VM의 vCPU ÷ 물리 스레드
+  expect(within(cpu).getByRole("meter", { name: /CPU allocated/ })).toHaveTextContent("6 / 8 vCPU");
+  expect(cpu).not.toHaveTextContent("physical");
+  expect(cpu).not.toHaveTextContent("Over");
 });

@@ -139,7 +139,7 @@ export function useClusterHealth(clusterRead: boolean): {
 
   if (clusterRead) {
     // 멤버 표(투표 멤버·위트니스 설명)가 있는 클러스터 화면으로
-    const tile = { id: "quorum", label: t("home.health.quorum"), to: "/cluster" } as const;
+    const tile = { id: "quorum", label: t("home.health.quorum"), to: "/nodes" } as const;
     const q = quorumOf(cluster.data?.members ?? []);
     if (!cluster.data) {
       tiles.push({ ...tile, ...waiting(cluster) });
@@ -300,7 +300,7 @@ export function useClusterHealth(clusterRead: boolean): {
     ).length;
     const failedText = failedTasks > 0 ? [t("home.failedTasks", { count: failedTasks })] : [];
     const failedLink = failedTasks > 0 && (
-      <Link to="/tasks?failed=1" className={cn(SMALL_LINK, "text-warning-fg")}>
+      <Link to="/tasks?status=failed&period=24h" className={cn(SMALL_LINK, "text-warning-fg")}>
         {failedText[0]}
       </Link>
     );
@@ -455,7 +455,8 @@ function Tile({ tile }: { tile: HealthTile }) {
     >
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_COLOR[tile.tone])} />
-        <span id={id} className="truncate">
+        {/* 좁은 타일은 이름을 두 줄로(잘라 버리지 않게) */}
+        <span id={id} className="min-w-0 break-keep">
           {tile.label}
         </span>
         {tile.tone !== "neutral" && tile.tone !== "success" && (

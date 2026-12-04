@@ -17,6 +17,7 @@ import {
   vm,
 } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 afterEach(() => {
@@ -131,7 +132,7 @@ it("shows the empty state before SDN is set up", async () => {
   expect(await screen.findByText("No load balancers")).toBeVisible();
   expect(
     await screen.findByText(
-      "Load balancers need SDN set up first, under Infrastructure › Networking › SDN.",
+      "Load balancers need SDN set up first, under Infrastructure › Networking › SDN status.",
     ),
   ).toBeVisible();
   expect(screen.getByRole("button", { name: "Create a load balancer" })).toBeDisabled();
@@ -323,7 +324,7 @@ it("edits only the changed fields with If-Match and deletes", async () => {
       affinity_secs: null,
     },
   });
-  await user.click(await screen.findByRole("button", { name: "Delete web-lb" }));
+  await user.click((await rowMenuItem("web-lb", "Delete"))!);
   await user.click(await screen.findByRole("button", { name: "Delete" }));
   await waitFor(() => expect(sent).toHaveLength(2));
   expect(sent[1]).toEqual({ method: "DELETE", ifMatch: "9" });

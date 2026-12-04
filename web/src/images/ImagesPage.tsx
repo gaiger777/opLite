@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Plus, Trash2 } from "lucide-react";
+import { Download, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,17 +9,11 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
+import { RowActions, useOpener } from "@/components/RowActions";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { AddImageDialog } from "@/images/AddImageDialog";
 import { ImageDownloadDialog } from "@/images/ImageDownloadDialog";
 import { activeDownloads, type Arch, ARCHES, type CatalogEntry } from "@/images/images";
@@ -27,6 +21,11 @@ import { describeProgress } from "@/tasks/tasks";
 
 /** 카탈로그 질의 키(아키텍처마다) */
 export const CATALOG_KEY = ["image-catalog"] as const;
+
+/** 주소 쿼리의 거름 키 */
+const ARCH_KEY = ["arch"];
+/** 이미지 칸은 이름 + id 두 줄이다 */
+const FIT = { rowHeight: 52 };
 
 /**
  * 이미지 라이브러리: 내장 카탈로그와 관리자 항목(아키텍처로 거름), 이미 받은 볼륨, 받는 중 진행률. 항목을 풀에 받고 원하면
@@ -36,7 +35,10 @@ export function ImagesPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
   const queryClient = useQueryClient();
-  const [arch, setArch] = useState<Arch | null>(null);
+  const state = useTableState("images", ARCH_KEY);
+  // 아키텍처 거름은 주소(`?arch=`)의 칩이고, 서버도 그 아키텍처만 준다
+  const chosen = state.get("arch");
+  const arch = (ARCHES as readonly string[]).includes(chosen) ? (chosen as Arch) : null;
   // 카탈로그 목록은 루트 `system.read`다(서버 `Root(SystemRead)`). 없으면 묻지 않고 한 줄로 알린다.
   const readable = perms.has("system.read");
   const catalog = useQuery({
@@ -48,6 +50,7 @@ export function ImagesPage() {
   const [downloading, setDownloading] = useState<CatalogEntry | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<CatalogEntry | null>(null);
+  const opener = useOpener();
   const write = perms.anywhere("storage.allocate");
   const admin = perms.can("write", "settings");
   const items = catalog.data?.items ?? [];
@@ -58,7 +61,6 @@ export function ImagesPage() {
   useEffect(() => {
     void queryClient.invalidateQueries({ queryKey: CATALOG_KEY });
   }, [finished, queryClient]);
-  const columns = write || admin ? 7 : 6;
 
   if (!readable) {
     return (
@@ -67,6 +69,87 @@ export function ImagesPage() {
         <p className="text-sm text-muted-foreground">{t("images.needsRead")}</p>
       </div>
     );
+  }
+
+  const labelOf = (entry: CatalogEntry) => `${entry.title} (${entry.arch})`;
+  const columns: Column<CatalogEntry>[] = [
+    {
+      id: "image",
+      header: t("images.image"),
+      value: (entry) => entry.title,
+      cell: (entry) => (
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate font-medium">{entry.title}</span>
+          <span className="truncate font-mono text-xs text-muted-foreground">{entry.id}</span>
+        </span>
+      ),
+    },
+    { id: "arch", header: t("images.arch"), value: (e) => e.arch, cell: (e) => e.arch },
+    {
+      id: "firmware",
+      header: t("vms.firmware"),
+      priority: 2,
+      cell: (entry) => entry.firmware.toUpperCase(),
+    },
+    {
+      id: "checksum",
+      header: t("images.checksum"),
+      priority: 3,
+      cell: (entry) => t(`images.checksums.${entry.checksum.kind}`),
+    },
+    {
+      id: "source",
+      header: t("images.source"),
+      priority: 2,
+      cell: (entry) => (
+        <Badge variant={entry.source === "builtin" ? "outline" : "secondary"}>
+          {t(`images.sources.${entry.source}`)}
+        </Badge>
+      ),
+    },
+    {
+      id: "volumes",
+      header: t("images.volumes"),
+      className: "whitespace-normal",
+      cell: (entry) => (
+        <>
+          {entry.volumes.length > 0 ? entry.volumes.join(", ") : "—"}
+          {activeDownloads(entry, tasks.data ?? []).map((task) => (
+            <span key={task.id} className="block text-xs text-muted-foreground">
+              {describeProgress(task, t) ?? t("images.queued")}
+            </span>
+          ))}
+        </>
+      ),
+    },
+  ];
+  if (write || admin) {
+    columns.push({
+      id: "menu",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (entry) => (
+        <RowActions
+          name={labelOf(entry)}
+          primary={
+            write && {
+              id: "download",
+              label: t("images.download"),
+              onSelect: (el) => opener.from(el, () => setDownloading(entry)),
+            }
+          }
+          items={[
+            admin &&
+              entry.source === "custom" && {
+                id: "delete",
+                label: t("common.delete"),
+                destructive: true,
+                onSelect: (el) => opener.from(el, () => setRemoving(entry)),
+              },
+          ]}
+        />
+      ),
+    });
   }
 
   return (
@@ -85,119 +168,61 @@ export function ImagesPage() {
           )
         }
       />
-      <div role="group" aria-label={t("images.arch")} className="flex flex-wrap gap-2">
-        {[null, ...ARCHES].map((a) => (
-          <Button
-            key={a ?? "all"}
-            variant={arch === a ? "secondary" : "outline"}
-            size="sm"
-            aria-pressed={arch === a}
-            onClick={() => setArch(a)}
-          >
-            {a ?? t("images.allArches")}
-          </Button>
-        ))}
-      </div>
-      {catalog.isSuccess && items.length === 0 && arch === null ? (
-        <EmptyState
-          icon={Download}
-          title={t("images.empty")}
-          description={t("help.images.empty")}
-          help="images.page"
-          action={
-            admin && (
-              <Button onClick={() => setAdding(true)}>
-                <Plus />
-                {t("images.add")}
-              </Button>
-            )
-          }
-        />
-      ) : (
-        <Table aria-labelledby="images-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("images.image")}</TableHead>
-              <TableHead>{t("images.arch")}</TableHead>
-              <TableHead>{t("vms.firmware")}</TableHead>
-              <TableHead>{t("images.checksum")}</TableHead>
-              <TableHead>{t("images.source")}</TableHead>
-              <TableHead>{t("images.volumes")}</TableHead>
-              {(write || admin) && (
-                <TableHead>
-                  <span className="sr-only">{t("vms.actions")}</span>
-                </TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.length === 0 && (
-              <TableMessage colSpan={columns} query={catalog} empty={t("images.empty")} />
-            )}
-            {items.map((entry) => {
-              const active = activeDownloads(entry, tasks.data ?? []);
-              const label = `${entry.title} (${entry.arch})`;
-              return (
-                <TableRow key={`${entry.id}/${entry.arch}`}>
-                  <TableCell>
-                    <span className="font-medium">{entry.title}</span>
-                    <span className="block font-mono text-xs text-muted-foreground">
-                      {entry.id}
-                    </span>
-                  </TableCell>
-                  <TableCell>{entry.arch}</TableCell>
-                  <TableCell>{entry.firmware.toUpperCase()}</TableCell>
-                  <TableCell>{t(`images.checksums.${entry.checksum.kind}`)}</TableCell>
-                  <TableCell>
-                    <Badge variant={entry.source === "builtin" ? "outline" : "secondary"}>
-                      {t(`images.sources.${entry.source}`)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    {entry.volumes.length > 0 ? entry.volumes.join(", ") : "—"}
-                    {active.map((task) => (
-                      <span key={task.id} className="block text-xs text-muted-foreground">
-                        {describeProgress(task, t) ?? t("images.queued")}
-                      </span>
-                    ))}
-                  </TableCell>
-                  {(write || admin) && (
-                    <TableCell className="text-right whitespace-nowrap">
-                      {write && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("images.downloadNamed", { name: label })}
-                          onClick={() => setDownloading(entry)}
-                        >
-                          <Download />
-                        </Button>
-                      )}
-                      {admin && entry.source === "custom" && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("common.deleteNamed", { name: label })}
-                          onClick={() => setRemoving(entry)}
-                        >
-                          <Trash2 />
-                        </Button>
-                      )}
-                    </TableCell>
-                  )}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="images"
+        labelledBy="images-title"
+        rows={items}
+        columns={columns}
+        rowId={(entry) => `${entry.id}/${entry.arch}`}
+        rowName={labelOf}
+        query={catalog}
+        state={state}
+        search={(entry) => `${entry.title} ${entry.id} ${entry.os}`}
+        chips
+        filters={[
+          {
+            id: "arch",
+            label: t("images.arch"),
+            options: ARCHES.map((a) => ({ value: a, label: a })),
+            test: (entry, value) => entry.arch === value,
+          },
+        ]}
+        pageSize="fit"
+        fit={FIT}
+        empty={t("images.empty")}
+        emptyState={
+          arch === null ? (
+            <EmptyState
+              icon={Download}
+              title={t("images.empty")}
+              description={t("help.images.empty")}
+              help="images.page"
+              action={
+                admin && (
+                  <Button onClick={() => setAdding(true)}>
+                    <Plus />
+                    {t("images.add")}
+                  </Button>
+                )
+              }
+            />
+          ) : undefined
+        }
+      />
       {downloading && (
-        <ImageDownloadDialog entry={downloading} onClose={() => setDownloading(null)} />
+        <ImageDownloadDialog
+          entry={downloading}
+          onClose={() => {
+            setDownloading(null);
+            opener.back();
+          }}
+        />
       )}
       {adding && <AddImageDialog onClose={() => setAdding(false)} />}
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}
+        returnFocus={opener.ref}
         title={t("images.removeTitle", { name: removing?.title, arch: removing?.arch })}
         description={t("images.removeDescription")}
         confirmLabel={t("common.delete")}

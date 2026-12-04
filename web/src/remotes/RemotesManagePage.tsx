@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
@@ -11,20 +11,14 @@ import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
-import { Badge } from "@/components/ui/badge";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
+import { RowActions } from "@/components/RowActions";
+import { ChipSlot, StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { type RemoteView, useRemotes } from "@/remotes/remotes";
 import { validName } from "@/vms/form";
@@ -42,7 +36,79 @@ export function RemotesManagePage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["remotes"] });
+  const state = useTableState("remotes");
+  const navigate = useNavigate();
   const list = remotes.data ?? [];
+  const reach = [t("remotes.reachable"), t("remotes.unreachable")];
+  const columns: Column<RemoteView>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (remote) => remote.name,
+      className: "font-medium",
+      cell: (remote) => (
+        <Link
+          to={`/remotes/${encodeURIComponent(remote.name)}`}
+          className="underline-offset-4 hover:underline"
+        >
+          {remote.name}
+        </Link>
+      ),
+    },
+    {
+      id: "state",
+      header: t("common.state"),
+      value: (remote) => (remote.status.reachable ? 0 : 1),
+      cell: (remote) => (
+        <ChipSlot labels={reach}>
+          <StatusChip tone={remote.status.reachable ? "success" : "danger"}>
+            {t(remote.status.reachable ? "remotes.reachable" : "remotes.unreachable")}
+          </StatusChip>
+        </ChipSlot>
+      ),
+    },
+    {
+      id: "url",
+      header: t("remotes.url"),
+      className: "max-w-96 truncate font-mono text-xs",
+      cell: (remote) => <span title={remote.url}>{remote.url}</span>,
+    },
+    {
+      id: "actions",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (remote) => (
+        <RowActions
+          name={remote.name}
+          primary={{
+            id: "open",
+            label: t("table.open"),
+            onSelect: () => void navigate(`/remotes/${encodeURIComponent(remote.name)}`),
+          }}
+          items={[
+            {
+              id: "edit",
+              label: t("table.edit"),
+              onSelect: (el) => {
+                opener.current = el;
+                setDialog({ remote });
+              },
+            },
+            {
+              id: "delete",
+              label: t("common.delete"),
+              destructive: true,
+              onSelect: (el) => {
+                opener.current = el;
+                setDeleting(remote);
+                setDeleteOpen(true);
+              },
+            },
+          ]}
+        />
+      ),
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -63,88 +129,38 @@ export function RemotesManagePage() {
           </Button>
         }
       />
-      {remotes.isSuccess && list.length === 0 ? (
-        <EmptyState
-          title={t("remotes.empty")}
-          description={t("help.remotes.empty")}
-          diagram="replicationDr"
-          help="remotes.page"
-          action={
-            <Button
-              onClick={(e) => {
-                opener.current = e.currentTarget;
-                setDialog({ remote: null });
-              }}
-            >
-              <Plus />
-              {t("remotes.addTitle")}
-            </Button>
-          }
-        />
-      ) : (
-        <Table aria-labelledby="remotes-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("remotes.url")}</TableHead>
-              <TableHead>{t("common.state")}</TableHead>
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.length === 0 && (
-              <TableMessage colSpan={4} query={remotes} empty={t("remotes.empty")} />
-            )}
-            {list.map((remote) => (
-              <TableRow key={remote.id}>
-                <TableCell className="font-medium">
-                  <Link
-                    to={`/remotes/${encodeURIComponent(remote.name)}`}
-                    className="underline-offset-4 hover:underline"
-                  >
-                    {remote.name}
-                  </Link>
-                </TableCell>
-                <TableCell className="font-mono text-xs">{remote.url}</TableCell>
-                <TableCell>
-                  {remote.status.reachable ? (
-                    <Badge>{t("remotes.reachable")}</Badge>
-                  ) : (
-                    <Badge variant="destructive">{t("remotes.unreachable")}</Badge>
-                  )}
-                </TableCell>
-                <TableCell className="text-right">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("remotes.editNamed", { name: remote.name })}
-                    onClick={(e) => {
-                      opener.current = e.currentTarget;
-                      setDialog({ remote });
-                    }}
-                  >
-                    <Pencil />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("common.deleteNamed", { name: remote.name })}
-                    onClick={(e) => {
-                      opener.current = e.currentTarget;
-                      setDeleting(remote);
-                      setDeleteOpen(true);
-                    }}
-                  >
-                    <Trash2 />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="remotes"
+        labelledBy="remotes-title"
+        rows={list}
+        columns={columns}
+        rowId={(remote) => remote.id}
+        rowName={(remote) => remote.name}
+        query={remotes}
+        state={state}
+        search={(remote) => `${remote.name} ${remote.url}`}
+        pageSize="fit"
+        empty={t("remotes.empty")}
+        emptyState={
+          <EmptyState
+            title={t("remotes.empty")}
+            description={t("help.remotes.empty")}
+            diagram="replicationDr"
+            help="remotes.page"
+            action={
+              <Button
+                onClick={(e) => {
+                  opener.current = e.currentTarget;
+                  setDialog({ remote: null });
+                }}
+              >
+                <Plus />
+                {t("remotes.addTitle")}
+              </Button>
+            }
+          />
+        }
+      />
       {dialog && (
         <RemoteDialog
           remote={dialog.remote}

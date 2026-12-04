@@ -90,10 +90,11 @@ it("adds the same two items to a list row menu", async () => {
   mockLists({ "ha-group": [group], node: [NODE] });
   const asked = mockConfig();
   renderPage(<HaGroupsPage />, { path: "/ha-groups" });
-  await user.click(await screen.findByRole("button", { name: "More for rack-a" }));
+  await user.click(await screen.findByRole("button", { name: "Actions for rack-a" }));
   expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual([
     "Change history…",
     "Export as YAML",
+    "Delete",
   ]);
   await user.click(screen.getByRole("menuitem", { name: "Change history…" }));
   await screen.findByRole("dialog", { name: "Change history of rack-a" });

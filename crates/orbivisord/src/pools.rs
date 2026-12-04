@@ -141,7 +141,16 @@ impl MountOps for SystemMount {
                 total_bytes: st.f_blocks * st.f_frsize,
                 available_bytes: st.f_bavail * st.f_frsize,
             },
-            device: Some(format!("dev:{dev}")),
+            // 같은 파일시스템이면 같은 이름(디스크 묶기의 열쇠): 마운트 원본(`/dev/mapper/rl-root`), 모르면 번호
+            device: Some(
+                self.mountinfo()
+                    .ok()
+                    .and_then(|info| {
+                        let (major, minor) = orbivisor_driver::mounts::split_dev(dev);
+                        orbivisor_driver::mounts::mount_source(&info, major, minor)
+                    })
+                    .unwrap_or_else(|| format!("dev:{dev}")),
+            ),
         })
     }
 

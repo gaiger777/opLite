@@ -10,6 +10,7 @@ import { resetTasks } from "@/tasks/tasks";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE, pool, task, vm } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 import { VmDetailPage } from "@/vms/VmDetailPage";
 
@@ -206,7 +207,7 @@ describe("exports view", () => {
     setup();
     const { container } = renderPage(<ExportsPage />, { path: "/vm-exports" });
     const table = await screen.findByRole("table", { name: "Exports" });
-    const ready = within(table).getByRole("row", { name: /080000/ });
+    const ready = await within(table).findByRole("row", { name: /080000/ });
     expect(ready).toHaveTextContent("3 GiB");
     expect(ready).toHaveTextContent("Ready");
     expect(ready).toHaveTextContent("2 warnings");
@@ -231,7 +232,7 @@ describe("exports view", () => {
     const user = userEvent.setup();
     const deleted = setup();
     renderPage(<ExportsPage />, { path: "/vm-exports" });
-    await user.click(await screen.findByRole("button", { name: "Delete web-20261125-080000" }));
+    await user.click((await rowMenuItem("web-20261125-080000", "Delete"))!);
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }),
     );
@@ -254,21 +255,23 @@ describe("exports view", () => {
       ),
     );
     renderPage(<ExportsPage />, { path: "/vm-exports" });
-    const table = await screen.findByRole("table", { name: "Exports" });
-    const del = (name: string) =>
-      within(table).queryByRole("button", { name: `Delete web-20261125-${name}` });
-    expect(del("080000")).toBeInTheDocument();
-    expect(del("110000")).toBeInTheDocument();
-    expect(del("090000")).not.toBeInTheDocument();
-    expect(del("100000")).not.toBeInTheDocument();
+    await screen.findByText("web-20261125-080000");
+    // 끝난 것만 지울 수 있다 — 쓰는 중인 것은 ⋯ 메뉴에서 흐리게 + 까닭
+    const del = (name: string) => rowMenuItem(`web-20261125-${name}`, "Delete");
+    expect(await del("080000")).not.toHaveAttribute("aria-disabled");
+    expect(await del("110000")).not.toHaveAttribute("aria-disabled");
+    expect(await del("090000")).toHaveAttribute("aria-disabled", "true");
+    expect(await del("100000")).toHaveAccessibleDescription(
+      "The OVA is being written. Delete it when it finishes.",
+    );
   });
 
   it("shows no download or delete to users without vm.export", async () => {
     setup();
     renderPage(<ExportsPage />, { path: "/vm-exports", as: OPERATOR });
-    await screen.findByRole("table", { name: "Exports" });
+    await screen.findByText("web-20261125-080000");
     expect(screen.queryByRole("button", { name: /^Download/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Delete/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
   });
 
   it("explains an empty export list with a link to the VMs and more help", async () => {

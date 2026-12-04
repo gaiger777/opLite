@@ -95,7 +95,7 @@ export function SettingsPage() {
   const guideShown = write && steps !== null && !guide.hidden && (!allDone || guide.reopened);
   return (
     <SettingsDraftProvider>
-      <div className="flex max-w-[760px] flex-col gap-3.5">
+      <div className="flex flex-col gap-3.5">
         <PageHeader
           nav="/settings"
           help="settings"

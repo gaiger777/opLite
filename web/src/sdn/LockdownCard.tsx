@@ -6,6 +6,8 @@ import { api, call } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Task } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Section } from "@/components/Section";
+import { PHONE_HIDDEN, PHONE_NAME } from "@/sdn/chips";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -79,11 +81,11 @@ export function LockdownCard({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
   }
 
   return (
-    <section aria-labelledby="sdn-lockdown" className="flex flex-col gap-3 rounded-lg border p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 id="sdn-lockdown" className="font-medium">
-          {t("sdn.lockdown.title")}
-        </h2>
+    <Section
+      card
+      title={t("sdn.lockdown.title")}
+      description={t("sdn.lockdown.hint")}
+      actions={
         <StatusChip
           tone={stalled ? "warning" : enabled ? "success" : "neutral"}
           busy={lockdown?.pending && !stalled}
@@ -100,170 +102,172 @@ export function LockdownCard({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
                   : "sdn.lockdown.off",
           )}
         </StatusChip>
-      </div>
-      <p className="text-sm text-muted-foreground">{t("sdn.lockdown.hint")}</p>
-      {lockdown && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
-          <dt className="text-muted-foreground">{t("sdn.lockdown.centrals")}</dt>
-          <dd>{t("sdn.lockdown.applied", { applied, total: centrals })}</dd>
-          <dt className="text-muted-foreground">{t("sdn.lockdown.firewall")}</dt>
-          <dd>{t("sdn.lockdown.firewallOn", { on: firewalls, total: nodes })}</dd>
-        </dl>
-      )}
-      {lockdown?.error && (
-        <p role="alert" className="text-sm text-destructive">
-          {lockdownText(t, lockdown.error)}
-        </p>
-      )}
-      {lockdown && lockdown.nodes.length > 0 && (
-        <Table aria-labelledby="sdn-lockdown">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("sdn.lockdown.node")}</TableHead>
-              <TableHead>{t("sdn.lockdown.central")}</TableHead>
-              <TableHead>{t("sdn.lockdown.firewall")}</TableHead>
-              <TableHead>{t("sdn.lockdown.allowed")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {lockdown.nodes.map((n) => (
-              <TableRow key={n.node}>
-                <TableCell>{n.name}</TableCell>
-                <TableCell>
-                  {sdn.centrals.some((c) => c.node === n.node)
-                    ? t(
-                        lockdown.applied.includes(n.node)
-                          ? "sdn.lockdown.locked"
-                          : "sdn.lockdown.notLocked",
-                      )
-                    : "—"}
-                </TableCell>
-                <TableCell>
-                  <span className="flex flex-col items-start gap-0.5">
-                    <StatusChip tone={n.firewall ? "success" : enabled ? "warning" : "neutral"}>
-                      {t(n.firewall ? "sdn.lockdown.fwOn" : "sdn.lockdown.fwOff")}
-                    </StatusChip>
-                    {n.error && (
-                      <span className="text-xs text-destructive">{lockdownText(t, n.error)}</span>
-                    )}
-                  </span>
-                </TableCell>
-                <TableCell>{n.allowed}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      {lockdown && (
-        <details className="text-sm">
-          <summary className="cursor-pointer">{t("sdn.lockdown.sets")}</summary>
-          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
-            <dt className="text-muted-foreground">{t("sdn.lockdown.members")}</dt>
-            <dd className="font-mono text-xs">{lockdown.members.join(", ") || "—"}</dd>
-            <dt className="text-muted-foreground">{t("sdn.lockdown.centralSet")}</dt>
-            <dd className="font-mono text-xs">{lockdown.centrals.join(", ") || "—"}</dd>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        {lockdown && (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
+            <dt className="text-muted-foreground">{t("sdn.lockdown.centrals")}</dt>
+            <dd>{t("sdn.lockdown.applied", { applied, total: centrals })}</dd>
+            <dt className="text-muted-foreground">{t("sdn.lockdown.firewall")}</dt>
+            <dd>{t("sdn.lockdown.firewallOn", { on: firewalls, total: nodes })}</dd>
           </dl>
-        </details>
-      )}
-      {check && (
-        <div role="status" className="flex flex-col gap-2 rounded-md bg-surface-1 p-3 text-sm">
-          <p className="font-medium">{t("sdn.lockdown.checkTitle")}</p>
-          <p>
-            {t("sdn.lockdown.checkSets", {
-              members: check.members.length,
-              centrals: check.centrals.length,
-            })}
+        )}
+        {lockdown?.error && (
+          <p role="alert" className="text-sm text-destructive">
+            {lockdownText(t, lockdown.error)}
           </p>
-          {(check.warnings ?? []).map((w) => (
-            <p key={w} className="text-warning-fg">
-              {lockdownText(t, w)}
+        )}
+        {lockdown && lockdown.nodes.length > 0 && (
+          <Table aria-labelledby="sdn-lockdown">
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("sdn.lockdown.node")}</TableHead>
+                <TableHead>{t("sdn.lockdown.central")}</TableHead>
+                <TableHead>{t("sdn.lockdown.firewall")}</TableHead>
+                <TableHead className={PHONE_HIDDEN}>{t("sdn.lockdown.allowed")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {lockdown.nodes.map((n) => (
+                <TableRow key={n.node}>
+                  <TableCell className={PHONE_NAME}>{n.name}</TableCell>
+                  <TableCell>
+                    {sdn.centrals.some((c) => c.node === n.node)
+                      ? t(
+                          lockdown.applied.includes(n.node)
+                            ? "sdn.lockdown.locked"
+                            : "sdn.lockdown.notLocked",
+                        )
+                      : "—"}
+                  </TableCell>
+                  <TableCell>
+                    <span className="flex flex-col items-start gap-0.5">
+                      <StatusChip tone={n.firewall ? "success" : enabled ? "warning" : "neutral"}>
+                        {t(n.firewall ? "sdn.lockdown.fwOn" : "sdn.lockdown.fwOff")}
+                      </StatusChip>
+                      {n.error && (
+                        <span className="text-xs text-destructive">{lockdownText(t, n.error)}</span>
+                      )}
+                    </span>
+                  </TableCell>
+                  <TableCell className={PHONE_HIDDEN}>{n.allowed}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        {lockdown && (
+          <details className="text-sm">
+            <summary className="cursor-pointer">{t("sdn.lockdown.sets")}</summary>
+            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
+              <dt className="text-muted-foreground">{t("sdn.lockdown.members")}</dt>
+              <dd className="font-mono text-xs">{lockdown.members.join(", ") || "—"}</dd>
+              <dt className="text-muted-foreground">{t("sdn.lockdown.centralSet")}</dt>
+              <dd className="font-mono text-xs">{lockdown.centrals.join(", ") || "—"}</dd>
+            </dl>
+          </details>
+        )}
+        {check && (
+          <div role="status" className="flex flex-col gap-2 rounded-md bg-surface-1 p-3 text-sm">
+            <p className="font-medium">{t("sdn.lockdown.checkTitle")}</p>
+            <p>
+              {t("sdn.lockdown.checkSets", {
+                members: check.members.length,
+                centrals: check.centrals.length,
+              })}
             </p>
-          ))}
-          {check.outside.length === 0 ? (
-            <p className="text-success-fg">{t("sdn.lockdown.noOutside")}</p>
-          ) : (
-            <>
-              <p className="text-warning-fg">
-                {t("sdn.lockdown.outside", { count: check.outside.length })}
+            {(check.warnings ?? []).map((w) => (
+              <p key={w} className="text-warning-fg">
+                {lockdownText(t, w)}
               </p>
-              <ul className="ml-5 list-disc font-mono text-xs">
-                {check.outside.map((o) => (
-                  <li key={`${o.central}-${o.peer}-${o.raft ? "raft" : "db"}`}>
-                    {t("sdn.lockdown.peer", { peer: o.peer, central: o.central })}
-                    {o.raft && (
-                      <span className="ml-2 rounded bg-warning-soft px-1 font-sans text-warning-fg">
-                        {t("sdn.lockdown.raft")}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="lockdown-force"
-                  checked={force}
-                  onCheckedChange={(on) => setForce(on === true)}
-                />
-                <Label htmlFor="lockdown-force">{t("sdn.lockdown.force")}</Label>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-      {failure && (
-        <p role="alert" className="text-sm text-destructive">
-          {failure}
-        </p>
-      )}
-      {admin && sdn.phase === "ready" && (
-        <div className="flex flex-wrap gap-2">
-          {(!enabled || stalledOn) && (
-            <Button variant="outline" disabled={busy} onClick={() => void dryRun()}>
-              {t("sdn.lockdown.check")}
-            </Button>
-          )}
-          {(!enabled || stalledOn) && check && (
-            <Button
-              disabled={busy || (check.outside.length > 0 && !force)}
-              onClick={() => {
-                setBusy(true);
-                set(true)
-                  .catch((err: unknown) => setFailure(errorMessage(t, err)))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              {t(stalledOn ? "sdn.lockdown.finishOn" : "sdn.lockdown.turnOn")}
-            </Button>
-          )}
-          {stalledOff && (
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                set(false)
-                  .catch((err: unknown) => setFailure(errorMessage(t, err)))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              {t("sdn.lockdown.finishOff")}
-            </Button>
-          )}
-          {enabled && (
-            <Button variant="outline" disabled={busy} onClick={() => setTurningOff(true)}>
-              {t("sdn.lockdown.turnOff")}
-            </Button>
-          )}
-        </div>
-      )}
-      <ConfirmDialog
-        open={turningOff}
-        onOpenChange={setTurningOff}
-        title={t("sdn.lockdown.offTitle")}
-        description={t("sdn.lockdown.offDescription")}
-        confirmLabel={t("sdn.lockdown.turnOff")}
-        onConfirm={() => set(false)}
-      />
-    </section>
+            ))}
+            {check.outside.length === 0 ? (
+              <p className="text-success-fg">{t("sdn.lockdown.noOutside")}</p>
+            ) : (
+              <>
+                <p className="text-warning-fg">
+                  {t("sdn.lockdown.outside", { count: check.outside.length })}
+                </p>
+                <ul className="ml-5 list-disc font-mono text-xs">
+                  {check.outside.map((o) => (
+                    <li key={`${o.central}-${o.peer}-${o.raft ? "raft" : "db"}`}>
+                      {t("sdn.lockdown.peer", { peer: o.peer, central: o.central })}
+                      {o.raft && (
+                        <span className="ml-2 rounded bg-warning-soft px-1 font-sans text-warning-fg">
+                          {t("sdn.lockdown.raft")}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="lockdown-force"
+                    checked={force}
+                    onCheckedChange={(on) => setForce(on === true)}
+                  />
+                  <Label htmlFor="lockdown-force">{t("sdn.lockdown.force")}</Label>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+        {failure && (
+          <p role="alert" className="text-sm text-destructive">
+            {failure}
+          </p>
+        )}
+        {admin && sdn.phase === "ready" && (
+          <div className="flex flex-wrap gap-2">
+            {(!enabled || stalledOn) && (
+              <Button variant="outline" disabled={busy} onClick={() => void dryRun()}>
+                {t("sdn.lockdown.check")}
+              </Button>
+            )}
+            {(!enabled || stalledOn) && check && (
+              <Button
+                disabled={busy || (check.outside.length > 0 && !force)}
+                onClick={() => {
+                  setBusy(true);
+                  set(true)
+                    .catch((err: unknown) => setFailure(errorMessage(t, err)))
+                    .finally(() => setBusy(false));
+                }}
+              >
+                {t(stalledOn ? "sdn.lockdown.finishOn" : "sdn.lockdown.turnOn")}
+              </Button>
+            )}
+            {stalledOff && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setBusy(true);
+                  set(false)
+                    .catch((err: unknown) => setFailure(errorMessage(t, err)))
+                    .finally(() => setBusy(false));
+                }}
+              >
+                {t("sdn.lockdown.finishOff")}
+              </Button>
+            )}
+            {enabled && (
+              <Button variant="outline" disabled={busy} onClick={() => setTurningOff(true)}>
+                {t("sdn.lockdown.turnOff")}
+              </Button>
+            )}
+          </div>
+        )}
+        <ConfirmDialog
+          open={turningOff}
+          onOpenChange={setTurningOff}
+          title={t("sdn.lockdown.offTitle")}
+          description={t("sdn.lockdown.offDescription")}
+          confirmLabel={t("sdn.lockdown.turnOff")}
+          onConfirm={() => set(false)}
+        />
+      </div>
+    </Section>
   );
 }

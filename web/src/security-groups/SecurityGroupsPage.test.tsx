@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { SecurityGroupsPage } from "@/security-groups/SecurityGroupsPage";
 import { sdnNetwork, securityGroup, vm } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 const ssh = securityGroup(
@@ -37,13 +38,15 @@ it("lists groups with their rule counts and the VMs that use them", async () => 
   expect(cell(row, "Rules")).toHaveTextContent("2");
   expect(cell(row, "Description")).toHaveTextContent("SSH from anywhere");
   expect(cell(row, "VMs")).toHaveTextContent("1");
-  expect(row).toHaveTextContent("Remove it from the VM interfaces first.");
-  // VM NIC가 쓰는 그룹은 지울 수 없다.
-  expect(within(row).getByRole("button", { name: "Delete ssh" })).toBeDisabled();
+  // VM NIC가 쓰는 그룹은 지울 수 없다 — 까닭은 ⋯ 메뉴 항목에.
+  const del = await rowMenuItem("ssh", "Delete");
+  expect(del).toHaveAttribute("aria-disabled", "true");
+  expect(del).toHaveAccessibleDescription("Remove it from the VM interfaces first.");
+  await userEvent.keyboard("{Escape}");
   const empty = within(table).getByRole("link", { name: "empty" }).closest("tr")!;
   expect(cell(empty, "Rules")).toHaveTextContent("0");
   expect(cell(empty, "Description")).toHaveTextContent("—");
-  expect(within(empty).getByRole("button", { name: "Delete empty" })).toBeEnabled();
+  expect(await rowMenuItem("empty", "Delete")).not.toHaveAttribute("aria-disabled");
 });
 
 it("judges nothing without the VMs", async () => {
@@ -54,8 +57,8 @@ it("judges nothing without the VMs", async () => {
     ),
   );
   renderPage(<SecurityGroupsPage />);
-  const row = (await screen.findByRole("link", { name: "ssh" })).closest("tr")!;
-  expect(within(row).getByRole("button", { name: "Delete ssh" })).toBeDisabled();
+  await screen.findByRole("link", { name: "ssh" });
+  expect(await rowMenuItem("ssh", "Delete")).toHaveAttribute("aria-disabled", "true");
 });
 
 it("creates a group and opens it to add rules", async () => {
@@ -99,7 +102,8 @@ it("deletes an unused group and shows why a delete failed", async () => {
     ),
   );
   renderPage(<SecurityGroupsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Delete lab" }));
+  await screen.findByRole("link", { name: "lab" });
+  await userEvent.click((await rowMenuItem("lab", "Delete"))!);
   const dialog = await screen.findByRole("alertdialog");
   await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
@@ -112,7 +116,7 @@ it("hides changes from operators", async () => {
   renderPage(<SecurityGroupsPage />, { as: { ...ADMIN, role: "operator" } });
   expect(await screen.findByRole("link", { name: "ssh" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Create a security group" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Delete ssh" })).not.toBeInTheDocument();
+  expect(await rowMenuItem("ssh", "Delete")).toBeNull();
 });
 
 it("counts the simple and SDN interfaces that use a group", async () => {

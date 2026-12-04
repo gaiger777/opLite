@@ -33,9 +33,14 @@ export function vmCount(node: Node, vms: Vm[]): number {
   return vms.filter((vm) => (vm.spec.node ?? vm.status.node) === node.id).length;
 }
 
-/** 비우기가 옮길 VM의 수: 그 노드에 고정돼 켜 둔 VM(서버의 비우기 Task와 같은 기준) */
+/**
+ * 그 노드에서 켜 둔 VM의 수: 지금 도는 노드(없으면 고정한 노드)가 그 노드이고 켜기로 된 VM — 스케줄러가 놓은(고정하지 않은)
+ * VM도 센다(리뷰 1). 유지보수 확인과 비우기 대화상자가 쓴다.
+ */
 function runningCount(node: Node, vms: Vm[]): number {
-  return vms.filter((vm) => vm.spec.node === node.id && vm.spec.power === "running").length;
+  return vms.filter(
+    (vm) => (vm.status.node ?? vm.spec.node) === node.id && vm.spec.power === "running",
+  ).length;
 }
 
 /** 서버의 `NodeStatus::frozen`: 종료 정책 `freeze`로 꺼진 채 돌아오지 않은 노드. 리더가 HA VM을 옮기지 않는다. */
@@ -69,6 +74,7 @@ type NodeDialog =
   | "labels"
   | "overcommit"
   | "drain"
+  | "start"
   | "end"
   | "unfreeze"
   | "remove";
@@ -85,7 +91,12 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
   const vms = useList("vm");
   const nodes = useList("node");
   const settings = useSettings();
-  const cluster = useQuery({ queryKey: ["cluster"], queryFn: () => call(api.GET("/cluster")) });
+  // `GET /cluster`는 루트 `cluster.read` — 없으면 묻지 않는다(403을 되풀이하지 않게, 리뷰 1)
+  const cluster = useQuery({
+    queryKey: ["cluster"],
+    queryFn: () => call(api.GET("/cluster")),
+    enabled: perms.has("cluster.read"),
+  });
   const tasks = useTaskIndex();
   const [open, setOpen] = useState<{ dialog: NodeDialog; node: Node } | null>(null);
   // 지우기가 409 `sdn_central_on_node`(OVN 중앙)로 거절된 노드: 대화상자에 SDN에서 빼기를 보인다(리뷰 2 웹 I-3).
@@ -128,11 +139,16 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
     }
   }
 
-  /** 유지보수 켜기·끄기. 끝내면 진행 중인 비우기가 멈추므로 먼저 묻는다. */
+  /**
+   * 유지보수 켜기·끄기. 켜기는 무엇이 바뀌는지 말하고 묻는다(계획 85-4 — 목록 줄의 주 동작이 되어 잘못 누르기 쉽다). 끝내기는
+   * 진행 중인 비우기가 멈출 때만 묻는다.
+   */
   const toggleMaintenance = (node: Node) =>
-    node.spec.maintenance && isDraining(node)
-      ? show("end", node)
-      : void setMaintenance(node, !node.spec.maintenance);
+    !node.spec.maintenance
+      ? show("start", node)
+      : isDraining(node)
+        ? show("end", node)
+        : void setMaintenance(node, false);
 
   const drainReason = (node: Node) =>
     !node.status.online
@@ -144,20 +160,23 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
           : null;
 
   /**
-   * 메뉴 항목. `primary`가 거짓이면 머리에 단추로 둔 유지보수·비우기를 뺀다. 쓰기 권한이 없으면 업데이트·인터페이스만
-   * 보인다.
+   * 메뉴 항목. 단추로 따로 둔 동작은 뺀다 — `maintenance`가 거짓이면 유지보수(목록 줄의 주 동작·상세 머리), `drain`이 거짓이면
+   * 비우기(상세 머리). 쓰기 권한이 없으면 업데이트·인터페이스만 보인다.
    */
-  function items(node: Node, { primary = true }: { primary?: boolean } = {}) {
+  function items(
+    node: Node,
+    { maintenance = true, drain = true }: { maintenance?: boolean; drain?: boolean } = {},
+  ) {
     const witness = node.spec.witness;
     return (
       <>
-        {write && primary && (
+        {write && maintenance && (
           <DropdownMenuItem onSelect={() => toggleMaintenance(node)}>
             {t(node.spec.maintenance ? "nodes.endMaintenance" : "nodes.startMaintenance")}
           </DropdownMenuItem>
         )}
         {/* 위트니스는 VM을 돌리지 않는다. */}
-        {write && primary && !witness && (
+        {write && drain && !witness && (
           <ReasonMenuItem reason={drainReason(node)} onSelect={() => show("drain", node)}>
             {t("nodes.drain.menu")}
           </ReasonMenuItem>
@@ -227,6 +246,7 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
 
   const removing = opened("remove");
   const draining = opened("drain");
+  const starting = opened("start");
   const ending = opened("end");
   const unfreezing = opened("unfreeze");
   const dialogs = (
@@ -288,6 +308,27 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
             <DrainPreview node={draining} />
           </Suspense>
         )}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={starting !== null}
+        onOpenChange={(o) => !o && close()}
+        title={t("nodes.maintenance.title", { name: starting?.name ?? node?.name })}
+        description={t("nodes.maintenance.description")}
+        confirmLabel={t("nodes.startMaintenance")}
+        returnFocus={trigger}
+        onConfirm={() => setMaintenance(starting!, true)}
+      >
+        {/* 유지보수는 VM을 옮기지 않는다 — 도는 VM 수와 옮기는 길(비우기)을 함께 말한다. */}
+        {starting && vms.isSuccess && !starting.spec.witness && (
+          <p className="text-sm">
+            {t("nodes.maintenance.running", { count: runningCount(starting, vms.data) })}
+          </p>
+        )}
+        <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">
+          <li>{t("nodes.maintenance.noNew")}</li>
+          <li>{t("nodes.maintenance.stay")}</li>
+          {starting && !starting.spec.witness && <li>{t("nodes.maintenance.drainHint")}</li>}
+        </ul>
       </ConfirmDialog>
       <ConfirmDialog
         open={ending !== null}
@@ -400,6 +441,10 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
     /** 메뉴를 연 단추를 기억한다(`onPointerDown`·`onKeyDown`). */
     rememberTrigger: (e: React.SyntheticEvent<HTMLButtonElement>) => {
       trigger.current = e.currentTarget;
+    },
+    /** 이 단추를 기억한다(줄 동작 `RowActions`의 주 동작·⋯ 단추) */
+    remember: (button: HTMLElement) => {
+      trigger.current = button as HTMLButtonElement;
     },
     show,
     toggleMaintenance,

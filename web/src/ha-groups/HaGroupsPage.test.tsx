@@ -119,7 +119,7 @@ it("replaces a group with its revision and keeps unchanged groups from saving", 
   );
   renderPage(<HaGroupsPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Edit HA group rack" }));
+  await user.click(await screen.findByRole("button", { name: "Edit rack" }));
   const dialog = await screen.findByRole("dialog", { name: "Edit rack" });
   expect(within(dialog).getByLabelText("node-a")).toBeChecked();
   expect(within(dialog).getByLabelText("Priority of node-a")).toHaveValue("2");
@@ -151,7 +151,8 @@ it("says why a group in use cannot be deleted", async () => {
   );
   renderPage(<HaGroupsPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Delete HA group rack" }));
+  await user.click(await screen.findByRole("button", { name: "Actions for rack" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
   const dialog = await screen.findByRole("alertdialog", { name: "Delete HA group rack?" });
   await user.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
@@ -165,7 +166,8 @@ it("lets only admins change groups", async () => {
   const table = await screen.findByRole("table", { name: "Automatic recovery (HA)" });
   await within(table).findByText("rack");
   expect(screen.queryByRole("button", { name: "Create HA group" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Edit HA group rack" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit rack" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Actions for rack" })).not.toBeInTheDocument();
 });
 
 it("explains HA groups and offers to create one when there are none", async () => {

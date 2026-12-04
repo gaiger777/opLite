@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Suspense, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -143,7 +144,11 @@ export function MetricChart({
         className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums"
       >
         {stats.map(({ field, stat }, i) => (
-          <span key={field} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          // 좁은 칸에서는 "지금 · 평균 · 최대"가 조각마다 다음 줄로(한 덩어리로 칸 밖으로 나갔다)
+          <span
+            key={field}
+            className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 [&>span]:whitespace-nowrap"
+          >
             {multi && (
               <>
                 <span
@@ -287,20 +292,27 @@ export function MetricChart({
   );
 }
 
-/** 차트 넷을 한 묶음으로(두 칸 격자). 바깥 여백은 부르는 쪽이 정한다. */
+/**
+ * 차트 넷을 한 묶음으로(두 칸 격자). 바깥 여백은 부르는 쪽이 정한다. `wide`면 아주 넓은 화면(1800px~ — 1920, 단위를 rem으로 써야 `lg:`보다 뒤에 놓인다)에서 세 칸(틀 T4 —
+ * 디스크·네트워크가 첫 화면에 들어온다).
+ */
 export function MetricCharts({
   specs,
   series,
   range,
   query,
+  wide = false,
 }: {
   specs: ChartSpec[];
   series: Series | undefined;
   range: Range;
   query: { isError: boolean; error: unknown };
+  wide?: boolean;
 }) {
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <div
+      className={cn("grid grid-cols-1 gap-6 lg:grid-cols-2", wide && "min-[112.5rem]:grid-cols-3")}
+    >
       {specs.map((spec) => (
         <MetricChart key={spec.id} spec={spec} series={series} range={range} query={query} />
       ))}

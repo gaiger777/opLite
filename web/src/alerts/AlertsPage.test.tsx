@@ -1,8 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import type { AlertRule } from "@/alerts/alerts";
+import { type AlertRule, withRuleDefaults } from "@/alerts/alerts";
 import { AlertsPage } from "@/alerts/AlertsPage";
 import { assistantState } from "@/layout/assistantEntry";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -255,15 +255,35 @@ it("lists sent notifications for the chosen period", async () => {
     }),
   );
   const user = userEvent.setup();
-  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=history" });
+  const { router } = renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=history" });
   const table = await screen.findByRole("table", { name: "Sent notifications" });
   await within(table).findByText("connection refused");
   const rows = within(table).getAllByRole("row");
-  expect(rows[1]).toHaveTextContent("Firingcpu-hotnode-aops-mailnode-aSent");
-  expect(rows[2]).toHaveTextContent("Test——phonenode-aFailedconnection refused");
-  expect(rows[3]).toHaveTextContent("Event———node-bFailed");
+  // 결과가 맨 앞, 시각은 끝(해·초까지)
+  expect(rows[1]).toHaveTextContent(/^Sentcpu-hotFiringnode-aops-mailnode-a\d{4}-\d{2}-\d{2} /);
+  expect(rows[2]).toHaveTextContent(/^Failedconnection refused—Test—phonenode-a/);
+  expect(rows[3]).toHaveTextContent(/^Failed—Event——node-b/);
   expect(screen.getByText("Only the newest notifications are shown.")).toBeInTheDocument();
-  await user.selectOptions(screen.getByLabelText("Period"), "week");
+  // 다른 기록 화면과 같은 거르기 막대: 상태 칩(수)·찾기·칩, "적용" 없이 바로
+  const bar = screen.getByRole("search", { name: "Filter sent notifications" });
+  const statuses = within(bar).getByRole("list", { name: "Filter by status" });
+  expect(
+    within(statuses)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["All3", "Sent1", "Failed2"]);
+  await user.click(within(statuses).getByRole("button", { name: /^Failed/ }));
+  expect(within(table).getAllByRole("row")).toHaveLength(3);
+  await user.click(within(bar).getByRole("button", { name: "Filter by Node" }));
+  await user.click(await screen.findByRole("button", { name: "node-b" }));
+  expect(within(table).getAllByRole("row")).toHaveLength(2);
+  expect(router.state.location.search).toBe("?tab=history&status=failed&node=node-b");
+  // 읽은 기록 안에서 아무것도 맞지 않으면 "맞는 것 없음"
+  await user.type(within(bar).getByRole("searchbox"), "zzz");
+  expect(within(table).getByText("Nothing matches the search or filter.")).toBeInTheDocument();
+  await user.clear(within(bar).getByRole("searchbox"));
+  await user.click(within(bar).getByRole("button", { name: "Period: Last 24 hours" }));
+  await user.click(await screen.findByRole("button", { name: "Last 7 days" }));
   await vi.waitFor(() => expect(since).toHaveLength(2));
   // 24시간 전부터, 그다음 7일 전부터
   expect(since[0]! - since[1]!).toBeGreaterThan(5.9 * 86_400_000);
@@ -452,22 +472,24 @@ it("finds, filters and sorts rules in the shared list and keeps the tab in the a
     url: "/alerts?tab=rules",
   });
   const table = await screen.findByRole("table", { name: "Rules" });
-  expect(within(table).getAllByRole("row")).toHaveLength(10);
+  // 머리 + 묶음 머리 둘(노드 8 · 스토리지·백업 1) + 노드 규칙 여덟 — 켜진 규칙이 없는 묶음(스토리지)은 처음에 접혀 있다
+  await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(11));
   expect(
     within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent),
-  ).toEqual([
-    "Name",
-    "State",
-    "Condition",
-    "Severity",
-    "Notification targets",
-    "Actions",
-    "Details",
-  ]);
-  // 행마다 이름 있는 주 동작 하나와 ⋯
+  ).toEqual(["Rule", "State", "Severity", "Notification targets", "Actions", "Details"]);
+  expect(
+    within(table)
+      .getAllByRole("button", { expanded: true })
+      .filter((b) => b.hasAttribute("data-group-toggle"))
+      .map((b) => b.textContent),
+  ).toEqual(["Nodes · 5 of 8 on"]);
+  await user.click(within(table).getByRole("button", { name: "Storage and backups · 0 of 1 on" }));
+  expect(within(table).getAllByRole("row")).toHaveLength(12);
+  // 첫 열은 조건의 사람 말, 규칙 이름(id)은 아래 작은 글자
   const row = within(table).getByText("pool-full").closest("tr")!;
+  expect(row).toHaveTextContent("Pool usage > 85 %");
   expect(within(row).getByRole("button", { name: "Edit pool-full" })).toHaveTextContent("Edit");
   expect(within(row).getByRole("button", { name: "Actions for pool-full" })).toBeInTheDocument();
   expect(row).toHaveTextContent("On screen only");
@@ -478,20 +500,29 @@ it("finds, filters and sorts rules in the shared list and keeps the tab in the a
     screen.getByRole("textbox", { name: "Find by name, condition or target" }),
     "pool",
   );
-  expect(within(table).getAllByRole("row")).toHaveLength(2);
+  expect(within(table).getAllByRole("row")).toHaveLength(3);
   expect(router.state.location.search).toBe("?tab=rules&q=pool");
   await user.clear(screen.getByRole("textbox", { name: "Find by name, condition or target" }));
 
-  // 거르기 칩: 꺼진 규칙만
+  // 거르기 칩: 꺼진 규칙만(노드 3 · 스토리지 1)
   await user.click(screen.getByRole("button", { name: "Filter by State" }));
   await user.click(await screen.findByRole("button", { name: "Off" }));
-  expect(within(table).getAllByRole("row")).toHaveLength(5);
+  expect(within(table).getAllByRole("row")).toHaveLength(7);
   expect(router.state.location.search).toBe("?tab=rules&enabled=off");
   expect(within(table).getByText("pool-full")).toBeInTheDocument();
 
+  // 묶음 접기: 머리 줄은 남고 그 묶음의 줄만 감춘다
+  await user.click(within(table).getByRole("button", { name: /^Nodes/ }));
+  expect(within(table).getByRole("button", { name: /^Nodes/ })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(within(table).getAllByRole("row")).toHaveLength(4);
+  await user.click(within(table).getByRole("button", { name: /^Nodes/ }));
+
   // 탭을 바꾸면 이 표의 찾기·정렬·거름은 주소에서 지운다(다른 탭의 표에 따라가지 않게)
-  await user.click(screen.getByRole("button", { name: /^Name/ }));
-  expect(router.state.location.search).toBe("?tab=rules&enabled=off&sort=name");
+  await user.click(screen.getByRole("button", { name: /^Rule/ }));
+  expect(router.state.location.search).toBe("?tab=rules&enabled=off&sort=rule");
   server.use(
     http.get(apiUrl("/alerts"), () =>
       HttpResponse.json({ alerts: [], unreachable: [], unsupported: [] }),
@@ -503,7 +534,7 @@ it("finds, filters and sorts rules in the shared list and keeps the tab in the a
   expect(router.state.location.search).toBe("?tab=rules");
   expect(
     within(await screen.findByRole("table", { name: "Rules" })).getAllByRole("row"),
-  ).toHaveLength(10);
+  ).toHaveLength(11);
   vi.unstubAllGlobals();
 });
 
@@ -546,4 +577,162 @@ it("leaves the repeat interval empty with the default as a placeholder for rules
   const repeat = within(dialog).getByLabelText("Repeat every (seconds)");
   expect(repeat).toHaveValue("");
   expect(repeat).toHaveAttribute("placeholder", "14400");
+});
+
+it("reads a rule the server wrote without its default fields as on", async () => {
+  // 서버는 `enabled`·`send_resolved`(참)와 `for_secs`(0)를 적지 않는다 — 켜진 규칙이 꺼짐으로 보였다(계획 85-8)
+  const bare: Partial<AlertRule["spec"]> = { ...RULE.spec };
+  delete bare.enabled;
+  delete bare.send_resolved;
+  delete bare.for_secs;
+  const rule = { ...RULE, spec: bare as AlertRule["spec"] };
+  expect(withRuleDefaults(rule).spec).toEqual({ ...RULE.spec, for_secs: 0 });
+  server.use(rules([rule]));
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  expect(await screen.findByRole("switch", { name: "Turn on Node CPU % > 90" })).toBeChecked();
+});
+
+it("turns a rule off from its row switch with the whole rule and undoes it", async () => {
+  const user = userEvent.setup();
+  const sent: { ifMatch: string | null; body: unknown }[] = [];
+  server.use(
+    rules([RULE]),
+    http.put(apiUrl("/alert-rules/r1"), async ({ request }) => {
+      const body = (await request.json()) as { spec: AlertRule["spec"] };
+      sent.push({ ifMatch: request.headers.get("If-Match"), body });
+      return HttpResponse.json({ ...RULE, revision: 8 + sent.length - 1, spec: body.spec });
+    }),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await screen.findByText("cpu-hot");
+  await user.click(await screen.findByRole("switch", { name: "Turn on Node CPU % > 90" }));
+  expect(await screen.findByText('Turned off the rule "Node CPU % > 90".')).toBeInTheDocument();
+  // 읽은 revision으로 규칙을 통째로 — 바뀐 것은 enabled뿐
+  expect(sent).toEqual([
+    { ifMatch: "7", body: { labels: {}, spec: { ...RULE.spec, enabled: false } } },
+  ]);
+  // 되돌리기는 서버가 준 새 revision으로
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]).toEqual({
+    ifMatch: "8",
+    body: { labels: {}, spec: { ...RULE.spec, enabled: true } },
+  });
+});
+
+it("says how many rules are on when nothing is firing", async () => {
+  server.use(
+    http.get(apiUrl("/alerts"), () =>
+      HttpResponse.json({ alerts: [], unreachable: [], unsupported: [] }),
+    ),
+    rules([
+      { ...RULE, spec: { ...RULE.spec, enabled: false } },
+      { ...RULE, id: "r2", name: "b", spec: { ...RULE.spec, enabled: false } },
+    ]),
+  );
+  const { unmount } = renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts" });
+  // 조용한 까닭이 "아무것도 안 지켜봄"이다
+  expect(
+    await screen.findByText("0 of 2 rules on — nothing is being watched."),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "View rules" })).toHaveAttribute(
+    "href",
+    "/alerts?tab=rules&enabled=off",
+  );
+  unmount();
+  server.use(
+    rules([RULE, { ...RULE, id: "r2", name: "b", spec: { ...RULE.spec, enabled: false } }]),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts" });
+  expect(await screen.findByText("1 of 2 rules on")).toBeInTheDocument();
+});
+
+it("reads the rules again when a switch hits a newer revision and says to flip it again", async () => {
+  const user = userEvent.setup();
+  let reads = 0;
+  server.use(
+    http.get(apiUrl("/alert-rules"), () => {
+      reads += 1;
+      // 두 번째 읽기부터는 다른 곳에서 바뀐 새 revision
+      return HttpResponse.json({
+        revision: 1,
+        items: [reads === 1 ? RULE : { ...RULE, revision: 9 }],
+      });
+    }),
+  );
+  const sent: (string | null)[] = [];
+  server.use(
+    http.put(apiUrl("/alert-rules/r1"), ({ request }) => {
+      sent.push(request.headers.get("If-Match"));
+      return sent.length === 1
+        ? HttpResponse.json(
+            { code: "revision_mismatch", message: "revision 7 is not current" },
+            { status: 412 },
+          )
+        : HttpResponse.json({ ...RULE, revision: 10, spec: { ...RULE.spec, enabled: false } });
+    }),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await user.click(await screen.findByRole("switch", { name: "Turn on Node CPU % > 90" }));
+  expect(
+    await screen.findByText(
+      "It was changed elsewhere, so the list was read again — turn it on or off again.",
+    ),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(reads).toBe(2));
+  // 다시 누르면 새로 읽은 revision으로 보낸다
+  await user.click(screen.getByRole("switch", { name: "Turn on Node CPU % > 90" }));
+  await waitFor(() => expect(sent).toEqual(["7", "9"]));
+});
+
+it("names a deleted notification target that keeps a rule from switching and offers to edit it", async () => {
+  const user = userEvent.setup();
+  server.use(
+    rules([RULE]),
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.put(apiUrl("/alert-rules/r1"), () =>
+      HttpResponse.json(
+        { code: "invalid_request", message: 'notification target "ops-mail" not found' },
+        { status: 400 },
+      ),
+    ),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await user.click(await screen.findByRole("switch", { name: "Turn on Node CPU % > 90" }));
+  expect(
+    await screen.findByText(
+      "This rule's notification target ops-mail no longer exists, so it cannot be saved — edit the rule.",
+    ),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(await screen.findByRole("dialog", { name: /cpu-hot/ })).toBeVisible();
+});
+
+it("keeps each rule busy on its own when two switches are flipped one after another", async () => {
+  const user = userEvent.setup();
+  const other: AlertRule = {
+    ...RULE,
+    id: "r2",
+    name: "pool-full",
+    spec: { ...RULE.spec, condition: { kind: "pool_usage", percent: 85 } },
+  };
+  const gates = new Map<string, () => void>();
+  server.use(
+    rules([RULE, other]),
+    http.put(apiUrl("/alert-rules/:key"), async ({ params }) => {
+      await new Promise<void>((done) => gates.set(String(params.key), done));
+      return HttpResponse.json({ ...RULE, id: String(params.key), revision: 8 });
+    }),
+  );
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  const cpu = () => screen.getByRole("switch", { name: "Turn on Node CPU % > 90" });
+  const pool = () => screen.getByRole("switch", { name: "Turn on Pool usage > 85 %" });
+  await user.click(await screen.findByRole("switch", { name: "Turn on Node CPU % > 90" }));
+  await user.click(pool());
+  await waitFor(() => expect(gates.size).toBe(2));
+  gates.get("r1")!();
+  await waitFor(() => expect(cpu()).not.toHaveAttribute("aria-busy"));
+  expect(pool()).toHaveAttribute("aria-busy", "true");
+  gates.get("r2")!();
+  await waitFor(() => expect(pool()).not.toHaveAttribute("aria-busy"));
 });

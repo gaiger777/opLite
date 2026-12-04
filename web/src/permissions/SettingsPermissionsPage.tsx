@@ -19,20 +19,14 @@ import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { InfoButton } from "@/components/InfoButton";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
+import { RowActions } from "@/components/RowActions";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { folderPath, folderTree } from "@/folders/folders";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import {
@@ -124,6 +118,64 @@ export function GrantsPage() {
     return out;
   }, [folders.data, t]);
 
+  // 사용자 목록의 "권한 보기"는 `?q=<이름>`으로 이 표를 연다
+  const grantState = useTableState("grants");
+  const grantColumns: Column<Grant>[] = [
+    {
+      id: "principal",
+      header: t("permissions.principal"),
+      value: (g) => principalName(g.spec.principal, names),
+      className: "font-medium",
+      cell: (g) => (
+        <>
+          {principalName(g.spec.principal, names)}
+          {g.spec.principal.type === "group" && (
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              {t("permissions.group")}
+            </span>
+          )}
+        </>
+      ),
+    },
+    {
+      id: "role",
+      header: t("permissions.role"),
+      value: (g) => roleName(g.spec.role, roles.data, t),
+      cell: (g) => roleName(g.spec.role, roles.data, t),
+    },
+    {
+      id: "target",
+      header: t("permissions.target"),
+      value: (g) => targetLabel(g.spec.target, paths, objectName, t),
+      className: "whitespace-normal [overflow-wrap:anywhere]",
+      cell: (g) => targetLabel(g.spec.target, paths, objectName, t),
+    },
+    {
+      id: "propagate",
+      header: t("permissions.propagateShort"),
+      priority: 2,
+      cell: (g) => (g.spec.propagate === false ? t("common.no") : t("common.yes")),
+    },
+    {
+      id: "actions",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (g) => (
+        <RowActions
+          name={principalName(g.spec.principal, names)}
+          items={[
+            {
+              id: "remove",
+              label: t("permissions.remove"),
+              destructive: true,
+              onSelect: () => setRemoving(g),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
+
   if (!admin) {
     return <AdminOnly title={t("nav.permissions")} />;
   }
@@ -141,69 +193,35 @@ export function GrantsPage() {
           </Button>
         }
       />
-      {grants.isSuccess && grants.data.length === 0 ? (
-        <EmptyState
-          icon={ShieldCheck}
-          title={t("permissions.emptyAll")}
-          description={t("help.permissions.empty")}
-          help="permissions.page"
-          action={
-            <Button onClick={() => setAdding(true)}>
-              <Plus />
-              {t("permissions.add")}
-            </Button>
-          }
-        />
-      ) : (
-        <Table aria-labelledby="grants-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("permissions.principal")}</TableHead>
-              <TableHead>{t("permissions.role")}</TableHead>
-              <TableHead>{t("permissions.target")}</TableHead>
-              <TableHead>{t("permissions.propagateShort")}</TableHead>
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(grants.data ?? []).length === 0 && (
-              <TableMessage colSpan={5} query={grants} empty={t("permissions.emptyAll")} />
-            )}
-            {(grants.data ?? []).map((g) => {
-              const who = principalName(g.spec.principal, names);
-              return (
-                <TableRow key={g.id}>
-                  <TableCell className="font-medium">
-                    {who}
-                    {g.spec.principal.type === "group" && (
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        {t("permissions.group")}
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell>{roleName(g.spec.role, roles.data, t)}</TableCell>
-                  <TableCell>{targetLabel(g.spec.target, paths, objectName, t)}</TableCell>
-                  <TableCell>
-                    {g.spec.propagate === false ? t("common.no") : t("common.yes")}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("permissions.removeNamed", { name: who })}
-                      onClick={() => setRemoving(g)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="grants"
+        labelledBy="grants-title"
+        rows={grants.data ?? []}
+        columns={grantColumns}
+        rowId={(g) => g.id}
+        rowName={(g) => principalName(g.spec.principal, names)}
+        query={grants}
+        state={grantState}
+        search={(g) =>
+          `${principalName(g.spec.principal, names)} ${roleName(g.spec.role, roles.data, t)} ${targetLabel(g.spec.target, paths, objectName, t)}`
+        }
+        pageSize="fit"
+        empty={t("permissions.emptyAll")}
+        emptyState={
+          <EmptyState
+            icon={ShieldCheck}
+            title={t("permissions.emptyAll")}
+            description={t("help.permissions.empty")}
+            help="permissions.page"
+            action={
+              <Button onClick={() => setAdding(true)}>
+                <Plus />
+                {t("permissions.add")}
+              </Button>
+            }
+          />
+        }
+      />
       {adding && (
         <AddGrantDialog
           target={{ type: "root" }}
@@ -602,6 +620,58 @@ export function GroupsPage() {
   const userName = useMemo(() => new Map(users.data?.map((u) => [u.id, u.name])), [users.data]);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["groups"] });
 
+  const groupState = useTableState("groups");
+  const groupColumns: Column<Group>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (g) => g.name,
+      className: "font-medium",
+      cell: (g) => (
+        <span className="flex flex-col">
+          <span>{g.name}</span>
+          {g.spec.description && (
+            <span className="text-xs font-normal text-muted-foreground">{g.spec.description}</span>
+          )}
+        </span>
+      ),
+    },
+    {
+      id: "members",
+      header: t("groupEditor.members"),
+      className: "max-w-80 whitespace-normal",
+      value: (g) => g.spec.members?.length ?? 0,
+      cell: (g) =>
+        (g.spec.members ?? []).map((id) => userName.get(id) ?? id.slice(-8)).join(", ") || "—",
+    },
+    {
+      id: "external",
+      header: t("groupEditor.external"),
+      priority: 2,
+      className: "whitespace-normal",
+      cell: (g) => (g.spec.external ?? []).map((e) => `${e.realm}: ${e.group}`).join(", ") || "—",
+    },
+    {
+      id: "actions",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (g) => (
+        <RowActions
+          name={g.name}
+          primary={{ id: "edit", label: t("table.edit"), onSelect: () => setEditing(g) }}
+          items={[
+            {
+              id: "delete",
+              label: t("common.delete"),
+              destructive: true,
+              onSelect: () => setRemoving(g),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
+
   if (!admin) {
     return <AdminOnly title={t("nav.groups")} />;
   }
@@ -619,74 +689,33 @@ export function GroupsPage() {
           </Button>
         }
       />
-      {groups.isSuccess && groups.data.length === 0 ? (
-        <EmptyState
-          icon={Users}
-          title={t("groupEditor.empty")}
-          description={t("help.groups.empty")}
-          help="groups.page"
-          action={
-            <Button onClick={() => setEditing("new")}>
-              <Plus />
-              {t("groupEditor.createTitle")}
-            </Button>
-          }
-        />
-      ) : (
-        <Table aria-labelledby="groups-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("groupEditor.members")}</TableHead>
-              <TableHead>{t("groupEditor.external")}</TableHead>
-              <TableHead>
-                <span className="sr-only">{t("vms.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(groups.data ?? []).length === 0 && (
-              <TableMessage colSpan={4} query={groups} empty={t("groupEditor.empty")} />
-            )}
-            {(groups.data ?? []).map((g) => (
-              <TableRow key={g.id}>
-                <TableCell className="font-medium">
-                  {g.name}
-                  {g.spec.description && (
-                    <div className="text-xs text-muted-foreground">{g.spec.description}</div>
-                  )}
-                </TableCell>
-                <TableCell className="text-sm">
-                  {(g.spec.members ?? [])
-                    .map((id) => userName.get(id) ?? id.slice(-8))
-                    .join(", ") || "—"}
-                </TableCell>
-                <TableCell className="text-sm">
-                  {(g.spec.external ?? []).map((e) => `${e.realm}: ${e.group}`).join(", ") || "—"}
-                </TableCell>
-                <TableCell className="text-right whitespace-nowrap">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("groupEditor.editNamed", { name: g.name })}
-                    onClick={() => setEditing(g)}
-                  >
-                    <Pencil />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("common.deleteNamed", { name: g.name })}
-                    onClick={() => setRemoving(g)}
-                  >
-                    <Trash2 />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      <DataTable
+        id="groups"
+        labelledBy="groups-title"
+        rows={groups.data ?? []}
+        columns={groupColumns}
+        rowId={(g) => g.id}
+        rowName={(g) => g.name}
+        query={groups}
+        state={groupState}
+        search={(g) => `${g.name} ${g.spec.description ?? ""}`}
+        pageSize="fit"
+        empty={t("groupEditor.empty")}
+        emptyState={
+          <EmptyState
+            icon={Users}
+            title={t("groupEditor.empty")}
+            description={t("help.groups.empty")}
+            help="groups.page"
+            action={
+              <Button onClick={() => setEditing("new")}>
+                <Plus />
+                {t("groupEditor.createTitle")}
+              </Button>
+            }
+          />
+        }
+      />
       {editing && (
         <GroupDialog
           group={editing === "new" ? null : editing}

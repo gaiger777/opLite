@@ -4,6 +4,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 
 import { SETTINGS_KEY, SUBSCRIPTION_KEY } from "@/api/live";
+import { closeHelp, openHelp } from "@/help/help";
+import { HelpPanel } from "@/help/HelpPanel";
 import { SettingsLayout } from "@/settings/SettingsLayout";
 import { SettingsPage } from "@/settings/SettingsPage";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -770,6 +772,7 @@ it("lists only real screens in the table of contents", async () => {
   const links = within(toc).getAllByRole("link");
   expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
     ["General", "/settings"],
+    ["Subscription", "/settings/subscription"],
     ["Notification targets", "/settings/notifications"],
     ["AI assistant", "/settings/ai"],
     ["Sign-in & two-factor", "/settings/security"],
@@ -799,6 +802,60 @@ it("marks the current screen and hides admin screens and their emptied groups", 
   expect(within(toc).queryByRole("link", { name: "Sign-in & two-factor" })).not.toBeInTheDocument();
   // 항목이 없어진 묶음(연결)은 이름도 없다
   expect(toc).not.toHaveTextContent("Connections");
+});
+
+// 계획 85-7: 1920 넘는 창에서는 본문 880px 오른쪽에 도움말 칸 — 고른 줄의 설명, ⓘ 도움말은 떠 있는 패널 대신 그 자리에
+it("shows the chosen row and the help in a column beside the settings on very wide screens", async () => {
+  server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    ...original(query),
+    matches: query === "(min-width: 120rem)",
+  })) as typeof window.matchMedia;
+  try {
+    const user = userEvent.setup();
+    renderPage(
+      <>
+        <SettingsLayout />
+        <HelpPanel />
+      </>,
+      { path: "/settings" },
+    );
+    const help = await screen.findByRole("complementary", { name: "Settings help" });
+    expect(help).toHaveTextContent("Choose a setting to see what it does here.");
+    // 레이아웃만 그렸다(본문 없음) — 줄 하나를 꾸며 고른다
+    const body = document.querySelector<HTMLElement>("[data-settings-body]")!;
+    const row = document.createElement("div");
+    row.dataset.setting = "x";
+    for (const [attr, text] of [
+      ["settingName", "Update channel"],
+      ["settingDescription", "Where updates come from."],
+    ] as const) {
+      const span = document.createElement("span");
+      span.dataset[attr] = "";
+      span.textContent = text;
+      row.append(span);
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Change";
+    row.append(button);
+    body.append(row);
+    await user.click(within(body).getByRole("button", { name: "Change" }));
+    expect(help).toHaveTextContent("Update channel");
+    expect(help).toHaveTextContent("Where updates come from.");
+    // ⓘ 도움말은 이 칸에(떠 있는 패널은 열리지 않는다)
+    act(() => openHelp({ topic: "settings.channel", label: "Update channel help" }));
+    expect(
+      await within(help).findByRole("heading", { name: "Update channel help" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(within(help).getByRole("button", { name: "Close help" }));
+    expect(help).not.toHaveTextContent("Update channel help");
+  } finally {
+    window.matchMedia = original;
+    closeHelp();
+  }
 });
 
 it("still scrolls to a section from an old deep link (/settings#card-updates)", async () => {

@@ -4,18 +4,12 @@ import { Link, useNavigate } from "react-router";
 
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
-import { ListPending } from "@/components/ListPending";
+import { RowActions } from "@/components/RowActions";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { oldNodes, type RecoveryPlan, usePlans } from "@/dr/api";
 import { formatDuration } from "@/dr/model";
 import { RpoBar, RunStateChip } from "@/dr/parts";
@@ -52,6 +46,7 @@ export function PlansPage() {
   const write = perms.can("write", "recovery-plan") && nodes.data !== undefined && old.length === 0;
   useCreateParam(() => void navigate("/dr-plans/-new"), write);
   const items = plans.data ?? [];
+  const state = useTableState("dr-plans");
 
   const newButton = write && (
     <Button asChild>
@@ -61,6 +56,86 @@ export function PlansPage() {
       </Link>
     </Button>
   );
+
+  const href = (p: RecoveryPlan) => `/dr-plans/${encodeURIComponent(p.name)}`;
+  const columns: Column<RecoveryPlan>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (p) => p.name,
+      className: "font-medium",
+      cell: (p) => (
+        <Link to={href(p)} className="underline-offset-4 hover:underline">
+          {p.name}
+        </Link>
+      ),
+    },
+    {
+      id: "source",
+      header: t("dr.plan.source"),
+      value: (p) => p.spec.source,
+      cell: (p) => p.spec.source,
+    },
+    {
+      id: "vms",
+      header: t("dr.plan.vms"),
+      numeric: true,
+      value: vmCount,
+      cell: vmCount,
+    },
+    {
+      id: "rpo",
+      header: t("dr.plan.rpo"),
+      cell: (p) => <RpoBar protection={p.status.protection} />,
+    },
+    {
+      id: "lastTest",
+      header: t("dr.plan.lastTest"),
+      priority: 2,
+      cell: (p) => {
+        const last = p.status.last_test;
+        return last ? (
+          <span className="flex flex-wrap items-center gap-2">
+            <RunStateChip state={last.result} />
+            <span className="text-xs tabular-nums">
+              {last.rto_secs !== undefined
+                ? t("dr.rto", { time: formatDuration(last.rto_secs) })
+                : "—"}
+            </span>
+          </span>
+        ) : (
+          <span className="text-xs text-muted-foreground">{t("dr.plan.neverTested")}</span>
+        );
+      },
+    },
+    {
+      id: "running",
+      header: t("dr.plan.running"),
+      priority: 2,
+      cell: (p) =>
+        p.status.run ? (
+          <Link
+            to={`/dr-runs/${p.status.run}`}
+            className="text-sm underline-offset-4 hover:underline"
+          >
+            <RunStateChip state="running" />
+          </Link>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      id: "actions",
+      header: t("vms.actions"),
+      actions: true,
+      cell: (p) => (
+        <RowActions
+          name={p.name}
+          primary={{ id: "open", label: t("table.open"), onSelect: () => void navigate(href(p)) }}
+        />
+      ),
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-4">
@@ -72,82 +147,28 @@ export function PlansPage() {
         actions={items.length > 0 && newButton}
       />
       <UpgradeNotice old={old} />
-      {plans.data === undefined ? (
-        <ListPending error={plans.error} />
-      ) : items.length === 0 ? (
-        <EmptyState
-          title={t("dr.plans.empty")}
-          description={t("dr.plans.emptyHint")}
-          diagram="replicationDr"
-          help="dr.page"
-          action={newButton}
-        />
-      ) : (
-        <div className="overflow-x-auto">
-          <Table aria-labelledby="dr-plans-title">
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("common.name")}</TableHead>
-                <TableHead>{t("dr.plan.source")}</TableHead>
-                <TableHead>{t("dr.plan.vms")}</TableHead>
-                <TableHead>{t("dr.plan.rpo")}</TableHead>
-                <TableHead>{t("dr.plan.lastTest")}</TableHead>
-                <TableHead>{t("dr.plan.running")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((p) => {
-                const last = p.status.last_test;
-                return (
-                  <TableRow key={p.id}>
-                    <TableCell className="font-medium">
-                      <Link
-                        to={`/dr-plans/${encodeURIComponent(p.name)}`}
-                        className="underline-offset-4 hover:underline"
-                      >
-                        {p.name}
-                      </Link>
-                    </TableCell>
-                    <TableCell>{p.spec.source}</TableCell>
-                    <TableCell className="tabular-nums">{vmCount(p)}</TableCell>
-                    <TableCell>
-                      <RpoBar protection={p.status.protection} />
-                    </TableCell>
-                    <TableCell>
-                      {last ? (
-                        <span className="flex flex-wrap items-center gap-2">
-                          <RunStateChip state={last.result} />
-                          <span className="text-xs tabular-nums">
-                            {last.rto_secs !== undefined
-                              ? t("dr.rto", { time: formatDuration(last.rto_secs) })
-                              : "—"}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">
-                          {t("dr.plan.neverTested")}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {p.status.run ? (
-                        <Link
-                          to={`/dr-runs/${p.status.run}`}
-                          className="text-sm underline-offset-4 hover:underline"
-                        >
-                          <RunStateChip state="running" />
-                        </Link>
-                      ) : (
-                        "—"
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+      <DataTable
+        id="dr-plans"
+        labelledBy="dr-plans-title"
+        rows={items}
+        columns={columns}
+        rowId={(p) => p.id}
+        rowName={(p) => p.name}
+        query={plans}
+        state={state}
+        search={(p) => `${p.name} ${p.spec.source}`}
+        pageSize="fit"
+        empty={t("dr.plans.empty")}
+        emptyState={
+          <EmptyState
+            title={t("dr.plans.empty")}
+            description={t("dr.plans.emptyHint")}
+            diagram="replicationDr"
+            help="dr.page"
+            action={newButton}
+          />
+        }
+      />
     </div>
   );
 }

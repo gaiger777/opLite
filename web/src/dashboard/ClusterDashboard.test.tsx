@@ -628,8 +628,8 @@ it("warns when a cluster with every voter online cannot lose one, but not for a 
   expect(quorum).toHaveTextContent(
     "No failure headroom2/2 voters online · leader node-aone stopped node stops it · add a witness",
   );
-  // 멤버 표와 위트니스 설명이 있는 클러스터 화면으로
-  expect(within(quorum).getByRole("link")).toHaveAttribute("href", "/cluster");
+  // 역할 열과 과반 설명이 있는 노드 목록으로(계획 85-4 — 클러스터 화면은 노드 목록에 합침)
+  expect(within(quorum).getByRole("link")).toHaveAttribute("href", "/nodes");
   two.unmount();
 
   // 3대(위트니스 포함)면 한 대를 더 견딘다

@@ -52,6 +52,8 @@
       "intro": "VMs made into OVA files that VMware or VirtualBox can open. Start an export from a stopped VM's menu, then download it here when it is done.",
       "emptyHint": "Choose 'Export as OVA…' in a stopped VM's menu; it appears here and can be downloaded once written.",
       "openVms": "Open the VM list"
-    }
+    },
+    "download": "Download",
+    "busyReason": "The OVA is being written. Delete it when it finishes."
   }
 }

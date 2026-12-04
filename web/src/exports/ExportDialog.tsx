@@ -8,7 +8,7 @@ import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -70,7 +70,7 @@ export function ExportDialog({ vm, onClose }: { vm: Vm; onClose(): void }) {
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       title={t("vmExports.dialog.title", { name: vm.name })}
       description={t("vmExports.dialog.description")}
       submitLabel={t("vmExports.dialog.submit")}
@@ -162,6 +162,6 @@ export function ExportDialog({ vm, onClose }: { vm: Vm; onClose(): void }) {
           </p>
         </div>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }

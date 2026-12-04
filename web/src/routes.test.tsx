@@ -145,8 +145,12 @@ it("shows a thin progress bar while a lazy page loads", async () => {
 it("offers a reload inside the shell when a page chunk is gone after a deploy", async () => {
   const user = userEvent.setup();
   renderApp("/settings");
-  // 접은 레일 아래 고정 관리 아이콘
-  await user.click(await screen.findByRole("link", { name: "Subscription" }));
+  // 접은 레일 아래 고정 관리 아이콘(설정 목차에도 같은 이름의 항목이 있다 — 계획 85-7)
+  await user.click(
+    within(await screen.findByRole("navigation", { name: "Main" })).getByRole("link", {
+      name: "Subscription",
+    }),
+  );
   expect(
     await screen.findByRole("heading", { level: 1, name: "A new version is available" }),
   ).toBeInTheDocument();
@@ -209,7 +213,14 @@ it.each([
   [
     "/settings/certificates",
     "Certificates",
-    ["General", "Notification targets", "AI assistant", "Sign-in & two-factor", "Certificates"],
+    [
+      "General",
+      "Subscription",
+      "Notification targets",
+      "AI assistant",
+      "Sign-in & two-factor",
+      "Certificates",
+    ],
   ],
 ] as const)("opens %s lazily", async (path, title, tabs) => {
   server.use(

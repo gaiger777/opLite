@@ -17,6 +17,7 @@ import {
   vm,
 } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 afterEach(() => {
@@ -202,7 +203,8 @@ it("deletes a floating IP with If-Match", async () => {
   );
   const user = userEvent.setup();
   renderPage(<FloatingIpsPage />);
-  await user.click(await screen.findByRole("button", { name: `Delete ${free.name}` }));
+  await screen.findByRole("button", { name: `Actions for ${free.name}` });
+  await user.click((await rowMenuItem(free.name, "Delete"))!);
   await user.click(await screen.findByRole("button", { name: "Delete" }));
   await waitFor(() => expect(sent).toEqual([String(free.revision)]));
 });

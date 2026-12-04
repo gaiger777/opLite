@@ -13,13 +13,14 @@ export interface LogStatus {
   label: string;
   /** 모르면(다 읽기 전) 수를 보이지 않는다 */
   count?: number;
-  /** 수가 0보다 클 때의 강조(실패 = danger) */
-  tone?: "danger" | "warning";
+  /** 수가 0보다 클 때의 강조(실패 = danger). `success`는 수와 상관없이 글을 초록으로("실패 없음") */
+  tone?: "danger" | "warning" | "success";
 }
 
 const TONE = {
   danger: "text-danger-fg",
   warning: "text-warning-fg",
+  success: "text-success-fg",
 } as const;
 
 /**
@@ -71,7 +72,9 @@ export function LogFilters({
                     "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] whitespace-nowrap outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                     on
                       ? "border-brand/30 bg-brand-soft font-medium text-brand-fg hover:text-brand-fg"
-                      : "text-muted-foreground",
+                      : s.tone === "success"
+                        ? TONE.success
+                        : "text-muted-foreground",
                   )}
                 >
                   {s.label}

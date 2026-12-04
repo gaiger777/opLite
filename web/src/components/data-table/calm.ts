@@ -493,7 +493,7 @@ export function useStableColumns(el: HTMLTableElement | null, key: string) {
   });
   useEffect(() => {
     const box = el?.parentElement;
-    if (!box) {
+    if (!el || !box) {
       return;
     }
     let alive = true;
@@ -510,13 +510,18 @@ export function useStableColumns(el: HTMLTableElement | null, key: string) {
       };
     }
     let width = box.clientWidth;
+    // 표 자체의 폭도 본다: 칸 안의 부품이 제 자료를 늦게 받아(네트워크 목록의 서브넷 사용 막대) 표만 다시 그리지 않고
+    // 넓어지면, 표를 다시 그리지 않는 한 고정 폭을 넘은 채(표 안 가로 스크롤) 남았다(계획 85-5).
+    let table = el.offsetWidth;
     const observer = new ResizeObserver(() => {
-      if (box.clientWidth !== width) {
+      if (box.clientWidth !== width || el.offsetWidth !== table) {
         width = box.clientWidth;
+        table = el.offsetWidth;
         redraw((n) => n + 1);
       }
     });
     observer.observe(box);
+    observer.observe(el);
     return () => {
       alive = false;
       observer.disconnect();

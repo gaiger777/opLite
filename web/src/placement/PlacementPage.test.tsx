@@ -10,6 +10,7 @@ import { PLACEMENT, task } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 import helpEn from "@/help/i18n/en.json";
+import { formatStamp } from "@/lib/format";
 
 afterEach(() => {
   toast.dismiss();
@@ -42,15 +43,18 @@ function placement(status: PlacementStatus = PLACEMENT) {
 }
 
 function cells(table: HTMLElement, name: string) {
-  const headers = within(table).getAllByRole("columnheader");
+  // 묶음 띠("Memory")의 머리 칸은 빼고 열 머리만
+  const headers = within(table)
+    .getAllByRole("columnheader")
+    .filter((h) => h.getAttribute("scope") !== "colgroup");
   const row = within(table).getByText(name).closest("tr")!;
   return (header: string) =>
     within(row).getAllByRole("cell")[headers.findIndex((h) => h.textContent === header)];
 }
 
-/** 요약의 값(이름표 `label` 아래) */
+/** 맨 위 상태 타일의 값(이름표 `label` 아래) */
 function summary(label: string) {
-  return screen.getByText(label, { selector: "dt" }).closest("div")!;
+  return screen.getByText(label, { selector: "dt" }).parentElement!;
 }
 
 it("shows the balancer, the node load and the recommendations", async () => {
@@ -61,29 +65,37 @@ it("shows the balancer, the node load and the recommendations", async () => {
   // 서버가 쓰지 않은 기본 설정
   expect(summary("Mode")).toHaveTextContent("Recommend");
   expect(summary("Policy")).toHaveTextContent("Balance");
-  expect(summary("Move threshold")).toHaveTextContent("15%");
+  // 노드 간 차이와 옮기는 기준을 한 타일에
   expect(summary("Load difference between nodes")).toHaveTextContent(
-    "21.0% (CPU 18.2%, memory 23.8%)",
+    "21.0% / threshold 15%CPU 18.2% · memory 23.8%",
+  );
+  // 다음 실행은 정확한 시각(해까지), 마지막 실행은 그 아래
+  expect(summary("Next run")).toHaveTextContent(formatStamp(new Date(1_793_761_500_000)));
+  expect(summary("Next run")).toHaveTextContent(
+    `Last run ${formatStamp(new Date(1_793_761_200_000))}`,
   );
   expect(screen.queryByText("Paused", { selector: "dt" })).not.toBeInTheDocument();
+  await within(nodes).findByText("node-a");
   const a = cells(nodes, "node-a");
-  const cpu = within(a("CPU")!).getByRole("meter", { name: "CPU Used" });
+  // 공용 사용 막대(UsageBar)
+  const cpu = within(a("CPU")!).getByRole("meter", { name: "node-a CPU Used" });
   expect(cpu).toHaveAttribute("aria-valuenow", "88");
   // 88 %는 주의(80 % 넘음) — 색과 함께 글
   expect(cpu).toHaveAttribute("data-level", "warn");
   expect(cpu).toHaveAttribute("aria-valuetext", "Used 88 %, Warning");
   expect(a("CPU 1 min")).toHaveTextContent("90.5%");
   expect(a("CPU 5 min")).toHaveTextContent("88.0%");
-  // 메모리: 사용·할당 두 줄(겹치지 않음), 절대값은 아래 글
-  expect(a("Memory")).toHaveTextContent(
-    "Used75 %Allocated63 %Used 12 GiB · Allocated 10 GiB / 16 GiB",
-  );
+  // 메모리: 사용·할당 두 열(묶음 띠 "Memory" 아래), 막대 옆에 절대값
+  expect(a("Used")).toHaveTextContent("12 GiB · 75 %");
+  expect(a("Allocated")).toHaveTextContent("10 GiB / 16 GiB · 63 %");
+  expect(within(a("Allocated")!).getByRole("meter")).toHaveAttribute("data-kind", "alloc");
   expect(a("VMs")).toHaveTextContent("5");
   expect(a("Since last report")).toHaveTextContent("3 s");
   // 요약이 없는 노드
   const b = cells(nodes, "node-b");
   expect(b("CPU 1 min")).toHaveTextContent("—");
-  expect(b("Memory")).toHaveTextContent("Used — · Allocated 2 GiB / 16 GiB");
+  expect(b("Used")).toHaveTextContent("—");
+  expect(b("Allocated")).toHaveTextContent("2 GiB / 16 GiB");
   expect(b("Since last report")).toHaveTextContent("No report");
   const moves = screen.getByRole("table", { name: "Recommendations" });
   const web = cells(moves, "web1");
@@ -94,7 +106,7 @@ it("shows the balancer, the node load and the recommendations", async () => {
   expect(cells(moves, "db1")("Reason")).toHaveTextContent("RuleBreaks only-b");
   // 뷰어는 적용하지도, 설정을 바꾸지도 못한다.
   expect(screen.queryByRole("button", { name: /^Apply/ })).not.toBeInTheDocument();
-  expect(screen.queryByText("Balancer settings")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
 });
 
 it("applies a recommendation and reads the status again", async () => {
@@ -170,15 +182,16 @@ it("shows started moves and why the balancer is paused in auto mode", async () =
   });
   renderPage(<PlacementPage />, { as: OPERATOR });
   const moves = await screen.findByRole("table", { name: "Moves started" });
+  await within(moves).findByText("db1");
   expect(summary("Mode")).toHaveTextContent("Automatic");
   expect(summary("Policy")).toHaveTextContent("Pack");
-  expect(summary("Move threshold")).toHaveTextContent("20%");
+  expect(summary("Load difference between nodes")).toHaveTextContent("threshold 20%");
   expect(summary("Paused")).toHaveTextContent(
     "The policy is pack, so the balancer does not move VMs for balance.",
   );
   // 이미 시작한 옮기기는 적용 대신 Task를 보인다.
   expect(cells(moves, "db1")("Task")).toHaveTextContent("019a0f3c-77aa-7000-8000-000000000009");
-  expect(within(moves).queryByRole("button")).not.toBeInTheDocument();
+  expect(within(moves).queryByRole("button", { name: /^Apply/ })).not.toBeInTheDocument();
 });
 
 it("says when the leader cannot be asked", async () => {
@@ -211,7 +224,10 @@ it("changes only the balancer settings an admin edited", async () => {
   );
   renderPage(<PlacementPage />);
   const user = userEvent.setup();
-  const mode = await screen.findByLabelText("Mode");
+  // 설정은 머리의 "설정" 서랍(자주 바꾸지 않는다 — 계획 85-7)
+  await user.click(await screen.findByRole("button", { name: "Settings" }));
+  const sheet = await screen.findByRole("dialog", { name: "Balancer settings" });
+  const mode = await within(sheet).findByLabelText("Mode");
   expect(mode).toHaveValue("recommend");
   expect(screen.getByLabelText("Policy")).toHaveValue("balance");
   const threshold = screen.getByLabelText("Move threshold");
@@ -237,8 +253,10 @@ it("changes only the balancer settings an admin edited", async () => {
   await user.click(save);
   expect(await screen.findByText("Placement settings saved.")).toBeInTheDocument();
   expect(sent).toEqual([{ ifMatch: "0", body: { placement: { mode: "auto", threshold: 20 } } }]);
-  // 저장한 값을 보이고, 상태를 다시 읽는다.
-  expect(screen.getByLabelText("Mode")).toHaveValue("auto");
-  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  // 서랍을 닫고 상태를 다시 읽는다. 다시 열면 저장한 값이다.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await waitFor(() => expect(reads.n).toBe(2));
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  expect(await screen.findByLabelText("Mode")).toHaveValue("auto");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 });

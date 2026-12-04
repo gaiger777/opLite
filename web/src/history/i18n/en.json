@@ -2,7 +2,6 @@
   "history": {
     "pageHint": "Every change to a configuration resource: who made it, when, from where (web, CLI, apply, Terraform, a task) and why. Open a row to compare it and restore it.",
     "refresh": "Refresh",
-    "apply": "Apply",
     "kind": "Kind",
     "source": "Source",
     "period": "Period",
@@ -217,6 +216,15 @@
     "changeSecret": "{{field}} changed (the value is not recorded)",
     "fieldIn": "{{parent}} {{field}}",
     "restoreHint": "Puts the settings back as they were when this row was recorded. It first shows what will change and applies only when you confirm. Secrets such as passwords, the name and the power state stay as they are.",
-    "recreateHint": "Creates the deleted resource again with the same id. It first shows the plan. Data such as disks and backups is not brought back."
+    "recreateHint": "Creates the deleted resource again with the same id. It first shows the plan. Data such as disks and backups is not brought back.",
+    "filters": "Filter changes",
+    "search": "Find by name, user or field",
+    "searchPlaceholder": "Find: name, user, field",
+    "target": "Resource",
+    "change": "Change",
+    "changes": "Changed fields",
+    "details": "Before and after",
+    "openEntry": "Details and restore…",
+    "userCustom": "Type a user name"
   }
 }

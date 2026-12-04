@@ -176,15 +176,15 @@ it("marks the item of a tab page and shows its page tabs", async () => {
   const item = within(group(nav, "Infrastructure")).getByRole("link", { name: "Networking" });
   expect(item).toHaveAttribute("aria-current", "page");
   expect(item).toHaveAttribute("href", "/networks");
-  // 화면 안 탭(네트워크 | 라우터 | 유동 IP | …)
+  // 화면 안 탭(네트워크 | 구성도 | 라우터 | 유동 IP | 부하 분산 | SDN 상태 — 계획 85-5: 구성도 둘째)
   const tabs = screen.getByRole("navigation", { name: "Networking pages" });
   expect(links(tabs)).toEqual([
     ["Networks", "/networks"],
+    ["Network diagram", "/networks/topology"],
     ["Routers", "/routers"],
     ["Floating IPs", "/floating-ips"],
     ["Load balancers", "/load-balancers"],
-    ["SDN", "/sdn"],
-    ["Network diagram", "/networks/topology"],
+    ["SDN status", "/sdn"],
   ]);
   expect(within(tabs).getByRole("link", { name: "Floating IPs" })).toHaveAttribute(
     "aria-current",

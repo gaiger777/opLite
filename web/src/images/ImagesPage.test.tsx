@@ -9,6 +9,7 @@ import { ImagesPage } from "@/images/ImagesPage";
 import { resetTasks } from "@/tasks/tasks";
 import { NODE, pool, task, vm } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
+import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
 afterEach(() => {
@@ -126,17 +127,19 @@ it("lists catalog images by architecture with downloads in progress", async () =
   expect(await within(ubuntu).findByText("Fetching the checksum file")).toBeInTheDocument();
   const mine = within(table).getByText("My OS 1.0").closest("tr")!;
   expect(mine).toHaveTextContent("myos-1-0-arm64");
-  // 관리자 항목은 admin만 지운다.
-  expect(within(mine).queryByRole("button", { name: /^Delete/ })).not.toBeInTheDocument();
+  // 관리자 항목은 admin만 지운다(운영자에게는 받기만 — ⋯ 메뉴가 없다).
+  expect(within(mine).queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add entry" })).not.toBeInTheDocument();
 
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "aarch64" }));
+  // 아키텍처는 거르기 칩(`?arch=`)이고 서버도 그 아키텍처만 준다
+  await user.click(screen.getByRole("button", { name: "Filter by Architecture" }));
+  await user.click(await screen.findByRole("button", { name: "aarch64" }));
   await waitFor(() =>
     expect(within(table).queryByText("Ubuntu 24.04 LTS")).not.toBeInTheDocument(),
   );
   expect(arches).toContain("aarch64");
-  expect(screen.getByRole("button", { name: "aarch64" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Architecture: aarch64")).toBeVisible();
 });
 
 it("downloads an image and creates a template from it", async () => {
@@ -284,8 +287,10 @@ it("lets admins add and remove custom entries", async () => {
   const table = await screen.findByRole("table", { name: "OS images" });
   const ubuntu = (await within(table).findByText("Ubuntu 24.04 LTS")).closest("tr")!;
   // 내장 항목은 지울 수 없다.
-  expect(within(ubuntu).queryByRole("button", { name: /^Delete/ })).not.toBeInTheDocument();
-  await user.click(within(table).getByRole("button", { name: "Delete My OS 1.0 (aarch64)" }));
+  expect(
+    within(ubuntu).queryByRole("button", { name: "Actions for Ubuntu 24.04 LTS (x86_64)" }),
+  ).toBeNull();
+  await user.click((await rowMenuItem("My OS 1.0 (aarch64)", "Delete"))!);
   const confirm = await screen.findByRole("alertdialog");
   await user.click(within(confirm).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(removed).toBe("aarch64"));

@@ -414,6 +414,22 @@
       "timeout": "How long (seconds) to wait for this group's VMs to be ready. After that the 'When a VM fails or times out' choice applies.",
       "delay": "Extra seconds to wait after this group is ready before starting the next. Usually 0.",
       "reprotectRemote": "The remote cluster that receives backup copies of the recovered VMs, so you can move back when the production site returns."
+    },
+    "wizard": {
+      "steps": "Steps",
+      "step": {
+        "basics": "Basics",
+        "groups": "VMs and order",
+        "maps": "Network mapping",
+        "confirm": "Confirm"
+      },
+      "next": "Next: {{step}}",
+      "back": "Back",
+      "summary": "New plan",
+      "maps": "Name mappings",
+      "groupsCount": "Groups: {{groups}} · VMs: {{vms}}",
+      "confirmHint": "VMs start in this order. Go back to change it.",
+      "stepOf": "Step {{n}} of {{total}}: {{name}}"
     }
   }
 }

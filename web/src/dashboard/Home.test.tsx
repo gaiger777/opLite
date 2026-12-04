@@ -740,5 +740,13 @@ it("shows the allocatable limit on node cards, this node's ratio and an over tag
   );
   // 문제 칩도 서버의 넘침을 따른다(메모리 ×1.5였던 옛 판정이 아니라)
   expect(within(b).getByText("Attention")).toBeInTheDocument();
+  // VM별 사용량 노드별: 노드 줄의 할당·고정도 할당 가능(물리 × 배율)
+  await userEvent.setup().click(screen.getByRole("radio", { name: "By node" }));
+  const head = await within(await screen.findByRole("table", { name: "VM usage" })).findByRole(
+    "row",
+    { name: /Node node-a/ },
+  );
+  expect(head).toHaveTextContent("32 vCPU");
+  expect(head).toHaveTextContent(/Allocatable · 8 physical × 4/);
   await expectNoAxeViolations(container);
 });

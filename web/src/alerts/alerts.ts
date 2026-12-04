@@ -28,12 +28,29 @@ export function useAlerts() {
   });
 }
 
+/**
+ * 서버는 기본값인 칸을 적지 않는다(`enabled`·`send_resolved`는 켜졌을 때, `for_secs`는 0일 때) — 읽을 때 채운다(빠뜨리면 켜진
+ * 규칙이 꺼짐으로 보이고, 고치기 폼이 끈 채 저장했다).
+ */
+export function withRuleDefaults(rule: AlertRule): AlertRule {
+  const spec = rule.spec as Partial<AlertRuleSpec> & AlertRuleSpec;
+  return {
+    ...rule,
+    spec: {
+      ...spec,
+      enabled: spec.enabled ?? true,
+      send_resolved: spec.send_resolved ?? true,
+      for_secs: spec.for_secs ?? 0,
+    },
+  };
+}
+
 /** 경보 규칙(이름 순). 루트 `alert.read`가 읽는다(없으면 규칙 탭을 보이지 않는다). */
 export function useAlertRules(enabled = true) {
   return useQuery({
     queryKey: ["alert-rules"],
     queryFn: () => call(api.GET("/alert-rules")),
-    select: (list) => [...list.items].sort((a, b) => a.name.localeCompare(b.name)),
+    select: (list) => list.items.map(withRuleDefaults).sort((a, b) => a.name.localeCompare(b.name)),
     enabled,
   });
 }

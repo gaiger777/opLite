@@ -23,7 +23,7 @@ export function EmptyState({
 }: {
   icon?: LucideIcon;
   title: string;
-  description?: string;
+  description?: React.ReactNode;
   /** 주 단추(예: 만들기). 권한이 없으면 넘기지 않는다. */
   action?: React.ReactNode;
   /** `docs/guide`의 해당 절 주소 */
