@@ -3,18 +3,12 @@ import { Link } from "react-router";
 
 import { usePermissions } from "@/auth/usePermissions";
 import { CopyButton } from "@/components/CopyButton";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip } from "@/components/StatusChip";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { type ApplySet, appliedAtMs, kindCounts, useApplySets } from "@/declarative/api";
 import { Diagram } from "@/help/Diagram";
 import { kindName } from "@/history/describe";
@@ -121,6 +115,56 @@ export function ApplySetsPage() {
   const sets = useApplySets(readable);
   const managed = useManagedSummary();
   const items = [...(sets.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const state = useTableState("apply-sets");
+  const href = (set: ApplySet) => `/apply-sets/${encodeURIComponent(set.name)}`;
+  const columns: Column<ApplySet>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (set) => set.name,
+      className: "font-medium",
+      cell: (set) => (
+        <>
+          <Link to={href(set)} className="underline-offset-4 hover:underline">
+            {set.name}
+          </Link>
+          {set.spec.description && (
+            <div className="max-w-96 truncate text-xs font-normal text-muted-foreground">
+              {set.spec.description}
+            </div>
+          )}
+        </>
+      ),
+    },
+    {
+      id: "objects",
+      header: t("declarative.sets.objects"),
+      cell: (set) => managed(set) || "—",
+    },
+    {
+      id: "lastApplied",
+      header: t("declarative.sets.lastApplied"),
+      value: (set) => appliedAtMs(set) ?? 0,
+      cell: (set) => <LastApplied set={set} />,
+    },
+    {
+      id: "drift",
+      header: t("declarative.sets.drift"),
+      cell: (set) => (
+        <span className="inline-flex items-center gap-2">
+          <DriftChip set={set} />
+          {(set.status.drift?.items ?? []).length > 0 && (
+            <Link
+              to={`${href(set)}#compare`}
+              className="text-xs text-brand underline-offset-4 hover:underline"
+            >
+              {t("declarative.sets.whatDiffers")}
+            </Link>
+          )}
+        </span>
+      ),
+    },
+  ];
   return (
     <div className="flex flex-col gap-4">
       <PageHeader id="apply-sets-title" nav="/apply-sets" help="applySets" />
@@ -136,55 +180,19 @@ export function ApplySetsPage() {
           help="applySets.page"
         />
       ) : (
-        <div className="overflow-x-auto">
-          <Table aria-labelledby="apply-sets-title">
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("common.name")}</TableHead>
-                <TableHead>{t("declarative.sets.objects")}</TableHead>
-                <TableHead>{t("declarative.sets.lastApplied")}</TableHead>
-                <TableHead>{t("declarative.sets.drift")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((set) => {
-                const href = `/apply-sets/${encodeURIComponent(set.name)}`;
-                const drifted = (set.status.drift?.items ?? []).length > 0;
-                return (
-                  <TableRow key={set.id}>
-                    <TableCell className="font-medium">
-                      <Link to={href} className="underline-offset-4 hover:underline">
-                        {set.name}
-                      </Link>
-                      {set.spec.description && (
-                        <div className="text-xs font-normal whitespace-normal text-muted-foreground">
-                          {set.spec.description}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-normal">{managed(set) || "—"}</TableCell>
-                    <TableCell className="whitespace-normal">
-                      <LastApplied set={set} />
-                    </TableCell>
-                    <TableCell className="whitespace-normal">
-                      <span className="inline-flex flex-wrap items-center gap-2">
-                        <DriftChip set={set} />
-                        {drifted && (
-                          <Link
-                            to={`${href}#compare`}
-                            className="text-xs text-brand underline-offset-4 hover:underline"
-                          >
-                            {t("declarative.sets.whatDiffers")}
-                          </Link>
-                        )}
-                      </span>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+        <DataTable
+          id="apply-sets"
+          labelledBy="apply-sets-title"
+          rows={items}
+          columns={columns}
+          rowId={(set) => set.id}
+          rowName={(set) => set.name}
+          rowHref={href}
+          state={state}
+          search={(set) => `${set.name} ${set.spec.description ?? ""}`}
+          pageSize="fit"
+          empty={t("declarative.sets.empty")}
+        />
       )}
     </div>
   );

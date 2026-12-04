@@ -8,6 +8,7 @@ import { objectTarget } from "@/auth/permissions";
 import { LiveRestoreStrip } from "@/backups/LiveRestoreStrip";
 import { VmBackups } from "@/backups/VmBackups";
 import { CopyButton } from "@/components/CopyButton";
+import { DetailTabsList } from "@/components/DetailTabsList";
 import { ListPending } from "@/components/ListPending";
 import {
   Sheet,
@@ -16,7 +17,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { PermissionsPanel } from "@/permissions/lazyPanel";
 import { HardwareTab } from "@/vms/detail/HardwareTab";
 import { HistoryTab } from "@/vms/detail/HistoryTab";
@@ -87,14 +88,13 @@ export function VmDetailPage() {
       <VmHeader vm={vm} onRaw={() => set(RAW_PARAM, "1")} />
       {vm.status.live_restore && <LiveRestoreStrip vm={vm} />}
       <Tabs value={tab} onValueChange={(value) => set("tab", value)}>
-        {/* 휴대폰에서는 탭 줄만 옆으로 민다(문서는 넓어지지 않는다) */}
-        <TabsList>
-          {VM_TABS.map((id) => (
-            <TabsTrigger key={id} value={id} className="flex-none px-2.5">
-              {t(`vms.tab.${id}`)}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+        {/* 휴대폰에서는 앞의 탭 5개까지 + "더 보기"(탭 줄을 옆으로 밀지 않는다 — 계획 85-8) */}
+        <DetailTabsList
+          tabs={VM_TABS.map((id) => ({ id, label: t(`vms.tab.${id}`) }))}
+          value={tab}
+          onSelect={(value) => set("tab", value)}
+          triggerClassName="flex-none px-2.5"
+        />
         <TabsContent value="overview">
           <OverviewTab vm={vm} />
         </TabsContent>

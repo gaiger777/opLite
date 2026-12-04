@@ -6,7 +6,7 @@
 // 않으면(업그레이드 중) 지난 상위 VM 표(클러스터 지표의 범위 평균)로 대신한다. 휴대폰은 카드.
 import { cn } from "cn";
 import { ChevronRight, TriangleAlert } from "lucide-react";
-import { Fragment, type ReactNode, useId, useState } from "react";
+import { Fragment, type ReactNode, useId, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -59,6 +59,7 @@ import {
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatCapacity, formatMib, formatStamp } from "@/lib/format";
+import { useNarrow } from "@/dashboard/useNarrow";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import type { NodeLimits } from "@/overcommit/model";
 import { type NodeCapacity, useCapacity } from "@/physical/api";
@@ -296,11 +297,16 @@ function UsageCell({
   if (stacked) {
     return (
       <div className="flex min-w-0 flex-col gap-1">
-        <div className="[&>div]:w-full">{chart}</div>
-        <span className="flex min-w-0 items-baseline gap-1 truncate text-xs tabular-nums">
+        {/* 끝 점(지금 값)이 오른쪽 끝에서 반 넘게 나오므로 그만큼 비운다(카드 줄이 3px 옆으로 밀렸다) */}
+        <div className="pr-1 [&>div]:w-full">{chart}</div>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-xs tabular-nums">
           <span className="text-muted-foreground">{name}</span>
           {shown}
-          {alloc && <span className="truncate text-muted-foreground">{alloc}</span>}
+          {alloc && (
+            <span className="truncate text-muted-foreground" title={alloc}>
+              {alloc}
+            </span>
+          )}
         </span>
         {bar}
       </div>
@@ -332,7 +338,10 @@ function UsageCell({
             shown
           )}
           {alloc && !used && (
-            <span className="hidden truncate text-xs text-muted-foreground @min-[8.5rem]:inline">
+            <span
+              className="hidden truncate text-xs text-muted-foreground @min-[8.5rem]:inline"
+              title={alloc}
+            >
               {alloc}
             </span>
           )}
@@ -396,7 +405,10 @@ function SubLine({ full, node, guest }: Pick<RowProps, "full" | "node" | "guest"
     <span className="flex min-w-0 items-center gap-1 pl-3.5 text-xs text-muted-foreground">
       {node && (
         <>
-          <span className="shrink-0">{node}</span>
+          {/* 긴 노드 이름은 줄인다(주소·까닭 자리를 다 먹지 않게) */}
+          <span className="min-w-0 shrink-[4] truncate" title={node}>
+            {node}
+          </span>
           <span aria-hidden>·</span>
         </>
       )}
@@ -721,7 +733,7 @@ function HostAlloc({ host, item }: { host: HostFacts; item: "cpu" | "mem" }) {
   return (
     <>
       {t("meter.allocated")}{" "}
-      <span className="inline-flex items-baseline gap-1">
+      <span className="inline-flex flex-wrap items-baseline gap-x-1">
         <AllocValue
           text={text}
           value={item === "cpu" ? a.vcpus : a.memMib}
@@ -799,7 +811,10 @@ function NodeRow({ g, range, live }: { g: NodeGroup; range: HomeRange; live: Nod
               <span className="flex min-w-0 items-baseline gap-1 text-[13px] leading-4 tabular-nums">
                 <span className="font-medium">{main}</span>
                 {of && (
-                  <span className="hidden truncate text-xs text-muted-foreground @min-[8.5rem]:inline">
+                  <span
+                    className="hidden truncate text-xs text-muted-foreground @min-[8.5rem]:inline"
+                    title={of}
+                  >
                     {of}
                   </span>
                 )}
@@ -1013,6 +1028,9 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
   const support = useVmUsageSupport(clusterRead);
   const [sort, setSort] = useState<VmSort>("cpu");
   const [chosenView, setView] = useView();
+  // 표가 칸에 들지 않으면(넓은 화면의 좁은 창 — 표 최소 폭 46rem) 휴대폰처럼 카드로(카드 안 가로 스크롤 대신)
+  const holder = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(holder, 46, phone);
   // 업그레이드 중(옛 노드)에는 노드별로 묶을 자료가 없다 — 전체만
   const view: VmUsageView = support === "no" ? "all" : chosenView;
   const top = useVmUsage(sort, TOP_VMS, support === "yes" && view === "all");
@@ -1092,7 +1110,8 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
     nodesView &&
     support !== "no" &&
     hosts.length > 1 &&
-    (hosts.length <= NODE_CHIPS ? (
+    // 휴대폰은 고르는 칸(노드 단추 줄이 카드 밖으로 넘쳤다)
+    (hosts.length <= NODE_CHIPS && !phone ? (
       <ToggleGroup
         type="single"
         variant="outline"
@@ -1218,7 +1237,7 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
     );
   } else if (nodesView ? groups.length === 0 : data.vms.length === 0) {
     body = <p className="text-sm text-muted-foreground">{t("home.noVms")}</p>;
-  } else if (phone) {
+  } else if (phone || narrow) {
     body =
       view === "nodes" ? (
         <div className="flex flex-col gap-3" aria-labelledby={titleId}>
@@ -1243,7 +1262,11 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
       );
   } else {
     body = (
-      <Table aria-labelledby={titleId} className="min-w-[46rem] table-fixed">
+      <Table
+        aria-labelledby={titleId}
+        // 칸 글은 줄을 바꾼다(표 바탕의 `whitespace-nowrap` — 고정 폭 칸에서 옆 칸으로 넘쳤다)
+        className="min-w-[46rem] table-fixed [&_td]:whitespace-normal"
+      >
         {/* 열 폭 고정: 이름(클러스터의 이름 길이)·할당은 정한 폭, 사용 넷이 남은 폭을 나눈다(막대가 넓어진다) */}
         <colgroup>
           <col style={{ width: nameCol }} />
@@ -1343,7 +1366,9 @@ export function VmUsageWidget({ phone, clusterRead }: { phone: boolean; clusterR
         {support !== "no" && phone && <div className="min-w-0 overflow-x-auto">{sortPicker}</div>}
         {summary}
       </div>
-      <div className="min-w-0 overflow-x-auto">{body}</div>
+      <div ref={holder} className="min-w-0 overflow-x-auto">
+        {body}
+      </div>
       {left.length > 0 && (
         <p className="text-xs text-muted-foreground">
           {t("metrics.leftOut", { nodes: left.join(", ") })}

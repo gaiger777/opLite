@@ -12,7 +12,11 @@ export function VmMetrics({ vm }: { vm: Vm }) {
   const [range, setRange] = useTimeRange();
   const history = useVmHistory(vm.id, range);
   return (
-    <section aria-label={t("vms.tab.monitor")} className="flex flex-col gap-4 pt-2">
+    <section aria-labelledby="vm-metrics" className="flex flex-col gap-4 pt-2">
+      {/* 차트 제목(h3) 위의 제목 — 탭 이름이 이미 보이므로 읽어 주기만(axe heading-order) */}
+      <h2 id="vm-metrics" className="sr-only">
+        {t("vms.tab.monitor")}
+      </h2>
       <div className="flex justify-end">
         <RangePicker value={range} onChange={setRange} />
       </div>

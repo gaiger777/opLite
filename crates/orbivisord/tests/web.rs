@@ -23,6 +23,7 @@
 //! 거절), VM ⋯ "AI에게 묻기"로 물어 근거 칩 → 근거 화면 → 켜기 제안 승인 → VM이 돈다. 그사이 바뀐 제안은 새 카드로 다시
 //! 확인받고, 변경 기록 속 지시 글을 따르는 대본은 대기 중 제안만 남기며, 끊긴 흐름은 다시 이어 끝난다(`assistant.spec.ts`,
 //! QEMU로 `ai-web`을 켠다 — python3·openssl이 필요하다).
+//! 계획 85-8: 작업 화면에서 실패한 작업 찾기·풀 서랍·경보 규칙 줄 스위치 끄기(`screens.spec.ts`, QEMU를 켜지 않음).
 //! `pnpm -C web build && cargo test -p orbivisord --features web-it --test web`
 //! QEMU(`qemu-it`와 같다), pnpm, `pnpm -C web exec playwright install chromium`이 필요하다.
 #![cfg(feature = "web-it")]
@@ -522,6 +523,90 @@ async fn browser_builds_an_ha_check_with_several_conditions() {
             { "kind": "power_off" } ] }),
         "{c}"
     );
+    d.stop();
+}
+
+/// 계획 85-8: 실패한 받기 작업을 작업 화면의 "실패" 칩으로 찾아 원인 한 줄을 보고, 풀 목록의 "열기"로 풀 서랍(`?pool=`)을
+/// 열어 디스크 탭·뒤로 가기·주소로 바로 열기를 보고, 경보 규칙 하나를 줄 스위치로 끈다(`screens.spec.ts`, QEMU를 켜지 않음).
+/// 실패 작업은 루프백 주소의 닫힌 포트에서 받는 볼륨(`volume download` — 사설 주소라 서버가 거절한다)이다.
+#[tokio::test]
+async fn browser_finds_a_failed_task_opens_a_pool_and_turns_off_a_rule() {
+    let _one = BROWSER.lock().await;
+    web_dir();
+    let mut d = Daemon::new("node1", "");
+    d.start().await;
+    d.init("web-screens").await;
+    d.login().await;
+    let dir = d.path("local");
+    std::fs::create_dir(&dir).unwrap();
+    d.ctl(&["pool", "create", "local", "--path", dir.to_str().unwrap()])
+        .await
+        .unwrap();
+    d.wait_pool_ready("local").await;
+    d.ctl(&[
+        "volume", "create", "s-disk", "--pool", "local", "--size", "1M",
+    ])
+    .await
+    .unwrap();
+    // 받기는 실패한다(루프백 주소 거절, 허용해도 닫힌 포트) — 기다리지 않고 작업만 만든다
+    let _ = d
+        .ctl(&[
+            "volume",
+            "download",
+            "broken-image",
+            "--pool",
+            "local",
+            "--url",
+            "http://127.0.0.1:9/broken.qcow2",
+            "--source-format",
+            "qcow2",
+            "--no-wait",
+        ])
+        .await;
+    common::eventually("the download task failed", || async {
+        let tasks = d.ctl_json(&["task", "list"]).await;
+        tasks
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["status"]["state"] == "failed")
+    })
+    .await;
+    // 끌 규칙 — 기본 안전 규칙(계획 79)은 경보 엔진이 깔 때까지 기다려야 하므로 하나 만든다(기본 규칙은 그사이 깔릴 수 있다 —
+    // 모두 켜진 채로 깔린다)
+    d.ctl(&["alert", "rule", "create", "web-off", "--node-offline"])
+        .await
+        .unwrap();
+    let off = || async {
+        let rules = d.ctl_json(&["alert", "rule", "list"]).await;
+        rules
+            .as_array()
+            .unwrap()
+            .iter()
+            // 켜짐은 글에 없다(`enabled`는 꺼졌을 때만 적힘)
+            .filter(|r| r["spec"]["enabled"] == false)
+            .count()
+    };
+    assert_eq!(off().await, 0);
+
+    let out = playwright(
+        "e2e/screens.spec.ts",
+        vec![
+            ("ORBIVISOR_URL", d.server()),
+            ("ORBIVISOR_USER", "admin".into()),
+            ("ORBIVISOR_PASSWORD", d.admin_password.clone().unwrap()),
+        ],
+    )
+    .await;
+    assert!(
+        out.status.success(),
+        "playwright failed:\n{}\n{}\nopld log:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+        d.log()
+    );
+    // 규칙 하나가 꺼졌다(웹의 줄 스위치 — 규칙 통째 PUT, `enabled`만 바뀜)
+    assert_eq!(off().await, 1);
     d.stop();
 }
 

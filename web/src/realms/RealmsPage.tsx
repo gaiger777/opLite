@@ -12,7 +12,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { focusBack } from "@/components/focusBack";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { InfoButton } from "@/components/InfoButton";
 import { PageHeader } from "@/components/PageHeader";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
@@ -315,7 +315,7 @@ function RealmDialog({
   );
 
   return (
-    <FormDialog
+    <CreateSheet
       size="lg"
       title={
         realm
@@ -617,7 +617,7 @@ function RealmDialog({
           )}
         </Field>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }
 

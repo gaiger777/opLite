@@ -12,7 +12,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { InfoButton } from "@/components/InfoButton";
 import { ConfigRowActions } from "@/components/ConfigRowActions";
 import { useOpener } from "@/components/RowActions";
@@ -396,7 +396,7 @@ function CreateRouterDialog({ onClose }: { onClose(): void }) {
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       title={t("router.createTitle")}
       description={t("router.createDescription")}
       submitLabel={t("common.create")}
@@ -475,7 +475,7 @@ function CreateRouterDialog({ onClose }: { onClose(): void }) {
           </p>
         )}
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }
 

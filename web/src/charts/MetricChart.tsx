@@ -144,7 +144,11 @@ export function MetricChart({
         className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums"
       >
         {stats.map(({ field, stat }, i) => (
-          <span key={field} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          // 좁은 칸에서는 "지금 · 평균 · 최대"가 조각마다 다음 줄로(한 덩어리로 칸 밖으로 나갔다)
+          <span
+            key={field}
+            className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 [&>span]:whitespace-nowrap"
+          >
             {multi && (
               <>
                 <span

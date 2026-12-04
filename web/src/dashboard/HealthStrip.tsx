@@ -455,7 +455,8 @@ function Tile({ tile }: { tile: HealthTile }) {
     >
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_COLOR[tile.tone])} />
-        <span id={id} className="truncate">
+        {/* 좁은 타일은 이름을 두 줄로(잘라 버리지 않게) */}
+        <span id={id} className="min-w-0 break-keep">
           {tile.label}
         </span>
         {tile.tone !== "neutral" && tile.tone !== "success" && (

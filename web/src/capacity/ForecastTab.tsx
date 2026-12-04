@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Suspense, useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
@@ -27,7 +28,8 @@ import {
   trendsOf,
   unitOf,
 } from "@/capacity/model";
-import { InlineField, Pending } from "@/capacity/parts";
+import { Pending } from "@/capacity/parts";
+import { InlineField } from "@/components/InlineField";
 import type { ChartLine } from "@/charts/TimeChart";
 import { TimeChart } from "@/charts/lazyTimeChart";
 import { StatusChip } from "@/components/StatusChip";
@@ -135,32 +137,39 @@ function TrendTable({
 }) {
   const { t, i18n } = useTranslation();
   const day = (v: number | undefined) => (v == null ? "—" : dayText(v, i18n.language));
+  // 휴대폰은 하루 증가·주의·범위·R²를 빼고 칸 글을 접는다(표 안 가로 스크롤 대신 — 그 값은 위 카드에도 있다, 계획 85-8)
+  const wide = "max-md:hidden";
+  const fold = "whitespace-nowrap max-md:whitespace-normal";
   return (
     <Table aria-labelledby={labelledBy}>
       <TableHeader>
         <TableRow>
           <TableHead>{t("capacityPlan.col.resource")}</TableHead>
           <TableHead>{t("capacityPlan.col.now")}</TableHead>
-          <TableHead>{t("capacityPlan.col.slope")}</TableHead>
-          <TableHead>{t("capacityPlan.col.warn")}</TableHead>
+          <TableHead className={wide}>{t("capacityPlan.col.slope")}</TableHead>
+          <TableHead className={wide}>{t("capacityPlan.col.warn")}</TableHead>
           <TableHead>{t("capacityPlan.col.full")}</TableHead>
-          <TableHead>{t("capacityPlan.col.range")}</TableHead>
-          <TableHead>{t("capacityPlan.col.r2")}</TableHead>
+          <TableHead className={wide}>{t("capacityPlan.col.range")}</TableHead>
+          <TableHead className={wide}>{t("capacityPlan.col.r2")}</TableHead>
           <TableHead>{t("capacityPlan.col.status")}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {rows.map(([name, trend]) => (
           <TableRow key={name}>
-            <TableCell className="font-medium">{name}</TableCell>
-            <TableCell className="tabular-nums whitespace-nowrap">{amountText(trend)}</TableCell>
-            <TableCell className="tabular-nums whitespace-nowrap">{slopeText(t, trend)}</TableCell>
-            <TableCell className="whitespace-nowrap">{day(trend.warn_at)}</TableCell>
-            <TableCell className="whitespace-nowrap">{day(trend.full_at)}</TableCell>
-            <TableCell className="whitespace-nowrap">
+            <TableCell className="font-medium max-md:whitespace-normal">{name}</TableCell>
+            <TableCell className={cn("tabular-nums", fold)}>{amountText(trend)}</TableCell>
+            <TableCell className={cn("tabular-nums whitespace-nowrap", wide)}>
+              {slopeText(t, trend)}
+            </TableCell>
+            <TableCell className={cn("whitespace-nowrap", wide)}>{day(trend.warn_at)}</TableCell>
+            <TableCell className={fold}>{day(trend.full_at)}</TableCell>
+            <TableCell className={cn("whitespace-nowrap", wide)}>
               {rangeText(t, trend, i18n.language) ?? "—"}
             </TableCell>
-            <TableCell className="tabular-nums">{trend.r2?.toFixed(2) ?? "—"}</TableCell>
+            <TableCell className={cn("tabular-nums", wide)}>
+              {trend.r2?.toFixed(2) ?? "—"}
+            </TableCell>
             <TableCell>
               <StatusChip tone={statusTone(trend, generatedAt)}>
                 {t(statusKey(trend, generatedAt))}

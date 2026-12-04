@@ -17,8 +17,6 @@
       "add": "Connect vCenter or ESXi",
       "addTitle": "Connect a vCenter or ESXi",
       "editTitle": "Change {{name}}",
-      "editNamed": "Change {{name}}",
-      "checkNamed": "Check {{name}} again",
       "description": "The cluster stores the connection and checks the server's certificate fingerprint before it sends the password.",
       "host": "Host",
       "hostHint": "vCenter or ESXi host name or IP address",

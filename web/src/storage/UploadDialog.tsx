@@ -6,17 +6,10 @@ import type { components } from "@/api/schema";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { Field } from "@/components/Field";
 import { FilePicker } from "@/components/FilePicker";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { isoPools } from "@/isos/isos";
@@ -149,15 +142,20 @@ export function UploadDialog({
   }
 
   if (started) {
+    // 같은 서랍이 진행 서랍이 된다(만들기 서랍과 같은 틀 — 머리·본문·아래 붙은 단추 줄)
     return (
-      <Dialog open onOpenChange={(open) => !open && onClose()}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{iso ? t("uploads.isoTitle") : t("uploads.title")}</DialogTitle>
-            <DialogDescription>{t("uploads.keepsGoing")}</DialogDescription>
-          </DialogHeader>
-          {item ? <UploadProgress item={item} onTask={onTask} /> : null}
-          <DialogFooter>
+      <Sheet open onOpenChange={(open) => !open && onClose()}>
+        <SheetContent size="lg" className="gap-0">
+          <div className="flex shrink-0 flex-col gap-1 border-b px-5 py-4 pr-12">
+            <SheetTitle className="text-base font-semibold">
+              {iso ? t("uploads.isoTitle") : t("uploads.title")}
+            </SheetTitle>
+            <SheetDescription className="text-[13px]">{t("uploads.keepsGoing")}</SheetDescription>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            {item ? <UploadProgress item={item} onTask={onTask} /> : null}
+          </div>
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t bg-popover px-5 py-3">
             <Button
               type="button"
               variant="outline"
@@ -171,14 +169,14 @@ export function UploadDialog({
             <Button type="button" onClick={onClose}>
               {t("uploads.close")}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+        </SheetContent>
+      </Sheet>
     );
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       title={iso ? t("uploads.isoTitle") : t("uploads.title")}
       description={t(iso ? "uploads.isoDescription" : "uploads.description", { node: here })}
       submitLabel={resuming ? t("uploads.resume") : t("uploads.submit")}
@@ -301,6 +299,6 @@ export function UploadDialog({
           </Field>
         </div>
       )}
-    </FormDialog>
+    </CreateSheet>
   );
 }

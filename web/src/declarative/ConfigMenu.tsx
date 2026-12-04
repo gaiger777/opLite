@@ -2,15 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Kind } from "@/auth/permissions";
-import { ACTION_ICONS } from "@/components/icons";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 
 /** ⋯ 메뉴의 설정 기록·YAML 내보내기 대상 */
 export interface ConfigTarget {
@@ -56,30 +48,6 @@ export function useConfigMenu(target: ConfigTarget | null | undefined) {
       </div>
     ) : null;
   return { items, host, open: setOpen };
-}
-
-/** 상세 화면이 없는 종류(볼륨·네트워크·라우터·…)의 목록 줄 ⋯ 메뉴 */
-export function RowConfigMenu({ target }: { target: ConfigTarget }) {
-  const { t } = useTranslation();
-  const { items, host } = useConfigMenu(target);
-  const More = ACTION_ICONS.more;
-  return (
-    <>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("configMenu.more", { name: target.name })}
-          >
-            <More />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">{items}</DropdownMenuContent>
-      </DropdownMenu>
-      {host}
-    </>
-  );
 }
 
 /** Terraform이 관리하는 객체의 머리 칩(레이블 `orbivisor.io/managed-by=terraform`) */

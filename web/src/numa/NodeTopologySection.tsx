@@ -10,7 +10,7 @@ import { putResource } from "@/api/optimistic";
 import type { Node } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -554,7 +554,7 @@ function HostResourcesDialog({
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       size="xl"
       title={t("numa.resources.title", { name: node.name })}
       description={t("numa.resources.description")}
@@ -734,6 +734,6 @@ function HostResourcesDialog({
           <p className="mt-1 text-xs">{t("numa.resources.forceHint")}</p>
         </div>
       )}
-    </FormDialog>
+    </CreateSheet>
   );
 }

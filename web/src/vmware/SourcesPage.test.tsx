@@ -149,7 +149,7 @@ it("changes only the edited fields and checks a source again", async () => {
     }),
   );
   renderPage(<SourcesPage />, { path: "/vmware-sources" });
-  await user.click(await screen.findByRole("button", { name: "Change vc1" }));
+  await user.click(await screen.findByRole("button", { name: "Edit vc1" }));
   const dialog = screen.getByRole("dialog", { name: "Change vc1" });
   expect(within(dialog).getByLabelText("Password")).toHaveValue("");
   expect(dialog).toHaveTextContent(
@@ -167,7 +167,8 @@ it("changes only the edited fields and checks a source again", async () => {
   await user.type(within(dialog).getByLabelText("Password"), "secret");
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(patch).toEqual({ user: "admin@vsphere.local", password: "secret" }));
-  await user.click(screen.getByRole("button", { name: "Check vc1 again" }));
+  await user.click(screen.getByRole("button", { name: "Actions for vc1" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Check again" }));
   await waitFor(() => expect(checked).toBe(true));
   expect(await screen.findByText("vc1: vCenter 8.0.2")).toBeInTheDocument();
 });
@@ -183,7 +184,7 @@ it("keeps the saved password when only other fields change", async () => {
     }),
   );
   renderPage(<SourcesPage />, { path: "/vmware-sources" });
-  await user.click(await screen.findByRole("button", { name: "Change vc1" }));
+  await user.click(await screen.findByRole("button", { name: "Edit vc1" }));
   const dialog = screen.getByRole("dialog", { name: "Change vc1" });
   await user.type(within(dialog).getByLabelText("Datacenter (optional)"), "dc1");
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -199,7 +200,8 @@ it("explains a source that migrations still use", async () => {
     ),
   );
   renderPage(<SourcesPage />, { path: "/vmware-sources" });
-  await user.click(await screen.findByRole("button", { name: "Delete vc1" }));
+  await user.click(await screen.findByRole("button", { name: "Actions for vc1" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
   const dialog = screen.getByRole("alertdialog");
   await user.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
@@ -212,8 +214,8 @@ it("shows no buttons to users without cluster.admin", async () => {
   renderPage(<SourcesPage />, { path: "/vmware-sources", as: { ...ADMIN, role: "viewer" } });
   await screen.findByRole("table", { name: "Source connections" });
   expect(screen.queryByRole("button", { name: "Connect vCenter or ESXi" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Change vc1" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Delete vc1" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit vc1" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Actions for vc1" })).not.toBeInTheDocument();
 });
 
 it("explains an empty connection list with a connect button and more help", async () => {

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, ListTree, Pencil, Plus, Trash2, X } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { Eye, ListTree, Plus, X } from "lucide-react";
+import { type RefObject, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -10,26 +10,21 @@ import { useList } from "@/api/live";
 import type { HaCheck, HaCheckAction, HaCheckRole } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { type Column, DataTable } from "@/components/data-table/DataTable";
+import { useTableState } from "@/components/data-table/state";
 import { Field } from "@/components/Field";
 import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
+import { RowActions, useOpener } from "@/components/RowActions";
+import { StatusChip } from "@/components/StatusChip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   allowedActions,
   type CheckForm,
@@ -76,7 +71,8 @@ export function HaChecksPage() {
   const [editing, setEditing] = useState<HaCheck | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<HaCheck | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useOpener();
+  const state = useTableState("ha-checks");
   const write = perms.can("write", "ha-check");
   const list = [...(checks.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const reload = () => queryClient.invalidateQueries({ queryKey: CHECKS_KEY });
@@ -103,13 +99,140 @@ export function HaChecksPage() {
   }, [multi]);
   const did = (name: string) => observed.data?.get(name)?.count ?? 0;
 
+  const columns: Column<HaCheck>[] = [
+    {
+      id: "name",
+      header: t("common.name"),
+      value: (check) => check.name,
+      className: "font-medium",
+      cell: (check) => (
+        <>
+          {check.name}
+          {check.spec.observe && (
+            <Badge variant="secondary" className="ml-2">
+              {t("haChecks.observeBadge")}
+            </Badge>
+          )}
+        </>
+      ),
+    },
+    {
+      id: "role",
+      header: t("haChecks.role"),
+      value: (check) => check.spec.role,
+      cell: (check) => t(`haChecks.roles.${check.spec.role}`),
+    },
+    {
+      id: "target",
+      header: t("haChecks.target"),
+      className: "max-w-96 text-xs",
+      cell: (check) =>
+        check.spec.when ? (
+          <span className="break-keep whitespace-normal">{conditionLine(check.spec.when, t)}</span>
+        ) : (
+          <span className="font-mono">
+            {check.spec.target ? targetText(check.spec.target) : "—"}
+          </span>
+        ),
+    },
+    {
+      id: "onFail",
+      header: t("haChecks.onFail"),
+      cell: (check) =>
+        check.spec.on_fail ? (
+          t(`haChecks.actions.${check.spec.on_fail}`)
+        ) : (
+          <>
+            {t(`haChecks.actions.${defaultAction(check.spec.role)}`)}
+            <span className="ml-1 text-xs text-muted-foreground">{t("haChecks.roleDefault")}</span>
+          </>
+        ),
+    },
+    {
+      id: "grace",
+      header: t("haChecks.grace"),
+      priority: 2,
+      value: (check) => check.spec.grace_secs ?? DEFAULT_GRACE_SECS,
+      cell: (check) => t("haChecks.seconds", { n: check.spec.grace_secs ?? DEFAULT_GRACE_SECS }),
+    },
+    {
+      id: "overrides",
+      header: t("haChecks.overrides"),
+      priority: 3,
+      className: "font-mono text-xs",
+      cell: (check) =>
+        Object.entries(check.spec.nodes ?? {})
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([node, target]) => `${node}=${targetText(target)}`)
+          .join(", ") || "—",
+    },
+    {
+      id: "wouldHave",
+      header: t("haChecks.wouldHave"),
+      priority: 2,
+      className: "tabular-nums",
+      cell: (check) => (check.spec.when && did(check.name) > 0 ? did(check.name) : "-"),
+    },
+    {
+      id: "state",
+      header: t("common.state"),
+      // 서버는 켜짐(기본)을 쓰지 않는다.
+      value: (check) => ((check.spec.enabled ?? true) ? 1 : 0),
+      cell: (check) => (
+        <StatusChip tone={(check.spec.enabled ?? true) ? "success" : "neutral"}>
+          {t((check.spec.enabled ?? true) ? "haChecks.enabled" : "haChecks.disabled")}
+        </StatusChip>
+      ),
+    },
+    ...(write
+      ? [
+          {
+            id: "actions",
+            header: t("vms.actions"),
+            actions: true,
+            cell: (check: HaCheck) => (
+              <RowActions
+                name={check.name}
+                primary={{
+                  id: "edit",
+                  label: t("table.edit"),
+                  reason: !nodes.isSuccess || !pools.isSuccess ? t("common.loading") : null,
+                  onSelect: (el) => {
+                    // 다중 조건 검사는 편집기 쪽에서 고친다.
+                    if (isWhenCheck(check)) {
+                      void navigate(`/ha-checks/${encodeURIComponent(check.name)}`);
+                      return;
+                    }
+                    opener.from(el, () => setEditing(check));
+                  },
+                }}
+                items={[
+                  {
+                    id: "delete",
+                    label: t("common.delete"),
+                    destructive: true,
+                    onSelect: (el) =>
+                      opener.from(el, () => {
+                        setDeleting(check);
+                        setDeleteOpen(true);
+                      }),
+                  },
+                ]}
+              />
+            ),
+          } satisfies Column<HaCheck>,
+        ]
+      : []),
+  ];
+
   return (
     <div className="flex flex-col gap-4 break-keep">
       <PageHeader
         id="ha-checks-title"
         nav="/ha-checks"
         help="haChecks"
-        intro={t("help.haChecks.intro")}
+        // 노드가 스스로 하는 클러스터 링크 검사 안내는 소개 단락에(표 아래 틀 없는 문장 대신 — 계획 85-8)
+        intro={`${t("help.haChecks.intro")} ${t("haChecks.autoNote")}`}
         actions={
           write && (
             <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -126,10 +249,7 @@ export function HaChecksPage() {
               )}
               <Button
                 disabled={!nodes.isSuccess || !pools.isSuccess || !checks.isSuccess}
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setEditing(null);
-                }}
+                onClick={(e) => opener.from(e.currentTarget, () => setEditing(null))}
               >
                 <Plus />
                 {t("haChecks.createTitle")}
@@ -154,11 +274,12 @@ export function HaChecksPage() {
               size="sm"
               variant="outline"
               className="ml-auto"
-              onClick={(e) => {
-                opener.current = e.currentTarget;
-                setEnding(check);
-                setEndOpen(true);
-              }}
+              onClick={(e) =>
+                opener.from(e.currentTarget, () => {
+                  setEnding(check);
+                  setEndOpen(true);
+                })
+              }
             >
               {t("haChecks.endObserve")}
             </Button>
@@ -175,10 +296,7 @@ export function HaChecksPage() {
             write && (
               <Button
                 disabled={!nodes.isSuccess || !pools.isSuccess}
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setEditing(null);
-                }}
+                onClick={(e) => opener.from(e.currentTarget, () => setEditing(null))}
               >
                 <Plus />
                 {t("haChecks.createTitle")}
@@ -187,127 +305,25 @@ export function HaChecksPage() {
           }
         />
       ) : (
-        <Table aria-labelledby="ha-checks-title">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("haChecks.role")}</TableHead>
-              <TableHead>{t("haChecks.target")}</TableHead>
-              <TableHead>{t("haChecks.onFail")}</TableHead>
-              <TableHead>{t("haChecks.grace")}</TableHead>
-              <TableHead>{t("haChecks.overrides")}</TableHead>
-              <TableHead>{t("haChecks.wouldHave")}</TableHead>
-              <TableHead>{t("common.state")}</TableHead>
-              {write && (
-                <TableHead>
-                  <span className="sr-only">{t("vms.actions")}</span>
-                </TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.length === 0 && (
-              <TableMessage colSpan={write ? 9 : 8} query={checks} empty={t("haChecks.empty")} />
-            )}
-            {list.map((check) => {
-              const s = check.spec;
-              const overrides = Object.entries(s.nodes ?? {}).sort(([a], [b]) =>
-                a.localeCompare(b),
-              );
-              return (
-                <TableRow key={check.id}>
-                  <TableCell className="font-medium">
-                    {check.name}
-                    {s.observe && (
-                      <Badge variant="secondary" className="ml-2">
-                        {t("haChecks.observeBadge")}
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell>{t(`haChecks.roles.${s.role}`)}</TableCell>
-                  {s.when ? (
-                    <TableCell className="max-w-96 min-w-48 text-xs break-keep whitespace-normal">
-                      {conditionLine(s.when, t)}
-                    </TableCell>
-                  ) : (
-                    <TableCell className="font-mono text-xs">
-                      {s.target ? targetText(s.target) : "—"}
-                    </TableCell>
-                  )}
-                  <TableCell>
-                    {s.on_fail ? (
-                      t(`haChecks.actions.${s.on_fail}`)
-                    ) : (
-                      <>
-                        {t(`haChecks.actions.${defaultAction(s.role)}`)}
-                        <span className="ml-1 text-xs text-muted-foreground">
-                          {t("haChecks.roleDefault")}
-                        </span>
-                      </>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {t("haChecks.seconds", { n: s.grace_secs ?? DEFAULT_GRACE_SECS })}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {overrides
-                      .map(([node, target]) => `${node}=${targetText(target)}`)
-                      .join(", ") || "—"}
-                  </TableCell>
-                  <TableCell className="tabular-nums">
-                    {s.when && did(check.name) > 0 ? did(check.name) : "-"}
-                  </TableCell>
-                  <TableCell>
-                    {/* 서버는 켜짐(기본)을 쓰지 않는다. */}
-                    <Badge variant={(s.enabled ?? true) ? "default" : "outline"}>
-                      {t((s.enabled ?? true) ? "haChecks.enabled" : "haChecks.disabled")}
-                    </Badge>
-                  </TableCell>
-                  {write && (
-                    <TableCell className="text-right whitespace-nowrap">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("haChecks.editNamed", { name: check.name })}
-                        disabled={!nodes.isSuccess || !pools.isSuccess}
-                        onClick={(e) => {
-                          // 다중 조건 검사는 편집기 쪽에서 고친다.
-                          if (isWhenCheck(check)) {
-                            void navigate(`/ha-checks/${encodeURIComponent(check.name)}`);
-                            return;
-                          }
-                          opener.current = e.currentTarget;
-                          setEditing(check);
-                        }}
-                      >
-                        <Pencil />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("haChecks.deleteNamed", { name: check.name })}
-                        onClick={(e) => {
-                          opener.current = e.currentTarget;
-                          setDeleting(check);
-                          setDeleteOpen(true);
-                        }}
-                      >
-                        <Trash2 />
-                      </Button>
-                    </TableCell>
-                  )}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+        <DataTable
+          id="ha-checks"
+          labelledBy="ha-checks-title"
+          rows={list}
+          columns={columns}
+          rowId={(check) => check.id}
+          rowName={(check) => check.name}
+          query={checks}
+          state={state}
+          search={(check) => check.name}
+          pageSize="fit"
+          empty={t("haChecks.empty")}
+        />
       )}
-      <p className="text-sm text-muted-foreground">{t("haChecks.autoNote")}</p>
       {editing !== undefined && (
         <CheckDialog
           check={editing}
           taken={(checks.data ?? []).map((c) => c.name)}
-          returnFocus={opener}
+          returnFocus={opener.ref}
           onClose={() => setEditing(undefined)}
           onSaved={reload}
         />
@@ -315,7 +331,7 @@ export function HaChecksPage() {
       <ConfirmDialog
         open={endOpen}
         onOpenChange={setEndOpen}
-        returnFocus={opener}
+        returnFocus={opener.ref}
         title={t("haChecks.endObserveTitle", { name: ending?.name })}
         description={t("haChecks.endObserveDescription", {
           action: ending
@@ -341,7 +357,7 @@ export function HaChecksPage() {
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        returnFocus={opener}
+        returnFocus={opener.ref}
         title={t("haChecks.deleteTitle", { name: deleting?.name })}
         description={t("haChecks.deleteDescription")}
         confirmLabel={t("common.delete")}

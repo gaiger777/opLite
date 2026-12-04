@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import type { AlertRule } from "@/alerts/alerts";
+import { type AlertRule, withRuleDefaults } from "@/alerts/alerts";
 import { AlertsPage } from "@/alerts/AlertsPage";
 import { assistantState } from "@/layout/assistantEntry";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -577,6 +577,19 @@ it("leaves the repeat interval empty with the default as a placeholder for rules
   const repeat = within(dialog).getByLabelText("Repeat every (seconds)");
   expect(repeat).toHaveValue("");
   expect(repeat).toHaveAttribute("placeholder", "14400");
+});
+
+it("reads a rule the server wrote without its default fields as on", async () => {
+  // 서버는 `enabled`·`send_resolved`(참)와 `for_secs`(0)를 적지 않는다 — 켜진 규칙이 꺼짐으로 보였다(계획 85-8)
+  const bare: Partial<AlertRule["spec"]> = { ...RULE.spec };
+  delete bare.enabled;
+  delete bare.send_resolved;
+  delete bare.for_secs;
+  const rule = { ...RULE, spec: bare as AlertRule["spec"] };
+  expect(withRuleDefaults(rule).spec).toEqual({ ...RULE.spec, for_secs: 0 });
+  server.use(rules([rule]));
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  expect(await screen.findByRole("switch", { name: "Turn on Node CPU % > 90" })).toBeChecked();
 });
 
 it("turns a rule off from its row switch with the whole rule and undoes it", async () => {

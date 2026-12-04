@@ -458,7 +458,8 @@ export function DataTable<T>(props: Props<T>) {
   );
   const pageRows = paged.pageItems;
   const rows = departedIds.size > 0 ? pageRows.filter(isLive) : pageRows;
-  const visible = allColumns.filter((c) => !hidden.includes(c.id));
+  // 휴대폰 카드는 "열" 메뉴가 없으므로 넓은 화면에서 숨긴 열도 카드에는 보인다(숨긴 채 되살릴 길이 없지 않게)
+  const visible = phone ? allColumns : allColumns.filter((c) => !hidden.includes(c.id));
   // 보이는 쪽의 행이 바뀌면 알린다(같은 행이면 다시 부르지 않는다).
   const pageKey = rows.map(rowId).join("\n");
   const onPageRows = useRef(props.onPageRows);
@@ -695,9 +696,10 @@ export function DataTable<T>(props: Props<T>) {
       paged.page,
     ]),
   );
-  // 펼침이 없는 표에서 4순위 열은 어디에도 보이지 않으므로 열 메뉴에도 두지 않는다
+  // 펼침이 없는 표에서 4순위 열은 어디에도 보이지 않으므로 열 메뉴에도 두지 않는다. 휴대폰 카드는 열이 아니라 카드 몸통을
+  // 그리므로 "열" 메뉴가 없다(계획 85-8 — 눌러도 카드가 거의 바뀌지 않았다)
   const hideable =
-    props.columnMenu === false
+    props.columnMenu === false || phone
       ? []
       : props.columns.filter(
           (c, i) => i > 0 && !c.actions && !(props.expand === false && c.priority === 4),

@@ -15,7 +15,7 @@ import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { PageHeader } from "@/components/PageHeader";
 import { type RowAction, RowActions, useOpener } from "@/components/RowActions";
 import { ViewToggle } from "@/layout/PageTabs";
@@ -594,7 +594,7 @@ function CreateNetworkDialog({ bridges, onClose }: { bridges: boolean; onClose()
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       size="lg"
       title={t("networks.createTitle")}
       description={t("networks.createDescription")}
@@ -812,6 +812,6 @@ function CreateNetworkDialog({ bridges, onClose }: { bridges: boolean; onClose()
           )}
         </>
       )}
-    </FormDialog>
+    </CreateSheet>
   );
 }

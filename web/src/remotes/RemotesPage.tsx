@@ -8,21 +8,13 @@ import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
+import { DataTable } from "@/components/data-table/DataTable";
 import { EmptyState } from "@/components/EmptyState";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
-import { TableMessage } from "@/components/TableMessage";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { type RemoteView, useRemotes } from "@/remotes/remotes";
 
@@ -98,31 +90,33 @@ function ReplicatingJobs() {
       <h2 id="replicating-jobs" className="font-medium">
         {t("remotes.replicatingJobs")}
       </h2>
-      <Table aria-labelledby="replicating-jobs">
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t("remotes.job")}</TableHead>
-            <TableHead>{t("remotes.target")}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {list.length === 0 && (
-            <TableMessage colSpan={2} query={jobs} empty={t("remotes.noReplicatingJobs")} />
-          )}
-          {list.map((job) => (
-            <TableRow key={job.id}>
-              <TableCell className="font-medium">
-                <Link to="/backup-jobs" className="underline-offset-4 hover:underline">
-                  {job.name}
-                </Link>
-              </TableCell>
-              <TableCell>
-                {job.spec.replicate!.remote} / {job.spec.replicate!.pool}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <DataTable
+        id="remote-replicating-jobs"
+        labelledBy="replicating-jobs"
+        rows={list}
+        rowId={(job) => job.id}
+        rowName={(job) => job.name}
+        query={jobs}
+        columnMenu={false}
+        empty={t("remotes.noReplicatingJobs")}
+        columns={[
+          {
+            id: "job",
+            header: t("remotes.job"),
+            className: "font-medium",
+            cell: (job) => (
+              <Link to="/backup-jobs" className="underline-offset-4 hover:underline">
+                {job.name}
+              </Link>
+            ),
+          },
+          {
+            id: "target",
+            header: t("remotes.target"),
+            cell: (job) => `${job.spec.replicate!.remote} / ${job.spec.replicate!.pool}`,
+          },
+        ]}
+      />
     </section>
   );
 }
