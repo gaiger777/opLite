@@ -25,7 +25,10 @@ use orbivisor_types::metering::{
 use orbivisor_types::resource::Kind;
 use orbivisor_types::settings::SETTINGS_NAME;
 use redb::backends::InMemoryBackend;
-use redb::{Database, ReadableDatabase, ReadableTable, Table, TableDefinition, WriteTransaction};
+use redb::{
+    Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, Table, TableDefinition,
+    WriteTransaction,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -603,14 +606,16 @@ impl Ledger {
                 daily.remove(key)?;
                 report.deleted_daily += 1;
             }
-            // 3. 사건 보존(index 차례로 앞에서 — 시각이 기한 안인 첫 줄에서 멈춘다)
+            // 3. 사건 보존(index 차례로 앞에서 — 시각이 기한 안인 첫 줄에서 멈춘다). 남기는 근거(주체마다 기한 앞의 마지막 사건)는
+            // 주체마다 많아야 하나라 주체 수만큼 더 훑으면 그 뒤의 지울 줄에 늘 닿는다(리뷰 1 — 앞에 쌓인 근거가 보존을 막던 것).
             let mut events = txn.open_table(EVENTS)?;
             let mut seq = txn.open_table(EVENT_SEQ)?;
             let mut subj = txn.open_table(SUBJECTS)?;
+            let scan = budget.max(1) + subj.len()? as usize;
             let old: Vec<(u64, u8, u128)> = seq
                 .iter()?
                 .take_while(|r| r.as_ref().is_ok_and(|(_, at)| at.value() < cutoff_ms))
-                .take(budget.max(1) * 4)
+                .take(scan)
                 .map(|r| r.map(|(k, _)| k.value()))
                 .collect::<Result<_, _>>()?;
             for (index, kind, subject) in old {

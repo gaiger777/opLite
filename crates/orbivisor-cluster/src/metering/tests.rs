@@ -982,6 +982,43 @@ fn retention_folds_hours_and_keeps_the_last_event_before_the_cutoff() {
     );
 }
 
+/// 보존(계획 87-7 리뷰 1): 기한 앞에 남겨야 하는 근거 사건(살아 있는 VM의 마지막 사건)이 한 번에 훑는 수보다 많아도, 그 뒤의
+/// 지울 사건(지운 VM)을 지운다 — 앞에 쌓인 근거가 보존을 막지 않는다.
+#[test]
+fn retention_is_not_stuck_behind_many_kept_events() {
+    let l = Ledger::open_in_memory().unwrap();
+    let settings = MeteringSettings::default();
+    let year = orbivisor_types::metering::MS_PER_YEAR;
+    let kept = (PRUNE_BUDGET * 4 + 10) as u128;
+    // 6년 전 만든 뒤 바뀌지 않은 VM이 많고(근거로 남음), 그 뒤에 6년 전 만들고 지운 VM 하나
+    let mut events: Vec<MeterEvent> = (0..kept)
+        .map(|i| vm_event(1000 + i, i as u64 + 1, T0, EventKind::Created))
+        .collect();
+    events.push(vm_event(7, kept as u64 + 1, T0 + 1, EventKind::Created));
+    events.push(vm_event(7, kept as u64 + 2, T0 + 2, EventKind::Deleted));
+    l.write_events(&events).unwrap();
+    let mut deleted = 0;
+    for _ in 0..100 {
+        let r = l.prune(T0 + 6 * year, settings).unwrap();
+        deleted += r.deleted_events;
+        if !r.more {
+            break;
+        }
+    }
+    assert_eq!(deleted, 2);
+    assert!(
+        l.events_of(SubjectKind::Vm, Uuid::from_u128(7))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        l.events_of(SubjectKind::Vm, Uuid::from_u128(1000))
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
 /// 크기(설계 §4.3, 리뷰의 "실험실 12시간 결과" 교훈): 보존보다 긴 자료를 넣고 접기를 16바퀴 하면 파일이 정상 상태에 머문다(±10%).
 /// 줄 크기도 잰다(시간 칸 날 줄·사건).
 #[test]
