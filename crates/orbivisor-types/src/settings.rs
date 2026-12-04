@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::cpu::CpuSettings;
 use crate::history::HistorySettings;
 use crate::image_catalog::CatalogImage;
+use crate::metering::MeteringSettings;
 use crate::overcommit::OvercommitSettings;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::two_factor::TwoFactorPolicy;
@@ -106,6 +107,11 @@ pub struct SettingsSpec {
         schema(nullable = false, default, minimum = 1, maximum = 32)
     )]
     pub dr_max_parallel: Option<u8>,
+    /// VM 사용량 계량(계획 87): 켜짐·보존. 없으면 아직 켜지 않은 것이다 — 리더가 모든 노드가 기능 `metering`을 알 때 한 번
+    /// 켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub metering: Option<MeteringSettings>,
     /// 오버커밋률(계획 86): CPU·메모리 비율과 노드별 덮어쓰기. 없으면 한도가 없는 옛 동작이고 쓰지 않는다(기능
     /// `overcommit`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -363,6 +369,11 @@ impl SettingsSpec {
     pub fn acme(&self) -> AcmeSettings {
         self.acme.unwrap_or_default()
     }
+
+    /// 계량 설정(범위 밖 보존은 기본값). 없으면 아직 켜지 않은 것이다(상태 머신도 같은 규칙으로 읽는다).
+    pub fn metering(&self) -> Option<MeteringSettings> {
+        self.metering.map(MeteringSettings::effective)
+    }
 }
 
 impl ResourceSpec for SettingsSpec {
@@ -541,6 +552,7 @@ mod tests {
             history: None,
             acme: None,
             dr_max_parallel: None,
+            metering: None,
             overcommit: None,
         };
         assert_eq!(

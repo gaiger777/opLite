@@ -252,6 +252,13 @@ systemd-run --unit soak-lab --setenv=SOAK_NODES="svc01 svc02" --setenv=SOAK_HOUR
 journalctl -u soak-lab -f      # 끝 줄: "… N VM state dirs for M VMs", "peak … (ceiling …)"
 ```
 
+**계량 곁 장부(계획 87).** 계량이 켜진 클러스터는 `cluster.redb` 옆에 `metering.redb`(구성원마다 한 벌, 스냅샷 밖)를 둔다. `soak`은 1분 표본에
+`ledger_bytes` 열을 더하고 끝에 표별로 적는다(`soak node1 ledger: …`), `scripts/soak-lab.sh`도 노드마다 `ledger_bytes` 열과 끝 줄의
+"metering ledger n MiB"를 남긴다(판정은 하지 않는다 — 보존이 하루 한 번 접고 지우므로 몇 시간 실행에서는 자라기만 한다). 이 Mac 5분(2026-12-05, 139바퀴):
+세 노드 모두 836 KiB(할당 648 KiB) — 사건 834줄 326 KiB(바퀴마다 VM·볼륨 사건 6개, 줄당 약 0.4 KiB), 주체 278줄, 가짜 하이퍼바이저라 시간 칸은
+없다. 세 구성원의 표 크기·줄 수가 같다. 만들고 지우기를 되풀이하는 이 부하는 사건만 쌓으므로 12시간이면 약 50 MiB 꼴이고, 사건은 보존 기한(설정
+`metering.retention_years`, 기본 5년)이 지나야 지워진다 — 정상 상태 크기는 [사용량 › 설정·보존·크기](guide/usage.md#설정보존크기).
+
 **저장소 파일 들여다보기.** 도는 노드의 파일은 열 수 없으므로 사본을 뜬다(redb는 커밋마다 온전한 상태라 베낀 파일을 열면 마지막 커밋으로
 복구한다): `cp --reflink=auto /var/lib/orbivisor/cluster/cluster.redb /tmp/c.redb` 뒤
 `cargo run --release -p orbivisor-cluster --example describe_store -- /tmp/c.redb` — 파일·할당·빈 자리, 표별 줄·바이트·페이지, 종류별

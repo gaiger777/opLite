@@ -37,6 +37,8 @@ pub(crate) enum Reply {
     RetryAfter(u16, Value, u64),
     /// `text/event-stream` 몸. 다 보내고 연결을 닫는다(`turn_end` 없이 끝나면 손님이 다시 잇는다).
     Sse(String),
+    /// JSON이 아닌 몸(상태, `content-type`, 글 — 사용량 CSV)
+    Text(u16, &'static str, String),
 }
 
 /// 이벤트들을 SSE 글로(`id:`는 `first_seq`부터, `event:`는 `type`)
@@ -117,6 +119,14 @@ pub(crate) async fn fake_api_with(
                 Reply::Json(status, body) => (status, String::new(), body),
                 Reply::RetryAfter(status, body, secs) => {
                     (status, format!("retry-after: {secs}\r\n"), body)
+                }
+                Reply::Text(status, content_type, text) => {
+                    let resp = format!(
+                        "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                        text.len()
+                    );
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                    continue;
                 }
                 Reply::Sse(text) => {
                     let resp = format!(

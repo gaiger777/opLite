@@ -17,6 +17,7 @@ import { inventoryHref } from "@/folders/folders";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import { openAssistant, useAssistantAllowed } from "@/layout/assistantEntry";
 import { createItems } from "@/layout/create";
+import { useMenuGate } from "@/layout/menuGate";
 import { GROUPS as NAV_GROUPS, visibleItems, visiblePages } from "@/layout/nav";
 import { useDensity } from "@/lib/density";
 import { alive, type ResourceRef, useRefs } from "@/lib/recent";
@@ -384,6 +385,8 @@ function usePaletteItems(
 
   const go = (to: string) => () => void navigate(to);
   const perms = usePermissions();
+  // 메뉴 항목은 사이드바와 같은 판단(권한 + 노드가 모르는 기능의 화면은 뺌)
+  const menu = useMenuGate();
   // VM마다 권한이 다르다(폴더·객체 grant). 어디서든 동작 권한이 하나라도 있어야 동작 항목을 찾는다.
   const operate = (Object.values(VERB_PRIVILEGE) as Privilege[]).some((p) => perms.anywhere(p));
 
@@ -479,9 +482,9 @@ function usePaletteItems(
         .map((w) => w.trim())
         .filter(Boolean);
     for (const group of NAV_GROUPS) {
-      for (const item of visibleItems(group, perms)) {
+      for (const item of visibleItems(group, menu)) {
         const base = `${t(group.key)} › ${t(item.key)}`;
-        const pages = visiblePages(item, perms);
+        const pages = visiblePages(item, menu);
         for (const page of pages) {
           // 항목과 이름이 같은 첫 탭(이전·가져오기 › 이전·가져오기)은 항목 이름만
           const label =
@@ -501,7 +504,7 @@ function usePaletteItems(
       }
     }
     return list;
-  }, [t, perms]);
+  }, [t, menu]);
 
   // 지운 리소스는 빼고 이름은 지금 이름으로
   const lists = {

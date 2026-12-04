@@ -242,6 +242,8 @@ struct Services {
     volume_usage: VolumeUsage,
     /// 이 노드와 그 VM의 사용량 지표를 잰다.
     metrics: MetricsSampler,
+    /// VM 사용량 계량기의 주기 일(계획 87-3 — 닫기·체크포인트·`Meter` 내기)
+    metering: crate::metering::MeteringLoop,
     /// 이 노드의 하드웨어를 읽어 노드 상태에 요약을 쓴다(계획 82, Linux가 아니면 없다).
     hardware: Option<crate::hardware::HardwareWatch>,
     /// 지표를 분마다 기록 파일에 쓰고 VM 기록을 주인 노드에 밀어 넘긴다(`[metrics] history = false`면 없다).
@@ -341,6 +343,8 @@ impl Services {
         self.file_restore.abort();
         self.runner.shutdown().await;
         self.reconciler.shutdown().await;
+        // 마지막 읽기를 부르는 reconciler·Task 실행기가 멈춘 뒤 계량기의 마지막 체크포인트를 쓴다.
+        self.metering.shutdown().await;
         // 작업자가 다시 켜지 않게 reconciler를 멈춘 뒤, 도는 HA VM 목록을 닫기(`ha.close()`) 전에 끈다.
         if let Some(acpi_timeout) = self.stop_ha_vms {
             stop_ha_vms(&self.state, self.ha.as_deref(), acpi_timeout).await;
@@ -742,6 +746,22 @@ impl Member {
                 .as_ref()
                 .map(|p| p.vars_template.clone()),
         };
+        // VM 사용량 계량기(계획 87-3): 표본기가 읽기를 넘기고, reconciler·마이그레이션 원본이 끄기 직전에 마지막으로
+        // 읽고, 노드 사이 RPC가 열린 칸을 읽는다. 체크포인트·대기열은 `{data_dir}/metering`.
+        let host_probe = metrics_host::native();
+        let meter_collector = Arc::new(crate::metering::Collector::open(
+            node,
+            config.data_dir.join("metering"),
+            crate::metering::collector::now_ms(),
+        ));
+        let meter = Arc::new(crate::metering::Meter::new(
+            meter_collector.clone(),
+            Arc::new(crate::metrics::sampler::LiveReader {
+                hv: hv.clone(),
+                probe: host_probe.clone(),
+                cluster: cluster.clone(),
+            }),
+        ));
         // UEFI 변수·TPM 상태 파일은 드라이버의 state_dir(데이터 디렉터리)에 있다.
         let mut service = PeerService::new(cluster.clone(), Some(hv.clone()))
             .with_migrations(Arc::new(
@@ -764,6 +784,7 @@ impl Member {
             .with_audit(audit.clone())
             .with_alerts(Arc::new(alert_book.clone()))
             .with_metrics(metrics_source.clone())
+            .with_open_usage(meter_collector.clone())
             .with_fence(fence_source)
             .with_placement(placement_source)
             .with_ceph(ceph_source)
@@ -811,6 +832,7 @@ impl Member {
             state.trusted_proxies = config.api.trusted_proxies.clone();
             state.audit = audit;
             state.metrics = Some(metrics_source);
+            state.open_usage = Some(meter_collector.clone());
             state.alerts = Some(alert_book);
             state.guest = Some(guest.clone());
             state.file_restore = file_sessions.clone();
@@ -950,6 +972,7 @@ impl Member {
             .is_none()
             .then(|| on(&rt.core, || renew_liveness(cluster.clone(), LIVENESS_RENEW)));
         reconciler_config.ha = ha.clone();
+        reconciler_config.final_read = Some(meter.clone());
         state.ha = ha.clone();
         reconciler_config.firewall = gate.clone();
         reconciler_config.host_alloc = host_alloc.clone();
@@ -982,12 +1005,16 @@ impl Member {
         let metrics = on(&rt.work, || {
             MetricsSampler::spawn(
                 hv.clone(),
-                metrics_host::native(),
+                host_probe.clone(),
                 cluster.clone(),
                 config.data_dir.clone(),
                 metrics_store,
                 hardware_shared.clone(),
+                Some(meter_collector.clone()),
             )
+        });
+        let metering = on(&rt.work, || {
+            crate::metering::MeteringLoop::spawn(meter_collector.clone(), cluster.clone())
         });
         // 리스가 오래되면(클러스터와 끊김) BMC를 읽지 않는다(계획 82 리뷰 1 B5).
         let lease_stale = ha
@@ -1022,6 +1049,7 @@ impl Member {
         // 마이그레이션을 보낼 때 대상 노드를 부른다.
         runner_config.peers = Some(peers.clone());
         runner_config.firmware = Some(firmware);
+        runner_config.final_read = Some(meter.clone());
         runner_config.migration_bandwidth =
             (config.migration.bandwidth_mib > 0).then_some(config.migration.bandwidth_mib << 20);
         runner_config.migration_timeout = config.migration.timeout;
@@ -1291,6 +1319,7 @@ impl Member {
                 stores,
                 volume_usage,
                 metrics,
+                metering,
                 hardware,
                 history,
                 overlay,

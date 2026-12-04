@@ -110,6 +110,40 @@ struct Node {
     file_sessions: Arc<orbivisor_api::FileRestoreSessions>,
     /// 이 노드의 AI 도우미(계획 84 — API와 노드 간 서버가 함께 쓴다)
     ai: Arc<orbivisor_api::ai::service::AiService>,
+    /// Task 실행기가 부른 계량기의 마지막 읽기(계획 87-3)
+    meter: Arc<MeterReads>,
+    /// 이 노드 계량기의 열린 칸(계획 87-4 — API와 노드 간 서버가 같은 것을 읽는다)
+    open_usage: Arc<FakeOpenUsage>,
+}
+
+/// 계량기의 열린 칸(아직 장부에 넣지 않은 시간 칸)
+#[derive(Default)]
+struct FakeOpenUsage(std::sync::Mutex<Vec<orbivisor_types::metering::UsageSlot>>);
+
+impl orbivisor_peer::OpenUsageSource for FakeOpenUsage {
+    fn open_usage(&self, vms: &[Uuid]) -> Vec<orbivisor_types::metering::UsageSlot> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| vms.is_empty() || vms.contains(&s.vm))
+            .cloned()
+            .collect()
+    }
+}
+
+/// 계량기의 마지막 읽기를 부른 VM과 그때의 QEMU 상태(계획 87-3)
+struct MeterReads {
+    hv: Arc<MockHypervisor>,
+    seen: std::sync::Mutex<Vec<(Uuid, Option<RuntimeStatus>)>>,
+}
+
+#[async_trait::async_trait]
+impl orbivisor_driver::FinalRead for MeterReads {
+    async fn final_read(&self, id: Uuid) {
+        let status = self.hv.inspect(id).await.ok().flatten().map(|s| s.status);
+        self.seen.lock().unwrap().push((id, status));
+    }
 }
 
 impl Node {
@@ -167,11 +201,16 @@ impl Node {
             guest: Arc::new(NodeGuest {
                 hostname: format!("{name}-guest"),
                 passwords: Default::default(),
-                hv,
+                hv: hv.clone(),
             }),
             ai: Arc::new(orbivisor_api::ai::service::AiService::new(
                 root.path().join(format!("{id}-ai")),
             )),
+            meter: Arc::new(MeterReads {
+                hv: hv.clone(),
+                seen: Default::default(),
+            }),
+            open_usage: Arc::default(),
             file_sessions: {
                 let dir = root.path().join(format!("{id}-fr"));
                 let state = common::file_restore::node_state(
@@ -258,6 +297,7 @@ impl Node {
         if let Some(metrics) = &metrics {
             service = service.with_metrics(metrics.clone());
         }
+        service = service.with_open_usage(self.open_usage.clone());
         // opld처럼 API와 노드 간 서버가 같은 게시판을 읽는다.
         let board = Arc::new(PlacementBoard::default());
         if !self.placement_off {
@@ -304,6 +344,7 @@ impl Node {
         state.peers = Some(self.peers.clone());
         state.audit = audit;
         state.metrics = metrics;
+        state.open_usage = Some(self.open_usage.clone());
         state.guest = Some(self.guest.clone());
         state.file_restore = self.file_sessions.clone();
         state.placement = board;
@@ -315,6 +356,7 @@ impl Node {
         config.firmware = Some(firmware);
         // opld처럼 노드 비우기 Task가 API 상태를 쓴다.
         config.api = Some(state.clone());
+        config.final_read = Some(self.meter.clone());
         self.reconciler = Some(reconciler);
         self.runner_config = Some(config);
         self.start_runner().await;
@@ -381,58 +423,11 @@ async fn two_nodes_with(
     ]);
     a.cluster.initialize(members).await.unwrap();
     for node in [&a, &b] {
-        let mut r: Resource<NodeSpec, NodeStatus> = Resource::new(
-            node.name.clone(),
-            NodeSpec {
-                sdn: None,
-                host_resources: None,
-                address: node.base.clone(),
-                maintenance: false,
-                witness: false,
-                roles: None,
-            },
-        );
-        r.id = node.id;
-        r.status = NodeStatus {
-            sdn: None,
-            qos: false,
-            topology: None,
-            cpu: None,
-            online: true,
-            cpus: 4,
-            memory_mib: 8192,
-            memory_installed_mib: None,
-            memory_kdump_mib: None,
-            hypervisor: "mock".into(),
-            bridges: vec![],
-            // 테스트 VM은 virt(aarch64) 머신이다.
-            arch: Some(Arch::Aarch64),
-            pools: Default::default(),
-            ha: node_ha,
-            underlay: None,
-            firewall: false,
-            version: None,
-            updates: None,
-            // 노드가 등록할 때처럼 이 빌드의 기능을 적는다(노드 비우기).
-            features: FEATURES.iter().map(|f| f.to_string()).collect(),
-            cluster_addresses: vec![],
-            shutdown: None,
-            fence_check: None,
-            interfaces: vec![],
-            checks: vec![],
-            hotplug: None,
-            // Mock 하이퍼바이저의 기본 능력(swtpm·Secure Boot 펌웨어 있음)
-            firmware_caps: Some(orbivisor_types::node::FirmwareCaps {
-                tpm: true,
-                secure_boot: true,
-            }),
-            backup_stores: Vec::new(),
-            file_restore: None,
-            hardware: None,
-            known_ports: Default::default(),
-        };
         // 리더가 뽑힐 때까지 쓰기가 기다린다.
-        a.cluster.create(&r).await.unwrap();
+        a.cluster
+            .create(&node_resource(node, node_ha))
+            .await
+            .unwrap();
     }
     let admin = Resource::new(
         "admin",
@@ -447,6 +442,61 @@ async fn two_nodes_with(
     );
     a.cluster.create(&admin).await.unwrap();
     (root, a, b)
+}
+
+/// 노드가 등록할 때처럼 적은 Node 리소스(온라인, 이 빌드의 기능)
+fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, NodeStatus> {
+    let mut r: Resource<NodeSpec, NodeStatus> = Resource::new(
+        node.name.clone(),
+        NodeSpec {
+            sdn: None,
+            host_resources: None,
+            address: node.base.clone(),
+            maintenance: false,
+            witness: false,
+            roles: None,
+        },
+    );
+    r.id = node.id;
+    r.status = NodeStatus {
+        sdn: None,
+        qos: false,
+        topology: None,
+        cpu: None,
+        online: true,
+        cpus: 4,
+        memory_mib: 8192,
+        memory_installed_mib: None,
+        memory_kdump_mib: None,
+        hypervisor: "mock".into(),
+        bridges: vec![],
+        // 테스트 VM은 virt(aarch64) 머신이다.
+        arch: Some(Arch::Aarch64),
+        pools: Default::default(),
+        ha: node_ha,
+        underlay: None,
+        firewall: false,
+        version: None,
+        updates: None,
+        // 노드가 등록할 때처럼 이 빌드의 기능을 적는다(노드 비우기).
+        features: FEATURES.iter().map(|f| f.to_string()).collect(),
+        cluster_addresses: vec![],
+        shutdown: None,
+        fence_check: None,
+        interfaces: vec![],
+        checks: vec![],
+        hotplug: None,
+        // Mock 하이퍼바이저의 기본 능력(swtpm·Secure Boot 펌웨어 있음)
+        firmware_caps: Some(orbivisor_types::node::FirmwareCaps {
+            tpm: true,
+            secure_boot: true,
+        }),
+        backup_stores: Vec::new(),
+        file_restore: None,
+        hardware: None,
+        known_ports: Default::default(),
+    };
+    r
 }
 
 #[tokio::test]
@@ -977,6 +1027,11 @@ async fn running_vm_migrates_to_the_other_node() {
     assert_eq!(vm_now.status.firmware_node, Some(b.id));
     assert!(vm_now.status.firmware_copies.is_empty());
     assert_eq!(runtime_status(&a, vm.id).await, None);
+    // 계획 87-3: 원본은 멈춘(`postmigrate`) QEMU를 끄기 직전에 계량기를 마지막으로 읽었다.
+    let reads = a.meter.seen.lock().unwrap().clone();
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(reads[0].0, vm.id);
+    assert!(reads[0].1.is_some(), "{reads:?}");
     b_reconciler.end_migration(vm.id);
     // B의 reconciler가 받은 QEMU를 넘겨받아 이어서 실행한다(새로 띄우지 않는다).
     wait_vm(&b, vm.id, "running on B", |v| {
@@ -4471,4 +4526,195 @@ async fn ai_unreachable_nodes_keep_their_last_usage_and_may_hold_a_conversation(
     let got = admin_a.get(&unknown).await;
     assert_eq!(got.0, StatusCode::SERVICE_UNAVAILABLE, "{}", got.1);
     assert_eq!(got.1["code"], "node_unreachable", "{}", got.1);
+}
+
+/// 계량 질의(계획 87-4): 스냅샷으로 따라잡아 곁 장부에 빈 구간이 있는 구성원(learner B)의 API는 빈틈 없는 구성원(리더 A)의
+/// 장부로 답하고, 지금 시간의 열린 칸은 두 노드의 계량기에서 모은다(`ReadOpenUsage`).
+#[tokio::test]
+async fn usage_reads_a_complete_ledger_and_gathers_open_hours() {
+    use orbivisor_cluster::metering::{ActiveRange, MeteringPage, StoredSlot};
+    use orbivisor_types::metering::{
+        BillingShape, EventKind, MS_PER_DAY, MS_PER_HOUR, MeterEvent, Power, Quality, Shape,
+        SubjectKind, UsageSlot,
+    };
+    let ca = ClusterCa::generate("test").unwrap();
+    let root = TempDir::new().unwrap();
+    let mut a = Node::open(&ca, &root, "node1").await;
+    let mut b = Node::open(&ca, &root, "node2").await;
+    a.serve(&root).await;
+    b.serve(&root).await;
+    a.cluster
+        .initialize(BTreeMap::from([(NodeId(a.id), OrbNode::single(&a.addr))]))
+        .await
+        .unwrap();
+    for node in [&a, &b] {
+        // 설정 쓰기는 모든 노드가 지금 빌드를 돌릴 때만이다.
+        let mut r = node_resource(node, None);
+        r.status.version = Some(orbivisor_types::version::BUILD.into());
+        a.cluster.create(&r).await.unwrap();
+    }
+    let admin = Resource::new(
+        "admin",
+        UserSpec {
+            password_hash: hash_password(ADMIN_PASSWORD.into()).await.unwrap(),
+            role: Role::Admin,
+            session_epoch: 0,
+            realm: None,
+            subject: None,
+            external_groups: vec![],
+        },
+    );
+    a.cluster.create(&admin).await.unwrap();
+    // 계량 설정이 있어야 빈 구간을 적는다(끈 채로 — 켜진 구간은 아래에서 장부에 넣는다).
+    let on_a = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let (status, body) = on_a
+        .patch(
+            "/settings",
+            serde_json::json!({ "metering": { "enabled": false } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // 리더의 로그를 스냅샷으로 접고 지운 뒤 B를 붙인다 — B는 스냅샷을 받고 다음 엔트리에서 빈 구간을 안다.
+    let raft = a.cluster.raft().unwrap();
+    raft.trigger().snapshot().await.unwrap();
+    raft.wait(Some(WAIT))
+        .metrics(|m| m.snapshot.is_some(), "snapshot")
+        .await
+        .unwrap();
+    let snap = raft.metrics().borrow().snapshot.unwrap().index;
+    raft.trigger().purge_log(snap).await.unwrap();
+    raft.wait(Some(WAIT))
+        .metrics(|m| m.purged.is_some_and(|p| p.index >= snap), "purged")
+        .await
+        .unwrap();
+    a.cluster
+        .add_learner(NodeId(b.id), OrbNode::single(&b.addr))
+        .await
+        .unwrap();
+    let (status, body) = on_a
+        .patch(
+            "/settings",
+            serde_json::json!({ "metering": { "hourly_retention_days": 500 } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    until("B knows its ledger misses a range", || {
+        b.cluster.metering_state().is_ok_and(|s| !s.gaps.is_empty())
+    })
+    .await;
+
+    // A의 장부에만 있는 VM(이웃에서 받은 것처럼): 3시간 전 만들어 2시간 전 칸 하나, 지금 시간은 두 노드의 열린 칸.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let this_hour = now / MS_PER_HOUR * MS_PER_HOUR;
+    let vm = Uuid::from_u128(1);
+    let slot = |node: Uuid, hour_ms: u64, packets: u64| UsageSlot {
+        vm,
+        hour: hour_ms / MS_PER_HOUR,
+        node,
+        instance: 1,
+        rev: 0,
+        cpu_ns: 0,
+        disk_read_bytes: 0,
+        disk_write_bytes: 0,
+        disk_read_ops: 0,
+        disk_write_ops: 0,
+        net_rx_bytes: packets,
+        net_tx_bytes: 0,
+        net_rx_packets: packets,
+        net_tx_packets: 0,
+        measured_ms: MS_PER_HOUR,
+        quality: Quality::default(),
+    };
+    let past = slot(a.id, this_hour - 2 * MS_PER_HOUR, 100);
+    a.cluster
+        .metering_import(MeteringPage {
+            active: vec![ActiveRange {
+                from_index: 1,
+                from_ms: now - MS_PER_DAY,
+                until_index: None,
+                until_ms: None,
+            }],
+            events: vec![MeterEvent {
+                subject: vm,
+                at_ms: this_hour - 3 * MS_PER_HOUR,
+                raft_index: 3,
+                kind: EventKind::Created,
+                shape: Shape::Vm(BillingShape {
+                    power: Power::Running,
+                    vcpus: 1,
+                    memory_mib: 1024,
+                    configured_vcpus: None,
+                    configured_memory_mib: None,
+                    cpu_policy: Default::default(),
+                    hugepages: None,
+                    disks: vec![],
+                    nics: 1,
+                    nics_tap: 1,
+                    folder: None,
+                    name: "far".into(),
+                    template: false,
+                    node: Some(a.id),
+                }),
+                folder_path: None,
+                changed_by: None,
+                approx_time: false,
+            }],
+            usage: vec![(
+                vm,
+                (past.hour / 24) as u32,
+                vec![StoredSlot {
+                    slot: past,
+                    raft_index: 3,
+                }],
+            )],
+            next: None,
+        })
+        .await
+        .unwrap();
+    a.open_usage
+        .0
+        .lock()
+        .unwrap()
+        .push(slot(a.id, this_hour, 7));
+    b.open_usage
+        .0
+        .lock()
+        .unwrap()
+        .push(slot(b.id, this_hour, 5));
+    assert!(
+        b.cluster
+            .metering_events(SubjectKind::Vm, vm)
+            .unwrap()
+            .is_empty()
+    );
+
+    let on_b = login_at(&b.base, "admin", ADMIN_PASSWORD).await;
+    let (status, list) = on_b.get("/usage/vms?period=1d").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let row = &list["rows"][0];
+    assert_eq!(row["vm"], serde_json::json!(vm), "{list}");
+    assert_eq!(row["name"], "far");
+    assert_eq!(row["net_rx_packets"], serde_json::json!(112), "{list}");
+    assert_eq!(list["open"], serde_json::json!(true));
+    // 내보내기 머리의 장부 위치는 답한 구성원(A)이 적용한 index
+    let resp = on_b
+        .http
+        .get(format!("{}/api/v1/usage/export?period=1d", on_b.base))
+        .bearer_auth(on_b.token.as_deref().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let index: u64 = resp.headers()["orbivisor-metering-index"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(index > snap, "{index}");
+    assert!(resp.text().await.unwrap().contains(",far,"));
 }

@@ -535,6 +535,46 @@ async fn force_stop_does_not_wait_for_acpi() {
     assert_eq!(env.pid(vm.id).await, None);
 }
 
+/// 마지막 읽기를 부른 VM과 그때 QEMU가 아직 있었는지(계획 87-3)
+#[derive(Default)]
+struct Reads {
+    hv: std::sync::OnceLock<Arc<orbivisor_driver::MockHypervisor>>,
+    seen: Mutex<Vec<(Uuid, bool)>>,
+}
+
+#[async_trait]
+impl orbivisor_driver::FinalRead for Reads {
+    async fn final_read(&self, id: Uuid) {
+        let alive = self.hv.get().unwrap().inspect(id).await.unwrap().is_some();
+        self.seen.lock().unwrap().push((id, alive));
+    }
+}
+
+/// 계획 87-3: reconciler는 QEMU를 끄기 직전(ACPI 요청·강제 종료 모두)에 계량기의 마지막 읽기를 부른다 — 그때 QEMU는 아직 있다.
+#[tokio::test]
+async fn stopping_reads_the_meter_one_last_time_before_the_qemu_goes() {
+    let reads = Arc::new(Reads::default());
+    let meter = reads.clone();
+    let env = Env::start_with(|c| {
+        c.acpi_timeout = Duration::from_secs(60);
+        c.final_read = Some(meter);
+    })
+    .await;
+    reads.hv.set(env.hv.clone()).ok().unwrap();
+    let vm = vm("web", env.node);
+    env.create(&vm).await;
+    env.wait(vm.id, "running", running).await;
+    env.set_power(vm.id, PowerState::Stopped).await;
+    env.wait(vm.id, "stopping", |v| v.status.phase == VmPhase::Stopping)
+        .await;
+    env.force_stop(vm.id);
+    env.wait(vm.id, "stopped", |v| v.status.phase == VmPhase::Stopped)
+        .await;
+    let seen = reads.seen.lock().unwrap().clone();
+    // ACPI 요청 앞에 한 번, 강제 종료 앞에 한 번
+    assert_eq!(seen, [(vm.id, true), (vm.id, true)]);
+}
+
 #[tokio::test]
 async fn force_stop_is_ignored_while_power_is_running() {
     let env = Env::start_with(|c| c.acpi_timeout = Duration::from_secs(60)).await;

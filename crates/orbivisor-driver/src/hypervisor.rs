@@ -417,6 +417,15 @@ pub trait Hypervisor: Send + Sync {
     /// 차이로 비율을 낸다.
     async fn disk_stats(&self, id: Uuid) -> Result<DiskCounters, DriverError>;
 
+    /// [`disk_stats`](Self::disk_stats)를 디스크 장치별로(장치 이름, 카운터 — 이름 차례). 합은 `disk_stats`와 같다. 계량기가
+    /// 장치를 떼거나 붙여 카운터가 바뀐 것을 장치마다 알아챈다(계획 87-3). 기본은 합 하나를 장치 `disk`로 낸다.
+    async fn disk_stats_by_device(
+        &self,
+        id: Uuid,
+    ) -> Result<Vec<(String, DiskCounters)>, DriverError> {
+        Ok(vec![("disk".to_string(), self.disk_stats(id).await?)])
+    }
+
     /// 실행 중인 VM의 게스트 에이전트에 `guest-ping`을 보낸다(QGA 채널, 3초). 답하면 true, 답이 없으면
     /// false(게스트 에이전트가 없거나 멈춤). 채널 없이 띄운 VM(`guest_agent`가 아님)이면 오류다.
     async fn guest_ping(&self, id: Uuid) -> Result<bool, DriverError>;
@@ -693,4 +702,11 @@ pub trait Hypervisor: Send + Sync {
 
     /// 이 시점 이후의 VM 수명 이벤트를 받는다. `Lagged`를 받으면 `list()`로 전체 상태를 다시 맞춘다.
     fn subscribe(&self) -> broadcast::Receiver<HypervisorEvent>;
+}
+
+/// 계량기의 마지막 읽기(계획 87-3, 설계 §5.2): QEMU를 끄기 직전(reconciler의 멈춤 길, 마이그레이션 원본 끄기)에 불러
+/// 마지막 몇 초의 사용이 사라지지 않게 한다. 오래 걸리지 않고(제한 시간 안) 실패해도 끄기를 막지 않는다.
+#[async_trait]
+pub trait FinalRead: Send + Sync {
+    async fn final_read(&self, id: Uuid);
 }

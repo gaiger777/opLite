@@ -257,6 +257,13 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
+    /// QEMU를 끄기 직전 계량기의 마지막 읽기(계획 87-3 — 마지막 몇 초의 사용이 사라지지 않게). 계량기가 없으면 하지 않는다.
+    async fn final_read(&self) {
+        if let Some(meter) = &self.config.final_read {
+            meter.final_read(self.id).await;
+        }
+    }
+
     /// 보안 그룹을 건 단순 네트워크 NIC가 있는지(노드 방화벽이 걸러야 하는 VM). 네트워크를 읽지 못하면 모든 NIC를 단순
     /// NIC로 본다(규칙을 넣는 쪽).
     fn simple_firewall(&self, vm: &Vm) -> bool {
@@ -540,6 +547,7 @@ impl Worker {
         self.stopped_by_us = Some(Instant::now());
         self.stop_requested = None;
         self.force_requested = false;
+        self.final_read().await;
         self.hv.stop(self.id, StopMode::Force).await?;
         // 우리가 껐으므로 종료 이벤트를 기다리지 않는다.
         self.was_running = false;
@@ -577,6 +585,7 @@ impl Worker {
             self.stopped_by_us = Some(Instant::now());
             self.stop_requested = None;
             self.force_requested = false;
+            self.final_read().await;
             if let Err(e) = self.hv.stop(self.id, StopMode::Kill).await {
                 tracing::warn!(vm = %self.id, error = %e, "cannot stop the VM for a failed HA check; will retry");
                 status.last_error = Some(format!(
@@ -642,6 +651,7 @@ impl Worker {
         if fenced {
             tracing::warn!(vm = %self.id, "HA lease lost; force stopping the VM assigned elsewhere");
             self.stopped_by_us = Some(Instant::now());
+            self.final_read().await;
             self.hv.stop(self.id, StopMode::Force).await?;
             self.was_running = false;
             actual = self.hv.inspect(self.id).await?;
@@ -799,6 +809,7 @@ impl Worker {
         self.stopped_by_us = Some(Instant::now());
         self.stop_requested = None;
         self.force_requested = false;
+        self.final_read().await;
         self.hv.stop(self.id, StopMode::Force).await?;
         self.was_running = false;
         self.agent = None;
@@ -834,6 +845,7 @@ impl Worker {
             // 동안 HA가 꺼져도 같은 원본이므로 HA 여부는 보지 않는다.
             tracing::warn!(vm = %self.id, "stopping the stale source of a migration committed elsewhere");
             self.stopped_by_us = Some(Instant::now());
+            self.final_read().await;
             if !self.hv.stop_migrated(self.id).await? {
                 self.hv.stop(self.id, StopMode::Force).await?;
             }
@@ -1091,6 +1103,7 @@ impl Worker {
                 self.relocate = None;
                 match self.stop_requested {
                     _ if self.force_requested => {
+                        self.final_read().await;
                         self.hv.stop(self.id, StopMode::Force).await?;
                         self.force_requested = false;
                         self.stop_requested = None;
@@ -1116,12 +1129,14 @@ impl Worker {
                         self.stop_requested = Some(now);
                         self.stopped_by_us = Some(now);
                         self.wake(now + self.config.acpi_timeout);
+                        self.final_read().await;
                         if let Err(e) = self.hv.stop(self.id, mode).await {
                             tracing::warn!(vm = %self.id, error = %e, ?mode, "shutdown request failed; will force after timeout");
                         }
                     }
                     Some(at) if now >= at + self.config.acpi_timeout => {
                         tracing::warn!(vm = %self.id, "guest ignored ACPI shutdown; forcing");
+                        self.final_read().await;
                         self.hv.stop(self.id, StopMode::Force).await?;
                         self.stop_requested = None;
                         self.stopped_by_us = Some(Instant::now());

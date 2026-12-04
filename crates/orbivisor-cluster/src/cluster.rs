@@ -26,7 +26,7 @@ use crate::log_store::LogStore;
 use crate::replica::{Replica, read_membership};
 use crate::state_machine::{StateMachine, save_current_snapshot};
 use crate::store::{
-    NodeMode, Store, StoreError, all_nodes_have, enter_observer_mode, get_object,
+    FeatureGate, NodeMode, Store, StoreError, all_nodes_have, enter_observer_mode, get_object,
     get_object_by_name, history_of, history_timeline, history_totals, list_objects,
     read_dropped_log, read_node_mode, write_node_mode,
 };
@@ -200,6 +200,8 @@ pub(crate) struct NodeHandle {
     leases: Arc<LeaseTable>,
     /// 리더일 때 받은 VIP 리스 갱신(메모리에만 둔다)
     vips: Arc<VipTable>,
+    /// 모든 노드가 기능 `metering`을 알리는지(잠깐 기억 — VM·볼륨 status 쓰기마다 노드 목록을 풀지 않게)
+    metering: Arc<FeatureGate>,
 }
 
 impl NodeHandle {
@@ -240,6 +242,7 @@ impl NodeHandle {
                 db: self.db.clone(),
                 leases: self.leases.clone(),
                 vips: self.vips.clone(),
+                metering: self.metering.clone(),
             }),
             Backend::Observer(_) => None,
         }
@@ -387,6 +390,7 @@ impl Cluster {
                 backend: Arc::new(RwLock::new(backend)),
                 leases: Arc::default(),
                 vips: Arc::default(),
+                metering: Arc::new(FeatureGate::new(orbivisor_types::node::METERING)),
             },
             store,
             write_timeout: config.write_timeout,
@@ -739,10 +743,27 @@ impl Cluster {
     /// 기록 종류의 spec 쓰기(만들기·바꾸기·지우기)를 출처를 단 명령으로 싼다(계획 73 §7.1). 출처는 작업 지역 값
     /// [`ChangeContext`]에서(없으면 `System`), 시각은 리더가 찍는다(여기서는 0). 기능 `config-history`가 모든 노드에
     /// 있을 때만 싼다 — 옛 노드는 이 명령을 풀지 못한다. status 쓰기·기록하지 않는 종류는 그대로다(로그 크기 그대로).
+    ///
+    /// 계량(계획 87-2): 기능 `metering`이 모든 노드에 있으면 VM·볼륨 status 쓰기도 싸서 리더 시각을 받는다. 출처(작업 지역
+    /// 값)가 있는 쓰기만 여기서 싸고, 없는 쓰기(reconciler·HA)는 리더가 `System`으로 싼다(`leader::execute`). status
+    /// 쓰기는 이력 줄을 남기지 않는다(이력은 spec 바뀜만).
     fn attribute(&self, command: Command) -> Result<Command, ClusterError> {
+        if crate::metering::metered_status(&command) {
+            let Some(mut meta) = ChangeContext::current() else {
+                return Ok(command);
+            };
+            if !self.node.metering.check(self.store.db())? {
+                return Ok(command);
+            }
+            meta.at_ms = 0;
+            return Ok(Command::Attributed {
+                meta,
+                command: Box::new(command),
+            });
+        }
         if matches!(command, Command::Attributed { .. })
             || !command.changes_spec()
-            || !command.kind().history_tracked()
+            || !command.kind().is_some_and(Kind::history_tracked)
             || !all_nodes_have(self.store.db(), orbivisor_types::node::CONFIG_HISTORY)?
         {
             return Ok(command);
@@ -777,6 +798,148 @@ impl Cluster {
     /// 설정 이력의 줄 수와 압축 뒤 바이트 합
     pub fn history_totals(&self) -> Result<HistoryTotals, ClusterError> {
         Ok(history_totals(self.store.db())?)
+    }
+
+    // ---- 계량 곁 장부(계획 87-2) ----
+
+    fn ledger(&self) -> Result<&Arc<crate::metering::Ledger>, ClusterError> {
+        self.store
+            .ledger()
+            .ok_or_else(|| ClusterError::Raft("this node has no metering ledger".into()))
+    }
+
+    /// 곁 장부의 빈 구간·켜진 구간. 관찰 노드의 장부는 쓰이지 않는다(질의는 구성원에게).
+    pub fn metering_state(&self) -> Result<crate::metering::LedgerState, ClusterError> {
+        Ok(self.ledger()?.state()?)
+    }
+
+    /// 주체 하나(VM·볼륨)의 할당 사건(Raft index 차례). 지운 것도 id로 찾는다.
+    pub fn metering_events(
+        &self,
+        kind: orbivisor_types::metering::SubjectKind,
+        id: Uuid,
+    ) -> Result<Vec<orbivisor_types::metering::MeterEvent>, ClusterError> {
+        Ok(self.ledger()?.events_of(kind, id)?)
+    }
+
+    /// 곁 장부의 주체 요약 전체
+    pub fn metering_subjects(
+        &self,
+    ) -> Result<
+        Vec<(
+            orbivisor_types::metering::SubjectKind,
+            Uuid,
+            crate::metering::SubjectInfo,
+        )>,
+        ClusterError,
+    > {
+        Ok(self.ledger()?.subjects()?)
+    }
+
+    /// VM 하나의 UTC 날 하나의 시간 칸들(칸 열쇠 차례)
+    pub fn metering_usage(
+        &self,
+        vm: Uuid,
+        day: u32,
+    ) -> Result<Vec<crate::metering::StoredSlot>, ClusterError> {
+        Ok(self.ledger()?.usage_of(vm, day)?)
+    }
+
+    /// 질의 읽기(계획 87-4): [`crate::metering::Ledger::read`]. 주체 요약에는 이 노드가 적용한 Raft index를 단다. 큰 범위는
+    /// 오래 걸리므로 부르는 쪽이 막히는 스레드에서 부른다.
+    pub fn metering_read(
+        &self,
+        req: &crate::metering::LedgerRead,
+        budget: usize,
+    ) -> Result<crate::metering::LedgerReply, ClusterError> {
+        let index = self.revision();
+        let mut reply = self.ledger()?.read(req, budget)?;
+        if let crate::metering::LedgerReply::Subjects { index: i, .. } = &mut reply {
+            *i = index;
+        }
+        Ok(reply)
+    }
+
+    /// 곁 장부 내용의 요약(FNV) — 구성원끼리 견준다.
+    pub fn metering_digest(&self) -> Result<u64, ClusterError> {
+        Ok(self.ledger()?.digest()?)
+    }
+
+    /// 메우기 쪽 읽기(노드 사이 RPC `ReadMeteringRange`가 쓴다): Raft index [from, to] 구간이 만든 줄
+    pub fn metering_export(
+        &self,
+        from: u64,
+        to: u64,
+        cursor: Option<crate::metering::MeteringCursor>,
+        budget: usize,
+    ) -> Result<crate::metering::MeteringPage, ClusterError> {
+        Ok(self.ledger()?.export_range(from, to, cursor, budget)?)
+    }
+
+    /// 이웃에서 받은 메우기 쪽을 넣는다(저장소 스레드에서 — 적용과 섞이지 않게).
+    pub async fn metering_import(
+        &self,
+        page: crate::metering::MeteringPage,
+    ) -> Result<(), ClusterError> {
+        let ledger = self.ledger()?.clone();
+        Ok(self
+            .store
+            .writer()
+            .run(move |_| ledger.import(&page))
+            .await?)
+    }
+
+    /// 다 메운 빈 구간을 지운다.
+    pub async fn metering_close_gap(&self, from: u64, to: u64) -> Result<(), ClusterError> {
+        let ledger = self.ledger()?.clone();
+        Ok(self
+            .store
+            .writer()
+            .run(move |_| ledger.close_gap(from, to))
+            .await?)
+    }
+
+    /// 보존 정리 한 번(설정의 보존으로 — 계량이 켜진 적이 없으면 하지 않는다). 남은 일이 있으면 `more`.
+    pub async fn metering_prune(
+        &self,
+        now_ms: u64,
+    ) -> Result<crate::metering::PruneReport, ClusterError> {
+        let ledger = self.ledger()?.clone();
+        Ok(self
+            .store
+            .writer()
+            .run(move |db| match crate::metering::settings_in(db)? {
+                Some(settings) => ledger.prune(now_ms, settings),
+                None => Ok(Default::default()),
+            })
+            .await?)
+    }
+
+    /// 이 노드가 닫은 시간 칸들을 Raft에 낸다(`Command::Meter`, 계획 87-3 — 칸은 [`orbivisor_types::metering::MAX_METER_SLOTS`]
+    /// 개 이하로 나눠 부른다). 옛 노드는 이 명령을 풀지 못하므로 기능 `metering`이 모든 노드에 있을 때만 내고, 아니면
+    /// `None`(부른 쪽이 대기열에 두고 다시 낸다). 리더가 `at_ms`를 찍는다.
+    pub async fn meter(
+        &self,
+        hour: u64,
+        sent_at_ms: u64,
+        slots: Vec<orbivisor_types::metering::UsageSlot>,
+    ) -> Result<Option<u64>, ClusterError> {
+        if !self.node.metering.check(self.store.db())? {
+            return Ok(None);
+        }
+        let command = Command::Meter {
+            node: self.id().0,
+            hour,
+            sent_at_ms,
+            at_ms: 0,
+            slots,
+        };
+        Ok(Some(self.request(LeaderRequest::Write { command }).await?))
+    }
+
+    /// 마지막으로 보존 정리를 끝낸 UTC 날
+    pub fn metering_pruned_day(&self) -> Result<Option<u32>, ClusterError> {
+        Ok(self.ledger()?.pruned_day()?)
     }
 
     /// 요청을 리더에서 처리한다. 이 노드가 리더가 아니면 전달자로 리더에 보내고, 리더가 커밋한
@@ -1643,14 +1806,16 @@ fn open_store(config: &ClusterConfig) -> Result<Store, ClusterError> {
         tracing::warn!(
             "the cluster store is in memory (test only): the Raft log and votes are lost on restart"
         );
-        Ok(Store::open_in_memory()?)
+        Ok(Store::open_in_memory()?.with_ledger(crate::metering::open_ledger(None)?))
     } else {
         std::fs::create_dir_all(&config.data_dir)?;
         let path = config.data_dir.join(DB_FILE);
-        Ok(match config.store_cache_bytes {
+        let store = match config.store_cache_bytes {
             Some(bytes) => Store::open_with_cache(&path, bytes)?,
             None => Store::open(&path)?,
-        })
+        };
+        // 계량 곁 장부(계획 87-2): `cluster.redb` 옆의 따로 된 파일 — Raft 스냅샷에 실리지 않는다.
+        Ok(store.with_ledger(crate::metering::open_ledger(Some(&config.data_dir))?))
     }
 }
 

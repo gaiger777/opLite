@@ -44,6 +44,10 @@ use crate::guest::{
 };
 use crate::hardware::{BmcTestRequest, HardwareRequest, HardwareSource};
 use crate::history::{HistoryReadReply, HistoryRequest, MAX_HISTORY_READ, fit_reply};
+use crate::metering::{
+    MAX_METERING_PAGE_BYTES, MeteringRangeRequest, OpenUsageReply, OpenUsageRequest,
+    OpenUsageSource,
+};
 use crate::metrics::{
     MAX_HISTORY_BYTES, MetricsReply, MetricsSource, PushMetricsHistoryReply,
     PushMetricsHistoryRequest,
@@ -99,6 +103,8 @@ pub struct PeerService {
     ai: Option<Arc<dyn crate::ai::AiSource>>,
     /// 이 노드의 VM 내보내기 파일(계획 72). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     exports: Option<Arc<dyn ExportSource>>,
+    /// 이 노드 계량기의 열린 칸(계획 87-3). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
+    open_usage: Option<Arc<dyn OpenUsageSource>>,
     /// Raft·리스가 아닌 처리(마이그레이션 받기, 콘솔 중계, UEFI 변수·감사 로그·지표 읽기)를 돌릴
     /// 실행기. 없으면 서버의 실행기에서 돈다.
     work: Option<Handle>,
@@ -126,6 +132,7 @@ impl PeerService {
             file_restore: None,
             ai: None,
             exports: None,
+            open_usage: None,
             work: None,
         }
     }
@@ -196,6 +203,12 @@ impl PeerService {
     /// 이 노드의 경보와 보낸 기록(계획 60 `ReadAlerts`)을 `source`로 읽어 준다. 없으면 `unimplemented`로 거부한다.
     pub fn with_alerts(mut self, source: Arc<dyn AlertsSource>) -> Self {
         self.alerts = Some(source);
+        self
+    }
+
+    /// 이 노드 계량기의 열린 칸(계획 87-3 `ReadOpenUsage`)을 `source`로 읽는다. 없으면 `unimplemented`로 거부한다.
+    pub fn with_open_usage(mut self, source: Arc<dyn OpenUsageSource>) -> Self {
+        self.open_usage = Some(source);
         self
     }
 
@@ -667,6 +680,87 @@ impl Peer for PeerService {
             .await?
             .map_err(|e| Status::internal(e.to_string()))?;
         Ok(Response::new(HistoryReadReply { records }))
+    }
+
+    async fn read_metering_range(
+        &self,
+        req: Request<MeteringRangeRequest>,
+    ) -> Result<Response<orbivisor_cluster::metering::MeteringPage>, Status> {
+        self.authorize(&req)?;
+        if self.cluster.mode() == orbivisor_cluster::store::NodeMode::Observer {
+            return Err(Status::failed_precondition(
+                "an observer node has no metering ledger",
+            ));
+        }
+        let r = req.into_inner();
+        // 이 노드도 그 구간을 다 갖고 있어야 준다(적용이 뒤처졌거나 자기도 메우는 중이면 다른 구성원에게).
+        if self.cluster.revision() < r.to {
+            return Err(Status::failed_precondition(
+                "this member has not applied that range yet",
+            ));
+        }
+        let gaps = self
+            .cluster
+            .metering_state()
+            .map_err(|e| Status::internal(e.to_string()))?
+            .gaps;
+        if gaps.iter().any(|(a, b)| *a <= r.to && r.from <= *b) {
+            return Err(Status::failed_precondition(
+                "this member's metering ledger misses part of that range",
+            ));
+        }
+        let cluster = self.cluster.clone();
+        let page = self
+            .offload(async move {
+                cluster.metering_export(r.from, r.to, r.cursor, MAX_METERING_PAGE_BYTES)
+            })
+            .await?
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(page))
+    }
+
+    async fn read_ledger(
+        &self,
+        req: Request<orbivisor_cluster::metering::LedgerRead>,
+    ) -> Result<Response<orbivisor_cluster::metering::LedgerReply>, Status> {
+        self.authorize(&req)?;
+        if self.cluster.mode() == orbivisor_cluster::store::NodeMode::Observer {
+            return Err(Status::failed_precondition(
+                "an observer node has no metering ledger",
+            ));
+        }
+        // 빈 구간이 있는 장부로는 답하지 않는다(질의하는 노드가 다른 구성원에게 묻는다).
+        let state = self
+            .cluster
+            .metering_state()
+            .map_err(|e| Status::internal(e.to_string()))?;
+        if !state.gaps.is_empty() {
+            return Err(Status::failed_precondition(
+                "this member's metering ledger misses a range",
+            ));
+        }
+        let cluster = self.cluster.clone();
+        let r = req.into_inner();
+        let reply = self
+            .offload(async move { cluster.metering_read(&r, MAX_METERING_PAGE_BYTES) })
+            .await?
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(reply))
+    }
+
+    async fn read_open_usage(
+        &self,
+        req: Request<OpenUsageRequest>,
+    ) -> Result<Response<OpenUsageReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .open_usage
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not meter usage"))?;
+        let vms = req.into_inner().vms;
+        Ok(Response::new(OpenUsageReply {
+            slots: source.open_usage(&vms),
+        }))
     }
 
     type UefiVarsStream = ReceiverStream<Result<UefiVarsChunk, Status>>;

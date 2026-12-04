@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use orbivisor_driver::Storage;
+use orbivisor_driver::{FinalRead, Storage};
 
 use crate::firewall::FirewallGate;
 use crate::firmware::FirmwareFetcher;
@@ -58,6 +58,8 @@ pub struct ReconcilerConfig {
     pub replica_dir: PathBuf,
     /// 이 노드의 할당기(계획 64): 켤 때 pCPU·호스트 노드·hugepages를 고른다. 마이그레이션 받는 쪽과 나눈다.
     pub host_alloc: Arc<HostAllocator>,
+    /// 이 노드의 계량기(계획 87-3): QEMU를 끄기 직전에 마지막으로 읽는다. 없으면(시험·계량기 없음) 부르지 않는다.
+    pub final_read: Option<Arc<dyn FinalRead>>,
 }
 
 /// 크래시나 일시적 기동 실패 뒤 다시 시작하는 규칙.
@@ -97,6 +99,7 @@ impl ReconcilerConfig {
             ha: None,
             firewall: None,
             host_alloc: Arc::new(HostAllocator::new(node, None)),
+            final_read: None,
         }
     }
 }

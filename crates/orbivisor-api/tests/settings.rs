@@ -561,3 +561,69 @@ async fn dr_max_parallel_is_checked_and_stored() {
         .await;
     assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
 }
+
+/// 계획 87: 계량 설정(켜기·끄기, 시간 칸 31~1100일·날 합 1~10년). 켠 적이 있다는 표시라 기본값이어도 쓴다. 모든 노드가
+/// `metering`을 알아야 한다.
+#[tokio::test]
+async fn metering_settings_are_checked_and_stored() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    for bad in [
+        json!({ "metering": { "hourly_retention_days": 30 } }),
+        json!({ "metering": { "hourly_retention_days": 1101 } }),
+        json!({ "metering": { "retention_years": 0 } }),
+        json!({ "metering": { "retention_years": 11 } }),
+    ] {
+        let got = admin.patch("/settings", bad, None).await;
+        assert_error(&got, StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    let stored = || {
+        env.cluster
+            .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+            .unwrap()
+            .map(|s| s.spec.metering)
+    };
+    let (status, got) = admin
+        .patch(
+            "/settings",
+            json!({ "metering": { "enabled": false, "hourly_retention_days": 500 } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got["spec"]["metering"],
+        json!({ "enabled": false, "hourly_retention_days": 500, "retention_years": 5 })
+    );
+    let (_, got) = admin
+        .patch(
+            "/settings",
+            json!({ "metering": { "enabled": true } }),
+            None,
+        )
+        .await;
+    assert_eq!(got["spec"]["metering"]["hourly_retention_days"], 500);
+    let m = stored().flatten().unwrap();
+    assert!(m.enabled && m.retention_years == 5);
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status
+        .features
+        .retain(|f| f != orbivisor_types::node::METERING);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let got = admin
+        .patch(
+            "/settings",
+            json!({ "metering": { "enabled": false } }),
+            None,
+        )
+        .await;
+    assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
+}

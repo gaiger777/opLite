@@ -54,6 +54,7 @@ const ALLOWED: Record<string, number> = {
   "/src/vmware/VmPicker.tsx": 1,
   // 차트의 범례·"표로 보기"
   "/src/charts/MetricChart.tsx": 2,
+  "/src/usage/VmUsageView.tsx": 2, // VM 사용량(계획 87-6)의 표로 보기: 할당 구간·막대마다
   // 홈 대시보드(계획 85 범위 밖 — 다른 가지)
   "/src/dashboard/NodeStripWidget.tsx": 1,
   "/src/dashboard/NodesOverview.tsx": 1,

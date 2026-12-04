@@ -36,7 +36,7 @@ pub use hostcheck::{
 };
 pub use hypervisor::{
     ActualState, AddOutcome, BackupTarget, BitmapInfo, CpuProbe, DiskBitmaps, DiskCounters,
-    EventKind, FleeceDisk, FleeceExport, FleeceRequest, Hypervisor, HypervisorEvent,
+    EventKind, FinalRead, FleeceDisk, FleeceExport, FleeceRequest, Hypervisor, HypervisorEvent,
     LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
 };
 pub use migration::{

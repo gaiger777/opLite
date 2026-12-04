@@ -1166,6 +1166,77 @@ impl Peers {
         }
     }
 
+    /// Raft 구성원 `node`(첫 링크 `addr`)에서 계량 곁 장부 한 쪽을 읽는다(계획 87-2 메우기). 그 노드가 이 RPC를 모르면 None이다.
+    pub async fn read_metering_range(
+        &self,
+        node: NodeId,
+        addr: &str,
+        request: crate::metering::MeteringRangeRequest,
+        timeout: Duration,
+    ) -> Result<Option<orbivisor_cluster::metering::MeteringPage>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(request.clone());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.read_metering_range(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
+    /// Raft 구성원 `node`(첫 링크 `addr`)의 계량 곁 장부를 질의로 읽는다(계획 87-4 — 관찰 노드·빈 구간이 있는 구성원의
+    /// 질의). 그 노드가 이 RPC를 모르면 None이다.
+    pub async fn read_ledger(
+        &self,
+        node: NodeId,
+        addr: &str,
+        request: orbivisor_cluster::metering::LedgerRead,
+        timeout: Duration,
+    ) -> Result<Option<orbivisor_cluster::metering::LedgerReply>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(request.clone());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.read_ledger(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
+    /// 노드 `node`(첫 링크 `addr`)의 계량기가 아직 장부에 넣지 않은 시간 칸을 읽는다(계획 87-3 — 87-4 질의의 "지금 시간").
+    /// 그 노드가 이 RPC를 모르면 None이다.
+    pub async fn read_open_usage(
+        &self,
+        node: NodeId,
+        addr: &str,
+        request: crate::metering::OpenUsageRequest,
+        timeout: Duration,
+    ) -> Result<Option<crate::metering::OpenUsageReply>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(request.clone());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.read_open_usage(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
     /// mon 노드 `node`(첫 링크 `addr`)에서 Ceph 상태를 읽는다. 그 노드가 이 RPC를 모르면(옛 노드) None이다. 그
     /// 노드가 상태를 읽지 못하면(정족수 없음 등) `failed_precondition`이다.
     pub async fn ceph_status(

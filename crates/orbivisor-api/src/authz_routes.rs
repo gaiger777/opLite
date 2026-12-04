@@ -786,6 +786,13 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("DELETE", "/apply-sets/{key}", Handler),
     // 드리프트 받아들이기(계획 73 §12.5): 묶음 객체 모두의 바꾸기 권한(핸들러)
     ("POST", "/apply-sets/{key}/adopt", Handler),
+    // 사용량(계획 87-4): 구간마다 그때 폴더의 `system.read`(지운 폴더는 루트) — 핸들러가 거른다. 지운 VM도 id로 보므로
+    // 경로 객체를 찾지 않는다.
+    ("GET", "/usage/vms", List),
+    ("GET", "/usage/vms/{key}", Handler),
+    ("GET", "/usage/folders", List),
+    ("GET", "/usage/volumes", List),
+    ("GET", "/usage/export", List),
     // 설정 이력(계획 73 §12): 보기는 그 리소스를 지금 읽을 수 있는 것만(핸들러가 거른다), 되돌리기는 단계마다 그 종류·대상의
     // 지금 쓰기 권한(선언형 계획).
     ("GET", "/history", Handler),

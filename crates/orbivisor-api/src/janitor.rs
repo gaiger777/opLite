@@ -7,7 +7,8 @@
 //! 끝났거나 쓸 수 없게 된(주인이 없거나 비밀번호가 바뀐) 로그인 세션을 지운다(가용성 설계 §4). 실패로 끝낸
 //! Ceph Task가 잡은 자리(`CephStatus.pending`)를 놓는다. 어느 노드도 가리키지 않고 만든 지 1시간이 넘은 CPU 카탈로그
 //! (계획 63 §7)를 지우고, 클러스터 CPU 기준을 다시 셈해 기록한다([`crate::cpu_baseline`], 계획 63 §9).
-//! 리더가 아니어도 하는 일 하나: 이 노드의 AI 도우미 대화·사용량 파일의 보존 청소(계획 84 §7).
+//! 리더가 아니어도 하는 일: 이 노드의 AI 도우미 대화·사용량 파일의 보존 청소(계획 84 §7), 계량 곁 장부의 빈 구간
+//! 메우기와 보존 정리(계획 87-2). 리더는 모든 노드가 기능을 알 때 계량을 한 번 켠다.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -113,6 +114,11 @@ async fn run(
         if ai_swept.is_none_or(|at| at.elapsed() >= AI_SWEEP_EVERY) {
             ai_swept = Some(Instant::now());
             state.ai.sweep(&state);
+        }
+        // 계량 곁 장부는 구성원마다 있으니 리더가 아니어도 메우고 치운다(계획 87-2).
+        tokio::select! {
+            _ = &mut shutdown => return,
+            _ = crate::metering::upkeep(&state) => {}
         }
         // 선거 중에는 기록이 오래 걸릴 수 있으므로 종료 요청과 겨룬다.
         tokio::select! {
@@ -378,6 +384,8 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
     };
     // OVN 전용 CA는 모든 노드가 알 때 리더가 한 번 만든다(계획 79 리뷰 2).
     crate::tasks::sdn::ensure_ovn_ca(cluster, &nodes).await;
+    // 계량은 모든 노드가 알 때 리더가 한 번 켠다(계획 87 §8.2).
+    crate::metering::ensure_enabled(cluster, &nodes).await;
     let ids: BTreeSet<Uuid> = members
         .voters
         .keys()

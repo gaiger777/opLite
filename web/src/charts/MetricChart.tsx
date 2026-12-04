@@ -77,6 +77,7 @@ export function MetricChart({
   query,
   height = CHART_HEIGHT,
   title: titleProp,
+  extra,
 }: {
   spec: ChartSpec;
   series: Series | undefined;
@@ -85,6 +86,8 @@ export function MetricChart({
   height?: number;
   /** 제목(없으면 `metrics.chart.<id>`) */
   title?: string;
+  /** 통계 줄 아래 한 줄(VM 네트워크 차트의 "이 기간 받음 … / 보냄 …" — 사용량 장부의 합, 계획 87-6) */
+  extra?: React.ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const id = useId();
@@ -286,6 +289,7 @@ export function MetricChart({
           {tableButton}
         </div>
         {statLine}
+        {extra}
       </div>
       {body}
     </section>
@@ -302,19 +306,31 @@ export function MetricCharts({
   range,
   query,
   wide = false,
+  extras,
 }: {
   specs: ChartSpec[];
   series: Series | undefined;
   range: Range;
   query: { isError: boolean; error: unknown };
   wide?: boolean;
+  /** 차트마다 머리에 더할 줄(`MetricChart`의 `extra`) */
+  extras?: Partial<Record<ChartSpec["id"], React.ReactNode>>;
 }) {
+  const hasExtra = Object.values(extras ?? {}).some(Boolean);
   return (
     <div
       className={cn("grid grid-cols-1 gap-6 lg:grid-cols-2", wide && "min-[112.5rem]:grid-cols-3")}
     >
       {specs.map((spec) => (
-        <MetricChart key={spec.id} spec={spec} series={series} range={range} query={query} />
+        <MetricChart
+          key={spec.id}
+          spec={spec}
+          series={series}
+          range={range}
+          query={query}
+          // 한 차트에만 머리 줄이 더 있으면 다른 차트에 같은 높이의 빈 줄 — 나란한 차트의 그림이 같은 높이에서 시작한다
+          extra={extras?.[spec.id] ?? (hasExtra ? <p aria-hidden className="h-4" /> : undefined)}
+        />
       ))}
     </div>
   );

@@ -308,7 +308,8 @@
       "realms": "로그인 방식(인증 영역)",
       "tokens": "내 API 토큰",
       "account": "내 2단계 인증",
-      "folders": "폴더"
+      "folders": "폴더",
+      "usage": "사용량"
     },
     "pageTabs": "{{item}} 화면",
     "listView": "목록으로 보기",
@@ -357,7 +358,8 @@
     "foldersKeywords": "폴더, 공간, 워크스페이스, VM 폴더, 네트워크 폴더, 스토리지 폴더, 인벤토리, 권한, Permissions, 할당량",
     "badgeFolders": "폴더 {{n}}개",
     "aiAssistant": "AI 도우미",
-    "aiAssistantKeywords": "AI, 도우미, 어시스턴트, assistant, Claude, LLM"
+    "aiAssistantKeywords": "AI, 도우미, 어시스턴트, assistant, Claude, LLM",
+    "usageKeywords": "사용량, 계량, 빌링, 청구, 쇼백, vCPU·시간, GiB·시간, 패킷, CSV, usage, billing"
   },
   "header": {
     "language": "언어",
@@ -3817,7 +3819,14 @@
     "showTableOf": "{{title}} 표로 보기",
     "hideTableOf": "{{title}} 표 닫기",
     "avgShort": "평균",
-    "maxShort": "최대"
+    "maxShort": "최대",
+    "view": {
+      "label": "보기",
+      "metrics": "지표",
+      "usage": "사용량"
+    },
+    "periodTotals": "이 기간 받음 {{rxPackets}} 패킷 · {{rxBytes}} / 보냄 {{txPackets}} 패킷 · {{txBytes}}",
+    "periodWindow": "사용량 장부의 합, {{from}} ~ {{until}}(정시 단위)"
   },
   "alerts": {
     "active": "활성 경보",

@@ -20,8 +20,10 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 use uuid::Uuid;
 
-use super::host::{CpuTimes, HostProbe, IfaceCounters};
+use super::host::{CpuTimes, HostProbe, IfaceCounters, ProcStat, TapCounters};
 use super::store::MetricsStore;
+use crate::metering::collector::DiskCount;
+use crate::metering::{Collector, Reading, VmReader};
 
 /// 측정 간격(고정)
 pub const INTERVAL: Duration = Duration::from_secs(5);
@@ -47,9 +49,11 @@ impl MetricsSampler {
         data_dir: PathBuf,
         store: Arc<MetricsStore>,
         hardware: Option<Arc<crate::hardware::Shared>>,
+        meter: Option<Arc<Collector>>,
     ) -> Self {
         let mut sampler = Sampler::new(hv, probe, cluster, data_dir, store);
         sampler.hardware = hardware;
+        sampler.meter = meter;
         let (shutdown, rx) = oneshot::channel();
         Self {
             shutdown,
@@ -111,6 +115,107 @@ struct VmReading {
     rss_mib: Option<u64>,
     /// `query-blockstats`가 실패했으면 그 오류
     disk_error: Option<String>,
+    /// 계량기에 넘길 것(계획 87-3): 프로세스, 디스크 장치별, tap별 카운터
+    raw: RawRead,
+}
+
+/// VM 하나의 누적 카운터 읽기(표본기와 계량기의 마지막 읽기가 함께 쓴다)
+struct RawRead {
+    process: Option<ProcStat>,
+    /// tap 이름별(읽지 못하면 없음)
+    taps: Vec<(String, Option<TapCounters>)>,
+    /// 디스크 장치별. 실패하면 그 오류
+    disks: Result<Vec<(String, DiskCounters)>, String>,
+    /// `disk_stats`가 답한 시각
+    disk_at: Instant,
+}
+
+/// tap NIC 번호와 tap이 없는 NIC(사용자 모드 `user`)가 있는지
+fn nic_taps(spec: &VmSpec) -> (Vec<usize>, bool) {
+    let taps = (spec.nics.iter().enumerate())
+        .filter(|(_, nic)| nic.network != USER_NETWORK)
+        .map(|(i, _)| i)
+        .collect();
+    let untapped = spec.nics.iter().any(|nic| nic.network == USER_NETWORK);
+    (taps, untapped)
+}
+
+/// 프로세스·tap은 곧바로 읽고, 디스크는 `disk_stats`의 응답을 기다린다(최대 [`DISK_STATS_TIMEOUT`]).
+async fn read_vm(
+    probe: &dyn HostProbe,
+    hv: &dyn Hypervisor,
+    id: Uuid,
+    pid: u32,
+    taps: &[usize],
+) -> RawRead {
+    let process = probe.process(pid);
+    let taps = taps
+        .iter()
+        .map(|&i| {
+            let name = tap_name(id, i);
+            let counters = probe.tap_counters(&name);
+            (name, counters)
+        })
+        .collect();
+    let disks = match tokio::time::timeout(DISK_STATS_TIMEOUT, hv.disk_stats_by_device(id)).await {
+        Ok(Ok(disks)) => Ok(disks),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("query-blockstats timed out".to_string()),
+    };
+    RawRead {
+        process,
+        taps,
+        disks,
+        disk_at: Instant::now(),
+    }
+}
+
+/// 계량기에 넘길 읽기
+fn metering_reading(id: Uuid, pid: u32, at_ms: u64, raw: &RawRead, untapped: bool) -> Reading {
+    Reading {
+        vm: id,
+        at_ms,
+        pid,
+        start_ticks: raw.process.and_then(|p| p.start_ticks),
+        started_ms: raw.process.and_then(|p| p.started_ms),
+        cpu_ns: raw.process.map(|p| p.cpu_ns),
+        disks: raw.disks.as_ref().ok().map(|disks| {
+            disks
+                .iter()
+                .map(|(name, d)| {
+                    (
+                        name.clone(),
+                        DiskCount {
+                            rd_bytes: d.rd_bytes,
+                            wr_bytes: d.wr_bytes,
+                            rd_ops: d.rd_operations,
+                            wr_ops: d.wr_operations,
+                        },
+                    )
+                })
+                .collect()
+        }),
+        taps: raw.taps.clone(),
+        untapped,
+    }
+}
+
+/// 계량기의 마지막 읽기가 쓰는 읽는 곳(표본기와 같은 읽기)
+pub struct LiveReader {
+    pub hv: Arc<dyn Hypervisor>,
+    pub probe: Arc<dyn HostProbe>,
+    pub cluster: Arc<Cluster>,
+}
+
+#[async_trait::async_trait]
+impl VmReader for LiveReader {
+    async fn read(&self, vm: Uuid, pid: u32) -> Option<Reading> {
+        let spec = self.cluster.get::<VmSpec>(vm).ok().flatten()?;
+        let (taps, untapped) = nic_taps(&spec.spec);
+        let at_ms = now_ms() as u64;
+        let raw = read_vm(&*self.probe, &*self.hv, vm, pid, &taps).await;
+        Some(metering_reading(vm, pid, at_ms, &raw, untapped))
+    }
 }
 
 /// 카운터가 직전보다 줄었다(다시 기준을 잡는다).
@@ -293,6 +398,8 @@ struct Sampler {
     list_warned: Option<Instant>,
     /// 하드웨어 수집기의 캐시(CPU·보드 최고 온도, 계획 82). 없으면(macOS·수집기 없음) `temp_max_c`가 없다.
     hardware: Option<Arc<crate::hardware::Shared>>,
+    /// 노드 계량기(계획 87-3). 있으면 VM 읽기를 넘긴다(차트 비율은 그대로).
+    meter: Option<Arc<Collector>>,
 }
 
 impl Sampler {
@@ -314,6 +421,7 @@ impl Sampler {
             disk_warned: HashMap::new(),
             list_warned: None,
             hardware: None,
+            meter: None,
         }
     }
 
@@ -390,8 +498,8 @@ impl Sampler {
             .filter(|vm| matches!(vm.status, RuntimeStatus::Running | RuntimeStatus::Paused))
             .collect();
         // vCPU 수와 tap NIC 번호는 클러스터의 VM 스펙에서 온다(없으면 CPU·네트워크가 `null`). 사용자
-        // 모드 NIC(`user`)는 tap이 없어 뺀다.
-        let specs: HashMap<Uuid, (u32, Vec<usize>)> = self
+        // 모드 NIC(`user`)는 tap이 없어 뺀다(계량기에는 잴 수 없는 NIC로 알린다).
+        let specs: HashMap<Uuid, (u32, Vec<usize>, bool)> = self
             .cluster
             .list::<VmSpec>()
             .map(|(_, vms)| {
@@ -399,11 +507,8 @@ impl Sampler {
                     .map(|vm| {
                         let cpu = &vm.spec.cpu;
                         let vcpus = u32::from(cpu.sockets) * u32::from(cpu.cores);
-                        let taps = (vm.spec.nics.iter().enumerate())
-                            .filter(|(_, nic)| nic.network != USER_NETWORK)
-                            .map(|(i, _)| i)
-                            .collect();
-                        (vm.id, (vcpus, taps))
+                        let (taps, untapped) = nic_taps(&vm.spec);
+                        (vm.id, (vcpus, taps, untapped))
                     })
                     .collect()
             })
@@ -429,6 +534,9 @@ impl Sampler {
         let live: HashSet<Uuid> = running.iter().map(|vm| vm.id).collect();
         self.vms.retain(|id, _| live.contains(id));
         self.disk_warned.retain(|id, _| live.contains(id));
+        let metering = self.meter.as_ref().filter(|m| m.enabled());
+        let mut metered = Vec::new();
+        let pids: HashMap<Uuid, u32> = running.iter().map(|vm| (vm.id, vm.pid)).collect();
         for (id, reading) in readings {
             // 측정 시간을 넘었다. 직전 카운터를 두고 다음에 잰다.
             let Some(reading) = reading else { continue };
@@ -436,6 +544,16 @@ impl Sampler {
                 && warn_due(self.disk_warned.entry(id).or_default(), started)
             {
                 tracing::warn!(vm = %id, error, "cannot read VM disk counters for metrics");
+            }
+            if metering.is_some() {
+                let untapped = specs.get(&id).is_some_and(|s| s.2);
+                metered.push(metering_reading(
+                    id,
+                    pids[&id],
+                    t as u64,
+                    &reading.raw,
+                    untapped,
+                ));
             }
             let now = reading.counters;
             if let Some(prev) = self.vms.get(&id)
@@ -447,38 +565,53 @@ impl Sampler {
             }
             self.vms.insert(id, now);
         }
+        if let Some(meter) = metering {
+            meter.observe_tick(metered, &live);
+        }
     }
 
     /// `at`은 이번 측정의 VM 측정 시작 시각이다. 프로세스·tap은 기다리지 않고 곧바로 읽으므로 그 시각으로
     /// 적고, 디스크는 `disk_stats`의 응답을 기다린 뒤 응답 시각으로 따로 적는다.
     async fn measure_vm(&self, id: Uuid, pid: u32, taps: &[usize], at: Instant) -> VmReading {
-        let process = self.probe.process(pid);
+        let raw = read_vm(&*self.probe, &*self.hv, id, pid, taps).await;
         // tap NIC가 없거나(사용자 모드 NIC뿐, NIC 없음) tap 하나라도 읽지 못하면 네트워크는 `null`이다.
-        let tap = (!taps.is_empty())
+        let tap = (!raw.taps.is_empty())
             .then(|| {
-                taps.iter().try_fold((0u64, 0u64), |(rx, tx), &i| {
-                    let (r, t) = self.probe.tap_bytes(&tap_name(id, i))?;
-                    Some((rx + r, tx + t))
+                raw.taps.iter().try_fold((0u64, 0u64), |(rx, tx), (_, c)| {
+                    let c = (*c)?;
+                    Some((rx + c.rx_bytes, tx + c.tx_bytes))
                 })
             })
             .flatten();
-        let (disk, disk_error) =
-            match tokio::time::timeout(DISK_STATS_TIMEOUT, self.hv.disk_stats(id)).await {
-                Ok(Ok(counters)) => (Some(counters), None),
-                Ok(Err(e)) => (None, Some(e.to_string())),
-                Err(_) => (None, Some("query-blockstats timed out".to_string())),
-            };
+        // 차트는 모든 디스크의 합(장치별은 계량기만 쓴다)
+        let (disk, disk_error) = match &raw.disks {
+            Ok(disks) => (
+                Some(
+                    disks
+                        .iter()
+                        .fold(DiskCounters::default(), |sum, (_, d)| DiskCounters {
+                            rd_bytes: sum.rd_bytes + d.rd_bytes,
+                            wr_bytes: sum.wr_bytes + d.wr_bytes,
+                            rd_operations: sum.rd_operations + d.rd_operations,
+                            wr_operations: sum.wr_operations + d.wr_operations,
+                        }),
+                ),
+                None,
+            ),
+            Err(e) => (None, Some(e.clone())),
+        };
         VmReading {
             counters: VmCounters {
                 pid,
                 at,
-                cpu_ns: process.map(|p| p.cpu_ns),
+                cpu_ns: raw.process.map(|p| p.cpu_ns),
                 disk,
-                disk_at: Instant::now(),
+                disk_at: raw.disk_at,
                 tap,
             },
-            rss_mib: process.map(|p| p.rss_mib),
+            rss_mib: raw.process.map(|p| p.rss_mib),
             disk_error,
+            raw,
         }
     }
 }
@@ -495,7 +628,6 @@ mod tests {
         CpuModel, CpuSpec, Firmware, MachineType, NicModel, NicSpec, PowerState,
     };
 
-    use super::super::host::ProcStat;
     use super::*;
     use crate::bootstrap::tests::single_node;
     use orbivisor_types::metrics::{MetricsQuery, MetricsScope};
@@ -543,8 +675,13 @@ mod tests {
             v.process_calls.push(Instant::now());
             v.processes.get(&pid).copied()
         }
-        fn tap_bytes(&self, name: &str) -> Option<(u64, u64)> {
-            self.0.lock().unwrap().taps.get(name).copied()
+        fn tap_counters(&self, name: &str) -> Option<TapCounters> {
+            let (rx_bytes, tx_bytes) = self.0.lock().unwrap().taps.get(name).copied()?;
+            Some(TapCounters {
+                rx_bytes,
+                tx_bytes,
+                ..TapCounters::default()
+            })
         }
         fn fs(&self, _path: &Path) -> Option<(u64, u64)> {
             self.0.lock().unwrap().fs
@@ -614,6 +751,10 @@ mod tests {
 
     /// [`running_vm`]과 같고 NIC마다 네트워크를 정한다.
     async fn running_vm_on(f: &Fixture, networks: &[&str]) -> Uuid {
+        running_vm_named(f, "web", networks).await
+    }
+
+    async fn running_vm_named(f: &Fixture, name: &str, networks: &[&str]) -> Uuid {
         let cpu = CpuSpec {
             emulator: None,
             policy: Default::default(),
@@ -636,7 +777,7 @@ mod tests {
             })
             .collect();
         let vm = Resource::new(
-            "web",
+            name,
             VmSpec {
                 hugepages: None,
                 numa: None,
@@ -727,6 +868,7 @@ mod tests {
                 ProcStat {
                     cpu_ns,
                     rss_mib: 300,
+                    ..ProcStat::default()
                 },
             );
             v.taps.insert(tap_name(id, 0), tap);
@@ -1301,6 +1443,7 @@ mod tests {
             PathBuf::from("/"),
             f.store.clone(),
             None,
+            None,
         );
         // 첫 측정은 곧바로(기준만), 그다음은 5초 뒤다.
         tokio::time::sleep(INTERVAL / 2).await;
@@ -1312,5 +1455,180 @@ mod tests {
         sampler.shutdown().await;
         tokio::time::sleep(INTERVAL * 2).await;
         assert_eq!(node_samples(&f.store).len(), 2);
+    }
+
+    /// 계획 87-3: 계량기가 있으면 표본기의 같은 읽기를 넘긴다 — 게스트 기준 방향, 사용자 모드 NIC는 `no_tap`. 차트 점은 그대로.
+    #[tokio::test]
+    async fn the_sampler_feeds_the_meter_with_the_same_reads() {
+        use orbivisor_types::metering::Quality;
+        let mut f = fixture().await;
+        let dir = tempfile::tempdir().unwrap();
+        let meter = Arc::new(Collector::open(
+            f.cluster.id().0,
+            dir.path(),
+            crate::metering::now_ms(),
+        ));
+        meter.set_enabled(true, crate::metering::now_ms());
+        f.sampler.meter = Some(meter.clone());
+        let id = running_vm_on(&f, &["lan", USER_NETWORK]).await;
+        // 읽기 시각은 ms라 같은 ms의 두 읽기는 늦은 표본으로 버린다(실제 tick은 5초 간격).
+        let pause = || tokio::time::sleep(Duration::from_millis(5));
+        set_vm(&f, id, 1_000_000_000, disk(4096, 1), (100, 900));
+        f.sampler.tick().await;
+        pause().await;
+        set_vm(&f, id, 3_000_000_000, disk(8192, 3), (150, 1_000));
+        f.sampler.tick().await;
+        // 차트 점은 계량기와 상관없이 하나
+        assert_eq!(vm_samples(&f.store, id).len(), 1);
+        let slots = meter.open_usage(&[id]);
+        assert_eq!(slots.len(), 1, "{slots:?}");
+        let s = &slots[0];
+        // QEMU가 계량기를 켠 뒤에 켜졌으므로(가짜 탐침은 켠 시각을 모른다 → 기준만) 두 번째 읽기의 차이만
+        assert_eq!(s.cpu_ns, 2_000_000_000);
+        assert_eq!(s.disk_read_bytes, 4096);
+        // tap 하나(NIC 0)만 tap이 있다: 호스트 tx(보낸) 100 = 게스트 rx
+        assert_eq!((s.net_rx_bytes, s.net_tx_bytes), (100, 50));
+        assert!(s.quality.has(Quality::NO_TAP));
+        // 마지막 읽기(끄기 직전)도 같은 읽기로
+        let reader = crate::metering::Meter::new(
+            meter.clone(),
+            Arc::new(LiveReader {
+                hv: f.hv.clone(),
+                probe: f.probe.clone(),
+                cluster: f.cluster.clone(),
+            }),
+        );
+        pause().await;
+        set_vm(&f, id, 4_000_000_000, disk(8192, 3), (150, 1_000));
+        orbivisor_driver::FinalRead::final_read(&reader, id).await;
+        assert_eq!(meter.open_usage(&[id])[0].cpu_ns, 3_000_000_000);
+    }
+
+    /// 표본기 tick 시간(계획 87-3 완료 기준 "+5 % 이하"): VM 100개(tap 둘·디스크)를 가짜 `/proc`·`/sys`(실제 파일 읽기)로 재며
+    /// 계량기 없음·있음을 번갈아 잰다. 릴리스로 돌린다:
+    /// `cargo test --release -p orbivisord --bin orbivisord tick_time_with_the_meter -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn tick_time_with_the_meter() {
+        use super::super::host::LinuxProbe;
+        const VMS: usize = 100;
+        const ROUNDS: usize = 200;
+        let f = fixture().await;
+        let root = tempfile::tempdir().unwrap();
+        let write = |path: String, text: String| {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "proc/stat".into(),
+            "cpu  1 2 3 4 5 6 7 8\nbtime 1700000000\n".into(),
+        );
+        // 호스트의 다른 장치도 있는 `/proc/net/dev`(실제 노드처럼 tap 말고도 수십 개)
+        let mut net_dev = String::from("Inter-| head\n face | head\n");
+        for i in 0..50 {
+            net_dev += &format!("  eth{i}: 1 2 0 0 0 0 0 0 3 4 0 0 0 0 0 0\n");
+        }
+        let mut ids = Vec::new();
+        for i in 0..VMS {
+            let id = running_vm_named(&f, &format!("vm-{i}"), &["lan", "lan"]).await;
+            let pid = pid_of(&f.hv, id);
+            write(
+                format!("proc/{pid}/stat"),
+                format!("{pid} (qemu) S 1 1 1 0 -1 0 0 0 0 0 {i} 5 0 0 20 0 1 0 999 1 1\n"),
+            );
+            write(format!("proc/{pid}/status"), "VmRSS:\t 1024 kB\n".into());
+            for n in 0..2 {
+                let tap = tap_name(id, n);
+                // 87-3 앞의 읽기(바이트 두 파일)를 견주려고 둔다.
+                for (c, v) in [("rx_bytes", 1000), ("tx_bytes", 2000)] {
+                    write(
+                        format!("sys/class/net/{tap}/statistics/{c}"),
+                        format!("{v}\n"),
+                    );
+                }
+                write(
+                    format!("sys/class/net/{tap}/ifindex"),
+                    format!("{}\n", 10 + n),
+                );
+                net_dev += &format!("  {tap}: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0\n");
+            }
+            f.hv.set_disk_stats(id, disk(4096, 1));
+            ids.push(id);
+        }
+        write("proc/net/dev".into(), net_dev);
+        let probe: Arc<dyn HostProbe> = Arc::new(LinuxProbe::with_root(root.path()));
+        let dir = tempfile::tempdir().unwrap();
+        let meter = Arc::new(Collector::open(f.cluster.id().0, dir.path(), 0));
+        meter.set_enabled(true, 0);
+        let mut without = Sampler::new(
+            f.hv.clone(),
+            probe.clone(),
+            f.cluster.clone(),
+            root.path().to_path_buf(),
+            Arc::new(MetricsStore::default()),
+        );
+        let mut with = Sampler::new(
+            f.hv.clone(),
+            probe.clone(),
+            f.cluster.clone(),
+            root.path().to_path_buf(),
+            Arc::new(MetricsStore::default()),
+        );
+        with.meter = Some(meter.clone());
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        for _ in 0..ROUNDS {
+            let t = std::time::Instant::now();
+            without.tick().await;
+            a.push(t.elapsed());
+            let t = std::time::Instant::now();
+            with.tick().await;
+            b.push(t.elapsed());
+        }
+        a.sort();
+        b.sort();
+        let (a, b) = (a[ROUNDS / 2], b[ROUNDS / 2]);
+        let overhead = b.as_secs_f64() / a.as_secs_f64() - 1.0;
+        // tap 읽기 한 tick 몫(tap 200개): 87-3 앞(tap마다 바이트 두 파일) vs 지금(`/proc/net/dev` 한 번 + tap마다 ifindex)
+        let linux = LinuxProbe::with_root(root.path());
+        let taps: Vec<String> = ids
+            .iter()
+            .flat_map(|id| [tap_name(*id, 0), tap_name(*id, 1)])
+            .collect();
+        let n = 200;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            for tap in &taps {
+                for c in ["rx_bytes", "tx_bytes"] {
+                    let path = root
+                        .path()
+                        .join(format!("sys/class/net/{tap}/statistics/{c}"));
+                    std::hint::black_box(std::fs::read_to_string(path).unwrap());
+                }
+            }
+        }
+        let before = t.elapsed() / n;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            linux.forget_net_dev();
+            for tap in &taps {
+                std::hint::black_box(linux.tap_counters(tap).unwrap());
+            }
+        }
+        let now = t.elapsed() / n;
+        let reads = (now.as_secs_f64() - before.as_secs_f64()) / a.as_secs_f64();
+        println!(
+            "tick with {VMS} VMs: without meter {a:?}, with meter {b:?} (+{:.2} %); tap reads per tick: before {before:?}, now {now:?} ({:+.2} % of a tick)",
+            overhead * 100.0,
+            reads * 100.0
+        );
+        assert!(!meter.open_usage(&[]).is_empty() || ROUNDS < 2);
+        if !cfg!(debug_assertions) {
+            assert!(
+                overhead <= 0.05,
+                "the meter adds {:.2} % to a tick",
+                overhead * 100.0
+            );
+        }
     }
 }

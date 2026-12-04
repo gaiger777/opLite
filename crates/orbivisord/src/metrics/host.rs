@@ -16,11 +16,26 @@ pub struct CpuTimes {
 }
 
 /// 프로세스 하나의 누적 CPU 시간과 RSS
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ProcStat {
     /// 사용자 + 커널 CPU 시간(나노초)
     pub cpu_ns: u64,
     pub rss_mib: u64,
+    /// 프로세스를 켠 시각(부팅 뒤 클록 틱 — 같은 pid의 다른 프로세스를 가린다, 계획 87-3 계량기). 모르면 없음.
+    pub start_ticks: Option<u64>,
+    /// 프로세스를 켠 벽시계 시각(유닉스 ms, 부팅 시각은 초 단위라 ±1초). 모르면 없음.
+    pub started_ms: Option<u64>,
+}
+
+/// tap 하나의 호스트 쪽 누적 카운터와 장치 번호(계획 87-3 계량기). 게스트 기준으로는 rx/tx가 거꾸로다. 장치를 다시
+/// 만들면(`ifindex`가 바뀜) 카운터가 0부터 다시 센다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TapCounters {
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+    pub rx_packets: u64,
+    pub tx_packets: u64,
+    pub ifindex: u32,
 }
 
 /// 인터페이스 하나의 누적 카운터(`/sys/class/net/<if>/statistics`, 계획 75)
@@ -45,8 +60,8 @@ pub trait HostProbe: Send + Sync {
     /// 실제 NIC의 (받은, 보낸) 누적 바이트
     fn nic_bytes(&self) -> Option<(u64, u64)>;
     fn process(&self, pid: u32) -> Option<ProcStat>;
-    /// tap 장치의 호스트 쪽 (받은, 보낸) 누적 바이트. 게스트 기준으로는 거꾸로다.
-    fn tap_bytes(&self, name: &str) -> Option<(u64, u64)>;
+    /// tap 장치의 호스트 쪽 누적 바이트·패킷과 장치 번호. 게스트 기준으로는 거꾸로다.
+    fn tap_counters(&self, name: &str) -> Option<TapCounters>;
     /// `path`가 있는 파일 시스템의 (쓰는 MiB, 전체 MiB)
     fn fs(&self, path: &Path) -> Option<(u64, u64)>;
     /// 인터페이스 `name`의 누적 카운터(계획 75). Linux만 읽는다(그 밖은 없음).
@@ -158,6 +173,46 @@ pub fn parse_pid_stat(text: &str) -> Option<u64> {
     Some(utime + stime)
 }
 
+/// `/proc/<pid>/stat`의 starttime(22번째 필드, 부팅 뒤 클록 틱)
+#[cfg(any(target_os = "linux", test))]
+pub fn parse_pid_start(text: &str) -> Option<u64> {
+    let rest = &text[text.rfind(')')? + 1..];
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// `/proc/stat`의 `btime`(부팅 시각, 유닉스 초)
+#[cfg(any(target_os = "linux", test))]
+pub fn parse_btime(text: &str) -> Option<u64> {
+    text.lines()
+        .find_map(|l| l.strip_prefix("btime "))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// `/proc/net/dev`: 인터페이스 이름 → (받은 바이트, 받은 패킷, 보낸 바이트, 보낸 패킷)
+#[cfg(any(target_os = "linux", test))]
+pub fn parse_net_dev(text: &str) -> std::collections::HashMap<String, [u64; 4]> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, rest) = line.split_once(':')?;
+            let v: Vec<u64> = rest
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .ok()?;
+            (v.len() >= 10).then(|| (name.trim().to_string(), [v[0], v[1], v[8], v[9]]))
+        })
+        .collect()
+}
+
+/// `/proc/net/dev`를 한 번 읽어 둔 것을 이만큼 쓴다 — 표본기 한 번의 VM 읽기가 tap마다 파일을 넷씩 읽지 않게(계획 87-3)
+#[cfg(any(target_os = "linux", test))]
+const NET_DEV_TTL: std::time::Duration = std::time::Duration::from_millis(100);
+
+#[cfg(any(target_os = "linux", test))]
+type NetDev = std::sync::Arc<std::collections::HashMap<String, [u64; 4]>>;
+
 /// `/proc/<pid>/status`의 `VmRSS`(MiB)
 #[cfg(any(target_os = "linux", test))]
 pub fn parse_status_rss(text: &str) -> Option<u64> {
@@ -170,6 +225,10 @@ pub fn parse_status_rss(text: &str) -> Option<u64> {
 pub struct LinuxProbe {
     root: PathBuf,
     clock_ticks: u64,
+    /// 부팅 시각(유닉스 초) — 처음 한 번 읽는다(NTP가 시계를 고쳐도 같은 값이라 프로세스 시작 시각이 흔들리지 않는다).
+    btime: std::sync::OnceLock<Option<u64>>,
+    /// 마지막으로 읽은 `/proc/net/dev`(읽은 시각)
+    net_dev: std::sync::Arc<std::sync::Mutex<Option<(std::time::Instant, NetDev)>>>,
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -187,6 +246,8 @@ impl LinuxProbe {
         Self {
             root: root.into(),
             clock_ticks: u64::try_from(ticks).ok().filter(|&t| t > 0).unwrap_or(100),
+            btime: std::sync::OnceLock::new(),
+            net_dev: Default::default(),
         }
     }
 
@@ -203,6 +264,31 @@ impl LinuxProbe {
                 .ok()
         };
         Some((counter("rx_bytes")?, counter("tx_bytes")?))
+    }
+
+    /// `/proc/net/dev`([`NET_DEV_TTL`] 동안 다시 쓴다)
+    fn net_dev(&self) -> Option<NetDev> {
+        let mut cached = self.net_dev.lock().unwrap();
+        if let Some((at, table)) = cached.as_ref()
+            && at.elapsed() < NET_DEV_TTL
+        {
+            return Some(table.clone());
+        }
+        let table = std::sync::Arc::new(parse_net_dev(&self.read("proc/net/dev")?));
+        *cached = Some((std::time::Instant::now(), table.clone()));
+        Some(table)
+    }
+
+    /// 다음 `tap_counters`가 `/proc/net/dev`를 다시 읽게 한다(시험).
+    #[cfg(test)]
+    pub fn forget_net_dev(&self) {
+        *self.net_dev.lock().unwrap() = None;
+    }
+
+    fn btime(&self) -> Option<u64> {
+        *self
+            .btime
+            .get_or_init(|| parse_btime(&self.read("proc/stat")?))
     }
 }
 
@@ -243,20 +329,39 @@ impl HostProbe for LinuxProbe {
     }
 
     fn process(&self, pid: u32) -> Option<ProcStat> {
-        let ticks = parse_pid_stat(&self.read(&format!("proc/{pid}/stat"))?)?;
+        let stat = self.read(&format!("proc/{pid}/stat"))?;
+        let ticks = parse_pid_stat(&stat)?;
         let rss_mib = parse_status_rss(&self.read(&format!("proc/{pid}/status"))?)?;
+        let start_ticks = parse_pid_start(&stat);
         Some(ProcStat {
             // tick × 10⁹은 u64를 넘을 수 있다(16 vCPU가 꽉 차면 약 133일).
             cpu_ns: (u128::from(ticks) * 1_000_000_000 / u128::from(self.clock_ticks)) as u64,
             rss_mib,
+            start_ticks,
+            started_ms: start_ticks
+                .zip(self.btime())
+                .map(|(t, boot)| boot * 1000 + t * 1000 / self.clock_ticks),
         })
     }
 
-    fn tap_bytes(&self, name: &str) -> Option<(u64, u64)> {
+    fn tap_counters(&self, name: &str) -> Option<TapCounters> {
         if name.is_empty() || name.contains('/') || name.starts_with('.') {
             return None;
         }
-        self.net_counters(name)
+        // 바이트·패킷은 모든 장치를 한 번에(`/proc/net/dev` — 표본기 한 번에 한 번), 장치 번호만 tap마다 읽는다.
+        let [rx_bytes, rx_packets, tx_bytes, tx_packets] = *self.net_dev()?.get(name)?;
+        let ifindex = self
+            .read(&format!("sys/class/net/{name}/ifindex"))?
+            .trim()
+            .parse()
+            .ok()?;
+        Some(TapCounters {
+            rx_bytes,
+            tx_bytes,
+            rx_packets,
+            tx_packets,
+            ifindex,
+        })
     }
 
     fn fs(&self, path: &Path) -> Option<(u64, u64)> {
@@ -461,10 +566,12 @@ impl HostProbe for MacProbe {
         Some(ProcStat {
             cpu_ns: (ticks * u128::from(numer) / u128::from(denom)) as u64,
             rss_mib: info.pti_resident_size >> 20,
+            start_ticks: None,
+            started_ms: None,
         })
     }
 
-    fn tap_bytes(&self, _name: &str) -> Option<(u64, u64)> {
+    fn tap_counters(&self, _name: &str) -> Option<TapCounters> {
         None
     }
 
@@ -495,7 +602,7 @@ impl HostProbe for NoProbe {
     fn process(&self, _pid: u32) -> Option<ProcStat> {
         None
     }
-    fn tap_bytes(&self, _name: &str) -> Option<(u64, u64)> {
+    fn tap_counters(&self, _name: &str) -> Option<TapCounters> {
         None
     }
     fn fs(&self, _path: &Path) -> Option<(u64, u64)> {
@@ -568,6 +675,13 @@ intr 12345
                     700 300 0 0 20 0 5 0 1000 2000000 3000 18446744073709551615\n";
         assert_eq!(parse_pid_stat(text), Some(1000));
         assert_eq!(parse_pid_stat("4242 (qemu) S 1"), None);
+        assert_eq!(parse_pid_start(text), Some(1000));
+        assert_eq!(parse_pid_start("4242 (qemu) S 1"), None);
+        assert_eq!(
+            parse_btime("cpu 1 2\nbtime 1700000000\n"),
+            Some(1_700_000_000)
+        );
+        assert_eq!(parse_btime("cpu 1 2\n"), None);
     }
 
     #[test]
@@ -588,7 +702,7 @@ intr 12345
     fn linux_probe_reads_a_proc_and_sys_tree() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        write(root, "proc/stat", PROC_STAT);
+        write(root, "proc/stat", &format!("{PROC_STAT}btime 1700000000\n"));
         write(
             root,
             "proc/meminfo",
@@ -608,6 +722,15 @@ intr 12345
         write(root, "proc/9/stat", stat);
         write(root, "proc/9/status", "VmRSS:\t 1024 kB\n");
         // eth0은 실제 NIC, br0은 브리지(device 없음), opabcn0은 tap
+        write(
+            root,
+            "proc/net/dev",
+            "Inter-|   Receive                                                |  Transmit\n \
+             face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n\
+             opabcn0: 30 3 0 0 0 0 0 0 40 4 0 0 0 0 0 0\n\
+             br0: 5 1 0 0 0 0 0 0 5 1 0 0 0 0 0 0\n",
+        );
+        write(root, "sys/class/net/opabcn0/ifindex", "17\n");
         for (name, rx, tx, device) in [
             ("eth0", 1000, 2000, true),
             ("br0", 5, 5, false),
@@ -637,6 +760,8 @@ intr 12345
             Some(ProcStat {
                 cpu_ns: 300 * 1_000_000_000 / probe.clock_ticks,
                 rss_mib: 3,
+                start_ticks: Some(1),
+                started_ms: Some(1_700_000_000_000 + 1000 / probe.clock_ticks),
             })
         );
         assert_eq!(
@@ -644,9 +769,20 @@ intr 12345
             (100_000_000_000u128 * 1_000_000_000 / u128::from(probe.clock_ticks)) as u64
         );
         assert_eq!(probe.process(8), None);
-        assert_eq!(probe.tap_bytes("opabcn0"), Some((30, 40)));
-        assert_eq!(probe.tap_bytes("../../proc"), None);
-        assert_eq!(probe.tap_bytes("nope"), None);
+        assert_eq!(
+            probe.tap_counters("opabcn0"),
+            Some(TapCounters {
+                rx_bytes: 30,
+                tx_bytes: 40,
+                rx_packets: 3,
+                tx_packets: 4,
+                ifindex: 17,
+            })
+        );
+        assert_eq!(probe.tap_counters("../../proc"), None);
+        assert_eq!(probe.tap_counters("nope"), None);
+        // 패킷 카운터가 없는 장치(br0)는 없음
+        assert_eq!(probe.tap_counters("br0"), None);
         // 계획 75: 인터페이스 카운터 여섯(하나라도 없으면 없음)
         assert_eq!(probe.iface_counters("eth0"), None);
         for (c, v) in [
@@ -694,7 +830,7 @@ intr 12345
         assert!(me.rss_mib > 0 && me.rss_mib < total);
         assert_eq!(probe.process(u32::MAX), None);
         assert_eq!(probe.disk_bytes(), None);
-        assert_eq!(probe.tap_bytes("en0"), None);
+        assert_eq!(probe.tap_counters("en0"), None);
         let (used, total) = probe.fs(Path::new("/")).unwrap();
         assert!(total > 0 && used <= total);
     }
@@ -713,6 +849,16 @@ intr 12345
         assert!(probe.nic_bytes().is_some());
         let me = probe.process(std::process::id()).unwrap();
         assert!(me.rss_mib > 0 && me.rss_mib < total);
+        // 이 시험 프로세스는 방금 켜졌다(부팅 시각은 초 단위).
+        let started = me.started_ms.unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        assert!(
+            started <= now + 1000 && started + 3_600_000 > now,
+            "{started} {now}"
+        );
         let (used, total) = probe.fs(Path::new("/")).unwrap();
         assert!(total > 0 && used <= total);
     }

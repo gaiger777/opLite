@@ -1004,6 +1004,7 @@ pub(crate) mod tests {
                 "rule-builder",
                 "hardware-health",
                 "ai-assistant",
+                "metering",
                 "overcommit"
             ])
         );
@@ -1076,6 +1077,7 @@ pub(crate) mod tests {
                 "rule-builder",
                 "hardware-health",
                 "ai-assistant",
+                "metering",
                 "overcommit"
             ])
         );
@@ -1167,6 +1169,7 @@ pub(crate) mod tests {
                 "rule-builder",
                 "hardware-health",
                 "ai-assistant",
+                "metering",
                 "overcommit"
             ])
         );
@@ -1437,6 +1440,7 @@ pub(crate) mod tests {
                     "rule-builder",
                     "hardware-health",
                     "ai-assistant",
+                    "metering",
                     "overcommit",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],

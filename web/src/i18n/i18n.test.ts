@@ -42,6 +42,8 @@ import capacityKo from "@/capacity/i18n/ko.json";
 import { HW_KINDS } from "@/rules/tree";
 import inventoryEn from "@/inventory/i18n/en.json";
 import inventoryKo from "@/inventory/i18n/ko.json";
+import usageEn from "@/usage/i18n/en.json";
+import usageKo from "@/usage/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -93,6 +95,8 @@ it("has the same keys in every language", () => {
     [capacityEn, capacityKo, "capacityPlan"],
     // 통합 폴더 화면·권한 주기(계획 83 — `inventory/strings.ts`)
     [inventoryEn, inventoryKo, "inventory"],
+    // 사용량(계획 87 — `usage/strings.ts`)
+    [usageEn, usageKo, "usage"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

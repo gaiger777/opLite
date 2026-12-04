@@ -52,6 +52,7 @@ mod janitor;
 pub mod ldap;
 pub mod limit;
 mod load_balancers;
+mod metering;
 mod metrics;
 mod metrics_history;
 mod migration_disks;
@@ -102,6 +103,7 @@ mod topology;
 pub mod two_factor;
 mod updates;
 mod uploads;
+mod usage;
 pub mod users;
 pub mod vip;
 mod vm_checks;
@@ -681,6 +683,12 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(history::resource_history))
         .routes(routes!(history::history_row))
         .routes(routes!(history::restore_one))
+        // 사용량 계량(계획 87-4)
+        .routes(routes!(usage::usage_vms))
+        .routes(routes!(usage::usage_vm))
+        .routes(routes!(usage::usage_folders))
+        .routes(routes!(usage::usage_volumes))
+        .routes(routes!(usage::usage_export))
 }
 
 /// API 문서. 라우터와 같은 정의에서 만들므로 경로가 어긋나지 않는다.

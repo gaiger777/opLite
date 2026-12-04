@@ -1422,6 +1422,14 @@
         "when": "Before buying or retiring a node, before taking on large VMs, and before draining a node.",
         "caution": "Everything here is read-only — nothing in the cluster changes."
       }
+    },
+    "usage": {
+      "page": {
+        "what": "Usage shows, for any period, how long each VM ran, what it was given (vCPU, memory, disks) and what it used (CPU seconds, disk bytes, packets and bytes received and sent). Deleted VMs stay in the ledger.",
+        "how": "Every change to a VM's shape is recorded once in the cluster log, and each node adds up its VMs' counters per hour. Running counts vCPU and memory only while a VM ran; allocated counts them while it existed.",
+        "when": "For billing or showback by folder, to export a month as CSV, or to check what a VM had at a given time.",
+        "caution": "Counters are kept per whole hour, so rolling periods line up to the hour. The current hour is not final until it closes, and a period is final 7 days after it ends."
+      }
     }
   }
 }
