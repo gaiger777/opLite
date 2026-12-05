@@ -544,7 +544,8 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 - 이 Mac: `cargo fmt --check`·clippy `--workspace --all-targets -D warnings` 깨끗, `orbivisorctl` `k8s` 4·`orbivisord` `data_format` 3·driver
   `sweep_stops_leftover_helpers_and_removes_their_files` 통과. `make -C k8s fmt vet lint vuln charts test-devserver`(e2e 태그 vet·staticcheck 포함) 통과 — controller envtest
   24.8초(끝점 LB 폴더 단언), templates 고정물. 웹은 바뀌지 않음.
-- svc01 일반 시험: 아래.
+- svc01 일반 시험(0eeee02c, 실험실 e2e를 마친 뒤): fmt·clippy·test·test-api·starve·scale·storage-dir·storage-api·vmware·vmware-nbd·vmware-qemu·devserver·
+  declarative-qemu 13단계 모두 ok, 5,642 통과·0 실패 — 88-9 때 test 단계를 떨어뜨린 `sweep_stops_leftover_helpers_and_removes_their_files`도 통과.
 
 ### 88-11 열린 일
 - 탐침 `k8s-kvm`(x86 KVM)을 `ci-probe/**` 가지에서 한 번 돌리기 — 작업은 만들었지만 돌려 보지 않았다(`kvm-host.sh` 포함).
