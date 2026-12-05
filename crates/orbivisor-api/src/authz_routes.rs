@@ -742,6 +742,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/volume-snapshots/{key}",
         Object(VolumeSnapshot, StorageAllocate),
     ),
+    // 흐름 관측(계획 89): 범위의 VM마다 `network.flows`(핸들러 — 못 보는 관측은 404)
+    ("GET", "/flow-watches", List),
+    ("POST", "/flow-watches", Handler),
+    ("GET", "/flow-watches/{key}", Handler),
+    ("PATCH", "/flow-watches/{key}", Handler),
+    ("DELETE", "/flow-watches/{key}", Handler),
     // 이미지 카탈로그
     ("GET", "/image-catalog", Root(SystemRead)),
     ("POST", "/image-catalog", Root(ClusterAdmin)),

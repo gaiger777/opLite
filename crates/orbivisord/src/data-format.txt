@@ -100,3 +100,7 @@
 # 자격 꾸러미 grant(CAPI 토큰에 바깥 네트워크 network.assign)·문서·e2e만이다. 계획 88 전체가 같은 번호 1인 까닭은 88-1~88-4의 주석대로
 # 새 칸이 비면 쓰지 않고, 새 종류·Task·칸은 기능 상수 넷(disk-ids·disk-attach·volume-snapshots·k8s-integration)이 모든 노드에 있을 때만
 # 쓰기 때문이다(막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음).
+# 계획 89-2: 새 종류 FlowWatch(spec.scope·until·log·note, status.nics·nodes·expired)와 권한 이름 network.flows — 앞 판은 새 종류와
+# 권한 이름을 풀지 못하지만 관측·그 권한을 담은 역할/토큰은 기능 상수 flow-observe가 모든 노드에 있을 때만 만들므로 섞인 판에서 생기지
+# 않는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 88-3과 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 4067ec5903244f6d5c3866e589a8498d4a83b2b203c241b8c3fca01d90333cf4

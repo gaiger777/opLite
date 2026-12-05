@@ -1009,7 +1009,8 @@ pub(crate) mod tests {
                 "disk-ids",
                 "disk-attach",
                 "volume-snapshots",
-                "k8s-integration"
+                "k8s-integration",
+                "flow-observe"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1086,7 +1087,8 @@ pub(crate) mod tests {
                 "disk-ids",
                 "disk-attach",
                 "volume-snapshots",
-                "k8s-integration"
+                "k8s-integration",
+                "flow-observe"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1182,7 +1184,8 @@ pub(crate) mod tests {
                 "disk-ids",
                 "disk-attach",
                 "volume-snapshots",
-                "k8s-integration"
+                "k8s-integration",
+                "flow-observe"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1458,6 +1461,7 @@ pub(crate) mod tests {
                     "disk-attach",
                     "volume-snapshots",
                     "k8s-integration",
+                    "flow-observe",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

@@ -21,7 +21,7 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_types::authz::Privilege;
 
 /// 구독할 수 있는 종류. 사용자와 토큰은 해시를 담고 있어 내보내지 않는다.
-const WATCHABLE: [Kind; 35] = [
+const WATCHABLE: [Kind; 36] = [
     Kind::Vm,
     Kind::Volume,
     Kind::StoragePool,
@@ -69,6 +69,8 @@ const WATCHABLE: [Kind; 35] = [
     Kind::AiAssistant,
     // 계획 88: 볼륨 스냅샷(그 볼륨의 풀을 따른다, 비밀 없음)
     Kind::VolumeSnapshot,
+    // 계획 89: 흐름 관측(구독은 어디에서든 `network.flows`, 사건은 목록처럼 범위의 VM마다 `network.flows`인 것만)
+    Kind::FlowWatch,
 ];
 
 /// 이벤트마다 거르는 종류(폴더를 따르는 것과 grant). 나머지는 구독할 때 종류 단위로 루트에서 본다.
@@ -125,7 +127,13 @@ pub async fn watch(
 ) -> Result<Response, ApiError> {
     let kinds = parse_kinds(&q.kinds)?;
     for kind in kinds.iter().filter(|k| !per_event(**k)) {
-        state.authorize(&principal, Action::Read, *kind)?;
+        if *kind == Kind::FlowWatch {
+            state
+                .authz
+                .require_anywhere(&principal, Privilege::NetworkFlows)?;
+        } else {
+            state.authorize(&principal, Action::Read, *kind)?;
+        }
     }
     // 권한의 세대와 주인 표는 구독 전에 뜬다(이벤트를 놓치지 않게 구독보다 먼저).
     let generation = state.authz.generation();
@@ -323,6 +331,12 @@ impl Filter {
             return Verdict::Close;
         }
         if !kinds.contains(&kind) {
+            return Verdict::Skip;
+        }
+        // 흐름 관측(계획 89): 목록처럼 범위의 VM마다 `network.flows`가 있는 관측만(드문 사건이라 그때 범위를 셈한다)
+        if kind == Kind::FlowWatch
+            && !crate::flow_watches::visible_json(&self.state.cluster, &self.index, &resource.spec)
+        {
             return Verdict::Skip;
         }
         if !scoped {
