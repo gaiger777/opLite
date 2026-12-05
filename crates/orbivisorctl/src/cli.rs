@@ -1859,6 +1859,12 @@ enum SecurityGroupCmd {
         #[command(subcommand)]
         cmd: RuleCmd,
     },
+    /// 모드를 바꾼다: `audit`(막을 것을 기록하고 통과 — 계획 89) 또는 `enforce`(기록만에서 집행으로 올리기).
+    Mode {
+        group: String,
+        #[arg(value_parser = ["enforce", "audit"])]
+        mode: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -8163,6 +8169,15 @@ async fn security_group(
         } => {
             patch_rules(client, &group, |g| rules_without(g, n)).await?;
             writeln!(out, "security group {group}: rule {n} removed")?;
+        }
+        SecurityGroupCmd::Mode { group, mode } => {
+            client
+                .patch(
+                    &format!("/security-groups/{}", seg(&group)),
+                    &json!({ "mode": mode }),
+                )
+                .await?;
+            writeln!(out, "security group {group}: mode {mode}")?;
         }
     }
     Ok(())
@@ -15874,6 +15889,11 @@ mod tests {
             ] } })
         );
         assert!(parse(&["create", "db", "--mode", "log"]).is_err());
+        assert!(matches!(
+            parse(&["mode", "db", "enforce"]).unwrap(),
+            SecurityGroupCmd::Mode { group, mode } if group == "db" && mode == "enforce"
+        ));
+        assert!(parse(&["mode", "db", "log"]).is_err());
         assert!(matches!(
             parse(&["rule", "add", "web", "out drop tcp 25", "--at", "2"]).unwrap(),
             SecurityGroupCmd::Rule { cmd: RuleCmd::Add { group, rule, at: Some(2) } }
