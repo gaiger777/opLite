@@ -61,7 +61,8 @@ function codedText(
   for (const [name, value] of Object.entries(isObject(params) ? params : {})) {
     values[name] = str(value);
   }
-  const template = String(i18n.getResource(i18n.language, "translation", key) ?? "");
+  // 넣을 값의 이름은 두 언어가 같다 — 늘 받아 둔 영어 글에서 읽는다(화면 언어가 `ko-KR`처럼 지역을 달아도)
+  const template = String(i18n.getResource("en", "translation", key) ?? "");
   const wanted = [...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]!);
   if (wanted.some((name) => name !== "message" && !values[name])) {
     return message;

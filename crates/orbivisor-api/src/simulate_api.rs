@@ -805,11 +805,11 @@ fn drain(
                 format!("affinity partner {} could not move", p.name),
             )
             .with("vm", p.name.clone()))
-        } else if let Some((v, reason)) = bundle
+        } else if let Some((v, (iso, pool))) = bundle
             .iter()
-            .find_map(|v| crate::vms::local_cdrom(v, inv).map(|r| (v, r)))
+            .find_map(|v| crate::vms::local_cdrom_iso(v, inv).map(|found| (v, found)))
         {
-            let (iso, pool) = crate::vms::local_cdrom_iso(v, inv).unwrap_or_default();
+            let reason = crate::vms::local_cdrom(v, inv).unwrap_or_default();
             Err(Blocked::coded("local_cdrom", reason)
                 .with("vm", v.name.clone())
                 .with("iso", iso)
