@@ -9,6 +9,7 @@
 //! 최적 배치: 리더가 아닌 노드의 API가 리더의 노드 부하를 노드 사이 RPC로 읽어 보이고 VM을 놓는다.
 //! 게스트 에이전트: 한 노드의 API가 다른 노드에서 도는 VM의 게스트 정보를 읽고 비밀번호를 설정한다.
 //! 파일 복원(계획 69): 한 노드의 API가 다른 노드의 세션을 열고 보고 내려받고(흐름을 끊으면 에이전트 흐름이 취소됨) 닫는다.
+//! AI 도우미(계획 84): 집이 아닌 노드로 대화·흐름·승인, egress 노드로 넘기기 — 세 노드(받은 노드·집·셋째)도 하나(계획 84-9).
 //! 세션: 한 노드에서 만든 로그인 세션을 다른 노드가 받고, 로그아웃이 두 노드에 반영된다. 정족수가 없으면
 //! 로그인 세션을 그 노드 메모리에 둔다.
 
@@ -442,6 +443,46 @@ async fn two_nodes_with(
     );
     a.cluster.create(&admin).await.unwrap();
     (root, a, b)
+}
+
+/// 세 노드 클러스터(계획 84-9 — AI 도우미의 "받은 노드·집 노드·셋째 노드"가 모두 다른 경우). 두 노드와 같은 준비다.
+async fn three_nodes() -> (TempDir, Node, Node, Node) {
+    let ca = ClusterCa::generate("test").unwrap();
+    let root = TempDir::new().unwrap();
+    let mut nodes = Vec::new();
+    for name in ["node1", "node2", "node3"] {
+        let mut node = Node::open(&ca, &root, name).await;
+        node.serve(&root).await;
+        nodes.push(node);
+    }
+    let members = nodes
+        .iter()
+        .map(|n| (NodeId(n.id), OrbNode::single(&n.addr)))
+        .collect::<BTreeMap<_, _>>();
+    nodes[0].cluster.initialize(members).await.unwrap();
+    for node in &nodes {
+        nodes[0]
+            .cluster
+            .create(&node_resource(node, None))
+            .await
+            .unwrap();
+    }
+    let admin = Resource::new(
+        "admin",
+        UserSpec {
+            password_hash: hash_password(ADMIN_PASSWORD.into()).await.unwrap(),
+            role: Role::Admin,
+            session_epoch: 0,
+            realm: None,
+            subject: None,
+            external_groups: vec![],
+        },
+    );
+    nodes[0].cluster.create(&admin).await.unwrap();
+    let c = nodes.pop().unwrap();
+    let b = nodes.pop().unwrap();
+    let a = nodes.pop().unwrap();
+    (root, a, b, c)
 }
 
 /// 노드가 등록할 때처럼 적은 Node 리소스(온라인, 이 빌드의 기능)
@@ -4468,6 +4509,180 @@ async fn ai_questions_are_handed_to_an_egress_node() {
         .await;
     assert_eq!(got.0, StatusCode::TOO_MANY_REQUESTS, "{}", got.1);
     assert_eq!(got.1["code"], "ai_budget", "{}", got.1);
+    assert_eq!(fake.requests().len(), before);
+}
+
+/// 세 노드(계획 84-9): node1이 받은 질문이 egress 노드 node3으로 넘어가 거기 살고, 받지도 않았고 집도 아닌 node2의 API로
+/// 목록·흐름 다시 잇기·이어 묻기·승인을 한다. 사용량은 세 노드의 합이고, egress 노드를 거친 예산 429의 다시 시도 시각은
+/// 5초가 아니라 다음 UTC 자정까지다.
+#[tokio::test]
+async fn ai_works_across_three_nodes_with_an_egress_node() {
+    use common::anthropic::{FakeAnthropic, Message};
+    use serde_json::json;
+    let (root, a, b, c) = three_nodes().await;
+    let admin_a = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let admin_b = ai_same_token_at(&admin_a, &b.base).await;
+    let admin_c = ai_same_token_at(&admin_a, &c.base).await;
+    let fake = FakeAnthropic::start().await;
+    ai_configure(
+        &admin_a,
+        &admin_b,
+        &fake,
+        json!({ "egress_nodes": ["node3"] }),
+    )
+    .await;
+    ai_configure(
+        &admin_a,
+        &admin_c,
+        &fake,
+        json!({ "egress_nodes": ["node3"] }),
+    )
+    .await;
+    let files = |node: &Node| {
+        let dir = root
+            .path()
+            .join(format!("{}-ai", node.id))
+            .join("conversations");
+        std::fs::read_dir(dir)
+            .ok()
+            .and_then(|mut d| d.next())
+            .and_then(|user| std::fs::read_dir(user.unwrap().path()).ok())
+            .map_or(0, |d| d.count())
+    };
+
+    // node1이 받는다: 집은 egress 노드 node3. 제안 하나(폴더 만들기)와 근거 하나.
+    let doc = json!({ "apiVersion": "orbivisor.io/v1", "kind": "Folder",
+        "metadata": { "name": "from-three" }, "spec": { "kind": "vm" } })
+    .to_string();
+    fake.push(
+        Message::default()
+            .tool_use("t1", "cluster_overview", json!({}))
+            .tool_use(
+                "p1",
+                "propose_change",
+                json!({ "kind": "apply", "manifest": doc }),
+            ),
+    );
+    fake.push(Message::text(
+        "Three nodes are up [e1]; a folder is proposed.",
+    ));
+    let (status, got) = admin_a
+        .post("/ai/conversations", json!({ "question": "how are we?" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    let id = got["id"].as_str().unwrap().to_string();
+    let path = format!("/ai/conversations/{id}");
+
+    // node2로 본다(받은 노드도 집도 아니다).
+    let view = ai_finished(&admin_b, &id).await;
+    assert_eq!(view["meta"]["home_node"], "node3", "{view}");
+    assert_eq!((files(&a), files(&b), files(&c)), (0, 0, 1));
+    assert_eq!(view, ai_finished(&admin_c, &id).await);
+    let (status, list) = admin_b.get("/ai/conversations").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["conversations"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["conversations"][0]["home_node"], "node3");
+    assert!(list.get("unreachable").is_none(), "{list}");
+    let (status, sent) = admin_b.get(&format!("{path}/sent")).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    assert_eq!(sent["requests"][1], fake.requests()[1].body);
+
+    // node2를 거친 흐름: 처음부터, 이어 묻고 `Last-Event-ID`로 다시 잇기
+    let all = ai_stream(&admin_b, &format!("{path}/stream"), None, 1).await;
+    assert_eq!(all.len(), view["events"].as_array().unwrap().len());
+    fake.push(Message::text("Still three.").delay(Duration::from_millis(300)));
+    let (status, got) = admin_b
+        .post(&format!("{path}/messages"), json!({ "text": "and now?" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    let seen = all.last().unwrap().0;
+    let resumed = ai_stream(&admin_b, &format!("{path}/stream"), Some(seen), 1).await;
+    assert_eq!(resumed[0].1, "turn_start", "{resumed:?}");
+    assert!(resumed.iter().all(|e| e.0 > seen));
+    assert!(resumed.iter().any(|e| e.1 == "text"));
+    let view = ai_finished(&admin_b, &id).await;
+    assert_eq!((files(&a), files(&b), files(&c)), (0, 0, 1));
+
+    // node2로 승인: 적용은 node2의 API, 기록은 집(node3)
+    let card = view["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["event"]["type"] == "proposal")
+        .map(|e| e["event"]["proposal"].clone())
+        .expect("a proposal card");
+    let proposal = card["id"].as_str().unwrap();
+    let (status, done) = admin_b
+        .post(
+            &format!("/ai/proposals/{proposal}/approve"),
+            json!({ "preview_hash": card["preview_hash"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["state"], "applied", "{done}");
+    for client in [&admin_a, &admin_c] {
+        let (status, seen) = client.get(&format!("/ai/proposals/{proposal}")).await;
+        assert_eq!(status, StatusCode::OK, "{seen}");
+        assert_eq!(seen, done);
+    }
+    let task = done["result"]["task"].as_str().expect("a task id");
+    let start = Instant::now();
+    let task = loop {
+        let (status, task) = admin_c.get(&format!("/tasks/{task}")).await;
+        if status == StatusCode::OK {
+            break task;
+        }
+        assert!(start.elapsed() < WAIT, "node3 did not see the task: {task}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(task["spec"]["op"]["kind"], "apply", "{task}");
+    assert_eq!(task["labels"]["requested-by-name"], "admin", "{task}");
+
+    // 사용량은 세 노드의 합(쓴 것은 node3만)이고, egress 노드를 거친 예산 429는 다음 UTC 자정까지 기다리라고 한다.
+    let (_, usage) = admin_a.get("/ai/usage").await;
+    let used = usage["tokens"].as_u64().unwrap();
+    assert!(used > 0, "{usage}");
+    assert_eq!(usage["users"][0]["nodes"]["node3"], used, "{usage}");
+    ai_configure(
+        &admin_a,
+        &admin_b,
+        &fake,
+        json!({ "egress_nodes": ["node3"], "limits": { "daily_tokens_per_user": used } }),
+    )
+    .await;
+    ai_configure(
+        &admin_a,
+        &admin_c,
+        &fake,
+        json!({ "egress_nodes": ["node3"], "limits": { "daily_tokens_per_user": used } }),
+    )
+    .await;
+    let before = fake.requests().len();
+    let response = admin_b
+        .http
+        .post(format!("{}/api/v1/ai/conversations", admin_b.base))
+        .bearer_auth(admin_b.token.as_ref().unwrap())
+        .json(&json!({ "question": "one more" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry: u64 = response.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "ai_budget", "{body}");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let midnight = 86_400 - now % 86_400;
+    assert!(
+        retry.abs_diff(midnight) <= 2,
+        "retry-after {retry} s, next UTC midnight in {midnight} s"
+    );
     assert_eq!(fake.requests().len(), before);
 }
 
