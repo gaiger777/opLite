@@ -1984,6 +1984,7 @@ dependencies = [
  "base64 0.22.1",
  "data-encoding",
  "jiff",
+ "proptest",
  "ring",
  "serde",
  "serde_json",
