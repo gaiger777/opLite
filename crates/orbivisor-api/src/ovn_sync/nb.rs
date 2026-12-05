@@ -19,6 +19,7 @@ use orbivisor_driver::ovn::ovsdb::{
     set_value, string_set, uuid_value,
 };
 use orbivisor_types::floating_ip::FloatingIp;
+use orbivisor_types::flow_watch::{LogPolicy, NicRef};
 use orbivisor_types::ipam;
 use orbivisor_types::network::{Ipv6Mode, Network, Subnet};
 use orbivisor_types::node::Node;
@@ -30,7 +31,8 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::acl::{
-    self, AclRow, ActualAcl, ActualAddressSet, ActualPortGroup, AddressSetRow, PortGroupRow,
+    self, AclRow, ActualAcl, ActualAddressSet, ActualMeter, ActualMeterBand, ActualPortGroup,
+    AddressSetRow, MeterRow, PortGroupRow,
 };
 use super::lb::{self, ActualHealth, ActualLb, LbRow};
 use super::qos::{self, ActualQos, QosNbRow};
@@ -114,6 +116,8 @@ pub struct NbState {
     pub load_balancers: Vec<LbRow>,
     /// 원격 그룹 규칙이 가리키는 그룹의 `Address_Set`(이름 순, 계획 89 §7.1). 원격 그룹을 쓰지 않으면 비어 있다.
     pub address_sets: Vec<AddressSetRow>,
+    /// 관측 NIC 기록 ACL의 상한 `Meter`(계획 89-4). 관측 NIC가 없으면 비어 있다.
+    pub meters: Vec<MeterRow>,
 }
 
 /// 논리 라우터 하나(Router 하나, 계획 66 §9.1)
@@ -451,6 +455,35 @@ pub fn desired_services(
     load_balancers: &[LoadBalancer],
     tag: &str,
 ) -> NbState {
+    desired_observed(
+        networks,
+        vms,
+        nodes,
+        routers,
+        floating_ips,
+        security_groups,
+        load_balancers,
+        &BTreeMap::new(),
+        tag,
+    )
+}
+
+/// [`desired_services`]에 흐름 관측(계획 89-4)을 더한 것: `observed`(NIC → 기록 정책,
+/// [`observed_nics`](orbivisor_types::flow_watch::observed_nics))의 SDN NIC는 관측 Port_Group([`acl::port_group`]의
+/// `observe`, 그룹이 없으면 [`acl::observe_only_group`])에 들고, 기록 ACL이 있으면 그 `Meter`도 바란다. 관측 NIC가 없으면
+/// [`desired_services`]와 같은 행이다.
+#[allow(clippy::too_many_arguments)]
+pub fn desired_observed(
+    networks: &[Network],
+    vms: &[Vm],
+    nodes: &[Node],
+    routers: &[Router],
+    floating_ips: &[FloatingIp],
+    security_groups: &[SecurityGroup],
+    load_balancers: &[LoadBalancer],
+    observed: &BTreeMap<NicRef, LogPolicy>,
+    tag: &str,
+) -> NbState {
     let lists: std::cell::RefCell<BTreeMap<String, PortGroupRow>> = Default::default();
     // 목록 Port_Group의 규칙이 가리키는 원격 그룹 이름(계획 89)
     let remote_groups: std::cell::RefCell<BTreeSet<String>> = Default::default();
@@ -615,19 +648,39 @@ pub fn desired_services(
                     // 복원 실패)는 끈다: MAC만인 포트 보안은 어느 IP든 보내게 둔다(리뷰 1 I-4). `network ips --fill`이나
                     // VM 편집으로 주소를 받으면 켠다. 서브넷이 없는 네트워크는 L2만이라 MAC만이 뜻한 것이다.
                     let enabled = !ips.is_empty() || n.spec.subnets.is_empty();
-                    // 보안 그룹을 건 NIC: 그룹 목록의 Port_Group(같은 목록의 NIC는 하나를 함께 쓴다, §11.1)
-                    let port_group = (!nic.security_groups.is_empty()).then(|| {
+                    // 관측 NIC(계획 89-4)
+                    let observe = observed
+                        .get(&NicRef {
+                            vm: v.id,
+                            index: i as u32,
+                        })
+                        .copied()
+                        .filter(|l| l.allowed || l.denied);
+                    // 보안 그룹을 건 NIC: 그룹 목록의 Port_Group(같은 목록의 NIC는 하나를 함께 쓴다, §11.1). 관측 NIC는
+                    // 같은 목록이라도 기록 정책마다 따로 된 것.
+                    let port_group = if !nic.security_groups.is_empty() {
                         let policy = nic_policy(&nic.security_groups, security_groups);
-                        let key = policy.key();
+                        let key = match observe {
+                            None => policy.key(),
+                            Some(log) => acl::observed_key(&policy.key(), log),
+                        };
                         let name = acl::port_group_name(tag, &key);
                         lists.borrow_mut().entry(name.clone()).or_insert_with(|| {
                             remote_groups
                                 .borrow_mut()
                                 .extend(policy.remote_groups().into_iter().map(String::from));
-                            acl::port_group(tag, &policy, security_groups)
+                            acl::port_group(tag, &policy, security_groups, observe)
                         });
-                        name
-                    });
+                        Some(name)
+                    } else if let Some(row) =
+                        observe.and_then(|log| acl::observe_only_group(tag, log))
+                    {
+                        let name = row.name.clone();
+                        lists.borrow_mut().entry(name.clone()).or_insert(row);
+                        Some(name)
+                    } else {
+                        None
+                    };
                     PortRow {
                         name: port_name(v.id, mac),
                         kind: String::new(),
@@ -754,12 +807,15 @@ pub fn desired_services(
             &orbivisor_types::security_group::group_members(vms, networks),
         )
     };
+    let port_groups: Vec<PortGroupRow> = lists.into_inner().into_values().collect();
+    let meters = acl::meter_rows(tag, &port_groups);
     NbState {
         switches,
         routers,
-        port_groups: lists.into_inner().into_values().collect(),
+        port_groups,
         load_balancers: lb_rows,
         address_sets,
+        meters,
     }
 }
 
@@ -1132,10 +1188,13 @@ pub struct NbActual {
     pub qos: Vec<ActualQos>,
     /// 계획 89: 우리 `Address_Set`(원격 그룹)
     pub address_sets: Vec<ActualAddressSet>,
+    /// 계획 89-4: 우리 `Meter`·`Meter_Band`(기록 상한)
+    pub meters: Vec<ActualMeter>,
+    pub meter_bands: Vec<ActualMeterBand>,
 }
 
 /// 우리 행을 읽는 연산들(한 트랜잭션): 스위치·포트·DHCP(태그 조건)와 `NB_Global`, 라우터·라우터 포트·경로·NAT·HA 그룹·
-/// HA chassis, Port_Group·ACL, 부하 분산·건강 검사·QoS, 원격 그룹 Address_Set(태그 조건)
+/// HA chassis, Port_Group·ACL, 부하 분산·건강 검사·QoS, 원격 그룹 Address_Set, 기록 Meter·Meter_Band(태그 조건)
 pub fn read_ops(tag: &str) -> Vec<Value> {
     let ours = || {
         vec![cond(
@@ -1176,7 +1235,7 @@ pub fn read_ops(tag: &str) -> Vec<Value> {
                "columns": ["_uuid", "name", "ports", "acls", "external_ids"]}),
         json!({"op": "select", "table": "ACL", "where": ours(),
                "columns": ["_uuid", "priority", "direction", "match", "action", "external_ids", "log",
-                           "name"]}),
+                           "name", "meter"]}),
         json!({"op": "select", "table": "Load_Balancer", "where": ours(),
                "columns": ["_uuid", "name", "protocol", "vips", "ip_port_mappings", "options", "external_ids",
                            "health_check"]}),
@@ -1186,6 +1245,10 @@ pub fn read_ops(tag: &str) -> Vec<Value> {
                "columns": ["_uuid", "priority", "direction", "match", "action", "bandwidth", "external_ids"]}),
         json!({"op": "select", "table": "Address_Set", "where": ours(),
                "columns": ["_uuid", "name", "addresses", "external_ids"]}),
+        json!({"op": "select", "table": "Meter", "where": ours(),
+               "columns": ["_uuid", "name", "unit", "fair", "bands", "external_ids"]}),
+        json!({"op": "select", "table": "Meter_Band", "where": ours(),
+               "columns": ["_uuid", "action", "rate", "burst_size"]}),
     ]
 }
 
@@ -1395,6 +1458,7 @@ pub fn parse_actual(results: &[Value]) -> NbActual {
                         .and_then(|v| v.into_iter().next())
                         .unwrap_or_default()
                 }),
+                meter: opt_text(r, "meter"),
             },
         })
         .collect();
@@ -1446,8 +1510,30 @@ pub fn parse_actual(results: &[Value]) -> NbActual {
             external_ids: parse_map(&r["external_ids"]),
         })
         .collect();
+    let meters = at(16)
+        .iter()
+        .map(|r| ActualMeter {
+            uuid: uuid_of(r),
+            name: text(r, "name"),
+            unit: text(r, "unit"),
+            fair: r.get("fair").and_then(parse_bool),
+            bands: sorted(parse_uuids(&r["bands"])),
+            external_ids: parse_map(&r["external_ids"]),
+        })
+        .collect();
+    let meter_bands = at(17)
+        .iter()
+        .map(|r| ActualMeterBand {
+            uuid: uuid_of(r),
+            action: text(r, "action"),
+            rate: parse_int(&r["rate"]).unwrap_or(0),
+            burst: parse_int(&r["burst_size"]).unwrap_or(0),
+        })
+        .collect();
     NbActual {
         address_sets,
+        meters,
+        meter_bands,
         switches,
         ports,
         dhcp,
@@ -1588,10 +1674,29 @@ pub fn plan(want: &NbState, have: &NbActual) -> Vec<Batch> {
             ops: sets,
         });
     }
+    // 기록 상한 미터(계획 89-4 — Port_Group 묶음보다 먼저: 그 ACL이 이름으로 가리킨다)
+    let meters = acl::plan_meters(&want.meters, &have.meters, &have.meter_bands);
+    if !meters.is_empty() {
+        out.push(Batch {
+            key: "Meter".into(),
+            ops: meters,
+        });
+    }
     let pg_index = acl::PortGroupIndex::new(&have.port_groups, &have.acls);
     // 목록 Port_Group마다 한 묶음(네트워크 묶음보다 먼저 — §11.3: 포트를 넣는 네트워크 묶음은 Port_Group이 있어야 간다)
     for (n, pg) in want.port_groups.iter().enumerate() {
-        let ops = acl::plan_port_group(n, pg, &pg_index);
+        let mut ops = acl::plan_port_group(n, pg, &pg_index);
+        // 기록 ACL은 그 미터가 있어야 간다(미터 묶음이 실패했으면 이 묶음도 실패 — 상한 없는 기록을 두지 않고, 포트는
+        // 옛 Port_Group에 남는다)
+        if !ops.is_empty()
+            && let Some(meter) = pg.acls.iter().find_map(|a| a.meter.as_deref())
+        {
+            ops.insert(
+                0,
+                json!({"op": "wait", "table": "Meter", "where": [cond("name", "==", json!(meter))],
+                    "columns": ["name"], "until": "==", "rows": [{"name": meter}], "timeout": 0}),
+            );
+        }
         if !ops.is_empty() {
             out.push(Batch {
                 key: pg.name.clone(),
@@ -1870,6 +1975,14 @@ pub fn plan(want: &NbState, have: &NbActual) -> Vec<Batch> {
         out.push(Batch {
             key: "Address_Set".into(),
             ops: stale_sets,
+        });
+    }
+    // 바라지 않는 기록 미터(Port_Group 묶음 뒤, 읽은 ACL이 아직 가리키면 다음 차례에)
+    let stale_meters = acl::delete_meters(&want.meters, &have.meters, &have.acls);
+    if !stale_meters.is_empty() {
+        out.push(Batch {
+            key: "Meter".into(),
+            ops: stale_meters,
         });
     }
     let stale_dhcp: Vec<Value> = have
