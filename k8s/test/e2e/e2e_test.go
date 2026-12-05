@@ -254,6 +254,16 @@ func (e *env) createCluster(t *testing.T, ctx context.Context, mgmt kube) kube {
 	if err := os.WriteFile(kc, []byte(b), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if !e.Keep {
+		// runs before the cluster's deletion (cleanups are last in, first out): after a failed step the
+		// CSI driver and the CCM must still be there to delete the PVs, the snapshot and the Service LB
+		t.Cleanup(func() {
+			if _, err := tryRun(context.Background(), nil, nil, "kubectl", "--kubeconfig", kc, "delete", "namespace", ns,
+				"--ignore-not-found", "--timeout", "10m"); err != nil {
+				t.Logf("cleanup: delete namespace %s: %v", ns, err)
+			}
+		})
+	}
 	return kube{t, kc}
 }
 
@@ -512,7 +522,7 @@ func (e *env) fence(t *testing.T, ctx context.Context, admin *orbclient.Client, 
 	csiA, csiB := client(secretNamed(t, credsA, "orbivisor-csi")), client(secretNamed(t, credsB, "orbivisor-csi"))
 	vol, err := csiB.CreateVolume(ctx, orbclient.CreateVolumeRequest{
 		Name: "e2e-fence-" + b, Labels: naming.ClusterSelector(b),
-		Spec: orbclient.VolumeSpec{Pool: e.Pool, SizeBytes: 64 << 20},
+		Spec: orbclient.VolumeSpec{Pool: e.Pool, SizeBytes: 64 << 20, Format: "raw"}, // raw: every pool kind
 	}, func(*orbclient.Volume) string { return "" })
 	if err != nil {
 		t.Fatal(err)
