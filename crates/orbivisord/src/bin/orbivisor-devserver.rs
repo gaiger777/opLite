@@ -4,6 +4,7 @@
 //! 닫힐 때)까지 돈다. Terraform 공급자 수용 시험(`terraform/`)·웹 데모가 쓴다. 배포 빌드에는 없다.
 //!
 //! `cargo run -p orbivisord --features devserver --bin orbivisor-devserver -- --port 8006`
+//! `--without-feature disk-attach`처럼 기능을 빼면 섞인 판 클러스터를 흉내 낸다(쿠버네티스 구성 요소 시험 — 계획 88-5).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -60,6 +61,9 @@ struct Args {
     /// 표준 입력이 닫히면 끝난다(시험 도구가 자식으로 띄울 때 — 부모가 죽어도 남지 않게)
     #[arg(long)]
     exit_on_stdin_eof: bool,
+    /// 이 기능을 알리지 않는다(여러 번 — 섞인 판 흉내: 그 기능의 끝점이 409 `cluster_upgrading`, 계획 88-5)
+    #[arg(long = "without-feature", value_name = "FEATURE")]
+    without_features: Vec<String>,
 }
 
 /// 파일 없는 스토리지: 볼륨 크기와 스냅샷 태그(그때 크기)만 기억한다(만들기·지우기·늘리기·복사·스냅샷 — 계획 88 볼륨
@@ -325,8 +329,8 @@ fn n_status(cluster: &Cluster, node: Uuid) -> anyhow::Result<NodeStatus> {
         .status)
 }
 
-/// 이 노드(가짜 하이퍼바이저, aarch64 `virt`, 지금 빌드의 기능 모두와 HTTP-01 리스너 알림)
-fn node_resource(id: Uuid) -> Resource<NodeSpec, NodeStatus> {
+/// 이 노드(가짜 하이퍼바이저, aarch64 `virt`, 지금 빌드의 기능 모두(`without` 빼고)와 HTTP-01 리스너 알림)
+fn node_resource(id: Uuid, without: &[String]) -> Resource<NodeSpec, NodeStatus> {
     let mut me = Resource::new(
         "dev1",
         NodeSpec {
@@ -348,6 +352,7 @@ fn node_resource(id: Uuid) -> Resource<NodeSpec, NodeStatus> {
         version: Some(BUILD.into()),
         features: FEATURES
             .iter()
+            .filter(|f| !without.iter().any(|w| w == *f))
             .map(|f| f.to_string())
             .chain([HTTP01.to_string()])
             .collect(),
@@ -377,8 +382,9 @@ async fn seed(
     node: Uuid,
     dir: &Path,
     password: &str,
+    without: &[String],
 ) -> anyhow::Result<orbivisor_peer::pki::ClusterCa> {
-    cluster.create(&node_resource(node)).await?;
+    cluster.create(&node_resource(node, without)).await?;
     let ca = orbivisor_peer::pki::ClusterCa::generate("devserver")?;
     cluster
         .create(&Resource::new(
@@ -508,6 +514,13 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let args = Args::parse();
     check_address(args.address, args.insecure_expose)?;
+    if let Some(f) = args
+        .without_features
+        .iter()
+        .find(|f| !FEATURES.contains(&f.as_str()))
+    {
+        anyhow::bail!("--without-feature {f}: not a feature of this build");
+    }
     // admin 비밀번호는 실행마다 무작위(연결 정보 줄에 찍는다 — 웹 데모에서 로그인)
     let password = Uuid::new_v4().simple().to_string();
     let (dir, _cleanup) = match args.dir {
@@ -544,7 +557,7 @@ async fn main() -> anyhow::Result<()> {
         .metrics(|m| m.state == ServerState::Leader, "leader")
         .await?;
     let node = id.0;
-    let ca = seed(&cluster, node, &dir, &password).await?;
+    let ca = seed(&cluster, node, &dir, &password, &args.without_features).await?;
 
     let hv: Arc<dyn Hypervisor> = Arc::new(MockHypervisor::default());
     let reconciler = Reconciler::spawn(cluster.clone(), hv.clone(), reconciler_config(node));

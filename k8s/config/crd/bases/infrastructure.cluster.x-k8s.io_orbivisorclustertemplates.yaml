@@ -1,0 +1,194 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: orbivisorclustertemplates.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: OrbivisorClusterTemplate
+    listKind: OrbivisorClusterTemplateList
+    plural: orbivisorclustertemplates
+    shortNames:
+    - ovct
+    singular: orbivisorclustertemplate
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: OrbivisorClusterTemplate is the template of OrbivisorClusters
+          (ClusterClass).
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: OrbivisorClusterTemplateSpec is the cluster a ClusterClass
+              makes.
+            properties:
+              template:
+                description: template is the cluster.
+                properties:
+                  metadata:
+                    description: metadata of the cluster.
+                    minProperties: 1
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          annotations is an unstructured key value map stored with a resource that may be
+                          set by external tools to store and retrieve arbitrary metadata. They are not
+                          queryable and should be preserved when modifying objects.
+                          More info: http://kubernetes.io/docs/user-guide/annotations
+                        type: object
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          labels is a map of string keys and values that can be used to organize and categorize
+                          (scope and select) objects. May match selectors of replication controllers
+                          and services.
+                          More info: http://kubernetes.io/docs/user-guide/labels
+                        type: object
+                    type: object
+                  spec:
+                    description: spec of the cluster.
+                    properties:
+                      controlPlaneEndpoint:
+                        description: |-
+                          controlPlaneEndpoint is the API server endpoint. Left empty, the provider fills it from the
+                          endpoint load balancer's VIP (or the kube-vip address).
+                        minProperties: 1
+                        properties:
+                          host:
+                            description: host is the hostname on which the API server
+                              is serving.
+                            maxLength: 512
+                            minLength: 1
+                            type: string
+                          port:
+                            description: port is the port on which the API server
+                              is serving.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                        type: object
+                      credentialsRef:
+                        description: |-
+                          credentialsRef is the Secret (in this namespace) whose config.yaml holds the Orbivisor URL, token,
+                          CA fingerprint and cluster (`orbivisorctl k8s credentials`). Default: orbivisor-capi-credentials.
+                        properties:
+                          name:
+                            description: name of the Secret.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      endpoint:
+                        description: |-
+                          endpoint says how the control plane endpoint is served: an Orbivisor load balancer on an SDN
+                          network, or kube-vip (a static pod the template adds — for bridged networks).
+                        properties:
+                          kubeVip:
+                            description: kubeVip serves the endpoint with kube-vip
+                              on the control plane machines.
+                            properties:
+                              address:
+                                description: address is the virtual IP.
+                                minLength: 1
+                                type: string
+                              port:
+                                description: port is the API server port. Default
+                                  6443.
+                                format: int32
+                                maximum: 65535
+                                minimum: 1
+                                type: integer
+                            required:
+                            - address
+                            type: object
+                          loadBalancer:
+                            description: loadBalancer serves the endpoint with the
+                              Orbivisor load balancer k8s-<cluster>-apiserver.
+                            properties:
+                              externalNetwork:
+                                description: |-
+                                  externalNetwork gives the load balancer an external VIP on that provider network (the router's
+                                  external network); the endpoint is then the external VIP.
+                                maxLength: 63
+                                type: string
+                              folder:
+                                description: |-
+                                  folder is the network folder the load balancer goes to: a path ("/k8s", "workspace:/team/k8s") or
+                                  a folder id — the --lb-network of `orbivisorctl k8s credentials`, where the credentials may make
+                                  load balancers. Empty: the root of the network tree (the token then needs network.config there).
+                                maxLength: 255
+                                type: string
+                              network:
+                                description: |-
+                                  network is the VIP network (an SDN network with an IPv4 subnet behind a router). The control plane
+                                  machines' NIC on this network (or their first NIC) are the members.
+                                maxLength: 63
+                                minLength: 1
+                                type: string
+                              port:
+                                description: port is the listener and API server port.
+                                  Default 6443.
+                                format: int32
+                                maximum: 65535
+                                minimum: 1
+                                type: integer
+                            required:
+                            - network
+                            type: object
+                        type: object
+                      folder:
+                        description: |-
+                          folder is the VM folder path of the cluster's machines. Default: /k8s/<cluster>, where <cluster>
+                          is the `cluster` of the credentials (the fence label value).
+                        maxLength: 512
+                        type: string
+                      placement:
+                        description: placement says how machines are spread.
+                        properties:
+                          spreadControlPlane:
+                            description: |-
+                              spreadControlPlane places each control plane machine on the node of its failure domain (zone)
+                              that runs the fewest control plane machines of the cluster. Default true.
+                            type: boolean
+                        type: object
+                    required:
+                    - endpoint
+                    type: object
+                required:
+                - spec
+                type: object
+            required:
+            - template
+            type: object
+        type: object
+    served: true
+    storage: true

@@ -44,6 +44,8 @@ import inventoryEn from "@/inventory/i18n/en.json";
 import inventoryKo from "@/inventory/i18n/ko.json";
 import usageEn from "@/usage/i18n/en.json";
 import usageKo from "@/usage/i18n/ko.json";
+import kubernetesEn from "@/kubernetes/i18n/en.json";
+import kubernetesKo from "@/kubernetes/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -97,6 +99,8 @@ it("has the same keys in every language", () => {
     [inventoryEn, inventoryKo, "inventory"],
     // 사용량(계획 87 — `usage/strings.ts`)
     [usageEn, usageKo, "usage"],
+    // 쿠버네티스 보기(계획 88-10 — `kubernetes/strings.ts`)
+    [kubernetesEn, kubernetesKo, "kubernetes"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

@@ -1882,6 +1882,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 클러스터 이름·버전과 클러스터 전체가 쓸 수 있는 기능(계획 88-5). 로그인한 누구나 읽는다 — 루트 `cluster.read`가
+         *     없는 범위 토큰(쿠버네티스 구성 요소)이 시작할 때 서버가 필요한 기능을 갖췄는지 본다. 멤버·주소는 내지 않는다.
+         */
+        get: operations["get_cluster_features"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cluster/join": {
         parameters: {
             query?: never;
@@ -3014,7 +3034,7 @@ export interface paths {
         put?: never;
         /**
          * 부하 분산기를 만든다(계획 67 §7): 폴더의 `network.config`, VIP 네트워크의 `network.assign`, NIC 멤버의 VM마다
-         *     `vm.config`, 주소 멤버의 네트워크와 바깥 VIP 네트워크의 `network.assign`. VIP·건강 검사 주소·바깥 VIP는 API가
+         *     `vm.config` 또는 `network.config`, 주소 멤버의 네트워크와 바깥 VIP 네트워크의 `network.assign`. VIP·건강 검사 주소·바깥 VIP는 API가
          *     고른다(§6). 옛 노드가 남았으면 409 `cluster_upgrading`, SDN이 없으면 409 `sdn_not_ready`, 스펙은 400
          *     `invalid_load_balancer`, VIP 네트워크·바깥이 라우터와 맞지 않으면 400 `lb_network_not_routed`, 닿지 않는 멤버는 400
          *     `lb_member_unreachable`, 주소는 409 `ip_in_use`·`ip_exhausted`, 같은 VIP·포트는 409, 폴더 할당량 `load_balancers`(바깥
@@ -3046,7 +3066,7 @@ export interface paths {
         /**
          * 부하 분산기의 설명·바깥 VIP·리스너·출발지 고정을 바꾼다(`If-Match`로 리비전 확인, 없으면 읽은 리비전에 쓰고 그새
          *     바뀌었으면 다시 읽는다). 그 객체의 `network.config`(경로표), VIP 네트워크의 `network.assign`, 새 NIC 멤버의 VM마다
-         *     `vm.config`, 새 주소 멤버·새 바깥 네트워크의 `network.assign`. 검사·주소·경고는 만들기와 같다. 건강 검사 주소는
+         *     `vm.config` 또는 `network.config`, 새 주소 멤버·새 바깥 네트워크의 `network.assign`. 검사·주소·경고는 만들기와 같다. 건강 검사 주소는
          *     필요한 멤버 네트워크만 남긴다.
          */
         patch: operations["patch_load_balancer"];
@@ -9073,6 +9093,14 @@ export interface components {
         CloudInitNet: {
             ipv4?: components["schemas"]["IpConfig"];
             ipv6?: components["schemas"]["IpConfig"];
+        };
+        ClusterFeatures: {
+            /** @description 모든 노드(위트니스 포함)가 알리는 기능(이름 순). 여기 없는 기능의 끝점은 409 `cluster_upgrading`이다. */
+            features: string[];
+            /** @description 클러스터 이름(쿠버네티스 region) */
+            name: string;
+            /** @description 이 응답을 보낸 노드의 orbivisord 빌드 버전 */
+            version: string;
         };
         /** @description `GET /forecast`의 클러스터 추세(클러스터 = VM 수요의 합) */
         ClusterForecast: {
@@ -29810,6 +29838,33 @@ export interface operations {
                 };
             };
             "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_cluster_features: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterFeatures"];
+                };
+            };
+            "4XX": {
                 headers: {
                     [name: string]: unknown;
                 };

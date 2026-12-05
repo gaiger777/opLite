@@ -1,0 +1,48 @@
+{
+  "kubernetes": {
+    "intro": "The VMs, persistent volumes (PVs) and service load balancers that the Cluster API provider, CSI and CCM labelled with k8s.orbivisor.io/cluster, gathered per k8s cluster. Read-only — change nodes, PVs and services in Kubernetes.",
+    "columns": {
+      "cluster": "k8s cluster",
+      "controlPlane": "Control plane",
+      "workers": "Workers",
+      "running": "Running",
+      "pvs": "PVs",
+      "lbs": "Service LBs",
+      "folder": "Folder"
+    },
+    "runningOf": "{{running}} / {{total}}",
+    "pvSummary": "{{count}} · {{size}}",
+    "pvNone": "0",
+    "open": "Open k8s cluster {{name}}",
+    "notFound": "There is no k8s cluster {{name}}.",
+    "empty": {
+      "title": "No k8s clusters",
+      "description": "When you create a workload cluster with the Orbivisor Cluster API provider, its node VMs get the label k8s.orbivisor.io/cluster and are gathered here per cluster.",
+      "oldTitle": "This cluster does not know the Kubernetes integration yet",
+      "old": "Upgrade every node to a version with the Kubernetes integration (k8s-integration) to use the Cluster API, CSI and CCM providers."
+    },
+    "oldServer": "Some nodes do not know the Kubernetes integration (k8s-integration) — the providers cannot create new clusters until every node is upgraded.",
+    "drawer": {
+      "title": "k8s cluster {{name}}",
+      "description": "Node VMs, PVs and service load balancers of this cluster (read-only)",
+      "vms": "Node VMs",
+      "pvs": "Persistent volumes (PVs)",
+      "lbs": "Service load balancers",
+      "noVms": "No node VMs — these may be PVs and LBs left after the cluster was deleted.",
+      "noPvs": "No PVs.",
+      "noLbs": "No service load balancers.",
+      "role": "Role",
+      "pvc": "PVC",
+      "service": "Service",
+      "attachedTo": "Attached to",
+      "deleteTitle": "To delete this cluster",
+      "deleteHow": "Do not delete the VMs, volumes or load balancers one by one here — Kubernetes recreates them or loses data. Delete it from the management cluster with the command below and the provider cleans up the node VMs and load balancers. PVs follow the StorageClass reclaimPolicy (kept with Retain).",
+      "copy": "Copy the delete command"
+    },
+    "role": {
+      "control-plane": "Control plane",
+      "worker": "Worker",
+      "other": "—"
+    }
+  }
+}

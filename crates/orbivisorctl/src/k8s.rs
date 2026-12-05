@@ -50,6 +50,9 @@ pub(crate) struct CreateArgs {
     /// 부하 분산기를 둘 네트워크 폴더(예: `network:/k8s`). 없으면 CAPI·CCM이 부하 분산기를 만들지 못한다.
     #[arg(long)]
     pub lb_network: Option<String>,
+    /// 바깥 VIP를 받을 공급자 네트워크(여럿): CCM의 서비스 LB(계획 88-8)와 CAPI 끝점 LB(`externalNetwork`)
+    #[arg(long = "external-network")]
+    pub external_networks: Vec<String>,
     /// CAPI가 복제할 템플릿 VM(여럿)
     #[arg(long = "template")]
     pub templates: Vec<String>,
@@ -112,6 +115,7 @@ const ROLES: &[(&str, &[&str])] = &[
     ("k8s-assign", &["network.assign", "system.read"]),
     ("k8s-lb", &["network.config", "system.read"]),
     ("k8s-read", &["system.read"]),
+    ("k8s-cluster-read", &["cluster.read", "system.read"]),
 ];
 
 /// 구성 요소의 grant(역할 이름, 대상) — 설계 §7.6 표
@@ -131,9 +135,12 @@ fn grants(c: Component, a: &CreateArgs, folder: &str) -> Vec<(&'static str, Targ
                     .iter()
                     .map(|p| ("k8s-allocate", Target::Arg(format!("pool/{p}")))),
             );
+            // 끝점 부하 분산기의 바깥 VIP(`endpoint.loadBalancer.externalNetwork`)도 그 공급자 네트워크의
+            // `network.assign`이다(계획 88-11 실험실 e2e가 찾음 — 없으면 403)
             out.extend(
                 a.networks
                     .iter()
+                    .chain(&a.external_networks)
                     .map(|n| ("k8s-assign", Target::Arg(format!("network/{n}")))),
             );
             out.extend(
@@ -141,7 +148,8 @@ fn grants(c: Component, a: &CreateArgs, folder: &str) -> Vec<(&'static str, Targ
                     .iter()
                     .map(|l| ("k8s-lb", Target::Arg(lb_folder(l)))),
             );
-            out.push(("k8s-read", Target::Root));
+            // 장애 영역(노드 레이블 `zone`, 계획 88-9)은 `GET /nodes`의 `cluster.read`
+            out.push(("k8s-cluster-read", Target::Root));
         }
         Component::Csi => {
             out.push(("k8s-csi-vms", vm_folder));
@@ -151,14 +159,22 @@ fn grants(c: Component, a: &CreateArgs, folder: &str) -> Vec<(&'static str, Targ
                     .map(|p| ("k8s-allocate", Target::Arg(format!("pool/{p}")))),
             );
         }
+        // CCM(계획 88-8): 노드 VM을 부하 분산기 멤버로 넣는 것은 VM 폴더의 `network.config`(VM 스펙은 못 바꿈), VIP·멤버·
+        // 바깥 VIP 네트워크는 `network.assign`, 노드 영역(노드 레이블 `zone`)은 `GET /nodes`의 `cluster.read`
         Component::Ccm => {
-            out.push(("k8s-read", vm_folder));
+            out.push(("k8s-lb", vm_folder));
+            out.extend(
+                a.networks
+                    .iter()
+                    .chain(&a.external_networks)
+                    .map(|n| ("k8s-assign", Target::Arg(format!("network/{n}")))),
+            );
             out.extend(
                 a.lb_network
                     .iter()
                     .map(|l| ("k8s-lb", Target::Arg(lb_folder(l)))),
             );
-            out.push(("k8s-read", Target::Root));
+            out.push(("k8s-cluster-read", Target::Root));
         }
     }
     out
@@ -466,13 +482,14 @@ mod tests {
             pools: vec!["ceph".into()],
             networks: vec!["k8s-net".into()],
             lb_network: Some("/k8s".into()),
+            external_networks: vec!["public".into()],
             templates: vec!["ubuntu-k8s".into()],
             expires: "365d".into(),
             rotate: false,
         }
     }
 
-    /// 구성 요소의 grant와 토큰 범위 권한(설계 §7.6 표): CSI는 `vm.config`·`vm.create`가 없고 CCM은 읽기와 LB뿐이다.
+    /// 구성 요소의 grant와 토큰 범위 권한(설계 §7.6 표): CSI는 `vm.config`·`vm.create`가 없고 CCM은 읽기와 LB(노드 VM은 멤버로만)뿐이다.
     #[test]
     fn grants_follow_the_design_table() {
         let a = args();
@@ -484,14 +501,33 @@ mod tests {
                 ("k8s-clone", Target::Arg("vm/ubuntu-k8s".into())),
                 ("k8s-allocate", Target::Arg("pool/ceph".into())),
                 ("k8s-assign", Target::Arg("network/k8s-net".into())),
+                ("k8s-assign", Target::Arg("network/public".into())),
                 ("k8s-lb", Target::Arg("network:/k8s".into())),
-                ("k8s-read", Target::Root),
+                ("k8s-cluster-read", Target::Root),
             ]
         );
         let csi = scope_privileges(&grants(Component::Csi, &a, "/k8s/prod"));
         assert_eq!(csi, ["storage.allocate", "system.read", "vm.disk"]);
-        let ccm = scope_privileges(&grants(Component::Ccm, &a, "/k8s/prod"));
-        assert_eq!(ccm, ["network.config", "system.read"]);
+        let ccm = grants(Component::Ccm, &a, "/k8s/prod");
+        assert_eq!(
+            ccm,
+            vec![
+                ("k8s-lb", Target::Arg("vm:/k8s/prod".into())),
+                ("k8s-assign", Target::Arg("network/k8s-net".into())),
+                ("k8s-assign", Target::Arg("network/public".into())),
+                ("k8s-lb", Target::Arg("network:/k8s".into())),
+                ("k8s-cluster-read", Target::Root),
+            ]
+        );
+        assert_eq!(
+            scope_privileges(&ccm),
+            [
+                "cluster.read",
+                "network.assign",
+                "network.config",
+                "system.read"
+            ]
+        );
         // 역할 이름은 모두 ROLES에 있다.
         for c in COMPONENTS {
             for (role, _) in grants(c, &a, "/x") {

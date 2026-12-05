@@ -1,0 +1,12 @@
+# The CRDs (controller-gen: make manifests). The label maps the Cluster API contract to the versions
+# of the CRDs (contract v1beta2 → v1alpha1); it must match templates/metadata.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- bases/infrastructure.cluster.x-k8s.io_orbivisorclusters.yaml
+- bases/infrastructure.cluster.x-k8s.io_orbivisorclustertemplates.yaml
+- bases/infrastructure.cluster.x-k8s.io_orbivisormachines.yaml
+- bases/infrastructure.cluster.x-k8s.io_orbivisormachinetemplates.yaml
+labels:
+- pairs:
+    cluster.x-k8s.io/v1beta2: v1alpha1

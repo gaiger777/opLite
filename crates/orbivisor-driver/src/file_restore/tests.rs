@@ -777,9 +777,11 @@ async fn sweep_stops_leftover_helpers_and_removes_their_files() {
     let paths = HelperPaths::new(&run, &state, id);
     paths.prepare().unwrap();
     std::fs::write(paths.overlay(0), b"x").unwrap();
+    // 도우미는 시험이 죽일 때까지 살아 있어야 한다: svc01에서 lib 시험 바이너리가 60초를 넘겨
+    // `sleep 60`이 스스로 끝나 "죽였음" 단언이 진 적이 있다(계획 88-11) — 넉넉히 600초.
     // 이름 바꾸기(계획 74) 앞의 판이 띄운 도우미
     let mut helper = std::process::Command::new("perl")
-        .args(["-e", "sleep 60", &format!("{LEGACY_UNIT_PREFIX}{id}")])
+        .args(["-e", "sleep 600", &format!("{LEGACY_UNIT_PREFIX}{id}")])
         .spawn()
         .unwrap();
     std::fs::write(paths.pid_file(), helper.id().to_string()).unwrap();
@@ -788,7 +790,7 @@ async fn sweep_stops_leftover_helpers_and_removes_their_files() {
     let other_paths = HelperPaths::new(&run, &state, other_id);
     other_paths.prepare().unwrap();
     let mut other = std::process::Command::new("perl")
-        .args(["-e", "sleep 60"])
+        .args(["-e", "sleep 600"])
         .spawn()
         .unwrap();
     std::fs::write(other_paths.pid_file(), other.id().to_string()).unwrap();
@@ -799,7 +801,7 @@ async fn sweep_stops_leftover_helpers_and_removes_their_files() {
     let paths_b = HelperPaths::new(&run_b, &state_b, id_b);
     paths_b.prepare().unwrap();
     let mut helper_b = std::process::Command::new("perl")
-        .args(["-e", "sleep 60", &format!("{UNIT_PREFIX}{id_b}")])
+        .args(["-e", "sleep 600", &format!("{UNIT_PREFIX}{id_b}")])
         .spawn()
         .unwrap();
     std::fs::write(paths_b.pid_file(), helper_b.id().to_string()).unwrap();

@@ -126,9 +126,10 @@ function ItemLink({
       to={itemHome(item, gate)}
       aria-current={current ? "page" : undefined}
       onClick={onNavigate}
-      // 키가 낮은 창(1440×900 — 위 메뉴 16개, 계획 83의 폴더)에서는 한 줄을 28px로 줄여 스크롤 없이 다 보이게 한다.
+      // 키가 낮은 창(1440×900 — 위 메뉴 18개, 계획 83의 폴더·87의 사용량·88의 쿠버네티스)에서는 한 줄을 26px로 줄여 스크롤 없이
+      // 다 보이게 한다.
       className={cn(
-        "flex h-[30px] items-center gap-2.5 [@media(min-width:768px)_and_(max-height:960px)]:h-7 rounded-lg px-2 text-[13.5px] text-sidebar-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        "flex h-[30px] items-center gap-2.5 [@media(min-width:768px)_and_(max-height:960px)]:h-[26px] rounded-lg px-2 text-[13.5px] text-sidebar-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
         "aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground aria-[current=page]:shadow-sm aria-[current=page]:ring-1 aria-[current=page]:ring-border",
       )}
     >
@@ -293,7 +294,7 @@ export function NavTree({ onNavigate }: { onNavigate?(): void }) {
         data-fade-top={edges.top || undefined}
         data-fade-bottom={edges.bottom || undefined}
         style={fadeMask(edges)}
-        // 아래 여백은 포커스 고리(2px)만큼 — 1440×900에서 위 메뉴 17개가 스크롤 없이 든다(계획 87-5 사용량 항목)
+        // 아래 여백은 포커스 고리(2px)만큼 — 1440×900에서 위 메뉴 18개가 스크롤 없이 든다(계획 87-5 사용량·88-10 쿠버네티스 항목)
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-1 [scrollbar-width:thin]"
       >
         {groups

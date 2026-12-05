@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 탐침 가지(ci-probe/**)에서 손으로 돌리는 작업(k8s-kvm)
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -500,6 +502,57 @@ jobs:
           name: web-e2e-results
           path: web/test-results
           if-no-files-found: ignore
+
+  # 쿠버네티스 e2e(계획 88-11, 설계 §15.1): x86 KVM 러너에 Orbivisor 한 노드(공유 dir 풀, OVN, NAT 브리지의 공급자
+  # 네트워크, 라우터 뒤 SDN 네트워크, Ubuntu 24.04 클라우드 이미지 템플릿)를 세우고 kind 관리 클러스터 + clusterctl로
+  # 작업 클러스터(제어부 1 + 작업 1)를 만들어 CSI(PVC·늘리기·스냅샷·복원·블록·다시 붙이기)·CCM(LB 서비스)·작업 노드
+  # 1 → 2 → 1·울타리 403·지우기 뒤 남는 것 0을 본다(k8s/test/e2e). 30분 넘게 걸리므로 탐침 가지에서 손으로만 돌린다.
+  k8s-kvm:
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/ci-probe/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26.11
+          cache-dependency-path: k8s/go.mod
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
+      - name: KVM, QEMU, UEFI firmware, nftables
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config qemu-system-x86 ovmf qemu-utils iproute2 nftables
+          ls -l /dev/kvm
+      - name: kind, clusterctl, kubectl (k8s/versions.env)
+        working-directory: k8s
+        run: |
+          . ./versions.env
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSLo "$RUNNER_TEMP/bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          curl -fsSLo "$RUNNER_TEMP/bin/clusterctl" \
+            "https://github.com/kubernetes-sigs/cluster-api/releases/download/$CLUSTER_API_VERSION/clusterctl-linux-amd64"
+          curl -fsSLo "$RUNNER_TEMP/bin/kubectl" "https://dl.k8s.io/release/${KIND_NODE_IMAGE#kindest/node:}/bin/linux/amd64/kubectl"
+          chmod +x "$RUNNER_TEMP/bin/"*
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: orbivisord, orbivisorctl and the component images (linux/amd64, not pushed)
+        run: |
+          cargo build -p orbivisord -p orbivisorctl
+          make -C k8s images PLATFORMS=linux/amd64 VERSION=e2e
+      - name: One-node Orbivisor with SDN, a node image template and an administrator token
+        run: sudo -E env "PATH=$PATH" E2E_ENV_FILE="$GITHUB_ENV" sh k8s/test/e2e/kvm-host.sh
+      - name: Kubernetes e2e (kind management cluster, workload cluster on Orbivisor VMs)
+        working-directory: k8s
+        run: go test -tags e2e -count=1 -timeout 140m -v ./test/e2e
+      - name: Orbivisor log
+        if: failure()
+        run: sudo tail -n 300 /srv/orbivisor-e2e/orbivisord.log
 
   # 파일 단위 복원(계획 69 설계 §14): 도우미 이미지 빌드(x86_64를 두 번 — 바이트가 같아야 한다, aarch64는 빌드만 — 부팅은
   # svc01)와 시험 게스트(--test-guest, Debian qemu-guest-agent), 고정물 디스크 전체(btrfs·ntfs 포함, LVM은 root, XFS 더러운
@@ -1055,6 +1108,58 @@ jobs:
       - name: Acceptance tests (${{ matrix.cli }} against orbivisor-devserver)
         working-directory: terraform
         run: TF_ACC=1 go test ./internal/provider/ -count=1 -v -timeout 30m
+
+  # 계획 88-5: 쿠버네티스 연동(k8s/, Go — CSI·CCM·CAPI) — go mod verify·gofmt·go vet·staticcheck·govulncheck(판은
+  # k8s/versions.env), 단위·OpenAPI 스키마 맞춤, orbivisor-devserver(가짜 하이퍼바이저·메모리 스토리지)에 대고 손님·울타리 시험
+  k8s:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26.11
+          cache-dependency-path: k8s/go.mod
+      - name: OpenSSL headers (native-tls)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config
+      - name: orbivisor-devserver and the OpenAPI document
+        run: |
+          cargo build -p orbivisord --features devserver --bin orbivisor-devserver
+          cargo run -q -p orbivisor-api --bin orbivisor-api-openapi > "$RUNNER_TEMP/openapi.json"
+          echo "ORBIVISOR_DEVSERVER=$PWD/target/debug/orbivisor-devserver" >> "$GITHUB_ENV"
+          echo "ORBIVISOR_OPENAPI=$RUNNER_TEMP/openapi.json" >> "$GITHUB_ENV"
+      - name: go mod verify, gofmt, go vet, staticcheck, govulncheck
+        working-directory: k8s
+        run: make fmt vet lint vuln
+      # 계획 88-7: helm lint·helm template 고정물(charts 시험 — 판은 k8s/versions.env HELM_VERSION)
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
+      - name: envtest (kube-apiserver, etcd) and clusterctl for the Cluster API provider
+        working-directory: k8s
+        run: |
+          echo "KUBEBUILDER_ASSETS=$(make -s envtest)" >> "$GITHUB_ENV"
+          . ./versions.env
+          curl -fsSL -o "$RUNNER_TEMP/clusterctl" \
+            "https://github.com/kubernetes-sigs/cluster-api/releases/download/$CLUSTER_API_VERSION/clusterctl-linux-amd64"
+          chmod +x "$RUNNER_TEMP/clusterctl"
+          echo "CLUSTERCTL=$RUNNER_TEMP/clusterctl" >> "$GITHUB_ENV"
+      - name: Unit tests, schema match (OpenAPI), chart fixtures and tests against orbivisor-devserver (csi-sanity, CAPI envtest)
+        working-directory: k8s
+        run: go test -count=1 -timeout 30m ./...
+      # the CSI node image installs its file system tools for arm64 too (RUN under emulation)
+      - uses: docker/setup-qemu-action@v3
+      - name: Helm charts (lint)
+        working-directory: k8s
+        run: make charts
+      - uses: docker/setup-buildx-action@v3
+      - name: Images (distroless + the CSI node image, linux/amd64 + linux/arm64; built, not pushed)
+        working-directory: k8s
+        run: make images VERSION=ci
 
   deny:
     runs-on: ubuntu-24.04

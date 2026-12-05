@@ -1,0 +1,652 @@
+---
+# Source: orbivisor-csi/templates/controller-rbac.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: orbivisor-csi-controller
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+---
+# Source: orbivisor-csi/templates/snapshot-controller.yaml
+# external-snapshotter's snapshot-controller (deploy/kubernetes/snapshot-controller, same version as the
+# csi-snapshotter sidecar) — one per cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: snapshot-controller
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+---
+# Source: orbivisor-csi/templates/storageclass.yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: orbivisor
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+provisioner: csi.orbivisor.io
+parameters:
+  pool: "shared"
+  csi.storage.k8s.io/fstype: ext4
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer
+---
+# Source: orbivisor-csi/templates/controller-rbac.yaml
+# The sidecars' rules (external-provisioner, -attacher, -resizer, -snapshotter).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: orbivisor-csi-controller
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get, list, watch, update]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims/status]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [list, watch, create, update, patch]
+  - apiGroups: [""]
+    resources: [nodes, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses, csinodes, volumeattributesclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [volumeattachments]
+    verbs: [get, list, watch, patch]
+  - apiGroups: [storage.k8s.io]
+    resources: [volumeattachments/status]
+    verbs: [patch]
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshots]
+    verbs: [get, list]
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshotclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshotcontents]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshotcontents/status]
+    verbs: [update, patch]
+---
+# Source: orbivisor-csi/templates/snapshot-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: snapshot-controller-runner
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get, list, watch, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [list, watch, create, update, patch]
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshotclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshotcontents]
+    verbs: [create, get, list, watch, update, delete, patch]
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshotcontents/status]
+    verbs: [patch]
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshots]
+    verbs: [create, get, list, watch, update, patch, delete]
+  - apiGroups: [snapshot.storage.k8s.io]
+    resources: [volumesnapshots/status]
+    verbs: [update, patch]
+  - apiGroups: [groupsnapshot.storage.k8s.io]
+    resources: [volumegroupsnapshotclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [groupsnapshot.storage.k8s.io]
+    resources: [volumegroupsnapshotcontents]
+    verbs: [create, get, list, watch, update, delete, patch]
+  - apiGroups: [groupsnapshot.storage.k8s.io]
+    resources: [volumegroupsnapshotcontents/status]
+    verbs: [patch]
+  - apiGroups: [groupsnapshot.storage.k8s.io]
+    resources: [volumegroupsnapshots]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [groupsnapshot.storage.k8s.io]
+    resources: [volumegroupsnapshots/status]
+    verbs: [update, patch]
+---
+# Source: orbivisor-csi/templates/controller-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: orbivisor-csi-controller
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+subjects:
+  - kind: ServiceAccount
+    name: orbivisor-csi-controller
+    namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: orbivisor-csi-controller
+---
+# Source: orbivisor-csi/templates/snapshot-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: snapshot-controller-role
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+subjects:
+  - kind: ServiceAccount
+    name: snapshot-controller
+    namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: snapshot-controller-runner
+---
+# Source: orbivisor-csi/templates/controller-rbac.yaml
+# Leader election of the sidecars (two replicas).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: orbivisor-csi-controller
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, watch, list, delete, update, create]
+---
+# Source: orbivisor-csi/templates/snapshot-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: snapshot-controller-leaderelection
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, watch, list, delete, update, create]
+---
+# Source: orbivisor-csi/templates/controller-rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: orbivisor-csi-controller
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+subjects:
+  - kind: ServiceAccount
+    name: orbivisor-csi-controller
+    namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: orbivisor-csi-controller
+---
+# Source: orbivisor-csi/templates/snapshot-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: snapshot-controller-leaderelection
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+subjects:
+  - kind: ServiceAccount
+    name: snapshot-controller
+    namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: snapshot-controller-leaderelection
+---
+# Source: orbivisor-csi/templates/node.yaml
+# The node plugin: privileged (mounts, /dev, /sys), no Orbivisor credentials and no Kubernetes API
+# token (design §13) — it finds the disk the controller attached by the publish context.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: orbivisor-csi-node
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+    app.kubernetes.io/component: node
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orbivisor-csi
+      app.kubernetes.io/instance: orbivisor-csi
+      app.kubernetes.io/component: node
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: orbivisor-csi
+        app.kubernetes.io/instance: orbivisor-csi
+        app.kubernetes.io/version: "dev"
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: orbivisor-csi-0.1.0
+        app.kubernetes.io/component: node
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      nodeSelector:
+        kubernetes.io/os: linux
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: orbivisor-csi
+          image: orbivisor-csi-node:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - --mode=node
+            - --endpoint=unix:///csi/csi.sock
+            - --region=orb
+            - --max-volumes-per-node=32
+          ports:
+            - name: healthz
+              containerPort: 9809
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: plugin-dir
+              mountPath: /csi
+            - name: kubelet-dir
+              mountPath: /var/lib/kubelet
+              mountPropagation: Bidirectional
+            - name: dev
+              mountPath: /dev
+            - name: sys
+              mountPath: /sys
+        - name: node-driver-registrar
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.18.1
+          args:
+            - --csi-address=/csi/csi.sock
+            - --kubelet-registration-path=/var/lib/kubelet/plugins/csi.orbivisor.io/csi.sock
+            - --v=2
+          livenessProbe:
+            exec:
+              command:
+                - /csi-node-driver-registrar
+                - --kubelet-registration-path=/var/lib/kubelet/plugins/csi.orbivisor.io/csi.sock
+                - --mode=kubelet-registration-probe
+            initialDelaySeconds: 30
+            timeoutSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: plugin-dir
+              mountPath: /csi
+            - name: registration-dir
+              mountPath: /registration
+        - name: liveness-probe
+          image: registry.k8s.io/sig-storage/livenessprobe:v2.20.1
+          args:
+            - --csi-address=/csi/csi.sock
+            - --health-port=9809
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: plugin-dir
+              mountPath: /csi
+      volumes:
+        - name: plugin-dir
+          hostPath:
+            path: /var/lib/kubelet/plugins/csi.orbivisor.io
+            type: DirectoryOrCreate
+        - name: registration-dir
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+            type: Directory
+        - name: kubelet-dir
+          hostPath:
+            path: /var/lib/kubelet
+            type: Directory
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory
+        - name: sys
+          hostPath:
+            path: /sys
+            type: Directory
+---
+# Source: orbivisor-csi/templates/controller.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orbivisor-csi-controller
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+    app.kubernetes.io/component: controller
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orbivisor-csi
+      app.kubernetes.io/instance: orbivisor-csi
+      app.kubernetes.io/component: controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: orbivisor-csi
+        app.kubernetes.io/instance: orbivisor-csi
+        app.kubernetes.io/version: "dev"
+        app.kubernetes.io/managed-by: Helm
+        helm.sh/chart: orbivisor-csi-0.1.0
+        app.kubernetes.io/component: controller
+    spec:
+      serviceAccountName: orbivisor-csi-controller
+      priorityClassName: system-cluster-critical
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: orbivisor-csi
+                    app.kubernetes.io/component: controller
+      nodeSelector:
+        kubernetes.io/os: linux
+      containers:
+        - name: orbivisor-csi
+          image: orbivisor-csi:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - --mode=controller
+            - --endpoint=unix:///csi/csi.sock
+            - --config=/etc/orbivisor-csi/config.yaml
+          ports:
+            - name: healthz
+              containerPort: 9808
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+            - name: config
+              mountPath: /etc/orbivisor-csi
+              readOnly: true
+        - name: csi-provisioner
+          image: registry.k8s.io/sig-storage/csi-provisioner:v6.4.1
+          args:
+            - --csi-address=/csi/csi.sock
+            - --v=2
+            - --timeout=300s
+            - --leader-election
+            - --leader-election-namespace=kube-system
+            # PVC/PV names as volume labels (csi.orbivisor.io/pvc, pv); Topology is GA (on)
+            - --extra-create-metadata
+            - --default-fstype=ext4
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+        - name: csi-attacher
+          image: registry.k8s.io/sig-storage/csi-attacher:v4.13.1
+          args:
+            - --csi-address=/csi/csi.sock
+            - --v=2
+            - --timeout=300s
+            - --leader-election
+            - --leader-election-namespace=kube-system
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+        - name: csi-resizer
+          image: registry.k8s.io/sig-storage/csi-resizer:v2.3.1
+          args:
+            - --csi-address=/csi/csi.sock
+            - --v=2
+            - --timeout=300s
+            - --leader-election
+            - --leader-election-namespace=kube-system
+            - --handle-volume-inuse-error=false
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+        - name: csi-snapshotter
+          image: registry.k8s.io/sig-storage/csi-snapshotter:v8.7.1
+          args:
+            - --csi-address=/csi/csi.sock
+            - --v=2
+            - --timeout=300s
+            - --leader-election
+            - --leader-election-namespace=kube-system
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+        - name: liveness-probe
+          image: registry.k8s.io/sig-storage/livenessprobe:v2.20.1
+          args:
+            - --csi-address=/csi/csi.sock
+            - --health-port=9808
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+      volumes:
+        - name: socket-dir
+          emptyDir: {}
+        - name: config
+          secret:
+            secretName: orbivisor-csi
+            items:
+              - key: config.yaml
+                path: config.yaml
+---
+# Source: orbivisor-csi/templates/snapshot-controller.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: snapshot-controller
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+    app.kubernetes.io/component: snapshot-controller
+spec:
+  replicas: 2
+  # The controller is ready only once the v1 CRDs are there (it retries for 30 s).
+  minReadySeconds: 35
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: snapshot-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: snapshot-controller
+    spec:
+      serviceAccountName: snapshot-controller
+      priorityClassName: system-cluster-critical
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: snapshot-controller
+          image: registry.k8s.io/sig-storage/snapshot-controller:v8.7.1
+          args:
+            - --v=2
+            - --leader-election=true
+            - --leader-election-namespace=kube-system
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+# Source: orbivisor-csi/templates/csidriver.yaml
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: csi.orbivisor.io
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+spec:
+  attachRequired: true
+  podInfoOnMount: false
+  fsGroupPolicy: File
+  volumeLifecycleModes:
+    - Persistent
+---
+# Source: orbivisor-csi/templates/volumesnapshotclass.yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: orbivisor
+  labels:
+    app.kubernetes.io/name: orbivisor-csi
+    app.kubernetes.io/instance: orbivisor-csi
+    app.kubernetes.io/version: "dev"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: orbivisor-csi-0.1.0
+driver: csi.orbivisor.io
+deletionPolicy: Delete

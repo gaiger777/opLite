@@ -1,0 +1,149 @@
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  labels:
+    k8s.orbivisor.io/addons: c1
+  name: c1
+  namespace: default
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks:
+      - 192.168.0.0/16
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: KubeadmControlPlane
+    name: c1-control-plane
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: OrbivisorCluster
+    name: c1
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: OrbivisorCluster
+metadata:
+  name: c1
+  namespace: default
+spec:
+  endpoint:
+    loadBalancer:
+      folder: network:/k8s
+      network: k8s-vip
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: OrbivisorMachineTemplate
+metadata:
+  name: c1-control-plane
+  namespace: default
+spec:
+  template:
+    spec:
+      diskSizeGiB: 20
+      memoryMiB: 4096
+      network:
+        devices:
+        - network: k8s-net
+      pool: ceph
+      template: ubuntu-k8s
+      vcpus: 2
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlane
+metadata:
+  name: c1-control-plane
+  namespace: default
+spec:
+  kubeadmConfigSpec:
+    initConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+        - name: cloud-provider
+          value: external
+        - name: provider-id
+          value: orbivisor://{{ ds.meta_data.instance_id }}
+    joinConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+        - name: cloud-provider
+          value: external
+        - name: provider-id
+          value: orbivisor://{{ ds.meta_data.instance_id }}
+  machineTemplate:
+    spec:
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: OrbivisorMachineTemplate
+        name: c1-control-plane
+  replicas: 3
+  version: v1.36.4
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: OrbivisorMachineTemplate
+metadata:
+  name: c1-md-0
+  namespace: default
+spec:
+  template:
+    spec:
+      diskSizeGiB: 20
+      memoryMiB: 4096
+      network:
+        devices:
+        - network: k8s-net
+      pool: ceph
+      template: ubuntu-k8s
+      vcpus: 2
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: c1-md-0
+  namespace: default
+spec:
+  template:
+    spec:
+      joinConfiguration:
+        nodeRegistration:
+          kubeletExtraArgs:
+          - name: cloud-provider
+            value: external
+          - name: provider-id
+            value: orbivisor://{{ ds.meta_data.instance_id }}
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: c1-md-0
+  namespace: default
+spec:
+  clusterName: c1
+  replicas: 2
+  template:
+    spec:
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KubeadmConfigTemplate
+          name: c1-md-0
+      clusterName: c1
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: OrbivisorMachineTemplate
+        name: c1-md-0
+      version: v1.36.4
+---
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: c1-orbivisor
+  namespace: default
+spec:
+  clusterSelector:
+    matchLabels:
+      k8s.orbivisor.io/addons: c1
+  resources:
+  - kind: Secret
+    name: c1-orbivisor-credentials
+  - kind: ConfigMap
+    name: c1-orbivisor-addons
+  strategy: ApplyOnce

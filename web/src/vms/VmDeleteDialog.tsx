@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ListPending } from "@/components/ListPending";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { KubernetesDeleteWarning } from "@/kubernetes/chip";
 import { trackTask, waitForTask } from "@/tasks/tasks";
 import { isStopped } from "@/vms/actions";
 
@@ -98,6 +99,7 @@ export function VmDeleteDialog({
       confirmDisabled={!snapshots.isSuccess || pending || (mine.length > 0 && !withSnapshots)}
       onConfirm={confirm}
     >
+      <KubernetesDeleteWarning labels={vm.labels} what="vm" />
       {!snapshots.isSuccess && <ListPending error={snapshots.error} />}
       {shown.length > 0 && (
         <>

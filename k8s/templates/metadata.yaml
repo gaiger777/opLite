@@ -1,0 +1,7 @@
+# clusterctl provider metadata of infrastructure-orbivisor (Cluster API contract v1beta2).
+apiVersion: clusterctl.cluster.x-k8s.io/v1alpha3
+kind: Metadata
+releaseSeries:
+  - major: 0
+    minor: 1
+    contract: v1beta2

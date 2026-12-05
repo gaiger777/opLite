@@ -1,0 +1,68 @@
+# What the cloud node, node lifecycle and service controllers do (k8s.io/cloud-provider), the Local
+# policy endpoint watch and leader election.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: system:{{ include "orbivisor-ccm.name" . }}
+  labels:
+    {{- include "orbivisor-ccm.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch, update]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch, update, patch, delete]
+  - apiGroups: [""]
+    resources: [nodes/status]
+    verbs: [patch, update]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, watch, patch, update]
+  - apiGroups: [""]
+    resources: [services/status]
+    verbs: [patch, update]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [get, create]
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    verbs: [create]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: system:{{ include "orbivisor-ccm.name" . }}
+  labels:
+    {{- include "orbivisor-ccm.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:{{ include "orbivisor-ccm.name" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "orbivisor-ccm.name" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Reading the client CA of the authentication delegation (secure serving)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "orbivisor-ccm.name" . }}:extension-apiserver-authentication-reader
+  namespace: kube-system
+  labels:
+    {{- include "orbivisor-ccm.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: extension-apiserver-authentication-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "orbivisor-ccm.name" . }}
+    namespace: {{ .Release.Namespace }}

@@ -145,6 +145,15 @@ export const appRoutes: RouteObject[] = [
                   return { Component: m.UsagePage };
                 },
               },
+              {
+                path: "kubernetes",
+                // 쿠버네티스 보기(계획 88-10): 화면과 문구를 열 때 받는다
+                lazy: async () => {
+                  const m = await import("@/kubernetes/pages");
+                  await m.loadKubernetesStrings();
+                  return { Component: m.KubernetesPage };
+                },
+              },
               { path: "images", lazy: page(() => import("@/images/ImagesPage"), "ImagesPage") },
               {
                 path: "imports/:name",

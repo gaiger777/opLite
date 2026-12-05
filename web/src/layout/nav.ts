@@ -48,6 +48,11 @@ export interface NavItem {
    * 주소로 바로 열면 화면은 열린다(빈 상태가 까닭을 알린다).
    */
   feature?: string;
+  /**
+   * 이 레이블 키를 단 VM이 하나라도 있을 때만 사이드바·팔레트에 보인다(쿠버네티스 — 계획 88-10, 레이블은 CAPI가 붙임).
+   * 주소로 바로 열면 화면은 열린다(빈 상태가 알린다).
+   */
+  vmLabel?: string;
 }
 
 export interface NavGroup {
@@ -139,6 +144,15 @@ export const GROUPS: NavGroup[] = [
       {
         ...one("usage", "nav.item.usage", { to: "/usage", keywords: "nav.usageKeywords" }),
         feature: "metering",
+      },
+      // 쿠버네티스(계획 88-10 — 설계 §12): 레이블 `k8s.orbivisor.io/cluster`로 묶은 읽기 전용 보기. 그 레이블을 단 VM이 있을
+      // 때만 메뉴에 있다(첫 화면에 질의를 더하지 않게 이미 받은 VM 목록으로 — `menuGate`).
+      {
+        ...one("kubernetes", "nav.item.kubernetes", {
+          to: "/kubernetes",
+          keywords: "nav.kubernetesKeywords",
+        }),
+        vmLabel: "k8s.orbivisor.io/cluster",
       },
       {
         id: "media",
@@ -402,11 +416,13 @@ export function isFullWidth(pathname: string) {
 }
 
 /**
- * 화면을 보일지 정하는 권한(`usePermissions()`). `lacks`는 메뉴(사이드바·팔레트)만 묻는다: 그 기능을 모르는 노드가 있는지
- * (`layout/menuGate.ts`) — 없으면 기능을 따지지 않는다.
+ * 화면을 보일지 정하는 권한(`usePermissions()`). `lacks`·`labelled`는 메뉴(사이드바·팔레트)만 묻는다: 그 기능을 모르는 노드가
+ * 있는지, 그 레이블을 단 VM이 있는지(`layout/menuGate.ts`) — 없으면 기능·레이블을 따지지 않는다.
  */
 export type Gate = Pick<Permissions, "has" | "reads" | "anywhere" | "foldersAllowing"> & {
   lacks?(feature: string): boolean;
+  /** 그 레이블 키를 단 VM이 있는지(`NavItem.vmLabel`) — 없으면 레이블을 따지지 않는다 */
+  labelled?(key: string): boolean;
 };
 
 export function pageVisible(page: NavPage, gate: Gate) {
@@ -437,7 +453,8 @@ export function visibleItems(group: NavGroup, gate: Gate) {
     (item) =>
       !item.hidden &&
       itemVisible(item, gate) &&
-      !(item.feature !== undefined && gate.lacks?.(item.feature)),
+      !(item.feature !== undefined && gate.lacks?.(item.feature)) &&
+      !(item.vmLabel !== undefined && gate.labelled?.(item.vmLabel) === false),
   );
 }
 
