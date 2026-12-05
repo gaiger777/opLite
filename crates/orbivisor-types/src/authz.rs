@@ -126,6 +126,9 @@ privileges! {
     /// VM에 볼륨 붙이기·떼기만(계획 88 — `POST`·`DELETE /vms/{key}/disks`, 쿠버네티스 CSI가 쓴다). 스펙의 다른 칸은
     /// `vm.config`다. operator에 있다.
     VmDisk = "vm.disk",
+    /// 흐름 보기·관측 켜기·제안 만들기·돌려 보기(계획 89 §12 — VM 객체에 걸림, 폴더 상속). 누가 누구와 말하는지는 지표보다
+    /// 민감해 operator에는 있고 viewer에는 없다. 그룹 쓰기는 그대로 `network.config`다.
+    NetworkFlows = "network.flows",
 }
 
 impl Privilege {
@@ -290,6 +293,7 @@ pub fn builtin_privileges(role: Role) -> PrivSet {
                     NetworkAssign,
                     AssistantUse,
                     VmDisk,
+                    NetworkFlows,
                 ]
                 .into_iter()
                 .collect()
@@ -683,7 +687,7 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 31);
+        assert_eq!(Privilege::ALL.len(), 32);
         // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
@@ -695,8 +699,11 @@ mod tests {
         assert_eq!(Privilege::ALL[29], Privilege::AssistantUse);
         assert_eq!(Privilege::AssistantUse.as_str(), "assistant.use");
         // 계획 88
-        assert_eq!(Privilege::ALL.last(), Some(&Privilege::VmDisk));
+        assert_eq!(Privilege::ALL[30], Privilege::VmDisk);
         assert_eq!(Privilege::VmDisk.as_str(), "vm.disk");
+        // 계획 89
+        assert_eq!(Privilege::ALL.last(), Some(&Privilege::NetworkFlows));
+        assert_eq!(Privilege::NetworkFlows.as_str(), "network.flows");
         assert!(Privilege::ALL.len() <= 64);
         for (i, p) in Privilege::ALL.iter().enumerate() {
             assert_eq!(*p as usize, i);
@@ -823,6 +830,8 @@ mod tests {
         assert!(!viewer.contains(Privilege::AssistantUse));
         // 계획 88: `vm.disk`는 operator에 있다.
         assert!(op.contains(Privilege::VmDisk) && !viewer.contains(Privilege::VmDisk));
+        // 계획 89: `network.flows`는 operator에 있고 viewer에는 없다.
+        assert!(op.contains(Privilege::NetworkFlows) && !viewer.contains(Privilege::NetworkFlows));
     }
 
     /// 지금 `RoleAuthorizer::check`(orbivisor-api, 계획 61 끝)의 규칙을 여기 그대로 옮긴 것. orbivisor-api도 진짜 구현과

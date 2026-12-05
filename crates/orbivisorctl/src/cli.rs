@@ -271,6 +271,11 @@ enum Cmd {
     /// 사용량(계획 87): VM별 기간 합(vCPU·메모리·디스크 GiB·시간, CPU 초, 받은/보낸 바이트·패킷), `usage vm`·`usage folders`·
     /// `usage volumes --unattached`, `-o csv`는 결정적 내보내기
     Usage(crate::usage::UsageArgs),
+    /// 흐름 관측(계획 89): `flow watch create|list|extend|delete`
+    Flow {
+        #[command(subcommand)]
+        cmd: crate::flow::FlowCmd,
+    },
     /// 쿠버네티스 연동(계획 88): `k8s credentials create <클러스터>`는 구성 요소 자격(폴더·사용자·울타리 토큰·Secret YAML)
     K8s {
         #[command(subcommand)]
@@ -7957,6 +7962,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             };
             Box::pin(crate::usage::usage(&client, args, output, out)).await?
         }
+        Cmd::Flow { cmd } => Box::pin(crate::flow::flow(&client, cmd, json_out, out)).await?,
         Cmd::K8s { cmd } => Box::pin(crate::k8s::k8s(&client, cmd, out)).await?,
         Cmd::Restore(args) => {
             Box::pin(crate::history::restore(&client, args, json_out, out)).await?

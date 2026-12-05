@@ -17,6 +17,7 @@ mod dr;
 mod fake_api;
 mod file_restore;
 mod firmware;
+mod flow;
 mod hardware;
 mod history;
 mod k8s;

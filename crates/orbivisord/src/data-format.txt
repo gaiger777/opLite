@@ -106,3 +106,9 @@
 # 있을 때만 받으므로 섞인 판에서 생기지 않는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 73·81·86·87·88과 같은 규칙).
 # 흐름 타입(flow.rs — LogTag·FlowKey·FlowRecord·PeerRef)은 아직 어떤 저장 자료형·API에도 쓰이지 않는다 → 같은 번호
 1 e81d2f9e61ff9ccacbe3afa589a3850bc7d4569ee02bc53d7240004de204e6d4
+# 계획 89-2: 새 종류 FlowWatch(spec.scope·until·log·note, status.nics·nodes·expired)와 권한 이름 network.flows — 앞 판은 새 종류와
+# 권한 이름을 풀지 못하지만 관측·그 권한을 담은 역할/토큰은 기능 상수 flow-observe가 모든 노드에 있을 때만 만들므로 섞인 판에서 생기지
+# 않는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 88-3과 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 4067ec5903244f6d5c3866e589a8498d4a83b2b203c241b8c3fca01d90333cf4
+# 89-1과 89-2를 합침(둘 다 같은 번호 1 — 위 두 판단 그대로, 합친 모양의 지문)
+1 4b0b524594b803e8ac452897b4161f2e1afc0075bba783b1dbf4fad13e6c7379

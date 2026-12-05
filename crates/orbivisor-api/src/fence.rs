@@ -41,12 +41,16 @@ const FENCED_WRITES: &[(&str, &str)] = &[
     ("POST", "/load-balancers"),
     ("PATCH", "/load-balancers/{key}"),
     ("DELETE", "/load-balancers/{key}"),
+    // 계획 89: 흐름 관측 — 범위는 울타리 안 VM만(핸들러가 본다)
+    ("POST", "/flow-watches"),
+    ("PATCH", "/flow-watches/{key}"),
+    ("DELETE", "/flow-watches/{key}"),
 ];
 
 /// 경로 객체가 울타리 안이어야 하는 쓰기가 아닌 것: 복제의 경로 객체는 원본(템플릿)이다 — 새 VM에 울타리를 붙인다.
 const SOURCE_ROUTES: &[&str] = &["/vms/{key}/clone"];
 
-fn violation(message: String) -> ApiError {
+pub(crate) fn violation(message: String) -> ApiError {
     ApiError::new(StatusCode::FORBIDDEN, "fence_violation", message)
 }
 

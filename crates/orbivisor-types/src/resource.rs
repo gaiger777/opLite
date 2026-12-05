@@ -104,11 +104,13 @@ pub enum Kind {
     AiAssistant,
     /// 볼륨 하나의 스냅샷(계획 88)
     VolumeSnapshot,
+    /// 흐름 관측 범위(계획 89)
+    FlowWatch,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 52] = [
+    pub const ALL: [Kind; 53] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -161,6 +163,7 @@ impl Kind {
         Kind::NodeHardware,
         Kind::AiAssistant,
         Kind::VolumeSnapshot,
+        Kind::FlowWatch,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -217,6 +220,7 @@ impl Kind {
             Kind::NodeHardware => "node-hardware",
             Kind::AiAssistant => "ai-assistant",
             Kind::VolumeSnapshot => "volume-snapshot",
+            Kind::FlowWatch => "flow-watch",
         }
     }
 
@@ -276,7 +280,8 @@ impl Kind {
             | Kind::VmwareVm
             | Kind::VmExport
             | Kind::DrRun
-            | Kind::VolumeSnapshot => false,
+            | Kind::VolumeSnapshot
+            | Kind::FlowWatch => false,
         }
     }
 
@@ -426,7 +431,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("volume-snapshot"),
+            Some("flow-watch"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));

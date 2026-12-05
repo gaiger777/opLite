@@ -2441,6 +2441,49 @@ export interface paths {
         patch: operations["patch_floating_ip"];
         trace?: never;
     };
+    "/flow-watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 볼 수 있는 흐름 관측(범위의 VM마다 `network.flows`가 있는 것) */
+        get: operations["list_flow_watches"];
+        put?: never;
+        /**
+         * 흐름 관측을 만든다. 범위는 칸 하나(`vms`·`folder`·`network`·`security_group`·`labels`)이고 늘 다시 셈한다(폴더에 새로
+         *     든 VM도). 범위의 VM마다 `network.flows`가 있어야 하고, 끝나지 않은 관측이 64개거나 덮는 NIC가 5,000을 넘거나 7일 남겨 두는
+         *     끝난 관측까지 256개면 409 `flow_watch_limit`. 모든 노드가 `flow-observe`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        post: operations["create_flow_watch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow-watches/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_flow_watch"];
+        put?: never;
+        post?: never;
+        /** 관측을 지운다(그 NIC는 다음 맞춤에서 기록을 멈춘다). 이미 남긴 흐름 기록은 보존 기간대로 남는다. */
+        delete: operations["delete_flow_watch"];
+        options?: never;
+        head?: never;
+        /**
+         * 끝 시각을 늘리거나(줄이기도 된다) 메모를 바꾼다. `If-Match`가 없으면 읽은 revision에 쓰고 그 사이 바뀌었으면 다시
+         *     읽어 바꾼다.
+         */
+        patch: operations["patch_flow_watch"];
+        trace?: never;
+    };
     "/folders": {
         parameters: {
             query?: never;
@@ -9570,6 +9613,21 @@ export interface components {
             name?: string;
             spec: components["schemas"]["FloatingIpSpec"];
         };
+        CreateFlowWatchRequest: {
+            labels?: {
+                [key: string]: string;
+            };
+            log?: components["schemas"]["LogPolicy"];
+            /** @description 관측 이름(없으면 `watch-<8자>`) */
+            name?: string;
+            note?: string;
+            scope: components["schemas"]["FlowWatchScope"];
+            /**
+             * Format: int64
+             * @description 끝 시각(유닉스 초, 지금부터 30일 안). 없으면 7일 뒤.
+             */
+            until?: number;
+        };
         CreateFolderRequest: {
             kind: components["schemas"]["FolderKind"];
             /** @description 화면 이름(1~64자, `/` 없음). 형제 사이에서 대소문자 무시로 겹치면 409 `name_taken` */
@@ -11171,6 +11229,94 @@ export interface components {
             size: number;
             /** Format: int64 */
             used: number;
+        };
+        /** @description 관측 NIC가 있는 노드 하나 */
+        FlowWatchNode: {
+            /**
+             * Format: int64
+             * @description 그 노드 수집기의 마지막 기록 시각(유닉스 밀리초 — 수집기가 생기면, 계획 89-3)
+             */
+            last_record_ms?: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            nics: number;
+            /**
+             * Format: uuid
+             * @default 00000000-0000-0000-0000-000000000000
+             */
+            node: string;
+            /**
+             * Format: int32
+             * @description 상한에 걸려 기록하지 못한 새 연결의 몫(백분율 — 수집기가 생기면, 계획 89-3)
+             */
+            sampled_pct?: number;
+        };
+        /** @description 흐름 관측에서 바꿀 값. 주어진 칸만 바꾼다. */
+        FlowWatchPatch: {
+            /** @description 빈 글이면 메모를 지운다. */
+            note?: string;
+            /**
+             * Format: int64
+             * @description 새 끝 시각(유닉스 초, 지금부터 30일 안). 끝난 관측도 다시 켠다(상한을 다시 본다).
+             */
+            until?: number;
+        };
+        /**
+         * @description 관측 범위: 아래 칸 중 **하나만** 준다. `vms`는 VM id, `folder`는 VM(또는 공간) 폴더 id(`recursive`면 하위 폴더도 —
+         *     기본), `network`는 네트워크 id(그 네트워크에 붙은 NIC만), `security_group`은 그룹 id(그 그룹을 건 NIC만), `labels`는
+         *     레이블이 모두 맞는 VM.
+         */
+        FlowWatchScope: {
+            /** Format: uuid */
+            folder?: string;
+            labels?: {
+                [key: string]: string;
+            };
+            /** Format: uuid */
+            network?: string;
+            /**
+             * @description `folder`의 하위 폴더도(기본 참). `folder`가 없으면 쓰지 않는다.
+             * @default true
+             */
+            recursive: boolean;
+            /** Format: uuid */
+            security_group?: string;
+            vms?: string[];
+        };
+        /** @description 흐름 관측 하나(계획 89 §5.1) */
+        FlowWatchSpec: {
+            /** @description 무엇을 기록하나(기본: 허용·막힘 둘 다) */
+            log?: components["schemas"]["LogPolicy"];
+            /** @description 사람이 남기는 메모 */
+            note?: string;
+            /** @description 무엇을 관측하나(칸 하나만) */
+            scope: components["schemas"]["FlowWatchScope"];
+            /**
+             * Format: int64
+             * @description 이 시각(유닉스 초)까지 관측한다. 만들거나 늘리는 때부터 30일 안.
+             */
+            until: number;
+        };
+        /** @description 리더가 60초에 한 번(바뀔 때만) 쓰는 관측 상태 */
+        FlowWatchStatus: {
+            /**
+             * @description `until`이 지났다(기록하지 않는다 — 7일 뒤 지운다)
+             * @default false
+             */
+            expired: boolean;
+            /**
+             * Format: int32
+             * @description 지금 덮는 NIC 수
+             * @default 0
+             */
+            nics: number;
+            /**
+             * @description 그 NIC의 VM이 있는 노드마다(노드 id 순)
+             * @default []
+             */
+            nodes: components["schemas"]["FlowWatchNode"][];
         };
         /** @description 폴더 하나(또는 트리의 루트)의 개수 */
         FolderCounts: {
@@ -12952,7 +13098,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch";
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -13901,6 +14047,57 @@ export interface components {
                     steps?: components["schemas"]["DrStep"][];
                     /** @description `on_timeout: stop`이나 거품 네트워크 실패로 남은 VM을 건너뛰는 중 */
                     stopping?: boolean;
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_FlowWatchSpec_FlowWatchStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 흐름 관측 하나(계획 89 §5.1) */
+                spec: {
+                    /** @description 무엇을 기록하나(기본: 허용·막힘 둘 다) */
+                    log?: components["schemas"]["LogPolicy"];
+                    /** @description 사람이 남기는 메모 */
+                    note?: string;
+                    /** @description 무엇을 관측하나(칸 하나만) */
+                    scope: components["schemas"]["FlowWatchScope"];
+                    /**
+                     * Format: int64
+                     * @description 이 시각(유닉스 초)까지 관측한다. 만들거나 늘리는 때부터 30일 안.
+                     */
+                    until: number;
+                };
+                /** @description 리더가 60초에 한 번(바뀔 때만) 쓰는 관측 상태 */
+                status: {
+                    /**
+                     * @description `until`이 지났다(기록하지 않는다 — 7일 뒤 지운다)
+                     * @default false
+                     */
+                    expired: boolean;
+                    /**
+                     * Format: int32
+                     * @description 지금 덮는 NIC 수
+                     * @default 0
+                     */
+                    nics: number;
+                    /**
+                     * @description 그 NIC의 VM이 있는 노드마다(노드 id 순)
+                     * @default []
+                     */
+                    nodes: components["schemas"]["FlowWatchNode"][];
                 };
             }[];
             /** Format: int64 */
@@ -15506,6 +15703,13 @@ export interface components {
             nodes: components["schemas"]["LockdownNodeView"][];
             /** @description 중앙을 바꾸는 중이다. */
             pending?: boolean;
+        };
+        /** @description 무엇을 기록하나. 허용만 끄면 막힌 것만(적용 뒤 지켜보기 — 계획 89 §9.4). */
+        LogPolicy: {
+            /** @description 허용된 새 연결 */
+            allowed?: boolean;
+            /** @description 막힌(그리고 기록만 그룹에서 막힐 뻔한) 새 연결 */
+            denied?: boolean;
         };
         LoginRequest: {
             password: string;
@@ -19802,6 +20006,53 @@ export interface components {
                 target?: components["schemas"]["FipTarget"];
             };
             status: Record<string, never>;
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_FlowWatchSpec_FlowWatchStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 흐름 관측 하나(계획 89 §5.1) */
+            spec: {
+                /** @description 무엇을 기록하나(기본: 허용·막힘 둘 다) */
+                log?: components["schemas"]["LogPolicy"];
+                /** @description 사람이 남기는 메모 */
+                note?: string;
+                /** @description 무엇을 관측하나(칸 하나만) */
+                scope: components["schemas"]["FlowWatchScope"];
+                /**
+                 * Format: int64
+                 * @description 이 시각(유닉스 초)까지 관측한다. 만들거나 늘리는 때부터 30일 안.
+                 */
+                until: number;
+            };
+            /** @description 리더가 60초에 한 번(바뀔 때만) 쓰는 관측 상태 */
+            status: {
+                /**
+                 * @description `until`이 지났다(기록하지 않는다 — 7일 뒤 지운다)
+                 * @default false
+                 */
+                expired: boolean;
+                /**
+                 * Format: int32
+                 * @description 지금 덮는 NIC 수
+                 * @default 0
+                 */
+                nics: number;
+                /**
+                 * @description 그 NIC의 VM이 있는 노드마다(노드 id 순)
+                 * @default []
+                 */
+                nodes: components["schemas"]["FlowWatchNode"][];
+            };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_FolderSpec_FolderStatus: {
@@ -30998,6 +31249,161 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_FloatingIpSpec_FloatingIpStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_flow_watches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_FlowWatchSpec_FlowWatchStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_flow_watch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFlowWatchRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_FlowWatchSpec_FlowWatchStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_flow_watch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_FlowWatchSpec_FlowWatchStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_flow_watch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_flow_watch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowWatchPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_FlowWatchSpec_FlowWatchStatus"];
                 };
             };
             "4XX": {

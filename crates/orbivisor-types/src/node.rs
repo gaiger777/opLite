@@ -524,6 +524,7 @@ pub const FEATURES: &[&str] = &[
     K8S_INTEGRATION,
     SG_REMOTE_GROUP,
     SG_AUDIT,
+    FLOW_OBSERVE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -618,6 +619,10 @@ pub const SG_REMOTE_GROUP: &str = "sg-remote-group";
 /// 기록만 보안 그룹(계획 89 §7.2): `SecurityGroupSpec.mode: audit`(막을 것을 기록하고 통과). 옛 노드는 스펙의 새 칸을 풀지
 /// 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const SG_AUDIT: &str = "sg-audit";
+/// 흐름 관측(계획 89 §14.1): Kind `flow-watch`·`/flow-watches`·권한 `network.flows`(뒤 단계에서 흐름 수집·`/flows`·경보 조건
+/// `flow_denied`·피어 RPC `ReadFlows`도). 옛 노드는 새 종류와 권한 이름을 모르므로 모든 노드가 알릴 때만 받는다(409
+/// `cluster_upgrading`).
+pub const FLOW_OBSERVE: &str = "flow-observe";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1338,7 +1343,8 @@ mod tests {
                 "volume-snapshots",
                 "k8s-integration",
                 "sg-remote-group",
-                "sg-audit"
+                "sg-audit",
+                "flow-observe"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1559,7 +1565,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&SG_AUDIT));
+        assert_eq!(FEATURES.last(), Some(&FLOW_OBSERVE));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

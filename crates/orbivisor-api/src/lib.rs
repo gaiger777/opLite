@@ -35,6 +35,7 @@ mod fan_out;
 mod fence;
 pub mod file_restore;
 mod firmware;
+mod flow_watches;
 mod folders;
 mod forecast;
 mod guest;
@@ -430,6 +431,15 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             r::get_security_group,
             security_groups::patch_security_group,
             security_groups::delete_security_group
+        ))
+        .routes(routes!(
+            flow_watches::list_flow_watches,
+            flow_watches::create_flow_watch
+        ))
+        .routes(routes!(
+            flow_watches::get_flow_watch,
+            flow_watches::patch_flow_watch,
+            flow_watches::delete_flow_watch
         ))
         .routes(routes!(r::list_ha_groups, ha_groups::create_ha_group))
         .routes(routes!(
