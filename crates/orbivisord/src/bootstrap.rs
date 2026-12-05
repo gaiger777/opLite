@@ -289,6 +289,8 @@ async fn record_node(
             known_ports: Default::default(),
             // 하드웨어 요약(계획 82)은 하드웨어 수집기가 쓴다. 지우지 않는다(값이 같으면 다시 쓰지 않는다).
             hardware: status.hardware.take(),
+            // 흐름 수집기 상태(계획 89-3)는 수집기가 쓴다. 지우지 않는다.
+            flows: status.flows.take(),
         };
         true
     })

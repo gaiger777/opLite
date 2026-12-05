@@ -252,6 +252,9 @@ struct Services {
     overlay: Option<OverlayAgent>,
     /// VM 방화벽 규칙을 맞춘다(방화벽이 없으면 없다).
     firewall: Option<FirewallAgent>,
+    /// 단순 NIC의 흐름 기록(NFLOG)을 모은다(계획 89-3 — Linux·방화벽이 있는 노드만).
+    #[cfg(target_os = "linux")]
+    flows: Option<crate::flows::FlowAgent>,
     /// HA 리스와 watchdog(`[ha] fencing = "off"`면 없다)
     ha: Option<Arc<HaGuard>>,
     /// APT 소스 파일과 주기 업데이트 확인(업데이트가 꺼졌으면 없다)
@@ -348,6 +351,10 @@ impl Services {
         // 작업자가 다시 켜지 않게 reconciler를 멈춘 뒤, 도는 HA VM 목록을 닫기(`ha.close()`) 전에 끈다.
         if let Some(acpi_timeout) = self.stop_ha_vms {
             stop_ha_vms(&self.state, self.ha.as_deref(), acpi_timeout).await;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(flows) = self.flows {
+            flows.shutdown().await;
         }
         // 작업자가 모두 멈춘 뒤에 멈춰야 테이블을 지운 뒤 시작 직전 확인이 다시 넣지 않는다.
         if let Some(firewall) = self.firewall {
@@ -897,6 +904,13 @@ impl Member {
             .secure_boot
             .as_ref()
             .map(|p| p.vars_template.clone());
+        // 흐름 수집기(계획 89-3): 방화벽 규칙 글이 기록 줄을 두는 노드에서만.
+        #[cfg(target_os = "linux")]
+        let flows = on(&rt.work, || {
+            firewall
+                .as_ref()
+                .and_then(|_| crate::flows::FlowAgent::spawn(cluster.clone(), config, tag.clone()))
+        });
         // 장치를 만들거나 지우면 곧바로 브리지 목록을 기록한다(아래 주기 갱신을 기다리지 않는다).
         let overlay = on(&rt.work, || {
             OverlayAgent::spawn(cluster.clone(), config, &host, tag)
@@ -1324,6 +1338,8 @@ impl Member {
                 history,
                 overlay,
                 firewall,
+                #[cfg(target_os = "linux")]
+                flows,
                 ha,
                 updates,
                 ceph,

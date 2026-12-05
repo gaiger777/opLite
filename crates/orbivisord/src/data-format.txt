@@ -112,3 +112,7 @@
 1 4067ec5903244f6d5c3866e589a8498d4a83b2b203c241b8c3fca01d90333cf4
 # 89-1과 89-2를 합침(둘 다 같은 번호 1 — 위 두 판단 그대로, 합친 모양의 지문)
 1 4b0b524594b803e8ac452897b4161f2e1afc0075bba783b1dbf4fad13e6c7379
+# 계획 89-3: NodeStatus.flows(새 스키마 NodeFlows — 노드 흐름 수집기 상태: records_per_s·parse_errors·overloaded·last_record_ms·
+# sampled_pct) — 비면 쓰지 않아 옛 노드 상태는 옛 모양 그대로이고, 앞 판의 NodeStatus는 모르는 칸을 버린다(deny_unknown_fields 없음).
+# 수집기는 기능 상수 flow-observe가 모든 노드에 있을 때만 쓴다. 나머지(관측 체인·NFLOG·분 칸)는 노드 메모리·nftables뿐 → 같은 번호
+1 6447212a5ef5971c3ed32994c4c2fde42481a91e1ea059be423e6f92bc4e33b6

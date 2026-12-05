@@ -10,12 +10,16 @@ use anyhow::Context;
 use async_trait::async_trait;
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
-use orbivisor_driver::{Firewall, FirewallNic, RemoteSet, ruleset};
+use orbivisor_driver::{
+    Firewall, FirewallNic, LogLimits, Observe, RemoteSet, ruleset, ruleset_with,
+};
 use orbivisor_reconciler::FirewallGate;
+use orbivisor_types::flow_watch::{FlowWatchSpec, LogPolicy, NicRef, World, observed_nics};
+use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::network::{Network, NetworkSpec, tap_name};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::security_group::{
-    SecurityGroup, SecurityGroupSpec, group_members, nic_policy,
+    SecurityGroup, SecurityGroupMode, SecurityGroupSpec, group_members, nic_policy,
 };
 use orbivisor_types::vm::{NicSpec, Vm, VmSpec};
 use tokio::sync::{Mutex, oneshot};
@@ -37,10 +41,14 @@ const DEBOUNCE: Duration = Duration::from_millis(500);
 /// 있으면 tap은 QEMU에 붙은 NIC의 것이므로 기록된 NIC가 이긴다. SDN(OVN) 네트워크(`networks`에서 `sdn`인 것)의 NIC는
 /// 건너뛴다: 그 tap은 OVS 포트라 Linux 브리지 nftables 훅을 타지 않는다(계획 66부터 SDN NIC의 그룹은 리더 `OvnSync`가
 /// OVN ACL로 건다). 펼치기는 OVN 쪽과 같은 [`nic_policy`]다.
+///
+/// 계획 89-3: `observed`(관측 NIC → 기록 정책, [`observed_nics`])에 든 NIC는 `observe`가 붙고(규칙마다 꼬리표), 그룹이 없는
+/// 관측 NIC도 "관측만" NIC로 넣는다(허용을 기록하지 않는 관측이면 기록할 것이 없어 넣지 않는다).
 pub fn firewall_nics(
     vms: &[Vm],
     groups: &[SecurityGroup],
     networks: &[Network],
+    observed: &BTreeMap<NicRef, LogPolicy>,
 ) -> Vec<FirewallNic> {
     let sdn: BTreeSet<&str> = networks
         .iter()
@@ -70,24 +78,54 @@ pub fn firewall_nics(
             .enumerate()
             .filter(|(i, nic)| !taken(*i, nic));
         for (i, nic) in wanted.chain(running) {
-            if nic.security_groups.is_empty() || sdn.contains(nic.network.as_str()) {
+            let log = observed
+                .get(&NicRef {
+                    vm: vm.id,
+                    index: i as u32,
+                })
+                .copied();
+            if sdn.contains(nic.network.as_str()) {
                 continue;
             }
             let Some(mac) = nic.mac else {
                 continue;
             };
+            if nic.security_groups.is_empty() {
+                // 관측만(계획 89 §4.1): 거르지 않고 새 연결을 기록한다.
+                if let Some(log) = log.filter(|l| l.allowed) {
+                    nics.push(FirewallNic {
+                        tap: tap_name(vm.id, i),
+                        mac,
+                        rules: Vec::new(),
+                        audit: BTreeMap::new(),
+                        audit_default_in: false,
+                        observe: Some(Observe {
+                            log,
+                            tags: Vec::new(),
+                            only: true,
+                        }),
+                    });
+                }
+                continue;
+            }
             let policy = nic_policy(&nic.security_groups, groups);
             // 기록만 그룹의 drop(계획 89 §7.2): 막지 않고 기록한다.
             let audit: BTreeMap<_, _> = (0..policy.rules.len())
                 .filter(|i| policy.would_deny(*i))
                 .map(|i| (i, policy.tag(i)))
                 .collect();
+            let observe = log.map(|log| Observe {
+                log,
+                tags: (0..policy.rules.len()).map(|i| policy.tag(i)).collect(),
+                only: false,
+            });
             nics.push(FirewallNic {
                 tap: tap_name(vm.id, i),
                 mac,
                 audit,
                 audit_default_in: policy.audit_default_in,
                 rules: policy.rules,
+                observe,
             });
         }
     }
@@ -121,12 +159,42 @@ pub fn remote_sets(vms: &[Vm], groups: &[SecurityGroup], networks: &[Network]) -
         .collect()
 }
 
+/// 지금 관측 NIC와 기록 정책(계획 89-3 — 끝나지 않은 `FlowWatch`가 덮는 NIC와 기록만 그룹을 건 NIC). 관측이 없고 기록만
+/// 그룹도 없으면 폴더를 읽지 않는다.
+pub fn observed(
+    cluster: &Cluster,
+    vms: &[Vm],
+    groups: &[SecurityGroup],
+    networks: &[Network],
+) -> Result<BTreeMap<NicRef, LogPolicy>, orbivisor_cluster::ClusterError> {
+    let (_, watches) = cluster.list::<FlowWatchSpec>()?;
+    let audit = |g: &SecurityGroup| g.spec.mode == SecurityGroupMode::Audit;
+    if watches.is_empty() && !groups.iter().any(audit) {
+        return Ok(BTreeMap::new());
+    }
+    let (_, folders) = cluster.list::<FolderSpec>()?;
+    let world = World {
+        vms,
+        folders: &folders,
+        networks,
+        groups,
+    };
+    Ok(observed_nics(
+        &watches,
+        &world,
+        &audit,
+        crate::flows::unix_secs(),
+    ))
+}
+
 /// 지금 클러스터 상태로 규칙 글을 만들어 넣는다. 에이전트 루프와 워커의 시작 직전 확인이 함께 쓰며
 /// 한 번에 하나씩만 넣는다.
 pub struct FirewallRules {
     cluster: Arc<Cluster>,
     firewall: Arc<dyn Firewall>,
     tag: String,
+    /// 기록 줄의 NFLOG 그룹·상한(설정 `[flows]`)
+    limits: LogLimits,
     /// 마지막으로 넣은 글. 이 잠금이 넣기를 직렬화한다.
     last: Mutex<Option<String>>,
 }
@@ -147,6 +215,7 @@ impl FirewallRules {
             cluster,
             firewall,
             tag,
+            limits: config.flows.limits(),
             last: Mutex::new(None),
         }))
     }
@@ -158,10 +227,12 @@ impl FirewallRules {
         let (_, vms) = self.cluster.list::<VmSpec>().context(READ)?;
         let (_, groups) = self.cluster.list::<SecurityGroupSpec>().context(READ)?;
         let (_, networks) = self.cluster.list::<NetworkSpec>().context(READ)?;
-        let text = ruleset(
+        let observed = observed(&self.cluster, &vms, &groups, &networks).context(READ)?;
+        let text = ruleset_with(
             &self.tag,
-            &firewall_nics(&vms, &groups, &networks),
+            &firewall_nics(&vms, &groups, &networks, &observed),
             &remote_sets(&vms, &groups, &networks),
+            &self.limits,
         );
         if !force && last.as_deref() == Some(text.as_str()) {
             return Ok(false);
@@ -265,7 +336,7 @@ async fn run_firewall(
     }
 }
 
-/// VM이나 SecurityGroup 리소스가 바뀔 때까지 기다린다. 구독이 끊기면(뒤처짐, 스냅샷 설치) 구독을
+/// VM·SecurityGroup·FlowWatch·Folder 리소스가 바뀔 때까지 기다린다. 구독이 끊기면(뒤처짐, 스냅샷 설치) 구독을
 /// 버리고 돌아가 넣은 뒤 다시 구독하게 한다. 구독이 없으면 기다리기만 한다.
 async fn firewall_changed(watch: &mut Option<Watch>) {
     let Some(w) = watch else {
@@ -273,13 +344,14 @@ async fn firewall_changed(watch: &mut Option<Watch>) {
     };
     loop {
         match w.next().await {
+            // 관측(계획 89-3)과 폴더(폴더 범위 관측의 하위 폴더)도 관측 NIC를 바꾼다.
             Ok(
                 WatchEvent::Put {
-                    kind: Kind::Vm | Kind::SecurityGroup,
+                    kind: Kind::Vm | Kind::SecurityGroup | Kind::FlowWatch | Kind::Folder,
                     ..
                 }
                 | WatchEvent::Deleted {
-                    kind: Kind::Vm | Kind::SecurityGroup,
+                    kind: Kind::Vm | Kind::SecurityGroup | Kind::FlowWatch | Kind::Folder,
                     ..
                 },
             ) => return,
@@ -325,6 +397,10 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    fn none() -> BTreeMap<NicRef, LogPolicy> {
+        BTreeMap::new()
     }
 
     fn rule(json: serde_json::Value) -> Rule {
@@ -439,7 +515,7 @@ mod tests {
         );
         let c = vm("c", None, vec![nic(Some(mac(6)), &[])]);
         assert_eq!(
-            firewall_nics(&[a.clone(), b.clone(), c], &groups, &[]),
+            firewall_nics(&[a.clone(), b.clone(), c], &groups, &[], &none()),
             vec![
                 FirewallNic {
                     tap: tap_name(a.id, 1),
@@ -447,6 +523,7 @@ mod tests {
                     rules: vec![web.clone(), smtp.clone(), ssh.clone()],
                     audit: BTreeMap::new(),
                     audit_default_in: false,
+                    observe: None,
                 },
                 FirewallNic {
                     tap: tap_name(a.id, 2),
@@ -454,6 +531,7 @@ mod tests {
                     rules: vec![out_drop.clone()],
                     audit: BTreeMap::new(),
                     audit_default_in: false,
+                    observe: None,
                 },
                 FirewallNic {
                     tap: tap_name(b.id, 1),
@@ -461,10 +539,11 @@ mod tests {
                     rules: vec![ssh, web, smtp, out_drop],
                     audit: BTreeMap::new(),
                     audit_default_in: false,
+                    observe: None,
                 },
             ]
         );
-        assert_eq!(firewall_nics(&[], &groups, &[]), vec![]);
+        assert_eq!(firewall_nics(&[], &groups, &[], &none()), vec![]);
     }
 
     /// 계획 66: 펼치기를 `nic_policy`로 옮겨도 nftables 규칙 글이 바이트까지 같다(옮기기 전 글을 그대로 적어 둠).
@@ -490,7 +569,11 @@ mod tests {
             ],
         );
         a.id = Uuid::from_u128(0x0195_f7a0_0000_7000_8000_0000_0000_00a1);
-        let text = ruleset("0123456789ab", &firewall_nics(&[a], &groups, &[]), &[]);
+        let text = ruleset(
+            "0123456789ab",
+            &firewall_nics(&[a], &groups, &[], &none()),
+            &[],
+        );
         assert_eq!(
             text,
             "table bridge opl_0123456789ab {}\ndelete table bridge opl_0123456789ab\ntable bridge opl_0123456789ab {\n\tchain o_op00000000a1n0 {\n\t\tether saddr != 52:54:00:00:00:01 drop\n\t\tmeta protocol arp return\n\t\tct state established,related return\n\t\tct state invalid drop\n\t\tmeta l4proto tcp th dport 25 drop\n\t}\n\tchain i_op00000000a1n0 {\n\t\tmeta protocol arp accept\n\t\ticmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept\n\t\tudp sport 67 udp dport 68 accept\n\t\tudp sport 547 udp dport 546 accept\n\t\tct state established,related accept\n\t\tct state invalid drop\n\t\tmeta l4proto tcp th dport 8000-8080 drop\n\t\tmeta protocol ip ip saddr 10.0.0.0/8 meta l4proto tcp th dport 22 accept\n\t\tdrop\n\t}\n\tchain o_op00000000a1n1 {\n\t\tether saddr != 52:54:00:00:00:02 drop\n\t\tmeta protocol arp return\n\t\tct state established,related return\n\t\tct state invalid drop\n\t\tdrop\n\t}\n\tchain i_op00000000a1n1 {\n\t\tmeta protocol arp accept\n\t\ticmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept\n\t\tudp sport 67 udp dport 68 accept\n\t\tudp sport 547 udp dport 546 accept\n\t\tct state established,related accept\n\t\tct state invalid drop\n\t\tmeta protocol ip ip saddr 10.0.0.0/8 meta l4proto tcp th dport 22 accept\n\t\tdrop\n\t}\n\tmap out_nics {\n\t\ttype ifname : verdict\n\t\telements = { \"op00000000a1n0\" : jump o_op00000000a1n0, \"op00000000a1n1\" : jump o_op00000000a1n1 }\n\t}\n\tmap in_nics {\n\t\ttype ifname : verdict\n\t\telements = { \"op00000000a1n0\" : jump i_op00000000a1n0, \"op00000000a1n1\" : jump i_op00000000a1n1 }\n\t}\n\tchain forward {\n\t\ttype filter hook forward priority 0; policy accept;\n\t\tiifname vmap @out_nics\n\t\toifname vmap @in_nics\n\t}\n\tchain input {\n\t\ttype filter hook input priority 0; policy accept;\n\t\tiifname vmap @out_nics\n\t}\n\tchain output {\n\t\ttype filter hook output priority 0; policy accept;\n\t\toifname vmap @in_nics\n\t}\n}\n"
@@ -521,13 +604,14 @@ mod tests {
             rules: vec![ssh.clone()],
             audit: BTreeMap::new(),
             audit_default_in: false,
+            observe: None,
         };
         assert_eq!(
-            firewall_nics(&a, &groups, &[tenant, lan.clone()]),
+            firewall_nics(&a, &groups, &[tenant, lan.clone()], &none()),
             vec![plain.clone()]
         );
         // 네트워크가 SDN이 아니면 둘 다다.
-        assert_eq!(firewall_nics(&a, &groups, &[lan]).len(), 2);
+        assert_eq!(firewall_nics(&a, &groups, &[lan], &none()).len(), 2);
     }
 
     /// 스펙에서 뺐지만 도는 QEMU에 아직 붙은 NIC(게스트가 내려 주지 않음)는 기록된 보안 그룹으로 계속 막는다.
@@ -545,18 +629,19 @@ mod tests {
         a.status.hardware = Some(orbivisor_types::vm::RunningHardware::legacy(&a.spec));
         a.spec.nics.pop();
         assert_eq!(
-            firewall_nics(&[a.clone()], &groups, &[]),
+            firewall_nics(&[a.clone()], &groups, &[], &none()),
             vec![FirewallNic {
                 tap: tap_name(a.id, 1),
                 mac: mac(2),
                 rules: vec![ssh.clone()],
                 audit: BTreeMap::new(),
                 audit_default_in: false,
+                observe: None,
             }]
         );
         // QEMU가 내려 주면(기록에서도 빠지면) 규칙이 없다.
         a.status.hardware = Some(orbivisor_types::vm::RunningHardware::legacy(&a.spec));
-        assert_eq!(firewall_nics(&[a], &groups, &[]), vec![]);
+        assert_eq!(firewall_nics(&[a], &groups, &[], &none()), vec![]);
     }
 
     /// 스펙의 NIC와 QEMU에 아직 붙은 다른 NIC가 같은 순번(같은 tap)이면 QEMU의 NIC 규칙이 이긴다.
@@ -578,13 +663,14 @@ mod tests {
         // NIC 1을 떼고 다른 NIC를 붙이는 중: 게스트가 아직 mac(2)를 내려 주지 않았다.
         a.spec.nics[1] = nic(Some(mac(3)), &["web"]);
         assert_eq!(
-            firewall_nics(&[a.clone()], &groups, &[]),
+            firewall_nics(&[a.clone()], &groups, &[], &none()),
             vec![FirewallNic {
                 tap: tap_name(a.id, 1),
                 mac: mac(2),
                 rules: vec![ssh],
                 audit: BTreeMap::new(),
                 audit_default_in: false,
+                observe: None,
             }]
         );
     }
@@ -625,7 +711,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "sdn": {} })).unwrap(),
         );
         let networks = [tenant];
-        let nics = firewall_nics(std::slice::from_ref(&a), &groups, &networks);
+        let nics = firewall_nics(std::slice::from_ref(&a), &groups, &networks, &none());
         let tag = orbivisor_types::flow::LogTag {
             verdict: orbivisor_types::flow::Verdict::WouldDeny,
             rule: orbivisor_types::flow::RuleRef::group(audit.id, 0),
@@ -649,6 +735,116 @@ mod tests {
         assert!(text.contains("elements = { 10.1.0.5 }"), "{text}");
         // 원격 그룹을 쓰지 않는 클러스터는 집합이 없다.
         assert!(remote_sets(&[a], &groups[..2], &networks).is_empty());
+    }
+
+    /// 계획 89-3: 관측 NIC는 `observe`(규칙마다 꼬리표)가 붙고, 그룹 없는 관측 NIC는 관측만 NIC로 들어온다(허용을 기록하지
+    /// 않으면 넣지 않음). 관측 아닌 NIC는 그대로.
+    #[test]
+    fn observed_nics_carry_their_log_policy() {
+        let ssh = rule(
+            serde_json::json!({ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "22" }),
+        );
+        let groups = vec![group("ssh", vec![ssh.clone()])];
+        let a = vm(
+            "a",
+            None,
+            vec![
+                nic(Some(mac(1)), &["ssh"]),
+                nic(Some(mac(2)), &[]),
+                nic(Some(mac(3)), &[]),
+                nic(Some(mac(4)), &[]),
+            ],
+        );
+        let at = |index| NicRef { vm: a.id, index };
+        let denied = LogPolicy {
+            allowed: false,
+            denied: true,
+        };
+        let observed = BTreeMap::from([
+            (at(0), LogPolicy::default()),
+            (at(1), LogPolicy::default()),
+            (at(2), denied),
+        ]);
+        let nics = firewall_nics(std::slice::from_ref(&a), &groups, &[], &observed);
+        assert_eq!(nics.len(), 2, "{nics:?}");
+        assert_eq!(
+            nics[0].observe,
+            Some(Observe {
+                log: LogPolicy::default(),
+                tags: vec![orbivisor_types::flow::LogTag {
+                    verdict: orbivisor_types::flow::Verdict::Allow,
+                    rule: orbivisor_types::flow::RuleRef::group(groups[0].id, 0),
+                }],
+                only: false,
+            })
+        );
+        assert_eq!(nics[1].tap, tap_name(a.id, 1));
+        assert!(nics[1].observe.as_ref().unwrap().only && nics[1].rules.is_empty());
+        // 관측이 없으면 계획 89 전과 같다.
+        assert_eq!(
+            firewall_nics(std::slice::from_ref(&a), &groups, &[], &none()),
+            vec![FirewallNic {
+                tap: tap_name(a.id, 0),
+                mac: mac(1),
+                rules: vec![ssh],
+                audit: BTreeMap::new(),
+                audit_default_in: false,
+                observe: None,
+            }]
+        );
+    }
+
+    /// 관측(FlowWatch)과 기록만 그룹이 관측 NIC를 정한다. 둘 다 없으면 폴더를 읽지 않고 비어 있다.
+    #[tokio::test]
+    async fn observed_follows_watches_and_audit_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cluster, _) = single_node(dir.path()).await;
+        let a = vm(
+            "a",
+            None,
+            vec![nic(Some(mac(1)), &[]), nic(Some(mac(2)), &["aud"])],
+        );
+        let mut aud = group("aud", vec![]);
+        assert!(
+            observed(
+                &cluster,
+                std::slice::from_ref(&a),
+                std::slice::from_ref(&aud),
+                &[]
+            )
+            .unwrap()
+            .is_empty()
+        );
+        aud.spec.mode = SecurityGroupMode::Audit;
+        let got = observed(
+            &cluster,
+            std::slice::from_ref(&a),
+            std::slice::from_ref(&aud),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            BTreeMap::from([(
+                NicRef { vm: a.id, index: 1 },
+                LogPolicy {
+                    allowed: false,
+                    denied: true
+                }
+            )])
+        );
+        let watch: orbivisor_types::flow_watch::FlowWatch = Resource::new(
+            "w",
+            serde_json::from_value(serde_json::json!({
+                "scope": { "vms": [a.id] }, "until": crate::flows::unix_secs() + 3600,
+            }))
+            .unwrap(),
+        );
+        cluster.create(&watch).await.unwrap();
+        let got = observed(&cluster, std::slice::from_ref(&a), &[], &[]).unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[&NicRef { vm: a.id, index: 0 }], LogPolicy::default());
+        cluster.shutdown().await.unwrap();
     }
 
     fn test_config(witness: bool) -> Config {

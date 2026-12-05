@@ -16,14 +16,15 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::authz_eval::AuthzTarget;
+use orbivisor_types::flow::NodeFlows;
 use orbivisor_types::flow_watch::{
     DEFAULT_WATCH_SECS, EXPIRED_KEEP_SECS, FlowWatch, FlowWatchScope, FlowWatchSpec,
     FlowWatchStatus, LogPolicy, MAX_FLOW_WATCHES, MAX_OBSERVED_NICS, MAX_STORED_FLOW_WATCHES,
-    NicRef, ScopeRef, World, check_until, watch_nics, watch_status, watch_vms,
+    NicRef, ScopeRef, World, check_until, fill_collector, watch_nics, watch_status, watch_vms,
 };
 use orbivisor_types::folder::{Folder, FolderKind, FolderSpec};
 use orbivisor_types::network::{Network, NetworkSpec};
-use orbivisor_types::node::FLOW_OBSERVE;
+use orbivisor_types::node::{FLOW_OBSERVE, NodeSpec};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::security_group::{SecurityGroup, SecurityGroupSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
@@ -528,7 +529,13 @@ pub(crate) enum Upkeep {
 }
 
 /// 관측마다 할 일(순수): 끝난 지 [`EXPIRED_KEEP_SECS`]가 지났으면 지우고, 아니면 새 상태가 다를 때만 쓴다.
-pub(crate) fn plan_upkeep(watches: &[FlowWatch], world: &World<'_>, now: u64) -> Vec<Upkeep> {
+/// `collectors`는 노드마다 수집기 상태(노드 status `flows` — 계획 89-3)로, 관측 상태의 노드 줄에 옮긴다.
+pub(crate) fn plan_upkeep(
+    watches: &[FlowWatch],
+    world: &World<'_>,
+    collectors: &BTreeMap<Uuid, NodeFlows>,
+    now: u64,
+) -> Vec<Upkeep> {
     watches
         .iter()
         .filter_map(|w| {
@@ -538,7 +545,8 @@ pub(crate) fn plan_upkeep(watches: &[FlowWatch], world: &World<'_>, now: u64) ->
                     revision: w.revision,
                 });
             }
-            let status = watch_status(&w.spec, world, &w.status, now);
+            let mut status = watch_status(&w.spec, world, &w.status, now);
+            fill_collector(&mut status, collectors);
             (status != w.status).then_some(Upkeep::Status {
                 id: w.id,
                 revision: w.revision,
@@ -564,7 +572,17 @@ pub(crate) async fn upkeep(cluster: &Cluster, last: &mut Option<Instant>) {
     let Ok(snap) = Snapshot::load(cluster) else {
         return;
     };
-    for action in plan_upkeep(&watches, &snap.world(), unix_now()) {
+    // 노드 수집기 상태(계획 89-3). 읽지 못하면 앞 값을 잇는다.
+    let collectors: BTreeMap<Uuid, NodeFlows> = cluster
+        .list::<NodeSpec>()
+        .map(|(_, nodes)| {
+            nodes
+                .into_iter()
+                .filter_map(|n| Some((n.id, n.status.flows?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    for action in plan_upkeep(&watches, &snap.world(), &collectors, unix_now()) {
         let result = match &action {
             Upkeep::Status {
                 id,
@@ -615,8 +633,9 @@ mod tests {
             groups: &[],
         };
         let now = 1_000_000;
+        let none = BTreeMap::new();
         let fresh = watch(now + 1, FlowWatchStatus::default());
-        assert!(plan_upkeep(std::slice::from_ref(&fresh), &world, now).is_empty());
+        assert!(plan_upkeep(std::slice::from_ref(&fresh), &world, &none, now).is_empty());
         let stale = watch(
             now + 1,
             FlowWatchStatus {
@@ -625,7 +644,7 @@ mod tests {
             },
         );
         assert_eq!(
-            plan_upkeep(std::slice::from_ref(&stale), &world, now),
+            plan_upkeep(std::slice::from_ref(&stale), &world, &none, now),
             vec![Upkeep::Status {
                 id: stale.id,
                 revision: 3,
@@ -634,7 +653,7 @@ mod tests {
         );
         let ended = watch(now, FlowWatchStatus::default());
         assert_eq!(
-            plan_upkeep(std::slice::from_ref(&ended), &world, now),
+            plan_upkeep(std::slice::from_ref(&ended), &world, &none, now),
             vec![Upkeep::Status {
                 id: ended.id,
                 revision: 3,
@@ -652,7 +671,7 @@ mod tests {
             },
         );
         assert_eq!(
-            plan_upkeep(std::slice::from_ref(&old), &world, now),
+            plan_upkeep(std::slice::from_ref(&old), &world, &none, now),
             vec![Upkeep::Delete {
                 id: old.id,
                 revision: 3

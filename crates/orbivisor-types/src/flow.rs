@@ -277,6 +277,29 @@ pub struct PeerRef {
     pub nic: Option<u16>,
 }
 
+/// 노드 흐름 수집기의 상태(계획 89-3 — 노드 status `flows`, 관측 NIC가 있거나 기록이 있었던 노드만). 수집기가 1분에 한 번
+/// 바뀔 때만 쓰고, 리더 정리가 관측 상태 `nodes[]`의 `last_record_ms`·`sampled_pct`로 옮긴다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct NodeFlows {
+    /// 지난 1분의 초당 기록 수
+    pub records_per_s: u32,
+    /// 수집기가 시작한 뒤 풀지 못한 기록 수(깨진 메시지·모르는 꼬리표·모르는 NIC)
+    pub parse_errors: u64,
+    /// 예산(초당 1만 줄·열쇠 상한)을 넘었다 — 관측 범위를 줄이거나 설정 `[flows] rate`를 낮추라는 표시
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overloaded: bool,
+    /// 마지막 기록 시각(유닉스 밀리초)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub last_record_ms: Option<u64>,
+    /// 지난 1분에 상한으로 놓친 새 연결의 몫(백분율, 놓친 것이 없으면 0). 관측 NIC 카운터를 읽지 못했으면 없음.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub sampled_pct: Option<u8>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

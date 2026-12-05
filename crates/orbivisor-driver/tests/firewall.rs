@@ -9,8 +9,10 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use orbivisor_driver::firewall::RemoteSet;
-use orbivisor_driver::{Firewall, FirewallNic, Nft, ruleset};
+use orbivisor_driver::nflog::{NflogPacket, NflogSocket, parse_messages};
+use orbivisor_driver::{Firewall, FirewallNic, LogLimits, Nft, Observe, ruleset, ruleset_with};
 use orbivisor_types::flow::{LogTag, RuleRef, Verdict};
+use orbivisor_types::flow_watch::LogPolicy;
 use orbivisor_types::network::tap_name;
 use orbivisor_types::security_group::Rule;
 use orbivisor_types::vm::MacAddr;
@@ -132,6 +134,7 @@ impl Vm {
             rules: rules.iter().map(|r| rule(r)).collect(),
             audit: BTreeMap::new(),
             audit_default_in: false,
+            observe: None,
         }
     }
 
@@ -427,6 +430,7 @@ async fn bad_ruleset_fails_and_keeps_the_old_rules() {
         rules: vec![rule("in accept tcp 22")],
         audit: BTreeMap::new(),
         audit_default_in: false,
+        observe: None,
     };
     let good = ruleset(&tag, std::slice::from_ref(&nic), &[]);
     nft.apply(&good).await.unwrap();
@@ -513,5 +517,199 @@ async fn remote_group_sets_admit_members_and_audit_groups_do_not_block() {
     // 같은 규칙을 집행으로 두면 막힌다.
     apply(&nft, &tag, vec![b.nic(&["in drop tcp 23"])]).await;
     assert!(!a.connect(to_b, 23), "enforced drop must block");
+    apply(&nft, &tag, vec![]).await;
+}
+
+/// 이름공간 `ns` 안에서 NFLOG 그룹 `group`에 붙어 `secs`초 동안 받은 패킷(따로 된 스레드 — `setns`는 그 스레드만 옮긴다).
+/// 붙은 뒤에 `ready`로 알린다.
+fn nflog_in(
+    ns: &str,
+    group: u16,
+    secs: u64,
+) -> (
+    std::sync::mpsc::Receiver<()>,
+    std::thread::JoinHandle<Vec<NflogPacket>>,
+) {
+    let (ready_tx, ready) = std::sync::mpsc::channel();
+    let path = format!("/var/run/netns/{ns}");
+    let handle = std::thread::spawn(move || {
+        use std::os::fd::AsRawFd;
+        let file = std::fs::File::open(&path).unwrap();
+        // SAFETY: 열린 netns 파일의 fd로 이 스레드만 옮긴다.
+        assert_eq!(
+            unsafe { libc::setns(file.as_raw_fd(), libc::CLONE_NEWNET) },
+            0
+        );
+        let socket = NflogSocket::bind(group, 128).unwrap();
+        ready_tx.send(()).unwrap();
+        let mut got = Vec::new();
+        let mut buf = vec![0u8; 65536];
+        let end = std::time::Instant::now() + Duration::from_secs(secs);
+        while std::time::Instant::now() < end {
+            if let Ok(n) = socket.recv(&mut buf) {
+                got.extend(parse_messages(&buf[..n]).into_iter().map(|p| p.unwrap()));
+            }
+        }
+        got
+    });
+    (ready, handle)
+}
+
+/// 이름공간 안 장치 번호 → 이름
+fn ifnames(ns: &str) -> BTreeMap<u32, String> {
+    ip(&["-n", ns, "-o", "link"])
+        .lines()
+        .filter_map(|l| {
+            let (index, rest) = l.split_once(": ")?;
+            let name = rest.split([':', '@']).next()?;
+            Some((index.parse().ok()?, name.to_string()))
+        })
+        .collect()
+}
+
+/// 관측 카운터 `fl_<tap>`의 패킷 수
+fn counter(ns: &Netns, tag: &str, tap: &str) -> u64 {
+    let out = ns
+        .exec(&[
+            "nft",
+            "-j",
+            "list",
+            "counter",
+            "bridge",
+            &format!("opl_{tag}"),
+            &format!("fl_{tap}"),
+        ])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    v["nftables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|i| i["counter"]["packets"].as_u64())
+        .unwrap()
+}
+
+/// 계획 89-3: 관측 NIC의 기록 줄이 NFLOG로 판정·규칙·방향과 함께 오고(그룹 있는 NIC의 허용·기본 막기, 관측만 NIC), 관측
+/// 아닌 NIC는 기록이 없다. 상한을 넘은 새 연결은 기록되지 않고 카운터(상한 앞)만 센다.
+#[tokio::test]
+async fn observed_nics_log_new_connections_to_nflog() {
+    let host = Netns::new();
+    ip(&["-n", &host.0, "link", "add", "br0", "type", "bridge"]);
+    ip(&["-n", &host.0, "link", "set", "br0", "up"]);
+    let a = Vm::new(&host, "192.168.88.1/24");
+    let b = Vm::new(&host, "192.168.88.2/24");
+    let c = Vm::new(&host, "192.168.88.3/24");
+    let _b_server = Proc(
+        b.ns.exec(&["python3", "-c", SERVER, "5432", "23"])
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let _c_server = Proc(
+        c.ns.exec(&["python3", "-c", SERVER, "80"])
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for("A can connect to B:5432", || {
+        a.connect("192.168.88.2", 5432)
+    })
+    .await;
+    wait_for("A can connect to C:80", || a.connect("192.168.88.3", 80)).await;
+
+    let tag = random_hex(12);
+    let nft = Nft::in_netns(&host.0);
+    let group = Uuid::new_v4();
+    // B: 그룹(5432 허용) + 관측, C: 그룹 없는 관측, A: 관측 아님(그룹 있음)
+    let mut b_nic = b.nic(&["in accept tcp 5432"]);
+    b_nic.observe = Some(Observe {
+        log: LogPolicy::default(),
+        tags: vec![LogTag {
+            verdict: Verdict::Allow,
+            rule: RuleRef::group(group, 0),
+        }],
+        only: false,
+    });
+    let mut c_nic = c.nic(&[]);
+    c_nic.observe = Some(Observe {
+        log: LogPolicy::default(),
+        tags: vec![],
+        only: true,
+    });
+    let a_nic = a.nic(&["in accept"]);
+    let limits = LogLimits {
+        group: 4231,
+        ..LogLimits::default()
+    };
+    let text = ruleset_with(
+        &tag,
+        &[a_nic.clone(), b_nic.clone(), c_nic.clone()],
+        &[],
+        &limits,
+    );
+    nft.apply(&text)
+        .await
+        .unwrap_or_else(|e| panic!("{e}\n{text}"));
+
+    let (ready, reader) = nflog_in(&host.0, 4231, 6);
+    ready.recv().unwrap();
+    assert!(a.connect("192.168.88.2", 5432), "allowed");
+    assert!(!a.connect("192.168.88.2", 23), "default in drops");
+    assert!(a.connect("192.168.88.3", 80), "observe only passes");
+    assert!(c.ping("192.168.88.1"), "observe only passes out");
+    let got = reader.join().unwrap();
+    let names = ifnames(&host.0);
+    let seen: BTreeSet<(String, String)> = got
+        .iter()
+        .map(|p| {
+            let port = if p.prefix.ends_with(" out") {
+                p.in_port()
+            } else {
+                p.out_port()
+            };
+            (p.prefix.clone(), names[&port.unwrap()].clone())
+        })
+        .collect();
+    let g = orbivisor_types::flow::group_prefix(group);
+    for want in [
+        (format!("ov1:a:{g}.0 in"), b.tap.clone()),
+        ("ov1:d:default-in in".to_string(), b.tap.clone()),
+        ("ov1:o:observe in".to_string(), c.tap.clone()),
+        ("ov1:o:observe out".to_string(), c.tap.clone()),
+    ] {
+        assert!(seen.contains(&want), "{want:?} not in {seen:?}");
+    }
+    // A는 관측 아님: A 쪽 체인의 기록이 없다(A로 들어오는 ping 응답은 맺은 연결).
+    assert!(seen.iter().all(|(_, tap)| *tap != a.tap), "{seen:?}");
+    // 페이로드는 snaplen 128 안
+    assert!(got.iter().all(|p| p.payload.len() <= 128));
+    assert!(counter(&host, &tag, &b.tap) >= 2);
+
+    // 상한 1/초·몰림 1: 짧은 연결 여럿 중 기록은 몇 개뿐이고 카운터는 모두 센다.
+    let limits = LogLimits {
+        group: 4231,
+        rate: 1,
+        burst: 1,
+    };
+    let text = ruleset_with(&tag, &[a_nic, b_nic, c_nic], &[], &limits);
+    nft.apply(&text).await.unwrap();
+    let before = counter(&host, &tag, &c.tap);
+    let (ready, reader) = nflog_in(&host.0, 4231, 4);
+    ready.recv().unwrap();
+    for _ in 0..8 {
+        assert!(a.connect("192.168.88.3", 80));
+    }
+    let got = reader.join().unwrap();
+    let counted = counter(&host, &tag, &c.tap) - before;
+    let logged = got
+        .iter()
+        .filter(|p| p.prefix == "ov1:o:observe in")
+        .count() as u64;
+    assert_eq!(counted, 8, "the counter sees every new connection");
+    assert!(
+        logged < counted,
+        "the limit drops some records ({logged} of {counted})"
+    );
     apply(&nft, &tag, vec![]).await;
 }

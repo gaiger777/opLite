@@ -153,6 +153,7 @@ async fn node_with(
         file_restore: None,
         hardware: None,
         known_ports: Default::default(),
+        flows: None,
     };
     tweak(&mut node);
     env.cluster.create(&node).await.unwrap();

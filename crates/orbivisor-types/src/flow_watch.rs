@@ -478,6 +478,20 @@ pub fn watch_status(
     }
 }
 
+/// 노드 수집기 상태(노드 status `flows` — 계획 89-3)를 관측 상태의 노드 줄에 옮긴다. 수집기 상태가 없는 노드는 앞 값을
+/// 그대로 둔다. 값은 노드 단위다(그 노드의 모든 관측 NIC에 걸친 마지막 기록·놓친 몫).
+pub fn fill_collector(
+    status: &mut FlowWatchStatus,
+    nodes: &BTreeMap<Uuid, crate::flow::NodeFlows>,
+) {
+    for n in &mut status.nodes {
+        if let Some(flows) = nodes.get(&n.node) {
+            n.last_record_ms = flows.last_record_ms;
+            n.sampled_pct = flows.sampled_pct;
+        }
+    }
+}
+
 /// 관측이 지금 덮는 VM(권한 확인용): VM 범위(`vms`·`folder`·`labels`)는 NIC가 없어도 그 VM(템플릿 포함 — 나중에 배포로
 /// 켜질 수 있다), 네트워크·그룹 범위는 덮인 NIC가 있는 VM
 pub fn watch_vms(spec: &FlowWatchSpec, world: &World<'_>) -> BTreeSet<Uuid> {
@@ -772,6 +786,22 @@ mod tests {
                     ..Default::default()
                 },
             ]
+        );
+        // 계획 89-3: 노드 수집기 상태가 있는 노드만 그 값으로 바꾼다.
+        let mut filled = status.clone();
+        let flows = BTreeMap::from([(
+            id(901),
+            crate::flow::NodeFlows {
+                last_record_ms: Some(77),
+                sampled_pct: Some(0),
+                ..Default::default()
+            },
+        )]);
+        fill_collector(&mut filled, &flows);
+        assert_eq!(filled.nodes[0], status.nodes[0]);
+        assert_eq!(
+            (filled.nodes[1].last_record_ms, filled.nodes[1].sampled_pct),
+            (Some(77), Some(0))
         );
         let spec = watch(json!({ "vms": [id(4), id(2)] }), NOW + 1, (true, true)).spec;
         assert_eq!(

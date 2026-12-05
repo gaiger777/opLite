@@ -73,6 +73,7 @@ async fn add_node(env: &Env, name: &str, edit: impl FnOnce(&mut Node)) -> Uuid {
         file_restore: None,
         hardware: None,
         known_ports: Default::default(),
+        flows: None,
     };
     edit(&mut node);
     env.cluster.create(&node).await.unwrap();

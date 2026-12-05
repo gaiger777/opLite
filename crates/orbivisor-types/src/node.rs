@@ -204,6 +204,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub hardware: Option<crate::hardware::HardwareStatus>,
+    /// 흐름 수집기 상태(계획 89-3). 관측 NIC가 있는 노드의 수집기가 1분에 한 번 바뀔 때만, 모든 노드가 `flow-observe`를
+    /// 알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub flows: Option<crate::flow::NodeFlows>,
 }
 
 /// 노드의 펌웨어 능력(계획 59). 스케줄러가 TPM·Secure Boot VM을 놓을 노드를 거른다.

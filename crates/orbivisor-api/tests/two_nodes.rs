@@ -536,6 +536,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         file_restore: None,
         hardware: None,
         known_ports: Default::default(),
+        flows: None,
     };
     r
 }

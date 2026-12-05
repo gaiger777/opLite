@@ -114,6 +114,8 @@ pub struct Config {
     pub vmware: VmwareSection,
     #[serde(default)]
     pub acme: AcmeSection,
+    #[serde(default)]
+    pub flows: FlowsSection,
     /// 시험 빌드(`starve-it`·`ha-it`·`migration-it`·`qemu-it`·`metrics-it`)에만 있다. 배포 빌드는 `[test]`를 모르는
     /// 키로 거부한다.
     #[cfg(any(
@@ -1099,6 +1101,66 @@ impl FileRestoreSection {
     }
 }
 
+/// 흐름 관측 수집(계획 89 §4.3): 단순 NIC(nftables) 기록 줄의 NFLOG 그룹과 줄마다 상한. 관측 NIC가 없으면 쓰이지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowsSection {
+    /// 기록 줄이 쓰는 NFLOG 그룹(1~65535 — 이 노드의 다른 NFLOG 사용과 겹치지 않게)
+    #[serde(default = "default_flows_nflog_group")]
+    pub nflog_group: u16,
+    /// 기록 줄마다(NIC마다 규칙 줄마다) 초당 기록 상한(1~10000). 넘친 새 연결은 기록하지 않고 `sampled`로 센다.
+    #[serde(default = "default_flows_rate")]
+    pub rate: u32,
+    /// 상한의 몰림(1~10000 패킷)
+    #[serde(default = "default_flows_burst")]
+    pub burst: u32,
+}
+
+fn default_flows_nflog_group() -> u16 {
+    orbivisor_driver::firewall::NFLOG_GROUP
+}
+
+fn default_flows_rate() -> u32 {
+    orbivisor_driver::firewall::LOG_RATE
+}
+
+fn default_flows_burst() -> u32 {
+    orbivisor_driver::firewall::LOG_BURST
+}
+
+impl Default for FlowsSection {
+    fn default() -> Self {
+        Self {
+            nflog_group: default_flows_nflog_group(),
+            rate: default_flows_rate(),
+            burst: default_flows_burst(),
+        }
+    }
+}
+
+impl FlowsSection {
+    fn validate(&self) -> anyhow::Result<()> {
+        if self.nflog_group == 0 {
+            anyhow::bail!("flows.nflog_group must be between 1 and 65535");
+        }
+        for (key, value) in [("rate", self.rate), ("burst", self.burst)] {
+            if !(1..=10_000).contains(&value) {
+                anyhow::bail!("flows.{key} must be between 1 and 10000");
+            }
+        }
+        Ok(())
+    }
+
+    /// 방화벽 규칙 글의 기록 줄 설정
+    pub fn limits(&self) -> orbivisor_driver::LogLimits {
+        orbivisor_driver::LogLimits {
+            group: self.nflog_group,
+            rate: self.rate,
+            burst: self.burst,
+        }
+    }
+}
+
 /// VMware 이전(계획 72 §7.4). 선택 VDDK 길: 운영자가 nbdkit(`vddk` 플러그인)과 VMware VDDK 라이브러리를 깔고 적는다.
 /// 둘 다 없으면 데이터스토어 `/folder` 범위 읽기만 쓴다(vSAN·vVols 디스크는 읽을 수 없다).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -1976,6 +2038,7 @@ impl Config {
         self.validate_vip(linux)?;
         self.file_restore.validate()?;
         self.vmware.validate()?;
+        self.flows.validate()?;
         if let Some(a) = self.api.http_listen
             && (a.port() == self.listen.port() || a.port() == self.cluster_listen.port())
         {
@@ -3749,6 +3812,32 @@ mod tests {
         assert!(err.starts_with("vmware.nbdkit"), "{err}");
         assert!(
             toml::from_str::<Config>("name = \"n\"\naddress = \"h\"\n[vmware]\nnope = 1").is_err()
+        );
+    }
+
+    /// 계획 89-3 `[flows]`: 기본은 NFLOG 그룹 4211·초당 200·몰림 100, 범위 밖은 거절.
+    #[test]
+    fn flows_section() {
+        let c = parse("name = \"n\"\naddress = \"h\"");
+        assert_eq!(c.flows.limits(), orbivisor_driver::LogLimits::default());
+        let c =
+            parse("name = \"n\"\naddress = \"h\"\n[flows]\nnflog_group = 9\nrate = 50\nburst = 5");
+        assert!(c.validate().is_ok());
+        assert_eq!(
+            c.flows.limits(),
+            orbivisor_driver::LogLimits {
+                group: 9,
+                rate: 50,
+                burst: 5
+            }
+        );
+        for bad in ["nflog_group = 0", "rate = 0", "burst = 10001"] {
+            let c = parse(&format!("name = \"n\"\naddress = \"h\"\n[flows]\n{bad}"));
+            let err = c.validate().unwrap_err().to_string();
+            assert!(err.starts_with("flows."), "{err}");
+        }
+        assert!(
+            toml::from_str::<Config>("name = \"n\"\naddress = \"h\"\n[flows]\nnope = 1").is_err()
         );
     }
 }

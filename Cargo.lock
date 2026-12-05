@@ -1837,6 +1837,7 @@ dependencies = [
  "orbivisor-restore",
  "orbivisor-store",
  "orbivisor-types",
+ "proptest",
  "rcgen",
  "rustix",
  "rustls",

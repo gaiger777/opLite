@@ -562,6 +562,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         file_restore: None,
         hardware: None,
         known_ports: Default::default(),
+        flows: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id

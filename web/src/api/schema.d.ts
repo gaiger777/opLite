@@ -14404,6 +14404,11 @@ export interface components {
                      *     없으면(옛 노드·위트니스) 모두 못 한다.
                      */
                     firmware_caps?: components["schemas"]["FirmwareCaps"];
+                    /**
+                     * @description 흐름 수집기 상태(계획 89-3). 관측 NIC가 있는 노드의 수집기가 1분에 한 번 바뀔 때만, 모든 노드가 `flow-observe`를
+                     *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
+                     */
+                    flows?: components["schemas"]["NodeFlows"];
                     /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                     ha?: components["schemas"]["NodeHa"];
                     /**
@@ -16708,6 +16713,39 @@ export interface components {
             /** Format: int64 */
             revision: number;
         };
+        /**
+         * @description 노드 흐름 수집기의 상태(계획 89-3 — 노드 status `flows`, 관측 NIC가 있거나 기록이 있었던 노드만). 수집기가 1분에 한 번
+         *     바뀔 때만 쓰고, 리더 정리가 관측 상태 `nodes[]`의 `last_record_ms`·`sampled_pct`로 옮긴다.
+         */
+        NodeFlows: {
+            /**
+             * Format: int64
+             * @description 마지막 기록 시각(유닉스 밀리초)
+             */
+            last_record_ms?: number;
+            /**
+             * @description 예산(초당 1만 줄·열쇠 상한)을 넘었다 — 관측 범위를 줄이거나 설정 `[flows] rate`를 낮추라는 표시
+             * @default false
+             */
+            overloaded: boolean;
+            /**
+             * Format: int64
+             * @description 수집기가 시작한 뒤 풀지 못한 기록 수(깨진 메시지·모르는 꼬리표·모르는 NIC)
+             * @default 0
+             */
+            parse_errors: number;
+            /**
+             * Format: int32
+             * @description 지난 1분의 초당 기록 수
+             * @default 0
+             */
+            records_per_s: number;
+            /**
+             * Format: int32
+             * @description 지난 1분에 상한으로 놓친 새 연결의 몫(백분율, 놓친 것이 없으면 0). 관측 NIC 카운터를 읽지 못했으면 없음.
+             */
+            sampled_pct?: number;
+        };
         /** @description `GET /forecast`의 노드 하나(그 노드 기록 그대로 — VM 옮기기 계단이 있을 수 있다) */
         NodeForecast: {
             cpu: components["schemas"]["Trend"];
@@ -17188,6 +17226,11 @@ export interface components {
              *     없으면(옛 노드·위트니스) 모두 못 한다.
              */
             firmware_caps?: components["schemas"]["FirmwareCaps"];
+            /**
+             * @description 흐름 수집기 상태(계획 89-3). 관측 NIC가 있는 노드의 수집기가 1분에 한 번 바뀔 때만, 모든 노드가 `flow-observe`를
+             *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
+             */
+            flows?: components["schemas"]["NodeFlows"];
             /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
             ha?: components["schemas"]["NodeHa"];
             /**
@@ -20435,6 +20478,11 @@ export interface components {
                  *     없으면(옛 노드·위트니스) 모두 못 한다.
                  */
                 firmware_caps?: components["schemas"]["FirmwareCaps"];
+                /**
+                 * @description 흐름 수집기 상태(계획 89-3). 관측 NIC가 있는 노드의 수집기가 1분에 한 번 바뀔 때만, 모든 노드가 `flow-observe`를
+                 *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
+                 */
+                flows?: components["schemas"]["NodeFlows"];
                 /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                 ha?: components["schemas"]["NodeHa"];
                 /**

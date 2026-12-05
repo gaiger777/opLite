@@ -13,6 +13,7 @@ pub mod migration;
 pub mod mock;
 pub mod mounts;
 pub mod net;
+pub mod nflog;
 pub mod ovn;
 pub mod qemu;
 pub mod replication;
@@ -26,7 +27,9 @@ pub use backup_serve::{
 };
 pub use distro::Distro;
 pub use error::DriverError;
-pub use firewall::{Firewall, FirewallNic, Nft, RemoteSet, ruleset};
+pub use firewall::{
+    Firewall, FirewallNic, LogLimits, Nft, Observe, RemoteSet, ruleset, ruleset_with,
+};
 pub use hostcheck::{
     IpLink, LLDP_TIMEOUT, LinkProbe, NetFs, PING_TIMEOUT, PROBE_TIMEOUT, Paths, ProbeError,
     ProcBonding, ProcPort, RBD_PROBE_TIMEOUT, attach_lldp, bond_detail, bond_status, find_in_path,
