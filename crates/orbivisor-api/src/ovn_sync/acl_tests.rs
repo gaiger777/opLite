@@ -693,6 +693,61 @@ async fn remote_groups_become_address_sets() {
     assert!(plan(&w3, &nb.read().await).is_empty());
 }
 
+/// 집합 이름의 그룹 부분이 바뀌면(계획 89 합치기 — `group_prefix`를 id 앞 12자에서 끝 12자로 바꾼 판으로 올림) 새 이름의
+/// 집합을 먼저 만들고 ACL을 그리로 옮긴 뒤, 옛 이름의 집합은 다음 차례에 지운다(가리키는 ACL이 없는 순간 없음).
+#[tokio::test]
+async fn renamed_address_sets_replace_the_old_ones() {
+    let nb = Nb::new().await;
+    let mut groups = vec![
+        group("app", json!([])),
+        group(
+            "db",
+            json!([{"direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432", "remote_group": "app"}]),
+        ),
+    ];
+    let vms = [vm("a", 2, &["app"]), vm("d", 3, &["db"])];
+    let w = want(&vms, &groups);
+    nb.sync(&w, "1:1").await;
+    let old = address_set_base(TAG, groups[0].id);
+    // 같은 그룹이 다른 이름을 받는다(옛 판의 이름 → 새 판의 이름과 같은 상황).
+    groups[0].id = uuid::Uuid::now_v7();
+    let new = address_set_base(TAG, groups[0].id);
+    assert_ne!(old, new);
+    let w2 = want(&vms, &groups);
+    let names = |nb_rows: Vec<serde_json::Map<String, Value>>| -> Vec<String> {
+        let mut n: Vec<String> = nb_rows
+            .iter()
+            .map(|r| r["name"].as_str().unwrap().to_string())
+            .collect();
+        n.sort();
+        n
+    };
+    nb.sync(&w2, "1:2").await;
+    let mut both = vec![
+        format!("{old}_ip4"),
+        format!("{old}_ip6"),
+        format!("{new}_ip4"),
+        format!("{new}_ip6"),
+    ];
+    both.sort();
+    assert_eq!(
+        names(nb.rows("Address_Set")),
+        both,
+        "the old sets stay one round"
+    );
+    assert!(
+        nb.rows("ACL")
+            .iter()
+            .all(|a| !a["match"].as_str().unwrap().contains(&old)),
+        "ACLs moved to the new sets"
+    );
+    nb.sync(&w2, "1:3").await;
+    let mut fresh = vec![format!("{new}_ip4"), format!("{new}_ip6")];
+    fresh.sort();
+    assert_eq!(names(nb.rows("Address_Set")), fresh);
+    assert!(plan(&w2, &nb.read().await).is_empty());
+}
+
 /// 지울 주소 집합을 읽은 우리 ACL이 아직 가리키면(앞 Port_Group 묶음 실패) 두고, 이름이 앞부분만 같은 집합은 상관없다.
 #[test]
 fn address_sets_still_referenced_are_kept() {

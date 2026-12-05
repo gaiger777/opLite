@@ -101,7 +101,7 @@ pub fn meter_name(tag: &str) -> String {
     format!("opl_{tag}_flowlog")
 }
 
-/// 원격 그룹 `id`의 `Address_Set` 이름 앞부분 `opl_<태그>_sg_<id 앞 12자>`(뒤에 `_ip4`·`_ip6`, 계획 89 §7.1)
+/// 원격 그룹 `id`의 `Address_Set` 이름 앞부분 `opl_<태그>_sg_<id 끝 12자>`(뒤에 `_ip4`·`_ip6`, 계획 89 §7.1)
 pub fn address_set_base(tag: &str, id: uuid::Uuid) -> String {
     format!("opl_{tag}_sg_{}", group_prefix(id))
 }

@@ -2,7 +2,7 @@
 //! 흐름 한 칸의 열쇠([`FlowKey`])와 값([`FlowRecord`]), 판정([`Verdict`]), 풀린 상대([`PeerRef`]).
 //!
 //! 꼬리표 꼴은 `ov1:<판정>:<규칙>` — 판정 `a`(허용)·`d`(막음)·`w`(막을 뻔함 — 기록만 그룹)·`o`(관측만), 규칙은
-//! `<그룹 id 앞 12자>.<그룹 안 순번(0부터)>` 또는 `default-in`·`default-out`·`missing`·`observe`. 사용자 글자는 들어가지
+//! `<그룹 id 끝 12자>.<그룹 안 순번(0부터)>` 또는 `default-in`·`default-out`·`missing`·`observe`. 사용자 글자는 들어가지
 //! 않는다(그룹 이름이 아니라 id). nftables `log prefix`(127자)와 OVN ACL `name`(63자) 안에 늘 든다.
 
 use std::fmt;
@@ -53,11 +53,11 @@ impl Verdict {
     }
 }
 
-/// 판정한 규칙의 자리. `"<그룹 id 앞 12자>.<순번>"`·`"default-in"`·`"default-out"`·`"missing"`·`"observe"`로 직렬화한다.
+/// 판정한 규칙의 자리. `"<그룹 id 끝 12자>.<순번>"`·`"default-in"`·`"default-out"`·`"missing"`·`"observe"`로 직렬화한다.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum RuleRef {
-    /// 그룹 규칙: 그룹 id 앞 12자(소문자 16진수 — [`group_prefix`])와 그룹 안 순번(0부터)
+    /// 그룹 규칙: 그룹 id 끝 12자(소문자 16진수 — [`group_prefix`])와 그룹 안 순번(0부터)
     Group { group: String, index: u16 },
     /// 맞는 들어오기 규칙이 없어 기본 막기
     DefaultIn,
@@ -69,9 +69,10 @@ pub enum RuleRef {
     Observe,
 }
 
-/// 그룹 id의 꼬리표 이름(소문자 16진수 앞 12자). nftables 집합 `sg_<이것>_v4`·OVN `Address_Set`도 같은 것을 쓴다.
+/// 그룹 id의 꼬리표 이름(소문자 16진수 끝 12자). nftables 집합 `sg_<이것>_v4`·OVN `Address_Set`도 같은 것을 쓴다.
+/// 앞 12자는 UUIDv7의 밀리초 시각이라 같은 밀리초에 만든 그룹끼리 겹친다 — 끝 12자(48비트)는 무작위 부분이다.
 pub fn group_prefix(id: Uuid) -> String {
-    id.simple().to_string()[..12].to_string()
+    id.simple().to_string()[20..].to_string()
 }
 
 impl RuleRef {
@@ -215,7 +216,7 @@ pub struct FlowKey {
     /// tcp·udp는 목적지(서버) 포트, icmp·icmpv6은 형, 그 밖은 0
     pub port: u16,
     pub verdict: Verdict,
-    #[cfg_attr(feature = "openapi", schema(value_type = String, example = "3f2a9c01b2d4.0"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, example = "0c1d2e3f4a5b.0"))]
     pub rule: RuleRef,
 }
 
@@ -315,12 +316,12 @@ mod tests {
             (
                 Verdict::Allow,
                 RuleRef::group(id(), 0),
-                "ov1:a:3f2a9c01b2d4.0",
+                "ov1:a:0c1d2e3f4a5b.0",
             ),
             (
                 Verdict::Deny,
                 RuleRef::group(id(), 199),
-                "ov1:d:3f2a9c01b2d4.199",
+                "ov1:d:0c1d2e3f4a5b.199",
             ),
             (Verdict::WouldDeny, RuleRef::DefaultIn, "ov1:w:default-in"),
             (Verdict::Allow, RuleRef::DefaultOut, "ov1:a:default-out"),
@@ -336,7 +337,20 @@ mod tests {
         }
         assert!(RuleRef::group(id(), 3).is_group(id()));
         assert!(!RuleRef::DefaultIn.is_group(id()));
-        assert_eq!(group_prefix(id()), "3f2a9c01b2d4");
+        assert_eq!(group_prefix(id()), "0c1d2e3f4a5b");
+    }
+
+    /// 같은 밀리초에 만든 그룹(UUIDv7 앞 48비트가 같음)도 꼬리표·집합 이름이 다르다.
+    #[test]
+    fn groups_made_in_the_same_millisecond_get_different_prefixes() {
+        let ts = uuid::Timestamp::from_unix(uuid::NoContext, 1_765_000_000, 123_000_000);
+        let a = Uuid::new_v7(ts);
+        let b = Uuid::new_v7(ts);
+        assert_eq!(a.simple().to_string()[..12], b.simple().to_string()[..12]);
+        assert_ne!(group_prefix(a), group_prefix(b));
+        assert_ne!(RuleRef::group(a, 0), RuleRef::group(b, 0));
+        assert!(!RuleRef::group(a, 0).is_group(b));
+        assert_eq!(group_prefix(a).len(), 12);
     }
 
     #[test]
@@ -391,7 +405,7 @@ mod tests {
         };
         let json = json!({
             "vm": id(), "nic": 0, "dir": "in", "peer": "10.0.0.5/32", "proto": 6, "port": 5432,
-            "verdict": "would_deny", "rule": "3f2a9c01b2d4.2", "count": 3, "first_ms": 1, "last_ms": 2,
+            "verdict": "would_deny", "rule": "0c1d2e3f4a5b.2", "count": 3, "first_ms": 1, "last_ms": 2,
             "peer_ref": { "kind": "vm", "id": id(), "nic": 1 }
         });
         assert_eq!(serde_json::to_value(&record).unwrap(), json);

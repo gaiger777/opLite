@@ -80,7 +80,7 @@ pub fn log_prefix(tag: &LogTag, dir: FlowDir) -> String {
 }
 
 /// 원격 그룹 규칙(`Rule.remote_group`)이 가리키는 그룹과 그 구성원 주소(계획 89 §7.1). 테이블 안 이름 있는 집합
-/// `sg_<id 앞 12자>_v4`·`_v6`이 된다. 구성원이 바뀌면 집합 원소만 바뀌고 규칙 줄은 그대로다.
+/// `sg_<id 끝 12자>_v4`·`_v6`이 된다. 구성원이 바뀌면 집합 원소만 바뀌고 규칙 줄은 그대로다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteSet {
     /// 그룹 이름(규칙의 `remote_group`)
@@ -327,7 +327,7 @@ fn safe_ifname(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
 }
 
-/// 원격 그룹 집합 이름의 앞부분 `sg_<그룹 id 앞 12자>`(뒤에 `_v4`·`_v6`)
+/// 원격 그룹 집합 이름의 앞부분 `sg_<그룹 id 끝 12자>`(뒤에 `_v4`·`_v6`)
 fn set_name(id: Uuid) -> String {
     format!("sg_{}", group_prefix(id))
 }
@@ -821,24 +821,24 @@ mod tests {
         ];
         let text = ruleset("abc", &[nic("op0n0", "52:54:00:aa:bb:cc", rules)], &sets);
         let expected_sets = "table bridge opl_abc {\n\
-             \tset sg_3f2a9c01b2d4_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n\
+             \tset sg_0c1d2e3f4a5b_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n\
              \t\telements = { 10.1.0.5, 10.1.0.6 }\n\t}\n\
-             \tset sg_3f2a9c01b2d4_v6 {\n\t\ttype ipv6_addr\n\t\tflags interval\n\
+             \tset sg_0c1d2e3f4a5b_v6 {\n\t\ttype ipv6_addr\n\t\tflags interval\n\
              \t\telements = { fd00::5 }\n\t}\n\
              \tchain o_op0n0 {\n";
         assert!(text.contains(expected_sets), "{text}");
         assert!(!text.contains("sg_aaaaaaaab2d4"), "{text}");
         let inn = format!(
             "\tchain i_op0n0 {{\n{IN_HEAD}\
-             \t\tmeta protocol ip ip saddr @sg_3f2a9c01b2d4_v4 meta l4proto tcp th dport 5432 accept\n\
-             \t\tmeta protocol ip6 ip6 saddr @sg_3f2a9c01b2d4_v6 meta l4proto tcp th dport 5432 accept\n\
-             \t\tmeta protocol ip ip saddr @sg_3f2a9c01b2d4_v4 meta l4proto icmp accept\n\
+             \t\tmeta protocol ip ip saddr @sg_0c1d2e3f4a5b_v4 meta l4proto tcp th dport 5432 accept\n\
+             \t\tmeta protocol ip6 ip6 saddr @sg_0c1d2e3f4a5b_v6 meta l4proto tcp th dport 5432 accept\n\
+             \t\tmeta protocol ip ip saddr @sg_0c1d2e3f4a5b_v4 meta l4proto icmp accept\n\
              \t\tdrop\n\t}}\n"
         );
         assert!(text.contains(&inn), "{text}");
         assert!(
             text.contains(
-                "\t\tmeta protocol ip6 ip6 daddr @sg_3f2a9c01b2d4_v6 meta l4proto ipv6-icmp drop\n\t}\n"
+                "\t\tmeta protocol ip6 ip6 daddr @sg_0c1d2e3f4a5b_v6 meta l4proto ipv6-icmp drop\n\t}\n"
             ),
             "{text}"
         );
@@ -856,12 +856,12 @@ mod tests {
         let text = ruleset("abc", &[nic("op0n0", "52:54:00:aa:bb:cc", rules)], &empty);
         assert!(
             text.contains(
-                "\tset sg_3f2a9c01b2d4_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t}\n"
+                "\tset sg_0c1d2e3f4a5b_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t}\n"
             ),
             "{text}"
         );
         assert!(!text.contains("elements = {  }"), "{text}");
-        assert!(text.contains("\t\tmeta protocol ip6 ip6 saddr @sg_3f2a9c01b2d4_v6 accept\n"));
+        assert!(text.contains("\t\tmeta protocol ip6 ip6 saddr @sg_0c1d2e3f4a5b_v6 accept\n"));
     }
 
     /// 계획 89 §7.2: 기록만 규칙은 기록 줄(상한 + NFLOG, 꼬리표) 뒤 통과 줄, 모두 기록만인 NIC의 들어오기 기본 막기도 기록 뒤
@@ -887,14 +887,14 @@ mod tests {
         let text = ruleset("abc", &[n], &[]);
         let out = format!(
             "\tchain o_op0n0 {{\n{}\
-             \t\tmeta protocol ip ip daddr 10.0.0.0/8 limit rate 200/second burst 100 packets log prefix \"ov1:w:3f2a9c01b2d4.2 out\" group 4211 snaplen 128\n\
+             \t\tmeta protocol ip ip daddr 10.0.0.0/8 limit rate 200/second burst 100 packets log prefix \"ov1:w:0c1d2e3f4a5b.2 out\" group 4211 snaplen 128\n\
              \t\tmeta protocol ip ip daddr 10.0.0.0/8 return\n\t}}\n",
             out_head("52:54:00:aa:bb:cc")
         );
         assert!(text.contains(&out), "{text}");
         let inn = format!(
             "\tchain i_op0n0 {{\n{IN_HEAD}\
-             \t\tmeta l4proto tcp th dport 22 limit rate 200/second burst 100 packets log prefix \"ov1:w:3f2a9c01b2d4.0 in\" group 4211 snaplen 128\n\
+             \t\tmeta l4proto tcp th dport 22 limit rate 200/second burst 100 packets log prefix \"ov1:w:0c1d2e3f4a5b.0 in\" group 4211 snaplen 128\n\
              \t\tmeta l4proto tcp th dport 22 accept\n\
              \t\tmeta l4proto tcp th dport 80 accept\n\
              \t\tlimit rate 200/second burst 100 packets log prefix \"ov1:w:default-in in\" group 4211 snaplen 128\n\
@@ -983,10 +983,10 @@ mod tests {
              \t\t{din}\n\
              \t\tdrop\n\t}}\n",
             out = out_head("52:54:00:aa:bb:cc"),
-            d2 = log("ov1:d:3f2a9c01b2d4.2 out"),
+            d2 = log("ov1:d:0c1d2e3f4a5b.2 out"),
             dout = log("ov1:a:default-out out"),
-            a0 = log("ov1:a:3f2a9c01b2d4.0 in"),
-            d1 = log("ov1:d:3f2a9c01b2d4.1 in"),
+            a0 = log("ov1:a:0c1d2e3f4a5b.0 in"),
+            d1 = log("ov1:d:0c1d2e3f4a5b.1 in"),
             din = log("ov1:d:default-in in"),
         );
         assert!(text.starts_with(&expected), "{text}");
@@ -1005,7 +1005,7 @@ mod tests {
         let text = ruleset("abc", &[watched], &[]);
         assert!(!text.contains("ov1:a:"), "{text}");
         assert!(
-            text.contains("log prefix \"ov1:d:3f2a9c01b2d4.1 in\" group 4211"),
+            text.contains("log prefix \"ov1:d:0c1d2e3f4a5b.1 in\" group 4211"),
             "{text}"
         );
         assert!(
@@ -1067,7 +1067,7 @@ mod tests {
         let text = ruleset("abc", &[n], &[]);
         let inn = format!(
             "\tchain i_op0n0 {{\n{IN_HEAD}\
-             \t\tmeta l4proto tcp th dport 22 ct state new counter name \"fl_op0n0\" limit rate 200/second burst 100 packets log prefix \"ov1:w:3f2a9c01b2d4.0 in\" group 4211 snaplen 128\n\
+             \t\tmeta l4proto tcp th dport 22 ct state new counter name \"fl_op0n0\" limit rate 200/second burst 100 packets log prefix \"ov1:w:0c1d2e3f4a5b.0 in\" group 4211 snaplen 128\n\
              \t\tmeta l4proto tcp th dport 22 accept\n\
              \t\tct state new counter name \"fl_op0n0\" limit rate 200/second burst 100 packets log prefix \"ov1:w:default-in in\" group 4211 snaplen 128\n\
              \t\taccept\n\t}}\n"
