@@ -195,6 +195,8 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 ### 88-4 리뷰 1
 - `k8s credentials`가 사용자를 새로 만들 때만 grant를 걸어, 앞 실행이 grant 도중 멈추면 다시 불러도 빠진 grant가 채워지지 않던 것 — 사용자의 grant를 읽어 빠진
   것만 더한다(역할·대상 종류·id로 견줌, 시험 `grants_compare_by_role_and_target`).
+- 웹 감사 동작 이름표에 88-2·88-3의 새 쓰기 경로 넷(`POST /vms/{key}/disks`, `DELETE /vms/{key}/disks/{volume}`, `POST /volume-snapshots`,
+  `DELETE /volume-snapshots/{key}`)이 빠져 `audit/describe.test.ts`의 "바꾸는 경로는 모두 이름이 있다" 시험이 지던 것 — en·ko 이름을 더했다(전체 vitest로 찾음).
 - 본 것(고칠 것 없음): 울타리 토큰이 PUT·만들기로 울타리 밖 볼륨을 디스크로 넣는 길은 `check_attachments`가 막는다, LB 고치기에는 레이블 칸이 없다, 울타리
   토큰은 기능이 있을 때만 생기므로 복제 Task의 새 칸(`CloneOverrides.labels`)이 옛 노드에 가지 않는다, 원격 복제의 스펙 견주기(`copied_spec`)는 두 쪽을 같이
   가려 `user_data` 가림이 어긋남을 만들지 않는다.
@@ -202,5 +204,4 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 ### 88-4 시험
 - 이 Mac: types 964·api lib 808·api 통합 전부(새 `k8s_fence.rs` 5 — 울타리 행렬·`?label=`·만료 401과 마지막 사용·`user_data` 가림 왕복·섞인 판 409, `clones.rs` 1 —
   복제 레이블·디스크 레이블·scsi·설명 길이), orbivisord(기능 목록·`data-format`)·orbivisorctl(새 `k8s` 4 — 표·이름·Secret YAML 스냅숏·grant 견주기) 통과. 바뀐 시험:
-  `cloud_init.rs`·`watch.rs`(쓰기 권한자도 `user_data` 가림), `manifest.rs`(`user_data`는 `secretFrom` 칸). web typecheck·eslint·vitest(accounts·rules·alerts·tasks·i18n —
-  토큰 열 시험 1). fmt·clippy `-D warnings` 깨끗.
+  `cloud_init.rs`·`watch.rs`(쓰기 권한자도 `user_data` 가림), `manifest.rs`(`user_data`는 `secretFrom` 칸). web typecheck·eslint·전체 vitest 3,606(토큰 열 시험 1). fmt·clippy `-D warnings` 깨끗.
