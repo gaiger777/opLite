@@ -199,6 +199,8 @@ type fixture struct {
 	cluster *clusterv1.Cluster
 	oc      *infrav1.OrbivisorCluster
 	capi    *orbclient.Client
+	// lbFolder is the id of the network folder testLBFolder
+	lbFolder string
 }
 
 const (
@@ -206,6 +208,7 @@ const (
 	testBridge   = "k8s-bridge"
 	testTemplate = "node-image"
 	testZone     = "zone-a"
+	testLBFolder = "k8s-lb"
 )
 
 func newFixture(t *testing.T, endpoint infrav1.EndpointSpec, devserverArgs ...string) *fixture {
@@ -248,11 +251,17 @@ func newFixture(t *testing.T, endpoint infrav1.EndpointSpec, devserverArgs ...st
 		},
 	}, &tmpl))
 	must(t, a.Send(ctx, "POST", "/vms/"+tmpl.ID+"/template", nil, nil))
+	// The load balancers' network folder (`k8s credentials --lb-network`): the token may make load
+	// balancers there only (plan 88-11 — the lab e2e found the endpoint's at the root refused).
+	var lbFolder struct{ ID string }
+	must(t, a.Send(ctx, "POST", "/folders", map[string]any{"name": testLBFolder, "kind": "network"}, &lbFolder))
+	f.lbFolder = lbFolder.ID
 	s.ExtendCAPI(t, f.creds,
 		orbtest.Grant{Role: "k8s-clone", Privileges: []string{"vm.clone", "system.read"}, Target: orbtest.ObjectTarget("vm", tmpl.ID)},
 		orbtest.Grant{Role: "k8s-assign", Privileges: []string{"network.assign", "system.read"}, Target: orbtest.ObjectTarget("network", network.ID)},
 		orbtest.Grant{Role: "k8s-assign", Privileges: []string{"network.assign", "system.read"}, Target: orbtest.ObjectTarget("network", bridge.ID)},
-		orbtest.Grant{Role: "k8s-lb", Privileges: []string{"network.config", "network.assign", "system.read"}, Target: orbtest.RootTarget()},
+		orbtest.Grant{Role: "k8s-lb", Privileges: []string{"network.config", "network.assign", "system.read"},
+			Target: map[string]any{"type": "folder", "id": lbFolder.ID}},
 		orbtest.Grant{Role: "k8s-cluster-read", Privileges: []string{"cluster.read", "system.read"}, Target: orbtest.RootTarget()},
 	)
 	f.capi, err = s.Client(f.creds.CAPI, "capi")
@@ -395,7 +404,7 @@ func (f *fixture) get(t *testing.T, om *infrav1.OrbivisorMachine) *infrav1.Orbiv
 func TestClusterAndMachineLife(t *testing.T) {
 	needEnv(t)
 	ctx := context.Background()
-	f := newFixture(t, infrav1.EndpointSpec{LoadBalancer: &infrav1.LoadBalancerEndpoint{Network: testNet}})
+	f := newFixture(t, infrav1.EndpointSpec{LoadBalancer: &infrav1.LoadBalancerEndpoint{Network: testNet, Folder: "/" + testLBFolder}})
 	oc := f.provisioned(t)
 
 	// Webhook defaults.
@@ -405,7 +414,8 @@ func TestClusterAndMachineLife(t *testing.T) {
 	}
 	lb, err := api{f.capi}.loadBalancer(ctx, "k8s-c1-apiserver")
 	must(t, err)
-	if lb.Labels[naming.ClusterLabel] != "c1" || lb.Labels[naming.ManagedByLabel] != naming.ManagedByValue || lb.Spec.VIP == "" {
+	if lb.Labels[naming.ClusterLabel] != "c1" || lb.Labels[naming.ManagedByLabel] != naming.ManagedByValue || lb.Spec.VIP == "" ||
+		lb.Spec.Folder != f.lbFolder {
 		t.Fatalf("load balancer %+v", lb)
 	}
 	if oc.Spec.ControlPlaneEndpoint.Host != lb.Spec.VIP || oc.Spec.ControlPlaneEndpoint.Port != 6443 {

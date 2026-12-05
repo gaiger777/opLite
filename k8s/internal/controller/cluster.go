@@ -184,6 +184,11 @@ func (r *ClusterReconciler) reconcileLoadBalancer(ctx context.Context, s *sessio
 		if spec.ExternalNetwork != "" {
 			want.Spec.External = &lbExternal{Network: spec.ExternalNetwork}
 		}
+		if spec.Folder != "" {
+			if want.Spec.Folder, err = s.FolderByPath(ctx, spec.Folder); err != nil {
+				return fmt.Errorf("endpoint.loadBalancer.folder: %w", err)
+			}
+		}
 		lb, err = s.createLoadBalancer(ctx, want)
 		if orbclient.HasCode(err, orbclient.CodeNameTaken, orbclient.CodeAlreadyExists) {
 			// Taken by a load balancer this token cannot see.

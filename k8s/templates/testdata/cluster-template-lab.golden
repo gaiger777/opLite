@@ -25,6 +25,7 @@ metadata:
 spec:
   endpoint:
     loadBalancer:
+      folder: network:/k8s
       network: k8s-vip
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1

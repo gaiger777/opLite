@@ -94,6 +94,12 @@ type LoadBalancerEndpoint struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=63
 	ExternalNetwork string `json:"externalNetwork,omitempty"`
+	// folder is the network folder the load balancer goes to: a path ("/k8s", "workspace:/team/k8s") or
+	// a folder id — the --lb-network of `orbivisorctl k8s credentials`, where the credentials may make
+	// load balancers. Empty: the root of the network tree (the token then needs network.config there).
+	// +optional
+	// +kubebuilder:validation:MaxLength=255
+	Folder string `json:"folder,omitempty"`
 	// port is the listener and API server port. Default 6443.
 	// +optional
 	// +kubebuilder:validation:Minimum=1

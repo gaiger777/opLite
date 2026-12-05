@@ -117,6 +117,8 @@ type loadBalancer struct {
 }
 
 type lbSpec struct {
+	// Folder is the network folder id ("" = the root of the network tree).
+	Folder    string       `json:"folder,omitempty"`
 	Network   string       `json:"network"`
 	VIP       string       `json:"vip,omitempty"`
 	External  *lbExternal  `json:"external,omitempty"`

@@ -2,12 +2,13 @@
 #
 # Before `clusterctl generate cluster`:
 #   orbivisorctl k8s credentials create ${CLUSTER_NAME} --pool ${ORBIVISOR_POOL} --network ${ORBIVISOR_NETWORK} \
-#     --lb-network <network folder of ORBIVISOR_LB_NETWORK> --template ${ORBIVISOR_TEMPLATE}
+#     --lb-network ${ORBIVISOR_LB_FOLDER} --template ${ORBIVISOR_TEMPLATE}
 # and apply its orbivisor-capi-credentials Secret into ${NAMESPACE} (the CSI and CCM Secrets go into the
 # workload cluster — cluster-template-crs.yaml does that).
 #
 # Variables: ORBIVISOR_TEMPLATE (node image template VM), ORBIVISOR_POOL, ORBIVISOR_NETWORK (SDN network of
 # the nodes), ORBIVISOR_LB_NETWORK (SDN network behind a router for the API server VIP; may be the nodes'),
+# ORBIVISOR_LB_FOLDER (network folder of the load balancers — the credentials' --lb-network, e.g. network:/k8s),
 # KUBERNETES_VERSION; optional POD_CIDR, ORBIVISOR_{CONTROL_PLANE,WORKER}_{VCPUS,MEMORY_MIB,DISK_GIB}.
 apiVersion: cluster.x-k8s.io/v1beta2
 kind: Cluster
@@ -37,6 +38,7 @@ spec:
   endpoint:
     loadBalancer:
       network: ${ORBIVISOR_LB_NETWORK}
+      folder: ${ORBIVISOR_LB_FOLDER}
       # externalNetwork: <provider network> gives the VIP an external address too (the endpoint then).
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1

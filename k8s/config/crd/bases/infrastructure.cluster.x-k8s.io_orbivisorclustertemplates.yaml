@@ -140,6 +140,13 @@ spec:
                                   external network); the endpoint is then the external VIP.
                                 maxLength: 63
                                 type: string
+                              folder:
+                                description: |-
+                                  folder is the network folder the load balancer goes to: a path ("/k8s", "workspace:/team/k8s") or
+                                  a folder id — the --lb-network of `orbivisorctl k8s credentials`, where the credentials may make
+                                  load balancers. Empty: the root of the network tree (the token then needs network.config there).
+                                maxLength: 255
+                                type: string
                               network:
                                 description: |-
                                   network is the VIP network (an SDN network with an IPv4 subnet behind a router). The control plane

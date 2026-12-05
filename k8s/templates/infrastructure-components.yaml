@@ -131,6 +131,13 @@ spec:
                           external network); the endpoint is then the external VIP.
                         maxLength: 63
                         type: string
+                      folder:
+                        description: |-
+                          folder is the network folder the load balancer goes to: a path ("/k8s", "workspace:/team/k8s") or
+                          a folder id — the --lb-network of `orbivisorctl k8s credentials`, where the credentials may make
+                          load balancers. Empty: the root of the network tree (the token then needs network.config there).
+                        maxLength: 255
+                        type: string
                       network:
                         description: |-
                           network is the VIP network (an SDN network with an IPv4 subnet behind a router). The control plane
@@ -455,6 +462,13 @@ spec:
                                   externalNetwork gives the load balancer an external VIP on that provider network (the router's
                                   external network); the endpoint is then the external VIP.
                                 maxLength: 63
+                                type: string
+                              folder:
+                                description: |-
+                                  folder is the network folder the load balancer goes to: a path ("/k8s", "workspace:/team/k8s") or
+                                  a folder id — the --lb-network of `orbivisorctl k8s credentials`, where the credentials may make
+                                  load balancers. Empty: the root of the network tree (the token then needs network.config there).
+                                maxLength: 255
                                 type: string
                               network:
                                 description: |-
@@ -1169,7 +1183,7 @@ spec:
         - --health-probe-bind-address=:9440
         - --webhook-port=9443
         - --webhook-cert-dir=/tmp/k8s-webhook-server/serving-certs
-        image: ${ORBIVISOR_CAPI_IMAGE:=orbivisor-capi:dev}
+        image: ${ORBIVISOR_CAPI_IMAGE:=docker.io/library/orbivisor-capi:dev}
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:

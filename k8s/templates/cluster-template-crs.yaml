@@ -10,6 +10,7 @@
 #
 # Variables: ORBIVISOR_TEMPLATE (node image template VM), ORBIVISOR_POOL, ORBIVISOR_NETWORK (SDN network of
 # the nodes), ORBIVISOR_LB_NETWORK (SDN network behind a router for the API server VIP; may be the nodes'),
+# ORBIVISOR_LB_FOLDER (network folder of the load balancers — the credentials' --lb-network, e.g. network:/k8s),
 # KUBERNETES_VERSION; optional POD_CIDR, ORBIVISOR_{CONTROL_PLANE,WORKER}_{VCPUS,MEMORY_MIB,DISK_GIB}.
 apiVersion: cluster.x-k8s.io/v1beta2
 kind: Cluster
@@ -41,6 +42,7 @@ spec:
   endpoint:
     loadBalancer:
       network: ${ORBIVISOR_LB_NETWORK}
+      folder: ${ORBIVISOR_LB_FOLDER}
       # externalNetwork: <provider network> gives the VIP an external address too (the endpoint then).
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1

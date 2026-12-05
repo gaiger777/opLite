@@ -102,7 +102,7 @@ func TestClusterTemplates(t *testing.T) {
 		cmd.Env = []string{
 			"HOME=" + home, "PATH=" + os.Getenv("PATH"), "CLUSTERCTL_DISABLE_VERSIONCHECK=true",
 			"ORBIVISOR_TEMPLATE=ubuntu-k8s", "ORBIVISOR_POOL=ceph", "ORBIVISOR_NETWORK=k8s-net",
-			"ORBIVISOR_LB_NETWORK=k8s-vip", "CONTROL_PLANE_ENDPOINT_IP=192.0.2.10",
+			"ORBIVISOR_LB_NETWORK=k8s-vip", "ORBIVISOR_LB_FOLDER=network:/k8s", "CONTROL_PLANE_ENDPOINT_IP=192.0.2.10",
 		}
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
