@@ -1056,6 +1056,36 @@ jobs:
         working-directory: terraform
         run: TF_ACC=1 go test ./internal/provider/ -count=1 -v -timeout 30m
 
+  # 계획 88-5: 쿠버네티스 연동(k8s/, Go — CSI·CCM·CAPI) — go mod verify·gofmt·go vet·staticcheck·govulncheck(판은
+  # k8s/versions.env), 단위·OpenAPI 스키마 맞춤, orbivisor-devserver(가짜 하이퍼바이저·메모리 스토리지)에 대고 손님·울타리 시험
+  k8s:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26.11
+          cache-dependency-path: k8s/go.mod
+      - name: OpenSSL headers (native-tls)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config
+      - name: orbivisor-devserver and the OpenAPI document
+        run: |
+          cargo build -p orbivisord --features devserver --bin orbivisor-devserver
+          cargo run -q -p orbivisor-api --bin orbivisor-api-openapi > "$RUNNER_TEMP/openapi.json"
+          echo "ORBIVISOR_DEVSERVER=$PWD/target/debug/orbivisor-devserver" >> "$GITHUB_ENV"
+          echo "ORBIVISOR_OPENAPI=$RUNNER_TEMP/openapi.json" >> "$GITHUB_ENV"
+      - name: go mod verify, gofmt, go vet, staticcheck, govulncheck
+        working-directory: k8s
+        run: make fmt vet lint vuln
+      - name: Unit tests, schema match (OpenAPI) and tests against orbivisor-devserver
+        working-directory: k8s
+        run: go test -count=1 -timeout 30m ./...
+
   deny:
     runs-on: ubuntu-24.04
     steps:

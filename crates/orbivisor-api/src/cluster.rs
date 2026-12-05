@@ -296,6 +296,40 @@ pub async fn get_version() -> Json<VersionInfo> {
     })
 }
 
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ClusterFeatures {
+    /// 클러스터 이름(쿠버네티스 region)
+    pub name: String,
+    /// 이 응답을 보낸 노드의 orbivisord 빌드 버전
+    pub version: String,
+    /// 모든 노드(위트니스 포함)가 알리는 기능(이름 순). 여기 없는 기능의 끝점은 409 `cluster_upgrading`이다.
+    pub features: Vec<String>,
+}
+
+/// 클러스터 이름·버전과 클러스터 전체가 쓸 수 있는 기능(계획 88-5). 로그인한 누구나 읽는다 — 루트 `cluster.read`가
+/// 없는 범위 토큰(쿠버네티스 구성 요소)이 시작할 때 서버가 필요한 기능을 갖췄는지 본다. 멤버·주소는 내지 않는다.
+#[utoipa::path(get, path = "/cluster/features", tag = "cluster",
+    responses((status = 200, body = ClusterFeatures), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_cluster_features(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+) -> Result<Json<ClusterFeatures>, ApiError> {
+    let info = cluster_info(&state)?;
+    let nodes = state.cluster.list::<NodeSpec>()?.1;
+    let mut features: Vec<String> = nodes
+        .first()
+        .map(|n| n.status.features.clone())
+        .unwrap_or_default();
+    features.retain(|f| nodes.iter().all(|n| n.status.features.contains(f)));
+    features.sort();
+    features.dedup();
+    Ok(Json(ClusterFeatures {
+        name: info.name,
+        version: version::BUILD.to_string(),
+        features,
+    }))
+}
+
 /// 클러스터 CA 인증서(PEM). 인증 없이 읽는다. 받는 쪽은 반드시 지문을 확인해야 한다.
 #[utoipa::path(get, path = "/cluster/ca", tag = "cluster", security(()),
     responses((status = 200, description = "CA certificate", content_type = "application/x-pem-file", body = String),

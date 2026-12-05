@@ -344,6 +344,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(alerts::test_notification_target))
         .routes(routes!(cluster::get_cluster))
         .routes(routes!(cluster::get_ca))
+        .routes(routes!(cluster::get_cluster_features))
         .routes(routes!(cluster::get_version))
         .routes(routes!(health::get_health))
         .routes(routes!(cluster::list_api_endpoints))

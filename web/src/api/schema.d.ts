@@ -1882,6 +1882,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 클러스터 이름·버전과 클러스터 전체가 쓸 수 있는 기능(계획 88-5). 로그인한 누구나 읽는다 — 루트 `cluster.read`가
+         *     없는 범위 토큰(쿠버네티스 구성 요소)이 시작할 때 서버가 필요한 기능을 갖췄는지 본다. 멤버·주소는 내지 않는다.
+         */
+        get: operations["get_cluster_features"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cluster/join": {
         parameters: {
             query?: never;
@@ -9073,6 +9093,14 @@ export interface components {
         CloudInitNet: {
             ipv4?: components["schemas"]["IpConfig"];
             ipv6?: components["schemas"]["IpConfig"];
+        };
+        ClusterFeatures: {
+            /** @description 모든 노드(위트니스 포함)가 알리는 기능(이름 순). 여기 없는 기능의 끝점은 409 `cluster_upgrading`이다. */
+            features: string[];
+            /** @description 클러스터 이름(쿠버네티스 region) */
+            name: string;
+            /** @description 이 응답을 보낸 노드의 orbivisord 빌드 버전 */
+            version: string;
         };
         /** @description `GET /forecast`의 클러스터 추세(클러스터 = VM 수요의 합) */
         ClusterForecast: {
@@ -29810,6 +29838,33 @@ export interface operations {
                 };
             };
             "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_cluster_features: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterFeatures"];
+                };
+            };
+            "4XX": {
                 headers: {
                     [name: string]: unknown;
                 };

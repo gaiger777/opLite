@@ -901,3 +901,44 @@ async fn the_ovn_ca_is_made_once_every_node_knows_it() {
     );
     assert_ne!(view["ovn_ca_fingerprint"], view["ca_fingerprint"]);
 }
+
+/// 계획 88-5: 이름·버전·기능은 루트 권한 없는 범위 토큰도 읽고(멤버는 없음), 한 노드라도 알리지 않는 기능은 빠진다.
+/// 로그인 없이는 401.
+#[tokio::test]
+async fn cluster_features_are_read_by_any_principal() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, folder) = admin
+        .post("/folders", json!({ "name": "k8s", "kind": "vm" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{folder}");
+    let (status, body) = admin
+        .post(
+            "/tokens",
+            json!({ "name": "narrow", "scope": { "privileges": ["system.read"],
+                    "targets": [{ "type": "folder", "id": folder["id"] }] } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let narrow = common::Client {
+        base: env.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(body["secret"].as_str().unwrap().into()),
+    };
+    let (status, _) = narrow.get("/cluster").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = narrow.get("/cluster/features").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "test");
+    assert_eq!(body["version"], BUILD);
+    assert!(body.get("members").is_none(), "{body}");
+    let has =
+        |b: &serde_json::Value, f: &str| b["features"].as_array().unwrap().iter().any(|x| x == f);
+    assert!(has(&body, "disk-attach"), "{body}");
+    set_feature(&env, env.node, "disk-attach", false).await;
+    let (_, body) = narrow.get("/cluster/features").await;
+    assert!(!has(&body, "disk-attach"), "{body}");
+    assert!(has(&body, "volume-snapshots"), "{body}");
+    let (status, _) = env.anonymous().get("/cluster/features").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
