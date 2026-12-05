@@ -226,6 +226,10 @@ pub(super) async fn copy(
                 ));
             }
             let tag = volume_snapshot_tag(id);
+            // 앞선 시도가 찍고 지우지 못한 같은 태그(노드가 멈춤)가 있으면 찍기가 "이미 있음"으로 지므로 먼저 지워 본다.
+            if let Err(e) = drop_tag(ctx, &src, &src_pool, user.as_ref(), &tag).await {
+                tracing::warn!(volume = %src.name, tag, error = %e, "cannot remove a temporary snapshot left by an earlier try");
+            }
             take(ctx, &src, &src_pool, user.as_ref(), &tag)
                 .await
                 .map_err(|e| format!("cannot snapshot volume {:?}: {e}", src.name))?;

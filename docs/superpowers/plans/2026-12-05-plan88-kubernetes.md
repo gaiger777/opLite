@@ -94,6 +94,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 |---|---|---|
 | 88-1 | 33bb1bcb + 리뷰 1(이 기록의 커밋) | `DiskSpec.serial·wwn`·`DiskBus::Scsi`·`VmSpec.scsi_controller`·검사(`disk_id_conflict`)·기능 `disk-ids`, 명령줄 `vscsi0`·`scsi-hd`·`serial=`·`wwn=`(칸 없으면 바이트 같음), `HotplugLayout.scsi_controller`·scsi LUN 핫 붙이기(포트 없이)·컨트롤러 보류, 드라이버 `scsi-hd` 갈래, OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
 | 88-2 | 81caa09d + 리뷰 1(이 기록의 커밋) | `POST`·`DELETE /vms/{key}/disks`(멱등, 서버가 serial·WWN 채움)·실행 중 가운데 떼기(`HotplugLayout.disk_slots`)·`DiskSpec.read_only`·권한 `vm.disk`(operator)·기능 `disk-attach`·CLI `vm disk attach\|detach`·계량 설계 C16·OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
+| 88-3 | 016dd160 + 리뷰 1(이 기록의 커밋) | Kind `VolumeSnapshot`·`POST/GET/DELETE /volume-snapshots`(Task `volume-snapshot`·`volume-snapshot-delete`, 태그 `vs-<id>`)·켜진 VM qcow2는 QMP로 디스크 하나·`POST /volumes {source}`(Task `volume-copy`)·`volume_has_snapshots`·로컬 디스크 마이그레이션 409·기능 `volume-snapshots`·CLI `volume snapshot`·`volume create --from-*`·devserver 스냅샷·OpenAPI·`schema.d.ts`·i18n(Task 이름)·`data-format.txt` 같은 번호 1·문서 `storage.md` |
 
 ### 88-1 — 설계와 달라진 점
 - **컨트롤러 id는 `vscsi0`**(버스 `vscsi0.0`): virt의 CD-ROM·씨앗 컨트롤러가 이미 `scsi0`(`virtio-scsi-pci,id=scsi0`, 맨 뒤)라 겹치지 않게 따로 두고
@@ -145,3 +146,26 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
   새: types 2(가운데 떼기 계획 — scsi 켤 때 디스크·실행 중 virtio-blk·떼는 중 번호·마이그레이션 장치 id, 배치 번호 표), qemu 1, api 6 + 리뷰 1의 섞인 판
   PUT(`vm_disks.rs` 8개), api lib 1(서버 serial·WWN), CLI 1, `hotplug.rs`의 "가운데 떼기 409" 줄은 이제 되는 동작이라 뺐다. `qemu-it`(QEMU 11.1 HVF):
   `disk_numbers_survive_a_middle_removal_and_read_only_disks` + `qemu_driver` 24·`qemu_migration`·`qemu_replica` 모두 통과(미러·내보내기 노드 고르기 바뀜).
+
+### 88-3 — 설계와 달라진 점
+- **스냅샷의 주인은 볼륨의 풀**(계획 "풀 폴더 따름"): 붙은 VM이 아니다 — CSI 토큰(풀 `storage.allocate`)이 붙은 PV도 찍는다. 찍기·출처 복사는 그에 더해 볼륨을 볼 수
+  있어야 한다(`system.read` — 볼 수 없으면 404). 지우기는 경로표 `Object(VolumeSnapshot, storage.allocate)`. 내장 역할로는 볼륨처럼 operator가 쓴다.
+- **찍지 못한 스냅샷은 `failed`와 까닭으로 남긴다**(지우면 이름을 다시 쓴다 — CSI가 같은 이름으로 다시 시도하려면 지운다). `creating` 중에는 지우기 409 `snapshot_not_ready`.
+- **QMP 찍기**: 켜진 VM이 쓰는 파일 풀(qcow2) 디스크는 `blockdev-snapshot-internal-sync`가 아니라 기존 `snapshot-save` 일을 그 디스크 노드 하나로(`Hypervisor::snapshot_disk`·
+  `snapshot_disk_delete`, VM 스냅샷과 같은 QMP 길). 블록 풀(LVM-thin·ZFS·RBD)은 VM이 켜져 있어도 저장소 스냅샷(충돌 일관).
+- **켜진 VM이 쓰는 볼륨을 출처로**(스냅샷 없이) 하면 잠깐 태그 `vs-<새 볼륨 id>`를 찍어 거기서(잠금 무시) 읽고 지운다. 그 풀이 스냅샷을 못 하면 409 `vm_running`.
+- **볼륨 스냅샷이 있는 노드 로컬 디스크는 스토리지 마이그레이션 409 `migration_unsupported`**(VM 스냅샷과 같은 규칙 — 태그는 옮기지 않는다). 계획 표에 없던 것.
+- ZFS는 가장 최근 스냅샷으로만 되돌리므로 VM 스냅샷보다 나중에 찍은 볼륨 스냅샷이 있으면 그 VM 스냅샷 되돌리기가 지금 오류로 거절된다(문서에 적음).
+- CLI는 `orbivisorctl/src/volume.rs`(`volume snapshot …`·`create_from_body`), `volume create`는 `--pool`·`--size`가 출처가 있으면 선택(생략하면 출처의 풀·크기·형식).
+- 저장소 시험은 이 Mac의 dir qcow2(`storage-it`)만 새로 — LVM-thin·ZFS·RBD는 같은 풀 `copy_volume`(태그)의 기존 시험(VM 스냅샷 복제)이 같은 길이다. svc01 `storage-*`
+  단계가 그대로 돈다.
+
+### 88-3 리뷰 1
+- 켜진 VM이 쓰는 볼륨의 복사가 잠깐 찍은 태그를 지우기 전에 노드가 멈추면 다시 하는 Task의 찍기가 "이미 있음"으로 지던 것 — 찍기 전에 같은 태그를 지워 본다(QMP·저장소
+  지우기는 없는 태그를 건너뛴다).
+- 본 것(고칠 것 없음): `vs-<uuid>` 태그는 ZFS·RBD 이름 글자·LVM LV 이름(`opl-<id>-s-vs-<id>`, 82자)에 맞고, 블록 스냅샷 정리(`sweep_block_tags`)는 UUID 태그만 보므로
+  건드리지 않는다. 고아 볼륨 정리·실패한 만들기 정리는 `pending` 볼륨만 지워 스냅샷이 남을 수 없다. 볼륨 스냅샷의 watch는 볼륨 주인으로 거른다.
+
+### 88-3 시험
+- 이 Mac: types 963·api lib 805·api 통합 전부(새 `volume_snapshots.rs` 7, `migrate.rs` 1)·orbivisord·orbivisorctl·driver 통과, `storage-it`
+  `a_volume_snapshot_copies_into_a_new_volume_of_the_same_pool`(qemu-img, 해시 같음), web typecheck·vitest(tasks·i18n). fmt·clippy `-D warnings` 깨끗.
