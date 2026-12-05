@@ -147,3 +147,20 @@ async fn devserver_prints_a_connection_line_serves_the_api_and_ends_with_stdin()
     assert!(status.success(), "{status}");
     assert!(!dir.exists(), "the temporary directory is left");
 }
+
+/// 계획 88-5: `--without-feature`는 이 빌드의 기능만 받는다(틀린 이름으로 섞인 판 시험이 조용히 지나가지 않게).
+#[test]
+fn an_unknown_feature_to_leave_out_is_refused() {
+    let out = Command::new(env!("CARGO_BIN_EXE_orbivisor-devserver"))
+        .args(["--exit-on-stdin-eof", "--without-feature", "no-such-feature"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no-such-feature"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty());
+}

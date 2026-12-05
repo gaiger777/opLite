@@ -96,6 +96,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 | 88-2 | 81caa09d + 리뷰 1(이 기록의 커밋) | `POST`·`DELETE /vms/{key}/disks`(멱등, 서버가 serial·WWN 채움)·실행 중 가운데 떼기(`HotplugLayout.disk_slots`)·`DiskSpec.read_only`·권한 `vm.disk`(operator)·기능 `disk-attach`·CLI `vm disk attach\|detach`·계량 설계 C16·OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
 | 88-3 | 016dd160 + 리뷰 1(이 기록의 커밋) | Kind `VolumeSnapshot`·`POST/GET/DELETE /volume-snapshots`(Task `volume-snapshot`·`volume-snapshot-delete`, 태그 `vs-<id>`)·켜진 VM qcow2는 QMP로 디스크 하나·`POST /volumes {source}`(Task `volume-copy`)·`volume_has_snapshots`·로컬 디스크 마이그레이션 409·기능 `volume-snapshots`·CLI `volume snapshot`·`volume create --from-*`·devserver 스냅샷·OpenAPI·`schema.d.ts`·i18n(Task 이름)·`data-format.txt` 같은 번호 1·문서 `storage.md` |
 | 88-4 | 91f61214 + 리뷰 1(이 기록의 커밋) | `CloudInit.instance_id`·`CloneRequest.{labels, description, scsi_controller}`(디스크 레이블)·목록 `?label=`·`user_data` 늘 가림(보기·watch·Task·이력·볼륨·export·감사·AI)·토큰 `expires_at`(401 `token_expired`, 리더 정리)·`last_used_at`·`TokenScope.fence`(403 `fence_violation`)·경보 `token_expiring`·`k8s credentials`·기능 `k8s-integration`·웹 토큰 열 셋 + 울타리·규칙 빌더·OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1·문서 `folders.md`·`vms.md` |
+| 88-5 | c0f59f6f + 리뷰 1(이 기록의 커밋) | `k8s/` Go 모듈(go·toolchain = `terraform/`)·`versions.env` 핀·Makefile·Dockerfile(distroless static, `COMPONENT` 인자)·`internal/orbclient`(Bearer·CA 지문·`Orbivisor-Client`·오류 타입·Task 기다리기·이름 멱등·`?label=`·쪽 나눔·기능 확인)·`internal/naming`(§6 표)·`internal/orbtest`(devserver 자식·울타리 토큰 셋)·OpenAPI 맞춤 시험·서버 `GET /cluster/features`·devserver `--without-feature`·CI 작업 `k8s` |
 
 ### 88-1 — 설계와 달라진 점
 - **컨트롤러 id는 `vscsi0`**(버스 `vscsi0.0`): virt의 CD-ROM·씨앗 컨트롤러가 이미 `scsi0`(`virtio-scsi-pci,id=scsi0`, 맨 뒤)라 겹치지 않게 따로 두고
@@ -207,3 +208,41 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 - 이 Mac: types 964·api lib 808·api 통합 전부(새 `k8s_fence.rs` 5 — 울타리 행렬·`?label=`·만료 401과 마지막 사용·`user_data` 가림 왕복·섞인 판 409, `clones.rs` 1 —
   복제 레이블·디스크 레이블·scsi·설명 길이), orbivisord(기능 목록·`data-format`)·orbivisorctl(새 `k8s` 4 — 표·이름·Secret YAML 스냅숏·grant 견주기) 통과. 바뀐 시험:
   `cloud_init.rs`·`watch.rs`(쓰기 권한자도 `user_data` 가림), `manifest.rs`(`user_data`는 `secretFrom` 칸). web typecheck·eslint·전체 vitest 3,606(토큰 열 시험 1). fmt·clippy `-D warnings` 깨끗.
+
+### 88-5 — 설계와 달라진 점
+- **판·기능 확인은 `GET /cluster/features`**(새 끝점, 경로표 `Handler` — 로그인한 누구나): `GET /cluster`는 루트 `cluster.read`를 바라고 멤버 주소를 내는데
+  `k8s credentials`의 구성 요소 토큰(특히 CSI — 루트 grant 없음)에는 그 권한이 없다. 답은 `{name, version(받은 노드의 빌드), features(모든 노드가 알리는 것,
+  이름 순)}`이고 멤버는 없다. 손님은 이 끝점이 없으면(404 — 계획 88 전 서버) 기능 모두가 없는 것으로 본다(`MissingFeaturesError`). API 시험 1(`cluster.rs`),
+  OpenAPI·`schema.d.ts`.
+- **devserver의 기능 넷은 이미 켜져 있었다**(`FEATURES` 전부를 알림). 대신 `--without-feature <이름>`(여러 번)으로 섞인 판을 흉내 낸다 — 이 빌드에 없는 이름은 거절.
+  `disk-attach`를 빼면 `vm.disk`가 든 역할을 만들 수 없어(권한 기능 문) 울타리 토큰 셋도 못 만들므로 섞인 판 시험은 `volume-snapshots`를 뺀다.
+- **쪽 나눔은 손님이 자른다**: 서버 목록에는 쪽이 없다(`?label=`만). `orbclient.Page`가 id 순(UUIDv7 — 새 것이 뒤)으로 정렬한 목록에서 "앞 쪽 마지막 id 다음"을
+  자른다 — 토큰의 객체가 그사이 지워져도 되고 그사이 만든 것은 뒤 쪽에 나온다(CSI `ListVolumes`·`ListSnapshots`가 씀). UUID 꼴이 아닌 토큰은 `ErrBadPageToken`.
+- **볼륨을 쓰는 VM은 VM 스펙에서 읽는다**: `VolumeStatus.attached_to`는 서버가 쓰지 않는 칸이다. `orbclient.DiskUsers`가 VM 목록(`?label=`)의 `spec.disks[].volume`(이름)으로
+  볼륨 → VM id를 만든다(CSI `published_node_ids`).
+- **지우기 Task**: 지운 볼륨·스냅샷의 Task는 그 객체가 주인이라 객체가 사라지면 루트 권한 없는 토큰에게 404가 된다. `DeleteVolume`·`DeleteSnapshot`은 Task가 404면
+  객체가 없어질 때까지 보고 성공으로 친다(객체가 남아 있으면 Task가 보이고 그 오류를 낸다).
+- 손님은 `oapi-codegen`을 다시 시도하지 않고 손으로 썼다 — 쓰는 끝점이 18개뿐이고 `TestClientMatchesTheOpenAPI`가 끝점·`?label=`·손님 타입의 모든 JSON 칸(oneOf 갈래·
+  안쪽 객체까지)을 OpenAPI와 견준다.
+- `versions.env`의 쿠버네티스 라이브러리는 CAPI v1.14.4가 쓰는 줄(`k8s.io/*` v0.36.3, controller-runtime v0.24.1 — v0.37도 나왔지만 한 모듈에서 CAPI와 맞춤),
+  CSI 스펙 v1.13.0·csi-test v5.6.0·gRPC v1.83.1, 사이드카(provisioner v6.4.1·attacher v4.13.1·resizer v2.3.1·snapshotter/snapshot-controller v8.7.1·
+  node-driver-registrar v2.18.1·livenessprobe v2.20.1), kind v0.33.0(`kindest/node:v1.36.4`), staticcheck·govulncheck는 `terraform` 작업과 같은 판. Makefile이
+  `versions.env`를 읽어 CI도 같은 판을 쓴다.
+- Dockerfile은 하나(`--build-arg COMPONENT=orbivisor-csi|ccm|capi`, 빌드는 `BUILDPLATFORM`에서 교차 컴파일). CI의 이미지 만들기는 첫 실행 파일이 생기는 88-6에 둔다.
+- `orbtest.NewCredentials`는 `k8s credentials`와 같은 폴더·역할·사용자·grant·울타리 토큰을 API로 만든다(네트워크·템플릿·LB 폴더 grant는 빼고 — 그것이 필요한 88-8·88-9
+  시험이 더한다).
+
+### 88-5 리뷰 1
+- devserver `--without-feature`의 "모르는 이름 거절"이 Rust 시험 밖이었다 — `devserver.rs`에 시험 1(틀린 이름이면 연결 줄 없이 실패). 섞인 판 시험이 틀린 이름으로
+  조용히 지나가지 않게.
+- 오류 코드 상수에 `not_leader`·`unauthorized`를 더했다(88-6 gRPC 코드 표가 씀).
+- 본 것(고칠 것 없음): 손님의 `TransportError`는 요청 컨텍스트의 마감도 감싸므로 `errors.Is(err, context.DeadlineExceeded)`가 그대로 된다, 이름 멱등은 같은 이름의 볼륨이
+  만드는 중(`pending`)이면 준비될 때까지 기다리고 그사이 Task가 실패해 볼륨이 지워지면 "다시 시도" 오류다, 이 토큰이 볼 수 없는 볼륨이 이름을 쥐면 `NameConflictError{owner}`.
+- 남은 것: 설정 이력의 출처(`ChangeSource`)는 `Orbivisor-Client: orbivisor-csi/…`를 `api`로 적는다(`cli`·`terraform`·`web`만 앎) — 새 출처는 Raft 기록 꼴 바뀜이라 이
+  단계에서 하지 않았다. 감사·이력의 주체 칸에는 토큰 이름(`k8s-<클러스터>-csi`)이 남는다.
+
+### 88-5 시험
+- 이 Mac: Go `naming` 5·`orbclient` 단위 11(머리·오류 타입·전송 오류·설정 검사·CA 지문 고정·기능 확인 셋·Task 기다리기·이름 멱등 넷·만들기 본문·지우기/떼기 멱등·
+  레이블 질의·쪽 나눔·풀 종류)·OpenAPI 맞춤 1·devserver 2(울타리 토큰으로 만들기·이름 멱등·붙이기 serial/WWN·`?label=`·다른 클러스터 지우기 403·남의 VM 404·
+  울타리 밖 볼륨 붙이기 403·떼기 두 번·지우기 / 섞인 판 기능 확인·스냅샷 409) 통과, gofmt·`go vet`·staticcheck v0.8.2·govulncheck v1.9.0(취약점 없음)·`go mod verify`
+  깨끗. Rust: api `cluster.rs` 새 시험 1·`authz_routes` 4·`openapi` 1, orbivisord devserver 2·단위 1, fmt·clippy `-D warnings` 깨끗. web `schema.d.ts` 다시 만듦.

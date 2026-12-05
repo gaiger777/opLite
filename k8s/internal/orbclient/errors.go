@@ -33,6 +33,8 @@ const (
 	CodeInvalidRequest      = "invalid_request"
 	CodeTokenExpired        = "token_expired"
 	CodeNoQuorum            = "cluster_no_quorum"
+	CodeNotLeader           = "not_leader"
+	CodeUnauthorized        = "unauthorized"
 )
 
 // Error is an API error answer ({code, message, details}) with its HTTP status.
