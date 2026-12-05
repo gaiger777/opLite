@@ -97,6 +97,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 | 88-3 | 016dd160 + 리뷰 1(이 기록의 커밋) | Kind `VolumeSnapshot`·`POST/GET/DELETE /volume-snapshots`(Task `volume-snapshot`·`volume-snapshot-delete`, 태그 `vs-<id>`)·켜진 VM qcow2는 QMP로 디스크 하나·`POST /volumes {source}`(Task `volume-copy`)·`volume_has_snapshots`·로컬 디스크 마이그레이션 409·기능 `volume-snapshots`·CLI `volume snapshot`·`volume create --from-*`·devserver 스냅샷·OpenAPI·`schema.d.ts`·i18n(Task 이름)·`data-format.txt` 같은 번호 1·문서 `storage.md` |
 | 88-4 | 91f61214 + 리뷰 1(이 기록의 커밋) | `CloudInit.instance_id`·`CloneRequest.{labels, description, scsi_controller}`(디스크 레이블)·목록 `?label=`·`user_data` 늘 가림(보기·watch·Task·이력·볼륨·export·감사·AI)·토큰 `expires_at`(401 `token_expired`, 리더 정리)·`last_used_at`·`TokenScope.fence`(403 `fence_violation`)·경보 `token_expiring`·`k8s credentials`·기능 `k8s-integration`·웹 토큰 열 셋 + 울타리·규칙 빌더·OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1·문서 `folders.md`·`vms.md` |
 | 88-5 | c0f59f6f + 리뷰 1(이 기록의 커밋) | `k8s/` Go 모듈(go·toolchain = `terraform/`)·`versions.env` 핀·Makefile·Dockerfile(distroless static, `COMPONENT` 인자)·`internal/orbclient`(Bearer·CA 지문·`Orbivisor-Client`·오류 타입·Task 기다리기·이름 멱등·`?label=`·쪽 나눔·기능 확인)·`internal/naming`(§6 표)·`internal/orbtest`(devserver 자식·울타리 토큰 셋)·OpenAPI 맞춤 시험·서버 `GET /cluster/features`·devserver `--without-feature`·CI 작업 `k8s` |
+| 88-6 | b8d7e8a7 + 리뷰 1 bc9d9c3a·f0107563(기록은 이 기록의 커밋) | `pkg/csi` identity(Probe = 기능 넷)·controller(만들기 이름 멱등·출처·지우기·붙이기/떼기 `publish_context{wwn, serial, bus}`·검사·늘리기·스냅샷 셋·목록 쪽 나눔·용량·볼륨 읽기)·토폴로지·오류 → gRPC 표·StorageClass 매개변수·설정 파일·gRPC 서버(unix/tcp)·`cmd/orbivisor-csi --mode=controller`·csi-sanity v5.6.0 컨트롤러 몫(devserver)·CI 이미지 빌드(amd64+arm64, 올리지 않음) |
 
 ### 88-1 — 설계와 달라진 점
 - **컨트롤러 id는 `vscsi0`**(버스 `vscsi0.0`): virt의 CD-ROM·씨앗 컨트롤러가 이미 `scsi0`(`virtio-scsi-pci,id=scsi0`, 맨 뒤)라 겹치지 않게 따로 두고
@@ -242,7 +243,55 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
   단계에서 하지 않았다. 감사·이력의 주체 칸에는 토큰 이름(`k8s-<클러스터>-csi`)이 남는다.
 
 ### 88-5 시험
-- 이 Mac: Go `naming` 5·`orbclient` 단위 11(머리·오류 타입·전송 오류·설정 검사·CA 지문 고정·기능 확인 셋·Task 기다리기·이름 멱등 넷·만들기 본문·지우기/떼기 멱등·
+- 이 Mac: Go `naming` 5·`orbclient` 단위 12(머리·오류 타입·전송 오류·설정 검사·CA 지문 고정·기능 확인 셋·Task 기다리기·이름 멱등 넷·만들기 본문·지우기/떼기 멱등·
   레이블 질의·쪽 나눔·풀 종류)·OpenAPI 맞춤 1·devserver 2(울타리 토큰으로 만들기·이름 멱등·붙이기 serial/WWN·`?label=`·다른 클러스터 지우기 403·남의 VM 404·
   울타리 밖 볼륨 붙이기 403·떼기 두 번·지우기 / 섞인 판 기능 확인·스냅샷 409) 통과, gofmt·`go vet`·staticcheck v0.8.2·govulncheck v1.9.0(취약점 없음)·`go mod verify`
   깨끗. Rust: api `cluster.rs` 새 시험 1·`authz_routes` 4·`openapi` 1, orbivisord devserver 2·단위 1, fmt·clippy `-D warnings` 깨끗. web `schema.d.ts` 다시 만듦.
+
+### 88-6 — 설계와 달라진 점
+- **`VOLUME_CONDITION`은 빠졌다**: CSI 스펙 v1.13.0에는 그 능력·`VolumeCondition` 칸이 없다(v1.13에서 `VolumeHealth`·`GET_VOLUME_HEALTH`로 바뀜 — 사이드카
+  external-health-monitor가 아직 그쪽을 쓰지 않는다). 컨트롤러 능력은 나머지 열둘(만들기/지우기·붙이기/떼기·`PUBLISH_READONLY`·늘리기·스냅샷 만들기/지우기·
+  스냅샷 목록·복제·볼륨 목록·published nodes·용량·볼륨 읽기·`SINGLE_NODE_MULTI_WRITER`). 볼륨 건강은 88-7 노드 몫(`NodeGetVolumeStats`)으로 미룬다.
+- **크기**: 요청이 없으면 1 GiB(한도가 그보다 작으면 한도), 아니면 GiB로 올림 — 그 값이 `limit_bytes`를 넘으면 512바이트 단위로 올림, 그래도 넘으면 `OUT_OF_RANGE`.
+  출처(스냅샷·볼륨)가 있으면 출처 크기 이상. 늘리기에서 `limit_bytes`가 지금 크기보다 작으면 `OUT_OF_RANGE`(줄이지 않음).
+- **형식 기본값**: `format`이 없으면 블록 풀(dir·NFS 아님)은 raw, 파일 풀은 qcow2.
+- **이름 멱등의 "같은가"**: 풀·크기(요청 범위 안)·출처 레이블(`csi.orbivisor.io/source=snapshot/<id>|volume/<id>` — 새 레이블)·클러스터 레이블. 형식은 견주지 않는다.
+- **출처 검사**: 스냅샷·볼륨이 없으면 `NOT_FOUND`, 다른 풀이면 `INVALID_ARGUMENT`(복사는 풀 안에서), 스냅샷이 `ready`가 아니면 `FAILED_PRECONDITION`.
+  다른 클러스터의 볼륨·스냅샷을 출처로 쓰면 서버 울타리가 403(`PERMISSION_DENIED`) — 드라이버는 따로 거르지 않는다.
+- **Probe**: 기능 넷 중 빠진 것이 있으면 `FAILED_PRECONDITION`(이름을 적음), 서버에 닿지 못하면 `UNAVAILABLE`. 시작할 때 빠진 기능은 경고만 남기고 띄운다(롤링 업그레이드
+  중 CrashLoop 대신 RPC마다 `UNAVAILABLE` — 서버 409 `cluster_upgrading`).
+- **region**: 설정 `region`이 없으면 `GET /cluster/features`의 클러스터 이름(시작할 때 한 번).
+- **`ControllerUnpublishVolume`에 node가 없으면** 이 클러스터 VM(레이블) 중 그 볼륨을 가진 것 모두에서 뗀다. VM이 없으면(404) 끝난 것으로 친다.
+- **같은 볼륨을 다른 `read_only`·bus로 다시 붙이면 `ALREADY_EXISTS`**(CSI 규칙 — `PUBLISH_READONLY`를 알려서 csi-sanity가 이 경우를 본다).
+- **gRPC 의존성**: govulncheck가 gRPC v1.83.1(GO-2026-6443)·x/net v0.56.0(GO-2026-6603·6611·6612·6617)을 짚어 gRPC v1.83.2·x/net v0.60.0으로 올렸다
+  (`versions.env` `GRPC_VERSION`도). 위 88-5 기록의 "gRPC v1.83.1"은 그때의 핀이다.
+- 이미지 이름은 명령 이름 그대로(`orbivisor-csi:<판>` — 88-5 Makefile은 `orbivisor-orbivisor-csi`였다). CI `k8s` 작업 끝에 `docker/setup-buildx-action` +
+  `make images VERSION=ci`(linux/amd64·arm64, 올리지 않음).
+- **노드 서비스는 만들지 않았다**(88-7): `--mode=node`는 "이 빌드에 아직 없음" 오류로 끝난다. csi-sanity가 컨트롤러 시험에 쓰는 노드 쪽은 **시험 안의 껍데기**
+  (`stubNode` — `NodeGetInfo`(devserver VM id·region 토폴로지·최대 32)·`NodeGetCapabilities`(없음)·`NodeUnpublishVolume`·`NodeUnstageVolume`(할 일 없음)·
+  identity 셋)이고 제품 코드에는 없다. csi-sanity의 "Node Service" 묶음은 `-ginkgo.skip`으로 건너뛴다.
+
+### 88-6 리뷰 1
+- 늘리기에 지금 크기보다 작은 `limit_bytes`가 오면 아무것도 안 하고 지금 크기를 성공으로 냈다 — `OUT_OF_RANGE`로(devserver 시험 1 단언).
+- 울타리 밖 출처: c1이 c2 볼륨을 복제·스냅샷하면 서버가 `fence_violation`으로 막는지 시험에 없었다 — 단언 둘을 더했다(드라이버 쪽 거르기는 필요 없음을 확인).
+- `Serve`가 닫힌 리스너를 오류 문자열로 가렸다 — `net.ErrClosed`로.
+- **88-5 몫 둘을 svc01 시험이 짚었다**(f0107563): `GET /cluster/features`의 응답 자료형 `ClusterFeatures`가 API 스키마 지문(`data_format` 시험)을 바꿨는데
+  `data-format.txt`에 적지 않았다 — 저장하지 않는 응답 자료형이라 같은 번호 1로 적음. devserver.rs 새 시험(88-5 리뷰 1)의 줄 나눔이 rustfmt와 달랐다(그 커밋에서
+  `cargo fmt --check`를 다시 돌리지 않음) — 고침.
+- 본 것(고칠 것 없음): 다른 VM에 붙은 볼륨을 붙이면 서버 `volume_in_use` → `FAILED_PRECONDITION`, 붙은 볼륨 지우기도 같음(시험), 쪽 토큰은 볼륨·스냅샷 id(UUID)라
+  틀린 토큰은 `ABORTED`, 로그(인터셉터)에는 요청 본문·토큰을 남기지 않는다.
+- devserver의 가짜 하이퍼바이저는 켜진 VM의 디스크를 실제로 늘리지 않아 서버가 옛 크기를 다시 적는다(`record_grown_size`) — 제품 결함이 아니라 devserver 흉내의 한계라
+  시험이 그 뒤 크기에 기대지 않게 했다. 늘리기 응답은 요청한(올린) 크기를 낸다 — 블록 풀의 extent 올림은 GiB 크기에는 생기지 않는다.
+- 남은 것: 88-5의 이력 출처(`api`) 그대로. `GetCapacity`는 풀 전체 여유(노드 로컬 풀도 — 설계 §16 근사).
+
+### 88-6 시험
+- 이 Mac: Go `pkg/csi` 단위 8(오류 표 29경우·크기 올림 11경우·능력·매개변수·토폴로지·설정 파일·엔드포인트·필수 칸 16 RPC) 통과.
+  **csi-sanity v5.6.0**(devserver, `pool=local`, 1 GiB): **53 Passed | 0 Failed | 1 Pending | 49 Skipped**(103 중 53 실행) — 건너뜀은 "Node Service" 묶음(27)·
+  GroupController(6)·ModifyVolume(8)·GetSnapshot(3)·VolumeHealth(3)·`SNAPSHOT_ACCESSIBILITY_CONSTRAINTS`·노드 붙이기 상한 시험 꺼짐(각 1), Pending 1은 csi-test가
+  꺼 둔 ListVolumes 쪽 나눔 시험(`XIt`). devserver 시험 3: 울타리 밖 지우기 `PERMISSION_DENIED`·남의 볼륨 붙이기/복제/스냅샷 `PERMISSION_DENIED`·목록에 안 보임 /
+  섞인 판(`--without-feature volume-snapshots`) Probe `FAILED_PRECONDITION`(이름)·스냅샷·복제 `UNAVAILABLE`·만들기는 됨 / `publish_context`(WWN·serial·scsi)·
+  레이블·토폴로지(node)·`published_node_ids`·붙은 볼륨 지우기 `FAILED_PRECONDITION`·온라인 늘리기·줄이기 `OUT_OF_RANGE`·떼기 두 번. 88-5 시험(naming 5·orbclient
+  12 + OpenAPI 1 + devserver 2)도 그대로 통과. gofmt·`go vet`·staticcheck·govulncheck(호출되는 취약점 없음)·`go mod verify` 깨끗. 이미지: `make images` linux/arm64로
+  만들어 `--version`·`--mode=node` 오류·사용자 65532 확인(14 MB), linux/amd64·arm64 교차 컴파일 확인.
+- svc01(`svctest.sh`, 88-5의 Rust 바뀜 때문): bc9d9c3a에서 fmt·test(`data_format` 지문) 둘이 실패 → f0107563에서 RESULT 13개(fmt·clippy·test·test-api·starve·
+  scale·storage-dir·storage-api·vmware·vmware-nbd·vmware-qemu·devserver·declarative-qemu) 모두 ok, Rust 시험 5641 통과·실패 0.
