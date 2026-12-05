@@ -163,6 +163,10 @@ OVN·OVS에서 흐름을 얻는 길:
 ### 4.3 기록 양과 상한
 - 로그는 **새 연결마다 한 줄**(맺은 연결의 패킷은 ACL·규칙 줄을 타지 않는다 — 단순 NIC는 `ct state established,related`가 규칙 앞, OVN은 맺은 연결이 ACL 단계를 건너뜀).
   막힌 패킷은 다시 보낼 때마다 한 줄(TCP SYN 재전송) — 상한이 막는다.
+  **89-4 실험 결과**: OVN은 맺은 연결의 원래 방향 패킷도 ACL로 다시 판정한다(`acl_hint` `reg0[8]` — ACL이 바뀌면 맺은 연결도 막으려고).
+  그래서 `allow-related` + `log` ACL 하나는 **패킷마다** 한 줄을 남긴다(실험실 OVN 26.03.4에서 확인). 기록하는 허용 ACL은 `ct.new && (…)`에 기록을 단 행과
+  그 바로 아래 우선순위의 기록 없는 짝으로 나눈다 — 새 연결마다 한 줄, 뜻은 그대로. 답을 받기 전 UDP·다시 보낸 SYN은 아직 "새 연결"이라 수집기가 같은 5튜플을
+  1초 안에 하나로 센다.
 - 상한(설정 `[flows]`, 클러스터 설정 `flows.log_rate`로 덮음): 단순 NIC는 **NIC마다 규칙 줄마다 200/초·burst 100**, OVN은 미터 **ACL마다 chassis마다 200 pktps·burst 100**(`fair`).
   넘친 것은 기록하지 않고 카운터·미터 통계(`ovs-ofctl -O OpenFlow15 meter-stats br-int`)로 "몇 개를 놓쳤나"를 셈해 그 분 칸에 `sampled`(§6.2).
 - 수집기 예산: 노드당 **초당 기록 1만 줄을 CPU 0.5코어·메모리 64 MiB 아래**(분 칸 표 상한 20만 열쇠, 넘으면 상대 IP를 접음 §6.2). 이 예산을 넘는 노드는 상한을 낮추라는 경고(노드 status
@@ -421,7 +425,7 @@ CLI: `orbivisorctl flow watch create --folder /prod --days 7 | list | extend | d
 ## 16. 위험
 | 위험 | 대응 |
 |---|---|
-| OVN `allow-related` + `log`가 정말 연결마다 한 줄인지(관련 패킷·`ct.rel`·ACL 층 차이) | 89-4 첫 일로 CI `ovn`(Ubuntu 24.04)·실험실(24.03.8)에서 확인, 다르면 수집기가 같은 열쇠를 1초 안에 하나로 셈(분 칸 count는 "기록 수" 뜻으로 문서) |
+| OVN `allow-related` + `log`가 정말 연결마다 한 줄인지(관련 패킷·`ct.rel`·ACL 층 차이) | **확인됨(89-4, 실험실 OVN 26.03.4): 아니다 — 맺은 연결의 원래 방향 패킷마다 한 줄.** 기록 허용 ACL을 `ct.new` 짝으로 나눠 연결마다 한 줄(§4.3), 답 전 되풀이는 수집기가 같은 5튜플을 1초 안에 하나로 셈 |
 | `ovn-controller.log` 꼬리 읽기의 취약함(logrotate·판마다 줄 꼴·권한 — RHEL은 `openvswitch` 사용자 파일) | inode 따라가기, 판 고정물, `parse_errors` 노출, 읽기 권한은 orbivisord(root). 장기: OVN 24.09+ 샘플링 길(§4.2 b)로 SDN만 갈아 끼움 |
 | 관측이 conntrack을 새로 켬(그룹 없는 단순 NIC·OVN 스위치의 상태 있는 ACL) — 처리량·conntrack 표 | 관측은 범위·기간을 정해 켬, 기본 꺼짐, 상한, 안내서에 비용. x86 탐침에서 iperf3 관측 켬/끔 차이를 PROBE로 남김(목표 5 % 안) |
 | 새 연결 폭주(스캔·DDoS)로 로그가 넘침 | 규칙 줄·ACL마다 상한 + `sampled`, 열쇠 접기, `flows.overloaded` |

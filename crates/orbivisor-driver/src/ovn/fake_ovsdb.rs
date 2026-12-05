@@ -152,6 +152,20 @@ fn columns(table: &str) -> Option<&'static [(&'static str, Ty)]> {
         "Load_Balancer_Health_Check" => &[("vip", Str), ("options", Map), ("external_ids", Map)],
         // 계획 89: 원격 그룹의 주소 집합
         "Address_Set" => &[("name", Str), ("addresses", Set), ("external_ids", Map)],
+        // 계획 89-4: 기록 ACL의 상한(뿌리·참조는 OVN 24.03 스키마대로 — 띠는 미터만 가리킨다)
+        "Meter" => &[
+            ("name", Str),
+            ("unit", Str),
+            ("bands", Ref("Meter_Band", true)),
+            ("fair", Set),
+            ("external_ids", Map),
+        ],
+        "Meter_Band" => &[
+            ("action", Str),
+            ("rate", Int),
+            ("burst_size", Int),
+            ("external_ids", Map),
+        ],
         "QoS" => &[
             ("priority", Int),
             ("direction", Str),
@@ -207,6 +221,7 @@ fn is_root(table: &str) -> bool {
             | "ACL"
             | "Load_Balancer_Health_Check"
             | "QoS"
+            | "Meter_Band"
     )
 }
 
@@ -219,7 +234,8 @@ fn index(table: &str) -> Option<&'static str> {
         | "Logical_Router_Port"
         | "HA_Chassis_Group"
         | "Port_Group"
-        | "Address_Set" => Some("name"),
+        | "Address_Set"
+        | "Meter" => Some("name"),
         _ => None,
     }
 }

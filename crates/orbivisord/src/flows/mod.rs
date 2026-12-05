@@ -10,6 +10,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 pub mod aggregate;
+pub mod ovn_log;
 pub mod resolve;
 
 use std::collections::{BTreeSet, HashMap};

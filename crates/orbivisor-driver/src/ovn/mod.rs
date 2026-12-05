@@ -2,6 +2,7 @@
 //! 소유 단위 파일, OVN·OVS 출력 해석. 명령은 Ceph 자동 구성(계획 56)과 같은 실행기로 돌린다.
 
 pub mod fake_ovsdb;
+pub mod flowlog;
 pub mod host;
 pub mod lockdown;
 pub mod ovsdb;
