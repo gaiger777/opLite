@@ -46,5 +46,5 @@ images:
 	@for c in $(COMPONENTS); do \
 		docker buildx build --platform $(PLATFORMS) --build-arg COMPONENT=$$c --build-arg VERSION=$(VERSION) \
 			--build-arg GO_IMAGE=$(GO_IMAGE) --build-arg DISTROLESS_IMAGE=$(DISTROLESS_IMAGE) \
-			-t orbivisor-$$c:$(VERSION) . || exit 1; \
+			-t $$c:$(VERSION) . || exit 1; \
 	done

@@ -1085,6 +1085,10 @@ jobs:
       - name: Unit tests, schema match (OpenAPI) and tests against orbivisor-devserver
         working-directory: k8s
         run: go test -count=1 -timeout 30m ./...
+      - uses: docker/setup-buildx-action@v3
+      - name: Images (distroless, linux/amd64 + linux/arm64; built, not pushed)
+        working-directory: k8s
+        run: make images VERSION=ci
 
   deny:
     runs-on: ubuntu-24.04

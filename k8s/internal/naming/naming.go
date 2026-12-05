@@ -26,6 +26,9 @@ const (
 	PVCLabel = "csi.orbivisor.io/pvc"
 	// PVLabel is the PersistentVolume name of a CSI volume.
 	PVLabel = "csi.orbivisor.io/pv"
+	// SourceLabel is where a CSI volume's contents came from: snapshot/<id> or volume/<id> (the server
+	// does not keep a copy's source; an idempotent CreateVolume compares it).
+	SourceLabel = "csi.orbivisor.io/source"
 	// ServiceLabel is <namespace>/<name> of the Service a load balancer serves.
 	ServiceLabel = "k8s.orbivisor.io/service"
 	// ServiceUIDLabel is the UID of that Service (a load balancer is deleted only for its own Service).
