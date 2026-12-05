@@ -10,6 +10,9 @@ import (
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
+	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/tools/cache"
 	cloudprovider "k8s.io/cloud-provider"
 
 	"github.com/gaiger777/opLite/k8s/internal/naming"
@@ -173,6 +176,28 @@ func TestInstancesV2Devserver(t *testing.T) {
 	if err != nil || md.Zone != "dev1" || md.AdditionalLabels[naming.HostLabel] != "dev1" ||
 		addrs(md.NodeAddresses) != "Hostname=r1" {
 		t.Errorf("running VM metadata %+v %v", md, err)
+	}
+	// The periodic sync corrects a node's host label after a move (and leaves other nodes alone).
+	moved := knode("r1", r1)
+	moved.Labels = map[string]string{naming.HostLabel: "old-node"}
+	idle := knode("w1", w1)
+	idle.Labels = map[string]string{naming.HostLabel: "old-node"}
+	c.kube = fake.NewClientset(moved, idle)
+	idx := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	for _, n := range []*v1.Node{moved, idle} {
+		if err := idx.Add(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.nodeLister = corelisters.NewNodeLister(idx)
+	if err := c.syncHosts(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"r1": "dev1", "w1": "old-node"} {
+		n, err := c.kube.CoreV1().Nodes().Get(e.ctx, name, metav1.GetOptions{})
+		if err != nil || n.Labels[naming.HostLabel] != want {
+			t.Errorf("node %s host label %v %v, want %s", name, n.Labels, err, want)
+		}
 	}
 
 	gone := e.vm(t, "w3", "c1", false)
@@ -340,6 +365,25 @@ func TestLoadBalancerDevserver(t *testing.T) {
 	}
 	if foreign := e.lb(t, "k8s-c1-web-other"); len(foreign.Spec.Listeners) != 1 || foreign.Spec.Listeners[0].Port != 443 {
 		t.Errorf("someone else's load balancer changed: %+v", foreign.Spec)
+	}
+
+	// A fixed VIP cannot be patched in: the load balancer is made again with it.
+	s.Annotations = map[string]string{AnnotationVIP: "10.77.0.200"}
+	if _, err := lbs.EnsureLoadBalancer(e.ctx, "kubernetes", s, nodes); err != nil {
+		t.Fatal(err)
+	}
+	if fixed := e.lb(t, lb.Name); fixed.ID == lb.ID || fixed.Spec.VIP != "10.77.0.200" {
+		t.Errorf("fixed VIP: %s %s", fixed.ID, fixed.Spec.VIP)
+	}
+	// A Service deleted and made again under the same name (new UID): its old load balancer is a
+	// leftover of this cluster and is replaced.
+	s = svc("nginx", "uid-3", tcp(80, 30080))
+	if _, err := lbs.EnsureLoadBalancer(e.ctx, "kubernetes", s, nodes); err != nil {
+		t.Fatal(err)
+	}
+	lb = e.lb(t, lb.Name)
+	if lb.Labels[naming.ServiceUIDLabel] != "uid-3" || lb.Spec.VIP == "10.77.0.200" {
+		t.Errorf("leftover not replaced: %v %s", lb.Labels, lb.Spec.VIP)
 	}
 
 	// Delete: a Service of the same name with another UID leaves it; the Service itself deletes it.

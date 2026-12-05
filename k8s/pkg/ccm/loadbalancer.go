@@ -114,7 +114,7 @@ func desiredLB(in lbInput) (*orbclient.CreateLoadBalancerRequest, error) {
 		members = append(members, orbclient.LBMember{VM: id, MAC: mac})
 	}
 	if len(skipped) > 0 {
-		klog.V(2).Infof("orbivisor: service %s/%s: nodes without a VM NIC on %s are not members: %s",
+		klog.Warningf("orbivisor: service %s/%s: nodes without a VM NIC on %s are not members: %s",
 			svc.Namespace, svc.Name, in.cfg.LBNetwork, strings.Join(skipped, ", "))
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].VM < members[j].VM })
