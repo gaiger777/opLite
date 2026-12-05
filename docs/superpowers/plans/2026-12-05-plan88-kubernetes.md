@@ -98,6 +98,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 | 88-4 | 91f61214 + 리뷰 1(이 기록의 커밋) | `CloudInit.instance_id`·`CloneRequest.{labels, description, scsi_controller}`(디스크 레이블)·목록 `?label=`·`user_data` 늘 가림(보기·watch·Task·이력·볼륨·export·감사·AI)·토큰 `expires_at`(401 `token_expired`, 리더 정리)·`last_used_at`·`TokenScope.fence`(403 `fence_violation`)·경보 `token_expiring`·`k8s credentials`·기능 `k8s-integration`·웹 토큰 열 셋 + 울타리·규칙 빌더·OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1·문서 `folders.md`·`vms.md` |
 | 88-5 | c0f59f6f + 리뷰 1(이 기록의 커밋) | `k8s/` Go 모듈(go·toolchain = `terraform/`)·`versions.env` 핀·Makefile·Dockerfile(distroless static, `COMPONENT` 인자)·`internal/orbclient`(Bearer·CA 지문·`Orbivisor-Client`·오류 타입·Task 기다리기·이름 멱등·`?label=`·쪽 나눔·기능 확인)·`internal/naming`(§6 표)·`internal/orbtest`(devserver 자식·울타리 토큰 셋)·OpenAPI 맞춤 시험·서버 `GET /cluster/features`·devserver `--without-feature`·CI 작업 `k8s` |
 | 88-6 | b8d7e8a7 + 리뷰 1 bc9d9c3a·f0107563(기록은 이 기록의 커밋) | `pkg/csi` identity(Probe = 기능 넷)·controller(만들기 이름 멱등·출처·지우기·붙이기/떼기 `publish_context{wwn, serial, bus}`·검사·늘리기·스냅샷 셋·목록 쪽 나눔·용량·볼륨 읽기)·토폴로지·오류 → gRPC 표·StorageClass 매개변수·설정 파일·gRPC 서버(unix/tcp)·`cmd/orbivisor-csi --mode=controller`·csi-sanity v5.6.0 컨트롤러 몫(devserver)·CI 이미지 빌드(amd64+arm64, 올리지 않음) |
+| 88-7 | ddbcd34c + 리뷰 1 df0a3f2b(기록은 이 기록의 커밋) | `orbivisor-csi --mode=node`(NodeGetInfo DMI·32·토폴로지, Stage 장치 기다림·다시 훑기·wwid/serial 확인·`SafeFormatAndMount`·블록, Publish bind·블록 bind·단일 작성자, Unpublish/Unstage, Expand rescan + `resize2fs`/`xfs_growfs`, Stats statfs·inode, Health INACCESSIBLE)·갈아 끼울 틀 `Devices`·`DMI`·`Mounter`·csi-sanity v5.6.0 전체(devserver + 노드 가짜)·Helm `charts/orbivisor-csi` + 고정물 시험·노드 이미지 `orbivisor-csi-node`·CI helm·qemu |
 | 88-10(웹) | eb770b16 + 리뷰 1(이 기록의 커밋) — 가지 `feat/plan88-web` | `/kubernetes`(레이블 `k8s.orbivisor.io/cluster`로 묶은 k8s 클러스터 표·넓은 서랍 VM·PV·LB 표·지우기 안내·빈 상태·옛 서버 안내·휴대폰 카드)·칩 "쿠버네티스가 관리 — <클러스터>"(VM 머리·LB 서랍·볼륨 줄)·지우기 확인 경고(VM·볼륨·LB·VM 일괄)·메뉴 문 `NavItem.vmLabel`(VM 목록 캐시)·팔레트 낱말·i18n ko/en·도움말. 이미지 README·`cluster-template-lab.yaml`은 Go 단계와 함께 |
 
 ### 88-1 — 설계와 달라진 점
@@ -296,6 +297,51 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
   만들어 `--version`·`--mode=node` 오류·사용자 65532 확인(14 MB), linux/amd64·arm64 교차 컴파일 확인.
 - svc01(`svctest.sh`, 88-5의 Rust 바뀜 때문): bc9d9c3a에서 fmt·test(`data_format` 지문) 둘이 실패 → f0107563에서 RESULT 13개(fmt·clippy·test·test-api·starve·
   scale·storage-dir·storage-api·vmware·vmware-nbd·vmware-qemu·devserver·declarative-qemu) 모두 ok, Rust 시험 5641 통과·실패 0.
+
+### 88-7 — 설계와 달라진 점
+- **"abnormal"은 `NodeGetVolumeHealth`로**: CSI v1.13은 `NodeGetVolumeStats`의 `volume_condition`(필드 2)을 지웠다(88-6의 `VOLUME_CONDITION`과 같은 까닭).
+  노드 능력 `GET_VOLUME_HEALTH` — 볼륨 id에서 셈한 WWN·serial(설계 §6)로 장치를 찾아 없으면 `INACCESSIBLE`·`DiskMissing`, 다른 장치가 그 이름을 쥐면
+  `WrongDevice`, 붙인 디렉터리에 마운트가 없으면 `NotMounted`. kubelet이 이 RPC를 아직 부르지 않으면 쿠버네티스 쪽에는 보이지 않는다(사이드카 몫 — 88-11에서 본다).
+  `NodeGetVolumeStats`는 statfs 바이트·inode(블록은 장치 크기)만.
+- **노드 설정은 플래그**(`--region`·`--max-volumes-per-node`·`--host-topology-file`): 노드 플러그인은 Secret을 마운트하지 않으므로 region(= Orbivisor 클러스터 이름)을
+  차트 값 `region`(필수)으로 받는다 — Secret의 `region`과 같아야 한다. 로컬 풀용 노드 키는 설계의 "설정 `--report-host-topology`" 대신 노드 VM 안의 파일(고정된 Orbivisor
+  노드 id, 88-6 토폴로지가 id라서)을 hostPath로 읽는다 — DaemonSet은 노드마다 다른 플래그를 줄 수 없다.
+- **`publish_context`가 없으면 `INVALID_ARGUMENT`**(볼륨 id로 셈하지 않음 — 이 드라이버가 붙인 디스크만 다룬다). 버스 `scsi`는 `wwn-0x…`, `virtio-blk`는 `virtio-<serial>`로
+  찾고, 찾은 장치의 `/sys/block/<dev>/device/wwid`(= `naa.<WWN>`)·`serial`이 다르거나 읽을 수 없으면 `FAILED_PRECONDITION`(기다리지 않음). 60초 안에 안 나오면 `NOT_FOUND`.
+- **블록 볼륨은 Stage에서 장치 확인만**(마운트 없음), Publish가 장치를 대상 파일에 bind. 단일 작성자(`SINGLE_NODE_SINGLE_WRITER`) 검사는 마운트 볼륨만(스테이징의
+  `GetMountRefs`) — 블록 bind는 `/proc/mounts`에 `devtmpfs`로 보여 참조를 셀 수 없다(스케줄러의 RWOP가 막음).
+- 같은 볼륨의 RPC가 겹치면 뒤의 것은 `ABORTED`(CO가 다시). `NodeExpandVolume`은 마운트된 장치를 rescan(`/sys/block/<dev>/device/rescan`) 뒤 늘리고 장치 크기를 낸다.
+- 노드 서비스의 플러그인 능력은 컨트롤러와 같은 것(`CONTROLLER_SERVICE` 포함 — csi-sanity가 노드 주소의 identity로 컨트롤러 시험 갈래를 정한다).
+- **노드 이미지는 따로**: distroless에는 mount-utils가 부르는 도구가 없어 Dockerfile `csi-node` 단계(Debian bookworm-slim + `e2fsprogs xfsprogs util-linux mount`, 같은
+  바이너리, 198 MB)를 `orbivisor-csi-node:<판>`으로 만든다. `versions.env` `NODE_BASE_IMAGE`. arm64 `apt-get`을 위해 CI에 `docker/setup-qemu-action`.
+- **차트**: 스냅샷 CRD는 `crds/`(external-snapshotter v8.7.1 그대로 — 같은 릴리스에서 `VolumeSnapshotClass`를 만들려면 CRD가 먼저 있어야 해서 템플릿 조건 대신 Helm
+  CRD 디렉터리, 끄려면 `--skip-crds`), snapshot-controller는 `snapshotController.install`(기본 끔 — kubeadm·CAPI 클러스터는 켬). 노드 DaemonSet은
+  `automountServiceAccountToken: false`(API 토큰도 없음). 컨트롤러는 비루트 65532·읽기 전용 루트. `kubeVersion >=1.34`.
+- helm은 Go에 넣지 않고 바이너리(`HELM_VERSION=v3.22.1`, CI `azure/setup-helm`) — 시험은 helm이 없으면 건너뛰고 CI(`CI` 변수)에서는 실패한다.
+- `k8s/images/README.md`(88-10 Go 몫)는 하지 않았다: 설계의 `orbivisorctl volume download --template`은 지금 CLI에서 `image get <카탈로그 id> --template`(카탈로그 항목만)이라
+  image-builder qcow2를 템플릿으로 만드는 길(카탈로그 더하기·`scsi_controller` 켜기)을 확인한 뒤 88-10/88-11에서 적는다.
+
+### 88-7 리뷰 1
+- external-provisioner `--feature-gates=Topology=true`를 뺐다 — v6.4.1에서 GA·기본 켬이라 할 일이 없고, 게이트가 지워지는 판에서는 뜨지 못한다(설계 §8.1의 인자는 옛 판 기준).
+  csi-snapshotter `--extra-create-metadata`도 뺐다(`CreateSnapshot`은 매개변수를 쓰지 않음).
+- 컨트롤러·노드 기본 `nodeSelector: kubernetes.io/os: linux`(노드 모드는 리눅스가 아니면 뜨지 않음). 고정물 다시 만듦.
+- 본 것(고칠 것 없음): Stage는 마운트를 다시 확인할 때 같은 장치인지 보고(`/proc/mounts`의 장치 = by-id 링크를 푼 경로), Unpublish·Unstage는 `CleanupMountPoint`(깨진
+  마운트도 다룸)로 경로까지 지운다, 블록 대상 파일의 마운트 확인은 파일과 부모의 장치 번호가 달라 된다, 노드 파드에는 hostPath 말고 볼륨이 없고 환경 변수도 없다(차트 시험),
+  컨트롤러의 liveness는 Probe를 부르므로 Orbivisor가 오래 닿지 않으면 컨트롤러 컨테이너가 다시 뜬다(5번 × 30초 — 사이드카는 그대로, 상류 드라이버와 같은 꼴).
+
+### 88-7 시험
+- 이 Mac: Go `pkg/csi` 새 단위 — 장치 찾기 4(가짜 `/dev/disk/by-id`·`/sys`: wwn·virtio·버스 모름, wwid·serial 다른 장치와 식별 파일 없음 거절, 다시 훑기(`- - -`)·
+  기다림·시간 넘김, 크기 rescan)·`diskFromContext` 6경우·DMI 4경우·노드 6(정보·능력, 마운트 볼륨 일생 — 세 번 Stage에 mkfs 한 번·ro bind·stats·늘리기·두 번 떼기·
+  경로 지움·다시 Stage에 mkfs 없음, 블록 볼륨, 단일 작성자, 오류 표 — 빠진 칸·문맥·btrfs·다중 노드·Stage 전 Publish·다른 장치가 쥔 스테이징·없는 경로·바쁨·장치 없음/다름,
+  건강 넷), 차트 2(`helm lint --strict`·region 없으면 실패·`helm template` 고정물 `charts/testdata/orbivisor-csi.yaml`·사이드카 일곱이 versions.env와 같음·컨트롤러 복제 2와
+  Secret·노드 파드에 hostPath 말고 볼륨·환경 없음·API 토큰 끔 / `crds/` 셋). 리눅스 전용 2는 golang:1.26.11-bookworm 컨테이너에서: mkfs는 빈 디스크에만(`blkid` 가짜
+  exec — ext4 `-E nodiscard -F -m0`·xfs `-K -f`·있는 ext4/xfs/파티션 표는 안 함), 루프 장치(특권 컨테이너, `ORBIVISOR_CSI_LOOP_TEST=1`) — 실제 mkfs·다시 마운트에 파일
+  남음·64 → 128 MiB `resize2fs`·statfs.
+  **csi-sanity v5.6.0 전체**(devserver `pool=local` 1 GiB + 노드 가짜 마운터·장치, `TestSanity`): **79 Passed | 0 Failed | 1 Pending | 23 Skipped**(103 중 79 실행) —
+  88-6보다 노드 묶음 26개가 더 돈다. 건너뜀은 ModifyVolume(8)·GroupController(6)·GetSnapshot(3)·컨트롤러 VolumeHealth(3)·`SNAPSHOT_ACCESSIBILITY_CONSTRAINTS`·노드 붙이기
+  상한 시험 꺼짐·`NodeGetStorageHealth`(각 1), Pending 1은 csi-test가 꺼 둔 ListVolumes 쪽 나눔. 88-5·88-6 시험(naming·orbclient·devserver 3) 그대로 통과.
+  gofmt·`go vet`(darwin·linux)·staticcheck v0.8.2(darwin·linux)·govulncheck v1.9.0(호출되는 취약점 없음)·`go mod verify` 깨끗. 이미지: `orbivisor-csi-node` linux/arm64로
+  만들어 도구 여덟(blkid·mkfs.ext4·mkfs.xfs·fsck·mount·umount·resize2fs·xfs_growfs)·`--version`·region 없음/DMI 없음 오류 확인. Rust 바뀜 없음.
 
 ### 88-10(웹) — 설계와 달라진 점
 - **이 몫은 웹만**: 표의 `k8s/images/README.md`·`cluster-template-lab.yaml`은 Go 단계(다른 작업 트리)와 함께 한다.
