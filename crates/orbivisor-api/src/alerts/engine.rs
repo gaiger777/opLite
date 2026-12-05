@@ -954,6 +954,13 @@ impl Engine {
                     }
                 }
                 // 적용 묶음 드리프트(계획 73 §12.5 — 리더 DriftChecker가 status에 쓴 것): 목록을 읽지 못하면 그대로 둔다.
+                // 토큰 만료(계획 88 §13): 목록을 읽지 못하면 그대로 둔다.
+                AlertCondition::TokenExpiring { days } => {
+                    match token_findings(self.cluster(), days, crate::auth::unix_now()) {
+                        Some(f) => self.subject_rule(now, &rule, f, "The token was deleted."),
+                        None => continue,
+                    }
+                }
                 AlertCondition::ApplySetDrift => match drift_findings(self.cluster()) {
                     Some(f) => self.subject_rule(now, &rule, f, "The apply set was deleted."),
                     None => continue,
@@ -2206,6 +2213,38 @@ pub(super) fn suspicion_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool,
 
 /// 인증서마다: 이어진 주문 실패가 `failures`번 이상이면 참(마지막 오류를 자세히)
 /// 묶음마다: 드리프트 검사가 선언과 다른 객체를 하나라도 찾았으면 참(값은 그 수)
+/// 만료가 있는 API 토큰마다 `days`일 안에 만료되는지(`now`는 유닉스 초). 만료가 없는 토큰은 대상이 아니다.
+pub(super) fn token_findings(
+    c: &Cluster,
+    days: u16,
+    now: u64,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let (_, tokens) = c.list::<orbivisor_types::auth::ApiTokenSpec>().ok()?;
+    let window = u64::from(days) * 86_400;
+    Some(
+        tokens
+            .iter()
+            .filter_map(|t| {
+                let at = t.spec.expires_at?;
+                let soon = at <= now.saturating_add(window);
+                let subject = AlertSubject {
+                    kind: SubjectKind::ApiToken,
+                    id: t.id,
+                    name: t.name.clone(),
+                    node: None,
+                    port: None,
+                    component: None,
+                };
+                let detail = soon.then(|| {
+                    let left = at.saturating_sub(now) / 86_400;
+                    format!("API token {} expires in {left} day(s); rotate it", t.name)
+                });
+                Some((subject, soon, detail))
+            })
+            .collect(),
+    )
+}
+
 pub(super) fn drift_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
     let (_, sets) = c.list::<orbivisor_types::apply_set::ApplySetSpec>().ok()?;
     Some(

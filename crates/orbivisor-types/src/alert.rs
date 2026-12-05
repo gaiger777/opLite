@@ -498,6 +498,13 @@ pub enum AlertCondition {
         #[cfg_attr(feature = "openapi", schema(default))]
         resource: OvercommitResource,
     },
+    /// API 토큰이 `days`일 안에 만료됨(계획 88 §13 — 기능 `k8s-integration`, 리더, 대상 토큰). 만료가 없는 토큰은 울리지 않고,
+    /// 지난 토큰은 정리 작업이 지우면 풀린다.
+    TokenExpiring {
+        #[serde(default = "default_token_days")]
+        #[cfg_attr(feature = "openapi", schema(default = 30, minimum = 1, maximum = 365))]
+        days: u16,
+    },
 }
 
 /// `overcommit_exceeded`가 보는 자원
@@ -589,6 +596,10 @@ fn default_runway_days() -> u16 {
 
 fn default_expiring_days() -> u16 {
     14
+}
+
+fn default_token_days() -> u16 {
+    30
 }
 
 fn default_renew_failures() -> u32 {
@@ -702,6 +713,7 @@ impl AlertCondition {
             Self::HaCapacityInsufficient { .. } => "ha_capacity_insufficient",
             Self::CapacityRunway { .. } => "capacity_runway",
             Self::OvercommitExceeded { .. } => "overcommit_exceeded",
+            Self::TokenExpiring { .. } => "token_expiring",
         }
     }
 
@@ -824,6 +836,11 @@ impl AlertCondition {
         )
     }
 
+    /// 계획 88 조건(기능 `k8s-integration`)인지
+    pub fn is_k8s(&self) -> bool {
+        matches!(self, Self::TokenExpiring { .. })
+    }
+
     /// 계획 86 조건(기능 `overcommit`)인지
     pub fn is_overcommit(&self) -> bool {
         matches!(self, Self::OvercommitExceeded { .. })
@@ -853,7 +870,8 @@ impl AlertCondition {
             | Self::BackupJobFailed
             | Self::NodeJoined
             | Self::NodePowerOff
-            | Self::HaCheckObserved => Evaluator::Leader,
+            | Self::HaCheckObserved
+            | Self::TokenExpiring { .. } => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -908,6 +926,7 @@ impl AlertCondition {
             Self::BackupJobFailed => SubjectKind::BackupJob,
             Self::BackupVerifyFailed | Self::BackupSuspicious => SubjectKind::Backup,
             Self::BackupStoreUnavailable => SubjectKind::BackupStore,
+            Self::TokenExpiring { .. } => SubjectKind::ApiToken,
             Self::CertificateRenewFailed { .. } => SubjectKind::Certificate,
             Self::ApplySetDrift => SubjectKind::ApplySet,
             Self::DrRpoExceeded { .. }
@@ -996,6 +1015,7 @@ impl AlertCondition {
                 }
             }
             AlertCondition::CertificateExpiring { days }
+            | AlertCondition::TokenExpiring { days }
             | AlertCondition::CapacityRunway { days, .. }
                 if !(1..=365).contains(days) =>
             {
@@ -1265,6 +1285,8 @@ pub enum SubjectKind {
     RecoveryPlan,
     /// 클러스터 전체(계획 81 `capacity_runway`의 클러스터 예측)
     Cluster,
+    /// API 토큰(계획 88 `token_expiring`)
+    ApiToken,
 }
 
 impl SubjectKind {
@@ -1284,6 +1306,7 @@ impl SubjectKind {
             Self::ApplySet => "apply_set",
             Self::RecoveryPlan => "recovery_plan",
             Self::Cluster => "cluster",
+            Self::ApiToken => "api_token",
         }
     }
 }

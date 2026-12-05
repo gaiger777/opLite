@@ -90,6 +90,40 @@ export function TokensPage() {
       cell: (token) => <Stamp time={uuidTime(token.id)} />,
     },
     {
+      id: "expires",
+      header: t("tokens.expires"),
+      // 만료 없음은 맨 뒤
+      value: (token) => token.expires_at ?? Number.MAX_SAFE_INTEGER,
+      cell: (token) =>
+        token.expires_at === undefined ? (
+          <span className="text-muted-foreground">{t("tokens.never")}</span>
+        ) : (
+          <Stamp time={new Date(token.expires_at * 1000)} />
+        ),
+    },
+    {
+      id: "lastUsed",
+      header: t("tokens.lastUsed"),
+      value: (token) => token.last_used_at ?? 0,
+      cell: (token) =>
+        token.last_used_at === undefined ? (
+          <span className="text-muted-foreground">{t("tokens.unused")}</span>
+        ) : (
+          <Stamp time={new Date(token.last_used_at * 1000)} />
+        ),
+    },
+    {
+      id: "fence",
+      header: t("tokens.fence"),
+      value: (token) => fenceText(token),
+      // 울타리(계획 88): 이 레이블이 있는 객체에만 쓴다
+      cell: (token) => (
+        <span className="font-mono text-xs" title={t("tokens.fenceHint")}>
+          {fenceText(token)}
+        </span>
+      ),
+    },
+    {
       id: "actions",
       header: t("vms.actions"),
       actions: true,
@@ -179,6 +213,13 @@ export function TokensPage() {
       />
     </div>
   );
+}
+
+/** 토큰 울타리 레이블(`k=v`, 쉼표로), 없으면 빈 글 */
+export function fenceText(token: Token): string {
+  return Object.entries(token.scope?.fence ?? {})
+    .map(([k, v]) => `${k}=${v}`)
+    .join(", ");
 }
 
 function CreateTokenDialog({

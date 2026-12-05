@@ -638,11 +638,16 @@ pub async fn login_at(base: &str, user: &str, password: &str) -> Client {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
     let body: Value = resp.json().await.unwrap();
-    Client {
+    let client = Client {
         base: base.to_string(),
         http,
         token: Some(body["secret"].as_str().unwrap().to_string()),
-    }
+    };
+    // 토큰의 첫 사용은 마지막 사용 시각을 적는다(계획 88 — Raft 쓰기 하나). "아무것도 쓰지 않음"을 보는 시험이 그 쓰기를 세지 않게
+    // 로그인에서 한 번 쓴다.
+    let (status, _) = client.get("/tokens").await;
+    assert_eq!(status, StatusCode::OK);
+    client
 }
 
 /// opld의 풀 새로 고침 대신 `node`가 풀 `pool`을 준비됐다고 알린 것처럼 기록한다. 배치와 볼륨

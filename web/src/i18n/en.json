@@ -2651,6 +2651,12 @@
     "oidcTestDescription": "Checks the identity provider's discovery document and signing keys. No one signs in."
   },
   "tokens": {
+    "expires": "Expires",
+    "never": "Never",
+    "lastUsed": "Last used",
+    "unused": "Not used yet",
+    "fence": "Fence",
+    "fenceHint": "This token can change only objects with these labels, and labels what it creates with them.",
     "owner": "Owner",
     "created": "Created",
     "empty": "No API tokens.",

@@ -271,6 +271,11 @@ enum Cmd {
     /// 사용량(계획 87): VM별 기간 합(vCPU·메모리·디스크 GiB·시간, CPU 초, 받은/보낸 바이트·패킷), `usage vm`·`usage folders`·
     /// `usage volumes --unattached`, `-o csv`는 결정적 내보내기
     Usage(crate::usage::UsageArgs),
+    /// 쿠버네티스 연동(계획 88): `k8s credentials create <클러스터>`는 구성 요소 자격(폴더·사용자·울타리 토큰·Secret YAML)
+    K8s {
+        #[command(subcommand)]
+        cmd: crate::k8s::K8sCmd,
+    },
     /// 설정 되돌리기(계획 73): 리소스 하나를 이력 줄로(지운 것은 같은 id로 살림), 또는 `--at`으로 여러 개를 한 시점으로
     Restore(crate::history::RestoreArgs),
     /// 적용 묶음의 드리프트(선언과 실제의 차이·누가 바꿨나) — 끝 코드 0 없음, 1 있음
@@ -7929,6 +7934,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             };
             Box::pin(crate::usage::usage(&client, args, output, out)).await?
         }
+        Cmd::K8s { cmd } => Box::pin(crate::k8s::k8s(&client, cmd, out)).await?,
         Cmd::Restore(args) => {
             Box::pin(crate::history::restore(&client, args, json_out, out)).await?
         }

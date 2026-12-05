@@ -321,7 +321,7 @@ impl SecretValue {
 /// 비밀 칸(`.`로 잇는 spec 안 경로). 서버 어댑터의 비밀 칸과 같다(orbivisor-api 시험이 본다).
 pub fn secret_fields(kind: ManifestKind) -> &'static [&'static str] {
     match kind {
-        ManifestKind::Vm => &["cloud_init.password"],
+        ManifestKind::Vm => &["cloud_init.password", "cloud_init.user_data"],
         ManifestKind::BackupStore => &["encryption.key", "backend.s3.secret_access_key"],
         ManifestKind::Remote => &["token"],
         ManifestKind::NotificationTarget => &["target.password", "target.token"],
@@ -361,9 +361,14 @@ mod tests {
             ManifestKind::Vm,
             &["cloud_init", "password"]
         ));
-        assert!(!secret_from_allowed(
+        // user-data(계획 88)도 비밀 칸이다.
+        assert!(secret_from_allowed(
             ManifestKind::Vm,
             &["cloud_init", "user_data"]
+        ));
+        assert!(!secret_from_allowed(
+            ManifestKind::Vm,
+            &["cloud_init", "vendor_data"]
         ));
         assert!(!secret_from_allowed(ManifestKind::Vm, &["description"]));
         assert!(!secret_from_allowed(ManifestKind::Vm, &["cloud_init"]));

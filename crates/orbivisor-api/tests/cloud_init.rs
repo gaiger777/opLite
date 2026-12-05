@@ -214,8 +214,8 @@ async fn user_data_that_replaces_generated_fields_is_warned() {
     assert!(headers.get("orbivisor-warning").is_none(), "{headers:?}");
 }
 
-/// user-data·vendor-data는 저장되고 VM 쓰기 권한자에게는 그대로 보이지만(고쳐 보내야 한다), 읽기만 하는 주체(viewer)
-/// 에게는 VM·목록·스냅샷·백업 응답에서 가려진다. 가린 값을 되보내면 저장된 값이 남고, 저장된 것이 없으면 400이다.
+/// user-data는 누구에게나(계획 88), vendor-data는 읽기만 하는 주체(viewer)에게 VM·목록·스냅샷·백업 응답에서 가려진다
+/// (vendor-data는 VM 쓰기 권한자에게 그대로 — 고쳐 보내야 한다). 가린 값을 되보내면 저장된 값이 남고, 저장된 것이 없으면 400이다.
 #[tokio::test]
 async fn user_data_is_hidden_from_readers() {
     let env = Env::start().await;
@@ -227,7 +227,11 @@ async fn user_data_is_hidden_from_readers() {
         json!({ "user_data": secret, "vendor_data": "#cloud-config\n{}\n" });
     let (status, vm) = admin.post("/vms", req).await;
     assert_eq!(status, StatusCode::CREATED, "{vm}");
-    assert_eq!(vm["spec"]["cloud_init"]["user_data"], secret);
+    assert_eq!(vm["spec"]["cloud_init"]["user_data"], PASSWORD_MASK);
+    assert_eq!(
+        vm["spec"]["cloud_init"]["vendor_data"],
+        "#cloud-config\n{}\n"
+    );
     let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
     let mut snapshot: Snapshot = Resource::new(
         "",
@@ -246,7 +250,8 @@ async fn user_data_is_hidden_from_readers() {
     env.cluster.create(&snapshot).await.unwrap();
 
     let (_, got) = admin.get("/vms/web").await;
-    assert_eq!(got["spec"]["cloud_init"]["user_data"], secret);
+    assert_eq!(got["spec"]["cloud_init"]["user_data"], PASSWORD_MASK);
+    assert!(!got.to_string().contains("s3cret"), "{got}");
     for path in [
         "/vms/web",
         "/vms",

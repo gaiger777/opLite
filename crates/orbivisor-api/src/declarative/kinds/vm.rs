@@ -37,6 +37,8 @@ pub(crate) struct VmAdapter;
 
 /// 비밀 칸 경로
 const PASSWORD: &str = "/cloud_init/password";
+/// user-data(계획 88 §13 — 부트스트랩 비밀이 든다): 내보내기는 참조, 참조로 적용하면 저장한 값 그대로
+const USER_DATA: &str = "/cloud_init/user_data";
 /// 끄기를 기다리는 한도(§8.3 — 게스트 종료)
 const STOP_WAIT: Duration = Duration::from_secs(600);
 
@@ -74,13 +76,15 @@ impl Adapter for VmAdapter {
     /// 폴더·전원(→ `state`)·노드(스케줄러가 고른다)를 빼고 비밀번호는 참조로
     fn to_manifest(&self, spec: &Value, _world: &World) -> Value {
         let mut out = super::without(spec, &["folder", "power", "node"]);
-        if let Some(p) = out.pointer_mut(PASSWORD)
-            && !p.is_null()
-        {
-            *p = serde_json::to_value(SecretValue::Ref {
-                secret_ref: String::new(),
-            })
-            .expect("secret ref");
+        for secret in [PASSWORD, USER_DATA] {
+            if let Some(p) = out.pointer_mut(secret)
+                && !p.is_null()
+            {
+                *p = serde_json::to_value(SecretValue::Ref {
+                    secret_ref: String::new(),
+                })
+                .expect("secret ref");
+            }
         }
         out
     }
@@ -111,11 +115,13 @@ impl Adapter for VmAdapter {
                     .to_string(),
             );
         }
-        // 참조(`secretRef`)는 "저장한 비밀번호 그대로"(`PUT /vms`의 가림 표시)
-        if let Some(p) = out.pointer_mut(PASSWORD)
-            && p.is_object()
-        {
-            *p = json!(PASSWORD_MASK);
+        // 참조(`secretRef`)는 "저장한 비밀번호·user-data 그대로"(`PUT /vms`의 가림 표시)
+        for secret in [PASSWORD, USER_DATA] {
+            if let Some(p) = out.pointer_mut(secret)
+                && p.is_object()
+            {
+                *p = json!(PASSWORD_MASK);
+            }
         }
         Ok(out)
     }
@@ -175,6 +181,13 @@ impl Adapter for VmAdapter {
             && (given == PASSWORD_MASK || password_matches(&given, &stored))
         {
             *p = Value::String(stored);
+        }
+        // user-data 참조는 저장한 값(계획 88)
+        if let Some(d) = desired.pointer_mut(USER_DATA)
+            && d.as_str() == Some(PASSWORD_MASK)
+            && let Some(stored) = live.pointer(USER_DATA).filter(|v| v.is_string())
+        {
+            *d = stored.clone();
         }
         // 별칭 CPU 모델(`x86-64-v3` 등)은 만들 때 버전 모델로 고정된다: 같은 것으로 고정되면 지금 값
         if let (Some(cpu), Some(old)) = (desired.get("cpu"), live.get("cpu"))
@@ -245,7 +258,7 @@ impl Adapter for VmAdapter {
     }
 
     fn secret_paths(&self) -> &'static [&'static str] {
-        &["cloud_init.password"]
+        &["cloud_init.password", "cloud_init.user_data"]
     }
 
     fn may_create(
@@ -274,13 +287,15 @@ impl Adapter for VmAdapter {
             let mut out = Vec::new();
             match check.live {
                 None => {
-                    if check.desired.pointer(PASSWORD) == Some(&json!(PASSWORD_MASK)) {
-                        out.push(Problem::error(
-                            "secret_unresolved",
-                            "cloud_init.password is a secretRef but the VM does not exist yet; give the password (secretFrom)",
-                            Some("cloud_init.password".into()),
-                        ));
-                        return Ok(out);
+                    for (pointer, field) in [(PASSWORD, "password"), (USER_DATA, "user_data")] {
+                        if check.desired.pointer(pointer) == Some(&json!(PASSWORD_MASK)) {
+                            out.push(Problem::error(
+                                "secret_unresolved",
+                                format!("cloud_init.{field} is a secretRef but the VM does not exist yet; give the {field} (secretFrom)"),
+                                Some(format!("cloud_init.{field}")),
+                            ));
+                            return Ok(out);
+                        }
                     }
                     // 같은 계획이 먼저 만들 HA 묶음은 아직 없다(그 묶음의 검사는 그 단계가 본다).
                     let mut spec = check.desired.clone();

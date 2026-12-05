@@ -90,3 +90,7 @@
 # volume-copy{source, snapshot?} — 앞 판은 새 종류·Task를 풀지 못하지만 둘 다 기능 상수 volume-snapshots가 모든 노드에 있을 때만 만들므로 섞인 판에서
 # 생기지 않는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 73·81·86·87과 같은 규칙). 볼륨·VM 등 기존 자료형은 그대로 → 같은 번호
 1 20cd9bdb66e74e30e523a24dfa5d26d906106f03cd9ee9982b0a048c223e9772
+# 계획 88-4: ApiTokenSpec.expires_at·TokenScope.fence·CloudInit.instance_id·CloneOverrides.{labels, disk_labels, scsi_controller}(모두 비면 쓰지
+# 않음)와 경보 조건 token_expiring·대상 api_token — 앞 판이 풀지 못하지만 모두 기능 상수 k8s-integration이 모든 노드에 있을 때만 쓴다.
+# ApiTokenStatus.last_used_at은 늘 쓰지만 앞 판의 ApiTokenStatus는 모르는 칸을 버린다(deny_unknown_fields 없음) → 같은 번호
+1 e064fc5145cb014789624a046287f88fe1d493f3d7a908724c355e3d2718b1f0

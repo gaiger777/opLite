@@ -1008,3 +1008,47 @@ async fn clone_between_lvm_and_file_pools_takes_the_target_format() {
     assert_eq!(back.spec.format, ImageFormat::Qcow2);
     assert_eq!(storage.copy_formats()[1], (back.id, ImageFormat::Qcow2));
 }
+
+/// 계획 88-4: 복제 요청의 레이블·설명·scsi 컨트롤러가 새 VM에, 쿠버네티스 클러스터 레이블은 복제 디스크에도 붙는다.
+#[tokio::test]
+async fn clone_labels_the_new_vm_and_its_disks() {
+    let mut env = Env::start().await;
+    let admin = env.admin().await;
+    pool(&env, "local", vec![]).await;
+    let root = volume(&env, "root").await;
+    let _storage = fake_storage(&mut env, &[root]).await;
+    vm_with_disks(&admin, "tmpl", &["root"]).await;
+    let task = clone_and_wait(
+        &admin,
+        "tmpl",
+        json!({
+            "name": "w-1",
+            "labels": { "k8s.orbivisor.io/cluster": "prod", "k8s.orbivisor.io/machine": "w-1" },
+            "description": "worker of prod",
+            "scsi_controller": true,
+        }),
+    )
+    .await;
+    succeeded(&task);
+    let vm = get_vm(&env, "w-1").unwrap();
+    assert_eq!(vm.labels["k8s.orbivisor.io/cluster"], "prod");
+    assert_eq!(vm.labels["k8s.orbivisor.io/machine"], "w-1");
+    assert_eq!(vm.labels["orbivisor.io/description"], "worker of prod");
+    assert!(vm.spec.scsi_controller);
+    let disk = &vm.spec.disks[0].volume;
+    let vol = env
+        .cluster
+        .get_by_name::<VolumeSpec>(disk)
+        .unwrap()
+        .unwrap();
+    assert_eq!(vol.labels["k8s.orbivisor.io/cluster"], "prod");
+    assert!(!vol.labels.contains_key("k8s.orbivisor.io/machine"));
+    // 설명이 너무 길면 400
+    let (status, body) = clone(
+        &admin,
+        "tmpl",
+        json!({ "name": "w-2", "description": "x".repeat(201) }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}

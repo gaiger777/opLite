@@ -990,6 +990,21 @@ pub(crate) async fn layer(
     if let Err(e) = check(&state, &principal, rule, key.as_deref()) {
         return e.into_response();
     }
+    // 토큰 레이블 울타리(계획 88 §7.5)
+    let obj = match rule {
+        Read(obj) | Object(obj, _) => Some(obj),
+        _ => None,
+    };
+    if let Err(e) = crate::fence::check_route(
+        &state,
+        &principal,
+        &parts.method,
+        &template,
+        obj,
+        key.as_deref(),
+    ) {
+        return e.into_response();
+    }
     parts.extensions.insert(principal);
     next.run(Request::from_parts(parts, body)).await
 }

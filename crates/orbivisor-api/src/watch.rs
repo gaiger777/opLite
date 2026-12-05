@@ -423,7 +423,7 @@ fn redact_task_json(spec: &mut serde_json::Value, writer: bool) {
         return;
     };
     let fields: &[&str] = if writer {
-        &["password"]
+        &["password", "user_data"]
     } else {
         &["password", "user_data", "vendor_data"]
     };
@@ -597,7 +597,7 @@ mod tests {
         assert!(serde_json::to_string(&event).unwrap().contains(hash));
     }
 
-    /// VM 쓰기 권한이 없는 구독자에게는 VM·스냅샷·백업의 user-data·vendor-data도 가려 보낸다. 쓰기 권한이 있으면 그대로다.
+    /// VM·스냅샷·백업의 user-data는 늘(계획 88), 쓰기 권한이 없는 구독자에게는 vendor-data도 가려 보낸다.
     #[test]
     fn events_hide_user_data_from_readers() {
         use orbivisor_cluster::types::RawResource;
@@ -621,7 +621,7 @@ mod tests {
                     _ => &resource.spec["vm_spec"]["cloud_init"],
                 };
                 let want = if writer {
-                    ci.clone()
+                    json!({ "user": "orbi", "user_data": PASSWORD_MASK, "vendor_data": "x" })
                 } else {
                     json!({ "user": "orbi", "user_data": PASSWORD_MASK, "vendor_data": PASSWORD_MASK })
                 };
@@ -757,14 +757,18 @@ mod tests {
         redact_task_json(&mut spec, true);
         assert_eq!(spec, before);
 
-        // VM 쓰기 권한이 없으면 user-data·vendor-data도 가린다(VM 스펙처럼).
+        // user-data는 늘(계획 88), VM 쓰기 권한이 없으면 vendor-data도 가린다(VM 스펙처럼).
         let clone = serde_json::json!({ "op": {
             "kind": "vm-clone", "name": "web-1",
             "overrides": { "cloud_init": { "user_data": "#cloud-config\npassword: x", "vendor_data": "v", "user": "u" } },
         }});
         let mut spec = clone.clone();
         redact_task_json(&mut spec, true);
-        assert_eq!(spec, clone);
+        assert_eq!(
+            spec["op"]["overrides"]["cloud_init"]["user_data"],
+            PASSWORD_MASK
+        );
+        assert_eq!(spec["op"]["overrides"]["cloud_init"]["vendor_data"], "v");
         redact_task_json(&mut spec, false);
         let ci = &spec["op"]["overrides"]["cloud_init"];
         assert_eq!(ci["user_data"], PASSWORD_MASK);

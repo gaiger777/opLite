@@ -145,3 +145,32 @@ it("explains an empty list and offers to create a token", async () => {
   await userEvent.click(within(empty).getByRole("button", { name: "Create an API token" }));
   expect(await screen.findByRole("dialog", { name: "Create an API token" })).toBeInTheDocument();
 });
+
+it("shows expiry, last use and the fence of a token", async () => {
+  tokens([
+    {
+      ...MINE,
+      name: "k8s-prod-csi",
+      expires_at: 1_900_000_000,
+      last_used_at: 1_800_000_000,
+      scope: {
+        privileges: ["vm.disk"],
+        targets: [{ type: "root" }],
+        fence: { "k8s.orbivisor.io/cluster": "prod" },
+      },
+    },
+    { ...THEIRS, user: ADMIN.user },
+  ]);
+  renderPage(<TokensPage />, { as: { ...ADMIN, role: "viewer" } });
+  const table = await screen.findByRole("table", { name: "My API tokens" });
+  const headers = within(table)
+    .getAllByRole("columnheader")
+    .map((h) => h.textContent);
+  expect(headers).toEqual(expect.arrayContaining(["Expires", "Last used", "Fence"]));
+  const fenced = (await within(table).findByText("k8s-prod-csi")).closest("tr")!;
+  expect(fenced).toHaveTextContent("k8s.orbivisor.io/cluster=prod");
+  expect(within(fenced).queryByText("Never")).not.toBeInTheDocument();
+  const plain = within(table).getByText("ci").closest("tr")!;
+  expect(plain).toHaveTextContent("Never");
+  expect(plain).toHaveTextContent("Not used yet");
+});

@@ -237,6 +237,10 @@ pub(super) async fn clone(
             },
         );
         copy.status.node = Some(ctx.config.node);
+        // 계획 88: 디스크 볼륨에도 쿠버네티스 클러스터·울타리 레이블(레이블 울타리가 이 디스크를 알아본다)
+        if let Some(ov) = overrides {
+            copy.labels.clone_from(&ov.disk_labels);
+        }
         // 만들기 전에 적는다. 만들기가 끝났는지 모르는 채 끊겨도 정리가 찾는다.
         made(ctx, task.id, |m| m.volumes.push(copy.id));
         ctx.cluster
@@ -298,6 +302,9 @@ pub(super) async fn clone(
         spec.folder = None;
     }
     let mut new: Vm = Resource::new(name, spec);
+    if let Some(ov) = overrides {
+        new.labels.clone_from(&ov.labels);
+    }
     if let Some(dir) = &ctx.config.state_dir {
         let from = match snapshot {
             Some(id) => vars_copy(ctx, vm.id, id).expect("state_dir is set"),

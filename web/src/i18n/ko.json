@@ -2651,6 +2651,12 @@
     "oidcTestDescription": "IdP의 discovery 문서와 서명 키를 확인합니다. 아무도 로그인하지 않습니다."
   },
   "tokens": {
+    "expires": "만료",
+    "never": "없음",
+    "lastUsed": "마지막 사용",
+    "unused": "아직 안 씀",
+    "fence": "울타리",
+    "fenceHint": "이 토큰은 이 레이블이 있는 객체만 바꾸고, 만드는 것에 이 레이블을 붙입니다.",
     "owner": "주인",
     "created": "만든 시각",
     "empty": "API 토큰이 없습니다.",

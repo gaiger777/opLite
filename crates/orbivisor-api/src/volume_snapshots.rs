@@ -130,6 +130,15 @@ pub async fn create_volume_snapshot(
     check_name(&req.name)?;
     let volume = lookup::<VolumeSpec>(&state.cluster, &req.volume)?;
     require_volume_data(&state, &principal, &volume)?;
+    // 울타리 토큰(계획 88)은 울타리 안의 볼륨만 찍고, 스냅샷에 울타리 레이블을 붙인다.
+    let fence = crate::fence::of(&state, &principal)?;
+    crate::fence::require_inside(
+        fence.as_ref(),
+        &format!("volume {:?}", volume.name),
+        &volume.labels,
+    )?;
+    let mut labels = req.labels;
+    crate::fence::label_new(fence.as_ref(), &mut labels)?;
     if !volume.spec.content.is_disk() {
         return Err(ApiError::bad_request("ISO volumes cannot be snapshotted"));
     }
@@ -161,7 +170,7 @@ pub async fn create_volume_snapshot(
     let node = volume_task_node(&state, &volume, user)?;
     let mut snapshot: VolumeSnapshot =
         Resource::new(req.name, VolumeSnapshotSpec { volume: volume.id });
-    snapshot.labels = req.labels;
+    snapshot.labels = labels;
     state.cluster.create(&snapshot).await?;
     let task = match create_task(&state.cluster, TaskOp::VolumeSnapshot, snapshot.id, node).await {
         Ok(task) => task,

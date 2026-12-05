@@ -32,6 +32,7 @@ mod drain;
 mod drift;
 pub mod error;
 mod fan_out;
+mod fence;
 pub mod file_restore;
 mod firmware;
 mod folders;

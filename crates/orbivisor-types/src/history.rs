@@ -332,7 +332,11 @@ use SecretPath::{Key, Pointer, Url, Values};
 /// 종류별 비밀 칸. 보기 가림 함수(`redact_*`)가 빼거나 가리는 칸을 모두 담는다(시험이 본다).
 fn secret_paths(kind: Kind) -> &'static [SecretPath] {
     match kind {
-        Kind::Vm => &[Pointer(&["cloud_init", "password"])],
+        // user-data는 부트스트랩 비밀이 든다(계획 88 §13).
+        Kind::Vm => &[
+            Pointer(&["cloud_init", "password"]),
+            Pointer(&["cloud_init", "user_data"]),
+        ],
         Kind::User => &[Key("password_hash")],
         Kind::Realm => &[Key("bind_password"), Key("client_secret")],
         Kind::NodeFence | Kind::NodeHardware => &[Key("password")],
@@ -725,7 +729,7 @@ mod tests {
             ),
             (
                 Kind::Vm,
-                json!({ "spec": { "cloud_init": { "password": "$6$x" } } }),
+                json!({ "spec": { "cloud_init": { "password": "$6$x", "user_data": "#cloud-config" } } }),
                 |v| crate::cloud_init::redact_vm_json(Kind::Vm, v),
             ),
             (

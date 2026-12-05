@@ -3,7 +3,7 @@
 //! grant = (주체, 역할, 대상, propagate)이고 유효 권한은 전역 역할(루트 암묵 grant)과 grant의 합집합이다. 거부
 //! 규칙은 없다. 평가의 참조 구현은 [`crate::authz_eval`]에 있다.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::{BitAnd, BitOr, BitOrAssign};
 
@@ -404,7 +404,16 @@ pub enum AuthzError {
     BadExternalGroup,
     #[error("a token scope needs at least one privilege and one target")]
     EmptyScope,
+    #[error(
+        "a token fence needs 1-{MAX_FENCE_LABELS} labels with a key of 1-{MAX_FENCE_TEXT} and a value of 0-{MAX_FENCE_TEXT} characters"
+    )]
+    BadFence,
 }
+
+/// 토큰 울타리 레이블 수 상한(계획 88 §7.5)
+pub const MAX_FENCE_LABELS: usize = 4;
+/// 울타리 레이블 키·값의 최대 길이(바이트)
+pub const MAX_FENCE_TEXT: usize = 253;
 
 /// 역할·그룹 설명의 최대 길이(문자 수)
 pub const MAX_DESCRIPTION: usize = 256;
@@ -630,6 +639,12 @@ pub struct TokenScope {
     /// 권한 이름 목록. 모르는 이름은 읽을 때 버린다.
     pub privileges: Vec<String>,
     pub targets: Vec<GrantTarget>,
+    /// 레이블 울타리(계획 88 §7.5, 기능 `k8s-integration`): 있으면 이 토큰이 만드는 VM·볼륨·볼륨 스냅샷·부하 분산기에 이
+    /// 레이블을 붙이고, 그 종류의 바꾸기·지우기·붙이기·켜기/끄기는 이 레이블이 모두 있는 객체에만 된다(403
+    /// `fence_violation`). 읽기는 범위를 따른다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub fence: Option<BTreeMap<String, String>>,
 }
 
 impl TokenScope {
@@ -637,7 +652,24 @@ impl TokenScope {
         if check_known(&self.privileges)?.is_empty() || self.targets.is_empty() {
             return Err(AuthzError::EmptyScope);
         }
+        if let Some(fence) = &self.fence
+            && (fence.is_empty()
+                || fence.len() > MAX_FENCE_LABELS
+                || fence.iter().any(|(k, v)| {
+                    k.is_empty() || k.len() > MAX_FENCE_TEXT || v.len() > MAX_FENCE_TEXT
+                }))
+        {
+            return Err(AuthzError::BadFence);
+        }
         self.targets.iter().try_for_each(GrantTarget::validate)
+    }
+
+    /// `labels`가 울타리 레이블을 모두 같은 값으로 가졌는지(울타리가 없으면 참)
+    pub fn fence_holds(&self, labels: &BTreeMap<String, String>) -> bool {
+        self.fence
+            .iter()
+            .flatten()
+            .all(|(k, v)| labels.get(k) == Some(v))
     }
 
     pub fn privset(&self) -> PrivSet {
@@ -1027,6 +1059,7 @@ mod tests {
             targets: vec![GrantTarget::Folder {
                 id: Uuid::from_u128(1),
             }],
+            fence: None,
         };
         assert_eq!(s.validate(), Ok(()));
         assert!(s.privset().contains(Privilege::VmConsole));

@@ -624,9 +624,9 @@ pub struct LoadBalancerList {
 }
 
 /// 보기의 질의
+// 모르는 질의를 거절하지 않는다: 목록은 레이블 거르기(`label`, 계획 88)를 따로 읽는다.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-#[serde(deny_unknown_fields)]
 pub struct LbLiveQuery {
     /// 거짓이면 OVN SB를 읽지 않는다(건강 검사 멤버가 `unchecked`). 기본 참
     #[serde(default = "yes")]
@@ -805,14 +805,16 @@ pub(crate) async fn views(
 }
 
 /// 볼 수 있는 부하 분산기와 VIP·멤버의 지금 모양. `live=false`면 OVN을 읽지 않는다.
-#[utoipa::path(get, path = "/load-balancers", tag = "load-balancers", params(LbLiveQuery),
+#[utoipa::path(get, path = "/load-balancers", tag = "load-balancers", params(LbLiveQuery, crate::resources::LabelQuery),
     responses((status = 200, body = LoadBalancerList), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn list_load_balancers(
     State(state): State<Arc<AppState>>,
     principal: Principal,
+    labels: crate::resources::LabelFilter,
     Query(query): Query<LbLiveQuery>,
 ) -> Result<Json<LoadBalancerList>, ApiError> {
-    let (revision, lbs) = state.cluster.list::<LoadBalancerSpec>()?;
+    let (revision, mut lbs) = state.cluster.list::<LoadBalancerSpec>()?;
+    lbs.retain(|l| labels.matches(&l.labels));
     let mut lbs = state.authz.filter(&principal, lbs)?;
     if lbs.is_empty() {
         return Ok(Json(LoadBalancerList {
@@ -961,6 +963,9 @@ pub async fn create_load_balancer(
         std::iter::once(req.spec.network.as_str())
             .chain(req.spec.external.iter().map(|e| e.network.as_str())),
     )?;
+    // 울타리 토큰(계획 88)이 만드는 부하 분산기는 울타리 레이블을 가진다.
+    let mut labels = req.labels.clone();
+    crate::fence::label_new(crate::fence::of(&state, &principal)?.as_ref(), &mut labels)?;
     let admin = is_admin(&state, &principal);
     let sees = sees_vm(&state, &principal);
     let label = |v: &Vm| {
@@ -977,7 +982,7 @@ pub async fn create_load_balancer(
         require_members(&state, &principal, &world, router, &spec, None)?;
         let picked = fill_addresses(&world, router, &mut spec, None, None, admin)?;
         let mut lb = Resource::new(req.name.clone(), spec);
-        lb.labels = req.labels.clone();
+        lb.labels = labels.clone();
         match state.cluster.create(&lb).await {
             Ok(revision) => lb.revision = revision,
             Err(e) if is_ip_taken(&e) && picked => continue,

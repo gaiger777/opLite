@@ -163,6 +163,12 @@ pub async fn attach_disk(
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
     require_vm_disk(&state, &principal, &vm)?;
     let volume = lookup::<VolumeSpec>(&state.cluster, &req.volume)?;
+    // 울타리 토큰(계획 88 §7.5 c)은 울타리 안의 볼륨만 붙인다(VM은 경로표가 봤다).
+    crate::fence::require_inside(
+        crate::fence::of(&state, &principal)?.as_ref(),
+        &format!("volume {:?}", volume.name),
+        &volume.labels,
+    )?;
     check_not_elsewhere(&state, &vm, &volume.name)?;
     if let Some(disk) = vm.spec.disks.iter().find(|d| d.volume == volume.name) {
         let same = req.bus.is_none_or(|b| b == disk.bus)

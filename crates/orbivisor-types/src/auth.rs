@@ -147,6 +147,16 @@ pub struct ApiTokenSpec {
     /// 권한 범위(계획 62). 있으면 토큰 권한 = 주인 권한 ∩ 범위다. 없으면 주인과 같고 쓰지 않는다(옛 노드가 읽을 수 있게).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<TokenScope>,
+    /// 만료 시각(유닉스 초, 계획 88 §7.5 — 기능 `k8s-integration`). 지나면 401 `token_expired`이고 리더의 정리 작업이 지운다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+}
+
+impl ApiTokenSpec {
+    /// `now`(유닉스 초)에 만료됐는지
+    pub fn expired(&self, now: u64) -> bool {
+        self.expires_at.is_some_and(|at| at <= now)
+    }
 }
 
 impl ResourceSpec for ApiTokenSpec {
@@ -156,7 +166,11 @@ impl ResourceSpec for ApiTokenSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
-pub struct ApiTokenStatus {}
+pub struct ApiTokenStatus {
+    /// 마지막으로 쓴 시각(유닉스 초, 계획 88 — 60초에 한 번만 적는다)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<u64>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -318,6 +332,7 @@ mod tests {
             scope: Some(TokenScope {
                 privileges: vec!["vm.power".into()],
                 targets: vec![crate::authz::GrantTarget::Root],
+                fence: None,
             }),
             ..token
         };

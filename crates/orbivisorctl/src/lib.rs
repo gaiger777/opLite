@@ -19,6 +19,7 @@ mod file_restore;
 mod firmware;
 mod hardware;
 mod history;
+mod k8s;
 mod lb;
 mod media;
 mod metrics;

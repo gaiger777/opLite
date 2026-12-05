@@ -381,11 +381,19 @@ pub async fn create_volume(
         spec,
         source,
     } = req;
-    let req = CreateRequest { name, labels, spec };
+    let mut req = CreateRequest { name, labels, spec };
     let (_, mut node) = check_new_volume(&state, &principal, &req)?;
+    // 울타리 토큰(계획 88)이 만드는 볼륨은 울타리 레이블을 가지고, 출처도 울타리 안이어야 한다.
+    let fence = crate::fence::of(&state, &principal)?;
+    crate::fence::label_new(fence.as_ref(), &mut req.labels)?;
     let mut op = TaskOp::VolumeCreate;
     if let Some(source) = &source {
         let checked = check_source(&state, &principal, &req, source)?;
+        crate::fence::require_inside(
+            fence.as_ref(),
+            &format!("volume {:?}", checked.volume.name),
+            &checked.volume.labels,
+        )?;
         node = checked.node;
         op = TaskOp::VolumeCopy {
             source: checked.volume.id,
@@ -653,17 +661,13 @@ pub(crate) fn public_task(task: &mut Task, writer: bool) {
         _ => None,
     };
     let Some(ci) = ci else { return };
-    if let Some(password) = ci.password.as_mut() {
-        *password = PASSWORD_MASK.into();
+    // 비밀번호와 user-data(계획 88 §13)는 늘 가린다.
+    for secret in [&mut ci.password, &mut ci.user_data].into_iter().flatten() {
+        *secret = PASSWORD_MASK.into();
     }
-    // VM 쓰기 권한이 없으면 user-data·vendor-data도 가린다(VM 스펙과 같음).
-    if !writer {
-        for data in [&mut ci.user_data, &mut ci.vendor_data]
-            .into_iter()
-            .flatten()
-        {
-            *data = PASSWORD_MASK.into();
-        }
+    // VM 쓰기 권한이 없으면 vendor-data도 가린다(VM 스펙과 같음).
+    if !writer && let Some(data) = ci.vendor_data.as_mut() {
+        *data = PASSWORD_MASK.into();
     }
 }
 

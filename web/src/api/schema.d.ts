@@ -7442,6 +7442,14 @@ export interface components {
             /** @enum {string} */
             kind: "overcommit_exceeded";
             resource?: components["schemas"]["OvercommitResource"];
+        } | {
+            /**
+             * Format: int32
+             * @default 30
+             */
+            days: number;
+            /** @enum {string} */
+            kind: "token_expiring";
         };
         /**
          * @description 비교
@@ -8918,6 +8926,10 @@ export interface components {
             cpu_policy?: components["schemas"]["CpuPolicy"];
             /** @description 새 VM의 전용 CPU 스레드 정책(계획 64) */
             cpu_thread_policy?: components["schemas"]["ThreadPolicy"];
+            /** @description 복제가 만든 디스크 볼륨의 레이블(계획 88 — `k8s.orbivisor.io/cluster`와 토큰 울타리 레이블) */
+            disk_labels?: {
+                [key: string]: string;
+            };
             /** @description 디스크 순번별 새 크기(바이트, 늘리기만). null은 그대로다. */
             disks?: (number | null)[];
             /**
@@ -8929,6 +8941,10 @@ export interface components {
             hugepages?: components["schemas"]["PageSize"];
             /** @description NIC 순번별 SDN 주소(계획 65, 주소 체계마다 하나까지). 빈 목록은 서브넷에서 새로 받는다. */
             ips?: string[][];
+            /** @description 새 VM의 레이블(계획 88 §7.4 — 기능 `k8s-integration`, 설명 `orbivisor.io/description`과 토큰 울타리 레이블 포함) */
+            labels?: {
+                [key: string]: string;
+            };
             /** Format: int32 */
             memory_mib?: number;
             /** @description NIC 순번별 새 네트워크 이름. null은 그대로다. */
@@ -8944,6 +8960,8 @@ export interface components {
             node?: string;
             /** @description 새 VM의 vNUMA(계획 64) */
             numa?: components["schemas"]["NumaSpec"];
+            /** @description 새 VM에 virtio-scsi 컨트롤러를 둔다(계획 88 §7.1 — 원본에 없어도) */
+            scsi_controller?: boolean;
             /** @description 만든 뒤 켠다(`power: running`). */
             start?: boolean;
             /**
@@ -8968,6 +8986,8 @@ export interface components {
             cpu_policy?: components["schemas"]["CpuPolicy"];
             /** @description 새 VM의 전용 CPU 스레드 정책(계획 64) */
             cpu_thread_policy?: components["schemas"]["ThreadPolicy"];
+            /** @description 새 VM의 설명(최대 200자, 계획 88 — 레이블 `orbivisor.io/description`에 둔다) */
+            description?: string;
             /** @description 디스크 순번별 새 크기(바이트, 늘리기만, 512의 배수). null은 그대로다. */
             disks?: (number | null)[];
             /**
@@ -8982,6 +9002,10 @@ export interface components {
              *     받는다. 그 네트워크의 `network.assign`이 있어야 하고, 쓰이고 있으면 409 `ip_in_use`다.
              */
             ips?: string[][];
+            /** @description 새 VM의 레이블(계획 88 — 기능 `k8s-integration`). `k8s.orbivisor.io/cluster`가 있으면 복제가 만든 디스크 볼륨에도 붙는다. */
+            labels?: {
+                [key: string]: string;
+            };
             /**
              * @description 연결 복제(계획 58, 템플릿에서만). 없으면 템플릿의 디스크 가운데 되는 것은 연결하고 안 되는 것은 전체 복사한다
              *     (Task 경고). `true`면 모두 연결하고(안 되면 400), `false`면 전체 복사다.
@@ -9003,6 +9027,8 @@ export interface components {
             numa?: components["schemas"]["NumaSpec"];
             /** @description 새 디스크를 둘 풀. 없으면 원본 볼륨마다 그 볼륨의 풀이다. */
             pool?: string | null;
+            /** @description 새 VM에 virtio-scsi 컨트롤러를 둔다(계획 88 — 원본에 없어도) */
+            scsi_controller?: boolean;
             /** @description 복제할 스냅샷(이름이나 id). 없으면 꺼진 VM의 지금 상태에서 복제한다. */
             snapshot?: string | null;
             /** @description 만든 뒤 켠다. 놓을 노드가 없으면 꺼진 채 만들고 Task 경고를 남긴다. */
@@ -9018,6 +9044,11 @@ export interface components {
             dns?: components["schemas"]["CloudInitDns"];
             /** @description 호스트 이름(FQDN도 됨). 없으면 VM 이름. */
             hostname?: string;
+            /**
+             * @description meta-data `instance-id`의 꼴(계획 88 §7.4, 기능 `k8s-integration`): `content`(기본)는 내용 해시라 내용이 바뀌면
+             *     cloud-init이 첫 부팅 일을 다시 하고, `vm`은 VM id 그대로라 다시 하지 않는다(kubeadm `provider-id`에 쓴다).
+             */
+            instance_id?: components["schemas"]["InstanceIdMode"];
             /** @description NIC마다의 주소 설정(순번 = `nics` 순번). 비면 cloud-init 기본(첫 NIC DHCP). */
             networks?: components["schemas"]["CloudInitNet"][];
             /** @description 기본 사용자의 비밀번호. 저장되는 것은 crypt 해시이고 응답에서는 [`PASSWORD_MASK`]로 가린다. */
@@ -10021,12 +10052,23 @@ export interface components {
             spec: components["schemas"]["StoreSpecRequest"];
         };
         CreateTokenRequest: {
+            /**
+             * Format: int64
+             * @description 만료 시각(유닉스 초, 계획 88 — 기능 `k8s-integration`). 지나면 401 `token_expired`이고 리더가 지운다. 없으면 만료하지
+             *     않는다.
+             */
+            expires_at?: number;
             name: string;
             /**
              * @description 권한 범위(계획 62): 토큰의 권한은 주인 권한과 이 범위(`targets`마다 `privileges`를 건 propagate grant)의
              *     교집합이다. 없으면 주인과 같다.
              */
             scope?: components["schemas"]["TokenScope"];
+            /**
+             * @description 토큰 주인(이름 또는 id, 계획 88 — `orbivisorctl k8s credentials`가 구성 요소 사용자의 토큰을 만든다). 없으면 요청한
+             *     사용자다. 다른 사용자의 토큰은 토큰을 관리하는 권한(admin)이 있어야 만든다.
+             */
+            user?: string;
         };
         CreateUserRequest: {
             name: string;
@@ -12391,6 +12433,11 @@ export interface components {
             /** @description ESXi·vCenter 데이터스토어의 VM. 비밀번호는 여기에 없다(받은 노드의 메모리에만 둔다). */
             esxi: components["schemas"]["EsxiSource"];
         };
+        /**
+         * @description [`CloudInit::instance_id`]의 꼴
+         * @enum {string}
+         */
+        InstanceIdMode: "content" | "vm";
         /**
          * @description 인터페이스 종류(`ip -d`의 `info_kind`, 없으면 이더넷)
          * @enum {string}
@@ -15161,8 +15208,18 @@ export interface components {
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
         List_TokenView: {
             items: {
+                /**
+                 * Format: int64
+                 * @description 만료 시각(유닉스 초, 계획 88). 없으면 만료하지 않는다.
+                 */
+                expires_at?: number;
                 /** Format: uuid */
                 id: string;
+                /**
+                 * Format: int64
+                 * @description 마지막으로 쓴 시각(유닉스 초, 60초 단위). 쓴 적이 없으면 없다.
+                 */
+                last_used_at?: number;
                 name: string;
                 /** Format: int64 */
                 revision: number;
@@ -22846,7 +22903,7 @@ export interface components {
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**
@@ -23595,13 +23652,31 @@ export interface components {
         Tier: "raw5s" | "min1" | "min30" | "hour6";
         /** @description API 토큰의 권한 범위(설계 §6.6). `targets`마다 `privileges`를 건 propagate grant로 읽은 천장이다. */
         TokenScope: {
+            /**
+             * @description 레이블 울타리(계획 88 §7.5, 기능 `k8s-integration`): 있으면 이 토큰이 만드는 VM·볼륨·볼륨 스냅샷·부하 분산기에 이
+             *     레이블을 붙이고, 그 종류의 바꾸기·지우기·붙이기·켜기/끄기는 이 레이블이 모두 있는 객체에만 된다(403
+             *     `fence_violation`). 읽기는 범위를 따른다.
+             */
+            fence?: {
+                [key: string]: string;
+            };
             /** @description 권한 이름 목록. 모르는 이름은 읽을 때 버린다. */
             privileges: string[];
             targets: components["schemas"]["GrantTarget"][];
         };
         TokenView: {
+            /**
+             * Format: int64
+             * @description 만료 시각(유닉스 초, 계획 88). 없으면 만료하지 않는다.
+             */
+            expires_at?: number;
             /** Format: uuid */
             id: string;
+            /**
+             * Format: int64
+             * @description 마지막으로 쓴 시각(유닉스 초, 60초 단위). 쓴 적이 없으면 없다.
+             */
+            last_used_at?: number;
             name: string;
             /** Format: int64 */
             revision: number;
@@ -26979,7 +27054,10 @@ export interface operations {
     };
     list_alert_rules: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -28003,7 +28081,10 @@ export interface operations {
     };
     list_backup_jobs: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -29893,7 +29974,10 @@ export interface operations {
     };
     list_dr_plans: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -31441,7 +31525,10 @@ export interface operations {
     };
     list_ha_checks: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -31654,7 +31741,10 @@ export interface operations {
     };
     list_ha_groups: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -32249,6 +32339,8 @@ export interface operations {
             query?: {
                 /** @description 거짓이면 OVN SB를 읽지 않는다(건강 검사 멤버가 `unchecked`). 기본 참 */
                 live?: boolean;
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
             };
             header?: never;
             path?: never;
@@ -32973,7 +33065,10 @@ export interface operations {
     };
     list_networks: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -33197,7 +33292,10 @@ export interface operations {
     };
     list_nodes: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -34329,7 +34427,10 @@ export interface operations {
     };
     list_placement_rules: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -35382,7 +35483,10 @@ export interface operations {
     };
     list_security_groups: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -35663,7 +35767,10 @@ export interface operations {
     };
     list_pools: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -35950,7 +36057,10 @@ export interface operations {
     };
     list_tasks: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -36914,7 +37024,10 @@ export interface operations {
     };
     list_vm_exports: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -37076,7 +37189,10 @@ export interface operations {
     };
     list_vm_imports: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -37353,7 +37469,10 @@ export interface operations {
     };
     list_vms: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -38422,7 +38541,10 @@ export interface operations {
     };
     list_vmware_migrations: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -39249,7 +39371,10 @@ export interface operations {
     };
     list_volume_snapshots: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -39367,7 +39492,10 @@ export interface operations {
     };
     list_volumes: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;

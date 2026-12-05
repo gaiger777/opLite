@@ -356,6 +356,14 @@ pub(crate) fn prepare_with(
     if spec.uses_disk_attach() {
         require_feature(&state.cluster, DISK_ATTACH)?;
     }
+    // instance-id = VM id(계획 88-4)는 옛 노드가 풀지 못한다.
+    if spec
+        .cloud_init
+        .as_ref()
+        .is_some_and(|c| !c.instance_id.is_content())
+    {
+        require_feature(&state.cluster, orbivisor_types::node::K8S_INTEGRATION)?;
+    }
     // `host`·`max` 밖의 CPU 모델과 플래그는 옛 노드가 풀지 못한다(계획 63, 검증보다 먼저).
     crate::cpu::require_cpu_feature(&state.cluster, &spec.cpu.model, &spec.cpu.flags)?;
     // CPU 정책·vNUMA·hugepages는 옛 노드가 풀지 못한다(계획 64, 검증보다 먼저).
@@ -783,10 +791,13 @@ pub(crate) fn crypt_password(password: &str) -> String {
     sha512_crypt(password.as_bytes(), &salt)
 }
 
-/// 응답에서 cloud-init 비밀번호(해시)를 [`PASSWORD_MASK`]로 가린다(watch의 규칙 — 해시도 내보내지 않는다).
+/// 응답에서 cloud-init 비밀번호(해시)와 `user_data`(계획 88 §13 — 부트스트랩 비밀이 든다)를 [`PASSWORD_MASK`]로 가린다(watch의
+/// 규칙 — 해시도 내보내지 않는다). 가린 `user_data`를 되보내면 저장된 값을 둔다([`keep_masked_data`]).
 pub(crate) fn mask_password(spec: &mut VmSpec) {
-    if let Some(password) = spec.cloud_init.as_mut().and_then(|c| c.password.as_mut()) {
-        *password = PASSWORD_MASK.into();
+    if let Some(ci) = spec.cloud_init.as_mut() {
+        for secret in [&mut ci.password, &mut ci.user_data].into_iter().flatten() {
+            *secret = PASSWORD_MASK.into();
+        }
     }
 }
 
@@ -809,8 +820,8 @@ pub(crate) fn writes_vm(state: &AppState, principal: &Principal, target: AuthzTa
     state.authz.allows(principal, Privilege::VmConfig, target)
 }
 
-/// 주체 `principal`에게 낼 VM 스펙(그 VM은 `target`): 비밀번호는 늘 가리고, 그 VM의 설정 권한이 없으면
-/// user-data·vendor-data도 가린다.
+/// 주체 `principal`에게 낼 VM 스펙(그 VM은 `target`): 비밀번호·user-data는 늘 가리고, 그 VM의 설정 권한이 없으면
+/// vendor-data도 가린다.
 pub(crate) fn mask_spec(
     state: &AppState,
     principal: &Principal,
@@ -843,6 +854,15 @@ pub(crate) fn check_attachments(
     let had_disk = |name: &str| current.is_some_and(|c| c.disks.iter().any(|d| d.volume == name));
     state.authz.require_volumes(
         principal,
+        spec.disks
+            .iter()
+            .map(|d| d.volume.as_str())
+            .filter(|v| !had_disk(v)),
+    )?;
+    // 울타리 토큰(계획 88)은 울타리 안의 볼륨만 붙인다.
+    crate::fence::require_volumes(
+        state,
+        crate::fence::of(state, principal)?.as_ref(),
         spec.disks
             .iter()
             .map(|d| d.volume.as_str())
@@ -1274,6 +1294,10 @@ pub async fn create_vm(
     crate::quota::precheck_vm(&state.cluster, None, &req.spec)?;
     let mut vm: Vm = Resource::new(req.name, req.spec);
     vm.labels = req.labels;
+    crate::fence::label_new(
+        crate::fence::of(&state, &principal)?.as_ref(),
+        &mut vm.labels,
+    )?;
     set_migrated_from(&mut vm.labels, migrated);
     // 부하는 잠그기 전에 읽는다(리더가 아니면 리더에 물을 수 있다). 켜진 채 노드 없이 만들 때만 노드를 고른다.
     let picks = vm.spec.power == PowerState::Running && vm.spec.node.is_none();
@@ -1443,6 +1467,8 @@ pub async fn update_vm(
     Json(req): Json<UpdateRequest<VmSpec>>,
 ) -> Result<(HeaderMap, Json<Vm>), ApiError> {
     let expected = if_match(&headers)?;
+    // 울타리 토큰(계획 88)은 울타리 레이블을 지우거나 바꾸지 못한다(VM이 울타리 안인지는 경로표가 봤다).
+    crate::fence::require_kept(crate::fence::of(&state, &principal)?.as_ref(), &req.labels)?;
     let picks = req.spec.power == PowerState::Running && req.spec.node.is_none();
     // 감사 설명의 CPU·NUMA 부분(계획 63·64): 바꾸기 전 스펙
     let before = std::sync::Mutex::new(None);

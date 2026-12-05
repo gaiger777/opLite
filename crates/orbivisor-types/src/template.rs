@@ -3,6 +3,8 @@
 //! API가 `POST /vms/{key}/clone`에서 [`apply_overrides`]를 미리 적용해 VM 만들기와 같은 검사를 하고, 복제 Task가
 //! 실행 때 다시 적용한다.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -95,6 +97,18 @@ pub struct CloneOverrides {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub no_hugepages: bool,
+    /// 새 VM의 레이블(계획 88 §7.4 — 기능 `k8s-integration`, 설명 `orbivisor.io/description`과 토큰 울타리 레이블 포함)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub labels: BTreeMap<String, String>,
+    /// 복제가 만든 디스크 볼륨의 레이블(계획 88 — `k8s.orbivisor.io/cluster`와 토큰 울타리 레이블)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub disk_labels: BTreeMap<String, String>,
+    /// 새 VM에 virtio-scsi 컨트롤러를 둔다(계획 88 §7.1 — 원본에 없어도)
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub scsi_controller: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -201,6 +215,9 @@ pub fn apply_overrides(spec: &VmSpec, ov: &CloneOverrides) -> Result<VmSpec, Tem
     if ov.start {
         new.power = PowerState::Running;
     }
+    if ov.scsi_controller {
+        new.scsi_controller = true;
+    }
     new.validate()?;
     Ok(new)
 }
@@ -224,6 +241,9 @@ fn merge_cloud_init(base: Option<CloudInit>, ov: &CloudInit) -> CloudInit {
     }
     if !ov.networks.is_empty() {
         ci.networks.clone_from(&ov.networks);
+    }
+    if !ov.instance_id.is_content() {
+        ci.instance_id = ov.instance_id;
     }
     ci
 }

@@ -105,6 +105,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_capacity() {
         require_feature(&state.cluster, orbivisor_types::node::CAPACITY_FORECAST)?;
     }
+    // 토큰 만료 조건(계획 88)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_k8s() {
+        require_feature(&state.cluster, orbivisor_types::node::K8S_INTEGRATION)?;
+    }
     // 오버커밋 조건(계획 86)도 옛 노드가 풀지 못한다.
     if spec.condition.is_overcommit() {
         require_feature(&state.cluster, orbivisor_types::node::OVERCOMMIT)?;
@@ -967,7 +971,8 @@ pub(super) fn subject_owner(
         | SubjectKind::Certificate
         | SubjectKind::ApplySet
         | SubjectKind::RecoveryPlan
-        | SubjectKind::Cluster => None,
+        | SubjectKind::Cluster
+        | SubjectKind::ApiToken => None,
     };
     crate::authz::Owned {
         target: target.unwrap_or(AuthzTarget::Root),
