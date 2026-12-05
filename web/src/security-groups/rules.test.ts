@@ -14,6 +14,8 @@ const row = (patch: Partial<RuleRow>): RuleRow => ({
   protocol: "tcp",
   ports: "",
   remote: "",
+  remoteKind: "address",
+  remoteGroup: "",
   ...patch,
 });
 
@@ -92,4 +94,29 @@ it("moves a rule up or down within the list", () => {
   expect(moveRule(["a", "b", "c"], 1, 1)).toEqual(["a", "c", "b"]);
   expect(moveRule(["a", "b", "c"], 0, -1)).toEqual(["a", "b", "c"]);
   expect(moveRule(["a", "b", "c"], 2, 1)).toEqual(["a", "b", "c"]);
+});
+
+it("keeps a remote group instead of an address (plan 89)", () => {
+  const rule = {
+    direction: "in",
+    action: "accept",
+    protocol: "tcp",
+    ports: "5432",
+    remote_group: "app",
+  } as const;
+  expect(fromRule(rule)).toEqual(row({ ports: "5432", remoteKind: "group", remoteGroup: "app" }));
+  expect(toRule(fromRule(rule))).toEqual(rule);
+  // 그룹으로 바꾸면 적어 둔 주소는 보내지 않는다.
+  expect(toRule(row({ remote: "10.0.0.0/8", remoteKind: "group", remoteGroup: "app" }))).toEqual({
+    direction: "in",
+    action: "accept",
+    protocol: "tcp",
+    remote_group: "app",
+  });
+  expect(validateRules([row({ remoteKind: "group" })])).toEqual({
+    "rules.0.remote": "flows.sg.errors.remoteGroup",
+  });
+  expect(validateRules([row({ remote: "nope", remoteKind: "group", remoteGroup: "app" })])).toEqual(
+    {},
+  );
 });

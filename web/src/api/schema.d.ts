@@ -4469,7 +4469,10 @@ export interface paths {
         get: operations["get_security_group"];
         put?: never;
         post?: never;
-        /** VM의 NIC가 쓰고 있으면 409 `security_group_in_use` */
+        /**
+         * VM의 NIC가 쓰고 있거나 다른 그룹의 규칙이 원격 그룹으로 가리키면(계획 89 — `details.by_rule`) 409
+         *     `security_group_in_use`
+         */
         delete: operations["delete_security_group"];
         options?: never;
         head?: never;
@@ -9890,6 +9893,11 @@ export interface components {
             spec: {
                 /** @description 200자 이하 */
                 description?: string;
+                /**
+                 * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
+                 *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
+                 */
+                mode?: components["schemas"]["SecurityGroupMode"];
                 /** @description 적힌 순서대로 보고 처음 맞는 규칙을 따른다(200개 이하). */
                 rules?: components["schemas"]["Rule"][];
             };
@@ -14434,12 +14442,22 @@ export interface components {
                 spec: {
                     /** @description 200자 이하 */
                     description?: string;
+                    /**
+                     * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
+                     *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
+                     */
+                    mode?: components["schemas"]["SecurityGroupMode"];
                     /** @description 적힌 순서대로 보고 처음 맞는 규칙을 따른다(200개 이하). */
                     rules?: components["schemas"]["Rule"][];
                 };
                 status: {
                     /** @description 이 그룹을 건 VM NIC 수(계획 66 §11.4). API가 응답에서만 채운다(Raft에 쓰지 않는다). */
                     nics?: components["schemas"]["SecurityGroupNics"];
+                    /**
+                     * @description 다른 그룹의 규칙이 이 그룹을 원격 그룹으로 가리킬 때, 주소를 모으지 못한 구성원 NIC 수(계획 89 §7.1 — 단순 NIC와
+                     *     주소 없는 SDN NIC; 원격 그룹 규칙에 맞지 않는다). API가 응답에서만 채운다.
+                     */
+                    unresolved_members?: number;
                 };
             }[];
             /** Format: int64 */
@@ -20420,12 +20438,22 @@ export interface components {
             spec: {
                 /** @description 200자 이하 */
                 description?: string;
+                /**
+                 * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
+                 *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
+                 */
+                mode?: components["schemas"]["SecurityGroupMode"];
                 /** @description 적힌 순서대로 보고 처음 맞는 규칙을 따른다(200개 이하). */
                 rules?: components["schemas"]["Rule"][];
             };
             status: {
                 /** @description 이 그룹을 건 VM NIC 수(계획 66 §11.4). API가 응답에서만 채운다(Raft에 쓰지 않는다). */
                 nics?: components["schemas"]["SecurityGroupNics"];
+                /**
+                 * @description 다른 그룹의 규칙이 이 그룹을 원격 그룹으로 가리킬 때, 주소를 모으지 못한 구성원 NIC 수(계획 89 §7.1 — 단순 NIC와
+                 *     주소 없는 SDN NIC; 원격 그룹 규칙에 맞지 않는다). API가 응답에서만 채운다.
+                 */
+                unresolved_members?: number;
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
@@ -21509,6 +21537,12 @@ export interface components {
              * @example 10.0.0.0/8
              */
             remote?: string;
+            /**
+             * @description 원격 그룹(계획 89, 기능 `sg-remote-group`): 이 이름의 그룹을 건 SDN NIC의 주소(`ips`). 자기 그룹도 된다. 단순 NIC
+             *     구성원은 주소가 없어 들지 않는다. `remote`와 함께 쓸 수 없다.
+             * @example web
+             */
+            remote_group?: string;
         };
         /**
          * @description 배치 규칙의 종류
@@ -21793,6 +21827,11 @@ export interface components {
             /** @description 패스키 응답(`navigator.credentials.get`) */
             webauthn?: components["schemas"]["AssertionCredential"];
         };
+        /**
+         * @description 보안 그룹의 집행 모드(계획 89 §7.2)
+         * @enum {string}
+         */
+        SecurityGroupMode: "enforce" | "audit";
         /** @description 보안 그룹을 건 NIC 수: 단순 NIC(노드 nftables)와 SDN NIC(OVN ACL) */
         SecurityGroupNics: {
             sdn: number;
@@ -21802,18 +21841,30 @@ export interface components {
         SecurityGroupPatch: {
             /** @description 빈 글이면 설명을 지운다. */
             description?: string;
+            /** @description `enforce` 또는 `audit`(계획 89 — 기능 `sg-audit`). 기록만 → 집행으로 올리기도 이것이다. */
+            mode?: components["schemas"]["SecurityGroupMode"];
             /** @description 규칙 전체를 이것으로 바꾼다. */
             rules?: components["schemas"]["Rule"][];
         };
         SecurityGroupSpec: {
             /** @description 200자 이하 */
             description?: string;
+            /**
+             * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
+             *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
+             */
+            mode?: components["schemas"]["SecurityGroupMode"];
             /** @description 적힌 순서대로 보고 처음 맞는 규칙을 따른다(200개 이하). */
             rules?: components["schemas"]["Rule"][];
         };
         SecurityGroupStatus: {
             /** @description 이 그룹을 건 VM NIC 수(계획 66 §11.4). API가 응답에서만 채운다(Raft에 쓰지 않는다). */
             nics?: components["schemas"]["SecurityGroupNics"];
+            /**
+             * @description 다른 그룹의 규칙이 이 그룹을 원격 그룹으로 가리킬 때, 주소를 모으지 못한 구성원 NIC 수(계획 89 §7.1 — 단순 NIC와
+             *     주소 없는 SDN NIC; 원격 그룹 규칙에 맞지 않는다). API가 응답에서만 채운다.
+             */
+            unresolved_members?: number;
         };
         /** @description 요청을 받은 노드. */
         ServingNode: {

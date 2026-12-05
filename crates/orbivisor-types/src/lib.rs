@@ -25,6 +25,7 @@ pub mod fence;
 pub mod file_restore;
 pub mod firmware;
 pub mod floating_ip;
+pub mod flow;
 pub mod folder;
 pub mod forecast;
 pub mod guest;

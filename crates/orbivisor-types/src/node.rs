@@ -522,6 +522,8 @@ pub const FEATURES: &[&str] = &[
     DISK_ATTACH,
     VOLUME_SNAPSHOTS,
     K8S_INTEGRATION,
+    SG_REMOTE_GROUP,
+    SG_AUDIT,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -610,6 +612,12 @@ pub const VOLUME_SNAPSHOTS: &str = "volume-snapshots";
 /// `expires_at`·레이블 울타리(`TokenScope.fence`), 경보 조건 `token_expiring`. 옛 노드는 새 칸을 모르고(울타리는 모르고 지나친다)
 /// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const K8S_INTEGRATION: &str = "k8s-integration";
+/// 원격 그룹 규칙(계획 89 §7.1): 보안 그룹 `Rule.remote_group`(nftables 이름 있는 집합·OVN `Address_Set`). 옛 노드는 `Rule`의
+/// 새 칸을 풀지 못하므로(`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const SG_REMOTE_GROUP: &str = "sg-remote-group";
+/// 기록만 보안 그룹(계획 89 §7.2): `SecurityGroupSpec.mode: audit`(막을 것을 기록하고 통과). 옛 노드는 스펙의 새 칸을 풀지
+/// 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const SG_AUDIT: &str = "sg-audit";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1328,7 +1336,9 @@ mod tests {
                 "disk-ids",
                 "disk-attach",
                 "volume-snapshots",
-                "k8s-integration"
+                "k8s-integration",
+                "sg-remote-group",
+                "sg-audit"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1549,7 +1559,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&K8S_INTEGRATION));
+        assert_eq!(FEATURES.last(), Some(&SG_AUDIT));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

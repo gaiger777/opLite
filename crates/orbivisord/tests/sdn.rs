@@ -2717,8 +2717,10 @@ async fn security_section(d: &Daemon, tag: &str) {
             tap: taps[0].into(),
             mac: vm_mac,
             rules: orbivisor_types::security_group::nic_policy(&names, &groups).rules,
+            audit: Default::default(),
+            audit_default_in: false,
         };
-        let text = orbivisor_driver::firewall::ruleset("sgcmp", &[nic]);
+        let text = orbivisor_driver::firewall::ruleset("sgcmp", &[nic], &[]);
         let mut child = Command::new("nft")
             .args(["-f", "-"])
             .stdin(std::process::Stdio::piped())

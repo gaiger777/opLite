@@ -2,7 +2,7 @@
 //! `bridge opl_<태그>` 하나로 넣는다(VM이 어느 노드에 있든 — 마이그레이션·복구로 언제 올지 모른다).
 //! 워커가 VM을 켜기 직전에 부르는 확인([`FirewallGate`])도 같은 일을 한다.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,11 +10,13 @@ use anyhow::Context;
 use async_trait::async_trait;
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
-use orbivisor_driver::{Firewall, FirewallNic, ruleset};
+use orbivisor_driver::{Firewall, FirewallNic, RemoteSet, ruleset};
 use orbivisor_reconciler::FirewallGate;
 use orbivisor_types::network::{Network, NetworkSpec, tap_name};
 use orbivisor_types::resource::Kind;
-use orbivisor_types::security_group::{SecurityGroup, SecurityGroupSpec, nic_policy};
+use orbivisor_types::security_group::{
+    SecurityGroup, SecurityGroupSpec, group_members, nic_policy,
+};
 use orbivisor_types::vm::{NicSpec, Vm, VmSpec};
 use tokio::sync::{Mutex, oneshot};
 use tokio::task::JoinHandle;
@@ -74,14 +76,49 @@ pub fn firewall_nics(
             let Some(mac) = nic.mac else {
                 continue;
             };
+            let policy = nic_policy(&nic.security_groups, groups);
+            // 기록만 그룹의 drop(계획 89 §7.2): 막지 않고 기록한다.
+            let audit: BTreeMap<_, _> = (0..policy.rules.len())
+                .filter(|i| policy.would_deny(*i))
+                .map(|i| (i, policy.tag(i)))
+                .collect();
             nics.push(FirewallNic {
                 tap: tap_name(vm.id, i),
                 mac,
-                rules: nic_policy(&nic.security_groups, groups).rules,
+                audit,
+                audit_default_in: policy.audit_default_in,
+                rules: policy.rules,
             });
         }
     }
     nics
+}
+
+/// 원격 그룹 규칙(계획 89 §7.1)이 가리키는 그룹마다 구성원 주소 집합(SDN NIC의 `ips` — [`group_members`]). 가리키는 규칙이
+/// 없으면 비어 있다. 규칙 글에는 방화벽 NIC의 규칙이 가리키는 것만 들어간다.
+pub fn remote_sets(vms: &[Vm], groups: &[SecurityGroup], networks: &[Network]) -> Vec<RemoteSet> {
+    let used: BTreeSet<&str> = groups
+        .iter()
+        .flat_map(|g| {
+            g.spec
+                .rules
+                .iter()
+                .filter_map(|r| r.remote_group.as_deref())
+        })
+        .collect();
+    if used.is_empty() {
+        return Vec::new();
+    }
+    let mut members = group_members(vms, networks);
+    groups
+        .iter()
+        .filter(|g| used.contains(g.name.as_str()))
+        .map(|g| RemoteSet {
+            name: g.name.clone(),
+            id: g.id,
+            addrs: members.addrs.remove(&g.name).unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// 지금 클러스터 상태로 규칙 글을 만들어 넣는다. 에이전트 루프와 워커의 시작 직전 확인이 함께 쓰며
@@ -121,7 +158,11 @@ impl FirewallRules {
         let (_, vms) = self.cluster.list::<VmSpec>().context(READ)?;
         let (_, groups) = self.cluster.list::<SecurityGroupSpec>().context(READ)?;
         let (_, networks) = self.cluster.list::<NetworkSpec>().context(READ)?;
-        let text = ruleset(&self.tag, &firewall_nics(&vms, &groups, &networks));
+        let text = ruleset(
+            &self.tag,
+            &firewall_nics(&vms, &groups, &networks),
+            &remote_sets(&vms, &groups, &networks),
+        );
         if !force && last.as_deref() == Some(text.as_str()) {
             return Ok(false);
         }
@@ -139,7 +180,7 @@ impl FirewallRules {
     async fn clear(&self) -> anyhow::Result<()> {
         let mut last = self.last.lock().await;
         *last = None;
-        self.firewall.apply(&ruleset(&self.tag, &[])).await?;
+        self.firewall.apply(&ruleset(&self.tag, &[], &[])).await?;
         Ok(())
     }
 }
@@ -296,6 +337,7 @@ mod tests {
             SecurityGroupSpec {
                 description: None,
                 rules,
+                mode: Default::default(),
             },
         )
     }
@@ -403,16 +445,22 @@ mod tests {
                     tap: tap_name(a.id, 1),
                     mac: mac(2),
                     rules: vec![web.clone(), smtp.clone(), ssh.clone()],
+                    audit: BTreeMap::new(),
+                    audit_default_in: false,
                 },
                 FirewallNic {
                     tap: tap_name(a.id, 2),
                     mac: mac(3),
                     rules: vec![out_drop.clone()],
+                    audit: BTreeMap::new(),
+                    audit_default_in: false,
                 },
                 FirewallNic {
                     tap: tap_name(b.id, 1),
                     mac: mac(5),
                     rules: vec![ssh, web, smtp, out_drop],
+                    audit: BTreeMap::new(),
+                    audit_default_in: false,
                 },
             ]
         );
@@ -442,7 +490,7 @@ mod tests {
             ],
         );
         a.id = Uuid::from_u128(0x0195_f7a0_0000_7000_8000_0000_0000_00a1);
-        let text = ruleset("0123456789ab", &firewall_nics(&[a], &groups, &[]));
+        let text = ruleset("0123456789ab", &firewall_nics(&[a], &groups, &[]), &[]);
         assert_eq!(
             text,
             "table bridge opl_0123456789ab {}\ndelete table bridge opl_0123456789ab\ntable bridge opl_0123456789ab {\n\tchain o_op00000000a1n0 {\n\t\tether saddr != 52:54:00:00:00:01 drop\n\t\tmeta protocol arp return\n\t\tct state established,related return\n\t\tct state invalid drop\n\t\tmeta l4proto tcp th dport 25 drop\n\t}\n\tchain i_op00000000a1n0 {\n\t\tmeta protocol arp accept\n\t\ticmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept\n\t\tudp sport 67 udp dport 68 accept\n\t\tudp sport 547 udp dport 546 accept\n\t\tct state established,related accept\n\t\tct state invalid drop\n\t\tmeta l4proto tcp th dport 8000-8080 drop\n\t\tmeta protocol ip ip saddr 10.0.0.0/8 meta l4proto tcp th dport 22 accept\n\t\tdrop\n\t}\n\tchain o_op00000000a1n1 {\n\t\tether saddr != 52:54:00:00:00:02 drop\n\t\tmeta protocol arp return\n\t\tct state established,related return\n\t\tct state invalid drop\n\t\tdrop\n\t}\n\tchain i_op00000000a1n1 {\n\t\tmeta protocol arp accept\n\t\ticmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept\n\t\tudp sport 67 udp dport 68 accept\n\t\tudp sport 547 udp dport 546 accept\n\t\tct state established,related accept\n\t\tct state invalid drop\n\t\tmeta protocol ip ip saddr 10.0.0.0/8 meta l4proto tcp th dport 22 accept\n\t\tdrop\n\t}\n\tmap out_nics {\n\t\ttype ifname : verdict\n\t\telements = { \"op00000000a1n0\" : jump o_op00000000a1n0, \"op00000000a1n1\" : jump o_op00000000a1n1 }\n\t}\n\tmap in_nics {\n\t\ttype ifname : verdict\n\t\telements = { \"op00000000a1n0\" : jump i_op00000000a1n0, \"op00000000a1n1\" : jump i_op00000000a1n1 }\n\t}\n\tchain forward {\n\t\ttype filter hook forward priority 0; policy accept;\n\t\tiifname vmap @out_nics\n\t\toifname vmap @in_nics\n\t}\n\tchain input {\n\t\ttype filter hook input priority 0; policy accept;\n\t\tiifname vmap @out_nics\n\t}\n\tchain output {\n\t\ttype filter hook output priority 0; policy accept;\n\t\toifname vmap @in_nics\n\t}\n}\n"
@@ -471,6 +519,8 @@ mod tests {
             tap: tap_name(a[0].id, 0),
             mac: mac(1),
             rules: vec![ssh.clone()],
+            audit: BTreeMap::new(),
+            audit_default_in: false,
         };
         assert_eq!(
             firewall_nics(&a, &groups, &[tenant, lan.clone()]),
@@ -500,6 +550,8 @@ mod tests {
                 tap: tap_name(a.id, 1),
                 mac: mac(2),
                 rules: vec![ssh.clone()],
+                audit: BTreeMap::new(),
+                audit_default_in: false,
             }]
         );
         // QEMU가 내려 주면(기록에서도 빠지면) 규칙이 없다.
@@ -531,8 +583,72 @@ mod tests {
                 tap: tap_name(a.id, 1),
                 mac: mac(2),
                 rules: vec![ssh],
+                audit: BTreeMap::new(),
+                audit_default_in: false,
             }]
         );
+    }
+
+    /// 계획 89: 기록만 그룹의 drop은 꼬리표와 함께 `audit`에, 모두 기록만이면 기본 막기도. 원격 그룹 집합은 가리키는
+    /// 그룹만, 구성원은 SDN NIC의 `ips`만(단순 NIC는 주소가 없다).
+    #[test]
+    fn audit_and_remote_groups_reach_the_firewall_nics() {
+        let drop22 = rule(
+            serde_json::json!({ "direction": "in", "action": "drop", "protocol": "tcp", "ports": "22" }),
+        );
+        let from_app = rule(
+            serde_json::json!({ "direction": "in", "action": "accept", "remote_group": "app" }),
+        );
+        let mut audit = group("audit", vec![drop22.clone()]);
+        audit.spec.mode = orbivisor_types::security_group::SecurityGroupMode::Audit;
+        let groups = vec![
+            audit.clone(),
+            group("app", vec![]),
+            group("db", vec![from_app.clone()]),
+            group("idle", vec![]),
+        ];
+        let mut sdn_nic = nic(Some(mac(9)), &["app"]);
+        sdn_nic.network = "tenant".into();
+        sdn_nic.ips = vec!["10.1.0.5".parse().unwrap()];
+        let a = vm(
+            "a",
+            None,
+            vec![
+                nic(Some(mac(1)), &["audit"]),
+                nic(Some(mac(2)), &["audit", "db"]),
+                nic(Some(mac(3)), &["app"]),
+                sdn_nic,
+            ],
+        );
+        let tenant: Network = Resource::new(
+            "tenant",
+            serde_json::from_value(serde_json::json!({ "sdn": {} })).unwrap(),
+        );
+        let networks = [tenant];
+        let nics = firewall_nics(std::slice::from_ref(&a), &groups, &networks);
+        let tag = orbivisor_types::flow::LogTag {
+            verdict: orbivisor_types::flow::Verdict::WouldDeny,
+            rule: orbivisor_types::flow::RuleRef::group(audit.id, 0),
+        };
+        assert_eq!(nics[0].audit, BTreeMap::from([(0, tag.clone())]));
+        assert!(nics[0].audit_default_in);
+        assert_eq!(nics[1].audit, BTreeMap::from([(0, tag)]));
+        assert!(!nics[1].audit_default_in, "db enforces");
+        assert!(nics[2].audit.is_empty() && !nics[2].audit_default_in);
+        let sets = remote_sets(std::slice::from_ref(&a), &groups, &networks);
+        assert_eq!(
+            sets,
+            vec![RemoteSet {
+                name: "app".into(),
+                id: groups[1].id,
+                addrs: BTreeSet::from(["10.1.0.5".parse().unwrap()]),
+            }]
+        );
+        let text = ruleset("t", &nics, &sets);
+        assert!(text.contains("log prefix \"ov1:w:"), "{text}");
+        assert!(text.contains("elements = { 10.1.0.5 }"), "{text}");
+        // 원격 그룹을 쓰지 않는 클러스터는 집합이 없다.
+        assert!(remote_sets(&[a], &groups[..2], &networks).is_empty());
     }
 
     fn test_config(witness: bool) -> Config {

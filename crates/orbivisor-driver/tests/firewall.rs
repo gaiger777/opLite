@@ -4,10 +4,13 @@
 //! 네트워크와 호스트의 nft 규칙은 건드리지 않는다.
 #![cfg(all(feature = "net-it", target_os = "linux"))]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use orbivisor_driver::firewall::RemoteSet;
 use orbivisor_driver::{Firewall, FirewallNic, Nft, ruleset};
+use orbivisor_types::flow::{LogTag, RuleRef, Verdict};
 use orbivisor_types::network::tap_name;
 use orbivisor_types::security_group::Rule;
 use orbivisor_types::vm::MacAddr;
@@ -127,6 +130,8 @@ impl Vm {
             tap: self.tap.clone(),
             mac: self.mac,
             rules: rules.iter().map(|r| rule(r)).collect(),
+            audit: BTreeMap::new(),
+            audit_default_in: false,
         }
     }
 
@@ -162,11 +167,15 @@ impl Vm {
     }
 }
 
-/// `"in accept tcp 22"`, `"out drop 10.0.0.1/32"`처럼 방향·동작 뒤에 [프로토콜] [포트] [CIDR]
+/// `"in accept tcp 22"`, `"out drop 10.0.0.1/32"`처럼 방향·동작 뒤에 [프로토콜] [포트] [CIDR|@원격 그룹]
 fn rule(text: &str) -> Rule {
     let mut words = text.split(' ');
     let mut json = serde_json::json!({ "direction": words.next(), "action": words.next() });
     for word in words {
+        if let Some(group) = word.strip_prefix('@') {
+            json["remote_group"] = group.into();
+            continue;
+        }
         let key = if ["tcp", "udp", "icmp", "icmpv6"].contains(&word) {
             "protocol"
         } else if word.contains(['.', ':']) {
@@ -192,7 +201,12 @@ async fn wait_for(what: &str, check: impl Fn() -> bool) {
 
 /// 규칙 글을 넣는다. 실패하면 글과 함께 멈춘다.
 async fn apply(nft: &Nft, tag: &str, nics: Vec<FirewallNic>) {
-    let text = ruleset(tag, &nics);
+    apply_sets(nft, tag, nics, &[]).await;
+}
+
+/// 원격 그룹 집합과 함께 규칙 글을 넣는다(계획 89).
+async fn apply_sets(nft: &Nft, tag: &str, nics: Vec<FirewallNic>, sets: &[RemoteSet]) {
+    let text = ruleset(tag, &nics, sets);
     nft.apply(&text)
         .await
         .unwrap_or_else(|e| panic!("{e}\n{text}"));
@@ -411,8 +425,10 @@ async fn bad_ruleset_fails_and_keeps_the_old_rules() {
         tap: tap_name(Uuid::now_v7(), 0),
         mac: MacAddr::generate(),
         rules: vec![rule("in accept tcp 22")],
+        audit: BTreeMap::new(),
+        audit_default_in: false,
     };
-    let good = ruleset(&tag, std::slice::from_ref(&nic));
+    let good = ruleset(&tag, std::slice::from_ref(&nic), &[]);
     nft.apply(&good).await.unwrap();
     // 원자적: 앞부분(테이블 지우기)도 반영되지 않는다.
     let err = nft
@@ -427,4 +443,75 @@ async fn bad_ruleset_fails_and_keeps_the_old_rules() {
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains(&format!("chain i_{}", nic.tap)), "{text}");
+}
+
+/// 계획 89-1: 원격 그룹 규칙은 집합의 주소만 받고(구성원을 바꾸면 집합만 바뀜), 기록만 그룹은 막지 않는다(기록 줄은
+/// NFLOG 그룹 4211 — 붙은 수집기가 없어도 뜻이 같다).
+#[tokio::test]
+async fn remote_group_sets_admit_members_and_audit_groups_do_not_block() {
+    let host = Netns::new();
+    ip(&["-n", &host.0, "link", "add", "br0", "type", "bridge"]);
+    ip(&["-n", &host.0, "link", "set", "br0", "up"]);
+    let a = Vm::new(&host, "192.168.87.1/24");
+    let b = Vm::new(&host, "192.168.87.2/24");
+    let c = Vm::new(&host, "192.168.87.3/24");
+    let to_b = "192.168.87.2";
+    let _server = Proc(
+        b.ns.exec(&["python3", "-c", SERVER, "5432", "23"])
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for("A can connect to B:5432", || a.connect(to_b, 5432)).await;
+    wait_for("C can connect to B:5432", || c.connect(to_b, 5432)).await;
+
+    let tag = random_hex(12);
+    let nft = Nft::in_netns(&host.0);
+    let ip_of = |s: &str| -> std::net::IpAddr { s.parse().unwrap() };
+    let mut sets = vec![RemoteSet {
+        name: "app".into(),
+        id: Uuid::new_v4(),
+        addrs: BTreeSet::from([ip_of("192.168.87.1")]),
+    }];
+    // (1) B는 그룹 app(= A)에서 오는 tcp 5432만 받는다.
+    apply_sets(&nft, &tag, vec![b.nic(&["in accept tcp 5432 @app"])], &sets).await;
+    wait_for("A (a member) can connect to B:5432", || {
+        a.connect(to_b, 5432)
+    })
+    .await;
+    assert!(!c.connect(to_b, 5432), "C is not a member of app");
+    assert!(!a.connect(to_b, 23), "tcp 23 is not allowed");
+
+    // (2) 구성원만 바뀜: C를 넣으면 C도 통한다(규칙 줄은 그대로).
+    sets[0].addrs.insert(ip_of("192.168.87.3"));
+    apply_sets(&nft, &tag, vec![b.nic(&["in accept tcp 5432 @app"])], &sets).await;
+    wait_for("C (now a member) can connect to B:5432", || {
+        c.connect(to_b, 5432)
+    })
+    .await;
+
+    // (3) 기록만: drop 규칙과 기본 막기가 막지 않는다.
+    let group = Uuid::new_v4();
+    let mut audit = b.nic(&["in drop tcp 23"]);
+    audit.audit = BTreeMap::from([(
+        0,
+        LogTag {
+            verdict: Verdict::WouldDeny,
+            rule: RuleRef::group(group, 0),
+        },
+    )]);
+    audit.audit_default_in = true;
+    apply(&nft, &tag, vec![audit]).await;
+    wait_for("A can connect to B:23 through an audit drop", || {
+        a.connect(to_b, 23)
+    })
+    .await;
+    wait_for("A can connect to B:5432 through an audit default", || {
+        a.connect(to_b, 5432)
+    })
+    .await;
+    // 같은 규칙을 집행으로 두면 막힌다.
+    apply(&nft, &tag, vec![b.nic(&["in drop tcp 23"])]).await;
+    assert!(!a.connect(to_b, 23), "enforced drop must block");
+    apply(&nft, &tag, vec![]).await;
 }

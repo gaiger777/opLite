@@ -233,10 +233,15 @@ export const appRoutes: RouteObject[] = [
               },
               {
                 path: "security-groups/:name",
-                lazy: page(
-                  () => import("@/security-groups/SecurityGroupPage"),
-                  "SecurityGroupPage",
-                ),
+                // 원격 그룹·기록만 문구(계획 89-1)는 첫 화면 묶음 밖이라 화면과 함께 받는다
+                lazy: async () => {
+                  const [m, strings] = await Promise.all([
+                    import("@/security-groups/SecurityGroupPage"),
+                    import("@/flows/strings"),
+                  ]);
+                  await strings.loadFlowStrings();
+                  return { Component: m.SecurityGroupPage };
+                },
               },
               { path: "nodes", lazy: page(() => import("@/nodes/NodesPage"), "NodesPage") },
               {

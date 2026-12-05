@@ -26,7 +26,7 @@ pub use backup_serve::{
 };
 pub use distro::Distro;
 pub use error::DriverError;
-pub use firewall::{Firewall, FirewallNic, Nft, ruleset};
+pub use firewall::{Firewall, FirewallNic, Nft, RemoteSet, ruleset};
 pub use hostcheck::{
     IpLink, LLDP_TIMEOUT, LinkProbe, NetFs, PING_TIMEOUT, PROBE_TIMEOUT, Paths, ProbeError,
     ProcBonding, ProcPort, RBD_PROBE_TIMEOUT, attach_lldp, bond_detail, bond_status, find_in_path,

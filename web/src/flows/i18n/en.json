@@ -1,0 +1,22 @@
+{
+  "flows": {
+    "sg": {
+      "mode": "Mode",
+      "modeHelp": "In audit mode, drop rules and the default inbound drop log connections instead of blocking them. Use it to see what would be blocked before enforcing.",
+      "enforce": "Enforce",
+      "audit": "Audit",
+      "auditChip": "Audit only",
+      "auditHint": "Logs the connections it would block and lets them through.",
+      "remoteKindN": "Peer kind of rule {{n}}",
+      "address": "Address",
+      "group": "Group",
+      "remoteGroupN": "Remote group of rule {{n}}",
+      "pickGroup": "Pick a group",
+      "unresolved_one": "Rules use this group as a remote group, but {{count}} interface has no address (simple network) and does not match them.",
+      "unresolved_other": "Rules use this group as a remote group, but {{count}} interfaces have no address (simple network) and do not match them.",
+      "errors": {
+        "remoteGroup": "Pick a remote group."
+      }
+    }
+  }
+}

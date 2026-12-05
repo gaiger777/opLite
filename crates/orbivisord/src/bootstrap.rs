@@ -1009,7 +1009,9 @@ pub(crate) mod tests {
                 "disk-ids",
                 "disk-attach",
                 "volume-snapshots",
-                "k8s-integration"
+                "k8s-integration",
+                "sg-remote-group",
+                "sg-audit"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1086,7 +1088,9 @@ pub(crate) mod tests {
                 "disk-ids",
                 "disk-attach",
                 "volume-snapshots",
-                "k8s-integration"
+                "k8s-integration",
+                "sg-remote-group",
+                "sg-audit"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1182,7 +1186,9 @@ pub(crate) mod tests {
                 "disk-ids",
                 "disk-attach",
                 "volume-snapshots",
-                "k8s-integration"
+                "k8s-integration",
+                "sg-remote-group",
+                "sg-audit"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1458,6 +1464,8 @@ pub(crate) mod tests {
                     "disk-attach",
                     "volume-snapshots",
                     "k8s-integration",
+                    "sg-remote-group",
+                    "sg-audit",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

@@ -185,7 +185,8 @@ var Kinds = []*Kind{
 		Description: "A security group (firewall rules VM NICs refer to by name).",
 		Fields: []Field{
 			{Name: "description", Type: String},
-			{Name: "rules", Type: Dynamic, Description: "Rules as a list of objects (the whole list is compared)."},
+			{Name: "rules", Type: Dynamic, Description: "Rules as a list of objects (the whole list is compared). A rule's `remote_group` names another group: the addresses of the SDN NICs that use it."},
+			{Name: "mode", Type: String, Description: "`enforce` (default) or `audit`: an audit group logs what its drop rules would block and lets it through."},
 		},
 	},
 	{

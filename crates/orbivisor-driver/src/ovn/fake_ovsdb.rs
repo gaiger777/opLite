@@ -150,6 +150,8 @@ fn columns(table: &str) -> Option<&'static [(&'static str, Ty)]> {
             ("external_ids", Map),
         ],
         "Load_Balancer_Health_Check" => &[("vip", Str), ("options", Map), ("external_ids", Map)],
+        // 계획 89: 원격 그룹의 주소 집합
+        "Address_Set" => &[("name", Str), ("addresses", Set), ("external_ids", Map)],
         "QoS" => &[
             ("priority", Int),
             ("direction", Str),
@@ -216,7 +218,8 @@ fn index(table: &str) -> Option<&'static str> {
         | "Chassis_Private"
         | "Logical_Router_Port"
         | "HA_Chassis_Group"
-        | "Port_Group" => Some("name"),
+        | "Port_Group"
+        | "Address_Set" => Some("name"),
         _ => None,
     }
 }

@@ -1,6 +1,7 @@
 //! SDN NIC의 보안 그룹 → OVN `Port_Group`·`ACL`(계획 66 §11). 순수 부분: 그룹 목록마다 Port_Group 하나([`port_group`]),
 //! 규칙 하나의 match 글([`acl_match`]), 읽은 행과 견준 Port_Group 묶음([`plan_port_group`]), 네트워크 묶음에 넣는 포트
-//! 멤버 연산([`membership_ops`]), 지울 Port_Group([`delete_port_group`]).
+//! 멤버 연산([`membership_ops`]), 지울 Port_Group([`delete_port_group`]), 원격 그룹의 `Address_Set`([`address_sets`]·
+//! [`plan_address_sets`], 계획 89 §7.1).
 //!
 //! **뜻**은 단순 NIC(nftables)와 같다: NIC의 그룹 순서 → 그룹 안 순서로 **처음 맞는 규칙**. NIC의 뜻은 그 NIC의 그룹
 //! 목록이 정하므로([`NicPolicy::key`]) 같은 목록의 NIC는 Port_Group 하나에 든다. OVN은 한 층(tier) 안에서 가장 높은 맞는
@@ -16,8 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use orbivisor_driver::ovn::ovsdb::{cond, map_value, named_uuid, set_value, uuid_value};
+use orbivisor_types::flow::{LogTag, RuleRef, Verdict, group_prefix};
 use orbivisor_types::security_group::{
-    Action, Direction, NicPolicy, Protocol, Rule, SecurityGroup,
+    Action, Direction, GroupMembers, NicPolicy, Protocol, Rule, RuleOrigin, SecurityGroup,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -55,6 +57,8 @@ pub struct AclRow {
     pub matches: String,
     pub action: String,
     pub external_ids: BTreeMap<String, String>,
+    /// 기록(계획 89): 있으면 `log=true`·`name=<이것>`·`severity=info`. 없으면 그 칸을 쓰지 않는다(계획 89 전과 같은 행).
+    pub log: Option<String>,
 }
 
 /// 클러스터 `tag`의 그룹 목록 열쇠 `key`([`NicPolicy::key`])의 Port_Group 이름 `opl_<태그>_<h16>`. OVN 이름 문법
@@ -64,19 +68,34 @@ pub fn port_group_name(tag: &str, key: &str) -> String {
     format!("opl_{tag}_{}", &hex::encode(digest)[..16])
 }
 
+/// 원격 그룹 `id`의 `Address_Set` 이름 앞부분 `opl_<태그>_sg_<id 앞 12자>`(뒤에 `_ip4`·`_ip6`, 계획 89 §7.1)
+pub fn address_set_base(tag: &str, id: uuid::Uuid) -> String {
+    format!("opl_{tag}_sg_{}", group_prefix(id))
+}
+
 /// 규칙 하나의 ACL match 글. 사용자 글은 들어가지 않는다(모두 검증된 타입에서 만든다). `in`은 Port_Group 포트로 나가는
 /// 패킷(`outport`, 원격 = 보낸 주소), `out`은 Port_Group 포트에서 들어오는 패킷(`inport`, 원격 = 받는 주소). 접두사 0이면
-/// 그 주소 체계 전체, 프로토콜도 원격도 없으면 모든 IP.
-pub fn acl_match(rule: &Rule, pg: &str) -> String {
+/// 그 주소 체계 전체, 프로토콜도 원격도 없으면 모든 IP. 원격 그룹 규칙은 `remote_set`(그 그룹의 [`address_set_base`])의
+/// 주소 집합 둘로 맞춘다(icmp는 IPv4, icmpv6은 IPv6 것만).
+pub fn acl_match(rule: &Rule, pg: &str, remote_set: Option<&str>) -> String {
     let mut parts = vec![match rule.direction {
         Direction::In => format!("outport == @{pg}"),
         Direction::Out => format!("inport == @{pg}"),
     }];
+    let field = match rule.direction {
+        Direction::In => "src",
+        Direction::Out => "dst",
+    };
+    if let (Some(_), Some(set)) = (&rule.remote_group, remote_set) {
+        let v4 = format!("ip4.{field} == ${set}_ip4");
+        let v6 = format!("ip6.{field} == ${set}_ip6");
+        parts.push(match rule.protocol {
+            Some(Protocol::Icmp) => v4,
+            Some(Protocol::Icmpv6) => v6,
+            _ => format!("({v4} || {v6})"),
+        });
+    }
     if let Some(remote) = rule.remote {
-        let field = match rule.direction {
-            Direction::In => "src",
-            Direction::Out => "dst",
-        };
         parts.push(match (remote.addr, remote.prefix) {
             (IpAddr::V4(_), 0) => "ip4".to_string(),
             (IpAddr::V6(_), 0) => "ip6".to_string(),
@@ -93,7 +112,9 @@ pub fn acl_match(rule: &Rule, pg: &str) -> String {
     };
     match l4 {
         Some(p) => parts.push(p.to_string()),
-        None if rule.remote.is_none() => parts.push("ip".to_string()),
+        None if rule.remote.is_none() && rule.remote_group.is_none() => {
+            parts.push("ip".to_string())
+        }
         None => {}
     }
     if let Some(ports) = rule.ports {
@@ -118,6 +139,10 @@ pub fn acl_match(rule: &Rule, pg: &str) -> String {
 /// 펼친 규칙의 우선순위 띠, 들어오기 기본 막기, 나가기 기본 보내기. 없는 그룹이 낀 목록의 "나가기 막기"는 [`nic_policy`]가
 /// 규칙 끝에 더한 것이 띠의 마지막 자리가 된다(nftables가 그 NIC 규칙 끝에 더하는 `out drop`과 같은 자리).
 ///
+/// 계획 89: 기록만 그룹의 drop 규칙은 `allow-related` + 기록(`name` = 꼬리표 `ov1:w:…`), 모두 기록만인 목록의 들어오기 기본
+/// 막기도 그렇다. 원격 그룹 규칙은 그 그룹의 `Address_Set`([`address_sets`])으로 맞추고, 클러스터에 없는 그룹을 가리키는
+/// 규칙은 아무것에도 맞지 않으므로 ACL을 두지 않는다. 둘을 쓰지 않는 목록의 행은 계획 89 전과 같다.
+///
 /// [`nic_policy`]: orbivisor_types::security_group::nic_policy
 pub fn port_group(tag: &str, policy: &NicPolicy, groups: &[SecurityGroup]) -> PortGroupRow {
     let name = port_group_name(tag, &policy.key());
@@ -138,14 +163,12 @@ pub fn port_group(tag: &str, policy: &NicPolicy, groups: &[SecurityGroup]) -> Po
             matches,
             action: action.into(),
             external_ids,
+            log: None,
         };
-    // 펼친 규칙마다 (그룹 id, 그룹 안 순번) — nic_policy와 같은 차례(찾은 그룹 순서 → 그룹 안 순서, 끝에 없는 그룹 막기)
-    let mut origin: Vec<(Option<String>, String)> = Vec::new();
     let mut names = Vec::new();
     for id in &policy.groups {
         if let Some(g) = groups.iter().find(|g| g.id == *id) {
             names.push(g.name.clone());
-            origin.extend((0..g.spec.rules.len()).map(|i| (Some(id.to_string()), i.to_string())));
         }
     }
     names.extend(policy.missing.iter().cloned());
@@ -159,32 +182,65 @@ pub fn port_group(tag: &str, policy: &NicPolicy, groups: &[SecurityGroup]) -> Po
         ids("dhcp", None),
     )];
     for (i, rule) in policy.rules.iter().enumerate() {
-        let (sg, at) = origin
-            .get(i)
-            .cloned()
-            .unwrap_or((None, "missing".to_string()));
-        acls.push(acl(
+        // 펼친 규칙의 자리(그룹 id, 그룹 안 순번) — nic_policy가 적은 것
+        let (sg, at) = match policy.origins.get(i) {
+            Some(RuleOrigin::Group { id, index, .. }) => (Some(id.to_string()), index.to_string()),
+            Some(RuleOrigin::Missing) | None => (None, "missing".to_string()),
+        };
+        let remote_set = match &rule.remote_group {
+            Some(g) => match groups.iter().find(|x| &x.name == g) {
+                Some(x) => Some(address_set_base(tag, x.id)),
+                None => continue,
+            },
+            None => None,
+        };
+        let would_deny = policy.would_deny(i);
+        let mut row = acl(
             RULE_TOP - i as i64,
             match rule.direction {
                 Direction::In => "to-lport",
                 Direction::Out => "from-lport",
             },
-            acl_match(rule, &name),
+            acl_match(rule, &name, remote_set.as_deref()),
             match (rule.direction, rule.action) {
                 // 나가기 허용은 보낸 쪽 판정만 끝낸다 — 받는 VM 포트의 to-lport ACL이 따로 본다(nftables의 `return`).
                 (_, Action::Accept) => "allow-related",
+                // 기록만(계획 89 §7.2): 막지 않고 기록한다.
+                (_, Action::Drop) if would_deny => "allow-related",
                 (_, Action::Drop) => "drop",
             },
             ids(&at, sg),
+        );
+        if would_deny {
+            row.log = Some(policy.tag(i).to_string());
+        }
+        acls.push(row);
+    }
+    if policy.audit_default_in {
+        let mut row = acl(
+            DEFAULT_PRIORITY,
+            "to-lport",
+            format!("outport == @{name} && ip"),
+            "allow-related",
+            ids("default-in", None),
+        );
+        row.log = Some(
+            LogTag {
+                verdict: Verdict::WouldDeny,
+                rule: RuleRef::DefaultIn,
+            }
+            .to_string(),
+        );
+        acls.push(row);
+    } else {
+        acls.push(acl(
+            DEFAULT_PRIORITY,
+            "to-lport",
+            format!("outport == @{name} && ip"),
+            "drop",
+            ids("default-in", None),
         ));
     }
-    acls.push(acl(
-        DEFAULT_PRIORITY,
-        "to-lport",
-        format!("outport == @{name} && ip"),
-        "drop",
-        ids("default-in", None),
-    ));
     // `NB_Global options:default_acl_drop`을 관리자가 켜도 같은 뜻이게 명시한다.
     acls.push(acl(
         DEFAULT_PRIORITY,
@@ -250,8 +306,15 @@ fn by_uuid(uuid: &str) -> Value {
 }
 
 fn acl_columns(a: &AclRow) -> Value {
-    json!({"priority": a.priority, "direction": a.direction, "match": a.matches, "action": a.action,
-           "external_ids": map_value(&a.external_ids)})
+    let mut row = json!({"priority": a.priority, "direction": a.direction, "match": a.matches, "action": a.action,
+           "external_ids": map_value(&a.external_ids)});
+    // 기록하지 않는 ACL은 그 칸을 쓰지 않는다(계획 89 전과 같은 연산).
+    if let Some(name) = &a.log {
+        row["log"] = json!(true);
+        row["name"] = json!(name);
+        row["severity"] = json!("info");
+    }
+    row
 }
 
 /// 우리 Port_Group(이름, 태그 조건)을 고르는 where
@@ -380,4 +443,105 @@ pub fn delete_port_group(g: &ActualPortGroup, our_ports: &BTreeSet<&str>) -> Opt
         cond("_uuid", "==", uuid_value(&g.uuid)),
         cond("ports", "==", set_value(Vec::new())),
     ]}))
+}
+
+// ---- 원격 그룹의 Address_Set(계획 89 §7.1) ----
+
+/// 원격 그룹 하나의 `Address_Set` 행(주소 체계마다 하나)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressSetRow {
+    pub name: String,
+    /// 정렬된 주소 글
+    pub addresses: Vec<String>,
+    pub external_ids: BTreeMap<String, String>,
+}
+
+/// NB에서 읽은 우리 `Address_Set`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActualAddressSet {
+    pub uuid: String,
+    pub name: String,
+    pub addresses: Vec<String>,
+    pub external_ids: BTreeMap<String, String>,
+}
+
+/// 원격 그룹 이름 `used`(Port_Group 규칙이 가리키는 것)마다 `Address_Set` 둘(`_ip4`·`_ip6`, 이름 순). 주소는 그 그룹
+/// 구성원 SDN NIC의 `ips`([`GroupMembers`]). 클러스터에 없는 그룹은 건너뛴다(그 규칙은 ACL이 없다 — [`port_group`]).
+pub fn address_sets(
+    tag: &str,
+    used: &BTreeSet<String>,
+    groups: &[SecurityGroup],
+    members: &GroupMembers,
+) -> Vec<AddressSetRow> {
+    let mut out = Vec::new();
+    for g in groups.iter().filter(|g| used.contains(&g.name)) {
+        let base = address_set_base(tag, g.id);
+        let addrs = members.addrs.get(&g.name);
+        for (suffix, v4) in [("ip4", true), ("ip6", false)] {
+            let mut addresses: Vec<String> = addrs
+                .into_iter()
+                .flatten()
+                .filter(|a| a.is_ipv4() == v4)
+                .map(|a| a.to_string())
+                .collect();
+            addresses.sort();
+            addresses.dedup();
+            out.push(AddressSetRow {
+                name: format!("{base}_{suffix}"),
+                addresses,
+                external_ids: BTreeMap::from([
+                    (CLUSTER_KEY.to_string(), tag.to_string()),
+                    (SG_KEY.to_string(), g.id.to_string()),
+                ]),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// 바라는 `Address_Set`을 읽은 것과 견준 연산(한 트랜잭션): 없으면 넣고, 주소·표시가 다르면 바꾼다. 같으면 빈 목록.
+pub fn plan_address_sets(want: &[AddressSetRow], have: &[ActualAddressSet]) -> Vec<Value> {
+    let mut ops = Vec::new();
+    for w in want {
+        let addresses = set_value(w.addresses.iter().map(|a| json!(a)).collect());
+        match have.iter().find(|h| h.name == w.name) {
+            None => ops.push(json!({"op": "insert", "table": "Address_Set", "row": {
+                "name": w.name, "addresses": addresses, "external_ids": map_value(&w.external_ids)}})),
+            Some(h) => {
+                let mut had = h.addresses.clone();
+                had.sort();
+                if had != w.addresses || h.external_ids != w.external_ids {
+                    ops.push(json!({"op": "update", "table": "Address_Set", "where": by_uuid(&h.uuid),
+                        "row": {"addresses": addresses, "external_ids": map_value(&w.external_ids)}}));
+                }
+            }
+        }
+    }
+    ops
+}
+
+/// 바라지 않는 우리 `Address_Set` 지우기(Port_Group 묶음 뒤 — 가리키던 ACL이 먼저 바뀐다). 읽은 우리 ACL이 아직 가리키는
+/// 것은 두고(앞 Port_Group 묶음이 실패했으면 그 drop 규칙이 열리지 않게) 다음 차례에 다시 본다. 없으면 빈 목록.
+pub fn delete_address_sets(
+    want: &[AddressSetRow],
+    have: &[ActualAddressSet],
+    acls: &[ActualAcl],
+) -> Vec<Value> {
+    have.iter()
+        .filter(|h| !want.iter().any(|w| w.name == h.name))
+        .filter(|h| {
+            let r = format!("${}", h.name);
+            !acls.iter().any(|a| {
+                a.acl.matches.match_indices(&r).any(|(i, _)| {
+                    // 이름이 더 긴 다른 집합의 앞부분이 아님
+                    a.acl.matches[i + r.len()..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+                })
+            })
+        })
+        .map(|h| json!({"op": "delete", "table": "Address_Set", "where": by_uuid(&h.uuid)}))
+        .collect()
 }

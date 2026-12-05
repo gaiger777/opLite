@@ -56,7 +56,7 @@ fn port_of<'a>(w: &'a NbState, vm: &Vm) -> &'a PortRow {
 
 #[test]
 fn rules_become_ovn_matches() {
-    let m = |v: Value| acl_match(&rule(v), "pg");
+    let m = |v: Value| acl_match(&rule(v), "pg", None);
     assert_eq!(
         m(json!({"direction": "in", "action": "accept"})),
         "outport == @pg && ip"
@@ -93,6 +93,237 @@ fn rules_become_ovn_matches() {
         m(json!({"direction": "in", "action": "drop", "remote": "192.0.2.7"})),
         "outport == @pg && ip4.src == 192.0.2.7/32"
     );
+
+    // 계획 89: 원격 그룹은 주소 집합 둘(icmp는 IPv4, icmpv6은 IPv6 것만)
+    let g = |v: Value| acl_match(&rule(v), "pg", Some("opl_t_sg_x"));
+    assert_eq!(
+        g(
+            json!({"direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432", "remote_group": "app"})
+        ),
+        "outport == @pg && (ip4.src == $opl_t_sg_x_ip4 || ip6.src == $opl_t_sg_x_ip6) && tcp && tcp.dst == 5432"
+    );
+    assert_eq!(
+        g(json!({"direction": "out", "action": "accept", "remote_group": "app"})),
+        "inport == @pg && (ip4.dst == $opl_t_sg_x_ip4 || ip6.dst == $opl_t_sg_x_ip6)"
+    );
+    assert_eq!(
+        g(
+            json!({"direction": "in", "action": "accept", "protocol": "icmp", "remote_group": "app"})
+        ),
+        "outport == @pg && ip4.src == $opl_t_sg_x_ip4 && icmp4"
+    );
+    assert_eq!(
+        g(
+            json!({"direction": "in", "action": "accept", "protocol": "icmpv6", "remote_group": "app"})
+        ),
+        "outport == @pg && ip6.src == $opl_t_sg_x_ip6 && icmp6"
+    );
+}
+
+/// 계획 89 §7.2: 기록만 그룹의 drop은 `allow-related` + 기록(꼬리표 이름), 들어오기 기본 막기는 NIC 그룹이 모두 기록만일
+/// 때만 기록하고 통과. 집행 그룹의 행은 그대로(기록 칸 없음).
+#[test]
+fn audit_groups_become_logged_allow_acls() {
+    let mut audit = group(
+        "audit",
+        json!([{"direction": "in", "action": "drop", "protocol": "tcp", "ports": "22"},
+               {"direction": "in", "action": "accept", "protocol": "tcp", "ports": "80"}]),
+    );
+    audit.spec.mode = orbivisor_types::security_group::SecurityGroupMode::Audit;
+    let enforce = group(
+        "enforce",
+        json!([{"direction": "in", "action": "drop", "protocol": "tcp", "ports": "23"}]),
+    );
+    let groups = vec![audit.clone(), enforce.clone()];
+    let a = vm("a", 2, &["audit"]);
+    let b = vm("b", 3, &["audit", "enforce"]);
+    let w = want(&[a.clone(), b.clone()], &groups);
+    let h = &orbivisor_types::flow::group_prefix(audit.id);
+    let pg = |v: &Vm| {
+        let name = port_of(&w, v).port_group.clone().unwrap();
+        w.port_groups
+            .iter()
+            .find(|g| g.name == name)
+            .unwrap()
+            .clone()
+    };
+    let rows = |g: &PortGroupRow| -> Vec<(i64, String, Option<String>)> {
+        g.acls
+            .iter()
+            .map(|r| (r.priority, r.action.clone(), r.log.clone()))
+            .collect()
+    };
+    // 모두 기록만
+    assert_eq!(
+        rows(&pg(&a)),
+        [
+            (32767, "allow-related".into(), None),
+            (32000, "allow-related".into(), Some(format!("ov1:w:{h}.0"))),
+            (31999, "allow-related".into(), None),
+            (
+                1000,
+                "allow-related".into(),
+                Some("ov1:w:default-in".into())
+            ),
+            (1000, "allow-related".into(), None),
+        ]
+    );
+    // 섞임: 기록만 그룹의 drop만 기록, 집행 그룹의 drop과 기본 막기는 그대로
+    assert_eq!(
+        rows(&pg(&b)),
+        [
+            (32767, "allow-related".into(), None),
+            (32000, "allow-related".into(), Some(format!("ov1:w:{h}.0"))),
+            (31999, "allow-related".into(), None),
+            (31998, "drop".into(), None),
+            (1000, "drop".into(), None),
+            (1000, "allow-related".into(), None),
+        ]
+    );
+    assert_eq!(
+        pg(&b).acls[1].external_ids[RULE_KEY],
+        "0",
+        "the rule place stays"
+    );
+}
+
+/// 계획 89 §7.1: 원격 그룹 규칙은 그 그룹의 Address_Set 둘을 가리키고, 집합은 구성원 SDN NIC의 주소다. 가짜 NB에서
+/// 주소 집합 묶음이 Port_Group보다 먼저 가고, 구성원만 바뀌면 주소 집합만 바뀌며, 가리키는 규칙이 없어지면 지운다.
+/// 원격 그룹을 쓰지 않는 클러스터는 주소 집합도, 기록 칸도 없다.
+#[tokio::test]
+async fn remote_groups_become_address_sets() {
+    let nb = Nb::new().await;
+    let app = group("app", json!([]));
+    let db = group(
+        "db",
+        json!([{"direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432", "remote_group": "app"}]),
+    );
+    let mut groups = vec![app.clone(), db.clone()];
+    let a = vm("a", 2, &["app"]);
+    let mut c = vm("c", 4, &[]);
+    let d = vm("d", 3, &["db"]);
+    let base = address_set_base(TAG, app.id);
+    let w = want(&[a.clone(), c.clone(), d.clone()], &groups);
+    assert_eq!(
+        w.address_sets,
+        vec![
+            AddressSetRow {
+                name: format!("{base}_ip4"),
+                addresses: vec!["10.0.0.2".into()],
+                external_ids: [
+                    (CLUSTER_KEY.to_string(), TAG.to_string()),
+                    (SG_KEY.to_string(), app.id.to_string())
+                ]
+                .into(),
+            },
+            AddressSetRow {
+                name: format!("{base}_ip6"),
+                addresses: vec![],
+                external_ids: [
+                    (CLUSTER_KEY.to_string(), TAG.to_string()),
+                    (SG_KEY.to_string(), app.id.to_string())
+                ]
+                .into(),
+            },
+        ]
+    );
+    let pd = port_of(&w, &d).port_group.clone().unwrap();
+    let g = w.port_groups.iter().find(|g| g.name == pd).unwrap();
+    assert_eq!(
+        g.acls[1].matches,
+        format!(
+            "outport == @{pd} && (ip4.src == ${base}_ip4 || ip6.src == ${base}_ip6) && tcp && tcp.dst == 5432"
+        )
+    );
+    let batches = plan(&w, &nb.read().await);
+    assert_eq!(batches[0].key, "Address_Set");
+    // 기록하지 않는 ACL은 기록 칸을 쓰지 않는다(계획 89 전과 같은 연산).
+    assert!(
+        !batches
+            .iter()
+            .any(|b| b.ops.iter().any(|o| o.to_string().contains("\"log\""))),
+        "{batches:?}"
+    );
+    nb.sync(&w, "1:1").await;
+    assert_eq!(nb.rows("Address_Set").len(), 2);
+    assert!(plan(&w, &nb.read().await).is_empty());
+
+    // 구성원만 바뀜(c가 app을 검): 주소 집합 묶음 하나만, ACL·Port_Group 묶음 없음
+    c.spec.nics[0].security_groups = vec!["app".into()];
+    let w2 = want(&[a.clone(), c.clone(), d.clone()], &groups);
+    let batches = plan(&w2, &nb.read().await);
+    let keys: Vec<&str> = batches.iter().map(|b| b.key.as_str()).collect();
+    assert!(keys.contains(&"Address_Set"), "{keys:?}");
+    assert!(!keys.contains(&pd.as_str()), "{keys:?}");
+    nb.sync(&w2, "1:2").await;
+    let set = nb
+        .rows("Address_Set")
+        .into_iter()
+        .find(|r| r["name"] == json!(format!("{base}_ip4")))
+        .unwrap();
+    assert_eq!(
+        orbivisor_driver::ovn::ovsdb::parse_strings(&set["addresses"]).len(),
+        2
+    );
+    assert!(plan(&w2, &nb.read().await).is_empty());
+
+    // 가리키는 규칙을 빼면 주소 집합을 지운다 — 읽은 ACL이 아직 가리키는 동안은 두고, ACL이 바뀐 다음 차례에.
+    groups[1].spec.rules.clear();
+    let w3 = want(&[a, c, d], &groups);
+    assert!(w3.address_sets.is_empty());
+    let batches = plan(&w3, &nb.read().await);
+    assert!(
+        !batches.iter().any(|b| b.key == "Address_Set"),
+        "{batches:?}"
+    );
+    nb.sync(&w3, "1:3").await;
+    assert_eq!(nb.rows("Address_Set").len(), 2);
+    let batches = plan(&w3, &nb.read().await);
+    let keys: Vec<&str> = batches.iter().map(|b| b.key.as_str()).collect();
+    assert_eq!(keys, ["Address_Set"]);
+    nb.sync(&w3, "1:4").await;
+    assert!(nb.rows("Address_Set").is_empty());
+    assert!(plan(&w3, &nb.read().await).is_empty());
+}
+
+/// 지울 주소 집합을 읽은 우리 ACL이 아직 가리키면(앞 Port_Group 묶음 실패) 두고, 이름이 앞부분만 같은 집합은 상관없다.
+#[test]
+fn address_sets_still_referenced_are_kept() {
+    let have = vec![
+        ActualAddressSet {
+            uuid: "u1".into(),
+            name: "opl_t_sg_aaaaaaaaaaaa_ip4".into(),
+            addresses: vec![],
+            external_ids: Default::default(),
+        },
+        ActualAddressSet {
+            uuid: "u2".into(),
+            name: "opl_t_sg_bbbbbbbbbbbb_ip4".into(),
+            addresses: vec![],
+            external_ids: Default::default(),
+        },
+    ];
+    let acl = |m: &str| ActualAcl {
+        uuid: "a".into(),
+        acl: AclRow {
+            priority: 1,
+            direction: "to-lport".into(),
+            matches: m.into(),
+            action: "drop".into(),
+            external_ids: Default::default(),
+            log: None,
+        },
+    };
+    let ops = delete_address_sets(
+        &[],
+        &have,
+        &[
+            acl("outport == @p && ip4.src == $opl_t_sg_aaaaaaaaaaaa_ip4"),
+            acl("outport == @p && ip4.src == $opl_t_sg_bbbbbbbbbbbb_ip4x"),
+        ],
+    );
+    assert_eq!(ops.len(), 1);
+    assert!(ops[0].to_string().contains("u2"), "{ops:?}");
 }
 
 #[test]

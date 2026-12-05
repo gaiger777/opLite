@@ -100,3 +100,9 @@
 # 자격 꾸러미 grant(CAPI 토큰에 바깥 네트워크 network.assign)·문서·e2e만이다. 계획 88 전체가 같은 번호 1인 까닭은 88-1~88-4의 주석대로
 # 새 칸이 비면 쓰지 않고, 새 종류·Task·칸은 기능 상수 넷(disk-ids·disk-attach·volume-snapshots·k8s-integration)이 모든 노드에 있을 때만
 # 쓰기 때문이다(막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음).
+# 계획 89-1: Rule.remote_group·SecurityGroupSpec.mode(audit)·SecurityGroupStatus.unresolved_members(응답만 — Raft에 쓰지 않음)·
+# 새 스키마 SecurityGroupMode — 새 칸은 비면(원격 그룹 없음·집행) 쓰지 않아 옛 그룹은 옛 모양 그대로이고, Rule·SecurityGroupSpec은
+# deny_unknown_fields라 앞 판이 새 칸을 풀지 못하지만 그것을 쓰는 만들기·바꾸기는 기능 상수 sg-remote-group·sg-audit이 모든 노드에
+# 있을 때만 받으므로 섞인 판에서 생기지 않는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 73·81·86·87·88과 같은 규칙).
+# 흐름 타입(flow.rs — LogTag·FlowKey·FlowRecord·PeerRef)은 아직 어떤 저장 자료형·API에도 쓰이지 않는다 → 같은 번호
+1 e81d2f9e61ff9ccacbe3afa589a3850bc7d4569ee02bc53d7240004de204e6d4

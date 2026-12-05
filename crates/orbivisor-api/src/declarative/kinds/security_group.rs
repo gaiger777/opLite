@@ -50,7 +50,7 @@ impl Adapter for GroupAdapter {
     }
 
     fn updatable(&self) -> Update {
-        Update::Fields(&["description", "rules"])
+        Update::Fields(&["description", "rules", "mode"])
     }
 
     fn may_create(
@@ -117,8 +117,12 @@ impl Adapter for GroupAdapter {
         fields: Vec<String>,
     ) -> Fut<'a, Done> {
         Box::pin(async move {
-            let patch: SecurityGroupPatch =
-                typed(&super::router::patch_body(&desired, &fields)).map_err(bad)?;
+            let mut body = super::router::patch_body(&desired, &fields);
+            // 문서에서 뺀 모드는 기본(집행)이다 — `null`은 PATCH에서 "그대로"라 집행으로 적는다(계획 89).
+            if body.get("mode").is_some_and(Value::is_null) {
+                body["mode"] = serde_json::json!("enforce");
+            }
+            let patch: SecurityGroupPatch = typed(&body).map_err(bad)?;
             Box::pin(patch_security_group(
                 State(state.clone()),
                 principal.clone(),

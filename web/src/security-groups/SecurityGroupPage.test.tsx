@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 
 import { SecurityGroupPage } from "@/security-groups/SecurityGroupPage";
-import { securityGroup } from "@/test/fixtures";
+import { NODE, securityGroup } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -208,4 +208,75 @@ it("shows the rule and VM counts under the header", async () => {
   open();
   const rules = await screen.findByText("Rules", { selector: "dt" });
   expect(rules.nextSibling).toHaveTextContent("2");
+});
+
+// 계획 89-1: 원격 그룹·기록만은 모든 노드가 알릴 때만 고른다.
+const NEW_NODE = { ...NODE, status: { ...NODE.status, features: ["sg-remote-group", "sg-audit"] } };
+const OLD_NODE = { ...NODE, status: { ...NODE.status, features: [] } };
+
+it("picks a remote group and the audit mode on a cluster that knows them", async () => {
+  const app = securityGroup("app", []);
+  mockLists({ "security-group": [ssh, app], node: [NEW_NODE] });
+  let body: unknown;
+  server.use(
+    http.patch(apiUrl(`/security-groups/${ssh.id}`), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ ...ssh, revision: 2 });
+    }),
+  );
+  open();
+  const user = userEvent.setup();
+  await user.selectOptions(await screen.findByLabelText("Peer kind of rule 1"), "group");
+  // 고르지 않으면 보내지 않는다.
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(screen.getByLabelText("Remote group of rule 1")).toHaveAccessibleDescription(
+    "Pick a remote group.",
+  );
+  await user.selectOptions(screen.getByLabelText("Remote group of rule 1"), "app");
+  await user.selectOptions(screen.getByLabelText("Mode"), "audit");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Saved security group ssh.")).toBeInTheDocument();
+  expect(body).toEqual({
+    description: "SSH",
+    mode: "audit",
+    rules: [
+      { direction: "in", action: "accept", protocol: "tcp", ports: "22", remote_group: "app" },
+      { direction: "out", action: "drop" },
+    ],
+  });
+});
+
+it("hides the new choices on an older cluster and shows the audit chip", async () => {
+  const audit = securityGroup("ssh", [{ direction: "in", action: "accept", remote_group: "ssh" }]);
+  audit.spec.mode = "audit";
+  audit.status = { ...audit.status, unresolved_members: 2 };
+  mockLists({ "security-group": [ssh], node: [OLD_NODE] });
+  const { unmount } = open();
+  expect(await screen.findByLabelText("Remote CIDR of rule 1")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Peer kind of rule 1")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Mode")).not.toBeInTheDocument();
+  expect(screen.queryByText("Audit only")).not.toBeInTheDocument();
+  unmount();
+
+  // 이미 쓰는 그룹은 옛 판에서도 보이고 그대로 보낸다(모드는 바꾸지 않으면 보내지 않음).
+  mockLists({ "security-group": [audit], node: [OLD_NODE] });
+  let body: unknown;
+  server.use(
+    http.patch(apiUrl(`/security-groups/${audit.id}`), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ ...audit, revision: 2 });
+    }),
+  );
+  open();
+  expect(await screen.findByText("Audit only")).toBeInTheDocument();
+  expect(screen.getByLabelText("Remote group of rule 1")).toHaveValue("ssh");
+  expect(screen.getByLabelText("Mode")).toHaveValue("audit");
+  expect(screen.getByText(/2 interfaces have no address \(simple network\)/)).toBeInTheDocument();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Saved security group ssh.")).toBeInTheDocument();
+  expect(body).toEqual({
+    description: "",
+    rules: [{ direction: "in", action: "accept", remote_group: "ssh" }],
+  });
 });

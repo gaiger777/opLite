@@ -1,12 +1,16 @@
 //! 보안 그룹: VM NIC에 거는 방화벽 규칙 묶음. 노드가 nftables bridge 규칙으로 적용한다.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::flow::{LogTag, RuleRef, Verdict};
+use crate::network::Network;
 use crate::resource::{Kind, Resource, ResourceSpec};
+use crate::vm::Vm;
 
 /// 그룹 하나의 최대 규칙 수
 pub const MAX_RULES: usize = 200;
@@ -27,6 +31,29 @@ pub struct SecurityGroupSpec {
     /// 적힌 순서대로 보고 처음 맞는 규칙을 따른다(200개 이하).
     #[serde(default)]
     pub rules: Vec<Rule>,
+    /// `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
+    /// 기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
+    #[serde(default, skip_serializing_if = "SecurityGroupMode::is_enforce")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub mode: SecurityGroupMode,
+}
+
+/// 보안 그룹의 집행 모드(계획 89 §7.2)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum SecurityGroupMode {
+    /// 규칙대로 막는다.
+    #[default]
+    Enforce,
+    /// 막을 것을 기록하고 통과시킨다(판정 `would_deny`).
+    Audit,
+}
+
+impl SecurityGroupMode {
+    pub fn is_enforce(&self) -> bool {
+        *self == SecurityGroupMode::Enforce
+    }
 }
 
 impl ResourceSpec for SecurityGroupSpec {
@@ -42,6 +69,11 @@ pub struct SecurityGroupStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub nics: Option<SecurityGroupNics>,
+    /// 다른 그룹의 규칙이 이 그룹을 원격 그룹으로 가리킬 때, 주소를 모으지 못한 구성원 NIC 수(계획 89 §7.1 — 단순 NIC와
+    /// 주소 없는 SDN NIC; 원격 그룹 규칙에 맞지 않는다). API가 응답에서만 채운다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub unresolved_members: Option<usize>,
 }
 
 /// 보안 그룹을 건 NIC 수: 단순 NIC(노드 nftables)와 SDN NIC(OVN ACL)
@@ -76,6 +108,14 @@ pub struct Rule {
         schema(nullable = false, default, value_type = String, example = "10.0.0.0/8")
     )]
     pub remote: Option<Cidr>,
+    /// 원격 그룹(계획 89, 기능 `sg-remote-group`): 이 이름의 그룹을 건 SDN NIC의 주소(`ips`). 자기 그룹도 된다. 단순 NIC
+    /// 구성원은 주소가 없어 들지 않는다. `remote`와 함께 쓸 수 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, example = "web")
+    )]
+    pub remote_group: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +156,68 @@ pub struct NicPolicy {
     /// 찾지 못한 그룹 이름(NIC의 순서)
     pub missing: Vec<String>,
     pub rules: Vec<Rule>,
+    /// `rules[i]`가 나온 자리(같은 길이, 계획 89 — 기록 꼬리표·기록만 펼치기)
+    pub origins: Vec<RuleOrigin>,
+    /// 들어오기 기본 막기도 기록만(계획 89 §7.2): 찾은 그룹이 하나 이상이고 모두 `audit`이며 없는 그룹이 없을 때만.
+    /// 하나라도 집행이면 이미 집행 중인 NIC를 느슨하게 하지 않는다.
+    pub audit_default_in: bool,
+}
+
+/// 펼친 규칙 하나가 나온 자리
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleOrigin {
+    /// 그룹 `id`의 `index`번(0부터) 규칙. `audit`은 그 그룹이 기록만인지.
+    Group {
+        id: uuid::Uuid,
+        index: usize,
+        audit: bool,
+    },
+    /// 없는 그룹이 낀 NIC의 끝 나가기 막기
+    Missing,
+}
+
+/// 그룹마다 원격 그룹으로 쓸 구성원 주소(계획 89 §7.1 — [`group_members`])
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GroupMembers {
+    /// 그룹 이름 → 그 그룹을 건 SDN NIC의 주소(겹침 없이 정렬)
+    pub addrs: BTreeMap<String, BTreeSet<IpAddr>>,
+    /// 그룹 이름 → 주소를 모으지 못한 구성원 NIC 수(단순 NIC, 주소 없는 SDN NIC)
+    pub unresolved: BTreeMap<String, usize>,
+}
+
+impl GroupMembers {
+    /// 그룹 `name`의 구성원 주소에 `ip`가 있다(IPv4에 대응한 IPv6 주소는 IPv4로 본다).
+    pub fn contains(&self, name: &str, ip: IpAddr) -> bool {
+        self.addrs
+            .get(name)
+            .is_some_and(|a| a.contains(&ip.to_canonical()))
+    }
+}
+
+/// 클러스터의 VM NIC에서 그룹마다 구성원 주소를 모은다(순수 함수). SDN 네트워크(`networks`에서 `sdn`) NIC의 `ips`만 넣는다 —
+/// 단순 NIC는 스펙에 주소가 없고 보낸 IP 위조를 막지 않아 정체가 약하다(설계 §7.1). 그런 NIC와 주소 없는 SDN NIC는
+/// `unresolved`로 센다.
+pub fn group_members(vms: &[Vm], networks: &[Network]) -> GroupMembers {
+    let sdn: BTreeSet<&str> = networks
+        .iter()
+        .filter(|n| n.spec.is_sdn())
+        .map(|n| n.name.as_str())
+        .collect();
+    let mut out = GroupMembers::default();
+    for nic in vms.iter().flat_map(|v| v.spec.nics.iter()) {
+        let resolved = sdn.contains(nic.network.as_str()) && !nic.ips.is_empty();
+        for name in &nic.security_groups {
+            if resolved {
+                out.addrs
+                    .entry(name.clone())
+                    .or_default()
+                    .extend(nic.ips.iter().map(|ip| ip.to_canonical()));
+            } else {
+                *out.unresolved.entry(name.clone()).or_default() += 1;
+            }
+        }
+    }
+    out
 }
 
 impl NicPolicy {
@@ -128,19 +230,103 @@ impl NicPolicy {
 }
 
 impl NicPolicy {
-    /// 이 NIC로 **들어오는** `protocol`·목적지 포트 `port`·출발 주소 `src`의 패킷을 받는지(처음 맞는 `in` 규칙, 맞는
-    /// 것이 없으면 막음). 그룹이 없는 NIC는 거르지 않으므로 부르는 쪽이 먼저 본다. 부하 분산기의 보안 그룹 경고(계획 67
-    /// §7.3)가 쓴다.
-    pub fn admits_in(&self, protocol: Protocol, port: u16, src: IpAddr) -> bool {
-        self.rules
-            .iter()
-            .filter(|r| r.direction == Direction::In)
-            .find(|r| {
-                r.protocol.is_none_or(|p| p == protocol)
-                    && r.ports.is_none_or(|p| (p.start..=p.end).contains(&port))
-                    && r.remote.is_none_or(|c| c.contains(src))
-            })
-            .is_some_and(|r| r.action == Action::Accept)
+    /// 펼친 규칙 `i`가 기록만 그룹의 `drop`이라 막지 않고 기록만 하는지(판정 `would_deny`)
+    pub fn would_deny(&self, i: usize) -> bool {
+        self.rules[i].action == Action::Drop
+            && matches!(
+                self.origins.get(i),
+                Some(RuleOrigin::Group { audit: true, .. })
+            )
+    }
+
+    /// 펼친 규칙 `i`에 맞은 새 연결의 기록 꼬리표(계획 89 §4.1)
+    pub fn tag(&self, i: usize) -> LogTag {
+        let verdict = match self.rules[i].action {
+            Action::Accept => Verdict::Allow,
+            Action::Drop if self.would_deny(i) => Verdict::WouldDeny,
+            Action::Drop => Verdict::Deny,
+        };
+        let rule = match self.origins.get(i) {
+            Some(RuleOrigin::Group { id, index, .. }) => RuleRef::group(*id, *index),
+            Some(RuleOrigin::Missing) | None => RuleRef::Missing,
+        };
+        LogTag { verdict, rule }
+    }
+
+    /// `direction` 쪽으로 이 NIC를 지나는 `protocol`·목적지 포트 `port`·상대 주소 `peer`(들어오기면 보낸 주소, 나가기면 받는
+    /// 주소)의 새 연결을 처음 맞는 규칙으로 판정한다. 맞는 것이 없으면 들어오기는 막음(모두 기록만이면 `would_deny`),
+    /// 나가기는 보냄. 원격 그룹 규칙은 `members`의 주소로 본다. 그룹이 없는 NIC는 거르지 않으므로 부르는 쪽이 먼저 본다.
+    pub fn judge(
+        &self,
+        direction: Direction,
+        protocol: Protocol,
+        port: u16,
+        peer: IpAddr,
+        members: &GroupMembers,
+    ) -> LogTag {
+        let found = self.rules.iter().enumerate().find(|(_, r)| {
+            r.direction == direction
+                && r.protocol.is_none_or(|p| p == protocol)
+                && r.ports.is_none_or(|p| (p.start..=p.end).contains(&port))
+                && r.remote.is_none_or(|c| c.contains(peer))
+                && r.remote_group
+                    .as_deref()
+                    .is_none_or(|g| members.contains(g, peer))
+        });
+        match (found, direction) {
+            (Some((i, _)), _) => self.tag(i),
+            (None, Direction::In) => LogTag {
+                verdict: if self.audit_default_in {
+                    Verdict::WouldDeny
+                } else {
+                    Verdict::Deny
+                },
+                rule: RuleRef::DefaultIn,
+            },
+            (None, Direction::Out) => LogTag {
+                verdict: Verdict::Allow,
+                rule: RuleRef::DefaultOut,
+            },
+        }
+    }
+
+    /// 이 NIC로 **들어오는** `protocol`·목적지 포트 `port`·출발 주소 `src`의 패킷이 지나가는지(처음 맞는 `in` 규칙, 맞는
+    /// 것이 없으면 막음 — 기록만으로 통과하는 것도 지나감). 부하 분산기의 보안 그룹 경고(계획 67 §7.3)가 쓴다.
+    pub fn admits_in(
+        &self,
+        protocol: Protocol,
+        port: u16,
+        src: IpAddr,
+        members: &GroupMembers,
+    ) -> bool {
+        self.judge(Direction::In, protocol, port, src, members)
+            .verdict
+            != Verdict::Deny
+    }
+
+    /// 이 NIC에서 **나가는** `protocol`·목적지 포트 `port`·받는 주소 `dst`의 패킷이 지나가는지(처음 맞는 `out` 규칙, 맞는
+    /// 것이 없으면 보냄).
+    pub fn admits_out(
+        &self,
+        protocol: Protocol,
+        port: u16,
+        dst: IpAddr,
+        members: &GroupMembers,
+    ) -> bool {
+        self.judge(Direction::Out, protocol, port, dst, members)
+            .verdict
+            != Verdict::Deny
+    }
+
+    /// 원격 그룹으로 가리키는 그룹 이름(규칙 차례, 겹침 없이)
+    pub fn remote_groups(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for g in self.rules.iter().filter_map(|r| r.remote_group.as_deref()) {
+            if !out.contains(&g) {
+                out.push(g);
+            }
+        }
+        out
     }
 }
 
@@ -150,12 +336,24 @@ pub fn nic_policy(nic_groups: &[String], groups: &[SecurityGroup]) -> NicPolicy 
         groups: Vec::new(),
         missing: Vec::new(),
         rules: Vec::new(),
+        origins: Vec::new(),
+        audit_default_in: false,
     };
+    let mut all_audit = true;
     for name in nic_groups {
         match groups.iter().find(|g| &g.name == name) {
             Some(g) => {
+                let audit = g.spec.mode == SecurityGroupMode::Audit;
+                all_audit &= audit;
                 policy.groups.push(g.id);
                 policy.rules.extend(g.spec.rules.iter().cloned());
+                policy
+                    .origins
+                    .extend((0..g.spec.rules.len()).map(|index| RuleOrigin::Group {
+                        id: g.id,
+                        index,
+                        audit,
+                    }));
             }
             None => policy.missing.push(name.clone()),
         }
@@ -167,8 +365,11 @@ pub fn nic_policy(nic_groups: &[String], groups: &[SecurityGroup]) -> NicPolicy 
             protocol: None,
             ports: None,
             remote: None,
+            remote_group: None,
         });
+        policy.origins.push(RuleOrigin::Missing);
     }
+    policy.audit_default_in = all_audit && !policy.groups.is_empty() && policy.missing.is_empty();
     policy
 }
 
@@ -201,6 +402,14 @@ impl Rule {
         }
         if let Some(remote) = self.remote {
             remote.check()?;
+        }
+        if let Some(group) = &self.remote_group {
+            if self.remote.is_some() {
+                return Err(RuleError::RemoteConflict);
+            }
+            if crate::resource::validate_name(group).is_err() {
+                return Err(RuleError::BadRemoteGroup(group.clone()));
+            }
         }
         match (self.protocol, self.remote.map(|c| c.addr)) {
             (Some(Protocol::Icmp), Some(IpAddr::V6(_))) => Err(RuleError::IcmpWithIpv6),
@@ -268,7 +477,7 @@ impl From<PortRange> for String {
 
 /// IP 주소 범위. `"10.0.0.0/8"`, `"2001:db8::/32"`로 직렬화한다.
 /// 접두사를 빼면 주소 하나(/32, /128)이고, 접두사 밖의 비트가 켜져 있으면 받지 않는다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Cidr {
     pub addr: IpAddr,
@@ -414,6 +623,10 @@ pub enum RuleError {
     IcmpWithIpv6,
     #[error("protocol icmpv6 can only be used with an IPv6 remote; use icmp for IPv4")]
     Icmpv6WithIpv4,
+    #[error("remote and remote_group cannot be used together")]
+    RemoteConflict,
+    #[error("invalid remote group name {0:?}")]
+    BadRemoteGroup(String),
 }
 
 #[cfg(test)]
@@ -429,6 +642,7 @@ mod tests {
         SecurityGroupSpec {
             description: None,
             rules,
+            mode: SecurityGroupMode::Enforce,
         }
     }
 
@@ -470,6 +684,7 @@ mod tests {
                     addr: "2001:db8::".parse().unwrap(),
                     prefix: 32
                 }),
+                remote_group: None,
             }
         );
 
@@ -746,6 +961,8 @@ mod tests {
         let policy = NicPolicy {
             groups: Vec::new(),
             missing: Vec::new(),
+            origins: Vec::new(),
+            audit_default_in: false,
             rules: vec![
                 rule(serde_json::json!({ "direction": "out", "action": "accept" })),
                 rule(serde_json::json!({
@@ -758,11 +975,284 @@ mod tests {
             ],
         };
         let ip = |s: &str| s.parse().unwrap();
-        assert!(policy.admits_in(Protocol::Tcp, 80, ip("10.0.0.5")));
-        assert!(!policy.admits_in(Protocol::Tcp, 80, ip("10.0.0.9")));
-        assert!(policy.admits_in(Protocol::Tcp, 85, ip("10.0.0.9")));
-        assert!(!policy.admits_in(Protocol::Udp, 80, ip("10.0.0.5")));
-        assert!(!policy.admits_in(Protocol::Tcp, 22, ip("10.0.0.5")));
+        let none = GroupMembers::default();
+        assert!(policy.admits_in(Protocol::Tcp, 80, ip("10.0.0.5"), &none));
+        assert!(!policy.admits_in(Protocol::Tcp, 80, ip("10.0.0.9"), &none));
+        assert!(policy.admits_in(Protocol::Tcp, 85, ip("10.0.0.9"), &none));
+        assert!(!policy.admits_in(Protocol::Udp, 80, ip("10.0.0.5"), &none));
+        assert!(!policy.admits_in(Protocol::Tcp, 22, ip("10.0.0.5"), &none));
+    }
+
+    /// 계획 89 §7.1: 원격 그룹 칸은 비면 쓰지 않고, `remote`와 함께면 거절, 이름 꼴이 틀리면 거절.
+    #[test]
+    fn remote_group_round_trips_and_conflicts_with_remote() {
+        let json = json!({ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432",
+                           "remote_group": "app" });
+        let r = rule(json.clone());
+        assert_eq!(r.remote_group.as_deref(), Some("app"));
+        assert_eq!(serde_json::to_value(&r).unwrap(), json);
+        assert_eq!(group(vec![r]).validate(), Ok(()));
+        let both = rule(
+            json!({ "direction": "in", "action": "accept", "remote": "10.0.0.0/8",
+                                "remote_group": "app" }),
+        );
+        assert_eq!(
+            group(vec![both]).validate(),
+            Err(SecurityGroupError::Rule(1, RuleError::RemoteConflict))
+        );
+        let bad = rule(json!({ "direction": "in", "action": "accept", "remote_group": "App!" }));
+        assert_eq!(
+            group(vec![bad]).validate(),
+            Err(SecurityGroupError::Rule(
+                1,
+                RuleError::BadRemoteGroup("App!".into())
+            ))
+        );
+        // 옛 규칙은 원격 그룹 없이 같은 모양
+        let old = rule(json!({ "direction": "in", "action": "accept", "remote": "10.0.0.0/8" }));
+        assert_eq!(old.remote_group, None);
+        assert!(
+            !serde_json::to_string(&old)
+                .unwrap()
+                .contains("remote_group")
+        );
+    }
+
+    /// 계획 89 §7.2: 모드는 `enforce`면 쓰지 않고(옛 모양 그대로), `audit`만 쓴다. 모르는 값은 거절.
+    #[test]
+    fn mode_is_omitted_when_enforcing() {
+        let audit: SecurityGroupSpec =
+            serde_json::from_value(json!({ "rules": [], "mode": "audit" })).unwrap();
+        assert_eq!(audit.mode, SecurityGroupMode::Audit);
+        assert_eq!(
+            serde_json::to_value(&audit).unwrap(),
+            json!({ "rules": [], "mode": "audit" })
+        );
+        let enforce: SecurityGroupSpec =
+            serde_json::from_value(json!({ "rules": [], "mode": "enforce" })).unwrap();
+        assert_eq!(enforce, group(vec![]));
+        assert_eq!(
+            serde_json::to_value(&enforce).unwrap(),
+            json!({ "rules": [] })
+        );
+        assert!(
+            serde_json::from_value::<SecurityGroupSpec>(json!({ "rules": [], "mode": "log" }))
+                .is_err()
+        );
+    }
+
+    fn named(name: &str, mode: SecurityGroupMode, rules: Vec<Rule>) -> SecurityGroup {
+        let mut g = Resource::new(name, group(rules));
+        g.spec.mode = mode;
+        g
+    }
+
+    /// 계획 89 §7.2 펼치기 표: 기록만 그룹의 drop은 `would_deny`, 들어오기 기본 막기는 NIC 그룹이 모두 기록만일 때만 늦춘다.
+    #[test]
+    fn audit_groups_expand_to_would_deny() {
+        use SecurityGroupMode::{Audit, Enforce};
+        let drop22 =
+            rule(json!({ "direction": "in", "action": "drop", "protocol": "tcp", "ports": "22" }));
+        let web = rule(
+            json!({ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "80" }),
+        );
+        let groups = vec![
+            named("a", Audit, vec![drop22.clone(), web.clone()]),
+            named("b", Audit, vec![]),
+            named("e", Enforce, vec![drop22.clone()]),
+        ];
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let ip = "10.0.0.5".parse().unwrap();
+        let none = GroupMembers::default();
+        let verdict = |p: &NicPolicy, port| p.judge(Direction::In, Protocol::Tcp, port, ip, &none);
+
+        // 모두 기록만: drop → would_deny(그 규칙), 기본 막기도 would_deny
+        let p = nic_policy(&names(&["a", "b"]), &groups);
+        assert!(p.audit_default_in);
+        assert_eq!(
+            p.origins,
+            vec![
+                RuleOrigin::Group {
+                    id: groups[0].id,
+                    index: 0,
+                    audit: true
+                },
+                RuleOrigin::Group {
+                    id: groups[0].id,
+                    index: 1,
+                    audit: true
+                },
+            ]
+        );
+        assert!(p.would_deny(0) && !p.would_deny(1));
+        let t = verdict(&p, 22);
+        assert_eq!(t.verdict, Verdict::WouldDeny);
+        assert_eq!(t.rule, RuleRef::group(groups[0].id, 0));
+        assert_eq!(verdict(&p, 80).verdict, Verdict::Allow);
+        assert_eq!(
+            verdict(&p, 443),
+            LogTag {
+                verdict: Verdict::WouldDeny,
+                rule: RuleRef::DefaultIn
+            }
+        );
+        assert!(p.admits_in(Protocol::Tcp, 22, ip, &none));
+        assert!(p.admits_in(Protocol::Tcp, 443, ip, &none));
+
+        // 섞임: 기록만 그룹의 drop은 그래도 would_deny, 기본 막기는 그대로
+        let m = nic_policy(&names(&["a", "e"]), &groups);
+        assert!(!m.audit_default_in);
+        assert_eq!(verdict(&m, 22).verdict, Verdict::WouldDeny);
+        assert_eq!(
+            verdict(&m, 443),
+            LogTag {
+                verdict: Verdict::Deny,
+                rule: RuleRef::DefaultIn
+            }
+        );
+        // 집행 그룹이 먼저면 그 drop이 이긴다
+        let e = nic_policy(&names(&["e", "a"]), &groups);
+        assert_eq!(verdict(&e, 22).verdict, Verdict::Deny);
+        assert_eq!(verdict(&e, 22).rule, RuleRef::group(groups[2].id, 0));
+        assert!(!e.admits_in(Protocol::Tcp, 22, ip, &none));
+        // 없는 그룹이 끼면 기본 막기는 늦추지 않고, 끝 나가기 막기는 `missing`
+        let g = nic_policy(&names(&["a", "gone"]), &groups);
+        assert!(!g.audit_default_in);
+        assert_eq!(g.origins.last(), Some(&RuleOrigin::Missing));
+        assert_eq!(
+            g.judge(Direction::Out, Protocol::Udp, 53, ip, &none),
+            LogTag {
+                verdict: Verdict::Deny,
+                rule: RuleRef::Missing
+            }
+        );
+        // 그룹 없는 목록은 늦출 것이 없다
+        assert!(!nic_policy(&[], &groups).audit_default_in);
+        // 기록만 모드는 열쇠를 바꾸지 않는다(같은 Port_Group, ACL만 바뀜)
+        let mut enforced = groups.clone();
+        enforced[0].spec.mode = Enforce;
+        assert_eq!(
+            nic_policy(&names(&["a"]), &enforced).key(),
+            nic_policy(&names(&["a"]), &groups).key()
+        );
+    }
+
+    /// 계획 89 §7.1: 원격 그룹 규칙은 구성원 주소로 맞추고, 나가기 판정(`admits_out`)도 같은 규칙.
+    #[test]
+    fn remote_groups_match_member_addresses_both_ways() {
+        let groups = vec![named(
+            "db",
+            SecurityGroupMode::Enforce,
+            vec![
+                rule(
+                    json!({ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432",
+                             "remote_group": "app" }),
+                ),
+                rule(
+                    json!({ "direction": "out", "action": "accept", "protocol": "udp", "ports": "53",
+                             "remote_group": "dns" }),
+                ),
+                rule(json!({ "direction": "out", "action": "drop" })),
+            ],
+        )];
+        let p = nic_policy(&["db".to_string()], &groups);
+        assert_eq!(p.remote_groups(), vec!["app", "dns"]);
+        let ip = |s: &str| -> IpAddr { s.parse().unwrap() };
+        let members = GroupMembers {
+            addrs: BTreeMap::from([
+                (
+                    "app".to_string(),
+                    BTreeSet::from([ip("10.1.0.5"), ip("fd00::5")]),
+                ),
+                ("dns".to_string(), BTreeSet::from([ip("10.9.0.53")])),
+            ]),
+            unresolved: BTreeMap::new(),
+        };
+        assert!(p.admits_in(Protocol::Tcp, 5432, ip("10.1.0.5"), &members));
+        assert!(p.admits_in(Protocol::Tcp, 5432, ip("fd00::5"), &members));
+        assert!(p.admits_in(Protocol::Tcp, 5432, ip("::ffff:10.1.0.5"), &members));
+        assert!(!p.admits_in(Protocol::Tcp, 5432, ip("10.1.0.6"), &members));
+        assert!(!p.admits_in(
+            Protocol::Tcp,
+            5432,
+            ip("10.1.0.5"),
+            &GroupMembers::default()
+        ));
+        assert!(p.admits_out(Protocol::Udp, 53, ip("10.9.0.53"), &members));
+        assert!(!p.admits_out(Protocol::Udp, 53, ip("1.1.1.1"), &members));
+        assert_eq!(
+            p.judge(Direction::Out, Protocol::Udp, 53, ip("1.1.1.1"), &members),
+            LogTag {
+                verdict: Verdict::Deny,
+                rule: RuleRef::group(groups[0].id, 2)
+            }
+        );
+        // 나가기 규칙이 없는 NIC는 나가기를 보낸다(기본)
+        let open = nic_policy(&[], &groups);
+        assert_eq!(
+            open.judge(Direction::Out, Protocol::Tcp, 1, ip("1.1.1.1"), &members),
+            LogTag {
+                verdict: Verdict::Allow,
+                rule: RuleRef::DefaultOut
+            }
+        );
+    }
+
+    /// 계획 89 §7.1: 구성원 주소는 SDN NIC의 `ips`만, 단순 NIC·주소 없는 SDN NIC는 `unresolved`.
+    #[test]
+    fn group_members_take_sdn_nic_addresses_only() {
+        let net = |name: &str, sdn: bool| -> Network {
+            let mut spec = json!({ "bridge": "br0" });
+            if sdn {
+                spec = json!({ "sdn": {} });
+            }
+            Resource::new(name, serde_json::from_value(spec).unwrap())
+        };
+        let vm = |name: &str, nics: serde_json::Value| -> Vm {
+            let req = json!({ "cpu": { "sockets": 1, "cores": 1, "model": "host" }, "memory_mib": 64,
+                              "firmware": "uefi", "machine": "q35", "disks": [], "nics": nics,
+                              "power": "stopped" });
+            Resource::new(name, serde_json::from_value(req).unwrap())
+        };
+        let networks = vec![net("lan", false), net("tenant", true), net("l2", true)];
+        let vms = vec![
+            vm(
+                "a",
+                json!([
+                    { "network": "tenant", "model": "virtio", "security_groups": ["app", "all"],
+                      "ips": ["10.1.0.5", "fd00::5"] },
+                    { "network": "lan", "model": "virtio", "security_groups": ["app"] }
+                ]),
+            ),
+            vm(
+                "b",
+                json!([
+                    { "network": "tenant", "model": "virtio", "security_groups": ["app"], "ips": ["10.1.0.5"] },
+                    { "network": "l2", "model": "virtio", "security_groups": ["all"] }
+                ]),
+            ),
+        ];
+        let m = group_members(&vms, &networks);
+        let ip = |s: &str| -> IpAddr { s.parse().unwrap() };
+        assert_eq!(
+            m.addrs,
+            BTreeMap::from([
+                (
+                    "all".to_string(),
+                    BTreeSet::from([ip("10.1.0.5"), ip("fd00::5")])
+                ),
+                (
+                    "app".to_string(),
+                    BTreeSet::from([ip("10.1.0.5"), ip("fd00::5")])
+                ),
+            ])
+        );
+        assert_eq!(
+            m.unresolved,
+            BTreeMap::from([("all".to_string(), 1), ("app".to_string(), 1)])
+        );
+        assert!(m.contains("app", ip("::ffff:10.1.0.5")));
+        assert!(!m.contains("nobody", ip("10.1.0.5")));
     }
 
     #[test]

@@ -874,3 +874,88 @@ async fn network_config_on_a_vm_adds_it_as_a_member() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+/// 계획 89-1: 멤버 NIC 그룹의 원격 그룹 규칙은 그 그룹 구성원(SDN NIC) 주소로 센다 — 구성원에서 오는 클라이언트는 받히므로
+/// 클라이언트 경고가 없고, 건강 검사 주소는 구성원이 아니라 경고. 구성원이 없는 그룹을 가리키면 클라이언트 경고.
+#[tokio::test]
+async fn lb_warnings_count_remote_group_members() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    ready_sdn(&env, false).await;
+    node_sdn(&env, &[]).await;
+    net(
+        &admin,
+        "t1",
+        json!({ "sdn": {}, "subnets": [{ "cidr": "10.10.0.0/24" }] }),
+    )
+    .await;
+    for (name, rules) in [
+        ("app", json!([])),
+        ("empty", json!([])),
+        (
+            "web",
+            json!([{ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "8080",
+                     "remote_group": "app" }]),
+        ),
+    ] {
+        let (status, body) = admin
+            .post(
+                "/security-groups",
+                json!({ "name": name, "spec": { "rules": rules } }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let vm_with = |name: &str, group: &str| {
+        let mut req = vm_request(name);
+        req["spec"]["nics"] =
+            json!([{ "network": "t1", "model": "virtio", "security_groups": [group] }]);
+        req
+    };
+    let (status, web) = admin.post("/vms", vm_with("web1", "web")).await;
+    assert_eq!(status, StatusCode::CREATED, "{web}");
+    let (status, app) = admin.post("/vms", vm_with("app1", "app")).await;
+    assert_eq!(status, StatusCode::CREATED, "{app}");
+    let (status, body) = admin
+        .post(
+            "/routers",
+            json!({ "name": "r1", "spec": { "interfaces": [{ "network": "t1" }] } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let lb = |name: &str| {
+        json!({ "name": name, "spec": { "network": "t1", "listeners": [{
+            "protocol": "tcp", "port": 80,
+            "health": { "interval_secs": 2, "timeout_secs": 1, "rise": 1, "fall": 2 },
+            "members": [{ "vm": web["id"], "mac": web["spec"]["nics"][0]["mac"], "port": 8080 }] }] } })
+    };
+    let warning = |h: &reqwest::header::HeaderMap| {
+        h.get("orbivisor-warning")
+            .map(|v| v.to_str().unwrap().to_string())
+            .unwrap_or_default()
+    };
+    let (status, headers, body) = admin
+        .send_headers(reqwest::Method::POST, "/load-balancers", lb("a"))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let w = warning(&headers);
+    assert!(w.contains("block health checks"), "{w}");
+    assert!(!w.contains("do not admit"), "{w}");
+
+    // 구성원이 없는 그룹을 가리키면 어느 클라이언트도 받지 않는다.
+    let (status, body) = admin
+        .patch(
+            "/security-groups/web",
+            json!({ "rules": [{ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "8080",
+                                "remote_group": "empty" }] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, headers, body) = admin
+        .send_headers(reqwest::Method::POST, "/load-balancers", lb("b"))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(warning(&headers).contains("do not admit"), "{headers:?}");
+    let _ = app;
+}

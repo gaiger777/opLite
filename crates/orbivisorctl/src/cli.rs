@@ -1841,10 +1841,14 @@ enum SecurityGroupCmd {
         name: String,
         #[arg(long)]
         description: Option<String>,
-        /// 규칙 `in|out accept|drop [tcp|udp|icmp|icmpv6] [PORTS] [CIDR]`
-        /// (예: "in accept tcp 22 10.0.0.0/8"). 여러 번 줄 수 있다.
+        /// 규칙 `in|out accept|drop [tcp|udp|icmp|icmpv6] [PORTS] [CIDR|@GROUP]`
+        /// (예: "in accept tcp 22 10.0.0.0/8", "in accept tcp 5432 @app" — 그룹 app을 건 SDN NIC의 주소).
+        /// 여러 번 줄 수 있다.
         #[arg(long = "rule", value_name = "RULE", value_parser = parse_rule)]
         rules: Vec<Value>,
+        /// `audit`이면 막을 것을 기록하고 통과시킨다(기록만 — 계획 89). 생략하면 집행.
+        #[arg(long, value_parser = ["enforce", "audit"])]
+        mode: Option<String>,
     },
     /// 보안 그룹을 지운다. 그룹을 쓰는 VM NIC가 없어야 한다.
     Delete {
@@ -1872,11 +1876,14 @@ enum RuleCmd {
     Rm { group: String, n: usize },
 }
 
-/// `in accept tcp 22 10.0.0.0/8`처럼 쓴다: 방향과 동작, 그 뒤로 프로토콜·포트·원격 CIDR을 이 차례로
-/// (모두 생략할 수 있다). 값의 나머지 검사(포트 범위, 프로토콜과 포트·주소의 짝)는 API가 한다.
+/// `in accept tcp 22 10.0.0.0/8`처럼 쓴다: 방향과 동작, 그 뒤로 프로토콜·포트·원격(CIDR 또는 `@그룹` — 원격 그룹,
+/// 계획 89)을 이 차례로(모두 생략할 수 있다). 값의 나머지 검사(포트 범위, 프로토콜과 포트·주소의 짝, 그룹이 있는지)는
+/// API가 한다.
 fn parse_rule(s: &str) -> Result<Value, String> {
     let bad = || {
-        format!("invalid rule {s:?}: use in|out accept|drop [tcp|udp|icmp|icmpv6] [PORTS] [CIDR]")
+        format!(
+            "invalid rule {s:?}: use in|out accept|drop [tcp|udp|icmp|icmpv6] [PORTS] [CIDR|@GROUP]"
+        )
     };
     let mut words = s.split_whitespace().peekable();
     let direction = words
@@ -1894,7 +1901,9 @@ fn parse_rule(s: &str) -> Result<Value, String> {
     if let Some(ports) = words.next_if(|w| is_ports(w)) {
         rule["ports"] = json!(ports);
     }
-    if let Some(remote) = words.next_if(|w| w.contains(['.', ':'])) {
+    if let Some(group) = words.next_if(|w| w.len() > 1 && w.starts_with('@')) {
+        rule["remote_group"] = json!(&group[1..]);
+    } else if let Some(remote) = words.next_if(|w| w.contains(['.', ':'])) {
         rule["remote"] = json!(remote);
     }
     if words.next().is_some() {
@@ -1912,11 +1921,19 @@ fn is_ports(word: &str) -> bool {
     }
 }
 
-/// `security-group create`의 요청 본문(`POST /security-groups`)
-fn security_group_create_body(name: &str, description: Option<&str>, rules: &[Value]) -> Value {
+/// `security-group create`의 요청 본문(`POST /security-groups`). 모드는 준 때만 보낸다(옛 서버는 모르는 칸을 거절한다).
+fn security_group_create_body(
+    name: &str,
+    description: Option<&str>,
+    rules: &[Value],
+    mode: Option<&str>,
+) -> Value {
     let mut spec = json!({ "rules": rules });
     if let Some(description) = description {
         spec["description"] = json!(description);
+    }
+    if let Some(mode) = mode {
+        spec["mode"] = json!(mode);
     }
     json!({ "name": name, "spec": spec })
 }
@@ -8122,8 +8139,10 @@ async fn security_group(
             name,
             description,
             rules,
+            mode,
         } => {
-            let body = security_group_create_body(&name, description.as_deref(), &rules);
+            let body =
+                security_group_create_body(&name, description.as_deref(), &rules, mode.as_deref());
             client.post("/security-groups", &body).await?;
             writeln!(out, "security group {name} created")?;
         }
@@ -15735,6 +15754,18 @@ mod tests {
             parse_rule("in drop"),
             Ok(json!({ "direction": "in", "action": "drop" }))
         );
+        // 원격 그룹(계획 89): `@이름`은 CIDR 자리에
+        assert_eq!(
+            parse_rule("in accept tcp 5432 @app"),
+            Ok(json!({
+                "direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432",
+                "remote_group": "app"
+            }))
+        );
+        assert_eq!(
+            parse_rule("out accept @dns"),
+            Ok(json!({ "direction": "out", "action": "accept", "remote_group": "dns" }))
+        );
         // 포트 범위와 프로토콜·포트의 짝은 서버가 본다.
         assert_eq!(
             parse_rule("in accept 99999"),
@@ -15754,6 +15785,10 @@ mod tests {
             "in accept tcp 22-",
             "in accept tcp -22",
             "IN accept",
+            "in accept @",
+            "in accept @app 10.0.0.0/8",
+            "in accept 10.0.0.0/8 @app",
+            "in accept @app tcp",
         ] {
             let err = parse_rule(bad).unwrap_err();
             assert!(err.contains("in|out accept|drop"), "{bad:?}: {err}");
@@ -15774,6 +15809,7 @@ mod tests {
             name,
             description,
             rules,
+            mode,
         } = parse(&[
             "create",
             "web",
@@ -15789,7 +15825,7 @@ mod tests {
             panic!("not create")
         };
         assert_eq!(
-            security_group_create_body(&name, description.as_deref(), &rules),
+            security_group_create_body(&name, description.as_deref(), &rules, mode.as_deref()),
             json!({ "name": "web", "spec": {
                 "description": "web servers",
                 "rules": [
@@ -15803,15 +15839,41 @@ mod tests {
             name,
             description,
             rules,
+            mode,
         } = parse(&["create", "empty"]).unwrap()
         else {
             panic!("not create")
         };
         assert_eq!(
-            security_group_create_body(&name, description.as_deref(), &rules),
+            security_group_create_body(&name, description.as_deref(), &rules, mode.as_deref()),
             json!({ "name": "empty", "spec": { "rules": [] } })
         );
         assert!(parse(&["create", "web", "--rule", "in maybe"]).is_err());
+        // 기록만(계획 89)
+        let SecurityGroupCmd::Create {
+            name,
+            description,
+            rules,
+            mode,
+        } = parse(&[
+            "create",
+            "db",
+            "--mode",
+            "audit",
+            "--rule",
+            "in accept tcp 5432 @app",
+        ])
+        .unwrap()
+        else {
+            panic!("not create")
+        };
+        assert_eq!(
+            security_group_create_body(&name, description.as_deref(), &rules, mode.as_deref()),
+            json!({ "name": "db", "spec": { "mode": "audit", "rules": [
+                { "direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432", "remote_group": "app" }
+            ] } })
+        );
+        assert!(parse(&["create", "db", "--mode", "log"]).is_err());
         assert!(matches!(
             parse(&["rule", "add", "web", "out drop tcp 25", "--at", "2"]).unwrap(),
             SecurityGroupCmd::Rule { cmd: RuleCmd::Add { group, rule, at: Some(2) } }

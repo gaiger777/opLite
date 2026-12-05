@@ -27,7 +27,9 @@ use orbivisor_types::network::{Network, NetworkSpec, Subnet};
 use orbivisor_types::node::{Node, NodeSpec, SDN_SERVICES};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::router::{Router, RouterSpec};
-use orbivisor_types::security_group::{Protocol, SecurityGroup, SecurityGroupSpec, nic_policy};
+use orbivisor_types::security_group::{
+    GroupMembers, Protocol, SecurityGroup, SecurityGroupSpec, group_members, nic_policy,
+};
 use orbivisor_types::vm::{MacAddr, Vm, VmSpec};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -470,12 +472,19 @@ fn member_warnings(
         return Vec::new();
     }
     let policy = nic_policy(&nic.security_groups, &world.groups);
+    // 원격 그룹 규칙(계획 89)은 그 그룹 구성원 주소로 본다 — 가리키는 규칙이 있을 때만 모은다.
+    let members = if policy.remote_groups().is_empty() {
+        GroupMembers::default()
+    } else {
+        group_members(&world.vms, &world.networks)
+    };
     let proto = match l.protocol {
         LbProtocol::Tcp => Protocol::Tcp,
         LbProtocol::Udp => Protocol::Udp,
     };
     let mut out = Vec::new();
-    // 클라이언트: 이 포트를 받는 `in accept` 규칙의 출발 범위(없으면 아무 주소) 가운데 하나라도 받는지
+    // 클라이언트: 이 포트를 받는 `in accept` 규칙의 출발 범위(없으면 아무 주소, 원격 그룹이면 그 구성원 주소) 가운데
+    // 하나라도 받는지
     let candidates: Vec<IpAddr> = policy
         .rules
         .iter()
@@ -483,14 +492,19 @@ fn member_warnings(
         .filter(|r| r.action == orbivisor_types::security_group::Action::Accept)
         .filter(|r| r.protocol.is_none_or(|p| p == proto))
         .filter(|r| r.ports.is_none_or(|p| (p.start..=p.end).contains(&m.port)))
-        .map(|r| {
-            r.remote
-                .map_or(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), |c| c.addr)
+        .flat_map(|r| match (&r.remote, &r.remote_group) {
+            (_, Some(g)) => members
+                .addrs
+                .get(g)
+                .map(|a| a.iter().copied().collect())
+                .unwrap_or_default(),
+            (Some(c), None) => vec![c.addr],
+            (None, None) => vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))],
         })
         .collect();
     if !candidates
         .iter()
-        .any(|src| policy.admits_in(proto, m.port, *src))
+        .any(|src| policy.admits_in(proto, m.port, *src, &members))
     {
         out.push(format!(
             "the security groups of the member NIC {mac} do not admit {}/{} from clients",
@@ -499,7 +513,7 @@ fn member_warnings(
     }
     if l.health.is_some()
         && let Some(src) = spec.monitor_for(network)
-        && !policy.admits_in(proto, m.port, IpAddr::V4(src))
+        && !policy.admits_in(proto, m.port, IpAddr::V4(src), &members)
     {
         out.push(format!(
             "the security groups of the member NIC {mac} block health checks from {src} to {}/{}",
