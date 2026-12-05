@@ -302,6 +302,8 @@ spec:
     spec:
       automountServiceAccountToken: false
       priorityClassName: system-node-critical
+      nodeSelector:
+        kubernetes.io/os: linux
       tolerations:
         - operator: Exists
       containers:
@@ -443,6 +445,8 @@ spec:
                   matchLabels:
                     app.kubernetes.io/name: orbivisor-csi
                     app.kubernetes.io/component: controller
+      nodeSelector:
+        kubernetes.io/os: linux
       containers:
         - name: orbivisor-csi
           image: orbivisor-csi:dev
@@ -481,7 +485,7 @@ spec:
             - --timeout=300s
             - --leader-election
             - --leader-election-namespace=kube-system
-            - --feature-gates=Topology=true
+            # PVC/PV names as volume labels (csi.orbivisor.io/pvc, pv); Topology is GA (on)
             - --extra-create-metadata
             - --default-fstype=ext4
           securityContext:
@@ -533,7 +537,6 @@ spec:
             - --timeout=300s
             - --leader-election
             - --leader-election-namespace=kube-system
-            - --extra-create-metadata
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

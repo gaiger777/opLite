@@ -51,7 +51,8 @@ controller:
   logLevel: 2
   healthPort: 9808
   resources: {}
-  nodeSelector: {}
+  nodeSelector:
+    kubernetes.io/os: linux
   tolerations: []
   affinity: {}
 
@@ -64,7 +65,8 @@ node:
   # is pinned to, reported as topology.csi.orbivisor.io/node. Empty: the region only.
   hostTopologyFile: ""
   resources: {}
-  nodeSelector: {}
+  nodeSelector:
+    kubernetes.io/os: linux
   # Every node, control plane included.
   tolerations:
     - operator: Exists

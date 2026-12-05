@@ -94,7 +94,7 @@ spec:
             - --timeout={{ $timeout }}
             - --leader-election
             - --leader-election-namespace={{ .Release.Namespace }}
-            - --feature-gates=Topology=true
+            # PVC/PV names as volume labels (csi.orbivisor.io/pvc, pv); Topology is GA (on)
             - --extra-create-metadata
             - --default-fstype=ext4
           securityContext:
@@ -138,7 +138,6 @@ spec:
             - --timeout={{ $timeout }}
             - --leader-election
             - --leader-election-namespace={{ .Release.Namespace }}
-            - --extra-create-metadata
           securityContext:
             {{- include "orbivisor-csi.containerSecurity" . | nindent 12 }}
           volumeMounts:
