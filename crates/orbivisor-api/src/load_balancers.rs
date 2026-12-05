@@ -868,7 +868,7 @@ pub struct CreateLoadBalancer {
     pub spec: LoadBalancerSpec,
 }
 
-/// 멤버를 더하는 권한(§13): 새 NIC 멤버의 VM마다 `vm.config`, 새 주소 멤버는 그 서브넷 네트워크의 `network.assign`
+/// 멤버를 더하는 권한(§13): 새 NIC 멤버의 VM마다 `vm.config` 또는 `network.config`, 새 주소 멤버는 그 서브넷 네트워크의 `network.assign`
 fn require_members(
     state: &AppState,
     principal: &Principal,
@@ -904,7 +904,13 @@ fn require_members(
     }
     for id in vms {
         if let Some(vm) = world.vms.iter().find(|v| v.id == id) {
-            state.authz.require(principal, Privilege::VmConfig, vm)?;
+            // VM의 `network.config`로도 된다(계획 88-8): 쿠버네티스 CCM은 노드 VM을 멤버로 넣지만 VM 스펙은 바꾸지 못한다.
+            if !state
+                .authz
+                .allows(principal, Privilege::NetworkConfig, vm.authz_target())
+            {
+                state.authz.require(principal, Privilege::VmConfig, vm)?;
+            }
         }
     }
     state
@@ -930,7 +936,7 @@ fn listener_note(world: &World, l: &LbListener) -> String {
 }
 
 /// 부하 분산기를 만든다(계획 67 §7): 폴더의 `network.config`, VIP 네트워크의 `network.assign`, NIC 멤버의 VM마다
-/// `vm.config`, 주소 멤버의 네트워크와 바깥 VIP 네트워크의 `network.assign`. VIP·건강 검사 주소·바깥 VIP는 API가
+/// `vm.config` 또는 `network.config`, 주소 멤버의 네트워크와 바깥 VIP 네트워크의 `network.assign`. VIP·건강 검사 주소·바깥 VIP는 API가
 /// 고른다(§6). 옛 노드가 남았으면 409 `cluster_upgrading`, SDN이 없으면 409 `sdn_not_ready`, 스펙은 400
 /// `invalid_load_balancer`, VIP 네트워크·바깥이 라우터와 맞지 않으면 400 `lb_network_not_routed`, 닿지 않는 멤버는 400
 /// `lb_member_unreachable`, 주소는 409 `ip_in_use`·`ip_exhausted`, 같은 VIP·포트는 409, 폴더 할당량 `load_balancers`(바깥
@@ -1072,7 +1078,7 @@ fn lb_change(world: &World, name: &str, old: &LoadBalancerSpec, new: &LoadBalanc
 
 /// 부하 분산기의 설명·바깥 VIP·리스너·출발지 고정을 바꾼다(`If-Match`로 리비전 확인, 없으면 읽은 리비전에 쓰고 그새
 /// 바뀌었으면 다시 읽는다). 그 객체의 `network.config`(경로표), VIP 네트워크의 `network.assign`, 새 NIC 멤버의 VM마다
-/// `vm.config`, 새 주소 멤버·새 바깥 네트워크의 `network.assign`. 검사·주소·경고는 만들기와 같다. 건강 검사 주소는
+/// `vm.config` 또는 `network.config`, 새 주소 멤버·새 바깥 네트워크의 `network.assign`. 검사·주소·경고는 만들기와 같다. 건강 검사 주소는
 /// 필요한 멤버 네트워크만 남긴다.
 #[utoipa::path(patch, path = "/load-balancers/{key}", tag = "load-balancers",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),

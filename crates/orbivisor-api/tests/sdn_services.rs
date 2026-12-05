@@ -771,3 +771,106 @@ async fn review1_topology_redaction_and_raft_peers() {
         "{body}"
     );
 }
+
+/// 계획 88-8: NIC 멤버를 넣는 권한은 그 VM의 `vm.config` 또는 `network.config`다(쿠버네티스 CCM은 노드 VM 폴더에
+/// `network.config`만 가진다). VM을 읽기만 하는 사용자는 403.
+#[tokio::test]
+async fn network_config_on_a_vm_adds_it_as_a_member() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    ready_sdn(&env, false).await;
+    node_sdn(&env, &[]).await;
+    net(
+        &admin,
+        "t1",
+        json!({ "sdn": {}, "subnets": [{ "cidr": "10.10.0.0/24" }] }),
+    )
+    .await;
+    let web = vm_on(&admin, "web", "t1").await;
+    let (status, body) = admin
+        .post(
+            "/routers",
+            json!({ "name": "r1", "spec": { "interfaces": [{ "network": "t1" }] } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, folder) = admin
+        .post("/folders", json!({ "name": "lbs", "kind": "network" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{folder}");
+    let mut roles = Vec::new();
+    for (name, privileges) in [
+        ("lb", json!(["network.config", "system.read"])),
+        ("read", json!(["system.read"])),
+        ("assign", json!(["network.assign", "system.read"])),
+    ] {
+        let (status, role) = admin
+            .post(
+                "/access-roles",
+                json!({ "name": name, "privileges": privileges }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{role}");
+        roles.push(role["id"].clone());
+    }
+    let (_, t1) = admin.get("/networks/t1").await;
+    // 둘 다 폴더의 network.config와 VIP 네트워크의 network.assign. carol은 VM 읽기만, dave는 VM의 network.config
+    for (user, vm_role) in [("carol", &roles[1]), ("dave", &roles[0])] {
+        let (status, u) = admin
+            .post(
+                "/users",
+                json!({ "name": user, "password": "password-1", "role": "none" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{u}");
+        for (role, target) in [
+            (&roles[0], json!({ "type": "folder", "id": folder["id"] })),
+            (
+                &roles[2],
+                json!({ "type": "object", "kind": "network", "id": t1["id"] }),
+            ),
+            (
+                vm_role,
+                json!({ "type": "object", "kind": "vm", "id": web["id"] }),
+            ),
+        ] {
+            let (status, body) = admin
+                .post(
+                    "/grants",
+                    json!({ "principal": { "type": "user", "id": u["id"] },
+                        "role": { "type": "custom", "id": role }, "target": target }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+    }
+    let lb = |name: &str| {
+        json!({ "name": name, "spec": { "folder": folder["id"], "network": "t1", "listeners": [{
+            "protocol": "tcp", "port": 80,
+            "members": [{ "vm": web["id"], "mac": web["spec"]["nics"][0]["mac"], "port": 30080 }] }] } })
+    };
+    let carol = env.login("carol", "password-1").await;
+    let (status, body) = carol.post("/load-balancers", lb("c")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let dave = env.login("dave", "password-1").await;
+    let (status, body) = dave.post("/load-balancers", lb("d")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // 바꾸기에서 새 멤버도 같다: carol은 dave의 부하 분산기(같은 폴더)에 멤버를 다시 넣지 못하고 dave는 된다.
+    let (status, body) = dave
+        .patch(
+            "/load-balancers/d",
+            json!({ "listeners": [{ "protocol": "tcp", "port": 80 }] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let members = lb("d")["spec"]["listeners"].clone();
+    let (status, body) = carol
+        .patch("/load-balancers/d", json!({ "listeners": members }), None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = dave
+        .patch("/load-balancers/d", json!({ "listeners": members }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
