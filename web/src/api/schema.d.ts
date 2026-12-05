@@ -2453,8 +2453,8 @@ export interface paths {
         put?: never;
         /**
          * 흐름 관측을 만든다. 범위는 칸 하나(`vms`·`folder`·`network`·`security_group`·`labels`)이고 늘 다시 셈한다(폴더에 새로
-         *     든 VM도). 범위의 VM마다 `network.flows`가 있어야 하고, 끝나지 않은 관측이 64개거나 덮는 NIC가 5,000을 넘으면 409
-         *     `flow_watch_limit`. 모든 노드가 `flow-observe`를 알아야 한다(409 `cluster_upgrading`).
+         *     든 VM도). 범위의 VM마다 `network.flows`가 있어야 하고, 끝나지 않은 관측이 64개거나 덮는 NIC가 5,000을 넘거나 7일 남겨 두는
+         *     끝난 관측까지 256개면 409 `flow_watch_limit`. 모든 노드가 `flow-observe`를 알아야 한다(409 `cluster_upgrading`).
          */
         post: operations["create_flow_watch"];
         delete?: never;

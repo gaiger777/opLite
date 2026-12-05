@@ -16,6 +16,8 @@ use crate::vm::{NicSpec, Vm};
 
 /// 관측 수 상한(끝나지 않은 것)
 pub const MAX_FLOW_WATCHES: usize = 64;
+/// 남겨 둔 끝난 관측까지 센 관측 수 상한(만들기만 — 끝난 관측은 7일 남으므로 짧은 관측을 되풀이해 쌓지 못하게)
+pub const MAX_STORED_FLOW_WATCHES: usize = 4 * MAX_FLOW_WATCHES;
 /// 끝나지 않은 관측이 덮는 NIC 합(겹치면 하나)의 상한
 pub const MAX_OBSERVED_NICS: usize = 5_000;
 /// `until`을 주지 않았을 때의 관측 기간(7일 — 설계 §18 물음 2)

@@ -18,8 +18,8 @@ use orbivisor_types::authz::Privilege;
 use orbivisor_types::authz_eval::AuthzTarget;
 use orbivisor_types::flow_watch::{
     DEFAULT_WATCH_SECS, EXPIRED_KEEP_SECS, FlowWatch, FlowWatchScope, FlowWatchSpec,
-    FlowWatchStatus, LogPolicy, MAX_FLOW_WATCHES, MAX_OBSERVED_NICS, NicRef, ScopeRef, World,
-    check_until, watch_nics, watch_status, watch_vms,
+    FlowWatchStatus, LogPolicy, MAX_FLOW_WATCHES, MAX_OBSERVED_NICS, MAX_STORED_FLOW_WATCHES,
+    NicRef, ScopeRef, World, check_until, watch_nics, watch_status, watch_vms,
 };
 use orbivisor_types::folder::{Folder, FolderKind, FolderSpec};
 use orbivisor_types::network::{Network, NetworkSpec};
@@ -213,7 +213,8 @@ fn require_fenced_scope(
     }
 }
 
-/// 끝나지 않은 관측(`except` 빼고)에 `spec`을 더해도 상한(관측 64개·NIC 5,000) 안인지. 아니면 409 `flow_watch_limit`.
+/// 끝나지 않은 관측(`except` 빼고)에 `spec`을 더해도 상한(관측 64개·NIC 5,000) 안인지, 새로 만들면(`except`가 없으면) 남겨 둔
+/// 끝난 관측까지 256개 안인지. 아니면 409 `flow_watch_limit`.
 fn check_limits(
     watches: &[FlowWatch],
     except: Option<Uuid>,
@@ -221,6 +222,15 @@ fn check_limits(
     world: &World<'_>,
     now: u64,
 ) -> Result<(), ApiError> {
+    if except.is_none() && watches.len() >= MAX_STORED_FLOW_WATCHES {
+        return Err(ApiError::conflict(
+            "flow_watch_limit",
+            format!(
+                "there are already {} flow watches (ended ones are kept for 7 days); delete ended ones first",
+                watches.len()
+            ),
+        ));
+    }
     let active: Vec<&FlowWatch> = watches
         .iter()
         .filter(|w| Some(w.id) != except && !w.spec.expired(now))
@@ -275,8 +285,8 @@ pub struct CreateFlowWatchRequest {
 }
 
 /// 흐름 관측을 만든다. 범위는 칸 하나(`vms`·`folder`·`network`·`security_group`·`labels`)이고 늘 다시 셈한다(폴더에 새로
-/// 든 VM도). 범위의 VM마다 `network.flows`가 있어야 하고, 끝나지 않은 관측이 64개거나 덮는 NIC가 5,000을 넘으면 409
-/// `flow_watch_limit`. 모든 노드가 `flow-observe`를 알아야 한다(409 `cluster_upgrading`).
+/// 든 VM도). 범위의 VM마다 `network.flows`가 있어야 하고, 끝나지 않은 관측이 64개거나 덮는 NIC가 5,000을 넘거나 7일 남겨 두는
+/// 끝난 관측까지 256개면 409 `flow_watch_limit`. 모든 노드가 `flow-observe`를 알아야 한다(409 `cluster_upgrading`).
 #[utoipa::path(post, path = "/flow-watches", tag = "flows",
     request_body = CreateFlowWatchRequest,
     responses((status = 201, body = Resource<FlowWatchSpec, FlowWatchStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -701,5 +711,12 @@ mod tests {
             )
             .is_ok()
         );
+        // 끝난 관측도 256개면 새로 만들지 못한다(늘리기는 따로 — 끝나지 않은 것만 센다).
+        let ended: Vec<FlowWatch> = (0..MAX_STORED_FLOW_WATCHES)
+            .map(|_| of(&[&vms[2]], now))
+            .collect();
+        let err = check_limits(&ended, None, &small.spec, &world, now).unwrap_err();
+        assert_eq!(err.code, "flow_watch_limit");
+        assert!(check_limits(&ended, Some(ended[0].id), &small.spec, &world, now).is_ok());
     }
 }
