@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::access::{Folders, grant_target, role_ref};
 use crate::cli::items;
 use crate::client::{Client, fingerprint, seg};
+use crate::output::cell;
 
 /// 울타리 레이블 키(서버의 `K8S_CLUSTER_LABEL`)
 const CLUSTER_LABEL: &str = "k8s.orbivisor.io/cluster";
@@ -332,23 +333,36 @@ async fn create(
                     uuid::Uuid::new_v4().simple(),
                     uuid::Uuid::new_v4().simple()
                 );
-                let u = client
+                client
                     .post(
                         "/users",
                         &json!({ "name": name, "password": password, "role": "none" }),
                     )
-                    .await?;
-                for ((role, _), target) in wanted.iter().zip(&targets) {
-                    let body = json!({
-                        "principal": { "type": "user", "id": u["id"] },
-                        "role": role_ref(client, role).await?,
-                        "target": target,
-                    });
-                    client.post("/grants", &body).await?;
-                }
-                u
+                    .await?
             }
         };
+        // 빠진 grant만 더한다(앞 실행이 grant 도중에 멈췄어도 다시 부르면 채운다).
+        let have = items(
+            &client
+                .send(
+                    client
+                        .request(reqwest::Method::GET, "/grants")
+                        .query(&[("principal", format!("user/{}", cell(&user["id"])))]),
+                )
+                .await?,
+        );
+        for ((role, _), target) in wanted.iter().zip(&targets) {
+            let role = role_ref(client, role).await?;
+            if have.iter().any(|g| same_grant(&g["spec"], &role, target)) {
+                continue;
+            }
+            let body = json!({
+                "principal": { "type": "user", "id": user["id"] },
+                "role": role,
+                "target": target,
+            });
+            client.post("/grants", &body).await?;
+        }
         if let Some(old) = existing.iter().find(|t| t["name"] == name.as_str()) {
             client
                 .delete(&format!(
@@ -391,6 +405,14 @@ async fn create(
         secrets_yaml(&access, &secrets[0], &secrets[1], &secrets[2])
     )?;
     Ok(())
+}
+
+/// 저장된 grant `spec`이 역할 `role`·대상 `target`과 같은지(대상은 종류·id로 견준다)
+fn same_grant(spec: &Value, role: &Value, target: &Value) -> bool {
+    spec["role"]["id"] == role["id"]
+        && spec["role"]["role"] == role["role"]
+        && spec["target"]["type"] == target["type"]
+        && spec["target"]["id"] == target["id"]
 }
 
 /// VM 폴더 경로(`/k8s/a`)의 폴더를 차례로 만든다(있는 것은 그대로).
@@ -476,6 +498,24 @@ mod tests {
                 assert!(ROLES.iter().any(|(n, _)| *n == role), "{role}");
             }
         }
+    }
+
+    #[test]
+    fn grants_compare_by_role_and_target() {
+        let spec = json!({ "principal": { "type": "user", "id": "u" },
+                           "role": { "type": "custom", "id": "r1" },
+                           "target": { "type": "object", "kind": "storage_pool", "id": "p" } });
+        let role = json!({ "type": "custom", "id": "r1" });
+        let pool = json!({ "type": "object", "kind": "storage-pool", "id": "p" });
+        assert!(same_grant(&spec, &role, &pool));
+        assert!(!same_grant(
+            &spec,
+            &json!({ "type": "custom", "id": "r2" }),
+            &pool
+        ));
+        assert!(!same_grant(&spec, &role, &json!({ "type": "root" })));
+        let root = json!({ "role": role, "target": { "type": "root" } });
+        assert!(same_grant(&root, &role, &json!({ "type": "root" })));
     }
 
     #[test]

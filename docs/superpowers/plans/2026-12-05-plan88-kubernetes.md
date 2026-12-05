@@ -95,6 +95,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 | 88-1 | 33bb1bcb + 리뷰 1(이 기록의 커밋) | `DiskSpec.serial·wwn`·`DiskBus::Scsi`·`VmSpec.scsi_controller`·검사(`disk_id_conflict`)·기능 `disk-ids`, 명령줄 `vscsi0`·`scsi-hd`·`serial=`·`wwn=`(칸 없으면 바이트 같음), `HotplugLayout.scsi_controller`·scsi LUN 핫 붙이기(포트 없이)·컨트롤러 보류, 드라이버 `scsi-hd` 갈래, OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
 | 88-2 | 81caa09d + 리뷰 1(이 기록의 커밋) | `POST`·`DELETE /vms/{key}/disks`(멱등, 서버가 serial·WWN 채움)·실행 중 가운데 떼기(`HotplugLayout.disk_slots`)·`DiskSpec.read_only`·권한 `vm.disk`(operator)·기능 `disk-attach`·CLI `vm disk attach\|detach`·계량 설계 C16·OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
 | 88-3 | 016dd160 + 리뷰 1(이 기록의 커밋) | Kind `VolumeSnapshot`·`POST/GET/DELETE /volume-snapshots`(Task `volume-snapshot`·`volume-snapshot-delete`, 태그 `vs-<id>`)·켜진 VM qcow2는 QMP로 디스크 하나·`POST /volumes {source}`(Task `volume-copy`)·`volume_has_snapshots`·로컬 디스크 마이그레이션 409·기능 `volume-snapshots`·CLI `volume snapshot`·`volume create --from-*`·devserver 스냅샷·OpenAPI·`schema.d.ts`·i18n(Task 이름)·`data-format.txt` 같은 번호 1·문서 `storage.md` |
+| 88-4 | 91f61214 + 리뷰 1(이 기록의 커밋) | `CloudInit.instance_id`·`CloneRequest.{labels, description, scsi_controller}`(디스크 레이블)·목록 `?label=`·`user_data` 늘 가림(보기·watch·Task·이력·볼륨·export·감사·AI)·토큰 `expires_at`(401 `token_expired`, 리더 정리)·`last_used_at`·`TokenScope.fence`(403 `fence_violation`)·경보 `token_expiring`·`k8s credentials`·기능 `k8s-integration`·웹 토큰 열 셋 + 울타리·규칙 빌더·OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1·문서 `folders.md`·`vms.md` |
 
 ### 88-1 — 설계와 달라진 점
 - **컨트롤러 id는 `vscsi0`**(버스 `vscsi0.0`): virt의 CD-ROM·씨앗 컨트롤러가 이미 `scsi0`(`virtio-scsi-pci,id=scsi0`, 맨 뒤)라 겹치지 않게 따로 두고
@@ -169,3 +170,37 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 ### 88-3 시험
 - 이 Mac: types 963·api lib 805·api 통합 전부(새 `volume_snapshots.rs` 7, `migrate.rs` 1)·orbivisord·orbivisorctl·driver 통과, `storage-it`
   `a_volume_snapshot_copies_into_a_new_volume_of_the_same_pool`(qemu-img, 해시 같음), web typecheck·vitest(tasks·i18n). fmt·clippy `-D warnings` 깨끗.
+
+### 88-4 — 설계와 달라진 점
+- **토큰 이름은 지금 리소스 이름**(전역에서 하나): 사용자마다가 아니다 — 자격 꾸러미는 `k8s-<클러스터>-<구성 요소>`로 겹치지 않게 짓는다.
+- **VM에는 설명 칸이 없어** 복제의 `description`(200자까지)을 레이블 `orbivisor.io/description`으로 둔다. 복제의 `labels`는 새 VM의 레이블 전부다(템플릿의 레이블은
+  예전처럼 옮기지 않는다).
+- **울타리 집행 자리**: 경로표 미들웨어가 울타리 토큰의 읽기 아닌 요청을 구성 요소가 쓰는 경로(`fence::FENCED_WRITES` — VM 만들기·바꾸기·지우기·동작·디스크
+  붙이기/떼기·복제·`vm-checks`, 볼륨 만들기·지우기·늘리기, 볼륨 스냅샷 만들기·지우기, LB 만들기·고치기·지우기)로만 열고 경로 객체(복제는 원본이라 뺌)가 울타리
+  안인지 본다. 만들기의 레이블 붙이기·붙일 볼륨·레이블 지키기는 처리기가 본다. 볼륨 스냅샷과 출처 볼륨 복사는 출처 볼륨이 울타리 안이어야 한다. **LB 멤버(VM)는
+  울타리로 보지 않는다**(멤버는 주소·NIC만 고르고 VM을 바꾸지 않음 — 범위 읽기로 충분). 떼기는 VM만 본다(울타리 안 VM에서 떼는 것은 그 VM의 쓰기).
+- **`user_data`는 쓰기 권한자에게도 가린다**(계획 "가림"의 뜻 — 부트스트랩 토큰): 가린 값을 PUT·선언형 적용(참조 `secretRef`)으로 되보내면 저장한 값이 남는다.
+  선언형 VM의 비밀 칸에 `cloud_init.user_data`를 더해(`secretFrom`도 받음) 내보내기는 참조, 계획 diff는 `(changed)`다. 이력의 VM 비밀 칸에도 더했다(옛 줄은
+  그대로). `vendor_data`는 예전 규칙(읽기만 하는 주체에게만 가림).
+- **관리자가 남의 토큰을 만든다**(`POST /tokens {user}` — `k8s credentials`가 전역 역할 없는 구성 요소 사용자의 토큰을 만들려고). 토큰 관리 권한(admin)이 있어야 한다.
+- **`last_used_at`은 Raft 쓰기**(토큰마다 60초에 한 번, 세션 손대기와 같은 간격): 통합 시험의 "아무것도 쓰지 않음" 검사가 첫 사용의 쓰기를 세지 않게 시험
+  로그인(`common::login_at`)이 토큰을 한 번 쓴다.
+- **자격 꾸러미의 역할**: grant는 역할 하나씩이라 사용자 정의 역할 `k8s-capi-vms`·`k8s-csi-vms`(`vm.disk storage.allocate system.read` — 붙은 PV 늘리기에 VM 폴더의
+  `storage.allocate`가 필요)·`k8s-clone`·`k8s-allocate`·`k8s-assign`·`k8s-lb`·`k8s-read`를 없으면 만든다(클러스터끼리 나눠 씀). 범위는 권한 목록이 하나라 구성 요소
+  역할 권한의 합 × grant 대상 전부다(주인 grant와의 교집합이 대상별 권한을 지킨다). 템플릿은 `--template`(여럿)로 받는다(설계 명령줄에 없던 것). `--rotate`는
+  옛 토큰을 지우고 같은 이름으로 새로 만든다(이름이 하나라 먼저 만들 수 없음 — 그사이 실패하면 다시 부른다). Secret은 셋 다 `stringData.config.yaml{url, token,
+  ca_fingerprint, cluster, region}`이고 CAPI 것은 네임스페이스를 정하지 않는다.
+- 경보 `token_expiring`은 이미 만료된(정리 전) 토큰도 잡는다. 웹 규칙 빌더의 "인증서" 묶음에 넣었다(일수 칸).
+
+### 88-4 리뷰 1
+- `k8s credentials`가 사용자를 새로 만들 때만 grant를 걸어, 앞 실행이 grant 도중 멈추면 다시 불러도 빠진 grant가 채워지지 않던 것 — 사용자의 grant를 읽어 빠진
+  것만 더한다(역할·대상 종류·id로 견줌, 시험 `grants_compare_by_role_and_target`).
+- 본 것(고칠 것 없음): 울타리 토큰이 PUT·만들기로 울타리 밖 볼륨을 디스크로 넣는 길은 `check_attachments`가 막는다, LB 고치기에는 레이블 칸이 없다, 울타리
+  토큰은 기능이 있을 때만 생기므로 복제 Task의 새 칸(`CloneOverrides.labels`)이 옛 노드에 가지 않는다, 원격 복제의 스펙 견주기(`copied_spec`)는 두 쪽을 같이
+  가려 `user_data` 가림이 어긋남을 만들지 않는다.
+
+### 88-4 시험
+- 이 Mac: types 964·api lib 808·api 통합 전부(새 `k8s_fence.rs` 5 — 울타리 행렬·`?label=`·만료 401과 마지막 사용·`user_data` 가림 왕복·섞인 판 409, `clones.rs` 1 —
+  복제 레이블·디스크 레이블·scsi·설명 길이), orbivisord(기능 목록·`data-format`)·orbivisorctl(새 `k8s` 4 — 표·이름·Secret YAML 스냅숏·grant 견주기) 통과. 바뀐 시험:
+  `cloud_init.rs`·`watch.rs`(쓰기 권한자도 `user_data` 가림), `manifest.rs`(`user_data`는 `secretFrom` 칸). web typecheck·eslint·vitest(accounts·rules·alerts·tasks·i18n —
+  토큰 열 시험 1). fmt·clippy `-D warnings` 깨끗.
