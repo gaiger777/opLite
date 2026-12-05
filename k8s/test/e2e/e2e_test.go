@@ -258,6 +258,9 @@ func (e *env) createCluster(t *testing.T, ctx context.Context, mgmt kube) kube {
 		// runs before the cluster's deletion (cleanups are last in, first out): after a failed step the
 		// CSI driver and the CCM must still be there to delete the PVs, the snapshot and the Service LB
 		t.Cleanup(func() {
+			if e.workloadsDeleted {
+				return
+			}
 			if _, err := tryRun(context.Background(), nil, nil, "kubectl", "--kubeconfig", kc, "delete", "namespace", ns,
 				"--ignore-not-found", "--timeout", "10m"); err != nil {
 				t.Logf("cleanup: delete namespace %s: %v", ns, err)
@@ -559,6 +562,7 @@ func (e *env) deleteWorkloads(t *testing.T, ctx context.Context, wl kube, admin 
 		return err1 == nil && err2 == nil && err3 == nil && pvs == 0 && len(snaps) == 0 && len(lbs.Items) == 0,
 			fmt.Sprintf("PV volumes %d, snapshots %d, Service LBs %d (%v %v %v)", pvs, len(snaps), len(lbs.Items), err1, err2, err3)
 	})
+	e.workloadsDeleted = true
 }
 
 // deleteCluster deletes the Cluster and checks Orbivisor has nothing with its label: no VM, no load

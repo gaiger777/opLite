@@ -45,6 +45,8 @@ type env struct {
 	Sizes map[string]string
 	// Keep leaves everything for a look (no cleanup)
 	Keep bool
+	// workloadsDeleted: deleteWorkloads passed (the cleanup need not reach the deleted cluster)
+	workloadsDeleted bool
 
 	dir      string // scratch: kubeconfigs, the clusterctl repository
 	versions map[string]string
