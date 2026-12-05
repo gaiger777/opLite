@@ -336,7 +336,24 @@
       "firingUnknown": "Cannot tell: {{error}}",
       "subject": "Subject",
       "result": "Result",
-      "matched": "Matched"
+      "matched": "Matched",
+      "truth": {
+        "true": "True",
+        "false": "False",
+        "unknown": "Unknown"
+      },
+      "outcome": {
+        "nothing": "nothing to do",
+        "warn": "warn only",
+        "shared": "several nodes at once — warn only",
+        "leader": "the leader itself — warn only",
+        "respond": "would act"
+      },
+      "level": {
+        "ok": "Met",
+        "degraded": "At risk",
+        "insufficient": "Short"
+      }
     },
     "settings": {
       "description": "An assistant you ask in plain words and that answers with evidence. When on, the data an answer needs goes to a provider outside the cluster.",
@@ -487,7 +504,9 @@
       "ha_not_restarted": "This is an HA VM: HA does not restart a VM that was stopped on purpose.",
       "force_stop_data_loss": "A forced stop does not wait for the guest to shut down; unsaved data in the guest is lost.",
       "placement_rules_overridden": "Force overrides placement rules: {{rules}}",
-      "cpu_differs": "The target node's CPU differs: {{message}}"
+      "cpu_differs": "The target node lacks CPU features the guest may be using: {{flags}}",
+      "sim_drain_local_disks": "The drain preview does not check snapshots or storage migration support of VMs with disks on local pools.",
+      "sim_failed_nodes": "Failed nodes are simulated from the cluster state: receiving nodes are online HA nodes (leases not checked), HA health checks are not applied, and the start concurrency limit only delays starts."
     },
     "warningEffect": {
       "migrate": "live-migrate HA VMs off a node",
@@ -507,6 +526,16 @@
     "power": {
       "running": "running",
       "stopped": "stopped"
+    },
+    "drainBlocked": {
+      "hvf_node": "The node runs HVF (macOS); its VMs cannot be moved",
+      "placement_rule": "Placement rule {{rules}} keeps it here",
+      "local_disks": "No node can take its local disks",
+      "no_capacity": "No node has room for it",
+      "affinity_partner": "Its affinity partner {{vm}} could not move",
+      "affinity_partner_hidden": "An affinity partner you cannot see could not move",
+      "local_cdrom": "VM {{vm}} has ISO {{iso}} from node-local pool {{pool}} in a CD-ROM drive — eject it or keep ISOs in a shared pool",
+      "local_cdrom_hidden": "A VM you cannot see has ISO {{iso}} from node-local pool {{pool}} in a CD-ROM drive — eject it or keep ISOs in a shared pool"
     }
   }
 }

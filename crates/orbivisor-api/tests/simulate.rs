@@ -505,7 +505,7 @@ async fn add_vms_refuses_past_the_ha_reserve_and_drain_reports_blocked_vms() {
     );
     assert_eq!(out["readiness"]["reserve"]["ok"], true, "{out}");
 
-    // a에만 놓는 hard 규칙이면 비우기 Task와 같은 "placement rule" 이유
+    // a에만 놓는 hard 규칙이면 비우기 Task와 같은 "placement rule" 이유(화면이 번역할 code·값과 함께 — 계획 84-9)
     vm(&env, "stuck", a, None, PowerState::Running).await;
     rule_spec(
         &env,
@@ -530,7 +530,12 @@ async fn add_vms_refuses_past_the_ha_reserve_and_drain_reports_blocked_vms() {
         .await;
     assert_eq!(
         out["steps"][0]["drain"]["blocked"],
-        json!([{ "vm_name": "stuck", "reason": "placement rule stay-a" }]),
+        json!([{
+            "vm_name": "stuck",
+            "reason": "placement rule stay-a",
+            "code": "placement_rule",
+            "params": { "rules": "stay-a" },
+        }]),
         "{out}"
     );
 }

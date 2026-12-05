@@ -48,8 +48,8 @@ use crate::resources::{
 use crate::revision::{TASK, WARNING};
 use crate::scheduler::{
     HaCapacity, Inventory, RoomNeed, ScheduleError, cpu_receives, cpu_starts, disk_moves,
-    ha_capacity, host_cpu_warning, migration_fits, migration_moves, numa_receives, numa_starts,
-    room_receives, room_starts, schedule_with,
+    ha_capacity, host_cpu_lacks, host_cpu_warning, migration_fits, migration_moves, numa_receives,
+    numa_starts, room_receives, room_starts, schedule_with,
 };
 use crate::score::{self, Scorer};
 use crate::snapshots::{
@@ -1001,21 +1001,28 @@ pub(crate) fn user_data_warning(spec: &VmSpec) -> Option<&'static str> {
 /// 노드 로컬 풀의 ISO가 CD에 들어 있으면 그 409 `cdrom_local` 문구. 도는 QEMU의 매체(기록, 없으면 스펙)를 본다.
 /// 마이그레이션·비우기는 매체를 옮겨 주지 않는다.
 pub(crate) fn local_cdrom(vm: &Vm, inv: &Inventory) -> Option<String> {
+    let (iso, pool) = local_cdrom_iso(vm, inv)?;
+    Some(format!(
+        "VM {:?} has ISO {iso:?} from node-local pool {pool:?} in a CD-ROM drive; eject it or keep ISOs in a shared pool",
+        vm.name
+    ))
+}
+
+/// [`local_cdrom`]의 ISO와 그 노드 로컬 풀 이름
+pub(crate) fn local_cdrom_iso(vm: &Vm, inv: &Inventory) -> Option<(String, String)> {
     let cdroms = vm
         .status
         .hardware
         .as_ref()
         .map_or(&vm.spec.cdroms, |hw| &hw.cdroms);
-    cdroms.iter().filter_map(|c| c.iso.as_ref()).find_map(|iso| {
-        let volume = inv.volumes.iter().find(|v| &v.name == iso)?;
-        let pool = inv.pools.iter().find(|p| p.name == volume.spec.pool)?;
-        (!is_shared(pool)).then(|| {
-            format!(
-                "VM {:?} has ISO {iso:?} from node-local pool {:?} in a CD-ROM drive; eject it or keep ISOs in a shared pool",
-                vm.name, pool.name
-            )
+    cdroms
+        .iter()
+        .filter_map(|c| c.iso.as_ref())
+        .find_map(|iso| {
+            let volume = inv.volumes.iter().find(|v| &v.name == iso)?;
+            let pool = inv.pools.iter().find(|p| p.name == volume.spec.pool)?;
+            (!is_shared(pool)).then(|| (iso.clone(), pool.name.clone()))
         })
-    })
 }
 
 /// 감사의 NIC QoS 설명(계획 67 §8.3): 바뀐 NIC마다 `nic-qos 0 out=100 in=200 dscp=46`, 뺐으면 `nic-qos 0 clear`
@@ -2835,11 +2842,10 @@ pub async fn migrate_vm(
                 .with("rules", rules),
             );
         }
-        warnings.extend(
-            checked
-                .cpu_warning
-                .map(|why| AiWarning::new("cpu_differs", cpu_reason(&state, &principal, why))),
-        );
+        warnings.extend(checked.cpu_warning.map(|why| {
+            AiWarning::new("cpu_differs", cpu_reason(&state, &principal, why))
+                .with("flags", checked.cpu_lacks.join(", "))
+        }));
         let source = if sees {
             state
                 .cluster
@@ -2909,7 +2915,7 @@ async fn pick_migration_target(state: &AppState, vm: &Vm) -> Result<Node, ApiErr
         source,
         &hypervisor,
     )
-    .map_err(no_node)?;
+    .map_err(|b| no_node(b.message))?;
     lookup::<NodeSpec>(&state.cluster, &target.to_string())
 }
 
@@ -3006,6 +3012,8 @@ pub(crate) struct MigrationChecked {
     /// 대상 노드에서 어기는 hard 배치 규칙(`Force`일 때만 빌 수 없음)
     broken: Vec<String>,
     cpu_warning: Option<String>,
+    /// `cpu_warning`의 빠진 플래그(미리 보기 경고의 `flags` — 화면이 제 언어로 그린다)
+    cpu_lacks: Vec<String>,
     disks_copied: usize,
 }
 
@@ -3227,11 +3235,11 @@ async fn check_migration(
         node: target.id,
         pool,
     };
-    let cpu_warning = inv
-        .nodes
-        .iter()
-        .find(|n| n.id == source)
-        .and_then(|from| host_cpu_warning(&vm, &inv, from, &target));
+    let from = inv.nodes.iter().find(|n| n.id == source);
+    let cpu_warning = from.and_then(|from| host_cpu_warning(&vm, &inv, from, &target));
+    let cpu_lacks = from
+        .and_then(|from| host_cpu_lacks(&vm, &inv, from, &target))
+        .unwrap_or_default();
     Ok(MigrationChecked {
         vm: vm.id,
         vm_name: vm.name,
@@ -3239,6 +3247,7 @@ async fn check_migration(
         op,
         broken,
         cpu_warning,
+        cpu_lacks,
         disks_copied: moves.len(),
     })
 }

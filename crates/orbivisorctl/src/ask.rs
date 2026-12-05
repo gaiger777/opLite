@@ -603,7 +603,18 @@ const WARNINGS_KO: &[(&str, &str)] = &[
         "placement_rules_overridden",
         "강제 옮기기가 배치 규칙을 넘습니다: {rules}",
     ),
-    ("cpu_differs", "대상 노드의 CPU가 다릅니다: {message}"),
+    (
+        "cpu_differs",
+        "대상 노드에 게스트가 쓰고 있을 수 있는 CPU 기능이 없습니다: {flags}",
+    ),
+    (
+        "sim_drain_local_disks",
+        "비우기 미리 보기는 로컬 풀에 디스크가 있는 VM의 스냅숏과 저장소 마이그레이션 지원을 확인하지 않습니다.",
+    ),
+    (
+        "sim_failed_nodes",
+        "죽은 노드는 클러스터 상태로 흉내 냅니다: 받는 노드는 온라인 HA 노드이고(리스는 보지 않음), HA 상태 검사는 적용하지 않으며, 동시 켜기 한도는 켜기를 늦출 뿐입니다.",
+    ),
 ];
 
 /// 근거 이름(`AiEvidence.code`)의 한국어 글. `{이름}`에는 `params`의 값이 들어간다(웹 `assistant/i18n/ko.json`의
@@ -711,6 +722,10 @@ fn warning_text(w: &Value, korean: bool) -> String {
             (_, value) => value,
         };
         out = out.replace(&format!("{{{name}}}"), value);
+    }
+    // 글에 넣을 값이 모자라면(옛 서버) 서버의 영어 문구
+    if out.contains('{') {
+        return message.to_string();
     }
     out
 }
@@ -3433,11 +3448,15 @@ mod tests {
         let already =
             json!({ "code": "already_in_state", "message": "m", "params": { "power": "stopped" } });
         assert!(warning_text(&already, true).starts_with("VM이 이미 정지 상태로"));
-        let cpu = json!({ "code": "cpu_differs", "message": "host model differs" });
+        let cpu = json!({ "code": "cpu_differs", "message": "target node lacks avx",
+            "params": { "flags": "avx" } });
         assert_eq!(
             warning_text(&cpu, true),
-            "대상 노드의 CPU가 다릅니다: host model differs"
+            "대상 노드에 게스트가 쓰고 있을 수 있는 CPU 기능이 없습니다: avx"
         );
+        // 값이 모자라면(옛 서버의 경고) 영어 문구
+        let old_cpu = json!({ "code": "cpu_differs", "message": "host model differs" });
+        assert_eq!(warning_text(&old_cpu, true), "host model differs");
         // 모르는 code와 옛 서버의 글 한 줄은 그대로
         let new = json!({ "code": "brand_new", "message": "something new" });
         assert_eq!(warning_text(&new, true), "something new");

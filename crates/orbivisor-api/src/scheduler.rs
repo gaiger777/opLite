@@ -1228,6 +1228,16 @@ pub fn migration_fits_with(
 /// the guest may be using`이다. 게스트는 켤 때 본 CPUID를 쓰므로 대상이 원본의 상위 집합이면 경고가 없다. 같은 해시,
 /// 카탈로그를 모르는 노드, 명명 모델·수준·`cluster` VM(대상이 켤 수 있는지를 노드 조건이 본다)도 None이다.
 pub fn host_cpu_warning(vm: &Vm, inv: &Inventory, from: &Node, to: &Node) -> Option<String> {
+    let lacks = host_cpu_lacks(vm, inv, from, to)?;
+    Some(format!(
+        "target node {:?} lacks {} that the guest may be using",
+        to.name,
+        lacks.join(", ")
+    ))
+}
+
+/// [`host_cpu_warning`]의 빠진 플래그(원본 카탈로그 순). 경고가 없으면 None이다.
+pub fn host_cpu_lacks(vm: &Vm, inv: &Inventory, from: &Node, to: &Node) -> Option<Vec<String>> {
     let (model, off): (&str, Vec<&str>) = match &vm.status.hardware {
         Some(hw) => match &hw.cpu_resolved {
             Some(r) => (
@@ -1253,18 +1263,12 @@ pub fn host_cpu_warning(vm: &Vm, inv: &Inventory, from: &Node, to: &Node) -> Opt
     let source = inv.cpu_catalogs.get(&source)?;
     let target = inv.cpu_catalogs.get(&target)?;
     let there: BTreeSet<&str> = target.names(&target.supported).collect();
-    let lacks: Vec<&str> = source
+    let lacks: Vec<String> = source
         .names(&source.supported)
         .filter(|f| !there.contains(f) && !off.contains(f))
+        .map(str::to_string)
         .collect();
-    if lacks.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "target node {:?} lacks {} that the guest may be using",
-        to.name,
-        lacks.join(", ")
-    ))
+    (!lacks.is_empty()).then_some(lacks)
 }
 
 /// VM의 스펙을 노드에서 새로 켤 수 있는지 CPU만 본다(껐다 켜기 — 리뷰 1 I2). 다른 조건은 그 노드에서 이미 도는

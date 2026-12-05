@@ -1,6 +1,8 @@
 //! HA 시뮬레이션과 N+1 판정의 형식(계획 81 설계 §3.4~§3.6). 계산은 API(`orbivisor-api`의 `simulate`)가 실제 HA 복구와
 //! 같은 함수로 하고, 여기는 결과의 모양이다. 목록은 모두 이름 순이다(같은 입력이면 같은 JSON).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -410,7 +412,30 @@ pub struct SimPlaced {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SimRefused {
     pub vm_name: String,
+    /// 영어 문구(API·CLI 사용자, 모르는 `code`를 만난 화면이 그대로 보인다)
     pub reason: String,
+    /// 화면이 번역할 까닭의 종류(비우기: `hvf_node`·`placement_rule`·`local_disks`·`no_capacity`·`affinity_partner`·
+    /// `affinity_partner_hidden`·`local_cdrom`·`local_cdrom_hidden`). 없으면 `reason`만 있다(스케줄러의 CPU·NUMA·
+    /// 오버커밋 문구, VM 더하기, 옛 노드).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub code: Option<String>,
+    /// 글에 넣을 값(`rules`·`vm`·`iso`·`pool`)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub params: BTreeMap<String, String>,
+}
+
+impl SimRefused {
+    /// code 없는 까닭(영어 문구만)
+    pub fn new(vm_name: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            vm_name: vm_name.into(),
+            reason: reason.into(),
+            code: None,
+            params: BTreeMap::new(),
+        }
+    }
 }
 
 /// 디스크를 더한 뒤 풀 하나

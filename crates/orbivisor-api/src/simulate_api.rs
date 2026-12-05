@@ -37,6 +37,7 @@ use crate::scheduler::{Inventory, disk_moves, ha_capacity, reserve_check, schedu
 use crate::score::{Loads, Scorer, Scoring};
 use crate::simulate::{FailureOutcome, failure_outcome, readiness};
 use crate::state::AppState;
+use crate::tasks::drain::Blocked;
 
 /// 한 요청의 단계 수 한도
 pub(crate) const MAX_STEPS: usize = 16;
@@ -57,8 +58,10 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// 이 API 노드에서 동시에 도는 시뮬레이션 수(넘으면 429 `simulation_busy`)
 pub(crate) const CONCURRENCY: usize = 2;
 
+/// 비우기 미리 보기가 보지 않는 것(결과의 `warnings`)
+pub(crate) const DRAIN_LOCAL_DISKS_WARNING: &str = "the drain preview does not check snapshots or storage migration support of VMs with disks on local pools";
 /// 장애 시뮬레이션이 실제와 다른 점(결과의 `warnings`)
-const FAIL_WARNING: &str = "failed nodes are simulated from the cluster state: target nodes are online HA nodes (not lease-checked), HA health checks are not applied, and the start concurrency limit only delays starts";
+pub(crate) const FAIL_WARNING: &str = "failed nodes are simulated from the cluster state: target nodes are online HA nodes (not lease-checked), HA health checks are not applied, and the start concurrency limit only delays starts";
 
 /// 온라인 노드가 모두 `capacity-forecast`를 아는지. 오프라인 옛 노드는 보지 않는다.
 fn require_forecast(cluster: &orbivisor_cluster::Cluster) -> Result<(), ApiError> {
@@ -193,6 +196,13 @@ impl Hidden {
         d.hidden_vms = moved + u32::try_from(before - d.blocked.len()).unwrap_or(u32::MAX);
         for b in &mut d.blocked {
             b.reason = self.mask(&b.reason);
+            // 이름을 넣는 code는 볼 수 없는 VM이면 이름 없는 code로 바꾼다(`affinity_partner_hidden`·`local_cdrom_hidden`).
+            if b.params.get("vm").is_some_and(|n| self.names.contains(n)) {
+                b.params.remove("vm");
+                if let Some(code) = &mut b.code {
+                    code.push_str("_hidden");
+                }
+            }
         }
     }
 
@@ -676,10 +686,10 @@ fn add_vms(
             v.id = fake_id(revision, step, a.count + n * MAX_DISKS as u32 + j as u32);
         }
         if let Err(c) = ha_capacity(inv, settings, &vm) {
-            out.refused.push(SimRefused {
-                vm_name: name,
-                reason: crate::vms::ha_capacity_error(&vm, c).message,
-            });
+            out.refused.push(SimRefused::new(
+                name,
+                crate::vms::ha_capacity_error(&vm, c).message,
+            ));
             continue;
         }
         // 공유 풀의 디스크는 놓기 전부터 보인다(풀을 쓸 수 있는 노드만 고른다). 로컬 풀의 디스크는 놓은 노드에 만든다고 본다.
@@ -718,10 +728,7 @@ fn add_vms(
             }
             Err(e) => {
                 inv.volumes.truncate(before);
-                out.refused.push(SimRefused {
-                    vm_name: name,
-                    reason: e.to_string(),
-                });
+                out.refused.push(SimRefused::new(name, e.to_string()));
             }
         }
     }
@@ -793,16 +800,27 @@ fn drain(
         };
         let bundle = crate::tasks::drain::bundle(&vm, node.id, inv);
         let decision = if let Some(p) = bundle[1..].iter().find(|v| not_moved.contains(&v.id)) {
-            Err(format!("affinity partner {} could not move", p.name))
-        } else if let Some(reason) = bundle.iter().find_map(|v| crate::vms::local_cdrom(v, inv)) {
-            Err(reason)
+            Err(Blocked::coded(
+                "affinity_partner",
+                format!("affinity partner {} could not move", p.name),
+            )
+            .with("vm", p.name.clone()))
+        } else if let Some((v, reason)) = bundle
+            .iter()
+            .find_map(|v| crate::vms::local_cdrom(v, inv).map(|r| (v, r)))
+        {
+            let (iso, pool) = crate::vms::local_cdrom_iso(v, inv).unwrap_or_default();
+            Err(Blocked::coded("local_cdrom", reason)
+                .with("vm", v.name.clone())
+                .with("iso", iso)
+                .with("pool", pool))
         } else {
             let all_moves: Vec<Vec<DiskMove>> = bundle
                 .iter()
                 .map(|v| disk_moves(&v.spec, inv, None))
                 .collect();
             if all_moves.iter().any(|m| !m.is_empty()) {
-                warnings.insert("the drain preview does not check snapshots or storage migration support of VMs with disks on local pools".into());
+                warnings.insert(DRAIN_LOCAL_DISKS_WARNING.into());
             }
             crate::tasks::drain::target(
                 &bundle,
@@ -834,11 +852,13 @@ fn drain(
                     });
                 }
             }
-            Err(reason) => {
+            Err(blocked) => {
                 not_moved.insert(vm.id);
                 out.blocked.push(SimRefused {
                     vm_name: vm.name.clone(),
-                    reason,
+                    reason: blocked.message,
+                    code: blocked.code.map(str::to_string),
+                    params: blocked.params,
                 });
             }
         }
@@ -987,10 +1007,7 @@ mod tests {
             ids: BTreeSet::from([Uuid::now_v7()]),
             names: BTreeSet::from(["secret".to_string()]),
         };
-        let blocked = |vm: &str, reason: &str| SimRefused {
-            vm_name: vm.into(),
-            reason: reason.into(),
-        };
+        let blocked = |vm: &str, reason: &str| SimRefused::new(vm, reason);
         let mut d = SimDrainResult {
             node: "a".into(),
             moved: vec![],
@@ -1002,6 +1019,16 @@ mod tests {
                 ),
                 blocked("app", "affinity partner web could not move"),
                 blocked("secret", "no node with capacity"),
+                SimRefused {
+                    code: Some("affinity_partner".into()),
+                    params: [("vm".to_string(), "secret".to_string())].into(),
+                    ..blocked("api", "affinity partner secret could not move")
+                },
+                SimRefused {
+                    code: Some("affinity_partner".into()),
+                    params: [("vm".to_string(), "web".to_string())].into(),
+                    ..blocked("cache", "affinity partner web could not move")
+                },
             ],
             hidden_vms: 0,
         };
@@ -1017,6 +1044,14 @@ mod tests {
             "{reasons:?}"
         );
         assert_eq!(reasons[2], "affinity partner web could not move");
+        // code의 값도: 볼 수 없는 이름은 빼고 이름 없는 code로, 보이는 이름은 그대로(계획 84-9)
+        assert_eq!(
+            d.blocked[3].code.as_deref(),
+            Some("affinity_partner_hidden")
+        );
+        assert!(d.blocked[3].params.is_empty());
+        assert_eq!(d.blocked[4].code.as_deref(), Some("affinity_partner"));
+        assert_eq!(d.blocked[4].params["vm"], "web");
         assert!(!format!("{d:?}").contains("secret"), "{d:?}");
     }
 

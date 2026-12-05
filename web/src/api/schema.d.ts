@@ -21912,6 +21912,17 @@ export interface components {
             total_bytes?: number;
         };
         SimRefused: {
+            /**
+             * @description 화면이 번역할 까닭의 종류(비우기: `hvf_node`·`placement_rule`·`local_disks`·`no_capacity`·`affinity_partner`·
+             *     `affinity_partner_hidden`·`local_cdrom`·`local_cdrom_hidden`). 없으면 `reason`만 있다(스케줄러의 CPU·NUMA·
+             *     오버커밋 문구, VM 더하기, 옛 노드).
+             */
+            code?: string;
+            /** @description 글에 넣을 값(`rules`·`vm`·`iso`·`pool`) */
+            params?: {
+                [key: string]: string;
+            };
+            /** @description 영어 문구(API·CLI 사용자, 모르는 `code`를 만난 화면이 그대로 보인다) */
             reason: string;
             vm_name: string;
         };

@@ -4,6 +4,7 @@ import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import type { PlanView, StepAction, StepView } from "@/declarative/api";
 import { ChangeTable } from "@/history/ChangeTable";
 import { kindName } from "@/history/describe";
+import { codeMessage } from "@/i18n/errors";
 
 const TONE: Record<StepAction, StatusTone> = {
   create: "success",
@@ -38,7 +39,7 @@ function Step({ step }: { step: StepView }) {
               key={`${p.code}:${p.path ?? ""}:${p.message}`}
               className={p.level === "error" ? "text-danger-fg" : "text-warning-fg"}
             >
-              <span className="font-mono">{p.code}</span> {p.message}
+              <span className="font-mono">{p.code}</span> {codeMessage(t, p.code, p.message)}
             </li>
           ))}
         </ul>
