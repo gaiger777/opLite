@@ -11,7 +11,7 @@ COMPONENTS := $(notdir $(wildcard cmd/*))
 PLATFORMS ?= linux/amd64,linux/arm64
 VERSION ?= dev
 
-.PHONY: check fmt vet lint vuln test devserver openapi test-devserver images charts
+.PHONY: check fmt vet lint vuln test devserver openapi test-devserver images charts generate release-manifests envtest
 
 check: fmt vet lint vuln test
 
@@ -37,9 +37,26 @@ devserver:
 openapi:
 	cd $(ROOT) && cargo run -q -p orbivisor-api --bin orbivisor-api-openapi > $(OPENAPI)
 
-# Unit tests, the OpenAPI schema match and the tests against orbivisor-devserver (csi-sanity included)
+# Unit tests, the OpenAPI schema match and the tests against orbivisor-devserver (csi-sanity included;
+# the Cluster API provider's with envtest)
 test-devserver: devserver openapi
-	ORBIVISOR_DEVSERVER=$(DEVSERVER) ORBIVISOR_OPENAPI=$(OPENAPI) go test -count=1 ./...
+	KUBEBUILDER_ASSETS="$$($(MAKE) -s envtest)" ORBIVISOR_DEVSERVER=$(DEVSERVER) ORBIVISOR_OPENAPI=$(OPENAPI) go test -count=1 ./...
+
+# Cluster API provider (88-9): deepcopy, CRDs, RBAC and webhook manifests from the markers, then the
+# clusterctl components (templates/infrastructure-components.yaml — TestInfrastructureComponents checks it)
+generate:
+	go run sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN_VERSION) object paths=./api/...
+	go run sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN_VERSION) crd rbac:roleName=manager-role webhook \
+		paths=./api/... paths=./internal/controller/... output:crd:artifacts:config=config/crd/bases \
+		output:rbac:artifacts:config=config/rbac output:webhook:artifacts:config=config/webhook
+	$(MAKE) release-manifests
+
+release-manifests:
+	go run sigs.k8s.io/kustomize/kustomize/v5@$(KUSTOMIZE_VERSION) build config/default > templates/infrastructure-components.yaml
+
+# kube-apiserver and etcd for the provider's envtest (KUBEBUILDER_ASSETS=$$(make -s envtest))
+envtest:
+	@go run sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION) use -p path $(ENVTEST_K8S_VERSION)
 
 # Helm charts (helm on PATH)
 charts:

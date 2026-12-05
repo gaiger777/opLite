@@ -1,0 +1,193 @@
+# Orbivisor workload cluster on a bridge network with a kube-vip endpoint (no SDN, no Orbivisor load
+# balancer). Node addresses come from DHCP on the bridge (or set ipPoolRef on the network device for Cluster
+# API IPAM — the provider claims an IPAddress and writes it as a static cloud-init address).
+#
+# Before `clusterctl generate cluster`: `orbivisorctl k8s credentials create ${CLUSTER_NAME} --pool
+# ${ORBIVISOR_POOL} --network ${ORBIVISOR_NETWORK} --template ${ORBIVISOR_TEMPLATE}` and its
+# orbivisor-capi-credentials Secret in ${NAMESPACE}.
+#
+# Variables: ORBIVISOR_TEMPLATE, ORBIVISOR_POOL, ORBIVISOR_NETWORK (bridge network of the nodes),
+# CONTROL_PLANE_ENDPOINT_IP (a free address on that network), KUBERNETES_VERSION; optional KUBE_VIP_VERSION,
+# POD_CIDR, ORBIVISOR_{CONTROL_PLANE,WORKER}_{VCPUS,MEMORY_MIB,DISK_GIB}.
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: ${CLUSTER_NAME}
+  namespace: ${NAMESPACE}
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks:
+        - ${POD_CIDR:=192.168.0.0/16}
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: KubeadmControlPlane
+    name: ${CLUSTER_NAME}-control-plane
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: OrbivisorCluster
+    name: ${CLUSTER_NAME}
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: OrbivisorCluster
+metadata:
+  name: ${CLUSTER_NAME}
+  namespace: ${NAMESPACE}
+spec:
+  endpoint:
+    kubeVip:
+      address: ${CONTROL_PLANE_ENDPOINT_IP}
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: OrbivisorMachineTemplate
+metadata:
+  name: ${CLUSTER_NAME}-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      template: ${ORBIVISOR_TEMPLATE}
+      pool: ${ORBIVISOR_POOL}
+      vcpus: ${ORBIVISOR_CONTROL_PLANE_VCPUS:=2}
+      memoryMiB: ${ORBIVISOR_CONTROL_PLANE_MEMORY_MIB:=4096}
+      diskSizeGiB: ${ORBIVISOR_CONTROL_PLANE_DISK_GIB:=20}
+      network:
+        devices:
+          - network: ${ORBIVISOR_NETWORK}
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlane
+metadata:
+  name: ${CLUSTER_NAME}-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  replicas: ${CONTROL_PLANE_MACHINE_COUNT}
+  version: ${KUBERNETES_VERSION}
+  machineTemplate:
+    spec:
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: OrbivisorMachineTemplate
+        name: ${CLUSTER_NAME}-control-plane
+  kubeadmConfigSpec:
+    # kube-vip holds the endpoint address on the control plane nodes (ARP, leader election). While
+    # `kubeadm init` runs, admin.conf has no rights yet: kube-vip uses super-admin.conf (Kubernetes 1.29+).
+    files:
+      - path: /etc/kubernetes/manifests/kube-vip.yaml
+        owner: root:root
+        content: |
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: kube-vip
+            namespace: kube-system
+          spec:
+            containers:
+              - name: kube-vip
+                image: ghcr.io/kube-vip/kube-vip:${KUBE_VIP_VERSION:=v1.0.0}
+                imagePullPolicy: IfNotPresent
+                args: ["manager"]
+                env:
+                  - {name: cp_enable, value: "true"}
+                  - {name: vip_arp, value: "true"}
+                  - {name: address, value: "${CONTROL_PLANE_ENDPOINT_IP}"}
+                  - {name: port, value: "6443"}
+                  - {name: vip_leaderelection, value: "true"}
+                  - {name: vip_leaseduration, value: "15"}
+                  - {name: vip_renewdeadline, value: "10"}
+                  - {name: vip_retryperiod, value: "2"}
+                securityContext:
+                  capabilities:
+                    add: ["NET_ADMIN", "NET_RAW"]
+                volumeMounts:
+                  - {mountPath: /etc/kubernetes/admin.conf, name: kubeconfig}
+            hostAliases:
+              - {hostnames: ["kubernetes"], ip: 127.0.0.1}
+            hostNetwork: true
+            volumes:
+              - name: kubeconfig
+                hostPath: {path: /etc/kubernetes/admin.conf, type: FileOrCreate}
+      - path: /etc/kube-vip-init.sh
+        owner: root:root
+        permissions: "0700"
+        content: |
+          #!/bin/sh
+          # On the first control plane node only (kubeadm init): kube-vip reads super-admin.conf until init ends.
+          if [ -f /run/kubeadm/kubeadm.yaml ]; then
+            sed -i 's#path: /etc/kubernetes/admin.conf#path: /etc/kubernetes/super-admin.conf#' /etc/kubernetes/manifests/kube-vip.yaml
+          fi
+    preKubeadmCommands:
+      - /etc/kube-vip-init.sh
+    postKubeadmCommands:
+      - "sed -i 's#path: /etc/kubernetes/super-admin.conf#path: /etc/kubernetes/admin.conf#' /etc/kubernetes/manifests/kube-vip.yaml"
+    # The kubelet's provider ID is the VM id (cloud-init instance-id: the provider clones with instance_id vm);
+    # the Orbivisor CCM (cloud-provider external) initializes the node.
+    initConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+          - name: cloud-provider
+            value: external
+          - name: provider-id
+            value: "orbivisor://{{ ds.meta_data.instance_id }}"
+    joinConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+          - name: cloud-provider
+            value: external
+          - name: provider-id
+            value: "orbivisor://{{ ds.meta_data.instance_id }}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: OrbivisorMachineTemplate
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      template: ${ORBIVISOR_TEMPLATE}
+      pool: ${ORBIVISOR_POOL}
+      vcpus: ${ORBIVISOR_WORKER_VCPUS:=2}
+      memoryMiB: ${ORBIVISOR_WORKER_MEMORY_MIB:=4096}
+      diskSizeGiB: ${ORBIVISOR_WORKER_DISK_GIB:=20}
+      network:
+        devices:
+          - network: ${ORBIVISOR_NETWORK}
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      joinConfiguration:
+        nodeRegistration:
+          kubeletExtraArgs:
+            - name: cloud-provider
+              value: external
+            - name: provider-id
+              value: "orbivisor://{{ ds.meta_data.instance_id }}"
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  clusterName: ${CLUSTER_NAME}
+  replicas: ${WORKER_MACHINE_COUNT}
+  template:
+    spec:
+      clusterName: ${CLUSTER_NAME}
+      version: ${KUBERNETES_VERSION}
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KubeadmConfigTemplate
+          name: ${CLUSTER_NAME}-md-0
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: OrbivisorMachineTemplate
+        name: ${CLUSTER_NAME}-md-0

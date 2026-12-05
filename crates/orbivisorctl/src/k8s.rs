@@ -145,7 +145,8 @@ fn grants(c: Component, a: &CreateArgs, folder: &str) -> Vec<(&'static str, Targ
                     .iter()
                     .map(|l| ("k8s-lb", Target::Arg(lb_folder(l)))),
             );
-            out.push(("k8s-read", Target::Root));
+            // 장애 영역(노드 레이블 `zone`, 계획 88-9)은 `GET /nodes`의 `cluster.read`
+            out.push(("k8s-cluster-read", Target::Root));
         }
         Component::Csi => {
             out.push(("k8s-csi-vms", vm_folder));
@@ -498,7 +499,7 @@ mod tests {
                 ("k8s-allocate", Target::Arg("pool/ceph".into())),
                 ("k8s-assign", Target::Arg("network/k8s-net".into())),
                 ("k8s-lb", Target::Arg("network:/k8s".into())),
-                ("k8s-read", Target::Root),
+                ("k8s-cluster-read", Target::Root),
             ]
         );
         let csi = scope_privileges(&grants(Component::Csi, &a, "/k8s/prod"));

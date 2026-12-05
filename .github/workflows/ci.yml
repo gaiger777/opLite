@@ -1086,7 +1086,16 @@ jobs:
       - uses: azure/setup-helm@v4
         with:
           version: v3.22.1
-      - name: Unit tests, schema match (OpenAPI), chart fixtures and tests against orbivisor-devserver (csi-sanity)
+      - name: envtest (kube-apiserver, etcd) and clusterctl for the Cluster API provider
+        working-directory: k8s
+        run: |
+          echo "KUBEBUILDER_ASSETS=$(make -s envtest)" >> "$GITHUB_ENV"
+          . ./versions.env
+          curl -fsSL -o "$RUNNER_TEMP/clusterctl" \
+            "https://github.com/kubernetes-sigs/cluster-api/releases/download/$CLUSTER_API_VERSION/clusterctl-linux-amd64"
+          chmod +x "$RUNNER_TEMP/clusterctl"
+          echo "CLUSTERCTL=$RUNNER_TEMP/clusterctl" >> "$GITHUB_ENV"
+      - name: Unit tests, schema match (OpenAPI), chart fixtures and tests against orbivisor-devserver (csi-sanity, CAPI envtest)
         working-directory: k8s
         run: go test -count=1 -timeout 30m ./...
       # the CSI node image installs its file system tools for arm64 too (RUN under emulation)

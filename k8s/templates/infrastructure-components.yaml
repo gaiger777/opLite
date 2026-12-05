@@ -1,0 +1,1424 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+    control-plane: controller-manager
+  name: orbivisor-capi-system
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+    cluster.x-k8s.io/v1beta2: v1alpha1
+  name: orbivisorclusters.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: OrbivisorCluster
+    listKind: OrbivisorClusterList
+    plural: orbivisorclusters
+    shortNames:
+    - ovc
+    singular: orbivisorcluster
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .metadata.labels['cluster\.x-k8s\.io/cluster-name']
+      name: Cluster
+      type: string
+    - jsonPath: .status.initialization.provisioned
+      name: Provisioned
+      type: boolean
+    - jsonPath: .spec.controlPlaneEndpoint.host
+      name: Endpoint
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: OrbivisorCluster is the infrastructure of a Cluster API cluster
+          on Orbivisor.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: OrbivisorClusterSpec is the Orbivisor side of a workload
+              cluster.
+            properties:
+              controlPlaneEndpoint:
+                description: |-
+                  controlPlaneEndpoint is the API server endpoint. Left empty, the provider fills it from the
+                  endpoint load balancer's VIP (or the kube-vip address).
+                minProperties: 1
+                properties:
+                  host:
+                    description: host is the hostname on which the API server is serving.
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  port:
+                    description: port is the port on which the API server is serving.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                type: object
+              credentialsRef:
+                description: |-
+                  credentialsRef is the Secret (in this namespace) whose config.yaml holds the Orbivisor URL, token,
+                  CA fingerprint and cluster (`orbivisorctl k8s credentials`). Default: orbivisor-capi-credentials.
+                properties:
+                  name:
+                    description: name of the Secret.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              endpoint:
+                description: |-
+                  endpoint says how the control plane endpoint is served: an Orbivisor load balancer on an SDN
+                  network, or kube-vip (a static pod the template adds — for bridged networks).
+                properties:
+                  kubeVip:
+                    description: kubeVip serves the endpoint with kube-vip on the
+                      control plane machines.
+                    properties:
+                      address:
+                        description: address is the virtual IP.
+                        minLength: 1
+                        type: string
+                      port:
+                        description: port is the API server port. Default 6443.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    required:
+                    - address
+                    type: object
+                  loadBalancer:
+                    description: loadBalancer serves the endpoint with the Orbivisor
+                      load balancer k8s-<cluster>-apiserver.
+                    properties:
+                      externalNetwork:
+                        description: |-
+                          externalNetwork gives the load balancer an external VIP on that provider network (the router's
+                          external network); the endpoint is then the external VIP.
+                        maxLength: 63
+                        type: string
+                      network:
+                        description: |-
+                          network is the VIP network (an SDN network with an IPv4 subnet behind a router). The control plane
+                          machines' NIC on this network (or their first NIC) are the members.
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      port:
+                        description: port is the listener and API server port. Default
+                          6443.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    required:
+                    - network
+                    type: object
+                type: object
+              folder:
+                description: |-
+                  folder is the VM folder path of the cluster's machines. Default: /k8s/<cluster>, where <cluster>
+                  is the `cluster` of the credentials (the fence label value).
+                maxLength: 512
+                type: string
+              placement:
+                description: placement says how machines are spread.
+                properties:
+                  spreadControlPlane:
+                    description: |-
+                      spreadControlPlane places each control plane machine on the node of its failure domain (zone)
+                      that runs the fewest control plane machines of the cluster. Default true.
+                    type: boolean
+                type: object
+            required:
+            - endpoint
+            type: object
+          status:
+            description: OrbivisorClusterStatus is what the provider observed.
+            properties:
+              clusterLabel:
+                description: |-
+                  clusterLabel is the value of the label k8s.orbivisor.io/cluster on the cluster's Orbivisor
+                  objects (the credentials' cluster).
+                type: string
+              conditions:
+                description: 'conditions: Ready, LoadBalancerReady.'
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              failureDomains:
+                description: |-
+                  failureDomains are the zones of the Orbivisor nodes (the node label `zone`, or one per node
+                  without zones).
+                items:
+                  description: |-
+                    FailureDomain is the Schema for Cluster API failure domains.
+                    It allows controllers to understand how many failure domains a cluster can optionally span across.
+                  properties:
+                    attributes:
+                      additionalProperties:
+                        type: string
+                      description: attributes is a free form map of attributes an
+                        infrastructure provider might use or require.
+                      type: object
+                    controlPlane:
+                      description: controlPlane determines if this failure domain
+                        is suitable for use by control plane machines.
+                      type: boolean
+                    name:
+                      description: name is the name of the failure domain.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 100
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              folderCreated:
+                description: |-
+                  folderCreated is set when the provider made the folder (it deletes only such a folder, when empty;
+                  the folder of `orbivisorctl k8s credentials` carries the components' grants and stays).
+                type: boolean
+              folderID:
+                description: folderID is the id of the VM folder.
+                type: string
+              initialization:
+                description: initialization is the Cluster API contract's provisioning
+                  flag.
+                minProperties: 1
+                properties:
+                  provisioned:
+                    description: provisioned is true once the cluster infrastructure
+                      (folder, endpoint) is ready.
+                    type: boolean
+                type: object
+              loadBalancer:
+                description: loadBalancer is the endpoint load balancer.
+                properties:
+                  externalIP:
+                    description: externalIP is the external VIP when there is one.
+                    type: string
+                  id:
+                    description: id of the Orbivisor load balancer.
+                    type: string
+                  name:
+                    description: name of the Orbivisor load balancer.
+                    type: string
+                  vip:
+                    description: vip is the internal VIP.
+                    type: string
+                type: object
+              region:
+                description: region is the Orbivisor cluster name.
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+    cluster.x-k8s.io/v1beta2: v1alpha1
+  name: orbivisorclustertemplates.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: OrbivisorClusterTemplate
+    listKind: OrbivisorClusterTemplateList
+    plural: orbivisorclustertemplates
+    shortNames:
+    - ovct
+    singular: orbivisorclustertemplate
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: OrbivisorClusterTemplate is the template of OrbivisorClusters
+          (ClusterClass).
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: OrbivisorClusterTemplateSpec is the cluster a ClusterClass
+              makes.
+            properties:
+              template:
+                description: template is the cluster.
+                properties:
+                  metadata:
+                    description: metadata of the cluster.
+                    minProperties: 1
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          annotations is an unstructured key value map stored with a resource that may be
+                          set by external tools to store and retrieve arbitrary metadata. They are not
+                          queryable and should be preserved when modifying objects.
+                          More info: http://kubernetes.io/docs/user-guide/annotations
+                        type: object
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          labels is a map of string keys and values that can be used to organize and categorize
+                          (scope and select) objects. May match selectors of replication controllers
+                          and services.
+                          More info: http://kubernetes.io/docs/user-guide/labels
+                        type: object
+                    type: object
+                  spec:
+                    description: spec of the cluster.
+                    properties:
+                      controlPlaneEndpoint:
+                        description: |-
+                          controlPlaneEndpoint is the API server endpoint. Left empty, the provider fills it from the
+                          endpoint load balancer's VIP (or the kube-vip address).
+                        minProperties: 1
+                        properties:
+                          host:
+                            description: host is the hostname on which the API server
+                              is serving.
+                            maxLength: 512
+                            minLength: 1
+                            type: string
+                          port:
+                            description: port is the port on which the API server
+                              is serving.
+                            format: int32
+                            maximum: 65535
+                            minimum: 1
+                            type: integer
+                        type: object
+                      credentialsRef:
+                        description: |-
+                          credentialsRef is the Secret (in this namespace) whose config.yaml holds the Orbivisor URL, token,
+                          CA fingerprint and cluster (`orbivisorctl k8s credentials`). Default: orbivisor-capi-credentials.
+                        properties:
+                          name:
+                            description: name of the Secret.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      endpoint:
+                        description: |-
+                          endpoint says how the control plane endpoint is served: an Orbivisor load balancer on an SDN
+                          network, or kube-vip (a static pod the template adds — for bridged networks).
+                        properties:
+                          kubeVip:
+                            description: kubeVip serves the endpoint with kube-vip
+                              on the control plane machines.
+                            properties:
+                              address:
+                                description: address is the virtual IP.
+                                minLength: 1
+                                type: string
+                              port:
+                                description: port is the API server port. Default
+                                  6443.
+                                format: int32
+                                maximum: 65535
+                                minimum: 1
+                                type: integer
+                            required:
+                            - address
+                            type: object
+                          loadBalancer:
+                            description: loadBalancer serves the endpoint with the
+                              Orbivisor load balancer k8s-<cluster>-apiserver.
+                            properties:
+                              externalNetwork:
+                                description: |-
+                                  externalNetwork gives the load balancer an external VIP on that provider network (the router's
+                                  external network); the endpoint is then the external VIP.
+                                maxLength: 63
+                                type: string
+                              network:
+                                description: |-
+                                  network is the VIP network (an SDN network with an IPv4 subnet behind a router). The control plane
+                                  machines' NIC on this network (or their first NIC) are the members.
+                                maxLength: 63
+                                minLength: 1
+                                type: string
+                              port:
+                                description: port is the listener and API server port.
+                                  Default 6443.
+                                format: int32
+                                maximum: 65535
+                                minimum: 1
+                                type: integer
+                            required:
+                            - network
+                            type: object
+                        type: object
+                      folder:
+                        description: |-
+                          folder is the VM folder path of the cluster's machines. Default: /k8s/<cluster>, where <cluster>
+                          is the `cluster` of the credentials (the fence label value).
+                        maxLength: 512
+                        type: string
+                      placement:
+                        description: placement says how machines are spread.
+                        properties:
+                          spreadControlPlane:
+                            description: |-
+                              spreadControlPlane places each control plane machine on the node of its failure domain (zone)
+                              that runs the fewest control plane machines of the cluster. Default true.
+                            type: boolean
+                        type: object
+                    required:
+                    - endpoint
+                    type: object
+                required:
+                - spec
+                type: object
+            required:
+            - template
+            type: object
+        type: object
+    served: true
+    storage: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+    cluster.x-k8s.io/v1beta2: v1alpha1
+  name: orbivisormachines.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: OrbivisorMachine
+    listKind: OrbivisorMachineList
+    plural: orbivisormachines
+    shortNames:
+    - ovm
+    singular: orbivisormachine
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .metadata.labels['cluster\.x-k8s\.io/cluster-name']
+      name: Cluster
+      type: string
+    - jsonPath: .status.initialization.provisioned
+      name: Provisioned
+      type: boolean
+    - jsonPath: .spec.providerID
+      name: ProviderID
+      type: string
+    - jsonPath: .status.node
+      name: Node
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: OrbivisorMachine is the Orbivisor VM of a Cluster API Machine.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: 'OrbivisorMachineSpec is the VM of one Machine: a clone of
+              a template VM.'
+            properties:
+              diskSizeGiB:
+                description: diskSizeGiB grows the first (root) disk to this size.
+                format: int32
+                minimum: 1
+                type: integer
+              linkedClone:
+                description: |-
+                  linkedClone makes the disks linked clones of the template's (same pool, a backend that can).
+                  false copies them whole. Default true.
+                type: boolean
+              memoryMiB:
+                description: memoryMiB overrides the template's memory.
+                format: int32
+                minimum: 128
+                type: integer
+              network:
+                description: network sets the NICs' networks and addresses.
+                properties:
+                  devices:
+                    description: 'devices are the NICs: device i is the template''s
+                      NIC i.'
+                    items:
+                      description: NetworkDevice is one NIC.
+                      properties:
+                        ipPoolRef:
+                          description: |-
+                            ipPoolRef takes the NIC's static address from a Cluster API IPAM pool (an IPAddressClaim — for
+                            bridged networks; SDN networks get addresses from Orbivisor). Without it the NIC uses DHCP.
+                          properties:
+                            apiGroup:
+                              description: |-
+                                apiGroup of the IPPool.
+                                apiGroup must be fully qualified domain name.
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                              type: string
+                            kind:
+                              description: |-
+                                kind of the IPPool.
+                                kind must consist of alphanumeric characters or '-', start with an alphabetic character, and end with an alphanumeric character.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                              type: string
+                            name:
+                              description: |-
+                                name of the IPPool.
+                                name must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character.
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                              type: string
+                          required:
+                          - apiGroup
+                          - kind
+                          - name
+                          type: object
+                        network:
+                          description: network is the Orbivisor network of the NIC.
+                            Empty keeps the template's.
+                          maxLength: 63
+                          type: string
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
+              pool:
+                description: 'pool is the storage pool of the new disks. Default:
+                  the template''s pool.'
+                maxLength: 63
+                type: string
+              providerID:
+                description: providerID is orbivisor://<vm-id> (set by the provider).
+                maxLength: 512
+                minLength: 1
+                type: string
+              scsiController:
+                description: |-
+                  scsiController gives the VM a virtio-scsi controller (the CSI driver attaches volumes as SCSI
+                  LUNs, 32 per node, without PCIe ports). Default true.
+                type: boolean
+              template:
+                description: |-
+                  template is the template VM (name or id) the machine is cloned from (a node image: cloud-init,
+                  guest agent, kubeadm).
+                maxLength: 63
+                minLength: 1
+                type: string
+              vcpus:
+                description: vcpus overrides the template's vCPU count.
+                format: int32
+                maximum: 512
+                minimum: 1
+                type: integer
+            required:
+            - template
+            type: object
+          status:
+            description: OrbivisorMachineStatus is what the provider observed.
+            properties:
+              addresses:
+                description: addresses of the VM (host name, SDN addresses, static
+                  addresses, guest agent addresses).
+                items:
+                  description: MachineAddress contains information for the node's
+                    address.
+                  properties:
+                    address:
+                      description: address is the machine address.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    type:
+                      description: type is the machine address type, one of Hostname,
+                        ExternalIP, InternalIP, ExternalDNS or InternalDNS.
+                      enum:
+                      - Hostname
+                      - ExternalIP
+                      - InternalIP
+                      - ExternalDNS
+                      - InternalDNS
+                      type: string
+                  required:
+                  - address
+                  - type
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-type: atomic
+              conditions:
+                description: 'conditions: Ready, VMProvisioned, VMReady.'
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              failureDomain:
+                description: failureDomain is the zone the VM was placed in.
+                type: string
+              initialization:
+                description: initialization is the Cluster API contract's provisioning
+                  flag.
+                minProperties: 1
+                properties:
+                  provisioned:
+                    description: provisioned is true once the VM runs with its provider
+                      ID.
+                    type: boolean
+                type: object
+              node:
+                description: node is the Orbivisor node the VM runs on.
+                type: string
+              task:
+                description: task is the clone Task the provider waits for.
+                type: string
+              vmID:
+                description: vmID is the Orbivisor VM id.
+                type: string
+              volumes:
+                description: |-
+                  volumes are the VM's own disk volumes (made by the clone), deleted with the VM. Volumes the CSI
+                  driver attached later are not here and stay.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: atomic
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+    cluster.x-k8s.io/v1beta2: v1alpha1
+  name: orbivisormachinetemplates.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: OrbivisorMachineTemplate
+    listKind: OrbivisorMachineTemplateList
+    plural: orbivisormachinetemplates
+    shortNames:
+    - ovmt
+    singular: orbivisormachinetemplate
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: OrbivisorMachineTemplate is the template of OrbivisorMachines.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: OrbivisorMachineTemplateSpec is the machine every Machine
+              of a MachineDeployment or control plane gets.
+            properties:
+              template:
+                description: template is the machine.
+                properties:
+                  metadata:
+                    description: metadata of the machines.
+                    minProperties: 1
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          annotations is an unstructured key value map stored with a resource that may be
+                          set by external tools to store and retrieve arbitrary metadata. They are not
+                          queryable and should be preserved when modifying objects.
+                          More info: http://kubernetes.io/docs/user-guide/annotations
+                        type: object
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          labels is a map of string keys and values that can be used to organize and categorize
+                          (scope and select) objects. May match selectors of replication controllers
+                          and services.
+                          More info: http://kubernetes.io/docs/user-guide/labels
+                        type: object
+                    type: object
+                  spec:
+                    description: spec of the machines.
+                    properties:
+                      diskSizeGiB:
+                        description: diskSizeGiB grows the first (root) disk to this
+                          size.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      linkedClone:
+                        description: |-
+                          linkedClone makes the disks linked clones of the template's (same pool, a backend that can).
+                          false copies them whole. Default true.
+                        type: boolean
+                      memoryMiB:
+                        description: memoryMiB overrides the template's memory.
+                        format: int32
+                        minimum: 128
+                        type: integer
+                      network:
+                        description: network sets the NICs' networks and addresses.
+                        properties:
+                          devices:
+                            description: 'devices are the NICs: device i is the template''s
+                              NIC i.'
+                            items:
+                              description: NetworkDevice is one NIC.
+                              properties:
+                                ipPoolRef:
+                                  description: |-
+                                    ipPoolRef takes the NIC's static address from a Cluster API IPAM pool (an IPAddressClaim — for
+                                    bridged networks; SDN networks get addresses from Orbivisor). Without it the NIC uses DHCP.
+                                  properties:
+                                    apiGroup:
+                                      description: |-
+                                        apiGroup of the IPPool.
+                                        apiGroup must be fully qualified domain name.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                      type: string
+                                    kind:
+                                      description: |-
+                                        kind of the IPPool.
+                                        kind must consist of alphanumeric characters or '-', start with an alphabetic character, and end with an alphanumeric character.
+                                      maxLength: 63
+                                      minLength: 1
+                                      pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                      type: string
+                                    name:
+                                      description: |-
+                                        name of the IPPool.
+                                        name must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                      type: string
+                                  required:
+                                  - apiGroup
+                                  - kind
+                                  - name
+                                  type: object
+                                network:
+                                  description: network is the Orbivisor network of
+                                    the NIC. Empty keeps the template's.
+                                  maxLength: 63
+                                  type: string
+                              type: object
+                            maxItems: 16
+                            type: array
+                            x-kubernetes-list-type: atomic
+                        type: object
+                      pool:
+                        description: 'pool is the storage pool of the new disks. Default:
+                          the template''s pool.'
+                        maxLength: 63
+                        type: string
+                      providerID:
+                        description: providerID is orbivisor://<vm-id> (set by the
+                          provider).
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      scsiController:
+                        description: |-
+                          scsiController gives the VM a virtio-scsi controller (the CSI driver attaches volumes as SCSI
+                          LUNs, 32 per node, without PCIe ports). Default true.
+                        type: boolean
+                      template:
+                        description: |-
+                          template is the template VM (name or id) the machine is cloned from (a node image: cloud-init,
+                          guest agent, kubeadm).
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      vcpus:
+                        description: vcpus overrides the template's vCPU count.
+                        format: int32
+                        maximum: 512
+                        minimum: 1
+                        type: integer
+                    required:
+                    - template
+                    type: object
+                required:
+                - spec
+                type: object
+            required:
+            - template
+            type: object
+        type: object
+    served: true
+    storage: true
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+  name: orbivisor-capi-manager
+  namespace: orbivisor-capi-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+  name: orbivisor-capi-leader-election-role
+  namespace: orbivisor-capi-system
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+  name: orbivisor-capi-manager-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - cluster.x-k8s.io
+  resources:
+  - clusters
+  - clusters/status
+  - machines
+  - machines/status
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - infrastructure.cluster.x-k8s.io
+  resources:
+  - orbivisorclusters
+  - orbivisorclusters/finalizers
+  - orbivisorclusters/status
+  - orbivisormachines
+  - orbivisormachines/finalizers
+  - orbivisormachines/status
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - infrastructure.cluster.x-k8s.io
+  resources:
+  - orbivisorclustertemplates
+  - orbivisormachinetemplates
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ipam.cluster.x-k8s.io
+  resources:
+  - ipaddressclaims
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - ipam.cluster.x-k8s.io
+  resources:
+  - ipaddresses
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+  name: orbivisor-capi-leader-election-rolebinding
+  namespace: orbivisor-capi-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: orbivisor-capi-leader-election-role
+subjects:
+- kind: ServiceAccount
+  name: orbivisor-capi-manager
+  namespace: orbivisor-capi-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+  name: orbivisor-capi-manager-rolebinding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: orbivisor-capi-manager-role
+subjects:
+- kind: ServiceAccount
+  name: orbivisor-capi-manager
+  namespace: orbivisor-capi-system
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+  name: orbivisor-capi-webhook-service
+  namespace: orbivisor-capi-system
+spec:
+  ports:
+  - port: 443
+    targetPort: webhook-server
+  selector:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+    control-plane: controller-manager
+  name: orbivisor-capi-controller-manager
+  namespace: orbivisor-capi-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      cluster.x-k8s.io/provider: infrastructure-orbivisor
+      control-plane: controller-manager
+  template:
+    metadata:
+      labels:
+        cluster.x-k8s.io/provider: infrastructure-orbivisor
+        control-plane: controller-manager
+    spec:
+      containers:
+      - args:
+        - --leader-elect
+        - --metrics-bind-address=:8080
+        - --health-probe-bind-address=:9440
+        - --webhook-port=9443
+        - --webhook-cert-dir=/tmp/k8s-webhook-server/serving-certs
+        image: ${ORBIVISOR_CAPI_IMAGE:=orbivisor-capi:dev}
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: healthz
+        name: manager
+        ports:
+        - containerPort: 9443
+          name: webhook-server
+          protocol: TCP
+        - containerPort: 9440
+          name: healthz
+          protocol: TCP
+        - containerPort: 8080
+          name: metrics
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: healthz
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          privileged: false
+          runAsGroup: 65532
+          runAsUser: 65532
+        terminationMessagePolicy: FallbackToLogsOnError
+        volumeMounts:
+        - mountPath: /tmp/k8s-webhook-server/serving-certs
+          name: cert
+          readOnly: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: orbivisor-capi-manager
+      terminationGracePeriodSeconds: 10
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+      volumes:
+      - name: cert
+        secret:
+          secretName: orbivisor-capi-webhook-service-cert
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+  name: orbivisor-capi-serving-cert
+  namespace: orbivisor-capi-system
+spec:
+  dnsNames:
+  - orbivisor-capi-webhook-service.orbivisor-capi-system.svc
+  - orbivisor-capi-webhook-service.orbivisor-capi-system.svc.cluster.local
+  issuerRef:
+    kind: Issuer
+    name: orbivisor-capi-selfsigned-issuer
+  secretName: orbivisor-capi-webhook-service-cert
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+  name: orbivisor-capi-selfsigned-issuer
+  namespace: orbivisor-capi-system
+spec:
+  selfSigned: {}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  annotations:
+    cert-manager.io/inject-ca-from: orbivisor-capi-system/orbivisor-capi-serving-cert
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+  name: orbivisor-capi-mutating-webhook-configuration
+webhooks:
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: orbivisor-capi-webhook-service
+      namespace: orbivisor-capi-system
+      path: /mutate-infrastructure-cluster-x-k8s-io-v1alpha1-orbivisorcluster
+  failurePolicy: Fail
+  name: default.orbivisorcluster.infrastructure.cluster.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - orbivisorclusters
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: orbivisor-capi-webhook-service
+      namespace: orbivisor-capi-system
+      path: /mutate-infrastructure-cluster-x-k8s-io-v1alpha1-orbivisorclustertemplate
+  failurePolicy: Fail
+  name: default.orbivisorclustertemplate.infrastructure.cluster.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - orbivisorclustertemplates
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: orbivisor-capi-webhook-service
+      namespace: orbivisor-capi-system
+      path: /mutate-infrastructure-cluster-x-k8s-io-v1alpha1-orbivisormachine
+  failurePolicy: Fail
+  name: default.orbivisormachine.infrastructure.cluster.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - orbivisormachines
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: orbivisor-capi-webhook-service
+      namespace: orbivisor-capi-system
+      path: /mutate-infrastructure-cluster-x-k8s-io-v1alpha1-orbivisormachinetemplate
+  failurePolicy: Fail
+  name: default.orbivisormachinetemplate.infrastructure.cluster.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - orbivisormachinetemplates
+  sideEffects: None
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  annotations:
+    cert-manager.io/inject-ca-from: orbivisor-capi-system/orbivisor-capi-serving-cert
+  labels:
+    cluster.x-k8s.io/provider: infrastructure-orbivisor
+  name: orbivisor-capi-validating-webhook-configuration
+webhooks:
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: orbivisor-capi-webhook-service
+      namespace: orbivisor-capi-system
+      path: /validate-infrastructure-cluster-x-k8s-io-v1alpha1-orbivisorcluster
+  failurePolicy: Fail
+  name: validation.orbivisorcluster.infrastructure.cluster.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - orbivisorclusters
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: orbivisor-capi-webhook-service
+      namespace: orbivisor-capi-system
+      path: /validate-infrastructure-cluster-x-k8s-io-v1alpha1-orbivisorclustertemplate
+  failurePolicy: Fail
+  name: validation.orbivisorclustertemplate.infrastructure.cluster.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - orbivisorclustertemplates
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: orbivisor-capi-webhook-service
+      namespace: orbivisor-capi-system
+      path: /validate-infrastructure-cluster-x-k8s-io-v1alpha1-orbivisormachine
+  failurePolicy: Fail
+  name: validation.orbivisormachine.infrastructure.cluster.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - orbivisormachines
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: orbivisor-capi-webhook-service
+      namespace: orbivisor-capi-system
+      path: /validate-infrastructure-cluster-x-k8s-io-v1alpha1-orbivisormachinetemplate
+  failurePolicy: Fail
+  name: validation.orbivisormachinetemplate.infrastructure.cluster.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - orbivisormachinetemplates
+  sideEffects: None

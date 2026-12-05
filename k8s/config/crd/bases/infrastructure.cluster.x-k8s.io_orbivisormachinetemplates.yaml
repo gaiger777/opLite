@@ -1,0 +1,185 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: orbivisormachinetemplates.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: OrbivisorMachineTemplate
+    listKind: OrbivisorMachineTemplateList
+    plural: orbivisormachinetemplates
+    shortNames:
+    - ovmt
+    singular: orbivisormachinetemplate
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: OrbivisorMachineTemplate is the template of OrbivisorMachines.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: OrbivisorMachineTemplateSpec is the machine every Machine
+              of a MachineDeployment or control plane gets.
+            properties:
+              template:
+                description: template is the machine.
+                properties:
+                  metadata:
+                    description: metadata of the machines.
+                    minProperties: 1
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          annotations is an unstructured key value map stored with a resource that may be
+                          set by external tools to store and retrieve arbitrary metadata. They are not
+                          queryable and should be preserved when modifying objects.
+                          More info: http://kubernetes.io/docs/user-guide/annotations
+                        type: object
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          labels is a map of string keys and values that can be used to organize and categorize
+                          (scope and select) objects. May match selectors of replication controllers
+                          and services.
+                          More info: http://kubernetes.io/docs/user-guide/labels
+                        type: object
+                    type: object
+                  spec:
+                    description: spec of the machines.
+                    properties:
+                      diskSizeGiB:
+                        description: diskSizeGiB grows the first (root) disk to this
+                          size.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      linkedClone:
+                        description: |-
+                          linkedClone makes the disks linked clones of the template's (same pool, a backend that can).
+                          false copies them whole. Default true.
+                        type: boolean
+                      memoryMiB:
+                        description: memoryMiB overrides the template's memory.
+                        format: int32
+                        minimum: 128
+                        type: integer
+                      network:
+                        description: network sets the NICs' networks and addresses.
+                        properties:
+                          devices:
+                            description: 'devices are the NICs: device i is the template''s
+                              NIC i.'
+                            items:
+                              description: NetworkDevice is one NIC.
+                              properties:
+                                ipPoolRef:
+                                  description: |-
+                                    ipPoolRef takes the NIC's static address from a Cluster API IPAM pool (an IPAddressClaim — for
+                                    bridged networks; SDN networks get addresses from Orbivisor). Without it the NIC uses DHCP.
+                                  properties:
+                                    apiGroup:
+                                      description: |-
+                                        apiGroup of the IPPool.
+                                        apiGroup must be fully qualified domain name.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                      type: string
+                                    kind:
+                                      description: |-
+                                        kind of the IPPool.
+                                        kind must consist of alphanumeric characters or '-', start with an alphabetic character, and end with an alphanumeric character.
+                                      maxLength: 63
+                                      minLength: 1
+                                      pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                                      type: string
+                                    name:
+                                      description: |-
+                                        name of the IPPool.
+                                        name must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                      type: string
+                                  required:
+                                  - apiGroup
+                                  - kind
+                                  - name
+                                  type: object
+                                network:
+                                  description: network is the Orbivisor network of
+                                    the NIC. Empty keeps the template's.
+                                  maxLength: 63
+                                  type: string
+                              type: object
+                            maxItems: 16
+                            type: array
+                            x-kubernetes-list-type: atomic
+                        type: object
+                      pool:
+                        description: 'pool is the storage pool of the new disks. Default:
+                          the template''s pool.'
+                        maxLength: 63
+                        type: string
+                      providerID:
+                        description: providerID is orbivisor://<vm-id> (set by the
+                          provider).
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      scsiController:
+                        description: |-
+                          scsiController gives the VM a virtio-scsi controller (the CSI driver attaches volumes as SCSI
+                          LUNs, 32 per node, without PCIe ports). Default true.
+                        type: boolean
+                      template:
+                        description: |-
+                          template is the template VM (name or id) the machine is cloned from (a node image: cloud-init,
+                          guest agent, kubeadm).
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      vcpus:
+                        description: vcpus overrides the template's vCPU count.
+                        format: int32
+                        maximum: 512
+                        minimum: 1
+                        type: integer
+                    required:
+                    - template
+                    type: object
+                required:
+                - spec
+                type: object
+            required:
+            - template
+            type: object
+        type: object
+    served: true
+    storage: true
