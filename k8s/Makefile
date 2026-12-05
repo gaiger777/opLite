@@ -11,7 +11,7 @@ COMPONENTS := $(notdir $(wildcard cmd/*))
 PLATFORMS ?= linux/amd64,linux/arm64
 VERSION ?= dev
 
-.PHONY: check fmt vet lint vuln test devserver openapi test-devserver images
+.PHONY: check fmt vet lint vuln test devserver openapi test-devserver images charts
 
 check: fmt vet lint vuln test
 
@@ -40,6 +40,10 @@ openapi:
 # Unit tests, the OpenAPI schema match and the tests against orbivisor-devserver (csi-sanity included)
 test-devserver: devserver openapi
 	ORBIVISOR_DEVSERVER=$(DEVSERVER) ORBIVISOR_OPENAPI=$(OPENAPI) go test -count=1 ./...
+
+# Helm charts (helm on PATH)
+charts:
+	@for c in charts/*/; do helm lint --strict $$c || exit 1; done
 
 # One image per command (docker buildx; not pushed)
 images:
