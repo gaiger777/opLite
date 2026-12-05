@@ -99,6 +99,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 | 88-5 | c0f59f6f + 리뷰 1(이 기록의 커밋) | `k8s/` Go 모듈(go·toolchain = `terraform/`)·`versions.env` 핀·Makefile·Dockerfile(distroless static, `COMPONENT` 인자)·`internal/orbclient`(Bearer·CA 지문·`Orbivisor-Client`·오류 타입·Task 기다리기·이름 멱등·`?label=`·쪽 나눔·기능 확인)·`internal/naming`(§6 표)·`internal/orbtest`(devserver 자식·울타리 토큰 셋)·OpenAPI 맞춤 시험·서버 `GET /cluster/features`·devserver `--without-feature`·CI 작업 `k8s` |
 | 88-6 | b8d7e8a7 + 리뷰 1 bc9d9c3a·f0107563(기록은 이 기록의 커밋) | `pkg/csi` identity(Probe = 기능 넷)·controller(만들기 이름 멱등·출처·지우기·붙이기/떼기 `publish_context{wwn, serial, bus}`·검사·늘리기·스냅샷 셋·목록 쪽 나눔·용량·볼륨 읽기)·토폴로지·오류 → gRPC 표·StorageClass 매개변수·설정 파일·gRPC 서버(unix/tcp)·`cmd/orbivisor-csi --mode=controller`·csi-sanity v5.6.0 컨트롤러 몫(devserver)·CI 이미지 빌드(amd64+arm64, 올리지 않음) |
 | 88-7 | ddbcd34c + 리뷰 1 df0a3f2b(기록은 이 기록의 커밋) | `orbivisor-csi --mode=node`(NodeGetInfo DMI·32·토폴로지, Stage 장치 기다림·다시 훑기·wwid/serial 확인·`SafeFormatAndMount`·블록, Publish bind·블록 bind·단일 작성자, Unpublish/Unstage, Expand rescan + `resize2fs`/`xfs_growfs`, Stats statfs·inode, Health INACCESSIBLE)·갈아 끼울 틀 `Devices`·`DMI`·`Mounter`·csi-sanity v5.6.0 전체(devserver + 노드 가짜)·Helm `charts/orbivisor-csi` + 고정물 시험·노드 이미지 `orbivisor-csi-node`·CI helm·qemu |
+| 88-8 | c62b6cf9·8d7acf47 + 리뷰 1 829d28f9(기록은 이 기록의 커밋) — 가지 `feat/plan88-ccm` | `cmd/orbivisor-ccm`(cloud-provider 앱, 공급자 `orbivisor`)·`pkg/ccm` InstancesV2(providerID·이름 — 클러스터 레이블 VM만, stopped·failed = shutdown, instance-type, 주소 SDN → 게스트 에이전트(MAC 맞춤·30초) → 유동 IP, zone·region·`node.orbivisor.io/host` + 5분 맞춤)·LoadBalancer(이름 규칙·리스너·멤버 `lbNetwork` NIC·nodePort·TCP 건강 검사·친화·주석 넷·Local = EndpointSlice 노드·상한 오류·UID 확인 지우기·남의 LB 안 건드림)·설정(Secret + `--orbivisor-settings`)·`orbclient/cloud.go`·차트 `charts/orbivisor-ccm`·`make charts`. 서버: LB NIC 멤버 = VM의 `vm.config` 또는 `network.config`, `k8s credentials` CCM grant(`--external-network`·`k8s-cluster-read`) |
 | 88-10(웹) | eb770b16 + 리뷰 1(이 기록의 커밋) — 가지 `feat/plan88-web` | `/kubernetes`(레이블 `k8s.orbivisor.io/cluster`로 묶은 k8s 클러스터 표·넓은 서랍 VM·PV·LB 표·지우기 안내·빈 상태·옛 서버 안내·휴대폰 카드)·칩 "쿠버네티스가 관리 — <클러스터>"(VM 머리·LB 서랍·볼륨 줄)·지우기 확인 경고(VM·볼륨·LB·VM 일괄)·메뉴 문 `NavItem.vmLabel`(VM 목록 캐시)·팔레트 낱말·i18n ko/en·도움말. 이미지 README·`cluster-template-lab.yaml`은 Go 단계와 함께 |
 
 ### 88-1 — 설계와 달라진 점
@@ -379,3 +380,56 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 - **첫 화면 묶음**(index.html module script + modulepreload gzip -9 + 가장 큰 언어 조각): 이 가지 앞(863323a0) ko 507.5·en 498.6 KB → 뒤 509.0·500.1 KB(+1.5 — 메뉴
   항목·아이콘·메뉴 문·경로, 칩·경고 조각 0.7 KB, 칩·경고·메뉴 문구 0.3 KB). 계획 87 끝 값(506.0·497.7)은 88-1~88-4에서 이미 넘었고(+1.5·+0.9) 이 단계로 +3.0·+2.4 —
   **예산을 넘음(열린 일)**. `/kubernetes`는 늦게 받는 조각 3.5 KB + 문구 1.1(ko)·0.9(en) KB.
+
+### 88-8 — 설계와 달라진 점
+- **CCM 권한(서버 바뀜)**: 부하 분산기 NIC 멤버를 더하려면 그 VM의 `vm.config`가 있어야 했다 — 설계 §13 "CCM은 읽기 + LB"로는 노드 VM을 멤버로 넣을 수 없다.
+  `load_balancers.rs`의 멤버 권한을 **VM의 `vm.config` 또는 `network.config`**로 넓혔다(VM 폴더의 `network.config`는 그 밖에 하는 일이 없고, 울타리 토큰은
+  `POST /networks`가 경로표에서 막힌다). `orbivisorctl k8s credentials`의 CCM grant: VM 폴더 `k8s-lb`(network.config — 전에는 `k8s-read`), `--network`와 새
+  `--external-network`(여럿)의 `k8s-assign`(VIP·바깥 VIP 네트워크의 `network.assign` — 루트 폴더 네트워크도 객체라 본다), 루트 새 역할 `k8s-cluster-read`
+  (`cluster.read` — 노드 영역을 읽는 `GET /nodes`가 루트 `cluster.read`). 시험용 `orbtest.NewCCMToken`이 같은 grant를 만든다(`NewCredentials`의 `k8s-<c>-ccm`은 그대로).
+- **설정 둘**: `--cloud-config` = `orbivisor-ccm` Secret의 `config.yaml`(url·token·ca_fingerprint·cluster·region), `--orbivisor-settings` = 차트 ConfigMap
+  (`lbNetwork`·**`lbFolder`**·`externalNetwork`, 뒤 파일이 이김). `lbFolder`는 표에 없던 칸 — LB를 둘 네트워크 폴더(`--lb-network`와 같은 경로·`workspace:/…`·id)로,
+  없으면 루트라 토큰에 루트 `network.config`가 필요해진다. `lbNetwork`가 비면 LoadBalancer를 끈다. 시작할 때 `k8s-integration` 기능이 없으면 실패.
+- **`LoadBalancerClass` 설정은 두지 않았다**: 상류 service 컨트롤러(`wantsLoadBalancer`)가 클래스 없는 서비스만 공급자에 넘기므로 클래스를 단 서비스(MetalLB 등)는
+  이미 건드리지 않는다(설계의 목적). 클래스 이름으로 Orbivisor LB를 고르게 하려면 service 컨트롤러를 따로 둬야 해 후속.
+- **멤버는 Ready로 거르지 않는다**: 상류 service 컨트롤러가 1.27부터 노드 준비 바뀜에는 LB를 다시 맞추지 않으므로 Ready로 거르면 멤버가 낡는다. 멤버 = 컨트롤러가 넘긴
+  노드 ∩ `node.kubernetes.io/exclude-from-external-load-balancers` 없음 ∩ 주석 `lb.orbivisor.io/node-selector`(레이블 선택자) ∩ (Local이면 엔드포인트 노드) ∩ 이
+  클러스터 레이블 VM의 `lbNetwork` NIC가 있는 것. 죽은 노드는 TCP 건강 검사(5초·3초·2·3)가 뺀다. NIC 없는 노드는 빼고 경고 로그.
+- **Local 정책**: 상류 service 컨트롤러는 엔드포인트를 보지 않는다 — CCM이 EndpointSlice 정보원을 보고, 마지막으로 만든 때와 엔드포인트 노드 집합이 달라진 Local
+  서비스만 `UpdateLoadBalancer`(작업 큐, 다시 시도). 정보원이 첫 목록을 받기 전에는 오류로 다시 시도(CCM이 다시 뜰 때 멤버가 0이 되지 않게).
+- **LB 바꾸기**: PATCH는 VIP 네트워크·VIP를 못 바꾼다 — `lbNetwork`나 고정 VIP(주석)가 바뀌면 지우고 다시 만든다(주소 바뀜). 바뀐 것이 없으면 쓰지 않는다(리비전
+  그대로). 이름이 같고 **같은 클러스터·같은 서비스 레이블인데 UID만 다른 LB**(지운 뒤 같은 이름으로 다시 만든 서비스의 남은 것)는 갈아 끼우고, 다른 클러스터·레이블 없는
+  같은 이름 LB는 오류(서비스 사건)를 내고 건드리지 않는다. 지우기는 UID 레이블이 맞을 때만. 상태 `ingress` = 바깥 VIP(있으면) 다음 안 VIP.
+- **주소 칸**: `spec.loadBalancerIP`(낡음)는 바깥 네트워크가 있으면 바깥 IP, 없으면 VIP(주석이 이김). 주석 `lb.orbivisor.io/external-network: ""`는 기본 바깥을 끈다.
+  IPv4가 아니면 오류. UDP 리스너는 건강 검사 없음(TCP만), SCTP·nodePort 없는 서비스(`allocateLoadBalancerNodePorts: false`)는 오류. 상한(리스너 16·멤버 64)은
+  `LimitError` → 상류가 서비스 사건 `SyncLoadBalancerFailed`로 남긴다. 친화는 `timeoutSeconds`(기본 10800)를 1~65535로 자른다.
+- **InstancesV2**: shutdown = VM `stopped`·`failed`(Orbivisor에 `paused` 상태가 없음, `migrating`은 거짓). providerID가 가리키는 VM도 클러스터 레이블이 없으면 없는
+  것으로(토큰이 루트 `system.read`라 모든 VM을 읽는다). 게스트 에이전트 주소는 **VM NIC MAC과 맞는 게스트 NIC만**(CNI 브리지·터널 제외)·루프백·링크 로컬 뺌, 실패한
+  질문은 기억하지 않는다. 노드에서 돌지 않는 VM은 zone·host 레이블 없음. host 레이블은 5분마다 맞춘다(`HostSyncPeriod`, 노드 `PATCH`).
+- **devserver 시험**: devserver 노드는 OVN chassis가 아니라 SDN NIC VM을 켤 수 없다 — 켜진 VM 경우(zone·host)는 NIC 없는 VM으로, SDN 주소·유동 IP·LB 멤버는 꺼진
+  VM으로 본다(LB 검사는 NIC가 라우터 안인지만 본다).
+- **의존성**: `k8s.io/cloud-provider` v0.36.3(`K8S_LIBS_VERSION` 줄 — `versions.env` 그대로). 그것이 끌어온 otel v1.44를 govulncheck가 짚어(GO-2026-6974·6975·6505)
+  otel v1.47.0으로(yaml/v3 v3.0.5·genproto도 따라 오름). 이미지는 `make images`의 `cmd/*` 흐름 그대로 `orbivisor-ccm:<판>`.
+- 차트 `charts/orbivisor-ccm`: Deployment 복제 2·리더 뽑기(`orbivisor-ccm`)·`hostNetwork`·제어부 노드·`uninitialized` 견딤, 컨트롤러 셋(`cloud-node-controller`·
+  `cloud-node-lifecycle-controller`·`service-lb-controller`, route 끔), ConfigMap 설정·Secret은 차트 밖, RBAC(노드·서비스·EndpointSlice·리스·사건), 비루트·읽기 전용 루트.
+  CI `k8s` 작업에 `make charts`(`helm lint --strict`).
+
+### 88-8 리뷰 1
+- 첫 커밋 전에 고친 것: Local 정보원이 첫 목록 전이면 오류(멤버 0 방지), 쓰지 않는 `orbclient.LoadBalancers` 지움, `make vuln`이 otel을 짚어 올림.
+- 829d28f9: NIC 없는 노드를 멤버에서 뺄 때 V(2) → 경고. 시험에 없던 셋 — 5분 host 레이블 맞춤(fake clientset, 옮긴 노드만 고침), 고정 VIP 주석 → 새 LB, 같은 이름 새 UID
+  서비스 → 옛 LB 갈아 끼움.
+- 본 것(고칠 것 없음): 남의 LB는 손님 UID 확인과 서버 울타리(다른 클러스터의 LB는 경로표가 403) 둘이 지킨다, VM 폴더의 `network.config`가 공간(workspace) 폴더면
+  네트워크 만들기까지 넓어질 수 있지만 울타리 토큰은 `POST /networks`가 막힌다, 바깥 VIP를 다시 줄 때 같은 네트워크·IP 없음이면 서버가 지금 주소를 둔다.
+- 남은 것: `lbFolder`를 바꿔도 있는 LB를 옮기지 않음(옮기기 끝점 필요), 클래스 이름으로 고르는 LB(후속), CAPI 토큰의 바깥 네트워크 grant는 88-9 몫, 문서
+  `docs/guide/kubernetes.md`의 CCM 절(주석·설정·Local·한계)은 88-11. Rust 바뀜(`load_balancers.rs`·`orbivisorctl/src/k8s.rs`)의 svc01 일반 시험은 아직.
+
+### 88-8 시험
+- 이 Mac: Go `pkg/ccm` 단위 10(주소 고르기 5경우·게스트 30초 기억·instance-type·shutdown 표·LB 셈(리스너·멤버·라벨·SCTP·nodePort)·노드 고르기(Local·선택자·exclude·
+  친화)·상한 둘(17 리스너·65 멤버 → 주석 안내, 16·64는 됨)·주소 주석 10경우·주인/갈아 끼움/patch 판단·엔드포인트 노드·설정 둘) + devserver 2(InstancesV2: 꺼진 VM
+  providerID·이름·c2m2·SDN 주소·유동 IP·shutdown, 켜진 VM zone·host·region `devserver`, host 레이블 맞춤, 지운 VM 거짓·`InstanceNotFound`, 다른 클러스터·레이블
+  없는 VM 무시, 다른 공급자 ID 오류 / LoadBalancer: 만들기(레이블 넷·폴더·바깥 VIP·멤버 w1·w2, 다른 클러스터 VM 빠짐)·다시 불러도 안 씀·노드 늘림+포트 바꿈+UDP
+  (같은 LB·같은 VIP)·Local·남의 같은 이름 LB 오류·안 지움·고정 VIP 새 LB·옛 서비스 LB 갈아 끼움·다른 UID 안 지움·지우기 두 번) + orbclient OpenAPI 맞춤 1(CCM
+  끝점 8·타입 9) 통과, 나머지 `./...`(csi-sanity 포함) 그대로 통과. gofmt·`go vet`·staticcheck·govulncheck(호출되는 취약점 0)·`go mod verify` 깨끗, `helm lint --strict`
+  ·`helm template`(--kube-version 1.34) 깨끗. 이미지 linux/arm64 `make images` 꼴로 만들어 `--help`(`--orbivisor-settings`)·사용자 65532 확인(64.7 MB).
+- Rust: api `sdn_services` 새 1(읽기만 403·`network.config` 201·바꾸기도 같음) + 그 파일 6·`k8s_fence` 5 통과, orbivisorctl `k8s` 4(CCM grant 표) 통과, fmt·clippy
+  `-D warnings`(api·orbivisorctl) 깨끗, `schema.d.ts` 다시 만듦(설명 두 줄). svc01은 돌리지 않음.

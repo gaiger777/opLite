@@ -281,10 +281,12 @@ orbivisorctl token list                        # SCOPE 열
   지우거나 바꾸지 못한다 — 모두 **403** `fence_violation`. 쓰기 경로도 쿠버네티스 구성 요소가 쓰는 것(VM 만들기·바꾸기·지우기·
   동작·디스크 붙이기/떼기·복제, 볼륨 만들기·지우기·늘리기, 볼륨 스냅샷, 부하 분산기)만 열린다. 읽기는 범위를 따른다.
 - 관리자는 `user`로 다른 사용자의 토큰을 만든다. `orbivisorctl k8s credentials create <클러스터> --pool P --network N
-  [--lb-network /k8s] [--template T] [--expires 365d] [--rotate]`가 VM 폴더 `/k8s/<클러스터>`, 역할 `k8s-*`, 전역 역할 없는
+  [--lb-network /k8s] [--external-network public] [--template T] [--expires 365d] [--rotate]`가 VM 폴더 `/k8s/<클러스터>`, 역할 `k8s-*`, 전역 역할 없는
   사용자 `k8s-<클러스터>-{capi,csi,ccm}`과 grant, 울타리 `k8s.orbivisor.io/cluster=<클러스터>` 토큰 셋을 만들고 Secret YAML
   셋(`orbivisor-capi-credentials`, `kube-system`의 `orbivisor-csi`·`orbivisor-ccm`)을 표준 출력에 낸다. 다시 부르면 토큰이 있을 때
-  `--rotate`로만 새로 만든다. CSI의 VM 폴더 역할에는 붙은 PV 늘리기에 필요한 `storage.allocate`가 들어 있다.
+  `--rotate`로만 새로 만든다. CSI의 VM 폴더 역할에는 붙은 PV 늘리기에 필요한 `storage.allocate`가 들어 있다. CCM은 VM 폴더의
+  `network.config`(노드 VM을 부하 분산기 멤버로만 넣음 — 부하 분산기 NIC 멤버는 VM의 `vm.config` 또는 `network.config`),
+  `--network`·`--external-network`의 `network.assign`, 루트 `cluster.read`(노드 영역)를 받는다.
 
 ### 404와 403, 거르는 곳
 

@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "orbivisor-ccm.name" . }}-settings
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbivisor-ccm.labels" . | nindent 4 }}
+data:
+  settings.yaml: |
+    lbNetwork: {{ .Values.loadBalancer.lbNetwork | quote }}
+    lbFolder: {{ .Values.loadBalancer.lbFolder | quote }}
+    externalNetwork: {{ .Values.loadBalancer.externalNetwork | quote }}

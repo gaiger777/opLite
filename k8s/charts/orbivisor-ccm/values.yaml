@@ -1,0 +1,60 @@
+# Orbivisor cloud controller manager (plan 88-8, design §9). The Orbivisor credentials come from the
+# Secret `orbivisorctl k8s credentials create <cluster> … --network <net> --lb-network <folder>` writes
+# (orbivisor-ccm in kube-system, key config.yaml); this chart does not hold them.
+
+image:
+  repository: orbivisor-ccm
+  # Default: the chart's appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+replicas: 2
+
+# The Secret with config.yaml (url, token, ca_fingerprint, cluster, region)
+secretName: orbivisor-ccm
+
+# Load balancers (type LoadBalancer Services). Empty lbNetwork turns them off.
+loadBalancer:
+  # SDN overlay network of the VIPs; every node VM needs a NIC on it (the members)
+  lbNetwork: ""
+  # Network folder the load balancers go to ("/k8s", "workspace:/team/k8s" or an id): the
+  # --lb-network of `orbivisorctl k8s credentials`. Empty: the network tree's root.
+  lbFolder: ""
+  # Default provider network of the external VIP (annotation lb.orbivisor.io/external-network
+  # overrides it). Empty: internal VIPs only.
+  externalNetwork: ""
+
+# --cluster-name of the controllers (Kubernetes' own name for the cluster; Orbivisor names come from
+# the Secret's `cluster`)
+clusterName: kubernetes
+
+# Extra command line flags of the cloud controller manager
+extraArgs: []
+
+logVerbosity: 2
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+priorityClassName: system-cluster-critical
+
+# The CCM runs before nodes are initialized: on the host network, on control-plane nodes, through the
+# uninitialized taint.
+hostNetwork: true
+nodeSelector:
+  node-role.kubernetes.io/control-plane: ""
+tolerations:
+  - key: node.cloudprovider.kubernetes.io/uninitialized
+    value: "true"
+    effect: NoSchedule
+  - key: node-role.kubernetes.io/control-plane
+    effect: NoSchedule
+  - key: node.kubernetes.io/not-ready
+    effect: NoSchedule
+affinity: {}
+podAnnotations: {}

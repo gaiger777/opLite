@@ -1091,6 +1091,9 @@ jobs:
         run: go test -count=1 -timeout 30m ./...
       # the CSI node image installs its file system tools for arm64 too (RUN under emulation)
       - uses: docker/setup-qemu-action@v3
+      - name: Helm charts (lint)
+        working-directory: k8s
+        run: make charts
       - uses: docker/setup-buildx-action@v3
       - name: Images (distroless + the CSI node image, linux/amd64 + linux/arm64; built, not pushed)
         working-directory: k8s
