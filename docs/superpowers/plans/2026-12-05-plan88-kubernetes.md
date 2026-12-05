@@ -87,4 +87,31 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 - 88-11은 마지막.
 
 ## 실행 후 기록
-(단계마다 커밋·한 것·설계와 달라진 점·시험 숫자를 여기에 덧붙인다.)
+
+### 단계 (2026-12-05, 가지 `feat/plan88-k8s`)
+
+| 단계 | 커밋 | 한 것 |
+|---|---|---|
+| 88-1 | 33bb1bcb + 리뷰 1(이 기록의 커밋) | `DiskSpec.serial·wwn`·`DiskBus::Scsi`·`VmSpec.scsi_controller`·검사(`disk_id_conflict`)·기능 `disk-ids`, 명령줄 `vscsi0`·`scsi-hd`·`serial=`·`wwn=`(칸 없으면 바이트 같음), `HotplugLayout.scsi_controller`·scsi LUN 핫 붙이기(포트 없이)·컨트롤러 보류, 드라이버 `scsi-hd` 갈래, OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
+
+### 88-1 — 설계와 달라진 점
+- **컨트롤러 id는 `vscsi0`**(버스 `vscsi0.0`): virt의 CD-ROM·씨앗 컨트롤러가 이미 `scsi0`(`virtio-scsi-pci,id=scsi0`, 맨 뒤)라 겹치지 않게 따로 두고
+  디스크 앞에 단다(CD 쪽 PCI 주소가 그대로). 계획·설계의 `scsi0`은 이 이름으로 읽는다.
+- **WWN의 JSON은 `"0x5…"` 16진 문자열**(`Wwn(u64)` 새 형식): u64 숫자는 자바스크립트(웹·Terraform JSON)가 2⁵³ 위에서 정밀도를 잃는다. 받을 때 `0x` 없이·대문자도
+  받고 숫자는 400. QEMU에는 숫자(`wwn=0x…`, QMP는 정수)로 넘긴다.
+- 실행 중 붙인 scsi 디스크의 `disk_ports` 자리는 `NO_PORT`(255) — 포트 표가 디스크 순번과 나란한 꼴을 그대로 쓴다. `ports`(8)보다 커 빈 포트 셈에 들지 않는다.
+- **aarch64 DMI**: 이 Mac(QEMU 11.1, `virt` + HVF + `edk2-aarch64-code.fd`, `-uuid 0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b`)에서 UEFI 셸 `smbiosview -t 1`이
+  Type 1 UUID 바이트 `B2 A1 93 01 D4 C3 5F 7E 8A 9B 0C 1D 2E 3F 4A 5B` — 그 UUID의 SMBIOS 리틀엔디언 꼴 그대로다. QEMU `virt`는 `-uuid`를 펌웨어 SMBIOS 표에
+  넘기므로 게스트 `/sys/class/dmi/id/product_uuid` = VM id이고 **`-smbios type=1,uuid=`는 달지 않는다**(명령줄 그대로).
+- `qemu-it`은 게스트 없이 QMP로 본다(이 Mac): 컨트롤러만 둔 VM에 LUN 2~4 핫 붙이기(serial·WWN), 다시 붙이기 `AlreadyPresent`, `info qtree`의 `serial`·`wwn`·
+  `lun`, LUN 3·1 떼고 3 다시 붙이기. 게스트 `/dev/disk/by-id/wwn-0x…`와 붙인 채 라이브 마이그레이션은 88-11 e2e(svc01 TCG·탐침)로 미룬다.
+
+### 88-1 리뷰 1
+- Mock의 "버스 없음" 오류가 컨트롤러 이름을 글자로 적던 것을 `cmdline::SCSI_CONTROLLER`로(이름이 바뀌어도 실제 QEMU와 같은 글).
+- 본 것(고칠 것 없음): 칸 없는 VM의 명령줄 고정물이 그대로(기존 스냅숏 바뀜 0), 실행 중 디스크의 serial·WWN 바꾸기는 지금 규칙대로 409 `vm_running`(게스트가
+  보는 바뀜 — 붙일 때만 단다), OVF 내보내기는 virtio-blk처럼 SCSI 컨트롤러에 둔다, 복제가 serial·WWN을 그대로 옮기는 것은 VM 안에서만 겹치지 않으면 된다(설계 §6).
+
+### 88-1 시험
+- 이 Mac: types·qemu·driver·reconciler·api·orbivisord·orbivisorctl·cluster 5,220개 통과(새: types 6 — 칸 왕복·WWN 꼴·검사 표·scsi 포트 없음·컨트롤러 보류·배치 왕복,
+  qemu 6 — 칸 없음 바이트 같음·x86/aarch64 scsi 고정물·컨트롤러만·WWN은 scsi만, reconciler 1, api 2 `vm_disks.rs`), `qemu-it` `scsi_luns_are_hotplugged_without_root_ports`
+  (QEMU 11.1 HVF). fmt·clippy `-D warnings` 깨끗.

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbivisor_qemu::QmpError;
+use orbivisor_qemu::cmdline::SCSI_CONTROLLER;
 use orbivisor_types::backup::{BITMAP_PREFIX, is_backup_bitmap};
 use orbivisor_types::cloud_init::CloudInitSeed;
 use orbivisor_types::cpu::{Bits, CatalogModel, CpuCatalogSpec};
@@ -2954,7 +2955,7 @@ impl Hypervisor for MockHypervisor {
             if !hot.scsi {
                 return Err(qmp_error(
                     "GenericError",
-                    format!("Bus '{}.0' not found", "vscsi0"),
+                    format!("Bus '{SCSI_CONTROLLER}.0' not found"),
                 ));
             }
             hot.devices.insert(dev, Some(NO_PORT));
