@@ -1,0 +1,144 @@
+{{- $kubelet := .Values.node.kubeletDir }}
+{{- $plugin := printf "%s/plugins/csi.orbivisor.io" $kubelet }}
+# The node plugin: privileged (mounts, /dev, /sys), no Orbivisor credentials and no Kubernetes API
+# token (design §13) — it finds the disk the controller attached by the publish context.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: orbivisor-csi-node
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbivisor-csi.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orbivisor-csi
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: node
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        {{- include "orbivisor-csi.labels" . | nindent 8 }}
+        app.kubernetes.io/component: node
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.node.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.node.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: orbivisor-csi
+          image: {{ printf "%s:%s" .Values.image.nodeRepository (include "orbivisor-csi.tag" .) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --mode=node
+            - --endpoint=unix:///csi/csi.sock
+            - --region={{ include "orbivisor-csi.region" . }}
+            - --max-volumes-per-node={{ .Values.node.maxVolumesPerNode }}
+            {{- if .Values.node.hostTopologyFile }}
+            - --host-topology-file=/etc/orbivisor-csi/host
+            {{- end }}
+          ports:
+            - name: healthz
+              containerPort: {{ .Values.node.healthPort }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          securityContext:
+            privileged: true
+          {{- with .Values.node.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: plugin-dir
+              mountPath: /csi
+            - name: kubelet-dir
+              mountPath: {{ $kubelet }}
+              mountPropagation: Bidirectional
+            - name: dev
+              mountPath: /dev
+            - name: sys
+              mountPath: /sys
+            {{- if .Values.node.hostTopologyFile }}
+            - name: host-topology
+              mountPath: /etc/orbivisor-csi/host
+              readOnly: true
+            {{- end }}
+        - name: node-driver-registrar
+          image: {{ include "orbivisor-csi.sidecar" .Values.sidecars.nodeDriverRegistrar }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --kubelet-registration-path={{ $plugin }}/csi.sock
+            - --v=2
+          livenessProbe:
+            exec:
+              command:
+                - /csi-node-driver-registrar
+                - --kubelet-registration-path={{ $plugin }}/csi.sock
+                - --mode=kubelet-registration-probe
+            initialDelaySeconds: 30
+            timeoutSeconds: 15
+          securityContext:
+            {{- include "orbivisor-csi.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: plugin-dir
+              mountPath: /csi
+            - name: registration-dir
+              mountPath: /registration
+        - name: liveness-probe
+          image: {{ include "orbivisor-csi.sidecar" .Values.sidecars.livenessProbe }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --health-port={{ .Values.node.healthPort }}
+          securityContext:
+            {{- include "orbivisor-csi.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: plugin-dir
+              mountPath: /csi
+      volumes:
+        - name: plugin-dir
+          hostPath:
+            path: {{ $plugin }}
+            type: DirectoryOrCreate
+        - name: registration-dir
+          hostPath:
+            path: {{ $kubelet }}/plugins_registry
+            type: Directory
+        - name: kubelet-dir
+          hostPath:
+            path: {{ $kubelet }}
+            type: Directory
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory
+        - name: sys
+          hostPath:
+            path: /sys
+            type: Directory
+        {{- if .Values.node.hostTopologyFile }}
+        - name: host-topology
+          hostPath:
+            path: {{ .Values.node.hostTopologyFile }}
+            type: File
+        {{- end }}

@@ -41,10 +41,13 @@ openapi:
 test-devserver: devserver openapi
 	ORBIVISOR_DEVSERVER=$(DEVSERVER) ORBIVISOR_OPENAPI=$(OPENAPI) go test -count=1 ./...
 
-# One image per command (docker buildx; not pushed)
+# One image per command, and the CSI node plugin's (docker buildx; not pushed)
 images:
 	@for c in $(COMPONENTS); do \
 		docker buildx build --platform $(PLATFORMS) --build-arg COMPONENT=$$c --build-arg VERSION=$(VERSION) \
 			--build-arg GO_IMAGE=$(GO_IMAGE) --build-arg DISTROLESS_IMAGE=$(DISTROLESS_IMAGE) \
 			-t $$c:$(VERSION) . || exit 1; \
 	done
+	docker buildx build --platform $(PLATFORMS) --target csi-node --build-arg COMPONENT=orbivisor-csi \
+		--build-arg VERSION=$(VERSION) --build-arg GO_IMAGE=$(GO_IMAGE) --build-arg NODE_BASE_IMAGE=$(NODE_BASE_IMAGE) \
+		-t orbivisor-csi-node:$(VERSION) .

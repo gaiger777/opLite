@@ -1,0 +1,26 @@
+{{- if .Values.storageClass.create }}
+{{- $sc := .Values.storageClass }}
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ $sc.name }}
+  labels:
+    {{- include "orbivisor-csi.labels" . | nindent 4 }}
+  {{- if $sc.isDefault }}
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+  {{- end }}
+provisioner: csi.orbivisor.io
+parameters:
+  pool: {{ required "storageClass.pool is required: a shared Orbivisor storage pool (or storageClass.create=false)" $sc.pool | quote }}
+  csi.storage.k8s.io/fstype: {{ $sc.fsType }}
+  {{- with $sc.format }}
+  format: {{ . }}
+  {{- end }}
+  {{- with $sc.bus }}
+  bus: {{ . }}
+  {{- end }}
+reclaimPolicy: {{ $sc.reclaimPolicy }}
+allowVolumeExpansion: {{ $sc.allowVolumeExpansion }}
+volumeBindingMode: {{ $sc.volumeBindingMode }}
+{{- end }}

@@ -2,7 +2,6 @@ package csi
 
 import (
 	"context"
-	"flag"
 	"io"
 	"log/slog"
 	"os"
@@ -17,55 +16,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/gaiger777/opLite/k8s/internal/naming"
 	"github.com/gaiger777/opLite/k8s/internal/orbtest"
 )
-
-// stubNode is the node service csi-sanity needs to run the controller tests (88-6): NodeGetInfo names
-// a devserver VM (the node the controller attaches to) with the region topology; unpublish and
-// unstage — csi-sanity's cleanup — have nothing to undo. Staging, publishing, stats and expansion
-// are the real node plugin's (88-7); csi-sanity's "Node Service" tests are skipped here.
-type stubNode struct {
-	csi.UnimplementedNodeServer
-	csi.UnimplementedIdentityServer
-	nodeID, region string
-}
-
-func (n *stubNode) NodeGetInfo(context.Context, *csi.NodeGetInfoRequest) (*csi.NodeGetInfoResponse, error) {
-	return &csi.NodeGetInfoResponse{
-		NodeId:             n.nodeID,
-		MaxVolumesPerNode:  32,
-		AccessibleTopology: &csi.Topology{Segments: map[string]string{naming.TopologyRegion: n.region}},
-	}, nil
-}
-
-func (n *stubNode) NodeGetCapabilities(context.Context, *csi.NodeGetCapabilitiesRequest) (*csi.NodeGetCapabilitiesResponse, error) {
-	return &csi.NodeGetCapabilitiesResponse{}, nil
-}
-
-func (n *stubNode) NodeUnpublishVolume(context.Context, *csi.NodeUnpublishVolumeRequest) (*csi.NodeUnpublishVolumeResponse, error) {
-	return &csi.NodeUnpublishVolumeResponse{}, nil
-}
-
-func (n *stubNode) NodeUnstageVolume(context.Context, *csi.NodeUnstageVolumeRequest) (*csi.NodeUnstageVolumeResponse, error) {
-	return &csi.NodeUnstageVolumeResponse{}, nil
-}
-
-func (n *stubNode) GetPluginCapabilities(context.Context, *csi.GetPluginCapabilitiesRequest) (*csi.GetPluginCapabilitiesResponse, error) {
-	return &csi.GetPluginCapabilitiesResponse{Capabilities: []*csi.PluginCapability{{Type: &csi.PluginCapability_Service_{
-		Service: &csi.PluginCapability_Service{Type: csi.PluginCapability_Service_VOLUME_ACCESSIBILITY_CONSTRAINTS},
-	}}}}, nil
-}
-
-func (n *stubNode) Probe(context.Context, *csi.ProbeRequest) (*csi.ProbeResponse, error) {
-	return &csi.ProbeResponse{Ready: wrapperspb.Bool(true)}, nil
-}
-
-func (n *stubNode) GetPluginInfo(context.Context, *csi.GetPluginInfoRequest) (*csi.GetPluginInfoResponse, error) {
-	return &csi.GetPluginInfoResponse{Name: naming.DriverName, VendorVersion: "test"}, nil
-}
 
 // env is a devserver with cluster c1's credentials, a running VM of c1 and a controller serving on a
 // unix socket.
@@ -104,6 +58,9 @@ func startEnv(t *testing.T, devserverArgs ...string) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if dir, err = filepath.EvalSymlinks(dir); err != nil { // FakeMounter matches resolved paths
+		t.Fatal(err)
+	}
 	e := &env{srv: s, creds: creds, driver: d, vm: vm, dir: dir, controller: "unix://" + filepath.Join(dir, "controller.sock")}
 	gs := NewServer(quietLog())
 	d.Register(gs)
@@ -128,13 +85,21 @@ func startEnv(t *testing.T, devserverArgs ...string) *env {
 	return e
 }
 
-// serveNode serves the stub node service and returns its endpoint.
+// serveNode serves the node plugin on fakes (devices that appear when looked for, mount-utils'
+// FakeMounter) as the devserver VM, and returns its endpoint.
 func (e *env) serveNode(t *testing.T) string {
 	endpoint := "unix://" + filepath.Join(e.dir, "node.sock")
-	gs := grpc.NewServer()
-	n := &stubNode{nodeID: e.vm, region: e.driver.Region()}
-	csi.RegisterNodeServer(gs, n)
-	csi.RegisterIdentityServer(gs, n)
+	devs := &fakeDevices{dir: filepath.Join(e.dir, "dev")}
+	if err := os.Mkdir(devs.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n, err := NewNode(NodeConfig{Region: e.driver.Region(), MaxVolumesPerNode: DefaultMaxVolumesPerNode}, "test",
+		devs, fakeDMI(e.vm), newFakeMounter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := NewServer(quietLog())
+	n.Register(gs)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	l, err := Listen(endpoint)
@@ -146,10 +111,11 @@ func (e *env) serveNode(t *testing.T) string {
 	return endpoint
 }
 
-// csi-sanity v5.6 against orbivisor-devserver: identity, controller (create/delete with idempotency,
-// sources, publish/unpublish, validate, expand, list with paging), snapshots. The "Node Service" tests
-// are skipped (88-7 brings the node plugin); the rest needs no node but NodeGetInfo.
-func TestSanityController(t *testing.T) {
+// csi-sanity v5.6 against orbivisor-devserver, all of it: identity, controller (create/delete with
+// idempotency, sources, publish/unpublish, validate, expand, list with paging), snapshots, and the
+// node service on fakes — stage/publish/stats/expand/health with the publish_context the controller
+// returns, the node id the devserver VM's.
+func TestSanity(t *testing.T) {
 	e := startEnv(t)
 	node := e.serveNode(t)
 	cfg := sanity.NewTestConfig()
@@ -160,9 +126,6 @@ func TestSanityController(t *testing.T) {
 	cfg.TestVolumeParameters = map[string]string{ParamPool: "local"}
 	cfg.TestVolumeSize = GiB
 	cfg.TestVolumeExpandSize = 2 * GiB
-	if err := flag.Set("ginkgo.skip", "Node Service"); err != nil {
-		t.Fatal(err)
-	}
 	sanity.Test(t, cfg)
 }
 

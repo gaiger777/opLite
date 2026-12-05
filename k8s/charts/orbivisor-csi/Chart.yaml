@@ -1,0 +1,9 @@
+apiVersion: v2
+name: orbivisor-csi
+description: Orbivisor CSI driver (csi.orbivisor.io) — PVCs as Orbivisor volumes attached to the node VMs
+type: application
+# The chart and the driver share Orbivisor's version (design §14.2); `dev` until a release tags it.
+version: 0.1.0
+appVersion: dev
+kubeVersion: ">=1.34.0-0"
+keywords: [csi, storage, orbivisor]

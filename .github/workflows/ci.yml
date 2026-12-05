@@ -1082,11 +1082,17 @@ jobs:
       - name: go mod verify, gofmt, go vet, staticcheck, govulncheck
         working-directory: k8s
         run: make fmt vet lint vuln
-      - name: Unit tests, schema match (OpenAPI) and tests against orbivisor-devserver
+      # 계획 88-7: helm lint·helm template 고정물(charts 시험 — 판은 k8s/versions.env HELM_VERSION)
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
+      - name: Unit tests, schema match (OpenAPI), chart fixtures and tests against orbivisor-devserver (csi-sanity)
         working-directory: k8s
         run: go test -count=1 -timeout 30m ./...
+      # the CSI node image installs its file system tools for arm64 too (RUN under emulation)
+      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - name: Images (distroless, linux/amd64 + linux/arm64; built, not pushed)
+      - name: Images (distroless + the CSI node image, linux/amd64 + linux/arm64; built, not pushed)
         working-directory: k8s
         run: make images VERSION=ci
 

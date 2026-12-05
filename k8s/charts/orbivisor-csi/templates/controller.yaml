@@ -1,0 +1,166 @@
+{{- $timeout := .Values.controller.timeout }}
+{{- $v := .Values.controller.logLevel }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orbivisor-csi-controller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orbivisor-csi.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+spec:
+  replicas: {{ .Values.controller.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orbivisor-csi
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: controller
+  template:
+    metadata:
+      labels:
+        {{- include "orbivisor-csi.labels" . | nindent 8 }}
+        app.kubernetes.io/component: controller
+    spec:
+      serviceAccountName: orbivisor-csi-controller
+      priorityClassName: system-cluster-critical
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        {{- with .Values.controller.affinity }}
+        {{- toYaml . | nindent 8 }}
+        {{- else }}
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: orbivisor-csi
+                    app.kubernetes.io/component: controller
+        {{- end }}
+      {{- with .Values.controller.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.controller.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: orbivisor-csi
+          image: {{ printf "%s:%s" .Values.image.repository (include "orbivisor-csi.tag" .) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --mode=controller
+            - --endpoint=unix:///csi/csi.sock
+            - --config=/etc/orbivisor-csi/config.yaml
+          ports:
+            - name: healthz
+              containerPort: {{ .Values.controller.healthPort }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          securityContext:
+            {{- include "orbivisor-csi.containerSecurity" . | nindent 12 }}
+          {{- with .Values.controller.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+            - name: config
+              mountPath: /etc/orbivisor-csi
+              readOnly: true
+        - name: csi-provisioner
+          image: {{ include "orbivisor-csi.sidecar" .Values.sidecars.provisioner }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --v={{ $v }}
+            - --timeout={{ $timeout }}
+            - --leader-election
+            - --leader-election-namespace={{ .Release.Namespace }}
+            - --feature-gates=Topology=true
+            - --extra-create-metadata
+            - --default-fstype=ext4
+          securityContext:
+            {{- include "orbivisor-csi.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+        - name: csi-attacher
+          image: {{ include "orbivisor-csi.sidecar" .Values.sidecars.attacher }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --v={{ $v }}
+            - --timeout={{ $timeout }}
+            - --leader-election
+            - --leader-election-namespace={{ .Release.Namespace }}
+          securityContext:
+            {{- include "orbivisor-csi.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+        - name: csi-resizer
+          image: {{ include "orbivisor-csi.sidecar" .Values.sidecars.resizer }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --v={{ $v }}
+            - --timeout={{ $timeout }}
+            - --leader-election
+            - --leader-election-namespace={{ .Release.Namespace }}
+            - --handle-volume-inuse-error=false
+          securityContext:
+            {{- include "orbivisor-csi.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+        {{- if .Values.snapshots.enabled }}
+        - name: csi-snapshotter
+          image: {{ include "orbivisor-csi.sidecar" .Values.sidecars.snapshotter }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --v={{ $v }}
+            - --timeout={{ $timeout }}
+            - --leader-election
+            - --leader-election-namespace={{ .Release.Namespace }}
+            - --extra-create-metadata
+          securityContext:
+            {{- include "orbivisor-csi.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+        {{- end }}
+        - name: liveness-probe
+          image: {{ include "orbivisor-csi.sidecar" .Values.sidecars.livenessProbe }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --health-port={{ .Values.controller.healthPort }}
+          securityContext:
+            {{- include "orbivisor-csi.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+      volumes:
+        - name: socket-dir
+          emptyDir: {}
+        - name: config
+          secret:
+            secretName: {{ .Values.secretName }}
+            items:
+              - key: config.yaml
+                path: config.yaml
