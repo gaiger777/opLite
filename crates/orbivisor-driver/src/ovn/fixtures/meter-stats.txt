@@ -1,0 +1,15 @@
+OFPST_METER reply (OF1.5) (xid=0x2):
+meter:4 flow_count:0 packet_in_count:1 byte_in_count:54 duration:31.174s bands:
+0: packet_count:0 byte_count:0
+
+meter:1 flow_count:0 packet_in_count:1 byte_in_count:54 duration:31.196s bands:
+0: packet_count:0 byte_count:0
+
+meter:5 flow_count:0 packet_in_count:903 byte_in_count:95614 duration:31.170s bands:
+0: packet_count:697 byte_count:73882
+
+meter:2 flow_count:0 packet_in_count:901 byte_in_count:95506 duration:31.189s bands:
+0: packet_count:697 byte_count:73882
+
+meter:3 flow_count:0 packet_in_count:0 byte_in_count:0 duration:31.181s bands:
+0: packet_count:0 byte_count:0

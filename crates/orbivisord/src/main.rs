@@ -27,6 +27,9 @@ mod fault;
 mod fence_watch;
 mod file_restore;
 mod firewall;
+// 계획 89-4: SDN NIC 흐름 기록 출처. 수집기 틀(계획 89-3)에 잇기 전까지 쓰는 곳이 시험뿐이다 — 이을 때 이 allow를 뺀다.
+#[allow(dead_code)]
+mod flows;
 mod guest;
 mod hardware;
 mod host;

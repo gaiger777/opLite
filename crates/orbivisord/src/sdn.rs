@@ -495,6 +495,11 @@ impl Agent {
                 Some(_) => {}
                 None => errors.push("this node has no underlay address".into()),
             }
+            // 흐름 관측(계획 89-4): ACL 기록을 로그 파일에 info로(멱등 — 배포판 설정·ovn-controller 다시 시작에도). 기록
+            // ACL이 없으면 쓰는 줄이 없다. 실패는 chassis 상태(`Down`)가 이미 알리므로 경고 줄만.
+            if let Err(e) = host.ensure_acl_log().await {
+                tracing::warn!(error = %e, "cannot set the OVN ACL log level");
+            }
             match host.remove_stale_ports(&self.running_taps()).await {
                 Ok(removed) if !removed.is_empty() => {
                     tracing::info!(ports = ?removed, "removed stale OVS ports")
