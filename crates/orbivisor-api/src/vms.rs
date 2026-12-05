@@ -16,8 +16,8 @@ use orbivisor_types::crypt::{CRYPT_SALT_CHARS, sha512_crypt};
 use orbivisor_types::hotplug;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
-    AI_ASSISTANT, FAST_HA, FOLDERS, GUEST_AGENT, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA,
-    NODE_REPLICATION, Node, NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
+    AI_ASSISTANT, DISK_ATTACH, DISK_IDS, FAST_HA, FOLDERS, GUEST_AGENT, HA_PLACEMENT, HOTPLUG,
+    INSTALL_MEDIA, NODE_REPLICATION, Node, NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
 };
 use orbivisor_types::placement::PlacementRuleSpec;
 use orbivisor_types::resource::{
@@ -348,6 +348,21 @@ pub(crate) fn prepare_with(
     }
     if spec.guest_agent.is_some() {
         require_feature(&state.cluster, GUEST_AGENT)?;
+    }
+    // 디스크 serial·WWN·scsi 버스·디스크 컨트롤러는 옛 노드가 풀지 못한다(계획 88).
+    if spec.uses_disk_ids() {
+        require_feature(&state.cluster, DISK_IDS)?;
+    }
+    if spec.uses_disk_attach() {
+        require_feature(&state.cluster, DISK_ATTACH)?;
+    }
+    // instance-id = VM id(계획 88-4)는 옛 노드가 풀지 못한다.
+    if spec
+        .cloud_init
+        .as_ref()
+        .is_some_and(|c| !c.instance_id.is_content())
+    {
+        require_feature(&state.cluster, orbivisor_types::node::K8S_INTEGRATION)?;
     }
     // `host`·`max` 밖의 CPU 모델과 플래그는 옛 노드가 풀지 못한다(계획 63, 검증보다 먼저).
     crate::cpu::require_cpu_feature(&state.cluster, &spec.cpu.model, &spec.cpu.flags)?;
@@ -776,10 +791,13 @@ pub(crate) fn crypt_password(password: &str) -> String {
     sha512_crypt(password.as_bytes(), &salt)
 }
 
-/// 응답에서 cloud-init 비밀번호(해시)를 [`PASSWORD_MASK`]로 가린다(watch의 규칙 — 해시도 내보내지 않는다).
+/// 응답에서 cloud-init 비밀번호(해시)와 `user_data`(계획 88 §13 — 부트스트랩 비밀이 든다)를 [`PASSWORD_MASK`]로 가린다(watch의
+/// 규칙 — 해시도 내보내지 않는다). 가린 `user_data`를 되보내면 저장된 값을 둔다([`keep_masked_data`]).
 pub(crate) fn mask_password(spec: &mut VmSpec) {
-    if let Some(password) = spec.cloud_init.as_mut().and_then(|c| c.password.as_mut()) {
-        *password = PASSWORD_MASK.into();
+    if let Some(ci) = spec.cloud_init.as_mut() {
+        for secret in [&mut ci.password, &mut ci.user_data].into_iter().flatten() {
+            *secret = PASSWORD_MASK.into();
+        }
     }
 }
 
@@ -802,8 +820,8 @@ pub(crate) fn writes_vm(state: &AppState, principal: &Principal, target: AuthzTa
     state.authz.allows(principal, Privilege::VmConfig, target)
 }
 
-/// 주체 `principal`에게 낼 VM 스펙(그 VM은 `target`): 비밀번호는 늘 가리고, 그 VM의 설정 권한이 없으면
-/// user-data·vendor-data도 가린다.
+/// 주체 `principal`에게 낼 VM 스펙(그 VM은 `target`): 비밀번호·user-data는 늘 가리고, 그 VM의 설정 권한이 없으면
+/// vendor-data도 가린다.
 pub(crate) fn mask_spec(
     state: &AppState,
     principal: &Principal,
@@ -836,6 +854,15 @@ pub(crate) fn check_attachments(
     let had_disk = |name: &str| current.is_some_and(|c| c.disks.iter().any(|d| d.volume == name));
     state.authz.require_volumes(
         principal,
+        spec.disks
+            .iter()
+            .map(|d| d.volume.as_str())
+            .filter(|v| !had_disk(v)),
+    )?;
+    // 울타리 토큰(계획 88)은 울타리 안의 볼륨만 붙인다.
+    crate::fence::require_volumes(
+        state,
+        crate::fence::of(state, principal)?.as_ref(),
         spec.disks
             .iter()
             .map(|d| d.volume.as_str())
@@ -1267,6 +1294,10 @@ pub async fn create_vm(
     crate::quota::precheck_vm(&state.cluster, None, &req.spec)?;
     let mut vm: Vm = Resource::new(req.name, req.spec);
     vm.labels = req.labels;
+    crate::fence::label_new(
+        crate::fence::of(&state, &principal)?.as_ref(),
+        &mut vm.labels,
+    )?;
     set_migrated_from(&mut vm.labels, migrated);
     // 부하는 잠그기 전에 읽는다(리더가 아니면 리더에 물을 수 있다). 켜진 채 노드 없이 만들 때만 노드를 고른다.
     let picks = vm.spec.power == PowerState::Running && vm.spec.node.is_none();
@@ -1386,9 +1417,11 @@ fn warning_header(spec: &VmSpec) -> HeaderMap {
 ///
 /// 모든 노드가 `hotplug`를 알면 실행 중인 VM의 하드웨어(CPU·메모리·상한·펌웨어·머신·디스크·NIC) 변경은 핫플러그
 /// Task(`vm-hotplug`)를 만들고 그 id를 응답 헤더 `orbivisor-task`로 준다. 상한 안의 vCPU(`cpu.cores`)·메모리, 끝에
-/// 붙이는 virtio-blk 디스크·NIC, 실행 중 붙인 것을 끝에서 떼기는 바로 하고, 나머지는 `status.hardware.pending`(다음
-/// 재시작 때 적용)에 남는다. 부팅 때 단 디스크·NIC 떼기, 가운데 떼기, 순서·버스·MAC·모델·네트워크 바꾸기, SATA 디스크
-/// 붙이기는 409 `vm_running`, 핫플러그 없이 켠 VM이나 빈 루트 포트가 없을 때의 디스크·NIC 붙이기·떼기는 409
+/// 붙이는 virtio-blk·scsi 디스크·NIC, 실행 중 붙인 것을 끝에서 떼기는 바로 하고, 나머지는 `status.hardware.pending`(다음
+/// 재시작 때 적용)에 남는다. 실행 중 붙인 디스크와 scsi 디스크(켤 때 단 것도)는 가운데서도 뗀다(계획 88 — 모든 노드가
+/// `disk-attach`를 알아야 하고 아니면 409 `cluster_upgrading`). 부팅 때 단 virtio-blk·SATA 디스크·NIC 떼기, NIC 가운데 떼기,
+/// 순서·버스·MAC·모델·네트워크 바꾸기, SATA 디스크 붙이기는 409 `vm_running`, 핫플러그 없이 켠 VM이나 빈 루트 포트가 없을 때의
+/// 디스크·NIC 붙이기·떼기는 409
 /// `hotplug_unavailable`, 켜거나 끄는 중이거나 앞의 핫플러그 Task가 끝나지 않았으면 409 `vm_busy`, 메모리를 바로
 /// 늘릴 미할당 메모리가 노드에 없으면 409 `no_capacity`다. 같은 PUT으로 끄는(`power: stopped`) VM의 하드웨어 변경은
 /// Task 없이 다음 시작부터 적용된다. 기능이 모자라거나 켜져 있어야 하지만 QEMU가 없는 VM(실패, 다시 켜기를
@@ -1434,6 +1467,8 @@ pub async fn update_vm(
     Json(req): Json<UpdateRequest<VmSpec>>,
 ) -> Result<(HeaderMap, Json<Vm>), ApiError> {
     let expected = if_match(&headers)?;
+    // 울타리 토큰(계획 88)은 울타리 레이블을 지우거나 바꾸지 못한다(VM이 울타리 안인지는 경로표가 봤다).
+    crate::fence::require_kept(crate::fence::of(&state, &principal)?.as_ref(), &req.labels)?;
     let picks = req.spec.power == PowerState::Running && req.spec.node.is_none();
     // 감사 설명의 CPU·NUMA 부분(계획 63·64): 바꾸기 전 스펙
     let before = std::sync::Mutex::new(None);
@@ -1496,7 +1531,7 @@ pub async fn update_vm(
 /// VM `key`의 스펙과 레이블을 `edit`(지금 VM → 새 스펙·레이블)으로 바꿔 쓴다: [`update_vm`]의 검사와 실행 중
 /// 하드웨어 변경의 핫플러그 Task. 응답 헤더(`orbivisor-task`·`orbivisor-warning`)와 가린 VM을 돌려준다. `picks`면
 /// 노드를 고를 때 쓸 부하를 읽는다.
-async fn write_spec(
+pub(crate) async fn write_spec(
     state: &AppState,
     key: &str,
     expected: Option<u64>,
@@ -1996,8 +2031,37 @@ fn check_hot_change(state: &AppState, vm: &Vm, spec: &VmSpec) -> Result<(), ApiE
     let caps = node.and_then(|n| n.status.hotplug).unwrap_or_default();
     let plan =
         hotplug::plan(vm.id, &vm.name, spec, hw, caps).map_err(|e| device_error(vm, hw, e))?;
+    check_middle_removal(state, hw, &plan)?;
     check_hot_boot_order(vm, spec, hw, &plan)?;
     check_hotplug_memory(&inv, vm, hw, node, &plan)
+}
+
+/// 실행 중 가운데 디스크 떼기(계획 88 — 켤 때 단 scsi 디스크나 뒤에 남는 디스크가 있는 떼기)는 배치에 QEMU 번호 표
+/// (`disk_slots`)를 남기므로 모든 노드가 `disk-attach`를 알아야 한다(409 `cluster_upgrading`). 끝에서 떼기는 지금 그대로다.
+fn check_middle_removal(
+    state: &AppState,
+    hw: &RunningHardware,
+    plan: &hotplug::Plan,
+) -> Result<(), ApiError> {
+    let removed: BTreeSet<usize> = plan
+        .steps
+        .iter()
+        .filter_map(|s| match s {
+            hotplug::Step::RemoveDisk(i) => Some(*i),
+            _ => None,
+        })
+        .collect();
+    let boot = hw
+        .layout
+        .as_ref()
+        .map_or(hw.disks.len(), |l| usize::from(l.boot_disks));
+    let middle = removed
+        .iter()
+        .any(|&i| i < boot || (i + 1..hw.disks.len()).any(|k| !removed.contains(&k)));
+    if middle {
+        require_feature(&state.cluster, DISK_ATTACH)?;
+    }
+    Ok(())
 }
 
 /// 실행 중 붙일 디스크의 `boot_order`가 도는 QEMU의 `bootindex`(켤 때 단 디스크·CD로 셈한 실제 순서 — CD에는 값을
@@ -2094,6 +2158,13 @@ fn device_error(vm: &Vm, hw: &RunningHardware, e: hotplug::DeviceError) -> ApiEr
             format!(
                 "no free hotplug port ({} in use); restart VM {:?} to add more disks or NICs while it runs",
                 hw.layout.as_ref().map_or(0, |l| l.ports),
+                vm.name
+            ),
+        ),
+        DeviceError::NoScsiController => ApiError::conflict(
+            "hotplug_unavailable",
+            format!(
+                "VM {:?} was started without a SCSI controller; set scsi_controller and restart it once to add SCSI disks while it runs",
                 vm.name
             ),
         ),
@@ -3124,6 +3195,25 @@ async fn check_migration(
         require_feature(&state.cluster, "storage-migration")?;
         if first.existing {
             require_feature(&state.cluster, NODE_REPLICATION)?;
+        }
+        // 볼륨 스냅샷(계획 88)도 옮기지 않는다(태그가 디스크에 딸려 있다).
+        let (_, volume_snapshots) = state
+            .cluster
+            .list::<orbivisor_types::storage::VolumeSnapshotSpec>()?;
+        if let Some(m) = moves
+            .iter()
+            .find(|m| volume_snapshots.iter().any(|s| s.spec.volume == m.volume))
+        {
+            let volume = inv.volumes.iter().find(|v| v.id == m.volume);
+            return Err(ApiError::conflict(
+                "migration_unsupported",
+                format!(
+                    "disk {:?} of VM {:?} has volume snapshots and is on node-local pool {:?}; volume snapshots are not copied, delete them first",
+                    volume.map_or("", |v| v.name.as_str()),
+                    vm.name,
+                    volume.map_or("", |v| v.spec.pool.as_str()),
+                ),
+            ));
         }
         if count_snapshots(state, vm.id)? > 0 {
             let volume = inv.volumes.iter().find(|v| v.id == first.volume);

@@ -32,6 +32,7 @@ mod drain;
 mod drift;
 pub mod error;
 mod fan_out;
+mod fence;
 pub mod file_restore;
 mod firmware;
 mod folders;
@@ -107,6 +108,7 @@ mod usage;
 pub mod users;
 pub mod vip;
 mod vm_checks;
+mod vm_disks;
 pub mod vm_exports;
 mod vm_firmware;
 pub mod vm_imports;
@@ -115,6 +117,7 @@ pub mod vmware;
 pub mod vmware_migrations;
 mod vmware_scheduler;
 pub mod vmware_sources;
+mod volume_snapshots;
 pub mod volume_usage;
 mod volumes;
 mod watch;
@@ -464,6 +467,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(vms::vm_action))
         .routes(routes!(vms::migrate_vm))
         .routes(routes!(vms::cdrom_media))
+        .routes(routes!(vm_disks::attach_disk))
+        .routes(routes!(vm_disks::detach_disk))
         .routes(routes!(vms::replicate_vm))
         .routes(routes!(vms::convert_template, vms::untemplate_vm))
         .routes(routes!(vm_firmware::reset_firmware))
@@ -628,6 +633,14 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(r::get_volume, volumes::delete_volume))
         .routes(routes!(volumes::resize_volume))
         .routes(routes!(volumes::flatten_volume))
+        .routes(routes!(
+            r::list_volume_snapshots,
+            volume_snapshots::create_volume_snapshot
+        ))
+        .routes(routes!(
+            r::get_volume_snapshot,
+            volume_snapshots::delete_volume_snapshot
+        ))
         .routes(routes!(images::list_catalog, images::add_catalog_image))
         .routes(routes!(images::remove_catalog_image))
         .routes(routes!(images::download_catalog_image))

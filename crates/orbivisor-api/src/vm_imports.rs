@@ -764,6 +764,9 @@ pub(crate) fn import_spec(
         .iter()
         .enumerate()
         .map(|(i, volume)| DiskSpec {
+            read_only: false,
+            serial: None,
+            wwn: None,
             volume: volume.clone(),
             bus,
             boot_order: (i == 0).then_some(1),
@@ -790,6 +793,7 @@ pub(crate) fn import_spec(
         })
         .collect::<Result<_, String>>()?;
     let mut spec = VmSpec {
+        scsi_controller: false,
         hugepages: None,
         numa: None,
         cpu: CpuSpec {

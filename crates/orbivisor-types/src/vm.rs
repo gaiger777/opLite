@@ -117,6 +117,11 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub hugepages: Option<PageSize>,
+    /// scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+    /// 디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub scsi_controller: bool,
 }
 
 /// VM의 게스트 에이전트 설정(계획 59). JSON `{}`은 기본값 그대로 켠다는 뜻이고, 기본값인 칸은 쓰지 않는다.
@@ -423,6 +428,7 @@ impl VmSpec {
                 return Err(ValidationError::DuplicateBootOrder(order));
             }
         }
+        validate_disk_ids(&self.disks)?;
         let (disks, cdroms) = boot_slots(&self.disk_boot_orders(), &self.cdrom_boot_orders());
         if disks
             .iter()
@@ -513,6 +519,25 @@ impl VmSpec {
         Ok(())
     }
 
+    /// virtio-scsi 컨트롤러를 켤 때 두는지(계획 88): `scsi_controller`이거나 scsi 디스크가 있다.
+    pub fn wants_scsi_controller(&self) -> bool {
+        self.scsi_controller || self.disks.iter().any(|d| d.bus == DiskBus::Scsi)
+    }
+
+    /// 계획 88의 디스크 칸(serial·WWN·scsi 버스·`scsi_controller`)을 쓰는지. 쓰면 모든 노드가 `disk-ids`를 알아야 한다.
+    pub fn uses_disk_ids(&self) -> bool {
+        self.scsi_controller
+            || self
+                .disks
+                .iter()
+                .any(|d| d.serial.is_some() || d.wwn.is_some() || d.bus == DiskBus::Scsi)
+    }
+
+    /// 계획 88-2의 디스크 칸(`read_only`)을 쓰는지. 쓰면 모든 노드가 `disk-attach`를 알아야 한다.
+    pub fn uses_disk_attach(&self) -> bool {
+        self.disks.iter().any(|d| d.read_only)
+    }
+
     /// 게스트 에이전트 채널을 다는지(계획 59): `guest_agent`가 있거나 HA 게스트 감시(`ha.guest_watch`)가 있다.
     pub fn agent_channel(&self) -> bool {
         self.guest_agent.is_some() || self.ha.as_ref().is_some_and(|ha| ha.guest_watch.is_some())
@@ -567,6 +592,36 @@ impl VmSpec {
                     .any(|net| net.name == n.network && net.spec.is_sdn())
         })
     }
+}
+
+/// 디스크 serial·WWN 검사(계획 88): 꼴, SATA는 WWN 없음, 한 VM 안에서 겹치지 않음
+fn validate_disk_ids(disks: &[DiskSpec]) -> Result<(), ValidationError> {
+    let mut serials = BTreeSet::new();
+    let mut wwns = BTreeSet::new();
+    for disk in disks {
+        if let Some(serial) = &disk.serial {
+            if !valid_disk_serial(serial) {
+                return Err(ValidationError::DiskSerial(serial.clone()));
+            }
+            if !serials.insert(serial.as_str()) {
+                return Err(ValidationError::DiskIdConflict(format!(
+                    "serial {serial:?}"
+                )));
+            }
+        }
+        if let Some(wwn) = disk.wwn {
+            if disk.bus == DiskBus::Sata {
+                return Err(ValidationError::SataWwn(disk.volume.clone()));
+            }
+            if !wwn.is_naa5() {
+                return Err(ValidationError::DiskWwn(wwn));
+            }
+            if !wwns.insert(wwn) {
+                return Err(ValidationError::DiskIdConflict(format!("WWN {wwn}")));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -650,6 +705,20 @@ pub enum ValidationError {
     /// vNUMA·CPU 정책·hugepages(계획 64)
     #[error("{0}")]
     Numa(#[from] NumaError),
+    /// 디스크 serial 꼴(계획 88)
+    #[error(
+        "disk serial {0:?} must be 1 to {MAX_DISK_SERIAL} characters from A-Z, a-z, 0-9, '.', '_' and '-'"
+    )]
+    DiskSerial(String),
+    /// NAA-5가 아닌 WWN(계획 88)
+    #[error("disk WWN {0} is not an NAA-5 WWN: its first hex digit must be 5")]
+    DiskWwn(Wwn),
+    /// SATA 디스크의 WWN(계획 88)
+    #[error("disk {0:?} is a SATA disk and cannot have a WWN")]
+    SataWwn(String),
+    /// 한 VM 안에서 겹친 serial·WWN(계획 88, 400 `disk_id_conflict`)
+    #[error("disk {0} is used by more than one disk of the VM")]
+    DiskIdConflict(String),
 }
 
 /// 실제 부팅 순서(QEMU `bootindex`): 디스크와 CD-ROM 드라이브의 `boot_order`에서 정한다. CD-ROM이 없으면 그대로다
@@ -845,6 +914,82 @@ pub struct DiskSpec {
     pub bus: DiskBus,
     #[serde(default)]
     pub boot_order: Option<u8>,
+    /// 게스트가 보는 디스크 serial(계획 88, 1~20자 `[A-Za-z0-9._-]`). 리눅스 게스트는 `/dev/disk/by-id/virtio-<serial>`
+    /// (virtio-blk)·`scsi-0QEMU_QEMU_HARDDISK_<serial>`(scsi)로 찾는다. 없으면 달지 않고(지금 명령줄 그대로) 쓰지 않아 옛 노드도
+    /// VM을 푼다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub serial: Option<String>,
+    /// 게스트가 보는 WWN(계획 88, NAA-5 — 16진 16자리이고 첫 자리가 5, JSON은 `"0x5…"` 문자열). scsi 디스크만 단다
+    /// (`/dev/disk/by-id/wwn-0x…`), SATA는 받지 않는다. 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, nullable = false, default, example = "0x5000000000000001"))]
+    pub wwn: Option<Wwn>,
+    /// 게스트에 읽기 전용으로 붙인다(계획 88 — 쿠버네티스 ReadOnlyMany 볼륨). 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub read_only: bool,
+}
+
+/// 디스크 WWN(계획 88): NAA-5 64비트 값. JSON은 자바스크립트가 정밀도를 잃지 않게 `"0x"`와 소문자 16진 16자리
+/// 문자열이다(받을 때는 `0x` 없이도, 대문자도 받는다).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Wwn(pub u64);
+
+impl Wwn {
+    /// NAA-5(IEEE Registered) 꼴인지: 맨 앞 4비트가 5다.
+    pub fn is_naa5(self) -> bool {
+        self.0 >> 60 == 5
+    }
+}
+
+impl fmt::Display for Wwn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "0x{:016x}", self.0)
+    }
+}
+
+impl FromStr for Wwn {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let hex = s
+            .strip_prefix("0x")
+            .or_else(|| s.strip_prefix("0X"))
+            .unwrap_or(s);
+        if hex.is_empty() || hex.len() > 16 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!(
+                "invalid WWN {s:?}: use up to 16 hex digits, like \"0x5000000000000001\""
+            ));
+        }
+        u64::from_str_radix(hex, 16)
+            .map(Wwn)
+            .map_err(|e| format!("invalid WWN {s:?}: {e}"))
+    }
+}
+
+impl Serialize for Wwn {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Wwn {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        s.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// 디스크 serial의 최대 길이(virtio-blk가 게스트에 주는 serial은 20바이트까지)
+pub const MAX_DISK_SERIAL: usize = 20;
+
+/// 디스크 serial이 1~[`MAX_DISK_SERIAL`]자 `[A-Za-z0-9._-]`인지(QEMU 옵션의 `,`·게스트 경로의 `/`를 막는다)
+pub fn valid_disk_serial(serial: &str) -> bool {
+    (1..=MAX_DISK_SERIAL).contains(&serial.len())
+        && serial
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// CD-ROM 드라이브. 매체는 늘 읽기 전용으로 열고, 여러 VM이 같은 ISO를 함께 넣을 수 있다.
@@ -869,6 +1014,9 @@ pub enum DiskBus {
     VirtioBlk,
     /// 드라이버 없이 설치하는 Windows 게스트용. q35에서만 쓸 수 있다.
     Sata,
+    /// virtio-scsi LUN(계획 88): VM의 virtio-scsi 컨트롤러 하나(`vscsi0`)에 `scsi-hd`로 단다. 실행 중 붙이고 떼기에 PCIe
+    /// 루트 포트를 쓰지 않는다. q35·virt 모두 쓸 수 있다.
+    Scsi,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1312,6 +1460,127 @@ mod tests {
 
     fn sample() -> VmSpec {
         serde_json::from_value(sample_json()).unwrap()
+    }
+
+    /// 계획 88: 새 디스크 칸을 쓰지 않는 스펙은 JSON이 그대로이고(옛 노드가 푼다), 쓰면 오간다. WWN은 문자열이다.
+    #[test]
+    fn disk_ids_are_omitted_when_unset_and_round_trip() {
+        let spec = sample();
+        let json = serde_json::to_value(&spec).unwrap();
+        assert_eq!(
+            json["disks"][0],
+            serde_json::json!({ "volume": "web-01-root", "bus": "virtio-blk", "boot_order": 1 })
+        );
+        assert!(json.get("scsi_controller").is_none());
+        let mut with = spec;
+        with.scsi_controller = true;
+        with.disks[0].bus = DiskBus::Scsi;
+        with.disks[0].serial = Some("ov0123".into());
+        with.disks[0].wwn = Some(Wwn(0x5000_0000_0000_00ab));
+        let json = serde_json::to_value(&with).unwrap();
+        assert_eq!(json["disks"][0]["bus"], "scsi");
+        assert_eq!(json["disks"][0]["serial"], "ov0123");
+        assert_eq!(json["disks"][0]["wwn"], "0x50000000000000ab");
+        assert_eq!(json["scsi_controller"], true);
+        assert_eq!(serde_json::from_value::<VmSpec>(json).unwrap(), with);
+    }
+
+    #[test]
+    fn wwn_parses_hex_with_or_without_prefix() {
+        assert_eq!("0x5000000000000001".parse(), Ok(Wwn(0x5000_0000_0000_0001)));
+        assert_eq!("0X5ABCDEF012345678".parse(), Ok(Wwn(0x5abc_def0_1234_5678)));
+        assert_eq!("5abcdef012345678".parse(), Ok(Wwn(0x5abc_def0_1234_5678)));
+        for bad in ["", "0x", "0x5000000000000000ff", "0xg", "-1"] {
+            assert!(bad.parse::<Wwn>().is_err(), "{bad}");
+        }
+        // JSON 숫자는 받지 않는다(자바스크립트가 정밀도를 잃는다).
+        assert!(serde_json::from_value::<Wwn>(serde_json::json!(5)).is_err());
+        assert!(Wwn(0x5000_0000_0000_0000).is_naa5());
+        assert!(!Wwn(0x6000_0000_0000_0000).is_naa5());
+        assert!(!Wwn(1).is_naa5());
+    }
+
+    /// 계획 88: serial·WWN 검사 표
+    #[test]
+    fn disk_ids_are_validated() {
+        let disk = |bus: DiskBus, serial: Option<&str>, wwn: Option<u64>| DiskSpec {
+            read_only: false,
+            volume: format!("v{}", serial.unwrap_or("-")),
+            bus,
+            boot_order: None,
+            serial: serial.map(str::to_string),
+            wwn: wwn.map(Wwn),
+        };
+        let check = |disks: Vec<DiskSpec>| {
+            let mut s = sample();
+            s.disks = disks;
+            s.validate()
+        };
+        let ok = 0x5000_0000_0000_0001;
+        let long = "a".repeat(MAX_DISK_SERIAL);
+        assert_eq!(
+            check(vec![disk(DiskBus::Scsi, Some(&long), Some(ok))]),
+            Ok(())
+        );
+        assert_eq!(
+            check(vec![disk(DiskBus::VirtioBlk, Some("a.b_c-D9"), None)]),
+            Ok(())
+        );
+        assert_eq!(
+            check(vec![disk(DiskBus::Sata, Some("sata1"), None)]),
+            Ok(())
+        );
+        assert_eq!(
+            check(vec![disk(DiskBus::VirtioBlk, None, Some(ok))]),
+            Ok(())
+        );
+        let too_long = "a".repeat(MAX_DISK_SERIAL + 1);
+        for bad in ["", "a,b", "a b", "a/b", "한글", too_long.as_str()] {
+            assert_eq!(
+                check(vec![disk(DiskBus::Scsi, Some(bad), None)]),
+                Err(ValidationError::DiskSerial(bad.into())),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            check(vec![disk(DiskBus::Scsi, None, Some(0x6000_0000_0000_0001))]),
+            Err(ValidationError::DiskWwn(Wwn(0x6000_0000_0000_0001)))
+        );
+        assert_eq!(
+            check(vec![disk(DiskBus::Sata, Some("s"), Some(ok))]),
+            Err(ValidationError::SataWwn("vs".into()))
+        );
+        assert_eq!(
+            check(vec![
+                disk(DiskBus::Scsi, Some("same"), Some(ok)),
+                disk(DiskBus::VirtioBlk, Some("same"), None),
+            ]),
+            Err(ValidationError::DiskIdConflict("serial \"same\"".into()))
+        );
+        let e = check(vec![
+            disk(DiskBus::Scsi, Some("a"), Some(ok)),
+            disk(DiskBus::Scsi, Some("b"), Some(ok)),
+        ])
+        .unwrap_err();
+        assert_eq!(
+            e,
+            ValidationError::DiskIdConflict("WWN 0x5000000000000001".into())
+        );
+        assert_eq!(
+            e.to_string(),
+            "disk WWN 0x5000000000000001 is used by more than one disk of the VM"
+        );
+        // scsi 디스크가 있거나 컨트롤러를 켜면 컨트롤러를 둔다.
+        let mut s = sample();
+        assert!(!s.wants_scsi_controller() && !s.uses_disk_ids());
+        s.disks[0].bus = DiskBus::Scsi;
+        assert!(s.wants_scsi_controller() && s.uses_disk_ids());
+        let mut s = sample();
+        s.scsi_controller = true;
+        assert!(s.wants_scsi_controller() && s.uses_disk_ids());
+        let mut s = sample();
+        s.disks[0].serial = Some("x".into());
+        assert!(!s.wants_scsi_controller() && s.uses_disk_ids());
     }
 
     #[test]
@@ -2400,6 +2669,9 @@ mod tests {
         let mut s = sample();
         s.disks = (0..4)
             .map(|i| DiskSpec {
+                read_only: false,
+                serial: None,
+                wwn: None,
                 volume: format!("d{i}"),
                 bus: DiskBus::Sata,
                 boot_order: None,

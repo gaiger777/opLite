@@ -83,6 +83,29 @@ pub struct CloudInit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub vendor_data: Option<String>,
+    /// meta-data `instance-id`의 꼴(계획 88 §7.4, 기능 `k8s-integration`): `content`(기본)는 내용 해시라 내용이 바뀌면
+    /// cloud-init이 첫 부팅 일을 다시 하고, `vm`은 VM id 그대로라 다시 하지 않는다(kubeadm `provider-id`에 쓴다).
+    #[serde(default, skip_serializing_if = "InstanceIdMode::is_content")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub instance_id: InstanceIdMode,
+}
+
+/// [`CloudInit::instance_id`]의 꼴
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum InstanceIdMode {
+    /// `iid-` + 내용 해시(계획 88 전과 같음)
+    #[default]
+    Content,
+    /// VM id
+    Vm,
+}
+
+impl InstanceIdMode {
+    pub fn is_content(&self) -> bool {
+        *self == Self::Content
+    }
 }
 
 /// NIC 하나의 주소 설정. 빈 항목(`{}`)은 IPv4 DHCP다. `ipv4` 없이 `ipv6`만 있으면 IPv4를 두지 않는다(IPv6 전용 —
@@ -351,27 +374,29 @@ fn is_unsupported_hash(s: &str) -> bool {
     s.starts_with("$y$") || s.starts_with("$2b$")
 }
 
-/// 응답 JSON에서 cloud-init 비밀번호(해시)를 [`PASSWORD_MASK`]로 가린다. VM은 `spec.cloud_init.password`,
-/// 스냅샷·백업은 `spec.vm_spec.cloud_init.password`다. 다른 종류나 비밀번호가 없으면 그대로 둔다.
+/// 응답 JSON에서 cloud-init 비밀번호(해시)와 `user_data`(계획 88 §13)를 [`PASSWORD_MASK`]로 가린다. VM은
+/// `spec.cloud_init`, 스냅샷·백업은 `spec.vm_spec.cloud_init`이다. 다른 종류나 값이 없으면 그대로 둔다.
 pub fn redact_vm_json(kind: Kind, value: &mut serde_json::Value) {
     let spec = match kind {
         Kind::Vm => value.get_mut("spec"),
         Kind::Snapshot | Kind::Backup => value.get_mut("spec").and_then(|s| s.get_mut("vm_spec")),
         _ => None,
     };
-    if let Some(password) = spec
-        .and_then(|s| s.get_mut("cloud_init"))
-        .and_then(|c| c.get_mut("password"))
-        .filter(|p| p.is_string())
-    {
-        *password = PASSWORD_MASK.into();
+    let Some(ci) = spec.and_then(|s| s.get_mut("cloud_init")) else {
+        return;
+    };
+    for field in ["password", "user_data"] {
+        if let Some(secret) = ci.get_mut(field).filter(|p| p.is_string()) {
+            *secret = PASSWORD_MASK.into();
+        }
     }
 }
 
 /// Orbivisor가 만든 NoCloud 씨앗(파일 내용). 드라이버가 ISO 9660(라벨 `cidata`)으로 써서 VM에 넣는다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudInitSeed {
-    /// meta-data의 `instance-id`(`iid-` + 내용 해시 16자). 내용이 바뀌면 바뀌어 cloud-init이 다시 적용한다.
+    /// meta-data의 `instance-id`(`iid-` + 내용 해시 16자). 내용이 바뀌면 바뀌어 cloud-init이 다시 적용한다. `vm` 꼴(계획 88)이면
+    /// 견주기 값(내용 해시 + `-vm`)이고 meta-data에는 VM id가 들어간다.
     pub instance_id: String,
     pub meta_data: String,
     pub user_data: String,
@@ -516,8 +541,14 @@ pub fn render_sdn(
         ci.vendor_data.as_deref(),
         key.as_deref(),
     );
+    // `vm` 꼴(계획 88): 게스트가 보는 instance-id는 VM id이고, 씨앗을 견주는 값(`CloudInitSeed::instance_id`)은 내용 해시에
+    // 꼴을 붙인 것이다 — 내용이나 꼴이 바뀌면 씨앗을 다시 만든다.
+    let (instance_id, shown) = match ci.instance_id {
+        InstanceIdMode::Content => (instance_id.clone(), instance_id),
+        InstanceIdMode::Vm => (format!("{instance_id}-vm"), vm_id.to_string()),
+    };
     let meta_data = pretty(&MetaData {
-        instance_id: &instance_id,
+        instance_id: &shown,
         local_hostname: label,
     }) + "\n";
     CloudInitSeed {
@@ -712,6 +743,7 @@ mod tests {
             }),
             user_data: None,
             vendor_data: Some("#cloud-config\nruncmd: [true]\n".into()),
+            instance_id: InstanceIdMode::Content,
         }
     }
 
@@ -1095,6 +1127,43 @@ mod tests {
             password: Some(HASH.into()),
             ..ci()
         }
+    }
+
+    /// 계획 88 §7.4: `instance_id: vm`이면 meta-data의 instance-id는 VM id이고 내용이 바뀌어도 그대로다. 견주기 값은 내용 해시에
+    /// `-vm`을 붙인 것이라 내용·꼴이 바뀌면 다르다. 칸은 기본이면 쓰지 않는다.
+    #[test]
+    fn instance_id_vm_is_the_vm_id() {
+        let id = Uuid::parse_str("0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b").unwrap();
+        let vm = CloudInit {
+            instance_id: InstanceIdMode::Vm,
+            ..hashed()
+        };
+        let seed = render(id, "web", &vm, &nics());
+        assert_eq!(
+            seed.meta_data,
+            "{\n  \"instance-id\": \"0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b\",\n  \"local-hostname\": \"web-01\"\n}\n"
+        );
+        let content = render(id, "web", &hashed(), &nics());
+        assert_eq!(seed.instance_id, format!("{}-vm", content.instance_id));
+        assert_eq!(seed.user_data, content.user_data);
+        let changed = CloudInit {
+            user_data: Some("#cloud-config\n".into()),
+            ..vm.clone()
+        };
+        let changed = render(id, "web", &changed, &nics());
+        assert!(
+            changed
+                .meta_data
+                .contains("0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b")
+        );
+        assert_ne!(changed.instance_id, seed.instance_id);
+        assert!(
+            serde_json::to_value(hashed())
+                .unwrap()
+                .get("instance_id")
+                .is_none()
+        );
+        assert_eq!(serde_json::to_value(&vm).unwrap()["instance_id"], "vm");
     }
 
     #[test]

@@ -470,6 +470,9 @@ async fn vm_left_paused_continues_without_resolving_disks() {
     let current = env.get(vm.id);
     let mut spec = current.spec.clone();
     spec.disks.push(DiskSpec {
+        read_only: false,
+        serial: None,
+        wwn: None,
         volume: "missing".into(),
         bus: DiskBus::VirtioBlk,
         boot_order: Some(1),
@@ -888,6 +891,9 @@ async fn unresolvable_volume_marks_failed() {
     let env = Env::start().await;
     let mut vm = vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        read_only: false,
+        serial: None,
+        wwn: None,
         volume: "missing".into(),
         bus: DiskBus::VirtioBlk,
         boot_order: Some(1),
@@ -959,6 +965,9 @@ async fn nfs_disk_on_a_node_without_nfs_powers_off() {
     env.cluster.create(&me).await.unwrap();
     let mut vm = vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        read_only: false,
+        serial: None,
+        wwn: None,
         volume: "root".into(),
         bus: DiskBus::VirtioBlk,
         boot_order: Some(1),
@@ -1032,6 +1041,9 @@ async fn unavailable_pool_is_retried_without_powering_off() {
     env.cluster.create(&me).await.unwrap();
     let mut vm = vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        read_only: false,
+        serial: None,
+        wwn: None,
         volume: "root".into(),
         bus: DiskBus::VirtioBlk,
         boot_order: Some(1),
@@ -1444,6 +1456,9 @@ async fn disk_vm_with(
     env.cluster.create(&root).await.unwrap();
     let mut vm = vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        read_only: false,
+        serial: None,
+        wwn: None,
         volume: "root".into(),
         bus: DiskBus::VirtioBlk,
         boot_order: Some(1),

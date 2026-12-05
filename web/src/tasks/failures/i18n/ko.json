@@ -308,6 +308,10 @@
       "cause": "DR 실행(시험·전환)이 실패했습니다.",
       "fix": "DR 실행 화면에서 실패한 단계와 VM을 봅니다."
     },
+    "token_expiring": {
+      "cause": "API 토큰이 곧 만료됩니다(예: 쿠버네티스 클러스터의 자격).",
+      "fix": "새 토큰을 만들어 쓰는 곳의 옛 토큰을 바꾸세요(쿠버네티스는 orbivisorctl k8s credentials create --rotate)."
+    },
     "apply_set_drift": {
       "cause": "코드로 관리(YAML)하는 묶음의 파일과 실제 설정이 달라졌습니다.",
       "fix": "코드로 관리(YAML) › 그 묶음 화면에서 달라진 항목을 보고, 다시 적용하거나 YAML을 고칩니다."

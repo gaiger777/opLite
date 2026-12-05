@@ -22,6 +22,7 @@
       "certificate_expiring": "인증서 만료 다가옴",
       "certificate_renew_failed": "인증서 갱신 실패",
       "apply_set_drift": "적용 묶음 어긋남",
+      "token_expiring": "API 토큰 만료 임박",
       "hw_psu_redundancy_lost": "전원 이중화 상실",
       "hw_psu_failed": "전원 공급 장치 고장",
       "hw_fan_failed": "팬 고장",

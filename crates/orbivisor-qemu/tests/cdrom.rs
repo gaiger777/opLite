@@ -81,6 +81,7 @@ fn spec(
 ) -> VmRuntimeSpec {
     let (disks, cds) = effective_boot(&[None], &[None, None]);
     VmRuntimeSpec {
+        scsi_controller: false,
         id,
         name: "it-cdrom".into(),
         cpu: CpuSpec {
@@ -97,6 +98,9 @@ fn spec(
         firmware,
         machine: host.arch.machine(),
         disks: vec![RuntimeDisk {
+            read_only: false,
+            serial: None,
+            wwn: None,
             path: disk,
             kind: DiskKind::File,
             rbd: None,

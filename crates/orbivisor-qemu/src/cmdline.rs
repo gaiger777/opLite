@@ -7,7 +7,7 @@ use orbivisor_types::runtime::{
 };
 pub use orbivisor_types::runtime::{LiveRestoreDisk, LiveRestoreSource};
 use orbivisor_types::vm::{
-    Arch, DiskBus, Firmware, MAX_CDROMS, MachineType, NicModel, Q35_SATA_PORTS,
+    Arch, DiskBus, Firmware, MAX_CDROMS, MachineType, NicModel, Q35_SATA_PORTS, Wwn,
 };
 use thiserror::Error;
 
@@ -258,8 +258,16 @@ fn build(
         }
     }
 
+    // virtio-scsi 디스크 컨트롤러(계획 88): 쓰는 VM에만 디스크 앞에 둔다(쓰지 않는 VM의 명령줄은 그대로다). virt의 CD
+    // 컨트롤러(`scsi0`)와 따로라 CD 쪽 주소가 그대로다.
+    if wants_scsi_controller(spec) {
+        a.opt("-device", format!("virtio-scsi-pci,id={SCSI_CONTROLLER}"));
+    }
+
     let mut sata_port = 0;
     for (i, disk) in spec.disks.iter().enumerate() {
+        // QEMU 번호: 실행 중 가운데 디스크를 뗀 VM을 받는 마이그레이션 대상은 원본과 같은 번호(배치의 `disk_slots`, 계획 88)
+        let n = layout.map_or(i, |l| l.disk_slot(i));
         let fmt = match disk.format {
             ImageFormat::Qcow2 => "qcow2",
             ImageFormat::Raw => "raw",
@@ -275,34 +283,40 @@ fn build(
         // 라이브 복원: 백업 → 오버레이를 앞에 두고 장치는 오버레이에 붙인다(대상 `disk{i}`는 mirror가 채운다).
         let drive = match live.get(i).filter(|lr| !lr.pivoted) {
             Some(lr) => {
-                a.opt("-blockdev", live_restore_source(i, &lr.source));
+                a.opt("-blockdev", live_restore_source(n, &lr.source));
                 a.opt(
                     "-blockdev",
                     format!(
-                        "driver=qcow2,file.driver=file,file.filename={},backing=disk{i}-lrsrc,node-name=disk{i}-lr",
+                        "driver=qcow2,file.driver=file,file.filename={},backing=disk{n}-lrsrc,node-name=disk{n}-lr",
                         esc_path(&lr.overlay)
                     ),
                 );
-                format!("disk{i}-lr")
+                format!("disk{n}-lr")
             }
-            None => format!("disk{i}"),
+            None => format!("disk{n}"),
         };
-        a.opt("-blockdev", format!("{source},node-name=disk{i}-file"));
+        let ro = if disk.read_only { ",read-only=on" } else { "" };
+        a.opt("-blockdev", format!("{source},node-name=disk{n}-file{ro}"));
         a.opt(
             "-blockdev",
-            format!("driver={fmt},file=disk{i}-file,node-name=disk{i}"),
+            format!("driver={fmt},file=disk{n}-file,node-name=disk{n}{ro}"),
         );
         let mut dev = match disk.bus {
             DiskBus::VirtioBlk => format!(
-                "virtio-blk-pci,drive={drive},id=disk{i}-dev{}",
+                "virtio-blk-pci,drive={drive},id=disk{n}-dev{}",
                 hot_bus(layout.map(|l| (l.boot_disks, &l.disk_ports[..])), i)
             ),
             DiskBus::Sata => {
-                let d = format!("ide-hd,drive={drive},bus=ide.{sata_port},id=disk{i}-dev");
+                let d = format!("ide-hd,drive={drive},bus=ide.{sata_port},id=disk{n}-dev");
                 sata_port += 1;
                 d
             }
+            // LUN은 디스크의 QEMU 번호다(실행 중 붙이기도 같은 규칙).
+            DiskBus::Scsi => format!(
+                "scsi-hd,bus={SCSI_CONTROLLER}.0,channel=0,scsi-id=0,lun={n},drive={drive},id=disk{n}-dev"
+            ),
         };
+        dev.push_str(&disk_ids(disk.serial.as_deref(), disk.wwn, disk.bus));
         if let Some(order) = disk.boot_order {
             dev.push_str(&format!(",bootindex={order}"));
         }
@@ -579,6 +593,27 @@ pub fn build_replica_receiver_cmdline(qmp_socket: &Path, pidfile: &Path) -> Vec<
 
 /// 실행 중 붙인 장치(순번이 켤 때 수 이상)의 루트 포트 버스 옵션. 켤 때 단 장치는 `pcie.0`이라 빈 문자열이다.
 /// 포트가 있는지는 [`check_compat`]이 먼저 본다.
+/// virtio-scsi 디스크 컨트롤러의 id(계획 88). 버스는 `vscsi0.0`이다.
+pub const SCSI_CONTROLLER: &str = "vscsi0";
+
+/// 디스크 컨트롤러를 두는지: 정의가 원하거나(`scsi_controller`) scsi 디스크가 있다.
+fn wants_scsi_controller(spec: &VmRuntimeSpec) -> bool {
+    spec.scsi_controller || spec.disks.iter().any(|d| d.bus == DiskBus::Scsi)
+}
+
+/// 디스크 장치의 `,serial=…`·`,wwn=…`(계획 88). 값이 없으면 빈 문자열이라 명령줄이 그대로다. WWN은 scsi 디스크만 단다
+/// (virtio-blk에는 그 속성이 없고 SATA는 검증이 막는다). serial은 검증된 `[A-Za-z0-9._-]`라 이스케이프가 필요 없다.
+pub fn disk_ids(serial: Option<&str>, wwn: Option<Wwn>, bus: DiskBus) -> String {
+    let mut out = String::new();
+    if let Some(serial) = serial {
+        out.push_str(&format!(",serial={}", esc(serial)));
+    }
+    if let (Some(wwn), DiskBus::Scsi) = (wwn, bus) {
+        out.push_str(&format!(",wwn={wwn}"));
+    }
+    out
+}
+
 fn hot_bus(ports: Option<(u8, &[u8])>, i: usize) -> String {
     match ports {
         Some((boot, ports)) if i >= usize::from(boot) => ports
@@ -883,7 +918,7 @@ mod tests {
 
     use orbivisor_types::cpu::CpuSource;
     use orbivisor_types::runtime::{
-        DiskKind, RbdTarget, RuntimeCdrom, RuntimeDisk, RuntimeMedium, RuntimeNic,
+        DiskKind, NO_PORT, RbdTarget, RuntimeCdrom, RuntimeDisk, RuntimeMedium, RuntimeNic,
     };
     use orbivisor_types::vm::{CpuModel, CpuSpec};
     use uuid::Uuid;
@@ -1052,6 +1087,7 @@ mod tests {
 
     fn x86_spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            scsi_controller: false,
             id: Uuid::nil(),
             name: "web-01".into(),
             cpu: CpuSpec {
@@ -1069,6 +1105,9 @@ mod tests {
             machine: MachineType::Q35,
             disks: vec![
                 RuntimeDisk {
+                    read_only: false,
+                    serial: None,
+                    wwn: None,
                     path: "/var/lib/orbivisor/pools/local/web-01-root.qcow2".into(),
                     kind: DiskKind::File,
                     rbd: None,
@@ -1077,6 +1116,9 @@ mod tests {
                     boot_order: Some(1),
                 },
                 RuntimeDisk {
+                    read_only: false,
+                    serial: None,
+                    wwn: None,
                     path: "/var/lib/orbivisor/pools/local/web-01-data.raw".into(),
                     kind: DiskKind::File,
                     rbd: None,
@@ -1124,6 +1166,9 @@ mod tests {
         VmRuntimeSpec {
             machine: MachineType::Virt,
             disks: vec![RuntimeDisk {
+                read_only: false,
+                serial: None,
+                wwn: None,
                 path: "/tmp/opl/root.qcow2".into(),
                 kind: DiskKind::File,
                 rbd: None,
@@ -1454,6 +1499,9 @@ mod tests {
         spec.cpu.max_vcpus = Some(8);
         spec.memory_mib = 4096;
         spec.disks.push(RuntimeDisk {
+            read_only: false,
+            serial: None,
+            wwn: None,
             path: "/var/lib/orbivisor/pools/local/web-01-hot.qcow2".into(),
             kind: DiskKind::File,
             rbd: None,
@@ -1467,6 +1515,8 @@ mod tests {
             backend: NicBackend::User,
         });
         spec.hotplug = Some(HotplugLayout {
+            disk_slots: Vec::new(),
+            scsi_controller: false,
             vcpus: 4,
             max_memory_mib: 16384,
             plugged_mib: 2048,
@@ -1500,6 +1550,8 @@ mod tests {
         let mut spec = x86_spec();
         let before = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
         spec.hotplug = Some(HotplugLayout {
+            disk_slots: Vec::new(),
+            scsi_controller: false,
             vcpus: 4,
             max_memory_mib: 8192,
             plugged_mib: 0,
@@ -1569,6 +1621,8 @@ mod tests {
     #[test]
     fn aarch64_rejects_cpu_hotplug() {
         let layout = HotplugLayout {
+            disk_slots: Vec::new(),
+            scsi_controller: false,
             vcpus: 4,
             max_memory_mib: 8192,
             plugged_mib: 0,
@@ -1644,6 +1698,9 @@ mod tests {
         let mut many = x86_spec();
         many.disks = (0..7)
             .map(|i| RuntimeDisk {
+                read_only: false,
+                serial: None,
+                wwn: None,
                 path: format!("/d{i}.raw").into(),
                 kind: DiskKind::File,
                 rbd: None,
@@ -1729,6 +1786,8 @@ mod tests {
         let mut base = mac_spec();
         base.guest_agent = true;
         base.hotplug = Some(HotplugLayout {
+            disk_slots: Vec::new(),
+            scsi_controller: false,
             vcpus: 4,
             max_memory_mib: 16384,
             plugged_mib: 0,
@@ -1767,6 +1826,146 @@ mod tests {
                 "scsi-cd,bus=scsi0.0,drive=cidata,id=cidata-dev",
             ],
         );
+    }
+
+    /// 계획 88: serial·WWN·scsi 칸을 쓰지 않는 VM은 명령줄이 그대로다(위 고정물들이 그 바이트다) — 칸이 없으면 아무것도
+    /// 더하지 않는다는 것을 따로 본다.
+    #[test]
+    fn disks_without_ids_keep_the_old_command_line() {
+        for (spec, host) in [(x86_spec(), x86_host()), (mac_spec(), mac_host())] {
+            let args = build_cmdline(&spec, &host, &paths()).unwrap();
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a.contains("serial=") || a.contains("wwn=") || a.contains("vscsi"))
+            );
+        }
+    }
+
+    /// 계획 88: virtio-blk에 serial, scsi 디스크는 디스크 앞의 컨트롤러 `vscsi0`에 LUN = 디스크 번호로 serial·WWN과 함께.
+    fn scsi_spec(base: VmRuntimeSpec) -> VmRuntimeSpec {
+        let mut spec = base;
+        spec.disks[0].serial = Some("root-01".into());
+        let data = RuntimeDisk {
+            read_only: false,
+            serial: Some("ov0193a1b2c3d4e5f6a7".into()),
+            wwn: Some(Wwn(0x5019_3a1b_2c3d_4e5f)),
+            path: "/pools/a/pvc-1.raw".into(),
+            kind: DiskKind::File,
+            rbd: None,
+            format: ImageFormat::Raw,
+            bus: DiskBus::Scsi,
+            boot_order: None,
+        };
+        spec.disks.push(data.clone());
+        spec.disks.push(RuntimeDisk {
+            serial: None,
+            wwn: Some(Wwn(0x5000_0000_0000_0002)),
+            path: "/pools/a/pvc-2.raw".into(),
+            ..data
+        });
+        spec
+    }
+
+    #[test]
+    fn x86_scsi_disks_with_ids() {
+        let args = build_cmdline(&scsi_spec(x86_spec()), &x86_host(), &paths()).unwrap();
+        insta::assert_snapshot!(args.join("\n"));
+    }
+
+    #[test]
+    fn aarch64_scsi_disks_with_ids_and_cdrom() {
+        let mut spec = scsi_spec(mac_spec());
+        spec.cdroms = vec![cdrom(Some("/pools/iso/a.iso"), None)];
+        let args = build_cmdline(&spec, &mac_host(), &paths()).unwrap();
+        // CD 컨트롤러(`scsi0`)는 그대로 따로 있다.
+        assert!(args.contains(&"virtio-scsi-pci,id=scsi0".to_string()));
+        insta::assert_snapshot!(args.join("\n"));
+    }
+
+    /// 컨트롤러만(`scsi_controller`) 켜면 디스크 앞에 컨트롤러 하나만 더해지고 나머지는 그대로다. 받는 쪽도 같다.
+    #[test]
+    fn a_scsi_controller_alone_adds_one_device_before_the_disks() {
+        for (base, host) in [(x86_spec(), x86_host()), (mac_spec(), mac_host())] {
+            let before = build_cmdline(&base, &host, &paths()).unwrap();
+            let mut spec = base;
+            spec.scsi_controller = true;
+            let after = build_cmdline(&spec, &host, &paths()).unwrap();
+            let at = after
+                .iter()
+                .position(|a| a == "virtio-scsi-pci,id=vscsi0")
+                .unwrap()
+                - 1;
+            assert_eq!(after[..at], before[..at]);
+            assert_eq!(after[at + 2..], before[at..]);
+            assert!(after[at + 2].starts_with("-blockdev") || after[at + 2] == "-blockdev");
+            let incoming = build_incoming_cmdline(&spec, &host, &paths()).unwrap();
+            assert_eq!(incoming[..after.len()], after[..]);
+        }
+    }
+
+    /// 계획 88-2: 가운데 디스크를 뗀 VM을 받는 쪽은 배치의 QEMU 번호(`disk_slots`)로 노드·장치·LUN을 단다(원본과 같다).
+    /// `read_only` 디스크는 두 블록 노드가 읽기 전용이다. 표가 비면 순번 그대로다.
+    #[test]
+    fn disk_numbers_follow_the_layout_and_read_only_disks() {
+        // 켤 때 디스크 root(0)와 실행 중 붙인 pvc-1(1)·pvc-2(2) 가운데 pvc-1을 뗐다.
+        let mut spec = scsi_spec(x86_spec());
+        spec.disks.truncate(1);
+        let pvc2 = scsi_spec(x86_spec()).disks.pop().unwrap();
+        spec.disks.push(RuntimeDisk {
+            read_only: true,
+            ..pvc2
+        });
+        spec.scsi_controller = true;
+        spec.hotplug = Some(HotplugLayout {
+            disk_slots: vec![0, 2],
+            scsi_controller: true,
+            vcpus: 4,
+            max_memory_mib: 8192,
+            plugged_mib: 0,
+            ports: HOTPLUG_PORTS,
+            boot_disks: 1,
+            boot_nics: 2,
+            disk_ports: vec![NO_PORT],
+            nic_ports: vec![],
+        });
+        let args = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        let has = |a: &str| args.iter().any(|x| x == a);
+        assert!(
+            has("driver=file,filename=/pools/a/pvc-2.raw,node-name=disk2-file,read-only=on"),
+            "{args:?}"
+        );
+        assert!(
+            has("driver=raw,file=disk2-file,node-name=disk2,read-only=on"),
+            "{args:?}"
+        );
+        assert!(
+            has(
+                "scsi-hd,bus=vscsi0.0,channel=0,scsi-id=0,lun=2,drive=disk2,id=disk2-dev,wwn=0x5000000000000002"
+            ),
+            "{args:?}"
+        );
+        assert!(!args.iter().any(|a| a.contains("disk1")), "{args:?}");
+        // 표가 없으면 순번(1)이다.
+        spec.hotplug.as_mut().unwrap().disk_slots.clear();
+        let args = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        assert!(
+            args.iter()
+                .any(|a| a.contains("lun=1,drive=disk1,id=disk1-dev"))
+        );
+    }
+
+    /// WWN은 scsi 디스크에만, serial은 쉼표 없이 그대로.
+    #[test]
+    fn disk_ids_only_put_a_wwn_on_scsi_disks() {
+        let wwn = Some(Wwn(0x5000_0000_0000_00ff));
+        assert_eq!(disk_ids(None, None, DiskBus::Scsi), "");
+        assert_eq!(
+            disk_ids(Some("a.b_c-1"), wwn, DiskBus::Scsi),
+            ",serial=a.b_c-1,wwn=0x50000000000000ff"
+        );
+        assert_eq!(disk_ids(Some("x"), wwn, DiskBus::VirtioBlk), ",serial=x");
+        assert_eq!(disk_ids(None, wwn, DiskBus::Sata), "");
     }
 
     /// 씨앗만 있어도 드라이브를 단다. 실행 디렉터리 경로의 쉼표도 이스케이프한다.

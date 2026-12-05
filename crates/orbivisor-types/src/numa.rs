@@ -4106,6 +4106,8 @@ mod tests {
         hw.memory_mib = 4096;
         hw.numa = Some(f.numa.clone());
         hw.layout = Some(crate::runtime::HotplugLayout {
+            disk_slots: Vec::new(),
+            scsi_controller: false,
             vcpus: 2,
             max_memory_mib: 65536,
             plugged_mib: 8192,

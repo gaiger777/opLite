@@ -22,7 +22,7 @@ use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::network_migration::NetworkMigrationSpec;
 use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::router::RouterSpec;
-use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
+use orbivisor_types::storage::{StoragePoolSpec, VolumeSnapshotSpec, VolumeSpec};
 use orbivisor_types::task::TaskSpec;
 use orbivisor_types::vm::VmSpec;
 use orbivisor_types::vm_export::VmExportSpec;
@@ -51,6 +51,8 @@ pub(crate) enum Obj {
     NetworkMigration,
     /// VM 내보내기(계획 72) — 내보낸 VM이 주인
     Export,
+    /// 볼륨 스냅샷(계획 88) — 그 볼륨의 풀이 주인
+    VolumeSnapshot,
 }
 
 /// 경로가 요구하는 것
@@ -402,6 +404,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/vms/{key}/actions/{action}", Object(Vm, VmPower)),
     ("POST", "/vms/{key}/migrate", Object(Vm, VmMigrate)),
     ("POST", "/vms/{key}/cdrom", Object(Vm, VmConfig)),
+    // 볼륨 붙이기·떼기(계획 88): VM의 `vm.disk` 또는 `vm.config`(핸들러), 붙일 볼륨 풀의 `storage.allocate`(핸들러)
+    ("POST", "/vms/{key}/disks", Read(Vm)),
+    ("DELETE", "/vms/{key}/disks/{volume}", Read(Vm)),
     ("POST", "/vms/{key}/replicate", Object(Vm, VmMigrate)),
     ("POST", "/vms/{key}/template", Object(Vm, VmConfig)),
     ("DELETE", "/vms/{key}/template", Object(Vm, VmConfig)),
@@ -726,6 +731,15 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/volumes/{key}/flatten",
         Object(Volume, StorageAllocate),
     ),
+    // 볼륨 스냅샷(계획 88): 그 볼륨의 풀을 따른다. 찍기는 볼륨 풀의 `storage.allocate`(핸들러).
+    ("GET", "/volume-snapshots", List),
+    ("POST", "/volume-snapshots", Handler),
+    ("GET", "/volume-snapshots/{key}", Read(VolumeSnapshot)),
+    (
+        "DELETE",
+        "/volume-snapshots/{key}",
+        Object(VolumeSnapshot, StorageAllocate),
+    ),
     // 이미지 카탈로그
     ("GET", "/image-catalog", Root(SystemRead)),
     ("POST", "/image-catalog", Root(ClusterAdmin)),
@@ -871,6 +885,13 @@ pub(crate) fn resolve(cluster: &Cluster, obj: Obj, key: &str) -> Result<Option<F
                 missing: missing::<VmExportSpec>(key),
             }),
         },
+        VolumeSnapshot => match get::<VolumeSnapshotSpec>(cluster, key)? {
+            None => None,
+            Some(v) => Some(Found {
+                owned: object(Owners::around_volume_snapshot(cluster, v.spec.volume)?),
+                missing: missing::<VolumeSnapshotSpec>(key),
+            }),
+        },
         VmImport => get::<VmImportSpec>(cluster, key)?.map(|i| Found {
             owned: object(Owners::import(i.id)),
             missing: missing::<VmImportSpec>(key),
@@ -969,6 +990,21 @@ pub(crate) async fn layer(
     if let Err(e) = check(&state, &principal, rule, key.as_deref()) {
         return e.into_response();
     }
+    // 토큰 레이블 울타리(계획 88 §7.5)
+    let obj = match rule {
+        Read(obj) | Object(obj, _) => Some(obj),
+        _ => None,
+    };
+    if let Err(e) = crate::fence::check_route(
+        &state,
+        &principal,
+        &parts.method,
+        &template,
+        obj,
+        key.as_deref(),
+    ) {
+        return e.into_response();
+    }
     parts.extensions.insert(principal);
     next.run(Request::from_parts(parts, body)).await
 }
@@ -1046,7 +1082,9 @@ mod tests {
             if *m != "GET" && *m != "*" {
                 assert!(
                     !matches!(r, Read(_) | List | Root(Privilege::SystemRead))
-                        || *p == "/folders/{id}",
+                        || *p == "/folders/{id}"
+                        // 볼륨 붙이기·떼기(계획 88): 핸들러가 `vm.disk` 또는 `vm.config`를 본다.
+                        || p.starts_with("/vms/{key}/disks"),
                     "{m} {p} is a write guarded by read only"
                 );
             }

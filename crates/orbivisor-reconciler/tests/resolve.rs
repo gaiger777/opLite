@@ -258,6 +258,9 @@ fn volume(name: &str, pool: &str) -> Volume {
 
 fn disk(volume: &str) -> DiskSpec {
     DiskSpec {
+        read_only: false,
+        serial: None,
+        wwn: None,
         volume: volume.into(),
         bus: DiskBus::VirtioBlk,
         boot_order: Some(1),
@@ -294,6 +297,9 @@ async fn resolves_volumes_to_pool_paths_and_user_network() {
     assert_eq!(
         spec.disks,
         vec![RuntimeDisk {
+            read_only: false,
+            serial: None,
+            wwn: None,
             path: format!("/pools/local/{}.qcow2", root.id).into(),
             kind: DiskKind::File,
             rbd: None,
@@ -408,6 +414,52 @@ async fn tpm_secure_boot_and_agent_channel_follow_the_running_hardware() {
         .await
         .unwrap();
     assert!(incoming.guest_agent);
+}
+
+/// 계획 88: 디스크의 serial·WWN·버스가 런타임 정의로 가고, 디스크 컨트롤러는 새로 켤 때 스펙, 다시 붙거나 받을 때는 배치의
+/// 것(켤 때 둔 그대로)이다.
+#[tokio::test]
+async fn disk_ids_and_the_scsi_controller_reach_the_runtime() {
+    use orbivisor_types::vm::Wwn;
+    let dir = TempDir::new().unwrap();
+    let cluster = common::single_node(&MemRouter::default(), dir.path()).await;
+    let node = cluster.id().0;
+    cluster.create(&pool("local", vec![node])).await.unwrap();
+    cluster.create(&volume("pv", "local")).await.unwrap();
+    let mut vm = common::vm("k8s", node);
+    vm.spec.scsi_controller = true;
+    vm.spec.disks.push(DiskSpec {
+        bus: DiskBus::Scsi,
+        serial: Some("ov01".into()),
+        wwn: Some(Wwn(0x5000_0000_0000_0001)),
+        ..disk("pv")
+    });
+    let start = resolve(&cluster, &vm, node, Path::new(MNT)).await.unwrap();
+    assert!(start.scsi_controller);
+    assert_eq!(
+        (
+            start.disks[0].bus,
+            start.disks[0].serial.as_deref(),
+            start.disks[0].wwn
+        ),
+        (
+            DiskBus::Scsi,
+            Some("ov01"),
+            Some(Wwn(0x5000_0000_0000_0001))
+        )
+    );
+    // 켤 때 컨트롤러가 없었다(실행 중에 켬 — 보류): 다시 붙을 때도 도는 QEMU 그대로다.
+    let (mut hw, _) =
+        RunningHardware::at_start(vm.id, &vm.name, &vm.spec, Default::default(), true);
+    hw.layout.as_mut().unwrap().scsi_controller = false;
+    vm.spec.disks.clear();
+    hw.disks.clear();
+    vm.status.hardware = Some(hw);
+    let storage = Activations::default();
+    let running = running_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+        .await
+        .unwrap();
+    assert!(!running.scsi_controller);
 }
 
 /// 풀다가 실패하면 그때까지 활성화한 볼륨을 끈다(VM을 시작하지 않으니 켜 둘 까닭이 없다).
@@ -1044,6 +1096,9 @@ async fn resolves_rbd_volumes_to_images() {
     assert_eq!(
         spec.disks,
         vec![RuntimeDisk {
+            read_only: false,
+            serial: None,
+            wwn: None,
             path: PathBuf::new(),
             kind: DiskKind::Rbd,
             rbd: Some(orbivisor_types::runtime::RbdTarget {
@@ -1542,6 +1597,8 @@ fn running_hardware(vm: &Vm) -> RunningHardware {
     hw.memory_mib = 1024;
     hw.firmware = Firmware::Bios;
     hw.layout = Some(HotplugLayout {
+        disk_slots: Vec::new(),
+        scsi_controller: false,
         vcpus: 4,
         max_memory_mib: 4096,
         plugged_mib: 2048,

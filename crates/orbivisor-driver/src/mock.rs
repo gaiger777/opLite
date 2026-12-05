@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbivisor_qemu::QmpError;
+use orbivisor_qemu::cmdline::SCSI_CONTROLLER;
 use orbivisor_types::backup::{BITMAP_PREFIX, is_backup_bitmap};
 use orbivisor_types::cloud_init::CloudInitSeed;
 use orbivisor_types::cpu::{Bits, CatalogModel, CpuCatalogSpec};
@@ -16,7 +17,7 @@ use orbivisor_types::guest::GuestInfo;
 use orbivisor_types::node::{FirmwareCaps, NodeHotplug};
 use orbivisor_types::replication::{MIGRATION_BITMAP_PREFIX, migration_bitmap};
 use orbivisor_types::runtime::{
-    ImageFormat, LiveRestoreDisk, RuntimeDisk, RuntimeMedium, RuntimeNic, RuntimePinning,
+    ImageFormat, LiveRestoreDisk, NO_PORT, RuntimeDisk, RuntimeMedium, RuntimeNic, RuntimePinning,
     VmRuntimeSpec,
 };
 use orbivisor_types::vm::{Arch, CpuSpec, DiskBus, MachineType, RunningHardware};
@@ -195,6 +196,8 @@ struct HotState {
     media: Vec<Option<PathBuf>>,
     /// 켤 때 넣은 cloud-init 씨앗
     seed: Option<CloudInitSeed>,
+    /// virtio-scsi 디스크 컨트롤러가 있다(계획 88). scsi 디스크는 루트 포트 대신 [`NO_PORT`]로 적는다(언제든 뗀다).
+    scsi: bool,
 }
 
 /// 게스트 에이전트가 `guest_ping`에 어떻게 답하는지([`MockHypervisor::set_guest_agent`])
@@ -449,6 +452,8 @@ struct MockState {
     snapshots: HashMap<Uuid, Vec<(String, bool)>>,
     /// `block_resize`로 바꾼 (VM, 디스크 번호)별 크기
     disk_sizes: HashMap<(Uuid, usize), u64>,
+    /// `snapshot_disk`로 디스크 하나에 만든 (VM, 디스크 번호)별 태그(볼륨 스냅샷, 계획 88)
+    disk_snapshots: HashMap<(Uuid, usize), Vec<String>>,
     /// `pause`로 멈추고 아직 `resume`하지 않은 VM
     paused: HashSet<Uuid>,
     /// 멈춘 채 남은 표시(`paused-by-opl`)가 있는 VM(이전 opld가 멈춘 채 죽었다)
@@ -965,6 +970,17 @@ impl MockHypervisor {
             .disk_sizes
             .get(&(id, disk))
             .copied()
+    }
+
+    /// `snapshot_disk`로 디스크 하나에 만들고 지우지 않은 태그(만든 순서)
+    pub fn disk_snapshots(&self, id: Uuid, disk: usize) -> Vec<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .disk_snapshots
+            .get(&(id, disk))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// `pause`로 멈추고 아직 `resume`하지 않았는지
@@ -1500,6 +1516,22 @@ impl MockHypervisor {
         }
     }
 
+    /// QEMU 번호가 `slot`보다 작은 디스크 장치 수(= 그 번호 디스크의 순번)
+    fn disk_position(st: &MockState, id: Uuid, slot: usize) -> usize {
+        st.hot.get(&id).map_or(0, |hot| {
+            hot.devices
+                .keys()
+                .filter_map(|d| {
+                    d.strip_prefix("disk")?
+                        .strip_suffix("-dev")?
+                        .parse::<usize>()
+                        .ok()
+                })
+                .filter(|&n| n < slot)
+                .count()
+        })
+    }
+
     /// 새로 띄운 VM의 디스크 형식을 적고, 디스크 수에 맞춰 비트맵 목록을 늘리거나 줄인다.
     fn launched(st: &mut MockState, vm: &VmRuntimeSpec) {
         if let Some(pin) = &vm.pinning {
@@ -1512,13 +1544,18 @@ impl MockHypervisor {
             ports?.get(i.checked_sub(boot)?).copied()
         };
         let mut devices = BTreeMap::new();
-        for i in 0..vm.disks.len() {
-            let p = port(
-                layout.map(|l| l.boot_disks),
-                layout.map(|l| &l.disk_ports),
-                i,
-            );
-            devices.insert(format!("disk{i}-dev"), p);
+        for (i, disk) in vm.disks.iter().enumerate() {
+            let p = if disk.bus == DiskBus::Scsi {
+                Some(NO_PORT)
+            } else {
+                port(
+                    layout.map(|l| l.boot_disks),
+                    layout.map(|l| &l.disk_ports),
+                    i,
+                )
+            };
+            let n = layout.map_or(i, |l| l.disk_slot(i));
+            devices.insert(format!("disk{n}-dev"), p);
         }
         for i in 0..vm.nics.len() {
             let p = port(layout.map(|l| l.boot_nics), layout.map(|l| &l.nic_ports), i);
@@ -1546,6 +1583,7 @@ impl MockHypervisor {
                     .map(|c| c.medium.as_ref().map(|m| m.path.clone()))
                     .collect(),
                 seed: vm.cloud_init.clone(),
+                scsi: vm.scsi_controller || vm.disks.iter().any(|d| d.bus == DiskBus::Scsi),
             },
         );
         let formats: Vec<ImageFormat> = vm.disks.iter().map(|d| d.format).collect();
@@ -2326,6 +2364,33 @@ impl Hypervisor for MockHypervisor {
         Ok(())
     }
 
+    async fn snapshot_disk(&self, id: Uuid, disk: usize, tag: &str) -> Result<(), DriverError> {
+        let mut st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        if let Some(err) = st.fail_next_snapshot.take() {
+            return Err(err);
+        }
+        st.disk_snapshots
+            .entry((id, disk))
+            .or_default()
+            .push(tag.to_string());
+        Ok(())
+    }
+
+    async fn snapshot_disk_delete(
+        &self,
+        id: Uuid,
+        disk: usize,
+        tag: &str,
+    ) -> Result<(), DriverError> {
+        let mut st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        if let Some(tags) = st.disk_snapshots.get_mut(&(id, disk)) {
+            tags.retain(|t| t != tag);
+        }
+        Ok(())
+    }
+
     async fn block_resize(
         &self,
         id: Uuid,
@@ -2932,27 +2997,38 @@ impl Hypervisor for MockHypervisor {
     ) -> Result<AddOutcome, DriverError> {
         let mut st = self.state.lock().unwrap();
         Self::hotplug_call(&mut st, HotplugCall::AddDisk { id, index, port })?;
-        if disk.bus != DiskBus::VirtioBlk {
+        if disk.bus == DiskBus::Sata {
             return Err(DriverError::InvalidSpec(
-                "only virtio-blk disks can be added while the VM is running".into(),
+                "only virtio-blk and SCSI disks can be added while the VM is running".into(),
             ));
         }
         let dev = format!("disk{index}-dev");
         if Self::present(&st, id, &dev) {
             return Ok(AddOutcome::AlreadyPresent);
         }
-        Self::plug(&mut st, id, dev, port)?;
+        if disk.bus == DiskBus::Scsi {
+            // 실제 QEMU처럼 컨트롤러가 없으면 버스가 없다. LUN은 포트를 쓰지 않는다.
+            let hot = st.hot.entry(id).or_default();
+            if !hot.scsi {
+                return Err(qmp_error(
+                    "GenericError",
+                    format!("Bus '{SCSI_CONTROLLER}.0' not found"),
+                ));
+            }
+            hot.devices.insert(dev, Some(NO_PORT));
+        } else {
+            Self::plug(&mut st, id, dev, port)?;
+        }
+        // 형식·비트맵 목록은 디스크 순번(QEMU 번호 `index`보다 작은 디스크 장치 수 — 계획 88의 가운데 떼기 뒤에도) 자리다.
+        let at = Self::disk_position(&st, id, index);
         let formats = st.disk_formats.entry(id).or_default();
-        formats.truncate(index);
+        formats.truncate(at);
         formats.push(disk.format);
-        st.bitmaps
-            .entry(id)
-            .or_default()
-            .resize(index + 1, Vec::new());
+        st.bitmaps.entry(id).or_default().resize(at + 1, Vec::new());
         Ok(AddOutcome::Added)
     }
 
-    /// 떼면 디스크 형식·비트맵 목록도 그 순번 앞까지 줄인다.
+    /// 떼면 디스크 형식·비트맵 목록에서 그 순번 자리를 뺀다(가운데를 떼도 뒤 디스크는 그대로).
     async fn remove_disk(
         &self,
         id: Uuid,
@@ -2961,10 +3037,17 @@ impl Hypervisor for MockHypervisor {
     ) -> Result<bool, DriverError> {
         let mut st = self.state.lock().unwrap();
         Self::hotplug_call(&mut st, HotplugCall::RemoveDisk { id, index })?;
+        let at = Self::disk_position(&st, id, index);
         let removed = Self::unplug(&mut st, id, &format!("disk{index}-dev"))?;
         if removed {
-            st.disk_formats.entry(id).or_default().truncate(index);
-            st.bitmaps.entry(id).or_default().truncate(index);
+            let formats = st.disk_formats.entry(id).or_default();
+            if at < formats.len() {
+                formats.remove(at);
+            }
+            let bitmaps = st.bitmaps.entry(id).or_default();
+            if at < bitmaps.len() {
+                bitmaps.remove(at);
+            }
         }
         Ok(removed)
     }
@@ -3245,6 +3328,7 @@ mod tests {
 
     fn spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            scsi_controller: false,
             id: Uuid::now_v7(),
             name: "t".into(),
             cpu: CpuSpec {
@@ -3687,6 +3771,9 @@ mod tests {
         use orbivisor_types::runtime::{DiskKind, RuntimeDisk};
         use orbivisor_types::vm::DiskBus;
         let disk = |format| RuntimeDisk {
+            read_only: false,
+            serial: None,
+            wwn: None,
             path: PathBuf::from("/p/d"),
             kind: DiskKind::File,
             rbd: None,
@@ -4525,6 +4612,9 @@ mod tests {
 
     fn disk(format: ImageFormat) -> RuntimeDisk {
         RuntimeDisk {
+            read_only: false,
+            serial: None,
+            wwn: None,
             path: "/pools/a/d.qcow2".into(),
             kind: orbivisor_types::runtime::DiskKind::File,
             rbd: None,
@@ -4556,6 +4646,8 @@ mod tests {
                 backend: orbivisor_types::runtime::NicBackend::User,
             }],
             hotplug: Some(orbivisor_types::runtime::HotplugLayout {
+                disk_slots: Vec::new(),
+                scsi_controller: false,
                 vcpus: 3,
                 max_memory_mib: 4096,
                 plugged_mib: 1024,

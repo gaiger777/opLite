@@ -645,9 +645,100 @@ pub enum VolumePhase {
     Ready,
 }
 
+/// 볼륨 하나의 스냅샷(계획 88 §7.3, 기능 `volume-snapshots`). 디스크 태그는 [`volume_snapshot_tag`]다. 볼륨의 주인(붙은 VM
+/// 또는 풀)을 따라 보이고, 쓰기는 볼륨 풀의 `storage.allocate`다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct VolumeSnapshotSpec {
+    /// 찍은 볼륨의 id
+    pub volume: Uuid,
+}
+
+impl ResourceSpec for VolumeSnapshotSpec {
+    const KIND: Kind = Kind::VolumeSnapshot;
+    type Status = VolumeSnapshotStatus;
+}
+
+pub type VolumeSnapshot = Resource<VolumeSnapshotSpec, VolumeSnapshotStatus>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct VolumeSnapshotStatus {
+    pub state: VolumeSnapshotState,
+    /// 찍은 때 볼륨의 크기(바이트). 이 스냅샷에서 만드는 볼륨은 이보다 작을 수 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub size_bytes: Option<u64>,
+    /// 찍은 시각(유닉스 초)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub created_at: Option<u64>,
+    /// 찍지 못한 까닭(`failed`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum VolumeSnapshotState {
+    /// 찍는 중
+    #[default]
+    Creating,
+    Ready,
+    /// 찍지 못했다(`error`). 지우면 이름을 다시 쓴다.
+    Failed,
+}
+
+/// 볼륨 스냅샷 태그의 머리. VM 스냅샷·백업의 태그(UUID)·연결 복제 기반 태그([`BASE_TAG`])와 겹치지 않아 남은 블록 스냅샷
+/// 정리·VM 스냅샷 되돌리기의 "가장 최근" 확인이 Orbivisor 스냅샷 자원으로 읽지 않는다.
+pub const VOLUME_SNAPSHOT_TAG_PREFIX: &str = "vs-";
+
+/// 볼륨 스냅샷 `id`의 디스크 태그(`vs-<id>` — LVM·ZFS·RBD·qcow2 이름에 모두 쓸 수 있는 글자)
+pub fn volume_snapshot_tag(id: Uuid) -> String {
+    format!("{VOLUME_SNAPSHOT_TAG_PREFIX}{id}")
+}
+
+/// 디스크 태그가 볼륨 스냅샷의 것이면 그 id
+pub fn volume_snapshot_of_tag(tag: &str) -> Option<Uuid> {
+    tag.strip_prefix(VOLUME_SNAPSHOT_TAG_PREFIX)?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 계획 88-3: 볼륨 스냅샷 태그는 UUID가 아니어서 VM 스냅샷·백업 태그 정리가 고르지 않고, 기반 태그와도 다르다.
+    #[test]
+    fn volume_snapshot_tags_have_their_own_namespace() {
+        let id = Uuid::now_v7();
+        let tag = volume_snapshot_tag(id);
+        assert_eq!(tag, format!("vs-{id}"));
+        assert!(tag.parse::<Uuid>().is_err());
+        assert_ne!(tag, BASE_TAG);
+        assert_eq!(volume_snapshot_of_tag(&tag), Some(id));
+        assert_eq!(volume_snapshot_of_tag(&id.to_string()), None);
+        assert_eq!(volume_snapshot_of_tag(BASE_TAG), None);
+        assert_eq!(volume_snapshot_of_tag("vs-x"), None);
+
+        let snapshot = VolumeSnapshotStatus::default();
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap(),
+            serde_json::json!({ "state": "creating" })
+        );
+        let spec: VolumeSnapshotSpec =
+            serde_json::from_value(serde_json::json!({ "volume": id })).unwrap();
+        assert_eq!(spec.volume, id);
+        assert!(
+            serde_json::from_value::<VolumeSnapshotSpec>(
+                serde_json::json!({ "volume": id, "x": 1 })
+            )
+            .is_err()
+        );
+    }
 
     fn usage_status(old: Option<u64>, at: Option<u64>) -> VolumeStatus {
         VolumeStatus {

@@ -283,6 +283,7 @@ fn leaf_subjects(t: &TermRef<'_>) -> &'static [SubjectKind] {
             SubjectKind::ApplySet => &[SubjectKind::ApplySet],
             SubjectKind::RecoveryPlan => &[SubjectKind::RecoveryPlan],
             SubjectKind::Cluster => &[SubjectKind::Cluster],
+            SubjectKind::ApiToken => &[SubjectKind::ApiToken],
         },
     }
 }

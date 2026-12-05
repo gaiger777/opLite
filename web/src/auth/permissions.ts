@@ -82,6 +82,8 @@ export const PRIVILEGES = [
   "backup.lock",
   // AI 운영 도우미 쓰기(계획 84, 루트만). 비용이 드는 일이라 내장 viewer에는 없다(admin·operator에 있다).
   "assistant.use",
+  // VM에 볼륨 붙이기·떼기만(계획 88 — 쿠버네티스 CSI). 내장 operator에 있다.
+  "vm.disk",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 
@@ -206,6 +208,7 @@ const OPERATOR: readonly Privilege[] = [
   "storage.allocate",
   "network.assign",
   "assistant.use",
+  "vm.disk",
 ];
 
 /** 내장 역할의 권한(서버 `builtin_privileges`). 전역 역할은 루트에 건 grant다. */

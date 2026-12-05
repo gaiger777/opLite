@@ -45,6 +45,9 @@ fn config(root: &Path) -> QemuConfig {
 
 fn disk(path: PathBuf, format: ImageFormat) -> RuntimeDisk {
     RuntimeDisk {
+        read_only: false,
+        serial: None,
+        wwn: None,
         path,
         kind: DiskKind::File,
         rbd: None,
@@ -57,6 +60,7 @@ fn disk(path: PathBuf, format: ImageFormat) -> RuntimeDisk {
 /// UEFI VM(OS 없음)
 fn spec(disks: Vec<RuntimeDisk>) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        scsi_controller: false,
         id: Uuid::now_v7(),
         name: "fleece-vm".into(),
         cpu: CpuSpec {

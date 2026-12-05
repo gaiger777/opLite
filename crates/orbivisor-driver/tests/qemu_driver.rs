@@ -35,6 +35,7 @@ fn config(root: &Path) -> QemuConfig {
 
 fn spec() -> VmRuntimeSpec {
     VmRuntimeSpec {
+        scsi_controller: false,
         id: Uuid::now_v7(),
         name: "it-vm".into(),
         cpu: CpuSpec {
@@ -449,6 +450,9 @@ fn with_qcow2_disk(mut vm: VmRuntimeSpec, path: &Path) -> VmRuntimeSpec {
         .unwrap();
     assert!(status.success());
     vm.disks.push(RuntimeDisk {
+        read_only: false,
+        serial: None,
+        wwn: None,
         path: path.to_path_buf(),
         kind: DiskKind::File,
         rbd: None,
@@ -770,6 +774,9 @@ async fn raw_disk_bitmaps_do_not_survive_a_restart() {
         .unwrap();
     let mut vm = spec();
     vm.disks.push(RuntimeDisk {
+        read_only: false,
+        serial: None,
+        wwn: None,
         path: disk,
         kind: DiskKind::File,
         rbd: None,
@@ -996,6 +1003,8 @@ async fn inconsistent_bitmaps_do_not_block_offline_resize_or_restart() {
 /// 디스크 하나(켤 때)·NIC 없음, 빈 루트 포트 8개의 핫플러그 배치
 fn hot_layout() -> HotplugLayout {
     HotplugLayout {
+        disk_slots: Vec::new(),
+        scsi_controller: false,
         vcpus: 1,
         max_memory_mib: 256,
         plugged_mib: 0,
@@ -1058,6 +1067,133 @@ async fn disks_and_nics_are_hotplugged_on_root_ports() {
         assert!(!hv.remove_nic(vm.id, 0, t).await.unwrap());
         assert!(has_device(&hv, vm.id, "disk1-dev").await);
     }
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
+}
+
+/// 계획 88: virtio-scsi 디스크 컨트롤러로 켠 VM(루트 포트 0개)에 serial·WWN을 단 LUN 셋을 붙이고 가운데 LUN을 뗀다.
+/// scsi 떼기는 게스트 없이도 곧바로 된다(q35·virt 모두). 켤 때 단 scsi 디스크도 같은 길로 뗀다.
+#[tokio::test]
+async fn scsi_luns_are_hotplugged_without_root_ports() {
+    let tmp = short_tempdir();
+    let hv = QemuHypervisor::new(config(tmp.path())).await.unwrap();
+    let mut vm = with_qcow2_disk(spec(), &tmp.path().join("disk0.qcow2"));
+    vm.disks[0].serial = Some("root-0".into());
+    let boot_lun = with_qcow2_disk(spec(), &tmp.path().join("disk1.qcow2")).disks[0].clone();
+    vm.disks.push(RuntimeDisk {
+        bus: DiskBus::Scsi,
+        wwn: Some(orbivisor_types::vm::Wwn(0x5000_0000_0000_0001)),
+        ..boot_lun
+    });
+    vm.hotplug = Some(HotplugLayout {
+        ports: 0,
+        boot_disks: 2,
+        scsi_controller: true,
+        ..hot_layout()
+    });
+    hv.start(&vm, None).await.unwrap();
+    let tree = hv.human_monitor_command(vm.id, "info qtree").await.unwrap();
+    assert!(tree.contains("id \"vscsi0\""), "{tree}");
+    assert!(tree.contains("serial = \"root-0\""), "{tree}");
+
+    for i in 2..5u64 {
+        let mut hot =
+            with_qcow2_disk(spec(), &tmp.path().join(format!("disk{i}.qcow2"))).disks[0].clone();
+        hot.bus = DiskBus::Scsi;
+        hot.serial = Some(format!("ov{i:018}"));
+        hot.wwn = Some(orbivisor_types::vm::Wwn(0x5000_0000_0000_0000 + i));
+        let added = hv.add_disk(vm.id, i as usize, &hot, 255).await.unwrap();
+        assert_eq!(added, orbivisor_driver::AddOutcome::Added);
+        // 다시 붙이면(중단된 Task 다시 하기) 그대로 둔다.
+        let again = hv.add_disk(vm.id, i as usize, &hot, 255).await.unwrap();
+        assert_eq!(again, orbivisor_driver::AddOutcome::AlreadyPresent);
+    }
+    let tree = hv.human_monitor_command(vm.id, "info qtree").await.unwrap();
+    for i in 2..5u64 {
+        assert!(tree.contains(&format!("id \"disk{i}-dev\"")), "{tree}");
+        assert!(tree.contains(&format!("serial = \"ov{i:018}\"")), "{tree}");
+        let wwn = format!("({:#x})", 0x5000_0000_0000_0000u64 + i);
+        assert!(tree.contains(&wwn), "{tree}");
+    }
+    assert!(tree.contains("lun = 4 (0x4)"), "{tree}");
+
+    // 가운데(3)와 켤 때 단 LUN(1)을 뗀다: 다른 LUN은 그대로다.
+    let t = Duration::from_secs(5);
+    assert!(hv.remove_disk(vm.id, 3, t).await.unwrap());
+    assert!(hv.remove_disk(vm.id, 1, t).await.unwrap());
+    for (i, present) in [(1, false), (2, true), (3, false), (4, true)] {
+        assert_eq!(
+            has_device(&hv, vm.id, &format!("disk{i}-dev")).await,
+            present,
+            "disk{i}"
+        );
+    }
+    // 다시 떼도 뗀 것이고, 뗀 번호로 다시 붙는다.
+    assert!(hv.remove_disk(vm.id, 3, t).await.unwrap());
+    let mut hot = with_qcow2_disk(spec(), &tmp.path().join("disk5.qcow2")).disks[0].clone();
+    hot.bus = DiskBus::Scsi;
+    hv.add_disk(vm.id, 3, &hot, 255).await.unwrap();
+    assert!(has_device(&hv, vm.id, "disk3-dev").await);
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
+}
+
+/// 계획 88-2: 가운데 디스크를 뗀 VM을 받는 쪽처럼 배치의 QEMU 번호(`disk_slots` 0, 2)로 켜면 장치·노드·LUN이 그 번호이고,
+/// 디스크 순번으로 부르는 늘리기는 그 번호의 노드를 늘린다. 읽기 전용 디스크는 켤 때도 붙일 때도 읽기 전용이다.
+#[tokio::test]
+async fn disk_numbers_survive_a_middle_removal_and_read_only_disks() {
+    let tmp = short_tempdir();
+    let hv = QemuHypervisor::new(config(tmp.path())).await.unwrap();
+    let mut vm = with_qcow2_disk(spec(), &tmp.path().join("disk0.qcow2"));
+    let lun = with_qcow2_disk(spec(), &tmp.path().join("disk2.qcow2")).disks[0].clone();
+    vm.disks.push(RuntimeDisk {
+        bus: DiskBus::Scsi,
+        read_only: true,
+        ..lun
+    });
+    vm.hotplug = Some(HotplugLayout {
+        ports: 0,
+        boot_disks: 1,
+        disk_ports: vec![255],
+        scsi_controller: true,
+        disk_slots: vec![0, 2],
+        ..hot_layout()
+    });
+    hv.start(&vm, None).await.unwrap();
+    let tree = hv.human_monitor_command(vm.id, "info qtree").await.unwrap();
+    assert!(
+        tree.contains("id \"disk2-dev\"") && !tree.contains("id \"disk1-dev\""),
+        "{tree}"
+    );
+    assert!(tree.contains("lun = 2 (0x2)"), "{tree}");
+    let block = hv.human_monitor_command(vm.id, "info block").await.unwrap();
+    let line = block
+        .lines()
+        .find(|l| l.starts_with("disk2"))
+        .unwrap_or_default();
+    assert!(line.contains("read-only"), "{block}");
+    // 순번 1(QEMU 번호 2)을 늘린다 — 읽기 전용이라 QEMU가 거절하는 것까지가 그 노드를 고른 증거다.
+    let err = hv.block_resize(vm.id, 1, 2 << 30).await.unwrap_err();
+    assert!(
+        err.to_string().contains("disk2") || err.to_string().contains("read"),
+        "{err}"
+    );
+    hv.block_resize(vm.id, 0, 2 << 30).await.unwrap();
+    // 다음 디스크는 번호 3, 읽기 전용으로 붙인다.
+    let mut hot = with_qcow2_disk(spec(), &tmp.path().join("disk3.qcow2")).disks[0].clone();
+    hot.bus = DiskBus::Scsi;
+    hot.read_only = true;
+    hv.add_disk(vm.id, 3, &hot, 255).await.unwrap();
+    let block = hv.human_monitor_command(vm.id, "info block").await.unwrap();
+    let line = block
+        .lines()
+        .find(|l| l.starts_with("disk3"))
+        .unwrap_or_default();
+    assert!(line.contains("read-only"), "{block}");
+    assert!(
+        hv.remove_disk(vm.id, 2, Duration::from_secs(5))
+            .await
+            .unwrap()
+    );
+    assert!(has_device(&hv, vm.id, "disk3-dev").await);
     hv.stop(vm.id, StopMode::Force).await.unwrap();
 }
 
@@ -1274,6 +1410,9 @@ async fn a_linked_clone_disk_opens_its_backing_file() {
 
     let mut vm = spec();
     vm.disks.push(RuntimeDisk {
+        read_only: false,
+        serial: None,
+        wwn: None,
         path,
         kind: DiskKind::File,
         rbd: None,

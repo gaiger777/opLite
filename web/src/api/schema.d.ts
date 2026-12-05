@@ -5267,9 +5267,11 @@ export interface paths {
          *     `vm_running`). NIC의 `security_groups`는 곧바로 적용된다.
          * @description 모든 노드가 `hotplug`를 알면 실행 중인 VM의 하드웨어(CPU·메모리·상한·펌웨어·머신·디스크·NIC) 변경은 핫플러그
          *     Task(`vm-hotplug`)를 만들고 그 id를 응답 헤더 `orbivisor-task`로 준다. 상한 안의 vCPU(`cpu.cores`)·메모리, 끝에
-         *     붙이는 virtio-blk 디스크·NIC, 실행 중 붙인 것을 끝에서 떼기는 바로 하고, 나머지는 `status.hardware.pending`(다음
-         *     재시작 때 적용)에 남는다. 부팅 때 단 디스크·NIC 떼기, 가운데 떼기, 순서·버스·MAC·모델·네트워크 바꾸기, SATA 디스크
-         *     붙이기는 409 `vm_running`, 핫플러그 없이 켠 VM이나 빈 루트 포트가 없을 때의 디스크·NIC 붙이기·떼기는 409
+         *     붙이는 virtio-blk·scsi 디스크·NIC, 실행 중 붙인 것을 끝에서 떼기는 바로 하고, 나머지는 `status.hardware.pending`(다음
+         *     재시작 때 적용)에 남는다. 실행 중 붙인 디스크와 scsi 디스크(켤 때 단 것도)는 가운데서도 뗀다(계획 88 — 모든 노드가
+         *     `disk-attach`를 알아야 하고 아니면 409 `cluster_upgrading`). 부팅 때 단 virtio-blk·SATA 디스크·NIC 떼기, NIC 가운데 떼기,
+         *     순서·버스·MAC·모델·네트워크 바꾸기, SATA 디스크 붙이기는 409 `vm_running`, 핫플러그 없이 켠 VM이나 빈 루트 포트가 없을 때의
+         *     디스크·NIC 붙이기·떼기는 409
          *     `hotplug_unavailable`, 켜거나 끄는 중이거나 앞의 핫플러그 Task가 끝나지 않았으면 409 `vm_busy`, 메모리를 바로
          *     늘릴 미할당 메모리가 노드에 없으면 409 `no_capacity`다. 같은 PUT으로 끄는(`power: stopped`) VM의 하드웨어 변경은
          *     Task 없이 다음 시작부터 적용된다. 기능이 모자라거나 켜져 있어야 하지만 QEMU가 없는 VM(실패, 다시 켜기를
@@ -5447,6 +5449,56 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/disks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * VM에 볼륨을 디스크로 붙인다(스펙 디스크 목록 끝에 한 줄). 실행 중이면 `vm-hotplug` Task로 바로 붙이고(scsi LUN은
+         *     루트 포트 없이, virtio-blk는 빈 루트 포트) 그 id를 답의 `task`와 머리 `orbivisor-task`로 준다. 꺼진 VM은 스펙만 쓴다.
+         *     `serial`·`wwn`을 주지 않으면 서버가 볼륨 id에서 채운다(`ov` + 16진 앞 18자, scsi WWN `0x5` + 앞 15자).
+         * @description 멱등: 같은 VM에 이미 붙었으면(준 `bus`·`serial`·`wwn`·`read_only`가 붙은 것과 같으면) 200으로 그 디스크와 끝나지 않은
+         *     핫플러그 Task를 돌려준다. 다르게 붙었으면 409 `volume_in_use`, 다른 VM에 붙었으면 409 `volume_in_use`(`details.vm`).
+         *     그 밖의 검사는 `PUT /vms/{key}`와 같다(컨트롤러 없이 켠 VM의 scsi 409 `hotplug_unavailable`, 앞 핫플러그가 도는 중
+         *     409 `vm_busy`, 템플릿 409 `vm_is_template` …). 권한은 VM의 `vm.disk` 또는 `vm.config`와 볼륨 풀의 `storage.allocate`,
+         *     모든 노드가 `disk-attach`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        post: operations["attach_disk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/disks/{volume}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * VM에서 볼륨의 디스크를 뗀다(볼륨은 남는다). 실행 중이면 `vm-hotplug` Task로 바로 떼고 그 id를 답의 `task`와 머리
+         *     `orbivisor-task`로 준다: 실행 중 붙인 디스크와 scsi 디스크(켤 때 단 것도)는 **가운데서도** 뗀다(뒤 디스크의 QEMU 번호·
+         *     LUN은 그대로). 켤 때 단 virtio-blk·SATA 디스크는 409 `vm_running`이다. 게스트가 시간 안에 내려 주지 않은 디스크는 스펙에서
+         *     빠진 채 QEMU에 남는다(`status.hardware.unplugging`) — 다시 부르면 떼기를 다시 해 보는 Task를 돌려준다.
+         * @description 멱등: 스펙에 없고 도는 QEMU에도 없으면 204다. 권한은 VM의 `vm.disk` 또는 `vm.config`, 모든 노드가 `disk-attach`를
+         *     알아야 한다(409 `cluster_upgrading`).
+         */
+        delete: operations["detach_disk"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6181,6 +6233,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/volume-snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_volume_snapshots"];
+        put?: never;
+        /**
+         * 볼륨 하나의 스냅샷을 찍을 Task(`volume-snapshot`)를 돌려준다(202, 대상은 새 스냅샷). 볼륨이 아직 만들어지는 중이면
+         *     409 `volume_not_ready`, ISO면 400, 풀이 담지 못하면 400 `snapshot_unsupported`, 쓰는 VM이 켜지거나 꺼지는 중이면
+         *     409 `vm_busy`. 게스트를 얼리지 않는다(충돌 일관). 모든 노드가 `volume-snapshots`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        post: operations["create_volume_snapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/volume-snapshots/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_volume_snapshot"];
+        put?: never;
+        post?: never;
+        /**
+         * 볼륨 스냅샷을 지울 Task(`volume-snapshot-delete`)를 돌려준다(202). 아직 찍는 중이면 409 `snapshot_not_ready`,
+         *     쓰는 VM이 켜지거나 꺼지는 중이면 409 `vm_busy`. 찍지 못한(`failed`) 스냅샷도 지운다(남았을지 모르는 태그도).
+         */
+        delete: operations["delete_volume_snapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/volumes": {
         parameters: {
             query?: never;
@@ -6190,7 +6283,10 @@ export interface paths {
         };
         get: operations["list_volumes"];
         put?: never;
-        /** 볼륨 리소스를 만들고, 파일을 만들 Task를 돌려준다(202). Task가 실패하면 리소스도 지운다. */
+        /**
+         * 볼륨 리소스를 만들고, 파일을 만들 Task를 돌려준다(202). Task가 실패하면 리소스도 지운다. `source`가 있으면(계획 88)
+         *     출처를 전체 복사할 Task `volume-copy`다(출처를 읽는 노드에서 돈다).
+         */
         post: operations["create_volume"];
         delete?: never;
         options?: never;
@@ -6270,7 +6366,7 @@ export interface paths {
         /**
          * VM이 쓰지 않는 볼륨을 지울 Task를 돌려준다(202). 아직 만들고 있는 볼륨은 지울 수 없다.
          *     스냅샷의 VM 스펙이 가리키면 409 `volume_in_snapshot`, 템플릿의 디스크면 409 `volume_is_template`, 연결 복제의
-         *     기반이면 409 `volume_has_clones`(복제를 먼저 지우거나 평탄화한다).
+         *     기반이면 409 `volume_has_clones`(복제를 먼저 지우거나 평탄화한다), 볼륨 스냅샷이 남았으면 409 `volume_has_snapshots`(계획 88).
          */
         delete: operations["delete_volume"];
         options?: never;
@@ -7346,6 +7442,14 @@ export interface components {
             /** @enum {string} */
             kind: "overcommit_exceeded";
             resource?: components["schemas"]["OvercommitResource"];
+        } | {
+            /**
+             * Format: int32
+             * @default 30
+             */
+            days: number;
+            /** @enum {string} */
+            kind: "token_expiring";
         };
         /**
          * @description 비교
@@ -7623,6 +7727,25 @@ export interface components {
             unchanged: string[];
             /** @description 대상을 더한 기본 규칙 */
             updated: string[];
+        };
+        /** @description `POST /vms/{key}/disks` 본문 */
+        AttachDiskRequest: {
+            /**
+             * @description 디스크 버스. 없으면 VM에 virtio-scsi 컨트롤러가 있으면(`scsi_controller`이거나 scsi 디스크가 있음) `scsi`, 아니면
+             *     `virtio-blk`다.
+             */
+            bus?: components["schemas"]["DiskBus"];
+            /** @description 읽기 전용으로 붙인다. */
+            read_only?: boolean;
+            /** @description 게스트가 보는 serial. 없으면 `ov` + 볼륨 id 16진 앞 18자다. */
+            serial?: string;
+            /** @description 붙일 볼륨의 id 또는 이름 */
+            volume: string;
+            /**
+             * @description 게스트가 보는 WWN(`"0x5…"`, scsi만). 없으면 scsi 디스크에 `0x5` + 볼륨 id 16진 앞 15자다.
+             * @example 0x5000000000000001
+             */
+            wwn?: string;
         };
         /** @description `AuthenticatorAttestationResponse`(base64url). 브라우저 `toJSON()`의 다른 칸은 무시한다. */
         AttestationResponse: {
@@ -8803,6 +8926,10 @@ export interface components {
             cpu_policy?: components["schemas"]["CpuPolicy"];
             /** @description 새 VM의 전용 CPU 스레드 정책(계획 64) */
             cpu_thread_policy?: components["schemas"]["ThreadPolicy"];
+            /** @description 복제가 만든 디스크 볼륨의 레이블(계획 88 — `k8s.orbivisor.io/cluster`와 토큰 울타리 레이블) */
+            disk_labels?: {
+                [key: string]: string;
+            };
             /** @description 디스크 순번별 새 크기(바이트, 늘리기만). null은 그대로다. */
             disks?: (number | null)[];
             /**
@@ -8814,6 +8941,10 @@ export interface components {
             hugepages?: components["schemas"]["PageSize"];
             /** @description NIC 순번별 SDN 주소(계획 65, 주소 체계마다 하나까지). 빈 목록은 서브넷에서 새로 받는다. */
             ips?: string[][];
+            /** @description 새 VM의 레이블(계획 88 §7.4 — 기능 `k8s-integration`, 설명 `orbivisor.io/description`과 토큰 울타리 레이블 포함) */
+            labels?: {
+                [key: string]: string;
+            };
             /** Format: int32 */
             memory_mib?: number;
             /** @description NIC 순번별 새 네트워크 이름. null은 그대로다. */
@@ -8829,6 +8960,8 @@ export interface components {
             node?: string;
             /** @description 새 VM의 vNUMA(계획 64) */
             numa?: components["schemas"]["NumaSpec"];
+            /** @description 새 VM에 virtio-scsi 컨트롤러를 둔다(계획 88 §7.1 — 원본에 없어도) */
+            scsi_controller?: boolean;
             /** @description 만든 뒤 켠다(`power: running`). */
             start?: boolean;
             /**
@@ -8853,6 +8986,8 @@ export interface components {
             cpu_policy?: components["schemas"]["CpuPolicy"];
             /** @description 새 VM의 전용 CPU 스레드 정책(계획 64) */
             cpu_thread_policy?: components["schemas"]["ThreadPolicy"];
+            /** @description 새 VM의 설명(최대 200자, 계획 88 — 레이블 `orbivisor.io/description`에 둔다) */
+            description?: string;
             /** @description 디스크 순번별 새 크기(바이트, 늘리기만, 512의 배수). null은 그대로다. */
             disks?: (number | null)[];
             /**
@@ -8867,6 +9002,10 @@ export interface components {
              *     받는다. 그 네트워크의 `network.assign`이 있어야 하고, 쓰이고 있으면 409 `ip_in_use`다.
              */
             ips?: string[][];
+            /** @description 새 VM의 레이블(계획 88 — 기능 `k8s-integration`). `k8s.orbivisor.io/cluster`가 있으면 복제가 만든 디스크 볼륨에도 붙는다. */
+            labels?: {
+                [key: string]: string;
+            };
             /**
              * @description 연결 복제(계획 58, 템플릿에서만). 없으면 템플릿의 디스크 가운데 되는 것은 연결하고 안 되는 것은 전체 복사한다
              *     (Task 경고). `true`면 모두 연결하고(안 되면 400), `false`면 전체 복사다.
@@ -8888,6 +9027,8 @@ export interface components {
             numa?: components["schemas"]["NumaSpec"];
             /** @description 새 디스크를 둘 풀. 없으면 원본 볼륨마다 그 볼륨의 풀이다. */
             pool?: string | null;
+            /** @description 새 VM에 virtio-scsi 컨트롤러를 둔다(계획 88 — 원본에 없어도) */
+            scsi_controller?: boolean;
             /** @description 복제할 스냅샷(이름이나 id). 없으면 꺼진 VM의 지금 상태에서 복제한다. */
             snapshot?: string | null;
             /** @description 만든 뒤 켠다. 놓을 노드가 없으면 꺼진 채 만들고 Task 경고를 남긴다. */
@@ -8903,6 +9044,11 @@ export interface components {
             dns?: components["schemas"]["CloudInitDns"];
             /** @description 호스트 이름(FQDN도 됨). 없으면 VM 이름. */
             hostname?: string;
+            /**
+             * @description meta-data `instance-id`의 꼴(계획 88 §7.4, 기능 `k8s-integration`): `content`(기본)는 내용 해시라 내용이 바뀌면
+             *     cloud-init이 첫 부팅 일을 다시 하고, `vm`은 VM id 그대로라 다시 하지 않는다(kubeadm `provider-id`에 쓴다).
+             */
+            instance_id?: components["schemas"]["InstanceIdMode"];
             /** @description NIC마다의 주소 설정(순번 = `nics` 순번). 비면 cloud-init 기본(첫 NIC DHCP). */
             networks?: components["schemas"]["CloudInitNet"][];
             /** @description 기본 사용자의 비밀번호. 저장되는 것은 crypt 해시이고 응답에서는 [`PASSWORD_MASK`]로 가린다. */
@@ -9808,6 +9954,11 @@ export interface components {
                 replication?: components["schemas"]["ReplicationTarget"][];
                 restart?: components["schemas"]["RestartPolicy"];
                 /**
+                 * @description scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+                 *     디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+                 */
+                scsi_controller?: boolean;
+                /**
                  * @description Secure Boot(계획 59): Microsoft 키를 등록한 UEFI 변수로 켜는 secure-boot 펌웨어(x86_64는 SMM). UEFI VM만 쓸 수
                  *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
@@ -9901,17 +10052,58 @@ export interface components {
             spec: components["schemas"]["StoreSpecRequest"];
         };
         CreateTokenRequest: {
+            /**
+             * Format: int64
+             * @description 만료 시각(유닉스 초, 계획 88 — 기능 `k8s-integration`). 지나면 401 `token_expired`이고 리더가 지운다. 없으면 만료하지
+             *     않는다.
+             */
+            expires_at?: number;
             name: string;
             /**
              * @description 권한 범위(계획 62): 토큰의 권한은 주인 권한과 이 범위(`targets`마다 `privileges`를 건 propagate grant)의
              *     교집합이다. 없으면 주인과 같다.
              */
             scope?: components["schemas"]["TokenScope"];
+            /**
+             * @description 토큰 주인(이름 또는 id, 계획 88 — `orbivisorctl k8s credentials`가 구성 요소 사용자의 토큰을 만든다). 없으면 요청한
+             *     사용자다. 다른 사용자의 토큰은 토큰을 관리하는 권한(admin)이 있어야 만든다.
+             */
+            user?: string;
         };
         CreateUserRequest: {
             name: string;
             password: string;
             role: components["schemas"]["Role"];
+        };
+        /** @description `POST /volumes`의 본문: 만들기 요청에 출처를 더한 것 */
+        CreateVolumeRequest: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description 출처(계획 88, 기능 `volume-snapshots`). 없으면 빈 볼륨이다. 있으면 크기는 출처 이상이고 풀은 출처와 같아야 한다. */
+            source?: components["schemas"]["CreateVolumeSource"];
+            spec: components["schemas"]["VolumeSpec"];
+        };
+        CreateVolumeSnapshotRequest: {
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 스냅샷 이름(종류 안에서 하나 — CSI는 `snapshot-<uid>`) */
+            name: string;
+            /** @description 찍을 볼륨(id 또는 이름) */
+            volume: string;
+        };
+        /**
+         * @description 새 볼륨의 출처(계획 88 §7.3): 같은 풀의 볼륨 스냅샷이나 볼륨(id 또는 이름). 전체 복사다(연결 복제가 아니다 — 출처를
+         *     지워도 새 볼륨은 남는다).
+         */
+        CreateVolumeSource: {
+            /** @description 볼륨 스냅샷(`volume-snapshot`) 때의 내용 */
+            snapshot: string;
+        } | {
+            /** @description 볼륨의 지금 내용(켜진 VM이 쓰면 잠깐 찍은 스냅샷에서 읽는다) */
+            volume: string;
         };
         CreatedJoinToken: {
             /**
@@ -9977,7 +10169,7 @@ export interface components {
         /** @enum {string} */
         Direction: "in" | "out";
         /** @enum {string} */
-        DiskBus: "virtio-blk" | "sata";
+        DiskBus: "virtio-blk" | "sata" | "scsi";
         /** @description 노드 로컬 풀이 놓인 디스크(파일시스템·장치) 하나. 그 위의 풀을 모아 한 번 센다. */
         DiskCapacity: {
             /**
@@ -10012,6 +10204,12 @@ export interface components {
              */
             volumes_used_bytes: number;
         };
+        /** @description 붙이기·떼기의 답: 다룬 디스크와 실행 중인 VM에 적용하는 `vm-hotplug` Task(있을 때만) */
+        DiskChange: {
+            disk: components["schemas"]["DiskSpec"];
+            /** Format: uuid */
+            task?: string;
+        };
         /**
          * @description 마이그레이션이 복사하는 디스크 하나: 볼륨 `volume`을 대상 노드의 풀 `pool`에 `format`으로 만든다.
          *     원본 풀·형식은 볼륨 기록에 그대로 있다(확정 전에는 바꾸지 않는다).
@@ -10031,8 +10229,22 @@ export interface components {
             /** Format: int32 */
             boot_order?: number | null;
             bus: components["schemas"]["DiskBus"];
+            /** @description 게스트에 읽기 전용으로 붙인다(계획 88 — 쿠버네티스 ReadOnlyMany 볼륨). 거짓이면 쓰지 않는다. */
+            read_only?: boolean;
+            /**
+             * @description 게스트가 보는 디스크 serial(계획 88, 1~20자 `[A-Za-z0-9._-]`). 리눅스 게스트는 `/dev/disk/by-id/virtio-<serial>`
+             *     (virtio-blk)·`scsi-0QEMU_QEMU_HARDDISK_<serial>`(scsi)로 찾는다. 없으면 달지 않고(지금 명령줄 그대로) 쓰지 않아 옛 노드도
+             *     VM을 푼다.
+             */
+            serial?: string;
             /** @description Volume 리소스 이름 */
             volume: string;
+            /**
+             * @description 게스트가 보는 WWN(계획 88, NAA-5 — 16진 16자리이고 첫 자리가 5, JSON은 `"0x5…"` 문자열). scsi 디스크만 단다
+             *     (`/dev/disk/by-id/wwn-0x…`), SATA는 받지 않는다. 없으면 쓰지 않는다.
+             * @example 0x5000000000000001
+             */
+            wwn?: string;
         };
         /** @description 디스크를 OSD로 쓸 수 있는지 */
         DiskState: {
@@ -11976,8 +12188,13 @@ export interface components {
              * @description 켤 때 단 NIC 수. 이 뒤의 NIC는 실행 중 붙인 것이다.
              */
             boot_nics: number;
-            /** @description 실행 중 붙인 디스크(순번 `boot_disks`부터)마다 그 루트 포트 */
+            /** @description 실행 중 붙인 디스크(순번 `boot_disks`부터)마다 그 루트 포트. scsi 디스크는 루트 포트를 쓰지 않아 255(`NO_PORT`)다. */
             disk_ports?: number[];
+            /**
+             * @description 기록의 디스크(순번)마다 QEMU 번호(`disk{n}`·`disk{n}-dev`, scsi LUN — 계획 88). 실행 중 가운데 디스크를 떼면 뒤 디스크의
+             *     번호가 그대로라 순번과 달라진다. 늘 커지는 차례이고 비면 순번 그대로다(가운데를 뗀 적이 없다).
+             */
+            disk_slots?: number[];
             /**
              * Format: int32
              * @description 메모리 상한(MiB). 켤 때 `memory_mib`와 같으면 virtio-mem 장치가 없다.
@@ -11995,6 +12212,11 @@ export interface components {
              * @description 빈 루트 포트 수(`hp0`부터)
              */
             ports: number;
+            /**
+             * @description 켤 때 virtio-scsi 디스크 컨트롤러(`vscsi0`)를 두었다(계획 88). 실행 중 scsi 디스크는 이것이 있어야 붙이고, 마이그레이션
+             *     대상도 같은 컨트롤러로 켠다. 거짓이면 쓰지 않는다.
+             */
+            scsi_controller?: boolean;
             /**
              * Format: int32
              * @description 지금 켜진 vCPU 수(켤 때 수 이상, 상한 이하)
@@ -12211,6 +12433,11 @@ export interface components {
             /** @description ESXi·vCenter 데이터스토어의 VM. 비밀번호는 여기에 없다(받은 노드의 메모리에만 둔다). */
             esxi: components["schemas"]["EsxiSource"];
         };
+        /**
+         * @description [`CloudInit::instance_id`]의 꼴
+         * @enum {string}
+         */
+        InstanceIdMode: "content" | "vm";
         /**
          * @description 인터페이스 종류(`ip -d`의 `info_kind`, 없으면 이더넷)
          * @enum {string}
@@ -12689,7 +12916,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot";
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -14532,6 +14759,11 @@ export interface components {
                     replication?: components["schemas"]["ReplicationTarget"][];
                     restart?: components["schemas"]["RestartPolicy"];
                     /**
+                     * @description scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+                     *     디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+                     */
+                    scsi_controller?: boolean;
+                    /**
                      * @description Secure Boot(계획 59): Microsoft 키를 등록한 UEFI 변수로 켜는 secure-boot 펌웨어(x86_64는 SMM). UEFI VM만 쓸 수
                      *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                      */
@@ -14863,6 +15095,51 @@ export interface components {
             revision: number;
         };
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_VolumeSnapshotSpec_VolumeSnapshotStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /**
+                 * @description 볼륨 하나의 스냅샷(계획 88 §7.3, 기능 `volume-snapshots`). 디스크 태그는 [`volume_snapshot_tag`]다. 볼륨의 주인(붙은 VM
+                 *     또는 풀)을 따라 보이고, 쓰기는 볼륨 풀의 `storage.allocate`다.
+                 */
+                spec: {
+                    /**
+                     * Format: uuid
+                     * @description 찍은 볼륨의 id
+                     */
+                    volume: string;
+                };
+                status: {
+                    /**
+                     * Format: int64
+                     * @description 찍은 시각(유닉스 초)
+                     */
+                    created_at?: number;
+                    /** @description 찍지 못한 까닭(`failed`) */
+                    error?: string;
+                    /**
+                     * Format: int64
+                     * @description 찍은 때 볼륨의 크기(바이트). 이 스냅샷에서 만드는 볼륨은 이보다 작을 수 없다.
+                     */
+                    size_bytes?: number;
+                    /** @default creating */
+                    state: components["schemas"]["VolumeSnapshotState"];
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
         List_Resource_VolumeSpec_VolumeStatus: {
             items: {
                 /** Format: uuid */
@@ -14931,8 +15208,18 @@ export interface components {
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
         List_TokenView: {
             items: {
+                /**
+                 * Format: int64
+                 * @description 만료 시각(유닉스 초, 계획 88). 없으면 만료하지 않는다.
+                 */
+                expires_at?: number;
                 /** Format: uuid */
                 id: string;
+                /**
+                 * Format: int64
+                 * @description 마지막으로 쓴 시각(유닉스 초, 60초 단위). 쓴 적이 없으면 없다.
+                 */
+                last_used_at?: number;
                 name: string;
                 /** Format: int64 */
                 revision: number;
@@ -20534,6 +20821,11 @@ export interface components {
                 replication?: components["schemas"]["ReplicationTarget"][];
                 restart?: components["schemas"]["RestartPolicy"];
                 /**
+                 * @description scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+                 *     디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+                 */
+                scsi_controller?: boolean;
+                /**
                  * @description Secure Boot(계획 59): Microsoft 키를 등록한 UEFI 변수로 켜는 secure-boot 펌웨어(x86_64는 SMM). UEFI VM만 쓸 수
                  *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
@@ -20847,6 +21139,47 @@ export interface components {
                  */
                 target_vm?: string;
                 warnings?: string[];
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_VolumeSnapshotSpec_VolumeSnapshotStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /**
+             * @description 볼륨 하나의 스냅샷(계획 88 §7.3, 기능 `volume-snapshots`). 디스크 태그는 [`volume_snapshot_tag`]다. 볼륨의 주인(붙은 VM
+             *     또는 풀)을 따라 보이고, 쓰기는 볼륨 풀의 `storage.allocate`다.
+             */
+            spec: {
+                /**
+                 * Format: uuid
+                 * @description 찍은 볼륨의 id
+                 */
+                volume: string;
+            };
+            status: {
+                /**
+                 * Format: int64
+                 * @description 찍은 시각(유닉스 초)
+                 */
+                created_at?: number;
+                /** @description 찍지 못한 까닭(`failed`) */
+                error?: string;
+                /**
+                 * Format: int64
+                 * @description 찍은 때 볼륨의 크기(바이트). 이 스냅샷에서 만드는 볼륨은 이보다 작을 수 없다.
+                 */
+                size_bytes?: number;
+                /** @default creating */
+                state: components["schemas"]["VolumeSnapshotState"];
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
@@ -22570,7 +22903,7 @@ export interface components {
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**
@@ -23076,6 +23409,19 @@ export interface components {
             kind: "acme-order";
             /** Format: uuid */
             node?: string;
+        } | {
+            /** @enum {string} */
+            kind: "volume-snapshot";
+        } | {
+            /** @enum {string} */
+            kind: "volume-snapshot-delete";
+        } | {
+            /** @enum {string} */
+            kind: "volume-copy";
+            /** Format: uuid */
+            snapshot?: string;
+            /** Format: uuid */
+            source: string;
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`)와 복사한 바이트 */
         TaskProgress: {
@@ -23306,13 +23652,31 @@ export interface components {
         Tier: "raw5s" | "min1" | "min30" | "hour6";
         /** @description API 토큰의 권한 범위(설계 §6.6). `targets`마다 `privileges`를 건 propagate grant로 읽은 천장이다. */
         TokenScope: {
+            /**
+             * @description 레이블 울타리(계획 88 §7.5, 기능 `k8s-integration`): 있으면 이 토큰이 만드는 VM·볼륨·볼륨 스냅샷·부하 분산기에 이
+             *     레이블을 붙이고, 그 종류의 바꾸기·지우기·붙이기·켜기/끄기는 이 레이블이 모두 있는 객체에만 된다(403
+             *     `fence_violation`). 읽기는 범위를 따른다.
+             */
+            fence?: {
+                [key: string]: string;
+            };
             /** @description 권한 이름 목록. 모르는 이름은 읽을 때 버린다. */
             privileges: string[];
             targets: components["schemas"]["GrantTarget"][];
         };
         TokenView: {
+            /**
+             * Format: int64
+             * @description 만료 시각(유닉스 초, 계획 88). 없으면 만료하지 않는다.
+             */
+            expires_at?: number;
             /** Format: uuid */
             id: string;
+            /**
+             * Format: int64
+             * @description 마지막으로 쓴 시각(유닉스 초, 60초 단위). 쓴 적이 없으면 없다.
+             */
+            last_used_at?: number;
             name: string;
             /** Format: int64 */
             revision: number;
@@ -23918,6 +24282,11 @@ export interface components {
                  */
                 replication?: components["schemas"]["ReplicationTarget"][];
                 restart?: components["schemas"]["RestartPolicy"];
+                /**
+                 * @description scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+                 *     디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+                 */
+                scsi_controller?: boolean;
                 /**
                  * @description Secure Boot(계획 59): Microsoft 키를 등록한 UEFI 변수로 켜는 secure-boot 펌웨어(x86_64는 SMM). UEFI VM만 쓸 수
                  *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
@@ -24829,6 +25198,11 @@ export interface components {
             replication?: components["schemas"]["ReplicationTarget"][];
             restart?: components["schemas"]["RestartPolicy"];
             /**
+             * @description scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+             *     디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+             */
+            scsi_controller?: boolean;
+            /**
              * @description Secure Boot(계획 59): Microsoft 키를 등록한 UEFI 변수로 켜는 secure-boot 펌웨어(x86_64는 SMM). UEFI VM만 쓸 수
              *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
              */
@@ -25473,6 +25847,35 @@ export interface components {
          * @enum {string}
          */
         VolumePhase: "pending" | "ready";
+        /**
+         * @description 볼륨 하나의 스냅샷(계획 88 §7.3, 기능 `volume-snapshots`). 디스크 태그는 [`volume_snapshot_tag`]다. 볼륨의 주인(붙은 VM
+         *     또는 풀)을 따라 보이고, 쓰기는 볼륨 풀의 `storage.allocate`다.
+         */
+        VolumeSnapshotSpec: {
+            /**
+             * Format: uuid
+             * @description 찍은 볼륨의 id
+             */
+            volume: string;
+        };
+        /** @enum {string} */
+        VolumeSnapshotState: "creating" | "ready" | "failed";
+        VolumeSnapshotStatus: {
+            /**
+             * Format: int64
+             * @description 찍은 시각(유닉스 초)
+             */
+            created_at?: number;
+            /** @description 찍지 못한 까닭(`failed`) */
+            error?: string;
+            /**
+             * Format: int64
+             * @description 찍은 때 볼륨의 크기(바이트). 이 스냅샷에서 만드는 볼륨은 이보다 작을 수 없다.
+             */
+            size_bytes?: number;
+            /** @default creating */
+            state: components["schemas"]["VolumeSnapshotState"];
+        };
         VolumeSpec: {
             /**
              * Format: uuid
@@ -26651,7 +27054,10 @@ export interface operations {
     };
     list_alert_rules: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -27675,7 +28081,10 @@ export interface operations {
     };
     list_backup_jobs: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -29565,7 +29974,10 @@ export interface operations {
     };
     list_dr_plans: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -31113,7 +31525,10 @@ export interface operations {
     };
     list_ha_checks: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -31326,7 +31741,10 @@ export interface operations {
     };
     list_ha_groups: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -31921,6 +32339,8 @@ export interface operations {
             query?: {
                 /** @description 거짓이면 OVN SB를 읽지 않는다(건강 검사 멤버가 `unchecked`). 기본 참 */
                 live?: boolean;
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
             };
             header?: never;
             path?: never;
@@ -32645,7 +33065,10 @@ export interface operations {
     };
     list_networks: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -32869,7 +33292,10 @@ export interface operations {
     };
     list_nodes: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -34001,7 +34427,10 @@ export interface operations {
     };
     list_placement_rules: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -35054,7 +35483,10 @@ export interface operations {
     };
     list_security_groups: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -35335,7 +35767,10 @@ export interface operations {
     };
     list_pools: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -35622,7 +36057,10 @@ export interface operations {
     };
     list_tasks: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -36586,7 +37024,10 @@ export interface operations {
     };
     list_vm_exports: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -36748,7 +37189,10 @@ export interface operations {
     };
     list_vm_imports: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -37025,7 +37469,10 @@ export interface operations {
     };
     list_vms: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -37377,6 +37824,83 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VmCpuInfo"];
                 };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    attach_disk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachDiskRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    /** @description id of the vm-hotplug task that adds the disk to the running VM (only when there is one) */
+                    "orbivisor-task"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskChange"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    detach_disk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+                /** @description volume id or name */
+                volume: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    /** @description id of the vm-hotplug task that removes the disk from the running VM (only when there is one) */
+                    "orbivisor-task"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskChange"];
+                };
+            };
+            /** @description the volume is not attached to the VM */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             "4XX": {
                 headers: {
@@ -38017,7 +38541,10 @@ export interface operations {
     };
     list_vmware_migrations: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -38842,9 +39369,133 @@ export interface operations {
             };
         };
     };
-    list_volumes: {
+    list_volume_snapshots: {
+        parameters: {
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_VolumeSnapshotSpec_VolumeSnapshotStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_volume_snapshot: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVolumeSnapshotRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_volume_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VolumeSnapshotSpec_VolumeSnapshotStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_volume_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_volumes: {
+        parameters: {
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -38878,7 +39529,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateRequest_VolumeSpec"];
+                "application/json": components["schemas"]["CreateVolumeRequest"];
             };
         };
         responses: {

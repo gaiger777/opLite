@@ -507,6 +507,9 @@
       "apply": "{{target}} 적용",
       "apply-set": "YAML 적용 — 묶음 {{target}}",
       "acme-order": "인증서 {{target}} 주문",
+      "volume-snapshot": "볼륨 스냅샷 {{target}} 찍기",
+      "volume-snapshot-delete": "볼륨 스냅샷 {{target}} 삭제",
+      "volume-copy": "볼륨 {{target}}로 복사",
       "ha-check-observe": "{{target}}의 HA 검사 {{check}} 관찰 기록: {{action}}"
     },
     "progress": {
@@ -697,6 +700,9 @@
       "apply": "YAML 적용",
       "apply-set": "YAML 묶음 적용",
       "acme-order": "인증서 주문",
+      "volume-snapshot": "볼륨 스냅샷",
+      "volume-snapshot-delete": "볼륨 스냅샷 삭제",
+      "volume-copy": "볼륨 복사",
       "ha-check-observe": "HA 검사 관찰 기록"
     },
     "took": "걸림",
@@ -2645,6 +2651,12 @@
     "oidcTestDescription": "IdP의 discovery 문서와 서명 키를 확인합니다. 아무도 로그인하지 않습니다."
   },
   "tokens": {
+    "expires": "만료",
+    "never": "없음",
+    "lastUsed": "마지막 사용",
+    "unused": "아직 안 씀",
+    "fence": "울타리",
+    "fenceHint": "이 토큰은 이 레이블이 있는 객체만 바꾸고, 만드는 것에 이 레이블을 붙입니다.",
     "owner": "주인",
     "created": "만든 시각",
     "empty": "API 토큰이 없습니다.",

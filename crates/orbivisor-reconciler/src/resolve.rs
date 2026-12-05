@@ -312,6 +312,7 @@ async fn resolve(
         nics.push(runtime_nic(cluster, vm, i)?);
     }
     let mut spec = VmRuntimeSpec {
+        scsi_controller: vm.spec.scsi_controller,
         id: vm.id,
         name: vm.name.clone(),
         cpu: vm.spec.cpu.clone(),
@@ -396,6 +397,10 @@ pub fn apply_hardware(spec: &mut VmRuntimeSpec, hw: &RunningHardware, vm: &VmSpe
     spec.firmware = hw.firmware;
     spec.machine = hw.machine;
     spec.hotplug = hw.layout.clone();
+    // virtio-scsi 디스크 컨트롤러(계획 88)는 켤 때 둔 그대로(배치 없이 켠 VM은 스펙 그대로 — 다른 장치처럼).
+    if let Some(layout) = &hw.layout {
+        spec.scsi_controller = layout.scsi_controller;
+    }
     // 장치 셋(계획 59). TPM이 기록에만 있으면 이 노드의 상태로 켠다(회차는 스펙에서 정한 값, 없으면 0).
     spec.tpm = hw.tpm.then(|| {
         spec.tpm.unwrap_or(RuntimeTpm {
@@ -661,6 +666,9 @@ impl<'a> DiskLookup<'a> {
             }
         };
         Ok(RuntimeDisk {
+            read_only: disk.read_only,
+            serial: disk.serial.clone(),
+            wwn: disk.wwn,
             path,
             kind,
             rbd,

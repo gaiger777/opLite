@@ -518,6 +518,10 @@ pub const FEATURES: &[&str] = &[
     AI_ASSISTANT,
     METERING,
     OVERCOMMIT,
+    DISK_IDS,
+    DISK_ATTACH,
+    VOLUME_SNAPSHOTS,
+    K8S_INTEGRATION,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -591,6 +595,21 @@ pub const METERING: &str = "metering";
 /// 오버커밋률(계획 86): 설정 `overcommit`(CPU·메모리 비율, 노드별 덮어쓰기, 메모리 위험 확인)과 그 한도를 지키는 배치.
 /// 옛 노드는 설정의 새 칸을 풀지 못하므로(`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const OVERCOMMIT: &str = "overcommit";
+/// 디스크 serial·WWN, virtio-scsi 버스(`DiskBus::Scsi`)·디스크 컨트롤러(`VmSpec.scsi_controller`, 계획 88 §7.1). 옛 노드는 VM
+/// 스펙의 새 칸을 풀지 못하므로(`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const DISK_IDS: &str = "disk-ids";
+/// 볼륨 붙이기·떼기 끝점(`POST`·`DELETE /vms/{key}/disks`), 권한 `vm.disk`, 실행 중 가운데 디스크 떼기(배치의
+/// `disk_slots`)와 `DiskSpec.read_only`(계획 88 §7.2). 옛 노드는 배치·스펙의 새 칸과 권한 이름을 모르므로 모든 노드가 알릴 때만
+/// 받는다(409 `cluster_upgrading`).
+pub const DISK_ATTACH: &str = "disk-attach";
+/// 볼륨 스냅샷(Kind `volume-snapshot`·`/volume-snapshots`)과 출처 있는 볼륨 만들기(`POST /volumes {source}`), Task
+/// `volume-snapshot`·`volume-snapshot-delete`·`volume-copy`(계획 88 §7.3). 옛 노드는 새 종류·Task를 풀지 못하므로 모든 노드가
+/// 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const VOLUME_SNAPSHOTS: &str = "volume-snapshots";
+/// 쿠버네티스 연동 바탕(계획 88 §7.4·§7.5): `CloudInit.instance_id`, 복제의 `labels`·`description`·`scsi_controller`, 토큰의
+/// `expires_at`·레이블 울타리(`TokenScope.fence`), 경보 조건 `token_expiring`. 옛 노드는 새 칸을 모르고(울타리는 모르고 지나친다)
+/// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const K8S_INTEGRATION: &str = "k8s-integration";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1305,7 +1324,11 @@ mod tests {
                 "hardware-health",
                 "ai-assistant",
                 "metering",
-                "overcommit"
+                "overcommit",
+                "disk-ids",
+                "disk-attach",
+                "volume-snapshots",
+                "k8s-integration"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1526,7 +1549,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&OVERCOMMIT));
+        assert_eq!(FEATURES.last(), Some(&K8S_INTEGRATION));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

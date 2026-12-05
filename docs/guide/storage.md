@@ -85,6 +85,34 @@ orbivisorctl pool get nas                            # 노드별 준비·용량�
   노드에만 배치된다. 공유 스토리지 위의 디렉터리 풀은 공유여야 VM이 다른 노드로 갈 수 있다. 기존 풀은
   `orbivisorctl pool set POOL --shared`로 바꾼다.
 
+## 볼륨 스냅샷과 출처 볼륨
+
+계획 88(쿠버네티스 CSI가 기대는 볼륨 단위 API). VM 스냅샷(VM의 디스크 전부)과 따로, 볼륨 **하나**의 스냅샷을 찍고 그
+스냅샷이나 다른 볼륨에서 새 볼륨을 만든다.
+
+```bash
+orbivisorctl volume snapshot create pvc-1 --name snap-1      # Task volume-snapshot
+orbivisorctl volume snapshot list --volume pvc-1
+orbivisorctl volume create pvc-2 --from-snapshot snap-1      # 풀·크기·형식은 생략하면 출처의 것
+orbivisorctl volume create pvc-3 --from-volume pvc-1 --size 20G
+orbivisorctl volume snapshot delete snap-1
+```
+
+- API: `POST/GET /api/v1/volume-snapshots`, `GET/DELETE /api/v1/volume-snapshots/{key}`(202 Task), `POST /api/v1/volumes`의
+  `"source": {"snapshot": "<이름|id>"}` 또는 `{"volume": "<이름|id>"}`. 상태는 `creating` → `ready`(또는 `failed`와 까닭 —
+  지우면 이름을 다시 쓴다). 권한은 볼륨을 볼 수 있고 그 풀에 `storage.allocate`(스냅샷의 주인은 붙은 VM이 아니라 풀이다).
+- 충돌 일관이다(게스트를 얼리지 않는다). 켜진 VM의 qcow2 디스크는 그 QEMU가 디스크 하나만 내부 스냅샷으로 찍고, 블록
+  풀(LVM-thin·ZFS·RBD)은 켜져 있어도 저장소 스냅샷이다. 저장소 이름은 `vs-<스냅샷 id>`라 VM 스냅샷 목록·정리가 건드리지 않는다.
+- 풀이 담지 못하면 **400** `snapshot_unsupported`(공유 LVM, 파일 풀의 raw).
+- 새 볼륨은 **같은 풀**의 전체 복사다(연결 복제가 아니다 — 출처·스냅샷을 지워도 남는다). 다른 풀이면 400, 크기가 출처보다
+  작으면 400(크면 복사 뒤 늘린다). 켜진 VM이 쓰는 볼륨을 출처로 하면 잠깐 스냅샷을 찍어 읽고 지운다(그 풀이 스냅샷을
+  못 하면 409 `vm_running`).
+- 스냅샷이 남은 볼륨은 지울 수 없다(**409** `volume_has_snapshots`). 볼륨 스냅샷이 있는 노드 로컬 디스크는 스토리지
+  마이그레이션으로 옮기지 않는다(409 `migration_unsupported`). ZFS는 가장 최근 스냅샷으로만 되돌리므로 VM 스냅샷보다 나중에 찍은
+  볼륨 스냅샷이 있으면 그 VM 스냅샷으로 되돌리기가 거절된다.
+- 모든 노드가 기능 `volume-snapshots`를 알아야 한다(섞인 판은 409 `cluster_upgrading`). 선언형(YAML)·Terraform은 볼륨
+  스냅샷을 다루지 않는다(쿠버네티스 VolumeSnapshot의 몫).
+
 ## LVM-thin 풀
 
 **LVM-thin 풀**(`--lvm-thin VG/THINPOOL`)은 노드의 LVM thin pool이다. 볼륨마다 thin LV `opl-{볼륨 id}`를 만들고

@@ -1083,7 +1083,7 @@ async fn group_id(client: &Client, key: &str) -> anyhow::Result<String> {
 }
 
 /// 역할 인자(내장 이름이나 사용자 정의 역할의 이름·id)를 grant의 역할 JSON으로
-async fn role_ref(client: &Client, key: &str) -> anyhow::Result<Value> {
+pub(crate) async fn role_ref(client: &Client, key: &str) -> anyhow::Result<Value> {
     if BUILTIN_ROLES.contains(&key) {
         return Ok(json!({ "type": "builtin", "role": key }));
     }

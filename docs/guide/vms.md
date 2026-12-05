@@ -118,10 +118,14 @@ orbivisorctl vm set web --ci-hostname web.lab && orbivisorctl vm reboot web
   `--ci-ip nicN=dhcp`.
 - `user_data`를 주면 **만든 user-data 대신** 그대로 쓴다(Proxmox `cicustom`) — 이때 `user`·`password`·`ssh_keys`는 쓰이지
   않고 API가 `orbivisor-warning` 헤더로, CLI는 stderr로, 웹은 폼에서 알린다. `vendor_data`는 만든 user-data와 함께 돈다
-  (패키지·`runcmd`는 여기에). **`user_data`·`vendor_data`는 그대로 저장되고 VM 쓰기 권한자에게는 보인다**(고쳐 보내야
-  하므로). 읽기만 하는 사용자(viewer)에게는 VM·스냅샷·백업 응답과 watch에서 `********`로 가리며, PUT에 `********`를 되보내면
-  저장된 값을 둔다. watch 스트림은 연결할 때의 권한으로 가리므로 사용자의 역할이 바뀌면 다시 연결해야 가림이 바뀐다. 그래도
+  (패키지·`runcmd`는 여기에). **`user_data`는 누구에게나 가린다**(계획 88 — 쿠버네티스 부트스트랩 토큰 같은 비밀이 든다):
+  VM·스냅샷·백업·볼륨 응답, watch, 설정 이력, `export`(참조 `secretRef`)와 AI 도구 모두 `********`다. `vendor_data`는 그대로
+  저장되고 VM 쓰기 권한자에게는 보인다(고쳐 보내야 하므로). 읽기만 하는 사용자(viewer)에게는 `vendor_data`도 가리며, PUT에
+  `********`(선언형 적용은 참조)를 되보내면 저장된 값을 둔다. watch 스트림은 연결할 때의 권한으로 가리므로 사용자의 역할이 바뀌면 다시 연결해야 가림이 바뀐다. 그래도
   비밀은 user-data에 넣지 말고 SSH 키·해시를 쓴다.
+- **`instance_id: vm`**(계획 88, 기능 `k8s-integration`)이면 meta-data의 instance-id가 VM id로 고정된다 — 설정을 바꿔도
+  cloud-init이 인스턴스 일을 다시 하지 않는다(쿠버네티스 노드처럼 한 번만 부트스트랩하는 VM). 씨앗은 여전히 바뀐 내용으로
+  다시 만든다. 기본은 `content`(아래).
 - **instance-id는 내용의 해시다**(`iid-` + 16자): 설정을 바꾸면 instance-id가 바뀌어 cloud-init이 인스턴스마다 하는 일을 다시
   한다(사용자·키·호스트 이름·네트워크, **SSH 호스트 키도 다시 만든다** — 클라이언트의 known_hosts 경고). 같으면 다시 켜도
   다시 하지 않는다. 바꾼 설정은 **다음 QEMU 시작**(`vm reboot`·끄고 켜기·마이그레이션 받는 쪽)에 적용되고, 그동안 보류
@@ -306,6 +310,11 @@ orbivisorctl volume flatten web-1-disk0          # POST /volumes/{key}/flatten �
 **한계.** RBD는 평탄화한 복제가 평탄화 전에 찍은 스냅샷이 여전히 부모를 가리키므로, 그 스냅샷이 남은 동안 템플릿
 되돌리기가 기반 보호를 풀지 못해 실패한다(오류 문구가 안내 — 데이터는 안전, Raft에 없는 관계라 API가 미리 막지 못함).
 ZFS 평탄화는 복제 크기만큼 공간이 더 들고, LVM-thin 연결 복제는 thin pool 과할당을 늘린다.
+
+**쿠버네티스 칸**(계획 88, 기능 `k8s-integration`): 복제 요청의 `labels`는 새 VM의 레이블, `description`(200자까지)은 레이블
+`orbivisor.io/description`, `scsi_controller: true`는 virtio-scsi 컨트롤러를 단다. 레이블 `k8s.orbivisor.io/cluster`(와 울타리
+토큰의 울타리 레이블)는 복제한 디스크 볼륨에도 붙는다. VM·볼륨·볼륨 스냅샷·부하 분산기 목록은 `?label=k=v`(여러 번 = 모두
+맞음, `?label=k`는 키만)로 거른다.
 
 ## 이미지 라이브러리
 

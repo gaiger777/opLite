@@ -10,9 +10,9 @@ use uuid::Uuid;
 use crate::cloud_init;
 use crate::cpu::ResolvedCpu;
 use crate::node::{HOTPLUG, Node, NodeHotplug};
-use crate::runtime::{HOTPLUG_PORTS, HotplugLayout};
+use crate::runtime::{HOTPLUG_PORTS, HotplugLayout, NO_PORT};
 use crate::vm::{
-    CpuSpec, DiskBus, NicSpec, PendingChange, PendingReason, RunningHardware, Vm, VmSpec,
+    CpuSpec, DiskBus, DiskSpec, NicSpec, PendingChange, PendingReason, RunningHardware, Vm, VmSpec,
 };
 
 /// 핫플러그 Task가 차례로 하는 일. 순서는 떼기(NIC → 디스크, 큰 순번부터) → vCPU → 메모리 → CD-ROM 매체 →
@@ -69,6 +69,11 @@ pub enum DeviceError {
     /// 빈 루트 포트가 없다.
     #[error("no free hotplug port")]
     NoFreePort,
+    /// scsi 디스크 붙이기인데 virtio-scsi 디스크 컨트롤러 없이 켠 VM(계획 88)
+    #[error(
+        "the VM was started without a SCSI controller; set scsi_controller and restart it to add SCSI disks while it runs"
+    )]
+    NoScsiController,
 }
 
 /// 보류 이유의 설명
@@ -149,6 +154,8 @@ impl RunningHardware {
             hw.cpu.max_vcpus = spec.cpu.max_vcpus;
         }
         let layout = HotplugLayout {
+            disk_slots: Vec::new(),
+            scsi_controller: spec.wants_scsi_controller(),
             vcpus: u16::try_from(spec.cpu.vcpus()).unwrap_or(u16::MAX),
             max_memory_mib: match spec.max_memory_mib {
                 Some(max) if memory_hotplug(spec, caps) => max,
@@ -187,6 +194,16 @@ impl RunningHardware {
             .map_or(self.boot_vcpus(), |l| u32::from(l.vcpus))
     }
 
+    /// 기록의 `i`번째 디스크의 QEMU 번호(`disk{n}`, scsi LUN — 배치의 `disk_slots`, 없으면 순번)
+    pub fn disk_slot(&self, i: usize) -> usize {
+        self.layout.as_ref().map_or(i, |l| l.disk_slot(i))
+    }
+
+    /// 기록의 `i`번째 디스크의 QEMU 장치 id(`disk{n}-dev`)
+    pub fn disk_device(&self, i: usize) -> String {
+        format!("disk{}-dev", self.disk_slot(i))
+    }
+
     /// 지금 메모리(켤 때 메모리 + virtio-mem에 꽂은 것, MiB)
     pub fn memory_now(&self) -> u32 {
         self.memory_mib + self.layout.as_ref().map_or(0, |l| l.plugged_mib)
@@ -207,6 +224,7 @@ impl RunningHardware {
                 u32::from(l.vcpus) == self.boot_vcpus()
                     && l.plugged_mib == 0
                     && l.disk_ports.is_empty()
+                    && l.disk_slots.is_empty()
                     && l.nic_ports.is_empty()
             })
     }
@@ -291,16 +309,9 @@ fn plan_devices(
     // 게스트가 아직 내려 주지 않은 장치(`unplugging`)는 원하는 장치와 같지 않은 것으로 본다: 그 자리의 떼기를 먼저
     // 마저 하고, 스펙에 있으면 다시 붙인다.
     let held = |id: String| hw.unplugging.contains(&id);
-    let disks = device_changes(
-        &hw.disks,
-        &spec.disks,
-        disk_boot,
-        "disks",
-        |a, b| a == b,
-        |a, b| a.volume == b.volume,
-        |_, d| format!("disk {:?}", d.volume),
-        |i| held(format!("disk{i}-dev")),
-    )?;
+    let disks = disk_changes(&hw.disks, &spec.disks, disk_boot, |i| {
+        held(hw.disk_device(i))
+    })?;
     let nics = device_changes(
         &hw.nics,
         &spec.nics,
@@ -319,6 +330,10 @@ fn plan_devices(
     {
         return Err(DeviceError::SataDisk(sata.volume.clone()));
     }
+    let scsi_added = disks
+        .added
+        .iter()
+        .any(|&i| spec.disks[i].bus == DiskBus::Scsi);
     // CD-ROM 드라이브(컨트롤러 포트)는 켤 때만 정해지고, 매체만 실행 중에 바꾼다.
     if spec.cdroms.len() != hw.cdroms.len() {
         return Err(DeviceError::Changed("add or remove CD-ROM drives".into()));
@@ -354,7 +369,10 @@ fn plan_devices(
     let Some(layout) = layout else {
         return Err(DeviceError::NoLayout);
     };
-    // 떼는 장치의 포트는 비고, 붙이는 장치는 가장 작은 빈 포트부터 쓴다.
+    if scsi_added && !layout.scsi_controller {
+        return Err(DeviceError::NoScsiController);
+    }
+    // 떼는 장치의 포트는 비고, 붙이는 장치는 가장 작은 빈 포트부터 쓴다. scsi 디스크는 포트를 쓰지 않는다(LUN).
     let port_of = |ports: &[u8], boot: usize, i: usize| ports.get(i.wrapping_sub(boot)).copied();
     let mut used: BTreeSet<u8> = layout
         .disk_ports
@@ -374,7 +392,11 @@ fn plan_devices(
     }
     let mut free = (0..layout.ports).filter(|p| !used.contains(p));
     for &index in &disks.added {
-        let port = free.next().ok_or(DeviceError::NoFreePort)?;
+        let port = if spec.disks[index].bus == DiskBus::Scsi {
+            NO_PORT
+        } else {
+            free.next().ok_or(DeviceError::NoFreePort)?
+        };
         steps.push(Step::AddDisk { index, port });
     }
     for &index in &nics.added {
@@ -410,11 +432,9 @@ pub fn plan_resources(
 /// 기록의 QEMU 장치 id(`disk{i}-dev`, `nic{i}`)를 사람이 읽을 이름으로: `disk "data"`, `NIC 1 on network "lan"`.
 /// 기록에 없는 장치는 id 그대로다.
 pub fn device_name(hw: &RunningHardware, device: &str) -> String {
-    let disk = device
-        .strip_prefix("disk")
-        .and_then(|d| d.strip_suffix("-dev"))
-        .and_then(|i| i.parse::<usize>().ok())
-        .and_then(|i| hw.disks.get(i));
+    let disk = (0..hw.disks.len())
+        .find(|&i| hw.disk_device(i) == device)
+        .map(|i| &hw.disks[i]);
     let nic = device
         .strip_prefix("nic")
         .and_then(|i| i.parse::<usize>().ok())
@@ -538,8 +558,9 @@ fn agent_channel_differs(spec: &VmSpec, hw: &RunningHardware) -> bool {
 pub fn qemu_devices(spec: &VmSpec, hw: Option<&RunningHardware>) -> Vec<String> {
     let cdroms = hw.map_or(spec.cdroms.len(), |hw| hw.cdroms.len());
     let seed = hw.map_or(spec.cloud_init.is_some(), |hw| hw.cloud_init.is_some());
+    let disk = |i: usize| hw.map_or_else(|| format!("disk{i}-dev"), |hw| hw.disk_device(i));
     let mut ids: Vec<String> = (0..spec.disks.len())
-        .map(|i| format!("disk{i}-dev"))
+        .map(disk)
         .chain((0..spec.nics.len()).map(|i| format!("nic{i}")))
         .chain((0..cdroms).map(|i| format!("cd{i}-dev")))
         .chain(seed.then(|| "cidata-dev".to_string()))
@@ -581,6 +602,7 @@ pub fn hardware_changed(old: &VmSpec, new: &VmSpec) -> bool {
         || old.agent_channel() != new.agent_channel()
         || old.numa != new.numa
         || old.hugepages != new.hugepages
+        || old.scsi_controller != new.scsi_controller
 }
 
 /// 같은 NIC 장치인지(보안 그룹은 방화벽 규칙이라 견주지 않는다)
@@ -598,6 +620,55 @@ impl DeviceChanges {
     fn is_empty(&self) -> bool {
         self.removed.is_empty() && self.added.is_empty()
     }
+}
+
+/// 디스크 목록의 바뀜(계획 88): 남는 디스크는 차례 그대로 기록과 같아야 하고, 그 밖의 기록 디스크는 떼고 스펙 끝의 새
+/// 디스크는 붙인다. 실행 중 붙인 디스크와 scsi 디스크(LUN — 켤 때 단 것도)는 가운데서도 뗀다(뒤 디스크의 QEMU 번호는 그대로 —
+/// 배치의 `disk_slots`). 켤 때 단 virtio-blk·SATA 디스크 떼기·바꾸기, 차례 바꾸기, 남는 디스크 바꾸기는 오류다. 게스트가 아직
+/// 내려 주지 않은 디스크(`held`)는 마저 떼고, 스펙에 있으면 다시 붙인다.
+fn disk_changes(
+    running: &[DiskSpec],
+    wanted: &[DiskSpec],
+    boot: usize,
+    held: impl Fn(usize) -> bool,
+) -> Result<DeviceChanges, DeviceError> {
+    let mut kept = 0;
+    let mut removed = Vec::new();
+    for (i, r) in running.iter().enumerate() {
+        if !held(i) && wanted.get(kept) == Some(r) {
+            kept += 1;
+        } else {
+            removed.push(i);
+        }
+    }
+    for &i in &removed {
+        let r = &running[i];
+        if held(i) {
+            continue;
+        }
+        let name = format!("disk {:?}", r.volume);
+        let what = if let Some(pos) = wanted.iter().position(|w| w.volume == r.volume) {
+            if pos == i {
+                format!("change {name}")
+            } else {
+                "reorder the disks".to_string()
+            }
+        } else if i < boot && r.bus != DiskBus::Scsi {
+            if i < wanted.len() {
+                format!("replace {name}")
+            } else {
+                format!("remove {name}")
+            }
+        } else {
+            continue;
+        };
+        return Err(DeviceError::Changed(what));
+    }
+    removed.reverse();
+    Ok(DeviceChanges {
+        removed,
+        added: (kept..wanted.len()).collect(),
+    })
 }
 
 /// 도는 장치 `running`을 `wanted`로 바꾸는 떼기·붙이기. 같은 앞부분 뒤의 도는 장치는 모두 떼어야 하므로 실행 중
@@ -711,8 +782,19 @@ fn changes(
             None,
         ));
     }
-    // TPM·Secure Boot·게스트 에이전트 채널(계획 59)은 QEMU를 켤 때만 단다.
+    // TPM·Secure Boot·게스트 에이전트 채널(계획 59)과 virtio-scsi 디스크 컨트롤러(계획 88)는 QEMU를 켤 때만 단다.
     let on = |b: bool| if b { "on" } else { "off" }.to_string();
+    if let Some(layout) = &hw.layout
+        && spec.wants_scsi_controller() != layout.scsi_controller
+    {
+        pending.push(change(
+            "scsi_controller",
+            on(layout.scsi_controller),
+            on(spec.wants_scsi_controller()),
+            PendingReason::Restart,
+            None,
+        ));
+    }
     if spec.tpm != hw.tpm {
         pending.push(change(
             "tpm",
@@ -943,6 +1025,9 @@ mod tests {
 
     fn disk(volume: &str) -> DiskSpec {
         DiskSpec {
+            read_only: false,
+            serial: None,
+            wwn: None,
             volume: volume.into(),
             bus: DiskBus::VirtioBlk,
             boot_order: None,
@@ -1298,6 +1383,220 @@ mod tests {
         );
     }
 
+    fn scsi(volume: &str) -> DiskSpec {
+        DiskSpec {
+            bus: DiskBus::Scsi,
+            serial: Some(format!("s-{volume}")),
+            ..disk(volume)
+        }
+    }
+
+    /// 계획 88: scsi 디스크는 루트 포트를 먹지 않고(LUN) 컨트롤러를 두고 켠 VM에만 붙는다.
+    #[test]
+    fn scsi_disks_need_the_controller_but_no_port() {
+        let mut s = spec();
+        s.disks.push(scsi("pv-a"));
+        // 컨트롤러 없이 켠 VM
+        let hw = started(&spec(), ALL);
+        assert!(!hw.layout.as_ref().unwrap().scsi_controller);
+        assert_eq!(
+            plan(VM, "web", &s, &hw, ALL),
+            Err(DeviceError::NoScsiController)
+        );
+        // 컨트롤러를 두고 켠 VM: 포트 8개가 다 차도 scsi는 붙는다.
+        let mut base = spec();
+        base.scsi_controller = true;
+        let mut hw = started(&base, ALL);
+        assert!(hw.layout.as_ref().unwrap().scsi_controller);
+        layout(&mut hw).ports = 0;
+        let mut s = base.clone();
+        s.disks.push(scsi("pv-a"));
+        s.disks.push(scsi("pv-b"));
+        assert_eq!(
+            plan(VM, "web", &s, &hw, ALL).unwrap().steps,
+            [
+                Step::AddDisk {
+                    index: 1,
+                    port: NO_PORT
+                },
+                Step::AddDisk {
+                    index: 2,
+                    port: NO_PORT
+                }
+            ]
+        );
+        // virtio-blk는 그대로 포트가 든다.
+        s.disks.push(disk("data"));
+        assert_eq!(plan(VM, "web", &s, &hw, ALL), Err(DeviceError::NoFreePort));
+        // scsi 디스크가 있으면 컨트롤러를 둔다.
+        let mut with_disk = spec();
+        with_disk.disks.push(scsi("pv-a"));
+        assert!(started(&with_disk, ALL).layout.unwrap().scsi_controller);
+    }
+
+    /// 계획 88: 실행 중 붙인 디스크와 scsi 디스크(켤 때 단 것도)는 가운데서도 뗀다. 켤 때 단 virtio-blk는 그대로 거절이고,
+    /// 게스트가 아직 내려 주지 않은 디스크는 QEMU 번호(배치의 `disk_slots`)로 알아본다.
+    #[test]
+    fn disks_are_removed_from_the_middle() {
+        let mut base = spec();
+        base.disks.push(scsi("boot-lun"));
+        let mut hw = started(&base, ALL);
+        let mut s = base.clone();
+        s.disks.push(disk("hot-a"));
+        s.disks.push(scsi("lun-b"));
+        s.disks.push(disk("hot-c"));
+        hw.disks = s.disks.clone();
+        layout(&mut hw).disk_ports = vec![0, NO_PORT, 1];
+        let without = |volume: &str| {
+            let mut next = s.clone();
+            next.disks.retain(|d| d.volume != volume);
+            plan(VM, "web", &next, &hw, ALL)
+        };
+        assert_eq!(without("hot-a").unwrap().steps, [Step::RemoveDisk(2)]);
+        assert_eq!(without("lun-b").unwrap().steps, [Step::RemoveDisk(3)]);
+        assert_eq!(without("boot-lun").unwrap().steps, [Step::RemoveDisk(1)]);
+        assert_eq!(
+            without("root"),
+            Err(DeviceError::Changed("replace disk \"root\"".into()))
+        );
+        // 둘 떼고 하나 붙이기: 떼기는 뒤에서부터, 붙이기는 끝에(뗀 포트를 다시 씀)
+        let mut next = s.clone();
+        next.disks.remove(4);
+        next.disks.remove(2);
+        next.disks.push(disk("new"));
+        assert_eq!(
+            plan(VM, "web", &next, &hw, ALL).unwrap().steps,
+            [
+                Step::RemoveDisk(4),
+                Step::RemoveDisk(2),
+                Step::AddDisk { index: 3, port: 0 }
+            ]
+        );
+        // 가운데 디스크의 차례·내용 바꾸기는 그대로 거절
+        let mut next = s.clone();
+        next.disks.swap(3, 4);
+        assert_eq!(
+            plan(VM, "web", &next, &hw, ALL),
+            Err(DeviceError::Changed("reorder the disks".into()))
+        );
+        let mut next = s.clone();
+        next.disks[3].serial = Some("other".into());
+        assert_eq!(
+            plan(VM, "web", &next, &hw, ALL),
+            Err(DeviceError::Changed("change disk \"lun-b\"".into()))
+        );
+        // 가운데를 뗀 뒤(QEMU 번호 0,1,3,4): 내려 주지 않은 장치 `disk3-dev`는 기록의 2번째(hot-c)다.
+        let mut gap = hw.clone();
+        gap.disks.remove(2);
+        layout(&mut gap).remove_disk(5, 2);
+        assert_eq!(layout(&mut gap).disk_slots, [0, 1, 3, 4]);
+        assert_eq!(gap.disk_device(2), "disk3-dev");
+        gap.unplugging = vec!["disk3-dev".into()];
+        assert_eq!(device_name(&gap, "disk3-dev"), "disk \"lun-b\"");
+        let mut want = gap.clone();
+        want.disks.remove(2);
+        want.unplugging.clear();
+        let spec_without = VmSpec {
+            disks: want.disks.clone(),
+            ..s.clone()
+        };
+        assert_eq!(
+            plan(VM, "web", &spec_without, &gap, ALL).unwrap().steps,
+            [Step::RemoveDisk(2)]
+        );
+        // 마이그레이션 대상의 장치 id도 그 번호다.
+        let ids = qemu_devices(&spec_without, Some(&gap));
+        assert!(ids.contains(&"disk3-dev".to_string()) && !ids.contains(&"disk2-dev".to_string()));
+        assert!(!gap.matches_boot());
+    }
+
+    /// 계획 88: 배치의 QEMU 번호 표 — 끝에서 떼고 붙이면 비어 있고, 가운데를 떼면 생기며 끝에 붙이는 디스크는 마지막 번호 다음이다.
+    #[test]
+    fn the_layout_keeps_disk_numbers_after_a_middle_removal() {
+        let mut l = HotplugLayout {
+            vcpus: 1,
+            max_memory_mib: 1024,
+            plugged_mib: 0,
+            ports: 8,
+            boot_disks: 2,
+            boot_nics: 1,
+            disk_ports: vec![0, 1],
+            nic_ports: vec![],
+            scsi_controller: true,
+            disk_slots: vec![],
+        };
+        // 끝에서 떼기·붙이기: 표 없음
+        l.remove_disk(4, 3);
+        assert!(l.disk_slots.is_empty());
+        assert_eq!(l.disk_ports, [0]);
+        assert_eq!(l.next_disk_slot(3), 3);
+        l.push_disk_slot(4, 3);
+        l.disk_ports.push(1);
+        assert!(l.disk_slots.is_empty());
+        // 켤 때 단 디스크(1번) 떼기: boot_disks가 줄고 번호 표가 생긴다.
+        l.remove_disk(4, 1);
+        assert_eq!((l.boot_disks, &l.disk_slots[..]), (1, &[0, 2, 3][..]));
+        assert_eq!((l.disk_slot(1), l.next_disk_slot(3)), (2, 4));
+        l.push_disk_slot(4, 4);
+        assert_eq!(l.disk_slots, [0, 2, 3, 4]);
+        // JSON 왕복, 빈 표는 쓰지 않는다.
+        let json = serde_json::to_value(&l).unwrap();
+        assert_eq!(json["disk_slots"], serde_json::json!([0, 2, 3, 4]));
+        assert_eq!(serde_json::from_value::<HotplugLayout>(json).unwrap(), l);
+        // 앞 번호가 다 빠져 다시 순번과 같아지면 표를 비운다.
+        let mut m = l.clone();
+        m.disk_slots = vec![0, 2];
+        m.remove_disk(2, 1);
+        assert!(m.disk_slots.is_empty());
+    }
+
+    /// 계획 88: 도는 VM의 `scsi_controller`를 바꾸면 다음 재시작 때 적용한다(보류). 바꾸지 않으면 보류가 없다.
+    #[test]
+    fn the_scsi_controller_changes_at_the_next_restart() {
+        let hw = started(&spec(), ALL);
+        let mut s = spec();
+        assert!(only_pending(plan(VM, "web", &s, &hw, ALL).unwrap()).is_empty());
+        s.scsi_controller = true;
+        assert!(hardware_changed(&spec(), &s));
+        let pending = only_pending(plan(VM, "web", &s, &hw, ALL).unwrap());
+        assert_eq!(
+            reasons(&pending),
+            [("scsi_controller", PendingReason::Restart)]
+        );
+        assert_eq!(
+            (pending[0].running.as_str(), pending[0].wanted.as_str()),
+            ("off", "on")
+        );
+        // 거꾸로도
+        let hw = started(&s, ALL);
+        let pending = only_pending(plan(VM, "web", &spec(), &hw, ALL).unwrap());
+        assert_eq!(
+            reasons(&pending),
+            [("scsi_controller", PendingReason::Restart)]
+        );
+        // 배치 없이 켠 VM은 셈하지 않는다(장치 규칙과 같음).
+        let legacy = RunningHardware::legacy(&spec());
+        let plan = plan_resources(VM, "web", &s, &legacy, ALL);
+        assert!(!plan.pending.iter().any(|p| p.field == "scsi_controller"));
+    }
+
+    /// 계획 88: 배치의 `scsi_controller`는 거짓이면 쓰지 않아 옛 기록과 바이트가 같고, 참이면 오간다.
+    #[test]
+    fn the_layout_scsi_controller_round_trips() {
+        let hw = started(&spec(), ALL);
+        let json = serde_json::to_value(hw.layout.as_ref().unwrap()).unwrap();
+        assert!(json.get("scsi_controller").is_none());
+        let mut s = spec();
+        s.scsi_controller = true;
+        let layout = started(&s, ALL).layout.unwrap();
+        let json = serde_json::to_value(&layout).unwrap();
+        assert_eq!(json["scsi_controller"], true);
+        assert_eq!(
+            serde_json::from_value::<HotplugLayout>(json).unwrap(),
+            layout
+        );
+    }
+
     #[test]
     fn disks_are_added_at_the_end_on_free_ports() {
         let hw = started(&spec(), ALL);
@@ -1383,13 +1682,7 @@ mod tests {
             }),
             DeviceError::Changed("replace disk \"data\"".into())
         );
-        // 가운데 떼기(실행 중 붙인 것이라도)
-        assert_eq!(
-            changed(&|n| {
-                n.disks.remove(2);
-            }),
-            DeviceError::Changed("remove disk \"logs\" from the middle".into())
-        );
+        // 가운데 떼기는 실행 중 붙인 것이면 된다(계획 88 — 아래 시험)
         // 순서 바꾸기
         assert_eq!(
             changed(&|n| n.disks.swap(2, 3)),
@@ -2089,6 +2382,9 @@ mod tests {
         want.cpu.cores = 4;
         want.cdroms[0].iso = Some("alpine".into());
         want.disks.push(DiskSpec {
+            read_only: false,
+            serial: None,
+            wwn: None,
             volume: "data".into(),
             bus: DiskBus::VirtioBlk,
             boot_order: None,

@@ -434,6 +434,7 @@ mod tests {
         let scope = TokenScope {
             privileges: vec!["vm.power".into(), "vm.delete".into(), "vm.teleport".into()],
             targets: vec![GrantTarget::Folder { id: TEAM_A }],
+            fence: None,
         };
         let inside = vm(1, Some(PROD));
         let want: PrivSet = [

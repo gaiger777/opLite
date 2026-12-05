@@ -629,6 +629,7 @@ mod tests {
         Resource::new(
             name,
             VmSpec {
+                scsi_controller: false,
                 hugepages: None,
                 numa: None,
                 cpu: CpuSpec {

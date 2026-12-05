@@ -214,6 +214,7 @@ fn permission_matrix() {
     let scope = TokenScope {
         privileges: vec!["vm.power".into()],
         targets: vec![GrantTarget::Folder { id: AB }],
+        fence: None,
     };
     let subjects: [(&str, Uuid, Option<&TokenScope>); 8] = [
         ("admin", ADMIN, None),
@@ -348,6 +349,7 @@ fn arb_scope(n: usize) -> impl Strategy<Value = TokenScope> {
         TokenScope {
             privileges: set.names().into_iter().map(String::from).collect(),
             targets,
+            fence: None,
         }
     })
 }
@@ -751,7 +753,9 @@ async fn the_evaluator_follows_commits() {
         scope: Some(TokenScope {
             privileges: vec!["system.read".into()],
             targets: vec![GrantTarget::Folder { id: a.id }],
+            fence: None,
         }),
+        expires_at: None,
     });
     // 리뷰 2 N6: 토큰 만들기는 세대를 올리지 않는다(다른 주체의 색인을 버리지 않는다). 새 토큰은 저장소에서 읽는다.
     let before = authz.generation();
@@ -760,6 +764,7 @@ async fn the_evaluator_follows_commits() {
         user: alice.id,
         secret_hash: String::new(),
         scope: None,
+        expires_at: None,
     });
     cluster.create(&unscoped).await.unwrap();
     cluster
@@ -904,6 +909,7 @@ fn admin_needs_no_index() {
     let scope = TokenScope {
         privileges: vec!["vm.power".into()],
         targets: vec![GrantTarget::Root],
+        fence: None,
     };
     let index = EffectiveIndex::build(&snap, ADMIN, Some(&scope), 1);
     assert!(!index.is_all());

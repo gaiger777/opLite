@@ -52,7 +52,8 @@ export function needsBuilder(leaf: Leaf): boolean {
     (leaf.kind === "node_link_down" && leaf.speed_drop === true) ||
     leaf.kind === "certificate_expiring" ||
     leaf.kind === "certificate_renew_failed" ||
-    leaf.kind === "apply_set_drift"
+    leaf.kind === "apply_set_drift" ||
+    leaf.kind === "token_expiring"
   );
 }
 
@@ -522,6 +523,8 @@ export function subjectOf(kind: LeafKind): Subject {
       return "certificate";
     case "apply_set_drift":
       return "apply_set";
+    case "token_expiring":
+      return "api_token";
     case "dr_rpo_exceeded":
     case "dr_run_failed":
     case "dr_source_returned":
@@ -568,6 +571,7 @@ export const TREE_KINDS: readonly LeafKind[] = [
   "certificate_expiring",
   "certificate_renew_failed",
   "apply_set_drift",
+  "token_expiring",
   "sdn_quorum_lost",
   "sdn_central_down",
   "sdn_chassis_down",
@@ -682,6 +686,8 @@ export function leafOfKind(kind: LeafKind): Leaf {
       return { kind, days: 14 };
     case "certificate_renew_failed":
       return { kind, failures: 3 };
+    case "token_expiring":
+      return { kind, days: 30 };
     default:
       return { kind } as Leaf;
   }

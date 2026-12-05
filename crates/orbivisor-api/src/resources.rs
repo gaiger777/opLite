@@ -20,7 +20,8 @@ use orbivisor_types::placement::{
 use orbivisor_types::resource::{Resource, ResourceSpec, validate_name};
 use orbivisor_types::security_group::{SecurityGroupSpec, SecurityGroupStatus};
 use orbivisor_types::storage::{
-    PoolBackend, StoragePool, StoragePoolSpec, StoragePoolStatus, VolumeSpec, VolumeStatus,
+    PoolBackend, StoragePool, StoragePoolSpec, StoragePoolStatus, VolumeSnapshotSpec,
+    VolumeSnapshotStatus, VolumeSpec, VolumeStatus,
 };
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::{VmSpec, VmStatus};
@@ -39,6 +40,89 @@ use crate::error::{ApiError, Json};
 use crate::state::AppState;
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::node::FOLDERS;
+
+/// 목록의 레이블 거르기(계획 88 §7.4) 문서: `?label=k=v`(여러 번 = 그리고), `?label=k`는 그 키가 있는 것. 읽기는
+/// [`LabelFilter`]가 한다(같은 이름을 여러 번 받으려고 질의를 직접 읽는다).
+#[derive(Debug, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+#[allow(dead_code)]
+pub struct LabelQuery {
+    /// `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다)
+    #[param(style = Form, explode, required = false)]
+    pub label: Option<Vec<String>>,
+}
+
+/// 목록의 레이블 거르기(계획 88 §7.4): 질의의 `label`마다 (키, 값 — 없으면 키만)
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct LabelFilter(Vec<(String, Option<String>)>);
+
+impl LabelFilter {
+    /// 질의 문자열에서 읽는다. 빈 키는 400.
+    pub(crate) fn parse(query: Option<&str>) -> Result<Self, ApiError> {
+        let mut out = Vec::new();
+        for pair in query.unwrap_or_default().split('&') {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            if key != "label" {
+                continue;
+            }
+            let value = percent_decode(value)
+                .ok_or_else(|| ApiError::bad_request("label: invalid percent-encoding"))?;
+            let (k, v) = match value.split_once('=') {
+                Some((k, v)) => (k.to_string(), Some(v.to_string())),
+                None => (value, None),
+            };
+            if k.is_empty() {
+                return Err(ApiError::bad_request("label: give key=value or key"));
+            }
+            out.push((k, v));
+        }
+        Ok(Self(out))
+    }
+
+    /// 레이블 `labels`가 모든 조건에 맞는지(조건이 없으면 참)
+    pub(crate) fn matches(&self, labels: &BTreeMap<String, String>) -> bool {
+        self.0.iter().all(|(k, v)| match v {
+            Some(v) => labels.get(k) == Some(v),
+            None => labels.contains_key(k),
+        })
+    }
+}
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for LabelFilter {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, ApiError> {
+        Self::parse(parts.uri.query())
+    }
+}
+
+/// 질의 값의 퍼센트 인코딩과 `+`(공백)를 푼다. 깨졌거나 UTF-8이 아니면 None
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
 
 /// 만들기의 이전 출처(VM·복구 계획만, 계획 80 리뷰 2). 서버가 `orbivisor.io/migrated-from` 레이블로 단다. 옛 노드는 이
 /// 질의를 모르고 지나친다(레이블이 없을 뿐).
@@ -205,6 +289,23 @@ impl Visible for VolumeSpec {
     }
 }
 
+/// 볼륨 스냅샷(계획 88)은 그 볼륨의 풀을 따른다.
+impl Visible for VolumeSnapshotSpec {
+    const SCOPED: bool = true;
+    const NEEDS_OWNERS: bool = true;
+
+    fn owned(owners: &Owners, item: &Typed<Self>) -> Owned {
+        Owned::object(owners.volume_snapshot(item.id))
+    }
+
+    fn owned_one(state: &AppState, item: &Typed<Self>) -> Result<Owned, ApiError> {
+        Ok(Owned::object(Owners::around_volume_snapshot(
+            &state.cluster,
+            item.spec.volume,
+        )?))
+    }
+}
+
 impl Visible for VmImportSpec {
     const SCOPED: bool = true;
 
@@ -255,12 +356,14 @@ fn owners_for<S: Visible>(state: &AppState) -> Result<Owners, ApiError> {
 fn list<S: Visible>(
     state: &AppState,
     principal: &Principal,
+    labels: &LabelFilter,
     public: Public<S>,
 ) -> Result<Json<List<Typed<S>>>, ApiError> {
     if !S::SCOPED {
         state.authorize(principal, Action::Read, S::KIND)?;
     }
-    let (revision, items) = state.cluster.list::<S>()?;
+    let (revision, mut items) = state.cluster.list::<S>()?;
+    items.retain(|i| labels.matches(&i.labels));
     let owners = owners_for::<S>(state)?;
     let mut items: Vec<(Owned, Typed<S>)> = items
         .into_iter()
@@ -304,15 +407,16 @@ macro_rules! list_and_get {
         list_and_get!($list, $get, $spec, $status, $path, $item_path, $tag, |_, _, _, _| {});
     };
     ($list:ident, $get:ident, $spec:ident, $status:ident, $path:literal, $item_path:literal, $tag:literal, $public:expr) => {
-        #[utoipa::path(get, path = $path, tag = $tag, responses(
+        #[utoipa::path(get, path = $path, tag = $tag, params(LabelQuery), responses(
                                     (status = 200, body = List<Resource<$spec, $status>>),
                                     (status = "4XX", body = crate::error::ErrorBody),
                                 ))]
         pub async fn $list(
             State(state): State<Arc<AppState>>,
             principal: Principal,
+            labels: LabelFilter,
         ) -> Result<Json<List<Resource<$spec, $status>>>, ApiError> {
-            list::<$spec>(&state, &principal, $public)
+            list::<$spec>(&state, &principal, &labels, $public)
         }
 
         #[utoipa::path(get, path = $item_path, tag = $tag,
@@ -356,6 +460,15 @@ list_and_get!(
     VolumeStatus,
     "/volumes",
     "/volumes/{key}",
+    "storage"
+);
+list_and_get!(
+    list_volume_snapshots,
+    get_volume_snapshot,
+    VolumeSnapshotSpec,
+    VolumeSnapshotStatus,
+    "/volume-snapshots",
+    "/volume-snapshots/{key}",
     "storage"
 );
 list_and_get!(

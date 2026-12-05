@@ -535,6 +535,7 @@ mod tests {
         };
         let vm = |model: CpuModel, phase: VmPhase| {
             let spec = VmSpec {
+                scsi_controller: false,
                 hugepages: None,
                 numa: None,
                 cpu: orbivisor_types::vm::CpuSpec {

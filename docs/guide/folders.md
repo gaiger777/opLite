@@ -271,6 +271,21 @@ orbivisorctl token list                        # SCOPE 열
 주인과 같다. 범위는 권한 목록 하나와 대상 여럿이라 `--scope`마다 권한이 같아야 한다. 범위 토큰으로는 토큰을 만들지 못하고(넓히기
 막기) 2단계 인증도 바꾸지 못한다(**403**). 토큰은 2단계 인증을 거치지 않으므로 자동화에는 범위 토큰을 쓴다.
 
+**만료·마지막 사용·울타리**(계획 88, 기능 `k8s-integration` — 섞인 판에서 만료나 울타리를 주면 **409** `cluster_upgrading`):
+
+- `expires_at`(유닉스 초)이 지난 토큰은 **401** `token_expired`이고 리더의 정리 작업이 지운다. 지난 시각으로 만들기는 **400**.
+  경보 조건 `token_expiring`(기본 30일, 대상 `api_token`)이 만료가 다가오는 토큰을 알린다. `last_used_at`은 60초에 한 번 적힌다.
+  웹 API 토큰 화면에 만료·마지막 사용·울타리 열이 있다.
+- `scope.fence`(레이블 1~4개)가 있는 토큰은 VM·볼륨·볼륨 스냅샷·부하 분산기를 만들 때 그 레이블을 붙이고(다른 값이면 403),
+  그 종류의 바꾸기·지우기·붙이기·켜기/끄기는 그 레이블이 모두 있는 객체에만 하며(볼륨 붙이기는 VM과 볼륨 둘 다), 울타리 레이블을
+  지우거나 바꾸지 못한다 — 모두 **403** `fence_violation`. 쓰기 경로도 쿠버네티스 구성 요소가 쓰는 것(VM 만들기·바꾸기·지우기·
+  동작·디스크 붙이기/떼기·복제, 볼륨 만들기·지우기·늘리기, 볼륨 스냅샷, 부하 분산기)만 열린다. 읽기는 범위를 따른다.
+- 관리자는 `user`로 다른 사용자의 토큰을 만든다. `orbivisorctl k8s credentials create <클러스터> --pool P --network N
+  [--lb-network /k8s] [--template T] [--expires 365d] [--rotate]`가 VM 폴더 `/k8s/<클러스터>`, 역할 `k8s-*`, 전역 역할 없는
+  사용자 `k8s-<클러스터>-{capi,csi,ccm}`과 grant, 울타리 `k8s.orbivisor.io/cluster=<클러스터>` 토큰 셋을 만들고 Secret YAML
+  셋(`orbivisor-capi-credentials`, `kube-system`의 `orbivisor-csi`·`orbivisor-ccm`)을 표준 출력에 낸다. 다시 부르면 토큰이 있을 때
+  `--rotate`로만 새로 만든다. CSI의 VM 폴더 역할에는 붙은 PV 늘리기에 필요한 `storage.allocate`가 들어 있다.
+
 ### 404와 403, 거르는 곳
 
 - **읽을 수 없는 객체는 404**, 읽을 수 있지만 그 동작 권한이 없으면 **403** `forbidden`이다. 이름이나 id로 남의 객체가 있는지

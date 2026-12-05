@@ -102,11 +102,13 @@ pub enum Kind {
     NodeHardware,
     /// AI 운영 도우미 설정 — 싱글턴 `default`(계획 84)
     AiAssistant,
+    /// 볼륨 하나의 스냅샷(계획 88)
+    VolumeSnapshot,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 51] = [
+    pub const ALL: [Kind; 52] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -158,6 +160,7 @@ impl Kind {
         Kind::DrRun,
         Kind::NodeHardware,
         Kind::AiAssistant,
+        Kind::VolumeSnapshot,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -213,6 +216,7 @@ impl Kind {
             Kind::DrRun => "dr-run",
             Kind::NodeHardware => "node-hardware",
             Kind::AiAssistant => "ai-assistant",
+            Kind::VolumeSnapshot => "volume-snapshot",
         }
     }
 
@@ -271,7 +275,8 @@ impl Kind {
             | Kind::VmwareMigration
             | Kind::VmwareVm
             | Kind::VmExport
-            | Kind::DrRun => false,
+            | Kind::DrRun
+            | Kind::VolumeSnapshot => false,
         }
     }
 
@@ -314,6 +319,11 @@ pub trait ResourceSpec: Serialize + DeserializeOwned + Clone + Send + Sync + 'st
     const KIND: Kind;
     type Status: Serialize + DeserializeOwned + Clone + Default + Send + Sync + 'static;
 }
+
+/// 쿠버네티스 클러스터 레이블(계획 88 §6): CAPI·CSI·CCM이 붙이고, 복제가 만든 디스크 볼륨에도 VM의 값을 붙인다.
+pub const K8S_CLUSTER_LABEL: &str = "k8s.orbivisor.io/cluster";
+/// 설명 레이블(계획 88 — VM에는 설명 칸이 없어 `CloneRequest.description`을 여기에 둔다)
+pub const DESCRIPTION_LABEL: &str = "orbivisor.io/description";
 
 /// 이전 출처 레이블(계획 80 리뷰 2): 새 이전 마법사가 만든 리소스에 서버가 단다(VM 만들기 `?migrated_from=disk_image`,
 /// 복구 계획 만들기 `?migrated_from=orbivisor`). 사용자는 붙이거나 바꾸거나 지울 수 없다 — 만들기 요청의 값은 버리고, 고치기는
@@ -416,7 +426,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("ai-assistant"),
+            Some("volume-snapshot"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));

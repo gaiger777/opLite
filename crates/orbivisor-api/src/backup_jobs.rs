@@ -1283,6 +1283,7 @@ mod tests {
 
     fn vm_spec() -> VmSpec {
         VmSpec {
+            scsi_controller: false,
             hugepages: None,
             numa: None,
             cpu: CpuSpec {

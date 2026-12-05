@@ -308,6 +308,10 @@
       "cause": "A DR run (test or failover) failed.",
       "fix": "See the failed step and VMs on the DR run page."
     },
+    "token_expiring": {
+      "cause": "An API token expires soon (for example a Kubernetes cluster's credentials).",
+      "fix": "Make a new token and replace the old one where it is used (orbivisorctl k8s credentials create --rotate for Kubernetes)."
+    },
     "apply_set_drift": {
       "cause": "The live settings differ from the files of a YAML set (managed as code).",
       "fix": "Open Managed as code (YAML) › that set to see what differs; apply again or update the YAML."

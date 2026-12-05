@@ -355,6 +355,7 @@ mod tests {
         Resource::new(
             "web",
             VmSpec {
+                scsi_controller: false,
                 hugepages: None,
                 numa: None,
                 cpu: CpuSpec {

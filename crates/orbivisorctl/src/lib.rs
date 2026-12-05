@@ -19,6 +19,7 @@ mod file_restore;
 mod firmware;
 mod hardware;
 mod history;
+mod k8s;
 mod lb;
 mod media;
 mod metrics;
@@ -33,6 +34,7 @@ mod two_factor;
 mod usage;
 mod vm_export;
 mod vmware;
+mod volume;
 #[cfg(test)]
 mod web_cross;
 

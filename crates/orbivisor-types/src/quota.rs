@@ -411,6 +411,9 @@ mod tests {
         assert_eq!(FolderUsage::of_vm_value(&value, size), want);
         spec.template = true;
         spec.disks = vec![DiskSpec {
+            read_only: false,
+            serial: None,
+            wwn: None,
             volume: "a".into(),
             bus: DiskBus::VirtioBlk,
             boot_order: None,

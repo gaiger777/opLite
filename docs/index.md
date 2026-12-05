@@ -63,6 +63,7 @@
 - [전체 화면 진단과 틀 다섯 — 목록·상세·만들기·모니터·기록, 누르는 횟수 (계획 85)](superpowers/specs/2026-12-02-screen-audit.md)
 - [오버커밋률 설정 설계 — "이 노드에 vCPU·메모리를 얼마까지 내주나" (계획 86)](superpowers/specs/2026-12-03-overcommit-design.md)
 - [VM 사용량 계량 설계 — 할당 구간·사용 카운터의 원장, 기간별 합(계획 87)](superpowers/specs/2026-12-03-metering-design.md)
+- [쿠버네티스 연동 설계 — CSI 드라이버·클라우드 컨트롤러 매니저·Cluster API 공급자, 디스크 붙이기·볼륨 스냅샷·토큰 울타리 (계획 88)](superpowers/specs/2026-12-05-kubernetes-design.md)
 - [계획 1: 워크스페이스, 리소스 모델, QEMU 제어](superpowers/plans/2026-10-20-plan1-workspace-types-qemu.md)
 - [계획 2: 하이퍼바이저·스토리지 드라이버](superpowers/plans/2026-10-20-plan2-opl-driver.md)
 - [계획 3: 클러스터 저장소](superpowers/plans/2026-10-21-plan3-opl-cluster.md)
@@ -150,4 +151,5 @@
 - [계획 85: 전체 화면 최적 구성 — 틀 다섯·VM/노드 상세 개요·기록 화면·풀/네트워크 서랍](superpowers/plans/2026-12-02-plan85-screen-optimization.md)
 - [계획 86: 오버커밋률 설정](superpowers/plans/2026-12-03-plan86-overcommit.md)
 - [계획 87: VM 사용량 계량(빌링 지표)](superpowers/plans/2026-12-03-plan87-metering.md)
+- [계획 88: 쿠버네티스 연동 — CSI·CCM·Cluster API](superpowers/plans/2026-12-05-plan88-kubernetes.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)

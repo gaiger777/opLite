@@ -24,11 +24,15 @@ it("mirrors the server's builtin roles and kind privileges", () => {
   // VMware 이전·VM 내보내기(계획 72): vm.export는 operator에 없다.
   expect(builtinPrivileges("operator")).not.toContain("vm.export");
   // 백업 잠금(계획 78): backup.lock은 내장 admin에만 있다.
-  expect(PRIVILEGES.at(-2)).toBe("backup.lock");
-  expect(PRIVILEGES.at(-3)).toBe("vm.export");
+  expect(PRIVILEGES.at(-3)).toBe("backup.lock");
+  expect(PRIVILEGES.at(-4)).toBe("vm.export");
   expect(builtinPrivileges("operator")).not.toContain("backup.lock");
-  // AI 도우미(계획 84): assistant.use는 서버 차례대로 마지막이고 admin·operator에 있고 viewer에는 없다.
-  expect(PRIVILEGES.at(-1)).toBe("assistant.use");
+  // AI 도우미(계획 84): assistant.use는 admin·operator에 있고 viewer에는 없다.
+  expect(PRIVILEGES.at(-2)).toBe("assistant.use");
+  // 볼륨 붙이기·떼기(계획 88): vm.disk는 서버 차례대로 마지막이고 operator에 있다.
+  expect(PRIVILEGES.at(-1)).toBe("vm.disk");
+  expect(builtinPrivileges("operator")).toContain("vm.disk");
+  expect(builtinPrivileges("viewer")).not.toContain("vm.disk");
   expect(builtinPrivileges("operator")).toContain("assistant.use");
   expect(builtinPrivileges("viewer")).not.toContain("assistant.use");
   expect(kindPrivilege("read", "vmware-source")).toBe("cluster.read");

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_types::auth::{Session, SessionSpec, User, UserSpec};
+use orbivisor_types::auth::{ApiToken, ApiTokenSpec, Session, SessionSpec, User, UserSpec};
 use orbivisor_types::backup::{Backup, BackupPhase, BackupSpec};
 use orbivisor_types::backup_store::BackupStoreSpec;
 use orbivisor_types::cpu::{CpuCatalog, CpuCatalogSpec};
@@ -171,6 +171,11 @@ enum Action {
         id: Uuid,
         revision: u64,
     },
+    /// 만료된 API 토큰(계획 88)
+    DeleteToken {
+        id: Uuid,
+        revision: u64,
+    },
 }
 
 /// 지금 할 일을 정하고 `seen`을 고친다. `members`는 Raft 멤버십과 관찰 노드다. 노드 목록에도 멤버십에도
@@ -302,6 +307,20 @@ fn stale_sessions(now: u64, sessions: &[Session], users: &[User], limit: usize) 
         .collect()
 }
 
+/// 만료된 API 토큰(계획 88 — `expires_at`이 `now`(유닉스 초) 이하)을 최대 `limit`개. 인증은 만료를 따로 막는다(401
+/// `token_expired`) — 지우기는 정리일 뿐이다.
+fn expired_tokens(now: u64, tokens: &[ApiToken], limit: usize) -> Vec<Action> {
+    tokens
+        .iter()
+        .filter(|t| t.spec.expired(now))
+        .take(limit)
+        .map(|t| Action::DeleteToken {
+            id: t.id,
+            revision: t.revision,
+        })
+        .collect()
+}
+
 /// 어느 노드의 `NodeStatus.cpu.catalog`도 아니고 만든 지 [`CATALOG_UNUSED_AGE`]가 넘은 CPU 카탈로그. 만든 시각은
 /// UUIDv7 id의 시각이다.
 fn unused_catalogs(now: SystemTime, nodes: &[Node], catalogs: &[CpuCatalog]) -> Vec<Action> {
@@ -377,9 +396,10 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
             cluster.list::<SessionSpec>()?.1,
             cluster.list::<UserSpec>()?.1,
             cluster.list::<CpuCatalogSpec>()?.1,
+            cluster.list::<ApiTokenSpec>()?.1,
         ))
     })();
-    let Ok((nodes, tasks, snapshots, backups, sessions, users, catalogs)) = lists else {
+    let Ok((nodes, tasks, snapshots, backups, sessions, users, catalogs, tokens)) = lists else {
         return;
     };
     // OVN 전용 CA는 모든 노드가 알 때 리더가 한 번 만든다(계획 79 리뷰 2).
@@ -410,6 +430,11 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
         TASK_DELETES_PER_TICK,
     ));
     actions.extend(unused_catalogs(SystemTime::now(), &nodes, &catalogs));
+    actions.extend(expired_tokens(
+        crate::auth::unix_now(),
+        &tokens,
+        TASK_DELETES_PER_TICK,
+    ));
     let mut skip_deletes = false;
     for action in actions {
         if skip_deletes && is_delete(&action) {
@@ -544,6 +569,9 @@ async fn apply(cluster: &Cluster, action: &Action) -> Result<u64, ClusterError> 
         Action::DeleteCatalog { id, revision } => {
             cluster.delete::<CpuCatalogSpec>(*id, Some(*revision)).await
         }
+        Action::DeleteToken { id, revision } => {
+            cluster.delete::<ApiTokenSpec>(*id, Some(*revision)).await
+        }
     }
 }
 
@@ -558,7 +586,7 @@ fn stops_deletes(action: &Action, err: &ClusterError) -> bool {
 fn is_delete(action: &Action) -> bool {
     matches!(
         action,
-        Action::DeleteTask { .. } | Action::DeleteSession { .. }
+        Action::DeleteTask { .. } | Action::DeleteSession { .. } | Action::DeleteToken { .. }
     )
 }
 
@@ -672,6 +700,7 @@ mod tests {
                 description: String::new(),
                 scheduled: false,
                 vm_spec: VmSpec {
+                    scsi_controller: false,
                     hugepages: None,
                     numa: None,
                     cpu: CpuSpec {
@@ -1254,6 +1283,31 @@ mod tests {
         assert_eq!(
             stale_sessions(100, &sessions, &users, 1),
             vec![del(&expired)]
+        );
+    }
+
+    /// 계획 88: 만료된 토큰만 지운다(만료 없음·아직은 그대로).
+    #[test]
+    fn expired_tokens_go() {
+        let token = |expires_at| ApiToken {
+            revision: 3,
+            ..orbivisor_types::resource::Resource::new(
+                "t",
+                ApiTokenSpec {
+                    user: Uuid::now_v7(),
+                    secret_hash: String::new(),
+                    scope: None,
+                    expires_at,
+                },
+            )
+        };
+        let (never, later, gone) = (token(None), token(Some(101)), token(Some(100)));
+        assert_eq!(
+            expired_tokens(100, &[never, later, gone.clone()], 200),
+            vec![Action::DeleteToken {
+                id: gone.id,
+                revision: 3
+            }]
         );
     }
 

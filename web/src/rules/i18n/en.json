@@ -22,6 +22,7 @@
       "certificate_expiring": "Certificate expiring",
       "certificate_renew_failed": "Certificate renewal failed",
       "apply_set_drift": "Apply set drift",
+      "token_expiring": "API token expiring",
       "hw_psu_redundancy_lost": "PSU redundancy lost",
       "hw_psu_failed": "Power supply failed",
       "hw_fan_failed": "Fan failed",

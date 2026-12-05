@@ -550,6 +550,7 @@ async fn sweep_stops_a_source_qemu_committed_elsewhere() {
     // `web`은 원본 노드에 배정돼 있다(이 노드에서 보냈고 원본 노드로 확정된 것과 같다).
     let vm = s.env.cluster.get::<VmSpec>(s.vm).unwrap().unwrap();
     let spec = VmRuntimeSpec {
+        scsi_controller: false,
         id: vm.id,
         name: vm.name.clone(),
         cpu: vm.spec.cpu.clone(),
@@ -610,6 +611,7 @@ async fn sweep_stops_a_source_qemu_of_a_deleted_vm() {
     };
     let vm = s.env.cluster.get::<VmSpec>(s.vm).unwrap().unwrap();
     let spec = VmRuntimeSpec {
+        scsi_controller: false,
         id: Uuid::now_v7(),
         name: "gone".into(),
         cpu: vm.spec.cpu.clone(),
@@ -798,6 +800,9 @@ impl Setup {
         self.env.cluster.create(&volume).await.unwrap();
         let mut vm = vm_named(&self.env, "web");
         vm.spec.disks.push(orbivisor_types::vm::DiskSpec {
+            read_only: false,
+            serial: None,
+            wwn: None,
             volume: "data".into(),
             bus: orbivisor_types::vm::DiskBus::VirtioBlk,
             boot_order: None,

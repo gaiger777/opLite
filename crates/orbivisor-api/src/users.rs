@@ -12,7 +12,7 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_types::audit::AuditAuth;
 use orbivisor_types::auth::{ApiToken, ApiTokenSpec, Role, User, UserSpec, external_name};
 use orbivisor_types::authz::{MAX_USER_TOKENS, TokenScope};
-use orbivisor_types::node::{FOLDERS, NodeSpec};
+use orbivisor_types::node::{FOLDERS, K8S_INTEGRATION, NodeSpec};
 use orbivisor_types::realm::{LOCAL_REALM, RealmBackend, RealmSpec};
 use orbivisor_types::resource::{Resource, ResourceSpec, validate_name};
 use orbivisor_types::two_factor::TwoFactorSpec;
@@ -99,6 +99,14 @@ pub struct TokenView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub scope: Option<TokenScope>,
+    /// 만료 시각(유닉스 초, 계획 88). 없으면 만료하지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub expires_at: Option<u64>,
+    /// 마지막으로 쓴 시각(유닉스 초, 60초 단위). 쓴 적이 없으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub last_used_at: Option<u64>,
 }
 
 impl From<ApiToken> for TokenView {
@@ -109,6 +117,8 @@ impl From<ApiToken> for TokenView {
             revision: t.revision,
             user: t.spec.user,
             scope: t.spec.scope,
+            expires_at: t.spec.expires_at,
+            last_used_at: t.status.last_used_at,
         }
     }
 }
@@ -715,6 +725,16 @@ pub struct CreateTokenRequest {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub scope: Option<TokenScope>,
+    /// 만료 시각(유닉스 초, 계획 88 — 기능 `k8s-integration`). 지나면 401 `token_expired`이고 리더가 지운다. 없으면 만료하지
+    /// 않는다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub expires_at: Option<u64>,
+    /// 토큰 주인(이름 또는 id, 계획 88 — `orbivisorctl k8s credentials`가 구성 요소 사용자의 토큰을 만든다). 없으면 요청한
+    /// 사용자다. 다른 사용자의 토큰은 토큰을 관리하는 권한(admin)이 있어야 만든다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub user: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -741,6 +761,15 @@ pub async fn create_token(
     Json(req): Json<CreateTokenRequest>,
 ) -> Result<(StatusCode, Json<CreatedToken>), ApiError> {
     check_name(&req.name)?;
+    // 만료·울타리(계획 88)는 옛 노드가 모른다 — 만료를 지나치거나 울타리 없이 쓴다.
+    if req.expires_at.is_some() || req.scope.as_ref().is_some_and(|s| s.fence.is_some()) {
+        require_feature(&state.cluster, K8S_INTEGRATION)?;
+    }
+    if let Some(at) = req.expires_at
+        && at <= crate::auth::unix_now()
+    {
+        return Err(ApiError::bad_request("expires_at must be in the future"));
+    }
     if let Some(scope) = &req.scope {
         // 옛 노드는 범위를 모르고 주인 권한 전부를 준다.
         require_feature(&state.cluster, FOLDERS)?;
@@ -762,12 +791,22 @@ pub async fn create_token(
             "a scoped token cannot create tokens",
         ));
     }
+    let owner = match &req.user {
+        None => principal.user,
+        Some(key) => {
+            let user = lookup::<UserSpec>(&state.cluster, key)?;
+            if user.id != principal.user {
+                state.authorize(&principal, Action::Write, ApiTokenSpec::KIND)?;
+            }
+            user.id
+        }
+    };
     let owned = state
         .cluster
         .list::<ApiTokenSpec>()?
         .1
         .iter()
-        .filter(|t| t.spec.user == principal.user)
+        .filter(|t| t.spec.user == owner)
         .count();
     if owned >= MAX_USER_TOKENS {
         return Err(ApiError::conflict(
@@ -778,9 +817,10 @@ pub async fn create_token(
     let mut token: ApiToken = Resource::new(
         req.name,
         ApiTokenSpec {
-            user: principal.user,
+            user: owner,
             secret_hash: String::new(),
             scope: req.scope,
+            expires_at: req.expires_at,
         },
     );
     let (hash, secret) = new_token(token.id);

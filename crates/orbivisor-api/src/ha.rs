@@ -2481,6 +2481,7 @@ mod tests {
         Resource::new(
             name,
             VmSpec {
+                scsi_controller: false,
                 hugepages: None,
                 numa: None,
                 cpu: CpuSpec {
@@ -2828,6 +2829,9 @@ mod tests {
         root.status.node = Some(failed.id);
         let mut web = vm("web", Some(50), failed.id);
         web.spec.disks.push(DiskSpec {
+            read_only: false,
+            serial: None,
+            wwn: None,
             volume: "root".into(),
             bus: DiskBus::VirtioBlk,
             boot_order: None,

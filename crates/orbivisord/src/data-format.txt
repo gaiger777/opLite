@@ -80,3 +80,17 @@
 # 이웃에서 다시 받는다. 노드 쪽 metering/open.json도 자체 판 1(남의 것·모르는 판은 버림).
 # 계획 84-9: 시뮬레이션 응답 SimRefused의 code·params(비우기의 못 옮기는 까닭 — 선택 칸, API 보기 타입이고 앞 판은 모르는 칸을 버린다) — 같은 번호
 1 a12c9c1c47218bb1a2adb10745ec01289d58f7e46128ac08e1f273a1aaf0b196
+# 계획 88-1: DiskSpec.serial·wwn(선택 칸, WWN은 "0x…" 문자열), DiskBus::Scsi, VmSpec.scsi_controller, HotplugLayout.scsi_controller(배치의 scsi 디스크 포트 자리 NO_PORT=255) —
+# 모두 비면 쓰지 않아 옛 모양 그대로이고, 쓰는 스펙은 기능 상수 disk-ids가 모든 노드에 있을 때만 받으므로 섞인 판에서 옛 노드가 읽지 않음 → 같은 번호
+1 a4d2a68610b1cd5a75a5b61c8fc3d601f96acffdae2384032841c632b8505845
+# 계획 88-2: DiskSpec.read_only, HotplugLayout.disk_slots(가운데 디스크를 뗀 뒤 디스크마다 QEMU 번호), 권한 이름 vm.disk —
+# 비면 쓰지 않아 옛 모양 그대로이고, 쓰는 스펙·가운데 떼기·그 권한을 담은 역할·토큰 범위는 기능 상수 disk-attach가 모든 노드에 있을 때만 → 같은 번호
+1 9b4aa823bd16db939f11d39bc72f34e691179a6836a2bd2810e8addfa453eafe
+# 계획 88-3: 새 종류 VolumeSnapshot(spec.volume, status.state·size_bytes·created_at·error)과 Task volume-snapshot·volume-snapshot-delete·
+# volume-copy{source, snapshot?} — 앞 판은 새 종류·Task를 풀지 못하지만 둘 다 기능 상수 volume-snapshots가 모든 노드에 있을 때만 만들므로 섞인 판에서
+# 생기지 않는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 73·81·86·87과 같은 규칙). 볼륨·VM 등 기존 자료형은 그대로 → 같은 번호
+1 20cd9bdb66e74e30e523a24dfa5d26d906106f03cd9ee9982b0a048c223e9772
+# 계획 88-4: ApiTokenSpec.expires_at·TokenScope.fence·CloudInit.instance_id·CloneOverrides.{labels, disk_labels, scsi_controller}(모두 비면 쓰지
+# 않음)와 경보 조건 token_expiring·대상 api_token — 앞 판이 풀지 못하지만 모두 기능 상수 k8s-integration이 모든 노드에 있을 때만 쓴다.
+# ApiTokenStatus.last_used_at은 늘 쓰지만 앞 판의 ApiTokenStatus는 모르는 칸을 버린다(deny_unknown_fields 없음) → 같은 번호
+1 e064fc5145cb014789624a046287f88fe1d493f3d7a908724c355e3d2718b1f0

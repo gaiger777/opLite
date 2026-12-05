@@ -22,8 +22,8 @@ use crate::error::{ApiError, Json};
 use crate::resources::CreateRequest;
 use crate::state::AppState;
 use crate::volumes::{
-    ResizeRequest, check_new_volume, create_volume, default_format, delete_volume, find_pool,
-    resize_volume,
+    CreateVolumeRequest, ResizeRequest, check_new_volume, create_volume, default_format,
+    delete_volume, find_pool, resize_volume,
 };
 
 pub(crate) struct VolumeAdapter;
@@ -201,7 +201,12 @@ impl Adapter for VolumeAdapter {
             let (_, Json(task)) = Box::pin(create_volume(
                 State(state.clone()),
                 principal.clone(),
-                Json(CreateRequest { name, labels, spec }),
+                Json(CreateVolumeRequest {
+                    name,
+                    labels,
+                    spec,
+                    source: None,
+                }),
             ))
             .await?;
             Ok(Done {

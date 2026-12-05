@@ -1952,6 +1952,7 @@ mod tests {
         Resource::new(
             name,
             VmSpec {
+                scsi_controller: false,
                 hugepages: None,
                 numa: None,
                 cpu: CpuSpec {
@@ -1970,6 +1971,9 @@ mod tests {
                 disks: disks
                     .iter()
                     .map(|d| DiskSpec {
+                        read_only: false,
+                        serial: None,
+                        wwn: None,
                         volume: d.to_string(),
                         bus: DiskBus::VirtioBlk,
                         boot_order: None,

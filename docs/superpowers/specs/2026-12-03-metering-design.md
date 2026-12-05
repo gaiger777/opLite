@@ -301,6 +301,7 @@ API·CSV는 **모두** 낸다. 화면 기본 열은 §7과 §12(주인에게 물
 | C13 | 라이브·저장소 마이그레이션, HA 다시 켜기 | `tasks/migrate.rs`, HA | UpdateSpec(node)·status | `node`만(금액 무관) 또는 C4 |
 | C14 | VM 지우기 | `vms.rs:2087` | Delete Vm | `deleted` — 구간 닫음, 기록은 남음 |
 | C15 | 계량 시작(활성화) | 리더(§8.2) | Settings `metering` 쓰기 | 모든 VM·볼륨의 `baseline` 사건(같은 엔트리 안에서 objects를 읽어 — 결정적) |
+| C16 | 볼륨 붙이기·떼기 끝점(계획 88 — CSI) | `vm_disks.rs` `attach_disk`·`detach_disk`(`write_spec` — C2·C3과 같은 길) | UpdateSpec, 도는 VM이면 UpdateStatus(hardware) | 꺼져 있으면 `changed`(디스크), 돌면 핫플러그 Task가 실효 디스크를 바꿀 때 `changed` |
 
 ### 6.2 보류(재시작 때 적용)와 실효
 - **청구는 실효 값**으로 한다(돌고 있는 QEMU가 실제로 가진 것). 스펙을 4 vCPU로 바꿨으나 핫플러그가 안 되어 다음 재시작에 적용되면 그때까지 실효는

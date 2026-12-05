@@ -882,9 +882,10 @@ mod tests {
             std::env::var("PATH").unwrap()
         );
         assert_eq!(docs[2]["spec"]["target"]["headers"]["X-Key"], "s3cret");
-        // 비밀 칸이 아닌 곳(user_data·설명·레이블·종류 없는 문서)의 secretFrom은 오류다(리뷰 1).
+        // 비밀 칸이 아닌 곳(vendor_data·설명·레이블·종류 없는 문서)의 secretFrom은 오류다(리뷰 1). user_data는 계획 88부터
+        // 비밀 칸이다.
         for bad in [
-            "kind: Vm\nspec: { cloud_init: { user_data: { secretFrom: { env: PATH } } } }\n",
+            "kind: Vm\nspec: { cloud_init: { vendor_data: { secretFrom: { env: PATH } } } }\n",
             "kind: Vm\nspec: { description: { secretFrom: { file: pw.txt } } }\n",
             "kind: Vm\nmetadata: { labels: { a: { secretFrom: { env: PATH } } } }\n",
             "spec: { token: { secretFrom: { env: PATH } } }\n",

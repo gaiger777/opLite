@@ -11,7 +11,7 @@ use orbivisor_types::authz::Privilege;
 use orbivisor_types::cloud_init::{CloudInit, PASSWORD_MASK, is_crypt_hash};
 use orbivisor_types::cpu::{CpuFlag, CpuModel};
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
-use orbivisor_types::node::{FOLDERS, HOTPLUG, NodeSpec, TEMPLATES};
+use orbivisor_types::node::{FOLDERS, HOTPLUG, K8S_INTEGRATION, NodeSpec, TEMPLATES};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::snapshot::{Snapshot, SnapshotPhase, SnapshotSpec, SnapshotStatus};
 use orbivisor_types::storage::{
@@ -137,9 +137,27 @@ pub struct CloneRequest {
     /// 원본의 hugepages를 지운다(계획 64).
     #[serde(default)]
     pub no_hugepages: bool,
+    /// 새 VM의 레이블(계획 88 — 기능 `k8s-integration`). `k8s.orbivisor.io/cluster`가 있으면 복제가 만든 디스크 볼륨에도 붙는다.
+    #[serde(default)]
+    pub labels: std::collections::BTreeMap<String, String>,
+    /// 새 VM의 설명(최대 200자, 계획 88 — 레이블 `orbivisor.io/description`에 둔다)
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub description: Option<String>,
+    /// 새 VM에 virtio-scsi 컨트롤러를 둔다(계획 88 — 원본에 없어도)
+    #[serde(default)]
+    pub scsi_controller: bool,
 }
 
+/// 복제 설명의 최대 길이(문자)
+const MAX_CLONE_DESCRIPTION: usize = 200;
+
 impl CloneRequest {
+    /// 계획 88의 새 칸(레이블·설명·scsi 컨트롤러)을 쓰는지
+    fn k8s_fields(&self) -> bool {
+        !self.labels.is_empty() || self.description.is_some() || self.scsi_controller
+    }
+
     /// 계획 58의 새 칸(연결·덮어쓰기)을 쓰는지
     fn deploys(&self) -> bool {
         self.linked.is_some()
@@ -161,7 +179,46 @@ impl CloneRequest {
             || self.no_numa
             || self.hugepages.is_some()
             || self.no_hugepages
+            || self.k8s_fields()
     }
+}
+
+/// 복제 덮어쓰기에 계획 88의 레이블을 넣는다: 새 VM의 레이블(요청 + 설명 + 토큰 울타리 — 울타리와 다른 값은 403)과 디스크
+/// 볼륨의 레이블(`k8s.orbivisor.io/cluster`와 울타리), scsi 컨트롤러. 넣을 것이 없으면 그대로다.
+fn with_k8s_fields(
+    overrides: Option<CloneOverrides>,
+    req: &CloneRequest,
+    fence: Option<&crate::fence::Fence>,
+) -> Result<Option<CloneOverrides>, ApiError> {
+    let mut labels = req.labels.clone();
+    if let Some(d) = &req.description {
+        if d.chars().count() > MAX_CLONE_DESCRIPTION {
+            return Err(ApiError::bad_request(format!(
+                "description is longer than {MAX_CLONE_DESCRIPTION} characters"
+            )));
+        }
+        labels.insert(
+            orbivisor_types::resource::DESCRIPTION_LABEL.into(),
+            d.clone(),
+        );
+    }
+    crate::fence::label_new(fence, &mut labels)?;
+    let mut disk_labels: std::collections::BTreeMap<String, String> =
+        fence.cloned().unwrap_or_default();
+    if let Some(cluster) = labels.get(orbivisor_types::resource::K8S_CLUSTER_LABEL) {
+        disk_labels.insert(
+            orbivisor_types::resource::K8S_CLUSTER_LABEL.into(),
+            cluster.clone(),
+        );
+    }
+    if labels.is_empty() && !req.scsi_controller {
+        return Ok(overrides);
+    }
+    let mut ov = overrides.unwrap_or_default();
+    ov.labels = labels;
+    ov.disk_labels = disk_labels;
+    ov.scsi_controller = req.scsi_controller;
+    Ok(Some(ov))
 }
 
 /// VM의 디스크 작업을 할 노드: 다음에 돌 노드(`spec.node`), 지금(또는 마지막으로) 돈 노드
@@ -965,6 +1022,9 @@ pub async fn clone_vm(
     if req.folder.is_some() {
         require_feature(&state.cluster, FOLDERS)?;
     }
+    if req.k8s_fields() {
+        require_feature(&state.cluster, K8S_INTEGRATION)?;
+    }
     check_name(&req.name)?;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
     // 이름이 그새 쓰이면 Task가 VM을 만들 때 실패한다.
@@ -1040,6 +1100,11 @@ pub async fn clone_vm(
         crate::cpu::check_flag_privilege(&state, &principal, flags, &spec.cpu.flags)?;
     }
     let overrides = overrides(&state, &vm, &spec, &req, &disks, target.as_ref(), node)?;
+    let overrides = with_k8s_fields(
+        overrides,
+        &req,
+        crate::fence::of(&state, &principal)?.as_ref(),
+    )?;
     let source = spec.clone();
     let spec = match &overrides {
         Some(ov) => apply_overrides(&spec, ov).map_err(|e| match e {
@@ -1206,9 +1271,19 @@ fn overrides(
         no_numa: req.no_numa,
         hugepages: req.hugepages,
         no_hugepages: req.no_hugepages,
+        // 계획 88의 레이블·scsi 컨트롤러는 울타리와 함께 `with_k8s_fields`가 넣는다.
+        ..CloneOverrides::default()
     };
     if ov.is_empty() {
         return Ok(None);
+    }
+    // instance-id = VM id(계획 88-4)는 옛 노드가 풀지 못한다.
+    if ov
+        .cloud_init
+        .as_ref()
+        .is_some_and(|c| !c.instance_id.is_content())
+    {
+        require_feature(&state.cluster, K8S_INTEGRATION)?;
     }
     // NIC 주소(계획 65)는 옛 노드가 풀지 못한다(검증보다 먼저).
     if !ov.ips.is_empty() {

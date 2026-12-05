@@ -271,6 +271,11 @@ enum Cmd {
     /// 사용량(계획 87): VM별 기간 합(vCPU·메모리·디스크 GiB·시간, CPU 초, 받은/보낸 바이트·패킷), `usage vm`·`usage folders`·
     /// `usage volumes --unattached`, `-o csv`는 결정적 내보내기
     Usage(crate::usage::UsageArgs),
+    /// 쿠버네티스 연동(계획 88): `k8s credentials create <클러스터>`는 구성 요소 자격(폴더·사용자·울타리 토큰·Secret YAML)
+    K8s {
+        #[command(subcommand)]
+        cmd: crate::k8s::K8sCmd,
+    },
     /// 설정 되돌리기(계획 73): 리소스 하나를 이력 줄로(지운 것은 같은 id로 살림), 또는 `--at`으로 여러 개를 한 시점으로
     Restore(crate::history::RestoreArgs),
     /// 적용 묶음의 드리프트(선언과 실제의 차이·누가 바꿨나) — 끝 코드 0 없음, 1 있음
@@ -2004,16 +2009,29 @@ enum VolumeCmd {
     Get {
         volume: String,
     },
+    /// 빈 볼륨을, `--from-snapshot`·`--from-volume`이면 같은 풀의 출처를 전체 복사한 볼륨을 만든다(계획 88).
     Create {
         name: String,
-        #[arg(long)]
-        pool: String,
-        /// 크기. 단위 K, M, G, T(1024 배수)를 붙일 수 있다.
-        #[arg(long, value_parser = parse_size)]
-        size: u64,
-        /// 생략하면 풀 종류로 정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2).
+        /// 출처가 있으면 생략할 수 있다(출처의 풀).
+        #[arg(long, required_unless_present_any = ["from_snapshot", "from_volume"])]
+        pool: Option<String>,
+        /// 크기. 단위 K, M, G, T(1024 배수)를 붙일 수 있다. 출처가 있으면 생략할 수 있다(출처 크기 — 그보다 작을 수 없다).
+        #[arg(long, value_parser = parse_size, required_unless_present_any = ["from_snapshot", "from_volume"])]
+        size: Option<u64>,
+        /// 생략하면 풀 종류로 정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2). 출처가 있으면 출처의 형식.
         #[arg(long, value_enum)]
         format: Option<Format>,
+        /// 이 볼륨 스냅샷 때의 내용으로
+        #[arg(long, value_name = "SNAPSHOT", conflicts_with = "from_volume")]
+        from_snapshot: Option<String>,
+        /// 이 볼륨의 지금 내용으로
+        #[arg(long, value_name = "VOLUME")]
+        from_volume: Option<String>,
+    },
+    /// 볼륨 스냅샷(계획 88)
+    Snapshot {
+        #[command(subcommand)]
+        cmd: crate::volume::VolumeSnapshotCmd,
     },
     /// 이미지 파일(VMDK 등)을 올려 새 볼륨으로 가져온다.
     Import {
@@ -2935,7 +2953,7 @@ enum VmDiskCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// 디스크를 뗀다(볼륨은 남는다). 실행 중이면 실행 중 붙인 디스크만 끝에서부터 뗄 수 있다.
+    /// 디스크를 뗀다(볼륨은 남는다). 실행 중이면 실행 중 붙인 디스크와 scsi 디스크만 뗄 수 있다(계획 88 — 가운데서도).
     Remove {
         vm: String,
         volume: String,
@@ -2943,6 +2961,66 @@ enum VmDiskCmd {
         #[arg(long)]
         no_wait: bool,
     },
+    /// 볼륨을 붙인다(`POST /vms/{vm}/disks` — 멱등, 권한 `vm.disk`). serial·WWN을 주지 않으면 서버가 볼륨 id에서 채운다.
+    /// 버스를 주지 않으면 VM에 virtio-scsi 컨트롤러가 있으면 scsi, 아니면 virtio-blk다.
+    Attach {
+        vm: String,
+        /// 볼륨 이름 또는 id
+        volume: String,
+        #[arg(long, value_enum)]
+        bus: Option<AttachBus>,
+        #[arg(long)]
+        serial: Option<String>,
+        /// NAA-5 WWN(`0x5…`, scsi만)
+        #[arg(long)]
+        wwn: Option<String>,
+        #[arg(long)]
+        read_only: bool,
+        /// 실행 중인 VM의 핫플러그 Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 볼륨을 뗀다(`DELETE /vms/{vm}/disks/{volume}` — 멱등, 권한 `vm.disk`). 실행 중 붙인 디스크와 scsi 디스크는
+    /// 가운데서도 뗀다.
+    Detach {
+        vm: String,
+        /// 볼륨 이름 또는 id
+        volume: String,
+        /// 실행 중인 VM의 핫플러그 Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+}
+
+/// `vm disk attach`의 버스
+#[derive(Clone, Copy, ValueEnum)]
+enum AttachBus {
+    Scsi,
+    VirtioBlk,
+}
+
+/// `vm disk attach`의 본문
+fn disk_attach_body(
+    volume: &str,
+    bus: Option<AttachBus>,
+    serial: Option<&str>,
+    wwn: Option<&str>,
+    read_only: bool,
+) -> Value {
+    let mut body = json!({ "volume": volume });
+    if let Some(bus) = bus {
+        body["bus"] = json!(value_name(bus));
+    }
+    if let Some(serial) = serial {
+        body["serial"] = json!(serial);
+    }
+    if let Some(wwn) = wwn {
+        body["wwn"] = json!(wwn);
+    }
+    if read_only {
+        body["read_only"] = json!(true);
+    }
+    body
 }
 
 #[derive(Subcommand)]
@@ -7684,15 +7762,43 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 pool,
                 size,
                 format,
+                from_snapshot,
+                from_volume,
             } => {
-                let format = volume_format(&client, &pool, format).await?;
-                let body = json!({
-                    "name": name,
-                    "spec": { "pool": pool, "size_bytes": size, "format": value_name(format) }
-                });
+                let from = match (from_snapshot, from_volume) {
+                    (Some(s), _) => Some(crate::volume::CreateFrom::Snapshot(s)),
+                    (None, Some(v)) => Some(crate::volume::CreateFrom::Volume(v)),
+                    (None, None) => None,
+                };
+                let body = match (&from, pool, size) {
+                    (Some(from), pool, size) => {
+                        crate::volume::create_from_body(
+                            &client,
+                            &name,
+                            from,
+                            pool.as_deref(),
+                            size,
+                            format.map(value_name),
+                        )
+                        .await?
+                    }
+                    (None, Some(pool), Some(size)) => {
+                        let format = volume_format(&client, &pool, format).await?;
+                        json!({
+                            "name": name,
+                            "spec": { "pool": pool, "size_bytes": size, "format": value_name(format) }
+                        })
+                    }
+                    _ => bail!(
+                        "--pool and --size are required without --from-snapshot or --from-volume"
+                    ),
+                };
                 let task = client.post("/volumes", &body).await?;
                 client.wait_task(&task).await?;
                 writeln!(out, "volume {name} created")?;
+            }
+            VolumeCmd::Snapshot { cmd } => {
+                crate::volume::volume_snapshot(&client, cmd, json_out, out).await?
             }
             VolumeCmd::Import {
                 name,
@@ -7828,6 +7934,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             };
             Box::pin(crate::usage::usage(&client, args, output, out)).await?
         }
+        Cmd::K8s { cmd } => Box::pin(crate::k8s::k8s(&client, cmd, out)).await?,
         Cmd::Restore(args) => {
             Box::pin(crate::history::restore(&client, args, json_out, out)).await?
         }
@@ -10054,6 +10161,51 @@ async fn vm(
                     put_spec(client, &vm, |current| disk_remove_spec(current, &volume)).await?;
                 let done = format!("vm {vm}: disk {volume} removed");
                 hotplug_result(client, &vm, task, no_wait, &done, out).await?;
+            }
+            VmDiskCmd::Attach {
+                vm,
+                volume,
+                bus,
+                serial,
+                wwn,
+                read_only,
+                no_wait,
+            } => {
+                let body =
+                    disk_attach_body(&volume, bus, serial.as_deref(), wwn.as_deref(), read_only);
+                let r = client
+                    .request(Method::POST, &format!("/vms/{}/disks", seg(&vm)))
+                    .json(&body);
+                let (headers, got) = client.send_with_headers(r).await?;
+                let disk = &got["disk"];
+                let done = format!(
+                    "vm {vm}: disk {} attached ({}, serial {}{})",
+                    cell(&disk["volume"]),
+                    cell(&disk["bus"]),
+                    cell(&disk["serial"]),
+                    disk["wwn"]
+                        .as_str()
+                        .map(|w| format!(", WWN {w}"))
+                        .unwrap_or_default()
+                );
+                hotplug_result(client, &vm, task_header(&headers), no_wait, &done, out).await?;
+            }
+            VmDiskCmd::Detach {
+                vm,
+                volume,
+                no_wait,
+            } => {
+                let r = client.request(
+                    Method::DELETE,
+                    &format!("/vms/{}/disks/{}", seg(&vm), seg(&volume)),
+                );
+                let (headers, got) = client.send_with_headers(r).await?;
+                if got.is_null() {
+                    writeln!(out, "vm {vm}: disk {volume} is not attached")?;
+                } else {
+                    let done = format!("vm {vm}: disk {volume} detached");
+                    hotplug_result(client, &vm, task_header(&headers), no_wait, &done, out).await?;
+                }
             }
         },
         VmCmd::Nic { cmd } => match cmd {
@@ -14721,6 +14873,54 @@ mod tests {
                 cmd: VolumeCmd::Create { format: None, .. }
             }
         ));
+        // 계획 88: 출처가 있으면 풀·크기를 생략할 수 있고, 없으면 둘 다 있어야 한다. 출처는 하나만.
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "volume",
+            "create",
+            "pvc-2",
+            "--from-snapshot",
+            "snap-1",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Volume {
+                cmd: VolumeCmd::Create { pool: None, size: None, from_snapshot: Some(s), from_volume: None, .. }
+            } if s == "snap-1"
+        ));
+        assert!(Cli::try_parse_from(["oplctl", "volume", "create", "x", "--size", "1G"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "oplctl",
+                "volume",
+                "create",
+                "x",
+                "--from-snapshot",
+                "a",
+                "--from-volume",
+                "b",
+            ])
+            .is_err()
+        );
+        let cli = Cli::try_parse_from([
+            "oplctl", "volume", "snapshot", "create", "pvc-1", "--name", "snap-1",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Volume {
+                cmd: VolumeCmd::Snapshot {
+                    cmd: crate::volume::VolumeSnapshotCmd::Create { volume, name, no_wait: false }
+                }
+            } if volume == "pvc-1" && name == "snap-1"
+        ));
+        for args in [
+            &["oplctl", "volume", "snapshot", "list", "--volume", "pvc-1"][..],
+            &["oplctl", "volume", "snapshot", "delete", "snap-1"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
+        }
         let cli = Cli::try_parse_from([
             "oplctl", "volume", "import", "root", "--pool", "fast", "--file", "a.vmdk", "--format",
             "raw",
@@ -18101,6 +18301,56 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             Cmd::Vm { cmd: VmCmd::Disk { cmd: VmDiskCmd::Add {
                 vm, volume, bus: DiskBus::Sata, boot_order: Some(2), no_wait: true
             } } } if vm == "web" && volume == "data"
+        ));
+        // 계획 88: 붙이기·떼기 끝점
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "vm",
+            "disk",
+            "attach",
+            "k8s-w1",
+            "pvc-1",
+            "--bus",
+            "scsi",
+            "--read-only",
+        ])
+        .unwrap();
+        let Cmd::Vm {
+            cmd:
+                VmCmd::Disk {
+                    cmd:
+                        VmDiskCmd::Attach {
+                            bus,
+                            serial,
+                            wwn,
+                            read_only,
+                            ..
+                        },
+                },
+        } = cli.cmd
+        else {
+            panic!("not vm disk attach");
+        };
+        assert_eq!(
+            disk_attach_body("pvc-1", bus, serial.as_deref(), wwn.as_deref(), read_only),
+            json!({ "volume": "pvc-1", "bus": "scsi", "read_only": true })
+        );
+        assert_eq!(
+            disk_attach_body(
+                "pvc-1",
+                None,
+                Some("ov1"),
+                Some("0x5000000000000001"),
+                false
+            ),
+            json!({ "volume": "pvc-1", "serial": "ov1", "wwn": "0x5000000000000001" })
+        );
+        let cli =
+            Cli::try_parse_from(["oplctl", "vm", "disk", "detach", "k8s-w1", "pvc-1"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Disk { cmd: VmDiskCmd::Detach { vm, volume, no_wait: false } } }
+                if vm == "k8s-w1" && volume == "pvc-1"
         ));
         let cli = Cli::try_parse_from(["oplctl", "vm", "disk", "remove", "web", "data"]).unwrap();
         assert!(matches!(

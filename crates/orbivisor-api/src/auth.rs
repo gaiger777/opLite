@@ -9,13 +9,14 @@ use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use axum::extract::FromRequestParts;
-use axum::http::HeaderMap;
 use axum::http::header::{AUTHORIZATION, COOKIE, HOST, ORIGIN};
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::auth::{
-    ApiTokenSpec, Role, Session, SessionSpec, SessionStatus, User, UserSpec,
+    ApiToken, ApiTokenSpec, ApiTokenStatus, Role, Session, SessionSpec, SessionStatus, User,
+    UserSpec,
 };
 use orbivisor_types::realm::RealmSpec;
 use orbivisor_types::resource::Kind;
@@ -98,10 +99,16 @@ impl Authorizer for RoleAuthorizer {
             Role::Admin => true,
             Role::Operator => match action {
                 Action::Read => !account,
+                // 계획 88: 볼륨 스냅샷은 볼륨처럼(`storage.allocate`)
                 Action::Write | Action::Operate => {
                     matches!(
                         kind,
-                        Kind::Vm | Kind::Volume | Kind::Backup | Kind::BackupJob | Kind::VmImport
+                        Kind::Vm
+                            | Kind::Volume
+                            | Kind::VolumeSnapshot
+                            | Kind::Backup
+                            | Kind::BackupJob
+                            | Kind::VmImport
                     )
                 }
             },
@@ -557,6 +564,29 @@ impl AppState {
         });
     }
 
+    /// API 토큰의 마지막 사용 시각(계획 88)을 세션처럼 [`SESSION_TOUCH_INTERVAL`]에 한 번 적는다. 기다리지 않는다.
+    fn touch_token(&self, token: &ApiToken) {
+        let now = unix_now();
+        if token
+            .status
+            .last_used_at
+            .is_some_and(|at| now < at + SESSION_TOUCH_INTERVAL.as_secs())
+            || !self.sessions.touch_due(token.id, Instant::now())
+        {
+            return;
+        }
+        let cluster = self.cluster.clone();
+        let id = token.id;
+        tokio::spawn(async move {
+            let status = ApiTokenStatus {
+                last_used_at: Some(now),
+            };
+            if let Err(e) = cluster.update_status::<ApiTokenSpec>(id, &status).await {
+                tracing::debug!(token = %id, error = %e, "token last use not recorded");
+            }
+        });
+    }
+
     /// 쿠키의 세션을 끝낸다(메모리와 Raft 모두). 어디에도 없으면 다른 노드의 메모리 세션일 수 있으므로
     /// 로그아웃 표시를 남긴다([`AppState::mark_logged_out`]). `ip`는 요청한 클라이언트다.
     pub(crate) async fn end_session(&self, cookie: &str, ip: IpAddr) -> Result<(), ApiError> {
@@ -689,10 +719,19 @@ impl AppState {
             if !constant_time_eq(&sha256_hex(secret), &stored.spec.secret_hash) {
                 return Err(ApiError::unauthorized());
             }
+            // 만료(계획 88): 비밀이 맞을 때만 알린다(맞지 않으면 그냥 401).
+            if stored.spec.expired(unix_now()) {
+                return Err(ApiError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "token_expired",
+                    format!("API token {:?} has expired", stored.name),
+                ));
+            }
             let mut principal = self
                 .principal_for(stored.spec.user)?
                 .ok_or_else(ApiError::unauthorized)?;
             principal.token = Some(stored.id);
+            self.touch_token(&stored);
             return Ok(principal);
         }
         let (user, found, _) = self.session_login(parts)?;
@@ -872,6 +911,7 @@ pub(crate) fn folder_kind(kind: Kind) -> bool {
             | Kind::Task
             | Kind::Folder
             | Kind::VmExport
+            | Kind::VolumeSnapshot
     )
 }
 

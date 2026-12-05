@@ -329,6 +329,7 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
           !k.startsWith("dr_") &&
           !k.startsWith("certificate_") &&
           k !== "apply_set_drift" &&
+          k !== "token_expiring" &&
           !isHwKind(k),
       ),
     },
@@ -343,7 +344,12 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
     { label: t("alerts.drGroup"), kinds: TREE_KINDS.filter((k) => k.startsWith("dr_")) },
     {
       label: t("nav.certificates"),
-      kinds: ["certificate_expiring", "certificate_renew_failed", "apply_set_drift"],
+      kinds: [
+        "certificate_expiring",
+        "certificate_renew_failed",
+        "apply_set_drift",
+        "token_expiring",
+      ],
     },
   ];
   const option = (k: LeafKind) => {
@@ -442,7 +448,7 @@ function AlertLeafFields({ block: anyBlock, name }: { block: Block<AnyLeaf>; nam
           onValue={(percent) => set({ ...leaf, percent })}
         />
       )}
-      {leaf.kind === "certificate_expiring" && (
+      {(leaf.kind === "certificate_expiring" || leaf.kind === "token_expiring") && (
         <NumField
           key={key("days")}
           id={key("days")}
