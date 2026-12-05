@@ -165,6 +165,11 @@ type OrbivisorClusterStatus struct {
 	// +optional
 	FolderID string `json:"folderID,omitempty"`
 
+	// folderCreated is set when the provider made the folder (it deletes only such a folder, when empty;
+	// the folder of `orbivisorctl k8s credentials` carries the components' grants and stays).
+	// +optional
+	FolderCreated bool `json:"folderCreated,omitempty"`
+
 	// loadBalancer is the endpoint load balancer.
 	// +optional
 	LoadBalancer *LoadBalancerStatus `json:"loadBalancer,omitempty"`

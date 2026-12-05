@@ -122,12 +122,13 @@ func (r *ClusterReconciler) reconcileNormal(ctx context.Context, cluster *cluste
 
 	// The VM folder (the credentials CLI makes /k8s/<cluster>; another path is made when the token may).
 	path := oc.Spec.FolderPath(s.cluster)
-	id, err := s.folderID(ctx, path, true)
+	id, made, err := s.folderID(ctx, path)
 	if err != nil {
 		setFalse(oc, infrav1.ReadyCondition, infrav1.FolderErrorReason, fmt.Sprintf("folder %s: %v", path, err))
 		return ctrl.Result{RequeueAfter: retryAfter}, nil
 	}
 	oc.Status.FolderID = id
+	oc.Status.FolderCreated = oc.Status.FolderCreated || made
 
 	// The endpoint.
 	switch {
@@ -213,7 +214,7 @@ func (r *ClusterReconciler) reconcileLoadBalancer(ctx context.Context, s *sessio
 }
 
 // reconcileDelete waits until the cluster's machines are gone, then deletes the endpoint load balancer
-// and the folder when it is empty (design §10.2).
+// and the folder when the provider made it and it is empty (design §10.2).
 func (r *ClusterReconciler) reconcileDelete(ctx context.Context, cluster *clusterv1.Cluster, oc *infrav1.OrbivisorCluster) (ctrl.Result, error) {
 	var machines infrav1.OrbivisorMachineList
 	if err := r.List(ctx, &machines, client.InNamespace(oc.Namespace),
@@ -236,13 +237,25 @@ func (r *ClusterReconciler) reconcileDelete(ctx context.Context, cluster *cluste
 		}
 		return ctrl.Result{}, err
 	}
-	if lb := oc.Status.LoadBalancer; lb != nil && lb.ID != "" {
-		if err := s.deleteLoadBalancer(ctx, lb.ID); err != nil {
+	if oc.Spec.Endpoint.LoadBalancer != nil {
+		// By name too: the status may not have kept the id (a create whose answer was lost).
+		key := apiServerLB(s.cluster)
+		if lb := oc.Status.LoadBalancer; lb != nil && lb.ID != "" {
+			key = lb.ID
+		}
+		lb, err := s.loadBalancer(ctx, key)
+		switch {
+		case orbclient.IsNotFound(err):
+		case err != nil:
 			return fail(oc, infrav1.ReadyCondition, err)
+		case lb.Labels[naming.ClusterLabel] == s.cluster:
+			if err := s.deleteLoadBalancer(ctx, lb.ID); err != nil {
+				return fail(oc, infrav1.ReadyCondition, err)
+			}
 		}
 		oc.Status.LoadBalancer = nil
 	}
-	if id := oc.Status.FolderID; id != "" {
+	if id := oc.Status.FolderID; id != "" && oc.Status.FolderCreated {
 		left, err := s.vms(ctx, map[string]string{naming.ClusterLabel: s.cluster})
 		if err != nil {
 			return ctrl.Result{}, err

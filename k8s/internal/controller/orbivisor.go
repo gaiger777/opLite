@@ -250,12 +250,12 @@ func (a api) folders(ctx context.Context) ([]folder, error) {
 	return l.Items, err
 }
 
-// folderID resolves a VM folder path (/k8s/prod), making missing folders when create is set. It
-// returns "" without error when the folder is missing and create is not set.
-func (a api) folderID(ctx context.Context, path string, create bool) (string, error) {
+// folderID resolves a VM folder path (/k8s/prod), making the missing folders; made reports that the
+// last one was made.
+func (a api) folderID(ctx context.Context, path string) (id string, made bool, err error) {
 	all, err := a.folders(ctx)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	parent := ""
 	for _, name := range strings.Split(strings.Trim(path, "/"), "/") {
@@ -265,23 +265,21 @@ func (a api) folderID(ctx context.Context, path string, create bool) (string, er
 				found = f.ID
 			}
 		}
-		if found == "" {
-			if !create {
-				return "", nil
-			}
+		made = found == ""
+		if made {
 			body := map[string]string{"name": name, "kind": "vm"}
 			if parent != "" {
 				body["parent"] = parent
 			}
 			var f folder
 			if err := a.Send(ctx, http.MethodPost, "/folders", body, &f); err != nil {
-				return "", fmt.Errorf("making folder %s: %w", name, err)
+				return "", false, fmt.Errorf("making folder %s: %w", name, err)
 			}
 			found = f.ID
 		}
 		parent = found
 	}
-	return parent, nil
+	return parent, made, nil
 }
 
 func (a api) deleteFolder(ctx context.Context, id string) error {

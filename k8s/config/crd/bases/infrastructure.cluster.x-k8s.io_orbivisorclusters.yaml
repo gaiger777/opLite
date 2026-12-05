@@ -258,6 +258,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              folderCreated:
+                description: |-
+                  folderCreated is set when the provider made the folder (it deletes only such a folder, when empty;
+                  the folder of `orbivisorctl k8s credentials` carries the components' grants and stays).
+                type: boolean
               folderID:
                 description: folderID is the id of the VM folder.
                 type: string

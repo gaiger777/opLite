@@ -555,6 +555,13 @@ func TestClusterAndMachineLife(t *testing.T) {
 	if err := f.s.Admin.Get(ctx, "/load-balancers/k8s-c1-apiserver", nil, nil); !orbclient.IsNotFound(err) {
 		t.Fatalf("load balancer after delete: %v", err)
 	}
+	// The folder of the credentials CLI (its grants point at it) stays.
+	if oc.Status.FolderCreated {
+		t.Fatal("the credentials folder counted as made by the provider")
+	}
+	if err := f.s.Admin.Get(ctx, "/folders/"+f.creds.Folder, nil, nil); err != nil {
+		t.Fatalf("credentials folder after delete: %v", err)
+	}
 }
 
 // A VM that already has the machine's name but belongs to another machine is not adopted: the
