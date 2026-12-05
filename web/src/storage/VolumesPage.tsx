@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { DownloadDialog } from "@/isos/DownloadDialog";
 import { isIso } from "@/isos/isos";
+import { KubernetesChip, KubernetesDeleteWarning } from "@/kubernetes/chip";
 import { formatBytes } from "@/lib/format";
 import { choosablePools, poolFormats } from "@/storage/pools";
 import { UploadDialog } from "@/storage/UploadDialog";
@@ -134,6 +135,7 @@ export function VolumesPage() {
             {volume.name}
           </span>
           {isIso(volume) && <Badge variant="outline">ISO</Badge>}
+          <KubernetesChip labels={volume.labels} compact />
         </span>
       ),
     },
@@ -377,7 +379,9 @@ export function VolumesPage() {
           );
           trackTask(task, t("tasks.op.volume-delete", { target: volume.name }));
         }}
-      />
+      >
+        {deleting && <KubernetesDeleteWarning labels={deleting.labels} what="volume" />}
+      </ConfirmDialog>
     </div>
   );
 }
