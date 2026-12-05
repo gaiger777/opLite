@@ -1430,6 +1430,14 @@
         "when": "For billing or showback by folder, to export a month as CSV, or to check what a VM had at a given time.",
         "caution": "Counters are kept per whole hour, so rolling periods line up to the hour. The current hour is not final until it closes, and a period is final 7 days after it ends."
       }
+    },
+    "kubernetes": {
+      "page": {
+        "what": "See the Kubernetes workload clusters running on Orbivisor, one per row: node VMs (control plane and workers), persistent volumes (PVs) and service load balancers.",
+        "how": "The Cluster API provider labels node VMs, the CSI driver PV volumes and the CCM service load balancers with k8s.orbivisor.io/cluster; this page groups by that label. It asks the server nothing extra.",
+        "when": "To see which VMs, volumes and load balancers belong to which k8s cluster, or whether PVs and load balancers were left after a cluster was deleted.",
+        "caution": "Read-only. Changing or deleting a Kubernetes-managed VM, volume or load balancer here may be undone by Kubernetes or lose data — manage them from the management cluster."
+      }
     }
   }
 }

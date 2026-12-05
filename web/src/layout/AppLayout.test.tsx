@@ -85,9 +85,9 @@ it("has five task groups in a scrolling menu and administration fixed below it",
     "aria-current",
     "page",
   );
-  // 키 낮은 창의 28px 줄은 데스크톱 사이드바에서만(휴대폰 서랍은 손가락 크기 30px 그대로)
+  // 키 낮은 창의 26px 줄은 데스크톱 사이드바에서만(휴대폰 서랍은 손가락 크기 30px 그대로 — 계획 88-10 쿠버네티스 항목으로 28 → 26)
   expect(within(nav).getByRole("link", { name: "Folders" }).className).toContain(
-    "[@media(min-width:768px)_and_(max-height:960px)]:h-7",
+    "[@media(min-width:768px)_and_(max-height:960px)]:h-[26px]",
   );
   // 영역 탭·보기 전환이 없다.
   expect(container.querySelector("nav[aria-label$=' menu'], nav[aria-label$=' views']")).toBeNull();

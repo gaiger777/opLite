@@ -1,0 +1,48 @@
+{
+  "kubernetes": {
+    "intro": "Cluster API 공급자·CSI·CCM이 레이블 k8s.orbivisor.io/cluster를 붙인 VM·영구 볼륨(PV)·서비스 부하 분산기를 k8s 클러스터마다 모아 봅니다. 읽기 전용입니다 — 노드·PV·서비스는 쿠버네티스에서 바꾸세요.",
+    "columns": {
+      "cluster": "k8s 클러스터",
+      "controlPlane": "제어부",
+      "workers": "작업 노드",
+      "running": "켜짐",
+      "pvs": "PV",
+      "lbs": "서비스 LB",
+      "folder": "폴더"
+    },
+    "runningOf": "{{running}} / {{total}}",
+    "pvSummary": "{{count}}개 · {{size}}",
+    "pvNone": "0개",
+    "open": "k8s 클러스터 {{name}} 열기",
+    "notFound": "k8s 클러스터 {{name}}이(가) 없습니다.",
+    "empty": {
+      "title": "k8s 클러스터가 없습니다",
+      "description": "Orbivisor Cluster API 공급자로 작업 클러스터를 만들면 그 노드 VM에 레이블 k8s.orbivisor.io/cluster가 붙고 여기 클러스터마다 모입니다.",
+      "oldTitle": "이 클러스터는 아직 쿠버네티스 연동을 모릅니다",
+      "old": "모든 노드를 쿠버네티스 연동(k8s-integration)이 있는 판으로 올리면 Cluster API·CSI·CCM 공급자를 쓸 수 있습니다."
+    },
+    "oldServer": "쿠버네티스 연동(k8s-integration)을 모르는 노드가 있습니다 — 모든 노드를 올리기 전에는 공급자가 새 클러스터를 만들지 못합니다.",
+    "drawer": {
+      "title": "k8s 클러스터 {{name}}",
+      "description": "이 클러스터의 노드 VM·PV·서비스 부하 분산기(읽기 전용)",
+      "vms": "노드 VM",
+      "pvs": "영구 볼륨(PV)",
+      "lbs": "서비스 부하 분산기",
+      "noVms": "노드 VM이 없습니다 — 클러스터를 지운 뒤 남은 PV·LB일 수 있습니다.",
+      "noPvs": "PV가 없습니다.",
+      "noLbs": "서비스 부하 분산기가 없습니다.",
+      "role": "역할",
+      "pvc": "PVC",
+      "service": "서비스",
+      "attachedTo": "붙은 VM",
+      "deleteTitle": "이 클러스터를 지우려면",
+      "deleteHow": "Orbivisor 화면에서 VM·볼륨·LB를 하나씩 지우지 마세요 — 쿠버네티스가 다시 만들거나 데이터를 잃습니다. 관리 클러스터에서 아래 명령으로 지우면 공급자가 노드 VM과 LB를 정리합니다. PV는 StorageClass의 reclaimPolicy를 따릅니다(Retain이면 남음).",
+      "copy": "지우기 명령 복사"
+    },
+    "role": {
+      "control-plane": "제어부",
+      "worker": "작업 노드",
+      "other": "—"
+    }
+  }
+}

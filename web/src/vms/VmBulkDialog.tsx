@@ -32,6 +32,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
+import { k8sCluster } from "@/kubernetes/chip";
 import { waitForTask } from "@/tasks/tasks";
 import {
   type BulkAction,
@@ -282,6 +283,13 @@ export function VmBulkDialog({
         {action === "snapshot" && !started && (
           <p className="text-sm text-muted-foreground">
             {t("vms.bulk.snapshotName", { name: snapshotName(new Date()) })}
+          </p>
+        )}
+        {action === "delete" && !started && able.some((vm) => k8sCluster(vm.labels)) && (
+          <p role="note" className="text-sm break-keep text-warning-fg">
+            {t("k8s.deleteWarning.bulk", {
+              count: able.filter((vm) => k8sCluster(vm.labels)).length,
+            })}
           </p>
         )}
         {TYPED.includes(action) && !started && (

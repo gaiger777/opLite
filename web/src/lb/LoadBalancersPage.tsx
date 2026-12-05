@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/table";
 import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
 import { useFolderPaths } from "@/folders/useFolderPaths";
+import { KubernetesChip, KubernetesDeleteWarning } from "@/kubernetes/chip";
 import { useOpenParam } from "@/lib/createParam";
 import {
   checkListeners,
@@ -336,7 +337,9 @@ export function LoadBalancersPage() {
           setOpened((id) => (id === lb.id ? null : id));
           toast.success(t("lb.deleted", { name: lb.name }));
         }}
-      />
+      >
+        {deleting && <KubernetesDeleteWarning labels={deleting.labels} what="lb" />}
+      </ConfirmDialog>
     </div>
   );
 }
@@ -357,9 +360,12 @@ function LbSheet({
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
       <SheetContent size="xl" className="overflow-y-auto" aria-describedby={undefined}>
-        <SheetTitle className="px-4 pt-4 text-lg">
-          {t("lb.sheetTitle", { name: lb.name })}
-        </SheetTitle>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 pt-4 pr-12">
+          <SheetTitle className="min-w-0 text-lg">
+            {t("lb.sheetTitle", { name: lb.name })}
+          </SheetTitle>
+          <KubernetesChip labels={lb.labels} />
+        </div>
         <div className="flex flex-col gap-6 px-4 pb-4">
           {lb.spec.description && (
             <p className="text-sm text-muted-foreground">{lb.spec.description}</p>

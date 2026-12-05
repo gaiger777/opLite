@@ -23,6 +23,7 @@ import { TerraformChip, useConfigMenu } from "@/declarative/ConfigMenu";
 import { exportReason } from "@/exports/exports";
 import { folderPath, folderTree } from "@/folders/folders";
 import { AskAiMenuItem } from "@/layout/assistantEntry";
+import { KubernetesChip } from "@/kubernetes/chip";
 import { formatMib } from "@/lib/format";
 import { describeProgress } from "@/tasks/tasks";
 import { isTemplate } from "@/templates/templates";
@@ -181,6 +182,7 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
           {/* 실행 중에 적용하지 못한 하드웨어 변경이 있다. */}
           {needsRestart(vm) && <Badge variant="secondary">{t("vms.restartNeeded")}</Badge>}
           <TerraformChip labels={vm.labels} />
+          <KubernetesChip labels={vm.labels} />
         </>
       }
       meta={
