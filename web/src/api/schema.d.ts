@@ -5267,9 +5267,11 @@ export interface paths {
          *     `vm_running`). NIC의 `security_groups`는 곧바로 적용된다.
          * @description 모든 노드가 `hotplug`를 알면 실행 중인 VM의 하드웨어(CPU·메모리·상한·펌웨어·머신·디스크·NIC) 변경은 핫플러그
          *     Task(`vm-hotplug`)를 만들고 그 id를 응답 헤더 `orbivisor-task`로 준다. 상한 안의 vCPU(`cpu.cores`)·메모리, 끝에
-         *     붙이는 virtio-blk 디스크·NIC, 실행 중 붙인 것을 끝에서 떼기는 바로 하고, 나머지는 `status.hardware.pending`(다음
-         *     재시작 때 적용)에 남는다. 부팅 때 단 디스크·NIC 떼기, 가운데 떼기, 순서·버스·MAC·모델·네트워크 바꾸기, SATA 디스크
-         *     붙이기는 409 `vm_running`, 핫플러그 없이 켠 VM이나 빈 루트 포트가 없을 때의 디스크·NIC 붙이기·떼기는 409
+         *     붙이는 virtio-blk·scsi 디스크·NIC, 실행 중 붙인 것을 끝에서 떼기는 바로 하고, 나머지는 `status.hardware.pending`(다음
+         *     재시작 때 적용)에 남는다. 실행 중 붙인 디스크와 scsi 디스크(켤 때 단 것도)는 가운데서도 뗀다(계획 88 — 모든 노드가
+         *     `disk-attach`를 알아야 하고 아니면 409 `cluster_upgrading`). 부팅 때 단 virtio-blk·SATA 디스크·NIC 떼기, NIC 가운데 떼기,
+         *     순서·버스·MAC·모델·네트워크 바꾸기, SATA 디스크 붙이기는 409 `vm_running`, 핫플러그 없이 켠 VM이나 빈 루트 포트가 없을 때의
+         *     디스크·NIC 붙이기·떼기는 409
          *     `hotplug_unavailable`, 켜거나 끄는 중이거나 앞의 핫플러그 Task가 끝나지 않았으면 409 `vm_busy`, 메모리를 바로
          *     늘릴 미할당 메모리가 노드에 없으면 409 `no_capacity`다. 같은 PUT으로 끄는(`power: stopped`) VM의 하드웨어 변경은
          *     Task 없이 다음 시작부터 적용된다. 기능이 모자라거나 켜져 있어야 하지만 QEMU가 없는 VM(실패, 다시 켜기를

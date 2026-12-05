@@ -2935,7 +2935,7 @@ enum VmDiskCmd {
         #[arg(long)]
         no_wait: bool,
     },
-    /// 디스크를 뗀다(볼륨은 남는다). 실행 중이면 실행 중 붙인 디스크만 끝에서부터 뗄 수 있다.
+    /// 디스크를 뗀다(볼륨은 남는다). 실행 중이면 실행 중 붙인 디스크와 scsi 디스크만 뗄 수 있다(계획 88 — 가운데서도).
     Remove {
         vm: String,
         volume: String,

@@ -93,6 +93,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 | 단계 | 커밋 | 한 것 |
 |---|---|---|
 | 88-1 | 33bb1bcb + 리뷰 1(이 기록의 커밋) | `DiskSpec.serial·wwn`·`DiskBus::Scsi`·`VmSpec.scsi_controller`·검사(`disk_id_conflict`)·기능 `disk-ids`, 명령줄 `vscsi0`·`scsi-hd`·`serial=`·`wwn=`(칸 없으면 바이트 같음), `HotplugLayout.scsi_controller`·scsi LUN 핫 붙이기(포트 없이)·컨트롤러 보류, 드라이버 `scsi-hd` 갈래, OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
+| 88-2 | 81caa09d + 리뷰 1(이 기록의 커밋) | `POST`·`DELETE /vms/{key}/disks`(멱등, 서버가 serial·WWN 채움)·실행 중 가운데 떼기(`HotplugLayout.disk_slots`)·`DiskSpec.read_only`·권한 `vm.disk`(operator)·기능 `disk-attach`·CLI `vm disk attach\|detach`·계량 설계 C16·OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
 
 ### 88-1 — 설계와 달라진 점
 - **컨트롤러 id는 `vscsi0`**(버스 `vscsi0.0`): virt의 CD-ROM·씨앗 컨트롤러가 이미 `scsi0`(`virtio-scsi-pci,id=scsi0`, 맨 뒤)라 겹치지 않게 따로 두고
@@ -115,3 +116,32 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 - 이 Mac: types·qemu·driver·reconciler·api·orbivisord·orbivisorctl·cluster 5,220개 통과(새: types 6 — 칸 왕복·WWN 꼴·검사 표·scsi 포트 없음·컨트롤러 보류·배치 왕복,
   qemu 6 — 칸 없음 바이트 같음·x86/aarch64 scsi 고정물·컨트롤러만·WWN은 scsi만, reconciler 1, api 2 `vm_disks.rs`), `qemu-it` `scsi_luns_are_hotplugged_without_root_ports`
   (QEMU 11.1 HVF). fmt·clippy `-D warnings` 깨끗.
+
+### 88-2 — 설계와 달라진 점
+- **가운데 떼기는 배치의 QEMU 번호 표(`HotplugLayout.disk_slots`)로**: QEMU 노드·장치 id(`disk{i}`·`disk{i}-dev`)와 scsi LUN이 디스크 순번이라 가운데를
+  떼면 뒤 디스크의 이름이 순번과 어긋난다(설계 "자리 표를 볼륨으로 찾음"은 지금 배치에 없는 것). 표는 디스크마다 번호(늘 커지는 차례, 비면 순번 — 가운데를
+  뗀 적이 없는 VM은 쓰지 않음)이고, 끝에 붙이는 디스크는 마지막 번호 다음이다. 쓰는 곳: 마이그레이션 대상 명령줄(노드·장치·LUN — scsi vmstate는
+  channel:id:lun으로 맞추므로 LUN이 같아야 함)·`qemu_devices`·`device_name`·떼는 중(`unplugging`) 알아보기·Task의 붙이기/떼기·Mock. 드라이버에서
+  순번으로 부르는 곳(늘리기·미러 원본·받는 쪽 NBD 내보내기·미러 비트맵 판단)은 번호 차례로 읽은 노드 목록에서 순번째를 고른다. 켤 때 단 scsi 디스크를
+  떼면 `boot_disks`가 준다. 기록 표는 기능 `disk-attach` 뒤(가운데 떼기는 모든 노드가 알 때만 — PUT도).
+- **게스트가 늦게 내려 주는 떼기는 지금 규칙 그대로**(설계의 "30초 → `detach_timeout` + 스펙 되돌림" 대신): 시간 안에 내려 주지 않으면 Task는 실패하고
+  디스크는 스펙에서 빠진 채 `unplugging`에 남는다(볼륨은 `vm_uses_volume`이 계속 쥔 것으로 봐 다른 VM에 붙지 않음). 같은 `DELETE`를 다시 부르면 떼기를
+  다시 하는 Task를 돌려준다(CSI가 다시 시도하는 길과 같음). 스펙을 되돌리면 사용자가 뗀 것을 다시 붙인 것처럼 보이고 다음 Task가 다시 붙이려 해 계획 54의
+  규칙과 어긋난다. 실패 코드 `detach_timeout`(웹 사전 몫)도 더하지 않았다 — 원문 "was not removed: the guest did not release it within …".
+- **권한 검사 자리**: 경로표는 `Read(Vm)`(볼 수 없으면 404)이고 처리기가 `vm.disk` 또는 `vm.config`를 본다(표의 규칙은 권한 하나라). 경로표 시험의
+  "쓰기를 읽기만으로 막음" 예외에 이 두 경로를 넣었다. 붙일 볼륨 풀의 `storage.allocate`는 처리기(`require_volumes`), 떼기는 VM 권한만.
+- `read_only`는 같은 볼륨을 여러 VM에 붙이는 것까지는 하지 않는다(볼륨은 VM 하나 — ReadOnlyMany는 88-6 CSI가 정함).
+- 다르게 붙은 같은 볼륨(버스·serial·WWN·read_only가 다름)은 409 `volume_in_use`(설계의 "같은 serial이면 200"의 나머지).
+
+### 88-2 리뷰 1
+- `PUT /vms/{key}` 문서가 "가운데 떼기 409 `vm_running`"이던 것을 계획 88 규칙으로(실행 중 붙인·scsi 디스크는 가운데서도, 기능 없으면 409
+  `cluster_upgrading`), CLI `vm disk remove` 도움말도. `schema.d.ts` 다시 만듦.
+- 시험 채움: PUT의 가운데 떼기가 섞인 판에서 409 `cluster_upgrading`이고 끝에서 떼기는 그대로 되는 것(`check_middle_removal`이 시험 밖이었다).
+- 본 것(고칠 것 없음): Task의 기록 쓰기는 다시 할 때마다 새로 읽은 기록에서 장치 id로 디스크를 찾아 빼므로 거듭돼도 같다, 다시 붙이기(`AlreadyPresent`)는
+  같은 번호를 다시 셈한다, Mock의 형식·비트맵 목록은 번호보다 작은 디스크 장치 수(순번) 자리를 쓴다.
+
+### 88-2 시험
+- 이 Mac: 8개 크레이트 5,228개 통과(`backup_receive` 하나는 업로드 연결 끊김 `Connection reset by peer`로 한 번 지고 다시 돌려 26/26 — 이 변경과 무관),
+  새: types 2(가운데 떼기 계획 — scsi 켤 때 디스크·실행 중 virtio-blk·떼는 중 번호·마이그레이션 장치 id, 배치 번호 표), qemu 1, api 6 + 리뷰 1의 섞인 판
+  PUT(`vm_disks.rs` 8개), api lib 1(서버 serial·WWN), CLI 1, `hotplug.rs`의 "가운데 떼기 409" 줄은 이제 되는 동작이라 뺐다. `qemu-it`(QEMU 11.1 HVF):
+  `disk_numbers_survive_a_middle_removal_and_read_only_disks` + `qemu_driver` 24·`qemu_migration`·`qemu_replica` 모두 통과(미러·내보내기 노드 고르기 바뀜).

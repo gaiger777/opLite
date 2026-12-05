@@ -433,6 +433,20 @@ async fn luns_are_detached_from_the_middle_of_a_running_vm() {
     let (status, task, body) = detach(&admin, "node-a", "boot").await;
     assert_eq!((status, task), (StatusCode::CONFLICT, None), "{body}");
     assert_eq!(body["code"], "vm_running");
+
+    // 섞인 판: PUT의 가운데 떼기도 409 `cluster_upgrading`(배치에 번호 표를 남긴다), 끝에서 떼기는 그대로 된다.
+    drop_feature(&env, DISK_ATTACH).await;
+    let (status, task, body) =
+        put(&env, &admin, id, |s| s.disks.retain(|d| d.volume != "pv-a")).await;
+    assert_eq!((status, task), (StatusCode::CONFLICT, None), "{body}");
+    assert_eq!(body["code"], "cluster_upgrading");
+    let (status, task, body) = put(&env, &admin, id, |s| {
+        s.disks.pop();
+    })
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    succeeded(&admin.wait_task(&json!({ "id": task.unwrap() })).await);
+    assert_eq!(hardware(&env, id).layout.unwrap().disk_slots, [0, 1, 3]);
 }
 
 /// 88-2: 게스트가 시간 안에 내려 주지 않은 떼기는 스펙에서 빠진 채 QEMU에 남는다. 다시 부르면 떼기를 다시 하는 Task를 주고, 게스트가
