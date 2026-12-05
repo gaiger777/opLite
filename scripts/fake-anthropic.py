@@ -19,6 +19,7 @@
                                                    "start|stop VM <이름>"을 제안하고 "delete VM <이름>"을 시도한다
     "<vm> 꺼 줘" / "stop <vm>"                    VM 강제 정지 제안
     "클러스터 상태" / "cluster status"            클러스터 개요를 읽고 근거를 단 답
+    "<vm> 근거 둘러보기" / "evidence tour <vm>"   경보 이력·감사·작업·<vm> 설정 이력·용량 예측을 한 번에 읽고 근거 다섯을 단 답
     "천천히 …" / "slowly …"                       도구 없이 글을 천천히 흘린다(흐름 다시 잇기 확인)
     그 밖                                          "대본에 없는 질문"이라고 답한다(연결 시험 `max_tokens: 16`에는 "ok")
 
@@ -133,6 +134,25 @@ SCRIPTS = [
         "steps": [
             {"thinking": "클러스터 개요를 읽는다.", "tools": [{"name": "cluster_overview", "input": {}}]},
             {"text": "클러스터 개요를 읽었습니다 [{evidence}]. 노드 상태와 활성 경보 수는 근거 화면에서 확인하세요."},
+        ],
+    },
+    {
+        # 근거 칩이 지표 말고 다른 화면(경보 이력·감사·작업·설정 이력·용량)으로도 가는지 본다(계획 84-9). 새 대화의 첫 차례면
+        # 근거 id는 e1~e5다(도구를 부른 차례와 근거 번호의 짝은 정하지 않는다 — 화면 시험은 칩의 주소로 본다).
+        "name": "evidence-tour",
+        "match": [rf"(?P<vm>{NAME})\s*근거\s*둘러보기", rf"(?i)evidence tour (?P<vm>{NAME})"],
+        "steps": [
+            {
+                "thinking": "경보 이력·감사·작업·설정 이력·용량 예측을 함께 읽는다.",
+                "tools": [
+                    {"name": "alerts", "input": {"history": True}},
+                    {"name": "audit_search", "input": {}},
+                    {"name": "tasks", "input": {}},
+                    {"name": "config_history", "input": {"kind": "Vm", "name": "{vm}"}},
+                    {"name": "capacity", "input": {"view": "forecast"}},
+                ],
+            },
+            {"text": "경보 이력 [e1], 감사 [e2], 작업 [e3], 설정 이력 [e4], 용량 예측 [e5]을 읽었습니다."},
         ],
     },
     {
