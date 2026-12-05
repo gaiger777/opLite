@@ -151,8 +151,8 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 - **스냅샷의 주인은 볼륨의 풀**(계획 "풀 폴더 따름"): 붙은 VM이 아니다 — CSI 토큰(풀 `storage.allocate`)이 붙은 PV도 찍는다. 찍기·출처 복사는 그에 더해 볼륨을 볼 수
   있어야 한다(`system.read` — 볼 수 없으면 404). 지우기는 경로표 `Object(VolumeSnapshot, storage.allocate)`. 내장 역할로는 볼륨처럼 operator가 쓴다.
 - **찍지 못한 스냅샷은 `failed`와 까닭으로 남긴다**(지우면 이름을 다시 쓴다 — CSI가 같은 이름으로 다시 시도하려면 지운다). `creating` 중에는 지우기 409 `snapshot_not_ready`.
-- **QMP 찍기**: 켜진 VM이 쓰는 파일 풀(qcow2) 디스크는 `blockdev-snapshot-internal-sync`가 아니라 기존 `snapshot-save` 일을 그 디스크 노드 하나로(`Hypervisor::snapshot_disk`·
-  `snapshot_disk_delete`, VM 스냅샷과 같은 QMP 길). 블록 풀(LVM-thin·ZFS·RBD)은 VM이 켜져 있어도 저장소 스냅샷(충돌 일관).
+- **QMP 찍기**: 켜진 VM이 쓰는 파일 풀(qcow2) 디스크는 설계대로 `blockdev-snapshot-internal-sync`(메모리 없는 VM 스냅샷의 `transaction`을 그 디스크 노드 하나로),
+  지우기는 `snapshot-delete` 일(`Hypervisor::snapshot_disk`·`snapshot_disk_delete` 새로). 블록 풀(LVM-thin·ZFS·RBD)은 VM이 켜져 있어도 저장소 스냅샷(충돌 일관).
 - **켜진 VM이 쓰는 볼륨을 출처로**(스냅샷 없이) 하면 잠깐 태그 `vs-<새 볼륨 id>`를 찍어 거기서(잠금 무시) 읽고 지운다. 그 풀이 스냅샷을 못 하면 409 `vm_running`.
 - **볼륨 스냅샷이 있는 노드 로컬 디스크는 스토리지 마이그레이션 409 `migration_unsupported`**(VM 스냅샷과 같은 규칙 — 태그는 옮기지 않는다). 계획 표에 없던 것.
 - ZFS는 가장 최근 스냅샷으로만 되돌리므로 VM 스냅샷보다 나중에 찍은 볼륨 스냅샷이 있으면 그 VM 스냅샷 되돌리기가 지금 오류로 거절된다(문서에 적음).
