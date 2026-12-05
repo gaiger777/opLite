@@ -99,6 +99,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 | 88-5 | c0f59f6f + 리뷰 1(이 기록의 커밋) | `k8s/` Go 모듈(go·toolchain = `terraform/`)·`versions.env` 핀·Makefile·Dockerfile(distroless static, `COMPONENT` 인자)·`internal/orbclient`(Bearer·CA 지문·`Orbivisor-Client`·오류 타입·Task 기다리기·이름 멱등·`?label=`·쪽 나눔·기능 확인)·`internal/naming`(§6 표)·`internal/orbtest`(devserver 자식·울타리 토큰 셋)·OpenAPI 맞춤 시험·서버 `GET /cluster/features`·devserver `--without-feature`·CI 작업 `k8s` |
 | 88-6 | b8d7e8a7 + 리뷰 1 bc9d9c3a·f0107563(기록은 이 기록의 커밋) | `pkg/csi` identity(Probe = 기능 넷)·controller(만들기 이름 멱등·출처·지우기·붙이기/떼기 `publish_context{wwn, serial, bus}`·검사·늘리기·스냅샷 셋·목록 쪽 나눔·용량·볼륨 읽기)·토폴로지·오류 → gRPC 표·StorageClass 매개변수·설정 파일·gRPC 서버(unix/tcp)·`cmd/orbivisor-csi --mode=controller`·csi-sanity v5.6.0 컨트롤러 몫(devserver)·CI 이미지 빌드(amd64+arm64, 올리지 않음) |
 | 88-10(웹) | eb770b16 + 리뷰 1(이 기록의 커밋) — 가지 `feat/plan88-web` | `/kubernetes`(레이블 `k8s.orbivisor.io/cluster`로 묶은 k8s 클러스터 표·넓은 서랍 VM·PV·LB 표·지우기 안내·빈 상태·옛 서버 안내·휴대폰 카드)·칩 "쿠버네티스가 관리 — <클러스터>"(VM 머리·LB 서랍·볼륨 줄)·지우기 확인 경고(VM·볼륨·LB·VM 일괄)·메뉴 문 `NavItem.vmLabel`(VM 목록 캐시)·팔레트 낱말·i18n ko/en·도움말. 이미지 README·`cluster-template-lab.yaml`은 Go 단계와 함께 |
+| 88-9 | 731c5af6 + 리뷰 1 419290e0(기록은 이 기록의 커밋) — 가지 `feat/plan88-capi` | `api/v1alpha1`(OrbivisorCluster·Machine·MachineTemplate·ClusterTemplate, 계약 v1beta2, 기본값·검증 웹훅, CRD 레이블)·`internal/controller`(Cluster: 자격·기능 `OrbivisorTooOld`·폴더·끝점 LB 또는 kube-vip·장애 영역·지우기 / Machine: 부트스트랩 기다림·`NameConflict`·복제 Task·영역 노드·켜기·providerID·주소·LB 멤버·지우기(PV 떼기만, 복제 디스크 지움)·`ipPoolRef` → `IPAddressClaim`)·`cmd/orbivisor-capi`·`config/`(kustomize)·`templates/`(metadata·components·`cluster-template{,-kube-vip,-crs,-lab}`)·`orbivisorctl k8s credentials` CAPI `cluster.read`·Makefile `generate`·`release-manifests`·`envtest`·CI envtest·clusterctl |
 
 ### 88-1 — 설계와 달라진 점
 - **컨트롤러 id는 `vscsi0`**(버스 `vscsi0.0`): virt의 CD-ROM·씨앗 컨트롤러가 이미 `scsi0`(`virtio-scsi-pci,id=scsi0`, 맨 뒤)라 겹치지 않게 따로 두고
@@ -333,3 +334,57 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 - **첫 화면 묶음**(index.html module script + modulepreload gzip -9 + 가장 큰 언어 조각): 이 가지 앞(863323a0) ko 507.5·en 498.6 KB → 뒤 509.0·500.1 KB(+1.5 — 메뉴
   항목·아이콘·메뉴 문·경로, 칩·경고 조각 0.7 KB, 칩·경고·메뉴 문구 0.3 KB). 계획 87 끝 값(506.0·497.7)은 88-1~88-4에서 이미 넘었고(+1.5·+0.9) 이 단계로 +3.0·+2.4 —
   **예산을 넘음(열린 일)**. `/kubernetes`는 늦게 받는 조각 3.5 KB + 문구 1.1(ko)·0.9(en) KB.
+
+### 88-9 — 설계와 달라진 점
+- **배치 규칙을 만들지 않는다**: 배치 규칙(`k8s-<클러스터>-cp-<zone>`·제어부 흩기)은 루트 `ClusterAdmin`이 있어야 만들 수 있어 울타리 capi 토큰으로는 안 된다.
+  대신 복제 요청의 `node`로 둔다 — Machine의 `failureDomain`(zone)에 든 쓸 수 있는 노드(증인·유지 보수 아님) 중 이 클러스터 VM이 가장 적은 노드(제어부는
+  `spreadControlPlane`이면 제어부 VM끼리만 셈, 같으면 이름 차례). 켠 뒤 HA·마이그레이션이 옮기는 것은 막지 않는다(규칙이 없으므로 — 열린 일).
+- **capi 토큰에 `cluster.read`**: 장애 영역·노드 고르기가 읽는 `GET /nodes`는 루트 `cluster.read`가 있어야 한다. `orbivisorctl k8s credentials`의 CAPI 루트 grant를
+  `k8s-read`에서 새 역할 `k8s-cluster-read`(`cluster.read`·`system.read`)로 바꿨다(Rust, 단위 시험 고침). 88-8(CCM)도 같은 역할을 더한다 — 합칠 때 `ROLES` 한 줄이 겹친다.
+- **`OrbivisorTooOld`는 조건 이유**다(조건 종류가 아님): `Ready`(클러스터)·`VMProvisioned`(Machine)가 False·이 이유·빠진 기능 이름. 이유는 그 밖에 `CredentialsError`·
+  `FolderError`·`LoadBalancerError`·`NameConflict`·`CloneFailed`·`WaitingFor{ClusterInfrastructure,BootstrapData,IPAddress,Machines}`·`Cloning`·`PoweringOn`.
+- **울타리 레이블 값**은 자격 Secret의 `cluster`(없으면 CAPI Cluster 이름) — 폴더 기본값 `/k8s/<그 값>`, LB 이름 `k8s-<그 값>-apiserver`. status `clusterLabel`·`region`
+  (`GET /cluster/features`의 이름)·`folderID`·`loadBalancer{id, name, vip, externalIP}`.
+- **폴더는 공급자가 만든 것만 지운다**(리뷰 1, status `folderCreated`): `k8s credentials`가 만든 폴더는 CSI·CCM grant가 가리켜 남긴다.
+- **VM 지우기는 볼륨을 남긴다**(`DELETE /vms`): 공급자가 VM의 볼륨 중 `csi.orbivisor.io/pv`가 없는 것(복제 디스크 `{vm}-{volume}`)을 status `volumes`에 적고, 지울 때
+  강제 끄기 → PV 레이블 디스크 떼기 → VM 지우기 → 적은 볼륨 중 클러스터 레이블이 맞고 PV 레이블이 없는 것만 지운다.
+- **`linked`**: 기본(`linkedClone: true`)은 칸을 보내지 않는다(서버가 연결할 수 있는 디스크는 연결, 나머지는 복사), `false`면 `linked: false`. devserver 저장소는 연결 복제를
+  못 해 시험은 `linkedClone: false`.
+- **복제 Task**: status `task`와 함께 공급자 메모리에도 둔다 — status 패치가 캐시에 늦게 닿으면 같은 Machine을 다시 복제했다(시험에서 실패 Task가 60 ms마다 쌓임).
+  실패한 Task는 `CloneFailed`로 보이고 `retryAfter`(1분) 뒤 다시 복제한다.
+- **빠진 칸**: `OrbivisorMachine.spec.localStorage`·`failureDomain`(영역은 Machine의 `spec.failureDomain`, 결과는 status `failureDomain`)은 만들지 않았다.
+- **`ipPoolRef`는 브리지 네트워크용**: 서버가 SDN NIC의 cloud-init 주소 칸을 지운다(`strip_sdn_nic_config`, 경고) — 웹훅은 네트워크 종류를 모르니 막지 않는다. claim
+  이름 `<machine>-<NIC 번호>`, Machine이 주인, 레이블 `cluster.x-k8s.io/cluster-name`, 지울 때 지움.
+- **LB 멤버**: 이 클러스터 레이블·`role=control-plane`·켜진 VM의 VIP 네트워크 NIC(없으면 첫 NIC)를 클러스터마다 잠금 아래 셈하고 다르면 리스너 통째로 `PATCH`
+  (Machine 조정과 Cluster 조정 둘 다 — 놓친 것을 따라잡음). 지우는 Machine의 VM은 빼고 셈.
+- **부트스트랩 형식**은 `cloud-config`만(ignition은 조건 오류). providerID는 kubelet `provider-id: orbivisor://{{ ds.meta_data.instance_id }}`(복제가
+  `instance_id: vm`)와 `cloud-provider: external`(CCM)로 템플릿이 넣는다.
+- **꾸러미 변수**: `ORBIVISOR_URL`·`ORBIVISOR_CA_FINGERPRINT`는 쓰지 않는다(자격 Secret에 있음). kube-vip 템플릿은 `CONTROL_PLANE_ENDPOINT_IP`·`KUBE_VIP_VERSION`
+  (기본 v1.0.0 — 실험실에서 확인 안 함), 모두 `POD_CIDR`·`ORBIVISOR_{CONTROL_PLANE,WORKER}_{VCPUS,MEMORY_MIB,DISK_GIB}` 기본값. `externalNetwork`는 주석(빈 기본값을
+  clusterctl이 필수 변수로 셈). CRS 템플릿은 사용자가 만든 Secret `<클러스터>-orbivisor-credentials`(CSI·CCM Secret)·ConfigMap `<클러스터>-orbivisor-addons`(차트
+  `helm template`)를 가리킨다. kube-vip는 `kubeadm init` 동안 `super-admin.conf`(1.29+).
+- **`cluster-template-lab.yaml`도 여기서**(표에서는 88-10): 기본 템플릿 + 노드마다 `/usr/local/sbin/orbivisor-lab-install.sh <판>`(containerd·qemu-guest-agent·
+  pkgs.k8s.io kubeadm·kubelet·kubectl). `k8s/images/README.md`는 하지 않았다.
+- **도구 판**(`versions.env`): controller-gen v0.21.0, kustomize v5.8.1(v5.8.3은 go 1.27을 요구), setup-envtest `release-0.24` + envtest k8s 1.36.2. 이 Mac의
+  kubectl 1.28 kustomize는 여러 문서 패치 파일을 못 읽어 패치를 둘로 나눴다. API 패키지는 controller-runtime `scheme.Builder`(staticcheck 폐기 경고) 대신 apimachinery.
+- 웹훅: 클러스터 `endpoint`·`folder`는 못 바꾸고 `controlPlaneEndpoint`는 한 번 채움, Machine 스펙은 `providerID`를 한 번 채우는 것 말고 못 바꿈, MachineTemplate은
+  `providerID` 금지.
+
+### 88-9 리뷰 1
+- 클러스터 지우기가 비어 있으면 `k8s credentials`의 폴더까지 지우려 했다(토큰에 권한이 없어 보통 실패하지만, 있으면 CSI·CCM grant의 대상이 사라짐) — 공급자가 만든
+  폴더만(status `folderCreated`), 시험 단언 2.
+- 끝점 LB를 status id로만 지웠다 — 만들기 응답을 잃어 id가 없으면 LB가 남는다. 이름으로도 찾아 클러스터 레이블이 맞을 때만 지움.
+- 본 것(고칠 것 없음): 부트스트랩 `user_data`는 VM 보기에서 가려짐(시험 단언), 남의 VM(머신 레이블 다름)은 이어받지도 지우지도 않음(시험), 지우는 볼륨은 클러스터
+  레이블을 다시 봄, 자격 없는 클러스터 지우기는 Orbivisor 객체를 남기고 끝냄(로그), Secret 읽기는 클러스터 전체(CAPI 공급자 관례), 쓰지 않던 함수 둘 지움(staticcheck).
+- 남은 것: 배치 고정(위), kube-vip 판·실험실 템플릿은 88-11 e2e에서 확인, ClusterClass 꾸러미 없음, `clusterctl move` 안 해 봄.
+
+### 88-9 시험
+- 이 Mac(go 1.26.11): `api/v1alpha1` 단위 7(클러스터 검증 11경우·Machine 검증 11경우·바꾸기·기본값·웹훅 오류), `internal/controller` 단위 8(장애 영역·노드 고르기
+  6경우·주소·멤버 NIC·멤버 견주기·이유 5경우·LB 이름·고정 주소) + OpenAPI 맞춤 1(끝점 13·스키마 7), **envtest(k8s 1.36.2) + devserver** 5 — 클러스터·Machine 일생
+  (LB 레이블·VIP 끝점·장애 영역·Ready·웹훅 기본값 → 부트스트랩 전 VM 없음 → 복제(레이블·cloud-init `instance_id: vm`·hostname·SCSI·폴더·메모리·디스크 2 GiB)·켜짐·
+  providerID·주소·LB 멤버 → CSI PV 붙인 채 지우기: VM·복제 디스크 지움, PV 남음, 멤버 0 → 클러스터 지우기: LB 지움, 자격 폴더 남음)·이름 충돌(남의 VM 그대로)·옛 서버
+  (`--without-feature volume-snapshots` → `OrbivisorTooOld`)·IPAM(claim 기다림 → `IPAddress` → cloud-init 고정 주소 → 지우면 claim 지움)·웹훅(끝점 없음·스펙 바꾸기 거절,
+  providerID 한 번), `templates` 3(clusterctl v1.14.4 `generate cluster --from` 네 템플릿 고정물 + Orbivisor 객체 검증, kustomize 빌드 = `infrastructure-components.yaml`·
+  레이블·컨테이너 `manager`·CRD 4, metadata) — 24 통과. 모듈 전체 `go test ./...`(88-5·88-6 포함) 통과. gofmt·`go vet`·staticcheck·govulncheck(호출되는 취약점 없음)·
+  `go mod verify` 깨끗, `make generate`가 같은 파일을 냄, 이미지 `orbivisor-capi` linux/arm64 빌드.
+- Rust: `orbivisorctl` `cargo fmt --check`·clippy `-D warnings`·`k8s` 단위 4 통과. svc01 일반 시험은 돌리지 않았다(이 기록 뒤 — Rust 바뀜은 `orbivisorctl` 한 파일).
