@@ -1082,6 +1082,15 @@ jobs:
       - name: go mod verify, gofmt, go vet, staticcheck, govulncheck
         working-directory: k8s
         run: make fmt vet lint vuln
+      - name: envtest (kube-apiserver, etcd) and clusterctl for the Cluster API provider
+        working-directory: k8s
+        run: |
+          echo "KUBEBUILDER_ASSETS=$(make -s envtest)" >> "$GITHUB_ENV"
+          . ./versions.env
+          curl -fsSL -o "$RUNNER_TEMP/clusterctl" \
+            "https://github.com/kubernetes-sigs/cluster-api/releases/download/$CLUSTER_API_VERSION/clusterctl-linux-amd64"
+          chmod +x "$RUNNER_TEMP/clusterctl"
+          echo "CLUSTERCTL=$RUNNER_TEMP/clusterctl" >> "$GITHUB_ENV"
       - name: Unit tests, schema match (OpenAPI) and tests against orbivisor-devserver
         working-directory: k8s
         run: go test -count=1 -timeout 30m ./...

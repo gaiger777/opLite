@@ -1,0 +1,166 @@
+# Orbivisor workload cluster with an Orbivisor load balancer endpoint (SDN networks) whose CSI driver, CCM
+# and their credentials a ClusterResourceSet puts in: cluster-template.yaml plus the ClusterResourceSet.
+# In ${NAMESPACE}, before the cluster:
+#   orbivisorctl k8s credentials create ${CLUSTER_NAME} … > creds.yaml   # three Secrets
+#   apply its orbivisor-capi-credentials Secret; put the other two in csi-ccm-secrets.yaml, then
+#   kubectl create secret generic ${CLUSTER_NAME}-orbivisor-credentials \
+#     --type=addons.cluster.x-k8s.io/resource-set --from-file=csi-ccm-secrets.yaml
+#   helm template the orbivisor-csi and orbivisor-ccm charts into addons.yaml, then
+#   kubectl create configmap ${CLUSTER_NAME}-orbivisor-addons --from-file=addons.yaml
+#
+# Variables: ORBIVISOR_TEMPLATE (node image template VM), ORBIVISOR_POOL, ORBIVISOR_NETWORK (SDN network of
+# the nodes), ORBIVISOR_LB_NETWORK (SDN network behind a router for the API server VIP; may be the nodes'),
+# KUBERNETES_VERSION; optional POD_CIDR, ORBIVISOR_{CONTROL_PLANE,WORKER}_{VCPUS,MEMORY_MIB,DISK_GIB}.
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: ${CLUSTER_NAME}
+  namespace: ${NAMESPACE}
+  labels:
+    k8s.orbivisor.io/addons: ${CLUSTER_NAME}
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks:
+        - ${POD_CIDR:=192.168.0.0/16}
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: KubeadmControlPlane
+    name: ${CLUSTER_NAME}-control-plane
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: OrbivisorCluster
+    name: ${CLUSTER_NAME}
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: OrbivisorCluster
+metadata:
+  name: ${CLUSTER_NAME}
+  namespace: ${NAMESPACE}
+spec:
+  endpoint:
+    loadBalancer:
+      network: ${ORBIVISOR_LB_NETWORK}
+      # externalNetwork: <provider network> gives the VIP an external address too (the endpoint then).
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: OrbivisorMachineTemplate
+metadata:
+  name: ${CLUSTER_NAME}-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      template: ${ORBIVISOR_TEMPLATE}
+      pool: ${ORBIVISOR_POOL}
+      vcpus: ${ORBIVISOR_CONTROL_PLANE_VCPUS:=2}
+      memoryMiB: ${ORBIVISOR_CONTROL_PLANE_MEMORY_MIB:=4096}
+      diskSizeGiB: ${ORBIVISOR_CONTROL_PLANE_DISK_GIB:=20}
+      network:
+        devices:
+          - network: ${ORBIVISOR_NETWORK}
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlane
+metadata:
+  name: ${CLUSTER_NAME}-control-plane
+  namespace: ${NAMESPACE}
+spec:
+  replicas: ${CONTROL_PLANE_MACHINE_COUNT}
+  version: ${KUBERNETES_VERSION}
+  machineTemplate:
+    spec:
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: OrbivisorMachineTemplate
+        name: ${CLUSTER_NAME}-control-plane
+  kubeadmConfigSpec:
+    # The kubelet's provider ID is the VM id (cloud-init instance-id: the provider clones with instance_id vm);
+    # the Orbivisor CCM (cloud-provider external) initializes the node.
+    initConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+          - name: cloud-provider
+            value: external
+          - name: provider-id
+            value: "orbivisor://{{ ds.meta_data.instance_id }}"
+    joinConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+          - name: cloud-provider
+            value: external
+          - name: provider-id
+            value: "orbivisor://{{ ds.meta_data.instance_id }}"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: OrbivisorMachineTemplate
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      template: ${ORBIVISOR_TEMPLATE}
+      pool: ${ORBIVISOR_POOL}
+      vcpus: ${ORBIVISOR_WORKER_VCPUS:=2}
+      memoryMiB: ${ORBIVISOR_WORKER_MEMORY_MIB:=4096}
+      diskSizeGiB: ${ORBIVISOR_WORKER_DISK_GIB:=20}
+      network:
+        devices:
+          - network: ${ORBIVISOR_NETWORK}
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  template:
+    spec:
+      joinConfiguration:
+        nodeRegistration:
+          kubeletExtraArgs:
+            - name: cloud-provider
+              value: external
+            - name: provider-id
+              value: "orbivisor://{{ ds.meta_data.instance_id }}"
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: ${CLUSTER_NAME}-md-0
+  namespace: ${NAMESPACE}
+spec:
+  clusterName: ${CLUSTER_NAME}
+  replicas: ${WORKER_MACHINE_COUNT}
+  template:
+    spec:
+      clusterName: ${CLUSTER_NAME}
+      version: ${KUBERNETES_VERSION}
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KubeadmConfigTemplate
+          name: ${CLUSTER_NAME}-md-0
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: OrbivisorMachineTemplate
+        name: ${CLUSTER_NAME}-md-0
+---
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: ${CLUSTER_NAME}-orbivisor
+  namespace: ${NAMESPACE}
+spec:
+  strategy: ApplyOnce
+  clusterSelector:
+    matchLabels:
+      k8s.orbivisor.io/addons: ${CLUSTER_NAME}
+  resources:
+    # The orbivisor-csi and orbivisor-ccm Secrets (kube-system) of `orbivisorctl k8s credentials`.
+    - kind: Secret
+      name: ${CLUSTER_NAME}-orbivisor-credentials
+    # The CSI driver and the CCM (helm template of the orbivisor-csi and orbivisor-ccm charts).
+    - kind: ConfigMap
+      name: ${CLUSTER_NAME}-orbivisor-addons
