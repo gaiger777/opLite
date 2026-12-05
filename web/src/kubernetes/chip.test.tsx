@@ -103,7 +103,7 @@ it("counts the Kubernetes VMs in a bulk delete", async () => {
   );
   const dialog = await screen.findByRole("dialog");
   expect(await within(dialog).findByRole("note")).toHaveTextContent(
-    "1 of the selected VMs are managed by Kubernetes",
+    "Kubernetes manages 1 of the selected VMs",
   );
 });
 

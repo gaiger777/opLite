@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useList } from "@/api/live";
+import { usePermissions } from "@/auth/usePermissions";
 import { useOpener } from "@/components/RowActions";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
@@ -27,6 +28,7 @@ const FEATURE = "k8s-integration";
  */
 export function KubernetesPage() {
   const { t } = useTranslation();
+  const perms = usePermissions();
   const vms = useList("vm");
   const volumes = useList("volume");
   const nodes = useList("node");
@@ -41,10 +43,15 @@ export function KubernetesPage() {
   const old =
     nodes.data !== undefined &&
     nodes.data.some((n) => !(n.status.features ?? []).includes(FEATURE));
+  // 세 목록을 다 읽어야 클러스터가 다 보인다(PV·LB만 남은 클러스터). 다시 읽는 동안에는 옛 목록 그대로다.
+  const loaded =
+    vms.isSuccess &&
+    (volumes.isSuccess || volumes.isError || !perms.reads("volume")) &&
+    (lbs.data !== undefined || lbs.error !== null);
   const drawer = useDrawerParam(CLUSTER_PARAM);
   const opener = useOpener();
-  // VM 목록을 다 읽기 전에는 "없음"으로 닫지 않는다
-  const opened = useDrawerTarget(drawer, vms.isSuccess ? clusters : undefined, {
+  // 목록을 다 읽기 전에는 "없음"으로 닫지 않는다
+  const opened = useDrawerTarget(drawer, loaded ? clusters : undefined, {
     back: opener.back,
     opener: opener.ref,
     fallback: "kubernetes-title",
@@ -117,7 +124,7 @@ export function KubernetesPage() {
   ];
 
   const empty =
-    vms.isSuccess && clusters.length === 0 ? (
+    loaded && clusters.length === 0 ? (
       <EmptyState
         icon={ShipWheel}
         title={old ? t("kubernetes.empty.oldTitle") : t("kubernetes.empty.title")}
@@ -146,7 +153,7 @@ export function KubernetesPage() {
         columns={columns}
         rowId={(c) => c.name}
         rowName={(c) => c.name}
-        query={vms}
+        query={{ isPending: !loaded && !vms.isError, isError: vms.isError, error: vms.error }}
         empty={t("kubernetes.empty.title")}
         emptyState={empty}
         state={state}

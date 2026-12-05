@@ -782,7 +782,7 @@
       "vm": "This VM is a node of Kubernetes cluster {{cluster}}. Kubernetes may recreate it if you delete it here — scale down or delete the cluster from the management cluster instead.",
       "volume": "Kubernetes cluster {{cluster}} uses this volume. Deleting it here loses the data without Kubernetes knowing — delete the PVC in Kubernetes instead.",
       "lb": "This is a service load balancer of Kubernetes cluster {{cluster}}. Kubernetes recreates it if you delete it here — delete the service or change its type instead.",
-      "bulk": "{{count}} of the selected VMs are managed by Kubernetes — Kubernetes may recreate them if you delete them here."
+      "bulk": "Kubernetes manages {{count}} of the selected VMs — it may recreate them if you delete them here."
     }
   },
   "confirm": {

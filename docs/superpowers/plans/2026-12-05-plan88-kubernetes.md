@@ -57,7 +57,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 - [ ] 실험실(또는 탐침 `k8s-kvm`)에서 clusterctl로 작업 클러스터가 서고 PVC 쓰기·늘리기·스냅샷·복원·블록·다시 붙이기·LB 서비스·늘리기/줄이기·지우기가 됨, 남는 VM·LB 0
 - [ ] CSI 노드 플러그인에 Orbivisor 자격이 없음, 부트스트랩 `user_data`가 보기·watch·감사·이력·export에서 가려짐
 - [ ] 섞인 판에서 새 끝점·울타리 토큰 만들기가 409 `cluster_upgrading`, Go 구성 요소가 옛 서버에서 분명한 오류
-- [ ] 웹 `/kubernetes`·칩 — 폭 1440·390 × ko/en 넘침 0, axe 0
+- [x] 웹 `/kubernetes`·칩 — 폭 1440·390 × ko/en 넘침 0, axe 0 (88-10 웹 — 가짜 API 스크린샷 34장)
 - [ ] 이 Mac(fmt·clippy·Rust·웹·Go)·svc01 일반 시험·GitHub 탐침, main CI, 첫 화면 묶음 예산
 
 ## 알고 받아들인 제한 (설계 §16)
@@ -96,6 +96,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 | 88-2 | 81caa09d + 리뷰 1(이 기록의 커밋) | `POST`·`DELETE /vms/{key}/disks`(멱등, 서버가 serial·WWN 채움)·실행 중 가운데 떼기(`HotplugLayout.disk_slots`)·`DiskSpec.read_only`·권한 `vm.disk`(operator)·기능 `disk-attach`·CLI `vm disk attach\|detach`·계량 설계 C16·OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1 |
 | 88-3 | 016dd160 + 리뷰 1(이 기록의 커밋) | Kind `VolumeSnapshot`·`POST/GET/DELETE /volume-snapshots`(Task `volume-snapshot`·`volume-snapshot-delete`, 태그 `vs-<id>`)·켜진 VM qcow2는 QMP로 디스크 하나·`POST /volumes {source}`(Task `volume-copy`)·`volume_has_snapshots`·로컬 디스크 마이그레이션 409·기능 `volume-snapshots`·CLI `volume snapshot`·`volume create --from-*`·devserver 스냅샷·OpenAPI·`schema.d.ts`·i18n(Task 이름)·`data-format.txt` 같은 번호 1·문서 `storage.md` |
 | 88-4 | 91f61214 + 리뷰 1(이 기록의 커밋) | `CloudInit.instance_id`·`CloneRequest.{labels, description, scsi_controller}`(디스크 레이블)·목록 `?label=`·`user_data` 늘 가림(보기·watch·Task·이력·볼륨·export·감사·AI)·토큰 `expires_at`(401 `token_expired`, 리더 정리)·`last_used_at`·`TokenScope.fence`(403 `fence_violation`)·경보 `token_expiring`·`k8s credentials`·기능 `k8s-integration`·웹 토큰 열 셋 + 울타리·규칙 빌더·OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 1·문서 `folders.md`·`vms.md` |
+| 88-10(웹) | eb770b16 + 리뷰 1(이 기록의 커밋) — 가지 `feat/plan88-web` | `/kubernetes`(레이블 `k8s.orbivisor.io/cluster`로 묶은 k8s 클러스터 표·넓은 서랍 VM·PV·LB 표·지우기 안내·빈 상태·옛 서버 안내·휴대폰 카드)·칩 "쿠버네티스가 관리 — <클러스터>"(VM 머리·LB 서랍·볼륨 줄)·지우기 확인 경고(VM·볼륨·LB·VM 일괄)·메뉴 문 `NavItem.vmLabel`(VM 목록 캐시)·팔레트 낱말·i18n ko/en·도움말. 이미지 README·`cluster-template-lab.yaml`은 Go 단계와 함께 |
 
 ### 88-1 — 설계와 달라진 점
 - **컨트롤러 id는 `vscsi0`**(버스 `vscsi0.0`): virt의 CD-ROM·씨앗 컨트롤러가 이미 `scsi0`(`virtio-scsi-pci,id=scsi0`, 맨 뒤)라 겹치지 않게 따로 두고
@@ -207,3 +208,40 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 - 이 Mac: types 964·api lib 808·api 통합 전부(새 `k8s_fence.rs` 5 — 울타리 행렬·`?label=`·만료 401과 마지막 사용·`user_data` 가림 왕복·섞인 판 409, `clones.rs` 1 —
   복제 레이블·디스크 레이블·scsi·설명 길이), orbivisord(기능 목록·`data-format`)·orbivisorctl(새 `k8s` 4 — 표·이름·Secret YAML 스냅숏·grant 견주기) 통과. 바뀐 시험:
   `cloud_init.rs`·`watch.rs`(쓰기 권한자도 `user_data` 가림), `manifest.rs`(`user_data`는 `secretFrom` 칸). web typecheck·eslint·전체 vitest 3,606(토큰 열 시험 1). fmt·clippy `-D warnings` 깨끗.
+
+### 88-10(웹) — 설계와 달라진 점
+- **이 몫은 웹만**: 표의 `k8s/images/README.md`·`cluster-template-lab.yaml`은 Go 단계(다른 작업 트리)와 함께 한다.
+- **볼륨은 상세 화면이 없어** 칩을 볼륨 목록 이름 칸에 둔다 — 줄을 넓히지 않게 작은 꼴(바퀴 아이콘 + 클러스터 이름, 읽어 주는 이름은 "쿠버네티스가 관리 — <클러스터>").
+  VM은 상세 머리(Terraform 칩 옆), LB는 서랍 제목 옆. 칩은 그 클러스터 서랍(`/kubernetes?cluster=`)으로 잇고 풍선이 "여기서 바꾸면 쿠버네티스가 되돌릴 수 있습니다".
+- **PV는 레이블 `csi.orbivisor.io/pv`가 있는 볼륨만**: 88-4가 복제 디스크(노드 VM의 루트)에도 클러스터 레이블을 달아 클러스터 레이블만으로는 PV가 아니다. 합 크기는
+  `spec.size_bytes`. LB는 클러스터 레이블로 세고(서비스 이름은 `k8s.orbivisor.io/service`), CAPI 끝점 LB `k8s-<클러스터>-apiserver`도 그 레이블을 달면 든다(88-9가 정함).
+- **VM 없이 PV·LB만 남은 클러스터도 줄**(클러스터를 지운 뒤 남은 것 — 서랍이 "노드 VM 없음"으로 알림). 메뉴 문은 설계대로 VM 레이블만 본다.
+- **폴더 열은 VM이 가장 많이 든 폴더**(CAPI 기본 `/k8s/<클러스터>`). 지우기 안내 명령은 Machine 레이블(`<ns>/<이름>`)의 네임스페이스를 `-n`으로 붙인다. 서랍 VM 표에
+  Machine 열은 두지 않았다(Machine 이름 = VM 이름 — 설계 §10.3, 서랍 폭에서 표가 옆으로 밀림).
+- **옛 서버**: `k8s-integration`을 모르는 노드가 있으면 클러스터가 없을 때 빈 상태 대신 "아직 쿠버네티스 연동을 모릅니다"(모든 노드 올리기), 있으면 표 위 안내 한 줄.
+  화면은 이미 있는 목록 셋(VM·볼륨·LB)만 읽어 옛 서버에서도 열린다.
+- **메뉴 문**: `NavItem.vmLabel` + `Gate.labelled` — `menuGate`가 VM 목록 캐시(`LiveProvider`가 받은 것)를 `select`로 레이블 키 모음 글 하나로 받아 VM 사건마다가
+  아니라 키 모음이 바뀔 때만 메뉴를 다시 그린다. 읽는 중·VM을 읽을 수 없으면 감춘다. 자리는 VM 묶음 "사용량" 뒤, 아이콘 `ShipWheel`.
+- **사이드바 줄 높이**: 위 메뉴가 18개가 되면 1440×900에서 27px 넘쳐 스크롤이 생겼다(계획 80 규칙 — 스크롤 없이 다 보임). 키 낮은 창(높이 960 이하 데스크톱)의 줄을
+  28 → 26px로(계획 83·87과 같은 방법, 휴대폰 서랍은 30px 그대로). nav 시험의 항목 수 17 → 18, AppLayout 시험의 줄 높이.
+- 표에 없던 것: VM 일괄 지우기 대화상자에도 경고(고른 VM 가운데 쿠버네티스가 관리하는 수).
+- web-it(Playwright e2e) spec은 더하지 않았다: 레이블은 CAPI·CSI·CCM이 붙이므로 88-11 실험실 e2e가 실제 클러스터로 본다. 스크린샷은 계획 87처럼 vite 개발 서버 +
+  가짜 API(scratch 도구 `shots.mjs`)로 찍었다.
+
+### 88-10(웹) 리뷰 1
+- 주소로 연 서랍(`?cluster=`)이 따로 읽는 LB 목록보다 VM 목록을 먼저 받으면 LB만 남은 클러스터를 "없음"으로 알리고 닫던 것, 그동안 표가 "k8s 클러스터가 없습니다"를
+  잠깐 보이던 것 — VM·볼륨·LB 목록을 다 읽은 뒤에만 판단하고 그 전에는 읽는 중 줄(시험 `waits for the load balancers …`).
+- en 일괄 경고 "1 of the selected VMs are …" → "Kubernetes manages 1 of the selected VMs — …". `VolumesPage` import 차례.
+- 본 것(고칠 것 없음): 팔레트도 `useMenuGate`라 사이드바와 같은 문, 주소로 바로 열면 권한만 본다(빈 상태가 알림), 칩·경고는 레이블 값이 빈 글이면 없음, 레이블 키
+  모음 글은 줄바꿈으로 잇는데 쿠버네티스 레이블 키에 줄바꿈은 올 수 없다, LB 목록은 SDN 전에도 빈 목록이라 LB 열 0이 오류를 숨기지 않는다.
+
+### 88-10(웹) 시험
+- 이 Mac: web typecheck·eslint·prettier 깨끗, vitest 284 파일 3,624 통과(새 17 — `kubernetes/model.test.ts` 3: 묶기·역할·PV 합·루트 디스크 뺌·남은 클러스터·지우기 명령,
+  `KubernetesPage.test.tsx` 8: 표·서랍 표 셋과 지우기 안내·주소로 열기·빈 상태·옛 서버 둘·휴대폰 카드·LB 늦게 받기, `chip.test.tsx` 6: VM 칩·경고, 레이블 없는 VM,
+  볼륨 칩·경고, LB 서랍 칩·경고, 일괄 경고, 메뉴 문(없으면 숨김·있으면 보임) — axe 셋; 바뀐: nav 항목 수, 사용량 메뉴 문 기대, AppLayout 줄 높이), build.
+- 스크린샷(vite + 가짜 API, `~/ai-pjt/opLite-wt/shots-p88w/`): `/kubernetes` 목록·서랍·빈 상태·옛 서버, VM 상세 칩, VM 지우기 경고, 볼륨 목록 칩, LB 서랍 칩
+  × 폭 1440·390 × ko/en 32장 + 1440×900 사이드바 ko/en 2장 — 문서 가로 넘침 0, 서랍·대화상자 넘침 0, 표 안 가로 스크롤 0(LB 화면 390의 화면 안 탭 줄은 원래
+  가로 스크롤 꼴), axe 0, 1440×900 위 메뉴(쿠버네티스 항목 있음) 스크롤 없음.
+- **첫 화면 묶음**(index.html module script + modulepreload gzip -9 + 가장 큰 언어 조각): 이 가지 앞(863323a0) ko 507.5·en 498.6 KB → 뒤 509.0·500.1 KB(+1.5 — 메뉴
+  항목·아이콘·메뉴 문·경로, 칩·경고 조각 0.7 KB, 칩·경고·메뉴 문구 0.3 KB). 계획 87 끝 값(506.0·497.7)은 88-1~88-4에서 이미 넘었고(+1.5·+0.9) 이 단계로 +3.0·+2.4 —
+  **예산을 넘음(열린 일)**. `/kubernetes`는 늦게 받는 조각 3.5 KB + 문구 1.1(ko)·0.9(en) KB.

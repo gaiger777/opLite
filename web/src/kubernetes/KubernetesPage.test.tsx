@@ -182,3 +182,27 @@ it("shows phone cards on a narrow screen", async () => {
     window.matchMedia = matchMedia;
   }
 });
+
+it("waits for the load balancers before saying a cluster from the address is gone (review 1)", async () => {
+  mockLists({ vm: [], node: [K8S_NODE] });
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  server.use(
+    http.get(apiUrl("/load-balancers"), async () => {
+      await gate;
+      return HttpResponse.json({ revision: 1, items: [LB] });
+    }),
+  );
+  renderPage(<KubernetesPage />, { path: "/kubernetes", url: "/kubernetes?cluster=prod" });
+  // VM·볼륨은 읽었지만 LB가 아직 — 빈 상태도 "없음" 알림도 아니다
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByText("No k8s clusters")).toBeNull();
+  release();
+  const sheet = await screen.findByRole("dialog", { name: "k8s cluster prod" });
+  expect(
+    within(sheet).getByText(
+      "No node VMs — these may be PVs and LBs left after the cluster was deleted.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("There is no k8s cluster prod.")).toBeNull();
+});
