@@ -899,8 +899,28 @@ pub async fn preview(
             let simulate = json!({
                 "steps": [{ "drain": { "node": name } }], "use_load": false, "readiness": true,
             });
-            previewed(api.post("/simulate", &[], simulate).await)
+            let mut done = previewed(api.post("/simulate", &[], simulate).await)?;
+            coded_simulate_warnings(&mut done.preview);
+            Ok(done)
         }
+    }
+}
+
+/// 시뮬레이션의 경고(늘 같은 영어 문구 둘)를 화면이 번역할 `AiWarning`으로(계획 84-9). 모르는 문구는 그대로 둔다
+/// (화면·CLI는 글 한 줄도 그린다).
+fn coded_simulate_warnings(preview: &mut Value) {
+    let Some(warnings) = preview.get_mut("warnings").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for w in warnings {
+        let coded = match w.as_str() {
+            Some(m @ crate::simulate_api::DRAIN_LOCAL_DISKS_WARNING) => {
+                AiWarning::new("sim_drain_local_disks", m)
+            }
+            Some(m @ crate::simulate_api::FAIL_WARNING) => AiWarning::new("sim_failed_nodes", m),
+            _ => continue,
+        };
+        *w = json!(coded);
     }
 }
 
@@ -927,6 +947,10 @@ async fn firing_now(api: &Api<'_>, body: &Value) -> Vec<Value> {
             entry["firing"] = reply.body;
         } else {
             entry["error"] = json!(Failure::of(&reply).message);
+            // 화면이 번역할 오류 code(계획 84-9 — 문구는 영어)
+            if let Some(code) = reply.body["code"].as_str() {
+                entry["error_code"] = json!(code);
+            }
         }
         out.push(entry);
     }
@@ -1374,6 +1398,28 @@ mod tests {
 
     fn input(v: Value) -> ProposeChangeInput {
         serde_json::from_value(v).unwrap()
+    }
+
+    /// 계획 84-9: 비우기 시뮬레이션의 늘 같은 경고는 화면이 번역할 code로, 모르는 글은 그대로
+    #[test]
+    fn simulate_warnings_get_codes() {
+        let mut preview = json!({ "warnings": [
+            crate::simulate_api::DRAIN_LOCAL_DISKS_WARNING,
+            crate::simulate_api::FAIL_WARNING,
+            "something new",
+        ] });
+        coded_simulate_warnings(&mut preview);
+        let w = &preview["warnings"];
+        assert_eq!(w[0]["code"], "sim_drain_local_disks");
+        assert_eq!(
+            w[0]["message"],
+            crate::simulate_api::DRAIN_LOCAL_DISKS_WARNING
+        );
+        assert_eq!(w[1]["code"], "sim_failed_nodes");
+        assert_eq!(w[2], "something new");
+        let mut none = json!({ "steps": [] });
+        coded_simulate_warnings(&mut none);
+        assert_eq!(none, json!({ "steps": [] }));
     }
 
     #[test]

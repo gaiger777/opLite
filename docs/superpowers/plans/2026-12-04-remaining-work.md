@@ -17,11 +17,12 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
 - 계획 85: S3 백업 저장소 폼 1440에서 17~33 px 안쪽 스크롤(알고 둠), svc01 전체 시험·실험실 배포 확인 안 함.
 
 ## 계획 84 — AI 운영 남은 것
-- 휴대폰·다크·영어 확인, 지표 아닌 근거의 인용 칩, 노드 3대 시험, 남은 미리 보기 문구 한국어.
+- 84-9 마무리(가지 `feat/plan84-finish`)로 휴대폰·다크·영어 넘침(0·axe 0), 지표 아닌 근거 칩 web-it, 3노드 시험, 카드 문구 code화를 끝냄 — 합친 뒤 GitHub 탐침·main CI. 남은 것: 진짜 키 확인(선택), 스케줄러가 지은 CPU·NUMA·오버커밋 까닭은 영어, 용량 화면 비우기 까닭도 새 `code`로 그릴 수 있음.
 
 ## 기술 부채
 - CI 가짜 soak의 설명 안 된 RSS ~2 MiB/분, 스냅숏 안의 기록, Raft joint membership 멈춤, 마이그레이션 TLS 권한, steal·디스크 지연 지표, 경보 묵음, 메모리 회수·동적 배율, `tasks.test.tsx` sonner 타이머 오류, IP 일괄 조회, 12시간 soak 다시.
 - macOS `ha.rs a_tree_check_fences_only_when_every_condition_of_a_branch_fails` 가끔 실패.
+- svc01 `overcommit.rs growing_a_running_vm_for_the_next_restart_stays_within_the_limits` 가끔 409 `revision_mismatch`(84-9에서 봄, 세 번에 한 번).
 
 ## 실험실·후속
 - 계획 82 실제 BMC 확인, 계획 83 화면 흐름·규모 수치.

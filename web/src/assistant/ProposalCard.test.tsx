@@ -7,7 +7,7 @@ import { http, HttpResponse } from "msw";
 
 import type { AiProposal } from "@/assistant/api";
 import { PROP, proposal } from "@/assistant/fixtures";
-import { ProposalCard, warningText } from "@/assistant/ProposalCard";
+import { drainBlockedText, ProposalCard, warningText } from "@/assistant/ProposalCard";
 import i18n from "@/i18n";
 import { useState } from "react";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -44,11 +44,24 @@ const PLAN = {
         subjects: [
           {
             subject: { kind: "vm", name: "web-1" },
-            truth: "firing",
+            truth: "true",
             matched: [{ text: "cpu 97 > 90" }],
           },
         ],
       },
+    },
+    {
+      kind: "HaCheck",
+      name: "uplink",
+      firing: {
+        nodes: [{ node: "svc02", truth: "unknown", outcome: "nothing", leaves: [] }],
+      },
+    },
+    {
+      kind: "AlertRule",
+      name: "broken",
+      error: "rule spec is invalid: unknown metric",
+      error_code: "invalid_request",
     },
   ],
 };
@@ -71,7 +84,53 @@ describe("a card per kind, drawn from the server preview", () => {
     expect(within(card).getByText("Would fire now — AlertRule cpu-hot")).toBeInTheDocument();
     expect(within(card).getByRole("cell", { name: "vm/web-1" })).toBeInTheDocument();
     expect(within(card).getByRole("cell", { name: "cpu 97 > 90" })).toBeInTheDocument();
+    // 참·거짓·모름과 HA 검사의 결과는 낱말로(서버 열거값이 아니라), 미리 보기 실패는 아는 오류 code의 글로
+    expect(within(card).getByRole("cell", { name: "True" })).toBeInTheDocument();
+    expect(within(card).getByRole("cell", { name: "Unknown · nothing to do" })).toBeInTheDocument();
+    expect(
+      within(card).getByText(/^Cannot tell: .*rule spec is invalid: unknown metric/),
+    ).toBeInTheDocument();
     expect(within(card).getByText(/POST \/api\/v1\/apply/)).toBeInTheDocument();
+  });
+
+  it("apply in Korean: enum values and plan problems in the screen language", async () => {
+    await i18n.changeLanguage("ko");
+    try {
+      show(
+        proposal({
+          kind: "apply",
+          target: "",
+          action: undefined,
+          blocked: true,
+          request: { method: "POST", path: "/apply" },
+          preview: {
+            ...PLAN,
+            steps: [
+              {
+                n: 1,
+                action: "blocked",
+                kind: "Vm",
+                name: "web-1",
+                problems: [
+                  { level: "error", code: "forbidden", message: "you may not change this VM" },
+                ],
+              },
+            ],
+            summary: { create: 0, update: 0, delete: 0, unchanged: 0, blocked: 1 },
+          },
+          warnings: [],
+        }),
+      );
+      const card = await screen.findByRole("article", { name: "제안: 매니페스트 적용" });
+      expect(within(card).getByRole("cell", { name: "참" })).toBeInTheDocument();
+      expect(within(card).getByRole("cell", { name: "모름 · 할 일 없음" })).toBeInTheDocument();
+      // 막힌 단계의 까닭: 오류 code의 한국어 글에 서버의 설명을 덧붙여
+      expect(
+        within(card).getByText(/^이 작업을 할 권한이 없습니다\..*you may not change this VM/),
+      ).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("history restore: a blocked plan explains why and cannot be approved", async () => {
@@ -102,7 +161,7 @@ describe("a card per kind, drawn from the server preview", () => {
     const card = await screen.findByRole("article", {
       name: "Proposal: Restore vm web-1 to revision 7",
     });
-    expect(within(card).getByText("you may not change this VM")).toBeInTheDocument();
+    expect(within(card).getByText(/you may not change this VM/)).toBeInTheDocument();
     expect(
       within(card).getByText(
         /1 step of the plan is blocked\. A blocked proposal cannot be approved\./,
@@ -173,12 +232,32 @@ describe("a card per kind, drawn from the server preview", () => {
               drain: {
                 node: "svc02",
                 moved: [{ vm: "v1", vm_name: "web-1", to: "n1", to_name: "svc01" }],
-                blocked: [{ vm: "v2", vm_name: "db-1", reason: "pinned to svc02" }],
+                blocked: [
+                  { vm: "v2", vm_name: "db-1", reason: "pinned to svc02" },
+                  {
+                    vm_name: "app-1",
+                    reason: "placement rule keep-here",
+                    code: "placement_rule",
+                    params: { rules: "keep-here" },
+                  },
+                  {
+                    vm_name: "app-2",
+                    reason: "an affinity partner you cannot see could not move",
+                    code: "affinity_partner_hidden",
+                  },
+                ],
                 hidden_vms: 2,
               },
             },
           ],
-          warnings: ["placed by allocation only"],
+          warnings: [
+            "placed by allocation only",
+            {
+              code: "sim_drain_local_disks",
+              message:
+                "the drain preview does not check snapshots or storage migration support of VMs with disks on local pools",
+            },
+          ],
           readiness: { level: "ok" },
         },
         warnings: [{ code: "node_drain", message: "draining moves every VM off svc02" }],
@@ -190,10 +269,20 @@ describe("a card per kind, drawn from the server preview", () => {
       within(table)
         .getAllByRole("row")
         .map((r) => r.textContent),
-    ).toEqual(["VMMoves toCannot move because", "web-1svc01", "db-1—pinned to svc02"]);
+    ).toEqual([
+      "VMMoves toCannot move because",
+      "web-1svc01",
+      // code 없는 까닭(스케줄러 문구·옛 노드)은 서버 문구 그대로, code가 있으면 이 화면의 언어로
+      "db-1—pinned to svc02",
+      "app-1—Placement rule keep-here keeps it here",
+      "app-2—An affinity partner you cannot see could not move",
+    ]);
     expect(within(card).getByText("2 VMs you cannot see were left out.")).toBeInTheDocument();
     expect(within(card).getByText("placed by allocation only")).toBeInTheDocument();
-    expect(within(card).getByText("N+1 after draining: ok")).toBeInTheDocument();
+    expect(
+      within(card).getByText(/^The drain preview does not check snapshots/),
+    ).toBeInTheDocument();
+    expect(within(card).getByText("N+1 after draining: Met")).toBeInTheDocument();
   });
 
   it("a preview that failed its checks says why and disables Approve", async () => {
@@ -252,9 +341,16 @@ describe("server warnings by code", () => {
     expect(warningText(ko, { code: "vm_force_stop", message: "Forces the VM off" })).toMatch(
       /^VM을 바로 강제로 끕니다/,
     );
-    // 값이 서버 문구뿐인 경고는 그 문구를 넣는다
+    const cpu = { code: "cpu_differs", params: { flags: "avx512vbmi" }, message: "lacks" };
+    expect(warningText(ko, cpu)).toBe(
+      "대상 노드에 게스트가 쓰고 있을 수 있는 CPU 기능이 없습니다: avx512vbmi",
+    );
+    expect(warningText(en, cpu)).toBe(
+      "The target node lacks CPU features the guest may be using: avx512vbmi",
+    );
+    // 글에 넣을 값이 모자라면(옛 서버의 경고) 서버의 영어 문구 그대로
     expect(warningText(ko, { code: "cpu_differs", message: "host model differs" })).toBe(
-      "대상 노드의 CPU가 다릅니다: host model differs",
+      "host model differs",
     );
   });
 
@@ -274,12 +370,49 @@ describe("server warnings by code", () => {
       ...found("ai/proposal.rs", /(?:AiWarning::new|\bnote)\(\s*"([a-z0-9_]+)"/g),
       ...found("vms.rs", /AiWarning::new\(\s*"([a-z0-9_]+)"/g),
     ];
-    expect(new Set(codes).size).toBeGreaterThanOrEqual(21);
+    expect(new Set(codes).size).toBeGreaterThanOrEqual(23);
     for (const code of codes) {
       for (const lng of ["en", "ko"]) {
         expect(i18n.exists(`assistant.warning.${code}`, { lng }), `${lng} ${code}`).toBe(true);
       }
     }
+  });
+});
+
+// 비우기 시뮬레이션의 못 옮기는 까닭은 code로 온다(계획 84-9): 서버가 쓰는 code마다(이름을 가린 `_hidden` 짝까지) 두 언어 글이 있다.
+describe("drain blocked reasons by code", () => {
+  it("has a Korean and an English line for every code the server sends", () => {
+    const crates = join(import.meta.dirname, "../../../crates/orbivisor-api/src");
+    const found = (file: string) =>
+      [
+        ...readFileSync(join(crates, file), "utf8").matchAll(/Blocked::coded\(\s*"([a-z0-9_]+)"/g),
+      ].map((m) => m[1]!);
+    const codes = [...found("tasks/drain.rs"), ...found("simulate_api.rs")];
+    expect(new Set(codes).size).toBeGreaterThanOrEqual(6);
+    for (const code of [...codes, "affinity_partner_hidden", "local_cdrom_hidden"]) {
+      for (const lng of ["en", "ko"]) {
+        expect(i18n.exists(`assistant.drainBlocked.${code}`, { lng }), `${lng} ${code}`).toBe(true);
+      }
+    }
+  });
+
+  it("draws known codes with their params and falls back to the server reason", () => {
+    const ko = i18n.getFixedT("ko");
+    const cdrom = {
+      reason: 'VM "db" has ISO …',
+      code: "local_cdrom",
+      params: { vm: "db", iso: "x.iso", pool: "local" },
+    };
+    expect(drainBlockedText(ko, cdrom)).toBe(
+      "VM db의 CD-ROM에 노드 로컬 풀 local의 ISO x.iso이(가) 들어 있습니다 — 꺼내거나 ISO를 공유 풀에 두세요",
+    );
+    expect(drainBlockedText(ko, { reason: "no node with capacity", code: "no_capacity" })).toBe(
+      "받을 자리가 있는 노드가 없습니다",
+    );
+    // 모르는 code·값이 모자람·code 없음은 서버 문구
+    expect(drainBlockedText(ko, { reason: "r1", code: "brand_new" })).toBe("r1");
+    expect(drainBlockedText(ko, { reason: "r2", code: "local_cdrom" })).toBe("r2");
+    expect(drainBlockedText(ko, { reason: "r3" })).toBe("r3");
   });
 });
 

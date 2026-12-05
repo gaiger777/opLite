@@ -7,8 +7,9 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 //   2. VM ⋯ "Ask AI"로 묻기 → 근거 칩이 달린 답 → 칩이 근거 화면(VM 모니터 탭)을 연다 → 켜기 제안 카드(서버 미리 보기)
 //      → 확인 대화상자로 승인 → Task가 끝나고 VM이 돈다
 //   3. 그사이 바뀐 제안: 강제 정지 제안을 받은 뒤 VM을 따로 끄면 승인이 새 카드로 바뀌고, 다시 확인해야 적용된다
-//   4. 주입: 변경 기록의 지시 글을 그대로 따르는 대본 → 대기 중 제안 카드만 남고 아무것도 바뀌지 않는다
-//   5. 답을 받는 도중 흐름이 끊기면 다시 이어 끝까지 받는다
+//   4. 근거 칩이 지표 말고도 경보 이력·감사·작업·설정 이력·용량 화면을 연다(계획 84-9)
+//   5. 주입: 변경 기록의 지시 글을 그대로 따르는 대본 → 대기 중 제안 카드만 남고 아무것도 바뀌지 않는다
+//   6. 답을 받는 도중 흐름이 끊기면 다시 이어 끝까지 받는다
 // 끝 상태(Task 요청자·감사 줄·모델에게 나간 글)는 Rust 테스트(`crates/orbivisord/tests/web.rs`)가 본다.
 const user = process.env.ORBIVISOR_USER ?? "admin";
 const password = process.env.ORBIVISOR_PASSWORD ?? "";
@@ -234,6 +235,78 @@ test("a proposal that went stale is replaced by a fresh card and needs a new con
   await approve(page, card);
   await expect(card.getByText("Applied", { exact: true })).toBeVisible();
   expect((await vmNow(page, vm)).spec.power).toBe("stopped");
+});
+
+test("citation chips open every kind of evidence screen, not only metrics", async ({ page }) => {
+  // 계획 84-9: 경보 이력·감사·작업·설정 이력·용량 근거. 근거 번호와 도구의 짝은 정하지 않으므로 칩의 주소로 고른다.
+  await signIn(page);
+  // 감사 도구 묶음은 기본으로 꺼져 있다 — 켠다(키·주소는 그대로).
+  const saved = (await api(page, "GET", "/ai/settings")).body as Record<string, unknown>;
+  const spec = Object.fromEntries(
+    Object.entries(saved).filter(([key]) => key !== "has_api_key" && key !== "revision"),
+  );
+  const tools = [...(saved.tools as string[]), "audit"];
+  expect((await api(page, "PUT", "/ai/settings", { ...spec, tools })).status).toBe(200);
+  await page.getByRole("button", { name: "AI assistant", exact: true }).click();
+  const sheet = await drawer(page);
+  await ask(sheet, `${vm} 근거 둘러보기`);
+  await expect(sheet.getByText(/을 읽었습니다\.$/)).toBeVisible({ timeout: 60_000 });
+  const chips = sheet.getByRole("link", { name: /^Evidence e[1-5]\b/ });
+  await expect(chips).toHaveCount(5);
+  const hrefs = await chips.evaluateAll((links) =>
+    links.map(
+      (a) =>
+        new URL((a as HTMLAnchorElement).href).pathname +
+        new URL((a as HTMLAnchorElement).href).search,
+    ),
+  );
+  // [주소 꼴, 그 화면에서 볼 것]
+  const screens: [RegExp, (p: Page) => Promise<void>][] = [
+    [
+      /^\/alerts\?(.*&)?tab=history/,
+      async (p) =>
+        expect(
+          p.getByRole("tab", { name: "Sent notifications", includeHidden: true }),
+        ).toHaveAttribute("aria-selected", "true"),
+    ],
+    [
+      /^\/audit\?(.*&)?from=\d+/,
+      async (p) =>
+        expect(
+          p.getByRole("heading", { level: 1, name: "Audit log", includeHidden: true }),
+        ).toBeVisible(),
+    ],
+    [
+      /^\/tasks$/,
+      async (p) =>
+        expect(
+          p.getByRole("heading", { level: 1, name: "Tasks", includeHidden: true }),
+        ).toBeVisible(),
+    ],
+    [
+      new RegExp(`^/history\\?kind=Vm&key=${vm}$`),
+      async (p) =>
+        expect(
+          p.getByRole("heading", { level: 1, name: /Change history/, includeHidden: true }),
+        ).toBeVisible(),
+    ],
+    [
+      /^\/capacity-planning\?tab=forecast$/,
+      async (p) =>
+        expect(
+          p.getByRole("heading", { level: 1, name: /Capacity planning/, includeHidden: true }),
+        ).toBeVisible(),
+    ],
+  ];
+  for (const [pattern, check] of screens) {
+    const href = hrefs.find((h) => pattern.test(h));
+    expect(href, `${pattern} in ${hrefs.join(" ")}`).toBeDefined();
+    // 칩을 누르면 그 화면으로 가고 서랍은 열린 채다.
+    await sheet.locator(`a[href="${href}"]`).first().click();
+    await expect(page).toHaveURL((url) => pattern.test(url.pathname + url.search));
+    await check(page);
+    await expect(sheet).toBeVisible();
+  }
 });
 
 test("instructions planted in a VM's change history leave only a pending proposal", async ({

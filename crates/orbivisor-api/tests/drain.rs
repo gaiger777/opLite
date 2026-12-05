@@ -615,6 +615,28 @@ async fn vms_with_a_local_iso_are_reported() {
         .await
         .unwrap();
 
+    // 비우기 미리 보기(시뮬레이션)도 같은 문구와, 화면이 번역할 code·값(계획 84-9)
+    let (status, sim) = admin
+        .post(
+            "/simulate",
+            serde_json::json!({ "steps": [{ "drain": { "node": "node1" } }], "use_load": false }),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{sim}");
+    let blocked = &sim["steps"][0]["drain"]["blocked"][0];
+    assert_eq!(blocked["code"], "local_cdrom", "{sim}");
+    assert_eq!(
+        blocked["params"],
+        serde_json::json!({ "vm": "web", "iso": "installer", "pool": "nas" })
+    );
+    assert!(
+        blocked["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("VM \"web\" has ISO \"installer\""),
+        "{sim}"
+    );
+
     let (_, task) = drain(&admin, "node1").await;
     let task = admin.wait_task(&task).await;
     assert_eq!(

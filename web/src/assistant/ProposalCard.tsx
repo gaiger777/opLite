@@ -41,13 +41,31 @@ export function warningText(t: TFunction, w: unknown): string {
   }
   const message = str(w.message);
   const code = str(w.code);
-  const key = `assistant.warning.${code}`;
+  return codedText(t, `assistant.warning.${code}`, code, w.params, message);
+}
+
+/**
+ * 서버 code의 글(`key`)에 `params`를 넣는다. 모르는 code이거나 글에 넣을 값이 모자라면(옛 서버) 서버의 영어 문구 그대로다.
+ */
+function codedText(
+  t: TFunction,
+  key: string,
+  code: string,
+  params: unknown,
+  message: string,
+): string {
   if (!/^[a-z0-9_]+$/.test(code) || !i18n.exists(key)) {
     return message;
   }
   const values: Record<string, string> = {};
-  for (const [name, value] of Object.entries(isObject(w.params) ? w.params : {})) {
+  for (const [name, value] of Object.entries(isObject(params) ? params : {})) {
     values[name] = str(value);
+  }
+  // 넣을 값의 이름은 두 언어가 같다 — 늘 받아 둔 영어 글에서 읽는다(화면 언어가 `ko-KR`처럼 지역을 달아도)
+  const template = String(i18n.getResource("en", "translation", key) ?? "");
+  const wanted = [...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]!);
+  if (wanted.some((name) => name !== "message" && !values[name])) {
+    return message;
   }
   // 열거값인 값은 낱말로 바꾼다(모르는 값은 그대로)
   if (values.effect) {
@@ -57,6 +75,12 @@ export function warningText(t: TFunction, w: unknown): string {
     values.power = t(`assistant.power.${values.power}`, { defaultValue: values.power });
   }
   return t(key, { ...values, message });
+}
+
+/** 비우기가 VM을 옮기지 못하는 까닭(시뮬레이션 `blocked`의 `{reason, code, params}` — 계획 84-9) */
+export function drainBlockedText(t: TFunction, b: Json): string {
+  const code = str(b.code);
+  return codedText(t, `assistant.drainBlocked.${code}`, code, b.params, str(b.reason));
 }
 
 const warningTexts = (t: TFunction, v: unknown): string[] =>
@@ -161,6 +185,11 @@ const TABLE =
 /** 경보 규칙·HA 검사 문서가 있으면: 지금 적용하면 울릴 대상(서버 `preview.extra`) */
 function Firing({ extra }: { extra: unknown[] }) {
   const { t } = useTranslation();
+  // 열거값(참·거짓·모름, HA 검사의 결과)은 낱말로, 모르는 값은 그대로. 맞은 조건은 규칙의 식 언어 그대로다(규칙 화면과 같다).
+  const truth = (v: unknown) =>
+    str(v) && t(`assistant.card.truth.${str(v)}`, { defaultValue: str(v) });
+  const outcome = (v: unknown) =>
+    str(v) && t(`assistant.card.outcome.${str(v)}`, { defaultValue: str(v) });
   return (
     <>
       {extra.filter(isObject).map((e) => {
@@ -173,7 +202,9 @@ function Firing({ extra }: { extra: unknown[] }) {
             <h4 className="text-xs font-medium">{t("assistant.card.firing", { name })}</h4>
             {typeof e.error === "string" ? (
               <p className="text-xs text-muted-foreground">
-                {t("assistant.card.firingUnknown", { error: str(e.error) })}
+                {t("assistant.card.firingUnknown", {
+                  error: codeMessage(t, str(e.error_code), str(e.error)),
+                })}
               </p>
             ) : nodes.length + subjects.length === 0 ? (
               <p className="text-xs text-muted-foreground">{t("assistant.card.firingNone")}</p>
@@ -193,7 +224,7 @@ function Firing({ extra }: { extra: unknown[] }) {
                       return (
                         <tr key={i} className="border-t">
                           <td>{`${str(subject.kind)}/${str(subject.name) || str(subject.id)}`}</td>
-                          <td>{str(s.truth)}</td>
+                          <td>{truth(s.truth)}</td>
                           <td>
                             {list(s.matched)
                               .filter(isObject)
@@ -206,7 +237,7 @@ function Firing({ extra }: { extra: unknown[] }) {
                     {nodes.map((n, i) => (
                       <tr key={`n${i}`} className="border-t">
                         <td>{`node/${str(n.node)}`}</td>
-                        <td>{[str(n.truth), str(n.outcome)].filter(Boolean).join(" · ")}</td>
+                        <td>{[truth(n.truth), outcome(n.outcome)].filter(Boolean).join(" · ")}</td>
                         <td>
                           {list(n.leaves)
                             .filter(isObject)
@@ -265,7 +296,7 @@ function DrainTable({ preview }: { preview: Json }) {
                   <tr key={`b-${str(b.vm)}-${str(b.vm_name)}`} className="border-t">
                     <td>{str(b.vm_name)}</td>
                     <td>—</td>
-                    <td className="text-danger-fg">{str(b.reason)}</td>
+                    <td className="text-danger-fg">{drainBlockedText(t, b)}</td>
                   </tr>
                 ))}
                 {moved.length + stuck.length === 0 && (
@@ -288,7 +319,11 @@ function DrainTable({ preview }: { preview: Json }) {
       <Notes items={warningTexts(t, preview.warnings)} label={t("assistant.card.notes")} />
       {readiness && (
         <p className="text-xs text-muted-foreground">
-          {t("assistant.card.readiness", { level: str(readiness.level) })}
+          {t("assistant.card.readiness", {
+            level: t(`assistant.card.level.${str(readiness.level)}`, {
+              defaultValue: str(readiness.level),
+            }),
+          })}
         </p>
       )}
     </>

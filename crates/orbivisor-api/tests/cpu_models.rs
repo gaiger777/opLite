@@ -839,6 +839,20 @@ async fn a_weaker_node_lowers_the_auto_baseline_and_running_vms_avoid_it() {
         .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
 
+    // 미리 보기의 경고는 code·빠진 플래그(화면이 제 언어로 그린다)와 영어 문구다(계획 84-9).
+    let (status, body) = admin
+        .post("/vms/db/migrate?dry_run=true", json!({ "node": "n4" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["warnings"],
+        json!([{
+            "code": "cpu_differs",
+            "params": { "flags": "avx512vbmi" },
+            "message": "target node \"n4\" lacks avx512vbmi that the guest may be using",
+        }]),
+        "{body}"
+    );
     // host VM은 막지 않고 경고를 감사에 남긴다.
     let (status, body) = admin.post("/vms/db/migrate", json!({ "node": "n4" })).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
