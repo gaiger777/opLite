@@ -35,3 +35,4 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
 ## 다음 로드맵
 - K8s → flow→SG → fleet → energy (번호는 이어서).
 - 계획 88 쿠버네티스 연동(CSI 드라이버·CCM·Cluster API 공급자 + 서버의 디스크 serial·virtio-scsi·붙이기 끝점·볼륨 스냅샷·토큰 레이블 울타리, `k8s/` Go 모듈): 설계·계획 작성(2026-12-05, 가지 `feat/plan88-k8s`), 단계 88-1~88-11 구현(2026-12-06) — `2026-12-05-plan88-kubernetes.md`. 주인 물음 9개는 권고안으로 진행. 실험실 e2e 한 번 통과(aarch64 TCG, 작업 클러스터 서기·PVC·스냅샷·블록·다시 붙이기·LB·늘리기/줄이기·울타리·지우기, 32분, 남은 것 0). 남음: 탐침 `k8s-kvm`(x86) 한 번, main 합치기·CI, 실험실에 88-11 CLI 고침 배포.
+- 계획 89 흐름 관측 → 보안 그룹 제안(집행 평면의 새 연결 기록 — nftables NFLOG·OVN ACL 로그, 노드 로컬 `flows.redb` 30일, 원격 그룹 `Rule.remote_group`·기록만 모드 `mode: audit`, 제안 `FlowSuggestion`·돌려 보기·승인 적용·집행, 권한 `network.flows`, 웹 방화벽 탭): 설계·계획 작성(2026-12-06, 가지 `feat/plan89-flow-sg`), 단계 89-1~89-9 — `2026-12-06-plan89-flow-sg.md`. 주인 물음 9개는 권고안으로 진행.
