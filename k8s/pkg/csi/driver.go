@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -130,7 +129,7 @@ func ServeListener(ctx context.Context, s *grpc.Server, l net.Listener) error {
 		s.GracefulStop()
 	}()
 	err := s.Serve(l)
-	if errors.Is(err, grpc.ErrServerStopped) || (err != nil && strings.Contains(err.Error(), "use of closed network connection")) {
+	if errors.Is(err, grpc.ErrServerStopped) || errors.Is(err, net.ErrClosed) {
 		return nil
 	}
 	return err

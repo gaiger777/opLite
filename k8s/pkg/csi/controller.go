@@ -377,6 +377,9 @@ func (d *Driver) ControllerExpandVolume(ctx context.Context, req *csi.Controller
 		return nil, err
 	}
 	current := int64(v.Spec.SizeBytes)
+	if limit := req.GetCapacityRange().GetLimitBytes(); limit > 0 && limit < current {
+		return nil, status.Errorf(codes.OutOfRange, "limit_bytes %d is below the size %d (volumes do not shrink)", limit, current)
+	}
 	size, err := volumeSize(req.GetCapacityRange(), 0)
 	if err != nil {
 		return nil, err

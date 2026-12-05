@@ -204,6 +204,20 @@ func TestDeletingOutsideTheFenceIsPermissionDenied(t *testing.T) {
 	if status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("publish c2's volume on c1's node: %v", err)
 	}
+	// Nor can c1 copy or snapshot c2's volume (its data is c2's).
+	_, err = ctrl.CreateVolume(ctx, &csi.CreateVolumeRequest{
+		Name: "pvc-copy", VolumeCapabilities: []*csi.VolumeCapability{mountRWO()}, Parameters: map[string]string{ParamPool: "local"},
+		VolumeContentSource: &csi.VolumeContentSource{Type: &csi.VolumeContentSource_Volume{
+			Volume: &csi.VolumeContentSource_VolumeSource{VolumeId: created.Volume.VolumeId},
+		}},
+	})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("clone of c2's volume: %v", err)
+	}
+	_, err = ctrl.CreateSnapshot(ctx, &csi.CreateSnapshotRequest{Name: "snap-of-c2", SourceVolumeId: created.Volume.VolumeId})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("snapshot of c2's volume: %v", err)
+	}
 	// c1 does not list c2's volume.
 	list, err := ctrl.ListVolumes(ctx, &csi.ListVolumesRequest{})
 	if err != nil || len(list.Entries) != 0 {
@@ -298,6 +312,13 @@ func TestPublishContextAndPublishedNodes(t *testing.T) {
 		CapacityRange: &csi.CapacityRange{RequiredBytes: 3 * GiB}, VolumeCapability: mountRWO()})
 	if err != nil || exp.CapacityBytes != 3*GiB || !exp.NodeExpansionRequired {
 		t.Fatalf("%v %v", exp, err)
+	}
+	// (The devserver's fake hypervisor does not grow a running VM's disk, so the server records the
+	// old size again: the shrink check below uses a limit below the first size.)
+	_, err = ctrl.ControllerExpandVolume(ctx, &csi.ControllerExpandVolumeRequest{VolumeId: id,
+		CapacityRange: &csi.CapacityRange{RequiredBytes: GiB / 2, LimitBytes: GiB}})
+	if status.Code(err) != codes.OutOfRange {
+		t.Fatalf("shrink: %v", err)
 	}
 	for range 2 {
 		if _, err := ctrl.ControllerUnpublishVolume(ctx, &csi.ControllerUnpublishVolumeRequest{VolumeId: id, NodeId: e.vm}); err != nil {
