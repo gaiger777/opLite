@@ -152,7 +152,11 @@ async fn devserver_prints_a_connection_line_serves_the_api_and_ends_with_stdin()
 #[test]
 fn an_unknown_feature_to_leave_out_is_refused() {
     let out = Command::new(env!("CARGO_BIN_EXE_orbivisor-devserver"))
-        .args(["--exit-on-stdin-eof", "--without-feature", "no-such-feature"])
+        .args([
+            "--exit-on-stdin-eof",
+            "--without-feature",
+            "no-such-feature",
+        ])
         .stdin(Stdio::null())
         .output()
         .unwrap();

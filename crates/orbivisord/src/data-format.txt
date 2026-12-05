@@ -94,3 +94,5 @@
 # 않음)와 경보 조건 token_expiring·대상 api_token — 앞 판이 풀지 못하지만 모두 기능 상수 k8s-integration이 모든 노드에 있을 때만 쓴다.
 # ApiTokenStatus.last_used_at은 늘 쓰지만 앞 판의 ApiTokenStatus는 모르는 칸을 버린다(deny_unknown_fields 없음) → 같은 번호
 1 e064fc5145cb014789624a046287f88fe1d493f3d7a908724c355e3d2718b1f0
+# 계획 88-5: API 응답 ClusterFeatures(GET /cluster/features — 저장하지 않는 응답 자료형)가 스키마에 더해졌을 뿐 저장 자료형은 그대로 → 같은 번호
+1 d8c0c71e4478ef0d35fd3ac6805f0978d95c579beb9abfde6872967f15681d0b
