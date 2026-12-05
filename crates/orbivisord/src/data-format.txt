@@ -96,3 +96,7 @@
 1 e064fc5145cb014789624a046287f88fe1d493f3d7a908724c355e3d2718b1f0
 # 계획 88-5: API 응답 ClusterFeatures(GET /cluster/features — 저장하지 않는 응답 자료형)가 스키마에 더해졌을 뿐 저장 자료형은 그대로 → 같은 번호
 1 d8c0c71e4478ef0d35fd3ac6805f0978d95c579beb9abfde6872967f15681d0b
+# 계획 88-11 판단(지문 그대로 — 주석만): 88-6~88-11은 저장 자료형을 바꾸지 않았다 — 쿠버네티스 구성 요소(k8s/ Go 모듈)·웹·CLI의
+# 자격 꾸러미 grant(CAPI 토큰에 바깥 네트워크 network.assign)·문서·e2e만이다. 계획 88 전체가 같은 번호 1인 까닭은 88-1~88-4의 주석대로
+# 새 칸이 비면 쓰지 않고, 새 종류·Task·칸은 기능 상수 넷(disk-ids·disk-attach·volume-snapshots·k8s-integration)이 모든 노드에 있을 때만
+# 쓰기 때문이다(막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음).

@@ -52,9 +52,9 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 - [ ] scsi VM에 LUN을 PCIe 포트 없이 핫 붙이고 가운데에서 떼며, 게스트가 `/dev/disk/by-id/wwn-0x…`로 찾고 DMI `product_uuid` = VM id(x86·aarch64)
 - [ ] 붙이기·떼기 끝점이 멱등이고 `vm.disk`만 가진 토큰으로 되며 `PUT /vms`는 403
 - [ ] 볼륨 스냅샷·스냅샷/볼륨에서 새 볼륨이 dir qcow2·LVM-thin·ZFS·RBD에서 내용이 같고, 안 되는 풀은 `snapshot_unsupported`
-- [ ] 레이블 울타리: 클러스터 A의 토큰으로 B의 볼륨·VM·LB를 바꾸거나 지우거나 붙일 수 없음(API·e2e)
-- [ ] csi-sanity v5.6 전체 통과(devserver), envtest CAPI·CCM 시험 통과, CI `k8s` 작업(vet·staticcheck·govulncheck·mod verify)
-- [ ] 실험실(또는 탐침 `k8s-kvm`)에서 clusterctl로 작업 클러스터가 서고 PVC 쓰기·늘리기·스냅샷·복원·블록·다시 붙이기·LB 서비스·늘리기/줄이기·지우기가 됨, 남는 VM·LB 0
+- [x] 레이블 울타리: 클러스터 A의 토큰으로 B의 볼륨·VM·LB를 바꾸거나 지우거나 붙일 수 없음(API·e2e) — API 시험 `k8s_fence.rs`(88-4), 실험실 e2e(A의 CSI 토큰으로 B 볼륨 지우기·붙이기 403)
+- [x] csi-sanity v5.6 전체 통과(devserver), envtest CAPI·CCM 시험 통과, CI `k8s` 작업(vet·staticcheck·govulncheck·mod verify) — 이 Mac `make -C k8s fmt vet lint vuln charts test-devserver`(88-11). GitHub의 CI `k8s` 작업은 main에 합친 뒤 볼 것
+- [x] 실험실(또는 탐침 `k8s-kvm`)에서 clusterctl로 작업 클러스터가 서고 PVC 쓰기·늘리기·스냅샷·복원·블록·다시 붙이기·LB 서비스·늘리기/줄이기·지우기가 됨, 남는 VM·LB 0 — 실험실(svc01·svc02 aarch64 TCG) 한 번 통과 32분(아래). 탐침 `k8s-kvm`은 돌리지 않음
 - [ ] CSI 노드 플러그인에 Orbivisor 자격이 없음, 부트스트랩 `user_data`가 보기·watch·감사·이력·export에서 가려짐
 - [ ] 섞인 판에서 새 끝점·울타리 토큰 만들기가 409 `cluster_upgrading`, Go 구성 요소가 옛 서버에서 분명한 오류
 - [x] 웹 `/kubernetes`·칩 — 폭 1440·390 × ko/en 넘침 0, axe 0 (88-10 웹 — 가짜 API 스크린샷 34장)
@@ -102,6 +102,7 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
 | 88-8 | c62b6cf9·8d7acf47 + 리뷰 1 829d28f9(기록은 이 기록의 커밋) — 가지 `feat/plan88-ccm` | `cmd/orbivisor-ccm`(cloud-provider 앱, 공급자 `orbivisor`)·`pkg/ccm` InstancesV2(providerID·이름 — 클러스터 레이블 VM만, stopped·failed = shutdown, instance-type, 주소 SDN → 게스트 에이전트(MAC 맞춤·30초) → 유동 IP, zone·region·`node.orbivisor.io/host` + 5분 맞춤)·LoadBalancer(이름 규칙·리스너·멤버 `lbNetwork` NIC·nodePort·TCP 건강 검사·친화·주석 넷·Local = EndpointSlice 노드·상한 오류·UID 확인 지우기·남의 LB 안 건드림)·설정(Secret + `--orbivisor-settings`)·`orbclient/cloud.go`·차트 `charts/orbivisor-ccm`·`make charts`. 서버: LB NIC 멤버 = VM의 `vm.config` 또는 `network.config`, `k8s credentials` CCM grant(`--external-network`·`k8s-cluster-read`) |
 | 88-10(웹) | eb770b16 + 리뷰 1(이 기록의 커밋) — 가지 `feat/plan88-web` | `/kubernetes`(레이블 `k8s.orbivisor.io/cluster`로 묶은 k8s 클러스터 표·넓은 서랍 VM·PV·LB 표·지우기 안내·빈 상태·옛 서버 안내·휴대폰 카드)·칩 "쿠버네티스가 관리 — <클러스터>"(VM 머리·LB 서랍·볼륨 줄)·지우기 확인 경고(VM·볼륨·LB·VM 일괄)·메뉴 문 `NavItem.vmLabel`(VM 목록 캐시)·팔레트 낱말·i18n ko/en·도움말. 이미지 README·`cluster-template-lab.yaml`은 Go 단계와 함께 |
 | 88-9 | 731c5af6 + 리뷰 1 419290e0(기록은 이 기록의 커밋) — 가지 `feat/plan88-capi` | `api/v1alpha1`(OrbivisorCluster·Machine·MachineTemplate·ClusterTemplate, 계약 v1beta2, 기본값·검증 웹훅, CRD 레이블)·`internal/controller`(Cluster: 자격·기능 `OrbivisorTooOld`·폴더·끝점 LB 또는 kube-vip·장애 영역·지우기 / Machine: 부트스트랩 기다림·`NameConflict`·복제 Task·영역 노드·켜기·providerID·주소·LB 멤버·지우기(PV 떼기만, 복제 디스크 지움)·`ipPoolRef` → `IPAddressClaim`)·`cmd/orbivisor-capi`·`config/`(kustomize)·`templates/`(metadata·components·`cluster-template{,-kube-vip,-crs,-lab}`)·`orbivisorctl k8s credentials` CAPI `cluster.read`·Makefile `generate`·`release-manifests`·`envtest`·CI envtest·clusterctl |
+| 88-11 | 7bc1dbe3·2400739e·846d49b2·a9a8caaa·788849cf·7e207f01 + 문서(이 기록의 커밋) | 실험실 e2e가 찾은 고침 셋(끝점 LB 폴더 `endpoint.loadBalancer.folder`·`ORBIVISOR_LB_FOLDER`, clusterctl이 받는 정식 이미지 이름, CAPI 토큰의 바깥 네트워크 `network.assign`)·`k8s/test/e2e`(빌드 태그 `e2e`)·`kvm-host.sh`·CI `k8s-kvm`(수동, `ci-probe/**`)·Makefile vet·lint에 e2e 태그·간헐 실패 `sweep_stops_leftover_helpers_and_removes_their_files` 고침·문서(`kubernetes.md` 새로·`k8s/images/README.md`·`access.md`·`folders.md`·`architecture.md`·용어집·`index.md`)·`data-format.txt` 판단 주석 |
 
 ### 88-1 — 설계와 달라진 점
 - **컨트롤러 id는 `vscsi0`**(버스 `vscsi0.0`): virt의 CD-ROM·씨앗 컨트롤러가 이미 `scsi0`(`virtio-scsi-pci,id=scsi0`, 맨 뒤)라 겹치지 않게 따로 두고
@@ -488,3 +489,65 @@ CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹
   레이블·컨테이너 `manager`·CRD 4, metadata) — 24 통과. 모듈 전체 `go test ./...`(88-5·88-6 포함) 통과. gofmt·`go vet`·staticcheck·govulncheck(호출되는 취약점 없음)·
   `go mod verify` 깨끗, `make generate`가 같은 파일을 냄, 이미지 `orbivisor-capi` linux/arm64 빌드.
 - Rust: `orbivisorctl` `cargo fmt --check`·clippy `-D warnings`·`k8s` 단위 4 통과. svc01 일반 시험은 돌리지 않았다(이 기록 뒤 — Rust 바뀜은 `orbivisorctl` 한 파일).
+
+### 88-11 — 설계와 달라진 점
+- **CAPI 끝점 LB 폴더**: `k8s credentials`의 CAPI 토큰은 `--lb-network` 폴더에서만 LB를 만들 수 있는데 `OrbivisorCluster`에 폴더 칸이 없어 루트에 만들려다 400
+  `folder_required`였다(88-9 envtest는 루트 grant라 못 봄). `spec.endpoint.loadBalancer.folder`(경로·id, `FolderByPath`)·템플릿 변수 `ORBIVISOR_LB_FOLDER`(셋 모두,
+  필수)를 더하고 envtest는 네트워크 폴더에만 `k8s-lb` grant로 바꿔 단언.
+- **CAPI 토큰의 바깥 네트워크**: 끝점 LB의 `externalNetwork`도 공급자 네트워크의 `network.assign`이 필요한데 CAPI grant에 `--external-network`가 빠져 403이었다
+  — CCM과 같이 `--network`·`--external-network`마다 `k8s-assign`(Rust 단위 시험 고침). 저장 자료형은 그대로라 `data-format.txt`는 판단 주석만.
+- **CAPI 이미지 이름**: clusterctl v1.14가 `orbivisor-capi:dev`를 "repository name must be canonical"로 거절 — 기본값 `docker.io/library/orbivisor-capi:dev`.
+- **노드 이미지**: 설계의 `volume download --template`은 없다. 있는 명령 넷(`volume import|download --source-format qcow2` → `vm create --disk` → `vm set --guest-agent on`
+  → `template convert`)으로 쓰고 실험실에서 그대로 했다(`k8s/images/README.md`). `scsi_controller`는 템플릿이 아니라 공급자가 복제마다 단다. image-builder 산출물은
+  실험실에서 만들지 않았다(클라우드 이미지 + `-lab` 템플릿).
+- **e2e가 노드에 이미지를 넣는 길**: 게시하지 않으므로 `E2E_NODE_IMAGES_URL`(`docker save` 묶음)을 `-lab`의 설치 줄 뒤 `ctr images import`로 덧붙이고, 끝점에
+  `externalNetwork`를 더한다(clusterctl이 주석을 지우고 키를 정렬하므로 `    loadBalancer:` 줄로 찾음). 관리 클러스터는 kind(svc01 root podman).
+- 시험 정리: 중간 단계가 실패하면 클러스터만 지워 CSI·CCM이 없어진 뒤라 PV·스냅샷·서비스 LB가 남았다 — 네임스페이스 지우기 정리를 먼저 등록(성공했으면 건너뜀).
+
+### 88-11 실험실 e2e (2026-12-06, svc01·svc02 Rocky 10 aarch64 TCG)
+- 배포: 이 가지 7bc1dbe3 빌드(svc01·svc02, 기능 넷 확인 — 빌드 4분 16초). 준비: svc01 NFS 풀 `e2e-nfs`, NAT 브리지 `k8sbr0`의 공급자 네트워크 `e2e-ext`, 라우터 뒤 SDN
+  `e2e-k8s`, 네트워크 폴더 `/k8s-e2e`, Ubuntu 24.04 arm64 클라우드 이미지 템플릿, kind v0.33.0 관리 클러스터(만들기 33초, `clusterctl init` 처음 약 50초). 노드: 제어부
+  2560 MiB·작업 2048 MiB·10 GiB(줄임). `orbivisorctl`은 고친 판(846d49b2)을 svc01에서 빌드해 썼다.
+- 실행 6번 — 앞 다섯은 고친 것을 찾았다: (1) clusterctl 정식 이름, (2) `patchClusterYAML`(주석이 사라짐), (3) 끝점 LB 폴더 400, (4) 끝점 바깥 VIP 403, (5) 차트를
+  macOS tar로 옮긴 `._*` 파일이 CRD로 읽힘(환경 탓, 저장소 무관), (6) 울타리 볼륨의 빈 format 400(시험 탓) — 그 실행에서 울타리 전 단계는 모두 통과했다.
+- **마지막 실행 통과**(`--- PASS: TestWorkloadCluster (1914.77s)`, 04:12~04:44 KST):
+
+| 단계 | 결과 | 시간 |
+|---|---|---|
+| `clusterctl init`(이미 깔림) | 통과 | 2초 |
+| 제어부 초기화(복제·켜기·부팅 때 패키지 설치·kubeadm) | 통과 | 8분 42초 |
+| CNI(flannel)·Secret·CCM·CSI 차트 | 통과 | 33초 |
+| 노드 2 Ready + CCM 초기화(providerID `orbivisor://<vm>`, uninitialized 테인트 없음) | 통과 | 7분 6초 |
+| PVC 쓰기·읽기(붙이기 → WWN으로 찾기 → 마운트, busybox 받기 포함) | 통과 | 1분 22초 |
+| 온라인 늘리기 1 → 2 GiB(`df`) | 통과 | 1분 25초 |
+| VolumeSnapshot 준비 | 통과 | 10초 |
+| 스냅샷에서 PVC + 읽기 | 통과 | 21초 |
+| 블록 PVC(`dd`) | 통과 | 10초 |
+| MachineDeployment 1 → 2 + 새 노드 초기화 | 통과 | 8분 26초 |
+| 다른 노드 VM에 PVC 다시 붙이기(떼기 → 붙이기, 볼륨 사용자 확인) | 통과 | 32초 |
+| `type: LoadBalancer` → Orbivisor LB(바깥 VIP 10.78.0.52) + curl | 통과 | 11초 + 7초 |
+| MachineDeployment 2 → 1 + curl | 통과 | 40초 + 20초 |
+| 울타리: B 클러스터 CSI 토큰의 볼륨을 A의 CSI 토큰이 지우기·붙이기 → 403 | 통과 | — |
+| 네임스페이스 지우기 → PV·스냅샷·서비스 LB 0 | 통과 | 0초(지우기 기다림 뒤) |
+| 클러스터 지우기 → 레이블 VM·볼륨·LB 0 | 통과 | 24초 |
+| 자격(사용자·토큰·grant·`k8s-*` 역할·폴더) 정리 | 통과 | — |
+
+- 확인된 것: aarch64 `virt` 게스트에서 CSI 노드 id(DMI `product_uuid`) = VM id이고 붙인 LUN을 WWN으로 찾음, 끝점 LB 바깥 VIP로 관리 클러스터가 API 서버에 닿음,
+  새 노드의 PV 노드 친화(영역)는 CCM이 레이블을 붙인 뒤 맞음(몇 초 `FailedScheduling`).
+- 확인하지 않은 것: x86(탐침 `k8s-kvm` — 돌리지 않음), kube-vip·CRS 템플릿, image-builder 이미지, `externalTrafficPolicy: Local`, 노드 로컬 풀, 제어부 3, 업그레이드
+  롤링, 실행 중 가운데 떼기(서버 시험만), RBD·LVM·ZFS 풀(NFS만).
+- 정리: 작업 클러스터·kind·자격 셋(e2e·e2e-b)·PV·스냅샷·LB·템플릿·볼륨·라우터·네트워크 둘·네트워크 폴더·풀·svc01 physnet·게이트웨이·관리자 토큰, svc01 NFS 내보내기·
+  `nfs-server` 멈춤(원래 꺼짐)·브리지·nft 표(`k8se2e`·podman의 `netavark`)·firewalld·`ip_forward` 0·podman(`dnf history undo`)·컨테이너 저장소·`~/e2e` 모두 지움. 실패한
+  실행 뒤 남은 PV 셋·스냅샷·LB는 손으로 지웠다. 실험실 VM은 `test-vm`·`sus78`만 남음.
+
+### 88-11 시험
+- 이 Mac: `cargo fmt --check`·clippy `--workspace --all-targets -D warnings` 깨끗, `orbivisorctl` `k8s` 4·`orbivisord` `data_format` 3·driver
+  `sweep_stops_leftover_helpers_and_removes_their_files` 통과. `make -C k8s fmt vet lint vuln charts test-devserver`(e2e 태그 vet·staticcheck 포함) 통과 — controller envtest
+  24.8초(끝점 LB 폴더 단언), templates 고정물. 웹은 바뀌지 않음.
+- svc01 일반 시험: 아래.
+
+### 88-11 열린 일
+- 탐침 `k8s-kvm`(x86 KVM)을 `ci-probe/**` 가지에서 한 번 돌리기 — 작업은 만들었지만 돌려 보지 않았다(`kvm-host.sh` 포함).
+- main 합치기와 GitHub CI(`k8s`·`terraform`·`check`) — 이 가지는 밀지 않았다.
+- 실험실 배포판은 7bc1dbe3 빌드다. 846d49b2(CLI grant)는 svc01에서 따로 빌드한 `orbivisorctl`로만 썼고 노드 패키지에는 없다.
+- 확인하지 않은 것(위 목록), 배치 고정(88-9), 자격 꾸러미 지우기 명령 없음, 레지스트리 게시.

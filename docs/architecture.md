@@ -59,6 +59,7 @@ CLI `orbivisorctl`이나 그 데몬이 내장한 웹 UI로 한다.
 | HA | 리스 + watchdog·IPMI/Redfish 펜싱, 기본 복구 약 22초 | watchdog 펜싱, 보통 2분 안팎 | HA 에이전트·하트비트 데이터스토어 |
 | SDN | 브리지·VLAN·정적 VXLAN, nftables 보안 그룹, OVN SDN(논리 스위치·IPAM·DHCP 계획 65, 공급자 네트워크·분산 라우터·게이트웨이 HA·SNAT·유동 IP·DHCPv6·RA·OVN ACL 보안 그룹 계획 66, OVN 부하 분산·NIC QoS·단순 → SDN 옮기기·OVN 접근 잠금·SDN 경보·토폴로지 계획 67 — 계획 78에서 세로 층 그림) | SDN(EVPN 포함) | NSX(따로) |
 | 선언형 운영 | YAML 매니페스트 `orbivisorctl apply·diff·plan·export`(서버가 계획, 적용 묶음·가지치기·드리프트), 같은 저장소의 Terraform/OpenTofu 공급자(레지스트리 게시 전), 리소스마다 설정 기록(누가·출처·사유)과 되돌리기·지운 것 살리기·한 시점으로 되돌리기, 클러스터가 조율하는 ACME API 인증서(계획 73) | 공식 Terraform 공급자 없음(커뮤니티), 노드마다 ACME, 설정 diff·되돌리기 없음 | 공식 Terraform 공급자(따로 판), PowerCLI·Ansible, VM 설정 되돌리기 없음, ACME 없음(VMCA) |
+| 쿠버네티스 | 같은 저장소의 CSI 드라이버(PV·스냅샷·블록·온라인 늘리기)·CCM(노드·`type: LoadBalancer` → OVN 부하 분산기)·Cluster API 공급자, 클러스터마다 범위 토큰 + 서버 쪽 레이블 울타리, 읽기 전용 `/kubernetes` 화면(계획 88 — [쿠버네티스](guide/kubernetes.md)) | 커뮤니티 CSI·CCM·CAPMox(LB 없음) | vSphere CSI·CPI·CAPV, LB는 NSX·AVI |
 | 백업 | 백업 풀(qcow2·증분 체인)과 백업 저장소(계획 68: 4 MiB 청크 중복 제거·노드 암호화·S3·검증·GC·라이브 복원·읽기 전용 붙이기), 랜섬웨어 대비(계획 78: 줄일 수 없는 백업 잠금, S3 객체 잠금 확인·시점 되돌리기, 의심 백업 탐지), 파일 단위 복원(계획 69: 일회용 도우미 VM, zip·tar.gz, 게스트 에이전트로 되돌려 쓰기), 따로 둘 서버 없음 | Proxmox Backup Server(따로) | VADP + 서드파티(Veeam 등) |
 
 Proxmox·vSphere 칸은 공개 문서의 일반적인 값이고 이 저장소에서 확인한 것이 아니다.
@@ -307,11 +308,12 @@ sequenceDiagram
 | `history` | (kind, id, revision) → 설정 기록 한 줄(lz4 JSON, 계획 73) |
 | `history_seq` | revision → (kind, id, at_ms, 줄 바이트) — 시간 차례 타임라인과 전역 보존 |
 
-- **리소스 47종** (`crates/orbivisor-types/src/resource.rs`의 `Kind`): Vm, StoragePool, Volume, Node, Task, User, ApiToken,
+- **리소스 52종** (`crates/orbivisor-types/src/resource.rs`의 `Kind`): Vm, StoragePool, Volume, Node, Task, User, ApiToken,
   Cluster, JoinToken, Network, Snapshot, SecurityGroup, Backup, BackupJob, VmImport, Settings, Realm, Remote, Session,
   VipHolder, HaGroup, PlacementRule, NodeFence, HaCheck, Ceph, AlertRule, NotificationTarget, Folder, Grant,
   AccessRole, Group, TwoFactor, CpuCatalog, Sdn, Router, FloatingIp, LoadBalancer, NetworkMigration, BackupStore(계획 68),
-  VmwareSource, VmwareMigration, VmwareVm, VmExport(계획 72), ApplySet, AcmeAccount, AcmeDns, Certificate(계획 73).
+  VmwareSource, VmwareMigration, VmwareVm, VmExport(계획 72), ApplySet, AcmeAccount, AcmeDns, Certificate(계획 73), RecoveryPlan, DrRun(계획 76), NodeHardware(계획 82), AiAssistant(계획 84),
+  VolumeSnapshot(계획 88).
 - 모든 리소스는 같은 봉투 `Resource<S,T> { id, name, revision, labels, spec, status }`다(`resource.rs:7-18`).
 - **revision은 클러스터 전체에 하나인 순서다.** 리소스의 `revision`은 마지막으로 바꾼 Raft 로그 index이고
   (`crates/orbivisor-cluster/src/state_machine.rs:381,419,427,443`), 목록의 revision은 `last_applied`다
@@ -1188,6 +1190,13 @@ flowchart LR
 볼륨은 Raft `Volume` 리소스이고, 실제 할당·지우기는 Task가 저장소 드라이버로 한다. VM 스냅샷은 `Snapshot` 리소스
 (VM마다 이름 하나)이고 예약 스냅샷은 리더의 `SnapshotScheduler`가 만든다(§4). LVM·ZFS·RBD 스냅샷은 raw가 필요하다.
 
+볼륨 하나의 스냅샷은 `VolumeSnapshot` 리소스다(계획 88, 기능 `volume-snapshots` — `/volume-snapshots`, 쿠버네티스 CSI의
+`VolumeSnapshot`이 이것). 만들기·지우기·스냅샷에서 볼륨 만들기·볼륨 복제는 같은 풀 안에서 Task로 하고, 스냅샷을 못 하는 풀은 400
+`snapshot_unsupported`다. 실행 중 VM에 볼륨을 붙이고 떼는 끝점(`POST`·`DELETE /vms/{vm}/disks`, 권한 `vm.disk`, 기능 `disk-attach`)은
+스펙에 디스크 한 줄을 더하고 빼는 것을 `vm-hotplug` Task로 하고, 디스크마다 serial·WWN(볼륨 id에서, 기능 `disk-ids`)과 virtio-scsi LUN을 준다.
+쿠버네티스 구성 요소는 따로 된 크레이트가 아니라 `k8s/` Go 모듈(CSI·CCM·Cluster API 공급자, `orbclient`가 REST API를 부름)이다
+— [쿠버네티스](guide/kubernetes.md).
+
 ### 10.3 백업과 복제
 
 - **백업**은 dir·NFS 풀의 `backups/{id}/`에 디스크마다 압축 qcow2, 펌웨어 변수, 매니페스트로 둔다
@@ -1844,10 +1853,12 @@ ACME로 자동 갱신할 수 있다(계획 73).
 - 클러스터 하나의 "기능 수준" 번호는 없다. 노드마다 자기 버전이 아는 **기능 문자열** 목록(`FEATURES`:
   `voter-limit`, `observer`, `multi-link`, `lease-liveness`, `shared-sessions`, `hotplug`, `folders`, `two-factor`,
   `metrics-history`, `vip`, `cpu-models`, `numa`, `sdn`, `sdn-routing`, `sdn-services`, `backup-store`, `file-restore`, `vm-check`, …,
-  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
+  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`, …, `disk-ids`, `disk-attach`, `volume-snapshots`, `k8s-integration`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
 - 새 기능을 쓰는 API는 `require_feature`로 **모든 노드**가 그 기능을 알리는지 보고, 아니면 **409 `cluster_upgrading`**을
   준다. `require_current`는 이 빌드보다 옛 노드가 있는지, `require_upgraded`는 버전이 없는 노드가 있는지 본다
   (`crates/orbivisor-api/src/cluster.rs:434-519`). 호출하는 곳은 약 100곳이다.
+- 바깥 구성 요소(쿠버네티스 CSI·CCM·Cluster API 공급자)는 `GET /cluster/features`(로그인한 누구나 — 클러스터 이름·판·모든 노드가
+  아는 기능의 교집합, 계획 88)로 확인한다. 이 끝점이 없는 옛 서버는 기능이 하나도 없는 것으로 본다.
 - 배경 루프도 같은 방식으로 옛 동작으로 돌아간다: `VoterKeeper`(`voter-limit`), 관찰 노드(`observer`), 리스 기반
   생존(`lease-liveness`, 없으면 Ping), 세션 공유(`shared-sessions`, 없으면 노드 메모리), 지표 기록 넘기기
   (`metrics-history`).

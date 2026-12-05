@@ -75,6 +75,23 @@
 | 붙지 않은 볼륨 | Unattached volumes | 어느 VM에도 붙지 않은 동안의 볼륨 GiB·시간(사용량 화면의 탭) |
 | 유지보수 | Maintenance | 노드 비운 상태 |
 
+## 쿠버네티스
+
+계획 88 — [쿠버네티스](kubernetes.md). 화면 문구는 `web/src/kubernetes/i18n`.
+
+| 한국어 | English | 뜻·쓰는 곳 |
+|---|---|---|
+| k8s 클러스터 | k8s cluster | Orbivisor VM 위의 쿠버네티스 클러스터. Orbivisor에는 따로 된 리소스가 없고 레이블 `k8s.orbivisor.io/cluster`와 폴더 `/k8s/<클러스터>`로 묶음 |
+| 관리 클러스터 / 작업 클러스터 | Management / workload cluster | Cluster API가 도는 클러스터(kind·k3s…) / Orbivisor VM으로 만든 클러스터 |
+| 제어부 / 작업 노드 | Control plane / Workers | 노드 VM의 역할(레이블 `k8s.orbivisor.io/role`) |
+| 영구 볼륨(PV) | Persistent volume (PV) | CSI 드라이버가 만든 Orbivisor 볼륨(레이블 `csi.orbivisor.io/pvc`) |
+| 서비스 부하 분산기 | Service load balancer | CCM이 `type: LoadBalancer` 서비스마다 만든 Orbivisor LB |
+| 쿠버네티스가 관리 | Managed by Kubernetes | 클러스터 레이블이 붙은 VM·볼륨·LB의 칩. 여기서 지우지 말고 쿠버네티스에서 |
+| 자격 꾸러미 | Credentials bundle | `orbivisorctl k8s credentials create`가 만드는 폴더·사용자 셋·grant·울타리 토큰과 Secret YAML |
+| 울타리 | Fence | 토큰 범위의 레이블(`scope.fence`): 그 레이블이 있는 객체만 바꾸고, 만드는 것에 그 레이블을 붙임. 어기면 403 `fence_violation` |
+| 디스크 붙이기·떼기 | Attach / detach disk | 실행 중 VM에 볼륨을 virtio-scsi LUN(또는 virtio-blk)으로. 권한 `vm.disk` |
+| 볼륨 스냅샷 | Volume snapshot | VM이 아닌 볼륨 하나의 스냅샷(`/volume-snapshots`) — CSI `VolumeSnapshot` |
+
 ## 화면 꾸미기와 설정
 
 | 한국어 | English | 뜻·쓰는 곳 |

@@ -152,6 +152,7 @@ orbivisorctl network create lan-a --bridge br0 --folder /teamA     # 네트워�
 | `system.read` | 보기: 목록·상세·watch·지표·작업·경보 |
 | `vm.create` · `vm.delete` | 그 폴더에 VM 만들기(새로·복원·복제·가져오기·배포 받기) · 지우기 |
 | `vm.config` | 스펙 바꾸기, CD, cloud-init, 펌웨어 초기화, 핫플러그, 템플릿으로 바꾸기·되돌리기, 게스트 비밀번호 |
+| `vm.disk` | 볼륨 붙이기·떼기만(`vm disk attach`·`detach`, 계획 88 — 쿠버네티스 CSI). 볼륨 풀의 `storage.allocate`도 필요. `vm.config`가 있으면 따로 없어도 됨 |
 | `vm.power` · `vm.console` | 켜기·끄기·재시작·에이전트 종료 · 콘솔 |
 | `vm.snapshot` · `vm.migrate` · `vm.clone` | 스냅샷 만들기·되돌리기·지우기 · 라이브·저장소 옮기기, 로컬 디스크 복제, 추천 적용 · 원본(템플릿) 쪽 복제·배포 |
 | `vm.dedicated` | 전용 CPU(`cpu.policy=dedicated`)나 hugepages가 있는 VM 만들기, 그 칸(정책·스레드·에뮬레이터·hugepages) 바꾸기, 그런 VM으로 복제·배포·가져오기·복원 — 새 VM의 폴더(바꾸기는 그 VM)에서 본다. `vm.create`·`vm.config`와 함께 필요하다([NUMA·전용 CPU·hugepages](vms.md#numa전용-cpuhugepages)) |

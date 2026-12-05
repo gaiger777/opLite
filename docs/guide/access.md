@@ -73,6 +73,14 @@ cargo build -p orbivisord --release --features web-ui     # web/dist를 바이�
   `orbivisorctl token list`·`orbivisorctl token delete`(웹: API 토큰 화면)로 따로 지운다. 관리자의 2단계 인증 초기화(`orbivisorctl user
   2fa-reset`)도 세션만 끝내고 토큰은 남긴다. 토큰을 좁게 쓰려면 [범위 토큰](folders.md#api-토큰의-범위)을 만든다. 열려 있는 콘솔(WebSocket)은 연결할
   때 한 번 인증하므로 비밀번호를 바꿔도 끊기지 않는다.
+- **토큰 만료·울타리**(계획 88, 기능 `k8s-integration`). 토큰에 만료(API `expires_at` — CLI는 `k8s credentials create --expires`만)를 줄 수 있고
+  지나면 **401** `token_expired`이며, 경보 조건 `token_expiring`(기본 30일 앞)이 알린다. 범위 토큰의 울타리(`scope.fence` — 레이블 1~4개)는 그 레이블이 붙은 VM·볼륨·볼륨
+  스냅샷·부하 분산기만 바꾸게 하고 새로 만드는 것에는 그 레이블을 붙인다. 어기면 **403** `fence_violation`(감사 로그에 남음).
+  쿠버네티스 구성 요소의 토큰이 이것을 쓴다 — 같은 풀·SDN을 나눠 쓰는 클러스터끼리 서로의 디스크를 지우거나 붙이지 못한다
+  ([토큰의 범위](folders.md#api-토큰의-범위), [쿠버네티스 자격 꾸러미](kubernetes.md#자격-꾸러미)).
+- **`vm.disk`**(계획 88). 실행 중이든 꺼졌든 VM에 볼륨을 붙이고 떼기만 하는 권한(`orbivisorctl vm disk attach|detach`,
+  `POST`·`DELETE /vms/{vm}/disks`) — 스펙의 다른 칸(CPU·메모리·NIC)은 `vm.config`다. `vm.config`가 있으면 이것도 된다. 볼륨 풀의
+  `storage.allocate`도 필요하다. 내장 `operator`·`admin`에 있고 `viewer`에 없다. CSI 드라이버의 토큰은 `vm.config` 없이 이것만 가진다.
 
 ## 외부 인증(LDAP)
 
