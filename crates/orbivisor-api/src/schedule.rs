@@ -398,6 +398,7 @@ mod tests {
         let mut vm: Vm = Resource::new(
             "web",
             VmSpec {
+                scsi_controller: false,
                 hugepages: None,
                 numa: None,
                 cpu: CpuSpec {
@@ -414,6 +415,8 @@ mod tests {
                 firmware: Default::default(),
                 machine: MachineType::Virt,
                 disks: vec![DiskSpec {
+                    serial: None,
+                    wwn: None,
                     volume: "root".into(),
                     bus: DiskBus::VirtioBlk,
                     boot_order: None,

@@ -672,6 +672,8 @@ fn add_vms(
                 },
             );
             spec.disks.push(DiskSpec {
+                serial: None,
+                wwn: None,
                 volume: volume.name.clone(),
                 bus: DiskBus::VirtioBlk,
                 boot_order: None,

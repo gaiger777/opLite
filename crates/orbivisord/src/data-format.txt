@@ -80,3 +80,6 @@
 # 이웃에서 다시 받는다. 노드 쪽 metering/open.json도 자체 판 1(남의 것·모르는 판은 버림).
 # 계획 84-9: 시뮬레이션 응답 SimRefused의 code·params(비우기의 못 옮기는 까닭 — 선택 칸, API 보기 타입이고 앞 판은 모르는 칸을 버린다) — 같은 번호
 1 a12c9c1c47218bb1a2adb10745ec01289d58f7e46128ac08e1f273a1aaf0b196
+# 계획 88-1: DiskSpec.serial·wwn(선택 칸, WWN은 "0x…" 문자열), DiskBus::Scsi, VmSpec.scsi_controller, HotplugLayout.scsi_controller(배치의 scsi 디스크 포트 자리 NO_PORT=255) —
+# 모두 비면 쓰지 않아 옛 모양 그대로이고, 쓰는 스펙은 기능 상수 disk-ids가 모든 노드에 있을 때만 받으므로 섞인 판에서 옛 노드가 읽지 않음 → 같은 번호
+1 a4d2a68610b1cd5a75a5b61c8fc3d601f96acffdae2384032841c632b8505845

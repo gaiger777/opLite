@@ -803,6 +803,8 @@ async fn ha_vm_reassigned_while_reattaching_is_not_started() {
     env.cluster.create(&volume).await.unwrap();
     let mut vm = ha_vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        serial: None,
+        wwn: None,
         volume: "root".into(),
         bus: DiskBus::VirtioBlk,
         boot_order: Some(1),
@@ -879,6 +881,7 @@ async fn received_ha_vm_is_continued_only_with_the_lease() {
         .await
         .unwrap();
     let spec = VmRuntimeSpec {
+        scsi_controller: false,
         id: vm.id,
         name: vm.name.clone(),
         cpu: vm.spec.cpu.clone(),
@@ -1565,6 +1568,8 @@ async fn start_with_disk(storage: &Arc<GateStorage>) -> (Env, Ha, Vm) {
     env.cluster.create(&volume).await.unwrap();
     let mut vm = ha_vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        serial: None,
+        wwn: None,
         volume: "root".into(),
         bus: DiskBus::VirtioBlk,
         boot_order: Some(1),

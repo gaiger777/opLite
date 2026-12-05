@@ -650,6 +650,7 @@ mod tests {
 
     fn vm(cores: u16, policy: CpuPolicy) -> Vm {
         let spec = VmSpec {
+            scsi_controller: false,
             hugepages: None,
             numa: None,
             cpu: CpuSpec {

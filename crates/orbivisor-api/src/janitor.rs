@@ -672,6 +672,7 @@ mod tests {
                 description: String::new(),
                 scheduled: false,
                 vm_spec: VmSpec {
+                    scsi_controller: false,
                     hugepages: None,
                     numa: None,
                     cpu: CpuSpec {

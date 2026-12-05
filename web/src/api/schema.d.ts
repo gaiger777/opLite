@@ -9808,6 +9808,11 @@ export interface components {
                 replication?: components["schemas"]["ReplicationTarget"][];
                 restart?: components["schemas"]["RestartPolicy"];
                 /**
+                 * @description scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+                 *     디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+                 */
+                scsi_controller?: boolean;
+                /**
                  * @description Secure Boot(계획 59): Microsoft 키를 등록한 UEFI 변수로 켜는 secure-boot 펌웨어(x86_64는 SMM). UEFI VM만 쓸 수
                  *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
@@ -9977,7 +9982,7 @@ export interface components {
         /** @enum {string} */
         Direction: "in" | "out";
         /** @enum {string} */
-        DiskBus: "virtio-blk" | "sata";
+        DiskBus: "virtio-blk" | "sata" | "scsi";
         /** @description 노드 로컬 풀이 놓인 디스크(파일시스템·장치) 하나. 그 위의 풀을 모아 한 번 센다. */
         DiskCapacity: {
             /**
@@ -10031,8 +10036,20 @@ export interface components {
             /** Format: int32 */
             boot_order?: number | null;
             bus: components["schemas"]["DiskBus"];
+            /**
+             * @description 게스트가 보는 디스크 serial(계획 88, 1~20자 `[A-Za-z0-9._-]`). 리눅스 게스트는 `/dev/disk/by-id/virtio-<serial>`
+             *     (virtio-blk)·`scsi-0QEMU_QEMU_HARDDISK_<serial>`(scsi)로 찾는다. 없으면 달지 않고(지금 명령줄 그대로) 쓰지 않아 옛 노드도
+             *     VM을 푼다.
+             */
+            serial?: string;
             /** @description Volume 리소스 이름 */
             volume: string;
+            /**
+             * @description 게스트가 보는 WWN(계획 88, NAA-5 — 16진 16자리이고 첫 자리가 5, JSON은 `"0x5…"` 문자열). scsi 디스크만 단다
+             *     (`/dev/disk/by-id/wwn-0x…`), SATA는 받지 않는다. 없으면 쓰지 않는다.
+             * @example 0x5000000000000001
+             */
+            wwn?: string;
         };
         /** @description 디스크를 OSD로 쓸 수 있는지 */
         DiskState: {
@@ -11976,7 +11993,7 @@ export interface components {
              * @description 켤 때 단 NIC 수. 이 뒤의 NIC는 실행 중 붙인 것이다.
              */
             boot_nics: number;
-            /** @description 실행 중 붙인 디스크(순번 `boot_disks`부터)마다 그 루트 포트 */
+            /** @description 실행 중 붙인 디스크(순번 `boot_disks`부터)마다 그 루트 포트. scsi 디스크는 루트 포트를 쓰지 않아 255(`NO_PORT`)다. */
             disk_ports?: number[];
             /**
              * Format: int32
@@ -11995,6 +12012,11 @@ export interface components {
              * @description 빈 루트 포트 수(`hp0`부터)
              */
             ports: number;
+            /**
+             * @description 켤 때 virtio-scsi 디스크 컨트롤러(`vscsi0`)를 두었다(계획 88). 실행 중 scsi 디스크는 이것이 있어야 붙이고, 마이그레이션
+             *     대상도 같은 컨트롤러로 켠다. 거짓이면 쓰지 않는다.
+             */
+            scsi_controller?: boolean;
             /**
              * Format: int32
              * @description 지금 켜진 vCPU 수(켤 때 수 이상, 상한 이하)
@@ -14531,6 +14553,11 @@ export interface components {
                      */
                     replication?: components["schemas"]["ReplicationTarget"][];
                     restart?: components["schemas"]["RestartPolicy"];
+                    /**
+                     * @description scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+                     *     디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+                     */
+                    scsi_controller?: boolean;
                     /**
                      * @description Secure Boot(계획 59): Microsoft 키를 등록한 UEFI 변수로 켜는 secure-boot 펌웨어(x86_64는 SMM). UEFI VM만 쓸 수
                      *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
@@ -20534,6 +20561,11 @@ export interface components {
                 replication?: components["schemas"]["ReplicationTarget"][];
                 restart?: components["schemas"]["RestartPolicy"];
                 /**
+                 * @description scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+                 *     디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+                 */
+                scsi_controller?: boolean;
+                /**
                  * @description Secure Boot(계획 59): Microsoft 키를 등록한 UEFI 변수로 켜는 secure-boot 펌웨어(x86_64는 SMM). UEFI VM만 쓸 수
                  *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
@@ -23919,6 +23951,11 @@ export interface components {
                 replication?: components["schemas"]["ReplicationTarget"][];
                 restart?: components["schemas"]["RestartPolicy"];
                 /**
+                 * @description scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+                 *     디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+                 */
+                scsi_controller?: boolean;
+                /**
                  * @description Secure Boot(계획 59): Microsoft 키를 등록한 UEFI 변수로 켜는 secure-boot 펌웨어(x86_64는 SMM). UEFI VM만 쓸 수
                  *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
                  */
@@ -24828,6 +24865,11 @@ export interface components {
              */
             replication?: components["schemas"]["ReplicationTarget"][];
             restart?: components["schemas"]["RestartPolicy"];
+            /**
+             * @description scsi 디스크가 없어도 virtio-scsi 컨트롤러를 켤 때 둔다(계획 88): 켠 뒤 scsi 디스크를 실행 중에 붙이려면 필요하다. scsi
+             *     디스크가 있으면 늘 둔다. 실행 중에 바꾸면 다음 재시작 때 적용한다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.
+             */
+            scsi_controller?: boolean;
             /**
              * @description Secure Boot(계획 59): Microsoft 키를 등록한 UEFI 변수로 켜는 secure-boot 펌웨어(x86_64는 SMM). UEFI VM만 쓸 수
              *     있다. 거짓이면 쓰지 않아 옛 노드도 VM을 푼다.

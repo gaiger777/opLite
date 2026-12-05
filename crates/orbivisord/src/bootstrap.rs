@@ -1005,7 +1005,8 @@ pub(crate) mod tests {
                 "hardware-health",
                 "ai-assistant",
                 "metering",
-                "overcommit"
+                "overcommit",
+                "disk-ids"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1078,7 +1079,8 @@ pub(crate) mod tests {
                 "hardware-health",
                 "ai-assistant",
                 "metering",
-                "overcommit"
+                "overcommit",
+                "disk-ids"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1170,7 +1172,8 @@ pub(crate) mod tests {
                 "hardware-health",
                 "ai-assistant",
                 "metering",
-                "overcommit"
+                "overcommit",
+                "disk-ids"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1442,6 +1445,7 @@ pub(crate) mod tests {
                     "ai-assistant",
                     "metering",
                     "overcommit",
+                    "disk-ids",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

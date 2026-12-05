@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::cloud_init;
 use crate::cpu::ResolvedCpu;
 use crate::node::{HOTPLUG, Node, NodeHotplug};
-use crate::runtime::{HOTPLUG_PORTS, HotplugLayout};
+use crate::runtime::{HOTPLUG_PORTS, HotplugLayout, NO_PORT};
 use crate::vm::{
     CpuSpec, DiskBus, NicSpec, PendingChange, PendingReason, RunningHardware, Vm, VmSpec,
 };
@@ -69,6 +69,11 @@ pub enum DeviceError {
     /// 빈 루트 포트가 없다.
     #[error("no free hotplug port")]
     NoFreePort,
+    /// scsi 디스크 붙이기인데 virtio-scsi 디스크 컨트롤러 없이 켠 VM(계획 88)
+    #[error(
+        "the VM was started without a SCSI controller; set scsi_controller and restart it to add SCSI disks while it runs"
+    )]
+    NoScsiController,
 }
 
 /// 보류 이유의 설명
@@ -149,6 +154,7 @@ impl RunningHardware {
             hw.cpu.max_vcpus = spec.cpu.max_vcpus;
         }
         let layout = HotplugLayout {
+            scsi_controller: spec.wants_scsi_controller(),
             vcpus: u16::try_from(spec.cpu.vcpus()).unwrap_or(u16::MAX),
             max_memory_mib: match spec.max_memory_mib {
                 Some(max) if memory_hotplug(spec, caps) => max,
@@ -319,6 +325,10 @@ fn plan_devices(
     {
         return Err(DeviceError::SataDisk(sata.volume.clone()));
     }
+    let scsi_added = disks
+        .added
+        .iter()
+        .any(|&i| spec.disks[i].bus == DiskBus::Scsi);
     // CD-ROM 드라이브(컨트롤러 포트)는 켤 때만 정해지고, 매체만 실행 중에 바꾼다.
     if spec.cdroms.len() != hw.cdroms.len() {
         return Err(DeviceError::Changed("add or remove CD-ROM drives".into()));
@@ -354,7 +364,10 @@ fn plan_devices(
     let Some(layout) = layout else {
         return Err(DeviceError::NoLayout);
     };
-    // 떼는 장치의 포트는 비고, 붙이는 장치는 가장 작은 빈 포트부터 쓴다.
+    if scsi_added && !layout.scsi_controller {
+        return Err(DeviceError::NoScsiController);
+    }
+    // 떼는 장치의 포트는 비고, 붙이는 장치는 가장 작은 빈 포트부터 쓴다. scsi 디스크는 포트를 쓰지 않는다(LUN).
     let port_of = |ports: &[u8], boot: usize, i: usize| ports.get(i.wrapping_sub(boot)).copied();
     let mut used: BTreeSet<u8> = layout
         .disk_ports
@@ -374,7 +387,11 @@ fn plan_devices(
     }
     let mut free = (0..layout.ports).filter(|p| !used.contains(p));
     for &index in &disks.added {
-        let port = free.next().ok_or(DeviceError::NoFreePort)?;
+        let port = if spec.disks[index].bus == DiskBus::Scsi {
+            NO_PORT
+        } else {
+            free.next().ok_or(DeviceError::NoFreePort)?
+        };
         steps.push(Step::AddDisk { index, port });
     }
     for &index in &nics.added {
@@ -581,6 +598,7 @@ pub fn hardware_changed(old: &VmSpec, new: &VmSpec) -> bool {
         || old.agent_channel() != new.agent_channel()
         || old.numa != new.numa
         || old.hugepages != new.hugepages
+        || old.scsi_controller != new.scsi_controller
 }
 
 /// 같은 NIC 장치인지(보안 그룹은 방화벽 규칙이라 견주지 않는다)
@@ -711,8 +729,19 @@ fn changes(
             None,
         ));
     }
-    // TPM·Secure Boot·게스트 에이전트 채널(계획 59)은 QEMU를 켤 때만 단다.
+    // TPM·Secure Boot·게스트 에이전트 채널(계획 59)과 virtio-scsi 디스크 컨트롤러(계획 88)는 QEMU를 켤 때만 단다.
     let on = |b: bool| if b { "on" } else { "off" }.to_string();
+    if let Some(layout) = &hw.layout
+        && spec.wants_scsi_controller() != layout.scsi_controller
+    {
+        pending.push(change(
+            "scsi_controller",
+            on(layout.scsi_controller),
+            on(spec.wants_scsi_controller()),
+            PendingReason::Restart,
+            None,
+        ));
+    }
     if spec.tpm != hw.tpm {
         pending.push(change(
             "tpm",
@@ -943,6 +972,8 @@ mod tests {
 
     fn disk(volume: &str) -> DiskSpec {
         DiskSpec {
+            serial: None,
+            wwn: None,
             volume: volume.into(),
             bus: DiskBus::VirtioBlk,
             boot_order: None,
@@ -1295,6 +1326,104 @@ mod tests {
         assert_eq!(
             (pending[1].running.as_str(), pending[1].wanted.as_str()),
             ("q35", "virt")
+        );
+    }
+
+    fn scsi(volume: &str) -> DiskSpec {
+        DiskSpec {
+            bus: DiskBus::Scsi,
+            serial: Some(format!("s-{volume}")),
+            ..disk(volume)
+        }
+    }
+
+    /// 계획 88: scsi 디스크는 루트 포트를 먹지 않고(LUN) 컨트롤러를 두고 켠 VM에만 붙는다.
+    #[test]
+    fn scsi_disks_need_the_controller_but_no_port() {
+        let mut s = spec();
+        s.disks.push(scsi("pv-a"));
+        // 컨트롤러 없이 켠 VM
+        let hw = started(&spec(), ALL);
+        assert!(!hw.layout.as_ref().unwrap().scsi_controller);
+        assert_eq!(
+            plan(VM, "web", &s, &hw, ALL),
+            Err(DeviceError::NoScsiController)
+        );
+        // 컨트롤러를 두고 켠 VM: 포트 8개가 다 차도 scsi는 붙는다.
+        let mut base = spec();
+        base.scsi_controller = true;
+        let mut hw = started(&base, ALL);
+        assert!(hw.layout.as_ref().unwrap().scsi_controller);
+        layout(&mut hw).ports = 0;
+        let mut s = base.clone();
+        s.disks.push(scsi("pv-a"));
+        s.disks.push(scsi("pv-b"));
+        assert_eq!(
+            plan(VM, "web", &s, &hw, ALL).unwrap().steps,
+            [
+                Step::AddDisk {
+                    index: 1,
+                    port: NO_PORT
+                },
+                Step::AddDisk {
+                    index: 2,
+                    port: NO_PORT
+                }
+            ]
+        );
+        // virtio-blk는 그대로 포트가 든다.
+        s.disks.push(disk("data"));
+        assert_eq!(plan(VM, "web", &s, &hw, ALL), Err(DeviceError::NoFreePort));
+        // scsi 디스크가 있으면 컨트롤러를 둔다.
+        let mut with_disk = spec();
+        with_disk.disks.push(scsi("pv-a"));
+        assert!(started(&with_disk, ALL).layout.unwrap().scsi_controller);
+    }
+
+    /// 계획 88: 도는 VM의 `scsi_controller`를 바꾸면 다음 재시작 때 적용한다(보류). 바꾸지 않으면 보류가 없다.
+    #[test]
+    fn the_scsi_controller_changes_at_the_next_restart() {
+        let hw = started(&spec(), ALL);
+        let mut s = spec();
+        assert!(only_pending(plan(VM, "web", &s, &hw, ALL).unwrap()).is_empty());
+        s.scsi_controller = true;
+        assert!(hardware_changed(&spec(), &s));
+        let pending = only_pending(plan(VM, "web", &s, &hw, ALL).unwrap());
+        assert_eq!(
+            reasons(&pending),
+            [("scsi_controller", PendingReason::Restart)]
+        );
+        assert_eq!(
+            (pending[0].running.as_str(), pending[0].wanted.as_str()),
+            ("off", "on")
+        );
+        // 거꾸로도
+        let hw = started(&s, ALL);
+        let pending = only_pending(plan(VM, "web", &spec(), &hw, ALL).unwrap());
+        assert_eq!(
+            reasons(&pending),
+            [("scsi_controller", PendingReason::Restart)]
+        );
+        // 배치 없이 켠 VM은 셈하지 않는다(장치 규칙과 같음).
+        let legacy = RunningHardware::legacy(&spec());
+        let plan = plan_resources(VM, "web", &s, &legacy, ALL);
+        assert!(!plan.pending.iter().any(|p| p.field == "scsi_controller"));
+    }
+
+    /// 계획 88: 배치의 `scsi_controller`는 거짓이면 쓰지 않아 옛 기록과 바이트가 같고, 참이면 오간다.
+    #[test]
+    fn the_layout_scsi_controller_round_trips() {
+        let hw = started(&spec(), ALL);
+        let json = serde_json::to_value(hw.layout.as_ref().unwrap()).unwrap();
+        assert!(json.get("scsi_controller").is_none());
+        let mut s = spec();
+        s.scsi_controller = true;
+        let layout = started(&s, ALL).layout.unwrap();
+        let json = serde_json::to_value(&layout).unwrap();
+        assert_eq!(json["scsi_controller"], true);
+        assert_eq!(
+            serde_json::from_value::<HotplugLayout>(json).unwrap(),
+            layout
         );
     }
 
@@ -2089,6 +2218,8 @@ mod tests {
         want.cpu.cores = 4;
         want.cdroms[0].iso = Some("alpine".into());
         want.disks.push(DiskSpec {
+            serial: None,
+            wwn: None,
             volume: "data".into(),
             bus: DiskBus::VirtioBlk,
             boot_order: None,

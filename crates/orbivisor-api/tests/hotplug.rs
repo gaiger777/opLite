@@ -148,6 +148,8 @@ fn failed(task: &Value) -> String {
 
 fn disk(volume: &str) -> DiskSpec {
     DiskSpec {
+        serial: None,
+        wwn: None,
         volume: volume.into(),
         bus: DiskBus::VirtioBlk,
         boot_order: None,

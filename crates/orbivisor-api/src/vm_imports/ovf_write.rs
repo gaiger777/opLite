@@ -357,6 +357,8 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, bus)| DiskSpec {
+                serial: None,
+                wwn: None,
                 volume: format!("web-disk{i}"),
                 bus: *bus,
                 boot_order: None,

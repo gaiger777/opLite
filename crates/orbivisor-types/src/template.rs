@@ -331,6 +331,7 @@ impl TemplateDraft {
     /// 꺼진 템플릿 VM 스펙
     pub fn vm_spec(&self, volume: &str) -> Result<VmSpec, TemplateError> {
         let spec = VmSpec {
+            scsi_controller: false,
             hugepages: self.hugepages,
             numa: self.numa.clone(),
             cpu: CpuSpec {
@@ -348,6 +349,8 @@ impl TemplateDraft {
             firmware: self.firmware.unwrap_or_default(),
             machine: self.machine.unwrap_or_else(|| Arch::native().machine()),
             disks: vec![DiskSpec {
+                serial: None,
+                wwn: None,
                 volume: volume.into(),
                 bus: DiskBus::VirtioBlk,
                 boot_order: Some(1),
@@ -651,6 +654,8 @@ mod tests {
         assert_eq!(
             spec.disks,
             [DiskSpec {
+                serial: None,
+                wwn: None,
                 volume: "ubuntu-24-04-arm64".into(),
                 bus: DiskBus::VirtioBlk,
                 boot_order: Some(1),

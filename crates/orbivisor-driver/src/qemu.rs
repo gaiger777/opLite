@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use orbivisor_qemu::cmdline::SCSI_CONTROLLER;
 use orbivisor_qemu::paths::MAX_SOCKET_PATH;
 use orbivisor_qemu::qga::{self, Session};
 use orbivisor_qemu::{
@@ -2492,9 +2493,9 @@ impl Hypervisor for QemuHypervisor {
         disk: &RuntimeDisk,
         port: u8,
     ) -> Result<AddOutcome, DriverError> {
-        if disk.bus != DiskBus::VirtioBlk {
+        if disk.bus == DiskBus::Sata {
             return Err(DriverError::InvalidSpec(
-                "only virtio-blk disks can be added while the VM is running".into(),
+                "only virtio-blk and SCSI disks can be added while the VM is running".into(),
             ));
         }
         let mut source = match disk.kind {
@@ -2541,10 +2542,23 @@ impl Hypervisor for QemuHypervisor {
             ImageFormat::Raw => "raw",
         };
         let mut opened = vec![file.clone()];
-        let mut dev = json!({
-            "driver": "virtio-blk-pci", "drive": node, "id": format!("disk{index}-dev"),
-            "bus": format!("hp{port}"),
-        });
+        let mut dev = match disk.bus {
+            // scsi LUN(계획 88): 루트 포트를 쓰지 않고 디스크 컨트롤러의 LUN = QEMU 번호(cmdline과 같다)
+            DiskBus::Scsi => json!({
+                "driver": "scsi-hd", "drive": node, "id": format!("disk{index}-dev"),
+                "bus": format!("{SCSI_CONTROLLER}.0"), "channel": 0, "scsi-id": 0, "lun": index,
+            }),
+            _ => json!({
+                "driver": "virtio-blk-pci", "drive": node, "id": format!("disk{index}-dev"),
+                "bus": format!("hp{port}"),
+            }),
+        };
+        if let Some(serial) = &disk.serial {
+            dev["serial"] = json!(serial);
+        }
+        if let (Some(wwn), DiskBus::Scsi) = (disk.wwn, disk.bus) {
+            dev["wwn"] = json!(wwn.0);
+        }
         if let Some(order) = disk.boot_order {
             dev["bootindex"] = json!(order);
         }
@@ -5077,6 +5091,7 @@ mod tests {
 
     fn spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            scsi_controller: false,
             id: Uuid::now_v7(),
             name: "t".into(),
             cpu: CpuSpec {
@@ -9409,6 +9424,8 @@ time.sleep(60)
 
     fn hot_disk(kind: DiskKind) -> RuntimeDisk {
         RuntimeDisk {
+            serial: None,
+            wwn: None,
             path: "/pools/a/hot.qcow2".into(),
             kind,
             rbd: None,

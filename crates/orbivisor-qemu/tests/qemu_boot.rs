@@ -20,6 +20,7 @@ fn host() -> HostProfile {
 
 fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        scsi_controller: false,
         id,
         name: "it-vm".into(),
         cpu: CpuSpec {
@@ -36,6 +37,8 @@ fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
         firmware: Firmware::Uefi,
         machine: Arch::native().machine(),
         disks: vec![RuntimeDisk {
+            serial: None,
+            wwn: None,
             path: disk,
             kind: DiskKind::File,
             rbd: None,

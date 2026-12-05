@@ -16,7 +16,7 @@ use orbivisor_types::guest::GuestInfo;
 use orbivisor_types::node::{FirmwareCaps, NodeHotplug};
 use orbivisor_types::replication::{MIGRATION_BITMAP_PREFIX, migration_bitmap};
 use orbivisor_types::runtime::{
-    ImageFormat, LiveRestoreDisk, RuntimeDisk, RuntimeMedium, RuntimeNic, RuntimePinning,
+    ImageFormat, LiveRestoreDisk, NO_PORT, RuntimeDisk, RuntimeMedium, RuntimeNic, RuntimePinning,
     VmRuntimeSpec,
 };
 use orbivisor_types::vm::{Arch, CpuSpec, DiskBus, MachineType, RunningHardware};
@@ -195,6 +195,8 @@ struct HotState {
     media: Vec<Option<PathBuf>>,
     /// 켤 때 넣은 cloud-init 씨앗
     seed: Option<CloudInitSeed>,
+    /// virtio-scsi 디스크 컨트롤러가 있다(계획 88). scsi 디스크는 루트 포트 대신 [`NO_PORT`]로 적는다(언제든 뗀다).
+    scsi: bool,
 }
 
 /// 게스트 에이전트가 `guest_ping`에 어떻게 답하는지([`MockHypervisor::set_guest_agent`])
@@ -1512,12 +1514,16 @@ impl MockHypervisor {
             ports?.get(i.checked_sub(boot)?).copied()
         };
         let mut devices = BTreeMap::new();
-        for i in 0..vm.disks.len() {
-            let p = port(
-                layout.map(|l| l.boot_disks),
-                layout.map(|l| &l.disk_ports),
-                i,
-            );
+        for (i, disk) in vm.disks.iter().enumerate() {
+            let p = if disk.bus == DiskBus::Scsi {
+                Some(NO_PORT)
+            } else {
+                port(
+                    layout.map(|l| l.boot_disks),
+                    layout.map(|l| &l.disk_ports),
+                    i,
+                )
+            };
             devices.insert(format!("disk{i}-dev"), p);
         }
         for i in 0..vm.nics.len() {
@@ -1546,6 +1552,7 @@ impl MockHypervisor {
                     .map(|c| c.medium.as_ref().map(|m| m.path.clone()))
                     .collect(),
                 seed: vm.cloud_init.clone(),
+                scsi: vm.scsi_controller || vm.disks.iter().any(|d| d.bus == DiskBus::Scsi),
             },
         );
         let formats: Vec<ImageFormat> = vm.disks.iter().map(|d| d.format).collect();
@@ -2932,16 +2939,28 @@ impl Hypervisor for MockHypervisor {
     ) -> Result<AddOutcome, DriverError> {
         let mut st = self.state.lock().unwrap();
         Self::hotplug_call(&mut st, HotplugCall::AddDisk { id, index, port })?;
-        if disk.bus != DiskBus::VirtioBlk {
+        if disk.bus == DiskBus::Sata {
             return Err(DriverError::InvalidSpec(
-                "only virtio-blk disks can be added while the VM is running".into(),
+                "only virtio-blk and SCSI disks can be added while the VM is running".into(),
             ));
         }
         let dev = format!("disk{index}-dev");
         if Self::present(&st, id, &dev) {
             return Ok(AddOutcome::AlreadyPresent);
         }
-        Self::plug(&mut st, id, dev, port)?;
+        if disk.bus == DiskBus::Scsi {
+            // 실제 QEMU처럼 컨트롤러가 없으면 버스가 없다. LUN은 포트를 쓰지 않는다.
+            let hot = st.hot.entry(id).or_default();
+            if !hot.scsi {
+                return Err(qmp_error(
+                    "GenericError",
+                    format!("Bus '{}.0' not found", "vscsi0"),
+                ));
+            }
+            hot.devices.insert(dev, Some(NO_PORT));
+        } else {
+            Self::plug(&mut st, id, dev, port)?;
+        }
         let formats = st.disk_formats.entry(id).or_default();
         formats.truncate(index);
         formats.push(disk.format);
@@ -3245,6 +3264,7 @@ mod tests {
 
     fn spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            scsi_controller: false,
             id: Uuid::now_v7(),
             name: "t".into(),
             cpu: CpuSpec {
@@ -3687,6 +3707,8 @@ mod tests {
         use orbivisor_types::runtime::{DiskKind, RuntimeDisk};
         use orbivisor_types::vm::DiskBus;
         let disk = |format| RuntimeDisk {
+            serial: None,
+            wwn: None,
             path: PathBuf::from("/p/d"),
             kind: DiskKind::File,
             rbd: None,
@@ -4525,6 +4547,8 @@ mod tests {
 
     fn disk(format: ImageFormat) -> RuntimeDisk {
         RuntimeDisk {
+            serial: None,
+            wwn: None,
             path: "/pools/a/d.qcow2".into(),
             kind: orbivisor_types::runtime::DiskKind::File,
             rbd: None,
@@ -4556,6 +4580,7 @@ mod tests {
                 backend: orbivisor_types::runtime::NicBackend::User,
             }],
             hotplug: Some(orbivisor_types::runtime::HotplugLayout {
+                scsi_controller: false,
                 vcpus: 3,
                 max_memory_mib: 4096,
                 plugged_mib: 1024,

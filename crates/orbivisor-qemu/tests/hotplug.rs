@@ -25,6 +25,7 @@ fn host() -> HostProfile {
 /// 디스크 하나·NIC 하나(user)와 빈 루트 포트 8개, 상한 없음
 fn layout() -> HotplugLayout {
     HotplugLayout {
+        scsi_controller: false,
         vcpus: 1,
         max_memory_mib: 256,
         plugged_mib: 0,
@@ -38,6 +39,7 @@ fn layout() -> HotplugLayout {
 
 fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        scsi_controller: false,
         id,
         name: "it-hotplug".into(),
         cpu: CpuSpec {
@@ -54,6 +56,8 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
         firmware: Firmware::Uefi,
         machine: host.arch.machine(),
         disks: vec![RuntimeDisk {
+            serial: None,
+            wwn: None,
             path: disk,
             kind: DiskKind::File,
             rbd: None,

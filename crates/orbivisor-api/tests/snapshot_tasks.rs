@@ -1070,6 +1070,7 @@ async fn running_block_vm(env: &Env, admin: &Client, name: &str, disks: &[&str])
     let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
     let current = env.cluster.get::<VmSpec>(id).unwrap().unwrap();
     let runtime = VmRuntimeSpec {
+        scsi_controller: false,
         id,
         name: name.into(),
         cpu: current.spec.cpu.clone(),

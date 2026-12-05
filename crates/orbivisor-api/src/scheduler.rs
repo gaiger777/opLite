@@ -1670,6 +1670,7 @@ mod tests {
 
     fn spec(memory_mib: u32, node: Option<Uuid>, power: PowerState) -> VmSpec {
         VmSpec {
+            scsi_controller: false,
             hugepages: None,
             numa: None,
             cpu: CpuSpec {
@@ -1935,6 +1936,8 @@ mod tests {
         };
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            serial: None,
+            wwn: None,
             volume: "root".into(),
             bus: DiskBus::VirtioBlk,
             boot_order: Some(1),
@@ -2347,6 +2350,8 @@ mod tests {
         let small = node(1024);
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            serial: None,
+            wwn: None,
             volume: "root".into(),
             bus: DiskBus::VirtioBlk,
             boot_order: Some(1),
@@ -2422,6 +2427,8 @@ mod tests {
         let (a, b) = (node(4096), node(4096));
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            serial: None,
+            wwn: None,
             volume: "root".into(),
             bus: DiskBus::VirtioBlk,
             boot_order: None,
@@ -2481,6 +2488,8 @@ mod tests {
         let mut me = spec(512, Some(node1.id), PowerState::Running);
         for name in ["root", "data", "shared"] {
             me.disks.push(DiskSpec {
+                serial: None,
+                wwn: None,
                 volume: name.into(),
                 bus: DiskBus::VirtioBlk,
                 boot_order: None,
@@ -2576,6 +2585,8 @@ mod tests {
         target.name = "node2".into();
         let mut me = spec(512, Some(source.id), PowerState::Running);
         me.disks.push(DiskSpec {
+            serial: None,
+            wwn: None,
             volume: "root".into(),
             bus: DiskBus::VirtioBlk,
             boot_order: Some(1),
@@ -2625,6 +2636,8 @@ mod tests {
         let other = node(4096);
         let mut me = spec(512, Some(source.id), PowerState::Running);
         me.disks.push(DiskSpec {
+            serial: None,
+            wwn: None,
             volume: "root".into(),
             bus: DiskBus::VirtioBlk,
             boot_order: Some(1),
@@ -2941,6 +2954,8 @@ mod tests {
         };
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            serial: None,
+            wwn: None,
             volume: "root".into(),
             bus: DiskBus::VirtioBlk,
             boot_order: Some(1),

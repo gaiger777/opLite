@@ -16,7 +16,7 @@ use orbivisor_types::crypt::{CRYPT_SALT_CHARS, sha512_crypt};
 use orbivisor_types::hotplug;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
-    AI_ASSISTANT, FAST_HA, FOLDERS, GUEST_AGENT, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA,
+    AI_ASSISTANT, DISK_IDS, FAST_HA, FOLDERS, GUEST_AGENT, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA,
     NODE_REPLICATION, Node, NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
 };
 use orbivisor_types::placement::PlacementRuleSpec;
@@ -348,6 +348,10 @@ pub(crate) fn prepare_with(
     }
     if spec.guest_agent.is_some() {
         require_feature(&state.cluster, GUEST_AGENT)?;
+    }
+    // 디스크 serial·WWN·scsi 버스·디스크 컨트롤러는 옛 노드가 풀지 못한다(계획 88).
+    if spec.uses_disk_ids() {
+        require_feature(&state.cluster, DISK_IDS)?;
     }
     // `host`·`max` 밖의 CPU 모델과 플래그는 옛 노드가 풀지 못한다(계획 63, 검증보다 먼저).
     crate::cpu::require_cpu_feature(&state.cluster, &spec.cpu.model, &spec.cpu.flags)?;
@@ -2094,6 +2098,13 @@ fn device_error(vm: &Vm, hw: &RunningHardware, e: hotplug::DeviceError) -> ApiEr
             format!(
                 "no free hotplug port ({} in use); restart VM {:?} to add more disks or NICs while it runs",
                 hw.layout.as_ref().map_or(0, |l| l.ports),
+                vm.name
+            ),
+        ),
+        DeviceError::NoScsiController => ApiError::conflict(
+            "hotplug_unavailable",
+            format!(
+                "VM {:?} was started without a SCSI controller; set scsi_controller and restart it once to add SCSI disks while it runs",
                 vm.name
             ),
         ),
