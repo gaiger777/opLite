@@ -803,6 +803,7 @@ async fn ha_vm_reassigned_while_reattaching_is_not_started() {
     env.cluster.create(&volume).await.unwrap();
     let mut vm = ha_vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        read_only: false,
         serial: None,
         wwn: None,
         volume: "root".into(),
@@ -1568,6 +1569,7 @@ async fn start_with_disk(storage: &Arc<GateStorage>) -> (Env, Ha, Vm) {
     env.cluster.create(&volume).await.unwrap();
     let mut vm = ha_vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        read_only: false,
         serial: None,
         wwn: None,
         volume: "root".into(),

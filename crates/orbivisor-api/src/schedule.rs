@@ -415,6 +415,7 @@ mod tests {
                 firmware: Default::default(),
                 machine: MachineType::Virt,
                 disks: vec![DiskSpec {
+                    read_only: false,
                     serial: None,
                     wwn: None,
                     volume: "root".into(),

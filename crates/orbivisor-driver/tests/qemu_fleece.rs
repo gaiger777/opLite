@@ -45,6 +45,7 @@ fn config(root: &Path) -> QemuConfig {
 
 fn disk(path: PathBuf, format: ImageFormat) -> RuntimeDisk {
     RuntimeDisk {
+        read_only: false,
         serial: None,
         wwn: None,
         path,

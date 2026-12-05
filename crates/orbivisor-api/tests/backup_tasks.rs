@@ -1213,6 +1213,7 @@ async fn a_disk_added_while_running_makes_the_next_backup_full() {
     assert!(current.status.hardware.as_ref().unwrap().layout.is_some());
     let mut spec = current.spec.clone();
     spec.disks.push(orbivisor_types::vm::DiskSpec {
+        read_only: false,
         serial: None,
         wwn: None,
         volume: "data".into(),

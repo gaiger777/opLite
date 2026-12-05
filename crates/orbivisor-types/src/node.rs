@@ -519,6 +519,7 @@ pub const FEATURES: &[&str] = &[
     METERING,
     OVERCOMMIT,
     DISK_IDS,
+    DISK_ATTACH,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -595,6 +596,10 @@ pub const OVERCOMMIT: &str = "overcommit";
 /// 디스크 serial·WWN, virtio-scsi 버스(`DiskBus::Scsi`)·디스크 컨트롤러(`VmSpec.scsi_controller`, 계획 88 §7.1). 옛 노드는 VM
 /// 스펙의 새 칸을 풀지 못하므로(`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const DISK_IDS: &str = "disk-ids";
+/// 볼륨 붙이기·떼기 끝점(`POST`·`DELETE /vms/{key}/disks`), 권한 `vm.disk`, 실행 중 가운데 디스크 떼기(배치의
+/// `disk_slots`)와 `DiskSpec.read_only`(계획 88 §7.2). 옛 노드는 배치·스펙의 새 칸과 권한 이름을 모르므로 모든 노드가 알릴 때만
+/// 받는다(409 `cluster_upgrading`).
+pub const DISK_ATTACH: &str = "disk-attach";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1310,7 +1315,8 @@ mod tests {
                 "ai-assistant",
                 "metering",
                 "overcommit",
-                "disk-ids"
+                "disk-ids",
+                "disk-attach"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1531,7 +1537,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&DISK_IDS));
+        assert_eq!(FEATURES.last(), Some(&DISK_ATTACH));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

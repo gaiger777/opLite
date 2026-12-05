@@ -148,6 +148,7 @@ fn failed(task: &Value) -> String {
 
 fn disk(volume: &str) -> DiskSpec {
     DiskSpec {
+        read_only: false,
         serial: None,
         wwn: None,
         volume: volume.into(),
@@ -1095,7 +1096,7 @@ async fn put_needs_unallocated_memory_to_grow_memory() {
     assert_eq!(env.hv.plugged_mib(id), Some(1024));
 }
 
-/// 디스크는 끝에 붙이고 실행 중 붙인 것만 뗀다. 나머지 디스크 변경은 409 `vm_running`이다.
+/// 디스크는 끝에 붙이고 실행 중 붙인 것만 뗀다(가운데서도 — 계획 88, `vm_disks.rs`). 나머지 디스크 변경은 409 `vm_running`이다.
 #[tokio::test]
 async fn put_adds_and_removes_disks_at_the_end_only() {
     let (env, _) = setup(ALL).await;
@@ -1110,12 +1111,6 @@ async fn put_adds_and_removes_disks_at_the_end_only() {
         (
             Box::new(|s: &mut VmSpec| s.disks.clear()) as Box<dyn Fn(&mut VmSpec)>,
             "cannot remove disk \"boot\" of VM \"web\" while it is running; only disks and NICs added at the end can be removed while it runs; stop it first",
-        ),
-        (
-            Box::new(|s: &mut VmSpec| {
-                s.disks.remove(1);
-            }),
-            "cannot remove disk \"data\" from the middle of VM \"web\" while it is running; only disks and NICs added at the end can be removed while it runs; stop it first",
         ),
         (
             Box::new(|s: &mut VmSpec| s.disks.swap(1, 2)),

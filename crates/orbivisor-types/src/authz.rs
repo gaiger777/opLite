@@ -123,6 +123,9 @@ privileges! {
     /// AI 운영 도우미 쓰기(계획 84, 루트만): 질문·대화·제안. 도구는 그 사람의 읽기 권한만큼만 본다. 비용이 드는 일이라
     /// viewer에는 없다(admin·operator 내장, 그 밖에는 grant로).
     AssistantUse = "assistant.use",
+    /// VM에 볼륨 붙이기·떼기만(계획 88 — `POST`·`DELETE /vms/{key}/disks`, 쿠버네티스 CSI가 쓴다). 스펙의 다른 칸은
+    /// `vm.config`다. operator에 있다.
+    VmDisk = "vm.disk",
 }
 
 impl Privilege {
@@ -286,6 +289,7 @@ pub fn builtin_privileges(role: Role) -> PrivSet {
                     StorageAllocate,
                     NetworkAssign,
                     AssistantUse,
+                    VmDisk,
                 ]
                 .into_iter()
                 .collect()
@@ -646,7 +650,7 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 30);
+        assert_eq!(Privilege::ALL.len(), 31);
         // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
@@ -655,8 +659,11 @@ mod tests {
         assert_eq!(Privilege::ALL[28], Privilege::BackupLock);
         assert_eq!(Privilege::BackupLock.as_str(), "backup.lock");
         // 계획 84
-        assert_eq!(Privilege::ALL.last(), Some(&Privilege::AssistantUse));
+        assert_eq!(Privilege::ALL[29], Privilege::AssistantUse);
         assert_eq!(Privilege::AssistantUse.as_str(), "assistant.use");
+        // 계획 88
+        assert_eq!(Privilege::ALL.last(), Some(&Privilege::VmDisk));
+        assert_eq!(Privilege::VmDisk.as_str(), "vm.disk");
         assert!(Privilege::ALL.len() <= 64);
         for (i, p) in Privilege::ALL.iter().enumerate() {
             assert_eq!(*p as usize, i);
@@ -781,6 +788,8 @@ mod tests {
         assert!(admin.contains(Privilege::AssistantUse));
         assert!(op.contains(Privilege::AssistantUse));
         assert!(!viewer.contains(Privilege::AssistantUse));
+        // 계획 88: `vm.disk`는 operator에 있다.
+        assert!(op.contains(Privilege::VmDisk) && !viewer.contains(Privilege::VmDisk));
     }
 
     /// 지금 `RoleAuthorizer::check`(orbivisor-api, 계획 61 끝)의 규칙을 여기 그대로 옮긴 것. orbivisor-api도 진짜 구현과

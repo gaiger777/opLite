@@ -2943,6 +2943,66 @@ enum VmDiskCmd {
         #[arg(long)]
         no_wait: bool,
     },
+    /// 볼륨을 붙인다(`POST /vms/{vm}/disks` — 멱등, 권한 `vm.disk`). serial·WWN을 주지 않으면 서버가 볼륨 id에서 채운다.
+    /// 버스를 주지 않으면 VM에 virtio-scsi 컨트롤러가 있으면 scsi, 아니면 virtio-blk다.
+    Attach {
+        vm: String,
+        /// 볼륨 이름 또는 id
+        volume: String,
+        #[arg(long, value_enum)]
+        bus: Option<AttachBus>,
+        #[arg(long)]
+        serial: Option<String>,
+        /// NAA-5 WWN(`0x5…`, scsi만)
+        #[arg(long)]
+        wwn: Option<String>,
+        #[arg(long)]
+        read_only: bool,
+        /// 실행 중인 VM의 핫플러그 Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 볼륨을 뗀다(`DELETE /vms/{vm}/disks/{volume}` — 멱등, 권한 `vm.disk`). 실행 중 붙인 디스크와 scsi 디스크는
+    /// 가운데서도 뗀다.
+    Detach {
+        vm: String,
+        /// 볼륨 이름 또는 id
+        volume: String,
+        /// 실행 중인 VM의 핫플러그 Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+}
+
+/// `vm disk attach`의 버스
+#[derive(Clone, Copy, ValueEnum)]
+enum AttachBus {
+    Scsi,
+    VirtioBlk,
+}
+
+/// `vm disk attach`의 본문
+fn disk_attach_body(
+    volume: &str,
+    bus: Option<AttachBus>,
+    serial: Option<&str>,
+    wwn: Option<&str>,
+    read_only: bool,
+) -> Value {
+    let mut body = json!({ "volume": volume });
+    if let Some(bus) = bus {
+        body["bus"] = json!(value_name(bus));
+    }
+    if let Some(serial) = serial {
+        body["serial"] = json!(serial);
+    }
+    if let Some(wwn) = wwn {
+        body["wwn"] = json!(wwn);
+    }
+    if read_only {
+        body["read_only"] = json!(true);
+    }
+    body
 }
 
 #[derive(Subcommand)]
@@ -10054,6 +10114,51 @@ async fn vm(
                     put_spec(client, &vm, |current| disk_remove_spec(current, &volume)).await?;
                 let done = format!("vm {vm}: disk {volume} removed");
                 hotplug_result(client, &vm, task, no_wait, &done, out).await?;
+            }
+            VmDiskCmd::Attach {
+                vm,
+                volume,
+                bus,
+                serial,
+                wwn,
+                read_only,
+                no_wait,
+            } => {
+                let body =
+                    disk_attach_body(&volume, bus, serial.as_deref(), wwn.as_deref(), read_only);
+                let r = client
+                    .request(Method::POST, &format!("/vms/{}/disks", seg(&vm)))
+                    .json(&body);
+                let (headers, got) = client.send_with_headers(r).await?;
+                let disk = &got["disk"];
+                let done = format!(
+                    "vm {vm}: disk {} attached ({}, serial {}{})",
+                    cell(&disk["volume"]),
+                    cell(&disk["bus"]),
+                    cell(&disk["serial"]),
+                    disk["wwn"]
+                        .as_str()
+                        .map(|w| format!(", WWN {w}"))
+                        .unwrap_or_default()
+                );
+                hotplug_result(client, &vm, task_header(&headers), no_wait, &done, out).await?;
+            }
+            VmDiskCmd::Detach {
+                vm,
+                volume,
+                no_wait,
+            } => {
+                let r = client.request(
+                    Method::DELETE,
+                    &format!("/vms/{}/disks/{}", seg(&vm), seg(&volume)),
+                );
+                let (headers, got) = client.send_with_headers(r).await?;
+                if got.is_null() {
+                    writeln!(out, "vm {vm}: disk {volume} is not attached")?;
+                } else {
+                    let done = format!("vm {vm}: disk {volume} detached");
+                    hotplug_result(client, &vm, task_header(&headers), no_wait, &done, out).await?;
+                }
             }
         },
         VmCmd::Nic { cmd } => match cmd {
@@ -18101,6 +18206,56 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             Cmd::Vm { cmd: VmCmd::Disk { cmd: VmDiskCmd::Add {
                 vm, volume, bus: DiskBus::Sata, boot_order: Some(2), no_wait: true
             } } } if vm == "web" && volume == "data"
+        ));
+        // 계획 88: 붙이기·떼기 끝점
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "vm",
+            "disk",
+            "attach",
+            "k8s-w1",
+            "pvc-1",
+            "--bus",
+            "scsi",
+            "--read-only",
+        ])
+        .unwrap();
+        let Cmd::Vm {
+            cmd:
+                VmCmd::Disk {
+                    cmd:
+                        VmDiskCmd::Attach {
+                            bus,
+                            serial,
+                            wwn,
+                            read_only,
+                            ..
+                        },
+                },
+        } = cli.cmd
+        else {
+            panic!("not vm disk attach");
+        };
+        assert_eq!(
+            disk_attach_body("pvc-1", bus, serial.as_deref(), wwn.as_deref(), read_only),
+            json!({ "volume": "pvc-1", "bus": "scsi", "read_only": true })
+        );
+        assert_eq!(
+            disk_attach_body(
+                "pvc-1",
+                None,
+                Some("ov1"),
+                Some("0x5000000000000001"),
+                false
+            ),
+            json!({ "volume": "pvc-1", "serial": "ov1", "wwn": "0x5000000000000001" })
+        );
+        let cli =
+            Cli::try_parse_from(["oplctl", "vm", "disk", "detach", "k8s-w1", "pvc-1"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Disk { cmd: VmDiskCmd::Detach { vm, volume, no_wait: false } } }
+                if vm == "k8s-w1" && volume == "pvc-1"
         ));
         let cli = Cli::try_parse_from(["oplctl", "vm", "disk", "remove", "web", "data"]).unwrap();
         assert!(matches!(

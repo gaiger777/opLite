@@ -107,6 +107,7 @@ mod usage;
 pub mod users;
 pub mod vip;
 mod vm_checks;
+mod vm_disks;
 pub mod vm_exports;
 mod vm_firmware;
 pub mod vm_imports;
@@ -464,6 +465,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(vms::vm_action))
         .routes(routes!(vms::migrate_vm))
         .routes(routes!(vms::cdrom_media))
+        .routes(routes!(vm_disks::attach_disk))
+        .routes(routes!(vm_disks::detach_disk))
         .routes(routes!(vms::replicate_vm))
         .routes(routes!(vms::convert_template, vms::untemplate_vm))
         .routes(routes!(vm_firmware::reset_firmware))

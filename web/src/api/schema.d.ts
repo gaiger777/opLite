@@ -5452,6 +5452,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/disks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * VM에 볼륨을 디스크로 붙인다(스펙 디스크 목록 끝에 한 줄). 실행 중이면 `vm-hotplug` Task로 바로 붙이고(scsi LUN은
+         *     루트 포트 없이, virtio-blk는 빈 루트 포트) 그 id를 답의 `task`와 머리 `orbivisor-task`로 준다. 꺼진 VM은 스펙만 쓴다.
+         *     `serial`·`wwn`을 주지 않으면 서버가 볼륨 id에서 채운다(`ov` + 16진 앞 18자, scsi WWN `0x5` + 앞 15자).
+         * @description 멱등: 같은 VM에 이미 붙었으면(준 `bus`·`serial`·`wwn`·`read_only`가 붙은 것과 같으면) 200으로 그 디스크와 끝나지 않은
+         *     핫플러그 Task를 돌려준다. 다르게 붙었으면 409 `volume_in_use`, 다른 VM에 붙었으면 409 `volume_in_use`(`details.vm`).
+         *     그 밖의 검사는 `PUT /vms/{key}`와 같다(컨트롤러 없이 켠 VM의 scsi 409 `hotplug_unavailable`, 앞 핫플러그가 도는 중
+         *     409 `vm_busy`, 템플릿 409 `vm_is_template` …). 권한은 VM의 `vm.disk` 또는 `vm.config`와 볼륨 풀의 `storage.allocate`,
+         *     모든 노드가 `disk-attach`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        post: operations["attach_disk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/disks/{volume}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * VM에서 볼륨의 디스크를 뗀다(볼륨은 남는다). 실행 중이면 `vm-hotplug` Task로 바로 떼고 그 id를 답의 `task`와 머리
+         *     `orbivisor-task`로 준다: 실행 중 붙인 디스크와 scsi 디스크(켤 때 단 것도)는 **가운데서도** 뗀다(뒤 디스크의 QEMU 번호·
+         *     LUN은 그대로). 켤 때 단 virtio-blk·SATA 디스크는 409 `vm_running`이다. 게스트가 시간 안에 내려 주지 않은 디스크는 스펙에서
+         *     빠진 채 QEMU에 남는다(`status.hardware.unplugging`) — 다시 부르면 떼기를 다시 해 보는 Task를 돌려준다.
+         * @description 멱등: 스펙에 없고 도는 QEMU에도 없으면 204다. 권한은 VM의 `vm.disk` 또는 `vm.config`, 모든 노드가 `disk-attach`를
+         *     알아야 한다(409 `cluster_upgrading`).
+         */
+        delete: operations["detach_disk"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/export": {
         parameters: {
             query?: never;
@@ -7623,6 +7673,25 @@ export interface components {
             unchanged: string[];
             /** @description 대상을 더한 기본 규칙 */
             updated: string[];
+        };
+        /** @description `POST /vms/{key}/disks` 본문 */
+        AttachDiskRequest: {
+            /**
+             * @description 디스크 버스. 없으면 VM에 virtio-scsi 컨트롤러가 있으면(`scsi_controller`이거나 scsi 디스크가 있음) `scsi`, 아니면
+             *     `virtio-blk`다.
+             */
+            bus?: components["schemas"]["DiskBus"];
+            /** @description 읽기 전용으로 붙인다. */
+            read_only?: boolean;
+            /** @description 게스트가 보는 serial. 없으면 `ov` + 볼륨 id 16진 앞 18자다. */
+            serial?: string;
+            /** @description 붙일 볼륨의 id 또는 이름 */
+            volume: string;
+            /**
+             * @description 게스트가 보는 WWN(`"0x5…"`, scsi만). 없으면 scsi 디스크에 `0x5` + 볼륨 id 16진 앞 15자다.
+             * @example 0x5000000000000001
+             */
+            wwn?: string;
         };
         /** @description `AuthenticatorAttestationResponse`(base64url). 브라우저 `toJSON()`의 다른 칸은 무시한다. */
         AttestationResponse: {
@@ -10017,6 +10086,12 @@ export interface components {
              */
             volumes_used_bytes: number;
         };
+        /** @description 붙이기·떼기의 답: 다룬 디스크와 실행 중인 VM에 적용하는 `vm-hotplug` Task(있을 때만) */
+        DiskChange: {
+            disk: components["schemas"]["DiskSpec"];
+            /** Format: uuid */
+            task?: string;
+        };
         /**
          * @description 마이그레이션이 복사하는 디스크 하나: 볼륨 `volume`을 대상 노드의 풀 `pool`에 `format`으로 만든다.
          *     원본 풀·형식은 볼륨 기록에 그대로 있다(확정 전에는 바꾸지 않는다).
@@ -10036,6 +10111,8 @@ export interface components {
             /** Format: int32 */
             boot_order?: number | null;
             bus: components["schemas"]["DiskBus"];
+            /** @description 게스트에 읽기 전용으로 붙인다(계획 88 — 쿠버네티스 ReadOnlyMany 볼륨). 거짓이면 쓰지 않는다. */
+            read_only?: boolean;
             /**
              * @description 게스트가 보는 디스크 serial(계획 88, 1~20자 `[A-Za-z0-9._-]`). 리눅스 게스트는 `/dev/disk/by-id/virtio-<serial>`
              *     (virtio-blk)·`scsi-0QEMU_QEMU_HARDDISK_<serial>`(scsi)로 찾는다. 없으면 달지 않고(지금 명령줄 그대로) 쓰지 않아 옛 노드도
@@ -11995,6 +12072,11 @@ export interface components {
             boot_nics: number;
             /** @description 실행 중 붙인 디스크(순번 `boot_disks`부터)마다 그 루트 포트. scsi 디스크는 루트 포트를 쓰지 않아 255(`NO_PORT`)다. */
             disk_ports?: number[];
+            /**
+             * @description 기록의 디스크(순번)마다 QEMU 번호(`disk{n}`·`disk{n}-dev`, scsi LUN — 계획 88). 실행 중 가운데 디스크를 떼면 뒤 디스크의
+             *     번호가 그대로라 순번과 달라진다. 늘 커지는 차례이고 비면 순번 그대로다(가운데를 뗀 적이 없다).
+             */
+            disk_slots?: number[];
             /**
              * Format: int32
              * @description 메모리 상한(MiB). 켤 때 `memory_mib`와 같으면 virtio-mem 장치가 없다.
@@ -37419,6 +37501,83 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VmCpuInfo"];
                 };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    attach_disk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachDiskRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    /** @description id of the vm-hotplug task that adds the disk to the running VM (only when there is one) */
+                    "orbivisor-task"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskChange"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    detach_disk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+                /** @description volume id or name */
+                volume: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    /** @description id of the vm-hotplug task that removes the disk from the running VM (only when there is one) */
+                    "orbivisor-task"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskChange"];
+                };
+            };
+            /** @description the volume is not attached to the VM */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             "4XX": {
                 headers: {

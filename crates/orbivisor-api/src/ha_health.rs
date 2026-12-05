@@ -1971,6 +1971,7 @@ mod tests {
                 disks: disks
                     .iter()
                     .map(|d| DiskSpec {
+                        read_only: false,
                         serial: None,
                         wwn: None,
                         volume: d.to_string(),

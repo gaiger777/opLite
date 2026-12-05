@@ -319,7 +319,12 @@ async fn apply(
             .await
             .map_err(|e| not_added(&e))?;
             same_qemu(ctx, id, qemu)?;
-            match ctx.hv.add_disk(id, index, &runtime, port).await {
+            // QEMU 번호: 마지막 디스크 다음(가운데를 뗀 VM은 순번과 다르다 — 계획 88)
+            let slot = hw
+                .layout
+                .as_ref()
+                .map_or(index, |l| l.next_disk_slot(index));
+            match ctx.hv.add_disk(id, slot, &runtime, port).await {
                 Ok(AddOutcome::Added) => {}
                 // 앞서 중단된 Task가 붙였다. 그대로 기록한다(볼륨은 그 장치가 쓴다).
                 Ok(AddOutcome::AlreadyPresent) => {
@@ -338,8 +343,10 @@ async fn apply(
             *hw = update_hardware(ctx, id, qemu, |hw, _| {
                 hw.disks.truncate(index);
                 hw.disks.push(disk.clone());
+                let disks = hw.disks.len();
                 if let Some(layout) = &mut hw.layout {
                     layout.disk_ports.push(port);
+                    layout.push_disk_slot(disks, slot);
                 }
             })
             .await?;
@@ -347,8 +354,9 @@ async fn apply(
         }
         Step::RemoveDisk(index) => {
             let volume = hw.disks[index].volume.clone();
-            let device = format!("disk{index}-dev");
-            match ctx.hv.remove_disk(id, index, timeout).await {
+            let slot = hw.disk_slot(index);
+            let device = hw.disk_device(index);
+            match ctx.hv.remove_disk(id, slot, timeout).await {
                 Ok(true) => {}
                 Ok(false) => {
                     // 요청은 QEMU에 남아 게스트가 나중에 내려 줄 수 있다. 스펙은 사용자가 뗀 그대로 두고, 다음 Task가
@@ -364,12 +372,16 @@ async fn apply(
                     )));
                 }
             }
+            // 기록에서 그 디스크만 뺀다: 가운데 디스크(계획 88)면 뒤 디스크의 QEMU 번호와 포트는 그대로다.
             *hw = update_hardware(ctx, id, qemu, |hw, _| {
-                hw.disks.truncate(index);
                 hw.unplugging.retain(|d| *d != device);
-                let boot = hw.layout.as_ref().map_or(0, |l| usize::from(l.boot_disks));
+                let Some(at) = (0..hw.disks.len()).find(|&i| hw.disk_device(i) == device) else {
+                    return;
+                };
+                let disks = hw.disks.len();
+                hw.disks.remove(at);
                 if let Some(layout) = &mut hw.layout {
-                    layout.disk_ports.truncate(index.saturating_sub(boot));
+                    layout.remove_disk(disks, at);
                 }
             })
             .await?;
@@ -718,7 +730,7 @@ async fn undo_devices(ctx: &Ctx, id: Uuid, qemu: Qemu, hw: &RunningHardware) -> 
             .disks
             .iter()
             .enumerate()
-            .filter(|(i, _)| !held(format!("disk{i}-dev")))
+            .filter(|(i, _)| !held(hw.disk_device(*i)))
             .map(|(_, d)| d.clone())
             .collect();
         spec.nics = hw

@@ -266,6 +266,7 @@ async fn vm_with_disks(env: &Env, name: &str, power: PowerState, disks: &[&str])
     spec.disks = disks
         .iter()
         .map(|volume| DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: (*volume).into(),
@@ -369,6 +370,7 @@ async fn volumes_left_active_are_deactivated() {
     spec.node = Some(source);
     spec.nics.clear();
     spec.disks = vec![DiskSpec {
+        read_only: false,
         serial: None,
         wwn: None,
         volume: "coming".into(),

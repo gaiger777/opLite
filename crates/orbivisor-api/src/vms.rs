@@ -16,8 +16,8 @@ use orbivisor_types::crypt::{CRYPT_SALT_CHARS, sha512_crypt};
 use orbivisor_types::hotplug;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
-    AI_ASSISTANT, DISK_IDS, FAST_HA, FOLDERS, GUEST_AGENT, HA_PLACEMENT, HOTPLUG, INSTALL_MEDIA,
-    NODE_REPLICATION, Node, NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
+    AI_ASSISTANT, DISK_ATTACH, DISK_IDS, FAST_HA, FOLDERS, GUEST_AGENT, HA_PLACEMENT, HOTPLUG,
+    INSTALL_MEDIA, NODE_REPLICATION, Node, NodeSpec, PLACEMENT, TEMPLATES, VTPM, ha_capable,
 };
 use orbivisor_types::placement::PlacementRuleSpec;
 use orbivisor_types::resource::{
@@ -352,6 +352,9 @@ pub(crate) fn prepare_with(
     // 디스크 serial·WWN·scsi 버스·디스크 컨트롤러는 옛 노드가 풀지 못한다(계획 88).
     if spec.uses_disk_ids() {
         require_feature(&state.cluster, DISK_IDS)?;
+    }
+    if spec.uses_disk_attach() {
+        require_feature(&state.cluster, DISK_ATTACH)?;
     }
     // `host`·`max` 밖의 CPU 모델과 플래그는 옛 노드가 풀지 못한다(계획 63, 검증보다 먼저).
     crate::cpu::require_cpu_feature(&state.cluster, &spec.cpu.model, &spec.cpu.flags)?;
@@ -1500,7 +1503,7 @@ pub async fn update_vm(
 /// VM `key`의 스펙과 레이블을 `edit`(지금 VM → 새 스펙·레이블)으로 바꿔 쓴다: [`update_vm`]의 검사와 실행 중
 /// 하드웨어 변경의 핫플러그 Task. 응답 헤더(`orbivisor-task`·`orbivisor-warning`)와 가린 VM을 돌려준다. `picks`면
 /// 노드를 고를 때 쓸 부하를 읽는다.
-async fn write_spec(
+pub(crate) async fn write_spec(
     state: &AppState,
     key: &str,
     expected: Option<u64>,
@@ -2000,8 +2003,37 @@ fn check_hot_change(state: &AppState, vm: &Vm, spec: &VmSpec) -> Result<(), ApiE
     let caps = node.and_then(|n| n.status.hotplug).unwrap_or_default();
     let plan =
         hotplug::plan(vm.id, &vm.name, spec, hw, caps).map_err(|e| device_error(vm, hw, e))?;
+    check_middle_removal(state, hw, &plan)?;
     check_hot_boot_order(vm, spec, hw, &plan)?;
     check_hotplug_memory(&inv, vm, hw, node, &plan)
+}
+
+/// 실행 중 가운데 디스크 떼기(계획 88 — 켤 때 단 scsi 디스크나 뒤에 남는 디스크가 있는 떼기)는 배치에 QEMU 번호 표
+/// (`disk_slots`)를 남기므로 모든 노드가 `disk-attach`를 알아야 한다(409 `cluster_upgrading`). 끝에서 떼기는 지금 그대로다.
+fn check_middle_removal(
+    state: &AppState,
+    hw: &RunningHardware,
+    plan: &hotplug::Plan,
+) -> Result<(), ApiError> {
+    let removed: BTreeSet<usize> = plan
+        .steps
+        .iter()
+        .filter_map(|s| match s {
+            hotplug::Step::RemoveDisk(i) => Some(*i),
+            _ => None,
+        })
+        .collect();
+    let boot = hw
+        .layout
+        .as_ref()
+        .map_or(hw.disks.len(), |l| usize::from(l.boot_disks));
+    let middle = removed
+        .iter()
+        .any(|&i| i < boot || (i + 1..hw.disks.len()).any(|k| !removed.contains(&k)));
+    if middle {
+        require_feature(&state.cluster, DISK_ATTACH)?;
+    }
+    Ok(())
 }
 
 /// 실행 중 붙일 디스크의 `boot_order`가 도는 QEMU의 `bootindex`(켤 때 단 디스크·CD로 셈한 실제 순서 — CD에는 값을

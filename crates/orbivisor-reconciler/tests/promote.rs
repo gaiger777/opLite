@@ -257,6 +257,7 @@ async fn setup(promote: bool) -> Setup {
     env.cluster.create(&volume).await.unwrap();
     let mut vm = common::vm("web", env.node);
     vm.spec.disks.push(DiskSpec {
+        read_only: false,
         serial: None,
         wwn: None,
         volume: "root".into(),

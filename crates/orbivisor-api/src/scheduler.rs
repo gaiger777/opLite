@@ -1936,6 +1936,7 @@ mod tests {
         };
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: "root".into(),
@@ -2350,6 +2351,7 @@ mod tests {
         let small = node(1024);
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: "root".into(),
@@ -2427,6 +2429,7 @@ mod tests {
         let (a, b) = (node(4096), node(4096));
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: "root".into(),
@@ -2488,6 +2491,7 @@ mod tests {
         let mut me = spec(512, Some(node1.id), PowerState::Running);
         for name in ["root", "data", "shared"] {
             me.disks.push(DiskSpec {
+                read_only: false,
                 serial: None,
                 wwn: None,
                 volume: name.into(),
@@ -2585,6 +2589,7 @@ mod tests {
         target.name = "node2".into();
         let mut me = spec(512, Some(source.id), PowerState::Running);
         me.disks.push(DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: "root".into(),
@@ -2636,6 +2641,7 @@ mod tests {
         let other = node(4096);
         let mut me = spec(512, Some(source.id), PowerState::Running);
         me.disks.push(DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: "root".into(),
@@ -2954,6 +2960,7 @@ mod tests {
         };
         let mut me = spec(512, None, PowerState::Running);
         me.disks.push(DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: "root".into(),

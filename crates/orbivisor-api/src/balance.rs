@@ -1094,6 +1094,7 @@ mod tests {
 
     fn with_disk(mut v: Vm, volume: &str) -> Vm {
         v.spec.disks.push(DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: volume.into(),
@@ -1680,6 +1681,7 @@ mod tests {
         hw.unplugging.clear();
         v.status.hardware = Some(hw.clone());
         v.spec.disks.push(DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: "data".into(),

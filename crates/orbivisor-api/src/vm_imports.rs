@@ -764,6 +764,7 @@ pub(crate) fn import_spec(
         .iter()
         .enumerate()
         .map(|(i, volume)| DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: volume.clone(),

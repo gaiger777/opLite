@@ -402,6 +402,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/vms/{key}/actions/{action}", Object(Vm, VmPower)),
     ("POST", "/vms/{key}/migrate", Object(Vm, VmMigrate)),
     ("POST", "/vms/{key}/cdrom", Object(Vm, VmConfig)),
+    // 볼륨 붙이기·떼기(계획 88): VM의 `vm.disk` 또는 `vm.config`(핸들러), 붙일 볼륨 풀의 `storage.allocate`(핸들러)
+    ("POST", "/vms/{key}/disks", Read(Vm)),
+    ("DELETE", "/vms/{key}/disks/{volume}", Read(Vm)),
     ("POST", "/vms/{key}/replicate", Object(Vm, VmMigrate)),
     ("POST", "/vms/{key}/template", Object(Vm, VmConfig)),
     ("DELETE", "/vms/{key}/template", Object(Vm, VmConfig)),
@@ -1046,7 +1049,9 @@ mod tests {
             if *m != "GET" && *m != "*" {
                 assert!(
                     !matches!(r, Read(_) | List | Root(Privilege::SystemRead))
-                        || *p == "/folders/{id}",
+                        || *p == "/folders/{id}"
+                        // 볼륨 붙이기·떼기(계획 88): 핸들러가 `vm.disk` 또는 `vm.config`를 본다.
+                        || p.starts_with("/vms/{key}/disks"),
                     "{m} {p} is a write guarded by read only"
                 );
             }

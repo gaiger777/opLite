@@ -168,6 +168,64 @@ pub struct HotplugLayout {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub scsi_controller: bool,
+    /// 기록의 디스크(순번)마다 QEMU 번호(`disk{n}`·`disk{n}-dev`, scsi LUN — 계획 88). 실행 중 가운데 디스크를 떼면 뒤 디스크의
+    /// 번호가 그대로라 순번과 달라진다. 늘 커지는 차례이고 비면 순번 그대로다(가운데를 뗀 적이 없다).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub disk_slots: Vec<u16>,
+}
+
+impl HotplugLayout {
+    /// 기록의 `i`번째 디스크의 QEMU 번호
+    pub fn disk_slot(&self, i: usize) -> usize {
+        self.disk_slots.get(i).map_or(i, |&n| usize::from(n))
+    }
+
+    /// 디스크가 `disks`개일 때 끝에 붙일 디스크의 QEMU 번호(마지막 번호 다음)
+    pub fn next_disk_slot(&self, disks: usize) -> usize {
+        self.disk_slots
+            .last()
+            .map_or(disks, |&n| usize::from(n) + 1)
+    }
+
+    /// 끝에 붙인 디스크(QEMU 번호 `slot`)를 적는다. 디스크는 이미 `disks`개(붙인 것 포함)다.
+    pub fn push_disk_slot(&mut self, disks: usize, slot: usize) {
+        if !self.disk_slots.is_empty() || slot + 1 != disks {
+            if self.disk_slots.is_empty() {
+                self.disk_slots = (0..disks.saturating_sub(1)).map(slot_number).collect();
+            }
+            self.disk_slots.push(slot_number(slot));
+        }
+    }
+
+    /// 기록의 `i`번째 디스크(전부 `disks`개)를 뗀 것을 적는다: 켤 때 단 디스크면 `boot_disks`를, 실행 중 붙인 것이면 그
+    /// 포트 자리를 줄이고, 뒤 디스크의 QEMU 번호는 그대로 둔다(번호가 다시 순번과 같아지면 표를 비운다).
+    pub fn remove_disk(&mut self, disks: usize, i: usize) {
+        let boot = usize::from(self.boot_disks);
+        if i < boot {
+            self.boot_disks -= 1;
+        } else if i - boot < self.disk_ports.len() {
+            self.disk_ports.remove(i - boot);
+        }
+        if self.disk_slots.is_empty() {
+            self.disk_slots = (0..disks).map(slot_number).collect();
+        }
+        if i < self.disk_slots.len() {
+            self.disk_slots.remove(i);
+        }
+        if self
+            .disk_slots
+            .iter()
+            .enumerate()
+            .all(|(i, &n)| usize::from(n) == i)
+        {
+            self.disk_slots.clear();
+        }
+    }
+}
+
+fn slot_number(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +247,9 @@ pub struct RuntimeDisk {
     /// 게스트가 보는 WWN(계획 88, scsi 디스크만). 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wwn: Option<Wwn>,
+    /// 읽기 전용으로 붙인다(계획 88). 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
 }
 
 /// 디스크 소스의 종류. QEMU에 `driver=file`, `driver=host_device` 또는 `driver=rbd`로 넘긴다.
@@ -340,6 +401,7 @@ mod tests {
         assert_eq!(spec.hotplug, None);
         assert!(spec.cdroms.is_empty());
         let layout = HotplugLayout {
+            disk_slots: Vec::new(),
             scsi_controller: false,
             vcpus: 2,
             max_memory_mib: 4096,

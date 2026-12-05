@@ -25,6 +25,7 @@ fn host() -> HostProfile {
 /// 디스크 하나·NIC 하나(user)와 빈 루트 포트 8개, 상한 없음
 fn layout() -> HotplugLayout {
     HotplugLayout {
+        disk_slots: Vec::new(),
         scsi_controller: false,
         vcpus: 1,
         max_memory_mib: 256,
@@ -56,6 +57,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
         firmware: Firmware::Uefi,
         machine: host.arch.machine(),
         disks: vec![RuntimeDisk {
+            read_only: false,
             serial: None,
             wwn: None,
             path: disk,

@@ -592,7 +592,10 @@ impl QemuHypervisor {
         remove_inconsistent_bitmaps(&handle.qmp, vm.id).await;
         if let Some(tag) = restore {
             // -S로 멈춘 채 불러온 뒤 cont로 이어서 실행한다. 메모리 상태는 첫 디스크(disk0)에 있다.
-            let devices: Vec<String> = (0..vm.disks.len()).map(|i| format!("disk{i}")).collect();
+            let slot = |i: usize| vm.hotplug.as_ref().map_or(i, |l| l.disk_slot(i));
+            let devices: Vec<String> = (0..vm.disks.len())
+                .map(|i| format!("disk{}", slot(i)))
+                .collect();
             let busy = self.busy(vm.id, "snapshot-load");
             let load = job(
                 handle
@@ -865,8 +868,13 @@ impl QemuHypervisor {
                 "QMP nbd-server-start",
             )?;
             // `-incoming defer`로 연 이미지는 비활성이지만 내보내기가 그 노드를 활성화해 쓰기를 받는다.
+            // 노드는 디스크 순번으로 고른다(가운데를 뗀 VM은 QEMU 번호가 다르다 — 계획 88).
+            let nodes = query_disk_nodes(qmp).await?;
             for i in exports {
-                let (export, node) = (format!("{EXPORT_PREFIX}{i}"), format!("disk{i}"));
+                let export = format!("{EXPORT_PREFIX}{i}");
+                let node = nodes.get(*i).cloned().ok_or_else(|| {
+                    DriverError::InvalidSpec(format!("the VM has no disk {i} to export"))
+                })?;
                 let add = qmp.block_export_add_nbd(&export, &node, &node);
                 flatten(
                     tokio::time::timeout(QMP_TIMEOUT, add).await,
@@ -1655,7 +1663,7 @@ impl Hypervisor for QemuHypervisor {
     ) -> Result<(), DriverError> {
         let handle = self.running_handle(id)?;
         remove_inconsistent_bitmaps(&handle.qmp, id).await;
-        let node = format!("disk{disk}");
+        let node = disk_node_at(&handle.qmp, disk).await?;
         let r = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.block_resize(&node, size_bytes)).await;
         flatten(r, "QMP block_resize")
     }
@@ -2536,6 +2544,9 @@ impl Hypervisor for QemuHypervisor {
             }
         }
         source["node-name"] = json!(file);
+        if disk.read_only {
+            source["read-only"] = json!(true);
+        }
         qmp_call(qmp.blockdev_add(source), "QMP blockdev-add").await?;
         let format = match disk.format {
             ImageFormat::Qcow2 => "qcow2",
@@ -2563,7 +2574,10 @@ impl Hypervisor for QemuHypervisor {
             dev["bootindex"] = json!(order);
         }
         let added = async {
-            let layer = json!({ "driver": format, "file": file, "node-name": node });
+            let mut layer = json!({ "driver": format, "file": file, "node-name": node });
+            if disk.read_only {
+                layer["read-only"] = json!(true);
+            }
             qmp_call(qmp.blockdev_add(layer), "QMP blockdev-add").await?;
             opened.push(node.clone());
             qmp_call(qmp.device_add(dev), "QMP device_add").await
@@ -3145,9 +3159,8 @@ fn mirrored_disks(jobs: &[JobInfo]) -> Vec<usize> {
 /// 디스크(`mirrored`, 대상이 다른 이미지다)에 `opl-` 비트맵이 있다(복제 비트맵도 덮는다).
 fn migrated_bitmaps(disks: &[BlockNode], mirrored: &[usize]) -> bool {
     volatile_bitmaps(disks)
-        || disks.iter().any(|d| {
-            disk_index(&d.node_name).is_some_and(|i| mirrored.contains(&i))
-                && d.bitmaps.iter().any(|b| b.name.starts_with(BITMAP_PREFIX))
+        || disks.iter().enumerate().any(|(i, d)| {
+            mirrored.contains(&i) && d.bitmaps.iter().any(|b| b.name.starts_with(BITMAP_PREFIX))
         })
 }
 
@@ -3179,7 +3192,7 @@ async fn start_mirrors(
         };
         let add = tokio::time::timeout(QMP_TIMEOUT, qmp.blockdev_add_nbd(&nbd)).await;
         flatten(add, "QMP blockdev-add")?;
-        let device = format!("disk{}", target.disk);
+        let device = disk_node_at(qmp, target.disk).await?;
         let mirror = qmp.blockdev_mirror(&node, &device, &node, speed);
         flatten(
             tokio::time::timeout(QMP_TIMEOUT, mirror).await,
@@ -3296,6 +3309,16 @@ async fn complete_mirrors(qmp: &QmpClient, mirrored: &[usize]) -> Result<(), Dri
 async fn query_disk_nodes(qmp: &QmpClient) -> Result<Vec<String>, DriverError> {
     let r = tokio::time::timeout(QMP_TIMEOUT, qmp.execute("query-named-block-nodes", None)).await;
     Ok(disk_nodes(&flatten(r, "QMP query-named-block-nodes")?))
+}
+
+/// 디스크 순번 `position`(기록·스펙의 차례)의 형식 노드 이름. 실행 중 가운데 디스크를 뗀 VM은 QEMU 번호가 순번과 다르므로
+/// (계획 88) 번호 차례로 읽은 노드 목록에서 고른다.
+async fn disk_node_at(qmp: &QmpClient, position: usize) -> Result<String, DriverError> {
+    query_disk_nodes(qmp)
+        .await?
+        .into_iter()
+        .nth(position)
+        .ok_or_else(|| DriverError::InvalidSpec(format!("the VM has no disk {position}")))
 }
 
 /// 블록 노드 목록에서 cmdline이 디스크 포맷 노드에 붙인 `disk{i}`만 골라 i 순서로 돌려준다.
@@ -9424,6 +9447,7 @@ time.sleep(60)
 
     fn hot_disk(kind: DiskKind) -> RuntimeDisk {
         RuntimeDisk {
+            read_only: false,
             serial: None,
             wwn: None,
             path: "/pools/a/hot.qcow2".into(),

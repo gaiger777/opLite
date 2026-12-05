@@ -533,6 +533,11 @@ impl VmSpec {
                 .any(|d| d.serial.is_some() || d.wwn.is_some() || d.bus == DiskBus::Scsi)
     }
 
+    /// 계획 88-2의 디스크 칸(`read_only`)을 쓰는지. 쓰면 모든 노드가 `disk-attach`를 알아야 한다.
+    pub fn uses_disk_attach(&self) -> bool {
+        self.disks.iter().any(|d| d.read_only)
+    }
+
     /// 게스트 에이전트 채널을 다는지(계획 59): `guest_agent`가 있거나 HA 게스트 감시(`ha.guest_watch`)가 있다.
     pub fn agent_channel(&self) -> bool {
         self.guest_agent.is_some() || self.ha.as_ref().is_some_and(|ha| ha.guest_watch.is_some())
@@ -920,6 +925,10 @@ pub struct DiskSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, nullable = false, default, example = "0x5000000000000001"))]
     pub wwn: Option<Wwn>,
+    /// 게스트에 읽기 전용으로 붙인다(계획 88 — 쿠버네티스 ReadOnlyMany 볼륨). 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub read_only: bool,
 }
 
 /// 디스크 WWN(계획 88): NAA-5 64비트 값. JSON은 자바스크립트가 정밀도를 잃지 않게 `"0x"`와 소문자 16진 16자리
@@ -1495,6 +1504,7 @@ mod tests {
     #[test]
     fn disk_ids_are_validated() {
         let disk = |bus: DiskBus, serial: Option<&str>, wwn: Option<u64>| DiskSpec {
+            read_only: false,
             volume: format!("v{}", serial.unwrap_or("-")),
             bus,
             boot_order: None,
@@ -2659,6 +2669,7 @@ mod tests {
         let mut s = sample();
         s.disks = (0..4)
             .map(|i| DiskSpec {
+                read_only: false,
                 serial: None,
                 wwn: None,
                 volume: format!("d{i}"),

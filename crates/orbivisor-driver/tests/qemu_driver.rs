@@ -450,6 +450,7 @@ fn with_qcow2_disk(mut vm: VmRuntimeSpec, path: &Path) -> VmRuntimeSpec {
         .unwrap();
     assert!(status.success());
     vm.disks.push(RuntimeDisk {
+        read_only: false,
         serial: None,
         wwn: None,
         path: path.to_path_buf(),
@@ -773,6 +774,7 @@ async fn raw_disk_bitmaps_do_not_survive_a_restart() {
         .unwrap();
     let mut vm = spec();
     vm.disks.push(RuntimeDisk {
+        read_only: false,
         serial: None,
         wwn: None,
         path: disk,
@@ -1001,6 +1003,7 @@ async fn inconsistent_bitmaps_do_not_block_offline_resize_or_restart() {
 /// 디스크 하나(켤 때)·NIC 없음, 빈 루트 포트 8개의 핫플러그 배치
 fn hot_layout() -> HotplugLayout {
     HotplugLayout {
+        disk_slots: Vec::new(),
         scsi_controller: false,
         vcpus: 1,
         max_memory_mib: 256,
@@ -1129,6 +1132,67 @@ async fn scsi_luns_are_hotplugged_without_root_ports() {
     let mut hot = with_qcow2_disk(spec(), &tmp.path().join("disk5.qcow2")).disks[0].clone();
     hot.bus = DiskBus::Scsi;
     hv.add_disk(vm.id, 3, &hot, 255).await.unwrap();
+    assert!(has_device(&hv, vm.id, "disk3-dev").await);
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
+}
+
+/// 계획 88-2: 가운데 디스크를 뗀 VM을 받는 쪽처럼 배치의 QEMU 번호(`disk_slots` 0, 2)로 켜면 장치·노드·LUN이 그 번호이고,
+/// 디스크 순번으로 부르는 늘리기는 그 번호의 노드를 늘린다. 읽기 전용 디스크는 켤 때도 붙일 때도 읽기 전용이다.
+#[tokio::test]
+async fn disk_numbers_survive_a_middle_removal_and_read_only_disks() {
+    let tmp = short_tempdir();
+    let hv = QemuHypervisor::new(config(tmp.path())).await.unwrap();
+    let mut vm = with_qcow2_disk(spec(), &tmp.path().join("disk0.qcow2"));
+    let lun = with_qcow2_disk(spec(), &tmp.path().join("disk2.qcow2")).disks[0].clone();
+    vm.disks.push(RuntimeDisk {
+        bus: DiskBus::Scsi,
+        read_only: true,
+        ..lun
+    });
+    vm.hotplug = Some(HotplugLayout {
+        ports: 0,
+        boot_disks: 1,
+        disk_ports: vec![255],
+        scsi_controller: true,
+        disk_slots: vec![0, 2],
+        ..hot_layout()
+    });
+    hv.start(&vm, None).await.unwrap();
+    let tree = hv.human_monitor_command(vm.id, "info qtree").await.unwrap();
+    assert!(
+        tree.contains("id \"disk2-dev\"") && !tree.contains("id \"disk1-dev\""),
+        "{tree}"
+    );
+    assert!(tree.contains("lun = 2 (0x2)"), "{tree}");
+    let block = hv.human_monitor_command(vm.id, "info block").await.unwrap();
+    let line = block
+        .lines()
+        .find(|l| l.starts_with("disk2"))
+        .unwrap_or_default();
+    assert!(line.contains("read-only"), "{block}");
+    // 순번 1(QEMU 번호 2)을 늘린다 — 읽기 전용이라 QEMU가 거절하는 것까지가 그 노드를 고른 증거다.
+    let err = hv.block_resize(vm.id, 1, 2 << 30).await.unwrap_err();
+    assert!(
+        err.to_string().contains("disk2") || err.to_string().contains("read"),
+        "{err}"
+    );
+    hv.block_resize(vm.id, 0, 2 << 30).await.unwrap();
+    // 다음 디스크는 번호 3, 읽기 전용으로 붙인다.
+    let mut hot = with_qcow2_disk(spec(), &tmp.path().join("disk3.qcow2")).disks[0].clone();
+    hot.bus = DiskBus::Scsi;
+    hot.read_only = true;
+    hv.add_disk(vm.id, 3, &hot, 255).await.unwrap();
+    let block = hv.human_monitor_command(vm.id, "info block").await.unwrap();
+    let line = block
+        .lines()
+        .find(|l| l.starts_with("disk3"))
+        .unwrap_or_default();
+    assert!(line.contains("read-only"), "{block}");
+    assert!(
+        hv.remove_disk(vm.id, 2, Duration::from_secs(5))
+            .await
+            .unwrap()
+    );
     assert!(has_device(&hv, vm.id, "disk3-dev").await);
     hv.stop(vm.id, StopMode::Force).await.unwrap();
 }
@@ -1346,6 +1410,7 @@ async fn a_linked_clone_disk_opens_its_backing_file() {
 
     let mut vm = spec();
     vm.disks.push(RuntimeDisk {
+        read_only: false,
         serial: None,
         wwn: None,
         path,

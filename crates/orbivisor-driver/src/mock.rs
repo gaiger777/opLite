@@ -1503,6 +1503,22 @@ impl MockHypervisor {
         }
     }
 
+    /// QEMU 번호가 `slot`보다 작은 디스크 장치 수(= 그 번호 디스크의 순번)
+    fn disk_position(st: &MockState, id: Uuid, slot: usize) -> usize {
+        st.hot.get(&id).map_or(0, |hot| {
+            hot.devices
+                .keys()
+                .filter_map(|d| {
+                    d.strip_prefix("disk")?
+                        .strip_suffix("-dev")?
+                        .parse::<usize>()
+                        .ok()
+                })
+                .filter(|&n| n < slot)
+                .count()
+        })
+    }
+
     /// 새로 띄운 VM의 디스크 형식을 적고, 디스크 수에 맞춰 비트맵 목록을 늘리거나 줄인다.
     fn launched(st: &mut MockState, vm: &VmRuntimeSpec) {
         if let Some(pin) = &vm.pinning {
@@ -1525,7 +1541,8 @@ impl MockHypervisor {
                     i,
                 )
             };
-            devices.insert(format!("disk{i}-dev"), p);
+            let n = layout.map_or(i, |l| l.disk_slot(i));
+            devices.insert(format!("disk{n}-dev"), p);
         }
         for i in 0..vm.nics.len() {
             let p = port(layout.map(|l| l.boot_nics), layout.map(|l| &l.nic_ports), i);
@@ -2962,17 +2979,16 @@ impl Hypervisor for MockHypervisor {
         } else {
             Self::plug(&mut st, id, dev, port)?;
         }
+        // 형식·비트맵 목록은 디스크 순번(QEMU 번호 `index`보다 작은 디스크 장치 수 — 계획 88의 가운데 떼기 뒤에도) 자리다.
+        let at = Self::disk_position(&st, id, index);
         let formats = st.disk_formats.entry(id).or_default();
-        formats.truncate(index);
+        formats.truncate(at);
         formats.push(disk.format);
-        st.bitmaps
-            .entry(id)
-            .or_default()
-            .resize(index + 1, Vec::new());
+        st.bitmaps.entry(id).or_default().resize(at + 1, Vec::new());
         Ok(AddOutcome::Added)
     }
 
-    /// 떼면 디스크 형식·비트맵 목록도 그 순번 앞까지 줄인다.
+    /// 떼면 디스크 형식·비트맵 목록에서 그 순번 자리를 뺀다(가운데를 떼도 뒤 디스크는 그대로).
     async fn remove_disk(
         &self,
         id: Uuid,
@@ -2981,10 +2997,17 @@ impl Hypervisor for MockHypervisor {
     ) -> Result<bool, DriverError> {
         let mut st = self.state.lock().unwrap();
         Self::hotplug_call(&mut st, HotplugCall::RemoveDisk { id, index })?;
+        let at = Self::disk_position(&st, id, index);
         let removed = Self::unplug(&mut st, id, &format!("disk{index}-dev"))?;
         if removed {
-            st.disk_formats.entry(id).or_default().truncate(index);
-            st.bitmaps.entry(id).or_default().truncate(index);
+            let formats = st.disk_formats.entry(id).or_default();
+            if at < formats.len() {
+                formats.remove(at);
+            }
+            let bitmaps = st.bitmaps.entry(id).or_default();
+            if at < bitmaps.len() {
+                bitmaps.remove(at);
+            }
         }
         Ok(removed)
     }
@@ -3708,6 +3731,7 @@ mod tests {
         use orbivisor_types::runtime::{DiskKind, RuntimeDisk};
         use orbivisor_types::vm::DiskBus;
         let disk = |format| RuntimeDisk {
+            read_only: false,
             serial: None,
             wwn: None,
             path: PathBuf::from("/p/d"),
@@ -4548,6 +4572,7 @@ mod tests {
 
     fn disk(format: ImageFormat) -> RuntimeDisk {
         RuntimeDisk {
+            read_only: false,
             serial: None,
             wwn: None,
             path: "/pools/a/d.qcow2".into(),
@@ -4581,6 +4606,7 @@ mod tests {
                 backend: orbivisor_types::runtime::NicBackend::User,
             }],
             hotplug: Some(orbivisor_types::runtime::HotplugLayout {
+                disk_slots: Vec::new(),
                 scsi_controller: false,
                 vcpus: 3,
                 max_memory_mib: 4096,

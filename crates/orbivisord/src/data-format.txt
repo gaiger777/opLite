@@ -83,3 +83,6 @@
 # 계획 88-1: DiskSpec.serial·wwn(선택 칸, WWN은 "0x…" 문자열), DiskBus::Scsi, VmSpec.scsi_controller, HotplugLayout.scsi_controller(배치의 scsi 디스크 포트 자리 NO_PORT=255) —
 # 모두 비면 쓰지 않아 옛 모양 그대로이고, 쓰는 스펙은 기능 상수 disk-ids가 모든 노드에 있을 때만 받으므로 섞인 판에서 옛 노드가 읽지 않음 → 같은 번호
 1 a4d2a68610b1cd5a75a5b61c8fc3d601f96acffdae2384032841c632b8505845
+# 계획 88-2: DiskSpec.read_only, HotplugLayout.disk_slots(가운데 디스크를 뗀 뒤 디스크마다 QEMU 번호), 권한 이름 vm.disk —
+# 비면 쓰지 않아 옛 모양 그대로이고, 쓰는 스펙·가운데 떼기·그 권한을 담은 역할·토큰 범위는 기능 상수 disk-attach가 모든 노드에 있을 때만 → 같은 번호
+1 9b4aa823bd16db939f11d39bc72f34e691179a6836a2bd2810e8addfa453eafe

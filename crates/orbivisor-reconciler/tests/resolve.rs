@@ -258,6 +258,7 @@ fn volume(name: &str, pool: &str) -> Volume {
 
 fn disk(volume: &str) -> DiskSpec {
     DiskSpec {
+        read_only: false,
         serial: None,
         wwn: None,
         volume: volume.into(),
@@ -296,6 +297,7 @@ async fn resolves_volumes_to_pool_paths_and_user_network() {
     assert_eq!(
         spec.disks,
         vec![RuntimeDisk {
+            read_only: false,
             serial: None,
             wwn: None,
             path: format!("/pools/local/{}.qcow2", root.id).into(),
@@ -1094,6 +1096,7 @@ async fn resolves_rbd_volumes_to_images() {
     assert_eq!(
         spec.disks,
         vec![RuntimeDisk {
+            read_only: false,
             serial: None,
             wwn: None,
             path: PathBuf::new(),
@@ -1594,6 +1597,7 @@ fn running_hardware(vm: &Vm) -> RunningHardware {
     hw.memory_mib = 1024;
     hw.firmware = Firmware::Bios;
     hw.layout = Some(HotplugLayout {
+        disk_slots: Vec::new(),
         scsi_controller: false,
         vcpus: 4,
         max_memory_mib: 4096,

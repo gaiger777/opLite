@@ -98,6 +98,7 @@ fn spec(
         firmware,
         machine: host.arch.machine(),
         disks: vec![RuntimeDisk {
+            read_only: false,
             serial: None,
             wwn: None,
             path: disk,

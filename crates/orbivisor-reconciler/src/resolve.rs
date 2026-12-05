@@ -666,6 +666,7 @@ impl<'a> DiskLookup<'a> {
             }
         };
         Ok(RuntimeDisk {
+            read_only: disk.read_only,
             serial: disk.serial.clone(),
             wwn: disk.wwn,
             path,

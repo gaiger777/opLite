@@ -800,6 +800,7 @@ impl Setup {
         self.env.cluster.create(&volume).await.unwrap();
         let mut vm = vm_named(&self.env, "web");
         vm.spec.disks.push(orbivisor_types::vm::DiskSpec {
+            read_only: false,
             serial: None,
             wwn: None,
             volume: "data".into(),
