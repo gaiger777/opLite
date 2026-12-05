@@ -745,6 +745,7 @@ async fn growing_a_running_vm_for_the_next_restart_stays_within_the_limits() {
     assert_error(&got, StatusCode::CONFLICT, "overcommit_cpu");
 
     // 앞 고치기의 핫플러그 Task(다음 켜기에 적용할 것을 기록)가 끝날 때까지 다시 보낸다.
+    // 그 Task가 읽기와 쓰기 사이에 상태를 써 판이 바뀌면(revision_mismatch) 다시 읽어 보낸다.
     let put = |cores: u32, memory: u32| {
         let admin = &admin;
         async move {
@@ -761,7 +762,8 @@ async fn growing_a_running_vm_for_the_next_restart_stays_within_the_limits() {
                         current["revision"].as_u64(),
                     )
                     .await;
-                if got.1["code"] != "vm_busy" || std::time::Instant::now() > deadline {
+                let again = got.1["code"] == "vm_busy" || got.1["code"] == "revision_mismatch";
+                if !again || std::time::Instant::now() > deadline {
                     return got;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
