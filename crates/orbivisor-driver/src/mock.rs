@@ -452,6 +452,8 @@ struct MockState {
     snapshots: HashMap<Uuid, Vec<(String, bool)>>,
     /// `block_resize`로 바꾼 (VM, 디스크 번호)별 크기
     disk_sizes: HashMap<(Uuid, usize), u64>,
+    /// `snapshot_disk`로 디스크 하나에 만든 (VM, 디스크 번호)별 태그(볼륨 스냅샷, 계획 88)
+    disk_snapshots: HashMap<(Uuid, usize), Vec<String>>,
     /// `pause`로 멈추고 아직 `resume`하지 않은 VM
     paused: HashSet<Uuid>,
     /// 멈춘 채 남은 표시(`paused-by-opl`)가 있는 VM(이전 opld가 멈춘 채 죽었다)
@@ -968,6 +970,17 @@ impl MockHypervisor {
             .disk_sizes
             .get(&(id, disk))
             .copied()
+    }
+
+    /// `snapshot_disk`로 디스크 하나에 만들고 지우지 않은 태그(만든 순서)
+    pub fn disk_snapshots(&self, id: Uuid, disk: usize) -> Vec<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .disk_snapshots
+            .get(&(id, disk))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// `pause`로 멈추고 아직 `resume`하지 않았는지
@@ -2347,6 +2360,33 @@ impl Hypervisor for MockHypervisor {
         }
         if let Some(snapshots) = st.snapshots.get_mut(&id) {
             snapshots.retain(|(t, _)| t != tag);
+        }
+        Ok(())
+    }
+
+    async fn snapshot_disk(&self, id: Uuid, disk: usize, tag: &str) -> Result<(), DriverError> {
+        let mut st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        if let Some(err) = st.fail_next_snapshot.take() {
+            return Err(err);
+        }
+        st.disk_snapshots
+            .entry((id, disk))
+            .or_default()
+            .push(tag.to_string());
+        Ok(())
+    }
+
+    async fn snapshot_disk_delete(
+        &self,
+        id: Uuid,
+        disk: usize,
+        tag: &str,
+    ) -> Result<(), DriverError> {
+        let mut st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        if let Some(tags) = st.disk_snapshots.get_mut(&(id, disk)) {
+            tags.retain(|t| t != tag);
         }
         Ok(())
     }

@@ -62,10 +62,13 @@ struct Args {
     exit_on_stdin_eof: bool,
 }
 
-/// 파일 없는 스토리지: 볼륨 크기만 기억한다(만들기·지우기·늘리기·복사). 용량은 1 TiB로 알린다.
+/// 파일 없는 스토리지: 볼륨 크기와 스냅샷 태그(그때 크기)만 기억한다(만들기·지우기·늘리기·복사·스냅샷 — 계획 88 볼륨
+/// 스냅샷 시험). 용량은 1 TiB로 알린다.
 #[derive(Default)]
 struct MemStorage {
     sizes: Mutex<HashMap<Uuid, u64>>,
+    /// 볼륨마다 (태그, 그때 크기)(만든 순서)
+    tags: Mutex<HashMap<Uuid, Vec<(String, u64)>>>,
 }
 
 impl MemStorage {
@@ -76,6 +79,16 @@ impl MemStorage {
         }
         sizes.insert(id, size);
         Ok(format!("/devserver/{id}").into())
+    }
+
+    fn tag_size(&self, id: Uuid, tag: &str) -> Option<u64> {
+        self.tags
+            .lock()
+            .unwrap()
+            .get(&id)?
+            .iter()
+            .find(|(t, _)| t == tag)
+            .map(|(_, size)| *size)
     }
 
     fn size(&self, id: Uuid) -> Result<u64, DriverError> {
@@ -123,6 +136,7 @@ impl Storage for MemStorage {
         _: ImageFormat,
     ) -> Result<(), DriverError> {
         self.sizes.lock().unwrap().remove(&id);
+        self.tags.lock().unwrap().remove(&id);
         Ok(())
     }
 
@@ -154,51 +168,67 @@ impl Storage for MemStorage {
         })
     }
 
-    fn supports_snapshots(&self, _: &StoragePool, _: ImageFormat) -> bool {
-        false
+    fn supports_snapshots(&self, pool: &StoragePool, format: ImageFormat) -> bool {
+        orbivisor_types::storage::pool_kind_supports_snapshots(&pool.spec.backend, format)
     }
 
     async fn snapshot_create(
         &self,
         _: &StoragePool,
-        _: Uuid,
+        id: Uuid,
         _: ImageFormat,
-        _: &str,
+        tag: &str,
     ) -> Result<(), DriverError> {
-        Err(DriverError::InvalidSpec(
-            "the devserver storage has no snapshots".into(),
-        ))
+        let size = self.size(id)?;
+        let mut tags = self.tags.lock().unwrap();
+        let tags = tags.entry(id).or_default();
+        if tags.iter().any(|(t, _)| t == tag) {
+            return Err(DriverError::InvalidSpec(format!("snapshot {tag} exists")));
+        }
+        tags.push((tag.to_string(), size));
+        Ok(())
     }
 
     async fn snapshot_revert(
         &self,
         _: &StoragePool,
-        _: Uuid,
+        id: Uuid,
         _: ImageFormat,
-        _: &str,
+        tag: &str,
     ) -> Result<(), DriverError> {
-        Err(DriverError::InvalidSpec(
-            "the devserver storage has no snapshots".into(),
-        ))
+        let size = self
+            .tag_size(id, tag)
+            .ok_or_else(|| DriverError::InvalidSpec(format!("no snapshot {tag}")))?;
+        self.sizes.lock().unwrap().insert(id, size);
+        Ok(())
     }
 
     async fn snapshot_delete(
         &self,
         _: &StoragePool,
-        _: Uuid,
+        id: Uuid,
         _: ImageFormat,
-        _: &str,
+        tag: &str,
     ) -> Result<(), DriverError> {
+        if let Some(tags) = self.tags.lock().unwrap().get_mut(&id) {
+            tags.retain(|(t, _)| t != tag);
+        }
         Ok(())
     }
 
     async fn snapshot_tags(
         &self,
         _: &StoragePool,
-        _: Uuid,
+        id: Uuid,
         _: ImageFormat,
     ) -> Result<Vec<String>, DriverError> {
-        Ok(Vec::new())
+        Ok(self
+            .tags
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|t| t.iter().map(|(t, _)| t.clone()).collect())
+            .unwrap_or_default())
     }
 
     async fn resize_volume(
@@ -244,13 +274,18 @@ impl Storage for MemStorage {
         _: &StoragePool,
         src_id: Uuid,
         _: ImageFormat,
-        _: Option<&str>,
+        tag: Option<&str>,
         _: bool,
         _: &StoragePool,
         dst_id: Uuid,
         _: ImageFormat,
     ) -> Result<(), DriverError> {
-        let size = self.size(src_id)?;
+        let size = match tag {
+            Some(tag) => self
+                .tag_size(src_id, tag)
+                .ok_or_else(|| DriverError::InvalidSpec(format!("no snapshot {tag}")))?,
+            None => self.size(src_id)?,
+        };
         self.put(dst_id, size).map(|_| ())
     }
 }

@@ -6233,6 +6233,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/volume-snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_volume_snapshots"];
+        put?: never;
+        /**
+         * 볼륨 하나의 스냅샷을 찍을 Task(`volume-snapshot`)를 돌려준다(202, 대상은 새 스냅샷). 볼륨이 아직 만들어지는 중이면
+         *     409 `volume_not_ready`, ISO면 400, 풀이 담지 못하면 400 `snapshot_unsupported`, 쓰는 VM이 켜지거나 꺼지는 중이면
+         *     409 `vm_busy`. 게스트를 얼리지 않는다(충돌 일관). 모든 노드가 `volume-snapshots`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        post: operations["create_volume_snapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/volume-snapshots/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_volume_snapshot"];
+        put?: never;
+        post?: never;
+        /**
+         * 볼륨 스냅샷을 지울 Task(`volume-snapshot-delete`)를 돌려준다(202). 아직 찍는 중이면 409 `snapshot_not_ready`,
+         *     쓰는 VM이 켜지거나 꺼지는 중이면 409 `vm_busy`. 찍지 못한(`failed`) 스냅샷도 지운다(남았을지 모르는 태그도).
+         */
+        delete: operations["delete_volume_snapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/volumes": {
         parameters: {
             query?: never;
@@ -6242,7 +6283,10 @@ export interface paths {
         };
         get: operations["list_volumes"];
         put?: never;
-        /** 볼륨 리소스를 만들고, 파일을 만들 Task를 돌려준다(202). Task가 실패하면 리소스도 지운다. */
+        /**
+         * 볼륨 리소스를 만들고, 파일을 만들 Task를 돌려준다(202). Task가 실패하면 리소스도 지운다. `source`가 있으면(계획 88)
+         *     출처를 전체 복사할 Task `volume-copy`다(출처를 읽는 노드에서 돈다).
+         */
         post: operations["create_volume"];
         delete?: never;
         options?: never;
@@ -6322,7 +6366,7 @@ export interface paths {
         /**
          * VM이 쓰지 않는 볼륨을 지울 Task를 돌려준다(202). 아직 만들고 있는 볼륨은 지울 수 없다.
          *     스냅샷의 VM 스펙이 가리키면 409 `volume_in_snapshot`, 템플릿의 디스크면 409 `volume_is_template`, 연결 복제의
-         *     기반이면 409 `volume_has_clones`(복제를 먼저 지우거나 평탄화한다).
+         *     기반이면 409 `volume_has_clones`(복제를 먼저 지우거나 평탄화한다), 볼륨 스냅샷이 남았으면 409 `volume_has_snapshots`(계획 88).
          */
         delete: operations["delete_volume"];
         options?: never;
@@ -9989,6 +10033,36 @@ export interface components {
             password: string;
             role: components["schemas"]["Role"];
         };
+        /** @description `POST /volumes`의 본문: 만들기 요청에 출처를 더한 것 */
+        CreateVolumeRequest: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description 출처(계획 88, 기능 `volume-snapshots`). 없으면 빈 볼륨이다. 있으면 크기는 출처 이상이고 풀은 출처와 같아야 한다. */
+            source?: components["schemas"]["CreateVolumeSource"];
+            spec: components["schemas"]["VolumeSpec"];
+        };
+        CreateVolumeSnapshotRequest: {
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 스냅샷 이름(종류 안에서 하나 — CSI는 `snapshot-<uid>`) */
+            name: string;
+            /** @description 찍을 볼륨(id 또는 이름) */
+            volume: string;
+        };
+        /**
+         * @description 새 볼륨의 출처(계획 88 §7.3): 같은 풀의 볼륨 스냅샷이나 볼륨(id 또는 이름). 전체 복사다(연결 복제가 아니다 — 출처를
+         *     지워도 새 볼륨은 남는다).
+         */
+        CreateVolumeSource: {
+            /** @description 볼륨 스냅샷(`volume-snapshot`) 때의 내용 */
+            snapshot: string;
+        } | {
+            /** @description 볼륨의 지금 내용(켜진 VM이 쓰면 잠깐 찍은 스냅샷에서 읽는다) */
+            volume: string;
+        };
         CreatedJoinToken: {
             /**
              * Format: int64
@@ -12795,7 +12869,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot";
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -14968,6 +15042,51 @@ export interface components {
                      */
                     target_vm?: string;
                     warnings?: string[];
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_VolumeSnapshotSpec_VolumeSnapshotStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /**
+                 * @description 볼륨 하나의 스냅샷(계획 88 §7.3, 기능 `volume-snapshots`). 디스크 태그는 [`volume_snapshot_tag`]다. 볼륨의 주인(붙은 VM
+                 *     또는 풀)을 따라 보이고, 쓰기는 볼륨 풀의 `storage.allocate`다.
+                 */
+                spec: {
+                    /**
+                     * Format: uuid
+                     * @description 찍은 볼륨의 id
+                     */
+                    volume: string;
+                };
+                status: {
+                    /**
+                     * Format: int64
+                     * @description 찍은 시각(유닉스 초)
+                     */
+                    created_at?: number;
+                    /** @description 찍지 못한 까닭(`failed`) */
+                    error?: string;
+                    /**
+                     * Format: int64
+                     * @description 찍은 때 볼륨의 크기(바이트). 이 스냅샷에서 만드는 볼륨은 이보다 작을 수 없다.
+                     */
+                    size_bytes?: number;
+                    /** @default creating */
+                    state: components["schemas"]["VolumeSnapshotState"];
                 };
             }[];
             /** Format: int64 */
@@ -20966,6 +21085,47 @@ export interface components {
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_VolumeSnapshotSpec_VolumeSnapshotStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /**
+             * @description 볼륨 하나의 스냅샷(계획 88 §7.3, 기능 `volume-snapshots`). 디스크 태그는 [`volume_snapshot_tag`]다. 볼륨의 주인(붙은 VM
+             *     또는 풀)을 따라 보이고, 쓰기는 볼륨 풀의 `storage.allocate`다.
+             */
+            spec: {
+                /**
+                 * Format: uuid
+                 * @description 찍은 볼륨의 id
+                 */
+                volume: string;
+            };
+            status: {
+                /**
+                 * Format: int64
+                 * @description 찍은 시각(유닉스 초)
+                 */
+                created_at?: number;
+                /** @description 찍지 못한 까닭(`failed`) */
+                error?: string;
+                /**
+                 * Format: int64
+                 * @description 찍은 때 볼륨의 크기(바이트). 이 스냅샷에서 만드는 볼륨은 이보다 작을 수 없다.
+                 */
+                size_bytes?: number;
+                /** @default creating */
+                state: components["schemas"]["VolumeSnapshotState"];
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_VolumeSpec_VolumeStatus: {
             /** Format: uuid */
             id: string;
@@ -23192,6 +23352,19 @@ export interface components {
             kind: "acme-order";
             /** Format: uuid */
             node?: string;
+        } | {
+            /** @enum {string} */
+            kind: "volume-snapshot";
+        } | {
+            /** @enum {string} */
+            kind: "volume-snapshot-delete";
+        } | {
+            /** @enum {string} */
+            kind: "volume-copy";
+            /** Format: uuid */
+            snapshot?: string;
+            /** Format: uuid */
+            source: string;
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`)와 복사한 바이트 */
         TaskProgress: {
@@ -25599,6 +25772,35 @@ export interface components {
          * @enum {string}
          */
         VolumePhase: "pending" | "ready";
+        /**
+         * @description 볼륨 하나의 스냅샷(계획 88 §7.3, 기능 `volume-snapshots`). 디스크 태그는 [`volume_snapshot_tag`]다. 볼륨의 주인(붙은 VM
+         *     또는 풀)을 따라 보이고, 쓰기는 볼륨 풀의 `storage.allocate`다.
+         */
+        VolumeSnapshotSpec: {
+            /**
+             * Format: uuid
+             * @description 찍은 볼륨의 id
+             */
+            volume: string;
+        };
+        /** @enum {string} */
+        VolumeSnapshotState: "creating" | "ready" | "failed";
+        VolumeSnapshotStatus: {
+            /**
+             * Format: int64
+             * @description 찍은 시각(유닉스 초)
+             */
+            created_at?: number;
+            /** @description 찍지 못한 까닭(`failed`) */
+            error?: string;
+            /**
+             * Format: int64
+             * @description 찍은 때 볼륨의 크기(바이트). 이 스냅샷에서 만드는 볼륨은 이보다 작을 수 없다.
+             */
+            size_bytes?: number;
+            /** @default creating */
+            state: components["schemas"]["VolumeSnapshotState"];
+        };
         VolumeSpec: {
             /**
              * Format: uuid
@@ -39045,6 +39247,124 @@ export interface operations {
             };
         };
     };
+    list_volume_snapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_VolumeSnapshotSpec_VolumeSnapshotStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_volume_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVolumeSnapshotRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_volume_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_VolumeSnapshotSpec_VolumeSnapshotStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_volume_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_volumes: {
         parameters: {
             query?: never;
@@ -39081,7 +39401,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateRequest_VolumeSpec"];
+                "application/json": components["schemas"]["CreateVolumeRequest"];
             };
         };
         responses: {

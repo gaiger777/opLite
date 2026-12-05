@@ -3170,6 +3170,25 @@ async fn check_migration(
         if first.existing {
             require_feature(&state.cluster, NODE_REPLICATION)?;
         }
+        // 볼륨 스냅샷(계획 88)도 옮기지 않는다(태그가 디스크에 딸려 있다).
+        let (_, volume_snapshots) = state
+            .cluster
+            .list::<orbivisor_types::storage::VolumeSnapshotSpec>()?;
+        if let Some(m) = moves
+            .iter()
+            .find(|m| volume_snapshots.iter().any(|s| s.spec.volume == m.volume))
+        {
+            let volume = inv.volumes.iter().find(|v| v.id == m.volume);
+            return Err(ApiError::conflict(
+                "migration_unsupported",
+                format!(
+                    "disk {:?} of VM {:?} has volume snapshots and is on node-local pool {:?}; volume snapshots are not copied, delete them first",
+                    volume.map_or("", |v| v.name.as_str()),
+                    vm.name,
+                    volume.map_or("", |v| v.spec.pool.as_str()),
+                ),
+            ));
+        }
         if count_snapshots(state, vm.id)? > 0 {
             let volume = inv.volumes.iter().find(|v| v.id == first.volume);
             return Err(ApiError::conflict(

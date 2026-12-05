@@ -897,3 +897,28 @@ async fn a_disk_being_flattened_makes_the_vm_busy() {
         "a disk of VM \"web\" is being flattened; try again when the task has finished"
     );
 }
+
+/// 계획 88-3: 볼륨 스냅샷(태그 `vs-<id>`)도 복사하지 않으므로 볼륨 스냅샷이 있는 로컬 디스크는 옮기지 않는다.
+#[tokio::test]
+async fn local_disks_with_volume_snapshots_are_not_moved() {
+    use orbivisor_types::storage::{VolumeSnapshot, VolumeSnapshotSpec};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let node2 = setup_local(&env, &admin).await;
+    upgrade(&env, node2).await;
+    let data = env
+        .cluster
+        .get_by_name::<VolumeSpec>("data")
+        .unwrap()
+        .unwrap();
+    let snapshot: VolumeSnapshot = Resource::new("snap-1", VolumeSnapshotSpec { volume: data.id });
+    env.cluster.create(&snapshot).await.unwrap();
+
+    let (status, body) = migrate(&admin, "db", "node2").await;
+    assert_eq!(
+        body["message"],
+        "disk \"data\" of VM \"db\" has volume snapshots and is on node-local pool \"local\"; volume snapshots are not copied, delete them first",
+        "{body}"
+    );
+    assert_conflict((status, body), "migration_unsupported");
+}

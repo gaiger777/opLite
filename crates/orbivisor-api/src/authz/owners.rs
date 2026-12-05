@@ -1,5 +1,5 @@
 //! 파생 객체의 주인(계획 62 설계 §7): 볼륨은 붙은 VM 또는 풀, 스냅샷은 VM, 백업은 VM(지워졌으면 `vm_spec.folder`),
-//! Task는 op의 대상, 가져오기는 루트에 둔 가져오기 객체다. 목록 거르기는 상태를 한 번 떠 쓰고, `/watch`는 연결마다
+//! Task는 op의 대상, 가져오기는 루트에 둔 가져오기 객체, 볼륨 스냅샷(계획 88)은 그 볼륨의 풀이다. 목록 거르기는 상태를 한 번 떠 쓰고, `/watch`는 연결마다
 //! 하나를 두고 이벤트로 고친다(이벤트 순서대로라 그 리비전의 주인이다).
 
 use std::collections::HashMap;
@@ -11,7 +11,7 @@ use orbivisor_types::authz_eval::AuthzTarget;
 use orbivisor_types::backup::BackupSpec;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::resource::{Kind, ResourceSpec};
-use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
+use orbivisor_types::storage::{StoragePoolSpec, VolumeSnapshotSpec, VolumeSpec};
 use orbivisor_types::task::{TaskOp, TaskSpec};
 use orbivisor_types::vm::VmSpec;
 use uuid::Uuid;
@@ -63,6 +63,8 @@ pub struct Owners {
     networks: HashMap<Uuid, Option<Uuid>>,
     /// 라우터·유동 IP·부하 분산기·네트워크 옮기기 id → (종류, 폴더) (계획 66·67 — 네트워크 폴더의 객체)
     routing: HashMap<Uuid, (Kind, Option<Uuid>)>,
+    /// 볼륨 스냅샷 id → 볼륨 id(계획 88)
+    volume_snapshots: HashMap<Uuid, Uuid>,
 }
 
 impl Owners {
@@ -106,6 +108,9 @@ impl Owners {
         for b in cluster.list::<BackupSpec>()?.1 {
             o.backups.insert(b.id, (b.spec.vm, b.spec.vm_spec.folder));
         }
+        for s in cluster.list::<VolumeSnapshotSpec>()?.1 {
+            o.volume_snapshots.insert(s.id, s.spec.volume);
+        }
         for i in cluster
             .list::<orbivisor_types::vm_import::VmImportSpec>()?
             .1
@@ -136,6 +141,22 @@ impl Owners {
         Ok(o.volume(name, pool))
     }
 
+    /// 볼륨 스냅샷(계획 88)의 주인: 그 볼륨의 풀(볼륨이 붙은 VM이 아니다 — CSI 토큰은 풀의 `storage.allocate`로 찍고 지운다).
+    /// 볼륨이나 풀이 없으면 루트
+    pub fn around_volume_snapshot(
+        cluster: &Cluster,
+        volume: Uuid,
+    ) -> Result<AuthzTarget, ApiError> {
+        let mut o = Owners::default();
+        if let Some(v) = cluster.get::<VolumeSpec>(volume)? {
+            if let Some(p) = cluster.get_by_name::<StoragePoolSpec>(&v.spec.pool)? {
+                o.pools.insert(p.name, (p.id, p.spec.folder));
+            }
+            o.volumes.insert(v.id, (v.name, v.spec.pool));
+        }
+        Ok(o.volume_pool(volume))
+    }
+
     /// 내보내기(계획 72)의 주인: 내보낸 VM(지워졌으면 루트에 있는 VM으로 본다)
     pub fn around_export(cluster: &Cluster, vm: Uuid) -> Result<AuthzTarget, ApiError> {
         let mut o = Owners::default();
@@ -150,7 +171,12 @@ impl Owners {
         let mut o = Owners::default();
         let t = task.target;
         let mut vms = vec![t];
-        if let Some(v) = cluster.get::<VolumeSpec>(t)? {
+        let mut volume = t;
+        if let Some(s) = cluster.get::<VolumeSnapshotSpec>(t)? {
+            o.volume_snapshots.insert(s.id, s.spec.volume);
+            volume = s.spec.volume;
+        }
+        if let Some(v) = cluster.get::<VolumeSpec>(volume)? {
             if let Some(vm) = cluster
                 .list::<VmSpec>()?
                 .1
@@ -243,6 +269,22 @@ impl Owners {
         }
     }
 
+    /// 볼륨 `id`의 풀(모르는 볼륨은 루트)
+    pub fn volume_pool(&self, id: Uuid) -> AuthzTarget {
+        match self.volumes.get(&id) {
+            Some((_, pool)) => self.pool(pool),
+            None => AuthzTarget::Root,
+        }
+    }
+
+    /// 볼륨 스냅샷 `id`의 주인(그 볼륨의 풀, 모르면 루트)
+    pub fn volume_snapshot(&self, id: Uuid) -> AuthzTarget {
+        match self.volume_snapshots.get(&id) {
+            Some(volume) => self.volume_pool(*volume),
+            None => AuthzTarget::Root,
+        }
+    }
+
     fn backup_id(&self, id: Uuid) -> Option<AuthzTarget> {
         self.backups.get(&id).map(|(vm, f)| self.backup(*vm, *f))
     }
@@ -294,6 +336,13 @@ impl Owners {
                     folder: None,
                 }))
             }
+            // 볼륨 스냅샷(계획 88): 찍고 지우기는 스냅샷의 주인(풀), 복사는 새 볼륨
+            TaskOp::VolumeSnapshot | TaskOp::VolumeSnapshotDelete => Some(self.volume_snapshot(t)),
+            TaskOp::VolumeCopy { .. } => Some(self.volume_id(t).unwrap_or(AuthzTarget::Object {
+                kind: Kind::Volume,
+                id: t,
+                folder: None,
+            })),
             TaskOp::BackupDelete | TaskOp::BackupReplicate { .. } => self.backup_id(t),
             // 새 VM이 아직 없으면 되살리는 백업이 주인이다.
             TaskOp::BackupRestore { backup, .. } => Some(if self.vms.contains_key(&t) {
@@ -383,6 +432,11 @@ impl Owners {
                     Kind::VmImport => {
                         self.imports.insert(id);
                     }
+                    Kind::VolumeSnapshot => {
+                        if let Some(volume) = uuid_at(&resource.spec, "volume") {
+                            self.volume_snapshots.insert(id, volume);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -414,6 +468,9 @@ impl Owners {
                     }
                     Kind::VmImport => {
                         self.imports.remove(&id);
+                    }
+                    Kind::VolumeSnapshot => {
+                        self.volume_snapshots.remove(&id);
                     }
                     _ => {}
                 }
@@ -458,6 +515,10 @@ impl Owners {
                 None => AuthzTarget::Root,
             },
             Kind::VmImport => Self::import(resource.id),
+            Kind::VolumeSnapshot => match uuid_at(spec, "volume") {
+                Some(volume) => self.volume_pool(volume),
+                None => AuthzTarget::Root,
+            },
             Kind::Task => {
                 return Some(match serde_json::from_value::<TaskSpec>(spec.clone()) {
                     Ok(task) => self.task(&task),

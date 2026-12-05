@@ -1007,7 +1007,8 @@ pub(crate) mod tests {
                 "metering",
                 "overcommit",
                 "disk-ids",
-                "disk-attach"
+                "disk-attach",
+                "volume-snapshots"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1082,7 +1083,8 @@ pub(crate) mod tests {
                 "metering",
                 "overcommit",
                 "disk-ids",
-                "disk-attach"
+                "disk-attach",
+                "volume-snapshots"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1176,7 +1178,8 @@ pub(crate) mod tests {
                 "metering",
                 "overcommit",
                 "disk-ids",
-                "disk-attach"
+                "disk-attach",
+                "volume-snapshots"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1450,6 +1453,7 @@ pub(crate) mod tests {
                     "overcommit",
                     "disk-ids",
                     "disk-attach",
+                    "volume-snapshots",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

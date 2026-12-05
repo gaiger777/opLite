@@ -507,6 +507,9 @@
       "apply": "Apply {{target}}",
       "apply-set": "YAML apply — set {{target}}",
       "acme-order": "Order certificate {{target}}",
+      "volume-snapshot": "Take volume snapshot {{target}}",
+      "volume-snapshot-delete": "Delete volume snapshot {{target}}",
+      "volume-copy": "Copy into volume {{target}}",
       "ha-check-observe": "HA check {{check}} on {{target}} observed: {{action}} (not done)"
     },
     "progress": {
@@ -697,6 +700,9 @@
       "apply": "YAML apply",
       "apply-set": "YAML set apply",
       "acme-order": "Order certificate",
+      "volume-snapshot": "Snapshot volume",
+      "volume-snapshot-delete": "Delete volume snapshot",
+      "volume-copy": "Copy volume",
       "ha-check-observe": "HA check observed"
     },
     "took": "Took",

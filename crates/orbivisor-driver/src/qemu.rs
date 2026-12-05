@@ -1655,6 +1655,27 @@ impl Hypervisor for QemuHypervisor {
         job(delete, "QMP snapshot-delete").await
     }
 
+    async fn snapshot_disk(&self, id: Uuid, disk: usize, tag: &str) -> Result<(), DriverError> {
+        let handle = self.running_handle(id)?;
+        let node = disk_node_at(&handle.qmp, disk).await?;
+        let r =
+            tokio::time::timeout(SNAPSHOT_TIMEOUT, handle.qmp.snapshot_disks(tag, &[node])).await;
+        flatten(r, "QMP transaction")
+    }
+
+    async fn snapshot_disk_delete(
+        &self,
+        id: Uuid,
+        disk: usize,
+        tag: &str,
+    ) -> Result<(), DriverError> {
+        let handle = self.running_handle(id)?;
+        let nodes = [disk_node_at(&handle.qmp, disk).await?];
+        let delete = handle.qmp.snapshot_delete(tag, &nodes, SNAPSHOT_TIMEOUT);
+        let _busy = self.busy(id, "snapshot-delete");
+        job(delete, "QMP snapshot-delete").await
+    }
+
     async fn block_resize(
         &self,
         id: Uuid,

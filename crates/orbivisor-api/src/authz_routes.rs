@@ -22,7 +22,7 @@ use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::network_migration::NetworkMigrationSpec;
 use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::router::RouterSpec;
-use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
+use orbivisor_types::storage::{StoragePoolSpec, VolumeSnapshotSpec, VolumeSpec};
 use orbivisor_types::task::TaskSpec;
 use orbivisor_types::vm::VmSpec;
 use orbivisor_types::vm_export::VmExportSpec;
@@ -51,6 +51,8 @@ pub(crate) enum Obj {
     NetworkMigration,
     /// VM 내보내기(계획 72) — 내보낸 VM이 주인
     Export,
+    /// 볼륨 스냅샷(계획 88) — 그 볼륨의 풀이 주인
+    VolumeSnapshot,
 }
 
 /// 경로가 요구하는 것
@@ -729,6 +731,15 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/volumes/{key}/flatten",
         Object(Volume, StorageAllocate),
     ),
+    // 볼륨 스냅샷(계획 88): 그 볼륨의 풀을 따른다. 찍기는 볼륨 풀의 `storage.allocate`(핸들러).
+    ("GET", "/volume-snapshots", List),
+    ("POST", "/volume-snapshots", Handler),
+    ("GET", "/volume-snapshots/{key}", Read(VolumeSnapshot)),
+    (
+        "DELETE",
+        "/volume-snapshots/{key}",
+        Object(VolumeSnapshot, StorageAllocate),
+    ),
     // 이미지 카탈로그
     ("GET", "/image-catalog", Root(SystemRead)),
     ("POST", "/image-catalog", Root(ClusterAdmin)),
@@ -872,6 +883,13 @@ pub(crate) fn resolve(cluster: &Cluster, obj: Obj, key: &str) -> Result<Option<F
             Some(e) => Some(Found {
                 owned: object(Owners::around_export(cluster, e.spec.vm)?),
                 missing: missing::<VmExportSpec>(key),
+            }),
+        },
+        VolumeSnapshot => match get::<VolumeSnapshotSpec>(cluster, key)? {
+            None => None,
+            Some(v) => Some(Found {
+                owned: object(Owners::around_volume_snapshot(cluster, v.spec.volume)?),
+                missing: missing::<VolumeSnapshotSpec>(key),
             }),
         },
         VmImport => get::<VmImportSpec>(cluster, key)?.map(|i| Found {

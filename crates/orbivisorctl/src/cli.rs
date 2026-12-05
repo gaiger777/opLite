@@ -2004,16 +2004,29 @@ enum VolumeCmd {
     Get {
         volume: String,
     },
+    /// 빈 볼륨을, `--from-snapshot`·`--from-volume`이면 같은 풀의 출처를 전체 복사한 볼륨을 만든다(계획 88).
     Create {
         name: String,
-        #[arg(long)]
-        pool: String,
-        /// 크기. 단위 K, M, G, T(1024 배수)를 붙일 수 있다.
-        #[arg(long, value_parser = parse_size)]
-        size: u64,
-        /// 생략하면 풀 종류로 정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2).
+        /// 출처가 있으면 생략할 수 있다(출처의 풀).
+        #[arg(long, required_unless_present_any = ["from_snapshot", "from_volume"])]
+        pool: Option<String>,
+        /// 크기. 단위 K, M, G, T(1024 배수)를 붙일 수 있다. 출처가 있으면 생략할 수 있다(출처 크기 — 그보다 작을 수 없다).
+        #[arg(long, value_parser = parse_size, required_unless_present_any = ["from_snapshot", "from_volume"])]
+        size: Option<u64>,
+        /// 생략하면 풀 종류로 정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2). 출처가 있으면 출처의 형식.
         #[arg(long, value_enum)]
         format: Option<Format>,
+        /// 이 볼륨 스냅샷 때의 내용으로
+        #[arg(long, value_name = "SNAPSHOT", conflicts_with = "from_volume")]
+        from_snapshot: Option<String>,
+        /// 이 볼륨의 지금 내용으로
+        #[arg(long, value_name = "VOLUME")]
+        from_volume: Option<String>,
+    },
+    /// 볼륨 스냅샷(계획 88)
+    Snapshot {
+        #[command(subcommand)]
+        cmd: crate::volume::VolumeSnapshotCmd,
     },
     /// 이미지 파일(VMDK 등)을 올려 새 볼륨으로 가져온다.
     Import {
@@ -7744,15 +7757,43 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 pool,
                 size,
                 format,
+                from_snapshot,
+                from_volume,
             } => {
-                let format = volume_format(&client, &pool, format).await?;
-                let body = json!({
-                    "name": name,
-                    "spec": { "pool": pool, "size_bytes": size, "format": value_name(format) }
-                });
+                let from = match (from_snapshot, from_volume) {
+                    (Some(s), _) => Some(crate::volume::CreateFrom::Snapshot(s)),
+                    (None, Some(v)) => Some(crate::volume::CreateFrom::Volume(v)),
+                    (None, None) => None,
+                };
+                let body = match (&from, pool, size) {
+                    (Some(from), pool, size) => {
+                        crate::volume::create_from_body(
+                            &client,
+                            &name,
+                            from,
+                            pool.as_deref(),
+                            size,
+                            format.map(value_name),
+                        )
+                        .await?
+                    }
+                    (None, Some(pool), Some(size)) => {
+                        let format = volume_format(&client, &pool, format).await?;
+                        json!({
+                            "name": name,
+                            "spec": { "pool": pool, "size_bytes": size, "format": value_name(format) }
+                        })
+                    }
+                    _ => bail!(
+                        "--pool and --size are required without --from-snapshot or --from-volume"
+                    ),
+                };
                 let task = client.post("/volumes", &body).await?;
                 client.wait_task(&task).await?;
                 writeln!(out, "volume {name} created")?;
+            }
+            VolumeCmd::Snapshot { cmd } => {
+                crate::volume::volume_snapshot(&client, cmd, json_out, out).await?
             }
             VolumeCmd::Import {
                 name,
@@ -14826,6 +14867,54 @@ mod tests {
                 cmd: VolumeCmd::Create { format: None, .. }
             }
         ));
+        // 계획 88: 출처가 있으면 풀·크기를 생략할 수 있고, 없으면 둘 다 있어야 한다. 출처는 하나만.
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "volume",
+            "create",
+            "pvc-2",
+            "--from-snapshot",
+            "snap-1",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Volume {
+                cmd: VolumeCmd::Create { pool: None, size: None, from_snapshot: Some(s), from_volume: None, .. }
+            } if s == "snap-1"
+        ));
+        assert!(Cli::try_parse_from(["oplctl", "volume", "create", "x", "--size", "1G"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "oplctl",
+                "volume",
+                "create",
+                "x",
+                "--from-snapshot",
+                "a",
+                "--from-volume",
+                "b",
+            ])
+            .is_err()
+        );
+        let cli = Cli::try_parse_from([
+            "oplctl", "volume", "snapshot", "create", "pvc-1", "--name", "snap-1",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Volume {
+                cmd: VolumeCmd::Snapshot {
+                    cmd: crate::volume::VolumeSnapshotCmd::Create { volume, name, no_wait: false }
+                }
+            } if volume == "pvc-1" && name == "snap-1"
+        ));
+        for args in [
+            &["oplctl", "volume", "snapshot", "list", "--volume", "pvc-1"][..],
+            &["oplctl", "volume", "snapshot", "delete", "snap-1"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
+        }
         let cli = Cli::try_parse_from([
             "oplctl", "volume", "import", "root", "--pool", "fast", "--file", "a.vmdk", "--format",
             "raw",

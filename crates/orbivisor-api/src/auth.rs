@@ -98,10 +98,16 @@ impl Authorizer for RoleAuthorizer {
             Role::Admin => true,
             Role::Operator => match action {
                 Action::Read => !account,
+                // 계획 88: 볼륨 스냅샷은 볼륨처럼(`storage.allocate`)
                 Action::Write | Action::Operate => {
                     matches!(
                         kind,
-                        Kind::Vm | Kind::Volume | Kind::Backup | Kind::BackupJob | Kind::VmImport
+                        Kind::Vm
+                            | Kind::Volume
+                            | Kind::VolumeSnapshot
+                            | Kind::Backup
+                            | Kind::BackupJob
+                            | Kind::VmImport
                     )
                 }
             },
@@ -872,6 +878,7 @@ pub(crate) fn folder_kind(kind: Kind) -> bool {
             | Kind::Task
             | Kind::Folder
             | Kind::VmExport
+            | Kind::VolumeSnapshot
     )
 }
 

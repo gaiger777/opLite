@@ -420,6 +420,19 @@ pub enum TaskOp {
         #[cfg_attr(feature = "openapi", schema(nullable = false))]
         node: Option<Uuid>,
     },
+    /// 대상 볼륨 스냅샷(`volume-snapshot` id)을 찍는다(계획 88 §7.3): 볼륨에 태그 `vs-<id>`. 실행 중인 VM의 qcow2 디스크는
+    /// QMP로, 그 밖은 저장소로. 볼륨의 줄(쓰는 VM이 있으면 그 VM의 줄)에 선다.
+    VolumeSnapshot,
+    /// 대상 볼륨 스냅샷의 태그와 리소스를 지운다(계획 88 §7.3).
+    VolumeSnapshotDelete,
+    /// 대상(새 볼륨)을 같은 풀의 볼륨 `source`에서 전체 복사로 채운다(계획 88 §7.3). `snapshot`이 있으면 그 볼륨
+    /// 스냅샷 때의 내용, 없으면 지금 내용(실행 중인 VM이 쓰면 잠깐 찍은 스냅샷에서 읽는다).
+    VolumeCopy {
+        source: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false))]
+        snapshot: Option<Uuid>,
+    },
 }
 
 impl TaskOp {
@@ -508,6 +521,14 @@ impl TaskOp {
                 | TaskOp::VmwareCutover
                 | TaskOp::VmwareRevert
                 | TaskOp::VmwareCleanup { .. }
+        )
+    }
+
+    /// 볼륨 스냅샷 기능(계획 88, `node::VOLUME_SNAPSHOTS`)을 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_volume_snapshots(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::VolumeSnapshot | TaskOp::VolumeSnapshotDelete | TaskOp::VolumeCopy { .. }
         )
     }
 
@@ -1657,6 +1678,38 @@ mod tests {
             template: None,
         };
         assert!(sha512.needs_templates());
+
+        // 계획 88-3: 볼륨 스냅샷 Task
+        let source = Uuid::now_v7();
+        for (op, json) in [
+            (
+                TaskOp::VolumeSnapshot,
+                serde_json::json!({ "kind": "volume-snapshot" }),
+            ),
+            (
+                TaskOp::VolumeSnapshotDelete,
+                serde_json::json!({ "kind": "volume-snapshot-delete" }),
+            ),
+            (
+                TaskOp::VolumeCopy {
+                    source,
+                    snapshot: None,
+                },
+                serde_json::json!({ "kind": "volume-copy", "source": source }),
+            ),
+            (
+                TaskOp::VolumeCopy {
+                    source,
+                    snapshot: Some(source),
+                },
+                serde_json::json!({ "kind": "volume-copy", "source": source, "snapshot": source }),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&op).unwrap(), json);
+            assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
+            assert!(op.needs_volume_snapshots() && !op.needs_templates());
+        }
+        assert!(!TaskOp::VolumeCreate.needs_volume_snapshots());
 
         for (op, kind) in [
             (TaskOp::VolumeFlatten, "volume-flatten"),

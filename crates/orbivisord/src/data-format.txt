@@ -86,3 +86,7 @@
 # 계획 88-2: DiskSpec.read_only, HotplugLayout.disk_slots(가운데 디스크를 뗀 뒤 디스크마다 QEMU 번호), 권한 이름 vm.disk —
 # 비면 쓰지 않아 옛 모양 그대로이고, 쓰는 스펙·가운데 떼기·그 권한을 담은 역할·토큰 범위는 기능 상수 disk-attach가 모든 노드에 있을 때만 → 같은 번호
 1 9b4aa823bd16db939f11d39bc72f34e691179a6836a2bd2810e8addfa453eafe
+# 계획 88-3: 새 종류 VolumeSnapshot(spec.volume, status.state·size_bytes·created_at·error)과 Task volume-snapshot·volume-snapshot-delete·
+# volume-copy{source, snapshot?} — 앞 판은 새 종류·Task를 풀지 못하지만 둘 다 기능 상수 volume-snapshots가 모든 노드에 있을 때만 만들므로 섞인 판에서
+# 생기지 않는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 73·81·86·87과 같은 규칙). 볼륨·VM 등 기존 자료형은 그대로 → 같은 번호
+1 20cd9bdb66e74e30e523a24dfa5d26d906106f03cd9ee9982b0a048c223e9772

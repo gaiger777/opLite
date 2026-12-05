@@ -331,6 +331,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             Kind::AlertRule => AlertRead,
             Kind::Vm
             | Kind::Volume
+            | Kind::VolumeSnapshot
             | Kind::Snapshot
             | Kind::Backup
             | Kind::VmImport
@@ -353,7 +354,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
         Action::Write => match kind {
             Kind::Vm => VmConfig,
             Kind::VmImport => VmCreate,
-            Kind::Volume => StorageAllocate,
+            Kind::Volume | Kind::VolumeSnapshot => StorageAllocate,
             Kind::Backup => BackupCreate,
             Kind::BackupJob => BackupJob,
             Kind::StoragePool | Kind::BackupStore => StorageConfig,
@@ -371,7 +372,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
         Action::Operate => match kind {
             Kind::Vm => VmPower,
             Kind::VmImport => VmCreate,
-            Kind::Volume => StorageAllocate,
+            Kind::Volume | Kind::VolumeSnapshot => StorageAllocate,
             Kind::Backup => BackupRestore,
             Kind::BackupJob => BackupJob,
             Kind::BackupStore => StorageConfig,
@@ -814,9 +815,15 @@ mod tests {
             Role::Admin => true,
             Role::Operator => match action {
                 Action::Read => !account,
+                // 계획 88: 볼륨 스냅샷은 볼륨처럼 `storage.allocate`(새 종류 — 옛 규칙에 없던 것)
                 Action::Write | Action::Operate => matches!(
                     kind,
-                    Kind::Vm | Kind::Volume | Kind::Backup | Kind::BackupJob | Kind::VmImport
+                    Kind::Vm
+                        | Kind::Volume
+                        | Kind::VolumeSnapshot
+                        | Kind::Backup
+                        | Kind::BackupJob
+                        | Kind::VmImport
                 ),
             },
             Role::Viewer => action == Action::Read && !account,

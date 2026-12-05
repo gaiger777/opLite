@@ -697,6 +697,9 @@ pub fn vm_request(name: &str) -> Value {
     })
 }
 
+/// `FakeStorage::copy_sources`의 (대상, 원본, 태그, 잠금 무시)
+pub type CopySource = (Uuid, Uuid, Option<String>, bool);
+
 /// 파일 없이 볼륨 호출을 받아 기록하는 스토리지. `pause()` 뒤 처음 오는 `snapshot_revert`나
 /// `resize_volume`은 `resume()`까지 멈춘다. 그사이 테스트가 다른 요청을 끼워 넣는다.
 #[derive(Default)]
@@ -714,6 +717,8 @@ pub struct FakeStorage {
     timing_out_creates: std::sync::Mutex<Vec<Uuid>>,
     /// `copy_volume`으로 만든 볼륨과 그 형식
     copy_formats: std::sync::Mutex<Vec<(Uuid, ImageFormat)>>,
+    /// `copy_volume`의 (대상, 원본, 태그, 잠금 무시)(계획 88 볼륨 복사)
+    copy_sources: std::sync::Mutex<Vec<CopySource>>,
     /// `import_volume`으로 만든 볼륨과 그 형식
     import_formats: std::sync::Mutex<Vec<(Uuid, ImageFormat)>>,
     /// `resize_volume`이 크기를 이 단위로 올린다(LVM의 extent처럼). 0이면 그대로다.
@@ -887,6 +892,11 @@ impl FakeStorage {
     /// `copy_volume`으로 만든 볼륨과 그 형식
     pub fn copy_formats(&self) -> Vec<(Uuid, ImageFormat)> {
         self.copy_formats.lock().unwrap().clone()
+    }
+
+    /// `copy_volume`의 (대상, 원본, 태그, 잠금 무시)(부른 차례)
+    pub fn copy_sources(&self) -> Vec<CopySource> {
+        self.copy_sources.lock().unwrap().clone()
     }
 
     /// `import_volume`으로 만든 볼륨과 그 형식
@@ -1362,14 +1372,20 @@ impl Storage for FakeStorage {
         _: &StoragePool,
         src_id: Uuid,
         _: ImageFormat,
-        _: Option<&str>,
-        _: bool,
+        tag: Option<&str>,
+        force_share: bool,
         _: &StoragePool,
         dst_id: Uuid,
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         self.record("copy", dst_id).await;
         self.copy_formats.lock().unwrap().push((dst_id, dst_format));
+        self.copy_sources.lock().unwrap().push((
+            dst_id,
+            src_id,
+            tag.map(str::to_string),
+            force_share,
+        ));
         let size = self.sizes.lock().unwrap().get(&src_id).copied();
         self.set_size(dst_id, size.ok_or(DriverError::VolumeNotFound(src_id))?);
         Ok(())

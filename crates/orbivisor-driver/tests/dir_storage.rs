@@ -1488,3 +1488,70 @@ async fn qemu_nbd_exports_a_volume_and_its_snapshot() {
             .unwrap_err();
     assert!(matches!(e, DriverError::ToolFailed { .. }), "{e}");
 }
+
+/// 이미지(`snapshot`이 있으면 그 내부 스냅샷 때)의 raw 내용 SHA-256
+fn content_hash(path: &Path, snapshot: Option<&str>) -> String {
+    use sha2::Digest;
+    let out = tempfile::NamedTempFile::new().unwrap();
+    let mut args = vec!["convert", "-U", "-O", "raw"];
+    let opt;
+    if let Some(s) = snapshot {
+        opt = format!("snapshot.name={s}");
+        args.extend(["-l", opt.as_str()]);
+    }
+    args.extend([path.to_str().unwrap(), out.path().to_str().unwrap()]);
+    qemu_img(&args);
+    hex::encode(sha2::Sha256::digest(std::fs::read(out.path()).unwrap()))
+}
+
+/// 계획 88-3: 볼륨 스냅샷(태그 `vs-<id>`)에서 같은 풀에 새 볼륨을 복사하면 내용이 스냅샷 때와 같고(해시), 출처를 그 뒤에
+/// 바꿔도 새 볼륨은 그대로다. 태그 없이 복사하면 지금 내용이고, 새 볼륨에는 스냅샷이 따라오지 않는다.
+#[tokio::test]
+async fn a_volume_snapshot_copies_into_a_new_volume_of_the_same_pool() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pool = pool(tmp.path());
+    let storage = DirStorage::new("qemu-img", MNT);
+    let qcow2 = ImageFormat::Qcow2;
+    let src = Uuid::now_v7();
+    let src_path = storage
+        .create_volume(&pool, src, 64 * MIB, qcow2)
+        .await
+        .unwrap();
+    assert!(qemu_io(&src_path, "write -P 0x5a 1M 512k"));
+    let tag = orbivisor_types::storage::volume_snapshot_tag(Uuid::now_v7());
+    storage
+        .snapshot_create(&pool, src, qcow2, &tag)
+        .await
+        .unwrap();
+    let at_snapshot = content_hash(&src_path, Some(&tag));
+    assert!(qemu_io(&src_path, "write -P 0x77 1M 512k"));
+    assert_ne!(content_hash(&src_path, None), at_snapshot);
+
+    let copy = Uuid::now_v7();
+    storage
+        .copy_volume(&pool, src, qcow2, Some(&tag), false, &pool, copy, qcow2)
+        .await
+        .unwrap();
+    let copy_path = volume_path(&pool, copy, qcow2);
+    assert_eq!(content_hash(&copy_path, None), at_snapshot);
+    assert!(
+        storage
+            .snapshot_tags(&pool, copy, qcow2)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // 출처의 스냅샷을 지워도 새 볼륨은 그대로(연결 복제가 아니다)
+    storage
+        .snapshot_delete(&pool, src, qcow2, &tag)
+        .await
+        .unwrap();
+    assert_eq!(content_hash(&copy_path, None), at_snapshot);
+
+    let now = Uuid::now_v7();
+    storage
+        .copy_volume(&pool, src, qcow2, None, false, &pool, now, qcow2)
+        .await
+        .unwrap();
+    assert!(same_contents(&src_path, &volume_path(&pool, now, qcow2)));
+}

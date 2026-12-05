@@ -26,6 +26,7 @@ mod store_tasks;
 mod template;
 mod vm_replicate;
 pub(crate) mod vmware;
+mod volume_snapshot;
 
 pub(crate) use clone::{LINKED_ONLY_FROM_TEMPLATES, unlinkable, volume_name};
 
@@ -78,9 +79,10 @@ pub const TARGET_NAME: &str = "target-name";
 pub const TARGET_KIND: &str = "target-kind";
 
 /// Task 대상이 될 수 있는 종류(id가 종류를 넘어 고유하므로 처음 찾은 것이 대상이다)
-const TARGET_KINDS: [Kind; 24] = [
+const TARGET_KINDS: [Kind; 25] = [
     Kind::Vm,
     Kind::Volume,
+    Kind::VolumeSnapshot,
     Kind::Backup,
     Kind::VmImport,
     Kind::Node,
@@ -169,6 +171,10 @@ pub(crate) async fn create_task_with_id(
     }
     if op.needs_vm_export() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::VM_EXPORT)?;
+    }
+    // 볼륨 스냅샷·복사 Task도 옛 노드가 풀지 못한다(계획 88).
+    if op.needs_volume_snapshots() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::VOLUME_SNAPSHOTS)?;
     }
     // 저장소 되돌리기 Task도 옛 노드가 풀지 못한다(계획 78).
     if op.needs_store_recover() {
@@ -820,9 +826,28 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
         | TaskOp::VmwareCleanup { .. } => return Some(target),
         _ => {}
     }
+    // 볼륨 스냅샷 찍기·지우기와 복사(계획 88)는 그 볼륨(복사는 출처)의 줄 — 크기 늘리기와 같다(쓰는 VM이 있으면 그 VM의 줄에서
+    // VM 스냅샷·백업·핫플러그·마이그레이션과 차례로).
+    let volume_id = match &task.spec.op {
+        TaskOp::VolumeSnapshot | TaskOp::VolumeSnapshotDelete => {
+            match ctx
+                .cluster
+                .get::<orbivisor_types::storage::VolumeSnapshotSpec>(target)
+            {
+                Ok(Some(s)) => s.spec.volume,
+                _ => return Some(target),
+            }
+        }
+        TaskOp::VolumeCopy { source, .. } => *source,
+        _ => target,
+    };
     if !matches!(
         task.spec.op,
-        TaskOp::VolumeResize { .. } | TaskOp::VolumeFlatten
+        TaskOp::VolumeResize { .. }
+            | TaskOp::VolumeFlatten
+            | TaskOp::VolumeSnapshot
+            | TaskOp::VolumeSnapshotDelete
+            | TaskOp::VolumeCopy { .. }
     ) {
         let vm_queue = matches!(
             task.spec.op,
@@ -854,8 +879,8 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
             || task.spec.op.is_ceph())
         .then_some(target);
     }
-    let Ok(Some(volume)) = ctx.cluster.get::<VolumeSpec>(target) else {
-        return Some(target);
+    let Ok(Some(volume)) = ctx.cluster.get::<VolumeSpec>(volume_id) else {
+        return Some(volume_id);
     };
     let uses = |spec: &VmSpec| spec.disks.iter().any(|d| d.volume == volume.name);
     if let Ok((_, vms)) = ctx.cluster.list::<VmSpec>()
@@ -868,7 +893,7 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
     {
         return Some(s.spec.vm);
     }
-    Some(target)
+    Some(volume_id)
 }
 
 /// Task를 실행한다. 줄(`queue`)이 있으면 그 줄의 앞 Task가 끝난 뒤에 시작한다.
@@ -942,6 +967,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VmReplicate { .. }
             | TaskOp::VolumeDownload { .. }
             | TaskOp::VolumeFlatten
+            // 볼륨 복사(계획 88)도 디스크 크기만큼 복사한다.
+            | TaskOp::VolumeCopy { .. }
     ) || task.spec.op.is_ceph()
         || task.spec.op.is_sdn()
         // 저장소 Task(계획 68)는 저장소 크기만큼 읽고 쓴다(S3는 다시 하기 60초를 품는다).
@@ -1161,9 +1188,15 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool) {
     if task.spec.op.is_sdn() {
         sdn::finished(ctx, task, Some(error)).await;
     }
+    if task.spec.op == TaskOp::VolumeSnapshot {
+        volume_snapshot::failed(ctx, task.spec.target, error).await;
+    }
     if matches!(
         task.spec.op,
-        TaskOp::VolumeCreate | TaskOp::VolumeImport { .. } | TaskOp::VolumeDownload { .. }
+        TaskOp::VolumeCreate
+            | TaskOp::VolumeImport { .. }
+            | TaskOp::VolumeDownload { .. }
+            | TaskOp::VolumeCopy { .. }
     ) && !keeps_downloaded(ctx, task)
         && let Err(e) = remove_volume(ctx, task.spec.target).await
     {
@@ -1274,6 +1307,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::SnapshotRevert { snapshot } => snapshot::revert(ctx, task, *snapshot).await,
         TaskOp::SnapshotDelete { snapshot, .. } => snapshot::delete(ctx, id, *snapshot).await,
         TaskOp::VolumeResize { size_bytes } => resize_volume(ctx, id, *size_bytes).await,
+        TaskOp::VolumeSnapshot => volume_snapshot::create(ctx, id).await,
+        TaskOp::VolumeSnapshotDelete => volume_snapshot::delete(ctx, id).await,
+        TaskOp::VolumeCopy { source, snapshot } => {
+            volume_snapshot::copy(ctx, id, *source, *snapshot).await
+        }
         // 연결하지 못해 전체 복사한 디스크, 고정 IP·호스트 이름, 켜지 못한 이유는 경고로 남긴다.
         TaskOp::VmClone {
             name,
@@ -1893,6 +1931,14 @@ async fn delete_volume(ctx: &Ctx, id: Uuid) -> Result<(), String> {
             .collect();
         if !clones.is_empty() {
             return Err(crate::volumes::has_clones_message(&volume.name, &clones));
+        }
+        // 다른 노드의 요청이 그새 찍은 볼륨 스냅샷(계획 88)이 있으면 지우지 않는다(스냅샷이 디스크와 함께 사라진다).
+        let (_, snapshots) = ctx
+            .cluster
+            .list::<orbivisor_types::storage::VolumeSnapshotSpec>()
+            .map_err(|e| e.to_string())?;
+        if snapshots.iter().any(|s| s.spec.volume == id) {
+            return Err(format!("volume {:?} has volume snapshots", volume.name));
         }
         // 그새 템플릿이 된 VM의 디스크도 지우지 않는다(다음 배포의 기반이다).
         let (_, vms) = ctx.cluster.list::<VmSpec>().map_err(|e| e.to_string())?;

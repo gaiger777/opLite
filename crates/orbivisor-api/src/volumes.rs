@@ -1,5 +1,6 @@
 //! 볼륨 생성·가져오기·삭제. 파일 작업은 풀을 쓸 수 있는 노드의 Task 실행기가 한다.
 
+use std::collections::BTreeMap;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 
@@ -11,16 +12,17 @@ use futures_util::StreamExt;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::cloud_init::PASSWORD_MASK;
-use orbivisor_types::node::{INSTALL_MEDIA, NodeSpec, TEMPLATES};
+use orbivisor_types::node::{INSTALL_MEDIA, NodeSpec, TEMPLATES, VOLUME_SNAPSHOTS};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{
     PoolBackend, SourceFormat, StoragePool, StoragePoolSpec, Volume, VolumeContent, VolumePhase,
-    VolumeSpec, is_shared, pool_error_on, pool_holds_isos, pool_listed_on, pool_usable_on,
+    VolumeSnapshotSpec, VolumeSnapshotState, VolumeSpec, is_shared, pool_error_on, pool_holds_isos,
+    pool_kind_supports_snapshots, pool_listed_on, pool_usable_on,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
-use orbivisor_types::vm::{Vm, VmSpec};
+use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 use utoipa::{IntoParams, ToSchema};
@@ -32,6 +34,7 @@ use crate::cluster::require_feature;
 use crate::error::{ApiError, Json, Query};
 use crate::resources::{CreateRequest, check_name, lookup};
 use crate::vms::{is_stopped, vm_uses_volume, volume_in_use};
+use crate::volume_snapshots::{require_volume_data, snapshots_of, volume_task_node, volume_user};
 
 /// `/volumes/import`·`/volumes/download` 경로와 겹치므로 볼륨 이름으로 쓸 수 없다.
 const RESERVED_NAMES: [&str; 2] = ["import", "download"];
@@ -238,21 +241,169 @@ pub(crate) fn check_new_volume(
     Ok((pool, node))
 }
 
-/// 볼륨 리소스를 만들고, 파일을 만들 Task를 돌려준다(202). Task가 실패하면 리소스도 지운다.
+/// 새 볼륨의 출처(계획 88 §7.3): 같은 풀의 볼륨 스냅샷이나 볼륨(id 또는 이름). 전체 복사다(연결 복제가 아니다 — 출처를
+/// 지워도 새 볼륨은 남는다).
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CreateVolumeSource {
+    /// 볼륨 스냅샷(`volume-snapshot`) 때의 내용
+    Snapshot(String),
+    /// 볼륨의 지금 내용(켜진 VM이 쓰면 잠깐 찍은 스냅샷에서 읽는다)
+    Volume(String),
+}
+
+/// `POST /volumes`의 본문: 만들기 요청에 출처를 더한 것
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateVolumeRequest {
+    pub name: String,
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+    pub spec: VolumeSpec,
+    /// 출처(계획 88, 기능 `volume-snapshots`). 없으면 빈 볼륨이다. 있으면 크기는 출처 이상이고 풀은 출처와 같아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub source: Option<CreateVolumeSource>,
+}
+
+/// 확인한 출처: 복사할 볼륨, 그 스냅샷, Task 노드
+struct CheckedSource {
+    volume: Volume,
+    snapshot: Option<Uuid>,
+    node: Uuid,
+}
+
+/// 출처 있는 볼륨 만들기의 검사(계획 88 §7.3): 기능, 출처가 있고 볼 수 있고 준비됨(409 `volume_not_ready`·
+/// `snapshot_not_ready`), 같은 풀(400), 크기가 출처 이상(400), 출처 볼륨을 켜진 VM이 쓰는데 풀이 스냅샷을 못 하면 409
+/// `vm_running`, 켜지거나 꺼지는 중이면 409 `vm_busy`. Task 노드는 출처를 읽을 수 있는 노드다.
+fn check_source(
+    state: &AppState,
+    principal: &Principal,
+    req: &CreateRequest<VolumeSpec>,
+    source: &CreateVolumeSource,
+) -> Result<CheckedSource, ApiError> {
+    require_feature(&state.cluster, VOLUME_SNAPSHOTS)?;
+    let (volume, snapshot, size) = match source {
+        CreateVolumeSource::Snapshot(key) => {
+            let snapshot = lookup::<VolumeSnapshotSpec>(&state.cluster, key)?;
+            let volume = state
+                .cluster
+                .get::<VolumeSpec>(snapshot.spec.volume)?
+                .ok_or_else(|| {
+                    ApiError::not_found(format!("volume of snapshot {:?} not found", snapshot.name))
+                })?;
+            if snapshot.status.state != VolumeSnapshotState::Ready {
+                return Err(ApiError::conflict(
+                    "snapshot_not_ready",
+                    format!("volume snapshot {:?} is not ready", snapshot.name),
+                ));
+            }
+            let size = snapshot.status.size_bytes.unwrap_or(volume.spec.size_bytes);
+            (volume, Some(snapshot.id), size)
+        }
+        CreateVolumeSource::Volume(key) => {
+            let volume = lookup::<VolumeSpec>(&state.cluster, key)?;
+            let size = volume.spec.size_bytes;
+            (volume, None, size)
+        }
+    };
+    require_volume_data(state, principal, &volume)?;
+    if !volume.spec.content.is_disk() {
+        return Err(ApiError::bad_request("ISO volumes cannot be copied"));
+    }
+    if volume.status.phase != VolumePhase::Ready {
+        return Err(ApiError::conflict(
+            "volume_not_ready",
+            format!("volume {:?} is still being created", volume.name),
+        ));
+    }
+    if volume.spec.pool != req.spec.pool {
+        return Err(ApiError::bad_request(format!(
+            "a volume can be made only from a source in the same pool ({:?})",
+            volume.spec.pool
+        )));
+    }
+    if req.spec.size_bytes < size {
+        return Err(ApiError::bad_request(format!(
+            "size_bytes must be at least the size of the source ({size} bytes)"
+        )));
+    }
+    if req.spec.size_bytes > size && !req.spec.size_bytes.is_multiple_of(512) {
+        return Err(ApiError::bad_request(
+            "size_bytes must be a multiple of 512",
+        ));
+    }
+    let pool = find_pool(state, &volume.spec.pool)?;
+    let (_, vms) = state.cluster.list::<VmSpec>()?;
+    let user = volume_user(&vms, &volume.name);
+    if let Some(vm) = user {
+        check_not_busy(state, vm)?;
+        if snapshot.is_none()
+            && vm.status.phase == VmPhase::Running
+            && !pool_kind_supports_snapshots(&pool.spec.backend, volume.spec.format)
+        {
+            return Err(ApiError::conflict(
+                "vm_running",
+                format!(
+                    "volume {:?} is used by running VM {:?} and its pool cannot snapshot it; stop the VM first",
+                    volume.name, vm.name
+                ),
+            ));
+        }
+    }
+    let node = volume_task_node(state, &volume, user)?;
+    check_pool_on(state, &pool, node, || {
+        format!(
+            "storage pool {:?} is not available on node {node}",
+            pool.name
+        )
+    })?;
+    Ok(CheckedSource {
+        volume,
+        snapshot,
+        node,
+    })
+}
+
+/// 볼륨 리소스를 만들고, 파일을 만들 Task를 돌려준다(202). Task가 실패하면 리소스도 지운다. `source`가 있으면(계획 88)
+/// 출처를 전체 복사할 Task `volume-copy`다(출처를 읽는 노드에서 돈다).
 #[utoipa::path(post, path = "/volumes", tag = "storage",
-    request_body = CreateRequest<VolumeSpec>,
+    request_body = CreateVolumeRequest,
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn create_volume(
     State(state): State<Arc<AppState>>,
     principal: Principal,
-    Json(req): Json<CreateRequest<VolumeSpec>>,
+    Json(req): Json<CreateVolumeRequest>,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
-    let (_, node) = check_new_volume(&state, &principal, &req)?;
+    let CreateVolumeRequest {
+        name,
+        labels,
+        spec,
+        source,
+    } = req;
+    let req = CreateRequest { name, labels, spec };
+    let (_, mut node) = check_new_volume(&state, &principal, &req)?;
+    let mut op = TaskOp::VolumeCreate;
+    if let Some(source) = &source {
+        let checked = check_source(&state, &principal, &req, source)?;
+        node = checked.node;
+        op = TaskOp::VolumeCopy {
+            source: checked.volume.id,
+            snapshot: checked.snapshot,
+        };
+    }
     let mut volume: Volume = Resource::new(req.name, req.spec);
     volume.labels = req.labels;
     volume.status.node = Some(node);
     state.cluster.create(&volume).await?;
-    let task = create_task(&state.cluster, TaskOp::VolumeCreate, volume.id, node).await?;
+    let task = match create_task(&state.cluster, op, volume.id, node).await {
+        Ok(task) => task,
+        Err(e) if source.is_some() => {
+            let _ = state.cluster.delete::<VolumeSpec>(volume.id, None).await;
+            return Err(e);
+        }
+        Err(e) => return Err(e),
+    };
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
@@ -770,7 +921,7 @@ pub(crate) async fn receive(path: &FsPath, body: Body, length: u64) -> Result<()
 
 /// VM이 쓰지 않는 볼륨을 지울 Task를 돌려준다(202). 아직 만들고 있는 볼륨은 지울 수 없다.
 /// 스냅샷의 VM 스펙이 가리키면 409 `volume_in_snapshot`, 템플릿의 디스크면 409 `volume_is_template`, 연결 복제의
-/// 기반이면 409 `volume_has_clones`(복제를 먼저 지우거나 평탄화한다).
+/// 기반이면 409 `volume_has_clones`(복제를 먼저 지우거나 평탄화한다), 볼륨 스냅샷이 남았으면 409 `volume_has_snapshots`(계획 88).
 #[utoipa::path(delete, path = "/volumes/{key}", tag = "storage",
     params(("key" = String, Path, description = "id or name")),
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -818,6 +969,21 @@ pub async fn delete_volume(
         return Err(ApiError::conflict(
             "volume_in_snapshot",
             in_snapshot_message(&volume.name, &s.spec.name, s.spec.vm),
+        ));
+    }
+    // 볼륨 스냅샷(계획 88)이 남은 볼륨은 지우지 않는다(스냅샷이 디스크에 딸려 함께 사라진다). CSI `DeleteVolume`은
+    // `FAILED_PRECONDITION`.
+    let snapshots = snapshots_of(&state, volume.id)?;
+    if !snapshots.is_empty() {
+        let names: Vec<&str> = snapshots.iter().map(String::as_str).collect();
+        return Err(ApiError::conflict(
+            "volume_has_snapshots",
+            format!(
+                "volume {:?} has {} volume snapshot(s) ({}); delete them first",
+                volume.name,
+                names.len(),
+                short_list(&names)
+            ),
         ));
     }
     // 연결 복제의 기반은 지우지 않는다(계획 58 §4). 다른 노드의 복제 Task와의 엇갈림은 지우기 Task가 다시 본다.

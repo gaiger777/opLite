@@ -116,6 +116,7 @@ pub mod vmware;
 pub mod vmware_migrations;
 mod vmware_scheduler;
 pub mod vmware_sources;
+mod volume_snapshots;
 pub mod volume_usage;
 mod volumes;
 mod watch;
@@ -631,6 +632,14 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(r::get_volume, volumes::delete_volume))
         .routes(routes!(volumes::resize_volume))
         .routes(routes!(volumes::flatten_volume))
+        .routes(routes!(
+            r::list_volume_snapshots,
+            volume_snapshots::create_volume_snapshot
+        ))
+        .routes(routes!(
+            r::get_volume_snapshot,
+            volume_snapshots::delete_volume_snapshot
+        ))
         .routes(routes!(images::list_catalog, images::add_catalog_image))
         .routes(routes!(images::remove_catalog_image))
         .routes(routes!(images::download_catalog_image))

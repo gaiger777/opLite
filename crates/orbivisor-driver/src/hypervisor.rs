@@ -387,6 +387,18 @@ pub trait Hypervisor: Send + Sync {
     /// 실행 중인 VM의 모든 디스크에서 내부 스냅샷 `tag`를 지운다. 태그가 없어도 성공한다.
     async fn snapshot_delete(&self, id: Uuid, tag: &str) -> Result<(), DriverError>;
 
+    /// 실행 중인 VM의 `disk`번째 디스크(스펙의 `disks` 순서) 하나에만 내부 스냅샷 `tag`를 만든다(볼륨 스냅샷, 계획 88 —
+    /// qcow2 디스크). VM은 멈추지 않는다(충돌 일관).
+    async fn snapshot_disk(&self, id: Uuid, disk: usize, tag: &str) -> Result<(), DriverError>;
+
+    /// 실행 중인 VM의 `disk`번째 디스크에서 내부 스냅샷 `tag`를 지운다. 태그가 없어도 성공한다.
+    async fn snapshot_disk_delete(
+        &self,
+        id: Uuid,
+        disk: usize,
+        tag: &str,
+    ) -> Result<(), DriverError>;
+
     /// 실행 중인 VM의 `disk`번째 디스크(스펙의 `disks` 순서) 크기를 바꾼다. 게스트가 바로 본다.
     /// inconsistent인 `opl-` dirty bitmap이 있으면 먼저 지운다(있으면 크기를 바꿀 수 없다).
     async fn block_resize(&self, id: Uuid, disk: usize, size_bytes: u64)

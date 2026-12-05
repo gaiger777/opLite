@@ -20,7 +20,8 @@ use orbivisor_types::placement::{
 use orbivisor_types::resource::{Resource, ResourceSpec, validate_name};
 use orbivisor_types::security_group::{SecurityGroupSpec, SecurityGroupStatus};
 use orbivisor_types::storage::{
-    PoolBackend, StoragePool, StoragePoolSpec, StoragePoolStatus, VolumeSpec, VolumeStatus,
+    PoolBackend, StoragePool, StoragePoolSpec, StoragePoolStatus, VolumeSnapshotSpec,
+    VolumeSnapshotStatus, VolumeSpec, VolumeStatus,
 };
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::{VmSpec, VmStatus};
@@ -205,6 +206,23 @@ impl Visible for VolumeSpec {
     }
 }
 
+/// 볼륨 스냅샷(계획 88)은 그 볼륨의 풀을 따른다.
+impl Visible for VolumeSnapshotSpec {
+    const SCOPED: bool = true;
+    const NEEDS_OWNERS: bool = true;
+
+    fn owned(owners: &Owners, item: &Typed<Self>) -> Owned {
+        Owned::object(owners.volume_snapshot(item.id))
+    }
+
+    fn owned_one(state: &AppState, item: &Typed<Self>) -> Result<Owned, ApiError> {
+        Ok(Owned::object(Owners::around_volume_snapshot(
+            &state.cluster,
+            item.spec.volume,
+        )?))
+    }
+}
+
 impl Visible for VmImportSpec {
     const SCOPED: bool = true;
 
@@ -356,6 +374,15 @@ list_and_get!(
     VolumeStatus,
     "/volumes",
     "/volumes/{key}",
+    "storage"
+);
+list_and_get!(
+    list_volume_snapshots,
+    get_volume_snapshot,
+    VolumeSnapshotSpec,
+    VolumeSnapshotStatus,
+    "/volume-snapshots",
+    "/volume-snapshots/{key}",
     "storage"
 );
 list_and_get!(
