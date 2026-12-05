@@ -159,6 +159,18 @@ impl Table {
         self.taps.get(name).copied()
     }
 
+    /// VM NIC MAC의 NIC(OVN 기록 줄의 `dl_src`·`dl_dst` → 기록한 NIC)
+    pub fn nic_of_mac(&self, mac: &MacAddr) -> Option<NicRef> {
+        let p = self.macs.get(mac)?;
+        match (p.kind, p.id, p.nic) {
+            (PeerKind::Vm, Some(vm), Some(index)) => Some(NicRef {
+                vm,
+                index: u32::from(index),
+            }),
+            _ => None,
+        }
+    }
+
     /// 상대 주소 `ip`(같은 L2면 MAC `mac`도)를 푼다.
     pub fn peer(&self, ip: IpAddr, mac: Option<MacAddr>) -> PeerRef {
         if let Some(p) = mac.and_then(|m| self.macs.get(&m)) {

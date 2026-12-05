@@ -214,7 +214,8 @@ fn sampling_compares_counters_with_records() {
     assert_eq!(s.read(c(7), 30_000).missed, 0);
 }
 
-/// 수집기 전체: 기록이 분 칸에 들어가고, 놓친 NIC의 칸이 `sampled`, 상태는 초당 기록·놓친 몫·풀지 못한 수.
+/// 수집기 전체: 기록이 분 칸에 들어가고(같은 연결의 1초 안 되풀이는 하나로), 놓친 NIC의 칸이 `sampled`, 상태는 초당
+/// 기록·놓친 몫·풀지 못한 수.
 #[test]
 fn collector_fills_minutes_and_reports_status() {
     let fx = Fx::new();
@@ -227,7 +228,7 @@ fn collector_fills_minutes_and_reports_status() {
     for i in 0..6 {
         c.packet(&packet("ov1:o:observe out"), base + i, &mut ifname);
     }
-    c.packet(&packet("ov1:a:3f2a9c01b2d4.0 in"), base + 10, &mut ifname);
+    c.packet(&packet("ov1:a:0c1d2e3f4a5b.0 in"), base + 10, &mut ifname);
     c.packet(&packet("junk"), base + 11, &mut ifname);
     // A의 카운터는 10 — 4개를 놓쳤다.
     c.counters(HashMap::from([(a_tap.clone(), 10)]), base + 20_000);
@@ -235,9 +236,10 @@ fn collector_fills_minutes_and_reports_status() {
     let cells = &minutes[&1_000];
     assert_eq!(cells.len(), 2);
     let a = cells.iter().find(|r| r.key.vm == fx.a.id).unwrap();
+    // 같은 SYN 6개(다시 보냄) = 연결 하나
     assert_eq!(
         (a.count, a.sampled, a.key.verdict),
-        (6, true, Verdict::Observe)
+        (1, true, Verdict::Observe)
     );
     assert_eq!(a.peer_ref.as_ref().unwrap().kind, PeerKind::Vm);
     let b = cells.iter().find(|r| r.key.vm == fx.b.id).unwrap();
@@ -258,7 +260,7 @@ fn collector_fills_minutes_and_reports_status() {
             parse_errors: 1,
             overloaded: false,
             last_record_ms: Some((base + 10) as u64),
-            // 받은 6(카운터가 있는 tap) + 놓친 4 → 40 %
+            // 받은 6(카운터가 있는 tap — 되풀이도 카운터가 센다) + 놓친 4 → 40 %
             sampled_pct: Some(40),
         }
     );
@@ -288,4 +290,108 @@ fn observed_here_lists_taps_of_vms_running_on_this_node() {
         observed_here(&observed, &[a.clone(), b], me),
         BTreeSet::from([tap_name(a.id, 1)])
     );
+}
+
+fn observation(at_ms: i64, sport: u16) -> Observation {
+    Observation {
+        nic: NicRef {
+            vm: uuid::Uuid::from_u128(1),
+            index: 0,
+        },
+        dir: FlowDir::In,
+        peer: "10.0.0.1".parse().unwrap(),
+        peer_mac: None,
+        proto: 6,
+        sport,
+        port: 22,
+        tag: "ov1:d:default-in".parse().unwrap(),
+        at_ms,
+    }
+}
+
+/// 같은 연결(NIC·방향·상대·프로토콜·포트 둘·꼬리표)의 기록은 1초 안이면 하나. 다른 보낸 포트·다른 꼬리표는 따로.
+#[test]
+fn repeats_within_a_second_count_once() {
+    let mut d = Dedup::default();
+    assert!(d.admit(&observation(0, 1000)));
+    assert!(!d.admit(&observation(508, 1000)), "the retransmitted SYN");
+    assert!(d.admit(&observation(600, 1001)), "another connection");
+    let mut other = observation(700, 1000);
+    other.tag = "ov1:w:default-in".parse().unwrap();
+    assert!(d.admit(&other));
+    let mut out = observation(700, 1000);
+    out.dir = FlowDir::Out;
+    assert!(d.admit(&out));
+    // 1초가 지나면 다시 셈(창은 처음 센 기록부터)
+    assert!(d.admit(&observation(DEDUP_MS, 1000)));
+    d.prune(DEDUP_MS + 650);
+    assert_eq!(
+        d.len(),
+        3,
+        "the ones from 700 ms and 1000 ms are younger than a second"
+    );
+    d.prune(3 * DEDUP_MS);
+    assert_eq!(d.len(), 0);
+}
+
+/// OVN 로그 기록도 같은 수집기 길: MAC → NIC는 풀기 표, 상대는 MAC으로 풂, 되풀이 SYN은 하나, 읽을 수 없는 줄은
+/// `parse_errors`, 미터가 버리면 그 사이 OVN 기록이 있던 NIC의 칸이 `sampled`이고 놓친 몫에 듦.
+#[test]
+fn ovn_log_records_join_the_collector() {
+    let fx = Fx::new();
+    let mut c = Collector::new(fx.table.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ovn-controller.log");
+    std::fs::write(&path, "").unwrap();
+    let mut source = ovn_log::OvnLogSource::new(&path);
+    c.ovn_log(&mut source).unwrap();
+    assert!(!c.ovn_seen());
+    // A(0e:08:…) → B(e6:98:…) 새 연결: B의 chassis에서 to-lport 줄, 다시 보낸 SYN, 깨진 우리 줄 하나
+    let line = |t: &str, tag: &str| {
+        format!(
+            "2026-12-05T22:03:{t}Z|00003|acl_log(ovn_pinctrl0)|INFO|name=\"{tag}\", verdict=allow, severity=info, direction=to-lport: tcp,vlan_tci=0x0000,dl_src=0e:08:5a:95:f6:b0,dl_dst=e6:98:22:8b:3b:b1,nw_src=192.168.89.1,nw_dst=192.168.89.2,nw_tos=0,nw_ecn=0,nw_ttl=64,nw_frag=no,tp_src=51590,tp_dst=5432,tcp_flags=syn\n"
+        )
+    };
+    let text = [
+        line("13.101", "ov1:a:0c1d2e3f4a5b.0"),
+        line("13.609", "ov1:a:0c1d2e3f4a5b.0"),
+        line("13.700", "ov1:?:0c1d2e3f4a5b.0"),
+    ]
+    .concat();
+    std::fs::write(&path, text).unwrap();
+    c.ovn_log(&mut source).unwrap();
+    assert!(c.ovn_seen());
+    let minutes = c.aggregator.lock().unwrap().minutes();
+    let cells: Vec<_> = minutes.values().flatten().collect();
+    assert_eq!(cells.len(), 1);
+    let r = cells[0];
+    assert_eq!((r.key.vm, r.key.nic, r.key.dir), (fx.b.id, 0, FlowDir::In));
+    assert_eq!(r.count, 1, "the retransmitted SYN is the same connection");
+    assert_eq!(
+        r.peer_ref.as_ref().map(|p| (p.kind, p.id)),
+        Some((PeerKind::Vm, Some(fx.a.id)))
+    );
+    assert!(!r.sampled);
+    let at = r.first_ms;
+    // 미터: 첫 읽기는 기준, 다음 읽기에서 3개 버림 → 그 사이 OVN 기록이 있던 B의 칸이 sampled
+    c.meter_drops(10, at);
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    std::io::Write::write_all(
+        &mut f,
+        line("14.000", "ov1:a:0c1d2e3f4a5b.0")
+            .replace("51590", "51591")
+            .as_bytes(),
+    )
+    .unwrap();
+    c.ovn_log(&mut source).unwrap();
+    c.meter_drops(13, at + 1_000);
+    let minutes = c.aggregator.lock().unwrap().minutes();
+    assert!(minutes.values().flatten().all(|r| r.sampled));
+    let status = c.status(at + 60_000, true).unwrap();
+    assert_eq!(status.parse_errors, 1);
+    // 받은 OVN 기록 3(되풀이 포함 — 첫 미터 읽기 앞 2, 뒤 1) + 버림 3 → 50 %
+    assert_eq!(status.sampled_pct, Some(50));
 }

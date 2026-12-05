@@ -904,12 +904,12 @@ impl Member {
             .secure_boot
             .as_ref()
             .map(|p| p.vars_template.clone());
-        // 흐름 수집기(계획 89-3): 방화벽 규칙 글이 기록 줄을 두는 노드에서만.
+        // 흐름 수집기(계획 89-3·89-4): 방화벽 규칙 글이 기록 줄을 두는 노드에서만. SDN NIC 기록(OVN)도 같은 수집기가 읽는다.
         #[cfg(target_os = "linux")]
         let flows = on(&rt.work, || {
-            firewall
-                .as_ref()
-                .and_then(|_| crate::flows::FlowAgent::spawn(cluster.clone(), config, tag.clone()))
+            firewall.as_ref().and_then(|_| {
+                crate::flows::FlowAgent::spawn(cluster.clone(), config, tag.clone(), ovn.clone())
+            })
         });
         // 장치를 만들거나 지우면 곧바로 브리지 목록을 기록한다(아래 주기 갱신을 기다리지 않는다).
         let overlay = on(&rt.work, || {

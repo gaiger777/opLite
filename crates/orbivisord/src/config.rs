@@ -1101,8 +1101,9 @@ impl FileRestoreSection {
     }
 }
 
-/// 흐름 관측 수집(계획 89 §4.3): 단순 NIC(nftables) 기록 줄의 NFLOG 그룹과 줄마다 상한. 관측 NIC가 없으면 쓰이지 않는다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+/// 흐름 관측 수집(계획 89 §4.3): 단순 NIC(nftables) 기록 줄의 NFLOG 그룹과 줄마다 상한, SDN NIC(OVN) 기록을 읽을
+/// `ovn-controller` 로그 파일. 관측 NIC가 없으면 쓰이지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FlowsSection {
     /// 기록 줄이 쓰는 NFLOG 그룹(1~65535 — 이 노드의 다른 NFLOG 사용과 겹치지 않게)
@@ -1114,6 +1115,9 @@ pub struct FlowsSection {
     /// 상한의 몰림(1~10000 패킷)
     #[serde(default = "default_flows_burst")]
     pub burst: u32,
+    /// chassis `ovn-controller` 로그 파일(ACL 기록 줄을 꼬리 읽기 — 절대 경로)
+    #[serde(default = "default_flows_ovn_log")]
+    pub ovn_log: PathBuf,
 }
 
 fn default_flows_nflog_group() -> u16 {
@@ -1128,12 +1132,17 @@ fn default_flows_burst() -> u32 {
     orbivisor_driver::firewall::LOG_BURST
 }
 
+fn default_flows_ovn_log() -> PathBuf {
+    PathBuf::from(crate::flows::ovn_log::DEFAULT_OVN_LOG)
+}
+
 impl Default for FlowsSection {
     fn default() -> Self {
         Self {
             nflog_group: default_flows_nflog_group(),
             rate: default_flows_rate(),
             burst: default_flows_burst(),
+            ovn_log: default_flows_ovn_log(),
         }
     }
 }
@@ -1147,6 +1156,9 @@ impl FlowsSection {
             if !(1..=10_000).contains(&value) {
                 anyhow::bail!("flows.{key} must be between 1 and 10000");
             }
+        }
+        if !self.ovn_log.is_absolute() {
+            anyhow::bail!("flows.ovn_log must be an absolute path");
         }
         Ok(())
     }
@@ -3815,14 +3827,24 @@ mod tests {
         );
     }
 
-    /// 계획 89-3 `[flows]`: 기본은 NFLOG 그룹 4211·초당 200·몰림 100, 범위 밖은 거절.
+    /// 계획 89-3 `[flows]`: 기본은 NFLOG 그룹 4211·초당 200·몰림 100·OVN 로그 `/var/log/ovn/ovn-controller.log`, 범위 밖·
+    /// 상대 경로는 거절.
     #[test]
     fn flows_section() {
         let c = parse("name = \"n\"\naddress = \"h\"");
         assert_eq!(c.flows.limits(), orbivisor_driver::LogLimits::default());
-        let c =
-            parse("name = \"n\"\naddress = \"h\"\n[flows]\nnflog_group = 9\nrate = 50\nburst = 5");
+        assert_eq!(
+            c.flows.ovn_log,
+            std::path::Path::new("/var/log/ovn/ovn-controller.log")
+        );
+        let c = parse(
+            "name = \"n\"\naddress = \"h\"\n[flows]\nnflog_group = 9\nrate = 50\nburst = 5\novn_log = \"/var/log/openvswitch/ovn-controller.log\"",
+        );
         assert!(c.validate().is_ok());
+        assert_eq!(
+            c.flows.ovn_log,
+            std::path::Path::new("/var/log/openvswitch/ovn-controller.log")
+        );
         assert_eq!(
             c.flows.limits(),
             orbivisor_driver::LogLimits {
@@ -3831,7 +3853,12 @@ mod tests {
                 burst: 5
             }
         );
-        for bad in ["nflog_group = 0", "rate = 0", "burst = 10001"] {
+        for bad in [
+            "nflog_group = 0",
+            "rate = 0",
+            "burst = 10001",
+            "ovn_log = \"ovn.log\"",
+        ] {
             let c = parse(&format!("name = \"n\"\naddress = \"h\"\n[flows]\n{bad}"));
             let err = c.validate().unwrap_err().to_string();
             assert!(err.starts_with("flows."), "{err}");

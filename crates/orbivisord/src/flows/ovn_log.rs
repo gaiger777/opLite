@@ -4,16 +4,15 @@
 //!
 //! - [`parse_line`]: 줄 하나(실험실 OVN 26.03 꼴 — 고정물 `fixtures/acl-log-ovn-26.03.txt`). 우리 꼬리표가 아닌 ACL 기록·다른
 //!   모듈 줄은 [`Line::Other`], 우리 꼬리표인데 읽을 수 없는 줄은 [`Line::Bad`](`parse_errors`로 드러남).
-//! - [`flow_key`]: `to-lport`(VM이 받음)는 `dl_dst` MAC의 NIC·방향 `in`·상대 = 보낸 주소, `from-lport`(VM이 보냄)는 `dl_src`
-//!   MAC의 NIC·`out`·상대 = 받는 주소. 포트는 tcp·udp·sctp 목적지 포트, icmp·icmpv6은 형.
-//! - [`Dedup`]: 같은 연결(5튜플·방향·꼬리표)의 줄이 1초 안에 다시 오면 하나로 센다 — 답을 받기 전 UDP 패킷과 다시 보낸
-//!   SYN은 conntrack에서 아직 "새 연결"이라 줄이 되풀이된다(설계 §16 위험의 대비).
+//! - [`observation`]: `to-lport`(VM이 받음)는 `dl_dst` MAC의 NIC·방향 `in`·상대 = 보낸 주소(MAC `dl_src`), `from-lport`(VM이
+//!   보냄)는 `dl_src` MAC의 NIC·`out`·상대 = 받는 주소(MAC `dl_dst`). 포트는 tcp·udp·sctp 목적지 포트, icmp·icmpv6은 형.
+//!   같은 연결의 되풀이 줄(답 전 UDP·다시 보낸 SYN)은 수집기가 두 평면 함께 1초 안에 하나로 센다([`super::Dedup`]).
 //! - [`LogTail`]: 꼬리 읽기 — 처음에는 끝에서 시작, inode가 바뀌면(logrotate) 옛 파일의 남은 줄을 다 읽고 새 파일을 처음부터,
 //!   크기가 줄면(copytruncate) 처음부터.
 //! - [`MeterDrops`]: 기록 상한 미터가 버린 수(`OvnHost::meter_drops`)가 늘었으면 그 분 칸이 `sampled`.
 //!
-//! 수집기 틀(분 칸·상대 풀기·노드 상태 — 계획 89-3 `flows/{mod,aggregate,resolve}.rs`)에 잇는 것은 그 틀과 합칠 때다:
-//! [`OvnLogSource::poll`]이 `(FlowKey, 시각 ms)`를 내고 NIC 찾기는 MAC → [`NicRef`] 닫힘으로 받는다.
+//! [`OvnLogSource::poll`]이 [`Observation`]을 내면 수집기([`super::Collector::ovn_log`])가 nftables 기록과 같은 길로 분 칸에
+//! 모은다. NIC 찾기(MAC → [`NicRef`])는 수집기의 풀기 표([`super::resolve::Table::nic_of_mac`])다.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -22,16 +21,14 @@ use std::net::IpAddr;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
-use orbivisor_types::flow::{FlowDir, FlowKey, LogTag};
+use orbivisor_types::flow::{FlowDir, LogTag};
 use orbivisor_types::flow_watch::NicRef;
-use orbivisor_types::network::Network;
-use orbivisor_types::security_group::Cidr;
-use orbivisor_types::vm::{MacAddr, Vm};
+use orbivisor_types::vm::MacAddr;
+
+use super::Observation;
 
 /// 배포판의 chassis `ovn-controller` 로그 자리(Ubuntu·RHEL 계열 모두)
 pub const DEFAULT_OVN_LOG: &str = "/var/log/ovn/ovn-controller.log";
-/// 같은 연결의 되풀이 줄을 하나로 세는 창
-pub const DEDUP_MS: i64 = 1_000;
 /// 한 줄 상한(넘는 줄은 버리고 `parse_errors`)
 const MAX_LINE: usize = 64 * 1024;
 /// 한 번에 읽는 상한(밀린 로그를 여러 차례에 나눠 읽는다)
@@ -59,7 +56,7 @@ pub struct AclLogLine {
     pub dst: IpAddr,
     /// IP 프로토콜 번호
     pub proto: u8,
-    /// tcp·udp·sctp 보낸 포트(되풀이 줄 견주기에만), 그 밖은 0
+    /// tcp·udp·sctp 보낸 포트(같은 연결 견주기에만), 그 밖은 0
     pub src_port: u16,
     /// tcp·udp·sctp 목적지 포트, icmp·icmpv6 형, 그 밖은 0
     pub port: u16,
@@ -220,102 +217,29 @@ pub fn parse_line(line: &str) -> Line {
     })
 }
 
-/// 기록 줄 → 흐름 열쇠. 기록한 NIC는 `to-lport`면 받는 쪽 MAC(`dl_dst`), `from-lport`면 보낸 쪽 MAC(`dl_src`)으로 찾는다
-/// (`nic_of` — 수집기의 풀기 표). 그 MAC의 NIC를 모르면 없음.
-pub fn flow_key(l: &AclLogLine, nic_of: impl Fn(&MacAddr) -> Option<NicRef>) -> Option<FlowKey> {
-    let (mac, dir, peer) = match l.direction {
-        AclDir::ToLport => (&l.dl_dst, FlowDir::In, l.src),
-        AclDir::FromLport => (&l.dl_src, FlowDir::Out, l.dst),
+/// 기록 줄 → 수집기 기록. 기록한 NIC는 `to-lport`면 받는 쪽 MAC(`dl_dst`), `from-lport`면 보낸 쪽 MAC(`dl_src`)으로 찾고
+/// (`nic_of` — 수집기의 풀기 표) 상대 MAC은 다른 쪽이다. 그 MAC의 NIC를 모르면 없음.
+pub fn observation(
+    l: &AclLogLine,
+    nic_of: impl Fn(&MacAddr) -> Option<NicRef>,
+) -> Option<Observation> {
+    let (mac, peer_mac, dir, peer) = match l.direction {
+        AclDir::ToLport => (&l.dl_dst, l.dl_src, FlowDir::In, l.src),
+        AclDir::FromLport => (&l.dl_src, l.dl_dst, FlowDir::Out, l.dst),
     };
     let nic = nic_of(mac)?;
-    Some(FlowKey {
-        vm: nic.vm,
-        nic: u16::try_from(nic.index).ok()?,
+    Some(Observation {
+        nic,
         dir,
-        peer: Some(Cidr {
-            addr: peer,
-            prefix: if peer.is_ipv4() { 32 } else { 128 },
-        }),
+        peer,
+        // 방송·멀티캐스트 MAC은 VM이 아니다.
+        peer_mac: (peer_mac.0[0] & 1 == 0).then_some(peer_mac),
         proto: l.proto,
+        sport: l.src_port,
         port: l.port,
-        verdict: l.tag.verdict,
-        rule: l.tag.rule.clone(),
+        tag: l.tag.clone(),
+        at_ms: l.at_ms,
     })
-}
-
-/// SDN 네트워크의 VM NIC MAC → NIC(수집기 틀의 풀기 표가 생기기 전까지 쓰는 것 — 같은 일을 그 표가 하면 그것을 쓴다).
-/// 템플릿 VM은 뺀다.
-pub fn sdn_macs(vms: &[Vm], networks: &[Network]) -> HashMap<MacAddr, NicRef> {
-    let sdn: std::collections::BTreeSet<&str> = networks
-        .iter()
-        .filter(|n| n.spec.is_sdn())
-        .map(|n| n.name.as_str())
-        .collect();
-    let mut out = HashMap::new();
-    for vm in vms.iter().filter(|v| !v.spec.template) {
-        for (index, nic) in vm.spec.nics.iter().enumerate() {
-            if let Some(mac) = nic.mac
-                && sdn.contains(nic.network.as_str())
-            {
-                out.insert(
-                    mac,
-                    NicRef {
-                        vm: vm.id,
-                        index: index as u32,
-                    },
-                );
-            }
-        }
-    }
-    out
-}
-
-/// 같은 연결의 되풀이 줄(1초 안)을 하나로 센다.
-#[derive(Debug, Default)]
-pub struct Dedup {
-    last: HashMap<DedupKey, i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct DedupKey {
-    direction: AclDir,
-    src: IpAddr,
-    dst: IpAddr,
-    proto: u8,
-    src_port: u16,
-    port: u16,
-    tag: LogTag,
-}
-
-impl Dedup {
-    /// 이 줄을 셀까(같은 연결의 앞 줄이 [`DEDUP_MS`] 안이면 아님 — 창은 처음 센 줄부터)
-    pub fn admit(&mut self, l: &AclLogLine) -> bool {
-        let key = DedupKey {
-            direction: l.direction,
-            src: l.src,
-            dst: l.dst,
-            proto: l.proto,
-            src_port: l.src_port,
-            port: l.port,
-            tag: l.tag.clone(),
-        };
-        match self.last.get(&key) {
-            Some(t) if (0..DEDUP_MS).contains(&(l.at_ms - t)) => false,
-            _ => {
-                self.last.insert(key, l.at_ms);
-                true
-            }
-        }
-    }
-
-    /// 창이 지난 것을 버린다(차례마다 — 메모리는 1초 동안의 연결 수만큼)
-    pub fn prune(&mut self, now_ms: i64) {
-        self.last.retain(|_, t| now_ms - *t < DEDUP_MS);
-    }
-
-    pub fn len(&self) -> usize {
-        self.last.len()
-    }
 }
 
 /// 로그 파일 꼬리 읽기
@@ -432,20 +356,20 @@ pub struct MeterDrops {
 }
 
 impl MeterDrops {
-    /// 미터 띠가 버린 합 `total`(chassis의 지금까지)을 받아 지난번 뒤로 버린 것이 있었는지. 첫 읽기는 기준만 잡는다.
+    /// 미터 띠가 버린 합 `total`(chassis의 지금까지)을 받아 지난번 뒤로 버린 수. 첫 읽기는 기준만 잡는다(0).
     /// 합이 줄었으면(ovn-controller·OVS가 다시 시작) 그 합이 다시 센 것이다.
-    pub fn update(&mut self, total: u64) -> bool {
+    pub fn update(&mut self, total: u64) -> u64 {
         let dropped = match self.last {
-            None => false,
-            Some(last) if total >= last => total > last,
-            Some(_) => total > 0,
+            None => 0,
+            Some(last) if total >= last => total - last,
+            Some(_) => total,
         };
         self.last = Some(total);
         dropped
     }
 }
 
-/// 꼬리 읽기 + 줄 읽기 + 되풀이 셈의 수
+/// 꼬리 읽기 + 줄 읽기의 수
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OvnLogStats {
     /// 읽은 줄
@@ -454,8 +378,6 @@ pub struct OvnLogStats {
     pub records: u64,
     /// 우리 꼬리표인데 읽을 수 없던 줄 + 상한을 넘은 줄
     pub parse_errors: u64,
-    /// 같은 연결의 되풀이로 하나로 센 줄
-    pub repeats: u64,
     /// MAC의 NIC를 모르는 줄(지워진 VM, 다른 클러스터의 같은 이름 꼬리표)
     pub unknown_nic: u64,
 }
@@ -464,7 +386,6 @@ pub struct OvnLogStats {
 #[derive(Debug)]
 pub struct OvnLogSource {
     tail: LogTail,
-    dedup: Dedup,
     pub stats: OvnLogStats,
 }
 
@@ -472,17 +393,15 @@ impl OvnLogSource {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             tail: LogTail::new(path),
-            dedup: Dedup::default(),
             stats: OvnLogStats::default(),
         }
     }
 
-    /// 새 줄을 읽어 흐름 기록 `(열쇠, 시각 ms)`로(`nic_of` — MAC → NIC). 수집기가 1초마다 부른다.
+    /// 새 줄을 읽어 수집기 기록으로(`nic_of` — MAC → NIC). 수집기가 1초마다 부른다.
     pub fn poll(
         &mut self,
-        now_ms: i64,
         nic_of: impl Fn(&MacAddr) -> Option<NicRef>,
-    ) -> io::Result<Vec<(FlowKey, i64)>> {
+    ) -> io::Result<Vec<Observation>> {
         let lines = self.tail.poll()?;
         let mut out = Vec::new();
         for line in &lines {
@@ -496,20 +415,15 @@ impl OvnLogSource {
                     continue;
                 }
             };
-            if !self.dedup.admit(&l) {
-                self.stats.repeats += 1;
-                continue;
-            }
-            match flow_key(&l, &nic_of) {
-                Some(k) => {
+            match observation(&l, &nic_of) {
+                Some(o) => {
                     self.stats.records += 1;
-                    out.push((k, l.at_ms));
+                    out.push(o);
                 }
                 None => self.stats.unknown_nic += 1,
             }
         }
         self.stats.parse_errors += std::mem::take(&mut self.tail.overlong);
-        self.dedup.prune(now_ms);
         Ok(out)
     }
 }
@@ -695,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_follow_the_nic_side() {
+    fn observations_follow_the_nic_side() {
         let vm_a = Uuid::from_u128(1);
         let vm_b = Uuid::from_u128(2);
         let nic_of = |m: &MacAddr| {
@@ -708,42 +622,28 @@ mod tests {
             }
         };
         let lines: Vec<AclLogLine> = LAB.lines().map(ours).collect();
-        // from-lport: 보낸 VM a의 out, 상대 = 받는 주소
-        let k = flow_key(&lines[0], nic_of).unwrap();
-        assert_eq!((k.vm, k.nic, k.dir), (vm_a, 0, FlowDir::Out));
-        assert_eq!(k.peer.unwrap().to_string(), "10.0.0.2/32");
-        assert_eq!((k.proto, k.port, k.verdict), (6, 80, Verdict::Allow));
-        assert_eq!(k.rule, RuleRef::DefaultOut);
-        // to-lport: 받는 VM b의 in, 상대 = 보낸 주소
-        let k = flow_key(&lines[1], nic_of).unwrap();
-        assert_eq!((k.vm, k.nic, k.dir), (vm_b, 1, FlowDir::In));
-        assert_eq!(k.peer.unwrap().to_string(), "10.0.0.1/32");
-        // IPv6 상대는 /128
-        let k = flow_key(&lines[13], nic_of).unwrap();
-        assert_eq!(k.peer.unwrap().prefix, 128);
+        // from-lport: 보낸 VM a의 out, 상대 = 받는 주소·MAC
+        let o = observation(&lines[0], nic_of).unwrap();
+        assert_eq!(
+            (o.nic, o.dir),
+            (NicRef { vm: vm_a, index: 0 }, FlowDir::Out)
+        );
+        assert_eq!((o.peer, o.peer_mac), (ip("10.0.0.2"), Some(b())));
+        assert_eq!((o.proto, o.sport, o.port), (6, 40000, 80));
+        assert_eq!(o.tag, "ov1:a:default-out".parse().unwrap());
+        assert_eq!(o.at_ms, lines[0].at_ms);
+        // to-lport: 받는 VM b의 in, 상대 = 보낸 주소·MAC
+        let o = observation(&lines[1], nic_of).unwrap();
+        assert_eq!((o.nic, o.dir), (NicRef { vm: vm_b, index: 1 }, FlowDir::In));
+        assert_eq!((o.peer, o.peer_mac), (ip("10.0.0.1"), Some(a())));
+        assert_eq!(o.tag.verdict, Verdict::Allow);
+        assert_eq!(observation(&lines[13], nic_of).unwrap().peer, ip("fd00::1"));
+        // 멀티캐스트 상대 MAC은 쓰지 않음
+        let mut m = lines[1].clone();
+        m.dl_src = "01:00:5e:00:00:01".parse().unwrap();
+        assert_eq!(observation(&m, nic_of).unwrap().peer_mac, None);
         // 모르는 MAC
-        assert_eq!(flow_key(&lines[0], |_| None), None);
-    }
-
-    #[test]
-    fn repeats_within_a_second_count_once() {
-        let mut d = Dedup::default();
-        let lines: Vec<AclLogLine> = LAB.lines().map(ours).collect();
-        // 막힌 tcp 22: 처음과 508ms 뒤 다시 보낸 SYN(같은 연결)
-        assert!(d.admit(&lines[4]));
-        assert!(d.admit(&lines[5]));
-        assert!(!d.admit(&lines[6]), "the retransmitted SYN, sender side");
-        assert!(!d.admit(&lines[7]), "the retransmitted SYN, receiver side");
-        // 다른 연결(다른 보낸 포트)은 따로
-        assert!(d.admit(&lines[8]));
-        // 1초가 지나면 다시 셈
-        let mut later = lines[5].clone();
-        later.at_ms += DEDUP_MS;
-        assert!(d.admit(&later));
-        d.prune(later.at_ms + DEDUP_MS);
-        assert_eq!(d.len(), 1, "lines[8] is younger than a second");
-        d.prune(later.at_ms + 2 * DEDUP_MS);
-        assert_eq!(d.len(), 0);
+        assert_eq!(observation(&lines[0], |_| None), None);
     }
 
     fn append(path: &std::path::Path, text: &str) {
@@ -798,10 +698,10 @@ mod tests {
         let path = dir.path().join("log");
         std::fs::write(&path, "").unwrap();
         let mut s = OvnLogSource::new(&path);
-        assert!(s.poll(0, |_| None).unwrap().is_empty());
+        assert!(s.poll(|_| None).unwrap().is_empty());
         append(&path, &"x".repeat(MAX_LINE + 10));
         append(&path, "\nshort\n");
-        assert!(s.poll(0, |_| None).unwrap().is_empty());
+        assert!(s.poll(|_| None).unwrap().is_empty());
         assert_eq!(s.stats.parse_errors, 1);
         assert_eq!(s.stats.lines, 1, "only the short line");
     }
@@ -814,42 +714,37 @@ mod tests {
         let vm_b = Uuid::from_u128(2);
         let nic_of = |m: &MacAddr| (*m == b()).then_some(NicRef { vm: vm_b, index: 0 });
         let mut s = OvnLogSource::new(&path);
-        assert!(s.poll(0, nic_of).unwrap().is_empty());
+        assert!(s.poll(nic_of).unwrap().is_empty());
         let broken = LAB.lines().next().unwrap().replace("ov1:a:", "ov1:?:");
         append(
             &path,
             &format!("{LAB}2026-12-05T22:03:22.000Z|00024|binding|INFO|x\n{broken}\n"),
         );
-        let now = parse_time("2026-12-05T22:03:22.000Z").unwrap();
-        let out = s.poll(now, nic_of).unwrap();
-        // b가 받은 to-lport 줄 7개 중 다시 보낸 SYN 하나를 뺀 6개
-        assert_eq!(out.len(), 6, "{out:?}");
-        assert!(
-            out.iter()
-                .all(|(k, _)| k.vm == vm_b && k.dir == FlowDir::In)
-        );
+        let out = s.poll(nic_of).unwrap();
+        // b가 받은 to-lport 줄 7개(다시 보낸 SYN 포함 — 되풀이 셈은 수집기 몫)
+        assert_eq!(out.len(), 7, "{out:?}");
+        assert!(out.iter().all(|o| o.nic.vm == vm_b && o.dir == FlowDir::In));
         assert_eq!(
             s.stats,
             OvnLogStats {
                 lines: 16,
-                records: 6,
+                records: 7,
                 parse_errors: 1,
-                repeats: 2,
-                unknown_nic: 6,
+                unknown_nic: 7,
             }
         );
     }
 
     #[test]
-    fn meter_drops_mark_sampled() {
+    fn meter_drops_are_counted_from_the_last_read() {
         let mut m = MeterDrops::default();
-        assert!(!m.update(10), "the first read sets the base");
-        assert!(!m.update(10));
-        assert!(m.update(12));
-        assert!(!m.update(12));
+        assert_eq!(m.update(10), 0, "the first read sets the base");
+        assert_eq!(m.update(10), 0);
+        assert_eq!(m.update(12), 2);
+        assert_eq!(m.update(12), 0);
         // ovn-controller가 다시 시작해 0부터
-        assert!(!m.update(0));
-        assert!(m.update(3));
-        assert!(m.update(1), "counted again after a restart");
+        assert_eq!(m.update(0), 0);
+        assert_eq!(m.update(3), 3);
+        assert_eq!(m.update(1), 1, "counted again after a restart");
     }
 }

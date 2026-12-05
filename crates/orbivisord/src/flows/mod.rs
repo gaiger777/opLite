@@ -1,10 +1,15 @@
 //! 노드 흐름 수집기(계획 89 §4·§6): 집행 평면이 남긴 새 연결 기록을 받아 기록한 NIC·방향·상대·프로토콜·포트·판정·규칙의
 //! 열쇠로 분 칸([`aggregate`])에 모은다. 기록 길은 둘이고 같은 꼴([`Observation`])로 들어온다:
 //! - 단순 NIC(계획 89-3): nftables 기록 줄 → NFLOG(netlink, [`orbivisor_driver::nflog`]) → [`Collector::packet`].
-//! - SDN NIC(계획 89-4): OVN ACL 로그(`ovn-controller.log`) — 같은 [`Observation`]과 [`Collector::observe`]를 쓴다.
+//! - SDN NIC(계획 89-4): OVN ACL 로그(`ovn-controller.log`, [`ovn_log`]) → [`Collector::ovn_log`] — 같은 [`Observation`]과
+//!   [`Collector::observe`]를 쓴다.
+//!
+//! 같은 연결(NIC·방향·상대·프로토콜·보낸·받는 포트·꼬리표)의 기록이 1초 안에 다시 오면 하나로 센다([`Dedup`]) — 답을 받기
+//! 전의 UDP 패킷과 다시 보낸 SYN은 conntrack에서 아직 "새 연결"이라 두 평면 모두 기록이 되풀이된다(설계 §16 위험의 대비).
 //!
 //! 상대는 기록 때 그 시각의 Raft로 푼다([`resolve`]). 상한(`limit`)으로 놓친 기록은 관측 NIC의 카운터 `fl_<tap>`(상한 앞에서
-//! 셈)과 받은 기록 수를 견주어 그 분 칸에 `sampled`로 남긴다. 수집기 상태는 1분에 한 번 노드 status `flows`에 쓴다.
+//! 셈)과 받은 기록 수를 견주어(OVN은 기록 상한 미터가 버린 수로) 그 분 칸에 `sampled`로 남긴다. 수집기 상태는 1분에 한 번
+//! 노드 status `flows`에 쓴다.
 
 // 수집 에이전트는 Linux에만 있다 — 다른 곳에서는 시험만 쓴다.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -14,6 +19,7 @@ pub mod ovn_log;
 pub mod resolve;
 
 use std::collections::{BTreeSet, HashMap};
+use std::io;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -24,6 +30,7 @@ use orbivisor_types::flow_watch::NicRef;
 use orbivisor_types::vm::MacAddr;
 
 use self::aggregate::{Aggregator, minute_of};
+use self::ovn_log::{MeterDrops, OvnLogSource};
 use self::resolve::Table;
 
 /// 받은 새 연결 기록 하나(두 평면이 같은 꼴로 낸다)
@@ -39,11 +46,65 @@ pub struct Observation {
     pub peer_mac: Option<MacAddr>,
     /// IP 프로토콜 번호
     pub proto: u8,
+    /// tcp·udp·sctp는 보낸 포트(같은 연결 견주기에만 — 분 칸 열쇠에는 들지 않음), 그 밖은 0
+    pub sport: u16,
     /// tcp·udp는 목적지 포트, icmp·icmpv6은 형, 그 밖은 0
     pub port: u16,
     pub tag: LogTag,
     /// 받은 시각(유닉스 밀리초)
     pub at_ms: i64,
+}
+
+/// 같은 연결의 되풀이 기록을 하나로 세는 창
+pub const DEDUP_MS: i64 = 1_000;
+
+/// 같은 연결의 되풀이 기록(1초 안)을 하나로 센다(두 평면 공통).
+#[derive(Debug, Default)]
+pub struct Dedup {
+    last: HashMap<DedupKey, i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct DedupKey {
+    nic: NicRef,
+    dir: FlowDir,
+    peer: IpAddr,
+    proto: u8,
+    sport: u16,
+    port: u16,
+    tag: LogTag,
+}
+
+impl Dedup {
+    /// 이 기록을 셀까(같은 연결의 앞 기록이 [`DEDUP_MS`] 안이면 아님 — 창은 처음 센 기록부터)
+    pub fn admit(&mut self, o: &Observation) -> bool {
+        let key = DedupKey {
+            nic: o.nic,
+            dir: o.dir,
+            peer: o.peer,
+            proto: o.proto,
+            sport: o.sport,
+            port: o.port,
+            tag: o.tag.clone(),
+        };
+        match self.last.get(&key) {
+            Some(t) if (0..DEDUP_MS).contains(&(o.at_ms - t)) => false,
+            _ => {
+                self.last.insert(key, o.at_ms);
+                true
+            }
+        }
+    }
+
+    /// 창이 지난 것을 버린다(1초마다 — 메모리는 1초 동안의 연결 수만큼)
+    pub fn prune(&mut self, now_ms: i64) {
+        self.last.retain(|_, t| now_ms - *t < DEDUP_MS);
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.last.len()
+    }
 }
 
 /// 지금 유닉스 초
@@ -120,6 +181,7 @@ pub fn from_nflog(
             peer,
             peer_mac,
             proto: h.proto,
+            sport: h.sport,
             port: h.dport,
             tag,
             at_ms,
@@ -219,7 +281,20 @@ pub struct Collector {
     /// 장치 번호 → 이름(표를 다시 만들면 비운다 — tap이 다시 만들어지면 번호가 바뀐다)
     ifnames: HashMap<u32, String>,
     sampling: Sampling,
+    dedup: Dedup,
+    ovn: OvnSampling,
     stats: Stats,
+}
+
+/// OVN 기록의 놓친 몫: 기록 상한 미터가 버린 수(chassis 단위 — ACL uuid로 된 chassis 미터를 꼬리표로 잇지 못한다)
+#[derive(Debug, Default)]
+struct OvnSampling {
+    meter: MeterDrops,
+    /// 마지막 미터 읽기 뒤 OVN 기록이 있던 NIC와 그 수
+    nics: BTreeSet<NicRef>,
+    records: u64,
+    /// 마지막 미터 읽기 시각
+    read_ms: Option<i64>,
 }
 
 impl Default for Collector {
@@ -235,6 +310,8 @@ impl Collector {
             table,
             ifnames: HashMap::new(),
             sampling: Sampling::default(),
+            dedup: Dedup::default(),
+            ovn: OvnSampling::default(),
             stats: Stats::default(),
         }
     }
@@ -245,15 +322,62 @@ impl Collector {
         self.ifnames.clear();
     }
 
-    /// 기록 하나를 모은다(두 평면 공통). `tap`은 카운터와 견줄 이름(nftables만).
+    /// 기록 하나를 모은다(두 평면 공통). `tap`은 카운터와 견줄 이름(nftables만 — 카운터는 되풀이 기록도 세므로 받은 수에
+    /// 넣고 나서 되풀이를 거른다).
     pub fn observe(&mut self, obs: &Observation, tap: Option<&str>) {
-        let peer = self.table.peer(obs.peer, obs.peer_mac);
-        self.aggregator.lock().unwrap().record(obs, peer);
         if let Some(tap) = tap {
             self.sampling.record(tap);
         }
         self.stats.records += 1;
         self.stats.last_record_ms = Some(obs.at_ms.max(0) as u64);
+        if !self.dedup.admit(obs) {
+            return;
+        }
+        let peer = self.table.peer(obs.peer, obs.peer_mac);
+        self.aggregator.lock().unwrap().record(obs, peer);
+    }
+
+    /// 되풀이 셈의 지난 창을 버린다(1초마다).
+    pub fn prune(&mut self, now_ms: i64) {
+        self.dedup.prune(now_ms);
+    }
+
+    /// `ovn-controller.log`의 새 기록을 모은다(1초마다). MAC → NIC는 풀기 표, 읽을 수 없던 줄은 `parse_errors`.
+    pub fn ovn_log(&mut self, source: &mut OvnLogSource) -> io::Result<()> {
+        let errors = source.stats.parse_errors;
+        let table = self.table.clone();
+        let got = source.poll(|mac| table.nic_of_mac(mac));
+        self.stats.parse_errors += source.stats.parse_errors - errors;
+        for obs in got? {
+            self.ovn.nics.insert(obs.nic);
+            self.ovn.records += 1;
+            self.observe(&obs, None);
+        }
+        Ok(())
+    }
+
+    /// 기록 상한 미터가 이 chassis에서 지금까지 버린 합(`OvnHost::meter_drops`)을 읽었다(1분마다): 지난 읽기 뒤 버린 것이
+    /// 있으면 그 사이 OVN 기록이 있던 NIC의 분 칸에 `sampled`.
+    pub fn meter_drops(&mut self, total: u64, now_ms: i64) {
+        let from = self.ovn.read_ms.replace(now_ms).unwrap_or(now_ms);
+        let dropped = self.ovn.meter.update(total);
+        let nics = std::mem::take(&mut self.ovn.nics);
+        self.stats.counters_read = true;
+        self.stats.counted += std::mem::take(&mut self.ovn.records);
+        self.stats.missed += dropped;
+        if dropped == 0 {
+            return;
+        }
+        let mut agg = self.aggregator.lock().unwrap();
+        for nic in nics {
+            let index = u16::try_from(nic.index).unwrap_or(u16::MAX);
+            agg.mark_sampled(nic.vm, index, minute_of(from), minute_of(now_ms));
+        }
+    }
+
+    /// OVN 기록을 받은 적이 있다(미터를 읽을 만함 — chassis가 아니거나 기록 ACL이 없으면 읽지 않는다).
+    pub fn ovn_seen(&self) -> bool {
+        self.ovn.read_ms.is_some() || self.ovn.records > 0
     }
 
     /// 못 쓴 기록 하나

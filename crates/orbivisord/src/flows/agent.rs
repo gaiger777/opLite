@@ -1,5 +1,7 @@
 //! 흐름 수집 에이전트(Linux): NFLOG 그룹(설정 `[flows] nflog_group`)에 붙은 받기 스레드와, 받은 기록을 [`Collector`]에 넣고
 //! 상대 풀기 표를 Raft 변화에 맞춰 다시 만들며(0.5초 모아) 관측 카운터를 10초마다 읽고 노드 상태를 1분마다 쓰는 작업.
+//! 같은 작업이 SDN NIC 기록(`[flows] ovn_log` — `ovn-controller.log`)을 1초마다 꼬리 읽기하고, OVN 기록을 받은 적이 있으면
+//! 기록 상한 미터가 버린 수를 1분마다 읽는다.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +12,7 @@ use orbivisor_cluster::Cluster;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_driver::firewall::LOG_SNAPLEN;
 use orbivisor_driver::nflog::NflogSocket;
+use orbivisor_driver::ovn::OvnHost;
 use orbivisor_types::floating_ip::FloatingIpSpec;
 use orbivisor_types::flow::NodeFlows;
 use orbivisor_types::load_balancer::LoadBalancerSpec;
@@ -24,6 +27,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::aggregate::Aggregator;
+use super::ovn_log::OvnLogSource;
 use super::resolve::{Inputs, Table};
 use super::{COUNTERS_EVERY, Collector, STATUS_EVERY, observed_here, parse_counters, unix_ms};
 use crate::bootstrap;
@@ -33,6 +37,8 @@ use crate::config::Config;
 const DEBOUNCE: Duration = Duration::from_millis(500);
 /// 바뀐 것이 없어도 표를 다시 만드는 간격(노드 주소 등 구독하지 않는 종류)
 const REBUILD_EVERY: Duration = Duration::from_secs(60);
+/// OVN 로그를 꼬리 읽기하는 간격(되풀이 셈의 지난 창도 이때 버린다)
+const OVN_LOG_EVERY: Duration = Duration::from_secs(1);
 /// 받기 스레드 → 작업 사이에 쌓아 둘 데이터그램 수(넘치면 버리고 `overloaded` — 놓친 수는 카운터가 센다)
 const QUEUE: usize = 4096;
 
@@ -48,8 +54,14 @@ pub struct FlowAgent {
 }
 
 impl FlowAgent {
-    /// 위트니스가 아니고 방화벽(nftables)이 있는 노드에서 띄운다. NFLOG에 붙지 못하면(권한·모듈) 경고하고 없음.
-    pub fn spawn(cluster: Arc<Cluster>, config: &Config, tag: String) -> Option<Self> {
+    /// 위트니스가 아니고 방화벽(nftables)이 있는 노드에서 띄운다. NFLOG에 붙지 못하면(권한·모듈) 경고하고 없음. `ovn`은
+    /// 기록 상한 미터를 읽는 chassis 단계(SDN 에이전트와 같은 것).
+    pub fn spawn(
+        cluster: Arc<Cluster>,
+        config: &Config,
+        tag: String,
+        ovn: Arc<OvnHost>,
+    ) -> Option<Self> {
         let group = config.flows.nflog_group;
         let socket = match NflogSocket::bind(group, LOG_SNAPLEN) {
             Ok(s) => s,
@@ -72,7 +84,16 @@ impl FlowAgent {
         let collector = Collector::default();
         let aggregator = collector.aggregator.clone();
         let (shutdown, shutdown_rx) = oneshot::channel();
-        let task = tokio::spawn(run(cluster, tag, collector, rx, overflow, shutdown_rx));
+        let source = OvnLogSource::new(&config.flows.ovn_log);
+        let task = tokio::spawn(run(
+            cluster,
+            tag,
+            collector,
+            Ovn { source, host: ovn },
+            rx,
+            overflow,
+            shutdown_rx,
+        ));
         Some(Self {
             shutdown,
             task,
@@ -140,10 +161,17 @@ fn ifname(index: u32) -> Option<String> {
     Some(String::from_utf8_lossy(&buf[..end]).into_owned())
 }
 
+/// SDN NIC 기록 출처와 미터를 읽을 chassis 단계
+struct Ovn {
+    source: OvnLogSource,
+    host: Arc<OvnHost>,
+}
+
 async fn run(
     cluster: Arc<Cluster>,
     tag: String,
     mut collector: Collector,
+    mut ovn: Ovn,
     mut rx: mpsc::Receiver<(Vec<u8>, i64)>,
     overflow: Arc<AtomicBool>,
     mut shutdown: oneshot::Receiver<()>,
@@ -151,7 +179,15 @@ async fn run(
     let mut counters = tokio::time::interval(COUNTERS_EVERY);
     let mut status = tokio::time::interval(STATUS_EVERY);
     let mut refresh = tokio::time::interval(REBUILD_EVERY);
-    for t in [&mut counters, &mut status, &mut refresh] {
+    let mut ovn_log = tokio::time::interval(OVN_LOG_EVERY);
+    let mut meter = tokio::time::interval(STATUS_EVERY);
+    for t in [
+        &mut counters,
+        &mut status,
+        &mut refresh,
+        &mut ovn_log,
+        &mut meter,
+    ] {
         t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     }
     // 첫 상태는 1분 뒤에(그 사이 기록으로 셈)
@@ -159,6 +195,8 @@ async fn run(
     let mut watch: Option<Watch> = None;
     let mut rebuild_at: Option<Instant> = None;
     let mut here = BTreeSet::new();
+    let meter_name = orbivisor_api::ovn_sync::acl::meter_name(&tag);
+    let mut ovn_warned = false;
     loop {
         tokio::select! {
             _ = &mut shutdown => return,
@@ -195,6 +233,24 @@ async fn run(
                     && let Some(c) = read_counters(&tag).await
                 {
                     collector.counters(c, unix_ms());
+                }
+            }
+            _ = ovn_log.tick() => {
+                match collector.ovn_log(&mut ovn.source) {
+                    Ok(()) => ovn_warned = false,
+                    Err(e) => {
+                        if !ovn_warned {
+                            tracing::warn!(error = %e, "cannot read the OVN ACL log");
+                            ovn_warned = true;
+                        }
+                    }
+                }
+                collector.prune(unix_ms());
+            }
+            _ = meter.tick(), if collector.ovn_seen() => {
+                match ovn.host.meter_drops(&meter_name).await {
+                    Ok(total) => collector.meter_drops(total, unix_ms()),
+                    Err(e) => tracing::debug!(error = %e, "cannot read the OVN flow log meter"),
                 }
             }
             _ = status.tick() => {

@@ -175,6 +175,7 @@ mod tests {
             peer: peer.parse().unwrap(),
             peer_mac: None,
             proto: 6,
+            sport: 40000,
             port,
             tag: LogTag {
                 verdict: Verdict::Allow,
