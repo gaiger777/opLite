@@ -50,7 +50,7 @@ pub(crate) struct CreateArgs {
     /// 부하 분산기를 둘 네트워크 폴더(예: `network:/k8s`). 없으면 CAPI·CCM이 부하 분산기를 만들지 못한다.
     #[arg(long)]
     pub lb_network: Option<String>,
-    /// CCM이 바깥 VIP를 받을 공급자 네트워크(여럿, 계획 88-8)
+    /// 바깥 VIP를 받을 공급자 네트워크(여럿): CCM의 서비스 LB(계획 88-8)와 CAPI 끝점 LB(`externalNetwork`)
     #[arg(long = "external-network")]
     pub external_networks: Vec<String>,
     /// CAPI가 복제할 템플릿 VM(여럿)
@@ -135,9 +135,12 @@ fn grants(c: Component, a: &CreateArgs, folder: &str) -> Vec<(&'static str, Targ
                     .iter()
                     .map(|p| ("k8s-allocate", Target::Arg(format!("pool/{p}")))),
             );
+            // 끝점 부하 분산기의 바깥 VIP(`endpoint.loadBalancer.externalNetwork`)도 그 공급자 네트워크의
+            // `network.assign`이다(계획 88-11 실험실 e2e가 찾음 — 없으면 403)
             out.extend(
                 a.networks
                     .iter()
+                    .chain(&a.external_networks)
                     .map(|n| ("k8s-assign", Target::Arg(format!("network/{n}")))),
             );
             out.extend(
@@ -498,6 +501,7 @@ mod tests {
                 ("k8s-clone", Target::Arg("vm/ubuntu-k8s".into())),
                 ("k8s-allocate", Target::Arg("pool/ceph".into())),
                 ("k8s-assign", Target::Arg("network/k8s-net".into())),
+                ("k8s-assign", Target::Arg("network/public".into())),
                 ("k8s-lb", Target::Arg("network:/k8s".into())),
                 ("k8s-cluster-read", Target::Root),
             ]
