@@ -1,0 +1,90 @@
+<!-- 상태: 설계·계획 작성(2026-12-05, 가지 feat/plan88-k8s) — 구현 전. 주인 물음 9개는 권고안으로 진행(설계 §18) -->
+# Orbivisor 계획 88: 쿠버네티스 연동 — CSI 드라이버·클라우드 컨트롤러 매니저·Cluster API 공급자와 서버의 디스크 붙이기·볼륨 스냅샷·토큰 울타리 구현 계획
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task.
+
+**Goal:** Orbivisor VM 위 쿠버네티스 클러스터가 PVC를 Orbivisor 볼륨으로 만들고·붙이고·늘리고·스냅샷·복제하며(CSI `csi.orbivisor.io`), 노드 정체·주소·영역과
+`type: LoadBalancer`를 Orbivisor 부하 분산기로 잇고(CCM), Cluster API로 템플릿에서 클러스터를 세우고 늘리고 줄이고 업그레이드한다(`infrastructure-orbivisor`, v1beta2 계약).
+서버에는 디스크 serial·WWN과 virtio-scsi 버스, 볼륨 붙이기·떼기 끝점(가운데 떼기·멱등), 볼륨 스냅샷과 출처 있는 볼륨 만들기, cloud-init instance-id = VM id, 복제 레이블,
+목록 레이블 거르기, 토큰 이름·만료·**레이블 울타리**, 새 권한 `vm.disk`, 자격 꾸러미 CLI를 더한다. 쿠버네티스 쪽은 같은 저장소 `k8s/` Go 모듈 하나. 웹은 읽기 전용 보기.
+**설계:** `docs/superpowers/specs/2026-12-05-kubernetes-design.md`(§6 이름 표, §7 서버 더할 것, §15 시험, §18 주인 물음).
+**선행:** 계획 54(핫플러그 배치), 57(cloud-init), 58(템플릿·링크드 클론), 62·83(폴더·권한·토큰 범위), 65~67(SDN·부하 분산), 73(`terraform/` Go·`orbivisor-devserver`·
+CI `terraform` 작업), 79(데이터 형식·섞인 판), 85(화면 틀), 87(웹 메뉴 문 `menuGate`).
+
+## 범위
+| 포함 | 제외 |
+|---|---|
+| `DiskSpec.serial`·`wwn`, `DiskBus::Scsi`(virtio-scsi 컨트롤러·LUN 핫플러그), `VmSpec.scsi_controller`, 기능 `disk-ids` | RWX·공유 파일 시스템, 볼륨 줄이기, `ControllerModifyVolume`·볼륨 상태 RPC |
+| `POST/DELETE /vms/{key}/disks`(멱등·가운데 떼기·`detach_timeout`), 권한 `vm.disk`, CLI `vm disk`, 기능 `disk-attach` | 서버 `Idempotency-Key` 머리(이름이 멱등 열쇠 — 설계 §7.8) |
+| Kind `VolumeSnapshot`·`/volume-snapshots`, `POST /volumes {source}`(전체 복사), 기능 `volume-snapshots` | 링크드(얕은) 볼륨 복제, 다른 풀로 복제·스냅샷 |
+| `CloudInit.instance_id`, `CloneRequest.{labels, description, scsi_controller}`, 목록 `?label=`, `user_data` 가림, 토큰 `name`·`expires_at`·`last_used_at`·`TokenScope.fence`, 경보 `token_expiring`, `orbivisorctl k8s credentials`, 기능 `k8s-integration` | CAPI가 스스로 토큰 만들기, 토큰 자동 갈기 |
+| `k8s/` Go 모듈: `orbclient`·`naming`·`orbtest`, CSI(컨트롤러·노드)·CCM(InstancesV2·LoadBalancer)·CAPI(CRD 넷·조정 둘·clusterctl 꾸러미), Helm 차트 둘, 이미지 Dockerfile | CCM `Routes`, HTTP 건강 검사·IPv6 LB, L7 |
+| 노드 이미지 안내(image-builder `qemu` → 템플릿)와 실험실 빠른 길 | 자체 Packer 빌더, Talos·Flatcar·Ignition |
+| 웹 읽기 전용 `/kubernetes` + 상세 칩, 가이드 `docs/guide/kubernetes.md`, CI `k8s` 작업, 실험실 e2e, 탐침 수동 `k8s-kvm` | 레지스트리 게시(ghcr·Helm·clusterctl 목록), 웹 "클러스터 만들기" 마법사 |
+
+## 단계 (이 차례로, 단계마다 리뷰 후 main에)
+| 단계 | 내용 | 파일 | 시험 | 완료 기준 | 의존 |
+|---|---|---|---|---|---|
+| 88-1 | **디스크 serial·WWN·virtio-scsi**: `DiskSpec{serial?: 1~20자 [A-Za-z0-9._-], wwn?: u64(NAA-5)}`·`DiskBus::Scsi`(`scsi`)·`VmSpec.scsi_controller`(기본 거짓, `skip_serializing_if`), 검사(한 VM 안 겹침 400 `disk_id_conflict`, Sata는 WWN 없음), 기능 상수 `DISK_IDS = "disk-ids"`(FEATURES 끝)·`require_feature`. 명령줄: 컨트롤러 `virtio-scsi-pci,id=scsi0`(scsi 디스크가 있거나 `scsi_controller`), `scsi-hd,bus=scsi0.0,…,lun=N,serial=,wwn=`, virtio-blk `serial=` — 칸이 없으면 바이트 같음. `HotplugLayout.scsi_controller`(마이그레이션 대상 같은 배치), 도는 VM에서 `scsi_controller` 거짓 → 참은 보류. 드라이버 핫 붙이기에 `scsi-hd` 갈래(PCIe 포트를 먹지 않음 — LUN 자리 표). aarch64 `virt`에서 게스트 DMI `product_uuid` = VM id 확인(안 되면 `-smbios type=1,uuid=`). OpenAPI·`schema.d.ts`·`data-format.txt` 같은 번호 | `orbivisor-types/src/{vm,runtime,hotplug,node}.rs`, `orbivisor-qemu/src/cmdline.rs`, `orbivisor-driver/src/qemu.rs`, `orbivisor-api/src/vms.rs`, `orbivisord/src/data-format.txt`, `web/src/api/schema.d.ts` | 단위: serial·WWN 검사 표, 명령줄 고정물(칸 없음 = 지금 바이트, scsi 컨트롤러·LUN·serial·wwn, q35·virt), 배치 왕복, 보류 규칙. `qemu-it`(svc01·탐침): scsi VM에 LUN 핫 붙이기 → 게스트 `/dev/disk/by-id/wwn-0x…`·`product_uuid`, 붙인 채 라이브 마이그레이션 | 칸을 쓰지 않는 VM은 명령줄·Raft 바이트가 그대로이고, scsi VM은 PCIe 포트 없이 LUN을 핫 붙임 | — |
+| 88-2 | **볼륨 붙이기·떼기 끝점**: `POST /vms/{key}/disks {volume, bus?, serial?, wwn?, read_only?}`(서버가 serial·WWN을 설계 §6 규칙으로 채움, 도는 VM이면 `vm-hotplug` Task·머리 `orbivisor-task`, 꺼진 VM은 스펙만, 답 `{disk, task?}`), `DELETE /vms/{key}/disks/{volume}`(**가운데 떼기** — 핫 자리·LUN은 차례 무관, 켤 때 virtio-blk는 409 `vm_running`), 멱등(같은 VM·같은 볼륨 200 + 진행 중 Task id, 떼기 없음 204, 다른 VM 409 `volume_in_use{vm}`), virtio-blk 떼기 `device_deleted` 30초 → `detach_timeout` + 스펙 되돌림. 권한 `vm.disk`(Privilege 31번째, `operator`에 넣음, 경로표 — `vm.disk` 또는 `vm.config` + 풀 `storage.allocate`). 기능 `disk-attach`. CLI `orbivisorctl vm disk attach\|detach`. 감사·설정 이력·계량 사건(계획 87 C 길에 "붙이기 끝점" 한 줄) | `orbivisor-types/src/{authz,node}.rs`, `orbivisor-api/src/{vms,authz_routes,lib}.rs`, `orbivisor-api/src/tasks/hotplug.rs`, `orbivisor-driver/src/qemu.rs`, `orbivisorctl/src/vm.rs`, `web/src/api/schema.d.ts` | API(FakeStorage): 붙이기·떼기 꺼진/도는 VM, 멱등 셋, 가운데 떼기(셋 붙이고 둘째 떼기), 409 넷, `vm.disk`만 가진 범위 토큰은 되고 `PUT /vms`는 403, 섞인 판 409, 계량 사건 하나. `qemu-it`: scsi LUN 셋 붙이고 가운데 떼기, virtio-blk 떼기 시간 넘김 흉내 | CSI attacher가 부를 끝점이 멱등이고 차례 없이 뗌, 권한이 디스크만 | 88-1 |
+| 88-3 | **볼륨 스냅샷·출처 볼륨**: Kind `VolumeSnapshot{spec{volume}, status{state, size_bytes, created_at, error}}`(풀 폴더 따름, `Kind::ALL`·경로표·watch·가림 없음), `POST/GET/DELETE /volume-snapshots`(Task `volume-snapshot`·`volume-snapshot-delete`), 태그 `vs-<id>`(VM 스냅샷 목록·블록 스냅샷 정리가 건드리지 않음), 도는 VM의 qcow2는 QMP `blockdev-snapshot-internal-sync`, 안 되는 풀 400 `snapshot_unsupported`. `POST /volumes {source: {snapshot}\|{volume}}` → 같은 풀 전체 복사(RBD clone+flatten·ZFS send/recv·LVM-thin 스냅샷 복사·qcow2 convert), 크기 ≥ 출처, 다른 풀 400. 볼륨 지우기 409 `volume_has_snapshots`. 기능 `volume-snapshots`. CLI `volume snapshot create\|list\|delete`, `volume create --from-snapshot\|--from-volume`. 선언형·Terraform은 다루지 않음(쿠버네티스 몫 — 문서) | `orbivisor-types/src/{storage,resource,task,node}.rs`, `orbivisor-api/src/{volumes,volume_snapshots,lib,authz_routes}.rs`, `orbivisor-api/src/{tasks,tasks/volume_snapshot}.rs`, `orbivisor-driver/src/storage/*.rs`, `orbivisorctl/src/volume.rs`, `orbivisord/src/data-format.txt` | 단위: 태그 이름 공간·VM 스냅샷 목록에 안 나옴. API(FakeStorage): 만들기·지우기·출처 둘·크기 작음 400·다른 풀 400·`volume_has_snapshots`·권한(풀). 저장소 시험(svc01 `storage-dir`·`storage-api`): dir qcow2·LVM-thin·ZFS 스냅샷 → 새 볼륨 내용 같음(해시), 도는 VM qcow2 스냅샷 | CSI 스냅샷·복제가 기댈 볼륨 단위 API가 풀마다 되거나 분명히 거절 | 88-1 (88-2와 나란히 가능) |
+| 88-4 | **쿠버네티스 연동 바탕**: `CloudInit.instance_id: content\|vm`, `CloneRequest.{labels, description, scsi_controller}`(복제 디스크에도 `k8s.orbivisor.io/cluster`), 목록 `?label=k=v`(VM·볼륨·볼륨 스냅샷·LB), `user_data` 가림(보기·watch·감사·이력·export·AI 도구), 토큰 `name`·`expires_at`(401 `token_expired`, 리더 정리)·`last_used_at`, **`TokenScope.fence`**(만들 때 레이블 붙임·바꾸기/지우기/붙이기/켜기는 울타리 안만·붙이기는 VM과 볼륨 둘 다·울타리 레이블 지우기 거절 → 403 `fence_violation`), 경보 조건 `token_expiring`(30일), `orbivisorctl k8s credentials create <클러스터>`(폴더·사용자 셋·grant·범위 울타리 토큰·Secret YAML 셋, `--rotate`·`--expires`), 기능 `k8s-integration`. 웹 토큰 화면 열 셋(이름·만료·마지막 사용) + 울타리 표시 | `orbivisor-types/src/{cloud_init,auth,authz,alert,node}.rs`, `orbivisor-api/src/{auth,authz/*,users,snapshots,resources,vms,volumes,load_balancers,alerts}.rs`, `orbivisor-api/src/tasks/clone.rs`, `orbivisorctl/src/k8s.rs`, `web/src/accounts/TokensPage.tsx`, `web/src/i18n/*` | 단위: 울타리 판정 표(종류 넷 × 만들기·바꾸기·지우기·붙이기·켜기·레이블 지우기), instance-id meta-data 고정물, 만료. API: 울타리 행렬(A 토큰으로 B 볼륨 지우기·B VM 붙이기 403, 울타리 레이블을 다른 값으로 만들기 403), 복제 레이블·디스크 레이블, `?label=`, 가림 왕복, 만료 401·정리, 섞인 판에서 울타리 토큰 만들기 409. CLI 스냅숏(`k8s credentials` YAML — 비밀 자리 가짜). vitest 토큰 열 | 클러스터마다 토큰 셋이 서버 쪽 울타리로 갈리고 CAPI·CSI가 쓸 cloud-init·복제 칸이 있음 | 88-2 |
+| 88-5 | **`k8s/` Go 바탕**: 모듈 `github.com/gaiger777/opLite/k8s`(go·toolchain = `terraform/`), `k8s/versions.env`(k8s 라이브러리·controller-runtime·CAPI v1.14.x·사이드카·csi-test v5.6.0·kind 판 핀), `internal/orbclient`(Bearer·CA 지문·`Orbivisor-Client: orbivisor-{csi,ccm,capi}/<판>`·Task 기다리기(컨텍스트)·오류 코드 타입·409 이름 충돌 → 읽어 맞춤·레이블 거르기 목록·쪽 나눔·`GET /cluster` 판·기능 확인), `internal/naming`(설계 §6 표 전부 — providerID·serial·WWN·이름 줄이기), `internal/orbtest`(`orbivisor-devserver`를 자식으로, 울타리 토큰 셋 만드는 도우미), 스키마 맞춤 시험(손님이 쓰는 끝점·칸이 OpenAPI에 있나), Dockerfile(distroless static, amd64·arm64), CI 작업 `k8s`(setup-go, `go vet`·`gofmt`·`staticcheck`·`govulncheck`·`go mod verify`, devserver·OpenAPI는 cargo로) | `k8s/{go.mod,go.sum,versions.env,Dockerfile,Makefile}`, `k8s/internal/{orbclient,naming,orbtest}/*`, `.github/workflows/ci.yml`, `crates/orbivisord/src/bin/orbivisor-devserver.rs`(기능 넷·SDN 그대로) | Go 단위: naming 표(이름 줄이기·WWN 첫 니블 5·serial 20자), 손님 오류 대응·Task 기다리기·409 맞춤, devserver 대고 볼륨 만들기·붙이기·울타리 403. 스키마 맞춤 | 세 구성 요소가 함께 쓸 손님·이름·시험 바탕이 CI에서 돎 | 88-4 |
+| 88-6 | **CSI 컨트롤러**: `cmd/orbivisor-csi --mode=controller`, `pkg/csi` Identity·Controller(설계 §8.2 표 — Create(이름 멱등·`ALREADY_EXISTS`·출처)·Delete·Publish/Unpublish(`/vms/{node}/disks`, `publish_context{wwn, serial, bus}`)·Validate·Expand(`node_expansion_required`)·스냅샷 셋·ListVolumes(레이블·published nodes)·GetCapacity·ControllerGetVolume·VOLUME_CONDITION), StorageClass 매개변수(`pool`·`fsType`·`format`·`bus`), 토폴로지(region·로컬 풀이면 node), 오류 → gRPC 코드 표, 볼륨 레이블(`csi.orbivisor.io/pvc`·`pv` — `--extra-create-metadata`), 설정 파일(Secret `config.yaml`) | `k8s/cmd/orbivisor-csi/*`, `k8s/pkg/csi/{identity,controller,topology,errors,config}.go` | Go 단위: 오류 표·매개변수·토폴로지·크기 올림. **csi-sanity 컨트롤러 몫**(devserver, 스냅샷·늘리기·복제·멱등·ListVolumes 쪽 나눔), 울타리 밖 볼륨 지우기 `PERMISSION_DENIED`, 섞인 판(devserver 기능 끔) `UNAVAILABLE` | csi-sanity 컨트롤러 시험 통과 | 88-5 (88-3 끝점) |
+| 88-7 | **CSI 노드·차트**: `--mode=node` — `NodeGetInfo`(DMI `product_uuid`, `max_volumes_per_node` 32, 토폴로지 설정), Stage(WWN·serial로 `/dev/disk/by-id` 기다림·scsi host 다시 훑기·wwid 다시 확인·`SafeFormatAndMount` ext4/xfs·블록), Publish(bind·블록 장치 bind), Unpublish/Unstage(없으면 성공), Expand(`resize2fs`·`xfs_growfs`), VolumeStats(statfs·inode·`abnormal`). 장치 찾기·DMI 읽기·마운트를 갈아 끼울 틀(시험용 가짜). Helm `charts/orbivisor-csi`(컨트롤러 Deployment 복제 2 + 사이드카 핀, 노드 DaemonSet, `CSIDriver`, RBAC, StorageClass 예 — 공유 풀, 스냅샷 클래스, 스냅샷 CRD 선택 설치) | `k8s/pkg/csi/{node,device,mount,dmi}.go`, `k8s/charts/orbivisor-csi/*` | Go 단위: 장치 찾기(가짜 `/dev/disk/by-id`·`/sys`), wwid 다른 장치 거절, 비었을 때만 mkfs. **csi-sanity 전체**(노드는 가짜 마운터·가짜 장치), `helm lint`·`helm template` 고정물(사이드카 판이 `versions.env`와 같음) | csi-sanity 전체 통과, 차트가 설치 가능한 꼴 | 88-6 |
+| 88-8 | **CCM**: `cmd/orbivisor-ccm`(`k8s.io/cloud-provider` 앱, 공급자 이름 `orbivisor`), InstancesV2(Exists·Shutdown·Metadata — providerID·instance-type·주소(SDN `ips` → 게스트 에이전트 30초 기억 → 유동 IP ExternalIP)·zone(노드 레이블 `zone` → 노드 이름)·region·`node.orbivisor.io/host`), LoadBalancer(이름 규칙·리스너 = 서비스 포트·멤버 = 준비된 노드 VM의 `lbNetwork` NIC·nodePort·TCP 건강 검사·`ClientIP` 친화·주석 `lb.orbivisor.io/{external-network,vip,external-ip,node-selector}`·`Local` 정책 = 엔드포인트 노드만·상한 64/16 오류 사건·서비스 UID 확인 지우기·`LoadBalancerClass`), 설정(`lbNetwork`·기본 바깥 네트워크·클래스), Helm `charts/orbivisor-ccm` | `k8s/cmd/orbivisor-ccm/*`, `k8s/pkg/ccm/{cloud,instances,loadbalancer,addresses,config}.go`, `k8s/charts/orbivisor-ccm/*` | Go 단위: 주소 고르기·instance-type·LB 셈(Local·상한·주석). devserver(SDN 세운 것처럼): InstancesV2 셋(지운 VM 거짓·끈 VM shutdown), LB 만들기 → 바꾸기(노드 늘림·포트 바꿈) → 지우기, 이름 같은 남의 LB 안 지움, 울타리 밖 VM 무시. `helm lint` | 노드 정체·LB가 Orbivisor 객체로 맞물림(devserver) | 88-5 (88-6·88-7과 나란히 가능) |
+| 88-9 | **CAPI 공급자**: `api/v1alpha1`(OrbivisorCluster·Machine·MachineTemplate·ClusterTemplate, 기본값·검증 웹훅, CRD 레이블 `cluster.x-k8s.io/v1beta2`), `internal/controller` — Cluster 조정(자격·판 확인 `OrbivisorTooOld`·폴더·끝점 LB `k8s-<클러스터>-apiserver` 또는 kube-vip·`failureDomains` 목록·지우기), Machine 조정(부트스트랩 비밀 기다림·이름 이어받기 확인 `NameConflict`·`/vms/{template}/clone`(linked·labels·`scsi_controller`·`cloud_init{hostname, instance_id: vm, user_data}`)·Task를 status에 두고 다시 큐·배치 규칙(영역 should-run-on·제어부 흩기)·켜기·providerID·주소·LB 멤버·지우기(PV 디스크는 떼기만)), 브리지 IP `ipPoolRef` → `IPAddressClaim`, clusterctl 꾸러미 `k8s/templates/`(`metadata.yaml`·`infrastructure-components.yaml`·`cluster-template{,-kube-vip,-crs}.yaml`) | `k8s/api/v1alpha1/*`, `k8s/internal/controller/{cluster,machine,placement,ipam}.go`, `k8s/cmd/orbivisor-capi/*`, `k8s/config/*`, `k8s/templates/*` | Go 단위: 기본값·검증, 이름 규칙. **envtest + devserver**: 클러스터 → LB·장애 영역·provisioned, Machine → 부트스트랩 전엔 아무것도 안 함 → 복제·켜짐·providerID·주소, 이름 충돌 조건, Machine 지우기 → VM 지움·CSI PV 디스크(레이블) 남김, 옛 서버(기능 없음) 조건. `clusterctl generate cluster --from` 꾸러미 고정물·`kubectl kustomize` | Machine 하나가 devserver 위 VM 하나로 서고 지워지며 꾸러미가 clusterctl 꼴 | 88-5 (88-4 칸) |
+| 88-10 | **노드 이미지·웹 보기**: `k8s/images/README.md`(image-builder `qemu` amd64·arm64 → `orbivisorctl volume download --template` → 템플릿 칸(`guest_agent`·`scsi_controller`), 판 묶음), 실험실용 `cluster-template-lab.yaml`(클라우드 이미지 + `preKubeadmCommands` 설치). 웹 `/kubernetes`(T1 — 레이블 `k8s.orbivisor.io/cluster`로 묶은 클러스터 표: 제어부·작업 VM·켜짐·PV 수·합 크기·LB 수·폴더) + 넓은 서랍(T2 — VM·PV·LB 표, 지우기 안내), VM·볼륨·LB 상세 칩 "쿠버네티스가 관리 — <클러스터>"와 지우기 확인 경고, 메뉴 문(레이블 있는 VM이 있을 때만 — 기존 VM 목록 캐시), 팔레트 낱말, i18n ko/en, 휴대폰 카드 | `k8s/images/*`, `k8s/templates/cluster-template-lab.yaml`, `web/src/kubernetes/*`, `web/src/layout/{nav,menuGate}.ts`, `web/src/{vms,storage,lb}/*`(칩), `web/src/i18n/*` | vitest: 레이블 묶기(클러스터·역할·PV 합), 메뉴 문(없으면 숨김), 칩·지우기 경고, 서랍 표, 빈 상태, 옛 서버. 스크린샷 1440·390 넘침 0·axe 0 | 운영자가 Orbivisor 화면에서 k8s 클러스터별 VM·PV·LB를 봄 | 88-4 (88-9 레이블 이름) |
+| 88-11 | **마무리**: 실험실 e2e(`k8s/test/e2e`, 빌드 태그 `e2e` — 설계 §15.1: svc01 kind 관리 클러스터 → `clusterctl init` → 작업 클러스터 제어부 1 + 작업 1(arm64 TCG, 한도 60분) → CSI·CCM 설치 → PVC 쓰기·읽기·온라인 늘리기·스냅샷·스냅샷에서 PVC·블록 PVC·다른 노드에 다시 붙이기 → LB 서비스 curl → MachineDeployment 1 → 2 → 1 → 클러스터 지우기 → 레이블 VM·LB 0, 울타리 403), GitHub 탐침 수동 작업 `k8s-kvm`(x86 KVM, 같은 스위트), 문서(`docs/guide/kubernetes.md` — 그림·자격 꾸러미·CSI StorageClass·스냅샷·CCM LB 주석·CAPI 템플릿·이미지·판 표·한계·Proxmox·vSphere와 견줌, `docs/guide/access.md` `vm.disk`·울타리, `docs/architecture.md` §에 쿠버네티스 줄·Kind·기능 넷, 용어집, `docs/index.md` 진행 줄), `data-format.txt` 판단 주석, 계획 실행 기록, main CI·svc01 일반 시험 | `k8s/test/e2e/*`, `.github/workflows/ci.yml`(`linux-kvm` 옆 `k8s-kvm` — `ci-probe/**` 가지에서만·수동), `docs/guide/{kubernetes,access,glossary}.md`, `docs/architecture.md`, `docs/index.md`, `crates/orbivisord/src/data-format.txt` | e2e(실험실 한 번·탐침 수동)·svc01 일반 시험·CI `k8s`·`terraform`(devserver 바뀜이 깨지 않음) | 아래 완료 기준 모두 | 88-1~88-10 |
+
+## 서버 몫 요약
+- **타입**: `DiskSpec.{serial, wwn}`, `DiskBus::Scsi`, `VmSpec.scsi_controller`, `HotplugLayout.scsi_controller`, Kind `VolumeSnapshot`, `CloudInit.instance_id`,
+  `ApiTokenSpec.{name, expires_at}`·status `last_used_at`, `TokenScope.fence`, 권한 `vm.disk`, 경보 조건 `token_expiring`, 기능 `disk-ids`·`disk-attach`·`volume-snapshots`·`k8s-integration`.
+- **새 끝점**: `POST /vms/{key}/disks`, `DELETE /vms/{key}/disks/{volume}`, `POST/GET/DELETE /volume-snapshots`, `POST /volumes {source}`, 목록 `?label=`.
+  **바뀜**: `CloneRequest.{labels, description, scsi_controller}`, `user_data` 가림, 토큰 만들기 칸. **CLI**: `vm disk`, `volume snapshot`, `volume create --from-*`, `k8s credentials`.
+- **Go(`k8s/`)**: `orbivisor-csi`(controller·node), `orbivisor-ccm`, `orbivisor-capi` + 차트 둘 + clusterctl 꾸러미.
+
+## 첫 화면 묶음 예산
+- 계획 87 끝 값보다 늘지 않는다(메뉴 항목 하나·칩 문구만 첫 묶음, `/kubernetes`는 늦게 받는 조각).
+
+## 완료 기준 (계획 88)
+- [ ] 새 칸을 쓰지 않는 VM은 QEMU 명령줄·Raft 바이트·OpenAPI 기존 칸이 계획 88 전과 같음(고정물)
+- [ ] scsi VM에 LUN을 PCIe 포트 없이 핫 붙이고 가운데에서 떼며, 게스트가 `/dev/disk/by-id/wwn-0x…`로 찾고 DMI `product_uuid` = VM id(x86·aarch64)
+- [ ] 붙이기·떼기 끝점이 멱등이고 `vm.disk`만 가진 토큰으로 되며 `PUT /vms`는 403
+- [ ] 볼륨 스냅샷·스냅샷/볼륨에서 새 볼륨이 dir qcow2·LVM-thin·ZFS·RBD에서 내용이 같고, 안 되는 풀은 `snapshot_unsupported`
+- [ ] 레이블 울타리: 클러스터 A의 토큰으로 B의 볼륨·VM·LB를 바꾸거나 지우거나 붙일 수 없음(API·e2e)
+- [ ] csi-sanity v5.6 전체 통과(devserver), envtest CAPI·CCM 시험 통과, CI `k8s` 작업(vet·staticcheck·govulncheck·mod verify)
+- [ ] 실험실(또는 탐침 `k8s-kvm`)에서 clusterctl로 작업 클러스터가 서고 PVC 쓰기·늘리기·스냅샷·복원·블록·다시 붙이기·LB 서비스·늘리기/줄이기·지우기가 됨, 남는 VM·LB 0
+- [ ] CSI 노드 플러그인에 Orbivisor 자격이 없음, 부트스트랩 `user_data`가 보기·watch·감사·이력·export에서 가려짐
+- [ ] 섞인 판에서 새 끝점·울타리 토큰 만들기가 409 `cluster_upgrading`, Go 구성 요소가 옛 서버에서 분명한 오류
+- [ ] 웹 `/kubernetes`·칩 — 폭 1440·390 × ko/en 넘침 0, axe 0
+- [ ] 이 Mac(fmt·clippy·Rust·웹·Go)·svc01 일반 시험·GitHub 탐침, main CI, 첫 화면 묶음 예산
+
+## 알고 받아들인 제한 (설계 §16)
+- RWX 없음 — NFS 풀이면 상류 `csi-driver-nfs` 안내.
+- 로컬 풀 PV는 VM이 그 노드에 고정될 때만(배치 규칙 + HA 끔). 기본 예·문서는 공유 풀.
+- 영역이 바뀌는 VM 옮김에서 노드 `topology.kubernetes.io/zone` 레이블이 낡을 수 있음(공유 풀 PV에는 영향 없음).
+- Orbivisor LB는 IPv4·TCP/UDP·멤버 64·리스너 16 — `Local` 정책은 엔드포인트 노드만 멤버로, 큰 클러스터는 다른 `LoadBalancerClass`와 함께.
+- 부트스트랩 비밀은 VM 스펙에 남음(가림 + kubeadm 토큰 TTL).
+- 로컬 풀의 `GetCapacity`는 근사.
+- aarch64 TCG 실험실의 e2e는 느림(클러스터 서기 수십 분) — 전체는 탐침 `k8s-kvm`에서.
+- 레지스트리 게시(이미지·차트·clusterctl 목록)는 하지 않음.
+
+## 주인 물음 (설계 §18 — 답이 없으면 권고안으로 진행)
+1. 자리·언어: 같은 저장소 `k8s/` Go 모듈 하나
+2. 기본 디스크 버스: virtio-scsi LUN(노드당 32)
+3. 로컬 풀: 고정 VM 선택(기본은 공유 풀)
+4. 레이블 울타리: 더함
+5. 새 권한 `vm.disk`: 더함(operator에 넣음)
+6. e2e: 실험실 한 번 + 탐침 수동 `k8s-kvm`(약 30분)
+7. 게시: CI는 만들기만, 게시는 주인이 때를 정함
+8. 웹: 읽기 전용 `/kubernetes`
+9. CAPI 기본 끝점: SDN이면 Orbivisor LB, 브리지면 kube-vip
+
+## 함께 할 수 있는 것
+- 88-2와 88-3은 88-1 뒤 나란히(따로 작업 트리, 차례로 cherry-pick — `FEATURES`·경로표 충돌은 끝에 붙이기라 작음).
+- 88-6·88-7(CSI)과 88-8(CCM)·88-9(CAPI)는 88-5 뒤 나란히. 88-10 웹은 88-4 뒤 언제든(msw 흉내로 시작 가능).
+- 88-11은 마지막.
+
+## 실행 후 기록
+(단계마다 커밋·한 것·설계와 달라진 점·시험 숫자를 여기에 덧붙인다.)
