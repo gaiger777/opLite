@@ -35,6 +35,7 @@ import {
   knownBridges,
   networkErrors,
   type NetworkForm,
+  networkFromRequest,
   networkRequest,
   type NetworkRequest,
   withKind,
@@ -249,6 +250,7 @@ export function networkSpec(
     ],
     problems: (v, ctx) => problemsOf(networkErrors(v, ctx.world.sdnBlocked), place(v.kind)),
     request: (v) => networkRequest(v),
+    fromRequest: (body, v, ctx) => networkFromRequest(body as NetworkRequest, v, ctx.world),
     async submit(req) {
       // 공급자 네트워크: physnet이 준비된 노드가 없어도 만들고 `orbivisor-warning`으로 알린다.
       const { warning } = await callWarned(api.POST("/networks", { body: req }));
@@ -543,5 +545,5 @@ export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; o
   if (!ready) {
     return null;
   }
-  return <Composer spec={spec} ctx={ctx} as="sheet" onClose={onClose} />;
+  return <Composer spec={spec} ctx={ctx} as="sheet" onClose={onClose} draft={draft} />;
 }

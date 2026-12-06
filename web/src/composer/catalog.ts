@@ -53,7 +53,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "image",
     group: "compute",
-    to: "/images",
+    to: "/images?create=1",
     gate: { write: "settings" },
     terms: "image catalog cloud template",
   },
@@ -251,6 +251,17 @@ export function allowedEntries(
         ? perms.has(gate.privilege)
         : perms.anywhere(gate.privilege),
   );
+}
+
+/** 도우미 초안을 여는 주소: 그 흐름 `?create=1&draft=<id>`(초안을 두지 못했으면 초안 없이 — CX-12) */
+export function draftHref(entry: CatalogEntry, draft: string | null): string {
+  const [path, query = ""] = entry.to.split("?");
+  const params = new URLSearchParams(query);
+  params.set("create", "1");
+  if (draft) {
+    params.set("draft", draft);
+  }
+  return `${path}?${params}`;
 }
 
 /** "비슷하게 만들기" 주소: 그 흐름 `?create=1&from=<키>`. 흐름이 받지 않으면 null. */

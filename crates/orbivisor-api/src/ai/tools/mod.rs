@@ -414,14 +414,25 @@ fn all() -> Vec<ToolDef> {
                 applied until the user approves it. kind=apply: declarative manifest documents (create or update \
                 VMs, HA groups, placement rules, alert rules, HA checks, backup jobs, folders). \
                 kind=history_restore: put one object back to an earlier revision. kind=vm_action: start, \
-                shutdown, stop, reboot or migrate a VM. kind=node_drain: drain a node. Deleting objects and \
-                changing users, permissions, secrets or settings cannot be proposed.",
+                shutdown, stop, reboot or migrate a VM. kind=node_drain: drain a node. kind=create_draft: \
+                creating a new network, load balancer, HA group, HA check, backup job, alert rule or placement \
+                rule is offered as a draft: give resource and body (the JSON create request, as for POST on that \
+                collection); the server checks it and the user opens it in the create form, reviews it and \
+                creates it there, so a draft is never approved or applied. Use create_draft, not apply, when the \
+                user asks to create one of those. Deleting objects and changing users, permissions, secrets or \
+                settings cannot be proposed.",
             input_schema: object(
                 vec![
                     (
                         "kind",
                         choice(
-                            &["apply", "history_restore", "vm_action", "node_drain"],
+                            &[
+                                "apply",
+                                "history_restore",
+                                "vm_action",
+                                "node_drain",
+                                "create_draft",
+                            ],
                             "Kind of proposal.",
                         ),
                     ),
@@ -456,6 +467,20 @@ fn all() -> Vec<ToolDef> {
                         ),
                     ),
                     ("node", string("node_drain: the node (name).")),
+                    (
+                        "resource",
+                        choice(
+                            &CreateResource::ALL.map(CreateResource::as_str),
+                            "create_draft: what to create.",
+                        ),
+                    ),
+                    (
+                        "body",
+                        string(
+                            "create_draft: the create request as JSON text: {\"name\": ..., \"spec\": {...}} \
+                             (optional \"labels\").",
+                        ),
+                    ),
                 ],
                 &["kind"],
             ),
@@ -723,6 +748,49 @@ pub enum ProposalKindInput {
     HistoryRestore,
     VmAction,
     NodeDrain,
+    CreateDraft,
+}
+
+/// `create_draft`가 만들 수 있는 것(만들기 개편 CX-12): 웹 만들기 판의 id와 같은 이름이고, 웹 작성기가 그 만들기 요청을
+/// 값으로 받는 흐름만이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CreateResource {
+    Network,
+    LoadBalancer,
+    HaGroup,
+    HaCheck,
+    BackupJob,
+    AlertRule,
+    PlacementRule,
+}
+
+impl CreateResource {
+    pub const ALL: [CreateResource; 7] = [
+        Self::Network,
+        Self::LoadBalancer,
+        Self::HaGroup,
+        Self::HaCheck,
+        Self::BackupJob,
+        Self::AlertRule,
+        Self::PlacementRule,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Network => "network",
+            Self::LoadBalancer => "load-balancer",
+            Self::HaGroup => "ha-group",
+            Self::HaCheck => "ha-check",
+            Self::BackupJob => "backup-job",
+            Self::AlertRule => "alert-rule",
+            Self::PlacementRule => "placement-rule",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == s)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -756,6 +824,10 @@ pub struct ProposeChangeInput {
     pub target_node: Option<String>,
     #[serde(default)]
     pub node: Option<String>,
+    #[serde(default)]
+    pub resource: Option<CreateResource>,
+    #[serde(default)]
+    pub body: Option<String>,
 }
 
 /// 타입으로 푼 도구 호출

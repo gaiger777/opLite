@@ -283,7 +283,8 @@
           "reboot": "Reboot VM {{target}}",
           "migrate": "Migrate VM {{target}}",
           "other": "VM {{target}}: {{action}}"
-        }
+        },
+        "create_draft": "Draft: create {{resource}} {{name}}"
       },
       "state": {
         "pending": "Awaiting approval",
@@ -291,7 +292,8 @@
         "applied": "Applied",
         "failed": "Failed",
         "rejected": "Rejected",
-        "expired": "Expired"
+        "expired": "Expired",
+        "draft": "Draft"
       },
       "expiresIn": "expires in {{time}}",
       "changed": "The state changed in the meantime, so the preview was rebuilt. Review it and approve again.",
@@ -355,6 +357,21 @@
         "ok": "Met",
         "degraded": "At risk",
         "insufficient": "Short"
+      },
+      "draft": {
+        "open": "Open in composer",
+        "dismiss": "Dismiss",
+        "note": "Not approved here — open it in the composer, review and change the values, and create it yourself.",
+        "body": "Values to fill in",
+        "resource": {
+          "network": "network",
+          "load-balancer": "load balancer",
+          "ha-group": "HA group",
+          "ha-check": "HA check",
+          "backup-job": "backup schedule",
+          "alert-rule": "alert rule",
+          "placement-rule": "placement rule"
+        }
       }
     },
     "settings": {

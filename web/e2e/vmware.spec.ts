@@ -107,13 +107,14 @@ test("migrates a running VMware VM warm, cuts it over and exports it as OVA", as
   await expect(drawer).toContainText("Disconnected at power-on (protected)");
   await page.keyboard.press("Escape");
 
-  // ④ VM 링크 → VM 상세 ⋯ "Export as OVA…" → 내보내기 보기의 대화상자 → 준비됨 → 내려받기(ustar)
+  // ④ VM 링크 → VM 상세 ⋯ "Export as OVA…" → 내보내기 보기의 빠른 카드(CX-9) → 준비됨 → 내려받기(ustar)
   await table.getByRole("link", { name: "web01", exact: true }).click();
   await expect(page).toHaveURL(/\/vms\/web01/);
   await page.getByRole("button", { name: "Actions for web01", exact: true }).click();
   await page.getByRole("menuitem", { name: "Export as OVA…", exact: true }).click();
   await expect(page).toHaveURL(/\/vm-exports/);
-  const dialog = page.getByRole("dialog", { name: "Export web01 as OVA" });
+  const dialog = page.getByRole("form", { name: "Export web01 as OVA" });
+  await dialog.getByRole("button", { name: /^Pool: / }).click();
   await dialog.getByLabel("Pool", { exact: true }).selectOption({ label: `${pool} (dir)` });
   await dialog.getByLabel("Name", { exact: true }).fill("web01-ova");
   await dialog.getByRole("button", { name: "Export", exact: true }).click();

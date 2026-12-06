@@ -392,6 +392,40 @@
       "haOff": "No protection",
       "nodes": "Nodes",
       "zones": "Failure zones"
+    },
+    "set": {
+      "disks": "Disks",
+      "compute": "{{cores}} vCPU · {{memory}}",
+      "keepCompute": "As it is",
+      "keepHint": "Empty keeps {{value}}.",
+      "memoryMib": "Memory (MiB)",
+      "memoryHint": "MiB (1024 = 1 GiB). Empty keeps {{value}}.",
+      "diskLine": "disk{{n}}: {{volume}} ({{size}})",
+      "diskSize": "disk{{n}} new size (GiB, grow only)",
+      "diskSizeAtLeast": "Disk size (GiB)",
+      "diskGrowHint": "Empty keeps the size. It can't be smaller; you can grow it later but never shrink it.",
+      "diskAtLeastHint": "Cannot be smaller than the image. It can grow later but never shrink. Empty keeps the image size.",
+      "diskTo": "{{from}} → {{to}}",
+      "nicNetwork": "nic{{n}} network",
+      "keepNetwork": "Keep ({{network}})",
+      "nicHint": "Network for this interface. Leave it to keep the network it has.",
+      "nicRequiredHint": "The network this interface joins. Cloned VMs start on it too.",
+      "nicIps": "Interface {{n}} IP addresses",
+      "ciOff": "Off",
+      "ciOn": "On",
+      "ciDefault": "The image's user",
+      "ciUser": "user {{user}}",
+      "ciKeys_one": "{{count}} SSH key",
+      "ciKeys_other": "{{count}} SSH keys",
+      "ciPassword": "password",
+      "errors": {
+        "vcpus": "Enter a number from 1 to 256.",
+        "memory": "Enter a whole number of at least 64 MiB.",
+        "hostname": "Several VMs cannot share one host name. Leave it empty to use the VM names.",
+        "staticIp": "Several VMs cannot share one static address.",
+        "network": "Choose a network.",
+        "size": "Smaller than the image's disk size."
+      }
     }
   }
 }

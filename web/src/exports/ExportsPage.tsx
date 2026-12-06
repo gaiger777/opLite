@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { PackageOpen } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -18,7 +18,6 @@ import { Stamp } from "@/components/Stamp";
 import { PageHeader } from "@/components/PageHeader";
 import { ChipSlot, StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
-import { ExportDialog } from "@/exports/ExportDialog";
 import {
   downloadExport,
   exportReason,
@@ -29,6 +28,9 @@ import {
 import { codeMessage, errorMessage } from "@/i18n/errors";
 import { formatBytes, uuidTime } from "@/lib/format";
 import { trackTask } from "@/tasks/tasks";
+
+// 내보내기 빠른 카드(만들기 개편 CX-9)는 처음 열 때 받는다.
+const ExportCard = lazy(() => import("@/exports/create/load").then((m) => m.loadExportCard()));
 
 const TONE = {
   pending: "neutral",
@@ -49,7 +51,7 @@ export function ExportsPage() {
   const exports = useExports();
   const vms = useList("vm");
   const [deleting, setDeleting] = useState<VmExport | null>(null);
-  // VM 메뉴의 "OVA로 내보내기…"는 `?export=<VM 이름>`으로 이 보기를 열고 대화상자를 띄운다.
+  // VM 메뉴의 "OVA로 내보내기…"는 `?export=<VM 이름>`으로 이 보기를 열고 목록 위에 빠른 카드를 펼친다.
   const [params, setParams] = useSearchParams();
   const exporting = params.get("export");
   const named = exporting ? vms.data?.find((v) => v.name === exporting) : undefined;
@@ -226,6 +228,11 @@ export function ExportsPage() {
         help="vmExports"
         intro={t("vmExports.help.intro")}
       />
+      {exportVm && (
+        <Suspense fallback={null}>
+          <ExportCard vm={exportVm} onClose={closeExport} />
+        </Suspense>
+      )}
       <DataTable
         id="vm-exports"
         labelledBy="vm-exports-title"
@@ -252,7 +259,6 @@ export function ExportsPage() {
           />
         }
       />
-      {exportVm && <ExportDialog vm={exportVm} onClose={closeExport} />}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}

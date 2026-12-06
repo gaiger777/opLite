@@ -35,6 +35,8 @@ export interface QuickCreateProps<V extends object> {
   onCreate(v: V): Promise<boolean | string | void>;
   /** "자세히…": 같은 값을 들고 그 흐름의 서랍으로 */
   onMore?(v: V): void;
+  /** 만들기 단추의 글(없으면 "만들기" — "복제"·"받기"처럼 그 흐름의 동사) */
+  submitLabel?: string;
   /** 펼친 채로 시작(`?create=1`) */
   defaultOpen?: boolean;
   /**
@@ -58,6 +60,7 @@ export function QuickCreate<V extends object>({
   problem,
   onCreate,
   onMore,
+  submitLabel,
   defaultOpen = false,
   open: held,
   onOpenChange,
@@ -225,7 +228,7 @@ export function QuickCreate<V extends object>({
           {t("composer.quick.close")}
         </Button>
         <Button type="submit" disabled={busy} aria-keyshortcuts="Enter">
-          {t("composer.quick.create")}
+          {submitLabel ?? t("composer.quick.create")}
           <span aria-hidden className="text-xs opacity-70">
             ↵
           </span>

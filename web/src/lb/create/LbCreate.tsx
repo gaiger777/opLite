@@ -439,6 +439,18 @@ export function lbSpec(
     ],
     problems: (v, ctx) => problemsOf(lbErrors(v, ctx.world), place(edit)),
     request: (v, ctx) => lbRequest(v, ctx.world),
+    // 도우미 초안(CX-12): 만들기 본문을 고치기 값 꼴로 읽고, 주지 않은 칸은 기본값
+    fromRequest: (body, v) => {
+      const { name, spec } = body as Pick<LoadBalancer, "name" | "spec">;
+      const read = lbForm({ name, spec } as LoadBalancer);
+      return {
+        ...read,
+        name: name || v.name,
+        network: read.network || v.network,
+        folder: read.folder || v.folder,
+        rows: read.rows.length > 0 ? read.rows : v.rows,
+      };
+    },
     async submit(req) {
       let warning: string | null;
       let name: string;
@@ -953,5 +965,7 @@ export function LbCreate({
   if (!ready) {
     return null;
   }
-  return <Composer spec={spec} ctx={ctx} as="sheet" onClose={onClose} edit={lb !== null} />;
+  return (
+    <Composer spec={spec} ctx={ctx} as="sheet" onClose={onClose} edit={lb !== null} draft={draft} />
+  );
 }

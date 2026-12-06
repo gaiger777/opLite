@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use common::anthropic::{FakeAnthropic, Message};
 use common::{Client, Env, FakeStorage, WAIT, vm_request};
 use orbivisor_types::audit::{AuditEntry, AuditQuery};
+use orbivisor_types::node::{AI_CREATE_DRAFT, NodeSpec};
 use orbivisor_types::vm::VmSpec;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -1684,4 +1685,144 @@ async fn a_vm_that_has_ssh_keys_can_still_get_other_fields_proposed() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     drop(env);
+}
+
+/// 만들기 초안(만들기 개편 CX-12): 서버는 그 리소스의 만들기 요청 꼴로 검사하고(경보 규칙은 미리 보기까지) 카드로 둘
+/// 뿐이다 — 승인 길이 없고(400 `proposal_not_approvable`, 잡지도 않음) 아무것도 만들지 않는다. 모르는 리소스·틀린 몸은
+/// 도구 오류, 기능 `ai-create-draft`를 모르는 노드가 섞이면 초안을 내지 않는다.
+#[tokio::test]
+async fn creation_drafts_are_checked_and_never_executed() {
+    let (env, admin, fake) = start().await;
+    let mut conversation = None;
+    let network = json!({ "name": "web-net", "spec": { "bridge": "vmbr0", "vlan": 30 } });
+    let rule = json!({
+        "name": "vm-failed",
+        "spec": { "condition": { "kind": "vm_failed" }, "severity": "warning", "targets": [] },
+    });
+    let before = settled_revision(&env).await;
+    let events = propose(
+        &admin,
+        &fake,
+        &mut conversation,
+        &[
+            json!({ "kind": "create_draft", "resource": "network", "body": network.to_string() }),
+            json!({ "kind": "create_draft", "resource": "alert-rule", "body": rule.to_string() }),
+        ],
+    )
+    .await;
+    let made = cards(&events);
+    assert_eq!(made.len(), 2, "{events:#?}");
+    let card = &made[0];
+    assert_eq!(card["kind"], "create_draft", "{card}");
+    assert_eq!(card["resource"], "network");
+    assert_eq!(card["target"], "web-net");
+    assert_eq!(card["state"], "pending");
+    assert_eq!(card["blocked"], false);
+    assert_eq!(
+        card["request"],
+        json!({ "method": "POST", "path": "/networks", "body": network })
+    );
+    // 미리 보기 끝점이 없는 리소스는 검사만
+    assert_eq!(card["preview"], json!({}));
+    assert!(card.get("warnings").is_none(), "{card}");
+    // 경보 규칙은 지금 울릴 대상까지
+    assert_eq!(made[1]["resource"], "alert-rule");
+    assert_eq!(made[1]["request"]["path"], "/alert-rules");
+    assert!(made[1]["preview"]["firing"].is_object(), "{}", made[1]);
+    // 모델에게는 초안이라고(승인되지 않는다)
+    let results = tool_results(&fake);
+    assert_eq!(results.len(), 2);
+    for (text, error) in &results {
+        assert!(!error, "{text}");
+        let seen: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(seen["state"], "draft", "{seen}");
+        assert!(
+            seen["note"]
+                .as_str()
+                .unwrap()
+                .contains("cannot be approved")
+        );
+    }
+
+    // 승인 길이 없다: 400이고, 카드는 그대로 대기(잡히지 않음), 아무것도 만들어지지 않는다.
+    for card in &made {
+        let id = card["id"].as_str().unwrap();
+        assert_error(
+            &approve(&admin, id).await,
+            StatusCode::BAD_REQUEST,
+            "proposal_not_approvable",
+        );
+        let (status, now) = admin.get(&format!("/ai/proposals/{id}")).await;
+        assert_eq!(status, StatusCode::OK, "{now}");
+        assert_eq!(now["state"], "pending", "{now}");
+    }
+    assert_eq!(
+        admin.get("/networks/web-net").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        admin.get("/alert-rules/vm-failed").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(settled_revision(&env).await, before);
+    // 치우기(거절)는 된다 — 다시 승인해도 여전히 거절
+    let id = made[0]["id"].as_str().unwrap();
+    let (status, gone) = reject(&admin, id).await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    assert_eq!(gone["state"], "rejected");
+
+    // 모르는 리소스·몸의 모르는 칸·리소스 빠짐·객체 아닌 몸은 도구 오류(카드 없음)
+    let events = propose(
+        &admin,
+        &fake,
+        &mut conversation,
+        &[
+            json!({ "kind": "create_draft", "resource": "user", "body": "{\"name\":\"x\"}" }),
+            json!({ "kind": "create_draft", "resource": "network",
+                    "body": json!({ "name": "x", "spec": { "bridge": "vmbr0" }, "surprise": 1 }).to_string() }),
+            json!({ "kind": "create_draft", "body": network.to_string() }),
+            json!({ "kind": "create_draft", "resource": "network", "body": "[1]" }),
+        ],
+    )
+    .await;
+    assert!(cards(&events).is_empty(), "{events:#?}");
+    let results = tool_results(&fake);
+    assert_eq!(results.len(), 4);
+    assert!(results.iter().all(|r| r.1), "{results:?}");
+    assert!(results[0].0.contains("unknown variant"), "{results:?}");
+    assert!(
+        results[1].0.contains("not a valid network create request"),
+        "{results:?}"
+    );
+    assert!(results[2].0.contains("needs resource"), "{results:?}");
+    assert!(
+        results[3].0.contains("must be a JSON object"),
+        "{results:?}"
+    );
+
+    // 기능을 모르는 노드가 섞이면 초안이 없다.
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.features.retain(|f| f != AI_CREATE_DRAFT);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let events = propose(
+        &admin,
+        &fake,
+        &mut conversation,
+        &[json!({ "kind": "create_draft", "resource": "network", "body": network.to_string() })],
+    )
+    .await;
+    assert!(cards(&events).is_empty(), "{events:#?}");
+    let results = tool_results(&fake);
+    assert!(
+        results[0].1 && results[0].0.contains("every node is upgraded"),
+        "{results:?}"
+    );
 }

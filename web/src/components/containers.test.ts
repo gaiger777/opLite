@@ -24,12 +24,10 @@ const FIELD = /<(?:Field|Checkbox|FolderSelect|FilePicker|[A-Z]\w*Fields?)\b/g;
 
 /** 칸이 5개 이상이라 계획 85-8에서 B 옆 서랍으로 옮긴 대화상자(보내는 본문은 그대로 — 그릇만 바꿈) */
 const SHEETS_858 = [
-  "/src/templates/DeployDialog.tsx",
-  "/src/images/ImageDownloadDialog.tsx",
+  // 템플릿 배포·이미지 받기는 작성기 서랍, VM 내보내기는 빠른 카드로 옮김(만들기 개편 CX-9)
   // 영역 만들기·고치기는 작성기 서랍으로 옮김(만들기 개편 CX-5 — `realms/create/realm.tsx`), 인증서도(CX-8 — `certs/create/cert.tsx`)
   "/src/storage/UploadDialog.tsx",
   "/src/numa/NodeTopologySection.tsx",
-  "/src/exports/ExportDialog.tsx",
 ];
 /** 85-8 서랍에서 작성기 서랍(`Composer`)으로 옮긴 만들기(만들기 개편 CX-4) */
 const COMPOSERS = [
@@ -51,6 +49,9 @@ const COMPOSERS = [
   "/src/dr/create/PlanCreate.tsx",
   "/src/ceph/create/CephSetup.tsx",
   "/src/sdn/create/SdnSetup.tsx",
+  // 템플릿 배포·이미지 받기(CX-9 — 85-8 서랍에서)
+  "/src/templates/create/DeployCreate.tsx",
+  "/src/images/create/DownloadCreate.tsx",
 ];
 
 /**
@@ -103,7 +104,7 @@ it("keeps dialogs to four fields at most", () => {
       }
     }
   }
-  expect(dialogs).toBeGreaterThan(40);
+  expect(dialogs).toBeGreaterThan(40); // 만들기 개편 흐름이 대화상자를 빠른 카드로 옮기며 준다(CX-9: 49)
   expect(over).toEqual([]);
 });
 
