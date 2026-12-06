@@ -326,7 +326,7 @@ pub fn hour_of(ms: i64) -> u32 {
 /// | `flow`(기본) | VM·NIC·방향·상대·프로토콜·포트·판정·규칙 — 접지 않은 흐름 |
 /// | `peer` | VM·방향·상대 — 누구와 말하나 |
 /// | `port` | VM·방향·프로토콜·포트·판정 — 어느 서비스로 |
-/// | `vm_pair` | VM·방향·상대·프로토콜·포트 — VM 사이 선(상대는 `peer_ref`로 VM을 잇는다) |
+/// | `vm_pair` | VM·방향·상대·프로토콜·포트·판정 — VM 사이 선(상대는 `peer_ref`로 VM을 잇고, 판정으로 막힌 선을 가림) |
 /// | `rule` | 방향·판정·규칙 — 규칙마다 |
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -554,7 +554,7 @@ impl FlowGroupBy {
             FlowGroupBy::Flow => (true, true, true, true, true, true, true),
             FlowGroupBy::Peer => (true, false, true, false, false, false, false),
             FlowGroupBy::Port => (true, false, false, true, true, true, false),
-            FlowGroupBy::VmPair => (true, false, true, true, true, false, false),
+            FlowGroupBy::VmPair => (true, false, true, true, true, true, false),
             FlowGroupBy::Rule => (false, false, false, false, false, true, true),
         };
         FlowRow {
@@ -913,10 +913,11 @@ mod tests {
                 None
             )
         );
+        // VM 사이 선은 판정도 남긴다 — 다이어그램이 막힌(막힐 뻔한) 선을 끊은 선으로(계획 89-9 실험실)
         let r = FlowGroupBy::VmPair.row(&b);
         assert_eq!(
-            (r.peer.is_some(), r.port, r.verdict, r.nic),
-            (true, Some(22), None, None)
+            (r.peer.is_some(), r.port, r.verdict, r.nic, r.rule.clone()),
+            (true, Some(22), Some(Verdict::Deny), None, None)
         );
         // 잘라 담기
         let mut rows = FlowRows::default();

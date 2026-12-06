@@ -88,7 +88,7 @@ orbivisorctl -o json flow list --folder /shop --group-by vm-pair
 | `flow`(모두) | VM·NIC·방향·상대(CIDR)·상대 정체·프로토콜·포트·판정·규칙 |
 | `peer`(top 기본) | VM·방향·상대 |
 | `port` | VM·방향·프로토콜·포트·판정 |
-| `vm_pair`(CLI `vm-pair`) | VM·방향·상대·프로토콜·포트 |
+| `vm_pair`(CLI `vm-pair`) | VM·방향·상대·프로토콜·포트·판정(다이어그램이 막힌 선을 가림) |
 | `rule` | 방향·판정·규칙 |
 
 - **API**: `GET /flows?vm|folder|network|security_group&from&to&dir&verdict&proto&port&group_by&limit`(기간은 UTC 정시 칸으로 넓힘, 기본 지난 24시간·

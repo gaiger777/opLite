@@ -11554,7 +11554,7 @@ export interface components {
          *     | `flow`(기본) | VM·NIC·방향·상대·프로토콜·포트·판정·규칙 — 접지 않은 흐름 |
          *     | `peer` | VM·방향·상대 — 누구와 말하나 |
          *     | `port` | VM·방향·프로토콜·포트·판정 — 어느 서비스로 |
-         *     | `vm_pair` | VM·방향·상대·프로토콜·포트 — VM 사이 선(상대는 `peer_ref`로 VM을 잇는다) |
+         *     | `vm_pair` | VM·방향·상대·프로토콜·포트·판정 — VM 사이 선(상대는 `peer_ref`로 VM을 잇고, 판정으로 막힌 선을 가림) |
          *     | `rule` | 방향·판정·규칙 — 규칙마다 |
          * @enum {string}
          */

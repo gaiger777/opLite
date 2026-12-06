@@ -57,7 +57,7 @@ const KEYS: Record<FlowGroupBy, readonly string[]> = {
   flow: ["vm", "dir", "peer", "service", "verdict", "rule"],
   peer: ["vm", "dir", "peer"],
   port: ["vm", "dir", "service", "verdict"],
-  vm_pair: ["vm", "dir", "peer", "service"],
+  vm_pair: ["vm", "dir", "peer", "service", "verdict"],
   rule: ["dir", "verdict", "rule"],
 };
 
