@@ -170,21 +170,21 @@ it("keeps the card when the flow reports an input error", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("");
 });
 
-it("leaves the button to the page when the page holds the open state", async () => {
+it("lets the page hold the open state, keeping values while folded", async () => {
   const user = userEvent.setup();
-  function Page() {
+  function Held() {
     const [open, setOpen] = useState(false);
     return (
       <>
         <button type="button" onClick={() => setOpen(true)}>
-          Page create
+          Add
         </button>
         <QuickCreate<{ name: string }>
           title="New thing"
-          openLabel="Create thing"
+          openLabel="unused"
           open={open}
           onOpenChange={setOpen}
-          initial={() => ({ name: "a" })}
+          initial={() => ({ name: "" })}
           fields={(v, set) => (
             <label>
               Name
@@ -196,15 +196,14 @@ it("leaves the button to the page when the page holds the open state", async () 
       </>
     );
   }
-  render(<Page />);
-  // 접힌 카드는 제 단추를 그리지 않는다
-  expect(screen.queryByRole("button", { name: "Create thing" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Page create" }));
+  render(<Held />);
+  expect(screen.queryByRole("button", { name: "unused" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Add" }));
   const name = await screen.findByLabelText("Name");
   await waitFor(() => expect(name).toHaveFocus());
-  await user.type(name, "b");
+  await user.type(name, "kept");
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("form")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Page create" }));
-  expect(await screen.findByLabelText("Name")).toHaveValue("ab");
+  expect(screen.queryByLabelText("Name")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByLabelText("Name")).toHaveValue("kept");
 });

@@ -1,25 +1,20 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, Plus, X } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { Building2, Plus } from "lucide-react";
+import { lazy, Suspense, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
-import type { Role } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { CopyButton } from "@/components/CopyButton";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { focusBack } from "@/components/focusBack";
-import { CreateSheet } from "@/components/CreateSheet";
-import { InfoButton } from "@/components/InfoButton";
 import { PageHeader } from "@/components/PageHeader";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { RowActions } from "@/components/RowActions";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -29,8 +24,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
   Table,
   TableBody,
@@ -40,20 +33,19 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
+import { useCreateParam } from "@/lib/createParam";
 import {
-  checkForm,
-  emptyForm,
   formOf,
   type RealmForm,
   type RealmTestResult,
   type RealmView,
-  redirectUri,
-  requestOf,
+  similarForm,
 } from "@/realms/realms";
 
-const ROLES: readonly Role[] = ["admin", "operator", "viewer"];
+type Dialogs = { kind: "create"; seed?: RealmForm } | { kind: "edit" | "test"; realm: RealmView };
 
-type Dialogs = { kind: "create" } | { kind: "edit" | "test"; realm: RealmView };
+// 만들기·고치기 작성기(만들기 개편 CX-5) — 작성기 조각과 문구는 처음 열 때 받는다.
+const RealmComposer = lazy(() => import("@/accounts/create/load").then((m) => m.realmComposer()));
 
 /**
  * 인증 영역: 목록과 LDAP·OIDC 영역 만들기·고치기·지우기·시험. admin만 다룬다. 서비스 계정 비밀번호가 있어
@@ -77,6 +69,21 @@ export function RealmsPage() {
   const close = () => setDialog(null);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["realms"] });
   const state = useTableState("realms");
+  // 비슷하게 만들기 — 같은 설정, 이름은 겹치지 않게, 비밀은 비움
+  const similar = (realm: RealmView) =>
+    similarForm(
+      formOf(realm),
+      (realms.data ?? []).map((r) => r.name),
+    );
+  // `?create=1`(만들기 판), `&from=<이름>`(비슷하게 만들기)
+  useCreateParam(
+    ({ from }) => {
+      const source = realms.data?.find((r) => r.name === from);
+      setDialog({ kind: "create", seed: source && similar(source) });
+    },
+    admin,
+    realms.isSuccess,
+  );
 
   // 메뉴에 없지만 주소로 직접 들어올 수 있다. 관리자가 아니면 읽지 않고 안내한다.
   if (!admin) {
@@ -133,6 +140,10 @@ export function RealmsPage() {
               opener.current = el;
               setDialog({ kind: "test", realm });
             },
+          }}
+          similar={(el) => {
+            opener.current = el;
+            setDialog({ kind: "create", seed: similar(realm) });
           }}
           items={[
             {
@@ -211,13 +222,23 @@ export function RealmsPage() {
         }
       />
       {(dialog?.kind === "create" || dialog?.kind === "edit") && (
-        <RealmDialog
-          realm={dialog.kind === "edit" ? dialog.realm : null}
-          taken={list.map((r) => r.name)}
-          returnFocus={opener}
-          onClose={close}
-          onDone={changed}
-        />
+        <Suspense fallback={null}>
+          <RealmComposer
+            realm={dialog.kind === "edit" ? dialog.realm : null}
+            seed={dialog.kind === "create" ? dialog.seed : undefined}
+            taken={list.map((r) => r.name)}
+            onClose={() => {
+              close();
+              // 작성기 서랍은 연 단추를 모른다 — 단추가 아직 있으면 그리로
+              setTimeout(() => {
+                if (opener.current?.isConnected) {
+                  opener.current.focus();
+                }
+              });
+            }}
+            onDone={changed}
+          />
+        </Suspense>
       )}
       {dialog?.kind === "test" && (
         <TestDialog realm={dialog.realm} returnFocus={opener} onClose={close} />
@@ -237,387 +258,6 @@ export function RealmsPage() {
         }}
       />
     </div>
-  );
-}
-
-function RoleOptions() {
-  const { t } = useTranslation();
-  return ROLES.map((role) => (
-    <NativeSelectOption key={role} value={role}>
-      {t(`roles.${role}`)}
-    </NativeSelectOption>
-  ));
-}
-
-/** 영역 만들기(`realm`이 null — 종류를 고른다)와 고치기. 열 때만 그린다. */
-function RealmDialog({
-  realm,
-  taken,
-  returnFocus,
-  onClose,
-  onDone,
-}: {
-  realm: RealmView | null;
-  /** 있는 영역 이름 */
-  taken: string[];
-  returnFocus: RefObject<HTMLElement | null>;
-  onClose(): void;
-  onDone(): Promise<void>;
-}) {
-  const { t } = useTranslation();
-  const [form, setForm] = useState<RealmForm>(() => (realm ? formOf(realm) : emptyForm()));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const change = (part: Partial<RealmForm>) => setForm((f) => ({ ...f, ...part }));
-  // 행을 빼면 행 번호로 단 오류가 다른 행을 가리키므로 지운다.
-  const changeGroups = (groups: RealmForm["groups"]) => {
-    change({ groups });
-    setErrors({});
-  };
-  const saved = (realm?.backend.kind === "ldap" && realm.backend.has_bind_password) || false;
-  const savedSecret = (realm?.backend.kind === "oidc" && realm.backend.has_client_secret) || false;
-  const oidc = form.kind === "oidc";
-
-  async function submit() {
-    const found = checkForm(form, realm ? null : taken, realm);
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return false;
-    }
-    const body = requestOf(form, realm !== null);
-    if (realm) {
-      await call(
-        api.PUT("/realms/{key}", {
-          params: { path: { key: realm.name }, header: { "If-Match": realm.revision } },
-          body,
-        }),
-      );
-      toast.success(t("realms.saved", { name: realm.name }));
-    } else {
-      await call(api.POST("/realms", { body }));
-      toast.success(t("realms.created", { name: form.name }));
-    }
-    await onDone();
-  }
-
-  const text = (id: string, key: keyof RealmForm, label: string, hint?: string, info?: string) => (
-    <Field id={id} label={label} error={errors[key]} help={hint} info={info}>
-      {(a11y) => (
-        <Input
-          id={id}
-          autoComplete="off"
-          spellCheck={false}
-          value={form[key] as string}
-          onChange={(e) => change({ [key]: e.target.value })}
-          {...a11y}
-        />
-      )}
-    </Field>
-  );
-
-  return (
-    <CreateSheet
-      size="lg"
-      title={
-        realm
-          ? t("realms.editTitle", { name: realm.name })
-          : t(oidc ? "realms.createOidcTitle" : "realms.createTitle")
-      }
-      description={t("realms.formDescription")}
-      submitLabel={realm ? t("common.save") : t("common.create")}
-      returnFocus={returnFocus}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      {/* 항목이 많으므로 대화상자 안에서 넘긴다. */}
-      <div className="flex flex-col gap-4">
-        {/* 종류는 만들 때만 고른다. */}
-        {!realm && (
-          <Field
-            id="realm-kind"
-            label={t("realms.kind")}
-            help={t("help.realms.kind")}
-            info="realms.kind"
-          >
-            {(a11y) => (
-              <NativeSelect
-                id="realm-kind"
-                className="w-full"
-                value={form.kind}
-                onChange={(e) => {
-                  change({ kind: e.target.value as RealmForm["kind"] });
-                  setErrors({});
-                }}
-                {...a11y}
-              >
-                <NativeSelectOption value="ldap">{t("realms.kinds.ldap")}</NativeSelectOption>
-                <NativeSelectOption value="oidc">{t("realms.kinds.oidc")}</NativeSelectOption>
-              </NativeSelect>
-            )}
-          </Field>
-        )}
-        <Field
-          id="realm-name"
-          label={t("common.name")}
-          error={errors.name}
-          help={t("help.realms.name")}
-        >
-          {(a11y) => (
-            <Input
-              id="realm-name"
-              autoComplete="off"
-              readOnly={realm !== null}
-              value={form.name}
-              onChange={(e) => change({ name: e.target.value })}
-              {...a11y}
-            />
-          )}
-        </Field>
-        {text("realm-display", "display", t("realms.display"), t("realms.displayHint"))}
-        {oidc ? (
-          <>
-            {text("realm-issuer", "issuer", t("realms.issuer"), t("realms.issuerHint"))}
-            {text("realm-client-id", "clientId", t("realms.clientId"), t("help.realms.clientId"))}
-            <Field
-              id="realm-client-secret"
-              label={t("realms.clientSecret")}
-              error={errors.clientSecret}
-              help={t(savedSecret ? "realms.clientSecretSaved" : "realms.clientSecretHint")}
-            >
-              {(a11y) => (
-                <Input
-                  id="realm-client-secret"
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={form.clearClientSecret}
-                  value={form.clientSecret}
-                  onChange={(e) => change({ clientSecret: e.target.value })}
-                  {...a11y}
-                />
-              )}
-            </Field>
-            {savedSecret && (
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="realm-clear-secret"
-                  checked={form.clearClientSecret}
-                  onCheckedChange={(on) => change({ clearClientSecret: on === true })}
-                />
-                <Label htmlFor="realm-clear-secret">{t("realms.clearClientSecret")}</Label>
-              </div>
-            )}
-            {text("realm-scopes", "scopes", t("realms.scopes"), t("realms.scopesHint"))}
-            {text(
-              "realm-username-claim",
-              "usernameClaim",
-              t("realms.usernameClaim"),
-              t("help.realms.usernameClaim"),
-            )}
-            {text(
-              "realm-groups-claim",
-              "groupsClaim",
-              t("realms.groupsClaim"),
-              t("realms.groupsClaimHint"),
-            )}
-            <Field
-              id="realm-redirect-uri"
-              label={t("realms.redirectUri")}
-              help={t("realms.redirectUriHint")}
-            >
-              {(a11y) => (
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="realm-redirect-uri"
-                    readOnly
-                    className="font-mono text-xs"
-                    value={redirectUri()}
-                    onFocus={(e) => e.target.select()}
-                    {...a11y}
-                  />
-                  <CopyButton text={redirectUri()} label={t("realms.copyRedirectUri")} />
-                </div>
-              )}
-            </Field>
-          </>
-        ) : (
-          <>
-            {text("realm-url", "url", t("realms.url"), t("realms.urlHint"))}
-            {text("realm-base-dn", "baseDn", t("realms.baseDn"), t("help.realms.baseDn"))}
-            {text("realm-bind-dn", "bindDn", t("realms.bindDn"), t("realms.bindDnHint"))}
-            <Field
-              id="realm-bind-password"
-              label={t("realms.bindPassword")}
-              error={errors.bindPassword}
-              help={saved ? t("realms.bindPasswordSaved") : t("help.realms.bindPassword")}
-            >
-              {(a11y) => (
-                <Input
-                  id="realm-bind-password"
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={form.clearBindPassword}
-                  value={form.bindPassword}
-                  onChange={(e) => change({ bindPassword: e.target.value })}
-                  {...a11y}
-                />
-              )}
-            </Field>
-            {saved && (
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="realm-clear-password"
-                  checked={form.clearBindPassword}
-                  onCheckedChange={(on) => change({ clearBindPassword: on === true })}
-                />
-                <Label htmlFor="realm-clear-password">{t("realms.clearBindPassword")}</Label>
-              </div>
-            )}
-            {text(
-              "realm-user-filter",
-              "userFilter",
-              t("realms.userFilter"),
-              t("realms.userFilterHint"),
-              "realms.userFilter",
-            )}
-            {text(
-              "realm-group-attr",
-              "groupAttr",
-              t("realms.groupAttr"),
-              t("help.realms.groupAttr"),
-            )}
-          </>
-        )}
-        <Field
-          id="realm-ca"
-          label={t("realms.caPem")}
-          help={t(oidc ? "realms.oidcCaPemHint" : "realms.caPemHint")}
-        >
-          {(a11y) => (
-            <textarea
-              id="realm-ca"
-              rows={3}
-              spellCheck={false}
-              autoComplete="off"
-              value={form.caPem}
-              onChange={(e) => change({ caPem: e.target.value })}
-              className="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 font-mono text-xs break-all outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30"
-              {...a11y}
-            />
-          )}
-        </Field>
-        <Field
-          id="realm-timeout"
-          label={t("realms.timeout")}
-          error={errors.timeout}
-          help={t("help.realms.timeout")}
-        >
-          {(a11y) => (
-            <Input
-              id="realm-timeout"
-              inputMode="numeric"
-              value={form.timeout}
-              onChange={(e) => change({ timeout: e.target.value })}
-              {...a11y}
-            />
-          )}
-        </Field>
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1.5 flex items-center gap-1 text-sm font-medium">
-            {t("realms.groups")}
-            <InfoButton
-              topic="realms.groups"
-              label={t("realms.groups")}
-              line={t(oidc ? "realms.oidcGroupsHint" : "realms.groupsHint")}
-            />
-          </legend>
-          <p className="text-xs text-muted-foreground">
-            {t(oidc ? "realms.oidcGroupsHint" : "realms.groupsHint")}
-          </p>
-          {form.groups.map((row, i) => {
-            const n = i + 1;
-            const error = errors[`group-${i}`];
-            const errorId = `realm-group-${i}-error`;
-            return (
-              <div key={i} className="flex flex-col gap-1">
-                <div className="flex items-center gap-2">
-                  <Input
-                    className="min-w-0 flex-1"
-                    aria-label={t("realms.groupN", { n })}
-                    aria-invalid={error ? true : undefined}
-                    aria-describedby={error ? errorId : undefined}
-                    spellCheck={false}
-                    placeholder={oidc ? "opl-operators" : "cn=ops,ou=groups,dc=example,dc=com"}
-                    value={row.group}
-                    onChange={(e) =>
-                      changeGroups(
-                        form.groups.map((g, j) => (j === i ? { ...g, group: e.target.value } : g)),
-                      )
-                    }
-                  />
-                  {/* 역할 이름이 다 보이게 내용 너비를 지킨다. */}
-                  <NativeSelect
-                    className="min-w-28 shrink-0"
-                    aria-label={t("realms.groupRoleN", { n })}
-                    value={row.role}
-                    onChange={(e) =>
-                      changeGroups(
-                        form.groups.map((g, j) =>
-                          j === i ? { ...g, role: e.target.value as Role } : g,
-                        ),
-                      )
-                    }
-                  >
-                    <RoleOptions />
-                  </NativeSelect>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("realms.removeGroupN", { n })}
-                    onClick={() => changeGroups(form.groups.filter((_, j) => j !== i))}
-                  >
-                    <X />
-                  </Button>
-                </div>
-                {error && (
-                  <p id={errorId} className="text-xs text-destructive">
-                    {t(error)}
-                  </p>
-                )}
-              </div>
-            );
-          })}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="self-start"
-            onClick={() => changeGroups([...form.groups, { group: "", role: "viewer" }])}
-          >
-            <Plus />
-            {t("realms.addGroup")}
-          </Button>
-        </fieldset>
-        <Field
-          id="realm-default-role"
-          label={t("realms.defaultRole")}
-          help={t("help.realms.defaultRole")}
-          info="realms.defaultRole"
-        >
-          {(a11y) => (
-            <NativeSelect
-              id="realm-default-role"
-              className="w-full"
-              value={form.defaultRole}
-              onChange={(e) => change({ defaultRole: e.target.value as Role | "" })}
-              {...a11y}
-            >
-              <NativeSelectOption value="">{t("realms.noDefaultRole")}</NativeSelectOption>
-              <RoleOptions />
-            </NativeSelect>
-          )}
-        </Field>
-      </div>
-    </CreateSheet>
   );
 }
 

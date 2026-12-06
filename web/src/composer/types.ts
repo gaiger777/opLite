@@ -23,6 +23,8 @@ export interface PickerProps<V, W> {
   /** 값을 바꾸고 창을 닫는다(목록·카드에서 하나 고름, 작은 폼 적용). */
   choose(next: V): void;
   close(): void;
+  /** 만들기를 눌렀는지 — 전에는 빈 칸의 오류를 감춰도 된다 */
+  tried?: boolean;
 }
 
 /** 캔버스 격자 자리(1부터) */

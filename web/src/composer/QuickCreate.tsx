@@ -38,8 +38,8 @@ export interface QuickCreateProps<V extends object> {
   /** 펼친 채로 시작(`?create=1`) */
   defaultOpen?: boolean;
   /**
-   * 펼침을 화면이 쥠(머리의 만들기 단추가 카드를 펼 때): 접히면 카드는 아무것도 그리지 않고(값은 남음) 단추는 화면의 것이다 —
-   * 접을 때 `onOpenChange(false)`, 화면이 그 단추로 초점을 돌린다.
+   * 바깥이 펼침을 쥔다(목록 머리의 "만들기" 단추·동작 단추에 붙은 팝오버). 주면 접힌 카드는 아무것도 그리지 않고(값은 남음),
+   * 펼쳐질 때 첫 칸에 초점, 접기·Esc는 `onOpenChange(false)` — 초점은 바깥이 연 단추로 돌린다.
    */
   open?: boolean;
   onOpenChange?(open: boolean): void;
@@ -67,10 +67,6 @@ export function QuickCreate<V extends object>({
   const titleId = useId();
   const [own, setOwn] = useState(defaultOpen);
   const open = held ?? own;
-  const setOpen = (o: boolean) => {
-    setOwn(o);
-    onOpenChange?.(o);
-  };
   const [values, setValues] = useState<V>(initial);
   const [shownChip, setShownChip] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,12 +75,6 @@ export function QuickCreate<V extends object>({
   const inFlight = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  // 화면이 펼치면 첫 칸으로
-  useEffect(() => {
-    if (held) {
-      setTimeout(() => form.current?.querySelector<HTMLElement>(FIRST_INPUT)?.focus());
-    }
-  }, [held]);
 
   const set = (patch: Partial<V>) => {
     setValues((v) => ({ ...v, ...patch }));
@@ -93,14 +83,24 @@ export function QuickCreate<V extends object>({
   const focusFirst = () =>
     setTimeout(() => form.current?.querySelector<HTMLElement>(FIRST_INPUT)?.focus());
   const expand = () => {
-    setOpen(true);
+    setOwn(true);
     focusFirst();
   };
   const collapse = () => {
-    setOpen(false);
     setError(null);
+    if (held !== undefined) {
+      onOpenChange?.(false);
+      return;
+    }
+    setOwn(false);
     setTimeout(() => opener.current?.focus());
   };
+  // 바깥이 펼치면 첫 칸으로
+  useEffect(() => {
+    if (held) {
+      setTimeout(() => form.current?.querySelector<HTMLElement>(FIRST_INPUT)?.focus());
+    }
+  }, [held]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

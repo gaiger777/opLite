@@ -8,6 +8,7 @@ import { PermissionsPanel, routingGrants, useObjectNames } from "@/permissions/P
 import { GroupsPage, RolesPage } from "@/permissions/SettingsPermissionsPage";
 import { floatingIpView, folder, folderId, routerView } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
+import { choose, create, fillIn, openPanel } from "@/test/composer";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -182,16 +183,35 @@ it("creates a custom role from the privilege checklist", async () => {
   await user.click(screen.getByRole("button", { name: /^Operator/ }));
   expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Create a role" }));
-  const dialog = screen.getByRole("dialog", { name: "Create a role" });
-  await user.type(within(dialog).getByLabelText("Name"), "operator");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText(/not admin, operator, viewer or none/)).toBeInTheDocument();
-  expect(within(dialog).getByText("Choose at least one privilege.")).toBeInTheDocument();
-  await user.clear(within(dialog).getByLabelText("Name"));
-  await user.type(within(dialog).getByLabelText("Name"), "snapper");
-  await user.click(within(dialog).getByRole("checkbox", { name: "vm.snapshot" }));
-  await user.click(within(dialog).getByRole("checkbox", { name: "system.read" }));
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  // 작성기 서랍: 이름·"역할에서 복사"·권한 영역 패널
+  const sheet = await screen.findByRole("dialog", { name: "Create a role" });
+  let pick = await openPanel(user, "Name");
+  await fillIn(user, "Name", "operator", pick);
+  await user.keyboard("{Enter}");
+  await create(user);
+  expect(within(sheet).getAllByText(/not admin, operator, viewer or none/).length).toBeGreaterThan(
+    0,
+  );
+  expect(within(sheet).getAllByText("Choose at least one privilege.").length).toBeGreaterThan(0);
+  // 만들기는 첫 문제(이름)의 창을 열어 둔다
+  pick = await screen.findByRole("dialog", { name: /^Name/ });
+  await fillIn(user, "Name", "snapper", pick);
+  await user.keyboard("{Enter}");
+  // 내장 역할에서 복사(프리셋) — 조회자에서 시작해 VM 권한을 더함
+  pick = await openPanel(user, "Copy from a role");
+  await choose(user, pick, "Operator");
+  expect(
+    within(sheet).getByRole("button", { name: /^Copy from a role: From Operator/ }),
+  ).toBeInTheDocument();
+  pick = await openPanel(user, "Virtual machines");
+  await user.click(within(pick).getByRole("option", { name: "vm.power" }));
+  await user.click(within(pick).getByRole("option", { name: "vm.snapshot" }));
+  await user.keyboard("{Escape}");
+  pick = await openPanel(user, "System");
+  await user.click(within(pick).getByRole("option", { name: "system.read" }));
+  await user.keyboard("{Escape}");
+  await expectNoAxeViolations(container);
+  await create(user);
   await waitFor(() =>
     expect(posts).toEqual([
       { name: "snapper", privileges: ["system.read", "vm.snapshot"], description: "" },
@@ -219,10 +239,14 @@ it("keeps privileges this web build does not know when saving a role", async () 
   renderPage(<RolesPage />, { as: ADMIN });
   await user.click(await screen.findByRole("button", { name: /^vm-user/ }));
   await user.click(screen.getByRole("button", { name: "Edit vm-user" }));
-  const dialog = screen.getByRole("dialog", { name: "Edit role vm-user" });
-  expect(within(dialog).getByText(/Kept: net\.future/)).toBeInTheDocument();
-  await user.click(within(dialog).getByRole("checkbox", { name: "vm.console" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  // 고치기도 같은 작성기(저장)
+  const sheet = await screen.findByRole("dialog", { name: "Edit role vm-user" });
+  expect(within(sheet).getAllByText(/Kept: net\.future/).length).toBeGreaterThan(0);
+  expect(within(sheet).queryByRole("button", { name: /^Copy from a role/ })).toBeNull();
+  const pick = await openPanel(user, "Virtual machines");
+  await user.click(within(pick).getByRole("option", { name: "vm.console" }));
+  await user.keyboard("{Escape}");
+  await user.click(within(sheet).getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(puts).toEqual([
       { privileges: ["vm.power", "net.future"], description: "power and console" },
@@ -474,5 +498,75 @@ it("explains an empty group list and offers to create a group", async () => {
   expect(empty).toHaveTextContent("give permissions once to the group");
   expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
   await userEvent.click(within(empty).getByRole("button", { name: "Create a group" }));
-  expect(await screen.findByRole("dialog", { name: "Create a group" })).toBeInTheDocument();
+  expect(await screen.findByRole("form", { name: "New group" })).toBeInTheDocument();
+});
+
+it("creates a group from the quick card with members found by search, or hands it to the dialog", async () => {
+  const people = ["ann", "bob", "cho", "dan", "eve", "fay", "gil", "kim"].map((name, i) => ({
+    id: `00000000-0000-0000-0000-00000000010${i}`,
+    name,
+    role: "viewer",
+    revision: 1,
+  }));
+  const posts: unknown[] = [];
+  server.use(
+    http.get(apiUrl("/users"), () => HttpResponse.json({ revision: 1, items: people })),
+    http.get(apiUrl("/realms"), () =>
+      HttpResponse.json({ revision: 1, items: [{ name: "corp", backend: { kind: "ldap" } }] }),
+    ),
+    http.get(apiUrl("/groups"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.post(apiUrl("/groups"), async ({ request }) => {
+      posts.push(await request.json());
+      return HttpResponse.json({}, { status: 201 });
+    }),
+  );
+  // 사용자 만들기의 "그룹에 넣기"가 넘긴 초안: 구성원 kim
+  sessionStorage.setItem(
+    "composer:draft:d1",
+    JSON.stringify({ kind: "group", at: Date.now(), values: { members: [people[7]!.id] } }),
+  );
+  const user = userEvent.setup();
+  const { container } = renderPage(<GroupsPage />, {
+    as: ADMIN,
+    path: "/settings/groups",
+    url: "/settings/groups?create=1&draft=d1",
+  });
+  const card = await screen.findByRole("form", { name: "New group" });
+  const members = within(card).getByRole("list", { name: "Chosen: 1" });
+  await waitFor(() => expect(members).toHaveTextContent("kim"));
+  await user.type(within(card).getByRole("searchbox"), "bo");
+  await user.click(within(card).getByRole("option", { name: "bob" }));
+  await user.type(within(card).getByLabelText("Name"), "ops{Enter}");
+  await waitFor(() =>
+    expect(posts).toEqual([
+      {
+        name: "ops",
+        spec: { members: [people[7]!.id, people[1]!.id], external: [], description: "" },
+      },
+    ]),
+  );
+  // 하나 더는 빈 값에서(초안은 한 번만)
+  expect(within(card).getByLabelText("Name")).toHaveValue("");
+  expect(within(card).queryByRole("list", { name: /^Chosen/ })).toBeNull();
+  await expectNoAxeViolations(container);
+  // 자세히…: 같은 값을 들고 대화상자로(디렉터리 그룹 연결)
+  await user.type(within(card).getByLabelText("Name"), "devs");
+  await user.click(within(card).getByRole("option", { name: "ann" }));
+  await user.click(within(card).getByRole("button", { name: "More options…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Create a group" });
+  expect(within(dialog).getByLabelText("Name")).toHaveValue("devs");
+  expect(within(dialog).getByRole("checkbox", { name: "ann" })).toBeChecked();
+  await user.click(within(dialog).getByRole("button", { name: "Link a directory group" }));
+  await user.selectOptions(within(dialog).getByLabelText("Realm"), "corp");
+  await user.type(within(dialog).getByLabelText("Directory group"), "cn=devs");
+  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[1]).toEqual({
+    name: "devs",
+    spec: {
+      members: [people[0]!.id],
+      external: [{ realm: "corp", group: "cn=devs" }],
+      description: "",
+    },
+  });
 });
