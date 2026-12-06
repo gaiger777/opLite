@@ -359,6 +359,7 @@ it("moves a VM of this cluster to another Orbivisor with the same id (live or po
   await user.click(screen.getByRole("button", { name: "Open the move" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
   expect(await within(dialog).findByRole("radio", { name: "Another cluster" })).toBeChecked();
+  expect(dialog).toHaveAttribute("data-slot", "create-sheet");
   expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeChecked();
   await vi.waitFor(() => expect(within(dialog).getByLabelText("Target cluster")).toHaveValue("dr"));
 });

@@ -1,6 +1,6 @@
-// 다른 클러스터로 옮기기(계획 90-9 — 설계 §7.6): VM 옮기기 대화상자의 "다른 클러스터" 쪽. 원격 → 방식(라이브·꺼서) → 노드 →
-// 폴더 → 풀·네트워크·보안 그룹 맵 → 서버 미리 보기(`dry_run` — 막힘·경고, 같은 저장소·L2 칩) → 대역폭 → 시작. 라이브가 QEMU
-// 판·CPU·가속기로 막히면 꺼서 옮기기를 권한다. 옮기기 대화상자(`vms/VmMigrateDialog`)가 늦게 받는다.
+// 다른 클러스터로 옮기기(계획 90-9 — 설계 §7.6): VM 옮기기의 "다른 클러스터" 쪽 — 칸이 4개를 넘어 옆 서랍(`CreateSheet`)이다.
+// 원격 → 방식(라이브·꺼서) → 노드 → 폴더 → 풀·네트워크·보안 그룹 맵 → 서버 미리 보기(`dry_run` — 막힘·경고, 같은 저장소·L2 칩)
+// → 대역폭 → 시작. 라이브가 QEMU 판·CPU·가속기로 막히면 꺼서 옮기기를 권한다. 옮기기 대화상자(`vms/VmMigrateDialog`)가 늦게 받는다.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -9,8 +9,8 @@ import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Folder, Network, SecurityGroup, StoragePool, Task, Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
+import { CreateSheet } from "@/components/CreateSheet";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -64,7 +64,7 @@ export function moveSources(vm: Vm, volumes: readonly { name: string; spec: { po
   };
 }
 
-export function FleetMoveDialog({
+export function FleetMoveSheet({
   vm,
   where,
   initialRemote,
@@ -177,7 +177,7 @@ export function FleetMoveDialog({
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       title={t("migrate.title", { name: vm.name })}
       description={t("fleet.move.description")}
       submitLabel={live ? t("fleet.move.submitLive") : t("fleet.move.submitCold")}
@@ -390,7 +390,7 @@ export function FleetMoveDialog({
           )}
         </>
       )}
-    </FormDialog>
+    </CreateSheet>
   );
 }
 
