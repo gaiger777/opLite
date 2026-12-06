@@ -44,6 +44,11 @@ pub enum EvidenceTarget {
     PlacementRecommendations,
     PhysicalTopology,
     NetworkTopology,
+    /// 흐름 화면(계획 89 — 한 VM·한 그룹으로 거를 수 있음)
+    Flows {
+        vm: Option<String>,
+        security_group: Option<String>,
+    },
     NodeTopology {
         node: String,
     },
@@ -160,6 +165,7 @@ pub fn href(target: &EvidenceTarget, from: Option<u64>, until: Option<u64>) -> S
             "node" => format!("/nodes/{}", encode(name)),
             "storage_pool" => "/storage-pools".into(),
             "network" => "/networks".into(),
+            "security_group" => format!("/security-groups/{}", encode(name)),
             _ => "/ha-groups".into(),
         },
         Metrics { kind, name } => match *kind {
@@ -199,6 +205,13 @@ pub fn href(target: &EvidenceTarget, from: Option<u64>, until: Option<u64>) -> S
         Hardware { node } => with_query(
             format!("/nodes/{}", encode(node)),
             &[("tab", Some("hardware".into()))],
+        ),
+        Flows { vm, security_group } => with_query(
+            "/flows".into(),
+            &[
+                ("vm", vm.clone()),
+                ("security_group", security_group.clone()),
+            ],
         ),
         History { kind, key } => with_query(
             "/history".into(),
@@ -406,6 +419,24 @@ mod tests {
                 None,
                 None,
                 "/history",
+            ),
+            (
+                Flows {
+                    vm: Some(s("web-1")),
+                    security_group: None,
+                },
+                None,
+                None,
+                "/flows?vm=web-1",
+            ),
+            (
+                Object {
+                    kind: "security_group",
+                    name: s("sg-web"),
+                },
+                None,
+                None,
+                "/security-groups/sg-web",
             ),
             (Backups, None, None, "/backups"),
             (BackupJobs, None, None, "/backup-jobs"),

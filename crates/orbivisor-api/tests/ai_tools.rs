@@ -396,6 +396,13 @@ async fn tool_results_equal_what_rest_shows_the_same_user() {
             none,
             none,
         ),
+        (
+            "flows",
+            json!({ "vm": "web-alpha" }),
+            "/flows?vm=web-alpha&limit=25",
+            none,
+            none,
+        ),
     ];
     for who in [&w.admin, &w.vera, &w.alice, &w.ci] {
         let convo = Convo::new();
@@ -664,6 +671,9 @@ async fn hidden_objects_never_show_in_any_tool_result() {
             false,
         ),
         ("hardware", json!({ "node": "node1" }), false),
+        ("flows", json!({}), false),
+        ("flows", json!({ "vm": "secret-db" }), true),
+        ("flows", json!({ "vm": secret }), true),
         ("config_history", json!({ "limit": 50 }), false),
         ("config_history", json!({ "kind": "vm" }), false),
         (
@@ -856,6 +866,12 @@ async fn running_every_tool_changes_nothing() {
         ("topology", json!({ "view": "network" })),
         ("topology", json!({ "view": "node", "node": "node1" })),
         ("hardware", json!({ "node": "node1" })),
+        ("flows", json!({})),
+        (
+            "flows",
+            json!({ "vm": "web-alpha", "group_by": "peer", "dir": "in", "range": "7d" }),
+        ),
+        ("flows", json!({ "view": "hits", "security_group": "nope" })),
         ("config_history", json!({ "range": "24h" })),
         (
             "config_history",

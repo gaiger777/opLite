@@ -7,9 +7,9 @@ use super::dispatch::{Api, Done, Failure, Reply};
 use super::project::*;
 use super::{
     AlertsInput, AuditSearchInput, CapacityInput, CapacityView, ConfigHistoryInput,
-    DataProtectionInput, FindKind, FindObjectsInput, GetObjectInput, MetricsInput, MetricsKind,
-    MetricsMode, ObjectKind, ProtectionView, Range, TasksInput, ToolCall, TopSort, TopologyInput,
-    TopologyView, Window,
+    DataProtectionInput, FindKind, FindObjectsInput, FlowsInput, FlowsView, GetObjectInput,
+    MetricsInput, MetricsKind, MetricsMode, ObjectKind, ProtectionView, Range, TasksInput,
+    ToolCall, TopSort, TopologyInput, TopologyView, Window,
 };
 use crate::ai::evidence::{EvidenceDraft, EvidenceTarget};
 
@@ -110,6 +110,7 @@ pub(super) async fn run(api: &Api<'_>, call: ToolCall, now: u64) -> Outcome {
         ToolCall::AuditSearch(input) => audit_search(api, input, now).await,
         ToolCall::Capacity(input) => capacity(api, input).await,
         ToolCall::Topology(input) => topology(api, input).await,
+        ToolCall::Flows(input) => flows(api, input, now).await,
         ToolCall::Hardware(input) => {
             let v = body(
                 api.get("/nodes/{key}/hardware", &[input.node.as_str()], &[])
@@ -541,6 +542,78 @@ async fn topology(api: &Api<'_>, input: TopologyInput) -> Outcome {
                     EvidenceTarget::NodeTopology { node: node.clone() },
                 )
                 .param("node", node),
+            )
+        }
+    }
+}
+
+/// enum 값의 API 글(`in`·`vm_pair`)
+fn wire(v: impl serde::Serialize) -> Option<String> {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+}
+
+async fn flows(api: &Api<'_>, input: FlowsInput, now: u64) -> Outcome {
+    let w = Window {
+        range: input.range,
+        since: input.since,
+        until: input.until,
+    };
+    let (from, until) = window(&w, Some(Range::Day), now)?;
+    match input.view {
+        FlowsView::Flows => {
+            let max = limit(input.limit, 25, 100);
+            let q = query([
+                pair("vm", input.vm.as_deref()),
+                pair("folder", input.folder.as_deref()),
+                pair("network", input.network.as_deref()),
+                pair("security_group", input.security_group.as_deref()),
+                pair("from", from),
+                pair("to", until),
+                pair("dir", input.dir.and_then(wire)),
+                pair("verdict", input.verdict.as_deref()),
+                pair("proto", input.proto.as_deref()),
+                pair("port", input.port),
+                pair("group_by", input.group_by.and_then(wire)),
+                pair("limit", Some(max)),
+            ]);
+            let v = body(api.get("/flows", &[], &q).await)?;
+            let mut evidence = EvidenceDraft::new(
+                "flows",
+                "Recorded flows",
+                EvidenceTarget::Flows {
+                    vm: input.vm.clone(),
+                    security_group: input.security_group.clone(),
+                },
+            )
+            .range(from, until);
+            if let Some(vm) = input.vm {
+                evidence = evidence.param("vm", vm);
+            }
+            done(project_flows(&v, max), evidence)
+        }
+        FlowsView::Hits => {
+            let Some(group) = input.security_group else {
+                return Err(Failure::input("view=hits needs security_group"));
+            };
+            let q = query([pair("from", from), pair("to", until)]);
+            let v = body(
+                api.get("/security-groups/{key}/hits", &[group.as_str()], &q)
+                    .await,
+            )?;
+            done(
+                project_tree(&v),
+                EvidenceDraft::new(
+                    "rule_hits",
+                    format!("Rule hits of security group {group}"),
+                    EvidenceTarget::Object {
+                        kind: "security_group",
+                        name: group.clone(),
+                    },
+                )
+                .range(from, until)
+                .param("group", group),
             )
         }
     }

@@ -93,6 +93,8 @@ pub const AI_ROUTES: &[AiRoute] = &[
     get("/network-topology"),
     get("/nodes/{key}/topology"),
     get("/nodes/{key}/hardware"),
+    get("/flows"),
+    get("/security-groups/{key}/hits"),
     get("/history"),
     get("/history/{kind}/{key}"),
     get("/history/{kind}/{key}/{revision}"),
