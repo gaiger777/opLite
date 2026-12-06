@@ -14,6 +14,7 @@ import type {
   Volume,
 } from "@/api/types";
 import type { Permissions } from "@/auth/permissions";
+import type { History as Hist } from "@/composer/history";
 import type { CpuModelEntry } from "@/cpu/cpu";
 import type { Reason } from "@/dnd/types";
 import { emptyDisk, emptyForm, type VmFormValues } from "@/vms/form";
@@ -115,24 +116,9 @@ export function setName(s: BuilderState, name: string): BuilderState {
   return renumber({ ...s, values: { ...s.values, name } });
 }
 
-/** 되돌리기 쌓기(설계 §8.3 — 놓기·빼기·순서 바꾸기마다, 20개까지) */
-export const UNDO_LIMIT = 20;
-
-export interface History {
-  past: BuilderState[];
-  present: BuilderState;
-}
-
-export function record(h: History, next: BuilderState): History {
-  return next === h.present
-    ? h
-    : { past: [...h.past, h.present].slice(-UNDO_LIMIT), present: next };
-}
-
-export function undo(h: History): History {
-  const prev = h.past.at(-1);
-  return prev ? { past: h.past.slice(0, -1), present: prev } : h;
-}
+/** 되돌리기 쌓기(설계 §8.3 — 놓기·빼기·순서 바꾸기마다, 20개까지 — 공통 `composer/history`) */
+export type History = Hist<BuilderState>;
+export { record, undo, UNDO_LIMIT } from "@/composer/history";
 
 /** 빌더가 그리고 고치는 폼 칸(설계 §13 — 폼에 새 칸이 생기면 시험이 어느 쪽인지 묻는다) */
 export const DRAWN_KEYS = [

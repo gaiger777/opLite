@@ -4,8 +4,6 @@
 // 고르면 창이 닫히고 바뀐 칸이 잠깐 밝아진다. 칸은 지금 값이나 분명한 빈 상태("디스크 추가")를 보이고, 문제는 그 칸에(오류
 // 빨강·경고 노랑 — 아이콘과 글도) 붙는다. 디스크·CD·NIC 줄의 `⋮`는 위로·아래로·빼기(부팅 순서 바꾸기)다.
 import {
-  ChevronRight,
-  CircleX,
   Cpu,
   Disc,
   EllipsisVertical,
@@ -14,16 +12,13 @@ import {
   MemoryStick,
   Network,
   Pencil,
-  Plus,
   Rocket,
   ShieldCheck,
   ShieldPlus,
-  TriangleAlert,
 } from "lucide-react";
-import { type ComponentProps, forwardRef, type ReactNode, useState } from "react";
+import { type ComponentProps, forwardRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { InfoButton } from "@/components/InfoButton";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -31,6 +26,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  AddTile as Add,
+  Panel as Card,
+  PanelGroup,
+  Problems,
+  ValueButton as Value,
+} from "@/composer/Panel";
+import { worst } from "@/composer/problems";
 import { formatMib } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { bootList } from "@/vms/boot";
@@ -57,154 +60,57 @@ import {
 } from "@/vmBuilder/Pickers";
 import { MAX_CDROMS, MAX_NICS } from "@/vms/form";
 
-const level = (list: readonly Problem[]) =>
-  list.some((p) => p.level === "error") ? "error" : list.length > 0 ? "warn" : undefined;
-
-/** 칸의 상태 속성: 문제 수준, 고르기 창이 열림(그 칸이나 그 줄), 방금 바뀜 */
+/** 칸의 상태 속성: 문제 수준, 고르기 창이 열림(그 칸이나 그 줄), 방금 바뀜(줄 — 칸은 `Panel`이 그린다) */
 function useMarks(id: string, own: readonly Problem[]) {
   const b = useBuilder();
   const sel = b.selected;
   return {
     "data-vb": id,
-    "data-level": level(own),
+    "data-level": worst(own),
     "data-open": sel === id || sel?.startsWith(`${id}.`) ? "" : undefined,
     "data-flash": b.flashing === id ? "" : undefined,
   };
 }
 
-/** 칸 하나: 제목(아이콘·ⓘ·제목 줄 단추), 내용, 그 칸의 문제 */
-export function Panel({
+/** 칸 `id`의 공통 패널 속성: 이름, 제목 id, 그 칸의 문제, 열림(그 칸이나 그 줄), 방금 바뀜 */
+function usePanel(id: string) {
+  const { t } = useTranslation();
+  const b = useBuilder();
+  const sel = b.selected;
+  return {
+    label: slotLabel(t, id, b.s),
+    headingId: `vb-${id}`,
+    problems: b.list.filter((p) => problemSlot(p.at) === id),
+    text: (p: Problem) => problemText(t, p),
+    open: sel === id || sel?.startsWith(`${id}.`) === true,
+    flash: b.flashing === id,
+    "data-vb": id,
+  };
+}
+
+/** 칸 하나(공통 `composer/Panel`): 제목(아이콘·ⓘ·제목 줄 단추), 내용, 그 칸의 문제 */
+function Panel({
   id,
-  icon,
-  info,
-  action,
-  children,
-  quiet = false,
-  className,
-}: {
-  id: string;
-  icon?: ReactNode;
-  /** 제목 옆 ⓘ(도움말 주제와 한 줄 설명) */
-  info?: { topic: string; line: string };
-  /** 제목 줄 끝의 단추(고치기) */
-  action?: ReactNode;
-  children?: ReactNode;
-  /** 제목을 화면 읽기에만(VM 본체 — 머리 줄이 이름을 보임) */
-  quiet?: boolean;
-  className?: string;
-}) {
-  const { t } = useTranslation();
-  const b = useBuilder();
-  const label = slotLabel(t, id, b.s);
-  const own = b.list.filter((p) => problemSlot(p.at) === id);
-  const marks = useMarks(id, own);
-  return (
-    <div
-      role="group"
-      aria-label={
-        own.length ? t("vmBuilder.slot.problems", { name: label, count: own.length }) : label
-      }
-      {...marks}
-      className={cn("vb-panel", className)}
-    >
-      <div className={cn("flex min-h-7 items-center gap-1.5", quiet && "sr-only")}>
-        <h3
-          id={`vb-${id}`}
-          tabIndex={-1}
-          className="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase outline-none"
-        >
-          {icon}
-          <span className="truncate">{label}</span>
-        </h3>
-        {info && <InfoButton topic={info.topic} label={label} line={info.line} />}
-        <span className="ml-auto flex shrink-0 items-center">{action}</span>
-      </div>
-      {children}
-      <Problems list={own} />
-    </div>
-  );
+  ...rest
+}: { id: string } & Omit<ComponentProps<typeof Card>, keyof ReturnType<typeof usePanel>>) {
+  return <Card {...usePanel(id)} {...rest} />;
 }
 
-/** 이보다 긴 문제 글(서버의 원문 오류 등)은 두 줄로 줄이고 "자세히"로 펼친다(그림이 넘치지 않게). */
-const LONG = 110;
+/** 칸의 값 단추(누르면 고르기 창 — 보내는 중에는 못 누름) */
+const ValueButton = forwardRef<HTMLButtonElement, ComponentProps<typeof Value>>(
+  function ValueButton(props, ref) {
+    const b = useBuilder();
+    return <Value ref={ref} disabled={b.busy} {...props} />;
+  },
+);
 
-function Problems({ list }: { list: readonly Problem[] }) {
-  return list.map((p, i) => <ProblemLine key={i} p={p} />);
-}
-
-function ProblemLine({ p }: { p: Problem }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const text = problemText(t, p);
-  const long = text.length > LONG;
-  return (
-    <p className="vb-problem" data-level={p.level}>
-      {p.level === "error" ? (
-        <CircleX aria-hidden className="mt-px size-3.5 shrink-0" />
-      ) : (
-        <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
-      )}
-      <span className="min-w-0 break-words">
-        <span className="sr-only">{t(`vmBuilder.check.${p.level}`)}: </span>
-        <span className={cn(long && !open && "vb-clamp")}>{text}</span>
-        {long && (
-          <button
-            type="button"
-            aria-expanded={open}
-            className="underline"
-            onClick={() => setOpen(!open)}
-          >
-            {open ? t("vmBuilder.check.less") : t("vmBuilder.check.detail")}
-          </button>
-        )}
-      </span>
-    </p>
-  );
-}
-
-/** 칸의 값 단추(누르면 고르기 창): 지금 값을 크게, 끝에 › */
-const ValueButton = forwardRef<
-  HTMLButtonElement,
-  ComponentProps<"button"> & { label: string; empty?: boolean }
->(function ValueButton({ label, empty = false, children, className, ...rest }, ref) {
+/** 더하기 타일(보내는 중에는 못 누름) */
+const AddTile = forwardRef<HTMLButtonElement, ComponentProps<typeof Add>>(function AddTile(
+  { disabled, ...rest },
+  ref,
+) {
   const b = useBuilder();
-  return (
-    <button
-      ref={ref}
-      type="button"
-      aria-label={label}
-      disabled={b.busy}
-      data-empty={empty ? "" : undefined}
-      className={cn("vb-hit", className)}
-      {...rest}
-    >
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</span>
-      <ChevronRight aria-hidden className="vb-chev size-4 shrink-0" />
-    </button>
-  );
-});
-
-/** 더하기 타일(점선 — 누르면 고르기 창). 비었을 때는 크게, 줄이 있으면 얇게 */
-const AddTile = forwardRef<
-  HTMLButtonElement,
-  ComponentProps<"button"> & { label: string; hint?: string; disabled?: boolean }
->(function AddTile({ label, hint, disabled, className, ...rest }, ref) {
-  const b = useBuilder();
-  return (
-    <button
-      ref={ref}
-      type="button"
-      disabled={disabled || b.busy}
-      className={cn("vb-add", hint && "vb-add-big", className)}
-      {...rest}
-    >
-      <Plus aria-hidden className="size-4 shrink-0" />
-      <span className="flex min-w-0 flex-col text-left">
-        <span className="font-medium">{label}</span>
-        {hint && <span className="text-xs font-normal text-muted-foreground">{hint}</span>}
-      </span>
-    </button>
-  );
+  return <Add ref={ref} disabled={disabled || b.busy} {...rest} />;
 });
 
 const CORES = [1, 2, 4, 8, 16];
@@ -426,23 +332,17 @@ function ListPanel({
     </Picker>
   );
   return (
-    <Panel id={list} icon={icon} className={className}>
-      {rows.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          {rows.map((_, index) => (
-            <Row key={index} list={list} index={index} />
-          ))}
-        </div>
-      )}
-      {canAdd
-        ? add
-        : rows.length === 0 && (
-            <p className="text-xs text-muted-foreground">
-              {template ? t("vmBuilder.reason.templateFixed") : t(`vmBuilder.empty.${list}`)}
-            </p>
-          )}
-      {footer}
-    </Panel>
+    <PanelGroup
+      {...usePanel(list)}
+      icon={icon}
+      className={className}
+      rows={rows.map((_, index) => (
+        <Row key={index} list={list} index={index} />
+      ))}
+      add={canAdd ? add : undefined}
+      empty={template ? t("vmBuilder.reason.templateFixed") : t(`vmBuilder.empty.${list}`)}
+      footer={footer}
+    />
   );
 }
 
@@ -574,7 +474,7 @@ function Row({ list, index }: { list: ListKind; index: number }) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <Problems list={own} />
+      <Problems list={own} text={(p) => problemText(t, p)} />
     </div>
   );
 }
@@ -715,7 +615,7 @@ function Firmware() {
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className="vb-panel">
+    <div className="cx-panel">
       <h3 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         <ShieldCheck aria-hidden className="size-3.5" />
         {label}

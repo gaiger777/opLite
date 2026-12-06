@@ -72,6 +72,80 @@
       "quietNight": "다른 일정과 30분 넘게 떨어진 밤 시각",
       "quietDay": "밤이 꽉 차 다른 일정과 30분 넘게 떨어진 시각",
       "quietBusy": "모든 시각이 다른 일정과 가까움"
+    },
+    "pick": {
+      "close": "닫기",
+      "search": "{{what}} 찾기",
+      "noMatch": "맞는 것이 없습니다.",
+      "none": "고를 것이 없습니다.",
+      "apply": "적용",
+      "all": "모두",
+      "remove": "{{name}} 빼기",
+      "chosen": "고름: {{count}}개",
+      "next": "다음 ▸"
+    },
+    "panel": {
+      "problems_one": "{{name}}, 문제 {{count}}개",
+      "problems_other": "{{name}}, 문제 {{count}}개",
+      "state": {
+        "empty": "필수",
+        "auto": "자동",
+        "chosen": "고름",
+        "warn": "경고",
+        "blocked": "막힘"
+      },
+      "autoWhy": "자동: {{why}}",
+      "choose": "고르기…"
+    },
+    "check": {
+      "error": "오류",
+      "warn": "경고",
+      "less": "접기",
+      "detail": "자세히",
+      "list": "문제",
+      "more": "{{count}}개 더 보기",
+      "fewer": "접기",
+      "title": "검사",
+      "stale": "값이 바뀌어 다시 확인합니다.",
+      "retry": "다시 확인",
+      "checking": "서버에 확인하는 중…",
+      "off": "브라우저가 찾은 오류가 없으면 서버 확인을 합니다.",
+      "done": "서버 확인을 마쳤습니다.",
+      "upgrading": "서버 미리 확인은 모든 노드를 올린 뒤에 됩니다. 만들 때 서버가 확인합니다.",
+      "failed": "서버에 확인하지 못했습니다. 그래도 만들 수 있습니다.",
+      "ok": "서버 확인: 통과.",
+      "problems_one": "서버 확인: 문제 {{count}}개.",
+      "problems_other": "서버 확인: 문제 {{count}}개.",
+      "forbidden": "여기에 만들 권한이 없습니다.",
+      "held": "서버 확인을 기다립니다."
+    },
+    "create": {
+      "creating": "만드는 중…",
+      "blocked": "아직 만들 수 없습니다: {{reason}}",
+      "after": "만든 뒤",
+      "open": "열기",
+      "another": "하나 더",
+      "list": "목록으로",
+      "created": "{{name}}을(를) 만들었습니다."
+    },
+    "head": {
+      "listView": "목록으로 보기",
+      "code": "요청 보기",
+      "undo": "되돌리기",
+      "undone": "되돌렸습니다."
+    },
+    "rail": {
+      "label": "요약",
+      "left_one": "남은 필수: {{count}}개",
+      "left_other": "남은 필수: {{count}}개",
+      "ready": "남은 필수가 없습니다."
+    },
+    "code": {
+      "text": "만들기를 누르면 보낼 요청 그대로입니다.",
+      "json": "JSON",
+      "cli": "CLI",
+      "copyJson": "JSON 요청 복사",
+      "copyCli": "명령 복사"
     }
   }
 }

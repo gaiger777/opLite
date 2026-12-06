@@ -1,0 +1,418 @@
+// 작성기(만들기 개편 설계 §4): 흐름 계약(`ComposerSpec`) 하나로 머리(제목·목록으로 보기·요청 보기·되돌리기), 가운데 캔버스(패널 —
+// 누르면 붙은 고르기 창), 요약·만들기 줄(rail)을 그린다. 그릇은 둘 — 전체 화면(`page`)과 목록 위 넓은 서랍(`sheet`, 고르기 창은
+// 서랍 몸에 붙음). 만들기는 늘 눌리고 막는 문제가 있으면 첫 문제 패널을 열어 그 칸으로 간다. ⌘/Ctrl+Enter 만들기, ⌘/Ctrl+Z
+// 되돌리기, 바뀜은 알림 줄에.
+import { Undo2 } from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
+
+import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Announcer, useAnnounce } from "@/composer/announce";
+import { Canvas } from "@/composer/Canvas";
+import { CodeSheet, type CodeTab } from "@/composer/CodeSheet";
+import { CreateBar, useCreateKey } from "@/composer/CreateBar";
+import { type History, record, undo, useUndoKey } from "@/composer/history";
+import { ListViewToggle, useListView } from "@/composer/ListView";
+import { Panel, panelState, ValueButton } from "@/composer/Panel";
+import { Picker, PickerContainer } from "@/composer/Picker";
+import { blocking, focusProblem, type Problem } from "@/composer/problems";
+import { Rail } from "@/composer/Rail";
+import { ComposerStyle } from "@/composer/style";
+import type { ComposerSpec, Created, CreateCtx, PanelSpec, PickerProps } from "@/composer/types";
+import { useNarrow } from "@/composer/useNarrow";
+import { useServerCheck } from "@/composer/useServerCheck";
+import { errorMessage } from "@/i18n/errors";
+import { cn } from "@/lib/utils";
+
+/** 만든 뒤: 연다, 하나 더(같은 값에서 — 이름은 흐름의 기본값으로), 목록으로 */
+export type After = "open" | "another" | "list";
+
+/** 패널의 요소 id(값 단추·제목) */
+const buttonId = (id: string) => `cx-panel-${id}`;
+const headingId = (id: string) => `cx-head-${id}`;
+
+/** 문제 글: 서버 설명이 있으면 그것, 아니면 번역 키 */
+function useProblemText() {
+  const { t } = useTranslation();
+  return (p: Problem) => p.message ?? t(p.key, p.values);
+}
+
+export function Composer<V, Req, W, B = unknown, R = unknown>({
+  spec,
+  ctx,
+  as = "page",
+  onClose,
+  listHref,
+}: {
+  spec: ComposerSpec<V, Req, W, B, R>;
+  ctx: CreateCtx<W>;
+  as?: "page" | "sheet";
+  /** 서랍 닫기(서랍 그릇) — 만든 뒤 "목록으로"도 */
+  onClose?(): void;
+  /** 만든 뒤 "목록으로"(화면 그릇) */
+  listHref?: string;
+}) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const text = useProblemText();
+  const narrow = useNarrow();
+  const [hist, setHist] = useState<History<V>>(() => ({ past: [], present: spec.initial(ctx) }));
+  const v = hist.present;
+  const [selected, select] = useState<string | null>(null);
+  const [flashing, setFlashing] = useState<string | null>(null);
+  const [said, announce] = useAnnounce();
+  const [attempted, setAttempted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [code, setCode] = useState(false);
+  const [after, setAfter] = useState<After>("open");
+  const [list, toggleList] = useListView();
+  // 첫 문제의 칸(고르기 창을 열 때 초점)
+  const [focusField, setFocusField] = useState<string | null>(null);
+  // 서랍 몸(고르기 창을 붙일 곳)
+  const [body, setBody] = useState<HTMLElement | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  useEffect(() => () => abort.current?.abort(), []);
+
+  useEffect(() => {
+    if (flashing === null) {
+      return;
+    }
+    const timer = setTimeout(() => setFlashing(null), 1400);
+    return () => clearTimeout(timer);
+  }, [flashing]);
+
+  const panels = spec.panels.filter((p) => p.visible?.(v, ctx) ?? true);
+  const browser = useMemo(() => spec.problems(v, ctx), [spec, v, ctx]);
+  const check = spec.serverCheck;
+  const server = useServerCheck<B, R>({
+    body: check ? check.body(v, ctx) : null,
+    run: (b, signal) => check!.run(b, signal),
+    enabled: blocking(browser) === null,
+    supported: check?.supported?.(ctx) ?? true,
+  });
+  const fromServer = check && server.check && !server.stale ? check.problems(server.check) : [];
+  const all = [...browser, ...fromServer];
+  const filled = (p: PanelSpec<V, W>) => p.filled?.(v) ?? p.summary(v, ctx) !== "";
+  const left = panels.filter((p) => p.required && !filled(p)).length;
+
+  const apply = (id: string, next: V) => {
+    setHist((h) => record(h, next));
+    setFlashing(id);
+    const panel = spec.panels.find((p) => p.id === id);
+    if (panel) {
+      announce(`${panel.title}: ${panel.summary(next, ctx)}`);
+    }
+  };
+  const props = (p: PanelSpec<V, W>): PickerProps<V, W> => ({
+    v,
+    ctx,
+    set: (next) => apply(p.id, next),
+    choose: (next) => {
+      apply(p.id, next);
+      select(null);
+    },
+    close: () => select(null),
+  });
+
+  function back() {
+    if (hist.past.length > 0 && !busy) {
+      setHist(undo);
+      announce(t("composer.head.undone"));
+    }
+  }
+  useUndoKey(back);
+
+  /** 문제로: 그 패널의 고르기 창을 열고(목록 보기면 그 칸) 칸에 초점 */
+  function goTo(p: Problem) {
+    const panel = panels.find((x) => x.id === p.at);
+    if (!panel) {
+      focusProblem(buttonId(p.at));
+      return;
+    }
+    if (list) {
+      focusProblem(p.field ?? headingId(panel.id));
+      return;
+    }
+    setFocusField(p.field ?? null);
+    select(panel.id);
+  }
+
+  async function create() {
+    setBusy(true);
+    setFailure(null);
+    const controller = new AbortController();
+    abort.current = controller;
+    try {
+      const made: Created = await spec.submit(spec.request(v, ctx), controller.signal);
+      if (controller.signal.aborted) {
+        return;
+      }
+      announce(t("composer.create.created", { name: made.name }));
+      if (after === "another") {
+        setHist({ past: [], present: spec.initial(ctx) });
+        setAttempted(false);
+      } else if (after === "open" && made.href) {
+        void navigate(made.href);
+      } else if (onClose) {
+        onClose();
+      } else if (listHref) {
+        void navigate(listHref);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setFailure(errorMessage(t, err));
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setBusy(false);
+      }
+    }
+  }
+  function tryCreate() {
+    if (busy) {
+      return;
+    }
+    setAttempted(true);
+    const first = blocking(all);
+    if (first) {
+      announce(t("composer.panel.problems", { name: spec.title(v), count: all.length }));
+      goTo(first);
+      return;
+    }
+    void create();
+  }
+  useCreateKey(tryCreate);
+
+  const title = spec.title(v);
+  const blocked = attempted ? blocking(all) : null;
+  /** 패널의 공통 속성(제목·문제·상태 칩·빛남) */
+  const panelOf = (p: PanelSpec<V, W>) => {
+    const own = all.filter((x) => x.at === p.id);
+    const why = p.auto?.(v, ctx) ?? null;
+    return {
+      label: p.title,
+      headingId: headingId(p.id),
+      problems: own,
+      text,
+      state: panelState(own, { required: p.required, filled: filled(p), auto: why !== null }),
+      why: why ?? undefined,
+      flash: flashing === p.id,
+    };
+  };
+  // 다음 빈 필수 패널(창 아래 "다음 ▸")
+  const nextEmpty = (id: string) =>
+    panels.find((p) => p.id !== id && p.required && !filled(p))?.id ?? null;
+
+  const canvas = (
+    <Canvas
+      label={title}
+      cols={spec.cols}
+      links={spec.links?.filter(
+        (l) => panels.some((p) => p.id === l.from) && panels.some((p) => p.id === l.to),
+      )}
+      items={panels.map((p) => {
+        const shown = panelOf(p);
+        const summary = p.summary(v, ctx);
+        const next = nextEmpty(p.id);
+        return {
+          id: p.id,
+          at: p.at,
+          node: (
+            <Panel {...shown} level={2} open={selected === p.id}>
+              <Picker
+                open={selected === p.id}
+                onOpenChange={(o) => {
+                  setFocusField(null);
+                  // 다른 창이 열리며 이 창이 닫히면 그 창을 둔다
+                  select((now) => (o ? p.id : now === p.id ? null : now));
+                }}
+                returnFocus={selected === null || selected === p.id}
+                title={p.title}
+                wide={p.wide}
+                focus={selected === p.id ? (focusField ?? undefined) : undefined}
+                trigger={
+                  <ValueButton
+                    id={buttonId(p.id)}
+                    data-panel-button=""
+                    label={`${p.title}: ${summary || t("composer.panel.choose")}`}
+                    empty={summary === ""}
+                    disabled={busy || !ctx.ready}
+                  >
+                    <span
+                      className={cn(
+                        "truncate text-sm",
+                        summary ? "font-medium" : "text-muted-foreground",
+                      )}
+                    >
+                      {summary || t("composer.panel.choose")}
+                    </span>
+                  </ValueButton>
+                }
+              >
+                {p.picker(props(p))}
+                {next && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="self-end"
+                    onClick={() => select(next)}
+                  >
+                    {t("composer.pick.next")}
+                  </Button>
+                )}
+              </Picker>
+            </Panel>
+          ),
+        };
+      })}
+    />
+  );
+
+  // 목록으로 보기: 모든 패널의 고르기 내용을 펼친 평평한 폼(고르면 창 대신 다음 칸으로 가지 않고 그대로)
+  const flat = (
+    <div className="flex flex-col gap-3">
+      {panels.map((p) => {
+        return (
+          <Panel key={p.id} {...panelOf(p)} level={2} data-list-panel={p.id}>
+            {p.picker({ ...props(p), choose: (next) => apply(p.id, next), close: () => {} })}
+          </Panel>
+        );
+      })}
+    </div>
+  );
+
+  const bar = (fixed: boolean) => (
+    <CreateBar
+      fixed={fixed}
+      busy={busy}
+      failure={failure}
+      blocked={blocked && text(blocked)}
+      onBlocked={() => blocked && goTo(blocked)}
+      onCreate={tryCreate}
+      extra={
+        <label className="flex items-center gap-2 text-sm">
+          {t("composer.create.after")}
+          <NativeSelect
+            size="sm"
+            value={after}
+            disabled={busy}
+            onChange={(e) => setAfter(e.target.value as After)}
+          >
+            <NativeSelectOption value="open">{t("composer.create.open")}</NativeSelectOption>
+            <NativeSelectOption value="another">{t("composer.create.another")}</NativeSelectOption>
+            <NativeSelectOption value="list">{t("composer.create.list")}</NativeSelectOption>
+          </NativeSelect>
+        </label>
+      }
+    />
+  );
+  // 좁은 화면·서랍은 만들기 줄을 rail 밖 아래 고정 띠로
+  const fixedBar = narrow || as === "sheet";
+
+  const head = (heading: ReactNode) => (
+    <div className="flex flex-wrap items-center gap-2">
+      {heading}
+      <div className={cn("ml-auto flex flex-wrap items-center gap-2", as === "sheet" && "pr-8")}>
+        <ListViewToggle list={list} onToggle={toggleList} />
+        <Button type="button" variant="outline" size="sm" onClick={() => setCode(true)}>
+          {t("composer.head.code")}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={hist.past.length === 0 || busy}
+          onClick={back}
+        >
+          <Undo2 aria-hidden />
+          {t("composer.head.undo")}
+        </Button>
+      </div>
+    </div>
+  );
+
+  const content = (heading: ReactNode) => (
+    <PickerContainer.Provider value={body}>
+      <ComposerStyle />
+      <div
+        className={
+          as === "page" ? "cx-page flex flex-col gap-3" : "cx-in-sheet flex flex-col gap-3"
+        }
+      >
+        {head(heading)}
+        <Announcer text={said} />
+        <div className="cx-body">
+          {list ? flat : canvas}
+          <Rail
+            sentence={spec.sentence(v, ctx)}
+            left={left}
+            problems={all}
+            text={text}
+            onProblem={goTo}
+            server={check ? server : undefined}
+            serverProblems={fromServer.length}
+            bar={fixedBar ? undefined : bar(false)}
+          />
+        </div>
+        {fixedBar && bar(true)}
+      </div>
+      {code && (
+        <CodeSheet
+          title={t("composer.head.code")}
+          description={t("composer.code.text")}
+          pref="composer.code"
+          onClose={() => setCode(false)}
+          tabs={codeTabs(spec, v, ctx, t)}
+        />
+      )}
+    </PickerContainer.Provider>
+  );
+
+  if (as === "sheet") {
+    return (
+      <Sheet open onOpenChange={(o) => !o && onClose?.()}>
+        <SheetContent size="xl" side="right" className="flex flex-col gap-3 overflow-y-auto p-4">
+          <div ref={setBody} className="contents">
+            {content(<SheetTitle>{title}</SheetTitle>)}
+            <SheetDescription className="sr-only">{spec.sentence(v, ctx)}</SheetDescription>
+          </div>
+        </SheetContent>
+      </Sheet>
+    );
+  }
+  return content(<h1 className="text-xl font-semibold">{title}</h1>);
+}
+
+/** 요청 보기의 탭: JSON(가린 뒤), CLI가 있는 흐름은 CLI */
+function codeTabs<V, Req, W, B, R>(
+  spec: ComposerSpec<V, Req, W, B, R>,
+  v: V,
+  ctx: CreateCtx<W>,
+  t: TFunction,
+): CodeTab[] {
+  const req = spec.request(v, ctx);
+  const shown = spec.mask ? spec.mask(req) : req;
+  const tabs: CodeTab[] = [
+    {
+      id: "json",
+      label: t("composer.code.json"),
+      text: JSON.stringify(shown, null, 2),
+      copyLabel: t("composer.code.copyJson"),
+    },
+  ];
+  if (spec.cli) {
+    tabs.push({
+      id: "cli",
+      label: t("composer.code.cli"),
+      text: spec.cli(shown),
+      copyLabel: t("composer.code.copyCli"),
+    });
+  }
+  return tabs;
+}

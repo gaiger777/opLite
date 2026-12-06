@@ -1,7 +1,8 @@
 // 문제(계획 71 설계 §7.5): 브라우저 문제는 폼의 `validate()` 오류 열쇠를 칸으로 옮긴 것 + 놓은 뒤 바뀐 세상(지운 풀·
 // 네트워크, 못 쓰게 된 노드 — 놓기 규칙의 검사를 놓인 블록에 다시 물음) + 용량·할당량 경고. 서버 문제는 미리 확인의
 // `problems[]` 그대로다. 칸마다 가장 나쁜 수준이 블록 테두리가 된다.
-import type { Reason, Verdict } from "@/dnd/types";
+import type { Problem } from "@/composer/problems";
+import type { Verdict } from "@/dnd/types";
 import {
   cpuCheck,
   isoCheck,
@@ -18,19 +19,9 @@ import type { BuilderCtx, BuilderState } from "@/vmBuilder/model/state";
 import { userDataWarning } from "@/vms/cloudInit";
 import { gibToBytes, haUnavailable, validate } from "@/vms/form";
 
-export interface Problem {
-  /** 칸 id, 또는 `name`(이름 칸)·`quota`·`spec`(그 밖) */
-  at: string;
-  /** 번역 키(브라우저) 또는 서버 오류 `code` */
-  key: string;
-  values?: Reason["values"];
-  /** 서버가 준 설명(서버 문제만) */
-  message?: string;
-  level: "error" | "warn";
-  source: "browser" | "server";
-  /** 폼 오류 열쇠(`validate()`의 칸 — 브라우저 문제만). 그림에 없는 칸이면 고급 서랍에서 고친다(`inDrawer`). */
-  field?: string;
-}
+/** 문제 꼴은 공통(`composer/problems`) — 칸 id `at`, 폼 오류 열쇠 `field`(그림에 없는 칸이면 고급 서랍에서 고친다 — `inDrawer`) */
+export type { Problem } from "@/composer/problems";
+export { blocking } from "@/composer/problems";
 
 /**
  * 폼 칸 `field`(오류 열쇠)를 고급 서랍에서만 고치는지. 그림·그림 위 카드가 고치는 칸(이름·vCPU·메모리·디스크 볼륨·풀·크기,
@@ -330,9 +321,4 @@ export function problems(s: BuilderState, ctx: BuilderCtx, check?: VmCheck | nul
 export function worst(list: readonly Problem[], at: string): "error" | "warn" | null {
   const mine = list.filter((p) => p.at === at || p.at.startsWith(`${at}.`));
   return mine.some((p) => p.level === "error") ? "error" : mine.length > 0 ? "warn" : null;
-}
-
-/** 만들기를 막는 첫 문제(오류) — 단추 옆 까닭. 없으면 null */
-export function blocking(list: readonly Problem[]): Problem | null {
-  return list.find((p) => p.level === "error") ?? null;
 }

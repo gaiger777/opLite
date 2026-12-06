@@ -72,6 +72,80 @@
       "quietNight": "A night time at least 30 minutes from other schedules",
       "quietDay": "The night is full; at least 30 minutes from other schedules",
       "quietBusy": "Every time is near another schedule"
+    },
+    "pick": {
+      "close": "Close",
+      "search": "Search {{what}}",
+      "noMatch": "Nothing matches.",
+      "none": "Nothing to choose.",
+      "apply": "Apply",
+      "all": "All",
+      "remove": "Remove {{name}}",
+      "chosen": "Chosen: {{count}}",
+      "next": "Next ▸"
+    },
+    "panel": {
+      "problems_one": "{{name}}, {{count}} problem",
+      "problems_other": "{{name}}, {{count}} problems",
+      "state": {
+        "empty": "Required",
+        "auto": "Auto",
+        "chosen": "Set",
+        "warn": "Warning",
+        "blocked": "Blocked"
+      },
+      "autoWhy": "Auto: {{why}}",
+      "choose": "Choose…"
+    },
+    "check": {
+      "error": "Error",
+      "warn": "Warning",
+      "less": "Less",
+      "detail": "More",
+      "list": "Problems",
+      "more": "Show {{count}} more",
+      "fewer": "Show fewer",
+      "title": "Checks",
+      "stale": "Values changed; checking again.",
+      "retry": "Check again",
+      "checking": "Checking with the server…",
+      "off": "The server check runs when the browser finds no errors.",
+      "done": "Server check done.",
+      "upgrading": "The server check works after all nodes are upgraded. The server checks when you create.",
+      "failed": "Could not check with the server. You can still create.",
+      "ok": "Server check: passed.",
+      "problems_one": "Server check: {{count}} problem.",
+      "problems_other": "Server check: {{count}} problems.",
+      "forbidden": "You may not create this here.",
+      "held": "The server check is waiting."
+    },
+    "create": {
+      "creating": "Creating…",
+      "blocked": "Cannot create yet: {{reason}}",
+      "after": "After creating",
+      "open": "Open it",
+      "another": "Create another",
+      "list": "Back to the list",
+      "created": "Created {{name}}."
+    },
+    "head": {
+      "listView": "View as a list",
+      "code": "View the request",
+      "undo": "Undo",
+      "undone": "Undone."
+    },
+    "rail": {
+      "label": "Summary",
+      "left_one": "Required left: {{count}}",
+      "left_other": "Required left: {{count}}",
+      "ready": "Nothing required is left."
+    },
+    "code": {
+      "text": "The exact request Create sends.",
+      "json": "JSON",
+      "cli": "CLI",
+      "copyJson": "Copy the JSON request",
+      "copyCli": "Copy the commands"
     }
   }
 }
