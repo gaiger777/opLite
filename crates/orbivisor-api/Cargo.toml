@@ -102,6 +102,8 @@ thiserror.workspace = true
 time = { workspace = true, features = ["parsing", "formatting"] }
 tokio.workspace = true
 tokio-rustls.workspace = true
+# 원격 클러스터 watch·콘솔 WebSocket 중계(계획 90-3)
+tokio-tungstenite.workspace = true
 tower.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
@@ -120,4 +122,3 @@ orbivisor-qemu.workspace = true
 orbivisor-store = { workspace = true, features = ["fake-s3", "test-util"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-tokio-tungstenite.workspace = true
