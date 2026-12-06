@@ -216,7 +216,7 @@ pub(crate) fn require_fenced_scope(
 
 /// 끝나지 않은 관측(`except` 빼고)에 `spec`을 더해도 상한(관측 64개·NIC 5,000) 안인지, 새로 만들면(`except`가 없으면) 남겨 둔
 /// 끝난 관측까지 256개 안인지. 아니면 409 `flow_watch_limit`.
-fn check_limits(
+pub(crate) fn check_limits(
     watches: &[FlowWatch],
     except: Option<Uuid>,
     spec: &FlowWatchSpec,
@@ -259,7 +259,7 @@ fn check_limits(
 }
 
 /// 관측 이름이 주어지지 않으면 `watch-<id 끝 8자>`
-fn default_name(id: Uuid) -> String {
+pub(crate) fn default_name(id: Uuid) -> String {
     let hex = id.simple().to_string();
     format!("watch-{}", &hex[hex.len() - 8..])
 }

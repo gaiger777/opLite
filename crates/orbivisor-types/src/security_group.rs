@@ -264,7 +264,20 @@ impl NicPolicy {
         peer: IpAddr,
         members: &GroupMembers,
     ) -> LogTag {
-        let found = self.rules.iter().enumerate().find(|(_, r)| {
+        self.decide(direction, protocol, port, peer, members).0
+    }
+
+    /// [`judge`](Self::judge)와 같고, 맞은 규칙의 펼친 순번(`rules[i]` — 기본 판정이면 없음)도 준다(돌려 보기가 판정한 그룹을
+    /// 찾는다 — 계획 89-7).
+    pub fn decide(
+        &self,
+        direction: Direction,
+        protocol: Protocol,
+        port: u16,
+        peer: IpAddr,
+        members: &GroupMembers,
+    ) -> (LogTag, Option<usize>) {
+        let found = self.rules.iter().position(|r| {
             r.direction == direction
                 && r.protocol.is_none_or(|p| p == protocol)
                 && r.ports.is_none_or(|p| (p.start..=p.end).contains(&port))
@@ -273,8 +286,8 @@ impl NicPolicy {
                     .as_deref()
                     .is_none_or(|g| members.contains(g, peer))
         });
-        match (found, direction) {
-            (Some((i, _)), _) => self.tag(i),
+        let tag = match (found, direction) {
+            (Some(i), _) => self.tag(i),
             (None, Direction::In) => LogTag {
                 verdict: if self.audit_default_in {
                     Verdict::WouldDeny
@@ -287,7 +300,8 @@ impl NicPolicy {
                 verdict: Verdict::Allow,
                 rule: RuleRef::DefaultOut,
             },
-        }
+        };
+        (tag, found)
     }
 
     /// 이 NIC로 **들어오는** `protocol`·목적지 포트 `port`·출발 주소 `src`의 패킷이 지나가는지(처음 맞는 `in` 규칙, 맞는

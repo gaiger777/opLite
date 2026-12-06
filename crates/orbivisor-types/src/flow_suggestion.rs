@@ -2,15 +2,19 @@
 //! 묶음·규칙·고치기를 권한다"를 Raft에 둔다 — 사람 A가 만들고 관리자 B가 검토·적용하므로 클러스터 어디서나 보인다(§8.5).
 //! 셈은 Task `flow-suggest`가 요청을 받은 API 노드에서 [`crate::flow_suggest::suggest`]로 하고 결과를 status에 쓴다.
 //!
-//! 상태(§8.6): `computing → ready`(→ 89-7 `applied → enforced`), 그 밖 `failed`·`dismissed`·`stale`(셈한 입력의 지문이 바뀜).
-//! 활성(`computing`·`ready`·`stale`)은 16개까지, 닫힌 것(`failed`·`dismissed`·`applied`·`enforced`)은 30일 뒤 리더가 지운다.
+//! 상태(§8.6): `computing → ready → applying → applied(기록만) → enforced`(적용 Task `flow-suggestion-apply` — 89-7; 집행으로
+//! 적용하면 곧바로 `enforced`, 적용이 실패하면 되돌리고 `ready`), 그 밖 `failed`·`dismissed`·`stale`(셈한 입력의 지문이 바뀜).
+//! 활성(`computing`·`ready`·`stale`·`applying`)은 16개까지, 닫힌 것(`failed`·`dismissed`·`applied`·`enforced`)은 30일 뒤 리더가
+//! 지운다.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::flow::FlowNic;
 use crate::flow_suggest::{GroupBy, SuggestOutput, SuggestionEdits, Window};
 use crate::flow_watch::{FlowWatchError, FlowWatchScope, FlowWatchSpec};
 use crate::resource::{Kind, Resource, ResourceSpec};
+use crate::security_group::SecurityGroupMode;
 
 /// 활성 제안 수 상한
 pub const MAX_ACTIVE_SUGGESTIONS: usize = 16;
@@ -67,6 +71,8 @@ pub enum SuggestionState {
     Failed,
     /// 셈한 뒤 범위 VM·NIC·그룹이 바뀜 — 다시 셈해야(`PATCH`) 적용할 수 있다
     Stale,
+    /// 적용 Task가 도는 중(89-7)
+    Applying,
     /// 기록만으로 적용함(89-7)
     Applied,
     /// 집행으로 올림(89-7)
@@ -76,11 +82,14 @@ pub enum SuggestionState {
 }
 
 impl SuggestionState {
-    /// 활성(상한을 세는 것): 셈 중·준비·stale
+    /// 활성(상한을 세는 것): 셈 중·준비·stale·적용 중
     pub fn is_active(self) -> bool {
         matches!(
             self,
-            SuggestionState::Computing | SuggestionState::Ready | SuggestionState::Stale
+            SuggestionState::Computing
+                | SuggestionState::Ready
+                | SuggestionState::Stale
+                | SuggestionState::Applying
         )
     }
 }
@@ -105,8 +114,54 @@ pub struct FlowSuggestionStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub fingerprint: Option<String>,
+    /// 적용한 것(89-7 — `applied`·`enforced`, 실패해 되돌린 적용은 없음)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub applied: Option<AppliedSuggestion>,
     #[serde(flatten)]
     pub result: SuggestOutput,
+}
+
+/// 적용 기록(계획 89 §9.2): 집행으로 올리기(§9.3)가 만든 그룹을 찾고, 화면이 지켜보기를 보인다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AppliedSuggestion {
+    /// 적용을 끝낸 시각(유닉스 초)과 적용 Task
+    pub at: u64,
+    pub task: Uuid,
+    /// 새 그룹을 만든 모드(`audit` 기본)
+    pub mode: SecurityGroupMode,
+    /// 만든 그룹
+    pub groups: Vec<AppliedGroup>,
+    /// 고친 기존 그룹과 그 고치기 열쇠
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixed: Vec<AppliedGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<String>,
+    /// 새 그룹을 건 NIC
+    pub nics: Vec<FlowNic>,
+    /// 적용한 VM의 지켜보기 관측(막힘만, `monitor_until`까지 — 지켜보지 않거나 만들지 못했으면 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub watch: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub monitor_until: Option<u64>,
+    /// 집행으로 올린 시각(유닉스 초)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub enforced_at: Option<u64>,
+    /// 적용은 됐지만 덜 된 것(지켜보기 관측을 만들지 못함 등)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// 적용이 만들거나 고친 그룹
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AppliedGroup {
+    pub id: Uuid,
+    pub name: String,
 }
 
 impl FlowSuggestionSpec {

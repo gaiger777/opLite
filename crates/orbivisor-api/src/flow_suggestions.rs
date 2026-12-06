@@ -7,6 +7,9 @@
 //!
 //! 권한(§12): 제안은 범위의 VM마다 `network.flows`를 따른다(관측과 같다 — [`crate::flow_watches::visible`]). 근거의 상대 VM을
 //! 볼 수 없는 사람에게는 상대 이름·id를 지우고 주소만(`vm_hidden`).
+//!
+//! 돌려 보기(계획 89-7, §9.1): `POST /flow-suggestions/{key}/simulate`(고른 묶음·고치기를 기록된 흐름에)와 손 고침용
+//! `POST /security-groups/-simulate`가 [`simulate_change`]를 함께 쓴다. 적용·집행·선언형 내보내기는 [`crate::flow_apply`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -18,20 +21,25 @@ use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::flow::{FlowFilter, FlowGroupBy, FlowQuery, PeerKind, PeerRef};
+use orbivisor_types::flow::{FlowFilter, FlowGroupBy, FlowQuery, FlowRecord, PeerKind, PeerRef};
+use orbivisor_types::flow_simulate::{
+    PolicyChange, Selection, SimulateInput, Simulation, affected_nics, apply_change, simulate,
+    suggestion_change,
+};
 use orbivisor_types::flow_suggest::{
     GroupBy, SuggestInput, SuggestOutput, SuggestQuery, SuggestRow, SuggestRows, SuggestionEdits,
     SuggestionWarning, Window, fingerprint, observed_spans, suggest, warn,
 };
 use orbivisor_types::flow_suggestion::{
     CLOSED_KEEP_SECS, DEFAULT_WINDOW_SECS, FlowSuggestion, FlowSuggestionSpec,
-    FlowSuggestionStatus, MAX_ACTIVE_SUGGESTIONS, MAX_STORED_SUGGESTIONS, SuggestionState,
+    FlowSuggestionStatus, MAX_ACTIVE_SUGGESTIONS, MAX_STORED_SUGGESTIONS, MAX_WINDOW_SECS,
+    SuggestionState,
 };
 use orbivisor_types::flow_watch::{FlowWatchScope, FlowWatchSpec, NicRef, World, watch_nics};
 use orbivisor_types::node::FLOW_SUGGESTIONS;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -115,6 +123,13 @@ fn missing(key: &str) -> ApiError {
     ApiError::not_found(format!("flow-suggestion {key:?} not found"))
 }
 
+pub(crate) fn busy() -> ApiError {
+    ApiError::conflict(
+        "suggestion_busy",
+        "the suggestion is being computed or applied; try again when it is ready",
+    )
+}
+
 /// 제안 이름이 주어지지 않으면 `suggestion-<id 끝 8자>`
 fn default_name(id: Uuid) -> String {
     let hex = id.simple().to_string();
@@ -122,7 +137,7 @@ fn default_name(id: Uuid) -> String {
 }
 
 /// 범위가 지금 덮는 NIC와 그 VM
-fn scope_of(spec: &FlowSuggestionSpec, world: &World<'_>) -> BTreeSet<NicRef> {
+pub(crate) fn scope_of(spec: &FlowSuggestionSpec, world: &World<'_>) -> BTreeSet<NicRef> {
     watch_nics(&spec.as_watch(), world)
 }
 
@@ -302,7 +317,11 @@ pub async fn create_flow_suggestion(
 }
 
 /// 읽는 사람에게 보일 꼴: 셈한 뒤 입력이 바뀌었으면 `stale`(정리가 쓰기 전에도), 볼 수 없는 상대 VM은 주소만.
-fn present(mut s: FlowSuggestion, index: &EffectiveIndex, snap: &Snapshot) -> FlowSuggestion {
+pub(crate) fn present(
+    mut s: FlowSuggestion,
+    index: &EffectiveIndex,
+    snap: &Snapshot,
+) -> FlowSuggestion {
     let world = snap.world();
     if matches!(
         s.status.state,
@@ -321,37 +340,39 @@ fn present(mut s: FlowSuggestion, index: &EffectiveIndex, snap: &Snapshot) -> Fl
         };
     }
     if !index.is_all() {
-        let hidden = |peer: &mut Option<PeerRef>| {
-            if let Some(p) = peer
-                && p.kind == PeerKind::Vm
-                && !p.id.is_some_and(|id| {
-                    world.vms.iter().any(|vm| {
-                        vm.id == id
-                            && index
-                                .get(&vm.authz_target())
-                                .contains(Privilege::SystemRead)
-                    })
-                })
-            {
-                *p = PeerRef {
-                    kind: PeerKind::VmHidden,
-                    id: None,
-                    nic: None,
-                };
-            }
-        };
         for r in &mut s.status.result.rules {
             for e in &mut r.evidence {
-                hidden(&mut e.peer_ref);
+                hide_peer(&mut e.peer_ref, index, &world);
             }
         }
         for f in &mut s.status.result.fixes {
             for e in &mut f.evidence {
-                hidden(&mut e.peer_ref);
+                hide_peer(&mut e.peer_ref, index, &world);
             }
         }
     }
     s
+}
+
+/// 상대가 보는 사람이 볼 수 없는(`system.read` 없는) VM이면 `vm_hidden`(id·NIC 지움, 주소는 남김)
+fn hide_peer(peer: &mut Option<PeerRef>, index: &EffectiveIndex, world: &World<'_>) {
+    if let Some(p) = peer
+        && p.kind == PeerKind::Vm
+        && !p.id.is_some_and(|id| {
+            world.vms.iter().any(|vm| {
+                vm.id == id
+                    && index
+                        .get(&vm.authz_target())
+                        .contains(Privilege::SystemRead)
+            })
+        })
+    {
+        *p = PeerRef {
+            kind: PeerKind::VmHidden,
+            id: None,
+            nic: None,
+        };
+    }
 }
 
 /// 구독(`/watch`)의 사건 하나: 목록처럼 범위의 VM마다 `network.flows`가 있는 제안만(거짓이면 보내지 않음), 보낼 것은
@@ -406,7 +427,7 @@ pub async fn list_flow_suggestions(
 }
 
 /// 제안 하나를 찾아 볼 수 있는지 본다(못 보면 없는 것과 같은 404).
-fn find(
+pub(crate) fn find(
     state: &AppState,
     principal: &Principal,
     key: &str,
@@ -478,11 +499,8 @@ pub async fn patch_flow_suggestion(
         .into());
     }
     match s.status.state {
-        SuggestionState::Computing => {
-            return Err(ApiError::conflict(
-                "suggestion_busy",
-                "the suggestion is still being computed; try again when it is ready",
-            ));
+        SuggestionState::Computing | SuggestionState::Applying => {
+            return Err(busy());
         }
         SuggestionState::Applied | SuggestionState::Enforced | SuggestionState::Dismissed => {
             return Err(ApiError::conflict(
@@ -545,6 +563,9 @@ pub async fn delete_flow_suggestion(
         &format!("flow suggestion {:?}", s.name),
         &s.labels,
     )?;
+    if s.status.state == SuggestionState::Applying {
+        return Err(busy());
+    }
     if matches!(
         s.status.state,
         SuggestionState::Dismissed | SuggestionState::Failed
@@ -696,6 +717,195 @@ async fn evaluate(
     Ok(out)
 }
 
+// ---------------------------------------------------------------------------------------------------------------- 돌려 보기
+
+/// 돌려 보기 답(계획 89 §9.1): 기간과 결과, 답하지 못한 노드·잘린 기록
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct FlowSimulation {
+    pub window: Window,
+    #[serde(flatten)]
+    pub result: Simulation,
+    /// 답하지 못한 노드(그 노드에 기록된 흐름은 빠짐)
+    pub incomplete_nodes: Vec<String>,
+    /// 노드 답·보관 상한으로 기록 일부가 빠짐
+    pub truncated: bool,
+}
+
+/// 기간 검사(돌려 보기): `from < to`, 90일 안, 미래 아님
+pub(crate) fn check_window(w: Window, now: u64) -> Result<(), ApiError> {
+    if w.from >= w.to {
+        return Err(ApiError::bad_request(
+            "window.from must be before window.to",
+        ));
+    }
+    if w.secs() > MAX_WINDOW_SECS {
+        return Err(ApiError::bad_request("the window is longer than 90 days"));
+    }
+    if w.to > now + 60 {
+        return Err(ApiError::bad_request("window.to is in the future"));
+    }
+    Ok(())
+}
+
+/// 바뀜을 기록된 흐름에 돌려 본다(두 돌려 보기 끝점): 바뀜이 닿는 NIC 가운데 보는 사람이 `network.flows`를 가진 VM의, 기간에
+/// 관측된 NIC의 흐름만 읽는다(나머지 NIC는 모름). 막힐 흐름의 상대 VM은 볼 수 없으면 주소만.
+pub(crate) async fn simulate_change(
+    state: &AppState,
+    principal: &Principal,
+    snap: &Snapshot,
+    change: &PolicyChange,
+    window: Window,
+) -> Result<FlowSimulation, ApiError> {
+    let before = snap.world();
+    let changed = apply_change(&before, change).map_err(bad)?;
+    let after = changed.world(&before);
+    let affected = affected_nics(&before, &after);
+    let index = state.authz.index(principal.into())?;
+    let readable = |vm: Uuid| {
+        index.is_all()
+            || before.vms.iter().any(|v| {
+                v.id == vm
+                    && index
+                        .get(&v.authz_target())
+                        .contains(Privilege::NetworkFlows)
+            })
+    };
+    let (_, watches) = state.cluster.list::<FlowWatchSpec>()?;
+    let mut observed = observed_spans(&watches, &before, window);
+    observed.retain(|nic, _| affected.contains(nic) && readable(nic.vm));
+    let vms: BTreeSet<Uuid> = observed.keys().map(|n| n.vm).collect();
+    let rows = if vms.is_empty() {
+        SuggestRows::default()
+    } else {
+        let source = state.flow_source.as_ref().ok_or_else(|| {
+            ApiError::conflict(
+                "flow_source_missing",
+                "this node cannot read recorded flows (no flow source is set up on it)",
+            )
+        })?;
+        source
+            .read(
+                state,
+                SuggestQuery {
+                    vms: vms.into_iter().collect(),
+                    from: window.from,
+                    to: window.to,
+                },
+            )
+            .await
+            .map_err(|e| ApiError::conflict("flows_unavailable", e))?
+    };
+    let records: Vec<FlowRecord> = rows.rows.into_iter().map(|r| r.record).collect();
+    let mut result = simulate(&SimulateInput {
+        before,
+        after,
+        affected: &affected,
+        observed: &observed,
+        rows: &records,
+    });
+    if !index.is_all() {
+        for g in &mut result.groups {
+            for f in &mut g.would_block {
+                hide_peer(&mut f.record.peer_ref, &index, &before);
+            }
+        }
+    }
+    Ok(FlowSimulation {
+        window,
+        result,
+        incomplete_nodes: rows.incomplete_nodes,
+        truncated: rows.truncated || rows.truncated_before.is_some(),
+    })
+}
+
+/// 제안 돌려 보기·적용·내보내기가 고르는 것
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SuggestionSimulateRequest {
+    /// 기간(유닉스 초). 없으면 제안의 기간 — 다른 기간도 된다("지난주로 만든 제안을 이번 주 흐름에").
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub window: Option<Window>,
+    /// 묶음 이름(`groups[].name`) — 없으면 모두
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub groups: Option<Vec<String>>,
+    /// 고치기 열쇠(`fixes[].key`) — 없으면 모두
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub fixes: Option<Vec<String>>,
+}
+
+/// 고르기 오류를 API 오류로
+pub(crate) fn select_error(e: orbivisor_types::flow_simulate::SelectError) -> ApiError {
+    match e.code() {
+        "bad_request" => ApiError::bad_request(e.to_string()),
+        "suggestion_stale" => ApiError::conflict("suggestion_stale", e.to_string()),
+        code => ApiError::bad_request(e.to_string()).with_code(code),
+    }
+}
+
+/// 제안이 준비되어 쓸 수 있나: 셈·적용 중 409 `suggestion_busy`, 적용·버림 409 `suggestion_closed`, 실패 409
+/// `suggestion_not_ready`, `stale`은 `allow_stale`이 아니면 409 `suggestion_stale`.
+pub(crate) fn require_ready(s: &FlowSuggestion, allow_stale: bool) -> Result<(), ApiError> {
+    match s.status.state {
+        SuggestionState::Ready => Ok(()),
+        SuggestionState::Stale if allow_stale => Ok(()),
+        SuggestionState::Stale => Err(ApiError::conflict(
+            "suggestion_stale",
+            "the VMs, NICs or groups changed since the suggestion was computed; recompute it (PATCH recompute: true)",
+        )),
+        SuggestionState::Computing | SuggestionState::Applying => Err(busy()),
+        SuggestionState::Failed => Err(ApiError::conflict(
+            "suggestion_not_ready",
+            "the suggestion failed to compute; recompute it",
+        )),
+        SuggestionState::Applied | SuggestionState::Enforced | SuggestionState::Dismissed => {
+            Err(ApiError::conflict(
+                "suggestion_closed",
+                "the suggestion was applied or dismissed; create a new one",
+            ))
+        }
+    }
+}
+
+/// 제안(고른 묶음·고치기 — 새 그룹은 집행으로 셈한다: "집행하면 막힐 것")을 기록된 흐름에 돌려 본다(§9.1). 볼 수 있는
+/// 제안(범위 VM마다 `network.flows`)이고 준비(`ready`·`stale`)여야 한다. 셈한 뒤 고칠 그룹의 규칙이 바뀌었으면 409
+/// `suggestion_stale`, 고른 묶음이 고르지 않은 새 그룹을 원격 그룹으로 가리키면 400 `remote_group_unselected`.
+#[utoipa::path(post, path = "/flow-suggestions/{key}/simulate", tag = "flows",
+    params(("key" = String, Path, description = "id or name")),
+    request_body = SuggestionSimulateRequest,
+    responses((status = 200, body = FlowSimulation), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn simulate_flow_suggestion(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Path(key): Path<String>,
+    body: Option<Json<SuggestionSimulateRequest>>,
+) -> Result<Json<FlowSimulation>, ApiError> {
+    require_feature(&state.cluster, FLOW_SUGGESTIONS)?;
+    let req = body.map(|Json(r)| r).unwrap_or_default();
+    let (s, index, snap) = find(&state, &principal, &key)?;
+    let s = present(s, &index, &snap);
+    require_ready(&s, true)?;
+    let window = req.window.unwrap_or(s.spec.window);
+    check_window(window, unix_now())?;
+    let world = snap.world();
+    let selected = suggestion_change(
+        &s.status.result,
+        &world,
+        &Selection {
+            groups: req.groups.as_deref(),
+            fixes: req.fixes.as_deref(),
+            ..Selection::default()
+        },
+    )
+    .map_err(select_error)?;
+    let change = selected.change(&world);
+    Ok(Json(
+        simulate_change(&state, &principal, &snap, &change, window).await?,
+    ))
+}
+
 /// 셈 Task가 실패로 끝남(시간 넘김·opld 다시 시작): 아직 셈 중인 제안을 `failed`로.
 pub(crate) async fn failed(cluster: &Cluster, id: Uuid, error: &str) {
     let Ok(Some(s)) = cluster.get::<FlowSuggestionSpec>(id) else {
@@ -764,6 +974,16 @@ pub(crate) fn plan_upkeep(
                             SuggestionState::Failed,
                             Some("the computing task ended without a result; recompute the suggestion"),
                         )
+                    })?
+                }
+                // 적용 Task가 결과 없이 끝남(노드가 다시 시작함): 무엇이 남았는지 모르므로 준비로 돌리고 까닭을 남긴다(지문이
+                // 바뀌었으면 읽을 때 stale).
+                SuggestionState::Applying => {
+                    let ended = s.status.task.and_then(task).is_none_or(|t| {
+                        matches!(t, TaskState::Succeeded | TaskState::Failed)
+                    });
+                    (ended && now >= s.status.since.saturating_add(ORPHAN_GRACE_SECS)).then(|| {
+                        to(SuggestionState::Ready, Some(crate::flow_apply::INTERRUPTED))
                     })?
                 }
                 _ => {

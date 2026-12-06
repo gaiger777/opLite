@@ -49,6 +49,8 @@ const FENCED_WRITES: &[(&str, &str)] = &[
     ("POST", "/flow-suggestions"),
     ("PATCH", "/flow-suggestions/{key}"),
     ("DELETE", "/flow-suggestions/{key}"),
+    // 계획 89-7: 제안 돌려 보기(읽기 — 바꾸지 않음). 적용·집행은 루트 그룹을 쓰므로 울타리 토큰은 못 한다.
+    ("POST", "/flow-suggestions/{key}/simulate"),
 ];
 
 /// 경로 객체가 울타리 안이어야 하는 쓰기가 아닌 것: 복제의 경로 객체는 원본(템플릿)이다 — 새 VM에 울타리를 붙인다.

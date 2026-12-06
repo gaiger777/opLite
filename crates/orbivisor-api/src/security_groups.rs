@@ -1,4 +1,4 @@
-//! 보안 그룹 만들기·바꾸기·지우기. 목록과 조회는 `resources`의 공통 핸들러다.
+//! 보안 그룹 만들기·바꾸기·지우기. 목록과 조회는 `resources`의 공통 핸들러다. 손 고침 돌려 보기(`-simulate`, 계획 89-7)도.
 
 use std::sync::Arc;
 
@@ -6,7 +6,9 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
-use orbivisor_types::node::{SG_AUDIT, SG_REMOTE_GROUP};
+use orbivisor_types::flow_simulate::{GroupChange, NicChange, PolicyChange};
+use orbivisor_types::flow_suggest::Window;
+use orbivisor_types::node::{FLOW_OBSERVE, SG_AUDIT, SG_REMOTE_GROUP};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use orbivisor_types::security_group::{
     Rule, RuleError, SecurityGroup, SecurityGroupError, SecurityGroupMode, SecurityGroupSpec,
@@ -16,7 +18,7 @@ use orbivisor_types::vm::VmSpec;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use crate::auth::{Action, Principal};
+use crate::auth::{Action, Principal, unix_now};
 use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
 use crate::resources::{CreateRequest, check_name, if_match, lookup};
@@ -285,4 +287,50 @@ pub(crate) fn count_nics(state: &AppState, group: &mut SecurityGroup) {
         }
     }
     group.status.nics = Some(nics);
+}
+
+/// 손 고침 돌려 보기 요청(계획 89 §9.1): 그룹(이름으로 — 있으면 바꾸고 없으면 새로)과 NIC 그룹 목록, 기간
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityGroupSimulateRequest {
+    #[serde(default)]
+    pub groups: Vec<GroupChange>,
+    #[serde(default)]
+    pub nics: Vec<NicChange>,
+    /// 기간(유닉스 초). 없으면 지금까지 7일.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub window: Option<Window>,
+}
+
+/// 저장하기 전에 그룹·NIC 바뀜을 기록된 흐름에 돌려 본다(아무것도 바꾸지 않음): 바뀜이 닿는 NIC의 기간 흐름 가운데 막힐
+/// 것(`would_block`)과 풀릴 것(`newly_allowed`)을 그룹마다. 보는 사람이 `network.flows`를 가진 VM의 관측된 NIC 흐름만 셈하고
+/// 나머지 NIC는 `unobserved`(모름). 어디엔가 `network.flows`가 있어야 하고(403), 모든 노드가 `flow-observe`를 알아야 한다(409).
+#[utoipa::path(post, path = "/security-groups/-simulate", tag = "security-groups",
+    request_body = SecurityGroupSimulateRequest,
+    responses((status = 200, body = crate::flow_suggestions::FlowSimulation), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn simulate_security_groups(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Json(req): Json<SecurityGroupSimulateRequest>,
+) -> Result<Json<crate::flow_suggestions::FlowSimulation>, ApiError> {
+    require_feature(&state.cluster, FLOW_OBSERVE)?;
+    state
+        .authz
+        .require_anywhere(&principal, orbivisor_types::authz::Privilege::NetworkFlows)?;
+    let now = unix_now();
+    let window = req.window.unwrap_or(Window {
+        from: now.saturating_sub(orbivisor_types::flow_suggestion::DEFAULT_WINDOW_SECS),
+        to: now,
+    });
+    crate::flow_suggestions::check_window(window, now)?;
+    let snap = crate::flow_watches::Snapshot::load(&state.cluster)?;
+    let change = PolicyChange {
+        groups: req.groups,
+        nics: req.nics,
+    };
+    Ok(Json(
+        crate::flow_suggestions::simulate_change(&state, &principal, &snap, &change, window)
+            .await?,
+    ))
 }

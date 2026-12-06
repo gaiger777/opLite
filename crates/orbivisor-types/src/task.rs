@@ -436,6 +436,10 @@ pub enum TaskOp {
     /// 대상 흐름 제안(`flow-suggestion` id)을 셈한다(계획 89 §8.1): 범위 VM의 기간 흐름을 모아 묶음·규칙·고치기를 status에
     /// 쓴다. 요청을 받은 API 노드에서 돈다(그 노드의 흐름 출처를 쓴다). 제안의 줄에 선다.
     FlowSuggest,
+    /// 대상 흐름 제안을 적용한다(계획 89 §9.2): 지문 확인 → 새 그룹(규칙 없이 만들고 규칙 넣기) → 고른 고치기 → 그룹 없던 NIC에
+    /// 새 그룹(VM마다 If-Match) → 적용한 VM에 막힘만 지켜보기 관측. 중간에 실패하면 한 것을 거꾸로 되돌린다. 요청을 받은 API
+    /// 노드에서 요청한 주체로 돈다(그 노드가 다시 시작하면 실패). 제안의 줄에 선다.
+    FlowSuggestionApply,
 }
 
 impl TaskOp {
@@ -537,7 +541,7 @@ impl TaskOp {
 
     /// 흐름 제안 기능(계획 89, `node::FLOW_SUGGESTIONS`)을 모르는 노드가 풀지 못하는 Task인지
     pub fn needs_flow_suggestions(&self) -> bool {
-        matches!(self, TaskOp::FlowSuggest)
+        matches!(self, TaskOp::FlowSuggest | TaskOp::FlowSuggestionApply)
     }
 
     /// VM 내보내기 기능(계획 72, `node::VM_EXPORT`)을 모르는 노드가 풀지 못하는 Task인지
@@ -1728,6 +1732,17 @@ mod tests {
         );
         assert!(TaskOp::FlowSuggest.needs_flow_suggestions());
         assert!(!TaskOp::VolumeSnapshot.needs_flow_suggestions());
+        // 계획 89-7: 흐름 제안 적용 Task
+        let json = serde_json::json!({ "kind": "flow-suggestion-apply" });
+        assert_eq!(
+            serde_json::to_value(TaskOp::FlowSuggestionApply).unwrap(),
+            json
+        );
+        assert_eq!(
+            serde_json::from_value::<TaskOp>(json).unwrap(),
+            TaskOp::FlowSuggestionApply
+        );
+        assert!(TaskOp::FlowSuggestionApply.needs_flow_suggestions());
 
         for (op, kind) in [
             (TaskOp::VolumeFlatten, "volume-flatten"),

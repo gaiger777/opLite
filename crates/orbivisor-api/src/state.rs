@@ -74,6 +74,11 @@ pub struct AppState {
     /// 기록된 흐름을 읽는 출처(흐름 제안 셈 — 계획 89-6). opld가 [`crate::RecordedFlows`](노드 `flows.redb`·`ReadFlows`, 계획 89-5)를 넣는다. 없으면 제안
     /// 셈 Task가 실패한다(`flow_source_missing`).
     pub flow_source: Option<Arc<dyn crate::flow_suggestions::SuggestSource>>,
+    /// 이 노드가 받은 흐름 제안 적용(계획 89-7 — 제안 id → 요청한 주체·고른 것, 적용 Task가 가져간다)
+    pub(crate) flow_applies: crate::flow_apply::ApplyJobs,
+    /// 시험 자리: 흐름 제안 적용 Task가 VM NIC를 쓰기 바로 앞(그 VM을 읽은 뒤)에 VM id로 부른다 — 시험이 그 사이 쓰기를 끼워
+    /// `If-Match` 실패와 되돌림을 본다. 운영에서는 없다.
+    pub flow_apply_hook: Option<crate::flow_apply::FlowApplyHook>,
     /// OIDC 영역의 discovery·JWKS(노드 메모리)
     pub(crate) oidc: OidcCache,
     /// 이 노드가 지금 받고 있는 백업 사본 파일(백업 id, 파일 이름). 같은 파일을 두 요청이 함께 쓰지 않게 한다.
@@ -189,6 +194,8 @@ impl AppState {
             vmware: Default::default(),
             vmware_cache: Default::default(),
             plans: Default::default(),
+            flow_applies: Default::default(),
+            flow_apply_hook: None,
             acme: Default::default(),
             dashboard: Default::default(),
             simulations: Arc::new(tokio::sync::Semaphore::new(

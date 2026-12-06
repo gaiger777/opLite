@@ -35,6 +35,7 @@ mod fan_out;
 mod fence;
 pub mod file_restore;
 mod firmware;
+mod flow_apply;
 mod flow_suggestions;
 mod flow_watches;
 mod flows;
@@ -442,6 +443,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(flows::list_flows))
         .routes(routes!(flows::live_flows))
         .routes(routes!(flows::security_group_hits))
+        .routes(routes!(security_groups::simulate_security_groups))
         .routes(routes!(
             flow_watches::get_flow_watch,
             flow_watches::patch_flow_watch,
@@ -456,6 +458,10 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             flow_suggestions::patch_flow_suggestion,
             flow_suggestions::delete_flow_suggestion
         ))
+        .routes(routes!(flow_suggestions::simulate_flow_suggestion))
+        .routes(routes!(flow_apply::apply_flow_suggestion))
+        .routes(routes!(flow_apply::enforce_flow_suggestion))
+        .routes(routes!(flow_apply::flow_suggestion_manifest))
         .routes(routes!(r::list_ha_groups, ha_groups::create_ha_group))
         .routes(routes!(
             r::get_ha_group,

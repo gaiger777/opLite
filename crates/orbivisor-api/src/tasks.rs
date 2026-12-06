@@ -825,7 +825,7 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
         // 인증서 하나에 주문 하나(계획 73 §11.2), 적용 묶음 하나에 적용 하나(대상 — 묶음 또는 계획)
         TaskOp::AcmeOrder { .. } | TaskOp::Apply { .. } => return Some(target),
         // 제안 하나에 셈 하나씩 차례로(고치기가 앞 셈을 기다린다 — 계획 89-6)
-        TaskOp::FlowSuggest => return Some(target),
+        TaskOp::FlowSuggest | TaskOp::FlowSuggestionApply => return Some(target),
         // VMware 이전 Task는 항목(`vmware-vm`)의 줄에서 차례로 — 같은 VM의 회차·정리가 겹치지 않는다(계획 72).
         TaskOp::VmwareSync { .. }
         | TaskOp::VmwareCutover
@@ -1201,6 +1201,9 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool) {
     if task.spec.op == TaskOp::FlowSuggest {
         crate::flow_suggestions::failed(&ctx.cluster, task.spec.target, error).await;
     }
+    if task.spec.op == TaskOp::FlowSuggestionApply {
+        crate::flow_apply::failed(&ctx.cluster, task).await;
+    }
     if matches!(
         task.spec.op,
         TaskOp::VolumeCreate
@@ -1538,6 +1541,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::FlowSuggest => {
             let api = ctx.config.api.clone().ok_or("this node runs no API")?;
             return Box::pin(crate::flow_suggestions::compute(&api, id)).await;
+        }
+        // 흐름 제안 적용(계획 89-7): 받은 API 노드에서 요청한 주체로 그룹·NIC를 쓰고, 실패하면 되돌린다.
+        TaskOp::FlowSuggestionApply => {
+            let api = ctx.config.api.clone().ok_or("this node runs no API")?;
+            return Box::pin(crate::flow_apply::run(&api, task)).await;
         }
     };
     done.map(|()| None)

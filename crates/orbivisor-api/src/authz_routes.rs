@@ -365,6 +365,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/security-groups", Root(NetworkConfig)),
     ("GET", "/security-groups/{key}", Root(ClusterRead)),
     ("GET", "/security-groups/{key}/hits", Root(ClusterRead)),
+    ("POST", "/security-groups/-simulate", Handler),
     ("PATCH", "/security-groups/{key}", Root(NetworkConfig)),
     ("DELETE", "/security-groups/{key}", Root(NetworkConfig)),
     // HA·배치
@@ -758,6 +759,10 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/flow-suggestions/{key}", Handler),
     ("PATCH", "/flow-suggestions/{key}", Handler),
     ("DELETE", "/flow-suggestions/{key}", Handler),
+    ("POST", "/flow-suggestions/{key}/simulate", Handler),
+    ("POST", "/flow-suggestions/{key}/apply", Handler),
+    ("POST", "/flow-suggestions/{key}/enforce", Handler),
+    ("GET", "/flow-suggestions/{key}/manifest", Handler),
     // 이미지 카탈로그
     ("GET", "/image-catalog", Root(SystemRead)),
     ("POST", "/image-catalog", Root(ClusterAdmin)),
