@@ -56,6 +56,10 @@ import accessCreateEn from "@/accounts/create/i18n/en.json";
 import accessCreateKo from "@/accounts/create/i18n/ko.json";
 import netCreateEn from "@/networks/create/i18n/en.json";
 import netCreateKo from "@/networks/create/i18n/ko.json";
+import certCreateEn from "@/certs/create/i18n/en.json";
+import certCreateKo from "@/certs/create/i18n/ko.json";
+import connCreateEn from "@/remotes/create/i18n/en.json";
+import connCreateKo from "@/remotes/create/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -119,6 +123,9 @@ it("has the same keys in every language", () => {
     [storageCreateEn, storageCreateKo, "storageCreate"],
     // 네트워크 만들기 흐름(CX-4 — `networks/create/strings.ts`)
     [netCreateEn, netCreateKo, "netCreate"],
+    // 인증서·연결 만들기 흐름(CX-8 — `certs/create/load.ts`·`remotes/create/load.ts`)
+    [certCreateEn, certCreateKo, "certCreate"],
+    [connCreateEn, connCreateKo, "connCreate"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

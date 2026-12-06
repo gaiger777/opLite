@@ -2668,7 +2668,6 @@
     "fingerprint": "CA fingerprint",
     "confirmFingerprint": "This matches the CA fingerprint under Settings › Certificates of the remote cluster.",
     "token": "API token",
-    "tokenHint": "Create it on the API tokens page of the remote cluster and paste it here. This cluster can do there only what that token's user may do.",
     "tokenSaved": "A token is saved. Leave this empty to keep it.",
     "cluster": "Cluster",
     "version": "Version",
@@ -2681,7 +2680,6 @@
     "memoryValue": "{{gib}} GiB",
     "reachable": "Reachable",
     "unreachable": "Unreachable",
-    "created": "Added remote cluster {{name}}.",
     "saved": "Saved remote cluster {{name}}.",
     "deleted": "Deleted remote cluster {{name}}.",
     "refreshFailed": "Could not refresh {{name}}: {{error}}",
@@ -2693,7 +2691,6 @@
       "probe": "Could not get the CA: {{error}}",
       "probeFirst": "Get the CA of this URL first.",
       "confirm": "Check the fingerprint against the remote cluster and confirm it.",
-      "token": "Enter an API token of the remote cluster.",
       "tokenAgain": "Enter the API token again: the URL or CA changed."
     },
     "manageHint": "Add, change or remove the remote clusters this cluster can see. Their status and VMs are in the Remote replication tab.",
@@ -6336,8 +6333,7 @@
     },
     "remotes": {
       "intro": "Orbivisor clusters at other sites, and the backup schedules that send copies there. If this whole site is lost, you can restore on the remote cluster.",
-      "empty": "Register an Orbivisor cluster at another site to send backup copies there. If this cluster is the standby site, register the main site and use a DR plan to bring its VMs back up here.",
-      "name": "The name this cluster uses for the remote cluster, such as dr-site. It cannot be changed later."
+      "empty": "Register an Orbivisor cluster at another site to send backup copies there. If this cluster is the standby site, register the main site and use a DR plan to bring its VMs back up here."
     },
     "fip": {
       "intro": "A floating IP (external address) ties one address of an external network to one private VM, so the outside can reach that VM directly (for example, to publish a web server). A private-range address on the external network works too.",

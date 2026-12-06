@@ -1,0 +1,28 @@
+{
+  "connCreate": {
+    "remote": {
+      "urlHint": "원격 클러스터 노드 하나의 주소입니다. 예: https://10.0.0.5:8006. 치기를 멈추면 CA를 바로 받아 옵니다.",
+      "tokenHint": "원격 클러스터에서 설정 › API 토큰으로 가 토큰을 만들어 여기 붙여 넣습니다. 그 토큰 주인의 역할만큼만 이 클러스터가 그곳에서 일할 수 있습니다.",
+      "probing": "이 URL의 CA를 받는 중…",
+      "probeAgain": "CA 다시 받기",
+      "normalized": "{{url}}(으)로 저장합니다",
+      "why": {
+        "name": "URL에서"
+      },
+      "errors": {
+        "url": "원격 클러스터 노드의 URL을 넣으세요.",
+        "token": "원격 클러스터의 API 토큰을 넣으세요."
+      },
+      "created": "원격 클러스터 {{name}}을(를) 추가했습니다.",
+      "nameHelp": "이 클러스터에서 원격 클러스터를 부를 이름입니다. 예: dr-site. 만든 뒤에는 바꿀 수 없습니다."
+    },
+    "vmware": {
+      "trust": "vCenter·ESXi가 보이는 지문과 견주어 보았고 이 인증서를 믿습니다.",
+      "trustFirst": "지문을 견주어 보고 인증서를 믿는다고 체크하세요.",
+      "why": {
+        "name": "호스트에서",
+        "port": "vCenter·ESXi의 HTTPS 포트"
+      }
+    }
+  }
+}

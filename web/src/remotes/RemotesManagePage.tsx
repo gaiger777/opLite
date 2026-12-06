@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -20,8 +20,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/i18n/errors";
+import { useCreateParam } from "@/lib/createParam";
 import { type RemoteView, useRemotes } from "@/remotes/remotes";
-import { validName } from "@/vms/form";
+
+// 더하기 빠른 카드(만들기 개편 CX-8) — 조각과 문구는 처음 펼칠 때 받는다.
+const QuickRemote = lazy(() => import("@/remotes/create/load").then((m) => m.loadQuickRemote()));
 
 /**
  * 백업·복구 › 원격 클러스터·복제 › 원격 클러스터(admin, 예전 설정 › 원격 클러스터): 주소·CA 지문·토큰을 더하고 고치고
@@ -31,7 +34,9 @@ export function RemotesManagePage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const remotes = useRemotes();
-  const [dialog, setDialog] = useState<{ remote: RemoteView | null } | null>(null);
+  const [editing, setEditing] = useState<RemoteView | null>(null);
+  // 빠른 카드: 한 번 펼치면 남겨 둔다(접어도 값이 남게) — 없음은 아직 펼친 적 없음
+  const [adding, setAdding] = useState<boolean | null>(null);
   const [deleting, setDeleting] = useState<RemoteView | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
@@ -39,6 +44,13 @@ export function RemotesManagePage() {
   const state = useTableState("remotes");
   const navigate = useNavigate();
   const list = remotes.data ?? [];
+  const add = (el?: HTMLElement) => {
+    if (el) {
+      opener.current = el;
+    }
+    setAdding(true);
+  };
+  useCreateParam(() => add(), true);
   const reach = [t("remotes.reachable"), t("remotes.unreachable")];
   const columns: Column<RemoteView>[] = [
     {
@@ -91,7 +103,7 @@ export function RemotesManagePage() {
               label: t("table.edit"),
               onSelect: (el) => {
                 opener.current = el;
-                setDialog({ remote });
+                setEditing(remote);
               },
             },
             {
@@ -118,17 +130,27 @@ export function RemotesManagePage() {
         help="remotes"
         intro={t("remotes.manageHint")}
         actions={
-          <Button
-            onClick={(e) => {
-              opener.current = e.currentTarget;
-              setDialog({ remote: null });
-            }}
-          >
+          <Button aria-expanded={adding === true} onClick={(e) => add(e.currentTarget)}>
             <Plus />
             {t("remotes.add")}
           </Button>
         }
       />
+      {adding !== null && (
+        <Suspense fallback={null}>
+          <QuickRemote
+            open={adding}
+            onOpenChange={(open) => {
+              setAdding(open);
+              if (!open) {
+                setTimeout(() => opener.current?.isConnected && opener.current.focus());
+              }
+            }}
+            taken={list.map((r) => r.name)}
+            onDone={changed}
+          />
+        </Suspense>
+      )}
       <DataTable
         id="remotes"
         labelledBy="remotes-title"
@@ -148,12 +170,7 @@ export function RemotesManagePage() {
             diagram="replicationDr"
             help="remotes.page"
             action={
-              <Button
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setDialog({ remote: null });
-                }}
-              >
+              <Button onClick={(e) => add(e.currentTarget)}>
                 <Plus />
                 {t("remotes.addTitle")}
               </Button>
@@ -161,11 +178,11 @@ export function RemotesManagePage() {
           />
         }
       />
-      {dialog && (
+      {editing && (
         <RemoteDialog
-          remote={dialog.remote}
+          remote={editing}
           returnFocus={opener}
-          onClose={() => setDialog(null)}
+          onClose={() => setEditing(null)}
           onDone={changed}
         />
       )}
@@ -194,8 +211,8 @@ interface Probe {
 }
 
 /**
- * 원격 추가(`remote`가 null)와 고치기. 브라우저는 다른 출처의 CA를 읽지 못하므로 서버(`/remotes/probe`)가
- * 받아 온 지문을 보이고 사람이 원격 클러스터에서 확인하게 한다. 고칠 때는 저장된 URL·지문으로 시작하고,
+ * 원격 고치기(더하기는 빠른 카드 — `remotes/create/remote.tsx`). 브라우저는 다른 출처의 CA를 읽지 못하므로 서버(`/remotes/probe`)가
+ * 받아 온 지문을 보이고 사람이 원격 클러스터에서 확인하게 한다. 저장된 URL·지문으로 시작하고,
  * URL이 바뀌면 CA를 다시 받는다. 토큰은 비우면 저장된 것을 두되, URL이나 지문이 바뀌면 다시 받는다(서버 규칙).
  */
 function RemoteDialog({
@@ -204,17 +221,17 @@ function RemoteDialog({
   onClose,
   onDone,
 }: {
-  remote: RemoteView | null;
+  remote: RemoteView;
   returnFocus: RefObject<HTMLElement | null>;
   onClose(): void;
   onDone(): Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState(remote?.url ?? "");
-  const [probe, setProbe] = useState<Probe | null>(
-    remote && { url: remote.url, ca_fingerprint: remote.ca_fingerprint },
-  );
+  const [url, setUrl] = useState(remote.url);
+  const [probe, setProbe] = useState<Probe | null>({
+    url: remote.url,
+    ca_fingerprint: remote.ca_fingerprint,
+  });
   const [probing, setProbing] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [token, setToken] = useState("");
@@ -222,10 +239,7 @@ function RemoteDialog({
   const [probeError, setProbeError] = useState<string | null>(null);
   // 저장된 URL·지문 그대로면 이미 확인한 것이다.
   const same =
-    remote !== null &&
-    probe !== null &&
-    probe.url === remote.url &&
-    probe.ca_fingerprint === remote.ca_fingerprint;
+    probe !== null && probe.url === remote.url && probe.ca_fingerprint === remote.ca_fingerprint;
 
   async function getCa() {
     setProbing(true);
@@ -245,16 +259,13 @@ function RemoteDialog({
 
   async function submit() {
     const found: Record<string, string> = {};
-    if (!remote && !validName(name)) {
-      found.name = "forms.name";
-    }
     if (!probe) {
       found.url = "remotes.errors.probeFirst";
     } else if (!same && !confirmed) {
       found.confirm = "remotes.errors.confirm";
     }
     if (token.trim() === "" && !same) {
-      found.token = remote ? "remotes.errors.tokenAgain" : "remotes.errors.token";
+      found.token = "remotes.errors.tokenAgain";
     }
     setErrors(found);
     if (Object.keys(found).length > 0 || !probe) {
@@ -266,43 +277,20 @@ function RemoteDialog({
       ...(token.trim() !== "" && { token: token.trim() }),
     };
     // 상태를 모을 때마다 revision이 바뀌므로 If-Match 없이 보낸다(서버가 지금 것에 쓴다).
-    if (remote) {
-      await call(api.PUT("/remotes/{key}", { params: { path: { key: remote.name } }, body }));
-      toast.success(t("remotes.saved", { name: remote.name }));
-    } else {
-      await call(api.POST("/remotes", { body: { name, ...body } }));
-      toast.success(t("remotes.created", { name }));
-    }
+    await call(api.PUT("/remotes/{key}", { params: { path: { key: remote.name } }, body }));
+    toast.success(t("remotes.saved", { name: remote.name }));
     await onDone();
   }
 
   return (
     <FormDialog
-      title={remote ? t("remotes.editTitle", { name: remote.name }) : t("remotes.addTitle")}
+      title={t("remotes.editTitle", { name: remote.name })}
       description={t("remotes.addDescription")}
-      submitLabel={remote ? t("common.save") : t("remotes.add")}
+      submitLabel={t("common.save")}
       returnFocus={returnFocus}
       onClose={onClose}
       onSubmit={submit}
     >
-      {!remote && (
-        <Field
-          id="remote-name"
-          label={t("common.name")}
-          error={errors.name}
-          help={t("help.remotes.name")}
-        >
-          {(a11y) => (
-            <Input
-              id="remote-name"
-              autoComplete="off"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              {...a11y}
-            />
-          )}
-        </Field>
-      )}
       <Field
         id="remote-url"
         label={t("remotes.url")}
@@ -373,7 +361,7 @@ function RemoteDialog({
         id="remote-token"
         label={t("remotes.token")}
         error={errors.token}
-        help={t(remote ? "remotes.tokenSaved" : "remotes.tokenHint")}
+        help={t("remotes.tokenSaved")}
         info="remotes.token"
       >
         {(a11y) => (
