@@ -236,6 +236,7 @@ impl AlertCondition {
             | Self::VmMetric { .. }
             | Self::PoolUsage { .. }
             | Self::VmFailed
+            | Self::FlowDenied { .. }
             | Self::CertificateExpiring { .. }
             | Self::TaskFailed { .. }
             | Self::HaRecovery => Locality::Node,
@@ -408,6 +409,10 @@ fn shape(
         // 용량 조건(계획 81)은 리더가 미리 고를 때·1시간마다 한 번 보는 판정이라 다른 잎과 같은 때에 맞춰 보지 않는다.
         if c.is_capacity() || c.is_overcommit() {
             return Err(AlertRuleError::TreeCapacity(c.kind()).at(path));
+        }
+        // 흐름 조건(계획 89)은 VM 노드의 수집기 분 칸으로 1분마다 세는 값이라 트리의 잎 세계(`NodeWorld`)에 없다.
+        if c.is_flow() {
+            return Err(AlertRuleError::TreeFlow(c.kind()).at(path));
         }
         if c.is_event() {
             if t.for_secs != 0 {

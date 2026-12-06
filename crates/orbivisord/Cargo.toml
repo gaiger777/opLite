@@ -155,6 +155,7 @@ clap.workspace = true
 futures-util.workspace = true
 hex.workspace = true
 libc.workspace = true
+lz4_flex.workspace = true
 openraft.workspace = true
 orbivisor-api.workspace = true
 orbivisor-cluster.workspace = true
@@ -165,6 +166,7 @@ orbivisor-reconciler.workspace = true
 # `orbivisord backup-serve` 헬퍼(계획 68)
 orbivisor-store.workspace = true
 orbivisor-types.workspace = true
+redb.workspace = true
 reqwest.workspace = true
 rust-embed.workspace = true
 rustix.workspace = true

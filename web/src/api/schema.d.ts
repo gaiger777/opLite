@@ -2484,6 +2484,44 @@ export interface paths {
         patch: operations["patch_flow_watch"];
         trace?: never;
     };
+    "/flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 흐름 표: 범위의 VM이 기록한 새 연결을 시간 칸(UTC 정시) 단위 기간으로 합쳐 묶기대로 접는다(수가 큰 것부터). 흐름 줄은 기록한 VM의
+         *     `network.flows`가 있는 것만, 볼 수 없는 상대 VM은 `vm_hidden`. 모든 노드에 묻고 답하지 않은 노드는 `incomplete_nodes`. 모든
+         *     노드가 `flow-observe`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        get: operations["list_flows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flows/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** "지금" 흐름: 노드 메모리의 분 칸(최근 `minutes`분, 기본 60)을 분 단위로. 범위·거르기·권한은 `GET /flows`와 같다(`from`·`to`는 쓰지 않음). */
+        get: operations["live_flows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/folders": {
         parameters: {
             query?: never;
@@ -4524,6 +4562,26 @@ export interface paths {
          *     쓰고, 그 사이 바뀌었으면 다시 읽어 바꾼다.
          */
         patch: operations["patch_security_group"];
+        trace?: never;
+    };
+    "/security-groups/{key}/hits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 보안 그룹의 규칙마다 허용·막음·막을 뻔함 수와 마지막 맞음, 그룹 NIC의 기본 들어오기 막기 수. 관측 NIC에서만 기록되므로 센 NIC 수와
+         *     그룹 NIC 수를 함께 준다. 모든 노드가 `flow-observe`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        get: operations["security_group_hits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/settings": {
@@ -7516,6 +7574,20 @@ export interface components {
             days: number;
             /** @enum {string} */
             kind: "token_expiring";
+        } | {
+            /** @enum {string} */
+            kind: "flow_denied";
+            /**
+             * Format: int32
+             * @default 1
+             */
+            min: number;
+            verdict?: components["schemas"]["FlowDeniedVerdict"];
+            /**
+             * Format: int32
+             * @default 300
+             */
+            within_secs: number;
         };
         /**
          * @description 비교
@@ -11230,6 +11302,67 @@ export interface components {
             /** Format: int64 */
             used: number;
         };
+        /**
+         * @description `flow_denied`가 세는 판정
+         * @enum {string}
+         */
+        FlowDeniedVerdict: "deny" | "would_deny";
+        /**
+         * @description 새 연결의 방향(기록한 NIC 쪽에서)
+         * @enum {string}
+         */
+        FlowDir: "in" | "out";
+        /**
+         * @description 흐름 질의의 묶기: 줄 열쇠로 남길 칸. 빠진 칸은 그 줄에서 없음이고 수는 더한다.
+         *
+         *     | 값 | 열쇠 |
+         *     |---|---|
+         *     | `flow`(기본) | VM·NIC·방향·상대·프로토콜·포트·판정·규칙 — 접지 않은 흐름 |
+         *     | `peer` | VM·방향·상대 — 누구와 말하나 |
+         *     | `port` | VM·방향·프로토콜·포트·판정 — 어느 서비스로 |
+         *     | `vm_pair` | VM·방향·상대·프로토콜·포트 — VM 사이 선(상대는 `peer_ref`로 VM을 잇는다) |
+         *     | `rule` | 방향·판정·규칙 — 규칙마다 |
+         * @enum {string}
+         */
+        FlowGroupBy: "flow" | "peer" | "port" | "vm_pair" | "rule";
+        /** @description 흐름 질의 답의 한 줄. 열쇠 칸은 묶기([`FlowGroupBy`])가 남긴 것만 있고, 값은 그 열쇠로 접은 칸들의 합. */
+        FlowRow: {
+            /**
+             * Format: int64
+             * @description 기록된 새 연결 수
+             */
+            count: number;
+            dir?: components["schemas"]["FlowDir"];
+            /**
+             * Format: int64
+             * @description 처음·마지막 기록 시각(유닉스 밀리초)
+             */
+            first_ms: number;
+            /** @description 접은 칸 가운데 열쇠 상한으로 상대를 접은 칸이 있음 */
+            folded?: boolean;
+            /** Format: int64 */
+            last_ms: number;
+            /** Format: int32 */
+            nic?: number;
+            /**
+             * @description 상대 주소(`/32`·`/128`, 접힌 칸은 `/24`·`/64`). 상대를 남기는 묶기인데 없으면 다 접힌 칸(어디든)
+             * @example 10.0.0.5/32
+             */
+            peer?: string;
+            /** @description 기록 때 푼 상대(같은 상대 주소의 칸 가운데 마지막 것). 보는 사람이 볼 수 없는 VM이면 `vm_hidden`(id·NIC 없음) */
+            peer_ref?: components["schemas"]["PeerRef"];
+            /** Format: int32 */
+            port?: number;
+            /** Format: int32 */
+            proto?: number;
+            /** @example 0c1d2e3f4a5b.0 */
+            rule?: string;
+            /** @description 접은 칸 가운데 상한으로 놓친 기록이 있던 칸이 있음 */
+            sampled?: boolean;
+            verdict?: components["schemas"]["Verdict"];
+            /** Format: uuid */
+            vm?: string;
+        };
         /** @description 관측 NIC가 있는 노드 하나 */
         FlowWatchNode: {
             /**
@@ -11317,6 +11450,31 @@ export interface components {
              * @default []
              */
             nodes: components["schemas"]["FlowWatchNode"][];
+        };
+        /** @description 흐름 질의의 답 */
+        FlowsResponse: {
+            /**
+             * Format: int64
+             * @description 실제로 읽은 범위(시간 칸 경계 — `live`면 분 경계)
+             */
+            from_ms: number;
+            group_by: components["schemas"]["FlowGroupBy"];
+            /** @description 답하지 않은 노드(그 노드에 기록된 흐름은 빠짐) */
+            incomplete_nodes: string[];
+            live: boolean;
+            /** @description 수가 큰 것부터 `limit`줄 */
+            rows: components["schemas"]["FlowRow"][];
+            /** Format: int64 */
+            to_ms: number;
+            /** @description `limit`이나 노드 답 상한으로 줄을 뺐음 */
+            truncated: boolean;
+            /**
+             * Format: int64
+             * @description 노드 파일 상한으로 이 시각 앞의 시간 칸을 지운 노드가 있음
+             */
+            truncated_before_ms?: number;
+            /** @description 범위에서 볼 수 있는 VM 수 */
+            vms: number;
         };
         /** @description 폴더 하나(또는 트리의 루트)의 개수 */
         FolderCounts: {
@@ -17877,6 +18035,25 @@ export interface components {
             /** Format: float */
             p95?: number | null;
         };
+        /**
+         * @description 풀린 상대의 종류(설계 §6.3)
+         * @enum {string}
+         */
+        PeerKind: "vm" | "vm_hidden" | "lb" | "lb_monitor" | "router" | "node" | "external" | "external_private" | "unknown";
+        /** @description 풀린 상대 */
+        PeerRef: {
+            /**
+             * Format: uuid
+             * @description VM·LB·라우터·노드 id
+             */
+            id?: string;
+            kind: components["schemas"]["PeerKind"];
+            /**
+             * Format: int32
+             * @description VM이면 그 NIC 순번
+             */
+            nic?: number;
+        };
         /** @description 실행 중에 적용하지 못해 다음 재시작 때 적용할 변경 하나 */
         PendingChange: {
             /** @description 이유의 자세한 설명(예: 실패한 까닭) */
@@ -21843,6 +22020,19 @@ export interface components {
              */
             remote_group?: string;
         };
+        /** @description 규칙 하나의 맞은 수 */
+        RuleHits: {
+            /** Format: int64 */
+            allowed: number;
+            /** Format: int64 */
+            denied: number;
+            /** Format: int64 */
+            last_ms?: number;
+            /** @description 규칙 번호(1부터 — `security-group get`·`rule rm`과 같다) */
+            rule: number;
+            /** Format: int64 */
+            would_deny: number;
+        };
         /**
          * @description 배치 규칙의 종류
          * @enum {string}
@@ -22125,6 +22315,26 @@ export interface components {
             totp?: string;
             /** @description 패스키 응답(`navigator.credentials.get`) */
             webauthn?: components["schemas"]["AssertionCredential"];
+        };
+        /** @description 보안 그룹 규칙 맞은 수(관측 NIC에서만 센다) */
+        SecurityGroupHits: {
+            /** @description 지금 관측되는(기록이 켜진) 그룹 NIC 수 — 이 NIC들만 센다 */
+            counted_nics: number;
+            /** @description 그룹을 건 NIC에서 맞는 들어오기 규칙이 없어 막은(기록만이면 막을 뻔한) 수 */
+            default_in: components["schemas"]["VerdictCounts"];
+            /** Format: int64 */
+            from_ms: number;
+            group: string;
+            incomplete_nodes: string[];
+            mode: components["schemas"]["SecurityGroupMode"];
+            /** @description 규칙마다(그룹의 규칙 차례 그대로 — 맞은 수 0인 규칙도) */
+            rules: components["schemas"]["RuleHits"][];
+            /** Format: int64 */
+            to_ms: number;
+            /** @description 그룹을 건 NIC 수(템플릿·사용자 모드 NAT 빼고) */
+            total_nics: number;
+            /** Format: int64 */
+            truncated_before_ms?: number;
         };
         /**
          * @description 보안 그룹의 집행 모드(계획 89 §7.2)
@@ -25053,6 +25263,34 @@ export interface components {
             libdir?: string;
             /** @description 서버 인증서의 SHA-1 썸프린트(VDDK가 받는 꼴, 대문자 콜론 구분). 만들 때 서버가 잰다. */
             thumbprint_sha1: string;
+        };
+        /**
+         * @description 새 연결 하나의 판정
+         * @enum {string}
+         */
+        Verdict: "allow" | "deny" | "would_deny" | "observe";
+        /** @description 판정마다 센 새 연결과 마지막 시각(규칙 맞은 수) */
+        VerdictCounts: {
+            /**
+             * Format: int64
+             * @description 허용(`allow`)
+             */
+            allowed: number;
+            /**
+             * Format: int64
+             * @description 막음(`deny`)
+             */
+            denied: number;
+            /**
+             * Format: int64
+             * @description 마지막 기록 시각(유닉스 밀리초)
+             */
+            last_ms?: number;
+            /**
+             * Format: int64
+             * @description 막을 뻔함(기록만 — `would_deny`)
+             */
+            would_deny: number;
         };
         /** @enum {string} */
         VerifyMode: "full" | "metadata";
@@ -31464,6 +31702,112 @@ export interface operations {
             };
         };
     };
+    list_flows: {
+        parameters: {
+            query?: {
+                /** @description 이 VM(이름 또는 id) */
+                vm?: string;
+                /** @description 이 VM 폴더(id)와 그 하위 폴더의 VM */
+                folder?: string;
+                /** @description 이 네트워크(이름 또는 id)에 붙은 NIC */
+                network?: string;
+                /** @description 이 보안 그룹(이름 또는 id)을 건 NIC */
+                security_group?: string;
+                /** @description 시작(유닉스 밀리초, 기본 `to` − 24시간). 시간 칸(UTC 정시) 단위로 자른다 — `live`는 쓰지 않는다. */
+                from?: number;
+                /** @description 끝(유닉스 밀리초, 기본 지금). 기간은 90일까지 */
+                to?: number;
+                /** @description `live`의 최근 분 수(1~60, 기본 60) */
+                minutes?: number;
+                dir?: "in" | "out";
+                /** @description 판정(쉼표로 여럿: `allow`·`deny`·`would_deny`·`observe`) */
+                verdict?: string;
+                /** @description 프로토콜: `tcp`·`udp`·`icmp`·`icmpv6` 또는 번호 */
+                proto?: string;
+                /** @description tcp·udp 목적지 포트, icmp 형 */
+                port?: number;
+                /** @description 묶기(기본 `flow`) */
+                group_by?: "flow" | "peer" | "port" | "vm_pair" | "rule";
+                /** @description 줄 수(1~10000, 기본 1000) — 수가 큰 것부터 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowsResponse"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    live_flows: {
+        parameters: {
+            query?: {
+                /** @description 이 VM(이름 또는 id) */
+                vm?: string;
+                /** @description 이 VM 폴더(id)와 그 하위 폴더의 VM */
+                folder?: string;
+                /** @description 이 네트워크(이름 또는 id)에 붙은 NIC */
+                network?: string;
+                /** @description 이 보안 그룹(이름 또는 id)을 건 NIC */
+                security_group?: string;
+                /** @description 시작(유닉스 밀리초, 기본 `to` − 24시간). 시간 칸(UTC 정시) 단위로 자른다 — `live`는 쓰지 않는다. */
+                from?: number;
+                /** @description 끝(유닉스 밀리초, 기본 지금). 기간은 90일까지 */
+                to?: number;
+                /** @description `live`의 최근 분 수(1~60, 기본 60) */
+                minutes?: number;
+                dir?: "in" | "out";
+                /** @description 판정(쉼표로 여럿: `allow`·`deny`·`would_deny`·`observe`) */
+                verdict?: string;
+                /** @description 프로토콜: `tcp`·`udp`·`icmp`·`icmpv6` 또는 번호 */
+                proto?: string;
+                /** @description tcp·udp 목적지 포트, icmp 형 */
+                port?: number;
+                /** @description 묶기(기본 `flow`) */
+                group_by?: "flow" | "peer" | "port" | "vm_pair" | "rule";
+                /** @description 줄 수(1~10000, 기본 1000) — 수가 큰 것부터 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowsResponse"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_folders: {
         parameters: {
             query?: {
@@ -36187,6 +36531,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_SecurityGroupSpec_SecurityGroupStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    security_group_hits: {
+        parameters: {
+            query?: {
+                /** @description 시작(유닉스 밀리초, 기본 `to` − 24시간) */
+                from?: number;
+                /** @description 끝(유닉스 밀리초, 기본 지금) */
+                to?: number;
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityGroupHits"];
                 };
             };
             "4XX": {

@@ -105,6 +105,8 @@ pub struct PeerService {
     exports: Option<Arc<dyn ExportSource>>,
     /// 이 노드 계량기의 열린 칸(계획 87-3). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     open_usage: Option<Arc<dyn OpenUsageSource>>,
+    /// 이 노드의 흐름 보관(계획 89-5). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
+    flows: Option<Arc<dyn crate::flows::FlowSource>>,
     /// Raft·리스가 아닌 처리(마이그레이션 받기, 콘솔 중계, UEFI 변수·감사 로그·지표 읽기)를 돌릴
     /// 실행기. 없으면 서버의 실행기에서 돈다.
     work: Option<Handle>,
@@ -133,6 +135,7 @@ impl PeerService {
             ai: None,
             exports: None,
             open_usage: None,
+            flows: None,
             work: None,
         }
     }
@@ -209,6 +212,12 @@ impl PeerService {
     /// 이 노드 계량기의 열린 칸(계획 87-3 `ReadOpenUsage`)을 `source`로 읽는다. 없으면 `unimplemented`로 거부한다.
     pub fn with_open_usage(mut self, source: Arc<dyn OpenUsageSource>) -> Self {
         self.open_usage = Some(source);
+        self
+    }
+
+    /// 이 노드의 흐름 보관(계획 89-5 `ReadFlows`)을 `source`로 읽는다. 없으면 `unimplemented`로 거부한다.
+    pub fn with_flows(mut self, source: Arc<dyn crate::flows::FlowSource>) -> Self {
+        self.flows = Some(source);
         self
     }
 
@@ -761,6 +770,27 @@ impl Peer for PeerService {
         Ok(Response::new(OpenUsageReply {
             slots: source.open_usage(&vms),
         }))
+    }
+
+    async fn read_flows(
+        &self,
+        req: Request<crate::flows::ReadFlowsRequest>,
+    ) -> Result<Response<crate::flows::ReadFlowsReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .flows
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not keep flows"))?;
+        let r = req.into_inner();
+        let reply = self
+            .offload(async move {
+                tokio::task::spawn_blocking(move || source.read(&r))
+                    .await
+                    .map_err(|e| e.to_string())?
+            })
+            .await?
+            .map_err(Status::internal)?;
+        Ok(Response::new(reply))
     }
 
     type UefiVarsStream = ReceiverStream<Result<UefiVarsChunk, Status>>;

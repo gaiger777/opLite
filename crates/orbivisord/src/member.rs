@@ -753,6 +753,12 @@ impl Member {
                 .as_ref()
                 .map(|p| p.vars_template.clone()),
         };
+        // 흐름 보관(계획 89-5): `{data_dir}/flows.redb`와 수집기의 분 칸. 노드 사이 RPC(`ReadFlows`)·API·경보 `flow_denied`가 읽고
+        // 수집 에이전트(Linux)가 쓴다. 수집기가 없는 노드도 보관을 열어 둔다(지난 기록·빈 답).
+        let flow_node = Arc::new(crate::flows::query::FlowNode::open(
+            &config.data_dir,
+            config.flows.store_limits(),
+        ));
         // VM 사용량 계량기(계획 87-3): 표본기가 읽기를 넘기고, reconciler·마이그레이션 원본이 끄기 직전에 마지막으로
         // 읽고, 노드 사이 RPC가 열린 칸을 읽는다. 체크포인트·대기열은 `{data_dir}/metering`.
         let host_probe = metrics_host::native();
@@ -792,6 +798,7 @@ impl Member {
             .with_alerts(Arc::new(alert_book.clone()))
             .with_metrics(metrics_source.clone())
             .with_open_usage(meter_collector.clone())
+            .with_flows(flow_node.clone())
             .with_fence(fence_source)
             .with_placement(placement_source)
             .with_ceph(ceph_source)
@@ -840,6 +847,7 @@ impl Member {
             state.audit = audit;
             state.metrics = Some(metrics_source);
             state.open_usage = Some(meter_collector.clone());
+            state.flows = Some(flow_node.clone());
             state.alerts = Some(alert_book);
             state.guest = Some(guest.clone());
             state.file_restore = file_sessions.clone();
@@ -908,7 +916,13 @@ impl Member {
         #[cfg(target_os = "linux")]
         let flows = on(&rt.work, || {
             firewall.as_ref().and_then(|_| {
-                crate::flows::FlowAgent::spawn(cluster.clone(), config, tag.clone(), ovn.clone())
+                crate::flows::FlowAgent::spawn(
+                    cluster.clone(),
+                    config,
+                    tag.clone(),
+                    ovn.clone(),
+                    flow_node.clone(),
+                )
             })
         });
         // 장치를 만들거나 지우면 곧바로 브리지 목록을 기록한다(아래 주기 갱신을 기다리지 않는다).

@@ -36,6 +36,7 @@ mod fence;
 pub mod file_restore;
 mod firmware;
 mod flow_watches;
+mod flows;
 mod folders;
 mod forecast;
 mod guest;
@@ -436,6 +437,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             flow_watches::list_flow_watches,
             flow_watches::create_flow_watch
         ))
+        .routes(routes!(flows::list_flows))
+        .routes(routes!(flows::live_flows))
+        .routes(routes!(flows::security_group_hits))
         .routes(routes!(
             flow_watches::get_flow_watch,
             flow_watches::patch_flow_watch,

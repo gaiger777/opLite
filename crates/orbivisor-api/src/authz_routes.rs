@@ -364,6 +364,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/security-groups", Root(ClusterRead)),
     ("POST", "/security-groups", Root(NetworkConfig)),
     ("GET", "/security-groups/{key}", Root(ClusterRead)),
+    ("GET", "/security-groups/{key}/hits", Root(ClusterRead)),
     ("PATCH", "/security-groups/{key}", Root(NetworkConfig)),
     ("DELETE", "/security-groups/{key}", Root(NetworkConfig)),
     // HA·배치
@@ -748,6 +749,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/flow-watches/{key}", Handler),
     ("PATCH", "/flow-watches/{key}", Handler),
     ("DELETE", "/flow-watches/{key}", Handler),
+    // 흐름 읽기(계획 89-5): 기록한 VM마다 `network.flows`(핸들러가 줄을 거름), 규칙 맞은 수는 그룹 읽기와 같다.
+    ("GET", "/flows", List),
+    ("GET", "/flows/live", List),
     // 이미지 카탈로그
     ("GET", "/image-catalog", Root(SystemRead)),
     ("POST", "/image-catalog", Root(ClusterAdmin)),

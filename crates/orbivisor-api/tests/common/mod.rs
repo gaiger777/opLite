@@ -8,6 +8,7 @@ pub mod collector;
 pub mod esxi;
 pub mod fake_apt;
 pub mod file_restore;
+pub mod flows;
 pub mod idp;
 pub mod ldap;
 pub mod promtext;

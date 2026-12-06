@@ -571,10 +571,13 @@ impl Engine {
             .filter(|r| {
                 matches!(
                     r.spec.condition,
-                    AlertCondition::VmMetric { .. } | AlertCondition::VmFailed
+                    AlertCondition::VmMetric { .. }
+                        | AlertCondition::VmFailed
+                        | AlertCondition::FlowDenied { .. }
                 )
             })
             .collect();
+        let now = self.clock.now_ms();
         if !vm_rules.is_empty() {
             let all = self.cluster().list::<VmSpec>().map(|(_, v)| v);
             complete &= all.is_ok();
@@ -615,6 +618,23 @@ impl Engine {
                         AlertCondition::VmFailed => {
                             let failed = vm.status.phase == VmPhase::Failed;
                             out.push((r, subject.clone(), Some(Observation::new(failed, None))));
+                        }
+                        // 흐름 수집기의 분 칸(계획 89 §9.4): 수집기가 없으면 값을 모른다.
+                        AlertCondition::FlowDenied {
+                            verdict,
+                            min,
+                            within_secs,
+                        } => {
+                            let seen = self.state.flows.as_ref().and_then(|f| {
+                                f.recent(
+                                    vm.id,
+                                    verdict.verdict(),
+                                    now - i64::from(within_secs) * 1000,
+                                )
+                            });
+                            let seen =
+                                seen.map(|n| Observation::new(n >= u64::from(min), Some(n as f64)));
+                            out.push((r, subject.clone(), seen));
                         }
                         _ => {}
                     }

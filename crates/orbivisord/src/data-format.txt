@@ -116,3 +116,8 @@
 # sampled_pct) — 비면 쓰지 않아 옛 노드 상태는 옛 모양 그대로이고, 앞 판의 NodeStatus는 모르는 칸을 버린다(deny_unknown_fields 없음).
 # 수집기는 기능 상수 flow-observe가 모든 노드에 있을 때만 쓴다. 나머지(관측 체인·NFLOG·분 칸)는 노드 메모리·nftables뿐 → 같은 번호
 1 6447212a5ef5971c3ed32994c4c2fde42481a91e1ea059be423e6f92bc4e33b6
+# 계획 89-5: 경보 조건 flow_denied(AlertCondition 새 변형 — verdict·min·within_secs)는 Raft에 적히지만 만들기·바꾸기가 기능 상수
+# flow-observe가 모든 노드에 있을 때만이라 옛 노드는 읽을 일이 없다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 88-3과 같은 규칙).
+# 나머지 새 스키마(FlowsResponse·FlowRow·SecurityGroupHits·RuleHits·VerdictCounts·FlowGroupBy)는 응답뿐. 흐름 보관
+# {data_dir}/flows.redb는 Raft 자료가 아닌 노드 파일로 자체 판(1)을 meta에 두고 모르는 판이면 옆으로 치운다(계획 87 노드 저장소와 같은 규칙) → 같은 번호
+1 cc8dbd712ee0aa322e2c21c52d5b01bd47c3cfab80d316518dec60a683b419d8

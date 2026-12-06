@@ -16,7 +16,9 @@
 
 pub mod aggregate;
 pub mod ovn_log;
+pub mod query;
 pub mod resolve;
+pub mod store;
 
 use std::collections::{BTreeSet, HashMap};
 use std::io;

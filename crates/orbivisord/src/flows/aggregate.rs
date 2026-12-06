@@ -2,7 +2,7 @@
 //! 처음·마지막 시각을 넓힌다. VM·분마다 열쇠가 [`MAX_KEYS_PER_VM`]을 넘으면 상대를 /24(IPv6 /64)로 접고, 그래도
 //! [`MAX_FOLDED_PER_VM`]을 넘으면 상대 없이(`peer = *`) 접는다(방향·프로토콜·포트·판정·규칙은 늘 남긴다). 모든 칸의 열쇠 합이
 //! [`MAX_KEYS`]면 새 열쇠는 버리고 `overloaded`로 알린다. 상한으로 놓친 기록이 있던 NIC의 칸은 `sampled`.
-//! 시간 칸·`flows.redb`(계획 89-5)는 닫힌 분 칸을 [`Aggregator::minutes`]로 읽는다.
+//! 시간 칸·`flows.redb`(계획 89-5)는 닫힌 분 칸을 [`Aggregator::each_in`]으로 읽는다.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
@@ -136,8 +136,18 @@ impl Aggregator {
         }
     }
 
-    /// 분 칸들(분 번호 → 그 분의 칸, 열쇠 순). 계획 89-5의 보관·질의가 읽는다.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// 분 `from..=to`의 칸을 하나씩 `each`에 넘긴다(보관에 쓰기·"지금" 질의·경보 셈).
+    pub fn each_in(&self, from: i64, to: i64, mut each: impl FnMut(&FlowRecord)) {
+        if from > to {
+            return;
+        }
+        for m in self.minutes.range(from..=to).map(|(_, m)| m) {
+            m.cells.values().for_each(&mut each);
+        }
+    }
+
+    /// 분 칸들(분 번호 → 그 분의 칸, 열쇠 순)
+    #[cfg(test)]
     pub fn minutes(&self) -> BTreeMap<i64, Vec<FlowRecord>> {
         self.minutes
             .iter()
@@ -150,7 +160,7 @@ impl Aggregator {
     }
 
     /// 지금 열쇠 수
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn keys(&self) -> usize {
         self.keys
     }

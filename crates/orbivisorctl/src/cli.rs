@@ -1864,6 +1864,13 @@ enum SecurityGroupCmd {
         #[command(subcommand)]
         cmd: RuleCmd,
     },
+    /// 규칙마다 허용·막음·막을 뻔함 수와 마지막 맞음(관측 NIC에서만 셈 — 계획 89). 0인 규칙은 지울 후보다.
+    Hits {
+        group: String,
+        /// 이 시각부터: `24h`·`7d`, 유닉스 밀리초나 RFC 3339(기본 24시간 전)
+        #[arg(long)]
+        since: Option<String>,
+    },
     /// 모드를 바꾼다: `audit`(막을 것을 기록하고 통과 — 계획 89) 또는 `enforce`(기록만에서 집행으로 올리기).
     Mode {
         group: String,
@@ -1885,6 +1892,46 @@ enum RuleCmd {
     },
     /// N번 규칙(1부터, `security-group get`의 순서)을 뺀다.
     Rm { group: String, n: usize },
+}
+
+/// `security-group hits`의 표: 규칙마다, 그다음 기본 들어오기 막기 줄과 센 NIC 수
+fn write_hits(out: &mut (dyn Write + Send), h: &Value) -> anyhow::Result<()> {
+    let row = |name: String, c: &Value| {
+        vec![
+            name,
+            c["allowed"].as_u64().unwrap_or(0).to_string(),
+            c["denied"].as_u64().unwrap_or(0).to_string(),
+            c["would_deny"].as_u64().unwrap_or(0).to_string(),
+            c["last_ms"]
+                .as_i64()
+                .map_or_else(|| "-".into(), crate::metrics::ms_time),
+        ]
+    };
+    let mut rows: Vec<Vec<String>> = h["rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| row(cell(&r["rule"]), r))
+        .collect();
+    rows.push(row("default-in".into(), &h["default_in"]));
+    table(
+        out,
+        &["RULE", "ALLOWED", "DENIED", "WOULD_DENY", "LAST"],
+        &rows,
+    )?;
+    writeln!(
+        out,
+        "counted on {} of {} NICs (only observed NICs are counted)",
+        cell(&h["counted_nics"]),
+        cell(&h["total_nics"])
+    )?;
+    if let Some(nodes) = h["incomplete_nodes"].as_array()
+        && !nodes.is_empty()
+    {
+        let names: Vec<String> = nodes.iter().map(cell).collect();
+        eprintln!("warning: no answer from {}", names.join(", "));
+    }
+    Ok(())
 }
 
 /// `in accept tcp 22 10.0.0.0/8`처럼 쓴다: 방향과 동작, 그 뒤로 프로토콜·포트·원격(CIDR 또는 `@그룹` — 원격 그룹,
@@ -8175,6 +8222,24 @@ async fn security_group(
         } => {
             patch_rules(client, &group, |g| rules_without(g, n)).await?;
             writeln!(out, "security group {group}: rule {n} removed")?;
+        }
+        SecurityGroupCmd::Hits { group, since } => {
+            let mut q = vec![];
+            if let Some(since) = since {
+                q.push((
+                    "from",
+                    crate::metrics::time_ms(&since, crate::metrics::now_ms())?.to_string(),
+                ));
+            }
+            let path = format!("/security-groups/{}/hits", seg(&group));
+            let h = client
+                .send(client.request(reqwest::Method::GET, &path).query(&q))
+                .await?;
+            if json_out {
+                print_json(out, &h)?;
+            } else {
+                write_hits(out, &h)?;
+            }
         }
         SecurityGroupCmd::Mode { group, mode } => {
             client

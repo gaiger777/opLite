@@ -1,5 +1,6 @@
 //! `orbivisorctl flow …`(계획 89): 흐름 관측 범위 `flow watch create|list|extend|delete`(89-2). 범위는 하나 —
 //! `--vm`(여럿)·`--folder`·`--network`·`--security-group`·`--label k=v`(여럿, 모두 맞는 VM). 이름은 CLI가 id로 바꿔 보낸다.
+//! 기록 읽기 `flow list`(시간 칸, `GET /flows`)·`flow top`("지금" 분 칸, `GET /flows/live`)(89-5).
 
 use std::io::Write;
 
@@ -18,6 +19,65 @@ pub(crate) enum FlowCmd {
         #[command(subcommand)]
         cmd: WatchCmd,
     },
+    /// 기록한 흐름(시간 칸 — UTC 정시 단위로 합침). 수가 큰 것부터
+    List(ListArgs),
+    /// "지금" 흐름: 최근 `--minutes`분(기본 10)의 분 칸, 기본 상대마다
+    Top(TopArgs),
+}
+
+/// 읽을 범위(하나까지 — 없으면 볼 수 있는 모든 VM)와 거르기
+#[derive(Debug, Clone, Args)]
+#[command(group(ArgGroup::new("read_scope").args(["vm", "folder", "network", "security_group"])))]
+pub(crate) struct ReadArgs {
+    /// 이 VM(이름 또는 id)
+    #[arg(long)]
+    pub vm: Option<String>,
+    /// 이 VM 폴더(경로 `/prod` 또는 id)와 그 하위 폴더
+    #[arg(long)]
+    pub folder: Option<String>,
+    /// 이 네트워크에 붙은 NIC
+    #[arg(long)]
+    pub network: Option<String>,
+    /// 이 보안 그룹을 건 NIC
+    #[arg(long)]
+    pub security_group: Option<String>,
+    /// 묶기
+    #[arg(long, value_parser = ["flow", "peer", "port", "vm-pair", "rule"])]
+    pub group_by: Option<String>,
+    #[arg(long, value_parser = ["in", "out"])]
+    pub dir: Option<String>,
+    /// 판정(쉼표로 여럿: allow,deny,would_deny,observe)
+    #[arg(long)]
+    pub verdict: Option<String>,
+    /// tcp·udp·icmp·icmpv6 또는 번호
+    #[arg(long)]
+    pub proto: Option<String>,
+    #[arg(long)]
+    pub port: Option<u16>,
+    /// 줄 수(1~10000, 기본 1000)
+    #[arg(long)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Args)]
+pub(crate) struct ListArgs {
+    #[command(flatten)]
+    pub read: ReadArgs,
+    /// 이 시각부터: `24h`·`7d`(지금에서 뺌), 유닉스 밀리초나 RFC 3339(기본 24시간 전)
+    #[arg(long)]
+    pub since: Option<String>,
+    /// 이 시각까지(같은 형식, 기본 지금)
+    #[arg(long)]
+    pub until: Option<String>,
+}
+
+#[derive(Debug, Clone, Args)]
+pub(crate) struct TopArgs {
+    #[command(flatten)]
+    pub read: ReadArgs,
+    /// 최근 분 수(1~60)
+    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..=60))]
+    pub minutes: u32,
 }
 
 #[derive(Debug, Subcommand)]
@@ -176,6 +236,137 @@ fn log_cell(log: &Value) -> &'static str {
     }
 }
 
+/// 흐름 질의(이름은 id로 — 폴더는 경로도)
+async fn read_query(client: &Client, a: &ReadArgs) -> anyhow::Result<Vec<(&'static str, String)>> {
+    let mut q = vec![];
+    if let Some(vm) = &a.vm {
+        q.push(("vm", vm.clone()));
+    }
+    if let Some(folder) = &a.folder {
+        let Some(id) = crate::access::resolve_folder(client, "vm", folder).await? else {
+            bail!("give a VM folder, not the root");
+        };
+        q.push(("folder", id));
+    }
+    if let Some(n) = &a.network {
+        q.push(("network", n.clone()));
+    }
+    if let Some(g) = &a.security_group {
+        q.push(("security_group", g.clone()));
+    }
+    q.extend(filter_query(a));
+    Ok(q)
+}
+
+/// 범위 밖 거르기·묶기 질의
+fn filter_query(a: &ReadArgs) -> Vec<(&'static str, String)> {
+    [
+        ("group_by", a.group_by.as_ref().map(|g| g.replace('-', "_"))),
+        ("dir", a.dir.clone()),
+        ("verdict", a.verdict.clone()),
+        ("proto", a.proto.clone()),
+        ("port", a.port.map(|p| p.to_string())),
+        ("limit", a.limit.map(|n| n.to_string())),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.map(|v| (k, v)))
+    .collect()
+}
+
+const FLOW_HEADERS: &[&str] = &[
+    "VM", "NIC", "DIR", "PEER", "PROTO", "PORT", "VERDICT", "RULE", "COUNT", "LAST",
+];
+
+fn proto_cell(v: &Value) -> String {
+    match v.as_u64() {
+        Some(6) => "tcp".into(),
+        Some(17) => "udp".into(),
+        Some(1) => "icmp".into(),
+        Some(58) => "icmpv6".into(),
+        Some(n) => n.to_string(),
+        None => "-".into(),
+    }
+}
+
+/// 상대: 주소 + 풀기(`vm <id>`·`vm_hidden`·`external` …)
+fn peer_cell(r: &Value) -> String {
+    let addr = cell(&r["peer"]);
+    let kind = &r["peer_ref"]["kind"];
+    if kind.is_null() {
+        return addr;
+    }
+    match r["peer_ref"]["id"].as_str() {
+        Some(id) => format!("{addr} ({} {id})", cell(kind)),
+        None => format!("{addr} ({})", cell(kind)),
+    }
+}
+
+/// 규칙: `group <12자>#<1부터>`·`default_in` …
+fn rule_cell(rule: &Value) -> String {
+    match rule {
+        Value::Object(m) if m.contains_key("group") => format!(
+            "{}#{}",
+            cell(&m["group"]),
+            m["index"].as_u64().map_or(0, |i| i + 1)
+        ),
+        v => cell(v),
+    }
+}
+
+fn flow_row(r: &Value) -> Vec<String> {
+    let mut port = cell(&r["port"]);
+    if r["sampled"] == json!(true) {
+        port.push('*');
+    }
+    vec![
+        cell(&r["vm"]),
+        cell(&r["nic"]),
+        cell(&r["dir"]),
+        peer_cell(r),
+        proto_cell(&r["proto"]),
+        port,
+        cell(&r["verdict"]),
+        rule_cell(&r["rule"]),
+        r["count"].as_u64().unwrap_or(0).to_string(),
+        r["last_ms"]
+            .as_i64()
+            .map_or_else(|| "-".into(), crate::metrics::ms_time),
+    ]
+}
+
+/// 흐름 답을 표로, 빠진 노드·잘림·지운 기간은 stderr에
+fn print_flows(resp: &Value, json_out: bool, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
+    if json_out {
+        return Ok(print_json(out, resp)?);
+    }
+    let rows: Vec<Vec<String>> = resp["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(flow_row)
+        .collect();
+    table(out, FLOW_HEADERS, &rows)?;
+    if let Some(nodes) = resp["incomplete_nodes"].as_array()
+        && !nodes.is_empty()
+    {
+        let names: Vec<String> = nodes.iter().map(cell).collect();
+        eprintln!(
+            "warning: no answer from {} — their flows are missing",
+            names.join(", ")
+        );
+    }
+    if resp["truncated"] == json!(true) {
+        eprintln!("warning: only the largest rows are shown (--limit)");
+    }
+    if let Some(ms) = resp["truncated_before_ms"].as_i64() {
+        eprintln!(
+            "warning: a node dropped flows before {} to stay within its file cap",
+            crate::metrics::ms_time(ms)
+        );
+    }
+    Ok(())
+}
+
 const HEADERS: &[&str] = &["NAME", "SCOPE", "LOG", "NICS", "UNTIL", "STATE", "NOTE"];
 
 fn row(w: &Value) -> Vec<String> {
@@ -202,7 +393,35 @@ pub(crate) async fn flow(
     json_out: bool,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
-    let FlowCmd::Watch { cmd } = cmd;
+    let cmd = match cmd {
+        FlowCmd::Watch { cmd } => cmd,
+        FlowCmd::List(a) => {
+            let mut q = read_query(client, &a.read).await?;
+            let now = crate::metrics::now_ms();
+            for (k, v) in [("from", &a.since), ("to", &a.until)] {
+                if let Some(v) = v {
+                    q.push((k, crate::metrics::time_ms(v, now)?.to_string()));
+                }
+            }
+            let resp = client
+                .send(client.request(reqwest::Method::GET, "/flows").query(&q))
+                .await?;
+            return print_flows(&resp, json_out, out);
+        }
+        FlowCmd::Top(mut a) => {
+            a.read.group_by.get_or_insert_with(|| "peer".into());
+            let mut q = read_query(client, &a.read).await?;
+            q.push(("minutes", a.minutes.to_string()));
+            let resp = client
+                .send(
+                    client
+                        .request(reqwest::Method::GET, "/flows/live")
+                        .query(&q),
+                )
+                .await?;
+            return print_flows(&resp, json_out, out);
+        }
+    };
     match cmd {
         WatchCmd::Create(a) => {
             let scope = scope(client, &a).await?;
@@ -302,6 +521,51 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
         assert!(parse(&["watch", "list"]).is_ok());
+        let FlowCmd::List(a) = parse(&[
+            "list",
+            "--vm",
+            "web",
+            "--since",
+            "7d",
+            "--group-by",
+            "vm-pair",
+        ])
+        .unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            (a.read.vm.as_deref(), a.since.as_deref()),
+            (Some("web"), Some("7d"))
+        );
+        assert_eq!(
+            filter_query(&a.read),
+            vec![("group_by", "vm_pair".to_string())]
+        );
+        let FlowCmd::Top(a) = parse(&[
+            "top",
+            "--folder",
+            "/prod",
+            "--verdict",
+            "deny",
+            "--port",
+            "22",
+        ])
+        .unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(a.minutes, 10);
+        assert_eq!(
+            filter_query(&a.read),
+            vec![("verdict", "deny".to_string()), ("port", "22".to_string())]
+        );
+        for bad in [
+            &["list", "--vm", "a", "--folder", "/x"][..],
+            &["list", "--group-by", "nope"],
+            &["top", "--minutes", "61"],
+            &["top", "--since", "1h"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
         assert!(parse(&["watch", "delete", "w"]).is_ok());
         assert!(parse(&["watch", "extend", "w", "--days", "30"]).is_ok());
     }
@@ -351,5 +615,26 @@ mod tests {
             log_cell(&json!({ "allowed": false, "denied": true })),
             "denied"
         );
+        let r = json!({ "vm": "v", "nic": 1, "dir": "in", "peer": "10.0.0.5/32",
+                        "peer_ref": { "kind": "vm_hidden" }, "proto": 6, "port": 22, "verdict": "deny",
+                        "rule": { "group": "0c1d2e3f4a5b", "index": 0 }, "count": 3, "first_ms": 0,
+                        "last_ms": 0, "sampled": true });
+        assert_eq!(
+            flow_row(&r),
+            vec![
+                "v",
+                "1",
+                "in",
+                "10.0.0.5/32 (vm_hidden)",
+                "tcp",
+                "22*",
+                "deny",
+                "0c1d2e3f4a5b#1",
+                "3",
+                "1970-01-01T00:00:00Z"
+            ]
+        );
+        assert_eq!(rule_cell(&json!("default_in")), "default_in");
+        assert_eq!(proto_cell(&json!(132)), "132");
     }
 }

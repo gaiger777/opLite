@@ -301,6 +301,374 @@ pub struct NodeFlows {
     pub sampled_pct: Option<u8>,
 }
 
+// ---------------------------------------------------------------- 질의(계획 89-5)
+//
+// 노드 로컬 `flows.redb`의 시간 칸과 노드 메모리의 분 칸을 묻는 꼴. 노드가 자기 칸을 먼저 [`FlowGroupBy`]로 접어
+// [`FlowRows`]로 합치고(피어 RPC `ReadFlows`), API 노드가 모든 노드의 답을 같은 [`FlowRows`]로 다시 합친다. 제안(89-6)처럼
+// 접지 않은 흐름이 필요하면 `group_by: flow`(기본) — 줄마다 [`FlowKey`]의 칸이 모두 있고 [`FlowRow::record`]로
+// [`FlowRecord`]가 된다(기간 전체를 하나로 합친 수·처음·마지막).
+
+/// 한 시간(밀리초)
+pub const MS_PER_HOUR: i64 = 3_600_000;
+
+/// 시간 칸 번호(유닉스 밀리초 / 3,600,000 — UTC 정시)
+pub fn hour_of(ms: i64) -> u32 {
+    u32::try_from(ms.div_euclid(MS_PER_HOUR)).unwrap_or(0)
+}
+
+/// 흐름 질의의 묶기: 줄 열쇠로 남길 칸. 빠진 칸은 그 줄에서 없음이고 수는 더한다.
+///
+/// | 값 | 열쇠 |
+/// |---|---|
+/// | `flow`(기본) | VM·NIC·방향·상대·프로토콜·포트·판정·규칙 — 접지 않은 흐름 |
+/// | `peer` | VM·방향·상대 — 누구와 말하나 |
+/// | `port` | VM·방향·프로토콜·포트·판정 — 어느 서비스로 |
+/// | `vm_pair` | VM·방향·상대·프로토콜·포트 — VM 사이 선(상대는 `peer_ref`로 VM을 잇는다) |
+/// | `rule` | 방향·판정·규칙 — 규칙마다 |
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FlowGroupBy {
+    #[default]
+    Flow,
+    Peer,
+    Port,
+    VmPair,
+    Rule,
+}
+
+/// 기록한 NIC 하나(VM id, NIC 순번)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FlowNic {
+    pub vm: Uuid,
+    pub nic: u16,
+}
+
+/// 흐름 질의의 거르기(모두 맞는 칸만). 빈 칸은 거르지 않음.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct FlowFilter {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub dir: Option<FlowDir>,
+    /// 이 판정 가운데 하나(비면 모두)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub verdicts: Vec<Verdict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub proto: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub port: Option<u16>,
+    /// 이 NIC들만(비면 질의한 VM의 모든 NIC — 네트워크·보안 그룹 범위가 쓴다)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub nics: Vec<FlowNic>,
+}
+
+impl FlowFilter {
+    /// 칸 하나가 거르기에 드나
+    pub fn admits(&self, k: &FlowKey) -> bool {
+        self.dir.is_none_or(|d| d == k.dir)
+            && (self.verdicts.is_empty() || self.verdicts.contains(&k.verdict))
+            && self.proto.is_none_or(|p| p == k.proto)
+            && self.port.is_none_or(|p| p == k.port)
+            && (self.nics.is_empty()
+                || self.nics.contains(&FlowNic {
+                    vm: k.vm,
+                    nic: k.nic,
+                }))
+    }
+}
+
+/// 흐름 질의(피어 RPC `ReadFlows`의 흐름 읽기). 시간 칸(UTC 정시) 단위로 자른다 — `from_ms`가 든 시간부터 `to_ms`가 든
+/// 시간까지. `live`면 노드 메모리의 분 칸(최근 60분)을 분 단위로 읽는다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlowQuery {
+    /// 이 VM들이 기록한 칸(비면 그 노드의 모든 VM)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vms: Vec<Uuid>,
+    pub from_ms: i64,
+    pub to_ms: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
+    #[serde(default)]
+    pub group_by: FlowGroupBy,
+    #[serde(default)]
+    pub filter: FlowFilter,
+}
+
+/// 흐름 질의 답의 한 줄. 열쇠 칸은 묶기([`FlowGroupBy`])가 남긴 것만 있고, 값은 그 열쇠로 접은 칸들의 합.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FlowRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub vm: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub nic: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub dir: Option<FlowDir>,
+    /// 상대 주소(`/32`·`/128`, 접힌 칸은 `/24`·`/64`). 상대를 남기는 묶기인데 없으면 다 접힌 칸(어디든)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, value_type = String, example = "10.0.0.5/32"))]
+    pub peer: Option<Cidr>,
+    /// 기록 때 푼 상대(같은 상대 주소의 칸 가운데 마지막 것). 보는 사람이 볼 수 없는 VM이면 `vm_hidden`(id·NIC 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub peer_ref: Option<PeerRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub proto: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub verdict: Option<Verdict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, value_type = String, example = "0c1d2e3f4a5b.0"))]
+    pub rule: Option<RuleRef>,
+    /// 기록된 새 연결 수
+    pub count: u64,
+    /// 처음·마지막 기록 시각(유닉스 밀리초)
+    pub first_ms: i64,
+    pub last_ms: i64,
+    /// 접은 칸 가운데 상한으로 놓친 기록이 있던 칸이 있음
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sampled: bool,
+    /// 접은 칸 가운데 열쇠 상한으로 상대를 접은 칸이 있음
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
+}
+
+/// 줄 열쇠(묶기가 남긴 칸)
+type RowKey = (
+    Option<Uuid>,
+    Option<u16>,
+    Option<FlowDir>,
+    Option<Cidr>,
+    Option<u8>,
+    Option<u16>,
+    Option<Verdict>,
+    Option<RuleRef>,
+);
+
+impl FlowRow {
+    fn key(&self) -> RowKey {
+        (
+            self.vm,
+            self.nic,
+            self.dir,
+            self.peer,
+            self.proto,
+            self.port,
+            self.verdict,
+            self.rule.clone(),
+        )
+    }
+
+    /// 같은 열쇠의 줄을 더한다(상대 풀기는 더 늦은 줄의 것).
+    fn absorb(&mut self, other: FlowRow) {
+        self.count += other.count;
+        if other.peer_ref.is_some() && (self.peer_ref.is_none() || other.last_ms > self.last_ms) {
+            self.peer_ref = other.peer_ref;
+        }
+        self.first_ms = self.first_ms.min(other.first_ms);
+        self.last_ms = self.last_ms.max(other.last_ms);
+        self.sampled |= other.sampled;
+        self.folded |= other.folded;
+    }
+
+    /// `group_by: flow` 줄의 [`FlowRecord`](열쇠 칸이 하나라도 없으면 없음)
+    pub fn record(&self) -> Option<FlowRecord> {
+        Some(FlowRecord {
+            key: FlowKey {
+                vm: self.vm?,
+                nic: self.nic?,
+                dir: self.dir?,
+                peer: self.peer,
+                proto: self.proto?,
+                port: self.port?,
+                verdict: self.verdict?,
+                rule: self.rule.clone()?,
+            },
+            count: self.count,
+            first_ms: self.first_ms,
+            last_ms: self.last_ms,
+            peer_ref: self.peer_ref.clone(),
+            sampled: self.sampled,
+            folded: self.folded,
+        })
+    }
+}
+
+impl FlowGroupBy {
+    /// 칸 하나를 이 묶기의 줄로
+    pub fn row(self, r: &FlowRecord) -> FlowRow {
+        let k = &r.key;
+        let (vm, nic, peer, proto, port, verdict, rule) = match self {
+            FlowGroupBy::Flow => (true, true, true, true, true, true, true),
+            FlowGroupBy::Peer => (true, false, true, false, false, false, false),
+            FlowGroupBy::Port => (true, false, false, true, true, true, false),
+            FlowGroupBy::VmPair => (true, false, true, true, true, false, false),
+            FlowGroupBy::Rule => (false, false, false, false, false, true, true),
+        };
+        FlowRow {
+            vm: vm.then_some(k.vm),
+            nic: nic.then_some(k.nic),
+            dir: Some(k.dir),
+            peer: if peer { k.peer } else { None },
+            peer_ref: if peer { r.peer_ref.clone() } else { None },
+            proto: proto.then_some(k.proto),
+            port: port.then_some(k.port),
+            verdict: verdict.then_some(k.verdict),
+            rule: rule.then(|| k.rule.clone()),
+            count: r.count,
+            first_ms: r.first_ms,
+            last_ms: r.last_ms,
+            sampled: r.sampled,
+            folded: r.folded,
+        }
+    }
+}
+
+/// 줄 모으기: 같은 열쇠의 줄을 더한다(노드가 자기 칸을, API 노드가 노드들의 답을).
+#[derive(Debug, Default)]
+pub struct FlowRows {
+    rows: std::collections::HashMap<RowKey, FlowRow>,
+}
+
+impl FlowRows {
+    pub fn add(&mut self, row: FlowRow) {
+        match self.rows.entry(row.key()) {
+            std::collections::hash_map::Entry::Occupied(mut e) => e.get_mut().absorb(row),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(row);
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// 수가 큰 것부터(같으면 마지막 기록이 늦은 것, 그다음 열쇠 차례 — 결정적) 줄들. `keep`이 참인 동안만 담고, 거짓을
+    /// 돌려준 줄에서 멈추면 둘째 값이 참(잘림).
+    pub fn finish(self, mut keep: impl FnMut(&FlowRow) -> bool) -> (Vec<FlowRow>, bool) {
+        let mut rows: Vec<FlowRow> = self.rows.into_values().collect();
+        rows.sort_by(|a, b| {
+            b.count
+                .cmp(&a.count)
+                .then(b.last_ms.cmp(&a.last_ms))
+                .then_with(|| a.key().cmp(&b.key()))
+        });
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            if !keep(&row) {
+                return (out, true);
+            }
+            out.push(row);
+        }
+        (out, false)
+    }
+}
+
+/// 흐름 질의의 답(노드 하나)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlowAnswer {
+    pub rows: Vec<FlowRow>,
+    /// 답 상한(16 MiB)으로 수가 작은 줄을 뺐음
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+    /// 파일 상한으로 이 시각 앞의 시간 칸을 지웠고 질의가 그 앞을 물었음
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated_before_ms: Option<i64>,
+}
+
+/// 판정마다 센 새 연결과 마지막 시각(규칙 맞은 수)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VerdictCounts {
+    /// 허용(`allow`)
+    pub allowed: u64,
+    /// 막음(`deny`)
+    pub denied: u64,
+    /// 막을 뻔함(기록만 — `would_deny`)
+    pub would_deny: u64,
+    /// 마지막 기록 시각(유닉스 밀리초)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub last_ms: Option<i64>,
+}
+
+impl VerdictCounts {
+    /// 판정 하나의 `count`개(마지막 `last_ms`)를 더한다. `observe`는 규칙이 없어 세지 않는다.
+    pub fn add(&mut self, verdict: Verdict, count: u64, last_ms: i64) {
+        match verdict {
+            Verdict::Allow => self.allowed += count,
+            Verdict::Deny => self.denied += count,
+            Verdict::WouldDeny => self.would_deny += count,
+            Verdict::Observe => return,
+        }
+        self.last_ms = Some(self.last_ms.map_or(last_ms, |l| l.max(last_ms)));
+    }
+
+    pub fn merge(&mut self, other: &VerdictCounts) {
+        self.allowed += other.allowed;
+        self.denied += other.denied;
+        self.would_deny += other.would_deny;
+        self.last_ms = match (self.last_ms, other.last_ms) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+    }
+
+    pub fn total(&self) -> u64 {
+        self.allowed + self.denied + self.would_deny
+    }
+}
+
+/// 규칙 맞은 수 질의(피어 RPC `ReadFlows`의 맞은 수 읽기): 그룹(꼬리표 이름 — [`group_prefix`])의 규칙마다, 그리고 그 그룹을
+/// 건 NIC(`nics`)의 기본 들어오기 막기(`default-in`)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HitsQuery {
+    pub group: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nics: Vec<FlowNic>,
+    pub from_ms: i64,
+    pub to_ms: i64,
+}
+
+/// 규칙 맞은 수의 답(노드 하나). 규칙은 그룹 안 순번(0부터)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HitsAnswer {
+    pub rules: std::collections::BTreeMap<u16, VerdictCounts>,
+    pub default_in: VerdictCounts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated_before_ms: Option<i64>,
+}
+
+impl HitsAnswer {
+    pub fn merge(&mut self, other: &HitsAnswer) {
+        for (index, c) in &other.rules {
+            self.rules.entry(*index).or_default().merge(c);
+        }
+        self.default_in.merge(&other.default_in);
+        self.truncated_before_ms = match (self.truncated_before_ms, other.truncated_before_ms) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,5 +796,185 @@ mod tests {
             "vm": id(), "nic": 0, "dir": "in", "proto": 6, "port": 1, "verdict": "allow", "rule": "nope"
         }))
         .is_err());
+    }
+
+    fn rec(vm: u128, peer: &str, port: u16, verdict: Verdict, count: u64, last: i64) -> FlowRecord {
+        FlowRecord {
+            key: FlowKey {
+                vm: Uuid::from_u128(vm),
+                nic: 0,
+                dir: FlowDir::In,
+                peer: Some(peer.parse().unwrap()),
+                proto: 6,
+                port,
+                verdict,
+                rule: RuleRef::DefaultIn,
+            },
+            count,
+            first_ms: last - 10,
+            last_ms: last,
+            peer_ref: None,
+            sampled: false,
+            folded: false,
+        }
+    }
+
+    /// 묶기는 남길 칸만 열쇠로 두고, 같은 열쇠는 수를 더하며 상대 풀기는 늦은 것을 따른다. 줄은 수가 큰 것부터, 같으면 늦은 것부터.
+    #[test]
+    fn rows_group_merge_and_sort() {
+        let mut a = rec(1, "10.0.0.5", 22, Verdict::Deny, 2, 100);
+        a.peer_ref = Some(PeerRef {
+            kind: PeerKind::External,
+            id: None,
+            nic: None,
+        });
+        let mut b = rec(1, "10.0.0.5", 22, Verdict::Deny, 3, 200);
+        b.key.nic = 1;
+        b.peer_ref = Some(PeerRef {
+            kind: PeerKind::Vm,
+            id: Some(id()),
+            nic: Some(0),
+        });
+        b.sampled = true;
+        let c = rec(1, "10.0.0.6", 80, Verdict::Allow, 5, 50);
+        let d = rec(2, "10.0.0.5", 22, Verdict::Deny, 1, 300);
+        let mut rows = FlowRows::default();
+        for r in [&a, &b, &c, &d] {
+            rows.add(FlowGroupBy::Peer.row(r));
+        }
+        let (out, cut) = rows.finish(|_| true);
+        assert!(!cut);
+        assert_eq!(out.len(), 3);
+        // vm 1·10.0.0.5: 두 NIC를 합침(5), 늦은 풀기, sampled
+        assert_eq!(out[0].count, 5);
+        assert_eq!((out[0].first_ms, out[0].last_ms), (90, 200));
+        assert_eq!(out[0].peer_ref.as_ref().unwrap().kind, PeerKind::Vm);
+        assert!(out[0].sampled);
+        assert_eq!(
+            (out[0].nic, out[0].port, out[0].verdict),
+            (None, None, None)
+        );
+        // 같은 수(5)면 늦은 것이 앞
+        assert_eq!(out[1].peer, Some("10.0.0.6/32".parse().unwrap()));
+        assert_eq!(out[2].vm, Some(Uuid::from_u128(2)));
+        // flow 묶기는 FlowRecord로 돌아간다.
+        let row = FlowGroupBy::Flow.row(&b);
+        assert_eq!(row.record(), Some(b.clone()));
+        assert_eq!(FlowGroupBy::Rule.row(&b).record(), None);
+        let r = FlowGroupBy::Rule.row(&b);
+        assert_eq!(
+            (r.vm, r.dir, r.verdict, r.rule.clone(), r.peer),
+            (
+                None,
+                Some(FlowDir::In),
+                Some(Verdict::Deny),
+                Some(RuleRef::DefaultIn),
+                None
+            )
+        );
+        let r = FlowGroupBy::VmPair.row(&b);
+        assert_eq!(
+            (r.peer.is_some(), r.port, r.verdict, r.nic),
+            (true, Some(22), None, None)
+        );
+        // 잘라 담기
+        let mut rows = FlowRows::default();
+        for r in [&a, &c, &d] {
+            rows.add(FlowGroupBy::Flow.row(r));
+        }
+        let mut n = 0;
+        let (out, cut) = rows.finish(|_| {
+            n += 1;
+            n <= 2
+        });
+        assert!(cut);
+        assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn filters_and_counts() {
+        let r = rec(1, "10.0.0.5", 22, Verdict::WouldDeny, 1, 0);
+        assert!(FlowFilter::default().admits(&r.key));
+        let f = FlowFilter {
+            dir: Some(FlowDir::In),
+            verdicts: vec![Verdict::Deny, Verdict::WouldDeny],
+            proto: Some(6),
+            port: Some(22),
+            nics: vec![FlowNic {
+                vm: Uuid::from_u128(1),
+                nic: 0,
+            }],
+        };
+        assert!(f.admits(&r.key));
+        for bad in [
+            FlowFilter {
+                dir: Some(FlowDir::Out),
+                ..f.clone()
+            },
+            FlowFilter {
+                verdicts: vec![Verdict::Allow],
+                ..f.clone()
+            },
+            FlowFilter {
+                proto: Some(17),
+                ..f.clone()
+            },
+            FlowFilter {
+                port: Some(23),
+                ..f.clone()
+            },
+            FlowFilter {
+                nics: vec![FlowNic {
+                    vm: Uuid::from_u128(1),
+                    nic: 1,
+                }],
+                ..f.clone()
+            },
+        ] {
+            assert!(!bad.admits(&r.key), "{bad:?}");
+        }
+        let mut c = VerdictCounts::default();
+        c.add(Verdict::Allow, 2, 10);
+        c.add(Verdict::Deny, 1, 5);
+        c.add(Verdict::Observe, 9, 99);
+        assert_eq!(
+            (c.allowed, c.denied, c.would_deny, c.last_ms, c.total()),
+            (2, 1, 0, Some(10), 3)
+        );
+        let mut h = HitsAnswer::default();
+        h.rules.insert(0, c);
+        let mut other = HitsAnswer {
+            truncated_before_ms: Some(7),
+            ..HitsAnswer::default()
+        };
+        other.rules.insert(
+            0,
+            VerdictCounts {
+                would_deny: 4,
+                last_ms: Some(20),
+                ..VerdictCounts::default()
+            },
+        );
+        h.merge(&other);
+        assert_eq!(
+            (
+                h.rules[&0].would_deny,
+                h.rules[&0].last_ms,
+                h.truncated_before_ms
+            ),
+            (4, Some(20), Some(7))
+        );
+        assert_eq!(hour_of(MS_PER_HOUR * 5 + 1), 5);
+        assert_eq!(hour_of(-1), 0);
+        // 질의 JSON(피어 RPC): 빈 칸은 쓰지 않음
+        let q = FlowQuery {
+            from_ms: 1,
+            to_ms: 2,
+            ..FlowQuery::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&q).unwrap(),
+            json!({"from_ms": 1, "to_ms": 2, "group_by": "flow", "filter": {}})
+        );
     }
 }

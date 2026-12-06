@@ -256,6 +256,10 @@
       "cause": "A node stopped answering the cluster.",
       "fix": "Check the node's power and network. HA VMs restart on other nodes after the set time."
     },
+    "flow_denied": {
+      "cause": "A VM had more blocked (or would-be blocked) connections than the rule allows.",
+      "fix": "Open Flows for the VM: add a rule for a needed connection, or find what keeps trying a blocked one."
+    },
     "vm_failed": {
       "cause": "A VM stopped unexpectedly.",
       "fix": "Read the last error on the VM summary, fix it and start the VM again."

@@ -4,8 +4,8 @@
 //! 기록 상한 미터가 버린 수를 1분마다 읽는다.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use orbivisor_cluster::Cluster;
@@ -26,8 +26,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::aggregate::Aggregator;
 use super::ovn_log::OvnLogSource;
+use super::query::FlowNode;
 use super::resolve::{Inputs, Table};
 use super::{COUNTERS_EVERY, Collector, STATUS_EVERY, observed_here, parse_counters, unix_ms};
 use crate::bootstrap;
@@ -39,6 +39,8 @@ const DEBOUNCE: Duration = Duration::from_millis(500);
 const REBUILD_EVERY: Duration = Duration::from_secs(60);
 /// OVN 로그를 꼬리 읽기하는 간격(되풀이 셈의 지난 창도 이때 버린다)
 const OVN_LOG_EVERY: Duration = Duration::from_secs(1);
+/// 닫힌 분 칸을 보관(`flows.redb`)에 더하는 간격
+const FLUSH_EVERY: Duration = Duration::from_secs(60);
 /// 받기 스레드 → 작업 사이에 쌓아 둘 데이터그램 수(넘치면 버리고 `overloaded` — 놓친 수는 카운터가 센다)
 const QUEUE: usize = 4096;
 
@@ -48,19 +50,19 @@ pub struct FlowAgent {
     task: JoinHandle<()>,
     stop: Arc<AtomicBool>,
     reader: std::thread::JoinHandle<()>,
-    /// 분 칸(계획 89-5의 보관·질의가 읽는다)
-    #[allow(dead_code)]
-    pub aggregator: Arc<Mutex<Aggregator>>,
+    /// 분 칸과 보관(멈출 때 남은 분을 보관에 쓴다)
+    node: Arc<FlowNode>,
 }
 
 impl FlowAgent {
     /// 위트니스가 아니고 방화벽(nftables)이 있는 노드에서 띄운다. NFLOG에 붙지 못하면(권한·모듈) 경고하고 없음. `ovn`은
-    /// 기록 상한 미터를 읽는 chassis 단계(SDN 에이전트와 같은 것).
+    /// 기록 상한 미터를 읽는 chassis 단계(SDN 에이전트와 같은 것), `node`는 분 칸을 쓰고 1분마다 보관에 더할 곳(계획 89-5).
     pub fn spawn(
         cluster: Arc<Cluster>,
         config: &Config,
         tag: String,
         ovn: Arc<OvnHost>,
+        node: Arc<FlowNode>,
     ) -> Option<Self> {
         let group = config.flows.nflog_group;
         let socket = match NflogSocket::bind(group, LOG_SNAPLEN) {
@@ -81,8 +83,9 @@ impl FlowAgent {
                 .spawn(move || read_loop(&socket, &tx, &stop, &overflow))
                 .ok()?
         };
-        let collector = Collector::default();
-        let aggregator = collector.aggregator.clone();
+        let mut collector = Collector::default();
+        collector.aggregator = node.aggregator.clone();
+        node.set_collecting(true);
         let (shutdown, shutdown_rx) = oneshot::channel();
         let source = OvnLogSource::new(&config.flows.ovn_log);
         let task = tokio::spawn(run(
@@ -90,6 +93,7 @@ impl FlowAgent {
             tag,
             collector,
             Ovn { source, host: ovn },
+            node.clone(),
             rx,
             overflow,
             shutdown_rx,
@@ -99,7 +103,7 @@ impl FlowAgent {
             task,
             stop,
             reader,
-            aggregator,
+            node,
         })
     }
 
@@ -109,6 +113,16 @@ impl FlowAgent {
         self.stop.store(true, Ordering::SeqCst);
         let reader = self.reader;
         let _ = tokio::task::spawn_blocking(move || reader.join()).await;
+        // 남은 분(열린 분까지)을 보관에 쓴다 — 다시 시작하면 메모리의 분 칸은 없다.
+        self.node.set_collecting(false);
+        let node = self.node;
+        let flushed = tokio::task::spawn_blocking(move || node.flush(unix_ms(), true)).await;
+        if let Ok(Err(e)) = flushed {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                "cannot write the last flow minutes"
+            );
+        }
     }
 }
 
@@ -172,6 +186,7 @@ async fn run(
     tag: String,
     mut collector: Collector,
     mut ovn: Ovn,
+    node: Arc<FlowNode>,
     mut rx: mpsc::Receiver<(Vec<u8>, i64)>,
     overflow: Arc<AtomicBool>,
     mut shutdown: oneshot::Receiver<()>,
@@ -181,7 +196,9 @@ async fn run(
     let mut refresh = tokio::time::interval(REBUILD_EVERY);
     let mut ovn_log = tokio::time::interval(OVN_LOG_EVERY);
     let mut meter = tokio::time::interval(STATUS_EVERY);
+    let mut flush = tokio::time::interval(FLUSH_EVERY);
     for t in [
+        &mut flush,
         &mut counters,
         &mut status,
         &mut refresh,
@@ -257,7 +274,29 @@ async fn run(
                 let flows = collector.status(unix_ms(), !here.is_empty());
                 write_status(&cluster, flows).await;
             }
+            _ = flush.tick() => store(&cluster, &node).await,
         }
+    }
+}
+
+/// 닫힌 분을 보관에 더하고(1분마다) 하루 한 번 보존 정리(지운 VM의 줄도)를 한다. 파일을 쓰므로 막혀도 되는 실행기에서.
+async fn store(cluster: &Cluster, node: &Arc<FlowNode>) {
+    // VM 목록을 읽지 못했거나 비었으면(막 띄운 상태 등) 지운 VM 정리는 건너뛴다 — 모든 기록을 지우지 않게.
+    let live: Option<std::collections::HashSet<uuid::Uuid>> = cluster
+        .list::<VmSpec>()
+        .ok()
+        .map(|(_, vms)| vms.into_iter().map(|v| v.id).collect())
+        .filter(|live: &std::collections::HashSet<_>| !live.is_empty());
+    let node = node.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let now = unix_ms();
+        node.flush(now, false)?;
+        node.prune(now, live.as_ref())?;
+        anyhow::Ok(())
+    })
+    .await;
+    if let Ok(Err(e)) = done {
+        tracing::warn!(error = format!("{e:#}"), "cannot write the flow store");
     }
 }
 

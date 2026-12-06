@@ -56,6 +56,9 @@ pub struct AppState {
     pub metrics: Option<Arc<dyn MetricsSource>>,
     /// 이 노드 계량기의 열린 칸(계획 87-3 `ReadOpenUsage`와 같은 것 — 87-4 질의의 "지금 시간"). 없으면 이 노드의 열린 칸은 빠진다.
     pub open_usage: Option<Arc<dyn orbivisor_peer::OpenUsageSource>>,
+    /// 이 노드의 흐름 보관과 분 칸(계획 89-5 `ReadFlows`와 같은 것 — 흐름 질의·경보 `flow_denied`). 없으면 이 노드의 흐름은 빠지고
+    /// (`incomplete_nodes`) `flow_denied`는 값을 모른다.
+    pub flows: Option<Arc<dyn orbivisor_peer::FlowSource>>,
     /// 이 노드의 경보 장부(계획 60, opld의 `{data_dir}/alerts`). 경보 엔진이 쓰고 API와 다른 노드(`ReadAlerts`)가 읽는다.
     /// 없으면(위트니스) 경보 API가 이 노드를 `unsupported`로 보인다.
     pub alerts: Option<crate::alerts::AlertBook>,
@@ -98,6 +101,8 @@ pub struct AppState {
     pub ovn: Option<crate::ovn_sync::OvnSyncConfig>,
     /// 클러스터 지표 모으기(`GET /metrics/cluster`)의 10초 캐시. 조건마다 모으기는 한 번만 돈다.
     pub(crate) digest_cache: std::sync::Mutex<crate::metrics_history::DigestCache>,
+    /// 흐름 질의(`GET /flows`, 계획 89-5)의 10초 캐시
+    pub(crate) flows_cache: crate::flows::FlowsCache,
     /// 용량 예측(`GET /forecast`, 계획 81)의 15분 캐시. 조건마다 계산은 한 번만 돈다.
     pub(crate) forecast_cache: std::sync::Mutex<crate::forecast::ForecastCache>,
     /// Prometheus 끝점(`GET /metrics`)의 5초 캐시
@@ -154,6 +159,7 @@ impl AppState {
             audit: Arc::new(AuditLog::disabled()),
             metrics: None,
             open_usage: None,
+            flows: None,
             alerts: None,
             guest: None,
             topology: None,
@@ -172,6 +178,7 @@ impl AppState {
             ceph_status: Default::default(),
             ovn: None,
             digest_cache: Default::default(),
+            flows_cache: Default::default(),
             forecast_cache: Default::default(),
             prometheus_cache: Default::default(),
             file_restore: Arc::default(),

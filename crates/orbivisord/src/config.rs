@@ -1118,6 +1118,20 @@ pub struct FlowsSection {
     /// chassis `ovn-controller` 로그 파일(ACL 기록 줄을 꼬리 읽기 — 절대 경로)
     #[serde(default = "default_flows_ovn_log")]
     pub ovn_log: PathBuf,
+    /// 흐름 보관(`{data_dir}/flows.redb`, 계획 89-5)의 보존 일수(1~90)
+    #[serde(default = "default_flows_retention_days")]
+    pub retention_days: u32,
+    /// 흐름 보관 파일 상한(MiB, 16~65536). 넘으면 오래된 시간부터 지운다.
+    #[serde(default = "default_flows_max_mib")]
+    pub max_mib: u64,
+}
+
+fn default_flows_retention_days() -> u32 {
+    crate::flows::store::DEFAULT_RETENTION_DAYS
+}
+
+fn default_flows_max_mib() -> u64 {
+    crate::flows::store::DEFAULT_MAX_MIB
 }
 
 fn default_flows_nflog_group() -> u16 {
@@ -1143,6 +1157,8 @@ impl Default for FlowsSection {
             rate: default_flows_rate(),
             burst: default_flows_burst(),
             ovn_log: default_flows_ovn_log(),
+            retention_days: default_flows_retention_days(),
+            max_mib: default_flows_max_mib(),
         }
     }
 }
@@ -1160,7 +1176,21 @@ impl FlowsSection {
         if !self.ovn_log.is_absolute() {
             anyhow::bail!("flows.ovn_log must be an absolute path");
         }
+        if !(1..=crate::flows::store::MAX_RETENTION_DAYS).contains(&self.retention_days) {
+            anyhow::bail!("flows.retention_days must be between 1 and 90");
+        }
+        if !(16..=65_536).contains(&self.max_mib) {
+            anyhow::bail!("flows.max_mib must be between 16 and 65536");
+        }
         Ok(())
+    }
+
+    /// 흐름 보관의 보존·크기
+    pub fn store_limits(&self) -> crate::flows::store::StoreLimits {
+        crate::flows::store::StoreLimits {
+            retention_days: self.retention_days,
+            max_bytes: self.max_mib << 20,
+        }
     }
 
     /// 방화벽 규칙 글의 기록 줄 설정
@@ -3827,12 +3857,19 @@ mod tests {
         );
     }
 
-    /// 계획 89-3 `[flows]`: 기본은 NFLOG 그룹 4211·초당 200·몰림 100·OVN 로그 `/var/log/ovn/ovn-controller.log`, 범위 밖·
-    /// 상대 경로는 거절.
+    /// 계획 89-3 `[flows]`: 기본은 NFLOG 그룹 4211·초당 200·몰림 100·OVN 로그 `/var/log/ovn/ovn-controller.log`, 보관(89-5)
+    /// 30일·512 MiB, 범위 밖·상대 경로는 거절.
     #[test]
     fn flows_section() {
         let c = parse("name = \"n\"\naddress = \"h\"");
         assert_eq!(c.flows.limits(), orbivisor_driver::LogLimits::default());
+        assert_eq!(
+            c.flows.store_limits(),
+            crate::flows::store::StoreLimits::default()
+        );
+        let c = parse("name = \"n\"\naddress = \"h\"\n[flows]\nretention_days = 90\nmax_mib = 64");
+        assert!(c.validate().is_ok());
+        assert_eq!(c.flows.store_limits().max_bytes, 64 << 20);
         assert_eq!(
             c.flows.ovn_log,
             std::path::Path::new("/var/log/ovn/ovn-controller.log")
@@ -3858,6 +3895,9 @@ mod tests {
             "rate = 0",
             "burst = 10001",
             "ovn_log = \"ovn.log\"",
+            "retention_days = 0",
+            "retention_days = 91",
+            "max_mib = 8",
         ] {
             let c = parse(&format!("name = \"n\"\naddress = \"h\"\n[flows]\n{bad}"));
             let err = c.validate().unwrap_err().to_string();
