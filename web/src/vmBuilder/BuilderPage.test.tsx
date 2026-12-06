@@ -58,31 +58,50 @@ function open(purpose = "blank", query = "") {
   });
 }
 
-const part = (name: RegExp) => screen.getByRole("button", { name });
 const slot = (name: string | RegExp) => screen.getByRole("group", { name });
-/** 블록의 살피기 단추(이름이 칸 이름으로 시작 — 손잡이는 "Pick up …") */
+/** 줄(디스크·CD·NIC)의 고르기 창 단추(이름이 칸 이름으로 시작 — 동작 단추는 "Actions for …") */
 const block = (name: string) =>
   screen.getByRole("button", { name: new RegExp(`^${name.replace(/[()]/g, "\\$&")} `) });
-const live = () => document.querySelector("[aria-live=polite]")!;
+const status = () => document.querySelector("[role=status]")!;
 const create = () => screen.getByRole("button", { name: "Create" });
 /** 그 칸의 고치기(연필) 단추 */
 const edit = (name: string) => screen.getByRole("button", { name: `Edit ${name}` });
 
+/** 단추를 눌러 고르기 창을 연다(창 이름은 `title`). */
+async function openPicker(
+  user: ReturnType<typeof userEvent.setup>,
+  button: HTMLElement,
+  title: string | RegExp,
+) {
+  await user.click(button);
+  return screen.findByRole("dialog", { name: title });
+}
+/** 창의 항목 하나(이름이 `name`으로 시작) */
+const option = (dialog: HTMLElement, name: string | RegExp) =>
+  within(dialog).getByRole("option", {
+    name: typeof name === "string" ? new RegExp(`^${name.replace(/[()]/g, "\\$&")}`) : name,
+  });
+/** 창을 열어 항목을 고른다(고르면 창이 닫힘). */
+async function choose(
+  user: ReturnType<typeof userEvent.setup>,
+  button: HTMLElement,
+  title: string | RegExp,
+  name: string | RegExp,
+) {
+  const dialog = await openPicker(user, button, title);
+  await user.click(option(dialog, name));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: title })).toBeNull());
+}
+const placement = () => screen.getByRole("button", { name: /^Placement: / });
+
 /** 이름을 짓는다 — 용도 "리눅스 서버"(`open("linux")`: 보통 + Linux + ceph 새 디스크 + lan NIC)와 함께 쓴다. */
 async function quickVm(user: ReturnType<typeof userEvent.setup>, name = "web") {
+  // 리눅스 카드는 OS 고르기 창을 연다 — 닫고 이름을 짓는다.
+  if (screen.queryByRole("dialog", { name: "Pick the OS" })) {
+    await user.keyboard("{Escape}");
+  }
   await user.type(await screen.findByLabelText("Name"), name);
   await screen.findByRole("button", { name: /^Disk 1 / });
-}
-
-/** 키보드로 부품을 들어 그 칸까지 Tab으로 가서 Space로 놓는다. */
-function keyDrop(from: HTMLElement, to: () => HTMLElement) {
-  from.focus();
-  fireEvent.keyDown(from, { key: " " });
-  for (let i = 0; i < 30 && document.activeElement !== to(); i += 1) {
-    fireEvent.keyDown(document.activeElement!, { key: "Tab" });
-  }
-  expect(to()).toHaveFocus();
-  fireEvent.keyDown(document.activeElement!, { key: " " });
 }
 
 afterEach(() => {
@@ -90,7 +109,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("starts with the use cards, then shows the VM picture, the short parts box and the summary, without axe violations", async () => {
+it("starts with the use cards, then shows the whole VM in the center with no parts box, without axe violations", async () => {
   world();
   const first = open("");
   expect(
@@ -106,23 +125,45 @@ it("starts with the use cards, then shows the VM picture, the short parts box an
   expect(screen.getByRole("button", { name: /^tmpl/ })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: /^Blank VM/ }));
   expect(first.router.state.location.search).toBe("?purpose=blank");
-  expect(
-    within(slot(/^Disks \(top boots first\)/)).getByText("Press + or drop a pool or volume here."),
-  ).toBeInTheDocument();
-  expect(await screen.findByRole("button", { name: /^New disk in ceph/ })).toHaveAttribute(
-    "aria-roledescription",
-    "draggable part",
+  // 부품 상자는 없다: 모든 칸이 가운데에 있고 빈 칸은 분명히 비었다고 보인다.
+  expect(screen.queryByRole("heading", { name: "Parts" })).toBeNull();
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  for (const name of [
+    /^CPU & memory/,
+    /^Disks \(top boots first\)/,
+    "CD drives",
+    "NICs",
+    /^Placement/,
+    /^First-boot setup/,
+    /^Protection/,
+  ]) {
+    expect(slot(name)).toBeInTheDocument();
+  }
+  expect(screen.getByRole("button", { name: "Add a disk" })).toHaveTextContent(
+    "A new disk in a pool, or an existing volume",
   );
-  // 짧은 부품 상자: 크기·OS·CPU 모델·템플릿·폴더 묶음은 없다(칩·용도 카드·고급·요약).
-  expect(screen.queryByRole("button", { name: /^Medium/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Linux server/ })).toBeNull();
-  expect(screen.getByRole("button", { name: /^Zone b/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add a CD drive" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add a NIC" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^First-boot setup: Off/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Protection: Off/ })).toBeInTheDocument();
+  expect(placement()).toHaveAccessibleName(/^Placement: Automatic/);
+  expect(
+    screen.getByRole("button", { name: /^Firmware and security: (BIOS|UEFI)/ }),
+  ).toHaveAttribute("aria-haspopup", "dialog");
+  // 검사 경고는 그 칸(디스크)에 붙는다.
+  expect(
+    within(slot(/^Disks \(top boots first\), 1 problem/)).getByText(
+      "The VM has no disk or CD drive to boot from.",
+    ),
+  ).toBeInTheDocument();
   // 이름을 넣기 전에는 빨간 오류가 없다.
   expect(screen.queryByText(/^Error/)).toBeNull();
   expect(screen.getByLabelText("Name")).not.toHaveAttribute("aria-invalid");
-  // 동작 줄이기: 화면의 모양에는 움직임(키프레임·애니메이션)이 없다.
+  // 움직임(고른 칸 반짝임)은 동작 줄이기를 고르지 않았을 때만 있다.
   const style = first.container.querySelector("style")!.textContent!;
-  expect(style).not.toMatch(/@keyframes|animation|transition/);
+  const motion = /@media\(prefers-reduced-motion:no-preference\)\{.*?\}\}\}/s;
+  expect(style).toMatch(motion);
+  expect(style.replace(motion, "")).not.toMatch(/@keyframes|animation/);
   await expectNoAxeViolations(first.container, { disable: ["region"] });
 });
 
@@ -131,6 +172,7 @@ it("fills the picture from a use card and goes back to the cards", async () => {
   const { router } = open("");
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /^Windows 11 or Server/ }));
+  await user.keyboard("{Escape}");
   // Windows: TPM·UEFI·SATA·e1000e, 4 vCPU·8 GiB, 64 GiB 디스크, lan NIC
   expect(block("Disk 1 (—)")).toHaveTextContent("64 GiB · ceph · sata");
   expect(block("NIC 1 (lan)")).toHaveTextContent("e1000e");
@@ -150,240 +192,192 @@ it("fills the picture from a use card and goes back to the cards", async () => {
   expect(
     await screen.findByRole("heading", { name: "What will this VM run?" }),
   ).toBeInTheDocument();
-  // ISO 설치: 빈 CD 드라이브가 먼저 부팅하고, ISO를 누르면 그 드라이브에 들어간다.
+  // ISO 설치: 빈 CD 드라이브가 먼저 부팅하고, 그 드라이브를 눌러 ISO를 고른다.
   await user.click(screen.getByRole("button", { name: /^Install from ISO/ }));
   expect(block("CD drive 1 (—)")).toHaveTextContent("empty · Boot from this CD first");
   expect(screen.getByText("Boot order: CD 1 → Disk 1")).toBeInTheDocument();
-  const alpine = part(/^alpine/);
-  fireEvent.pointerDown(alpine, { button: 0, isPrimary: true, clientX: 10, clientY: 10 });
-  fireEvent.pointerUp(window, { clientX: 10, clientY: 10 });
-  fireEvent.click(alpine);
+  await choose(user, block("CD drive 1 (—)"), "CD drive 1 (—)", "alpine");
   expect(block("CD drive 1 (alpine)")).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: /^CD drive \d/ })).toHaveLength(1);
+  // 고른 줄이 잠깐 밝아지고 알린다.
+  expect(block("CD drive 1 (alpine)").closest("[data-vb]")).toHaveAttribute("data-flash");
+  expect(status()).toHaveTextContent("CD drive 1 (—): chose alpine.");
 });
 
-it("builds a VM with the keyboard only and gives focus back on Escape", async () => {
+it("opens each panel's picker where it was pressed and applies the choice", async () => {
   world();
   open();
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText("Name"), "web");
-  expect(within(slot("CPU & memory")).getByText("2 vCPU · 2 GiB · CPU host")).toBeInTheDocument();
+  // 디스크: 풀의 새 디스크와 있는 볼륨을 묶어 보인다.
+  let dialog = await openPicker(
+    user,
+    screen.getByRole("button", { name: "Add a disk" }),
+    "Add a disk",
+  );
+  expect(
+    within(dialog).getByRole("group", { name: "New disk (20 GiB) in a pool" }),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByRole("group", { name: "Existing volumes" })).toBeInTheDocument();
+  await user.click(option(dialog, "New disk in ceph"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(block("Disk 1 (web-disk0)")).toHaveTextContent("20 GiB · ceph · virtio-blk");
+  expect(status()).toHaveTextContent("Disks (top boots first): chose New disk in ceph. 1 disk.");
+  expect(block("Disk 1 (web-disk0)").closest("[data-vb]")).toHaveAttribute("data-flash");
+  // 디스크 줄: 풀을 바꾸고(지금 풀은 ✓) 세부 칸이 있다.
+  dialog = await openPicker(user, block("Disk 1 (web-disk0)"), "Disk 1 (web-disk0)");
+  expect(within(dialog).getByRole("listbox", { name: "Pool" })).toBeInTheDocument();
+  expect(option(dialog, "ceph")).toHaveAttribute("aria-selected", "true");
+  expect(within(dialog).getByLabelText("Bus")).toHaveValue("virtio-blk");
+  await user.click(option(dialog, "local"));
+  expect(block("Disk 1 (web-disk0)")).toHaveTextContent("20 GiB · local");
+  // CD: 빈 드라이브나 ISO
+  await choose(
+    user,
+    screen.getByRole("button", { name: "Add a CD drive" }),
+    "Add a CD drive",
+    "alpine",
+  );
+  expect(block("CD drive 1 (alpine)")).toBeInTheDocument();
+  // NIC: 네트워크, 그 줄에서 보안 그룹
+  await choose(user, screen.getByRole("button", { name: "Add a NIC" }), "Add a NIC", "lan");
+  expect(block("NIC 1 (lan)")).toBeInTheDocument();
+  await choose(user, block("NIC 1 (lan)"), "NIC 1 (lan)", /^web/);
+  expect(within(slot("NICs")).getByText("web")).toBeInTheDocument();
+  // 다시 고르면 뺀다.
+  await choose(user, block("NIC 1 (lan)"), "NIC 1 (lan)", /^web/);
+  expect(within(slot("NICs")).queryByText("web")).toBeNull();
+  // 배치: 영역
+  await choose(user, placement(), "Placement", "Zone b");
+  expect(placement()).toHaveAccessibleName(/^Placement: Zone b · Only nodes in the zone/);
+  // 보호: HA, 그리고 끄기
+  await choose(
+    user,
+    screen.getByRole("button", { name: /^Protection: / }),
+    "Protection",
+    "High availability",
+  );
+  expect(
+    screen.getByRole("button", { name: /^Protection: High availability/ }),
+  ).toBeInTheDocument();
+  await choose(
+    user,
+    screen.getByRole("button", { name: /^Protection: / }),
+    "Protection",
+    "No protection",
+  );
+  expect(screen.getByRole("button", { name: /^Protection: Off/ })).toBeInTheDocument();
+  // 계산: 크기 프리셋
+  await choose(user, edit("CPU & memory"), "CPU & memory", "Large");
+  expect(within(slot(/^CPU & memory/)).getByText("4 vCPU · 8 GiB · CPU host")).toBeInTheDocument();
+});
 
-  keyDrop(part(/^New disk in ceph/), () => slot(/^Disks \(top boots first\)/));
-  // 놓으면 새 블록으로 초점이 가고 개수를 읽는다.
-  const disk = screen.getByRole("button", {
-    name: /^Disk 1 \(web-disk0\) web-disk0 · 20 GiB · ceph/,
+it("works the pickers with the keyboard: Enter opens, arrows move, Enter chooses, Escape gives focus back", async () => {
+  world();
+  open();
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText("Name"), "web");
+  const add = screen.getByRole("button", { name: "Add a disk" });
+  add.focus();
+  await user.keyboard("{Enter}");
+  const dialog = await screen.findByRole("dialog", { name: "Add a disk" });
+  // 처음 초점은 첫 고를 수 있는 항목(로컬 풀 local은 고른 노드가 없어 고를 수 있음)
+  const first = option(dialog, "New disk in ceph");
+  await waitFor(() => expect(first).toHaveFocus());
+  await user.keyboard("{ArrowDown}");
+  expect(option(dialog, "New disk in local")).toHaveFocus();
+  await user.keyboard("{End}");
+  expect(option(dialog, "spare")).toHaveFocus();
+  await user.keyboard("{Home}");
+  expect(first).toHaveFocus();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(add).toHaveFocus());
+  expect(screen.queryByRole("button", { name: /^Disk 1 / })).toBeNull();
+  // 다시 열고 End → Enter: 있는 볼륨 spare를 붙인다.
+  await user.keyboard("{Enter}");
+  await screen.findByRole("dialog", { name: "Add a disk" });
+  await user.keyboard("{End}{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(block("Disk 1 (spare)")).toBeInTheDocument();
+});
+
+it("searches a long list, chooses the first match with Enter and skips blocked choices", async () => {
+  world();
+  mockLists({
+    node: [NODE_A, NODE_B],
+    "storage-pool": [CEPH, LOCAL],
+    volume: ["a1", "a2", "b1", "b2", "c1", "c2", "c3"].map((n) => isoVolume(n, "ceph")),
+    network: [network("lan")],
+    vm: [TEMPLATE],
   });
-  expect(disk).toHaveFocus();
-  expect(live()).toHaveTextContent("1 disk.");
-
-  keyDrop(part(/^lan/), () => slot("NICs"));
-  keyDrop(part(/^web, 0 rules/), () => slot("NIC 1 (lan)"));
-  expect(within(slot("NICs")).getByText("web")).toBeInTheDocument();
-
-  // 들고 Esc: 취소하고 초점은 든 부품으로
-  const iso = part(/^alpine/);
-  iso.focus();
-  fireEvent.keyDown(iso, { key: "Enter" });
-  expect(live()).toHaveTextContent(/Picked up alpine\. 1 place to drop/);
-  fireEvent.keyDown(document.activeElement!, { key: "Tab" });
-  expect(slot("CD drives")).toHaveFocus();
-  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-  expect(iso).toHaveFocus();
-  expect(live()).toHaveTextContent("Cancelled.");
-  expect(screen.queryByText("alpine ·")).toBeNull();
+  open();
+  const user = userEvent.setup();
+  await screen.findByLabelText("Name");
+  const dialog = await openPicker(
+    user,
+    screen.getByRole("button", { name: "Add a CD drive" }),
+    "Add a CD drive",
+  );
+  const search = within(dialog).getByRole("searchbox", { name: "Search ISO files" });
+  await waitFor(() => expect(search).toHaveFocus());
+  await user.type(search, "b");
+  expect(
+    within(dialog)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual([expect.stringMatching(/^b1/), expect.stringMatching(/^b2/)]);
+  await user.keyboard("{ArrowDown}");
+  expect(option(dialog, "b1")).toHaveFocus();
+  await user.keyboard("{ArrowUp}");
+  expect(search).toHaveFocus();
+  await user.type(search, "zz");
+  expect(within(dialog).getByText("Nothing matches.")).toBeInTheDocument();
+  await user.clear(search);
+  await user.type(search, "c2{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(block("CD drive 1 (c2)")).toBeInTheDocument();
 });
 
-it("moves between parts of a group with the arrow keys (one tab stop per group)", async () => {
+it("shows why a choice cannot be made and does not apply it", async () => {
   world();
   open();
-  const lan = await screen.findByRole("button", { name: /^lan/ });
-  const user = part(/^user/);
-  expect(user).toHaveAttribute("tabindex", "0");
-  expect(lan).toHaveAttribute("tabindex", "-1");
-  user.focus();
-  fireEvent.keyDown(user, { key: "ArrowDown" });
-  expect(lan).toHaveFocus();
-  expect(lan).toHaveAttribute("tabindex", "0");
+  const user = userEvent.setup();
+  await screen.findByLabelText("Name");
+  await choose(user, screen.getByRole("button", { name: "Add a NIC" }), "Add a NIC", "user");
+  // NAT(user) NIC에는 보안 그룹을 걸 수 없다: 흐리게 까닭과 함께, 눌러도 놓지 않는다.
+  const dialog = await openPicker(user, block("NIC 1 (user)"), "NIC 1 (user)");
+  const web = option(dialog, /^web/);
+  expect(web).toHaveAttribute("aria-disabled", "true");
+  expect(web).toHaveTextContent("The user network (NAT) takes no security groups.");
+  await user.click(web);
+  expect(screen.getByRole("dialog", { name: "NIC 1 (user)" })).toBeInTheDocument();
+  expect(within(slot("NICs")).queryByText("web")).toBeNull();
 });
 
-it("attaches a part with a tap to the first slot that takes it", async () => {
-  world();
-  open();
-  const lan = await screen.findByRole("button", { name: /^lan/ });
-  fireEvent.pointerDown(lan, { button: 0, isPrimary: true, clientX: 10, clientY: 10 });
-  fireEvent.pointerUp(window, { clientX: 10, clientY: 10 });
-  fireEvent.click(lan);
-  expect(block("NIC 1 (lan)")).toBeInTheDocument();
-  expect(live()).toHaveTextContent("Dropped lan on NICs.");
-  // 보안 그룹은 그것을 받는 첫 NIC에 붙는다.
-  const sg = part(/^web, 0 rules/);
-  fireEvent.pointerDown(sg, { button: 0, isPrimary: true, clientX: 10, clientY: 10 });
-  fireEvent.pointerUp(window, { clientX: 10, clientY: 10 });
-  fireEvent.click(sg);
-  expect(within(slot("NICs")).getByText("web")).toBeInTheDocument();
-  // "+"는 기본 부품(첫 공유 풀의 새 디스크)을 붙인다.
-  fireEvent.click(screen.getByRole("button", { name: "Add a new disk" }));
-  expect(block("Disk 1 (—)")).toHaveTextContent("20 GiB · ceph");
-});
-
-it("picks with the keyboard and drops with a tap on a lit slot", async () => {
-  world();
-  open();
-  const lan = await screen.findByRole("button", { name: /^lan/ });
-  lan.focus();
-  fireEvent.keyDown(lan, { key: " " });
-  const nics = slot("NICs");
-  expect(nics).toHaveAttribute("data-drop", "ok");
-  expect(within(nics).getByText("Drop here")).toBeInTheDocument();
-  expect(slot("CPU & memory")).toHaveAttribute("data-drop", "no");
-  fireEvent.click(nics);
-  expect(block("NIC 1 (lan)")).toBeInTheDocument();
-});
-
-/** 디스크 둘(새 디스크 web-disk0, 있는 볼륨 spare)을 메뉴로 더한다. 블록 이름을 차례로 돌려주는 함수를 준다. */
+/** 디스크 둘(새 디스크 web-disk0, 있는 볼륨 spare)을 고르기 창으로 더한다. 블록 이름을 차례로 돌려주는 함수를 준다. */
 async function twoDisks(user: ReturnType<typeof userEvent.setup>) {
   await user.type(await screen.findByLabelText("Name"), "web");
-  await user.click(screen.getByRole("button", { name: "Ways to add New disk in ceph" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Disks (top boots first)" }));
-  await user.click(screen.getByRole("button", { name: "Ways to add spare" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Disks (top boots first)" }));
+  await choose(
+    user,
+    screen.getByRole("button", { name: "Add a disk" }),
+    "Add a disk",
+    "New disk in ceph",
+  );
+  await choose(user, screen.getByRole("button", { name: "Add a disk" }), "Add a disk", "spare");
   const names = () =>
     within(slot(/^Disks \(top boots first\)/))
       .getAllByRole("button", { name: /^Disk \d/ })
-      .map((b) => /^Disk \d \([^)]*\)/.exec(b.textContent ?? "")?.[0]);
+      .map((b) => /^Disk \d \([^)]*\)/.exec(b.getAttribute("aria-label") ?? "")?.[0]);
   expect(names()).toEqual(["Disk 1 (web-disk0)", "Disk 2 (spare)"]);
   return names;
 }
 
-it("picks a block with a tap on its grip without moving it (the click after the tap)", async () => {
+it("reorders (boot order) and removes disks from their menu, and undoes", async () => {
   world();
   open();
   const user = userEvent.setup();
   const names = await twoDisks(user);
-  const grip = screen.getByRole("button", { name: "Pick up Disk 1 (web-disk0)" });
-  // 실제 누르기: pointerdown → pointerup → 누른 원소의 click(바깥 칸들로 올라감)
-  fireEvent.pointerDown(grip, { button: 0, isPrimary: true, clientX: 10, clientY: 10 });
-  fireEvent.pointerUp(window, { clientX: 10, clientY: 10 });
-  fireEvent.click(grip);
-  expect(names()).toEqual(["Disk 1 (web-disk0)", "Disk 2 (spare)"]);
-  expect(grip).toHaveAttribute("data-held");
-  expect(live()).toHaveTextContent(/Picked up Disk 1 \(web-disk0\)/);
-  // 다른 블록 줄을 누르면 그 자리에 놓는다(가장 안쪽 칸만 받는다).
-  fireEvent.click(block("Disk 2 (spare)"));
-  expect(names()).toEqual(["Disk 1 (spare)", "Disk 2 (web-disk1)"]);
-});
-
-it("picks the tapped block when its row refuses what is held, even if the list takes it", async () => {
-  world();
-  open();
-  const user = userEvent.setup();
-  await twoDisks(user);
-  const tap = (el: HTMLElement) => {
-    fireEvent.pointerDown(el, { button: 0, isPrimary: true, clientX: 10, clientY: 10 });
-    fireEvent.pointerUp(window, { clientX: 10, clientY: 10 });
-    fireEvent.click(el);
-  };
-  const ceph = part(/^New disk in ceph/);
-  ceph.focus();
-  fireEvent.keyDown(ceph, { key: " " });
-  // 풀은 있는 볼륨 디스크에 놓지 못한다(줄은 "no") — 바깥 디스크 목록은 받는다("ok").
-  expect(slot(/^Disk 2 \(spare\)/)).toHaveAttribute("data-drop", "no");
-  expect(slot(/^Disks \(top boots first\)/)).toHaveAttribute("data-drop", "ok");
-  const grip = screen.getByRole("button", { name: "Pick up Disk 2 (spare)" });
-  tap(grip);
-  expect(grip).toHaveAttribute("data-held");
-  expect(live()).toHaveTextContent(/Picked up Disk 2 \(spare\)/);
-});
-
-it("does not undo while a block is held, and refuses a drop whose block is gone", async () => {
-  world();
-  open();
-  const user = userEvent.setup();
-  const names = await twoDisks(user);
-  const grip = screen.getByRole("button", { name: "Pick up Disk 2 (spare)" });
-  grip.focus();
-  fireEvent.keyDown(grip, { key: " " });
-  expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
-  fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
-  expect(names()).toEqual(["Disk 1 (web-disk0)", "Disk 2 (spare)"]);
-  // 첫 블록 자리에 놓는다(되돌리기가 블록을 지웠다면 페이지가 깨졌을 것).
-  fireEvent.keyDown(document.activeElement!, { key: "Tab" });
-  expect(slot("Disk 1 (web-disk0)")).toHaveFocus();
-  fireEvent.keyDown(document.activeElement!, { key: " " });
-  expect(names()).toEqual(["Disk 1 (spare)", "Disk 2 (web-disk1)"]);
-  // 옮긴 블록으로 초점
-  expect(block("Disk 1 (spare)")).toHaveFocus();
-  expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
-  fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
-  expect(names()).toEqual(["Disk 1 (web-disk0)", "Disk 2 (spare)"]);
-});
-
-it("gives focus to the slot heading after a keyboard drop on a slot that is not a list", async () => {
-  world();
-  open();
-  await screen.findByLabelText("Name");
-  keyDrop(part(/^Zone a/), () => slot("Placement"));
-  expect(screen.getByRole("heading", { name: "Placement" })).toHaveFocus();
-});
-
-it("drags with the mouse onto a slot and reads why another slot refuses", async () => {
-  world();
-  open();
-  const user = userEvent.setup();
-  await user.type(await screen.findByLabelText("Name"), "web");
-  const rects: Record<string, DOMRect> = {
-    vm: new DOMRect(300, 0, 600, 1000),
-    compute: new DOMRect(320, 100, 200, 100),
-    disks: new DOMRect(320, 400, 500, 100),
-    nics: new DOMRect(320, 600, 500, 150),
-    "nics.0": new DOMRect(330, 620, 480, 40),
-  };
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return rects[this.dataset.slot ?? ""] ?? new DOMRect(0, 0, 0, 0);
-  });
-  const ceph = part(/^New disk in ceph/);
-  fireEvent.pointerDown(ceph, { button: 0, isPrimary: true, clientX: 50, clientY: 50 });
-  fireEvent.pointerMove(window, { clientX: 450, clientY: 450 });
-  expect(slot(/^Disks \(top boots first\)/)).toHaveAttribute("data-over");
-  expect(live()).toHaveTextContent("Disks (top boots first). Can drop here.");
-  fireEvent.pointerUp(window, { clientX: 450, clientY: 450 });
-  expect(block("Disk 1 (web-disk0)")).toBeInTheDocument();
-
-  // NAT(user) NIC에는 보안 그룹을 걸 수 없다: 그 위에서 까닭을 읽고 놓지 않는다.
-  fireEvent.pointerDown(part(/^user/), { button: 0, isPrimary: true, clientX: 50, clientY: 60 });
-  fireEvent.pointerMove(window, { clientX: 450, clientY: 700 });
-  fireEvent.pointerUp(window, { clientX: 450, clientY: 700 });
-  fireEvent.pointerDown(part(/^web, 0 rules/), {
-    button: 0,
-    isPrimary: true,
-    clientX: 50,
-    clientY: 70,
-  });
-  fireEvent.pointerMove(window, { clientX: 450, clientY: 640 });
-  expect(live()).toHaveTextContent(
-    "NIC 1 (user). Cannot drop here: The user network (NAT) takes no security groups.",
-  );
-  fireEvent.pointerUp(window, { clientX: 450, clientY: 640 });
-  expect(within(slot("NICs")).queryByText("web")).toBeNull();
-});
-
-it("adds a part from its menu, reorders and removes blocks from theirs, and undoes", async () => {
-  world();
-  open();
-  const user = userEvent.setup();
-  await user.type(await screen.findByLabelText("Name"), "web");
-  await user.click(screen.getByRole("button", { name: "Ways to add New disk in ceph" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Disks (top boots first)" }));
-  await user.click(screen.getByRole("button", { name: "Ways to add spare" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Disks (top boots first)" }));
-  const names = () =>
-    within(slot(/^Disks \(top boots first\)/))
-      .getAllByRole("button", { name: /^Disk \d/ })
-      .map((b) => /^Disk \d \([^)]*\)/.exec(b.textContent ?? "")?.[0]);
-  expect(names()).toEqual(["Disk 1 (web-disk0)", "Disk 2 (spare)"]);
   await user.click(screen.getByRole("button", { name: "Actions for Disk 2 (spare)" }));
   await user.click(screen.getByRole("menuitem", { name: "Move up" }));
   expect(names()).toEqual(["Disk 1 (spare)", "Disk 2 (web-disk1)"]);
@@ -412,15 +406,17 @@ it("edits the chosen block in the inspector: sliders, numbers and the form's clo
     target: { value: "11" },
   });
   expect(memory).toHaveValue("2048");
-  await user.click(screen.getByRole("button", { name: "Close settings" }));
+  await user.click(screen.getByRole("button", { name: "Close" }));
 
-  await user.click(screen.getByRole("button", { name: "Ways to add User and SSH keys" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to First-boot setup" }));
-  // cloud-init 조각을 놓으면 살피기가 폼의 cloud-init 칸으로 열린다.
-  expect(
-    await screen.findByRole("heading", { name: "Settings of First-boot setup" }),
-  ).toBeInTheDocument();
-  await user.type(screen.getByLabelText("User"), "ops");
+  // 첫 부팅: 조각을 고르면 켜지고 창은 열린 채 폼의 cloud-init 칸이 보인다.
+  const ci = await openPicker(
+    user,
+    screen.getByRole("button", { name: /^First-boot setup: / }),
+    "First-boot setup",
+  );
+  await user.click(option(ci, "User and SSH keys"));
+  expect(screen.getByRole("dialog", { name: "First-boot setup" })).toBeInTheDocument();
+  await user.type(within(ci).getByLabelText("User"), "ops");
   expect(within(slot("First-boot setup")).getByText("ops")).toBeInTheDocument();
 });
 
@@ -458,7 +454,7 @@ it("checks with the server after a pause, shows problems on their slots and bloc
     volumes: [{ name: "web-disk0", spec: { pool: "ceph" } }],
     rules: [],
   });
-  const disk = block("Disk 1 (web-disk0)").closest<HTMLElement>("[data-slot]")!;
+  const disk = block("Disk 1 (web-disk0)").closest<HTMLElement>("[data-vb]")!;
   expect(disk).toHaveAttribute("data-level", "warn");
   expect(within(disk).getByText("pool ceph is nearly full")).toBeInTheDocument();
   expect(slot(/^VM, 1 problem/)).toHaveAttribute("data-level", "error");
@@ -467,7 +463,7 @@ it("checks with the server after a pause, shows problems on their slots and bloc
   expect(
     screen.getByRole("button", { name: "Cannot create yet: over the quota" }),
   ).toBeInTheDocument();
-  expect(live()).toHaveTextContent("Server check: 2 problems.");
+  expect(status()).toHaveTextContent("Server check: 2 problems.");
 
   // 업그레이드 중(409 cluster_upgrading)은 알리기만 하고 만들기를 막지 않는다.
   reply = () =>
@@ -629,9 +625,8 @@ it("creates the new volumes, then the zone rule, then the VM", async () => {
   const { queryClient } = open("linux");
   const user = userEvent.setup();
   await quickVm(user);
-  await user.click(screen.getByRole("button", { name: "Ways to add Zone b" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Placement" }));
-  expect(screen.getByLabelText("Node")).toHaveValue("zone:b");
+  await choose(user, placement(), "Placement", "Zone b");
+  expect(placement()).toHaveAccessibleName(/^Placement: Zone b/);
   await user.click(create());
   await waitFor(() => expect(order).toEqual(["volume"]));
   expect(bodies.volume).toEqual({
@@ -715,8 +710,7 @@ it("does not make a created volume again after Undo past the failed create", asy
   const { queryClient } = open("linux");
   const user = userEvent.setup();
   await quickVm(user);
-  await user.click(screen.getByRole("button", { name: "Ways to add Zone b" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Placement" }));
+  await choose(user, placement(), "Placement", "Zone b");
   const done = {
     ...task("t-vol", "volume-create", "v1"),
     status: { state: "succeeded", error: null },
@@ -726,7 +720,7 @@ it("does not make a created volume again after Undo past the failed create", asy
   expect(await screen.findByRole("alert")).toHaveTextContent(/Already created: web-disk0/);
   // 되돌리기로 영역을 뺀다 — 디스크는 그 앞의 상태에서도 "있는 볼륨"이다.
   await user.click(screen.getByRole("button", { name: "Undo" }));
-  expect(screen.getByLabelText("Node")).toHaveValue("auto");
+  expect(placement()).toHaveAccessibleName(/^Placement: Automatic/);
   // 목록이 새 볼륨을 받는다(watch).
   const listed = queryClient.getQueryData<List<Volume>>(["list", "volume"])!;
   queryClient.setQueryData<List<Volume>>(["list", "volume"], {
@@ -764,8 +758,7 @@ it("reuses the zone rule of a failed create only while it is the same, and delet
   open();
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText("Name"), "web");
-  await user.click(screen.getByRole("button", { name: "Ways to add Zone b" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Placement" }));
+  await choose(user, placement(), "Placement", "Zone b");
   await user.click(create());
   expect(await screen.findByRole("alert")).toHaveTextContent(/Already created: web-zone\./);
   // 만든 규칙은 확인 본문의 "만들 규칙"에서 빠진다(name_taken이 만들기를 막지 않게).
@@ -777,7 +770,7 @@ it("reuses the zone rule of a failed create only while it is the same, and delet
   );
   expect(rules).toHaveLength(1);
   // hard → soft: 지난 규칙(r1)을 곧 지우고, 만들 때 새로 만든다.
-  await user.click(edit("Placement"));
+  await openPicker(user, placement(), "Placement");
   await user.selectOptions(screen.getByLabelText("Zone b"), "soft");
   await waitFor(() => expect(deleted).toEqual(["r1"]));
   // 지운 뒤의 확인은 새 규칙(soft)을 "만들 규칙"으로 보낸다.
@@ -816,8 +809,7 @@ it("deletes the zone rule of a failed create when the zone is removed or the VM 
   open();
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText("Name"), "web");
-  await user.click(screen.getByRole("button", { name: "Ways to add Zone b" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Placement" }));
+  await choose(user, placement(), "Placement", "Zone b");
   await user.click(create());
   expect(await screen.findByRole("alert")).toHaveTextContent(/Already created: web-zone\./);
   // 이름을 바꾸면 old 이름의 규칙(web-zone)을 지운다. 지운 것은 "이미 만든 것"에서 빠진다.
@@ -828,8 +820,7 @@ it("deletes the zone rule of a failed create when the zone is removed or the VM 
   await user.click(create());
   expect(await screen.findByRole("alert")).toHaveTextContent(/Already created: web2-zone\./);
   // 영역을 빼면(자동) 그 규칙도 지운다.
-  await user.click(screen.getByRole("button", { name: /^Ways to add Automatic/ }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Placement" }));
+  await choose(user, placement(), "Placement", "Automatic");
   await waitFor(() => expect(deleted).toEqual(["r1", "r2"]));
 });
 
@@ -865,14 +856,13 @@ it("waits for the old zone rule to go before checking, and deletes it again on C
   open();
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText("Name"), "web");
-  await user.click(screen.getByRole("button", { name: "Ways to add Zone b" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Placement" }));
+  await choose(user, placement(), "Placement", "Zone b");
   await user.click(create());
   expect(await screen.findByRole("alert")).toHaveTextContent(/Already created: web-zone\./);
   await waitFor(() => expect(checks.at(-1)?.rules).toEqual([]), { timeout: 3000 });
   const before = checks.length;
   // hard → soft: 지난 hard 규칙을 지우지 못했다 — 서버는 아직 그것으로 확인하니 묻지 않고 기다린다.
-  await user.click(edit("Placement"));
+  await openPicker(user, placement(), "Placement");
   await user.selectOptions(screen.getByLabelText("Zone b"), "soft");
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Could not delete the placement rule web-zone left by the last try: The server failed: store is down",
@@ -929,8 +919,7 @@ it("deletes the rule of a renamed VM again on Create and names it if that fails"
   open();
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText("Name"), "web");
-  await user.click(screen.getByRole("button", { name: "Ways to add Zone b" }));
-  await user.click(screen.getByRole("menuitem", { name: "Add to Placement" }));
+  await choose(user, placement(), "Placement", "Zone b");
   await user.click(create());
   expect(await screen.findByRole("alert")).toHaveTextContent(/Already created: web-zone\./);
   await user.type(screen.getByLabelText("Name"), "2");
@@ -994,26 +983,26 @@ it("deploys from a template with the clone request and keeps its devices fixed",
     screen.getByText("Starting point: template tmpl (deployed as a copy)"),
   ).toBeInTheDocument();
   expect(block("Disk 1 (tmpl-disk0)")).toBeInTheDocument();
-  // 배포는 디스크를 더하지 못한다.
-  await user.click(screen.getByRole("button", { name: "Ways to add New disk in ceph" }));
-  expect(screen.getByRole("menuitem", { name: "Nothing takes this part now." })).toHaveAttribute(
-    "aria-disabled",
-    "true",
+  // 배포는 디스크·NIC·CD를 더하지 못한다: 더하기 타일이 없다.
+  expect(screen.queryByRole("button", { name: "Add a disk" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add a NIC" })).toBeNull();
+  expect(screen.getAllByText(/A template deployment keeps the template's disks/).length).toBe(1);
+  // 배포는 HA·NIC 모델·노드 고정을 싣지 못한다: 고르지 못하고(까닭) 세부 칸에도 없다.
+  const protection = await openPicker(
+    user,
+    screen.getByRole("button", { name: /^Protection: / }),
+    "Protection",
   );
-  await user.keyboard("{Escape}");
-  // 배포는 HA·NIC 모델·노드 고정을 싣지 못한다: 놓지 못하고 살피기에도 없다.
-  await user.click(screen.getByRole("button", { name: /^Ways to add High availability/ }));
-  expect(screen.getByRole("menuitem", { name: "Nothing takes this part now." })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
-  await user.keyboard("{Escape}");
-  await user.click(edit("Protection"));
+  expect(option(protection, "High availability")).toHaveAttribute("aria-disabled", "true");
   expect(
-    screen.getByText("A template deployment does not set HA. Turn it on after creating."),
-  ).toBeInTheDocument();
-  await user.click(block("NIC 1 (lan)"));
-  expect(screen.queryByLabelText("Model")).toBeNull();
+    within(protection).getAllByText(
+      "A template deployment does not set HA. Turn it on after creating.",
+    ).length,
+  ).toBeGreaterThan(0);
+  await user.keyboard("{Escape}");
+  const nic = await openPicker(user, block("NIC 1 (lan)"), "NIC 1 (lan)");
+  expect(within(nic).queryByLabelText("Model")).toBeNull();
+  await user.keyboard("{Escape}");
   expect(
     screen.getByText("The server checks a template deployment when you create it."),
   ).toBeInTheDocument();
@@ -1065,7 +1054,8 @@ it("says in the advanced drawer why HA cannot run on the chosen node", async () 
   open("linux");
   const user = userEvent.setup();
   await screen.findByRole("button", { name: /^NIC 1 / });
-  await user.selectOptions(screen.getByLabelText("Node"), "node-b");
+  await user.keyboard("{Escape}");
+  await choose(user, placement(), "Placement", "node-b");
   await user.click(screen.getByRole("button", { name: "Advanced settings" }));
   const drawer = await screen.findByRole("dialog", { name: "Advanced settings" });
   expect(within(drawer).getByRole("switch", { name: "High availability (HA)" })).toBeDisabled();
@@ -1108,17 +1098,19 @@ describe("on a phone", () => {
     );
   });
 
-  it("adds parts from a bottom drawer with a tap, and keeps Create in a bar", async () => {
+  it("opens the pickers as bottom drawers, and keeps Create in a bar", async () => {
     world();
     const { container } = open();
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Add parts" }));
-    const drawer = screen.getByRole("dialog", { name: "Parts" });
+    await screen.findByLabelText("Name");
+    const drawer = await openPicker(
+      user,
+      screen.getByRole("button", { name: "Add a NIC" }),
+      "Add a NIC",
+    );
+    expect(drawer).toHaveClass("vb-sheet");
     await expectNoAxeViolations(drawer);
-    const lan = within(drawer).getByRole("button", { name: /^lan/ });
-    fireEvent.pointerDown(lan, { button: 0, isPrimary: true, clientX: 10, clientY: 10 });
-    fireEvent.pointerUp(window, { clientX: 10, clientY: 10 });
-    fireEvent.click(lan);
+    await user.click(option(drawer, "lan"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(block("NIC 1 (lan)")).toBeInTheDocument();
     expect(create().closest(".vb-bar")).not.toBeNull();
@@ -1126,14 +1118,16 @@ describe("on a phone", () => {
   });
 });
 
-it("has no axe violations with a full chassis and the inspector open", async () => {
+it("has no axe violations with a full chassis and a picker open", async () => {
   world();
   const { container } = open("linux");
   const user = userEvent.setup();
   await quickVm(user);
-  await user.click(block("NIC 1 (lan)"));
-  expect(screen.getByRole("heading", { name: "Settings of NIC 1 (lan)" })).toBeInTheDocument();
+  const dialog = await openPicker(user, block("NIC 1 (lan)"), "NIC 1 (lan)");
+  expect(within(dialog).getByRole("listbox")).toBeInTheDocument();
+  expect(block("NIC 1 (lan)").closest("[data-vb]")).toHaveAttribute("data-open");
   await expectNoAxeViolations(container, { disable: ["region"] });
+  await expectNoAxeViolations(dialog);
 });
 
 it("reads in Korean", async () => {
@@ -1174,8 +1168,8 @@ describe("after the review of plan 77-5", () => {
     ).toBeGreaterThan(0);
     // 다시 열어 ISO를 넣으면 CD가 먼저 부팅하고 경고가 사라진다.
     await user.click(screen.getByRole("button", { name: "Pick the OS (image or ISO)" }));
-    const picker = screen.getByRole("heading", { name: "Pick the OS" }).closest("section")!;
-    await user.click(within(picker).getByRole("button", { name: /^alpine/ }));
+    const picker = screen.getByRole("dialog", { name: "Pick the OS" });
+    await user.click(option(picker, "alpine"));
     expect(block("CD drive 1 (alpine)")).toHaveTextContent("Boot from this CD first");
     expect(screen.queryByText(/Nothing to boot an OS from/)).toBeNull();
   });
@@ -1185,7 +1179,7 @@ describe("after the review of plan 77-5", () => {
     open("");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /^Database/ }));
-    await user.click(await screen.findByRole("button", { name: /^tmpl/ }));
+    await user.click(await screen.findByRole("option", { name: /^tmpl/ }));
     expect(screen.queryByRole("heading", { name: "Pick the OS" })).toBeNull();
     expect(
       screen.getByText("Starting point: template tmpl (deployed as a copy)"),
@@ -1208,9 +1202,9 @@ describe("after the review of plan 77-5", () => {
     const { queryClient } = open("");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /^Windows 11 or Server/ }));
-    const picker = screen.getByRole("heading", { name: "Pick the OS" }).closest("section")!;
+    const picker = screen.getByRole("dialog", { name: "Pick the OS" });
     expect(within(picker).getByText("Driver ISO (virtio-win, optional)")).toBeInTheDocument();
-    await user.click(within(picker).getAllByRole("button", { name: /^alpine/ })[0]!);
+    await user.click(within(picker).getAllByRole("option", { name: /^alpine/ })[0]!);
     await user.click(within(picker).getByRole("button", { name: "Done" }));
     await user.type(screen.getByLabelText("Name"), "win");
     await user.click(create());

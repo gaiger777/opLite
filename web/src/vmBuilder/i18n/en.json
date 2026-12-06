@@ -63,16 +63,7 @@
       "masked": "The first-boot setup (cloud-init) password is masked as ********. Put the real password in before sending."
     },
     "page": {
-      "parts": "Parts",
-      "addParts": "Add parts",
-      "filter": "Filter parts",
-      "noParts": "No parts match.",
       "placementServer": "The server chooses where the VM runs.",
-      "more": "Ways to add {{name}}",
-      "noTarget": "Nothing takes this part now.",
-      "addTo": "Add to {{slot}}",
-      "inspect": "Edit",
-      "dropHere": "Drop here",
       "baseBlank": "Starting point: empty VM",
       "baseTemplate": "Starting point: template {{name}} (deployed as a copy)",
       "compute": "{{vcpus}} vCPU · {{memory}} · CPU {{model}}",
@@ -103,32 +94,12 @@
         "nics_one": "{{count}} NIC.",
         "nics_other": "{{count}} NICs."
       },
-      "grip": "Pick up {{name}}",
       "advanced": "Advanced settings",
       "code": "View requests (JSON, CLI)",
       "codeText": "The exact requests Create sends — use them to create the same VM from a script or the CLI.",
-      "partsHint": "Press a part to attach it to the VM, or drag it onto a slot.",
-      "fewer": "Show fewer",
-      "morePartsN_one": "{{count}} more",
-      "morePartsN_other": "{{count}} more",
       "inspectSlot": "Edit {{slot}}"
     },
-    "group": {
-      "size": "Size",
-      "os": "Operating system",
-      "cpu": "CPU model",
-      "disk": "Disks",
-      "media": "Install media",
-      "template": "Templates",
-      "network": "Networks",
-      "cloudInit": "First-boot setup",
-      "placement": "Placement",
-      "protection": "Protection",
-      "folder": "Folder"
-    },
     "part": {
-      "role": "draggable part",
-      "blockRole": "draggable block",
       "size": {
         "s": "Small",
         "m": "Medium",
@@ -189,16 +160,14 @@
       "problems_other": "{{name}}, {{count}} problems"
     },
     "empty": {
-      "disks": "Press + or drop a pool or volume here.",
-      "cdroms": "Press an ISO or drop it here.",
-      "nics": "Press + or drop a network here.",
-      "cloudInit": "Press a snippet such as the user and SSH keys to turn it on.",
-      "protection": "Press high availability (HA) to turn it on.",
-      "trash": "Drop a block here to remove it."
+      "disks": "A new disk in a pool, or an existing volume",
+      "cdroms": "An installer ISO, or an empty drive",
+      "nics": "Connect the VM to a network",
+      "cloudInit": "Press to set the user, SSH keys and addresses",
+      "protection": "Press to turn on high availability (HA)"
     },
     "inspect": {
       "title": "Settings of {{slot}}",
-      "close": "Close settings",
       "vcpus": "vCPUs",
       "memory": "Memory (MiB)",
       "model": "CPU model",
@@ -340,9 +309,9 @@
         "linux": "Linux",
         "windows": "Windows 11"
       },
-      "addDisk": "Add a new disk",
+      "addDisk": "Add a disk",
       "addCdrom": "Add a CD drive",
-      "addNic": "Add a network (NIC)",
+      "addNic": "Add a NIC",
       "bootOrder": "Boot order: {{order}}",
       "boot": {
         "disk": "Disk {{n}}",
@@ -356,7 +325,15 @@
         "fits": "Fits easily in the node's memory.",
         "tight": "The node's memory is tight.",
         "over": "Larger than the node's free memory — it may not start."
-      }
+      },
+      "hint": "Press a part of the VM to choose what goes there.",
+      "base": "Starting point",
+      "noVolume": "(name follows the VM)",
+      "bootN": "Boots {{n}}.",
+      "serverPicks": "The server picks",
+      "pinned": "Kept on this node",
+      "autoText": "The server picks a node with room",
+      "off": "Off"
     },
     "room": {
       "chosen": "Room on {{node}}",
@@ -402,6 +379,36 @@
       "fromTemplate": "Creating from template {{name}}.",
       "inserted": "Put ISO {{name}} in the CD drive.",
       "close": "Close the OS picker"
+    },
+    "pick": {
+      "close": "Close",
+      "search": "Search {{what}}",
+      "noMatch": "Nothing matches.",
+      "none": "Nothing to choose.",
+      "cannot": "Cannot be chosen here.",
+      "applied": "{{slot}}: chose {{item}}.",
+      "removed": "Removed {{item}}.",
+      "moved": "Moved {{item}} to {{slot}}.",
+      "settings": "Settings",
+      "sizes": "Size presets",
+      "disks": "Disks to add",
+      "noDisks": "No pool or free volume you may use.",
+      "newDisk": "New disk (20 GiB) in a pool",
+      "volumes": "Existing volumes",
+      "pool": "Pool",
+      "isos": "ISO files",
+      "emptyDrive": "Empty drive",
+      "emptyDriveText": "Put an ISO in later",
+      "eject": "No ISO (empty drive)",
+      "ejectText": "Take the ISO out",
+      "networks": "Networks",
+      "nicChoices": "Network, security groups and address",
+      "address": "Address (first-boot setup)",
+      "snippets": "Turn on and fill in",
+      "ciOff": "Turn off first-boot setup",
+      "haOff": "No protection",
+      "nodes": "Nodes",
+      "zones": "Failure zones"
     }
   }
 }

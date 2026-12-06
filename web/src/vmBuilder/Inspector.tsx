@@ -1,6 +1,7 @@
-// 그림 위 카드(계획 71 설계 §8.2 살피기, 계획 77-5): 고른 칸의 값을 그림 위에서 고친다. 계산은 밀대 + 숫자 칸(메모리는
-// 256 MiB 단위·로그 눈금), 디스크·CD·NIC는 그 줄의 칸, cloud-init은 폼의 `CloudInitSection` 그대로, 배치·보호·템플릿 바탕은
-// 몇 칸. 그림에 없는 칸(스냅샷 예약·복제·NUMA·QoS·펌웨어 세부)은 "고급 설정에서 더 고치기".
+// 고르기 창의 세부 칸(계획 71 설계 §8.2 살피기, 계획 77-5 — VM 만들기 가운데 구성도): 고른 칸의 값을 그 창에서 고친다.
+// 계산은 밀대 + 숫자 칸(메모리는 256 MiB 단위·로그 눈금), 디스크·CD·NIC는 그 줄의 칸, cloud-init은 폼의
+// `CloudInitSection` 그대로, 배치·템플릿 바탕은 몇 칸. 그림에 없는 칸(스냅샷 예약·복제·NUMA·QoS·펌웨어 세부)은 "고급 설정에서
+// 더 고치기".
 import { X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,7 +14,6 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { isSdnNetwork } from "@/sdn/ips";
 import { DeployDialog } from "@/templates/DeployDialog";
 import { useBuilder } from "@/vmBuilder/context";
-import { slotLabel } from "@/vmBuilder/labels";
 import { slotOf } from "@/vmBuilder/model/slots";
 import { renumber } from "@/vmBuilder/model/state";
 import { CloudInitSection } from "@/vms/form/CloudInitSection";
@@ -116,10 +116,10 @@ function Check({
   );
 }
 
-export function Inspector() {
+/** 칸 `id`의 세부 칸(없으면 그리지 않음) */
+export function Settings({ id }: { id: string }) {
   const { t } = useTranslation();
   const b = useBuilder();
-  const id = b.selected!;
   const slot = slotOf(id);
   const s = b.s;
   const v = s.values;
@@ -366,31 +366,11 @@ export function Inspector() {
             onChange={(pinned) => b.edit({ pinned })}
           />
         )
-      ) : (
-        <p className="text-sm text-muted-foreground">{i("auto")}</p>
-      );
+      ) : null;
       break;
     case "protection":
-      body = template ? (
-        <p className="text-sm text-muted-foreground">{t("vmBuilder.reason.templateHa")}</p>
-      ) : (
-        <>
-          <Check
-            id="vb-ha"
-            label={t("vmBuilder.part.ha")}
-            checked={v.ha}
-            onChange={(ha) => b.edit({ ha })}
-          />
-          {v.ha && (
-            <Select
-              id="vb-ha-group"
-              label={i("haGroup")}
-              value={v.haGroup}
-              options={[["", "—"], ...b.ctx.haGroups.map((g) => [g.name, g.name] as const)]}
-              onChange={(haGroup) => b.edit({ haGroup })}
-            />
-          )}
-        </>
+      body = template && (
+        <p className="text-xs text-muted-foreground">{t("vmBuilder.reason.templateHa")}</p>
       );
       break;
     case "vm":
@@ -440,39 +420,31 @@ export function Inspector() {
       }
       break;
   }
+  if (!body && template) {
+    return null;
+  }
   return (
-    <section
-      aria-labelledby="vb-inspect"
-      className="flex flex-col gap-3 rounded-lg border bg-card p-3"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <h3 id="vb-inspect" className="text-sm font-medium">
-          {t("vmBuilder.inspect.title", { slot: slotLabel(t, id, s) })}
-        </h3>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={i("close")}
-          onClick={() => b.select(null)}
-        >
-          <X />
-        </Button>
-      </div>
-      <fieldset disabled={b.busy} className="flex flex-col gap-3">
-        {body}
-      </fieldset>
+    <>
+      {body && (
+        <fieldset disabled={b.busy} className="vb-fields">
+          <legend className="sr-only">{t("vmBuilder.pick.settings")}</legend>
+          {body}
+        </fieldset>
+      )}
       {!template && (
         <Button
           type="button"
           variant="link"
           size="sm"
-          className="self-start px-0"
-          onClick={() => b.openAdvanced()}
+          className="h-auto self-start px-0"
+          onClick={() => {
+            b.select(null);
+            b.openAdvanced();
+          }}
         >
           {i("editInForm")}
         </Button>
       )}
-    </section>
+    </>
   );
 }

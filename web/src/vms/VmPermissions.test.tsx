@@ -110,7 +110,12 @@ it("creates a VM in the user's folder without reading nodes or picking a machine
   // 루트에는 만들 수 없으니 자기 폴더가 골라져 있다. 노드 칸은 없고(서버가 고름) 머신은 자동이다.
   expect(screen.getByLabelText("Folder")).toHaveDisplayValue("/teamA");
   expect(screen.queryByLabelText("Node")).not.toBeInTheDocument();
-  expect(screen.getByText("The server chooses where the VM runs.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Placement: / })).toHaveAccessibleName(
+    /^Placement: The server picks/,
+  );
+  await user.click(screen.getByRole("button", { name: /^Placement: / }));
+  expect(await screen.findByText("The server chooses where the VM runs.")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
   const drawer = await advanced(user);
   expect(within(drawer).getByLabelText("Virtual motherboard (advanced)")).toHaveDisplayValue(
     "Automatic (cluster default)",
