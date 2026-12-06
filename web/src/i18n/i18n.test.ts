@@ -54,6 +54,8 @@ import storageCreateEn from "@/storage/create/i18n/en.json";
 import storageCreateKo from "@/storage/create/i18n/ko.json";
 import accessCreateEn from "@/accounts/create/i18n/en.json";
 import accessCreateKo from "@/accounts/create/i18n/ko.json";
+import netCreateEn from "@/networks/create/i18n/en.json";
+import netCreateKo from "@/networks/create/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -115,6 +117,8 @@ it("has the same keys in every language", () => {
     [homeEditEn, homeEditKo, "homeEdit"],
     // 스토리지 만들기 흐름(만들기 개편 CX-3 — `storage/create/load.ts`)
     [storageCreateEn, storageCreateKo, "storageCreate"],
+    // 네트워크 만들기 흐름(CX-4 — `networks/create/strings.ts`)
+    [netCreateEn, netCreateKo, "netCreate"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

@@ -1,9 +1,10 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { SecurityGroupsPage } from "@/security-groups/SecurityGroupsPage";
-import { sdnNetwork, securityGroup, vm } from "@/test/fixtures";
+import { NODE, sdnNetwork, securityGroup, vm } from "@/test/fixtures";
+import { expectNoAxeViolations } from "@/test/axe";
 import { FLOW_NODE } from "@/test/flows";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
@@ -62,7 +63,52 @@ it("judges nothing without the VMs", async () => {
   expect(await rowMenuItem("ssh", "Delete")).toHaveAttribute("aria-disabled", "true");
 });
 
-it("creates a group and opens it to add rules", async () => {
+it("creates a group with SSH rules from the quick card in one Enter", async () => {
+  mockLists({ "security-group": [ssh] });
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/security-groups"), async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json(securityGroup("ssh-2"), { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  const { router, container } = renderPage(<SecurityGroupsPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a security group" }));
+  const card = await screen.findByRole("form", { name: "Create a security group" });
+  // 기본 프리셋은 "SSH만", 이름은 그 프리셋에서 겹치지 않게
+  const name = within(card).getByLabelText("Name");
+  await waitFor(() => expect(name).toHaveFocus());
+  expect(name).toHaveValue("ssh-2");
+  expect(within(card).getByLabelText("Rules")).toHaveValue("ssh");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  // 같은 요청 꼴 — 빈 규칙 대신 프리셋 규칙
+  expect(bodies[0]).toEqual({
+    name: "ssh-2",
+    spec: { rules: [{ direction: "in", action: "accept", protocol: "tcp", ports: "22" }] },
+  });
+  expect(router.state.location.pathname).toBe("/");
+  await expectNoAxeViolations(container);
+
+  // 웹 프리셋: 이름이 따라 바뀐다
+  await user.selectOptions(within(card).getByLabelText("Rules"), "web");
+  expect(within(card).getByLabelText("Name")).toHaveValue("web");
+  expect(within(card).getByLabelText("Rules")).toHaveAccessibleDescription(/TCP 80 and 443/);
+  await user.click(within(card).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(bodies).toHaveLength(2));
+  expect(bodies[1]).toEqual({
+    name: "web",
+    spec: {
+      rules: [
+        { direction: "in", action: "accept", protocol: "tcp", ports: "80" },
+        { direction: "in", action: "accept", protocol: "tcp", ports: "443" },
+      ],
+    },
+  });
+});
+
+it("creates an empty group and opens it to add rules, after checking its fields", async () => {
   mockLists({});
   let body: unknown;
   server.use(
@@ -71,24 +117,74 @@ it("creates a group and opens it to add rules", async () => {
       return HttpResponse.json(securityGroup("web"), { status: 201 });
     }),
   );
-  const { router } = renderPage(<SecurityGroupsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a security group" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a security group" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "Web");
-  await userEvent.type(within(dialog).getByLabelText("Description (optional)"), "x".repeat(201));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText(/^Use 1–63 lowercase letters/)).toBeVisible();
-  expect(within(dialog).getByText("Use at most 200 characters.")).toBeVisible();
+  const user = userEvent.setup();
+  const { router } = renderPage(<SecurityGroupsPage />, {
+    path: "/security-groups",
+    url: "/security-groups?create=1",
+  });
+  const card = await screen.findByRole("form", { name: "Create a security group" });
+  await user.selectOptions(within(card).getByLabelText("Rules"), "empty");
+  await user.clear(within(card).getByLabelText("Name"));
+  await user.type(within(card).getByLabelText("Name"), "Web");
+  await user.click(within(card).getByRole("button", { name: /^Description \(optional\)/ }));
+  await user.type(within(card).getByLabelText("Description (optional)"), "x".repeat(201));
+  await user.click(within(card).getByRole("button", { name: "Create" }));
+  expect(within(card).getByRole("alert")).toHaveTextContent(/^Use 1–63 lowercase letters/);
+  await user.clear(within(card).getByLabelText("Name"));
+  await user.type(within(card).getByLabelText("Name"), "web");
+  await user.click(within(card).getByRole("button", { name: "Create" }));
+  expect(within(card).getByRole("alert")).toHaveTextContent("Use at most 200 characters.");
   expect(body).toBeUndefined();
 
-  await userEvent.clear(within(dialog).getByLabelText("Name"));
-  await userEvent.type(within(dialog).getByLabelText("Name"), "web");
-  await userEvent.clear(within(dialog).getByLabelText("Description (optional)"));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(await screen.findByText("Created security group web.")).toBeInTheDocument();
+  await user.clear(within(card).getByLabelText("Description (optional)"));
+  await user.click(within(card).getByRole("button", { name: "Create" }));
+  // 토스트(카드의 알림 줄도 같은 글일 수 있다)
+  expect((await screen.findAllByText("Created security group web.")).length).toBeGreaterThan(0);
   // 설명이 비면 보내지 않는다.
   expect(body).toEqual({ name: "web", spec: { rules: [] } });
   expect(router.state.location.pathname).toBe("/security-groups/web");
+});
+
+it("offers database rules only when every node knows remote groups", async () => {
+  mockLists({ node: [NODE] });
+  const user = userEvent.setup();
+  renderPage(<SecurityGroupsPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a security group" }));
+  const card = await screen.findByRole("form", { name: "Create a security group" });
+  expect(
+    within(card).getByRole("option", { name: "Database from the same group (5432, 3306)" }),
+  ).toBeDisabled();
+});
+
+it("opens database rules only to the same group", async () => {
+  mockLists({ node: [{ ...NODE, status: { ...NODE.status, features: ["sg-remote-group"] } }] });
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/security-groups"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(securityGroup("db"), { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<SecurityGroupsPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a security group" }));
+  const card = await screen.findByRole("form", { name: "Create a security group" });
+  const db = within(card).getByRole("option", {
+    name: "Database from the same group (5432, 3306)",
+  });
+  expect(db).not.toBeDisabled();
+  await user.selectOptions(within(card).getByLabelText("Rules"), "db");
+  await user.click(within(card).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(body).toBeDefined());
+  expect(body).toEqual({
+    name: "db",
+    spec: {
+      rules: [
+        { direction: "in", action: "accept", protocol: "tcp", ports: "5432", remote_group: "db" },
+        { direction: "in", action: "accept", protocol: "tcp", ports: "3306", remote_group: "db" },
+      ],
+    },
+  });
 });
 
 it("deletes an unused group and shows why a delete failed", async () => {
@@ -147,13 +243,11 @@ it("explains an empty group list with a create button and more help", async () =
   expect(await screen.findByText("No security groups (firewall rule bundles).")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
-  // 머리의 단추와 빈 상태 판의 단추 — 둘 다 같은 대화상자를 연다
+  // 머리의 단추와 빈 상태 판의 단추 — 둘 다 같은 빠른 카드를 연다
   const create = screen.getAllByRole("button", { name: "Create a security group" });
   expect(create).toHaveLength(2);
   await userEvent.click(create[1]!);
-  expect(
-    await screen.findByRole("dialog", { name: "Create a security group" }),
-  ).toBeInTheDocument();
+  expect(await screen.findByRole("form", { name: "Create a security group" })).toBeInTheDocument();
 });
 
 it("marks audit groups and shows the firewall tabs (plan 89-8)", async () => {

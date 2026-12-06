@@ -133,8 +133,9 @@
       "code": "View the request",
       "undo": "Undo",
       "undone": "Undone.",
-      "preset": "Preset…",
-      "presetApplied": "Filled in from preset {{name}}."
+      "preset": "Preset",
+      "presetPick": "Start from a preset…",
+      "presetApplied": "Filled in from the preset {{name}}."
     },
     "rail": {
       "label": "Summary",

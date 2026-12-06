@@ -3,7 +3,7 @@
 // 서랍 몸에 붙음). 만들기는 늘 눌리고 막는 문제가 있으면 첫 문제 패널을 열어 그 칸으로 간다. ⌘/Ctrl+Enter 만들기, ⌘/Ctrl+Z
 // 되돌리기, 바뀜은 알림 줄에.
 import { Undo2 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -18,7 +18,7 @@ import { CodeSheet, type CodeTab } from "@/composer/CodeSheet";
 import { CreateBar, useCreateKey } from "@/composer/CreateBar";
 import { type History, record, undo, useUndoKey } from "@/composer/history";
 import { ListViewToggle, useListView } from "@/composer/ListView";
-import { Panel, panelState, ValueButton } from "@/composer/Panel";
+import { AddTile, Panel, panelState, ValueButton } from "@/composer/Panel";
 import { Picker, PickerContainer } from "@/composer/Picker";
 import { blocking, focusProblem, type Problem } from "@/composer/problems";
 import { Rail } from "@/composer/Rail";
@@ -75,7 +75,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const [code, setCode] = useState(false);
   const [after, setAfter] = useState<After>("open");
   const [list, toggleList] = useListView();
-  // 바뀐 서랍을 닫을 때 버릴지 묻기(`CreateSheet`와 같은 규칙)
+  // 바뀐 만들기 서랍을 닫을 때 버릴지 묻기(`CreateSheet`와 같은 규칙)
   const [asking, setAsking] = useState(false);
   // 첫 문제의 칸(고르기 창을 열 때 초점)
   const [focusField, setFocusField] = useState<string | null>(null);
@@ -183,6 +183,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
         setAttempted(false);
       } else if (after === "open" && made.href) {
         void navigate(made.href);
+        // 서랍 그릇은 닫는다(목록 위에서 연 것 — 그 화면의 서랍·주소로 간다)
+        onClose?.();
       } else if (onClose) {
         onClose();
       } else if (listHref) {
@@ -244,54 +246,67 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
         const shown = panelOf(p);
         const summary = p.summary(v, ctx);
         const next = nextEmpty(p.id);
+        const picker = (trigger: ReactElement) => (
+          <Picker
+            open={selected === p.id}
+            onOpenChange={(o) => {
+              setFocusField(null);
+              // 다른 창이 열리며 이 창이 닫히면 그 창을 둔다
+              select((now) => (o ? p.id : now === p.id ? null : now));
+            }}
+            returnFocus={selected === null || selected === p.id}
+            title={p.title}
+            wide={p.wide}
+            focus={selected === p.id ? (focusField ?? undefined) : undefined}
+            trigger={trigger}
+          >
+            {p.picker(props(p))}
+            {next && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="self-end"
+                onClick={() => select(next)}
+              >
+                {t("composer.pick.next")}
+              </Button>
+            )}
+          </Picker>
+        );
         return {
           id: p.id,
           at: p.at,
-          node: (
+          node: p.add ? (
+            picker(
+              <AddTile
+                id={buttonId(p.id)}
+                data-panel-button=""
+                label={p.title}
+                hint={summary || undefined}
+                disabled={busy || !ctx.ready}
+              />,
+            )
+          ) : (
             <Panel {...shown} level={2} open={selected === p.id}>
-              <Picker
-                open={selected === p.id}
-                onOpenChange={(o) => {
-                  setFocusField(null);
-                  // 다른 창이 열리며 이 창이 닫히면 그 창을 둔다
-                  select((now) => (o ? p.id : now === p.id ? null : now));
-                }}
-                returnFocus={selected === null || selected === p.id}
-                title={p.title}
-                wide={p.wide}
-                focus={selected === p.id ? (focusField ?? undefined) : undefined}
-                trigger={
-                  <ValueButton
-                    id={buttonId(p.id)}
-                    data-panel-button=""
-                    label={`${p.title}: ${summary || t("composer.panel.choose")}`}
-                    empty={summary === ""}
-                    disabled={busy || !ctx.ready}
+              {picker(
+                <ValueButton
+                  id={buttonId(p.id)}
+                  data-panel-button=""
+                  label={`${p.title}: ${summary || t("composer.panel.choose")}`}
+                  empty={summary === ""}
+                  disabled={busy || !ctx.ready}
+                >
+                  <span
+                    className={cn(
+                      "truncate text-sm",
+                      summary ? "font-medium" : "text-muted-foreground",
+                    )}
                   >
-                    <span
-                      className={cn(
-                        "truncate text-sm",
-                        summary ? "font-medium" : "text-muted-foreground",
-                      )}
-                    >
-                      {summary || t("composer.panel.choose")}
-                    </span>
-                  </ValueButton>
-                }
-              >
-                {p.picker(props(p))}
-                {next && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="self-end"
-                    onClick={() => select(next)}
-                  >
-                    {t("composer.pick.next")}
-                  </Button>
-                )}
-              </Picker>
+                    {summary || t("composer.panel.choose")}
+                  </span>
+                </ValueButton>,
+              )}
             </Panel>
           ),
         };
@@ -356,17 +371,17 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
             value=""
             disabled={busy}
             onChange={(e) => {
-              const preset = spec.presets!.find((p) => p.id === e.target.value);
+              const preset = spec.presets?.find((x) => x.id === e.target.value);
               if (preset) {
                 setHist((h) => record(h, preset.apply(h.present, ctx)));
                 announce(t("composer.head.presetApplied", { name: preset.label }));
               }
             }}
           >
-            <NativeSelectOption value="">{t("composer.head.preset")}</NativeSelectOption>
-            {spec.presets.map((p) => (
-              <NativeSelectOption key={p.id} value={p.id}>
-                {p.label}
+            <NativeSelectOption value="">{t("composer.head.presetPick")}</NativeSelectOption>
+            {spec.presets.map((x) => (
+              <NativeSelectOption key={x.id} value={x.id}>
+                {x.label}
               </NativeSelectOption>
             ))}
           </NativeSelect>
@@ -434,7 +449,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
           if (o || busy) {
             return;
           }
-          if (hist.past.length > 0) {
+          // 만들기만(고치기 서랍은 묻지 않고 닫는다 — CX-5 고치기와 같게)
+          if (!edit && hist.past.length > 0) {
             setAsking(true);
           } else {
             onClose?.();

@@ -839,13 +839,8 @@ it("fills values from a preset and creates like an existing pool, without its pl
   const { container } = renderPage(<PoolsPage />);
   // 프리셋: NFS 공유는 백업도 담는다
   await openCreate(user);
-  console.log(
-    [...screen.getByRole("combobox", { name: "Preset…" }).querySelectorAll("option")].map(
-      (o) => o.textContent,
-    ),
-  );
   await user.selectOptions(
-    screen.getByRole("combobox", { name: "Preset…" }),
+    screen.getByRole("combobox", { name: "Preset" }),
     "NFS share (disks, ISO, backups)",
   );
   expect(screen.getByRole("button", { name: /^Kind/ })).toHaveAccessibleName("Kind: NFS");

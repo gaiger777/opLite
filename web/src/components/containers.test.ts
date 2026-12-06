@@ -34,13 +34,16 @@ const SHEETS_858 = [
   "/src/templates/DeployDialog.tsx",
   "/src/images/ImageDownloadDialog.tsx",
   // 영역 만들기·고치기는 작성기 서랍으로 옮김(만들기 개편 CX-5 — `realms/create/realm.tsx`)
-  "/src/networks/NetworksPage.tsx",
-  "/src/lb/LoadBalancersPage.tsx",
   "/src/certs/dialogs.tsx",
   "/src/storage/UploadDialog.tsx",
-  "/src/routing/RoutersPage.tsx",
   "/src/numa/NodeTopologySection.tsx",
   "/src/exports/ExportDialog.tsx",
+];
+/** 85-8 서랍에서 작성기 서랍(`Composer`)으로 옮긴 만들기(만들기 개편 CX-4) */
+const COMPOSERS = [
+  "/src/networks/create/NetworkCreate.tsx",
+  "/src/lb/create/LbCreate.tsx",
+  "/src/routing/create/RouterCreate.tsx",
 ];
 
 /**
@@ -64,6 +67,9 @@ it("uses the side sheet (not a dialog) for the forms moved in plans 85-6 and 85-
   }
   for (const file of SHEETS_858) {
     expect(source(file), file).not.toMatch(/<FormDialog\b/);
+  }
+  for (const file of COMPOSERS) {
+    expect(source(file), file).toMatch(/<Composer\b/);
   }
   // 풀·백업 저장소 만들기(만들기 개편 CX-3): 작성기 서랍
   for (const file of [

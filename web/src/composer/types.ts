@@ -50,6 +50,8 @@ export interface PanelSpec<V, W> {
   at: GridAt;
   /** 창을 넓게(카드·여럿 고르기) */
   wide?: boolean;
+  /** 더하기 칸(묶음 끝의 "＋" — 서브넷·듣개): 패널 틀·상태 칩 없이 점선 타일, 제목이 단추 글·요약이 한 줄 안내 */
+  add?: boolean;
   picker(p: PickerProps<V, W>): ReactNode;
 }
 
@@ -74,7 +76,7 @@ export interface ServerCheckSpec<V, W, B, R> {
   supported?(ctx: CreateCtx<W>): boolean;
 }
 
-/** 내장 프리셋(설계 §7): 값만 채운다(머리 "프리셋"에서 고름) */
+/** 내장 프리셋(설계 §7): 값만 채운다 — 머리 "프리셋"에서 고르면 지금 값 위에 덮고(되돌리기 됨) 만들지는 않는다. */
 export interface Preset<V, W> {
   id: string;
   label: string;

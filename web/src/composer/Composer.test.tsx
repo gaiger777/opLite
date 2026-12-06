@@ -410,27 +410,7 @@ describe("create", () => {
   });
 });
 
-describe("presets, confirm and closing", () => {
-  it("fills values from a preset in the head and undoes it", async () => {
-    const u = user();
-    const s = spec();
-    s.spec.presets = [
-      { id: "zfs", label: "Local ZFS", apply: (v) => ({ ...v, kind: "zfs", name: "tank" }) },
-    ];
-    open("page", s);
-    await screen.findByText("New pool");
-    await u.selectOptions(screen.getByRole("combobox", { name: "Preset…" }), "zfs");
-    expect(screen.getByRole("button", { name: /^Kind/ })).toHaveAccessibleName("Kind: ZFS");
-    expect(screen.getByRole("button", { name: /^Name/ })).toHaveAccessibleName("Name: tank");
-    expect(screen.getByRole("status")).toHaveTextContent("Filled in from preset Local ZFS.");
-    // 고르기 칸은 늘 "프리셋…"으로 돌아온다(같은 것을 다시 고를 수 있게)
-    expect(screen.getByRole("combobox", { name: "Preset…" })).toHaveValue("");
-    // 고르기 칸 안의 ⌘Z는 브라우저 것 — 칸 밖에서
-    act(() => (document.activeElement as HTMLElement).blur());
-    await u.keyboard("{Meta>}z{/Meta}");
-    expect(screen.getByRole("button", { name: /^Kind/ })).toHaveAccessibleName("Kind: Choose…");
-  });
-
+describe("confirm and closing", () => {
   it("asks before sending and sends nothing when the answer is no", async () => {
     const u = user();
     const s = spec();
@@ -554,6 +534,56 @@ describe("accessibility", () => {
     await act(async () => {});
     await openPanel(u, "Nodes");
     await expectNoAxeViolations(document.body, { disable: ["region"] });
+  });
+});
+
+describe("presets and add tiles", () => {
+  it("fills values from a head preset (undoable) and never creates by itself", async () => {
+    const u = user();
+    const s = spec();
+    s.spec.presets = [
+      { id: "nfs", label: "NFS share", apply: (v) => ({ ...v, kind: "nfs", name: "share" }) },
+    ];
+    open("page", s);
+    await screen.findByText("New pool");
+    await u.selectOptions(screen.getByRole("combobox", { name: "Preset" }), "nfs");
+    expect(screen.getByRole("button", { name: "Kind: NFS" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Name: share" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Filled in from the preset NFS share.");
+    // 고르기 칸은 다시 비어 같은 프리셋을 또 고를 수 있다
+    expect(screen.getByRole("combobox", { name: "Preset" })).toHaveValue("");
+    expect(s.submit).not.toHaveBeenCalled();
+    await u.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByRole("button", { name: "Name: Choose…" })).toBeInTheDocument();
+  });
+
+  it("draws an add panel as a dashed tile that opens its picker", async () => {
+    const u = user();
+    const s = spec();
+    s.spec.panels = [
+      ...s.spec.panels,
+      {
+        id: "more",
+        title: "Add a size",
+        add: true,
+        at: { col: 2, row: 3 },
+        summary: () => "Up to 4",
+        picker: ({ close }) => (
+          <button type="button" onClick={close}>
+            Done
+          </button>
+        ),
+      },
+    ];
+    open("page", s);
+    await screen.findByText("New pool");
+    const tile = screen.getByRole("button", { name: /^Add a size/ });
+    expect(tile).toHaveClass("cx-add");
+    expect(tile).toHaveTextContent("Up to 4");
+    await u.click(tile);
+    const dialog = await screen.findByRole("dialog", { name: "Add a size" });
+    await u.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
 

@@ -1,6 +1,6 @@
 // 목록으로 보기(만들기 개편 설계 §4.1): 모든 패널의 고르기 창을 펼친 평평한 폼 — 화면 읽기 프로그램·키보드 고수·인쇄용. 고른
 // 보기는 사용자 설정(브라우저)에 남는다.
-import { List, Workflow } from "lucide-react";
+import { LayoutList, Workflow } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -26,7 +26,7 @@ export function ListViewToggle({ list, onToggle }: { list: boolean; onToggle(): 
   const { t } = useTranslation();
   return (
     <Button type="button" variant="outline" size="sm" aria-pressed={list} onClick={onToggle}>
-      {list ? <Workflow aria-hidden /> : <List aria-hidden />}
+      {list ? <Workflow aria-hidden /> : <LayoutList aria-hidden />}
       {t("composer.head.listView")}
     </Button>
   );

@@ -142,8 +142,8 @@ describe("create launcher", () => {
     );
     const catalog = await import("@/composer/catalog");
     const network = catalog.CATALOG.find((e) => e.id === "network")!;
-    const spy = vi.spyOn(catalog, "similarHref");
     // 흐름이 아직 비슷하게를 받지 않으면 없다
+    const spy = vi.spyOn(catalog, "similarHref").mockReturnValue(null);
     const user = userEvent.setup();
     const first = shell();
     await user.click(await screen.findByRole("button", { name: "Create new" }));
