@@ -40,6 +40,7 @@ mod fleet_collector;
 mod fleet_incoming;
 mod fleet_move;
 mod fleet_search;
+pub mod fleet_tunnel;
 mod flow_apply;
 mod flow_suggestions;
 mod flow_watches;
@@ -156,6 +157,7 @@ pub use drift::{DriftChecker, DriftCheckerConfig};
 pub use file_restore::FileRestoreSessions;
 pub use firmware::UefiVarsFetcher;
 pub use fleet_collector::{FleetCache, FleetCacheSource, RemotePollerConfig};
+pub use fleet_tunnel::{FleetTunnels, Tunnel, TunnelTarget};
 pub use flow_suggestions::{RecordedFlows, SuggestSource};
 pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
@@ -263,6 +265,11 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             remotes::delete_remote
         ))
         .routes(routes!(remotes::refresh_remote))
+        // 클러스터 사이 옮기기 통로(계획 90-6 — 날 바이트 HTTP Upgrade)는 API 문서에 넣지 않는다.
+        .route(
+            "/fleet/incoming/{vm}/tunnel/{channel}",
+            get(fleet_tunnel::tunnel),
+        )
         // 모든 메서드를 받는 중계는 API 문서에 넣지 않는다.
         .route(
             "/remotes/{key}/api/{*path}",

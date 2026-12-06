@@ -697,6 +697,13 @@ impl Member {
             cluster.clone(),
             fleet.clone(),
         ));
+        // 클러스터 사이 옮기기 통로의 받는 끝(계획 90-6): API 끝점과 다른 노드의 `FleetTunnel`(노드 간 서버)이 같은 연결 셈을 쓴다.
+        // 받는 소켓은 드라이버의 run_dir 아래 `fleet-in/<vm>/<채널>.sock`.
+        let fleet_tunnels = Arc::new(orbivisor_api::FleetTunnels::new(
+            cluster.clone(),
+            node,
+            config.run_dir.clone(),
+        ));
         // Ceph Task·에이전트와 API(디스크 목록, Ceph 상태), 다른 노드(노드 간 서버)가 같은 단계들을 쓴다.
         let ceph = Arc::new(config.ceph.host());
         // SDN Task와 에이전트가 같은 단계들을 쓴다(계획 65). OVS 포트·chassis의 표시는 클러스터 태그다.
@@ -808,6 +815,7 @@ impl Member {
             .with_fence(fence_source)
             .with_placement(placement_source)
             .with_fleet(fleet_source)
+            .with_fleet_tunnels(fleet_tunnels.clone())
             .with_ceph(ceph_source)
             .with_work(rt.work.clone());
         if let Some(source) = &topology_source {
@@ -865,6 +873,7 @@ impl Member {
             state.fence = fence;
             state.placement = placement;
             state.fleet = fleet;
+            state.fleet_tunnels = fleet_tunnels;
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
             let created = match password {

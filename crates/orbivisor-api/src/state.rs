@@ -139,6 +139,9 @@ pub struct AppState {
     /// fleet 캐시(계획 90-2 — 리더면 원격들의 요약·인벤토리, 리더가 아니면 `ReadFleet` 답 5초 캐시). 노드 사이 서버의
     /// `FleetCacheSource`와 같은 것을 써야 한다.
     pub fleet: Arc<crate::fleet_collector::FleetCache>,
+    /// 클러스터 사이 옮기기 통로의 받는 끝(계획 90-6 — 받는 소켓 `{run_dir}/fleet-in/…`·예약마다 연결 상한). 노드 사이 서버의
+    /// `FleetTunnel`과 같은 것을 써야 한다. 기본 자리는 올린 이미지 디렉터리 옆의 `run`(opld는 드라이버의 `run_dir`을 넣는다).
+    pub fleet_tunnels: Arc<crate::fleet_tunnel::FleetTunnels>,
 }
 
 impl AppState {
@@ -150,6 +153,11 @@ impl AppState {
     ) -> Self {
         let ai = Arc::new(crate::ai::service::AiService::new(
             upload_dir.with_file_name("ai"),
+        ));
+        let fleet_tunnels = Arc::new(crate::fleet_tunnel::FleetTunnels::new(
+            cluster.clone(),
+            node,
+            upload_dir.with_file_name("run"),
         ));
         Self {
             authz: Arc::new(crate::authz::Authz::new(cluster.clone())),
@@ -208,6 +216,7 @@ impl AppState {
             overcommit_previews: Default::default(),
             ai,
             fleet: Arc::default(),
+            fleet_tunnels,
         }
     }
 }

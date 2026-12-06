@@ -1,6 +1,7 @@
 //! 받는 쪽 예약(계획 90 설계 §8.3·§8.8·§8.9, 90-5): `POST /fleet/incoming`(검사 차례 1~6, `dry_run`이면 미리 보기, 통과하면
 //! VM·볼륨 기록 `incoming` + IPAM(스펙의 주소 — Raft가 겹침을 막는다) + 통로 표), `GET /fleet/incoming/{vm}`·`renew`·
 //! `wait`·`commit`·`abort`. 이 단계의 `wait`·`commit`은 기록 전이만 한다 — 대상 노드의 받는 QEMU는 90-7이 잇는다.
+//! 예약 응답의 `endpoints`는 대상 노드의 API 주소, 표는 통로 끝점(`fleet_tunnel.rs`, 90-6)이 확인한다.
 //! 임대가 지난 예약은 리더 정리([`upkeep`])가 되돌린다. 확정과 되돌림의 첫 쓰기는 같은 VM 기록을 revision 확인으로
 //! 다투므로 둘 중 하나만 이긴다.
 //!
@@ -69,6 +70,14 @@ pub(crate) fn ticket_key(state: &AppState) -> Result<hmac::Key, ApiError> {
     Ok(ticket_key_from(&info.spec.ca_key_pem))
 }
 
+/// [`ticket_key`]와 같되 저장소에서 바로(대상 노드의 통로 받기 — 계획 90-6). 클러스터 정보가 없으면 없음.
+pub(crate) fn ticket_key_of(cluster: &Cluster) -> Option<hmac::Key> {
+    let (_, infos) = cluster
+        .list::<orbivisor_types::cluster::ClusterSpec>()
+        .ok()?;
+    infos.first().map(|i| ticket_key_from(&i.spec.ca_key_pem))
+}
+
 fn ticket_key_from(ca_key_pem: &str) -> hmac::Key {
     let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(ca_key_pem.as_bytes());
     let okm = prk
@@ -108,8 +117,7 @@ pub(crate) fn sign_ticket(
 }
 
 /// 표를 확인하고 표 id를 돌려준다: 서명이 맞고(그 VM·Task), 지나지 않았고, `channel`이 표의 채널 접두 하나로
-/// 시작해야 한다. 아니면 `None`(통로가 403으로 답한다 — 90-6). 표 id가 VM 기록의 `ticket_id`와 같은지는 부르는 쪽이 본다.
-#[allow(dead_code)] // 90-6 통로 끝점이 쓴다
+/// 시작해야 한다. 아니면 `None`(통로가 403으로 답한다). 표 id가 VM 기록의 `ticket_id`와 같은지는 부르는 쪽이 본다.
 pub(crate) fn check_ticket(
     key: &hmac::Key,
     ticket: &str,
@@ -738,6 +746,7 @@ pub async fn reserve_incoming(
             .join(",")
     ));
     audit.folders([vm.spec.folder]);
+    let target_node = cluster.get::<NodeSpec>(planned.target)?;
     let key = ticket_key(&state)?;
     let ticket = sign_ticket(
         &key,
@@ -749,13 +758,25 @@ pub async fn reserve_incoming(
     );
     let body = FleetReservation {
         ticket,
-        endpoints: Vec::new(),
+        endpoints: target_node
+            .as_ref()
+            .and_then(target_endpoint)
+            .into_iter()
+            .collect(),
         target_node: planned.target,
         disks: planned.disks,
         lease_secs: fm::LEASE_SECS,
         warnings: planned.preview.warnings,
     };
     Ok((StatusCode::CREATED, Json(body)).into_response())
+}
+
+/// 대상 노드의 API 주소(`NodeSpec.address`, `host:port`)를 통로 주소로 — 원본이 사이트 사이에서 그 노드가 보이면 한 단계
+/// 줄인다(설계 §8.2). `host:port` 꼴이 아니면 없음.
+fn target_endpoint(node: &orbivisor_types::node::Node) -> Option<String> {
+    let address = node.spec.address.trim();
+    (!address.contains("://") && crate::cluster::host_of(address).is_some())
+        .then(|| format!("https://{address}"))
 }
 
 /// 예약 뒤 호출의 VM: 그 VM의 `vm.fleet_move`가 있어야 한다(없는 VM은 `None` — 상태 읽기는 `absent`로 답한다).

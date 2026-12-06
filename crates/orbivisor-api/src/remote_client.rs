@@ -1,7 +1,7 @@
 //! 원격 Orbivisor 클러스터의 HTTPS 클라이언트. TLS는 원격 클러스터 CA 하나만 믿고 호스트 이름은 확인하지
 //! 않는다(노드 인증서의 이름은 노드마다 다르다). CA는 등록할 때 받아 지문을 확인하고 저장한 인증서
 //! 하나다. 요청마다 새 연결을 연다(HTTP/1.1). 리다이렉트는 따르지 않는다(3xx는 그대로 응답).
-//! WebSocket(watch·콘솔 중계, 계획 90-3)도 같은 TLS·토큰으로 연다.
+//! WebSocket(watch·콘솔 중계, 계획 90-3)과 클러스터 사이 옮기기 통로의 HTTP Upgrade(계획 90-6)도 같은 TLS·토큰으로 연다.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -11,8 +11,8 @@ use std::time::Duration;
 use http_body_util::{BodyExt, Empty};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{
-    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, ETAG, HOST, HeaderMap, HeaderValue,
-    IF_NONE_MATCH,
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONNECTION, CONTENT_ENCODING, ETAG, HOST, HeaderMap,
+    HeaderValue, IF_NONE_MATCH, UPGRADE,
 };
 use hyper::{Method, Request, Response, Uri};
 use hyper_util::rt::TokioIo;
@@ -365,6 +365,80 @@ impl RemoteClient {
             }
             Ok(Err(e)) => Err(unreachable(e)),
         }
+    }
+}
+
+/// 원격 클러스터와 HTTP Upgrade로 연 날 바이트 연결(계획 90-6 통로)
+pub type RemoteUpgraded = TokioIo<hyper::upgrade::Upgraded>;
+
+/// 앞단 프록시가 Upgrade를 넘기지 않을 때의 문구(설계 §8.2)
+pub const NO_UPGRADE: &str = "the API endpoint does not pass HTTP upgrade; if a front proxy (HAProxy, nginx) sits before \
+     the API, forward the Connection and Upgrade headers";
+
+impl RemoteClient {
+    /// 같은 CA·토큰으로 다른 주소(`url`)에 요청하는 클라이언트(계획 90-6 — 통로가 대상 노드의 API에 바로 붙을 때)
+    pub fn at(&self, url: &str) -> Result<Self, RemoteError> {
+        Ok(Self {
+            target: Target::parse(url)?,
+            config: self.config.clone(),
+            authorization: self.authorization.clone(),
+        })
+    }
+
+    /// `GET <path>`를 HTTP/1.1 Upgrade(`Connection: Upgrade`, `Upgrade: <protocol>`)로 보내 101이면 날 바이트 연결을
+    /// 돌려준다(계획 90-6 통로). `headers`에 더해 `Host`·`Authorization`(저장한 토큰)을 채운다. TCP·TLS는 10초, 응답은
+    /// 10초까지 기다린다(부르는 쪽이 더 짧게 끊을 수 있다). 101이 아니면 [`RemoteError::Status`](오류 본문의 `message`),
+    /// 426이거나 2xx이거나 101의 `Upgrade`가 다르면 앞단이 Upgrade를 넘기지 않은 것으로 보고 [`NO_UPGRADE`].
+    pub async fn upgrade(
+        &self,
+        path_and_query: &str,
+        headers: HeaderMap,
+        protocol: &str,
+    ) -> Result<RemoteUpgraded, RemoteError> {
+        let mut request = Request::get(self.target.uri(path_and_query)?)
+            .body(Empty::<Bytes>::new())
+            .map_err(invalid)?;
+        *request.headers_mut() = headers;
+        let h = request.headers_mut();
+        h.insert(
+            HOST,
+            HeaderValue::from_str(&self.target.authority).map_err(invalid)?,
+        );
+        h.insert(AUTHORIZATION, self.authorization.clone());
+        h.insert(CONNECTION, HeaderValue::from_static("upgrade"));
+        h.insert(UPGRADE, HeaderValue::from_str(protocol).map_err(invalid)?);
+        let tls = connect(&self.target, self.config.clone()).await?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+            .await
+            .map_err(unreachable)?;
+        tokio::spawn(async move {
+            let _ = connection.with_upgrades().await;
+        });
+        let response = tokio::time::timeout(HEADER_TIMEOUT, sender.send_request(request))
+            .await
+            .map_err(|_| unreachable("timed out waiting for a response"))?
+            .map_err(unreachable)?;
+        let status = response.status();
+        if status != hyper::StatusCode::SWITCHING_PROTOCOLS {
+            if status == hyper::StatusCode::UPGRADE_REQUIRED || status.is_success() {
+                return Err(RemoteError::Status(status.as_u16(), NO_UPGRADE.into()));
+            }
+            let response = response.map(|body| IdleTimeout::new(body, None));
+            return Err(success(response, 0, path_and_query)
+                .await
+                .err()
+                .unwrap_or_else(|| RemoteError::Status(status.as_u16(), NO_UPGRADE.into())));
+        }
+        let agreed = response
+            .headers()
+            .get(UPGRADE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case(protocol));
+        if !agreed {
+            return Err(invalid(NO_UPGRADE));
+        }
+        let upgraded = hyper::upgrade::on(response).await.map_err(unreachable)?;
+        Ok(TokioIo::new(upgraded))
     }
 }
 

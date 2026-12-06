@@ -760,6 +760,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/fleet/incoming/{vm}/wait", Handler),
     ("POST", "/fleet/incoming/{vm}/commit", Handler),
     ("POST", "/fleet/incoming/{vm}/abort", Handler),
+    // 통로(계획 90-6 — OpenAPI 밖): 그 VM의 `vm.fleet_move`와 표를 핸들러가 본다.
+    ("GET", "/fleet/incoming/{vm}/tunnel/{channel}", Handler),
     ("POST", "/vms/{key}/fleet-migrate", Object(Vm, VmFleetMove)),
     // 흐름 관측(계획 89): 범위의 VM마다 `network.flows`(핸들러 — 못 보는 관측은 404)
     ("GET", "/flow-watches", List),
@@ -1088,7 +1090,7 @@ mod tests {
         assert!(missing.is_empty(), "routes without a rule: {missing:?}");
     }
 
-    /// 표에 문서에 없는 낡은 경로가 없고(문서에 넣지 않는 원격 중계만 `*`), 같은 (메서드, 경로)가 두 번 없다.
+    /// 표에 문서에 없는 낡은 경로가 없고(문서에 넣지 않는 원격 중계 `*`와 옮기기 통로만), 같은 (메서드, 경로)가 두 번 없다.
     #[test]
     fn every_rule_is_a_documented_route() {
         let documented = documented();
@@ -1097,6 +1099,9 @@ mod tests {
             assert!(seen.insert((*m, *p)), "duplicate rule {m} {p}");
             if *m == "*" {
                 assert_eq!(*p, "/remotes/{key}/api/{*path}");
+                continue;
+            }
+            if *p == "/fleet/incoming/{vm}/tunnel/{channel}" {
                 continue;
             }
             assert!(

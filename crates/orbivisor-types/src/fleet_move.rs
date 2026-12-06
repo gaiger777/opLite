@@ -22,6 +22,20 @@ pub const LEASE_SECS: u64 = 120;
 pub const MAX_INCOMING: usize = 8;
 /// 통로 표의 수명(설계 §8.2)
 pub const TICKET_SECS: u64 = 30 * 60;
+/// 예약마다 동시에 열린 통로 연결 상한(설계 §13 — 넘으면 429 `too_many_channels`)
+pub const MAX_TUNNEL_CHANNELS: usize = 16;
+/// 통로의 HTTP Upgrade 규약 이름(설계 §8.2 — `Upgrade: orbivisor-tunnel/1`)
+pub const TUNNEL_PROTOCOL: &str = "orbivisor-tunnel/1";
+/// 통로 표를 싣는 머리(설계 §8.2)
+pub const TICKET_HEADER: &str = "x-orbivisor-ticket";
+
+/// 통로 채널 이름인지: 영문 소문자·숫자·`-`·`_`·`:`, 1~48자(유닉스 소켓 파일 이름 `<채널>.sock`이 된다 — `/`·`.` 없음)
+pub fn valid_channel(name: &str) -> bool {
+    (1..=48).contains(&name.len())
+        && name.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b':')
+        })
+}
 
 /// 예약을 보낸 쪽(원본 클러스터·VM·Task·요청한 사람)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -451,7 +465,7 @@ pub struct FleetMigratePreview {
 pub struct FleetReservation {
     /// 통로 표(HMAC, 30분)
     pub ticket: String,
-    /// 통로를 열 주소(대상 노드 API 먼저 — 90-6이 채운다, 지금은 비어 있다)
+    /// 통로를 열 주소(대상 노드의 API `https://<주소>` — 원본은 그 뒤에 원격 URL을 붙여 앞에서부터 시도한다)
     #[serde(default)]
     pub endpoints: Vec<String>,
     pub target_node: Uuid,
@@ -682,6 +696,16 @@ pub fn incoming_phase(status: Option<&VmStatus>) -> FleetIncomingPhase {
 mod tests {
     use super::*;
     use crate::cpu::CpuSource;
+
+    #[test]
+    fn channel_names() {
+        for ok in ["migration", "nbd", "file:uefi-vars", "file:tpm", "a_1"] {
+            assert!(valid_channel(ok), "{ok}");
+        }
+        for bad in ["", "../x", "a/b", "a.sock", "Nbd", "a b", &"x".repeat(49)] {
+            assert!(!valid_channel(bad), "{bad}");
+        }
+    }
 
     fn origin(task: Uuid) -> FleetOrigin {
         FleetOrigin {

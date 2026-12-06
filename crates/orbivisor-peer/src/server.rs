@@ -109,6 +109,8 @@ pub struct PeerService {
     flows: Option<Arc<dyn crate::flows::FlowSource>>,
     /// 리더의 fleet 캐시(계획 90-2). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     fleet: Option<Arc<dyn crate::fleet::FleetSource>>,
+    /// 클러스터 사이 옮기기 통로의 받는 끝(계획 90-6). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
+    fleet_tunnels: Option<Arc<dyn crate::fleet::FleetTunnelSource>>,
     /// Raft·리스가 아닌 처리(마이그레이션 받기, 콘솔 중계, UEFI 변수·감사 로그·지표 읽기)를 돌릴
     /// 실행기. 없으면 서버의 실행기에서 돈다.
     work: Option<Handle>,
@@ -139,6 +141,7 @@ impl PeerService {
             open_usage: None,
             flows: None,
             fleet: None,
+            fleet_tunnels: None,
             work: None,
         }
     }
@@ -227,6 +230,12 @@ impl PeerService {
     /// 리더면 fleet 캐시(계획 90-2 `ReadFleet`)를 `source`로 읽는다. 없으면 `unimplemented`로 거부한다.
     pub fn with_fleet(mut self, source: Arc<dyn crate::fleet::FleetSource>) -> Self {
         self.fleet = Some(source);
+        self
+    }
+
+    /// 클러스터 사이 옮기기 통로(계획 90-6 `FleetTunnel`)를 `source`로 이 노드의 받는 소켓에 잇는다. 없으면 `unimplemented`.
+    pub fn with_fleet_tunnels(mut self, source: Arc<dyn crate::fleet::FleetTunnelSource>) -> Self {
+        self.fleet_tunnels = Some(source);
         self
     }
 
@@ -1195,6 +1204,50 @@ impl Peer for PeerService {
             })
             .await??;
         Ok(Response::new(stream))
+    }
+
+    type FleetTunnelStream = ReceiverStream<Result<Bytes, Status>>;
+
+    async fn fleet_tunnel(
+        &self,
+        req: Request<Streaming<Bytes>>,
+    ) -> Result<Response<Self::FleetTunnelStream>, Status> {
+        Ok(Response::new(self.open_fleet_tunnel(req).await?))
+    }
+}
+
+impl PeerService {
+    /// `FleetTunnel`(계획 90-6): 메타데이터의 요청으로 이 노드의 받는 소켓을 열고 요청·응답 흐름과 잇는다(반쯤 닫힘까지).
+    async fn open_fleet_tunnel(
+        &self,
+        req: Request<Streaming<Bytes>>,
+    ) -> Result<ReceiverStream<Result<Bytes, Status>>, Status> {
+        self.authorize(&req)?;
+        let tunnel: crate::fleet::FleetTunnelRequest = req
+            .metadata()
+            .get(crate::fleet::FLEET_TUNNEL_METADATA)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| serde_json::from_str(s).ok())
+            .ok_or_else(|| Status::invalid_argument("missing fleet tunnel request"))?;
+        let source = self
+            .fleet_tunnels
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not serve fleet tunnels"))?;
+        let inbound = req.into_inner();
+        // 유닉스 소켓은 연 실행기에 묶이므로 연결과 잇기를 함께 work에서 한다.
+        self.offload(async move {
+            let end = source
+                .open(&tunnel)
+                .await
+                .map_err(crate::fleet::TunnelRefusal::into_status)?;
+            let (tx, rx) = mpsc::channel(16);
+            tokio::spawn(async move {
+                let _slot = end.slot;
+                crate::fleet::bridge_stream(inbound, end.stream, tx, Ok).await;
+            });
+            Ok(ReceiverStream::new(rx))
+        })
+        .await?
     }
 }
 

@@ -12178,7 +12178,7 @@ export interface components {
         /** @description 예약 응답(설계 §8.3) */
         FleetReservation: {
             disks?: components["schemas"]["IncomingDisk"][];
-            /** @description 통로를 열 주소(대상 노드 API 먼저 — 90-6이 채운다, 지금은 비어 있다) */
+            /** @description 통로를 열 주소(대상 노드의 API `https://<주소>` — 원본은 그 뒤에 원격 URL을 붙여 앞에서부터 시도한다) */
             endpoints?: string[];
             /** Format: int64 */
             lease_secs: number;
